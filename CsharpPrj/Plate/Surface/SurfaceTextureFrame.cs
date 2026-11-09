@@ -32,7 +32,11 @@ public enum SurfaceTextureKind
 /// <param name="OriginX">来源原点 X（屏幕 DIP）。</param>
 /// <param name="OriginY">来源原点 Y（屏幕 DIP）。</param>
 /// <param name="Version">内容版本（缓存键；内容变化必须递增/换值）。</param>
-/// <param name="Content">载荷（Bitmap / shm 名 / 引擎纹理；跨层不解释）。</param>
+/// <param name="Content">
+/// 载荷（Bitmap / shm 名 / 引擎纹理；跨层不解释）。
+/// <para><b>借用期</b>：来自 <c>ISurfaceBackdropSource</c> 的帧由来源实现持有，仅在「下一次捕获 / 节流窗口（≤2s）前」有效；
+/// 来源替换新帧时会释放旧 <c>Content</c>。消费方不得跨帧缓存或异步持有，长期使用必须自行拷贝。</para>
+/// </param>
 /// <param name="Transport">载荷形态：<c>bitmap</c> | <c>shm</c> | <c>texture</c>。</param>
 /// <param name="Reason">不可用原因码。</param>
 /// <param name="Detail">结构事实明细（诊断用）。</param>

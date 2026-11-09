@@ -38,6 +38,16 @@ public interface ISurfaceHost
 public interface ISurfaceBackdropSource
 {
     /// <summary>取一帧背后快照（可能命中缓存；失败 ⇒ null 且调用方记账）。</summary>
+    /// <param name="viewport">当前控件视口；无效视口实现可返回 null。</param>
+    /// <param name="allowCached">
+    /// 允许返回节流窗口内的缓存帧（建议值）。唯一实现的窗口级快照受「每窗口 ≤1 次/2s」硬约束，
+    /// false 也不能突破节流强制新采集；当前无调用方。
+    /// </param>
+    /// <remarks>
+    /// 借用期契约：返回的 <see cref="SurfaceBackdropCapture.Image"/> 必须是本方法新分配的切片，
+    /// 所有权随返回值转移给调用方（调用方负责 Dispose）；实现不得把内部缓存位图直接借出。
+    /// 渲染侧只在本帧绘制期间借用，不得缓存该 Image 跨帧。
+    /// </remarks>
     SurfaceBackdropCapture? Capture(SurfaceViewport viewport, bool allowCached);
 }
 

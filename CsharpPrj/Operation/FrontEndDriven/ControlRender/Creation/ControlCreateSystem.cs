@@ -32,12 +32,8 @@ public class EcsCapabilityApplier
 
         foreach (var entity in entities)
         {
-            if (_entityManager.HasComponent<SplitterPanelComponent>(entity))
-            {
-                _entityManager.RemoveComponent<PendingCapabilityComponent>(entity);
-                continue;
-            }
-
+            // D-04：SplitterPanel 实体在创建侧已 includeCapability:false，不会进入本枚举；
+            // 原先「先加再在此丢弃」的往返已删除（CF-W-* 行计数基线需同步核对）。
             // E-11：缺类型不是「永久丢弃」——记录 capability_dropped 并保留 Pending，待类型注册后重试。
             if (!_entityManager.TryGetComponent<ControlTypeComponent>(entity, out var typeComp))
             {

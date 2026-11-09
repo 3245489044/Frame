@@ -33,4 +33,12 @@ public interface ICallableTrack
 
     /// <summary>按名调用：入参为 JSON 文本（可为空），返回 JSON 文本结果或错误。</summary>
     Task<ToolExecutionResult> CallAsync(string name, string? argumentsJson, CancellationToken ct = default);
+
+    /// <summary>
+    /// 带中性调用上下文的按名调用（身份/截止/进度）。
+    /// <para>默认实现在此转发旧方法 ⇒ 存量轨零改；只有长调用轨（委派/PS 运行）需要覆写。</para>
+    /// </summary>
+    Task<ToolExecutionResult> CallAsync(
+        string name, string? argumentsJson, ToolCallContext context, CancellationToken ct = default)
+        => CallAsync(name, argumentsJson, ct);
 }

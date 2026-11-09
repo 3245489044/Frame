@@ -102,7 +102,10 @@ public class ControlRegistryAwareFinder : IControlFinder
 
         if (root is Control control)
         {
-            return ControlFinder.FindAll(control, c => c is T).FirstOrDefault() as T;
+            // D-13：根作用域查找归位到唯一查找内核（ControlLookupRegistry → ControlTraverser），
+            // 不再直接旁路 ControlFinder；根自身先判，保持既有 IncludeRoot 语义。
+            if (control is T self) return self;
+            return _lookup.FindFirst(control, c => c is T) as T;
         }
 
         return null;
@@ -115,7 +118,9 @@ public class ControlRegistryAwareFinder : IControlFinder
 
         if (root is Control control)
         {
-            return ControlFinder.FindAll(control, c => c is T).Cast<T>().ToList();
+            var results = control is T self ? new List<T> { self } : new List<T>();
+            results.AddRange(_lookup.FindAll(control, c => c is T).Cast<T>());
+            return results;
         }
 
         return new List<T>();
@@ -128,7 +133,8 @@ public class ControlRegistryAwareFinder : IControlFinder
 
         if (root is Control control)
         {
-            return ControlFinder.Find(control, c => predicate(c));
+            if (predicate(control)) return control;
+            return _lookup.FindFirst(control, c => predicate(c));
         }
 
         return null;
@@ -141,7 +147,9 @@ public class ControlRegistryAwareFinder : IControlFinder
 
         if (root is Control control)
         {
-            return ControlFinder.FindAll(control, c => predicate(c)).Cast<object>().ToList();
+            var results = predicate(control) ? new List<object> { control } : new List<object>();
+            results.AddRange(_lookup.FindAll(control, c => predicate(c)).Cast<object>());
+            return results;
         }
 
         return new List<object>();

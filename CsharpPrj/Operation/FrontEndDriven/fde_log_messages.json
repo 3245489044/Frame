@@ -397,6 +397,11 @@
       "level": "Debug",
       "category": "General"
     },
+    "HostMountService_selfheal_failed": {
+      "template": "HostMountService: 自愈布局失败（已忽略，不阻断挂载）— host={host}, error={error}",
+      "level": "Warning",
+      "category": "General"
+    },
     "Layout_Positions": {
       "template": "布局位置报告:\n{detail}",
       "level": "Info",

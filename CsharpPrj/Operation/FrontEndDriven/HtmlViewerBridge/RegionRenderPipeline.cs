@@ -220,8 +220,13 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         }
         else if (streamItems.Count > 0)
         {
-            // 产出流段但视图未声明流容器 ⇒ 判据不合格（写目标会落空/写孤儿），显式失败。
-            throw new InvalidOperationException($"视图 '{viewKey}' 未声明流容器（region-bubbles 兜底已下线）");
+            // 产出流段但视图未声明流容器 ⇒ 声明缺件（写目标会落空/写孤儿）。
+            // 这是可判定的降级，不是异常：调用方（RenderOutputCoordinator）对异常只做 Skip 并在下一拍重试，
+            // 声明缺陷是持久态 ⇒ 每拍抛一次会变成「异常 + 日志」重试风暴。故本拍显式 Skip、不提交任何水位，
+            // 与 region-render-failed 走同一可见化出口（_onFailure），由声明侧修正后自然恢复。
+            _onFailure?.Invoke("stream-container-missing",
+                new InvalidOperationException($"视图 '{viewKey}' 未声明流容器（region-bubbles 兜底已下线）"));
+            return RenderOutput.Skip;
         }
 
         var leaves = volatileChanged ? _leaves(snapshot)?.Targets : null;

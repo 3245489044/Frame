@@ -1,9 +1,9 @@
 ﻿﻿
 #nullable enable
 
-using Framework.Tree;
 using FrameworkAbstractions.Utilities;
 using FrontEndDriven.Container;
+using Share.ControlLookup;
 
 namespace FrontEndDriven.Finder
 {
@@ -18,33 +18,41 @@ namespace FrontEndDriven.Finder
 
     public static class ControlFinder
     {
-        private static readonly TreeWalker<Control> _treeWalker =
-            new(c => c.Controls.Cast<Control>());
+        #region 基于 ControlTraverser 的查找（控件树遍历单源）
 
-        #region 基于 TreeWalker 的查找
+        // D-12：原 TreeWalker<Control> 第二套遍历已删除，统一走 Share.ControlLookup.ControlTraverser。
+        // 差异说明：TreeWalker 默认 IncludeRoot=true，ControlTraverser 不含根自身 ⇒ 这里显式先判根，保持原语义。
 
         public static T? FindByType<T>(Control root) where T : Control
         {
             if (root == null) return null;
-            return _treeWalker.FindFirst(root, c => c is T) as T;
+            if (root is T self) return self;
+            return ControlTraverser.FindFirst(root, c => c is T) as T;
         }
 
         public static Control? Find(Control root, Func<Control, bool> predicate)
         {
             if (root == null || predicate == null) return null;
-            return _treeWalker.FindFirst(root, predicate);
+            if (predicate(root)) return root;
+            return ControlTraverser.FindFirst(root, predicate);
         }
 
         public static List<Control> FindAll(Control root, Func<Control, bool> predicate)
         {
             if (root == null || predicate == null) return new List<Control>();
-            return _treeWalker.FindAll(root, predicate);
+
+            var results = predicate(root) ? new List<Control> { root } : new List<Control>();
+            results.AddRange(ControlTraverser.FindAll(root, predicate));
+            return results;
         }
 
         public static List<T> FindAllByType<T>(Control root) where T : Control
         {
             if (root == null) return new List<T>();
-            return _treeWalker.FindAll(root, c => c is T).Cast<T>().ToList();
+
+            var results = root is T self ? new List<T> { self } : new List<T>();
+            results.AddRange(ControlTraverser.FindAll(root, c => c is T).Cast<T>());
+            return results;
         }
 
         #endregion
@@ -98,41 +106,31 @@ namespace FrontEndDriven.Finder
 
         #endregion
 
-        #region 基于祖先链的工具方法
+        #region 祖先链工具（统一到 ControlTraverser）
 
         public static EcsConfigContainer? FindNearestConfigContainer(Control control)
         {
             if (control == null) return null;
-            // 最近祖先容器（不含自身，语义与原 TreePathFinder.FindNearestAncestor 一致）
-            for (var current = control.Parent; current != null; current = current.Parent)
-            {
-                if (current is EcsConfigContainer container)
-                    return container;
-            }
-            return null;
+            // 不含自身（ControlTraverser.FindNearestAncestor 含自身）⇒ 从 Parent 起找；
+            // 与原 TreePathFinder.FindNearestAncestor 的「不含自身」语义一致。
+            return ControlTraverser.FindNearestAncestor(control.Parent, c => c is EcsConfigContainer)
+                as EcsConfigContainer;
         }
 
         public static bool IsWithinDepth(Control root, Control target, int maxDepth)
         {
             if (root == null || target == null) return false;
 
-            // 显式栈外祖先链：与原 TreePathFinder.IsWithinDepth 逐语义对齐（target 自身不计入深度）
-            int depth = 0;
-            for (var current = target.Parent; current != null; current = current.Parent)
-            {
-                if (ReferenceEquals(current, root))
-                    return depth < maxDepth;
-                depth++;
-                if (depth >= maxDepth) return false;
-            }
-            return false;
+            // 深度差（target 自身不计入）< maxDepth，且必须是后代（排除同深兄弟/祖先误判）。
+            var hop = ControlTraverser.GetDepth(target) - ControlTraverser.GetDepth(root);
+            return hop < maxDepth && ControlTraverser.IsDescendantOf(target, root);
         }
 
         public static bool IsDescendantOf(Control control, Control ancestor)
-            => Share.ControlLookup.ControlTraverser.IsDescendantOf(control, ancestor);
+            => ControlTraverser.IsDescendantOf(control, ancestor);
 
         public static int GetDepth(Control control)
-            => Share.ControlLookup.ControlTraverser.GetDepth(control);
+            => ControlTraverser.GetDepth(control);
 
         #endregion
 

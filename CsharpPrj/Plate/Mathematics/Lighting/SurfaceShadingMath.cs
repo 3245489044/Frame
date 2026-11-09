@@ -78,12 +78,19 @@ public static class SurfaceShadingMath
     }
 
     /// <summary>
+    /// 镜面增益曲线（0.25 基础 + 0.75 × 镜面权重）：sheen 峰值与 CSS <c>--sl-tint</c> 的**同一口径**。
+    /// <para>唯一实现：两载体不再各自写 <c>0.25 + 0.75 * specular</c>（HTML 侧待迁到本方法）。</para>
+    /// </summary>
+    public static float SheenGain(float specular)
+        => 0.25f + 0.75f * Math.Clamp(specular, 0f, 1f);
+
+    /// <summary>
     /// 高光峰值：矩阵镜面权重决定强弱，声明 <paramref name="declaredStrength"/> 只作上限。
     /// <para>无光场（specular=0）⇒ 仍按 strength 保留静态路径；调用方以 shade/specular 传入。</para>
     /// </summary>
     public static int SheenPeak(float baseAlpha, float declaredStrength, float specular, float shade)
     {
-        var gain = 0.25f + 0.75f * Math.Clamp(specular, 0f, 1f);
+        var gain = SheenGain(specular);
         var cap = Math.Clamp(declaredStrength, 0f, 1f);
         var lit = Math.Clamp(shade, 0f, 1f);
         return Math.Clamp((int)Math.Round(baseAlpha * gain * cap * lit), 0, 200);

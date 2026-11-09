@@ -369,29 +369,12 @@ public class LayoutSystem
     public void RecalculateAll()
     {
         // P1·固定布局随全量重算一并置脏：DPI/宿主基准变化时 DIP 声明值需重新折算像素。
-        var entities = _entityManager.GetEntities<LayoutAppliedComponent>()
+        // 集合口径（与 RecalculateScope 的差异是刻意的）：All = LayoutApplied ∧ (比例 ∨ 定点)。
+        MarkPendingForRecalculate(_entityManager.GetEntities<LayoutAppliedComponent>()
             .Where(e => _entityManager.HasComponent<ProportionalLayoutComponent>(e)
                 || LayoutQuery.IsFixedPixels(_entityManager, e))
-            .ToList();
-
-        foreach (var entity in entities)
-        {
-            _entityManager.RemoveComponent<LayoutAppliedComponent>(entity);
-            if (!_entityManager.HasComponent<PendingLayoutComponent>(entity))
-            {
-                _entityManager.AddComponent(entity, new PendingLayoutComponent());
-            }
-        }
-
-        var containerEntities = _entityManager.GetEntities<ContainerSizeComponent>();
-        foreach (var entity in containerEntities)
-        {
-            if (!_entityManager.HasComponent<ParentEntityComponent>(entity))
-                continue;
-
-            _entityManager.RemoveComponent<ContainerSizeComponent>(entity);
-        }
-
+            .ToList());
+        DropContainerSize(_ => true);
         Update();
     }
 
@@ -409,7 +392,20 @@ public class LayoutSystem
             return;
         }
 
-        foreach (var entity in GetScopeLayoutEntities(scope))
+        // 集合口径（与 RecalculateAll 的差异是刻意的）：scope = GetScopeLayoutEntities（比例 + Fill-Dock + 定点）。
+        MarkPendingForRecalculate(GetScopeLayoutEntities(scope));
+        // 本 scope 容器清 ContainerSize，强制按新基准重算（中间容器尺寸不作为跨 scope 的独立真源）。
+        DropContainerSize(e => LayoutQuery.IsInScope(_entityManager, e, scope));
+        Update();
+    }
+
+    /// <summary>
+    /// 两个重算入口共用的置脏步骤：撤 LayoutApplied、补 PendingLayout（已存在则不重复加）。
+    /// <para>集合来源由调用方决定，避免「补一种实体种类只改一处、另一个入口漏刷」。</para>
+    /// </summary>
+    private void MarkPendingForRecalculate(IEnumerable<Entity> entities)
+    {
+        foreach (var entity in entities)
         {
             if (!_entityManager.HasComponent<LayoutAppliedComponent>(entity))
                 continue;
@@ -420,11 +416,16 @@ public class LayoutSystem
                 _entityManager.AddComponent(entity, new PendingLayoutComponent());
             }
         }
+    }
 
-        // 本 scope 容器清 ContainerSize，强制按新基准重算（中间容器尺寸不作为跨 scope 的独立真源）。
+    /// <summary>
+    /// 两个重算入口共用的容器清尺寸步骤：仅清「在范围内且有父实体」的 ContainerSize。
+    /// </summary>
+    private void DropContainerSize(Func<Entity, bool> inRange)
+    {
         foreach (var entity in _entityManager.GetEntities<ContainerSizeComponent>())
         {
-            if (!LayoutQuery.IsInScope(_entityManager, entity, scope))
+            if (!inRange(entity))
                 continue;
 
             if (!_entityManager.HasComponent<ParentEntityComponent>(entity))
@@ -432,8 +433,6 @@ public class LayoutSystem
 
             _entityManager.RemoveComponent<ContainerSizeComponent>(entity);
         }
-
-        Update();
     }
 
     /// <summary>scope 内布局实体（比例 + dock=Fill），供 scope 感知重算。</summary>

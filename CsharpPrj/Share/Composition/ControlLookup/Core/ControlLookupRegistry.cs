@@ -106,6 +106,14 @@ public sealed class ControlLookupRegistry
         return ControlLookupResult.Miss;
     }
 
+    /// <summary>在指定根控件下按谓词查找首个匹配子孙控件（不含根自身）。</summary>
+    public Control? FindFirst(Control root, Func<Control, bool> predicate)
+        => ControlTraverser.FindFirst(predicate, root, ControlTraverser.UnlimitedDepth);
+
+    /// <summary>在指定根控件下按谓词收集全部匹配子孙控件（不含根自身）。</summary>
+    public List<Control> FindAll(Control root, Func<Control, bool> predicate)
+        => ControlTraverser.FindAll(predicate, root, ControlTraverser.UnlimitedDepth);
+
     private IControlLookupSource[] GetOrderedSnapshot()
     {
         if (_dirty)

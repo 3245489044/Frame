@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using MathematicalAlgorithms.Lighting;
 
 namespace MathematicalAlgorithms.Surface;
 
@@ -129,9 +130,13 @@ public static class SurfaceLayerMath
         return new SurfaceSpecularBand((float)half, low, high, shiftX, shiftY, bandPx);
     }
 
-    /// <summary>无运行时光的静态 sheen alpha（声明 strength × 70，封顶 160）。</summary>
+    /// <summary>
+    /// 无运行时光的静态 sheen alpha（声明 strength × 70，封顶 160）。
+    /// <para>与逐卡运行时光共用唯一公式 <see cref="SurfaceShadingMath.SheenPeak"/>：specular=shade=1 的退化输入，
+    /// 强度按 160/70 夹取后由该公式统一取整/夹取，不再在此复制第二份乘法与舍入。</para>
+    /// </summary>
     public static int StaticSheenAlpha(float strength)
-        => Math.Clamp((int)Math.Round(70 * strength), 0, 160);
+        => SurfaceShadingMath.SheenPeak(70f * Math.Min(strength, 160f / 70f), 1f, 1f, 1f);
 
     /// <summary>静态 sheen 条带高度（上三分之一，至少 1px）。</summary>
     public static int StaticSheenHeight(int height)

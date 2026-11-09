@@ -82,12 +82,20 @@ public sealed class ToolRouter
         => _tracks.Any(t => t.CanCall(name));
 
     /// <summary>按名路由到可调用轨执行。未知工具 / 无轨可调 → 失败结果。</summary>
-    public async Task<ToolExecutionResult> CallAsync(string name, string? argumentsJson, CancellationToken ct = default)
+    public Task<ToolExecutionResult> CallAsync(string name, string? argumentsJson, CancellationToken ct = default)
+        => CallAsync(name, argumentsJson, ToolCallContext.Empty, ct);
+
+    /// <summary>
+    /// 按名路由到可调用轨执行（带中性调用上下文：身份/截止/进度）。
+    /// <para>上下文只透传给轨，Router 不消费、不改造（零业务状态）。</para>
+    /// </summary>
+    public async Task<ToolExecutionResult> CallAsync(
+        string name, string? argumentsJson, ToolCallContext context, CancellationToken ct = default)
     {
         foreach (var track in _tracks)
         {
             if (track.CanCall(name))
-                return await track.CallAsync(name, argumentsJson, ct).ConfigureAwait(false);
+                return await track.CallAsync(name, argumentsJson, context, ct).ConfigureAwait(false);
         }
 
         return ToolExecutionResult.Fail($"Router 中无可执行工具 '{name}'（未发现或不可调用）");

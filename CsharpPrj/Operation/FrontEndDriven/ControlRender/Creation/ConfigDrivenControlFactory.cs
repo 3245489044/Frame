@@ -242,7 +242,9 @@ public class ConfigDrivenControlFactory
             Orientation = orientation ?? "Vertical"
         });
 
-        AddPendingComponents(panelEntity);
+        // D-04：SplitterPanel 不建物理控件（由 SplitContainer 自身承载），与 root 同口径跳过 PendingCapability，
+        // 避免「加 → EcsCapabilityApplier 再删」的每帧往返（原丢弃分支已随之删除，C8 口径统一）。
+        AddPendingComponents(panelEntity, includeCapability: false);
 
         return panelEntity;
     }

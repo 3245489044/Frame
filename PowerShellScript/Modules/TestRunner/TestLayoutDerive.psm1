@@ -133,8 +133,8 @@ function New-TestLayoutConfig {
 
     $repo = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
     $schema = [string]$Ledger.Schema
-    if ($schema -ne 'test-layout-v3') {
-        throw "[TestLayout] 账本 Schema 非法：'$schema'（期望 test-layout-v3）"
+    if (@('test-layout-v3', 'test-layout-v4') -notcontains $schema) {
+        throw "[TestLayout] 账本 Schema 非法：'$schema'（期望 test-layout-v3 / test-layout-v4）"
     }
 
     # ---- Adapters ----
@@ -164,21 +164,40 @@ function New-TestLayoutConfig {
         if ($rootByKey.ContainsKey($key)) { throw "[TestLayout] Roots 重复：$key" }
         $kind = [string]$r.Kind
         if (@('Source', 'Test') -notcontains $kind) { throw "[TestLayout] Root '$key' Kind 非法：$kind" }
-        $adapterKey = [string]$r.Adapter
-        if (-not $adapterMap.ContainsKey($adapterKey)) { throw "[TestLayout] Root '$key' 引用未知 Adapter：$adapterKey" }
+
+        # 载体：Adapters（数组，v4）优先；Adapter（单值，v3 兼容）
+        $adapterKeys = @()
+        if ($r.ContainsKey('Adapters') -and $null -ne $r.Adapters) {
+            $adapterKeys = @($r.Adapters | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        }
+        elseif ($r.ContainsKey('Adapter')) {
+            $adapterKeys = @([string]$r.Adapter)
+        }
+        if ($adapterKeys.Count -eq 0) { throw "[TestLayout] Root '$key' 缺 Adapter/Adapters" }
+        foreach ($ak in $adapterKeys) {
+            if (-not $adapterMap.ContainsKey($ak)) { throw "[TestLayout] Root '$key' 引用未知 Adapter：$ak" }
+        }
+
+        # 镜像根（v4）：MirrorOf = 被镜像的源码子树前缀（仓库相对，如 Frame / Projects）
+        $mirrorOf = ''
+        if ($r.ContainsKey('MirrorOf')) { $mirrorOf = ([string]$r.MirrorOf).Replace('/', '\').Trim('\') }
+        if ($mirrorOf -and $kind -ne 'Test') { throw "[TestLayout] Root '$key' MirrorOf 仅允许 Test 根" }
+
         $rel = ([string]$r.Path).Replace('/', '\').TrimEnd('\')
         $lane = $(if ($r.ContainsKey('Lane')) { [string]$r.Lane } else { '' })
         if ($kind -eq 'Test' -and [string]::IsNullOrWhiteSpace($lane)) {
             throw "[TestLayout] 测试根 '$key' 缺 Lane（Strict/SpecOnly/Exempt）"
         }
         $node = [pscustomobject]@{
-            Key      = $key
-            Kind     = $kind
-            Path     = $rel
-            AbsPath  = (Join-Path $repo $rel)
-            Adapter  = $adapterKey
-            Lane     = $lane
-            Manifest = $(if ($r.ContainsKey('Manifest')) { [string]$r.Manifest } else { '' })
+            Key       = $key
+            Kind      = $kind
+            Path      = $rel
+            AbsPath   = (Join-Path $repo $rel)
+            Adapter   = $adapterKeys[0]
+            Adapters  = $adapterKeys
+            MirrorOf  = $mirrorOf
+            Lane      = $lane
+            Manifest  = $(if ($r.ContainsKey('Manifest')) { [string]$r.Manifest } else { '' })
         }
         $rootByKey[$key] = $node
         $roots.Add($node)
@@ -347,6 +366,8 @@ function Get-TestLayoutFiles {
 
     foreach ($root in @($Config.Roots)) {
         if (-not (Test-Path -LiteralPath $root.AbsPath)) {
+            # 镜像根是「目标布局声明」：迁移前不存在属正常（不产生噪声告警）；迁移后其余旧根缺失仍告警。
+            if ($root.MirrorOf) { continue }
             Write-Warning "[TestLayout] 根不存在（跳过，WARN 可见化）：$($root.Key) → $($root.AbsPath)"
             continue
         }
@@ -354,8 +375,11 @@ function Get-TestLayoutFiles {
         # 结构扩展（始终）+ 适配器载体扩展（追加）
         $globs = New-Object System.Collections.Generic.List[string]
         foreach ($g in @('*.cs', '*.csproj')) { if (-not $globs.Contains($g)) { $globs.Add($g) } }
-        if ($Config.Adapters.ContainsKey($root.Adapter)) {
-            foreach ($g in @(([string]$Config.Adapters[$root.Adapter].Glob) -split '[;,]')) {
+        $adapterKeys = @($root.Adapters)
+        if ($adapterKeys.Count -eq 0) { $adapterKeys = @([string]$root.Adapter) }
+        foreach ($ak in $adapterKeys) {
+            if (-not $Config.Adapters.ContainsKey($ak)) { continue }
+            foreach ($g in @(([string]$Config.Adapters[$ak].Glob) -split '[;,]')) {
                 $gg = $g.Trim()
                 if ($gg -and -not $globs.Contains($gg)) { $globs.Add($gg) }
             }
@@ -667,15 +691,40 @@ function New-TestLayoutIndex {
         $suffixToFull[$suffix].Add($dir)
     }
 
-    # ---- L0：源码工程目录 → 期望测试目录（容器段压平 / 限定叶名）----
+    # ---- L0：源码工程目录 → 期望测试目录 ----
+    #   · 镜像根（v4）：MirrorOf 子树 1:1 替换 + 叶名 `.Tests`（单候选，无组表/压平）
+    #   · 旧根（v3）：组镜像 + 容器段压平（保留兼容）
     $projectMap = @{}
     foreach ($sd in @($sourceProjectDirs.Keys)) {
         $root = Get-TestLayoutOwningRoot -Config $Config -RelPath $sd -Kind 'Source'
         if ($null -eq $root) { continue }
+
+        $cands = New-Object System.Collections.Generic.List[string]
+        $mirrorRoot = $null
+        foreach ($tr in @($Config.Roots)) {
+            if ($tr.Kind -ne 'Test') { continue }
+            $mp = ([string]$tr.MirrorOf).Trim('\')
+            if ([string]::IsNullOrWhiteSpace($mp)) { continue }
+            if ($sd -ieq $mp -or $sd.StartsWith($mp + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                if ($null -eq $mirrorRoot -or $mp.Length -gt ([string]$mirrorRoot.MirrorOf).Trim('\').Length) { $mirrorRoot = $tr }
+            }
+        }
+
+        # 镜像候选优先（迁移后命中）
+        if ($null -ne $mirrorRoot) {
+            $mp = ([string]$mirrorRoot.MirrorOf).Trim('\')
+            $rel = $(if ($sd -ieq $mp) { '' } else { $sd.Substring($mp.Length + 1) })
+            if ($rel) { $cands.Add($rel + '.Tests') }
+        }
+
+        # 旧布局候选兜底（迁移前命中；迁移后为空集合，不改变结果）
         $policy = 'container-flatten'
         if ($Config.Adapters.ContainsKey($root.Adapter)) { $policy = [string]$Config.Adapters[$root.Adapter].DepthPolicy }
-        $cands = @(Get-TestLayoutTestDirCandidates -SourceRelPath $sd -SourceRootPath $root.Path `
-                -ReverseGroups $Config.ReverseGroups -DepthPolicy $policy)
+        foreach ($lc in @(Get-TestLayoutTestDirCandidates -SourceRelPath $sd -SourceRootPath $root.Path `
+                    -ReverseGroups $Config.ReverseGroups -DepthPolicy $policy)) {
+            if (-not [string]::IsNullOrWhiteSpace($lc) -and -not $cands.Contains($lc)) { $cands.Add($lc) }
+        }
+
         foreach ($c in $cands) {
             if (-not $suffixToFull.ContainsKey($c)) { continue }
             foreach ($full in @($suffixToFull[$c])) {

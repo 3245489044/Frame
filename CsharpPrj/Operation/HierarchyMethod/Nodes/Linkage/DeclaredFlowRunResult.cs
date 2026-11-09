@@ -23,6 +23,9 @@ public readonly record struct DeclaredFlowRunResult(bool Ok, string? Error, stri
     /// <summary>实际执行的步骤集（F4 投影审计；未投影 / 不可用 ⇒ null）。</summary>
     public IReadOnlyList<string>? ExecutedSteps { get; init; }
 
+    /// <summary>失败受控码（如 <c>exec.port-missing</c> / <c>round.identity-missing</c>；成功 / 未归因 ⇒ null）。</summary>
+    public string? ErrorCode { get; init; }
+
     /// <summary>成功结论。</summary>
     public static DeclaredFlowRunResult Committed() => new(true, null, null, null);
 
@@ -36,7 +39,7 @@ public readonly record struct DeclaredFlowRunResult(bool Ok, string? Error, stri
         IReadOnlyList<NodeExecutionRecord>? outputs, IReadOnlyList<string>? executedSteps)
         => new(true, null, null, null) { Outputs = outputs, ExecutedSteps = executedSteps };
 
-    /// <summary>失败结论（归因逐字携带，供诊断可见化）。</summary>
-    public static DeclaredFlowRunResult Failed(string? error, string? errorStep, string? errorClass)
-        => new(false, error, errorStep, errorClass);
+    /// <summary>失败结论（归因逐字携带，供诊断可见化）；<paramref name="errorCode"/> 为失败受控码（可空）。</summary>
+    public static DeclaredFlowRunResult Failed(string? error, string? errorStep, string? errorClass, string? errorCode = null)
+        => new(false, error, errorStep, errorClass) { ErrorCode = errorCode };
 }

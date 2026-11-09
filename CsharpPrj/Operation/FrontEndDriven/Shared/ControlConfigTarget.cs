@@ -104,16 +104,8 @@ namespace FrontEndDriven.Shared
                 return EvaluateHasField(entry.Property, entry.Accessor(_config), _config, fieldName);
             }
 
-            var fallbackProp = typeof(ControlConfig).GetProperty(fieldName,
-                System.Reflection.BindingFlags.Public |
-                System.Reflection.BindingFlags.Instance |
-                System.Reflection.BindingFlags.IgnoreCase);
-
-            if (fallbackProp != null)
-            {
-                return EvaluateHasField(fallbackProp, fallbackProp.GetValue(_config), _config, fieldName);
-            }
-
+            // 与 GetFieldValue 同口径：AccessorCache 覆盖 ControlConfig 全部 public 属性（IgnoreCase），
+            // 未命中即属性不存在——不再保留第二条 GetProperty 反射兜底。
             return false;
         }
 

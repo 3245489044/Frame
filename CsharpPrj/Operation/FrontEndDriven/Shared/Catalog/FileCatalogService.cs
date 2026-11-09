@@ -16,7 +16,7 @@ public static class FileCatalogService
     /// <summary>解析目录根（Dir 相对项目根，或绝对；空→框架模板根）。</summary>
     public static string? ResolveRoot(FileCatalogSpec? spec)
     {
-        var dir = string.IsNullOrWhiteSpace(spec?.Dir) ? UiPathManager.GetTemplatesRoot() : spec!.Dir!;
+        var dir = CatalogRootPolicy.Resolve(spec?.Dir);
         if (Path.IsPathRooted(dir))
             return Directory.Exists(dir) ? Path.GetFullPath(dir) : null;
         var root = UiPathManager.GetProjectRoot();
@@ -59,9 +59,10 @@ public static class FileCatalogService
             {
                 try
                 {
-                    // 允许 JSONC（// 注释），支持模板内以注释标注批处理参数
-                    var docOpts = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip };
-                    using var doc = JsonDocument.Parse(File.ReadAllText(file), docOpts);
+                    // 允许 JSONC（// 注释）与尾随逗号：选项复用 Plate.JsonMethod 单一实现，
+                    // 与命令执行侧的容错口径一致（否则会出现「列表不可见但可加载」）。
+                    using var doc = JsonDocument.Parse(File.ReadAllText(file),
+                        Plate.JsonMethod.Utilities.JsonTolerantReader.Tolerant);
                     if (doc.RootElement.ValueKind == JsonValueKind.Object)
                     {
                         var o = doc.RootElement;

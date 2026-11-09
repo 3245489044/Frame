@@ -1,74 +1,48 @@
 
 #nullable enable
 using System;
-using System.Collections.Generic;
-using System.Reflection;
 using ECS.Core;
-using ECS.Bridge;
 using FrameworkAbstractions.ECS;
+using Modules.ComponentData.Enhanced;
 
 namespace FrontEndDriven.ComponentDataIntegration;
 
+/// <summary>
+/// IComponentEventSource 薄适配：组件读取与事件转发统一委托既有
+/// <see cref="EntityManagerEventSource"/>（ConcurrentDictionary 缓存），不再维护第二套反射/缓存实现。
+/// 保留本公开类型的既有签名，避免调用方与 PublicApi 基线漂移。
+/// </summary>
 public sealed class EntityManagerEventSourceAdapter : IComponentEventSource
 {
-    private readonly EntityManager _entityManager;
+    private readonly EntityManagerEventSource _inner;
 
     public EntityManagerEventSourceAdapter(EntityManager entityManager)
     {
-        _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
+        if (entityManager is null) throw new ArgumentNullException(nameof(entityManager));
+        _inner = new EntityManagerEventSource(entityManager);
     }
 
     public event Action<Entity, Type>? ComponentAdded
     {
-        add => _entityManager.ComponentAdded += value;
-        remove => _entityManager.ComponentAdded -= value;
+        add => _inner.ComponentAdded += value!;
+        remove => _inner.ComponentAdded -= value!;
     }
 
     public event Action<Entity, Type>? ComponentRemoved
     {
-        add => _entityManager.ComponentRemoved += value;
-        remove => _entityManager.ComponentRemoved -= value;
+        add => _inner.ComponentRemoved += value!;
+        remove => _inner.ComponentRemoved -= value!;
     }
 
     public event Action<Entity, Type, object?, object>? ComponentUpdated
     {
-        add => _entityManager.ComponentUpdated += value;
-        remove => _entityManager.ComponentUpdated -= value;
-    }
-
-    private readonly Dictionary<Type, Func<object, Entity, object>> _getComponentCache = new();
-
-    private Func<object, Entity, object> CreateGetComponentFunc(Type componentType)
-    {
-        var method = typeof(EntityManager).GetMethod("GetComponent")
-            ?? throw new InvalidOperationException("EntityManager.GetComponent 方法未找到");
-        var genericMethod = method.MakeGenericMethod(componentType);
-
-        var instanceParam = System.Linq.Expressions.Expression.Parameter(typeof(object), "instance");
-        var entityParam = System.Linq.Expressions.Expression.Parameter(typeof(Entity), "entity");
-        var call = System.Linq.Expressions.Expression.Call(
-            System.Linq.Expressions.Expression.Convert(instanceParam, typeof(EntityManager)),
-            genericMethod,
-            entityParam);
-        var lambda = System.Linq.Expressions.Expression.Lambda<Func<object, Entity, object>>(
-            System.Linq.Expressions.Expression.Convert(call, typeof(object)),
-            instanceParam, entityParam);
-        return lambda.Compile();
+        add => _inner.ComponentUpdated += value!;
+        remove => _inner.ComponentUpdated -= value!;
     }
 
     public T GetComponent<T>(Entity entity) where T : struct
-    {
-        if (!_getComponentCache.TryGetValue(typeof(T), out var func))
-        {
-            func = CreateGetComponentFunc(typeof(T));
-            _getComponentCache[typeof(T)] = func;
-        }
-        return (T)func(_entityManager, entity);
-    }
+        => _inner.GetComponent<T>(entity);
 
     public bool IsEntityValid(Entity entity)
-    {
-        return _entityManager.IsEntityValid(entity);
-    }
+        => _inner.IsEntityValid(entity);
 }
-

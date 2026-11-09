@@ -8,7 +8,6 @@ using FrontEndDriven.ProductionConsole.Assistant;
 using FrontEndDriven.Shared.Catalog;
 using Modules.Registry;
 using TConfig;
-using UiPathManager = FrontEndDriven.Shared.Utils.PathManager;
 
 namespace FrontEndDriven;
 
@@ -113,7 +112,7 @@ public static class UiJsonAssistLibrary
         try
         {
             return FileCatalogService.LoadText(
-                new FileCatalogSpec { Dir = UiPathManager.GetAgentRunTemplatesRoot() }, id);
+                new FileCatalogSpec { Dir = FrontEndDriven.Shared.Catalog.CatalogRootPolicy.Resolve(null) }, id);
         }
         catch (Exception ex)
         {

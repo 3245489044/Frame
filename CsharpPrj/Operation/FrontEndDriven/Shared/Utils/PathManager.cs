@@ -1,19 +1,16 @@
 
-using System.Reflection;
-using System.Text.Json;
-using CommandFramework.Utilities;
-using FrontEndDriven.Diagnostics;
-
 namespace FrontEndDriven.Shared.Utils;
 
+/// <summary>
+/// FrontEndDriven 侧路径门面（保留 public 签名）：项目根 / framework.config.json 路径覆盖 /
+/// 日志与诊断路径一律转发 <see cref="global::PathManager.FileDrivenPaths"/>（唯一定义处）。
+/// 本类只保留 FrontEndDriven 专属的派生路径（AgentRun 模板库、FDE 日志模板位置、构建输出子目录）。
+/// </summary>
 public static class PathManager
 {
-
-    private static string? _cachedProjectRoot;
-    private static PathConfig? _cachedPathConfig;
-    private static readonly object _cacheLock = new();
-
-
+    // 兼容声明：PublicApiAdditive 门禁按「行」采集 public 访问器签名（不区分宿主类型可见性），
+    // 该 DTO 的声明行已进入 Baselines\PublicApi.json。路径解析逻辑已全部下沉
+    // FileDrivenPaths（本类不再读写此 DTO），仅保留签名以免制造假回归。
     private sealed class PathConfig
     {
         public string ProjectRoot { get; set; } = "";
@@ -47,119 +44,35 @@ public static class PathManager
         public string DiagnosticsConfig { get; set; } = "Projects/FileDriven/DiagnosticsConfig";
     }
 
-
     public static string GetProjectRoot()
-    {
-        if (_cachedProjectRoot != null)
-            return _cachedProjectRoot;
-
-        lock (_cacheLock)
-        {
-            if (_cachedProjectRoot != null)
-                return _cachedProjectRoot;
-
-            // Published 模式：Runtime 根即逻辑根，禁止向上命中源码仓（D3）。
-            if (global::PathManager.RuntimeLayout.IsPublished)
-            {
-                _cachedProjectRoot = global::PathManager.RuntimeLayout.Root;
-                return _cachedProjectRoot;
-            }
-
-            var config = LoadPathConfigInternal();
-            if (!string.IsNullOrEmpty(config?.ProjectRoot) && Directory.Exists(config.ProjectRoot))
-            {
-                _cachedProjectRoot = config.ProjectRoot;
-                return _cachedProjectRoot;
-            }
-
-            var assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-            if (assemblyDir != null)
-            {
-                var root = FindProjectRootUpward(assemblyDir);
-                if (root != null)
-                {
-                    _cachedProjectRoot = root;
-                    return root;
-                }
-            }
-
-            var cwd = Directory.GetCurrentDirectory();
-            var rootFromCwd = FindProjectRootUpward(cwd);
-            if (rootFromCwd != null)
-            {
-                _cachedProjectRoot = rootFromCwd;
-                return rootFromCwd;
-            }
-
-            // 移除 StackTrace 调用帧兜底（脆弱运行时技巧 + 空 catch 吞异常）——cwd 为最终回退
-            _cachedProjectRoot = cwd;
-            return cwd;
-        }
-    }
+        => global::PathManager.FileDrivenPaths.GetProjectRoot();
 
     public static void ResetProjectRootCache()
-    {
-        lock (_cacheLock)
-        {
-            _cachedProjectRoot = null;
-            _cachedPathConfig = null;
-        }
-    }
+        => global::PathManager.FileDrivenPaths.ResetCache();
 
     public static void ReloadConfig()
-    {
-        lock (_cacheLock)
-        {
-            _cachedPathConfig = null;
-            _cachedProjectRoot = null;
-        }
-    }
-
+        => global::PathManager.FileDrivenPaths.ResetCache();
 
     public static string GetFileDrivenRoot()
-    {
-        var config = GetPathConfig();
-        if (!string.IsNullOrEmpty(config?.FileDrivenRoot))
-            return ResolveAbsolute(config.FileDrivenRoot);
-
-        return Path.Combine(GetProjectRoot(), "FileDriven");
-    }
+        => global::PathManager.FileDrivenPaths.GetFileDrivenRoot();
 
     public static string GetDrivenConfigDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.DrivenConfig ?? "FileDriven/DrivenConfig");
-    }
+        => global::PathManager.FileDrivenPaths.GetDrivenConfigDir();
 
     public static string GetJsonConfigDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.JsonConfig ?? "FileDriven/DrivenConfig/JsonConfig");
-    }
+        => global::PathManager.FileDrivenPaths.GetJsonConfigDir();
 
     public static string GetScriptsDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.Scripts ?? "FileDriven/DrivenConfig/Scripts");
-    }
+        => global::PathManager.FileDrivenPaths.GetScriptsDir();
 
     public static string GetWorkFlowDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.Workflow ?? "FileDriven/DrivenConfig/WorkFlow");
-    }
+        => global::PathManager.FileDrivenPaths.GetWorkFlowDir();
 
     public static string GetTempletConfigDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.TempletConfig ?? "FileDriven/DrivenConfig/TempletConfig");
-    }
+        => global::PathManager.FileDrivenPaths.GetTempletConfigDir();
 
     public static string GetTemplatesRoot()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.Templates ?? "FileDriven/DrivenConfig/Templates");
-    }
+        => global::PathManager.FileDrivenPaths.GetTemplatesRoot();
 
     /// <summary>Agent 运行时请求体模板库根：Ui_*Catalog 的约定扫描根。模板按动作分类存放于
     /// AgentRun 子目录，id = 分类/文件名（Templates 根下仅此一个模板库目录，另含 styles.json 样式文件非模板）。</summary>
@@ -167,41 +80,22 @@ public static class PathManager
         => Path.Combine(GetTemplatesRoot(), "AgentRun");
 
     public static string GetConfigsDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.Configs ?? "FileDriven/DrivenConfig/Configs");
-    }
+        => global::PathManager.FileDrivenPaths.GetConfigsDir();
 
     public static string GetUsingsDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.Usings ?? "FileDriven/DrivenConfig/Usings");
-    }
-
+        => global::PathManager.FileDrivenPaths.GetUsingsDir();
 
     public static string GetLogMessagesFilePath()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.LogMessages ?? "FileDriven/filedriven_log_messages.json");
-    }
+        => global::PathManager.FileDrivenPaths.GetLogMessagesFilePath();
 
     public static string GetLogFilterConfigPath()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.LogFilterConfig ?? "FileDriven/LogFilterConfig.json");
-    }
-
+        => global::PathManager.FileDrivenPaths.GetLogFilterConfigPath();
 
     public static string GetBuildOutputRoot()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.BuildOutput ?? "FileDriven/BuildOutput");
-    }
+        => global::PathManager.FileDrivenPaths.GetBuildOutputRoot();
 
     public static string GetProjectBuildOutput(string projectName, string configuration = "Debug")
-    {
-        return Path.Combine(GetBuildOutputRoot(), configuration, projectName);
-    }
+        => Path.Combine(GetBuildOutputRoot(), configuration, projectName);
 
     public static string GetLauncherOutputDir()
     {
@@ -215,10 +109,7 @@ public static class PathManager
     }
 
     public static string GetLauncherExePath()
-    {
-        return Path.Combine(GetLauncherOutputDir(), "FileDriven.Launcher.exe");
-    }
-
+        => Path.Combine(GetLauncherOutputDir(), "FileDriven.Launcher.exe");
 
     public static string GetAbstractionsDir() =>
         Path.Combine(GetFileDrivenRoot(), "FileDriven.Abstractions");
@@ -247,35 +138,20 @@ public static class PathManager
     public static string GetUtilitiesDir() =>
         Path.Combine(GetFileDrivenRoot(), "FileDriven.Utilities");
 
-
     public static string GetFrameworkConfigPath()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.FrameworkConfig ?? "FileDriven/framework.config.json");
-    }
-
+        => global::PathManager.FileDrivenPaths.GetFrameworkConfigPath();
 
     public static string GetDiagnosticsConfigDir()
-    {
-        var config = GetPathConfig();
-        return ResolveAbsolute(config?.DiagnosticsConfig ?? "FileDriven/DiagnosticsConfig");
-    }
+        => global::PathManager.FileDrivenPaths.GetDiagnosticsConfigDir();
 
     public static string GetCategoryAliasesPath()
-    {
-        return Path.Combine(GetDiagnosticsConfigDir(), "category-aliases.json");
-    }
+        => Path.Combine(GetDiagnosticsConfigDir(), "category-aliases.json");
 
     public static string GetLogCategoriesPath()
-    {
-        return Path.Combine(GetDiagnosticsConfigDir(), "log-categories.json");
-    }
+        => Path.Combine(GetDiagnosticsConfigDir(), "log-categories.json");
 
     public static string GetDiagnosticsSettingsPath()
-    {
-        return Path.Combine(GetDiagnosticsConfigDir(), "diagnostics-settings.json");
-    }
-
+        => global::PathManager.FileDrivenPaths.GetDiagnosticsSettingsPath();
 
     public static string GetFrontEndDrivenLogMessagesPath()
     {
@@ -284,157 +160,5 @@ public static class PathManager
                 "CsharpPrj", "Operation", "FrontEndDriven", "fde_log_messages.json");
 
         return Path.Combine(GetProjectRoot(), "CsharpPrj", "Operation", "FrontEndDriven", "fde_log_messages.json");
-    }
-
-
-    private static PathConfig? GetPathConfig()
-    {
-        if (_cachedPathConfig != null)
-            return _cachedPathConfig;
-
-        return LoadPathConfigInternal();
-    }
-
-    private static PathConfig? LoadPathConfigInternal()
-    {
-        try
-        {
-            var configPath = FindFrameworkConfigPath();
-            if (configPath == null || !File.Exists(configPath))
-                return null;
-
-            var json = File.ReadAllText(configPath);
-            using var doc = JsonDocument.Parse(json);
-            var pathsElement = doc.RootElement.TryGetProperty("paths", out var p) ? p : default;
-
-            if (pathsElement.ValueKind != JsonValueKind.Object)
-                return null;
-
-            var config = new PathConfig();
-
-            // 表驱动：paths 元素键 → PathConfig 字段 setter（消除 13 段重复 if TryGetProperty 复制粘贴）
-            var pathSetters = new (string Key, Action<string> Setter)[]
-            {
-                ("projectRoot", v => config.ProjectRoot = v),
-                ("fileDrivenRoot", v => config.FileDrivenRoot = v),
-                ("drivenConfig", v => config.DrivenConfig = v),
-                ("jsonConfig", v => config.JsonConfig = v),
-                ("scripts", v => config.Scripts = v),
-                ("workflow", v => config.Workflow = v),
-                ("templetConfig", v => config.TempletConfig = v),
-                ("templates", v => config.Templates = v),
-                ("configs", v => config.Configs = v),
-                ("usings", v => config.Usings = v),
-                ("logMessages", v => config.LogMessages = v),
-                ("logFilterConfig", v => config.LogFilterConfig = v),
-                ("frameworkConfig", v => config.FrameworkConfig = v),
-                ("buildOutput", v => config.BuildOutput = v),
-                ("diagnosticsConfig", v => config.DiagnosticsConfig = v)
-            };
-
-            foreach (var (key, setter) in pathSetters)
-            {
-                // JsonValueKind.String 的 GetString() 恒非 null，直接覆写（等价旧逐字段语义）
-                if (pathsElement.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.String)
-                    setter(prop.GetString() ?? string.Empty);
-            }
-
-            _cachedPathConfig = config;
-            return config;
-        }
-        catch (Exception ex)
-        {
-            // R5 修复：空 catch 显式化——配置解析失败仅记日志并返回 null（调用方回退默认路径）
-            FrontEndDrivenLog.Log("PathManager_LoadConfig_failed",
-                new { error = ex.Message, exceptionType = ex.GetType().Name });
-            return null;
-        }
-    }
-
-    private static string? FindFrameworkConfigPath()
-    {
-        if (global::PathManager.RuntimeLayout.IsPublished)
-            return global::PathManager.RuntimeLayout.FrameworkConfigPath;
-
-        var assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-        if (assemblyDir != null)
-        {
-            // 新 Main 拓扑：framework.config.json 现位于 Main\Projects\FileDriven（FileDriven 拆分进 Projects 子模块，
-            // 从 FrontEndDriven 所在 Frame 子树向上回溯找不到，故显式按 Main 根定位）。
-            var mainRoot = FindMainRepoRoot(assemblyDir);
-            if (mainRoot != null)
-            {
-                var inRepo = Path.Combine(mainRoot, "Projects", "FileDriven", "framework.config.json");
-                if (File.Exists(inRepo)) return inRepo;
-            }
-
-            var found = FindFileUpward(assemblyDir, "framework.config.json");
-            if (found != null) return found;
-        }
-
-        var cwd = Directory.GetCurrentDirectory();
-        var fromCwd = FindFileUpward(cwd, "framework.config.json");
-        if (fromCwd != null) return fromCwd;
-
-        return null;
-    }
-
-    private static string ResolveAbsolute(string relativePath)
-    {
-        var resolved = global::PathManager.RuntimeLayout.ResolveToken(relativePath);
-        if (Path.IsPathRooted(resolved))
-            return resolved;
-
-        return Path.GetFullPath(Path.Combine(GetProjectRoot(), resolved.Replace('/', Path.DirectorySeparatorChar)));
-    }
-
-    private static string? FindFileUpward(string startPath, string fileName)
-    {
-        if (string.IsNullOrEmpty(startPath)) return null;
-
-        var current = startPath;
-        while (!string.IsNullOrEmpty(current))
-        {
-            var candidate = Path.Combine(current, fileName);
-            if (File.Exists(candidate))
-                return candidate;
-
-            var parent = Path.GetDirectoryName(current);
-            if (parent == current || parent == null) break;
-            current = parent;
-        }
-
-        return null;
-    }
-
-    private static string? FindProjectRootUpward(string startPath)
-    {
-        // 优先 Main 仓库根（统一包含 Projects/Frame 的目录 = 各相对路径单一基准；子模块就近 .git 会造成 Frame 误判）
-        var main = FindMainRepoRoot(startPath);
-        if (main != null)
-            return main;
-
-        // 旧布局/单仓兜底：就近 git 根（遗留，防布局回退回归）
-        return ProjectRootLocator.FindRootUpward(startPath);
-    }
-
-    /// <summary>自 startPath 向上，返回首个同时含 Projects 与 Frame\CsharpPrj 的目录（= Main 仓库根）；未找到返回 null。
-    /// 用目录特征而非 .git 锚定，避免 Frame/Projects 子模块就近命中造成根漂移。</summary>
-    private static string? FindMainRepoRoot(string startPath)
-    {
-        if (string.IsNullOrEmpty(startPath)) return null;
-        var current = startPath;
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (Directory.Exists(Path.Combine(current, "Projects"))
-                && Directory.Exists(Path.Combine(current, "Frame", "CsharpPrj")))
-                return current;
-
-            var parent = Directory.GetParent(current)?.FullName;
-            if (parent == null || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
-                break;
-            current = parent;
-        }
-        return null;
     }
 }

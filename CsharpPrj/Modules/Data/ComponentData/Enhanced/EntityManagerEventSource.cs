@@ -5,7 +5,8 @@ using System.Collections.Concurrent;
 
 namespace Modules.ComponentData.Enhanced
 {
-    internal class EntityManagerEventSource : IComponentEventSource
+    /// <summary>IComponentEventSource 的既有实现：组件读写 + 事件转发。</summary>
+    public class EntityManagerEventSource : IComponentEventSource
     {
         private readonly EntityManager _em;
         private static readonly ConcurrentDictionary<Type, Func<EntityManager, Entity, object>> _getComponentDelegates = new();

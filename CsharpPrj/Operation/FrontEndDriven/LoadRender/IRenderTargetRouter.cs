@@ -51,8 +51,8 @@ public sealed class RenderTargetRouter : IRenderTargetRouter
     /// <summary>主内容容器名（Content 宿主；与 UIControlNames.ContentContainer 同值，FrontEndDriven 不引用应用层常量）。</summary>
     private const string ContentContainerHostKey = "contentContainer";
 
-    /// <summary>主内容 scope 名（contentContainer 绑定 scope 反查失败时的回退字面量）。</summary>
-    private const string ContentScopeFallback = "Content";
+    /// <summary>主内容 scope 名（contentContainer 绑定 scope 反查失败时的回退字面量；同程序集唯一来源）。</summary>
+    internal const string ContentScopeFallback = "Content";
 
     private readonly HostMountService _hostMount;
 

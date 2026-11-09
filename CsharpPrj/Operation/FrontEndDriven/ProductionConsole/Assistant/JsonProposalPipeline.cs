@@ -25,11 +25,8 @@ public static class JsonProposalPipeline
         if (string.IsNullOrWhiteSpace(text)) return null;
         try
         {
-            var node = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
+            // 容错解析选项复用 Plate.JsonMethod 单一实现（注释跳过 + 允许尾随逗号）
+            var node = JsonNode.Parse(text, documentOptions: Plate.JsonMethod.Utilities.JsonTolerantReader.Tolerant);
             return node as JsonObject;
         }
         catch (JsonException)

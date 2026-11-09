@@ -7,7 +7,6 @@ using System.Linq;
 using FrontEndDriven.Shared.Catalog;
 using Strategy.Catalog.Model;
 using Strategy.Catalog.Ports;
-using UiPathManager = FrontEndDriven.Shared.Utils.PathManager;
 
 namespace FrontEndDriven.Catalog;
 
@@ -36,9 +35,9 @@ public sealed class TemplateCatalogSource : ICatalogSource
     /// <inheritdoc />
     public IReadOnlyList<CatalogAxis> Axes { get; } = new[] { CatalogAxis.Of(FolderAxisId, "分类") };
 
-    /// <summary>默认扫描根 = Agent 请求体模板库。</summary>
+    /// <summary>默认扫描根 = Agent 请求体模板库（统一走 <see cref="CatalogRootPolicy"/> 的可覆盖入口）。</summary>
     private static FileCatalogSpec Spec()
-        => new() { Dir = UiPathManager.GetAgentRunTemplatesRoot() };
+        => new() { Dir = CatalogRootPolicy.Resolve(null) };
 
     /// <summary>目录条目（扫描 + 稳定排序；真源 = <see cref="FileCatalogService"/>）。</summary>
     public static IReadOnlyList<FileCatalogEntry> Entries()

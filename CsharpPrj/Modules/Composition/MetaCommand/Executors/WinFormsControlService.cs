@@ -28,21 +28,9 @@ namespace Modules.Common.WinForms
             // 必填端口（T）：控件值服务由装配点显式提供；无参构造是组件自装配的唯一入口。
             _valueService = valueService ?? throw new ArgumentNullException(nameof(valueService));
 
-            // 事件名映射（BindEvent 用）保留原语义；控件值适配器不再在此注册（契约层统一）
-            RegisterEventMapping("click", "Click");
-            RegisterEventMapping("doubleclick", "DoubleClick");
-            RegisterEventMapping("textchanged", "TextChanged");
-            RegisterEventMapping("checkedchanged", "CheckedChanged");
-            RegisterEventMapping("selectedindexchanged", "SelectedIndexChanged");
-            RegisterEventMapping("valuechanged", "ValueChanged");
-            RegisterEventMapping("selectedvaluechanged", "SelectedValueChanged");
-            RegisterEventMapping("enter", "Enter");
-            RegisterEventMapping("leave", "Leave");
-            RegisterEventMapping("keypress", "KeyPress");
-            RegisterEventMapping("keydown", "KeyDown");
-            RegisterEventMapping("keyup", "KeyUp");
-            RegisterEventMapping("mouseclick", "MouseClick");
-            RegisterEventMapping("mousedoubleclick", "MouseDoubleClick");
+            // 事件名映射（BindEvent 用）由 TConfig 事件词表单点提供，避免与 EventHelper 两套词表漂移
+            foreach (var (lowerName, pascalName) in TConfig.ControlEventVocabulary.Entries)
+                RegisterEventMapping(lowerName, pascalName);
         }
 
         protected override TConfig.Controls.IControlService ValueService => _valueService;

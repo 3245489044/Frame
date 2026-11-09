@@ -28,8 +28,10 @@ public static class SurfaceLightPointer
     public static float SpecBoost => _specBoost;
 
     /// <summary>
-    /// HTML 载体本地读指针的**显式豁免开关**（声明令牌 <c>light_pointer_html_local</c>，默认关闭）。
+    /// HTML 载体本地读指针的**显式豁免开关**（声明令牌 <c>light_pointer_html_local</c>，声明默认开启）。
     /// <para>开启后页面内 JS 只读位置；光数学/发布仍由 C# 单源。关闭时不得注册任何页面鼠标监听。</para>
+    /// <para>默认开启的原因（A6 实测）：WebView2 吞掉父窗体 MouseMove，应用级 message filter 同样收不到
+    /// （formMoves=0/filterMoves=0），C# 单源在页面内恒为空。关闭方式：令牌置 0 并重新生成 surface.generated.json。</para>
     /// </summary>
     public static bool HtmlLocalRead => _htmlLocalRead;
 
@@ -48,7 +50,7 @@ public static class SurfaceLightPointer
         _specBoost = Math.Clamp(specBoost, 0f, 1f);
     }
 
-    /// <summary>配置 HTML 载体本地读开关（默认 false）。</summary>
+    /// <summary>配置 HTML 载体本地读开关（声明默认开启；0 = 完全回滚）。</summary>
     /// <param name="enabled">true = 允许页面内 JS 读位置（显式豁免）。</param>
     public static void ConfigureHtmlLocal(bool enabled) => _htmlLocalRead = enabled;
 

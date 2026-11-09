@@ -181,7 +181,8 @@ public static class SkinAppearanceInstaller
         }
         SurfaceLightPointer.Configure(pointerWeight, pointerSigma, pointerBoost);
 
-        // HTML 载体本地读指针（显式豁免）：默认关闭；只有令牌为 1 才允许页面内 mousemove。
+        // HTML 载体本地读指针（显式豁免）：声明默认 1（WebView2 吞掉父窗体 MouseMove，C# 单源在页面内恒空）；
+        // 令牌为 0 即回滚到「不注入脚本、不生成 --sl-pointer-*」。
         var htmlLocal = SurfaceLightPointer.HtmlLocalRead;
         if (tokens.TryGetValue("light_pointer_html_local", out var htmlText)
             && int.TryParse(htmlText, System.Globalization.NumberStyles.Integer,

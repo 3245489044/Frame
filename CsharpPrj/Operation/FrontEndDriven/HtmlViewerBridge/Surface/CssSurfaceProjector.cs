@@ -84,7 +84,32 @@ public static class CssSurfaceProjector
         }
 
         var tokens = bundle.Tokens.Count > 0 ? bundle.Tokens : null;
-        return ProjectMaterials(materials, tokens, light is { HasValue: true } ? light : null);
+        // 指针光与环境光帧解耦：无帧的「仅指针」态 HasValue=false，但指针成员仍必须交给材质投影；
+        // 环境段由 ProjectMaterials 内的 HasValue 门禁保持不落笔（不伪造环境光）。
+        return ProjectMaterials(materials, tokens, light is { } state && (state.HasValue || HasPointer(state)) ? state : null);
+    }
+
+    /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>
+    private static bool HasPointer(SurfaceLightState state) => TryPointerMember(state, out _, out _);
+
+    /// <summary>
+    /// 指针成员（屏幕 DIP）：权重与半径**只从发射体读**，不依赖载体局部投影（ForCard 会改写明暗）。
+    /// <para>这是 CSS 侧对指针成员的唯一取值点；页面只写位置（<c>--sl-pointer-x/y</c>），不参与光数学。</para>
+    /// </summary>
+    private static bool TryPointerMember(SurfaceLightState? light, out float weight, out float radius)
+    {
+        weight = 0f;
+        radius = 0f;
+        if (light is not { Emitters: { Count: > 0 } emitters }) return false;
+        for (var i = 0; i < emitters.Count; i++)
+        {
+            var emitter = emitters[i];
+            if (emitter.Kind != SurfaceLightEmitterKind.Pointer) continue;
+            weight = emitter.Weight;
+            radius = emitter.RadiusDips;
+            return weight > 0f && radius > 0f;
+        }
+        return false;
     }
 
     /// <summary>采样 → 载体窄视图（null/无值 ⇒ null，不伪装动态光）。</summary>
@@ -103,7 +128,8 @@ public static class CssSurfaceProjector
         var emittedSlots = new HashSet<string>(StringComparer.Ordinal);
         var spectral = new List<string>();
 
-        if (light is { } lightState) builder.Rule(":root", LightVariables(lightState));
+        // 仅指针态（HasValue=false）不得发布环境光变量（不伪装环境光）；材质内的指针成员分支照常投影。
+        if (light is { HasValue: true } lightState) builder.Rule(":root", LightVariables(lightState));
 
         // 页场：令牌开关打开时，HTML 宿主自身承载与 WinForms 同一套渐变/径向光/丝带。
         // 声明表只构造一次（原实现同一调用内重复构造 3 次）。
@@ -333,18 +359,20 @@ public static class CssSurfaceProjector
                 backgroundAttachments.Add("fixed");
 
                 // 指针光：光源集合的第二成员（仅在显式豁免开关打开时投影）。
-                // 位置由页面内 33ms 节流 mousemove 写入 --sl-pointer-x/y（只读位置，不参与光数学）；
+                // 与环境帧解耦：只看指针成员是否存在（HasValue 可为 false）；位置由页面内 33ms 节流
+                // mousemove 写入 --sl-pointer-x/y（只读位置，不参与光数学），权重/半径/色只来自 C# 单源成员。
                 // 开关关闭时不生成任何 --sl-pointer-* 声明，也不注册页面监听（无隐形旁路）。
                 if (SurfaceLightPointer.HtmlLocalRead
-                    && light is { HasValue: true, PointerWeight: > 0f, PointerRadiusDips: > 0f } pointerLight)
+                    && light is { } pointerLight
+                    && TryPointerMember(pointerLight, out var pointerWeight, out var pointerRadius))
                 {
                     var pointerPeak = (int)Math.Round(
                         SurfaceShadingMath.SheenPeak(90f, sheen.Strength, pointerLight.Specular, 1f)
-                        * pointerLight.PointerWeight);
+                        * pointerWeight);
                     if (pointerPeak > 0)
                     {
                         declarations.Add(Pair("--sl-pointer-r",
-                            CssValue.Px(pointerLight.PointerRadiusDips * spotRadiusFactor)));
+                            CssValue.Px(pointerRadius * spotRadiusFactor)));
                         declarations.Add(Pair("--sl-pointer-color",
                             SurfaceColor.ToCssHexCompact((pointerPeak << 24) | (sheen.Argb & 0x00FFFFFF))));
                         // 默认把圆心放到视口外：页面尚未收到 mouseMove 时不显示指针光。

@@ -11,7 +11,6 @@ namespace CallCenter.Mcp;
 public sealed class McpClientConnection : IMcpToolClient
 {
     private const string DefaultNodePath = "node";
-    private const int RequestTimeoutSeconds = 60;
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
 
@@ -74,19 +73,42 @@ public sealed class McpClientConnection : IMcpToolClient
     }
 
     /// <inheritdoc />
-    public async Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
+    public Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
+        => CallToolAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, ct);
+
+    /// <inheritdoc />
+    public async Task<McpCallResponse> CallToolAsync(
+        string toolName,
+        string? argumentsJson,
+        IProgress<McpProgress>? progress,
+        DateTimeOffset? deadlineUtc,
+        CancellationToken ct = default)
     {
         EnsureConnected();
+
+        // 截止单源：只消费宿主给定 deadline（不再自造 60s 常量）。
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(RequestTimeoutSeconds));
+        if (deadlineUtc is { } deadline)
+        {
+            var remaining = deadline - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                throw new OperationCanceledException($"deadline-exceeded:{toolName}", cts.Token);
+            cts.CancelAfter(remaining);
+        }
 
         var args = McpProtocol.ParseArguments(argumentsJson);
-        var response = await _client!.CallToolAsync(toolName, args, cancellationToken: cts.Token).ConfigureAwait(false);
+        var response = await _client!.CallToolAsync(
+                toolName, args, CallCenterHttpMcpClient.ToSdkProgress(progress), cancellationToken: cts.Token)
+            .ConfigureAwait(false);
 
         var text = McpProtocol.ExtractText(response.Content);
+        var (view, structured, fellBack) = McpProtocol.ExtractStructured(text, response.StructuredContent);
+        if (fellBack && !string.IsNullOrWhiteSpace(view))
+            McpProtocolTrace.StructuredFallback(toolName);
+
         return response.IsError == true
-            ? McpCallResponse.Fail(string.IsNullOrWhiteSpace(text) ? $"调用 '{toolName}' 失败（MCP isError）" : text)
-            : McpCallResponse.Ok(string.IsNullOrWhiteSpace(text) ? "null" : text);
+            ? McpCallResponse.Fail(string.IsNullOrWhiteSpace(view) ? $"调用 '{toolName}' 失败（MCP isError）" : view, structured)
+            : McpCallResponse.Ok(string.IsNullOrWhiteSpace(view) ? "null" : view, structured);
     }
 
     /// <summary>

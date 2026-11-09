@@ -61,4 +61,41 @@ public static class McpProtocol
 
         return parts.Count > 0 ? string.Join(Environment.NewLine, parts) : json;
     }
+
+    /// <summary>
+    /// 结构化结果提取单源（INV-5）：<c>StructuredContent</c> 优先 → <c>text</c> 可解析 JSON → 原样文本。
+    /// <para>返回 <c>FellBackToText=true</c> 表示结构化面缺失且文本不可解析（调用方须可见化 <c>structured_fallback</c>，禁静默）。</para>
+    /// </summary>
+    /// <param name="text">文本视图（可空）。</param>
+    /// <param name="structured">结构化内容（SDK <c>CallToolResult.StructuredContent</c>）。</param>
+    public static (string Text, string? StructuredJson, bool FellBackToText) ExtractStructured(
+        string? text, JsonElement? structured)
+    {
+        if (structured is { } value
+            && value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            var raw = value.GetRawText();
+            return (string.IsNullOrWhiteSpace(text) ? raw : text!, raw, false);
+        }
+
+        var json = TryParseJson(text);
+        return (text ?? string.Empty, json, json is null);
+    }
+
+    /// <summary>文本可解析为 JSON ⇒ 返回紧凑 JSON；否则 null（不抛）。</summary>
+    public static string? TryParseJson(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text!);
+            return doc.RootElement.GetRawText();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 }

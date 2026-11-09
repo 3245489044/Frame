@@ -2465,8 +2465,19 @@
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '委派入口（D1–D5）：tool-face 声明轨/面→轨/模型暴露 / TrackFactories 恰 1 处 / ToolCatalogCore 可见 / ITaskAwaitPort 同步等待 / 正负对照'
+        Note   = '委派入口（D1–D10）：声明轨/面→轨/模型暴露 / TrackFactories 恰 1 处 / ToolCatalogCore 可见 / ITaskAwaitPort 同步等待 / 协议语义接线 / 租约登记 / 结果可达性 / 正负对照'
     }
+    McpSemantics = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'MCP 语义加固（MS1–MS5）：上下文单源 / 截止单源（无 60s 常量）/ 正对照调用点计数 / 结果可达性单点 / 身份禁模型填写 + 负对照'
+    }
+
+
 
     WorkflowRegistration = @{
         Domain = 'Agent'

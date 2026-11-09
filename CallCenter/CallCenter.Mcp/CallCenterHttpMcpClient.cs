@@ -12,8 +12,6 @@ namespace CallCenter.Mcp;
 /// </summary>
 public sealed class CallCenterHttpMcpClient : IMcpToolClient
 {
-    private const int RequestTimeoutSeconds = 60;
-
     /// <summary>缺省本机承载端口（Host --http 未指定 --port 时由承载预留空闲端口，client 缺省连本端口；测试可覆盖）。</summary>
     public const int DefaultMcpPort = 3201;
 
@@ -49,18 +47,58 @@ public sealed class CallCenterHttpMcpClient : IMcpToolClient
     }
 
     /// <inheritdoc />
-    public async Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
+    public Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
+        => CallToolAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, ct);
+
+    /// <inheritdoc />
+    public async Task<McpCallResponse> CallToolAsync(
+        string toolName,
+        string? argumentsJson,
+        IProgress<McpProgress>? progress,
+        DateTimeOffset? deadlineUtc,
+        CancellationToken ct = default)
     {
         var mcp = await EnsureConnectedAsync(ct).ConfigureAwait(false);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(RequestTimeoutSeconds));
 
-        var response = await mcp.CallToolAsync(toolName, McpProtocol.ParseArguments(argumentsJson), cancellationToken: cts.Token).ConfigureAwait(false);
+        // 截止单源：只消费宿主给定 deadline（不再自造 60s 常量）；无截止则仅随调用方令牌。
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (deadlineUtc is { } deadline)
+        {
+            var remaining = deadline - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                throw new OperationCanceledException(
+                    $"deadline-exceeded:{toolName}", cts.Token);
+            cts.CancelAfter(remaining);
+        }
+
+        var sdkProgress = ToSdkProgress(progress);
+        var response = await mcp.CallToolAsync(
+                toolName,
+                McpProtocol.ParseArguments(argumentsJson),
+                sdkProgress,
+                cancellationToken: cts.Token)
+            .ConfigureAwait(false);
+
         var text = McpProtocol.ExtractText(response.Content);
+        var (view, structured, fellBack) = McpProtocol.ExtractStructured(text, response.StructuredContent);
+        if (fellBack && !string.IsNullOrWhiteSpace(view))
+            McpProtocolTrace.StructuredFallback(toolName);
+
         return response.IsError == true
-            ? McpCallResponse.Fail(string.IsNullOrWhiteSpace(text) ? $"调用 '{toolName}' 失败（MCP isError）" : text)
-            : McpCallResponse.Ok(string.IsNullOrWhiteSpace(text) ? "null" : text);
+            ? McpCallResponse.Fail(string.IsNullOrWhiteSpace(view) ? $"调用 '{toolName}' 失败（MCP isError）" : view, structured)
+            : McpCallResponse.Ok(string.IsNullOrWhiteSpace(view) ? "null" : view, structured);
     }
+
+    /// <summary>平台进度出口 → SDK 进度通知（值为证据，不参与业务判定）。</summary>
+    internal static IProgress<ModelContextProtocol.ProgressNotificationValue>? ToSdkProgress(
+        IProgress<McpProgress>? progress)
+        => progress is null
+            ? null
+            : new Progress<ModelContextProtocol.ProgressNotificationValue>(p =>
+                progress.Report(new McpProgress(
+                    Stage: p.Message ?? "progress",
+                    Percent: p.Total is { } total and > 0 ? (int)(p.Progress / total * 100) : null,
+                    Detail: p.Message)));
 
     private async Task<McpClient> EnsureConnectedAsync(CancellationToken ct)
     {

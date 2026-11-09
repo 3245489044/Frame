@@ -3,6 +3,8 @@ using System.Text.Json;
 using CallCenter.Core.Router;
 using CallCenter.Core.Schema;
 using CallCenter.Core.Tools;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace CallCenter.Mcp;
@@ -51,21 +53,69 @@ public sealed class CallCenterMcpTools
 
     /// <summary>按名调用承载工具面中的一个工具。arguments 为 JSON 对象，键对应工具参数名。</summary>
     [McpServerTool, Description("按名调用 CallCenter 统一工具面中的一个工具（经 ToolRouter 路由到对应轨执行）。arguments 为 JSON 对象字符串，键对应该工具参数名。工具清单见 cc_list_tools。")]
-    public static async Task<string> CcCallTool(
+    public static async Task<CallToolResult> CcCallTool(
         [Description("要调用的工具名（须先经 cc_list_tools 确认存在且非 NotExposedToModel）。")] string toolName,
-        [Description("参数 JSON 对象字符串（如 {\"text\":\"hi\"}）；无参可省略。")] string arguments = "{}")
+        [Description("参数 JSON 对象字符串（如 {\"text\":\"hi\"}）；无参可省略。")] string arguments,
+        IProgress<ProgressNotificationValue> progress,
+        CancellationToken cancellationToken)
     {
         var router = _router;
         if (router is null)
-            return JsonSerializer.Serialize(new { status = "error", message = "（未装配）CallCenter 工具面未注入。", tool = toolName });
+            return CallToolResultFor(new { status = "error", message = "（未装配）CallCenter 工具面未注入。", tool = toolName }, isError: false);
 
         if (!router.CanCall(toolName))
-            return JsonSerializer.Serialize(new { status = "error", message = $"CallCenter 工具面无工具 '{toolName}'。请先 cc_list_tools 确认。", tool = toolName });
+            return CallToolResultFor(new { status = "error", message = $"CallCenter 工具面无工具 '{toolName}'。请先 cc_list_tools 确认。", tool = toolName }, isError: false);
 
-        var result = await router.CallAsync(toolName, string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments, CancellationToken.None).ConfigureAwait(false);
+        // 协议只做确定性变换：进度 → 中性上下文（不持业务状态、不改判定）。
+        var context = new ToolCallContext(
+            CallId: Guid.NewGuid().ToString("N"),
+            Progress: new Progress<ToolProgress>(p => progress.Report(new ProgressNotificationValue
+            {
+                Progress = p.Percent ?? 0,
+                Total = 100,
+                Message = p.Detail ?? p.Stage,
+            })));
+
+        var result = await router
+            .CallAsync(toolName, string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments, context, cancellationToken)
+            .ConfigureAwait(false);
+
         return result.Success
-            ? (result.OutputJson ?? "null")
-            : JsonSerializer.Serialize(new { status = "error", tool = toolName, message = result.Error });
+            ? CallToolResultFor(result.OutputJson ?? "null", isError: false)
+            : CallToolResultFor(new { status = "error", tool = toolName, message = result.Error }, isError: true);
+    }
+
+    /// <summary>
+    /// 统一结果封装（INV-5）：<c>structuredContent</c> 唯一结构载体，文本仅视图。
+    /// 文本可解析 JSON ⇒ 结构 = 该 JSON；否则结构 = 原样字符串（不静默丢弃）。
+    /// </summary>
+    private static CallToolResult CallToolResultFor(object payload, bool isError)
+    {
+        JsonElement structured;
+        string text;
+        if (payload is string raw)
+        {
+            text = raw;
+            structured = JsonSerializer.SerializeToElement(raw);
+            var parsed = McpProtocol.TryParseJson(raw);
+            if (parsed is not null)
+            {
+                using var doc = JsonDocument.Parse(parsed);
+                structured = doc.RootElement.Clone();
+            }
+        }
+        else
+        {
+            text = JsonSerializer.Serialize(payload);
+            structured = JsonSerializer.SerializeToElement(payload);
+        }
+
+        return new CallToolResult
+        {
+            Content = new List<ContentBlock> { new TextContentBlock { Text = text } },
+            StructuredContent = structured,
+            IsError = isError,
+        };
     }
 
     private static JsonElement BuildSchema(ToolDescriptor tool)

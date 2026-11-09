@@ -104,22 +104,27 @@ public sealed class LayoutSubsystem : IDisposable
 
     /// <summary>
     /// 测试态构造（可注入宿主解析 / 时钟 / 就绪判定）：验证退避时间窗、预算复位与 Abandoned 自愈。
+    /// 可选注入重流依赖（hostBasisSystem/layoutSystem/projector）：供「投影抛异常时宿主不得悬挂」回归用例
+    /// 走真实 Reflow→Project 路径（不注入时空依赖短路，保持既有接线用例语义）。
     /// </summary>
     internal LayoutSubsystem(
         LayoutScheduler scheduler,
         Func<HostMountService?> hostMountResolver,
         Func<string, Control?>? hostResolver,
         Func<long>? clock,
-        Func<string, LayoutHostReadiness>? readinessResolver = null)
+        Func<string, LayoutHostReadiness>? readinessResolver = null,
+        HostBasisSystem? hostBasisSystem = null,
+        LayoutSystem? layoutSystem = null,
+        LayoutProjector? projector = null)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _hostMountResolver = hostMountResolver ?? throw new ArgumentNullException(nameof(hostMountResolver));
         _hostResolver = hostResolver;
         _readinessResolver = readinessResolver;
         _clock = clock ?? (() => Environment.TickCount64);
-        _hostBasisSystem = null;
-        _layoutSystem = null;
-        _projector = null;
+        _hostBasisSystem = hostBasisSystem;
+        _layoutSystem = layoutSystem;
+        _projector = projector;
     }
 
     private LayoutSubsystem(
@@ -565,12 +570,21 @@ public sealed class LayoutSubsystem : IDisposable
             if (suspended)
                 host!.SuspendLayout();
 
-            int changed = _projector.ProjectScope(scope);
-
-            if (suspended)
-                host!.ResumeLayout(true); // true = 立即执行挂起的布局（一次性到位）；仍处于 _projecting → 事件被抑制
-
-            return changed;
+            try
+            {
+                return _projector.ProjectScope(scope);
+            }
+            finally
+            {
+                // 必须与 SuspendLayout 成对：ProjectScope 抛异常（控件已释放 / SetBounds 非法值 / 并行销毁容器）
+                // 时若跳过 ResumeLayout，宿主将永久挂起布局，其后 Dock/Anchor 全部停止响应直到进程重启。
+                // ResumeLayout 自身失败（宿主已销毁）不得掩盖投影原始异常。
+                if (suspended)
+                {
+                    try { host!.ResumeLayout(true); } // true = 立即执行挂起的布局（一次性到位）；仍处于 _projecting → 事件被抑制
+                    catch { /* 宿主已释放：布局状态已无意义，保留投影原始异常 */ }
+                }
+            }
         }
         finally
         {

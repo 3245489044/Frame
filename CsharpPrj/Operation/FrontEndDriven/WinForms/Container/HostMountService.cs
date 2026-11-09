@@ -209,37 +209,47 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
     /// </summary>
     private static void TrySelfHealHostLayout(Control host)
     {
-        // 宿主 0x0 且直接父为「已有非零客户区的 SplitterPanel/容器」→ 宿主 Dock=Fill 填满父面板，
-        // 覆盖「ECS 布局未给容器尺寸」的断链（诊断曾见 sideContainer dock=None 且 0x0，而父 Panel2 296x760）。
-        if (host.ClientSize.Width == 0 && host.ClientSize.Height == 0 && host.Parent != null
-            && host.Parent.ClientSize.Width > 0 && host.Parent.ClientSize.Height > 0)
+        // 自愈是尽力而为：整段（含 Dock 赋值、父链 PerformLayout、目标宿主回调）任何布局异常
+        // （控件已释放 / 非法 Bounds / 父链 Layout 订阅者抛错）都不得穿透到挂载主流程——
+        // 否则第一次异常就把自愈中断，根停在未挂载态 → _pendingAttach 每帧重试 → 异常热循环。
+        try
         {
-            host.Dock = System.Windows.Forms.DockStyle.Fill;
+            // 宿主 0x0 且直接父为「已有非零客户区的 SplitterPanel/容器」→ 宿主 Dock=Fill 填满父面板，
+            // 覆盖「ECS 布局未给容器尺寸」的断链（诊断曾见 sideContainer dock=None 且 0x0，而父 Panel2 296x760）。
+            if (host.ClientSize.Width == 0 && host.ClientSize.Height == 0 && host.Parent != null
+                && host.Parent.ClientSize.Width > 0 && host.Parent.ClientSize.Height > 0)
+            {
+                host.Dock = System.Windows.Forms.DockStyle.Fill;
+            }
+
+            var node = host;
+            int guard = 0;
+            while (node != null && guard++ < 64)
+            {
+                if (node is System.Windows.Forms.SplitContainer sc)
+                {
+                    // E-05②：这里不再直写 SplitterDistance（该属性唯一权威 = LayoutProjector/SplitterMath），
+                    // 仅触发重布局；比例/距离由布局投影在下一拍统一结算，避免自愈路径与投影竞争同一物理属性。
+                    sc.PerformLayout();
+                }
+                else
+                {
+                    node.PerformLayout();
+                }
+
+                if (node.ClientSize.Width > 0 && node.ClientSize.Height > 0)
+                {
+                    // 目标宿主已获得尺寸，向上完成一次整体 PerformLayout 后返回。
+                    host.PerformLayout();
+                    return;
+                }
+                node = node.Parent;
+            }
         }
-
-        var node = host;
-        int guard = 0;
-        while (node != null && guard++ < 64)
+        catch (System.Exception ex)
         {
-            if (node is System.Windows.Forms.SplitContainer sc)
-            {
-                // E-05②：这里不再直写 SplitterDistance（该属性唯一权威 = LayoutProjector/SplitterMath），
-                // 仅触发重布局；比例/距离由布局投影在下一拍统一结算，避免自愈路径与投影竞争同一物理属性。
-                try { sc.PerformLayout(); } catch { /* 不阻断 */ }
-                sc.PerformLayout();
-            }
-            else
-            {
-                node.PerformLayout();
-            }
-
-            if (node.ClientSize.Width > 0 && node.ClientSize.Height > 0)
-            {
-                // 目标宿主已获得尺寸，向上完成一次整体 PerformLayout 后返回。
-                host.PerformLayout();
-                return;
-            }
-            node = node.Parent;
+            FrontEndDrivenLog.Log("HostMountService_selfheal_failed",
+                new { host = host.Name, error = ex.Message });
         }
     }
 

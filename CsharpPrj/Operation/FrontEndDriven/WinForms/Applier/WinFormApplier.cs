@@ -50,7 +50,9 @@ public sealed class WinFormApplier
         _entityIdCache = entityIdCache ?? EntityIdCache.Instance;
         _entityManager = entityManager;
 
-        _appliedSnapshots = appliedSnapshotRegistry ?? new AppliedSnapshotRegistry();
+        // 默认自建时必须把 entityManager 交给 registry：AppliedSnapshotRegistry 只在构造收到 entityManager 时
+        // 才订阅 EntityDestroying 回收条目；此前默认分支丢参 → 快照只增不减（Entity 带 Version 不会串号，是纯泄漏）。
+        _appliedSnapshots = appliedSnapshotRegistry ?? new AppliedSnapshotRegistry(entityManager);
         _projectionStrategies = projectionStrategies ?? ControlProjectionStrategyRegistry.CreateDefault();
     }
 

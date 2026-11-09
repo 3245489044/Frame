@@ -150,7 +150,8 @@ public sealed class ApplyResult
     /// <summary>跳过明细（分类：ParseFailed / CreateFailed / ParentNotFound / ChildNotFound / MountFailed / PhysicallyNotMounted），供审计与断言定位。</summary>
     public List<string> SkipReasons { get; } = [];
 
-    /// <summary>S3：ECS_MISMATCH 缺陷数（SyncActualContainerSizes 每次 Apply 后审计回填；ComboBox DropDownList 平台豁免不计）。</summary>
+    /// <summary>S3：ECS_MISMATCH 缺陷数（SyncActualContainerSizes 每次 Apply 后审计回填；ComboBox DropDownList 平台豁免不计）。
+    /// A4：-1 = 审计本身失败（未完成），与「0 缺陷」区分。</summary>
     public int MismatchCount { get; set; }
 
     /// <summary>
@@ -160,5 +161,5 @@ public sealed class ApplyResult
     public bool AllMounted => RelationsSkipped == 0 && ControlsSkipped == 0;
 
     public string ToSummaryText()
-        => $"controls={ControlsProcessed}(+{CreatedCount}/~{UpdatedCount}/!{ControlsSkipped}), relations={RelationsApplied}/{RelationsProcessed} mounted, skipped={RelationsSkipped}, mismatch={MismatchCount}";
+        => $"controls={ControlsProcessed}(+{CreatedCount}/~{UpdatedCount}/!{ControlsSkipped}), relations={RelationsApplied}/{RelationsProcessed} mounted, skipped={RelationsSkipped}, mismatch={(MismatchCount < 0 ? "audit-failed" : MismatchCount.ToString())}";
 }

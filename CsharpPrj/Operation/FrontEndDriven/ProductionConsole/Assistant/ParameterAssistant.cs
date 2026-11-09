@@ -89,9 +89,15 @@ public sealed class ParameterAssistant
             return false;
         }
 
-        _state.PendingProposal = pending;
         var errors = ParamSet.Validate(capability.Params, ParamSet.Merge(capability.Params, pending));
-        if (errors.Count > 0) _state.ProposalError = "提案校验: " + string.Join("；", errors);
+        if (errors.Count > 0)
+        {
+            // A13：校验失败的提案不得进入 pending（否则 ApplyTo 会把非法值落盘），且必须返回 false。
+            _state.ProposalError = "提案校验: " + string.Join("；", errors);
+            return false;
+        }
+
+        _state.PendingProposal = pending;
         return true;
     }
 

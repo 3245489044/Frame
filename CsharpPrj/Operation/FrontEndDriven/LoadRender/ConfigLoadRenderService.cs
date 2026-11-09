@@ -23,9 +23,6 @@ namespace FrontEndDriven.LoadRender;
 /// </summary>
 public sealed class ConfigLoadRenderService : IConfigLoadRenderService
 {
-    /// <summary>主内容 scope 名（contentContainer 绑定 scope 反查失败时的回退字面量）。</summary>
-    private const string ContentScopeFallback = "Content";
-
     private readonly Func<string, Task<UIConfiguration?>> _configLoader;
     private readonly ContainerCommandExecutor _executor;
     private readonly HostMountService _hostMount;
@@ -130,10 +127,11 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         var target = _router.Resolve(config, configPath);
         if (target.Action == RenderTargetAction.IdempotentSkip)
         {
+            // A6：成功结果不得携带 Error（Succeeded=true + Error!=null 会让上层无法区分成功与失败）。
+            // 幂等跳过属合法成功，说明文本只进日志。
             FrontEndDrivenLog.Log("ConfigLoadRender_IdempotentSkip",
                 new { configBaseName, configPath, message = target.Message });
             result.Succeeded = true;
-            result.Error = target.Message;
             return result;
         }
 
@@ -148,9 +146,15 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         if (string.IsNullOrWhiteSpace(contentScope) || !_hostMount.IsBound(contentScope))
         {
             // 无主内容区宿主（非 GUI / 无主窗口装配）→ 只读退化，不渲染。
+            // A6：Succeeded=true 时 Error 必须为 null；退化说明只进日志。
             result.Succeeded = rawText != null;
             result.ConfigText = rawText;
-            result.Error = rawText == null ? "配置读取失败" : $"未找到主内容区宿主（{ContentScopeFallback}），仅返回配置文本";
+            result.Error = rawText == null ? "配置读取失败" : null;
+            if (rawText != null)
+            {
+                FrontEndDrivenLog.Log("ConfigLoadRender_NoContentHostReadOnly",
+                    new { configBaseName, configPath, message = $"未找到主内容区宿主（{RenderTargetRouter.ContentScopeFallback}），仅返回配置文本" });
+            }
             return result;
         }
         result.Scope = contentScope!;

@@ -111,7 +111,9 @@ public sealed class EcsGate : IDisposable
         // 避免回退到快照控件数把比例伪装成 1.0。
         var collected = last?.CollectedCount ?? _composition.LastCollectedNodeCount;
         var applied = last?.AppliedCount ?? (_composition.HasExecuted ? collected : 0);
-        var ratio = collected > 0 ? (double)applied / collected : 1.0;
+        // A14：collected=0 时旧实现回 1.0（「未执行/全失败」被伪装成全应用）。
+        // 无收集量 ⇒ 比例无意义，统一 0（配合 HasExecuted/HasError 判读）。
+        var ratio = collected > 0 ? (double)applied / collected : 0.0;
 
         return new RenderStats(
             CollectedCount: collected,
@@ -211,8 +213,8 @@ public sealed class EcsGate : IDisposable
                     hostActualChildCount = result.HostActualChildCount
                 });
 
-            // M2/E-07①：只有渲染结果 Succeeded（无孤儿、无控件跳过）才落定事务；
-            // 部分应用/跳过/孤儿必须回滚（未 Commit ⇒ Dispose 触发 CompositionTeardown），不得提交为成功。
+            // M2/E-07①/E9：只有唯一判据 RenderRunResult.Succeeded 为真才落定事务
+            // （空收集 / 异常 / 关系或控件跳过 / 宿主空 / 内容层未物理挂载 → 一律回滚），不得提交为成功。
             if (result.Succeeded)
             {
                 transaction.Commit();

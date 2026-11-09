@@ -54,6 +54,12 @@ public class RenderAuditReport
 
     public bool ValidationIsValid { get; set; } = true;
 
+    /// <summary>
+    /// A3：校验器自身崩溃标记。崩溃时 ValidationIsValid 必须为 false（空结果 ≠ 校验通过），
+    /// ValidationTotalChecked=0 且本标记为 true 时才可区分「无实体可校验」与「校验根本没跑成」。
+    /// </summary>
+    public bool ValidatorCrashed { get; set; }
+
     public Dictionary<ValidationCategory, int> ValidationErrorsByCategory { get; set; } = new();
 
     public Dictionary<ValidationCategory, int> ValidationWarningsByCategory { get; set; } = new();

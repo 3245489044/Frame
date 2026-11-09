@@ -280,8 +280,7 @@ public sealed class RenderStageRunner
             ElapsedMs = elapsedMs,
             RenderExecuted = renderExecuted,
             MountedCount = apply?.RelationsApplied ?? 0,
-            // M3 内容层物理核验挂载数：= 物理核验后成功挂载的关系数（RelationsApplied）。用于双条件判据。
-            ContentMounted = apply?.RelationsApplied ?? 0,
+            // D1：内容层挂载数已收敛为 MountedCount 的只读投影（ContentMounted => MountedCount），不再重复赋值。
             OrphanCount = apply?.RelationsSkipped ?? 0,
             ControlsSkippedCount = apply?.ControlsSkipped ?? 0,
             SkipReasons = apply?.SkipReasons,

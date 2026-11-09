@@ -40,7 +40,9 @@ public sealed class ValidationService
         ArgumentNullException.ThrowIfNull(entityManager);
 
         // E-14①：校验器内部异常必须隔离为日志（本入口是 audit-only，不得打断渲染阶段）。
+        // A3：崩溃 ≠ 通过——空结果不得再携带 ValidationIsValid=true，须显式标记 ValidatorCrashed。
         ValidationResult result;
+        Exception? validatorCrash = null;
         try
         {
             result = Engine.ValidateAll(entityManager);
@@ -50,6 +52,7 @@ public sealed class ValidationService
             FrontEndDrivenLog.Log("RenderValidationStage_validator_exception",
                 new { scope, error = ex.Message, type = ex.GetType().Name });
             result = new ValidationResult();
+            validatorCrash = ex;
         }
 
         var report = new RenderAuditReport
@@ -59,6 +62,14 @@ public sealed class ValidationService
             TotalEntities = entityManager.GetAllEntities().Count()
         };
         ValidationAuditCollector.Collect(report, result);
+
+        if (validatorCrash != null)
+        {
+            report.ValidatorCrashed = true;
+            report.ValidationIsValid = false;
+            report.ValidationErrorDetails.Add(
+                $"validator_exception: {validatorCrash.GetType().Name}: {validatorCrash.Message}");
+        }
 
         FrontEndDrivenLog.Log("RenderValidationStage_summary",
             new { scope, summary = result.GetSummary(), issues = result.TotalIssues });

@@ -135,11 +135,10 @@ public sealed record RenderRunResult
     public int MountedCount { get; init; }
 
     /// <summary>
-    /// M3 内容层物理核验挂载数（挂载判据物理闭环）。= 经 ApplyResult.RelationsApplied（物理核验后）的挂载关系数。
-    /// 与 HostActualChildCount（root 是否入宿主）区分：前者管内容控件是否真实入宿主，后者管 root 是否挂上宿主。
-    /// 用于 ScopeLifecycleAdapter 双条件判据——仅 HostActualChildCount>0 不构成渲染成功（内容层可能物理 orphan）。
+    /// D1：内容层物理核验挂载数的历史别名——与 <see cref="MountedCount"/> 同源（同值双名收敛为单一存储 + 只读投影）。
+    /// 仅为既有调用方保留读访问，不再单独赋值；新代码一律读 <see cref="MountedCount"/>。
     /// </summary>
-    public int ContentMounted { get; init; }
+    public int ContentMounted => MountedCount;
 
     /// <summary>关系挂载跳过数（孤儿控件：父/子未找到、目标面板无效、AddControl 失败、物理核验未入宿主）。</summary>
     public int OrphanCount { get; init; }
@@ -158,11 +157,19 @@ public sealed record RenderRunResult
     public int HostActualChildCount { get; init; }
 
     /// <summary>
-    /// 结果契约判据（P7）：渲染区间实际执行且无任何挂载/控件跳过。
-    /// false ≠ 抛异常，而是「渲染执行了但 UI 未挂载可见」——消除「日志全绿但 UI 空」的假阳性。
-    /// 注：Succeeded 仅表「渲染管线成功」；宿主是否真实收到子控件由 HostActualChildCount 判断（上层真判据）。
+    /// 唯一「渲染成功」判据（E9）：渲染区间实际执行、快照非空（CollectedCount&gt;0）、无异常、无关系/控件跳过，
+    /// 且具名作用域下 root 与内容层均物理挂载可见。
+    /// ScopeLifecycleAdapter / EcsGate 不再各自复算，统一投影本属性。
+    /// false ≠ 抛异常，而是「渲染执行了但结果不可信/UI 不可见」——消除「日志全绿但 UI 空」的假阳性。
+    /// 空收集（CollectedCount=0）必须判失败：0 个控件不可能构成一次成功渲染。
     /// </summary>
-    public bool Succeeded => RenderExecuted && OrphanCount == 0 && ControlsSkippedCount == 0;
+    public bool Succeeded =>
+        RenderExecuted
+        && !HasError
+        && CollectedCount > 0
+        && OrphanCount == 0
+        && ControlsSkippedCount == 0
+        && (string.IsNullOrWhiteSpace(Scope) || (HostActualChildCount > 0 && MountedCount > 0));
 
     /// <summary>
     /// 渲染异常标记（F4.1·fail-stop）：渲染期间抛异常时 EcsGate 落 HasError=true 快照
@@ -235,7 +242,7 @@ public sealed class RenderCreationStage : PipelineStageBase<RenderContext>
 
 /// <summary>
 /// 收集 S3：CsgEntryPoint.CollectSnapshot（三聚拢点执行②）。
-/// collectedCount=0 时为显式降级日志（消除原静默，对齐方案 §七 collectedCount=0 断言）。
+/// collectedCount=0 为显式降级：审计日志 + RenderRunResult.Succeeded=false（空收集不得判成功）。
 /// </summary>
 public sealed class RenderCollectStage : PipelineStageBase<RenderContext>
 {
@@ -261,7 +268,7 @@ public sealed class RenderCollectStage : PipelineStageBase<RenderContext>
         if (snapshot.Controls.Count == 0)
         {
             FrontEndDrivenLog.Log("RenderCollectStage_zero_count_degraded",
-                new { scope = ctx.Scope, note = "collectedCount=0 显式降级：渲染结果为空，进入审计降级路径" });
+                new { scope = ctx.Scope, note = "collectedCount=0：渲染结果为空，RenderRunResult.Succeeded 将判 false（不再全绿）" });
         }
 
         return Task.CompletedTask;

@@ -146,19 +146,19 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
             return new ScopeLoadResult(scope, false, 0, 0, $"宿主窗口已关闭，无法在 UI 线程渲染：{ex.Message}");
         }
 
-        // ⑥ R5 唯一写入点 + M3 双条件：宿主真实收到 root（rootAttached）∧ 内容层控件物理核验挂载（contentMounted）。
-        // 仅 root 入宿主不构成挂载成功——内容层可能物理 orphan（如配置误嵌套），必须二者同时满足才 MarkMounted。
+        // ⑥ E9 单一判据：成败只认 RenderRunResult.Succeeded（已内含 root 入宿主 + 内容层物理挂载 + 空收集判定）。
+        // rootAttached/contentMounted 仅作诊断投影，不再参与此处二次判定。
         var rootAttached = result.HostActualChildCount > 0;
-        var contentMounted = result.ContentMounted > 0;
-        var mountVisible = rootAttached && contentMounted;
-        if (mountVisible)
+        var contentMounted = result.MountedCount > 0;
+        var succeeded = result.Succeeded;
+        if (succeeded)
         {
             _containers.MarkMounted(scope, mounted: true);
         }
 
         // ⑦ 生命周期：OnAfterLoad 钩子（挂载成功后才执行；渲染失败时跳过——避免在失效 UI 上运行初始化污染状态）。
         //    向后兼容：未声明 lifecycle.onAfterLoad 时回退执行旧 initCommands（initCommands → lifecycle 迁移期双支持）。
-        if (mountVisible)
+        if (succeeded)
         {
             var afterLoadHooks = config.Lifecycle?.OnAfterLoad;
             if (afterLoadHooks is { Count: > 0 })
@@ -178,23 +178,17 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
                 phaseId, scope, configPath, result.RenderExecuted ? result.MountedCount : 0)).ConfigureAwait(false);
         }
 
-        // M3 宿主/结构判据合一：result.Succeeded（含物理核验失败=OrphanCount）∧ root 入宿主 ∧ 内容层物理挂载。
-        // 三者任一不满足 → succeeded=false，杜绝「root 挂上但内容层物理 orphan 仍报成功」的假绿。
-        var succeeded = result.Succeeded && rootAttached && contentMounted;
-
-        // 诊断：渲染成败判据（result.Succeeded ∧ rootAttached ∧ contentMounted）落日志，
-        // 区分「渲染异常」「宿主空（未挂载）」「内容层物理未挂载（配置误嵌套）」。
+        // 诊断：单一判据的成功/失败落日志；rootAttached/contentMounted 仅解释失败原因。
         FrontEndDrivenLog.Log("ScopeLifecycleAdapter_render_outcome",
             new
             {
                 scope,
                 configPath,
-                renderSucceeded = result.Succeeded,
+                renderSucceeded = succeeded,
                 rootAttached,
                 hostActualChildCount = result.HostActualChildCount,
                 contentMounted,
-                mountVisible,
-                succeeded
+                mountVisible = succeeded
             });
 
         return new ScopeLoadResult(

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using FrontEndDriven.Diagnostics;
 
 namespace FrontEndDriven.Lifecycle;
 
@@ -55,13 +56,17 @@ public static class InitCommandGate
         var due = new List<(IReadOnlyList<string> Requires, Func<Task> Run)>();
         lock (_lock)
         {
-            for (var i = _pending.Count - 1; i >= 0; i--)
+            // A8：按登记顺序（正序）重放；旧实现倒序遍历，initCommands 实际逆序执行。
+            var kept = new List<(IReadOnlyList<string> Requires, Func<Task> Run)>(_pending.Count);
+            foreach (var item in _pending)
             {
-                if (!IsSatisfied(_pending[i].Requires))
-                    continue;
-                due.Add(_pending[i]);
-                _pending.RemoveAt(i);
+                if (IsSatisfied(item.Requires))
+                    due.Add(item);
+                else
+                    kept.Add(item);
             }
+            _pending.Clear();
+            _pending.AddRange(kept);
         }
 
         var executed = 0;
@@ -72,9 +77,11 @@ public static class InitCommandGate
                 await item.Run().ConfigureAwait(false);
                 executed++;
             }
-            catch
+            catch (Exception ex)
             {
-                // 重放失败不阻断（可见化由命令执行器日志承担）；不重新入队，避免死循环。
+                // A8：重放失败不再静默——记录可定位日志（不重新入队，避免死循环）。
+                FrontEndDrivenLog.Log("InitCommandGate_replay_failed",
+                    new { requires = item.Requires, error = ex.Message, type = ex.GetType().Name });
             }
         }
 

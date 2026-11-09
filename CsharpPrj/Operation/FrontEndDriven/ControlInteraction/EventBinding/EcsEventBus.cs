@@ -198,10 +198,10 @@ public sealed class EcsEventBus : IInteractionEventPort
 
         int matched = 0;
         string? matchedFunction = null;
-        Task<EventFunctionOutcome>? completionTask = null;
-        AsyncOperation<EventFunctionOutcome>? completionOp = null;
+        // A5：多绑定同一事件时，完成信号/取消必须覆盖全部绑定，而非只保留最后一个。
+        var completionTasks = new List<Task<EventFunctionOutcome>>();
+        var cancels = new List<Action>();
         Guid opId = Guid.Empty;
-        Action? lastCancel = null;
         foreach (var binding in bindings.Bindings)
         {
             if (!string.Equals(binding.EventName, evt.EventName, StringComparison.OrdinalIgnoreCase))
@@ -221,14 +221,14 @@ public sealed class EcsEventBus : IInteractionEventPort
             // R·框架级反应式等待：每个匹配绑定一个真实完成信号（AsyncOp），随 EventDispatchResult 透出，
             // 供命令层（click wait=true）在函数实际结束时解阻塞——非轮询，替代脚本层 sleep+await+timeout 猜时间窗。
             // 完成信号经 AsyncOp 单一终结（op.Complete），不再依赖「回写成功才 TrySetResult」的隐式耦合（AEF 收编）。
-            completionOp = new AsyncOperation<EventFunctionOutcome>(binding.FunctionName);
-            completionTask = completionOp.Completion;
+            var completionOp = new AsyncOperation<EventFunctionOutcome>(binding.FunctionName);
+            completionTasks.Add(completionOp.Completion);
 
             // Fix·双时钟对齐：为本次分发建立可取消令牌。命令层等待超时可经返回的 Cancel 提前终止在途函数
             // （CallerToken → 内核 op 链接令牌 → CancellationToken → ClineClient 杀进程树），杜绝孤儿窗口。
             var cts = new CancellationTokenSource();
             _pending[opId] = cts;
-            lastCancel = () => { try { cts.Cancel(); } catch (ObjectDisposedException) { /* 已在完成清理中释放 */ } };
+            cancels.Add(() => { try { cts.Cancel(); } catch (ObjectDisposedException) { /* 已在完成清理中释放 */ } });
 
             // 统一经 InvocationKernel 执行（生命周期 + 分类 + 观测），与 GUI/命令同链；
             // 异步分发：结果回写（OutputTarget）与函数执行解耦，异常仅日志不阻断后续事件；
@@ -250,10 +250,34 @@ public sealed class EcsEventBus : IInteractionEventPort
             return new EventDispatchResult(EventDispatchOutcome.NoBinding);
         }
 
+        // A5：聚合全部绑定——Completion 仅当所有绑定都成功时成功；任一失败即失败（等待方不会被最后一个覆盖）。
+        Task<EventFunctionOutcome> completionTask = completionTasks.Count == 1
+            ? completionTasks[0]
+            : AwaitAllOutcomesAsync(completionTasks);
+        Action? cancel = cancels.Count switch
+        {
+            0 => null,
+            1 => cancels[0],
+            _ => () => { foreach (var c in cancels) c(); }
+        };
+
         // P4 + R：已送达绑定链并启动函数调用（异步）→ Dispatched，携带真实完成信号供命令层反应式等待；
         // 函数最终成败经 Completion 承载，不在此同步承诺。Cancel 供命令层等待超时时提前终止在途函数。
         return new EventDispatchResult(EventDispatchOutcome.Dispatched, matchedFunction,
-            Completion: completionTask, OpId: opId, Cancel: lastCancel);
+            Completion: completionTask, OpId: opId, Cancel: cancel);
+    }
+
+    /// <summary>A5：多绑定完成信号聚合——全部结束且全部成功才成功，任一失败返回该失败结果。</summary>
+    private static async Task<EventFunctionOutcome> AwaitAllOutcomesAsync(
+        IReadOnlyList<Task<EventFunctionOutcome>> tasks)
+    {
+        var outcomes = await Task.WhenAll(tasks).ConfigureAwait(false);
+        foreach (var outcome in outcomes)
+        {
+            if (!outcome.Succeeded)
+                return outcome;
+        }
+        return EventFunctionOutcome.Success();
     }
 
     private async System.Threading.Tasks.Task DispatchFunctionAsync(
@@ -299,9 +323,10 @@ public sealed class EcsEventBus : IInteractionEventPort
             // 落地判据单点：目标是否可落地统一由 PageWriteRouting 裁决（此处不再重复判 output 是否为空）。
             if (result.IsSuccess && effectiveOutput != null)
             {
+                bool landed;
                 try
                 {
-                    await WriteOutputLandingAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false);
+                    landed = await WriteOutputLandingAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -317,6 +342,24 @@ public sealed class EcsEventBus : IInteractionEventPort
                             error = ex.Message
                         });
                     op?.Complete(new EventFunctionOutcome(false, EventFunctionResultKind.OutputWriteFault, ex.Message));
+                    return;
+                }
+
+                if (!landed)
+                {
+                    // A2：函数成功但输出落地失败 → 整体不得报成功（此前一律 Success，写回失败被伪装成成功）。
+                    const string error = "输出落地失败：目标被拒绝/无写者/计划执行失败（详见 EcsEventBus_Dispatch_output_* 日志）";
+                    FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_failed",
+                        new
+                        {
+                            opId,
+                            controlName = evt.ControlName,
+                            functionName = binding.FunctionName,
+                            stage = "OutputWrite",
+                            outputTarget = binding.OutputTarget,
+                            error
+                        });
+                    op?.Complete(new EventFunctionOutcome(false, EventFunctionResultKind.OutputWriteFault, error));
                     return;
                 }
 
@@ -437,23 +480,29 @@ public sealed class EcsEventBus : IInteractionEventPort
     /// append（终端/日志型目标）= 追加一行累积（<see cref="IEcsStateAccessor.AppendValue"/>）；
     /// 其余（缺省 replace）= 覆盖写。语义取值权威见 <see cref="TConfig.OutputWriteModes"/>。
     /// </summary>
-    private void WriteOutput(EventBindingComponent binding, string target, string? text, Guid opId, UIInteractionEvent evt)
+    private bool WriteOutput(EventBindingComponent binding, string target, string? text, Guid opId, UIInteractionEvent evt)
     {
         // E10/D10：文本回写唯一经 OutputTargetWriter（写语义由 outputMode 声明），本类不再直呼写方法。
+        // A2：写失败必须回传 false（供输出落地判失败），不再静默当成成功。
         if (!OutputTargetWriter.Write(_stateAccessor, target, text, binding.OutputMode))
-            return;
+            return false;
 
         if (string.Equals(binding.OutputMode, TConfig.OutputWriteModes.Append, StringComparison.OrdinalIgnoreCase))
         {
             FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_appended",
                 new { opId, controlName = evt.ControlName, functionName = binding.FunctionName, outputTarget = binding.OutputTarget });
         }
+
+        return true;
     }
 
     /// <summary>输出落地（单写落地 B3）：<see cref="RenderOutput"/> 携带写回计划且目标为 <see cref="HtmlViewer"/> 时，
     /// 经其计划执行器落地（替代对 ToString 的静默丢弃，空串不写）；否则按 outputMode 文本回写（原有语义）。
-    /// 无法落地/执行异常 → 显式告警（不静默），随后回退文本写（空则跳过）。</summary>
-    private async Task WriteOutputLandingAsync(EventBindingComponent binding, object effectiveOutput, Guid opId, UIInteractionEvent evt)
+    /// 无法落地/执行异常 → 显式告警（不静默），随后回退文本写（空则跳过）。
+    /// A2：返回 true=已落地或本就不需要落地（纯文本无目标/Skip），false=本应落地但失败——
+    /// 调用方据此把「输出落地失败」显式判为失败，不再 Success。
+    /// </summary>
+    private async Task<bool> WriteOutputLandingAsync(EventBindingComponent binding, object effectiveOutput, Guid opId, UIInteractionEvent evt)
     {
         var hasPlan = effectiveOutput is RenderOutput { HasPlan: true };
         var regionWriter = _regionWriterResolver(evt.ControlName);
@@ -470,7 +519,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                 new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                       outputTarget = binding.OutputTarget, region = disposition.RegionKey, reason = disposition.Reason,
                       declared = regionWriter?.Regions?.Keys });
-            return;
+            return false;
         }
 
         if (disposition.IsUnlandable)
@@ -480,13 +529,12 @@ public sealed class EcsEventBus : IInteractionEventPort
             {
                 FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_unresolved",
                     new { opId, controlName = evt.ControlName, functionName = binding.FunctionName, reason = disposition.Reason });
+                return false;
             }
-            else
-            {
-                FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_no_target",
-                    new { opId, controlName = evt.ControlName, functionName = binding.FunctionName, outputType = effectiveOutput.GetType().Name });
-            }
-            return;
+
+            FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_no_target",
+                new { opId, controlName = evt.ControlName, functionName = binding.FunctionName, outputType = effectiveOutput.GetType().Name });
+            return true;
         }
 
         if (disposition.IsPageRuntime)
@@ -506,6 +554,7 @@ public sealed class EcsEventBus : IInteractionEventPort
             try
             {
                 await regionWriter!.ExecutePlanAsync(pagePlan, opId.ToString("N")).ConfigureAwait(false);
+                return true;
             }
             catch (Exception ex)
             {
@@ -521,9 +570,8 @@ public sealed class EcsEventBus : IInteractionEventPort
                         planKind = pagePlan.Kind.ToString(),
                         error = ex.Message
                     });
+                return false;
             }
-
-            return;
         }
         if (effectiveOutput is RenderOutput { HasPlan: true } planOutput)
         {
@@ -535,20 +583,21 @@ public sealed class EcsEventBus : IInteractionEventPort
                     FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_region_rejected",
                         new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                               outputTarget = binding.OutputTarget, reason = "无区域写者（页面运行时未装配）" });
-                    return;
+                    return false;
                 }
 
                 try
                 {
                     await regionWriter.ExecutePlanAsync(plan, opId.ToString("N")).ConfigureAwait(false);
+                    return true;
                 }
                 catch (Exception ex)
                 {
                     FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_plan_unlanded",
                         new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                               outputTarget = binding.OutputTarget, planKind = plan.Kind.ToString(), error = ex.Message });
+                    return false;
                 }
-                return;
             }
 
             var planTarget = disposition.Target;
@@ -557,13 +606,14 @@ public sealed class EcsEventBus : IInteractionEventPort
                 try
                 {
                     await executor(plan).ConfigureAwait(false);
-                    return;
+                    return true;
                 }
                 catch (Exception ex)
                 {
                     FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_plan_unlanded",
                         new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                               outputTarget = planTarget, error = ex.Message });
+                    return false;
                 }
             }
             else
@@ -585,6 +635,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                     try
                     {
                         await pageViewer.WriteContentAsync(fallbackHtml).ConfigureAwait(false);
+                        return true;
                     }
                     catch (Exception ex)
                     {
@@ -593,8 +644,8 @@ public sealed class EcsEventBus : IInteractionEventPort
                                   outputTarget = planTarget, fallback = "WriteContentAsync", error = ex.Message });
                     }
                 }
+                return false;
             }
-            return;
         }
 
         if (disposition.IsRegion)
@@ -614,7 +665,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                         new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                               outputTarget = binding.OutputTarget, outputType = effectiveOutput?.GetType().Name ?? "(null)" });
                 }
-                return;
+                return true;
             }
 
             if (regionWriter is null)
@@ -622,7 +673,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                 FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_region_rejected",
                     new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                           outputTarget = binding.OutputTarget, reason = "无区域写者（页面运行时未装配）" });
-                return;
+                return false;
             }
 
             var append = regionWriter.IsStreamRegion(disposition.RegionKey!)
@@ -633,17 +684,18 @@ public sealed class EcsEventBus : IInteractionEventPort
                 FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_region_written",
                     new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                           region = disposition.RegionKey, append, status = write.Status.ToString() });
+                return true;
             }
             catch (Exception ex)
             {
                 FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_region_failed",
                     new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
                           region = disposition.RegionKey, error = ex.Message });
+                return false;
             }
-            return;
         }
 
-        WriteOutput(binding, disposition.Target, effectiveOutput.ToString(), opId, evt);
+        return WriteOutput(binding, disposition.Target, effectiveOutput.ToString(), opId, evt);
     }
     /// <summary>
     /// GUI 事件名 → 函数调用来源（E6 修复：不再恒归 ButtonClick）。

@@ -528,7 +528,8 @@ public sealed class WinFormsOutputPort
     /// <summary>
     /// S3·挂载后 ECS_MISMATCH 只读审计（每次渲染管线完成、含挂载 + 挂载后 ECS 重排后调用）。
     /// 布局真源在挂载后（ReflowNow 重算 + 投影）才收敛——物理≠ECS 须于此后比对，否则首渲误报。
-    /// 返回缺陷数（ComboBox DropDownList 平台豁免不计）。
+    /// A4：scope 非空时只审计本作用域容器（其他作用域仅在其自身渲染后审计），无 ScopeComponent 的骨架容器仍纳入。
+    /// 返回缺陷数（ComboBox DropDownList 平台豁免不计）；审计本身失败返回 -1（区别于「0 缺陷」）。
     /// </summary>
     public int RunMismatchAudit(string? scope = null)
     {
@@ -537,13 +538,13 @@ public sealed class WinFormsOutputPort
             // 布局真源在挂载后（ReflowNow 重算 + 投影）收敛，TabPage 基准由同步父区推导、
             // TabControl.Resize 触发 reflow 自愈——无需审计前再补捕获/重排。
 
-            return SyncActualContainerSizes();
+            return SyncActualContainerSizes(scope);
         }
         catch (Exception ex)
         {
             FrontEndDrivenLog.Log("SyncActualContainerSizes_failed",
-                new { context = "RunMismatchAudit", error = ex.Message });
-            return 0;
+                new { context = "RunMismatchAudit", scope, error = ex.Message });
+            return -1; // A4：吞异常报 0 会让「审计没跑成」看起来像「零缺陷」
         }
     }
 
@@ -832,7 +833,7 @@ public sealed class WinFormsOutputPort
     }
 
 
-    private int SyncActualContainerSizes()
+    private int SyncActualContainerSizes(string? scope = null)
     {
         // M1·真源单向化：本方法为只读一致性审计（不回写 ECS）。
         // ECS 布局为唯一真源；WinForms 实际尺寸仅与 ECS ContainerSizeComponent 比对，
@@ -842,6 +843,16 @@ public sealed class WinFormsOutputPort
 
         foreach (var entity in containerEntities)
         {
+            // A4：scope 参数落地——非空时只审计本作用域（含无 scope 的骨架容器），
+            // 避免「渲染 Side 时把 MainLayout 的瞬态不一致算进本次结果」。
+            if (!string.IsNullOrWhiteSpace(scope)
+                && _entityManager.TryGetComponent<ScopeComponent>(entity, out var entityScope)
+                && !string.IsNullOrEmpty(entityScope.Scope)
+                && !string.Equals(entityScope.Scope, scope, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var control = _controlPool.GetControl(entity);
             if (control == null) continue;
 

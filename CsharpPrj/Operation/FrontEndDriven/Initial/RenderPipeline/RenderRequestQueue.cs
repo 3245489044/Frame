@@ -186,6 +186,19 @@ public sealed class RenderRequestQueue
         var result = _incrementalRenderer(scope);
         FrontEndDrivenLog.Log("RenderRequestQueue_incremental_done",
             new { scope, reason = request.Reason, result = result?.ToString() });
+
+        // A1：增量路径曾以 result != null 判成功，而委托返回的 RenderRunResult 永不为 null ⇒ 恒判成功。
+        // 统一到真实结果判据：RenderRunResult.Succeeded（与 FullLoad 路径同一语义）。
+        if (result is RenderRunResult run)
+        {
+            return run.Succeeded
+                ? RenderOutcome.Ok()
+                : RenderOutcome.Fail(
+                    $"增量渲染未成功：collected={run.CollectedCount}, applied={run.AppliedCount}, mounted={run.MountedCount}, " +
+                    $"orphan={run.OrphanCount}, controlsSkipped={run.ControlsSkippedCount}, hostChild={run.HostActualChildCount}" +
+                    (run.HasError ? ", hasError=true" : string.Empty));
+        }
+
         return result != null ? RenderOutcome.Ok() : RenderOutcome.Fail("增量渲染未返回结果");
     }
 }

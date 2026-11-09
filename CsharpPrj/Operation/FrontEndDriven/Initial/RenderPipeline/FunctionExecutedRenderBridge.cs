@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using FrontEndDriven.Eventing;
 using FrontEndDriven.Pipeline;
 using FrameworkAbstractions.ComponentRegistry;
+using FrameworkAbstractions.Framework;
 using Share.EventBindingOrchestrator.Execution;
 using TConfig.Abstractions;
 
@@ -21,14 +22,14 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
     private readonly IUIDispatcher _dispatcher;
     private readonly IDisposable _subscription;
-    private readonly int _maxRerenderCount;
-    private readonly TimeSpan _resetWindow;
 
     private int _pendingRerenders;
 
-    private int _rerenderCount;
-
-    private long _lastRerenderTicks;
+    /// <summary>
+    /// A15：重渲染节流门。窗口起点固定在窗口内首次事件，被拒绝的事件不再刷新时间戳
+    /// （旧手写实现每次事件都 Exchange 时间戳 ⇒ 窗口永不重置、超过上限后永久静默）。
+    /// </summary>
+    private readonly ThrottleGate _rerenderGate;
 
     private int _disposed;
 
@@ -39,8 +40,9 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         TimeSpan? resetWindow = null)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
-        _maxRerenderCount = maxRerenderCount > 0 ? maxRerenderCount : DefaultMaxRerenderCount;
-        _resetWindow = resetWindow ?? DefaultResetWindow;
+        _rerenderGate = new ThrottleGate(
+            maxRerenderCount > 0 ? maxRerenderCount : DefaultMaxRerenderCount,
+            resetWindow ?? DefaultResetWindow);
 
         var p = platform ?? throw new ArgumentNullException(nameof(platform));
         _subscription = p.SubscribeAsync(EventTypeNames.FunctionExecuted, OnFunctionExecutedAsync);
@@ -66,17 +68,8 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
             return Task.CompletedTask;
         }
 
-        var now = Environment.TickCount64;
-        var lastTicks = Interlocked.Read(ref _lastRerenderTicks);
-
-        // 重置窗口：距上次事件超过窗口 → 计数归零（封顶仅作用连续事件突发，非永久跳过）
-        if (lastTicks != 0 && now - lastTicks > (long)_resetWindow.TotalMilliseconds)
-        {
-            Interlocked.Exchange(ref _rerenderCount, 0);
-        }
-        Interlocked.Exchange(ref _lastRerenderTicks, now);
-
-        if (Interlocked.Increment(ref _rerenderCount) > _maxRerenderCount)
+        // A15：节流窗口内最多 N 次；TryEnter 拒绝时保持窗口起点不变，窗口到期自动重置。
+        if (!_rerenderGate.TryEnter("function-executed"))
             return Task.CompletedTask;
 
         if (Interlocked.Exchange(ref _pendingRerenders, 1) == 1)

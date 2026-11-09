@@ -13,7 +13,6 @@ using FrontEndDriven.WinForms.Paint;
 using Modules.Registry;
 using Share.EventBindingOrchestrator.Execution;
 using TConfig;
-using UiPathManager = FrontEndDriven.Shared.Utils.PathManager;
 
 namespace FrontEndDriven;
 
@@ -51,6 +50,7 @@ public static class UiCommandLibrary
             "通用：模板 id（分类/文件名，- = 空模板）+ JSON 输入 → 请求体文本（输入对象合并覆盖模板，纯文本包为 input 键）");
 
         registry.Register("Ui_RunRequest",
+            // A12：缺省执行器必须在调用时读取——旧实现于注册时求值，Configure 晚于 RegisterAll 会永久缓存空值。
             (Func<string, Task<string>>)(requestJson => string.IsNullOrWhiteSpace(DefaultExecutor)
                 ? Task.FromResult("未装配缺省执行器：宿主须调用 UiCommandLibrary.Configure(<executor>)")
                 : RunRequestAsync(requestJson, DefaultExecutor)),
@@ -77,7 +77,7 @@ public static class UiCommandLibrary
             new ParameterDescriptor { Name = "input", Type = typeof(string) },
         };
         registry.Register("Ui_RunJsonCommand", runJson, runJsonParams,
-            $"命令：选模板 + JSON 输入 → 运行（= Ui_BuildRequest → Ui_RunRequest；JSON 执行命令，执行器 {DefaultExecutor}）");
+            "命令：选模板 + JSON 输入 → 运行（= Ui_BuildRequest → Ui_RunRequest；JSON 执行命令，执行器由 Configure 指定）");
         registry.Register("runJson", runJson, runJsonParams,
             "Ui_RunJsonCommand 的命令行别名");
 
@@ -378,7 +378,7 @@ public static class UiCommandLibrary
         if (id.Length == 0 || id == EmptyTemplate)
             return (new JsonObject(), null);
 
-        var spec = new FileCatalogSpec { Dir = UiPathManager.GetAgentRunTemplatesRoot() };
+        var spec = new FileCatalogSpec { Dir = CatalogRootPolicy.Resolve(null) };
         var text = FileCatalogService.LoadText(spec, id);
         if (string.IsNullOrWhiteSpace(text))
             return (new JsonObject(), $"（未找到模板）'{id}'，可用: {FileCatalogService.AvailableIds(spec)}");
@@ -411,11 +411,8 @@ public static class UiCommandLibrary
     {
         try
         {
-            var node = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
+            // 容错解析选项复用 Plate.JsonMethod 单一实现（注释跳过 + 允许尾随逗号），不再本地自持一份
+            var node = JsonNode.Parse(text, documentOptions: Plate.JsonMethod.Utilities.JsonTolerantReader.Tolerant);
             return node as JsonObject;
         }
         catch (JsonException)

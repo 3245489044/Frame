@@ -203,7 +203,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "ScopeLifecycleAdapter_render_outcome": {
-      "template": "ScopeLifecycleAdapter 渲染判据 — scope={scope}, config={configPath}, renderSucceeded={renderSucceeded}, rootAttached={rootAttached}, hostActualChildCount={hostActualChildCount}, contentMounted={contentMounted}, mountVisible={mountVisible}, succeeded={succeeded}",
+      "template": "ScopeLifecycleAdapter 渲染判据 — scope={scope}, config={configPath}, renderSucceeded={renderSucceeded}, rootAttached={rootAttached}, hostActualChildCount={hostActualChildCount}, contentMounted={contentMounted}, mountVisible={mountVisible}",
       "level": "Debug",
       "category": "General"
     },

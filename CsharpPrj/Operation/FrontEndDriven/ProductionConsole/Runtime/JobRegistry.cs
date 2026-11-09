@@ -274,21 +274,29 @@ public sealed class JobRegistry : IDisposable
                 }
             }
 
-            record.Work = null;
-            record.Cancellation.Dispose();
-            Publish(Snapshot(record), force: true);
+            JobSnapshot finalSnapshot;
+            lock (_gate)
+            {
+                // A9：快照必须在锁内生成——锁外 Snapshot(record) 会读到其他线程正在改写的记录（撕裂快照）。
+                record.Work = null;
+                record.Cancellation.Dispose();
+                finalSnapshot = Snapshot(record);
+            }
+            Publish(finalSnapshot, force: true);
         }
     }
 
     private void OnProgress(JobRecord record, double progress, string phase)
     {
+        JobSnapshot snapshot;
         lock (_gate)
         {
             if (record.Status != JobStatus.Running) return;
             record.Progress = progress;
             if (!string.IsNullOrWhiteSpace(phase)) record.Phase = phase;
+            snapshot = Snapshot(record);
         }
-        Publish(Snapshot(record));
+        Publish(snapshot);
     }
 
     private static void ApplyResult(JobRecord record, JobExecutionResult result)

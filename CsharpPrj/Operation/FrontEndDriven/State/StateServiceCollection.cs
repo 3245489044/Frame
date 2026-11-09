@@ -37,12 +37,12 @@ public static class StateServiceCollection
         ArgumentNullException.ThrowIfNull(configLoader);
 
         if (_registered)
-            return GetRegistration(registry);
+            throw AlreadyRegistered();
 
         lock (_lock)
         {
             if (_registered)
-                return GetRegistration(registry);
+                throw AlreadyRegistered();
 
             // 容器状态收敛（2026-08-05）：ContainerStateStore / HostBindingStore 类已删除——
             // 容器状态经 StateCenter（ScopeLifecycle/StateKey.Container）承载；scope↔hostKey 绑定
@@ -111,12 +111,16 @@ public static class StateServiceCollection
         }
     }
 
-    private static StateRegistration GetRegistration(IStorageRegistry registry)
-    {
-        return new StateRegistration(
-            registry.Resolve<ContainerRegistry>(ContainerRegistryKey)!,
-            registry.Resolve<ContainerCommandExecutor>(ContainerCommandExecutorKey)!);
-    }
+    /// <summary>
+    /// A7：RegisterAll 是进程级单次装配，不是「带参幂等」。旧实现二次调用直接返回首次注册结果，
+    /// 传入的 gate/controlPool/registry 被静默丢弃（且不同 registry 会在 Resolve 处 NRE）——
+    /// 多窗口/多 composition 场景会静默串台。显式失败，让调用方复用首次返回的 StateRegistration。
+    /// </summary>
+    private static InvalidOperationException AlreadyRegistered()
+        => new(
+            "StateServiceCollection.RegisterAll 为进程级单次装配：全局 ECS 状态服务只允许一套 gate/controlPool/registry。" +
+            "二次调用会被拒绝（返回首次结果会静默丢弃本次实参并造成跨 composition 串台）。" +
+            "请复用首次调用返回的 StateRegistration（参见 MainFormGateFactory 的进程级 gate 缓存）。");
 }
 
 public sealed record StateRegistration(

@@ -17,13 +17,87 @@ namespace UiBackend.Html;
 /// </summary>
 public sealed class UiThreadMarshaler
 {
-    /// <summary>封送等待预算（毫秒，默认 5s，对齐 UiDispatcherCore 语义）；环境变量 <c>UI_MARSHAL_TIMEOUT_MS</c> 可覆盖。</summary>
-    public static int TimeoutMs { get; } = ResolveTimeoutMs();
+    /// <summary>基础封送等待预算（毫秒，默认 5s，对齐 UiDispatcherCore 语义）；环境变量 <c>UI_MARSHAL_TIMEOUT_MS</c> 可覆盖。</summary>
+    private static readonly int BaseTimeoutMs = ResolveBaseTimeoutMs();
+
+    /// <summary>
+    /// 动态封送预算：<c>max(基础预算, Host 提供的 UI 阻塞提示)</c>。
+    /// <para>Host 侧（引擎启动推进中）按「实测最长单阶段 UI 占用 + 2s」给出 5s~30s 的提示，空闲为 0；
+    /// 固定 5s 会让 <c>d3d11-device</c>（实测 6797ms）这类单阶段长阻塞必然触发超时。</para>
+    /// </summary>
+    public static int TimeoutMs => Math.Max(BaseTimeoutMs, BudgetHintMs);
+
+    /// <summary>Host 提供的 UI 阻塞预算提示（毫秒；0 = 空闲/未装配）。口径唯一来源，不在此另立判据。</summary>
+    public static Func<int>? BudgetHintProvider { get; set; }
 
     /// <summary>封送超时诊断汇（宿主装配）：未装配时仍抛异常（不静默），装配后落统一日志键 <c>UiThreadMarshaler_timeout</c>。</summary>
     public static Action<string, object?>? Diagnostics { get; set; }
 
-    private static int ResolveTimeoutMs()
+    private static readonly string? HostBudgetHintPropertyName = "UiBlockBudgetHintMs";
+
+    private static int _hostBudgetDiscovery = -1; // -1 未发现（可重探） / 1 已发现
+    private static long _hostBudgetNextProbeTick;
+    private static object? _hostBudgetOwner;
+    private static System.Reflection.PropertyInfo? _hostBudgetProperty;
+
+    /// <summary>
+    /// 读取 Host 的 UI 阻塞预算提示：优先显式装配的 <see cref="BudgetHintProvider"/>；
+    /// 否则从已加载程序集发现 <c>GameEditor.Host.EngineHost.Instance.UiBlockBudgetHintMs</c>
+    /// （Plate 层不引用 Engine.Host，避免反向依赖；发现失败 ⇒ 0，用基础预算）。
+    /// </summary>
+    public static int BudgetHintMs
+    {
+        get
+        {
+            var provider = BudgetHintProvider;
+            if (provider is not null)
+            {
+                try { return Math.Max(0, provider()); }
+                catch { return 0; }
+            }
+
+            return DiscoverHostBudgetHint();
+        }
+    }
+
+    private static int DiscoverHostBudgetHint()
+    {
+        try
+        {
+            if (Volatile.Read(ref _hostBudgetDiscovery) != 1)
+            {
+                // Host 程序集可能晚于首次封送才装载（配置驱动）：未发现时每 2s 才重探，避免热路径反复程序集解析。
+                var now = Environment.TickCount64;
+                if (now < Interlocked.Read(ref _hostBudgetNextProbeTick)) return 0;
+
+                var type = Type.GetType("GameEditor.Host.EngineHost, GameEditor.Host", throwOnError: false);
+                var instance = type?.GetProperty("Instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.GetValue(null);
+                if (instance is not null)
+                {
+                    _hostBudgetProperty = type!.GetProperty(HostBudgetHintPropertyName!, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                    _hostBudgetOwner = instance;
+                }
+
+                if (_hostBudgetProperty is not null)
+                {
+                    Volatile.Write(ref _hostBudgetDiscovery, 1);
+                }
+                else
+                {
+                    Interlocked.Exchange(ref _hostBudgetNextProbeTick, now + 2000);
+                    return 0;
+                }
+            }
+
+            return _hostBudgetProperty!.GetValue(_hostBudgetOwner) is int ms ? Math.Max(0, ms) : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static int ResolveBaseTimeoutMs()
         => int.TryParse(Environment.GetEnvironmentVariable("UI_MARSHAL_TIMEOUT_MS"), out var ms) && ms > 0
             ? ms
             : 5000;

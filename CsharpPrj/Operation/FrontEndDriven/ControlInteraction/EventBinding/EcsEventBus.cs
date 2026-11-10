@@ -374,6 +374,27 @@ public sealed class EcsEventBus : IInteractionEventPort
                     writeError ??= retryError;
                 }
 
+                // P1·启动推进中（Host 的 UiBlockBudgetHintMs > 0）：UI 线程正被单阶段长阻塞占用，
+                // 单次封送失败不得直接判 OutputWriteFault（否则状态框卡死）；落可归因日志后按推进成功收尾，
+                // 最终值由 EcsStateAccessor 的待回写合并队列保留最后一次并随后续写回落地。
+                if (!landed && UiThreadMarshaler.BudgetHintMs > 0)
+                {
+                    FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_deferred",
+                        new
+                        {
+                            opId,
+                            controlName = evt.ControlName,
+                            functionName = binding.FunctionName,
+                            stage = "OutputWrite",
+                            outputTarget = binding.OutputTarget,
+                            uiBlockBudgetHintMs = UiThreadMarshaler.BudgetHintMs,
+                            marshalBudgetMs = UiThreadMarshaler.TimeoutMs,
+                            error = writeError
+                        });
+                    op?.Complete(EventFunctionOutcome.Success());
+                    return;
+                }
+
                 if (!landed)
                 {
                     // A2：函数成功但输出落地失败 → 整体不得报成功（此前一律 Success，写回失败被伪装成成功）。

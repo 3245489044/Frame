@@ -2,6 +2,8 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Windows.Forms;
 using ECS.Core;
 using ECS.Bridge;
@@ -39,6 +41,16 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     private readonly ControlPool _controlPool;
     private readonly IControlService _valueService;
     private readonly EntityQueryService _entityQuery;
+
+    /// <summary>待回写合并队列（P1）：目标 → 最新代次值；同一可见控件只保留最后一次覆盖写。</summary>
+    private readonly ConcurrentDictionary<string, CoalescedWrite> _pendingWrites = new(StringComparer.Ordinal);
+
+    private sealed class CoalescedWrite
+    {
+        internal readonly object Gate = new();
+        internal long Version;
+        internal string? Latest;
+    }
 
     public EcsStateAccessor(
         EntityManager entityManager,
@@ -213,6 +225,65 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     {
         if (string.IsNullOrWhiteSpace(controlName)) return false;
 
+        // P1·回写合并（唯一队列口径）：同一目标的覆盖式文本写只保留最后一次。
+        // 启动推进中（Engine_Start → 状态框连续推进）多个写回会并发在途，旧值后落地会覆盖新值，
+        // 故入队即做代次判优：被更新值超越的旧值不落地，直接按「已合并」返回。
+        var slot = _pendingWrites.GetOrAdd(controlName, _ => new CoalescedWrite());
+        long version;
+        lock (slot.Gate)
+        {
+            slot.Latest = value;
+            version = ++slot.Version;
+        }
+
+        lock (slot.Gate)
+        {
+            if (slot.Version != version)
+            {
+                FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_coalesced",
+                    new
+                    {
+                        controlName,
+                        droppedValue = TruncatePreview(value),
+                        version,
+                        latestVersion = slot.Version,
+                        pendingWriteCount = PendingWriteCount
+                    });
+                return true;
+            }
+        }
+
+        var landed = SetValueCore(controlName, value);
+
+        lock (slot.Gate)
+        {
+            var superseded = slot.Version != version;
+            if (!superseded) slot.Latest = null;
+            // 期间出现更新值 ⇒ 最终值由更新代次负责落地，本代次不构成失败（避免把「被合并」误判成写回失败）。
+            return landed || superseded;
+        }
+    }
+
+    /// <summary>
+    /// 待回写合并队列深度（口径单源）：Latest 非空 = 该目标仍有未确认落地的最后值。
+    /// 供封送预算诊断与事件总线共用（0 = 无积压）。
+    /// </summary>
+    public int PendingWriteCount => _pendingWrites.Count(kv =>
+    {
+        lock (kv.Value.Gate) return kv.Value.Latest is not null;
+    });
+
+    /// <summary>待回写合并队列的目标快照（诊断用）。</summary>
+    public IReadOnlyList<string> PendingWriteTargets => _pendingWrites
+        .Where(kv =>
+        {
+            lock (kv.Value.Gate) return kv.Value.Latest is not null;
+        })
+        .Select(kv => kv.Key)
+        .ToArray();
+
+    private bool SetValueCore(string controlName, string? value)
+    {
         var entity = FindEntityByName(controlName);
         if (!entity.IsValid) return false;
 

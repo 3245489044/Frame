@@ -8,9 +8,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using Modules.Gather;
 using Share.Composition.AssemblyFramework;
 using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Gather;
 using Share.SurfacePaint.Hosting;
+using Strategy.SurfaceHosting;
 using SurfacePaint.Contracts;
 using Strategy.Refresh.Core;
 using Strategy.Refresh.Model;
@@ -80,8 +83,8 @@ internal sealed class SurfaceRefreshHost
             new SurfaceFrameComposer(
                 WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance,
                 WinFormsSurfacePorts.Log),
-            SkinDecorator.FrameGatherSource,
-            SkinDecorator.FrameModuleSource,
+            SkinDecoratorPorts.Instance,
+            SkinDecoratorPorts.Instance,
             WinFormsPointerSource.Instance);
         _layoutSource = new SurfaceLayoutRefreshSource(form);
         _form.FormClosed += (_, _) => Detach();
@@ -532,5 +535,20 @@ internal sealed class SurfaceRefreshHost
             _form.Invalidate(invalidateChildren: false);
             SkinDecorator.InvalidateCards(_form, keys);
         }));
+    }
+
+    /// <summary>
+    /// 声明端口活引用：端口在装配期由宿主静态注入，常晚于本宿主构造。
+    /// 构造期按值取 <see cref="SkinDecorator.FrameGatherSource"/> 会把当时的 null 冻结，
+    /// 因此每次读取都转发到静态属性，由渲染器在首次 RenderAsync 时解析。
+    /// </summary>
+    private sealed class SkinDecoratorPorts : ISurfaceFrameGatherSource, ISurfaceFrameModuleSource
+    {
+        internal static readonly SkinDecoratorPorts Instance = new();
+
+        public GatherViewSpec? View => SkinDecorator.FrameGatherSource?.View;
+
+        public IGatherModule? Create(GatherViewSpec view, SurfaceFrameContext context)
+            => SkinDecorator.FrameModuleSource?.Create(view, context);
     }
 }

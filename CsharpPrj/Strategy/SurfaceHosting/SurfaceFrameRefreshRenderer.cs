@@ -31,10 +31,17 @@ public interface ISurfaceFrameModuleSource
 public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 {
     private readonly SurfaceFrameComposer _composer;
-    private GatherSession? _session;
+    private readonly Func<SurfaceFrameInput?> _capture;
+    private readonly ISurfaceFrameGatherSource? _viewSource;
+    private readonly ISurfaceFrameModuleSource? _moduleSource;
+    private readonly ISurfacePointerSource _pointerSource;
     private readonly SurfaceFrameContext _context = new();
+    private readonly object _openGate = new();
+    private volatile GatherSession? _session;
     private SurfaceFrameInput? _lastInput;
     private string? _lastFingerprint;
+    private string? _blockedReason;
+    private bool _openFrozen;
 
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
@@ -53,42 +60,110 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     {
         SlotKey = slotKey;
         _composer = composer;
-        // 声明单源：宿主必须注入声明面视图与子模块；缺一 ⇒ 整帧 Blocked（B4-7：回退视图已删除）。
-        var view = viewSource?.View;
-        if (view is null || moduleSource is null)
-        {
-            Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                "surface-frame-module-unavailable",
-                new { reason = view is null ? "declaration-missing" : "module-source-missing" });
-            return;
-        }
-
-        var host = moduleSource.Create(view, _context);
-        if (host is null)
-        {
-            Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                "surface-frame-module-unavailable",
-                new { view = view.View, reason = "host-module-missing" });
-            return;
-        }
-
-        var point = new SurfaceFramePointContext(
-            _context,
-            CaptureAndRemember(capture),
-            () => _lastInput,
-            pointerSource ?? UnavailablePointerSource.Instance,
-            host);
-
-        // B4：执行入口 = 聚拢点目录（Frame 侧唯一装配表）；渲染器不再自行 Build/Hub。
-        _session = GatherHost.Open(
-            SurfaceFramePoints.All,
-            _ => view,
-            SurfaceFramePoints.PointId,
-            view.View,
-            point);
+        // 声明单源只在**首次 RenderAsync** 解析：宿主 Ensure 常早于声明注入（SurfaceThemeBinding.Ensure），
+        // 构造期快照会把当时的 null 冻结成永久 Blocked（surface.frame.composed 恒 0）。
+        _capture = capture;
+        _viewSource = viewSource;
+        _moduleSource = moduleSource;
+        _pointerSource = pointerSource ?? UnavailablePointerSource.Instance;
     }
 
     public string SlotKey { get; }
+
+    /// <summary>
+    /// 惰性打开聚拢会话（首次成功即固定）。端口未就绪只做 null 判定并记原因码；
+    /// 装配抛错/宿主子模块缺失 ⇒ 冻结，避免每拍重复开会话空转。
+    /// </summary>
+    private GatherSession? TryOpenSession()
+    {
+        var session = _session;
+        if (session is not null) return session;
+
+        lock (_openGate)
+        {
+            session = _session;
+            if (session is not null) return session;
+            if (_openFrozen) return null;
+
+            if (_viewSource is null)
+            {
+                Block("port-missing");
+                return null;
+            }
+
+            var view = _viewSource.View;
+            if (view is null)
+            {
+                Block("declaration-missing");
+                return null;
+            }
+
+            if (_moduleSource is null)
+            {
+                Block("port-missing");
+                return null;
+            }
+
+            IGatherModule? host;
+            try
+            {
+                host = _moduleSource.Create(view, _context);
+            }
+            catch (Exception ex)
+            {
+                _openFrozen = true;
+                Block("open-threw", ex);
+                return null;
+            }
+
+            if (host is null)
+            {
+                _openFrozen = true;
+                Block("host-module-missing");
+                return null;
+            }
+
+            var point = new SurfaceFramePointContext(
+                _context,
+                CaptureAndRemember(_capture),
+                () => _lastInput,
+                _pointerSource,
+                host);
+
+            try
+            {
+                // B4：执行入口 = 聚拢点目录（Frame 侧唯一装配表）；渲染器不再自行 Build/Hub。
+                session = GatherHost.Open(
+                    SurfaceFramePoints.All,
+                    _ => view,
+                    SurfaceFramePoints.PointId,
+                    view.View,
+                    point);
+            }
+            catch (Exception ex)
+            {
+                _openFrozen = true;
+                Block("open-threw", ex);
+                return null;
+            }
+
+            _session = session;
+            _blockedReason = null;
+            Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+                "surface-frame-session-open", new { slug = SlotKey, view = view.View });
+            return session;
+        }
+    }
+
+    /// <summary>记录不可用原因（同一原因只记一次，避免每拍刷屏）。</summary>
+    private void Block(string reason, Exception? exception = null)
+    {
+        if (string.Equals(_blockedReason, reason, StringComparison.Ordinal)) return;
+        _blockedReason = reason;
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+            "surface-frame-module-unavailable",
+            new { slug = SlotKey, reason, exception = exception is null ? string.Empty : exception.GetType().Name });
+    }
 
     public async Task<RefreshArtifact> RenderAsync(RefreshRequest request, CancellationToken ct = default)
     {
@@ -96,13 +171,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         {
             _context.Reset();
             _lastInput = null;
-            var session = _session;
+            var session = _session ?? TryOpenSession();
             if (session is null)
             {
+                var reason = _blockedReason ?? "surface-frame-module-unavailable";
                 return new RefreshArtifact(
-                    Payload: SurfaceFrameSnapshot.Blocked(string.Empty, "surface-frame-module-unavailable"),
+                    Payload: SurfaceFrameSnapshot.Blocked(string.Empty, reason),
                     Outcome: RefreshOutcome.Blocked,
-                    Fingerprint: "surface-frame-module-unavailable");
+                    Fingerprint: reason);
             }
 
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);

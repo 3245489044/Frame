@@ -51,6 +51,9 @@ public sealed class TaskStateMachine
     /// <summary>Running → Paused（非终止）。</summary>
     public bool TryPause() => TryTransitionFrom(TaskExecutionStatus.Running, TaskExecutionStatus.Paused);
 
+    /// <summary>Running → NotStarted（失败重入队：新执行单元；须由重试上限裁决调用）。</summary>
+    public bool TryRequeue() => TryTransitionFrom(TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted);
+
     /// <summary>Paused → Running（非终止）。</summary>
     public bool TryResume() => TryTransitionFrom(TaskExecutionStatus.Paused, TaskExecutionStatus.Running);
 

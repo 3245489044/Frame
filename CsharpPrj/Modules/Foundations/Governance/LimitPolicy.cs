@@ -99,6 +99,48 @@ public sealed class LimitPolicyDocument
             throw new InvalidOperationException("limits.json 启动校验失败：" + string.Join("；", errors));
     }
 
+    /// <summary>保守缺省：run 级 LLM 调用硬上限（未配置时的兜底，禁「未配置 = 无上限」）。</summary>
+    public const int ConservativeRunLlmCalls = 64;
+
+    /// <summary>保守缺省：run 级节点预算硬上限。</summary>
+    public const int ConservativeRunNodes = 64;
+
+    /// <summary>保守缺省：run 级跳数硬上限。</summary>
+    public const int ConservativeRunHops = 8;
+
+    /// <summary>
+    /// 保守缺省补齐（R-16）：run 级 <c>llm.calls</c> / <c>agent.nodes</c> / <c>agent.hops</c>
+    /// 未声明时补上硬上限，使「未配置」不等于「无上限」。已声明者不覆盖（声明优先）。
+    /// </summary>
+    public static LimitPolicyDocument WithConservativeRunDefaults(LimitPolicyDocument? policy)
+    {
+        policy ??= Default;
+        var rules = new List<LimitRule>(policy.Rules);
+        var added = 0;
+
+        void Ensure(string resource, int hard)
+        {
+            if (rules.Any(r => r.Resource == resource && r.Scope == LimitScopeKind.Run)) return;
+            rules.Add(new LimitRule(
+                Resource: resource,
+                Scope: LimitScopeKind.Run,
+                Window: LimitWindowKind.Lifetime,
+                WindowSeconds: 0,
+                HardLimit: hard,
+                SoftLimit: null,
+                Action: LimitVerdict.Deny));
+            added++;
+        }
+
+        Ensure(ResourceKeys.LlmCalls, ConservativeRunLlmCalls);
+        Ensure(ResourceKeys.AgentNodes, ConservativeRunNodes);
+        Ensure(ResourceKeys.AgentHops, ConservativeRunHops);
+
+        return added == 0
+            ? policy
+            : Create(policy.Version, policy.UnknownPolicy, policy.FixedEstimate, policy.UnlimitedAuditReason, policy.Resources, rules);
+    }
+
     /// <summary>框架安全兜底默认文档（与既有 GlobalGate 默认 1000 / 5M / 2M / 8 行为等价，供配置缺失时使用）。</summary>
     public static LimitPolicyDocument Default { get; } = Create(
         version: 1,
@@ -126,6 +168,13 @@ public sealed class LimitPolicyDocument
                 HardLimit: 8, SoftLimit: null, Action: LimitVerdict.Deny, IsGauge: true),
             new LimitRule(ResourceKeys.LlmInputTokens, LimitScopeKind.Run, LimitWindowKind.Lifetime, 0,
                 HardLimit: 400_000, SoftLimit: 200_000, Action: LimitVerdict.Terminate),
+            // R-16：run 级保守兜底（未配置 ≠ 无上限）。
+            new LimitRule(ResourceKeys.LlmCalls, LimitScopeKind.Run, LimitWindowKind.Lifetime, 0,
+                HardLimit: ConservativeRunLlmCalls, SoftLimit: null, Action: LimitVerdict.Deny),
+            new LimitRule(ResourceKeys.AgentNodes, LimitScopeKind.Run, LimitWindowKind.Lifetime, 0,
+                HardLimit: ConservativeRunNodes, SoftLimit: null, Action: LimitVerdict.Deny),
+            new LimitRule(ResourceKeys.AgentHops, LimitScopeKind.Run, LimitWindowKind.Lifetime, 0,
+                HardLimit: ConservativeRunHops, SoftLimit: null, Action: LimitVerdict.Deny),
             new LimitRule(ResourceKeys.ToolCalls, LimitScopeKind.Round, LimitWindowKind.Lifetime, 0,
                 HardLimit: 32, SoftLimit: null, Action: LimitVerdict.Deny),
             new LimitRule(ResourceKeys.WallMs, LimitScopeKind.Run, LimitWindowKind.Lifetime, 0,

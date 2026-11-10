@@ -55,6 +55,8 @@ namespace Share.TaskStatusPool.TaskPool
         private readonly Channel<bool> _signal;
         private readonly ConcurrentDictionary<string, GroupState> _groups = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, string> _taskGroup = new(StringComparer.Ordinal);
+        // 失败重入队尝试账（有界；键 = TaskKey）。只在「可重试任务失败」路径读写。
+        private readonly BoundedKeyLedger<int> _attempts = new();
         private int _slotSeq;
 
         private readonly object _lock = new();
@@ -357,13 +359,17 @@ namespace Share.TaskStatusPool.TaskPool
 
         public async Task<int> ProcessPendingAsync(CancellationToken ct = default)
         {
-            // Running（进程内已死）→ NotStarted 重新可出队（at-least-once）；Paused 保持挂起。
+            // 未结算（进程内已死的 Running 行）→ Paused，**不再**无条件回 NotStarted 重跑：
+            // 「上次在途」与「可重跑」是两种事实，自动重跑的语义等价于把停机当失败重试（不可归因）。
+            // 显式 resume（ResumeAsync / ResumeAllAsync）才回 NotStarted。
             var running = await _persistence.ListAsync(TaskExecutionStatus.Running, int.MaxValue, ct).ConfigureAwait(false);
             foreach (var item in running)
             {
                 var state = _states.GetOrCreate(item.TaskKey);
-                state.TryTransitionTo(TaskExecutionStatus.NotStarted, s => s == TaskExecutionStatus.Running);
-                await _persistence.UpdateStatusAsync(item.TaskKey, TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted, ct).ConfigureAwait(false);
+                state.TryTransitionTo(TaskExecutionStatus.Paused,
+                    s => s is TaskExecutionStatus.Running or TaskExecutionStatus.NotStarted);
+                await _persistence.UpdateStatusAsync(item.TaskKey, TaskExecutionStatus.Running, TaskExecutionStatus.Paused, ct).ConfigureAwait(false);
+                Emit(item.TaskKey, TaskExecutionStatus.Running, TaskExecutionStatus.Paused, "interrupted");
             }
 
             var paused = await _persistence.ListAsync(TaskExecutionStatus.Paused, int.MaxValue, ct).ConfigureAwait(false);
@@ -525,10 +531,32 @@ namespace Share.TaskStatusPool.TaskPool
                 }
                 catch (Exception)
                 {
-                    // 失败即终态（AX-ZR）：不进 Retry/NotStarted，不自动重派。
+                    // 失败裁决：先看「可重试任务的上限」，用尽才落终态（AX-ZR：重试须显式上限，禁无限重派）。
                     var st = _states.Get(key);
-                    if (st is not null && st.TryFault())
+                    var requeued = false;
+                    if (st is not null && item is ITaskRetryableTaskPoolItem retryable)
                     {
+                        var attempt = _attempts.TryGet(key, out var recorded) ? recorded : 0;
+                        if (attempt < Math.Max(0, retryable.MaxRetries))
+                        {
+                            try
+                            {
+                                await _persistence.UpdateStatusAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted, ct).ConfigureAwait(false);
+                                if (st.TryRequeue())
+                                {
+                                    _attempts.Set(key, attempt + 1);
+                                    Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted, "requeued");
+                                    requeued = true;
+                                }
+                            }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                            catch { /* 写回失败 ⇒ 收敛为终态（不留半态） */ }
+                        }
+                    }
+
+                    if (!requeued && st is not null && st.TryFault())
+                    {
+                        _attempts.Remove(key);
                         await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, ct).ConfigureAwait(false);
                         Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, "faulted");
                     }

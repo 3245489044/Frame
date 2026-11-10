@@ -89,6 +89,7 @@
     "Wiring": "Modules\\Composition\\Wiring\\Modules.Wiring.csproj",
     "LogicComposition": "Modules\\Frameworks\\LogicComposition\\LogicComposition.csproj",
     "LogicComposition.Conversion": "Modules\\Frameworks\\LogicComposition\\Conversion\\LogicComposition.Conversion.csproj",
+    "Leveling": "Modules\\Frameworks\\Leveling\\Leveling.csproj",
     "Maintain": "Modules\\Orchestration\\Maintain\\Maintain.csproj",
     "PluginHost": "Modules\\Orchestration\\PluginHost\\PluginHost.csproj",
     "MetaCommand": "Modules\\Composition\\MetaCommand\\MetaCommand.csproj",

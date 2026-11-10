@@ -209,7 +209,8 @@ public class SignalLedger<TRecord> where TRecord : ITaskPoolItem
         => _store.DeleteAsync(LedgerId(key), ct);
 
     public static SignalKey KeyOf(SignalEnvelope envelope)
-        => SignalKey.Of(envelope.Scope, envelope.Target, SignalKinds.Normalize(envelope.Kind));
+        => SignalKey.Of(envelope.Scope, envelope.Target, SignalKinds.Normalize(envelope.Kind),
+            envelope.OriginTraceId, envelope.Hop);
 
     private TRecord NewItem(SignalLedgerRecord record, SignalEnvelope envelope)
         => _codec.Create(LedgerId(record.Key), record.ToText(), envelope, envelope.Priority, _options.SignalExecutorId);
@@ -236,7 +237,13 @@ public class SignalLedger<TRecord> where TRecord : ITaskPoolItem
         });
 
     public static string LedgerId(SignalKey key)
-        => $"sigledger_{Slug(key.Scope)}_{Slug(key.Target)}_{Slug(key.Kind)}";
+    {
+        var id = $"sigledger_{Slug(key.Scope)}_{Slug(key.Target)}_{Slug(key.Kind)}";
+        // 因果域非空时并入账本 Id：同链同跳的重复落在同一行（去重），跨跳不互相命中（不误去重）。
+        return key.HasCausal
+            ? $"{id}_{Slug(key.TraceId)}_h{key.Hop.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            : id;
+    }
 
     /// <summary>
     /// 账本主键片段清洗：字母数字原样保留（常见 ≤32 位纯字母数字 key 的 LedgerId 保持不变，

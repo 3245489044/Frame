@@ -227,22 +227,26 @@ public sealed class SurfaceFrameComposer
                 ct.ThrowIfCancellationRequested();
 
                 var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
-                if (entry.MissingDeclaration)
-                {
-                    degradations.Add(SurfaceDegradation.Create(
-                        SurfaceReason.DecorUndeclared, SurfaceDegradationStage.Declare,
-                        SurfaceDegradationScope.Card, subject: card.Key));
-                }
 
-                // 嵌套/叶子：不产面（继承父面）——治层叠的唯一规则。
-                if (entry.Inherits)
+                // 单卡隔离：卡内任何异常都折成 Card/Compose 降级（带主体）并继续下一卡，绝不外抛杀整帧。
+                try
                 {
-                    faces[card.Key] = SurfaceCardFace.Inherit(card, entry);
-                    continue;
-                }
+                    if (entry.MissingDeclaration)
+                    {
+                        degradations.Add(SurfaceDegradation.Create(
+                            SurfaceReason.DecorUndeclared, SurfaceDegradationStage.Declare,
+                            SurfaceDegradationScope.Card, subject: card.Key));
+                    }
 
-                // 光按卡片矩形**回采样**（锚点是屏幕固定 DIP）：窗口级光态已在窗口中心塌缩成单点，
-                // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
+                    // 嵌套/叶子：不产面（继承父面）——治层叠的唯一规则。
+                    if (entry.Inherits)
+                    {
+                        faces[card.Key] = SurfaceCardFace.Inherit(card, entry);
+                        continue;
+                    }
+
+                    // 光按卡片矩形**回采样**（锚点是屏幕固定 DIP）：窗口级光态已在窗口中心塌缩成单点，
+                    // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
                 var material = gather.Plan.FindMaterial(entry.MaterialSlot);
 
@@ -590,8 +594,8 @@ public sealed class SurfaceFrameComposer
                     continue;
                 }
 
-                var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+                    var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
+                    var material = gather.Plan.FindMaterial(entry.MaterialSlot);
                 builder.Append(':').Append(FaceFingerprint(card, entry, cardLight, material));
             }
 
@@ -928,5 +932,4 @@ public sealed class SurfaceFrameComposer
         }
 
         return SurfaceFrameContract.Fingerprint(builder.ToString());
-    }
-}
+  

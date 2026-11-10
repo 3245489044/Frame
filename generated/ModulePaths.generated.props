@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-10 16:35:20
+  生成时间: 2026-11-10 22:28:23
 -->
 <Project>
 
@@ -67,6 +67,7 @@
     <Mod_Wiring>$(CsharpPrjDir)Modules\Composition\Wiring\</Mod_Wiring>
     <Mod_LogicComposition>$(CsharpPrjDir)Modules\Frameworks\LogicComposition\</Mod_LogicComposition>
     <Mod_LogicComposition_Conversion>$(CsharpPrjDir)Modules\Frameworks\LogicComposition\Conversion\</Mod_LogicComposition_Conversion>
+    <Mod_Leveling>$(CsharpPrjDir)Modules\Frameworks\Leveling\</Mod_Leveling>
     <Mod_Maintain>$(CsharpPrjDir)Modules\Orchestration\Maintain\</Mod_Maintain>
     <Mod_PluginHost>$(CsharpPrjDir)Modules\Orchestration\PluginHost\</Mod_PluginHost>
     <Mod_MetaCommand>$(CsharpPrjDir)Modules\Composition\MetaCommand\</Mod_MetaCommand>
@@ -223,6 +224,7 @@
     <Proj_Wiring>$(CsharpPrjDir)Modules\Composition\Wiring\Modules.Wiring.csproj</Proj_Wiring>
     <Proj_LogicComposition>$(CsharpPrjDir)Modules\Frameworks\LogicComposition\LogicComposition.csproj</Proj_LogicComposition>
     <Proj_LogicComposition_Conversion>$(CsharpPrjDir)Modules\Frameworks\LogicComposition\Conversion\LogicComposition.Conversion.csproj</Proj_LogicComposition_Conversion>
+    <Proj_Leveling>$(CsharpPrjDir)Modules\Frameworks\Leveling\Leveling.csproj</Proj_Leveling>
     <Proj_Maintain>$(CsharpPrjDir)Modules\Orchestration\Maintain\Maintain.csproj</Proj_Maintain>
     <Proj_PluginHost>$(CsharpPrjDir)Modules\Orchestration\PluginHost\PluginHost.csproj</Proj_PluginHost>
     <Proj_MetaCommand>$(CsharpPrjDir)Modules\Composition\MetaCommand\MetaCommand.csproj</Proj_MetaCommand>

@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Text;
 using SurfacePaint.Contracts;
 
 namespace Share.SurfacePaint.Hosting;
@@ -83,25 +84,23 @@ public readonly record struct SurfaceDegradationCode(
 /// <summary>
 /// 一次降级的结构化记录：<see cref="Code"/> + <see cref="Subject"/> + <see cref="Detail"/>。
 /// <para>存储期只留字段，不拼字符串；文本只在日志边界经 <see cref="Render"/> 渲染一次。</para>
-/// <para><see cref="Subject"/> 禁含分隔符（构造期校验）；<see cref="Detail"/> 是尾段叶子，可含分隔符，不参与切分。</para>
+/// <para><see cref="Subject"/> 是不透明标识，允许含分隔符（卡 key 形如 <c>winforms:00000001:MainView</c>）；
+/// 主体语法（本类允许什么、渲染时如何转义）**只由本类定义**，写入点一律原样传入，不做局部转义。</para>
+/// <para><see cref="Detail"/> 是尾段叶子，可含分隔符，不参与切分。</para>
 /// </summary>
 public readonly record struct SurfaceDegradation
 {
-    /// <summary>构造一条降级（主体不得含分隔符）。</summary>
+    /// <summary>主体转义符（仅 <see cref="Render"/> 使用；与主体自身出现的该字符一并转义）。</summary>
+    private const char SubjectEscape = '\\';
+
+    /// <summary>构造一条降级（主体是不透明标识，任何字符都合法）。</summary>
     /// <param name="code">结构化码。</param>
     /// <param name="subject">主体（卡 key / 层 key / 面 key / 窗口 id；可空）。</param>
     /// <param name="detail">细节（原始原因码/异常类型名；可空）。</param>
     public SurfaceDegradation(SurfaceDegradationCode code, string? subject, string? detail)
     {
-        var normalized = subject ?? string.Empty;
-        if (normalized.IndexOf(SurfaceReasonCode.Separator) >= 0)
-        {
-            throw new ArgumentException(
-                $"降级主体不得含分隔符 '{SurfaceReasonCode.Separator}'：'{normalized}'", nameof(subject));
-        }
-
         Code = code;
-        Subject = normalized;
+        Subject = subject ?? string.Empty;
         Detail = detail ?? string.Empty;
     }
 
@@ -111,7 +110,7 @@ public readonly record struct SurfaceDegradation
     /// <summary>受控词（<see cref="Code"/> 的快捷读取）。</summary>
     public SurfaceReason Kind => Code.Kind;
 
-    /// <summary>主体（卡/层/面/窗口标识；不含分隔符）。</summary>
+    /// <summary>主体（卡/层/面/窗口标识；原样存储，含分隔符也合法）。</summary>
     public string Subject { get; }
 
     /// <summary>细节（原始原因；尾段叶子，可含分隔符）。</summary>
@@ -182,14 +181,36 @@ public readonly record struct SurfaceDegradation
     }
 
     /// <summary>
-    /// 日志边界渲染（**唯一文本化点**）：<c>码:主体:细节</c>，恒为三段（缺省主体写 <c>-</c>）。
-    /// <para>码与主体保证不含分隔符 ⇒ 按 <see cref="SurfaceReasonCode.Separator"/> 以「最多三段」切分即可恢复；细节是尾段叶子。</para>
+    /// 日志边界渲染（**唯一文本化/主体编码点**）：<c>码:主体:细节</c>，恒为三段（缺省主体写 <c>-</c>）。
+    /// <para>码由 <see cref="SurfaceReasonCode"/> 保证不含分隔符；主体按 <see cref="SubjectEscape"/> 转义
+    /// （<c>\</c> 与 <see cref="SurfaceReasonCode.Separator"/> 前加 <c>\</c>），因此含分隔符的卡 key 不会破坏段数；
+    /// 细节是尾段叶子，原样输出。</para>
+    /// <para>恢复方式：按 <see cref="SurfaceReasonCode.Separator"/> 以「最多三段」切分（含转义反斜杠需不计），
+    /// 再对主体段去转义；消费方首选读结构字段，不解析本文本。</para>
     /// </summary>
     public string Render()
     {
-        var subject = Subject.Length == 0 ? "-" : Subject;
+        var subject = Subject.Length == 0 ? "-" : EscapeSubject(Subject);
         var separator = SurfaceReasonCode.Separator;
         return string.Concat(Code.Text, separator.ToString(), subject, separator.ToString(), Detail);
+    }
+
+    /// <summary>主体转义（只在本类渲染时用）：反斜杠与分隔符一律加前缀，保证主体段内不再出现裸分隔符。</summary>
+    private static string EscapeSubject(string subject)
+    {
+        if (subject.IndexOf(SurfaceReasonCode.Separator) < 0 && subject.IndexOf(SubjectEscape) < 0)
+        {
+            return subject;
+        }
+
+        var builder = new StringBuilder(subject.Length + 8);
+        foreach (var ch in subject)
+        {
+            if (ch == SubjectEscape || ch == SurfaceReasonCode.Separator) builder.Append(SubjectEscape);
+            builder.Append(ch);
+        }
+
+        return builder.ToString();
     }
 }
 

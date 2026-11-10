@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>分级通用框架（Leveling）</ModuleRule_Title>
+    <ModuleRule_Layer>2</ModuleRule_Layer>
+    <ModuleRule_Description>声明式代码/状态/运行时分级内核：Level（核心/半核心/其他）× 目录与 glob 声明 → 文件级别判定 → 静态越级检测 → 运行期唯一守卫（调用越权 / 状态资源触碰）。物理分级 = 文件夹；未定级即报错（无静默兜底）。BCL-only，零 ProjectReference。</ModuleRule_Description>
+    <ModuleRule_Keywords>分级;级别;声明式;目录即级别;越级;越权;运行期守卫;未定级即报错</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="级别只有三级（core/semi-core/other），物理分级 = 文件夹；级别判定只由声明面（目录/glob）静态决定，禁注释或命名约定" />
+    <ModuleRule_Rule Include="未命中任何声明的文件 = 违规（G-001），禁静默归入 other；新增文件夹必须显式定级" />
+    <ModuleRule_Rule Include="引用方向：高级别可被低级别依赖，反向依赖默认拒绝（LevelPolicy.AllowReverseDependency 可显式开启）；跨级跳跃只告警不拦截" />
+    <ModuleRule_Rule Include="运行期只读不可变 LevelCatalog：守卫不得读文件/解析 JSON/反射；未登记的调用方或资源一律拒绝（fail-closed）" />
+    <ModuleRule_Rule Include="违规必须可定位：Code + RuleId + file:line + Detail；禁止只有一句叙述" />
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference，禁引 Agent / Projects / Frame 其它程序集" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Leveling</RootNamespace>
+    <AssemblyName>Modules.Leveling</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>分级通用框架 — Level × 声明解析 × 静态越级检测 × 运行期守卫（BCL-only）</Description>
+  </PropertyGroup>
+
+  <!-- 零 ProjectReference：BCL-only（System.Text.Json 随 net10.0 提供）。 -->
+
+</Project>

@@ -48,7 +48,9 @@ public sealed record SignalEnvelope(
     string? ConditionId = null,
     string? Payload = null,
     long Timestamp = 0,
-    int Priority = 0)
+    int Priority = 0,
+    string? OriginTraceId = null,
+    int Hop = 0)
 {
     /// <summary>是否立即触发（一级 + Immediate）。</summary>
     public bool IsImmediate => Level == SignalLevel.Primary || Trigger == SignalTrigger.Immediate;
@@ -92,6 +94,8 @@ public static class SignalCodec
         if (!string.IsNullOrWhiteSpace(envelope.Payload)) query.Add("p=" + Escape(envelope.Payload!));
         if (envelope.Timestamp != 0) query.Add("ts=" + envelope.Timestamp.ToString(CultureInfo.InvariantCulture));
         if (envelope.Priority != 0) query.Add("pri=" + envelope.Priority.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrWhiteSpace(envelope.OriginTraceId)) query.Add("ot=" + Escape(envelope.OriginTraceId!));
+        if (envelope.Hop != 0) query.Add("hop=" + envelope.Hop.ToString(CultureInfo.InvariantCulture));
         sb.Append('?').Append(string.Join('&', query));
         return sb.ToString();
     }
@@ -136,6 +140,8 @@ public static class SignalCodec
         string? key = null, cond = null, payload = null;
         long ts = 0;
         var pri = 0;
+        string? originTraceId = null;
+        var hop = 0;
 
         foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -160,11 +166,16 @@ public static class SignalCodec
                     if (!int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out pri))
                         return new SignalDecodeResult(null, $"pri 非法：{v}");
                     break;
+                case "ot": originTraceId = Unescape(v); break;
+                case "hop":
+                    if (!int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out hop))
+                        return new SignalDecodeResult(null, $"hop 非法：{v}");
+                    break;
             }
         }
 
         var envelope = new SignalEnvelope(
-            (SignalLevel)levelNum, scope, target, kind, trigger, key, cond, payload, ts, pri);
+            (SignalLevel)levelNum, scope, target, kind, trigger, key, cond, payload, ts, pri, originTraceId, hop);
         return new SignalDecodeResult(envelope, null);
     }
 

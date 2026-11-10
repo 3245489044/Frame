@@ -57,6 +57,25 @@ namespace Modules.Threading.Streaming
             lock (_lock) _processed.Add(_keySelector(item));
         }
 
+        /// <summary>按原始键登记已处理（启动回填：把持久化去重集注入内存，避免重启重放）。</summary>
+        public void MarkProcessedKey(string? key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return;
+            lock (_lock) _processed.Add(key!.Trim());
+        }
+
+        /// <summary>已处理键快照（供持久化；返回副本，调用方可安全跨线程持有）。</summary>
+        public IReadOnlyCollection<string> SnapshotProcessedKeys()
+        {
+            lock (_lock) return new List<string>(_processed);
+        }
+
+        /// <summary>已处理键数量（诊断/判据：重启回填后应 > 0）。</summary>
+        public int ProcessedCount
+        {
+            get { lock (_lock) return _processed.Count; }
+        }
+
         /// <summary>非阻塞入队（背压经有界通道体现；写满时阻塞生产方）。</summary>
         public void Enqueue(TItem item)
         {

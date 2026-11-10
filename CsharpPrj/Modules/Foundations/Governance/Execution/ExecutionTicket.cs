@@ -17,6 +17,7 @@ namespace Modules.Governance;
 /// <param name="BudgetScopeId">预算作用域键（跨 Task.Run / Detach 显式传，禁依赖 AsyncLocal）。</param>
 /// <param name="DeadlineUtc">整体截止（可空 = 用宿主缺省）。</param>
 /// <param name="OriginTraceId">自触发因果链键（去重 / 总轮次归集）。</param>
+/// <param name="Ancestry">委派祖先链（agent 标签逗号分隔；环检测结构事实，只增不删）。</param>
 public sealed record ExecutionTicket(
     string RootId,
     string? ParentTaskKey = null,
@@ -26,7 +27,8 @@ public sealed record ExecutionTicket(
     int MaxNodes = 64,
     string? BudgetScopeId = null,
     DateTimeOffset? DeadlineUtc = null,
-    string? OriginTraceId = null)
+    string? OriginTraceId = null,
+    string? Ancestry = null)
 {
     /// <summary>缺省深度上限（与 Config/model/orchestration/collaboration.ushar 的 MaxDepth 同义）。</summary>
     public const int DefaultMaxDepth = 2;
@@ -59,6 +61,27 @@ public sealed record ExecutionTicket(
             Hop = Hop + 1,
             MaxNodes = MaxNodes - 1,
         };
+
+    /// <summary>追加祖先标签（环检测用；只增不删，禁重排）。</summary>
+    public ExecutionTicket WithAncestor(string? agentTag)
+        => string.IsNullOrWhiteSpace(agentTag)
+            ? this
+            : this with
+            {
+                Ancestry = string.IsNullOrWhiteSpace(Ancestry) ? agentTag!.Trim() : Ancestry + "," + agentTag!.Trim(),
+            };
+
+    /// <summary>祖先链是否已含该标签（命中 ⇒ 委派成环，必须拒绝）。</summary>
+    public bool AncestryContains(string? agentTag)
+    {
+        if (string.IsNullOrWhiteSpace(agentTag) || string.IsNullOrWhiteSpace(Ancestry)) return false;
+        foreach (var part in Ancestry!.Split(','))
+        {
+            if (string.Equals(part.Trim(), agentTag!.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
+    }
 
     /// <summary>绑定预算作用域（已绑定则不变；供任务/会话边界显式下传）。</summary>
     public ExecutionTicket WithScope(string? scopeId)

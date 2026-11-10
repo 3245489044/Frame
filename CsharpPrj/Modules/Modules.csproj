@@ -88,6 +88,9 @@
     <ProjectReference Include="$(Proj_Modules_Frameworks_Messaging)" />
     <!-- 表面模型契约（Modules\Frameworks\SurfaceModel，BCL-only，命名空间 Share.Conversation.Rendering.Surface 兼容既有消费端） -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceModel)" />
+    <!-- 分级通用框架（Modules\Frameworks\Leveling，L2、BCL-only、零 ProjectReference）：
+         级别声明（目录/glob → core/semi-core/other）/ 静态越级检测 / 运行期唯一守卫；未定级即报错 -->
+    <ProjectReference Include="$(Proj_Leveling)" />
     <!-- 2D 刚体求解器（Modules\Frameworks\Physics2D，BCL-only、零渲染依赖、确定性）：
          飞行层（载体侧）与指针会话共同消费；不收编进 Card.Engine（会逆行烘焙轨） -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Physics2D)" />
@@ -133,6 +136,7 @@
     <Compile Remove="Frameworks\Signal\**\*.cs" />
     <Compile Remove="Frameworks\Messaging\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceModel\**\*.cs" />
+    <Compile Remove="Frameworks\Leveling\**\*.cs" />
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />
     <Compile Remove="Frameworks\Physics2D\**\*.cs" />
     <Compile Remove="Frameworks\Sync\**\*.cs" />

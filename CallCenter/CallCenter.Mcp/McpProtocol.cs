@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
 namespace CallCenter.Mcp;
@@ -13,6 +16,9 @@ namespace CallCenter.Mcp;
 /// </summary>
 public static class McpProtocol
 {
+    /// <summary>MCPBridge（Node stdio）可执行文件缺省名（单源：所有 client 共用，禁各自声明）。</summary>
+    public const string DefaultNodePath = "node";
+
     /// <summary>把 JSON 对象入参解析为 SDK 可空值字典；空 / 非法入参 → null（无实参调用）。</summary>
     public static IReadOnlyDictionary<string, object?>? ParseArguments(string? argumentsJson)
     {
@@ -102,6 +108,117 @@ public static class McpProtocol
             return null;
         }
     }
+
+    /// <summary>
+    /// 文本可解析为 JSON ⇒ 返回**独立**的 <see cref="JsonElement"/>（可脱离源文档存活）；否则 null（不抛）。
+    /// <para>单源：凡是「文本→结构化」的一律经此（<see cref="McpResult"/> 转调），禁各处自写解析分支。</para>
+    /// </summary>
+    /// <param name="text">待解析文本（可空）。</param>
+    public static JsonElement? TryParseElement(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text!);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// tools/list 结果 → <see cref="McpToolInfo"/> 投影**单源**（DUP-11/ERR-15）：
+    /// 保留 <see cref="Tool.InputSchema"/>；缺失一律 <c>null</c>（不伪造空对象冒充 schema）。
+    /// </summary>
+    /// <param name="tools">协议侧工具定义（<c>McpClientTool.ProtocolTool</c>）。</param>
+    public static IReadOnlyList<McpToolInfo> ToToolInfos(IEnumerable<Tool> tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+
+        var list = new List<McpToolInfo>();
+        foreach (var tool in tools)
+        {
+            var schema = tool.InputSchema.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+                ? (JsonElement?)null
+                : tool.InputSchema;
+            list.Add(new McpToolInfo(tool.Name, tool.Description, schema));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// 单次工具调用的**唯一执行体**（DUP-01 收敛）：截止合流 → 参数解析 → 进度桥 → SDK 调用 → 文本/结构化提取。
+    /// <para>各 client 只注入 SDK 调用委托（HTTP / stdio 的连接前置各异），不再各自复制调用主体。</para>
+    /// </summary>
+    /// <param name="toolName">工具名。</param>
+    /// <param name="argumentsJson">入参 JSON（原样透传）。</param>
+    /// <param name="context">宿主约束（进度 / 截止 / <c>_meta</c>）；null = 未接线。</param>
+    /// <param name="invoke">SDK 调用委托（参数：入参字典 / 进度 / 请求选项 / 令牌）。</param>
+    /// <param name="ct">调用方令牌。</param>
+    public static async Task<McpCallResponse> ExecuteCallAsync(
+        string toolName,
+        string? argumentsJson,
+        McpCallContext? context,
+        Func<IReadOnlyDictionary<string, object?>?, IProgress<ProgressNotificationValue>?, RequestOptions?, CancellationToken, Task<CallToolResult>> invoke,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(invoke);
+
+        // 截止单源：只消费宿主给定 deadline（不自造常量）；无截止则仅随调用方令牌。
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (context?.DeadlineUtc is { } deadline)
+        {
+            var remaining = deadline - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                throw new McpDeadlineExceededException(toolName, cts.Token);
+            cts.CancelAfter(remaining);
+        }
+
+        var args = ParseArguments(argumentsJson);
+        var meta = ToMetaObject(context?.Meta);
+        var options = meta is null ? null : new RequestOptions { Meta = meta };
+
+        CallToolResult response;
+        try
+        {
+            response = await invoke(args, ToSdkProgress(context?.Progress), options, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && cts.IsCancellationRequested)
+        {
+            // 宿主截止到点（非调用方主动取消）：可见化后以**可分类类型**抛出，禁降级为普通失败，也禁冒充调用方取消。
+            McpProtocolTrace.CancelDelivered();
+            throw new McpDeadlineExceededException(toolName, cts.Token);
+        }
+
+        var text = ExtractText(response.Content);
+        var (view, structured, fellBack) = ExtractStructured(text, response.StructuredContent);
+        if (fellBack && !string.IsNullOrWhiteSpace(view))
+            McpProtocolTrace.StructuredFallback(toolName);
+
+        return response.IsError == true
+            ? McpCallResponse.Fail(string.IsNullOrWhiteSpace(view) ? $"调用 '{toolName}' 失败（MCP isError）" : view, structured)
+            : McpCallResponse.Ok(string.IsNullOrWhiteSpace(view) ? "null" : view, structured);
+    }
+
+    /// <summary>平台进度出口 → SDK 进度通知（值为证据，不参与业务判定）；每帧计入 <c>McpProgressForwarded</c>。</summary>
+    /// <param name="progress">平台进度出口（可空）。</param>
+    public static IProgress<ProgressNotificationValue>? ToSdkProgress(IProgress<McpProgress>? progress)
+        => progress is null
+            ? null
+            // 同步中转（ToolProgressRelay）：禁 Progress<T> 的异步投递（阶段序不可复算，DUP-03/ERR-18）。
+            : new CallCenter.Core.Tools.ToolProgressRelay<ProgressNotificationValue>(p =>
+            {
+                McpProtocolTrace.ProgressForwarded();
+                progress.Report(new McpProgress(
+                    Stage: p.Message ?? "progress",
+                    Percent: p.Total is { } total and > 0 ? (int)(p.Progress / total * 100) : null,
+                    Detail: p.Message));
+            });
 
     /// <summary>宿主注入约束的 <c>_meta</c> 键名（单源：client 写 / server 读共用）。</summary>
     public static class MetaKeys
@@ -198,16 +315,16 @@ public static class McpProtocol
                 ? text
                 : null;
 
-    private static int ReadInt(JsonObject meta, string key)
+    private static int? ReadInt(JsonObject meta, string key)
     {
         if (!meta.TryGetPropertyValue(key, out var node) || node is not JsonValue value)
-            return 0;
+            return null;
         if (value.TryGetValue<int>(out var parsed))
             return parsed;
         return value.TryGetValue<string>(out var text)
             && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var fromText)
                 ? fromText
-                : 0;
+                : null;
     }
 
     private static DateTimeOffset? ReadDeadline(JsonObject meta, string key)

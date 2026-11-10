@@ -21,7 +21,7 @@ public sealed record ToolProgress(string Stage, int? Percent = null, string? Det
 /// </summary>
 /// <param name="CallId">调用键（跨层稳定）。</param>
 /// <param name="RunId">所属 run（宿主注入）。</param>
-/// <param name="Round">所属轮（1 基；0 = 未知）。</param>
+/// <param name="Round">所属轮（1 基；0 = 未知——禁当"第 0 轮"消费）。</param>
 /// <param name="TaskKey">任务键（宿主注入）。</param>
 /// <param name="HistoryId">历史容器键（宿主注入）。</param>
 /// <param name="WorkflowId">工作流端点命名空间（宿主注入）。</param>
@@ -39,6 +39,9 @@ public sealed record ToolCallContext(
 {
     /// <summary>空上下文（无身份/无截止/无进度）：仅用于历史入口，语义 = 未接线。</summary>
     public static ToolCallContext Empty { get; } = new(Guid.NewGuid().ToString("N"));
+
+    /// <summary>是否已知所属轮（<see cref="Round"/> = 0 即未知；禁把未知当第 0 轮）。</summary>
+    public bool HasRound => Round > 0;
 
     /// <summary>剩余时长（无截止 = <see cref="TimeSpan.MaxValue"/>）。</summary>
     public TimeSpan Remaining => DeadlineUtc is { } deadline

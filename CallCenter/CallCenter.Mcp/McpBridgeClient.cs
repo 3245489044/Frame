@@ -10,25 +10,20 @@ namespace CallCenter.Mcp;
 /// </summary>
 public sealed class McpBridgeClient : IMcpToolClient
 {
-    private const string DefaultNodePath = "node";
-
     private readonly string _nodePath;
     private readonly string? _bridgeScriptPath; // null → 首次连接经 McpBridgeLocator 定位（单一权威）
-    private readonly SemaphoreSlim _connectGate = new(1, 1);
-
-    private McpClientConnection? _connection;
-    private bool _disposed;
+    private readonly McpClientLifetime<McpClientConnection> _lifetime = new();
 
     /// <param name="nodePath">node 可执行（缺省 "node"）。</param>
     /// <param name="bridgeScriptPath">MCPBridge 入口脚本（可空：未显式给定时于首次连接经 McpBridgeLocator 定位）。</param>
     public McpBridgeClient(string? nodePath = null, string? bridgeScriptPath = null)
     {
-        _nodePath = nodePath ?? DefaultNodePath;
+        _nodePath = nodePath ?? McpProtocol.DefaultNodePath;
         _bridgeScriptPath = bridgeScriptPath;
     }
 
     /// <summary>是否已建立 MCP 会话。</summary>
-    public bool IsConnected => _connection is { IsConnected: true };
+    public bool IsConnected => _lifetime.IsConnected;
 
     /// <summary>解析入口脚本绝对路径并建立连接（spawn node MCPBridge；入口缺失抛 <see cref="FileNotFoundException"/>）。幂等。</summary>
     public async Task ConnectAsync(CancellationToken ct = default)
@@ -40,18 +35,7 @@ public sealed class McpBridgeClient : IMcpToolClient
 
     /// <inheritdoc />
     public Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
-        => CallToolAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, ct);
-
-    /// <inheritdoc />
-    public async Task<McpCallResponse> CallToolAsync(
-        string toolName,
-        string? argumentsJson,
-        IProgress<McpProgress>? progress,
-        DateTimeOffset? deadlineUtc,
-        CancellationToken ct = default)
-        => await (await EnsureConnectedAsync(ct).ConfigureAwait(false))
-            .CallToolAsync(toolName, argumentsJson, progress, deadlineUtc, ct)
-            .ConfigureAwait(false);
+        => CallToolAsync(toolName, argumentsJson, context: null, ct);
 
     /// <inheritdoc />
     public async Task<McpCallResponse> CallToolAsync(
@@ -63,26 +47,11 @@ public sealed class McpBridgeClient : IMcpToolClient
             .CallToolAsync(toolName, argumentsJson, context, ct)
             .ConfigureAwait(false);
 
-    private async Task<McpClientConnection> EnsureConnectedAsync(CancellationToken ct)
-    {
-        if (_connection is { IsConnected: true })
-            return _connection;
-
-        await _connectGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_connection is { IsConnected: true })
-                return _connection;
-
-            ThrowIfDisposed();
-            _connection = await McpClientConnection.ConnectAsync(ResolveBridgeScript(), _nodePath, ct).ConfigureAwait(false);
-            return _connection;
-        }
-        finally
-        {
-            _connectGate.Release();
-        }
-    }
+    /// <summary>懒连接（幂等；并发只建一个会话）—— 单门闩在 <see cref="McpClientLifetime{T}"/>（DUP-12/DUP-16）。</summary>
+    private Task<McpClientConnection> EnsureConnectedAsync(CancellationToken ct)
+        => _lifetime.EnsureAsync(
+            token => McpClientConnection.ConnectAsync(ResolveBridgeScript(), _nodePath, token),
+            ct);
 
     private string ResolveBridgeScript()
     {
@@ -99,33 +68,6 @@ public sealed class McpBridgeClient : IMcpToolClient
         return located;
     }
 
-    private void ThrowIfDisposed()
-    {
-        if (_disposed)
-            throw new ObjectDisposedException(nameof(McpBridgeClient));
-    }
-
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        if (_disposed)
-            return;
-        _disposed = true;
-
-        var c = _connection;
-        _connection = null;
-        if (c is not null)
-        {
-            try
-            {
-                await c.DisposeAsync().ConfigureAwait(false);
-            }
-            catch
-            {
-                // 释放进程尽力而为，不抛。
-            }
-        }
-
-        _connectGate.Dispose();
-    }
+    public ValueTask DisposeAsync() => _lifetime.DisposeAsync();
 }

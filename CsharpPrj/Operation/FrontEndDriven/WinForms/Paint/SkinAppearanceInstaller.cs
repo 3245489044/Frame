@@ -82,8 +82,20 @@ public static class SkinAppearanceInstaller
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
         var ambient = SurfaceAmbientTokens.FromTokens(bundle.Tokens);
         SurfaceAmbient.Configure(ambient);
+        // 引擎帧开关/质量档（配置态，非代码分支；缺失 ⇒ 默认 on/balanced）；用户设置优先。
+        // 预算/玻璃上限都从这同一份「生效质量档」派生（禁常量默认）。
+        var engineEnabled = !bundle.Settings.TryGetValue("surface_engine", out var engineSwitch)
+            || !string.Equals(engineSwitch, "off", StringComparison.OrdinalIgnoreCase);
+        if (quality.EngineEnabled is { } engineOverride)
+            engineEnabled = engineOverride;
+
+        var engineQuality = bundle.Settings.TryGetValue("surface_engine_quality", out var declaredQuality)
+            ? declaredQuality
+            : null;
+        if (!string.IsNullOrWhiteSpace(quality.EngineQuality))
+            engineQuality = quality.EngineQuality;
+
         // G-1 宿主合成真值登记（唯一装配入口）：能力/预算/声明上限；背景由载体快照在绘制期补登。
-        // Q2 默认 T0、Q6 默认 balanced（G-6 落点：只改这里的取值，不改 Clamp）。
         SurfaceHostFacts.DeclareComposition(new SurfaceCompositionCapability(
             SurfaceCompositionMode.EngineComposition,
             SurfaceAlphaMode.Premultiplied,
@@ -91,24 +103,16 @@ public static class SkinAppearanceInstaller
             SupportsGpuComposition: true,
             SupportsDesktopBackdrop: false,
             "winforms-owner-draw"));
-        SurfaceHostFacts.DeclareBudget(SurfaceFrameBudget.Default);
-        SurfaceHostFacts.DeclareTier(quality.Tier ?? GlassTier.T0);
+        // 预算 = 生效质量档的唯一映射（minimal/balanced/full ⇒ T0/T2/T4）。
+        var budget = SurfaceFrameBudget.FromQuality(SurfaceFrameBudget.ParseQuality(engineQuality));
+        SurfaceHostFacts.DeclareBudget(budget);
+        // 声明上限：用户显式选择优先；未设置 ⇒ 预算可达上限（不再用 T0 常量把玻璃静音）。
+        SurfaceHostFacts.DeclareTier(quality.Tier ?? budget.MaxTier);
         // 玻璃形态：声明表唯一值源（tier 参数/染色），选层不再按 tier 硬编码。
         SurfaceHostFacts.DeclareGlassLook(bundle.GlassLook);
         // 2026-11-08：端口装配（引擎/日志/兼容层）走唯一装配点，避免与静态构造器两处接线。
         WinFormsSurfacePorts.Configure();
-        // 引擎帧开关/质量档（配置态，非代码分支；缺失 ⇒ 默认 on/balanced）；用户设置优先。
-        var engineEnabled = !bundle.Settings.TryGetValue("surface_engine", out var engineSwitch)
-            || !string.Equals(engineSwitch, "off", StringComparison.OrdinalIgnoreCase);
-        if (quality.EngineEnabled is { } engineOverride)
-            engineEnabled = engineOverride;
         SurfaceFramePump.Enabled = engineEnabled;
-
-        var engineQuality = bundle.Settings.TryGetValue("surface_engine_quality", out var declaredQuality)
-            ? declaredQuality
-            : null;
-        if (!string.IsNullOrWhiteSpace(quality.EngineQuality))
-            engineQuality = quality.EngineQuality;
         // 覆盖项被清空 ⇒ 回到声明默认（原先只在非空时赋值，清空设置后旧档位残留）。
         SurfaceFramePump.Quality = string.IsNullOrWhiteSpace(engineQuality) ? "balanced" : engineQuality!;
         // 引擎光 look 子集：生效快照唯一来源，泵只负责把 JSON 交给引擎（引擎侧仍可派生缺省字段）。

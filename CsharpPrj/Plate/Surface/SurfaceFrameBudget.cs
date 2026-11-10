@@ -35,6 +35,29 @@ public sealed record SurfaceFrameBudget(
     public static readonly SurfaceFrameBudget Default = new(
         SurfaceFrameQuality.Balanced, 3840 * 2160, 18f, 1000, 40);
 
+    /// <summary>
+    /// 质量档声明串 → 帧质量档（<c>minimal/balanced/full</c>；未声明/非法 ⇒ balanced）。
+    /// <para>装配入口与帧泵共用这一份解析：禁各写一套默认值。</para>
+    /// </summary>
+    /// <param name="text">声明或用户设置里的质量串。</param>
+    public static SurfaceFrameQuality ParseQuality(string? text)
+        => text?.Trim().ToLowerInvariant() switch
+        {
+            "minimal" => SurfaceFrameQuality.Minimal,
+            "full" => SurfaceFrameQuality.Full,
+            _ => SurfaceFrameQuality.Balanced,
+        };
+
+    /// <summary>质量档 → 帧预算（**唯一映射**：质量档不是代码分支，而是预算表）。</summary>
+    /// <param name="quality">质量档。</param>
+    public static SurfaceFrameBudget FromQuality(SurfaceFrameQuality quality)
+        => quality switch
+        {
+            SurfaceFrameQuality.Minimal => new(SurfaceFrameQuality.Minimal, 1280 * 720, 8f, 2000, 60),
+            SurfaceFrameQuality.Full => new(SurfaceFrameQuality.Full, 5120 * 2880, 32f, 250, 20),
+            _ => Default,
+        };
+
     /// <summary>该预算可达的玻璃上限。</summary>
     public GlassTier MaxTier => Quality switch
     {

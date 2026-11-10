@@ -803,6 +803,71 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.frame.composed": {
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, glass={glass}, glassReason={glassReason}, blur={blur}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.host_deferred": {
+      "template": "[表面] 帧宿主延迟装配 — window={window}, type={type}, name={name}, reason={reason}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.host_ready": {
+      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.host_unavailable": {
+      "template": "[表面] 帧宿主不可用 — window={window}, type={type}, reason={reason}, exception={exception}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.pending": {
+      "template": "[表面] 引擎帧待下一拍（token 未就绪） — reason={reason}, content={content}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.light.mismatch": {
+      "template": "[表面] 光帧签名不匹配（请求≠已发布） — request={request}, registry={registry}, content={content}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.light.pump_null": {
+      "template": "[表面] 光泵连续无帧，发布 null（载体回退声明值） — reason={reason}, ticks={ticks}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.light.pump_published": {
+      "template": "[表面] 光帧已发布 — coverage={coverage}, cells={cells}, uiThread={uiThread}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.light.pump_reason": {
+      "template": "[表面] 光泵取帧失败 — reason={reason}, detail={detail}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.light.pump_started": {
+      "template": "[表面] 光泵启动 — uiThread={uiThread}, messageLoop={messageLoop}, intervalMs={intervalMs}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.paint.snapshot-missing": {
+      "template": "[表面] 绘制缺卡面快照 — host={host}, edge={edge}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface-frame-session-open": {
+      "template": "[表面] 帧会话已开启 — slug={slug}, view={view}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface-frame-module-unavailable": {
+      "template": "[表面] 帧模块不可用（本拍阻塞） — slug={slug}, reason={reason}, exception={exception}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.frame.degraded": {
       "template": "[表面] 引擎帧降级 — reason={reason}, content={content}",
       "level": "Info",

@@ -189,6 +189,7 @@ internal static class SurfaceQualitySettings
             "t1" => GlassTier.T1,
             "t2" => GlassTier.T2,
             "t3" => GlassTier.T3,
+            "t4" => GlassTier.T4,
             _ => null,
         };
     }

@@ -203,6 +203,8 @@ public static class CssSurfaceProjector
 
         string backgroundColor = string.Empty;
         string? backdropFilter = null;
+        // 面基底只认**最底层**（层栈按 z 升序声明）：后续叠加 fill（veil 等）是独立背景层，不得覆盖基色。
+        var faceBaseAssigned = false;
 
         // 强类型层模型（与 WinForms 载体同一份解析）：本文件不再直接读层参数袋。
         var parsed = ResolvedLayerSpecProjection.Parse(material.Layers);
@@ -211,8 +213,21 @@ public static class CssSurfaceProjector
             switch (layerSpec.Kind)
             {
                 case LayerPrimitive.Fill:
-                    if (layerSpec.HasColor) backgroundColor = SurfaceColor.ToCssHexCompact(layerSpec.ColorArgb);
+                {
+                    if (!layerSpec.HasColor) break;
+                    var fillColor = SurfaceColor.ToCssHexCompact(layerSpec.ColorArgb);
+                    if (!faceBaseAssigned)
+                    {
+                        backgroundColor = fillColor;
+                        faceBaseAssigned = true;
+                        break;
+                    }
+
+                    // 分层同源：叠加 fill 与 GDI+ 一样是「画在基底之上的一层」，不是替换基底色。
+                    backgrounds.Add($"linear-gradient({fillColor}, {fillColor})");
+                    backgroundAttachments.Add("scroll");
                     break;
+                }
 
                 case LayerPrimitive.Gradient:
                     if (layerSpec.Gradient.Stops.Count == 0)
@@ -223,6 +238,13 @@ public static class CssSurfaceProjector
 
                     backgrounds.Add($"linear-gradient({CssValue.Deg(layerSpec.Angle)}deg, {GradientStopsCss(layerSpec.Gradient)})");
                     backgroundAttachments.Add("scroll");
+                    if (!faceBaseAssigned)
+                    {
+                        // 渐变面也给出同源基底色（= 首色标），veil 不会趁机变成 background-color。
+                        backgroundColor = SurfaceColor.ToCssHexCompact(layerSpec.Gradient.Stops[0].Argb);
+                        faceBaseAssigned = true;
+                    }
+
                     break;
 
                 case LayerPrimitive.Backdrop:

@@ -111,7 +111,8 @@ public static class HtmlShellProjector
         IReadOnlyList<(string Key, UiNode Root)> bubbles,
         string? refreshTitle = null,
         string? viewKey = null,
-        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null)
+        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
+        Func<string, string>? materialClassForSlot = null)
     {
         ArgumentNullException.ThrowIfNull(slots);
         var present = new HashSet<string>(containers.Select(static c => c.Key), StringComparer.Ordinal);
@@ -119,13 +120,19 @@ public static class HtmlShellProjector
         string Slot(string suffix) => UiViewContainerSlots.RegionKey(suffix);
         UiMarkup Html(string key) => contents is not null && contents.TryGetValue(key, out var value) ? value : UiMarkup.Empty;
 
-        string Block(string key, string fallbackClass, UiMarkup body)
+        string Block(string key, string fallbackClass, UiMarkup body, string surfaceSlot = "")
         {
             var structure = markup is not null && markup.TryGetValue(key, out var found) ? found : null;
             var tag = string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag;
-            var cssClass = string.Join(" ", new[] { fallbackClass, structure?.Class }
-                .Where(value => !string.IsNullOrWhiteSpace(value)));
+            // 元素级材质下沉（B1）：骨架结构位自带语义槽 ⇒ 材质类由当前档位解析，不依赖容器键是否命中。
+            var materialClass = surfaceSlot.Length == 0
+                ? string.Empty
+                : materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
+            var cssClass = string.Join(" ", new[] { fallbackClass, structure?.Class, materialClass }
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.Ordinal));
             var attrs = new MarkupAttrBatch().Class(cssClass, fallbackClass).Name(key);
+            if (surfaceSlot.Length > 0) attrs.Data("surface", surfaceSlot);
             if (structure is not null)
             {
                 foreach (var pair in structure.Attributes) attrs.Data(pair.Key, pair.Value);
@@ -139,10 +146,13 @@ public static class HtmlShellProjector
             bubbleHtml.Append(UiFragmentWriter.Serialize(section.Root));
 
         // 元素级材质下沉：气泡/卡片的统一承载点。无内容不产出空卡（禁空壳）。
+        // B1：卡片材质类取自当前档位解析结果（回退旧字面量，避免未装配时无类可挂）。
+        var cardClass = materialClassForSlot?.Invoke("panel_surface");
+        if (string.IsNullOrWhiteSpace(cardClass)) cardClass = "material-panel_card";
         var bubbleFragment = bubbleHtml.Length == 0
             ? UiMarkup.Empty
             : UiMarkup.Trusted(
-                "<div class=\"material-panel_card\" data-surface=\"panel_surface\">" + bubbleHtml + "</div>");
+                "<div class=\"" + cardClass + "\" data-surface=\"panel_surface\">" + bubbleHtml + "</div>");
         var mainInner = new StringBuilder();
         foreach (var container in containers)
         {
@@ -162,7 +172,8 @@ public static class HtmlShellProjector
             mainInner.Append(Block(
                 container.Key,
                 container.IsStream ? "region stream" : "region",
-                body));
+                body,
+                SurfaceSlotOf(slot)));
         }
 
         // 未声明壳槽的可见回退：文本类槽（head/subhead）缺容器时不得整段消失（结构性槽不声明即不存在）。
@@ -172,8 +183,8 @@ public static class HtmlShellProjector
         if (!present.Contains(Slot("subhead")) && !slots.Subtitle.IsEmpty)
             undeclaredSlot.Append(UndeclaredSlot(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html));
 
-        var main = MarkupBlock.Render("div", "region", "region", Slot("main"),
-            undeclaredSlot.Append(mainInner).ToString());
+        var main = Block(Slot("main"), "region", UiMarkup.Trusted(undeclaredSlot.Append(mainInner).ToString()),
+            SurfaceSlotOf(UiViewContainerSlot.Main));
         var selectorRegion = present.Contains(Slot("seg"))
             ? Block(Slot("seg"), "seg region", slots.Selector)
             : string.Empty;
@@ -184,10 +195,10 @@ public static class HtmlShellProjector
             ? MarkupPresets.LabelledSpan(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html)
             : string.Empty;
         var treeRegion = present.Contains(Slot("aside"))
-            ? Block(Slot("aside"), "region", slots.Tree)
+            ? Block(Slot("aside"), "region", slots.Tree, SurfaceSlotOf(UiViewContainerSlot.Aside))
             : string.Empty;
         var overlayRegion = present.Contains(Slot("overlay"))
-            ? Block(Slot("overlay"), "region", slots.Overlay)
+            ? Block(Slot("overlay"), "region", slots.Overlay, SurfaceSlotOf(UiViewContainerSlot.Overlay))
             : string.Empty;
 
         var html = HtmlTemplateEngine.Render(templates, "layoutShell",
@@ -205,6 +216,19 @@ public static class HtmlShellProjector
 
         return RenderViewRoot(html, viewKey);
     }
+
+    /// <summary>结构槽 → 语义表面槽（材质类解析键；与容器派生槽同词表，禁第二套命名）。</summary>
+    /// <param name="slot">容器结构槽。</param>
+    private static string SurfaceSlotOf(UiViewContainerSlot slot)
+        => slot switch
+        {
+            UiViewContainerSlot.Stream => "stream_surface",
+            UiViewContainerSlot.Aside => "sidebar_surface",
+            UiViewContainerSlot.Composer => "composer_surface",
+            UiViewContainerSlot.Overlay => "overlay_surface",
+            UiViewContainerSlot.Main or UiViewContainerSlot.Content => "panel_surface",
+            _ => string.Empty,
+        };
 
     /// <summary>页面视图宿主（<c>data-name=ui-root</c>）：唯一挂载点；整页首挂载包一层，视图切换只投影其子集。</summary>
     public static string RenderViewHost(string viewRootHtml)

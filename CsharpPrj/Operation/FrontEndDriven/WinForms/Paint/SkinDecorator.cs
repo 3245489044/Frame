@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Applier;
+using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
@@ -40,6 +41,9 @@ public static class SkinDecorator
     public static Strategy.SurfaceHosting.ISurfaceFrameModuleSource? FrameModuleSource { get; set; }
 
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
+
+    /// <summary>父画布上的外阴影钩子（**每父级一个**，子级只记引用数；避免 N 个子控件各画一遍）。</summary>
+    private static readonly ConditionalWeakTable<Control, ShadowParentPass> ShadowPasses = new();
 
     /// <summary>属性通道已由材质投影器接管的控件（单一写者判据：声明属性不得再写 BackColor）。</summary>
     private static readonly ConditionalWeakTable<Control, object> PropertyOwned = new();
@@ -186,6 +190,9 @@ public static class SkinDecorator
             SkinDiagnostics.RecordAttach(true);
         }
 
+        // 外阴影溢出通道：控件客户区会裁掉负坐标阴影，外扩部分改由父画布落笔（挖掉控件矩形，不双画）。
+        EnsureShadowOverflow(control, state);
+
         // 窗口级刷新：一次 tick 生产一帧；控件不再各建 Timer。
         // 宿主已在方法入口通过 EnsureFor 启动（含延迟重试），此处只补一次脏标记。
         SurfaceRefreshHost.MarkDirty(control, "theme");
@@ -213,12 +220,152 @@ public static class SkinDecorator
         if (control is null || !States.TryGetValue(control, out var state)) return;
         if (state.Handler is not null) control.Paint -= state.Handler;
         state.Handler = null;
+        ReleaseShadowOverflow(control, state);
         state.Session?.Dispose();
         state.Session = null;
         state.MaterialKey = null;
         SurfaceAmbient.Release(control);
         States.Remove(control);
         SkinDiagnostics.RecordAttach(false);
+    }
+
+    /// <summary>
+    /// 外阴影溢出：控件自身的 WM_PAINT 按客户区裁剪，画到负坐标的外阴影必被切掉。
+    /// <para>做法 = 父画布补一笔：把子控件的背板位图按原坐标画到父级 <see cref="Graphics"/>，
+    /// 裁剪区取「外扩矩形 − 控件矩形」，只落外阴影带；控件矩形内仍由子控件自己画 ⇒ 不双画、不残影。</para>
+    /// </summary>
+    private static void EnsureShadowOverflow(Control control, SkinState state)
+    {
+        var parent = control.Parent;
+        if (parent is null)
+        {
+            ReleaseShadowOverflow(control, state);
+            return;
+        }
+
+        if (state.ShadowHost is not null && ReferenceEquals(state.ShadowHost, parent)) return;
+        ReleaseShadowOverflow(control, state);
+
+        if (!ShadowPasses.TryGetValue(parent, out var pass))
+        {
+            pass = new ShadowParentPass();
+            var host = parent;
+            pass.Handler = (_, e) => PaintChildShadowOverflow(host, e);
+            parent.Paint += pass.Handler;
+            parent.Disposed += (_, _) => UnhookShadowPass(host);
+            ShadowPasses.Add(parent, pass);
+        }
+
+        pass.Users++;
+        EventHandler invalidate = (_, _) => InvalidateShadowBand(control, state);
+        control.LocationChanged += invalidate;
+        control.SizeChanged += invalidate;
+        control.VisibleChanged += invalidate;
+        state.ShadowHost = parent;
+        state.ShadowInvalidate = invalidate;
+        InvalidateShadowBand(control, state);
+    }
+
+    /// <summary>断开某控件的外阴影溢出通道（幂等）；父级引用计数归零时摘掉父画布的 Paint 钩子。</summary>
+    private static void ReleaseShadowOverflow(Control control, SkinState state)
+    {
+        if (state.ShadowInvalidate is not null)
+        {
+            control.LocationChanged -= state.ShadowInvalidate;
+            control.SizeChanged -= state.ShadowInvalidate;
+            control.VisibleChanged -= state.ShadowInvalidate;
+            state.ShadowInvalidate = null;
+        }
+
+        if (state.ShadowHost is null) return;
+        if (ShadowPasses.TryGetValue(state.ShadowHost, out var pass))
+        {
+            pass.Users--;
+            if (pass.Users <= 0) UnhookShadowPass(state.ShadowHost);
+        }
+
+        state.ShadowHost = null;
+    }
+
+    private static void UnhookShadowPass(Control parent)
+    {
+        if (!ShadowPasses.TryGetValue(parent, out var pass)) return;
+        if (pass.Handler is not null) parent.Paint -= pass.Handler;
+        pass.Handler = null;
+        ShadowPasses.Remove(parent);
+    }
+
+    /// <summary>父画布上的外阴影带：只画控件矩形之外的那圈（同一父级只挂一个钩子，避免 N 次重画）。</summary>
+    private static void PaintChildShadowOverflow(Control parent, PaintEventArgs e)
+    {
+        if (SurfaceWindowBackdropSource.IsCapturing) return;
+        var form = parent.FindForm();
+        if (form is null) return;
+        var snapshot = SurfaceRefreshHost.SnapshotOf(form);
+        if (snapshot is null) return;
+
+        foreach (Control child in parent.Controls)
+        {
+            if (!States.TryGetValue(child, out var state) || state.Session is null) continue;
+            if (!child.Visible || child.Width <= 0 || child.Height <= 0) continue;
+            if (!snapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(child), out var card)) continue;
+
+            var face = card.Face;
+            var padX = (face.Width - child.Width) / 2;
+            var padY = (face.Height - child.Height) / 2;
+            if (padX <= 0 && padY <= 0) continue;
+
+            var outer = new Rectangle(child.Left - padX, child.Top - padY, face.Width, face.Height);
+            using var band = ShadowBandClip(new Rectangle(child.Left, child.Top, child.Width, child.Height), Math.Max(padX, padY));
+            var saved = e.Graphics.Save();
+            try
+            {
+                e.Graphics.SetClip(band, CombineMode.Intersect);
+                e.Graphics.DrawImageUnscaled(face, outer.Location);
+            }
+            finally
+            {
+                e.Graphics.Restore(saved);
+            }
+        }
+    }
+
+    /// <summary>外阴影带（几何判据）：外扩矩形挖掉控件矩形；控件矩形内不可见 = 不双画。</summary>
+    internal static Region ShadowBandClip(Rectangle childBounds, int pad)
+    {
+        var region = new Region(Rectangle.Inflate(childBounds, Math.Max(0, pad), Math.Max(0, pad)));
+        region.Exclude(childBounds);
+        return region;
+    }
+
+    /// <summary>该控件是否已挂上父画布外阴影通道（装配判据）。</summary>
+    internal static bool HasShadowOverflowPass(Control control)
+        => States.TryGetValue(control, out var state) && state.ShadowHost is not null;
+
+    private static void InvalidateShadowBand(Control child, SkinState state)
+    {
+        var parent = state.ShadowHost;
+        if (parent is null || parent.IsDisposed || !parent.IsHandleCreated) return;
+        var pad = ShadowPadPixels(child, state.Session?.Material);
+        // 位图外扩取「材质可达半径」与「实际背板外扩」的较大者；取不到时保守 32px（不整屏重绘）。
+        if (pad <= 0) pad = 32;
+        parent.Invalidate(Rectangle.Inflate(new Rectangle(child.Location, child.Size), pad, pad));
+    }
+
+    /// <summary>材质外阴影的可达外扩（像素）：与引擎帧泵同一份几何数学。</summary>
+    private static int ShadowPadPixels(Control control, ResolvedMaterial? material)
+    {
+        if (material is null) return 0;
+        var parsed = ResolvedLayerSpecProjection.ParseCached(material.Layers);
+        var reach = 0f;
+        foreach (var spec in parsed.Specs)
+        {
+            if (spec.Kind != LayerPrimitive.Shadow) continue;
+            reach = Math.Max(reach,
+                SurfaceShadowGeometryMath.ReachDip(spec.Blur, spec.Spread, spec.OffsetX, spec.OffsetY));
+        }
+
+        return SurfaceShadowGeometryMath.ToPaddingPixels(reach, control.DeviceDpi / 96f);
     }
 
     /// <summary>
@@ -567,6 +714,20 @@ public static class SkinDecorator
 
         /// <summary>绘制链已失败（后续帧走属性实心面，不再重复抛）。</summary>
         internal bool Failed { get; set; }
+
+        /// <summary>外阴影溢出通道所在的父画布（null ⇒ 未挂）。</summary>
+        internal Control? ShadowHost { get; set; }
+
+        /// <summary>几何变化时的阴影带失效钩子（随 Detach 摘除）。</summary>
+        internal EventHandler? ShadowInvalidate { get; set; }
+    }
+
+    /// <summary>父级外阴影钩子的共享状态（一个父级一条 Paint，引用计数归零即摘）。</summary>
+    private sealed class ShadowParentPass
+    {
+        internal PaintEventHandler? Handler { get; set; }
+
+        internal int Users { get; set; }
     }
 }
 

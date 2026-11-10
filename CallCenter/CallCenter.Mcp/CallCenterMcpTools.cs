@@ -62,29 +62,40 @@ public sealed class CallCenterMcpTools
     {
         var router = _router;
         if (router is null)
-            return CallToolResultFor(new { status = "error", message = "（未装配）CallCenter 工具面未注入。", tool = toolName }, isError: false);
+            return CallToolResultFor(
+                McpFailurePayload.Of(McpFailureKinds.Unassembled, "（未装配）CallCenter 工具面未注入。", toolName),
+                isError: true);
 
         if (!router.CanCall(toolName))
-            return CallToolResultFor(new { status = "error", message = $"CallCenter 工具面无工具 '{toolName}'。请先 cc_list_tools 确认。", tool = toolName }, isError: false);
+            return CallToolResultFor(
+                McpFailurePayload.Of(McpFailureKinds.UnknownTool,
+                    $"CallCenter 工具面无工具 '{toolName}'。请先 cc_list_tools 确认。", toolName),
+                isError: true);
 
         // 宿主注入约束（截止/身份）只从请求 _meta 读（不入工具 schema；不由此层造缺省）。
         var meta = McpProtocol.ReadCallMeta(requestContext?.JsonRpcRequest);
+        // 身份全缺 ⇒ 可见化（Unknown 不压平成 0/null 冒充已知）；禁静默。
+        if (meta.CallId is null && meta.RunId is null && meta.Round is null && meta.TaskKey is null)
+            McpProtocolTrace.IdentityMissing();
 
         // 协议只做确定性变换：进度 → 中性上下文（不持业务状态、不改判定）。
+        // 进度同步投递（ToolProgressRelay）：禁 Progress<T> 的异步投递；未知百分比用 Total=null，禁以 0 冒充。
+        var relay = new ToolProgressRelay<ToolProgress>(p => progress.Report(new ProgressNotificationValue
+        {
+            Progress = p.Percent ?? 0,
+            Total = p.Percent is null ? (double?)null : 100,
+            Message = p.Detail ?? p.Stage,
+        }));
+
         var context = new ToolCallContext(
             CallId: meta.CallId ?? Guid.NewGuid().ToString("N"),
             RunId: meta.RunId,
-            Round: meta.Round,
+            Round: meta.Round ?? 0,
             TaskKey: meta.TaskKey,
             HistoryId: meta.HistoryId,
             WorkflowId: meta.WorkflowId,
             DeadlineUtc: meta.DeadlineUtc,
-            Progress: new Progress<ToolProgress>(p => progress.Report(new ProgressNotificationValue
-            {
-                Progress = p.Percent ?? 0,
-                Total = 100,
-                Message = p.Detail ?? p.Stage,
-            })));
+            Progress: relay);
 
         var result = await router
             .CallAsync(toolName, string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments, context, cancellationToken)
@@ -92,7 +103,9 @@ public sealed class CallCenterMcpTools
 
         return result.Success
             ? CallToolResultFor(result.OutputJson ?? "null", isError: false)
-            : CallToolResultFor(new { status = "error", tool = toolName, message = result.Error }, isError: true);
+            : CallToolResultFor(
+                McpFailurePayload.Of(McpFailureKinds.ProtocolError, result.Error ?? "工具执行失败", toolName),
+                isError: true);
     }
 
     /// <summary>

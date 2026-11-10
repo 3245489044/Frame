@@ -1,4 +1,4 @@
-@{
+﻿@{
     Schema = 'constraint-wall-v1'
 
     # D 声明面：契约（Abstractions）、配置模型（Models）与样本 I 装配中的声明模型。
@@ -73,11 +73,17 @@
         'Frame/CsharpPrj/Operation/WorkFlowMethod/Parameters'
         'Frame/CsharpPrj/Operation/WorkFlowMethod/Context'
         'Frame/CsharpPrj/Operation/WorkFlowMethod/Orchestration'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/ControlRender'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/LoadRender'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Lifecycle'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/State'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Components'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Systems'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Style'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Creation'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Events'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State'
     )
 
     # 不可替换内核（KernelDirs）。语义 = 「上层无法替换、只能依赖的框架域」。
@@ -137,8 +143,9 @@
 
     # 平台目录白名单（CW-07）。命中令牌但位于这些目录内 = 合法隔离边界。
     PlatformDirs = @(
-        'Frame/CsharpPrj/Operation/FrontEndDriven/WinForms'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/HtmlHosting'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint'
+        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html'
         'Frame/CsharpPrj/Plate/MarkdownViewer'
         'Frame/CsharpPrj/Plate/HtmlViewer'
     )

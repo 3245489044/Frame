@@ -19,7 +19,7 @@
     # B6：Tick 只产叶子（唯一产地 = AsTick；其函数体内禁出现区域/树/流动词）。
     TickPath = @{
         Value = @{
-            Pipeline = 'Frame\CsharpPrj\Operation\FrontEndDriven\HtmlViewerBridge\RegionRenderPipeline.cs'
+            Pipeline = 'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\RegionRenderPipeline.cs'
             EntryToken = 'private static RenderOutput AsTick'
             TickToken = 'UiWriteSource.Tick'
             LeafToken = 'UiWriteKind.Leaf'

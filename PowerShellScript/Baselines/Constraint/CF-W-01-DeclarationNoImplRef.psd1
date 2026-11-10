@@ -1,4 +1,4 @@
-@{
+﻿@{
     Schema = 'gate-baseline-v1'
     Gate = 'CF-W-01-DeclarationNoImplRef'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-01-DeclarationNoImplRef.ps1'

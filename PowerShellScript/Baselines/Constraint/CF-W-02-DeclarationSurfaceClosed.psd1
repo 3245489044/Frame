@@ -1,4 +1,4 @@
-@{
+﻿@{
     Schema = 'gate-baseline-v1'
     Gate = 'CF-W-02-DeclarationSurfaceClosed'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-02-DeclarationSurfaceClosed.ps1'

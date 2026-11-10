@@ -1,4 +1,4 @@
-@{
+﻿@{
     Schema = 'gate-baseline-v1'
     Gate = 'CF-W-04-NoConfigMutation'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-04-NoConfigMutation.ps1'

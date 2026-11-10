@@ -44,7 +44,7 @@ $baselinePath = Join-Path $Root $baselineRel
 # ---- 坐标与符号清单（结构事实：扫哪些目录、数哪些符号）----
 $scanRoots = @(
     'Frame\CsharpPrj\Plate\HtmlViewer',
-    'Frame\CsharpPrj\Operation\FrontEndDriven\HtmlViewerBridge'
+    'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html'
 )
 $scanExtensions = @('cs', 'js')
 $evidenceRel = 'Environment\CentralTest\CSharpTest\Plate.Tests\HtmlViewer'

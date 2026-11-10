@@ -1,4 +1,4 @@
-{
+﻿{
   "schema": "fallback-registry-v1",
   "note": "框架回退合法面登记（出口 T=throw / N=命名 Null 对象 / D=显式 Degrade+可见 / U=Unknown 显式占位）。whitelistPaths=组合根文件（其内 ?? new 合法）；nullFactories=非 Null* 前缀的显式空对象名；entries=P1 起逐项登记的合法回退；valueVisibility=「缺值可见化（U 出口）」维度登记（与 Check-UnknownVisible 对账）。未登记命中的回退计入棘轮（fallback-baseline.json）。entries 中 type=C2 项 = catch 出口登记（file 可带 :line，由 Invoke-CatchOutletPatch -Register 产出；命中即免计 catchSwallow）。",
   "valueVisibility": [
@@ -967,7 +967,7 @@
     {
       "id": "C1-P1b-80",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/Ports.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs",
       "exit": "N",
       "target": "FrontEndDriven",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -977,7 +977,7 @@
     {
       "id": "C1-P1b-81",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/ControlInteraction/EventBinding/EcsEventBus.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
       "exit": "N",
       "target": "EventDispatchResult",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -987,7 +987,7 @@
     {
       "id": "C1-P1b-82",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/HtmlHosting/HtmlBridgeLibrary.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlBridgeLibrary.cs",
       "exit": "N",
       "target": "HtmlHostingLabels",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -997,7 +997,7 @@
     {
       "id": "C1-P1b-83",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/HtmlStreamRenderer.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Rendering/Html/HtmlStreamRenderer.cs",
       "exit": "N",
       "target": "HtmlStreamRendererOptions",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1007,7 +1007,7 @@
     {
       "id": "C1-P1b-84",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline/PipelineCompositionFactory.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/PipelineCompositionFactory.cs",
       "exit": "N",
       "target": "StorageCell",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1017,7 +1017,7 @@
     {
       "id": "C1-P1b-85",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline/PipelineCompositionFactory.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/PipelineCompositionFactory.cs",
       "exit": "N",
       "target": "CsgFacade",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1027,7 +1027,7 @@
     {
       "id": "C1-P1b-86",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline/RenderValidationStage.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderValidationStage.cs",
       "exit": "N",
       "target": "ValidationService",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1037,7 +1037,7 @@
     {
       "id": "C1-P1b-87",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/LoadRender/ConfigLoadRenderService.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
       "exit": "N",
       "target": "RenderTargetRouter",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1047,7 +1047,7 @@
     {
       "id": "C1-P1b-88",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/LoadRender/ConfigLoadRenderService.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
       "exit": "N",
       "target": "LoadRenderOptions",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1057,7 +1057,7 @@
     {
       "id": "C1-P1b-89",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/WinForms/Applier/WinFormApplier.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
       "exit": "N",
       "target": "SplitterPanelRegistry",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1067,7 +1067,7 @@
     {
       "id": "C1-P1b-90",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/WinForms/Applier/WinFormApplier.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
       "exit": "N",
       "target": "AppliedSnapshotRegistry",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1077,7 +1077,7 @@
     {
       "id": "C1-P1b-91",
       "type": "C1",
-      "file": "CsharpPrj/Operation/FrontEndDriven/WinForms/ValueSync/WinFormsControlValueWriter.cs",
+      "file": "CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/ValueSync/WinFormsControlValueWriter.cs",
       "exit": "N",
       "target": "ControlValueBridge",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1157,7 +1157,7 @@
     {
       "id": "C1-P1b-99",
       "type": "C1",
-      "file": "CsharpPrj/Operation/LoopFoldMethod/LoopFramework/Axioms/AxiomContext.cs",
+      "file": "CsharpPrj/Operation/LoopFoldMethod/Support/LoopFramework/Axioms/AxiomContext.cs",
       "exit": "N",
       "target": "FailureBudget",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1167,7 +1167,7 @@
     {
       "id": "C1-P1b-100",
       "type": "C1",
-      "file": "CsharpPrj/Operation/LoopFoldMethod/LoopFramework/Axioms/AxiomContext.cs",
+      "file": "CsharpPrj/Operation/LoopFoldMethod/Support/LoopFramework/Axioms/AxiomContext.cs",
       "exit": "N",
       "target": "ProgressToken",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",
@@ -1177,7 +1177,7 @@
     {
       "id": "C1-P1b-101",
       "type": "C1",
-      "file": "CsharpPrj/Operation/LoopFoldMethod/LoopFramework/Axioms/AxiomContext.cs",
+      "file": "CsharpPrj/Operation/LoopFoldMethod/Support/LoopFramework/Axioms/AxiomContext.cs",
       "exit": "N",
       "target": "ControlFlag",
       "reason": "P1-b 值对象/可选默认登记（非隐藏服务缺陷；照 P1-a 口径）",

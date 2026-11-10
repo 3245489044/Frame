@@ -1,4 +1,4 @@
-@{
+﻿@{
     # KB2 固有函数闭集基线（单源；棘轮只降不升）
     # Value = 存量债（Origin='Debt' + DueWhen，只降不升）；Whitelist = 非键上下文（结构事实 + Kind/Reason）。
     Schema = 'gate-baseline-v1'
@@ -62,7 +62,7 @@
         @{ Key = 'Projects/Plug/Agent/src/Agent.Modules/Framework/Cost/Projection/RunEventProjection.cs|interp'; Count = 2; Kind = 'log'; Reason = '诊断日志 cost_run_event_dropped(scope=…, seq=…)' }
         @{ Key = 'Projects/Plug/Agent/src/Agent.Modules/Framework/Cost/Projection/CostLogMirror.cs|interp'; Count = 2; Kind = 'log'; Reason = '诊断日志 cost_log_mirror_dropped(seq=…)' }
         @{ Key = 'Frame/CsharpPrj/Modules/Data/Node/Materialization/NodeMaterializer.cs|interp'; Count = 1; Kind = 'log'; Reason = '违反诊断文本「轮次 {round} 超前」' }
-        @{ Key = 'Frame/CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/HtmlStreamRenderer.cs|interp'; Count = 1; Kind = 'ui-text'; Reason = 'UI 文案「第 {round} 轮」' }
+        @{ Key = 'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Html/HtmlStreamRenderer.cs|interp'; Count = 1; Kind = 'ui-text'; Reason = 'UI 文案「第 {round} 轮」' }
         @{ Key = 'Projects/Plug/Agent/src/Agent.Modules/Framework/RoundAttribution/RoundAttributionOpsFunctions.cs|interp'; Count = 1; Kind = 'identity-token'; Reason = '关联 token {taskKey}#r{round}（不参与寻址）' }
         @{ Key = 'Projects/Plug/Agent/src/Agent.Contract/Runtime/Turn/TurnRuntime.cs|interp'; Count = 1; Kind = 'log'; Reason = '心跳字段文本 round={round}' }
         @{ Key = 'Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/Registry/AgentHistoryKeyGrammar.cs|interpDot'; Count = 1; Kind = 'identity-token'; Reason = 'IContainerKeyGrammar.ParentKey 父键（框架契约形态，非落库身份键）' }

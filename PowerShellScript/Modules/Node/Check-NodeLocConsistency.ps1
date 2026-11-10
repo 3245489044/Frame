@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     节点 loc 单源一致性守卫（NodeLocConsistency）—— 「loc 值单源」+「读侧位置来源 = loc 反解」的机器判据。

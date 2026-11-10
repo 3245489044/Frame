@@ -8,7 +8,7 @@
     # 棘轮：实现侧 `<配置接收段>.<字段> ?? <literal>` 配置缺省（第二真源）。
     FileCounts = @{
         Value = @{
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Shared/ContractValidator.cs' = 2
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ContractValidator.cs' = 2
         }
         Origin = 'Debt'
         DueWhen = 'CW-11 缺省值收归声明面模板/工厂后逐项销账'

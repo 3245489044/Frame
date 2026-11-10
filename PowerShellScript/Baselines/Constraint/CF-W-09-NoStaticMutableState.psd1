@@ -1,4 +1,4 @@
-@{
+﻿@{
     Schema = 'gate-baseline-v1'
     Gate = 'CF-W-09-NoStaticMutableState'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-09-NoStaticMutableState.ps1'
@@ -8,20 +8,20 @@
     # 棘轮：实现侧静态可变字段/自动属性/静态单例引用。
     FileCounts = @{
         Value = @{
-            'Frame/CsharpPrj/Operation/FrontEndDriven/ControlRender/Layout/LayoutProjector.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/HtmlHosting/HtmlHostingLabels.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/HtmlHosting/HtmlInteractionRoutePolicy.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/HtmlHosting/HtmlUiHost.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Initial/Registration/ControlServiceCollection.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Lifecycle/InitCommandGate.cs' = 2
-            'Frame/CsharpPrj/Operation/FrontEndDriven/ProductionConsole/Assistant/NullJsonProposalSource.cs' = 3
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Shared/ControlTypeRegistry.cs' = 3
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Shared/Utils/EntityIdCache.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Shared/Utils/PathManager.cs' = 2
-            'Frame/CsharpPrj/Operation/FrontEndDriven/State/Projection/StateCenterFactory.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/State/StateServiceCollection.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/UiCommandLibrary.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/WinForms/Paint/SkinDecorator.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutProjector.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlHostingLabels.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlInteractionRoutePolicy.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlUiHost.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Registration/ControlServiceCollection.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands/InitCommandGate.cs' = 2
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Assistant/NullJsonProposalSource.cs' = 3
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ControlTypeRegistry.cs' = 3
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Support/Utils/EntityIdCache.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Support/Utils/PathManager.cs' = 2
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/StateCenterFactory.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/StateServiceCollection.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Support/Registration/UiCommandLibrary.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SkinDecorator.cs' = 1
             'Frame/CsharpPrj/Operation/WorkFlowMethod/CallFrame/Core/CallFrameService.cs' = 1
             'Frame/CsharpPrj/Operation/WorkFlowMethod/GraphUsing/Services/NodeChainDocuments.cs' = 1
             'Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Execution/NodePortContractRegistry.cs' = 1

@@ -1,4 +1,4 @@
-@{
+﻿@{
     Schema = 'gate-baseline-v1'
     Gate = 'CF-W-03-ImplNoMutableConfigRef'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-03-ImplNoMutableConfigRef.ps1'
@@ -8,16 +8,16 @@
     # 棘轮：核心目录现存的可变配置类型声明（字段/参数/局部/属性）。
     FileCounts = @{
         Value = @{
-            'Frame/CsharpPrj/Operation/FrontEndDriven/ControlRender/Creation/ConfigDrivenControlFactory.cs' = 8
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline/RenderPipelineComposition.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline/RenderPipelineStages.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Initial/RenderPipeline/RenderStageRunner.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Lifecycle/ConfigurationLifecycleManager.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Lifecycle/InitCommandExecutor.cs' = 2
-            'Frame/CsharpPrj/Operation/FrontEndDriven/LoadRender/ConfigLoadRenderService.cs' = 1
-            'Frame/CsharpPrj/Operation/FrontEndDriven/LoadRender/IRenderTargetRouter.cs' = 3
-            'Frame/CsharpPrj/Operation/FrontEndDriven/State/Projection/BootHostBindingRegistrar.cs' = 2
-            'Frame/CsharpPrj/Operation/FrontEndDriven/State/Projection/ScopeLifecycleAdapter.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Creation/ConfigDrivenControlFactory.cs' = 8
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderPipelineComposition.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderPipelineStages.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderStageRunner.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/ConfigurationLifecycleManager.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands/InitCommandExecutor.cs' = 2
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs' = 1
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/IRenderTargetRouter.cs' = 3
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/BootHostBindingRegistrar.cs' = 2
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs' = 1
             'Frame/CsharpPrj/Operation/WorkFlowMethod/Context/Runtime/WorkflowRuntimeContext.cs' = 2
             'Frame/CsharpPrj/Operation/WorkFlowMethod/GraphUsing/Deduplication/ChainComposerFactory.cs' = 3
             'Frame/CsharpPrj/Operation/WorkFlowMethod/GraphUsing/Deduplication/ConfigDeduplicationProcessor.cs' = 8

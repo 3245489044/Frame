@@ -35,7 +35,7 @@ $schemaRel = 'Frame\CsharpPrj\Modules\Data\Parsing\Parsing\Invocation\Resources\
 $jsonModuleRel = 'Frame\PowerShellScript\BasicMethod\Core\Json.psm1'
 $systemDirs = @(
     'Frame\CsharpPrj\Operation\BackEndDriven\CommandExecution',
-    'Frame\CsharpPrj\Operation\FrontEndDriven\ControlRender\Commands'
+    'Frame\CsharpPrj\Operation\FrontEndDriven\Interaction\Commands'
 )
 
 $jsonModule = Join-Path $Root $jsonModuleRel

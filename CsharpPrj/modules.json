@@ -1,4 +1,4 @@
-{
+﻿{
   "$schema": "module-paths/v1",
   "comment": "CsharpPrj 模块目录单一真源。项目名 -> 相对 csproj 路径。修改后运行 Frame/PowerShellScript/Share/Solution/Generate-ModulePaths.ps1 重新生成 generated/Directory.Build.props.modules.generated.props。",
   "roots": {

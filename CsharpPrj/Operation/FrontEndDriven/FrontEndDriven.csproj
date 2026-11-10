@@ -143,8 +143,8 @@
   <ItemGroup>
     <!-- 废弃迁移（project.md §2 compile_exclude）：AttachProjector/RowModels 零生产引用，保留可追溯。 -->
     <Compile Remove="_deprecated\**\*" />
-    <Compile Remove="HtmlViewerBridge\Projection\_deprecated\**\*" />
-    <None Include="HtmlViewerBridge\Projection\_deprecated\**\*" />
+    <Compile Remove="Rendering\Html\Projection\_deprecated\**\*" />
+    <None Include="Rendering\Html\Projection\_deprecated\**\*" />
   </ItemGroup>
 
 </Project>

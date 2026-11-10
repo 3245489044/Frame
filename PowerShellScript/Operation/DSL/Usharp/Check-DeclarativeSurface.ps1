@@ -104,9 +104,9 @@ if (Test-Path -LiteralPath $diagnosticsPath)
 
 # ---- D2 策略字面量 ----
 $carriers = @(
-    'Frame\CsharpPrj\Operation\FrontEndDriven\HtmlViewerBridge\TemplateSurface.cs',
-    'Frame\CsharpPrj\Operation\FrontEndDriven\HtmlViewerBridge\HtmlStreamRenderer.cs',
-    'Frame\CsharpPrj\Operation\FrontEndDriven\HtmlViewerBridge\Projection\RowModels.cs',
+    'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\TemplateSurface.cs',
+    'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\HtmlStreamRenderer.cs',
+    'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\Projection\RowModels.cs',
     'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\FoldPolicy.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationRendererFactory.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationTemplates.cs',

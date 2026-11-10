@@ -6,7 +6,7 @@ namespace ContractFramework.Registry;
 /// <summary>
 /// 契约注册表：注册 / 查询 / 反向引用 / 域分组。
 /// <para>执行体注册唯一（每 <see cref="ContractHostKind"/> 恰一个适配器；适配器按 <c>host.impl</c> 内部派发）。</para>
-/// <para>注意：本类型与 <c>Operation/FrontEndDriven/Shared/ContractRegistry.cs</c>（JSON 控件 Schema 契约）**同名不同物**，
+/// <para>注意：本类型与 <c>Operation/FrontEndDriven/Contracts/Schema/ContractRegistry.cs</c>（JSON 控件 Schema 契约）**同名不同物**，
 /// 后者属既有资产；本框架一律以 <c>ContractFramework.*</c> 命名空间限定，不并入。</para>
 /// </summary>
 public sealed class ContractRegistry

@@ -84,6 +84,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         // LOG-6 载荷预算：单条日志文本上限（超限截断并显式标注原文长度；禁整段模型输出内联）。
         private const int MaxMessageChars = 2048;
 
+        // 定义缺失的回退级别：显式「未知」，不得伪装成 INFO（F9：级别缺失必须可辨识，不能与「信息」同形）。
+        private const string UnknownLevel = "UNKNOWN";
+
         private static string CapPayload(string msgId, string message)
         {
             if (string.IsNullOrEmpty(message) || message.Length <= MaxMessageChars) return message;
@@ -154,7 +157,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 if (!missingDefinition) return false;
 
                 // 缺失即丢事件是观测断链：降级为「模板缺失 + 原始参数内联」，业务事实仍可见。
-                LogRepository.Write("INFO", "System", moduleName,
+                LogRepository.Write(UnknownLevel, "System", moduleName,
                     CapPayload(msgId, $"[{msgId}] {FormatFallbackParameters(parameters)}（日志模板缺失：原始参数内联）"));
                 return true;
             }
@@ -171,7 +174,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 if (!missingDefinition) return false;
 
-                LogRepository.Write("INFO", "System", moduleName,
+                LogRepository.Write(UnknownLevel, "System", moduleName,
                     CapPayload(msgId, $"[{msgId}] {message}（日志模板缺失：原文内联）"));
                 return true;
             }

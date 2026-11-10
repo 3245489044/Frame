@@ -51,31 +51,82 @@ namespace Common.PlaceholderFramework.Core
             try
             {
                 var json = File.ReadAllText(_jsonFilePath!);
-                var doc = JsonDocument.Parse(json);
-                var messages = new Dictionary<string, LogMessageDef>();
+                using var doc = JsonDocument.Parse(json);
 
-                foreach (var prop in doc.RootElement.GetProperty("messages").EnumerateObject())
+                if (!doc.RootElement.TryGetProperty("messages", out var messagesNode)
+                    || messagesNode.ValueKind != JsonValueKind.Object)
                 {
-                    var msg = prop.Value;
-                    messages[prop.Name] = new LogMessageDef
+                    _onError?.Invoke(
+                        $"[LogMessageLoader] 词表缺少 messages 对象，整册不可用: file='{_jsonFilePath}'");
+                    PublishIfNull();
+                    _initialized = true;
+                    return;
+                }
+
+                var messages = new Dictionary<string, LogMessageDef>();
+                var skipped = 0;
+
+                foreach (var prop in messagesNode.EnumerateObject())
+                {
+                    // 逐条校验：单条坏数据只让该条失效，绝不连坐整册（F9）。
+                    var reason = Validate(prop.Value, out var def);
+                    if (reason != null)
                     {
-                        Level = msg.GetProperty("level").GetString(),
-                        Category = msg.GetProperty("category").GetString(),
-                        Template = msg.GetProperty("template").GetString()
-                    };
+                        skipped++;
+                        _onError?.Invoke(
+                            $"[LogMessageLoader] 词表条目被跳过（仅该条失效，其余继续加载）: msgId='{prop.Name}', file='{_jsonFilePath}', reason={reason}");
+                        continue;
+                    }
+
+                    messages[prop.Name] = def!;
                 }
 
                 Volatile.Write(ref _messages, messages);
                 _initialized = true;
+
+                if (skipped > 0)
+                {
+                    _onError?.Invoke(
+                        $"[LogMessageLoader] 词表加载完成（存在坏条目但未连坐）: file='{_jsonFilePath}', 有效={messages.Count}, 跳过={skipped}");
+                }
             }
             catch (Exception ex)
             {
                 _onError?.Invoke($"[LogMessageLoader] Failed to initialize from '{_jsonFilePath}': {ex.Message}");
-                if (_messages == null)
-                {
-                    Volatile.Write(ref _messages, new Dictionary<string, LogMessageDef>());
-                }
+                PublishIfNull();
                 _initialized = true;
+            }
+        }
+
+        /// <summary>单条定义校验：level/category/template 均为非空字符串；返回 null 表示合法。</summary>
+        private static string? Validate(JsonElement msg, out LogMessageDef? def)
+        {
+            def = null;
+            if (msg.ValueKind != JsonValueKind.Object) return "条目不是 JSON 对象";
+
+            if (!TryReadNonEmptyString(msg, "level", out var level)) return "缺 level（或不是非空字符串）";
+            if (!TryReadNonEmptyString(msg, "category", out var category)) return "缺 category（或不是非空字符串）";
+            if (!TryReadNonEmptyString(msg, "template", out var template)) return "缺 template（或不是非空字符串）";
+
+            def = new LogMessageDef { Level = level, Category = category, Template = template };
+            return null;
+        }
+
+        private static bool TryReadNonEmptyString(JsonElement msg, string name, out string value)
+        {
+            value = string.Empty;
+            if (!msg.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.String) return false;
+            var text = prop.GetString();
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            value = text;
+            return true;
+        }
+
+        private void PublishIfNull()
+        {
+            if (_messages == null)
+            {
+                Volatile.Write(ref _messages, new Dictionary<string, LogMessageDef>());
             }
         }
 

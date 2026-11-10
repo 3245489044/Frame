@@ -27,10 +27,16 @@ public sealed record EngineSurfaceRequest(
 public readonly record struct SurfaceFrameLightData(
     float DirectionX, float DirectionY, float DirectionZ,
     float Intensity, float Ambient, float Warmth, int TintArgb,
-    float SpotLocalX, float SpotLocalY, float SpotRadiusDips, float Shade)
+    float SpotLocalX, float SpotLocalY, float SpotRadiusDips, float Shade,
+    float PointerLocalX, float PointerLocalY, float PointerRadiusDips, float PointerWeight,
+    float EdgeTop, float EdgeLeft, float EdgeRight, float EdgeBottom,
+    float IridescencePhase)
 {
     public static readonly SurfaceFrameLightData Default = new(
-        0f, 0f, 1f, 0.85f, 0.18f, 0.12f, unchecked((int)0xFFDCEBFF), 0f, 0f, 64f, 1f);
+        0f, 0f, 1f, 0.85f, 0.18f, 0.12f, unchecked((int)0xFFDCEBFF), 0f, 0f, 64f, 1f,
+        0f, 0f, 0f, 0f,
+        0f, 0f, 0f, 0f,
+        0f);
 }
 
 /// <summary>引擎返回的一帧（像素已从共享内存取出）。</summary>
@@ -39,7 +45,38 @@ public sealed record EngineSurfaceFrame(
     string FrameToken, string LightToken,
     double GpuMs, double ReadbackMs, string Reason)
 {
+    /// <summary>本帧引擎侧降级项（协议 <c>degradations[]</c> 的结构化投影；位置参数未变，调用方零改动）。</summary>
+    public SurfaceDegradationSet Degradations { get; init; } = SurfaceDegradationSet.Empty;
+
     public bool HasPixels => Rgba.Length > 0;
+}
+
+/// <summary>
+/// 引擎自报的可用性（协议字段 <c>engine</c> 的一次投影）。
+/// <para>
+/// **唯一真源是引擎侧的 <c>SurfaceRenderHealth</c>**：框架侧只读本结构回答"引擎是否可用"，
+/// 不自行计次、不猜瞬态、不用探针通过推断可用（探针绿而真实帧失败是已知陷阱）。
+/// 引擎不可用时 <see cref="Kind"/>/<see cref="Stage"/> 必须随行，否则框架只能退化成一句 engine-error。
+/// </para>
+/// </summary>
+/// <param name="Usable">引擎自报能否渲染（Warm/Ready ⇒ true；Recovering/Degraded ⇒ false）。</param>
+/// <param name="State">状态码（warm/ready/recovering/degraded）。</param>
+/// <param name="Kind">故障分类码（可用时可能为空）。</param>
+/// <param name="Stage">故障阶段。</param>
+/// <param name="Scope">故障范围。</param>
+/// <param name="RetryClass">重试分类（deterministic/transient）。</param>
+/// <param name="FatalToDevice">是否设备级致命。</param>
+/// <param name="BackoffLevel">引擎自管退避档（0 起）。</param>
+/// <param name="NextRetryMs">引擎建议的下一次尝试间隔（0 ⇒ 未在退避）。</param>
+public readonly record struct EngineSelfReport(
+    bool Usable, string State, string Kind, string Stage, string Scope,
+    string RetryClass, bool FatalToDevice, int BackoffLevel, int NextRetryMs)
+{
+    /// <summary>可直接进原因码的形态：<c>engine-&lt;state&gt;:&lt;kind&gt;@&lt;stage&gt;</c>。</summary>
+    public string Code => "engine-"
+                          + (State.Length == 0 ? "unknown" : State) + ":"
+                          + (Kind.Length == 0 ? "unclassified" : Kind) + "@"
+                          + (Stage.Length == 0 ? "unknown" : Stage);
 }
 
 /// <summary>跨 ALC 端口桥：控制面 JSON + 数据面共享内存。</summary>
@@ -52,8 +89,21 @@ public static partial class EngineSurfaceBridge
     /// <summary>渲染一帧；端口缺失/失败 ⇒ null（调用方必须可见降级）。</summary>
     public static EngineSurfaceFrame? TryRender(
         Func<string, string>? port, EngineSurfaceRequest request, out string reason)
+        => TryRender(port, request, out reason, out _);
+
+    /// <summary>
+    /// 渲染一帧，并带出引擎自报的可用性（成功/失败都带；协议缺失 ⇒ null）。
+    /// </summary>
+    /// <param name="port">跨 ALC 端口。</param>
+    /// <param name="request">一卡请求。</param>
+    /// <param name="reason">失败原因（分类码 + 明细）。</param>
+    /// <param name="report">引擎自报可用性（<c>engine</c> 段；无该段 ⇒ null）。</param>
+    public static EngineSurfaceFrame? TryRender(
+        Func<string, string>? port, EngineSurfaceRequest request, out string reason,
+        out EngineSelfReport? report)
     {
         reason = string.Empty;
+        report = null;
         if (port is null)
         {
             reason = SurfaceReasonCode.Of(SurfaceReason.PortMissing);
@@ -67,6 +117,9 @@ public static partial class EngineSurfaceBridge
             return null;
         }
 
+        // 每次调用重置线程暂存：失败路径没有帧对象可挂，降级只能经此交给组合器。
+        // 上一批若没人取走，重置会把它折成一条 loss 记录（见 ResetPendingDegradations），不静默蒸发。
+        ResetPendingDegradations();
         var token = FrameTokenOf(request, items);
         try
         {
@@ -93,6 +146,8 @@ public static partial class EngineSurfaceBridge
 
             using var document = JsonDocument.Parse(response);
             var root = document.RootElement;
+            report = ReadEngine(root);
+            var degradations = ReadDegradations(root);
             var ok = !root.TryGetProperty("ok", out var okElement) || okElement.ValueKind != JsonValueKind.False;
             var degraded = GetString(root, "degraded");
             var responseReason = GetString(root, "reason");
@@ -127,7 +182,10 @@ public static partial class EngineSurfaceBridge
                 GetString(root, "lightToken"),
                 GetFloat(root, "gpuMs"),
                 GetFloat(root, "readbackMs"),
-                string.Empty);
+                string.Empty)
+            {
+                Degradations = degradations,
+            };
         }
         catch (Exception ex)
         {
@@ -241,6 +299,16 @@ public static partial class EngineSurfaceBridge
         builder.Append(",\"spotY\":").Append(light.SpotLocalY.ToString("F2", CultureInfo.InvariantCulture));
         builder.Append(",\"spotRadius\":").Append(light.SpotRadiusDips.ToString("F2", CultureInfo.InvariantCulture));
         builder.Append(",\"shade\":").Append(light.Shade.ToString("F3", CultureInfo.InvariantCulture));
+        // 指针光 / 边光 / 虹彩：与 GDI/CSS 同一份状态字段（引擎不再丢弃成员）。
+        builder.Append(",\"ptrX\":").Append(light.PointerLocalX.ToString("F2", CultureInfo.InvariantCulture));
+        builder.Append(",\"ptrY\":").Append(light.PointerLocalY.ToString("F2", CultureInfo.InvariantCulture));
+        builder.Append(",\"ptrRadius\":").Append(light.PointerRadiusDips.ToString("F2", CultureInfo.InvariantCulture));
+        builder.Append(",\"ptrWeight\":").Append(light.PointerWeight.ToString("F3", CultureInfo.InvariantCulture));
+        builder.Append(",\"edgeTop\":").Append(light.EdgeTop.ToString("F3", CultureInfo.InvariantCulture));
+        builder.Append(",\"edgeLeft\":").Append(light.EdgeLeft.ToString("F3", CultureInfo.InvariantCulture));
+        builder.Append(",\"edgeRight\":").Append(light.EdgeRight.ToString("F3", CultureInfo.InvariantCulture));
+        builder.Append(",\"edgeBottom\":").Append(light.EdgeBottom.ToString("F3", CultureInfo.InvariantCulture));
+        builder.Append(",\"iridescence\":").Append(light.IridescencePhase.ToString("F3", CultureInfo.InvariantCulture));
         builder.Append('}');
     }
 
@@ -542,6 +610,131 @@ public static partial class EngineSurfaceBridge
 
     private static int GetInt(JsonElement element, string name, int fallback)
         => element.TryGetProperty(name, out var value) && value.TryGetInt32(out var parsed) ? parsed : fallback;
+
+    /// <summary>
+    /// 读协议 <c>engine</c> 段（引擎健康真源的线格式投影）。
+    /// <para>缺该段或没有布尔 <c>usable</c> ⇒ null：框架必须把"没拿到自报"当成未验证，不得推断可用。</para>
+    /// </summary>
+    private static EngineSelfReport? ReadEngine(JsonElement root)
+    {
+        if (!root.TryGetProperty("engine", out var engine) || engine.ValueKind != JsonValueKind.Object) return null;
+        if (!engine.TryGetProperty("usable", out var usable)
+            || usable.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return null;
+        }
+
+        return new EngineSelfReport(
+            usable.GetBoolean(),
+            GetString(engine, "state"),
+            GetString(engine, "kind"),
+            GetString(engine, "stage"),
+            GetString(engine, "scope"),
+            GetString(engine, "retryClass"),
+            engine.TryGetProperty("fatalToDevice", out var fatal) && fatal.ValueKind == JsonValueKind.True,
+            GetInt(engine, "backoffLevel", 0),
+            GetInt(engine, "nextRetryMs", 0));
+    }
+
+    [ThreadStatic] private static List<SurfaceDegradation>? _pendingDegradations;
+    private static long _unmappedDegradationCodes;
+    private static long _unclaimedDegradations;
+
+    /// <summary>
+    /// 读协议 <c>degradations[]</c> 段（增量字段；缺段 ⇒ 空集）。
+    /// <para>只做「线格式 → <see cref="SurfaceDegradationSet"/>」；与 <see cref="ReadEngine"/> 无共享状态，健康判断仍归引擎自报。</para>
+    /// <para>码走 <see cref="SurfaceReasonCode.TryParse"/>；未入词表的码不丢、不抛，落 <see cref="SurfaceReason.Unspecified"/> 且原文进 Detail，
+    /// 另计 <see cref="UnmappedDegradationCodes"/>，用于读出「词表落后了多少」。</para>
+    /// </summary>
+    private static SurfaceDegradationSet ReadDegradations(JsonElement owner)
+    {
+        if (!owner.TryGetProperty("degradations", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return SurfaceDegradationSet.Empty;
+        }
+
+        var items = new List<SurfaceDegradation>();
+        foreach (var node in list.EnumerateArray())
+        {
+            if (node.ValueKind != JsonValueKind.Object) continue;
+            var kind = GetString(node, "kind").Trim();
+            if (kind.Length > 0 && !SurfaceReasonCode.TryParse(kind, out _))
+            {
+                Interlocked.Increment(ref _unmappedDegradationCodes);
+            }
+
+            items.Add(SurfaceDegradation.FromParts(
+                kind,
+                GetString(node, "detail"),
+                StageOfFault(GetString(node, "stage")),
+                SurfaceDegradationScope.Frame));
+        }
+
+        var set = SurfaceDegradationSet.From(items);
+        if (set.Count > 0)
+        {
+            var buffer = _pendingDegradations ??= new List<SurfaceDegradation>(set.Count);
+            foreach (var item in set) buffer.Add(item);
+        }
+
+        return set;
+    }
+
+    /// <summary>
+    /// 取走本线程最近一次引擎调用解析出的降级（取后清空）。
+    /// <para>成功与失败路径都会入账：失败帧没有 <see cref="EngineSurfaceFrame"/> 可挂，但仍要进快照。</para>
+    /// </summary>
+    public static SurfaceDegradationSet TakeDegradations()
+    {
+        var buffer = _pendingDegradations;
+        _pendingDegradations = null;
+        return buffer is { Count: > 0 } ? SurfaceDegradationSet.From(buffer) : SurfaceDegradationSet.Empty;
+    }
+
+    /// <summary>认不出的引擎降级码累计条数（词表滞后的直接读数；只增不清）。</summary>
+    public static long UnmappedDegradationCodes => Interlocked.Read(ref _unmappedDegradationCodes);
+
+    /// <summary>本线程「已解析但无人取走、随重置丢弃」的降级累计条数（只增不清；稳态应为 0）。</summary>
+    public static long UnclaimedDegradations => Interlocked.Read(ref _unclaimedDegradations);
+
+    /// <summary>
+    /// 调用入口重置线程暂存。上一批没被 <see cref="TakeDegradations"/> 取走时**不许静默蒸发**：
+    /// 折成一条 <see cref="SurfaceReason.Unspecified"/> 降级留在新暂存里（下一次取走时随帧进快照），并计数。
+    /// <para>折成一条而不是原样续存：续存会把旧帧的降级记到新帧头上，且无人取走时条数只增不减；
+    /// 折账后暂存上界恒为「本次调用条数 + 至多一条 loss 记录」。</para>
+    /// <para>嵌套调用：本类内部不递归调用，组合器对每次引擎调用都紧跟一次取走；
+    /// 若将来出现「调用内再进调用」，这里会把外层未取走的降级记成 loss，而不是被内层静默清掉。</para>
+    /// </summary>
+    private static void ResetPendingDegradations()
+    {
+        var abandoned = _pendingDegradations;
+        _pendingDegradations = null;
+        if (abandoned is not { Count: > 0 }) return;
+
+        Interlocked.Add(ref _unclaimedDegradations, abandoned.Count);
+        var head = abandoned[0];
+        var detail = string.Concat(
+            "unclaimed ", abandoned.Count.ToString(CultureInfo.InvariantCulture),
+            " (dropped at reset), first=", head.Code.Text,
+            head.Subject.Length == 0 ? string.Empty : "@" + head.Subject);
+        _pendingDegradations = new List<SurfaceDegradation>(1)
+        {
+            SurfaceDegradation.Create(
+                SurfaceReason.Unspecified, SurfaceDegradationStage.Transport,
+                SurfaceDegradationScope.Frame, detail: detail),
+        };
+    }
+
+    /// <summary>引擎故障阶段 → 框架降级阶段（纯投影，不做健康判断）。</summary>
+    private static SurfaceDegradationStage StageOfFault(string stage) => stage switch
+    {
+        "Publish" => SurfaceDegradationStage.Publish,
+        "Transport" => SurfaceDegradationStage.Transport,
+        "Preflight" => SurfaceDegradationStage.Compose,
+        "Device" or "Shader" or "PostProcess" or "Target" or "Backdrop"
+            or "Draw" or "Submit" or "Readback" or "Probe" or "None" => SurfaceDegradationStage.Engine,
+        _ => SurfaceDegradationStage.Unknown,
+    };
 
     private static float GetFloat(JsonElement element, string name)
         => element.TryGetProperty(name, out var value) && value.TryGetSingle(out var parsed) ? parsed : 0f;

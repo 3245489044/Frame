@@ -22,7 +22,7 @@ public sealed record SurfaceFrameSnapshot(
     SurfaceRenderFacts? Facts,
     Bitmap? PageField,
     IReadOnlyDictionary<string, SurfaceCardFace> Cards,
-    IReadOnlyList<string> Degradations,
+    SurfaceDegradationSet Degradations,
     string Fingerprint,
     long CreatedAtMs)
 {
@@ -39,7 +39,7 @@ public sealed record SurfaceFrameSnapshot(
     public bool EngineReady { get; init; }
 
     /// <summary>结构化诊断（与 <see cref="Degradations"/> 同源；供帧证据读取）。</summary>
-    public IReadOnlyList<string> Diagnostics => Degradations;
+    public IReadOnlyList<SurfaceDegradation> Diagnostics => Degradations;
 
     /// <summary>空帧（未生产/未就绪；消费者应保持上一帧或走 CPU 路径）。</summary>
     public static readonly SurfaceFrameSnapshot Empty = new(
@@ -50,7 +50,7 @@ public sealed record SurfaceFrameSnapshot(
         null,
         null,
         new Dictionary<string, SurfaceCardFace>(StringComparer.Ordinal),
-        Array.Empty<string>(),
+        SurfaceDegradationSet.Empty,
         "empty",
         0);
 
@@ -61,12 +61,19 @@ public sealed record SurfaceFrameSnapshot(
     /// <param name="windowId">窗口 id。</param>
     /// <param name="reason">原因码。</param>
     public static SurfaceFrameSnapshot Blocked(string windowId, string reason)
-        => Empty with
+    {
+        var degradation = SurfaceDegradation.FromLegacy(
+            reason, SurfaceDegradationStage.Compose, SurfaceDegradationScope.Window);
+
+        return Empty with
         {
             WindowId = windowId,
-            Degradations = new[] { reason },
+            Degradations = degradation is { } value
+                ? SurfaceDegradationSet.From(new[] { value })
+                : SurfaceDegradationSet.Empty,
             Fingerprint = "blocked:" + reason,
         };
+    }
 
     /// <summary>
     /// 释放自有位图（引擎借用帧不在此释放；由帧泵 LRU 管理）。

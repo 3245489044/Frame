@@ -9,6 +9,7 @@ using System.Threading;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
 
@@ -86,31 +87,6 @@ public static class SurfaceEngineFramePump
 
     /// <summary>最近一次失败原因（诊断）。</summary>
     public static string LastReason { get; private set; } = "not-requested";
-
-    private static long _retryNotBeforeMs;
-    private static int _consecutiveFailures;
-
-    /// <summary>连续失败次数（诊断）。</summary>
-    public static int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
-
-    /// <summary>下一次允许尝试的时刻（<see cref="Environment.TickCount64"/>；诊断）。</summary>
-    public static long RetryNotBeforeMs => Volatile.Read(ref _retryNotBeforeMs);
-
-    private static void RecordFailure(string reason)
-    {
-        LastReason = reason;
-        var failures = Interlocked.Increment(ref _consecutiveFailures);
-        var exponent = Math.Min(failures - 1, 5);
-        var delay = Math.Min(30_000, 500 * (1 << exponent));
-        Interlocked.Exchange(ref _retryNotBeforeMs, Environment.TickCount64 + delay);
-    }
-
-    private static void RecordSuccess()
-    {
-        LastReason = string.Empty;
-        Interlocked.Exchange(ref _consecutiveFailures, 0);
-        Interlocked.Exchange(ref _retryNotBeforeMs, 0);
-    }
 
     /// <summary>以材质取一帧（静态/动态全含）。</summary>
     public static Bitmap? TryFrame(
@@ -202,13 +178,16 @@ public static class SurfaceEngineFramePump
         var lightData = ToLight(light);
         // 引擎着色器按**像素**比较 Spot：DIP → px 只在这里转换一次（卡片/页场同源）。
         var lightScale = dpi / 96f;
-        if (lightData.SpotRadiusDips > 0f && Math.Abs(lightScale - 1f) > 1e-4f)
+        if (Math.Abs(lightScale - 1f) > 1e-4f)
         {
             lightData = lightData with
             {
                 SpotLocalX = lightData.SpotLocalX * lightScale,
                 SpotLocalY = lightData.SpotLocalY * lightScale,
                 SpotRadiusDips = lightData.SpotRadiusDips * lightScale,
+                PointerLocalX = lightData.PointerLocalX * lightScale,
+                PointerLocalY = lightData.PointerLocalY * lightScale,
+                PointerRadiusDips = lightData.PointerRadiusDips * lightScale,
             };
         }
 
@@ -255,12 +234,7 @@ public static class SurfaceEngineFramePump
             }
         }
 
-        // 负缓存/退避：设备丢失或连续失败期间不允许每个控件每帧重试。
-        if (Environment.TickCount64 < Volatile.Read(ref _retryNotBeforeMs))
-        {
-            LastReason = "retry-backoff";
-            return null;
-        }
+        // 可用性/退避不在这里判断：唯一真源是引擎自报的 usable/nextRetryMs（端口按它闸门）。
 
         Interlocked.Increment(ref _renderRequests);
         if (!port.TryRender(job.Request, out var frame, out var reason) || frame is null || !frame.HasPixels)
@@ -276,7 +250,6 @@ public static class SurfaceEngineFramePump
                 return null;
             }
 
-            RecordFailure(LastReason);
             LogDegraded(log, LastReason, contentToken);
             return null;
         }
@@ -284,9 +257,9 @@ public static class SurfaceEngineFramePump
         return StoreFrame(frame, token, contentToken, log);
     }
 
-    /// <summary>节奏类原因（未就绪/积压）：不升级熔断，仅下一拍重试。</summary>
+    /// <summary>节奏类原因（未就绪/积压）：不是故障，仅下一拍重试。</summary>
     private static bool IsTransient(string reason)
-        => reason is "frame-not-ready" or "readback-backlogged" or "retry-backoff";
+        => reason is "frame-not-ready" or "readback-backlogged";
 
     /// <summary>
     /// 批量取帧：缓存命中照旧即时返回；未命中合并成**一次**端口批量调用（失败按卡归因）。
@@ -337,13 +310,6 @@ public static class SurfaceEngineFramePump
 
         if (pending.Count == 0) return results;
 
-        if (Environment.TickCount64 < Volatile.Read(ref _retryNotBeforeMs))
-        {
-            LastReason = "retry-backoff";
-            foreach (var (index, _) in pending) reasons[index] = "retry-backoff";
-            return results;
-        }
-
         Interlocked.Add(ref _renderRequests, pending.Count);
         var frames = new EngineSurfaceFrame?[pending.Count];
         var batchReasons = new string[pending.Count];
@@ -367,7 +333,6 @@ public static class SurfaceEngineFramePump
                     continue;
                 }
 
-                RecordFailure(failure);
                 LogDegraded(log, failure, job.ContentToken);
                 continue;
             }
@@ -391,7 +356,6 @@ public static class SurfaceEngineFramePump
         {
             // E-11：像素不完整不得画半帧；失败可见化后回退载体绘制。
             LastReason = conversionReason;
-            RecordFailure(conversionReason);
             LogDegraded(log, conversionReason, contentToken);
             return null;
         }
@@ -430,7 +394,7 @@ public static class SurfaceEngineFramePump
             CacheOrder.AddLast(actualToken);
         }
 
-        RecordSuccess();
+        LastReason = string.Empty;
         return bitmap;
     }
 
@@ -473,25 +437,15 @@ public static class SurfaceEngineFramePump
         return new SurfaceFrameLightData(
             value.DirectionX, value.DirectionY, value.DirectionZ,
             value.Intensity, value.Ambient, value.Warmth, value.TintArgb,
-            value.SpotLocalX, value.SpotLocalY, value.SpotRadiusDips, value.Shade);
+            value.SpotLocalX, value.SpotLocalY, value.SpotRadiusDips, value.Shade,
+            value.PointerLocalX, value.PointerLocalY, value.PointerRadiusDips, value.PointerWeight,
+            value.EdgeTop, value.EdgeLeft, value.EdgeRight, value.EdgeBottom,
+            value.IridescencePhase);
     }
 
     /// <summary>本材质为容纳外阴影所需的单边外扩（像素；0 ⇒ 不需要扩大目标）。</summary>
     private static int ShadowPaddingPixels(ResolvedMaterial material, float scale)
-    {
-        var parsed = ResolvedLayerSpecProjection.ParseCached(material.Layers);
-        var reach = 0f;
-        for (var i = 0; i < parsed.Specs.Count; i++)
-        {
-            var spec = parsed.Specs[i];
-            if (spec.Kind != LayerPrimitive.Shadow) continue;
-
-            var candidate = SurfaceShadowGeometryMath.ReachDip(spec.Blur, spec.Spread, spec.OffsetX, spec.OffsetY);
-            if (candidate > reach) reach = candidate;
-        }
-
-        return SurfaceShadowGeometryMath.ToPaddingPixels(reach, scale);
-    }
+        => SurfaceFaceGeometry.ComputePadPx(material, scale);
 
     private static IReadOnlyList<SurfaceDrawItem> BuildItems(
         ResolvedMaterial material, Rectangle bounds, float scale, SurfaceLightState? light,

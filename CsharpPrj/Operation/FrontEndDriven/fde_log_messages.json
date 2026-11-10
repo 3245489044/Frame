@@ -2,6 +2,111 @@
     "version": "1.3",
   "description": "FrontEndDriven 模块日志消息注册文件 - ★ 2026-08-05 级别降噪：Skip_Child/ParentNotReady→Debug，ApplyResult_summary→Debug，RootMountedVisual→Debug，EventBindingSystem_update_start→Debug；新增 RootControlFallbackByName_debug/RenderStageRunner_ActualHostChildCount_normal 按条件分支；CsgEntryPoint_CollectSnapshot_complete 标记 dep（replaced-by CsgCollectSnapshot_summary）｜★ 2026-08-07 渲染分步成功汇总降噪：布局收敛报告/宿主基准/可见性契约/收集完成/开始应用/挂载结果/事件订阅/root挂载成功 降 Debug 并归 FrontEndDriven.RenderStage|EventBinding 分类（使 LogFilterConfig 黑名单生效）；保留 RenderPipelineComposition_Execute_summary 与 RenderRequestQueue_incremental_done 两条单行汇总为 Info｜★ 2026-08-08 级别降噪：RenderPipelineComposition_Execute_summary→Debug（Execute 仅 Load/Creation 区间，collected=0 为「区间未运行」噪音，真实渲染已由 RenderRequestQueue_incremental_done 单行承载）｜★ 2026-08-12 新增 RenderValidationStage_summary/details（RenderValidationStage 验证审计日志）｜★ 2026-08-27 布局收敛状态机门控：新增 LayoutSubsystem_reflow_converged / LayoutSubsystem_convergence_blocked / _retrying / _abandoned（确定性收敛状态机治「未就绪反复空转」——Blocked 等待挂载信号不重排、Retrying 有限递增退避、Abandoned 明确放弃）",
   "messages": {
+    "engine.texture.publish": {
+      "template": "[引擎] 纹理发布汇总（≥1s） — created={created}, reused={reused}, copiedBytes={copiedBytes}, size={width}x{height}, cachedSections={cached}",
+      "level": "Debug",
+      "category": "General"
+    },
+    "engine.batch": {
+      "template": "[引擎] 批量通道汇总（≥1s） — calls={calls}, cards={cards}, lastCards={lastCards}, itemsCreated={itemsCreated}, itemsReused={itemsReused}, frameCreated={frameCreated}, frameReused={frameReused}, cardFailures={cardFailures}",
+      "level": "Debug",
+      "category": "General"
+    },
+    "engine.batch.fallback": {
+      "template": "[引擎] 批量通道不可用，回退逐卡路径 — reason={reason}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "card.flight.begin": {
+      "template": "[飞行] 开始 — card={card}, face={face}, bounds={bounds}, dpi={dpi}, generation={generation}, bound={bound}",
+      "level": "Debug",
+      "category": "General"
+    },
+    "card.flight.capture": {
+      "template": "[飞行] 卡面捕获成功 — card={card}, face={w}x{h}, path={path}, ms={ms}, children={children}",
+      "level": "Debug",
+      "category": "General"
+    },
+    "card.flight.degrade.capture": {
+      "template": "[飞行] 卡面捕获降级 — card={card}, reason={reason}, children={children}, face={face}, bounds={bounds}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "card.flight.end": {
+      "template": "[飞行] 结束 — card={card}, updates={updates}, composeDelta={composeDelta}, writeback={writeback}, refreshed={refreshed}, bounds={bounds}",
+      "level": "Debug",
+      "category": "General"
+    },
+    "card.flight.end.unknown": {
+      "template": "[飞行] 结束未知飞行（无对应 begin） — card={card}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "card.flight.writeback.failed": {
+      "template": "[飞行] 布局写回失败 — card={card}, error={error}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "card.flight.writeback.skipped": {
+      "template": "[飞行] ECS 布局写回跳过 — card={card}, detail={detail}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "card.flight.cancel": {
+      "template": "[飞行] 取消（不写布局） — card={card}, updates={updates}",
+      "level": "Debug",
+      "category": "General"
+    },
+    "card.flight.degraded": {
+      "template": "[飞行] 降级（无覆盖层，直接落位） — card={card}, reason={reason}, face={face}, bounds={bounds}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "RenderCollectStage_zero_count_degraded": {
+      "template": "[渲染] 收集为空，结果判失败 — scope={scope}, note={note}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "RenderValidationStage_validator_exception": {
+      "template": "[渲染] 校验器异常已隔离 — scope={scope}, type={type}, error={error}",
+      "level": "Error",
+      "category": "General"
+    },
+    "SkinDecorator_face_degraded": {
+      "template": "[装饰器] 属性面降级 — type={type}, family={family}, material={material}, step={step}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_unsupported": {
+      "template": "[装饰器] 不支持（未装主题） — type={type}, material={material}, channel={channel}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_frame_host_unavailable": {
+      "template": "[装饰器] 边框宿主缺边描边 — type={type}, family={family}, material={material}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_issues": {
+      "template": "[装饰器] 解析期问题 — type={type}, material={material}, issues={issues}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_material_unresolved": {
+      "template": "[装饰器] 材质未解析 — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, skinRefsMiss={skinRefsMiss}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_custom_paint_unavailable": {
+      "template": "[装饰器] 自绘外壳缺 draw 材质，回落属性面 — type={type}, family={family}, slot={slot}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_fallback_below_minimum": {
+      "template": "[装饰器] 回退越过最低档 — type={type}, family={family}, material={material}, step={step}, minimum={minimum}, policy={policy}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
     "ConfigDrivenControlFactory_splitter_restored": {
       "template": "[布局] 分隔条比例已恢复 — scope={scope}, control={controlName}, ratio={ratio}",
       "level": "Info",
@@ -94,7 +199,7 @@
     },
     "SkinDiagnostics_carrier_projection": {
       "template": "[表面] 载体投影（逐载体换算证据） — carrier={carrier}, world={world}, origin={origin}, local={local}, reconstructed={reconstructed}, rect={rect}, inside={inside}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDiagnostics_carrier_out_of_bounds": {
@@ -299,7 +404,7 @@
     },
     "WinFormApplier_Skip_CreateFailed": {
       "template": "Apply 跳过: 控件创建失败 — nodeId={nodeId}, type={type}",
-      "level": "Debug",
+      "level": "Warning",
       "category": "General"
     },
     "WinFormApplier_Skip_RelationControlNotFound": {
@@ -675,7 +780,7 @@
     },
     "EventBindingSystem_binding_skipped": {
       "template": "物理事件挂接有跳过（手动点击将无响应）— entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
-      "level": "Warning",
+      "level": "Error",
       "category": "FrontEndDriven.EventBinding"
     },
     "EventBindingSystem_binding_result": {
@@ -865,7 +970,7 @@
     },
     "surface.light.pump_reason": {
       "template": "[表面] 光泵取帧失败 — reason={reason}, detail={detail}",
-      "level": "Info",
+      "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "surface.light.pump_started": {

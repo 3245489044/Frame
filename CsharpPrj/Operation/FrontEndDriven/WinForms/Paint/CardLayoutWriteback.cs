@@ -172,7 +172,9 @@ internal static class CardLayoutWriteback
             if (ReferenceEquals(pool.GetControl(entity), card)) return entity;
         }
 
-        return default;
+        // 注意：Entity 是 struct 且 IsValid = Id>=0 && Version>=0，default(Entity)=(0,0) 会被判为"有效"，
+        // 绝不能返回 default —— 否则"未注册"会静默走到 no-layout-source，失败分支永远不可达。
+        return Entity.Invalid;
     }
 
     /// <summary>父容器尺寸（像素）：优先组件里记录的 <c>ParentWidth/ParentHeight</c>，再父实体 ComputedLayout，最后父控件 ClientSize。</summary>

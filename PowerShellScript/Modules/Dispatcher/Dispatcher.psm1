@@ -78,6 +78,15 @@ function New-DispatchParams {
 
     $always = @($Entry['Always'])
     $omitWhenEmpty = @($Entry['OmitWhenEmpty'])
+    # 定向模式（-Test/-Project/-Case）：Matrix 必须缺失，否则目标脚本会按默认矩阵跑全量。
+    $targeted = $false
+    foreach ($key in @('Test', 'Project', 'Case')) {
+        if ($BoundParameters.ContainsKey($key) -and @($BoundParameters[$key] | Where-Object { $_ }).Count -gt 0) {
+            $targeted = $true
+            break
+        }
+    }
+    if ($targeted) { $always = @($always | Where-Object { $_ -ne 'Matrix' }) }
     $params = @{}
     foreach ($key in @($Entry['Map'].Keys)) {
         if ($BoundParameters.ContainsKey($key) -or ($always -contains $key)) {

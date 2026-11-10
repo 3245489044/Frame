@@ -14,6 +14,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
 
@@ -333,12 +334,13 @@ public static class SkinDecorator
             var face = card.Face;
             // 卡面缺失（快照尚未合成该卡）：跳过本卡外阴影，不抛到 WinForms 绘制回调里。
             if (face is null || face.Width <= 0 || face.Height <= 0) continue;
-            var padX = (face.Width - child.Width) / 2;
-            var padY = (face.Height - child.Height) / 2;
-            if (padX <= 0 && padY <= 0) continue;
+            // 外扩只从几何真源反推一次（SurfaceFaceGeometry.PadOfFace）。
+            var pad = SurfaceFaceGeometry.PadOfFace(face.Size, new Size(child.Width, child.Height));
+            if (pad.X <= 0 && pad.Y <= 0) continue;
 
-            var outer = new Rectangle(child.Left - padX, child.Top - padY, face.Width, face.Height);
-            using var band = ShadowBandClip(new Rectangle(child.Left, child.Top, child.Width, child.Height), Math.Max(padX, padY));
+            var outer = new Rectangle(child.Left - pad.X, child.Top - pad.Y, face.Width, face.Height);
+            using var band = ShadowBandClip(
+                new Rectangle(child.Left, child.Top, child.Width, child.Height), Math.Max(pad.X, pad.Y));
             var saved = graphics.Save();
             try
             {

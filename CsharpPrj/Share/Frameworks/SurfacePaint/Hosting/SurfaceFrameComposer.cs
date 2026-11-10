@@ -13,6 +13,7 @@ using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Cpu;
 using Share.SurfacePaint.Engine;
+using Share.SurfacePaint.Geometry;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -29,16 +30,8 @@ public sealed class SurfaceFrameComposer
     private readonly ISurfaceEventLog _log;
     private long _generation;
 
-    /// <summary>
-    /// 每卡上次的裁片签名，仅用于判断本帧是否变化。
-    /// **不含 version** —— version 是逐帧自增的单调计数，放进签名会让"每帧全量重打"永远成立。
-    /// 签名变化不再逐卡落盘：正常变化折入帧末 summary，只有异常（裁片降级/无面/叠入失败）才逐卡落盘。
-    /// </summary>
-    private readonly Dictionary<(string Window, string Card), (int X, int Y, int W, int H, int LowerCount, string Degraded)>
-        _lastLayerLog = new();
-
     /// <summary>上一帧合成的可见化字段签名（用于"字段变化必打"，其余按 1s 采样）。</summary>
-    private (string Quality, string Glass, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations)?
+    private (string Quality, string Glass, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, int DegradationKinds)?
         _lastComposedSignature;
 
     private long _lastComposedLogMs;
@@ -159,19 +152,47 @@ public sealed class SurfaceFrameComposer
         Interlocked.Increment(ref _composeCalls);
 
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
-        var diagnostics = new List<string>(input.Degradations);
-        foreach (var issue in gather.Plan.Degradations) diagnostics.Add(issue.Code);
-        foreach (var degradation in facts.Degradations) diagnostics.Add(degradation);
+        var degradations = new List<SurfaceDegradation>(input.Degradations.Count + gather.Plan.Degradations.Count);
+        foreach (var legacy in input.Degradations)
+        {
+            var record = SurfaceDegradation.FromLegacy(
+                legacy, SurfaceDegradationStage.Declare, SurfaceDegradationScope.Window);
+            if (record is { } value) degradations.Add(value);
+        }
+
+        foreach (var issue in gather.Plan.Degradations)
+        {
+            degradations.Add(SurfaceDegradation.FromParts(
+                issue.Code, issue.Detail, SurfaceDegradationStage.Plan, SurfaceDegradationScope.Frame));
+        }
+
+        foreach (var legacy in facts.Degradations)
+        {
+            var record = SurfaceDegradation.FromLegacy(
+                legacy, SurfaceDegradationStage.Plan, SurfaceDegradationScope.Frame);
+            if (record is { } value) degradations.Add(value);
+        }
 
         var backend = Pick(gather.Composition, gather.Budget, out var engineMissing);
-        if (engineMissing) diagnostics.Add("backend-missing");
+        if (engineMissing)
+        {
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.BackendMissing, SurfaceDegradationStage.Compose, SurfaceDegradationScope.Frame));
+        }
 
         // 页场是可选装饰：门户未开启/后端不可用 ⇒ 不生产、不阻断卡片。
         Bitmap? pageField = null;
         if (SurfaceAmbientScene.Enabled)
         {
             pageField = backend.RenderPageField(gather.Decor, input.Viewport, gather.Light, facts, gather.Budget);
-            if (pageField is null) diagnostics.Add("page-field-unavailable");
+            if (pageField is null)
+            {
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.PageFieldUnavailable, SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Window));
+            }
+
+            MergeEngineDegradations(degradations);
         }
 
         var faces = new Dictionary<string, SurfaceCardFace>(StringComparer.Ordinal);
@@ -185,7 +206,7 @@ public sealed class SurfaceFrameComposer
             .ToList();
 
         // B 路线（分层捕获）：一次 Compose 一个累加器；无玻璃档/关开关/无背景/非引擎后端 ⇒ 不建（零成本）。
-        var composite = CreateComposite(input, facts, backend.Kind, diagnostics);
+        var composite = CreateComposite(input, facts, backend.Kind, degradations);
         var layered = composite is not null;
         var lowerKeys = new List<string>(ordered.Count);
         var layerEmitted = 0;
@@ -206,7 +227,12 @@ public sealed class SurfaceFrameComposer
                 ct.ThrowIfCancellationRequested();
 
                 var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
-                if (entry.MissingDeclaration) diagnostics.Add("decor-undeclared:" + card.Key);
+                if (entry.MissingDeclaration)
+                {
+                    degradations.Add(SurfaceDegradation.Create(
+                        SurfaceReason.DecorUndeclared, SurfaceDegradationStage.Declare,
+                        SurfaceDegradationScope.Card, subject: card.Key));
+                }
 
                 // 嵌套/叶子：不产面（继承父面）——治层叠的唯一规则。
                 if (entry.Inherits)
@@ -221,30 +247,15 @@ public sealed class SurfaceFrameComposer
                 var material = gather.Plan.FindMaterial(entry.MaterialSlot);
 
                 // 渲染前裁「下层已叠入」的区域作本卡 backdrop；任何失败 ⇒ 退回窗口级背景（现状行为）。
-                var lease = CropLayered(composite, card, material, input, diagnostics, out var cropDegraded);
+                var lease = CropLayered(composite, card, material, input, degradations, out var cropDegraded);
                 var lowerBefore = 0;
-                var crop = Array.Empty<int>();
                 var layerVersionOfCard = 0L;
-                var layerChanged = false;
                 if (layered)
                 {
                     lowerBefore = lowerKeys.Count;
-                    crop = lease is null
-                        ? Array.Empty<int>()
-                        : new[] { lease.CropBounds.X, lease.CropBounds.Y, lease.CropBounds.Width, lease.CropBounds.Height };
+                    // crop 只在异常落盘时按需构造，避免正常帧为诊断付一次数组分配。
                     layerVersionOfCard = lease?.Frame.Version ?? 0L;
                     layerVersion = layerVersionOfCard;
-                    var signature = (X: crop.Length > 0 ? crop[0] : 0,
-                                     Y: crop.Length > 0 ? crop[1] : 0,
-                                     W: crop.Length > 0 ? crop[2] : 0,
-                                     H: crop.Length > 0 ? crop[3] : 0,
-                                     LowerCount: lowerKeys.Count,
-                                     Degraded: cropDegraded);
-
-                    // 正常变化不逐卡落盘：折叠进帧末 summary；异常卡在渲染后单独落盘以定位具体卡。
-                    layerChanged = !_lastLayerLog.TryGetValue((input.WindowId, card.Key), out var previous)
-                                   || !previous.Equals(signature);
-                    if (layerChanged) _lastLayerLog[(input.WindowId, card.Key)] = signature;
                 }
 
                 var request = new SurfaceBackendRequest(
@@ -272,15 +283,19 @@ public sealed class SurfaceFrameComposer
                     if ((!rendered || face is null) && backend.Kind != SurfaceBackendKind.Cpu)
                     {
                         var cpu = _backends[SurfaceBackendKind.Cpu];
-                        // CPU 载体按「整张背景铺满卡片矩形」绘制（不解释 Origin/Coverage）：
-                        // 裁片只对引擎的 UV 契约成立，回退时必须换回窗口级背景，否则会拉伸错位。
-                        var cpuRequest = lease is null ? request : request with { Backdrop = input.Backdrop };
+                        // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
+                        // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景（几何上仍按 Origin 对齐，不再整窗拉伸）。
+                        var cpuRequest = request.Backdrop?.Content is Image
+                            ? request
+                            : request with { Backdrop = input.Backdrop };
                         if (cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason) && cpuFace is not null)
                         {
                             face = cpuFace;
                             rendered = true;
                             renderedKind = SurfaceBackendKind.Cpu;
-                            diagnostics.Add("card-face-fallback:" + card.Key);
+                            degradations.Add(SurfaceDegradation.Create(
+                                SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
+                                SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
                         }
                         else
                         {
@@ -292,11 +307,17 @@ public sealed class SurfaceFrameComposer
                 {
                     // 后端同步读取裁片（Bitmap → RGBA → shm）后才可释放。
                     lease?.Dispose();
+                    MergeEngineDegradations(degradations);
                 }
 
                 if (!rendered || face is null)
                 {
-                    diagnostics.Add("card-face-missing:" + card.Key + ":" + reason);
+                    degradations.Add(SurfaceDegradation.Create(
+                        SurfaceReason.CardFaceMissing,
+                        renderedKind == SurfaceBackendKind.Cpu
+                            ? SurfaceDegradationStage.Cpu
+                            : SurfaceDegradationStage.Engine,
+                        SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
                 }
 
                 var cardFace = BuildCardFace(card, entry, cardLight, material, face, renderedKind);
@@ -308,9 +329,11 @@ public sealed class SurfaceFrameComposer
                 {
                     if (face is null)
                     {
-                        diagnostics.Add("layered-backdrop-hole:" + card.Key);
+                        degradations.Add(SurfaceDegradation.Create(
+                            SurfaceReason.LayeredBackdropHole, SurfaceDegradationStage.Layer,
+                            SurfaceDegradationScope.Layer, subject: card.Key));
                     }
-                    else if (PutLayered(composite, cardFace, diagnostics))
+                    else if (PutLayered(composite, cardFace, degradations))
                     {
                         putSucceeded = true;
                         lowerKeys.Add(card.Key);
@@ -321,13 +344,16 @@ public sealed class SurfaceFrameComposer
                 {
                     // 正常变化只进帧末 summary；异常（裁片降级 / 无面 / 叠入失败）**不看签名是否变化**
                     // 都逐卡落盘：异常帧必须能定位到具体卡，哪怕它已连续多帧保持同一签名。
-                    var abnormal = cropDegraded.Length > 0 || face is null || (composite is not null && !putSucceeded);
+                    var abnormal = cropDegraded is not null || face is null || (composite is not null && !putSucceeded);
                     if (abnormal)
                     {
                         layerEmitted++;
                         Interlocked.Increment(ref _layerLinesEmitted);
                         var lower = new string[lowerBefore];
                         for (var i = 0; i < lowerBefore; i++) lower[i] = lowerKeys[i];
+                        var crop = lease is null
+                            ? Array.Empty<int>()
+                            : new[] { lease.CropBounds.X, lease.CropBounds.Y, lease.CropBounds.Width, lease.CropBounds.Height };
                         _log.Write("surface.backdrop.layer", new
                         {
                             window = input.WindowId,
@@ -337,7 +363,7 @@ public sealed class SurfaceFrameComposer
                             version = layerVersionOfCard,
                             lower,
                             lowerNonEmpty = lowerBefore,
-                            degraded = cropDegraded,
+                            degraded = cropDegraded?.Render() ?? string.Empty,
                         });
                     }
                     else
@@ -351,7 +377,7 @@ public sealed class SurfaceFrameComposer
             // 一次性批量产面：失败按卡归因并逐卡 CPU 回退（不整批失败）。
             if (pendingBatch is { Count: > 0 })
             {
-                FlushBatch(pendingBatch, backend, faces, diagnostics);
+                FlushBatch(pendingBatch, backend, faces, degradations);
             }
         }
         finally
@@ -368,7 +394,7 @@ public sealed class SurfaceFrameComposer
             facts,
             pageField,
             faces,
-            DegradationsDistinct(diagnostics),
+            SurfaceDegradationSet.From(degradations),
             FrameFingerprint(input, gather, pageField, faces),
             Environment.TickCount64)
         {
@@ -404,7 +430,8 @@ public sealed class SurfaceFrameComposer
                                  EngineReady: snapshot.EngineReady,
                                  Backend: backend.Kind.ToString().ToLowerInvariant(),
                                  Ambient: snapshot.AmbientEnabled,
-                                 Degradations: snapshot.Degradations.Count);
+                                 Degradations: snapshot.Degradations.Count,
+                                 DegradationKinds: snapshot.Degradations.CountByKind.Count);
         var nowComposedMs = Environment.TickCount64;
         var mustLogComposed = generation <= 3 || !Nullable.Equals(_lastComposedSignature, composedSignature);
         if (mustLogComposed || nowComposedMs - _lastComposedLogMs >= 1000)
@@ -496,7 +523,12 @@ public sealed class SurfaceFrameComposer
             Light = gather.Light,
             Facts = gather.Facts,
             Cards = EmptyCards,
-            Degradations = new[] { "compose-skipped" },
+            Degradations = SurfaceDegradationSet.From(new[]
+            {
+                SurfaceDegradation.Create(
+                    SurfaceReason.ComposeSkipped, SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Window),
+            }),
             Fingerprint = fingerprint,
             CreatedAtMs = Environment.TickCount64,
             Pointer = gather.Pointer,
@@ -632,7 +664,7 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private void FlushBatch(
         List<PendingCard> pending, ISurfaceRenderBackend backend,
-        Dictionary<string, SurfaceCardFace> faces, List<string> diagnostics)
+        Dictionary<string, SurfaceCardFace> faces, List<SurfaceDegradation> degradations)
     {
         var count = pending.Count;
         var requests = new SurfaceBackendRequest[count];
@@ -641,6 +673,7 @@ public sealed class SurfaceFrameComposer
         var bitmaps = new Bitmap?[count];
         var reasons = new string[count];
         backend.TryRenderMany(requests, bitmaps, reasons);
+        MergeEngineDegradations(degradations);
 
         for (var i = 0; i < count; i++)
         {
@@ -659,7 +692,9 @@ public sealed class SurfaceFrameComposer
                     face = cpuFace;
                     rendered = true;
                     renderedKind = SurfaceBackendKind.Cpu;
-                    diagnostics.Add("card-face-fallback:" + item.Card.Key);
+                    degradations.Add(SurfaceDegradation.Create(
+                        SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
+                        SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
                 }
                 else
                 {
@@ -670,7 +705,12 @@ public sealed class SurfaceFrameComposer
             if (!rendered || face is null)
             {
                 // 必须能定位到「第几张卡、什么原因」。
-                diagnostics.Add("card-face-missing:" + item.Card.Key + ":" + reason);
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.CardFaceMissing,
+                    renderedKind == SurfaceBackendKind.Cpu
+                        ? SurfaceDegradationStage.Cpu
+                        : SurfaceDegradationStage.Engine,
+                    SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
             }
 
             faces[item.Card.Key] = BuildCardFace(item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind);
@@ -680,6 +720,17 @@ public sealed class SurfaceFrameComposer
         Interlocked.Add(ref _batchBatchCards, count);
     }
 
+    /// <summary>
+    /// 把引擎侧 <c>degradations[]</c>（已由 <see cref="EngineSurfaceBridge"/> 解析为结构化集）并入本帧清单。
+    /// <para>只搬运结构化条目，不再经过字符串；失败路径没有帧对象可挂，故由 bridge 的线程暂存产出、每次调用后立即取走。</para>
+    /// </summary>
+    private static void MergeEngineDegradations(List<SurfaceDegradation> target)
+    {
+        var engine = EngineSurfaceBridge.TakeDegradations();
+        if (engine.Count == 0) return;
+        foreach (var item in engine) target.Add(item);
+    }
+
     /// <summary>层序真值：装饰条目父链深度优先，采集期 <c>DepthHint</c> 兜底（两者一致时无差异）。</summary>
     private static int DepthOf(SurfaceGatherFrame gather, SurfaceCardGeometry card)
         => gather.Decor.For(card.Key)?.Depth ?? card.DepthHint;
@@ -687,29 +738,40 @@ public sealed class SurfaceFrameComposer
     /// <summary>按需创建分层累加器；无可达玻璃档/开关关闭/无背景/非引擎后端 ⇒ null（不记账，纯增量路径）。</summary>
     private static SurfaceLayerComposite? CreateComposite(
         SurfaceFrameInput input, SurfaceRenderFacts facts, SurfaceBackendKind backendKind,
-        List<string> diagnostics)
+        List<SurfaceDegradation> degradations)
     {
         if (!SurfaceLayerComposite.Enabled || facts.Glass.Tier < GlassTier.T0) return null;
 
-        // 裁片的 Origin/UV 契约只在引擎路径被解释；CPU 载体按「整张背景铺满卡片」绘制。
+        // 分层累加器是引擎路径的从属能力：裁片默认以只读视图（ParentSnapshot）发布，CPU 载体只消费位图载荷。
+        // 几何口径两侧已一致（都按 Origin 取卡矩形，见 SurfaceFaceGeometry.BackdropRequestPixels），差异只剩载荷类型。
         if (backendKind != SurfaceBackendKind.Engine) return null;
 
         if (input.Backdrop is not { Available: true })
         {
-            diagnostics.Add("layered-backdrop-absent");
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.LayeredBackdropAbsent, SurfaceDegradationStage.Layer,
+                SurfaceDegradationScope.Window));
             return null;
         }
 
         try
         {
             var composite = SurfaceLayerComposite.Create(input.Backdrop, input.Viewport, out var reason);
-            if (composite is null) diagnostics.Add("layered-backdrop-degraded:create:" + reason);
+            if (composite is null)
+            {
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.LayeredBackdropDegraded, SurfaceDegradationStage.Layer,
+                    SurfaceDegradationScope.Window, detail: reason));
+            }
+
             return composite;
         }
         catch (Exception ex)
         {
             // B 路径失败不得抛到调用方：整条退回窗口级背景。
-            diagnostics.Add("layered-backdrop-exception:" + ex.GetType().Name);
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.LayeredBackdropException, SurfaceDegradationStage.Layer,
+                SurfaceDegradationScope.Window, detail: ex.GetType().Name));
             return null;
         }
     }
@@ -720,46 +782,54 @@ public sealed class SurfaceFrameComposer
         SurfaceCardGeometry card,
         ResolvedMaterial? material,
         SurfaceFrameInput input,
-        List<string> diagnostics,
-        out string degraded)
+        List<SurfaceDegradation> degradations,
+        out SurfaceDegradation? degraded)
     {
-        degraded = string.Empty;
+        degraded = null;
         if (composite is null) return null;
 
         var scale = input.Viewport.Scale;
-        var pad = SurfaceLayerComposite.ShadowPaddingPixels(material, scale);
+        var pad = SurfaceFaceGeometry.ComputePadPx(material, scale);
         var blur = (int)Math.Ceiling(SurfaceLayerComposite.BlurMarginDip * scale);
         try
         {
             var lease = composite.Crop(card, pad, blur, out var reason);
             if (lease is null)
             {
-                degraded = reason;
-                diagnostics.Add("layered-backdrop-degraded:" + card.Key + ":" + reason);
+                degraded = SurfaceDegradation.Create(
+                    SurfaceReason.LayeredBackdropDegraded, SurfaceDegradationStage.Layer,
+                    SurfaceDegradationScope.Layer, subject: card.Key, detail: reason);
+                degradations.Add(degraded.Value);
             }
 
             return lease;
         }
         catch (Exception ex)
         {
-            degraded = "exception:" + ex.GetType().Name;
-            diagnostics.Add("layered-backdrop-degraded:" + card.Key + ":" + degraded);
+            degraded = SurfaceDegradation.Create(
+                SurfaceReason.LayeredBackdropException, SurfaceDegradationStage.Layer,
+                SurfaceDegradationScope.Layer, subject: card.Key, detail: ex.GetType().Name);
+            degradations.Add(degraded.Value);
             return null;
         }
     }
 
     /// <summary>把已渲染卡面叠进累加器；失败只影响该层（记账，不抛出）。</summary>
     private static bool PutLayered(
-        SurfaceLayerComposite composite, SurfaceCardFace face, List<string> diagnostics)
+        SurfaceLayerComposite composite, SurfaceCardFace face, List<SurfaceDegradation> degradations)
     {
         try
         {
             if (composite.Put(face, out var reason)) return true;
-            diagnostics.Add("layered-backdrop-hole:" + face.Key + ":" + reason);
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.LayeredBackdropHole, SurfaceDegradationStage.Layer,
+                SurfaceDegradationScope.Layer, subject: face.Key, detail: reason));
         }
         catch (Exception ex)
         {
-            diagnostics.Add("layered-backdrop-hole:" + face.Key + ":exception:" + ex.GetType().Name);
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.LayeredBackdropException, SurfaceDegradationStage.Layer,
+                SurfaceDegradationScope.Layer, subject: face.Key, detail: ex.GetType().Name));
         }
 
         return false;
@@ -858,19 +928,5 @@ public sealed class SurfaceFrameComposer
         }
 
         return SurfaceFrameContract.Fingerprint(builder.ToString());
-    }
-
-    private static IReadOnlyList<string> DegradationsDistinct(List<string> values)
-    {
-        if (values.Count == 0) return Array.Empty<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<string>(values.Count);
-        foreach (var value in values)
-        {
-            if (string.IsNullOrWhiteSpace(value)) continue;
-            if (seen.Add(value)) result.Add(value);
-        }
-
-        return result;
     }
 }

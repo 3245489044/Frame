@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using MathematicalAlgorithms.Lighting;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Geometry;
 using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
@@ -223,11 +224,10 @@ public sealed class SurfaceLayerComposite : IDisposable
         {
             var targetWidth = Math.Max(1, (int)Math.Round(face.Bounds.Width * _scale));
             var targetHeight = Math.Max(1, (int)Math.Round(face.Bounds.Height * _scale));
-            // 与 SurfacePaintSession 贴图同源：面尺寸 - 控件尺寸 ⇒ pad（引擎按阴影可达半径外扩目标）。
-            var padX = Math.Max(0, (bitmap.Width - targetWidth) / 2);
-            var padY = Math.Max(0, (bitmap.Height - targetHeight) / 2);
-            var x = (int)Math.Round(face.Bounds.X * _scale) - padX;
-            var y = (int)Math.Round(face.Bounds.Y * _scale) - padY;
+            // 外扩只从几何真源反推一次（SurfaceFaceGeometry.PadOfFace），不再各写一遍减法。
+            var pad = SurfaceFaceGeometry.PadOfFace(bitmap.Size, new Size(targetWidth, targetHeight));
+            var x = (int)Math.Round(face.Bounds.X * _scale) - pad.X;
+            var y = (int)Math.Round(face.Bounds.Y * _scale) - pad.Y;
 
             if (!_field.TryWrite(bitmap, new Rectangle(x, y, bitmap.Width, bitmap.Height), out var writeReason))
             {
@@ -352,26 +352,6 @@ public sealed class SurfaceLayerComposite : IDisposable
         }
 
         return VersionOf(count);
-    }
-
-    /// <summary>按本材质层栈取阴影外扩像素（与帧泵 <c>ShadowPaddingPixels</c> 同源算法）。</summary>
-    /// <param name="material">已解析材质（可空 ⇒ 0）。</param>
-    /// <param name="scale">DIP → 像素。</param>
-    internal static int ShadowPaddingPixels(ResolvedMaterial? material, float scale)
-    {
-        if (material is null || scale <= 0f) return 0;
-
-        var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
-        var reach = 0f;
-        for (var i = 0; i < specs.Count; i++)
-        {
-            var spec = specs[i];
-            if (spec.Kind != LayerPrimitive.Shadow) continue;
-            var candidate = SurfaceShadowGeometryMath.ReachDip(spec.Blur, spec.Spread, spec.OffsetX, spec.OffsetY);
-            if (candidate > reach) reach = candidate;
-        }
-
-        return SurfaceShadowGeometryMath.ToPaddingPixels(reach, scale);
     }
 
     /// <inheritdoc />

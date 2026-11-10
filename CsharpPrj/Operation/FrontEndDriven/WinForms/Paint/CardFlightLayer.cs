@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
+using Share.SurfacePaint.Geometry;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
@@ -49,8 +50,15 @@ internal sealed class CardFlightLayer
     private double _zOrderMsTotal;
     private string? _lastCapturePath;
 
-    /// <summary>C·z 序是否按控件深度重排（实测 ≥0.2ms/次 时置 false 回退创建顺序）。</summary>
-    private const bool ZOrderEveryTick = true;
+    /// <summary>
+    /// C·z 序是否按控件深度重排。
+    /// <para>实测单次重排 1.415–1.578ms（三窗口，含 <c>SetWindowPos</c> 与深度解析），远超 0.2ms 门限，
+    /// 故**关闭**，回退为覆盖窗口创建顺序（后起飞在上）。关闭时飞行重叠可能遮挡反序，已在文档写明。</para>
+    /// </summary>
+    private const bool ZOrderByDepth = false;
+
+    /// <summary>z 序是否按深度（诊断/测试口径；false = 按窗口创建顺序）。</summary>
+    internal static bool ZOrderByDepthEnabled => ZOrderByDepth;
 
     private readonly List<IntPtr> _appliedZOrder = new();
     private bool _zOrderDirty = true;
@@ -284,8 +292,8 @@ internal sealed class CardFlightLayer
             _updateCount++;
         }
 
-        // C·z 序按控件深度：顺序未变时这里只是一次 bool 判断，不产生 SetWindowPos。
-        if (ZOrderEveryTick && _zOrderDirty) ApplyZOrder();
+        // C·z 序：默认关闭（实测单次重排 1.4–1.6ms > 0.2ms 门限），走创建顺序；开启时才按控件深度重排。
+        if (ZOrderByDepth && _zOrderDirty) ApplyZOrder();
     }
 
     /// <summary>
@@ -415,10 +423,9 @@ internal sealed class CardFlightLayer
         var scale = dpi / 96f;
         var widthPx = Math.Max(1, (int)Math.Round(dipBounds.Width * scale));
         var heightPx = Math.Max(1, (int)Math.Round(dipBounds.Height * scale));
-        var padX = Math.Max(0, (faceSize.Width - widthPx) / 2);
-        var padY = Math.Max(0, (faceSize.Height - heightPx) / 2);
-        var clientX = (int)Math.Round(dipBounds.X * scale) - padX;
-        var clientY = (int)Math.Round(dipBounds.Y * scale) - padY;
+        var pad = SurfaceFaceGeometry.PadOfFace(faceSize, new Size(widthPx, heightPx));
+        var clientX = (int)Math.Round(dipBounds.X * scale) - pad.X;
+        var clientY = (int)Math.Round(dipBounds.Y * scale) - pad.Y;
         return form.PointToScreen(new Point(clientX, clientY));
     }
 
@@ -641,8 +648,7 @@ internal sealed class CardFlightLayer
     /// </summary>
     private static void Composite(Bitmap face, Bitmap content, List<Rectangle> childRects)
     {
-        var padX = Math.Max(0, (face.Width - content.Width) / 2);
-        var padY = Math.Max(0, (face.Height - content.Height) / 2);
+        var pad = SurfaceFaceGeometry.PadOfFace(face.Size, content.Size);
         using var graphics = Graphics.FromImage(face);
         graphics.CompositingMode = CompositingMode.SourceOver;
         graphics.CompositingQuality = CompositingQuality.HighSpeed;
@@ -655,13 +661,13 @@ internal sealed class CardFlightLayer
             region.MakeEmpty();
             foreach (var rect in childRects)
             {
-                region.Union(new Rectangle(rect.X + padX, rect.Y + padY, rect.Width, rect.Height));
+                region.Union(new Rectangle(rect.X + pad.X, rect.Y + pad.Y, rect.Width, rect.Height));
             }
 
             graphics.SetClip(region, CombineMode.Replace);
         }
 
-        graphics.DrawImageUnscaled(content, padX, padY);
+        graphics.DrawImageUnscaled(content, pad.X, pad.Y);
     }
 
     /// <summary>把直通 alpha 的卡面折进一张 premultiplied 离屏面（绘制到透明底 = 等价预乘）。</summary>
@@ -821,7 +827,7 @@ internal sealed class CardFlightLayer
     private void ApplyZOrder()
     {
         _zOrderDirty = false;
-        if (!ZOrderEveryTick || _flights.Count < 2)
+        if (!ZOrderByDepth || _flights.Count < 2)
         {
             _appliedZOrder.Clear();
             return;

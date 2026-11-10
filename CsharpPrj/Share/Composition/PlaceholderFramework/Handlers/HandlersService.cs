@@ -76,10 +76,22 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             });
         }
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _recentlyLogged = new();
-
         // 定义缺失负缓存：同一 (keyPrefix|msgId) 只上报一次；后续 Log 直接短路（不再每次查表重报 30+ 行）。
         private static readonly ConcurrentDictionary<string, byte> _missingDefinitions = new();
+
+        /// <summary>模板缺失的累计命中（按 (keyPrefix|msgId) 计数；键随「未登记发射点」数量增长，不随卡数/码数增长）。</summary>
+        private static readonly ConcurrentDictionary<string, MissingTemplateState> _missingTemplateStates = new();
+
+        /// <summary>缺失态桶上限（有界；超限整表清理，仅影响计数起点，不丢事件）。</summary>
+        private const int MissingTemplateStateCapacity = 512;
+
+        private sealed class MissingTemplateState
+        {
+            public long Hits;
+
+            /// <summary>最近一次构造的降级正文（复用同一实例 ⇒ 后续同语义行的去重/折叠键恒定）。</summary>
+            public string Line = string.Empty;
+        }
 
         // LOG-6 载荷预算：单条日志文本上限（超限截断并显式标注原文长度；禁整段模型输出内联）。
         private const int MaxMessageChars = 2048;
@@ -92,15 +104,6 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (string.IsNullOrEmpty(message) || message.Length <= MaxMessageChars) return message;
             return message.Substring(0, MaxMessageChars)
                 + $"…[truncated msgId={msgId} originalChars={message.Length}]";
-        }
-
-        private static bool TryMarkLogged(string key)
-        {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            if (_recentlyLogged.TryGetValue(key, out var last) && (now - last) < 1)
-                return false;
-            _recentlyLogged[key] = now;
-            return true;
         }
 
         private static bool TryResolveMessage(
@@ -129,13 +132,58 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 var jsonFile = loader.JsonFilePath ?? "(未知)";
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix, callerInfo });
                 LogRepository.Write("WARN", "System", moduleName,
-                    $"日志消息定义未找到（业务事件降级为原始参数，同类缺失仅提示一次）: msgId='{msgId}', keyPrefix='{keyPrefix}', 应添加到文件 '{jsonFile}' 的 messages 节点中.{callerInfo}");
+                    $"日志消息定义未找到（业务事件降级为「模板缺失 + 命中计数」，不内联参数；同类缺失仅提示一次）: msgId='{msgId}', keyPrefix='{keyPrefix}', 应添加到文件 '{jsonFile}' 的 messages 节点中.{callerInfo}");
                 return false;
             }
             return true;
         }
 
-        /// <summary>模板缺失时的参数内联（结构事实：msgId 原样保留 + 参数键值）。</summary>
+        /// <summary>
+        /// 发射许可（成本前置的唯一入口）：级别/类别未通过即在**参数构造之前**短路。
+        /// <para>返回 false 时已计入 <see cref="LogRepository.FilteredCount"/>，
+        /// 供区分「没发生」与「发生了但按策略不打」。</para>
+        /// </summary>
+        private static bool IsEmissionAllowed(in LogMessageDef msgDef)
+        {
+            if (!LogRepository.Enabled) return false;
+            if (LogFilterLoader.ShouldPrint(msgDef.Level, msgDef.Category)) return true;
+            LogRepository.NoteFiltered();
+            return false;
+        }
+
+        /// <summary>
+        /// 模板缺失时的降级正文：**每条未登记模板只反射一次**（首采样），之后零反射、零拼接。
+        /// <para>参数内联（<c>StringUtils.ConvertParameters</c>）是"每卡每帧都付"的成本，且该路径本身是登记违规；
+        /// 故首条保留一次真实参数名/值（用于补登记模板，信息不丢），后续命中只做计数（1/2/4/8… 时刷新一行），
+        /// 其余次复用同一字符串实例，由通道的去重/折叠按同一键归并。事件本身仍逐条落档，不静默丢弃。</para>
+        /// <para>取舍：严格"零反射"意味着连首条参数也看不到；这里选择"每 id 一次"，
+        /// 把成本从 O(发射次数) 降到 O(未登记模板数)，同时保住失败/降级信息。</para>
+        /// </summary>
+        private static string MissingTemplateLine(string stateKey, string msgId, object? parameters)
+        {
+            if (_missingTemplateStates.Count >= MissingTemplateStateCapacity)
+            {
+                // 有界：键只应来自「未登记的发射点」；超限说明有动态 msgId，整表重来但事件不丢。
+                _missingTemplateStates.Clear();
+            }
+
+            var state = _missingTemplateStates.GetOrAdd(stateKey, _ => new MissingTemplateState());
+            var hits = Interlocked.Increment(ref state.Hits);
+            if (hits == 1)
+            {
+                // 首采样（每 id 仅一次）：保住真实参数名/值 + 首个发射点定位，补登记模板时不必再猜、也不必全局搜索。
+                // 定位走 StackTrace(fNeedFileInfo:true)，仅此处付一次（每未登记 id 一次，非每条日志一次）。
+                state.Line = $"[未登记模板] {msgId} 首见 {GetCallerLocation()} 首采样参数：{FormatFallbackParameters(parameters)}；后续同 id 只计数";
+            }
+            else if ((hits & (hits - 1)) == 0)
+            {
+                // 2/4/8… 次刷新一行：明确标注"未登记路径"（前缀 + UNKNOWN 级别双重可辨），不伪装成正常日志。
+                state.Line = $"[未登记模板] {msgId} hits={hits}（参数未渲染；首见定位见首采样行）";
+            }
+            return state.Line;
+        }
+
+        /// <summary>仅用于「模板缺失」首采样的参数内联（每 id 一次，不是每条日志一次）。</summary>
         private static string FormatFallbackParameters(object? parameters)
         {
             try
@@ -156,11 +204,16 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 if (!missingDefinition) return false;
 
-                // 缺失即丢事件是观测断链：降级为「模板缺失 + 原始参数内联」，业务事实仍可见。
+                // 缺失即丢事件是观测断链：降级为「模板缺失 + 首采样 + 命中计数」，业务事实仍可见。
+                if (!LogRepository.Enabled) return true;
                 LogRepository.Write(UnknownLevel, "System", moduleName,
-                    CapPayload(msgId, $"[{msgId}] {FormatFallbackParameters(parameters)}（日志模板缺失：原始参数内联）"), msgId);
+                    MissingTemplateLine($"{keyPrefix}|{msgId}", msgId, parameters), msgId);
                 return true;
             }
+
+            // ★ 成本前置（基础层）：级别阈值/类别过滤在**参数转换与模板拼接之前**判定。
+            //   被滤掉的调用零反射、零格式化；返回 true 表示「已按策略处理」，避免调用方再走一次降级序列化。
+            if (!IsEmissionAllowed(msgDef)) return true;
 
             // 陷阱：给**已有** template 增删占位符 = 让所有历史日志对该判据失效。
             // 门禁按「模板 → 行」匹配（如 Check-SurfaceRenderChain.ps1 的 fieldRegex / Check-SurfaceLogTemplates.ps1），
@@ -178,16 +231,27 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 if (!missingDefinition) return false;
 
+                if (!LogRepository.Enabled) return true;
                 LogRepository.Write(UnknownLevel, "System", moduleName,
-                    CapPayload(msgId, $"[{msgId}] {message}（日志模板缺失：原文内联）"), msgId);
+                    CapPayload(msgId, $"[未登记模板] {msgId} 原文：{message}（模板缺失，原文内联；未登记路径）"), msgId);
                 return true;
             }
+
+            if (!IsEmissionAllowed(msgDef)) return true;
 
             LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
             return true;
         }
 
-        private static string GetCallerInfo()
+        private static string GetCallerInfo() => GetCallerInfoCore(compact: false);
+
+        /// <summary>
+        /// 首采样用的紧凑定位（<c>类型.方法 @ 文件:行</c>）：只由「未登记模板首次命中」调用一次。
+        /// 无 PDB 时退化为 <c>类型.方法()</c>，仍可检索。
+        /// </summary>
+        private static string GetCallerLocation() => GetCallerInfoCore(compact: true);
+
+        private static string GetCallerInfoCore(bool compact)
         {
             try
             {
@@ -212,6 +276,23 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                         frameworkTypes.Contains(type.Name))
                         continue;
 
+                    // 跳过门面/包装层（XxxLog.Log、ModuleLogChannel.LogWithFallback 等）：
+                    // 它们的 file:line 对所有 id 都是同一行，对"首个发射点"定位没有信息量。
+                    var isPassThrough = (type.Name.EndsWith("Log", StringComparison.Ordinal)
+                                         || type.Name.EndsWith("Logger", StringComparison.Ordinal)
+                                         || type.Name.EndsWith("Channel", StringComparison.Ordinal))
+                                        && method.Name.StartsWith("Log", StringComparison.Ordinal);
+                    if (isPassThrough) continue;
+
+                    if (compact)
+                    {
+                        var frameFile = frame!.GetFileName();
+                        var frameLine = frame.GetFileLineNumber();
+                        return !string.IsNullOrEmpty(frameFile)
+                            ? $"{type.FullName}.{method.Name} @ {frameFile}:{frameLine}"
+                            : $"{type.FullName}.{method.Name}()";
+                    }
+
                     var assemblyName = type.Assembly.GetName().Name;
                     var callerInfo = $" | {type.FullName}.{method.Name}() [{assemblyName}]";
 
@@ -225,7 +306,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             }
             catch { }
 
-            return "";
+            return compact ? "(定位不可用)" : "";
         }
 
         public bool CanHandle(Graphkey.Core.Placeholder placeholder)
@@ -239,9 +320,11 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var loader = GetLoader();
             if (!loader.TryGetMessage(msgId, out var msgDef)) return;
 
-            var dedupKey = $"{KeyPrefix}{msgId}";
-            if (!TryMarkLogged(dedupKey))
-                return;
+            // ★ 成本前置：解析参数/模板之前先过级别与类别（否则每批占位符都要反序列化一次 payload）。
+            if (!IsEmissionAllowed(msgDef)) return;
+
+            // 重复不再用「1s 静默丢弃」：丢弃等于丢计数，且与通道去重/折叠形成第二条策略。
+            // 现在全部交给 LogRepository 统一折叠（保留"发生过 N 次"）与去重（只抑制打印、不抑制留档）。
 
             Dictionary<string, string>? parameters = null;
             if (!string.IsNullOrEmpty(resolvedValue))
@@ -255,7 +338,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             var message = StringUtils.FormatTemplate(msgDef.Template, parameters);
 
-            LogRepository.Write(msgDef.Level, msgDef.Category, ModuleName, message);
+            LogRepository.Write(msgDef.Level, msgDef.Category, ModuleName, message, msgId);
         }
     }
 

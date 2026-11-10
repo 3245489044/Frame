@@ -75,6 +75,7 @@ public class CommandSystemCoordinator
         RegisterSystem(new ClickSystem(_entityManager));
         RegisterSystem(new SetSystem(_entityManager));
         RegisterSystem(new GetSystem(_entityManager));
+        RegisterSystem(new PointerMoveSystem(_entityManager));
         RegisterSystem(new AwaitValueSystem(_entityManager));
     }
 

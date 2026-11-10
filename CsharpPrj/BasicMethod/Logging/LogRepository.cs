@@ -47,6 +47,7 @@ namespace Common.Diagnostics
         private static long _writeCalls;
         private static long _recordedCount;
         private static long _formattedCount;
+        private static long _filteredCount;
 
         /// <summary>累计 <see cref="Write(LogEntry)"/> 调用次数（= 生产侧发射次数）。</summary>
         public static long WriteCalls => Interlocked.Read(ref _writeCalls);
@@ -57,12 +58,22 @@ namespace Common.Diagnostics
         /// <summary>累计实际做过字符串格式化/拼接的次数（关闭级别应为 0 增长）。</summary>
         public static long FormattedCount => Interlocked.Read(ref _formattedCount);
 
+        /// <summary>
+        /// 累计被级别/类别前置判定挡下的发射次数（未格式化、未入档）。
+        /// 用于区分「没发生」与「发生了但按策略不打」：该计数 &gt; 0 而控制台无对应行即属后者。
+        /// </summary>
+        public static long FilteredCount => Interlocked.Read(ref _filteredCount);
+
+        /// <summary>记一次前置过滤（由模板日志发射点在参数构造前调用；只计数，不产生字符串）。</summary>
+        public static void NoteFiltered() => Interlocked.Increment(ref _filteredCount);
+
         /// <summary>清零发射量计数器（每次削减验证运行前调用）。</summary>
         public static void ResetEmissionCounters()
         {
             Interlocked.Exchange(ref _writeCalls, 0);
             Interlocked.Exchange(ref _recordedCount, 0);
             Interlocked.Exchange(ref _formattedCount, 0);
+            Interlocked.Exchange(ref _filteredCount, 0);
         }
 
         /// <summary>
@@ -93,6 +104,20 @@ namespace Common.Diagnostics
             }
             return false;
         }
+
+        /// <summary>诊断明细级（Debug/Trace）：默认不打印，开启时按 msgId 折叠+计数，避免排障时反被刷屏。</summary>
+        private static bool IsHighFrequencyLevel(string? level)
+            => string.Equals(level, "DEBUG", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(level, "TRACE", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 汇总行tail说明：仅当折叠键就是 msgId（同模板归并）时追加 —— 提醒"首实例正文 ≠ 全部实例参数"。
+        /// 正文分桶（逐字相同）不需要该提示，故返回 null。
+        /// </summary>
+        private static string? CollapseSummarySuffix(string? collapseKey, string? msgId)
+            => msgId is not null && ReferenceEquals(collapseKey, msgId)
+                ? "（同模板重复：仅示首实例正文，各实例参数见档案）"
+                : null;
 
         public static void Write(string level, string category, string module, string message, string? msgId = null)
         {
@@ -130,32 +155,43 @@ namespace Common.Diagnostics
             // 先过滤、后格式化：关闭级别（如 minimum=Info 时的 Debug）在发射点就省掉拼接与字符串副本。
             var printable = LogFilterLoader.ShouldPrint(entry);
 
+            // MsgId 是「模板 ↔ 输出行」的唯一关联键：控制台行必须带上它，否则"日志里看不到"无法区分
+            // 「没发生」与「没记录」。灯下黑成本：每行 +「 [msgId]」（约 30 字符），远小于正文本体。
+            var msgId = entry.Extensions.TryGetValue("MsgId", out var msgIdValue) ? msgIdValue as string : null;
+
             var formatted = string.Empty;
             if (printable)
             {
                 Interlocked.Increment(ref _formattedCount);
-                formatted = $"[{entry.Timestamp:HH:mm:ss.fff}] [{entry.Level}] [{entry.Module}] {entry.Message}";
+                formatted = msgId is null
+                    ? $"[{entry.Timestamp:HH:mm:ss.fff}] [{entry.Level}] [{entry.Module}] {entry.Message}"
+                    : $"[{entry.Timestamp:HH:mm:ss.fff}] [{entry.Level}] [{entry.Module}] [{msgId}] {entry.Message}";
             }
 
-            // 去重键必须覆盖被去重维度（level/module/message）：仅用正文会让不同模块同文案被误抑制。
-            var dedupKey = $"{entry.Level}|{entry.Module}|{entry.Message}";
-            var nowMs = Environment.TickCount64;
-            var suppressed = _writeDedupCache.TryGet(dedupKey, out var lastMs)
+            var suppressed = false;
+            // 去重只影响「打印/广播」：Console 模式下不可打印条目既不打也不广播，去重键（含完整正文）纯属白付；
+            // 非 Console 模式仍会广播未过滤条目，去重口径必须保持原样。
+            if (printable || OutputMode != LogOutputMode.Console)
+            {
+                // 去重键必须覆盖被去重维度（level/module/message）：仅用正文会让不同模块同文案被误抑制。
+                var dedupKey = $"{entry.Level}|{entry.Module}|{entry.Message}";
+                var nowMs = Environment.TickCount64;
+                suppressed = _writeDedupCache.TryGet(dedupKey, out var lastMs)
                              && (nowMs - lastMs) < 100;
 
-            // E-01：去重只抑制「打印/广播」，不抑制留档（重复本身必须可审计）。
-            if (suppressed)
-            {
-                entry.Extensions["SuppressedDuplicate"] = true;
-            }
-            else
-            {
-                _writeDedupCache.Set(dedupKey, nowMs);
+                // E-01：去重只抑制「打印/广播」，不抑制留档（重复本身必须可审计）。
+                if (suppressed)
+                {
+                    entry.Extensions["SuppressedDuplicate"] = true;
+                }
+                else
+                {
+                    _writeDedupCache.Set(dedupKey, nowMs);
+                }
             }
 
             // 过滤一次、两处共用：Console 打印与 LogWritten 广播必须同口径（否则终端与控制台内容漂移）。
             // CollapseKey：显式折叠维度（附加字段，不改正文）。无显式键 ⇒ 传 null ⇒ LogCollapser 走历史正文分桶。
-            var msgId = entry.Extensions.TryGetValue("MsgId", out var msgIdValue) ? msgIdValue as string : null;
             var collapseKey = entry.Extensions.TryGetValue("CollapseKey", out var collapseValue)
                 ? collapseValue as string
                 : null;
@@ -163,6 +199,16 @@ namespace Common.Diagnostics
             {
                 // 判据键恒定"自身键"：每条一个独立桶 ⇒ 永不折叠（但仍然逐条入档、逐条广播）。
                 collapseKey = "\u0000never-collapse:" + Interlocked.Increment(ref _neverCollapseSequence);
+            }
+            else if (collapseKey is null && msgId is not null && IsHighFrequencyLevel(entry.Level))
+            {
+                // Debug/Trace 属诊断明细：按 msgId 分桶（键集 = 词表规模，不随卡数/码数膨胀）。
+                // 同一模板在同一周期内重复 ⇒ 首 N 条 + 「(xN)」，计数不丢；Info 及以上保持逐条可区分。
+                //
+                // ★ 折叠是【纯显示层】：只影响控制台/终端打几行，**档案（Record）逐条完整保留各自参数**。
+                //   汇总行展示的是首实例正文，不代表 N 条参数相同（同模板不同卡正是常态），
+                //   故汇总行尾附一句"参数差异见档案"，避免被读成"N 张卡值一致"。
+                collapseKey = msgId;
             }
 
             if (collapseKey is not null)
@@ -175,7 +221,7 @@ namespace Common.Diagnostics
             {
                 if (printable && !suppressed)
                 {
-                    LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey);
+                    LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey, CollapseSummarySuffix(collapseKey, msgId));
                     // Console 模式同样广播：GUI 默认即 Console 模式，不广播则进程内订阅者（UI 终端）永收不到日志。
                     LogWritten?.Invoke(entry);
                 }
@@ -185,9 +231,11 @@ namespace Common.Diagnostics
                 return;
             }
 
-            if (entry.Level is "Error" or "Warning" && printable && !suppressed)
+            // 非 Console 模式（Database 等）也要把失败回显到控制台：级别串在入口已 ToUpperInvariant，
+            // 此处必须用全称比较，否则 "Error"/"Warning" 永远匹配不上 = 失败被静默吞掉。
+            if (entry.Level is "ERROR" or "WARNING" && printable && !suppressed)
             {
-                LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey);
+                LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey, CollapseSummarySuffix(collapseKey, msgId));
             }
 
             Record(entry);

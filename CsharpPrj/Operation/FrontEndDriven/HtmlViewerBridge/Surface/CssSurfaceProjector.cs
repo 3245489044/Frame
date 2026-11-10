@@ -386,7 +386,7 @@ public static class CssSurfaceProjector
                     declarations.Add(Pair("--sl-spot-color", SurfaceColor.ToCssHexCompact((peak << 24) | (peakColor & 0x00FFFFFF))));
                 }
 
-                var spotShape = "circle var(--sl-spot-r, 22vmin) at var(--sl-anchor-x, 50%) var(--sl-anchor-y, 30%)";
+                var spotShape = "circle calc(var(--sl-spot-r, 22vmin) * var(--sl-zoom-inv, 1)) at var(--sl-anchor-x, 50%) var(--sl-anchor-y, 30%)";
                 backgrounds.Add(
                     $"radial-gradient({spotShape}, var(--sl-spot-color, {SurfaceColor.ToCssHexCompact(sheen.Argb)}) 0%, transparent 100%)");
                 backgroundAttachments.Add("fixed");
@@ -411,7 +411,7 @@ public static class CssSurfaceProjector
                             SurfaceColor.ToCssHexCompact((pointerPeak << 24) | (pointerColor & 0x00FFFFFF))));
                         // 默认把圆心放到视口外：页面尚未收到 mouseMove 时不显示指针光。
                         backgrounds.Add(
-                            "radial-gradient(circle var(--sl-pointer-r, 22vmin) at " +
+                            "radial-gradient(circle calc(var(--sl-pointer-r, 22vmin) * var(--sl-zoom-inv, 1)) at " +
                             "var(--sl-pointer-x, -100vmax) var(--sl-pointer-y, -100vmax), " +
                             "var(--sl-pointer-color, transparent) 0%, transparent 100%)");
                         backgroundAttachments.Add("fixed");

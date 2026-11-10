@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
 using SurfacePaint.Contracts;
@@ -66,8 +67,6 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
         var card = request.Card;
         var cardViewport = request.Viewport.Card(card.BoundsDip);
-        var width = cardViewport.Width;
-        var height = cardViewport.Height;
 
         var material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
                        ?? SurfaceMaterialCatalog.Global;
@@ -77,7 +76,10 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             return false;
         }
 
-        var bitmap = new Bitmap(width, height);
+        // 面几何唯一真源：面 = 卡 + 2·pad，内容偏移到 (pad,pad)（与引擎同一份定义，不再各算一套）。
+        var geometry = SurfaceFaceGeometry.ForCard(card.BoundsDip, request.Viewport, material);
+        var bitmap = new Bitmap(geometry.FacePx.Width, geometry.FacePx.Height);
+        Bitmap? backdropCrop = null;
         try
         {
             if (cardViewport.Dpi > 0) bitmap.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
@@ -85,8 +87,8 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.Clear(Color.Transparent);
 
-            var bounds = new Rectangle(0, 0, width, height);
-            var backdrop = request.Backdrop?.Content as Image;
+            var bounds = geometry.ContentPx;
+            var backdrop = BackdropForCard(request.Backdrop, geometry, cardViewport, out backdropCrop);
             var lightContext = new SurfaceFrameLightContext(request.Light, request.Facts, 0);
             var plan = request.Decor.Plan;
 
@@ -96,8 +98,20 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
             if (plan.Paints(SurfacePaintStage.Chrome))
             {
-                SurfaceAmbientScene.PaintPanelChrome(
-                    card.Key, cardViewport, graphics, bounds, material, lightContext);
+                // chrome 位图按「卡尺度、原点 0」构建，再整体平移进面的内容矩形。
+                var saved = graphics.Save();
+                try
+                {
+                    graphics.TranslateTransform(bounds.X, bounds.Y);
+                    SurfaceAmbientScene.PaintPanelChrome(
+                        card.Key, cardViewport, graphics,
+                        new Rectangle(0, 0, geometry.CardPx.Width, geometry.CardPx.Height),
+                        material, lightContext);
+                }
+                finally
+                {
+                    graphics.Restore(saved);
+                }
             }
 
             if (plan.Paints(SurfacePaintStage.FrameEdge)
@@ -117,5 +131,47 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             reason = "cpu-render-failed:" + exception.GetType().Name;
             return false;
         }
+        finally
+        {
+            backdropCrop?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 按卡的屏幕原点从背景帧**取卡矩形**（与引擎 Origin/UV 同一口径），不再把整张背景拉伸进卡框。
+    /// <para>取不到（无背景 / 载荷不是位图 / 与图像不相交）⇒ null：绘制侧按声明降级，不伪造。</para>
+    /// </summary>
+    private static Image? BackdropForCard(
+        SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, out Bitmap? owned)
+    {
+        owned = null;
+        if (frame is not { Available: true }
+            || frame.Content is not Image image
+            || image.Width <= 0
+            || image.Height <= 0)
+        {
+            return null;
+        }
+
+        var requested = SurfaceFaceGeometry.BackdropRequestPixels(geometry, image.Size, frame);
+        var clipped = Rectangle.Intersect(requested, new Rectangle(Point.Empty, image.Size));
+        if (clipped.Width <= 0 || clipped.Height <= 0) return null;
+
+        // 帧与卡的 DIP→像素比可能不同：按比例把交集放回卡矩形，不隐式拉伸整帧。
+        var scaleX = (double)geometry.CardPx.Width / requested.Width;
+        var scaleY = (double)geometry.CardPx.Height / requested.Height;
+        var destination = new Rectangle(
+            (int)Math.Round((clipped.X - requested.X) * scaleX),
+            (int)Math.Round((clipped.Y - requested.Y) * scaleY),
+            Math.Max(1, (int)Math.Round(clipped.Width * scaleX)),
+            Math.Max(1, (int)Math.Round(clipped.Height * scaleY)));
+
+        var crop = new Bitmap(geometry.CardPx.Width, geometry.CardPx.Height);
+        if (cardViewport.Dpi > 0) crop.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
+        using var graphics = Graphics.FromImage(crop);
+        graphics.Clear(Color.Transparent);
+        graphics.DrawImage(image, destination, clipped, GraphicsUnit.Pixel);
+        owned = crop;
+        return crop;
     }
 }

@@ -49,10 +49,28 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     /// <summary>就绪态复检窗口（毫秒）：注册表可能在装配后变化，但不得每帧寻址。</summary>
     private const int StatusRefreshMs = 5000;
 
+    /// <summary>不可用闸门上限（毫秒）：超过就不再用「上次自报」挡住真实帧。</summary>
+    private const int MaxGateMs = 60000;
+
+    /// <summary>已注册未验证的原因码标签（Ready 但尚未取得引擎自报或真实帧成功）。</summary>
+    internal const string UnverifiedReason = "engine-unverified";
+
     private static readonly object StatusGate = new();
     private static Func<string, string>? _port;
     private static Func<string, string>? _batchPort;
-    private static PortStatus _status = PortStatus.Missing(PortKind.Engine, SurfaceReasonCode.Of(SurfaceReason.PortMissing));
+
+    /// <summary>最近一次引擎自报（引擎 <c>SurfaceRenderHealth</c> 的线格式投影，唯一可用性真源）。</summary>
+    private static EngineSelfReport? _report;
+
+    /// <summary>已验证可用：一次**真实帧**成功，或引擎自报 <c>usable=true</c>（探针通过不算）。</summary>
+    private static bool _verified;
+
+    /// <summary>真实帧调用闸门：在上次自报不可用/无自报后的重试时刻之前不再跨边界。</summary>
+    private static long _gateUntilMs;
+
+    /// <summary>无自报的失败（端口异常/空响应/解析失败）原因码。</summary>
+    private static string _transportFault = string.Empty;
+
     private static long _checkedAt = long.MinValue / 2;
     private static long _lastBatchFallbackLogMs;
 
@@ -62,7 +80,75 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         get
         {
             EnsureResolved();
-            return _status;
+            return BuildStatus(Environment.TickCount64);
+        }
+    }
+
+    /// <summary>
+    /// 三态判据：未注册 / 已注册未验证 / 已验证可用；不可用（引擎自报）另给
+    /// <c>engine-&lt;state&gt;:&lt;kind&gt;@&lt;stage&gt;</c>，不再统一退化成一个 engine-error。
+    /// <para>
+    /// 「已注册未验证」只能是 <see cref="PortReadiness.Ready"/> 带未验证标签：验证本身必须来自一次真实帧，
+    /// 若把它当 NotReady 拒调，就永远拿不到验证（与"探针绿但真实帧失败"是同一格陷阱的两面）。
+    /// </para>
+    /// </summary>
+    private static PortStatus BuildStatus(long now)
+    {
+        if (_port is null)
+        {
+            return PortStatus.Missing(PortKind.Engine, SurfaceReasonCode.Of(SurfaceReason.PortMissing));
+        }
+
+        if (now < System.Threading.Volatile.Read(ref _gateUntilMs))
+        {
+            var blocked = _report is { Usable: false } observed ? observed.Code : _transportFault;
+            if (!string.IsNullOrEmpty(blocked))
+            {
+                return PortStatus.NotReady(PortKind.Engine, blocked);
+            }
+        }
+
+        return _verified
+            ? PortStatus.Ready(PortKind.Engine)
+            : new PortStatus(PortKind.Engine, PortReadiness.Ready, UnverifiedReason);
+    }
+
+    /// <summary>把一次真实帧的自报并入判据（框架不另计健康，只记最近自报与调用闸门）。</summary>
+    private static void Observe(EngineSelfReport? report, bool succeeded, string reason)
+    {
+        lock (StatusGate)
+        {
+            var now = Environment.TickCount64;
+            if (report is { } observed)
+            {
+                _report = observed;
+                _transportFault = string.Empty;
+                if (succeeded || observed.Usable)
+                {
+                    _verified = true;
+                    System.Threading.Volatile.Write(ref _gateUntilMs, 0);
+                    return;
+                }
+
+                _verified = false;
+                // 退避由引擎自管：取它建议的 nextRetryMs，且不小于复检窗口，避免逐帧撞同一故障。
+                var delay = Math.Clamp(Math.Max(observed.NextRetryMs, StatusRefreshMs), StatusRefreshMs, MaxGateMs);
+                System.Threading.Volatile.Write(ref _gateUntilMs, now + delay);
+                return;
+            }
+
+            if (succeeded)
+            {
+                _verified = true;
+                return;
+            }
+
+            // 没拿到自报（端口异常/空响应/解析失败）：不冒充可用，按复检窗口闸门。
+            _verified = false;
+            _transportFault = string.IsNullOrEmpty(reason)
+                ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
+                : reason;
+            System.Threading.Volatile.Write(ref _gateUntilMs, now + StatusRefreshMs);
         }
     }
 
@@ -70,23 +156,25 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     public bool TryRender(EngineSurfaceRequest request, out EngineSurfaceFrame? frame, out string reason)
     {
         frame = null;
-        EnsureResolved();
-        if (!_status.IsReady || _port is null)
+        var status = Status;
+        if (!status.IsReady || _port is null)
         {
-            reason = string.IsNullOrEmpty(_status.Reason)
+            reason = string.IsNullOrEmpty(status.Reason)
                 ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
-                : _status.Reason;
+                : status.Reason;
             return false;
         }
 
         try
         {
-            frame = EngineSurfaceBridge.TryRender(_port, request, out reason);
+            frame = EngineSurfaceBridge.TryRender(_port, request, out reason, out var report);
+            Observe(report, frame is not null, reason);
             return frame is not null;
         }
         catch (Exception ex)
         {
             reason = SurfaceReasonCode.Of(SurfaceReason.PortCallException) + ":" + ex.GetType().Name;
+            Observe(null, false, reason);
             return false;
         }
     }
@@ -99,12 +187,12 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         System.Collections.Generic.IReadOnlyList<EngineSurfaceRequest> requests,
         EngineSurfaceFrame?[] frames, string[] reasons)
     {
-        EnsureResolved();
-        if (!_status.IsReady || _port is null)
+        var status = Status;
+        if (!status.IsReady || _port is null)
         {
-            var missing = string.IsNullOrEmpty(_status.Reason)
+            var missing = string.IsNullOrEmpty(status.Reason)
                 ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
-                : _status.Reason;
+                : status.Reason;
             for (var i = 0; i < requests.Count; i++) reasons[i] = missing;
             return;
         }
@@ -113,19 +201,26 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         {
             try
             {
-                var results = EngineSurfaceBridge.TryRenderMany(_batchPort, requests, out var batchReasons);
+                var results = EngineSurfaceBridge.TryRenderMany(
+                    _batchPort, requests, out var batchReasons, out var report);
+                var anyFrame = false;
+                var firstFailure = string.Empty;
                 for (var i = 0; i < requests.Count; i++)
                 {
                     frames[i] = results[i];
                     reasons[i] = batchReasons[i];
+                    if (results[i] is not null) anyFrame = true;
+                    else if (firstFailure.Length == 0) firstFailure = batchReasons[i];
                 }
 
+                Observe(report, anyFrame, firstFailure);
                 return;
             }
             catch (Exception ex)
             {
                 // 批量通道异常不拖垮整帧：整批退回逐卡（逐卡再各自归因）。
                 var reason = SurfaceReasonCode.Of(SurfaceReason.PortCallException) + ":" + ex.GetType().Name;
+                Observe(null, false, reason);
                 LogBatchFallback(reason);
                 for (var i = 0; i < requests.Count; i++) reasons[i] = reason;
                 for (var i = 0; i < requests.Count; i++)
@@ -179,11 +274,18 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         lock (StatusGate)
         {
             if (now - _checkedAt < StatusRefreshMs) return;
-            _port = TryPort(out var port) ? port : null;
+            var resolved = TryPort(out var port) ? port : null;
+            if (!ReferenceEquals(resolved, _port))
+            {
+                // 端口换代（重新装配）：上一代的自报与验证不得继承，必须由新引擎的真实帧重新取得。
+                _report = null;
+                _verified = false;
+                _transportFault = string.Empty;
+                System.Threading.Volatile.Write(ref _gateUntilMs, 0);
+            }
+
+            _port = resolved;
             _batchPort = _port is null ? null : TryPortByKey("Engine_SurfaceFrameBatch");
-            _status = _port is null
-                ? PortStatus.Missing(PortKind.Engine, SurfaceReasonCode.Of(SurfaceReason.PortMissing))
-                : PortStatus.Ready(PortKind.Engine);
             System.Threading.Volatile.Write(ref _checkedAt, now);
         }
     }

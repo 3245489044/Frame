@@ -1,10 +1,14 @@
 #nullable enable
 
 using System;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
+using FrameworkAbstractions.Input;
 using SurfacePaint.Contracts;
+using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
 
@@ -15,8 +19,10 @@ namespace FrontEndDriven.WinForms.Paint;
 /// WinForms 鼠标消息不冒泡，窗体级事件在子控件/分栏面板上收不到；过滤器能覆盖同一 UI 线程上的所有子 HWND。</para>
 /// <para>按键分支（2026-11-10）：放行 <c>WM_LBUTTONDOWN</c>/<c>WM_LBUTTONUP</c>/<c>WM_CAPTURECHANGED</c>，
 /// 驱动 <see cref="CardDragSession"/>；按下 SetCapture、抬起/取消 ReleaseCapture。</para>
+/// <para>测试注入（2026-11-10）：<see cref="ISurfacePointerInjector.TryMoveTo"/> 复用同一
+/// <see cref="ApplyPointer"/> 后续路径（Sample → 按键分支 → NotifyChanged），不另开渲染/发布分支。</para>
 /// </summary>
-public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilter
+public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePointerInjector, IMessageFilter
 {
     private const int WmMouseMove = 0x0200;
     private const int WmMouseLeave = 0x02A3;
@@ -41,6 +47,8 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilte
     private float _y;
     private long _stamp;
     private volatile bool _inside;
+    private volatile bool _syntheticInput;
+    private long _notifyCount;
 
     private bool _buttonDown;
     private Control? _captureTarget;
@@ -51,6 +59,15 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilte
 
     /// <summary>指针状态变化（UI 线程；订阅方自行做节拍合并）。</summary>
     public event Action? Changed;
+
+    /// <summary>通知真正发出的累计次数（活动期闸门抑制时不增加；诊断/用例判「注入是否走到发布」）。</summary>
+    public long NotifyCount => Interlocked.Read(ref _notifyCount);
+
+    /// <summary>当前是否处于合成输入窗口期（仅注入调用栈内为 true）。</summary>
+    public bool IsSyntheticInput => _syntheticInput;
+
+    /// <summary>注入面就绪态（已挂窗口 ⇒ true；未挂载 ⇒ 命令必须判红，不允许静默跳过）。</summary>
+    public bool IsAvailable => Current() is not null;
 
     /// <summary>端口就绪态（已挂窗口 ⇒ Ready）。</summary>
     public PortStatus Status
@@ -141,10 +158,21 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilte
             return false;
         }
 
+        ApplyPointer(form, client, inside, m.Msg);
+        return false;
+    }
+
+    /// <summary>
+    /// 指针消息的**唯一后续路径**：采样 → 按键/拖拽分支 → 通知闸。
+    /// <para>真实鼠标（<see cref="IMessageFilter.PreFilterMessage"/>）与测试注入（<see cref="TryMoveTo"/>）都只走这里，
+    /// 不存在「注入后另走一条渲染/发布分支」的情况。</para>
+    /// </summary>
+    private void ApplyPointer(Form form, System.Drawing.Point client, bool inside, int message)
+    {
         var wasInside = _inside;
         var state = Sample(form, client, inside);
 
-        switch (m.Msg)
+        switch (message)
         {
             case WmLeftButtonDown:
                 _buttonDown = true;
@@ -164,7 +192,69 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilte
         }
 
         NotifyChanged(wasInside);
-        return false;
+    }
+
+    /// <inheritdoc />
+    public bool TryMoveTo(int clientX, int clientY, int settleMs, out string evidence)
+    {
+        var form = Current();
+        if (form is null)
+        {
+            evidence = "pointer-source-not-attached";
+            return false;
+        }
+
+        var revisionBefore = SurfaceLightRegistry.PointerRevision;
+        var generationBefore = SurfaceRefreshHost.SnapshotOf(form).Generation;
+
+        void Apply() => InjectSyntheticMove(form, new System.Drawing.Point(clientX, clientY));
+
+        try
+        {
+            if (form.InvokeRequired) form.Invoke((Action)Apply);
+            else Apply();
+        }
+        catch (Exception ex)
+        {
+            evidence = "inject-failed:" + ex.GetType().Name + ":" + ex.Message;
+            return false;
+        }
+
+        var watch = Stopwatch.StartNew();
+        var budget = Math.Clamp(settleMs, 50, 5000);
+
+        // 等发布：指针发射体是否真的进了 registry（<0.5DIP 去重 / 命中卡为 0 时都会提前返回）。
+        while (SurfaceLightRegistry.PointerRevision == revisionBefore && watch.ElapsedMilliseconds < budget)
+            Thread.Sleep(5);
+
+        var published = SurfaceLightRegistry.PointerRevision != revisionBefore;
+
+        // 等合帧：命中卡为 0 时 host 不 Kick（产不出新帧），这不属于注入失败，只记录代次。
+        var composeBudget = Math.Min(budget, 400);
+        while (published && watch.ElapsedMilliseconds < composeBudget)
+        {
+            if (SurfaceRefreshHost.SnapshotOf(form).Generation != generationBefore) break;
+            Thread.Sleep(5);
+        }
+
+        evidence = $"client={clientX},{clientY} inside={form.ClientRectangle.Contains(new System.Drawing.Point(clientX, clientY))} " +
+                   $"published={published} gen={generationBefore}->{SurfaceRefreshHost.SnapshotOf(form).Generation} " +
+                   $"notify={NotifyCount} ms={watch.ElapsedMilliseconds}";
+        return true;
+    }
+
+    private void InjectSyntheticMove(Form form, System.Drawing.Point client)
+    {
+        var inside = form.ClientRectangle.Contains(client);
+        _syntheticInput = true;
+        try
+        {
+            ApplyPointer(form, client, inside, WmMouseMove);
+        }
+        finally
+        {
+            _syntheticInput = false;
+        }
     }
 
     /// <summary>
@@ -191,7 +281,9 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilte
     private void NotifyChanged(bool wasInside)
     {
         if (CarrierActivityClock.IsActive) return;
-        if (_inside || wasInside) Changed?.Invoke();
+        if (!_inside && !wasInside) return;
+        Interlocked.Increment(ref _notifyCount);
+        Changed?.Invoke();
     }
 
     private void SetCapture(Control target)
@@ -250,7 +342,9 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, IMessageFilte
         _inside = false;
         _stamp = Environment.TickCount64;
         // 离开客户区同样走通知闸：活动期不触发整帧 Compose。
-        if (!CarrierActivityClock.IsActive) Changed?.Invoke();
+        if (CarrierActivityClock.IsActive) return;
+        Interlocked.Increment(ref _notifyCount);
+        Changed?.Invoke();
     }
 
     private Form? Current()

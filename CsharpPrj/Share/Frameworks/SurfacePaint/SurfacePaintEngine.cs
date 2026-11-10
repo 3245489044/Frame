@@ -9,6 +9,7 @@ using System.IO;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Raster;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -318,7 +319,7 @@ public static class SurfacePaintEngine
                         if (path is not null) graphics.SetClip(path);
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
                         using var blurred = SurfaceRaster.Blur(
-                            backdrop, SurfaceLayerMath.RoundedNonNegative(spec.Blur));
+                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(spec.Blur, graphics.DpiX / 96f));
                         SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
                         graphics.DrawImage(blurred, bounds);
                     }

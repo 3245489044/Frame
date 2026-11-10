@@ -4,6 +4,7 @@ using System;
 using System.Drawing;
 using System.Linq;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Geometry;
 using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
@@ -154,11 +155,10 @@ public sealed class SurfacePaintSession : IDisposable
 
             if (card.Face is not null)
             {
-                // 面可能带阴影外扩（引擎按阴影可达半径扩大目标）：以「面尺寸 - 控件尺寸」反推同一 pad，
-                // 再反向平移，使卡片内容仍落在控件矩形内、阴影自然溢到矩形之外。
-                var padX = Math.Max(0, (card.Face.Width - bounds.Width) / 2);
-                var padY = Math.Max(0, (card.Face.Height - bounds.Height) / 2);
-                graphics.DrawImageUnscaled(card.Face, bounds.X - padX, bounds.Y - padY);
+                // 面可能带阴影外扩：外扩只从几何真源反推一次，再反向平移，
+                // 使卡片内容仍落在控件矩形内、阴影自然溢到矩形之外。
+                var pad = SurfaceFaceGeometry.PadOfFace(card.Face.Size, bounds.Size);
+                graphics.DrawImageUnscaled(card.Face, bounds.X - pad.X, bounds.Y - pad.Y);
                 _frame++;
                 _lastReport = new SurfacePaintReport(1, 1, 0, 0, 0, new[] { "snapshot-face" });
                 return new SurfaceFrameResult(_frame, _lastReport, false);

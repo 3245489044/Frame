@@ -124,23 +124,6 @@ namespace Common.Diagnostics
 
         public static bool ShouldPrint(LogEntry entry)
         {
-            if (!_loaded || _config == null)
-            {
-                return true;
-            }
-
-            if (_alwaysPrintLevels?.Contains(entry.Level) == true)
-            {
-                return true;
-            }
-
-            // ★ 级别阈值：低于 Minimum 的日志（DEBUG 等）默认不打印，仅在排查时显式降级。
-            //   先于类别过滤短路，避免对已过滤级别再做类别判断。
-            if (LevelRank(entry.Level) < LevelRank(_minimumLevel))
-            {
-                return false;
-            }
-
             var categoryStr = entry.CategoryString;
             if (string.IsNullOrEmpty(categoryStr))
             {
@@ -150,12 +133,54 @@ namespace Common.Diagnostics
                     $"Module={entry.Module}, Level={entry.Level}");
             }
 
+            return ShouldPrint(entry.Level, categoryStr);
+        }
+
+        /// <summary>
+        /// 发射点前置判定（**不构造 LogEntry、不格式化、不分配**）：
+        /// 供模板日志在「参数转换/模板拼接之前」快速短路，被阈值/类别滤掉的调用不再付格式化成本。
+        /// <para>语义与 <see cref="ShouldPrint(LogEntry)"/> 完全同口径（同一份配置、同一套规则），
+        /// 不是第二条过滤路径：条目侧只是先补齐 CategoryString 再委托到本方法。</para>
+        /// </summary>
+        public static bool ShouldPrint(string level, string? categoryString)
+        {
+            if (!_loaded || _config == null)
+            {
+                return true;
+            }
+
+            if (IsAlwaysPrint(level))
+            {
+                return true;
+            }
+
+            // ★ 级别阈值：低于 Minimum 的日志（DEBUG 等）默认不打印，仅在排查时显式降级。
+            //   先于类别过滤短路，避免对已过滤级别再做类别判断。
+            if (LevelRank(level) < LevelRank(_minimumLevel))
+            {
+                return false;
+            }
+
+            var categoryStr = string.IsNullOrEmpty(categoryString) ? "System" : categoryString;
+
             return _config.Mode?.ToLowerInvariant() switch
             {
                 "whitelist" => _enabledCategoryStrings?.Contains(categoryStr) == true,
                 "blacklist" => _disabledCategoryStrings?.Contains(categoryStr) != true,
                 _ => true
             };
+        }
+
+        /// <summary>始终打印级别（ERROR/FATAL）。注册表内的级别串大小写不统一，故按忽略大小写比较，避免额外分配。</summary>
+        private static bool IsAlwaysPrint(string? level)
+        {
+            if (_alwaysPrintLevels == null || level == null) return false;
+            if (_alwaysPrintLevels.Contains(level)) return true;
+            foreach (var candidate in _alwaysPrintLevels)
+            {
+                if (string.Equals(candidate, level, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         /// <summary>级别序（用于 Minimum 阈值比较）；未知级别按 INFO 处理，避免误过滤。</summary>

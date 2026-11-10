@@ -78,6 +78,11 @@ public static class StateServiceCollection
             AppServiceProvider.Register<FrameworkAbstractions.Skinning.ISkinInspector>(
                 new FrontEndDriven.WinForms.Paint.SkinInspector(ordinaryControlFinder));
 
+            // 指针注入面（依赖倒置）：命令层（BackEndDriven）不得引用 FrontEndDriven，故 pointer-move
+            // 经接口注入真实输入源；实现唯一 = WinFormsPointerSource（与 IMessageFilter 同一条 ApplyPointer 后续路径）。
+            AppServiceProvider.Register<FrameworkAbstractions.Input.ISurfacePointerInjector>(
+                FrontEndDriven.WinForms.Paint.WinFormsPointerSource.Instance);
+
             // 调用面命名空间探针：让「加载期脚本校验」与「运行期寻址」共用同一判据载体
             // （控件 / 容器宿主 / 作用域），消除「静态校验绿、运行期 HostNotResolved」的错位。
             InvocationNameSpaceProbes.Register(hostMount, ordinaryControlFinder);

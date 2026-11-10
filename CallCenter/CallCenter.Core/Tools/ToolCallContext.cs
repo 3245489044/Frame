@@ -37,6 +37,17 @@ public sealed record ToolCallContext(
     DateTimeOffset? DeadlineUtc = null,
     IProgress<ToolProgress>? Progress = null)
 {
+    /// <summary>委派深度（宿主经执行凭证投影；0 = 根，未知不参与判定）。</summary>
+    public int Depth { get; init; }
+
+    /// <summary>因果跳数（宿主经执行凭证投影；0 = 根）。</summary>
+    public int Hop { get; init; }
+
+    /// <summary>父任务键（环检测/取消传播用；根为 null）。</summary>
+    public string? ParentTaskKey { get; init; }
+
+    /// <summary>预算作用域键（跨线程显式传递，禁止依赖 ambient）。</summary>
+    public string? BudgetScopeId { get; init; }
     /// <summary>空上下文（无身份/无截止/无进度）：仅用于历史入口，语义 = 未接线。</summary>
     public static ToolCallContext Empty { get; } = new(Guid.NewGuid().ToString("N"));
 

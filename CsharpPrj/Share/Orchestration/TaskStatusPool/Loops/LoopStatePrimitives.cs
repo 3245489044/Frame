@@ -79,7 +79,7 @@ public sealed class ControlFlag
 /// 状态宿主由实现方提供。
 /// </summary>
 public interface ILoopState
-{
+{ 
     /// <summary>熔断等级 level∈{0..3}。升降级由 BudgetEscalator 单一裁决（FailureBudgetEscalation）。</summary>
     FailureBudget Budget { get; }
 
@@ -103,6 +103,22 @@ public interface ILoopState
 
     /// <summary>纯数据存储（history / last / lastFileHash 等），非状态机输入。</summary>
     IDictionary<string, object> Data { get; }
+}
+
+/// <summary>
+/// 终止判据的独立信号（量纲分离，NEXT-ERR-10）：<see cref="Fatal"/> 是「不可容忍失败次数」，
+/// 与 <see cref="ILoopState.Budget"/> 的熔断等级（level∈{0..3}）不同量纲；<see cref="NoGain"/> 是
+/// 「连续无 macro 推进轮次」，与 <see cref="ILoopState.Token"/> 的进度值不同量纲。
+/// <para>状态宿主实现本接口后，<see cref="TerminationDecider"/> 直接读；未实现 ⇒ 读
+/// <see cref="TerminationKeys"/> 的宿主写入值（缺省 0 = 不限，零回归）。</para>
+/// </summary>
+public interface ITerminationSignals
+{
+    /// <summary>不可容忍失败累计（0 = 未知/未计入）。</summary>
+    int Fatal { get; }
+
+    /// <summary>连续无 macro 推进轮次（空转；只可见化，不终止）。</summary>
+    int NoGain { get; }
 }
 
 /// <summary>

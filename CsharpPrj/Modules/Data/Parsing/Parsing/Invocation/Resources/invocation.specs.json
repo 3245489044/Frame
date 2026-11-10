@@ -16,6 +16,7 @@
     { "action": "get", "targetSpace": "Control", "args": ["output"] },
     { "action": "set", "targetSpace": "Control", "args": ["value"] },
     { "action": "click", "targetSpace": "Control", "args": ["value", "wait", "timeout", "output"] },
+    { "action": "pointer-move", "targetSpace": "Control", "args": ["x", "y", "settle", "output"] },
 
     { "action": "show", "targetSpace": "Form" },
     { "action": "close", "targetSpace": "Form" },

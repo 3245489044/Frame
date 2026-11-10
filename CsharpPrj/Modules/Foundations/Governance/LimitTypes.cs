@@ -14,6 +14,12 @@ public static class ResourceKeys
     public const string CpuMs = "cpu.ms";
     public const string DiskBytes = "disk.bytes";
     public const string Concurrency = "concurrency";
+
+    /// <summary>调用树节点数（委派/分发造成的任务创建数；run 作用域累计）。</summary>
+    public const string AgentNodes = "agent.nodes";
+
+    /// <summary>因果跳数（自触发链的跳数；run 作用域累计）。</summary>
+    public const string AgentHops = "agent.hops";
 }
 
 /// <summary>作用域层级（进程 → 会话 → 任务 → run → 轮 → 调用）；子 scope 裁决逐级上查父链。</summary>

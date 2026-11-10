@@ -1,10 +1,14 @@
 #nullable enable
 
+using System;
+using System.Collections.Generic;
+
 namespace SurfacePaint.Contracts;
 
 /// <summary>
 /// 表面渲染失败/降级原因码单源（受控词）。
 /// <para>纪律：实现层只返回 <see cref="SurfaceReason"/>，日志/门禁按 <see cref="SurfaceReasonCode"/> 自动校验；禁再手写同义字面量。</para>
+/// <para>本枚举同时是降级清单的词表：新降级码只能加在这里，并由 <see cref="SurfaceReasonCode.Of"/> 给出唯一拼写。</para>
 /// </summary>
 public enum SurfaceReason
 {
@@ -70,12 +74,119 @@ public enum SurfaceReason
 
     /// <summary>阴影无法按 blur 绘制（不画，禁回退成硬边）。</summary>
     ShadowDegraded,
+
+    // ---- 组合器自产（降级清单） ----
+
+    /// <summary>页场未产出（装饰关闭/后端不可用；卡面照常）。</summary>
+    PageFieldUnavailable,
+
+    /// <summary>输入未变，整帧合成被前置闸跳过。</summary>
+    ComposeSkipped,
+
+    /// <summary>单卡从引擎后端回退到 CPU 后端。</summary>
+    CardFaceFallback,
+
+    /// <summary>单卡两套后端都没产出可贴面（留空面）。</summary>
+    CardFaceMissing,
+
+    /// <summary>无背景可用 ⇒ 不建分层累加器。</summary>
+    LayeredBackdropAbsent,
+
+    /// <summary>分层累加器缺该卡的层（本卡未叠入）。</summary>
+    LayeredBackdropHole,
+
+    /// <summary>分层裁片/建累加器降级（退回窗口级背景）。</summary>
+    LayeredBackdropDegraded,
+
+    /// <summary>分层裁片/建累加器抛异常（退回窗口级背景）。</summary>
+    LayeredBackdropException,
+
+    // ---- 事实层（玻璃/光/背景/阶段所有权） ----
+
+    /// <summary>组合能力不支持任何玻璃层。</summary>
+    GlassUnsupported,
+
+    /// <summary>材质未声明玻璃层级（不用 T0 兜底）。</summary>
+    GlassUndeclared,
+
+    /// <summary>该层级的玻璃形态未声明。</summary>
+    GlassLookUndeclared,
+
+    /// <summary>声明层级不可达（能力/背景/预算三者取小后低于 T0）。</summary>
+    TierUnavailable,
+
+    /// <summary>声明层级高于可达层级，已钳制。</summary>
+    TierClamped,
+
+    /// <summary>合成能力缺失。</summary>
+    CompositionMissing,
+
+    /// <summary>光帧过期。</summary>
+    LightStale,
+
+    /// <summary>光读取抛异常。</summary>
+    LightSourceFailed,
+
+    /// <summary>无光场可用（保持声明值，禁按无光重画）。</summary>
+    LightUnavailable,
+
+    /// <summary>阶段无归属（无人负责该阶段）。</summary>
+    StageOrphan,
+
+    /// <summary>窗口快照采集失败（带异常类型）。</summary>
+    WindowCaptureFailed,
+
+    /// <summary>窗口背景采集失败（带异常类型）。</summary>
+    WindowBackgroundFailed,
+
+    /// <summary>窗口快照采集重入被拒。</summary>
+    CaptureReentrant,
+
+    /// <summary>窗口背景采集重入被拒。</summary>
+    WindowBackgroundReentrant,
+
+    // ---- 计划/解析层 ----
+
+    /// <summary>层名未声明。</summary>
+    PlanLayerUnknown,
+
+    /// <summary>载体不支持该图元（已剔除）。</summary>
+    PlanUnsupported,
+
+    /// <summary>载体以模拟方式支持该图元（保留并记账）。</summary>
+    PlanEmulated,
+
+    /// <summary>材质已回退到 fallback。</summary>
+    PlanMaterialDegraded,
+
+    /// <summary>载体未声明能力（按不支持处理，可见）。</summary>
+    PlanCarrierUndeclared,
+
+    /// <summary>层值域超出该通道能力（已剔除并降级）。</summary>
+    PlanValueOutOfDomain,
+
+    /// <summary>surface 程序未装配。</summary>
+    PlanProgramUnavailable,
+
+    // ---- 兜底 ----
+
+    /// <summary>旧文本里的码不在受控词内（原文进降级的 Detail，码落到本值）。</summary>
+    Unspecified,
 }
 
-/// <summary><see cref="SurfaceReason"/> → 稳定字符串码（唯一映射点）。</summary>
+/// <summary>
+/// <see cref="SurfaceReason"/> → 稳定字符串码（**唯一映射点**）。
+/// <para>写方向只有 <see cref="Of"/>；读方向只有 <see cref="TryParse"/>（含旧拼写别名）。</para>
+/// <para>码内禁含 <see cref="Separator"/>：加载期自检，违反即抛，避免「字段内混入分隔符」再次发生。</para>
+/// </summary>
 public static class SurfaceReasonCode
 {
-    /// <summary>取稳定码（None ⇒ 空串，便于日志省略）。</summary>
+    /// <summary>降级文本的字段分隔符（码 / 主体 / 细节三段；码与主体由本类保证不含它）。</summary>
+    public const char Separator = ':';
+
+    private static readonly IReadOnlyDictionary<string, SurfaceReason> ByCode = BuildIndex();
+
+    /// <summary>取稳定码（<see cref="SurfaceReason.None"/> ⇒ 空串，便于日志省略）。</summary>
     public static string Of(SurfaceReason reason) => reason switch
     {
         SurfaceReason.None => string.Empty,
@@ -92,13 +203,116 @@ public static class SurfaceReasonCode
         SurfaceReason.WindowCaptureUnavailable => "window-capture-unavailable",
         SurfaceReason.FrameViewUnavailable => "surface-frame-view-unavailable",
         SurfaceReason.FrameRefreshFailed => "surface-refresh-failed",
-        SurfaceReason.DecorUndeclared => "surface.decor.undeclared",
+        SurfaceReason.DecorUndeclared => "decor-undeclared",
         SurfaceReason.PlanMissing => "plan-missing",
         SurfaceReason.RoleUndetermined => "role-undetermined",
         SurfaceReason.PointerMissing => "pointer-missing",
         SurfaceReason.BackendMissing => "backend-missing",
         SurfaceReason.FrameDoubleProduced => "frame-double-produced",
         SurfaceReason.ShadowDegraded => "shadow-degraded",
+        SurfaceReason.PageFieldUnavailable => "page-field-unavailable",
+        SurfaceReason.ComposeSkipped => "compose-skipped",
+        SurfaceReason.CardFaceFallback => "card-face-fallback",
+        SurfaceReason.CardFaceMissing => "card-face-missing",
+        SurfaceReason.LayeredBackdropAbsent => "layered-backdrop-absent",
+        SurfaceReason.LayeredBackdropHole => "layered-backdrop-hole",
+        SurfaceReason.LayeredBackdropDegraded => "layered-backdrop-degraded",
+        SurfaceReason.LayeredBackdropException => "layered-backdrop-exception",
+        SurfaceReason.GlassUnsupported => "glass-unsupported",
+        SurfaceReason.GlassUndeclared => "glass-undeclared",
+        SurfaceReason.GlassLookUndeclared => "glass-look-undeclared",
+        SurfaceReason.TierUnavailable => "tier-unavailable",
+        SurfaceReason.TierClamped => "tier-clamped",
+        SurfaceReason.CompositionMissing => "composition-missing",
+        SurfaceReason.LightStale => "light-stale",
+        SurfaceReason.LightSourceFailed => "light-source-failed",
+        SurfaceReason.LightUnavailable => "light-unavailable",
+        SurfaceReason.StageOrphan => "stage-orphan",
+        SurfaceReason.WindowCaptureFailed => "window-capture-failed",
+        SurfaceReason.WindowBackgroundFailed => "window-background-failed",
+        SurfaceReason.CaptureReentrant => "capture-reentrant",
+        SurfaceReason.WindowBackgroundReentrant => "window-background-reentrant",
+        SurfaceReason.PlanLayerUnknown => "layer-unknown",
+        SurfaceReason.PlanUnsupported => "unsupported",
+        SurfaceReason.PlanEmulated => "emulated",
+        SurfaceReason.PlanMaterialDegraded => "material-degraded",
+        SurfaceReason.PlanCarrierUndeclared => "carrier-undeclared",
+        SurfaceReason.PlanValueOutOfDomain => "value-out-of-domain",
+        SurfaceReason.PlanProgramUnavailable => "program-unavailable",
+        SurfaceReason.Unspecified => "unspecified",
         _ => reason.ToString(),
     };
+
+    /// <summary>稳定码 → 受控词（含旧拼写别名；未入词表 ⇒ false）。</summary>
+    /// <param name="code">码文本（不含分隔符之后的细节）。</param>
+    /// <param name="reason">受控词。</param>
+    public static bool TryParse(string? code, out SurfaceReason reason)
+    {
+        reason = SurfaceReason.None;
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        var trimmed = code.Trim();
+
+        // 引擎探针族按前缀归并（表里只有 engine.probe.*）。
+        if (trimmed.StartsWith("engine.probe.", StringComparison.Ordinal))
+        {
+            reason = SurfaceReason.FrameRefreshFailed;
+            return true;
+        }
+
+        return ByCode.TryGetValue(trimmed, out reason);
+    }
+
+    private static IReadOnlyDictionary<string, SurfaceReason> BuildIndex()
+    {
+        var map = new Dictionary<string, SurfaceReason>(StringComparer.Ordinal);
+        foreach (var reason in Enum.GetValues<SurfaceReason>())
+        {
+            var code = Of(reason);
+            if (code.Length == 0) continue;
+            Add(map, code, reason);
+        }
+
+        // 旧拼写别名：只用于读（同一概念曾有两套拼写）。
+        Add(map, "surface.decor.undeclared", SurfaceReason.DecorUndeclared);
+        Add(map, "engine-frame-unavailable", SurfaceReason.EngineFrameMissing);
+
+        // 引擎故障码（状态机线 WireCodes → 框架受控词；拼写按该线的表，不改）。
+        Add(map, "engine.contract.drift", SurfaceReason.ResponseParseError);
+        Add(map, "engine.request.parse-error", SurfaceReason.ResponseParseError);
+        Add(map, "engine.shader.compile", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.shader.layout", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.shader.constant-buffer", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.device.removed", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.device.reset", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.device.hung", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.device.driver-internal", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.device.unsupported", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.argument.invalid", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.target.invalid", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.resource.create", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.backdrop.unavailable", SurfaceReason.BackdropUnavailable);
+        Add(map, "engine.backdrop.size-invalid", SurfaceReason.LayeredBackdropDegraded);
+        Add(map, "engine.ipc.unavailable", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.input.header-mismatch", SurfaceReason.FrameRefreshFailed);
+        Add(map, "engine.readback.invalid", SurfaceReason.NoPixels);
+        Add(map, "engine.readback.backlog", SurfaceReason.NoPixels);
+        Add(map, "engine.publish.failed", SurfaceReason.PixelsUnreadable);
+        Add(map, "engine.port.missing", SurfaceReason.PortMissing);
+        return map;
+    }
+
+    private static void Add(IDictionary<string, SurfaceReason> map, string code, SurfaceReason reason)
+    {
+        if (code.IndexOf(Separator) >= 0)
+        {
+            throw new InvalidOperationException(
+                $"{nameof(SurfaceReasonCode)} 受控码不得含分隔符 '{Separator}'：'{code}'（{reason}）");
+        }
+
+        if (!map.TryAdd(code, reason))
+        {
+            throw new InvalidOperationException(
+                $"{nameof(SurfaceReasonCode)} 受控码重复：'{code}'（{reason} 与 {map[code]} 同义）");
+        }
+    }
 }

@@ -23,21 +23,36 @@ public sealed class SignalDispatchPort
     /// <summary>依赖满足判定（如"全部成员已完成"）；null = 视为不满足。</summary>
     public Func<string, CancellationToken, Task<bool>>? DependencySatisfied { get; init; }
 
-    /// <summary>分发一条信号并返回回执。</summary>
+    /// <summary>
+    /// 分发一条信号并返回回执。
+    /// <para>失败不再记账为 <see cref="SignalState.Dispatched"/>：异常/取消 ⇒ <see cref="SignalState.Failed"/>（可重试，
+    /// 由账本决定是否重投），避免「调用返回即成功」的假绿。</para>
+    /// </summary>
     public async Task<SignalReceipt> DispatchAsync(SignalEnvelopeContract envelope, CancellationToken ct = default)
     {
-        if (Dispatch is not null)
-        {
-            await Dispatch(envelope, ct).ConfigureAwait(false);
-            return new SignalReceipt(envelope.Id, LeaseIdOf(envelope), SignalState.Dispatched, "dispatched");
-        }
-
-        if (Send is null)
+        if (Dispatch is null && Send is null)
             return new SignalReceipt(envelope.Id, string.Empty, SignalState.Accepted, "dispatch_port_unbound");
 
         var payload = string.IsNullOrWhiteSpace(envelope.Payload) ? envelope.Target : envelope.Payload!;
-        await Send(envelope.Target, payload, ct).ConfigureAwait(false);
-        return new SignalReceipt(envelope.Id, LeaseIdOf(envelope), SignalState.Dispatched, "dispatched");
+        try
+        {
+            if (Dispatch is not null)
+                await Dispatch(envelope, ct).ConfigureAwait(false);
+            else
+                await Send!(envelope.Target, payload, ct).ConfigureAwait(false);
+
+            return new SignalReceipt(envelope.Id, LeaseIdOf(envelope), SignalState.Dispatched, "dispatched");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new SignalReceipt(envelope.Id, LeaseIdOf(envelope), SignalState.Cancelled, "dispatch_cancelled");
+        }
+        catch (Exception ex)
+        {
+            return new SignalReceipt(
+                envelope.Id, LeaseIdOf(envelope), SignalState.Failed,
+                "dispatch_failed:" + ex.GetType().Name + ":" + ex.Message);
+        }
     }
 
     /// <summary>租约号：由 SignalKey 的 SHA256 前缀派生，跨进程/跨运行稳定（不使用 GetHashCode）。</summary>

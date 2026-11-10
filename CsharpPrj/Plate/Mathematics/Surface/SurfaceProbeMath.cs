@@ -34,6 +34,31 @@ public static class SurfaceProbeMath
         };
     }
 
+    /// <summary>
+    /// N×N 均匀网格（含四边；标签 g{row}c{col}）。用于区域统计与「极值位置」断言：
+    /// 单点只够做存在性验证，区域均值/极值位置才能判「光斑在不在注入点、边缘外是否零变化」。
+    /// </summary>
+    /// <param name="count">每边点数（夹到 2..21，避免退化成单点或爆量）。</param>
+    public static SurfaceSamplePoint[] SampleGrid(int width, int height, int count)
+    {
+        count = Math.Clamp(count, 2, 21);
+        var points = new SurfaceSamplePoint[count * count];
+        var index = 0;
+        var maxX = Math.Max(0, width - 1);
+        var maxY = Math.Max(0, height - 1);
+        for (var row = 0; row < count; row++)
+        {
+            var y = (int)Math.Round(maxY * (row / (double)(count - 1)));
+            for (var col = 0; col < count; col++)
+            {
+                var x = (int)Math.Round(maxX * (col / (double)(count - 1)));
+                points[index++] = new SurfaceSamplePoint($"g{row}c{col}", x, y);
+            }
+        }
+
+        return points;
+    }
+
     /// <summary>RGBA 欧氏距离（含 alpha；半透明材质只比 RGB 会把 alpha 错误判成通过）。</summary>
     public static double RgbaDistance(
         int leftA, int leftR, int leftG, int leftB,

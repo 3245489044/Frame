@@ -123,8 +123,12 @@ public class AssertSystem : CommandSystemBase
                     AssertSkinPixels(entity, meta);
                     break;
 
+                case "skin-region":
+                    AssertSkinRegion(entity, meta);
+                    break;
+
                 default:
-                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-pixels）");
+                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-pixels/skin-region）");
                     break;
             }
         }
@@ -378,9 +382,16 @@ public class AssertSystem : CommandSystemBase
     }
 
     /// <summary>
-    /// 像素断言（L2，macro）：控件真实绘制结果 vs 未换肤基线 / 已解析材质期望。
-    /// 语法：<c>assert skin-pixels glassCard minDelta=6 tolerance=40</c>。
-    /// 红因分离：材质未挂载 / 非白名单 / 材质未落像素（token 未换值）/ 色值与解析材质不符。
+    /// 像素断言（L2，macro）：控件真实绘制结果 vs 未换肤基线 / 已捕获快照。
+    /// 语法：
+    /// <list type="bullet">
+    /// <item><c>assert skin-pixels glassCard minDelta=6 maxDelta=40 grid=9</c> —— 区域上下界（网格统计）。</item>
+    /// <item><c>assert skin-pixels glassCard baseline=true epsilon=2</c> —— 等于基线（±ε）模式。</item>
+    /// <item><c>assert skin-pixels glassCard capture=before grid=9</c> —— 捕获当前帧到进程内快照。</item>
+    /// <item><c>assert skin-pixels glassCard against=before grid=9 minDelta=.. maxDelta=..</c> —— 与快照逐点比差。</item>
+    /// </list>
+    /// 红因分离：材质未挂载 / 非白名单 / 材质未落像素（token 未换值）/ 色值与解析材质不符 / 偏移超上界 /
+    /// 未回到基线 / 相对快照变化不足或超界。失败证据含逐点明细（不只是一句不匹配）。
     /// </summary>
     private void AssertSkinPixels(Entity entity, CommandMetaComponent meta)
     {
@@ -394,12 +405,56 @@ public class AssertSystem : CommandSystemBase
 
         var controlName = tokens[0];
         var minDelta = 6.0;
-        var tolerance = 40;
+        var maxDelta = double.PositiveInfinity;
+        var expectBaseline = false;
+        var epsilon = 2.0;
+        var grid = 0;
+        string? capture = null;
+        string? against = null;
         for (var i = 1; i < tokens.Count; i++)
         {
             if (!TrySplitCondition(tokens[i], out var key, out _, out var value)) continue;
-            if (key == "mindelta" && double.TryParse(value, out var parsedDelta)) minDelta = parsedDelta;
-            else if (key == "tolerance" && int.TryParse(value, out var parsedTolerance)) tolerance = parsedTolerance;
+            switch (key)
+            {
+                case "mindelta" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedMin):
+                    minDelta = parsedMin;
+                    break;
+                case "maxdelta" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedMax):
+                    maxDelta = parsedMax;
+                    break;
+                case "baseline":
+                    expectBaseline = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+                                     || string.Equals(value, "1", StringComparison.Ordinal);
+                    break;
+                case "epsilon" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedEpsilon):
+                    epsilon = parsedEpsilon;
+                    break;
+                case "grid" when int.TryParse(value, out var parsedGrid):
+                    grid = parsedGrid;
+                    break;
+                case "capture":
+                    capture = value;
+                    break;
+                case "against":
+                    against = value;
+                    break;
+                // tolerance 保留兼容：探针路径不再产出“实现自绘期望”，该参数无判定作用。
+            }
+        }
+
+        if (capture is not null && against is not null)
+        {
+            SetFailure(entity, "assert-skin-pixels: capture 与 against 不能同时使用");
+            return;
+        }
+
+        if (against is not null && expectBaseline)
+        {
+            SetFailure(entity, "assert-skin-pixels: against 与 baseline=true 语义冲突（前者对比快照，后者对比未换肤基线）");
+            return;
         }
 
         var inspector = SkinInspector;
@@ -409,7 +464,35 @@ public class AssertSystem : CommandSystemBase
             return;
         }
 
-        if (inspector.TryInspectPixels(controlName, minDelta, tolerance, out var evidence))
+        var criteria = new SkinPixelCriteria(minDelta, maxDelta, expectBaseline, epsilon, grid);
+
+        if (capture is not null)
+        {
+            if (inspector.TryCapturePixels(controlName, grid, capture, out var captureEvidence))
+            {
+                BackEndLog.Log("Command_Assert_SkinPixels", new { controlName, capture, captureEvidence });
+                SetSuccess(entity, captureEvidence);
+                return;
+            }
+
+            SetFailure(entity, $"assert-skin-pixels: 控件 '{controlName}' 捕获失败 — {captureEvidence}");
+            return;
+        }
+
+        if (against is not null)
+        {
+            if (inspector.TryComparePixels(controlName, grid, against, criteria, out var compareEvidence))
+            {
+                BackEndLog.Log("Command_Assert_SkinPixels", new { controlName, against, compareEvidence });
+                SetSuccess(entity, compareEvidence);
+                return;
+            }
+
+            SetFailure(entity, $"assert-skin-pixels: 控件 '{controlName}' 与快照 '{against}' 比对未通过 — {compareEvidence}");
+            return;
+        }
+
+        if (inspector.TryInspectPixels(controlName, criteria, out var evidence))
         {
             BackEndLog.Log("Command_Assert_SkinPixels", new { controlName, evidence });
             SetSuccess(entity, evidence);
@@ -417,6 +500,176 @@ public class AssertSystem : CommandSystemBase
         }
 
         SetFailure(entity, $"assert-skin-pixels: 控件 '{controlName}' 未通过 — {evidence}");
+    }
+
+    /// <summary>
+    /// 区域像素断言（L2 macro，窗口级）：在宿主（窗体/页面容器）客户区的矩形内网格采样，
+    /// 排除卡片/阴影带/装饰区域，判定「页面级光照是否真的落像素」。
+    /// <para>为什么不能用 <c>skin-pixels</c>：页面级环境光/径向光只画在页面承载面（PageField）上，
+    /// 而可单点探针的控件都是不透明卡片 face —— 控件级探针对页面级光照结构性失明。</para>
+    /// <para>语法：<c>assert skin-region &lt;host&gt; [rect=x,y,w,h | x= y= w= h=] [grid=9]
+    /// [exclude=card1,card2] [excludeRect=x,y,w,h] [margin=6]
+    /// [minDelta=] [maxDelta=] [baseline=true] [epsilon=] [capture=id] [against=id]</c>。</para>
+    /// <para>坐标口径：全部为宿主客户区**物理像素**；排除控件按「控件客户区 → 宿主客户区」换算后外扩 <c>margin</c>。</para>
+    /// </summary>
+    private void AssertSkinRegion(Entity entity, CommandMetaComponent meta)
+    {
+        var rest = InvocationTokens.TailAfter(meta.Target, "skin-region") ?? string.Empty;
+        var tokens = InvocationTokens.Tokenize(rest);
+        if (tokens.Count == 0)
+        {
+            SetFailure(entity, "assert-skin-region: 缺少宿主控件名");
+            return;
+        }
+
+        var hostName = tokens[0];
+        var x = 0;
+        var y = 0;
+        var w = 0;
+        var h = 0;
+        var minDelta = 6.0;
+        var maxDelta = double.PositiveInfinity;
+        var expectBaseline = false;
+        var epsilon = 2.0;
+        var grid = 9;
+        var margin = 0;
+        string? capture = null;
+        string? against = null;
+        var excludeControls = new List<string>();
+        var excludeRects = new List<SkinRect>();
+
+        for (var i = 1; i < tokens.Count; i++)
+        {
+            if (!TrySplitCondition(tokens[i], out var key, out _, out var value)) continue;
+            switch (key)
+            {
+                case "rect" when TryParseRect(value, out var rect):
+                    x = rect.X; y = rect.Y; w = rect.Width; h = rect.Height;
+                    break;
+                case "x" when int.TryParse(value, out var parsedX):
+                    x = parsedX;
+                    break;
+                case "y" when int.TryParse(value, out var parsedY):
+                    y = parsedY;
+                    break;
+                case "w" or "width" when int.TryParse(value, out var parsedW):
+                    w = parsedW;
+                    break;
+                case "h" or "height" when int.TryParse(value, out var parsedH):
+                    h = parsedH;
+                    break;
+                case "grid" when int.TryParse(value, out var parsedGrid):
+                    grid = parsedGrid;
+                    break;
+                case "margin" when int.TryParse(value, out var parsedMargin):
+                    margin = parsedMargin;
+                    break;
+                case "exclude":
+                    excludeControls.AddRange(value
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                    break;
+                case "excluderect" when TryParseRect(value, out var excludeRect):
+                    excludeRects.Add(excludeRect);
+                    break;
+                case "mindelta" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedMin):
+                    minDelta = parsedMin;
+                    break;
+                case "maxdelta" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedMax):
+                    maxDelta = parsedMax;
+                    break;
+                case "baseline":
+                    expectBaseline = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+                                     || string.Equals(value, "1", StringComparison.Ordinal);
+                    break;
+                case "epsilon" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedEpsilon):
+                    epsilon = parsedEpsilon;
+                    break;
+                case "capture":
+                    capture = value;
+                    break;
+                case "against":
+                    against = value;
+                    break;
+            }
+        }
+
+        if (capture is not null && against is not null)
+        {
+            SetFailure(entity, "assert-skin-region: capture 与 against 不能同时使用");
+            return;
+        }
+
+        if (against is not null && expectBaseline)
+        {
+            SetFailure(entity, "assert-skin-region: against 与 baseline=true 语义冲突（前者对比快照，后者对比宿主 BackColor）");
+            return;
+        }
+
+        if (x < 0 || y < 0 || w < 0 || h < 0)
+        {
+            SetFailure(entity, $"assert-skin-region: 区域参数不能为负（x={x} y={y} w={w} h={h}）");
+            return;
+        }
+
+        var inspector = SkinInspector;
+        if (inspector is null)
+        {
+            SetFailure(entity, "assert-skin-region: ISkinInspector 未注册（FrontEndDriven 皮肤服务未装配）");
+            return;
+        }
+
+        var region = new SkinRegionSpec(x, y, w, h, excludeControls, excludeRects, margin);
+        var criteria = new SkinPixelCriteria(minDelta, maxDelta, expectBaseline, epsilon, grid);
+
+        if (capture is not null)
+        {
+            if (inspector.TryCaptureRegion(hostName, region, criteria, capture, out var captureEvidence))
+            {
+                BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, capture, captureEvidence });
+                SetSuccess(entity, captureEvidence);
+                return;
+            }
+
+            SetFailure(entity, $"assert-skin-region: 宿主 '{hostName}' 捕获失败 — {captureEvidence}");
+            return;
+        }
+
+        if (against is not null)
+        {
+            if (inspector.TryCompareRegion(hostName, region, criteria, against, out var compareEvidence))
+            {
+                BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, against, compareEvidence });
+                SetSuccess(entity, compareEvidence);
+                return;
+            }
+
+            SetFailure(entity, $"assert-skin-region: 宿主 '{hostName}' 与快照 '{against}' 比对未通过 — {compareEvidence}");
+            return;
+        }
+
+        if (inspector.TryInspectRegion(hostName, region, criteria, out var evidence))
+        {
+            BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, evidence });
+            SetSuccess(entity, evidence);
+            return;
+        }
+
+        SetFailure(entity, $"assert-skin-region: 宿主 '{hostName}' 未通过 — {evidence}");
+    }
+
+    /// <summary>解析 <c>x,y,w,h</c> 矩形（不合法 ⇒ false，不静默取半截）。</summary>
+    private static bool TryParseRect(string value, out SkinRect rect)
+    {
+        rect = default;
+        var parts = value.Split(',', StringSplitOptions.TrimEntries);
+        if (parts.Length != 4) return false;
+        if (!int.TryParse(parts[0], out var x) || !int.TryParse(parts[1], out var y)
+            || !int.TryParse(parts[2], out var w) || !int.TryParse(parts[3], out var h)) return false;
+        rect = new SkinRect(x, y, w, h);
+        return true;
     }
 
     private void AssertContainer(Entity entity, CommandMetaComponent meta)

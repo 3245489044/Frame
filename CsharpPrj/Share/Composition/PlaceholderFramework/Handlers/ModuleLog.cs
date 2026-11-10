@@ -34,6 +34,12 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
         /// <summary>
         /// 结构化日志（带降级）：先按注册模板落盘；未注册/loader 未初始化 → 以 DEBUG 落原始 payload。
+        /// <para>
+        /// <b>返回值契约（不可改）</b>：<see cref="LogPlaceholderHandlerBase.Log(string,string,string,object?)"/> 返回
+        /// <c>true</c> 的含义是「**已按策略处理**」——包含「已打印」「被级别/类别前置过滤」「已折叠」三种；
+        /// 只有 <c>false</c>（loader 未初始化）才代表「本通道无法处理」。因此 <c>true</c> 时**绝不可**再走下面的
+        /// 降级序列化：否则被过滤的日志会以 DEBUG 复活（两倍记录），并把"零反射"退化成"再反射一次"。
+        /// </para>
         /// </summary>
         public static bool LogWithFallback(string moduleName, string keyPrefix, string messageId, object? parameters = null)
         {
@@ -65,7 +71,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             return true;
         }
 
-        /// <summary>纯文本日志（带降级）。</summary>
+        /// <summary>纯文本日志（带降级）。返回值契约同 <see cref="LogWithFallback(string,string,string,object?)"/>。</summary>
         public static bool LogWithFallback(string moduleName, string keyPrefix, string messageId, string message)
         {
             var cleanId = CleanMessageId(keyPrefix, messageId);

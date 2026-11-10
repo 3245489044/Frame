@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Linq;
 using System.Windows.Forms;
+using FrameworkAbstractions.Skinning;
 using MathematicalAlgorithms.Surface;
 using Modules.Common.Drawing;
 using Share.Conversation.Rendering.Surface;
@@ -63,7 +64,9 @@ public sealed record SkinPixelReport(
 /// <param name="Actual">控件真实绘制结果。</param>
 /// <param name="Baseline">未换肤基线。</param>
 /// <param name="Delta">实际 vs 基线的 RGBA 欧氏距离（材质是否真正落像素）。</param>
-public sealed record SkinActualSample(string Point, Color Actual, Color Baseline, double Delta);
+/// <param name="X">采样点 X（客户区像素）。</param>
+/// <param name="Y">采样点 Y（客户区像素）。</param>
+public sealed record SkinActualSample(string Point, Color Actual, Color Baseline, double Delta, int X, int Y);
 
 /// <summary>实测报告（运行时"材质是否落像素"用；不含任何期望图，判据只看结构事实）。</summary>
 /// <param name="Material">实际生效材质 id（空 ⇒ 未挂载）。</param>
@@ -71,24 +74,49 @@ public sealed record SkinActualSample(string Point, Color Actual, Color Baseline
 /// <param name="Painted">真实绘制是否执行过（绘制计数推进）。</param>
 /// <param name="Failure">绘制中止/未执行的结构化原因。</param>
 public sealed record SkinActualReport(
-    string Material, IReadOnlyList<SkinActualSample> Samples, bool Painted = false, string Failure = "")
+    string Material, IReadOnlyList<SkinActualSample> Samples, bool Painted = false, string Failure = "",
+    int ExcludedPoints = 0)
 {
     /// <summary>实际像素相对未换肤基线的最大偏移。</summary>
     public double MaxDelta => Samples.Count == 0 ? 0 : Samples.Max(sample => sample.Delta);
 
+    /// <summary>实际像素相对未换肤基线的最小偏移（区域统计的下界）。</summary>
+    public double MinDelta => Samples.Count == 0 ? 0 : Samples.Min(sample => sample.Delta);
+
+    /// <summary>实际像素相对未换肤基线的平均偏移（区域统计，抑制单点偶然）。</summary>
+    public double MeanDelta => Samples.Count == 0 ? 0 : Samples.Average(sample => sample.Delta);
+
+    /// <summary>最大偏移所在采样点标签（「极值位置」；判断光斑是否落在注入点）。</summary>
+    public string MaxPoint
+        => Samples.Count == 0 ? "-" : Samples.OrderByDescending(sample => sample.Delta).First().Point;
+
     /// <summary>是否可见（绘制发生且至少一个点偏离基线）。</summary>
     public bool Visible => Painted && MaxDelta > 0.5;
 
-    /// <summary>单行证据。</summary>
+    /// <summary>单行证据（含区域统计；失败文案的最小信息量）。</summary>
     public string Describe()
-        => string.Format("material={0} samples={1} maxDelta={2:0.0} actual={3} baseline={4} painted={5}{6}",
+        => string.Format("material={0} samples={1} excluded={2} maxDelta={3:0.0} minDelta={4:0.0} meanDelta={5:0.0} maxPoint={6} actual={7} baseline={8} painted={9}{10}",
             string.IsNullOrEmpty(Material) ? "-" : Material,
             Samples.Count,
+            ExcludedPoints,
             MaxDelta,
+            MinDelta,
+            MeanDelta,
+            MaxPoint,
             Samples.Count > 0 ? Samples[0].Actual.ToHex() : "-",
             Samples.Count > 0 ? Samples[0].Baseline.ToHex() : "-",
             Painted,
             string.IsNullOrEmpty(Failure) ? string.Empty : " error=" + Failure);
+
+    /// <summary>逐点明细（失败时输出实际采到的点与值，避免只报一句不匹配）。</summary>
+    public string Detail()
+        => string.Join(" ", Samples.Select(sample =>
+            string.Format("{0}@{1},{2}={3}/{4}",
+                sample.Point,
+                sample.X,
+                sample.Y,
+                sample.Actual.ToHex(),
+                sample.Delta.ToString("0.0"))));
 }
 
 /// <summary>金样判据报告（**唯一可产出 pass/fail 的像素判定**；期望来自独立金样文件）。</summary>
@@ -162,7 +190,7 @@ public static class SkinPixelProbe
         using var expectedBitmap = ExpectedBitmap(material!, raster.Baseline, width, height, raster.Inputs!);
 
         var samples = new List<SkinPixelSample>();
-        foreach (var (label, point) in Points(width, height))
+        foreach (var (label, point) in Points(width, height, 0))
         {
             var actual = raster.Bitmap.GetPixel(point.X, point.Y);
             var expected = expectedBitmap.GetPixel(point.X, point.Y);
@@ -177,7 +205,11 @@ public static class SkinPixelProbe
     /// 运行时实测：只读控件像素与未换肤基线，**不含任何期望图**（结构性排除自证）。
     /// </summary>
     /// <param name="control">目标控件（须已创建/可见）。</param>
-    public static SkinActualReport Probe(Control control)
+    /// <param name="grid">
+    /// 网格边长（0/1 ⇒ 历史 9 点：中心 + 四角内缩 + 四边中点）。网格用于区域统计与「极值位置」断言，
+    /// 单点只够做存在性验证。
+    /// </param>
+    public static SkinActualReport Probe(Control control, int grid = 0)
     {
         ArgumentNullException.ThrowIfNull(control);
         using var raster = Rasterize(control, SkinDecorator.MaterialOf(control));
@@ -185,13 +217,110 @@ public static class SkinPixelProbe
             return new SkinActualReport(raster.MaterialId, Array.Empty<SkinActualSample>(), raster.Painted, raster.Failure);
 
         var samples = new List<SkinActualSample>();
-        foreach (var (label, point) in Points(raster.Bitmap.Width, raster.Bitmap.Height))
+        foreach (var (label, point) in Points(raster.Bitmap.Width, raster.Bitmap.Height, grid))
         {
             var actual = raster.Bitmap.GetPixel(point.X, point.Y);
-            samples.Add(new SkinActualSample(label, actual, raster.Baseline, Distance(actual, raster.Baseline)));
+            samples.Add(new SkinActualSample(
+                label, actual, raster.Baseline, Distance(actual, raster.Baseline), point.X, point.Y));
         }
 
         return new SkinActualReport(raster.MaterialId, samples, raster.Painted);
+    }
+
+    /// <summary>
+    /// 区域实测：在宿主客户区的指定矩形内网格采样，跳过排除区域，读**真实绘制位图**像素。
+    /// <para>为什么需要：页面级光照落在页面承载面（PageField）上，可单点探针的不透明卡片 face 看不到它。</para>
+    /// <para>采样点落在排除矩形内一律跳过（阴影带/卡片 face/装饰），避免把卡片自身像素计入页面光统计。</para>
+    /// </summary>
+    /// <param name="host">宿主控件（窗体/页面容器；须已创建）。</param>
+    /// <param name="region">采样矩形（宿主客户区物理像素；宽/高 ≤ 0 ⇒ 整个客户区）。</param>
+    /// <param name="excluded">已换算到宿主客户区、并已外扩的排除矩形（可为 null）。</param>
+    /// <param name="grid">网格边长（0/1 ⇒ 9 × 9；夹 2..21）。</param>
+    public static SkinActualReport ProbeRegion(
+        Control host, SkinRect region, IReadOnlyList<SkinRect>? excluded, int grid)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var label = "region:" + (string.IsNullOrEmpty(host.Name) ? host.GetType().Name : host.Name);
+
+        var width = host.ClientSize.Width > 0 ? host.ClientSize.Width : host.Width;
+        var height = host.ClientSize.Height > 0 ? host.ClientSize.Height : host.Height;
+        if (width <= 0 || height <= 0)
+            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false, "host-empty");
+
+        // 区域夹到宿主客户区（右/下为开区间）。
+        var rx0 = Math.Clamp(region.X, 0, width);
+        var ry0 = Math.Clamp(region.Y, 0, height);
+        var rw = region.Width > 0 ? region.Width : width;
+        var rh = region.Height > 0 ? region.Height : height;
+        var rx1 = Math.Clamp(rx0 + rw, 0, width);
+        var ry1 = Math.Clamp(ry0 + rh, 0, height);
+        if (rx1 - rx0 < 2 || ry1 - ry0 < 2)
+            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false,
+                $"region-empty:{region.X},{region.Y},{region.Width},{region.Height}");
+
+        var baseline = BaselineOf(host);
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        try
+        {
+            using (var prefill = Graphics.FromImage(bitmap)) prefill.Clear(baseline);
+            Interlocked.Increment(ref _probeDepth);
+            try
+            {
+                host.DrawToBitmap(bitmap, new Rectangle(0, 0, width, height));
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _probeDepth);
+            }
+        }
+        catch (Exception ex)
+        {
+            bitmap.Dispose();
+            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false,
+                ex.GetType().Name + ": " + ex.Message);
+        }
+
+        try
+        {
+            var count = grid >= 2 ? grid : 9;
+            var points = SurfaceProbeMath.SampleGrid(rx1 - rx0, ry1 - ry0, count);
+            var samples = new List<SkinActualSample>(points.Length);
+            var skipped = 0;
+            foreach (var point in points)
+            {
+                var x = point.X + rx0;
+                var y = point.Y + ry0;
+                if (IsExcluded(excluded, x, y))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var actual = bitmap.GetPixel(x, y);
+                samples.Add(new SkinActualSample(
+                    "r" + point.Label, actual, baseline, Distance(actual, baseline), x, y));
+            }
+
+            var report = new SkinActualReport(label, samples, true, string.Empty, skipped);
+            return report;
+        }
+        finally
+        {
+            bitmap.Dispose();
+        }
+    }
+
+    /// <summary>采样点是否落在任一排除矩形内（右/下开区间）。</summary>
+    private static bool IsExcluded(IReadOnlyList<SkinRect>? excluded, int x, int y)
+    {
+        if (excluded is null || excluded.Count == 0) return false;
+        foreach (var rect in excluded)
+        {
+            if (x >= rect.X && x < rect.X + rect.Width && y >= rect.Y && y < rect.Y + rect.Height)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -218,8 +347,9 @@ public static class SkinPixelProbe
     }
 
     /// <summary>采样点：中心 + 四角内缩 + 四边中点（描边不再被结构性避开）。坐标单源 = <see cref="SurfaceProbeMath"/>。</summary>
-    private static IReadOnlyList<(string Label, Point Point)> Points(int width, int height)
-        => SurfaceProbeMath.SamplePoints(width, height)
+    /// <param name="grid">≥2 ⇒ 用 N×N 均匀网格（区域统计/极值位置）；否则历史 9 点。</param>
+    private static IReadOnlyList<(string Label, Point Point)> Points(int width, int height, int grid)
+        => (grid >= 2 ? SurfaceProbeMath.SampleGrid(width, height, grid) : SurfaceProbeMath.SamplePoints(width, height))
             .Select(sample => (sample.Label, new Point(sample.X, sample.Y)))
             .ToArray();
 

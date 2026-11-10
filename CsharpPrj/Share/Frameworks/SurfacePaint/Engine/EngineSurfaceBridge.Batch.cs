@@ -37,6 +37,9 @@ public static partial class EngineSurfaceBridge
     /// <summary>命名段池上界（items 段与输出帧段各一张表）。</summary>
     private const int SectionPoolCapacity = 96;
 
+    /// <summary>输出帧段常驻内存上界：超出即淘汰最久未用（禁让命名段池变成泄漏）。</summary>
+    private const long FrameSectionByteBudget = 32L * 1024 * 1024;
+
     private static long _batchCalls;
     private static long _batchCards;
     private static long _batchCardFailures;
@@ -80,10 +83,26 @@ public static partial class EngineSurfaceBridge
     /// </summary>
     public static EngineSurfaceFrame?[] TryRenderMany(
         Func<string, string>? port, IReadOnlyList<EngineSurfaceRequest> requests, out string[] reasons)
+        => TryRenderMany(port, requests, out reasons, out _);
+
+    /// <summary>
+    /// 批量渲染，并带出引擎自报可用性（批内取首条非空自报；成功/失败都可带）。
+    /// </summary>
+    /// <param name="port">批量端口。</param>
+    /// <param name="requests">同序多卡请求。</param>
+    /// <param name="reasons">逐卡原因。</param>
+    /// <param name="report">引擎自报（协议无 <c>engine</c> 段 ⇒ null）。</param>
+    public static EngineSurfaceFrame?[] TryRenderMany(
+        Func<string, string>? port, IReadOnlyList<EngineSurfaceRequest> requests, out string[] reasons,
+        out EngineSelfReport? report)
     {
         var count = requests?.Count ?? 0;
         var frames = new EngineSurfaceFrame?[count];
         reasons = new string[count];
+        report = null;
+        // 一批 = 一次交接：先清线程暂存，避免上一批（或单卡调用）的降级混进来。
+        // 上一批若没人取走，重置会把它折成一条 loss 记录，不静默蒸发。
+        ResetPendingDegradations();
         if (count == 0) return frames;
 
         Interlocked.Increment(ref _batchCalls);
@@ -95,6 +114,7 @@ public static partial class EngineSurfaceBridge
             return frames;
         }
 
+        var reports = new EngineSelfReport?[count];
         var start = 0;
         while (start < count)
         {
@@ -105,8 +125,15 @@ public static partial class EngineSurfaceBridge
                 continue;
             }
 
-            RenderChunk(port, requests!, start, chunk, frames, reasons);
+            RenderChunk(port, requests!, start, chunk, frames, reasons, reports);
             start += chunk;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            if (reports[i] is not { } candidate) continue;
+            report = candidate;
+            break;
         }
 
         LogBatch(count);
@@ -126,6 +153,7 @@ public static partial class EngineSurfaceBridge
     private static readonly object _sectionGate = new();
     private static readonly Dictionary<int, SharedSection> _itemsSections = new();
     private static readonly Dictionary<(int W, int H, int Slot), SharedSection> _frameSections = new();
+    private static long _frameSectionBytes;
 
     private static int ChunkLength(
         IReadOnlyList<EngineSurfaceRequest> requests, int start, int count, string[] reasons, out bool oversized)
@@ -158,7 +186,8 @@ public static partial class EngineSurfaceBridge
 
     private static void RenderChunk(
         Func<string, string> port, IReadOnlyList<EngineSurfaceRequest> requests,
-        int start, int count, EngineSurfaceFrame?[] frames, string[] reasons)
+        int start, int count, EngineSurfaceFrame?[] frames, string[] reasons,
+        EngineSelfReport?[] reports)
     {
         var itemTotal = 0;
         for (var i = 0; i < count; i++) itemTotal += requests[start + i].Items?.Count ?? 0;
@@ -232,7 +261,7 @@ public static partial class EngineSurfaceBridge
                 return;
             }
 
-            ParseBatchResponse(response, requests, start, count, frameSections, frames, reasons);
+            ParseBatchResponse(response, requests, start, count, frameSections, frames, reasons, reports);
         }
         catch (Exception ex)
         {
@@ -252,7 +281,9 @@ public static partial class EngineSurfaceBridge
                 var section = frameSections[i];
                 if (section is not null)
                 {
-                    ReleaseSection(_frameSections, (requests[start + i].Width, requests[start + i].Height, i), section);
+                    ReleaseSection(
+                        _frameSections, (requests[start + i].Width, requests[start + i].Height, i), section,
+                        framePool: true);
                 }
             }
 
@@ -269,7 +300,8 @@ public static partial class EngineSurfaceBridge
 
     private static void ParseBatchResponse(
         string? response, IReadOnlyList<EngineSurfaceRequest> requests, int start, int count,
-        SharedSection?[] sections, EngineSurfaceFrame?[] frames, string[] reasons)
+        SharedSection?[] sections, EngineSurfaceFrame?[] frames, string[] reasons,
+        EngineSelfReport?[] reports)
     {
         if (string.IsNullOrWhiteSpace(response))
         {
@@ -291,7 +323,7 @@ public static partial class EngineSurfaceBridge
         foreach (var card in cards.EnumerateArray())
         {
             if (index >= count) break;
-            ParseCard(card, requests[start + index], sections[index], frames, reasons, start + index);
+            ParseCard(card, requests[start + index], sections[index], frames, reasons, start + index, reports, index);
             index++;
         }
 
@@ -305,8 +337,11 @@ public static partial class EngineSurfaceBridge
 
     private static void ParseCard(
         JsonElement card, EngineSurfaceRequest request, SharedSection? section,
-        EngineSurfaceFrame?[] frames, string[] reasons, int index)
+        EngineSurfaceFrame?[] frames, string[] reasons, int index,
+        EngineSelfReport?[] reports, int reportIndex)
     {
+        reports[reportIndex] = ReadEngine(card);
+        var degradations = ReadDegradations(card);
         var ok = !card.TryGetProperty("ok", out var okElement) || okElement.ValueKind != JsonValueKind.False;
         var degraded = GetString(card, "degraded");
         var responseReason = GetString(card, "reason");
@@ -330,7 +365,6 @@ public static partial class EngineSurfaceBridge
         {
             // 引擎写进了我们预建的段：省掉一次 OpenExisting + 视图创建。
             rgba = ReadPixelsFromSection(section);
-            if (rgba is not null) Interlocked.Increment(ref _frameSectionsReused);
         }
         else
         {
@@ -353,7 +387,10 @@ public static partial class EngineSurfaceBridge
             GetString(card, "lightToken"),
             GetFloat(card, "gpuMs"),
             GetFloat(card, "readbackMs"),
-            string.Empty);
+            string.Empty)
+        {
+            Degradations = degradations,
+        };
     }
 
     private static SharedSection? AcquireItemsSection(int itemCount)
@@ -386,6 +423,7 @@ public static partial class EngineSurfaceBridge
         }
 
         var key = (width, height, slot);
+        var length = SurfaceFrameContract.HeaderSize + width * height * UiBackend.SurfacePixelFormat.BytesPerPixel;
         lock (_sectionGate)
         {
             if (_frameSections.TryGetValue(key, out var pooled) && !pooled.InUse)
@@ -396,14 +434,22 @@ public static partial class EngineSurfaceBridge
                 name = pooled.Name;
                 return pooled;
             }
-        }
 
-        var length = SurfaceFrameContract.HeaderSize + width * height * UiBackend.SurfacePixelFormat.BytesPerPixel;
-        var section = CreateSection(SurfaceFrameContract.FrameShmPrefix + "out_", length, out var created);
-        if (section is null) return null;
-        if (created) Interlocked.Increment(ref _frameSectionsCreated);
-        name = section.Name;
-        return section;
+            // 常驻预算：先淘汰最久未用，装不下就让引擎自建（退回单卡语义，不影响正确性）。
+            while (_frameSectionBytes + length > FrameSectionByteBudget
+                   && TryEvict(_frameSections, framePool: true))
+            {
+            }
+
+            if (_frameSectionBytes + length > FrameSectionByteBudget) return null;
+
+            var createdSection = CreateSection(SurfaceFrameContract.FrameShmPrefix + "out_", length, out var created);
+            if (createdSection is null) return null;
+            if (created) Interlocked.Increment(ref _frameSectionsCreated);
+            _frameSectionBytes += length;
+            name = createdSection.Name;
+            return createdSection;
+        }
     }
 
     private static SharedSection? CreateSection(string prefix, int length, out bool created)
@@ -431,7 +477,8 @@ public static partial class EngineSurfaceBridge
     }
 
     private static void ReleaseSection<TKey>(
-        Dictionary<TKey, SharedSection> pool, TKey key, SharedSection section) where TKey : notnull
+        Dictionary<TKey, SharedSection> pool, TKey key, SharedSection section, bool framePool = false)
+        where TKey : notnull
     {
         lock (_sectionGate)
         {
@@ -443,13 +490,15 @@ public static partial class EngineSurfaceBridge
                 // 同键已有常驻段（并发批次造成）：本段是一次性的，直接释放。
                 section.Mapping?.Dispose();
                 section.Mapping = null;
+                if (framePool) _frameSectionBytes -= section.Length;
                 return;
             }
 
-            if (!pool.ContainsKey(key) && pool.Count >= SectionPoolCapacity && !TryEvict(pool))
+            if (!pool.ContainsKey(key) && pool.Count >= SectionPoolCapacity && !TryEvict(pool, framePool))
             {
                 section.Mapping?.Dispose();
                 section.Mapping = null;
+                if (framePool) _frameSectionBytes -= section.Length;
                 return;
             }
 
@@ -457,7 +506,8 @@ public static partial class EngineSurfaceBridge
         }
     }
 
-    private static bool TryEvict<TKey>(Dictionary<TKey, SharedSection> pool) where TKey : notnull
+    private static bool TryEvict<TKey>(Dictionary<TKey, SharedSection> pool, bool framePool = false)
+        where TKey : notnull
     {
         var oldestKey = default(TKey);
         var oldestUse = long.MaxValue;
@@ -473,6 +523,7 @@ public static partial class EngineSurfaceBridge
         if (!found || oldestKey is null) return false;
         if (!pool.Remove(oldestKey, out var evicted)) return false;
         evicted.Mapping?.Dispose();
+        if (framePool) _frameSectionBytes -= evicted.Length;
         return true;
     }
 

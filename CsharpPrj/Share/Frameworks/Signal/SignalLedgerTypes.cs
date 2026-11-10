@@ -86,8 +86,10 @@ public sealed record SignalLedgerRecord(
         if (!decoded.Ok || decoded.Envelope is null) return null;
 
         var env = decoded.Envelope;
-        return new SignalLedgerRecord(id, SignalKey.Of(env.Scope, env.Target, SignalKinds.Normalize(env.Kind)), state.Value, attempt,
-            lease, updatedAt, env, leaseExpiresAt);
+        // E-1：键重建必须与 KeyOf/LedgerId 同源（带因果域），否则记录内 Key.Value 与账本行 Id 分叉。
+        return new SignalLedgerRecord(id,
+            SignalKey.Of(env.Scope, env.Target, SignalKinds.Normalize(env.Kind), env.OriginTraceId, env.Hop),
+            state.Value, attempt, lease, updatedAt, env, leaseExpiresAt);
     }
 }
 

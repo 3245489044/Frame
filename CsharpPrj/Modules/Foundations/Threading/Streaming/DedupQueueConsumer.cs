@@ -19,6 +19,9 @@ namespace Modules.Threading.Streaming
         private readonly Func<TItem, string> _keySelector;
         private readonly Func<TItem, CancellationToken, Task> _processor;
         private readonly HashSet<string> _processed = new(StringComparer.Ordinal);
+        // E-13：已处理集合有界（FIFO 淘汰）。长跑不再内存单调增长；被淘汰键的旧输入已由游标兜底。
+        private readonly Queue<string> _processedOrder = new();
+        private readonly int _processedCapacity;
         private readonly object _lock = new();
         private CancellationTokenSource? _cts;
         private Task? _consumer;
@@ -28,14 +31,17 @@ namespace Modules.Threading.Streaming
         /// <param name="maxConcurrency">并发处理上限。</param>
         /// <param name="keySelector">幂等去重键（如 InputKey/Id）。</param>
         /// <param name="processor">单条处理委托（含失败保留/重放语义由调用方实现）。</param>
+        /// <param name="processedCapacity">已处理键集合上限（默认 65536；超限 FIFO 淘汰最旧键）。</param>
         public DedupQueueConsumer(
             int queueCapacity,
             int maxConcurrency,
             Func<TItem, string> keySelector,
-            Func<TItem, CancellationToken, Task> processor)
+            Func<TItem, CancellationToken, Task> processor,
+            int processedCapacity = 65536)
         {
             _keySelector = keySelector ?? throw new ArgumentNullException(nameof(keySelector));
             _processor = processor ?? throw new ArgumentNullException(nameof(processor));
+            _processedCapacity = Math.Max(1, processedCapacity);
             _gate = new SemaphoreSlim(Math.Max(1, maxConcurrency));
             _channel = Channel.CreateBounded<TItem>(new BoundedChannelOptions(Math.Max(1, queueCapacity))
             {
@@ -52,16 +58,23 @@ namespace Modules.Threading.Streaming
         }
 
         /// <summary>调用方在处理器 finally 中登记已处理（含失败路径，保证至少尝试一次语义）。</summary>
-        public void MarkProcessed(TItem item)
-        {
-            lock (_lock) _processed.Add(_keySelector(item));
-        }
+        public void MarkProcessed(TItem item) => AddProcessed(_keySelector(item));
 
         /// <summary>按原始键登记已处理（启动回填：把持久化去重集注入内存，避免重启重放）。</summary>
-        public void MarkProcessedKey(string? key)
+        public void MarkProcessedKey(string? key) => AddProcessed(key);
+
+        /// <summary>登记已处理键（线程安全 + 有界 FIFO 淘汰）。</summary>
+        private void AddProcessed(string? key)
         {
             if (string.IsNullOrWhiteSpace(key)) return;
-            lock (_lock) _processed.Add(key!.Trim());
+            var normalized = key!.Trim();
+            lock (_lock)
+            {
+                if (!_processed.Add(normalized)) return;
+                _processedOrder.Enqueue(normalized);
+                while (_processedOrder.Count > _processedCapacity && _processedOrder.TryDequeue(out var oldest))
+                    _processed.Remove(oldest);
+            }
         }
 
         /// <summary>已处理键快照（供持久化；返回副本，调用方可安全跨线程持有）。</summary>

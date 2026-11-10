@@ -121,11 +121,43 @@ public static partial class EngineSurfaceBridge
         // 上一批若没人取走，重置会把它折成一条 loss 记录（见 ResetPendingDegradations），不静默蒸发。
         ResetPendingDegradations();
         var token = FrameTokenOf(request, items);
+        SharedSection? itemsSection = null;
+        SharedSection? frameSection = null;
+        MemoryMappedFile? oneShotItems = null;
+        MemoryMappedFile? textureMapping = null;
         try
         {
-            using var itemsMapping = WriteItems(items, out var itemsShm);
-            using var textureMapping = WriteTextureIfAny(request, out var textureShm, out var textureWidth, out var textureHeight);
-            var json = BuildRequest(request, token, itemsShm, items.Count, textureShm, textureWidth, textureHeight);
+            // 单卡路径（分层累加生效时逐卡调用）复用与批量入口同一套命名段池：
+            // items 段按条目数、输出帧段按 (w,h,单卡槽位)。池命中 ⇒ 只重写内容，不再每卡 CreateNew。
+            // “零新建”的前提：每帧卡数、每卡尺寸、每卡条目总数都不变；任一项变化各触发一次新建。
+            var itemsShm = string.Empty;
+            if (items.Count > 0)
+            {
+                itemsSection = AcquireItemsSection(items.Count);
+                if (itemsSection is not null && TryWriteSingleItems(itemsSection, items, out _))
+                {
+                    itemsShm = itemsSection.Name;
+                }
+                else
+                {
+                    // 池化段不可用（池满/尺寸不符/创建失败）⇒ 退回一次性段，正确性不受影响。
+                    if (itemsSection is not null)
+                    {
+                        ReleaseSection(_itemsSections, items.Count, itemsSection);
+                        itemsSection = null;
+                    }
+
+                    oneShotItems = WriteItems(items, out itemsShm);
+                }
+            }
+
+            textureMapping = WriteTextureIfAny(request, out var textureShm, out var textureWidth, out var textureHeight);
+
+            // 输出帧段：预建后引擎直接写进来，省掉引擎侧每帧一次发布段 CreateNew。
+            frameSection = AcquireFrameSection(
+                request.Width, request.Height, SingleFrameSlot, out var outputShm);
+            var json = BuildRequest(
+                request, token, itemsShm, items.Count, textureShm, textureWidth, textureHeight, outputShm);
             string? response;
             try
             {
@@ -166,7 +198,10 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
-            var rgba = ReadPixels(pixelsShm);
+            var rgba = frameSection is not null
+                       && string.Equals(pixelsShm, frameSection.Name, StringComparison.Ordinal)
+                ? ReadPixelsFromSection(frameSection)
+                : ReadPixels(pixelsShm);
             if (rgba is null || rgba.Length == 0)
             {
                 reason = SurfaceReasonCode.Of(SurfaceReason.PixelsUnreadable);
@@ -191,6 +226,20 @@ public static partial class EngineSurfaceBridge
         {
             reason = SurfaceReasonCode.Of(SurfaceReason.ResponseParseError) + ":" + ex.GetType().Name;
             return null;
+        }
+        finally
+        {
+            // 段必须活到端口调用返回（引擎按名字打开）；一次性的（池不可用）在这里释放。
+            if (itemsSection is not null) ReleaseSection(_itemsSections, items.Count, itemsSection);
+            if (frameSection is not null)
+            {
+                ReleaseSection(
+                    _frameSections, (request.Width, request.Height, SingleFrameSlot), frameSection,
+                    framePool: true);
+            }
+
+            oneShotItems?.Dispose();
+            textureMapping?.Dispose();
         }
     }
 
@@ -237,7 +286,7 @@ public static partial class EngineSurfaceBridge
 
     private static string BuildRequest(
         EngineSurfaceRequest request, string token, string itemsShm, int itemCount,
-        string textureShm, int textureWidth, int textureHeight)
+        string textureShm, int textureWidth, int textureHeight, string outputShm)
     {
         var light = request.Light;
         var builder = new StringBuilder(512);
@@ -250,6 +299,11 @@ public static partial class EngineSurfaceBridge
         builder.Append(",\"quality\":\"").Append(Escape(request.Quality)).Append('"');
         builder.Append(",\"itemsShm\":\"").Append(Escape(itemsShm)).Append('"');
         builder.Append(",\"itemCount\":").Append(itemCount);
+        if (!string.IsNullOrEmpty(outputShm))
+        {
+            // 预建输出段（与批量入口同一协议字段）：省掉引擎侧每帧一次发布段新建。
+            builder.Append(",\"outShm\":\"").Append(Escape(outputShm)).Append('"');
+        }
 
         AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
         AppendLightField(builder, light);
@@ -342,30 +396,66 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 已发布背景的命名段缓存上界：同一窗口同一时刻只需「当前 + 上一版本」两份。
-    /// 命中即复用 name 并**跳过逐像素换色**；未命中才从 (w,h) 池取缓冲、新建命名段。
+    /// 已发布背景的命名段缓存上界。
+    /// <para>
+    /// 键是 <c>(版本, 宽, 高, 裁片原点)</c>：分层开时一帧有 20 个不同裁片（各自的版本与裁片矩形），
+    /// 上界 2 会让它们每帧互相挤掉 ⇒ 稳态每帧重发 18 份内容逐字节相同的段。
+    /// 容量按「一帧裁片数 + 余量」给，仍是有界表（另有字节预算兜住大裁片）。
+    /// </para>
     /// </summary>
-    private const int BackdropCacheCapacity = 2;
+    private const int BackdropCacheCapacity = 32;
 
-    /// <summary>命中后至少静置该时长才允许淘汰，避免引擎仍在读时映射被释放。</summary>
-    private const long BackdropCacheEvictAgeMs = 2000;
+    /// <summary>背景段常驻字节预算：超出即按最久未用淘汰（禁让缓存随裁片尺寸膨胀）。</summary>
+    private const long BackdropCacheByteBudget = 32L * 1024 * 1024;
 
     private sealed class BackdropSection
     {
         public string Name = string.Empty;
         public MemoryMappedFile? Mapping;
         public long LastUseMs;
+        public int Length;
     }
 
     private static readonly object _backdropCacheGate = new();
-    private static readonly Dictionary<(long Version, int Width, int Height), BackdropSection> _backdropSections = new();
+    private static readonly Dictionary<(long Version, int Width, int Height, int X, int Y), BackdropSection>
+        _backdropSections = new();
     private static readonly Dictionary<(int Width, int Height), byte[]> _backdropBuffers = new();
+    private static long _backdropBytes;
 
     // 低频汇总（修前/修后同一计数器对比）；每 ≥1s 落一条。
     private static long _publishedSections;
     private static long _reusedSections;
     private static long _copiedBytes;
+    private static long _versionMisses;
+    private static long _cropMisses;
     private static long _lastTextureLogMs;
+
+    // 累计口径（不被低频日志的 Exchange 归零），供验收断言使用。
+    private static long _totalBackdropCreated;
+    private static long _totalBackdropBytes;
+    private static long _totalVersionMisses;
+    private static long _totalCropMisses;
+
+    /// <summary>背景命名段累计新建次数（稳态期望：只在版本集合或裁片键集合变化时增长）。</summary>
+    public static long BackdropSectionsCreated => Interlocked.Read(ref _totalBackdropCreated);
+
+    /// <summary>背景命名段累计拷贝字节数（验收口径：版本与裁片集合不变时，稳态每帧应为 0）。</summary>
+    public static long BackdropCopiedBytes => Interlocked.Read(ref _totalBackdropBytes);
+
+    /// <summary>累计“版本变了”导致的失效次数（内容真的变了，必须重发）。</summary>
+    public static long BackdropVersionMisses => Interlocked.Read(ref _totalVersionMisses);
+
+    /// <summary>累计“同版本、不同裁片键”导致的失效次数（缓存没覆盖住这块裁片）。</summary>
+    public static long BackdropCropMisses => Interlocked.Read(ref _totalCropMisses);
+
+    /// <summary>当前常驻背景段条数（验收口径：受 <see cref="BackdropCacheCapacity"/> 约束，不随帧数增长）。</summary>
+    public static int BackdropCacheCount
+    {
+        get
+        {
+            lock (_backdropCacheGate) return _backdropSections.Count;
+        }
+    }
 
     /// <summary>
     /// 把背景载荷写入共享内存（RGBA 直通）；无位图/已有 shm 名 ⇒ 不新建。
@@ -402,7 +492,9 @@ public static partial class EngineSurfaceBridge
             width = viewWidth;
             height = viewHeight;
             if (!IsTextureSizeValid(viewWidth, viewHeight)) return null;
-            return PublishBackdrop(backdrop.Version, viewWidth, viewHeight,
+            // 裁片键取视图在场坐标里的矩形：同版本不同裁片必须分键，否则会拿别的卡裁片喂本卡。
+            var bounds = backdropView.SourceBounds;
+            return PublishBackdrop(backdrop.Version, viewWidth, viewHeight, bounds.X, bounds.Y,
                 rgba => backdropView.CopyToRgba(rgba), out name);
         }
 
@@ -413,7 +505,8 @@ public static partial class EngineSurfaceBridge
             width = bitmapWidth;
             height = bitmapHeight;
             if (!IsTextureSizeValid(bitmapWidth, bitmapHeight)) return null;
-            return PublishBackdrop(backdrop.Version, bitmapWidth, bitmapHeight,
+            // 整张位图（旧裁片）没有裁片键：原点恒 0，同版本同尺寸即同一份内容。
+            return PublishBackdrop(backdrop.Version, bitmapWidth, bitmapHeight, 0, 0,
                 rgba => ReadBitmapRgba(bitmap, bitmapWidth, bitmapHeight, rgba), out name);
         }
 
@@ -421,14 +514,24 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 按 <c>(version,w,h)</c> 发布背景：命中 ⇒ 只回 name；未命中 ⇒ 池化缓冲 + 新建命名段 + 写一次。
-    /// 缓存有上界（<see cref="BackdropCacheCapacity"/>）且只淘汰静置 ≥ <see cref="BackdropCacheEvictAgeMs"/> 的条目。
+    /// 按 <c>(version,w,h,裁片原点)</c> 发布背景：命中 ⇒ 只回 name（跳过逐像素换色与拷贝）；
+    /// 未命中 ⇒ 池化缓冲 + 新建命名段 + 写一次。
+    /// <para>
+    /// 有界：条数 <see cref="BackdropCacheCapacity"/> + 字节 <see cref="BackdropCacheByteBudget"/>，
+    /// 超出按最久未用淘汰。淘汰不设静置时长是安全的——引擎在同一次同步调用里
+    /// <c>OpenExisting</c>→读→关，淘汰只可能发生在之后的调用，映射仍被本进程持有期间段名不会失效。
+    /// </para>
+    /// <para>
+    /// 失效原因分两类记账：<c>versionMiss</c>（版本变了 ⇒ 内容真的变了，必须重发）与
+    /// <c>cropMiss</c>（版本未变、只是裁片键不同 ⇒ 同版本另一块裁片）。两者混在一起会看不清
+    /// “到底是重算还是没缓存住”。
+    /// </para>
     /// </summary>
     private static MemoryMappedFile? PublishBackdrop(
-        long version, int width, int height, Action<byte[]> fill, out string name)
+        long version, int width, int height, int cropX, int cropY, Action<byte[]> fill, out string name)
     {
         name = string.Empty;
-        var key = (Version: version, Width: width, Height: height);
+        var key = (Version: version, Width: width, Height: height, X: cropX, Y: cropY);
         var length = checked(width * height * UiBackend.SurfacePixelFormat.BytesPerPixel);
 
         lock (_backdropCacheGate)
@@ -441,6 +544,26 @@ public static partial class EngineSurfaceBridge
                 Interlocked.Increment(ref _reusedSections);
                 LogTexturePublish(width, height);
                 return null;
+            }
+
+            // 未命中先定性：同版本还有别的条目 ⇒ 是裁片键不同；一个同版本条目都没有 ⇒ 版本变了。
+            var sameVersion = false;
+            foreach (var pair in _backdropSections)
+            {
+                if (pair.Key.Version != version) continue;
+                sameVersion = true;
+                break;
+            }
+
+            if (sameVersion)
+            {
+                Interlocked.Increment(ref _cropMisses);
+                Interlocked.Increment(ref _totalCropMisses);
+            }
+            else
+            {
+                Interlocked.Increment(ref _versionMisses);
+                Interlocked.Increment(ref _totalVersionMisses);
             }
 
             var rgba = RentBackdropBuffer(width, height, length);
@@ -458,6 +581,7 @@ public static partial class EngineSurfaceBridge
                 Name = SurfaceFrameContract.TextureShmPrefix + Environment.ProcessId + "_"
                        + Interlocked.Increment(ref _sequence),
                 LastUseMs = now,
+                Length = length,
             };
 
             try
@@ -474,9 +598,18 @@ public static partial class EngineSurfaceBridge
 
             Interlocked.Increment(ref _publishedSections);
             Interlocked.Add(ref _copiedBytes, length);
+            Interlocked.Increment(ref _totalBackdropCreated);
+            Interlocked.Add(ref _totalBackdropBytes, length);
 
-            // 有上界：腾不出静置槽位 ⇒ 本次用一次性映射（调用方释放），不挤掉可能在读的旧段。
-            if (_backdropSections.Count >= BackdropCacheCapacity && !TryEvictBackdrop(now))
+            // 有界：腾不出槽位（容量+字节预算都满足不了）⇒ 本次用一次性映射（调用方释放）。
+            while (_backdropSections.Count >= BackdropCacheCapacity
+                   || _backdropBytes + length > BackdropCacheByteBudget)
+            {
+                if (!TryEvictBackdrop()) break;
+            }
+
+            if (_backdropSections.Count >= BackdropCacheCapacity
+                || _backdropBytes + length > BackdropCacheByteBudget)
             {
                 name = section.Name;
                 var oneShot = section.Mapping;
@@ -485,41 +618,47 @@ public static partial class EngineSurfaceBridge
                 return oneShot;
             }
 
-            if (_backdropSections.Remove(key, out var stale)) stale.Mapping?.Dispose();
+            if (_backdropSections.Remove(key, out var stale))
+            {
+                stale.Mapping?.Dispose();
+                _backdropBytes -= stale.Length;
+            }
+
             _backdropSections[key] = section;
+            _backdropBytes += length;
             name = section.Name;
             LogTexturePublish(width, height);
             return null;
         }
     }
 
-    /// <summary>淘汰最久未用且静置够久的条目；没有可淘汰的 ⇒ false。</summary>
-    private static bool TryEvictBackdrop(long now)
+    /// <summary>淘汰最久未用的条目（LRU）；没有可淘汰的 ⇒ false。</summary>
+    private static bool TryEvictBackdrop()
     {
-        (long Version, int Width, int Height) oldestKey = default;
+        (long Version, int Width, int Height, int X, int Y) oldestKey = default;
         var oldestUse = long.MaxValue;
+        var found = false;
         foreach (var pair in _backdropSections)
         {
-            if (pair.Value.LastUseMs < oldestUse)
-            {
-                oldestUse = pair.Value.LastUseMs;
-                oldestKey = pair.Key;
-            }
+            if (pair.Value.LastUseMs >= oldestUse) continue;
+            oldestUse = pair.Value.LastUseMs;
+            oldestKey = pair.Key;
+            found = true;
         }
 
-        if (oldestUse == long.MaxValue || now - oldestUse < BackdropCacheEvictAgeMs) return false;
-        if (!_backdropSections.Remove(oldestKey, out var oldest)) return false;
+        if (!found || !_backdropSections.Remove(oldestKey, out var oldest)) return false;
         oldest.Mapping?.Dispose();
+        _backdropBytes -= oldest.Length;
         return true;
     }
 
-    /// <summary>按 (w,h) 池化像素缓冲（上界 4 组；超界整池丢弃，避免随窗口尺寸增长）。</summary>
+    /// <summary>按 (w,h) 池化像素缓冲（上界 8 组；超界整池丢弃，避免随窗口尺寸增长）。</summary>
     private static byte[] RentBackdropBuffer(int width, int height, int length)
     {
         var key = (Width: width, Height: height);
         if (_backdropBuffers.TryGetValue(key, out var buffer) && buffer.Length == length) return buffer;
 
-        if (_backdropBuffers.Count >= 4) _backdropBuffers.Clear();
+        if (_backdropBuffers.Count >= 8) _backdropBuffers.Clear();
         buffer = new byte[length];
         _backdropBuffers[key] = buffer;
         return buffer;
@@ -538,6 +677,9 @@ public static partial class EngineSurfaceBridge
             created = Interlocked.Exchange(ref _publishedSections, 0),
             reused = Interlocked.Exchange(ref _reusedSections, 0),
             copiedBytes = Interlocked.Exchange(ref _copiedBytes, 0),
+            // 失效原因分开记：versionMiss=版本变了（真该重发）/ cropMiss=同版本换了裁片键（缓存没覆盖住）。
+            versionMiss = Interlocked.Exchange(ref _versionMisses, 0),
+            cropMiss = Interlocked.Exchange(ref _cropMisses, 0),
             width,
             height,
             cached = _backdropSections.Count,

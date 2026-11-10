@@ -120,7 +120,8 @@ public sealed class LimitPolicyDocument
 
         void Ensure(string resource, int hard)
         {
-            if (rules.Any(r => r.Resource == resource && r.Scope == LimitScopeKind.Run)) return;
+            // E-12：只有「已声明的 run 级规则确实带硬阈值」才不兜底；hard=null 等于无上限，必须补。
+            if (rules.Any(r => r.Resource == resource && r.Scope == LimitScopeKind.Run && r.HardLimit is > 0)) return;
             rules.Add(new LimitRule(
                 Resource: resource,
                 Scope: LimitScopeKind.Run,

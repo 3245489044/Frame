@@ -28,6 +28,13 @@ namespace Share.SurfacePaint.Engine;
 /// **收益边界（必须随代码一起读）**：<c>20→1</c> 的调用合并只在「一次调用能装下多卡」时成立；
 /// 分层累加器生效时卡 N 的裁片依赖卡 N−1 的面，只能逐卡调用，此时只剩「段复用」收益，调用次数仍是 20。
 /// </para>
+/// <para>
+/// **“零新建”的前提（不是无条件结论）**：只有当**每帧卡数、每卡尺寸、每卡条目总数都不变**时，
+/// 两池才全命中、稳态 CreateNew 才是 0。任一项变化都会各触发一次 CreateNew：
+/// 卡数变化 ⇒ 新槽位（<c>(w,h,slot)</c> 未命中）；尺寸变化 ⇒ 新 <c>(w,h)</c>；
+/// 条目数变化 ⇒ 新 items 键。之后再回稳态仍为 0。若这三项每帧都变，池退化为一帧一建，
+/// 此时唯一还剩的保证是“有界、不泄漏”。单卡（分层开）路径用的是同一套池，前提相同。
+/// </para>
 /// </summary>
 public static partial class EngineSurfaceBridge
 {
@@ -39,6 +46,9 @@ public static partial class EngineSurfaceBridge
 
     /// <summary>输出帧段常驻内存上界：超出即淘汰最久未用（禁让命名段池变成泄漏）。</summary>
     private const long FrameSectionByteBudget = 32L * 1024 * 1024;
+
+    /// <summary>单卡路径的输出帧段槽位（与批量槽位 0..N−1 不重叠，避免两路互相挤段）。</summary>
+    private const int SingleFrameSlot = -1;
 
     private static long _batchCalls;
     private static long _batchCards;
@@ -55,6 +65,19 @@ public static partial class EngineSurfaceBridge
     private static long _loggedItemsReused;
     private static long _loggedFrameCreated;
     private static long _loggedFrameReused;
+    private static long _loggedPairReassigned;
+    private static long _loggedPairPending;
+    private static long _loggedPairDuplicates;
+
+    private static long _pairReassigned;
+    private static long _pairPending;
+    private static long _pairDuplicates;
+
+    /// <summary>按 token 改派到正确卡片的帧数（改前这些帧会被错卡取走）。</summary>
+    public static long PairReassigned => Interlocked.Read(ref _pairReassigned);
+
+    /// <summary>本批没有拿到自己那一帧的卡数（瞬态未就绪，由调用方退 CPU，绝不错卡）。</summary>
+    public static long PairPending => Interlocked.Read(ref _pairPending);
 
     /// <summary>批量入口调用次数（诊断/验收：分层关时应 ≈ 帧数）。</summary>
     public static long BatchCalls => Interlocked.Read(ref _batchCalls);
@@ -213,11 +236,14 @@ public static partial class EngineSurfaceBridge
 
             var builder = new StringBuilder(320 + count * 384);
             builder.Append("{\"v\":").Append(SurfaceFrameContract.Version).Append(",\"batch\":true,\"cards\":[");
+            // 逐卡 token 先算一次：既进请求，也作为回读配对键（禁事后按响应顺序认领）。
+            var tokens = new string[count];
             for (var i = 0; i < count; i++)
             {
                 var request = requests[start + i];
                 var items = request.Items ?? Array.Empty<SurfaceDrawItem>();
                 var token = FrameTokenOf(request, items);
+                tokens[i] = token;
 
                 // 背景段：按 (version,w,h) 复用（命中 ⇒ 只回名字，不新建、不换色）。
                 var textureMapping = WriteTextureIfAny(request, out var textureShm, out var textureWidth, out var textureHeight);
@@ -261,7 +287,7 @@ public static partial class EngineSurfaceBridge
                 return;
             }
 
-            ParseBatchResponse(response, requests, start, count, frameSections, frames, reasons, reports);
+            ParseBatchResponse(response, requests, start, count, frameSections, tokens, frames, reasons, reports);
         }
         catch (Exception ex)
         {
@@ -300,7 +326,7 @@ public static partial class EngineSurfaceBridge
 
     private static void ParseBatchResponse(
         string? response, IReadOnlyList<EngineSurfaceRequest> requests, int start, int count,
-        SharedSection?[] sections, EngineSurfaceFrame?[] frames, string[] reasons,
+        SharedSection?[] sections, string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons,
         EngineSelfReport?[] reports)
     {
         if (string.IsNullOrWhiteSpace(response))
@@ -333,7 +359,83 @@ public static partial class EngineSurfaceBridge
             reasons[start + index] = "batch-card-missing";
             Interlocked.Increment(ref _batchCardFailures);
         }
+
+        PairBatchFrames(tokens, frames, reasons, start, count);
     }
+
+    /// <summary>
+    /// 批内回读配对（按 token，不按响应顺序）。
+    /// <para>
+    /// 引擎响应里的 <c>frameToken</c> 是它**真正读出**的那一帧的 token（按提交序号记的），不一定等于
+    /// 本卡请求的 token。改前把像素按响应顺序塞进当前卡 ⇒ 一旦不是自己那一帧，就会停在别的卡的像素上。
+    /// 这里按 token 把像素发回它真正所属的那一卡；认领不到 ⇒ 该卡本帧无面（<c>frame-not-ready</c>，
+    /// 瞬态、不记失败），由调用方退 CPU —— **宁可退 CPU，也不许显示别的卡的像素**。
+    /// </para>
+    /// <para>
+    /// 不做跨调用暂存：回读已改成“有界等待本帧拷贝完成”，正常路径每张卡拿到的就是自己那一帧；
+    /// 再在客户端补一层“旧帧暂存”会与设备侧判据重复，两处结论打架。
+    /// </para>
+    /// </summary>
+    private static void PairBatchFrames(
+        string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons, int start, int count)
+    {
+        Dictionary<string, EngineSurfaceFrame>? quarantined = null;
+        for (var i = 0; i < count; i++)
+        {
+            var frame = frames[start + i];
+            if (frame is null) continue;
+            if (frame.FrameToken.Length == 0
+                || string.Equals(frame.FrameToken, tokens[i], StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            frames[start + i] = null;
+            quarantined ??= new Dictionary<string, EngineSurfaceFrame>(StringComparer.Ordinal);
+            if (quarantined.TryAdd(frame.FrameToken, frame))
+            {
+                Interlocked.Increment(ref _pairReassigned);
+            }
+            else
+            {
+                // 同 token 已在队：同内容多卡 ⇒ 像素逐字节相同，多出来的一份直接丢。
+                Interlocked.Increment(ref _pairDuplicates);
+            }
+        }
+
+        if (quarantined is null)
+        {
+            // 全部 token 都对上（稳态）：不产生任何额外开销，也不改原因码。
+            return;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            // 只有「这帧本来就可能到、只是还没配到」的卡才补帧；真实故障（device-lost/engine-error…）保留原归因。
+            if (frames[start + i] is not null || !IsPairFillable(reasons[start + i])) continue;
+
+            var filledFromFailure = !string.IsNullOrEmpty(reasons[start + i]);
+            if (!quarantined.Remove(tokens[i], out var matched)) continue;
+
+            frames[start + i] = matched;
+            reasons[start + i] = string.Empty;
+            if (filledFromFailure) Interlocked.Decrement(ref _batchCardFailures);
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            if (frames[start + i] is not null || !IsPairFillable(reasons[start + i])) continue;
+            // 引擎已报瞬态未就绪 ⇒ 保持原码；否则补成同一个瞬态码（不回退成“失败”）。
+            if (string.IsNullOrEmpty(reasons[start + i])) reasons[start + i] = "frame-not-ready";
+            Interlocked.Increment(ref _pairPending);
+        }
+    }
+
+    /// <summary>可以被「按 token 补帧」覆盖的原因：只限瞬态未就绪/响应少卡，真实故障不动。</summary>
+    private static bool IsPairFillable(string reason)
+        => string.IsNullOrEmpty(reason)
+           || string.Equals(reason, "frame-not-ready", StringComparison.Ordinal)
+           || string.Equals(reason, "batch-card-missing", StringComparison.Ordinal);
 
     private static void ParseCard(
         JsonElement card, EngineSurfaceRequest request, SharedSection? section,
@@ -581,6 +683,52 @@ public static partial class EngineSurfaceBridge
         }
     }
 
+    /// <summary>单卡路径复用 items 段：只写一张卡的条目（按条目数池化，与批量入口同一张表）。</summary>
+    private static bool TryWriteSingleItems(
+        SharedSection section, IReadOnlyList<SurfaceDrawItem> items, out string error)
+    {
+        error = string.Empty;
+        var total = items.Count;
+        if (section.Mapping is null
+            || section.Length < SurfaceFrameContract.HeaderSize + total * SurfaceFrameContract.ItemSize)
+        {
+            error = SurfaceReasonCode.Of(SurfaceReason.ItemOverflow);
+            return false;
+        }
+
+        try
+        {
+            using var view = section.Mapping.CreateViewAccessor(0, section.Length, MemoryMappedFileAccess.Write);
+            var header = new SurfaceDrawHeader
+            {
+                Magic = SurfaceFrameContract.DrawMagic,
+                Version = SurfaceFrameContract.Version,
+                ItemSize = SurfaceFrameContract.ItemSize,
+                Count = total,
+                Dpi = 96,
+            };
+            view.Write(0, ref header);
+            if (total == 0) return true;
+
+            var buffer = ArrayPool<SurfaceDrawItem>.Shared.Rent(total);
+            try
+            {
+                for (var i = 0; i < total; i++) buffer[i] = items[i];
+                view.WriteArray(SurfaceFrameContract.HeaderSize, buffer, 0, total);
+                return true;
+            }
+            finally
+            {
+                ArrayPool<SurfaceDrawItem>.Shared.Return(buffer);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = SurfaceReasonCode.Of(SurfaceReason.PixelsUnreadable) + ":" + ex.GetType().Name;
+            return false;
+        }
+    }
+
     /// <summary>从自建输出段读像素（段由本进程持有，无需 OpenExisting）。</summary>
     private static byte[]? ReadPixelsFromSection(SharedSection section)
     {
@@ -622,6 +770,9 @@ public static partial class EngineSurfaceBridge
         var itemsReused = Interlocked.Read(ref _itemsSectionsReused);
         var frameCreated = Interlocked.Read(ref _frameSectionsCreated);
         var frameReused = Interlocked.Read(ref _frameSectionsReused);
+        var pairReassigned = Interlocked.Read(ref _pairReassigned);
+        var pairPending = Interlocked.Read(ref _pairPending);
+        var pairDuplicates = Interlocked.Read(ref _pairDuplicates);
 
         SurfaceCompatLog.Log("engine.batch", new
         {
@@ -633,6 +784,10 @@ public static partial class EngineSurfaceBridge
             frameCreated = frameCreated - Interlocked.Exchange(ref _loggedFrameCreated, frameCreated),
             frameReused = frameReused - Interlocked.Exchange(ref _loggedFrameReused, frameReused),
             cardFailures = failures - Interlocked.Exchange(ref _loggedCardFailures, failures),
+            // 回读配对读数：改派（改前错卡的帧数）/本批还没拿到自己帧的卡/同内容重复。
+            pairReassigned = pairReassigned - Interlocked.Exchange(ref _loggedPairReassigned, pairReassigned),
+            pairPending = pairPending - Interlocked.Exchange(ref _loggedPairPending, pairPending),
+            pairDuplicates = pairDuplicates - Interlocked.Exchange(ref _loggedPairDuplicates, pairDuplicates),
         });
     }
 }

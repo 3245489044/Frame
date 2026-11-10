@@ -382,25 +382,20 @@ function Get-ConstraintLevelingUsingEdges {
     $fileUsings = @{}
     $fileLevel = @{}
 
+    $usingRx = [regex]::new('(?m)^\s*using\s+(?:static\s+)?(?:[A-Za-z_][\w]*\s*=\s*)?([A-Za-z_][\w\.]*)\s*;')
+    $nsRx = [regex]::new('(?m)^\s*namespace\s+([A-Za-z_][\w\.]*)')
+
     foreach ($rel in $files) {
         $level = Resolve-ConstraintLevel -Spec $Spec -Path $rel
         $fileLevel[$rel] = $level
         $full = Join-Path $Spec.Root ($rel -replace '/', '\')
-        $lines = @(Get-Content -LiteralPath $full -Encoding UTF8 -ErrorAction SilentlyContinue)
+        $text = [System.IO.File]::ReadAllText($full)
         $usings = New-Object System.Collections.Generic.List[string]
-        $ns = ''
-        foreach ($line in $lines) {
-            if ($line -match '^\s*using\s+(?:static\s+)?(?:[A-Za-z_][\w]*\s*=\s*)?([A-Za-z_][\w\.]*(?:\.[A-Za-z_][\w]*)*)\s*;') {
-                $usings.Add($Matches[1])
-                continue
-            }
-            if ($line -match '^\s*namespace\s+([A-Za-z_][\w\.]*)') {
-                $ns = $Matches[1]
-                break
-            }
-        }
+        foreach ($m in $usingRx.Matches($text)) { $usings.Add($m.Groups[1].Value) }
         $fileUsings[$rel] = $usings
-        if ($ns -ne '') {
+        $nsM = $nsRx.Match($text)
+        if ($nsM.Success) {
+            $ns = $nsM.Groups[1].Value
             $dir = $rel
             if ($dir.Contains('/')) { $dir = $dir.Substring(0, $dir.LastIndexOf('/')) } else { $dir = '' }
             if (-not $nsIndex.ContainsKey($ns)) { $nsIndex[$ns] = New-Object System.Collections.Generic.List[string] }

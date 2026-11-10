@@ -128,15 +128,20 @@ public static class SurfaceEngineFramePump
         var dpi = viewport.Dpi > 0 ? viewport.Dpi : 96;
 
         // L-5：帧光签名必须与进程内唯一光帧一致；不一致 ⇒ 显式记账（以 registry 为准，不静默）。
+        // 同源比较（E3）：请求侧签名可能来自帧的 Signature（含时间桶）或 StableSignature（不含时间桶），
+        // 二者都代表「同一帧」；只比 StableSignature 会让每帧恒不等（门禁永久红并污染真实降级归因）。
+        // 口径与 SurfaceFrameComposer 的跨帧回采样判据一致。
         var registryFrame = SurfaceLightRegistry.Current;
         if (light is SurfaceLightState lightState && lightState.HasValue && registryFrame is not null
+            && lightState.LightSignature != registryFrame.Signature
             && lightState.LightSignature != registryFrame.StableSignature)
         {
             LastReason = "light-frame-mismatch";
             log?.Write("surface.light.mismatch", new
             {
                 request = lightState.LightSignature,
-                registry = registryFrame.StableSignature,
+                registry = registryFrame.Signature,
+                stable = registryFrame.StableSignature,
                 content = contentToken,
             });
         }

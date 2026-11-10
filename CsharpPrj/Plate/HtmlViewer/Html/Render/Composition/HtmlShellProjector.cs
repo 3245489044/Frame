@@ -146,13 +146,14 @@ public static class HtmlShellProjector
             bubbleHtml.Append(UiFragmentWriter.Serialize(section.Root));
 
         // 元素级材质下沉：气泡/卡片的统一承载点。无内容不产出空卡（禁空壳）。
-        // B1：卡片材质类取自当前档位解析结果（回退旧字面量，避免未装配时无类可挂）。
-        var cardClass = materialClassForSlot?.Invoke("panel_surface");
-        if (string.IsNullOrWhiteSpace(cardClass)) cardClass = "material-panel_card";
+        // 材质类唯一来源 = 语义槽 → 当前档材质（F1：不再写字面量兜底，避免类名与档位漂移）；
+        // 未解析 ⇒ 只有 data-surface 属性（属性与类同出这一处决策，两条通道不可能各说一套）。
+        var cardClass = materialClassForSlot?.Invoke("panel_surface") ?? string.Empty;
         var bubbleFragment = bubbleHtml.Length == 0
             ? UiMarkup.Empty
             : UiMarkup.Trusted(
-                "<div class=\"" + cardClass + "\" data-surface=\"panel_surface\">" + bubbleHtml + "</div>");
+                "<div" + (cardClass.Length == 0 ? string.Empty : " class=\"" + cardClass + "\"")
+                + " data-surface=\"panel_surface\">" + bubbleHtml + "</div>");
         var mainInner = new StringBuilder();
         foreach (var container in containers)
         {
@@ -255,22 +256,26 @@ public static class HtmlShellProjector
         IReadOnlyList<UiViewContainer> containers,
         UiShellSlots shellSlots,
         IReadOnlyDictionary<string, UiMarkup> containerContents,
-        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null)
-        => ComposeContentNodes(containers, shellSlots, containerContents, markup)
+        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
+        Func<string, string>? materialClassForSlot = null)
+        => ComposeContentNodes(containers, shellSlots, containerContents, markup, materialClassForSlot)
             .ToDictionary(static pair => pair.Key, static pair => UiFragmentWriter.Serialize(pair.Value), StringComparer.Ordinal);
 
     /// <summary>
     /// 容器内容装配（**节点出口**，唯一实现）：<c>containers[] × 壳槽 × 按容器键内容 ⇒ 容器键 → 节点</c>。
     /// <para><b>唯一判定层</b>：受信片段在本边界一次 <see cref="HtmlNodeParser.Parse"/> 收敛为真元素 + 纯文本，
     /// 树中不再出现 <see cref="UiNode.Raw"/> 节点 ⇒ 下游任何通道都不可能把 HTML 串当文本物化。</para>
-    /// <para>仅带 <see cref="SurfaceContainerMarkup"/> 的容器外套结构 <c>&lt;tag&gt;</c> 节点（属性序 = class → data-name → data-*）。</para>
+    /// <para>仅带 <see cref="SurfaceContainerMarkup"/> 的容器外套结构 <c>&lt;tag&gt;</c> 节点（属性序 = class → data-name → data-surface → data-*）。</para>
+    /// <para>材质身份（F1 单源）：与 <see cref="RenderContainerShell"/> 同一套「语义槽 → 当前档材质类」解析，
+    /// 元素上同时落 <c>class="material-*"</c> 与 <c>data-surface</c>；类不再由结构标记另算一遍。</para>
     /// <para>槽位取值只经 <see cref="ShellSlotValue"/>（与 <see cref="RenderContainerShell"/> 同源）⇒ 两条路径不可能分叉。</para>
     /// </summary>
     public static IReadOnlyDictionary<string, UiNode> ComposeContentNodes(
         IReadOnlyList<UiViewContainer> containers,
         UiShellSlots shellSlots,
         IReadOnlyDictionary<string, UiMarkup>? containerContents,
-        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null)
+        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
+        Func<string, string>? materialClassForSlot = null)
     {
         ArgumentNullException.ThrowIfNull(containers);
         ArgumentNullException.ThrowIfNull(shellSlots);
@@ -294,7 +299,7 @@ public static class HtmlShellProjector
             // 一次解析（B）：装配边界即唯一判定层；之后只搬运节点（RawText 不再跨进程）。
             var parsed = HtmlNodeParser.Parse(value.Html, preserveWhitespace: true);
             composed[container.Key] = markup is not null && markup.TryGetValue(container.Key, out var structure)
-                ? WrapNode(container.Key, parsed, structure)
+                ? WrapNode(container.Key, parsed, structure, SurfaceSlotOf(slot), materialClassForSlot)
                 : parsed;
         }
 
@@ -320,7 +325,8 @@ public static class HtmlShellProjector
             new MarkupAttrBatch().Class("shell-title", "shell-title").Name(key).Data("degrade", "slot-undeclared"),
             UiMarkup.Trusted(inner));
 
-    private static UiNode WrapNode(string key, UiNode content, SurfaceContainerMarkup? structure)
+    private static UiNode WrapNode(
+        string key, UiNode content, SurfaceContainerMarkup? structure, string surfaceSlot, Func<string, string>? materialClassForSlot)
     {
         var tag = string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag;
         // 类名去重：声明类若已含 region（如 "region panel"）不得拼成 "region region panel"。
@@ -330,12 +336,17 @@ public static class HtmlShellProjector
             tokens.AddRange(structure.Class.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         }
 
+        // 材质身份单源：类与 data-surface 由同一个语义槽一次性决定（F1）；解析不到就不挂类，绝不用字面量兜底。
+        var materialClass = surfaceSlot.Length == 0 ? string.Empty : materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
+        if (materialClass.Length != 0) tokens.Add(materialClass);
+
         var cssClass = string.Join(" ", tokens.Distinct(StringComparer.Ordinal));
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["class"] = cssClass,
             ["data-name"] = key,
         };
+        if (surfaceSlot.Length != 0) attributes["data-surface"] = surfaceSlot;
         if (structure is not null)
         {
             foreach (var pair in structure.Attributes) attributes["data-" + pair.Key] = pair.Value;

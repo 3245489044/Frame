@@ -22,10 +22,8 @@ public static class SurfaceMarkupProjection
             var tag = container.Structure.TryGetValue("tag", out var rawTag) && rawTag.Length > 0 ? rawTag : "div";
             var classes = new List<string>();
             if (container.Structure.TryGetValue("cls", out var cls) && cls.Length > 0) classes.Add(cls);
-            foreach (var material in container.Materials.Values)
-            {
-                classes.Add(CssSurfaceProjector.ClassName(material.FallbackUsed ?? material.MaterialId));
-            }
+            // 材质类不在此处生成（F1 单源）：容器级「所有槽的材质类」会与元素实际声明的语义槽对不上，
+            // 形成第二条身份通道。材质类一律经 ClassForSlot(语义槽) 由元素发射点注入。
 
             var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
             if (container.Structure.TryGetValue("attrs", out var rawAttrs) && rawAttrs.Length > 0)

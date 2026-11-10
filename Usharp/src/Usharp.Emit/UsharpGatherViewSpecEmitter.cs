@@ -88,8 +88,6 @@ public static class UsharpGatherViewSpecEmitter
                     ["domain"] = UsharpRecordJson.Str(body, "domain", string.Empty),
                     ["scope"] = UsharpRecordJson.Str(body, "scope", string.Empty),
                 };
-                var cost = UsharpRecordJson.StrOrNull(body, "cost");
-                if (cost is not null) node["cost"] = cost;
                 if (UsharpRecordJson.Bool(body, "reusable", false)) node["reusable"] = true;
                 ((JsonArray)view["needs"]!).Add(node);
             }
@@ -100,7 +98,6 @@ public static class UsharpGatherViewSpecEmitter
                 {
                     ["name"] = UsharpRecordJson.Str(body, "name", string.Empty),
                     ["kind"] = UsharpRecordJson.Str(body, "kind", string.Empty),
-                    ["retention"] = UsharpRecordJson.Str(body, "retention", "contextual"),
                     ["crit"] = UsharpRecordJson.Str(body, "crit", "micro"),
                 };
                 var recompute = UsharpRecordJson.StrOrNull(body, "recompute");

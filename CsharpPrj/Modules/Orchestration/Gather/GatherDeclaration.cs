@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Modules.Gather;
@@ -23,6 +24,7 @@ public enum GatherDeclKind
 /// <summary>
 /// 一条受控声明（统一的声明事实载体）：<see cref="GatherDeclKind"/> 决定必填字段。
 /// <para>约束（<see cref="GatherSchema"/>）：名字受控、Kind 必填字段齐备、同名同 Kind 禁重。</para>
+/// <para>纪律：<c>cost</c> / <c>retention</c> 已删除（全链路无读取点，禁止只登记不生效的字段）。</para>
 /// </summary>
 public sealed record GatherDecl(
     GatherDeclKind Kind,
@@ -33,7 +35,6 @@ public sealed record GatherDecl(
     string? Crit = null,
     string? Recompute = null,
     IReadOnlyList<string>? Deps = null,
-    GatherCostClass Cost = GatherCostClass.Low,
     bool Reusable = false);
 
 /// <summary>
@@ -53,6 +54,16 @@ public static class GatherSchema
 
     /// <summary>框架持有的变量（宿主禁自建同名状态）——快照缓存与变更作用域由框架单点持有。</summary>
     public static readonly string[] FrameworkVariables = { "snapshot-cache", "changed-scopes" };
+
+    /// <summary>
+    /// 产物语义类目的**闭集**（<c>kind</c>）：运行期不据此分派，但必须落在已知类目内，
+    /// 否则声明面会积累"自造 kind"的死字段（B6：kind 必须发射为判断）。
+    /// </summary>
+    public static readonly string[] ProduceKinds =
+    {
+        "dom-region", "node-batch", "snapshot", "declaration", "report",
+        "ui-surface", "carrier-artifact", "bitmap-frame", "window-frame",
+    };
 
     private static readonly Regex NameRegex = new(NamePattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -112,6 +123,12 @@ public static class GatherSchema
                     if (decl.Crit == "macro" && string.IsNullOrWhiteSpace(decl.Recompute))
                     {
                         issues.Add($"[D5] Produce '{decl.Name}' 为 crit:macro 但缺 recompute");
+                    }
+
+                    if (!ProduceKinds.Contains(decl.Type ?? string.Empty, StringComparer.Ordinal))
+                    {
+                        issues.Add(
+                            $"[D10] Produce '{decl.Name}' 的 kind='{decl.Type}' 非法（∈ {string.Join("|", ProduceKinds)}）");
                     }
 
                     break;

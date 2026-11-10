@@ -473,7 +473,6 @@ public static class GatherSpecLoader
                 needs.Add(new GatherNeedSpec(
                     ReadText(needNode["domain"]) ?? string.Empty,
                     ReadText(needNode["scope"]) ?? string.Empty,
-                    ReadCost(needNode["cost"]),
                     ReadBool(needNode["reusable"])));
             }
         }
@@ -490,8 +489,7 @@ public static class GatherSpecLoader
 
                 produces.Add(new GatherProduceSpec(
                     ReadText(produceNode["name"]) ?? string.Empty,
-                    ReadText(produceNode["kind"]) ?? "dom-region",
-                    ReadText(produceNode["retention"]) ?? "contextual",
+                    ReadText(produceNode["kind"]) ?? string.Empty,
                     ReadText(produceNode["crit"]) ?? "micro",
                     ReadText(produceNode["recompute"])));
             }
@@ -615,14 +613,6 @@ public static class GatherSpecLoader
         }
 
         return result;
-    }
-
-    private static GatherCostClass ReadCost(JsonNode? node)
-    {
-        var text = ReadText(node);
-        return string.Equals(text, "high", StringComparison.OrdinalIgnoreCase)
-            ? GatherCostClass.High
-            : GatherCostClass.Low;
     }
 
     private static bool ReadBool(JsonNode? node)

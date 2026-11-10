@@ -79,6 +79,7 @@ var host = new ConsoleCommandHost(Usage)
         if (emitted.Json is null)
         {
             Console.Error.WriteLine($"gather-views 不可产出：errors={emitted.Errors}");
+            WriteErrorDiagnostics(emitted.Diagnostics);
             return ConsoleCommandHost.ExitFailed;
         }
 
@@ -92,6 +93,7 @@ var host = new ConsoleCommandHost(Usage)
         if (emitted.Json is null)
         {
             Console.Error.WriteLine($"field-vocabulary 不可产出：errors={emitted.Errors}");
+            WriteErrorDiagnostics(emitted.Diagnostics);
             return ConsoleCommandHost.ExitFailed;
         }
 
@@ -133,6 +135,7 @@ var host = new ConsoleCommandHost(Usage)
         if (emitted.Json is null)
         {
             Console.Error.WriteLine($"surface-map 不可产出：errors={emitted.Errors}");
+            WriteErrorDiagnostics(emitted.Diagnostics);
             return ConsoleCommandHost.ExitFailed;
         }
 

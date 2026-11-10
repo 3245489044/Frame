@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Modules.CapabilityResolution;
+using Modules.Gather;
 using Plate.JsonMethod.Utilities;
 using ValidationFramework.Declaration;
 
@@ -308,8 +309,23 @@ public static class ViewCompiler
             return ViewPlanTable.Empty;
         }
 
-        JsonElement? gatherRoot = null;
-        if (TryParse(gatherJson, "gather", null, out var gather)) gatherRoot = gather;
+        // B5：extends 折叠语义单源 = GatherSpecLoader（与 Agent 侧同一实现）；禁在本类另写「遇 stages 即返回」的浅折叠。
+        GatherSpecSet? gatherSpecs = null;
+        if (!string.IsNullOrWhiteSpace(gatherJson))
+        {
+            try
+            {
+                gatherSpecs = GatherSpecLoader.LoadFromText(gatherJson, "gather-views.generated.json");
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"[V3] gather 声明装载失败：{ex.Message}");
+            }
+        }
+        else
+        {
+            errors.Add("[V3] gather 声明缺失（视图的 stages 无法解析）");
+        }
 
         foreach (var entry in views.EnumerateArray())
         {
@@ -348,7 +364,7 @@ public static class ViewCompiler
             }
 
             var gatherView = ReadString(entry, "gatherView") ?? view;
-            var stages = ResolveStages(gatherRoot, gatherView, view!, errors);
+            var stages = ResolveStages(gatherSpecs, gatherView, view!, errors);
 
             result[view!] = new ViewPlanRow(
                 view!,
@@ -364,37 +380,18 @@ public static class ViewCompiler
     }
 
     private static IReadOnlyList<ViewStage> ResolveStages(
-        JsonElement? gatherRoot, string? gatherView, string view, List<string> errors)
+        GatherSpecSet? gatherSpecs, string? gatherView, string view, List<string> errors)
     {
-        if (gatherRoot is not { } root || string.IsNullOrWhiteSpace(gatherView)) return Array.Empty<ViewStage>();
-        if (!root.TryGetProperty("views", out var views) || views.ValueKind != JsonValueKind.Object)
+        if (gatherSpecs is null || string.IsNullOrWhiteSpace(gatherView)) return Array.Empty<ViewStage>();
+        if (gatherSpecs.Find(gatherView!) is not { } spec)
         {
-            errors.Add($"[V3] gather 声明缺 views（视图 {view} 的 stages 无法解析）");
+            errors.Add($"[V3] gather 视图 {gatherView} 未声明（视图 {view} 的 stages 无法解析）");
             return Array.Empty<ViewStage>();
         }
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var current = gatherView;
-        while (!string.IsNullOrWhiteSpace(current) && seen.Add(current!))
-        {
-            if (!views.TryGetProperty(current!, out var spec) || spec.ValueKind != JsonValueKind.Object) break;
-            if (spec.TryGetProperty("stages", out var stages) && stages.ValueKind == JsonValueKind.Array)
-            {
-                return stages.EnumerateArray()
-                    .Where(static s => s.ValueKind == JsonValueKind.Object)
-                    .Select(static s => new ViewStage(
-                        ReadString(s, "name") ?? string.Empty,
-                        ReadStringArray(s, "needs"),
-                        ReadStringArray(s, "deps"),
-                        ReadStringArray(s, "sections")))
-                    .ToArray();
-            }
-
-            current = ReadString(spec, "extends");
-        }
-
-        errors.Add($"[V3] gather 视图 {gatherView} 无 stages 且无 extends 可解析（视图 {view}）");
-        return Array.Empty<ViewStage>();
+        return spec.Stages
+            .Select(static stage => new ViewStage(stage.Name, stage.Needs, stage.Deps, stage.Sections))
+            .ToArray();
     }
 
     // ---------- 交叉校验 ----------

@@ -129,7 +129,6 @@ public sealed class CompositeGatherModule : IGatherModule
                     declaration.Name,
                     declaration.Scope ?? string.Empty,
                     declaration.Location ?? string.Empty,
-                    declaration.Cost,
                     declaration.Reusable);
                 break;
 
@@ -143,7 +142,6 @@ public sealed class CompositeGatherModule : IGatherModule
                 builder.Produce(
                     declaration.Name,
                     declaration.Type ?? string.Empty,
-                    declaration.Location ?? string.Empty,
                     declaration.Crit ?? string.Empty,
                     declaration.Recompute);
                 break;

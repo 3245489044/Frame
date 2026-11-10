@@ -5,16 +5,9 @@ using System.Collections.Generic;
 
 namespace Modules.Gather;
 
-/// <summary>取数成本档（界判据见领域声明面；本层只承载枚举，零 UI 依赖）。</summary>
-public enum GatherCostClass
-{
-    Low = 0,
-    High = 1,
-}
-
 /// <summary>
 /// 聚拢声明集（<c>Config\gather\*.json</c> 的强类型视图）—— 一个文件承载多视图声明。
-/// <para>纪律：本类型只承载**数据**（Need / Stage / Produce），不含取数与判定；执行归 <see cref="GatherHub"/>。</para>
+/// <para>纪律：本类型只承载**数据**（Need / Stage / Produce），不含取数与判定；执行归 <see cref="GatherSession"/>。</para>
 /// </summary>
 public sealed record GatherSpecSet(string Schema, IReadOnlyDictionary<string, GatherViewSpec> Views)
 {
@@ -24,10 +17,11 @@ public sealed record GatherSpecSet(string Schema, IReadOnlyDictionary<string, Ga
 }
 
 /// <summary>
-/// 一个数据需求（四元契约的 Need）：域 + 作用域 + 成本档 + 是否可跨拍复用。
+/// 一个数据需求（四元契约的 Need）：域 + 作用域 + 是否可跨拍复用。
 /// <para><see cref="Scope"/> 参与复用键 <c>(Domain, Scope)</c>，避免跨作用域影子缓存。</para>
+/// <para>纪律：<c>cost</c> 已删除（全链路无读取点，"只登记不生效"的字段不得留在声明面）。</para>
 /// </summary>
-public sealed record GatherNeedSpec(string Domain, string Scope, GatherCostClass Cost = GatherCostClass.Low, bool Reusable = false);
+public sealed record GatherNeedSpec(string Domain, string Scope, bool Reusable = false);
 
 /// <summary>
 /// 一个聚拢阶段（四元契约的 Stage）：需要哪些 need + 依赖哪些阶段。
@@ -41,12 +35,12 @@ public sealed record GatherStageSpec(
 
 /// <summary>
 /// 一个产物声明（四元契约的 Produce）：出口闭合的判据载体。
-/// <para><see cref="Crit"/> ∈ {micro, macro}；<c>macro</c> 必须带 <see cref="Recompute"/>（机械复算命令）。</para>
+/// <para><see cref="Crit"/> ∈ {micro, macro}；<c>macro</c> 必须带 <see cref="Recompute"/>（机械复算命令，由门禁执行）。</para>
+/// <para><see cref="Kind"/> 为受控闭集（<see cref="GatherSchema.ProduceKinds"/>）：运行期无分派，但必须是已知语义类目。</para>
 /// </summary>
 public sealed record GatherProduceSpec(
     string Name,
     string Kind,
-    string Retention,
     string Crit,
     string? Recompute = null);
 

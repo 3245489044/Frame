@@ -289,8 +289,10 @@ public static class DeclaredBundleBuilder
         var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("gather", configRoot));
         var compilation = UsharpCompilationHost.Shared.Resolve(closure);
         var emitted = UsharpGatherViewSpecEmitter.Emit(compilation);
-        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, errors, emitted.Diagnostics);
+        var diagnostics = compilation.Errors.Concat(emitted.Diagnostics).ToArray();
+        var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        // 闸A（声明面编译）有错 ⇒ 不得产出：否则门禁只打印 errors=N 却落盘半成品。
+        return (errors > 0 ? null : emitted.Json, errors, diagnostics);
     }
 
     /// <summary>由 <c>Config\nodes</c> 闭包构建字段词表（field-vocabulary-v1）。</summary>
@@ -302,8 +304,9 @@ public static class DeclaredBundleBuilder
         var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("core", configRoot));
         var compilation = UsharpCompilationHost.Shared.Resolve(closure);
         var emitted = UsharpFieldVocabularyEmitter.Emit(compilation);
-        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, errors, emitted.Diagnostics);
+        var diagnostics = compilation.Errors.Concat(emitted.Diagnostics).ToArray();
+        var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        return (errors > 0 ? null : emitted.Json, errors, diagnostics);
     }
 
     /// <summary>由 <c>Config\ui</c> 闭包构建载体映射（surface-map-v1）。</summary>
@@ -315,8 +318,9 @@ public static class DeclaredBundleBuilder
         var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("ui", configRoot));
         var compilation = UsharpCompilationHost.Shared.Resolve(closure);
         var emitted = UsharpSurfaceMapEmitter.Emit(compilation);
-        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, errors, emitted.Diagnostics);
+        var diagnostics = compilation.Errors.Concat(emitted.Diagnostics).ToArray();
+        var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        return (errors > 0 ? null : emitted.Json, errors, diagnostics);
     }
 
     /// <summary>由 <c>Config\ui</c> 闭包构建 UI 个性化程序（ui-v1：token/slot/skin/part 单一产物）。</summary>

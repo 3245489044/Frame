@@ -165,7 +165,7 @@ public sealed class GatherHub
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(view);
-        var ordered = Order(view);
+        var ordered = OrderStages(view);
         var results = new List<GatherStageResult>(ordered.Count);
         foreach (var stage in ordered)
         {
@@ -191,6 +191,19 @@ public sealed class GatherHub
 
     /// <summary>丢弃上拍快照（作用域切换 / 强制刷新）。</summary>
     public void Reset() => _snapshot.Clear();
+
+    /// <summary>
+    /// 继承上拍快照（同模块重新声明/重新装配后仍复用未变更域）。
+    /// <para>仅供 <see cref="GatherSession"/> 的 rebind 路径使用；跨视图复制快照视为缺陷。</para>
+    /// </summary>
+    internal void ImportSnapshotFrom(GatherHub source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        foreach (var pair in source._snapshot)
+        {
+            _snapshot[pair.Key] = pair.Value;
+        }
+    }
 
     private (string Domain, string Scope) CacheKey(GatherNeedSpec need)
         => CrossScope ? ("*", need.Domain) : (need.Domain, need.Scope);
@@ -219,8 +232,13 @@ public sealed class GatherHub
         return null;
     }
 
-    private static IReadOnlyList<GatherStageSpec> Order(GatherViewSpec view)
+    /// <summary>
+    /// 阶段图拓扑序（**唯一排序实现**）：缺 deps 顶点 / 成环 ⇒ 抛（装配期判据，禁运行期半途）。
+    /// </summary>
+    public static IReadOnlyList<GatherStageSpec> OrderStages(GatherViewSpec view)
     {
+        ArgumentNullException.ThrowIfNull(view);
+
         var byName = new Dictionary<string, GatherStageSpec>(StringComparer.Ordinal);
         var indegree = new Dictionary<string, int>(StringComparer.Ordinal);
         var dependents = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -238,7 +256,8 @@ public sealed class GatherHub
             {
                 if (!byName.ContainsKey(dep))
                 {
-                    continue; // 装载期已判红；这里不重复裁决
+                    throw new GatherClosureViolationException(
+                        $"视图 '{view.View}' 的阶段 '{stage.Name}' 依赖未声明阶段 '{dep}'（deps 只能指向已声明 stage）");
                 }
 
                 indegree[stage.Name]++;
@@ -274,7 +293,7 @@ public sealed class GatherHub
 
         if (ordered.Count != view.Stages.Count)
         {
-            throw new InvalidOperationException($"视图 '{view.View}' 的阶段图存在环（拓扑不可解）");
+            throw new GatherClosureViolationException($"视图 '{view.View}' 的阶段图存在环（拓扑不可解）");
         }
 
         return ordered;

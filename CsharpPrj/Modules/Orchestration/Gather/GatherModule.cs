@@ -59,17 +59,15 @@ public sealed class GatherModuleBuilder
         return this;
     }
 
-    /// <summary>声明需求：域 + 作用域 + **提供该域的 location** + 成本档 + 是否可复用。</summary>
+    /// <summary>声明需求：域 + 作用域 + **提供该域的 location** + 是否可复用。</summary>
     public GatherModuleBuilder Need(
         string domain,
         string scope,
         string location,
-        GatherCostClass cost = GatherCostClass.Low,
         bool reusable = false)
     {
         _declarations.Add(new GatherDecl(
-            GatherDeclKind.Need, domain, Location: location, Scope: scope,
-            Cost: cost, Reusable: reusable));
+            GatherDeclKind.Need, domain, Location: location, Scope: scope, Reusable: reusable));
         return this;
     }
 
@@ -107,13 +105,13 @@ public sealed class GatherModuleBuilder
 
         foreach (var need in view.Needs)
         {
-            Need(need.Domain, need.Scope, need.Domain, need.Cost, need.Reusable);
+            Need(need.Domain, need.Scope, need.Domain, need.Reusable);
             Function(need.Domain, need.Domain);
         }
 
         foreach (var produce in view.Produces)
         {
-            Produce(produce.Name, produce.Kind, produce.Retention, produce.Crit, produce.Recompute);
+            Produce(produce.Name, produce.Kind, produce.Crit, produce.Recompute);
         }
 
         return this;
@@ -128,16 +126,15 @@ public sealed class GatherModuleBuilder
         return view.FindNeed(domain) is null ? this : Provide(domain, producer);
     }
 
-    /// <summary>声明产物（出口闭合的判据载体）。</summary>
+    /// <summary>声明产物（出口闭合的判据载体）。<paramref name="kind"/> 受 <see cref="GatherSchema.ProduceKinds"/> 闭集约束。</summary>
     public GatherModuleBuilder Produce(
         string name,
         string kind,
-        string retention,
         string crit,
         string? recompute = null)
     {
         _declarations.Add(new GatherDecl(
-            GatherDeclKind.Produce, name, Type: kind, Location: retention, Crit: crit, Recompute: recompute));
+            GatherDeclKind.Produce, name, Type: kind, Crit: crit, Recompute: recompute));
         return this;
     }
 }

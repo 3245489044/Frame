@@ -1,0 +1,74 @@
+#nullable enable
+
+using System;
+using Modules.Gather;
+using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Gather;
+using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.Hosting;
+using SurfacePaint.Contracts;
+using UiBackend;
+
+namespace Strategy.SurfaceHosting;
+
+/// <summary>窗口帧聚拢点上下文（Frame 侧装配依赖：采集/指针/宿主子模块）。</summary>
+internal sealed record SurfaceFramePointContext(
+    SurfaceFrameContext State,
+    Func<SurfaceFrameInput?> Capture,
+    Func<SurfaceFrameInput?> LastInput,
+    ISurfacePointerSource PointerSource,
+    IGatherModule HostModule);
+
+/// <summary>
+/// Frame 侧聚拢点登记（**窗口帧唯一装配表**）：<c>ui.render-frame</c> 的子模块组合在此闭合。
+/// <para>宿主子模块（plan/policy/caps）由 <see cref="ISurfaceFrameModuleSource"/> 提供——
+/// 其依赖（声明面 Provider / 选择态）在 Projects 侧，Exception 不搬进 Frame（避免新中间层）。</para>
+/// </summary>
+internal static class SurfaceFramePoints
+{
+    /// <summary>聚拢点身份。</summary>
+    internal const string PointId = "ui.render-frame";
+
+    /// <summary>窗口帧视图键（与声明面一致）。</summary>
+    internal const string ViewId = "render-frame";
+
+    /// <summary>全部登记（当前仅窗口帧一个点）。</summary>
+    internal static GatherPointCatalog All { get; } = new(new[]
+    {
+        new GatherPointRegistration(
+            PointId,
+            new[] { ViewId },
+            "Strategy.SurfaceHosting",
+            null,
+            static (view, context) => Create(view, context)),
+    });
+
+    private static IGatherModule Create(GatherViewSpec view, object? context)
+    {
+        var point = context as SurfaceFramePointContext
+                    ?? throw new GatherClosureViolationException(
+                        $"聚拢点 '{PointId}' 上下文类型不匹配（期望 {nameof(SurfaceFramePointContext)}，实际 {context?.GetType().Name ?? "null"}）");
+
+        return new CompositeGatherModule(
+            "surface-window-frame",
+            point.HostModule,
+            new SurfaceFrameGatherModule(view, point.Capture, point.State),
+            new SurfacePointerGatherModule(view, point.PointerSource),
+            new SurfaceFoundationGatherModule(view, BuildFoundationSources()),
+            new SurfaceComposeGatherModule(
+                view,
+                point.State,
+                () => point.LastInput()?.Viewport ?? SurfaceViewport.Empty,
+                () => SurfaceAmbientScene.Enabled));
+    }
+
+    private static SurfaceFoundationSources BuildFoundationSources()
+        => new(
+            static () => SurfaceHostFacts.Current.Composition,
+            static () => SurfaceHostFacts.Current.Backdrop.FromTextureFrame(),
+            static () => SurfaceHostFacts.Current.Budget,
+            static () => SurfaceLightReader.Read().Frame,
+            static () => SurfaceHostFacts.Glass(),
+            SurfaceLightReader.LastReason,
+            static () => SurfaceLightReader.Read());
+}

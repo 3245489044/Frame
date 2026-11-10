@@ -1,13 +1,11 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Modules.Gather;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
-using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Hosting;
 using Strategy.Refresh.Model;
 using Strategy.Refresh.Ports;
@@ -33,8 +31,7 @@ public interface ISurfaceFrameModuleSource
 public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 {
     private readonly SurfaceFrameComposer _composer;
-    private readonly GatherViewSpec? _view;
-    private readonly GatherHub? _hub;
+    private GatherSession? _session;
     private readonly SurfaceFrameContext _context = new();
     private SurfaceFrameInput? _lastInput;
     private string? _lastFingerprint;
@@ -57,49 +54,38 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         SlotKey = slotKey;
         _composer = composer;
         // 声明单源：宿主必须注入声明面视图与子模块；缺一 ⇒ 整帧 Blocked（B4-7：回退视图已删除）。
-        _view = viewSource?.View;
-        _hub = null;
-        if (_view is null || moduleSource is null)
+        var view = viewSource?.View;
+        if (view is null || moduleSource is null)
         {
             Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                 "surface-frame-module-unavailable",
-                new { reason = _view is null ? "declaration-missing" : "module-source-missing" });
+                new { reason = view is null ? "declaration-missing" : "module-source-missing" });
             return;
         }
 
-        var parts = new List<IGatherModule>
-        {
-            new SurfaceFrameGatherModule(_view, CaptureAndRemember(capture), _context),
-            new SurfacePointerGatherModule(_view, pointerSource ?? UnavailablePointerSource.Instance),
-            new SurfaceFoundationGatherModule(_view, BuildFoundationSources()),
-            new SurfaceComposeGatherModule(
-                _view, _context,
-                () => _lastInput?.Viewport ?? SurfaceViewport.Empty,
-                () => SurfaceAmbientScene.Enabled),
-        };
-
-        if (moduleSource.Create(_view, _context) is { } host)
-        {
-            parts.Insert(0, host);
-        }
-        else
+        var host = moduleSource.Create(view, _context);
+        if (host is null)
         {
             Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                 "surface-frame-module-unavailable",
-                new { view = _view.View, reason = "host-module-missing" });
-            _view = null;
+                new { view = view.View, reason = "host-module-missing" });
             return;
         }
 
-        var composite = new CompositeGatherModule("surface-window-frame", parts.ToArray());
-        var registry = GatherRegistry.Build(new[] { composite }, _view);
-        if (!registry.IsClosed)
-        {
-            throw new InvalidOperationException(
-                "surface-frame gather 未闭合：" + string.Join("；", registry.Issues));
-        }
+        var point = new SurfaceFramePointContext(
+            _context,
+            CaptureAndRemember(capture),
+            () => _lastInput,
+            pointerSource ?? UnavailablePointerSource.Instance,
+            host);
 
-        _hub = GatherHub.For(registry);
+        // B4：执行入口 = 聚拢点目录（Frame 侧唯一装配表）；渲染器不再自行 Build/Hub。
+        _session = GatherHost.Open(
+            SurfaceFramePoints.All,
+            _ => view,
+            SurfaceFramePoints.PointId,
+            view.View,
+            point);
     }
 
     public string SlotKey { get; }
@@ -110,8 +96,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         {
             _context.Reset();
             _lastInput = null;
-            var view = _view;
-            if (view is null || _hub is null)
+            var session = _session;
+            if (session is null)
             {
                 return new RefreshArtifact(
                     Payload: SurfaceFrameSnapshot.Blocked(string.Empty, "surface-frame-module-unavailable"),
@@ -119,7 +105,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                     Fingerprint: "surface-frame-module-unavailable");
             }
 
-            var stages = await _hub.RunAsync(view, request.Scopes, ct).ConfigureAwait(false);
+            var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
             SurfaceFrameInput? input = null;
             SurfacePlanBundle? plan = null;
             SurfaceDecorBundle? decor = null;
@@ -187,7 +173,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 return RefreshArtifact.Unchanged(fingerprint, snapshot.Generation.ToString());
             }
 
-            var ticket = _hub.Emit(view, "surface-frame", snapshot);
+            var ticket = session.Emit("surface-frame", snapshot);
             var payload = ticket.Payload;
 
             _lastFingerprint = fingerprint;
@@ -249,16 +235,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         }
         return applied;
     }
-
-    private static SurfaceFoundationSources BuildFoundationSources()
-        => new(
-            static () => SurfaceHostFacts.Current.Composition,
-            static () => SurfaceHostFacts.Current.Backdrop.FromTextureFrame(),
-            static () => SurfaceHostFacts.Current.Budget,
-            static () => SurfaceLightReader.Read().Frame,
-            static () => SurfaceHostFacts.Glass(),
-            SurfaceLightReader.LastReason,
-            static () => SurfaceLightReader.Read());
 }
 
 /// <summary>无指针源（显式不可用；禁返回 null 冒充有值）。</summary>

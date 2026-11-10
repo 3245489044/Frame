@@ -24,6 +24,36 @@ public static class SurfaceEngineFramePump
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Bitmap> Cache = new(StringComparer.Ordinal);
 
+    // 引擎帧降级是"持续失败"：同 reason 首次 Warning，5s 内的重复只计数，到期补一条 repeat（Debug）带 count。
+    private static readonly Dictionary<string, (long LastMs, int Folded)> _degradedLog = new(StringComparer.Ordinal);
+    private static long _degradedEmitted;
+    private static long _degradedFolded;
+
+    /// <summary>实际落盘的降级行数（削减验收用）。</summary>
+    public static long DegradedLinesEmitted => Interlocked.Read(ref _degradedEmitted);
+
+    /// <summary>被 5s 窗口聚合掉的降级行数。</summary>
+    public static long DegradedLinesFolded => Interlocked.Read(ref _degradedFolded);
+
+    private static void LogDegraded(ISurfaceEventLog? log, string reason, string contentToken)
+    {
+        var key = string.IsNullOrEmpty(reason) ? "unknown" : reason;
+        var nowMs = Environment.TickCount64;
+        if (_degradedLog.TryGetValue(key, out var state) && nowMs - state.LastMs < 5000)
+        {
+            _degradedLog[key] = (state.LastMs, state.Folded + 1);
+            Interlocked.Increment(ref _degradedFolded);
+            return;
+        }
+
+        var first = !_degradedLog.ContainsKey(key);
+        var folded = state.Folded;
+        _degradedLog[key] = (nowMs, 0);
+        Interlocked.Increment(ref _degradedEmitted);
+        log?.Write(first ? "surface.frame.degraded" : "surface.frame.degraded.repeat",
+            new { reason, content = contentToken, count = folded + 1 });
+    }
+
     /// <summary>缓存 LRU 序（尾=最近使用；容量上限内只淘汰最旧一项，不再整表清空）。</summary>
     private static readonly LinkedList<string> CacheOrder = new();
 
@@ -209,7 +239,7 @@ public static class SurfaceEngineFramePump
             }
 
             RecordFailure(LastReason);
-            log?.Write("surface.frame.degraded", new { reason = LastReason, content = contentToken });
+            LogDegraded(log, LastReason, contentToken);
             return null;
         }
 
@@ -218,7 +248,7 @@ public static class SurfaceEngineFramePump
         {
             // E-11：像素不完整不得画半帧；失败可见化后回退载体绘制。
             RecordFailure(conversionReason);
-            log?.Write("surface.frame.degraded", new { reason = conversionReason, content = contentToken });
+            LogDegraded(log, conversionReason, contentToken);
             return null;
         }
 

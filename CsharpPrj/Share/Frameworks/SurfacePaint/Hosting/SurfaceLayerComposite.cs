@@ -29,7 +29,7 @@ namespace Share.SurfacePaint.Hosting;
 /// 所有失败都返回 false/null + 原因码，**不向调用方抛异常**；调用方据此退回窗口级背景（现状行为）。
 /// </para>
 /// </summary>
-internal sealed class SurfaceLayerComposite : IDisposable
+public sealed class SurfaceLayerComposite : IDisposable
 {
     /// <summary>整体开关（环境变量 <c>SURFACE_LAYERED_BACKDROP=off|0|false|no</c> 关闭；默认开）。</summary>
     internal const string SwitchVariable = "SURFACE_LAYERED_BACKDROP";
@@ -68,6 +68,9 @@ internal sealed class SurfaceLayerComposite : IDisposable
         get => Volatile.Read(ref _enabled) == 1;
         set => Volatile.Write(ref _enabled, value ? 1 : 0);
     }
+
+    /// <summary>分层路径开关的只读对外视图（载体据此决定背景采集通道；开关判定仍只有 <see cref="Enabled"/> 一处）。</summary>
+    public static bool LayeredBackdropEnabled => Enabled;
 
     /// <summary>已叠入的层数（诊断）。</summary>
     internal int LayerCount => _layers.Count;

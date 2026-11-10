@@ -30,6 +30,11 @@ public static class SkinDecorator
     /// <summary>是否启用 owner-draw（回退开关；默认关闭）。</summary>
     public static bool Enabled { get; set; }
 
+    // "快照面缺失"是持续状态而非事件：首 3 条逐条落盘，之后每 5s 一条带累计数，避免每次绘制打一条同文。
+    private static long _skippedEmitted;
+    private static long _skippedPending;
+    private static long _skippedLastLogMs;
+
     /// <summary>
     /// 窗口帧视图声明端口（装配期由宿主注入一次；null ⇒ 渲染器走显式回退并记
     /// <c>surface-frame-view-unavailable</c>）。
@@ -305,28 +310,44 @@ public static class SkinDecorator
         var snapshot = SurfaceRefreshHost.SnapshotOf(form);
         if (snapshot is null) return;
 
+        PaintShadowBands(parent, e.Graphics, snapshot.Cards);
+    }
+
+    /// <summary>
+    /// 按卡面补外阴影带（绘制回调内的唯一循环）。
+    /// <para>卡面缺失（<see cref="SurfaceCardFace.Face"/> 为 null / 已释放 / 零尺寸）⇒ 跳过该卡，
+    /// 其余卡照常落笔：绘制回调里一次异常会中断整个父容器本次 Paint。</para>
+    /// </summary>
+    /// <param name="parent">承载子控件的父画布。</param>
+    /// <param name="graphics">父画布绘制面（已按父级坐标系）。</param>
+    /// <param name="cards">窗口帧卡片面（键 = <see cref="SurfaceAmbient.IdOf"/>）。</param>
+    internal static void PaintShadowBands(
+        Control parent, Graphics graphics, IReadOnlyDictionary<string, SurfaceCardFace> cards)
+    {
         foreach (Control child in parent.Controls)
         {
             if (!States.TryGetValue(child, out var state) || state.Session is null) continue;
             if (!child.Visible || child.Width <= 0 || child.Height <= 0) continue;
-            if (!snapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(child), out var card)) continue;
+            if (!cards.TryGetValue(SurfaceAmbient.IdOf(child), out var card)) continue;
 
             var face = card.Face;
+            // 卡面缺失（快照尚未合成该卡）：跳过本卡外阴影，不抛到 WinForms 绘制回调里。
+            if (face is null || face.Width <= 0 || face.Height <= 0) continue;
             var padX = (face.Width - child.Width) / 2;
             var padY = (face.Height - child.Height) / 2;
             if (padX <= 0 && padY <= 0) continue;
 
             var outer = new Rectangle(child.Left - padX, child.Top - padY, face.Width, face.Height);
             using var band = ShadowBandClip(new Rectangle(child.Left, child.Top, child.Width, child.Height), Math.Max(padX, padY));
-            var saved = e.Graphics.Save();
+            var saved = graphics.Save();
             try
             {
-                e.Graphics.SetClip(band, CombineMode.Intersect);
-                e.Graphics.DrawImageUnscaled(face, outer.Location);
+                graphics.SetClip(band, CombineMode.Intersect);
+                graphics.DrawImageUnscaled(face, outer.Location);
             }
             finally
             {
-                e.Graphics.Restore(saved);
+                graphics.Restore(saved);
             }
         }
     }
@@ -452,7 +473,10 @@ public static class SkinDecorator
         if (cards.Count == 0) return null;
 
         // 窗口级背景：唯一 producer（2s 节流 + 重入闸）；失败为显式 Unavailable，不伪造像素。
-        var backdrop = SurfaceWindowBackdropSource.Capture(form);
+        // 分层累加（B 路线）底座必须不含子控件；关闭分层时退回含子控件的旧采集（玻璃后的原生文字不丢）。
+        var backdrop = SurfaceLayerComposite.LayeredBackdropEnabled
+            ? SurfaceWindowBackdropSource.CaptureBackground(form)
+            : SurfaceWindowBackdropSource.Capture(form);
         SurfaceHostFacts.DeclareBackdrop(backdrop);
 
         return new SurfaceFrameInput(
@@ -548,11 +572,20 @@ public static class SkinDecorator
 
             if (report.Details.Count > 0 && !probing)
             {
-                FrontEndDrivenLog.Log("SkinDecorator_skipped", new
+                Interlocked.Increment(ref _skippedPending);
+                var nowMs = Environment.TickCount64;
+                if (_skippedEmitted < 3 || nowMs - _skippedLastLogMs >= 5000)
                 {
-                    material = session.Material?.MaterialId,
-                    skipped = string.Join(";", report.Details),
-                });
+                    var accumulated = Interlocked.Exchange(ref _skippedPending, 0);
+                    _skippedLastLogMs = nowMs;
+                    _skippedEmitted++;
+                    FrontEndDrivenLog.Log("SkinDecorator_skipped", new
+                    {
+                        material = session.Material?.MaterialId,
+                        skipped = string.Join(";", report.Details),
+                        suppressed = accumulated - 1,
+                    });
+                }
             }
         }
         catch (Exception ex)

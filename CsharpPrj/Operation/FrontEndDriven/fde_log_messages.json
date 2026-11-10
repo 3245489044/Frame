@@ -107,6 +107,11 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
+    "SkinDecorator_skipped": {
+      "template": "[皮肤] 绘制跳过（无快照面，回落到属性实心面） — material={material}, skipped={skipped}, suppressed={suppressed}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface-anchor-unbound": {
       "template": "[表面] 无光帧 ⇒ 锚点回退到页面中心（50%/30%） — viewer={viewer}, instance={instance}, reason={reason}",
       "level": "Warning",
@@ -803,6 +808,16 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.backdrop.layer": {
+      "template": "[表面] 分层背板裁片 — depth={depth}, lowerNonEmpty={lowerNonEmpty}, degraded={degraded}, version={version}, card={card}, crop={crop}, lower={lower}, window={window}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.backdrop.layer.summary": {
+      "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, unchanged={unchanged}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.frame.composed": {
       "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, glass={glass}, glassReason={glassReason}, blur={blur}",
       "level": "Info",
@@ -853,6 +868,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.light.unavailable": {
+      "template": "[表面] 光帧不可用（本拍回退声明值） — reason={reason}, count={count}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.paint.snapshot-missing": {
       "template": "[表面] 绘制缺卡面快照 — host={host}, edge={edge}",
       "level": "Info",
@@ -870,7 +890,12 @@
     },
     "surface.frame.degraded": {
       "template": "[表面] 引擎帧降级 — reason={reason}, content={content}",
-      "level": "Info",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.degraded.repeat": {
+      "template": "[表面] 引擎帧降级（持续） — reason={reason}, count={count}, content={content}",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "surface.carrier.projection": {

@@ -31,7 +31,12 @@ namespace Common.Diagnostics
             set => _config = value ?? new CollapserConfig();
         }
 
-        public static bool Write(string message)
+        /// <summary>
+        /// 折叠一条已格式化日志。
+        /// <paramref name="collapseKey"/> 非空 ⇒ 按该键分桶（显式折叠维度）；为空 ⇒ 沿用"去掉时间前缀后的整段正文"分桶，
+        /// 与历史行为逐字一致。键只影响分桶，不影响打印正文。
+        /// </summary>
+        public static bool Write(string message, string? collapseKey = null)
         {
             if (!_config.Enabled)
             {
@@ -39,7 +44,7 @@ namespace Common.Diagnostics
                 return true;
             }
 
-            var key = NormalizeMessage(message);
+            var key = collapseKey ?? NormalizeMessage(message);
 
             lock (_flushLock)
             {

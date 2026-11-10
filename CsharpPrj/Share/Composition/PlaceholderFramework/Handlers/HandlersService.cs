@@ -158,13 +158,17 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 // 缺失即丢事件是观测断链：降级为「模板缺失 + 原始参数内联」，业务事实仍可见。
                 LogRepository.Write(UnknownLevel, "System", moduleName,
-                    CapPayload(msgId, $"[{msgId}] {FormatFallbackParameters(parameters)}（日志模板缺失：原始参数内联）"));
+                    CapPayload(msgId, $"[{msgId}] {FormatFallbackParameters(parameters)}（日志模板缺失：原始参数内联）"), msgId);
                 return true;
             }
 
+            // 陷阱：给**已有** template 增删占位符 = 让所有历史日志对该判据失效。
+            // 门禁按「模板 → 行」匹配（如 Check-SurfaceRenderChain.ps1 的 fieldRegex / Check-SurfaceLogTemplates.ps1），
+            // 改模板后旧存档里同 msgId 的行不再匹配新模板，判据会静默退化为 UNDETERMINED（或被读成"没发生"）。
+            // 需要新增可观测字段时，请**新开一个 msgId**（如 *.summary），不要改已发布的 template。
             var paramDict = StringUtils.ConvertParameters(parameters);
             var message = CapPayload(msgId, StringUtils.FormatTemplate(msgDef.Template, paramDict));
-            LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, message);
+            LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, message, msgId);
             return true;
         }
 
@@ -175,11 +179,11 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 if (!missingDefinition) return false;
 
                 LogRepository.Write(UnknownLevel, "System", moduleName,
-                    CapPayload(msgId, $"[{msgId}] {message}（日志模板缺失：原文内联）"));
+                    CapPayload(msgId, $"[{msgId}] {message}（日志模板缺失：原文内联）"), msgId);
                 return true;
             }
 
-            LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, CapPayload(msgId, message));
+            LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
             return true;
         }
 

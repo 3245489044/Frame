@@ -45,8 +45,10 @@ internal static class SurfaceWindowBackdropSource
     private const int PRF_CHILDREN = 0x10;
 
     private static readonly ConditionalWeakTable<Form, CaptureState> States = new();
+
+    /// <summary>全局版本序列（偶数 = 含子控件通道，奇数 = 无子控件通道；见 <see cref="NextVersion"/>）。</summary>
     private static long _version;
-    private static long _backgroundVersion;
+
     private static int _captures;
     private static int _backgroundCaptures;
     private static int _unavailable;
@@ -139,7 +141,19 @@ internal static class SurfaceWindowBackdropSource
         System.Threading.Volatile.Write(ref _skipped, 0);
         System.Threading.Volatile.Write(ref _retiredDisposed, 0);
         System.Threading.Interlocked.Exchange(ref _version, 0);
-        System.Threading.Interlocked.Exchange(ref _backgroundVersion, 0);
+    }
+
+    /// <summary>
+    /// 取下一个版本号：两通道各自单调，且**跨通道永不撞号**（奇偶分道）。
+    /// <para>
+    /// 不能各用一套从 1 开始的计数器：引擎侧 backdrop 去重键是 <c>(version,w,h)</c>，
+    /// 两通道首次采集都会得到 1，同尺寸下会让一张卡把「纯背景纹理」当成「含子控件纹理」复用。
+    /// </para>
+    /// </summary>
+    private static long NextVersion(bool includeChildren)
+    {
+        var sequence = System.Threading.Interlocked.Increment(ref _version);
+        return includeChildren ? sequence * 2 : sequence * 2 + 1;
     }
 
     private static SurfaceTextureFrame CaptureCore(Form form, bool includeChildren)
@@ -197,9 +211,7 @@ internal static class SurfaceWindowBackdropSource
                 dpi,
                 0f,
                 0f,
-                includeChildren
-                    ? System.Threading.Interlocked.Increment(ref _version)
-                    : System.Threading.Interlocked.Increment(ref _backgroundVersion),
+                NextVersion(includeChildren),
                 bitmap,
                 "bitmap",
                 string.Empty,

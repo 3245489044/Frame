@@ -39,6 +39,29 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private readonly object _openGate = new();
     private volatile GatherSession? _session;
     private SurfaceFrameInput? _lastInput;
+
+    // 光帧不可用是"持续状态"，不是"每次事件"：按 1s 聚合 + 末尾结清，保留累计次数（级别 Info，见 F-01 说明）。
+    private long _lightUnavailableCount;
+    private long _lightUnavailableLastLogMs;
+    private string? _lightUnavailableReason;
+
+    private void NoteLightUnavailable(string? reason)
+    {
+        _lightUnavailableReason = reason;
+        Interlocked.Increment(ref _lightUnavailableCount);
+        var nowMs = Environment.TickCount64;
+        if (nowMs - _lightUnavailableLastLogMs < 1000) return;
+        _lightUnavailableLastLogMs = nowMs;
+        FlushLightUnavailable();
+    }
+
+    private void FlushLightUnavailable()
+    {
+        var count = Interlocked.Exchange(ref _lightUnavailableCount, 0);
+        if (count <= 0) return;
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+            "surface.light.unavailable", new { reason = _lightUnavailableReason, count });
+    }
     private string? _lastFingerprint;
     private string? _blockedReason;
     private bool _openFrozen;
@@ -201,10 +224,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                     decor = decorBundle;
                 if (stage.Values.TryGetValue("surface-light", out var lightValue))
                 {
-                    if (lightValue is SurfaceLightFrame frame) lightFrame = frame;
+                    if (lightValue is SurfaceLightFrame frame)
+                    {
+                        lightFrame = frame;
+                        // 光帧恢复：把欠着的不可用次数结清（不足 1s 的短故障也留一条带 count 的汇总）。
+                        FlushLightUnavailable();
+                    }
                     else if (lightValue is SurfaceLightUnavailable unavailable)
-                        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                            "surface.light.unavailable", new { reason = unavailable.Reason });
+                    {
+                        NoteLightUnavailable(unavailable.Reason);
+                    }
                 }
                 if (stage.Values.TryGetValue("surface-pointer", out var pointerValue) && pointerValue is SurfacePointerState pointerState)
                     pointer = pointerState;

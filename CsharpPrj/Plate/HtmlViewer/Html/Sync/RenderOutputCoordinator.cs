@@ -21,11 +21,12 @@ public sealed record RenderOutputTiming(
     RenderOutput Output);
 
 /// <summary>
-/// 渲染输出协调器（通用件，唯一实现）：把「追踪号生成 + 分段计时 + 异常收敛为 Skip + 分域耗时账」
+/// 渲染输出协调器（通用件，唯一实现）：把「追踪号生成 + 分段计时 + 异常收敛为失败型 Skip + 分域耗时账」
 /// 从各入口（刷新 / 显式交互 / 数据库页）收敛到一处。
 /// <para>
 /// 领域只提供 <c>gatherAsync</c>（取数/装配）与 <c>planAsync</c>（区域计划/产物）；
-/// 异常一律收敛为 <see cref="RenderOutput.Skip"/>（不整页兜底），由 <c>onFailure</c> 留诊断。
+/// 异常一律收敛为 <see cref="RenderOutput.Failed"/>（<see cref="RenderOutput.IsSkip"/> 仍成立、不整页兜底），
+/// 由 <c>onFailure</c> 留诊断；与业务显式 <see cref="RenderOutput.Skip"/> 靠 <see cref="RenderOutput.SkipReason"/> 区分。
 /// 追踪号工厂由调用方**必填注入**（本层不依赖任何上层刷新框架类型）。
 /// </para>
 /// </summary>
@@ -51,7 +52,7 @@ public static class RenderOutputCoordinator
         };
 
     /// <summary>
-    /// 执行一拍：计时取数 → 计时计划；任一阶段异常 ⇒ <see cref="RenderOutput.Skip"/>。
+    /// 执行一拍：计时取数 → 计时计划；任一阶段异常 ⇒ <see cref="RenderOutput.Failed"/>（不写且可归因）。
     /// <paramref name="phases"/> 为调用方持有的分域耗时账（null ⇒ 不记账但仍计时）。
     /// </summary>
     public static async Task<RenderOutputTiming> BuildAsync(
@@ -83,7 +84,9 @@ public static class RenderOutputCoordinator
         {
             onFailure?.Invoke(trace, ex);
             var failedAt = Environment.TickCount64;
-            return new RenderOutputTiming(trace, failedAt - started, 0, failedAt - started, timer.Phases, RenderOutput.Skip);
+            // P1：异常降级必须可归因（SkipReason=Failure + 异常摘要），不得与「合法跳过」混为一谈。
+            return new RenderOutputTiming(trace, failedAt - started, 0, failedAt - started, timer.Phases,
+                RenderOutput.Failed(ex));
         }
 
         RenderOutput output;
@@ -94,7 +97,7 @@ public static class RenderOutputCoordinator
         catch (Exception ex)
         {
             onFailure?.Invoke(trace, ex);
-            output = RenderOutput.Skip;
+            output = RenderOutput.Failed(ex);
         }
 
         var finished = Environment.TickCount64;

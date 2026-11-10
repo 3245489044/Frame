@@ -320,6 +320,27 @@ public sealed class EcsEventBus : IInteractionEventPort
             // 原始输出（RenderOutput 落地计划）不经文本投影丢失；内核已 await，不再残留 Task 需解包（R8 删除）。
             var effectiveOutput = result.RawOutput;
 
+            // P1：异常降级型 Skip（RenderOutput.Failed）不得伪装成「合法决策 → 成功」。
+            // 真·合法跳过（Skip/NoChange/Fingerprint）仍走下方 Info 分支，两者按 SkipReason 区分。
+            if (result.IsSuccess && effectiveOutput is RenderOutput { IsFailure: true } failedOutput)
+            {
+                var reason = $"输出产出失败（已降级为 Skip）：{failedOutput.Failure}";
+                FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_failed",
+                    new
+                    {
+                        opId,
+                        controlName = evt.ControlName,
+                        eventName = evt.EventName,
+                        functionName = binding.FunctionName,
+                        stage = "OutputProduce",
+                        outputTarget = binding.OutputTarget,
+                        skipReason = failedOutput.SkipReason.ToString(),
+                        error = failedOutput.Failure
+                    });
+                op?.Complete(new EventFunctionOutcome(false, EventFunctionResultKind.OutputWriteFault, reason));
+                return;
+            }
+
             // 落地判据单点：目标是否可落地统一由 PageWriteRouting 裁决（此处不再重复判 output 是否为空）。
             if (result.IsSuccess && effectiveOutput != null)
             {
@@ -653,11 +674,12 @@ public sealed class EcsEventBus : IInteractionEventPort
             var text = effectiveOutput?.ToString();
             if (string.IsNullOrWhiteSpace(text))
             {
-                if (effectiveOutput is RenderOutput { IsSkip: true })
+                if (effectiveOutput is RenderOutput { IsSkip: true } skipped)
                 {
+                    // P1：合法跳过也带原因（尽力归因；None = 旧式未声明原因的显式 Skip）。
                     FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_skip",
                         new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
-                              outputTarget = binding.OutputTarget });
+                              outputTarget = binding.OutputTarget, skipReason = skipped.SkipReason.ToString() });
                 }
                 else
                 {

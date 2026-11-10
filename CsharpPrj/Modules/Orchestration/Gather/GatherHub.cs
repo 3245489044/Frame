@@ -30,6 +30,27 @@ public sealed class GatherClosureViolationException : InvalidOperationException
 }
 
 /// <summary>
+/// 取数域抛出的异常（**保留来源身份**）：阶段 / 域 / 原始异常三者不丢。
+/// <para>Hub 是唯一取数入口，在这里给失败打上来源，整帧失败才能追溯到具体域；
+/// 否则上层只能看到一个无阶段、无主体的「帧失败」，跨端口无法归因。</para>
+/// </summary>
+public sealed class GatherStageFaultException : Exception
+{
+    public GatherStageFaultException(string stage, string domain, Exception cause)
+        : base($"取数失败：阶段 '{stage}' 的域 '{domain}'（{cause.GetType().Name}）", cause)
+    {
+        Stage = stage;
+        Domain = domain;
+    }
+
+    /// <summary>出错阶段名。</summary>
+    public string Stage { get; }
+
+    /// <summary>出错取数域（失败主体）。</summary>
+    public string Domain { get; }
+}
+
+/// <summary>
 /// 写回票据（C-OUT 结构级）：由 <see cref="GatherHub.Emit"/> 唯一产出，承载「哪个视图的哪个已声明产物 + 载荷」。
 /// <para>唯一 writer 只接受票据 ⇒ 未声明产物在结构上写不出来（不再依赖调用方自觉）。</para>
 /// </summary>
@@ -120,7 +141,7 @@ public sealed class GatherHub
                 continue;
             }
 
-            var value = await producer.ProduceAsync(need, ct).ConfigureAwait(false);
+            var value = await ProduceAttributedAsync(producer, need, stage.Name, ct).ConfigureAwait(false);
             values[need.Domain] = value;
             snapshot = PublishSnapshot(key, value);
             gathered.Add(need.Domain);
@@ -128,6 +149,27 @@ public sealed class GatherHub
 
         watch.Stop();
         return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>
+    /// 取数并保留来源身份（**唯一归因点**）：域异常原样包成 <see cref="GatherStageFaultException"/>，
+    /// 取消照常穿透。上层据此拿到「哪个阶段 / 哪个域」，不再退化成无主体的帧失败。
+    /// </summary>
+    private static async Task<object?> ProduceAttributedAsync(
+        IGatherProducer producer, GatherNeedSpec need, string stage, CancellationToken ct)
+    {
+        try
+        {
+            return await producer.ProduceAsync(need, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new GatherStageFaultException(stage, need.Domain, ex);
+        }
     }
 
     /// <summary>按注册表取数（loc 反转）：域 → location → 实现，宿主不再自建 switch。</summary>

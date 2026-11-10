@@ -54,6 +54,14 @@ namespace Strategy.Refresh.Ports
 
         /// <summary>重置退避与无进展水位（Change / Manual 触发时调用）。</summary>
         void ResetProgress(string slotKey, DateTimeOffset at);
+
+        /// <summary>
+        /// 记录一次失败的**身份**（阶段 / 原因码 / 主体 / 重试分类），供诊断与下一次调度裁决读取。
+        /// <para>默认实现为空（既有实现不受影响）；<see cref="Core.InMemoryRefreshStore"/> 覆盖为按版本守卫写入。</para>
+        /// </summary>
+        void RecordFailure(string slotKey, long version, RefreshFailure failure, DateTimeOffset at)
+        {
+        }
     }
 }
 

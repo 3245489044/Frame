@@ -13,7 +13,7 @@
     <ModuleRule_Rule Include="契约常量（refresh / 1000 / 30000）只有一处声明（RefreshContract），宿主与页面两端同源" />
     <ModuleRule_Rule Include="框架内零 HTML / 零 Plate 类型（不得 using Plate.* / UiBackend.*）；通道解析由域侧委托注入" />
     <ModuleRule_Rule Include="本工程零 Surface 类型/零 Surface 依赖：窗口帧渲染器等宿主适配一律在 Strategy.SurfaceHosting（同层独立工程）" />
-    <ModuleRule_Rule Include="空闲零推送；未送达必置回重试（at-least-once，不静默失刷）；索引/明细不得双份真源" />
+    <ModuleRule_Rule Include="空闲零推送；未送达必置回重试（at-least-once，不静默失刷）且**有界**：确定性/设备级致命失败不重排，连续未送达达上限即停并保留失败身份" />
     <ModuleRule_Rule Include="在途只认 InFlightLease（Kind=Executable ∧ Active ∧ Deadline 未过）；禁止 bool 在途判定；渲染只认 RefreshArtifact，禁止不透明 object 产物" />
     <ModuleRule_Rule Include="只有 DeliveryResult.Delivered ∧ ContentChanged 才推进 baseline；Unchanged/Skipped 记为 NoChange，不是错误" />
     <ModuleRule_Rule Include="无进展心跳按 1s→2s→4s→8s→16s→30s 退避；达到阈值 / 超截止 / 心跳窗口过期 ⇒ 每槽一次 RefreshStalled + StallPolicy" />

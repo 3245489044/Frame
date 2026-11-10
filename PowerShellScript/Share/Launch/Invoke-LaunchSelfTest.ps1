@@ -7,8 +7,10 @@
       T1 契约在位且 Schema 匹配
       T2 契约合格性（Test-LaunchContract：字段完备 / 入口双向映射 / 禁 BuildOutput 字面）
       T3 执行体退出码：常量退出码 ⊆ 契约 ExitCodes，契约 ExitCodes\{0} ⊆ 执行体常量退出码（0 只来自进程）
+         判据单源 = Test-LaunchExitCodeContract（与门禁 Check-LaunchExitCodes 共用同一实现）
       T4 参数白名单 ⇔ 执行体开关分支（双向）
-      T5 trace：契约 Trace.Dir 非空 + 执行体含阶段/trace 写入锚点
+      T5 trace：契约 Trace 表 + 执行体锚点
+         判据单源 = Test-LaunchTraceContract（与门禁 Check-LaunchTrace 共用同一实现）
       T6 产品无关性：执行体不含产品名字面（filedriven / FileDriven / Launcher.exe / 运行测试GUI模式）
 
     退出码：0 pass / 1 fail / 2 前置缺失。
@@ -22,6 +24,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 Import-Module (Join-Path $PSScriptRoot 'LaunchContract.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot '..\..\Baselines\GateBaseline.psm1') -Force -DisableNameChecking
+
+$exitCodeBaseline = Import-GateBaseline -Name LaunchExitCodes
+$traceBaseline = Import-GateBaseline -Name LaunchTrace
 
 $repoRoot = Get-LaunchRepoRoot -StartPath $PSScriptRoot
 $executor = Join-Path $PSScriptRoot 'Invoke-LaunchEntry.ps1'
@@ -51,13 +57,8 @@ else {
 
         $text = [System.IO.File]::ReadAllText($executor)
         $declared = @($contract['ExitCodes'].Keys | ForEach-Object { [int]$_ })
-        $literalExits = @([regex]::Matches($text, '(?m)^\s*(?:Exit-Launch\s+-Code|exit)\s+(\d+)\s*$') | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique)
-        $undeclaredLiteral = @($literalExits | Where-Object { $declared -notcontains $_ })
-        $missingLiteral = @($declared | Where-Object { $_ -ne 0 -and $literalExits -notcontains $_ })
-        $hasZeroLiteral = [regex]::IsMatch($text, '(?m)^\s*(?:Exit-Launch\s+-Code|exit)\s+0\s*$')
-        $ok3 = ($undeclaredLiteral.Count -eq 0) -and ($missingLiteral.Count -eq 0) -and (-not $hasZeroLiteral) -and
-            ($text -match '\.WaitForExit\(') -and ($text -match 'exit\s+\$processExitCode')
-        Add-Result 'T3' $ok3 ("literals=[{0}] declared=[{1}] zeroLiteral={2}" -f ($literalExits -join ','), ($declared -join ','), $hasZeroLiteral)
+        $v3 = @(Test-LaunchExitCodeContract -ExecutorText $text -DeclaredExitCodes $declared -Baseline $exitCodeBaseline)
+        Add-Result 'T3' ($v3.Count -eq 0) ($(if ($v3.Count -eq 0) { '退出码可证（契约 ⇔ 常量退出点）' } else { $v3 -join ' | ' }))
 
         $whitelist = @($contract['Parameters'].Keys)
         $switchCases = @([regex]::Matches($text, "(?m)^\s*'(--[A-Za-z0-9\-]+)'\s*\{") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
@@ -65,9 +66,8 @@ else {
         $extraInImpl = @($switchCases | Where-Object { $whitelist -notcontains $_ })
         Add-Result 'T4' (($missingInImpl.Count -eq 0) -and ($extraInImpl.Count -eq 0)) ("whitelist={0} impl={1} missing={2} extra={3}" -f $whitelist.Count, $switchCases.Count, ($missingInImpl -join ','), ($extraInImpl -join ','))
 
-        $traceDir = [string]$contract['Trace']['Dir']
-        $ok5 = (-not [string]::IsNullOrWhiteSpace($traceDir)) -and ($text -match 'trace_version=1') -and ($text -match '\[S1\] 契约校验') -and ($text -match '\[S6\] 启动')
-        Add-Result 'T5' $ok5 ("Trace.Dir={0}" -f $traceDir)
+        $v5 = @(Test-LaunchTraceContract -ExecutorText $text -Contract $contract -Baseline $traceBaseline -ContractFileName $Product)
+        Add-Result 'T5' ($v5.Count -eq 0) ($(if ($v5.Count -eq 0) { 'trace 可复算' } else { $v5 -join ' | ' }))
 
         $forbidden = @('filedriven', 'FileDriven', 'Launcher.exe', '运行测试GUI模式')
         $hits = @($forbidden | Where-Object { $text.Contains($_) })

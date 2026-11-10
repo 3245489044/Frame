@@ -16,6 +16,9 @@ namespace Strategy.Refresh.Model
 
         public int StallWindowMs { get; init; } = RefreshContract.StallWindowMs;
 
+        /// <summary>连续未送达的重排上限（达到即停止置回；确定性/致命失败不计数直接终止）。</summary>
+        public int MaxConsecutivePushFailures { get; init; } = RefreshContract.MaxConsecutivePushFailures;
+
         public TimeSpan LeaseMaxAge { get; init; } = TimeSpan.FromMinutes(30);
 
         /// <summary>注入时钟（测试可替换；缺省 UTC 墙钟）。</summary>

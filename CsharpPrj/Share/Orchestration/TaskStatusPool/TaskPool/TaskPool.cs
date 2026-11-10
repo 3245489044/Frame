@@ -505,6 +505,7 @@ namespace Share.TaskStatusPool.TaskPool
                         && st is { CurrentState: TaskExecutionStatus.Running }
                         && st.TryComplete())
                     {
+                        _attempts.Remove(key); // 成功即清尝试账（同一键的后续执行从头计）
                         await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Completed, ct).ConfigureAwait(false);
                         Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.Completed, "completed");
                     }

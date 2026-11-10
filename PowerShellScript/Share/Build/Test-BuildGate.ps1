@@ -99,7 +99,12 @@ function Invoke-GitText {
         [switch]$AllowFail
     )
 
-    $out = & $gitExe -c core.quotepath=false -C $RepoPath @GitArgs 2>$null
+    # git 的 warning（如 core.autocrlf 的 LF/CRLF 提示）走 stderr；PS 5.1 在 EAP=Stop 下会把
+    # 原生命令的 stderr 升级成终止错误，导致「git 成功但门禁炸」而不是「判据不可得」。
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $out = & $gitExe -c core.quotepath=false -C $RepoPath @GitArgs 2>$null }
+    finally { $ErrorActionPreference = $eap }
     if ($LASTEXITCODE -ne 0 -and -not $AllowFail) {
         throw ("git {0} 失败（exit {1}，repo={2}）" -f ($GitArgs -join ' '), $LASTEXITCODE, $RepoPath)
     }

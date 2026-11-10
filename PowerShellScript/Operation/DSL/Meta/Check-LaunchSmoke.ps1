@@ -15,9 +15,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$repoRoot = & (Join-Path ([regex]::Match($PSScriptRoot, '^(.+?)\\(?:Frame|Projects|Environment)\\').Groups[1].Value) 'Frame\PowerShellScript\Baselines\Initialize-GateModule.ps1')
 Import-Module (Join-Path $PSScriptRoot '..\..\..\Baselines\GateBaseline.psm1') -Force
 $baseline = Import-GateBaseline -Name LaunchSmoke
-$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\..'))
 
 if ([string]::IsNullOrWhiteSpace($Product)) { $Product = [string]$baseline.DefaultProduct.Value }
 

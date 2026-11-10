@@ -16,7 +16,8 @@ namespace Strategy.Refresh.Model
         RefreshOutcome LastOutcome,
         TimeSpan NextDelay,
         string? LastProgressToken,
-        DateTimeOffset? NoProgressSince)
+        DateTimeOffset? NoProgressSince,
+        RefreshFailure? LastFailure = null)
     {
         /// <summary>未观测槽的初始状态。</summary>
         public static SlotRefreshState Empty { get; } = new(

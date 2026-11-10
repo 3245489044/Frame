@@ -26,7 +26,11 @@ public static class DataStoreProviderFactory
 {
     /// <summary>从配置对象直接构造 <see cref="IDataStore"/>（供 Agent 编排器 / 测试组合根使用）。
     /// 注入 <paramref name="grounding"/>（引用守卫）时，Sqlite 路径先建 <see cref="WriteGuardPort"/>，
-    /// 再以其为底层构造 Zone/Config/Checkpoint/nodes——守卫覆盖整库写面（结构保证，非"Zone 恰不需镜像"的巧合）。</summary>
+    /// 再以其为底层构造 Zone/Config/Checkpoint/nodes——守卫覆盖整库写面（结构保证，非"Zone 恰不需镜像"的巧合）。
+    /// <paramref name="nodeStoreDecorator"/> 是可选的分级守卫插入点：由装配方注入
+    /// <c>Func&lt;INodeStore, INodeStore&gt;</c> 装饰器，套在写透守卫之外，使 Zone/Config/Checkpoint/nodes
+    /// 共用的唯一 <see cref="INodeStore"/> 写入口（<c>PutAsync</c>）均经过该装饰器。
+    /// 未注入（<c>null</c>）⇒ 原装配逐位不变；本层不引用任何分级类型。</summary>
     public static IDataStore Create(
         PersistenceOptions options,
         IPersistenceStore? sharedBackbone = null,
@@ -36,12 +40,13 @@ public static class DataStoreProviderFactory
         IReferenceTypeRegistry? referenceTypeRegistry = null,
         IGraphGrounding? grounding = null,
         IDocumentCodec? codec = null,
-        ITableSchemaSource? schemaSource = null)
+        ITableSchemaSource? schemaSource = null,
+        Func<INodeStore, INodeStore>? nodeStoreDecorator = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         return options.Provider switch
         {
-            PersistenceProvider.Sqlite => BuildSqliteDataStore(options, sharedBackbone, grounding, codec, schemaSource),
+            PersistenceProvider.Sqlite => BuildSqliteDataStore(options, sharedBackbone, grounding, codec, schemaSource, nodeStoreDecorator),
             PersistenceProvider.LiteDB or PersistenceProvider.Local or PersistenceProvider.Graph
                 => BuildFacade(options, sharedBackbone, referenceManager, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry),
             _ => throw new NotSupportedException($"未注册的持久化后端: {options.Provider}"),
@@ -63,7 +68,7 @@ public static class DataStoreProviderFactory
             disposeBackbone: sharedBackbone is null);
     }
 
-    private static IDataStore BuildSqliteDataStore(PersistenceOptions options, IPersistenceStore? sharedBackbone, IGraphGrounding? grounding, IDocumentCodec? codec, ITableSchemaSource? schemaSource)
+    private static IDataStore BuildSqliteDataStore(PersistenceOptions options, IPersistenceStore? sharedBackbone, IGraphGrounding? grounding, IDocumentCodec? codec, ITableSchemaSource? schemaSource, Func<INodeStore, INodeStore>? nodeStoreDecorator = null)
     {
         var factory = new SqliteConnectionFactory(options);
         var backbone = sharedBackbone ?? new SqlitePersistenceStore(factory, options, codec, schemaSource);
@@ -79,6 +84,9 @@ public static class DataStoreProviderFactory
         // 装配顺序修正（消除"绕组装漂移"）：注入引用守卫时，先建写透守卫，再以守卫为底层构造
         // Zone/Config/Checkpoint/nodes——守卫覆盖整库写面（R2 结构保证），判别类型镜像与否由守卫白名单裁决。
         INodeStore bottom = grounding is null ? nodes : new WriteGuardPort(nodes, grounding);
+        // 分级守卫插入点（可选）：装饰器最外层，先裁决再落盘；由装配方注入，本层只认识 Func<INodeStore, INodeStore>。
+        // 未注入 ⇒ bottom 原样，写入路径与改前逐位一致。
+        if (nodeStoreDecorator is not null) bottom = nodeStoreDecorator(bottom);
         return new FacadeDataStore(
             backbone,
             new NodeZoneStore(bottom),

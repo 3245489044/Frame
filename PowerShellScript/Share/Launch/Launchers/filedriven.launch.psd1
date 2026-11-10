@@ -73,15 +73,23 @@
     # 原样转交宿主的参数（值型：无 '=' 时吞下一个非 '--' token）
     Passthrough = @('--file', '--script', '--exec', '--cli', '--config', '--mode', '--batch', '--no-gui', '--help')
 
-    # 入口映射：每个 EnableMent\*.bat 恰映射到一个 id（K2 判据：双向覆盖）
+    # 入口根（覆盖范围的唯一定义，K7 判据的扫描面由此推导；门禁不得自选扫描根）
+    # 该值参与 K7：移动它=改声明，改声明就必须重新满足「登记的必须存在」。
+    EntryRoot = 'EnableMent'
+
+    # 入口映射：入口根下每个 *.bat（递归）恰映射到一个 id（K7 判据：双向覆盖，禁扫到谁算谁）
+    #   Kind = launch：启动入口（经 Invoke-LaunchBootstrap 转发；受零逻辑/产品绑定约束）
+    #   Kind = tool  ：非启动入口（双击可用的工具；须给 Reason 显式豁免，且不得 `set ROOT=%~dp0` 直取自身目录）
     Entries = @{
-        gui         = @{
+        gui          = @{
+            Kind        = 'launch'
             Script      = 'UI启动.bat'
             Args        = @()
             Env         = @{}
             Interactive = $false
         }
-        interactive = @{
+        interactive  = @{
+            Kind        = 'launch'
             Script      = '交互启动.bat'
             # Args 为空：Interactive 模式由本表 Interactive=$true 表达（Invoke-LaunchEntry S2），
             # 且 --log 在交互宿主是「日志查询命令」，与 Launcher 的「日志分类过滤」同名不同义。
@@ -95,6 +103,14 @@
                 LOG_OUTPUT_MODE         = 'console'
             }
             Interactive = $true
+        }
+        distribution = @{
+            Kind        = 'tool'
+            Script      = 'Build-Distribution.bat'
+            Reason      = 'Runtime 分发构建工具（双击入口，非 GUI/交互启动）：不承担 -Product 绑定与 Invoke-LaunchBootstrap 转发，受工具入口自定位判据约束'
+            Args        = @()
+            Env         = @{}
+            Interactive = $false
         }
     }
 

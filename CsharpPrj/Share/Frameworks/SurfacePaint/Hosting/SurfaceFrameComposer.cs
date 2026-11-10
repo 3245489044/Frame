@@ -247,133 +247,146 @@ public sealed class SurfaceFrameComposer
 
                     // 光按卡片矩形**回采样**（锚点是屏幕固定 DIP）：窗口级光态已在窗口中心塌缩成单点，
                     // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
-                var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+                    var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
+                    var material = gather.Plan.FindMaterial(entry.MaterialSlot);
 
-                // 渲染前裁「下层已叠入」的区域作本卡 backdrop；任何失败 ⇒ 退回窗口级背景（现状行为）。
-                var lease = CropLayered(composite, card, material, input, degradations, out var cropDegraded);
-                var lowerBefore = 0;
-                var layerVersionOfCard = 0L;
-                if (layered)
-                {
-                    lowerBefore = lowerKeys.Count;
-                    // crop 只在异常落盘时按需构造，避免正常帧为诊断付一次数组分配。
-                    layerVersionOfCard = lease?.Frame.Version ?? 0L;
-                    layerVersion = layerVersionOfCard;
-                }
-
-                var request = new SurfaceBackendRequest(
-                    card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
-                    lease?.Frame ?? input.Backdrop);
-
-                // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
-                if (pendingBatch is not null)
-                {
-                    pendingBatch.Add(new PendingCard(card, entry, cardLight, material, request));
-                    continue;
-                }
-
-                Bitmap? face = null;
-                string reason = string.Empty;
-                var rendered = false;
-                var renderedKind = backend.Kind;
-
-                try
-                {
-                    rendered = backend.TryRender(request, out face, out reason);
-                    renderedKind = backend.Kind;
-
-                    // 单卡失败只降级该卡：先用 CPU 后端重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-                    if ((!rendered || face is null) && backend.Kind != SurfaceBackendKind.Cpu)
+                    // 渲染前裁「下层已叠入」的区域作本卡 backdrop；任何失败 ⇒ 退回窗口级背景（现状行为）。
+                    var lease = CropLayered(composite, card, material, input, degradations, out var cropDegraded);
+                    var lowerBefore = 0;
+                    var layerVersionOfCard = 0L;
+                    if (layered)
                     {
-                        var cpu = _backends[SurfaceBackendKind.Cpu];
-                        // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
-                        // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景（几何上仍按 Origin 对齐，不再整窗拉伸）。
-                        var cpuRequest = request.Backdrop?.Content is Image
-                            ? request
-                            : request with { Backdrop = input.Backdrop };
-                        if (cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                        lowerBefore = lowerKeys.Count;
+                        // crop 只在异常落盘时按需构造，避免正常帧为诊断付一次数组分配。
+                        layerVersionOfCard = lease?.Frame.Version ?? 0L;
+                        layerVersion = layerVersionOfCard;
+                    }
+
+                    var request = new SurfaceBackendRequest(
+                        card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
+                        lease?.Frame ?? input.Backdrop);
+
+                    // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
+                    if (pendingBatch is not null)
+                    {
+                        pendingBatch.Add(new PendingCard(card, entry, cardLight, material, request));
+                        continue;
+                    }
+
+                    Bitmap? face = null;
+                    string reason = string.Empty;
+                    var rendered = false;
+                    var renderedKind = backend.Kind;
+
+                    try
+                    {
+                        rendered = backend.TryRender(request, out face, out reason);
+                        renderedKind = backend.Kind;
+
+                        // 单卡失败只降级该卡：先用 CPU 后端重试，仍失败则留空面并记账；禁把整窗判 Blocked。
+                        if ((!rendered || face is null) && backend.Kind != SurfaceBackendKind.Cpu)
                         {
-                            face = cpuFace;
-                            rendered = true;
-                            renderedKind = SurfaceBackendKind.Cpu;
+                            var cpu = _backends[SurfaceBackendKind.Cpu];
+                            // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
+                            // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景（几何上仍按 Origin 对齐，不再整窗拉伸）。
+                            var cpuRequest = request.Backdrop?.Content is Image
+                                ? request
+                                : request with { Backdrop = input.Backdrop };
+                            if (cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                            {
+                                face = cpuFace;
+                                rendered = true;
+                                renderedKind = SurfaceBackendKind.Cpu;
+                                degradations.Add(SurfaceDegradation.Create(
+                                    SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
+                                    SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
+                            }
+                            else
+                            {
+                                reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        // 后端同步读取裁片（Bitmap → RGBA → shm）后才可释放。
+                        lease?.Dispose();
+                        MergeEngineDegradations(degradations);
+                    }
+
+                    if (!rendered || face is null)
+                    {
+                        degradations.Add(SurfaceDegradation.Create(
+                            SurfaceReason.CardFaceMissing,
+                            renderedKind == SurfaceBackendKind.Cpu
+                                ? SurfaceDegradationStage.Cpu
+                                : SurfaceDegradationStage.Engine,
+                            SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
+                    }
+
+                    var cardFace = BuildCardFace(card, entry, cardLight, material, face, renderedKind);
+                    faces[card.Key] = cardFace;
+
+                    // 渲染后叠入（无面 ⇒ 该层留缺口，其余层照常）。
+                    var putSucceeded = false;
+                    if (composite is not null)
+                    {
+                        if (face is null)
+                        {
                             degradations.Add(SurfaceDegradation.Create(
-                                SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
-                                SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
+                                SurfaceReason.LayeredBackdropHole, SurfaceDegradationStage.Layer,
+                                SurfaceDegradationScope.Layer, subject: card.Key));
+                        }
+                        else if (PutLayered(composite, cardFace, degradations))
+                        {
+                            putSucceeded = true;
+                            lowerKeys.Add(card.Key);
+                        }
+                    }
+
+                    if (layered)
+                    {
+                        // 正常变化只进帧末 summary；异常（裁片降级 / 无面 / 叠入失败）**不看签名是否变化**
+                        // 都逐卡落盘：异常帧必须能定位到具体卡，哪怕它已连续多帧保持同一签名。
+                        var abnormal = cropDegraded is not null || face is null || (composite is not null && !putSucceeded);
+                        if (abnormal)
+                        {
+                            layerEmitted++;
+                            Interlocked.Increment(ref _layerLinesEmitted);
+                            var lower = new string[lowerBefore];
+                            for (var i = 0; i < lowerBefore; i++) lower[i] = lowerKeys[i];
+                            var crop = lease is null
+                                ? Array.Empty<int>()
+                                : new[] { lease.CropBounds.X, lease.CropBounds.Y, lease.CropBounds.Width, lease.CropBounds.Height };
+                            _log.Write("surface.backdrop.layer", new
+                            {
+                                window = input.WindowId,
+                                card = card.Key,
+                                depth = entry.Depth,
+                                crop,
+                                version = layerVersionOfCard,
+                                lower,
+                                lowerNonEmpty = lowerBefore,
+                                degraded = cropDegraded?.Render() ?? string.Empty,
+                            });
                         }
                         else
                         {
-                            reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
+                            layerFolded++;
+                            Interlocked.Increment(ref _layerLinesFolded);
                         }
                     }
                 }
-                finally
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // 后端同步读取裁片（Bitmap → RGBA → shm）后才可释放。
-                    lease?.Dispose();
-                    MergeEngineDegradations(degradations);
-                }
-
-                if (!rendered || face is null)
-                {
+                    // 该卡失败只降级该卡：带阶段/原因码/主体记录，并留一张空面占位（不伪装成继承）。
                     degradations.Add(SurfaceDegradation.Create(
-                        SurfaceReason.CardFaceMissing,
-                        renderedKind == SurfaceBackendKind.Cpu
-                            ? SurfaceDegradationStage.Cpu
-                            : SurfaceDegradationStage.Engine,
-                        SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
-                }
-
-                var cardFace = BuildCardFace(card, entry, cardLight, material, face, renderedKind);
-                faces[card.Key] = cardFace;
-
-                // 渲染后叠入（无面 ⇒ 该层留缺口，其余层照常）。
-                var putSucceeded = false;
-                if (composite is not null)
-                {
-                    if (face is null)
+                        SurfaceReason.FrameRefreshFailed, SurfaceDegradationStage.Compose,
+                        SurfaceDegradationScope.Card, subject: card.Key, detail: ex.GetType().Name));
+                    MergeEngineDegradations(degradations);
+                    if (!faces.ContainsKey(card.Key))
                     {
-                        degradations.Add(SurfaceDegradation.Create(
-                            SurfaceReason.LayeredBackdropHole, SurfaceDegradationStage.Layer,
-                            SurfaceDegradationScope.Layer, subject: card.Key));
-                    }
-                    else if (PutLayered(composite, cardFace, degradations))
-                    {
-                        putSucceeded = true;
-                        lowerKeys.Add(card.Key);
-                    }
-                }
-
-                if (layered)
-                {
-                    // 正常变化只进帧末 summary；异常（裁片降级 / 无面 / 叠入失败）**不看签名是否变化**
-                    // 都逐卡落盘：异常帧必须能定位到具体卡，哪怕它已连续多帧保持同一签名。
-                    var abnormal = cropDegraded is not null || face is null || (composite is not null && !putSucceeded);
-                    if (abnormal)
-                    {
-                        layerEmitted++;
-                        Interlocked.Increment(ref _layerLinesEmitted);
-                        var lower = new string[lowerBefore];
-                        for (var i = 0; i < lowerBefore; i++) lower[i] = lowerKeys[i];
-                        var crop = lease is null
-                            ? Array.Empty<int>()
-                            : new[] { lease.CropBounds.X, lease.CropBounds.Y, lease.CropBounds.Width, lease.CropBounds.Height };
-                        _log.Write("surface.backdrop.layer", new
-                        {
-                            window = input.WindowId,
-                            card = card.Key,
-                            depth = entry.Depth,
-                            crop,
-                            version = layerVersionOfCard,
-                            lower,
-                            lowerNonEmpty = lowerBefore,
-                            degraded = cropDegraded?.Render() ?? string.Empty,
-                        });
-                    }
-                    else
-                    {
-                        layerFolded++;
-                        Interlocked.Increment(ref _layerLinesFolded);
+                        faces[card.Key] = BuildCardFace(card, entry, null, null, null, backend.Kind);
                     }
                 }
             }
@@ -594,8 +607,8 @@ public sealed class SurfaceFrameComposer
                     continue;
                 }
 
-                    var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                    var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+                var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
+                var material = gather.Plan.FindMaterial(entry.MaterialSlot);
                 builder.Append(':').Append(FaceFingerprint(card, entry, cardLight, material));
             }
 
@@ -676,48 +689,73 @@ public sealed class SurfaceFrameComposer
 
         var bitmaps = new Bitmap?[count];
         var reasons = new string[count];
-        backend.TryRenderMany(requests, bitmaps, reasons);
+        try
+        {
+            backend.TryRenderMany(requests, bitmaps, reasons);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 批量入口本身失败 ⇒ 全批按未产出处理，逐卡继续走 CPU 回退，不杀整帧。
+            for (var i = 0; i < count; i++) reasons[i] = ex.GetType().Name;
+        }
+
         MergeEngineDegradations(degradations);
 
         for (var i = 0; i < count; i++)
         {
             var item = pending[i];
-            var face = bitmaps[i];
-            var reason = reasons[i] ?? string.Empty;
-            var rendered = face is not null;
-            var renderedKind = backend.Kind;
-
-            // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-            if (!rendered && backend.Kind != SurfaceBackendKind.Cpu)
+            try
             {
-                var cpu = _backends[SurfaceBackendKind.Cpu];
-                if (cpu.TryRender(item.Request, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                var face = bitmaps[i];
+                var reason = reasons[i] ?? string.Empty;
+                var rendered = face is not null;
+                var renderedKind = backend.Kind;
+
+                // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
+                if (!rendered && backend.Kind != SurfaceBackendKind.Cpu)
                 {
-                    face = cpuFace;
-                    rendered = true;
-                    renderedKind = SurfaceBackendKind.Cpu;
+                    var cpu = _backends[SurfaceBackendKind.Cpu];
+                    if (cpu.TryRender(item.Request, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                    {
+                        face = cpuFace;
+                        rendered = true;
+                        renderedKind = SurfaceBackendKind.Cpu;
+                        degradations.Add(SurfaceDegradation.Create(
+                            SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
+                            SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
+                    }
+                    else
+                    {
+                        reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
+                    }
+                }
+
+                if (!rendered || face is null)
+                {
+                    // 必须能定位到「第几张卡、什么原因」。
                     degradations.Add(SurfaceDegradation.Create(
-                        SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
+                        SurfaceReason.CardFaceMissing,
+                        renderedKind == SurfaceBackendKind.Cpu
+                            ? SurfaceDegradationStage.Cpu
+                            : SurfaceDegradationStage.Engine,
                         SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
                 }
-                else
+
+                faces[item.Card.Key] = BuildCardFace(item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // 该卡失败只降级该卡：带阶段/原因码/主体记录，留一张空面占位，继续下一卡。
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.FrameRefreshFailed, SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Card, subject: item.Card.Key, detail: ex.GetType().Name));
+                MergeEngineDegradations(degradations);
+                if (!faces.ContainsKey(item.Card.Key))
                 {
-                    reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
+                    faces[item.Card.Key] = BuildCardFace(
+                        item.Card, item.Entry, item.CardLight, item.Material, null, backend.Kind);
                 }
             }
-
-            if (!rendered || face is null)
-            {
-                // 必须能定位到「第几张卡、什么原因」。
-                degradations.Add(SurfaceDegradation.Create(
-                    SurfaceReason.CardFaceMissing,
-                    renderedKind == SurfaceBackendKind.Cpu
-                        ? SurfaceDegradationStage.Cpu
-                        : SurfaceDegradationStage.Engine,
-                    SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
-            }
-
-            faces[item.Card.Key] = BuildCardFace(item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind);
         }
 
         Interlocked.Increment(ref _batchFrames);
@@ -932,4 +970,5 @@ public sealed class SurfaceFrameComposer
         }
 
         return SurfaceFrameContract.Fingerprint(builder.ToString());
-  
+    }
+}

@@ -185,8 +185,8 @@ public readonly record struct SurfaceDegradation
     /// <para>码由 <see cref="SurfaceReasonCode"/> 保证不含分隔符；主体按 <see cref="SubjectEscape"/> 转义
     /// （<c>\</c> 与 <see cref="SurfaceReasonCode.Separator"/> 前加 <c>\</c>），因此含分隔符的卡 key 不会破坏段数；
     /// 细节是尾段叶子，原样输出。</para>
-    /// <para>恢复方式：按 <see cref="SurfaceReasonCode.Separator"/> 以「最多三段」切分（含转义反斜杠需不计），
-    /// 再对主体段去转义；消费方首选读结构字段，不解析本文本。</para>
+    /// <para>恢复方式：按**未转义**的 <see cref="SurfaceReasonCode.Separator"/> 以「最多三段」切分，再对主体段去转义；
+    /// 消费方首选读结构字段，不解析本文本。</para>
     /// </summary>
     public string Render()
     {

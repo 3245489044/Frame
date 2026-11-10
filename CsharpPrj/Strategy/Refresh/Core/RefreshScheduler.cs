@@ -11,13 +11,13 @@ namespace Strategy.Refresh.Core
 {
     /// <summary>
     /// 刷新调度引擎（L1，唯一实现）：Change / Heartbeat / Fallback 三车道 + 单拍互斥 +
-    /// 无进展退避 + 停滞熔断 + 失败置回重试 + 空闲零推送。
+    /// 无进展退避 + 停滞熔断 + **有界**失败置回（确定性/致命失败不重排）+ 空闲零推送。
     /// <para>Change 立即出；Heartbeat 只由可执行租约驱动并按 <see cref="SlotRefreshState.NextDelay"/> 退避；
     /// Fallback 仅在无 Change / Heartbeat 时出。零领域：推送 / 租约 / 停滞处置均由端口注入。</para>
     /// </summary>
     public sealed class RefreshScheduler : IDisposable
     {
-        /// <summary>单次推送（scope 集合=本拍变更范围，null=全量；false = 未送达 → 置回下一拍重试）。</summary>
+        /// <summary>单次推送（scope 集合=本拍变更范围，null=全量；false = 未送达 → 按失败身份裁决是否置回）。</summary>
         public delegate Task<bool> PushOnce(IReadOnlyCollection<string>? scopes, CancellationToken ct);
 
         private readonly RefreshSchedulerOptions _options;
@@ -43,6 +43,8 @@ namespace Strategy.Refresh.Core
         private bool? _lastResult;
         private long _pushes;
         private long _suppressedHeartbeats;
+        private int _consecutivePushFailures;
+        private bool _retrySuspended;
 
         public RefreshScheduler(
             RefreshSchedulerOptions options,
@@ -236,20 +238,49 @@ namespace Strategy.Refresh.Core
 
                 Interlocked.Increment(ref _pushes);
                 bool ok;
+                RefreshFailure? failure;
                 // 把本拍车道显式带进推送链路（AsyncLocal）：下游渲染/诊断可回答「谁触发的标脏」。
                 using (RefreshCycleContext.Enter(trigger))
                 {
                     ok = await _pushOnce(scopes, CancellationToken.None).ConfigureAwait(false);
+                    // 必须在上下文存活期内取失败身份（Dispose 后上下文即清空）。
+                    failure = RefreshCycleContext.Failure;
                 }
                 ReportIfChanged(ok);
 
                 if (!ok)
                 {
-                    // 未送达必置回（at-least-once，与 PushOnceAsync 同语义）：
-                    // Change / Fallback 按本拍范围重标脏；Heartbeat 因 _nextDue 未推进而下一拍自然重试。
-                    RequeueOnFailure(trigger, scopes);
-                    ReportDiagnostics(trigger, scopes);
+                    // 失败身份来自本拍上下文（渲染/落地侧写入）：调度层据此区分「可重试」与「不可重试」。
+                    int attempts;
+                    bool terminal;
+                    lock (_gate)
+                    {
+                        _consecutivePushFailures += 1;
+                        attempts = _consecutivePushFailures;
+                        terminal = IsTerminalFailure(failure, attempts);
+                        if (terminal) _retrySuspended = true;
+                    }
+
+                    if (!terminal)
+                    {
+                        // 有界置回（at-least-once）：Change / Fallback 按本拍范围重标脏；
+                        // Heartbeat 因 _nextDue 未推进而下一拍自然重试。
+                        RequeueOnFailure(trigger, scopes);
+                    }
+                    else if (trigger == RefreshTrigger.Heartbeat && scopes is not null)
+                    {
+                        // 终止必须同时推进到期时间：否则之后每一拍都会命中同一次失败。
+                        ScheduleNext(now, scopes);
+                    }
+
+                    ReportDiagnostics(trigger, scopes, terminal);
                     return;
+                }
+
+                lock (_gate)
+                {
+                    _consecutivePushFailures = 0;
+                    _retrySuspended = false;
                 }
 
                 if (trigger == RefreshTrigger.Heartbeat && scopes is not null)
@@ -285,6 +316,17 @@ namespace Strategy.Refresh.Core
                         break;
                 }
             }
+        }
+
+        /// <summary>
+        /// 失败是否终止重排：确定性失败 / 设备级致命直接终止；其余按「连续未送达上限」收敛。
+        /// <para>失败身份缺失（旧 renderer 只返回 bool）⇒ 沿用旧语义，仅受上限约束。</para>
+        /// </summary>
+        private bool IsTerminalFailure(RefreshFailure? failure, int attempts)
+        {
+            if (failure is { Retryable: false }) return true;
+            var limit = Math.Max(1, _options.MaxConsecutivePushFailures);
+            return attempts >= limit;
         }
 
         private async Task<IReadOnlyCollection<string>> PickDueHeartbeatsAsync(DateTimeOffset now)
@@ -428,21 +470,42 @@ namespace Strategy.Refresh.Core
             }
         }
 
-        /// <summary>直接推送一次刷新请求（不经过车道裁决；返回 false = 未送达）。</summary>
+        /// <summary>直接推送一次刷新请求（不经过车道裁决；返回 false = 未送达且已终止重排）。</summary>
         public async Task<bool> PushOnceAsync(CancellationToken ct = default)
         {
             Interlocked.Increment(ref _pushes);
             bool ok;
+            RefreshFailure? failure;
             using (RefreshCycleContext.Enter(RefreshTrigger.Manual))
             {
                 ok = await _pushOnce(null, ct).ConfigureAwait(false);
+                failure = RefreshCycleContext.Failure;
             }
             ReportIfChanged(ok);
-            if (!ok) MarkDirty();
+
+            bool retry;
+            lock (_gate)
+            {
+                if (ok)
+                {
+                    _consecutivePushFailures = 0;
+                    _retrySuspended = false;
+                    retry = false;
+                }
+                else
+                {
+                    _consecutivePushFailures += 1;
+                    retry = !IsTerminalFailure(failure, _consecutivePushFailures);
+                    _retrySuspended = !retry;
+                }
+            }
+
+            if (retry) MarkDirty();
             return ok;
         }
 
-        private void ReportDiagnostics(RefreshTrigger trigger, IReadOnlyCollection<string>? scopes)
+        private void ReportDiagnostics(
+            RefreshTrigger trigger, IReadOnlyCollection<string>? scopes, bool retrySuspended = false)
         {
             if (_onDiagnostics is null || scopes is null) return;
             foreach (var slot in scopes)
@@ -452,7 +515,8 @@ namespace Strategy.Refresh.Core
                     slot, trigger, state.LastOutcome, state.LastDeliveredVersion, state.LastProgressToken,
                     state.ConsecutiveNoChange, state.ConsecutiveDeliveryFailures, state.NextDelay,
                     0, state.LastChangedAt, state.NoProgressSince,
-                    PushCount, 0, SuppressedHeartbeats));
+                    PushCount, 0, SuppressedHeartbeats,
+                    state.LastFailure, retrySuspended));
             }
         }
 
@@ -493,28 +557,53 @@ namespace Strategy.Refresh.Core
     }
 
     /// <summary>
-    /// 刷新周期上下文（AsyncLocal）：把本拍车道带到下游，不修改 <see cref="RefreshRequest"/> 契约。
-    /// <para>只回答「谁触发的这一拍」（Change / Heartbeat / Fallback / Manual）；脏源（pointer/light/layout）
-    /// 仍由 <see cref="RefreshRequest.Scopes"/> 携带。</para>
+    /// 刷新周期上下文（AsyncLocal）：把本拍车道与失败身份带到下游，不修改 <see cref="RefreshRequest"/> 契约。
+    /// <para><see cref="Trigger"/> 只回答「谁触发的这一拍」（Change / Heartbeat / Fallback / Manual）；
+    /// 脏源（pointer/light/layout）仍由 <see cref="RefreshRequest.Scopes"/> 携带。</para>
+    /// <para><see cref="Failure"/> 由渲染/落地面用 <see cref="ReportFailure"/> 写入，调度面在推送返回后读取，
+    /// 因此失败穿越调度层时仍保留阶段 / 原因码 / 主体 / 重试分类。</para>
     /// </summary>
     public static class RefreshCycleContext
     {
-        private static readonly AsyncLocal<RefreshTrigger?> Lane = new();
+        private sealed class CycleState
+        {
+            internal CycleState(RefreshTrigger trigger) => Trigger = trigger;
+
+            internal RefreshTrigger Trigger { get; }
+
+            internal RefreshFailure? Failure { get; set; }
+        }
+
+        private static readonly AsyncLocal<CycleState?> Current = new();
 
         /// <summary>本拍车道（无上下文 ⇒ null）。</summary>
-        public static RefreshTrigger? Trigger => Lane.Value;
+        public static RefreshTrigger? Trigger => Current.Value?.Trigger;
+
+        /// <summary>本拍失败身份（无失败 / 无上下文 ⇒ null）。</summary>
+        public static RefreshFailure? Failure => Current.Value?.Failure;
 
         /// <summary>进入本拍上下文；已有上下文不覆盖（外层真实车道优先）。</summary>
         public static IDisposable Enter(RefreshTrigger trigger)
         {
-            if (Lane.Value is not null) return EmptyScope.Instance;
-            Lane.Value = trigger;
+            if (Current.Value is not null) return EmptyScope.Instance;
+            Current.Value = new CycleState(trigger);
             return new Scope();
+        }
+
+        /// <summary>
+        /// 记录本拍失败身份（null ⇒ 清除）。
+        /// <para>只改共享状态对象的字段、不替换 AsyncLocal 值：async 方法内的赋值不会回流到调用方，
+        /// 而字段变更对共享同一实例的调度器立即可见。</para>
+        /// </summary>
+        public static void ReportFailure(RefreshFailure? failure)
+        {
+            var state = Current.Value;
+            if (state is not null) state.Failure = failure;
         }
 
         private sealed class Scope : IDisposable
         {
-            public void Dispose() => Lane.Value = null;
+            public void Dispose() => Current.Value = null;
         }
 
         private sealed class EmptyScope : IDisposable

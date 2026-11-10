@@ -4,10 +4,11 @@
 
 .DESCRIPTION
     判据载体 = 契约 ExitCodes 表 × 执行体常量退出点（结构事实）：
-      K1 执行体不得出现常量 `exit 0`（0 不作默认值）
-      K2 执行体每个常量退出码 ⊆ 契约 ExitCodes
-      K3 契约每个非零退出码 ⊆ 执行体常量退出码（声明不得悬空）
-      K4 执行体须含生命周期锚点 WaitForExit( 且以进程退出码返回（exit $processExitCode）
+      EC1 执行体不得出现常量 `exit 0`（0 不作默认值）
+      EC2 执行体每个常量退出码 ⊆ 契约 ExitCodes
+      EC3 契约每个非零退出码 ⊆ 执行体常量退出码（声明不得悬空）
+      EC4 执行体须含生命周期锚点 WaitForExit( 且以进程退出码返回（exit $processExitCode）
+    判据单源 = LaunchContract.Test-LaunchExitCodeContract（本件与 Invoke-LaunchSelfTest 共用，禁各写一份）。
     退出码：0 无违规 / 1 违规 / 2 前置缺失。
 #>
 [CmdletBinding()]
@@ -15,11 +16,11 @@ param([switch]$Check)
 
 $ErrorActionPreference = 'Stop'
 
+$repoRoot = & (Join-Path ([regex]::Match($PSScriptRoot, '^(.+?)\\(?:Frame|Projects|Environment)\\').Groups[1].Value) 'Frame\PowerShellScript\Baselines\Initialize-GateModule.ps1')
 Import-Module (Join-Path $PSScriptRoot '..\..\..\Baselines\GateBaseline.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot '..\..\..\Share\Launch\LaunchContract.psm1') -Force -DisableNameChecking
 
 $baseline = Import-GateBaseline -Name LaunchExitCodes
-$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\..'))
 
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor Cyan
@@ -50,32 +51,9 @@ foreach ($file in $contracts) {
 }
 
 $text = [System.IO.File]::ReadAllText($executor)
+$violations = @(Test-LaunchExitCodeContract -ExecutorText $text -DeclaredExitCodes @($declared) -Baseline $baseline)
 
-if ([regex]::IsMatch($text, [string]$baseline.ZeroLiteralPattern.Value)) {
-    $violations.Add('[K1] 执行体含常量 exit 0（0 必须由 S6 的进程结构事实产生）')
-}
-
-$literals = @([regex]::Matches($text, [string]$baseline.LiteralExitPattern.Value) |
-    ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique)
-
-foreach ($code in $literals) {
-    if (-not $declared.Contains($code)) {
-        $violations.Add(("[K2] 执行体常量退出码 {0} 未在契约 ExitCodes 声明" -f $code))
-    }
-}
-foreach ($code in @($declared)) {
-    if ($code -ne 0 -and $literals -notcontains $code) {
-        $violations.Add(("[K3] 契约声明退出码 {0} 在执行体中无常量退出点（悬空声明）" -f $code))
-    }
-}
-if ($text -notmatch [regex]::Escape([string]$baseline.WaitAnchor.Value)) {
-    $violations.Add(("[K4] 执行体缺生命周期锚点 '{0}'" -f [string]$baseline.WaitAnchor.Value))
-}
-if ($text -notmatch [regex]::Escape([string]$baseline.ProcessExitAnchor.Value)) {
-    $violations.Add(("[K4] 执行体未以进程退出码返回（期望 '{0}'）" -f [string]$baseline.ProcessExitAnchor.Value))
-}
-
-Write-Host ("  契约退出码: {0}；执行体常量退出码: {1}" -f ($declared -join ','), ($literals -join ',')) -ForegroundColor Gray
+Write-Host ("  契约退出码: {0}" -f ($declared -join ',')) -ForegroundColor Gray
 Write-Host ''
 if ($violations.Count -gt 0) {
     Write-Host ("  [FAIL] 违规 {0} 项" -f $violations.Count) -ForegroundColor Red

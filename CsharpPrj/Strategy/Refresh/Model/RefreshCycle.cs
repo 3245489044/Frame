@@ -25,5 +25,6 @@ namespace Strategy.Refresh.Model
         string Fingerprint,
         TimeSpan Duration,
         object? Payload = null,
-        Exception? Error = null);
+        Exception? Error = null,
+        RefreshFailure? Failure = null);
 }

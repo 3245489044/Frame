@@ -17,5 +17,7 @@ namespace Strategy.Refresh.Model
         DateTimeOffset? NoProgressSince,
         long Pushes,
         long UnchangedDeliveries,
-        long SuppressedHeartbeats);
+        long SuppressedHeartbeats,
+        RefreshFailure? Failure = null,
+        bool RetrySuspended = false);
 }

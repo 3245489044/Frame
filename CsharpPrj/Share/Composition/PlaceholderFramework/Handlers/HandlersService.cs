@@ -142,13 +142,29 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         /// 发射许可（成本前置的唯一入口）：级别/类别未通过即在**参数构造之前**短路。
         /// <para>返回 false 时已计入 <see cref="LogRepository.FilteredCount"/>，
         /// 供区分「没发生」与「发生了但按策略不打」。</para>
+        /// <para>模板缺失路径（<see cref="UnknownLevel"/>）也必须走这里：否则该路径会变成
+        /// 「任何级别/类别配置都静音不了」的旁路。</para>
         /// </summary>
-        private static bool IsEmissionAllowed(in LogMessageDef msgDef)
+        private static bool IsEmissionAllowed(string level, string category)
         {
             if (!LogRepository.Enabled) return false;
-            if (LogFilterLoader.ShouldPrint(msgDef.Level, msgDef.Category)) return true;
+            if (LogFilterLoader.ShouldPrint(level, category)) return true;
             LogRepository.NoteFiltered();
             return false;
+        }
+
+        /// <summary>
+        /// 发射前置判定（只读、无副作用）：供调用方在**构造昂贵载荷之前**短路（如整张执行结果矩阵）。
+        /// <para>与 <see cref="Log"/> 内部的 <see cref="IsEmissionAllowed(string, string)"/> 同源同判据，
+        /// 保证「前置判定说会打」⇔「真正 Write 时不被打掉」，不会出现"让你见 Debug 日志但 Debug 被静音"。</para>
+        /// <para>模板缺失/加载器未初始化时返回 true：那是降级路径，是否放行由该路径自己的前置过滤决定。</para>
+        /// </summary>
+        public static bool ShouldEmit(string msgId, string keyPrefix)
+        {
+            if (!LogRepository.Enabled) return false;
+            if (!_loaders.TryGetValue(keyPrefix, out var loader)) return true;
+            if (!loader.TryGetMessage(msgId, out var msgDef)) return true;
+            return LogFilterLoader.ShouldPrint(msgDef.Level, msgDef.Category);
         }
 
         /// <summary>
@@ -206,6 +222,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 // 缺失即丢事件是观测断链：降级为「模板缺失 + 首采样 + 命中计数」，业务事实仍可见。
                 if (!LogRepository.Enabled) return true;
+
+                // 降级路径同样是"日志发射"，必须过统一前置过滤（否则它是一装就静音不了的旁路）。
+                if (!IsEmissionAllowed(UnknownLevel, "System")) return true;
                 LogRepository.Write(UnknownLevel, "System", moduleName,
                     MissingTemplateLine($"{keyPrefix}|{msgId}", msgId, parameters), msgId);
                 return true;
@@ -213,7 +232,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             // ★ 成本前置（基础层）：级别阈值/类别过滤在**参数转换与模板拼接之前**判定。
             //   被滤掉的调用零反射、零格式化；返回 true 表示「已按策略处理」，避免调用方再走一次降级序列化。
-            if (!IsEmissionAllowed(msgDef)) return true;
+            if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return true;
 
             // 陷阱：给**已有** template 增删占位符 = 让所有历史日志对该判据失效。
             // 门禁按「模板 → 行」匹配（如 Check-SurfaceRenderChain.ps1 的 fieldRegex / Check-SurfaceLogTemplates.ps1），
@@ -232,12 +251,13 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 if (!missingDefinition) return false;
 
                 if (!LogRepository.Enabled) return true;
+                if (!IsEmissionAllowed(UnknownLevel, "System")) return true;
                 LogRepository.Write(UnknownLevel, "System", moduleName,
                     CapPayload(msgId, $"[未登记模板] {msgId} 原文：{message}（模板缺失，原文内联；未登记路径）"), msgId);
                 return true;
             }
 
-            if (!IsEmissionAllowed(msgDef)) return true;
+            if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return true;
 
             LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
             return true;
@@ -321,7 +341,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (!loader.TryGetMessage(msgId, out var msgDef)) return;
 
             // ★ 成本前置：解析参数/模板之前先过级别与类别（否则每批占位符都要反序列化一次 payload）。
-            if (!IsEmissionAllowed(msgDef)) return;
+            if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return;
 
             // 重复不再用「1s 静默丢弃」：丢弃等于丢计数，且与通道去重/折叠形成第二条策略。
             // 现在全部交给 LogRepository 统一折叠（保留"发生过 N 次"）与去重（只抑制打印、不抑制留档）。

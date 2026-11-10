@@ -2467,6 +2467,36 @@
         Expect = 0
         Note   = '委派入口（D1–D10）：声明轨/面→轨/模型暴露 / TrackFactories 恰 1 处 / ToolCatalogCore 可见 / ITaskAwaitPort 同步等待 / 协议语义接线 / 租约登记 / 结果可达性 / 正负对照'
     }
+
+    NoNoneToken = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Closure'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '取消令牌贯通（N1–N3）：接缝文件在位 / CancellationToken.None 字面量=0（豁免须 unbound-cancel-ok）/ 正负对照'
+    }
+
+    DeclaredLimitConsumer = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Closure'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '声明限额消费（L1–L3）：limits.json 每条规则有 ResourceKeys 读取点 / agent.nodes·agent.hops 必被消费 / 正负对照'
+    }
+
+    DeadConfig = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Closure'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '死配置（D1–D3）：受控键均有消费点 / MaxRetries 有结构读取点（ITaskRetryableTaskPoolItem）/ 正负对照'
+    }
     McpSemantics = @{
         Domain = 'Agent'
         Family = 'Contract'
@@ -2862,8 +2892,8 @@
         Args    = @{ Check = $true }
         Tier    = 'fast'
         Expect  = 0
-        Carrier = 'Launchers\*.launch.psd1 表项 + EnableMent\*.bat 集合（双向覆盖）'
-        Note    = 'K2 契约完备：每产品恰一份契约、字段完备、Entries 与入口双向映射、禁装载面路径字面'
+        Carrier = 'Launchers\*.launch.psd1 表项 + 契约 EntryRoot 下 *.bat（登记的必须存在 / 存在的必须登记）'
+        Note    = 'K7 入口覆盖：每产品恰一份契约、字段完备、Entries ⇔ 入口根（递归）双向映射、禁装载面路径字面'
     }
 
     LaunchExitCodes = @{
@@ -3039,6 +3069,14 @@
         Expect  = 0
         Carrier = '实现目录内占位文案字面量 `"未知"` / `"N/A"` / `"不适用"`（白名单 = SurfaceGlyphs token 定义处）'
         Note    = 'CW-19 实现层零本地占位（原文档 CW-14 因编号被 FieldUsageIndex 占用而改号）：占位只允许 SurfaceGlyphs/UnknownTokens/声明面；负对照'
+    }
+
+    'CF-T-01-LevelingStatic' = @{
+        Domain  = 'Constraint'
+        Args    = @{ Check = $true }
+        Expect  = 0
+        Carrier = 'Projects\Plug\Agent\leveling.json（rules/external）× ConstraintWall.settings.psd1:KernelDirs × Agent 源码与 csproj 工程图'
+        Note    = '分级静态接线：external 必须解析出 ≥1 条目录（KernelDirs 缺失/为空 ⇒ 分级静默不生效，必须判红）／声明自洽（dir 有实体、同目标不同级）／声明根全域无未定级 *.cs／csproj ProjectReference 与 Agent 树内 using 的越级依赖／GlobalUsings 按消费工程归级一致性；判据单源 Modules\Constraint\ConstraintLeveling.psm1；负对照'
     }
 
 

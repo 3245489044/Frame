@@ -77,6 +77,7 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
     private readonly IReferenceEdgeDiagnostics? _edgeDiagnostics;
     private readonly IGraphPolicyDecider? _policyDecider;
     private readonly IGraphKeyGrammar? _keyGrammar;
+    private readonly Func<INodeStore, INodeStore>? _nodeStoreDecorator;
     private readonly Func<ReferenceGraphCoordinator, IGraphGrounding> _groundingFactory;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private StorageCoreBundle? _bundle;
@@ -93,7 +94,8 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
         IReferenceEdgeDiagnostics? edgeDiagnostics = null,
         Func<ReferenceGraphCoordinator, IGraphGrounding>? groundingFactory = null,
         IGraphPolicyDecider? policyDecider = null,
-        IGraphKeyGrammar? keyGrammar = null)
+        IGraphKeyGrammar? keyGrammar = null,
+        Func<INodeStore, INodeStore>? nodeStoreDecorator = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         ArgumentException.ThrowIfNullOrWhiteSpace(sqlitePath);
@@ -109,6 +111,7 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
         _edgeDiagnostics = edgeDiagnostics;
         _policyDecider = policyDecider;
         _keyGrammar = keyGrammar;
+        _nodeStoreDecorator = nodeStoreDecorator;
         // 控制反转：缺省用通用 GraphGrounding（无域语义）；域宿主注入 Domains 的 ReferenceGrounding 门面。
         _groundingFactory = groundingFactory ?? (coordinator => new GraphGrounding(coordinator));
     }
@@ -154,7 +157,8 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
             await persistence.InitializeAsync(ct).ConfigureAwait(false);
             var dataStore = DataStoreProviderFactory.Create(
                 _options, sharedBackbone: persistence, grounding: grounding,
-                codec: _codec, schemaSource: _schemaSource);
+                codec: _codec, schemaSource: _schemaSource,
+                nodeStoreDecorator: _nodeStoreDecorator);
 
             // ④ 写单元 + 一致性守护（Outbox 与图同库同 owner ⇒ 不引入第二介质）。
             var writeUnit = new CompositeWriteUnit(graph);

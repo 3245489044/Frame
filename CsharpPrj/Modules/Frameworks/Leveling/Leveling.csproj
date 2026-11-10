@@ -3,8 +3,8 @@
   <PropertyGroup Label="ModuleRule">
     <ModuleRule_Title>分级通用框架（Leveling）</ModuleRule_Title>
     <ModuleRule_Layer>2</ModuleRule_Layer>
-    <ModuleRule_Description>声明式代码/状态/运行时分级内核：Level（核心/半核心/其他）× 目录与 glob 声明 → 文件级别判定 → 静态越级检测 → 运行期唯一守卫（调用越权 / 状态资源触碰）。物理分级 = 文件夹；未定级即报错（无静默兜底）。BCL-only，零 ProjectReference。</ModuleRule_Description>
-    <ModuleRule_Keywords>分级;级别;声明式;目录即级别;越级;越权;运行期守卫;未定级即报错</ModuleRule_Keywords>
+    <ModuleRule_Description>声明式代码/状态/运行时分级内核：Level（核心/半核心/其他）× 目录与 glob 声明 → 文件级别判定 → 静态越级检测 → 运行期唯一守卫（调用越权 / 状态资源触碰）。物理分级 = 文件夹；未定级即报错（无静默兜底）。附登记/声明闭合内核（Registry/）：必需集 − 实际集 = 缺口，范围自身须被校验。BCL-only，零 ProjectReference。</ModuleRule_Description>
+    <ModuleRule_Keywords>分级;级别;声明式;目录即级别;越级;越权;运行期守卫;未定级即报错;登记;声明;闭合;覆盖范围;必需集;实际集;缺口;豁免;外部登记表</ModuleRule_Keywords>
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
@@ -13,6 +13,7 @@
     <ModuleRule_Rule Include="引用方向：高级别可被低级别依赖，反向依赖默认拒绝（LevelPolicy.AllowReverseDependency 可显式开启）；跨级跳跃只告警不拦截" />
     <ModuleRule_Rule Include="运行期只读不可变 LevelCatalog：守卫不得读文件/解析 JSON/反射；未登记的调用方或资源一律拒绝（fail-closed）" />
     <ModuleRule_Rule Include="违规必须可定位：Code + RuleId + file:line + Detail；禁止只有一句叙述" />
+    <ModuleRule_Rule Include="登记/声明闭合（Registry/）：范围必须声明且被校验（存在/在锚点内/非空/按声明枚举/见证未缺失）；无见证的范围只能证明范围内没缺，不能证明范围没被改小；豁免必须带理由与次数上限，用尽即恢复为缺口" />
     <ModuleRule_Rule Include="BCL-only：零 ProjectReference，禁引 Agent / Projects / Frame 其它程序集" />
   </ItemGroup>
 

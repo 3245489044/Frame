@@ -35,9 +35,14 @@ if (-not (Test-Path -LiteralPath $contractPath)) {
 }
 $contract = Import-LaunchContract -Path $contractPath
 
-# 入口声明先行解析（S0 需要入口级 Environment delta；S1 再做契约合格性判定）
+# 入口声明先行解析（S0 需要入口级 Environment delta；S1 再做契约合格性判定）。
+# 解析失败**不得静默吞掉**：只记录原因，等 trace 就绪后走契约错误通道（exit 2 契约码）。
+# 此前 catch{} 吞掉后未赋值，S0 已产生半套环境副作用、S1 再解析一次才抛异常，
+# 外部看到的是 PowerShell 原生 exit 1（非契约码）。
 $entryDef = $null
-try { $entryDef = Get-LaunchContractEntry -Contract $contract -EntryId $Entry } catch { }
+$entryError = ''
+try { $entryDef = Get-LaunchContractEntry -Contract $contract -EntryId $Entry }
+catch { $entryError = $_.Exception.Message }
 
 # ---- LaunchTrace（全程 tee；头部可复算：契约哈希 + 归一 argv + 环境摘要）----
 $script:TracePath = $null
@@ -106,6 +111,14 @@ Write-LaunchConsole ("  启动（通用执行体）产品={0}" -f $Product) 'Cya
 Write-LaunchConsole '============================================================' 'Cyan'
 Write-LaunchConsole ("  trace: {0}" -f $trace.Path) 'DarkGray'
 
+# 入口声明不合格 ⇒ 契约错误通道（红色 + trace + 契约退出码 2）；在任何环境写入之前终止。
+if (-not [string]::IsNullOrWhiteSpace($entryError)) {
+    Write-LaunchTrace 'ERROR' ("[S1] 入口解析：fail {0}" -f $entryError)
+    Write-LaunchConsole ("  [契约] K7 Entry：{0}" -f $entryError) 'Red'
+    Write-LaunchConsole '[launch] exit 2：入口声明不合格（见上）' 'Red'
+    Exit-Launch -Code 2
+}
+
 # ---- S0 归一环境（契约 Environment，空值才写；控制台编码统一，替代 bat 的 chcp）----
 Write-LaunchTrace 'STEP' '[S0] 归一环境：开始'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { Write-LaunchTrace 'WARN' ('[S0] 控制台编码设置失败：' + $_.Exception.Message) }
@@ -136,7 +149,6 @@ if (@($violations).Count -gt 0) {
     Write-LaunchConsole '[launch] exit 2：启动契约不合格（见上）' 'Red'
     Exit-Launch -Code 2
 }
-$entryDef = Get-LaunchContractEntry -Contract $contract -EntryId $Entry
 if ([string]::IsNullOrWhiteSpace($Entry)) { $Entry = $entryDef.Id }
 Write-LaunchConsole ("  入口: {0}（{1}）" -f $entryDef.Id, $entryDef.Script) 'Gray'
 Write-LaunchTrace 'STEP' ("[S1] 契约校验：ok entry={0} script={1} sha256={2}" -f $entryDef.Id, $entryDef.Script, $contractHash)
@@ -520,7 +532,7 @@ $psi = [System.Diagnostics.ProcessStartInfo]::new($target)
 $psi.WorkingDirectory = $workingDirectory
 $psi.UseShellExecute = $false
 # 交互宿主独占控制台：重定向会让子进程失去控制台句柄（菜单输出被吞 + Clear-Host 报「句柄无效」）。
-# 非交互宿主（Launcher.exe）保持 tee 到 trace（LaunchTrace 基线标记不含 [STDOUT]，交互模式不 tee 不破门禁）。
+# 非交互宿主（GUI 宿主进程）保持 tee 到 trace（LaunchTrace 基线标记不含 [STDOUT]，交互模式不 tee 不破门禁）。
 $teeStreams = -not [bool]$options.Interactive
 $psi.RedirectStandardOutput = $teeStreams
 $psi.RedirectStandardError = $teeStreams

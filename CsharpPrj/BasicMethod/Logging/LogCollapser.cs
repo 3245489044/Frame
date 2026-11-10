@@ -43,6 +43,9 @@ namespace Common.Diagnostics
         /// 仍在折叠前后逐条 <c>Record</c>，档案里每条实例的正文/参数完整保留。</para>
         /// <para><paramref name="summarySuffix"/>：仅在该桶汇总行追加的说明（如"同模板重复仅示首实例"），
         /// 用于提示汇总行不代表"各实例参数相同"。</para>
+        /// <para><b>一个桶只产出一条汇总行</b>：桶内前 <c>Threshold-1</c> 条按原量打印，之后静默计数；
+        /// 汇总行只在 Flush（计时器/进程退出/桶淘汰）时按<b>最终总数</b>打一次，并显式给出"已单列/未展开"的拆分，
+        /// 因此不会再出现同一桶既有 (x3) 又有 (x4) 的两条互相矛盾的汇总。</para>
         /// </summary>
         public static bool Write(string message, string? collapseKey = null, string? summarySuffix = null)
         {
@@ -63,23 +66,16 @@ namespace Common.Diagnostics
                     if (count < _config.Threshold)
                     {
                         Console.WriteLine(message);
+                        state.MarkPrinted();
                         return true;
                     }
-                    else if (count == _config.Threshold)
-                    {
-                        // 汇总行内联 suffix（不额外占一行，避免"降噪反而多一行"）。
-                        var summary = string.Format(_config.SummaryFormat, state.OriginalMessage, count) + state.SummarySuffix;
-                        Console.WriteLine(summary);
-                        return true;
-                    }
-                    else
-                    {
-                        return false;
-                    }
+
+                    // 达到/超过阈值：实例不再逐条打印，由 Flush 的汇总行给出精确总数。
+                    return false;
                 }
                 else
                 {
-                    // 有界：新键入桶前若已满，先按时代的 Flush 语义汇总并清空（计数落盘，不静默丢）。
+                    // 有界：新键入桶前若已满，先按 Flush 语义汇总并清空（计数落盘，不静默丢）。
                     if (Volatile.Read(ref _stateCount) >= MaxStates)
                     {
                         FlushLocked();
@@ -106,16 +102,26 @@ namespace Common.Diagnostics
         }
 
         /// <summary>刷新汇总（调用方须已持 <see cref="_flushLock"/>）。</summary>
+        /// <remarks>
+        /// 每桶至多一条汇总行，且一定在"桶结束"时打出：读数即最终计数，不存在"先 (x3) 后 (x4)"。
+        /// 未被抑制的桶（每条实例都已按原量打印）不再补汇总，清桶不丢任何行；
+        /// 被抑制的桶把"已单列/未展开"写进同一条汇总行，不会静默清掉。
+        /// </remarks>
         private static void FlushLocked()
         {
             foreach (var kvp in _states)
             {
-                var count = kvp.Value.Count;
-                if (count > _config.Threshold)
+                var state = kvp.Value;
+                var suppressed = state.Count - state.Printed;
+                if (suppressed <= 0)
                 {
-                    var summary = string.Format(_config.SummaryFormat, kvp.Value.OriginalMessage, count) + kvp.Value.SummarySuffix;
-                    Console.WriteLine(summary);
+                    continue;
                 }
+
+                var summary = string.Format(_config.SummaryFormat, state.OriginalMessage, state.Count)
+                              + state.SummarySuffix
+                              + $"（已单列 {state.Printed} 条，未展开 {suppressed} 条）";
+                Console.WriteLine(summary);
             }
             _states.Clear();
             Interlocked.Exchange(ref _stateCount, 0);
@@ -172,11 +178,20 @@ namespace Common.Diagnostics
 
             public int Count { get; private set; }
 
+            /// <summary>已按原量打到控制台的条数；<c>Count - Printed</c> = 被折叠抑制、只体现在汇总行里的条数。</summary>
+            public int Printed { get; private set; }
+
             public CollapseState(string originalMessage, string? summarySuffix = null)
             {
                 OriginalMessage = originalMessage;
                 SummarySuffix = summarySuffix ?? string.Empty;
                 Count = 1;
+                Printed = 1;
+            }
+
+            public void MarkPrinted()
+            {
+                Printed++;
             }
 
             public int Increment()

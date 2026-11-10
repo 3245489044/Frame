@@ -205,6 +205,10 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     public async Task<RefreshArtifact> RenderAsync(RefreshRequest request, CancellationToken ct = default)
     {
+        // 失败身份的阶段/范围/主体在本方法内**唯一维护**：跨阶段 catch 不再把失败压成无阶段常量。
+        var failStage = SurfaceDegradationStage.Plan;
+        var failScope = SurfaceDegradationScope.Frame;
+        var failSubject = string.Empty;
         try
         {
             _context.Reset();
@@ -229,6 +233,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             }
 
             var gatherStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
+            failStage = SurfaceDegradationStage.Plan;
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
             if (timing) LastGatherMs = SurfaceFrameTiming.ElapsedMs(gatherStarted);
             SurfaceFrameInput? input = null;
@@ -285,17 +290,20 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             var light = ResolveLight(lightFrame, viewport, pointer, input.Light);
             var facts = SurfaceRenderFactsReader.Read(input.Backdrop);
+            // 能力/预算的唯一投递通道 = 聚拢阶段：这里不再二次读装配期事实（避免「引擎可用」被静态常量冒充）。
             var gather = new SurfaceGatherFrame(
                 plan ?? SurfacePlanBundle.Empty,
                 decor ?? SurfaceDecorBundle.Empty,
                 light,
                 pointer,
-                budget ?? SurfaceHostFacts.Current.Budget,
+                budget ?? SurfaceFrameBudget.Default,
                 facts,
-                composition ?? SurfaceHostFacts.Current.Composition,
+                composition ?? SurfaceCompositionCapability.Unavailable,
                 viewport);
 
             var composeStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
+            failStage = SurfaceDegradationStage.Compose;
+            failSubject = input.WindowId;
             var snapshot = _composer.Compose(input, gather, ct);
             if (timing)
             {
@@ -312,6 +320,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             }
 
             var emitStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
+            failStage = SurfaceDegradationStage.Publish;
             var ticket = session.Emit("surface-frame", snapshot);
             if (timing) LastEmitMs = SurfaceFrameTiming.ElapsedMs(emitStarted);
             var payload = ticket.Payload;
@@ -333,9 +342,45 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 LastGeneration = 0;
                 LastCards = 0;
             }
+
+            // 失败身份保真：阶段/原因码/主体随产物穿过调度层。
+            // 聚拢故障带回了出错的取数域（此前整帧失败只能记一个常量原因），主体改用该域。
+            var cause = ex;
+            var detail = ex.GetType().Name;
+            if (ex is GatherStageFaultException fault)
+            {
+                failStage = SurfaceDegradationStage.Plan;
+                failScope = SurfaceDegradationScope.Frame;
+                failSubject = fault.Domain;
+                cause = fault.InnerException ?? ex;
+                detail = string.Concat(fault.Stage, "/", cause.GetType().Name);
+            }
+
+            // 统一经 SurfaceDegradation 结构化载体，再单点投影为 RefreshFailure（不另造分类）。
+            var degradation = SurfaceDegradation.Create(
+                SurfaceReason.FrameRefreshFailed, failStage, failScope, failSubject, detail);
+            var failure = new RefreshFailure(
+                degradation.Code.Text,
+                degradation.Code.Stage.ToString(),
+                degradation.Code.Scope.ToString(),
+                degradation.Subject,
+                RefreshFailure.Classify(cause),
+                RefreshFailure.IsFatalToDevice(cause),
+                State: string.Empty,
+                Detail: degradation.Detail);
+
             Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                "surface.refresh.failed", new { slot = SlotKey, error = ex.Message });
-            return RefreshArtifact.Failed("surface-refresh-failed");
+                "surface.refresh.failed", new
+                {
+                    slot = SlotKey,
+                    error = ex.Message,
+                    stage = failure.Stage,
+                    scope = failure.Scope,
+                    subject = failure.Subject,
+                    retryClass = failure.RetryClass.ToString(),
+                    fatalToDevice = failure.FatalToDevice,
+                });
+            return RefreshArtifact.Failed(degradation.Code.Text, failure);
         }
     }
 

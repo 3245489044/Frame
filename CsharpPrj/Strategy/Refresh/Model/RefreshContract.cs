@@ -29,5 +29,11 @@ namespace Strategy.Refresh.Model
 
         /// <summary>退避指数上限（1s × 2^5 = 32s，再由 <see cref="MaxHeartbeatMs"/> 封顶）。</summary>
         public const int ProgressBackoffMaxExponent = 5;
+
+        /// <summary>
+        /// 连续未送达的重排上限（**有界**）：达到即停止置回，只保留失败身份等下一次显式标脏。
+        /// <para>确定性失败（<see cref="RefreshRetryClass.Deterministic"/>）与设备级致命不参与计数，直接终止。</para>
+        /// </summary>
+        public const int MaxConsecutivePushFailures = 3;
     }
 }

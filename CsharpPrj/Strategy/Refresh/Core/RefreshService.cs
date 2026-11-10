@@ -62,6 +62,9 @@ namespace Strategy.Refresh.Core
                         outcome = d.LastOutcome.ToString(),
                         version = d.LastVersion,
                         noChange = d.ConsecutiveNoChange,
+                        deliveryFailures = d.ConsecutiveDeliveryFailures,
+                        retrySuspended = d.RetrySuspended,
+                        failure = d.Failure?.ToDiagnostic(),
                     }),
                 timerFactory: ToTimerFactory(clock));
 
@@ -186,9 +189,9 @@ namespace Strategy.Refresh.Core
             }
             catch (Exception ex)
             {
-                TraceException(slot, trigger, ex);
+                var failure = ReportException(slot, trigger, "version-alloc", ex);
                 return Result(slot, 0, trigger, RefreshOutcome.Failed, AcceptDecision.Apply,
-                    false, false, false, string.Empty, started, null, ex);
+                    false, false, false, string.Empty, started, null, ex, failure);
             }
 
             RefreshArtifact artifact;
@@ -198,36 +201,59 @@ namespace Strategy.Refresh.Core
             }
             catch (Exception ex)
             {
-                TraceException(slot, trigger, ex);
+                var failure = ReportException(slot, trigger, "render-threw", ex);
                 _store.RecordOutcome(slot, version, RefreshOutcome.Failed, string.Empty, null, _options.UtcNow());
+                _store.RecordFailure(slot, version, failure, _options.UtcNow());
                 return Result(slot, version, trigger, RefreshOutcome.Failed, AcceptDecision.Apply,
-                    false, false, false, string.Empty, started, null, ex);
+                    false, false, false, string.Empty, started, null, ex, failure);
             }
 
             if (artifact is null)
             {
-                TraceException(slot, trigger, null);
+                var failure = ReportFailure(
+                    slot, trigger, "render-null", "Render", RefreshRetryClass.Deterministic,
+                    detail: "渲染器返回 null 产物");
                 _store.RecordOutcome(slot, version, RefreshOutcome.Failed, string.Empty, null, _options.UtcNow());
+                _store.RecordFailure(slot, version, failure, _options.UtcNow());
                 return Result(slot, version, trigger, RefreshOutcome.Failed, AcceptDecision.Apply,
                     false, false, false, string.Empty, started, null,
-                    new InvalidOperationException("渲染器返回 null 产物"));
+                    new InvalidOperationException("渲染器返回 null 产物"), failure);
             }
 
             var fingerprint = artifact.Fingerprint ?? string.Empty;
             if (fingerprint.Length == 0)
             {
-                TraceException(slot, trigger, null);
+                var failure = ReportFailure(
+                    slot, trigger, "render-fingerprint-empty", "Render", RefreshRetryClass.Deterministic,
+                    detail: "渲染产物指纹为空（按 Failed 处理）");
                 _store.RecordOutcome(slot, version, RefreshOutcome.Failed, string.Empty, artifact.ProgressToken, _options.UtcNow());
+                _store.RecordFailure(slot, version, failure, _options.UtcNow());
                 return Result(slot, version, trigger, RefreshOutcome.Failed, AcceptDecision.Apply,
                     false, false, false, string.Empty, started, null,
-                    new InvalidOperationException("渲染产物指纹为空（按 Failed 处理）"));
+                    new InvalidOperationException("渲染产物指纹为空（按 Failed 处理）"), failure);
             }
 
             if (artifact.Outcome != RefreshOutcome.Changed || artifact.Payload is null)
             {
+                // 失败身份随产物一起穿过调度层：不得在这里退化成「只有结论、没有原因」。
+                var failure = artifact.Outcome == RefreshOutcome.Failed ? artifact.Failure : null;
+                if (artifact.Outcome == RefreshOutcome.Failed)
+                {
+                    failure ??= ReportFailure(
+                        slot, trigger, fingerprint, "Render", RefreshRetryClass.Indeterminate);
+                    _store.RecordFailure(slot, version, failure, _options.UtcNow());
+                    _diagnostics?.Invoke("刷新轨迹", new
+                    {
+                        slot,
+                        trigger = trigger.ToString(),
+                        reason = "render-failed",
+                        failure = failure.ToDiagnostic(),
+                    });
+                }
+
                 _store.RecordOutcome(slot, version, artifact.Outcome, fingerprint, artifact.ProgressToken, _options.UtcNow());
                 return Result(slot, version, trigger, artifact.Outcome, AcceptDecision.Apply,
-                    false, false, false, fingerprint, started, artifact.Payload, null);
+                    false, false, false, fingerprint, started, artifact.Payload, null, failure);
             }
 
             RefreshArbitrationResult arbitration;
@@ -241,10 +267,11 @@ namespace Strategy.Refresh.Core
             }
             catch (Exception ex)
             {
-                TraceException(slot, trigger, ex);
+                var failure = ReportException(slot, trigger, "deliver-threw", ex);
                 _store.RecordOutcome(slot, version, RefreshOutcome.Failed, fingerprint, artifact.ProgressToken, _options.UtcNow());
+                _store.RecordFailure(slot, version, failure, _options.UtcNow());
                 return Result(slot, version, trigger, RefreshOutcome.Failed, AcceptDecision.Apply,
-                    false, false, false, fingerprint, started, artifact.Payload, ex);
+                    false, false, false, fingerprint, started, artifact.Payload, ex, failure);
             }
 
             var outcome = MapOutcome(arbitration);
@@ -253,21 +280,51 @@ namespace Strategy.Refresh.Core
             // 合并不再跳过记录：每个调用方都用自己的版本记录自己的结论（版本守卫防乱序回写）。
             _store.RecordOutcome(slot, version, outcome, fingerprint, artifact.ProgressToken, _options.UtcNow());
 
+            // 落地未送达同样是失败：保留送达侧异常身份，供调度层判断可重试性。
+            RefreshFailure? deliveryFailure = null;
+            if (outcome == RefreshOutcome.Failed)
+            {
+                deliveryFailure = arbitration.Delivery.Error is { } deliveryError
+                    ? ReportException(slot, trigger, "deliver-failed", deliveryError)
+                    : ReportFailure(slot, trigger, "deliver-failed", "Publish", RefreshRetryClass.Indeterminate);
+                _store.RecordFailure(slot, version, deliveryFailure, _options.UtcNow());
+            }
+
             return Result(slot, version, trigger, outcome, arbitration.Decision,
                 arbitration.Delivery.Delivered, arbitration.Delivery.ContentChanged, arbitration.Merged,
-                fingerprint, started, artifact.Payload, arbitration.Delivery.Error);
+                fingerprint, started, artifact.Payload, arbitration.Delivery.Error, deliveryFailure);
         }
 
-        /// <summary>P0-3：失败必留轨迹（reason 受控三值之一 = <c>exception</c>），禁静默早退。</summary>
-        private void TraceException(string slot, RefreshTrigger trigger, Exception? ex)
+        /// <summary>P0-3：失败必留轨迹（含阶段 / 原因码 / 主体 / 重试分类），禁静默早退。</summary>
+        private RefreshFailure ReportException(string slot, RefreshTrigger trigger, string kind, Exception ex)
         {
+            var failure = RefreshFailure.FromException(ex, kind, "Refresh", "Slot", slot);
+            RefreshCycleContext.ReportFailure(failure);
             _diagnostics?.Invoke("刷新轨迹", new
             {
                 slot,
                 trigger = trigger.ToString(),
                 reason = "exception",
-                error = ex?.GetType().Name ?? "unknown",
+                error = ex.GetType().Name,
+                failure = failure.ToDiagnostic(),
             });
+            return failure;
+        }
+
+        /// <summary>构造并上报一条非异常失败（空产物 / 空指纹 / 未送达）。</summary>
+        private RefreshFailure ReportFailure(
+            string slot,
+            RefreshTrigger trigger,
+            string kind,
+            string stage,
+            RefreshRetryClass retryClass,
+            string subject = "",
+            string detail = "")
+        {
+            var failure = new RefreshFailure(kind, stage, "Slot", subject.Length == 0 ? slot : subject,
+                retryClass, FatalToDevice: false, State: string.Empty, Detail: detail);
+            RefreshCycleContext.ReportFailure(failure);
+            return failure;
         }
 
         private static RefreshOutcome MapOutcome(RefreshArbitrationResult arbitration)
@@ -290,10 +347,11 @@ namespace Strategy.Refresh.Core
             string fingerprint,
             DateTimeOffset started,
             object? payload,
-            Exception? error)
+            Exception? error,
+            RefreshFailure? failure = null)
             => new(
                 slot, version, trigger, outcome, decision, delivered, changed, merged,
-                fingerprint, _options.UtcNow() - started, payload, error);
+                fingerprint, _options.UtcNow() - started, payload, error, failure);
 
         private static Func<TimeSpan, TimerCallback, IDisposable>? ToTimerFactory(IRefreshClock? clock)
             => clock is null

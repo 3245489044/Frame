@@ -32,6 +32,7 @@ namespace Strategy.Refresh.Core
             public RefreshOutcome LastOutcome = RefreshOutcome.Unchanged;
             public string? LastProgressToken;
             public DateTimeOffset? NoProgressSince;
+            public RefreshFailure? LastFailure;
 
             public SlotRefreshState Snapshot(TimeSpan nextDelay)
                 => new(
@@ -44,7 +45,8 @@ namespace Strategy.Refresh.Core
                     LastOutcome,
                     nextDelay,
                     LastProgressToken,
-                    NoProgressSince);
+                    NoProgressSince,
+                    LastFailure);
         }
 
         private SlotState GetOrAdd(string slotKey)
@@ -168,6 +170,8 @@ namespace Strategy.Refresh.Core
 
                 state.LastAttemptAt = at;
                 state.LastOutcome = outcome;
+                // 非失败结论即视为本槽已恢复：失败身份只在失败拍成立，禁止跨结论残留。
+                if (outcome != RefreshOutcome.Failed) state.LastFailure = null;
                 // LastFingerprint 与 Baseline 的推进只属于 Commit（单一写入点、单锁原子）。
 
                 var progressed = !string.IsNullOrWhiteSpace(progressToken)
@@ -191,6 +195,19 @@ namespace Strategy.Refresh.Core
         }
 
         /// <inheritdoc />
+        public void RecordFailure(string slotKey, long version, RefreshFailure failure, DateTimeOffset at)
+        {
+            if (string.IsNullOrWhiteSpace(slotKey) || failure is null) return;
+            lock (_gate)
+            {
+                var state = GetOrAdd(slotKey);
+                // 与 RecordOutcome 同一套乱序守卫：旧尝试的失败不得覆盖新尝试已记录的身份。
+                if (version < state.Baseline || version < state.LastRecordedVersion) return;
+                state.LastFailure = failure;
+            }
+        }
+
+        /// <inheritdoc />
         public void ResetProgress(string slotKey, DateTimeOffset at)
         {
             if (string.IsNullOrWhiteSpace(slotKey)) return;
@@ -201,6 +218,7 @@ namespace Strategy.Refresh.Core
                 state.ConsecutiveDeliveryFailures = 0;
                 state.NoProgressSince = null;
                 state.LastAttemptAt = at;
+                state.LastFailure = null;
             }
         }
     }

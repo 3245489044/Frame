@@ -263,10 +263,15 @@ namespace Common.Diagnostics
             Configure(categories);
 
             Default = new SimpleLogger("Default");
+
+            // 通道边界：把引擎侧绕过通道的裸设备输出（[D3D11]/[EngineStartup]）纳管，
+            // 其它写出逐字透传。挂在这里而非各发射点，保证"新增同类行自动纳管"。
+            RawDeviceOutputChannel.Install();
         }
 
         public static void Reset()
         {
+            RawDeviceOutputChannel.Uninstall();
             LogCollapser.Reset();
             GlobalCategories = LogCategory.All;
             EntryFactory = DefaultEntryFactory.Instance;

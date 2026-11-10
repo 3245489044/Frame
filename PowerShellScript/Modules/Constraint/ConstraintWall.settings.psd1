@@ -80,6 +80,61 @@
         'Frame/CsharpPrj/Operation/FrontEndDriven/State'
     )
 
+    # 不可替换内核（KernelDirs）。语义 = 「上层无法替换、只能依赖的框架域」。
+    # 与 CoreDirs 的分工（两者**无**包含、推导、派生关系，各自独立取值）：
+    #   · CoreDirs 回答「哪里不许碰配置」——它是 CW-03 的**配置污染作用域**，只在 CW-03/05 判据内生效；
+    #   · KernelDirs 回答「哪些目录一旦被上层反向依赖，就是判据错」——供分级（leveling.json 的 external）定级用。
+    # 值由墙侧维护（本表是唯一作者）；分级侧只读本键，**不得**在 Projects/Plug/Agent 侧复制这份清单。
+    # 准入判据（每条都必须能回答「Agent 无法替换它」，且以 Agent core 的实际 using 面为证据）：
+    #   (a) 该域提供 Agent 运行必需、且 Agent 侧**没有第二实现**的机制；
+    #   (b) 把它拿掉，Agent 只能重写框架，而不是换一个实现。
+    # 待审（**未登记**，单列于此，不得先塞入以求清单变绿）：
+    #   · Frame/CsharpPrj/Plate/HttpMethod：Agent core 有 5 处 using（Transport/Guard/OpenAI/Host）。
+    #     疑点：Agent 用的是「HTTP/OpenAI 的协议形态」，还是「只能用它」？若是前者，Agent 换一个
+    #     传输实现即可，不满足 (b)，不属不可替换内核。裁定前不登记。
+    #   · Frame/CsharpPrj/Plate/JsonMethod：Agent core 有 5 处 using（Serialization/Validation/Utilities）。
+    #     疑点：序列化是「口径唯一」还是「实现唯一」？口径唯一可用既有 Check-JsonSingleSource 约束，
+    #     不等于 Agent 无法替换实现；两者不可混为一谈。裁定前不登记。
+    #   · 命名空间根 Common：散落在 BasicMethod/Common、BasicMethod/Logging、Share/Composition/... 多处，
+    #     无法用单一目录前缀表达；同名根跨类型，词法层易假阳。需先做命名空间→目录的收敛再裁。
+    #   · 命名空间根 UniversalWorkflowFramework：同时声明在 Share/Frameworks/UniversalReference 与
+    #     Plate/DataManage/StorageFramework；后者不被 Share 覆盖，整根登记会漏判，故先不登记。
+    #   · Frame/CsharpPrj/Plate 的其余子域（含 MarkdownViewer/HtmlViewer 平台面）：整目录登记会把平台隔离区
+    #     升成「内核」，与 CW-07 的 PlatformDirs 语义冲突。
+    #   · Frame/CsharpPrj/Protocol、Frame/CsharpPrj/Structuring：Agent core 当前 0 条 using，不预登记。
+    KernelDirs = @(
+        # 运行期原语内核：TaskStatusPool/Loops、Signal、Conversation、StateManagement、UniversalReference。
+        # 依据：Agent 只在实现与消费轮/信号/会话事实，框架是唯一实现——换掉它 Agent 就是在重写框架。
+        'Frame/CsharpPrj/Share'
+        # 节点/工作流执行与持久化内核：NodeProcess、HierarchyMethod、DataStoreDriven。
+        # 依据：Agent 的轮执行骨架直接架在其上（registry 的 runLayerDirs 即指向此域的 Engine 段），Agent 侧无第二套执行器。
+        'Frame/CsharpPrj/Operation'
+        # 组合/键空间/声明/节点数据内核：Registry、KeySpace、Node、Gather、Concurrency。
+        # 依据：键口径与声明口径的定义处；Agent 的声明与键只能照此定义，不能自造。
+        'Frame/CsharpPrj/Modules'
+        # Map（算子/声明式）基础层：Declarative.Spec、Functor。
+        # 依据：被上述内核共同依赖；Agent 的声明模型派生自它，替换 = 换掉整个声明底座。
+        'Frame/CsharpPrj/BasicMethod'
+        # 裁决口径与观测出口：DecisionRules、Observability。
+        # 依据：Agent 的裁决输入与观测出口都在此，Agent 侧只准接入，不准另立一套。
+        'Frame/CsharpPrj/Strategy'
+        # 配置模型与快照：ConfigSnapshot<T> 等唯一类型来源。
+        # 依据：Agent 配置面类型由此派生（CW-13 亦以 ConfigSnapshot<T> 为唯一持有形态）。
+        'Frame/CsharpPrj/Plate/TConfig'
+        # 声明式 DSL 解析/模型。
+        # 依据：Agent 的 .ushar 声明经其解析，Agent 侧无第二个解析器。
+        'Frame/CsharpPrj/Plate/DslMethod'
+        # Usharp 语义/发射/矩阵。
+        # 依据：Agent 声明编译面的唯一实现（DslMethod 的下一层语义），Agent 不重写编译器。
+        'Frame/Usharp/src'
+        # LLM 路由/成本/计量。
+        # 依据：Agent 的模型路由与成本计量只能走这里；另立一套即与计费/配额口径分叉。
+        'Frame/CallCenter'
+        # 数据面端口/协议/标准。
+        # 依据：运行层接数据的唯一通道（Check-AgentLayerBoundary 的 INV-L1 即此约束），Agent 不得直连数据实现。
+        'Frame/DataCenter'
+    )
+
     # 平台目录白名单（CW-07）。命中令牌但位于这些目录内 = 合法隔离边界。
     PlatformDirs = @(
         'Frame/CsharpPrj/Operation/FrontEndDriven/WinForms'

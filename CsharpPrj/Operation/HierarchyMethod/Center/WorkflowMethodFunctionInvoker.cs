@@ -51,6 +51,10 @@ public sealed class WorkflowMethodFunctionInvoker : INodeFunctionInvoker
             nodeKey: funcName,
             workflowId: _workflowId);
 
+        // 轮令牌显式写入（框架适配器唯一注入点）：此前只在此处 ThrowIfCancellationRequested，
+        // 未写入则 WfContext.CancellationToken 恒为 None，注册函数（如在飞 LLM 调用）只能回退 ambient run 令牌。
+        ctx.CancellationToken = ct;
+
         return await WorkFlowMethodUsage.CallFunctionAsync(funcName, ctx).ConfigureAwait(false);
     }
 }

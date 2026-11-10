@@ -224,6 +224,11 @@ public sealed class EcsEventBus : IInteractionEventPort
             var completionOp = new AsyncOperation<EventFunctionOutcome>(binding.FunctionName);
             completionTasks.Add(completionOp.Completion);
 
+            // P1·完成信号必须有消费者：GUI 点击不 await 完成信号（fire-and-forget），
+            // 若无人消费，失败/写回异常只会留日志、UI 状态位永远停在旧文案。
+            // 统一在此挂终态消费者（成功静默 / 失败落专用日志 + 失败原因补写可见状态位）。
+            ObserveCompletion(completionOp.Completion, binding, evt, opId);
+
             // Fix·双时钟对齐：为本次分发建立可取消令牌。命令层等待超时可经返回的 Cancel 提前终止在途函数
             // （CallerToken → 内核 op 链接令牌 → CancellationToken → ClineClient 杀进程树），杜绝孤儿窗口。
             var cts = new CancellationTokenSource();
@@ -344,32 +349,38 @@ public sealed class EcsEventBus : IInteractionEventPort
             // 落地判据单点：目标是否可落地统一由 PageWriteRouting 裁决（此处不再重复判 output 是否为空）。
             if (result.IsSuccess && effectiveOutput != null)
             {
-                bool landed;
-                try
+                var (landed, writeError) = await TryLandOutputAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false);
+
+                // P1·写回重投单源：物理投影须封送 UI 线程，UI 泵被同步阶段（如引擎 d3d11-device 6.8s）独占时
+                // 必在封送预算内超时 ⇒ 状态位永远停在旧文案。覆盖式写（非计划/非追加）在泵恢复后重投一次即可落地，
+                // 幂等且无需在每个调用点各自重试；计划/追加语义不重投（避免重复落地）。
+                if (!landed && CanRetryOverwrite(binding, effectiveOutput))
                 {
-                    landed = await WriteOutputLandingAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    // E5：写回阶段异常不得归因为函数错（阶段化归因）。
-                    FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_failed",
+                    await Task.Delay(MarshalRetryDelayMs).ConfigureAwait(false);
+                    var (retryLanded, retryError) = await TryLandOutputAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false);
+                    FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_retried",
                         new
                         {
                             opId,
                             controlName = evt.ControlName,
                             functionName = binding.FunctionName,
-                            stage = "OutputWrite",
                             outputTarget = binding.OutputTarget,
-                            error = ex.Message
+                            waitMs = MarshalRetryDelayMs,
+                            landed = retryLanded,
+                            firstError = writeError,
+                            retryError
                         });
-                    op?.Complete(new EventFunctionOutcome(false, EventFunctionResultKind.OutputWriteFault, ex.Message));
-                    return;
+                    landed = retryLanded;
+                    writeError ??= retryError;
                 }
 
                 if (!landed)
                 {
                     // A2：函数成功但输出落地失败 → 整体不得报成功（此前一律 Success，写回失败被伪装成成功）。
-                    const string error = "输出落地失败：目标被拒绝/无写者/计划执行失败（详见 EcsEventBus_Dispatch_output_* 日志）";
+                    // P1：错误面必须带真实原因（封送超时/投影失败），不得用笼统文案盖掉根因。
+                    var error = writeError is { Length: > 0 }
+                        ? $"输出落地失败：{writeError}"
+                        : "输出落地失败：目标被拒绝/无写者/计划执行失败（详见 EcsEventBus_Dispatch_output_* 日志）";
                     FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_failed",
                         new
                         {
@@ -515,6 +526,110 @@ public sealed class EcsEventBus : IInteractionEventPort
         }
 
         return true;
+    }
+
+    /// <summary>P1：封送超时重投的等待预算（毫秒）——等 UI 泵从同步阶段（如引擎设备初始化）恢复。</summary>
+    private const int MarshalRetryDelayMs = 2000;
+
+    /// <summary>
+    /// 输出落地（带失败原因）：把「异常」与「返回 false」统一成 <c>(landed, reason)</c>，
+    /// 供上层把真实原因带进失败终态/重投判据，而不是用笼统文案覆盖根因。
+    /// </summary>
+    private async Task<(bool Landed, string? Error)> TryLandOutputAsync(
+        EventBindingComponent binding, object effectiveOutput, Guid opId, UIInteractionEvent evt)
+    {
+        try
+        {
+            return (await WriteOutputLandingAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false), null);
+        }
+        catch (Exception ex)
+        {
+            // E5：写回阶段异常不得归因为函数错（阶段化归因）。
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// P1：写回重投的单一判据——只有覆盖式文本写才可重投（幂等）：
+    /// 有目标、产物非计划（计划可能非幂等）、输出语义非 append（避免重复追加）。
+    /// </summary>
+    private static bool CanRetryOverwrite(EventBindingComponent binding, object effectiveOutput)
+    {
+        if (string.IsNullOrWhiteSpace(binding.OutputTarget)) return false;
+        if (effectiveOutput is RenderOutput { HasPlan: true }) return false;
+        return !string.Equals(binding.OutputMode, TConfig.OutputWriteModes.Append, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// P1·完成信号消费者（单源挂载）：GUI 点击返回的完成信号原先无人等待，异常/写回失败被静默吞掉。
+    /// 成功静默；失败落专用日志，并在绑定声明的「可见控件状态位」上补写失败原因（写回超时同样可见），
+    /// 不改变命令层（click wait=true）对同一完成信号的既有等待语义。
+    /// </summary>
+    private void ObserveCompletion(Task<EventFunctionOutcome> completion, EventBindingComponent binding, UIInteractionEvent evt, Guid opId)
+        => _ = ObserveCompletionAsync(completion, binding, evt, opId);
+
+    private async Task ObserveCompletionAsync(Task<EventFunctionOutcome> completion, EventBindingComponent binding, UIInteractionEvent evt, Guid opId)
+    {
+        EventFunctionOutcome outcome;
+        try
+        {
+            outcome = await completion.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            outcome = new EventFunctionOutcome(false, EventFunctionResultKind.FrameworkFault, ex.Message);
+        }
+
+        if (outcome.Succeeded) return;
+
+        FrontEndDrivenLog.Log("EcsEventBus_Dispatch_completion_consumed",
+            new
+            {
+                opId,
+                controlName = evt.ControlName,
+                eventName = evt.EventName,
+                functionName = binding.FunctionName,
+                kind = outcome.Kind.ToString(),
+                error = outcome.Error,
+                outputTarget = binding.OutputTarget
+            });
+
+        // 失败可见化：只补写「可见控件」状态位；区域/页面运行时目标的内容由区域写者自述，不在此覆盖。
+        if (string.IsNullOrWhiteSpace(binding.OutputTarget)) return;
+        var disposition = PageWriteRouting.Resolve(binding.OutputTarget, _regionWriterResolver(evt.ControlName)?.Regions);
+        if (!disposition.IsControl) return;
+
+        await PublishFailureStatusAsync(disposition.Target, outcome, opId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 失败原因落到可见状态位（有界重试）：UI 泵被同步阶段占用时首次封送可能超时，
+    /// 宿主恢复后即可落地；三次仍失败则落 <c>EcsEventBus_Dispatch_failure_status_unlanded</c>，不静默。
+    /// </summary>
+    private async Task PublishFailureStatusAsync(string target, EventFunctionOutcome outcome, Guid opId)
+    {
+        var text = $"执行失败（{outcome.Kind}）：{outcome.Error}";
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            if (_stateAccessor.SetValue(target, text))
+            {
+                FrontEndDrivenLog.Log("EcsEventBus_Dispatch_failure_status_landed",
+                    new { opId, target, attempt, kind = outcome.Kind.ToString() });
+                return;
+            }
+
+            await Task.Delay(MarshalRetryDelayMs / 2).ConfigureAwait(false);
+        }
+
+        FrontEndDrivenLog.Log("EcsEventBus_Dispatch_failure_status_unlanded",
+            new
+            {
+                opId,
+                target,
+                kind = outcome.Kind.ToString(),
+                text,
+                note = "状态位补写 3 次仍失败；根因见 UiThreadMarshaler_timeout / EcsStateAccessor_SetValue_projection_failed"
+            });
     }
 
     /// <summary>输出落地（单写落地 B3）：<see cref="RenderOutput"/> 携带写回计划且目标为 <see cref="HtmlViewer"/> 时，

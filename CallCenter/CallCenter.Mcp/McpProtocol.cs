@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using ModelContextProtocol.Protocol;
 
 namespace CallCenter.Mcp;
 
@@ -75,6 +78,7 @@ public static class McpProtocol
             && value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
         {
             var raw = value.GetRawText();
+            McpProtocolTrace.StructuredResult();
             return (string.IsNullOrWhiteSpace(text) ? raw : text!, raw, false);
         }
 
@@ -98,4 +102,117 @@ public static class McpProtocol
             return null;
         }
     }
+
+    /// <summary>宿主注入约束的 <c>_meta</c> 键名（单源：client 写 / server 读共用）。</summary>
+    public static class MetaKeys
+    {
+        /// <summary>调用键。</summary>
+        public const string CallId = "wf.call_id";
+
+        /// <summary>所属 run。</summary>
+        public const string RunId = "wf.run_id";
+
+        /// <summary>所属轮。</summary>
+        public const string Round = "wf.round";
+
+        /// <summary>任务键。</summary>
+        public const string TaskKey = "wf.task_key";
+
+        /// <summary>历史容器键。</summary>
+        public const string HistoryId = "wf.history_id";
+
+        /// <summary>工作流端点命名空间。</summary>
+        public const string WorkflowId = "wf.workflow_id";
+
+        /// <summary>绝对截止（ISO-8601 往返格式）。</summary>
+        public const string DeadlineUtc = "wf.deadline_utc";
+    }
+
+    /// <summary>把宿主键值投影为请求 <c>_meta</c> 对象；全空 ⇒ null（禁写空对象冒充注入）。</summary>
+    public static JsonObject? ToMetaObject(IReadOnlyDictionary<string, string?>? meta)
+    {
+        if (meta is null || meta.Count == 0)
+            return null;
+
+        var obj = new JsonObject();
+        foreach (var kv in meta)
+        {
+            if (string.IsNullOrWhiteSpace(kv.Key) || kv.Value is null)
+                continue;
+            obj[kv.Key] = JsonValue.Create(kv.Value);
+        }
+
+        return obj.Count > 0 ? obj : null;
+    }
+
+    /// <summary>
+    /// 从请求信封读宿主注入约束（<c>_meta</c>）。缺失/不可解析 ⇒ <see cref="McpCallMeta.Empty"/>
+    /// （= 继承语义，禁以缺省常量冒充宿主注入）。
+    /// </summary>
+    /// <param name="request">SDK 原始 JSON-RPC 请求（可空）。</param>
+    public static McpCallMeta ReadCallMeta(JsonRpcRequest? request)
+    {
+        var meta = TryReadMetaObject(request);
+        if (meta is null)
+            return McpCallMeta.Empty;
+
+        return new McpCallMeta(
+            CallId: ReadString(meta, MetaKeys.CallId),
+            RunId: ReadString(meta, MetaKeys.RunId),
+            Round: ReadInt(meta, MetaKeys.Round),
+            TaskKey: ReadString(meta, MetaKeys.TaskKey),
+            HistoryId: ReadString(meta, MetaKeys.HistoryId),
+            WorkflowId: ReadString(meta, MetaKeys.WorkflowId),
+            DeadlineUtc: ReadDeadline(meta, MetaKeys.DeadlineUtc));
+    }
+
+    private static JsonObject? TryReadMetaObject(JsonRpcRequest? request)
+    {
+        if (request?.Params is null)
+            return null;
+
+        try
+        {
+            if (request.Params is JsonObject direct && direct["_meta"] is JsonObject directMeta)
+                return directMeta;
+
+            if (JsonSerializer.SerializeToNode(request.Params) is JsonObject node
+                && node["_meta"] is JsonObject meta)
+            {
+                return meta;
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            // 信封不可读 ⇒ 视为未注入（继承语义）；调用方据 null 走缺省路径，不静默改写。
+        }
+
+        return null;
+    }
+
+    private static string? ReadString(JsonObject meta, string key)
+        => meta.TryGetPropertyValue(key, out var node)
+            && node is JsonValue value
+            && value.TryGetValue<string>(out var text)
+            && !string.IsNullOrWhiteSpace(text)
+                ? text
+                : null;
+
+    private static int ReadInt(JsonObject meta, string key)
+    {
+        if (!meta.TryGetPropertyValue(key, out var node) || node is not JsonValue value)
+            return 0;
+        if (value.TryGetValue<int>(out var parsed))
+            return parsed;
+        return value.TryGetValue<string>(out var text)
+            && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var fromText)
+                ? fromText
+                : 0;
+    }
+
+    private static DateTimeOffset? ReadDeadline(JsonObject meta, string key)
+        => ReadString(meta, key) is { } text
+            && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
+                ? at
+                : null;
 }

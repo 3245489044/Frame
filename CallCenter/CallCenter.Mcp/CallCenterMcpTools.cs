@@ -56,6 +56,7 @@ public sealed class CallCenterMcpTools
     public static async Task<CallToolResult> CcCallTool(
         [Description("要调用的工具名（须先经 cc_list_tools 确认存在且非 NotExposedToModel）。")] string toolName,
         [Description("参数 JSON 对象字符串（如 {\"text\":\"hi\"}）；无参可省略。")] string arguments,
+        RequestContext<CallToolRequestParams> requestContext,
         IProgress<ProgressNotificationValue> progress,
         CancellationToken cancellationToken)
     {
@@ -66,9 +67,18 @@ public sealed class CallCenterMcpTools
         if (!router.CanCall(toolName))
             return CallToolResultFor(new { status = "error", message = $"CallCenter 工具面无工具 '{toolName}'。请先 cc_list_tools 确认。", tool = toolName }, isError: false);
 
+        // 宿主注入约束（截止/身份）只从请求 _meta 读（不入工具 schema；不由此层造缺省）。
+        var meta = McpProtocol.ReadCallMeta(requestContext?.JsonRpcRequest);
+
         // 协议只做确定性变换：进度 → 中性上下文（不持业务状态、不改判定）。
         var context = new ToolCallContext(
-            CallId: Guid.NewGuid().ToString("N"),
+            CallId: meta.CallId ?? Guid.NewGuid().ToString("N"),
+            RunId: meta.RunId,
+            Round: meta.Round,
+            TaskKey: meta.TaskKey,
+            HistoryId: meta.HistoryId,
+            WorkflowId: meta.WorkflowId,
+            DeadlineUtc: meta.DeadlineUtc,
             Progress: new Progress<ToolProgress>(p => progress.Report(new ProgressNotificationValue
             {
                 Progress = p.Percent ?? 0,

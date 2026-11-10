@@ -30,6 +30,12 @@ public enum SurfaceDecoration
 
     /// <summary>折射纹理（噪声叠加）。</summary>
     Texture = 1 << 4,
+
+    /// <summary>
+    /// 玻璃体积：面背后**真的有 backdrop 层**（模糊/折射底层），而不是用不透明色假装透亮。
+    /// <para>这是「层次/玻璃体积」在契约层的唯一可断言表达：requires 写了它，结构槽材质必须声明且在层栈里交付。</para>
+    /// </summary>
+    Backdrop = 1 << 5,
 }
 
 /// <summary>载体无关的绘制阶段（两载体共用顺序，载体只决定每阶段怎么落笔）。</summary>
@@ -175,6 +181,9 @@ public sealed record SurfaceDecorPlan(
                     break;
                 case "texture":
                     result |= SurfaceDecoration.Texture;
+                    break;
+                case "backdrop":
+                    result |= SurfaceDecoration.Backdrop;
                     break;
                 default:
                     errors.Add(raw);

@@ -15,6 +15,45 @@ public sealed record McpToolInfo(
 public sealed record McpProgress(string Stage, int? Percent = null, string? Detail = null);
 
 /// <summary>
+/// 一次调用的宿主侧约束（中性值）：进度出口 + 绝对截止 + <c>_meta</c> 宿主注入口袋。
+/// <para>
+/// 纪律：<see cref="Meta"/> 只承载宿主注入的调用约束（截止/身份），**不进工具 schema**；
+/// 模型可见参数面保持不变（INV-2）。
+/// </para>
+/// </summary>
+/// <param name="Progress">进度出口（可空 = 不透传）。</param>
+/// <param name="DeadlineUtc">本调用绝对截止（可空 = 继承）。</param>
+/// <param name="Meta">随请求 <c>_meta</c> 下发的宿主键值（可空）。</param>
+public sealed record McpCallContext(
+    IProgress<McpProgress>? Progress = null,
+    DateTimeOffset? DeadlineUtc = null,
+    IReadOnlyDictionary<string, string?>? Meta = null);
+
+/// <summary>
+/// 调用信封里随 <c>_meta</c> 传递的宿主注入约束（服务端读取面）。
+/// 缺失项一律 <c>null</c>/0（= 继承），禁伪造缺省值。
+/// </summary>
+/// <param name="CallId">调用键（宿主注入）。</param>
+/// <param name="RunId">所属 run。</param>
+/// <param name="Round">所属轮（0 = 未知）。</param>
+/// <param name="TaskKey">任务键。</param>
+/// <param name="HistoryId">历史容器键。</param>
+/// <param name="WorkflowId">工作流端点命名空间。</param>
+/// <param name="DeadlineUtc">绝对截止。</param>
+public sealed record McpCallMeta(
+    string? CallId = null,
+    string? RunId = null,
+    int Round = 0,
+    string? TaskKey = null,
+    string? HistoryId = null,
+    string? WorkflowId = null,
+    DateTimeOffset? DeadlineUtc = null)
+{
+    /// <summary>空约束（未注入）。</summary>
+    public static McpCallMeta Empty { get; } = new();
+}
+
+/// <summary>
 /// 一次 MCP 工具调用结果（统一返回，不绑定 SDK 具体类型）。
 /// <para><see cref="StructuredJson"/> = 唯一结构化结果载体；<see cref="Text"/> 仅视图（禁二次解析当判据）。</para>
 /// </summary>
@@ -49,4 +88,15 @@ public interface IMcpToolClient : IAsyncDisposable
         DateTimeOffset? deadlineUtc,
         CancellationToken ct = default)
         => CallToolAsync(toolName, argumentsJson, ct);
+
+    /// <summary>
+    /// 带宿主约束（进度 + 截止 + <c>_meta</c>）的调用。默认转发旧重载 ⇒ 存量测试替身零改；
+    /// 真实 client 覆写以把 <see cref="McpCallContext.Meta"/> 写进请求 <c>_meta</c>。
+    /// </summary>
+    Task<McpCallResponse> CallToolAsync(
+        string toolName,
+        string? argumentsJson,
+        McpCallContext? context,
+        CancellationToken ct = default)
+        => CallToolAsync(toolName, argumentsJson, context?.Progress, context?.DeadlineUtc, ct);
 }

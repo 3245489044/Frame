@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 
 namespace CallCenter.Mcp;
@@ -74,15 +76,34 @@ public sealed class McpClientConnection : IMcpToolClient
 
     /// <inheritdoc />
     public Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
-        => CallToolAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, ct);
+        => CallToolCoreAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, meta: null, ct);
 
     /// <inheritdoc />
-    public async Task<McpCallResponse> CallToolAsync(
+    public Task<McpCallResponse> CallToolAsync(
         string toolName,
         string? argumentsJson,
         IProgress<McpProgress>? progress,
         DateTimeOffset? deadlineUtc,
         CancellationToken ct = default)
+        => CallToolCoreAsync(toolName, argumentsJson, progress, deadlineUtc, meta: null, ct);
+
+    /// <inheritdoc />
+    public Task<McpCallResponse> CallToolAsync(
+        string toolName,
+        string? argumentsJson,
+        McpCallContext? context,
+        CancellationToken ct = default)
+        => CallToolCoreAsync(
+            toolName, argumentsJson, context?.Progress, context?.DeadlineUtc,
+            McpProtocol.ToMetaObject(context?.Meta), ct);
+
+    private async Task<McpCallResponse> CallToolCoreAsync(
+        string toolName,
+        string? argumentsJson,
+        IProgress<McpProgress>? progress,
+        DateTimeOffset? deadlineUtc,
+        JsonObject? meta,
+        CancellationToken ct)
     {
         EnsureConnected();
 
@@ -97,9 +118,19 @@ public sealed class McpClientConnection : IMcpToolClient
         }
 
         var args = McpProtocol.ParseArguments(argumentsJson);
-        var response = await _client!.CallToolAsync(
-                toolName, args, CallCenterHttpMcpClient.ToSdkProgress(progress), cancellationToken: cts.Token)
-            .ConfigureAwait(false);
+        var options = meta is null ? null : new RequestOptions { Meta = meta };
+        ModelContextProtocol.Protocol.CallToolResult response;
+        try
+        {
+            response = await _client!.CallToolAsync(
+                    toolName, args, CallCenterHttpMcpClient.ToSdkProgress(progress, toolName), options, cts.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && cts.IsCancellationRequested)
+        {
+            McpProtocolTrace.CancelDelivered();
+            throw;
+        }
 
         var text = McpProtocol.ExtractText(response.Content);
         var (view, structured, fellBack) = McpProtocol.ExtractStructured(text, response.StructuredContent);

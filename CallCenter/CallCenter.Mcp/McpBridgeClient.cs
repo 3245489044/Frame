@@ -53,6 +53,16 @@ public sealed class McpBridgeClient : IMcpToolClient
             .CallToolAsync(toolName, argumentsJson, progress, deadlineUtc, ct)
             .ConfigureAwait(false);
 
+    /// <inheritdoc />
+    public async Task<McpCallResponse> CallToolAsync(
+        string toolName,
+        string? argumentsJson,
+        McpCallContext? context,
+        CancellationToken ct = default)
+        => await (await EnsureConnectedAsync(ct).ConfigureAwait(false))
+            .CallToolAsync(toolName, argumentsJson, context, ct)
+            .ConfigureAwait(false);
+
     private async Task<McpClientConnection> EnsureConnectedAsync(CancellationToken ct)
     {
         if (_connection is { IsConnected: true })

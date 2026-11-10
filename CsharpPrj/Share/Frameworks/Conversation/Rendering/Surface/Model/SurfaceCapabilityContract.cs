@@ -67,9 +67,9 @@ public sealed class SurfaceCapabilityContract
     public static IReadOnlyList<SurfaceStructuralSlot> StructuralSlots { get; } = new[]
     {
         new SurfaceStructuralSlot("host_surface", SurfaceDecoration.PageField | SurfaceDecoration.Ring),
-        new SurfaceStructuralSlot("panel_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand),
-        new SurfaceStructuralSlot("sidebar_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand),
-        new SurfaceStructuralSlot("composer_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand),
+        new SurfaceStructuralSlot("panel_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
+        new SurfaceStructuralSlot("sidebar_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
+        new SurfaceStructuralSlot("composer_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
         new SurfaceStructuralSlot("stream_surface", SurfaceDecoration.Ring),
     };
 
@@ -81,6 +81,7 @@ public sealed class SurfaceCapabilityContract
         (SurfaceDecoration.Ring, "ring"),
         (SurfaceDecoration.EdgeBand, "edgeband"),
         (SurfaceDecoration.Texture, "texture"),
+        (SurfaceDecoration.Backdrop, "backdrop"),
     };
 
     /// <summary>
@@ -175,11 +176,25 @@ public sealed class SurfaceCapabilityContract
                     "contract-ring-layer-missing", slot.Slot + ":" + material.MaterialId));
             }
 
+            // backdrop 同构：decor 声明了不算数，层栈里必须真有 backdrop 层（否则「透亮」是染色假象）。
+            var hasBackdrop = HasBackdropLayer(material);
+            if ((demanded & SurfaceDecoration.Backdrop) != 0 && !hasBackdrop)
+            {
+                violations.Add(new SurfaceIssue(
+                    "contract-backdrop-layer-missing", slot.Slot + ":" + material.MaterialId));
+            }
+
             // ② 反向：有实现却没说 ⇒ 被消费的能力必须声明。
             if (hasSpectral && (declared & SurfaceDecoration.Ring) == 0)
             {
                 violations.Add(new SurfaceIssue(
                     "contract-consumed-not-declared", slot.Slot + ":ring:" + material.MaterialId));
+            }
+
+            if (hasBackdrop && (declared & SurfaceDecoration.Backdrop) == 0)
+            {
+                violations.Add(new SurfaceIssue(
+                    "contract-consumed-not-declared", slot.Slot + ":backdrop:" + material.MaterialId));
             }
         }
 
@@ -193,4 +208,10 @@ public sealed class SurfaceCapabilityContract
             string.Equals(layer.Primitive, "specular", StringComparison.OrdinalIgnoreCase)
             && layer.Params.TryGetValue("mode", out var mode)
             && string.Equals(mode, "spectral", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>层栈里是否真有玻璃体积实现（<c>backdrop</c> 层）。</summary>
+    /// <param name="material">已解析材质。</param>
+    public static bool HasBackdropLayer(ResolvedMaterial material)
+        => material.Layers.Any(layer =>
+            string.Equals(layer.Primitive, "backdrop", StringComparison.OrdinalIgnoreCase));
 }

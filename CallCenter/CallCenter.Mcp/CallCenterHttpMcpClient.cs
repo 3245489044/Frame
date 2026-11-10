@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CallCenter.Core.Tools;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 
 namespace CallCenter.Mcp;
@@ -48,15 +50,34 @@ public sealed class CallCenterHttpMcpClient : IMcpToolClient
 
     /// <inheritdoc />
     public Task<McpCallResponse> CallToolAsync(string toolName, string? argumentsJson, CancellationToken ct = default)
-        => CallToolAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, ct);
+        => CallToolCoreAsync(toolName, argumentsJson, progress: null, deadlineUtc: null, meta: null, ct);
 
     /// <inheritdoc />
-    public async Task<McpCallResponse> CallToolAsync(
+    public Task<McpCallResponse> CallToolAsync(
         string toolName,
         string? argumentsJson,
         IProgress<McpProgress>? progress,
         DateTimeOffset? deadlineUtc,
         CancellationToken ct = default)
+        => CallToolCoreAsync(toolName, argumentsJson, progress, deadlineUtc, meta: null, ct);
+
+    /// <inheritdoc />
+    public Task<McpCallResponse> CallToolAsync(
+        string toolName,
+        string? argumentsJson,
+        McpCallContext? context,
+        CancellationToken ct = default)
+        => CallToolCoreAsync(
+            toolName, argumentsJson, context?.Progress, context?.DeadlineUtc,
+            McpProtocol.ToMetaObject(context?.Meta), ct);
+
+    private async Task<McpCallResponse> CallToolCoreAsync(
+        string toolName,
+        string? argumentsJson,
+        IProgress<McpProgress>? progress,
+        DateTimeOffset? deadlineUtc,
+        JsonObject? meta,
+        CancellationToken ct)
     {
         var mcp = await EnsureConnectedAsync(ct).ConfigureAwait(false);
 
@@ -71,13 +92,25 @@ public sealed class CallCenterHttpMcpClient : IMcpToolClient
             cts.CancelAfter(remaining);
         }
 
-        var sdkProgress = ToSdkProgress(progress);
-        var response = await mcp.CallToolAsync(
-                toolName,
-                McpProtocol.ParseArguments(argumentsJson),
-                sdkProgress,
-                cancellationToken: cts.Token)
-            .ConfigureAwait(false);
+        var sdkProgress = ToSdkProgress(progress, toolName);
+        var options = meta is null ? null : new RequestOptions { Meta = meta };
+        ModelContextProtocol.Protocol.CallToolResult response;
+        try
+        {
+            response = await mcp.CallToolAsync(
+                    toolName,
+                    McpProtocol.ParseArguments(argumentsJson),
+                    sdkProgress,
+                    options,
+                    cts.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && cts.IsCancellationRequested)
+        {
+            // 宿主截止到点（非调用方主动取消）：可见化后原样抛出，禁降级为普通失败。
+            McpProtocolTrace.CancelDelivered();
+            throw;
+        }
 
         var text = McpProtocol.ExtractText(response.Content);
         var (view, structured, fellBack) = McpProtocol.ExtractStructured(text, response.StructuredContent);
@@ -89,16 +122,19 @@ public sealed class CallCenterHttpMcpClient : IMcpToolClient
             : McpCallResponse.Ok(string.IsNullOrWhiteSpace(view) ? "null" : view, structured);
     }
 
-    /// <summary>平台进度出口 → SDK 进度通知（值为证据，不参与业务判定）。</summary>
+    /// <summary>平台进度出口 → SDK 进度通知（值为证据，不参与业务判定）；每帧计入 <c>McpProgressForwarded</c>。</summary>
     internal static IProgress<ModelContextProtocol.ProgressNotificationValue>? ToSdkProgress(
-        IProgress<McpProgress>? progress)
+        IProgress<McpProgress>? progress, string toolName)
         => progress is null
             ? null
             : new Progress<ModelContextProtocol.ProgressNotificationValue>(p =>
+            {
+                McpProtocolTrace.ProgressForwarded();
                 progress.Report(new McpProgress(
                     Stage: p.Message ?? "progress",
                     Percent: p.Total is { } total and > 0 ? (int)(p.Progress / total * 100) : null,
-                    Detail: p.Message)));
+                    Detail: p.Message));
+            });
 
     private async Task<McpClient> EnsureConnectedAsync(CancellationToken ct)
     {

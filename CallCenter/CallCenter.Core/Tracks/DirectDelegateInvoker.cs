@@ -14,6 +14,7 @@ public sealed class DirectDelegateInvoker : ICSharpDelegateInvoker
 
     public string Name => "direct.DynamicInvoke";
 
+
     private DirectDelegateInvoker() { }
 
     public Task<ToolExecutionResult> InvokeAsync(Delegate function, object?[] arguments, CancellationToken ct = default)

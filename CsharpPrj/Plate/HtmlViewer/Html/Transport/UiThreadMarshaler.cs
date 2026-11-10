@@ -17,8 +17,29 @@ namespace UiBackend.Html;
 /// </summary>
 public sealed class UiThreadMarshaler
 {
-    /// <summary>SynchronizationContext.Post 封送等待超时（毫秒，对齐 UiDispatcherCore 的 5s 语义）。</summary>
-    private const int DispatchTimeoutMs = 5000;
+    /// <summary>封送等待预算（毫秒，默认 5s，对齐 UiDispatcherCore 语义）；环境变量 <c>UI_MARSHAL_TIMEOUT_MS</c> 可覆盖。</summary>
+    public static int TimeoutMs { get; } = ResolveTimeoutMs();
+
+    /// <summary>封送超时诊断汇（宿主装配）：未装配时仍抛异常（不静默），装配后落统一日志键 <c>UiThreadMarshaler_timeout</c>。</summary>
+    public static Action<string, object?>? Diagnostics { get; set; }
+
+    private static int ResolveTimeoutMs()
+        => int.TryParse(Environment.GetEnvironmentVariable("UI_MARSHAL_TIMEOUT_MS"), out var ms) && ms > 0
+            ? ms
+            : 5000;
+
+    private static TimeoutException Timeout(string stage)
+    {
+        Diagnostics?.Invoke("UiThreadMarshaler_timeout", new
+        {
+            stage,
+            budgetMs = TimeoutMs,
+            lastQueueWaitMs = LastQueueWaitMs,
+            peakQueueWaitMs = Interlocked.Read(ref _peakQueueWaitMs),
+            note = "UI 泵可能被同步阻塞（如引擎设备初始化/DeviceInitStage），或控件句柄从未创建"
+        });
+        return new TimeoutException($"UI 线程封送等待超时（{TimeoutMs}ms，{stage}）：UI 泵可能被同步阻塞，或控件句柄从未创建。");
+    }
 
     private readonly IUiThreadAffine _host;
     private readonly int _uiThreadId;
@@ -167,17 +188,17 @@ public sealed class UiThreadMarshaler
 
     private static async Task RaceWithTimeoutAsync(Task task, string stage)
     {
-        var completed = await Task.WhenAny(task, Task.Delay(DispatchTimeoutMs)).ConfigureAwait(false);
+        var completed = await Task.WhenAny(task, Task.Delay(TimeoutMs)).ConfigureAwait(false);
         if (completed != task)
-            throw new TimeoutException($"UI 线程封送等待超时（5s，{stage}）：UI 泵可能被同步阻塞，或控件句柄从未创建。");
+            throw Timeout(stage);
         await task.ConfigureAwait(false);
     }
 
     private static async Task<T> RaceWithTimeoutAsync<T>(Task<T> task, string stage)
     {
-        var completed = await Task.WhenAny(task, Task.Delay(DispatchTimeoutMs)).ConfigureAwait(false);
+        var completed = await Task.WhenAny(task, Task.Delay(TimeoutMs)).ConfigureAwait(false);
         if (completed != task)
-            throw new TimeoutException($"UI 线程封送等待超时（5s，{stage}）：UI 泵可能被同步阻塞，或控件句柄从未创建。");
+            throw Timeout(stage);
         return await task.ConfigureAwait(false);
     }
 }

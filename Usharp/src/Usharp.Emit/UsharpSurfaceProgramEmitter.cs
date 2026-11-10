@@ -49,12 +49,16 @@ public static class UsharpSurfaceProgramEmitter
     public static readonly IReadOnlySet<string> WriteModes =
         new HashSet<string>(new[] { "replace", "append", "leaf" }, StringComparer.Ordinal);
 
+    /// <summary>档级能力下界受控词表原文（诊断文案与校验共用，禁两处各写一份）。</summary>
+    private static readonly string[] DecorationWordList =
+        { "pagefield", "chrome", "ring", "edgeband", "texture", "backdrop" };
+
     /// <summary>
     /// 档级能力下界受控词（与 SurfaceDecoration 位一一对应；不新造词）。
     /// 声明侧（SurfaceProfile.requires）与材质侧（SurfaceMaterial.decor）共用同一词表。
     /// </summary>
     public static readonly IReadOnlySet<string> DecorationWords =
-        new HashSet<string>(new[] { "pagefield", "chrome", "ring", "edgeband", "texture" }, StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>(DecorationWordList, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>映射目标种类受控词。</summary>
     public static readonly IReadOnlySet<string> MappingKinds =
@@ -244,7 +248,7 @@ public static class UsharpSurfaceProgramEmitter
                 foreach (var word in SplitWords(requiresText))
                 {
                     if (DecorationWords.Contains(word)) continue;
-                    diagnostics.Add(Error(file, $"外观档 '{name}' 的 requires 含未知能力词：{word}（须 ∈ {{pagefield,chrome,ring,edgeband,texture}}）"));
+                    diagnostics.Add(Error(file, $"外观档 '{name}' 的 requires 含未知能力词：{word}（须 ∈ {{{string.Join(",", DecorationWordList)}}}）"));
                     requiresValid = false;
                 }
 

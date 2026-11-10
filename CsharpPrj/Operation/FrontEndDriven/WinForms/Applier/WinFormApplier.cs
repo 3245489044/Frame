@@ -359,6 +359,15 @@ public sealed class WinFormApplier
                 continue;
             }
 
+            // 父链稳定（幂等挂载）：已在该宿主子集合里的控件不再重复 AddControl。
+            // 重复 Add 会触发 WinForms 父链变更/句柄重建，而 enginecanvas 这类视口的引擎与交换链
+            // 绑定在 HWND 身份上（句柄重建 = 失绑）。重复 Apply 只维持既有父链，不再搬动。
+            if (IsPhysicallyMounted(parentControl, rel.TargetPanel, childControl))
+            {
+                result.RelationsApplied++;
+                continue;
+            }
+
             // M2 挂载成败透传：TryAddControl 已返回 adapter.AddControl 真实结果（SplitterPanelHelper M2 透传）。
             // false 覆盖：父/子未就绪、targetPanel 无效、AddControl 失败（如 TabPage 无 TabControl 宿主）。
             if (!SplitterPanelHelper.TryAddControl(_adapter, parentControl, rel.TargetPanel, childControl))

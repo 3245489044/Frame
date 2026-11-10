@@ -84,8 +84,27 @@ public static class SurfaceEngineFramePump
     {
         if (material is null || !viewport.IsValid) return null;
         var scale = viewport.Scale;
+
+        // 外阴影需要落在卡片矩形之外 ⇒ 渲染目标按阴影可达半径外扩，内容整体偏移到 (pad, pad)。
+        // 粘贴侧以「面尺寸 - 控件尺寸」反推同一 pad 并反向平移（见 SurfacePaintSession）。
+        var pad = ShadowPaddingPixels(material, scale);
+        var renderViewport = pad > 0
+            ? viewport with
+            {
+                Width = viewport.Width + pad * 2,
+                Height = viewport.Height + pad * 2,
+                OffsetX = viewport.OffsetX - pad,
+                OffsetY = viewport.OffsetY - pad,
+                OriginXDip = viewport.OriginXDip - pad / scale,
+                OriginYDip = viewport.OriginYDip - pad / scale,
+            }
+            : viewport;
+        var content = pad > 0
+            ? new Rectangle(pad, pad, viewport.Width, viewport.Height)
+            : viewport.Bounds;
+
         return TryFrameRaw(
-            viewport, BuildItems(material, viewport.Bounds, scale, light, backdrop, glass),
+            renderViewport, BuildItems(material, content, scale, light, backdrop, glass),
             "material:" + material.MaterialId, light, quality, port, backdrop, log);
     }
 
@@ -282,6 +301,13 @@ public static class SurfaceEngineFramePump
             value.SpotLocalX, value.SpotLocalY, value.SpotRadiusDips, value.Shade);
     }
 
+    /// <summary>本材质为容纳外阴影所需的单边外扩（像素；0 ⇒ 不需要扩大目标）。</summary>
+    private static int ShadowPaddingPixels(ResolvedMaterial material, float scale)
+    {
+        var parsed = ResolvedLayerSpecProjection.ParseCached(material.Layers);
+        return SurfaceShadowGeometryMath.PaddingPixels(parsed.Specs, scale);
+    }
+
     private static IReadOnlyList<SurfaceDrawItem> BuildItems(
         ResolvedMaterial material, Rectangle bounds, float scale, SurfaceLightState? light,
         SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null)
@@ -338,11 +364,31 @@ public static class SurfaceEngineFramePump
             var width = spec.Width * scale;
             var blur = spec.Blur * scale;
             var opacity = spec.Kind == LayerPrimitive.Specular ? 0.85f : 1f;
+
+            var x = bounds.X;
+            var y = bounds.Y;
+            var w = bounds.Width;
+            var h = bounds.Height;
+            var param0 = spec.Angle;
+            var param1 = width;
+            var param2 = blur;
+            if (spec.Kind == LayerPrimitive.Shadow)
+            {
+                // 阴影盒必须 > 卡片盒，否则 SDF 落在盒外、被目标裁掉 = 永远看不见投影。
+                var (inflate, offsetY) = SurfaceShadowGeometryMath.ShadowBox(spec, scale);
+                x -= inflate;
+                y -= inflate;
+                w += inflate * 2;
+                h += inflate * 2;
+                param1 = offsetY; // 着色器 Kind==6：Params.y = 下移像素
+                param2 = Math.Max(blur, 1f);
+            }
+
             items.Add(new SurfaceDrawItem(
-                bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                x, y, w, h,
                 radius, unchecked((uint)spec.ColorArgb), opacity, spec.Z,
                 kind, SurfaceDrawFlags.Decor,
-                spec.Angle, width, blur, spec.Strength));
+                param0, param1, param2, spec.Strength));
         }
 
         return items;

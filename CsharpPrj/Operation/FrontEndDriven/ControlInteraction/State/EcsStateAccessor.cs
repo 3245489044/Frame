@@ -13,6 +13,7 @@ using FrontEndDriven.Utils;
 using Modules.ComponentData.Extensions;
 using Plate.HtmlViewer;
 using TConfig.Controls;
+using UiBackend.Html;
 
 namespace FrontEndDriven.ControlInteraction.State;
 
@@ -28,6 +29,12 @@ namespace FrontEndDriven.ControlInteraction.State;
 /// </summary>
 public sealed class EcsStateAccessor : IEcsStateAccessor
 {
+    // P1·封送超时诊断单源：把 Plate 侧封送器的超时事件接入 FrontEndDriven 日志（未装配时封送器仍抛异常，不静默）。
+    static EcsStateAccessor()
+    {
+        UiThreadMarshaler.Diagnostics ??= (key, data) => FrontEndDrivenLog.Log(key, data);
+    }
+
     private readonly EntityManager _entityManager;
     private readonly ControlPool _controlPool;
     private readonly IControlService _valueService;
@@ -254,8 +261,20 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
         catch (Exception ex)
         {
             projectionError = ex.Message;
+            var marshalTimeout = IsMarshalTimeout(ex);
+            // P1：投影失败必须带可归因分类（封送超时 vs 其它），否则上层只能看到 false 而丢掉根因。
             FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_projection_failed",
-                new { controlName, entityId = entity.Id.ToString(), error = ex.Message });
+                new
+                {
+                    controlName,
+                    entityId = entity.Id.ToString(),
+                    error = ex.Message,
+                    errorKind = marshalTimeout ? "marshal-timeout" : "other",
+                    uiMarshalBudgetMs = marshalTimeout ? UiThreadMarshaler.TimeoutMs : (int?)null,
+                    note = marshalTimeout
+                        ? "UI 线程被同步阶段占用导致投影未落地；事件总线按覆盖语义重投一次"
+                        : null
+                });
             LogProjection(controlName, entity, value, controlFound, physicalAfter: "(exception)", projection: "failed", error: ex.Message);
             return false;
         }
@@ -278,6 +297,16 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     /// </summary>
     private static void RunOnUiThread(object control, Action action)
         => UiThreadHelper.DispatchIfNeeded(control, action);
+
+    /// <summary>P1：判定投影失败是否源于 UI 封送预算耗尽（UI 泵被同步阶段占用），供错误面分类。</summary>
+    private static bool IsMarshalTimeout(Exception ex)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+        {
+            if (e is TimeoutException) return true;
+        }
+        return false;
+    }
 
     /// <summary>输出联动诊断日志（见 fde_log_messages.json，Debug）：报告物理投影结果与写后物理真值。
     /// value/physicalAfter 超长（如 htmlviewer 整页 HTML）截断为摘要 + 长度计数，避免几 KB 内容刷屏。</summary>

@@ -93,12 +93,9 @@ public sealed class SurfaceFrameComposer
                 continue;
             }
 
-            // 光按卡片矩形重投影（锚点是屏幕固定 DIP）：同一窗口级光态不得原样复用给所有卡片。
-            var cardLight = gather.Light?.ForCard(
-                input.Viewport.HostOriginXDip + card.BoundsDip.X,
-                input.Viewport.HostOriginYDip + card.BoundsDip.Y,
-                card.BoundsDip.Width,
-                card.BoundsDip.Height);
+            // 光按卡片矩形**回采样**（锚点是屏幕固定 DIP）：窗口级光态已在窗口中心塌缩成单点，
+            // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
+            var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
 
             var request = new SurfaceBackendRequest(
                 card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget, input.Backdrop);
@@ -171,6 +168,10 @@ public sealed class SurfaceFrameComposer
             quality = snapshot.QualityProfile,
             engineReady = snapshot.EngineReady,
             degradations = snapshot.Degradations.Count,
+            // 玻璃选层可见化：帧合成是像素决策点，必须能直接看出是否被钳到 Opaque。
+            glass = (gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString(),
+            glassReason = gather.Facts?.Glass.Spec.Reason ?? "facts-missing",
+            blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false,
         });
         return snapshot;
     }
@@ -199,6 +200,49 @@ public sealed class SurfaceFrameComposer
         }
 
         return _backends[SurfaceBackendKind.Cpu];
+    }
+
+    /// <summary>
+    /// 卡级光态（**唯一按卡采样点**）：窗口级光态已按窗口覆盖区塌缩成一个采样点，
+    /// 这里用卡片矩形回采同一帧光场，让矩阵单元随卡片位置生效；指针成员从窗口级集合继承。
+    /// </summary>
+    private static SurfaceLightState? ResolveCardLight(
+        SurfaceLightState? windowLight, SurfaceViewport viewport, SurfaceCardGeometry card)
+    {
+        if (windowLight is not { } state) return null;
+
+        var originX = viewport.HostOriginXDip + card.BoundsDip.X;
+        var originY = viewport.HostOriginYDip + card.BoundsDip.Y;
+        var width = card.BoundsDip.Width;
+        var height = card.BoundsDip.Height;
+
+        // 只在「同一帧」回采样：签名不一致（光场已换帧）⇒ 退回窗口级重投影，避免跨帧混光。
+        if (state.HasValue
+            && SurfaceLightRegistry.Current is { } frame
+            && (state.LightSignature == frame.Signature || state.LightSignature == frame.StableSignature))
+        {
+            var probe = new SurfaceLightProbe(
+                (float)originX, (float)originY, width, height, ZOrder: 0, Dpi: viewport.HostDpi);
+            var sample = SurfaceLightPort.Sample(frame, probe);
+            if (sample.HasValue)
+            {
+                var resampled = SurfaceLightState.From(sample);
+                // 成员集合以窗口级为准：环境光之外还有指针光，卡级只投影局部坐标，不重建成员。
+                if (state.Emitters is { Count: > 0 }) resampled = resampled with { Emitters = state.Emitters };
+                if (state.PointerWeight > 0f)
+                {
+                    resampled = resampled with
+                    {
+                        Specular = Math.Clamp(
+                            sample.Specular * (1f + SurfaceLightPointer.SpecBoost * state.PointerWeight), 0f, 1f),
+                    };
+                }
+
+                return resampled.ForCard(originX, originY, width, height);
+            }
+        }
+
+        return state.ForCard(originX, originY, width, height);
     }
 
     private static string FaceFingerprint(

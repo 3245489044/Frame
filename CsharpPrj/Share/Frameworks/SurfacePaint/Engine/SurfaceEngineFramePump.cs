@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Threading;
+using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
@@ -134,10 +135,20 @@ public static class SurfaceEngineFramePump
             };
         }
 
+        // 背景原点换成为**卡片相对** DIP：着色器只需 (origin + local) / 纹理尺寸 即可对齐屏幕位置。
+        // 背景帧是跨卡共享的，必须 with 派生副本，禁就地改共享实例。
+        var frameBackdrop = backdrop is { Available: true } rawBackdrop
+            ? rawBackdrop with
+            {
+                OriginX = SurfaceGlassCompositionMath.CardRelativeOrigin(rawBackdrop.OriginX, viewport.OriginXDip),
+                OriginY = SurfaceGlassCompositionMath.CardRelativeOrigin(rawBackdrop.OriginY, viewport.OriginYDip),
+            }
+            : backdrop;
+
         var request = new EngineSurfaceRequest(
             viewport.Width, viewport.Height, dpi,
             (light?.CacheToken ?? "no-light") + "|" + contentToken,
-            quality, lightData, items, backdrop);
+            quality, lightData, items, frameBackdrop);
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
 

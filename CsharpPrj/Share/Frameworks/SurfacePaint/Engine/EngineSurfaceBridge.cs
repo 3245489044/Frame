@@ -145,7 +145,10 @@ public static class EngineSurfaceBridge
             .Append('@').Append(request.Backdrop?.Version ?? 0L)
             .Append('@').Append(request.Backdrop?.Transport ?? string.Empty)
             .Append('@').Append((request.Backdrop?.Coverage.Width ?? 0f).ToString("F1", CultureInfo.InvariantCulture))
-            .Append('x').Append((request.Backdrop?.Coverage.Height ?? 0f).ToString("F1", CultureInfo.InvariantCulture));
+            .Append('x').Append((request.Backdrop?.Coverage.Height ?? 0f).ToString("F1", CultureInfo.InvariantCulture))
+            // 卡片相对原点必须进键：同尺寸不同位置的卡片若共用键，会复用别的卡的玻璃采样像素。
+            .Append('@').Append((request.Backdrop?.OriginX ?? 0f).ToString("F1", CultureInfo.InvariantCulture))
+            .Append('@').Append((request.Backdrop?.OriginY ?? 0f).ToString("F1", CultureInfo.InvariantCulture));
         foreach (var item in items)
         {
             builder.Append('|').Append(item.X.ToString("F1", CultureInfo.InvariantCulture))

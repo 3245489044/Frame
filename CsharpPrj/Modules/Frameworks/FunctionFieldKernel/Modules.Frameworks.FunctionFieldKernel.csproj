@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>函数化场内核（FunctionFieldKernel）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>中性函数化场内核（BCL-only）：把"怎么算"（基底函数）与"写过什么"（稀疏分块覆盖）分开存，按整数/最近邻/UV 坐标求值，并提供版本、脏块、裁剪/释放。真源就在本工程，供 Share 层按 IBackdropField 消费；不复制、不外挂。</ModuleRule_Description>
+    <ModuleRule_Keywords>函数化;场;稀疏;分块;最近邻;内核</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference、零 PackageReference；禁止 System.Windows.Forms / System.Drawing / 体素 / D3D 语义" />
+    <ModuleRule_Rule Include="真源唯一：源文件就在本工程目录，禁再在 Projects 或其它子树保留同名副本" />
+    <ModuleRule_Rule Include="命名空间固定 FunctionFieldKernel（API 面已定，改名前先评估全部消费方）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>FunctionFieldKernel</RootNamespace>
+    <AssemblyName>Modules.Frameworks.FunctionFieldKernel</AssemblyName>
+    <Description>函数化场内核（中性边界，BCL-only，命名空间 FunctionFieldKernel）</Description>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.Physics2D - 2D 刚体求解器</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>纯数学 2D 物理求解器（BCL-only）：固定步累加、世界边界与卡片 AABB 碰撞、拖拽跟随、睡眠、网格吸附。零 UI/渲染类型，确定性（无 Random、无时钟）。</ModuleRule_Description>
+    <ModuleRule_Keywords>物理;刚体;重力;碰撞;反弹;睡眠;吸附;固定步</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference，禁止引用 Share / Strategy / Operation / 任何宿主或载体程序集" />
+    <ModuleRule_Rule Include="零载体：禁止 System.Windows.Forms / System.Drawing / D3D / 任何渲染类型" />
+    <ModuleRule_Rule Include="确定性：禁用 Random / DateTime / Stopwatch；同样输入序列必须得到同样输出" />
+    <ModuleRule_Rule Include="契约冻结：Vec2 / Rect / PhysicsBody / PhysicsSettings / PhysicsWorld 的成员面由两路消费方（指针会话、飞行层渲染）共同锁定，改动须先对账" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Physics2D</RootNamespace>
+    <AssemblyName>Modules.Frameworks.Physics2D</AssemblyName>
+    <Description>2D 刚体求解器（BCL-only，零渲染依赖，确定性）</Description>
+  </PropertyGroup>
+
+</Project>

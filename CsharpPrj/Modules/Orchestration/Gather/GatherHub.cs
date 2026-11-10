@@ -49,7 +49,10 @@ public sealed record GatherEmitTicket(string View, GatherProduceSpec Produce, ob
 /// </summary>
 public sealed class GatherHub
 {
-    private readonly Dictionary<(string Domain, string Scope), object?> _snapshot = new();
+    // 发布式不可变快照：写入一律 copy-on-write 后原子换引用，已发布的实例永不再被修改。
+    // 读方先取一次引用，整个阶段都读这一份 —— 并发 Compose 下各读方互不踩写。
+    private IReadOnlyDictionary<(string Domain, string Scope), object?>? _snapshot;
+    private readonly object _snapshotGate = new();
     private readonly GatherRegistry? _registry;
 
     /// <summary>自由装配（兼容期）：生产者由调用方逐次提供。</summary>
@@ -93,6 +96,9 @@ public sealed class GatherHub
         var gathered = new List<string>(stage.Needs.Count);
         var reused = new List<string>();
 
+        // 本阶段只认进入时的那一份快照；阶段内新取的值通过 PublishSnapshot 换引用后同步到本地变量。
+        var snapshot = Volatile.Read(ref _snapshot);
+
         var watch = Stopwatch.StartNew();
         foreach (var domain in stage.Needs)
         {
@@ -107,7 +113,7 @@ public sealed class GatherHub
 
             var unchanged = changed is not null && !changed.Contains(need.Scope);
             var key = CacheKey(need);
-            if (need.Reusable && unchanged && _snapshot.TryGetValue(key, out var cached))
+            if (need.Reusable && unchanged && snapshot is not null && snapshot.TryGetValue(key, out var cached))
             {
                 values[need.Domain] = cached;
                 reused.Add(need.Domain);
@@ -116,7 +122,7 @@ public sealed class GatherHub
 
             var value = await producer.ProduceAsync(need, ct).ConfigureAwait(false);
             values[need.Domain] = value;
-            _snapshot[key] = value;
+            snapshot = PublishSnapshot(key, value);
             gathered.Add(need.Domain);
         }
 
@@ -190,7 +196,13 @@ public sealed class GatherHub
     }
 
     /// <summary>丢弃上拍快照（作用域切换 / 强制刷新）。</summary>
-    public void Reset() => _snapshot.Clear();
+    public void Reset()
+    {
+        lock (_snapshotGate)
+        {
+            Volatile.Write(ref _snapshot, null);
+        }
+    }
 
     /// <summary>
     /// 继承上拍快照（同模块重新声明/重新装配后仍复用未变更域）。
@@ -199,9 +211,40 @@ public sealed class GatherHub
     internal void ImportSnapshotFrom(GatherHub source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        foreach (var pair in source._snapshot)
+        var incoming = Volatile.Read(ref source._snapshot);
+        if (incoming is null) return;
+
+        lock (_snapshotGate)
         {
-            _snapshot[pair.Key] = pair.Value;
+            var current = Volatile.Read(ref _snapshot);
+            var next = current is null
+                ? new Dictionary<(string Domain, string Scope), object?>(incoming.Count)
+                : new Dictionary<(string Domain, string Scope), object?>(current);
+            foreach (var pair in incoming)
+            {
+                next[pair.Key] = pair.Value;
+            }
+
+            Volatile.Write(ref _snapshot, next);
+        }
+    }
+
+    /// <summary>
+    /// 发布一个新值：在锁内 copy-on-write 后原子换引用，返回新快照供本阶段继续读。
+    /// <para>已发布实例不再被修改 ⇒ 其他读方手里的引用始终稳定。</para>
+    /// </summary>
+    private IReadOnlyDictionary<(string Domain, string Scope), object?> PublishSnapshot(
+        (string Domain, string Scope) key, object? value)
+    {
+        lock (_snapshotGate)
+        {
+            var current = Volatile.Read(ref _snapshot);
+            var next = current is null
+                ? new Dictionary<(string Domain, string Scope), object?>(1)
+                : new Dictionary<(string Domain, string Scope), object?>(current);
+            next[key] = value;
+            Volatile.Write(ref _snapshot, next);
+            return next;
         }
     }
 

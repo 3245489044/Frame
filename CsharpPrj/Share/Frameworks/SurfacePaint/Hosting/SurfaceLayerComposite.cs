@@ -4,8 +4,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Text;
 using System.Threading;
 using MathematicalAlgorithms.Lighting;
@@ -15,7 +13,11 @@ using UiBackend;
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
-/// 分层累加器（B 路线 MVP）：整窗位图 = 背景底 + 已渲染卡面，按层序对外提供**裁片 backrop**。
+/// 分层累加器：背景场 + 已渲染卡面，按层序对外提供**裁片 backrop**。
+/// <para>
+/// 后端三选一（<see cref="FieldSwitchVariable"/>）：<c>cache</c>（默认，本地块缓存：整窗累加位图 + 只读视图）/
+/// <c>sparse</c>（函数化场内核：稀疏层掩码 + 按窗口合成）/ <c>legacy</c>（每卡新分配一张裁片位图）。
+/// </para>
 /// <para>
 /// 拓扑：一次 <c>Compose</c> 建一个实例（不跨 tick 复用）；按深度升序逐卡
 /// `Crop`（渲染前，取"已经叠进画布的下层"）→ 渲染 → `Put`（渲染后叠入）。因此裁片里
@@ -34,6 +36,29 @@ public sealed class SurfaceLayerComposite : IDisposable
     /// <summary>整体开关（环境变量 <c>SURFACE_LAYERED_BACKDROP=off|0|false|no</c> 关闭；默认开）。</summary>
     internal const string SwitchVariable = "SURFACE_LAYERED_BACKDROP";
 
+    /// <summary>
+    /// 背景场后端开关（环境变量 <c>SURFACE_LAYERED_BACKDROP_FIELD</c>）：
+    /// 默认 <c>cache</c>（本地块缓存：整窗累加位图 + 只读视图）/ <c>sparse</c>（函数化场内核）/
+    /// <c>off|0|false|no</c>（旧逐卡裁片）。
+    /// <para>分层总开关 <see cref="SwitchVariable"/> 不受影响；任何后端失败都降级到块缓存，不抛出。</para>
+    /// <para><b>为什么默认 cache</b>：实测同场景 sparse 与 cache 的整窗分配（1/frame）与逐卡位图分配（0）相同，
+    /// 但场侧拷贝 cache=0 B/卡、sparse≈728KB/卡；函数化在该场景无任一指标更优，故不做默认。</para>
+    /// </summary>
+    internal const string FieldSwitchVariable = "SURFACE_LAYERED_BACKDROP_FIELD";
+
+    /// <summary>背景场后端模式。</summary>
+    internal enum FieldMode
+    {
+        /// <summary>旧逻辑：每卡新分配一张裁片位图。</summary>
+        Legacy = 0,
+
+        /// <summary>本地块缓存：整窗累加位图 + 只读视图求值（默认）。</summary>
+        Cache = 1,
+
+        /// <summary>函数化场内核：稀疏层掩码 + 按窗口求值（开关显式启用）。</summary>
+        Sparse = 2,
+    }
+
     /// <summary>背景模糊外扩（DIP）：玻璃 t0/t1 为 1/2 分辨率双 pass，需采到卡外一圈。</summary>
     internal const float BlurMarginDip = 24f;
 
@@ -42,9 +67,12 @@ public sealed class SurfaceLayerComposite : IDisposable
 
     private static long _versionSeed = Environment.TickCount64 << 16;
     private static readonly ConcurrentDictionary<string, long> Versions = new(StringComparer.Ordinal);
-    private static int _enabled = ReadSwitch();
+    private static int _enabled = ReadSwitch(SwitchVariable);
+    private static int _fieldMode = ReadFieldMode();
 
-    private readonly Bitmap _canvas;
+    private readonly IBackdropField _field;
+    private readonly SurfaceBackdropField? _legacyCropSource;
+    private readonly FieldMode _mode;
     private readonly SurfaceViewport _viewport;
     private readonly float _scale;
     private readonly long _baseVersion;
@@ -53,9 +81,13 @@ public sealed class SurfaceLayerComposite : IDisposable
     private long _version;
     private bool _disposed;
 
-    private SurfaceLayerComposite(Bitmap canvas, SurfaceViewport viewport, long baseVersion)
+    private SurfaceLayerComposite(
+        IBackdropField field, SurfaceBackdropField? legacyCropSource, FieldMode mode,
+        SurfaceViewport viewport, long baseVersion)
     {
-        _canvas = canvas;
+        _field = field;
+        _legacyCropSource = legacyCropSource;
+        _mode = mode;
         _viewport = viewport;
         _scale = viewport.Scale;
         _baseVersion = baseVersion;
@@ -72,6 +104,29 @@ public sealed class SurfaceLayerComposite : IDisposable
     /// <summary>分层路径开关的只读对外视图（载体据此决定背景采集通道；开关判定仍只有 <see cref="Enabled"/> 一处）。</summary>
     public static bool LayeredBackdropEnabled => Enabled;
 
+    /// <summary>
+    /// 背景场后端（只读对外视图 + 测试/对照可写）：<c>cache</c>（默认）/ <c>sparse</c> / <c>legacy</c>。
+    /// <para><c>legacy</c> = 回到旧裁片（每卡一张位图）。空值或非法值按默认 <c>cache</c> 处理。</para>
+    /// </summary>
+    public static string BackdropFieldBackend
+    {
+        get => Volatile.Read(ref _fieldMode) switch
+        {
+            0 => "legacy",
+            1 => "cache",
+            _ => "sparse",
+        };
+        set => Volatile.Write(ref _fieldMode, ParseFieldMode(value));
+    }
+
+    /// <summary>新求值路径是否启用（<c>legacy</c> 之外的所有后端）。</summary>
+    public static bool BackdropFieldEnabled
+    {
+        get => Volatile.Read(ref _fieldMode) != (int)FieldMode.Legacy;
+        set => Volatile.Write(
+            ref _fieldMode, value ? (int)FieldMode.Cache : (int)FieldMode.Legacy);
+    }
+
     /// <summary>已叠入的层数（诊断）。</summary>
     internal int LayerCount => _layers.Count;
 
@@ -79,7 +134,7 @@ public sealed class SurfaceLayerComposite : IDisposable
     internal long Version => _version;
 
     /// <summary>
-    /// 建累加器：以 <paramref name="background"/> 的位图**立即整窗拷贝**为底
+    /// 建累加器：把背景帧交给 <see cref="SurfaceBackdropField"/> 建**一份**整窗场
     /// （背景源会替换并释放旧帧，不能持有借用位图）。
     /// </summary>
     /// <param name="background">背景帧（须为 bitmap 载荷）。</param>
@@ -113,26 +168,35 @@ public sealed class SurfaceLayerComposite : IDisposable
             return null;
         }
 
-        Bitmap? canvas = null;
-        try
+        var requested = (FieldMode)Volatile.Read(ref _fieldMode);
+        var effective = requested;
+        IBackdropField? field = null;
+        SurfaceBackdropField? legacySource = null;
+
+        if (requested == FieldMode.Sparse)
         {
-            canvas = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppPArgb);
-            using (var graphics = Graphics.FromImage(canvas))
+            field = SparseBackdropField.Create(frame, out var sparseReason);
+            if (field is null)
             {
-                // 先铺不透明黑再叠背景：裁片任何位置都不得留透明（玻璃 Clamp 采样会吸入黑/错误色）。
-                graphics.CompositingMode = CompositingMode.SourceOver;
-                graphics.Clear(Color.Black);
-                graphics.DrawImageUnscaled(source, 0, 0);
+                // 只降级、不抛出：内核后端失败 ⇒ 回本地块缓存。
+                effective = FieldMode.Cache;
+                reason = "sparse-fallback:" + sparseReason;
+            }
+        }
+
+        if (field is null)
+        {
+            legacySource = SurfaceBackdropField.Create(frame, out var cacheReason);
+            if (legacySource is null)
+            {
+                if (reason.Length == 0) reason = cacheReason;
+                return null;
             }
 
-            return new SurfaceLayerComposite(canvas, viewport, frame.Version);
+            field = legacySource;
         }
-        catch (Exception ex)
-        {
-            canvas?.Dispose();
-            reason = "create-failed:" + ex.GetType().Name;
-            return null;
-        }
+
+        return new SurfaceLayerComposite(field, legacySource, effective, viewport, frame.Version);
     }
 
     /// <summary>
@@ -165,10 +229,10 @@ public sealed class SurfaceLayerComposite : IDisposable
             var x = (int)Math.Round(face.Bounds.X * _scale) - padX;
             var y = (int)Math.Round(face.Bounds.Y * _scale) - padY;
 
-            using (var graphics = Graphics.FromImage(_canvas))
+            if (!_field.TryWrite(bitmap, new Rectangle(x, y, bitmap.Width, bitmap.Height), out var writeReason))
             {
-                graphics.CompositingMode = CompositingMode.SourceOver;
-                graphics.DrawImageUnscaled(bitmap, x, y);
+                reason = "put-failed:" + writeReason;
+                return false;
             }
 
             _layers.Add(new LayerStamp(face.Key, face.Depth, face.Fingerprint));
@@ -183,8 +247,12 @@ public sealed class SurfaceLayerComposite : IDisposable
     }
 
     /// <summary>
-    /// 裁一张卡的背后内容（<c>bounds ⊕ (shadowPad + blurMargin)</c>），包成
+    /// 取一张卡的背后内容（<c>bounds ⊕ (shadowPad + blurMargin)</c>），包成
     /// <c>Kind=ParentSnapshot / Transport=bitmap</c> 的纹理帧；调用方在渲染返回后立即 Dispose。
+    /// <para>
+    /// 默认返回**只读视图**：不分配裁片位图，卡只携带裁剪矩形与原点。
+    /// <c>SURFACE_LAYERED_BACKDROP_FIELD=off</c> 时回到旧逻辑：每卡新分配一张裁片位图（所有权归租约）。
+    /// </para>
     /// </summary>
     /// <param name="card">卡片几何（宿主客户区 DIP）。</param>
     /// <param name="padPx">阴影外扩（像素；与帧泵同源）。</param>
@@ -209,41 +277,62 @@ public sealed class SurfaceLayerComposite : IDisposable
 
             var inflate = Math.Max(0, padPx) + Math.Max(0, blurMarginPx);
             var rect = Rectangle.Inflate(new Rectangle(x, y, width, height), inflate, inflate);
-            rect.Intersect(new Rectangle(0, 0, _canvas.Width, _canvas.Height));
+            rect.Intersect(new Rectangle(0, 0, _field.Size.Width, _field.Size.Height));
             if (rect.Width <= 0 || rect.Height <= 0)
             {
                 reason = "crop-empty";
                 return null;
             }
 
-            var crop = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
-            try
+            if (_mode != FieldMode.Legacy)
             {
-                using (var graphics = Graphics.FromImage(crop))
+                if (!_field.TryEvaluate(rect, out var view, out var evaluateReason) || view is null)
                 {
-                    graphics.CompositingMode = CompositingMode.SourceCopy;
-                    graphics.DrawImageUnscaled(_canvas, -rect.X, -rect.Y);
+                    reason = evaluateReason;
+                    return null;
                 }
-            }
-            catch
-            {
-                crop.Dispose();
-                throw;
+
+                // 原点：裁片左上角的**屏幕 DIP**；帧泵再减卡片渲染目标原点 ⇒ 得到裁片相对目标原点的偏移。
+                var viewFrame = new SurfaceTextureFrame(
+                    SurfaceTextureKind.ParentSnapshot,
+                    new SurfaceLightCoverage(view.SourceBounds.X, view.SourceBounds.Y, view.Width, view.Height),
+                    _viewport.HostDpi > 0 ? _viewport.HostDpi : 96,
+                    (float)(_viewport.HostOriginXDip + view.SourceBounds.X / _scale),
+                    (float)(_viewport.HostOriginYDip + view.SourceBounds.Y / _scale),
+                    _version,
+                    view,
+                    "bitmap",
+                    string.Empty,
+                    "layer-composite-view");
+                return new SurfaceBackdropLease(viewFrame, view.SourceBounds);
             }
 
-            // 原点：裁片左上角的**屏幕 DIP**；帧泵再减卡片渲染目标原点 ⇒ 得到裁片相对目标原点的偏移。
+            Bitmap? crop = null;
+            var cropReason = string.Empty;
+            if (_legacyCropSource is not null)
+            {
+                crop = _legacyCropSource.TryCropLegacy(rect, out cropReason);
+            }
+
+            if (crop is null)
+            {
+                reason = cropReason.Length > 0 ? cropReason : "legacy-unavailable";
+                return null;
+            }
+
+            var cropBounds = rect;
             var frame = new SurfaceTextureFrame(
                 SurfaceTextureKind.ParentSnapshot,
-                new SurfaceLightCoverage(rect.X, rect.Y, rect.Width, rect.Height),
+                new SurfaceLightCoverage(cropBounds.X, cropBounds.Y, crop.Width, crop.Height),
                 _viewport.HostDpi > 0 ? _viewport.HostDpi : 96,
-                (float)(_viewport.HostOriginXDip + rect.X / _scale),
-                (float)(_viewport.HostOriginYDip + rect.Y / _scale),
+                (float)(_viewport.HostOriginXDip + cropBounds.X / _scale),
+                (float)(_viewport.HostOriginYDip + cropBounds.Y / _scale),
                 _version,
                 crop,
                 "bitmap",
                 string.Empty,
                 "layer-composite");
-            return new SurfaceBackdropLease(frame, rect);
+            return new SurfaceBackdropLease(frame, cropBounds);
         }
         catch (Exception ex)
         {
@@ -291,7 +380,9 @@ public sealed class SurfaceLayerComposite : IDisposable
         if (_disposed) return;
         _disposed = true;
         _layers.Clear();
-        _canvas.Dispose();
+        _field.Dispose();
+        // Cache/Legacy 模式下两者是同一个对象（只释放一次）。
+        if (!ReferenceEquals(_field, _legacyCropSource)) _legacyCropSource?.Dispose();
     }
 
     private long VersionOf(int layerCount)
@@ -317,9 +408,26 @@ public sealed class SurfaceLayerComposite : IDisposable
         return stored;
     }
 
-    private static int ReadSwitch()
+    private static int ParseFieldMode(string? value)
     {
-        var value = Environment.GetEnvironmentVariable(SwitchVariable);
+        // 默认 cache：sparse 在同场景无任一指标更优（整窗分配 1、逐卡 0 相同，拷贝 728KB/卡 vs 0），
+        // 故不做默认；显式 SURFACE_LAYERED_BACKDROP_FIELD=sparse 才启用函数化后端。
+        if (string.IsNullOrWhiteSpace(value)) return (int)FieldMode.Cache;
+
+        return value.Trim().ToLowerInvariant() switch
+        {
+            "off" or "0" or "false" or "no" or "disabled" or "legacy" => (int)FieldMode.Legacy,
+            "sparse" => (int)FieldMode.Sparse,
+            _ => (int)FieldMode.Cache,
+        };
+    }
+
+    private static int ReadFieldMode()
+        => ParseFieldMode(Environment.GetEnvironmentVariable(FieldSwitchVariable));
+
+    private static int ReadSwitch(string variable)
+    {
+        var value = Environment.GetEnvironmentVariable(variable);
         if (string.IsNullOrWhiteSpace(value)) return 1;
 
         return value.Trim().ToLowerInvariant() switch
@@ -333,8 +441,9 @@ public sealed class SurfaceLayerComposite : IDisposable
 }
 
 /// <summary>
-/// 裁片租约（所有权壳）：<see cref="Frame"/> 的 <c>Content</c> 是本租约独有的 Bitmap，
-/// <see cref="Dispose"/> 即释放；调用方必须在后端渲染返回后立刻释放（禁止跨帧持有）。
+/// 裁片租约（所有权壳）：<see cref="Frame"/> 的 <c>Content</c> 是本次求值的只读视图
+/// （<c>sparse</c>/<c>cache</c> 后端）或本租约独有的裁片 Bitmap（<c>legacy</c> 后端）；
+/// <see cref="Dispose"/> 只释放后者的像素。<strong>禁跨帧持有</strong>。
 /// </summary>
 internal sealed class SurfaceBackdropLease : IDisposable
 {

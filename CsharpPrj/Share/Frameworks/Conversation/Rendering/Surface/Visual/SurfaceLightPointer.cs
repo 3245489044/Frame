@@ -106,7 +106,7 @@ public static class SurfaceLightPointer
             PointerWeight = emitter.Value.Weight,
             Specular = specular,
             Emitters = emitters,
-            LightSignature = frame?.Signature ?? 0L,
+            LightSignature = frame?.StableSignature ?? 0L,
         };
     }
 

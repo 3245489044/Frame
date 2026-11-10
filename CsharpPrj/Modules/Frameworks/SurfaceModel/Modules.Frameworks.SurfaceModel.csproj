@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.SurfaceModel - 表面模型契约</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>纯表面模型契约（BCL-only）：图元占位/原因码/光照观感/阶段归属/字形常量/角色与字段/选择端口。命名空间保持 Share.Conversation.Rendering.Surface[.Selection] 以兼容既有消费端类型全名（迁移只换程序集，不改调用点）。</ModuleRule_Description>
+    <ModuleRule_Keywords>表面;模型;契约;原因码;光照观感;字段;选择</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference，禁止引用 Share / Strategy / Operation / 任何宿主或载体程序集" />
+    <ModuleRule_Rule Include="零载体：禁止 System.Windows.Forms / System.Drawing / Html* / SurfaceTextureFrame 等载体类型" />
+    <ModuleRule_Rule Include="命名空间固定 Share.Conversation.Rendering.Surface[.Selection]（兼容消费端的全名引用）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Share.Conversation.Rendering.Surface</RootNamespace>
+    <AssemblyName>Modules.Frameworks.SurfaceModel</AssemblyName>
+    <Description>表面模型契约（BCL-only，命名空间 Share.Conversation.Rendering.Surface 保持兼容）</Description>
+  </PropertyGroup>
+
+</Project>

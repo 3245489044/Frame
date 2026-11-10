@@ -28,7 +28,7 @@ namespace FrontEndDriven.WinForms.Paint;
 /// 源替换帧时不立即 Dispose 旧位图，而是把它放进「退休队列」保留
 /// <see cref="RetiredRetention"/> 代再释放（2s 节流下 ≥4s 宽限），
 /// 避免后台合成线程读到已释放位图（旧实现在替换瞬间释放，与 1Hz 合成存在竞争）。
-/// 需要长期持有并自行释放的读方改用 <see cref="CaptureBackgroundCopy"/>（每次新分配的自持副本）。
+/// 需要与源缓存解耦的读方改用 <see cref="CaptureBackgroundCopy"/>（按窗口复用一块副本，借用语义）。
 /// </para>
 /// </summary>
 internal static class SurfaceWindowBackdropSource
@@ -55,6 +55,8 @@ internal static class SurfaceWindowBackdropSource
     private static int _skipped;
     private static int _retiredDisposed;
     private static int _capturing;
+    private static int _copyAllocations;
+    private static int _copyReuses;
 
     /// <summary>真实采集次数（含子控件通道；诊断/断言）。</summary>
     internal static int CaptureCount => System.Threading.Volatile.Read(ref _captures);
@@ -74,6 +76,12 @@ internal static class SurfaceWindowBackdropSource
     /// <summary>当前是否处于采集（装饰层重入闸：为 true 时控件自绘留白）。</summary>
     internal static bool IsCapturing => System.Threading.Volatile.Read(ref _capturing) == 1;
 
+    /// <summary>副本缓冲的实际分配次数（诊断/验收：应≈窗口尺寸变化次数，而非调用次数）。</summary>
+    internal static int CopyAllocationCount => System.Threading.Volatile.Read(ref _copyAllocations);
+
+    /// <summary>副本缓冲的复用次数（诊断/验收：稳态下每次调用都应命中复用）。</summary>
+    internal static int CopyReuseCount => System.Threading.Volatile.Read(ref _copyReuses);
+
     /// <summary>采集一帧窗口背景（UI 线程；含子控件；节流 + 重入闸）。</summary>
     internal static SurfaceTextureFrame Capture(Form form) => CaptureCore(form, includeChildren: true);
 
@@ -88,14 +96,17 @@ internal static class SurfaceWindowBackdropSource
     internal static SurfaceTextureFrame CaptureBackground(Form form) => CaptureCore(form, includeChildren: false);
 
     /// <summary>
-    /// 采集一帧纯背景的**自持副本**（UI 线程）：每次调用新分配一张整窗位图，所有权随返回值转移。
+    /// 采集一帧纯背景并写入**按窗口复用**的自持副本（UI 线程）。
     /// <para>
-    /// 读方（分层合成器）拿到的位图与源缓存完全解耦，源后续替换/释放帧不会影响它；
-    /// 用完必须 <c>Dispose</c>（或按 <see cref="SurfaceTextureFrame.Content"/> 的 <see cref="IDisposable"/> 释放）。
-    /// 采集本身仍走 2s 节流，只有拷贝是每调用一次（14 MiB @2560×1440）。
+    /// 分配口径：副本缓冲按窗口只保留一块，窗口尺寸变化时才换新（旧块进退休队列）。
+    /// 因此调用次数不再与整窗位图分配次数挂钩（此前每次调用 new 一张整窗位图，14 MiB @2560×1440）。
+    /// </para>
+    /// <para>
+    /// <b>所有权约定</b>：返回的 <see cref="SurfaceTextureFrame.Content"/> 由本源持有并复用，
+    /// 读方**只借用、禁 Dispose、禁跨调用持有**；需要长期独立副本的读方自行拷贝。
     /// </para>
     /// </summary>
-    /// <returns>可用帧（Content 为新 Bitmap）或 Unavailable（Reason 为原因码，Content 为 null）。</returns>
+    /// <returns>可用帧（Content 为复用副本）或 Unavailable（Reason 为原因码，Content 为 null）。</returns>
     internal static SurfaceTextureFrame CaptureBackgroundCopy(Form form)
     {
         var source = CaptureBackground(form);
@@ -107,8 +118,29 @@ internal static class SurfaceWindowBackdropSource
 
         try
         {
-            var copy = bitmap.Clone(
-                new Rectangle(0, 0, bitmap.Width, bitmap.Height), PixelFormat.Format32bppArgb);
+            var state = States.GetValue(form, static _ => new CaptureState());
+            Bitmap copy;
+            lock (state.Sync)
+            {
+                copy = state.Copy.Frame;
+                if (copy is null || copy.Width != bitmap.Width || copy.Height != bitmap.Height)
+                {
+                    // 换缓冲：旧块进退休队列（可能仍被上一拍的读方借用），保留代数后才释放。
+                    if (copy is not null) Retire(state, RetireFrame(copy));
+                    copy = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format32bppArgb);
+                    state.Copy.Frame = copy;
+                    System.Threading.Interlocked.Increment(ref _copyAllocations);
+                }
+                else
+                {
+                    System.Threading.Interlocked.Increment(ref _copyReuses);
+                }
+
+                using var graphics = Graphics.FromImage(copy);
+                graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                graphics.DrawImageUnscaled(bitmap, 0, 0);
+            }
+
             return source with { Content = copy, Detail = "window-background-copy" };
         }
         catch (Exception ex)
@@ -129,6 +161,8 @@ internal static class SurfaceWindowBackdropSource
                 DisposeFrame(state.Background.Frame);
                 state.Window.Frame = null;
                 state.Background.Frame = null;
+                state.Copy.Frame?.Dispose();
+                state.Copy.Frame = null;
                 while (state.Retired.Count > 0) DisposeFrame(state.Retired.Dequeue());
             }
         }
@@ -140,6 +174,8 @@ internal static class SurfaceWindowBackdropSource
         System.Threading.Volatile.Write(ref _unavailable, 0);
         System.Threading.Volatile.Write(ref _skipped, 0);
         System.Threading.Volatile.Write(ref _retiredDisposed, 0);
+        System.Threading.Volatile.Write(ref _copyAllocations, 0);
+        System.Threading.Volatile.Write(ref _copyReuses, 0);
         System.Threading.Interlocked.Exchange(ref _version, 0);
     }
 
@@ -260,6 +296,20 @@ internal static class SurfaceWindowBackdropSource
         }
     }
 
+    /// <summary>把一块待退役的位图包成帧壳（复用退休队列的代数保留规则）。</summary>
+    private static SurfaceTextureFrame RetireFrame(Bitmap bitmap)
+        => new(
+            SurfaceTextureKind.ParentSnapshot,
+            new SurfaceLightCoverage(0f, 0f, bitmap.Width, bitmap.Height),
+            bitmap.HorizontalResolution > 0f ? (int)bitmap.HorizontalResolution : 96,
+            0f,
+            0f,
+            0L,
+            bitmap,
+            "bitmap",
+            string.Empty,
+            "window-background-copy-retired");
+
     private static void DisposeFrame(SurfaceTextureFrame? frame)
     {
         if (frame?.Content is not IDisposable disposable) return;
@@ -288,6 +338,9 @@ internal static class SurfaceWindowBackdropSource
 
         /// <summary>已退休、尚未释放的帧（两通道共用一个额度，避免内存翻倍）。</summary>
         internal Queue<SurfaceTextureFrame> Retired { get; } = new();
+
+        /// <summary>按窗口复用的复制缓冲（<see cref="CaptureBackgroundCopy"/>；尺寸变化才换新）。</summary>
+        internal BitmapSlot Copy { get; } = new();
     }
 
     private sealed class FrameSlot
@@ -297,6 +350,11 @@ internal static class SurfaceWindowBackdropSource
         internal int Height;
         internal int Dpi;
         internal long At;
+    }
+
+    private sealed class BitmapSlot
+    {
+        internal Bitmap? Frame;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]

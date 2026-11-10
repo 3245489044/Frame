@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 
 namespace Modules.Gather;
 
@@ -24,12 +25,14 @@ public sealed class GatherRegistry
         IReadOnlyList<GatherDecl> declarations,
         Dictionary<string, GatherProducer> byLocation,
         Dictionary<string, string> locationByDomain,
-        IReadOnlyList<string> issues)
+        IReadOnlyList<string> issues,
+        GatherSchema.PayloadTypeReport payloadTypes)
     {
         Declarations = declarations;
         _byLocation = byLocation;
         _locationByDomain = locationByDomain;
         Issues = issues;
+        PayloadTypes = payloadTypes;
     }
 
     /// <summary>装配后的完整声明集（审计/门禁复算）。</summary>
@@ -40,6 +43,12 @@ public sealed class GatherRegistry
 
     /// <summary>是否闭合（可运行）。</summary>
     public bool IsClosed => Issues.Count == 0;
+
+    /// <summary>
+    /// 载荷类型名解析报告（D11 守卫）：<see cref="GatherSchema.PayloadKinds"/> 的声明条目在装配期程序集中的解析计数。
+    /// <para>用途：改类型名/换程序集后，<see cref="GatherSchema.IsPayloadAllowed"/> 会静默退化为「找不到就不拦」，此处提供可对比的数值。</para>
+    /// </summary>
+    public GatherSchema.PayloadTypeReport PayloadTypes { get; }
 
     /// <summary>装配（多模块合并 + 闭包校验）。宿主/组合根唯一调用点。</summary>
     public static GatherRegistry Build(params IGatherModule[] modules)
@@ -53,10 +62,18 @@ public sealed class GatherRegistry
         var declarations = new List<GatherDecl>();
         var providers = new Dictionary<string, GatherProducer>(StringComparer.Ordinal);
         var issues = new List<string>();
+        var payloadAssemblies = new List<Assembly>();
 
         foreach (var module in modules)
         {
             ArgumentNullException.ThrowIfNull(module);
+
+            var moduleAssembly = module.GetType().Assembly;
+            if (!payloadAssemblies.Contains(moduleAssembly))
+            {
+                payloadAssemblies.Add(moduleAssembly);
+            }
+
             var builder = new GatherModuleBuilder();
             module.Declare(builder);
 
@@ -234,7 +251,17 @@ public sealed class GatherRegistry
             }
         }
 
-        return new GatherRegistry(declarations, providers, locationByDomain, issues);
+        // D11：出口类型判据的载体是「类型简单名字符串」，改名或程序集未分发会让判定静默失效。
+        // 装配期显式解析并计数；未解析必须可见（Trace 告警 + PayloadTypes 报告），不允许静默跳过。
+        payloadAssemblies.AddRange(AppDomain.CurrentDomain.GetAssemblies());
+        var payloadTypes = GatherSchema.ResolvePayloadTypeNames(payloadAssemblies);
+        if (!payloadTypes.IsFullyResolved)
+        {
+            System.Diagnostics.Trace.TraceWarning(
+                $"[D11] 载荷类型名未全部解析：{payloadTypes.Resolved}/{payloadTypes.Declared}；未解析：{string.Join(", ", payloadTypes.Unresolved)}");
+        }
+
+        return new GatherRegistry(declarations, providers, locationByDomain, issues, payloadTypes);
     }
 
     /// <summary>域 → 提供该域的 location（loc 反转：调用方只认域，装配面决定落点）。</summary>

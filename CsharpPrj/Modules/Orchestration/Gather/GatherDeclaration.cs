@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 
 namespace Modules.Gather;
@@ -70,6 +71,76 @@ public static class GatherSchema
             ["bitmap-frame"] = new[] { "SurfaceFrameSnapshot" },
             ["window-frame"] = new[] { "SurfaceFrameSnapshot" },
         };
+
+    /// <summary>
+    /// 载荷类型名解析报告（D11 守卫）：声明条目总数 / 可在给定程序集解析的条目数 / 未能解析的清单。
+    /// <para>
+    /// 为什么需要：<see cref="PayloadKinds"/> 以"类型简单名"为判据，<see cref="IsPayloadAllowed"/> 在
+    /// 未登记 kind 时直接返回 true；若某类型被改名、或承载它的程序集未分发，判定会**静默失效**。
+    /// 因此装配期必须显式解析并计数，未解析名必须进入告警/门禁，禁止静默跳过。
+    /// </para>
+    /// </summary>
+    public sealed record PayloadTypeReport(int Declared, int Resolved, IReadOnlyList<string> Unresolved)
+    {
+        /// <summary>全部声明条目均可解析（= 守卫通过）。</summary>
+        public bool IsFullyResolved => Unresolved.Count == 0;
+    }
+
+    /// <summary>
+    /// 把 <see cref="PayloadKinds"/> 中声明的类型名解析到给定程序集，返回计数与未解析清单。
+    /// <para>纯函数；不引用领域类型。仅按 <see cref="Type.Name"/> 比对（与 <see cref="IsPayloadAllowed"/> 同口径）。</para>
+    /// </summary>
+    public static PayloadTypeReport ResolvePayloadTypeNames(IEnumerable<Assembly> assemblies)
+    {
+        ArgumentNullException.ThrowIfNull(assemblies);
+
+        var loaded = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var assembly in assemblies)
+        {
+            if (assembly is null)
+            {
+                continue;
+            }
+
+            foreach (var type in SafeGetTypes(assembly))
+            {
+                loaded.Add(type.Name);
+            }
+        }
+
+        var declared = 0;
+        var resolved = 0;
+        var unresolved = new List<string>();
+        foreach (var pair in PayloadKinds)
+        {
+            foreach (var name in pair.Value)
+            {
+                declared++;
+                if (loaded.Contains(name))
+                {
+                    resolved++;
+                }
+                else
+                {
+                    unresolved.Add($"{pair.Key}:{name}");
+                }
+            }
+        }
+
+        return new PayloadTypeReport(declared, resolved, unresolved);
+    }
+
+    private static IEnumerable<Type> SafeGetTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException ex)
+        {
+            return ex.Types.Where(static type => type is not null)!;
+        }
+    }
 
     /// <summary>出口类型判据：载荷类型（含基类链）必须命中该 <paramref name="kind"/> 的登记集合。</summary>
     /// <param name="kind">产物 kind（须 ∈ <see cref="ProduceKinds"/>）。</param>

@@ -50,6 +50,9 @@
     <ProjectReference Include="$(Proj_Modules_Data_NodeText)" />
     <!-- 组合内核（Share.Composition）单程序集归属（N-01）。 -->
     <ProjectReference Include="$(Proj_AssemblyFramework)" />
+    <!-- 表面模型契约（Modules\Frameworks\SurfaceModel，BCL-only）：图元/原因码/光照观感/阶段归属/字段/选择端口；
+         命名空间保持 Share.Conversation.Rendering.Surface[.Selection]，迁移只换程序集不换调用点。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceModel)" />
     <!-- 声明编译骨架（Parse→ValidateCross→指纹 单实现）（N-08）。 -->
     <ProjectReference Include="$(Proj_ValidationFramework)" />
   </ItemGroup>

@@ -31,6 +31,9 @@
     <ProjectReference Include="$(Proj_Plate_Surface)" />
     <ProjectReference Include="$(Proj_Mathematics)" />
     <ProjectReference Include="$(Proj_Share_Conversation)" />
+    <!-- 函数化场内核（Modules\Frameworks\FunctionFieldKernel，L1、BCL-only）：背景场 IBackdropField 的稀疏后端。
+         真源即该 Modules 工程目录；Share → Modules 属放行方向，不触发 LB0001 / Share 出口规则。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_FunctionFieldKernel)" />
     <!-- 2026-11-08 合并：原 Share.SurfaceRaster 工程已并入本工程 Raster/ 子目录（命名空间 Share.SurfacePaint.Raster），
          减少表面专用工程数量；光栅原语仍是载体无关纯函数。 -->
 

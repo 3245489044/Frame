@@ -101,15 +101,20 @@ public static class FrameComposer
             var segmented = leadPlan.Groups.Count > 1
                            || (leadPlan.Groups.Count == 1
                                && !string.Equals(leadPlan.Groups[0].Kind, "lead", StringComparison.Ordinal));
-            foreach (var group in leadPlan.Groups)
+            // 桶序号（= 组在分段计划中的序数）必须进键：同类不连续段会开多个桶，
+            // 只按 kind 命名会让 3 个 lead:category:runtime 撞成同键（duplicate-key ⇒ 整节不落地）。
+            for (var bucket = 0; bucket < leadPlan.Groups.Count; bucket++)
             {
+                var group = leadPlan.Groups[bucket];
                 var spec = CategorySpecOf(group.Kind, options.Presentation);
                 var leadRows = new List<UiSurfaceNode>(group.Rows.Count);
                 for (var i = 0; i < group.Rows.Count; i++)
                 {
                     var row = group.Rows[i];
                     leadRows.Add(BuildRow(
-                        row.Source, $"lead:{group.Kind}:{i}", options, row.ResultText, row.ResultLabel, diagnostics, spec));
+                        row.Source,
+                        segmented ? $"lead:{group.Kind}:{bucket}:{i}" : $"lead:{group.Kind}:{i}",
+                        options, row.ResultText, row.ResultLabel, diagnostics, spec));
                 }
 
                 rowCount += leadRows.Count;
@@ -121,7 +126,7 @@ public static class FrameComposer
                     continue;
                 }
 
-                var key = segmented ? $"lead:{group.Kind}" : "lead";
+                var key = segmented ? $"lead:{group.Kind}:{bucket}" : "lead";
                 roots.Add(BuildGroupNode(key, group.Label, group.Kind, leadRows, group.Rows, options.Presentation));
             }
 

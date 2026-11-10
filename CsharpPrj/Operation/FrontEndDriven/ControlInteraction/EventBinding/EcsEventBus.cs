@@ -710,8 +710,25 @@ public sealed class EcsEventBus : IInteractionEventPort
 
             try
             {
-                await regionWriter!.ExecutePlanAsync(pagePlan, opId.ToString("N")).ConfigureAwait(false);
-                return true;
+                var pageResult = await regionWriter!.ExecutePlanAsync(pagePlan, opId.ToString("N")).ConfigureAwait(false);
+                if (IsLandingApplied(pageResult))
+                {
+                    return true;
+                }
+
+                FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_plan_unlanded",
+                    new
+                    {
+                        opId,
+                        controlName = evt.ControlName,
+                        functionName = binding.FunctionName,
+                        outputTarget = "(缺省→页面运行时)",
+                        targetType = regionWriter!.GetType().Name,
+                        executorPresent = true,
+                        planKind = pagePlan.Kind.ToString(),
+                        error = ResultReason(pageResult)
+                    });
+                return false;
             }
             catch (Exception ex)
             {
@@ -745,8 +762,17 @@ public sealed class EcsEventBus : IInteractionEventPort
 
                 try
                 {
-                    await regionWriter.ExecutePlanAsync(plan, opId.ToString("N")).ConfigureAwait(false);
-                    return true;
+                    var regionResult = await regionWriter.ExecutePlanAsync(plan, opId.ToString("N")).ConfigureAwait(false);
+                    if (IsLandingApplied(regionResult))
+                    {
+                        return true;
+                    }
+
+                    FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_plan_unlanded",
+                        new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
+                              outputTarget = binding.OutputTarget, planKind = plan.Kind.ToString(),
+                              error = ResultReason(regionResult) });
+                    return false;
                 }
                 catch (Exception ex)
                 {
@@ -855,6 +881,21 @@ public sealed class EcsEventBus : IInteractionEventPort
 
         return WriteOutput(binding, disposition.Target, effectiveOutput.ToString(), opId, evt);
     }
+
+    /// <summary>
+    /// 写回结果是否算「已落地」（F13）：<c>Partial</c> = 有目标失败/键控对齐异常（duplicate-key 等），
+    /// 不得与成功并存；<c>Failed/NotFound/NotReady</c> 同理。仅 Applied/未变/无动作视为成功。
+    /// </summary>
+    private static bool IsLandingApplied(UiWriteResult result)
+        => (result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped or UiWriteStatus.Nothing)
+           && result.Anomalies is not { Count: > 0 };
+
+    /// <summary>失败原因（可诊断）：优先枚举态 + 失败目标/异常，避免只剩一条 "success=true"。</summary>
+    private static string ResultReason(UiWriteResult result)
+        => $"status={result.Status}"
+           + (result.FailedTargets is { Count: > 0 } ? $"; failed=[{string.Join(",", result.FailedTargets)}]" : string.Empty)
+           + (result.Anomalies is { Count: > 0 } ? $"; anomalies=[{string.Join(";", result.Anomalies)}]" : string.Empty);
+
     /// <summary>
     /// GUI 事件名 → 函数调用来源（E6 修复：不再恒归 ButtonClick）。
     /// 来源词表唯一为 <see cref="FunctionCallSource"/>，未列出的事件名显式归 Other（并保留 eventName 于日志）。

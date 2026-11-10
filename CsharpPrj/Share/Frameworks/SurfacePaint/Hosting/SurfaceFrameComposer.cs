@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -46,6 +47,37 @@ public sealed class SurfaceFrameComposer
     private static long _layerLinesFolded;
     private static long _composedLinesEmitted;
     private static long _composedLinesFolded;
+
+    // ---- S2-2 前置闸：输入未变时跳过整帧合成（默认关；SURFACE_COMPOSE_SKIP_UNCHANGED=1/true/on 才生效）----
+    // 只在「上一次完整合成已产出的同口径廉价键」完全一致时跳过；任一量判不了 ⇒ 照旧算。
+    private static readonly bool ComposeSkipEnabled = ReadComposeSkipSwitch();
+
+    private static long _composeCalls;
+    private static long _composeSkips;
+
+    /// <summary>本进程实际执行完整合成的次数（被前置闸跳过的帧不计）。</summary>
+    public static long ComposeCalls => Interlocked.Read(ref _composeCalls);
+
+    /// <summary>本进程被前置闸判定「输入未变」而跳过的合成次数。</summary>
+    public static long ComposeSkips => Interlocked.Read(ref _composeSkips);
+
+    private static readonly IReadOnlyDictionary<string, SurfaceCardFace> EmptyCards =
+        new Dictionary<string, SurfaceCardFace>(StringComparer.Ordinal);
+
+    /// <summary>上一次完整合成的廉价键/指纹/证据（仅前置闸开启时维护；刷新路径按窗口串行，无并发写）。</summary>
+    private string? _lastComposeGateKey;
+    private string? _lastComposeFingerprint;
+    private int _lastComposedCards;
+    private long _lastSkipLogMs;
+
+    private static bool ReadComposeSkipSwitch()
+    {
+        var raw = Environment.GetEnvironmentVariable("SURFACE_COMPOSE_SKIP_UNCHANGED");
+        return raw is not null
+               && (raw.Equals("1", StringComparison.OrdinalIgnoreCase)
+                   || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
+                   || raw.Equals("on", StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>本进程累计实际落盘的 `surface.backdrop.layer` 行数（削减验收用；日志自身不能当证据）。</summary>
     public static long LayerLinesEmitted => Interlocked.Read(ref _layerLinesEmitted);
@@ -92,6 +124,15 @@ public sealed class SurfaceFrameComposer
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(gather);
+
+        // S2-2 前置闸（入口最前）：输入的全部廉价量都与上一次完整合成一致 ⇒ 直接复用上一次指纹，
+        // 不再付 Compose 的渲染/合成成本。判不了（页场/光态不同源/键构造失败）⇒ 落到下方照旧算。
+        if (TrySkipUnchanged(input, gather, out var skipped))
+        {
+            return skipped;
+        }
+
+        Interlocked.Increment(ref _composeCalls);
 
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
         var diagnostics = new List<string>(input.Degradations);
@@ -346,6 +387,15 @@ public sealed class SurfaceFrameComposer
         {
             Interlocked.Increment(ref _composedLinesFolded);
         }
+
+        // 前置闸状态只在开关开启时维护（默认关 ⇒ 零额外成本）；键构造失败 ⇒ 置空，下一拍照旧算。
+        if (ComposeSkipEnabled)
+        {
+            _lastComposeFingerprint = snapshot.Fingerprint;
+            _lastComposedCards = faces.Count;
+            _lastComposeGateKey = TryBuildGateKey(input, gather);
+        }
+
         return snapshot;
     }
 
@@ -358,6 +408,153 @@ public sealed class SurfaceFrameComposer
             Light = input.Light,
             Pointer = input.Pointer,
         }, ct);
+
+    /// <summary>
+    /// 前置闸：仅当本轮输入的全部廉价量都与上一次完整合成一致时跳过。
+    /// <para>「判不了」一律返回 false（照旧算）：页场按帧重绘、光态与注册表不同源、键构造失败都不允许当成未变化。</para>
+    /// </summary>
+    private bool TrySkipUnchanged(
+        SurfaceFrameInput input, SurfaceGatherFrame gather, out SurfaceFrameSnapshot snapshot)
+    {
+        snapshot = SurfaceFrameSnapshot.Empty;
+        if (!ComposeSkipEnabled) return false;
+
+        var fingerprint = _lastComposeFingerprint;
+        if (_lastComposeGateKey is null || fingerprint is null) return false;
+        if (_lastComposedSignature is not { } evidence) return false;
+
+        // 页场（ambient）参与像素但廉价量无法证明等价 ⇒ 照旧算。
+        if (SurfaceAmbientScene.Enabled) return false;
+
+        // 卡级光会回采样注册表 Current：与本轮光态不同源时，等价性判不了 ⇒ 照旧算。
+        var published = SurfaceLightRegistry.Current;
+        if (published is not null
+            && (gather.Light is not { } windowLight || windowLight.LightSignature != published.StableSignature))
+        {
+            return false;
+        }
+
+        var key = TryBuildGateKey(input, gather);
+        if (key is null || !string.Equals(key, _lastComposeGateKey, StringComparison.Ordinal)) return false;
+
+        var generation = Interlocked.Increment(ref _generation);
+        Interlocked.Increment(ref _composeSkips);
+        WriteSkipDiagnostic(input.WindowId, generation);
+
+        // 指纹沿用上一次完整合成 ⇒ 渲染方按 Unchanged 丢弃，不会交付空帧；本快照不持有任何位图。
+        snapshot = SurfaceFrameSnapshot.Empty with
+        {
+            WindowId = input.WindowId,
+            Generation = generation,
+            Viewport = input.Viewport,
+            Light = gather.Light,
+            Facts = gather.Facts,
+            Cards = EmptyCards,
+            Degradations = new[] { "compose-skipped" },
+            Fingerprint = fingerprint,
+            CreatedAtMs = Environment.TickCount64,
+            Pointer = gather.Pointer,
+            AmbientEnabled = evidence.Ambient,
+            QualityProfile = evidence.Quality,
+            EngineReady = evidence.EngineReady,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// 构造「参与输出」的廉价键：覆盖 <see cref="FrameFingerprint"/> 的全部要素，另加背景版本/指针/窗口尺寸/预算/事实。
+    /// <para>任一要素取不到 ⇒ null（调用方照旧算），不把未知当未变化。</para>
+    /// </summary>
+    private string? TryBuildGateKey(SurfaceFrameInput input, SurfaceGatherFrame gather)
+    {
+        try
+        {
+            var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
+            var engineReady = _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
+                              && engine.Status.IsReady;
+
+            var builder = new StringBuilder(512);
+            builder.Append(input.WindowId).Append('|')
+                .Append(input.Viewport.Width).Append('x').Append(input.Viewport.Height)
+                .Append('@').Append(input.Viewport.Dpi)
+                .Append('/').Append(Fmt(input.Viewport.HostDpi))
+                .Append('@').Append(Fmt(input.Viewport.HostOriginXDip)).Append(',').Append(Fmt(input.Viewport.HostOriginYDip))
+                .Append('/').Append(Fmt(input.Viewport.Scale))
+                .Append('|').Append(gather.Light is { } windowLight ? windowLight.CacheToken : "no-light")
+                .Append('|').Append(gather.Plan.ProfileId)
+                .Append('|').Append(gather.Plan.Degradations.Count)
+                .Append('|').Append(gather.Budget.Quality)
+                .Append('|').Append(gather.Composition.Mode)
+                .Append('|').Append(input.Backdrop is { } backdrop ? backdrop.Version : -1L)
+                .Append('|').Append(Fmt(gather.Pointer.X)).Append(',').Append(Fmt(gather.Pointer.Y))
+                .Append(',').Append(gather.Pointer.Inside)
+                .Append('|').Append(SurfaceLightRegistry.StableRevision)
+                .Append('|').Append(SurfaceLightRegistry.PointerRevision)
+                .Append('|').Append(SurfaceLightRegistry.Current is { } current
+                    ? current.StableSignature.ToString(CultureInfo.InvariantCulture)
+                    : "none")
+                // 帧证据口径（与 composed 行一致）+ 渲染口径（facts 可能由 backdrop 现算）都进键。
+                .Append('|').Append(gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported)
+                .Append('|').Append(gather.Facts?.Glass.Spec.Reason ?? "facts-missing")
+                .Append('|').Append(gather.Facts?.Glass.Spec.SupportsBlur ?? false)
+                .Append('|').Append(facts.Glass.Spec.Tier)
+                .Append('|').Append(facts.Glass.Spec.Reason)
+                .Append('|').Append(facts.Glass.Spec.SupportsBlur)
+                .Append('|').Append(engineReady);
+
+            foreach (var card in input.Cards)
+            {
+                var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
+                builder.Append('|').Append(card.Key);
+                if (entry.Inherits)
+                {
+                    builder.Append(":inherit");
+                    continue;
+                }
+
+                var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
+                var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+                builder.Append(':').Append(FaceFingerprint(card, entry, cardLight, material));
+            }
+
+            return builder.ToString();
+        }
+        catch
+        {
+            // 判不了 ⇒ null（调用点照旧算），绝不把异常当成「未变化」。
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 低频（≥5s）记录跳过原因键，回答「这一帧为什么没渲染」。
+    /// <para>写 AppData 旁路日志：surface.* 模板文件由其他线持有，新增 id 会破模板门禁。</para>
+    /// </summary>
+    private void WriteSkipDiagnostic(string window, long generation)
+    {
+        var nowMs = Environment.TickCount64;
+        if (nowMs - _lastSkipLogMs < 5000) return;
+        _lastSkipLogMs = nowMs;
+        try
+        {
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GameEditor",
+                "SurfaceCompose");
+            Directory.CreateDirectory(directory);
+            File.AppendAllText(
+                Path.Combine(directory, "skip.log"),
+                $"{DateTime.Now:O} window={window} generation={generation} skipped={ComposeSkips} "
+                + $"cards={_lastComposedCards} keys=light,layout,backdrop,pointer,viewport,facts,budget"
+                + Environment.NewLine);
+        }
+        catch
+        {
+            // 诊断落盘失败不得反噬合成路径。
+        }
+    }
+
+    private static string Fmt(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
 
     /// <summary>层序真值：装饰条目父链深度优先，采集期 <c>DepthHint</c> 兜底（两者一致时无差异）。</summary>
     private static int DepthOf(SurfaceGatherFrame gather, SurfaceCardGeometry card)

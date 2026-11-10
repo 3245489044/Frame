@@ -7,7 +7,10 @@ using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using MathematicalAlgorithms.Surface;
+using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 
 namespace Share.SurfacePaint.Engine;
@@ -253,8 +256,42 @@ public static class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 把背景位图写入共享内存（RGBA 直通）；无位图/已有 shm 名 ⇒ 不新建。
-    /// <para>命名段须活到端口调用返回（由 <see cref="TryRender"/> 的 using 负责释放）。</para>
+    /// 已发布背景的命名段缓存上界：同一窗口同一时刻只需「当前 + 上一版本」两份。
+    /// 命中即复用 name 并**跳过逐像素换色**；未命中才从 (w,h) 池取缓冲、新建命名段。
+    /// </summary>
+    private const int BackdropCacheCapacity = 2;
+
+    /// <summary>命中后至少静置该时长才允许淘汰，避免引擎仍在读时映射被释放。</summary>
+    private const long BackdropCacheEvictAgeMs = 2000;
+
+    private sealed class BackdropSection
+    {
+        public string Name = string.Empty;
+        public MemoryMappedFile? Mapping;
+        public long LastUseMs;
+    }
+
+    private static readonly object _backdropCacheGate = new();
+    private static readonly Dictionary<(long Version, int Width, int Height), BackdropSection> _backdropSections = new();
+    private static readonly Dictionary<(int Width, int Height), byte[]> _backdropBuffers = new();
+
+    // 低频汇总（修前/修后同一计数器对比）；每 ≥1s 落一条。
+    private static long _publishedSections;
+    private static long _reusedSections;
+    private static long _copiedBytes;
+    private static long _lastTextureLogMs;
+
+    /// <summary>
+    /// 把背景载荷写入共享内存（RGBA 直通）；无位图/已有 shm 名 ⇒ 不新建。
+    /// <para>
+    /// 背景载荷有两种：<c>Bitmap</c>（旧裁片，整张拷）与 <see cref="SurfaceBackdropView"/>（只读视图，
+    /// 按矩形就地读，**不再先物化一张裁片位图**）。两者写出的 shm 内容一致。
+    /// </para>
+    /// <para>
+    /// 同一 <c>(version,w,h)</c> 只发布一次：后续卡片直接复用命名段，连像素换色都省掉。
+    /// 帧 token / 原点 / UV 语义不变。
+    /// </para>
+    /// <para>返回值仅表示「一次性命名段」（调用方 using 释放）；缓存持有的映射返回 null。</para>
     /// </summary>
     private static MemoryMappedFile? WriteTextureIfAny(
         EngineSurfaceRequest request, out string name, out int width, out int height)
@@ -265,20 +302,169 @@ public static class EngineSurfaceBridge
         if (request.Backdrop is not { Available: true } backdrop) return null;
         if (backdrop.Content is string existing)
         {
+            // 发布侧已给名（复用他人已发布的那一份）：不新建、不换色。
             name = existing;
+            Interlocked.Increment(ref _reusedSections);
+            LogTexturePublish(width, height);
             return null;
         }
 
-        if (backdrop.Content is not System.Drawing.Bitmap bitmap) return null;
-        width = bitmap.Width;
-        height = bitmap.Height;
-        if (width <= 0 || height <= 0
-            || width > SurfaceFrameContract.MaxDimension || height > SurfaceFrameContract.MaxDimension)
+        if (backdrop.Content is SurfaceBackdropView backdropView)
         {
-            return null;
+            var viewWidth = backdropView.Width;
+            var viewHeight = backdropView.Height;
+            width = viewWidth;
+            height = viewHeight;
+            if (!IsTextureSizeValid(viewWidth, viewHeight)) return null;
+            return PublishBackdrop(backdrop.Version, viewWidth, viewHeight,
+                rgba => backdropView.CopyToRgba(rgba), out name);
         }
 
-        var rgba = new byte[checked(width * height * UiBackend.SurfacePixelFormat.BytesPerPixel)];
+        if (backdrop.Content is System.Drawing.Bitmap bitmap)
+        {
+            var bitmapWidth = bitmap.Width;
+            var bitmapHeight = bitmap.Height;
+            width = bitmapWidth;
+            height = bitmapHeight;
+            if (!IsTextureSizeValid(bitmapWidth, bitmapHeight)) return null;
+            return PublishBackdrop(backdrop.Version, bitmapWidth, bitmapHeight,
+                rgba => ReadBitmapRgba(bitmap, bitmapWidth, bitmapHeight, rgba), out name);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 按 <c>(version,w,h)</c> 发布背景：命中 ⇒ 只回 name；未命中 ⇒ 池化缓冲 + 新建命名段 + 写一次。
+    /// 缓存有上界（<see cref="BackdropCacheCapacity"/>）且只淘汰静置 ≥ <see cref="BackdropCacheEvictAgeMs"/> 的条目。
+    /// </summary>
+    private static MemoryMappedFile? PublishBackdrop(
+        long version, int width, int height, Action<byte[]> fill, out string name)
+    {
+        name = string.Empty;
+        var key = (Version: version, Width: width, Height: height);
+        var length = checked(width * height * UiBackend.SurfacePixelFormat.BytesPerPixel);
+
+        lock (_backdropCacheGate)
+        {
+            var now = Environment.TickCount64;
+            if (_backdropSections.TryGetValue(key, out var cached) && cached.Mapping is not null)
+            {
+                cached.LastUseMs = now;
+                name = cached.Name;
+                Interlocked.Increment(ref _reusedSections);
+                LogTexturePublish(width, height);
+                return null;
+            }
+
+            var rgba = RentBackdropBuffer(width, height, length);
+            try
+            {
+                fill(rgba);
+            }
+            catch
+            {
+                return null;
+            }
+
+            var section = new BackdropSection
+            {
+                Name = SurfaceFrameContract.TextureShmPrefix + Environment.ProcessId + "_"
+                       + Interlocked.Increment(ref _sequence),
+                LastUseMs = now,
+            };
+
+            try
+            {
+                section.Mapping = MemoryMappedFile.CreateNew(section.Name, length);
+                using var view = section.Mapping.CreateViewAccessor(0, length, MemoryMappedFileAccess.Write);
+                view.WriteArray(0, rgba, 0, length);
+            }
+            catch
+            {
+                section.Mapping?.Dispose();
+                return null;
+            }
+
+            Interlocked.Increment(ref _publishedSections);
+            Interlocked.Add(ref _copiedBytes, length);
+
+            // 有上界：腾不出静置槽位 ⇒ 本次用一次性映射（调用方释放），不挤掉可能在读的旧段。
+            if (_backdropSections.Count >= BackdropCacheCapacity && !TryEvictBackdrop(now))
+            {
+                name = section.Name;
+                var oneShot = section.Mapping;
+                section.Mapping = null;
+                LogTexturePublish(width, height);
+                return oneShot;
+            }
+
+            if (_backdropSections.Remove(key, out var stale)) stale.Mapping?.Dispose();
+            _backdropSections[key] = section;
+            name = section.Name;
+            LogTexturePublish(width, height);
+            return null;
+        }
+    }
+
+    /// <summary>淘汰最久未用且静置够久的条目；没有可淘汰的 ⇒ false。</summary>
+    private static bool TryEvictBackdrop(long now)
+    {
+        (long Version, int Width, int Height) oldestKey = default;
+        var oldestUse = long.MaxValue;
+        foreach (var pair in _backdropSections)
+        {
+            if (pair.Value.LastUseMs < oldestUse)
+            {
+                oldestUse = pair.Value.LastUseMs;
+                oldestKey = pair.Key;
+            }
+        }
+
+        if (oldestUse == long.MaxValue || now - oldestUse < BackdropCacheEvictAgeMs) return false;
+        if (!_backdropSections.Remove(oldestKey, out var oldest)) return false;
+        oldest.Mapping?.Dispose();
+        return true;
+    }
+
+    /// <summary>按 (w,h) 池化像素缓冲（上界 4 组；超界整池丢弃，避免随窗口尺寸增长）。</summary>
+    private static byte[] RentBackdropBuffer(int width, int height, int length)
+    {
+        var key = (Width: width, Height: height);
+        if (_backdropBuffers.TryGetValue(key, out var buffer) && buffer.Length == length) return buffer;
+
+        if (_backdropBuffers.Count >= 4) _backdropBuffers.Clear();
+        buffer = new byte[length];
+        _backdropBuffers[key] = buffer;
+        return buffer;
+    }
+
+    /// <summary>命名段创建/复用/搬运字节低频汇总（≥1s 一条，绝不逐卡刷屏）。</summary>
+    private static void LogTexturePublish(int width, int height)
+    {
+        var now = Environment.TickCount64;
+        var last = System.Threading.Volatile.Read(ref _lastTextureLogMs);
+        if (now - last < 1000) return;
+        if (Interlocked.CompareExchange(ref _lastTextureLogMs, now, last) != last) return;
+
+        SurfaceCompatLog.Log("surface.texture.publish", new
+        {
+            created = Interlocked.Exchange(ref _publishedSections, 0),
+            reused = Interlocked.Exchange(ref _reusedSections, 0),
+            copiedBytes = Interlocked.Exchange(ref _copiedBytes, 0),
+            width,
+            height,
+            cached = _backdropSections.Count,
+        });
+    }
+
+    private static bool IsTextureSizeValid(int width, int height)
+        => width > 0 && height > 0
+           && width <= SurfaceFrameContract.MaxDimension && height <= SurfaceFrameContract.MaxDimension;
+
+    /// <summary>把位图整张读成 RGBA（BGRA → RGBA，直通），写入调用方提供的池化缓冲。</summary>
+    private static void ReadBitmapRgba(System.Drawing.Bitmap bitmap, int width, int height, byte[] rgba)
+    {
         var data = bitmap.LockBits(
             new System.Drawing.Rectangle(0, 0, width, height),
             System.Drawing.Imaging.ImageLockMode.ReadOnly,
@@ -303,16 +489,6 @@ public static class EngineSurfaceBridge
         {
             bitmap.UnlockBits(data);
         }
-
-        name = SurfaceFrameContract.TextureShmPrefix + Environment.ProcessId + "_"
-               + System.Threading.Interlocked.Increment(ref _sequence);
-        var mapping = MemoryMappedFile.CreateNew(name, rgba.Length);
-        using (var view = mapping.CreateViewAccessor(0, rgba.Length, MemoryMappedFileAccess.Write))
-        {
-            view.WriteArray(0, rgba, 0, rgba.Length);
-        }
-
-        return mapping;
     }
 
     private static byte[]? ReadPixels(string name)

@@ -198,6 +198,11 @@ public static class GatherSpecLoader
                     issues.Add($"[V11] 视图 '{pair.Key}' stage 名非法：'{stage.Name}'（须匹配 {GatherSchema.NamePattern}）");
                 }
 
+                if (stage.Sections.Count == 0)
+                {
+                    issues.Add($"[V16] 视图 '{pair.Key}' 阶段 '{stage.Name}' 缺 sections（分区判据载体，禁空）");
+                }
+
                 foreach (var needDomain in stage.Needs)
                 {
                     if (!needDomains.Contains(needDomain))

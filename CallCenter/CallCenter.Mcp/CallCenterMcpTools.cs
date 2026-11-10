@@ -83,7 +83,7 @@ public sealed class CallCenterMcpTools
         var relay = new ToolProgressRelay<ToolProgress>(p => progress.Report(new ProgressNotificationValue
         {
             Progress = p.Percent ?? 0,
-            Total = p.Percent is null ? (double?)null : 100,
+            Total = p.Percent is null ? (float?)null : 100f,
             Message = p.Detail ?? p.Stage,
         }));
 

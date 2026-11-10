@@ -8,8 +8,9 @@ using System.Text.RegularExpressions;
 namespace Modules.Gather;
 
 /// <summary>
-/// 受控声明种类（**闭集**）：聚拢框架只承认这六类声明，任何"顺手实现"都必须先落成声明。
-/// <para>Need=要什么 / Stage=阶段 / Produce=产出 / Function=取数函数 / Class=实现体 / Variable=框架持有变量。</para>
+/// 受控声明种类（**闭集**）：聚拢框架只承认这五类声明，任何"顺手实现"都必须先落成声明。
+/// <para>Need=要什么 / Stage=阶段 / Produce=产出 / Function=取数函数 / Class=实现体。</para>
+/// <para>纪律：<c>Variable</c> 已删除（声明了「框架持有变量」却无任何读取点 = 声明幻觉；状态由 Hub 自身持有）。</para>
 /// </summary>
 public enum GatherDeclKind
 {
@@ -18,7 +19,6 @@ public enum GatherDeclKind
     Produce,
     Function,
     Class,
-    Variable,
 }
 
 /// <summary>
@@ -52,8 +52,53 @@ public static class GatherSchema
     /// <summary>实现体的**唯一接口**（loc 反转的绑定面）。</summary>
     public const string ModuleInterface = "IGatherModule";
 
-    /// <summary>框架持有的变量（宿主禁自建同名状态）——快照缓存与变更作用域由框架单点持有。</summary>
-    public static readonly string[] FrameworkVariables = { "snapshot-cache", "changed-scopes" };
+    /// <summary>
+    /// 产物 <c>kind</c> → 允许的载荷类型名（**出口类型判据**，T3 方案 A）。
+    /// <para>比较载体 = 载荷运行时类型名及其基类链（纯字符串比较：Modules.Gather 不引用领域类型）。</para>
+    /// <para>未登记的 kind ⇒ 不做类型判定；新增 kind 须同时登记本表。</para>
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string[]> PayloadKinds =
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["dom-region"] = new[] { "String" },
+            ["node-batch"] = new[] { "CanonNodeBatch" },
+            ["snapshot"] = new[] { "String", "Dictionary`2" },
+            ["declaration"] = new[] { "String", "RenderDeclarations" },
+            ["report"] = new[] { "String", "RenderArtifact" },
+            ["ui-surface"] = new[] { "SurfaceGlassPlan", "SurfaceCompositionCapability" },
+            ["carrier-artifact"] = new[] { "SurfaceTextureFrame", "RenderArtifact" },
+            ["bitmap-frame"] = new[] { "SurfaceFrameSnapshot" },
+            ["window-frame"] = new[] { "SurfaceFrameSnapshot" },
+        };
+
+    /// <summary>出口类型判据：载荷类型（含基类链）必须命中该 <paramref name="kind"/> 的登记集合。</summary>
+    /// <param name="kind">产物 kind（须 ∈ <see cref="ProduceKinds"/>）。</param>
+    /// <param name="payload">载荷（null ⇒ 不合格）。</param>
+    public static bool IsPayloadAllowed(string kind, object? payload)
+    {
+        if (payload is null)
+        {
+            return false;
+        }
+
+        if (!PayloadKinds.TryGetValue(kind, out var allowed) || allowed.Length == 0)
+        {
+            return true;
+        }
+
+        for (var type = payload.GetType(); type is not null; type = type.BaseType)
+        {
+            foreach (var name in allowed)
+            {
+                if (string.Equals(type.Name, name, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// 产物语义类目的**闭集**（<c>kind</c>）：运行期不据此分派，但必须落在已知类目内，
@@ -152,14 +197,6 @@ public static class GatherSchema
                         !string.Equals(decl.Type, ModuleInterface, StringComparison.Ordinal))
                     {
                         issues.Add($"[D7] Class '{decl.Name}' 接口非法：'{decl.Type}'（唯一允许 = {ModuleInterface}）");
-                    }
-
-                    break;
-
-                case GatherDeclKind.Variable:
-                    if (string.IsNullOrWhiteSpace(decl.Type) || string.IsNullOrWhiteSpace(decl.Location))
-                    {
-                        issues.Add($"[D8] Variable '{decl.Name}' 缺 type/location");
                     }
 
                     break;

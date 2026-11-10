@@ -45,13 +45,6 @@ public sealed class GatherModuleBuilder
         return this;
     }
 
-    /// <summary>声明框架持有变量（宿主禁自建同名状态）。</summary>
-    public GatherModuleBuilder Variable(string name, string scope, string type)
-    {
-        _declarations.Add(new GatherDecl(GatherDeclKind.Variable, name, type, scope));
-        return this;
-    }
-
     /// <summary>声明阶段（顺序只由 deps 表达）。</summary>
     public GatherModuleBuilder Stage(string name, IReadOnlyList<string> dependsOn)
     {

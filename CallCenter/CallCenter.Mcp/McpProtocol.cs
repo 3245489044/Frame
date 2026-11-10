@@ -164,7 +164,7 @@ public static class McpProtocol
         string toolName,
         string? argumentsJson,
         McpCallContext? context,
-        Func<IReadOnlyDictionary<string, object?>?, IProgress<ProgressNotificationValue>?, RequestOptions?, CancellationToken, Task<CallToolResult>> invoke,
+        Func<IReadOnlyDictionary<string, object?>?, IProgress<ProgressNotificationValue>?, RequestOptions?, CancellationToken, ValueTask<CallToolResult>> invoke,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(invoke);

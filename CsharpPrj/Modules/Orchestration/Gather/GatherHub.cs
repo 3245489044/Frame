@@ -137,14 +137,6 @@ public sealed class GatherHub
         return GatherAsync(stage, needs, new RegistryProducer(registry), changedScopes, ct);
     }
 
-    /// <summary>强类型取数（禁裸字符串）：命中本次已取快照；未取过 ⇒ default（调用方须显式判空）。</summary>
-    public T? Get<T>(GatherToken<T> token)
-        => _snapshot.TryGetValue((token.Domain, token.Scope), out var value) && value is T typed ? typed : default;
-
-    /// <summary>产物令牌版出口闭合判定。</summary>
-    public GatherEmitTicket Emit(GatherViewSpec view, GatherProduceToken token, object payload)
-        => Emit(view, token.Name, payload);
-
     /// <summary>按注册表执行全视图（loc 反转：域 → location → 实现；阶段序 = deps 拓扑序）。</summary>
     public Task<IReadOnlyList<GatherStageResult>> RunAsync(
         GatherViewSpec view,
@@ -186,6 +178,14 @@ public sealed class GatherHub
         var produce = view.FindProduce(produceName)
                       ?? throw new GatherClosureViolationException(
                           $"未声明产物 '{produceName}'（视图 '{view.View}'）：写出必须命中 produces 名单（C-OUT）");
+
+        // 出口类型判据（T3 方案 A）：kind 不再只是声明字段，而是载荷形态的判据载体。
+        if (!GatherSchema.IsPayloadAllowed(produce.Kind, payload))
+        {
+            throw new GatherClosureViolationException(
+                $"产物 '{produceName}' 的 kind='{produce.Kind}' 不接受载荷类型 '{payload.GetType().Name}'（视图 '{view.View}'）");
+        }
+
         return new GatherEmitTicket(view.View, produce, payload);
     }
 

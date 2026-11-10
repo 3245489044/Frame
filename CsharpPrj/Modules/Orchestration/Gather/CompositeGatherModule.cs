@@ -150,13 +150,6 @@ public sealed class CompositeGatherModule : IGatherModule
                 builder.Function(declaration.Name, declaration.Location ?? string.Empty);
                 break;
 
-            case GatherDeclKind.Variable:
-                builder.Variable(
-                    declaration.Name,
-                    declaration.Scope ?? string.Empty,
-                    declaration.Type ?? string.Empty);
-                break;
-
             default:
                 throw new GatherClosureViolationException(
                     $"[C3] 未知声明种类：{declaration.Kind}（无法回放）");

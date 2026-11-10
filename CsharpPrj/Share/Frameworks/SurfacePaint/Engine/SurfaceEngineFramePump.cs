@@ -305,7 +305,17 @@ public static class SurfaceEngineFramePump
     private static int ShadowPaddingPixels(ResolvedMaterial material, float scale)
     {
         var parsed = ResolvedLayerSpecProjection.ParseCached(material.Layers);
-        return SurfaceShadowGeometryMath.PaddingPixels(parsed.Specs, scale);
+        var reach = 0f;
+        for (var i = 0; i < parsed.Specs.Count; i++)
+        {
+            var spec = parsed.Specs[i];
+            if (spec.Kind != LayerPrimitive.Shadow) continue;
+
+            var candidate = SurfaceShadowGeometryMath.ReachDip(spec.Blur, spec.Spread, spec.OffsetX, spec.OffsetY);
+            if (candidate > reach) reach = candidate;
+        }
+
+        return SurfaceShadowGeometryMath.ToPaddingPixels(reach, scale);
     }
 
     private static IReadOnlyList<SurfaceDrawItem> BuildItems(
@@ -375,7 +385,8 @@ public static class SurfaceEngineFramePump
             if (spec.Kind == LayerPrimitive.Shadow)
             {
                 // 阴影盒必须 > 卡片盒，否则 SDF 落在盒外、被目标裁掉 = 永远看不见投影。
-                var (inflate, offsetY) = SurfaceShadowGeometryMath.ShadowBox(spec, scale);
+                var (inflate, offsetY) = SurfaceShadowGeometryMath.ShadowBox(
+                    spec.Blur, spec.Spread, spec.OffsetY, scale);
                 x -= inflate;
                 y -= inflate;
                 w += inflate * 2;

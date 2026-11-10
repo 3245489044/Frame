@@ -68,8 +68,14 @@ public sealed record SurfaceLayerSpec(
 public sealed record SurfaceMaterialSpec(
     string Name, string Fallback, IReadOnlyDictionary<string, string> Layers)
 {
-    /// <summary>装饰能力声明原文（<c>decor</c> 列；空 = 未声明）。解析成能力位在 <see cref="SurfaceResolver"/>。</summary>
+    /// <summary>装饰能力声明原文（<c>decor</c> 列；空串须配合 <see cref="DecorDeclared"/> 读）。解析成能力位在 <see cref="SurfaceResolver"/>。</summary>
     public string Decor { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 是否显式写过 <c>decor</c>（含显式空串）。<c>false</c> = 静默缺声明 ⇒ 契约必红；
+    /// <c>true</c> 且 <see cref="Decor"/> 为空 = 显式声明「本面不承接装饰」。
+    /// </summary>
+    public bool DecorDeclared { get; init; }
 }
 
 /// <summary>外观档（Profile）：继承链 + 值覆盖 + 语义槽 → 材质映射。</summary>
@@ -81,7 +87,17 @@ public sealed record SurfaceProfileSpec(
     string Name,
     string Extends,
     IReadOnlyDictionary<string, string> Values,
-    IReadOnlyDictionary<string, string> Materials);
+    IReadOnlyDictionary<string, string> Materials)
+{
+    /// <summary>
+    /// 本档能力下界原文（<c>requires</c> 列）：档级唯一可宣告「这一档有 pagefield/chrome/ring/edgeband/texture」的地方。
+    /// 空串 = 显式声明「本档不承诺装饰」；<see cref="RequiresDeclared"/> 为 <c>false</c> = 根本没决策 ⇒ 结构不闭合。
+    /// </summary>
+    public string Requires { get; init; } = string.Empty;
+
+    /// <summary>是否显式写过 <c>requires</c>（发射器保证为 <c>true</c>；缺失即生成器报错）。</summary>
+    public bool RequiresDeclared { get; init; }
+}
 
 /// <summary>载体能力：图元三态（supported/emulated/unsupported）。</summary>
 /// <param name="Id">载体 id。</param>

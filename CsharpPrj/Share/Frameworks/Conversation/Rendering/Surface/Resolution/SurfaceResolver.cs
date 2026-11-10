@@ -490,7 +490,8 @@ public static class SurfaceResolver
         }
 
         var decoration = SurfaceDecorPlan.Parse(decorSource.Decor, out var unknownDecor);
-        var decorDeclared = !string.IsNullOrWhiteSpace(decorSource.Decor);
+        // 是否声明过由产物保真（decor="" 也算声明）；不能再按「非空」推断，否则静默缺声明永远合法。
+        var decorDeclared = decorSource.DecorDeclared;
         foreach (var token in unknownDecor)
         {
             issues.Add(new SurfaceIssue("decor-unknown", decorSource.Name + ":" + token));

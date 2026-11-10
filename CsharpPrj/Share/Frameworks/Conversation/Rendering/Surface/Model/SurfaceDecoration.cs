@@ -69,7 +69,10 @@ public enum SurfaceDecorScope
 
 /// <summary>
 /// 装饰决策的**唯一入口**：由材质声明 + 角色 + 页场可用性算出「这个槽位该画哪些阶段」。
-/// <para>缺声明不静默：<see cref="Missing"/> 非空即表示该槽要求装饰却没有任何声明，调用方必须记账。</para>
+/// <para>
+/// 缺声明不静默：材质**没写** <c>decor</c> ⇒ <see cref="Missing"/> 非空（与角色/页场无关，卡片/嵌套/叶子一视同仁）。
+/// 想表达「本面不承接装饰」必须显式写 <c>decor = ""</c>。<see cref="Missing"/> 非空即红，调用方必须记账。
+/// </para>
 /// </summary>
 public sealed record SurfaceDecorPlan(
     SurfaceDecoration Declared,
@@ -119,9 +122,8 @@ public sealed record SurfaceDecorPlan(
         }
 
         var declared = material.Decoration;
-        var missing = scope == SurfaceDecorScope.PageHost && !material.DecorDeclared
-            ? "decor-undeclared:" + material.MaterialId
-            : string.Empty;
+        // decor 是否写过由产物保真（decor="" = 显式「不承接装饰」）；没写 = 静默缺声明 ⇒ 非空即红。
+        var missing = material.DecorDeclared ? string.Empty : "decor-undeclared:" + material.MaterialId;
 
         var stages = new List<SurfacePaintStage>(Canonical.Length);
         foreach (var stage in Canonical)

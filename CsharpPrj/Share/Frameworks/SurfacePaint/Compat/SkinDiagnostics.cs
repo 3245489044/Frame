@@ -56,6 +56,22 @@ public static class SkinDiagnostics
     /// <summary>当前快照（不可变；读不阻塞）。</summary>
     public static SkinDiagnosticsSnapshot Current => Volatile.Read(ref _current);
 
+    private static SurfaceCapabilityContract _contract = SurfaceCapabilityContract.Empty;
+
+    /// <summary>
+    /// 最近一次装配的能力契约（<see cref="SkinAppearanceInstaller.Install"/> 唯一写入）。
+    /// <para><see cref="SurfaceCapabilityContract.Violations"/> 非空即红；断言与日志共读本结果，禁各自重算。</para>
+    /// </summary>
+    public static SurfaceCapabilityContract Contract => Volatile.Read(ref _contract);
+
+    /// <summary>记录装配期能力契约（唯一写入面）。</summary>
+    /// <param name="contract">契约求值结果。</param>
+    public static void RecordContract(SurfaceCapabilityContract contract)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        Volatile.Write(ref _contract, contract);
+    }
+
     /// <summary>空快照（未装配；禁伪造默认档）。</summary>
     public static SkinDiagnosticsSnapshot Empty() => new(
         false, string.Empty, string.Empty, string.Empty, 0, string.Empty, 0, 0,

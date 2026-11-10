@@ -23,6 +23,10 @@ internal static class UsharpRecordJson
         => record.TryGet(name, out var v) && v is UsharpScalar { Kind: UsharpScalarKind.Bool } s
             ? string.Equals(s.Text, "true", StringComparison.OrdinalIgnoreCase) : fallback;
 
+    /// <summary>字段是否被显式写过（含显式空串）——用于区分「显式声明为空」与「没声明」。</summary>
+    internal static bool Has(UsharpRecord record, string name)
+        => record.TryGet(name, out var v) && v is UsharpScalar { Kind: not UsharpScalarKind.Null };
+
     internal static IReadOnlyList<string> StrList(UsharpRecord record, string name)
     {
         var list = new List<string>();

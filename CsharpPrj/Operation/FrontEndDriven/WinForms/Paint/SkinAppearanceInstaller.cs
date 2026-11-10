@@ -21,16 +21,6 @@ namespace FrontEndDriven.WinForms.Paint;
 /// </summary>
 public static class SkinAppearanceInstaller
 {
-    /// <summary>区域主容器槽 → 必须具备的最低装饰能力（叶子槽不在此列）。</summary>
-    private static readonly (string Slot, SurfaceDecoration Required)[] StructuralSlots =
-    {
-        ("host_surface", SurfaceDecoration.PageField | SurfaceDecoration.Ring),
-        ("panel_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring),
-        ("sidebar_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring),
-        ("composer_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring),
-        ("stream_surface", SurfaceDecoration.Ring),
-    };
-
     /// <summary>按声明安装（幂等；可重复调用以换档）。</summary>
     /// <param name="program">表面声明（<c>surface.generated.json</c> 解析结果）。</param>
     /// <param name="profileId">外观档（**显式必填**：档位只有一个来源，见 <see cref="SurfaceAppearanceSwitch"/>）。</param>
@@ -123,13 +113,26 @@ public static class SkinAppearanceInstaller
         SurfaceFramePump.Quality = string.IsNullOrWhiteSpace(engineQuality) ? "balanced" : engineQuality!;
         // 引擎光 look 子集：生效快照唯一来源，泵只负责把 JSON 交给引擎（引擎侧仍可派生缺省字段）。
         SurfaceLightPump.Look = bundle.EngineLight;
-        // 记账：开了装饰却把结构主容器映射到未声明能力的材质 ⇒ 落日志（禁静默变成「没有装饰」）。
-        var decorUndeclared = ambient.HasScene
-            ? string.Join(",", StructuralSlots.Where(required =>
-                SurfaceResolver.ResolveProfileSlot(program, context, profile, carrierId, required.Slot) is not { } decorMaterial
-                || (decorMaterial.Decoration & required.Required) != required.Required)
-                .Select(required => required.Slot))
-            : string.Empty;
+        // 能力契约（结构槽已迁入 SurfaceCapabilityContract；求值在 SurfacePlanBuilder 一次完成）。
+        // 与 ambient/quality 开关解耦：声明不满足即红——不再用 ambient.HasScene 门控（那会让静音档静默合法）。
+        var contract = bundle.Contract;
+        SkinDiagnostics.RecordContract(contract);
+        var contractViolations = contract.Violations
+            .Select(issue => issue.Code + ":" + issue.Detail)
+            .ToArray();
+        var decorUndeclared = string.Join(",", contract.Violations
+            .Where(issue => string.Equals(issue.Code, "decor-undeclared", StringComparison.Ordinal))
+            .Select(issue => issue.Detail));
+        if (contractViolations.Length > 0)
+        {
+            FrontEndDrivenLog.Log("SkinAppearance_ContractViolation", new
+            {
+                profile,
+                carrier = carrierId,
+                requires = contract.Requires.ToString(),
+                violations = contractViolations,
+            });
+        }
         var global = SelectGlobal(byKey, "panel_surface");
         // 属性通道全局回退：优先声明档的 row_surface（实心 muted 材质），缺失才回落面板槽（零回归）。
         var globalProperty = SurfaceResolver.ResolveProfileSlot(

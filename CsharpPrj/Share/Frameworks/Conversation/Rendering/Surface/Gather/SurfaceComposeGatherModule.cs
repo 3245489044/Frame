@@ -78,8 +78,12 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
             var depth = role?.Depth ?? card.DepthHint;
             var scope = ScopeOf(roleName, material);
             // 嵌套/叶子：不产面（继承父面）——阶段集显式为空的唯一判据。
+            // 但「缺声明」不因不产面而豁免：没写 decor 的嵌套/叶子同样记账（非空即红）。
             var decorPlan = nested
-                ? new SurfaceDecorPlan(SurfaceDecoration.None, Array.Empty<SurfacePaintStage>(), string.Empty)
+                ? new SurfaceDecorPlan(
+                    SurfaceDecoration.None,
+                    Array.Empty<SurfacePaintStage>(),
+                    material.DecorDeclared ? string.Empty : "decor-undeclared:" + material.MaterialId)
                 : SurfaceDecorPlan.Resolve(material, scope, pageField);
             entries[card.Key] = new SurfaceDecorEntry(
                 card.Key, roleName, tier, depth, decorPlan, slot,

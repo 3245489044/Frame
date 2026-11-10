@@ -64,6 +64,12 @@ public sealed record SurfacePlanBundle(
     public IReadOnlyDictionary<string, string> RoleSlots { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 能力契约（档级 <c>requires</c> ⊕ 结构槽 ⊕ 实际材质）：<see cref="SurfaceCapabilityContract.Violations"/>
+    /// 非空即红。两载体与安装器只读本结果，禁各自再拼检查。
+    /// </summary>
+    public SurfaceCapabilityContract Contract { get; init; } = SurfaceCapabilityContract.Empty;
+
     /// <summary>按角色取材质槽（未声明 ⇒ 内置约定；未知角色 ⇒ 原样返回）。</summary>
     /// <param name="role">角色（host/card/nested/leaf/region/stream…）。</param>
     public string RoleSlot(string? role)

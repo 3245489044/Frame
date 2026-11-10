@@ -140,6 +140,8 @@ public sealed class SurfaceProgramDeclaration
 
         var materials = new Dictionary<string, string>(StringComparer.Ordinal);
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var requires = string.Empty;
+        var requiresDeclared = false;
         var chain = new List<SurfaceProfileSpec>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var current = leaf;
@@ -153,9 +155,18 @@ public sealed class SurfaceProgramDeclaration
         {
             foreach (var pair in chain[i].Materials) materials[pair.Key] = pair.Value;
             foreach (var pair in chain[i].Values) values[pair.Key] = pair.Value;
+            if (chain[i].RequiresDeclared)
+            {
+                requires = chain[i].Requires;
+                requiresDeclared = true;
+            }
         }
 
-        return new SurfaceProfileSpec(leaf.Name, leaf.Extends, values, materials);
+        return new SurfaceProfileSpec(leaf.Name, leaf.Extends, values, materials)
+        {
+            Requires = requires,
+            RequiresDeclared = requiresDeclared,
+        };
     }
 
     /// <summary>解析生成物（不可解析/哨兵不符 ⇒ <see cref="Empty"/>；禁抛给渲染路径）。</summary>
@@ -250,6 +261,10 @@ public sealed class SurfaceProgramDeclaration
                         entry.Name, Str(entry.Value, "fallback"), StrMap(entry.Value, "layers"))
                     {
                         Decor = Str(entry.Value, "decor"),
+                        // 旧产物没有 decor_declared：退化为「非空即已声明」，避免把旧格式误判成静默缺声明。
+                        DecorDeclared = entry.Value.TryGetProperty("decor_declared", out var declaredDecor)
+                            ? declaredDecor.ValueKind == JsonValueKind.True
+                            : Str(entry.Value, "decor").Length > 0,
                     };
                 }
             }
@@ -260,7 +275,12 @@ public sealed class SurfaceProgramDeclaration
                 {
                     if (entry.Value.ValueKind != JsonValueKind.Object) continue;
                     profiles[entry.Name] = new SurfaceProfileSpec(
-                        entry.Name, Str(entry.Value, "extends"), StrMap(entry.Value, "values"), StrMap(entry.Value, "materials"));
+                        entry.Name, Str(entry.Value, "extends"), StrMap(entry.Value, "values"), StrMap(entry.Value, "materials"))
+                    {
+                        Requires = Str(entry.Value, "requires"),
+                        RequiresDeclared = entry.Value.TryGetProperty("requires", out var requiresElement)
+                            && requiresElement.ValueKind == JsonValueKind.String,
+                    };
                 }
             }
 

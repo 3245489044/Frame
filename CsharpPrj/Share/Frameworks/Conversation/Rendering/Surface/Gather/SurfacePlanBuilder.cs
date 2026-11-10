@@ -50,10 +50,13 @@ public static class SurfacePlanBuilder
 
         var views = new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal);
         var issues = new List<SurfaceIssue>();
+        // 每个载体只建一次能力矩阵/层规格；契约求值与视图解析共用同一上下文（禁止第二套解析）。
+        var context = SurfaceResolver.Prepare(program.Declaration);
         foreach (var view in program.Views.Keys)
         {
             var resolved = SurfaceResolver.Resolve(
                 program.Declaration,
+                context,
                 view,
                 effectiveCarrier,
                 profile,
@@ -70,6 +73,7 @@ public static class SurfacePlanBuilder
             {
                 propertyViews[view] = SurfaceResolver.Resolve(
                     program.Declaration,
+                    context,
                     view,
                     effectiveCarrier,
                     profile,
@@ -89,6 +93,8 @@ public static class SurfacePlanBuilder
             GlassLook = GlassLookOf(program.Declaration),
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),
+            Contract = SurfaceCapabilityContract.Evaluate(
+                program.Declaration, context, effectiveCarrier, profile),
         };
     }
 

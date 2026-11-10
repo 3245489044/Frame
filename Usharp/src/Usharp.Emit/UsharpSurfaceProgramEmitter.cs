@@ -49,6 +49,13 @@ public static class UsharpSurfaceProgramEmitter
     public static readonly IReadOnlySet<string> WriteModes =
         new HashSet<string>(new[] { "replace", "append", "leaf" }, StringComparer.Ordinal);
 
+    /// <summary>
+    /// 档级能力下界受控词（与 SurfaceDecoration 位一一对应；不新造词）。
+    /// 声明侧（SurfaceProfile.requires）与材质侧（SurfaceMaterial.decor）共用同一词表。
+    /// </summary>
+    public static readonly IReadOnlySet<string> DecorationWords =
+        new HashSet<string>(new[] { "pagefield", "chrome", "ring", "edgeband", "texture" }, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>映射目标种类受控词。</summary>
     public static readonly IReadOnlySet<string> MappingKinds =
         new HashSet<string>(new[] { "container", "item", "cell" }, StringComparer.Ordinal);
@@ -214,18 +221,40 @@ public static class UsharpSurfaceProgramEmitter
                 {
                     ["name"] = name,
                     ["fallback"] = UsharpRecordJson.Str(record.Body, "fallback", string.Empty),
-                    // 装饰能力显式声明（pageField/chrome/ring/edgeBand/texture；空 = 未声明）。
+                    // 装饰能力显式声明（pageField/chrome/ring/edgeBand/texture）。
+                    // decor_declared 区分「显式写 decor=""（本面不承接装饰）」与「根本没写（静默缺声明）」，
+                    // 该区别是 decorUndeclared 非空即红的判据，必须在产物里保真。
                     ["decor"] = UsharpRecordJson.Str(record.Body, "decor", string.Empty),
+                    ["decor_declared"] = UsharpRecordJson.Has(record.Body, "decor"),
                     ["layers"] = Nested(record.Body, "layers"),
                 };
             }
             else if (record.RecordId.StartsWith(ProfilePrefix, StringComparison.Ordinal))
             {
                 var name = UsharpRecordJson.Str(record.Body, "name", record.RecordId[ProfilePrefix.Length..]);
+                // 档级下界必须显式决策：写了 requires（含空串）才算决策，没写 = 结构不闭合 ⇒ 不产出。
+                if (!UsharpRecordJson.Has(record.Body, "requires"))
+                {
+                    diagnostics.Add(Error(file, $"外观档 '{name}' 缺 requires（档级能力下界必须显式声明，空 = requires = \"\"）"));
+                    continue;
+                }
+
+                var requiresText = UsharpRecordJson.Str(record.Body, "requires", string.Empty);
+                var requiresValid = true;
+                foreach (var word in SplitWords(requiresText))
+                {
+                    if (DecorationWords.Contains(word)) continue;
+                    diagnostics.Add(Error(file, $"外观档 '{name}' 的 requires 含未知能力词：{word}（须 ∈ {{pagefield,chrome,ring,edgeband,texture}}）"));
+                    requiresValid = false;
+                }
+
+                if (!requiresValid) continue;
+
                 profiles[name] = new JsonObject
                 {
                     ["name"] = name,
                     ["extends"] = UsharpRecordJson.Str(record.Body, "extends", string.Empty),
+                    ["requires"] = requiresText,
                     ["values"] = Nested(record.Body, "values"),
                     ["materials"] = Nested(record.Body, "materials"),
                 };
@@ -458,6 +487,16 @@ public static class UsharpSurfaceProgramEmitter
 
     private static UsharpDiagnostic Error(string file, string message)
         => UsharpDiagnostic.Error(UsharpCodes.UiDeclarationNotProducible, message, file, 1);
+
+    /// <summary>能力词串拆分（逗号/分号/竖线/空白皆可分隔；空串 ⇒ 空序列）。</summary>
+    private static IEnumerable<string> SplitWords(string text)
+    {
+        foreach (var part in text.Split(new[] { ',', ';', '|', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var word = part.Trim();
+            if (word.Length > 0) yield return word;
+        }
+    }
 
     /// <summary>参与色值落地的图元（其余图元用 asset / 纯数值）。</summary>
     private static readonly HashSet<string> ColorPrimitives =

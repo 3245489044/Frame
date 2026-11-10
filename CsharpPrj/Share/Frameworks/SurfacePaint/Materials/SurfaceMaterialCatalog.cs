@@ -105,4 +105,17 @@ public static class SurfaceMaterialCatalog
 
     /// <summary>目录条目数（诊断/测试判据）。</summary>
     public static int Count => _byKey.Count;
+
+    /// <summary>
+    /// 进程内是否已发布任何可绘制/可属性化的表面（**启用判据单源**）。
+    /// <para>为什么需要：装配器与宿主各自用「自己那份目录是否非空」翻转 <c>SkinDecorator.Enabled</c>，
+    /// 加载顺序一变最终值就不同（同一进程里 0/21 反复横跳）。启用判据只读一次本谓词，禁各自计数。</para>
+    /// </summary>
+    public static bool HasPublishedSurfaces
+        => _byKey.Count > 0
+           || _byKeyProperty.Count > 0
+           || _familyProperty.Count > 0
+           || _familyDraw.Count > 0
+           || Global is not null
+           || GlobalProperty is not null;
 }

@@ -98,6 +98,13 @@ public interface IGroupKeyPolicy
 {
     /// <summary>派生组键：scope + plan 键 + 序号（序号由调用方在重试/重复分发时递增）。</summary>
     string For(string scopeKey, SplitPlan plan, int attempt = 0);
+
+    /// <summary>
+    /// 派生成员键（与组键同源派生；端口禁手拼 <c>"{scope}:{plan}:m{i}"</c>）。
+    /// <para>缺省实现显式失败：未提供派生即视为未装配（不静默回退到手写拼接）。</para>
+    /// </summary>
+    string ForMember(string scopeKey, SplitPlan plan, int index)
+        => throw new NotSupportedException("成员键派生未实现：须由键策略按结构事实派生（禁端口手拼）。");
 }
 
 /// <summary>组结果交付语义（通用，无领域词）。</summary>

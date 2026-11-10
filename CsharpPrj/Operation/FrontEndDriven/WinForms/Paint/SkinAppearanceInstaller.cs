@@ -10,6 +10,7 @@ using Share.Conversation.Rendering.Surface.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.Materials;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
@@ -50,34 +51,13 @@ public static class SkinAppearanceInstaller
             SurfaceSelectionProvider.Current.Select("render-surface", carrierId),
             WinFormsPropertyProjector.ChannelId,
             profileOverride: profile);
-        var byKey = new Dictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>(StringComparer.Ordinal);
-        var byKeyProperty = new Dictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>(StringComparer.Ordinal);
+        // 容器目录（draw / property 两面）由单一实现构建：键规则只在这里生效一次。
+        var byKey = SurfaceMaterialIndex.Build(bundle.Views.Values);
+        var byKeyProperty = SurfaceMaterialIndex.Build(bundle.PropertyViews.Values);
 
         // 能力矩阵/层规格只建一次：档级单槽查询（page/role slot）共用同一上下文。
         var context = SurfaceResolver.Prepare(program);
         var pageBackground = ResolvePageColor(program, context, carrierId, bundle.Tokens);
-        foreach (var view in bundle.Views.Values)
-        {
-            foreach (var container in view.Containers)
-            {
-                if (container.Materials.Count == 0) continue;
-                byKey[container.Id] = container.Materials;
-                if (!string.Equals(container.Key, container.Id, StringComparison.Ordinal))
-                    byKey.TryAdd(container.Key, container.Materials);
-            }
-        }
-
-        foreach (var view in bundle.PropertyViews.Values)
-        {
-            foreach (var container in view.Containers)
-            {
-                if (container.Materials.Count == 0) continue;
-                byKeyProperty[container.Id] = container.Materials;
-                if (!string.Equals(container.Key, container.Id, StringComparison.Ordinal))
-                    byKeyProperty.TryAdd(container.Key, container.Materials);
-            }
-        }
-
         SkinMaterialCatalog.SetPageBackground(pageBackground);
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
         var ambient = SurfaceAmbientTokens.FromTokens(bundle.Tokens);
@@ -137,32 +117,28 @@ public static class SkinAppearanceInstaller
                 violations = contractViolations,
             });
         }
-        var global = SelectGlobal(byKey, "panel_surface");
+        var global = SelectGlobal(byKey, SurfaceSlotNames.PanelSurface);
         // 属性通道全局回退：优先声明档的 row_surface（实心 muted 材质），缺失才回落面板槽（零回归）。
         var globalProperty = SurfaceResolver.ResolveProfileSlot(
-                                program, context, profile, carrierId, "row_surface",
+                                program, context, profile, carrierId, SurfaceSlotNames.RowSurface,
                                 WinFormsPropertyProjector.ChannelId)
-                            ?? SelectGlobal(byKeyProperty, "panel_surface");
-        // B 类控件族的属性材质：control_face（glass_fill + panel_edge），缺失时保持旧全局回退。
-        var controlFace = SurfaceResolver.ResolveProfileSlot(
-            program, context, profile, carrierId, "control_face", WinFormsPropertyProjector.ChannelId);
-        var familyProperty = new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal);
-        if (controlFace is not null) familyProperty["control_face"] = controlFace;
-        // 结构宿主（SplitContainer/SplitterPanel）的绘制材质：host_surface（各档 flat = 页面底色）。
-        // 容器派生槽是角色槽（content→panel_surface→panel_frost），不含 host_surface；必须档级单取，
-        // 否则宿主沿用卡片玻璃面 → 整窗铺平成同一块色（page_gap 与 glass_face 同值，panelToPage=1.0）。
-        var hostSurface = SurfaceResolver.ResolveProfileSlot(program, context, profile, carrierId, "host_surface");
-        var familyDraw = new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal);
-        if (hostSurface is not null) familyDraw["host_surface"] = hostSurface;
-        // C1：自绘外壳族（Button/CheckBox）的 draw 通道材质 = control_face（与属性面同槽，不同通道）。
-        var controlFaceDraw = SurfaceResolver.ResolveProfileSlot(program, context, profile, carrierId, "control_face");
-        if (controlFaceDraw is not null) familyDraw["control_face"] = controlFaceDraw;
-
-        // B4-3：绘制通道目录分发取消（像素归 Composer）；只保留属性通道目录。
+                            ?? SelectGlobal(byKeyProperty, SurfaceSlotNames.PanelSurface);
+        // 族槽目录：槽名来自族声明（不是装配器硬编码），draw / property 各解析一次。
+        var familyProperty = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
+                program, context, profile, carrierId, slot, WinFormsPropertyProjector.ChannelId));
+        var familyDraw = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
+                program, context, profile, carrierId, slot));
+        var controlFace = familyProperty.TryGetValue(SurfaceSlotNames.ControlFace, out var face) ? face : null;
+        // 发布面：draw/property 容器目录 + 族属性/绘制槽 + 两个全局回退（未发布 = 不存在）。
         SkinMaterialCatalog.SetProperty(byKeyProperty);
         SkinMaterialCatalog.SetFamilyProperty(familyProperty);
+        SkinMaterialCatalog.SetFamilyDraw(familyDraw);
+        SkinMaterialCatalog.SetGlobal(global);
         SkinMaterialCatalog.SetGlobalProperty(globalProperty);
-        SkinDecorator.Enabled = globalProperty is not null;
+        // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
+        SkinDecorator.Enabled = SkinMaterialCatalog.HasPublishedSurfaces;
+
+
         // 指针光（声明令牌单源）：weight = 峰值权重（0 = 关闭/回滚），sigma = 半径系数，boost = 高光增幅。
         var tokens = bundle.Tokens;
         // 鼠标光源（用户态，画质面板）：关闭 ⇒ 指针不再是光源成员（不采样/不发布/不生成 HTML 指针变量）；
@@ -216,7 +192,7 @@ public static class SkinAppearanceInstaller
         // 边框模型可见化：遮挡/多描边/非法宽度都在安装期落日志，避免「边被盖掉」静默。
         var border = global is null ? null : BorderSpecProjection.Inspect(global);
         SkinDiagnostics.RecordInstall(
-            SkinDecorator.Enabled, profile, carrierId, program.Fingerprint, byKey.Count, global);
+            SkinDecorator.Enabled, profile, carrierId, program.Fingerprint, byKey.Count, global, globalProperty);
         // 装配可见化：unresolvedTokens>0 表示层值仍是 token 名（运行期会解析成透明），
         // 由 assert skin-binding 判红；此处落日志便于在「框架日志」直接看到。
         FrontEndDrivenLog.Log("SkinAppearance_Install", new
@@ -226,6 +202,10 @@ public static class SkinAppearanceInstaller
             carrier = carrierId,
             catalog = byKey.Count,
             catalogProperty = byKeyProperty.Count,
+            catalogDraw = SkinMaterialCatalog.Count,
+            familyProperty = familyProperty.Count,
+            familyDraw = familyDraw.Count,
+            published = SkinMaterialCatalog.HasPublishedSurfaces,
             global = global?.MaterialId,
             globalProperty = globalProperty?.MaterialId,
             controlFace = controlFace?.MaterialId,

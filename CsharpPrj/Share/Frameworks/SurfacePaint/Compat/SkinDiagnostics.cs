@@ -53,6 +53,26 @@ public static class SkinDiagnostics
     private static long _paintCount;
     private static long _revision;
 
+    /// <summary>材质缺口普查（受控码 → 控件实例数；每次装配清零）。</summary>
+    private static readonly Dictionary<string, int> _gaps = new(StringComparer.Ordinal);
+
+    /// <summary>材质缺口普查快照（只读；断言/日志共读）。</summary>
+    public static IReadOnlyDictionary<string, int> Gaps
+    {
+        get
+        {
+            lock (Gate) return new Dictionary<string, int>(_gaps, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>记一条材质缺口（按控件实例计一次；受控码见 <see cref="SurfaceGapKind"/>）。</summary>
+    /// <param name="code">受控码（空 ⇒ 忽略，禁造无名缺口）。</param>
+    public static void RecordGap(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return;
+        lock (Gate) _gaps[code] = _gaps.GetValueOrDefault(code) + 1;
+    }
+
     /// <summary>当前快照（不可变；读不阻塞）。</summary>
     public static SkinDiagnosticsSnapshot Current => Volatile.Read(ref _current);
 
@@ -84,11 +104,17 @@ public static class SkinDiagnostics
         string? carrier,
         string? fingerprint,
         int catalogCount,
-        ResolvedMaterial? global)
+        ResolvedMaterial? global,
+        ResolvedMaterial? globalProperty = null)
     {
-        var unresolved = CountUnresolved(SkinMaterialCatalog.Snapshot, global);
+        // 计量面 = 已发布的全部通道（draw + property 容器目录、两个全局回退）；
+        // 只扫 draw 会让「真正在着色的那条通道」对 unresolvedTokens 失明。
+        var unresolved = CountUnresolved(
+            SkinMaterialCatalog.Snapshot, SkinMaterialCatalog.SnapshotProperty, global, globalProperty);
         lock (Gate)
         {
+            // 一次装配 = 新一轮普查：缺口计数从零开始（旧值不得跨档残留）。
+            _gaps.Clear();
             _revision++;
             _current = new SkinDiagnosticsSnapshot(
                 enabled,
@@ -115,6 +141,7 @@ public static class SkinDiagnostics
         {
             _revision++;
             _attached = 0;
+            _gaps.Clear();
             _current = Empty() with { Revision = _revision };
         }
     }
@@ -385,20 +412,32 @@ public static class SkinDiagnostics
     public static IReadOnlyList<string> CountUnresolved(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? catalog,
         ResolvedMaterial? global)
+        => CountUnresolved(catalog, null, global);
+
+    /// <summary>统计非法/未换值的声明项（多通道；判据载体 = 强类型解析输出的 issues）。</summary>
+    public static IReadOnlyList<string> CountUnresolved(
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? catalog,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? propertyCatalog,
+        ResolvedMaterial? global,
+        ResolvedMaterial? globalProperty = null)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var unresolved = new List<string>();
 
-        if (catalog is not null)
+        CollectCatalog(catalog);
+        CollectCatalog(propertyCatalog);
+        Collect(global);
+        Collect(globalProperty);
+        return unresolved;
+
+        void CollectCatalog(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? source)
         {
-            foreach (var materials in catalog.Values)
+            if (source is null) return;
+            foreach (var materials in source.Values)
             {
                 foreach (var material in materials.Values) Collect(material);
             }
         }
-
-        Collect(global);
-        return unresolved;
 
         void Collect(ResolvedMaterial? material)
         {

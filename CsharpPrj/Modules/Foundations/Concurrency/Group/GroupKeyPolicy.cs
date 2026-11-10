@@ -45,4 +45,17 @@ public sealed class PlanScopedGroupKeyPolicy : IGroupKeyPolicy
 
         return _derive(new[] { scopeKey, plan.PlanKey, $"g{Math.Max(0, index)}" });
     }
+
+    /// <summary>成员键（与组键同源派生；序号 = 成员在计划内的位置，稳定可复算）。</summary>
+    public string ForMember(string scopeKey, SplitPlan plan, int index)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopeKey);
+        ArgumentNullException.ThrowIfNull(plan);
+
+        if (_derive is null)
+            throw new InvalidOperationException(
+                "成员键派生未装配：须注入结构键派生委托（Modules.Governance.LogicalKey.Of）；内核禁手写拼接。");
+
+        return _derive(new[] { scopeKey, plan.PlanKey, $"m{Math.Max(0, index)}" });
+    }
 }

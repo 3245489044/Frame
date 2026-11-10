@@ -7,6 +7,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Applier;
 using MathematicalAlgorithms.Lighting;
@@ -15,10 +16,24 @@ using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Geometry;
+using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
+
+/// <summary>控件的换肤通道（**唯一通道判据的取值域**；绘制与断言共用，禁各自再判一遍）。</summary>
+public enum SkinChannel
+{
+    /// <summary>owner-draw：由窗口帧快照提供像素，材质必须挂载。</summary>
+    OwnerDraw = 0,
+
+    /// <summary>属性通道：材质投影器接管 BackColor 等属性，不要求绘制材质。</summary>
+    Property = 1,
+
+    /// <summary>不在任何换肤通道（永不换肤）。</summary>
+    Unsupported = 2,
+}
 
 /// <summary>
 /// 皮肤装饰器（**WinForms 薄绑定层**，owner-draw 接线）：按 <see cref="ControlDescriptor.SkinRefs"/> 取层栈绘制。
@@ -78,12 +93,13 @@ public static class SkinDecorator
         // B4-3：绘制通道目录分发已取消（合成归 Composer）；自绘外壳只按族策略判定。
         var customShell = family is { Strategy: SurfaceStrategy.CustomPaint };
         // 声明材质仅用于诊断/属性通道；绘制像素来自窗口帧快照。
-        var material = ResolveDeclaredMaterial(control, descriptor);
+        var channel = ResolveChannel(control, descriptor, family);
+        var material = ResolveDeclaredMaterial(control, descriptor, family, channel == SkinChannel.Property);
 
         // 文本/内容控件禁止不透明 owner-draw：Button/Label 在自身 OnPaint 末尾才触发 Paint 事件，
         // 在事件里铺不透明面会把控件自己画的文字盖掉（实测按钮文字消失）。
         // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
-        if (PaintsOwnContent(control) || !SupportsOwnerDraw(control))
+        if (channel != SkinChannel.OwnerDraw)
         {
             if (customShell) PrepareCustomShell(control);
             int? tint = null;
@@ -494,32 +510,91 @@ public static class SkinDecorator
         };
     }
 
-    /// <summary>是否属于 owner-draw 白名单（断言前置：白名单外永远不着色）。</summary>
+    /// <summary>
+    /// 控件所属换肤通道（**唯一判据实现**：绘制与断言共用；禁在断言侧再组合白名单 + 材质）。
+    /// <para>序即语义：先判"自绘内容"（属性通道，含 GroupBox/Label/Button…），再判 owner-draw 容器。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    public static SkinChannel ResolveChannel(Control? control) => ResolveChannel(control, null, null);
+
+    /// <summary>同一判据的带族重载（装配期已有族声明时禁再解析一次）。</summary>
+    private static SkinChannel ResolveChannel(
+        Control? control, ControlDescriptor? descriptor, SurfaceControlFamilySpec? family)
+    {
+        if (control is null) return SkinChannel.Unsupported;
+        family ??= WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
+        return SurfaceChannelPolicy.ChannelOf(family) switch
+        {
+            SurfaceChannelKind.OwnerDraw => SkinChannel.OwnerDraw,
+            SurfaceChannelKind.Property => SkinChannel.Property,
+            _ => SkinChannel.Unsupported,
+        };
+    }
+
+    /// <summary>是否属于 owner-draw 白名单（**兼容别名**：委托 <see cref="ResolveChannel"/>，不构成第二套判据）。</summary>
     /// <param name="control">目标控件。</param>
     public static bool IsOwnerDrawSupported(Control? control)
-        => control is not null && SupportsOwnerDraw(control);
+        => ResolveChannel(control) == SkinChannel.OwnerDraw;
 
     /// <summary>
-    /// 控件自身绘制文字/内容 ⇒ 禁止不透明 owner-draw（否则 Paint 事件落笔会盖掉文字）。
-    /// <para>这类控件只走属性通道：材质提供底色/前景/描边，文字由控件原生绘制。</para>
+    /// 单控件换肤判据（断言/诊断的唯一读取面）：按通道给出"该通道下是否达成"。
+    /// <para>owner-draw ⇒ 绘制材质必须挂载；property ⇒ 属性通道必须被材质投影接管；
+    /// 目录未装载（<c>catalog=0</c>）判 <c>Pending</c>（⊥，不是"未挂载材质"）。</para>
     /// </summary>
-    private static bool PaintsOwnContent(Control control)
-        => control is ButtonBase or Label or GroupBox or TextBoxBase or ComboBox or ListBox or ListView
-            or TreeView or NumericUpDown or DateTimePicker or ToolStrip or ScrollBar or ProgressBar
-            or TrackBar or TabControl;
-
-    /// <summary>是否支持 owner-draw（仅纯容器；含文字/内容者见 <see cref="PaintsOwnContent"/>）。</summary>
-    private static bool SupportsOwnerDraw(Control control)
+    /// <param name="control">目标控件。</param>
+    public static JudgmentFact Judge(Control? control)
     {
-        var family = WinFormsControlFamilyMap.Resolve(control, null);
-        if (family is not null)
+        const string axis = "skin.channel";
+        var subject = SubjectOf(control);
+        if (control is null)
         {
-            return family.Strategy is SurfaceStrategy.OwnerDrawContainer or SurfaceStrategy.InheritParent;
+            return JudgmentFact.NotApplicable(axis, subject, "no-control", "控件为 null（无判据主体）");
         }
 
-        // 未登记 ⇒ 旧白名单（零回归）。
-        return control is Panel or FlowLayoutPanel or TableLayoutPanel or UserControl or GroupBox or Label;
+        if (!Enabled)
+        {
+            return JudgmentFact.Fail(axis, subject, "skin.disabled", "皮肤装饰未启用（Enabled=false）");
+        }
+
+        var catalog = SkinMaterialCatalog.Count;
+        switch (ResolveChannel(control))
+        {
+            case SkinChannel.Property:
+            {
+                var owned = IsPropertyChannelOwned(control);
+                var counts = JudgmentCounts.Of(("catalog", catalog), ("propertyOwned", owned ? 1 : 0));
+                return owned
+                    ? JudgmentFact.Pass(axis, subject, counts, "property-channel")
+                    : JudgmentFact.Fail(axis, subject, "skin.property-channel-unowned",
+                        $"控件 '{subject}' 走属性通道但材质投影未接管", counts);
+            }
+
+            case SkinChannel.OwnerDraw:
+            {
+                var material = MaterialOf(control);
+                var counts = JudgmentCounts.Of(("catalog", catalog), ("material", material is null ? 0 : 1));
+                if (material is not null)
+                {
+                    return JudgmentFact.Pass(axis, subject, counts, "owner-draw:" + material.MaterialId);
+                }
+
+                return catalog == 0
+                    ? JudgmentFact.Pending(axis, subject, "skin.catalog-not-ready",
+                        "材质目录尚未装载（catalog=0；装饰早于目录）", counts)
+                    : JudgmentFact.Fail(axis, subject, "skin.material-unresolved",
+                        $"目录已装载 {catalog} 条，但控件 '{subject}' 无绘制通道材质", counts);
+            }
+
+            default:
+                return JudgmentFact.Fail(axis, subject, "skin.unsupported-control",
+                    $"控件类型 {control.GetType().Name} 不在任何换肤通道（永不换肤）");
+        }
     }
+
+    private static string SubjectOf(Control? control)
+        => control is null
+            ? "(null)"
+            : string.IsNullOrWhiteSpace(control.Name) ? control.GetType().Name : control.Name;
 
     /// <summary>该控件的属性通道（BackColor）是否已由材质投影器接管（唯一写者判据）。</summary>
     /// <param name="control">目标控件。</param>
@@ -664,45 +739,75 @@ public static class SkinDecorator
     }
 
     /// <summary>
-    /// 声明材质（属性通道/诊断）：SkinRefs → 容器目录（按 <c>Name</c>）；缺 ⇒ null，并落一条逐级诊断。
-    /// <para>T7：删去 <c>For(descriptor.Id)</c> —— <c>Id</c> 恒为 <c>"{node.Key}#{counter}"</c>，与目录键
-    /// （<c>container.Id</c> / <c>container.Key</c>）不同域，**此路恒 miss**，留着只会误导排查。</para>
-    /// <para>T6(B)：删去 <c>?? SkinMaterialCatalog.Global</c> —— 目录没有全局回退
-    /// （"未命中 ⇒ null，禁静默造材质"），因此 null 必须带逐级诊断，不许裸返回。</para>
+    /// 声明材质（属性通道/诊断）：SkinRefs → 族声明槽 → 容器目录（按 <c>Name</c>）；缺 ⇒ null，并落一条逐级诊断。
+    /// <para>族槽优先于键名：槽名来自族声明，与控件名/容器键的命名域无关。旧实现只有 <c>Name</c> 一条路，
+    /// 而容器键是 <c>view:region-*</c>、控件名是另一套命名，二者零交集 ⇒ 结构性恒 miss。</para>
+    /// <para>诊断码由 <see cref="SurfaceMaterialGap"/> 单源给出；解析成功后补记一条 resolved 并撤销 miss 标记。</para>
     /// </summary>
-    private static ResolvedMaterial? ResolveDeclaredMaterial(Control control, ControlDescriptor descriptor)
+    private static ResolvedMaterial? ResolveDeclaredMaterial(
+        Control control, ControlDescriptor descriptor, SurfaceControlFamilySpec? family, bool propertyChannel)
     {
         if (descriptor.SkinRefs is { Count: > 0 } skinRefs && SelectMaterial(skinRefs) is { } declared)
         {
+            MarkResolved(control);
             return declared;
         }
 
-        var byName = SkinMaterialCatalog.For(descriptor.Name);
-        if (SelectMaterial(byName) is { } fromCatalog)
+        var familySlot = family is null ? null : SkinMaterialCatalog.FamilyDraw(family.MaterialSlot);
+        if (familySlot is not null)
         {
+            MarkResolved(control);
+            return familySlot;
+        }
+
+        var byName = SkinMaterialCatalog.For(descriptor.Name);
+        var fromCatalog = SelectMaterial(byName);
+        if (fromCatalog is not null)
+        {
+            MarkResolved(control);
             return fromCatalog;
         }
 
-        // 逐级诊断：SkinRefs 是否为空、每级用的键、目录是否整体为空、命中后是否无背景槽。每控件一条。
-        if (!MaterialMissLogged.TryGetValue(control, out _))
+        var gap = SurfaceMaterialGap.Classify(
+            declaredHit: false,
+            familySlotHit: false,
+            catalogContainerHit: byName is not null,
+            catalogHasBackgroundSlot: false,
+            catalogCount: SkinMaterialCatalog.Count,
+            propertyChannel: propertyChannel);
+        if (MaterialMissLogged.TryMark(control))
         {
-            MaterialMissLogged.Add(control, DiagnosticMarker);
+            SkinDiagnostics.RecordGap(SurfaceMaterialGap.Code(gap));
+            var declaredCount = descriptor.SkinRefs is { Count: > 0 } refs ? refs.Count : 0;
             FrontEndDrivenLog.Log("SkinDecorator_material_unresolved", new
             {
                 type = control.GetType().Name,
                 descriptorType = descriptor.Type,
                 id = descriptor.Id,
                 name = descriptor.Name,
-                skinRefs = descriptor.SkinRefs is { Count: > 0 } refs ? refs.Count : 0,
-                skinRefsMiss = descriptor.SkinRefs is { Count: > 0 } ? "no-background-slot" : "null-or-empty",
+                skinRefs = declaredCount,
+                family = family?.TypeKey,
+                familySlot = family?.MaterialSlot,
                 catalogKey = descriptor.Name,
-                catalogMiss = byName is null ? "container-absent" : "no-background-slot",
+                catalogMiss = SurfaceMaterialGap.Code(gap),
                 catalogEntries = SkinMaterialCatalog.Count,
-                fallback = "none:global-not-installed",
+                fallback = SurfaceMaterialGap.Describe(
+                    gap, declaredCount, family?.MaterialSlot, descriptor.Name, SkinMaterialCatalog.Count),
             });
         }
 
         return null;
+    }
+
+    /// <summary>解析成功：撤销 miss 标记并补记一条 resolved（日志是事件流，不得让历史 miss 顶替当前状态）。</summary>
+    private static void MarkResolved(Control control)
+    {
+        if (!MaterialMissLogged.Forget(control)) return;
+        FrontEndDrivenLog.Log("SkinDecorator_material_resolved", new
+        {
+            type = control.GetType().Name,
+            name = control.Name,
+        });
     }
 
     /// <summary>槽优先选择（唯一实现：<see cref="SurfaceSlotSelection"/>）。</summary>
@@ -710,10 +815,10 @@ public static class SkinDecorator
         => SurfaceSlotSelection.SelectBackground(materials);
 
     /// <summary>诊断去重标记（每控件一条，防日志噪声）。</summary>
-    private static readonly ConditionalWeakTable<Control, object> DiagnosticLogged = new();
+    private static readonly PerControlOnce<Control> DiagnosticLogged = new();
 
     /// <summary>材质未命中的逐级诊断（每控件一条；与 <see cref="DiagnosticLogged"/> 分表，互不吞并）。</summary>
-    private static readonly ConditionalWeakTable<Control, object> MaterialMissLogged = new();
+    private static readonly PerControlOnce<Control> MaterialMissLogged = new();
 
     private static readonly object DiagnosticMarker = new();
 

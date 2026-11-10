@@ -22,6 +22,16 @@ public interface ISkinInspector
     string DescribeUnresolved();
 
     /// <summary>
+    /// 通道/达成判据（结构判据，micro）：该控件在其换肤通道下是否达成。
+    /// <para>与 <see cref="TryInspectPixels"/> 分离：像素判据只适用于 owner-draw；属性通道的"已接管"是结构事实，
+    /// 必须由本方法以 `assert skin-channel` 断言，禁再用像素断言返回 true 冒充通过。</para>
+    /// </summary>
+    /// <param name="controlName">目标控件名。</param>
+    /// <param name="evidence">单行证据（通道 + 判据码 + 计数）。</param>
+    /// <returns>是否达成。</returns>
+    bool TryInspectChannel(string controlName, out string evidence);
+
+    /// <summary>
     /// 像素判定：控件真实绘制结果 vs 未换肤基线（只读实测，无实现自绘期望）。
     /// </summary>
     /// <param name="controlName">目标控件名（唯一查找口径由实现负责）。</param>

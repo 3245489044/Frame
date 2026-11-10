@@ -93,8 +93,13 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_material_unresolved": {
-      "template": "[装饰器] 材质未解析 — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, skinRefsMiss={skinRefsMiss}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
+      "template": "[装饰器] 材质未解析 — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
       "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_material_resolved": {
+      "template": "[装饰器] 材质已解析（撤销先前未解析记录） — type={type}, name={name}",
+      "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_custom_paint_unavailable": {
@@ -924,7 +929,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, glass={glass}, glassReason={glassReason}, blur={blur}",
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, degradationKinds={degradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

@@ -117,11 +117,23 @@ public static class SurfaceControlFamilyRegistry
 
     private static void RegisterCore()
     {
-        foreach (var key in new[] { "panel", "flowlayoutpanel", "tablelayoutpanel", "groupbox", "usercontrol", "label" })
+        foreach (var key in new[] { "panel", "flowlayoutpanel", "tablelayoutpanel", "usercontrol" })
         {
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.OwnerDrawContainer, "panel_surface", true,
+                key, SurfaceStrategy.OwnerDrawContainer, SurfaceSlotNames.PanelSurface, true,
                 SurfaceBackdropMode.Host, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
+                SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
+                SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
+        }
+
+        // 自绘文字/内容的容器（GroupBox 画标题、Label 画文本）：通道归属必须与族声明一致。
+        // 旧实现由另一张「自绘内容 ⇒ 属性通道」名单把它们从 OwnerDrawContainer 抢走，
+        // 造成族声明的 MaterialSlot/EdgeMode 全部失效（禁再由名单判通道，见 SurfaceChannelPolicy）。
+        foreach (var key in new[] { "groupbox", "label" })
+        {
+            ByType[key] = new SurfaceControlFamilySpec(
+                key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.PanelSurface, true,
+                SurfaceBackdropMode.None, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
         }
@@ -129,7 +141,7 @@ public static class SurfaceControlFamilyRegistry
         foreach (var key in new[] { "textbox", "listview", "listbox", "combobox", "treeview" })
         {
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.PropertyFace, "control_face", true,
+                key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.ControlFace, true,
                 SurfaceBackdropMode.None, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.NeutralHint, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
@@ -139,7 +151,7 @@ public static class SurfaceControlFamilyRegistry
         {
             // C1：自绘外壳族（只画背景/边框，内容仍由原生控件绘制；不接管编辑区/弹出列表）。
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.CustomPaint, "control_face", true,
+                key, SurfaceStrategy.CustomPaint, SurfaceSlotNames.ControlFace, true,
                 SurfaceBackdropMode.None, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.AccentTint, SurfaceContentKind.Glyph, SurfaceFallbackStep.L2SolidFace);
@@ -152,7 +164,7 @@ public static class SurfaceControlFamilyRegistry
                 // 避免 SplitContainer 面板被画成 panel_frost 而把整窗铺平成同一块玻璃面（panelToPage → 1.0）。
                 // 边缘由 SurfaceFrameHost 补：host_surface 各档都映射 flat（无 stroke），
                 // 若仍声明 Material，宿主改平后会连 1px 玻璃边一起丢掉（borderToPanel 归零）。
-                key, SurfaceStrategy.OwnerDrawContainer, "host_surface", true,
+                key, SurfaceStrategy.OwnerDrawContainer, SurfaceSlotNames.HostSurface, true,
                 SurfaceBackdropMode.Parent, SurfaceEdgeMode.FrameHost, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.Ignore, SurfaceContentKind.None, SurfaceFallbackStep.L2SolidFace);
@@ -165,7 +177,7 @@ public static class SurfaceControlFamilyRegistry
                  })
         {
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.Unsupported, "row_surface", false,
+                key, SurfaceStrategy.Unsupported, SurfaceSlotNames.RowSurface, false,
                 SurfaceBackdropMode.None, SurfaceEdgeMode.Native, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Unsupported, SurfaceFallbackPolicy.NonGlass,
                 SurfaceStyleRole.DirectColor, SurfaceContentKind.None, SurfaceFallbackStep.L5Unsupported);
@@ -175,7 +187,7 @@ public static class SurfaceControlFamilyRegistry
         foreach (var key in new[] { "listview-header", "scrollbar", "scrollbar-corner", "combobox-popup", "splitter", "titlebar" })
         {
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.Unsupported, "row_surface", false,
+                key, SurfaceStrategy.Unsupported, SurfaceSlotNames.RowSurface, false,
                 SurfaceBackdropMode.None, SurfaceEdgeMode.Native, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.NonGlass,
                 SurfaceStyleRole.DirectColor, SurfaceContentKind.None, SurfaceFallbackStep.L5Unsupported);

@@ -62,9 +62,43 @@ public sealed class SkinInspector : ISkinInspector
     public string DescribeUnresolved() => SkinDiagnostics.DescribeUnresolved();
 
     /// <inheritdoc />
+    public bool TryInspectChannel(string controlName, out string evidence)
+    {
+        if (_controlFinder is null)
+        {
+            evidence = "IControlFinder 未注册（控件寻址不可用）";
+            return false;
+        }
+
+        var control = _controlFinder.FindByName<Control>(controlName);
+        if (control is null)
+        {
+            evidence = $"未找到控件 '{controlName}'";
+            return false;
+        }
+
+        // 判据单源：通道 + 达成条件由 SkinDecorator.Judge 给出（禁在断言侧再组合白名单 + 材质）。
+        var channel = SkinDecorator.ResolveChannel(control);
+        var judgment = SkinDecorator.Judge(control);
+        evidence = $"channel={channel} " + judgment.Describe();
+        return judgment.Released;
+    }
+
+    /// <inheritdoc />
     public bool TryInspectPixels(string controlName, SkinPixelCriteria criteria, out string evidence)
     {
         if (!TryResolve(controlName, out var control, out evidence)) return false;
+
+        // 像素判据只对 owner-draw 成立：属性通道没有 owner-draw 像素，也没有「材质落像素」这回事。
+        // 旧实现此处直接 return true（以通道判据冒充像素判据），使 skin-pixels 对内容控件恒假通过；
+        // 结构判据请改用 assert skin-channel。
+        var channel = SkinDecorator.ResolveChannel(control);
+        if (channel != SkinChannel.OwnerDraw)
+        {
+            evidence = $"skin.pixels-not-applicable channel={channel}（像素判据只适用于 owner-draw；结构判据用 assert skin-channel）"
+                       + " " + SkinDecorator.Judge(control!).Describe();
+            return false;
+        }
 
         // 只读实测：运行时只判「材质是否真的落像素」，不与实现自绘的期望比对（同源自证）
         var report = SkinPixelProbe.Probe(control!, Math.Max(0, criteria.Grid));
@@ -420,16 +454,12 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
-        if (!SkinDecorator.IsOwnerDrawSupported(control))
+        // 判据单源：通道 + 达成条件由 SkinDecorator.Judge 给出（禁在断言侧再组合白名单 + 材质）。
+        var judgment = SkinDecorator.Judge(control);
+        if (!judgment.Released)
         {
-            evidence = $"控件 '{controlName}' 类型 {control.GetType().Name} 不在 owner-draw 白名单（永不换肤）";
-            return false;
-        }
-
-        var material = SkinDecorator.MaterialOf(control);
-        if (material is null)
-        {
-            evidence = $"控件 '{controlName}' 未挂载材质（{SkinDiagnostics.Describe()}）";
+            evidence = $"控件 '{controlName}' 判据未通过（{judgment.Code}）— {judgment.Detail}"
+                       + $"（{SkinDiagnostics.Describe()}）";
             return false;
         }
 

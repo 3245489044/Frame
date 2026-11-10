@@ -119,6 +119,10 @@ public class AssertSystem : CommandSystemBase
                     AssertSkinBinding(entity, meta);
                     break;
 
+                case "skin-channel":
+                    AssertSkinChannel(entity, meta);
+                    break;
+
                 case "skin-pixels":
                     AssertSkinPixels(entity, meta);
                     break;
@@ -128,7 +132,7 @@ public class AssertSystem : CommandSystemBase
                     break;
 
                 default:
-                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-pixels/skin-region）");
+                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-channel/skin-pixels/skin-region）");
                     break;
             }
         }
@@ -333,6 +337,38 @@ public class AssertSystem : CommandSystemBase
 
         BackEndLog.Log("Command_Assert_SkinBinding", new { conditions = rest, state });
         SetSuccess(entity, state);
+    }
+
+    /// <summary>
+    /// 通道断言（micro，结构判据）：该控件在其换肤通道下是否达成（属性通道已接管 / owner-draw 已挂材质）。
+    /// <para>语法：<c>assert skin-channel tierGroup</c>。与 <c>skin-pixels</c> 的分工：后者只判 owner-draw 的真实像素，
+    /// 对属性通道判 <c>skin.pixels-not-applicable</c>（不再返回 true 冒充通过）。</para>
+    /// </summary>
+    private void AssertSkinChannel(Entity entity, CommandMetaComponent meta)
+    {
+        var rest = InvocationTokens.TailAfter(meta.Target, "skin-channel") ?? string.Empty;
+        var controlName = InvocationTokens.First(rest) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(controlName))
+        {
+            SetFailure(entity, "assert-skin-channel: 缺少目标控件名");
+            return;
+        }
+
+        var inspector = SkinInspector;
+        if (inspector is null)
+        {
+            SetFailure(entity, "assert-skin-channel: ISkinInspector 未注册（FrontEndDriven 皮肤服务未装配）");
+            return;
+        }
+
+        if (inspector.TryInspectChannel(controlName, out var evidence))
+        {
+            BackEndLog.Log("Command_Assert_SkinChannel", new { controlName, evidence });
+            SetSuccess(entity, evidence);
+            return;
+        }
+
+        SetFailure(entity, $"assert-skin-channel: 控件 '{controlName}' 通道判据未通过 — {evidence}");
     }
 
     /// <summary>条件切分（运算符按长度降序匹配，避免 "&gt;=1" 被 "&gt;" 抢断）。</summary>

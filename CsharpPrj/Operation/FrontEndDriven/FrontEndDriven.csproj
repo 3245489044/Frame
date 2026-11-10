@@ -37,6 +37,9 @@
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
     <!-- 诊断框架（FrameworkErrors、FrameworkErrorEventArgs） -->
     <ProjectReference Include="$(Proj_Diagnostics)" />
+    <!-- 通用判据内核（ContractFramework.Runtime，layer=1、BCL-only）：判据四态 + 受控原因码 + 分子分母；
+         皮肤通道判据（SkinDecorator.Judge）的唯一载体，禁在本层另造判据形态 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
 
 
     <!-- ConfigurationModels（UIConfiguration、ControlConfig 等配置模型） -->

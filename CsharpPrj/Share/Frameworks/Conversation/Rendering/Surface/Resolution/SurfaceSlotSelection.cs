@@ -13,7 +13,7 @@ namespace Share.Conversation.Rendering.Surface;
 public static class SurfaceSlotSelection
 {
     /// <summary>背景槽受控名（与声明面 profile.materials 的语义槽同名）。</summary>
-    public const string BackgroundSlot = "panel_surface";
+    public const string BackgroundSlot = SurfaceSlotNames.PanelSurface;
 
     /// <summary>容器内选背景材质：精确背景槽 → <c>*_surface</c> → 声明序首个；无 ⇒ null。</summary>
     /// <param name="materials">槽 → 已解析材质（声明序）。</param>

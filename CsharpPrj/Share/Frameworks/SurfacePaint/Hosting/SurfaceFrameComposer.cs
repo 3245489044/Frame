@@ -466,6 +466,10 @@ public sealed class SurfaceFrameComposer
                 quality = snapshot.QualityProfile,
                 engineReady = snapshot.EngineReady,
                 degradations = snapshot.Degradations.Count,
+                // 降级分类基数（kind → 条目数）：只报总数时「多少条与材质相关」无法复算，任何拆分都只能是推算。
+                degradationKinds = string.Join(",", snapshot.Degradations.CountByKind
+                    .OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal)
+                    .Select(pair => pair.Key + "=" + pair.Value.ToString(CultureInfo.InvariantCulture))),
                 // 玻璃选层可见化：帧合成是像素决策点，必须能直接看出是否被钳到 Opaque。
                 glass = (gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString(),
                 glassReason = gather.Facts?.Glass.Spec.Reason ?? "facts-missing",

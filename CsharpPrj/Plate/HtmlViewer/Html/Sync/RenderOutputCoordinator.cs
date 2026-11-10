@@ -18,7 +18,14 @@ public sealed record RenderOutputTiming(
     long PlanMs,
     long TotalMs,
     IReadOnlyDictionary<string, long> Phases,
-    RenderOutput Output);
+    RenderOutput Output)
+{
+    /// <summary>异常降级判定透出（P1）：消费端据此不得把「异常型 Skip」算成功。</summary>
+    public bool IsFailure => Output.IsFailure;
+
+    /// <summary>跳过原因透出（P1）：任何 Skip 都必须可归因（None 已在协调器内规范化为 NoChange）。</summary>
+    public RenderSkipReason SkipReason => Output.SkipReason;
+}
 
 /// <summary>
 /// 渲染输出协调器（通用件，唯一实现）：把「追踪号生成 + 分段计时 + 异常收敛为失败型 Skip + 分域耗时账」
@@ -72,27 +79,29 @@ public static class RenderOutputCoordinator
         var timer = new PhaseTimer(phases);
         var started = Environment.TickCount64;
         var gatherDoneAt = started;
-        long gatherMs;
+        long planMs = 0;
 
         try
         {
             await gatherAsync(timer).ConfigureAwait(false);
             gatherDoneAt = Environment.TickCount64;
-            gatherMs = gatherDoneAt - started;
         }
         catch (Exception ex)
         {
             onFailure?.Invoke(trace, ex);
             var failedAt = Environment.TickCount64;
-            // P1：异常降级必须可归因（SkipReason=Failure + 异常摘要），不得与「合法跳过」混为一谈。
-            return new RenderOutputTiming(trace, failedAt - started, 0, failedAt - started, timer.Phases,
+            // P1：异常降级必须可归因（SkipReason=Failure + 异常摘要），不得与「合法跳过」混为一谈；
+            // 计划段未进入 ⇒ PlanMs 诚实地为 0（不做假账），总耗时仍按实际失败时刻计。
+            return new RenderOutputTiming(trace, failedAt - started, planMs, failedAt - started, timer.Phases,
                 RenderOutput.Failed(ex));
         }
+
+        var gatherMs = gatherDoneAt - started;
 
         RenderOutput output;
         try
         {
-            output = await planAsync().ConfigureAwait(false);
+            output = await planAsync().ConfigureAwait(false) ?? RenderOutput.Skip;
         }
         catch (Exception ex)
         {
@@ -101,6 +110,24 @@ public static class RenderOutputCoordinator
         }
 
         var finished = Environment.TickCount64;
-        return new RenderOutputTiming(trace, gatherMs, finished - gatherDoneAt, finished - started, timer.Phases, output);
+        planMs = finished - gatherDoneAt;
+
+        return new RenderOutputTiming(trace, gatherMs, planMs, finished - started, timer.Phases,
+            CanonicalizeSkip(output));
+    }
+
+    /// <summary>
+    /// P1·跳过口径规范化（单源）：
+    /// 1) 异常降级 ⇒ 必须是 <see cref="RenderSkipReason.Failure"/>（<see cref="RenderOutput.Failed"/> 已带，此处兜底防丢）；
+    /// 2) 无产物且未声明原因 ⇒ 归 <see cref="RenderSkipReason.NoChange"/>——Skip 必须携带原因，消除 None 裸跳过，
+    ///    使消费端无法把「异常/未归因」当成「合法无变化」。
+    /// </summary>
+    private static RenderOutput CanonicalizeSkip(RenderOutput output)
+    {
+        if (output.IsFailure) return output;
+        if (!output.IsSkip) return output;
+        return output.SkipReason == RenderSkipReason.None
+            ? output with { SkipReason = RenderSkipReason.NoChange }
+            : output;
     }
 }

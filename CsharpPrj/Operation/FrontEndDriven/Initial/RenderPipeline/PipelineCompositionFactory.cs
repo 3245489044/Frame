@@ -202,6 +202,11 @@ public static class PipelineCompositionFactory
             projector: layoutProjector);
         AppServiceProvider.Register(layoutSubsystem);
 
+        // 飞行层落位写回（CardLayoutWriteback）在子系统缺席时直接跑"重算 + 投影"两步兜底；
+        // 仅追加注册，缺失时既有链路（含 LayoutSubsystem）行为不变。
+        AppServiceProvider.Register(layoutSystem);
+        AppServiceProvider.Register(layoutProjector);
+
         // Tab 内容重排触发系统（TabControl.Resize → 该 scope reflow）：
         // LayoutSubsystem.RegisterScope 与 Audit 兜底经 AppServiceProvider 惰性解析。
         AppServiceProvider.Register(new FrontEndDriven.ECS.Systems.TabContentReflowSystem(entityManager, controlPool));

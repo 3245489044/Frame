@@ -20,9 +20,11 @@ public readonly record struct SurfaceLightState(float Angle, float Intensity, fl
     /// <summary>是否来自有效光场；false ⇒ 载体保持声明值（禁止回落时间表）。</summary>
     public bool HasValue { get; init; } = true;
 
+    /// <summary>环境强度（0..1）：与太阳强度分离，载体按同一份值合成（禁止各自硬编码）。</summary>
+    public float Ambient { get; init; } = SurfaceShadingMath.AmbientBase;
+
     /// <summary>指向光的方向（屏幕空间；x 右、y 下、z 指向观察者）。</summary>
     public float DirectionX { get; init; }
-
     /// <inheritdoc cref="DirectionX"/>
     public float DirectionY { get; init; }
 
@@ -234,6 +236,7 @@ public readonly record struct SurfaceLightState(float Angle, float Intensity, fl
         return new SurfaceLightState(sample.Angle, sample.Intensity, sample.Warmth)
         {
             HasValue = true,
+            Ambient = sample.Ambient,
             DirectionX = sample.Direction.X,
             DirectionY = sample.Direction.Y,
             DirectionZ = sample.Direction.Z,

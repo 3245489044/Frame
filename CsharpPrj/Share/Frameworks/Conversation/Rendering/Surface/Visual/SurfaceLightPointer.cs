@@ -17,6 +17,7 @@ public static class SurfaceLightPointer
     private static volatile float _sigma = 0.35f;
     private static volatile float _specBoost = 0.45f;
     private static volatile bool _htmlLocalRead;
+    private static volatile bool _enabled = true;
 
     /// <summary>指针光峰值权重（声明令牌 <c>light_pointer_weight</c> 单源；0 = 关闭/回滚）。</summary>
     public static float PointerWeight => _weight;
@@ -33,7 +34,24 @@ public static class SurfaceLightPointer
     /// <para>默认开启的原因（A6 实测）：WebView2 吞掉父窗体 MouseMove，应用级 message filter 同样收不到
     /// （formMoves=0/filterMoves=0），C# 单源在页面内恒为空。关闭方式：令牌置 0 并重新生成 surface.generated.json。</para>
     /// </summary>
-    public static bool HtmlLocalRead => _htmlLocalRead;
+    public static bool HtmlLocalRead => _htmlLocalRead && _enabled;
+
+    /// <summary>已配置的页面本地读开关（**不含**用户总开关；供装配器回读声明值，避免关闭一次就把声明值冲掉）。</summary>
+    public static bool HtmlLocalReadConfigured => _htmlLocalRead;
+
+    /// <summary>
+    /// 用户开关（画质设置「鼠标光源」，默认开启 = 升级前行为）。
+    /// <para>关闭 ⇒ 指针不再是光源成员：不采样、不发布、不生成 HTML 指针变量；环境光/静止光场不受影响。</para>
+    /// </summary>
+    public static bool PointerEnabled => _enabled;
+
+    /// <summary>配置用户开关；关闭时立即清掉已发布的指针成员（避免残留一帧）。</summary>
+    /// <param name="enabled">true = 指针光可用。</param>
+    public static void ConfigureEnabled(bool enabled)
+    {
+        _enabled = enabled;
+        if (!enabled) SurfaceLightRegistry.PublishPointer(null);
+    }
 
     /// <summary>兼容旧调用：只配置指针高光增幅。</summary>
     /// <param name="specBoost">增幅（0..1）。</param>
@@ -84,7 +102,7 @@ public static class SurfaceLightPointer
             if (!state.HasValue) return state;
         }
 
-        if (!includePointer || _weight <= 0f || !pointer.Inside)
+        if (!includePointer || !_enabled || _weight <= 0f || !pointer.Inside)
             return frame is null ? null : state with { PointerWeight = 0f };
 
         var emitter = ResolvePointerEmitter(pointer, coverage, viewportWidthDip, viewportHeightDip, state.TintArgb);
@@ -146,7 +164,7 @@ public static class SurfaceLightPointer
         double clientWidthDip,
         double clientHeightDip)
     {
-        if (!pointer.Inside || _weight <= 0f) return null;
+        if (!_enabled || !pointer.Inside || _weight <= 0f) return null;
         var shortSide = Math.Min(clientWidthDip, clientHeightDip);
         if (shortSide <= 0) return null;
 

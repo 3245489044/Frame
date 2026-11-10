@@ -23,6 +23,7 @@ public class PhysicsWorld
     private readonly List<BodyState> _ordered = new();
     private readonly Dictionary<int, BodyState> _map = new();
     private readonly List<PhysicsBody> _view = new();
+    private readonly List<Rect> _snapTargets = new();
 
     private double _accumulator;
     private BodyState? _dragging;
@@ -138,6 +139,26 @@ public class PhysicsWorld
         state.Body.Velocity = Vec2.Zero;
         state.SleepTimer = 0d;
         return true;
+    }
+
+    /// <summary>
+    /// 设置吸附目标槽表（真实卡位矩形，通常来自刷新快照 <c>SnapshotOf(form).Cards</c>）。
+    /// 传 null 或空表 ⇒ 清空槽表，此后**不做任何吸附**（除非显式打开
+    /// <see cref="PhysicsSettings.UseGridSnapFallback"/> 走网格兜底）。
+    /// 槽表是吸附的唯一真源：宁可松手就地停住，也不吸到布局里不存在的位置。
+    /// </summary>
+    public void SetSnapTargets(IReadOnlyList<Rect>? slots)
+    {
+        _snapTargets.Clear();
+        if (slots is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < slots.Count; i++)
+        {
+            _snapTargets.Add(slots[i]);
+        }
     }
 
     /// <summary>
@@ -593,15 +614,25 @@ public class PhysicsWorld
     }
 
     /// <summary>
-    /// 网格吸附：槽位由「世界边界左上角 + 以刚体自身宽高为步长」的规则网格生成
-    /// （不引入外部槽表，无需新增配置；槽距 = 卡宽高 ⇒ 吸附后互不重叠）。
-    /// 速度不超过 SleepSpeed 且最近槽距不超过 SnapDistance 时吸附并固定。
+    /// 吸附：默认只认 <see cref="SetSnapTargets"/> 传入的**真实卡位**。
+    /// 判据是「不吸是允许的，吸错不允许」：
+    ///   ① 速度 &gt; SleepSpeed ⇒ 不吸；
+    ///   ② 槽表非空 ⇒ 在槽表里找距离 ≤ SnapDistance 且**未被其他刚体占用**的最近槽；
+    ///      最近槽被占用时顺延到次近；都不满足 ⇒ 不吸、就地保留；
+    ///   ③ 槽表为空 ⇒ 不吸（除非 <see cref="PhysicsSettings.UseGridSnapFallback"/> 显式打开，
+    ///      此时退回「边界左上角 + 卡自身宽高」的规则网格）。
     /// </summary>
     private void TrySnap()
     {
         double snapDistance = _settings.SnapDistance;
+        if (snapDistance <= 0d)
+        {
+            return;
+        }
+
         var bounds = _settings.Bounds;
-        if (snapDistance <= 0d || bounds.Width <= 0d || bounds.Height <= 0d)
+        bool gridFallback = _settings.UseGridSnapFallback && bounds.Width > 0d && bounds.Height > 0d;
+        if (_snapTargets.Count == 0 && !gridFallback)
         {
             return;
         }
@@ -623,17 +654,7 @@ public class PhysicsWorld
                 continue;
             }
 
-            double cellWidth = body.Size.X;
-            double cellHeight = body.Size.Y;
-            double maxX = Math.Max(bounds.X, bounds.Right - cellWidth);
-            double maxY = Math.Max(bounds.Y, bounds.Bottom - cellHeight);
-
-            double slotX = NearestSlot(body.Position.X, bounds.X, cellWidth, maxX);
-            double slotY = NearestSlot(body.Position.Y, bounds.Y, cellHeight, maxY);
-
-            double deltaX = slotX - body.Position.X;
-            double deltaY = slotY - body.Position.Y;
-            if (Math.Sqrt((deltaX * deltaX) + (deltaY * deltaY)) > snapDistance)
+            if (!TryFindSnapSlot(body, snapDistance, gridFallback, out double slotX, out double slotY))
             {
                 continue;
             }
@@ -644,6 +665,99 @@ public class PhysicsWorld
             body.IsSnapped = true;
             state.SleepTimer = 0d;
         }
+    }
+
+    /// <summary>
+    /// 选槽：优先真实槽表（跳过被占用的，取最近），无槽表且允许兜底时才用网格。
+    /// </summary>
+    private bool TryFindSnapSlot(PhysicsBody body, double snapDistance, bool gridFallback, out double slotX, out double slotY)
+    {
+        slotX = 0d;
+        slotY = 0d;
+
+        if (_snapTargets.Count > 0)
+        {
+            return TryFindNearestFreeTarget(body, snapDistance, out slotX, out slotY);
+        }
+
+        var bounds = _settings.Bounds;
+        double cellWidth = body.Size.X;
+        double cellHeight = body.Size.Y;
+        double maxX = Math.Max(bounds.X, bounds.Right - cellWidth);
+        double maxY = Math.Max(bounds.Y, bounds.Bottom - cellHeight);
+
+        double candidateX = NearestSlot(body.Position.X, bounds.X, cellWidth, maxX);
+        double candidateY = NearestSlot(body.Position.Y, bounds.Y, cellHeight, maxY);
+
+        double deltaX = candidateX - body.Position.X;
+        double deltaY = candidateY - body.Position.Y;
+        if (gridFallback && Math.Sqrt((deltaX * deltaX) + (deltaY * deltaY)) <= snapDistance)
+        {
+            slotX = candidateX;
+            slotY = candidateY;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 真实槽表中找最近的空闲槽：距离超过 SnapDistance 或已被其他刚体占用的跳过；
+    /// 同距离取槽表顺序靠前者（保证确定性）。
+    /// </summary>
+    private bool TryFindNearestFreeTarget(PhysicsBody body, double snapDistance, out double slotX, out double slotY)
+    {
+        slotX = 0d;
+        slotY = 0d;
+        bool found = false;
+        double bestDistance = double.MaxValue;
+
+        for (int i = 0; i < _snapTargets.Count; i++)
+        {
+            var slot = _snapTargets[i];
+            double deltaX = slot.X - body.Position.X;
+            double deltaY = slot.Y - body.Position.Y;
+            double distance = Math.Sqrt((deltaX * deltaX) + (deltaY * deltaY));
+
+            if (distance > snapDistance || distance >= bestDistance)
+            {
+                continue;
+            }
+
+            if (IsSlotOccupied(slot, body))
+            {
+                continue;
+            }
+
+            bestDistance = distance;
+            slotX = slot.X;
+            slotY = slot.Y;
+            found = true;
+        }
+
+        return found;
+    }
+
+    /// <summary>槽位是否已被其他刚体占用（按 AABB 相交判定，0.5 px 容差滤掉贴边数值噪声）。</summary>
+    private bool IsSlotOccupied(Rect slot, PhysicsBody self)
+    {
+        for (int i = 0; i < _ordered.Count; i++)
+        {
+            var other = _ordered[i].Body;
+            if (ReferenceEquals(other, self))
+            {
+                continue;
+            }
+
+            double overlapX = Math.Min(slot.Right, other.Position.X + other.Size.X) - Math.Max(slot.X, other.Position.X);
+            double overlapY = Math.Min(slot.Bottom, other.Position.Y + other.Size.Y) - Math.Max(slot.Y, other.Position.Y);
+            if (overlapX > 0.5d && overlapY > 0.5d)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

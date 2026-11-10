@@ -823,6 +823,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "frame.pipeline.timing": {
+      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf"
+    },
     "surface.frame.host_deferred": {
       "template": "[表面] 帧宿主延迟装配 — window={window}, type={type}, name={name}, reason={reason}",
       "level": "Debug",

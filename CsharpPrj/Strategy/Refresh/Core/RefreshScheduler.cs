@@ -235,7 +235,12 @@ namespace Strategy.Refresh.Core
                 }
 
                 Interlocked.Increment(ref _pushes);
-                var ok = await _pushOnce(scopes, CancellationToken.None).ConfigureAwait(false);
+                bool ok;
+                // 把本拍车道显式带进推送链路（AsyncLocal）：下游渲染/诊断可回答「谁触发的标脏」。
+                using (RefreshCycleContext.Enter(trigger))
+                {
+                    ok = await _pushOnce(scopes, CancellationToken.None).ConfigureAwait(false);
+                }
                 ReportIfChanged(ok);
 
                 if (!ok)
@@ -427,7 +432,11 @@ namespace Strategy.Refresh.Core
         public async Task<bool> PushOnceAsync(CancellationToken ct = default)
         {
             Interlocked.Increment(ref _pushes);
-            var ok = await _pushOnce(null, ct).ConfigureAwait(false);
+            bool ok;
+            using (RefreshCycleContext.Enter(RefreshTrigger.Manual))
+            {
+                ok = await _pushOnce(null, ct).ConfigureAwait(false);
+            }
             ReportIfChanged(ok);
             if (!ok) MarkDirty();
             return ok;
@@ -480,6 +489,41 @@ namespace Strategy.Refresh.Core
             }
             DisableIdlePolling();
             Stop();
+        }
+    }
+
+    /// <summary>
+    /// 刷新周期上下文（AsyncLocal）：把本拍车道带到下游，不修改 <see cref="RefreshRequest"/> 契约。
+    /// <para>只回答「谁触发的这一拍」（Change / Heartbeat / Fallback / Manual）；脏源（pointer/light/layout）
+    /// 仍由 <see cref="RefreshRequest.Scopes"/> 携带。</para>
+    /// </summary>
+    public static class RefreshCycleContext
+    {
+        private static readonly AsyncLocal<RefreshTrigger?> Lane = new();
+
+        /// <summary>本拍车道（无上下文 ⇒ null）。</summary>
+        public static RefreshTrigger? Trigger => Lane.Value;
+
+        /// <summary>进入本拍上下文；已有上下文不覆盖（外层真实车道优先）。</summary>
+        public static IDisposable Enter(RefreshTrigger trigger)
+        {
+            if (Lane.Value is not null) return EmptyScope.Instance;
+            Lane.Value = trigger;
+            return new Scope();
+        }
+
+        private sealed class Scope : IDisposable
+        {
+            public void Dispose() => Lane.Value = null;
+        }
+
+        private sealed class EmptyScope : IDisposable
+        {
+            internal static readonly EmptyScope Instance = new();
+
+            public void Dispose()
+            {
+            }
         }
     }
 }

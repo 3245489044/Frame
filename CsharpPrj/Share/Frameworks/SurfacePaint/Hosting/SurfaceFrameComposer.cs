@@ -30,8 +30,9 @@ public sealed class SurfaceFrameComposer
     private long _generation;
 
     /// <summary>
-    /// 每卡上次落盘的裁片签名：仅当 (crop, lower 数, degraded) 变化时才再打一条。
+    /// 每卡上次的裁片签名，仅用于判断本帧是否变化。
     /// **不含 version** —— version 是逐帧自增的单调计数，放进签名会让"每帧全量重打"永远成立。
+    /// 签名变化不再逐卡落盘：正常变化折入帧末 summary，只有异常（裁片降级/无面/叠入失败）才逐卡落盘。
     /// </summary>
     private readonly Dictionary<(string Window, string Card), (int X, int Y, int W, int H, int LowerCount, string Degraded)>
         _lastLayerLog = new();
@@ -41,7 +42,6 @@ public sealed class SurfaceFrameComposer
         _lastComposedSignature;
 
     private long _lastComposedLogMs;
-    private long _lastLayerSummaryMs;
 
     private static long _layerLinesEmitted;
     private static long _layerLinesFolded;
@@ -54,6 +54,20 @@ public sealed class SurfaceFrameComposer
 
     private static long _composeCalls;
     private static long _composeSkips;
+
+    // ---- 引擎批量通道（默认开；SURFACE_ENGINE_BATCH=0/false/off 关闭）----
+    // 仅「本帧无分层累加器」时生效：此时 20 卡共用同一背景、卡间无像素依赖，可合并成 1 次跨边界调用。
+    // 分层生效（累加器非空）⇒ 卡 N 的裁片依赖卡 N−1 的面 ⇒ 必须逐卡；批量入口仍存在但每次只装 1 卡，
+    // 只剩「命名段复用」收益，调用次数回落到 20（不是通用 20→1 优化）。
+    private static readonly bool EngineBatchEnabled = ReadEngineBatchSwitch();
+    private static long _batchFrames;
+    private static long _batchBatchCards;
+
+    /// <summary>本进程走批量通道的帧数（验收：分层关时应 ≈ 合成帧数）。</summary>
+    public static long BatchFrames => Interlocked.Read(ref _batchFrames);
+
+    /// <summary>本进程经批量通道提交的卡片数。</summary>
+    public static long BatchBatchCards => Interlocked.Read(ref _batchBatchCards);
 
     /// <summary>本进程实际执行完整合成的次数（被前置闸跳过的帧不计）。</summary>
     public static long ComposeCalls => Interlocked.Read(ref _composeCalls);
@@ -77,6 +91,16 @@ public sealed class SurfaceFrameComposer
                && (raw.Equals("1", StringComparison.OrdinalIgnoreCase)
                    || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
                    || raw.Equals("on", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>批量通道开关：默认**开**（缺失批端口 ⇒ 逐卡；单卡失败 ⇒ CPU 回退；仅无分层帧生效）。</summary>
+    private static bool ReadEngineBatchSwitch()
+    {
+        var raw = Environment.GetEnvironmentVariable("SURFACE_ENGINE_BATCH");
+        if (string.IsNullOrEmpty(raw)) return true;
+        return !(raw.Equals("0", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("off", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>本进程累计实际落盘的 `surface.backdrop.layer` 行数（削减验收用；日志自身不能当证据）。</summary>
@@ -167,6 +191,14 @@ public sealed class SurfaceFrameComposer
         var layerEmitted = 0;
         var layerFolded = 0;
         var layerVersion = 0L;
+        // 批量通道的挂起卡（仅「无分层累加器」时非空）：这 20 卡共用同一背景、彼此无像素依赖，
+        // 可合并成 1 次跨边界调用；分层生效时保持逐卡（卡 N 的裁片依赖卡 N−1 的面）。
+        var pendingBatch = EngineBatchEnabled
+                           && composite is null
+                           && backend.Kind == SurfaceBackendKind.Engine
+                           && ordered.Count > 1
+            ? new List<PendingCard>(ordered.Count)
+            : null;
         try
         {
             foreach (var card in ordered)
@@ -190,13 +222,18 @@ public sealed class SurfaceFrameComposer
 
                 // 渲染前裁「下层已叠入」的区域作本卡 backdrop；任何失败 ⇒ 退回窗口级背景（现状行为）。
                 var lease = CropLayered(composite, card, material, input, diagnostics, out var cropDegraded);
+                var lowerBefore = 0;
+                var crop = Array.Empty<int>();
+                var layerVersionOfCard = 0L;
+                var layerChanged = false;
                 if (layered)
                 {
-                    var crop = lease is null
+                    lowerBefore = lowerKeys.Count;
+                    crop = lease is null
                         ? Array.Empty<int>()
                         : new[] { lease.CropBounds.X, lease.CropBounds.Y, lease.CropBounds.Width, lease.CropBounds.Height };
-                    var version = lease?.Frame.Version ?? 0L;
-                    layerVersion = version;
+                    layerVersionOfCard = lease?.Frame.Version ?? 0L;
+                    layerVersion = layerVersionOfCard;
                     var signature = (X: crop.Length > 0 ? crop[0] : 0,
                                      Y: crop.Length > 0 ? crop[1] : 0,
                                      W: crop.Length > 0 ? crop[2] : 0,
@@ -204,36 +241,22 @@ public sealed class SurfaceFrameComposer
                                      LowerCount: lowerKeys.Count,
                                      Degraded: cropDegraded);
 
-                    // A1：同值不重打 —— 仅当 (crop, lower 数, degraded) 变化时才落盘；
-                    // 未变化的次数进帧末汇总，`lowerNonEmpty` 保留「累积是否生效」这个唯一信号。
-                    if (!_lastLayerLog.TryGetValue((input.WindowId, card.Key), out var previous) || !previous.Equals(signature))
-                    {
-                        _lastLayerLog[(input.WindowId, card.Key)] = signature;
-                        layerEmitted++;
-                        layerVersion = version;
-                        Interlocked.Increment(ref _layerLinesEmitted);
-                        _log.Write("surface.backdrop.layer", new
-                        {
-                            window = input.WindowId,
-                            card = card.Key,
-                            depth = entry.Depth,
-                            crop,
-                            version,
-                            lower = lowerKeys.ToArray(),
-                            lowerNonEmpty = lowerKeys.Count,
-                            degraded = cropDegraded,
-                        });
-                    }
-                    else
-                    {
-                        layerFolded++;
-                        Interlocked.Increment(ref _layerLinesFolded);
-                    }
+                    // 正常变化不逐卡落盘：折叠进帧末 summary；异常卡在渲染后单独落盘以定位具体卡。
+                    layerChanged = !_lastLayerLog.TryGetValue((input.WindowId, card.Key), out var previous)
+                                   || !previous.Equals(signature);
+                    if (layerChanged) _lastLayerLog[(input.WindowId, card.Key)] = signature;
                 }
 
                 var request = new SurfaceBackendRequest(
                     card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
                     lease?.Frame ?? input.Backdrop);
+
+                // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
+                if (pendingBatch is not null)
+                {
+                    pendingBatch.Add(new PendingCard(card, entry, cardLight, material, request));
+                    continue;
+                }
 
                 Bitmap? face = null;
                 string reason = string.Empty;
@@ -276,20 +299,11 @@ public sealed class SurfaceFrameComposer
                     diagnostics.Add("card-face-missing:" + card.Key + ":" + reason);
                 }
 
-                var cardFace = new SurfaceCardFace(
-                    card.Key,
-                    card.BoundsDip,
-                    material?.MaterialId ?? entry.MaterialSlot,
-                    material is null ? entry.MaterialSlot : SurfacePaintSession.FingerprintOf(material),
-                    entry.Role,
-                    entry.Depth,
-                    face,
-                    Owned: face is not null && renderedKind == SurfaceBackendKind.Cpu,
-                    Inherited: false,
-                    Fingerprint: FaceFingerprint(card, entry, cardLight, material));
+                var cardFace = BuildCardFace(card, entry, cardLight, material, face, renderedKind);
                 faces[card.Key] = cardFace;
 
                 // 渲染后叠入（无面 ⇒ 该层留缺口，其余层照常）。
+                var putSucceeded = false;
                 if (composite is not null)
                 {
                     if (face is null)
@@ -298,9 +312,46 @@ public sealed class SurfaceFrameComposer
                     }
                     else if (PutLayered(composite, cardFace, diagnostics))
                     {
+                        putSucceeded = true;
                         lowerKeys.Add(card.Key);
                     }
                 }
+
+                if (layered)
+                {
+                    // 正常变化只进帧末 summary；异常（裁片降级 / 无面 / 叠入失败）**不看签名是否变化**
+                    // 都逐卡落盘：异常帧必须能定位到具体卡，哪怕它已连续多帧保持同一签名。
+                    var abnormal = cropDegraded.Length > 0 || face is null || (composite is not null && !putSucceeded);
+                    if (abnormal)
+                    {
+                        layerEmitted++;
+                        Interlocked.Increment(ref _layerLinesEmitted);
+                        var lower = new string[lowerBefore];
+                        for (var i = 0; i < lowerBefore; i++) lower[i] = lowerKeys[i];
+                        _log.Write("surface.backdrop.layer", new
+                        {
+                            window = input.WindowId,
+                            card = card.Key,
+                            depth = entry.Depth,
+                            crop,
+                            version = layerVersionOfCard,
+                            lower,
+                            lowerNonEmpty = lowerBefore,
+                            degraded = cropDegraded,
+                        });
+                    }
+                    else
+                    {
+                        layerFolded++;
+                        Interlocked.Increment(ref _layerLinesFolded);
+                    }
+                }
+            }
+
+            // 一次性批量产面：失败按卡归因并逐卡 CPU 回退（不整批失败）。
+            if (pendingBatch is { Count: > 0 })
+            {
+                FlushBatch(pendingBatch, backend, faces, diagnostics);
             }
         }
         finally
@@ -328,25 +379,20 @@ public sealed class SurfaceFrameComposer
                           && engineBackend.Status.IsReady,
         };
 
-        // A1 汇总：把本帧「多少卡变了 / 多少卡同值被折掉 / 累积是否生效」压成一条。
-        // 有变化必打；无变化时按 1s 兜底（保证 `lowerNonEmpty` 这个唯一信号不会因为没人变而消失）。
+        // 帧末一条 summary：逐卡行退出热路径后，本帧的变化/折叠/累积效果全部由这一条承载。
+        // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`unchanged` = 被折叠的卡数（同值 + 正常变化）。
         if (layered)
         {
-            var nowMs = Environment.TickCount64;
-            if (layerEmitted > 0 || nowMs - _lastLayerSummaryMs >= 1000)
+            _log.Write("surface.backdrop.layer.summary", new
             {
-                _lastLayerSummaryMs = nowMs;
-                _log.Write("surface.backdrop.layer.summary", new
-                {
-                    window = input.WindowId,
-                    frame = generation,
-                    version = layerVersion,
-                    cards = ordered.Count,
-                    emitted = layerEmitted,
-                    unchanged = layerFolded,
-                    lowerNonEmpty = lowerKeys.Count,
-                });
-            }
+                window = input.WindowId,
+                frame = generation,
+                version = layerVersion,
+                cards = ordered.Count,
+                emitted = layerEmitted,
+                unchanged = layerFolded,
+                lowerNonEmpty = lowerKeys.Count,
+            });
         }
 
         // A2 采样：首 3 帧必打；可见化字段（glass/quality/blur/backend/engineReady/ambient/degradations）
@@ -555,6 +601,84 @@ public sealed class SurfaceFrameComposer
     }
 
     private static string Fmt(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
+
+    /// <summary>批量通道的挂起卡（渲染上下文；仅无分层帧使用，裁片恒为 null）。</summary>
+    private readonly record struct PendingCard(
+        SurfaceCardGeometry Card,
+        SurfaceDecorEntry Entry,
+        SurfaceLightState? CardLight,
+        ResolvedMaterial? Material,
+        SurfaceBackendRequest Request);
+
+    /// <summary>产单卡面（单卡与批量共用同一构造，避免指纹/所有权口径漂移）。</summary>
+    private static SurfaceCardFace BuildCardFace(
+        SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? cardLight,
+        ResolvedMaterial? material, Bitmap? face, SurfaceBackendKind renderedKind)
+        => new(
+            card.Key,
+            card.BoundsDip,
+            material?.MaterialId ?? entry.MaterialSlot,
+            material is null ? entry.MaterialSlot : SurfacePaintSession.FingerprintOf(material),
+            entry.Role,
+            entry.Depth,
+            face,
+            Owned: face is not null && renderedKind == SurfaceBackendKind.Cpu,
+            Inherited: false,
+            Fingerprint: FaceFingerprint(card, entry, cardLight, material));
+
+    /// <summary>
+    /// 批量产面：一次跨边界调用 + 逐卡归因 + 逐卡 CPU 回退。
+    /// <para>前置条件：调用方已确认本帧无分层累加器（卡间无像素依赖），因此不需要裁片、叠入与层日志。</para>
+    /// </summary>
+    private void FlushBatch(
+        List<PendingCard> pending, ISurfaceRenderBackend backend,
+        Dictionary<string, SurfaceCardFace> faces, List<string> diagnostics)
+    {
+        var count = pending.Count;
+        var requests = new SurfaceBackendRequest[count];
+        for (var i = 0; i < count; i++) requests[i] = pending[i].Request;
+
+        var bitmaps = new Bitmap?[count];
+        var reasons = new string[count];
+        backend.TryRenderMany(requests, bitmaps, reasons);
+
+        for (var i = 0; i < count; i++)
+        {
+            var item = pending[i];
+            var face = bitmaps[i];
+            var reason = reasons[i] ?? string.Empty;
+            var rendered = face is not null;
+            var renderedKind = backend.Kind;
+
+            // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
+            if (!rendered && backend.Kind != SurfaceBackendKind.Cpu)
+            {
+                var cpu = _backends[SurfaceBackendKind.Cpu];
+                if (cpu.TryRender(item.Request, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                {
+                    face = cpuFace;
+                    rendered = true;
+                    renderedKind = SurfaceBackendKind.Cpu;
+                    diagnostics.Add("card-face-fallback:" + item.Card.Key);
+                }
+                else
+                {
+                    reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
+                }
+            }
+
+            if (!rendered || face is null)
+            {
+                // 必须能定位到「第几张卡、什么原因」。
+                diagnostics.Add("card-face-missing:" + item.Card.Key + ":" + reason);
+            }
+
+            faces[item.Card.Key] = BuildCardFace(item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind);
+        }
+
+        Interlocked.Increment(ref _batchFrames);
+        Interlocked.Add(ref _batchBatchCards, count);
+    }
 
     /// <summary>层序真值：装饰条目父链深度优先，采集期 <c>DepthHint</c> 兜底（两者一致时无差异）。</summary>
     private static int DepthOf(SurfaceGatherFrame gather, SurfaceCardGeometry card)

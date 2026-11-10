@@ -51,8 +51,10 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
 
     private static readonly object StatusGate = new();
     private static Func<string, string>? _port;
+    private static Func<string, string>? _batchPort;
     private static PortStatus _status = PortStatus.Missing(PortKind.Engine, SurfaceReasonCode.Of(SurfaceReason.PortMissing));
     private static long _checkedAt = long.MinValue / 2;
+    private static long _lastBatchFallbackLogMs;
 
     /// <inheritdoc />
     public PortStatus Status
@@ -89,6 +91,86 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         }
     }
 
+    /// <summary>
+    /// 批量渲染：优先走 <c>Engine_SurfaceFrameBatch</c>（一次调用多卡）；
+    /// 批量函数未注册 ⇒ **自动回落**逐卡 <see cref="TryRender"/>（行为与批量路径未引入时一致）。
+    /// </summary>
+    public void TryRenderMany(
+        System.Collections.Generic.IReadOnlyList<EngineSurfaceRequest> requests,
+        EngineSurfaceFrame?[] frames, string[] reasons)
+    {
+        EnsureResolved();
+        if (!_status.IsReady || _port is null)
+        {
+            var missing = string.IsNullOrEmpty(_status.Reason)
+                ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
+                : _status.Reason;
+            for (var i = 0; i < requests.Count; i++) reasons[i] = missing;
+            return;
+        }
+
+        if (_batchPort is not null)
+        {
+            try
+            {
+                var results = EngineSurfaceBridge.TryRenderMany(_batchPort, requests, out var batchReasons);
+                for (var i = 0; i < requests.Count; i++)
+                {
+                    frames[i] = results[i];
+                    reasons[i] = batchReasons[i];
+                }
+
+                return;
+            }
+            catch (Exception ex)
+            {
+                // 批量通道异常不拖垮整帧：整批退回逐卡（逐卡再各自归因）。
+                var reason = SurfaceReasonCode.Of(SurfaceReason.PortCallException) + ":" + ex.GetType().Name;
+                LogBatchFallback(reason);
+                for (var i = 0; i < requests.Count; i++) reasons[i] = reason;
+                for (var i = 0; i < requests.Count; i++)
+                {
+                    if (TryRender(requests[i], out var frame, out var singleReason))
+                    {
+                        frames[i] = frame;
+                        reasons[i] = string.Empty;
+                    }
+                    else
+                    {
+                        frames[i] = null;
+                        reasons[i] = string.IsNullOrEmpty(singleReason) ? reason : singleReason;
+                    }
+                }
+
+                return;
+            }
+        }
+
+        LogBatchFallback("batch-port-missing");
+        for (var i = 0; i < requests.Count; i++)
+        {
+            if (TryRender(requests[i], out var frame, out var singleReason))
+            {
+                frames[i] = frame;
+                reasons[i] = string.Empty;
+            }
+            else
+            {
+                frames[i] = null;
+                reasons[i] = singleReason;
+            }
+        }
+    }
+
+    /// <summary>批量通道不可用的低频可见化（≥5s 一条，不逐帧刷屏）。</summary>
+    private static void LogBatchFallback(string reason)
+    {
+        var now = Environment.TickCount64;
+        if (now - System.Threading.Volatile.Read(ref _lastBatchFallbackLogMs) < 5000) return;
+        System.Threading.Volatile.Write(ref _lastBatchFallbackLogMs, now);
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log("engine.batch.fallback", new { reason });
+    }
+
     /// <summary>解析端口一次（5s 复检）；缺失 ⇒ <see cref="PortReadiness.Missing"/>，不冒充可调用。</summary>
     private static void EnsureResolved()
     {
@@ -98,6 +180,7 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         {
             if (now - _checkedAt < StatusRefreshMs) return;
             _port = TryPort(out var port) ? port : null;
+            _batchPort = _port is null ? null : TryPortByKey("Engine_SurfaceFrameBatch");
             _status = _port is null
                 ? PortStatus.Missing(PortKind.Engine, SurfaceReasonCode.Of(SurfaceReason.PortMissing))
                 : PortStatus.Ready(PortKind.Engine);
@@ -112,6 +195,12 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         if (!registry.TryGetDelegate("Engine_SurfaceFrame", out var function)) return false;
         port = function as Func<string, string>;
         return port is not null;
+    }
+
+    private static Func<string, string>? TryPortByKey(string key)
+    {
+        if (RegistryCoordinator.Registry is not ITrConfigRegistry registry) return null;
+        return registry.TryGetDelegate(key, out var function) ? function as Func<string, string> : null;
     }
 }
 

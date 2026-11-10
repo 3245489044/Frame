@@ -93,6 +93,8 @@ public sealed class SurfaceBackdropField : IBackdropField
 
     internal static void NoteCopyBytes(long bytes) => Interlocked.Add(ref _copiedBytes, bytes);
 
+    internal static void NoteViewEvaluation() => Interlocked.Increment(ref _viewEvaluations);
+
     /// <summary>清空诊断计数器（测试/对照用）。</summary>
     public static void ResetDiagnosticCounters()
     {
@@ -181,6 +183,8 @@ public sealed class SurfaceBackdropField : IBackdropField
                 graphics.DrawImageUnscaled(source, destination.X, destination.Y);
             }
 
+            // 同口径：把"写入时的卡面拷贝"也计入场侧拷贝字节（旧实现不计，导致与稀疏后端不可比）。
+            NoteCopyBytes((long)source.Width * source.Height * 4);
             Interlocked.Increment(ref _writes);
             Interlocked.Increment(ref _version);
             return true;

@@ -28,6 +28,9 @@ public static class SurfaceFrameContract
     /// <summary>单帧绘制项上限。</summary>
     public const int MaxItems = 8192;
 
+    /// <summary>单批最多卡片数（更长的帧由调用方拆批，保证每帧 1–3 次跨边界调用）。</summary>
+    public const int MaxBatchCards = 32;
+
     /// <summary>单边像素上限。</summary>
     public const int MaxDimension = 8192;
 

@@ -173,18 +173,28 @@ public static class CssSurfaceProjector
     /// <summary>运行时光态 → <c>--sl-*</c>（与采样入口共用同一套字段，不做光数学）。</summary>
     private static List<KeyValuePair<string, string>> LightVariables(SurfaceLightState state)
     {
-        var angle = (int)Math.Round(state.Angle);
-        var specular = Math.Clamp(state.Specular, 0f, 1f);
-        var sheenAlpha = (int)Math.Round(255 * (0.25 + 0.75 * specular));
-        var sheenTint = unchecked((sheenAlpha << 24) | (state.TintArgb & 0x00FFFFFF));
+        // 载体换算单源：CSS 角由 SurfaceShadingMath.ToCssAngle 产出（禁止直接写数学角）。
+        var angle = (int)Math.Round(SurfaceShadingMath.ToCssAngle(state.Angle));
+        var gain = SurfaceShadingMath.SheenGain(state.Specular);
+        var sheenAlpha = (int)Math.Round(255 * gain);
+        var tint = LightColor(state.TintArgb, state);
+        var sheenTint = unchecked((sheenAlpha << 24) | (tint & 0x00FFFFFF));
         var iridAngle = (int)Math.Round(Math.Clamp(state.IridescencePhase, 0f, 1f) * 360) % 360;
         return new List<KeyValuePair<string, string>>
         {
             Pair("--sl-angle", $"{CssValue.Deg(angle)}deg"),
             Pair("--sl-tint", SurfaceColor.ToCssHexCompact(sheenTint)),
+            Pair("--sl-sheen", CssValue.Ratio(gain)),
+            Pair("--sl-shade", CssValue.Ratio(Math.Clamp(state.Shade, 0f, 1f))),
             Pair("--sl-irid-angle", $"{CssValue.Deg(iridAngle)}deg"),
         };
     }
+
+    /// <summary>高光色（两载体同一公式）：GDI 用 <see cref="SurfaceShadingMath.LitColor"/>，CSS 复用同一结果。</summary>
+    private static int LightColor(int argb, SurfaceLightState? light)
+        => light is { HasValue: true } state
+            ? SurfaceShadingMath.LitColor(argb, state.Warmth, state.TintArgb, hasLight: true)
+            : argb;
 
     /// <summary>单个材质 → 声明列表（阴影/背景多值合并；边框走 BorderSpec）。</summary>
     private static List<KeyValuePair<string, string>> MaterialToCss(
@@ -372,7 +382,8 @@ public static class CssSurfaceProjector
                     // 注意：峰值（亮度）同源；颜色仍有一档差异 —— GDI+ 的 PaintSpotHighlight 会再叠 LitColor
                     // 的 15% 光照 tint，CSS 侧只叠 alpha、不混 tint。这是**已知不对称**，别当成同色。
                     var peak = SurfaceLightState.SheenAlpha(90f, sheen.Strength, lit.Specular, lit.Shade);
-                    declarations.Add(Pair("--sl-spot-color", SurfaceColor.ToCssHexCompact((peak << 24) | (sheen.Argb & 0x00FFFFFF))));
+                    var peakColor = LightColor(sheen.Argb, lit);
+                    declarations.Add(Pair("--sl-spot-color", SurfaceColor.ToCssHexCompact((peak << 24) | (peakColor & 0x00FFFFFF))));
                 }
 
                 var spotShape = "circle var(--sl-spot-r, 22vmin) at var(--sl-anchor-x, 50%) var(--sl-anchor-y, 30%)";
@@ -395,8 +406,9 @@ public static class CssSurfaceProjector
                     {
                         declarations.Add(Pair("--sl-pointer-r",
                             CssValue.Px(pointerRadius * spotRadiusFactor)));
+                        var pointerColor = LightColor(sheen.Argb, pointerLight);
                         declarations.Add(Pair("--sl-pointer-color",
-                            SurfaceColor.ToCssHexCompact((pointerPeak << 24) | (sheen.Argb & 0x00FFFFFF))));
+                            SurfaceColor.ToCssHexCompact((pointerPeak << 24) | (pointerColor & 0x00FFFFFF))));
                         // 默认把圆心放到视口外：页面尚未收到 mouseMove 时不显示指针光。
                         backgrounds.Add(
                             "radial-gradient(circle var(--sl-pointer-r, 22vmin) at " +
@@ -414,12 +426,13 @@ public static class CssSurfaceProjector
                 {
                     var bandPeak = SurfaceLightState.SheenAlpha(
                         90f, sheen.Strength, bandLight.Specular, bandLight.Shade);
+                    var bandColor = LightColor(sheen.Argb, bandLight);
                     declarations.Add(Pair(
-                        "--sl-tint", SurfaceColor.ToCssHexCompact((bandPeak << 24) | (sheen.Argb & 0x00FFFFFF))));
+                        "--sl-tint", SurfaceColor.ToCssHexCompact((bandPeak << 24) | (bandColor & 0x00FFFFFF))));
                 }
 
                 backgrounds.Add(
-                    $"linear-gradient(var(--sl-angle, {CssValue.Deg(sheen.Angle)}deg), transparent 40%, var(--sl-tint, {SurfaceColor.ToCssHexCompact(sheen.Argb)}) 50%, transparent 60%)");
+                    $"linear-gradient(var(--sl-angle, {CssValue.Deg(SurfaceShadingMath.ToCssAngle(sheen.Angle))}deg), transparent 40%, var(--sl-tint, {SurfaceColor.ToCssHexCompact(LightColor(sheen.Argb, light))}) 50%, transparent 60%)");
                 backgroundAttachments.Add("scroll");
             }
         }

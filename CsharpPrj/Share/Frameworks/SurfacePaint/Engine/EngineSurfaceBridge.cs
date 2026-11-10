@@ -43,7 +43,7 @@ public sealed record EngineSurfaceFrame(
 }
 
 /// <summary>跨 ALC 端口桥：控制面 JSON + 数据面共享内存。</summary>
-public static class EngineSurfaceBridge
+public static partial class EngineSurfaceBridge
 {
     private static int _sequence;
 
@@ -99,11 +99,15 @@ public static class EngineSurfaceBridge
             var pixelsShm = ReadPixelsShm(root);
             if (!ok || !string.IsNullOrEmpty(degraded) || string.IsNullOrEmpty(pixelsShm))
             {
+                // degraded 是分类码（engine-error / device-lost …），reason 是明细（异常类型/消息）。
+                // 两者都要保留：只留分类码会把真实异常吞掉，导致根因不可见。
                 reason = string.IsNullOrEmpty(degraded)
                     ? (string.IsNullOrEmpty(responseReason)
                         ? SurfaceReasonCode.Of(SurfaceReason.NoPixels)
                         : responseReason)
-                    : degraded;
+                    : (string.IsNullOrEmpty(responseReason) || responseReason == degraded
+                        ? degraded
+                        : degraded + "|" + responseReason);
                 return null;
             }
 
@@ -189,6 +193,17 @@ public static class EngineSurfaceBridge
         builder.Append(",\"itemsShm\":\"").Append(Escape(itemsShm)).Append('"');
         builder.Append(",\"itemCount\":").Append(itemCount);
 
+        AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
+        AppendLightField(builder, light);
+        builder.Append('}');
+        return builder.ToString();
+    }
+
+    /// <summary>背景段（单卡与批量共用同一序列化，禁两处漂移）。</summary>
+    private static void AppendBackdropField(
+        StringBuilder builder, EngineSurfaceRequest request,
+        string textureShm, int textureWidth, int textureHeight)
+    {
         if (request.Backdrop is { Available: true } backdrop && !string.IsNullOrEmpty(textureShm))
         {
             builder.Append(",\"backdrop\":{\"transport\":\"shm\",\"shm\":\"").Append(Escape(textureShm)).Append('"');
@@ -210,7 +225,11 @@ public static class EngineSurfaceBridge
         {
             builder.Append(",\"backdrop\":{\"available\":false,\"reason\":\"backdrop-unavailable\"}");
         }
+    }
 
+    /// <summary>整帧光段（单卡与批量共用同一序列化）。</summary>
+    private static void AppendLightField(StringBuilder builder, SurfaceFrameLightData light)
+    {
         builder.Append(",\"light\":{\"dirX\":").Append(light.DirectionX.ToString("F4", CultureInfo.InvariantCulture));
         builder.Append(",\"dirY\":").Append(light.DirectionY.ToString("F4", CultureInfo.InvariantCulture));
         builder.Append(",\"dirZ\":").Append(light.DirectionZ.ToString("F4", CultureInfo.InvariantCulture));
@@ -222,8 +241,7 @@ public static class EngineSurfaceBridge
         builder.Append(",\"spotY\":").Append(light.SpotLocalY.ToString("F2", CultureInfo.InvariantCulture));
         builder.Append(",\"spotRadius\":").Append(light.SpotRadiusDips.ToString("F2", CultureInfo.InvariantCulture));
         builder.Append(",\"shade\":").Append(light.Shade.ToString("F3", CultureInfo.InvariantCulture));
-        builder.Append("}}");
-        return builder.ToString();
+        builder.Append('}');
     }
 
     private static MemoryMappedFile WriteItems(IReadOnlyList<SurfaceDrawItem> items, out string name)
@@ -447,7 +465,7 @@ public static class EngineSurfaceBridge
         if (now - last < 1000) return;
         if (Interlocked.CompareExchange(ref _lastTextureLogMs, now, last) != last) return;
 
-        SurfaceCompatLog.Log("surface.texture.publish", new
+        SurfaceCompatLog.Log("engine.texture.publish", new
         {
             created = Interlocked.Exchange(ref _publishedSections, 0),
             reused = Interlocked.Exchange(ref _reusedSections, 0),

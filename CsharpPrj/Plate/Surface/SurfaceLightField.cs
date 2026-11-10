@@ -29,6 +29,12 @@ public readonly record struct SurfaceLightDirection(float X, float Y, float Z)
 /// <summary>帧覆盖的 UI 空间（屏幕 DIP；x 向右、y 向下）。</summary>
 public readonly record struct SurfaceLightCoverage(float X, float Y, float Width, float Height)
 {
+    /// <summary>
+    /// 宿主窗口覆盖区（屏幕 DIP）：HTML/GDI/引擎唯一取值入口，禁止各载体自行拼坐标。
+    /// </summary>
+    public static SurfaceLightCoverage FromHost(double x, double y, double width, double height)
+        => new((float)x, (float)y, (float)Math.Max(0d, width), (float)Math.Max(0d, height));
+
     /// <summary>单点覆盖退化保护（宽/高 ≤0 时按中心点求值）。</summary>
     public float UnitX(float x) => Width <= 1e-6f ? 0.5f : Math.Clamp((x - X) / Width, 0f, 1f);
 
@@ -239,6 +245,10 @@ public readonly record struct SurfaceLightSample(
     long Signature,
     string CacheToken)
 {
+    /// <summary>该处环境强度（0..1；与太阳项分离，载体不再各自硬编码）。</summary>
+    /// <remarks>默认值与 <c>SurfaceShadingMath.AmbientBase</c> 同值；本工程 BCL-only 不引用数学库，采样时总由帧显式覆盖。</remarks>
+    public float Ambient { get; init; } = 0.18f;
+
     /// <summary>该处矩阵镜面权重（0..1）：载体按它调制高光/边缘光强度，不再另定人工 strength。</summary>
     public float Specular { get; init; } = 1f;
 
@@ -335,8 +345,9 @@ public static class SurfaceLightPort
         var direction = new SurfaceLightDirection(dirX, dirY, dirZ).Normalized();
         if (direction == SurfaceLightDirection.Empty) direction = frame.Sun;
 
+        // 环境光只在本帧的 Ambient 字段出现一次（载体按同一份值合成）；强度只保留太阳项。
         var intensity = Math.Clamp(
-            frame.SunIntensity * (0.35f + 0.65f * specular) + frame.Ambient * 0.15f,
+            frame.SunIntensity * (0.35f + 0.65f * specular),
             0.15f, 1.25f);
         var warmth = Math.Clamp(frame.Warmth + (1f - transmission) * 0.15f, 0f, 1f);
 
@@ -416,6 +427,7 @@ public static class SurfaceLightPort
             Signature: stableSignature,
             CacheToken: token)
         {
+            Ambient = frame.Ambient,
             Specular = specular,
             Anchor = anchor,
             SpotLocalX = spotLocalX,

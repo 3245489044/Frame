@@ -23,6 +23,28 @@ public static class SurfaceShadingMath
     /// <summary>环境色混合权重（GDI+ 路径的 tint 偏置）。</summary>
     public const float TintMix = 0.15f;
 
+    /// <summary>默认环境强度（帧未给出时使用；载体不再各自硬编码 0.18）。</summary>
+    public const float AmbientBase = 0.18f;
+
+    /// <summary>
+    /// 数学角（0=右、90=上、逆时针）→ GDI 角（0=右、90=下、顺时针）。
+    /// <para>载体换算唯一入口：GDI 侧禁止直接使用 <c>SurfaceLightState.Angle</c>。</para>
+    /// </summary>
+    public static float ToGdiAngle(float mathAngle) => WrapDegrees(360f - mathAngle);
+
+    /// <summary>
+    /// 数学角 → CSS 角（0=上、90=右、顺时针）。
+    /// <para>载体换算唯一入口：CSS 侧禁止直接使用 <c>SurfaceLightState.Angle</c>。</para>
+    /// </summary>
+    public static float ToCssAngle(float mathAngle) => WrapDegrees(90f - mathAngle);
+
+    /// <summary>角度归一化到 [0,360)。</summary>
+    public static float WrapDegrees(float degrees)
+    {
+        var wrapped = degrees % 360f;
+        return wrapped < 0f ? wrapped + 360f : wrapped;
+    }
+
     /// <summary>RGB → HSV 色相（0..360；两载体环基色的同一取值口径）。</summary>
     public static float HueOf(int argb)
     {

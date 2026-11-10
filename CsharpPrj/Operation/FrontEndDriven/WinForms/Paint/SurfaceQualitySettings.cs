@@ -29,6 +29,9 @@ internal static class SurfaceQualitySettings
     internal const string KeyRadial = "radial";
     internal const string KeyEdge = "edge";
 
+    /// <summary>鼠标光源开关（与 ambient/radial/edge 同一处持久化；未记录 ⇒ 开启）。</summary>
+    internal const string KeyPointer = "pointer";
+
     /// <summary>已持久化的覆盖项（null = 未设置，走声明缺省）。档位不在此列：它是切档请求，不是装配覆盖。</summary>
     internal sealed record Values(
         bool? EngineEnabled,
@@ -36,9 +39,10 @@ internal static class SurfaceQualitySettings
         GlassTier? Tier,
         bool? AmbientEnabled,
         float? RadialAlpha,
-        float? EdgeWidth)
+        float? EdgeWidth,
+        bool? PointerEnabled)
     {
-        internal static readonly Values Empty = new(null, null, null, null, null, null);
+        internal static readonly Values Empty = new(null, null, null, null, null, null, null);
     }
 
     /// <summary>
@@ -125,7 +129,8 @@ internal static class SurfaceQualitySettings
             Tier: ParseTier(Get(KeyTier)),
             AmbientEnabled: ParseBool(Get(KeyAmbient)),
             RadialAlpha: ParseFloat(Get(KeyRadial)),
-            EdgeWidth: ParseFloat(Get(KeyEdge)));
+            EdgeWidth: ParseFloat(Get(KeyEdge)),
+            PointerEnabled: ParseBool(Get(KeyPointer)));
     }
 
     /// <summary>按覆盖项改写令牌表（只覆盖已设置的项；其余保持声明值）。</summary>

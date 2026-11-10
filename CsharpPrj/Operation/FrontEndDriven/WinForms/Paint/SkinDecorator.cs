@@ -77,7 +77,7 @@ public static class SkinDecorator
         // B4-3：绘制通道目录分发已取消（合成归 Composer）；自绘外壳只按族策略判定。
         var customShell = family is { Strategy: SurfaceStrategy.CustomPaint };
         // 声明材质仅用于诊断/属性通道；绘制像素来自窗口帧快照。
-        var material = ResolveDeclaredMaterial(descriptor);
+        var material = ResolveDeclaredMaterial(control, descriptor);
 
         // 文本/内容控件禁止不透明 owner-draw：Button/Label 在自身 OnPaint 末尾才触发 Paint 事件，
         // 在事件里铺不透明面会把控件自己画的文字盖掉（实测按钮文字消失）。
@@ -661,11 +661,47 @@ public static class SkinDecorator
         public void Dispose() { }
     }
 
-    /// <summary>声明材质（属性通道/诊断）：SkinRefs → 容器目录 → 全局；缺 ⇒ null。</summary>
-    private static ResolvedMaterial? ResolveDeclaredMaterial(ControlDescriptor descriptor)
-        => (descriptor.SkinRefs is { Count: > 0 } ? SelectMaterial(descriptor.SkinRefs) : null)
-           ?? SelectMaterial(SkinMaterialCatalog.For(descriptor.Id) ?? SkinMaterialCatalog.For(descriptor.Name))
-           ?? SkinMaterialCatalog.Global;
+    /// <summary>
+    /// 声明材质（属性通道/诊断）：SkinRefs → 容器目录（按 <c>Name</c>）；缺 ⇒ null，并落一条逐级诊断。
+    /// <para>T7：删去 <c>For(descriptor.Id)</c> —— <c>Id</c> 恒为 <c>"{node.Key}#{counter}"</c>，与目录键
+    /// （<c>container.Id</c> / <c>container.Key</c>）不同域，**此路恒 miss**，留着只会误导排查。</para>
+    /// <para>T6(B)：删去 <c>?? SkinMaterialCatalog.Global</c> —— 目录没有全局回退
+    /// （"未命中 ⇒ null，禁静默造材质"），因此 null 必须带逐级诊断，不许裸返回。</para>
+    /// </summary>
+    private static ResolvedMaterial? ResolveDeclaredMaterial(Control control, ControlDescriptor descriptor)
+    {
+        if (descriptor.SkinRefs is { Count: > 0 } skinRefs && SelectMaterial(skinRefs) is { } declared)
+        {
+            return declared;
+        }
+
+        var byName = SkinMaterialCatalog.For(descriptor.Name);
+        if (SelectMaterial(byName) is { } fromCatalog)
+        {
+            return fromCatalog;
+        }
+
+        // 逐级诊断：SkinRefs 是否为空、每级用的键、目录是否整体为空、命中后是否无背景槽。每控件一条。
+        if (!MaterialMissLogged.TryGetValue(control, out _))
+        {
+            MaterialMissLogged.Add(control, DiagnosticMarker);
+            FrontEndDrivenLog.Log("SkinDecorator_material_unresolved", new
+            {
+                type = control.GetType().Name,
+                descriptorType = descriptor.Type,
+                id = descriptor.Id,
+                name = descriptor.Name,
+                skinRefs = descriptor.SkinRefs is { Count: > 0 } refs ? refs.Count : 0,
+                skinRefsMiss = descriptor.SkinRefs is { Count: > 0 } ? "no-background-slot" : "null-or-empty",
+                catalogKey = descriptor.Name,
+                catalogMiss = byName is null ? "container-absent" : "no-background-slot",
+                catalogEntries = SkinMaterialCatalog.Count,
+                fallback = "none:global-not-installed",
+            });
+        }
+
+        return null;
+    }
 
     /// <summary>槽优先选择（唯一实现：<see cref="SurfaceSlotSelection"/>）。</summary>
     private static ResolvedMaterial? SelectMaterial(IReadOnlyDictionary<string, ResolvedMaterial>? materials)
@@ -673,6 +709,9 @@ public static class SkinDecorator
 
     /// <summary>诊断去重标记（每控件一条，防日志噪声）。</summary>
     private static readonly ConditionalWeakTable<Control, object> DiagnosticLogged = new();
+
+    /// <summary>材质未命中的逐级诊断（每控件一条；与 <see cref="DiagnosticLogged"/> 分表，互不吞并）。</summary>
+    private static readonly ConditionalWeakTable<Control, object> MaterialMissLogged = new();
 
     private static readonly object DiagnosticMarker = new();
 

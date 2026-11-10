@@ -14,6 +14,12 @@ using UiBackend;
 
 namespace Share.SurfacePaint.Engine;
 
+/// <summary>一卡渲染作业（单卡与批量共用同一构建路径；批量入口的中间形态）。</summary>
+/// <param name="Request">跨边界请求。</param>
+/// <param name="Token">帧 token（缓存键 / 内容指纹）。</param>
+/// <param name="ContentToken">内容 token（归因日志用）。</param>
+public sealed record SurfaceFrameJob(EngineSurfaceRequest Request, string Token, string ContentToken);
+
 /// <summary>
 /// 引擎帧泵（**载体无关**）：材质声明 → 绘制项 → Engine 帧 → 位图。
 /// <para>端口 <see cref="ISurfaceEnginePort"/> 由载体注入（避免框架依赖 Share.Registry/TConfig）。</para>
@@ -112,6 +118,17 @@ public static class SurfaceEngineFramePump
         ISurfaceEnginePort port, SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
         ISurfaceEventLog? log = null)
     {
+        var job = PrepareFrame(viewport, material, light, quality, backdrop, glass, log);
+        return job is null ? null : TryFrameJob(job, port, log);
+    }
+
+    /// <summary>
+    /// 构建一卡渲染作业（**不**发起端口调用）：批量入口用，与单卡 <see cref="TryFrame"/> 共用同一构建路径。
+    /// </summary>
+    public static SurfaceFrameJob? PrepareFrame(
+        SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
+        SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null)
+    {
         if (material is null || !viewport.IsValid) return null;
         var scale = viewport.Scale;
 
@@ -133,9 +150,9 @@ public static class SurfaceEngineFramePump
             ? new Rectangle(pad, pad, viewport.Width, viewport.Height)
             : viewport.Bounds;
 
-        return TryFrameRaw(
+        return PrepareRaw(
             renderViewport, BuildItems(material, content, scale, light, backdrop, glass),
-            "material:" + material.MaterialId, light, quality, port, backdrop, log);
+            "material:" + material.MaterialId, light, quality, backdrop, log);
     }
 
     /// <summary>
@@ -148,11 +165,17 @@ public static class SurfaceEngineFramePump
         SurfaceTextureFrame? backdrop = null, ISurfaceEventLog? log = null)
     {
         if (!viewport.IsValid) return null;
-        if (port is null)
-        {
-            LastReason = "port-missing";
-            return null;
-        }
+        var job = PrepareRaw(viewport, items, contentToken, light, quality, backdrop, log);
+        return job is null ? null : TryFrameJob(job, port, log);
+    }
+
+    /// <summary>构建渲染作业（请求 + token）；无效视口 ⇒ null（不发起调用）。</summary>
+    private static SurfaceFrameJob? PrepareRaw(
+        SurfaceViewport viewport, IReadOnlyList<SurfaceDrawItem> items, string contentToken,
+        SurfaceLightState? light, string quality,
+        SurfaceTextureFrame? backdrop, ISurfaceEventLog? log)
+    {
+        if (!viewport.IsValid) return null;
 
         // 无光不进 D3D 的判定由调用方（场景/会话）负责；本泵保留零光帧能力（ToLight 的既有语义）。
         var dpi = viewport.Dpi > 0 ? viewport.Dpi : 96;
@@ -205,6 +228,21 @@ public static class SurfaceEngineFramePump
             quality, lightData, items, frameBackdrop);
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
+        return new SurfaceFrameJob(request, token, contentToken);
+    }
+
+    /// <summary>渲染作业：缓存 → 退避 → 端口 → 位图 → 缓存落位（单卡路径的唯一实现）。</summary>
+    private static Bitmap? TryFrameJob(
+        SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
+    {
+        if (port is null)
+        {
+            LastReason = "port-missing";
+            return null;
+        }
+
+        var token = job.Token;
+        var contentToken = job.ContentToken;
 
         // 缓存优先于退避：退避只抑制「新请求」，不得把已缓存的可用帧也一起挡掉。
         lock (Gate)
@@ -225,7 +263,7 @@ public static class SurfaceEngineFramePump
         }
 
         Interlocked.Increment(ref _renderRequests);
-        if (!port.TryRender(request, out var frame, out var reason) || frame is null || !frame.HasPixels)
+        if (!port.TryRender(job.Request, out var frame, out var reason) || frame is null || !frame.HasPixels)
         {
             var failure = frame is null
                 ? reason
@@ -243,10 +281,116 @@ public static class SurfaceEngineFramePump
             return null;
         }
 
+        return StoreFrame(frame, token, contentToken, log);
+    }
+
+    /// <summary>节奏类原因（未就绪/积压）：不升级熔断，仅下一拍重试。</summary>
+    private static bool IsTransient(string reason)
+        => reason is "frame-not-ready" or "readback-backlogged" or "retry-backoff";
+
+    /// <summary>
+    /// 批量取帧：缓存命中照旧即时返回；未命中合并成**一次**端口批量调用（失败按卡归因）。
+    /// <para>
+    /// 调用方必须在「卡间无像素依赖」时使用（分层累加器生效时卡 N 的裁片依赖卡 N−1 的面 ⇒ 只能逐卡）。
+    /// </para>
+    /// </summary>
+    /// <param name="jobs">与输出同序的作业（null = 本卡不参渲，例如材质缺失）。</param>
+    /// <param name="port">引擎端口。</param>
+    /// <param name="log">事件日志。</param>
+    /// <param name="reasons">逐卡失败原因（成功位为空串）。</param>
+    public static Bitmap?[] TryFrameMany(
+        IReadOnlyList<SurfaceFrameJob?> jobs, ISurfaceEnginePort port, ISurfaceEventLog? log,
+        out string[] reasons)
+    {
+        var count = jobs?.Count ?? 0;
+        var results = new Bitmap?[count];
+        reasons = new string[count];
+        if (count == 0) return results;
+        if (port is null)
+        {
+            for (var i = 0; i < count; i++) reasons[i] = "port-missing";
+            LastReason = "port-missing";
+            return results;
+        }
+
+        var pending = new List<(int Index, SurfaceFrameJob Job)>(count);
+        var requests = new List<EngineSurfaceRequest>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var job = jobs![i];
+            if (job is null) continue;
+
+            lock (Gate)
+            {
+                if (Cache.TryGetValue(job.Token, out var cached))
+                {
+                    Interlocked.Increment(ref _cacheHits);
+                    Touch(job.Token);
+                    results[i] = cached;
+                    continue;
+                }
+            }
+
+            pending.Add((i, job));
+            requests.Add(job.Request);
+        }
+
+        if (pending.Count == 0) return results;
+
+        if (Environment.TickCount64 < Volatile.Read(ref _retryNotBeforeMs))
+        {
+            LastReason = "retry-backoff";
+            foreach (var (index, _) in pending) reasons[index] = "retry-backoff";
+            return results;
+        }
+
+        Interlocked.Add(ref _renderRequests, pending.Count);
+        var frames = new EngineSurfaceFrame?[pending.Count];
+        var batchReasons = new string[pending.Count];
+        port.TryRenderMany(requests, frames, batchReasons);
+
+        for (var k = 0; k < pending.Count; k++)
+        {
+            var (index, job) = pending[k];
+            var frame = frames[k];
+            if (frame is null || !frame.HasPixels)
+            {
+                var failure = frame is null
+                    ? batchReasons[k]
+                    : (string.IsNullOrEmpty(frame.Reason) ? "no-pixels" : frame.Reason);
+                failure = string.IsNullOrEmpty(failure) ? "engine-frame-missing" : failure;
+                reasons[index] = failure;
+                LastReason = failure;
+                if (IsTransient(failure))
+                {
+                    log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
+                    continue;
+                }
+
+                RecordFailure(failure);
+                LogDegraded(log, failure, job.ContentToken);
+                continue;
+            }
+
+            results[index] = StoreFrame(frame, job.Token, job.ContentToken, log);
+            if (results[index] is null)
+            {
+                reasons[index] = string.IsNullOrEmpty(LastReason) ? "bitmap-conversion-failed" : LastReason;
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>帧 → 位图 → 缓存落位（引擎回读是异步 FIFO，缓存键用实际帧 token）。</summary>
+    private static Bitmap? StoreFrame(
+        EngineSurfaceFrame frame, string token, string contentToken, ISurfaceEventLog? log)
+    {
         var bitmap = ToBitmap(frame, out var conversionReason);
         if (bitmap is null)
         {
             // E-11：像素不完整不得画半帧；失败可见化后回退载体绘制。
+            LastReason = conversionReason;
             RecordFailure(conversionReason);
             LogDegraded(log, conversionReason, contentToken);
             return null;
@@ -290,10 +434,6 @@ public static class SurfaceEngineFramePump
         return bitmap;
     }
 
-    /// <summary>节奏类原因（未就绪/积压）：不升级熔断，仅下一拍重试。</summary>
-    private static bool IsTransient(string reason)
-        => reason is "frame-not-ready" or "readback-backlogged" or "retry-backoff";
-
 
 
     /// <summary>把命中项移到 LRU 尾部（调用方持 <see cref="Gate"/>）。</summary>
@@ -332,7 +472,7 @@ public static class SurfaceEngineFramePump
         if (light is not { HasValue: true } value) return default;
         return new SurfaceFrameLightData(
             value.DirectionX, value.DirectionY, value.DirectionZ,
-            value.Intensity, 0.18f, value.Warmth, value.TintArgb,
+            value.Intensity, value.Ambient, value.Warmth, value.TintArgb,
             value.SpotLocalX, value.SpotLocalY, value.SpotRadiusDips, value.Shade);
     }
 

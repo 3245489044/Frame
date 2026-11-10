@@ -58,6 +58,7 @@ internal sealed class SurfaceRefreshHost
     private static long _unchanged;
     private static long _pointerPublishes;
     private static long _pointerKicks;
+    private static long _pointerSkips;
 
     /// <summary>窗口帧推送次数（诊断；框架 UnchangedDeliveries 恒 0，故自建）。</summary>
     internal static long PushCount => System.Threading.Interlocked.Read(ref _pushes);
@@ -370,6 +371,8 @@ internal sealed class SurfaceRefreshHost
     }
 
     private long _lastPointerDirtyMs;
+    private int _lastPointerHitCards = -1;
+    private double _lastDeliverMs;
 
     /// <summary>指针事件源：16ms 合并后发布指针成员并踢一拍（无定时轮询）。</summary>
     private void OnPointerChanged()
@@ -404,13 +407,68 @@ internal sealed class SurfaceRefreshHost
         var heightDip = _form.ClientSize.Height * 96.0 / dpi;
 
         var emitter = SurfaceLightPointer.BuildPointerEmitter(pointer, originX, originY, widthDip, heightDip);
+        var previousEmitter = SurfaceLightRegistry.Pointer;
         var before = SurfaceLightRegistry.PointerRevision;
         SurfaceLightRegistry.PublishPointer(emitter);
         if (SurfaceLightRegistry.PointerRevision == before) return; // 静止：不标脏、不踢拍。
 
         System.Threading.Interlocked.Increment(ref _pointerPublishes);
+
+        // 指针光确实逐卡改像素（SurfacePaintEngine.PaintSpotHighlight 用 emitter.LocalX/LocalY 落笔）。
+        // 但窗口内移动时 PointerWeight 恒定，只有「光斑覆盖到的卡」像素会变 ⇒ 按命中集缩小标脏范围：
+        //   命中 0 张 ⇒ 只更新光态/覆盖层，不 Kick 整帧；
+        //   进入/离开窗口 ⇒ PointerWeight 0↔峰值，全部卡镜面一起变，必须整帧（不能跳）。
+        var crossing = (previousEmitter is null) != (emitter is null);
+        if (!crossing)
+        {
+            var hits = CountPointerHitCards(emitter!.Value);
+            System.Threading.Volatile.Write(ref _lastPointerHitCards, hits);
+            if (hits == 0)
+            {
+                System.Threading.Interlocked.Increment(ref _pointerSkips);
+                return;
+            }
+        }
+        else
+        {
+            System.Threading.Volatile.Write(ref _lastPointerHitCards, -1);
+        }
+
         service.MarkDirty("pointer");
         Kick(service);
+    }
+
+    /// <summary>
+    /// 指针光斑在本帧几何下的命中卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。
+    /// <para>光斑半径落笔时还会乘材质半径系数（0.25..1.2，见 <c>SurfaceLayerMath.SpotRadiusFactor</c>），
+    /// 这里取上限 1.2 做保守判定，宁可多算一帧也不漏掉真实变化。</para>
+    /// </summary>
+    private int CountPointerHitCards(SurfaceLightEmitter emitter)
+    {
+        var snapshot = _store.Read(_windowId);
+        if (snapshot is null || snapshot.Cards.Count == 0) return -1;
+
+        var radius = emitter.RadiusDips * 1.2;
+        var radiusSquared = (double)radius * radius;
+        var originX = snapshot.Viewport.HostOriginXDip;
+        var originY = snapshot.Viewport.HostOriginYDip;
+        var hits = 0;
+        foreach (var card in snapshot.Cards.Values)
+        {
+            if (card.Inherited) continue; // 继承卡复用父面，父面命中即可。
+
+            var left = originX + card.Bounds.Left;
+            var top = originY + card.Bounds.Top;
+            var right = originX + card.Bounds.Right;
+            var bottom = originY + card.Bounds.Bottom;
+            var nearestX = Math.Clamp(emitter.ScreenX, left, right);
+            var nearestY = Math.Clamp(emitter.ScreenY, top, bottom);
+            var dx = emitter.ScreenX - nearestX;
+            var dy = emitter.ScreenY - nearestY;
+            if (dx * dx + dy * dy <= radiusSquared) hits++;
+        }
+
+        return hits;
     }
 
     private int _kickQueued;
@@ -463,6 +521,9 @@ internal sealed class SurfaceRefreshHost
     private async Task<bool> PushOnceAsync(IReadOnlyCollection<string>? scopes, CancellationToken ct)
     {
         if (_service is null) return false;
+        var timing = SurfaceFrameTiming.Enabled;
+        var cycleStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
+        _lastDeliverMs = 0;
         var request = new RefreshRequest(_slotKey, scopes?.ToArray());
         var result = await _service.ExecuteAsync(request, RefreshTrigger.Change, ct).ConfigureAwait(false);
         System.Threading.Interlocked.Increment(ref _pushes);
@@ -471,7 +532,63 @@ internal sealed class SurfaceRefreshHost
             System.Threading.Interlocked.Increment(ref _unchanged);
         }
 
+        if (timing) EmitCycleTiming(result, scopes, cycleStarted);
         return result.Outcome != RefreshOutcome.Failed;
+    }
+
+    /// <summary>
+    /// 每帧一条分段耗时。msgId 已登记在 <c>fde_log_messages.json</c>（Debug）：逐帧诊断与
+    /// <c>surface.backdrop.layer</c> 同级，避免 Info 通道被 12–60 行/秒占满。
+    /// 注意：<c>frame.</c> 前缀是刻意避开 <c>surface.*</c> 命名空间——它不是漏注册的 surface 键。
+    /// </summary>
+    private void EmitCycleTiming(RefreshCycleResult result, IReadOnlyCollection<string>? scopes, long cycleStarted)
+    {
+        var renderer = _renderer;
+        FrontEndDrivenLog.Log("frame.pipeline.timing", new
+        {
+            window = _windowId,
+            frame = renderer.LastGeneration,
+            trigger = DescribeTrigger(scopes, result.Outcome),
+            gatherMs = Math.Round(renderer.LastGatherMs, 2),
+            composeMs = Math.Round(renderer.LastComposeMs, 2),
+            emitMs = Math.Round(renderer.LastEmitMs, 2),
+            deliverMs = Math.Round(_lastDeliverMs, 2),
+            cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
+            cards = renderer.LastCards,
+            pointerPublishes = PointerPublishCount,
+        });
+    }
+
+    /// <summary>
+    /// 脏源（scopes：pointer/light/layout/full）+ 本拍车道（Change/Heartbeat/Fallback/Manual）
+    /// + 指针命中集（#skip / #hits=n / #full）+ 失败标记；压进一个占位符，避免为指针诊断再加字段。
+    /// </summary>
+    private string DescribeTrigger(IReadOnlyCollection<string>? scopes, RefreshOutcome outcome)
+    {
+        string source;
+        if (scopes is { Count: 1 })
+        {
+            using var enumerator = scopes.GetEnumerator();
+            source = enumerator.MoveNext() ? enumerator.Current : "full";
+        }
+        else if (scopes is { Count: > 1 })
+        {
+            source = string.Join("+", scopes);
+        }
+        else
+        {
+            source = "full";
+        }
+
+        if (string.Equals(source, "pointer", StringComparison.Ordinal))
+        {
+            var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
+            source = hits < 0 ? source + "#full" : hits == 0 ? source + "#skip" : source + "#hits=" + hits;
+        }
+
+        var lane = RefreshCycleContext.Trigger?.ToString();
+        if (lane is not null) source = source + "@" + lane;
+        return outcome == RefreshOutcome.Failed ? source + "/failed" : source;
     }
 
     private void Detach()
@@ -505,36 +622,45 @@ internal sealed class SurfaceRefreshHost
 
     private void Deliver(SurfaceFrameSnapshot snapshot)
     {
-        // 快照里的指针是帧级真值的兜底：首帧（事件尚未到达）用它把成员补进 registry，避免死字段。
-        if (!_pointerSeeded && snapshot.Pointer.Inside && SurfaceLightRegistry.Pointer is null)
+        var timing = SurfaceFrameTiming.Enabled;
+        var deliverStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
+        try
         {
-            _pointerSeeded = true;
-            var pointer = snapshot.Pointer;
-            if (_form.InvokeRequired)
+            // 快照里的指针是帧级真值的兜底：首帧（事件尚未到达）用它把成员补进 registry，避免死字段。
+            if (!_pointerSeeded && snapshot.Pointer.Inside && SurfaceLightRegistry.Pointer is null)
             {
-                _form.BeginInvoke(new Action(() => PublishPointer(pointer)));
+                _pointerSeeded = true;
+                var pointer = snapshot.Pointer;
+                if (_form.InvokeRequired)
+                {
+                    _form.BeginInvoke(new Action(() => PublishPointer(pointer)));
+                }
+                else
+                {
+                    PublishPointer(pointer);
+                }
             }
-            else
+
+            _store.Publish(snapshot);
+            if (_form.IsDisposed || !_form.IsHandleCreated) return;
+
+            // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
+            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
+            _deliveredFingerprint = snapshot.Fingerprint;
+
+            var keys = snapshot.Cards.Keys.ToArray();
+            _form.BeginInvoke(new Action(() =>
             {
-                PublishPointer(pointer);
-            }
+                if (_form.IsDisposed) return;
+                // 只重绘窗体自身 + 帧内卡片，不失效整窗子树。
+                _form.Invalidate(invalidateChildren: false);
+                SkinDecorator.InvalidateCards(_form, keys);
+            }));
         }
-
-        _store.Publish(snapshot);
-        if (_form.IsDisposed || !_form.IsHandleCreated) return;
-
-        // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
-        if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
-        _deliveredFingerprint = snapshot.Fingerprint;
-
-        var keys = snapshot.Cards.Keys.ToArray();
-        _form.BeginInvoke(new Action(() =>
+        finally
         {
-            if (_form.IsDisposed) return;
-            // 只重绘窗体自身 + 帧内卡片，不失效整窗子树。
-            _form.Invalidate(invalidateChildren: false);
-            SkinDecorator.InvalidateCards(_form, keys);
-        }));
+            if (timing) _lastDeliverMs = SurfaceFrameTiming.ElapsedMs(deliverStarted);
+        }
     }
 
     /// <summary>

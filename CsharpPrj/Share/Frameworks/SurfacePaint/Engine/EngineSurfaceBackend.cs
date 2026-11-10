@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Ambient;
@@ -74,6 +75,14 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             return false;
         }
 
+        // 无环境光 ≠ 不可渲染：引擎只画有光帧；无光/仅指针交给 CPU（静态 sheen 兜底，避免冷启动黑卡）。
+        // 保留 ToLight 的零光帧语义给页场等非卡片路径，本判据只作用于卡片后端。
+        if (request.Light is not { HasValue: true })
+        {
+            reason = "light-unavailable";
+            return false;
+        }
+
         var material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
                        ?? SurfaceMaterialCatalog.Global;
         if (material is null)
@@ -100,5 +109,62 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
         face = frame;
         return true;
+    }
+
+    /// <summary>
+    /// 批量产面：逐卡构建作业后**一次**跨边界调用；失败按卡归因（单卡失败不拖垮同批）。
+    /// <para>
+    /// 调用方必须保证卡间无像素依赖（分层累加器生效时不可批量）。
+    /// </para>
+    /// </summary>
+    public void TryRenderMany(
+        IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons)
+    {
+        if (!_port.Status.IsReady)
+        {
+            for (var i = 0; i < requests.Count; i++)
+            {
+                faces[i] = null;
+                reasons[i] = SurfaceReasonCode.Of(SurfaceReason.PortNotReady);
+            }
+
+            return;
+        }
+
+        var jobs = new SurfaceFrameJob?[requests.Count];
+        for (var i = 0; i < requests.Count; i++)
+        {
+            var request = requests[i];
+            if (request.Light is not { HasValue: true })
+            {
+                reasons[i] = "light-unavailable";
+                continue;
+            }
+
+            var material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
+                           ?? SurfaceMaterialCatalog.Global;
+            if (material is null)
+            {
+                reasons[i] = "material-missing";
+                continue;
+            }
+
+            jobs[i] = SurfaceEngineFramePump.PrepareFrame(
+                request.Viewport.Card(request.Card.BoundsDip), material, request.Light,
+                request.Budget.Quality.ToString().ToLowerInvariant(), request.Backdrop,
+                request.Facts?.Glass.Spec, _log);
+            if (jobs[i] is null) reasons[i] = "engine-frame-missing";
+        }
+
+        var bitmaps = SurfaceEngineFramePump.TryFrameMany(jobs, _port, _log, out var batchReasons);
+        for (var i = 0; i < requests.Count; i++)
+        {
+            faces[i] = bitmaps[i];
+            if (bitmaps[i] is not null) continue;
+
+            reasons[i] = string.IsNullOrEmpty(batchReasons[i])
+                ? (string.IsNullOrEmpty(reasons[i]) ? "engine-frame-missing" : reasons[i])
+                : batchReasons[i];
+        }
     }
 }

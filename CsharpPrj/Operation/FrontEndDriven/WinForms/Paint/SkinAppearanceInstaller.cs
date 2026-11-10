@@ -165,6 +165,10 @@ public static class SkinAppearanceInstaller
         SkinDecorator.Enabled = globalProperty is not null;
         // 指针光（声明令牌单源）：weight = 峰值权重（0 = 关闭/回滚），sigma = 半径系数，boost = 高光增幅。
         var tokens = bundle.Tokens;
+        // 鼠标光源（用户态，画质面板）：关闭 ⇒ 指针不再是光源成员（不采样/不发布/不生成 HTML 指针变量）；
+        // 环境光与静止光场不受影响。未记录 ⇒ 开启（升级前后行为一致）。
+        var pointerEnabled = quality.PointerEnabled ?? true;
+        SurfaceLightPointer.ConfigureEnabled(pointerEnabled);
         var pointerWeight = SurfaceLightPointer.PointerWeight;
         var pointerSigma = SurfaceLightPointer.PointerSigma;
         var pointerBoost = SurfaceLightPointer.SpecBoost;
@@ -190,7 +194,7 @@ public static class SkinAppearanceInstaller
 
         // HTML 载体本地读指针（显式豁免）：声明默认 1（WebView2 吞掉父窗体 MouseMove，C# 单源在页面内恒空）；
         // 令牌为 0 即回滚到「不注入脚本、不生成 --sl-pointer-*」。
-        var htmlLocal = SurfaceLightPointer.HtmlLocalRead;
+        var htmlLocal = SurfaceLightPointer.HtmlLocalReadConfigured;
         if (tokens.TryGetValue("light_pointer_html_local", out var htmlText)
             && int.TryParse(htmlText, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out var parsedHtml))
@@ -198,12 +202,13 @@ public static class SkinAppearanceInstaller
             htmlLocal = parsedHtml != 0;
         }
         SurfaceLightPointer.ConfigureHtmlLocal(htmlLocal);
+        // 既有模板（不改占位符）：关闭时 weight 记生效值 0，htmlLocal 记生效值 false，便于日志直接判开关。
         FrontEndDrivenLog.Log("SkinAppearance_PointerLight", new
         {
-            weight = pointerWeight,
+            weight = pointerEnabled ? pointerWeight : 0f,
             sigma = pointerSigma,
             specBoost = pointerBoost,
-            htmlLocal,
+            htmlLocal = SurfaceLightPointer.HtmlLocalRead,
         });
         // 换档/重装配：目录已换，已挂控件必须按新目录重挂（否则切到 show 档仍画旧 quiet 材质）。
         if (SkinDecorator.Enabled) SkinDecorator.RefreshAttached();

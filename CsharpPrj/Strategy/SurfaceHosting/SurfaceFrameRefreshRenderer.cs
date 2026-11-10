@@ -93,6 +93,21 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     public string SlotKey { get; }
 
+    /// <summary>本拍聚拢耗时（毫秒；计时关闭时为 0）。</summary>
+    public double LastGatherMs { get; private set; }
+
+    /// <summary>本拍合成耗时（毫秒；计时关闭时为 0）。</summary>
+    public double LastComposeMs { get; private set; }
+
+    /// <summary>本拍产出耗时（毫秒；计时关闭时为 0）。</summary>
+    public double LastEmitMs { get; private set; }
+
+    /// <summary>本拍快照代次（0 = 本拍未完成合成）。</summary>
+    public long LastGeneration { get; private set; }
+
+    /// <summary>本拍帧内卡片数。</summary>
+    public int LastCards { get; private set; }
+
     /// <summary>
     /// 惰性打开聚拢会话（首次成功即固定）。端口未就绪只做 null 判定并记原因码；
     /// 装配抛错/宿主子模块缺失 ⇒ 冻结，避免每拍重复开会话空转。
@@ -194,6 +209,15 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         {
             _context.Reset();
             _lastInput = null;
+            var timing = SurfaceFrameTiming.Enabled;
+            if (timing)
+            {
+                LastGatherMs = 0;
+                LastComposeMs = 0;
+                LastEmitMs = 0;
+                LastGeneration = 0;
+                LastCards = 0;
+            }
             var session = _session ?? TryOpenSession();
             if (session is null)
             {
@@ -204,7 +228,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                     Fingerprint: reason);
             }
 
+            var gatherStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
+            if (timing) LastGatherMs = SurfaceFrameTiming.ElapsedMs(gatherStarted);
             SurfaceFrameInput? input = null;
             SurfacePlanBundle? plan = null;
             SurfaceDecorBundle? decor = null;
@@ -269,7 +295,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 composition ?? SurfaceHostFacts.Current.Composition,
                 viewport);
 
+            var composeStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             var snapshot = _composer.Compose(input, gather, ct);
+            if (timing)
+            {
+                LastComposeMs = SurfaceFrameTiming.ElapsedMs(composeStarted);
+                LastGeneration = snapshot.Generation;
+                LastCards = snapshot.Cards.Count;
+            }
             var fingerprint = snapshot.Fingerprint;
             if (string.Equals(_lastFingerprint, fingerprint, StringComparison.Ordinal))
             {
@@ -278,7 +311,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 return RefreshArtifact.Unchanged(fingerprint, snapshot.Generation.ToString());
             }
 
+            var emitStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             var ticket = session.Emit("surface-frame", snapshot);
+            if (timing) LastEmitMs = SurfaceFrameTiming.ElapsedMs(emitStarted);
             var payload = ticket.Payload;
 
             _lastFingerprint = fingerprint;
@@ -290,6 +325,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         }
         catch (Exception ex)
         {
+            if (SurfaceFrameTiming.Enabled)
+            {
+                LastGatherMs = 0;
+                LastComposeMs = 0;
+                LastEmitMs = 0;
+                LastGeneration = 0;
+                LastCards = 0;
+            }
             Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                 "surface.refresh.failed", new { slot = SlotKey, error = ex.Message });
             return RefreshArtifact.Failed("surface-refresh-failed");
@@ -310,9 +353,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         // 已钉光优先（显式覆盖/测试）：无帧且 fallback 有值时保持历史行为。
         if (frame is null && fallback is not null) return fallback;
 
-        var coverage = new SurfaceLightCoverage(
-            (float)viewport.HostOriginXDip, (float)viewport.HostOriginYDip,
-            (float)viewport.HostWidthDip, (float)viewport.HostHeightDip);
+        var coverage = SurfaceLightCoverage.FromHost(
+            viewport.HostOriginXDip, viewport.HostOriginYDip,
+            viewport.HostWidthDip, viewport.HostHeightDip);
 
         // 指针光与环境光帧解耦：frame=null 时仍走 Apply 产出「仅指针」光态；
         // 只有「无帧 + 无指针 + 无覆盖区」才返回 null，并且显式记账，不再静默。
@@ -378,6 +421,33 @@ internal sealed class SurfaceFrameGatherModule : IGatherModule
             if (input is not null) _context.SetCards(input.Cards);
             return Task.FromResult<object?>(input);
         });
+    }
+}
+
+/// <summary>
+/// 帧管线分段计时开关：默认开启（诊断期需要真数据），`SURFACE_FRAME_TIMING=0/false/off` 关闭。
+/// <para>关闭 ⇒ 不取时间戳、不写 timing 行；测量本身只读 <see cref="System.Diagnostics.Stopwatch"/> 计数器，不分配。</para>
+/// </summary>
+public static class SurfaceFrameTiming
+{
+    /// <summary>是否记录分段耗时。</summary>
+    public static readonly bool Enabled = ReadSwitch();
+
+    /// <summary>高精度时间戳（无分配）。</summary>
+    public static long Timestamp() => System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>时间戳差值 → 毫秒（无分配）。</summary>
+    public static double ElapsedMs(long started)
+        => (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
+           / System.Diagnostics.Stopwatch.Frequency;
+
+    private static bool ReadSwitch()
+    {
+        var raw = Environment.GetEnvironmentVariable("SURFACE_FRAME_TIMING");
+        if (raw is null) return true;
+        return !(raw.Equals("0", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("off", StringComparison.OrdinalIgnoreCase));
     }
 }
 

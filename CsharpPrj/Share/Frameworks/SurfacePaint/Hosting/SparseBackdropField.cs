@@ -41,6 +41,43 @@ public sealed class SparseBackdropField : IBackdropField
     private readonly int _height;
     private readonly List<FaceLayer> _faces = new();
 
+    // ── 剖面计数器（逐卡口径分解，测试/文档引用） ──────────────
+    private static long _backgroundCopyBytes;
+    private static long _overlayCopyBytes;
+    private static long _facesScanned;
+    private static long _facesDrawn;
+    private static long _facesSkippedByRect;
+    private static long _backgroundOnlyViews;
+
+    /// <summary>求值时铺背景子矩形累计写入字节（= Σ 裁剪区面积 × 4）。</summary>
+    public static long BackgroundCopyBytes => Interlocked.Read(ref _backgroundCopyBytes);
+
+    /// <summary>零拷贝快路径次数（裁剪区未被任何卡面覆盖，直接对背景源出视图）。</summary>
+    public static long BackgroundOnlyViews => Interlocked.Read(ref _backgroundOnlyViews);
+
+    /// <summary>求值时叠卡面累计写入字节（= Σ 卡面 ∩ 裁剪区）。</summary>
+    public static long OverlayCopyBytes => Interlocked.Read(ref _overlayCopyBytes);
+
+    /// <summary>逐卡求值时扫描过的层数累计（含被宏格掩码/矩形过滤掉的）。</summary>
+    public static long FacesScanned => Interlocked.Read(ref _facesScanned);
+
+    /// <summary>实际画入的层数累计。</summary>
+    public static long FacesDrawn => Interlocked.Read(ref _facesDrawn);
+
+    /// <summary>宏格掩码命中但矩形不相交、未画的层数累计（超集代价，仅扫描不拷贝）。</summary>
+    public static long FacesSkippedByRect => Interlocked.Read(ref _facesSkippedByRect);
+
+    /// <summary>清空剖面计数器。</summary>
+    public static void ResetProfileCounters()
+    {
+        Interlocked.Exchange(ref _backgroundCopyBytes, 0);
+        Interlocked.Exchange(ref _overlayCopyBytes, 0);
+        Interlocked.Exchange(ref _facesScanned, 0);
+        Interlocked.Exchange(ref _facesDrawn, 0);
+        Interlocked.Exchange(ref _facesSkippedByRect, 0);
+        Interlocked.Exchange(ref _backgroundOnlyViews, 0);
+    }
+
     private Bitmap? _scratch;
     private int _disposed;
 
@@ -180,6 +217,16 @@ public sealed class SparseBackdropField : IBackdropField
 
         try
         {
+            var mask = _faces.Count == 0 ? 0UL : MaskOf(rect);
+            if (mask == 0UL)
+            {
+                // 裁剪区未被任何卡面覆盖 ⇒ 直接对背景源出只读视图，零拷贝、零缓冲。
+                view = new SurfaceBackdropView(_background, rect);
+                SurfaceBackdropField.NoteViewEvaluation();
+                Interlocked.Increment(ref _backgroundOnlyViews);
+                return true;
+            }
+
             var scratch = EnsureScratch(rect.Width, rect.Height);
             using (var graphics = Graphics.FromImage(scratch))
             {
@@ -189,22 +236,29 @@ public sealed class SparseBackdropField : IBackdropField
                 graphics.CompositingMode = CompositingMode.SourceCopy;
                 graphics.DrawImage(_background, new Rectangle(0, 0, rect.Width, rect.Height),
                     rect.X, rect.Y, rect.Width, rect.Height, GraphicsUnit.Pixel);
-                SurfaceBackdropField.NoteCopyBytes((long)rect.Width * rect.Height * 4);
+                var regionBytes = (long)rect.Width * rect.Height * 4;
+                SurfaceBackdropField.NoteCopyBytes(regionBytes);
+                Interlocked.Add(ref _backgroundCopyBytes, regionBytes);
 
                 graphics.CompositingMode = CompositingMode.SourceOver;
-                var mask = MaskOf(rect);
-                if (mask != 0UL)
+                // 入场顺序即 Depth 升序：按序合成与累加位图同序。
+                foreach (var face in _faces)
                 {
-                    // 入场顺序即 Depth 升序：按序合成与累加位图同序。
-                    foreach (var face in _faces)
+                    Interlocked.Increment(ref _facesScanned);
+                    if ((mask & face.Bit) == 0UL) continue;
+                    if (!DrawClipped(graphics, face, rect))
                     {
-                        if ((mask & face.Bit) == 0UL) continue;
-                        DrawClipped(graphics, face, rect);
+                        // 宏格掩码是超集：命中但像素矩形不相交 ⇒ 只多一次扫描，不产生拷贝。
+                        Interlocked.Increment(ref _facesSkippedByRect);
+                        continue;
                     }
+
+                    Interlocked.Increment(ref _facesDrawn);
                 }
             }
 
             view = new SurfaceBackdropView(scratch, new Rectangle(0, 0, rect.Width, rect.Height));
+            SurfaceBackdropField.NoteViewEvaluation();
             return true;
         }
         catch (Exception ex)
@@ -215,16 +269,20 @@ public sealed class SparseBackdropField : IBackdropField
     }
 
     /// <summary>把一块卡面按裁剪窗口画进复用缓冲（源/目标都按裁剪窗口夹紧，保证逐像素 1:1）。</summary>
-    private static void DrawClipped(Graphics graphics, FaceLayer face, Rectangle rect)
+    /// <returns>是否真的写入像素（矩形不相交时返回 false，不产生拷贝）。</returns>
+    private static bool DrawClipped(Graphics graphics, FaceLayer face, Rectangle rect)
     {
         var dest = new Rectangle(face.X - rect.X, face.Y - rect.Y, face.Bitmap.Width, face.Bitmap.Height);
         var visible = Rectangle.Intersect(dest, new Rectangle(0, 0, rect.Width, rect.Height));
-        if (visible.Width <= 0 || visible.Height <= 0) return;
+        if (visible.Width <= 0 || visible.Height <= 0) return false;
 
         var srcX = visible.X - dest.X;
         var srcY = visible.Y - dest.Y;
         graphics.DrawImage(face.Bitmap, visible, srcX, srcY, visible.Width, visible.Height, GraphicsUnit.Pixel);
-        SurfaceBackdropField.NoteCopyBytes((long)visible.Width * visible.Height * 4);
+        var bytes = (long)visible.Width * visible.Height * 4;
+        SurfaceBackdropField.NoteCopyBytes(bytes);
+        Interlocked.Add(ref _overlayCopyBytes, bytes);
+        return true;
     }
 
     /// <summary>求裁剪窗口覆盖到的所有宏格掩码之并（超集，只可能多画不会漏画）。</summary>

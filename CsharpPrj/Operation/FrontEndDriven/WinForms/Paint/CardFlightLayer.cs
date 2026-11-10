@@ -2,11 +2,13 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
 using UiBackend;
 
@@ -41,6 +43,17 @@ internal sealed class CardFlightLayer
     private long _endCount;
     private long _degradeCount;
     private long _updateCount;
+    private long _captureCount;
+    private long _captureFallbackCount;
+    private long _zOrderApplyCount;
+    private double _zOrderMsTotal;
+    private string? _lastCapturePath;
+
+    /// <summary>C·z 序是否按控件深度重排（实测 ≥0.2ms/次 时置 false 回退创建顺序）。</summary>
+    private const bool ZOrderEveryTick = true;
+
+    private readonly List<IntPtr> _appliedZOrder = new();
+    private bool _zOrderDirty = true;
 
     private CardFlightLayer()
     {
@@ -60,6 +73,28 @@ internal sealed class CardFlightLayer
 
     /// <summary>飞行期累计位移次数（诊断；这些位移**不产生任何 Compose**）。</summary>
     internal long UpdateCount => _updateCount;
+
+    /// <summary>成功把整卡内容（含子控件）画进飞行面的次数（诊断）。</summary>
+    internal long CaptureCount => _captureCount;
+
+    /// <summary>整卡内容捕获失败、退回只带 Face 的次数（诊断）。</summary>
+    internal long CaptureFallbackCount => _captureFallbackCount;
+
+    /// <summary>最近一次成功的捕获路径（<c>wm-print</c> / <c>draw-to-bitmap</c>）。</summary>
+    internal string? LastCapturePath => _lastCapturePath;
+
+    /// <summary>z 序真正下过 <c>SetWindowPos</c> 的次数（诊断：飞行推进期应当不增长）。</summary>
+    internal long ZOrderApplyCount => _zOrderApplyCount;
+
+    /// <summary>最近一次 z 序重排的实际耗时（毫秒；未发生重排为 0）。</summary>
+    internal double LastZOrderMs { get; private set; }
+
+    /// <summary>z 序重排平均耗时（毫秒；无重排记录为 0）。用于 0.2ms/次门限判定。</summary>
+    internal double AverageZOrderMs => _zOrderApplyCount > 0 ? _zOrderMsTotal / _zOrderApplyCount : 0;
+
+    /// <summary>诊断/测试用：读取在飞卡片当前使用的飞行面（**借用，调用方不得释放**）。</summary>
+    internal Bitmap? PeekFlightFace(int cardId)
+        => _flights.TryGetValue(cardId, out var flight) ? flight.Face : null;
 
     /// <summary>
     /// 卡键 → 控件绑定（落位写回布局、飞行期摘除旧位置外阴影都需要真实控件）。
@@ -127,11 +162,57 @@ internal sealed class CardFlightLayer
             return false;
         }
 
+        var dpi = BorderUnits.NormalizeDpi(form.DeviceDpi);
+
+        // A·把整卡（含子控件）画进飞行面。必须排在 `card.Visible = false` 之前：
+        // 隐藏后 WM_PRINT 拿到的是空 HWND，会直接退化成"只带 Face"。
+        var captureChildren = card is null ? 0 : CountVisibleChildren(card);
+        var captureReason = card is null ? null : "no-children";
+        if (card is not null && captureChildren > 0)
+        {
+            if (!card.IsHandleCreated)
+            {
+                captureReason = "handle-missing";
+            }
+            else
+            {
+                var captureClock = Stopwatch.StartNew();
+                var captured = TryPaintCardContent(card, clone, startBounds, dpi, out var capturePath, out captureReason);
+                captureClock.Stop();
+                if (captured)
+                {
+                    _captureCount++;
+                    _lastCapturePath = capturePath;
+                    FrontEndDrivenLog.Log("card.flight.capture", new
+                    {
+                        card = cardId,
+                        w = clone.Width,
+                        h = clone.Height,
+                        path = capturePath,
+                        ms = Math.Round(captureClock.Elapsed.TotalMilliseconds, 3),
+                        children = captureChildren,
+                    });
+                }
+            }
+        }
+
+        if (captureReason is { Length: > 0 } && captureReason != "no-children")
+        {
+            _captureFallbackCount++;
+            FrontEndDrivenLog.Log("card.flight.degrade.capture", new
+            {
+                card = cardId,
+                reason = captureReason,
+                children = captureChildren,
+                face = clone.Width + "x" + clone.Height,
+                bounds = new { startBounds.X, startBounds.Y, startBounds.Width, startBounds.Height },
+            });
+        }
+
         FlightOverlay? created = null;
         Flight? flight = null;
         try
         {
-            var dpi = BorderUnits.NormalizeDpi(form.DeviceDpi);
             var location = FaceScreenLocation(form, startBounds, clone.Size, dpi);
             created = new FlightOverlay();
             created.Show(form);
@@ -154,6 +235,8 @@ internal sealed class CardFlightLayer
             _flights[cardId] = flight;
             _beginCount++;
             CarrierActivityClock.Acquire(ClockSource);
+            _zOrderDirty = true;
+            ApplyZOrder();
 
             FrontEndDrivenLog.Log("card.flight.begin", new
             {
@@ -200,6 +283,9 @@ internal sealed class CardFlightLayer
             flight.UpdateCount++;
             _updateCount++;
         }
+
+        // C·z 序按控件深度：顺序未变时这里只是一次 bool 判断，不产生 SetWindowPos。
+        if (ZOrderEveryTick && _zOrderDirty) ApplyZOrder();
     }
 
     /// <summary>
@@ -217,6 +303,7 @@ internal sealed class CardFlightLayer
 
         _flights.Remove(cardId);
         _endCount++;
+        _zOrderDirty = true;
 
         var form = flight.Owner;
         var card = flight.Card;
@@ -242,7 +329,28 @@ internal sealed class CardFlightLayer
             }
         }
 
-        // 3) 补一帧：终点坐标进布局后必须有一次正确重渲（面按新位置重新采样背景/层级）。
+        // 3) 一次性写回 ECS 布局真源：fixed 卡 = PixelLayout(DIP) + ComputedLayout(form 像素) + 一次 reflow。
+        //    这是"不弹回"的关键；失败只记日志、不阻断物理落位（宁可这一帧没持久化，也不要弹回）。
+        var ecsWritten = false;
+        var ecsDetail = "skipped";
+        if (written && card is not null)
+        {
+            try
+            {
+                ecsWritten = CardLayoutWriteback.TryWrite(card, card.Bounds, flight.Dpi, out ecsDetail);
+            }
+            catch (Exception ex)
+            {
+                ecsDetail = "threw:" + ex.GetType().Name;
+            }
+
+            if (!ecsWritten)
+            {
+                FrontEndDrivenLog.Log("card.flight.writeback.skipped", new { card = cardId, detail = ecsDetail });
+            }
+        }
+
+        // 4) 补一帧：终点坐标进布局后必须有一次正确重渲（面按新位置重新采样背景/层级）。
         if (written)
         {
             SurfaceRefreshHost.MarkDirty(card, "surface-layout");
@@ -256,7 +364,7 @@ internal sealed class CardFlightLayer
             card = cardId,
             updates = flight.UpdateCount,
             composeDelta = generationNow < 0 ? -1 : generationNow - flight.StartGeneration,
-            writeback = written ? "bounds" : "skipped",
+            writeback = !written ? "skipped" : ecsWritten ? "bounds+ecs:" + ecsDetail : "bounds",
             refreshed = written,
             bounds = new { finalBounds.X, finalBounds.Y, finalBounds.Width, finalBounds.Height },
         });
@@ -267,6 +375,7 @@ internal sealed class CardFlightLayer
     {
         if (!_flights.TryGetValue(cardId, out var flight)) return;
         _flights.Remove(cardId);
+        _zOrderDirty = true;
         var card = flight.Card;
         flight.Dispose();
         if (card is { IsDisposed: false } && !card.Visible)
@@ -326,6 +435,233 @@ internal sealed class CardFlightLayer
             new Size(
                 Math.Max(1, (int)Math.Round(dipBounds.Width * scale)),
                 Math.Max(1, (int)Math.Round(dipBounds.Height * scale))));
+    }
+
+    // ── A·整卡内容捕获 ─────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A·把卡片（含子控件）画进飞行面：主路径 <c>WM_PRINT</c>，备选 <c>DrawToBitmap</c>。
+    /// <para>两个硬约束：① 目标尺寸与 <see cref="FaceScreenLocation"/> 同一 DPI 折算
+    /// （px = round(DIP × dpi/96)），否则高 DPI 下子控件会与卡面错位；② 只有通过 <see cref="CheckCapture"/>
+    /// 的捕获才合成，避免把整块底色/黑块盖到卡面上。</para>
+    /// <para>卡片 <c>BackColor</c> 透明时，未被子控件覆盖的像素 alpha 仍为 0，玻璃/圆角/外阴影原样保留。</para>
+    /// </summary>
+    private static bool TryPaintCardContent(
+        Control card, Bitmap face, Rectangle dipBounds, int dpi, out string path, out string? reason)
+    {
+        path = "none";
+        reason = null;
+
+        if (!Image.IsAlphaPixelFormat(face.PixelFormat))
+        {
+            reason = "face-no-alpha";
+            return false;
+        }
+
+        var scale = dpi / 96f;
+        var widthPx = Math.Max(1, (int)Math.Round(dipBounds.Width * scale));
+        var heightPx = Math.Max(1, (int)Math.Round(dipBounds.Height * scale));
+        var childRects = CollectVisibleChildRects(card, new Size(widthPx, heightPx));
+
+        using var content = new Bitmap(widthPx, heightPx, PixelFormat.Format32bppPArgb);
+
+        // 主路径：WM_PRINT(PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND)
+        var primary = TryWmPrint(card, content);
+        var primaryFailure = primary ? CheckCapture(content, childRects) : "wm-print-failed";
+        if (primaryFailure is null)
+        {
+            path = "wm-print";
+            Composite(face, content, childRects);
+            return true;
+        }
+
+        reason = primaryFailure;
+
+        // 备选：DrawToBitmap（先清空，避免与主路径半成品叠加）
+        try
+        {
+            using (var graphics = Graphics.FromImage(content))
+            {
+                graphics.Clear(Color.Transparent);
+            }
+
+            card.DrawToBitmap(content, new Rectangle(0, 0, widthPx, heightPx));
+            var fallbackFailure = CheckCapture(content, childRects);
+            if (fallbackFailure is null)
+            {
+                path = "draw-to-bitmap";
+                reason = null;
+                Composite(face, content, childRects);
+                return true;
+            }
+
+            reason = fallbackFailure;
+        }
+        catch (Exception ex)
+        {
+            reason = "capture-threw:" + ex.GetType().Name;
+        }
+
+        return false;
+    }
+
+    private static bool TryWmPrint(Control card, Bitmap target)
+    {
+        try
+        {
+            using var graphics = Graphics.FromImage(target);
+            graphics.Clear(Color.Transparent);
+            var hdc = graphics.GetHdc();
+            try
+            {
+                SendMessage(card.Handle, WmPrint, hdc, (IntPtr)(PrfClient | PrfChildren | PrfEraseBkgnd));
+            }
+            finally
+            {
+                graphics.ReleaseHdc(hdc);
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 捕获可用性闸门（写死，不凭感觉）：
+    /// ① 有可见子控件时，子控件区域内必须存在 <c>alpha &gt; 0</c> 的像素（全 0 = 子控件根本没画出来）；
+    /// ② 整张捕获不得是单一颜色（只画了背景的典型产物）；
+    /// ③ 不得是"全黑且全不透明"（不支持 <c>WM_PRINT</c> 的控件常给出这种结果）。
+    /// </summary>
+    private static string? CheckCapture(Bitmap content, List<Rectangle> childRects)
+    {
+        var data = content.LockBits(
+            new Rectangle(0, 0, content.Width, content.Height),
+            ImageLockMode.ReadOnly,
+            PixelFormat.Format32bppPArgb);
+        try
+        {
+            var stride = data.Stride;
+            var ptr = data.Scan0;
+
+            int Read(int x, int y) => Marshal.ReadInt32(ptr, y * stride + x * 4);
+
+            // ① 子控件区域：2px 步长采样，必须至少命中一个不透明像素
+            if (childRects.Count > 0)
+            {
+                var hits = 0;
+                foreach (var rect in childRects)
+                {
+                    for (var y = rect.Top; y < rect.Bottom && hits == 0; y += 2)
+                    {
+                        for (var x = rect.Left; x < rect.Right; x += 2)
+                        {
+                            if (((Read(x, y) >> 24) & 0xFF) > 0)
+                            {
+                                hits++;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (hits > 0) break;
+                }
+
+                if (hits == 0) return "capture-empty";
+            }
+
+            // ② 单一颜色 / ③ 全黑
+            var stepX = Math.Max(1, content.Width / 24);
+            var stepY = Math.Max(1, content.Height / 24);
+            var first = Read(0, 0);
+            var uniform = true;
+            var anyOpaqueNonBlack = false;
+            for (var y = 0; y < content.Height; y += stepY)
+            {
+                for (var x = 0; x < content.Width; x += stepX)
+                {
+                    var argb = Read(x, y);
+                    if (argb != first) uniform = false;
+                    if (((argb >> 24) & 0xFF) > 0 && (argb & 0x00FFFFFF) != 0) anyOpaqueNonBlack = true;
+                }
+            }
+
+            if (uniform) return "capture-uniform";
+            if (!anyOpaqueNonBlack) return "capture-black";
+            return null;
+        }
+        finally
+        {
+            content.UnlockBits(data);
+        }
+    }
+
+    /// <summary>可见子控件（递归）在**捕获面像素**中的矩形；子控件坐标本身即物理像素，故 1:1 无需缩放。</summary>
+    private static List<Rectangle> CollectVisibleChildRects(Control card, Size target)
+    {
+        var rects = new List<Rectangle>();
+
+        void Walk(Control parent, Point offset)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                if (!child.Visible) continue;
+                var location = new Point(offset.X + child.Left, offset.Y + child.Top);
+                var rect = Rectangle.Intersect(
+                    new Rectangle(location, child.Size),
+                    new Rectangle(Point.Empty, target));
+                if (rect.Width > 0 && rect.Height > 0) rects.Add(rect);
+                Walk(child, location);
+            }
+        }
+
+        Walk(card, Point.Empty);
+        return rects;
+    }
+
+    private static int CountVisibleChildren(Control card)
+    {
+        var count = 0;
+        foreach (Control child in card.Controls)
+        {
+            if (!child.Visible) continue;
+            count++;
+            count += CountVisibleChildren(child);
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// 把捕获内容按 pad 偏移合成到卡面，**只落在子控件矩形内**：
+    /// WM_PRINT 会把卡片背景（透明卡则是宿主底色）一起画出来，整块贴上去会糊掉玻璃/圆角；
+    /// 卡面本身已经是静态渲染的底色，故这里只补"卡面缺的那部分" = 子控件像素。
+    /// </summary>
+    private static void Composite(Bitmap face, Bitmap content, List<Rectangle> childRects)
+    {
+        var padX = Math.Max(0, (face.Width - content.Width) / 2);
+        var padY = Math.Max(0, (face.Height - content.Height) / 2);
+        using var graphics = Graphics.FromImage(face);
+        graphics.CompositingMode = CompositingMode.SourceOver;
+        graphics.CompositingQuality = CompositingQuality.HighSpeed;
+        graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+        graphics.PixelOffsetMode = PixelOffsetMode.Half;
+
+        if (childRects.Count > 0)
+        {
+            using var region = new Region();
+            region.MakeEmpty();
+            foreach (var rect in childRects)
+            {
+                region.Union(new Rectangle(rect.X + padX, rect.Y + padY, rect.Width, rect.Height));
+            }
+
+            graphics.SetClip(region, CombineMode.Replace);
+        }
+
+        graphics.DrawImageUnscaled(content, padX, padY);
     }
 
     /// <summary>把直通 alpha 的卡面折进一张 premultiplied 离屏面（绘制到透明底 = 等价预乘）。</summary>
@@ -436,6 +772,12 @@ internal sealed class CardFlightLayer
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
 
+    // A·WM_PRINT：一次覆整卡 + 子控件
+    private const int WmPrint = 0x0317;
+    private const int PrfEraseBkgnd = 0x0002;
+    private const int PrfClient = 0x0004;
+    private const int PrfChildren = 0x0010;
+
     /// <summary>装填分层窗口内容（每次飞行一次）：离屏 premultiplied 面 + 目的位置/尺寸。</summary>
     private static void ApplyContent(IntPtr hwnd, Bitmap content, Point screenLocation)
     {
@@ -470,6 +812,70 @@ internal sealed class CardFlightLayer
     private static bool MoveOverlay(IntPtr hwnd, Point screenLocation)
         => SetWindowPos(hwnd, IntPtr.Zero, screenLocation.X, screenLocation.Y, 0, 0,
             SwpNoSize | SwpNoZOrder | SwpNoActivate);
+
+    /// <summary>
+    /// C·多飞行窗口按**控件深度**排 z（浅在下、深在上）。
+    /// <para>顺序与上次相同则直接返回：飞行期深度不变，故每 tick 只多一次引用比较，零 <c>SetWindowPos</c>；
+    /// 只有起飞/落位改变集合时才真正重排。</para>
+    /// </summary>
+    private void ApplyZOrder()
+    {
+        _zOrderDirty = false;
+        if (!ZOrderEveryTick || _flights.Count < 2)
+        {
+            _appliedZOrder.Clear();
+            return;
+        }
+
+        var ordered = new List<Flight>(_flights.Count);
+        foreach (var flight in _flights.Values)
+        {
+            if (flight.Overlay is not null) ordered.Add(flight);
+        }
+
+        if (ordered.Count < 2)
+        {
+            _appliedZOrder.Clear();
+            return;
+        }
+
+        // 深 → 浅：深的先放到最上，后续逐个"放在上一个之下"。
+        ordered.Sort(static (a, b) => Depth(b.Card).CompareTo(Depth(a.Card)));
+
+        var unchanged = ordered.Count == _appliedZOrder.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                if (_appliedZOrder[i] != ordered[i].Overlay!.Handle)
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+
+        if (unchanged) return;
+
+        _appliedZOrder.Clear();
+        _zOrderApplyCount++;
+        var stopwatch = Stopwatch.StartNew();
+        var insertAfter = IntPtr.Zero;   // HWND_TOP，第一个（最深）置于最上
+        foreach (var flight in ordered)
+        {
+            var hwnd = flight.Overlay!.Handle;
+            SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SwpNoSize | SwpNoActivate);
+            _appliedZOrder.Add(hwnd);
+            insertAfter = hwnd;
+        }
+
+        stopwatch.Stop();
+        LastZOrderMs = stopwatch.Elapsed.TotalMilliseconds;
+        _zOrderMsTotal += LastZOrderMs;
+    }
+
+    private static int Depth(Control? card)
+        => card is null ? int.MaxValue : LayoutQuery.PhysicalDepth(card);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint
@@ -532,4 +938,7 @@ internal sealed class CardFlightLayer
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(
         IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 }

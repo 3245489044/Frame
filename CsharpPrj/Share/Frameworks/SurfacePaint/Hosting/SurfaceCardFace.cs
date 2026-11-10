@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using Share.Conversation.Rendering.Surface;
 using SurfacePaint.Contracts;
@@ -91,6 +92,19 @@ public interface ISurfaceRenderBackend
 
     /// <summary>产单卡完整面（失败 ⇒ false + reason）。</summary>
     bool TryRender(SurfaceBackendRequest request, out Bitmap? face, out string reason);
+
+    /// <summary>
+    /// 批量产面（**新增路径**）：与 <paramref name="requests"/> 同序，失败位为 null + 原因。
+    /// <para>缺省实现逐卡调 <see cref="TryRender"/>（语义一致）；引擎后端覆盖为一次跨边界调用。</para>
+    /// </summary>
+    void TryRenderMany(
+        IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons)
+    {
+        for (var i = 0; i < requests.Count; i++)
+        {
+            TryRender(requests[i], out faces[i], out reasons[i]);
+        }
+    }
 }
 
 /// <summary>

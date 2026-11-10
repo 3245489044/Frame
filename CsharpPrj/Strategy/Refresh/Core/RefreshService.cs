@@ -135,6 +135,8 @@ namespace Strategy.Refresh.Core
             CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(request);
+            // 直接调用（非调度器链路）也带上车道；调度器已置入时 Enter 不覆盖（真实车道优先）。
+            using var cycle = RefreshCycleContext.Enter(trigger);
             var started = _options.UtcNow();
             var slot = request.SlotKey;
 

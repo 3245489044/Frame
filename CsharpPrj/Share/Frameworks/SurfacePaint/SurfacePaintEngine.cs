@@ -378,13 +378,15 @@ public static class SurfacePaintEngine
                     var litColor = LitColor(color, state);
                     var dpiScale = graphics.DpiX / 96f;
                     // 条带中心 = 世界固定锚点（屏幕 DIP）：几何单源 = Plate.Mathematics。
+                    // 载体换算单源：GDI 角由 SurfaceShadingMath.ToGdiAngle 产出（禁止直接用数学角）。
+                    var gdiAngle = SurfaceShadingMath.ToGdiAngle(state.Angle);
                     var band = SurfaceLayerMath.SpecularBand(
-                        bounds.Width, bounds.Height, state.Angle,
+                        bounds.Width, bounds.Height, gdiAngle,
                         state.SpotLocalX, state.SpotLocalY, state.SpotRadiusDips, dpiScale);
                     var bandBounds = new Rectangle(
                         bounds.X + band.ShiftX, bounds.Y + band.ShiftY, bounds.Width, bounds.Height);
                     using var brush = new LinearGradientBrush(
-                        bandBounds, Color.FromArgb(0, litColor), Color.FromArgb(0, litColor), state.Angle);
+                        bandBounds, Color.FromArgb(0, litColor), Color.FromArgb(0, litColor), gdiAngle);
                     brush.InterpolationColors = new ColorBlend
                     {
                         Colors = new[]

@@ -35,4 +35,13 @@ public class PhysicsSettings
 
     /// <summary>吸附距离，默认 24 px。</summary>
     public double SnapDistance = 24d;
+
+    /// <summary>
+    /// 网格吸附兜底开关，默认 **false**（关闭）。
+    /// 默认吸附目标只来自 <see cref="PhysicsWorld.SetSnapTargets"/> 的真实卡位；
+    /// 打开本开关才会在"没有槽表"时按「边界左上角 + 卡自身宽高」生成规则网格吸附。
+    /// 判据：**吸错比不吸更糟** —— 网格与真实布局的 margin/gap 不对齐，
+    /// 默认开启会把卡拉到布局里并不存在的位置。
+    /// </summary>
+    public bool UseGridSnapFallback = false;
 }

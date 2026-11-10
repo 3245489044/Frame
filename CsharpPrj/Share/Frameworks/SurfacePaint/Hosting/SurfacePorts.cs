@@ -91,4 +91,23 @@ public interface ISurfaceEnginePort
         Engine.EngineSurfaceRequest request,
         out Engine.EngineSurfaceFrame? frame,
         out string reason);
+
+    /// <summary>
+    /// 批量渲染（**新增路径**，可关）：<paramref name="frames"/>/<paramref name="reasons"/> 与
+    /// <paramref name="requests"/> 同序，失败位为 null + 原因，**单卡失败不影响同批其余卡**。
+    /// <para>
+    /// 缺省实现逐卡调 <see cref="TryRender"/>（语义完全一致，只是不合并跨边界调用）；
+    /// 载体若能一次调用多卡（<c>Engine_SurfaceFrameBatch</c>）应覆盖本方法。
+    /// </para>
+    /// </summary>
+    void TryRenderMany(
+        IReadOnlyList<Engine.EngineSurfaceRequest> requests,
+        Engine.EngineSurfaceFrame?[] frames,
+        string[] reasons)
+    {
+        for (var i = 0; i < requests.Count; i++)
+        {
+            TryRender(requests[i], out frames[i], out reasons[i]);
+        }
+    }
 }

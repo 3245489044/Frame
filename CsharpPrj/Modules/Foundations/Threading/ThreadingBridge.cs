@@ -1,9 +1,13 @@
 
+using Modules.Threading.Orchestration;
+
 namespace Modules.Threading
 {
     public static class ThreadingBridge
     {
         private static bool _initialized;
+
+        private static IThreadingRuntime? _orchestration;
 
         private static readonly object _lock = new();
 
@@ -42,6 +46,22 @@ namespace Modules.Threading
             }
         }
 
+        /// <summary>当前装配的线程编排运行时（未装配时为 null）；仅作 legacy 静态入口。</summary>
+        public static IThreadingRuntime? Orchestration => _orchestration;
+
+        /// <summary>
+        /// 装配编排运行时（组合根调用一次）。桥不承载业务策略：车道/预算/合并全部由运行时实现。
+        /// </summary>
+        public static void InitializeOrchestration(IThreadingRuntime runtime)
+        {
+            ArgumentNullException.ThrowIfNull(runtime);
+
+            lock (_lock)
+            {
+                _orchestration = runtime;
+            }
+        }
+
         public static string GetVersion()
             => "1.0.0";
 
@@ -62,6 +82,20 @@ namespace Modules.Threading
                            "\n  AEF Queued: " + scheduler.QueuedCount +
                            "\n  AEF IdleHung: " + scheduler.IdleHungCount +
                            "\n  AEF Concurrency: " + scheduler.RunningCount + "/" + scheduler.MaxConcurrency;
+            }
+
+            var orchestration = _orchestration;
+            if (orchestration != null)
+            {
+                summary += "\n  Orchestration Mode: " + orchestration.Mode +
+                           "\n  Orchestration UiThreadId: " + orchestration.UiThreadId;
+
+                foreach (var lane in orchestration.Snapshot().Lanes.OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal))
+                {
+                    summary += $"\n  Lane {lane.Key}: queued={lane.Value.Queued} running={lane.Value.Running}" +
+                               $" completed={lane.Value.Completed} superseded={lane.Value.Superseded}" +
+                               $" dropped={lane.Value.Dropped} rejected={lane.Value.Rejected}";
+                }
             }
 
             return summary;

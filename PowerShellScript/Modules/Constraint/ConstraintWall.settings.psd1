@@ -18,6 +18,7 @@
         IndexOutputDirRel         = 'Physical'
         IndexBuildOutputDirRel    = 'Physical'
         ExcludePathSegments       = 'Physical'
+        SingleSourceScanDirs      = 'PhysicalDir'
     }
 
     # D 声明面：契约（Abstractions）、配置模型（Models）与样本 I 装配中的声明模型。
@@ -246,4 +247,77 @@
         '/_deprecated/'
         '/.vs/'
     )
+
+    # ===== 单源类型 → 允许目录（surface-single-source-v1 的**墙侧**声明）=====
+    # 消费方 = Operation\DSL\Ui\Check-SurfaceSinglePlacement.ps1（同一份数据同时供 Check-SurfaceSingleSource.ps1
+    # 做「spec ↔ 墙表不得分叉」的交叉校验）。规则本身在这里是数据，不是注释；改这里 = 改判据。
+    #
+    # 形态：
+    #   Dirs      = 允许出现该类型声明的目录（物理相对路径，'/' 分隔；前缀匹配）
+    #   AliasDirs = 仅允许**转发别名**存在的目录：命中者必须引用 Materials.<Type>. 且不得自持 enum/判定逻辑。
+    #              这是 P6 删除兼容别名前的有期限宽限（见 AliasDueWhen），不是第二真源。
+    # 未登记的类型不参与本判据（登记面只增不减地补，禁「扫到谁算谁」）。
+    SingleSourceScanDirs = @(
+        'Frame/CsharpPrj'
+    )
+
+    SingleSourceTypes = @{
+        # 通道判定的唯一决策点（族策略 → Property/OwnerDraw/Unsupported）。
+        'SurfaceChannelPolicy' = @{
+            Dirs = @('Frame/CsharpPrj/Share/Frameworks/Conversation/Rendering/Surface/Model')
+        }
+        # 容器键/别名规则的唯一实现。
+        'SurfaceMaterialIndex' = @{
+            Dirs = @('Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Materials')
+        }
+        # 族槽解析规则的唯一实现。
+        'SurfaceFamilyMaterialIndex' = @{
+            Dirs = @('Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Materials')
+        }
+        # 缺口词表的唯一实现；Compat 侧只允许转发别名（P6 删除）。
+        'SurfaceMaterialGap' = @{
+            Dirs      = @('Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Materials')
+            AliasDirs = @('Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat')
+            AliasDueWhen = 'P6 兼容收尾：删除 Share.SurfacePaint.Compat.SurfaceMaterialGap 转发别名'
+        }
+        # 面几何/阴影带公式的唯一实现。
+        'SurfaceFaceGeometry' = @{
+            Dirs = @('Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Geometry')
+        }
+        # 绘制报告的唯一载体。
+        'SurfacePaintReport' = @{
+            Dirs = @('Frame/CsharpPrj/Share/Frameworks/SurfacePaint')
+        }
+    }
+
+    # 调用点白名单（surface-publish-single-entry-v1 的墙侧登记；消费方 = Check-SurfaceMaterialPublish.ps1）。
+    # 判据：Set* 已降为非公共 ⇒ **生产代码 0 处外部调用**；每个装配根恰 1 次 Publish。
+    SurfaceMaterialCallSite = @{
+        # 目录写入口的定义文件（唯一允许出现私有 Set* 定义的位置）。
+        DefinitionFile = 'Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Materials/SurfaceMaterialCatalog.cs'
+        # 兼容门面：只允许转发，不允许留下任何 Set* 外部调用。
+        CompatFile     = 'Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SkinMaterialCatalog.cs'
+        # 生产扫描面（测试代码不在内：测试走公共 API，由编译期判定）。
+        ScanDirs       = @('Frame/CsharpPrj', 'Projects')
+        # 已降为非公共的逐面写入口（外部出现即违规）。
+        WriteMembers   = @(
+            'Set'
+            'SetProperty'
+            'SetFamilyProperty'
+            'SetFamilyDraw'
+            'SetGlobal'
+            'SetGlobalProperty'
+            'SetPageBackground'
+        )
+        # 装配根：每根恰 1 次 Publish（多份载荷须合成一份快照）。
+        AssemblyRoots  = @(
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs'
+            'Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs'
+        )
+        # SkinDecorator.Enabled 的写入点白名单（取值由 HasPublishedSurfaces / 硬 false 决定）。
+        EnabledWriteFiles = @(
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs'
+            'Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs'
+        )
+    }
 }

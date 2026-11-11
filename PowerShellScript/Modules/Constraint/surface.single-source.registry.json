@@ -1,0 +1,58 @@
+{
+  "schema": "registry-closure-v1",
+  "ruleVersion": "surface-single-source-v1",
+  "root": "../../../..",
+  "$comment": "外观单源类型的可执行声明面（surface-single-source-v1）。判据不是注释：requiredKeys/witnessKeys 与 ConstraintWall.settings.psd1 的 SingleSourceTypes 必须逐键相等（Check-SurfaceSingleSource.ps1 交叉校验），范围由 scope 声明并被 witness 锁住。调用点规则见同文件的 surfaceCallSiteRule（surface-publish-single-entry-v1）。",
+  "carriers": [
+    {
+      "id": "surface.single-source",
+      "title": "外观单源类型（同名类型唯一；允许目录见 ConstraintWall.SingleSourceTypes）",
+      "mode": "RequiredOnly",
+      "comparison": "Ordinal",
+      "origin": "Frame/PowerShellScript/Modules/Constraint/surface.single-source.registry.json",
+      "scope": {
+        "id": "frame-csharpprj",
+        "kind": "Directory",
+        "root": "Frame/CsharpPrj",
+        "traversal": "Recursive",
+        "expectedMinimum": 6,
+        "witnessKeys": [
+          "SurfaceChannelPolicy",
+          "SurfaceMaterialIndex",
+          "SurfaceFamilyMaterialIndex",
+          "SurfaceMaterialGap",
+          "SurfaceFaceGeometry",
+          "SurfacePaintReport"
+        ]
+      },
+      "requiredKeys": [
+        "SurfaceChannelPolicy",
+        "SurfaceMaterialIndex",
+        "SurfaceFamilyMaterialIndex",
+        "SurfaceMaterialGap",
+        "SurfaceFaceGeometry",
+        "SurfacePaintReport"
+      ]
+    }
+  ],
+  "surfaceCallSiteRule": {
+    "version": "surface-publish-single-entry-v1",
+    "catalogType": "SurfaceMaterialCatalog",
+    "compatType": "SkinMaterialCatalog",
+    "definitionFile": "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Materials/SurfaceMaterialCatalog.cs",
+    "assemblyRoots": [
+      {
+        "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs",
+        "expectedPublish": 1
+      },
+      {
+        "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs",
+        "expectedPublish": 1
+      }
+    ],
+    "enabledWriteFiles": [
+      "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs",
+      "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs"
+    ]
+  }
+}

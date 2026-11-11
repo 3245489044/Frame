@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfacePaint.Materials;
 using UiBackend;
 
 namespace Share.SurfacePaint.Compat;
@@ -65,11 +66,17 @@ public static class SkinDiagnostics
         }
     }
 
-    /// <summary>记一条材质缺口（按控件实例计一次；受控码见 <see cref="SurfaceGapKind"/>）。</summary>
-    /// <param name="code">受控码（空 ⇒ 忽略，禁造无名缺口）。</param>
-    public static void RecordGap(string? code)
+    /// <summary>
+    /// 记一条材质缺口（按控件实例计一次；**非真缺口一律不入账**）。
+    /// <para>闸门内置：<see cref="SurfaceMaterialGap.IsGap"/> 为 false 时直接返回，调用方即使忘记判断也记不进去。
+    /// 于是 <c>Gaps</c> 里不可能出现 <c>not-applicable-property</c> / <c>catalog-not-ready</c>，
+    /// 「多少条未解析」的统计才可复算。</para>
+    /// </summary>
+    /// <param name="kind">缺口种类（受控词表见 <see cref="SurfaceGapKind"/>）。</param>
+    public static void RecordGap(SurfaceGapKind kind)
     {
-        if (string.IsNullOrWhiteSpace(code)) return;
+        if (!SurfaceMaterialGap.IsGap(kind)) return;
+        var code = SurfaceMaterialGap.Code(kind);
         lock (Gate) _gaps[code] = _gaps.GetValueOrDefault(code) + 1;
     }
 

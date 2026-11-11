@@ -1,8 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections;
-using System.Collections.Generic;
 using System.Text;
 using SurfacePaint.Contracts;
 
@@ -215,71 +213,6 @@ public readonly record struct SurfaceDegradation
 }
 
 /// <summary>
-/// 一帧的降级清单（结构化载体）：按结构字段去重，并按码预聚合计数。
-/// <para>消费方读 <see cref="Count"/> / <see cref="CountByCode"/> / <see cref="CountOf"/>，**不得**解析 <see cref="SurfaceDegradation.Render"/> 文本。</para>
-/// <para>去重键是 <see cref="SurfaceDegradation"/> 的值（受控词/阶段/范围/主体/细节），不是渲染后的整串。</para>
+/// 降级清单的结构化容器见 <see cref="SurfaceDegradationSet"/>（文件：SurfacePaint/SurfaceDegradationSet.cs）。
+/// <para>本文件只定义单条降级记录与码；清单容器放在框架根命名空间，供 <see cref="SurfacePaintReport"/> 直接引用。</para>
 /// </summary>
-public sealed class SurfaceDegradationSet : IReadOnlyList<SurfaceDegradation>
-{
-    /// <summary>空清单。</summary>
-    public static readonly SurfaceDegradationSet Empty = new(Array.Empty<SurfaceDegradation>());
-
-    private readonly SurfaceDegradation[] _items;
-    private readonly Dictionary<SurfaceDegradationCode, int> _countByCode = new();
-    private readonly Dictionary<SurfaceReason, int> _countByKind = new();
-
-    private SurfaceDegradationSet(SurfaceDegradation[] items)
-    {
-        _items = items;
-        foreach (var item in items)
-        {
-            _countByCode[item.Code] = _countByCode.GetValueOrDefault(item.Code) + 1;
-            _countByKind[item.Kind] = _countByKind.GetValueOrDefault(item.Kind) + 1;
-        }
-    }
-
-    /// <summary>由任意序列构造（按结构字段去重；<see cref="SurfaceReason.None"/> 丢弃）。</summary>
-    /// <param name="source">降级序列（可空）。</param>
-    public static SurfaceDegradationSet From(IEnumerable<SurfaceDegradation>? source)
-    {
-        if (source is null) return Empty;
-
-        var seen = new HashSet<SurfaceDegradation>();
-        var items = new List<SurfaceDegradation>();
-        foreach (var item in source)
-        {
-            if (item.Kind == SurfaceReason.None) continue;
-            if (seen.Add(item)) items.Add(item);
-        }
-
-        return items.Count == 0 ? Empty : new SurfaceDegradationSet(items.ToArray());
-    }
-
-    /// <summary>去重后的条目数（**不是**按码聚合的基数；按码基数见 <see cref="CountByCode"/>）。</summary>
-    public int Count => _items.Length;
-
-    /// <summary>按下标取降级条目。</summary>
-    /// <param name="index">下标。</param>
-    public SurfaceDegradation this[int index] => _items[index];
-
-    /// <summary>按结构化码聚合的计数（消费方用这个，不解析文本）。</summary>
-    public IReadOnlyDictionary<SurfaceDegradationCode, int> CountByCode => _countByCode;
-
-    /// <summary>按受控词聚合的计数。</summary>
-    public IReadOnlyDictionary<SurfaceReason, int> CountByKind => _countByKind;
-
-    /// <summary>某一受控词的出现次数（未出现 ⇒ 0）。</summary>
-    /// <param name="kind">受控词。</param>
-    public int CountOf(SurfaceReason kind) => _countByKind.GetValueOrDefault(kind);
-
-    /// <summary>某一受控词是否出现。</summary>
-    /// <param name="kind">受控词。</param>
-    public bool Contains(SurfaceReason kind) => _countByKind.ContainsKey(kind);
-
-    /// <inheritdoc />
-    public IEnumerator<SurfaceDegradation> GetEnumerator()
-        => ((IEnumerable<SurfaceDegradation>)_items).GetEnumerator();
-
-    /// <inheritdoc />
-    IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
-}

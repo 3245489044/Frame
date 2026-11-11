@@ -9,25 +9,12 @@ namespace Share.SurfacePaint.Compat;
 
 /// <summary>
 /// 材质目录（宿主兼容门面）：实现单源 = <see cref="SurfaceMaterialCatalog"/>。
+/// <para>**只读转发 + 清空**：写入入口只有 <see cref="SurfaceMaterialCatalog.Publish"/>（整份快照），
+/// 本门面不再暴露逐面 <c>Set*</c>——逐面写会留下「draw 已换、property 还是旧档」的半换状态，
+/// 且会把一次换档拆成多次可观察状态（Revision 多次自增）。</para>
 /// </summary>
 public static class SkinMaterialCatalog
 {
-    /// <summary>整体替换目录（null ⇒ 清空）。</summary>
-    public static void Set(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
-        => SurfaceMaterialCatalog.Set(byKey);
-
-    /// <summary>整体替换属性通道目录（null ⇒ 清空）。</summary>
-    public static void SetProperty(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
-        => SurfaceMaterialCatalog.SetProperty(byKey);
-
-    /// <summary>整体替换族级属性通道目录。</summary>
-    public static void SetFamilyProperty(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
-        => SurfaceMaterialCatalog.SetFamilyProperty(bySlot);
-
-    /// <summary>整体替换族级绘制通道目录。</summary>
-    public static void SetFamilyDraw(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
-        => SurfaceMaterialCatalog.SetFamilyDraw(bySlot);
-
     /// <summary>按材质槽取族级属性通道材质。</summary>
     public static ResolvedMaterial? FamilyProperty(string? slot) => SurfaceMaterialCatalog.FamilyProperty(slot);
 

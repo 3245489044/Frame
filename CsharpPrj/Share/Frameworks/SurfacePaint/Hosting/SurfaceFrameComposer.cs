@@ -467,6 +467,9 @@ public sealed class SurfaceFrameComposer
 
         // A2 采样：首 3 帧必打；可见化字段（glass/quality/blur/backend/engineReady/ambient/degradations）
         // 任一变化必打；其余按 1s 兜底。B2/B3/B4 依赖 glass/quality/blur，三者始终在同一行里，抽样不影响判定。
+        // 本帧/计划两份清单各取一次结构体：kinds 与 subjects 必须从**同一个实例**投影，不得各算一遍。
+        var frameDegradations = snapshot.FrameDegradations;
+        var planDegradationSet = snapshot.PlanDegradations;
         var composedSignature = (Quality: snapshot.QualityProfile,
                                  Glass: (gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString(),
                                  GlassReason: gather.Facts?.Glass.Spec.Reason ?? "facts-missing",
@@ -475,7 +478,7 @@ public sealed class SurfaceFrameComposer
                                  Backend: backend.Kind.ToString().ToLowerInvariant(),
                                  Ambient: snapshot.AmbientEnabled,
                                  Degradations: snapshot.Degradations.Count,
-                                 DegradationKinds: snapshot.Degradations.CountByKind.Count);
+                                 DegradationKinds: frameDegradations.CountByKind.Count);
         var nowComposedMs = Environment.TickCount64;
         var mustLogComposed = generation <= 3 || !Nullable.Equals(_lastComposedSignature, composedSignature);
         if (mustLogComposed || nowComposedMs - _lastComposedLogMs >= 1000)
@@ -492,15 +495,13 @@ public sealed class SurfaceFrameComposer
                 ambient = snapshot.AmbientEnabled,
                 quality = snapshot.QualityProfile,
                 engineReady = snapshot.EngineReady,
-                degradations = snapshot.FrameDegradations.Count,
-                planDegradations = snapshot.PlanDegradations.Count,
+                degradations = frameDegradations.Count,
+                planDegradations = planDegradationSet.Count,
                 // 降级分类基数（kind → 条目数）：只报总数时「多少条与材质相关」无法复算，任何拆分都只能是推算。
-                degradationKinds = string.Join(",", snapshot.FrameDegradations.CountByKind
-                    .OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal)
-                    .Select(pair => pair.Key + "=" + pair.Value.ToString(CultureInfo.InvariantCulture))),
-                planDegradationKinds = string.Join(",", snapshot.PlanDegradations.CountByKind
-                    .OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal)
-                    .Select(pair => pair.Key + "=" + pair.Value.ToString(CultureInfo.InvariantCulture))),
+                degradationKinds = frameDegradations.RenderKinds(),
+                // 主体清单（卡 key / 窗口 id）：与 kinds 同一个结构体实例投影，精确码用 ContainsCode 判定。
+                degradationSubjects = frameDegradations.RenderSubjects(),
+                planDegradationKinds = planDegradationSet.RenderKinds(),
                 // 玻璃选层可见化：帧合成是像素决策点，必须能直接看出是否被钳到 Opaque。
                 glass = (gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString(),
                 glassReason = gather.Facts?.Glass.Spec.Reason ?? "facts-missing",

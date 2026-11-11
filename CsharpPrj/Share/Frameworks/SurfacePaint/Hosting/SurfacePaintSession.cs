@@ -154,7 +154,7 @@ public sealed class SurfacePaintSession : IDisposable
             if (card.Inherited)
             {
                 _frame++;
-                _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, new[] { "snapshot-inherit" });
+                _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail("snapshot-inherit"));
                 LastFailure = null;
                 _missingGeneration = long.MinValue;
                 return new SurfaceFrameResult(_frame, _lastReport, false);
@@ -167,7 +167,7 @@ public sealed class SurfacePaintSession : IDisposable
                 var pad = SurfaceFaceGeometry.PadOfFace(card.Face.Size, bounds.Size);
                 graphics.DrawImageUnscaled(card.Face, bounds.X - pad.X, bounds.Y - pad.Y);
                 _frame++;
-                _lastReport = new SurfacePaintReport(1, 1, 0, 0, 0, new[] { "snapshot-face" });
+                _lastReport = new SurfacePaintReport(1, 1, 0, 0, 0, Detail("snapshot-face"));
                 LastFailure = null;
                 _missingGeneration = long.MinValue;
                 return new SurfaceFrameResult(_frame, _lastReport, false);
@@ -186,9 +186,18 @@ public sealed class SurfacePaintSession : IDisposable
             "snapshot-missing", _hostId, snapshot is null ? "no-snapshot" : "face-missing");
 
         _frame++;
-        _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, new[] { "snapshot-face-missing" });
+        _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail("snapshot-face-missing"));
         return new SurfaceFrameResult(_frame, _lastReport, false);
     }
+
+    /// <summary>
+    /// 单条明细报告（码 + 主体 = 宿主 id）。
+    /// <para><c>snapshot-face-missing</c> 不在受控词表内 ⇒ 受控词落 <c>unspecified</c>、原文整段在 Detail；
+    /// 因此缺面判定必须用 <see cref="SurfaceDegradationSet.ContainsCode"/> 精确判，不能用 <c>ContainsKind</c>。</para>
+    /// </summary>
+    private SurfaceDegradationSet Detail(string code)
+        => SurfaceDegradationSet.FromLegacyLines(
+            new[] { code }, SurfaceDegradationStage.Publish, SurfaceDegradationScope.Face, _hostId);
 
     private sealed class NoopScope : IDisposable
     {

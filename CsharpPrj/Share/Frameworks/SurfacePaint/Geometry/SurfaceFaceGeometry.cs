@@ -96,6 +96,54 @@ public readonly record struct SurfaceFaceGeometry(
             Math.Max(0, (facePx.Width - cardPx.Width) / 2),
             Math.Max(0, (facePx.Height - cardPx.Height) / 2));
 
+    /// <summary>
+    /// 整体包围盒（像素；与入参同一坐标系）：**卡（控件）矩形**按阴影外扩逐边放大。
+    /// <para>入参是**卡（控件）矩形**，不是面矩形；返回值才是「面矩形」映射到该坐标系后的整体包围盒。</para>
+    /// </summary>
+    /// <param name="cardPx">卡（控件）矩形（像素）。</param>
+    /// <param name="padPx">单边外扩（像素；负数按 0）。</param>
+    public static Rectangle OuterBounds(Rectangle cardPx, int padPx)
+        => SurfaceShadowBand.FromPad(cardPx, padPx).OuterPx;
+
+    /// <summary>整体包围盒（像素；逐轴外扩）。入参是**卡（控件）矩形**，不是面矩形。</summary>
+    /// <param name="cardPx">卡（控件）矩形（像素）。</param>
+    /// <param name="padPx">逐轴外扩（像素；负数按 0）。</param>
+    public static Rectangle OuterBounds(Rectangle cardPx, Point padPx)
+        => SurfaceShadowBand.FromPad(cardPx, padPx).OuterPx;
+
+    /// <summary>
+    /// 整体包围盒（像素）：外扩取自**面矩形**尺寸（宽高直接等于面矩形，奇数外扩不被对半截断）。
+    /// <para>只用于「拿到的是面位图尺寸」的载体侧（父画布外阴影带）；入参仍是**卡（控件）矩形**。</para>
+    /// </summary>
+    /// <param name="cardPx">卡（控件）矩形（像素；父/目标坐标）。</param>
+    /// <param name="facePx">面矩形尺寸（像素；= 卡 + 2·pad，来自 <see cref="ForCard"/> 或卡面位图）。</param>
+    public static Rectangle OuterBoundsOfFace(Rectangle cardPx, Size facePx)
+        => SurfaceShadowBand.FromFace(cardPx, facePx).OuterPx;
+
+    /// <summary>
+    /// 阴影带（像素；与入参同一坐标系）：整体包围盒挖掉**卡（控件）矩形**——卡内由控件自绘，父画布只补卡外那圈。
+    /// <para>入参是**卡（控件）矩形**，不是面矩形；返回的 <see cref="Region"/> 由调用方释放。</para>
+    /// </summary>
+    /// <param name="cardPx">卡（控件）矩形（像素）。</param>
+    /// <param name="padPx">单边外扩（像素；负数按 0）。</param>
+    public static Region ShadowBand(Rectangle cardPx, int padPx)
+        => SurfaceShadowBand.FromPad(cardPx, padPx).Clip();
+
+    /// <summary>阴影带（像素；逐轴外扩，带宽取最大边）。入参是**卡（控件）矩形**，不是面矩形。</summary>
+    /// <param name="cardPx">卡（控件）矩形（像素）。</param>
+    /// <param name="padPx">逐轴外扩（像素；负数按 0）。</param>
+    public static Region ShadowBand(Rectangle cardPx, Point padPx)
+        => SurfaceShadowBand.FromPad(cardPx, padPx).Clip();
+
+    /// <summary>
+    /// 阴影带（像素）：外扩取自**面矩形**尺寸；带宽按逐轴外扩的最大边（与父画布外阴影带同一口径）。
+    /// <para>入参是**卡（控件）矩形**，不是面矩形；返回的 <see cref="Region"/> 由调用方释放。</para>
+    /// </summary>
+    /// <param name="cardPx">卡（控件）矩形（像素；父/目标坐标）。</param>
+    /// <param name="facePx">面矩形尺寸（像素）。</param>
+    public static Region ShadowBandOfFace(Rectangle cardPx, Size facePx)
+        => SurfaceShadowBand.FromFace(cardPx, facePx).Clip();
+
     /// <summary>材质模糊半径（DIP）→ 设备像素：模糊口径的唯一换算（CPU 光栅与引擎计划同源）。</summary>
     /// <param name="blurDip">模糊半径（DIP）。</param>
     /// <param name="scale">DIP → 像素。</param>

@@ -1,0 +1,74 @@
+namespace Modules.Threading.Orchestration;
+
+/// <summary>
+/// 工作项准入（纯函数，判据载体 = 票据字段结构事实，不读执行者叙述）：
+/// 七条规则表驱动，结果为「放行 / 拒绝 + 原因码」。
+/// </summary>
+public static class WorkTicketAdmission
+{
+    /// <summary>准入判定；<paramref name="options"/> 提供 UI 预算与车道声明。</summary>
+    public static AdmissionDecision Evaluate(in WorkTicket ticket, ThreadingRuntimeOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (string.IsNullOrWhiteSpace(ticket.Id))
+            return AdmissionDecision.Reject(WorkReasonCode.IdMissing);
+
+        if (string.IsNullOrWhiteSpace(ticket.Purpose))
+            return AdmissionDecision.Reject(WorkReasonCode.PurposeMissing);
+
+        if (ticket.Lane == ThreadLane.Ui)
+        {
+            if (ticket.Cost == WorkCost.High)
+                return AdmissionDecision.Reject(WorkReasonCode.UiCostHigh);
+
+            var declared = ticket.ExecutionDeadline?.TotalMilliseconds;
+            if (declared is { } ms && ms > options.UiBudgetMs)
+                return AdmissionDecision.Reject(WorkReasonCode.UiBudgetExceeded);
+        }
+
+        if (ticket.Affinity == WorkAffinity.Ui && ticket.Lane != ThreadLane.Ui)
+            return AdmissionDecision.Reject(WorkReasonCode.AffinityMismatch);
+
+        if (!ticket.AllowDrop && ticket.CoalesceKey is not null)
+            return AdmissionDecision.Reject(WorkReasonCode.CoalesceNotDroppable);
+
+        if (ticket.Cost == WorkCost.High && ticket.ExecutionDeadline is null)
+            return AdmissionDecision.Reject(WorkReasonCode.DeadlineMissing);
+
+        return AdmissionDecision.Allow();
+    }
+
+    /// <summary>
+    /// 按运行时模式应用准入：<c>Off</c> 不判；<c>Shadow</c> 放行但回传违规码（可见化）；
+    /// <c>Enforce</c> 拒绝并给出可直接返回的 <see cref="WorkResult"/>。
+    /// </summary>
+    public static bool TryAdmit(
+        in WorkTicket ticket,
+        ThreadingRuntimeOptions options,
+        ThreadingRuntimeMode mode,
+        out WorkResult rejected,
+        out WorkReasonCode? shadowViolation)
+    {
+        rejected = default;
+        shadowViolation = null;
+
+        if (mode == ThreadingRuntimeMode.Off) return true;
+
+        var decision = Evaluate(in ticket, options);
+        if (decision.Admitted) return true;
+
+        if (mode == ThreadingRuntimeMode.Shadow)
+        {
+            shadowViolation = decision.Reason;
+            return true;
+        }
+
+        rejected = WorkResult.Rejected(
+            ticket.Generation,
+            decision.Reason,
+            $"{decision.Reason.ToCode()}: 工作项 {ticket.Id} 未通过准入",
+            Environment.CurrentManagedThreadId);
+        return false;
+    }
+}

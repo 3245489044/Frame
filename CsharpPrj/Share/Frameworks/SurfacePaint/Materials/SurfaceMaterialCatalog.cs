@@ -29,41 +29,50 @@ public static class SurfaceMaterialCatalog
 
     /// <summary>
     /// 目录代次（U-2 前置事实单源）：任一通道发布/清空即单调递增。
-    /// <para>消费方（幂等键）只读本值；禁各自维护平行代次。</para>
+    /// <para>消费方（幂等键）只读本值；禁各自维护平行代次。一次 <see cref="Publish"/> 只 +1（整份快照换完才算一次）。</para>
     /// </summary>
     public static long Revision => Interlocked.Read(ref _revision);
 
     private static void BumpRevision() => Interlocked.Increment(ref _revision);
 
-    /// <summary>整体替换目录（null ⇒ 清空；换肤/失效的**唯一写入口**）。</summary>
+    /// <summary>
+    /// 一次发布整份目录（**唯一写入口**）：六个面 + 页面底色一起换，代次只 +1。
+    /// <para>为什么不再暴露逐面 <c>Set*</c>：分步写入会在两步之间留下「draw 已换、property 还是旧档」的半换状态，
+    /// 且任何一处漏调都不会报错。调用方只有「构造整份快照」一个选择。</para>
+    /// </summary>
+    /// <param name="publication">整份快照（null 面 = 该面不存在）。</param>
+    public static void Publish(SurfaceMaterialPublication publication)
+    {
+        ArgumentNullException.ThrowIfNull(publication);
+        Set(publication.Containers);
+        SetProperty(publication.PropertyContainers);
+        SetFamilyDraw(publication.FamilyDraw);
+        SetFamilyProperty(publication.FamilyProperty);
+        SetGlobal(publication.Global);
+        SetGlobalProperty(publication.GlobalProperty);
+        SetPageBackground(publication.PageBackground);
+        BumpRevision();
+    }
+
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="byKey">容器键 → 槽 → 材质（draw 通道）。</param>
-    public static void Set(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
-    {
-        _byKey = byKey ?? EmptyCatalog;
-        BumpRevision();
-    }
+    private static void Set(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
+        => _byKey = byKey ?? EmptyCatalog;
 
-    /// <summary>整体替换属性通道目录（null ⇒ 清空；唯一写入口）。</summary>
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="byKey">容器键 → 槽 → 材质（property 通道，已按能力降级）。</param>
-    public static void SetProperty(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
-    {
-        _byKeyProperty = byKey ?? EmptyCatalog;
-        BumpRevision();
-    }
+    private static void SetProperty(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
+        => _byKeyProperty = byKey ?? EmptyCatalog;
 
-    /// <summary>整体替换族级属性通道目录（槽 → 材质；唯一写入口）。</summary>
-    public static void SetFamilyProperty(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
-    {
-        _familyProperty = bySlot ?? EmptySlots;
-        BumpRevision();
-    }
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
+    /// <param name="bySlot">槽 → 材质。</param>
+    private static void SetFamilyProperty(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
+        => _familyProperty = bySlot ?? EmptySlots;
 
-    /// <summary>整体替换族级绘制通道目录（槽 → 材质；唯一写入口；只放结构宿主等跨容器槽）。</summary>
-    public static void SetFamilyDraw(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
-    {
-        _familyDraw = bySlot ?? EmptySlots;
-        BumpRevision();
-    }
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
+    /// <param name="bySlot">槽 → 材质（只放结构宿主等跨容器槽）。</param>
+    private static void SetFamilyDraw(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
+        => _familyDraw = bySlot ?? EmptySlots;
 
     /// <summary>按材质槽取族级属性通道材质（未命中 ⇒ null）。</summary>
     public static ResolvedMaterial? FamilyProperty(string? slot)
@@ -73,17 +82,8 @@ public static class SurfaceMaterialCatalog
     public static ResolvedMaterial? FamilyDraw(string? slot)
         => slot is { Length: > 0 } && _familyDraw.TryGetValue(slot, out var material) ? material : null;
 
-    /// <summary>清空目录。</summary>
-    public static void Clear()
-    {
-        Set(null);
-        SetProperty(null);
-        SetGlobal(null);
-        SetGlobalProperty(null);
-        SetFamilyProperty(null);
-        SetFamilyDraw(null);
-        SetPageBackground(null);
-    }
+    /// <summary>清空目录（清空 = 发布一份空快照；代次 +1）。</summary>
+    public static void Clear() => Publish(SurfaceMaterialPublication.Empty);
 
     /// <summary>
     /// 页面底色（**未上色背后的唯一兜底**）：玻璃快照与属性通道遇到「系统默认底色」时用它替代
@@ -91,13 +91,9 @@ public static class SurfaceMaterialCatalog
     /// </summary>
     public static Color? PageBackground { get; private set; }
 
-    /// <summary>设置页面底色（唯一写入口）。</summary>
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="color">页面底色（null ⇒ 清除）。</param>
-    public static void SetPageBackground(Color? color)
-    {
-        PageBackground = color;
-        BumpRevision();
-    }
+    private static void SetPageBackground(Color? color) => PageBackground = color;
 
     /// <summary>全局回退材质（绘制通道；null ⇒ 无回退，保持纯属性着色）。</summary>
     public static ResolvedMaterial? Global { get; private set; }
@@ -105,21 +101,13 @@ public static class SurfaceMaterialCatalog
     /// <summary>全局回退材质（属性通道；已按通道能力降级）。</summary>
     public static ResolvedMaterial? GlobalProperty { get; private set; }
 
-    /// <summary>设置全局回退材质（唯一写入口；与主机无关）。</summary>
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="material">已解析材质（null ⇒ 清除）。</param>
-    public static void SetGlobal(ResolvedMaterial? material)
-    {
-        Global = material;
-        BumpRevision();
-    }
+    private static void SetGlobal(ResolvedMaterial? material) => Global = material;
 
-    /// <summary>设置属性通道全局回退材质（唯一写入口）。</summary>
+    /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="material">已解析材质（null ⇒ 清除）。</param>
-    public static void SetGlobalProperty(ResolvedMaterial? material)
-    {
-        GlobalProperty = material;
-        BumpRevision();
-    }
+    private static void SetGlobalProperty(ResolvedMaterial? material) => GlobalProperty = material;
 
     /// <summary>按容器键取材质（绘制通道；未命中 ⇒ null）。</summary>
     /// <param name="key">容器键（控件 Id 或容器名）。</param>

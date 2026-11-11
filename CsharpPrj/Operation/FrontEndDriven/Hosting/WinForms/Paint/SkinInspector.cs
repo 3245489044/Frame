@@ -449,7 +449,7 @@ public sealed class SkinInspector : ISkinInspector
 
         // 通道门禁先于材质判据：属性通道先明确「这条判据不适用」，而不是让探针采到 0 样本后再说。
         var channel = SkinDecorator.ResolveChannel(control);
-        if (channel != SkinChannel.OwnerDraw)
+        if (channel != SurfaceChannelKind.OwnerDraw)
         {
             evidence = $"skin.pixels-not-applicable channel={channel}（像素判据只适用于 owner-draw；结构判据用 assert skin-channel）"
                        + " " + SkinDecorator.Judge(control).Describe();

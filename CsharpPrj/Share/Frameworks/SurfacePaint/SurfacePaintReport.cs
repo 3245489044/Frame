@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Share.SurfacePaint;
 
@@ -41,12 +40,15 @@ public enum SurfacePaintScope
 /// <param name="Degraded">降级落笔层数。</param>
 /// <param name="Skipped">跳过层数。</param>
 /// <param name="Failed">异常层数。</param>
-/// <param name="Details">明细（跳过/降级/失败原因）。</param>
+/// <param name="Details">
+/// 明细（结构化：码 + 主体 + 细节）。日志/断言读结构字段，
+/// 精确码用 <see cref="SurfaceDegradationSet.ContainsCode"/>，同类粗判用 <see cref="SurfaceDegradationSet.ContainsKind"/>。
+/// </param>
 public sealed record SurfacePaintReport(
-    int Total, int Ok, int Degraded, int Skipped, int Failed, IReadOnlyList<string> Details)
+    int Total, int Ok, int Degraded, int Skipped, int Failed, SurfaceDegradationSet Details)
 {
     /// <summary>空报告（未挂载/无层）。</summary>
-    public static readonly SurfacePaintReport Empty = new(0, 0, 0, 0, 0, Array.Empty<string>());
+    public static readonly SurfacePaintReport Empty = new(0, 0, 0, 0, 0, SurfaceDegradationSet.Empty);
 
     /// <summary>至少一层完整落笔（降级只算有像素，不算画对）。</summary>
     public bool Painted => Ok > 0;
@@ -61,7 +63,16 @@ public sealed record SurfacePaintReport(
         : Ok > 0 ? SurfacePaintOutcome.Ok
         : SurfacePaintOutcome.Skipped;
 
-    /// <summary>合并两段绘制（静态底图 + 动态层）：层数与明细相加。</summary>
+    /// <summary>
+    /// 【待删】旧字符串形态明细投影（逐项与结构体化之前的 <c>IReadOnlyList&lt;string&gt;</c> 一致），仅供未改完的消费者过渡。
+    /// <para>删除条件：全部消费者改为读 <see cref="Details"/> 的结构字段（含 <c>SkinDiagnostics.LastSkipped</c>、
+    /// <c>SkinPaintEngine.Paint/PaintDynamic</c>）后，本属性与 <see cref="SurfaceDegradationSet.ToLegacyLines"/> 一并删除。</para>
+    /// <para>禁止用于日志载荷：日志要 kind/subject 时直接投影结构体。</para>
+    /// </summary>
+    [Obsolete("待删：消费者全部改读 Details 结构字段后删除（过渡期内禁止用于日志载荷）。")]
+    public IReadOnlyList<string> DetailLines => Details.ToLegacyLines();
+
+    /// <summary>合并两段绘制（静态底图 + 动态层）：层数与明细相加（明细按结构字段去重）。</summary>
     public SurfacePaintReport Merge(SurfacePaintReport? other)
     {
         if (other is null) return this;
@@ -71,14 +82,12 @@ public sealed record SurfacePaintReport(
             Degraded + other.Degraded,
             Skipped + other.Skipped,
             Failed + other.Failed,
-            Details.Count == 0 ? other.Details
-            : other.Details.Count == 0 ? Details
-            : Details.Concat(other.Details).ToArray());
+            Details.Merge(other.Details));
     }
 
     /// <summary>单行证据。</summary>
     public string Describe()
         => string.Format("total={0} ok={1} degraded={2} skipped={3} failed={4} details={5}",
             Total, Ok, Degraded, Skipped, Failed,
-            Details.Count == 0 ? "-" : string.Join(";", Details));
+            Details.Count == 0 ? "-" : Details.RenderItems());
 }

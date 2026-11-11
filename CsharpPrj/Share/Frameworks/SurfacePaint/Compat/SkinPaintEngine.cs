@@ -86,7 +86,8 @@ public static class SkinPaintEngine
         SurfaceLightState? light, PaintScope scope)
     {
         var report = SurfacePaintEngine.Paint(graphics, bounds, material, backdrop, light, Map(scope), Telemetry);
-        return new SkinPaintReport(report.Total, report.Ok, report.Degraded, report.Skipped, report.Failed, report.Details);
+        return new SkinPaintReport(report.Total, report.Ok, report.Degraded, report.Skipped, report.Failed,
+            report.DetailLines);
     }
 
     private static SurfacePaintScope Map(PaintScope scope) => scope switch

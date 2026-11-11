@@ -57,8 +57,8 @@ public static class SkinAppearanceInstaller
 
         // 能力矩阵/层规格只建一次：档级单槽查询（page/role slot）共用同一上下文。
         var context = SurfaceResolver.Prepare(program);
+        // 页面底色也进发布快照：Publish 是七个面的唯一写入口，此处单写会留下「目录已换、底色还是旧档」的半换。
         var pageBackground = ResolvePageColor(program, context, carrierId, bundle.Tokens);
-        SkinMaterialCatalog.SetPageBackground(pageBackground);
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
         var ambient = SurfaceAmbientTokens.FromTokens(bundle.Tokens);
         SurfaceAmbient.Configure(ambient);
@@ -129,15 +129,13 @@ public static class SkinAppearanceInstaller
         var familyDraw = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
                 program, context, profile, carrierId, slot));
         var controlFace = familyProperty.TryGetValue(SurfaceSlotNames.ControlFace, out var face) ? face : null;
-        // 发布面：draw/property 容器目录 + 族属性/绘制槽 + 两个全局回退（未发布 = 不存在）。
-        // 发布面：draw/property 容器目录 + 族属性/绘制槽 + 两个全局回退（未发布 = 不存在）。
+        // 发布面（唯一写入口）：七个面（draw/property 容器目录、draw/property 族槽、draw/property 全局回退、页面底色）
+        // 一次整份快照发布，代次只 +1；「哪些字段必须一起换」由类型固定，不再靠调用方纪律。
         // 绘制容器目录必须发布：只发属性通道会让 owner-draw 查找恒 miss（catalogEntries=0 直到别的插件写入）。
-        SkinMaterialCatalog.Set(byKey);
-        SkinMaterialCatalog.SetProperty(byKeyProperty);
-        SkinMaterialCatalog.SetFamilyProperty(familyProperty);
-        SkinMaterialCatalog.SetFamilyDraw(familyDraw);
-        SkinMaterialCatalog.SetGlobal(global);
-        SkinMaterialCatalog.SetGlobalProperty(globalProperty);
+        // 载荷先构造后发布：构造期抛异常 ⇒ 目录与底色保持上一次装配结果，不产生半发布状态。
+        var publication = new SurfaceMaterialPublication(
+            byKey, byKeyProperty, familyDraw, familyProperty, global, globalProperty, pageBackground);
+        SurfaceMaterialCatalog.Publish(publication);
         // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
         SkinDecorator.Enabled = SkinMaterialCatalog.HasPublishedSurfaces;
 
@@ -271,13 +269,8 @@ public static class SkinAppearanceInstaller
     /// <summary>卸载外观（清目录 + 清全局材质 + 全量 Detach）。</summary>
     public static void Uninstall()
     {
-        SkinMaterialCatalog.Set(null);
-        SkinMaterialCatalog.SetProperty(null);
-        SkinMaterialCatalog.SetGlobal(null);
-        SkinMaterialCatalog.SetGlobalProperty(null);
-        SkinMaterialCatalog.SetFamilyProperty(null);
-        SkinMaterialCatalog.SetFamilyDraw(null);
-        SkinMaterialCatalog.SetPageBackground(null);
+        // 清目录（唯一写入口）：draw/property 容器目录、draw/property 族槽、draw/property 全局回退、页面底色一并清空。
+        SkinMaterialCatalog.Clear();
         SurfaceAmbient.Reset();
         SkinDecorator.Disable();
         SkinDiagnostics.RecordUninstall();

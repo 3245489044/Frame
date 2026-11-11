@@ -10,6 +10,7 @@ using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Geometry;
+using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Raster;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -95,12 +96,14 @@ public static class SurfacePaintEngine
         if (material is null)
         {
             // 无材质不是「画成功」：报告必须显式 Skipped（禁空列表冒充已绘）。
-            return new SurfacePaintReport(0, 0, 0, 0, 0, new[] { "no-material" });
+            return new SurfacePaintReport(0, 0, 0, 0, 0, SurfaceDegradationSet.FromLegacyLines(
+                new[] { "no-material" }, SurfaceDegradationStage.Cpu, SurfaceDegradationScope.Face));
         }
 
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
-            return new SurfacePaintReport(0, 0, 0, 0, 0, new[] { "empty-bounds" });
+            return new SurfacePaintReport(0, 0, 0, 0, 0, SurfaceDegradationSet.FromLegacyLines(
+                new[] { "empty-bounds" }, SurfaceDegradationStage.Cpu, SurfaceDegradationScope.Face));
         }
 
         var details = new List<string>();
@@ -165,7 +168,8 @@ public static class SurfacePaintEngine
             graphics.Restore(state);
         }
 
-        return new SurfacePaintReport(total, ok, degraded, skippedLayers, failed, details);
+        return new SurfacePaintReport(total, ok, degraded, skippedLayers, failed,
+            SurfaceDegradationSet.FromLegacyLines(details, SurfaceDegradationStage.Cpu, SurfaceDegradationScope.Layer));
     }
 
     private static bool PaintLayer(

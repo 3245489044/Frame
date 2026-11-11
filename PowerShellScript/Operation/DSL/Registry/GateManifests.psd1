@@ -3269,5 +3269,26 @@
         Form   = 'Closure'
         Note   = 'UiAcceptance：04 §1 V1–V10 视觉验收 + §2 日志断言的唯一裁决入口（表驱动、缺证即红）'
     }
+    SurfaceSingleSource = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '外观单源类型唯一（surface-single-source-v1 可执行声明面；声明面与 ConstraintWall 白名单不得分叉）'
+    }
+    SurfaceSinglePlacement = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'Boundary'
+        Note   = '单源类型只允许出现在 ConstraintWall.SingleSourceTypes 登记目录（Compat 仅允许自证转发的别名）'
+    }
+    SurfaceMaterialPublish = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '材质目录单写入口：Set* 外部调用为 0、每装配根 1 次 Publish、SkinDecorator.Enabled 只由 HasPublishedSurfaces 决定'
+    }
 }
 

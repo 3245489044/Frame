@@ -17,23 +17,13 @@ using Share.SurfacePaint;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
+using Share.SurfacePaint.Materials;
 using SurfacePaint.Contracts;
 using UiBackend;
+// 缺口判定的唯一实现已迁到 Materials；Compat 只留同名转发别名，此处显式取框架实现，避免两处同名歧义。
+using SurfaceMaterialGap = Share.SurfacePaint.Materials.SurfaceMaterialGap;
 
 namespace FrontEndDriven.WinForms.Paint;
-
-/// <summary>控件的换肤通道（**唯一通道判据的取值域**；绘制与断言共用，禁各自再判一遍）。</summary>
-public enum SkinChannel
-{
-    /// <summary>owner-draw：由窗口帧快照提供像素，材质必须挂载。</summary>
-    OwnerDraw = 0,
-
-    /// <summary>属性通道：材质投影器接管 BackColor 等属性，不要求绘制材质。</summary>
-    Property = 1,
-
-    /// <summary>不在任何换肤通道（永不换肤）。</summary>
-    Unsupported = 2,
-}
 
 /// <summary>
 /// 皮肤装饰器（**WinForms 薄绑定层**，owner-draw 接线）：按 <see cref="ISurfaceDescriptor.SkinRefs"/> 取层栈绘制。
@@ -175,12 +165,12 @@ public static class SkinDecorator
         var customShell = family is { Strategy: SurfaceStrategy.CustomPaint };
         // 声明材质仅用于诊断/属性通道；绘制像素来自窗口帧快照。
         var channel = ResolveChannel(control, descriptor, family);
-        var material = ResolveDeclaredMaterial(control, descriptor, family, channel == SkinChannel.Property);
+        var material = ResolveDeclaredMaterial(control, descriptor, family, channel == SurfaceChannelKind.Property);
 
         // 文本/内容控件禁止不透明 owner-draw：Button/Label 在自身 OnPaint 末尾才触发 Paint 事件，
         // 在事件里铺不透明面会把控件自己画的文字盖掉（实测按钮文字消失）。
         // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
-        if (channel != SkinChannel.OwnerDraw)
+        if (channel != SurfaceChannelKind.OwnerDraw)
         {
             if (customShell) PrepareCustomShell(control);
             int? tint = null;
@@ -430,13 +420,11 @@ public static class SkinDecorator
             var face = card.Face;
             // 卡面缺失（快照尚未合成该卡）：跳过本卡外阴影，不抛到 WinForms 绘制回调里。
             if (face is null || face.Width <= 0 || face.Height <= 0) continue;
-            // 外扩只从几何真源反推一次（SurfaceFaceGeometry.PadOfFace）。
-            var pad = SurfaceFaceGeometry.PadOfFace(face.Size, new Size(child.Width, child.Height));
-            if (pad.X <= 0 && pad.Y <= 0) continue;
-
-            var outer = new Rectangle(child.Left - pad.X, child.Top - pad.Y, face.Width, face.Height);
-            using var band = ShadowBandClip(
-                new Rectangle(child.Left, child.Top, child.Width, child.Height), Math.Max(pad.X, pad.Y));
+            // 外盒与裁剪带都取自框架几何（SurfaceShadowBand.FromFace 的唯一对外形态），宿主不再自算外扩。
+            var cardRect = new Rectangle(child.Left, child.Top, child.Width, child.Height);
+            var outer = SurfaceFaceGeometry.OuterBoundsOfFace(cardRect, face.Size);
+            if (outer.Width <= cardRect.Width && outer.Height <= cardRect.Height) continue;
+            using var band = SurfaceFaceGeometry.ShadowBandOfFace(cardRect, face.Size);
             var saved = graphics.Save();
             try
             {
@@ -450,14 +438,6 @@ public static class SkinDecorator
         }
     }
 
-    /// <summary>外阴影带（几何判据）：外扩矩形挖掉控件矩形；控件矩形内不可见 = 不双画。</summary>
-    internal static Region ShadowBandClip(Rectangle childBounds, int pad)
-    {
-        var region = new Region(Rectangle.Inflate(childBounds, Math.Max(0, pad), Math.Max(0, pad)));
-        region.Exclude(childBounds);
-        return region;
-    }
-
     /// <summary>该控件是否已挂上父画布外阴影通道（装配判据）。</summary>
     internal static bool HasShadowOverflowPass(Control control)
         => States.TryGetValue(control, out var state) && state.ShadowHost is not null;
@@ -466,26 +446,12 @@ public static class SkinDecorator
     {
         var parent = state.ShadowHost;
         if (parent is null || parent.IsDisposed || !parent.IsHandleCreated) return;
-        var pad = ShadowPadPixels(child, state.Session?.Material);
+        // 外扩正算单源 = SurfaceFaceGeometry.ComputePadPx；DPI 口径统一走 ViewportOf（不再自算 DeviceDpi/96）。
+        var pad = SurfaceFaceGeometry.ComputePadPx(
+            state.Session?.Material, SurfaceAmbient.ViewportOf(child).Scale);
         // 位图外扩取「材质可达半径」与「实际背板外扩」的较大者；取不到时保守 32px（不整屏重绘）。
         if (pad <= 0) pad = 32;
         parent.Invalidate(Rectangle.Inflate(new Rectangle(child.Location, child.Size), pad, pad));
-    }
-
-    /// <summary>材质外阴影的可达外扩（像素）：与引擎帧泵同一份几何数学。</summary>
-    private static int ShadowPadPixels(Control control, ResolvedMaterial? material)
-    {
-        if (material is null) return 0;
-        var parsed = ResolvedLayerSpecProjection.ParseCached(material.Layers);
-        var reach = 0f;
-        foreach (var spec in parsed.Specs)
-        {
-            if (spec.Kind != LayerPrimitive.Shadow) continue;
-            reach = Math.Max(reach,
-                SurfaceShadowGeometryMath.ReachDip(spec.Blur, spec.Spread, spec.OffsetX, spec.OffsetY));
-        }
-
-        return SurfaceShadowGeometryMath.ToPaddingPixels(reach, control.DeviceDpi / 96f);
     }
 
     /// <summary>
@@ -623,30 +589,26 @@ public static class SkinDecorator
     }
 
     /// <summary>
-    /// 控件所属换肤通道（**唯一判据实现**：绘制与断言共用；禁在断言侧再组合白名单 + 材质）。
-    /// <para>序即语义：先判"自绘内容"（属性通道，含 GroupBox/Label/Button…），再判 owner-draw 容器。</para>
+    /// 控件所属换肤通道（唯一判据入口：绘制与断言共用；禁在断言侧再组合白名单 + 材质）。
+    /// <para>取值域 = 框架 <see cref="SurfaceChannelKind"/>，判定 = <see cref="SurfaceChannelPolicy.ChannelOf"/>；
+    /// 本方法只补「控件 → 族」这一层载体事实，宿主不再持有自己的通道枚举。</para>
     /// </summary>
     /// <param name="control">目标控件。</param>
-    public static SkinChannel ResolveChannel(Control? control) => ResolveChannel(control, null, null);
+    public static SurfaceChannelKind ResolveChannel(Control? control) => ResolveChannel(control, null, null);
 
     /// <summary>同一判据的带族重载（装配期已有族声明时禁再解析一次）。</summary>
-    private static SkinChannel ResolveChannel(
+    private static SurfaceChannelKind ResolveChannel(
         Control? control, ISurfaceDescriptor? descriptor, SurfaceControlFamilySpec? family)
     {
-        if (control is null) return SkinChannel.Unsupported;
+        if (control is null) return SurfaceChannelKind.Unsupported;
         family ??= WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
-        return SurfaceChannelPolicy.ChannelOf(family) switch
-        {
-            SurfaceChannelKind.OwnerDraw => SkinChannel.OwnerDraw,
-            SurfaceChannelKind.Property => SkinChannel.Property,
-            _ => SkinChannel.Unsupported,
-        };
+        return SurfaceChannelPolicy.ChannelOf(family);
     }
 
     /// <summary>是否属于 owner-draw 白名单（**兼容别名**：委托 <see cref="ResolveChannel"/>，不构成第二套判据）。</summary>
     /// <param name="control">目标控件。</param>
     public static bool IsOwnerDrawSupported(Control? control)
-        => ResolveChannel(control) == SkinChannel.OwnerDraw;
+        => ResolveChannel(control) == SurfaceChannelKind.OwnerDraw;
 
     /// <summary>
     /// 单控件换肤判据（断言/诊断的唯一读取面）：按通道给出"该通道下是否达成"。
@@ -671,7 +633,7 @@ public static class SkinDecorator
         var catalog = SkinMaterialCatalog.Count;
         switch (ResolveChannel(control))
         {
-            case SkinChannel.Property:
+            case SurfaceChannelKind.Property:
             {
                 var owned = IsPropertyChannelOwned(control);
                 var counts = JudgmentCounts.Of(("catalog", catalog), ("propertyOwned", owned ? 1 : 0));
@@ -681,7 +643,7 @@ public static class SkinDecorator
                         $"控件 '{subject}' 走属性通道但材质投影未接管", counts);
             }
 
-            case SkinChannel.OwnerDraw:
+            case SurfaceChannelKind.OwnerDraw:
             {
                 var material = MaterialOf(control);
                 var counts = JudgmentCounts.Of(("catalog", catalog), ("material", material is null ? 0 : 1));
@@ -757,7 +719,7 @@ public static class SkinDecorator
                 SkinDiagnostics.RecordFrame(report);
 
                 // F-06：缺面不是「只记一次」的终点——按帧登记一次待补面请求（同一帧只请求一次）。
-                var missingFace = report.Details.Contains("snapshot-face-missing", StringComparer.Ordinal);
+                var missingFace = IsCardFaceMissing(report);
                 if (missingFace
                     && lookup.Kind != SurfaceRefreshHost.SurfaceSnapshotKind.NoHost
                     && state.LastMissingRequestFrame != session.Frame)
@@ -774,11 +736,14 @@ public static class SkinDecorator
             if (report.Details.Count > 0 && !probing
                 && Runtime.TryTakeSkippedReport(Environment.TickCount64, out var suppressed))
             {
-                var skippedText = string.Join(";", report.Details);
+                // 明细是结构化降级清单：宿主不再拼判定串，只把结构体投影成日志字段。
                 FrontEndDrivenLog.Log("SkinDecorator_skipped", new
                 {
                     material = session.Material?.MaterialId,
-                    skipped = skippedText,
+                    // 旧形态保留（既有模板/分析按 skipped=<码> 命中）；结构化事实另走下面两个字段。
+                    skipped = report.Details.RenderItems(),
+                    degradationKinds = report.Details.RenderKinds(),
+                    degradationSubjects = report.Details.RenderSubjects(),
                     suppressed,
                 });
             }
@@ -797,6 +762,20 @@ public static class SkinDecorator
             ApplyDegradedFace(control, state);
         }
     }
+
+    /// <summary>本帧报告里是否有「本卡卡面缺失」这一条降级（按码精确判）。</summary>
+    /// <para>为什么必须用 <see cref="SurfaceDegradationSet.ContainsCode"/> 而不是 <see cref="SurfaceDegradationSet.ContainsKind"/> 或文本包含：</para>
+    /// <list type="bullet">
+    /// <item>文本包含（旧 <c>Contains("snapshot-face-missing")</c>）会命中「细节里提到同义词」的任意条目，且码一改名就静默失效；</item>
+    /// <item><c>snapshot-face-missing</c> <b>不在受控词表内</b>，结构化后落成 <see cref="SurfaceReason.Unspecified"/> +
+    /// 原文 Detail；<c>ContainsKind</c> 只能判到 <c>unspecified</c>，会把所有未入词表的旧码混成一类（误触发重绘）；</item>
+    /// <item><see cref="SurfaceDegradationSet.ContainsCode"/> 走归一后的码文本，序数全等（含未入词表的旧码原文），
+    /// 既是精确判又能在改名时由编译期常量收口。</item>
+    /// </list>
+    /// </summary>
+    /// <param name="report">本帧绘制报告。</param>
+    private static bool IsCardFaceMissing(SurfacePaintReport report)
+        => report.Details.ContainsCode("snapshot-face-missing");
 
     /// <summary>绘制失败后的属性通道降级（唯一写点仍走投影器；失败只记账）。</summary>
     private static void ApplyDegradedFace(Control control, SkinState state)
@@ -895,11 +874,13 @@ public static class SkinDecorator
             propertyChannel: propertyChannel);
         if (MaterialMissLogged.TryMark(control))
         {
-            SkinDiagnostics.RecordGap(SurfaceMaterialGap.Code(gap));
+            // 「非缺口不入账」的闸门在框架（RecordGap(SurfaceGapKind) 内部按 IsGap 丢弃）：
+            // 宿主无条件上交分类结果，不在本地再判一次，避免两处判据漂移。
+            SkinDiagnostics.RecordGap(gap);
             var declaredCount = descriptor.SkinRefs is { Count: > 0 } refs ? refs.Count : 0;
             var fallbackText = SurfaceMaterialGap.Describe(
                 gap, declaredCount, family?.MaterialSlot, descriptor.Name, SkinMaterialCatalog.Count);
-            FrontEndDrivenLog.Log("SkinDecorator_material_unresolved", new
+            var payload = new
             {
                 type = control.GetType().Name,
                 descriptorType = descriptor.Type,
@@ -912,7 +893,19 @@ public static class SkinDecorator
                 catalogMiss = SurfaceMaterialGap.Code(gap),
                 catalogEntries = SkinMaterialCatalog.Count,
                 fallback = fallbackText,
-            });
+            };
+            // 事件名按 gap 分叉：pending / unresolved 是互斥成因，不再共用一条「unresolved」。
+            // 非缺口（NotApplicableProperty / Resolved*）不落 WARNING：它们不是缺口，进 unresolved 会让统计无法复算。
+            switch (gap)
+            {
+                case SurfaceGapKind.CatalogNotReady:
+                    FrontEndDrivenLog.Log("SkinDecorator_material_pending", payload);
+                    break;
+                case SurfaceGapKind.KeyNamespaceMismatch:
+                case SurfaceGapKind.NoBackgroundSlot:
+                    FrontEndDrivenLog.Log("SkinDecorator_material_unresolved", payload);
+                    break;
+            }
         }
 
         return null;

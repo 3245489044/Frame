@@ -79,12 +79,14 @@ public sealed class ChunkVisibilityScratch
 /// <para>纯计算：输入只有眼点/视锥/分块参数（可选高度提示），输出 <see cref="ChunkStreamSnapshot"/>;
 /// 不读取世界内容、不持有版本或脏块状态。跨帧只复用候选缓冲（<see cref="ChunkVisibilityScratch"/>），
 /// 输出集合仍每次新建——快照持有者不会看到下一帧把上一帧的列表改掉。</para>
-/// <para>垂直候选域不再只枚举眼点所在区块的邻域：同时并入 <c>heightSpan</c> 给出的内容高度带，
-/// 从结构上保证「脚下地表」进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。</para>
-/// <para>候选域<b>定义</b>保持与朝向、配额无关（水平窗 × 内容高度带）：计数与保守渲染域按「整列」
-/// 解析求出，不依赖逐块枚举；逐块枚举只覆盖该列与视锥相交的那一段。列级求交按 6 个半空间的
-/// 「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），区间外的块
-/// 必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
+/// <para>垂直候选域不再只枚举眼点所在区块的邻域：并入高度源给出的内容带，从结构上保证「脚下地表」
+/// 进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。内容带可以是单个区间
+/// （旧入口，包成 1 段）或 <see cref="HeightSpanSet"/> 的分层段集合——后者让「段间实心岩层」
+/// 不进候选域，是候选数唯一的乘法点。</para>
+/// <para>候选域<b>定义</b>保持与朝向、配额无关（水平窗 × 内容段集合）：计数与保守渲染域按「列 × 段」
+/// 解析累加，不依赖逐块枚举；逐块枚举只覆盖「段 ∩ 列级视锥区间」。列级求交按 6 个半空间的
+/// 「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），再与各段各夹一次
+/// （段数 1–4），区间外的块必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
 /// <para>近→远不再「全量排序后截断」：几何通过项写入复用缓冲后交给 <see cref="DistanceTopKSelector"/>
 /// 做有界 Top-K（4096 桶直方图 + 边界桶排序），结果与全排序取前 K 逐项一致。</para>
 /// <para>诊断集合按需采集（<c>captureDiagnostics</c>）：热路径只计数量，不分配候选/几何通过坐标表；
@@ -97,7 +99,12 @@ public static class ChunkVisibility
     public const int TimingSamplePeriod = PeriodicSamplingGate.DefaultPeriod;
 
     /// <summary>水平 footprint → 可能非空气的高度范围（cm）。为 null 时退化为眼点邻域枚举。</summary>
+    /// <remarks>旧单区间入口；内部包成 1 段 <see cref="HeightSpanSet"/>，语义与改前逐值一致。</remarks>
     public delegate HeightSpan HeightSpanQuery(float minX, float minZ, float maxX, float maxZ);
+
+    /// <summary>水平 footprint → 可能非空气的若干互不相接垂直区间（cm）。为 null 时退化为眼点邻域枚举。</summary>
+    /// <remarks>候选域按段枚举：段间实心岩层不进候选；包络仍由各段并集给出，与单区间包络一致。</remarks>
+    public delegate HeightSpanSet HeightSpanSetQuery(float minX, float minZ, float maxX, float maxZ);
 
     // 每线程一份复用缓冲：帧链固定在 UI 线程，稳态因此零大数组分配；工作线程各自持有，互不覆盖。
     [ThreadStatic] private static ChunkVisibilityScratch? t_threadScratch;
@@ -111,7 +118,7 @@ public static class ChunkVisibility
         HeightSpanQuery? heightSpan = null, bool captureDiagnostics = true)
     {
         CandidatePhaseTiming ignored = default;
-        return Plan(eye, frustum, options, chunkSize, heightSpan, captureDiagnostics, ref ignored, ThreadScratch);
+        return PlanCore(eye, frustum, options, chunkSize, null, heightSpan, captureDiagnostics, ref ignored, ThreadScratch);
     }
 
     /// <summary>
@@ -121,7 +128,7 @@ public static class ChunkVisibility
     public static ChunkStreamSnapshot Plan(
         in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
         HeightSpanQuery? heightSpan, bool captureDiagnostics, ref CandidatePhaseTiming timing)
-        => Plan(eye, frustum, options, chunkSize, heightSpan, captureDiagnostics, ref timing, ThreadScratch);
+        => PlanCore(eye, frustum, options, chunkSize, null, heightSpan, captureDiagnostics, ref timing, ThreadScratch);
 
     /// <summary>
     /// 同 <see cref="Plan(in Vec3, in Frustum, in ChunkStreamOptions, int, HeightSpanQuery?, bool, ref CandidatePhaseTiming)"/>，
@@ -131,6 +138,43 @@ public static class ChunkVisibility
         in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
         HeightSpanQuery? heightSpan, bool captureDiagnostics, ref CandidatePhaseTiming timing,
         ChunkVisibilityScratch scratch)
+        => PlanCore(eye, frustum, options, chunkSize, null, heightSpan, captureDiagnostics, ref timing, scratch);
+
+    /// <summary>
+    /// 段集合入口：候选域按 <see cref="HeightSpanSet"/> 逐段枚举（段间空档不进候选）。
+    /// <para>空集合 ⇒ 该列没有内容（与旧单区间的空区间同义），绝不把整列当候选。</para>
+    /// <para>需要默认（眼点邻域）时用不带高度查询的重载；本重载的查询参数不可为 null。</para>
+    /// </summary>
+    public static ChunkStreamSnapshot Plan(
+        in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
+        HeightSpanSetQuery heightSpanSet, bool captureDiagnostics = true)
+    {
+        ArgumentNullException.ThrowIfNull(heightSpanSet);
+        CandidatePhaseTiming ignored = default;
+        return PlanCore(eye, frustum, options, chunkSize, heightSpanSet, null, captureDiagnostics, ref ignored, ThreadScratch);
+    }
+
+    /// <summary>
+    /// 段集合入口 + 四段耗时回填（<see cref="Plan(in Vec3, in Frustum, in ChunkStreamOptions, int, HeightSpanSetQuery, bool)"/> 的计时版）。
+    /// <para><b>只读观测</b>，不改变任何判定与输出。单独命名而不是加 <c>Plan</c> 重载：
+    /// 传 <c>null</c> 的旧调用会与单区间计时重载产生二义性（探针 <c>ReplanCandidatePhase</c> 即属此类）。</para>
+    /// </summary>
+    public static ChunkStreamSnapshot PlanSpanSet(
+        in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
+        HeightSpanSetQuery heightSpanSet, bool captureDiagnostics, ref CandidatePhaseTiming timing)
+    {
+        ArgumentNullException.ThrowIfNull(heightSpanSet);
+        return PlanCore(eye, frustum, options, chunkSize, heightSpanSet, null, captureDiagnostics, ref timing, ThreadScratch);
+    }
+
+    /// <summary>
+    /// 唯一的实现体：<paramref name="setQuery"/> 与 <paramref name="spanQuery"/> 最多一个非 null
+    /// （单区间入口在体内包成 1 段，不做额外分配）；两者都为 null ⇒ 眼点邻域枚举。
+    /// </summary>
+    private static ChunkStreamSnapshot PlanCore(
+        in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
+        HeightSpanSetQuery? setQuery, HeightSpanQuery? spanQuery,
+        bool captureDiagnostics, ref CandidatePhaseTiming timing, ChunkVisibilityScratch scratch)
     {
         ArgumentNullException.ThrowIfNull(scratch);
 
@@ -186,39 +230,60 @@ public static class ChunkVisibility
             float planarDistance = MathF.Sqrt(
                 (cx - eyeChunk.X) * (cx - eyeChunk.X) + (cz - eyeChunk.Z) * (cz - eyeChunk.Z)) * chunkSize;
 
-            int cy0, cy1;
-            if (heightSpan != null)
+            // 候选带：段集合（单区间入口在这里包成 1 段，语义与改前逐值一致）。
+            HeightSpanSet bands;
+            if (setQuery != null)
+            {
+                heightClock.Begin();
+                bands = setQuery(minX, minZ, maxX, maxZ);
+                heightClock.End();
+                if (bands.IsEmpty)
+                    continue; // 空集合 = 该列没有内容，与旧「空区间」同义
+            }
+            else if (spanQuery != null)
             {
                 // 有内容高度带 ⇒ 只枚举可能非空气的分块（空列直接跳过）。
                 // 不用眼点邻域兜底：眼点周围全是空气，按距离排序会挤掉脚下的地表（tris=0 的来源）。
                 heightClock.Begin();
-                var span = heightSpan(minX, minZ, maxX, maxZ);
+                var span = spanQuery(minX, minZ, maxX, maxZ);
                 heightClock.End();
                 if (span.IsEmpty)
                     continue;
-                cy0 = ChunkSpace.ChunkIndex(span.MinY, chunkSize);
-                cy1 = ChunkSpace.ChunkIndex(span.MaxY, chunkSize);
+                bands = HeightSpanSet.Of(span);
             }
             else
             {
-                cy0 = eyeChunk.Y - vertical;
-                cy1 = eyeChunk.Y + vertical;
+                // 无高度提示：退化为眼点所在层邻域（1 段）。
+                bands = HeightSpanSet.Of(
+                    ChunkSpace.ChunkOrigin(eyeChunk.Y - vertical, chunkSize),
+                    ChunkSpace.ChunkOrigin(eyeChunk.Y + vertical, chunkSize) + chunkSize - 1);
             }
 
-            // 一列内各块包围盒的并集就是该列包围盒：候选计数与保守渲染域按整列解析累加，
-            // 与逐块 Union 逐字节一致，但不产生逐块访问。
-            var columnBounds = new Aabb(
-                minX, ChunkSpace.ChunkOrigin(cy0, chunkSize), minZ,
-                maxX, ChunkSpace.ChunkOrigin(cy1, chunkSize) + chunkSize - 1, maxZ);
-            candidateCount += cy1 - cy0 + 1;
-            streamBounds = hasBounds ? Union(streamBounds, columnBounds) : columnBounds;
-            hasBounds = true;
+            int bandCount = bands.Count;
 
-            // 候选集合是「候选域全集」：取证路径按定义物化整列，热路径不分配。
-            if (candidates != null)
+            // 一列内各段各块包围盒的并集就是该段所在列盒：候选计数与保守渲染域逐段解析累加，
+            // 与逐块 Union 逐字节一致，但不产生逐块访问。段间空档不计候选；
+            // 保守渲染域仍取各段并集的包络，与旧单区间包络逐值一致。
+            for (int band = 0; band < bandCount; band++)
             {
-                for (int cy = cy0; cy <= cy1; cy++)
-                    candidates.Add(new ChunkCoord(cx, cy, cz));
+                var segment = bands[band];
+                int segCy0 = ChunkSpace.ChunkIndex(segment.MinY, chunkSize);
+                int segCy1 = ChunkSpace.ChunkIndex(segment.MaxY, chunkSize);
+
+                candidateCount += segCy1 - segCy0 + 1;
+
+                var bandBounds = new Aabb(
+                    minX, ChunkSpace.ChunkOrigin(segCy0, chunkSize), minZ,
+                    maxX, ChunkSpace.ChunkOrigin(segCy1, chunkSize) + chunkSize - 1, maxZ);
+                streamBounds = hasBounds ? Union(streamBounds, bandBounds) : bandBounds;
+                hasBounds = true;
+
+                // 候选集合是「候选域全集」：取证路径按定义物化整段，热路径不分配。
+                if (candidates != null)
+                {
+                    for (int cy = segCy0; cy <= segCy1; cy++)
+                        candidates.Add(new ChunkCoord(cx, cy, cz));
+                }
             }
 
             // 保守渲染域已累积完，这里才按配额裁剪视锥测试；该条件在整列上恒定。
@@ -236,50 +301,71 @@ public static class ChunkVisibility
             if (!columnIntersects)
                 continue;
 
+            // 段 ∩ [rangeBottom, rangeTop]：逐段子区间（1–4 段），仍不引入逐块开销。
+            // 先判「有没有子区间」，让整列都在区间外的列不白记两次取样（refine 段只度量逐块循环）。
             // 区间只保证覆盖（两端各含一个区块余量），精确判定交给逐块 Intersects。
-            int top = Math.Min(cy1, rangeTop);
-            int bottom = Math.Max(cy0, rangeBottom);
-            if (bottom > top)
+            bool anyBand = false;
+            for (int band = 0; band < bandCount; band++)
+            {
+                var segment = bands[band];
+                if (Math.Max(ChunkSpace.ChunkIndex(segment.MinY, chunkSize), rangeBottom)
+                    <= Math.Min(ChunkSpace.ChunkIndex(segment.MaxY, chunkSize), rangeTop))
+                {
+                    anyBand = true;
+                    break;
+                }
+            }
+
+            if (!anyBand)
                 continue;
 
             refineClock.Begin();
-            for (int cy = bottom; cy <= top; cy++)
+            for (int band = 0; band < bandCount; band++)
             {
-                geometryTests++;
-
-                var coord = new ChunkCoord(cx, cy, cz);
-                var chunkBounds = coord.Bounds(chunkSize);
-
-                // 配额在列内填满时，同列后续块仍按原口径跳过（保证几何通过集逐帧一致）。
-                if (quotaFilled && planarDistance > farthestKept)
+                var segment = bands[band];
+                int top = Math.Min(ChunkSpace.ChunkIndex(segment.MaxY, chunkSize), rangeTop);
+                int bottom = Math.Max(ChunkSpace.ChunkIndex(segment.MinY, chunkSize), rangeBottom);
+                if (bottom > top)
                     continue;
 
-                if (!frustum.Intersects(chunkBounds))
-                    continue;
-                geometryPassed++;
-
-                var center = new Vec3(
-                    (chunkBounds.MinX + chunkBounds.MaxX) * 0.5f,
-                    (chunkBounds.MinY + chunkBounds.MaxY) * 0.5f,
-                    (chunkBounds.MinZ + chunkBounds.MaxZ) * 0.5f);
-
-                float distance = frustum.DistanceTo(center);
-                if (distance > options.MaxDistance)
-                    continue;
-
-                scratch.Add(new DistanceCandidate(coord, distance));
-                if (distance < minDistance) minDistance = distance;
-                if (distance > maxDistance) maxDistance = distance;
-
-                // 配额填满那一刻，前 maxVisible 项内的最大水平距离就是 farthestKept——
-                // 与「填满后回扫已录取项」逐值一致，但不必把水平距离存进候选缓冲。
-                if (!quotaFilled)
+                for (int cy = bottom; cy <= top; cy++)
                 {
-                    if (planarDistance > maxPlanarOfKept) maxPlanarOfKept = planarDistance;
-                    if (scratch.Count >= maxVisible)
+                    geometryTests++;
+
+                    var coord = new ChunkCoord(cx, cy, cz);
+                    var chunkBounds = coord.Bounds(chunkSize);
+
+                    // 配额在列内填满时，同列后续块仍按原口径跳过（保证几何通过集逐帧一致）。
+                    if (quotaFilled && planarDistance > farthestKept)
+                        continue;
+
+                    if (!frustum.Intersects(chunkBounds))
+                        continue;
+                    geometryPassed++;
+
+                    var center = new Vec3(
+                        (chunkBounds.MinX + chunkBounds.MaxX) * 0.5f,
+                        (chunkBounds.MinY + chunkBounds.MaxY) * 0.5f,
+                        (chunkBounds.MinZ + chunkBounds.MaxZ) * 0.5f);
+
+                    float distance = frustum.DistanceTo(center);
+                    if (distance > options.MaxDistance)
+                        continue;
+
+                    scratch.Add(new DistanceCandidate(coord, distance));
+                    if (distance < minDistance) minDistance = distance;
+                    if (distance > maxDistance) maxDistance = distance;
+
+                    // 配额填满那一刻，前 maxVisible 项内的最大水平距离就是 farthestKept——
+                    // 与「填满后回扫已录取项」逐值一致，但不必把水平距离存进候选缓冲。
+                    if (!quotaFilled)
                     {
-                        quotaFilled = true;
-                        farthestKept = maxPlanarOfKept;
+                        if (planarDistance > maxPlanarOfKept) maxPlanarOfKept = planarDistance;
+                        if (scratch.Count >= maxVisible)
+                        {
+                            quotaFilled = true;
+                            farthestKept = maxPlanarOfKept;
+                        }
                     }
                 }
             }

@@ -128,7 +128,7 @@ public sealed class EventPlatform : IEventPlatform, IDisposable
     }
 
     public void Publish(IEvent evt)
-        => PublishAsync(evt).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(PublishAsync(evt), nameof(EventPlatform) + ".Publish");
 
     public Task PublishLifecycleAsync(IEvent evt) => PublishAsync(evt);
 
@@ -178,7 +178,9 @@ public sealed class EventPlatform : IEventPlatform, IDisposable
         string? source = null,
         int timeoutMs = InteractionDefaults.DefaultFunctionTimeoutMs,
         string scope = "")
-        => InvokeFunctionAsync(functionName, parameters, source, timeoutMs, scope).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(
+            InvokeFunctionAsync(functionName, parameters, source, timeoutMs, scope),
+            nameof(EventPlatform) + ".InvokeFunction");
 
     public int SubscriberCount(string eventType)
         => _bus.SubscriberCount(eventType);

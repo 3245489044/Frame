@@ -274,7 +274,10 @@ public static class SurfaceReasonCode
 
         // 旧拼写别名：只用于读（同一概念曾有两套拼写）。
         Add(map, "surface.decor.undeclared", SurfaceReason.DecorUndeclared);
-        Add(map, "engine-frame-unavailable", SurfaceReason.EngineFrameMissing);
+        // "engine-frame-unavailable" 的唯一生产方是**光读取**（SurfaceLightReader / WinFormsLightSource），
+        // 它表达「没有光帧」，不是「引擎帧缺失」：旧映射到 EngineFrameMissing 会让 composed 行出现
+        // 「backend=engine, engineReady=true, EngineFrameMissing=1」的自相矛盾。光帧缺失归 LightUnavailable。
+        Add(map, "engine-frame-unavailable", SurfaceReason.LightUnavailable);
 
         // 引擎故障码（状态机线 WireCodes → 框架受控词；拼写按该线的表，不改）。
         Add(map, "engine.contract.drift", SurfaceReason.ResponseParseError);

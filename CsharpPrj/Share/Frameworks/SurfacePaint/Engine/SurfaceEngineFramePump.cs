@@ -36,6 +36,8 @@ public static class SurfaceEngineFramePump
 
     // 引擎帧降级是"持续失败"：同 reason 首次 Warning，5s 内的重复只计数，到期补一条 repeat（Debug）带 count。
     private static readonly Dictionary<string, (long LastMs, int Folded)> _degradedLog = new(StringComparer.Ordinal);
+    // 两个调用线程（帧泵后台线程 / 页场 UI 线程）都会改写上表：共用即必须串行，否则可能撕裂字典。
+    private static readonly object DegradedGate = new();
     private static long _degradedEmitted;
     private static long _degradedFolded;
 
@@ -45,20 +47,33 @@ public static class SurfaceEngineFramePump
     /// <summary>被 5s 窗口聚合掉的降级行数。</summary>
     public static long DegradedLinesFolded => Interlocked.Read(ref _degradedFolded);
 
-    private static void LogDegraded(ISurfaceEventLog? log, string reason, string contentToken)
+    /// <summary>
+    /// 降级行落盘（**唯一降频实现**）：同 (reason, content) 5s 窗口内只落一条，其余折叠计数。
+    /// <para>供帧泵与页场降级共用；原先页场另写一份逐帧不折叠的同义行，既丢模板字段又刷屏。</para>
+    /// </summary>
+    /// <param name="log">事件日志（可空）。</param>
+    /// <param name="reason">降级原因码。</param>
+    /// <param name="contentToken">内容/主体（窗口、宿主 id 等）。</param>
+    internal static void LogDegraded(ISurfaceEventLog? log, string reason, string contentToken)
     {
-        var key = string.IsNullOrEmpty(reason) ? "unknown" : reason;
+        var key = (string.IsNullOrEmpty(reason) ? "unknown" : reason) + "|" + contentToken;
         var nowMs = Environment.TickCount64;
-        if (_degradedLog.TryGetValue(key, out var state) && nowMs - state.LastMs < 5000)
+        bool first;
+        int folded;
+        lock (DegradedGate)
         {
-            _degradedLog[key] = (state.LastMs, state.Folded + 1);
-            Interlocked.Increment(ref _degradedFolded);
-            return;
+            if (_degradedLog.TryGetValue(key, out var state) && nowMs - state.LastMs < 5000)
+            {
+                _degradedLog[key] = (state.LastMs, state.Folded + 1);
+                Interlocked.Increment(ref _degradedFolded);
+                return;
+            }
+
+            first = !_degradedLog.ContainsKey(key);
+            folded = _degradedLog.TryGetValue(key, out var previous) ? previous.Folded : 0;
+            _degradedLog[key] = (nowMs, 0);
         }
 
-        var first = !_degradedLog.ContainsKey(key);
-        var folded = state.Folded;
-        _degradedLog[key] = (nowMs, 0);
         Interlocked.Increment(ref _degradedEmitted);
         log?.Write(first ? "surface.frame.degraded" : "surface.frame.degraded.repeat",
             new { reason, content = contentToken, count = folded + 1 });
@@ -121,22 +136,24 @@ public static class SurfaceEngineFramePump
     public static string LastReason { get; private set; } = "not-requested";
 
     /// <summary>以材质取一帧（静态/动态全含）。</summary>
+    /// <param name="domain">窗口域（缓存键隔离；**必填**，不给默认值——空域会让多窗口串帧静默生效）。</param>
     public static Bitmap? TryFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
-        ISurfaceEnginePort port, SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
-        ISurfaceEventLog? log = null, string domain = "")
+        string domain, ISurfaceEnginePort port, SurfaceTextureFrame? backdrop = null,
+        SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null)
     {
-        var job = PrepareFrame(viewport, material, light, quality, backdrop, glass, log, domain);
+        var job = PrepareFrame(viewport, material, light, quality, domain, backdrop, glass, log);
         return job is null ? null : TryFrameJob(job, port, log);
     }
 
     /// <summary>
     /// 构建一卡渲染作业（**不**发起端口调用）：批量入口用，与单卡 <see cref="TryFrame"/> 共用同一构建路径。
     /// </summary>
+    /// <param name="domain">窗口域（缓存键隔离；**必填**，不给默认值）。</param>
     public static SurfaceFrameJob? PrepareFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
-        SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null,
-        string domain = "")
+        string domain, SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
+        ISurfaceEventLog? log = null)
     {
         if (material is null || !viewport.IsValid) return null;
         var scale = viewport.Scale;
@@ -315,7 +332,7 @@ public static class SurfaceEngineFramePump
 
         BudgetFor(job.Domain, contentToken).Reset();
         DegradeUntil.TryRemove(budgetKey, out _);
-        return StoreFrame(frame, token, contentToken, log, job.Domain);
+        return StoreFrame(frame, token, contentToken, log, job.Domain, out _);
     }
 
     /// <summary>节奏类原因（未就绪/积压）：进入瞬态预算，不再无条件 Retry。</summary>
@@ -427,10 +444,12 @@ public static class SurfaceEngineFramePump
             BudgetFor(job.Domain, job.ContentToken).Reset();
             DegradeUntil.TryRemove(
                 CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken), out _);
-            results[index] = StoreFrame(frame, job.Token, job.ContentToken, log, job.Domain);
+            results[index] = StoreFrame(frame, job.Token, job.ContentToken, log, job.Domain, out var storeReason);
             if (results[index] is null)
             {
-                reasons[index] = string.IsNullOrEmpty(LastReason) ? "bitmap-conversion-failed" : LastReason;
+                // 按卡归因：原因由本次调用经 out 带回，不读静态 LastReason
+                //（多卡/多窗口并发时，别的卡刚写的原因会被记到这张卡上）。
+                reasons[index] = string.IsNullOrEmpty(storeReason) ? "bitmap-conversion-failed" : storeReason;
             }
         }
 
@@ -438,13 +457,17 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>帧 → 位图 → 缓存落位（引擎回读是异步 FIFO，缓存键用实际帧 token；键含窗口域）。</summary>
+    /// <param name="failureReason">失败原因（按调用返回，避免读静态 <see cref="LastReason"/> 串卡/串窗口）。</param>
     private static Bitmap? StoreFrame(
-        EngineSurfaceFrame frame, string token, string contentToken, ISurfaceEventLog? log, string domain)
+        EngineSurfaceFrame frame, string token, string contentToken, ISurfaceEventLog? log, string domain,
+        out string failureReason)
     {
+        failureReason = string.Empty;
         var bitmap = ToBitmap(frame, out var conversionReason);
         if (bitmap is null)
         {
             // E-11：像素不完整不得画半帧；失败可见化后回退载体绘制。
+            failureReason = conversionReason;
             LastReason = conversionReason;
             LogDegraded(log, conversionReason, contentToken);
             return null;

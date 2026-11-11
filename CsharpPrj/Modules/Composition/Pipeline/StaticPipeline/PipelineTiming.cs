@@ -1,13 +1,14 @@
 
 #nullable enable
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 
 namespace Modules.Pipeline.StaticPipeline
 {
 
-    public class StepTiming
+    /// <summary>
+    /// 单步耗时记录。值类型：每拍固定产出 N 条（帧循环 N=8），做成类就是每拍 N 次堆分配。
+    /// </summary>
+    public readonly struct StepTiming
     {
         public string StepName { get; }
 
@@ -31,42 +32,6 @@ namespace Modules.Pipeline.StaticPipeline
                 : IsSuccess
                     ? $"[OK]   {StepName} ({Elapsed.TotalMilliseconds:F1}ms)"
                     : $"[FAIL] {StepName} ({Elapsed.TotalMilliseconds:F1}ms)";
-    }
-
-
-    internal class PipelineStopwatch
-    {
-        private readonly List<StepTiming> _timings = new();
-        private readonly Stopwatch _sw = new();
-        private TimeSpan _lastTimestamp;
-
-        public IReadOnlyList<StepTiming> Timings => _timings.AsReadOnly();
-
-        /// <summary>复用同一实例的前提：每次执行前清空，避免上一拍的记录串进本拍。</summary>
-        public void Reset()
-        {
-            _timings.Clear();
-            _sw.Reset();
-            _lastTimestamp = TimeSpan.Zero;
-        }
-
-        public TimeSpan TotalElapsed => _sw.Elapsed;
-
-        public void Start()
-        {
-            _sw.Start();
-            _lastTimestamp = TimeSpan.Zero;
-        }
-
-        public StepTiming Record(string stepName, bool isSuccess, bool isSkipped = false)
-        {
-            var current = _sw.Elapsed;
-            var stepElapsed = current - _lastTimestamp;
-            _lastTimestamp = current;
-            var timing = new StepTiming(stepName, stepElapsed, isSuccess, isSkipped);
-            _timings.Add(timing);
-            return timing;
-        }
     }
 }
 

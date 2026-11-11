@@ -79,8 +79,8 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
         var frame = SurfaceEngineFramePump.TryFrame(
             cardViewport, material, request.Light,
-            request.Budget.Quality.ToString().ToLowerInvariant(), _port,
-            request.Backdrop, request.Facts?.Glass.Spec, _log, request.WindowId);
+            request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId, _port,
+            request.Backdrop, request.Facts?.Glass.Spec, _log);
         if (frame is null)
         {
             reason = string.IsNullOrEmpty(SurfaceEngineFramePump.LastReason)
@@ -146,8 +146,8 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
             jobs[i] = SurfaceEngineFramePump.PrepareFrame(
                 request.Viewport.Card(request.Card.BoundsDip), material, request.Light,
-                request.Budget.Quality.ToString().ToLowerInvariant(), request.Backdrop,
-                request.Facts?.Glass.Spec, _log, request.WindowId);
+                request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId,
+                request.Backdrop, request.Facts?.Glass.Spec, _log);
             if (jobs[i] is null) reasons[i] = "engine-frame-missing";
         }
 

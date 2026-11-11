@@ -101,7 +101,9 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
             }
 
             descriptor.SkinRefs = container.Materials;
-            descriptor.Issues = container.Issues;
+            // 解析期一条事实只在拥有它的层级登记（容器级 → container.Issues，材质级 → material.Issues）。
+            // 描述符的诊断日志是**读取侧聚合**：两个层级拼在一起，不构成第二次登记。
+            descriptor.Issues = AggregateIssues(container);
         }
 
         ApplyTheme(descriptor, theme?.ThemeFor(node.Role, node.Class), node.State, node.Role);
@@ -214,6 +216,21 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
     /// <summary>声明值（单位less）→ 控件字号；解析失败 ⇒ 可见降级（禁静默默认）。</summary>
     private static bool TryParseSize(string value, out float size)
         => float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out size);
+
+    /// <summary>
+    /// 描述符诊断用的**读取侧聚合**（容器级 + 材质级）。解析期仍各自单点登记，这里只做拉平，不改变账本。
+    /// </summary>
+    private static IReadOnlyList<SurfaceIssue> AggregateIssues(ResolvedContainer container)
+    {
+        var materialCount = 0;
+        foreach (var material in container.Materials.Values) materialCount += material.Issues.Count;
+        if (materialCount == 0) return container.Issues;
+
+        var issues = new List<SurfaceIssue>(container.Issues.Count + materialCount);
+        issues.AddRange(container.Issues);
+        foreach (var material in container.Materials.Values) issues.AddRange(material.Issues);
+        return issues;
+    }
 
     private static string TextOf(UiField field) => FieldTextFormatter.Format(field, SurfaceGlyphs.Unknown);
 }

@@ -1,5 +1,7 @@
 #nullable enable
 
+using System.Threading.Tasks;
+
 namespace FrameworkAbstractions.WinFormsAbstractions;
 
 /// <summary>
@@ -49,7 +51,11 @@ public interface IConfigLoadRenderService
 {
     /// <summary>
     /// 加载并展示配置为独立 scope（含宿主窗体创建/绑定/渲染，见实施文档 §5.1）。
-    /// 同步桥：阻塞等待渲染完成（命令管线在非 UI 线程，内部 UI 工作经 IUIDispatcher 封送）。
+    /// <para><b>A 线契约</b>：命令管线在 UI 线程时必须走 <see cref="LoadAndShowAsync"/>；同步桥只允许非 UI 线程调用，
+    /// UI 线程命中未完成任务由等待策略直接违约（Warning + 调试断言 + 抛），不再用 DoEvents 嵌套泵硬等。</para>
     /// </summary>
     LoadRenderResult LoadAndShow(string configPath, LoadRenderOptions? options = null);
+
+    /// <summary>异步入口（UI 线程唯一允许的形态）：等待渲染完成但不阻塞消息循环。</summary>
+    Task<LoadRenderResult> LoadAndShowAsync(string configPath, LoadRenderOptions? options = null);
 }

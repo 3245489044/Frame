@@ -19,9 +19,16 @@ namespace Modules.Pipeline.StaticPipeline
             Action<TContext>? onBeforeStep,
             Action<TContext, string>? onAfterStep,
             Action<TContext, string, Exception>? onStepError,
-            PipelineStopwatch? stopwatch = null)
+            bool enableTiming = false)
             => StaticPipelineKernel.Execute(
-                steps, context, onBeforeStep, onAfterStep, onStepError, stopwatch);
+                steps, context, onBeforeStep, onAfterStep, onStepError, enableTiming);
+
+        /// <summary>执行预构建块图（块对象跨拍复用；上下文已由调用方绑定）。</summary>
+        public static PipelineResult ExecutePrebuilt(
+            IReadOnlyList<BasicMethod.Block.IBlock> blocks,
+            string[] stepNames,
+            bool enableTiming = false)
+            => StaticPipelineKernel.ExecutePrebuilt(blocks, stepNames, enableTiming);
 
         public static Task<PipelineResult> ExecuteAsync<TContext>(
             IReadOnlyList<AsyncStep<TContext>> steps,
@@ -29,8 +36,8 @@ namespace Modules.Pipeline.StaticPipeline
             Func<TContext, Task>? onBeforeStep,
             Func<TContext, string, Task>? onAfterStep,
             Func<TContext, string, Exception, Task>? onStepError,
-            PipelineStopwatch? stopwatch = null)
+            bool enableTiming = false)
             => StaticPipelineKernel.ExecuteAsync(
-                steps, context, onBeforeStep, onAfterStep, onStepError, stopwatch);
+                steps, context, onBeforeStep, onAfterStep, onStepError, enableTiming);
     }
 }

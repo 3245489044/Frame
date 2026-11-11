@@ -16,6 +16,8 @@ public sealed class SurfaceFrameContext
 {
     private readonly object _gate = new();
     private SurfacePlanBundle _plan = SurfacePlanBundle.Empty;
+    private SurfacePlanBundle? _planBuilt;
+    private int _planBuilds;
     private IReadOnlyList<SurfaceCardGeometry> _cards = Array.Empty<SurfaceCardGeometry>();
 
     /// <summary>本轮计划产物（尚未生产 ⇒ <see cref="SurfacePlanBundle.Empty"/>）。</summary>
@@ -24,17 +26,41 @@ public sealed class SurfaceFrameContext
         get { lock (_gate) { return _plan; } }
     }
 
+    /// <summary>
+    /// 本轮计划的实际构建次数（**同帧构建次数证据**）：正常恒为 1（无声明需求时为 0），&gt;1 即缓存被绕过。
+    /// </summary>
+    public int PlanBuildCount
+    {
+        get { lock (_gate) { return _planBuilds; } }
+    }
+
     /// <summary>本轮采集到的卡片几何（尚未采集 ⇒ 空）。</summary>
     public IReadOnlyList<SurfaceCardGeometry> Cards
     {
         get { lock (_gate) { return _cards; } }
     }
 
-    /// <summary>写入计划产物（单写者 = <c>SurfacePlanGatherModule</c>）。</summary>
-    /// <param name="plan">计划产物。</param>
-    public void SetPlan(SurfacePlanBundle plan)
+    /// <summary>
+    /// 取本帧唯一计划（**帧内一次构建**）：已构建 ⇒ 直接复用（空产物也算已构建，空 ≠ 未构建）；
+    /// 未构建 ⇒ 调用 <paramref name="build"/> 一次并记账。
+    /// <para>
+    /// 供 <c>surface-plan</c> / <c>surface-degradations</c> 等多个 provider 共用：两者产出同一次构建的不同切片，
+    /// 因此「每帧构建次数」与该帧的 need 数量无关。帧边界 = <see cref="Reset"/>（渲染器每拍入口调用）。
+    /// </para>
+    /// </summary>
+    /// <param name="build">构建函数（仅本帧首次调用时执行）。</param>
+    public SurfacePlanBundle PlanOnce(Func<SurfacePlanBundle> build)
     {
-        lock (_gate) { _plan = plan ?? SurfacePlanBundle.Empty; }
+        ArgumentNullException.ThrowIfNull(build);
+        lock (_gate)
+        {
+            if (_planBuilt is not null) return _planBuilt;
+            var plan = build() ?? SurfacePlanBundle.Empty;
+            _planBuilt = plan;
+            _plan = plan;
+            _planBuilds++;
+            return plan;
+        }
     }
 
     /// <summary>写入卡片几何（单写者 = <c>surface-frame-input</c> 生产者）。</summary>
@@ -44,12 +70,14 @@ public sealed class SurfaceFrameContext
         lock (_gate) { _cards = cards ?? Array.Empty<SurfaceCardGeometry>(); }
     }
 
-    /// <summary>每轮开始前清空（禁跨轮残留）。</summary>
+    /// <summary>每轮开始前清空（禁跨轮残留；同时把「已构建」标记与构建次数归零）。</summary>
     public void Reset()
     {
         lock (_gate)
         {
             _plan = SurfacePlanBundle.Empty;
+            _planBuilt = null;
+            _planBuilds = 0;
             _cards = Array.Empty<SurfaceCardGeometry>();
         }
     }

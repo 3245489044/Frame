@@ -316,11 +316,13 @@ public static class SkinDiagnostics
         }
 
         if (!first) return;
-        // 模板已发布、占位符冻结（L2）：阶段/上下文/计数折进 detail，不改 reason/detail 两个既有占位符。
+        // 模板已发布、占位符冻结（L2）：阶段/上下文折进 detail，不改 reason/detail 两个既有占位符。
+        // 不再写 count=：本行只在首次命中发射，entry.Count 恒为 1，"count=1" 会被读成"只发生过一次"；
+        // 真实命中数在 LightDegradedCounts 快照里（可被测试断言），一行日志表达不了它。
         SurfaceCompatLog.Log("SkinDiagnostics_light_sample_degraded", new
         {
             reason,
-            detail = "stage=" + stage + ";scope=" + scopeText + ";count=" + entry.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";" + entry.DetailTail,
+            detail = "stage=" + stage + ";scope=" + scopeText + ";" + entry.DetailTail,
         });
     }
 

@@ -490,7 +490,9 @@ public sealed class SurfaceFrameComposer
         }
 
         // 前置闸状态只在开关开启时维护（默认关 ⇒ 零额外成本）；键构造失败 ⇒ 置空，下一拍照旧算。
-        if (ComposeSkipEnabled)
+        // 页场参与像素 ⇒ TrySkipUnchanged 恒返回 false：此时维护键毫无用处，却要每卡再算一遍
+        // 卡级光/材质/指针/指纹（与上面的合成循环重复一遍）。可证明永不命中 ⇒ 不维护。
+        if (ComposeSkipEnabled && !SurfaceAmbientScene.Enabled)
         {
             _lastComposeFingerprint = snapshot.Fingerprint;
             _lastComposedCards = faces.Count;
@@ -595,10 +597,10 @@ public sealed class SurfaceFrameComposer
                 // 指针坐标/指针修订号**不进窗口键**：指针在空白处移动不改变任何像素。
                 // 「指针移动确有影响」由卡级指纹承载（命中卡用 CacheToken，见 PointerTouchesCard）。
                 .Append('|').Append(gather.Pointer.Inside)
-                .Append('|').Append(SurfaceLightRegistry.StableRevision)
-                .Append('|').Append(SurfaceLightRegistry.Current is { } current
-                    ? current.StableSignature.ToString(CultureInfo.InvariantCulture)
-                    : "none")
+                // 光源身份已在上一段 `StaticCacheToken` 的 `S{LightSignature}` 里（= StableSignature），
+                // 不再重复拼 `StableRevision`/`StableSignature`：同内容重发布不改变像素，也不应使键变化；
+                // 区分度由 StaticCacheToken（Angle/Specular/Shadow/LightSignature）+ ProfileId/Quality/预算/事实保证，
+                // 且 TrySkipUnchanged 已拒绝「光态与注册表不同源」的帧（窗口光签名必须等于 StableSignature）。
                 // 帧证据口径（与 composed 行一致）+ 渲染口径（facts 可能由 backdrop 现算）都进键。
                 .Append('|').Append(gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported)
                 .Append('|').Append(gather.Facts?.Glass.Spec.Reason ?? "facts-missing")
@@ -696,6 +698,9 @@ public sealed class SurfaceFrameComposer
     /// <summary>
     /// 该卡外观是否含指针成员（**唯一判定点**：只调用 <see cref="SurfacePointerInfluence.Touches"/>）。
     /// <para>命中 ⇒ 指纹用动态令牌（指针位置变化必然重绘）；未命中 ⇒ 静态令牌（指针在别处移动不得使该卡失效）。</para>
+    /// <para>逐个 pointer 发射体判定，与 <c>PointerToken</c> 取到的成员集合严格一致：
+    /// 「判定用哪些、键就带哪些」。无 pointer 成员 ⇒ 不命中（此时键里也是 no-pointer）。
+    /// </para>
     /// </summary>
     private static bool PointerTouchesCard(
         SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceGatherFrame gather, SurfaceViewport viewport)
@@ -703,8 +708,18 @@ public sealed class SurfaceFrameComposer
         if (!gather.Pointer.Inside || gather.Light is not { } light) return false;
         if (light.PointerWeight <= 0f || light.PointerRadiusDips <= 0f) return false;
 
-        return SurfacePointerInfluence.Touches(
-            FaceBoundsDipOf(card, material, viewport), gather.Pointer.X, gather.Pointer.Y, light.PointerRadiusDips);
+        var emitters = light.Emitters;
+        if (emitters is not { Count: > 0 }) return false;
+
+        var face = FaceBoundsDipOf(card, material, viewport);
+        for (var i = 0; i < emitters.Count; i++)
+        {
+            var emitter = emitters[i];
+            if (emitter.Kind != SurfaceLightEmitterKind.Pointer) continue;
+            if (SurfacePointerInfluence.Touches(face, in emitter)) return true;
+        }
+
+        return false;
     }
 
     /// <summary>面矩形（DIP）：卡矩形外扩材质 pad（与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算）。</summary>

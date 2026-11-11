@@ -34,8 +34,10 @@ $script:MsgIdRe = @{
     # 动态反模式：X.Log($"<tt_ident>{插值}..."）—— <tt_ident> 即标识符风格前缀，紧跟 {..} 插值
     DynamicCall   = '\.Log\(\s*\$"[A-Za-z_][A-Za-z0-9_]*\{[^}]*\}[^"]*"'
     DynamicLoader = 'ConfigFileLoaderLog\(\s*\$"[A-Za-z_][A-Za-z0-9_]*\{[^}]*\}[^"]*"'
-    # 显式调用形：.Log("msgId"（检查4 用；捕获组1 = msgId）
-    LiteralCall   = '\.Log\(\s*"([A-Za-z0-9_]+)"'
+    # 显式调用形（检查4 用）：捕获组 = msgId 字面量。
+    # 覆盖面：.Log("id") / 事件日志 log?.Write("id") / 三元 msgId 的两个分支。
+    # 口径含 '.' 与 '-'（此前只认 [A-Za-z0-9_]，surface.frame.composed 会被截成 "surface"）。
+    LiteralCall   = '(?<log>\.Log\(\s*"(?<id>[A-Za-z0-9_.\-]+)")|(?<write>\b(?:log|_log|logger|eventLog)\s*\??\.\s*Write\(\s*"(?<wid>[A-Za-z0-9_.\-]+)")|(?<tern>\.Log\(\s*[^,()]*\?\s*"(?<t1>[A-Za-z0-9_.\-]+)"\s*:\s*"(?<t2>[A-Za-z0-9_.\-]+)")'
     # 标识符样 token：引号内「分段大写标识符」（Remove 保留判定用；捕获组1 = 候选 msgId）
     IdentLike     = '["]((?:[A-Z][A-Za-z0-9_]*_)+[A-Z][A-Za-z0-9_]*)["]'
 }
@@ -275,12 +277,19 @@ function Get-MsgIdLiteralCallMatches {
                 $found += [pscustomobject]@{ File = $File; Id = $h.Value; Line = $h.Line; Column = $h.Column }
             }
         }
-        return $found
     }
-    foreach ($m in [regex]::Matches($Text, $script:MsgIdRe.LiteralCall)) {
-        $found += [pscustomobject]@{ File = $File; Id = $m.Groups[1].Value; Line = 0; Column = 0 }
+    # 正则面始终并入（不 early-return）：Roslyn 分析器只认 .Log( 字面量，看不见 log?.Write( 与三元 msgId；
+    # 两面取并集才等于「代码里所有显式 msgId」，否则门禁对整类发射点失明。
+    $rx = [regex]::new($script:MsgIdRe.LiteralCall, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    foreach ($m in $rx.Matches($Text)) {
+        foreach ($name in @('id', 'wid', 't1', 't2')) {
+            $g = $m.Groups[$name]
+            if ($g.Success -and $g.Value) {
+                $found += [pscustomobject]@{ File = $File; Id = $g.Value; Line = 0; Column = 0 }
+            }
+        }
     }
-    return $found
+    return @($found | Sort-Object Id, Line -Unique)
 }
 
 # ============================================

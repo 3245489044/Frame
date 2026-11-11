@@ -37,7 +37,7 @@ public sealed class GatherSession
 
         _stages = BuildStageIndex(view);
         _registry = Bind(view, module);
-        _hub = GatherHub.For(_registry);
+        _hub = GatherHub.For(_registry, BeginRound);
     }
 
     /// <summary>本次会话的 effective 视图声明。</summary>
@@ -78,7 +78,7 @@ public sealed class GatherSession
         {
             rebind(_module);
             _registry = Bind(_view, _module);
-            var rebound = GatherHub.For(_registry);
+            var rebound = GatherHub.For(_registry, BeginRound);
             rebound.ImportSnapshotFrom(_hub);
             _hub = rebound;
         }
@@ -95,6 +95,12 @@ public sealed class GatherSession
 
     /// <summary>丢弃上拍快照（作用域切换 / 强制刷新）。</summary>
     public void Reset() => _hub.Reset();
+
+    /// <summary>阶段开始：把本轮共享槽转发给需要「同阶段共享一次构建」的模块。</summary>
+    private void BeginRound(GatherRound round)
+    {
+        if (_module is IGatherRoundAware aware) aware.BeginRound(round);
+    }
 
     private static GatherRegistry Bind(GatherViewSpec view, IGatherModule module)
     {

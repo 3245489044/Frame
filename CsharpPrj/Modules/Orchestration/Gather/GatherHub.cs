@@ -15,13 +15,14 @@ public interface IGatherProducer
     Task<object?> ProduceAsync(GatherNeedSpec need, CancellationToken ct);
 }
 
-/// <summary>一个阶段的取数结果（可复算：实际取数域 / 复用域 / 耗时）。</summary>
+/// <summary>一个阶段的取数结果（可复算：实际取数域 / 复用域 / 耗时 / 轮内共享构建次数）。</summary>
 public sealed record GatherStageResult(
     string Stage,
     IReadOnlyDictionary<string, object?> Values,
     IReadOnlyList<string> Gathered,
     IReadOnlyList<string> Reused,
-    long ElapsedMs);
+    long ElapsedMs,
+    int Builds = 0);
 
 /// <summary>出口闭合违规（写未声明产物）—— 属判据失败，非可忽略异常。</summary>
 public sealed class GatherClosureViolationException : InvalidOperationException
@@ -94,8 +95,21 @@ public sealed class GatherHub
     public static GatherHub For(GatherRegistry registry)
         => new(registry);
 
+    /// <summary>由注册表构造 Hub，并装配阶段开始钩子（唯一装配工厂的重载）。</summary>
+    /// <param name="registry">已闭合的注册表。</param>
+    /// <param name="roundBegin">阶段开始钩子（可为 null ⇒ 本轮无共享）。</param>
+    public static GatherHub For(GatherRegistry registry, Action<GatherRound>? roundBegin)
+        => new(registry) { RoundBegin = roundBegin };
+
     /// <summary>是否允许跨作用域复用（默认 false：影子缓存视为缺陷）。</summary>
     public bool CrossScope { get; init; }
+
+    /// <summary>
+    /// 阶段开始钩子（可选）：注入本轮 <see cref="GatherRound"/>。
+    /// <para>由 <see cref="GatherSession"/> 装配为「转发给 <see cref="IGatherRoundAware"/> 模块」；
+    /// 未装配 ⇒ 本轮无共享（各 producer 自行构建，行为与改造前一致）。</para>
+    /// </summary>
+    public Action<GatherRound>? RoundBegin { get; init; }
 
     /// <summary>单阶段取数（按 Need 顺序；未变更作用域且声明 Reusable 时复用上拍快照）。</summary>
     public async Task<GatherStageResult> GatherAsync(
@@ -116,6 +130,10 @@ public sealed class GatherHub
         var values = new Dictionary<string, object?>(stage.Needs.Count, StringComparer.Ordinal);
         var gathered = new List<string>(stage.Needs.Count);
         var reused = new List<string>();
+
+        // 本轮共享槽：边界 = 本阶段一次取数；轮内多切片共享一次构建（见 GatherRound）。
+        var round = new GatherRound();
+        RoundBegin?.Invoke(round);
 
         // 本阶段只认进入时的那一份快照；阶段内新取的值通过 PublishSnapshot 换引用后同步到本地变量。
         var snapshot = Volatile.Read(ref _snapshot);
@@ -148,7 +166,7 @@ public sealed class GatherHub
         }
 
         watch.Stop();
-        return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds);
+        return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds, round.Builds);
     }
 
     /// <summary>

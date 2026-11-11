@@ -100,20 +100,36 @@ public readonly record struct SurfaceLightState(float Angle, float Intensity, fl
     /// <summary>指针成员色（0xAARRGGBB；无指针时 0）。</summary>
     public int PointerTintArgb { get; init; }
 
-    /// <summary>指针成员失效令牌（无指针 = <c>no-pointer</c>；与整帧令牌相互独立）。</summary>
+    /// <summary>
+    /// 指针成员失效令牌（无指针成员 = <c>no-pointer</c>；与整帧令牌相互独立）。
+    /// <para>**取全部** pointer 发射体（顺序 = <see cref="Emitters"/> 顺序），不是只取首个：
+    /// 判定命中用哪些发射体（<c>SurfacePointerInfluence.Touches</c> 逐成员），键就必须带上哪些；
+    /// 否则多指针时第二个指针移动不会使命中卡失效（键不动 ⇒ 旧像素被当成新内容）。</para>
+    /// </summary>
     public string PointerToken
     {
         get
         {
-            if (Emitters is { Count: > 0 } emitters)
+            if (Emitters is not { Count: > 0 } emitters) return "no-pointer";
+
+            string? single = null;
+            System.Text.StringBuilder? many = null;
+            for (var i = 0; i < emitters.Count; i++)
             {
-                for (var i = 0; i < emitters.Count; i++)
+                if (emitters[i].Kind != SurfaceLightEmitterKind.Pointer) continue;
+                if (single is null)
                 {
-                    if (emitters[i].Kind == SurfaceLightEmitterKind.Pointer) return emitters[i].Token;
+                    single = emitters[i].Token;
+                    continue;
                 }
+
+                many ??= new System.Text.StringBuilder(single).Append(',');
+                if (many.Length > single.Length + 1) many.Append(',');
+                many.Append(emitters[i].Token);
             }
 
-            return "no-pointer";
+            if (single is null) return "no-pointer";
+            return many?.ToString() ?? single;
         }
     }
 

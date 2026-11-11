@@ -14,7 +14,7 @@ namespace FrontEndDriven.Utils
         /// <summary>
         /// 在 UI 线程同步执行委托（任一线程）。
         /// 统一委托 <see cref="DispatchIfNeeded{T}"/>——与 EL-4 修复语义一致：不再使用 control.Invoke（同步阻塞死锁），
-        /// 改用 BeginInvoke + TCS + 5s 超时；保持同步返回语义，调用方可安全地随后读取控件状态。
+        /// 改用 BeginInvoke + TCS（超阈值只告警不截断，宿主释放才失败）；保持同步返回语义，调用方可安全地随后读取控件状态。
         /// 核心实现收敛到 <see cref="UiDispatcherCore"/>（与 WinFormsUIDispatcher.Send 同一权威，消除缺陷漂移）。
         /// </summary>
         public static void ExecuteOnUiThread(Control control, Action action)
@@ -22,7 +22,7 @@ namespace FrontEndDriven.Utils
             DispatchIfNeeded(control, () => { action(); return true; });
         }
 
-        /// <summary>在 UI 线程同步执行并返回结果（任一线程）；超时抛 <see cref="TimeoutException"/>。</summary>
+        /// <summary>在 UI 线程同步执行并返回结果（任一线程）；宿主释放抛 <see cref="ObjectDisposedException"/>。</summary>
         public static T ExecuteOnUiThread<T>(Control control, Func<T> func)
         {
             return DispatchIfNeeded(control, func);
@@ -49,7 +49,7 @@ namespace FrontEndDriven.Utils
         }
 
         /// <summary>
-        /// E5 修复：与 <see cref="DispatchIfNeeded{TResult}"/> 统一为同步语义（BeginInvoke + TCS + 5s 超时），
+        /// E5 修复：与 <see cref="DispatchIfNeeded{TResult}"/> 统一为同步语义（BeginInvoke + TCS），
         /// 消除「同名操作一个阻塞一个 fire-and-forget」的分裂（原 void 版无超时、UI 线程异常被吞）。
         /// </summary>
         public static void DispatchIfNeeded(object target, Action action)

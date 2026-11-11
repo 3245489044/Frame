@@ -34,30 +34,63 @@ public static class SurfaceHostCompositor
     // 每控件缓存上次 revision（颜色/DPI/尺寸未变 ⇒ 复用，避免重复摘要计算）。
     private static readonly ConditionalWeakTable<Control, RevisionBox> Revisions = new();
 
+    // 本方法给窗体落的页底色（用于区分「应用声明」与「上一轮垫的底色」，主题切换时据此重设）。
+    private static readonly ConditionalWeakTable<Form, AppliedBackground> AppliedPageBackgrounds = new();
+
     /// <summary>
-    /// 「未上色」背景判据：空背景或系统默认 <see cref="SystemColors.Control"/>。
-    /// <para>属性通道（<see cref="OpaqueBehind"/>）与绘制通道快照（<c>SkinDecorator</c>）共用同一判据。</para>
+    /// 「是否声明过底色」判据（**不用固定颜色当哨兵**）。
+    /// <para>WinForms 没有公开「本地是否赋过 BackColor」的查询（<c>ShouldSerializeBackColor</c> 是 protected），
+    /// 因此用**继承语义**判定：本地值与「会被继承到的值」不同 ⇒ 有本地声明。</para>
+    /// <list type="bullet">
+    /// <item>有父级：与 <c>Parent.BackColor</c>（有效值，含再向上继承）比较。</item>
+    /// <item>根窗体：与 <see cref="Control.DefaultBackColor"/> 比较（窗体无父级，非默认值只能是本地声明）。</item>
+    /// </list>
+    /// <para>这修掉了「声明色恰好等于 <see cref="SystemColors.Control"/> 就被当成未上色」：
+    /// 只要它和继承值不同就算声明。残余不可判唯一情形是「显式赋成与继承值相同的颜色」——
+    /// WinForms setter 对同值赋值直接 no-op，任何判据都观测不到；该情形像素等价，无视觉后果。</para>
     /// </summary>
-    /// <param name="background">父级背景色。</param>
-    internal static bool IsUnstyled(Color background)
-        => background.IsEmpty || background.ToArgb() == SystemColors.Control.ToArgb();
+    /// <param name="control">待判定控件。</param>
+    internal static bool IsStyled(Control control)
+        => control.Parent is { } parent
+            ? control.BackColor.ToArgb() != parent.BackColor.ToArgb()
+            : control.BackColor.ToArgb() != Control.DefaultBackColor.ToArgb();
 
     /// <summary>
     /// 把页面底色落到窗口根（**底色唯一真源** = <see cref="SkinMaterialCatalog.PageBackground"/>）。
     /// <para>WinForms 的 <see cref="Control.BackColor"/> 对未声明控件沿父链继承，因此只改根窗体即可让
     /// 「实际像素」与 <see cref="OpaqueBehind"/> 的合成基准同为页底色；否则未上色的面板会画成
     /// <see cref="SystemColors.Control"/>，而玻璃面按页底色预合成，同屏出现两套底色。
-    /// 已显式上色的窗体（含测试台）保持声明优先；幂等。</para>
+    /// 已显式上色的窗体（含测试台）保持声明优先；主题切换时本方法垫的底色会跟随重设。幂等。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static void EnsurePageBackground(Form form)
     {
         if (SkinMaterialCatalog.PageBackground is not { } page) return;
-        if (!IsUnstyled(form.BackColor)) return;
 
         var argb = Color.FromArgb(255, page.R, page.G, page.B).ToArgb();
+        if (IsStyled(form)
+            && (!AppliedPageBackgrounds.TryGetValue(form, out var applied) || applied.Argb != form.BackColor.ToArgb()))
+        {
+            return; // 应用自己声明的底色：不覆盖。
+        }
+
         if (form.BackColor.ToArgb() != argb)
+        {
+            AppliedPageBackgrounds.AddOrUpdate(form, new AppliedBackground(argb));
             form.BackColor = Color.FromArgb(argb);
+        }
+        else if (!AppliedPageBackgrounds.TryGetValue(form, out _))
+        {
+            AppliedPageBackgrounds.AddOrUpdate(form, new AppliedBackground(argb));
+        }
+    }
+
+    /// <summary>本方法给窗体落下的页底色（主题切换时用来判断「当前本地值是不是我们垫的」）。</summary>
+    private sealed class AppliedBackground
+    {
+        public AppliedBackground(int argb) => Argb = argb;
+
+        public int Argb { get; }
     }
 
     /// <summary>材质 → 不透明合成面（无 fill/gradient ⇒ false）。</summary>
@@ -75,7 +108,7 @@ public static class SurfaceHostCompositor
     }
 
     /// <summary>
-    /// 父链首个**显式上色**的不透明底色；系统默认/继承背景视为「未上色」，一路向上。
+    /// 父链首个**显式声明过**的不透明底色；继承父色（无本地值）视为「未上色」，一路向上。
     /// 全链未上色 ⇒ 页面底色（声明缺失时仍回落 <see cref="SystemColors.Control"/>，零回归）。
     /// </summary>
     /// <param name="control">目标控件。</param>
@@ -83,8 +116,8 @@ public static class SurfaceHostCompositor
     {
         for (var parent = control.Parent; parent is not null; parent = parent.Parent)
         {
+            if (!IsStyled(parent)) continue;
             var background = parent.BackColor;
-            if (IsUnstyled(background)) continue;
             if (background.A == 255) return background.ToArgb();
         }
 

@@ -77,12 +77,14 @@ public static class ChunkVisibility
         int maxVisible = options.MaxVisibleChunks > 0 ? options.MaxVisibleChunks : int.MaxValue;
         int candidateCount = 0;
         var candidates = captureDiagnostics ? new List<ChunkCoord>() : null;
-        var visible = new List<(ChunkCoord Coord, float Distance, Aabb Bounds, Vec3 Center)>();
+        var visible = new List<(ChunkCoord Coord, float Distance, Aabb Bounds, Vec3 Center, float Planar)>();
         Aabb streamBounds = default;
         bool hasBounds = false;
 
         // 配额一旦填满，只对「水平距离不比方块中心更远」的 footprint 做视锥测试：
         // footprint 的水平距离是块中心距离的下界，所以不会漏掉更近的块，同时省掉绝大多数平面测试。
+        // 判据同一把尺子：左侧是列的 XZ 平面距离，farthestKept 也只由录取块的 XZ 平面距离取最大值
+        // （不能用 frustum.DistanceTo —— 斜视时含垂直分量，会把「本应剪掉」的远块放进来）。
         bool quotaFilled = false;
         float farthestKept = float.PositiveInfinity;
 
@@ -186,13 +188,13 @@ public static class ChunkVisibility
                 if (distance > options.MaxDistance)
                     continue;
 
-                visible.Add((coord, distance, chunkBounds, center));
+                visible.Add((coord, distance, chunkBounds, center, planarDistance));
                 if (!quotaFilled && visible.Count >= maxVisible)
                 {
                     quotaFilled = true;
                     farthestKept = 0f;
                     foreach (var kept in visible)
-                        if (kept.Distance > farthestKept) farthestKept = kept.Distance;
+                        if (kept.Planar > farthestKept) farthestKept = kept.Planar;
                 }
             }
             refineTicks += Stopwatch.GetTimestamp() - refineStart;

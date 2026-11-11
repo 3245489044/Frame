@@ -46,15 +46,13 @@ namespace Modules.Pipeline.StaticPipeline
 
         public async Task<PipelineResult> ExecuteAsync(TContext context)
         {
-            var stopwatch = _enableTiming ? new PipelineStopwatch() : null;
-
             return await PipelineExecutor.ExecuteAsync(
                 _steps,
                 context,
                 _onBeforeStep,
                 _onAfterStep,
                 _onStepError,
-                stopwatch).ConfigureAwait(false);
+                _enableTiming).ConfigureAwait(false);
         }
 
         public async Task ExecuteOrThrowAsync(TContext context)

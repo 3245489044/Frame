@@ -96,13 +96,15 @@ public static class LayoutConvergenceReport
         }
 
         var result = new LayoutConvergenceResult(total, valid, zeroSized, missing, problems);
+        // 空串同样是「全量/未限定」：`?? "(all)"` 对 "" 不生效，日志会打印出 scope=,（本仓库日志实测）。
+        var scopeText = string.IsNullOrEmpty(scope) ? "(all)" : scope;
 
         if (result.IsConverged)
         {
             FrontEndDrivenLog.Log("LayoutConvergenceReport",
                 new
                 {
-                    scope = scope ?? "(all)",
+                    scope = scopeText,
                     total = result.Total,
                     valid = result.Valid,
                     zeroSized = result.ZeroSized,
@@ -114,7 +116,7 @@ public static class LayoutConvergenceReport
             FrontEndDrivenLog.Log("LayoutConvergenceReport_violated",
                 new
                 {
-                    scope = scope ?? "(all)",
+                    scope = scopeText,
                     total = result.Total,
                     valid = result.Valid,
                     zeroSized = result.ZeroSized,

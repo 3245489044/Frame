@@ -44,6 +44,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private string? _lastFingerprint;
     private string? _blockedReason;
     private bool _openFrozen;
+    private int _lastPlanBuildsLogged = -1;
+
+    /// <summary>连续「迟到但已交付」的拍数（方案 A 的落后刻度；丢弃或按时交付都会归零）。</summary>
+    private int _lateStreak;
+
+    /// <summary>本拍是否要跳过合成（上一拍迟到交付后置位，见 <see cref="MaxLateDeliveries"/>）。</summary>
+    private bool _skipNextCompose;
+
+    private long _lateDelivered;
+    private long _lateDroppedByCap;
 
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
@@ -75,6 +85,26 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>单拍帧预算（毫秒；0 = 关闭预算，回退旧行为）。</summary>
     private static readonly int FrameDeadlineMs = ReadFrameDeadlineMs();
 
+    /// <summary>超预算码（**唯一定义处**；归因表按码分列，见 <see cref="DeadlineUnchanged"/>）。</summary>
+    internal const string DeadlineExceededReason = "deadline-exceeded";
+
+    /// <summary>外部取消码（**唯一定义处**）：不构成帧源缺失证据，不得计入降级分子。</summary>
+    internal const string CanceledReason = "canceled";
+
+    /// <summary>
+    /// 迟到交付的落后上限（单位：拍）。**依据**：拍长 = <c>tickMs=1000</c>（实测 `surface.frame.host_ready`），
+    /// 3 拍 ≈ 3s，与本日志实测单帧下界 3.28s 同量级 —— 允许屏幕内容落后约「一帧的时长」；
+    /// 再大就等于用旧内容长期占屏、且每次迟到还要多跳一拍，观感与内存都不划算。
+    /// 到达上限后丢弃该帧并清零刻度，使落后不会无限累积（丢弃一帧即重新对齐）。
+    /// </summary>
+    internal const int MaxLateDeliveries = 3;
+
+    /// <summary>累计「超预算但仍交付（迟到帧）」次数（方案 A 的收益证据）。</summary>
+    public long LateDelivered => Interlocked.Read(ref _lateDelivered);
+
+    /// <summary>累计「因超过落后上限被丢弃」次数（方案 A 的熔断边界证据）。</summary>
+    public long LateDroppedByCap => Interlocked.Read(ref _lateDroppedByCap);
+
     private static int ReadFrameDeadlineMs()
     {
         var raw = Environment.GetEnvironmentVariable("SURFACE_FRAME_DEADLINE_MS");
@@ -84,6 +114,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>本拍聚拢耗时（毫秒；计时关闭时为 0）。</summary>
     public double LastGatherMs { get; private set; }
+
+    /// <summary>本拍 surface 计划的实际构建次数（证据：正常恒为 1；&gt;1 = 帧内缓存被绕过）。</summary>
+    public int LastPlanBuilds { get; private set; }
 
     /// <summary>本拍合成耗时（毫秒；计时关闭时为 0）。</summary>
     public double LastComposeMs { get; private set; }
@@ -179,6 +212,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             _session = session;
             _blockedReason = null;
+            _lastPlanBuildsLogged = -1;
             SurfaceFrameHealth.RecordSessionOpen(view.View);
             Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                 "surface-frame-session-open", new { slug = SlotKey, view = view.View });
@@ -232,6 +266,18 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             using var deadline = DeadlineScope.Begin("frame", FrameDeadlineMs, ct);
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
             if (timing) LastGatherMs = SurfaceFrameTiming.ElapsedMs(gatherStarted);
+            LastPlanBuilds = _context.PlanBuildCount;
+            if (LastPlanBuilds != _lastPlanBuildsLogged)
+            {
+                // 同帧构建次数证据：值变化才记（正常首帧 =1 后不再刷屏；若某帧变 2 立刻可见）。
+                _lastPlanBuildsLogged = LastPlanBuilds;
+                Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface-plan-build", new
+                {
+                    slug = SlotKey,
+                    builds = LastPlanBuilds,
+                    degradations = _context.Plan.Degradations.Count,
+                });
+            }
             if (deadline.Expired)
             {
                 return DeadlineUnchanged(deadline);
@@ -303,6 +349,13 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 composition ?? SurfaceCompositionCapability.Unavailable,
                 viewport);
 
+            // 方案 A：上一拍迟到交付后，本拍**不发起新合成**（聚拢照常，脏源不丢），把 CPU 让给刚交付的帧落地。
+            if (_skipNextCompose)
+            {
+                _skipNextCompose = false;
+                return RefreshArtifact.Unchanged(_lastFingerprint ?? "late-delivered", "0");
+            }
+
             var composeStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             failStage = SurfaceDegradationStage.Compose;
             failSubject = input.WindowId;
@@ -320,11 +373,41 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 LastCards = snapshot.Cards.Count;
             }
 
+            // 方案 A（超预算不再一律丢弃）：
+            // ① 迟到帧**仍要过指纹判定** —— 与上一帧相同就没有新内容可交付，按未变化处理；
+            // ② 有差异且未到落后上限 ⇒ 交付这一帧（它比屏上那帧新），并让下一拍跳过合成；
+            // ③ 到上限 / 外部取消 ⇒ 仍然丢弃（避免无限落后、避免关窗时交付旧帧）。
             if (deadline.Expired)
             {
-                // 预算在合成后耗尽：不得把这一帧当作本拍新结果交付。
-                snapshot.ReleaseFrames();
-                return DeadlineUnchanged(deadline);
+                var lateFingerprint = snapshot.Fingerprint;
+                var sameAsLast = string.Equals(_lastFingerprint, lateFingerprint, StringComparison.Ordinal);
+                if (!sameAsLast && !deadline.Canceled)
+                {
+                    if (_lateStreak >= MaxLateDeliveries)
+                    {
+                        // 超落后上限：丢弃并清零刻度，下一次迟到从 0 重新计数 ⇒ 落后有界。
+                        _lateStreak = 0;
+                        Interlocked.Increment(ref _lateDroppedByCap);
+                        snapshot.ReleaseFrames();
+                        return DeadlineUnchanged(deadline);
+                    }
+
+                    _lateStreak++;
+                    Interlocked.Increment(ref _lateDelivered);
+                    _skipNextCompose = true;
+                    // 落到下面的出帧路径：迟到帧照常 Emit。
+                }
+                else
+                {
+                    // 未变化（无可交付的新内容）或外部取消：沿用旧归因，不交付。
+                    snapshot.ReleaseFrames();
+                    return DeadlineUnchanged(deadline);
+                }
+            }
+            else
+            {
+                // 按时交付：落后刻度归零（落后是「连续」概念）。
+                _lateStreak = 0;
             }
             var fingerprint = snapshot.Fingerprint;
             if (string.Equals(_lastFingerprint, fingerprint, StringComparison.Ordinal))
@@ -400,16 +483,26 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     }
 
     /// <summary>预算超界：不产新帧（上一帧仍在屏上），显式记账并返回 Unchanged。</summary>
+    /// <remarks>
+    /// 归因分两码（<c>码:相位</c>）：
+    /// <list type="bullet">
+    /// <item><c>deadline-exceeded:frame</c> —— 本拍真的超预算。</item>
+    /// <item><c>canceled:frame</c> —— 外部取消（换帧/关窗/让位）。**不得计入降级分子**：
+    /// 它不表示帧源缺失，混入会让「帧不可用」的统计分母与分子同时失真。</item>
+    /// </list>
+    /// </remarks>
     private RefreshArtifact DeadlineUnchanged(DeadlineScope deadline)
     {
+        var reason = (deadline.Canceled ? CanceledReason : DeadlineExceededReason)
+                     + ":" + (deadline.ExpiredPhase ?? "unknown");
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
             "surface.frame.degraded",
             new
             {
-                reason = "deadline-exceeded:" + (deadline.ExpiredPhase ?? "unknown"),
+                reason,
                 content = SlotKey,
             });
-        return RefreshArtifact.Unchanged(_lastFingerprint ?? "deadline-exceeded", "0");
+        return RefreshArtifact.Unchanged(_lastFingerprint ?? reason, "0");
     }
 
     private Func<SurfaceFrameInput?> CaptureAndRemember(Func<SurfaceFrameInput?> capture)

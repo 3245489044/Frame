@@ -36,6 +36,10 @@ public static class SkinPixelProbeObservation
     /// <summary>把实测报告写进既有运行（组合式）。</summary>
     public static void Apply(ProbeRun run, SkinActualReport report)
     {
+        // 必须声明期望集：未声明时 expected=0 ⇒ missing 恒空 ⇒ 任意一条观测就能判 Passed，
+        // 覆盖度闸等于恒绿（零样本的报告也能"通过"）。这里把真正判得出结论的四个观测钉成期望。
+        run.Expect("material", "samples", "painted", "delta.max");
+
         var sourceCode = report.FailureCode.ToString();
         if (report.FailureCode != SkinProbeFailure.None)
             run.Fail(Map(report.FailureCode), report.Failure, sourceCode);

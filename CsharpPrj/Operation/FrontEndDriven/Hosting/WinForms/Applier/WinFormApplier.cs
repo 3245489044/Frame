@@ -312,9 +312,11 @@ public sealed class WinFormApplier
             || (SurfaceStyleBridge.SuppressStyleForeColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
             normalized.Remove(UIProtocol.Prop_ForeColor);
 
-        // R3·布局真源收敛（SingleImplementation）：ECS 布局托管实体（proportional / dock·anchor 原生意图）
+        // R3·布局真源收敛（SingleImplementation）：ECS 布局托管实体（proportional / 定点 / dock·anchor 原生意图）
         // 的像素 Bounds 不再由内容 Apply 写入——物理 Bounds 唯一由 LayoutProjector（纯 ECS 父原点）在挂载后投影。
-        // dock/anchor 由原生布局引擎接管（Dock/Anchor 属性仍由属性投影设置），两者均不依赖本处像素 Bounds。
+        // dock/anchor 由原生布局引擎接管（Dock/Anchor 属性仍由属性投影设置）；定点实体的坐标同样由投影器给出，
+        // 否则同一几何存在两个写者（此处按客户区物理父链换算、投影器按 ECS 父原点），首显坐标随写者顺序漂移。
+        // 判定口径必须与 LayoutProjector.BuildProjectionTargets（proportional ∨ 定点 ∨ 非原生意图）逐项一致。
         if (_entityManager != null && IsEcsLayoutManaged(entity))
             ProjectionKeys.StripCoordinates(normalized);
 
@@ -326,9 +328,10 @@ public sealed class WinFormApplier
         return normalized;
     }
 
-    /// <summary>ECS 布局托管判定：实体是否由 ECS 布局（LayoutProjector 投影）或原生布局引擎接管，其像素 Bounds 不应由内容 Apply 写入。</summary>
+    /// <summary>ECS 布局托管判定：实体的像素 Bounds 由 LayoutProjector 投影（proportional / 定点 / dock·anchor 原生引擎接管），内容 Apply 不得再写。</summary>
     private bool IsEcsLayoutManaged(Entity entity)
         => _entityManager!.HasComponent<ProportionalLayoutComponent>(entity)
+           || LayoutQuery.IsFixedPixels(_entityManager!, entity)
            || LayoutQuery.IsNativeIntent(_entityManager!, entity);
 
     /// <summary>

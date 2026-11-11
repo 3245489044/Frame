@@ -15,6 +15,7 @@ using UniversalMiddleware.Container;
 using UniversalMiddleware.Conversion;
 using UniversalMiddleware.Conversion.Components;
 using FrameworkAbstractions.ComponentRegistry;
+using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.Implementation;
 using TConfig;
 using TConfig.Abstractions;
@@ -127,7 +128,7 @@ public sealed class RenderPipelineComposition : IDisposable
     public RenderRunResult Execute(
         UIConfiguration config,
         string scope = "MainLayout")
-        => ExecuteAsync(config, scope).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(config, scope), $"RenderPipelineComposition.Execute({scope})");
 
     /// <summary>Load/Creation 区间异步入口（启动链路专用：UI 线程不再同步等 Task）。</summary>
     public async Task<RenderRunResult> ExecuteAsync(
@@ -178,7 +179,7 @@ public sealed class RenderPipelineComposition : IDisposable
     /// P7：返回 RenderRunResult（含挂载统计），供 EcsGate/审计判定「渲染是否挂载可见」。
     /// </summary>
     public RenderRunResult ExecuteRenderStage(string? scope = null)
-        => ExecuteRenderStageAsync(scope).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteRenderStageAsync(scope), $"RenderPipelineComposition.ExecuteRenderStage({scope ?? "all"})");
 
     /// <summary>渲染区间异步入口（启动链路专用：UI 线程不再同步等 Task）。</summary>
     public async Task<RenderRunResult> ExecuteRenderStageAsync(string? scope = null)

@@ -15,7 +15,7 @@ namespace Modules.Gather;
 /// </list>
 /// <para>两阶段：先全量收集与校验，再回放；冲突时组合 builder 保持未被部分写入。</para>
 /// </summary>
-public sealed class CompositeGatherModule : IGatherModule
+public sealed class CompositeGatherModule : IGatherModule, IGatherRoundAware
 {
     private readonly IGatherModule[] _modules;
 
@@ -47,6 +47,16 @@ public sealed class CompositeGatherModule : IGatherModule
 
     /// <inheritdoc />
     public string Name { get; }
+
+    /// <inheritdoc />
+    public void BeginRound(GatherRound round)
+    {
+        ArgumentNullException.ThrowIfNull(round);
+        foreach (var module in _modules)
+        {
+            if (module is IGatherRoundAware aware) aware.BeginRound(round);
+        }
+    }
 
     /// <inheritdoc />
     public void Declare(GatherModuleBuilder builder)

@@ -3,6 +3,7 @@
 
 using ECS.Core;
 using BackEndDriven.Diagnostics;
+using FrameworkAbstractions.WinFormsAbstractions;
 using Modules.ComponentData.Extensions;
 using Modules.Threading;
 using Modules.Parsing.Invocation;
@@ -31,7 +32,7 @@ public class AwaitValueSystem : CommandSystemBase, IAsyncCommandSystem
 
     /// <summary>同步路径（legacy Update 管线）委托异步实现；主脚本路径走非阻塞异步。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
-        => ExecuteAsync(entity, meta).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(AwaitValueSystem));
 
     /// <summary>
     /// 异步命令实现（M1/M2·非阻塞）：把「等待目标控件键发布非空值」建模为 <see cref="AsyncOperation{T}"/>，

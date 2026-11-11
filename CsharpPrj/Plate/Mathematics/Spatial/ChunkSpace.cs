@@ -195,21 +195,27 @@ public readonly record struct ChunkStreamOptions(
     int MaxVisibleChunks,
     float MaxDistance)
 {
-    /// <summary>驻留上限；≤ 0 ⇒ 与可见上限一致（离开视野即释放，不额外放大）。</summary>
+    /// <summary>
+    /// 驻留上限；≤ 0 ⇒ <c>2 × MaxVisibleChunks</c>（与 <see cref="ResidentChunks"/> 同一口径：
+    /// 装下「可见集 + 一环」并留滞回余量，不是「等于可见上限」）。
+    /// </summary>
     public int MaxResidentChunks { get; init; }
 
     /// <summary>每帧工作量预算（物化/提交/驻留进入）；默认与历史常量相等。</summary>
     public FrameBudget Budget { get; init; } = FrameBudget.Default;
 
     /// <summary>
-    /// 实际驻留上限。≤ 0 ⇒ 可见上限 + 一环 halo 的容量上界（<see cref="ChunkSpace.HaloRingCapacity"/>）。
-    /// <para>驻留必须容得下「可见集 + 邻块环」：退化成「恰好等于可见上限」是最紧的界，
-    /// halo 无处可去，容量分支就会挤掉仍在可见集内的块（V-1）。</para>
+    /// 实际驻留上限。≤ 0 ⇒ <c>2 × 可见上限</c>（运行时选值，默认 512）。
+    /// <para>为什么是 2×：实测一环 halo 逐帧新增约 <c>1.0 × 可见数</c>（0.97–1.09），
+    /// 512 能装下「可见集 + 一环」并留出少量滞回余量；384 会把 32cm 地面的抖动抬到 2.2%，1792（7×）只保证
+    /// halo 永不因配额被清，代价是载荷缓存 +100 MiB，属于上界参考值、不用于运行时。</para>
+    /// <para>上界：<see cref="ChunkSpace.HaloRingCapacity"/> + 可见上限（即 7×可见）只在需要证明
+    /// 「任何机位都装得下」时使用，见 05 文档。退化成「恰好等于可见上限」是最紧的界（V-1）。</para>
     /// </summary>
     public int ResidentChunks => MaxResidentChunks > 0
         ? MaxResidentChunks
         : (MaxVisibleChunks > 0
-            ? MaxVisibleChunks + ChunkSpace.HaloRingCapacity(MaxVisibleChunks)
+            ? MaxVisibleChunks * 2
             : int.MaxValue);
 
     /// <summary>

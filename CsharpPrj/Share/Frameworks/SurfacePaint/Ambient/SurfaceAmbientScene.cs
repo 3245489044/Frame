@@ -114,7 +114,9 @@ public static class SurfaceAmbientScene
             if (light is not { HasValue: true })
             {
                 // 光样缺失 ⇒ 不进 D3D（P0-5：降级判断与执行路径互锁），直接走 CPU 降级。
-                log?.Write("surface.frame.degraded", new { reason = "light-missing", host = hostId });
+                // 走帧泵的唯一降频路径：原先此处按宿主写 `host=`，模板只有 `content=` ⇒ 行里恒为字面 `{content}`，
+                // 且每帧各写一条不受 5s 折叠约束。
+                SurfaceEngineFramePump.LogDegraded(log, "light-missing", hostId);
             }
             else
             {

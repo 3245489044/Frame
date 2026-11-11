@@ -66,7 +66,7 @@ public class EchoSystem : CommandSystemBase
 }
 
 
-public class SleepSystem : CommandSystemBase
+public class SleepSystem : CommandSystemBase, IAsyncCommandSystem
 {
     /// <summary>声明内等待可见化阈值：≥ 该毫秒数的 sleep/wait 记一条日志，使「脚本显式长等待」在时间线上可见
     /// （短等待为 UI 轮询/布局让位用，保持静默，避免刷屏）。等待本身不属卡死，见
@@ -76,7 +76,15 @@ public class SleepSystem : CommandSystemBase
     public SleepSystem(EntityManager entityManager)
         : base(entityManager, "sleep", "wait") { }
 
+    /// <summary>同步兼容入口：协调器已改走 <see cref="ExecuteAsync"/>；此处只允许非 UI 线程（等待策略执行判据）。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(SleepSystem));
+
+    /// <summary>
+    /// A 线：声明等待改为 await <see cref="Task.Delay(int, CancellationToken)"/>——命令线程恰为 UI 线程时也不再钉死消息泵
+    /// （同步 <c>Thread.Sleep</c>/<c>GetResult()</c> 会让「等 UI 稳定」的脚本自锁）。取消语义保持不变。
+    /// </summary>
+    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
     {
         if (meta.Target == null || !int.TryParse(meta.Target, out var ms))
         {
@@ -96,10 +104,7 @@ public class SleepSystem : CommandSystemBase
 
         // F4.7：可取消等待（宿主终止/窗体关闭即中断），不再用不可取消的 Thread.Sleep。
         var token = TerminationScope.Current?.Token ?? CancellationToken.None;
-        if (token.CanBeCanceled)
-            Task.Delay(ms, token).GetAwaiter().GetResult();
-        else
-            Thread.Sleep(ms);
+        await Task.Delay(ms, token).ConfigureAwait(false);
         SetSuccess(entity);
     }
 }
@@ -137,7 +142,7 @@ public class ExitSystem : CommandSystemBase
 }
 
 
-public class SideloadSystem : CommandSystemBase
+public class SideloadSystem : CommandSystemBase, IAsyncCommandSystem
 {
     public SideloadSystem(EntityManager entityManager)
         : base(entityManager, "sideload")
@@ -146,7 +151,11 @@ public class SideloadSystem : CommandSystemBase
         CommandLog = BackEndLog.Log;
     }
 
+    /// <summary>同步兼容入口：协调器已改走 <see cref="ExecuteAsync"/>；此处只允许非 UI 线程（等待策略执行判据）。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(SideloadSystem));
+
+    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
     {
         var target = meta.Target;
         if (string.IsNullOrWhiteSpace(target))
@@ -173,7 +182,8 @@ public class SideloadSystem : CommandSystemBase
             return;
         }
 
-        var result = renderSvc.LoadAndShow(fullPath, new LoadRenderOptions { Show = false });
+        var result = await renderSvc.LoadAndShowAsync(fullPath, new LoadRenderOptions { Show = false })
+            .ConfigureAwait(false);
         if (result.Succeeded)
         {
             // 诊断：sideload 渲染成功时也落一条结构化日志（含挂载统计），使「渲染执行 vs 挂载可见」可在日志层核对。
@@ -222,7 +232,7 @@ public class ListSystem : CommandSystemBase
 }
 
 
-public class LoadSystem : CommandSystemBase
+public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
 {
     public LoadSystem(EntityManager entityManager)
         : base(entityManager, "load")
@@ -231,7 +241,11 @@ public class LoadSystem : CommandSystemBase
         CommandLog = BackEndLog.Log;
     }
 
+    /// <summary>同步兼容入口：协调器已改走 <see cref="ExecuteAsync"/>；此处只允许非 UI 线程（等待策略执行判据）。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(LoadSystem));
+
+    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
     {
         var target = meta.Target;
         if (string.IsNullOrWhiteSpace(target))
@@ -259,7 +273,8 @@ public class LoadSystem : CommandSystemBase
             && meta.Parameters.TryGetValue("modifier", out var modifier)
             && string.Equals(modifier?.ToString(), "show", StringComparison.OrdinalIgnoreCase);
 
-        var result = renderSvc.LoadAndShow(fullPath, new LoadRenderOptions { Show = show });
+        var result = await renderSvc.LoadAndShowAsync(fullPath, new LoadRenderOptions { Show = show })
+            .ConfigureAwait(false);
 
         // Phase A·活动作用域标定：加载成功后，将命令作用域标定为「实际渲染到的 scope」（融入主内容区时为 Content），
         // 命令 get/set/click 据此优先在活动 scope 内寻址，消除「同名控件跨 scope 串扰」（如 clearButton 误中 MainLayout）。

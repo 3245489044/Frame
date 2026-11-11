@@ -201,11 +201,8 @@
         'SignalOpsFunctions_flush' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SingleStep_invalid_retry' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
         'SkinAppearance_ContractViolation' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'SkinAppearance_PointerLight' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'SkinDecorator_backdrop_snapshot_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 2 }
         'SkinDecorator_doublebuffer_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'SkinDecorator_paint_count' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'SurfaceCompatLog'; Emitters = 1 }
-        'SkinDecorator_property_stroke_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'StateResponse_transfer_publish' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'StateResponseFunction_governance_switch_strategy' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'StateResponseFunction_governance_terminated' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }

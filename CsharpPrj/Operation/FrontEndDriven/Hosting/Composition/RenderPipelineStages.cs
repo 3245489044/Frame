@@ -334,6 +334,12 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
 
         // 仅凭 scope 驱动：AttachRootToHost 内部经 Registry 解析宿主（无宿主绑定则安全返回）、
         // 经 ControlPool 按 root:{scope} 解析根控件并物理挂载到宿主。
+        // 「本次渲染开始时 root 是否已挂」先取样：布局结算的唯一因果是「root 新挂上宿主」，
+        // 不是「每次渲染」。增量重放（function-executed / visibility-self-heal）时 root 早已挂好，
+        // 结算必然 0 产出——日志 44.058 的第二次结算即此形态（不新建、不换 root，整趟重排纯空转）。
+        bool rootAlreadyAttached = !string.IsNullOrWhiteSpace(ctx.Scope)
+                                   && hostMount.IsRootAttached(ctx.Scope);
+
         if (!string.IsNullOrWhiteSpace(ctx.Scope))
         {
             hostMount.AttachRootToHost(ctx.Scope);
@@ -355,17 +361,24 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
         // root 已挂宿主、宿主真实客户区就绪 → 由 ECS 布局真源写入正确 Bounds。
         // 首次加载即走与宿主 Resize 相同的权威路径，消除「内容 Apply 先于挂载用物理父链换算→多重偏移」缺陷。
         // TabPage 基准由 ContainerBasisResolver 在 ReflowNow 内同步推导（父区扣 inset），无需预先捕获几何缓存。
-        layoutSubsystem?.ReflowNow(ctx.Scope);
+        // 只在「本次渲染确实新挂了 root」时结算：同一 scope 的后续增量重放不产生新的布局输入，
+        // 再结算一次只会得到 updated=0（日志 44.060 实测）并额外付出整趟目标遍历。
+        bool layoutSettled = layoutSubsystem != null && !rootAlreadyAttached;
+        if (layoutSettled)
+        {
+            layoutSubsystem!.ReflowNow(ctx.Scope);
+        }
 
         // 首显回归取证 D1（一次性，Info 级）：证明首轮唯一入口是否真的发生，以及入口时宿主几何是多少。
         FrontEndDrivenLog.Log("LayoutFirstShow_mount", new
         {
             scope = ctx.Scope,
             partRender = ctx.PartRender,
-            host = host?.Name ?? "<null>",
+            host = host == null ? "<null>" : (string.IsNullOrEmpty(host.Name) ? "<unnamed>" : host.Name),
             hostClient = host == null ? "null" : $"{host.ClientSize.Width}x{host.ClientSize.Height}",
             layoutSubsystem = layoutSubsystem == null ? "null" : "ok",
-            reflowNowInvoked = layoutSubsystem != null && host != null,
+            reflowNowInvoked = layoutSettled,
+            rootAlreadyAttached,
         });
 
         // R5：宿主物理挂载完成后回填真实子控件数（唯一真值），替代 BuildResult 挂载前预计算（恒为 0）
@@ -464,14 +477,9 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
             return Task.CompletedTask;
         }
 
-        // 通知扇出收敛（唯一判据）：本次渲染若无 UI 变更（重画控件/新建/搬迁均为 0），
-        // 控件树与上一渲染逐位相同 ⇒ 断言结果不可能改变，跳过整 scope 枚举（省掉一遍全量扫描）。
-        if (ctx.ApplyResult is { HasUiChanges: false })
-        {
-            FrontEndDrivenLog.Log("RenderVisibilityCheckStage_skipped_not_applied",
-                new { scope = ctx.Scope, reason = "HasUiChanges=false（属性差异/新建/搬迁均为 0，控件树与上帧逐位相同）" });
-            return Task.CompletedTask;
-        }
+        // 已删除「HasUiChanges=false 即跳过」判据：它不覆盖 LayoutProjector 的 Bounds 位移
+        // （布局写者不经过 ApplyResult），在「布局动了、属性没动」时会把检查整个跳过——
+        // 该门既无法在真越界时变红，又制造「零违规」的假象；按裁决删除，恢复每次布局应用后都断言。
 
         // S2·坐标换算单一出口：统一经 LayoutCoordinateResolver.ToFormRelative（父链 .Location 累加，不含窗体）——
         // 与重叠检测/位置报告同基准（form 相对），不依赖窗体屏幕定位/控件句柄。

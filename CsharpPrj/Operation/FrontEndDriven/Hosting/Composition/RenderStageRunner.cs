@@ -9,6 +9,7 @@ using ECS.Core;
 using ECS.Bridge;
 using EntityLifecycleBus = ECS.Core.Lifecycle.EntityLifecycleBus;
 using FrameworkAbstractions.ComponentRegistry;
+using FrameworkAbstractions.WinFormsAbstractions;
 using UniversalMiddleware.Container;
 using FrontEndDriven.ControlLookup;
 using FrontEndDriven.Diagnostics;
@@ -41,7 +42,6 @@ public sealed class RenderStageRunner
     // 阶段 D：手写四步序列收敛为 StagePipeline<RenderContext>
     // （Load/Creation/Collect/Apply/Bind 五 Stage；Part* 区间控制等价原 ExecuteCore/ExecuteRenderStage 拆分）
     private readonly Modules.Pipeline.IStagePipeline<RenderContext> _pipeline;
-    private readonly RenderContext _sharedContext = new();
 
     public RenderStageRunner(
         EntityManager entityManager,
@@ -116,32 +116,13 @@ public sealed class RenderStageRunner
         => BlockOnPipeline(ExecuteRenderStageAsync(scope), nameof(ExecuteRenderStage));
 
     /// <summary>
-    /// 同步等待管线任务（仅兼容入口使用）。
-    /// <para><b>为什么保留</b>：这两个同步入口被非 UI 线程的启动/命令链按「同步返回」契约调用；管线阶段当前
-    /// 全部同步完成（<c>Task.CompletedTask</c>），因此 <c>GetResult()</c> 实际不产生阻塞。</para>
-    /// <para><b>为什么不能无条件用</b>：若某阶段真变成异步，UI 线程上的 <c>GetResult()</c> 会与
-    /// <c>ConfigureAwait(true)</c> 回投的续体自锁（与既有 E2E livelock 同族）。UI 线程必须走
-    /// <c>...Async</c>（渲染队列已改成异步委托）。命中「未完成任务 + UI 线程」即视为契约破坏：
-    /// Debug 断言 + Warning 留痕，但仍同步等待——同一 scope 的两帧不允许交错改 ECS/控件树（顺序临界区）。</para>
+    /// 同步读取管线结果（仅兼容入口使用），判据统一收敛到 <see cref="WinFormsUiWaitPolicy"/>：
+    /// 已完成 → 直接取值；未完成且命中 UI 线程 → Warning + 调试断言 + 抛 <see cref="InvalidOperationException"/>，
+    /// <b>不再同步等待</b>（否则会与 <c>ConfigureAwait(true)</c> 回投的续体自锁，见既有 E2E livelock）；
+    /// 未完成且非 UI 线程 → 允许同步等待（同步 API 的既有契约）。
     /// </summary>
     private static T BlockOnPipeline<T>(Task<T> task, string entry)
-    {
-        if (!task.IsCompleted)
-        {
-            if (SynchronizationContext.Current is System.Windows.Forms.WindowsFormsSynchronizationContext)
-            {
-                FrontEndDrivenLog.Log("RenderStageRunner_sync_over_async_on_ui",
-                    new { entry, status = task.Status.ToString() });
-                // 断言只在挂调试器时触发（避免 CI/测试进程弹断言框挂死）；生产留 Warning 证据。
-                if (System.Diagnostics.Debugger.IsAttached)
-                    System.Diagnostics.Debug.Fail($"UI 线程同步等待渲染管线（{entry}）：该路径必须改走 ...Async 入口");
-            }
-
-            return task.GetAwaiter().GetResult();
-        }
-
-        return task.GetAwaiter().GetResult();
-    }
+        => WinFormsUiWaitPolicy.Instance.GetResult(task, "RenderStageRunner." + entry);
 
     /// <summary>渲染区间的异步入口（启动链路专用，语义同 <see cref="ExecuteRenderStage"/>）。</summary>
     public async Task<RenderRunResult> ExecuteRenderStageAsync(string? scope = null)
@@ -246,11 +227,10 @@ public sealed class RenderStageRunner
 
     // ── 私有辅助 ──
 
-    private RenderContext CreateSharedContext()
-    {
-        _sharedContext.Reset();
-        return _sharedContext;
-    }
+    // 每次区间独立上下文：原实现复用单个 _sharedContext + Reset()，两个区间若在 await 处交错
+    // （Load/Creation 未返回时另一次 Render 进入），后者会清掉前者正在构建的 Config/Scope/Part*，
+    // 结果按「后进入者的作用域」结算（真源被就地覆盖）。改为每区间新实例，代价是一次对象分配。
+    private static RenderContext CreateSharedContext() => new();
 
     private static void SetParts(RenderContext ctx, bool load, bool creation, bool render)
     {

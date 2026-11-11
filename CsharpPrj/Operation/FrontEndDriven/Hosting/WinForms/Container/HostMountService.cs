@@ -333,7 +333,22 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
         var host = ResolveHost(scopeOrHostKey);
         if (host == null) return false;
 
-        var rootControl = rootEntity.IsValid ? _controlPool.GetControl(rootEntity) : null;
+        return IsAttached(host, scopeOrHostKey, rootEntity);
+    }
+
+    /// <summary>
+    /// root 当前是否已物理挂在宿主上（按 root:{scope} 名解析）。
+    /// 用途：把「布局结算」的因果定为「本次 root 新挂上宿主」，而不是「每次渲染都结算」。
+    /// </summary>
+    internal bool IsRootAttached(string scopeOrHostKey)
+    {
+        var host = ResolveHost(scopeOrHostKey);
+        return host != null && IsAttached(host, scopeOrHostKey, null);
+    }
+
+    private bool IsAttached(Control host, string scopeOrHostKey, Entity? rootEntity)
+    {
+        var rootControl = rootEntity is { IsValid: true } ? _controlPool.GetControl(rootEntity.Value) : null;
         rootControl ??= _controlPool.GetControl($"root:{scopeOrHostKey}");
         return rootControl != null && ReferenceEquals(rootControl.Parent, host);
     }

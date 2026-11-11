@@ -2,6 +2,7 @@
 
 using System;
 using System.Drawing;
+using UiBackend;
 
 namespace Share.SurfacePaint.Geometry;
 
@@ -39,4 +40,14 @@ public static class SurfacePointerInfluence
         var dy = pointerYDip - nearestY;
         return (double)dx * dx + (double)dy * dy <= radiusSquared;
     }
+
+    /// <summary>
+    /// 指针发射体版本（**调用方首选**）：宿主与合成器都只经此重载判定，避免各自从光态里拆字段。
+    /// <para>非 <see cref="SurfaceLightEmitterKind.Pointer"/> 成员一律不命中：环境光不表示指针位置。</para>
+    /// </summary>
+    /// <param name="faceBoundsDip">面矩形（屏幕 DIP；含材质外扩 pad）。</param>
+    /// <param name="emitter">指针发射体（屏幕 DIP；取 <c>ScreenX/ScreenY/RadiusDips</c>）。</param>
+    public static bool Touches(RectangleF faceBoundsDip, in SurfaceLightEmitter emitter)
+        => emitter.Kind == SurfaceLightEmitterKind.Pointer
+           && Touches(faceBoundsDip, emitter.ScreenX, emitter.ScreenY, emitter.RadiusDips);
 }

@@ -41,8 +41,19 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         _router = router ?? new RenderTargetRouter(hostMount);
     }
 
-    /// <summary>同步命令 ↔ 异步渲染桥（实施文档 §6.2 方案①）。命令管线在非 UI 线程 → GetResult 安全。</summary>
+    /// <summary>
+    /// 同步命令 ↔ 异步渲染桥（实施文档 §6.2 方案①）。
+    /// <para><b>A 线契约</b>：只允许非 UI 线程调用。UI 线程必须走 <see cref="LoadAndShowAsync"/>；
+    /// 若在 UI 线程命中未完成任务，等待策略直接违约（Warning + 调试断言 + 抛），不再用 DoEvents 嵌套泵硬等
+    /// （嵌套泵会重入命令/渲染路径，是上一轮 livelock 的同族形态）。</para>
+    /// </summary>
     public LoadRenderResult LoadAndShow(string configPath, LoadRenderOptions? options = null)
+        => WinFormsUiWaitPolicy.Instance.GetResult(
+            LoadAndShowAsync(configPath, options),
+            "ConfigLoadRenderService.LoadAndShow");
+
+    /// <summary>异步入口（UI 线程唯一允许的形态）：等待渲染完成但不阻塞消息循环。</summary>
+    public async Task<LoadRenderResult> LoadAndShowAsync(string configPath, LoadRenderOptions? options = null)
     {
         if (string.IsNullOrWhiteSpace(configPath))
             return new LoadRenderResult { Succeeded = false, Error = "配置文件路径为空" };
@@ -50,11 +61,7 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         var scope = Path.GetFileNameWithoutExtension(configPath);
         try
         {
-            // 方案①（实施文档 §6.2）：同步命令 ↔ 异步渲染桥。
-            // 命令管线在 GUI 模式可能运行于 UI 线程（Shown 事件启动）——若直接 GetAwaiter().GetResult() 阻塞 UI 线程，
-            // 渲染内部经 IUIDispatcher/EventPlatform 投递的 UI 消息无法被消息泵处理 → 自锁（Phase B 实测「运行卡死」根因）。
-            // 故用 BlockOnTask：UI 线程走嵌套消息泵（DoEvents），非 UI 线程直接等待。
-            return BlockOnTask(LoadAndShowCoreAsync(configPath, options ?? new LoadRenderOptions()));
+            return await LoadAndShowCoreAsync(configPath, options ?? new LoadRenderOptions()).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -70,46 +77,22 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         }
     }
 
-    /// <summary>
-    /// 同步桥：UI 线程走嵌套消息泵（防自锁），非 UI 线程直接等待。
-    /// 渲染内部（IUIDispatcher.BeginInvoke / EventPlatform 事件）依赖 UI 消息泵；若命令运行在 UI 线程且同步阻塞，
-    /// 投递的消息永远不被处理 → 死锁。DoEvents 泵使这些消息得以处理直至渲染完成。
-    /// </summary>
-    private static LoadRenderResult BlockOnTask(Task<LoadRenderResult> task)
-    {
-        if (SynchronizationContext.Current is System.Windows.Forms.WindowsFormsSynchronizationContext)
-        {
-            // 嵌套消息泵 + 安全上限（渲染为同步 ECS 管线，正常毫秒级完成；上限仅防异常永久挂起）。
-            var deadline = DateTime.UtcNow.AddSeconds(90);
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            var pumps = 0;
-            while (!task.IsCompleted)
-            {
-                System.Windows.Forms.Application.DoEvents();
-                pumps++;
-                if (DateTime.UtcNow > deadline)
-                    throw new TimeoutException("load 渲染超时（90s），可能 UI 消息泵未驱动渲染完成。");
-                Thread.Sleep(5);
-            }
-
-            var result = task.GetAwaiter().GetResult();
-            // 存在理由可见化：UI 线程同步等 Task 是上一轮 E2E livelock 的同族形态。
-            // 保留 DoEvents 嵌套泵（否则自锁），但把「用了多久 / 泵了多少次」落盘，
-            // 使这条路径不再是无读数的黑盒（>200ms 即视为 UI 线程被这条同步桥占用）。
-            FrontEndDrivenLog.Log("ConfigLoadRender_BlockOnTask",
-                new { onUiThread = true, elapsedMs = started.ElapsedMilliseconds, pumps, stalled = started.ElapsedMilliseconds > 200 });
-            return result;
-        }
-
-        return task.GetAwaiter().GetResult();
-    }
-
     private async Task<LoadRenderResult> LoadAndShowCoreAsync(string configPath, LoadRenderOptions options)
     {
         var configBaseName = Path.GetFileNameWithoutExtension(configPath);
         var result = new LoadRenderResult { Scope = configBaseName, ConfigPath = configPath };
 
-        var rawText = TryReadRawText(configPath);
+        // 原文仅在「加载器崩溃 / 非 UI 配置 / 无内容宿主」三条退化分支才被消费；
+        // 原实现在入口无条件整文件读取一次，随后加载器又读一次（正常 GUI 路径 = 同一文件读两遍）。
+        string? rawTextCache = null;
+        var rawTextRead = false;
+        string? RawText()
+        {
+            if (rawTextRead) return rawTextCache;
+            rawTextRead = true;
+            rawTextCache = TryReadRawText(configPath);
+            return rawTextCache;
+        }
 
         // ① 配置加载（复用 StateCenter 同源 configLoader）。
         // 判别结果使「加载器崩溃」「文件内容不是 UI 配置」「解析成功」三者无法再合流成同一个 null：
@@ -121,7 +104,7 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
             FrontEndDrivenLog.Log("ConfigLoadRender_config_loader_crashed",
                 new { configPath, error = cause!.GetType().FullName, message = cause.Message });
             result.Succeeded = false;
-            result.ConfigText = rawText;
+            result.ConfigText = RawText();
             result.Error = $"配置加载器崩溃（{cause.GetType().Name}: {cause.Message}）";
             return result;
         }
@@ -129,9 +112,10 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         // 非 UI 配置（解析成功但返回 null，如工作流脚本）→ 只读退化，返回原始文本（兼容旧 load/sideload 行为）。
         if (loadState == ConfigLoadState.NotUiConfiguration)
         {
-            result.Succeeded = rawText != null;
-            result.ConfigText = rawText;
-            result.Error = rawText == null ? "配置加载失败（无法解析为 UIConfiguration）" : null;
+            var raw = RawText();
+            result.Succeeded = raw != null;
+            result.ConfigText = raw;
+            result.Error = raw == null ? "配置加载失败（无法解析为 UIConfiguration）" : null;
             return result;
         }
 
@@ -162,10 +146,11 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         {
             // 无主内容区宿主（非 GUI / 无主窗口装配）→ 只读退化，不渲染。
             // A6：Succeeded=true 时 Error 必须为 null；退化说明只进日志。
-            result.Succeeded = rawText != null;
-            result.ConfigText = rawText;
-            result.Error = rawText == null ? "配置读取失败" : null;
-            if (rawText != null)
+            var raw = RawText();
+            result.Succeeded = raw != null;
+            result.ConfigText = raw;
+            result.Error = raw == null ? "配置读取失败" : null;
+            if (raw != null)
             {
                 FrontEndDrivenLog.Log("ConfigLoadRender_NoContentHostReadOnly",
                     new { configBaseName, configPath, message = $"未找到主内容区宿主（{RenderTargetRouter.ContentScopeFallback}），仅返回配置文本" });

@@ -55,11 +55,21 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     }
 
     public LayoutProjector(EntityManager entityManager, ControlPool controlPool, ISplitterAdapter adapter)
+        : this(entityManager, controlPool, adapter, null)
+    {
+    }
+
+    /// <summary>
+    /// 复用调用方（LayoutSystem）的候选索引：同一进程内只维护一份成员缓存与一次成员变更订阅，
+    /// 避免「两个索引各自全量枚举 + 各自重建」的重复逻辑。
+    /// </summary>
+    internal LayoutProjector(
+        EntityManager entityManager, ControlPool controlPool, ISplitterAdapter adapter, LayoutCandidateIndex? sharedIndex)
     {
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         _controlPool = controlPool ?? throw new ArgumentNullException(nameof(controlPool));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
-        _index = new LayoutCandidateIndex(entityManager);
+        _index = sharedIndex ?? new LayoutCandidateIndex(entityManager);
     }
 
     /// <summary>
@@ -80,32 +90,37 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             var splitters = _index.SplittersInScope(scope);
 
             int totalChanged = 0;
-            int executed = 0;
+            int passes = 0;
             int changedLastPass = 0;
             bool converged = false;
 
+            // 诊断窗口按「投影调用」计（call），与「本次调用内的趟号」（pass）分离：
+            // 旧实现把累计调用号当趟号输出，同一 scope 第 2 次投影起 pass 从 3 开始且被窗口截断 → 取证静默。
+            int call = RegisterDiagCall(scope);
+            bool diag = call <= 2;
+
             // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不留给下一次投影）。
-            for (; executed < LayoutConvergencePolicy.MaxProjectionPasses; executed++)
+            for (; passes < LayoutConvergencePolicy.MaxProjectionPasses; passes++)
             {
-                changedLastPass = ProjectScopeOnce(scope, targets, splitters);
+                changedLastPass = ProjectScopeOnce(scope, call, passes + 1, diag, targets, splitters);
                 totalChanged += changedLastPass;
                 if (changedLastPass == 0)
                 {
-                    executed++;
+                    passes++;
                     converged = true;
                     break;
                 }
             }
 
             LastProjectionStats = new LayoutProjectionStats(
-                executed, targets.Count, splitters.Count, totalChanged, changedLastPass, converged);
+                passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged);
 
             if (!converged)
             {
                 FrontEndDrivenLog.Log("LayoutConvergenceProjection_violated", new
                 {
                     scope,
-                    passes = executed,
+                    passes = passes,
                     maxPasses = LayoutConvergencePolicy.MaxProjectionPasses,
                     targets = targets.Count,
                     changedLastPass,
@@ -147,12 +162,12 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         return targets;
     }
 
-    private int ProjectScopeOnce(string scope, IReadOnlyList<Entity> proportional, IReadOnlyList<Entity> splitters)
+    private int ProjectScopeOnce(
+        string scope, int call, int pass, bool diag,
+        IReadOnlyList<Entity> proportional, IReadOnlyList<Entity> splitters)
     {
         int changed = 0;
 
-        int diagPass = RegisterDiagCall(scope);
-        bool diag = diagPass <= 2;
         int diagBudget = diag ? 40 : 0;
 
         foreach (var entity in proportional)
@@ -180,7 +195,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                     FrontEndDrivenLog.Log("LayoutFirstShow_project", new
                     {
                         scope,
-                        pass = diagPass,
+                        call,
+                        pass,
                         control = control.Name ?? "<unnamed>",
                         ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
                         rel = $"{relX},{relY},{cl.Width},{cl.Height}",
@@ -188,6 +204,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                             ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>",
                         skipped = true,
                         physical = $"{control.Left},{control.Top},{control.Width},{control.Height}",
+                        relBasis = $"ecsParentOrigin={originX},{originY}",
+                        ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs1) ? bs1.DeviceDpi : 0)}",
+                        physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
                     });
                 }
                 continue;
@@ -198,7 +217,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 FrontEndDrivenLog.Log("LayoutFirstShow_project", new
                 {
                     scope,
-                    pass = diagPass,
+                    call,
+                    pass,
                     control = control.Name ?? "<unnamed>",
                     ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
                     rel = $"{relX},{relY},{cl.Width},{cl.Height}",
@@ -206,6 +226,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                         ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>",
                     skipped = false,
                     physical = $"{control.Left},{control.Top},{control.Width},{control.Height}",
+                    relBasis = $"ecsParentOrigin={originX},{originY}",
+                    ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs2) ? bs2.DeviceDpi : 0)}",
+                    physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
                 });
             }
 

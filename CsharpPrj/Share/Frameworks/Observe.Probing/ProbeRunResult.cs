@@ -26,8 +26,8 @@ public sealed record ProbeEvidence(
     /// <summary>是否真的执行过（开启且至少尝试过一次）。</summary>
     public bool Executed => Enabled && Attempts > 0;
 
-    /// <summary>覆盖度（0..1；未声明期望集时为 1）。</summary>
-    public double Coverage => Expected <= 0 ? 1d : Covered / (double)Expected;
+    /// <summary>覆盖度（0..1）。未声明期望集时为 0：那表示"没有可核对的靶"，不是"全部覆盖"，不得读作满覆盖。</summary>
+    public double Coverage => Expected <= 0 ? 0d : Covered / (double)Expected;
 
     public string Describe()
         => "#" + Serial + " enabled=" + Enabled + " attempts=" + Attempts

@@ -18,6 +18,9 @@ public readonly record struct ResidencyOptions(
 
 /// <summary>
 /// 一轮驻留决策：进入 / 保留 / 离开 / 因预算延后。全部为确定性排序（距离升序、键升序）。
+/// <para><b>「可见集」的唯一来源</b>：<see cref="ResidencyScheduler.Plan"/> 的 <c>desired</c> 入参，
+/// 即 halo 扩张之前的键集合（生产为 <c>ChunkVisibility.Plan</c> 的 <c>VisibleChunks</c>）。
+/// 扩张后 <see cref="Desired"/> 的成员数大于可见集，两者不可混用。</para>
 /// </summary>
 public sealed class ResidencyPlan
 {
@@ -29,13 +32,30 @@ public sealed class ResidencyPlan
     public int ResidentBefore { get; }
     public int ResidentAfter => Keep.Count + Enter.Count;
 
+    /// <summary>
+    /// 本帧可见集（<c>desired</c> 入参的键，halo 扩张之前）。
+    /// 只在发生容量回收时采集，否则为 null（不额外分配、也不允许消费方另算一份）。
+    /// </summary>
+    public IReadOnlySet<long>? Visible { get; }
+
+    /// <summary>
+    /// 本轮容量回收中「本会被清、因可见集保护而留下」的块数。**在保护动作之前按淘汰顺序统计**，
+    /// 因此它是规则被真正走到的证据；保护之后「可见块被清掉」的计数在结构上恒 0，
+    /// 因此不再设该计数器，改由 <c>ChunkResidency.Apply</c> 的 <c>Debug.Assert</c> 作不变量。
+    /// <para>容量回收按「非期望 → 仅 halo → 可见集内」排序，只有配额小到连非可见项都不够清时
+    /// （<c>MaxResident &lt; 可见集规模</c>）本值才可能 &gt; 0。</para>
+    /// </summary>
+    public int ProtectedVisible { get; }
+
     internal ResidencyPlan(
         IReadOnlyList<ResidencyCandidate> desired,
         IReadOnlyList<ResidencyCandidate> enter,
         IReadOnlyList<ResidencyCandidate> keep,
         IReadOnlyList<long> leave,
         IReadOnlyList<ResidencyCandidate> deferred,
-        int residentBefore)
+        int residentBefore,
+        IReadOnlySet<long>? visible,
+        int protectedVisible)
     {
         Desired = desired;
         Enter = enter;
@@ -43,6 +63,8 @@ public sealed class ResidencyPlan
         Leave = leave;
         Deferred = deferred;
         ResidentBefore = residentBefore;
+        Visible = visible;
+        ProtectedVisible = protectedVisible;
     }
 }
 
@@ -70,6 +92,13 @@ public static class ResidencyScheduler
     public static float ExitDistanceThreshold(float enterDistance, int chunkSize)
         => enterDistance <= 0f || chunkSize <= 0 ? enterDistance : enterDistance + ExitHysteresisChunks * chunkSize;
 
+    /// <summary>
+    /// 一轮驻留判决。<paramref name="desired"/> 必须是本帧<b>可见集</b>（生产为 planner 的
+    /// <c>VisibleChunks</c>）；halo 由本方法扩张，扩张后与可见集不同。
+    /// <para>容量回收顺序：非期望 → 仅 halo → 可见集内；<b>可见集内的块不被容量清掉</b>。
+    /// 唯一例外是 <c>MaxResident &lt; |可见集|</c> 的配置违约：此时保护优先，驻留数可超过
+    /// <c>MaxResident</c>（宁可超配额，也不让画面缺块）。</para>
+    /// </summary>
     public static ResidencyPlan Plan(
         IReadOnlyList<ResidencyCandidate> desired,
         IReadOnlyList<ResidencyCandidate> resident,
@@ -149,26 +178,49 @@ public static class ResidencyScheduler
             }
         }
 
-        // 3) 容量回收：超过总容量时先淘汰非期望项，再从最远项开始。
-        keep.Sort((a, b) =>
+        // 3) 容量回收：非期望项 → 仅 halo 的期望项 → 可见集内的块（严格保护，不清）。
+        // 可见集唯一来源是入参 desired（halo 扩张之前）；这里不重算可见性，也不接受第二份集合。
+        IReadOnlySet<long>? visible = null;
+        int protectedVisible = 0;
+        if (keep.Count + enter.Count > maxResident)
         {
-            bool ad = keepMap[a.Key], bd = keepMap[b.Key];
-            if (ad != bd) return ad ? 1 : -1;       // 非期望项先被淘汰
-            int byDistance = b.Distance.CompareTo(a.Distance); // 远的在前
-            return byDistance != 0 ? byDistance : a.Key.CompareTo(b.Key);
-        });
+            var visibleKeys = new HashSet<long>(desired.Count);
+            foreach (var candidate in desired)
+                visibleKeys.Add(candidate.Key);
+            visible = visibleKeys;
 
-        while (keep.Count + enter.Count > maxResident && keep.Count > 0)
-        {
-            var victim = keep[0];
-            keep.RemoveAt(0);
-            leave.Add(victim.Key);
+            keep.Sort((a, b) =>
+            {
+                bool ad = keepMap[a.Key], bd = keepMap[b.Key];
+                if (ad != bd) return ad ? 1 : -1;                  // 非期望项先被淘汰
+                bool av = visibleKeys.Contains(a.Key), bv = visibleKeys.Contains(b.Key);
+                if (av != bv) return av ? 1 : -1;                  // 可见集内的块最后
+                int byDistance = b.Distance.CompareTo(a.Distance); // 远的在前
+                return byDistance != 0 ? byDistance : a.Key.CompareTo(b.Key);
+            });
+
+            // 计数必须在保护动作之前：按「若不保护会清谁」统计可见集成员。
+            // 保护之后的结果恒为 0，所以这里统计的是「本会被清」而不是「已被清」。
+            int wouldEvict = Math.Min(keep.Count, keep.Count + enter.Count - maxResident);
+            for (int i = 0; i < wouldEvict; i++)
+                if (visibleKeys.Contains(keep[i].Key)) protectedVisible++;
+
+            int evicted = 0;
+            while (evicted < wouldEvict)
+            {
+                // 可见集内的块不得被容量清掉：画面直接消费可见集且只遍历已有网格（V-1）。
+                if (visibleKeys.Contains(keep[0].Key)) break;
+                var victim = keep[0];
+                keep.RemoveAt(0);
+                leave.Add(victim.Key);
+                evicted++;
+            }
         }
 
         keep.Sort(Compare);
         leave.Sort(static (a, b) => a.CompareTo(b));
 
-        return new ResidencyPlan(desiredList, enter, keep, leave, deferred, residentMap.Count);
+        return new ResidencyPlan(desiredList, enter, keep, leave, deferred, residentMap.Count, visible, protectedVisible);
     }
 
     private static void Merge(Dictionary<long, float> map, long key, float distance)

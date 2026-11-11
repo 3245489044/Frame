@@ -31,6 +31,12 @@ public sealed class HostBasisSystem
     }
 
     /// <summary>
+    /// 取证用宿主名：未命名宿主的 Name 是空串而非 null，`?? "<unnamed>"` 会打印出 host=（日志实测），无法定位宿主。
+    /// </summary>
+    private static string HostName(System.Windows.Forms.Control host)
+        => string.IsNullOrEmpty(host.Name) ? "<unnamed>" : host.Name;
+
+    /// <summary>
     /// 决议 scope 的 root 实体宿主基准。
     /// </summary>
     /// <returns>基准是否发生变更（true 时调用方应触发布局重算）。</returns>
@@ -67,14 +73,14 @@ public sealed class HostBasisSystem
             FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
             {
                 scope,
-                host = host.Name ?? "<unnamed>",
+                host = HostName(host),
                 hostClient = "<zero>",
                 basis = "<none>",
                 basisSource,
                 result = "zero_client",
             });
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_unavailable",
-                new { scope, host = host.Name ?? "<unnamed>", reason = "host_and_parent_zero_client" });
+                new { scope, host = HostName(host), reason = "host_and_parent_zero_client" });
             return false;
         }
 
@@ -90,7 +96,7 @@ public sealed class HostBasisSystem
             FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
             {
                 scope,
-                host = host.Name ?? "<unnamed>",
+                host = HostName(host),
                 hostClient = $"{targetWidth}x{targetHeight}",
                 basis = $"({basisX},{basisY})",
                 basisSource,
@@ -111,14 +117,14 @@ public sealed class HostBasisSystem
             FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
             {
                 scope,
-                host = host.Name ?? "<unnamed>",
+                host = HostName(host),
                 hostClient = $"{targetWidth}x{targetHeight}",
                 basis = $"({basisX},{basisY})",
                 basisSource,
                 result = "aligned",
             });
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_already_aligned",
-                new { scope, host = host.Name ?? "<unnamed>", hostClient = $"{targetWidth}x{targetHeight}", basisSource });
+                new { scope, host = HostName(host), hostClient = $"{targetWidth}x{targetHeight}", basisSource });
             return false;
         }
 
@@ -134,7 +140,7 @@ public sealed class HostBasisSystem
         FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
         {
             scope,
-            host = host.Name ?? "<unnamed>",
+            host = HostName(host),
             hostClient = $"{targetWidth}x{targetHeight}",
             basis = $"({basisX},{basisY})",
             basisSource,
@@ -142,7 +148,7 @@ public sealed class HostBasisSystem
         });
 
         FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis",
-            new { scope, host = host.Name ?? "<unnamed>", hostClient = $"{targetWidth}x{targetHeight}", basis = $"({basisX},{basisY})", basisSource });
+            new { scope, host = HostName(host), hostClient = $"{targetWidth}x{targetHeight}", basis = $"({basisX},{basisY})", basisSource });
 
         return true;
     }

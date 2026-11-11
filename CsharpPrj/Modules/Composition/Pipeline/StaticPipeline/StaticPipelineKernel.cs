@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using BasicMethod.Block;
@@ -21,8 +20,8 @@ namespace Modules.Pipeline.StaticPipeline
             Action<TContext>? onBeforeStep,
             Action<TContext, string>? onAfterStep,
             Action<TContext, string, Exception>? onStepError,
-            PipelineStopwatch? stopwatch = null)
-            => ExecuteAsync(steps, context, onBeforeStep, onAfterStep, onStepError, stopwatch)
+            bool enableTiming = false)
+            => ExecuteAsync(steps, context, onBeforeStep, onAfterStep, onStepError, enableTiming)
                 .ConfigureAwait(false)
                 .GetAwaiter()
                 .GetResult();
@@ -33,7 +32,7 @@ namespace Modules.Pipeline.StaticPipeline
             Action<TContext>? onBeforeStep,
             Action<TContext, string>? onAfterStep,
             Action<TContext, string, Exception>? onStepError,
-            PipelineStopwatch? stopwatch = null)
+            bool enableTiming = false)
         {
             var blocks = new List<IBlock>(steps.Count);
             var names = new string[steps.Count];
@@ -46,7 +45,7 @@ namespace Modules.Pipeline.StaticPipeline
                     step, context, onBeforeStep, onAfterStep, onStepError));
             }
 
-            return await RunAsync(blocks, names, stopwatch is not null).ConfigureAwait(false);
+            return await RunAsync(blocks, names, enableTiming).ConfigureAwait(false);
         }
 
         public static async Task<PipelineResult> ExecuteAsync<TContext>(
@@ -55,7 +54,7 @@ namespace Modules.Pipeline.StaticPipeline
             Func<TContext, Task>? onBeforeStep,
             Func<TContext, string, Task>? onAfterStep,
             Func<TContext, string, Exception, Task>? onStepError,
-            PipelineStopwatch? stopwatch = null)
+            bool enableTiming = false)
         {
             var blocks = new List<IBlock>(steps.Count);
             var names = new string[steps.Count];
@@ -68,8 +67,17 @@ namespace Modules.Pipeline.StaticPipeline
                     step, context, onBeforeStep, onAfterStep, onStepError));
             }
 
-            return await RunAsync(blocks, names, stopwatch is not null).ConfigureAwait(false);
+            return await RunAsync(blocks, names, enableTiming).ConfigureAwait(false);
         }
+
+        public static PipelineResult ExecutePrebuilt(
+            IReadOnlyList<IBlock> blocks,
+            string[] stepNames,
+            bool enableTiming)
+            => RunAsync(blocks, stepNames, enableTiming)
+                .ConfigureAwait(false)
+                .GetAwaiter()
+                .GetResult();
 
         private static async Task<PipelineResult> RunAsync(
             IReadOnlyList<IBlock> blocks,
@@ -93,17 +101,18 @@ namespace Modules.Pipeline.StaticPipeline
             };
         }
 
-        private static List<StepError> BuildErrors(BlockRunResult run, string[] stepNames)
+        // 无失败步骤时返回 null：错误容器只在真有失败的那一拍分配（成功拍是稳态绝对多数）。
+        private static List<StepError>? BuildErrors(BlockRunResult run, string[] stepNames)
         {
-            var names = new HashSet<string>(stepNames, StringComparer.Ordinal);
-            var errors = new List<StepError>();
+            List<StepError>? errors = null;
 
             foreach (var diagnostic in run.Diagnostics)
             {
-                if (diagnostic.Outcome != BlockOutcome.Failed || !names.Contains(diagnostic.BlockName))
+                if (diagnostic.Outcome != BlockOutcome.Failed
+                    || Array.IndexOf(stepNames, diagnostic.BlockName) < 0)
                     continue;
 
-                errors.Add(new StepError(
+                (errors ??= new List<StepError>()).Add(new StepError(
                     diagnostic.BlockName,
                     diagnostic.Exception
                     ?? new InvalidOperationException(diagnostic.Message ?? "步骤执行失败"),

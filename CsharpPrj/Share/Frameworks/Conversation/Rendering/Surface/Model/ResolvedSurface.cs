@@ -24,7 +24,7 @@ public sealed record ResolvedLayer(
 /// <param name="MaterialId">声明的材质 id（可能已回退）。</param>
 /// <param name="FallbackUsed">实际生效的回退材质（null = 未回退）。</param>
 /// <param name="Layers">层栈（z 升序）。</param>
-/// <param name="Issues">解析问题。</param>
+/// <param name="Issues">解析问题（**材质级唯一登记点**：图元不支持/模拟、资源缺失、装饰未知、材质未知；不向上复制到容器）。</param>
 public sealed record ResolvedMaterial(
     string Slot,
     string MaterialId,
@@ -51,7 +51,7 @@ public sealed record ResolvedMaterial(
 /// <param name="Parent">父容器键（可空）。</param>
 /// <param name="Structure">载体结构属性（tag/cls/control…）。</param>
 /// <param name="Materials">槽 → 已解析材质。</param>
-/// <param name="Issues">解析问题。</param>
+/// <param name="Issues">解析问题（**容器级唯一登记点**：mapping 缺失/未声明；不含材质级问题的副本）。</param>
 public sealed record ResolvedContainer(
     string Id,
     string Key,

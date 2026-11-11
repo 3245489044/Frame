@@ -339,10 +339,15 @@ internal static class SurfaceFramePump
     internal static System.Drawing.Bitmap? TryFrame(
         Control control, ResolvedMaterial? material, SurfaceLightState? light, string quality,
         UiBackend.SurfaceTextureFrame? backdrop = null, UiBackend.SurfaceGlassSpec? glass = null)
-        => SurfaceEngineFramePump.TryFrame(
+    {
+        // 窗口域必填：用控件所属 Form 的稳定标识（与快照/卡片键同源），不再允许空域。
+        var form = control.FindForm() ?? control;
+        return SurfaceEngineFramePump.TryFrame(
             SurfaceAmbient.ViewportOf(control), material, light, quality,
+            SurfaceAmbient.IdOf(form),
             WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance, backdrop, glass,
             WinFormsSurfacePorts.Log);
+    }
 
     internal static System.Drawing.Bitmap? TryFrameRaw(
         Control control, System.Collections.Generic.IReadOnlyList<SurfaceDrawItem> items,

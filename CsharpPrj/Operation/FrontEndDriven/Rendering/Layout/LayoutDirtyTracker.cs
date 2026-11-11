@@ -16,11 +16,16 @@ internal sealed class LayoutDirtyBlock
     internal static readonly LayoutDirtyBlock Empty =
         new(string.Empty, Array.Empty<Entity>(), new HashSet<Entity>());
 
-    internal LayoutDirtyBlock(string scope, IReadOnlyList<Entity> entities, HashSet<Entity> parents)
+    internal LayoutDirtyBlock(
+        string scope,
+        IReadOnlyList<Entity> entities,
+        HashSet<Entity> parents,
+        IReadOnlyDictionary<Entity, long>? inputHashes = null)
     {
         Scope = scope;
         Entities = entities;
         Parents = parents;
+        InputHashes = inputHashes;
     }
 
     internal string Scope { get; }
@@ -30,6 +35,13 @@ internal sealed class LayoutDirtyBlock
 
     /// <summary>需要重算「比例 + 最小像素」分配的父实体集合（只含脏块相关父）。</summary>
     internal HashSet<Entity> Parents { get; }
+
+    /// <summary>
+    /// 判定期已算出的声明输入指纹（实体 → hash），供结算成功时直接写入基准戳，
+    /// 不再在 WriteBasisStamp 里对同一实体二次计算（判据与写入共用同一来源）。
+    /// 仅含本次实际参与判定的实体；Pending 直通实体与扩展出的子孙无条目。
+    /// </summary>
+    internal IReadOnlyDictionary<Entity, long>? InputHashes { get; }
 
     internal bool IsEmpty => Entities.Count == 0;
 }
@@ -93,10 +105,21 @@ internal sealed class LayoutDirtyTracker
         var visited = new HashSet<Entity>();
         var stack = new Stack<Entity>();
 
+        var inputHashes = new Dictionary<Entity, long>();
         foreach (var entity in candidates)
         {
-            if (_entityManager.HasComponent<PendingLayoutComponent>(entity) || InputsChanged(entity))
+            if (_entityManager.HasComponent<PendingLayoutComponent>(entity))
             {
+                if (visited.Add(entity))
+                    stack.Push(entity);
+                continue;
+            }
+
+            // 指纹只算一次：判定用的是它，结算成功写基准戳也复用它（不再二次计算同一实体）。
+            long inputHash = ComputeInputHash(_entityManager, entity);
+            if (InputsChanged(entity, inputHash))
+            {
+                inputHashes[entity] = inputHash;
                 if (visited.Add(entity))
                     stack.Push(entity);
             }
@@ -147,15 +170,15 @@ internal sealed class LayoutDirtyTracker
                 parents.Add(parentComp.ParentEntity);
         }
 
-        return new LayoutDirtyBlock(scope, dirty, parents);
+        return new LayoutDirtyBlock(scope, dirty, parents, inputHashes);
     }
 
-    private bool InputsChanged(Entity entity)
+    private bool InputsChanged(Entity entity, long inputHash)
     {
         if (!_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var stamp))
             return true;
 
-        if (stamp.InputHash != ComputeInputHash(_entityManager, entity))
+        if (stamp.InputHash != inputHash)
             return true;
 
         if (!_basis.TryGetParentContainerSize(entity,

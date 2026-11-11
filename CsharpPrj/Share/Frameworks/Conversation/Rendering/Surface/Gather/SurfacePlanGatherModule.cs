@@ -64,11 +64,9 @@ public sealed class SurfacePlanGatherModule : IGatherModule
         => Build(carrier);
 
     private SurfacePlanBundle Bundle()
-    {
-        var bundle = Build(_carrier);
-        _context.SetPlan(bundle);
-        return bundle;
-    }
+        // 帧内一次构建：surface-plan / surface-degradations 是同一产物的两个切片，
+        // 由帧作用域槽（SurfaceFrameContext，每拍 Reset）仲裁，provider 数量不再放大构建次数。
+        => _context.PlanOnce(() => Build(_carrier));
 
     private SurfacePlanBundle Build(string carrier)
     {
@@ -81,11 +79,8 @@ public sealed class SurfacePlanGatherModule : IGatherModule
         return SurfacePlanBuilder.Build(program, carrier, _selection.Select(_view.View, carrier));
     }
 
-    private IReadOnlyList<SurfaceIssue> Degradations()
-    {
-        var bundle = Build(_carrier);
-        return bundle.Degradations;
-    }
+    /// <summary>降级账本切片：与 <c>surface-plan</c> **逐项同源**（同一次构建的同一实例）。</summary>
+    private IReadOnlyList<SurfaceIssue> Degradations() => Bundle().Degradations;
 
     private static IReadOnlyDictionary<string, ResolvedSurface> EmptyViews()
         => new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal);

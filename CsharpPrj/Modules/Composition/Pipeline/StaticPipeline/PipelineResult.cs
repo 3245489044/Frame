@@ -51,6 +51,8 @@ namespace Modules.Pipeline.StaticPipeline
 
         public IReadOnlyList<StepError> Errors { get; }
 
+        private static readonly IReadOnlyList<StepError> NoErrors = Array.Empty<StepError>();
+
         public bool HasErrors => Errors.Count > 0;
 
         public bool HasFatalErrors { get; }
@@ -83,7 +85,7 @@ namespace Modules.Pipeline.StaticPipeline
             IReadOnlyList<StepTiming>? timings = null)
         {
             Status = status;
-            Errors = errors?.AsReadOnly() ?? new List<StepError>().AsReadOnly();
+            Errors = errors?.AsReadOnly() ?? NoErrors;
             HasFatalErrors = errors?.Exists(e => e.IsFatal) ?? false;
             Timings = timings;
         }
@@ -92,12 +94,12 @@ namespace Modules.Pipeline.StaticPipeline
             => new(PipelineResultStatus.Success, timings: timings);
 
         public static PipelineResult PartialSuccess(
-            List<StepError> errors,
+            List<StepError>? errors,
             IReadOnlyList<StepTiming>? timings = null)
             => new(PipelineResultStatus.PartialSuccess, errors, timings);
 
         public static PipelineResult Failed(
-            List<StepError> errors,
+            List<StepError>? errors,
             IReadOnlyList<StepTiming>? timings = null)
             => new(PipelineResultStatus.Failed, errors, timings);
 
@@ -113,7 +115,18 @@ namespace Modules.Pipeline.StaticPipeline
             => Errors.Count > 0 ? Errors[0] : null;
 
         public StepTiming? GetTiming(string stepName)
-            => Timings?.FirstOrDefault(t => t.StepName == stepName);
+        {
+            if (Timings is null)
+                return null;
+
+            foreach (var timing in Timings)
+            {
+                if (timing.StepName == stepName)
+                    return timing;
+            }
+
+            return null;
+        }
 
         public override string ToString()
         {

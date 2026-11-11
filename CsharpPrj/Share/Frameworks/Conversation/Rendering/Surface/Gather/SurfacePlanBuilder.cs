@@ -195,18 +195,28 @@ public static class SurfacePlanBuilder
         return slots;
     }
 
+    /// <summary>
+    /// 收集一条视图内的全部 issue（**层级单点登记**）：视图级 / 容器级 / 材质级各写一次，禁止跨层复制。
+    /// <para>
+    /// 归属规则（与 <see cref="SurfaceResolver"/> 的 issue 归属契约同一口径）：
+    /// 视图级 = 视图自身问题；容器级 = 容器结构问题（mapping）；材质级 = 层/资源/装饰问题。
+    /// 三层的定位前缀由 <see cref="Locate(string, string)"/> 三个重载唯一构造，语法为
+    /// <c>view[:container[:slot]]:detail</c> —— 材质级恒带 slot 段，容器级恒不带，
+    /// 因此同一条事实只会出现一次，不会产生「少一段 slot」的平行副本。
+    /// </para>
+    /// </summary>
     private static void CollectIssues(string view, ResolvedSurface resolved, List<SurfaceIssue> issues)
     {
         foreach (var issue in resolved.Issues)
         {
-            issues.Add(new SurfaceIssue(issue.Code, view + ":" + issue.Detail));
+            issues.Add(new SurfaceIssue(issue.Code, Locate(view, issue.Detail)));
         }
 
         foreach (var container in resolved.Containers)
         {
             foreach (var issue in container.Issues)
             {
-                issues.Add(new SurfaceIssue(issue.Code, view + ":" + container.Id + ":" + issue.Detail));
+                issues.Add(new SurfaceIssue(issue.Code, Locate(view, container.Id, issue.Detail)));
             }
 
             foreach (var material in container.Materials.Values)
@@ -214,11 +224,23 @@ public static class SurfacePlanBuilder
                 foreach (var issue in material.Issues)
                 {
                     issues.Add(new SurfaceIssue(
-                        issue.Code, view + ":" + container.Id + ":" + material.Slot + ":" + issue.Detail));
+                        issue.Code, Locate(view, container.Id, material.Slot, issue.Detail)));
                 }
             }
         }
     }
+
+    /// <summary>视图级定位（<c>view:detail</c>）。</summary>
+    private static string Locate(string view, string detail)
+        => view + ":" + detail;
+
+    /// <summary>容器级定位（<c>view:container:detail</c>）。</summary>
+    private static string Locate(string view, string containerId, string detail)
+        => view + ":" + containerId + ":" + detail;
+
+    /// <summary>材质级定位（<c>view:container:slot:detail</c>）。</summary>
+    private static string Locate(string view, string containerId, string slot, string detail)
+        => view + ":" + containerId + ":" + slot + ":" + detail;
 
     private static float TokenFloat(IReadOnlyDictionary<string, string> tokens, string key)
         => tokens.TryGetValue(key, out var text)
@@ -269,6 +291,13 @@ public static class SurfacePlanBuilder
     private static IReadOnlyDictionary<string, ResolvedSurface> EmptyViews()
         => new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 稳定去重：键 = <c>Code|Detail</c>。
+    /// <para>
+    /// Detail 已由 <see cref="CollectIssues"/> 的 <c>Locate</c> 归一成唯一定位（<c>view[:container[:slot]]:detail</c>），
+    /// 同一事实不会以不同前缀出现两次；本方法只兜「同一事实被两个视图/两个槽各自合法命中」的重复。
+    /// </para>
+    /// </summary>
     private static IReadOnlyList<SurfaceIssue> Distinguish(List<SurfaceIssue> issues)
     {
         if (issues.Count == 0) return Array.Empty<SurfaceIssue>();

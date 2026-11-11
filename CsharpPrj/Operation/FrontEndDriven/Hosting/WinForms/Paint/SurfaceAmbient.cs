@@ -74,19 +74,21 @@ internal static class SurfaceAmbient
     /// 会让卡片键/诊断键错配（原先 LightSource 另有一套不含序号的命名）。</para>
     /// </summary>
     internal static string IdOf(Control control)
-    {
-        var box = Ids.GetValue(control, static _ => new IdBox(Interlocked.Increment(ref _idSeed)));
-        var name = string.IsNullOrWhiteSpace(control.Name) ? control.GetType().Name : control.Name;
-        return "winforms:" + box.Serial.ToString("X8", CultureInfo.InvariantCulture) + ":" + name;
-    }
+        // 名称在**首次取号时冻结**：控件可能在 Attach 之后才被赋 Name（原先每次现读 Name，
+        // 同一实例会先报 ":Panel" 再报 ":MainView"，会话缓存的 hostId 与快照卡片键因此永久错配）。
+        => Ids.GetValue(control, static c => new IdBox(
+            Interlocked.Increment(ref _idSeed),
+            string.IsNullOrWhiteSpace(c.Name) ? c.GetType().Name : c.Name)).Text;
 
     private static readonly ConditionalWeakTable<Control, IdBox> Ids = new();
     private static int _idSeed;
 
     private sealed class IdBox
     {
-        internal IdBox(int serial) => Serial = serial;
+        internal IdBox(int serial, string name)
+            => Text = "winforms:" + serial.ToString("X8", CultureInfo.InvariantCulture) + ":" + name;
 
-        internal int Serial { get; }
+        /// <summary>稳定标识（构造后不变；同一个控件在整个生命周期内恒为同一个串）。</summary>
+        internal string Text { get; }
     }
 }

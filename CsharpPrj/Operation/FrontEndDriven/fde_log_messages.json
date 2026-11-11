@@ -273,7 +273,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "LayoutFirstShow_project": {
-      "template": "首显取证·投影 — scope={scope}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}",
+      "template": "首显取证·投影 — scope={scope}, call={call}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}, relBasis={relBasis}, ecsBasis={ecsBasis}, physicalBasis={physicalBasis}",
       "level": "Info",
       "category": "FrontEndDriven.Layout"
     },
@@ -607,6 +607,11 @@
       "level": "Warning",
       "category": "Layout"
     },
+    "LayoutConvergenceReport_basis_blocked": {
+      "template": "布局基准未就绪（声明值兜底被契约拒绝，保持 Pending，不计入缺失） — scope={scope}, count={count}, entities={entities}",
+      "level": "Info",
+      "category": "Layout"
+    },
     "LayoutConvergenceCycle_violated": {
       "template": "布局收敛循环未收敛（达上限仍有产出） — scope={scope}, passes={passes}, maxPasses={maxPasses}, remaining={remaining}, dirty={dirty}",
       "level": "Warning",
@@ -627,9 +632,9 @@
       "level": "Warning",
       "category": "Layout"
     },
-    "LayoutContract_cache_advanced_without_execution": {
-      "template": "布局契约违规·缓存未执行即推进 — scope={scope}, geometry={geometry}",
-      "level": "Warning",
+    "LayoutSubsystem_geometry_suppressed_in_project": {
+      "template": "投影期几何信号被静音（已记账，投影结束后按最新宿主几何补判） — scope={scope}, geometry={geometry}, deferred={deferred}",
+      "level": "Info",
       "category": "Layout"
     },
     "LayoutSubsystem_geometry_deferred_next_round": {
@@ -874,8 +879,8 @@
       "category": "Layout"
     },
     "RenderRequestQueue_Enqueue": {
-      "template": "渲染请求入队 — scope={scope}, reason={reason}, pendingScopes={pendingScopes}",
-      "level": "Debug",
+      "template": "渲染请求入队 — scope={scope}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
+      "level": "Info",
       "category": "General"
     },
     "RenderRequestQueue_render_failed": {
@@ -1034,8 +1039,8 @@
       "category": "FrontEndDriven.Skin"
     },
     "frame.pipeline.timing": {
-      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}",
-      "level": "Debug",
+      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}",
+      "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.host_deferred": {
@@ -1095,6 +1100,11 @@
     },
     "surface-frame-session-open": {
       "template": "[表面] 帧会话已开启 — slug={slug}, view={view}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface-plan-build": {
+      "template": "[表面] 计划构建 — slug={slug}, builds={builds}, degradations={degradations}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1212,6 +1222,36 @@
       "template": "[表面] 宿主解析延后次数耗尽（终态放弃并上报）— target={target}, attempts={attempts}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
+    },
+    "ConfigurationLifecycleManager_bootstrap_phase": {
+      "template": "[启动] 配置生命周期相位完成 — phase={phase}, scope={scope}, elapsedMs={elapsedMs}, succeeded={succeeded}",
+      "level": "Info",
+      "category": "FrontEndDriven.Bootstrap"
+    },
+    "LayoutSubsystem_first_reflow_geometry": {
+      "template": "[布局] 首次回流几何快照 — scope={scope}, hostType={hostType}, hostClient={hostClient}, hostBounds={hostBounds}, hostVisible={hostVisible}, formClient={formClient}, formState={formState}, basis={basis}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "SkinAppearance_PointerLight": {
+      "template": "[皮肤] 指针光装配 — weight={weight}, sigma={sigma}, specBoost={specBoost}, htmlLocal={htmlLocal}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_paint_count": {
+      "template": "[皮肤] 一次绘制的层统计 — host={host}, material={material}, paintedLayers={paintedLayers}, ok={ok}, degraded={degraded}, failed={failed}, skipped={skipped}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_property_stroke_unavailable": {
+      "template": "[皮肤] 控件无法表达描边 — type={type}, material={material}, stroke={stroke}, reason={reason}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "EcsStateAccessor_GetLiveValue_contract_failed": {
+      "template": "[交互] 控件值读取契约失败 — controlName={controlName}, error={error}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Interaction"
     },
     "FunctionExecutedRender_reflow_merged": {
       "template": "[重渲染] 节流窗口内请求已合并（不丢弃，窗口末尾补一次）— windowMs={windowMs}, mergedTimes={mergedTimes}, landed={landed}",

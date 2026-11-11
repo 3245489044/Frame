@@ -12,6 +12,7 @@ using Modules.Gather;
 using Share.Composition.AssemblyFramework;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Strategy.SurfaceHosting;
 using SurfacePaint.Contracts;
@@ -71,6 +72,7 @@ internal sealed class SurfaceRefreshHost
     private static long _pointerKicks;
     private static long _pointerSkips;
     private static long _captureMarshals;
+    private static long _captureCount;
     private static long _captureSkips;
     private static long _captureDirtyControls;
     private static long _captureComputedControls;
@@ -88,12 +90,18 @@ internal sealed class SurfaceRefreshHost
     internal static long PointerKickCount => System.Threading.Interlocked.Read(ref _pointerKicks);
 
     /// <summary>
-    /// 采集封送次数（本线判据）：跨线程 <c>Invoke</c> 把采集拉回 UI 线程的次数。
-    /// 增量缓存命中时该计数**不增长**（零封送），因此「悬停 1 秒」应稳定不涨。
+    /// 采集封送次数（本线判据）：**只在**跨线程 <c>InvokeRequired</c> 分支自增。
+    /// <para>判据可失败性：若把自增放回采集函数体内（无论是否封送都 +1），该数会永远等于
+    /// <see cref="CaptureCount"/>，无法证明「增量后封送变少」——即指标恒真、不可失败。</para>
     /// </summary>
     internal static long CaptureMarshalCount => System.Threading.Interlocked.Read(ref _captureMarshals);
 
-    /// <summary>零封送复用次数（与 <see cref="CaptureMarshalCount"/> 对照，二者之和 = 采集请求数）。</summary>
+    /// <summary>采集执行次数（含 UI 线程直采与跨线程封送），判据分母：`CaptureCount = MarshalCount + 直采次数`。</summary>
+    internal static long CaptureCount => System.Threading.Interlocked.Read(ref _captureCount);
+
+    /// <summary>
+    /// 零封送复用次数（与 <see cref="CaptureCount"/> 对照：`CaptureCount + CaptureSkipCount = 采集请求数`）。
+    /// </summary>
     internal static long CaptureSkipCount => System.Threading.Interlocked.Read(ref _captureSkips);
 
     /// <summary>累计进入封送的脏控件数（判据「每次封送处理的控件数」，应远小于窗口内卡片总数）。</summary>
@@ -130,6 +138,7 @@ internal sealed class SurfaceRefreshHost
     internal static void ResetCaptureCounters()
     {
         System.Threading.Interlocked.Exchange(ref _captureMarshals, 0);
+        System.Threading.Interlocked.Exchange(ref _captureCount, 0);
         System.Threading.Interlocked.Exchange(ref _captureSkips, 0);
         System.Threading.Interlocked.Exchange(ref _captureDirtyControls, 0);
         System.Threading.Interlocked.Exchange(ref _captureComputedControls, 0);
@@ -565,6 +574,7 @@ internal sealed class SurfaceRefreshHost
 
     private long _lastPointerDirtyMs;
     private int _lastPointerHitCards = -1;
+    private int _lastPointerDirtyCards = -1;
     private double _lastDeliverMs;
 
     /// <summary>指针事件源：16ms 合并后发布指针成员并踢一拍（无定时轮询）。</summary>
@@ -614,8 +624,10 @@ internal sealed class SurfaceRefreshHost
         var crossing = (previousEmitter is null) != (emitter is null);
         if (!crossing)
         {
-            var hits = CountPointerHitCards(emitter!.Value);
+            var pointerEmitter = emitter!.Value;
+            var hits = CountPointerHitCards(in pointerEmitter, out var dirty);
             System.Threading.Volatile.Write(ref _lastPointerHitCards, hits);
+            System.Threading.Volatile.Write(ref _lastPointerDirtyCards, dirty);
             if (hits == 0)
             {
                 System.Threading.Interlocked.Increment(ref _pointerSkips);
@@ -625,6 +637,7 @@ internal sealed class SurfaceRefreshHost
         else
         {
             System.Threading.Volatile.Write(ref _lastPointerHitCards, -1);
+            System.Threading.Volatile.Write(ref _lastPointerDirtyCards, -1);
         }
 
         service.MarkDirty("pointer");
@@ -632,36 +645,47 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
-    /// 指针光斑在本帧几何下的命中卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。
-    /// <para>光斑半径落笔时还会乘材质半径系数（0.25..1.2，见 <c>SurfaceLayerMath.SpotRadiusFactor</c>），
-    /// 这里取上限 1.2 做保守判定，宁可多算一帧也不漏掉真实变化。</para>
+    /// 指针光斑在本帧几何下命中的卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。
+    /// <para>判定点 = <see cref="SurfacePointerInfluence.Touches(RectangleF, in SurfaceLightEmitter)"/>（唯一实现：
+    /// 最近点距离与半径安全系数只在该文件），入参必须是**面矩形** <see cref="SurfaceCardFace.FaceBoundsDip"/>
+    /// （卡矩形 + 材质 pad）：光斑落在 pad 上同样改像素，用控件矩形会漏判。</para>
+    /// <para><paramref name="dirtyCards"/> = 其中**真正需要重画**的非继承卡数：继承卡复用父面，父面命中即可，自身不产面。</para>
     /// </summary>
-    private int CountPointerHitCards(SurfaceLightEmitter emitter)
+    private int CountPointerHitCards(in SurfaceLightEmitter emitter, out int dirtyCards)
     {
+        dirtyCards = 0;
         var snapshot = _store.Read(_windowId);
         if (snapshot is null || snapshot.Cards.Count == 0) return -1;
 
-        var radius = emitter.RadiusDips * 1.2;
-        var radiusSquared = (double)radius * radius;
-        var originX = snapshot.Viewport.HostOriginXDip;
-        var originY = snapshot.Viewport.HostOriginYDip;
+        var originX = (float)snapshot.Viewport.HostOriginXDip;
+        var originY = (float)snapshot.Viewport.HostOriginYDip;
         var hits = 0;
+        var dirty = 0;
         foreach (var card in snapshot.Cards.Values)
         {
-            if (card.Inherited) continue; // 继承卡复用父面，父面命中即可。
-
-            var left = originX + card.Bounds.Left;
-            var top = originY + card.Bounds.Top;
-            var right = originX + card.Bounds.Right;
-            var bottom = originY + card.Bounds.Bottom;
-            var nearestX = Math.Clamp(emitter.ScreenX, left, right);
-            var nearestY = Math.Clamp(emitter.ScreenY, top, bottom);
-            var dx = emitter.ScreenX - nearestX;
-            var dy = emitter.ScreenY - nearestY;
-            if (dx * dx + dy * dy <= radiusSquared) hits++;
+            if (!TryBuildFaceBoundsOnScreen(card, originX, originY, out var faceOnScreen)) continue;
+            if (!SurfacePointerInfluence.Touches(faceOnScreen, in emitter)) continue;
+            hits++;
+            if (!card.Inherited) dirty++; // 继承卡复用父面，父面命中即可。
         }
 
+        dirtyCards = dirty;
         return hits;
+    }
+
+    /// <summary>卡面矩形换算到屏幕 DIP（宿主客户区 DIP + 宿主原点）；面矩形缺失/零尺寸 ⇒ false（不参与判定）。</summary>
+    private static bool TryBuildFaceBoundsOnScreen(
+        SurfaceCardFace card, float originX, float originY, out RectangleF faceOnScreen)
+    {
+        var face = card.FaceBoundsDip;
+        if (face.Width <= 0f || face.Height <= 0f)
+        {
+            faceOnScreen = default;
+            return false;
+        }
+
+        faceOnScreen = new RectangleF(originX + face.X, originY + face.Y, face.Width, face.Height);
+        return true;
     }
 
     private int _kickQueued;
@@ -750,8 +774,8 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
-    /// 每帧一条分段耗时。msgId 已登记在 <c>fde_log_messages.json</c>（Debug）：逐帧诊断与
-    /// <c>surface.backdrop.layer</c> 同级，避免 Info 通道被 12–60 行/秒占满。
+    /// 每帧一条分段耗时。msgId 已登记在 <c>fde_log_messages.json</c>（**Info**）：2026-11-11 由 Debug 提升——
+    /// 「合成为什么 3–9.5s」只能由 gatherMs/composeMs 拆分回答，单帧 1 条、约 1 行/秒，不值得为了省日志让分段无法取证。
     /// 注意：<c>frame.</c> 前缀是刻意避开 <c>surface.*</c> 命名空间——它不是漏注册的 surface 键。
     /// </summary>
     private void EmitCycleTiming(RefreshCycleResult result, IReadOnlyCollection<string>? scopes, long cycleStarted)
@@ -769,6 +793,10 @@ internal sealed class SurfaceRefreshHost
             cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
             cards = renderer.LastCards,
             pointerPublishes = PointerPublishCount,
+            // 方案 A 的两个证据计数（累计值）：迟到交付 / 因超落后上限被丢。
+            // 前者持续增长 = 慢速下仍有出帧；后者 = 落后边界真的被触发过。
+            lateDelivered = renderer.LateDelivered,
+            lateDropped = renderer.LateDroppedByCap,
         });
     }
 
@@ -796,7 +824,12 @@ internal sealed class SurfaceRefreshHost
         if (string.Equals(source, "pointer", StringComparison.Ordinal))
         {
             var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
-            source = hits < 0 ? source + "#full" : hits == 0 ? source + "#skip" : source + "#hits=" + hits;
+            var dirty = System.Threading.Volatile.Read(ref _lastPointerDirtyCards);
+            source = hits < 0
+                ? source + "#full"
+                : hits == 0
+                    ? source + "#skip"
+                    : source + "#hits=" + hits + "#dirty=" + dirty;
         }
 
         var lane = RefreshCycleContext.Trigger?.ToString();
@@ -844,7 +877,8 @@ internal sealed class SurfaceRefreshHost
         void Capture() => captured = SkinDecorator.CaptureWindow(_form, _cards);
 
         var waitStarted = Environment.TickCount64;
-        if (_form.InvokeRequired)
+        var marshaled = _form.InvokeRequired;
+        if (marshaled)
         {
             _form.Invoke((Action)Capture);
         }
@@ -856,7 +890,8 @@ internal sealed class SurfaceRefreshHost
 
         var computed = _cards.LastComputed;
         _lastCaptured = captured;
-        System.Threading.Interlocked.Increment(ref _captureMarshals);
+        System.Threading.Interlocked.Increment(ref _captureCount);
+        if (marshaled) System.Threading.Interlocked.Increment(ref _captureMarshals);
         System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);
         System.Threading.Interlocked.Add(ref _captureComputedControls, computed);
 
@@ -864,6 +899,7 @@ internal sealed class SurfaceRefreshHost
         {
             window = _windowId,
             kind = full ? "full" : "delta",
+            marshaled,
             dirty,
             computed,
             cards = captured?.Cards.Count ?? 0,
@@ -1123,5 +1159,13 @@ public static class SurfaceFrameDiagnostics
         composedFrames = SurfaceFrameHealth.ComposedFrames,
         sessionView = SurfaceFrameHealth.SessionView,
         lastBlockedReason = SurfaceFrameHealth.LastBlockedReason,
+        // 增量采集判据（静置期应：skip 随帧增长、marshal≈0、computed≈0）。
+        captureCount = SurfaceRefreshHost.CaptureCount,
+        captureMarshalCount = SurfaceRefreshHost.CaptureMarshalCount,
+        captureSkipCount = SurfaceRefreshHost.CaptureSkipCount,
+        captureDirtyControlCount = SurfaceRefreshHost.CaptureDirtyControlCount,
+        captureComputedControlCount = SurfaceRefreshHost.CaptureComputedControlCount,
+        pointerPublishCount = SurfaceRefreshHost.PointerPublishCount,
+        pointerKickCount = SurfaceRefreshHost.PointerKickCount,
     };
 }

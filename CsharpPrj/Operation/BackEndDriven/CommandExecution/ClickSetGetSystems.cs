@@ -36,9 +36,10 @@ public class ClickSystem : CommandSystemBase, IAsyncCommandSystem
         _stateAccessor = AppServiceProvider.Resolve<IEcsStateAccessor>();
     }
 
-    /// <summary>同步路径（legacy Update 管线）委托异步实现；主脚本路径（ExecuteAllAsync → IAsyncCommandSystem）走非阻塞异步。</summary>
+    /// <summary>同步路径（legacy Update 管线）委托异步实现；主脚本路径（ExecuteAllAsync → IAsyncCommandSystem）走非阻塞异步。
+    /// A 线：legacy 入口在 UI 线程命中未完成任务直接违约（Waiting 数百 ms 的 click 不允许钉死消息泵）。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
-        => ExecuteAsync(entity, meta).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(ClickSystem));
 
     /// <summary>
     /// 异步命令实现（M1·命令层 async 化）：命令线程不再同步阻塞等待异步长任务（真实 LLM 秒-分钟级），

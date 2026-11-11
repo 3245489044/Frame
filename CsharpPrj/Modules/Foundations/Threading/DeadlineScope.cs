@@ -32,6 +32,13 @@ public readonly struct DeadlineScope : IDisposable
     public bool Expired
         => IsActive && (_outer.IsCancellationRequested || Remaining <= TimeSpan.Zero);
 
+    /// <summary>
+    /// 超界是否由**外部取消**造成（追加语义：不改变 <see cref="Expired"/> 及其既有消费方行为）。
+    /// <para>仅在 <see cref="Expired"/> 为真时有意义：取消 ≠ 本拍超预算，降级归因必须分列，
+    /// 否则「取消」会污染「超界/帧源缺失」的分子。</para>
+    /// </summary>
+    public bool Canceled => IsActive && _outer.IsCancellationRequested;
+
     /// <summary>超界相位（未超界 ⇒ null；禁止静默继续）。</summary>
     public string? ExpiredPhase => Expired ? Phase : null;
 

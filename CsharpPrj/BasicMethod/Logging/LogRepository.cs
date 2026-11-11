@@ -233,7 +233,9 @@ namespace Common.Diagnostics
 
             // 非 Console 模式（Database 等）也要把失败回显到控制台：级别串在入口已 ToUpperInvariant，
             // 此处必须用全称比较，否则 "Error"/"Warning" 永远匹配不上 = 失败被静默吞掉。
-            if (entry.Level is "ERROR" or "WARNING" && printable && !suppressed)
+            // "WARN" 是同一级别的另一种拼写（LogCore / Wrappers / RawDeviceOutputChannel 等直写短名，
+            // LogFilterLoader 也把 WARN 与 WARNING 同判为 3 级）；只认全称会让短名告警在非 Console 模式静默。
+            if (entry.Level is "ERROR" or "WARNING" or "WARN" && printable && !suppressed)
             {
                 LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey, CollapseSummarySuffix(collapseKey, msgId));
             }

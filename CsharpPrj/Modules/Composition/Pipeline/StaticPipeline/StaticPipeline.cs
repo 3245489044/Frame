@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Modules.Pipeline.StaticPipeline
 {
@@ -20,9 +21,15 @@ namespace Modules.Pipeline.StaticPipeline
         private readonly Action<TContext, string>? _onAfterStep;
         private readonly Action<TContext, string, Exception>? _onStepError;
 
-        // 计时缓冲只在构造时分配一次：逐步骤计时常开后，每拍 new 一个 Stopwatch 会变成
-        // 稳定的每拍分配。复用同一实例（管线本身单线程推进），每拍只做一次 Reset。
-        private readonly PipelineStopwatch? _stopwatch;
+        // 块图跨拍复用：每拍只重绑上下文，不重建 List/块对象（并发重入时退回一次性构建）。
+        private readonly IReadOnlyList<BasicMethod.Block.IBlock> _cachedBlocks;
+        private readonly string[] _cachedNames;
+        private readonly Action<TContext> _bindContext;
+        private int _executing;
+
+        // 计时开关只影响「是否产出 StepTiming 列表」；耗时来源是 BlockRunner 的诊断，
+        // 管线不再自己维护秒表（旧 PipelineStopwatch 无读取方，纯冗余）。
+        private readonly bool _enableTiming;
 
         public StaticPipeline(
             IEnumerable<Step<TContext>> steps,
@@ -36,10 +43,29 @@ namespace Modules.Pipeline.StaticPipeline
             _onBeforeStep = onBeforeStep;
             _onAfterStep = onAfterStep;
             _onStepError = onStepError;
-            _stopwatch = enableTiming ? new PipelineStopwatch() : null;
+            _enableTiming = enableTiming;
 
             if (_steps.Count == 0)
                 throw new ArgumentException("至少需要一个步骤", nameof(steps));
+
+            var blocks = new List<BasicMethod.Block.IBlock>(_steps.Count);
+            _cachedNames = new string[_steps.Count];
+            var binders = new List<Action<TContext>>(_steps.Count);
+            for (var i = 0; i < _steps.Count; i++)
+            {
+                var block = new StaticStepBlock<TContext>(
+                    _steps[i], default!, _onBeforeStep, _onAfterStep, _onStepError);
+                blocks.Add(block);
+                binders.Add(block.Bind);
+                _cachedNames[i] = _steps[i].Name;
+            }
+
+            _cachedBlocks = blocks;
+            _bindContext = context =>
+            {
+                for (var i = 0; i < binders.Count; i++)
+                    binders[i](context);
+            };
         }
 
         public int StepCount => _steps.Count;
@@ -48,7 +74,19 @@ namespace Modules.Pipeline.StaticPipeline
 
         public PipelineResult Execute(TContext context)
         {
-            _stopwatch?.Reset();
+            // 稳态路径：复用块图（零每拍 List/块分配）。并发重入时不碰共享块，退回一次性构建。
+            if (Interlocked.CompareExchange(ref _executing, 1, 0) == 0)
+            {
+                try
+                {
+                    _bindContext(context);
+                    return PipelineExecutor.ExecutePrebuilt(_cachedBlocks, _cachedNames, _enableTiming);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _executing, 0);
+                }
+            }
 
             return PipelineExecutor.Execute(
                 _steps,
@@ -56,7 +94,7 @@ namespace Modules.Pipeline.StaticPipeline
                 _onBeforeStep,
                 _onAfterStep,
                 _onStepError,
-                _stopwatch);
+                _enableTiming);
         }
 
         public void ExecuteOrThrow(TContext context)

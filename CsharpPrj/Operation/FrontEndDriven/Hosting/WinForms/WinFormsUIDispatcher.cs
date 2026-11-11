@@ -37,16 +37,25 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
     /// <summary>
     /// IEF+ C3：栅栏投递——仅当 <c>HostAlive ∧ IsHandleCreated ∧ !IsDisposed</c> 才封送；不可达 ⇒
     /// 计数 + 丢弃（不抛 <c>BeginInvoke</c> 异常），关窗后事件投递不再制造 ObjectDisposedException。
+    /// <para>A 线契约：UI 线程调用同样进入消息队列（<c>BeginInvoke</c>），不再内联执行。
+    /// 内联会让上游 <c>await</c> 与相位让点失效，必须显式使用 <see cref="PostInline"/>。</para>
     /// </summary>
     public bool TryPost(Action action)
     {
         if (action == null) return false;
+        if (!HostAcceptsDispatch()) return false;
 
-        if (!_hostAlive() || _pumpControl.IsDisposed || !_pumpControl.IsHandleCreated)
-        {
-            System.Threading.Interlocked.Increment(ref _droppedAfterHostClosed);
-            return false;
-        }
+        _pumpControl.BeginInvoke(action);
+        return true;
+    }
+
+    /// <summary>
+    /// 显式内联投递：仅当调用方已在 UI 线程且回调必须同步完成时使用；非 UI 线程退化为排队。
+    /// </summary>
+    public bool PostInline(Action action)
+    {
+        if (action == null) return false;
+        if (!HostAcceptsDispatch()) return false;
 
         if (IsUIThread)
         {
@@ -77,6 +86,10 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
             return;
         }
 
+        // C3：同步封送同样过栅栏——关窗后计数并丢弃，避免 BeginInvoke 抛 ObjectDisposedException
+        // 与 TryPost/PostInline 形成两套存活判据。
+        if (!HostAcceptsDispatch()) return;
+
         // 统一封送核心（UiDispatcherCore，与 UiThreadHelper.DispatchIfNeeded 同一权威，消除缺陷漂移）：
         // 不再使用 _pumpControl.Invoke（同步阻塞死锁），改用 BeginInvoke + TCS + 5s 超时；保持同步返回语义，
         // 避免 UI 线程被阻塞时挂起调用线程。委托异常由核心原样回抛（InvalidOperationException 包装由调用方/适配层承担）。
@@ -106,27 +119,37 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
             throw HostClosedException();
 
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 失败上界改为宿主生命周期：控件释放 ⇒ 立即失败；不再用墙钟超时把「UI 正在做长任务」判成失败。
+        EventHandler onDisposed = (_, _) => tcs.TrySetException(HostClosedException());
+        _pumpControl.Disposed += onDisposed;
         try
         {
-            _pumpControl.BeginInvoke((Action)(async () =>
+            try
             {
-                try { tcs.TrySetResult(await asyncFunc()); }
-                catch (Exception ex) { tcs.TrySetException(ex); }
-            }));
+                _pumpControl.BeginInvoke((Action)(async () =>
+                {
+                    try { tcs.TrySetResult(await asyncFunc()); }
+                    catch (Exception ex) { tcs.TrySetException(ex); }
+                }));
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+                System.Threading.Interlocked.Increment(ref _droppedAfterHostClosed);
+                throw HostClosedException();
+            }
+
+            if (await Task.WhenAny(tcs.Task, Task.Delay(UiDispatcherCore.SyncDispatchWarnAfterMs))
+                    .ConfigureAwait(false) != tcs.Task)
+            {
+                UiDispatcherCore.WarnSlowDispatch(_pumpControl, sync: false);
+            }
+
+            return await tcs.Task.ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        finally
         {
-            System.Threading.Interlocked.Increment(ref _droppedAfterHostClosed);
-            throw HostClosedException();
+            _pumpControl.Disposed -= onDisposed;
         }
-
-        var completed = await Task.WhenAny(tcs.Task, Task.Delay(UiDispatcherCore.SyncDispatchTimeoutMs))
-            .ConfigureAwait(false);
-        if (completed != tcs.Task)
-            throw new TimeoutException(
-                $"UI 线程异步封送等待超时（{UiDispatcherCore.SyncDispatchTimeoutMs}ms）：UI 线程可能被同步阻塞。");
-
-        return await tcs.Task.ConfigureAwait(false);
     }
 
     /// <summary>投递栅栏：宿主存活 ∧ 控件未释放 ∧ 句柄已创建；不可达则计数并丢弃（与 <see cref="TryPost"/> 同口径）。</summary>

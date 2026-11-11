@@ -111,7 +111,9 @@ public sealed class EcsGate : IDisposable
         // E-07②：首次渲染前没有快照时，扣掉「已释放控件」等跳过数仍无从得知，按 0 应用/0 收集表达未执行，
         // 避免回退到快照控件数把比例伪装成 1.0。
         var collected = last?.CollectedCount ?? _composition.LastCollectedNodeCount;
-        var applied = last?.AppliedCount ?? (_composition.HasExecuted ? collected : 0);
+        // 不得用 collected 回填 applied：那会在「Composition 已执行但无结果快照」时把比例算成 1.0
+        // （A14 要消灭的伪全绿）。无快照 ⇒ 0 应用，由 HasExecuted/HasError 表达真实状态。
+        var applied = last?.AppliedCount ?? 0;
         // A14：collected=0 时旧实现回 1.0（「未执行/全失败」被伪装成全应用）。
         // 无收集量 ⇒ 比例无意义，统一 0（配合 HasExecuted/HasError 判读）。
         var ratio = collected > 0 ? (double)applied / collected : 0.0;
@@ -196,6 +198,10 @@ public sealed class EcsGate : IDisposable
             var coreResult = await _composition.ExecuteAsync(op.Config, op.Scope).ConfigureAwait(true);
             // 物理挂载由渲染管线内 RenderMountStage（Apply→Mount→Bind 时相）完成，此处不再手调 AttachRootToHost
             // （历史时序断链根因）；宿主真实子控件数也已由 RenderMountStage 回填进结果（R5 单算），不再二次覆盖。
+
+            // A 线：Load/Creation 与 Render 两个相位之间显式让出一次消息循环，保证 UI 线程在本段内
+            // 至少能处理一次绘制/输入（原 869ms 整段期间消息泵完全不转）。
+            await Task.Yield();
 
             // S3：重渲染限定作用域 scope，消除「Side 加载却全量重放（误清 Content）」缺陷
             // P7：渲染结果（含挂载统计）作为结果契约回传——「渲染执行 ≠ 挂载可见」由 Succeeded 判据暴露

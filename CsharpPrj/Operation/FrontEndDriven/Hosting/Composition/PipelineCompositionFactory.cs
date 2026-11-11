@@ -198,7 +198,7 @@ public static class PipelineCompositionFactory
         // Phase 1·反应式布局子系统：宿主容器尺寸变化 → 布局重算 + 仅 Bounds 差异投影（独立于内容管线）。
         // LayoutProjector = 布局重排唯一物理写入出口（不碰结构/属性/状态，不污染内容差异快照）。
         // 惰性解析 IUIDispatcher/HostMountService（装配期晚于 composition），消费经 LayoutScheduler 在 UI 线程单消费者执行。
-        var layoutProjector = new LayoutProjector(entityManager, controlPool, splitterAdapter);
+        var layoutProjector = new LayoutProjector(entityManager, controlPool, splitterAdapter, layoutSystem.CandidateIndex);
         var layoutSubsystem = LayoutSubsystem.Create(
             dispatcherResolver: () => AppServiceProvider.Resolve<TConfig.Abstractions.IUIDispatcher>(),
             hostMountResolver: () => AppServiceProvider.Resolve<FrontEndDriven.Container.HostMountService>(),

@@ -40,7 +40,7 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
 
     /// <summary>同步路径（legacy 调用方）委托异步实现；主脚本路径走非阻塞异步。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
-        => ExecuteAsync(entity, meta).GetAwaiter().GetResult();
+        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(WaitUntilSystem));
 
     public Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
         => ExecuteCoreAsync(entity, meta, CancellationToken.None);

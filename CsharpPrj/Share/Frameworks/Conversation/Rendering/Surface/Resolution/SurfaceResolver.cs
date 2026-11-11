@@ -61,7 +61,6 @@ public static class SurfaceResolver
         var profile = program.EffectiveProfile(profileName) ?? program.EffectiveProfile(DefaultProfile);
         if (profile is null || !profile.Materials.TryGetValue(slot, out var materialId)) return null;
 
-        var issues = new List<SurfaceIssue>();
         var material = ResolveMaterial(
             program,
             carrierId ?? string.Empty,
@@ -71,8 +70,7 @@ public static class SurfaceResolver
             context.LayerSpecs,
             TokensForProfile(program, profileName),
             string.IsNullOrWhiteSpace(channel) ? CapabilityMatrix.DefaultChannel : channel!,
-            context.AssetIssuesByLayer,
-            issues);
+            context.AssetIssuesByLayer);
         return material.Layers.Count > 0 ? material : null;
     }
 
@@ -356,7 +354,7 @@ public static class SurfaceResolver
         foreach (var slot in slots)
         {
             materials[slot.Key] = ResolveMaterial(
-                program, carrierId, slot.Key, slot.Value, capabilities, layerSpecs, tokens, channel, assetIssuesByLayer, issues);
+                program, carrierId, slot.Key, slot.Value, capabilities, layerSpecs, tokens, channel, assetIssuesByLayer);
         }
 
         return new ResolvedContainer(
@@ -388,6 +386,18 @@ public static class SurfaceResolver
     /// <summary>
     /// 解析一个槽的材质：**委托通用内核**（层 × 能力 × 通道 × 值域 × fallback）。
     /// <para>本方法只做「声明 → 内核输入」适配与 issue 归集，不再自带层解析逻辑（单实现）。</para>
+    /// <para>
+    /// <b>issue 归属契约（单层登记，禁向上复制）</b>：一条事实只在**拥有它的那一层**登记一次。
+    /// <list type="bullet">
+    /// <item>材质级 = 本方法返回的 <see cref="ResolvedMaterial.Issues"/>：图元不支持/模拟、资源缺失、装饰未知、材质未知；</item>
+    /// <item>容器级 = <see cref="ResolveContainer"/> 自有的 <c>issues</c>：<c>mapping-missing</c> / <c>mapping-undeclared</c>；</item>
+    /// <item>视图级 = <see cref="Resolve"/> 自有的 <c>issues</c>：<c>view-undeclared</c> / <c>profile-unknown</c> / <c>carrier-undeclared</c> / <c>program-unavailable</c>。</item>
+    /// </list>
+    /// 理由：<see cref="SurfacePlanBuilder"/> 的定位前缀按层级拼装（<c>view[:container[:slot]]:detail</c>），
+    /// 若解析期把材质级问题复制进容器级，同一事实会以「少一段 slot」的平行前缀再登记一次，
+    /// 去重键必然合不掉（历史缺陷：<c>PlanEmulated</c> 106 = 53×2）。
+    /// 聚合只允许发生在**读取侧**（如 WinForms 描述符的诊断日志），不允许发生在解析期。
+    /// </para>
     /// </summary>
     private static ResolvedMaterial ResolveMaterial(
         SurfaceProgramDeclaration program,
@@ -398,8 +408,7 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, LayerSpec> layerSpecs,
         IReadOnlyDictionary<string, string> tokens,
         string channel,
-        IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
-        List<SurfaceIssue> containerIssues)
+        IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer)
     {
         if (materialId.Length == 0)
         {
@@ -408,8 +417,8 @@ public static class SurfaceResolver
 
         if (!program.Materials.TryGetValue(materialId, out var material))
         {
-            var missing = new SurfaceIssue("material-unknown", slot + ":" + materialId);
-            containerIssues.Add(missing);
+            // 槽位已由材质级定位前缀承载（view:container:slot:materialId）⇒ Detail 只写材质 id，禁止再拼 slot。
+            var missing = new SurfaceIssue("material-unknown", materialId);
             return new ResolvedMaterial(slot, materialId, null, Array.Empty<ResolvedLayer>(), new[] { missing });
         }
 
@@ -496,8 +505,6 @@ public static class SurfaceResolver
         {
             issues.Add(new SurfaceIssue("decor-unknown", decorSource.Name + ":" + token));
         }
-
-        foreach (var issue in issues) containerIssues.Add(issue);
 
         var layers = new List<ResolvedLayer>(resolution.Layers.Count);
         foreach (var layer in resolution.Layers)

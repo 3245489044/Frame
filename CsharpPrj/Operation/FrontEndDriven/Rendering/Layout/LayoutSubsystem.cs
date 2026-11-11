@@ -67,9 +67,8 @@ public sealed class LayoutSubsystem : IDisposable
     // 不允许「丢弃且无信号」。只记录 scope，判定仍在投影结束后用最新宿主快照 vs 已提交缓存完成（单一门控）。
     private readonly ConcurrentDictionary<string, byte> _deferredScopes = new(StringComparer.OrdinalIgnoreCase);
 
-    // 契约③取证：缓存推进次数 / 未执行却推进的违规次数（负向用例断言后者为 0）。
+    // 契约③取证：缓存推进次数（未执行却推进 = 缓存被提前推进，由「Blocked 重排后 CacheAdvanceCount 必须为 0」覆盖）。
     private long _cacheAdvanceCount;
-    private long _cacheAdvanceWithoutExecuted;
 
     // 首渲回归取证：每个 scope 只记一轮「首次求解时相」（宿主/窗口尺寸），避免逐帧刷屏。
     private readonly ConcurrentDictionary<string, byte> _firstReflowLogged = new(StringComparer.OrdinalIgnoreCase);
@@ -288,19 +287,26 @@ public sealed class LayoutSubsystem : IDisposable
             if (!quiet && _hostBasisSystem != null
                 && HostBasisSystem.TryBuildGeometrySnapshot(host) is { IsValid: true } suppressed)
             {
+                // 取证必须是「与已提交缓存比较」的结果，不能写死 true：
+                // 投影期绝大多数几何事件是自身 SetBounds 引起的回声，写死 true 会把回声伪装成真实变更。
+                var suppressedCached = _lastGeometry.TryGetValue(scope, out var prevSuppressed) ? prevSuppressed : default;
+                bool suppressedChanged = suppressed.Changed(in suppressedCached);
                 FrontEndDrivenLog.Log("LayoutFirstShow_geometry", new
                 {
                     scope,
                     hostClient = $"{suppressed.Width}x{suppressed.Height}",
-                    cachedBefore = "<suppressed>",
-                    cachedAfter = "<suppressed>",
-                    changed = true,
+                    cachedBefore = suppressedCached.IsValid ? suppressedCached.ToString() : "<none>",
+                    cachedAfter = suppressedCached.IsValid ? suppressedCached.ToString() : "<none>",
+                    changed = suppressedChanged,
                     quiet,
                     suppressed = true,
                     scheduled = false,
                 });
-                FrontEndDrivenLog.Log("LayoutSubsystem_geometry_suppressed_in_project",
-                    new { scope, geometry = suppressed.ToString(), deferred = true });
+                if (suppressedChanged)
+                {
+                    FrontEndDrivenLog.Log("LayoutSubsystem_geometry_suppressed_in_project",
+                        new { scope, geometry = suppressed.ToString(), deferred = true });
+                }
             }
             return;
         }
@@ -506,7 +512,7 @@ public sealed class LayoutSubsystem : IDisposable
             && settled is { IsValid: true } after && after.Changed(in used);
 
         var committed = geometryMovedDuringReflow ? basisUsed : settled;
-        AdvanceGeometryCache(scope, committed, executed: true);
+        AdvanceGeometryCache(scope, committed);
 
         if (geometryMovedDuringReflow)
         {
@@ -569,21 +575,13 @@ public sealed class LayoutSubsystem : IDisposable
     }
 
     /// <summary>
-    /// 契约③唯一推进点：只有「本次几何确实参与了成功重算」才写缓存。
-    /// <paramref name="executed"/> 为 false 时记违规而不推进（负向用例：把推进提前到调度前 → 违规计数 &gt; 0）。
+    /// 契约③唯一推进点：只有「本次几何确实参与了成功重算」才写缓存（唯一调用点在 Reflow 成功路径）。
+    /// 负向用例（Blocked 重排不得推进）由 <see cref="CacheAdvanceCount"/> 为 0 断言，不再另设恒 0 计数器。
     /// </summary>
-    private void AdvanceGeometryCache(string scope, GeometrySnapshot? snapshot, bool executed)
+    private void AdvanceGeometryCache(string scope, GeometrySnapshot? snapshot)
     {
         if (snapshot is not { IsValid: true } s)
             return;
-
-        if (!executed)
-        {
-            Interlocked.Increment(ref _cacheAdvanceWithoutExecuted);
-            FrontEndDrivenLog.Log("LayoutContract_cache_advanced_without_execution",
-                new { scope, geometry = s.ToString() });
-            return;
-        }
 
         _lastGeometry[scope] = s;
         Interlocked.Increment(ref _cacheAdvanceCount);
@@ -619,11 +617,8 @@ public sealed class LayoutSubsystem : IDisposable
     /// <summary>取证：待消费的投影期抑制信号数。</summary>
     internal int DeferredScopeCount => _deferredScopes.Count;
 
-    /// <summary>取证：缓存成功推进次数。</summary>
+    /// <summary>取证：缓存成功推进次数（Blocked 重排后必须保持 0）。</summary>
     internal long CacheAdvanceCount => Interlocked.Read(ref _cacheAdvanceCount);
-
-    /// <summary>取证：未执行却推进缓存的违规次数（必须恒为 0）。</summary>
-    internal long CacheAdvanceWithoutExecutedCount => Interlocked.Read(ref _cacheAdvanceWithoutExecuted);
 
     /// <summary>测试缝：模拟一次宿主几何信号（走与 Resize/Move 完全相同的门控）。</summary>
     internal void RaiseGeometrySignalForTest(string scope)

@@ -170,11 +170,16 @@ public sealed class SurfaceProgramDeclaration
     }
 
     /// <summary>解析生成物（不可解析/哨兵不符 ⇒ <see cref="Empty"/>；禁抛给渲染路径）。</summary>
-    /// <param name="json">生成物文本。</param>
-    public static SurfaceProgramDeclaration Parse(string json)
+    /// <remarks>
+    /// 违约即抛会让上游 catch 出一条「空声明 + 无失败」的路径：装载器把“解析失败”误当成
+    /// “没有声明”。因此空文本 / 非 JSON 垃圾 / 根不是对象 / 哨兵不符一律返回 <see cref="Empty"/>，
+    /// 由装载器按失败显影（<c>declaration-load-failed</c> / <c>empty-declaration</c>）。
+    /// </remarks>
+    /// <param name="json">生成物文本（可为 null / 空白 / 非 JSON）。</param>
+    public static SurfaceProgramDeclaration Parse(string? json)
     {
-        ArgumentNullException.ThrowIfNull(json);
-        var root = ConversationJson.Root(json);
+        var candidate = JsonTolerantReader.TryRootOrNull(json);
+        if (candidate is not { ValueKind: JsonValueKind.Object } root) return Empty;
         if (!string.Equals(Str(root, "schema"), SchemaName, StringComparison.Ordinal)) return Empty;
 
         var views = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);

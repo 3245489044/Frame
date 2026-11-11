@@ -21,7 +21,7 @@
             'ControlConfig.StackLayout' = 1
             'ControlConfig.ToolTip' = 1
             'ControlConfig.ViewIndex' = 1
-            'ControlConfig.Writeback' = 1
+            'ControlConfig.Writeback' = 0
             'DataBindingConfig.DataMember' = 1
             'DataBindingConfig.Format' = 1
             'DataBindingConfig.FormatString' = 1
@@ -41,7 +41,7 @@
             'NavigationConfig.Buttons' = 1
             'NavigationConfig.DefaultView' = 1
             'NavigationConfig.NavigationBarPosition' = 1
-            'NavigationConfig.Position' = 1
+            'NavigationConfig.Position' = 0
             'NavigationConfig.ShowNavigationBar' = 1
             'NextNodeConfig.AfterSymbol' = 1
             'NextNodeConfig.BeforeSymbol' = 1

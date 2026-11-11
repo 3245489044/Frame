@@ -293,9 +293,15 @@ public sealed class SurfaceLayerComposite : IDisposable
                 }
 
                 // 原点：裁片左上角的**屏幕 DIP**；帧泵再减卡片渲染目标原点 ⇒ 得到裁片相对目标原点的偏移。
+                // Coverage 口径 = 屏幕 DIP（与 SurfaceTextureFrame 契约一致）；场/视图的像素尺寸只用于裁片，
+                // 不写进 Coverage：消费方按「像素 ÷ Coverage(DIP)」求 DPI 比。
                 var viewFrame = new SurfaceTextureFrame(
                     SurfaceTextureKind.ParentSnapshot,
-                    new SurfaceLightCoverage(view.SourceBounds.X, view.SourceBounds.Y, view.Width, view.Height),
+                    new SurfaceLightCoverage(
+                        view.SourceBounds.X / _scale,
+                        view.SourceBounds.Y / _scale,
+                        view.Width / _scale,
+                        view.Height / _scale),
                     _viewport.HostDpi > 0 ? _viewport.HostDpi : 96,
                     (float)(_viewport.HostOriginXDip + view.SourceBounds.X / _scale),
                     (float)(_viewport.HostOriginYDip + view.SourceBounds.Y / _scale),
@@ -323,7 +329,11 @@ public sealed class SurfaceLayerComposite : IDisposable
             var cropBounds = rect;
             var frame = new SurfaceTextureFrame(
                 SurfaceTextureKind.ParentSnapshot,
-                new SurfaceLightCoverage(cropBounds.X, cropBounds.Y, crop.Width, crop.Height),
+                new SurfaceLightCoverage(
+                    cropBounds.X / _scale,
+                    cropBounds.Y / _scale,
+                    crop.Width / _scale,
+                    crop.Height / _scale),
                 _viewport.HostDpi > 0 ? _viewport.HostDpi : 96,
                 (float)(_viewport.HostOriginXDip + cropBounds.X / _scale),
                 (float)(_viewport.HostOriginYDip + cropBounds.Y / _scale),

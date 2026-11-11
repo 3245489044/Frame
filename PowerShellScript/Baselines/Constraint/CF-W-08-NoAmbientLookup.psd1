@@ -34,13 +34,13 @@
             'ns:FrontEndDriven.ECS/ControlStrategyRegistry.cs' = 2
             'ns:FrontEndDriven.ControlRender.Layout/LayoutSubsystem.cs' = 3
             'ns:FrontEndDriven.ECS.Systems/HostBasisSystem.cs' = 2
-            'ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs' = 2
+            'ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs' = 0
             'ns:FrontEndDriven.ECS.Systems/TabContentReflowSystem.cs' = 1
             'ns:FrontEndDriven.HtmlHosting/HtmlInteractionRoutePolicy.cs' = 1
             'ns:FrontEndDriven.Initial.RenderPipeline/FunctionExecutedRenderBridge.cs' = 1
             'ns:FrontEndDriven.Pipeline/PipelineCompositionFactory.cs' = 9
             'ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs' = 4
-            'ns:FrontEndDriven.Pipeline/RenderStageRunner.cs' = 5
+            'ns:FrontEndDriven.Pipeline/RenderStageRunner.cs' = 4
             'ns:FrontEndDriven.Pipeline/RenderValidationStage.cs' = 1
             'ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs' = 1
             'ns:FrontEndDriven.Lifecycle/InitCommandExecutor.cs' = 1
@@ -53,12 +53,12 @@
             'ns:FrontEndDriven/UiCatalogLibrary.cs' = 2
             'ns:FrontEndDriven/UiCommandLibrary.cs' = 1
             'ns:FrontEndDriven.Container/HostMountService.cs' = 2
-            'ns:WorkFlowMethod.KeySpace.Adapters/KeySetParse.cs' = 1
-            'ns:WorkFlowMethod.KeySpace.Adapters/WorkflowKeySpaceDefaults.cs' = 1
+            'ns:WorkFlowMethod.KeySpace.Adapters/KeySetParse.cs' = 0
+            'ns:WorkFlowMethod.KeySpace.Adapters/WorkflowKeySpaceDefaults.cs' = 0
             'ns:WorkFlowMethod.Usage/WorkflowMethodUseage.cs' = 1
         }
         Origin = 'Debt'
         DueWhen = 'CW-08 环境查找面归零（改为构造注入）后逐项销账'
-        Sum = 58
+        Sum = 53
     }
 }

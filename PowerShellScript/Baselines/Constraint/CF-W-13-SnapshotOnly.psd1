@@ -36,7 +36,7 @@
             'ns:FrontEndDriven.Pipeline/RenderStageRunner.cs' = 1
             'ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs' = 1
             'ns:FrontEndDriven.Lifecycle/InitCommandExecutor.cs' = 2
-            'ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs' = 1
+            'ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs' = 0
             'ns:FrontEndDriven.LoadRender/IRenderTargetRouter.cs' = 3
             'ns:FrontEndDriven.ProductionConsole.Console/ConsoleTemplateSet.cs' = 1
             'ns:FrontEndDriven.Shared/ConfigRole.cs' = 5
@@ -58,7 +58,7 @@
             'ns:WorkFlowMethod.GraphFramework.Deduplication/ChainComposerFactory.cs' = 3
             'ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigDeduplicationProcessor.cs' = 8
             'ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigRelationHandler.cs' = 3
-            'ns:WorkFlowMethod.GraphFramework.Deduplication/NodeChainMergeFacade.cs' = 6
+            'ns:WorkFlowMethod.GraphFramework.Deduplication/NodeChainMergeFacade.cs' = 5
             'ns:WorkFlowMethod.GraphFramework.Services/NodeChainDocuments.cs' = 2
             'ns:WorkFlowMethod.GraphFramework.Services/NodeChainService.cs' = 1
             'ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodePortContractRegistry.cs' = 2
@@ -73,7 +73,7 @@
             'ns:WorkFlowMethod.Parameters/ParameterConfigProvider.cs' = 5
             'ns:WorkFlowMethod.Orchestration.Content/NodeIdentityGenerator.cs' = 4
             'ns:WorkFlowMethod.Orchestration.Content/WorkflowTools.cs' = 3
-            'ns:WorkFlowMethod.Orchestration.Content/WorkflowMediator.cs' = 9
+            'ns:WorkFlowMethod.Orchestration.Content/WorkflowMediator.cs' = 8
             'ns:WorkFlowMethod.Orchestration.Content/WorkflowRegistrar.cs' = 3
             'ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutor.cs' = 4
             'ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutorFactory.cs' = 3
@@ -81,7 +81,7 @@
         }
         Origin = 'Debt'
         DueWhen = 'CW-13 配置持有全部换成 ConfigSnapshot<T> 后逐项销账'
-        Sum = 127
+        Sum = 124
     }
 }
 

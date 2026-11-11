@@ -555,8 +555,8 @@
                                                                     {
                                                                         "key":  "ns:FrontEndDriven.WinForms.Paint/SkinDecorator.cs",
                                                                         "owner":  "FE-WinForms.Paint",
-                                                                        "exitCondition":  "6 处 static 与 CM-GLOBAL-STATE 同族：并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
-                                                                        "count":  7,
+                                                                        "exitCondition":  "剩余 1 处 LightOverride 为 WinFormsLightSource 测试光源端口转发，随该端口实例化一并销账（6 处运行期状态已于 2026-11-11 并入 SkinDecoratorState 实例载体，实测 1）",
+                                                                        "count":  1,
                                                                         "ratchetedIn":  "2026-11-11-r1"
                                                                     },
                                                                     {

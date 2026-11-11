@@ -832,6 +832,54 @@ function Test-PathKeyRatchetPolicy
     return [pscustomobject]@{ Gate = $Gate; Checked = $checked; Fatal = $fatal; FatalCount = $fatal.Count }
 }
 
+<#
+.SYNOPSIS
+    基线真实性：基线值 > 实测 ⇒ 债务已还但未销账（棘轮比现实更松）。
+.DESCRIPTION
+    「只减不增」只判两件事：当前命中键未登记（未登记存量）、计数高于基线（新增）。
+    两者都看不见反方向——**基线高于实测**。后果：修好的债不销账，门禁更宽，
+    后续新欠的债可以填进这段空隙而无人发现，与「只减不增」的初衷相反。
+
+    判据口径（与「新增散落点」严格区分，两者方向相反）：
+        基线高于实测：<key> 基线 N / 实测 M ⇒ 应销账或登记豁免
+    处置：把基线改到实测值（0 也保留键，防悄悄删键）；不得以「豁免」代替销账。
+.OUTPUTS
+    { Gate; Inflated（键清单）; InflatedKeys; OverCount; Fatal; FatalCount }
+#>
+function Test-PathKeyInflation
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$Gate,
+        [AllowNull()][hashtable]$Counts,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Baselines
+    )
+
+    $fatal = [System.Collections.Generic.List[string]]::new()
+    $inflated = [System.Collections.Generic.List[string]]::new()
+    $over = 0
+
+    foreach ($k in @($Baselines.Keys | Sort-Object))
+    {
+        $key = [string]$k
+        if ([string]::IsNullOrWhiteSpace($key)) { continue }
+        $base = [int]$Baselines[$k]
+        $actual = if ($null -ne $Counts -and $Counts.ContainsKey($key)) { [int]$Counts[$key] } else { 0 }
+        if ($base -le $actual) { continue }
+        $over += ($base - $actual)
+        $inflated.Add($key)
+        $fatal.Add("[$Gate] 基线高于实测：$key 基线 $base / 实测 $actual ⇒ 应销账或登记豁免")
+    }
+
+    return [pscustomobject]@{
+        Gate        = $Gate
+        Inflated    = $inflated.ToArray()
+        InflatedKeys = $inflated.Count
+        OverCount   = $over
+        Fatal       = $fatal
+        FatalCount  = $fatal.Count
+    }
+}
+
 Export-ModuleMember -Function @(
     'Get-PathKeyModuleRoots',
     'Get-PathKeyFileNamespaces',
@@ -843,6 +891,7 @@ Export-ModuleMember -Function @(
     'Test-PathKeyClosure',
     'Test-PathKeyLedger',
     'Test-PathKeyCompleteness',
+    'Test-PathKeyInflation',
     'Test-PathKeyRatchetPolicy',
     'Write-PathKeySurvival',
     'Test-PathKeyFieldForms',

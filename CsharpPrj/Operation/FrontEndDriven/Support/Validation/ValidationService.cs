@@ -25,11 +25,12 @@ public sealed class ValidationService
         Engine.RegisterValidators(validators ?? DefaultValidators());
     }
 
-    /// <summary>默认实体校验器集（完整度 / 布局 / 样式 / 事件绑定）。</summary>
+    /// <summary>默认实体校验器集（完整度 / 布局 / 样式 / 事件绑定 / 尺寸能力）。</summary>
     public static IEnumerable<IEntityValidator> DefaultValidators()
     {
         yield return new ComponentCompletenessValidator();
         yield return new LayoutValidator();
+        yield return new ControlSizeCapabilityValidator();
         yield return new StyleValidator();
         yield return new EventBindingValidator();
     }

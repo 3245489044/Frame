@@ -211,7 +211,7 @@ function Initialize-PathKeyGate
 
     if (-not $Baseline.Contains('PathKeys'))
     {
-        return [pscustomobject]@{ Migrated = $false; Gate = $Gate; KeyIndex = $null; Keys = 0; Sum = $null; Completeness = $null }
+        return [pscustomobject]@{ Migrated = $false; Gate = $Gate; KeyIndex = $null; Keys = 0; Sum = $null; Completeness = $null; ExemptKeys = @() }
     }
 
     Import-Module (Join-Path $script:BaselinesRoot '..\Modules\Constraint\PathKeys.psm1') -Force -DisableNameChecking
@@ -253,15 +253,36 @@ function Initialize-PathKeyGate
 
     # ⑤ 完备性：命中项必须在基线或豁免里。守恒只验 Sum，看不见「作用域内命中从未登记」的存量债。
     $completeness = $null
+    $exemptKeys = @()
     if ($null -ne $Hits)
     {
         $exemptions = if ($Baseline.Contains('Exemptions')) { @($Baseline.Exemptions.Value) } else { @() }
+        $exemptKeys = @($exemptions | ForEach-Object { [string]$_.Key } | Where-Object { $_ })
         $completeness = Test-PathKeyCompleteness -Gate $Gate -Hits $Hits -Index $keyIndex `
             -BaselineKeys @($baselineCounts.Keys) -Exemptions $exemptions
         Write-Host ("[path-key] 扫描面命中覆盖：命中 {0} 处 ⇒ 已登记 {1} 处 / 豁免 {2} 处 / 未登记 {3} 键" -f `
                 [int]$completeness.HitTotal, [int]$completeness.Registered, [int]$completeness.Exempt, [int]$completeness.UnregisteredKeys) `
             -ForegroundColor $(if ($completeness.UnregisteredKeys -gt 0) { 'Yellow' } else { 'Gray' })
         foreach ($m in @($completeness.Fatal)) { if ($m) { $fatal.Add([string]$m) } }
+    }
+
+    # ⑥ 基线真实性：基线值 > 实测 ⇒ 债务已还但未销账。只减不增看不见这一维（棘轮比现实更松）。
+    $inflation = $null
+    if ($null -ne $Hits)
+    {
+        $actual = @{}
+        foreach ($h in @($Hits))
+        {
+            if ($null -eq $h) { continue }
+            try { $k = ConvertTo-PathKey -Index $keyIndex -RelativePath ([string]$h.File) }
+            catch { continue }
+            if ($actual.ContainsKey($k)) { $actual[$k] = [int]$actual[$k] + 1 } else { $actual[$k] = 1 }
+        }
+        $inflation = Test-PathKeyInflation -Gate $Gate -Counts $actual -Baselines $baselineCounts
+        Write-Host ("[path-key] 基线真实性：虚高 {0} 键 / {1} 处（基线值 > 实测 ⇒ 应销账或登记豁免）" -f `
+                [int]$inflation.InflatedKeys, [int]$inflation.OverCount) `
+            -ForegroundColor $(if ($inflation.InflatedKeys -gt 0) { 'Red' } else { 'Gray' })
+        foreach ($m in @($inflation.Fatal)) { if ($m) { $fatal.Add([string]$m) } }
     }
 
     if ($fatal.Count -gt 0)
@@ -271,7 +292,7 @@ function Initialize-PathKeyGate
         exit 2
     }
 
-    return [pscustomobject]@{ Migrated = $true; Gate = $Gate; KeyIndex = $keyIndex; Keys = $baselineCounts.Count; Sum = $sum; Completeness = $completeness }
+    return [pscustomobject]@{ Migrated = $true; Gate = $Gate; KeyIndex = $keyIndex; Keys = $baselineCounts.Count; Sum = $sum; Completeness = $completeness; Inflation = $inflation; ExemptKeys = $exemptKeys }
 }
 
 # 装载契约：**必须** `Import-Module <path> -Force`。

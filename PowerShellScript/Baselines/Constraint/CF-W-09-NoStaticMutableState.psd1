@@ -32,7 +32,7 @@
             'ns:FrontEndDriven/UiCatalogLibrary.cs' = 1
             'ns:FrontEndDriven/UiCommandLibrary.cs' = 1
             'ns:FrontEndDriven.WinForms.Paint/CarrierActivityClock.cs' = 12
-            'ns:FrontEndDriven.WinForms.Paint/SkinDecorator.cs' = 8
+            'ns:FrontEndDriven.WinForms.Paint/SkinDecorator.cs' = 1
             'ns:FrontEndDriven.WinForms.Paint/SkinPixelProbe.cs' = 1
             'ns:FrontEndDriven.WinForms.Paint/SurfaceAmbient.cs' = 1
             'ns:FrontEndDriven.WinForms.Paint/SurfaceAppearanceSwitch.cs' = 2
@@ -54,6 +54,6 @@
         }
         Origin = 'Debt'
         DueWhen = 'CW-09 静态可变状态归零（改为实例状态/构造注入）后逐项销账'
-        Sum = 102
+        Sum = 95
     }
 }

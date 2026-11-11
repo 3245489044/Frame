@@ -27,7 +27,11 @@ public enum SurfaceTextureKind
 /// <para>缺省 = <see cref="Unavailable"/>；<see cref="Available"/> 为 false 时调用方必须显式降级，禁以填充冒充。</para>
 /// </summary>
 /// <param name="Kind">来源种类。</param>
-/// <param name="Coverage">覆盖的 UI 空间（屏幕 DIP）。</param>
+/// <param name="Coverage">
+/// 覆盖的 UI 空间（屏幕 DIP）。
+/// <para><b>不含位图像素尺寸</b>：像素尺寸由 <c>Content</c>（Bitmap 的 Width/Height）或传输层的显式像素宽高提供；
+/// 消费方按「像素 ÷ Coverage(DIP)」求 DPI 比。把物理像素写进本字段会让 150% 下取样区域只剩 2/3。</para>
+/// </param>
 /// <param name="Dpi">来源 DPI（坐标换算唯一依据）。</param>
 /// <param name="OriginX">来源原点 X（屏幕 DIP）。</param>
 /// <param name="OriginY">来源原点 Y（屏幕 DIP）。</param>

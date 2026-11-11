@@ -70,7 +70,7 @@
             'ns:FrontEndDriven.ControlRender.Layout/LayoutSubsystem.cs' = 11
             'ns:FrontEndDriven.ECS.Systems/StyleSystem.cs' = 2
             'ns:FrontEndDriven.ECS.Systems/HostBasisSystem.cs' = 10
-            'ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs' = 9
+            'ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs' = 7
             'ns:FrontEndDriven.ECS.Systems/SplitContainerSystem.cs' = 4
             'ns:FrontEndDriven.ECS.Systems/TabContentReflowSystem.cs' = 3
             'ns:FrontEndDriven.Diagnostics/FrontEndDrivenEventBindingLogger.cs' = 8
@@ -97,16 +97,16 @@
             #   HtmlViewerBridge/Projection/OperationProjector.cs    = 4
             #   HtmlViewerBridge/Projection/RoundSectionProjector.cs = 5
             #   HtmlViewerBridge/Projection/RowModels.cs             = 3
-            'ns:FrontEndDriven.HtmlViewerBridge.Surface/CssSurfaceProjector.cs' = 9
+            'ns:FrontEndDriven.HtmlViewerBridge.Surface/CssSurfaceProjector.cs' = 6
             'ns:FrontEndDriven.HtmlViewerBridge.Surface/HtmlSurfaceBackend.cs' = 8
-            'ns:FrontEndDriven.HtmlViewerBridge.Surface/SurfaceFragmentPlanner.cs' = 6
+            'ns:FrontEndDriven.HtmlViewerBridge.Surface/SurfaceFragmentPlanner.cs' = 1
             'ns:FrontEndDriven.Registration/ControlServiceCollection.cs' = 3
             'ns:FrontEndDriven.Initial.RenderPipeline/FunctionExecutedRenderBridge.cs' = 1
             'ns:FrontEndDriven.Pipeline/PipelineCompositionFactory.cs' = 11
             'ns:FrontEndDriven.Pipeline/RenderPipelineComposition.cs' = 6
             'ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs' = 40
             'ns:FrontEndDriven.Pipeline/RenderRequestQueue.cs' = 2
-            'ns:FrontEndDriven.Pipeline/RenderStageRunner.cs' = 21
+            'ns:FrontEndDriven.Pipeline/RenderStageRunner.cs' = 19
             'ns:FrontEndDriven.Pipeline/RenderValidationStage.cs' = 1
             'ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs' = 11
             'ns:FrontEndDriven.Eventing/EventPlatform.cs' = 2
@@ -131,14 +131,14 @@
             'ns:FrontEndDriven.Rendering/TaskPoolMarkdownRenderer.cs' = 2
             'ns:FrontEndDriven.Shared.Catalog/FileCatalogService.cs' = 4
             'ns:FrontEndDriven.Shared/ConfigRole.cs' = 29
-            'ns:FrontEndDriven.Shared/ControlConfigTarget.cs' = 31
+            'ns:FrontEndDriven.Shared/ControlConfigTarget.cs' = 27
             'ns:FrontEndDriven.Shared/ControlTypeRegistry.cs' = 1
             'ns:FrontEndDriven.Shared/EventBindingFormatter.cs' = 1
             'ns:FrontEndDriven.Shared/EventHelper.cs' = 1
             'ns:FrontEndDriven.Shared/EventSubscriptionHelper.cs' = 4
             'ns:FrontEndDriven.Shared/LoadedConfigInfo.cs' = 2
             'ns:FrontEndDriven.Shared/SplitterPanelHelper.cs' = 3
-            'ns:FrontEndDriven.Shared.Utils/PathManager.cs' = 3
+            'ns:FrontEndDriven.Shared.Utils/PathManager.cs' = 0
             'ns:FrontEndDriven.Shared.Utils/PropertyApplier.cs' = 6
             'ns:FrontEndDriven.State.Projection/BootHostBindingRegistrar.cs' = 25
             'ns:FrontEndDriven.State.Projection/ScopeLifecycleAdapter.cs' = 12
@@ -168,7 +168,7 @@
             'ns:FrontEndDriven.Container/ContainerRegistry.cs' = 9
             'ns:FrontEndDriven.Container/ControlIndexRegistry.cs' = 2
             'ns:FrontEndDriven.Container/HostMountService.cs' = 23
-            'ns:FrontEndDriven.Finder/ControlFinder.cs' = 10
+            'ns:FrontEndDriven.Finder/ControlFinder.cs' = 9
             'ns:FrontEndDriven.Finder/ControlIndex.cs' = 13
             'ns:FrontEndDriven.Implementation/ControlRegistryAwareFinder.cs' = 9
             'ns:FrontEndDriven.WinForms.Paint/SkinAppearanceInstaller.cs' = 2
@@ -184,7 +184,7 @@
             'ns:WorkFlowMethod.CSG.Adapters/PipelineContextStateMachineAdapter.cs' = 8
             'ns:WorkFlowMethod.CSG/CsgIntegrationService.cs' = 22
             'ns:WorkFlowMethod.CallFrame.Core/CallFrameService.cs' = 9
-            'ns:WorkFlowMethod.Orchestration.Context.Models/WorkflowContextParams.cs' = 2
+            'ns:WorkFlowMethod.Orchestration.Context.Models/WorkflowContextParams.cs' = 1
             'ns:WorkFlowMethod.Orchestration.Context.Runtime/WorkflowRuntimeContext.cs' = 4
             'mod:WorkFlowMethod/GlobalUsings.cs' = 1
             'ns:WorkFlowMethod.GraphFramework.Deduplication/ChainComposerFactory.cs' = 2
@@ -246,8 +246,8 @@
             'ns:WorkFlowMethod.FunctionExecutionFramework/FunctionExecutionFrameworkExtensions.cs' = 4
             'ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutor.cs' = 8
             'ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutorFactory.cs' = 1
-            'ns:WorkFlowMethod.Execution/WorkflowMethodExecutionWorkflow.cs' = 13
-            'ns:WorkFlowMethod.Usage/WorkflowMethodExecutionService.cs' = 36
+            'ns:WorkFlowMethod.Execution/WorkflowMethodExecutionWorkflow.cs' = 9
+            'ns:WorkFlowMethod.Usage/WorkflowMethodExecutionService.cs' = 35
             'ns:WorkFlowMethod.Usage/WorkflowMethodUseage.cs' = 6
             'ns:WorkflowExecution.Pipeline/CentralPipeline.cs' = 1
             # PipelineBase.cs 随 WorkFlowPipeline 归并到 Core/WorkFlowPipeline/Pipeline/，namespace 由 CommandFramework.Execution 改为 WorkflowExecution.Pipeline（计数不变 = 9）。
@@ -259,7 +259,7 @@
         }
         Origin = 'Debt'
         DueWhen = 'CW-12 语义读取收归 Adapter 后逐项销账'
-        Sum = 1603
+        Sum = 1577
     }
 }
 

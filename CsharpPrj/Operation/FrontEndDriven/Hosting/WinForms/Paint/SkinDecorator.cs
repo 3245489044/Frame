@@ -42,24 +42,32 @@ public enum SkinChannel
 /// </summary>
 public static class SkinDecorator
 {
-    /// <summary>是否启用 owner-draw（回退开关；默认关闭）。</summary>
-    public static bool Enabled { get; set; }
+    // 运行期可变状态（开关/端口/诊断节流）收进实例载体：静态侧只保留 readonly 引用与转发入口（CW-09）。
+    private static readonly SkinDecoratorState Runtime = new();
 
-    // "快照面缺失"是持续状态而非事件：首 3 条逐条落盘，之后每 5s 一条带累计数，避免每次绘制打一条同文。
-    private static long _skippedEmitted;
-    private static long _skippedPending;
-    private static long _skippedLastLogMs;
+    /// <summary>是否启用 owner-draw（回退开关；默认关闭）。</summary>
+    public static bool Enabled { get => Runtime.Enabled; set => Runtime.Enabled = value; }
 
     /// <summary>
-    /// 窗口帧视图声明端口（装配期由宿主注入一次；null ⇒ 渲染器走显式回退并记
+    /// 窗口帧视图声明端口（装配期由组合根注入一次；null ⇒ 渲染器走显式回退并记
     /// <c>surface-frame-view-unavailable</c>）。
     /// </summary>
-    public static ISurfaceFrameGatherSource? FrameGatherSource { get; set; }
+    public static ISurfaceFrameGatherSource? FrameGatherSource => Runtime.FrameGatherSource;
 
     /// <summary>
-    /// 窗口帧宿主子模块装配端口（装配期由宿主注入一次；null ⇒ 渲染器只用 Frame 侧子模块并可见降级）。
+    /// 窗口帧宿主子模块装配端口（装配期由组合根注入一次；null ⇒ 渲染器只用 Frame 侧子模块并可见降级）。
     /// </summary>
-    public static Strategy.SurfaceHosting.ISurfaceFrameModuleSource? FrameModuleSource { get; set; }
+    public static ISurfaceFrameModuleSource? FrameModuleSource => Runtime.FrameModuleSource;
+
+    /// <summary>
+    /// 端口唯一写入点（依赖倒置：消费方定义持有者，组合根 = Agent.Ui <c>SurfaceThemeBinding</c> 填充）。
+    /// <para>禁在 Frame 侧反向依赖 Agent.Ui；装配期调用一次，幂等。</para>
+    /// </summary>
+    /// <param name="gatherSource">窗口帧视图声明端口（null ⇒ 显式回退）。</param>
+    /// <param name="moduleSource">窗口帧宿主子模块装配端口（null ⇒ 可见降级）。</param>
+    public static void ConfigureFrameSources(
+        ISurfaceFrameGatherSource? gatherSource, ISurfaceFrameModuleSource? moduleSource)
+        => Runtime.ConfigureFrameSources(gatherSource, moduleSource);
 
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
 
@@ -646,22 +654,15 @@ public static class SkinDecorator
                 }
             }
 
-            if (report.Details.Count > 0 && !probing)
+            if (report.Details.Count > 0 && !probing
+                && Runtime.TryTakeSkippedReport(Environment.TickCount64, out var suppressed))
             {
-                Interlocked.Increment(ref _skippedPending);
-                var nowMs = Environment.TickCount64;
-                if (_skippedEmitted < 3 || nowMs - _skippedLastLogMs >= 5000)
+                FrontEndDrivenLog.Log("SkinDecorator_skipped", new
                 {
-                    var accumulated = Interlocked.Exchange(ref _skippedPending, 0);
-                    _skippedLastLogMs = nowMs;
-                    _skippedEmitted++;
-                    FrontEndDrivenLog.Log("SkinDecorator_skipped", new
-                    {
-                        material = session.Material?.MaterialId,
-                        skipped = string.Join(";", report.Details),
-                        suppressed = accumulated - 1,
-                    });
-                }
+                    material = session.Material?.MaterialId,
+                    skipped = string.Join(";", report.Details),
+                    suppressed,
+                });
             }
         }
         catch (Exception ex)

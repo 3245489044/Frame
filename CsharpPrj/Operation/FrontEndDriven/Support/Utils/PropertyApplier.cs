@@ -34,17 +34,11 @@ public static class PropertyApplier
             int curWidth = hasWidth ? width : control.Width;
             int curHeight = hasHeight ? height : control.Height;
 
-            // S3·布局应用类型感知：SetBounds 前按控件类型适配，保证「同一布局意图 → 同一物理结果」（StateSnapshot 确定性）。
-            // TextBoxBase：AutoSize=true 会把 SetBounds 高度回缩为单行高（outputTextBox 412x21 根因），应用前强制关闭，
-            // 布局高度统一由 ECS 驱动——行为适配从创建处（CreateControl）下沉到布局应用内核（单一权威）。
-            if (control is TextBoxBase textBoxBase)
-                textBoxBase.AutoSize = false;
-
             // F5·写路径 ECS 单一权威：优先用 ECS 父原点（纯 ECS）换算父相对 = 全局 form 坐标 − ECS 父原点，
             // 替代物理父链 ToParentRelative 换算——统一坐标写源，消除「物理父链未就位 → 把 ECS 全局坐标当父相对」漂移。
             // 无 ECS 上下文（测试态/装配期）回退物理父链换算，保持既有语义（契约不变）。
             var rel = ResolveParentRelative(control, curLeft, curTop, ecsParentOrigin);
-            adapter.SetBounds(control, rel.X, rel.Y, curWidth, curHeight);
+            ApplyBounds(control, rel.X, rel.Y, curWidth, curHeight, adapter);
         }
 
         if (properties.TryGetValue(UIProtocol.Prop_Name, out var name) && name != null)
@@ -106,6 +100,26 @@ public static class PropertyApplier
 
         if (TryGetInt(properties, UIProtocol.Prop_SplitterDistance, out var dist))
             adapter.SetSplitterDistance(control, dist);
+    }
+
+    /// <summary>
+    /// 布局写入内核（Bounds 单一权威）：所有语义层 Bounds 写入都必须经过此处——
+    /// 像素属性路径（<see cref="ApplyProperties"/>）与比例投影路径（LayoutProjector）共用同一适配逻辑。
+    /// 按控件能力适配后再落到物理适配器，使「声明尺寸被原生能力静默改写」不会因路径不同而漏修（B3 根因）。
+    /// </summary>
+    public static void ApplyBounds(
+        Control control, int left, int top, int width, int height, ISplitterAdapter adapter)
+    {
+        if (control == null) throw new ArgumentNullException(nameof(control));
+        if (adapter == null) throw new ArgumentNullException(nameof(adapter));
+
+        // S3·布局应用类型感知：SetBounds 前按控件类型适配，保证「同一布局意图 → 同一物理结果」（StateSnapshot 确定性）。
+        // TextBoxBase：AutoSize=true 会把 SetBounds 高度回缩为单行高（outputTextBox 412x21、node3DStatus 32px 根因），
+        // 应用前强制关闭，布局高度统一由 ECS 驱动——适配只存在于内核，投影路径不再各自为政。
+        if (control is TextBoxBase textBoxBase)
+            textBoxBase.AutoSize = false;
+
+        adapter.SetBounds(control, left, top, width, height);
     }
 
     private static void ApplyFontProperties(

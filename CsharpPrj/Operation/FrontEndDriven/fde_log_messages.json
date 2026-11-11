@@ -908,6 +908,26 @@
       "level": "Warning",
       "category": "FrontEndDriven.State"
     },
+    "ScopeReplacementLedger_begin": {
+      "template": "作用域替换事务开始（归属门转为“仍由他人接管”）— scope={scope}, depth={depth}",
+      "level": "Info",
+      "category": "FrontEndDriven.State"
+    },
+    "ScopeReplacementLedger_end": {
+      "template": "作用域替换事务提交/回滚（归属门恢复按候选判定）— scope={scope}, depth={depth}",
+      "level": "Info",
+      "category": "FrontEndDriven.State"
+    },
+    "ControlHost_target_ambiguous": {
+      "template": "控件寻址无法判定：同一 scope 内同名可见实例多于一个，已拒绝写入 — name={name}, scope={scope}, count={count}, candidates={candidates}",
+      "level": "Error",
+      "category": "FrontEndDriven.Host"
+    },
+    "ControlHost_target_invisible": {
+      "template": "控件寻址跳过：同名控件存在但均不可见，已拒绝写入 — name={name}, scope={scope}, count={count}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Host"
+    },
     "ConfigurationLifecycleManager_bootstrap_failed": {
       "template": "boot 阶段渲染失败，已中止后续阶段 — phase={phase}, scope={scope}, config={configPath}, error={error}",
       "level": "Error",

@@ -14,6 +14,7 @@ using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Eventing;
 using FrontEndDriven.Pipeline;
+using FrontEndDriven.State.Projection;
 using Ports;
 using Share.StateManagement;
 using TConfig;
@@ -170,6 +171,12 @@ public sealed class EcsGate : IDisposable
             throw new InvalidOperationException(
                 $"scope '{op.Scope}' 宿主控件为空：渲染无法挂载。请先经 ContainerRegistry 统一寻址（scope 优先 + hostKey 反查兜底）解析宿主" +
                 "（ContainerRegistry → ControlPool/root 直绑表）后传入宿主控件。");
+
+        // 替换事务台账：从「销毁旧 scope」到「新 scope 挂载 / 回滚」全程置位。
+        // 「先销毁→再 Load」的空窗里候选表会短暂为空，宿主归属门只按候选表判断就会误判成
+        // 「再也没有视口」并释放引擎（随后 _viewportSession 被清空、重绑入口永久失效）。
+        // 置位后归属门在整个事务期间都视为「仍由他人接管」，提交或回滚后才清位。
+        using var replacement = ScopeReplacementLedger.Begin(op.Scope);
 
         // 保持「先销毁→再 Load」时序不变量
         await DestroyScopeAsync(op.Scope).ConfigureAwait(false);

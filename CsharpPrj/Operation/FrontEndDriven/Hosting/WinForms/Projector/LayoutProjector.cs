@@ -124,7 +124,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             if (IsProjected(entity, relX, relY, cl.Width, cl.Height))
                 continue;
 
-            _adapter.SetBounds(control, relX, relY, cl.Width, cl.Height);
+            // Bounds 写入只经 PropertyApplier 内核（单一权威）：控件能力适配（如 TextBoxBase.AutoSize=false）
+            // 与像素属性路径共用，杜绝「比例投影绕过适配 → 声明高度被原生回缩」。
+            PropertyApplier.ApplyBounds(control, relX, relY, cl.Width, cl.Height, _adapter);
             MarkProjected(entity, relX, relY, cl.Width, cl.Height);
             changed++;
         }
@@ -163,7 +165,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 var (originX, originY) = ResolveParentOrigin(entity);
                 int relX = cl.Left - originX;
                 int relY = cl.Top - originY;
-                _adapter.SetBounds(sc, relX, relY, cl.Width, cl.Height);
+                PropertyApplier.ApplyBounds(sc, relX, relY, cl.Width, cl.Height, _adapter);
                 MarkProjected(entity, relX, relY, cl.Width, cl.Height);
                 changed++;
             }

@@ -7,6 +7,7 @@ using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
@@ -192,6 +193,28 @@ internal static class SurfaceWindowBackdropSource
         return includeChildren ? sequence * 2 : sequence * 2 + 1;
     }
 
+    /// <summary>
+    /// 采集帧的坐标契约（**唯一实现**）。
+    /// <para>
+    /// <b>口径</b>：<c>OriginX/Y</c> 与 <c>Coverage</c> 一律<b>屏幕 DIP</b>；位图（<c>Content</c>）保持
+    /// <b>物理像素</b>，且像素尺寸不进帧 —— 消费方用 <c>Bitmap.Width/Height</c> 或传输层的显式像素宽高，
+    /// 再按「像素 ÷ Coverage(DIP)」求 DPI 比（见 <c>SurfaceFaceGeometry.BackdropRequestPixels</c>）。
+    /// </para>
+    /// <para>
+    /// 把物理像素写进 Coverage 会让 150% 下取样区域只剩 2/3、偏移随距离放大（2026-11-11 实机证实）。
+    /// </para>
+    /// </summary>
+    /// <param name="clientPx">客户区尺寸（物理像素）。</param>
+    /// <param name="dpi">窗口 DPI。</param>
+    /// <param name="screenOriginPx">客户区左上角的屏幕坐标（物理像素）。</param>
+    public static SurfaceCarrierLoc FrameGeometry(Size clientPx, int dpi, Point screenOriginPx)
+    {
+        var scale = dpi > 0 ? 96f / dpi : 1f;
+        // 换算单源在 SurfaceLocMath（宿主 px + 屏幕 px 原点 → DIP 载体帧），这里不再自乘自除。
+        return SurfaceLocMath.CarrierOf(
+            screenOriginPx.X, screenOriginPx.Y, clientPx.Width, clientPx.Height, scale, dpi);
+    }
+
     private static SurfaceTextureFrame CaptureCore(Form form, bool includeChildren)
     {
         var noWindow = includeChildren ? "window-not-ready" : "window-background-not-ready";
@@ -206,8 +229,23 @@ internal static class SurfaceWindowBackdropSource
         var slot = includeChildren ? state.Window : state.Background;
         var dpi = form.DeviceDpi > 0 ? form.DeviceDpi : 96;
         var now = Environment.TickCount64;
+
+        // 节流键必须覆盖 FrameGeometry 的三个输入（size / dpi / 屏幕原点）：消费方按屏幕 DIP 求交，
+        // 窗口只挪位置却复用旧帧，会把玻璃背景贴到旧位置——与 Coverage 写像素、Origin 写局部同族，只是藏在缓存键里。
+        Point screenOriginPx;
+        try
+        {
+            screenOriginPx = form.PointToScreen(Point.Empty);
+        }
+        catch (Exception ex)
+        {
+            return Unavailable((includeChildren ? "window-capture-failed:" : "window-background-failed:")
+                + ex.GetType().Name);
+        }
+
         if (slot.Frame is not null
             && slot.Width == size.Width && slot.Height == size.Height && slot.Dpi == dpi
+            && slot.ScreenOriginPx == screenOriginPx
             && now - slot.At < CaptureIntervalMs)
         {
             System.Threading.Interlocked.Increment(ref _skipped);
@@ -241,16 +279,14 @@ internal static class SurfaceWindowBackdropSource
                 }
             }
 
-            // 帧原点契约：客户区左上角的**屏幕 DIP**（与 SurfaceFaceGeometry 的卡原点同一坐标系）。
-            // 写成窗口局部 (0,0) 会让 CPU/GDI 路径按屏幕坐标取样而越界，退化成 backdrop:emulated。
-            var screenOrigin = form.PointToScreen(Point.Empty);
-            var dipScale = 96f / dpi;
+            // 坐标契约：Origin / Coverage 一律屏幕 DIP（位图仍是物理像素，见 FrameGeometry）。
+            var geometry = FrameGeometry(size, dpi, screenOriginPx);
             var frame = new SurfaceTextureFrame(
                 SurfaceTextureKind.ParentSnapshot,
-                new SurfaceLightCoverage(0f, 0f, size.Width, size.Height),
-                dpi,
-                screenOrigin.X * dipScale,
-                screenOrigin.Y * dipScale,
+                new SurfaceLightCoverage(0f, 0f, geometry.WidthDip, geometry.HeightDip),
+                geometry.Dpi,
+                geometry.ScreenXDip,
+                geometry.ScreenYDip,
                 NextVersion(includeChildren),
                 bitmap,
                 "bitmap",
@@ -265,6 +301,7 @@ internal static class SurfaceWindowBackdropSource
                 slot.Width = size.Width;
                 slot.Height = size.Height;
                 slot.Dpi = dpi;
+                slot.ScreenOriginPx = screenOriginPx;
                 slot.At = now;
             }
 
@@ -353,6 +390,9 @@ internal static class SurfaceWindowBackdropSource
         internal int Width;
         internal int Height;
         internal int Dpi;
+
+        /// <summary>采集时客户区左上角的屏幕坐标（物理像素）：<see cref="FrameGeometry"/> 的第三个输入，必须参与节流键。</summary>
+        internal Point ScreenOriginPx;
         internal long At;
     }
 

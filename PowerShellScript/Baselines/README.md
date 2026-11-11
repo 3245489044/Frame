@@ -46,10 +46,25 @@
 | R1 | 每条棘轮键在 `_pathkey-ledger.json` 必须是**对象**：`key` / `owner`（谁在还）/ `exitCondition`（什么时候减，一句话、可判定）/ `count`（登记时的基线值）。本轮新登的另记 `ratchetedIn` | `Test-PathKeyRatchetPolicy`（CF-T-02），缺任一字段 ⇒ exit 2 |
 | R2 | **同一文件不得连续两轮以「登棘轮」处置**：当前基线值 > 清册 `count` ⇒ 必须给 `reductionPlan`（减量计划）或改判据，否则 exit 2 | 同上（`count` 是上轮快照，禁随基线同步上调） |
 | R3 | 减量是默认出路：先修（命中归零）→ 从 `FileCounts` 删键并改 `Sum` → 登记 `WriteOffs`；棘轮只是存量债的**显式容器**，不是长期容器 | `Sum` 守恒 + `Test-PathKeyLedger`（删键未销账 ⇒ exit 2） |
-| R4 | 完备性：扫描面的每个**命中项**必须在 `FileCounts` 或 `Exemptions` 里；未登记存量 ⇒ exit 2（守恒只验 Sum，看不见「作用域内命中从未登记」） | `Test-PathKeyCompleteness`（各门禁，经 `Initialize-PathKeyGate -Hits`） |
+| R4 | 完备性：扫描面的每个**命中项**必须在 `FileCounts` 或 `Exemptions` 里；未登记存量 ⇒ exit 2（守恒只验 Sum，看不见「作用域内命中从未登记」） | `Test-PathKeyCompleteness`（`Initialize-PathKeyGate -Hits`；自接线门 W-07/W-08 同判据） |
 | R5 | 豁免不是免死金牌：`Exemptions` 条目必须带 `Reason`、键必须存活、不得与 `FileCounts` 双登记 | CF-T-02 |
+| R6 | **基线真实性**：基线值 > 实测 ⇒ exit 2。文案固定为「基线高于实测：`key` 基线 N / 实测 M ⇒ 应销账或登记豁免」，**不得**与「新增散落点」混用一句（两者方向相反）。处置 = 把基线改到实测值（归零也保留键，防悄悄删键）并同步 `Sum`；**不得以 `Exemptions` 代替销账** | `Test-PathKeyInflation`（`Initialize-PathKeyGate` 内常驻；W-07/W-08/W-10/W-12 自接线） |
 
 `Sum` 只保证「改计数时同步改了总和」，**不保证作用域里的东西都进了基线**——R4 才是那一维；`count` 只记登记当时的值，**下一轮不得因基线调高而跟着调高**，否则 R2 失效。
+
+## 负向实验隔离规则（negative-experiment-isolation-v1）
+
+适用：一切**故意改坏被跟踪文件**的负向实测（删键 / 调高计数 / 摘 `Reason` / 补假 `reductionPlan` 等）。与棘轮规则并列，违反本规则得到的实验结论**不得采信**。
+
+| # | 规则 | 判据落点 |
+|---|---|---|
+| N1 | 默认在**临时副本**上跑：把被测基线/清册/脚本拷到 `%TEMP%\<实验名>\`（或用 `git worktree add <tmp> HEAD --detach` 取替身检出），在副本里改坏、在副本里跑。**不碰被跟踪文件** | 实验期间 `git status --porcelain` 不出现实验文件 |
+| N2 | 只有判据依赖真实工作树、副本无法复现时才允许就地改。此时必须四步齐全：① 实验前记录 `git status --porcelain -- <path>` 原样 ② 备份原文件到 `%TEMP%` ③ 实验后恢复 ④ **断言**恢复后的 `git status --porcelain -- <path>` 与 ① **逐字相同**（该文件干净时即为空） | 断言命令的输出必须贴进实验记录；「我记得恢复了」不算 |
+| N3 | 断言不通过 ⇒ **立即停止**：不跑下一项实验、不复验、不上报「已恢复」，只上报「就地改未恢复」+ 当前 diff | — |
+| N4 | 就地改期间必须确认**无并行提交窗口**：实验前后各取一次 `git rev-parse --short HEAD`，不一致即说明实验值可能已被带走，本条实验结论作废并按 N3 上报 | 前后 HEAD 相同 |
+| N5 | 恢复后仍要跑一次被测门（期望回到实验前的退出码）；只回滚不跑，等于只验证了文件字节、没验证判定 | 退出码与实验前一致 |
+
+**事故记录（本规则的由来）**：2026-11-11 的 N3 负向实验把 `CF-W-09` 的 `SkinDecorator` 7→8、`Sum` 101→102 就地写入；恢复发生在「记忆里」而非被断言的动作，并行提交 `98654e71` 在窗口内把 8/102 带进 HEAD，而清册 `count` 仍为 7 ⇒ 任何从 HEAD 干净检出的人跑 `CF-T-02` 都是 **exit 2**（实测）。把「恢复」写成被验证的断言，就是为了让这类事故在实验当场失败，而不是在下一次干净检出时失败。
 
 ## 生成物哨兵与漂移判据
 

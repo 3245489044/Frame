@@ -497,10 +497,14 @@ function Get-ConstraintWallCounts
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()]$Hits,
         # 传入扫描面索引时，按语义键（ns:/mod:）计数；否则保持旧的物理路径计数。
-        $KeyIndex = $null
+        $KeyIndex = $null,
+        # 显式豁免键（基线 Exemptions）：已复核、不计入棘轮的命中，不参与「只减不增」计数。
+        [AllowEmptyCollection()][string[]]$ExcludeKeys = @()
     )
 
     if ($null -ne $KeyIndex) { Import-ConstraintWallPathKeys }
+    $excluded = @{}
+    foreach ($k in @($ExcludeKeys)) { if (-not [string]::IsNullOrWhiteSpace($k)) { $excluded[[string]$k] = $true } }
     $counts = @{}
     foreach ($h in @($Hits))
     {
@@ -510,6 +514,7 @@ function Get-ConstraintWallCounts
             ConvertTo-PathKey -Index $KeyIndex -RelativePath $rel
         }
         else { [string]$h.File }
+        if ($excluded.ContainsKey($key)) { continue }
         if ($counts.ContainsKey($key)) { $counts[$key] = [int]$counts[$key] + 1 }
         else { $counts[$key] = 1 }
     }

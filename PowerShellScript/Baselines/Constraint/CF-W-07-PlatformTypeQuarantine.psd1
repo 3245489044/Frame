@@ -37,7 +37,7 @@
             'ns:Ports/WinFormsOutputPort.cs' = 6
             'ns:FrontEndDriven.State.Projection/ScopeLifecycleAdapter.cs' = 1
             'ns:FrontEndDriven.State/StateServiceCollection.cs' = 4
-            'ns:FrontEndDriven.Services/WinFormsUIDispatcher.cs' = 4
+            'ns:FrontEndDriven.Services/WinFormsUIDispatcher.cs' = 0
             'ns:FrontEndDriven.ControlRender.Commands/LayoutInspectSystem.cs' = 13
             'ns:FrontEndDriven.ControlInteraction.EventBinding/EcsEventBus.cs' = 1
             'ns:FrontEndDriven.ECS.Systems/EventBindingSystem.cs' = 3
@@ -47,19 +47,19 @@
             'ns:FrontEndDriven.ControlInteraction.State/EcsStateAccessor.cs' = 2
             'ns:FrontEndDriven.Gate/EcsGate.cs' = 3
             'ns:FrontEndDriven.Gate/EcsOperation.cs' = 2
-            'ns:FrontEndDriven.HtmlViewerBridge/ObservedHtmlChannel.cs' = 1
+            'ns:FrontEndDriven.HtmlViewerBridge/ObservedHtmlChannel.cs' = 0
             'ns:FrontEndDriven.ControlRender.Layout/ContainerBasisResolver.cs' = 1
-            'ns:FrontEndDriven.ControlRender.Layout/LayoutProjector.cs' = 2
+            'ns:FrontEndDriven.ControlRender.Layout/LayoutProjector.cs' = 0
             'ns:FrontEndDriven.ControlRender.Layout/LayoutQuery.cs' = 3
             'ns:FrontEndDriven.ControlRender.Layout/LayoutSubsystem.cs' = 9
             'ns:FrontEndDriven.Pipeline/RenderPipelineComposition.cs' = 1
             'ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs' = 4
             'ns:FrontEndDriven.Pipeline/RenderStageRunner.cs' = 2
             'ns:FrontEndDriven.ECS.Systems/HostBasisSystem.cs' = 5
-            'ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs' = 1
+            'ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs' = 0
             'ns:FrontEndDriven.ECS.Systems/TabContentReflowSystem.cs' = 6
             'ns:FrontEndDriven/UiCatalogLibrary.cs' = 3
-            'ns:FrontEndDriven/UiCommandLibrary.cs' = 1
+            'ns:FrontEndDriven/UiCommandLibrary.cs' = 0
             'ns:FrontEndDriven.Shared.Utils/PropertyApplier.cs' = 4
             'ns:FrontEndDriven.Shared.Utils/SplitterMath.cs' = 1
             'ns:FrontEndDriven.Shared.Utils/UiDispatcherCore.cs' = 4
@@ -68,6 +68,6 @@
         }
         Origin = 'Debt'
         DueWhen = 'CW-07 平台类型面归零（边界外改为端口抽象）后逐项销账'
-        Sum = 121
+        Sum = 112
     }
 }

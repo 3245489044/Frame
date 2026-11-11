@@ -62,6 +62,9 @@ public sealed class LayoutSubsystem : IDisposable
     // 仅生产路径（hostBasisSystem 注入）使用；测试态（无重流依赖）回退「提醒即调度」保接线原义。
     private readonly ConcurrentDictionary<string, GeometrySnapshot> _lastGeometry = new(StringComparer.OrdinalIgnoreCase);
 
+    // 首渲回归取证：每个 scope 只记一轮「首次求解时相」（宿主/窗口尺寸），避免逐帧刷屏。
+    private readonly ConcurrentDictionary<string, byte> _firstReflowLogged = new(StringComparer.OrdinalIgnoreCase);
+
     // 确定性收敛状态机：每 scope 的收敛状态、退避次数与下一次允许重试时间（UI 单消费者，无锁访问）。
     private sealed record ConvergenceTrack(LayoutConvergenceState State, int RetryAttempt, long NextRetryAtMs);
 
@@ -260,7 +263,17 @@ public sealed class LayoutSubsystem : IDisposable
 
         // 防反馈：投影执行中（布局/内容投影 SetBounds 可能触发宿主几何事件），不再入队，避免自触发循环。
         if (_projecting != 0)
+        {
+            // 一次性诊断（首渲回归取证）：投影窗口内到达的几何变化被丢弃；
+            // 若投影结束把快照刷新成新值（Pillar B），这次变化将再无信号，只能靠外部 resize 补一次重排。
+            if (!quiet && _hostBasisSystem != null
+                && HostBasisSystem.TryBuildGeometrySnapshot(host) is { IsValid: true } suppressed)
+            {
+                FrontEndDrivenLog.Log("LayoutSubsystem_geometry_suppressed_in_project",
+                    new { scope, geometry = suppressed.ToString() });
+            }
             return;
+        }
 
         // Step1/2·值差门控：几何信号（Resize/Move/兜底扫描）只作「提醒」，「几何真变」才调度重排。
         // 未就绪（快照无效）→ 不调度、不消耗退避预算：1Hz 兜底扫描不再把预算烧穿，
@@ -382,6 +395,30 @@ public sealed class LayoutSubsystem : IDisposable
 
         _hostBasisSystem.ResolveBasis(scope); // 更新基准（若宿主变化则同步，幂等）
 
+        // 一次性诊断（首渲回归取证）：记录本次求解实际使用的宿主几何，并在投影后比对。
+        // 若两者不同 ⇒ 本轮布局是拿旧基准算的，而 Pillar B 会把快照刷成新值，主回路/兜底扫描都收不到「该重算」的信号。
+        var hostForGeometry = ResolveHostControl(scope);
+        var basisUsed = hostForGeometry is { IsDisposed: false, Disposing: false }
+            ? HostBasisSystem.TryBuildGeometrySnapshot(hostForGeometry)
+            : null;
+
+        // 首渲回归取证：记录「首次求解时」宿主/窗口几何（只看第一轮，幂等去重）。
+        if (hostForGeometry != null && _firstReflowLogged.TryAdd(scope, 0))
+        {
+            var form = hostForGeometry.FindForm();
+            FrontEndDrivenLog.Log("LayoutSubsystem_first_reflow_geometry", new
+            {
+                scope,
+                hostType = hostForGeometry.GetType().Name,
+                hostClient = $"{hostForGeometry.ClientSize.Width}x{hostForGeometry.ClientSize.Height}",
+                hostBounds = $"{hostForGeometry.Left},{hostForGeometry.Top}",
+                hostVisible = hostForGeometry.Visible,
+                formClient = form == null ? "null" : $"{form.ClientSize.Width}x{form.ClientSize.Height}",
+                formState = form?.WindowState.ToString(),
+                basis = basisUsed?.ToString() ?? "invalid",
+            });
+        }
+
         // Tab 可达成显示区由 ContainerBasisResolver 在本 reflow 内从物理 DisplayRectangle 偏移量同步推导：
         // 本处不预读缓存。宿主 Resize 时嵌套 TabControl 尚未被 WinForms 布局引擎重新布局，
         // 但 TabPage 基准的尺寸取同步父区（ContainerSizeComponent）、仅 inset 取偏移量（相对稳定），
@@ -392,7 +429,15 @@ public sealed class LayoutSubsystem : IDisposable
 
         // Pillar B·settle 兜底：投影后立即把几何快照缓存刷新到"投影后"值。任何在 `_projecting` 归零后才到达
         // 的尾随自写回几何事件（异步/消息泵延迟路径），其快照与本值一致 → 值差门控判"未变化" → 不再自触发重排。
-        RefreshPostReflowGeometry(scope);
+        var basisAfter = RefreshPostReflowGeometry(scope);
+        if (basisUsed is { IsValid: true } used && basisAfter is { IsValid: true } settled
+            && (used.Width != settled.Width || used.Height != settled.Height
+                || used.OriginX != settled.OriginX || used.OriginY != settled.OriginY
+                || used.DeviceDpi != settled.DeviceDpi))
+        {
+            FrontEndDrivenLog.Log("LayoutSubsystem_basis_drift_in_reflow",
+                new { scope, used = used.ToString(), settled = settled.ToString(), updated });
+        }
 
         // ③ 幂等短路：本轮投影无实际变更 → 已收敛（收敛状态落定，不再产生调度）
         SetConvergenceState(scope, LayoutConvergenceState.Converged);
@@ -403,15 +448,16 @@ public sealed class LayoutSubsystem : IDisposable
     }
 
     /// <summary>Pillar B：把 scope 宿主几何快照缓存刷新到当前（投影后）值，供尾随自写回事件判"未变化"。</summary>
-    private void RefreshPostReflowGeometry(string scope)
+    private GeometrySnapshot? RefreshPostReflowGeometry(string scope)
     {
         var host = ResolveHostControl(scope);
         if (host == null || host.IsDisposed || host.Disposing)
-            return;
+            return null;
 
         var snapshot = HostBasisSystem.TryBuildGeometrySnapshot(host);
         if (snapshot is { IsValid: true } s)
             _lastGeometry[scope] = s;
+        return snapshot;
     }
 
     /// <summary>宿主就绪分类（门控输入，LayoutConvergencePolicy.ClassifyHost 纯函数接线）。</summary>

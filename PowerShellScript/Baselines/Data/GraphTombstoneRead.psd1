@@ -2,7 +2,7 @@
     # ===== 图边墓碑读取点基线（纯数据单源；守卫 = Operation\DSL\Data\Check-GraphTombstoneRead.ps1）=====
     Schema = 'gate-baseline-v1'
     Gate   = 'GraphTombstoneRead'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-GraphTombstoneRead.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-GraphTombstoneRead.ps1'
 
     # 写前裁决调用点下界（1 = 墓碑策略接入写路径）。
     AdmitCallMinimum = @{

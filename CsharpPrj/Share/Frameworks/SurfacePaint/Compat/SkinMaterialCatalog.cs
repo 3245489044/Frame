@@ -73,6 +73,9 @@ public static class SkinMaterialCatalog
     /// <summary>目录条目数。</summary>
     public static int Count => SurfaceMaterialCatalog.Count;
 
+    /// <summary>目录代次（U-2 前置事实单源；任一通道发布即递增）。</summary>
+    public static long Revision => SurfaceMaterialCatalog.Revision;
+
     /// <summary>进程内是否已发布任何可绘制/可属性化的表面（启用判据单源）。</summary>
     public static bool HasPublishedSurfaces => SurfaceMaterialCatalog.HasPublishedSurfaces;
 }

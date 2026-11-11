@@ -69,7 +69,8 @@ public sealed record SurfaceBackendRequest(
     SurfaceRenderFacts? Facts,
     SurfaceViewport Viewport,
     SurfaceFrameBudget Budget,
-    SurfaceTextureFrame? Backdrop = null);
+    SurfaceTextureFrame? Backdrop = null,
+    string WindowId = "");
 
 /// <summary>
 /// 渲染后端（CPU / Engine 二选一；同一帧不得双跑）。

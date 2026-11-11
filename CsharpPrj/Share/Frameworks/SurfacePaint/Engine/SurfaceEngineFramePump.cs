@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -8,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
+using Modules.Concurrency;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
@@ -19,7 +21,8 @@ namespace Share.SurfacePaint.Engine;
 /// <param name="Request">跨边界请求。</param>
 /// <param name="Token">帧 token（缓存键 / 内容指纹）。</param>
 /// <param name="ContentToken">内容 token（归因日志用）。</param>
-public sealed record SurfaceFrameJob(EngineSurfaceRequest Request, string Token, string ContentToken);
+/// <param name="Domain">缓存域（窗口 id；多窗口不得互相命中）。</param>
+public sealed record SurfaceFrameJob(EngineSurfaceRequest Request, string Token, string ContentToken, string Domain = "");
 
 /// <summary>
 /// 引擎帧泵（**载体无关**）：材质声明 → 绘制项 → Engine 帧 → 位图。
@@ -64,6 +67,35 @@ public static class SurfaceEngineFramePump
     /// <summary>缓存 LRU 序（尾=最近使用；容量上限内只淘汰最旧一项，不再整表清空）。</summary>
     private static readonly LinkedList<string> CacheOrder = new();
 
+    /// <summary>瞬态降级冷却（key → 到期 TickCount64）：降级后 2s 内不再发起端口调用。</summary>
+    private static readonly ConcurrentDictionary<string, long> DegradeUntil = new(StringComparer.Ordinal);
+
+    /// <summary>瞬态预算（按内容键；成功一次即清零）。</summary>
+    private static readonly ConcurrentDictionary<string, TransientBudget> TransientBudgets = new(StringComparer.Ordinal);
+
+    private const int DegradeCooldownMs = 2000;
+
+    private const int TransientSoftLimit = 3;
+    private const int TransientHardLimit = 8;
+
+    private static string CacheKey(string domain, string token)
+        => string.IsNullOrEmpty(domain) ? token : domain + "|" + token;
+
+    private static TransientBudget BudgetFor(string domain, string contentToken)
+        => TransientBudgets.GetOrAdd(
+            CacheKey(domain, string.IsNullOrEmpty(contentToken) ? "no-content" : contentToken),
+            static _ => new TransientBudget("readback", TransientSoftLimit, TransientHardLimit));
+
+    /// <summary>测试/排障：清空瞬态预算与冷却（不触碰帧缓存）。</summary>
+    public static void ResetTransientBudgets()
+    {
+        TransientBudgets.Clear();
+        DegradeUntil.Clear();
+    }
+
+    /// <summary>当前受预算跟踪的内容键数（诊断）。</summary>
+    public static int TransientBudgetCount => TransientBudgets.Count;
+
     /// <summary>缓存容量上限。</summary>
     private const int CacheCapacity = 24;
 
@@ -92,9 +124,9 @@ public static class SurfaceEngineFramePump
     public static Bitmap? TryFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
         ISurfaceEnginePort port, SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
-        ISurfaceEventLog? log = null)
+        ISurfaceEventLog? log = null, string domain = "")
     {
-        var job = PrepareFrame(viewport, material, light, quality, backdrop, glass, log);
+        var job = PrepareFrame(viewport, material, light, quality, backdrop, glass, log, domain);
         return job is null ? null : TryFrameJob(job, port, log);
     }
 
@@ -103,7 +135,8 @@ public static class SurfaceEngineFramePump
     /// </summary>
     public static SurfaceFrameJob? PrepareFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
-        SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null)
+        SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null,
+        string domain = "")
     {
         if (material is null || !viewport.IsValid) return null;
         var scale = viewport.Scale;
@@ -207,7 +240,7 @@ public static class SurfaceEngineFramePump
             quality, lightData, items, frameBackdrop);
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
-        return new SurfaceFrameJob(request, token, contentToken);
+        return new SurfaceFrameJob(request, token, contentToken, domain);
     }
 
     /// <summary>渲染作业：缓存 → 退避 → 端口 → 位图 → 缓存落位（单卡路径的唯一实现）。</summary>
@@ -222,14 +255,25 @@ public static class SurfaceEngineFramePump
 
         var token = job.Token;
         var contentToken = job.ContentToken;
+        var cacheKey = CacheKey(job.Domain, token);
+        var budgetKey = CacheKey(job.Domain, string.IsNullOrEmpty(contentToken) ? "no-content" : contentToken);
+
+        // 降级冷却期内不再跨边界（一次降级换 2s 静默，避免每拍重试）。
+        if (DegradeUntil.TryGetValue(budgetKey, out var until) && Environment.TickCount64 < until)
+        {
+            LastReason = "transient-degraded";
+            return null;
+        }
 
         // 缓存优先于退避：退避只抑制「新请求」，不得把已缓存的可用帧也一起挡掉。
         lock (Gate)
         {
-            if (Cache.TryGetValue(token, out var cached))
+            if (Cache.TryGetValue(cacheKey, out var cached))
             {
                 Interlocked.Increment(ref _cacheHits);
-                Touch(token);
+                Touch(cacheKey);
+                BudgetFor(job.Domain, contentToken).Reset();
+                DegradeUntil.TryRemove(budgetKey, out _);
                 return cached;
             }
         }
@@ -245,19 +289,33 @@ public static class SurfaceEngineFramePump
             LastReason = string.IsNullOrEmpty(failure) ? "engine-frame-missing" : failure;
             if (IsTransient(LastReason))
             {
-                // NotReady/积压是节奏问题，不是故障：不升级熔断、不触发全局退避。
-                log?.Write("surface.frame.pending", new { reason = LastReason, content = contentToken });
-                return null;
+                // 节奏问题有额度：Retry 记账继续；Degrade 一次性降级 + 冷却；Fail 按失败处置。
+                var verdict = BudgetFor(job.Domain, contentToken).Observe(LastReason);
+                switch (verdict)
+                {
+                    case TransientVerdict.Retry:
+                        log?.Write("surface.frame.pending", new { reason = LastReason, content = contentToken });
+                        return null;
+                    case TransientVerdict.Degrade:
+                        DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
+                        LogDegraded(log, "transient-degraded:" + LastReason, contentToken);
+                        return null;
+                    default:
+                        LogDegraded(log, LastReason, contentToken);
+                        return null;
+                }
             }
 
             LogDegraded(log, LastReason, contentToken);
             return null;
         }
 
-        return StoreFrame(frame, token, contentToken, log);
+        BudgetFor(job.Domain, contentToken).Reset();
+        DegradeUntil.TryRemove(budgetKey, out _);
+        return StoreFrame(frame, token, contentToken, log, job.Domain);
     }
 
-    /// <summary>节奏类原因（未就绪/积压）：不是故障，仅下一拍重试。</summary>
+    /// <summary>节奏类原因（未就绪/积压）：进入瞬态预算，不再无条件 Retry。</summary>
     private static bool IsTransient(string reason)
         => reason is "frame-not-ready" or "readback-backlogged";
 

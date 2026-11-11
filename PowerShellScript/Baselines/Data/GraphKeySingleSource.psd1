@@ -2,7 +2,7 @@
     # ===== 图边键单源基线（纯数据单源；守卫 = Operation\DSL\Data\Check-GraphKeySingleSource.ps1）=====
     Schema = 'gate-baseline-v1'
     Gate   = 'GraphKeySingleSource'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-GraphKeySingleSource.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-GraphKeySingleSource.ps1'
 
     # 手拼边键字面量（"::"）容差（0 = 唯一实现 = DeclaredGraphKeyGrammar）。
     ManualKeyConcatTolerance = @{

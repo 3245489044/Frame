@@ -130,6 +130,9 @@ public static class SkinAppearanceInstaller
                 program, context, profile, carrierId, slot));
         var controlFace = familyProperty.TryGetValue(SurfaceSlotNames.ControlFace, out var face) ? face : null;
         // 发布面：draw/property 容器目录 + 族属性/绘制槽 + 两个全局回退（未发布 = 不存在）。
+        // 发布面：draw/property 容器目录 + 族属性/绘制槽 + 两个全局回退（未发布 = 不存在）。
+        // 绘制容器目录必须发布：只发属性通道会让 owner-draw 查找恒 miss（catalogEntries=0 直到别的插件写入）。
+        SkinMaterialCatalog.Set(byKey);
         SkinMaterialCatalog.SetProperty(byKeyProperty);
         SkinMaterialCatalog.SetFamilyProperty(familyProperty);
         SkinMaterialCatalog.SetFamilyDraw(familyDraw);

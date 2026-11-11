@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using Share.Conversation.Rendering.Surface;
 
 namespace Share.SurfacePaint.Materials;
@@ -24,24 +25,45 @@ public static class SurfaceMaterialCatalog
     private static volatile IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>> _byKeyProperty = EmptyCatalog;
     private static volatile IReadOnlyDictionary<string, ResolvedMaterial> _familyProperty = EmptySlots;
     private static volatile IReadOnlyDictionary<string, ResolvedMaterial> _familyDraw = EmptySlots;
+    private static long _revision;
+
+    /// <summary>
+    /// 目录代次（U-2 前置事实单源）：任一通道发布/清空即单调递增。
+    /// <para>消费方（幂等键）只读本值；禁各自维护平行代次。</para>
+    /// </summary>
+    public static long Revision => Interlocked.Read(ref _revision);
+
+    private static void BumpRevision() => Interlocked.Increment(ref _revision);
 
     /// <summary>整体替换目录（null ⇒ 清空；换肤/失效的**唯一写入口**）。</summary>
     /// <param name="byKey">容器键 → 槽 → 材质（draw 通道）。</param>
     public static void Set(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
-        => _byKey = byKey ?? EmptyCatalog;
+    {
+        _byKey = byKey ?? EmptyCatalog;
+        BumpRevision();
+    }
 
     /// <summary>整体替换属性通道目录（null ⇒ 清空；唯一写入口）。</summary>
     /// <param name="byKey">容器键 → 槽 → 材质（property 通道，已按能力降级）。</param>
     public static void SetProperty(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)
-        => _byKeyProperty = byKey ?? EmptyCatalog;
+    {
+        _byKeyProperty = byKey ?? EmptyCatalog;
+        BumpRevision();
+    }
 
     /// <summary>整体替换族级属性通道目录（槽 → 材质；唯一写入口）。</summary>
     public static void SetFamilyProperty(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
-        => _familyProperty = bySlot ?? EmptySlots;
+    {
+        _familyProperty = bySlot ?? EmptySlots;
+        BumpRevision();
+    }
 
     /// <summary>整体替换族级绘制通道目录（槽 → 材质；唯一写入口；只放结构宿主等跨容器槽）。</summary>
     public static void SetFamilyDraw(IReadOnlyDictionary<string, ResolvedMaterial>? bySlot)
-        => _familyDraw = bySlot ?? EmptySlots;
+    {
+        _familyDraw = bySlot ?? EmptySlots;
+        BumpRevision();
+    }
 
     /// <summary>按材质槽取族级属性通道材质（未命中 ⇒ null）。</summary>
     public static ResolvedMaterial? FamilyProperty(string? slot)
@@ -71,7 +93,11 @@ public static class SurfaceMaterialCatalog
 
     /// <summary>设置页面底色（唯一写入口）。</summary>
     /// <param name="color">页面底色（null ⇒ 清除）。</param>
-    public static void SetPageBackground(Color? color) => PageBackground = color;
+    public static void SetPageBackground(Color? color)
+    {
+        PageBackground = color;
+        BumpRevision();
+    }
 
     /// <summary>全局回退材质（绘制通道；null ⇒ 无回退，保持纯属性着色）。</summary>
     public static ResolvedMaterial? Global { get; private set; }
@@ -81,16 +107,40 @@ public static class SurfaceMaterialCatalog
 
     /// <summary>设置全局回退材质（唯一写入口；与主机无关）。</summary>
     /// <param name="material">已解析材质（null ⇒ 清除）。</param>
-    public static void SetGlobal(ResolvedMaterial? material) => Global = material;
+    public static void SetGlobal(ResolvedMaterial? material)
+    {
+        Global = material;
+        BumpRevision();
+    }
 
     /// <summary>设置属性通道全局回退材质（唯一写入口）。</summary>
     /// <param name="material">已解析材质（null ⇒ 清除）。</param>
-    public static void SetGlobalProperty(ResolvedMaterial? material) => GlobalProperty = material;
+    public static void SetGlobalProperty(ResolvedMaterial? material)
+    {
+        GlobalProperty = material;
+        BumpRevision();
+    }
 
     /// <summary>按容器键取材质（绘制通道；未命中 ⇒ null）。</summary>
     /// <param name="key">容器键（控件 Id 或容器名）。</param>
     public static IReadOnlyDictionary<string, ResolvedMaterial>? For(string? key)
-        => key is { Length: > 0 } && _byKey.TryGetValue(key, out var materials) ? materials : null;
+    {
+        if (key is not { Length: > 0 }) return null;
+        if (_byKey.TryGetValue(key, out var exact)) return exact;
+
+        // 键空间桥：声明侧容器键是 <c>view:container-key</c>，调用侧偶尔只给容器键。
+        // 只在「唯一后缀命中」时桥接；多视图同后缀 ⇒ 无法判定，返回 null（禁任取一个造成跨视图串材质）。
+        IReadOnlyDictionary<string, ResolvedMaterial>? unique = null;
+        var suffix = ":" + key;
+        foreach (var pair in _byKey)
+        {
+            if (!pair.Key.EndsWith(suffix, StringComparison.Ordinal)) continue;
+            if (unique is not null) return null;
+            unique = pair.Value;
+        }
+
+        return unique;
+    }
 
     /// <summary>按容器键取材质（属性通道；未命中 ⇒ null）。</summary>
     /// <param name="key">容器键（控件 Id 或容器名）。</param>

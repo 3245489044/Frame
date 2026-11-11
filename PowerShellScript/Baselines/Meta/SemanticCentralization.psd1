@@ -4,7 +4,7 @@
     # 2026-09-30 B1 收口：DataStoreDriven ReferenceTypes 降为别名门面。
     Schema = 'gate-baseline-v1'
     Gate   = 'SemanticCentralization'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Meta\Check-SemanticCentralization.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Meta\Check-SemanticCentralization.ps1'
 
     # 零依赖层豁免白名单（零项目引用纯逻辑框架，本地字面量按层内自治常量保留；
     #   与 Check-ReferenceVocabulary 豁免口径一致）。

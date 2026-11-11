@@ -69,36 +69,18 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
     {
         face = null;
         reason = string.Empty;
-        if (!_port.Status.IsReady)
+        if (!CanRender(request, out reason, out var material) || material is null)
         {
-            reason = SurfaceReasonCode.Of(SurfaceReason.PortNotReady);
             return false;
         }
 
-        // 无环境光 ≠ 不可渲染：引擎只画有光帧；无光/仅指针交给 CPU（静态 sheen 兜底，避免冷启动黑卡）。
-        // 保留 ToLight 的零光帧语义给页场等非卡片路径，本判据只作用于卡片后端。
-        if (request.Light is not { HasValue: true })
-        {
-            reason = "light-unavailable";
-            return false;
-        }
-
-        var material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
-                       ?? SurfaceMaterialCatalog.Global;
-        if (material is null)
-        {
-            reason = "material-missing";
-            return false;
-        }
-
-        // 无光 ≠ 不可渲染：泵的 ToLight 会产出零光帧（引擎照常出基底像素）。
         var card = request.Card;
         var cardViewport = request.Viewport.Card(card.BoundsDip);
 
         var frame = SurfaceEngineFramePump.TryFrame(
             cardViewport, material, request.Light,
             request.Budget.Quality.ToString().ToLowerInvariant(), _port,
-            request.Backdrop, request.Facts?.Glass.Spec, _log);
+            request.Backdrop, request.Facts?.Glass.Spec, _log, request.WindowId);
         if (frame is null)
         {
             reason = string.IsNullOrEmpty(SurfaceEngineFramePump.LastReason)
@@ -112,6 +94,38 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
     }
 
     /// <summary>
+    /// 单卡/批量共用的准入判据（唯一实现；两入口不得各写一份）。
+    /// <para>无环境光 ⇒ 本后端不出卡面（交 CPU 静态 sheen 兜底，避免冷启动黑卡）；这不是「引擎不可用」。</para>
+    /// </summary>
+    private bool CanRender(
+        SurfaceBackendRequest request, out string reason, out ResolvedMaterial? material)
+    {
+        reason = string.Empty;
+        material = null;
+        if (!_port.Status.IsReady)
+        {
+            reason = SurfaceReasonCode.Of(SurfaceReason.PortNotReady);
+            return false;
+        }
+
+        if (request.Light is not { HasValue: true })
+        {
+            reason = "light-unavailable";
+            return false;
+        }
+
+        material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
+                   ?? SurfaceMaterialCatalog.Global;
+        if (material is null)
+        {
+            reason = "material-missing";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// 批量产面：逐卡构建作业后**一次**跨边界调用；失败按卡归因（单卡失败不拖垮同批）。
     /// <para>
     /// 调用方必须保证卡间无像素依赖（分层累加器生效时不可批量）。
@@ -120,39 +134,20 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
     public void TryRenderMany(
         IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons)
     {
-        if (!_port.Status.IsReady)
-        {
-            for (var i = 0; i < requests.Count; i++)
-            {
-                faces[i] = null;
-                reasons[i] = SurfaceReasonCode.Of(SurfaceReason.PortNotReady);
-            }
-
-            return;
-        }
-
         var jobs = new SurfaceFrameJob?[requests.Count];
         for (var i = 0; i < requests.Count; i++)
         {
             var request = requests[i];
-            if (request.Light is not { HasValue: true })
+            if (!CanRender(request, out var reason, out var material) || material is null)
             {
-                reasons[i] = "light-unavailable";
-                continue;
-            }
-
-            var material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
-                           ?? SurfaceMaterialCatalog.Global;
-            if (material is null)
-            {
-                reasons[i] = "material-missing";
+                reasons[i] = reason;
                 continue;
             }
 
             jobs[i] = SurfaceEngineFramePump.PrepareFrame(
                 request.Viewport.Card(request.Card.BoundsDip), material, request.Light,
                 request.Budget.Quality.ToString().ToLowerInvariant(), request.Backdrop,
-                request.Facts?.Glass.Spec, _log);
+                request.Facts?.Glass.Spec, _log, request.WindowId);
             if (jobs[i] is null) reasons[i] = "engine-frame-missing";
         }
 

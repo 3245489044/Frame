@@ -2,7 +2,7 @@
     # ===== 图边声明完整性基线（纯数据单源；守卫 = Operation\DSL\Data\Check-GraphDeclarationParity.ps1）=====
     Schema = 'gate-baseline-v1'
     Gate   = 'GraphDeclarationParity'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-GraphDeclarationParity.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-GraphDeclarationParity.ps1'
 
     # 参与图写、必须五字段齐备的边集（声明面 = Config\nodes\reference.ushar）。
     RequiredEdges = @{

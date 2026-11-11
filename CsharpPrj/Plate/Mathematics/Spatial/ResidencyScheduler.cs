@@ -110,24 +110,24 @@ public static class ResidencyScheduler
         foreach (var candidate in resident)
             Merge(residentMap, candidate.Key, candidate.Distance);
 
-        // 1) 进入：期望集中尚未驻留，受每轮预算与总容量约束。
+        // 1) 进入：期望集中尚未驻留，只受每轮预算约束。
+        // 容量不在这里拦：拦了就等于「驻留集满以后永不换血」——容量回收分支（步骤 3）永远够不着，
+        // 而距离阈值通常远大于实际候选域（退出阈 = 可见上限 + 1 chunk），于是新块进不来、旧块不出去。
         var enter = new List<ResidencyCandidate>();
         var deferred = new List<ResidencyCandidate>();
-        int projected = residentMap.Count;
 
         foreach (var candidate in desiredList)
         {
             if (residentMap.ContainsKey(candidate.Key))
                 continue;
 
-            if (enter.Count >= maxEnter || projected >= maxResident)
+            if (enter.Count >= maxEnter)
             {
                 deferred.Add(candidate);
                 continue;
             }
 
             enter.Add(candidate);
-            projected++;
         }
 
         // 2) 保留：期望集内，或已有项仍落在滞后距离内。

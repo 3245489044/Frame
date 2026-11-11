@@ -9,6 +9,10 @@ namespace MathematicalAlgorithms.Spatial;
 /// 不读取世界内容、不持有版本或脏块状态。</para>
 /// <para>垂直候选域不再只枚举眼点所在区块的邻域：同时并入 <c>heightSpan</c> 给出的内容高度带，
 /// 从结构上保证「脚下地表」进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。</para>
+/// <para>候选域<b>定义</b>保持与朝向、配额无关（水平窗 × 内容高度带）：计数与保守渲染域按「整列」
+/// 解析求出，不依赖逐块枚举；逐块枚举只覆盖该列与视锥相交的那一段。列级求交按 6 个半空间的
+/// 「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），区间外的块
+/// 必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
 /// <para>诊断集合按需采集（<c>captureDiagnostics</c>）：热路径只计数量，不分配候选/几何通过坐标表；
 /// 只有取证路径显式要求时才物化集合。两边的计数来自同一次枚举，口径不漂移。</para>
 /// </summary>
@@ -39,6 +43,10 @@ public static class ChunkVisibility
         bool quotaFilled = false;
         float farthestKept = float.PositiveInfinity;
 
+        // 半空间与列无关：每次 Plan 只导出一次，列级求交复用（避免逐列 stackalloc + 拷贝）。
+        Span<Frustum.HalfSpace> planes = stackalloc Frustum.HalfSpace[6];
+        frustum.CopyHalfSpaces(planes);
+
         for (int cx = eyeChunk.X - horizontal; cx <= eyeChunk.X + horizontal; cx++)
         for (int cz = eyeChunk.Z - horizontal; cz <= eyeChunk.Z + horizontal; cz++)
         {
@@ -67,17 +75,45 @@ public static class ChunkVisibility
                 cy1 = eyeChunk.Y + vertical;
             }
 
-            for (int cy = cy0; cy <= cy1; cy++)
-            {
-                // 候选计数与候选集合同源：集合未采集时也只由这同一处自增。
-                var coord = new ChunkCoord(cx, cy, cz);
-                candidateCount++;
-                candidates?.Add(coord);
-                var chunkBounds = coord.Bounds(chunkSize);
-                streamBounds = hasBounds ? Union(streamBounds, chunkBounds) : chunkBounds;
-                hasBounds = true;
+            // 一列内各块包围盒的并集就是该列包围盒：候选计数与保守渲染域按整列解析累加，
+            // 与逐块 Union 逐字节一致，但不产生逐块访问。
+            var columnBounds = new Aabb(
+                minX, ChunkSpace.ChunkOrigin(cy0, chunkSize), minZ,
+                maxX, ChunkSpace.ChunkOrigin(cy1, chunkSize) + chunkSize - 1, maxZ);
+            candidateCount += cy1 - cy0 + 1;
+            streamBounds = hasBounds ? Union(streamBounds, columnBounds) : columnBounds;
+            hasBounds = true;
 
-                // 保守渲染域已累积完（上一行 Union），这里才按配额裁剪视锥测试。
+            // 候选集合是「候选域全集」：取证路径按定义物化整列，热路径不分配。
+            if (candidates != null)
+            {
+                for (int cy = cy0; cy <= cy1; cy++)
+                    candidates.Add(new ChunkCoord(cx, cy, cz));
+            }
+
+            // 保守渲染域已累积完，这里才按配额裁剪视锥测试；该条件在整列上恒定。
+            if (quotaFilled && planarDistance > farthestKept)
+                continue;
+
+            // 整列与视锥不相交 ⇒ 列内所有块都不可能通过，直接跳过。
+            // 这里做列级解析求交，不是对「细高列盒」做保守球测试：块判据说到底也是逐平面
+            // 「最大支撑 ≥ D」，footprint 的 x/z 支撑是常数，沿 Y 只剩单侧界，O(1) 即可解出区间；
+            // 而列盒在 Y 上跨上千厘米时，中心 + 半径会尾数抵消（实测余量只剩 1e-4 cm 时判反）。
+            if (!TryColumnRange(planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop))
+                continue;
+
+            // 区间只保证覆盖（两端各含一个区块余量），精确判定交给逐块 Intersects。
+            int top = Math.Min(cy1, rangeTop);
+            int bottom = Math.Max(cy0, rangeBottom);
+            if (bottom > top)
+                continue;
+
+            for (int cy = bottom; cy <= top; cy++)
+            {
+                var coord = new ChunkCoord(cx, cy, cz);
+                var chunkBounds = coord.Bounds(chunkSize);
+
+                // 配额在列内填满时，同列后续块仍按原口径跳过（保证几何通过集逐帧一致）。
                 if (quotaFilled && planarDistance > farthestKept)
                     continue;
 
@@ -135,6 +171,52 @@ public static class ChunkVisibility
             visibleChunks, streamBounds, candidateCount, visibleBounds, visibleCenters, frustum,
             candidates, admittedChunks, admittedCount);
     }
+
+    /// <summary>
+    /// 一列内可能通过 <see cref="Frustum.Intersects"/> 的竖直块区间（含两端各一个区块余量）。
+    /// <para>逐块判据是 6 个半空间的「最大支撑 ≥ D」；footprint 的 x/z 支撑与 Y 无关，
+    /// 于是每个平面把 Y 约束成单侧界（n.y &gt; 0 给下界、n.y &lt; 0 给上界），求交即区间。</para>
+    /// <para>用 double 累加支撑：列在 Y 上可跨上千厘米，「中心 + 半径」会在大坐标下尾数抵消。</para>
+    /// <para>返回 false 表示整列没有任何块能通过；返回 true 时区间只保证覆盖、不保证精确。</para>
+    /// </summary>
+    private static bool TryColumnRange(
+        Span<Frustum.HalfSpace> planes, int minX, int maxX, int minZ, int maxZ, int chunkSize,
+        out int bottom, out int top)
+    {
+        // 统一以「块底 y」为变量：n.y > 0 时块顶才是真正的约束面，
+        // 用块底给出的下界更严，但两端各放宽一个区块即可覆盖（块高差 S-1 < S）。
+        double lo = double.NegativeInfinity;
+        double hi = double.PositiveInfinity;
+        foreach (ref readonly var plane in planes)
+        {
+            double nx = plane.Normal.X, ny = plane.Normal.Y, nz = plane.Normal.Z;
+            // 与 Intersects 同口径：整数端点外扩半个体素。
+            double support = Math.Max(nx * (minX - 0.5), nx * (maxX + 0.5))
+                           + Math.Max(nz * (minZ - 0.5), nz * (maxZ + 0.5));
+            double rhs = plane.D - support;
+
+            if (Math.Abs(ny) < 1e-9)
+            {
+                if (rhs > 0)
+                {
+                    bottom = top = 0;
+                    return false; // 与 Y 无关：整列在这一侧之外
+                }
+                continue;
+            }
+
+            if (ny > 0) lo = Math.Max(lo, rhs / ny - 0.5);
+            else hi = Math.Min(hi, rhs / ny + 0.5);
+        }
+
+        bottom = BlockOf(lo - chunkSize, chunkSize);
+        top = BlockOf(hi, chunkSize);
+        return true;
+    }
+
+    /// <summary>世界 Y → 区块下标；先夹到可表示范围，±1e9 等价于「无界」。</summary>
+    private static int BlockOf(double y, int chunkSize) =>
+        ChunkSpace.ChunkIndex(ChunkSpace.ToVoxel((float)Math.Clamp(y, -1e9, 1e9)), chunkSize);
 
     private static Aabb Union(in Aabb a, in Aabb b) => new(
         Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),

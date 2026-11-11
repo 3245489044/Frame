@@ -5,7 +5,7 @@
     # 首测 = 2026-10-07（F7 立门；实测命中 5 个端口，均落 NodeProcess.specs）。
     Schema = 'gate-baseline-v1'
     Gate   = 'DualCarrierExclusion'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-DualCarrierExclusion.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-DualCarrierExclusion.ps1'
 
     # 存量僵尸端口集（只减不增；销账后须下调本列表）
     # 2026-10-07：5 处死 script 体已清除（NodeProcess.specs 收敛为纯 delegate）⇒ 归零。

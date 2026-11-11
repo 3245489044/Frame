@@ -14,7 +14,7 @@
     # 2026-10-04 P1-a Share-3（Foundations：StateManagement/FrameworkAbstractions/TreeTraceFramework/ConfigurationModels/ScopeFramework 81 处收编；19 处泛型值类型/?.形式保留）：G1 1737→1692、G2 824→788、G3 383→464。
     Schema  = 'gate-baseline-v1'
     Gate    = 'InitGuards'
-    Source  = 'Frame\PowerShellScript\Operation\DSL\Declarations\Check-InitGuards.ps1'
+    Source  = 'Environment\CentralTest\Tools\Gate\Declarations\Check-InitGuards.ps1'
 
     # `throw new ArgumentNullException(...)` 计数上限（只减不增）。
     ArgumentNullExceptionThrow = @{

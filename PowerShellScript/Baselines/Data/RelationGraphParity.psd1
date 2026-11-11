@@ -2,7 +2,7 @@
     # ===== 关系图三方对账基线（纯数据单源；守卫 = Operation\DSL\Data\Check-RelationGraphParity.ps1）=====
     Schema = 'gate-baseline-v1'
     Gate   = 'RelationGraphParity'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-RelationGraphParity.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-RelationGraphParity.ps1'
 
     # [Mount] 受控字段（声明面 = Config\relations\mounts.ushar；权威词表 = MountStages/MountFamilies/MountPostures）。
     ControlledStage = @{

@@ -3,7 +3,7 @@
     # 判据载体 = 调用点计数（SEP.JudgmentCarrierStructural）；只减不增。
     Schema = 'gate-baseline-v1'
     Gate   = 'StorageWriteEntries'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-StorageWriteEntries.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-StorageWriteEntries.ps1'
 
     # SW1 图库 owner 创建点：唯一 = StorageCoreCompositionRoot（Frame）。
     GraphCoordinatorCreate = @{

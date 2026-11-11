@@ -263,7 +263,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（38 件）
+## Meta（39 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -275,6 +275,7 @@
 | `CardBoundary` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-CardBoundary.ps1` |
 | `ConfigPaths` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-ConfigPaths.ps1` |
 | `ContractRegistry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-ContractRegistry.ps1` |
+| `DanglingRegistration` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DanglingRegistration.ps1` |
 | `DeclarationLayout` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-DeclarationLayout.ps1` |
 | `DeclaredBundle` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DeclaredBundle.ps1` |
 | `FallbackInventory` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FallbackInventory.ps1` |

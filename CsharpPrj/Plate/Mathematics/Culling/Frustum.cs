@@ -79,6 +79,25 @@ public sealed class Frustum
             && _far.Outside(center, ex, ey, ez) is false;
     }
 
+    /// <summary>半空间：内部判据 <c>n·p ≥ D</c>（法线朝内），与 <see cref="Intersects"/> 的 6 个平面同源。</summary>
+    public readonly record struct HalfSpace(Vec3 Normal, float D);
+
+    /// <summary>
+    /// 导出 6 个半空间（左/右/下/上/近/远），供列级解析求交复用，避免在别处重新实现平面构造。
+    /// </summary>
+    public void CopyHalfSpaces(System.Span<HalfSpace> destination)
+    {
+        if (destination.Length < 6)
+            throw new System.ArgumentException("需要至少 6 个槽位", nameof(destination));
+
+        destination[0] = new(_left.Normal, _left.D);
+        destination[1] = new(_right.Normal, _right.D);
+        destination[2] = new(_bottom.Normal, _bottom.D);
+        destination[3] = new(_top.Normal, _top.D);
+        destination[4] = new(_near.Normal, _near.D);
+        destination[5] = new(_far.Normal, _far.D);
+    }
+
     /// <summary>点到视锥中心的距离（供流式排序使用）。</summary>
     public float DistanceTo(in Vec3 point)
     {

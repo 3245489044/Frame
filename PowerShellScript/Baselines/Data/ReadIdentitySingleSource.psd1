@@ -2,7 +2,7 @@
     # ===== 行身份单源守卫基线（纯数据单源；守卫 = Operation\DSL\Data\Check-ReadIdentitySingleSource.ps1）=====
     Schema = 'gate-baseline-v1'
     Gate   = 'ReadIdentitySingleSource'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-ReadIdentitySingleSource.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-ReadIdentitySingleSource.ps1'
 
     # RI1 存储键→物理表映射定义点（单源 = Agent.Contract\NodeDomain\DbStoreKeys）。
     TableMapDefinition = @{

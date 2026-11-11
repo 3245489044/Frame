@@ -2,7 +2,7 @@
     # ===== 图库路径单源基线（纯数据单源；守卫 = Operation\DSL\Data\Check-GraphPathSingleSource.ps1）=====
     Schema = 'gate-baseline-v1'
     Gate   = 'GraphPathSingleSource'
-    Source = 'Frame\PowerShellScript\Operation\DSL\Data\Check-GraphPathSingleSource.ps1'
+    Source = 'Environment\CentralTest\Tools\Gate\Data\Check-GraphPathSingleSource.ps1'
 
     # GP1 图库路径解析函数定义点（唯一 = DatabaseBootstrapper.ResolveGraphLogPath）。
     GraphPathResolveDefinition = @{

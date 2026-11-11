@@ -2861,6 +2861,15 @@
         Note    = '被跟踪文件不得匹配探针命名 __gate_neg_probe__* / *_neg_probe*（夹具混入产品仓 ⇒ exit 2；探针统一由 Gate\New-GateNegativeProbe.ps1 生成）'
     }
 
+    DanglingRegistration = @{
+        Domain  = 'Meta'
+        Args    = @{ Check = $true }
+        Tier    = 'fast'
+        Expect  = 0
+        Carrier = '7 个登记处的键→目标路径（modules.json / BinaryRefs.props / GateRegistry / Gate Spec / Baselines.Source / GateFileIndex / programs.json）+ csproj 名索引'
+        Note    = '登记处读不出来 ⇒ exit 2；读出但目标缺失 ⇒ exit 1 逐条点名。programs.json 消费方在仓外，只报不判；白名单只允许构建期生成类，强制 Reason + RegeneratedBy（脚本须存在）'
+    }
+
     BuildClosure = @{
         Domain  = 'Meta'
         Family  = 'Build'

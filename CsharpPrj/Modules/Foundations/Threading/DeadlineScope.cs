@@ -1,0 +1,74 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+
+namespace Modules.Threading;
+
+/// <summary>
+/// 统一时间预算作用域（U-1）：把「相位 + 预算 + 是否超界 + 超界归因」收敛为一处。
+/// <para>只读 BCL 单调时钟；不创建定时器、不阻塞线程。预算为 0/负 ⇒ 不启用（等价旧行为）。</para>
+/// </summary>
+public readonly struct DeadlineScope : IDisposable
+{
+    private readonly long _startTicks;
+    private readonly long _budgetTicks;
+    private readonly CancellationToken _outer;
+
+    private DeadlineScope(string phase, long startTicks, long budgetTicks, CancellationToken outer)
+    {
+        Phase = phase;
+        _startTicks = startTicks;
+        _budgetTicks = budgetTicks;
+        _outer = outer;
+    }
+
+    /// <summary>相位名（超界归因唯一来源）。</summary>
+    public string Phase { get; }
+
+    /// <summary>预算是否启用（0/负预算 ⇒ false）。</summary>
+    public bool IsActive => _budgetTicks > 0;
+
+    /// <summary>是否已超界（预算耗尽或外部取消）。</summary>
+    public bool Expired
+        => IsActive && (_outer.IsCancellationRequested || Remaining <= TimeSpan.Zero);
+
+    /// <summary>超界相位（未超界 ⇒ null；禁止静默继续）。</summary>
+    public string? ExpiredPhase => Expired ? Phase : null;
+
+    /// <summary>剩余预算（未启用 ⇒ <see cref="TimeSpan.MaxValue"/>）。</summary>
+    public TimeSpan Remaining
+    {
+        get
+        {
+            if (!IsActive) return TimeSpan.MaxValue;
+            var elapsed = Stopwatch.GetTimestamp() - _startTicks;
+            var remaining = _budgetTicks - elapsed;
+            return remaining <= 0
+                ? TimeSpan.Zero
+                : TimeSpan.FromSeconds((double)remaining / Stopwatch.Frequency);
+        }
+    }
+
+    /// <summary>剩余毫秒（未启用 ⇒ <see cref="int.MaxValue"/>）。</summary>
+    public int RemainingMs
+    {
+        get
+        {
+            var remaining = Remaining;
+            if (remaining == TimeSpan.MaxValue) return int.MaxValue;
+            return (int)Math.Min(int.MaxValue, Math.Ceiling(remaining.TotalMilliseconds));
+        }
+    }
+
+    /// <summary>开启一个预算作用域。</summary>
+    /// <param name="phase">相位名（超界时原样归因）。</param>
+    /// <param name="budgetMs">预算毫秒（0/负 ⇒ 不启用）。</param>
+    /// <param name="outer">外部取消令牌（取消视同超界）。</param>
+    public static DeadlineScope Begin(string phase, int budgetMs, CancellationToken outer = default)
+        => new(phase, Stopwatch.GetTimestamp(), Math.Max(0, budgetMs) * (Stopwatch.Frequency / 1000L), outer);
+
+    /// <summary>无资源需释放；保留实现以支持 <c>using</c> 形态。</summary>
+    public void Dispose()
+    {
+    }
+}

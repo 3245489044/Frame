@@ -74,6 +74,8 @@ public static class LevelingSpecLoader
             ? baseDir
             : Path.GetFullPath(rootText!, baseDir);
 
+        var levelTable = ParseLevels(rootNode["levels"], origin);
+
         var rules = new List<LevelRule>();
         var ruleArray = rootNode["rules"] as JsonArray
             ?? throw new FormatException($"分级声明缺 'rules' 数组：{origin}");
@@ -90,10 +92,10 @@ public static class LevelingSpecLoader
             }
 
             var levelText = GetString(obj, "level");
-            if (!LevelFacts.TryParse(levelText, out var level))
+            if (!levelTable.TryGet(levelText, out var level))
             {
                 throw new FormatException(
-                    $"规则 '{id}' 的 level 非法：'{levelText}'（允许：core / semi-core / other）");
+                    $"规则 '{id}' 的 level 非法：'{levelText}'（允许：{string.Join(" / ", levelTable.All.Select(static l => l.Name))}）");
             }
 
             var directory = GetString(obj, "dir");
@@ -128,9 +130,10 @@ public static class LevelingSpecLoader
                     throw new FormatException($"'external' 元素缺 id/file/key：{origin}");
                 }
 
-                if (!LevelFacts.TryParse(GetString(obj, "level"), out var level))
+                if (!levelTable.TryGet(GetString(obj, "level"), out var level))
                 {
-                    throw new FormatException($"'external'（{id}）缺合法 level：{origin}");
+                    throw new FormatException(
+                        $"'external'（{id}）缺合法 level：{origin}（允许：{string.Join(" / ", levelTable.All.Select(static l => l.Name))}）");
                 }
 
                 var fullFile = Path.GetFullPath(file!, root);
@@ -176,7 +179,7 @@ public static class LevelingSpecLoader
             }
         }
 
-        var spec = new LevelSpec(schema, root, rules, policy, externals, origin, waivers);
+        var spec = new LevelSpec(schema, root, rules, policy, externals, origin, waivers, levelTable);
         var issues = LevelSpecValidator.Validate(spec);
         if (issues.Count > 0)
         {
@@ -184,6 +187,54 @@ public static class LevelingSpecLoader
         }
 
         return spec;
+    }
+
+    /// <summary>
+    /// 解析 <c>levels</c>（多层定义）：<c>[{ "name": "...", "rank": N }]</c>。
+    /// <para>未声明 ⇒ <see cref="LevelTable.BuiltIn"/>（core/semi-core/other，向后兼容）。
+    /// 层数不设上限；秩越高越内核（引用方向判据见 <see cref="LevelPolicy"/>）。</para>
+    /// </summary>
+    private static LevelTable ParseLevels(JsonNode? node, string origin)
+    {
+        if (node is null)
+        {
+            return LevelTable.BuiltIn;
+        }
+
+        if (node is not JsonArray array)
+        {
+            throw new FormatException($"'levels' 必须是数组：{origin}");
+        }
+
+        var levels = new List<Level>();
+        foreach (var item in array)
+        {
+            var obj = item as JsonObject
+                ?? throw new FormatException($"'levels' 元素必须是对象：{origin}");
+
+            var name = GetString(obj, "name");
+            var rank = GetInt(obj, "rank");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                throw new FormatException($"'levels' 元素缺 name：{origin}");
+            }
+
+            if (rank is null)
+            {
+                throw new FormatException($"'levels'（{name}）缺 rank：{origin}");
+            }
+
+            levels.Add(new Level(name!, rank.Value));
+        }
+
+        try
+        {
+            return new LevelTable(levels);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new FormatException($"'levels' 非法：{ex.Message}（{origin}）", ex);
+        }
     }
 
     private static LevelPolicy? ParsePolicy(JsonNode? node)
@@ -305,6 +356,7 @@ public static class LevelSpecValidator
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var targets = new Dictionary<string, Level>(StringComparer.OrdinalIgnoreCase);
         var waiverIds = new HashSet<string>(StringComparer.Ordinal);
+        var levels = spec.EffectiveLevels;
 
         foreach (var rule in spec.Rules)
         {
@@ -317,6 +369,13 @@ public static class LevelSpecValidator
             if (!ids.Add(rule.Id))
             {
                 Add(rule.Id, $"规则 id 重复：'{rule.Id}'");
+            }
+
+            if (!levels.Contains(rule.Level))
+            {
+                Add(rule.Id,
+                    $"规则 '{rule.Id}' 的级别 '{LevelFacts.Name(rule.Level)}'（秩 {rule.Level.Rank}）不在声明级别表中"
+                    + $"（允许：{string.Join(" / ", levels.All.Select(static l => l.Name))}）");
             }
 
             var hasDir = !string.IsNullOrWhiteSpace(rule.Directory);

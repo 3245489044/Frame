@@ -30,6 +30,27 @@ public readonly record struct TerrainConstants(
     int NoiseCell8,
     int NoiseCell4)
 {
+    /// <summary>
+    /// 地表高度量子（cm）：<c>GroundY</c> 只取该量子整数倍的值。
+    /// <para><b>唯一声明处</b>：CPU 列高、批量求值、GPU 光线步进都从这一处取值（GPU 侧由
+    /// <c>VoxelInjection</c> 注入同名常量），不允许任何一侧再写一遍。</para>
+    /// <para>取 16 cm 的依据：① 16 = 2⁴，<c>h / q</c> 在 float 中是精确缩放，CPU/GPU 不会因除法
+    /// 舍入在 0.5 边界上分叉；② 地形最细噪声波长为 4 m，16 cm 相当于 25 个采样/波长，仍高于
+    /// Nyquist，但把「每列都是台阶」的过采样压掉两个数量级；③ 与当前 <c>chunkSize=16</c> 的区块
+    /// 竖向尺寸对齐，一个区块的地表最多只剩一层台面。</para>
+    /// <para><b>边界</b>：该项只降低台阶的<b>频次</b>（面数、空间频率），不改变立面的<b>面积占比</b>；
+    /// 它是「性能与混叠修复」，不是「画质修复」——光滑地表需要连续高度表面，见设计文档。</para>
+    /// </summary>
+    public const int SurfaceQuantumCm = 16;
+
+    /// <summary>
+    /// 地表 Y 量化：<c>roundEven(h / q) * q</c>，与 GPU <c>RoundEven(h / SurfaceQuantum) * SurfaceQuantum</c> 同判据。
+    /// <para>银行家舍入（.NET <see cref="MathF.Round(float)"/> 默认 ToEven）是两侧一致的硬约束，
+    /// 由 <c>KernelSelfTest</c> 的 HLSL 文本断言与 <c>Mathematics.Parity</c> 的逐点断言共同守住。</para>
+    /// </summary>
+    public static int QuantizeGroundYCm(float heightCm) =>
+        (int)MathF.Round(heightCm / SurfaceQuantumCm) * SurfaceQuantumCm;
+
     public static TerrainConstants From(in TerrainProfile profile, int unitsPerMeter)
     {
         if (unitsPerMeter <= 0)
@@ -183,8 +204,8 @@ public sealed class TerrainHeightModel
         return HeightFormula.Evaluate(_constants, _biomes.Biomes, sample, noise);
     }
 
-    /// <summary>地表 Y（cm，四舍六入五取偶，与 GPU RoundEven 对齐）。</summary>
-    public int GroundYCm(int x, int z) => (int)MathF.Round(HeightCm(x, z));
+    /// <summary>地表 Y（cm，量化到 <see cref="TerrainConstants.SurfaceQuantumCm"/>，四舍六入五取偶，与 GPU RoundEven 同判据）。</summary>
+    public int GroundYCm(int x, int z) => TerrainConstants.QuantizeGroundYCm(HeightCm(x, z));
 
     /// <summary>单格高度带判定：判据顺序与迁移前 <c>VoxelTerrainGen.Generate</c> 完全一致。</summary>
     public TerrainBand Band(int x, int y, int z) => Band(y, GroundYCm(x, z));

@@ -29,7 +29,6 @@ public enum ManualGuardOutcome
 public readonly record struct AuthorityDiagnostics(
     int DamageAvoidedCount,
     int DamageTakenCount,
-    bool ManualGuardApplied,
     ManualGuardOutcome ManualGuardOutcome,
     RuleId? LastMatchedRule,
     RuleAction LastAction,

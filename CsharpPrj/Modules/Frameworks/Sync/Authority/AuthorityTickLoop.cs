@@ -101,26 +101,8 @@ public sealed class AuthorityTickLoop : IAuthorityDiagnostics
     /// <summary>最近一个决策 tick 求值到的可见前摇线索。</summary>
     public TelegraphCue Telegraph => _state.Telegraph;
 
-    /// <summary>最近一个决策 tick 命中的规则槽；未命中为 null。</summary>
-    public RuleId? LastMatchedRule => _state.LastMatchedRule;
-
-    /// <summary>最近一个决策 tick 执行的动作。</summary>
-    public RuleAction LastAction => _state.LastAction;
-
     /// <summary>最近一个决策 tick 短路后实际求值的规则条数（<see cref="SyncObserver.OnTickEvaluated"/> 的入参）。</summary>
     public int LastEvaluatedRuleCount => _state.LastEvaluatedRuleCount;
-
-    /// <summary>硬直结束 tick（含）；0 = 无硬直。</summary>
-    public long StunUntilTick => _state.StunUntilTick;
-
-    /// <summary>后撤保持结束 tick（含）；0 = 未后撤。</summary>
-    public long RetreatUntilTick => _state.RetreatUntilTick;
-
-    /// <summary>保护免伤次数（剧本与摘要用，不是指标 id）。</summary>
-    public int DamageAvoidedCount => _state.DamageAvoidedCount;
-
-    /// <summary>实际挨打次数（剧本与摘要用，不是指标 id）。</summary>
-    public int DamageTakenCount => _state.DamageTakenCount;
 
     /// <summary>投影对外可见的 <c>GuardUntilTick</c>：0 = 无窗口。</summary>
     public long VisibleGuardUntilTick => _state.Guard.VisibleUntilTick;
@@ -149,7 +131,6 @@ public sealed class AuthorityTickLoop : IAuthorityDiagnostics
         return new AuthorityDiagnostics(
             _state.DamageAvoidedCount,
             _state.DamageTakenCount,
-            _state.ManualGuardApplied,
             _state.ManualGuardOutcome,
             _state.LastMatchedRule,
             _state.LastAction,

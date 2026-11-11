@@ -161,11 +161,13 @@
 | `BuildTargetMap` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildTargetMap.ps1` |
 | `DistributionIncrement` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-DistributionIncrement.ps1` |
 
-## Constraint（19 件）
+## Constraint（23 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `CF-T-01-LevelingStatic` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-T-01-LevelingStatic.ps1` |
+| `CF-T-02-PathKeyIntegrity` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-T-02-PathKeyIntegrity.ps1` |
+| `CF-T-03-RegistryKeySweep` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-T-03-RegistryKeySweep.ps1` |
 | `CF-W-01-DeclarationNoImplRef` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-01-DeclarationNoImplRef.ps1` |
 | `CF-W-02-DeclarationSurfaceClosed` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-02-DeclarationSurfaceClosed.ps1` |
 | `CF-W-03-ImplNoMutableConfigRef` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-03-ImplNoMutableConfigRef.ps1` |
@@ -183,6 +185,8 @@
 | `CF-W-17-NoStaticLedger` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-17-NoStaticLedger.ps1` |
 | `CF-W-18-ProduceConsumed` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-18-ProduceConsumed.ps1` |
 | `CF-W-19-NoLocalPlaceholder` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-19-NoLocalPlaceholder.ps1` |
+| `CrossModuleGuardSelfTest` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-CrossModuleGuardSelfTest.ps1` |
+| `FrontEndDrivenRenderingBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-FrontEndDrivenRenderingBoundary.ps1` |
 | `LayoutTextFit` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-LayoutTextFit.ps1` |
 
 ## Data（29 件）
@@ -259,7 +263,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（37 件）
+## Meta（38 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -284,6 +288,7 @@
 | `LaunchExitCodes` | fast | 0 | Launch | Consistency | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchExitCodes.ps1` |
 | `LaunchSmoke` | fast | 0 | Launch | Closure | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchSmoke.ps1` |
 | `LaunchTrace` | fast | 0 | Launch | Consistency | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchTrace.ps1` |
+| `NoProbeArtifacts` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-NoProbeArtifacts.ps1` |
 | `OperationLayerIsolation` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-OperationLayerIsolation.ps1` |
 | `PrjBridgeDecoupling` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-BridgeDecoupling.ps1` |
 | `ProjectReferences` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-ProjectReferences.ps1` |

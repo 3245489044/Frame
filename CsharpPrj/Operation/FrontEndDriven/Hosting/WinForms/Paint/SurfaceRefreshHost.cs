@@ -145,6 +145,8 @@ internal sealed class SurfaceRefreshHost
         }
         // Ensure 返回 null 表示宿主确实没起来（原因已由 RecordEnsureFailure 记录）：
         // 旧实现忽略返回值仍返回 true ⇒ 上层把「未解析」当成「已解析」，控件永久失帧且无后续重试。
+        // 底色的唯一真源落到窗口根：此后所有未声明控件继承页底色，实际像素与合成基准同源。
+        SurfaceHostCompositor.EnsurePageBackground(form);
         var host = Ensure(form);
         if (host is null)
         {

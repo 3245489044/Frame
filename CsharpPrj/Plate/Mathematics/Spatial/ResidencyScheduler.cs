@@ -53,6 +53,23 @@ public sealed class ResidencyPlan
 /// </summary>
 public static class ResidencyScheduler
 {
+    /// <summary>
+    /// 退出滞回的量化余量（chunk 数）：进入用 <c>enterDistance</c>（可见性上限），退出用
+    /// <c>enterDistance + ExitHysteresisChunks × chunkSize</c>。
+    /// <para><b>为什么是 1 chunk</b>：驻留集合本身以 chunk 为量化单位，块心距离的最小可分辨变化就是一个
+    /// chunk；同时 60fps 下 20 m/s 相机的单帧位移约 33 cm，与默认 chunk=32 cm 同量级——1 chunk 的余量
+    /// 恰好覆盖单帧位移上界。余量小于 1 chunk 时，轴向相邻块心相距 1 chunk、对角 1.73 chunk，
+    /// 边界块会随逐帧距离抖动反复进/出，重建网格比复用贵得多。</para>
+    /// </summary>
+    public const int ExitHysteresisChunks = 1;
+
+    /// <summary>
+    /// 退出阈值 = 进入阈值 + 滞回余量（纯函数）。进入阈值由可见性上限给出，因此进入/退出天然是两档阈值。
+    /// <para>≤ 0 的进入阈值表示「不限」，此时保持不限，不额外制造滞回。</para>
+    /// </summary>
+    public static float ExitDistanceThreshold(float enterDistance, int chunkSize)
+        => enterDistance <= 0f || chunkSize <= 0 ? enterDistance : enterDistance + ExitHysteresisChunks * chunkSize;
+
     public static ResidencyPlan Plan(
         IReadOnlyList<ResidencyCandidate> desired,
         IReadOnlyList<ResidencyCandidate> resident,

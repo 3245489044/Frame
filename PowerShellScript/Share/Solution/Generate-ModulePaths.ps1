@@ -130,16 +130,32 @@ foreach ($e in $entries) {
 }
 Write-Host "  根目录 $($roots.PSObject.Properties.Name.Count) 个，模块 $($projects.PSObject.Properties.Name.Count) 个，属性名唯一" -ForegroundColor Gray
 
-# --- 校验清单与磁盘一致 ---
-$missing = @()
+# --- 校验清单与磁盘一致（死项逐条点名：工程名 / 登记路径 / 期望绝对路径） ---
+$deadEntries = @()
 foreach ($proj in $projects.PSObject.Properties) {
     $full = Join-Path $csharpPrj $proj.Value
-    if (-not (Test-Path $full)) { $missing += $proj.Value }
+    if (-not (Test-Path -LiteralPath $full)) {
+        $deadEntries += [PSCustomObject]@{
+            Name = $proj.Name
+            Rel  = $proj.Value
+            Full = $full
+        }
+    }
 }
-if ($missing.Count -gt 0) {
-    Write-Host "  [错误] modules.json 指向不存在的项目 ($($missing.Count) 个):" -ForegroundColor Red
-    $missing | ForEach-Object { Write-Host "      $_" -ForegroundColor Red }
-    Write-Host "  请运行 Test-ProjectReferences.ps1 -SyncManifest 重新同步清单" -ForegroundColor Yellow
+if ($deadEntries.Count -gt 0) {
+    Write-Host "  [错误] modules.json 存在死项：登记的工程在磁盘上不存在（$($deadEntries.Count) 条）" -ForegroundColor Red
+    Write-Host "         manifest: $ManifestFile" -ForegroundColor DarkGray
+    $i = 0
+    foreach ($d in $deadEntries) {
+        $i++
+        Write-Host ("    [DEAD-ENTRY {0}] projects.{1}" -f $i, $d.Name) -ForegroundColor Red
+        Write-Host ("        登记路径: {0}" -f $d.Rel) -ForegroundColor Red
+        Write-Host ("        期望位置: {0}" -f $d.Full) -ForegroundColor DarkGray
+    }
+    Write-Host "  处置（二选一）:" -ForegroundColor Yellow
+    Write-Host "    · 工程已删 ⇒ 从 $ManifestFile 的 projects 节点删除对应条目（提交信息注明删除该工程的提交）" -ForegroundColor Yellow
+    Write-Host "    · 路径改名/移动 ⇒ 运行 Test-ProjectReferences.ps1 -SyncManifest 从磁盘重算" -ForegroundColor Yellow
+    Write-Host "  未写入任何产物（exit 1）。" -ForegroundColor Yellow
     exit 1
 }
 Write-Host "  清单与磁盘一致" -ForegroundColor Green

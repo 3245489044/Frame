@@ -25,6 +25,8 @@ public sealed record LevelRule(
 /// <summary>
 /// 分级声明（<c>leveling.json</c> 的强类型视图）—— **唯一**级别真源。
 /// <para><see cref="Root"/> 是所有相对路径的解析基准（通常 = 仓库根）。</para>
+/// <para><see cref="Levels"/> 是**多层定义**（可选）：未声明 ⇒ <see cref="LevelTable.BuiltIn"/>（core/semi-core/other）。
+/// 声明后，规则与 external 的 <c>level</c> 必须取自该表（禁隐式新增级别名）。</para>
 /// <para><see cref="External"/> 只是**续读**既有登记表（如 ConstraintWall.settings.psd1），
 /// 不复制其内容：外部表仍是那份目录清单的唯一作者。</para>
 /// </summary>
@@ -35,13 +37,17 @@ public sealed record LevelSpec(
     LevelPolicy? Policy = null,
     IReadOnlyList<ExternalRegistry>? External = null,
     string? Origin = null,
-    IReadOnlyList<ReferenceWaiver>? Waivers = null)
+    IReadOnlyList<ReferenceWaiver>? Waivers = null,
+    LevelTable? Levels = null)
 {
     /// <summary>唯一受支持的声明 schema。</summary>
     public const string SupportedSchema = "leveling-spec-v1";
 
     /// <summary>生效策略（未声明时用 fail-closed 默认）。</summary>
     public LevelPolicy EffectivePolicy => Policy ?? LevelPolicy.Default;
+
+    /// <summary>生效级别表（未声明 <c>levels</c> 时用内置三级）。</summary>
+    public LevelTable EffectiveLevels => Levels ?? LevelTable.BuiltIn;
 
     /// <summary>外部登记表引用（空集合而非 null，便于遍历）。</summary>
     public IReadOnlyList<ExternalRegistry> ExternalRegistries => External ?? Array.Empty<ExternalRegistry>();

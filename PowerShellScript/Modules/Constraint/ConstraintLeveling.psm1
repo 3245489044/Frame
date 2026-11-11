@@ -24,11 +24,12 @@ $script:LevelRanks = @{
 }
 
 function Get-ConstraintLevelRank {
-    param([string]$Level)
+    param([string]$Level, [hashtable]$Ranks = $null)
     if ([string]::IsNullOrWhiteSpace($Level)) { return -1 }
     $key = $Level.Trim().ToLowerInvariant()
-    if (-not $script:LevelRanks.ContainsKey($key)) { return -1 }
-    return [int]$script:LevelRanks[$key]
+    $table = if ($null -ne $Ranks) { $Ranks } else { $script:LevelRanks }
+    if (-not $table.ContainsKey($key)) { return -1 }
+    return [int]$table[$key]
 }
 
 function ConvertTo-ConstraintLevelPath {
@@ -134,6 +135,25 @@ function Get-ConstraintLevelingSpec {
                     elseif ([System.IO.Path]::IsPathRooted($rootText)) { [System.IO.Path]::GetFullPath($rootText) }
                     else { [System.IO.Path]::GetFullPath((Join-Path $baseDir $rootText)) }
 
+    # 多层定义：levels（可选）。未声明 ⇒ 内置三级（core=2 / semi-core=1 / other=0）。
+    $ranks = @{}
+    $hasLevels = ($null -ne $json) -and (@($json.PSObject.Properties.Name) -contains 'levels')
+    if ($hasLevels) {
+        foreach ($lv in @($json.levels)) {
+            $name = [string]$lv.name
+            if ([string]::IsNullOrWhiteSpace($name)) { throw "级别定义缺 name：$full" }
+            $rankProp = @($lv.PSObject.Properties.Name) -contains 'rank'
+            if (-not $rankProp -or $null -eq $lv.rank) { throw "级别 '$name' 缺 rank：$full" }
+            $key = $name.Trim().ToLowerInvariant()
+            if ($ranks.ContainsKey($key)) { throw "级别名重复：'$name'（$full）" }
+            $ranks[$key] = [int]$lv.rank
+        }
+        if ($ranks.Count -eq 0) { throw "'levels' 不能为空数组（至少一层）：$full" }
+    }
+    else {
+        $ranks = @{ 'core' = 2; 'semi-core' = 1; 'other' = 0 }
+    }
+
     $rules = New-Object System.Collections.Generic.List[object]
     foreach ($r in @($json.rules)) {
         $prop = { param($n) if (@($r.PSObject.Properties.Name) -contains $n) { return [string]$r.$n } else { return '' } }
@@ -142,10 +162,15 @@ function Get-ConstraintLevelingSpec {
         if ($hasDir -eq $hasGlob) { throw "规则 '$(& $prop 'id')' 必须且只能声明 'dir' 或 'glob' 之一：$full" }
         $target = if ($hasDir) { & $prop 'dir' } else { & $prop 'glob' }
         $target = ConvertTo-ConstraintLevelPath $target
+        $levelText = & $prop 'level'
+        $rank = Get-ConstraintLevelRank $levelText -Ranks $ranks
+        if ($rank -lt 0) {
+            throw "规则 '$(& $prop 'id')' 的 level 非法：'$levelText'（允许：$($ranks.Keys -join ' / ')）：$full"
+        }
         $rules.Add([pscustomobject]@{
             Id     = (& $prop 'id')
-            Level  = (& $prop 'level').Trim().ToLowerInvariant()
-            Rank   = (Get-ConstraintLevelRank (& $prop 'level'))
+            Level  = $levelText.Trim().ToLowerInvariant()
+            Rank   = $rank
             Kind   = if ($hasDir) { 'dir' } else { 'glob' }
             Target = $target
             Score  = (Get-ConstraintLevelLiteralScore $target)
@@ -163,8 +188,8 @@ function Get-ConstraintLevelingSpec {
         if ([string]::IsNullOrWhiteSpace($extId) -or [string]::IsNullOrWhiteSpace($fileRel) -or [string]::IsNullOrWhiteSpace($key)) {
             throw "'external' 元素缺 id/file/key：$full"
         }
-        $rank = Get-ConstraintLevelRank (& $eProp 'level')
-        if ($rank -lt 0) { throw "'external'（$extId）缺合法 level：$full" }
+        $rank = Get-ConstraintLevelRank (& $eProp 'level') -Ranks $ranks
+        if ($rank -lt 0) { throw "'external'（$extId）缺合法 level：$full（允许：$($ranks.Keys -join ' / ')）" }
 
         $fileFull = Join-Path $declaredRoot ($fileRel -replace '/', '\')
         $values = Read-ConstraintLevelWallArray -Path $fileFull -Key $key
@@ -212,6 +237,7 @@ function Get-ConstraintLevelingSpec {
         Externals = $externals.ToArray()
         Waivers   = $waivers.ToArray()
         Policy    = $json.policy
+        Ranks     = $ranks
     }
 }
 
@@ -225,6 +251,7 @@ function Resolve-ConstraintLevel {
         [Parameter(Mandatory = $true)][string]$Path
     )
     $rel = ConvertTo-ConstraintLevelPath $Path
+    $specRanks = if (@($Spec.PSObject.Properties.Name) -contains 'Ranks') { $Spec.Ranks } else { $null }
     $best = -1
     $hits = New-Object System.Collections.Generic.List[object]
     foreach ($rule in $Spec.Rules) {
@@ -254,7 +281,7 @@ function Resolve-ConstraintLevel {
     $levels = @($hits | ForEach-Object { $_.Level } | Sort-Object -Unique)
     return [pscustomobject]@{
         Level     = $levels[0]
-        Rank      = (Get-ConstraintLevelRank $levels[0])
+        Rank      = (Get-ConstraintLevelRank $levels[0] -Ranks $specRanks)
         RuleId    = ($hits | ForEach-Object { $_.Id }) -join '|'
         Ambiguous = ($levels.Count -gt 1)
         Hits      = $hits.ToArray()
@@ -277,7 +304,10 @@ function Test-ConstraintLevelingDeclaration {
         if ([string]::IsNullOrWhiteSpace($rule.Id)) { $issues.Add('(rules) 存在空 id 规则'); continue }
         if ($byId.ContainsKey($rule.Id)) { $issues.Add("规则 id 重复：'$($rule.Id)'") } else { $byId[$rule.Id] = $rule }
 
-        if ($rule.Rank -lt 0) { $issues.Add("规则 '$($rule.Id)' 的 level 非法（core / semi-core / other）") }
+        if ($rule.Rank -lt 0) {
+            $allowed = if (@($Spec.PSObject.Properties.Name) -contains 'Ranks') { $Spec.Ranks.Keys -join ' / ' } else { 'core / semi-core / other' }
+            $issues.Add("规则 '$($rule.Id)' 的 level 非法（允许：$allowed）")
+        }
 
         $key = '{0}:{1}' -f $rule.Kind, $rule.Target
         if ($byTarget.ContainsKey($key) -and $byTarget[$key] -ne $rule.Level) {
@@ -377,6 +407,7 @@ function Get-ConstraintLevelingUsingEdges {
         [string]$RelativeBase = 'Projects/Plug/Agent'
     )
     $files = Get-ConstraintLevelingFiles -Spec $Spec -RelativeBase $RelativeBase -Filter @('*.cs')
+    $specRanks = if (@($Spec.PSObject.Properties.Name) -contains 'Ranks') { $Spec.Ranks } else { $null }
 
     $nsIndex = @{}
     $fileUsings = @{}
@@ -414,7 +445,7 @@ function Get-ConstraintLevelingUsingEdges {
             $targetLevels = @($targetDirs | ForEach-Object { (Resolve-ConstraintLevel -Spec $Spec -Path $_).Level } | Sort-Object -Unique)
             $ambiguous = ($targetLevels.Count -gt 1)
             $worst = $targetLevels[0]
-            $worstRank = Get-ConstraintLevelRank $worst
+            $worstRank = Get-ConstraintLevelRank $worst -Ranks $specRanks
             if ($worstRank -lt 0) { continue }
             if ($from.Rank -le $worstRank) { continue }
             $edges.Add([pscustomobject]@{

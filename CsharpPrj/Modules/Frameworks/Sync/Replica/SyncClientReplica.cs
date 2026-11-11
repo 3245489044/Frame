@@ -114,25 +114,33 @@ public sealed class SyncClientReplica : ISyncReplica
     }
 
     /// <inheritdoc />
-    public void EnqueueCommand(TakeoverCommand command)
+    public void EnqueueCommand(TakeoverCommand command) => _ = TryEnqueueCommand(command);
+
+    /// <summary>
+    /// 入队一条接管命令并返回本地窗口闸门的判定结果。
+    /// <para>返回 <see cref="TakeoverSubmitOutcome.Accepted"/> 只表示<b>已通过本地窗口</b>并发出，
+    /// 不表示权威端已接受；权威裁决结果只由后续快照/诊断端口给出。</para>
+    /// </summary>
+    public TakeoverSubmitOutcome TryEnqueueCommand(TakeoverCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
 
         if (!_connected)
         {
             _observer.OnInputRejected(RejectReason.Malformed);
-            return;
+            return TakeoverSubmitOutcome.RejectedNoTimeBase;
         }
 
         TakeoverSubmitOutcome outcome = _gate.TrySubmit(Applied, command.TargetTick, command.CommandId);
         if (outcome != TakeoverSubmitOutcome.Accepted)
         {
             _observer.OnInputRejected(MapReason(outcome));
-            return;
+            return outcome;
         }
 
         // 队列满不阻塞、不重试（MVP 用 sync.queueDepth 观测，不在协议层补偿）。
         _ = _transport.Send(SyncMessageKind.TakeoverCommand, command);
+        return outcome;
     }
 
     private static RejectReason MapReason(TakeoverSubmitOutcome outcome) => outcome switch

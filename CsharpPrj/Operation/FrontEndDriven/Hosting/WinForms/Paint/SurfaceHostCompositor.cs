@@ -42,6 +42,24 @@ public static class SurfaceHostCompositor
     internal static bool IsUnstyled(Color background)
         => background.IsEmpty || background.ToArgb() == SystemColors.Control.ToArgb();
 
+    /// <summary>
+    /// 把页面底色落到窗口根（**底色唯一真源** = <see cref="SkinMaterialCatalog.PageBackground"/>）。
+    /// <para>WinForms 的 <see cref="Control.BackColor"/> 对未声明控件沿父链继承，因此只改根窗体即可让
+    /// 「实际像素」与 <see cref="OpaqueBehind"/> 的合成基准同为页底色；否则未上色的面板会画成
+    /// <see cref="SystemColors.Control"/>，而玻璃面按页底色预合成，同屏出现两套底色。
+    /// 已显式上色的窗体（含测试台）保持声明优先；幂等。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static void EnsurePageBackground(Form form)
+    {
+        if (SkinMaterialCatalog.PageBackground is not { } page) return;
+        if (!IsUnstyled(form.BackColor)) return;
+
+        var argb = Color.FromArgb(255, page.R, page.G, page.B).ToArgb();
+        if (form.BackColor.ToArgb() != argb)
+            form.BackColor = Color.FromArgb(argb);
+    }
+
     /// <summary>材质 → 不透明合成面（无 fill/gradient ⇒ false）。</summary>
     /// <param name="control">目标控件（提供父链底色）。</param>
     /// <param name="material">已解析材质。</param>

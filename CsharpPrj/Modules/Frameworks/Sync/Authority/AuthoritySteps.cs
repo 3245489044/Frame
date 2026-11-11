@@ -15,7 +15,6 @@ internal static class AuthoritySteps
     public static void ApplyTakeovers(in TickInputs input, ref AuthorityState state, ref TickScratch scratch)
     {
         long tick = input.Tick;
-        state.ManualGuardApplied = false;
         state.ManualGuardOutcome = ManualGuardOutcome.None;
 
         List<PendingTakeover> due = scratch.Due;
@@ -62,7 +61,6 @@ internal static class AuthoritySteps
                 }
 
                 state.Guard.Open(tick, SyncProtocol.GuardWindowTicks, penaltyOnMiss: true);
-                state.ManualGuardApplied = true;
                 state.ManualGuardOutcome = ManualGuardOutcome.Applied;
                 guardApplied = true;
                 continue;

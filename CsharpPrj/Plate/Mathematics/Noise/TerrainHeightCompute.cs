@@ -17,7 +17,7 @@ namespace MathematicalAlgorithms.Noise;
 ///   <item>插值：<c>a = h00 + (h10-h00)*u; b = h01 + (h11-h01)*u; r = a + (b-a)*v</c>（同序）。</item>
 ///   <item>三倍频叠加：<c>0.62f*A + 0.28f*B + 0.10f*C</c>（左结合，不重排）。</item>
 ///   <item>高度公式：无群系 <c>HeightOffset + noise*HeightScale</c>；有群系走 <see cref="HeightFormula.Evaluate"/>。</item>
-///   <item>取整：<c>(int)MathF.Round(...)</c>（银行家舍入，不改 <c>Math.Round(double)</c>）。</item>
+///   <item>取整：<see cref="TerrainConstants.QuantizeGroundYCm"/>（唯一实现，银行家舍入，与 GPU 同判据）。</item>
 /// </list>
 ///
 /// <para><b>改变的东西（只减少重复计算，不改变数值）：</b></para>
@@ -92,7 +92,7 @@ public sealed class TerrainHeightBatchEvaluator
             FillHeightTile(rect, cursor.Current, dst, scratch, samples);
     }
 
-    /// <summary>批量求 <c>GroundYCm</c>：先批量高度，再逐点 <c>(int)MathF.Round</c>（与单点逐位一致）。</summary>
+    /// <summary>批量求 <c>GroundYCm</c>：先批量高度，再逐点走 <see cref="TerrainConstants.QuantizeGroundYCm"/>（与单点逐位一致）。</summary>
     public void FillGroundYCm(GridRect rect, Span<int> dst)
     {
         if (rect.IsEmpty)
@@ -104,7 +104,7 @@ public sealed class TerrainHeightBatchEvaluator
         FillHeightCm(rect, heights);
 
         for (int i = 0; i < rect.Count; i++)
-            dst[i] = (int)MathF.Round(heights[i]);
+            dst[i] = TerrainConstants.QuantizeGroundYCm(heights[i]);
     }
 
     /// <summary>
@@ -200,7 +200,7 @@ public sealed class TerrainHeightBatchEvaluator
                               0.28f * StridedOctave(1, cxOf, uOf, corners, nxCell, czRow, vRow, i) +
                               0.10f * StridedOctave(2, cxOf, uOf, corners, nxCell, czRow, vRow, i);
 
-                int ground = (int)MathF.Round(HeightCmFromNoise(noise, samples, j * nx + i));
+                int ground = TerrainConstants.QuantizeGroundYCm(HeightCmFromNoise(noise, samples, j * nx + i));
                 if (ground < minGround) minGround = ground;
                 if (ground > maxGround) maxGround = ground;
             }

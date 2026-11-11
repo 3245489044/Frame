@@ -42,6 +42,9 @@ public static class WinFormsPropertyProjector
         reason = null;
         if (control is null || material is null) { reason = "no-material"; return false; }
 
+        // 对齐是属性面契约的一部分：即使材质无实心底（透明标签）也必须落，故先于底色判定。
+        ApplyTextAlignment(control);
+
         if (!TryGetOpaqueBase(control, material, out var baseArgb))
         {
             reason = "no-opaque-base";
@@ -100,6 +103,37 @@ public static class WinFormsPropertyProjector
     }
 
     /// <summary>
+    /// 文字对齐契约（**唯一实现**）：垂直居中，水平保持控件既有声明（Top*/Bottom* 只改纵向）。
+    /// <para>单行 <see cref="TextBoxBase"/> 没有垂直对齐属性，强行改 <c>TextAlign</c> 只会伪造水平位移，
+    /// 故保持原样（该类控件的「文字贴顶」是平台能力缺口，不在本契约伪造范围内）。</para>
+    /// </summary>
+    private static void ApplyTextAlignment(Control control)
+    {
+        if (control is TextBoxBase) return;
+
+        switch (control)
+        {
+            // LinkLabel 派生自 Label，同一分支已覆盖。
+            case Label label:
+                label.TextAlign = VerticalCenterOf(label.TextAlign);
+                break;
+            case ButtonBase button:
+                button.TextAlign = VerticalCenterOf(button.TextAlign);
+                break;
+        }
+    }
+
+    /// <summary>保持水平档位、纵向收敛到 Center。</summary>
+    private static ContentAlignment VerticalCenterOf(ContentAlignment alignment) => alignment switch
+    {
+        ContentAlignment.TopLeft or ContentAlignment.MiddleLeft or ContentAlignment.BottomLeft
+            => ContentAlignment.MiddleLeft,
+        ContentAlignment.TopRight or ContentAlignment.MiddleRight or ContentAlignment.BottomRight
+            => ContentAlignment.MiddleRight,
+        _ => ContentAlignment.MiddleCenter,
+    };
+
+    /// <summary>
     /// 按钮统一规格（P1-6）：Flat + BorderSize=0 + 居中 + Padding(8,0) + 不画视觉样式背景；
     /// hover/pressed 取材质底色 ±8%，最小高度 24 DIP。幂等，属性应用可重复调用。
     /// </summary>
@@ -112,7 +146,6 @@ public static class WinFormsPropertyProjector
         }
 
         button.FlatAppearance.BorderSize = SurfaceButtonSpec.BorderSize;
-        button.TextAlign = ContentAlignment.MiddleCenter;
         button.Padding = new Padding(SurfaceButtonSpec.PaddingXDip, 0, SurfaceButtonSpec.PaddingXDip, 0);
         button.UseVisualStyleBackColor = false;
         button.FlatAppearance.MouseOverBackColor = ControlPaint.Light(baseColor, SurfaceButtonSpec.HoverLighten);

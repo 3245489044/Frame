@@ -2852,6 +2852,15 @@
         Note    = 'L1 配置层必备 / L2 自包含 props 必须 Import 生成件 / L3 扁平层允许 0 / L4 正对照'
     }
 
+    NoProbeArtifacts = @{
+        Domain  = 'Meta'
+        Args    = @{ Check = $true }
+        Tier    = 'fast'
+        Expect  = 0
+        Carrier = 'git ls-files 索引清单（被跟踪文件名）+ 模式负对照'
+        Note    = '被跟踪文件不得匹配探针命名 __gate_neg_probe__* / *_neg_probe*（夹具混入产品仓 ⇒ exit 2；探针统一由 Gate\New-GateNegativeProbe.ps1 生成）'
+    }
+
     BuildClosure = @{
         Domain  = 'Meta'
         Family  = 'Build'

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using ContractFramework.Codes;
 
 namespace Share.SurfacePaint.Materials;
 
@@ -50,6 +51,24 @@ public enum SurfaceGapKind
 /// <summary>材质缺口分类器（纯函数；判据载体 = 计数与键命中结果等结构事实）。</summary>
 public static class SurfaceMaterialGap
 {
+    /// <summary>
+    /// 缺口受控码集（**唯一码表**）：<see cref="Code"/> 的输出必须在本表登记。
+    /// <para>未登记（新增枚举却忘记登记）⇒ <see cref="Code"/> 抛，不再静默写 <c>unknown</c>。</para>
+    /// </summary>
+    public static readonly CodeSet Codes = new(
+        "surface-gap",
+        "declared",
+        "family-slot",
+        "catalog",
+        "not-applicable-property",
+        "catalog-not-ready",
+        "key-namespace-mismatch",
+        "no-background-slot",
+        "plan-slot-absent",
+        "slot-material-absent",
+        "edge-source-missing",
+        "page-plane-face");
+
     /// <summary>分类：按「声明 → 族槽 → 目录 → 通道」的固定段序求值，首命中即返回。</summary>
     /// <param name="declaredHit">声明面是否命中。</param>
     /// <param name="familySlotHit">族槽是否命中。</param>
@@ -76,9 +95,9 @@ public static class SurfaceMaterialGap
         return catalogCount == 0 ? SurfaceGapKind.CatalogNotReady : SurfaceGapKind.KeyNamespaceMismatch;
     }
 
-    /// <summary>受控码（日志 <c>gap=</c> 字段与断言读同一拼写）。</summary>
+    /// <summary>受控码（日志 <c>gap=</c> 字段与断言读同一拼写；未登记 ⇒ 抛）。</summary>
     /// <param name="kind">缺口种类。</param>
-    public static string Code(SurfaceGapKind kind) => kind switch
+    public static string Code(SurfaceGapKind kind) => Codes.Require(kind switch
     {
         SurfaceGapKind.ResolvedDeclared => "declared",
         SurfaceGapKind.ResolvedFamilySlot => "family-slot",
@@ -91,8 +110,8 @@ public static class SurfaceMaterialGap
         SurfaceGapKind.SlotMaterialAbsent => "slot-material-absent",
         SurfaceGapKind.EdgeSourceMissing => "edge-source-missing",
         SurfaceGapKind.PagePlaneFace => "page-plane-face",
-        _ => "unknown",
-    };
+        _ => string.Empty,
+    });
 
     /// <summary>
     /// 是否为真缺口（**唯一闸门**：记账/告警必须先过本谓词）。

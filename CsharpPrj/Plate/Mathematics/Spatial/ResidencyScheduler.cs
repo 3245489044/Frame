@@ -88,12 +88,67 @@ public sealed class ResidencyPlan
 }
 
 /// <summary>
+/// 驻留判决的可复用容器：字典/列表/集合跨帧清空复用（<c>Clear</c> 只置计数，容量不回收），
+/// 稳态每轮不再分配这些容器。**生命周期**：<see cref="ResidencyScheduler.PlanWithScratch"/>
+/// 返回的 <see cref="ResidencyPlan"/> 及其列表只在该 <c>scratch</c> 上有效，下一次 Plan 即被覆写。
+/// </summary>
+public sealed class ResidencyScratch
+{
+    internal readonly Dictionary<long, float> DesiredMap = new();
+    internal readonly Dictionary<long, float> ResidentMap = new();
+    internal readonly Dictionary<long, bool> KeepMap = new();
+    internal readonly HashSet<long> VisibleKeys = new();
+    internal readonly List<ResidencyCandidate> Seeds = new();
+    internal readonly List<ResidencyCandidate> DesiredList = new();
+    internal readonly List<ResidencyCandidate> Enter = new();
+    internal readonly List<ResidencyCandidate> Keep = new();
+    internal readonly List<long> Leave = new();
+    internal readonly List<ResidencyCandidate> Deferred = new();
+    internal readonly List<long> HaloSink = new();
+
+    internal void Clear()
+    {
+        DesiredMap.Clear();
+        ResidentMap.Clear();
+        KeepMap.Clear();
+        VisibleKeys.Clear();
+        Seeds.Clear();
+        DesiredList.Clear();
+        Enter.Clear();
+        Keep.Clear();
+        Leave.Clear();
+        Deferred.Clear();
+        HaloSink.Clear();
+    }
+}
+
+/// <summary>
 /// 通用分块驻留调度器：只做集合/预算/滞后运算，不依赖体素、图形或任何引擎类型。
-/// <para>光环（halo）由调用方通过 <c>halo</c> 委托给出相邻键；调度器不解释网格语义。</para>
+/// <para>光环（halo）由调用方通过委托给出相邻键；调度器不解释网格语义。</para>
 /// <para>无注册层、无每类型接口：输入是键 + 距离，输出是键集合。</para>
 /// </summary>
 public static class ResidencyScheduler
 {
+    /// <summary>把 <paramref name="key"/> 的六邻域写进 <paramref name="sink"/>（不产生迭代器分配）。</summary>
+    public static void WriteNeighborKeys(long key, List<long> sink)
+    {
+        var chunk = ChunkSpace.ChunkOfKey(key);
+        sink.Add(ChunkSpace.ChunkKey(chunk.X + 1, chunk.Y, chunk.Z));
+        sink.Add(ChunkSpace.ChunkKey(chunk.X - 1, chunk.Y, chunk.Z));
+        sink.Add(ChunkSpace.ChunkKey(chunk.X, chunk.Y + 1, chunk.Z));
+        sink.Add(ChunkSpace.ChunkKey(chunk.X, chunk.Y - 1, chunk.Z));
+        sink.Add(ChunkSpace.ChunkKey(chunk.X, chunk.Y, chunk.Z + 1));
+        sink.Add(ChunkSpace.ChunkKey(chunk.X, chunk.Y, chunk.Z - 1));
+    }
+
+    private static readonly Comparison<ResidencyCandidate> ByDistanceThenKey = Compare;
+
+    private static readonly Comparison<ResidencyCandidate> EvictionOrder = (a, b) =>
+    {
+        int byDistance = b.Distance.CompareTo(a.Distance);
+        return byDistance != 0 ? byDistance : a.Key.CompareTo(b.Key);
+    };
+
     /// <summary>
     /// 退出滞回的量化余量（chunk 数）：进入用 <c>enterDistance</c>（可见性上限），退出用
     /// <c>enterDistance + ExitHysteresisChunks × chunkSize</c>。
@@ -123,9 +178,35 @@ public static class ResidencyScheduler
         IReadOnlyList<ResidencyCandidate> resident,
         in ResidencyOptions options,
         Func<long, IEnumerable<long>>? halo = null)
+        => PlanCore(desired, resident, options, halo, null, new ResidencyScratch());
+
+    /// <summary>六邻域写入器：替代 <c>Func&lt;long, IEnumerable&lt;long&gt;&gt;</c>，避免每个 seed 一个迭代器。</summary>
+    public delegate void NeighborWriter(long key, List<long> neighbors);
+
+    /// <summary>
+    /// 复用容器版：<paramref name="scratch"/> 跨帧持有全部字典/列表，稳态容器分配为 0。
+    /// <para><b>返回值生命周期</b>：<see cref="ResidencyPlan"/> 的列表由 scratch 持有，
+    /// 下一次对同一 scratch 调用即被覆写——调用方必须在同一拍内消费完。</para>
+    /// </summary>
+    public static ResidencyPlan PlanWithScratch(
+        IReadOnlyList<ResidencyCandidate> desired,
+        IReadOnlyList<ResidencyCandidate> resident,
+        in ResidencyOptions options,
+        NeighborWriter halo,
+        ResidencyScratch scratch)
+        => PlanCore(desired, resident, options, null, halo, scratch);
+
+    private static ResidencyPlan PlanCore(
+        IReadOnlyList<ResidencyCandidate> desired,
+        IReadOnlyList<ResidencyCandidate> resident,
+        in ResidencyOptions options,
+        Func<long, IEnumerable<long>>? halo,
+        NeighborWriter? haloWriter,
+        ResidencyScratch scratch)
     {
         ArgumentNullException.ThrowIfNull(desired);
         ArgumentNullException.ThrowIfNull(resident);
+        ArgumentNullException.ThrowIfNull(scratch);
 
         int maxResident = options.MaxResident > 0 ? options.MaxResident : int.MaxValue;
         // 冻结是状态，不是数量：0 仍是「不限」，冻结由 FreezeEnter 表达（两者行为相反）。
@@ -136,14 +217,23 @@ public static class ResidencyScheduler
         // in 参数不能被 lambda 捕获：裁剪模式先落到局部量。
         bool trimHaloOnly = options.TrimHaloOnly;
 
+        scratch.Clear();
+        var desiredMap = scratch.DesiredMap;
+        var desiredList = scratch.DesiredList;
+        var residentMap = scratch.ResidentMap;
+        var enter = scratch.Enter;
+        var deferred = scratch.Deferred;
+        var keep = scratch.Keep;
+        var leave = scratch.Leave;
+        var keepMap = scratch.KeepMap;
+
         // 期望集去重（同键保留更近距离），并按可能的 halo 扩张一层。
-        var desiredMap = new Dictionary<long, float>(desired.Count * 2);
         foreach (var candidate in desired)
             Merge(desiredMap, candidate.Key, candidate.Distance);
 
         if (halo != null)
         {
-            var seeds = new List<ResidencyCandidate>(desiredMap.Count);
+            var seeds = scratch.Seeds;
             foreach (var pair in desiredMap)
                 seeds.Add(new ResidencyCandidate(pair.Key, pair.Value));
 
@@ -153,22 +243,32 @@ public static class ResidencyScheduler
                     Merge(desiredMap, neighbor, seed.Distance + 1f);
             }
         }
+        else if (haloWriter != null)
+        {
+            var seeds = scratch.Seeds;
+            foreach (var pair in desiredMap)
+                seeds.Add(new ResidencyCandidate(pair.Key, pair.Value));
 
-        var desiredList = new List<ResidencyCandidate>(desiredMap.Count);
+            var sink = scratch.HaloSink;
+            foreach (var seed in seeds)
+            {
+                sink.Clear();
+                haloWriter(seed.Key, sink);
+                for (int i = 0; i < sink.Count; i++)
+                    Merge(desiredMap, sink[i], seed.Distance + 1f);
+            }
+        }
+
         foreach (var pair in desiredMap)
             desiredList.Add(new ResidencyCandidate(pair.Key, pair.Value));
-        desiredList.Sort(Compare);
+        desiredList.Sort(ByDistanceThenKey);
 
-        var residentMap = new Dictionary<long, float>(resident.Count);
         foreach (var candidate in resident)
             Merge(residentMap, candidate.Key, candidate.Distance);
 
         // 1) 进入：期望集中尚未驻留，只受每轮预算约束。
         // 容量不在这里拦：拦了就等于「驻留集满以后永不换血」——容量回收分支（步骤 3）永远够不着，
         // 而距离阈值通常远大于实际候选域（退出阈 = 可见上限 + 1 chunk），于是新块进不来、旧块不出去。
-        var enter = new List<ResidencyCandidate>();
-        var deferred = new List<ResidencyCandidate>();
-
         foreach (var candidate in desiredList)
         {
             if (residentMap.ContainsKey(candidate.Key))
@@ -184,10 +284,6 @@ public static class ResidencyScheduler
         }
 
         // 2) 保留：期望集内，或已有项仍落在滞后距离内。
-        var keep = new List<ResidencyCandidate>();
-        var leave = new List<long>();
-        var keepMap = new Dictionary<long, bool>(residentMap.Count);
-
         foreach (var pair in residentMap)
         {
             bool inDesired = desiredMap.ContainsKey(pair.Key);
@@ -208,7 +304,7 @@ public static class ResidencyScheduler
         int protectedVisible = 0;
         if (keep.Count + enter.Count > maxResident)
         {
-            var visibleKeys = new HashSet<long>(desired.Count);
+            var visibleKeys = scratch.VisibleKeys;
             foreach (var candidate in desired)
                 visibleKeys.Add(candidate.Key);
             visible = visibleKeys;
@@ -252,7 +348,7 @@ public static class ResidencyScheduler
             }
         }
 
-        keep.Sort(Compare);
+        keep.Sort(ByDistanceThenKey);
         leave.Sort(static (a, b) => a.CompareTo(b));
 
         return new ResidencyPlan(desiredList, enter, keep, leave, deferred, residentMap.Count, visible, protectedVisible);

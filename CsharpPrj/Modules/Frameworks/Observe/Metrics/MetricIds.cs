@@ -118,6 +118,17 @@ public enum MetricId
 
     /// <summary>P17 待发队列字节数。</summary>
     SyncQueueBytes = 36,
+
+    // ── 帧尾口径补齐（追加段 37..39；禁止插队，下标即数组索引） ──
+
+    /// <summary>帧阶段：BindBackBuffer + 4x MSAA Resolve + Present（<c>frame.render</c> 之外的真实上屏成本）。</summary>
+    FramePresent = 37,
+
+    /// <summary>帧阶段：本拍空闲早退判定（最小化/遮挡/无脏/静止 → 跳过级别）。</summary>
+    FrameIdle = 38,
+
+    /// <summary>UI 线程封送次数（跨线程/排队投递；帧内应为 0，非 0 即说明有帧内封送往返）。</summary>
+    FrameMarshal = 39,
 }
 
 /// <summary>指标类型：决定写入 cell 的方式（Counter 累加 / Gauge 水位置 / Histogram 分位）。</summary>
@@ -133,8 +144,8 @@ public enum MetricKind
 /// </summary>
 public static class MetricCatalog
 {
-    /// <summary>指标总数 = 既有 20 + 同步协议 17 = 37。必须与 <c>Names</c>/<c>Kinds</c> 长度一致。</summary>
-    public const int Count = 37;
+    /// <summary>指标总数 = 既有 20 + 同步协议 17 + 帧尾补齐 3 = 40。必须与 <c>Names</c>/<c>Kinds</c> 长度一致。</summary>
+    public const int Count = 40;
 
     private static readonly string[] Names =
     {
@@ -175,6 +186,9 @@ public static class MetricCatalog
         "sync.heartbeat.rtt",
         "sync.heartbeat.miss",
         "sync.queue.bytes",
+        "frame.present",
+        "frame.idle",
+        "frame.marshal",
     };
 
     private static readonly MetricKind[] Kinds =
@@ -216,6 +230,9 @@ public static class MetricCatalog
         MetricKind.Histogram,
         MetricKind.Counter,
         MetricKind.Gauge,
+        MetricKind.Histogram,
+        MetricKind.Histogram,
+        MetricKind.Counter,
     };
 
     public static string NameOf(MetricId id)

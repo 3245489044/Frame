@@ -11,7 +11,10 @@ namespace Share.Conversation.Rendering;
 /// </summary>
 public static class ConversationRolePresentation
 {
-    /// <summary>角色 → 结构样式 token（<c>user/assistant/proc/system/error</c>）。单源 = <see cref="ConversationRoleWordingMap"/>。</summary>
+    /// <summary>角色 → 结构样式 token（<c>user/assistant/proc/system/error</c>）。单源 = <see cref="ConversationRoleWordingMap"/>。
+    /// <para><see cref="ConversationRole.Unknown"/> 的 token = <c>unknown</c>，声明面**故意不提供** <c>.unknown</c> 装饰类：
+    /// 该角色只可能来自无法识别的外部词，保持可见（标签「未知」、正文原样渲染）但**不加任何装饰**，
+    /// 以免把数据问题美化成正常气泡；这不是遗漏，是既定处置（如需装饰须显式新增声明类）。</para></summary>
     public static string ClassOf(ConversationRole role) => ConversationRoleWordingMap.Of(role).Class;
 
     /// <summary>角色 → 展示标签（中文标签为会话域默认文案，可由上层覆盖）。单源 = <see cref="ConversationRoleWordingMap"/>。</summary>

@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using ContractFramework.Tokens;
 using Share.Conversation.Rendering.Surface;
 using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Ambient;
@@ -743,56 +744,63 @@ public sealed class SurfaceFrameComposer
             var engineReady = _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
                               && engine.Status.IsReady;
 
-            var builder = new StringBuilder(512);
-            builder.Append(input.WindowId).Append('|')
-                .Append(input.Viewport.Width).Append('x').Append(input.Viewport.Height)
-                .Append('@').Append(input.Viewport.Dpi)
-                .Append('/').Append(Fmt(input.Viewport.HostDpi))
-                .Append('@').Append(Fmt(input.Viewport.HostOriginXDip)).Append(',').Append(Fmt(input.Viewport.HostOriginYDip))
-                .Append('/').Append(Fmt(input.Viewport.Scale))
-                .Append('|').Append(gather.Light is { } windowLight ? windowLight.StaticCacheToken : "no-light")
-                .Append('|').Append(gather.Plan.ProfileId)
-                .Append('|').Append(gather.Plan.Degradations.Count)
-                .Append('|').Append(gather.Budget.Quality)
-                .Append('|').Append(gather.Composition.Mode)
-                .Append('|').Append(input.Backdrop is { } backdrop ? backdrop.Version : -1L)
-                // 指针坐标/指针修订号**不进窗口键**：指针在空白处移动不改变任何像素。
-                // 「指针移动确有影响」由卡级指纹承载（命中卡用 CacheToken，见 PointerTouchesCard）。
-                .Append('|').Append(gather.Pointer.Inside)
-                // 光源身份已在上一段 `StaticCacheToken` 的 `S{LightSignature}` 里（= StableSignature），
-                // 不再重复拼 `StableRevision`/`StableSignature`：同内容重发布不改变像素，也不应使键变化；
-                // 区分度由 StaticCacheToken（Angle/Specular/Shadow/LightSignature）+ ProfileId/Quality/预算/事实保证，
-                // 且 TrySkipUnchanged 已拒绝「光态与注册表不同源」的帧（窗口光签名必须等于 StableSignature）。
-                // 帧证据口径（与 composed 行一致）+ 渲染口径（facts 可能由 backdrop 现算）都进键。
-                .Append('|').Append(gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported)
-                .Append('|').Append(gather.Facts?.Glass.Spec.Reason ?? "facts-missing")
-                .Append('|').Append(gather.Facts?.Glass.Spec.SupportsBlur ?? false)
-                .Append('|').Append(facts.Glass.Spec.Tier)
-                .Append('|').Append(facts.Glass.Spec.Reason)
-                .Append('|').Append(facts.Glass.Spec.SupportsBlur)
-                .Append('|').Append(engineReady);
+            // 分层候选：本门在 layered 计算**之前**执行，键里必须携带「是否可能走分层」的开关。
+            // 否则 `_layeredDisabledByFallback` 单独翻转（其余字段不变）时键仍相等 ⇒ 跳过合成、
+            // 复用带 FrameLayered=true 的旧指纹，而本帧实际应为 false。
+            var layeredCandidate = !_layeredDisabledByFallback;
 
-            // 卡级 backdrop 用窗口级实际值；layered 传 false —— 本门在 layered 计算**之前**执行，
-            // 且窗口键已含 backdrop 版本 / facts / 合成模式，分层状态的变化由这些量覆盖。
+            var writer = new InputTokenWriter(512);
+            writer.Text(input.WindowId);
+            writer.Text(
+                input.Viewport.Width + "x" + input.Viewport.Height
+                + "@" + input.Viewport.Dpi
+                + "/" + Fmt(input.Viewport.HostDpi)
+                + "@" + Fmt(input.Viewport.HostOriginXDip) + "," + Fmt(input.Viewport.HostOriginYDip)
+                + "/" + Fmt(input.Viewport.Scale));
+            writer.Text(gather.Light is { } windowLight ? windowLight.StaticCacheToken : "no-light");
+            writer.Text(gather.Plan.ProfileId);
+            writer.Int(gather.Plan.Degradations.Count);
+            writer.Text(gather.Budget.Quality.ToString());
+            writer.Text(gather.Composition.Mode.ToString());
+            writer.Text((input.Backdrop is { } backdrop ? backdrop.Version : -1L).ToString(CultureInfo.InvariantCulture));
+            // 指针坐标/指针修订号**不进窗口键**：指针在空白处移动不改变任何像素。
+            // 「指针移动确有影响」由卡级指纹承载（命中卡用 CacheToken，见 PointerTouchesCard）。
+            writer.Bool(gather.Pointer.Inside);
+            // 光源身份已在上一段 `StaticCacheToken` 的 `S{LightSignature}` 里（= StableSignature），
+            // 不再重复拼 `StableRevision`/`StableSignature`：同内容重发布不改变像素，也不应使键变化；
+            // 区分度由 StaticCacheToken（Angle/Specular/Shadow/LightSignature）+ ProfileId/Quality/预算/事实保证，
+            // 且 TrySkipUnchanged 已拒绝「光态与注册表不同源」的帧（窗口光签名必须等于 StableSignature）。
+            // 帧证据口径（与 composed 行一致）+ 渲染口径（facts 可能由 backdrop 现算）都进键。
+            writer.Text((gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString());
+            writer.Text(gather.Facts?.Glass.Spec.Reason ?? "facts-missing");
+            writer.Bool(gather.Facts?.Glass.Spec.SupportsBlur ?? false);
+            writer.Text(facts.Glass.Spec.Tier.ToString());
+            writer.Text(facts.Glass.Spec.Reason);
+            writer.Bool(facts.Glass.Spec.SupportsBlur);
+            writer.Bool(engineReady);
+            writer.Bool(layeredCandidate);
+
+            // 卡级 backdrop 用窗口级实际值；卡级 layered 仍传 false（本门只做廉价前置闸，
+            // 分层维度由上面的 layeredCandidate 与窗口级 backdrop/facts 覆盖）。
             foreach (var card in input.Cards)
             {
                 var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
-                builder.Append('|').Append(card.Key);
+                writer.Text(card.Key);
                 if (entry.Inherits)
                 {
-                    builder.Append(":inherit");
+                    writer.Text("inherit");
                     continue;
                 }
 
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
                 var material = gather.Plan.FindMaterial(entry.MaterialSlot);
-                builder.Append(':').Append(FaceFingerprint(
+                writer.Text(FaceFingerprint(
                     card, entry, cardLight, material,
                     PointerTouchesCard(card, material, gather, input.Viewport),
                     FaceBoundsDipOf(card, material, input.Viewport), input.Backdrop, false).Token());
             }
 
-            return builder.ToString();
+            return writer.ToString();
         }
         catch
         {

@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using MathematicalAlgorithms.Surface;
+using ContractFramework.Tokens;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
@@ -205,72 +206,56 @@ public readonly record struct SurfacePixelInputs
     /// </summary>
     public string Materialize()
     {
-        var builder = new StringBuilder(512);
+        var writer = new InputTokenWriter(512);
         if (IsFrame)
         {
-            AppendText(builder, WindowId);
-            AppendInt(builder, HostWidth);
-            AppendInt(builder, HostHeight);
-            AppendInt(builder, HostDpi);
-            AppendInt(builder, OffsetX);
-            AppendInt(builder, OffsetY);
-            AppendText(builder, FrameLightToken);
-            AppendText(builder, Quality);
-            AppendInt(builder, PageFieldWidth);
-            AppendInt(builder, PageFieldHeight);
-            AppendText(builder, FrameBackdropToken);
-            AppendBool(builder, FrameLayered);
-            AppendInt(builder, Cards?.Count ?? 0);
+            writer.Text(WindowId)
+                .Int(HostWidth)
+                .Int(HostHeight)
+                .Int(HostDpi)
+                .Int(OffsetX)
+                .Int(OffsetY)
+                .Text(FrameLightToken)
+                .Text(Quality)
+                .Int(PageFieldWidth)
+                .Int(PageFieldHeight)
+                .Text(FrameBackdropToken)
+                .Bool(FrameLayered)
+                .Int(Cards?.Count ?? 0);
             if (Cards is { Count: > 0 } cards)
             {
                 foreach (var card in cards.OrderBy(item => item.Key, StringComparer.Ordinal))
                 {
-                    AppendCard(builder, card);
+                    AppendCard(writer, card);
                 }
             }
 
-            return builder.ToString();
+            return writer.ToString();
         }
 
-        AppendCard(builder, this);
-        return builder.ToString();
+        AppendCard(writer, this);
+        return writer.ToString();
     }
 
-    private static void AppendCard(StringBuilder builder, SurfacePixelInputs card)
+    private static void AppendCard(InputTokenWriter writer, SurfacePixelInputs card)
     {
-        AppendText(builder, card.Key);
-        AppendInt(builder, card.CardBoundsDip.X);
-        AppendInt(builder, card.CardBoundsDip.Y);
-        AppendInt(builder, card.CardBoundsDip.Width);
-        AppendInt(builder, card.CardBoundsDip.Height);
-        AppendDouble(builder, card.FaceBoundsDip.X);
-        AppendDouble(builder, card.FaceBoundsDip.Y);
-        AppendDouble(builder, card.FaceBoundsDip.Width);
-        AppendDouble(builder, card.FaceBoundsDip.Height);
-        AppendText(builder, card.MaterialToken);
-        AppendText(builder, card.MaterialSlot);
-        AppendText(builder, card.Role);
-        AppendInt(builder, card.Depth);
-        AppendBool(builder, card.Inherited);
-        AppendText(builder, card.LightToken);
-        AppendBool(builder, card.PointerTouched);
-        AppendText(builder, card.CardBackdropToken);
-        AppendBool(builder, card.CardLayered);
+        writer.Text(card.Key)
+            .Int(card.CardBoundsDip.X)
+            .Int(card.CardBoundsDip.Y)
+            .Int(card.CardBoundsDip.Width)
+            .Int(card.CardBoundsDip.Height)
+            .Double(card.FaceBoundsDip.X)
+            .Double(card.FaceBoundsDip.Y)
+            .Double(card.FaceBoundsDip.Width)
+            .Double(card.FaceBoundsDip.Height)
+            .Text(card.MaterialToken)
+            .Text(card.MaterialSlot)
+            .Text(card.Role)
+            .Int(card.Depth)
+            .Bool(card.Inherited)
+            .Text(card.LightToken)
+            .Bool(card.PointerTouched)
+            .Text(card.CardBackdropToken)
+            .Bool(card.CardLayered);
     }
-
-    private static void AppendText(StringBuilder builder, string? value)
-    {
-        // 长度前缀：不同字段的文本永不互相吞并（负对照成立的前提）。
-        var text = value ?? "\0";
-        builder.Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text).Append('|');
-    }
-
-    private static void AppendInt(StringBuilder builder, int value)
-        => builder.Append(value.ToString(CultureInfo.InvariantCulture)).Append('|');
-
-    private static void AppendBool(StringBuilder builder, bool value)
-        => builder.Append(value ? '1' : '0').Append('|');
-
-    private static void AppendDouble(StringBuilder builder, double value)
-        => builder.Append(value.ToString("F3", CultureInfo.InvariantCulture)).Append('|');
 }

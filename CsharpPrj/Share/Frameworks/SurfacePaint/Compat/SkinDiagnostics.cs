@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using ContractFramework.Codes;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Materials;
@@ -54,17 +55,11 @@ public static class SkinDiagnostics
     private static long _paintCount;
     private static long _revision;
 
-    /// <summary>材质缺口普查（受控码 → 控件实例数；每次装配清零）。</summary>
-    private static readonly Dictionary<string, int> _gaps = new(StringComparer.Ordinal);
+    /// <summary>材质缺口普查（受控码 → 控件实例数；每次装配清零；码由 <see cref="SurfaceMaterialGap.Code"/> 单点校验）。</summary>
+    private static readonly CodeCounter _gaps = new();
 
     /// <summary>材质缺口普查快照（只读；断言/日志共读）。</summary>
-    public static IReadOnlyDictionary<string, int> Gaps
-    {
-        get
-        {
-            lock (Gate) return new Dictionary<string, int>(_gaps, StringComparer.Ordinal);
-        }
-    }
+    public static IReadOnlyDictionary<string, int> Gaps => _gaps.Snapshot();
 
     /// <summary>
     /// 记一条材质缺口（按控件实例计一次；**非真缺口一律不入账**）。
@@ -76,8 +71,7 @@ public static class SkinDiagnostics
     public static void RecordGap(SurfaceGapKind kind)
     {
         if (!SurfaceMaterialGap.IsGap(kind)) return;
-        var code = SurfaceMaterialGap.Code(kind);
-        lock (Gate) _gaps[code] = _gaps.GetValueOrDefault(code) + 1;
+        _gaps.Add(SurfaceMaterialGap.Code(kind));
     }
 
     /// <summary>当前快照（不可变；读不阻塞）。</summary>
@@ -121,7 +115,7 @@ public static class SkinDiagnostics
         lock (Gate)
         {
             // 一次装配 = 新一轮普查：缺口计数从零开始（旧值不得跨档残留）。
-            _gaps.Clear();
+            _gaps.Reset();
             _revision++;
             _current = new SkinDiagnosticsSnapshot(
                 enabled,
@@ -148,7 +142,7 @@ public static class SkinDiagnostics
         {
             _revision++;
             _attached = 0;
-            _gaps.Clear();
+            _gaps.Reset();
             _current = Empty() with { Revision = _revision };
         }
     }

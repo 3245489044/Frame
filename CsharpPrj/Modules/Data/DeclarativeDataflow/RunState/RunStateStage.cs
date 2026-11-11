@@ -7,10 +7,9 @@ namespace Modules.DeclarativeDataflow.RunState;
 /// 运行态阶段受控词表（**唯一来源**，SingleImplementation）—— 「层级」与「运行态」是正交两轴：
 /// <see cref="Modules.DeclarativeDataflow.Model.LevelRef"/> 答"在哪一层哪个实体"，本词表答"处于什么阶段"。
 /// <para>
-/// 与运行快照发布 stage（<c>Share.HierarchySupport.RuntimeStage</c>）的分工（不重复、不分裂）：
-/// 后者是**运行快照发布** stage 的受控来源（宿主落库发布用，仅 started/running/completed/paused/idle 五词）；
-/// 本词表是**运行态投影/展示** stage 的受控来源（额外区分 Failed/Cancelled 终态），
-/// 跨程序集映射由依赖方桥接（见 <c>Operation.HierarchyMethod...RunStateStageBridge</c>），禁各自散落字符串字面量。
+/// 运行快照发布 stage（<c>Share.HierarchySupport.RuntimeStage</c>）是**本词表的纯投影**：其常量全部别名到本类
+/// （同值、无第二份字面量），归一也委托 <see cref="Normalize"/>；故失败/取消在快照侧与投影侧同判，不再折叠成 idle。
+/// 跨程序集接缝（<c>Operation.HierarchyMethod...RunStateStageBridge</c>）亦只转发本归一表，禁各自散落字符串字面量。
 /// </para>
 /// <para>
 /// 本词表**不含任何执行体语义**（无 agent/cline/answer）——执行体是 <see cref="ActorRef"/> 维度，

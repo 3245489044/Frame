@@ -85,6 +85,13 @@ public readonly record struct SurfaceSlotBinding
     public string Code => Gap is { } kind ? SurfaceMaterialGap.Code(kind) : string.Empty;
 
     /// <summary>
+    /// 统一判定投影（状态 + 受控原因码 + 细节）：诊断出口经 <c>Verdict.ToDiagnostic</c>，
+    /// 调用方不再各自拼「码:主体:细节」串。
+    /// </summary>
+    public ContractFramework.Verdict.Verdict<SurfaceSlotState> ToVerdict()
+        => new(State, Code, Detail);
+
+    /// <summary>
     /// 把缺口并进**既有**降级账本（<see cref="SkinDiagnostics.Gaps"/>），按「目录代次 + 缺口码 + 槽 + 主体」去重。
     /// <para>去重理由：<see cref="SkinDiagnostics.RecordGap"/> 的口径是「按控件实例计一次」，而槽级缺口在每帧
     /// 每卡都会复现；不去重会把实例计数放大成帧计数，使既有断言失真。目录代次变化（重新装配）即清空去重集，

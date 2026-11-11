@@ -24,15 +24,12 @@ public static class ConversationRoleWordingMap
         ConversationRole.Assistant => new ConversationRoleWording("assistant", "assistant", "助手"),
         ConversationRole.Tool => new ConversationRoleWording("tool", "proc", "工具"),
         ConversationRole.Error => new ConversationRoleWording("error", "error", "错误"),
+        ConversationRole.Unknown => new ConversationRoleWording("unknown", "unknown", "未知"),
         _ => new ConversationRoleWording("system", "system", "系统"),
     };
 
-    /// <summary>角色名（大小写不敏感）→ 角色枚举；未知 → User（与历史既有宽容读取一致）。</summary>
+    /// <summary>角色名（大小写不敏感）→ 角色枚举；未识别 → <see cref="ConversationRole.Unknown"/>。
+    /// 单源 = <see cref="ConversationRoleMap.FromRawRole"/>（禁此处再持一份第二词表）。</summary>
     /// <param name="role">角色名（可空）。</param>
-    public static ConversationRole Parse(string? role)
-        => string.Equals(role, "system", StringComparison.OrdinalIgnoreCase) ? ConversationRole.System
-            : string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase) ? ConversationRole.Assistant
-            : string.Equals(role, "tool", StringComparison.OrdinalIgnoreCase) ? ConversationRole.Tool
-            : string.Equals(role, "error", StringComparison.OrdinalIgnoreCase) ? ConversationRole.Error
-            : ConversationRole.User;
+    public static ConversationRole Parse(string? role) => ConversationRoleMap.FromRawRole(role);
 }

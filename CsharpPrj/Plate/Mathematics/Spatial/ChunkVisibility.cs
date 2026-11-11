@@ -4,6 +4,88 @@ using TConfig.GameMath;
 
 namespace MathematicalAlgorithms.Spatial;
 
+/// <summary>规划门控的可数判据（只读）：<see cref="Plans"/> 真正重算次数，<see cref="Reuses"/> 复用上拍结果次数。</summary>
+public readonly record struct PlanGateStats(long Plans, long Reuses, long ForcedPlans)
+{
+    /// <summary>门控判定总次数（Plans + Reuses）。</summary>
+    public long Evaluations => Plans + Reuses;
+}
+
+/// <summary>
+/// 「输入值未变 ⇒ 复用上一拍规划结果」的通用门控（值类型键，判定零分配）。
+/// <para>键由调用方定义为 readonly record struct（逐字段相等）；本类型只持有「上一拍键 + 三个计数」，
+/// 不解释键的业务含义。复用方必须保证「键相等 ⇒ 输出等价」——Plan 是纯函数，输入即全部依赖。</para>
+/// <para><see cref="ForceNext"/> 让下一次必定重算（取证时对齐稳态帧）；<see cref="Stats"/> 供可数判据。</para>
+/// </summary>
+public sealed class PlanGate<TKey> where TKey : struct, IEquatable<TKey>
+{
+    private TKey _last;
+    private bool _hasLast;
+    private bool _forced;
+    private long _plans;
+    private long _reuses;
+    private long _forcedPlans;
+
+    /// <summary>true ⇒ 本拍必须重算（键变化或被强制）；false ⇒ 上拍结果仍然有效。</summary>
+    public bool ShouldReplan(in TKey key)
+    {
+        if (_forced)
+        {
+            _forced = false;
+            _forcedPlans++;
+            _plans++;
+            _last = key;
+            _hasLast = true;
+            return true;
+        }
+
+        if (_hasLast && _last.Equals(key))
+        {
+            _reuses++;
+            return false;
+        }
+
+        _plans++;
+        _last = key;
+        _hasLast = true;
+        return true;
+    }
+
+    /// <summary>下一次一定重算（不计入「键变化」，另记 <see cref="PlanGateStats.ForcedPlans"/>）。</summary>
+    public void ForceNext() => _forced = true;
+
+    public PlanGateStats Stats => new(_plans, _reuses, _forcedPlans);
+
+    public void Reset()
+    {
+        _last = default;
+        _hasLast = false;
+        _forced = false;
+        _plans = 0;
+        _reuses = 0;
+        _forcedPlans = 0;
+    }
+}
+
+/// <summary>
+/// <see cref="ChunkVisibility.PlanCore"/> 的全部门控输入：相机 pose/视锥参数、分块与配额参数、世界版本、脏块。
+/// <para>键相等 ⇒ 候选/可见性输出逐项相同（Plan 不读任何其它可变状态）。世界编辑必须体现在
+/// <see cref="WorldVersion"/>（或 <see cref="Dirty"/>）上，否则门控会复用旧结果。</para>
+/// </summary>
+public readonly record struct ChunkPlanKey(
+    float EyeX, float EyeY, float EyeZ,
+    float Yaw, float Pitch, float Fov, float Aspect,
+    int ChunkSize, int HorizontalChunks, int VerticalChunks, int MaxVisibleChunks,
+    float MaxDistance, long WorldVersion, bool Dirty)
+{
+    public static ChunkPlanKey Of(
+        in Vec3 eye, float yaw, float pitch, float fov, float aspect,
+        in ChunkStreamOptions options, int chunkSize, long worldVersion, bool dirty)
+        => new(eye.X, eye.Y, eye.Z, yaw, pitch, fov, aspect,
+            chunkSize, options.HorizontalChunks, options.VerticalChunks, options.MaxVisibleChunks,
+            options.MaxDistance, worldVersion, dirty);
+}
+
 /// <summary>
 /// 一次候选生成的二级拆分（只读观测，不参与任何判定）。
 /// <para>四段对应 <see cref="ChunkVisibility.Plan"/> 里真正花时间的四块；<see cref="Other"/> 是它们
@@ -26,10 +108,24 @@ public readonly record struct CandidatePhaseTiming(
     int GeometryPassed,
     int Marks,
     long HeightTileHits = 0,
-    long HeightTileMisses = 0)
+    long HeightTileMisses = 0,
+    int HeightSegments = 0,
+    int ResolvedColumns = 0)
 {
     /// <summary>四段没覆盖的耗时（列内候选记账、循环控制等）。</summary>
     public TimeSpan Other => Total - Height - Frustum - Refine - Collect;
+
+    /// <summary>
+    /// 本拍解析出的高度段数（<see cref="HeightSpanSet.Count"/> 之和，仅统计真正做了高度查询的列）。
+    /// <para>与 <see cref="Candidates"/> 不是同一口径：后者是「段 × 块」，本值是「段」。</para>
+    /// </summary>
+    public int Segments => HeightSegments;
+
+    /// <summary>
+    /// 真正做了解析的列数（通过配额早退 + 列级视锥后才去查高度）。视锥前置后它小于
+    /// <see cref="Columns"/>；「块/列」「段/列」必须除它，除以枚举列数会把朝向外的空转列算进分母。
+    /// </summary>
+    public int ResolvedColumnCount => ResolvedColumns;
 }
 
 /// <summary>
@@ -49,10 +145,84 @@ public sealed class ChunkVisibilityScratch
     internal readonly DistanceTopKSelector Selector;
     internal PeriodicSamplingGate Sampling;
 
+    // 列遍历序（近→远，严格按平面距离平方）：配额早退依赖「先看到近列」才有意义——
+    // 远角起遍历会把 farthestKept 一次播成窗对角，判据恒假。半径变化时才重排。
+    internal int[] ColumnDx = Array.Empty<int>();
+    internal int[] ColumnDz = Array.Empty<int>();
+    internal int ColumnOrderCount;
+    internal int ColumnOrderRadius = -1;
+
+    // 保守候选域缓存：只随世界版本与分块参数变化（与相机朝向无关），稳态零成本。
+    internal long ConservativeWorldVersion = long.MinValue;
+    internal int ConservativeChunkSize;
+    internal int ConservativeHorizontal;
+    internal int ConservativeVertical;
+    internal bool ConservativeValid;
+    internal int ConservativeCandidates;
+    internal int ConservativeNonEmptyColumns;
+    internal int ConservativeEyeX;
+    internal int ConservativeEyeZ;
+
+    private readonly struct ColumnCell
+    {
+        public readonly int Dx;
+        public readonly int Dz;
+        public readonly int D2;
+
+        public ColumnCell(int dx, int dz)
+        {
+            Dx = dx;
+            Dz = dz;
+            D2 = dx * dx + dz * dz;
+        }
+    }
+
+    private static readonly Comparison<ColumnCell> ByPlanarDistance = static (a, b) =>
+    {
+        int byDistance = a.D2.CompareTo(b.D2);
+        if (byDistance != 0) return byDistance;
+        int byRow = a.Dz.CompareTo(b.Dz);
+        return byRow != 0 ? byRow : a.Dx.CompareTo(b.Dx);
+    };
+
     public ChunkVisibilityScratch(int bucketCount = DistanceTopKSelector.DefaultBucketCount)
     {
         Selector = new DistanceTopKSelector(bucketCount);
         Sampling = new PeriodicSamplingGate();
+    }
+
+    /// <summary>
+    /// 按 <paramref name="radius"/> 生成/复用列遍历序：全部列按「平面距离平方 → dz → dx」升序。
+    /// <para>严格距离序让配额填满时的 <c>farthestKept</c> 恰好是第 K 项的平面距离，之后的列
+    /// 一旦更远就立刻被剪掉；不再出现「同一 Chebyshev 环的远角把半径撑大」的残余。</para>
+    /// </summary>
+    internal void EnsureColumnOrder(int radius)
+    {
+        if (radius == ColumnOrderRadius) return;
+
+        int side = 2 * radius + 1;
+        int total = side * side;
+        if (ColumnDx.Length < total)
+        {
+            ColumnDx = new int[total];
+            ColumnDz = new int[total];
+        }
+
+        var cells = new ColumnCell[total];
+        int n = 0;
+        for (int dz = -radius; dz <= radius; dz++)
+            for (int dx = -radius; dx <= radius; dx++)
+                cells[n++] = new ColumnCell(dx, dz);
+
+        Array.Sort(cells, ByPlanarDistance);
+        for (int i = 0; i < total; i++)
+        {
+            ColumnDx[i] = cells[i].Dx;
+            ColumnDz[i] = cells[i].Dz;
+        }
+
+        ColumnOrderCount = total;
+        ColumnOrderRadius = radius;
     }
 
     /// <summary>已复用的候选缓冲容量（项数）；稳态不再增长即说明没有每帧分配。</summary>
@@ -83,10 +253,11 @@ public sealed class ChunkVisibilityScratch
 /// 进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。内容带可以是单个区间
 /// （旧入口，包成 1 段）或 <see cref="HeightSpanSet"/> 的分层段集合——后者让「段间实心岩层」
 /// 不进候选域，是候选数唯一的乘法点。</para>
-/// <para>候选域<b>定义</b>保持与朝向、配额无关（水平窗 × 内容段集合）：计数与保守渲染域按「列 × 段」
-/// 解析累加，不依赖逐块枚举；逐块枚举只覆盖「段 ∩ 列级视锥区间」。列级求交按 6 个半空间的
-/// 「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），再与各段各夹一次
-/// （段数 1–4），区间外的块必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
+/// <para>候选<b>计数</b>口径（2026-11-12 起）：只统计「列级视锥通过 × 内容段集合」解析出的块数，
+/// 因此与朝向有关；视锥外的列不再做高度查询，也不再计入候选数。逐列顺序是中心→外环，
+/// 配额填满后，平面距离超过 <c>farthestKept</c> 的列会在高度查询与逐块判定之前被剪掉。</para>
+/// <para>列级求交按 6 个半空间的「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），
+/// 再与各段各夹一次（段数 1–4），区间外的块必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
 /// <para>近→远不再「全量排序后截断」：几何通过项写入复用缓冲后交给 <see cref="DistanceTopKSelector"/>
 /// 做有界 Top-K（4096 桶直方图 + 边界桶排序），结果与全排序取前 K 逐项一致。</para>
 /// <para>诊断集合按需采集（<c>captureDiagnostics</c>）：热路径只计数量，不分配候选/几何通过坐标表；
@@ -168,6 +339,72 @@ public static class ChunkVisibility
     }
 
     /// <summary>
+    /// 与相机朝向无关的保守候选域（<b>视锥前置之前的口径</b>）：水平窗内全部列 × 内容段。
+    /// <para>历史基线 90,507（16cm）/ 1,257,403（单区间）即此口径，可与旧版本直接对比；
+    /// 视锥前置后热路径只解析视锥内的列，故这个量必须单独取，不能用热路径计数代替。</para>
+    /// </summary>
+    public readonly record struct CandidateDomain(int Candidates, int NonEmptyColumns);
+
+    /// <summary>
+    /// 计算/复用保守候选域。只随 (世界版本, 眼点所在列, chunkSize, 水平/垂直半径) 变化 —— 与朝向无关，
+    /// 因此按世界版本缓存：稳态零成本，世界编辑后重算一次（窗内每列一次高度查询）。
+    /// </summary>
+    public static CandidateDomain CountConservativeDomain(
+        in Vec3 eye, in ChunkStreamOptions options, int chunkSize,
+        HeightSpanSetQuery heightSpanSet, long worldVersion)
+    {
+        ArgumentNullException.ThrowIfNull(heightSpanSet);
+
+        var scratch = ThreadScratch;
+        var eyeChunk = ChunkCoord.Of(eye, chunkSize);
+        if (scratch.ConservativeValid
+            && scratch.ConservativeWorldVersion == worldVersion
+            && scratch.ConservativeChunkSize == chunkSize
+            && scratch.ConservativeHorizontal == options.HorizontalChunks
+            && scratch.ConservativeVertical == options.VerticalChunks
+            && scratch.ConservativeEyeX == eyeChunk.X
+            && scratch.ConservativeEyeZ == eyeChunk.Z)
+        {
+            return new CandidateDomain(scratch.ConservativeCandidates, scratch.ConservativeNonEmptyColumns);
+        }
+
+        int candidates = 0, nonEmpty = 0;
+        int horizontal = options.HorizontalChunks;
+        for (int dz = -horizontal; dz <= horizontal; dz++)
+        {
+            int minZ = ChunkSpace.ChunkOrigin(eyeChunk.Z + dz, chunkSize);
+            for (int dx = -horizontal; dx <= horizontal; dx++)
+            {
+                int minX = ChunkSpace.ChunkOrigin(eyeChunk.X + dx, chunkSize);
+                var bands = heightSpanSet(minX, minZ, minX + chunkSize - 1, minZ + chunkSize - 1);
+                if (bands.IsEmpty)
+                    continue;
+                nonEmpty++;
+
+                // 口径与 PlanCore 的 candidateCount 一致：按「段 × 块」累加，不是按段数。
+                for (int band = 0; band < bands.Count; band++)
+                {
+                    var segment = bands[band];
+                    int segCy0 = ChunkSpace.ChunkIndex(segment.MinY, chunkSize);
+                    int segCy1 = ChunkSpace.ChunkIndex(segment.MaxY, chunkSize);
+                    candidates += segCy1 - segCy0 + 1;
+                }
+            }
+        }
+
+        scratch.ConservativeWorldVersion = worldVersion;
+        scratch.ConservativeChunkSize = chunkSize;
+        scratch.ConservativeHorizontal = options.HorizontalChunks;
+        scratch.ConservativeVertical = options.VerticalChunks;
+        scratch.ConservativeCandidates = candidates;
+        scratch.ConservativeNonEmptyColumns = nonEmpty;
+        scratch.ConservativeEyeX = eyeChunk.X;
+        scratch.ConservativeEyeZ = eyeChunk.Z;
+        scratch.ConservativeValid = true;
+        return new CandidateDomain(candidates, nonEmpty);
+    }
+
+    /// <summary>
     /// 唯一的实现体：<paramref name="setQuery"/> 与 <paramref name="spanQuery"/> 最多一个非 null
     /// （单区间入口在体内包成 1 段，不做额外分配）；两者都为 null ⇒ 眼点邻域枚举。
     /// </summary>
@@ -187,7 +424,7 @@ public static class ChunkVisibility
         var refineClock = new PhaseClock(sample);
         var collectClock = new PhaseClock(sample);
 
-        int columns = 0, geometryTests = 0, geometryPassed = 0;
+        int columns = 0, geometryTests = 0, geometryPassed = 0, segments = 0, resolvedColumns = 0;
 
         int horizontal = Math.Max(0, options.HorizontalChunks);
         int vertical = Math.Max(1, options.VerticalChunks);
@@ -217,9 +454,21 @@ public static class ChunkVisibility
         Span<Frustum.HalfSpace> planes = stackalloc Frustum.HalfSpace[6];
         frustum.CopyHalfSpaces(planes);
 
-        for (int cx = eyeChunk.X - horizontal; cx <= eyeChunk.X + horizontal; cx++)
-        for (int cz = eyeChunk.Z - horizontal; cz <= eyeChunk.Z + horizontal; cz++)
+        // 列遍历序：按平面距离严格升序（见 ChunkVisibilityScratch.EnsureColumnOrder）。
+        // 近列先入录取集，配额填满时 farthestKept 才是「第 K 项的界」；
+        // 旧的「从 (-h,-h) 起逐行扫描」会让首列把 farthestKept 播成窗对角（≈√2·h·chunkSize），
+        // 于是 `planarDistance > farthestKept` 在窗内恒假，早退一次也不生效。
+        scratch.EnsureColumnOrder(horizontal);
+        int orderCount = scratch.ColumnOrderCount;
+        var orderDx = scratch.ColumnDx;
+        var orderDz = scratch.ColumnDz;
+
+        for (int order = 0; order < orderCount; order++)
         {
+            int dx = orderDx[order];
+            int dz = orderDz[order];
+            int cx = eyeChunk.X + dx;
+            int cz = eyeChunk.Z + dz;
             columns++;
 
             int minX = ChunkSpace.ChunkOrigin(cx, chunkSize);
@@ -227,8 +476,23 @@ public static class ChunkVisibility
             int maxX = minX + chunkSize - 1;
             int maxZ = minZ + chunkSize - 1;
 
-            float planarDistance = MathF.Sqrt(
-                (cx - eyeChunk.X) * (cx - eyeChunk.X) + (cz - eyeChunk.Z) * (cz - eyeChunk.Z)) * chunkSize;
+            float planarDistance = MathF.Sqrt(dx * dx + dz * dz) * chunkSize;
+
+            // 配额已满且本列水平距离更远 ⇒ 列内所有块都不可能比已录取项更近：footprint 的平面距离
+            // 是块心距离的下界。距离序保证这里一旦成立，后续所有列立即被剪掉。
+            if (quotaFilled && planarDistance > farthestKept)
+                continue;
+
+            // 列级视锥剔除前置：TryColumnRange 只依赖半空间与 XZ footprint，不需要高度带。
+            // 先剪视锥外的列，再对留下的列做高度查询（旧顺序让视锥外列白付一次查询）。
+            frustumClock.Begin();
+            bool columnIntersects = TryColumnRange(
+                planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop);
+            frustumClock.End();
+            if (!columnIntersects)
+                continue;
+
+            resolvedColumns++;
 
             // 候选带：段集合（单区间入口在这里包成 1 段，语义与改前逐值一致）。
             HeightSpanSet bands;
@@ -260,6 +524,7 @@ public static class ChunkVisibility
             }
 
             int bandCount = bands.Count;
+            segments += bandCount;
 
             // 一列内各段各块包围盒的并集就是该段所在列盒：候选计数与保守渲染域逐段解析累加，
             // 与逐块 Union 逐字节一致，但不产生逐块访问。段间空档不计候选；
@@ -285,21 +550,6 @@ public static class ChunkVisibility
                         candidates.Add(new ChunkCoord(cx, cy, cz));
                 }
             }
-
-            // 保守渲染域已累积完，这里才按配额裁剪视锥测试；该条件在整列上恒定。
-            if (quotaFilled && planarDistance > farthestKept)
-                continue;
-
-            // 整列与视锥不相交 ⇒ 列内所有块都不可能通过，直接跳过。
-            // 这里做列级解析求交，不是对「细高列盒」做保守球测试：块判据说到底也是逐平面
-            // 「最大支撑 ≥ D」，footprint 的 x/z 支撑是常数，沿 Y 只剩单侧界，O(1) 即可解出区间；
-            // 而列盒在 Y 上跨上千厘米时，中心 + 半径会尾数抵消（实测余量只剩 1e-4 cm 时判反）。
-            frustumClock.Begin();
-            bool columnIntersects = TryColumnRange(
-                planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop);
-            frustumClock.End();
-            if (!columnIntersects)
-                continue;
 
             // 段 ∩ [rangeBottom, rangeTop]：逐段子区间（1–4 段），仍不引入逐块开销。
             // 先判「有没有子区间」，让整列都在区间外的列不白记两次取样（refine 段只度量逐块循环）。
@@ -409,7 +659,13 @@ public static class ChunkVisibility
 
         collectClock.End();
 
-        // 保守渲染域 = 候选范围并集（不因朝向裁掉射线可能进入的 chunk）。
+        // 保守渲染域 = 实际解析过的候选列的并集（视锥前置后与朝向相关；射线只会进入这些列）。
+        if (!hasBounds)
+        {
+            int eyeX = ChunkSpace.ToVoxelX(eye), eyeY = ChunkSpace.ToVoxelY(eye), eyeZ = ChunkSpace.ToVoxelZ(eye);
+            streamBounds = new Aabb(eyeX, eyeY, eyeZ, eyeX, eyeY, eyeZ);
+        }
+
         var snapshot = new ChunkStreamSnapshot(
             visibleChunks, streamBounds, candidateCount, visibleBounds, visibleCenters, frustum,
             candidates, admittedChunks, admittedCount);
@@ -422,7 +678,9 @@ public static class ChunkVisibility
             collectClock.Elapsed,
             sample ? Stopwatch.GetElapsedTime(planStart) : TimeSpan.Zero,
             columns, candidateCount, geometryTests, geometryPassed,
-            heightClock.Marks + frustumClock.Marks + refineClock.Marks + collectClock.Marks);
+            heightClock.Marks + frustumClock.Marks + refineClock.Marks + collectClock.Marks,
+            HeightSegments: segments,
+            ResolvedColumns: resolvedColumns);
         return snapshot;
     }
 

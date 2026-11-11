@@ -223,7 +223,7 @@ public sealed class WinFormApplier
                 ? PropertyComparer.GetChangedProperties(baseline, normalized)
                 : new Dictionary<string, object?>(normalized);
 
-            if (hasBaseline && changed.Count == 0 && !SkinDecorator.NeedsAttach(control))
+            if (hasBaseline && changed.Count == 0 && !SkinDecorator.NeedsAttach(control, desc))
                 continue; // 静止控件：本阶段对它零工作
 
             // M5b：已解析材质 owner-draw（默认关闭；开关 = SkinDecorator.Enabled）。

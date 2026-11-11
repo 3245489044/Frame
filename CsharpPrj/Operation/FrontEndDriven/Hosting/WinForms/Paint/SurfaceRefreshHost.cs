@@ -73,6 +73,7 @@ internal sealed class SurfaceRefreshHost
     private static long _captureMarshals;
     private static long _captureSkips;
     private static long _captureDirtyControls;
+    private static long _captureComputedControls;
 
     /// <summary>窗口帧推送次数（诊断；框架 UnchangedDeliveries 恒 0，故自建）。</summary>
     internal static long PushCount => System.Threading.Interlocked.Read(ref _pushes);
@@ -99,11 +100,40 @@ internal sealed class SurfaceRefreshHost
     internal static long CaptureDirtyControlCount => System.Threading.Interlocked.Read(ref _captureDirtyControls);
 
     /// <summary>
-    /// 负向验证开关（默认关闭）：置 1 即退化为「每帧全量采集」，用于反证增量缓存确实生效。
-    /// 只影响采集，不改语义；取值来自环境变量 <c>SURFACE_CAPTURE_FORCE_FULL</c>（一次性读取）。
+    /// 累计真正做了 Win32 坐标换算的控件数（精确口径：增量模式下 ≈ 脏控件数，全量模式下 = 已挂控件总数）。
+    /// <para>与 <see cref="CaptureMarshalCount"/> 相除即「每次封送处理的控件数」，是本线唯一的放大倍数判据。</para>
     /// </summary>
-    private static readonly bool ForceFullCapture =
+    internal static long CaptureComputedControlCount => System.Threading.Interlocked.Read(ref _captureComputedControls);
+
+    /// <summary>
+    /// 负向验证开关（环境变量入口，默认关闭）：<c>SURFACE_CAPTURE_FORCE_FULL=1</c> 即退化为「每帧全量采集」。
+    /// <para>环境变量不是判据：测试/探针请用 <see cref="ForceFullCaptureOverride"/>。</para>
+    /// </summary>
+    private static readonly bool ForceFullFromEnvironment =
         string.Equals(Environment.GetEnvironmentVariable("SURFACE_CAPTURE_FORCE_FULL"), "1", StringComparison.Ordinal);
+
+    private static int _forceFullOverride;
+
+    /// <summary>
+    /// 强制全量的**可测入口**（默认 false）：置 true 后退化为「每帧全表采集」，用于反证增量缓存确实生效。
+    /// <para>它只影响采集，不改语义：全量路径与旧实现逐项等价。</para>
+    /// </summary>
+    internal static bool ForceFullCaptureOverride
+    {
+        get => System.Threading.Volatile.Read(ref _forceFullOverride) == 1;
+        set => System.Threading.Volatile.Write(ref _forceFullOverride, value ? 1 : 0);
+    }
+
+    private static bool ForceFullCapture => ForceFullFromEnvironment || ForceFullCaptureOverride;
+
+    /// <summary>清零采集封送判据计数（同一进程内做「前 / 后」对照用；不影响任何运行状态）。</summary>
+    internal static void ResetCaptureCounters()
+    {
+        System.Threading.Interlocked.Exchange(ref _captureMarshals, 0);
+        System.Threading.Interlocked.Exchange(ref _captureSkips, 0);
+        System.Threading.Interlocked.Exchange(ref _captureDirtyControls, 0);
+        System.Threading.Interlocked.Exchange(ref _captureComputedControls, 0);
+    }
 
     private SurfaceRefreshHost(Form form)
     {
@@ -466,6 +496,25 @@ internal sealed class SurfaceRefreshHost
         }
     }
 
+    /// <summary>
+    /// 控件几何/可见性/父链变化（UI 线程事件）：只让**该控件**下次重算卡片，并按布局源标记窗口脏。
+    /// <para>这是增量采集的脏源之一：没有它，控件被布局移动后卡片仍停在旧 DIP 边界（UI 线程零封送的代价）。</para>
+    /// </summary>
+    internal static void MarkControlGeometry(Control? control)
+    {
+        if (control is null) return;
+        var form = control.FindForm();
+        if (form is null) return;
+        if (!Hosts.TryGetValue(form, out var host)) return;
+        host._cards.MarkDirty(control);
+        var service = host._service;
+        if (service is null) return;
+        service.MarkDirty("surface-layout");
+        // 控件被布局挪动不会触发窗口 Resize/Move，必须显式踢拍，否则增量几何要等调度器下一拍（≤1s）才生效。
+        // Kick 自带单飞 + 尾随合并：连续拖动只落一帧，不是「每事件一帧」。
+        host.Kick(service);
+    }
+
     /// <summary>标记窗口脏（供载体事件/主题切换调用）。</summary>
     internal static void MarkDirty(Control? control, string scope)
     {
@@ -474,7 +523,10 @@ internal sealed class SurfaceRefreshHost
         if (!Hosts.TryGetValue(form, out var host)) return;
         // 采集缓存同步收脏：只有该控件的几何/材质槽需要重算，而不是整窗全表。
         if (control is not null) host._cards.MarkDirty(control);
-        host._service?.MarkDirty(scope);
+        var service = host._service;
+        if (service is null) return;
+        service.MarkDirty(scope);
+        host.Kick(service);
     }
 
     /// <summary>绘制完成后释放更早代（幂等；借用位图仍归帧泵所有）。</summary>
@@ -617,10 +669,30 @@ internal sealed class SurfaceRefreshHost
     private long _kickServed;
 
     /// <summary>事件驱动踢拍：单飞 + 尾随合并（TickAsync 本身不防重入，这里负责）。</summary>
+    /// <remarks>
+    /// 为什么把首拍**投递到消息队列**而不是就地执行：几何事件会在渲染管线「正在应用属性」时同步触发
+    /// （<c>SetBounds</c> → <c>LocationChanged</c>），就地执行会重入同一个管线（两拍交错改 ECS/控件树）。
+    /// 投递后本次事件处理先返回，消息循环在下一次空闲才跑；<c>_kickQueued</c> 保证同一时刻最多一个待执行拍，
+    /// 连续的几何事件只会在尾随合并里落成一帧（不是「每事件一帧」）。
+    /// </remarks>
     private void Kick(RefreshService service)
     {
         System.Threading.Interlocked.Increment(ref _kickRequested);
         if (System.Threading.Interlocked.CompareExchange(ref _kickQueued, 1, 0) != 0) return;
+
+        if (!_form.IsDisposed && !_form.Disposing && _form.IsHandleCreated)
+        {
+            try
+            {
+                _form.BeginInvoke((Action)(() => _ = KickAsync(service)));
+                return;
+            }
+            catch (InvalidOperationException)
+            {
+                // 句柄在投递瞬间销毁：退化为就地执行（服务会以 ObjectDisposedException 静默收敛）。
+            }
+        }
+
         _ = KickAsync(service);
     }
 
@@ -751,6 +823,10 @@ internal sealed class SurfaceRefreshHost
     {
         if (_form.IsDisposed || _form.Disposing) return null;
 
+        // 本次采集通道开始：清空卡片级派生投影（唯一入口）。零封送复用 ⇒ 投影为空 = 「本帧无卡片变化」；
+        // 真正采集 ⇒ Store/Forget 在封送体内把变更键填回。投影与「是否需要采集」无关，后者只看 CanSkip/DirtyCount。
+        _cards.BeginPass();
+
         if (ForceFullCapture) _cards.MarkFull();
 
         // 零封送快路径：无脏控件 + 无全量失效 + 上次采集有结果 ⇒ 复用上一帧卡片。
@@ -778,15 +854,18 @@ internal sealed class SurfaceRefreshHost
         }
         var waitMs = Environment.TickCount64 - waitStarted;
 
+        var computed = _cards.LastComputed;
         _lastCaptured = captured;
         System.Threading.Interlocked.Increment(ref _captureMarshals);
         System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);
+        System.Threading.Interlocked.Add(ref _captureComputedControls, computed);
 
         FrontEndDrivenLog.Log("surface.capture.marshal", new
         {
             window = _windowId,
             kind = full ? "full" : "delta",
             dirty,
+            computed,
             cards = captured?.Cards.Count ?? 0,
             waitMs,
         });
@@ -868,12 +947,65 @@ internal sealed class SurfaceCardCache
     private readonly object _gate = new();
     private readonly Dictionary<Control, SurfaceCardGeometry> _cards = new();
     private readonly HashSet<Control> _dirty = new();
+
+    // 卡片级变更投影：唯一写入点是 Store/Forget/Complete（都在采集体内），不是第二套脏集。
+    private readonly HashSet<string> _changedKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _removedKeys = new(StringComparer.Ordinal);
+
     private bool _full = true;
     private bool _hasResult;
+    private int _lastComputed;
+
+    /// <summary>上一次采集真正做 Win32 换算的控件数（由 <c>CaptureWindow</c> 在封送体内写入）。</summary>
+    internal int LastComputed
+    {
+        get { lock (_gate) return _lastComputed; }
+    }
+
+    /// <summary>记录本次采集实际重算的控件数（写入点仅 <c>SkinDecorator.CaptureWindow</c>）。</summary>
+    internal void NoteComputed(int count)
+    {
+        lock (_gate) _lastComputed = count;
+    }
 
     internal void MarkDirty(Control control)
     {
         lock (_gate) _dirty.Add(control);
+    }
+
+    /// <summary>
+    /// 开始一次采集通道：清空派生投影。**唯一调用点是 <c>CaptureInput</c>**（在零封送/真正采集分支之前，一次）。
+    /// <para>投影只描述「本次通道产生了哪些卡片变化」，不参与「是否需要采集」的判定——
+    /// 后者仍由 <see cref="CanSkip"/>/<see cref="DirtyCount"/> 决定，保持单一真相。</para>
+    /// </summary>
+    internal void BeginPass()
+    {
+        lock (_gate)
+        {
+            _changedKeys.Clear();
+            _removedKeys.Clear();
+            _lastComputed = 0;
+        }
+    }
+
+    /// <summary>
+    /// 卡片级变更投影（**派生自控件级脏，不是第二套脏集**）：合成/多层边框线只读本投影决定重画哪些卡，
+    /// 禁在 <c>SurfaceRefreshHost</c> 里另建 <c>_dirtyCards/_dirtyAll</c>。
+    /// </summary>
+    /// <returns>
+    /// <c>All=true</c> ⇒ 全量（首帧/窗口几何或 DPI 变化）：与旧路径语义相同；
+    /// 否则 <c>Changed</c> 为本次通道新增或重算的卡键，<c>Removed</c> 为本次通道消失的卡键。
+    /// </returns>
+    internal (bool All, IReadOnlyCollection<string> Changed, IReadOnlyCollection<string> Removed) ChangedCards
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_full) return (true, Array.Empty<string>(), Array.Empty<string>());
+                return (false, new List<string>(_changedKeys), new List<string>(_removedKeys));
+            }
+        }
     }
 
     internal void MarkFull()
@@ -909,7 +1041,13 @@ internal sealed class SurfaceCardCache
 
     internal void Store(Control control, SurfaceCardGeometry card)
     {
-        lock (_gate) _cards[control] = card;
+        lock (_gate)
+        {
+            _cards[control] = card;
+            // 只有脏控件/新控件才会走到 Store，因此这里落键即「本次通道该卡变化」。
+            _changedKeys.Add(card.Key);
+            _removedKeys.Remove(card.Key);
+        }
     }
 
     /// <summary>丢弃该控件的缓存（视口不可用/不再成卡）：防止下一拍用旧几何「复活」已消失的卡片。</summary>
@@ -917,7 +1055,12 @@ internal sealed class SurfaceCardCache
     {
         lock (_gate)
         {
-            _cards.Remove(control);
+            if (_cards.Remove(control, out var card))
+            {
+                _changedKeys.Remove(card.Key);
+                _removedKeys.Add(card.Key);
+            }
+
             _dirty.Remove(control);
         }
     }
@@ -934,6 +1077,8 @@ internal sealed class SurfaceCardCache
             {
                 // 采集无卡片（宿主未就位/整窗不可见）：保留脏标记与全量标记，下一拍重试，禁止假绿复用空帧。
                 _cards.Clear();
+                _changedKeys.Clear();
+                _removedKeys.Clear();
                 _full = true;
                 _hasResult = false;
                 return;
@@ -949,7 +1094,13 @@ internal sealed class SurfaceCardCache
 
                 if (stale is not null)
                 {
-                    foreach (var key in stale) _cards.Remove(key);
+                    foreach (var key in stale)
+                    {
+                        var card = _cards[key];
+                        _cards.Remove(key);
+                        _changedKeys.Remove(card.Key);
+                        _removedKeys.Add(card.Key);
+                    }
                 }
             }
 

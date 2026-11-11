@@ -132,7 +132,9 @@ public sealed class RenderStageRunner
             {
                 FrontEndDrivenLog.Log("RenderStageRunner_sync_over_async_on_ui",
                     new { entry, status = task.Status.ToString() });
-                System.Diagnostics.Debug.Fail($"UI 线程同步等待渲染管线（{entry}）：该路径必须改走 ...Async 入口");
+                // 断言只在挂调试器时触发（避免 CI/测试进程弹断言框挂死）；生产留 Warning 证据。
+                if (System.Diagnostics.Debugger.IsAttached)
+                    System.Diagnostics.Debug.Fail($"UI 线程同步等待渲染管线（{entry}）：该路径必须改走 ...Async 入口");
             }
 
             return task.GetAwaiter().GetResult();

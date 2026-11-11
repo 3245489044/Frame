@@ -227,8 +227,12 @@ public static class HtmlShellProjector
             UiViewContainerSlot.Aside => "sidebar_surface",
             UiViewContainerSlot.Composer => "composer_surface",
             UiViewContainerSlot.Overlay => "overlay_surface",
-            UiViewContainerSlot.Main or UiViewContainerSlot.Content => "panel_surface",
-            _ => string.Empty,
+            UiViewContainerSlot.Main => "panel_surface",
+            // 区域容器（L2）只承载「一块有边界的区域底色」：槽位独立成 region_surface，
+            // 不再复用卡面槽 panel_surface（否则整套 8 层材质 + 5 类 decor 在每个区域重复一遍）。
+            UiViewContainerSlot.Content => "region_surface",
+            // 无结构槽语义 ⇒ **显式哨兵**（不靠「当前档位恰好无映射」的缺失当机制）。
+            _ => "material_none",
         };
 
     /// <summary>页面视图宿主（<c>data-name=ui-root</c>）：唯一挂载点；整页首挂载包一层，视图切换只投影其子集。</summary>

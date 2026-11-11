@@ -87,25 +87,71 @@ public static class SkinDecorator
     {
         internal long Revision;
         internal int Dpi;
+        internal string Signature = string.Empty;
     }
 
-    private static void StampAttached(Control control)
-        => Attached.AddOrUpdate(
-            control, new AttachStamp { Revision = SkinMaterialCatalog.Revision, Dpi = control.DeviceDpi });
+    private static void StampAttached(Control control, ISurfaceDescriptor descriptor)
+        => Attached.AddOrUpdate(control, new AttachStamp
+        {
+            Revision = SkinMaterialCatalog.Revision,
+            Dpi = control.DeviceDpi,
+            Signature = SkinSignature(descriptor),
+        });
 
     /// <summary>
-    /// 重挂判据（**不解析材质**）：未挂过 / 清册代次变 / 控件 DPI 变 ⇒ true。
+    /// 描述符的材质输入签名（廉价值语义）：类型 + 各 SkinRefs 键与材质 id。
+    /// <para>用途是补上「配置里换了 skin 引用、但投影到 WinForms 的属性值没变」这一洞：属性差异门看不到它。</para>
+    /// <para>顺序不排序：顺序抖动只会多挂一次（正确但慢），不会漏挂。</para>
+    /// </summary>
+    private static string SkinSignature(ISurfaceDescriptor? descriptor)
+    {
+        if (descriptor is null) return string.Empty;
+        if (descriptor.SkinRefs is not { Count: > 0 } refs) return descriptor.Type;
+        var builder = new System.Text.StringBuilder(descriptor.Type, 32);
+        foreach (var pair in refs)
+        {
+            builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value?.MaterialId ?? "<none>");
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 重挂判据（**不解析材质指纹**）：未挂过 / 清册代次变 / 控件 DPI 变 / 描述符材质输入变 ⇒ true。
     /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。Attach 的幂等键必须先算
     /// <c>FingerprintOf(material)</c>（逐层排序 + 拼串）；对整页静止控件逐帧重算，正是
-    /// 「1 事件 → 整 scope 全量扫描」的主放大点。此处只比对两个整数。</para>
+    /// 「1 事件 → 整 scope 全量扫描」的主放大点。此处只比两个整数 + 一个短串。</para>
     /// </summary>
-    internal static bool NeedsAttach(Control? control)
+    internal static bool NeedsAttach(Control? control, ISurfaceDescriptor? descriptor)
     {
         if (control is null) return false;
         if (!Enabled) return true; // 关闭期不做挂载判断：交给 Attach 自己走「卸除」路径
         if (!Attached.TryGetValue(control, out var stamp)) return true;
-        return stamp.Revision != SkinMaterialCatalog.Revision || stamp.Dpi != control.DeviceDpi;
+        if (stamp.Revision != SkinMaterialCatalog.Revision || stamp.Dpi != control.DeviceDpi) return true;
+        return !string.Equals(stamp.Signature, SkinSignature(descriptor), StringComparison.Ordinal);
     }
+
+    /// <summary>逐控件几何监听标记（只订阅一次，避免多次 Attach 叠加同一处理器）。</summary>
+    private static readonly ConditionalWeakTable<Control, object> GeometryWatched = new();
+
+    /// <summary>
+    /// 订阅几何脏源：布局移动/尺寸变化/显隐/换父/句柄重建/释放 ⇒ 只让该控件的卡片重算。
+    /// 增量采集的正确性依赖这组事件——窗口级事件（尺寸/DPI）覆盖不到「控件被布局挪动」。
+    /// </summary>
+    private static void WatchGeometry(Control control)
+    {
+        if (GeometryWatched.TryGetValue(control, out _)) return;
+        GeometryWatched.Add(control, new object());
+        control.LocationChanged += OnControlGeometryChanged;
+        control.SizeChanged += OnControlGeometryChanged;
+        control.VisibleChanged += OnControlGeometryChanged;
+        control.ParentChanged += OnControlGeometryChanged;
+        control.HandleCreated += OnControlGeometryChanged;
+        control.Disposed += OnControlGeometryChanged;
+    }
+
+    private static void OnControlGeometryChanged(object? sender, EventArgs e)
+        => SurfaceRefreshHost.MarkControlGeometry(sender as Control);
 
     /// <summary>按描述符挂载/更新绘制（幂等；未启用/无材质/不支持 ⇒ 卸除，禁残留旧绘制）。</summary>
     public static void Attach(Control? control, ISurfaceDescriptor descriptor)
@@ -177,7 +223,7 @@ public static class SkinDecorator
                 });
             }
 
-            StampAttached(control);
+            StampAttached(control, descriptor);
             return;
         }
 
@@ -250,7 +296,8 @@ public static class SkinDecorator
         // 宿主已在方法入口通过 EnsureFor 启动（含延迟重试），此处只补一次脏标记。
         SurfaceRefreshHost.MarkDirty(control, "theme");
 
-        StampAttached(control);
+        WatchGeometry(control);
+        StampAttached(control, descriptor);
         control.Invalidate();
     }
 
@@ -506,6 +553,7 @@ public static class SkinDecorator
 
         var full = cache is null || cache.IsFull;
         var cards = new List<SurfaceCardGeometry>();
+        var recomputed = 0;
         HashSet<Control>? live = cache is null ? null : new HashSet<Control>();
         foreach (var pair in States)
         {
@@ -531,6 +579,7 @@ public static class SkinDecorator
             }
 
             // 采集期只取几何 + 槽名（不解析材质、不采样光）。几何一律 DIP（px 在非 96 DPI 下会让光斑/引擎偏移二次缩放）。
+            recomputed++;
             var dpi = BorderUnits.NormalizeDpi(control.DeviceDpi);
             var scale = BorderUnits.BaseDpi / dpi;
             var origin = form.PointToClient(control.PointToScreen(Point.Empty));
@@ -548,6 +597,8 @@ public static class SkinDecorator
             cache?.Store(control, card);
         }
 
+        // 精确统计本次真正做 Win32 换算的控件数（判据「每次封送处理的控件数」；全量时 = 全部已挂控件）。
+        cache?.NoteComputed(recomputed);
         cache?.Complete(live, cards.Count > 0);
         if (cards.Count == 0) return null;
 

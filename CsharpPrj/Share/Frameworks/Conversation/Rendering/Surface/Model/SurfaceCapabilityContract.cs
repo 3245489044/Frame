@@ -71,6 +71,8 @@ public sealed class SurfaceCapabilityContract
         new SurfaceStructuralSlot("sidebar_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
         new SurfaceStructuralSlot("composer_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
         new SurfaceStructuralSlot("stream_surface", SurfaceDecoration.Ring),
+        // 区域容器（L2）：只承接区域底色，不承接任何装饰位（decor 显式空 + 层栈无 spectral/backdrop）。
+        new SurfaceStructuralSlot("region_surface", SurfaceDecoration.None),
     };
 
     /// <summary>能力位 ↔ 词（与 <see cref="SurfaceDecorPlan.Parse"/> 同一词表，不新造词）。</summary>

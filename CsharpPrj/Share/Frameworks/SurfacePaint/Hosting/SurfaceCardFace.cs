@@ -36,6 +36,13 @@ public sealed record SurfaceCardFace(
     bool Inherited,
     string Fingerprint)
 {
+    /// <summary>
+    /// 面矩形（宿主客户区 DIP；卡矩形 + 材质外扩 pad）。
+    /// <para>指针影响判定必须用它，而不是 <see cref="Bounds"/>：光斑落到 pad 区同样改变该卡像素。</para>
+    /// <para>默认 = <see cref="Bounds"/>（无 pad）；合成器在材质已知处显式给出。</para>
+    /// </summary>
+    public RectangleF FaceBoundsDip { get; init; } = Bounds;
+
     /// <summary>继承条目（嵌套/叶子不产面）。</summary>
     /// <param name="card">卡片几何。</param>
     /// <param name="entry">装饰条目。</param>

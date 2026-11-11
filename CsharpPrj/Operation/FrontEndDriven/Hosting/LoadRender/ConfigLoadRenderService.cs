@@ -81,14 +81,24 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         {
             // 嵌套消息泵 + 安全上限（渲染为同步 ECS 管线，正常毫秒级完成；上限仅防异常永久挂起）。
             var deadline = DateTime.UtcNow.AddSeconds(90);
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            var pumps = 0;
             while (!task.IsCompleted)
             {
                 System.Windows.Forms.Application.DoEvents();
+                pumps++;
                 if (DateTime.UtcNow > deadline)
                     throw new TimeoutException("load 渲染超时（90s），可能 UI 消息泵未驱动渲染完成。");
                 Thread.Sleep(5);
             }
-            return task.GetAwaiter().GetResult();
+
+            var result = task.GetAwaiter().GetResult();
+            // 存在理由可见化：UI 线程同步等 Task 是上一轮 E2E livelock 的同族形态。
+            // 保留 DoEvents 嵌套泵（否则自锁），但把「用了多久 / 泵了多少次」落盘，
+            // 使这条路径不再是无读数的黑盒（>200ms 即视为 UI 线程被这条同步桥占用）。
+            FrontEndDrivenLog.Log("ConfigLoadRender_BlockOnTask",
+                new { onUiThread = true, elapsedMs = started.ElapsedMilliseconds, pumps, stalled = started.ElapsedMilliseconds > 200 });
+            return result;
         }
 
         return task.GetAwaiter().GetResult();

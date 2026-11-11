@@ -1009,7 +1009,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.capture.marshal": {
-      "template": "[表面] 采集封送 — window={window}, kind={kind}, dirty={dirty}, cards={cards}, waitMs={waitMs}",
+      "template": "[表面] 采集封送 — window={window}, kind={kind}, dirty={dirty}, computed={computed}, cards={cards}, waitMs={waitMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },

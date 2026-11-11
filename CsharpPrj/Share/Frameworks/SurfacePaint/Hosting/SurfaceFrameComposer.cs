@@ -267,11 +267,13 @@ public sealed class SurfaceFrameComposer
                     var request = new SurfaceBackendRequest(
                         card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
                         lease?.Frame ?? input.Backdrop, input.WindowId);
+                    var pointerTouched = PointerTouchesCard(card, material, gather, input.Viewport);
 
                     // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
                     if (pendingBatch is not null)
                     {
-                        pendingBatch.Add(new PendingCard(card, entry, cardLight, material, request));
+                        pendingBatch.Add(new PendingCard(
+                            card, entry, cardLight, material, request, pointerTouched));
                         continue;
                     }
 
@@ -326,7 +328,8 @@ public sealed class SurfaceFrameComposer
                             SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
                     }
 
-                    var cardFace = BuildCardFace(card, entry, cardLight, material, face, renderedKind);
+                    var cardFace = BuildCardFace(
+                        card, entry, cardLight, material, face, renderedKind, input.Viewport, pointerTouched);
                     faces[card.Key] = cardFace;
 
                     // 渲染后叠入（无面 ⇒ 该层留缺口，其余层照常）。
@@ -388,7 +391,9 @@ public sealed class SurfaceFrameComposer
                     MergeEngineDegradations(degradations);
                     if (!faces.ContainsKey(card.Key))
                     {
-                        faces[card.Key] = BuildCardFace(card, entry, null, null, null, backend.Kind);
+                        faces[card.Key] = BuildCardFace(
+                            card, entry, null, null, null, backend.Kind, input.Viewport,
+                            PointerTouchesCard(card, null, gather, input.Viewport));
                     }
                 }
             }
@@ -396,7 +401,7 @@ public sealed class SurfaceFrameComposer
             // 一次性批量产面：失败按卡归因并逐卡 CPU 回退（不整批失败）。
             if (pendingBatch is { Count: > 0 })
             {
-                FlushBatch(pendingBatch, backend, faces, degradations);
+                FlushBatch(pendingBatch, backend, faces, degradations, input.Viewport);
             }
         }
         finally
@@ -581,16 +586,16 @@ public sealed class SurfaceFrameComposer
                 .Append('/').Append(Fmt(input.Viewport.HostDpi))
                 .Append('@').Append(Fmt(input.Viewport.HostOriginXDip)).Append(',').Append(Fmt(input.Viewport.HostOriginYDip))
                 .Append('/').Append(Fmt(input.Viewport.Scale))
-                .Append('|').Append(gather.Light is { } windowLight ? windowLight.CacheToken : "no-light")
+                .Append('|').Append(gather.Light is { } windowLight ? windowLight.StaticCacheToken : "no-light")
                 .Append('|').Append(gather.Plan.ProfileId)
                 .Append('|').Append(gather.Plan.Degradations.Count)
                 .Append('|').Append(gather.Budget.Quality)
                 .Append('|').Append(gather.Composition.Mode)
                 .Append('|').Append(input.Backdrop is { } backdrop ? backdrop.Version : -1L)
-                .Append('|').Append(Fmt(gather.Pointer.X)).Append(',').Append(Fmt(gather.Pointer.Y))
-                .Append(',').Append(gather.Pointer.Inside)
+                // 指针坐标/指针修订号**不进窗口键**：指针在空白处移动不改变任何像素。
+                // 「指针移动确有影响」由卡级指纹承载（命中卡用 CacheToken，见 PointerTouchesCard）。
+                .Append('|').Append(gather.Pointer.Inside)
                 .Append('|').Append(SurfaceLightRegistry.StableRevision)
-                .Append('|').Append(SurfaceLightRegistry.PointerRevision)
                 .Append('|').Append(SurfaceLightRegistry.Current is { } current
                     ? current.StableSignature.ToString(CultureInfo.InvariantCulture)
                     : "none")
@@ -615,7 +620,9 @@ public sealed class SurfaceFrameComposer
 
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
                 var material = gather.Plan.FindMaterial(entry.MaterialSlot);
-                builder.Append(':').Append(FaceFingerprint(card, entry, cardLight, material));
+                builder.Append(':').Append(FaceFingerprint(
+                    card, entry, cardLight, material,
+                    PointerTouchesCard(card, material, gather, input.Viewport)));
             }
 
             return builder.ToString();
@@ -663,12 +670,14 @@ public sealed class SurfaceFrameComposer
         SurfaceDecorEntry Entry,
         SurfaceLightState? CardLight,
         ResolvedMaterial? Material,
-        SurfaceBackendRequest Request);
+        SurfaceBackendRequest Request,
+        bool PointerTouched);
 
     /// <summary>产单卡面（单卡与批量共用同一构造，避免指纹/所有权口径漂移）。</summary>
     private static SurfaceCardFace BuildCardFace(
         SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? cardLight,
-        ResolvedMaterial? material, Bitmap? face, SurfaceBackendKind renderedKind)
+        ResolvedMaterial? material, Bitmap? face, SurfaceBackendKind renderedKind,
+        SurfaceViewport viewport, bool pointerTouched)
         => new(
             card.Key,
             card.BoundsDip,
@@ -679,7 +688,38 @@ public sealed class SurfaceFrameComposer
             face,
             Owned: face is not null && renderedKind == SurfaceBackendKind.Cpu,
             Inherited: false,
-            Fingerprint: FaceFingerprint(card, entry, cardLight, material));
+            Fingerprint: FaceFingerprint(card, entry, cardLight, material, pointerTouched))
+        {
+            FaceBoundsDip = FaceBoundsDipOf(card, material, viewport),
+        };
+
+    /// <summary>
+    /// 该卡外观是否含指针成员（**唯一判定点**：只调用 <see cref="SurfacePointerInfluence.Touches"/>）。
+    /// <para>命中 ⇒ 指纹用动态令牌（指针位置变化必然重绘）；未命中 ⇒ 静态令牌（指针在别处移动不得使该卡失效）。</para>
+    /// </summary>
+    private static bool PointerTouchesCard(
+        SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceGatherFrame gather, SurfaceViewport viewport)
+    {
+        if (!gather.Pointer.Inside || gather.Light is not { } light) return false;
+        if (light.PointerWeight <= 0f || light.PointerRadiusDips <= 0f) return false;
+
+        return SurfacePointerInfluence.Touches(
+            FaceBoundsDipOf(card, material, viewport), gather.Pointer.X, gather.Pointer.Y, light.PointerRadiusDips);
+    }
+
+    /// <summary>面矩形（DIP）：卡矩形外扩材质 pad（与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算）。</summary>
+    private static RectangleF FaceBoundsDipOf(
+        SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceViewport viewport)
+    {
+        var scale = viewport.Scale;
+        if (scale <= 0f) return card.BoundsDip;
+        var padDip = SurfaceFaceGeometry.ComputePadPx(material, scale) / scale;
+        if (padDip <= 0f) return card.BoundsDip;
+
+        var bounds = card.BoundsDip;
+        return new RectangleF(
+            bounds.X - padDip, bounds.Y - padDip, bounds.Width + padDip * 2, bounds.Height + padDip * 2);
+    }
 
     /// <summary>
     /// 批量产面：一次跨边界调用 + 逐卡归因 + 逐卡 CPU 回退。
@@ -687,7 +727,8 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private void FlushBatch(
         List<PendingCard> pending, ISurfaceRenderBackend backend,
-        Dictionary<string, SurfaceCardFace> faces, List<SurfaceDegradation> degradations)
+        Dictionary<string, SurfaceCardFace> faces, List<SurfaceDegradation> degradations,
+        SurfaceViewport viewport)
     {
         var count = pending.Count;
         var requests = new SurfaceBackendRequest[count];
@@ -747,7 +788,9 @@ public sealed class SurfaceFrameComposer
                         SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
                 }
 
-                faces[item.Card.Key] = BuildCardFace(item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind);
+                faces[item.Card.Key] = BuildCardFace(
+                    item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind, viewport,
+                    item.PointerTouched);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -759,7 +802,8 @@ public sealed class SurfaceFrameComposer
                 if (!faces.ContainsKey(item.Card.Key))
                 {
                     faces[item.Card.Key] = BuildCardFace(
-                        item.Card, item.Entry, item.CardLight, item.Material, null, backend.Kind);
+                        item.Card, item.Entry, item.CardLight, item.Material, null, backend.Kind, viewport,
+                        item.PointerTouched);
                 }
             }
         }
@@ -943,7 +987,8 @@ public sealed class SurfaceFrameComposer
     }
 
     private static string FaceFingerprint(
-        SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? light, ResolvedMaterial? material)
+        SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? light, ResolvedMaterial? material,
+        bool pointerTouched)
     {
         var builder = new StringBuilder(96);
         builder.Append(card.Key).Append('|')
@@ -952,7 +997,10 @@ public sealed class SurfaceFrameComposer
             .Append('|').Append(entry.Role).Append('|').Append(entry.Depth)
             // 材质参数摘要必须进入指纹：仅用槽名会让「同槽改参数」被判 Unchanged 而不刷新。
             .Append('|').Append(material is null ? "no-material" : SurfacePaintSession.FingerprintOf(material))
-            .Append('|').Append(light is { } value ? value.CacheToken : "no-light");
+            // 指针成员按卡判定：命中卡用含指针位置的动态令牌；未命中卡用静态令牌（否则悬停即整窗失效）。
+            .Append('|').Append(light is { } value
+                ? (pointerTouched ? value.CacheToken : value.StaticCacheToken)
+                : "no-light");
         return SurfaceFrameContract.Fingerprint(builder.ToString());
     }
 
@@ -966,7 +1014,7 @@ public sealed class SurfaceFrameComposer
         builder.Append(input.WindowId).Append('|')
             .Append(input.Viewport.Width).Append('x').Append(input.Viewport.Height)
             .Append('@').Append(input.Viewport.Dpi)
-            .Append('|').Append(gather.Light is { } light ? light.CacheToken : "no-light")
+            .Append('|').Append(gather.Light is { } light ? light.StaticCacheToken : "no-light")
             .Append('|').Append(gather.Plan.ProfileId)
             .Append('|').Append(pageField?.Width ?? 0).Append('x').Append(pageField?.Height ?? 0);
 

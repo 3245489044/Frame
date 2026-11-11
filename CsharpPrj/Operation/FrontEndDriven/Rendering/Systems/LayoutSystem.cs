@@ -88,7 +88,7 @@ public class LayoutSystem
         if (pending.Count == 0)
             return;
 
-        RunPending(string.Empty, pending, parents, candidates.Count);
+        RunPending(string.Empty, pending, parents, candidates.Count, null);
     }
 
     /// <summary>脏块级重算（几何反应式唯一实现）：只置脏/清尺寸/重算/报告脏块内实体。</summary>
@@ -107,10 +107,15 @@ public class LayoutSystem
         if (pending.Count == 0)
             return;
 
-        RunPending(block.Scope, pending, block.Parents, block.Entities.Count);
+        RunPending(block.Scope, pending, block.Parents, block.Entities.Count, block.Entities);
     }
 
-    private void RunPending(string scope, HashSet<Entity> pending, HashSet<Entity> parents, int candidateCount)
+    private void RunPending(
+        string scope,
+        HashSet<Entity> pending,
+        HashSet<Entity> parents,
+        int candidateCount,
+        IReadOnlyList<Entity>? reportEntities)
     {
         int passes = 0;
         int reconcileScans = 0;
@@ -120,6 +125,13 @@ public class LayoutSystem
         // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不把问题留给下一拍）。
         for (; passes < LayoutConvergencePolicy.MaxLayoutPasses; passes++)
         {
+            // 待算集合已空 = 本趟必然零产出（等价于确认趟的结果），不再空跑一次兄弟组重算。
+            if (pending.Count == 0)
+            {
+                converged = true;
+                break;
+            }
+
             reconcileScans += ReconcileMinAllocations(parents);
 
             bool anyComputedThisPass = false;
@@ -140,7 +152,7 @@ public class LayoutSystem
             }
         }
 
-        var report = LayoutConvergenceReport.Report(_entityManager, scope, null);
+        var report = LayoutConvergenceReport.Report(_entityManager, scope, reportEntities);
 
         LastWorkStats = new LayoutWorkStats(
             candidateCount,
@@ -173,8 +185,8 @@ public class LayoutSystem
             return false;
         }
 
-        // 契约①：root 基准必须是物理宿主（HostBasisComponent）。声明值兜底只允许作为无宿主解析器的单测缝，
-        // 生产几何入口出现即记违规（负向用例据此变红），不静默采用配置值当真源。
+        // 契约①：root 基准必须是物理宿主（HostBasisComponent）。声明值兜底只允许作为无宿主解析器的单测缝：
+        // 生产几何入口一旦走到声明值，直接拒绝计算并保持 Pending（Blocked），绝不把配置值当几何真源。
         if (EnforceGeometryContracts
             && selfBasisSource == LayoutSelfBasisSource.DeclaredFallback)
         {
@@ -185,6 +197,7 @@ public class LayoutSystem
                 basis = $"{parentLeft},{parentTop},{parentWidth}x{parentHeight}",
                 source = "declared",
             });
+            return false;
         }
 
         // P1·固定布局：layout.intent=fixed 的 DIP 声明值按宿主 DPI 折算像素，
@@ -585,7 +598,7 @@ public class LayoutSystem
             }
         }
 
-        RunPending(string.Empty, recalcSet, parents, recalcSet.Count);
+        RunPending(string.Empty, recalcSet, parents, recalcSet.Count, all);
     }
 
     /// <summary>

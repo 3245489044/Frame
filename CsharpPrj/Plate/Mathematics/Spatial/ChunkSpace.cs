@@ -67,6 +67,22 @@ public static class ChunkSpace
         yield return ChunkKey(chunk.X, chunk.Y, chunk.Z + 1);
         yield return ChunkKey(chunk.X, chunk.Y, chunk.Z - 1);
     }
+
+    /// <summary>
+    /// 一环 halo 的容量上界：与 <see cref="NeighborKeys"/> 同源（直接数它的产出，不另写 6），
+    /// 即「可见集每个块最多带出的新邻居」。去重后实际 halo 更小，因此这是上界而非目标值。
+    /// </summary>
+    public static int HaloRingCapacity(int visibleChunks)
+        => visibleChunks > 0 ? visibleChunks * NeighborCount : 0;
+
+    private static int CountNeighbors()
+    {
+        int count = 0;
+        foreach (long _ in NeighborKeys(0L)) count++;
+        return count;
+    }
+
+    private static readonly int NeighborCount = CountNeighbors();
 }
 
 /// <summary>分块坐标（世界按 chunkSize 划分后的整数网格）。</summary>
@@ -185,10 +201,16 @@ public readonly record struct ChunkStreamOptions(
     /// <summary>每帧工作量预算（物化/提交/驻留进入）；默认与历史常量相等。</summary>
     public FrameBudget Budget { get; init; } = FrameBudget.Default;
 
-    /// <summary>实际驻留上限（可见上限为 int.MaxValue 时同样无上限）。</summary>
+    /// <summary>
+    /// 实际驻留上限。≤ 0 ⇒ 可见上限 + 一环 halo 的容量上界（<see cref="ChunkSpace.HaloRingCapacity"/>）。
+    /// <para>驻留必须容得下「可见集 + 邻块环」：退化成「恰好等于可见上限」是最紧的界，
+    /// halo 无处可去，容量分支就会挤掉仍在可见集内的块（V-1）。</para>
+    /// </summary>
     public int ResidentChunks => MaxResidentChunks > 0
         ? MaxResidentChunks
-        : (MaxVisibleChunks > 0 ? MaxVisibleChunks : int.MaxValue);
+        : (MaxVisibleChunks > 0
+            ? MaxVisibleChunks + ChunkSpace.HaloRingCapacity(MaxVisibleChunks)
+            : int.MaxValue);
 
     /// <summary>
     /// 物理范围 → 区块个数：配置层用米/厘米描述覆盖距离，区块边长由内核 chunkSize 决定。

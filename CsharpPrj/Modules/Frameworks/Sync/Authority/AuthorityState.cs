@@ -83,4 +83,7 @@ internal sealed class AuthorityState
 
     /// <summary>本 tick 是否因手动保护实际扣费（诊断用，不参与协议判据）。</summary>
     public bool ManualGuardApplied { get; set; }
+
+    /// <summary>本 tick 手动保护的裁决结果（诊断用，不参与协议判据）。</summary>
+    public ManualGuardOutcome ManualGuardOutcome { get; set; }
 }

@@ -9,24 +9,27 @@ namespace MathematicalAlgorithms.Spatial;
 /// 不读取世界内容、不持有版本或脏块状态。</para>
 /// <para>垂直候选域不再只枚举眼点所在区块的邻域：同时并入 <c>heightSpan</c> 给出的内容高度带，
 /// 从结构上保证「脚下地表」进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。</para>
-/// <para>副作用：候选枚举路径顺手填充 <see cref="ChunkStreamSnapshot.CandidateCoords"/> 与
-/// <see cref="ChunkStreamSnapshot.AdmittedCoords"/>，供上层按集合取证；候选计数直接取集合长度，剔除决策不变。</para>
+/// <para>诊断集合按需采集（<c>captureDiagnostics</c>）：热路径只计数量，不分配候选/几何通过坐标表；
+/// 只有取证路径显式要求时才物化集合。两边的计数来自同一次枚举，口径不漂移。</para>
 /// </summary>
 public static class ChunkVisibility
 {
     /// <summary>水平 footprint → 可能非空气的高度范围（cm）。为 null 时退化为眼点邻域枚举。</summary>
     public delegate HeightSpan HeightSpanQuery(float minX, float minZ, float maxX, float maxZ);
 
+    /// <param name="heightSpan">高度带查询；必须是纯函数（同输入同输出，不携带跨帧可变状态）。</param>
+    /// <param name="captureDiagnostics">true ⇒ 填充候选/几何通过坐标表供取证；false ⇒ 只计数量（热路径）。</param>
     public static ChunkStreamSnapshot Plan(
         in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
-        HeightSpanQuery? heightSpan = null)
+        HeightSpanQuery? heightSpan = null, bool captureDiagnostics = true)
     {
         int horizontal = Math.Max(0, options.HorizontalChunks);
         int vertical = Math.Max(1, options.VerticalChunks);
         var eyeChunk = ChunkCoord.Of(eye, chunkSize);
 
         int maxVisible = options.MaxVisibleChunks > 0 ? options.MaxVisibleChunks : int.MaxValue;
-        var candidates = new List<ChunkCoord>();
+        int candidateCount = 0;
+        var candidates = captureDiagnostics ? new List<ChunkCoord>() : null;
         var visible = new List<(ChunkCoord Coord, float Distance, Aabb Bounds, Vec3 Center)>();
         Aabb streamBounds = default;
         bool hasBounds = false;
@@ -66,9 +69,10 @@ public static class ChunkVisibility
 
             for (int cy = cy0; cy <= cy1; cy++)
             {
-                // 候选集合与候选计数同源：计数直接取集合长度，禁止两条独立统计口径。
+                // 候选计数与候选集合同源：集合未采集时也只由这同一处自增。
                 var coord = new ChunkCoord(cx, cy, cz);
-                candidates.Add(coord);
+                candidateCount++;
+                candidates?.Add(coord);
                 var chunkBounds = coord.Bounds(chunkSize);
                 streamBounds = hasBounds ? Union(streamBounds, chunkBounds) : chunkBounds;
                 hasBounds = true;
@@ -104,9 +108,16 @@ public static class ChunkVisibility
         visible.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
 
         // 配额截断前的几何通过集：与可见集合同一次构造，配额排除量可直接用差集得出。
-        var admittedChunks = new List<ChunkCoord>(visible.Count);
-        foreach (var kept in visible)
-            admittedChunks.Add(kept.Coord);
+        // 热路径不物化坐标表，但仍给出与集合长度同源的计数。
+        List<ChunkCoord>? admittedChunks = null;
+        if (captureDiagnostics)
+        {
+            admittedChunks = new List<ChunkCoord>(visible.Count);
+            foreach (var kept in visible)
+                admittedChunks.Add(kept.Coord);
+        }
+
+        int admittedCount = visible.Count;
 
         int take = Math.Min(visible.Count, maxVisible);
         var visibleChunks = new List<ChunkCoord>(take);
@@ -121,8 +132,8 @@ public static class ChunkVisibility
 
         // 保守渲染域 = 候选范围并集（不因朝向裁掉射线可能进入的 chunk）。
         return new ChunkStreamSnapshot(
-            visibleChunks, streamBounds, candidates.Count, visibleBounds, visibleCenters, frustum,
-            candidates, admittedChunks);
+            visibleChunks, streamBounds, candidateCount, visibleBounds, visibleCenters, frustum,
+            candidates, admittedChunks, admittedCount);
     }
 
     private static Aabb Union(in Aabb a, in Aabb b) => new(

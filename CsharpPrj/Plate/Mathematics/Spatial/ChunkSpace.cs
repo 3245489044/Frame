@@ -53,6 +53,20 @@ public static class ChunkSpace
         (int)((key & 0x1FFFFF) - (1 << 20)),
         (int)(((key >> 21) & 0x1FFFFF) - (1 << 20)),
         (int)(((key >> 42) & 0x1FFFFF) - (1 << 20)));
+
+    /// <summary>
+    /// 六邻域键（±X/±Y/±Z 各一）。纯格点运算，供驻留光环（halo）使用；不解释键的空间语义。
+    /// </summary>
+    public static IEnumerable<long> NeighborKeys(long key)
+    {
+        var chunk = ChunkOfKey(key);
+        yield return ChunkKey(chunk.X + 1, chunk.Y, chunk.Z);
+        yield return ChunkKey(chunk.X - 1, chunk.Y, chunk.Z);
+        yield return ChunkKey(chunk.X, chunk.Y + 1, chunk.Z);
+        yield return ChunkKey(chunk.X, chunk.Y - 1, chunk.Z);
+        yield return ChunkKey(chunk.X, chunk.Y, chunk.Z + 1);
+        yield return ChunkKey(chunk.X, chunk.Y, chunk.Z - 1);
+    }
 }
 
 /// <summary>分块坐标（世界按 chunkSize 划分后的整数网格）。</summary>
@@ -80,6 +94,16 @@ public readonly struct ChunkCoord : IEquatable<ChunkCoord>
         var oy = ChunkSpace.ChunkOrigin(Y, chunkSize);
         var oz = ChunkSpace.ChunkOrigin(Z, chunkSize);
         return new Aabb(ox, oy, oz, ox + chunkSize - 1, oy + chunkSize - 1, oz + chunkSize - 1);
+    }
+
+    /// <summary>分块中心（cm）——与 <see cref="Bounds"/> 的几何中心一致，供距离计算复用。</summary>
+    public Vec3 Center(int chunkSize)
+    {
+        var b = Bounds(chunkSize);
+        return new Vec3(
+            (b.MinX + b.MaxX) * 0.5f,
+            (b.MinY + b.MaxY) * 0.5f,
+            (b.MinZ + b.MaxZ) * 0.5f);
     }
 
     public bool Equals(ChunkCoord other) => X == other.X && Y == other.Y && Z == other.Z;
@@ -158,6 +182,9 @@ public readonly record struct ChunkStreamOptions(
     /// <summary>驻留上限；≤ 0 ⇒ 与可见上限一致（离开视野即释放，不额外放大）。</summary>
     public int MaxResidentChunks { get; init; }
 
+    /// <summary>每帧工作量预算（物化/提交/驻留进入）；默认与历史常量相等。</summary>
+    public FrameBudget Budget { get; init; } = FrameBudget.Default;
+
     /// <summary>实际驻留上限（可见上限为 int.MaxValue 时同样无上限）。</summary>
     public int ResidentChunks => MaxResidentChunks > 0
         ? MaxResidentChunks
@@ -197,6 +224,7 @@ public readonly record struct ChunkStreamOptions(
 /// <param name="ViewFrustum">本帧规划所用视锥；绘制端直接复用，避免同一帧再按姿态构造一次。</param>
 /// <param name="CandidateCoords">候选域全集（与 <paramref name="CandidateChunks"/> 同一次枚举派生）；缺省 null 表示旧快照未采集。</param>
 /// <param name="AdmittedCoords">候选集中通过视锥 + 距离上限的分块（配额截断<b>之前</b>）；配额排除量 = 本集合 − 可见集合。</param>
+/// <param name="AdmittedChunkCount">几何通过计数（与 <paramref name="AdmittedCoords"/> 同一次枚举）；-1 = 旧快照未采集。</param>
 public readonly record struct ChunkStreamSnapshot(
     IReadOnlyList<ChunkCoord> VisibleChunks,
     Aabb Bounds,
@@ -205,10 +233,11 @@ public readonly record struct ChunkStreamSnapshot(
     IReadOnlyList<Vec3>? VisibleCenters = null,
     Frustum ViewFrustum = default,
     IReadOnlyList<ChunkCoord>? CandidateCoords = null,
-    IReadOnlyList<ChunkCoord>? AdmittedCoords = null)
+    IReadOnlyList<ChunkCoord>? AdmittedCoords = null,
+    int AdmittedChunkCount = -1)
 {
-    /// <summary>几何通过（视锥 + 距离）的分块数；未采集时退化为可见数（不静默造假值）。</summary>
-    public int AdmittedChunks => AdmittedCoords?.Count ?? VisibleChunks.Count;
+    /// <summary>几何通过（视锥 + 距离）的分块数；未采集坐标表时退回同次枚举的计数（不静默造假值）。</summary>
+    public int AdmittedChunks => AdmittedCoords?.Count ?? (AdmittedChunkCount >= 0 ? AdmittedChunkCount : VisibleChunks.Count);
 }
 
 /// <summary>脏分块（编辑改动的更新调度单元，版本号用于消费侧判断是否需要重建）。</summary>

@@ -1,5 +1,4 @@
 using MathematicalAlgorithms.Noise;
-using Modules.Observe.Metrics;
 
 namespace MathematicalAlgorithms.Spatial;
 
@@ -46,11 +45,12 @@ public sealed class TerrainHeightTiles
     public long Misses { get; private set; }
 
     /// <summary>footprint → 高度区间（跨多个瓦片时取并集）。</summary>
+    /// <remarks>
+    /// 本层不做计时：计时是观测关注点，由调用方（内核 <c>QueryHeightRange</c>）统一埋点，
+    /// 避免同一组输入因缓存状态不同而在纯派生视图里产生第二种耗时口径。
+    /// </remarks>
     public HeightSpan Query(int minX, int minZ, int maxX, int maxZ)
     {
-        // 最小埋点：只测这一层的求值耗时；关闭态整个作用域是 no-op。
-        using var _ = Metrics.Timer(MetricId.HeightQuery);
-
         int x0 = Math.Min(minX, maxX), x1 = Math.Max(minX, maxX);
         int z0 = Math.Min(minZ, maxZ), z1 = Math.Max(minZ, maxZ);
         int tx0 = (int)MathF.Floor(x0 / (float)_tileSize);

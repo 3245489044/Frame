@@ -16,6 +16,7 @@ internal static class AuthoritySteps
     {
         long tick = input.Tick;
         state.ManualGuardApplied = false;
+        state.ManualGuardOutcome = ManualGuardOutcome.None;
 
         List<PendingTakeover> due = scratch.Due;
         due.Clear();
@@ -42,16 +43,27 @@ internal static class AuthoritySteps
             {
                 if (guardApplied)
                 {
+                    if (state.ManualGuardOutcome == ManualGuardOutcome.None)
+                    {
+                        state.ManualGuardOutcome = ManualGuardOutcome.RejectedDuplicate;
+                    }
+
                     continue;
                 }
 
                 if (!state.Budget.TrySpend(MvpTuning.ManualGuardCost))
                 {
+                    if (state.ManualGuardOutcome == ManualGuardOutcome.None)
+                    {
+                        state.ManualGuardOutcome = ManualGuardOutcome.RejectedUnfunded;
+                    }
+
                     continue;
                 }
 
                 state.Guard.Open(tick, SyncProtocol.GuardWindowTicks, penaltyOnMiss: true);
                 state.ManualGuardApplied = true;
+                state.ManualGuardOutcome = ManualGuardOutcome.Applied;
                 guardApplied = true;
                 continue;
             }
@@ -85,6 +97,12 @@ internal static class AuthoritySteps
         {
             if (scratch.Pending[i].TargetTick < tick)
             {
+                if (scratch.Pending[i].Rank == TakeoverRank.Guard
+                    && state.ManualGuardOutcome == ManualGuardOutcome.None)
+                {
+                    state.ManualGuardOutcome = ManualGuardOutcome.RejectedLate;
+                }
+
                 scratch.Pending.RemoveAt(i);
             }
         }

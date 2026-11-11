@@ -65,7 +65,10 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
         }
 
         var scope = TerminationScope.Current;
-        var deadline = timeoutMs > 0 ? Environment.TickCount64 + timeoutMs : long.MaxValue;
+        // 预算留尾：外层命令协调器会在 timeoutMs 到达时强制退出并覆盖本命令文案；
+        // 先留一个轮询间隔的余量自行收尾，才能把「最后一次探针文本」带进失败证据。
+        var selfBudgetMs = timeoutMs > 0 ? Math.Max(1, timeoutMs - Math.Max(intervalMs, 100)) : 0;
+        var deadline = selfBudgetMs > 0 ? Environment.TickCount64 + selfBudgetMs : long.MaxValue;
         // 双源合一：命令级预算令牌 ∪ 外层终止令牌 → 单一观察面（任一即停），预算 ct 不再被丢弃。
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,

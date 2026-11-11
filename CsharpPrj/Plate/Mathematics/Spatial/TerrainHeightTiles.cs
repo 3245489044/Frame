@@ -3,11 +3,13 @@ using MathematicalAlgorithms.Noise;
 namespace MathematicalAlgorithms.Spatial;
 
 /// <summary>
-/// L1 高度瓦片缓存：按水平瓦片缓存「可能非空气」的 <see cref="HeightSpan"/>，按公式签名失效。
+/// L1 高度瓦片缓存：按水平瓦片缓存「可能产生可见面」的 <see cref="HeightSpanSet"/>，按公式签名失效。
 /// <ul>
 ///   <li>纯派生视图：不拥有世界内容，唯一真源仍是 <see cref="TerrainHeightModel"/>。</li>
 ///   <li>世界不变 ⇒ 命中；换 seed/地形参数 ⇒ 签名变化 ⇒ 整表失效（懒重建）。</li>
 ///   <li>瓦片粒度固定为模板常数，不做逐体素缓存（避免 <c>10¹⁴</c> 级条目）。</li>
+///   <li>缓存的是<b>分层区间集</b>而不是单区间：包络会把地表壳与洞穴交界之间的几百米实心岩层
+///       一并算成候选（每列 484 层）。候选域由 <see cref="QuerySet"/> 逐段给出。</li>
 /// </ul>
 /// </summary>
 public sealed class TerrainHeightTiles
@@ -15,7 +17,7 @@ public sealed class TerrainHeightTiles
     private sealed class Entry
     {
         public long Signature;
-        public HeightSpan Span;
+        public HeightSpanSet Set;
     }
 
     // 覆盖 16 m 半径的 chunk 对齐瓦片（101×101 ≈ 1.0 万）仍远小于上限；上限只防极端半径把内存撑爆。
@@ -44,12 +46,16 @@ public sealed class TerrainHeightTiles
     public long Hits { get; private set; }
     public long Misses { get; private set; }
 
-    /// <summary>footprint → 高度区间（跨多个瓦片时取并集）。</summary>
+    /// <summary>footprint → 高度包络（跨多个瓦片时取各瓦片集合的并集包络）。</summary>
     /// <remarks>
     /// 本层不做计时：计时是观测关注点，由调用方（内核 <c>QueryHeightRange</c>）统一埋点，
     /// 避免同一组输入因缓存状态不同而在纯派生视图里产生第二种耗时口径。
     /// </remarks>
-    public HeightSpan Query(int minX, int minZ, int maxX, int maxZ)
+    public HeightSpan Query(int minX, int minZ, int maxX, int maxZ) =>
+        QuerySet(minX, minZ, maxX, maxZ).Envelope;
+
+    /// <summary>footprint → 高度区间集（跨多个瓦片时逐段求并）。候选域应以此为准，而不是 <see cref="Query"/> 的包络。</summary>
+    public HeightSpanSet QuerySet(int minX, int minZ, int maxX, int maxZ)
     {
         int x0 = Math.Min(minX, maxX), x1 = Math.Max(minX, maxX);
         int z0 = Math.Min(minZ, maxZ), z1 = Math.Max(minZ, maxZ);
@@ -58,20 +64,20 @@ public sealed class TerrainHeightTiles
         int tz0 = (int)MathF.Floor(z0 / (float)_tileSize);
         int tz1 = (int)MathF.Floor(z1 / (float)_tileSize);
 
-        var span = HeightSpan.Empty;
+        var set = HeightSpanSet.Empty;
         for (int tz = tz0; tz <= tz1; tz++)
         for (int tx = tx0; tx <= tx1; tx++)
-            span = span.Union(Tile(tx, tz));
-        return span;
+            set.Union(Tile(tx, tz));
+        return set;
     }
 
-    private HeightSpan Tile(int tileX, int tileZ)
+    private HeightSpanSet Tile(int tileX, int tileZ)
     {
         long key = ChunkSpace.ChunkKey(tileX, 0, tileZ);
         if (_tiles.TryGetValue(key, out var entry) && entry.Signature == _model.Signature)
         {
             Hits++;
-            return entry.Span;
+            return entry.Set;
         }
 
         if (_tiles.Count > MaxResidentTiles)
@@ -80,11 +86,11 @@ public sealed class TerrainHeightTiles
         int x0 = tileX * _tileSize;
         int z0 = tileZ * _tileSize;
         // 批量路径：柱高采样由 TerrainHeightBatchEvaluator 的 stride 批量求值完成（逐位同值）。
-        var span = _model.SurfaceSpanBatch(x0, z0, x0 + _tileSize - 1, z0 + _tileSize - 1, _margin);
+        var set = _model.SurfaceSpanSetBatch(x0, z0, x0 + _tileSize - 1, z0 + _tileSize - 1, _margin);
 
         Misses++;
-        _tiles[key] = new Entry { Signature = _model.Signature, Span = span };
-        return span;
+        _tiles[key] = new Entry { Signature = _model.Signature, Set = set };
+        return set;
     }
 
     public void Clear()

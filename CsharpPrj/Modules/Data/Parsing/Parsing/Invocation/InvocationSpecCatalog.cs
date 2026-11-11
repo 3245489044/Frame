@@ -148,7 +148,10 @@ public static class InvocationSpecCatalog
                 entry.AllowProbeArgs ?? false,
                 argSpaces,
                 entry.MinTargetTokens ?? 1,
-                entry.HaltOnFailure ?? true));
+                entry.HaltOnFailure ?? true,
+                entry.WriteKeys is { Count: > 0 } ? entry.WriteKeys : null,
+                entry.CarryKeys is { Count: > 0 } ? entry.CarryKeys : null,
+                entry.ReadKeys is { Count: > 0 } ? entry.ReadKeys : null));
         }
 
         return (specs, issues, document.DefaultTimeoutMs);

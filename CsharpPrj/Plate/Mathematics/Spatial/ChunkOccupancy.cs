@@ -50,13 +50,17 @@ public interface IOccupancySource
 /// <summary>
 /// 从分块载荷缓存派生列占用摘要：与网格化/碰撞共用同一份载荷，签名变化才重建。
 /// <para><paramref name="inBounds"/> 为 null 时视为全部在界内；返回 false 的分块不填充、按空气处理。</para>
+/// <para><b>回收</b>：本类把自己登记为载荷缓存的 <see cref="IPayloadEntryDependent"/>，载荷条目消失
+/// （显式删除/失效、LRU 淘汰、整体清空）时同步删账——摘要不会比载荷活得更久。
+/// 另外维护每条摘要的最后访问序，供预算侧按 LRU 裁到目标条数（<see cref="TrimTo"/>）。</para>
 /// </summary>
-public sealed class PayloadOccupancySource<T> : IOccupancySource
+public sealed class PayloadOccupancySource<T> : IOccupancySource, IPayloadEntryDependent
 {
     private sealed class Entry
     {
         public ChunkOccupancy Occupancy = null!;
         public long Signature;
+        public long LastAccess;
     }
 
     private readonly ChunkPayloadCache<T> _payloads;
@@ -67,6 +71,7 @@ public sealed class PayloadOccupancySource<T> : IOccupancySource
     private readonly int _size;
     private readonly int _shift;
     private readonly Dictionary<long, Entry> _entries = new();
+    private long _clock;
 
     public PayloadOccupancySource(
         ChunkPayloadCache<T> payloads,
@@ -82,11 +87,14 @@ public sealed class PayloadOccupancySource<T> : IOccupancySource
         _inBounds = inBounds;
         _size = payloads.ChunkSize;
         _shift = ChunkSpace.ShiftOf(_size);
+        _payloads.RegisterDependent(this);
     }
 
     public int ChunkSize => _size;
 
     public int ResidentCount => _entries.Count;
+
+    int IPayloadEntryDependent.EntryCount => _entries.Count;
 
     public ChunkOccupancy? Get(in ChunkCoord chunk)
     {
@@ -95,25 +103,46 @@ public sealed class PayloadOccupancySource<T> : IOccupancySource
         long key = chunk.Key;
         long signature = _signatureOf(chunk);
         if (_entries.TryGetValue(key, out var entry) && entry.Signature == signature)
+        {
+            entry.LastAccess = ++_clock;
             return entry.Occupancy;
+        }
 
         T[] payload = _payloads.TryGet(chunk, signature)
             ?? _payloads.GetOrBuild(chunk, signature, _fill, out _);
 
         var occupancy = Build(chunk, payload);
         if (entry is null)
-            _entries[key] = new Entry { Occupancy = occupancy, Signature = signature };
+            _entries[key] = new Entry { Occupancy = occupancy, Signature = signature, LastAccess = ++_clock };
         else
         {
             entry.Occupancy = occupancy;
             entry.Signature = signature;
+            entry.LastAccess = ++_clock;
         }
         return occupancy;
     }
 
-    public void Invalidate(in ChunkCoord chunk) => _entries.Remove(chunk.Key);
+    public void Invalidate(in ChunkCoord chunk) => Remove(chunk);
     public void Remove(in ChunkCoord chunk) => _entries.Remove(chunk.Key);
     public void Clear() => _entries.Clear();
+
+    void IPayloadEntryDependent.OnPayloadDropped(long key) => _entries.Remove(key);
+    void IPayloadEntryDependent.OnPayloadCleared() => _entries.Clear();
+    int IPayloadEntryDependent.TrimTo(int keepCount) => TrimTo(keepCount);
+
+    /// <summary>按最后访问序淘汰最旧摘要，直到剩余 <paramref name="keepCount"/> 条；返回淘汰数。</summary>
+    public int TrimTo(int keepCount)
+    {
+        int excess = _entries.Count - Math.Max(0, keepCount);
+        if (excess <= 0) return 0;
+
+        var victims = new List<KeyValuePair<long, Entry>>(_entries);
+        victims.Sort(static (a, b) => a.Value.LastAccess.CompareTo(b.Value.LastAccess));
+        for (int i = 0; i < excess; i++)
+            _entries.Remove(victims[i].Key);
+        return excess;
+    }
 
     private ChunkOccupancy Build(in ChunkCoord chunk, T[] payload)
     {

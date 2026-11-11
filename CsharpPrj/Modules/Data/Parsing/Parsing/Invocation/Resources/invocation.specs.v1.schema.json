@@ -33,7 +33,10 @@
             }
           },
           "minTargetTokens": { "type": "integer" },
-          "haltOnFailure": { "type": "boolean" }
+          "haltOnFailure": { "type": "boolean" },
+          "writeKeys": { "type": "array", "items": { "type": "string" } },
+          "carryKeys": { "type": "array", "items": { "type": "string" } },
+          "readKeys": { "type": "array", "items": { "type": "string" } }
         }
       }
     }

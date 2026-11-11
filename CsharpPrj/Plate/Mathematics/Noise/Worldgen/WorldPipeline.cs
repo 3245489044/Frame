@@ -65,13 +65,21 @@ public sealed class WorldPipeline : IHeightSpanSource
     /// <summary>带 footprint 的各节垂直影响范围并集（cm）。</summary>
     public HeightSpan HeightSpanFor(
         int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm) =>
+        HeightSpanSetFor(minX, minZ, maxX, maxZ, groundMinCm, groundMaxCm, seaLevelCm).Envelope;
+
+    /// <summary>
+    /// 带 footprint 的各节区间集并集（候选域口径）。
+    /// <para>各节各自给出「可能产生可见面」的分层区间，这里只负责合并；不再退化成单区间包络。</para>
+    /// </summary>
+    public HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
         int groundMinCm, int groundMaxCm, int seaLevelCm)
     {
-        var span = HeightSpan.Empty;
+        var set = HeightSpanSet.Empty;
         foreach (var section in _sections)
-            span = span.Union(section.HeightSpanFor(
-                minX, minZ, maxX, maxZ, groundMinCm, groundMaxCm, seaLevelCm));
-        return span;
+            set.Union(section.HeightSpanSetFor(minX, minZ, maxX, maxZ, groundMinCm, groundMaxCm, seaLevelCm));
+        return set;
     }
 
     /// <summary>单列（ground 已知）的垂直影响范围。</summary>

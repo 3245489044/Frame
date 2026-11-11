@@ -85,6 +85,13 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>单拍帧预算（毫秒；0 = 关闭预算，回退旧行为）。</summary>
     private static readonly int FrameDeadlineMs = ReadFrameDeadlineMs();
 
+    /// <summary>
+    /// 合成下沉开关（E4）：默认关闭（保持 UI 线程同步语义）；显式设 <c>SURFACE_FRAME_COMPOSE_OFFLOAD=1</c>
+    /// 时才把 <c>_composer.Compose</c> 投到线程池，验证「线程亲和是否允许」后再翻默认。
+    /// </summary>
+    private static readonly bool ComposeOffload =
+        string.Equals(Environment.GetEnvironmentVariable("SURFACE_FRAME_COMPOSE_OFFLOAD"), "1", StringComparison.Ordinal);
+
     /// <summary>超预算码（**唯一定义处**；归因表按码分列，见 <see cref="DeadlineUnchanged"/>）。</summary>
     internal const string DeadlineExceededReason = "deadline-exceeded";
 
@@ -364,7 +371,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 return DeadlineUnchanged(deadline);
             }
 
-            var snapshot = _composer.Compose(input, gather, ct);
+            var snapshot = ComposeOffload
+                ? await Task.Run(() => _composer.Compose(input, gather, ct), ct).ConfigureAwait(true)
+                : _composer.Compose(input, gather, ct);
             SurfaceFrameHealth.RecordComposed();
             if (timing)
             {

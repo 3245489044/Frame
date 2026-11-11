@@ -50,6 +50,26 @@ public sealed class TerrainBandSection : IWorldSection
         return new HeightSpan(minY, maxY);
     }
 
+    /// <summary>
+    /// 地表壳是两段，而不是一整条：
+    /// <list type="number">
+    ///   <item>土层壳 [groundMin-SoilDepth, groundMax]：地表顶面 + 陡坎侧壁都落在这里。</item>
+    ///   <item>水面 [SeaLevel, SeaLevel]：水下列从 ground 到 SeaLevel 全是水，
+    ///        水-水、水-石都不生成面，唯一可见面只有海平面那一层的顶面。</item>
+    /// </list>
+    /// <para>旧单区间必须把 (ground, SeaLevel] 整段并进壳里才能保证「水面顶面进候选」，
+    /// 于是 7 m 深的水体贡献 44 层无面候选；分段后只剩 1 层，语义不变而候选域收紧。</para>
+    /// </summary>
+    public HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm)
+    {
+        var set = HeightSpanSet.Of(groundMinCm - _model.Constants.SoilDepthCm, groundMaxCm);
+        if (groundMinCm < seaLevelCm)
+            set.Add(seaLevelCm, seaLevelCm);
+        return set;
+    }
+
     public bool Apply(in WorldSectionInput input, out WorldVoxel output)
     {
         output = input.Current;
@@ -106,6 +126,63 @@ public sealed class CaveSection : IWorldSection
     public HeightSpan HeightSpanFor(int groundMinCm, int groundMaxCm, int seaLevelCm) =>
         new(groundMinCm - _caves.MaxDepthCm, groundMaxCm - _caves.MinDepthCm);
 
+    /// <summary>
+    /// 洞穴只在「刻蚀/未刻蚀」交界处产生可见面：纯空气块没有面，纯实心岩层（未刻蚀）也没有面。
+    /// 因此候选取**交界层**，而不是整段 [ground-MaxDepth, ground-MinDepth]。
+    /// <para>做法：沿 footprint 中心列按 <see cref="ScanStepCm"/> 粗扫 <see cref="CaveField.IsCarved"/>，
+    /// 每当状态翻转就把两个采样点之间的整段标入集合，最后整体外扩一个步长，
+    /// 覆盖「真实交界落在采样点之间」以及 footprint 内地面高度差带来的偏移。
+    /// 粗扫步长由噪声特征尺寸（隧道格）导出，并受契约测试约束：集合必须覆盖 1cm 精扫得到的全部交界层。</para>
+    /// </summary>
+    public HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm)
+    {
+        int top = groundMaxCm - _caves.MinDepthCm;
+        int bottom = groundMinCm - _caves.MaxDepthCm;
+        if (top < bottom)
+            return HeightSpanSet.Empty;
+
+        int step = ScanStepCm;
+        int x = (minX + maxX) / 2;
+        int z = (minZ + maxZ) / 2;
+        int ground = (groundMinCm + groundMaxCm) / 2;
+
+        // 从内容带上方一个步长起扫到下方一个步长：两端的「带外必未刻蚀」状态作为参考基线，
+        // 这样带的上下沿如果正好是交界也能被检出。
+        int first = top + step;
+        int last = bottom - step;
+
+        var set = HeightSpanSet.Empty;
+        int prevY = first;
+        bool prevCarved = _caves.IsCarved(x, first, z, ground);
+        for (int y = first - step; y >= last; y -= step)
+        {
+            bool carved = _caves.IsCarved(x, y, z, ground);
+            if (carved != prevCarved)
+                set.Add(y, prevY);
+            prevY = y;
+            prevCarved = carved;
+        }
+
+        return set.Expand(step);
+    }
+
+    /// <summary>
+    /// 粗扫步长（cm）：取隧道格边长的 1/32，限幅 [4,64]。
+    /// <para>隧道刻蚀带的世界厚度约 <c>TunnelWidth × 隧道格</c>；噪声是格点插值、沿列不会突变，
+    /// 用格长的 1/32 作步长可保证比「刻蚀带厚度」细一个量级以上，同时把一列上千次采样压到数百次。</para>
+    /// </summary>
+    internal int ScanStepCm
+    {
+        get
+        {
+            int unitsPerMeter = _caves.MaxDepthCm / _caves.Settings.MaxDepthMeters;
+            int tunnelCellCm = _caves.Settings.TunnelCellMeters * unitsPerMeter;
+            return Math.Clamp(tunnelCellCm / 32, 4, 64);
+        }
+    }
+
     public bool Apply(in WorldSectionInput input, out WorldVoxel output)
     {
         output = input.Current;
@@ -145,6 +222,21 @@ public sealed class OreSection : IWorldSection
         _ores.Bands.Count == 0
             ? HeightSpan.Empty
             : new HeightSpan(groundMinCm - _ores.MaxDepthCm, groundMaxCm - _ores.MinDepthCm);
+
+    /// <summary>
+    /// 矿脉**不贡献候选段**：它只把实心 Stone 原地替换成同样不透明的矿石（面剔除只比较不透明度，
+    /// 两侧都不透明 ⇒ 不生成面），自身不会产生任何可见面。
+    /// <para>矿石真正可见只有一种情形——紧贴空气。深部空气只可能由洞穴刻蚀产生，
+    /// 而那样的矿石必然落在 <see cref="CaveSection"/> 刻蚀交界附近的区块里，已被洞穴段覆盖。
+    /// 所以再叠加矿脉区间只会把大量「石头包着矿石、没有任何面」的区块算成候选
+    /// （实测每列 64.6 个 16cm 层，51×51 列合计 16.8 万层）。</para>
+    /// <para>挖掘后空气进入该区域时，<c>VoxelEditStore</c> 的编辑区间会把它重新纳入候选，
+    /// 因此这里收缩不会漏掉玩家可见内容。</para>
+    /// </summary>
+    public HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm) =>
+        HeightSpanSet.Empty;
 
     public bool Apply(in WorldSectionInput input, out WorldVoxel output)
     {
@@ -196,6 +288,12 @@ public sealed class VegetationSection : IWorldSection
         int minX, int minZ, int maxX, int maxZ,
         int groundMinCm, int groundMaxCm, int seaLevelCm) =>
         HeightSpan.Empty;
+
+    /// <summary>树冠不并入候选段：理由同上（地表配额优先），且树冠与地表壳在 Y 上相连，分段也无法把它隔离。</summary>
+    public HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm) =>
+        HeightSpanSet.Empty;
 
     public bool Apply(in WorldSectionInput input, out WorldVoxel output)
     {

@@ -10,6 +10,9 @@ namespace MathematicalAlgorithms.Spatial;
 /// 没解释掉的部分（列内记账、循环控制等）——差额为正是信息，说明还有未归段的代码。</para>
 /// <para><see cref="Marks"/> 是本次记录实际发出的 <see cref="Stopwatch.GetTimestamp"/> 次数，
 /// 供调用方按实测单次成本折算二级计时自身开销（不假定它可忽略）。</para>
+/// <para>四段计时受采样门控（<see cref="ChunkVisibility.TimingSamplePeriod"/>）：未采样的拍
+/// <see cref="Total"/> 为 0、四段为 0、<see cref="Marks"/> 为 0，但列数/候选数/几何通过数
+/// 仍是本拍真值——计数不依赖时钟，采样与否都填。</para>
 /// </summary>
 public readonly record struct CandidatePhaseTiming(
     TimeSpan Height,
@@ -30,31 +33,85 @@ public readonly record struct CandidatePhaseTiming(
 }
 
 /// <summary>
-/// 分块可见性规划：候选域枚举 + 视锥剔除 + 距离上限 + 近→远排序 + 限额截断 + 保守渲染域。
+/// <see cref="ChunkVisibility.Plan"/> 的可复用缓冲：候选条带跨帧复用（<see cref="Clear"/> 只置计数，
+/// 不清数组——元素无引用），只有高水位首次到达时才扩容。
+/// <para>这是「每帧 14.68 MB（容量 262,144 × 56 B）新分配 + 同量扩容搬移」的直接消除点：
+/// 复用后稳态每帧大数组分配为 0；缓冲本身按 16 B/项（<see cref="DistanceCandidate"/>）常驻。</para>
+/// <para>默认每线程一份（<see cref="ChunkVisibility"/> 内部持有）；也允许调用方显式传入，
+/// 以便同一线程上做隔离对照（自检/性能取证），不共享采样节拍。</para>
+/// </summary>
+public sealed class ChunkVisibilityScratch
+{
+    private const int InitialCapacity = 256;
+
+    internal DistanceCandidate[] Items = new DistanceCandidate[InitialCapacity];
+    internal int Count;
+    internal readonly DistanceTopKSelector Selector;
+    internal PeriodicSamplingGate Sampling;
+
+    public ChunkVisibilityScratch(int bucketCount = DistanceTopKSelector.DefaultBucketCount)
+    {
+        Selector = new DistanceTopKSelector(bucketCount);
+        Sampling = new PeriodicSamplingGate();
+    }
+
+    /// <summary>已复用的候选缓冲容量（项数）；稳态不再增长即说明没有每帧分配。</summary>
+    public int Capacity => Items.Length;
+
+    /// <summary>
+    /// 让下一次 <see cref="ChunkVisibility.Plan"/> 一定采集四段计时（随后回到固定节拍）。
+    /// 供取证时把采样拍对齐到「缓冲已到高水位」的稳态帧，避免把冷启动开销当成稳态成本。
+    /// </summary>
+    public void ForceNextSample() => Sampling.Reset();
+
+    internal void Clear() => Count = 0;
+
+    internal void Add(in DistanceCandidate item)
+    {
+        if (Count == Items.Length)
+            Array.Resize(ref Items, Items.Length * 2);
+        Items[Count++] = item;
+    }
+}
+
+/// <summary>
+/// 分块可见性规划：候选域枚举 + 视锥剔除 + 距离上限 + 近→远 Top-K 选择 + 限额截断 + 保守渲染域。
 /// <para>纯计算：输入只有眼点/视锥/分块参数（可选高度提示），输出 <see cref="ChunkStreamSnapshot"/>;
-/// 不读取世界内容、不持有版本或脏块状态。</para>
+/// 不读取世界内容、不持有版本或脏块状态。跨帧只复用候选缓冲（<see cref="ChunkVisibilityScratch"/>），
+/// 输出集合仍每次新建——快照持有者不会看到下一帧把上一帧的列表改掉。</para>
 /// <para>垂直候选域不再只枚举眼点所在区块的邻域：同时并入 <c>heightSpan</c> 给出的内容高度带，
 /// 从结构上保证「脚下地表」进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。</para>
 /// <para>候选域<b>定义</b>保持与朝向、配额无关（水平窗 × 内容高度带）：计数与保守渲染域按「整列」
 /// 解析求出，不依赖逐块枚举；逐块枚举只覆盖该列与视锥相交的那一段。列级求交按 6 个半空间的
 /// 「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），区间外的块
 /// 必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
+/// <para>近→远不再「全量排序后截断」：几何通过项写入复用缓冲后交给 <see cref="DistanceTopKSelector"/>
+/// 做有界 Top-K（4096 桶直方图 + 边界桶排序），结果与全排序取前 K 逐项一致。</para>
 /// <para>诊断集合按需采集（<c>captureDiagnostics</c>）：热路径只计数量，不分配候选/几何通过坐标表；
-/// 只有取证路径显式要求时才物化集合。两边的计数来自同一次枚举，口径不漂移。</para>
+/// 只有取证路径显式要求时才物化集合。四段计时同样受门控——显式诊断每拍都采，否则每
+/// <see cref="TimingSamplePeriod"/> 拍采 1 拍。</para>
 /// </summary>
 public static class ChunkVisibility
 {
+    /// <summary>四段计时的采样节拍：每 N 拍采 1 拍（省 ≈98.3% 取样，仍保留周期性归因样本）。</summary>
+    public const int TimingSamplePeriod = PeriodicSamplingGate.DefaultPeriod;
+
     /// <summary>水平 footprint → 可能非空气的高度范围（cm）。为 null 时退化为眼点邻域枚举。</summary>
     public delegate HeightSpan HeightSpanQuery(float minX, float minZ, float maxX, float maxZ);
 
+    // 每线程一份复用缓冲：帧链固定在 UI 线程，稳态因此零大数组分配；工作线程各自持有，互不覆盖。
+    [ThreadStatic] private static ChunkVisibilityScratch? t_threadScratch;
+
+    private static ChunkVisibilityScratch ThreadScratch => t_threadScratch ??= new ChunkVisibilityScratch();
+
     /// <param name="heightSpan">高度带查询；必须是纯函数（同输入同输出，不携带跨帧可变状态）。</param>
-    /// <param name="captureDiagnostics">true ⇒ 填充候选/几何通过坐标表供取证；false ⇒ 只计数量（热路径）。</param>
+    /// <param name="captureDiagnostics">true ⇒ 填充候选/几何通过坐标表供取证，且本拍一定采集计时；false ⇒ 只计数量（热路径）。</param>
     public static ChunkStreamSnapshot Plan(
         in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
         HeightSpanQuery? heightSpan = null, bool captureDiagnostics = true)
     {
         CandidatePhaseTiming ignored = default;
-        return Plan(eye, frustum, options, chunkSize, heightSpan, captureDiagnostics, ref ignored);
+        return Plan(eye, frustum, options, chunkSize, heightSpan, captureDiagnostics, ref ignored, ThreadScratch);
     }
 
     /// <summary>
@@ -64,10 +121,28 @@ public static class ChunkVisibility
     public static ChunkStreamSnapshot Plan(
         in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
         HeightSpanQuery? heightSpan, bool captureDiagnostics, ref CandidatePhaseTiming timing)
+        => Plan(eye, frustum, options, chunkSize, heightSpan, captureDiagnostics, ref timing, ThreadScratch);
+
+    /// <summary>
+    /// 同 <see cref="Plan(in Vec3, in Frustum, in ChunkStreamOptions, int, HeightSpanQuery?, bool, ref CandidatePhaseTiming)"/>，
+    /// 显式指定复用缓冲（<paramref name="scratch"/> 非线程共享，可用于同线程隔离对照）。
+    /// </summary>
+    public static ChunkStreamSnapshot Plan(
+        in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
+        HeightSpanQuery? heightSpan, bool captureDiagnostics, ref CandidatePhaseTiming timing,
+        ChunkVisibilityScratch scratch)
     {
-        long planStart = Stopwatch.GetTimestamp();
-        long heightTicks = 0, frustumTicks = 0, refineTicks = 0, collectTicks = 0;
-        int marks = 0;
+        ArgumentNullException.ThrowIfNull(scratch);
+
+        // 统一采样门控：显式诊断强制采集，其余按固定节拍采样。非采样拍整个 Plan 不取一次时钟。
+        bool sample = scratch.Sampling.ShouldSample(captureDiagnostics);
+        long planStart = sample ? Stopwatch.GetTimestamp() : 0L;
+
+        var heightClock = new PhaseClock(sample);
+        var frustumClock = new PhaseClock(sample);
+        var refineClock = new PhaseClock(sample);
+        var collectClock = new PhaseClock(sample);
+
         int columns = 0, geometryTests = 0, geometryPassed = 0;
 
         int horizontal = Math.Max(0, options.HorizontalChunks);
@@ -77,7 +152,12 @@ public static class ChunkVisibility
         int maxVisible = options.MaxVisibleChunks > 0 ? options.MaxVisibleChunks : int.MaxValue;
         int candidateCount = 0;
         var candidates = captureDiagnostics ? new List<ChunkCoord>() : null;
-        var visible = new List<(ChunkCoord Coord, float Distance, Aabb Bounds, Vec3 Center, float Planar)>();
+
+        // 候选条带跨帧复用：只置计数，不清数组（<see cref="DistanceCandidate"/> 不含引用）。
+        scratch.Clear();
+        float minDistance = float.PositiveInfinity;
+        float maxDistance = float.NegativeInfinity;
+
         Aabb streamBounds = default;
         bool hasBounds = false;
 
@@ -87,6 +167,7 @@ public static class ChunkVisibility
         // （不能用 frustum.DistanceTo —— 斜视时含垂直分量，会把「本应剪掉」的远块放进来）。
         bool quotaFilled = false;
         float farthestKept = float.PositiveInfinity;
+        float maxPlanarOfKept = 0f;
 
         // 半空间与列无关：每次 Plan 只导出一次，列级求交复用（避免逐列 stackalloc + 拷贝）。
         Span<Frustum.HalfSpace> planes = stackalloc Frustum.HalfSpace[6];
@@ -110,10 +191,9 @@ public static class ChunkVisibility
             {
                 // 有内容高度带 ⇒ 只枚举可能非空气的分块（空列直接跳过）。
                 // 不用眼点邻域兜底：眼点周围全是空气，按距离排序会挤掉脚下的地表（tris=0 的来源）。
-                long heightStart = Stopwatch.GetTimestamp();
+                heightClock.Begin();
                 var span = heightSpan(minX, minZ, maxX, maxZ);
-                heightTicks += Stopwatch.GetTimestamp() - heightStart;
-                marks += 2;
+                heightClock.End();
                 if (span.IsEmpty)
                     continue;
                 cy0 = ChunkSpace.ChunkIndex(span.MinY, chunkSize);
@@ -149,11 +229,10 @@ public static class ChunkVisibility
             // 这里做列级解析求交，不是对「细高列盒」做保守球测试：块判据说到底也是逐平面
             // 「最大支撑 ≥ D」，footprint 的 x/z 支撑是常数，沿 Y 只剩单侧界，O(1) 即可解出区间；
             // 而列盒在 Y 上跨上千厘米时，中心 + 半径会尾数抵消（实测余量只剩 1e-4 cm 时判反）。
-            long frustumStart = Stopwatch.GetTimestamp();
+            frustumClock.Begin();
             bool columnIntersects = TryColumnRange(
                 planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop);
-            frustumTicks += Stopwatch.GetTimestamp() - frustumStart;
-            marks += 2;
+            frustumClock.End();
             if (!columnIntersects)
                 continue;
 
@@ -163,7 +242,7 @@ public static class ChunkVisibility
             if (bottom > top)
                 continue;
 
-            long refineStart = Stopwatch.GetTimestamp();
+            refineClock.Begin();
             for (int cy = bottom; cy <= top; cy++)
             {
                 geometryTests++;
@@ -188,70 +267,78 @@ public static class ChunkVisibility
                 if (distance > options.MaxDistance)
                     continue;
 
-                visible.Add((coord, distance, chunkBounds, center, planarDistance));
-                if (!quotaFilled && visible.Count >= maxVisible)
+                scratch.Add(new DistanceCandidate(coord, distance));
+                if (distance < minDistance) minDistance = distance;
+                if (distance > maxDistance) maxDistance = distance;
+
+                // 配额填满那一刻，前 maxVisible 项内的最大水平距离就是 farthestKept——
+                // 与「填满后回扫已录取项」逐值一致，但不必把水平距离存进候选缓冲。
+                if (!quotaFilled)
                 {
-                    quotaFilled = true;
-                    farthestKept = 0f;
-                    foreach (var kept in visible)
-                        if (kept.Planar > farthestKept) farthestKept = kept.Planar;
+                    if (planarDistance > maxPlanarOfKept) maxPlanarOfKept = planarDistance;
+                    if (scratch.Count >= maxVisible)
+                    {
+                        quotaFilled = true;
+                        farthestKept = maxPlanarOfKept;
+                    }
                 }
             }
-            refineTicks += Stopwatch.GetTimestamp() - refineStart;
-            marks += 2;
+
+            refineClock.End();
         }
 
-        // 结果收集与写表：排序 + 几何通过集/可见集三张表（含各自的 List 增长）。
-        long collectStart = Stopwatch.GetTimestamp();
+        // 结果收集与写表：Top-K 选择 + 可见集三张表。
+        collectClock.Begin();
 
-        // 近→远：渲染与流式都按此顺序消费，保证先看到近处数据。
-        visible.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
+        // 配额截断前的几何通过数：与可见集合同一次枚举，口径与旧实现一致（不是实际入表数）。
+        int admittedCount = scratch.Count;
 
-        // 配额截断前的几何通过集：与可见集合同一次构造，配额排除量可直接用差集得出。
-        // 热路径不物化坐标表，但仍给出与集合长度同源的计数。
         List<ChunkCoord>? admittedChunks = null;
         if (captureDiagnostics)
         {
-            admittedChunks = new List<ChunkCoord>(visible.Count);
-            foreach (var kept in visible)
-                admittedChunks.Add(kept.Coord);
+            admittedChunks = new List<ChunkCoord>(admittedCount);
+            for (int i = 0; i < admittedCount; i++)
+                admittedChunks.Add(scratch.Items[i].Coord);
         }
 
-        int admittedCount = visible.Count;
+        // 近→远：渲染与流式都按此顺序消费，保证先看到近处数据。
+        // 只选「距离 + Key」全序最小的 take 项（4096 桶直方图），不再对全部几何通过项排序。
+        int take = Math.Min(admittedCount, maxVisible);
+        var selected = scratch.Selector.Select(scratch.Items, admittedCount, take, minDistance, maxDistance);
 
-        int take = Math.Min(visible.Count, maxVisible);
         var visibleChunks = new List<ChunkCoord>(take);
         var visibleBounds = new List<Aabb>(take);
         var visibleCenters = new List<Vec3>(take);
-        for (int i = 0; i < take; i++)
+        for (int i = 0; i < selected.Length; i++)
         {
-            visibleChunks.Add(visible[i].Coord);
-            visibleBounds.Add(visible[i].Bounds);
-            visibleCenters.Add(visible[i].Center);
+            var coord = selected[i].Coord;
+            var bounds = coord.Bounds(chunkSize);
+            visibleChunks.Add(coord);
+            visibleBounds.Add(bounds);
+            visibleCenters.Add(new Vec3(
+                (bounds.MinX + bounds.MaxX) * 0.5f,
+                (bounds.MinY + bounds.MaxY) * 0.5f,
+                (bounds.MinZ + bounds.MaxZ) * 0.5f));
         }
 
-        collectTicks += Stopwatch.GetTimestamp() - collectStart;
-        marks += 2;
+        collectClock.End();
 
         // 保守渲染域 = 候选范围并集（不因朝向裁掉射线可能进入的 chunk）。
         var snapshot = new ChunkStreamSnapshot(
             visibleChunks, streamBounds, candidateCount, visibleBounds, visibleCenters, frustum,
             candidates, admittedChunks, admittedCount);
 
-        // 二级拆分：只回填观测值，不影响上面的任何判定与输出。
+        // 二级拆分：只回填观测值，不影响上面的任何判定与输出；未采样拍的时间量全为 0。
         timing = new CandidatePhaseTiming(
-            TraceTickToTimeSpan(heightTicks),
-            TraceTickToTimeSpan(frustumTicks),
-            TraceTickToTimeSpan(refineTicks),
-            TraceTickToTimeSpan(collectTicks),
-            Stopwatch.GetElapsedTime(planStart),
-            columns, candidateCount, geometryTests, geometryPassed, marks);
+            heightClock.Elapsed,
+            frustumClock.Elapsed,
+            refineClock.Elapsed,
+            collectClock.Elapsed,
+            sample ? Stopwatch.GetElapsedTime(planStart) : TimeSpan.Zero,
+            columns, candidateCount, geometryTests, geometryPassed,
+            heightClock.Marks + frustumClock.Marks + refineClock.Marks + collectClock.Marks);
         return snapshot;
     }
-
-    /// <summary>把「两次 GetTimestamp 之差」换算成 TimeSpan（delta 语义，不是时间点）。</summary>
-    private static TimeSpan TraceTickToTimeSpan(long deltaTicks) =>
-        deltaTicks <= 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(0, deltaTicks);
 
     /// <summary>
     /// 一列内可能通过 <see cref="Frustum.Intersects"/> 的竖直块区间（含两端各一个区块余量）。

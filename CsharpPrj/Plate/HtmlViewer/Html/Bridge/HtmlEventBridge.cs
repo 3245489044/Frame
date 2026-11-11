@@ -403,7 +403,7 @@ public sealed class HtmlEventBridge
             if (RenderExecutor is not null)
                 await RenderExecutor.ExecuteAsync(plan, plan.Source, plan.TraceId, ct).ConfigureAwait(false);
             else
-                Report("EventBridge_writeback", $"计划产物 {plan.Kind} → 跳过（未装配协调器）");
+                Report("EventBridge_writeback", $"计划产物 {plan.Kind} → 跳过（skipReason=executor-missing）");
             return;
         }
 
@@ -411,7 +411,7 @@ public sealed class HtmlEventBridge
         var disposition = PageWriteRouting.Resolve(bindings?.Output, regions: null, hasSelfDescribingPlan: false, pageRuntimeAvailable: false);
         if (disposition.IsUnlandable || disposition.IsRejected)
         {
-            Report("EventBridge_writeback", $"目标 {bindings?.Output ?? "(空)"} → 跳过（{disposition.Reason}）");
+            Report("EventBridge_writeback", $"目标 {bindings?.Output ?? "(空)"} → 跳过（skipReason={disposition.Reason}）");
             return;
         }
 
@@ -422,7 +422,7 @@ public sealed class HtmlEventBridge
         {
             // 同一绑定循环已产出写回计划 ⇒ 空文本是预期伴随产物，不再打“跳过（空产物）”噪声。
             if (!planEmitted)
-                Report("EventBridge_writeback", $"目标 {target} → 跳过（空产物 = 无写回内容）");
+                Report("EventBridge_writeback", $"目标 {target} → 跳过（skipReason=empty-output）");
             return;
         }
         if (_hostWriters.TryGetValue(target, out var writer))
@@ -434,7 +434,7 @@ public sealed class HtmlEventBridge
         // D6：页内 DOM set 仅限**已声明控件**（白名单）——output 名漂移（未声明）不落地，避免错误文本写坏页面。
         if (!HtmlDeclarationParser.TryResolveControl(_controlsByName, target, out _))
         {
-            Report("EventBridge_writeback", $"目标 {target} → 跳过（未声明控件，DOM set 不兜底）");
+            Report("EventBridge_writeback", $"目标 {target} → 跳过（skipReason=undeclared-control）");
             return;
         }
         Report("EventBridge_writeback", $"目标 {target} → DOM set");

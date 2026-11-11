@@ -24,8 +24,8 @@
     { "action": "sideload", "targetSpace": "ConfigFile", "args": ["modifier"] },
     { "action": "discover", "targetSpace": "Control" },
 
-    { "action": "wait-until", "targetSpace": "ProbeFunction", "args": ["expectedContains", "contains", "timeout", "interval", "output", "failWhen", "failContains"], "allowProbeArgs": true },
-    { "action": "exec", "targetSpace": "ProbeFunction", "args": ["expectedContains", "expectedJson", "parameters", "timeout", "output"], "allowProbeArgs": true },
+    { "action": "wait-until", "targetSpace": "ProbeFunction", "args": ["expectedContains", "contains", "expectedStatus", "timeout", "interval", "output", "failWhen", "failContains"], "writeKeys": ["expectedContains", "contains", "expectedStatus"], "carryKeys": ["expectedContains", "expectedStatus"], "readKeys": ["expectedContains", "contains", "expectedStatus"], "allowProbeArgs": true },
+    { "action": "exec", "targetSpace": "ProbeFunction", "args": ["expectedContains", "expectedJson", "parameters", "timeout", "output"], "writeKeys": ["expectedContains"], "carryKeys": ["expectedContains"], "readKeys": ["expectedContains"], "allowProbeArgs": true },
     { "action": "await", "targetSpace": "ProbeFunction", "args": ["timeout"] },
 
     { "action": "list", "targetSpace": "None", "minTargetTokens": 0 },

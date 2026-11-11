@@ -884,7 +884,7 @@
       "category": "Layout"
     },
     "RenderRequestQueue_Enqueue": {
-      "template": "渲染请求入队 — scope={scope}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
+      "template": "渲染请求入队 — scope={scope}, scopeAll={scopeAll}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
       "level": "Info",
       "category": "General"
     },
@@ -1039,7 +1039,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, degradationKinds={degradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

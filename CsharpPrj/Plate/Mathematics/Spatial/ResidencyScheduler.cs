@@ -6,14 +6,33 @@ namespace MathematicalAlgorithms.Spatial;
 /// <summary>一个期望驻留的分块候选（键不透明，调度器不解释其空间含义）。</summary>
 public readonly record struct ResidencyCandidate(long Key, float Distance);
 
-/// <summary>驻留预算与滞后参数。</summary>
+/// <summary>
+/// 驻留预算与滞后参数。
+/// <para><b>不自带默认值</b>：每轮进入上限的唯一来源是 <see cref="FrameBudget.ResidentEntersPerRound"/>，
+/// 驻留上限与滞后距离由调用方按运行期口径给出（见 <c>ChunkMeshStreamer.Update</c>）。
+/// 历史上这里另有一套 <c>Default</c>（256 / 4 / 192），与生产值不同源且零引用，已删除。</para>
+/// <para><b>数值与状态分开</b>：<see cref="MaxEnterPerRound"/> 是数量（≤ 0 = 不限），
+/// <see cref="FreezeEnter"/> 是状态（冻结进入）；两者语义相反、互不替代，禁止用「把数量改成 0」表达冻结。</para>
+/// </summary>
 public readonly record struct ResidencyOptions(
     int MaxResident,
     int MaxEnterPerRound,
     float KeepDistance)
 {
-    /// <summary>默认：最多 256 个驻留、每轮最多进入 4 个、超出期望集但距离 ≤192 的已有项保留。</summary>
-    public static ResidencyOptions Default => new(256, 4, 192f);
+    /// <summary>
+    /// 冻结驻留进入（独立布尔状态）。为真时本轮的 <c>Enter</c> 恒为空，所有未驻留的期望项进 <c>Deferred</c>。
+    /// <para><b>不要与 <see cref="MaxEnterPerRound"/> 的 0 混用</b>：0 表示「不限」（进入全部期望项），
+    /// 与冻结的行为正好相反。<see cref="FrameBudget.ResidentEntersPerRound"/> 的 ≤ 0 归一化保持不变。</para>
+    /// </summary>
+    public bool FreezeEnter { get; init; }
+
+    /// <summary>
+    /// 容量淘汰只清「仅环」项：期望集内、但不在可见集里的 halo 块。
+    /// <para>为真时非期望项（靠距离滞回保留）与可见集内的块都不清；halo 块不够时宁可保留超过
+    /// <see cref="MaxResident"/>，也不越过这两条边界（软裁剪，不是硬配额）。</para>
+    /// <para>为假时按历史顺序「非期望 → 仅环 → 可见集内」淘汰。默认假，不改变既有行为。</para>
+    /// </summary>
+    public bool TrimHaloOnly { get; init; }
 }
 
 /// <summary>
@@ -109,8 +128,13 @@ public static class ResidencyScheduler
         ArgumentNullException.ThrowIfNull(resident);
 
         int maxResident = options.MaxResident > 0 ? options.MaxResident : int.MaxValue;
-        int maxEnter = options.MaxEnterPerRound > 0 ? options.MaxEnterPerRound : int.MaxValue;
+        // 冻结是状态，不是数量：0 仍是「不限」，冻结由 FreezeEnter 表达（两者行为相反）。
+        int maxEnter = options.FreezeEnter
+            ? 0
+            : (options.MaxEnterPerRound > 0 ? options.MaxEnterPerRound : int.MaxValue);
         float keepDistance = options.KeepDistance > 0f ? options.KeepDistance : float.PositiveInfinity;
+        // in 参数不能被 lambda 捕获：裁剪模式先落到局部量。
+        bool trimHaloOnly = options.TrimHaloOnly;
 
         // 期望集去重（同键保留更近距离），并按可能的 halo 扩张一层。
         var desiredMap = new Dictionary<long, float>(desired.Count * 2);
@@ -192,8 +216,16 @@ public static class ResidencyScheduler
             keep.Sort((a, b) =>
             {
                 bool ad = keepMap[a.Key], bd = keepMap[b.Key];
-                if (ad != bd) return ad ? 1 : -1;                  // 非期望项先被淘汰
                 bool av = visibleKeys.Contains(a.Key), bv = visibleKeys.Contains(b.Key);
+                if (trimHaloOnly)
+                {
+                    // 仅环裁剪：只把「期望集内、但不在可见集」的 halo 项排到最前；其余一律不可清。
+                    bool ah = ad && !av, bh = bd && !bv;
+                    if (ah != bh) return ah ? -1 : 1;
+                    int byDist = b.Distance.CompareTo(a.Distance); // 远的在前
+                    return byDist != 0 ? byDist : a.Key.CompareTo(b.Key);
+                }
+                if (ad != bd) return ad ? 1 : -1;                  // 非期望项先被淘汰
                 if (av != bv) return av ? 1 : -1;                  // 可见集内的块最后
                 int byDistance = b.Distance.CompareTo(a.Distance); // 远的在前
                 return byDistance != 0 ? byDistance : a.Key.CompareTo(b.Key);
@@ -210,6 +242,9 @@ public static class ResidencyScheduler
             {
                 // 可见集内的块不得被容量清掉：画面直接消费可见集且只遍历已有网格（V-1）。
                 if (visibleKeys.Contains(keep[0].Key)) break;
+                // 仅环裁剪：非 halo 项（非期望项 / 可见项）一律不参与淘汰；halo 不够时宁可超配额。
+                if (trimHaloOnly && !(keepMap[keep[0].Key] && !visibleKeys.Contains(keep[0].Key)))
+                    break;
                 var victim = keep[0];
                 keep.RemoveAt(0);
                 leave.Add(victim.Key);

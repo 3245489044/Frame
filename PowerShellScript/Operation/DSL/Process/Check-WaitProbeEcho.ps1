@@ -40,12 +40,52 @@ $reserved = @(
     'note', 'description', 'critical', 'style'
 )
 
-# W4：脚本「可写」的期望键必须 ⊆ 运行期「可传输」键。
-# 键集从源码提取（ScriptCommand 属性 + MetaCommandExtensions 映射的交集），禁在此手写第二份白名单；
-# 否则 B1 类缺陷（门禁绿、运行红）会复发。
+# W4：脚本「可写」的期望键必须 ⊆ 运行期「可传输」键，且声明面/源码搬运集合必须双向一致。
+# 声明面唯一 = invocation.specs.json 的 writeKeys/carryKeys/readKeys；源码端仍从
+# ScriptCommand 属性 + MetaCommandExtensions 映射提取，二者不一致即判红（防声明漂移）。
 $script:expectationAliases = @('expectedContains', 'contains', 'expectedStatus')
+$script:manifestCarryKeys = @()
 $script:carriedExpectationKeys = @()
 $script:carryKeySetSource = '(未解析)'
+
+function Get-DeclaredCarriageKeys {
+    param([string]$root)
+
+    $specPath = Join-Path $root 'Frame\CsharpPrj\Modules\Data\Parsing\Parsing\Invocation\Resources\invocation.specs.json'
+    if (-not (Test-Path -LiteralPath $specPath)) {
+        $script:violations.Add([pscustomobject]@{
+            Kind   = 'carriage-spec-missing'
+            File   = $specPath
+            Detail = 'invocation.specs.json 不存在 ⇒ 期望键声明面缺失（W4 判据失效）'
+        })
+        return
+    }
+
+    try {
+        $doc = Get-Content -LiteralPath $specPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+    catch {
+        $script:violations.Add([pscustomobject]@{
+            Kind   = 'carriage-spec-invalid'
+            File   = $specPath
+            Detail = "invocation.specs.json 解析失败: $($_.Exception.Message)"
+        })
+        return
+    }
+
+    $wait = @($doc.specs | Where-Object { [string]::Equals([string]$_.action, 'wait-until', [StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+    if ($null -eq $wait) {
+        $script:violations.Add([pscustomobject]@{
+            Kind   = 'carriage-spec-missing'
+            File   = $specPath
+            Detail = 'invocation.specs.json 未声明 wait-until ⇒ 期望键声明面缺失'
+        })
+        return
+    }
+
+    if ($wait.writeKeys) { $script:expectationAliases = @($wait.writeKeys) }
+    if ($wait.carryKeys) { $script:manifestCarryKeys = @($wait.carryKeys) }
+}
 
 function Get-CarriedExpectationKeys {
     param([string]$root)
@@ -74,6 +114,29 @@ function Get-CarriedExpectationKeys {
     foreach ($k in $script:expectationAliases) {
         if (($declared -contains $k) -and ($mapped -contains $k)) { $keys += $k }
     }
+
+    # 声明面 carryKeys 与源码实际搬运集合必须双向相等：任一侧多/少都判红（禁「声明了但没搬」/「搬了但没声明」）。
+    if ($script:manifestCarryKeys.Count -gt 0) {
+        foreach ($k in $script:manifestCarryKeys) {
+            if ($keys -notcontains $k) {
+                $script:violations.Add([pscustomobject]@{
+                    Kind   = 'declared-but-uncarried'
+                    File   = $script:carryKeySetSource
+                    Detail = ("声明面 carryKeys 含 '{0}'，但 ScriptCommand/MetaCommandExtensions 未实际搬运 ⇒ 运行期必收不到" -f $k)
+                })
+            }
+        }
+        foreach ($k in $keys) {
+            if ($script:manifestCarryKeys -notcontains $k) {
+                $script:violations.Add([pscustomobject]@{
+                    Kind   = 'carried-but-undeclared'
+                    File   = $script:carryKeySetSource
+                    Detail = ("源码实际搬运 '{0}'，但声明面 carryKeys 未登记 ⇒ 声明面漂移（须先改 invocation.specs.json）" -f $k)
+                })
+            }
+        }
+    }
+
     return $keys
 }
 
@@ -153,6 +216,7 @@ if (-not (Test-Path -LiteralPath $scanRoot)) {
 }
 
 # W4 正对照：键集为空 ⇒ 解析面坍缩，必须先判红（否则 W4 恒真放行）。
+Get-DeclaredCarriageKeys -root $Root
 $script:carriedExpectationKeys = @(Get-CarriedExpectationKeys -root $Root)
 if ($script:carriedExpectationKeys.Count -eq 0) {
     $script:violations.Add([pscustomobject]@{

@@ -207,10 +207,13 @@ public readonly record struct ChunkStreamOptions(
     /// <summary>
     /// 实际驻留上限。≤ 0 ⇒ <c>2 × 可见上限</c>（运行时选值，默认 512）。
     /// <para>为什么是 2×：实测一环 halo 逐帧新增约 <c>1.0 × 可见数</c>（0.97–1.09），
-    /// 512 能装下「可见集 + 一环」并留出少量滞回余量；384 会把 32cm 地面的抖动抬到 2.2%，1792（7×）只保证
-    /// halo 永不因配额被清，代价是载荷缓存 +100 MiB，属于上界参考值、不用于运行时。</para>
-    /// <para>上界：<see cref="ChunkSpace.HaloRingCapacity"/> + 可见上限（即 7×可见）只在需要证明
-    /// 「任何机位都装得下」时使用，见 05 文档。退化成「恰好等于可见上限」是最紧的界（V-1）。</para>
+    /// 512 能装下「可见集 + 一环」并留出少量滞回余量；384 会把 32cm 地面的抖动抬到 2.2%。</para>
+    /// <para>上界：<see cref="ChunkSpace.HaloRingCapacity"/> + 可见上限（即 7×可见 = 1792）只在需要证明
+    /// 「任何机位都装得下」时使用，见 05 文档。它与 512 的差可复算：上界差 1280 块 × 192 KiB = 240.0 MiB、
+    /// 上游观测驻留差 282 块 × 192 KiB = 52.9 MiB —— 旧注释写的「+100 MiB」既不是上界也不是观测值，已作废。</para>
+    /// <para><b>字节不靠 cap 约束</b>：512 块的值缓存只有 96.0 MiB，永远越不过 128 MiB 预算；
+    /// 真正的越界源是块缓存与列占用摘要（碰撞扫过的非驻留块不受 cap 管），
+    /// 生产读取点是 <c>ChunkPayloadLedger</c>（<c>BlockRules.Memory</c>）：超预算冻结进入、按 LRU 回收。</para>
     /// </summary>
     public int ResidentChunks => MaxResidentChunks > 0
         ? MaxResidentChunks

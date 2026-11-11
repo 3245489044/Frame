@@ -308,44 +308,67 @@ public sealed class TerrainHeightModel
     /// 且当 footprint 内存在低于海平面的列时，上界抬到海平面（水面是有可见顶面的液体块）。
     /// <para>再并集注入的 <see cref="ContentSpans"/>（洞穴/矿脉向下的范围、植被向上的范围），
     /// 由各 section 显式声明，不再靠固定常量猜测。</para>
+    /// <para>返回值是 <see cref="SurfaceSpanSet"/> 的<b>包络</b>，供只接受单区间的旧调用方使用；
+    /// 需要候选域精度时用 <see cref="SurfaceSpanSet"/>。</para>
     /// <paramref name="marginCm"/> 覆盖采样步长内的插值起伏；逐 chunk 查询时传 0，避免把上方空气块带进候选。
     /// </summary>
     public HeightSpan SurfaceSpan(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
-        SurfaceSpanCore(minX, minZ, maxX, maxZ, marginCm, useBatch: false);
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: false).Envelope;
 
     /// <summary>
     /// 与 <see cref="SurfaceSpan"/> <b>逐值同结果</b>，但柱高采样走批量路径（见 <see cref="GroundSpanBatch"/>）。
     /// </summary>
     public HeightSpan SurfaceSpanBatch(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
-        SurfaceSpanCore(minX, minZ, maxX, maxZ, marginCm, useBatch: true);
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: true).Envelope;
 
-    private HeightSpan SurfaceSpanCore(int minX, int minZ, int maxX, int maxZ, int marginCm, bool useBatch)
+    /// <summary>
+    /// 候选域口径的高度区间集：地表壳（1 段）+ 各 section 声明的分层内容段。
+    /// <para>这是候选域的唯一乘法点：这里返回集合而不是单区间包络，中间几百米实心岩层就不会被算进候选。</para>
+    /// </summary>
+    public HeightSpanSet SurfaceSpanSet(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: false);
+
+    /// <summary>与 <see cref="SurfaceSpanSet"/> 逐值同结果，柱高采样走批量路径。</summary>
+    public HeightSpanSet SurfaceSpanSetBatch(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: true);
+
+    private HeightSpanSet SurfaceSpanSetCore(int minX, int minZ, int maxX, int maxZ, int marginCm, bool useBatch)
     {
         var ground = useBatch
             ? GroundSpanBatch(minX, minZ, maxX, maxZ)
             : GroundSpan(minX, minZ, maxX, maxZ);
-        if (ground.IsEmpty) return HeightSpan.Empty;
+        if (ground.IsEmpty) return HeightSpanSet.Empty;
 
         int minY = ground.MinY - _constants.SoilDepthCm;
         int maxY = ground.MaxY;
-        // 水体带：ground < SeaLevel 的列会在 (ground, SeaLevel] 生成 Water，其顶面必须进入候选。
-        if (ground.MinY < _constants.SeaLevelCm)
-            maxY = Math.Max(maxY, _constants.SeaLevelCm);
         // 地表以上还有树冠等可见内容（由世界生成器注入的保守上界）。
         maxY += _surfaceExtraAboveCm;
 
-        // 内容范围：由分节流水线按真实 section 声明求值（洞穴/矿脉向下，植被向上）。
-        if (_contentSpans is not null)
+        if (marginCm > 0)
         {
-            var content = _contentSpans.HeightSpanFor(
-                minX, minZ, maxX, maxZ, ground.MinY, ground.MaxY, _constants.SeaLevelCm);
-            if (!content.IsEmpty)
-            {
-                minY = Math.Min(minY, content.MinY);
-                maxY = Math.Max(maxY, content.MaxY);
-            }
+            minY -= marginCm;
+            maxY += marginCm;
         }
 
-        return marginCm > 0 ? new HeightSpan(minY, maxY).Expand(marginCm) : new HeightSpan(minY, maxY);
+        var set = HeightSpanSet.Of(minY, maxY);
+
+        // 水面：水下列从 ground 到 SeaLevel 全是水，唯一可见面是海平面那一层的顶面。
+        // 单区间时代必须把 (ground, SeaLevel] 整段并进壳里才能保证该面进候选，分段后只留一层。
+        if (ground.MinY < _constants.SeaLevelCm)
+            set.Add(
+                _constants.SeaLevelCm - marginCm,
+                _constants.SeaLevelCm + marginCm);
+
+        // 内容段：由分节流水线按真实 section 声明求值（洞穴交界、矿脉、植被）。
+        if (_contentSpans is not null)
+        {
+            var content = _contentSpans.HeightSpanSetFor(
+                minX, minZ, maxX, maxZ, ground.MinY, ground.MaxY, _constants.SeaLevelCm);
+            if (marginCm > 0)
+                content = content.Expand(marginCm);
+            set.Union(content);
+        }
+
+        return set;
     }
 }

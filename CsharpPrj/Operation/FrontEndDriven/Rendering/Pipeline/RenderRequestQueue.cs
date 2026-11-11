@@ -34,6 +34,9 @@ public sealed record RenderRequest
 
     public string Reason { get; init; } = "request";
 
+    /// <summary>空 scope 显式归一标记（true = 全量；不再让空串在两义之间静默滑移）。</summary>
+    public bool ScopeAll { get; init; }
+
     public long Version { get; init; }
 }
 
@@ -92,6 +95,7 @@ public sealed class RenderRequestQueue
         var outcome = await EnqueueCore(new RenderRequest
         {
             Scope = scope ?? string.Empty,
+            ScopeAll = string.IsNullOrWhiteSpace(scope),
             Kind = RenderRequestKind.IncrementalRender,
             Reason = reason
         }).ConfigureAwait(false);
@@ -107,6 +111,7 @@ public sealed class RenderRequestQueue
         return EnqueueCore(new RenderRequest
         {
             Scope = scope ?? string.Empty,
+            ScopeAll = string.IsNullOrWhiteSpace(scope),
             Kind = RenderRequestKind.FullLoad,
             ConfigPath = configPath,
             Reason = reason
@@ -121,7 +126,7 @@ public sealed class RenderRequestQueue
         _latest.Register(request.Scope, new PendingEntry(request, tcs));
 
         FrontEndDrivenLog.Log("RenderRequestQueue_Enqueue",
-            new { scope = request.Scope, kind = request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
+            new { scope = request.Scope, scopeAll = request.ScopeAll, kind = request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
 
         ScheduleDrain();
         return tcs.Task;

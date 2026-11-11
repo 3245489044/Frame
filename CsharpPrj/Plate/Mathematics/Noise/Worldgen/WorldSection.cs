@@ -75,6 +75,18 @@ public interface IWorldSection
         int groundMinCm, int groundMaxCm, int seaLevelCm) =>
         HeightSpanFor(groundMinCm, groundMaxCm, seaLevelCm);
 
+    /// <summary>
+    /// 候选域口径的垂直影响范围：一个 footprint 内**可能产生可见面**的若干互不相接区间。
+    /// <para>与 <see cref="HeightSpanFor(int,int,int)"/> 的区别是表达力：单区间只能给出包络，
+    /// 而内容通常是分层的（地表壳 + 洞穴壁 + 树冠），包络会把中间几百米实心岩层一并算成候选。
+    /// 默认实现把保守单区间包成 1 段，语义与旧实现逐值一致。</para>
+    /// <para>约定：只允许「多包含」，不允许漏——集合必须覆盖本节真正可能改写出的所有可见面。</para>
+    /// </summary>
+    HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm) =>
+        HeightSpanSet.Of(HeightSpanFor(minX, minZ, maxX, maxZ, groundMinCm, groundMaxCm, seaLevelCm));
+
     /// <summary>按 input.Current 决定是否改写；返回 false 表示保持不变（<paramref name="output"/> 等于输入）。</summary>
     bool Apply(in WorldSectionInput input, out WorldVoxel output);
 }
@@ -93,6 +105,14 @@ public interface IHeightSpanSource
         int minX, int minZ, int maxX, int maxZ,
         int groundMinCm, int groundMaxCm, int seaLevelCm) =>
         HeightSpanFor(groundMinCm, groundMaxCm, seaLevelCm);
+
+    /// <summary>
+    /// 带 footprint 的垂直区间集（候选域口径）。默认把单区间包成 1 段，与旧实现逐值一致。
+    /// </summary>
+    HeightSpanSet HeightSpanSetFor(
+        int minX, int minZ, int maxX, int maxZ,
+        int groundMinCm, int groundMaxCm, int seaLevelCm) =>
+        HeightSpanSet.Of(HeightSpanFor(minX, minZ, maxX, maxZ, groundMinCm, groundMaxCm, seaLevelCm));
 }
 
 /// <summary>固定阶段常量：顺序即覆盖优先级（后面的节只能改写前面留下的明确材质）。</summary>

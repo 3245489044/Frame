@@ -14,7 +14,10 @@ public sealed record InvocationSpec(
     bool AllowProbeArgs = false,
     IReadOnlyDictionary<string, NameSpaceId>? ArgSpaces = null,
     int MinTargetTokens = 1,
-    bool HaltOnFailure = true)
+    bool HaltOnFailure = true,
+    IReadOnlyList<string>? WriteKeys = null,
+    IReadOnlyList<string>? CarryKeys = null,
+    IReadOnlyList<string>? ReadKeys = null)
 {
     /// <summary>参数键是否被本命令接受（声明键 ∪ 探测参数 ∪ 具名参数空间）。</summary>
     public bool AcceptsArg(string key)
@@ -26,7 +29,7 @@ public sealed record InvocationSpec(
     /// <summary>命令级保留键（其余键对 probe 类命令即探测函数参数）。</summary>
     private static bool IsReservedArg(string key)
         => key is "timeout" or "interval" or "output" or "failWhen" or "failContains"
-            or "expectedContains" or "contains" or "modifier" or "wait" or "critical" or "style";
+            or "expectedContains" or "contains" or "expectedStatus" or "modifier" or "wait" or "critical" or "style";
 
     public string DescribeArgs()
     {
@@ -76,4 +79,16 @@ public sealed class InvocationSpecEntry
     /// <summary>失败是否熔断本批（缺省 true）。证据类命令（如 assert）声明 false：取证不短路后续取证。</summary>
     [JsonPropertyName("haltOnFailure")]
     public bool? HaltOnFailure { get; set; }
+
+    /// <summary>脚本可写的期望键（声明面的「可写」投影；缺省 ⇒ args）。</summary>
+    [JsonPropertyName("writeKeys")]
+    public List<string>? WriteKeys { get; set; }
+
+    /// <summary>JSON 脚本模型可传输的期望键（声明面的「可传」投影；缺省 ⇒ args）。</summary>
+    [JsonPropertyName("carryKeys")]
+    public List<string>? CarryKeys { get; set; }
+
+    /// <summary>运行期可解析的期望键（声明面的「可读」投影；缺省 ⇒ args）。</summary>
+    [JsonPropertyName("readKeys")]
+    public List<string>? ReadKeys { get; set; }
 }

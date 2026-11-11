@@ -58,7 +58,7 @@ namespace Strategy.Refresh.Json
                         {
                             ["slot"] = slot,
                             ["outcome"] = state.LastOutcome.ToString(),
-                            ["lastVersion"] = state.LastDeliveredVersion,
+                            ["lastVersion"] = state.LastDeliveredVersion == long.MinValue ? null : state.LastDeliveredVersion,
                             ["lastFingerprint"] = state.LastFingerprint,
                             ["consecutiveNoChange"] = state.ConsecutiveNoChange,
                             ["deliveryFailures"] = state.ConsecutiveDeliveryFailures,

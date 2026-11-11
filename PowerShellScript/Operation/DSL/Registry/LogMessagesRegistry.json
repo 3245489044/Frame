@@ -1,0 +1,97 @@
+{
+  "version": "1.0",
+  "updated": "2026-11-11",
+  "owner": "Operation/FrontEndDriven",
+  "gate": "Environment/CentralTest/Tools/Gate/Declarations/Check-LogMessages.ps1 检查10/11",
+  "purpose": "日志键与指标字段的单一登记入口。任何线新增 msgId / 指标字段，先在此登记（status=reserved），由 registry owner 统一写入目标词表并翻成 registered；禁止各线自行往同一个 *_log_messages.json 加键。",
+  "requiredFields": {
+    "msgId": "唯一键名（点分域名，只允许 [A-Za-z0-9_.-]）。三元 msgId 的两个分支各算一个键。",
+    "level": "Debug | Info | Warning | Error；必须与词表条目一致（检查10）。",
+    "template": "正文模板，占位符写作 {name}；已发布模板不得增删占位符（Check-SurfaceLogTemplates L2）。",
+    "placeholders": "模板占位符集合，必须与调用点载荷字段集双向相等（检查7）。改集合须新开 msgId。",
+    "triggers": "发射点 file.cs:行，或采样条件（如「每 60 拍采 1 拍」「1s 窗口」）。",
+    "owner": "责任线（模块/主题），用于欠账归属。",
+    "status": "reserved（已预留、尚未写入词表）| registered（已写入目标词表）。",
+    "channel": "msgId（结构化日志）| engine-metric（[engine] 1s 行 key=value 字段）。",
+    "file": "registered / msgId 通道必填：目标词表仓库相对路径。",
+    "metricNames": "engine-metric 通道必填：[engine] 行里的字段名列表（不得与任何 msgId 同名）。"
+  },
+  "reservations": [
+    {
+      "domain": "候选域高度区间集",
+      "channel": "engine-metric",
+      "owner": "Engine/候选域（01-数据面与采样）",
+      "status": "reserved",
+      "metricNames": ["HeightSpans", "HeightSpanMax", "CoarseStepCm"],
+      "note": "列内区间集拆分后，候选域规模由「每列段数」决定；三个字段替代当前无法区分「列多」与「段多」的单值候选计数。键名以 Engine 线回报为准。"
+    },
+    {
+      "domain": "排序与采样门控",
+      "channel": "msgId",
+      "msgId": "cand.sort.mode",
+      "owner": "Engine/候选域（01-数据面与采样）",
+      "status": "reserved",
+      "level": "Debug",
+      "template": "[候选] 排序与采样 — mode={mode}, items={items}, comparedCount={comparedCount}, captured={captured}, sampledEvery={sampledEvery}",
+      "placeholders": ["captured", "comparedCount", "items", "mode", "sampledEvery"],
+      "triggers": ["ChunkVisibility.Plan（captureDiagnostics 门控；改「每 60 拍采 1 拍」后由此键承载 mode/captured）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "mode 取值 full|topk|histogram，用于区分全量排序与有界选择；键名以 Engine 线回报为准。"
+    },
+    {
+      "domain": "预算契约",
+      "channel": "msgId",
+      "msgId": "budget.chain",
+      "owner": "Engine/驻留与内存（03-驻留与内存）",
+      "status": "reserved",
+      "level": "Info",
+      "template": "[预算] 驻留链每拍配额 — enters={enters}, sectionBuilds={sectionBuilds}, meshCommits={meshCommits}, backlogBlocks={backlogBlocks}",
+      "placeholders": ["backlogBlocks", "enters", "meshCommits", "sectionBuilds"],
+      "triggers": ["EngineHinge（1s 窗口）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "三个配额与净积压同拍输出，验伪 enter 8 / build 4 / commit 2 的链路收窄。键名以 Engine 线回报为准。"
+    },
+    {
+      "domain": "内存预算告警",
+      "channel": "msgId",
+      "msgId": "mem.budget.warn",
+      "owner": "Engine/驻留与内存（03-驻留与内存）",
+      "status": "reserved",
+      "level": "Warning",
+      "template": "[内存] 预算超限 — kind={kind}, residentBytes={residentBytes}, limitBytes={limitBytes}, perChunkBytes={perChunkBytes}, chunks={chunks}",
+      "placeholders": ["chunks", "kind", "limitBytes", "perChunkBytes", "residentBytes"],
+      "triggers": ["ChunkBlockCache / 碰撞侧 Values|Blocks|Occupancy 超预算时发射"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "kind 区分 chunks/collision-values/collision-blocks/occupancy；只在越界时发射，避免稳态噪音。键名以 Engine 线回报为准。"
+    },
+    {
+      "domain": "常量缓冲 slot 断言",
+      "channel": "msgId",
+      "msgId": "submit.cb.slot",
+      "owner": "Engine/网格与提交（04-网格与提交）",
+      "status": "reserved",
+      "level": "Warning",
+      "template": "[提交] 常量缓冲 slot 冲突 — slot={slot}, layout={layout}, owner={owner}, frame={frame}",
+      "placeholders": ["frame", "layout", "owner", "slot"],
+      "triggers": ["GetOrCreateConstantBuffer 复用 slot0 时布局不一致处"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "把「slot0 每帧被三种布局轮流占用」从注释事实变成可拦断言：冲突才发射。键名以 Engine 线回报为准。"
+    },
+    {
+      "domain": "dt 累积补偿与 fixedSteps",
+      "channel": "engine-metric",
+      "owner": "Engine/主循环与调度（05-主循环与调度）",
+      "status": "reserved",
+      "metricNames": ["FixedSteps", "DroppedSeconds", "ClampedMs", "DroppedFrames"],
+      "note": "fixedSteps 现恒 0（宿主不折算子步）；DroppedSeconds/ClampedMs 暴露 FrameTiming 0.1s 钳位丢弃量。与 [engine] 1s 行同拍输出，键名以 Engine 线回报为准。"
+    },
+    {
+      "domain": "网格与提交拆分",
+      "channel": "engine-metric",
+      "owner": "Engine/网格与提交（04-网格与提交）",
+      "status": "reserved",
+      "metricNames": ["MeshDrawCalls", "DrawnChunkCount", "SubmitEnqueued", "UploadCompleted"],
+      "note": "draw 次数、实际绘制块数、submit（入队）与 upload（真实上传）必须分开计；8/帧是入队不是上传。键名以 Engine 线回报为准。"
+    }
+  ]
+}

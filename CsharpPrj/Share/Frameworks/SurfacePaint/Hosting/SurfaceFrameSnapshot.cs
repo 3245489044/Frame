@@ -38,6 +38,12 @@ public sealed record SurfaceFrameSnapshot(
     /// <summary>引擎后端是否就绪（帧证据：backend=cpu|engine 的判定事实）。</summary>
     public bool EngineReady { get; init; }
 
+    /// <summary>计划级降级（构建一次；**不得**按帧累加，E10 口径单源）。</summary>
+    public SurfaceDegradationSet PlanDegradations { get; init; } = SurfaceDegradationSet.Empty;
+
+    /// <summary>本帧新增降级（不含计划级；`degradations` 日志字段只读这个集合）。</summary>
+    public SurfaceDegradationSet FrameDegradations { get; init; } = SurfaceDegradationSet.Empty;
+
     /// <summary>结构化诊断（与 <see cref="Degradations"/> 同源；供帧证据读取）。</summary>
     public IReadOnlyList<SurfaceDegradation> Diagnostics => Degradations;
 
@@ -65,12 +71,15 @@ public sealed record SurfaceFrameSnapshot(
         var degradation = SurfaceDegradation.FromLegacy(
             reason, SurfaceDegradationStage.Compose, SurfaceDegradationScope.Window);
 
+        var set = degradation is { } value
+            ? SurfaceDegradationSet.From(new[] { value })
+            : SurfaceDegradationSet.Empty;
+
         return Empty with
         {
             WindowId = windowId,
-            Degradations = degradation is { } value
-                ? SurfaceDegradationSet.From(new[] { value })
-                : SurfaceDegradationSet.Empty,
+            Degradations = set,
+            FrameDegradations = set,
             Fingerprint = "blocked:" + reason,
         };
     }

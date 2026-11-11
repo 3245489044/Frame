@@ -158,6 +158,7 @@ public sealed class SurfaceFrameComposer
 
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
         var degradations = new List<SurfaceDegradation>(input.Degradations.Count + gather.Plan.Degradations.Count);
+        var planDegradations = new List<SurfaceDegradation>(gather.Plan.Degradations.Count);
         foreach (var legacy in input.Degradations)
         {
             var record = SurfaceDegradation.FromLegacy(
@@ -167,8 +168,10 @@ public sealed class SurfaceFrameComposer
 
         foreach (var issue in gather.Plan.Degradations)
         {
-            degradations.Add(SurfaceDegradation.FromParts(
-                issue.Code, issue.Detail, SurfaceDegradationStage.Plan, SurfaceDegradationScope.Frame));
+            var record = SurfaceDegradation.FromParts(
+                issue.Code, issue.Detail, SurfaceDegradationStage.Plan, SurfaceDegradationScope.Frame);
+            degradations.Add(record);
+            planDegradations.Add(record);
         }
 
         foreach (var legacy in facts.Degradations)
@@ -430,6 +433,9 @@ public sealed class SurfaceFrameComposer
             QualityProfile = gather.Budget.Quality.ToString().ToLowerInvariant(),
             EngineReady = _backends.TryGetValue(SurfaceBackendKind.Engine, out var engineBackend)
                           && engineBackend.Status.IsReady,
+            PlanDegradations = SurfaceDegradationSet.From(planDegradations),
+            FrameDegradations = SurfaceDegradationSet.From(
+                degradations.Where(item => !planDegradations.Contains(item))),
         };
 
         // 帧末一条 summary：逐卡行退出热路径后，本帧的变化/折叠/累积效果全部由这一条承载。
@@ -486,9 +492,13 @@ public sealed class SurfaceFrameComposer
                 ambient = snapshot.AmbientEnabled,
                 quality = snapshot.QualityProfile,
                 engineReady = snapshot.EngineReady,
-                degradations = snapshot.Degradations.Count,
+                degradations = snapshot.FrameDegradations.Count,
+                planDegradations = snapshot.PlanDegradations.Count,
                 // 降级分类基数（kind → 条目数）：只报总数时「多少条与材质相关」无法复算，任何拆分都只能是推算。
-                degradationKinds = string.Join(",", snapshot.Degradations.CountByKind
+                degradationKinds = string.Join(",", snapshot.FrameDegradations.CountByKind
+                    .OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal)
+                    .Select(pair => pair.Key + "=" + pair.Value.ToString(CultureInfo.InvariantCulture))),
+                planDegradationKinds = string.Join(",", snapshot.PlanDegradations.CountByKind
                     .OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal)
                     .Select(pair => pair.Key + "=" + pair.Value.ToString(CultureInfo.InvariantCulture))),
                 // 玻璃选层可见化：帧合成是像素决策点，必须能直接看出是否被钳到 Opaque。

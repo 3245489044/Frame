@@ -26,6 +26,10 @@
 
   <ItemGroup>
     <ProjectReference Include="$(Proj_Threading)" />
+    <!-- 探测/观测通用框架（Share.Observe.Probing，layer=2，零依赖）：帧探针适配器的运行模型 -->
+    <ProjectReference Include="$(Proj_Share_Observe_Probing)" />
+    <!-- 度量会话（Modules.Observe，layer=1）：帧探针只读 MetricSnapshot，不扩张指标枚举 -->
+    <ProjectReference Include="$(Proj_Observe)" />
     <!-- Share.HierarchySupport（纯 DTO，命名空间保留 Share.HierarchySupport）整项目并入本工程；RuntimeStage 依赖 TaskExecutionStatus -->
     <ProjectReference Include="$(Proj_TaskStatusPool)" />
     <!-- B5 内核退场：PortSpecCompiler 入参 PortStandard（DataCenter.Protocol.Standards 纯契约，零依赖，禁 HintPath 分叉） -->

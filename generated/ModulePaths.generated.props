@@ -1,7 +1,7 @@
-﻿<!--
+<!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-11 02:33:57
+  生成时间: 2026-11-11 11:51:57
 -->
 <Project>
 
@@ -101,7 +101,6 @@
     <Mod_StateHoldDriven>$(CsharpPrjDir)Operation\StateHoldDriven\</Mod_StateHoldDriven>
     <Mod_StatisticalDriven>$(CsharpPrjDir)Operation\StatisticalDriven\</Mod_StatisticalDriven>
     <Mod_ReconcileDriven>$(CsharpPrjDir)Operation\ReconcileDriven\</Mod_ReconcileDriven>
-    <Mod_FunctionExecutionFramework>$(CsharpPrjDir)Operation\WorkFlowMethod\WorkflowExecution\FunctionExecutionFramework\</Mod_FunctionExecutionFramework>
     <Mod_WorkFlowMethod>$(CsharpPrjDir)Operation\WorkFlowMethod\</Mod_WorkFlowMethod>
     <Mod_DataManage>$(CsharpPrjDir)Plate\DataManage\</Mod_DataManage>
     <Mod_DataManage_PathManager>$(CsharpPrjDir)Plate\DataManage\DataManage.PathManager\</Mod_DataManage_PathManager>
@@ -156,6 +155,7 @@
     <Mod_SurfacePaint_Contracts>$(CsharpPrjDir)Share\Frameworks\SurfacePaint.Contracts\</Mod_SurfacePaint_Contracts>
     <Mod_Share_SurfacePaint>$(CsharpPrjDir)Share\Frameworks\SurfacePaint\</Mod_Share_SurfacePaint>
     <Mod_Share_Messaging>$(CsharpPrjDir)Share\Frameworks\Messaging\</Mod_Share_Messaging>
+    <Mod_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\</Mod_Share_Observe_Probing>
     <Mod_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\</Mod_Share_ContextGeometry>
     <Mod_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\</Mod_Share_PortContext>
     <Mod_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\</Mod_Diagnostics>
@@ -258,7 +258,6 @@
     <Proj_StateHoldDriven>$(CsharpPrjDir)Operation\StateHoldDriven\StateHoldDriven.csproj</Proj_StateHoldDriven>
     <Proj_StatisticalDriven>$(CsharpPrjDir)Operation\StatisticalDriven\StatisticalDriven.csproj</Proj_StatisticalDriven>
     <Proj_ReconcileDriven>$(CsharpPrjDir)Operation\ReconcileDriven\ReconcileDriven.csproj</Proj_ReconcileDriven>
-    <Proj_FunctionExecutionFramework>$(CsharpPrjDir)Operation\WorkFlowMethod\WorkflowExecution\FunctionExecutionFramework\FunctionExecutionFramework.csproj</Proj_FunctionExecutionFramework>
     <Proj_WorkFlowMethod>$(CsharpPrjDir)Operation\WorkFlowMethod\WorkFlowMethod.csproj</Proj_WorkFlowMethod>
     <Proj_DataManage>$(CsharpPrjDir)Plate\DataManage\DataManage.csproj</Proj_DataManage>
     <Proj_DataManage_PathManager>$(CsharpPrjDir)Plate\DataManage\DataManage.PathManager\DataManage.PathManager.csproj</Proj_DataManage_PathManager>
@@ -313,6 +312,7 @@
     <Proj_SurfacePaint_Contracts>$(CsharpPrjDir)Share\Frameworks\SurfacePaint.Contracts\SurfacePaint.Contracts.csproj</Proj_SurfacePaint_Contracts>
     <Proj_Share_SurfacePaint>$(CsharpPrjDir)Share\Frameworks\SurfacePaint\Share.SurfacePaint.csproj</Proj_Share_SurfacePaint>
     <Proj_Share_Messaging>$(CsharpPrjDir)Share\Frameworks\Messaging\Share.Messaging.csproj</Proj_Share_Messaging>
+    <Proj_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\Share.Observe.Probing.csproj</Proj_Share_Observe_Probing>
     <Proj_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\Share.ContextGeometry.csproj</Proj_Share_ContextGeometry>
     <Proj_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\Share.PortContext.csproj</Proj_Share_PortContext>
     <Proj_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\Diagnostics.csproj</Proj_Diagnostics>

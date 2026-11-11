@@ -35,6 +35,8 @@
     <!-- ★ 表面光栅原语已并入 Share.SurfacePaint（Raster/ 子目录）；2026-11-08 合并 -->
     <!-- 表面绘制内核（几何/边框/缓存键/逐层落笔）：载体无关，本载体只做生命周期与映射 -->
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
+    <!-- ★ 探测/观测通用框架（Share.Observe.Probing，零依赖）：像素探针适配器 SkinPixelProbeObservation 的运行模型 -->
+    <ProjectReference Include="$(Proj_Share_Observe_Probing)" />
     <!-- 诊断框架（FrameworkErrors、FrameworkErrorEventArgs） -->
     <ProjectReference Include="$(Proj_Diagnostics)" />
     <!-- 通用判据内核（ContractFramework.Runtime，layer=1、BCL-only）：判据四态 + 受控原因码 + 分子分母；

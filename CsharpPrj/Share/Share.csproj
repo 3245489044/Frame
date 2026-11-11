@@ -32,6 +32,8 @@
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
     <!-- ★ 通用信息传递内核（Share.Messaging）：信封/地址/状态机/路由/流控/闭包，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_Messaging)" />
+    <!-- ★ 探测/观测通用框架（Share.Observe.Probing）：运行证据/结构化观测/覆盖度/结构化结论，零 ProjectReference -->
+    <ProjectReference Include="$(Proj_Share_Observe_Probing)" />
     <!-- ★ 上下文几何内核（Share.ContextGeometry）：缓存带/前缀段/快照/组合/命中核算/策略判据，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
     <!-- ★ 上行端口上下文内核（Share.PortContext）：容器-成员上下文唯一装配器/空因码/键轴/三出口同形，零 ProjectReference（仅 BCL） -->

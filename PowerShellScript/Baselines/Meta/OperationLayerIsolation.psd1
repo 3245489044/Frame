@@ -4,9 +4,9 @@
     Gate   = 'OperationLayerIsolation'
 
     # 正对照/债务基线（防解析面失效 ⇒ 棘轮恒真）
-    OperationProject = @{ Value = 13;  Origin = 'Derived'; DueWhen = '可由 modules.json 的 Operation 工程数复算 ⇒ 后续改由生成器产出' }
+    OperationProject = @{ Value = 12;  Origin = 'Derived'; DueWhen = '可由 modules.json 的 Operation 工程数复算 ⇒ 后续改由生成器产出（2026-11-11 实测 12：FunctionExecutionFramework.csproj 已随孤儿工程清理删除）' }
     ProjMap          = @{ Value = 121; Origin = 'Derived'; DueWhen = '可由 ProjectReference 解析数复算 ⇒ 后续改由生成器产出' }
-    # 悬空同层引用债务基线（只减不增）：4 条 = 孤儿工程 FunctionExecutionFramework.csproj 的 4 条失效相对路径
-    # （其源码已被 WorkFlowMethod 默认 glob 收编；仓内 Node 文档已登记该既有噪声）
-    DanglingDebt     = @{ Value = 4;   Origin = 'Debt'; DueWhen = '孤儿工程清理后 → 0（销账后本行删除）' }
+    # 悬空同层引用债务基线（只减不增）：原 4 条 = 孤儿工程 FunctionExecutionFramework.csproj 的 4 条失效相对路径；
+    # 该工程已于 2026-11-11 清理，实测 0 ⇒ 归零（任何悬空同层引用即违规）。
+    DanglingDebt     = @{ Value = 0;   Origin = 'Derived'; DueWhen = '已归零（孤儿工程清理，实测 0）' }
 }

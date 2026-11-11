@@ -179,6 +179,7 @@
     "SurfacePaint.Contracts": "Share\\Frameworks\\SurfacePaint.Contracts\\SurfacePaint.Contracts.csproj",
     "Share.SurfacePaint": "Share\\Frameworks\\SurfacePaint\\Share.SurfacePaint.csproj",
     "Share.Messaging": "Share\\Frameworks\\Messaging\\Share.Messaging.csproj",
+    "Share.Observe.Probing": "Share\\Frameworks\\Observe.Probing\\Share.Observe.Probing.csproj",
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
 

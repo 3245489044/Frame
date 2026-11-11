@@ -277,8 +277,9 @@ public static class SkinDiagnostics
 
     /// <summary>
     /// 光样降级诊断（**单一真源**）：键 = 阶段 + 原因码 + 上下文（viewer 等）。
-    /// <para>同一键只落一条日志（其余命中只累计计数并更新尾因），不同阶段/上下文各自可见，
-    /// 不再由 <c>surface-anchor-unbound</c> / <c>surface.light.unavailable</c> 重复播报原因码。</para>
+    /// <para>同一键只落一条日志（其余命中只累计计数并更新尾因），不同阶段/上下文各自可见。
+    /// 锚点推送阶段的原因码由 <c>surface-anchor-unbound</c>（每 viewer 一条）承载，此处不重复；
+    /// 原 <c>surface.light.unavailable</c> 的逐秒聚合已并入 <see cref="LightDegradedStages.Paint"/>。</para>
     /// <para>原因码：<c>engine-frame-unavailable</c> / <c>light-stale</c> / <c>port-parse-null</c> /
     /// <c>port-exception</c> / <c>viewport-*</c> / <c>pointer-unavailable</c> / <c>surface-light-unavailable</c>。</para>
     /// </summary>

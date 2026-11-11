@@ -40,8 +40,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private volatile GatherSession? _session;
     private SurfaceFrameInput? _lastInput;
 
-    // 光帧不可用不再单独播报（原 surface.light.unavailable 与主题侧各报一次同一原因码）；
-    // 统一记入 SkinDiagnostics 单一真源：stage=paint、scope=frame，同因只落一条、其余只累计计数。
     private string? _lastFingerprint;
     private string? _blockedReason;
     private bool _openFrozen;

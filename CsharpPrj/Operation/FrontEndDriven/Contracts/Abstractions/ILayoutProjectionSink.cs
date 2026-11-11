@@ -14,4 +14,11 @@ public interface ILayoutProjectionSink
     /// <param name="scope">作用域；空/空白按全量处理（由实现裁决并记录）。</param>
     /// <returns>实际发生投影的控件数。</returns>
     int ProjectScope(string scope);
+
+    /// <summary>
+    /// 本次投影是否触发了「物理尺寸 → ECS 基准」的回流校准。
+    /// true 表示 ECS 基准已被物理尺寸纠正，受影响的子/兄弟实体需要再跑一轮重算才能与新基准一致；
+    /// 调度方（LayoutSubsystem）据此追加一次重排。默认 false（纯投影实现无需感知）。
+    /// </summary>
+    bool RequiresReflowAfterProjection => false;
 }

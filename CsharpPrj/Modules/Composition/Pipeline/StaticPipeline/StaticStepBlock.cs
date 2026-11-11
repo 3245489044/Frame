@@ -11,7 +11,7 @@ namespace Modules.Pipeline.StaticPipeline
     internal sealed class StaticStepBlock<TContext> : IBlock
     {
         private readonly Step<TContext> _step;
-        private TContext _context;
+        private readonly TContext _context;
         private readonly Action<TContext>? _onBeforeStep;
         private readonly Action<TContext, string>? _onAfterStep;
         private readonly Action<TContext, string, Exception>? _onStepError;
@@ -31,9 +31,6 @@ namespace Modules.Pipeline.StaticPipeline
         }
 
         public string Name => _step.Name;
-
-        /// <summary>绑定本次执行的上下文（块对象跨拍复用时调用；同一实例不得并发执行）。</summary>
-        public void Bind(TContext context) => _context = context;
 
         public string Description => _step.Name;
 

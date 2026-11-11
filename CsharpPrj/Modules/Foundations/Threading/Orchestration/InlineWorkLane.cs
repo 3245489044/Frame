@@ -63,6 +63,11 @@ public sealed class InlineWorkLane : IWorkLane
         return new WorkResult(outcome, ticket.Generation, WorkReasonCode.None, error, 0, runMs, threadId);
     }
 
+    /// <summary>inline 车道无合并键记账（无队列/无代际），空操作。</summary>
+    public void ForgetKey(string key)
+    {
+    }
+
     public LaneSnapshot Snapshot()
         => new(Lane.ToString(), 0, 0, Interlocked.Read(ref _completed), 0, 0, Interlocked.Read(ref _rejected),
             0, 0, 0, null, null);

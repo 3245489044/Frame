@@ -202,6 +202,9 @@ public class LayoutSystem
             computeAttempts,
             report.Total);
 
+        // 分割面板内容最小宽校验：几何已在本趟收敛，按真几何 + 子树声明最小宽给出结论（组件 + 数值）。
+        ValidateSplitterContentFit(scope, reportSet);
+
         if (!converged)
         {
             FrontEndDrivenLog.Log("LayoutConvergenceCycle_violated", new
@@ -431,6 +434,15 @@ public class LayoutSystem
     /// </summary>
     private readonly Dictionary<Entity, HashSet<string>> _reportedBandOverflow = new();
 
+    /// <summary>分割面板内容最小宽不足的上报去重：同一实体同一亏空签名只上报一次。</summary>
+    private readonly Dictionary<Entity, string> _reportedSplitterUnderflow = new();
+
+    /// <summary>测试缝：最近一次分割面板内容最小宽校验结论（含数值与 verdict）。</summary>
+    internal SplitterContentFit? LastSplitterFit { get; private set; }
+
+    /// <summary>内容最小宽不足的判定次数（去重后；0 = 所有可判定分割面板均装得下内容）。</summary>
+    internal int SplitterContentUnderflowCount { get; private set; }
+
     /// <summary>测试缝：最近一次行带结算采用的父宽（须来自父实体已结算几何，或布局同一基准解析）。</summary>
     internal int LastBandParentWidth { get; private set; }
 
@@ -579,6 +591,109 @@ public class LayoutSystem
             overflowPx = band.OverflowPx,
             memberCount = band.Members.Count,
             members = string.Join(" | ", members)
+        });
+    }
+
+    /// <summary>
+    /// 分割面板内容最小宽校验（任意分割容器复用）：几何已收敛的 splitcontainer 逐个体判定
+    /// 「按当前比例切出的两个面板是否装得下各自内容的最小宽」，结论与数值写入
+    /// <see cref="SplitterContentFitComponent"/>（ECS 真源），装不下时落一条带数值的上报。
+    /// </summary>
+    private void ValidateSplitterContentFit(string scope, IReadOnlyList<Entity>? entities)
+    {
+        // 优先按 scope 全量分割容器校验：拖拽只改 SplitterRatioComponent，分割容器自身未必进 pending 集，
+        // 只看本趟变更集会漏掉「比例已过界」的新结论。
+        IReadOnlyList<Entity> candidates;
+        if (!string.IsNullOrEmpty(scope))
+        {
+            candidates = _candidates.SplittersInScope(scope);
+        }
+        else if (entities != null)
+        {
+            candidates = entities;
+        }
+        else
+        {
+            return;
+        }
+
+        if (candidates.Count == 0)
+            return;
+
+        foreach (var entity in candidates)
+        {
+            if (!_entityManager.HasComponent<SplitterRatioComponent>(entity))
+                continue;
+
+            int dpi = _basis.ResolveDeviceDpi(entity);
+            if (dpi <= 0)
+                dpi = ProportionalLayoutPolicy.ReferenceDpi;
+
+            if (!SplitterContentFitProbe.TryEvaluate(_entityManager, _candidates, entity, dpi, out var fit))
+                continue;
+
+            LastSplitterFit = fit;
+            StoreSplitterFit(entity, in fit);
+        }
+    }
+
+    /// <summary>落结论组件（值未变零写入）+ 亏空去重上报；亏空消失即清理去重记录。</summary>
+    private void StoreSplitterFit(Entity entity, in SplitterContentFit fit)
+    {
+        if (!_entityManager.TryGetComponent<SplitterContentFitComponent>(entity, out var existing)
+            || existing.Determined != fit.Determined
+            || existing.Fits != fit.Fits
+            || existing.SplitterPx != fit.SplitterPx
+            || existing.BarPx != fit.BarPx
+            || existing.Ratio != fit.Ratio
+            || existing.FirstPanelPx != fit.FirstPanelPx
+            || existing.SecondPanelPx != fit.SecondPanelPx
+            || existing.FirstMinContentPx != fit.FirstMinContentPx
+            || existing.SecondMinContentPx != fit.SecondMinContentPx
+            || existing.DeficitPx != fit.DeficitPx
+            || !string.Equals(existing.Verdict, fit.Verdict, StringComparison.Ordinal))
+        {
+            _entityManager.AddOrSetComponent(entity, new SplitterContentFitComponent
+            {
+                Determined = fit.Determined,
+                Fits = fit.Fits,
+                SplitterPx = fit.SplitterPx,
+                BarPx = fit.BarPx,
+                Ratio = fit.Ratio,
+                FirstPanelPx = fit.FirstPanelPx,
+                SecondPanelPx = fit.SecondPanelPx,
+                FirstMinContentPx = fit.FirstMinContentPx,
+                SecondMinContentPx = fit.SecondMinContentPx,
+                DeficitPx = fit.DeficitPx,
+                Verdict = fit.Verdict
+            });
+        }
+
+        if (!fit.Determined || fit.Fits)
+        {
+            _reportedSplitterUnderflow.Remove(entity);
+            return;
+        }
+
+        string key = $"{fit.Verdict}|{fit.SplitterPx}|{fit.Ratio:F4}|{fit.FirstPanelPx}|{fit.SecondPanelPx}|{fit.DeficitPx}";
+        if (_reportedSplitterUnderflow.TryGetValue(entity, out var previous) && previous == key)
+            return;
+
+        _reportedSplitterUnderflow[entity] = key;
+        SplitterContentUnderflowCount++;
+
+        FrontEndDrivenLog.Log("Layout_Splitter_ContentUnderflow", new
+        {
+            splitter = ControlNameOf(entity),
+            verdict = fit.Verdict,
+            splitterPx = fit.SplitterPx,
+            ratio = Math.Round(fit.Ratio, 4),
+            bar = fit.BarPx,
+            firstPanelPx = fit.FirstPanelPx,
+            firstMinContentPx = fit.FirstMinContentPx,
+            secondPanelPx = fit.SecondPanelPx,
+            secondMinContentPx = fit.SecondMinContentPx,
+            deficitPx = fit.DeficitPx,
         });
     }
 

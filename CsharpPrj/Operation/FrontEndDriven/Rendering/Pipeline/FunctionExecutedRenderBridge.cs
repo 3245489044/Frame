@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FrontEndDriven.Diagnostics;
@@ -8,6 +9,7 @@ using FrontEndDriven.Eventing;
 using FrontEndDriven.Pipeline;
 using FrameworkAbstractions.ComponentRegistry;
 using FrameworkAbstractions.Framework;
+using Modules.Threading.Orchestration;
 using Share.EventBindingOrchestrator.Execution;
 using TConfig.Abstractions;
 
@@ -24,7 +26,18 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
     private readonly IUIDispatcher _dispatcher;
     private readonly IDisposable _subscription;
 
-    private int _pendingRerenders;
+    /// <summary>
+    /// 待重渲染 scope 集（**按 scope 去重**）：旧实现是单个全局标志，pending 期间另一个 scope 的事件会被整体吞掉
+    /// （事件语义丢失）。空串 = 全量，与 RenderRequestQueue 的空 scope 归一语义一致。
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _pendingScopes =
+        new(StringComparer.Ordinal);
+
+    /// <summary>排空投递单飞标志（同一时刻最多一次 UI 排空在飞）。</summary>
+    private int _drainScheduled;
+
+    /// <summary>被合并的重渲染投递次数（同 scope 重复事件的计数判据，不是描述）。</summary>
+    private long _suppressedDuplicates;
 
     /// <summary>
     /// A15：重渲染节流门。窗口起点固定在窗口内首次事件，被拒绝的事件不再刷新时间戳
@@ -36,6 +49,9 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
     // 节流拒绝 = 合并，不是丢弃：记录被合并期间的最后一个 scope，窗口结束后补投一次。
     private volatile string? _mergedScope;
+
+    /// <summary>被合并请求的事件来源（<c>IEvent.Source</c>，真实归因；合并补投时要随 scope 一起带上）。</summary>
+    private volatile string? _mergedSource;
     private int _mergedCount;
     private int _mergedScheduled;
 
@@ -88,13 +104,14 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         if (!_rerenderGate.TryEnter("function-executed"))
         {
             _mergedScope = scope;
+            _mergedSource = evt.Source;
             Interlocked.Increment(ref _mergedCount);
             if (Interlocked.Exchange(ref _mergedScheduled, 1) == 0)
                 _ = DrainMergedRerenderAsync();
             return Task.CompletedTask;
         }
 
-        PostRerender(scope);
+        PostRerender(scope, evt.Source);
         return Task.CompletedTask;
     }
 
@@ -118,7 +135,7 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     mergedTimes = merged,
                     landed = true,
                 });
-                PostRerender(_mergedScope);
+                PostRerender(_mergedScope, _mergedSource);
                 return;
             }
 
@@ -146,41 +163,104 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         }
     }
 
-    private void PostRerender(string? scope)
+    private void PostRerender(string? scope, string? source)
     {
-        if (Interlocked.Exchange(ref _pendingRerenders, 1) == 1)
+        var key = scope ?? string.Empty;
+
+        // 同 scope 已有待重渲染 ⇒ 合并（消息重复投递/同拍多事件），计数可见；跨 scope 不再互相吞掉。
+        if (!_pendingScopes.TryAdd(key, source))
+        {
+            Interlocked.Increment(ref _suppressedDuplicates);
             return;
+        }
+
+        // 全量请求覆盖具体 scope（全量已包含它们）：只留空串键，避免同拍叠加「全量 + N 次局部」。
+        if (key.Length == 0)
+        {
+            foreach (var other in new List<string>(_pendingScopes.Keys))
+            {
+                if (other.Length != 0) _pendingScopes.TryRemove(other, out _);
+            }
+        }
+
+        if (Interlocked.Exchange(ref _drainScheduled, 1) != 0) return;
 
         // IEF+ C3：改用栅栏投递（hostAlive ∧ 控件存活才封送）——关窗后丢弃而非抛 BeginInvoke 异常。
-        var posted = _dispatcher.TryPost(() =>
+        if (!_dispatcher.TryPost(DrainPendingScopes))
         {
-            try
+            // 宿主已关闭 ⇒ 投递被丢弃：复位待办，避免后续事件被静默卡死（不再重复触发）。
+            Interlocked.Exchange(ref _drainScheduled, 0);
+            _pendingScopes.Clear();
+        }
+    }
+
+    /// <summary>
+    /// 在 UI 线程排空待重渲染 scope：每个 scope 只入队一次（队列侧再做 scope+version latest-wins）。
+    /// 排空期间新到的 scope 由 finally 补投一次，不丢最后一个请求。
+    /// </summary>
+    private void DrainPendingScopes()
+    {
+        try
+        {
+            foreach (var key in new List<string>(_pendingScopes.Keys))
             {
-                // Post 回调与 Dispose 之间可能存在竞态（dispose 发生在队列消费前）→ 双重防护
-                if (Volatile.Read(ref _disposed) == 1)
-                    return;
+                if (!_pendingScopes.TryRemove(key, out var source)) continue;
+
+                // 双重防护：Post 回调与 Dispose 之间可能存在竞态（dispose 发生在队列消费前）。
+                if (Volatile.Read(ref _disposed) == 1) continue;
 
                 // M5·单入口收敛：重渲染统一经 RenderRequestQueue（scope+version 去重，单消费者），
                 // 消除「函数执行事件 → 直接 ExecuteRenderStage」与加载/分割条/重算入口的竞态叠加。
-                // scope 为 null/空 时入队全量（ExecuteRenderStage 语义：null/空 = 全量）。
                 // C11：RenderRequestQueue 由 PipelineCompositionFactory 恒注册，原 else 回退分支为死代码已删除。
+                // 空 scope = 事件未带作用域（不是调用点漏传）⇒ 显式归因，不再「无因全量」。
+                // 载荷字段一律先落局部变量：日志门禁按逗号切字段，不解析嵌套调用；对象初始化器内不写注释。
+                if (key.Length == 0)
+                {
+                    var unresolvedReason = WorkReasonCode.ScopeUnresolved.ToCode();
+                    var unresolvedScope = key;
+                    var unresolvedSource = source;
+                    FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
+                    {
+                        scope = unresolvedScope,
+                        reason = unresolvedReason,
+                        source = unresolvedSource,
+                    });
+                }
+
                 var renderQueue = AppServiceProvider.Resolve<RenderRequestQueue>()
                     ?? throw new InvalidOperationException("RenderRequestQueue 未注册到 AppServiceProvider");
-                renderQueue.Enqueue(scope ?? string.Empty, "function-executed");
+                _ = renderQueue.Enqueue(key, ReasonOf(key));
             }
-            catch (ObjectDisposedException)
-            {
-                // 竞态兜底：composition 已在回调执行前被释放，静默跳过（应用级生命周期收敛）
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _pendingRerenders, 0);
-            }
-        });
+        }
+        catch (ObjectDisposedException)
+        {
+            // 竞态兜底：composition 已在回调执行前被释放，静默跳过（应用级生命周期收敛）
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _drainScheduled, 0);
 
-        // 宿主已关闭 ⇒ 投递被丢弃：复位 pending，避免后续事件被静默卡死（不再重复触发）。
-        if (!posted) Interlocked.Exchange(ref _pendingRerenders, 0);
+            if (!_pendingScopes.IsEmpty &&
+                Interlocked.Exchange(ref _drainScheduled, 1) == 0 &&
+                !_dispatcher.TryPost(DrainPendingScopes))
+            {
+                Interlocked.Exchange(ref _drainScheduled, 0);
+                _pendingScopes.Clear();
+            }
+        }
     }
+
+    /// <summary>
+    /// 入队原因（归因唯一来源）：空 scope 不再「无因全量」——显式带 <see cref="WorkReasonCode.ScopeUnresolved"/>，
+    /// 使 <c>RenderRequestQueue_Enqueue scope=, scopeAll=true</c> 可归因为「事件未带 scope」，而不是调用点漏传。
+    /// </summary>
+    private static string ReasonOf(string scope)
+        => scope.Length == 0
+            ? "function-executed:" + WorkReasonCode.ScopeUnresolved.ToCode()
+            : "function-executed:" + scope;
+
+    /// <summary>被合并的重渲染投递次数（诊断：同 scope 重复事件应在此增长，而不是产生第二次渲染）。</summary>
+    internal long SuppressedDuplicateRerenders => Interlocked.Read(ref _suppressedDuplicates);
 
     public void Dispose()
     {

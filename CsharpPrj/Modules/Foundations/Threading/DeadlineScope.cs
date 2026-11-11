@@ -12,13 +12,16 @@ public readonly struct DeadlineScope : IDisposable
 {
     private readonly long _startTicks;
     private readonly long _budgetTicks;
+    /// <summary>初始预算（用于累计延长的上限判定；不随 <see cref="Extend"/> 变化）。</summary>
+    private readonly long _baseBudgetTicks;
     private readonly CancellationToken _outer;
 
-    private DeadlineScope(string phase, long startTicks, long budgetTicks, CancellationToken outer)
+    private DeadlineScope(string phase, long startTicks, long budgetTicks, long baseBudgetTicks, CancellationToken outer)
     {
         Phase = phase;
         _startTicks = startTicks;
         _budgetTicks = budgetTicks;
+        _baseBudgetTicks = baseBudgetTicks;
         _outer = outer;
     }
 
@@ -72,7 +75,30 @@ public readonly struct DeadlineScope : IDisposable
     /// <param name="budgetMs">预算毫秒（0/负 ⇒ 不启用）。</param>
     /// <param name="outer">外部取消令牌（取消视同超界）。</param>
     public static DeadlineScope Begin(string phase, int budgetMs, CancellationToken outer = default)
-        => new(phase, Stopwatch.GetTimestamp(), Math.Max(0, budgetMs) * (Stopwatch.Frequency / 1000L), outer);
+    {
+        var budgetTicks = Math.Max(0, budgetMs) * (Stopwatch.Frequency / 1000L);
+        return new(phase, Stopwatch.GetTimestamp(), budgetTicks, budgetTicks, outer);
+    }
+
+    /// <summary>
+    /// 追补**已实际发生**的等待时长（只增不减），返回预算加长的副本。
+    /// <para>约束（不可放宽）：① 调用方必须传入**实测**毫秒（宿主实测的封送等待），不许估算或常量；
+    /// ② 累计追补上限 = 初始预算的 50%，超出部分忽略（仍按剩余预算判过期）；
+    /// ③ 已过期（<see cref="Expired"/>）后调用无效——不允许用追补把超界拍"复活"；
+    /// ④ 预算未启用（0/负）时不追补。</para>
+    /// </summary>
+    public DeadlineScope Extend(int measuredMs)
+    {
+        if (measuredMs <= 0 || !IsActive || Expired) return this;
+
+        var capTicks = _baseBudgetTicks / 2;
+        var extendedTicks = _budgetTicks - _baseBudgetTicks;
+        var addTicks = measuredMs * (Stopwatch.Frequency / 1000L);
+        var allowed = Math.Min(addTicks, Math.Max(0, capTicks - extendedTicks));
+        if (allowed <= 0) return this;
+
+        return new(Phase, _startTicks, _budgetTicks + allowed, _baseBudgetTicks, _outer);
+    }
 
     /// <summary>无资源需释放；保留实现以支持 <c>using</c> 形态。</summary>
     public void Dispose()

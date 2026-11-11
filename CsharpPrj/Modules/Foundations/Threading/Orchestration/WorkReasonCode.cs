@@ -18,7 +18,13 @@ public enum WorkReasonCode
     QueueFull,
     QueueEvicted,
     LaneStopped,
-    RuntimeDisposed
+    RuntimeDisposed,
+
+    /// <summary>
+    /// 调用方作用域未解析（由宿主渲染桥显式归因，不由车道/准入产生）。
+    /// <para>用于「空 scope 不再静默全量」的可审计原因码；文本一经发布不得改名。</para>
+    /// </summary>
+    ScopeUnresolved
 }
 
 /// <summary>原因码 → 稳定文本（日志/门禁比对用；文本一经发布不得改名）。</summary>
@@ -40,6 +46,7 @@ public static class WorkReasonCodeExtensions
         WorkReasonCode.QueueEvicted => "R-QUEUE-EVICTED",
         WorkReasonCode.LaneStopped => "R-LANE-STOPPED",
         WorkReasonCode.RuntimeDisposed => "R-RUNTIME-DISPOSED",
+        WorkReasonCode.ScopeUnresolved => "R-SCOPE-UNRESOLVED",
         _ => "R-UNKNOWN"
     };
 }

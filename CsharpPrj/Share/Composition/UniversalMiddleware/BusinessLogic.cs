@@ -133,6 +133,7 @@ namespace UniversalMiddleware.Engine
 {
     using UniversalMiddleware.Abstractions;
 
+    [global::UniversalLayoutFramework.UnwiredFrameworkComponent("包装未接线的 UniversalLayoutFramework.LayoutEngine；经 UniversalMiddlewareEntry.Layout 暴露，生产调用方 = 0")]
     public class SmartLayoutEngine : ISmartLayoutEngine
     {
         private readonly global::UniversalLayoutFramework.LayoutEngine _innerEngine;

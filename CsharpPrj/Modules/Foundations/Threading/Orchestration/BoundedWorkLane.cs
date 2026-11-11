@@ -173,6 +173,20 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         return new ValueTask<WorkResult>(item.Completion.Task);
     }
 
+    /// <summary>
+    /// 释放某合并键的代际记账（窗口关闭时调用，避免 <see cref="_latest"/> 随窗口反复创建而缓慢增长）。
+    /// <para>只移除记账；已入队/在飞工作不受影响，清理后同键可从任意代际重新开始（不再判回退/重复）。</para>
+    /// </summary>
+    public void ForgetKey(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return;
+
+        lock (_sync)
+        {
+            _latest.Remove(key);
+        }
+    }
+
     private bool TryEnqueue(WorkItem item, in WorkTicket ticket, CancellationToken callerToken, out WorkResult immediate)
     {
         immediate = default;

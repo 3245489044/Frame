@@ -20,6 +20,8 @@ public static class MetricSession
     public static void Configure(bool enabled) => _enabled = enabled;
 
     /// <summary>帧首：开启时帧计数 +1；关闭时立即返回。</summary>
+    /// <para>调用方可只在真正执行的拍上调用（整拍跳过不计数）：本计数是窗口内**执行拍数**，
+    /// 不是帧序号/ID，跳过不会产生空号；读日志时不要把它当成墙钟拍数。</para>
     public static void BeginFrame()
     {
         if (!_enabled) return;

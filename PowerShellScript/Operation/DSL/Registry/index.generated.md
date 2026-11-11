@@ -223,7 +223,7 @@
 | `TableConvergenceSingleEntry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableConvergenceSingleEntry.ps1` |
 | `TableWriteDeclaration` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableWriteDeclaration.ps1` |
 
-## Declarations（10 件）
+## Declarations（11 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -237,6 +237,7 @@
 | `PortContextShapeEquality` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-PortContextShapeEquality.ps1` |
 | `RuntimeMirror` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-RuntimeMirror.ps1` |
 | `SyntheticVisible` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-SyntheticVisible.ps1` |
+| `ThreadingLogKeys` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-ThreadingLogKeys.ps1` |
 
 ## KeySpace（20 件）
 
@@ -263,7 +264,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（39 件）
+## Meta（42 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -300,6 +301,9 @@
 | `SemanticCentralization` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-SemanticCentralization.ps1` |
 | `SolutionUmbrella` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-SolutionUmbrella.ps1` |
 | `TestBuildFramework` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-TestBuildFramework.ps1` |
+| `ThreadingLanePolicy` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ThreadingLanePolicy.gate.psd1` |
+| `ThreadingUiBlocking` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ThreadingUiBlocking.gate.psd1` |
+| `ThreadingUsage` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ThreadingUsage.gate.psd1` |
 | `UiBudget` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiBudget.ps1` |
 | `UiIncremental` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiIncremental.ps1` |
 | `UiSingleWrite` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiSingleWrite.ps1` |
@@ -367,7 +371,7 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（31 件）
+## Process（32 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -381,6 +385,7 @@
 | `ContainerSemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-ContainerSemantics.ps1` |
 | `DeclarationCapability` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-DeclarationCapability.ps1` |
 | `DimensionReduction` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-DimensionReduction.ps1` |
+| `EngineAssemblyPlan` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EngineAssemblyPlan.ps1` |
 | `EntityExistenceSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EntityExistenceSingleSource.ps1` |
 | `FragmentBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FragmentBoundary.ps1` |
 | `FrameFactCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FrameFactCoverage.ps1` |
@@ -426,7 +431,7 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（11 件）
+## Ui（14 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -436,10 +441,13 @@
 | `SurfaceFrameSingleProducer` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceFrameSingleProducer.ps1` |
 | `SurfaceLightSingleSample` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceLightSingleSample.gate.psd1` |
 | `SurfaceLogTemplates` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceLogTemplates.ps1` |
+| `SurfaceMaterialPublish` | full | 0 | Presentation | SingleSource | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceMaterialPublish.ps1` |
 | `SurfaceNoPerControlTimer` | full | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1` |
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |
 | `SurfaceRoleCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceRoleCoverage.ps1` |
 | `SurfaceShadowSoft` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Spec\SurfaceShadowSoft.gate.psd1` |
+| `SurfaceSinglePlacement` | full | 0 | Presentation | Boundary | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSinglePlacement.ps1` |
+| `SurfaceSingleSource` | full | 0 | Presentation | SingleSource | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSingleSource.ps1` |
 | `UiAcceptance` | full | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Ui\Check-UiAcceptance.ps1` |
 
 ## Usharp（7 件）

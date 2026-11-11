@@ -155,6 +155,14 @@
         Note   = '编排内核单一性（Block 单内核 / Pipeline 适配 / Circuit 描述）：C1 Block 零引用 / C2 BasicMethod 禁反向依赖 / C3 执行循环与重试唯一 / C4 结果类型唯一 / C5 Pipeline 委托内核 / C6 Circuit 走 BlockPipeline / C7 正负对照'
     }
 
+    EngineAssemblyPlan = @{
+        Domain = 'Process'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '三入口装配计划（06 §1 G2）：P1 三档步骤名非空/唯一 / P2 Host 派生自 EngineStartupPlan.HostSteps 且与基线逐项相等+Kind 键集闭合 / P3 枚举值⇔Register 分支全覆盖且带 default / P4 基线对账（步骤序列+Kind 映射+枚举集）/ P5 判据自证（未登记 Kind·重复名·Host 行数 12 三负样本必红）'
+    }
+
     ShareMessagingBoundary = @{
         Domain = 'Agent'
         Family = 'Boundary'
@@ -1477,6 +1485,13 @@
         Args   = @{ StrictChanged = $true; FailOnDynamic = $true }
         Expect = 0
         Note   = '基线棘轮（检查 3/4/5 计数只减不增）+ 增量红线（-StrictChanged：仅对 git 改动文件的未注册引用判红）；-Strict/-StrictOrphans 仍为全量严格模式；-UpdateBaseline 为写操作，聚合器禁用'
+    }
+
+    ThreadingLogKeys = @{
+        Domain = 'Declarations'
+        Args   = @{ Check = $true }
+        Expect = 0
+        Note   = 'TOF 观测键登记闭合（L1 清单形状 / L2 预留键泄漏 / L3 未登记即红（存量棘轮）/ L4 已登记一致性）；不写 fde 词表，只校验登记清单与源码字面量'
     }
 
     RuntimeMirror = @{

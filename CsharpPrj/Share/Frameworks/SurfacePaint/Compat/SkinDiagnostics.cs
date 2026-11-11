@@ -179,7 +179,7 @@ public static class SkinDiagnostics
             {
                 PaintCount = Interlocked.Read(ref _paintCount),
                 PaintedLayers = report.PaintedLayers,
-                LastSkipped = report.Details.Count > 0 ? report.Details.ToArray() : Array.Empty<string>(),
+                LastSkipped = SkipLinesOf(report),
             };
         }
     }
@@ -196,7 +196,7 @@ public static class SkinDiagnostics
         var hostText = string.IsNullOrEmpty(host) ? "-" : host;
         var summary = report.PaintedLayers.ToString()
             + "|" + report.Ok + "|" + report.Degraded + "|" + report.Failed
-            + "|" + string.Join(",", report.Details);
+            + "|" + string.Join(",", SkipLinesOf(report));
         // 去重域 = 载体 + 材质：同一材质在不同载体上各自成条，不互相覆盖。
         var key = hostText + "@" + materialId;
         if (_lastPaintSummary.TryGetValue(key, out var previous)
@@ -214,9 +214,19 @@ public static class SkinDiagnostics
             ok = report.Ok,
             degraded = report.Degraded,
             failed = report.Failed,
-            skipped = report.Details.Count > 0 ? string.Join(";", report.Details) : string.Empty,
+            skipped = string.Join(";", SkipLinesOf(report)),
         });
     }
+
+    /// <summary>
+    /// 报告明细 → 旧文本行（P4 把 <c>Details</c> 改为结构化 <see cref="SurfaceDegradationSet"/> 后的**唯一**兼容读法）。
+    /// <para>只在这里把结构转回文本：文本形状与旧实现一致（<c>码:主体:细节</c> 由单条降级的 <c>Render</c> 单源渲染），
+    /// <c>LastSkipped</c> 的类型收口留给 P4（本批不改快照字段类型）。</para>
+    /// </summary>
+    private static string[] SkipLinesOf(SurfacePaintReport report)
+        => report.Details.Count == 0
+            ? Array.Empty<string>()
+            : report.Details.Select(item => item.Render()).ToArray();
 
     private static readonly Dictionary<string, string> _lastPaintSummary = new(StringComparer.Ordinal);
 

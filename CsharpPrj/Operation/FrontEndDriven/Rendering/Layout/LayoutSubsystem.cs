@@ -503,6 +503,10 @@ public sealed class LayoutSubsystem : IDisposable
 
         int updated = Project(scope);
 
+        // 投影期若发生「物理尺寸 → ECS 基准」回流，则本轮重算用的是旧基准：
+        // 必须追加一轮重算（新增脏由子实体与解析基准比较自然得出），否则脱钩修正要等到下一次外部几何信号。
+        bool basisFeedback = _projector?.RequiresReflowAfterProjection ?? false;
+
         // 契约③·缓存只在重排成功后推进，且不得被「投影期几何漂移」冒名顶替：
         // basisUsed = 本次重算实际采用的基准；settled = 投影结束后的宿主几何。
         // 若 settled != basisUsed，本轮 ECS 结果基于旧基准 → 提交 basisUsed 并立即排下一轮，
@@ -559,6 +563,12 @@ public sealed class LayoutSubsystem : IDisposable
             FrontEndDrivenLog.Log("LayoutSubsystem_reflow_converged", new { scope });
         else
             FrontEndDrivenLog.Log("LayoutSubsystem_reflow", new { scope, updated });
+
+        if (basisFeedback)
+        {
+            FrontEndDrivenLog.Log("LayoutSubsystem_basis_feedback_rescheduled", new { scope, updated });
+            _scheduler?.Schedule(scope);
+        }
     }
 
     /// <summary>

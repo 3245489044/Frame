@@ -68,11 +68,16 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         var card = request.Card;
         var cardViewport = request.Viewport.Card(card.BoundsDip);
 
-        var material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
-                       ?? SurfaceMaterialCatalog.Global;
+        // 槽级解析（唯一契约）：plan 承载 ⇒ 用 plan；plan 缺槽但档里声明了该槽 ⇒ 用声明的族材质；
+        // 两者都没有 ⇒ 显式缺失。**本后端不再用 `?? Global` 静默换皮**：缺失时由调用方按显式失败记账。
+        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot);
+        var material = binding.Material;
         if (material is null)
         {
-            reason = "material-missing";
+            // 显式多态失败：原因码取受控码（catalog-not-ready / slot-material-absent），不外推为「用全局材质兜住」。
+            reason = "material-missing:" + binding.Code + ":"
+                     + (binding.Slot.Length == 0 ? "-" : binding.Slot);
+            binding.Announce(card.Key);
             return false;
         }
 
@@ -96,6 +101,12 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             LastReport = SurfacePaintEngine.Paint(
                 graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All);
 
+            // 「解析到了但不合规」必须在同一份绘制报告里可见（先画完再合并，避免被 Paint 的返回值覆盖）。
+            if (binding.Gap is not null)
+            {
+                RecordSlotGap(binding, card.Key);
+            }
+
             if (plan.Paints(SurfacePaintStage.Chrome))
             {
                 // chrome 位图按「卡尺度、原点 0」构建，再整体平移进面的内容矩形。
@@ -114,12 +125,21 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                 }
             }
 
-            if (plan.Paints(SurfacePaintStage.FrameEdge)
-                && !SurfaceFrameEdgePainter.TryDraw(
-                    graphics, bounds, SurfaceEdgeMode.FrameHost, material, cardViewport.Dpi, out var edgeReason)
-                && !string.IsNullOrEmpty(edgeReason))
+            if (plan.Paints(SurfacePaintStage.FrameEdge))
             {
-                reason = "frame-edge:" + edgeReason;
+                if (!SurfaceFrameEdgePainter.TryDraw(
+                        graphics, bounds, SurfaceEdgeMode.FrameHost, material, cardViewport.Dpi, out var edgeReason)
+                    && !string.IsNullOrEmpty(edgeReason))
+                {
+                    reason = "frame-edge:" + edgeReason;
+                }
+
+                // 「槽存在但材质无边源」是结构事实：按材质审计入账，不信绘制侧的原因串。
+                var edgeGap = SurfaceSlotMaterials.AuditEdge(material);
+                if (edgeGap is not null)
+                {
+                    RecordSlotGap(binding with { Gap = edgeGap }, card.Key);
+                }
             }
 
             face = bitmap;
@@ -135,6 +155,28 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         {
             backdropCrop?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// 槽级缺口入账（**唯一实现**）：既有降级账本（<see cref="Share.SurfacePaint.Compat.SkinDiagnostics.Gaps"/>）
+    /// + 本次绘制报告各记一次。
+    /// <para>账本供门禁读「按理由」的计数（与 <c>SurfaceGapKind</c> 同一通道、同一受控码）；报告供宿主日志看到
+    /// 「这张卡为什么不够好」。两者都不改材质选择，只让缺口可数、可定位。</para>
+    /// </summary>
+    private static void RecordSlotGap(in SurfaceSlotBinding binding, string subject)
+    {
+        binding.Announce(subject);
+        if (binding.Gap is not { } gap || !SurfaceMaterialGap.IsGap(gap)) return;
+
+        LastReport = LastReport.Merge(new SurfacePaintReport(
+            0, 0, 0, 0, 0,
+            SurfaceDegradationSet.From(new[]
+            {
+                SurfaceDegradation.Create(
+                    SurfaceReason.PlanMaterialDegraded, SurfaceDegradationStage.Cpu,
+                    SurfaceDegradationScope.Face, subject,
+                    SurfaceMaterialGap.Code(gap) + ":" + (binding.Slot.Length == 0 ? "-" : binding.Slot)),
+            })));
     }
 
     /// <summary>

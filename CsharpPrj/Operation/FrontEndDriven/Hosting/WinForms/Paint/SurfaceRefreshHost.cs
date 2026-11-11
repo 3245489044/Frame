@@ -8,7 +8,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrameworkAbstractions.ComponentRegistry;
 using Modules.Gather;
+using Modules.Threading;
+using Modules.Threading.Orchestration;
 using Share.Composition.AssemblyFramework;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
@@ -58,6 +61,14 @@ internal sealed class SurfaceRefreshHost
     private bool _attachLogged;
 
     /// <summary>
+    /// T2·交付代际门：车道化后生产顺序不再等于完成顺序，UI 交付只接受单调递增代际（旧帧不得覆盖新帧）。
+    /// 键 = 窗口 id（窗口关闭时 Reset，避免字典长存）。
+    /// </summary>
+    private readonly GenerationGate _generationGate = new();
+
+    private static long _deliverySuperseded;
+
+    /// <summary>
     /// 本窗口的卡片几何缓存（跨线程封送的唯一数据源）：把「每帧全表同步采集」收敛为「只算脏控件」。
     /// 只在 UI 线程（控件事件 / Attach / 采集封送体内）改写，刷新线程只读 CanSkip。
     /// </summary>
@@ -88,6 +99,9 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>事件驱动踢拍次数（A2 诊断：静止后不再增长）。</summary>
     internal static long PointerKickCount => System.Threading.Interlocked.Read(ref _pointerKicks);
+
+    /// <summary>被交付代际门拒绝的旧帧数（诊断：应恒为 0 或极小；持续增长 ⇒ 车道内并发交付失控）。</summary>
+    internal static long DeliverySupersededCount => System.Threading.Interlocked.Read(ref _deliverySuperseded);
 
     /// <summary>
     /// 采集封送次数（本线判据）：**只在**跨线程 <c>InvokeRequired</c> 分支自增。
@@ -570,12 +584,27 @@ internal sealed class SurfaceRefreshHost
         // 指针是事件驱动成员：输入源（应用消息过滤器）变化后发布到 registry，
         // 由 PointerRevision 去重，再 MarkDirty("pointer") + 踢一拍（复用 RefreshScheduler 的单飞，不新增第二个 Timer）。
         WinFormsPointerSource.Instance.Changed += OnPointerChanged;
+
+        // UI 线程真实 id：Attach 只在 UI 线程发生（TryEnsureFor 对跨线程已延迟）；组合根装好时以其记录为单一来源。
+        var orchestrationUiThreadId = ThreadingBridge.Orchestration?.UiThreadId ?? 0;
+        _uiThreadId = orchestrationUiThreadId > 0
+            ? orchestrationUiThreadId
+            : System.Environment.CurrentManagedThreadId;
     }
 
     private long _lastPointerDirtyMs;
     private int _lastPointerHitCards = -1;
     private int _lastPointerDirtyCards = -1;
     private double _lastDeliverMs;
+
+    /// <summary>UI 线程真实 id（Attach 时在 UI 线程捕获；组合根已装配时取其记录值）。</summary>
+    private int _uiThreadId;
+
+    /// <summary>合成线程证据行的 1 秒窗口闸（单调毫秒）。</summary>
+    private long _lastComposeThreadLogMs;
+
+    /// <summary>采集封送等待证据行的 1 秒窗口闸（单调毫秒）。</summary>
+    private long _lastCaptureWaitLogMs;
 
     /// <summary>指针事件源：16ms 合并后发布指针成员并踢一拍（无定时轮询）。</summary>
     private void OnPointerChanged()
@@ -691,12 +720,40 @@ internal sealed class SurfaceRefreshHost
     private int _kickQueued;
     private long _kickRequested;
     private long _kickServed;
+    private long _kickGeneration;
 
-    /// <summary>事件驱动踢拍：单飞 + 尾随合并（TickAsync 本身不防重入，这里负责）。</summary>
+    /// <summary>
+    /// 刷新车道解析（惰性）：组合根可能晚于本宿主构造，故不缓存 null（未装配 ⇒ 每拍查一次，直到装配完成）。
+    /// </summary>
+    private IWorkLane? _refreshLane;
+    private IWorkLane? _composeLane;
+
+    /// <summary>
+    /// 解析可用运行时：摘注册不等于回收实例，因此 Resolve 到的实例必须自查 <see cref="IThreadingRuntime.IsDisposed"/>，
+    /// 否则会拿到已释放运行时、车道一律回 <c>Rejected(RuntimeDisposed)</c>。
+    /// </summary>
+    private static IThreadingRuntime? ResolveRuntime()
+    {
+        var runtime = ThreadingBridge.Orchestration ?? AppServiceProvider.Resolve<IThreadingRuntime>();
+        return runtime is { IsDisposed: false } ? runtime : null;
+    }
+
+    private IWorkLane? RefreshLane => _refreshLane ??= ResolveRuntime()?.Lane(ThreadLane.Refresh);
+
+    /// <summary>Compose 车道（仅用于窗口关闭时的合并键清理；合成提交在渲染器内）。</summary>
+    private IWorkLane? ComposeLane => _composeLane ??= ResolveRuntime()?.Lane(ThreadLane.Compose);
+
+    /// <summary>车道执行预算（悬挂护栏，不是合成预算）：Refresh 一拍正常 &lt;10s，超此值判 TimedOut 并记录。</summary>
+    private const int KickExecutionBudgetMs = 30_000;
+
+    /// <summary>
+    /// 事件驱动踢拍：单飞 + 尾随合并（TickAsync 本身不防重入，这里负责）。
+    /// </summary>
     /// <remarks>
-    /// 为什么把首拍**投递到消息队列**而不是就地执行：几何事件会在渲染管线「正在应用属性」时同步触发
-    /// （<c>SetBounds</c> → <c>LocationChanged</c>），就地执行会重入同一个管线（两拍交错改 ECS/控件树）。
-    /// 投递后本次事件处理先返回，消息循环在下一次空闲才跑；<c>_kickQueued</c> 保证同一时刻最多一个待执行拍，
+    /// T2：首拍提交到 **Refresh 车道**（非阻塞，线程/队列/预算归车道），不再占用 UI 线程跑 gather/compose。
+    /// 车道为 <c>inline</c> 回退（<c>SURFACE_FRAME_COMPOSE_OFFLOAD=0</c> 或运行时未装配）时，保留消息泵投递：
+    /// 几何事件会在渲染管线「正在应用属性」时同步触发（<c>SetBounds</c> → <c>LocationChanged</c>），
+    /// 就地执行会重入同一个管线（两拍交错改 ECS/控件树）。<c>_kickQueued</c> 保证同一时刻最多一个待执行拍，
     /// 连续的几何事件只会在尾随合并里落成一帧（不是「每事件一帧」）。
     /// </remarks>
     private void Kick(RefreshService service)
@@ -704,6 +761,21 @@ internal sealed class SurfaceRefreshHost
         System.Threading.Interlocked.Increment(ref _kickRequested);
         if (System.Threading.Interlocked.CompareExchange(ref _kickQueued, 1, 0) != 0) return;
 
+        if (RefreshLane is { IsInline: false } lane)
+        {
+            _ = SubmitKickAsync(lane, service);
+            return;
+        }
+
+        PostKickToMessagePump(service);
+    }
+
+    /// <summary>
+    /// 旧路径：把一拍投到消息泵（失效时就地执行）。车道被拒/不可用时作为**回退**复用，
+    /// 保证「车道坏了」不会让刷新静默失效。
+    /// </summary>
+    private void PostKickToMessagePump(RefreshService service)
+    {
         if (!_form.IsDisposed && !_form.Disposing && _form.IsHandleCreated)
         {
             try
@@ -718,6 +790,53 @@ internal sealed class SurfaceRefreshHost
         }
 
         _ = KickAsync(service);
+    }
+
+    /// <summary>
+    /// 把一拍提交给 Refresh 车道。票据结构事实：Purpose/车道/亲和/成本/合并键/执行预算全部显式
+    /// （准入按此判定，不在调用点散写策略）。单飞仍由 <c>_kickQueued</c> 持有，车道合并键只用于记账/清理。
+    /// </summary>
+    private async Task SubmitKickAsync(IWorkLane lane, RefreshService service)
+    {
+        var ticket = new WorkTicket(
+            Id: "surface.refresh:" + _windowId,
+            Purpose: "surface.refresh.kick",
+            Lane: ThreadLane.Refresh,
+            Affinity: WorkAffinity.Background,
+            Cost: WorkCost.High,
+            CoalesceKey: _slotKey,
+            Generation: System.Threading.Interlocked.Increment(ref _kickGeneration),
+            ExecutionDeadline: TimeSpan.FromMilliseconds(KickExecutionBudgetMs),
+            AllowDrop: true,
+            CorrelationId: _windowId);
+
+        WorkResult result;
+        try
+        {
+            result = await lane.RunAsync(ticket, _ => new ValueTask(KickAsync(service))).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log(
+                "surface.refresh", new { name = "lane-submit", data = (object?)null, error = ex.GetType().Name });
+            System.Threading.Interlocked.Exchange(ref _kickQueued, 0);
+            return;
+        }
+
+        // 车道侧的拒绝/超时/故障：KickAsync 的 finally 未执行（工作体未跑），单飞标志必须复位。
+        // 拒绝（典型：第二扇窗解析到已释放车道 → Rejected/RuntimeDisposed「车道已释放」）必须**可见并回退**：
+        // 只复位 _kickQueued 会让该窗口的刷新永久静默（无日志、无出帧），这是静默失效根因。
+        if (!result.Succeeded)
+        {
+            var laneOutcome = result.Outcome.ToString();
+            var laneReason = result.Reason.ToCode();
+            FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log(
+                "surface.refresh",
+                new { name = "lane-unavailable", data = laneOutcome, error = laneReason });
+
+            System.Threading.Interlocked.Exchange(ref _kickQueued, 0);
+            PostKickToMessagePump(service);
+        }
     }
 
     private async Task KickAsync(RefreshService service)
@@ -770,6 +889,10 @@ internal sealed class SurfaceRefreshHost
         }
 
         if (timing) EmitCycleTiming(result, scopes, cycleStarted);
+        // 「合成在哪个线程」是低频稳定事实：独立成 1 秒窗口证据行，不塞进每帧 timing（模板禁增删占位符）。
+        EmitComposeThreadEvidence();
+        // 采集封送等待同理：已从 gatherMs/预算里拆出，单独 1 秒窗口可读。
+        EmitCaptureWaitEvidence();
         return result.Outcome != RefreshOutcome.Failed;
     }
 
@@ -801,6 +924,67 @@ internal sealed class SurfaceRefreshHost
             pointerPublishes = PointerPublishCount,
             lateDelivered = renderer.LateDelivered,
             lateDropped = renderer.LateDroppedByCap,
+        });
+    }
+
+    /// <summary>
+    /// 采集封送等待证据行（msgId <c>frame.pipeline.capture.wait</c>）：1 秒窗口最多一条。
+    /// <para>只记**实测**等待 —— <c>_form.Invoke</c> 把采集体排到 UI 线程所花的时间，不含采集执行耗时；
+    /// 该等待已从 200ms 帧预算剔除（渲染器等额 <c>Extend</c>），因此不能再混进 <c>gatherMs</c> 解读。</para>
+    /// </summary>
+    private void EmitCaptureWaitEvidence()
+    {
+        var captureWaitMs = Math.Round(_renderer.LastCaptureWaitMs, 2);
+        if (captureWaitMs <= 0) return;
+
+        var now = System.Environment.TickCount64;
+        if (_lastCaptureWaitLogMs != 0 && now - _lastCaptureWaitLogMs < 1000) return;
+        _lastCaptureWaitLogMs = now;
+
+        var window = _windowId;
+        var frame = _renderer.LastGeneration;
+        var captureMarshals = CaptureMarshalCount;
+
+        FrontEndDrivenLog.Log("frame.pipeline.capture.wait", new
+        {
+            window,
+            frame,
+            captureWaitMs,
+            captureMarshals,
+        });
+    }
+
+    /// <summary>
+    /// 「合成是否已离开 UI 线程」的证据行（msgId <c>frame.pipeline.compose.thread</c>）：1 秒窗口最多一条。
+    /// <para>取 <see cref="SurfaceFrameRefreshRenderer.LastComposeThreadId"/>—— 它在 Compose 工作体内部取，
+    /// 因此 <c>composeThreadId == uiThreadId</c> 即「合成事实仍在 UI 线程」（组合根未装配/车道 inline 的直接判据）。</para>
+    /// </summary>
+    private void EmitComposeThreadEvidence()
+    {
+        // 尚未发生成功合成 ⇒ 三元组仍是初值（threadId=0 / composeMs=0）：本拍**不出行**。
+        // 打 0 会被读成「合成线程 id 就是 0」并导出「≠ UI 线程」的反向结论；打空字段则像解析失败。
+        // 此分支不动 _lastComposeThreadLogMs，下一拍继续尝试。
+        var lastThreadId = _renderer.LastComposeThreadId;
+        var lastComposeMs = _renderer.LastComposeMs;
+        if (lastThreadId <= 0 || lastComposeMs <= 0) return;
+
+        var now = System.Environment.TickCount64;
+        if (_lastComposeThreadLogMs != 0 && now - _lastComposeThreadLogMs < 1000) return;
+        _lastComposeThreadLogMs = now;
+
+        var window = _windowId;
+        var frame = _renderer.LastGeneration;
+        var uiThreadId = _uiThreadId;
+        var composeThreadId = lastThreadId;
+        var composeMs = Math.Round(lastComposeMs, 2);
+
+        FrontEndDrivenLog.Log("frame.pipeline.compose.thread", new
+        {
+            window,
+            frame,
+            uiThreadId,
+            composeThreadId,
+            composeMs,
         });
     }
 
@@ -853,6 +1037,12 @@ internal sealed class SurfaceRefreshHost
         SurfaceLightRegistry.PublishPointer(null);
         _service?.Detach();
         _store.Clear();
+
+        // 窗口结束：代际记账随窗口清除（ForgetKey 只清记账、不取消在飞项；关闭后不得再用同 key 入队新代际）。
+        _generationGate.Reset(_windowId);
+        RefreshLane?.ForgetKey(_slotKey);
+        ComposeLane?.ForgetKey(_windowId);
+
         _service = null;
     }
 
@@ -878,10 +1068,20 @@ internal sealed class SurfaceRefreshHost
         var dirty = _cards.DirtyCount;
         var full = _cards.IsFull;
         SurfaceFrameInput? captured = null;
-        void Capture() => captured = SkinDecorator.CaptureWindow(_form, _cards);
 
-        var waitStarted = Environment.TickCount64;
+        // 纯封送等待 = 从发起 Invoke 到 UI 线程真正开始执行采集的时长（不含采集自身耗时）。
+        // 旧 waitMs 是 TickCount64 的整段往返（等待 + 采集执行，且粒度约 15.6ms），无法拆出「等待」。
         var marshaled = _form.InvokeRequired;
+        var waitStarted = SurfaceFrameTiming.Timestamp();
+        var waitStartedTick = Environment.TickCount64;
+        var captureWaitMs = 0.0;
+
+        void Capture()
+        {
+            if (marshaled) captureWaitMs = SurfaceFrameTiming.ElapsedMs(waitStarted);
+            captured = SkinDecorator.CaptureWindow(_form, _cards);
+        }
+
         if (marshaled)
         {
             _form.Invoke((Action)Capture);
@@ -890,7 +1090,10 @@ internal sealed class SurfaceRefreshHost
         {
             Capture();
         }
-        var waitMs = Environment.TickCount64 - waitStarted;
+        var waitMs = Environment.TickCount64 - waitStartedTick;
+
+        // 上报实测等待：渲染器据此等额追补帧预算（等待不计入 200ms），并单独成 1 秒窗口证据行。
+        _renderer.ReportCaptureWait(captureWaitMs);
 
         var computed = _cards.LastComputed;
         _lastCaptured = captured;
@@ -915,6 +1118,15 @@ internal sealed class SurfaceRefreshHost
 
     private void Deliver(SurfaceFrameSnapshot snapshot)
     {
+        // T2·交付代际门：只接受单调递增代际（Invoke 型消息可能乱序/重复）。
+        // 被拒帧即本帧唯一所有者 ⇒ 在此释放自有位图（借用帧由帧泵 LRU 管理，ReleaseFrames 不碰）。
+        if (!_generationGate.TryAccept(_windowId, snapshot.Generation))
+        {
+            System.Threading.Interlocked.Increment(ref _deliverySuperseded);
+            snapshot.ReleaseFrames();
+            return;
+        }
+
         var timing = SurfaceFrameTiming.Enabled;
         var deliverStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
         try

@@ -62,6 +62,14 @@ namespace BasicMethod.Block
 
         public bool DiagnosticsEnabled { get; set; } = true;
 
+        /// <summary>
+        /// 执行链保持调用方 <see cref="SynchronizationContext"/>（默认 <c>false</c> = 逐字走既有
+        /// <c>ConfigureAwait(false)</c> 路径）。
+        /// <para>opt-in 的用途：宿主装配步骤带 D3D11 线程契约（设备/交换链只在 UI 线程创建与使用），
+        /// 续体必须回到调用方线程；内核本身不推断线程语义，只把这个决定透传到每一处 await。</para>
+        /// </summary>
+        public bool PreserveCallerContext { get; set; }
+
         public CancellationToken CancellationToken
         {
             get => _cts?.Token ?? _externalToken;
@@ -136,7 +144,9 @@ namespace BasicMethod.Block
 
             return new BlockContext(childData, CancellationToken, DiagnosticSink)
             {
-                DiagnosticsEnabled = DiagnosticsEnabled
+                DiagnosticsEnabled = DiagnosticsEnabled,
+                // 执行策略随上下文一起下传：子批次与父批次必须跑在同一种线程语义上。
+                PreserveCallerContext = PreserveCallerContext
             };
         }
 

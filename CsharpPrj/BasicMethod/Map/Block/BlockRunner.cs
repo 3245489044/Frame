@@ -32,6 +32,8 @@ namespace BasicMethod.Block
             context ??= new BlockContext();
             NormalizeCancellation(context, cancellationToken);
 
+            // 线程语义只由上下文决定：默认 false = 既有 ConfigureAwait(false) 路径逐字不变。
+            var preserveContext = context.PreserveCallerContext;
             var totalSw = System.Diagnostics.Stopwatch.StartNew();
 
             int successCount = 0, failedCount = 0, skippedCount = 0, abortedCount = 0;
@@ -60,7 +62,8 @@ namespace BasicMethod.Block
                 }
 
                 var policy = ResolvePolicy(block, defaultIsFatal);
-                var diagnostic = await ExecuteBlockAsync(block, policy, context).ConfigureAwait(false);
+                var diagnostic = await ExecuteBlockAsync(block, policy, context, preserveContext)
+                    .ConfigureAwait(preserveContext);
 
                 context.Record(diagnostic);
 
@@ -164,7 +167,8 @@ namespace BasicMethod.Block
         private static async Task<BlockDiagnostic> ExecuteBlockAsync(
             IBlock block,
             BlockPolicy policy,
-            BlockContext context)
+            BlockContext context,
+            bool preserveContext)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -199,7 +203,8 @@ namespace BasicMethod.Block
                     };
                 }
 
-                var result = await ExecuteWithPolicyAsync(block, policy, context).ConfigureAwait(false);
+                var result = await ExecuteWithPolicyAsync(block, policy, context, preserveContext)
+                    .ConfigureAwait(preserveContext);
                 sw.Stop();
 
                 var diagnostic = BlockDiagnostic.From(block.Name, result, sw.Elapsed, policy.IsFatal);
@@ -241,7 +246,8 @@ namespace BasicMethod.Block
         private static async Task<BlockResult> ExecuteWithPolicyAsync(
             IBlock block,
             BlockPolicy policy,
-            BlockContext context)
+            BlockContext context,
+            bool preserveContext)
         {
             var maxAttempts = Math.Max(1, policy.MaxRetries + 1);
             BlockResult? last = null;
@@ -251,7 +257,8 @@ namespace BasicMethod.Block
                 if (context.CancellationToken.IsCancellationRequested)
                     return BlockResult.Abort("执行前已取消");
 
-                var result = await ExecuteOnceAsync(block, policy, context).ConfigureAwait(false);
+                var result = await ExecuteOnceAsync(block, policy, context, preserveContext)
+                    .ConfigureAwait(preserveContext);
                 result = result with { Attempts = attempt };
 
                 if (result.Outcome is BlockOutcome.Success or BlockOutcome.Skipped)
@@ -270,7 +277,7 @@ namespace BasicMethod.Block
 
                 var delay = policy.ResolveRetryDelay(attempt);
                 if (delay > TimeSpan.Zero)
-                    await Task.Delay(delay, context.CancellationToken).ConfigureAwait(false);
+                    await Task.Delay(delay, context.CancellationToken).ConfigureAwait(preserveContext);
             }
 
             if (last is null)
@@ -281,7 +288,7 @@ namespace BasicMethod.Block
                 try
                 {
                     var fallback = await policy.FallbackAsync(context, last, context.CancellationToken)
-                        .ConfigureAwait(false);
+                        .ConfigureAwait(preserveContext);
                     if (fallback.Outcome is BlockOutcome.Success or BlockOutcome.Skipped)
                         return fallback with { Attempts = last.Attempts };
                     last = fallback with { Attempts = last.Attempts };
@@ -305,14 +312,15 @@ namespace BasicMethod.Block
         private static async Task<BlockResult> ExecuteOnceAsync(
             IBlock block,
             BlockPolicy policy,
-            BlockContext context)
+            BlockContext context,
+            bool preserveContext)
         {
             if (!policy.HasTimeout)
             {
                 try
                 {
                     return await block.ExecuteAsync(context, context.CancellationToken)
-                        .ConfigureAwait(false);
+                        .ConfigureAwait(preserveContext);
                 }
                 catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
                 {
@@ -330,7 +338,7 @@ namespace BasicMethod.Block
 
             try
             {
-                return await block.ExecuteAsync(context, timeoutCts.Token).ConfigureAwait(false);
+                return await block.ExecuteAsync(context, timeoutCts.Token).ConfigureAwait(preserveContext);
             }
             catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
             {

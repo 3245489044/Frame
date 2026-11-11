@@ -107,12 +107,19 @@ public static class SurfaceEngineFramePump
 
     private static int _renderRequests;
     private static int _cacheHits;
+    private static long _pairRejections;
 
     /// <summary>实际向引擎端口发起的渲染次数（诊断/断言用）。</summary>
     public static int RenderRequests => Volatile.Read(ref _renderRequests);
 
     /// <summary>帧缓存命中次数（诊断/断言用）。</summary>
     public static int CacheHits => Volatile.Read(ref _cacheHits);
+
+    /// <summary>
+    /// 单卡路径因「回读帧不属于本卡请求」而拒绝交付的次数（宁可不给；诊断/断言用）。
+    /// <para>这些帧已按它们自己的 token 落缓存，不会丢像素；只是不当成交给当前卡。</para>
+    /// </summary>
+    public static long PairRejections => Interlocked.Read(ref _pairRejections);
 
     /// <summary>开关（配置态；off 仅用于对照/排障）。</summary>
     public static bool Enabled { get; set; } = true;
@@ -320,7 +327,30 @@ public static class SurfaceEngineFramePump
 
         BudgetFor(job.Domain, contentToken).Reset();
         DegradeUntil.TryRemove(budgetKey, out _);
-        return StoreFrame(frame, token, contentToken, log, job.Domain, out _);
+        var bitmap = StoreFrame(
+            frame, token, contentToken, log, job.Domain, out var actualToken, out var storeReason);
+        if (bitmap is null)
+        {
+            LastReason = string.IsNullOrEmpty(storeReason) ? "bitmap-conversion-failed" : storeReason;
+            return null;
+        }
+
+        // 统一配对契约（SurfaceFramePairing）：帧已按**实际 token** 落缓存（下一次同 token 请求可直接命中），
+        // 但只有与本次请求同期的帧才能交给这张卡。异步 FIFO 下这一帧可能属于上一拍/上一尺寸/别的控件的请求 ——
+        // 宁可不给（not-ready + 回退载体绘制），不要给错（错帧会把别的控件像素贴到本卡并被错误复用）。
+        if (!SurfaceFramePairing.Claims(token, frame))
+        {
+            Interlocked.Increment(ref _pairRejections);
+            LastReason = SurfaceFramePairing.NotReadyReason;
+            log?.Write("surface.frame.pending", new
+            {
+                reason = SurfaceFramePairing.NotReadyReason,
+                content = contentToken,
+            });
+            return null;
+        }
+
+        return bitmap;
     }
 
     /// <summary>节奏类原因（未就绪/积压）：进入瞬态预算，不再无条件 Retry。</summary>
@@ -391,6 +421,11 @@ public static class SurfaceEngineFramePump
         var batchReasons = new string[pending.Count];
         port.TryRenderMany(requests, frames, batchReasons);
 
+        // 与单卡同一配对契约：按 token 认领，认领不到 ⇒ frame-not-ready（绝不把别人的帧塞给当前卡）。
+        var tokens = new string[pending.Count];
+        for (var k = 0; k < pending.Count; k++) tokens[k] = pending[k].Job.Token;
+        SurfaceFramePairing.PairBatch(tokens, frames, batchReasons, 0, pending.Count);
+
         for (var k = 0; k < pending.Count; k++)
         {
             var (index, job) = pending[k];
@@ -432,7 +467,8 @@ public static class SurfaceEngineFramePump
             BudgetFor(job.Domain, job.ContentToken).Reset();
             DegradeUntil.TryRemove(
                 CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken), out _);
-            results[index] = StoreFrame(frame, job.Token, job.ContentToken, log, job.Domain, out var storeReason);
+            results[index] = StoreFrame(
+                frame, job.Token, job.ContentToken, log, job.Domain, out _, out var storeReason);
             if (results[index] is null)
             {
                 // 按卡归因：原因由本次调用经 out 带回，不读静态 LastReason
@@ -445,10 +481,11 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>帧 → 位图 → 缓存落位（引擎回读是异步 FIFO，缓存键用实际帧 token；键含窗口域）。</summary>
+    /// <param name="actualToken">这一帧真正的内容 token（引擎回填值；未回填则沿用请求 token）。</param>
     /// <param name="failureReason">失败原因（按调用返回，避免读静态 <see cref="LastReason"/> 串卡/串窗口）。</param>
     private static Bitmap? StoreFrame(
         EngineSurfaceFrame frame, string token, string contentToken, ISurfaceEventLog? log, string domain,
-        out string failureReason)
+        out string actualToken, out string failureReason)
     {
         failureReason = string.Empty;
         var bitmap = ToBitmap(frame, out var conversionReason);
@@ -457,13 +494,14 @@ public static class SurfaceEngineFramePump
             // E-11：像素不完整不得画半帧；失败可见化后回退载体绘制。
             failureReason = conversionReason;
             LastReason = conversionReason;
+            actualToken = string.Empty;
             LogDegraded(log, conversionReason, contentToken);
             return null;
         }
 
         // 引擎回读是异步 FIFO：返回帧的 token 可能对应上一拍请求。
         // 缓存键必须用**实际帧 token**，否则旧像素会被贴上新 token 永久复用（D2）。
-        var actualToken = string.IsNullOrEmpty(frame.FrameToken) ? token : frame.FrameToken;
+        actualToken = string.IsNullOrEmpty(frame.FrameToken) ? token : frame.FrameToken;
         var cacheKey = CacheKey(domain, actualToken);
         lock (Gate)
         {

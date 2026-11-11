@@ -114,13 +114,19 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             return false;
         }
 
-        material = request.Plan.FindMaterial(request.Decor.MaterialSlot)
-                   ?? SurfaceMaterialCatalog.Global;
+        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot);
+        material = binding.Material;
         if (material is null)
         {
-            reason = "material-missing";
+            // 槽级缺口必须可数：与 CPU 后端同一契约、同一账本、同一受控码（缺失时不再静默改用全局材质）。
+            reason = "material-missing:" + binding.Code + ":"
+                     + (binding.Slot.Length == 0 ? "-" : binding.Slot);
+            binding.Announce(request.Card.Key);
             return false;
         }
+
+        // 「解析到了但不合规」（plan 缺槽兜底 / 面等于页色 / 无边源）同样入账：引擎侧没有绘制报告可挂，只进既有降级账本。
+        binding.Announce(request.Card.Key);
 
         return true;
     }

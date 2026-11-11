@@ -360,82 +360,13 @@ public static partial class EngineSurfaceBridge
             Interlocked.Increment(ref _batchCardFailures);
         }
 
-        PairBatchFrames(tokens, frames, reasons, start, count);
+        // 配对语义单源 = SurfaceFramePairing（与帧泵单卡/批量共用同一实现），本处只做进程级计数。
+        var pair = SurfaceFramePairing.PairBatch(tokens, frames, reasons, start, count);
+        if (pair.Reassigned > 0) Interlocked.Add(ref _pairReassigned, pair.Reassigned);
+        if (pair.Duplicates > 0) Interlocked.Add(ref _pairDuplicates, pair.Duplicates);
+        if (pair.FilledFromFailure > 0) Interlocked.Add(ref _batchCardFailures, -pair.FilledFromFailure);
+        if (pair.Pending > 0) Interlocked.Add(ref _pairPending, pair.Pending);
     }
-
-    /// <summary>
-    /// 批内回读配对（按 token，不按响应顺序）。
-    /// <para>
-    /// 引擎响应里的 <c>frameToken</c> 是它**真正读出**的那一帧的 token（按提交序号记的），不一定等于
-    /// 本卡请求的 token。改前把像素按响应顺序塞进当前卡 ⇒ 一旦不是自己那一帧，就会停在别的卡的像素上。
-    /// 这里按 token 把像素发回它真正所属的那一卡；认领不到 ⇒ 该卡本帧无面（<c>frame-not-ready</c>，
-    /// 瞬态、不记失败），由调用方退 CPU —— **宁可退 CPU，也不许显示别的卡的像素**。
-    /// </para>
-    /// <para>
-    /// 不做跨调用暂存：回读已改成“有界等待本帧拷贝完成”，正常路径每张卡拿到的就是自己那一帧；
-    /// 再在客户端补一层“旧帧暂存”会与设备侧判据重复，两处结论打架。
-    /// </para>
-    /// </summary>
-    private static void PairBatchFrames(
-        string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons, int start, int count)
-    {
-        Dictionary<string, EngineSurfaceFrame>? quarantined = null;
-        for (var i = 0; i < count; i++)
-        {
-            var frame = frames[start + i];
-            if (frame is null) continue;
-            if (frame.FrameToken.Length == 0
-                || string.Equals(frame.FrameToken, tokens[i], StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            frames[start + i] = null;
-            quarantined ??= new Dictionary<string, EngineSurfaceFrame>(StringComparer.Ordinal);
-            if (quarantined.TryAdd(frame.FrameToken, frame))
-            {
-                Interlocked.Increment(ref _pairReassigned);
-            }
-            else
-            {
-                // 同 token 已在队：同内容多卡 ⇒ 像素逐字节相同，多出来的一份直接丢。
-                Interlocked.Increment(ref _pairDuplicates);
-            }
-        }
-
-        if (quarantined is null)
-        {
-            // 全部 token 都对上（稳态）：不产生任何额外开销，也不改原因码。
-            return;
-        }
-
-        for (var i = 0; i < count; i++)
-        {
-            // 只有「这帧本来就可能到、只是还没配到」的卡才补帧；真实故障（device-lost/engine-error…）保留原归因。
-            if (frames[start + i] is not null || !IsPairFillable(reasons[start + i])) continue;
-
-            var filledFromFailure = !string.IsNullOrEmpty(reasons[start + i]);
-            if (!quarantined.Remove(tokens[i], out var matched)) continue;
-
-            frames[start + i] = matched;
-            reasons[start + i] = string.Empty;
-            if (filledFromFailure) Interlocked.Decrement(ref _batchCardFailures);
-        }
-
-        for (var i = 0; i < count; i++)
-        {
-            if (frames[start + i] is not null || !IsPairFillable(reasons[start + i])) continue;
-            // 引擎已报瞬态未就绪 ⇒ 保持原码；否则补成同一个瞬态码（不回退成“失败”）。
-            if (string.IsNullOrEmpty(reasons[start + i])) reasons[start + i] = "frame-not-ready";
-            Interlocked.Increment(ref _pairPending);
-        }
-    }
-
-    /// <summary>可以被「按 token 补帧」覆盖的原因：只限瞬态未就绪/响应少卡，真实故障不动。</summary>
-    private static bool IsPairFillable(string reason)
-        => string.IsNullOrEmpty(reason)
-           || string.Equals(reason, "frame-not-ready", StringComparison.Ordinal)
-           || string.Equals(reason, "batch-card-missing", StringComparison.Ordinal);
 
     private static void ParseCard(
         JsonElement card, EngineSurfaceRequest request, SharedSection? section,

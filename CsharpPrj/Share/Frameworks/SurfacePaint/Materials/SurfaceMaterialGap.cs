@@ -33,6 +33,18 @@ public enum SurfaceGapKind
 
     /// <summary>容器命中但无背景槽。</summary>
     NoBackgroundSlot = 6,
+
+    /// <summary>档里已声明该槽的族材质，但 plan 没有任何容器承载该槽（槽级兜底已接管绘制）。</summary>
+    PlanSlotAbsent = 7,
+
+    /// <summary>槽名已给出，但 plan、族槽目录、容器目录都没有该槽的材质。</summary>
+    SlotMaterialAbsent = 8,
+
+    /// <summary>槽材质已解析，但没有可画的描边层（结构宿主的 <c>stroke-source-missing</c>）。</summary>
+    EdgeSourceMissing = 9,
+
+    /// <summary>解析到的面就是页底色（回退到页色 ⇒ 该控件没有任何可辨的面）。</summary>
+    PagePlaneFace = 10,
 }
 
 /// <summary>材质缺口分类器（纯函数；判据载体 = 计数与键命中结果等结构事实）。</summary>
@@ -75,17 +87,24 @@ public static class SurfaceMaterialGap
         SurfaceGapKind.CatalogNotReady => "catalog-not-ready",
         SurfaceGapKind.KeyNamespaceMismatch => "key-namespace-mismatch",
         SurfaceGapKind.NoBackgroundSlot => "no-background-slot",
+        SurfaceGapKind.PlanSlotAbsent => "plan-slot-absent",
+        SurfaceGapKind.SlotMaterialAbsent => "slot-material-absent",
+        SurfaceGapKind.EdgeSourceMissing => "edge-source-missing",
+        SurfaceGapKind.PagePlaneFace => "page-plane-face",
         _ => "unknown",
     };
 
     /// <summary>
     /// 是否为真缺口（**唯一闸门**：记账/告警必须先过本谓词）。
+    /// <para><see cref="SurfaceGapKind.CatalogNotReady"/> 不是缺口（目录未装载不是缺陷，装载后应重解析）——
+    /// 与 <see cref="Compat.SkinDiagnostics.RecordGap"/> 的既有约定一致。</para>
     /// <para>调用方即使忘记判断，<see cref="Compat.SkinDiagnostics.RecordGap"/> 也会在内部再拦一次。</para>
     /// </summary>
     /// <param name="kind">缺口种类。</param>
     public static bool IsGap(SurfaceGapKind kind)
         => kind is not (SurfaceGapKind.ResolvedDeclared or SurfaceGapKind.ResolvedFamilySlot
-            or SurfaceGapKind.ResolvedCatalog or SurfaceGapKind.NotApplicableProperty);
+            or SurfaceGapKind.ResolvedCatalog or SurfaceGapKind.NotApplicableProperty
+            or SurfaceGapKind.CatalogNotReady);
 
     /// <summary>逐级证据（键序固定；三级各报各的真值，禁以常量冒充读数）。</summary>
     /// <param name="kind">缺口种类。</param>

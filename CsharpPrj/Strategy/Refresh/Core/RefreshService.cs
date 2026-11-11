@@ -68,6 +68,13 @@ namespace Strategy.Refresh.Core
                     }),
                 timerFactory: ToTimerFactory(clock));
 
+            // 定时器拍异常必须可见：OnTick 是 fire-and-forget，未观察异常只会在 GC 时进
+            // UnobservedTaskException（默认静默、不终止进程），「跑了但炸了」会看起来像「没动」。
+            // 透传宿主诊断通道，键 refresh.tick.fault（与「被闸挡住」的计数 SkippedTicks 分开）。
+            _scheduler.TickFaulted += error => diagnostics?.Invoke(
+                "refresh.tick.fault",
+                new { error = error.GetType().Name, message = error.Message });
+
             // P0-4：登记面单一真源 —— 源清单只存在 Registry，变化事件由 Registry 直连调度器标脏，
             // 调度器不再保存第二份「已登记源」。
             Registry = new RefreshRegistry((scope, priority) => _scheduler.MarkDirty(scope, priority));

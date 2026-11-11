@@ -201,6 +201,15 @@ namespace Strategy.Refresh.Core
         /// <summary>驱动一拍：Change → Heartbeat → Fallback 依次裁决；全空 ⇒ 零推送。</summary>
         public async Task TickAsync()
         {
+            // 重入闸下沉到**唯一入口**：定时器 OnTick 与宿主 Kick 都经过这里，同一时刻只允许一拍。
+            // 跳过语义：直接返回且**不产生任何副作用**——脏标记/心跳到期表一概不动，留给在飞那一拍或下一拍。
+            if (Interlocked.Exchange(ref _ticking, 1) == 1)
+            {
+                // 「被闸挡住」与「跑了但炸了」必须可区分：各自计数，互不掩盖。
+                Interlocked.Increment(ref _tickSkips);
+                return;
+            }
+
             try
             {
                 var now = _options.UtcNow();
@@ -522,9 +531,41 @@ namespace Strategy.Refresh.Core
 
         private void OnTick(object? state)
         {
-            if (Interlocked.Exchange(ref _ticking, 1) == 1) return;
-            _ = TickAsync();
+            // 显式观察异常：TickAsync 只有 try/finally（无 catch），异常会留在 Task 里；
+            // fire-and-forget 的未观察异常只在 GC 时进 UnobservedTaskException（默认静默、不终止进程），
+            // 结果是「跑了但炸了」看起来和「被闸挡住没跑」一样。必须在这里落地观察。
+            var tick = TickAsync();
+            if (tick.IsCompleted)
+            {
+                if (tick.IsFaulted) ReportTickFault(tick.Exception!);
+                return;
+            }
+
+            _ = tick.ContinueWith(
+                static (t, self) => ((RefreshScheduler)self!).ReportTickFault(t.Exception!),
+                this,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
+
+        /// <summary>被重入闸挡掉的进入次数（所有入口合计：定时器 + 宿主 Kick）。与 <see cref="TickFaults"/> 分开计数。</summary>
+        public long SkippedTicks => Interlocked.Read(ref _tickSkips);
+
+        /// <summary>拍异常次数（已在 <see cref="OnTick"/> 显式观察，不依赖 UnobservedTaskException）。</summary>
+        public long TickFaults => Interlocked.Read(ref _tickFaults);
+
+        /// <summary>拍异常通知（观察点）：订阅方负责记录到日志；未订阅时至少保留 <see cref="TickFaults"/> 计数。</summary>
+        public event Action<Exception>? TickFaulted;
+
+        private void ReportTickFault(Exception error)
+        {
+            Interlocked.Increment(ref _tickFaults);
+            TickFaulted?.Invoke(error);
+        }
+
+        private long _tickSkips;
+        private long _tickFaults;
 
         private void ReportIfChanged(bool ok)
         {

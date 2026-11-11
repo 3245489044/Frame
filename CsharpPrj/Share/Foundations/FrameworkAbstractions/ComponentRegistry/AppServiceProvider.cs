@@ -86,6 +86,24 @@ namespace FrameworkAbstractions.ComponentRegistry
             _fallbackRegistrations[serviceType] = instance;
         }
 
+        /// <summary>
+        /// 摘除回退注册（生命周期对偶：谁 <see cref="Register{TService}(TService)"/> 谁摘除）。
+        /// <para>① 未注册时幂等、不抛（返回 false）。</para>
+        /// <para>② <b>摘注册 ≠ 回收实例</b>：已 <see cref="Resolve{TService}"/> 出去的引用不会失效，
+        /// 调用方仍可能持有已释放实例 ⇒ 消费方必须自查（例如 <c>IThreadingRuntime.IsDisposed</c>）。</para>
+        /// <para>③ 只作用于回退注册表：服务若来自 <see cref="Initialize"/> 注入的 <see cref="IServiceProvider"/>，
+        /// 容器不可变、无法在此摘除（返回 false，Resolve 仍可解析到）。</para>
+        /// <para>④ 摘除后整体验证状态作废：<see cref="ValidateAll"/> 按当前注册表重算，不复用摘除前的绿结论。</para>
+        /// </summary>
+        public static bool Unregister<TService>() where TService : class => Unregister(typeof(TService));
+
+        /// <inheritdoc cref="Unregister{TService}"/>
+        public static bool Unregister(Type serviceType)
+        {
+            serviceType = PortGuard.Required(serviceType, nameof(serviceType));
+            return _fallbackRegistrations.TryRemove(serviceType, out _);
+        }
+
         public static bool IsRegistered<TService>() where TService : class
         {
             if (_serviceProvider?.GetService<TService>() != null)

@@ -27,20 +27,11 @@ public static class SkinMaterialCatalog
     /// <summary>页面底色。</summary>
     public static Color? PageBackground => SurfaceMaterialCatalog.PageBackground;
 
-    /// <summary>设置页面底色。</summary>
-    public static void SetPageBackground(Color? color) => SurfaceMaterialCatalog.SetPageBackground(color);
-
     /// <summary>全局回退材质（绘制通道）。</summary>
     public static ResolvedMaterial? Global => SurfaceMaterialCatalog.Global;
 
     /// <summary>全局回退材质（属性通道）。</summary>
     public static ResolvedMaterial? GlobalProperty => SurfaceMaterialCatalog.GlobalProperty;
-
-    /// <summary>设置全局回退材质。</summary>
-    public static void SetGlobal(ResolvedMaterial? material) => SurfaceMaterialCatalog.SetGlobal(material);
-
-    /// <summary>设置属性通道全局回退材质。</summary>
-    public static void SetGlobalProperty(ResolvedMaterial? material) => SurfaceMaterialCatalog.SetGlobalProperty(material);
 
     /// <summary>按容器键取材质（绘制通道）。</summary>
     public static IReadOnlyDictionary<string, ResolvedMaterial>? For(string? key) => SurfaceMaterialCatalog.For(key);

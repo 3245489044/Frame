@@ -86,15 +86,64 @@ public readonly record struct SurfaceFaceGeometry(
     }
 
     /// <summary>
-    /// 面尺寸 + 卡尺寸 → 单边外扩（**唯一反推实现**）。
+    /// 面尺寸 + 卡尺寸 → 单边外扩（**唯一反推实现**；整数像素形态，逐轴截断）。
     /// <para>反推只用于「只拿到位图与控件尺寸」的载体侧（贴图/外阴影带/飞行层）；有材质时一律用正算。</para>
     /// </summary>
     /// <param name="facePx">面位图尺寸。</param>
     /// <param name="cardPx">卡（控件）像素尺寸。</param>
     public static Point PadOfFace(Size facePx, Size cardPx)
+    {
+        var pad = PadOfFace(new SizeF(facePx.Width, facePx.Height), new SizeF(cardPx.Width, cardPx.Height));
+        return new Point((int)pad.Width, (int)pad.Height);
+    }
+
+    /// <summary>
+    /// 面尺寸 + 卡尺寸 → 单边外扩（DIP 形态，**与像素形态共用一个减法实现**；不丢亚像素精度）。
+    /// <para>用于「面矩形与卡矩形都是 DIP」的贴图门：先反推 DIP 外扩，再按当前 DIP 比换像素，
+    /// 避免在浮点 DIP 上先截断再乘 scale 而引入 1px 级系统偏差。</para>
+    /// </summary>
+    /// <param name="faceDip">面矩形尺寸（DIP）。</param>
+    /// <param name="cardDip">卡（控件）矩形尺寸（DIP）。</param>
+    public static SizeF PadOfFace(SizeF faceDip, SizeF cardDip)
         => new(
-            Math.Max(0, (facePx.Width - cardPx.Width) / 2),
-            Math.Max(0, (facePx.Height - cardPx.Height) / 2));
+            Math.Max(0f, (faceDip.Width - cardDip.Width) / 2f),
+            Math.Max(0f, (faceDip.Height - cardDip.Height) / 2f));
+
+    /// <summary>
+    /// 贴图门的**期望面尺寸**（像素）：把「当前控件像素尺寸」按与组合器**完全相同的取整链**还原成卡像素，
+    /// 再加上由卡面自报几何反推的 pad（<see cref="PadOfFace"/>），即「这一拍本应存在的面尺寸」。
+    /// <para>取整链与绘制侧对齐：<c>SurfaceViewport.Card</c> 用 <c>Math.Max(1, (int)Math.Round(dip × scale))</c>，
+    /// <c>SurfaceFaceGeometry.ForCard</c> 用 <c>card + pad × 2</c>；本方法逐字复刻这两步，故静态（未 resize）时
+    /// 结果与面尺寸**精确相等**、残余取整误差为 0，不需要额外容差兜底。</para>
+    /// <para>不是「拿旧值校验旧面」：pad 是材质属性、与控件尺寸无关；控件 resize 时面矩形与卡矩形同属上一拍，
+    /// 二者之差仍是同一个 pad，而比较的另一侧是**当前**控件像素尺寸——尺寸差就是信号。</para>
+    /// <para>不用会话材质正算 pad：合成材质来自 plan 槽表（<c>SurfacePlanBundle.FindMaterial</c>），
+    /// 与会话声明的材质不是同一张表；串源会让所有卡被误判成旧面（永久露底色）。</para>
+    /// </summary>
+    /// <param name="faceDip">卡面自报的面矩形（DIP；含 pad）。</param>
+    /// <param name="cardDip">卡面自报的卡矩形（DIP；同一拍采集）。</param>
+    /// <param name="currentCardPx">当前控件客户区尺寸（像素）。</param>
+    /// <param name="scale">像素 / DIP（= <c>SurfaceViewport.Scale</c>）。</param>
+    public static Size ExpectedFaceSizeOfCard(
+        RectangleF faceDip, RectangleF cardDip, Size currentCardPx, float scale)
+    {
+        if (scale <= 0f) return currentCardPx;
+
+        // pad 反推复用唯一减法（DIP 精度，不先截断再乘）。
+        var padDip = PadOfFace(faceDip.Size, cardDip.Size);
+        return new Size(
+            CardPixelsOf(currentCardPx.Width, scale) + 2 * (int)Math.Round(padDip.Width * scale),
+            CardPixelsOf(currentCardPx.Height, scale) + 2 * (int)Math.Round(padDip.Height * scale));
+    }
+
+    /// <summary>当前控件像素尺寸 → 组合器为这一尺寸分配的卡像素尺寸（与 <c>SurfaceViewport.Card</c> 同一取整链）。</summary>
+    /// <param name="cardPx">当前控件像素尺寸。</param>
+    /// <param name="scale">像素 / DIP。</param>
+    private static int CardPixelsOf(int cardPx, float scale)
+    {
+        var dip = (int)Math.Round(cardPx / scale);
+        return Math.Max(1, (int)Math.Round(dip * scale));
+    }
 
     /// <summary>
     /// 整体包围盒（像素；与入参同一坐标系）：**卡（控件）矩形**按阴影外扩逐边放大。
@@ -119,6 +168,17 @@ public readonly record struct SurfaceFaceGeometry(
     /// <param name="facePx">面矩形尺寸（像素；= 卡 + 2·pad，来自 <see cref="ForCard"/> 或卡面位图）。</param>
     public static Rectangle OuterBoundsOfFace(Rectangle cardPx, Size facePx)
         => SurfaceShadowBand.FromFace(cardPx, facePx).OuterPx;
+
+    /// <summary>
+    /// 面 ↔ 目标矩形的**匹配契约**（贴图门唯一判定入口）：面尺寸是否等于期望、缺口方向与缺口像素、落笔位置。
+    /// <para>入参是**目标（控件）矩形**，不是面矩形；期望面尺寸必须由 <see cref="ExpectedFaceSizeOfCard"/>
+    /// 用当前控件像素尺寸现算，不得由面自身反推（否则恒 Exact，永远发现不了旧面）。</para>
+    /// </summary>
+    /// <param name="cardPx">目标（控件）矩形（像素；通常为 (0,0,ClientSize)）。</param>
+    /// <param name="facePx">面位图尺寸（像素）。</param>
+    /// <param name="expectedFacePx">期望面尺寸（像素；取自 <see cref="ExpectedFaceSizeOfCard"/>）。</param>
+    public static SurfaceFaceFit FitOfFace(Rectangle cardPx, Size facePx, Size expectedFacePx)
+        => SurfaceFaceFit.Of(cardPx, facePx, expectedFacePx);
 
     /// <summary>
     /// 阴影带（像素；与入参同一坐标系）：整体包围盒挖掉**卡（控件）矩形**——卡内由控件自绘，父画布只补卡外那圈。

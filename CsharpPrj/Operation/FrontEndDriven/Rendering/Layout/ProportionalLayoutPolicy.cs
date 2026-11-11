@@ -239,6 +239,65 @@ public static class ProportionalLayoutPolicy
         return bandResults;
     }
 
+    /// <summary>
+    /// 反解「该组槽位在同一父高下不产生任何行带亏空」所需的最小父宽（物理 px）。
+    /// 语义 = 内容最小宽：低于该宽度时，即使弹性列全部回收到最小像素宽，仍有成员被裁。
+    /// <para>无 MinWidth 声明返回 0（无下界）；上界仍装不下返回上界（调用方据 deficit 判定不可达）。</para>
+    /// <para>分配公式只经 <see cref="AllocateBands"/>（二分求解），不复制排布/回收逻辑。</para>
+    /// </summary>
+    public static int MinimumParentWidth(int parentHeight, int dpi, IReadOnlyList<Slot> slots, int upperBound = 65536)
+    {
+        if (slots.Count == 0 || parentHeight <= 0)
+            return 0;
+
+        bool anyMin = false;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            if (slots[i].MinWidthDip > 0)
+            {
+                anyMin = true;
+                break;
+            }
+        }
+
+        if (!anyMin)
+            return 0;
+
+        int high = Math.Max(1, upperBound);
+        if (!Fits(high))
+            return high;
+
+        int low = 1;
+        if (Fits(low))
+            return low;
+
+        while (low + 1 < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (Fits(mid))
+                high = mid;
+            else
+                low = mid;
+        }
+
+        return high;
+
+        bool Fits(int width)
+        {
+            var bands = AllocateBands(width, parentHeight, dpi, slots);
+            if (bands.Count == 0)
+                return false;
+
+            foreach (var band in bands)
+            {
+                if (band.OverflowPx > 0)
+                    return false;
+            }
+
+            return true;
+        }
+    }
+
     /// <summary>按垂直重叠聚成行带（交集 &gt; 较矮者高度的一半视为同一带）。</summary>
     private static IReadOnlyList<IReadOnlyList<int>> BuildBands(
         int[] nominalTop, int[] nominalHeight, int[] nominalLeft)

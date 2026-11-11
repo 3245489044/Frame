@@ -49,11 +49,10 @@ internal static class SplitterLayoutSolver
 
         // E1·方向统一：真源 = 物理 Orientation（用户可拖拽/热重排改变），取不到回退配置声明；
         // 回退规则收敛到 SplitterMath.ResolveOrientation（与 Ports.CalculateSplitterDistance 同一处）。
-        var orientation = SplitterMath.ResolveOrientation(
-            TryResolvePhysicalOrientation(splitContainerEntity), panel.Orientation);
+        var orientation = ResolveOrientation(entityManager, splitContainerEntity, panel.Orientation);
 
         // E1·栏宽统一：真源 = 物理 SplitterWidth，取不到回退默认 4（与历史一致）。
-        int barWidth = TryResolvePhysicalSplitterWidth(splitContainerEntity) ?? 4;
+        int barWidth = ResolveBarWidth(entityManager, splitContainerEntity);
 
         bool isPanel1 = string.Equals(panel.PanelSide, UIProtocol.SplitterPanel1, StringComparison.OrdinalIgnoreCase);
         var rect = SplitterMath.PanelRect(isPanel1, r, orientation, parentWidth, parentHeight, barWidth);
@@ -70,6 +69,14 @@ internal static class SplitterLayoutSolver
 
         return computed.Width > 0 && computed.Height > 0;
     }
+
+    /// <summary>分割方向（物理优先、配置声明兜底）唯一解析：面板几何与内容最小宽校验共用。</summary>
+    internal static Orientation ResolveOrientation(EntityManager entityManager, Entity splitContainerEntity, string? configured)
+        => SplitterMath.ResolveOrientation(TryResolvePhysicalOrientation(splitContainerEntity), configured);
+
+    /// <summary>分割条宽度（物理优先、默认 4）唯一解析：面板几何与内容最小宽校验共用。</summary>
+    internal static int ResolveBarWidth(EntityManager entityManager, Entity splitContainerEntity)
+        => TryResolvePhysicalSplitterWidth(splitContainerEntity) ?? 4;
 
     /// <summary>物理 SplitContainer 方向（真源）；取不到物理控件（未注册/测试态）返回 null。</summary>
     private static Orientation? TryResolvePhysicalOrientation(Entity entity)

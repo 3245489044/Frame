@@ -102,6 +102,16 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
+    "SkinDecorator_material_pending": {
+      "template": "[装饰器] 材质待定（目录未就绪，非缺口） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_material_not_applicable": {
+      "template": "[装饰器] 绘制材质不适用（属性通道无需 draw 面） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "SkinDecorator_material_resolved": {
       "template": "[装饰器] 材质已解析（撤销先前未解析记录） — type={type}, name={name}",
       "level": "Info",
@@ -228,7 +238,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_skipped": {
-      "template": "[皮肤] 绘制跳过（无快照面，回落到属性实心面） — material={material}, skipped={skipped}, suppressed={suppressed}",
+      "template": "[皮肤] 绘制跳过（无快照面，回落到属性实心面） — material={material}, skipped={skipped}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, suppressed={suppressed}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
@@ -1039,12 +1049,27 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "threading.work.trace": {
+      "template": "[线程] 工作项追踪 — workId={workId}, lane={lane}, purpose={purpose}, affinity={affinity}, cost={cost}, generation={generation}, queueMs={queueMs}, runMs={runMs}, outcome={outcome}, reason={reason}, threadId={threadId}, uiThreadId={uiThreadId}, correlation={correlation}, error={error}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf"
+    },
     "frame.pipeline.timing": {
       "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "frame.pipeline.compose.thread": {
+      "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}, composeMs={composeMs}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "frame.pipeline.capture.wait": {
+      "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
@@ -1248,10 +1273,35 @@
       "level": "Warning",
       "category": "FrontEndDriven.Interaction"
     },
+    "FunctionExecutedRender_scope_unresolved": {
+      "template": "[重渲染] 触发 scope 未解析（空 scope 不再无因全量）— scope={scope}, reason={reason}, source={source}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
     "FunctionExecutedRender_reflow_merged": {
       "template": "[重渲染] 节流窗口内请求已合并（不丢弃，窗口末尾补一次）— windowMs={windowMs}, mergedTimes={mergedTimes}, landed={landed}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage"
+    },
+    "LayoutProjection_basis_decoupled": {
+      "template": "[布局] 投影判据：ECS 未变但物理尺寸与基准脱钩（已回流校准，非静默） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutProjection_basis_reflow": {
+      "template": "[布局] 物理基准回流：以控件真实尺寸校准 ECS 基准（只回流尺寸） — entity={entity}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, calibrations={calibrations}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutSubsystem_basis_feedback_rescheduled": {
+      "template": "[布局] 基准回流后追加一轮重排（本趟重算用的是旧基准） — scope={scope}, updated={updated}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Layout"
+    },
+    "Layout_Splitter_ContentUnderflow": {
+      "template": "[布局] 分割面板内容最小宽不足（比例合法但内容装不下） — splitter={splitter}, verdict={verdict}, splitterPx={splitterPx}, ratio={ratio}, bar={bar}, firstPanelPx={firstPanelPx}, firstMinContentPx={firstMinContentPx}, secondPanelPx={secondPanelPx}, secondMinContentPx={secondMinContentPx}, deficitPx={deficitPx}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Layout"
     }
   }
 }

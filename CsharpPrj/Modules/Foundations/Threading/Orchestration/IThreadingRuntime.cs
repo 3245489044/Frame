@@ -9,6 +9,12 @@ public interface IThreadingRuntime : IAsyncDisposable
 
     int UiThreadId { get; }
 
+    /// <summary>
+    /// 运行时是否已释放。宿主生命周期对偶：组合释放时摘注册，但**摘注册不回收实例**，
+    /// 已 Resolve 出去的引用仍可能被使用 ⇒ 消费方须在 Resolve 后自查本属性再取车道。
+    /// </summary>
+    bool IsDisposed { get; }
+
     IWorkLane Lane(ThreadLane lane);
 
     /// <summary>交付派发：Ui = 宿主消息泵；Background/Engine = 内联（直接返回）。</summary>

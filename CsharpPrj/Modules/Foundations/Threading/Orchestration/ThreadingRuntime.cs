@@ -43,6 +43,9 @@ public sealed class ThreadingRuntime : IThreadingRuntime
 
     public int UiThreadId { get; }
 
+    /// <summary>运行时是否已释放（摘注册 ≠ 回收实例：消费方 Resolve 到实例后须自查）。</summary>
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
     public IWorkLane Lane(ThreadLane lane)
         => _lanes.TryGetValue(lane, out var workLane)
             ? workLane

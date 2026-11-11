@@ -33,6 +33,8 @@ using FrontEndDriven.WinForms.Applier;
 using FrontEndDriven.WinForms.Adapter;
 using CSG.Unified;
 using Modules.ComponentData.Extensions;
+using Modules.Threading;
+using Modules.Threading.Orchestration;
 using Ports;
 
 namespace FrontEndDriven.Pipeline;
@@ -46,6 +48,11 @@ public sealed class RenderPipelineComposition : IDisposable
 
     public WinFormsOutputPort OutputPort { get; }
 
+    /// <summary>
+    /// T2·线程编排运行时（组合根装配一次）：null ⇒ 未装配，宿主保留消息泵旧路径。
+    /// <para>由 <see cref="PipelineCompositionFactory"/> 注入；随本组合释放（worker 为后台线程）。</para>
+    /// </summary>
+    public IThreadingRuntime? Threading { get; internal set; }
 
     private readonly EcsCapabilityApplier _capabilityApplier;
     private readonly LayoutSystem _layoutSystem;
@@ -217,6 +224,13 @@ public sealed class RenderPipelineComposition : IDisposable
         PipelineCompleted = null;
         Clear();
         _disposed = true;
+
+        // 编排运行时：先幂等摘除静态单例（未装配时为空操作，不抛），由其内部完成释放；
+        // 否则测试/多组合根场景下第二个组合根会解析到已释放的运行时。
+        ThreadingBridge.DisposeOrchestration();
+        // 生命周期对偶：摘注册与摘单例同进同退（摘注册不回收实例，消费方以 IsDisposed 自查）。
+        FrameworkAbstractions.ComponentRegistry.AppServiceProvider.Unregister<IThreadingRuntime>();
+        Threading = null;
     }
 
     private void ThrowIfDisposed()

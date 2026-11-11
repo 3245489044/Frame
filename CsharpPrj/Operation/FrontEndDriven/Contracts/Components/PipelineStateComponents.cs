@@ -52,6 +52,12 @@ public struct ProjectedLayoutComponent : IComponent
     public int Width;
 
     public int Height;
+
+    /// <summary>
+    /// 写入时采用的 ECS 结算代次（<see cref="TConfig.ECS.Components.ComputedLayoutComponent.Generation"/>）。
+    /// 仅作投影来源证据；幂等判定比较几何（代次每趟递增而几何可不变，参与判定会把跳过变成每帧重投影）。
+    /// </summary>
+    public long Generation;
 }
 
 public struct PendingStyleComponent : IComponent

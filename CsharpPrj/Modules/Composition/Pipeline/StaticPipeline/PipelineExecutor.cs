@@ -10,6 +10,8 @@ namespace Modules.Pipeline.StaticPipeline
 
     /// <summary>
     /// 兼容入口：执行体全部委托 <see cref="StaticPipelineKernel"/>（唯一循环 = BlockRunner）。
+    /// <para>正常拍不走这里：<see cref="StaticPipeline{TContext}.Execute"/> 的稳态直通在
+    /// <see cref="StaticPipelineFastPath{TContext}"/>；本入口只服务并发重入回退与显式一次性调用。</para>
     /// </summary>
     internal static class PipelineExecutor
     {
@@ -22,13 +24,6 @@ namespace Modules.Pipeline.StaticPipeline
             bool enableTiming = false)
             => StaticPipelineKernel.Execute(
                 steps, context, onBeforeStep, onAfterStep, onStepError, enableTiming);
-
-        /// <summary>执行预构建块图（块对象跨拍复用；上下文已由调用方绑定）。</summary>
-        public static PipelineResult ExecutePrebuilt(
-            IReadOnlyList<BasicMethod.Block.IBlock> blocks,
-            string[] stepNames,
-            bool enableTiming = false)
-            => StaticPipelineKernel.ExecutePrebuilt(blocks, stepNames, enableTiming);
 
         public static Task<PipelineResult> ExecuteAsync<TContext>(
             IReadOnlyList<AsyncStep<TContext>> steps,

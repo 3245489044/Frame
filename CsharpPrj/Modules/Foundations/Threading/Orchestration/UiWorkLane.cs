@@ -114,6 +114,11 @@ public sealed class UiWorkLane : IWorkLane
         }
     }
 
+    /// <summary>UI 车道无合并键记账（无队列/无代际），空操作。</summary>
+    public void ForgetKey(string key)
+    {
+    }
+
     private void RecordError(string message)
     {
         _lastError = message;

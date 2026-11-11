@@ -42,6 +42,16 @@ public sealed class SurfacePaintSession : IDisposable
     /// <summary>最近一次失败出口（U-4；成功帧 ⇒ null）。</summary>
     public FailureOutcome? LastFailure { get; private set; }
 
+    /// <summary>
+    /// 本会话累计「面比期望**大**」拒贴次数（= 控件缩小后旧面仍覆盖，内容会平移半个尺寸差）。
+    /// <para>与 <see cref="StaleFaceSmallerCount"/> 分开计数：两者走同一条
+    /// <c>snapshot-face-stale</c> 出口，不分开就分不清是哪种错位方向。计数是累计值（不随重置清零）。</para>
+    /// </summary>
+    public long StaleFaceLargerCount { get; private set; }
+
+    /// <summary>本会话累计「面比期望**小**」拒贴次数（= 控件放大后旧面太窄，右/下会露底色）。</summary>
+    public long StaleFaceSmallerCount { get; private set; }
+
     /// <summary>构造会话。</summary>
     /// <param name="hostId">宿主标识（与快照卡片键同源）。</param>
     /// <param name="host">宿主端口。</param>
@@ -133,13 +143,12 @@ public sealed class SurfacePaintSession : IDisposable
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return new SurfaceFrameResult(_frame, SurfacePaintReport.Empty, false);
 
-        _ = _host.Viewport;
+        var viewport = _host.Viewport;
 
         // 页场是唯一由 Composer 生产的窗口级位图：按控件在宿主内的偏移切一片贴到本控件上。
         // 缺失/尺寸不符 ⇒ 不贴（不伪造），后续卡片面仍照常绘制。
         if (snapshot?.PageField is { } pageField)
         {
-            var viewport = _host.Viewport;
             var source = new Rectangle(viewport.OffsetX, viewport.OffsetY, bounds.Width, bounds.Height);
             if (source.Width > 0 && source.Height > 0
                 && source.X >= 0 && source.Y >= 0
@@ -162,10 +171,31 @@ public sealed class SurfacePaintSession : IDisposable
 
             if (card.Face is not null)
             {
-                // 面可能带阴影外扩：外扩只从几何真源反推一次，再反向平移，
-                // 使卡片内容仍落在控件矩形内、阴影自然溢到矩形之外。
-                var pad = SurfaceFaceGeometry.PadOfFace(card.Face.Size, bounds.Size);
-                graphics.DrawImageUnscaled(card.Face, bounds.X - pad.X, bounds.Y - pad.Y);
+                // 贴图门（面尺寸闭包 + 尺寸匹配）：面是**上一拍几何**渲染的位图，控件 resize 后到新面到达之间
+                // （一拍 tick + 合成耗时）面与控件矩形不再匹配——
+                //   放大 ⇒ 面比控件窄：右/下露出下一层（页场/底色）、pad 亮带内移；
+                //   缩小 ⇒ 面比控件大：内容整体平移半个尺寸差（Direction 相反的同一种错位）。
+                // 盲贴（`pad = PadOfFace(...)` 后直接负偏移）两种都会静默掩盖。
+                // 决策：**覆盖且尺寸匹配才贴**；否则拒绝贴旧面（露出底色但不错位）并请求补面。
+                // 不采用「把 pad 算大一点」或「拉伸旧面填满」——那只是把尺寸差藏成错位/模糊。
+                // 三种失败方向（缺右/下、面偏大、面偏小）共用下面这一条出口，不分支。
+                // 计数按方向分开（面偏大 = 控件缩小；面偏小 = 控件放大），否则下次分不清是哪种错位。
+                var expectedFace = SurfaceFaceGeometry.ExpectedFaceSizeOfCard(
+                    card.FaceBoundsDip, card.Bounds, bounds.Size, viewport.Scale);
+                var fit = SurfaceFaceGeometry.FitOfFace(bounds, card.Face.Size, expectedFace);
+                if (!fit.Matches)
+                {
+                    if (fit.SizeMatch == SurfaceFaceSizeMatch.Smaller) StaleFaceSmallerCount++;
+                    else StaleFaceLargerCount++;
+
+                    LastFailure = FailureOutcome.SkipUnit("snapshot-face-stale", _hostId, fit.Describe());
+                    _frame++;
+                    _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail("snapshot-face-stale"));
+                    return new SurfaceFrameResult(_frame, _lastReport, false);
+                }
+
+                // 落笔位置同样只信契约（面在目标坐标系里的原点 = 目标原点 − pad）。
+                graphics.DrawImageUnscaled(card.Face, fit.OuterPx.X, fit.OuterPx.Y);
                 _frame++;
                 _lastReport = new SurfacePaintReport(1, 1, 0, 0, 0, Detail("snapshot-face"));
                 LastFailure = null;

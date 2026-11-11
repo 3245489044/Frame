@@ -38,6 +38,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     private readonly ControlPool _controlPool;
     private readonly ISplitterAdapter _adapter;
 
+    /// <summary>物理基准回流通道（ECS 基准与物理尺寸脱钩时唯一的反向写入口）。</summary>
+    private readonly BasisFeedbackChannel _basisFeedback;
+
     /// <summary>候选索引（成员唯一真源）：收敛循环内不再重复全局枚举与排序。</summary>
     private readonly LayoutCandidateIndex _index;
 
@@ -50,11 +53,26 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     // 分割条同一结算签名只落一次：两遍投影不再各打一条同参行。
     private readonly HashSet<string> _splitterLogged = new(StringComparer.OrdinalIgnoreCase);
 
+    // 基准脱钩同一签名只落一次：脱钩被计数，但不能因收敛循环每趟重刷。
+    private readonly HashSet<string> _decoupledLogged = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>最近一次 ProjectScope 是否发生过基准回流（消费方需追加一轮重算）。</summary>
+    private bool _needsReflowAfterProjection;
+
     private static string DisplayName(Control control)
         => string.IsNullOrEmpty(control.Name) ? "<unnamed>" : control.Name;
 
     /// <summary>最近一次投影度量（诊断/取证：遍数、目标数、实际变更数、是否收敛）。</summary>
     internal LayoutProjectionStats LastProjectionStats { get; private set; } = LayoutProjectionStats.Empty;
+
+    /// <summary>基准脱钩判定次数（ECS 未变而物理尺寸不符；必须可数，不允许静默）。</summary>
+    internal long BasisDecoupledCount { get; private set; }
+
+    /// <summary>基准回流成功次数（经 <see cref="BasisFeedbackChannel"/> 写回 ECS 基准）。</summary>
+    internal long BasisCalibrationCount => _basisFeedback.CalibrationCount;
+
+    /// <summary>本次投影是否触发了基准回流（接口契约：消费方需追加一轮重算）。</summary>
+    public bool RequiresReflowAfterProjection => _needsReflowAfterProjection;
 
     private int RegisterDiagCall(string scope)
     {
@@ -79,6 +97,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         _controlPool = controlPool ?? throw new ArgumentNullException(nameof(controlPool));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _index = sharedIndex ?? new LayoutCandidateIndex(entityManager);
+        _basisFeedback = new BasisFeedbackChannel(entityManager);
     }
 
     /// <summary>
@@ -90,6 +109,12 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     {
         if (string.IsNullOrWhiteSpace(scope))
             return 0;
+
+        _needsReflowAfterProjection = false;
+
+        // scope root 基准物理读回：root 控件不经实体→控件映射（Dock=Fill / 原生布局在投影之外改尺寸），
+        // 逐控件判据看不到它；这里按同名口径把「root 基准 vs 物理 root」纳入同一投影判据。
+        CalibrateScopeRootBasis(scope);
 
         _projectionDepth++;
         try
@@ -194,17 +219,39 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             int relX = cl.Left - originX;
             int relY = cl.Top - originY;
 
-            // Pillar A·收敛判定下沉 ECS：以「已投影 ECS bounds 标记」判定是否已就位，不再读物理当前值——
-            // 消除「物理读回 → SetBounds → ResumeLayout 二次调整 → 物理≠ECS → 再写」的振荡环；
-            // 已就位则零 SetBounds（无冗余、不扰动）。同 ECS 两次投影零写入（幂等）。
-            if (IsProjected(entity, relX, relY, cl.Width, cl.Height))
+            // 唯一判据（ProjectionGuard）：ECS 版本（目标 + 已投影标记）与物理 Bounds 快照共同参与。
+            // ① 一致 → 跳过；② ECS 变了 → 重投影；③ ECS 没变但物理尺寸脱钩 → 先基准回流再投影（可数、可记录）。
+            bool hasMarker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var marker);
+            var markerStamp = hasMarker ? ProjectionStamp.From(marker) : default;
+            var physicalStamp = ProjectionStamp.From(control);
+            var verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, physicalStamp);
+
+            if (verdict.RequiresBasisCalibration)
+            {
+                if (_basisFeedback.TryCalibrate(entity, ProjectionStamp.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                {
+                    BasisDecoupledCount++;
+                    _needsReflowAfterProjection = true;
+                    LogBasisDecoupled(scope, control, in calibration);
+
+                    // 回流只改尺寸：以校准后的 ECS 几何重算目标，位置仍由 ECS 决定。
+                    if (_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var refreshed))
+                    {
+                        cl = refreshed;
+                        (originX, originY) = ResolveParentOrigin(entity);
+                        relX = cl.Left - originX;
+                        relY = cl.Top - originY;
+                    }
+
+                    verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, ProjectionStamp.From(control));
+                }
+            }
+
+            if (!verdict.RequiresProjection)
             {
                 if (diag && diagBudget-- > 0)
                 {
-                    var marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
-                        ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>";
-                    var physical = $"{control.Left},{control.Top},{control.Width},{control.Height}";
-                    var skipKey = $"{scope}|{DisplayName(control)}|{relX},{relY},{cl.Width},{cl.Height}|{marker}|{physical}";
+                    var skipKey = $"{scope}|{DisplayName(control)}|{relX},{relY},{cl.Width},{cl.Height}|{markerStamp}|{physicalStamp}";
                     if (_skippedProjectLogged.Add(skipKey))
                     {
                         FrontEndDrivenLog.Log("LayoutFirstShow_project", new
@@ -215,9 +262,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                             control = DisplayName(control),
                             ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
                             rel = $"{relX},{relY},{cl.Width},{cl.Height}",
-                            marker,
+                            marker = hasMarker ? markerStamp.ToString() : "<none>",
                             skipped = true,
-                            physical,
+                            physical = physicalStamp.ToString(),
+                            decision = verdict.Decision.ToString(),
                             relBasis = $"ecsParentOrigin={originX},{originY}",
                             ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs1) ? bs1.DeviceDpi : 0)}",
                             physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
@@ -237,10 +285,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                     control = DisplayName(control),
                     ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
                     rel = $"{relX},{relY},{cl.Width},{cl.Height}",
-                    marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
-                        ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>",
+                    marker = hasMarker ? markerStamp.ToString() : "<none>",
                     skipped = false,
-                    physical = $"{control.Left},{control.Top},{control.Width},{control.Height}",
+                    physical = physicalStamp.ToString(),
+                    decision = verdict.Decision.ToString(),
                     relBasis = $"ecsParentOrigin={originX},{originY}",
                     ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs2) ? bs2.DeviceDpi : 0)}",
                     physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
@@ -250,7 +298,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // Bounds 写入只经 PropertyApplier 内核（单一权威）：控件能力适配（如 TextBoxBase.AutoSize=false）
             // 与像素属性路径共用，杜绝「比例投影绕过适配 → 声明高度被原生回缩」。
             PropertyApplier.ApplyBounds(control, relX, relY, cl.Width, cl.Height, _adapter);
-            MarkProjected(entity, relX, relY, cl.Width, cl.Height);
+            MarkProjected(entity, relX, relY, cl.Width, cl.Height, cl.Generation);
             changed++;
         }
 
@@ -280,15 +328,44 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // 物理容器尺寸必须先收敛到 ECS：distance 由 ECS 尺寸算出，若落在仍是旧宽度（启动/二次 Resize 瞬态）
             // 的物理控件上，SplitterMoved 会按 distance/旧物理宽 回写比例，把 0.75/0.60 固化成一堆失真值。
             // 此处按 ECS 回投影一次，确保「distance 的计算基准 == 物理承载宽度」。
+            // 判据与比例目标完全同源（ProjectionGuard）：分割容器同样可能「ECS 自洽但物理尺寸脱钩」。
             int physicalWidth = _adapter.GetWidth(sc);
             int physicalHeight = _adapter.GetHeight(sc);
-            if (physicalWidth != cl.Width || physicalHeight != cl.Height)
+
+            bool hasMarker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var marker);
+            var markerStamp = hasMarker ? ProjectionStamp.From(marker) : default;
+            var physicalStamp = ProjectionStamp.From(sc);
+            var (originX, originY) = ResolveParentOrigin(entity);
+            int relX = cl.Left - originX;
+            int relY = cl.Top - originY;
+            var verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, physicalStamp);
+
+            if (verdict.RequiresBasisCalibration)
             {
-                var (originX, originY) = ResolveParentOrigin(entity);
-                int relX = cl.Left - originX;
-                int relY = cl.Top - originY;
+                if (_basisFeedback.TryCalibrate(entity, ProjectionStamp.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                {
+                    BasisDecoupledCount++;
+                    _needsReflowAfterProjection = true;
+                    LogBasisDecoupled(scope, sc, in calibration);
+
+                    if (_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var refreshed))
+                    {
+                        cl = refreshed;
+                        (originX, originY) = ResolveParentOrigin(entity);
+                        relX = cl.Left - originX;
+                        relY = cl.Top - originY;
+                    }
+
+                    physicalWidth = _adapter.GetWidth(sc);
+                    physicalHeight = _adapter.GetHeight(sc);
+                    verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, ProjectionStamp.From(sc));
+                }
+            }
+
+            if (verdict.RequiresProjection)
+            {
                 PropertyApplier.ApplyBounds(sc, relX, relY, cl.Width, cl.Height, _adapter);
-                MarkProjected(entity, relX, relY, cl.Width, cl.Height);
+                MarkProjected(entity, relX, relY, cl.Width, cl.Height, cl.Generation);
                 changed++;
             }
 
@@ -324,19 +401,117 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
     private Control? GetControl(Entity entity) => _controlPool.GetControl(entity) as Control;
 
-    /// <summary>Pillar A·幂等判定：实体是否已投影到给定 ECS bounds（读 ProjectedLayoutComponent 标记，不读物理）。</summary>
-    private bool IsProjected(Entity entity, int left, int top, int width, int height)
-        => _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var p)
-            && p.Left == left && p.Top == top && p.Width == width && p.Height == height;
+    /// <summary>
+    /// scope root 基准的物理读回与回流：root 控件只按 <c>root:{scope}</c> 名注册（无实体→控件映射），
+    /// 因此逐控件投影看不到它；而 Dock=Fill / 原生布局会在投影之外把 root 撑到宿主尺寸。
+    /// 若不在这里比对「HostBasisComponent（ECS 基准）vs root 控件物理尺寸」，基准会停在旧数，
+    /// 逐控件判据对全子树都回答「已投影」→ 永久冻结。判据仍走 <see cref="ProjectionGuard"/>，写回走回流通道。
+    /// </summary>
+    private void CalibrateScopeRootBasis(string scope)
+    {
+        Control? rootControl;
+        try
+        {
+            rootControl = _controlPool.GetControl($"root:{scope}");
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
 
-    /// <summary>Pillar A·写入投影标记（SetBounds 后记录本次投影的 ECS bounds）。</summary>
-    private void MarkProjected(Entity entity, int left, int top, int width, int height)
+        if (rootControl == null || rootControl.IsDisposed || !rootControl.IsHandleCreated)
+            return;
+
+        Entity root = default;
+        bool found = false;
+        var candidates = _index.CandidatesInScope(scope);
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var entity = candidates[i];
+            if (!_entityManager.TryGetComponent<HostBasisComponent>(entity, out var basis) || !basis.IsValid)
+                continue;
+            if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parent) && parent.ParentEntity.IsValid)
+                continue;
+
+            root = entity;
+            found = true;
+            break;
+        }
+
+        if (!found)
+            return;
+
+        if (!_entityManager.TryGetComponent<HostBasisComponent>(root, out var rootBasis) || !rootBasis.IsValid)
+            return;
+
+        // 基准真源与 HostBasisSystem 同口径：宿主客户区（宿主 0×0 时回退父面板客户区）。root 控件挂在宿主上，
+        // 故 Parent 即宿主；root==宿主（同名残留）时直接取自身。只取尺寸，原点仍由 ECS 基准决定。
+        var host = rootControl.Parent ?? rootControl;
+        int hostWidth = host.ClientSize.Width;
+        int hostHeight = host.ClientSize.Height;
+        if ((hostWidth <= 0 || hostHeight <= 0) && host.Parent != null)
+        {
+            hostWidth = host.Parent.ClientSize.Width;
+            hostHeight = host.Parent.ClientSize.Height;
+        }
+
+        if (hostWidth <= 0 || hostHeight <= 0)
+            return;
+
+        var ecsStamp = new ProjectionStamp(rootBasis.Left, rootBasis.Top, rootBasis.Width, rootBasis.Height);
+        var physical = new ProjectionStamp(0, 0, hostWidth, hostHeight);
+
+        // root 的「已投影标记」就是基准本身（root 控件不经 ProjectScope 写入）：只有物理尺寸不同才是脱钩。
+        var verdict = ProjectionGuard.Evaluate(true, ecsStamp, ecsStamp, physical);
+        if (!verdict.RequiresBasisCalibration)
+            return;
+
+        if (!_basisFeedback.TryCalibrate(root, ecsStamp, ecsStamp, physical, out var calibration))
+            return;
+
+        BasisDecoupledCount++;
+        _needsReflowAfterProjection = true;
+        LogBasisDecoupled(scope, rootControl, in calibration);
+    }
+
+    /// <summary>
+    /// 投影入口唯一判据：把 ECS 目标、已投影标记、物理结果三方交给 <see cref="ProjectionGuard"/>。
+    /// 所有投影入口（比例目标 / 分割容器 / 后续新增入口）必须经此方法，禁止各自写一份比较。
+    /// </summary>
+    private static ProjectionVerdict EvaluateVerdict(
+        bool hasMarker, in ComputedLayoutComponent layout, int relX, int relY,
+        in ProjectionStamp marker, in ProjectionStamp physical)
+        => ProjectionGuard.Evaluate(hasMarker, ProjectionStamp.From(layout, relX, relY), marker, physical);
+
+    /// <summary>基准脱钩记录（同一签名只落一条）：ECS 不变而物理尺寸不符是缺陷事实，必须可数可查。</summary>
+    private void LogBasisDecoupled(string scope, Control control, in BasisCalibration calibration)
+    {
+        var key = $"{scope}|{DisplayName(control)}|{calibration.Ecs}|{calibration.Physical}";
+        if (!_decoupledLogged.Add(key))
+            return;
+
+        FrontEndDrivenLog.Log("LayoutProjection_basis_decoupled", new
+        {
+            scope,
+            control = DisplayName(control),
+            target = calibration.Target,
+            ecs = calibration.Ecs.ToString(),
+            projected = calibration.Projected.ToString(),
+            physical = calibration.Physical.ToString(),
+            decoupled = BasisDecoupledCount,
+            calibrated = _basisFeedback.CalibrationCount,
+        });
+    }
+
+    /// <summary>Pillar A·写入投影标记（SetBounds 后记录本次投影的 ECS bounds 与结算代次）。</summary>
+    private void MarkProjected(Entity entity, int left, int top, int width, int height, long generation)
         => _entityManager.AddOrSetComponent(entity, new ProjectedLayoutComponent
         {
             Left = left,
             Top = top,
             Width = width,
-            Height = height
+            Height = height,
+            Generation = generation
         });
 
     /// <summary>

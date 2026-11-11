@@ -54,6 +54,13 @@ public static class SurfaceMaterialCatalog
         BumpRevision();
     }
 
+    /// <summary>
+    /// 当前发布的整份快照（只读）：改一个面时用 <c>SurfaceMaterialCatalog.Current with { … }</c> 派生新发布，
+    /// 这样「只换一个面、其余保留」也不需要逐面 <c>Set*</c>。
+    /// </summary>
+    public static SurfaceMaterialPublication Current => new(
+        _byKey, _byKeyProperty, _familyDraw, _familyProperty, Global, GlobalProperty, PageBackground);
+
     /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="byKey">容器键 → 槽 → 材质（draw 通道）。</param>
     private static void Set(IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? byKey)

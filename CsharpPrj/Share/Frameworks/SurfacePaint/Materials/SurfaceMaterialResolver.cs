@@ -111,7 +111,7 @@ public static class SurfaceMaterialResolver
         attempts.Add("declared:" + (query.Declared is null ? "miss" : "hit"));
         if (query.Declared is { } declared)
         {
-            return SurfaceMaterialBinding.BoundTo(
+            return SurfaceMaterialBinding.Bound.Create(
                 declared, SurfaceMaterialSource.Declared, Trace(query, attempts));
         }
 
@@ -119,7 +119,7 @@ public static class SurfaceMaterialResolver
                      + ":" + (query.FamilySlotMaterial is null ? "miss" : "hit"));
         if (query.FamilySlotMaterial is { } familySlot)
         {
-            return SurfaceMaterialBinding.BoundTo(
+            return SurfaceMaterialBinding.Bound.Create(
                 familySlot, SurfaceMaterialSource.FamilySlot, Trace(query, attempts));
         }
 
@@ -128,7 +128,7 @@ public static class SurfaceMaterialResolver
                      + (query.CatalogContainerHit ? (query.CatalogMaterial is null ? "no-slot" : "hit") : "miss"));
         if (query.CatalogMaterial is { } catalog)
         {
-            return SurfaceMaterialBinding.BoundTo(
+            return SurfaceMaterialBinding.Bound.Create(
                 catalog, SurfaceMaterialSource.Catalog, Trace(query, attempts));
         }
 
@@ -136,17 +136,17 @@ public static class SurfaceMaterialResolver
         if (query.Global is { } global)
         {
             // A 案：全局回退是绑定的显式一级——渲染后端会用同一材质落笔，绑定不得再叫 unresolved。
-            return SurfaceMaterialBinding.BoundTo(
+            return SurfaceMaterialBinding.Bound.Create(
                 global, SurfaceMaterialSource.Global, Trace(query, attempts));
         }
 
         if (query.CatalogCount == 0)
         {
-            return SurfaceMaterialBinding.PendingOf(
+            return SurfaceMaterialBinding.Pending.Create(
                 SurfaceMaterialPendingReason.CatalogNotReady, Trace(query, attempts));
         }
 
-        return SurfaceMaterialBinding.UnresolvedOf(
+        return SurfaceMaterialBinding.Unresolved.Create(
             query.CatalogContainerHit ? SurfaceMaterialMissReason.NoBackgroundSlot
                                       : SurfaceMaterialMissReason.KeyNamespaceMismatch,
             Trace(query, attempts));

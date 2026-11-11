@@ -33,6 +33,8 @@ using FrontEndDriven.Abstractions;
 using FrontEndDriven.WinForms.Applier;
 using FrontEndDriven.WinForms.Adapter;
 using CSG.Unified;
+using Modules.Threading;
+using Modules.Threading.Orchestration;
 using Ports;
 using FrameworkAbstractions.WinFormsAbstractions;
 
@@ -220,6 +222,78 @@ public static class PipelineCompositionFactory
         // RenderValidationStage 惰性解析，测试/审计也可经 AppServiceProvider 复用同一引擎。
         AppServiceProvider.Register(new FrontEndDriven.Validation.ValidationService());
 
+        // T2·线程编排组合根（唯一装配点）：车道/预算/合并策略全部来自框架默认表，
+        // 宿主只注入 UI 交付口（IUIDispatcher 是既有唯一 UI 投递权威）。
+        composition.Threading = ConfigureThreading();
+
         return composition;
+    }
+
+    /// <summary>
+    /// 创建并注册一次 <see cref="IThreadingRuntime"/>（幂等；已注册则复用既有实例）。
+    /// <para>回退：<c>SURFACE_FRAME_COMPOSE_OFFLOAD=0</c> ⇒ Refresh/Compose 车道 <c>inline</c>，
+    /// 帧链路回到消息泵旧路径（与接线前行为等价）。</para>
+    /// </summary>
+    private static IThreadingRuntime ConfigureThreading()
+    {
+        if (AppServiceProvider.Resolve<IThreadingRuntime>() is { } registered)
+        {
+            ThreadingBridge.InitializeOrchestration(registered);
+            return registered;
+        }
+
+        var defaults = ThreadingRuntimeOptions.CreateDefault();
+        var lanes = new Dictionary<ThreadLane, LaneOptions>(defaults.Lanes);
+
+        if (string.Equals(
+                Environment.GetEnvironmentVariable("SURFACE_FRAME_COMPOSE_OFFLOAD"), "0",
+                StringComparison.Ordinal))
+        {
+            lanes[ThreadLane.Refresh] = lanes[ThreadLane.Refresh] with { Mode = ThreadingRuntimeMode.Off };
+            lanes[ThreadLane.Compose] = lanes[ThreadLane.Compose] with { Mode = ThreadingRuntimeMode.Off };
+        }
+
+        var runtime = new ThreadingRuntime(new ThreadingRuntimeOptions
+        {
+            // Enforce：违规在准入处拒绝并给出原因码（Shadow 只记账，供灰度观察）。
+            Mode = ThreadingRuntimeMode.Enforce,
+            // 宿主注入 UI 交付口 + UI 线程 id（组合根在 UI 线程执行，此处即真实 UI 线程事实）。
+            UiDispatcher = new WorkLaneUiDispatcher(() => AppServiceProvider.Resolve<IUIDispatcher>()),
+            UiThreadId = Environment.CurrentManagedThreadId,
+            TraceSink = new WorkTraceLogSink(),
+            Lanes = lanes,
+        });
+
+        AppServiceProvider.Register<IThreadingRuntime>(runtime);
+        ThreadingBridge.InitializeOrchestration(runtime);
+        return runtime;
+    }
+
+    /// <summary>
+    /// WorkTrace → 日志（消息键 <c>threading.work.trace</c>；只写结构事实：车道/线程/耗时/结果/原因码）。
+    /// <para>Modules.Threading 不引日志库，故汇聚口由宿主实现（单一实现，不在各调用点散写）。</para>
+    /// </summary>
+    private sealed class WorkTraceLogSink : IWorkTraceSink
+    {
+        public void Write(in WorkTraceEntry entry)
+        {
+            FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("threading.work.trace", new
+            {
+                workId = entry.WorkId,
+                lane = entry.Lane.ToString(),
+                purpose = entry.Purpose,
+                affinity = entry.Affinity.ToString(),
+                cost = entry.Cost.ToString(),
+                generation = entry.Generation,
+                correlation = entry.CorrelationId,
+                queueMs = Math.Round(entry.QueueMs, 2),
+                runMs = Math.Round(entry.RunMs, 2),
+                outcome = entry.Outcome.ToString(),
+                reason = entry.Reason.ToCode(),
+                threadId = entry.ThreadId,
+                uiThreadId = entry.UiThreadId,
+                error = entry.Error,
+            });
+        }
     }
 }

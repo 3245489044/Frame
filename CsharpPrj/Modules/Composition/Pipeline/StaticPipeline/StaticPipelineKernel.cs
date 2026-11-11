@@ -70,15 +70,6 @@ namespace Modules.Pipeline.StaticPipeline
             return await RunAsync(blocks, names, enableTiming).ConfigureAwait(false);
         }
 
-        public static PipelineResult ExecutePrebuilt(
-            IReadOnlyList<IBlock> blocks,
-            string[] stepNames,
-            bool enableTiming)
-            => RunAsync(blocks, stepNames, enableTiming)
-                .ConfigureAwait(false)
-                .GetAwaiter()
-                .GetResult();
-
         private static async Task<PipelineResult> RunAsync(
             IReadOnlyList<IBlock> blocks,
             string[] stepNames,

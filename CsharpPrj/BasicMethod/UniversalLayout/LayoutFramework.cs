@@ -9,6 +9,23 @@ using UniversalLayoutMath;
 
 namespace UniversalLayoutFramework
 {
+    /// <summary>
+    /// 未接线框架组件标记（显式状态，不是空实现/Obsolete 壳）：
+    /// 类型仍可编译，但<b>没有任何生产链路调用它</b>，运行时行为不得据此推断。
+    /// <para>生产布局真源是 ECS <c>LayoutSystem</c>/<c>LayoutProjector</c>（比例 + 最小像素 + 物理投影），
+    /// 本命名空间下的 <see cref="LayoutEngine"/> 及其修复策略不参与任何一帧布局。</para>
+    /// <para>取证（工作树静态计数）：<c>git grep "UniversalLayoutFramework.LayoutEngine"</c> 仅命中
+    /// <c>Share/Composition/UniversalMiddleware/BusinessLogic.cs</c>（其自身经 <c>UniversalMiddlewareEntry.Layout</c> 暴露且零调用方）；
+    /// <c>git grep "\.Layout\.(Apply|Attach|Refresh|NotifyResize)("</c> = 0；测试工程引用 = 0。</para>
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface, Inherited = false)]
+    public sealed class UnwiredFrameworkComponentAttribute : Attribute
+    {
+        public UnwiredFrameworkComponentAttribute(string evidence) => Evidence = evidence;
+
+        /// <summary>未接线取证（静态计数/调用方说明）。</summary>
+        public string Evidence { get; }
+    }
 
     public class LayoutPosition
     {
@@ -253,6 +270,7 @@ namespace UniversalLayoutFramework
     }
 
 
+    [UnwiredFrameworkComponent("生产调用方 = 0；唯一消费方 SmartLayoutEngine 自身零调用方（见 UniversalMiddlewareEntry.Layout）")]
     public class PushRepairStrategy
     {
         private readonly ILayoutLogger? _logger;
@@ -376,6 +394,7 @@ namespace UniversalLayoutFramework
     }
 
 
+    [UnwiredFrameworkComponent("生产调用方 = 0（.Layout.Apply/Attach/Refresh/NotifyResize 命中数 = 0）；布局真源 = ECS LayoutSystem")]
     public class LayoutEngine
     {
         private readonly Dictionary<LayoutType, ILayoutStrategy> _strategies = new();
@@ -601,6 +620,7 @@ namespace UniversalLayoutFramework
     }
 
 
+    [UnwiredFrameworkComponent("仅用于构造未接线的 LayoutEngine；生产装配不走本 builder")]
     public class LayoutEngineBuilder
     {
         private readonly List<ILayoutStrategy> _strategies = new();

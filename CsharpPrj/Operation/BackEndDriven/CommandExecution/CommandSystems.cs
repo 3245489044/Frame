@@ -404,10 +404,14 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         // 命令级结果断言：提取 expectedContains（命令级元数据，非函数参数）——对函数返回文本做包含断言（结果级 fail-fast，
         // 解决「函数返回即 success 但业务未达标仍全绿」假阳性；区别于 assert text-contains 的控件文本断言，免依赖控件覆盖语义）。
         // 语义：空期望（恒真）拒绝、失配 SetFailure（同 AssertTextContains，防静默通过）。null=未提供，空串=提供但非法。
-        if (parameters.TryGetValue("expectedContains", out var ecRaw) && ecRaw != null)
+        // 期望判据解析单源（ExpectationSpec）：本命令只认 expectedContains（结果断言，无状态别名）。
+        // null = 未提供（不视为空期望）；提供但为空串 ⇒ 交结果断言按空期望拒绝。
+        if (parameters.ContainsKey("expectedContains"))
         {
-            expectedContains = ecRaw.ToString();
-            parameters.Remove("expectedContains");
+            if (ExpectationSpec.TryResolve(parameters, ExpectationSpec.ExecKeys, out var expectedValue))
+                expectedContains = expectedValue;
+            else
+                parameters.Remove("expectedContains");
         }
 
         // IEF+ D1：命令级结果断言 expect-json（极小文法：field=value / field!=value / field in (a,b)）——
@@ -453,12 +457,12 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             var actualOutput = result.Output?.ToString() ?? string.Empty;
             if (expectedContains != null)
             {
-                if (string.IsNullOrWhiteSpace(expectedContains))
+                if (ExpectationSpec.TryRejectEmpty(expectedContains, ExpectationSpec.ExecKeys, out var emptyExpectationError))
                 {
                     BackEndLog.Log("Command_Exec_ExpectedContains_Mismatch",
-                        new { function = target, expectedContains, actual = LogTextTruncation.TruncateForLog(actualOutput), note = "空期望恒真，拒绝静默通过" });
+                        new { function = target, expectedContains, actual = LogTextTruncation.TruncateForLog(actualOutput), note = emptyExpectationError });
                     // E9：断言失配不清空输出控件（保留证据）。
-                    SetFailure(entity, $"exec '{target}' 结果断言失败: expectedContains 为空（空期望恒真，拒绝静默通过）");
+                    SetFailure(entity, $"exec '{target}' 结果断言失败: {emptyExpectationError}");
                     return;
                 }
 
@@ -512,7 +516,7 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
     {
         error = string.Empty;
         var text = grammar?.Trim() ?? string.Empty;
-        if (text.Length == 0) { error = "空期望恒真，拒绝静默通过"; return false; }
+        if (text.Length == 0) { ExpectationSpec.TryRejectEmpty(string.Empty, ExpectationSpec.ExpectJsonKeys, out error); return false; }
 
         var m = Regex.Match(text, @"^(?<field>[A-Za-z0-9_.]+)\s*(?<op>!=|=|in)\s*(?<rhs>.+)$");
         if (!m.Success)

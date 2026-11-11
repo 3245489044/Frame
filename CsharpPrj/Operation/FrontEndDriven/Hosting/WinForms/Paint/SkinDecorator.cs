@@ -774,10 +774,11 @@ public static class SkinDecorator
             if (report.Details.Count > 0 && !probing
                 && Runtime.TryTakeSkippedReport(Environment.TickCount64, out var suppressed))
             {
+                var skippedText = string.Join(";", report.Details);
                 FrontEndDrivenLog.Log("SkinDecorator_skipped", new
                 {
                     material = session.Material?.MaterialId,
-                    skipped = string.Join(";", report.Details),
+                    skipped = skippedText,
                     suppressed,
                 });
             }
@@ -896,6 +897,8 @@ public static class SkinDecorator
         {
             SkinDiagnostics.RecordGap(SurfaceMaterialGap.Code(gap));
             var declaredCount = descriptor.SkinRefs is { Count: > 0 } refs ? refs.Count : 0;
+            var fallbackText = SurfaceMaterialGap.Describe(
+                gap, declaredCount, family?.MaterialSlot, descriptor.Name, SkinMaterialCatalog.Count);
             FrontEndDrivenLog.Log("SkinDecorator_material_unresolved", new
             {
                 type = control.GetType().Name,
@@ -908,8 +911,7 @@ public static class SkinDecorator
                 catalogKey = descriptor.Name,
                 catalogMiss = SurfaceMaterialGap.Code(gap),
                 catalogEntries = SkinMaterialCatalog.Count,
-                fallback = SurfaceMaterialGap.Describe(
-                    gap, declaredCount, family?.MaterialSlot, descriptor.Name, SkinMaterialCatalog.Count),
+                fallback = fallbackText,
             });
         }
 

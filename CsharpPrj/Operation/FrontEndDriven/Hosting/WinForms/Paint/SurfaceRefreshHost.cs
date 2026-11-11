@@ -560,7 +560,7 @@ internal sealed class SurfaceRefreshHost
             _sink,
             options: new RefreshSchedulerOptions { TickMs = 1000 },
             diagnostics: (name, data) => FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log(
-                "surface.refresh", new { name, data }));
+                "surface.refresh", new { name, data, error = (string?)null }));
         service.RegisterRenderer(_renderer);
         service.RegisterSource(new RefreshDescriptor("surface-light", "surface-light"), _lightSource);
         service.RegisterSource(new RefreshDescriptor("surface-layout", "surface-layout"), _layoutSource);
@@ -741,7 +741,7 @@ internal sealed class SurfaceRefreshHost
         catch (Exception ex)
         {
             FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log(
-                "surface.refresh", new { name = "pointer-kick", error = ex.GetType().Name });
+                "surface.refresh", new { name = "pointer-kick", data = (object?)null, error = ex.GetType().Name });
         }
         finally
         {
@@ -781,11 +781,17 @@ internal sealed class SurfaceRefreshHost
     private void EmitCycleTiming(RefreshCycleResult result, IReadOnlyCollection<string>? scopes, long cycleStarted)
     {
         var renderer = _renderer;
+        // 触发描述先算出来：写成 `trigger = DescribeTrigger(scopes, result.Outcome)` 时，
+        // Check-LogMessages 的检查 7 按逗号切字段、不识别嵌套调用，会把内层 `result` 当成额外实参。
+        var trigger = DescribeTrigger(scopes, result.Outcome);
+        // lateDelivered / lateDropped 是方案 A 的两个证据计数（累计值）：前者持续增长 = 慢速下仍在出帧；
+        // 后者 = 落后边界真的被触发过。注意：载荷对象内**不写注释**——检查 7 按「逗号后紧跟标识符」
+        // 取字段，注释行会把紧随其后的字段（此处是 lateDelivered）整条漏掉，从而误报「占位符未提供」。
         FrontEndDrivenLog.Log("frame.pipeline.timing", new
         {
             window = _windowId,
             frame = renderer.LastGeneration,
-            trigger = DescribeTrigger(scopes, result.Outcome),
+            trigger,
             gatherMs = Math.Round(renderer.LastGatherMs, 2),
             composeMs = Math.Round(renderer.LastComposeMs, 2),
             emitMs = Math.Round(renderer.LastEmitMs, 2),
@@ -793,8 +799,6 @@ internal sealed class SurfaceRefreshHost
             cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
             cards = renderer.LastCards,
             pointerPublishes = PointerPublishCount,
-            // 方案 A 的两个证据计数（累计值）：迟到交付 / 因超落后上限被丢。
-            // 前者持续增长 = 慢速下仍有出帧；后者 = 落后边界真的被触发过。
             lateDelivered = renderer.LateDelivered,
             lateDropped = renderer.LateDroppedByCap,
         });

@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
-    <ModuleRule_Rule Include="只依赖 SurfacePaint.Contracts/Share.Conversation/Plate.Surface/Plate.Mathematics (Raster 已并入 Raster/) 与 BCL；禁依赖 Operation/Presentation/Strategy" />
+    <ModuleRule_Rule Include="只依赖 SurfacePaint.Contracts/Share.Conversation/Plate.Surface/Plate.Mathematics/Modules 基础内核（Concurrency/Observe/FunctionFieldKernel）与 BCL；禁依赖 Operation/Presentation/Strategy" />
     <ModuleRule_Rule Include="只吃 Graphics/Bitmap/Image/Rectangle(F)/已解析材质/令牌；禁 Control/Form/Timer/消息循环" />
     <ModuleRule_Rule Include="宿主能力（视口/背后快照/运行时光/引擎/日志）一律经 Hosting 端口注入；禁读前端静态单例" />
     <ModuleRule_Rule Include="像素算法逐位稳定：同参数输出必须与迁移前实现完全一致" />
@@ -33,6 +33,8 @@
     <ProjectReference Include="$(Proj_Share_Conversation)" />
     <!-- U-3 瞬态预算（BCL-only 内核，Modules L1）：只读预算状态，不引入 Strategy。 -->
     <ProjectReference Include="$(Proj_Concurrency)" />
+    <!-- 通用发射闸（Observe/Emission）：降级日志的 once/fold/change 策略单源，供帧泵与刷新渲染器共用。 -->
+    <ProjectReference Include="$(Proj_Observe)" />
     <!-- 函数化场内核（Modules\Frameworks\FunctionFieldKernel，L1、BCL-only）：背景场 IBackdropField 的稀疏后端。
          真源即该 Modules 工程目录；Share → Modules 属放行方向，不触发 LB0001 / Share 出口规则。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FunctionFieldKernel)" />

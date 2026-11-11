@@ -255,27 +255,18 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
                 parameters[kvp.Key] = kvp.Value;
         }
 
-        if (parameters.TryGetValue("expectedContains", out var ec) && ec != null)
+        // 判据解析单源（ExpectationSpec）：别名优先级 + 命中键从入参移除（自身回显不参与恒真判据）。
+        ExpectationSpec.TryResolve(parameters, ExpectationSpec.WaitUntilKeys, out expectedContains);
+        if (ExpectationSpec.TryRejectEmpty(expectedContains, ExpectationSpec.WaitUntilKeys, out var expectationError))
         {
-            expectedContains = ec.ToString() ?? string.Empty;
-            parameters.Remove("expectedContains");
-        }
-        else if (parameters.TryGetValue("contains", out var c) && c != null)
-        {
-            expectedContains = c.ToString() ?? string.Empty;
-            parameters.Remove("contains");
-        }
-
-        if (string.IsNullOrWhiteSpace(expectedContains))
-        {
-            error = "缺少 expectedContains（空期望恒真，拒绝静默通过）";
+            error = expectationError;
             return false;
         }
 
         // 恒真判据守卫（结构事实）：期望词命中探针名/入参回显 ⇒ 0 轮必然命中，不是等待而是回显。
         if (ProbeEchoGuard.IsTautological(expectedContains, probe, parameters))
         {
-            error = $"expectedContains '{expectedContains}' 命中探针输入回显（恒真判据），请改用状态判据/expectedStatus";
+            error = $"期望词 '{expectedContains}' 命中探针输入回显（恒真判据）：请改用 expectedStatus 指向结果状态词（如 active=false / Completed）";
             return false;
         }
 

@@ -495,13 +495,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     {
         var reason = (deadline.Canceled ? CanceledReason : DeadlineExceededReason)
                      + ":" + (deadline.ExpiredPhase ?? "unknown");
-        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-            "surface.frame.degraded",
-            new
-            {
-                reason,
-                content = SlotKey,
-            });
+        // 降级发射单源：与帧泵共用 5s 折叠 + .repeat 计次，禁止此处再写一份逐拍不折叠的同义行。
+        Share.SurfacePaint.Compat.SurfaceDegradationLog.Write(reason, SlotKey);
         return RefreshArtifact.Unchanged(_lastFingerprint ?? reason, "0");
     }
 

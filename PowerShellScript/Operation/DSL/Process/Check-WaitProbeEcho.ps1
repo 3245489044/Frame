@@ -9,9 +9,11 @@
     不是等待而是回显（CLI-06 假绿事故的稳定成因）。
 
     判据：
-      E1 wait-until 必须声明 expectedContains/contains（空期望恒真）
-      E2 expectedContains 不得等于探针 target，也不得等于任一 value= 段/具名参数值
+      E1 wait-until 必须声明 expectedContains/contains/expectedStatus（空期望恒真）
+      E2 expectedContains/expectedStatus 不得等于探针 target，也不得等于任一 value= 段/具名参数值
       E3 负对照(-NegativeControl)：合成 22:47 #30 样本必须判红（判据不许失效）
+      W4 脚本使用的期望键必须 ∈ ScriptCommand 属性 ∩ MetaCommandExtensions 映射（可传输性；
+         键集从源码提取，禁手写第二份）——防「门禁绿、运行红」
 
     模式：默认报告；-Check 违规 → 退出码 1。只读，不写任何文件。
 #>
@@ -33,10 +35,60 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 $script:violations = [System.Collections.Generic.List[object]]::new()
 
 $reserved = @(
-    'action', 'target', 'value', 'expectedContains', 'contains', 'output',
+    'action', 'target', 'value', 'expectedContains', 'contains', 'expectedStatus', 'output',
     'timeout', 'interval', 'failWhen', 'failContains', 'template', 'title',
     'note', 'description', 'critical', 'style'
 )
+
+# W4：脚本「可写」的期望键必须 ⊆ 运行期「可传输」键。
+# 键集从源码提取（ScriptCommand 属性 + MetaCommandExtensions 映射的交集），禁在此手写第二份白名单；
+# 否则 B1 类缺陷（门禁绿、运行红）会复发。
+$script:expectationAliases = @('expectedContains', 'contains', 'expectedStatus')
+$script:carriedExpectationKeys = @()
+$script:carryKeySetSource = '(未解析)'
+
+function Get-CarriedExpectationKeys {
+    param([string]$root)
+
+    $scriptCommandPath = Join-Path $root 'Projects\FileDriven\FileDriven.Utilities\ScriptRunner\Core\Models\ScriptCommand.cs'
+    $metaCommandPath = Join-Path $root 'Projects\FileDriven\FileDriven.Utilities\ScriptRunner\Core\Models\MetaCommandExtensions.cs'
+    $script:carryKeySetSource = "$scriptCommandPath ∩ $metaCommandPath"
+
+    if (-not (Test-Path -LiteralPath $scriptCommandPath) -or -not (Test-Path -LiteralPath $metaCommandPath)) {
+        return @()
+    }
+
+    $declared = [System.Collections.Generic.List[string]]::new()
+    $modelText = Get-Content -LiteralPath $scriptCommandPath -Raw -Encoding UTF8
+    foreach ($m in [regex]::Matches($modelText, 'JsonPropertyName\("(?<k>[^"]+)"\)')) {
+        $declared.Add($m.Groups['k'].Value)
+    }
+
+    $mapped = [System.Collections.Generic.List[string]]::new()
+    $mapText = Get-Content -LiteralPath $metaCommandPath -Raw -Encoding UTF8
+    foreach ($m in [regex]::Matches($mapText, 'parameters\["(?<k>[^"]+)"\]')) {
+        $mapped.Add($m.Groups['k'].Value)
+    }
+
+    $keys = @()
+    foreach ($k in $script:expectationAliases) {
+        if (($declared -contains $k) -and ($mapped -contains $k)) { $keys += $k }
+    }
+    return $keys
+}
+
+function Test-CarryReachability([object]$cmd, [string]$label) {
+    foreach ($k in $script:expectationAliases) {
+        if ($cmd.PSObject.Properties.Name -notcontains $k) { continue }
+        if ($script:carriedExpectationKeys -notcontains $k) {
+            $script:violations.Add([pscustomobject]@{
+                Kind   = 'unreachable-key'
+                File   = $label
+                Detail = ("脚本使用 '{0}'，但运行期不可传输（可传输: {1}）⇒ 门禁绿、运行红" -f $k, (($script:carriedExpectationKeys -join '/') -replace '^$', '<空>'))
+            })
+        }
+    }
+}
 
 function Get-ProbeArgValues([object]$cmd) {
     $values = [System.Collections.Generic.List[string]]::new()
@@ -63,15 +115,19 @@ function Get-ProbeArgValues([object]$cmd) {
 }
 
 function Test-WaitCommand([object]$cmd, [string]$label) {
+    # W4 先判可达性：不可传输的键即使写法正确，运行期也收不到（E1/E2）。
+    Test-CarryReachability $cmd $label
+
     $expected = if ($cmd.expectedContains) { [string]$cmd.expectedContains }
                 elseif ($cmd.contains) { [string]$cmd.contains }
+                elseif ($cmd.expectedStatus) { [string]$cmd.expectedStatus }
                 else { '' }
 
     if ([string]::IsNullOrWhiteSpace($expected)) {
         $script:violations.Add([pscustomobject]@{
             Kind   = 'missing-expected'
             File   = $label
-            Detail = 'wait-until 缺 expectedContains/contains（空期望恒真）'
+            Detail = 'wait-until 缺 expectedContains/contains/expectedStatus（空期望恒真）'
         })
         return
     }
@@ -94,6 +150,16 @@ if (-not (Test-Path -LiteralPath $scanRoot)) {
     Write-Host "[WaitProbeEcho] 扫描面不存在: $scanRoot"
     if ($Check) { exit 1 }
     exit 0
+}
+
+# W4 正对照：键集为空 ⇒ 解析面坍缩，必须先判红（否则 W4 恒真放行）。
+$script:carriedExpectationKeys = @(Get-CarriedExpectationKeys -root $Root)
+if ($script:carriedExpectationKeys.Count -eq 0) {
+    $script:violations.Add([pscustomobject]@{
+        Kind   = 'carry-key-set-empty'
+        File   = $script:carryKeySetSource
+        Detail = '可传输期望键集合解析为空（ScriptCommand/MetaCommandExtensions 未命中）⇒ W4 判据失效'
+    })
 }
 
 $files = Get-ChildItem -LiteralPath $scanRoot -Recurse -File -Filter '*.json'
@@ -133,6 +199,35 @@ if ($NegativeControl) {
         exit 1
     }
     $script:violations.RemoveAt($script:violations.Count - 1)
+
+    # W4 负对照：JSON 路径不可传输的别名（contains）必须判红（防「写法正确但通道不存在」再次假绿）。
+    $beforeFoo = $script:violations.Count
+    $syntheticFoo = [pscustomobject]@{
+        action   = 'wait-until'
+        target   = 'AgentUi_TaskPoolGetStatus'
+        value    = 'taskKey=tp_hist_read_child'
+        contains = 'active=false'
+    }
+    Test-WaitCommand $syntheticFoo '<negative-control:w4-unreachable>'
+    if ($script:violations.Count -eq $beforeFoo) {
+        Write-Host '[WaitProbeEcho] W4 负对照未判红 ⇒ 可达性判据失效'
+        exit 1
+    }
+    $script:violations.RemoveAt($script:violations.Count - 1)
+
+    # W4 正对照：可传输键（expectedStatus）不得被判为不可达。
+    $beforeStatus = $script:violations.Count
+    $syntheticStatus = [pscustomobject]@{
+        action         = 'wait-until'
+        target         = 'AgentUi_TaskPoolGetStatus'
+        value          = 'taskKey=tp_hist_read_child'
+        expectedStatus = 'active=false'
+    }
+    Test-WaitCommand $syntheticStatus '<positive-control:w4-carried>'
+    if ($script:violations.Count -ne $beforeStatus) {
+        Write-Host '[WaitProbeEcho] W4 正对照被判红 ⇒ 可达性判据把合法键误杀'
+        exit 1
+    }
 }
 
 $count = $script:violations.Count

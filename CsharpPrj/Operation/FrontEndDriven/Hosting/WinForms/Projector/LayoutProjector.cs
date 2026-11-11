@@ -44,6 +44,15 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     // 首显回归取证 D4/D5（一次性）：每个 scope 只在前两次投影调用逐实体采样，避免逐帧刷屏。
     private readonly Dictionary<string, int> _diagProjectCalls = new(StringComparer.OrdinalIgnoreCase);
 
+    // 同一几何/基准的 skipped 行只落一次：pass=2 的全量确认趟不再逐控件复读。
+    private readonly HashSet<string> _skippedProjectLogged = new(StringComparer.OrdinalIgnoreCase);
+
+    // 分割条同一结算签名只落一次：两遍投影不再各打一条同参行。
+    private readonly HashSet<string> _splitterLogged = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string DisplayName(Control control)
+        => string.IsNullOrEmpty(control.Name) ? "<unnamed>" : control.Name;
+
     /// <summary>最近一次投影度量（诊断/取证：遍数、目标数、实际变更数、是否收敛）。</summary>
     internal LayoutProjectionStats LastProjectionStats { get; private set; } = LayoutProjectionStats.Empty;
 
@@ -192,22 +201,28 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             {
                 if (diag && diagBudget-- > 0)
                 {
-                    FrontEndDrivenLog.Log("LayoutFirstShow_project", new
+                    var marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
+                        ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>";
+                    var physical = $"{control.Left},{control.Top},{control.Width},{control.Height}";
+                    var skipKey = $"{scope}|{DisplayName(control)}|{relX},{relY},{cl.Width},{cl.Height}|{marker}|{physical}";
+                    if (_skippedProjectLogged.Add(skipKey))
                     {
-                        scope,
-                        call,
-                        pass,
-                        control = control.Name ?? "<unnamed>",
-                        ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
-                        rel = $"{relX},{relY},{cl.Width},{cl.Height}",
-                        marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
-                            ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>",
-                        skipped = true,
-                        physical = $"{control.Left},{control.Top},{control.Width},{control.Height}",
-                        relBasis = $"ecsParentOrigin={originX},{originY}",
-                        ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs1) ? bs1.DeviceDpi : 0)}",
-                        physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
-                    });
+                        FrontEndDrivenLog.Log("LayoutFirstShow_project", new
+                        {
+                            scope,
+                            call,
+                            pass,
+                            control = DisplayName(control),
+                            ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
+                            rel = $"{relX},{relY},{cl.Width},{cl.Height}",
+                            marker,
+                            skipped = true,
+                            physical,
+                            relBasis = $"ecsParentOrigin={originX},{originY}",
+                            ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs1) ? bs1.DeviceDpi : 0)}",
+                            physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
+                        });
+                    }
                 }
                 continue;
             }
@@ -219,7 +234,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                     scope,
                     call,
                     pass,
-                    control = control.Name ?? "<unnamed>",
+                    control = DisplayName(control),
                     ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
                     rel = $"{relX},{relY},{cl.Width},{cl.Height}",
                     marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
@@ -281,16 +296,21 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             if (diag && diagBudget-- > 0)
             {
                 // 首显回归取证 D5（一次性，Info 级）：分割条距离用什么基准结算，物理宽与 ECS 宽是否已收敛。
-                FrontEndDrivenLog.Log("LayoutFirstShow_splitter", new
+                var physicalDistance = _adapter.GetSplitterDistance(sc);
+                var splitterKey = $"{scope}|{DisplayName(sc)}|{ratio.Ratio}|{cl.Width}x{cl.Height}|{physicalWidth}x{physicalHeight}|{distance}|{physicalDistance}";
+                if (_splitterLogged.Add(splitterKey))
                 {
-                    scope,
-                    control = sc.Name ?? "<unnamed>",
-                    ratio = ratio.Ratio,
-                    ecsWidth = cl.Width,
-                    physicalWidth,
-                    distance,
-                    physicalDistance = _adapter.GetSplitterDistance(sc),
-                });
+                    FrontEndDrivenLog.Log("LayoutFirstShow_splitter", new
+                    {
+                        scope,
+                        control = DisplayName(sc),
+                        ratio = ratio.Ratio,
+                        ecsWidth = cl.Width,
+                        physicalWidth,
+                        distance,
+                        physicalDistance,
+                    });
+                }
             }
             if (Math.Abs(_adapter.GetSplitterDistance(sc) - distance) <= 1)
                 continue;

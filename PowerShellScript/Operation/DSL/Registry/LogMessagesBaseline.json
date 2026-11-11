@@ -1,9 +1,3181 @@
 {
-  "version": "1.0",
-  "updated": "2026-10-17",
+  "version": "2.0",
+  "updated": "2026-11-11",
   "counts": {
     "dynamic": 0,
-    "unregistered": 90,
-    "orphans": 58
-  }
+    "unregistered": 262,
+    "orphans": 133
+  },
+  "meta": {
+    "batchKey": "scope-964760DB7739",
+    "updatedAt": "2026-11-11T19:29:10.6919837+08:00",
+    "previousCounts": {
+      "dynamic": 0,
+      "unregistered": 90,
+      "orphans": 58
+    },
+    "approval": null
+  },
+  "entries": [
+    {
+      "id": "AdmissionConfig_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Governance/LimitHosting.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AdmissionGate_configured",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Governance/LimitHosting.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentApiComposition_unimplemented_intents",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Entry/AgentApiComposition.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentCost_bootstrap_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Cost/AgentCostHosting.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentEntryForward_entry_failed",
+      "kind": "unregistered",
+      "owner": "Agent.McpRegistryHost",
+      "file": "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tracks/AgentEntryForward.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.McpRegistryHost 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentEntryForward_response_unparsable",
+      "kind": "unregistered",
+      "owner": "Agent.McpRegistryHost",
+      "file": "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tracks/AgentEntryForward.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.McpRegistryHost 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentRunner_RunInternalAsync_eval_undecided",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Decision/DecisionPoint.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_attach_edge",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCardAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_deferred",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCardAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_edges",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCardAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_edges_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneEdgeSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_edges_read_truncated",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneEdgeSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCardAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_flushed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCardAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_CardBridge_layout_unknown",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCardAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_Command_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneCommandPump.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_LayoutFallback",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentUiSceneBridge.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_Publish_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentUiScenePublisher.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentScene_SelectionPublish_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentUiScenePublisher.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentUiHost_view_default_undeclared",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Host/AgentUiHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentUiLibraryTaskPool_graph_guard_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/TaskPool/AgentUiLibraryTaskPool.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentUiLibraryTaskPool_subagent_derive_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/TaskPool/AgentUiLibraryTaskPool.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentUiLibraryTaskPool_subagent_derive_miss",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/TaskPool/AgentUiLibraryTaskPool.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Attribution_endpoint_namespace_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Attribution/AttributionOpsFunctions.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "capability_dropped",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Creation/ControlCreateSystem.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CapabilityForge_execute_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Agents/Capability/CapabilityForgeFunctions.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ClineAgentToolCatalog_unavailable",
+      "kind": "unregistered",
+      "owner": "Agent.McpRegistryHost",
+      "file": "Projects/Plug/Agent/src/Agent.McpRegistryHost/Faces/ClineAgentToolCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.McpRegistryHost 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CollabChannel_delivery_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Collaboration/Message/TransferAgentChannel.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CollabChannel_publish_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Collaboration/Message/TransferAgentChannel.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Assert_OpenForms",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Assert_SkinBinding",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Assert_SkinChannel",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Assert_SkinPixels",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Assert_SkinRegion",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Await_Success",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/AwaitValueSystem.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Discover_Found",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Exec_ExpectJson_Match",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Exec_ExpectJson_Mismatch",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_List",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_List_Item",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Look",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_PointerMove",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/PointerMoveSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Command_Show",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CommandInputPort_ExecuteSingle_workflow_failed",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandInputPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CommandInputPort_ExecuteSingle_workflow_timeout",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandInputPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CommandInputPort_fail_fast_on_scope_error",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandInputPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CompositeValueWriter_SetValue_no_supported_writer",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/CompositeValueWriter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConfigLoadRender_Exception",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConfigLoadRender_IdempotentSkip",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConfigLoadRender_NoContentHostReadOnly",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_assembled",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_delegate_deadletter",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Collaboration/Wiring/DelegationEntry.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_delegate_snapshot_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Collaboration/Wiring/DelegationEntry.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_delegate_usage_unknown",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Collaboration/Wiring/DelegationEntry.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_eventlog_append_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/TransferContextEventLog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_eventlog_load_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/TransferContextEventLog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_keepalive_replay_skipped",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_keepalive_tick",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_keepalive_tick_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/GeometryRuntimeAdapters.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_report_exported",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_report_persist_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_toolface_applied",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_toolface_freeze_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_toolface_freeze_skipped",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_toolface_observed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ContextGeometry_toolface_violation",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ControlRegistryAwareFinder_EntityTreeNotReady_fallback_treewalk",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ControlRegistryAwareFinder_FindByName_not_found_in_entity",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ControlRegistryAwareFinder_FindByName_not_found_under_root",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ControlRegistryAwareFinder_FindInForm_not_found_in_entity_tree",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ControlStaticData_dropped_no_applier",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationCanon_emit_rejected",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/ConversationCanonService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationCanon_userText_unavailable",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/ConversationCanonGatherModule.Write.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationRenderer_AttachClassification_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/ObservabilityAttachClassification.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationRenderer_AttachClassification_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/ObservabilityAttachClassification.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationTree_catalog_unattached",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/ConversationTreeProjection.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_AiPayload_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Orchestration/ConversationViewService.Overlay.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_history_rejected",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Orchestration/ConversationViewService.Selection.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_lens_rejected",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Orchestration/ConversationViewService.Selection.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_NodesAnchor_empty",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Orchestration/ConversationViewService.View.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_PageDirUnknown",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Conversation/AgentUiLibraryConversation.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_PromptSurface_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/PromptSurfaceResolver.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ConversationView_TemplateSet_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/ConversationTemplates.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "cost_action_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Cost/CostRuntimeHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "CsgEntryPoint_CollectComponentData_missing_ControlInfoComponent",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/CsgEntryPoint.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Ct_absent",
+      "kind": "unregistered",
+      "owner": "Environment/CentralTest",
+      "file": "Environment/CentralTest/Frame/CSharpTest/Share.Tsets/PlaceholderFramework.Tests/LogChannelContractTests.cs",
+      "line": 0,
+      "exitCondition": "登记进 Environment/CentralTest 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Ct_dbg_fold",
+      "kind": "unregistered",
+      "owner": "Environment/CentralTest",
+      "file": "Environment/CentralTest/Frame/CSharpTest/Share.Tsets/PlaceholderFramework.Tests/LogChannelContractTests.cs",
+      "line": 0,
+      "exitCondition": "登记进 Environment/CentralTest 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Ct_dbg_per_card",
+      "kind": "unregistered",
+      "owner": "Environment/CentralTest",
+      "file": "Environment/CentralTest/Frame/CSharpTest/Share.Tsets/PlaceholderFramework.Tests/LogChannelContractTests.cs",
+      "line": 0,
+      "exitCondition": "登记进 Environment/CentralTest 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "DbBatchDeleted",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Batch/AgentUiLibraryBatch.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "DbPage_RecordSave",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Batch/AgentUiLibraryBatch.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "DbPage_RecordSave_read_port_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Batch/AgentUiLibraryBatch.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "DEBUG",
+      "kind": "unregistered",
+      "owner": "Share/Composition",
+      "file": "Frame/CsharpPrj/Share/Composition/PlaceholderFramework/Handlers/ModuleLog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Share/Composition 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "DeclarationLayout_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Axioms",
+      "file": "Projects/Plug/Agent/src/Agent.Axioms/Infrastructure/DeclarationLayoutSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Axioms 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsEventBus_Dispatch_completion_consumed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsEventBus_Dispatch_failure_status_landed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsEventBus_Dispatch_failure_status_unlanded",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsEventBus_Dispatch_output_retried",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsInputPort_ApplyDataChange_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/EcsInputPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsStateAccessor_PublishValueChange_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsStateAccessor_SetValue_coalesced",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EcsStateAccessor_SetValue_no_control",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EntityTreeService_FindEntityByName_found",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Services/EntityTreeService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EventBindingInitializer_skipped",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Lifecycle/EventBindingInitializer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "EventPlatformExecutor_PlatformUnavailable",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/EventPlatformExecutor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "FailureSignals_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Cline/Cline/Transport/FailureSignals.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "FailureSignals_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Cline/Cline/Transport/FailureSignals.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "FontFallback",
+      "kind": "unregistered",
+      "owner": "Share/Frameworks",
+      "file": "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SurfaceFontResolver.cs",
+      "line": 0,
+      "exitCondition": "登记进 Share/Frameworks 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "FrameSelectorLoader_declaration_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Gather/Stream/StreamFrameSelectorLoader.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "FrontEndDrivenEventBindingLogger_FlattenData_skip",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Diagnostics/FrontEndDrivenEventBindingLogger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "FunctionLibraryLoader_optional_failed",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Initial/FrameworkInitializer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_actors_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_feed_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_messages_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_port_context_absent",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_port_context_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_runtime_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryBoardReadModel_runtime_source_fallback",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/HistoryBoardReadModelProjector.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryLoopCatalog_empty_policy_fallback",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Declarations/HistoryLoopCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryTaskStateRules_empty",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/HistoryTaskStateRules.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryTaskStateRules_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/HistoryTaskStateRules.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryTaskStateRules_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/HistoryTaskStateRules.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HistoryTaskStateRules_root_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/HistoryTaskStateRules.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HostBindingRegistrar_Override",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/BootHostBindingRegistrar.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HostMountService_AdapterMissing",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "HostMountService_AddControlFailed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InitCommandExecutor_error",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InitCommandExecutor_function_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InitCommandExecutor_output_no_accessor",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InitCommandExecutor_output_skipped",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InitCommandExecutor_workflow_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InitCommandGate_replay_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandGate.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "InputCapturePort_SubscribeValueChanged_unsupported",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/InputCapturePort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "IoC_WriteOutput_NoFormFound",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/IoC/EventBinder.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "JsonPreprocessor_pipeline_null_data",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.JsonRefer/GraphKeyFrame/GraphKeyFrameUsings.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "JsonPreprocessor_pipeline_type_error",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.JsonRefer/GraphKeyFrame/GraphKeyFrameUsings.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "JsonPreprocessor_pipeline_type_mismatch",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.JsonRefer/GraphKeyFrame/GraphKeyFrameUsings.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "keyspace.diagnostic",
+      "kind": "unregistered",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/Model/KeySpace/Adapters/KeySetParse.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/WorkFlowMethod 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "LayoutSubsystem_basis_drift_in_reflow",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutSubsystem.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "LevelingResourcesUnreachable",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Leveling/AgentLevelingRuntime.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "LevelingWriteWithoutScope",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Leveling/AgentLevelingRuntime.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "LogHtmlViewSink_append_not_applied",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/LogHtmlViewSink.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "LoopConfigHotReload_invalid_loop_scope",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Common/LoopConfigHotReload.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "MainForm_OnLoad_aborted",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "MainForm_restore_bounds_skipped",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "McpFoldProvider_tools_unavailable",
+      "kind": "unregistered",
+      "owner": "Agent.McpRegistryHost",
+      "file": "Projects/Plug/Agent/src/Agent.McpRegistryHost/Clients/McpFoldProviderBase.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.McpRegistryHost 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "MountProvenance_derive_product_undeclared",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Declaration/ProvenanceMountPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "NodePanel3D_SurfaceDecision",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/ConversationPageRenderer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ObservabilityFrameShaping_load_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Gather/ObservabilityFrameShaping.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ObservabilityFrameShaping_unavailable",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Gather/ObservabilityFrameShaping.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ObservabilityMessageSource_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Context/ObservabilityMessageSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ObservabilityMessageSource_not_adopted",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Context/ObservabilityMessageSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ObservabilityMessageSource_shaping_unavailable",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Context/ObservabilityMessageSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "PipelineEntry_LoadConfig_showForm_deprecated",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Pipeline/PipelineEntry.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "PipelineEntry_ShowFormInternal_Error",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Pipeline/PipelineEntry.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "PipelineEntry_ShowFormInternal_PostedOnUiThread",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Pipeline/PipelineEntry.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "plan_orphan_visible",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Ports/TaskPoolConcurrencyPlanPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "PortContextAssembly_registered",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Session/PortContextAssembly.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "PresentationDeclaration_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/PresentationDeclarationCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "prompt.history_derived",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/PromptSurfaceResolver.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "prompt.history_derived_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/PromptSurfaceResolver.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "prompt.history_snapshot",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Prompts/PromptFrameworkFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "prompt.history_snapshot_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Prompts/PromptFrameworkFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "prompt.history_snapshot_key_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Prompts/PromptFrameworkFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "PromptFrameworkFunction_task_key_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Prompts/PromptFrameworkFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_backfill_cancelled",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_backfill_completed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_backfill_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_backfill_failure_row_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_backfill_truncated",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_cursor_persist_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_cursor_restore_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReactiveTrigger_cursor_restored",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "readmodel_declaration_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Projection/AgentReadModelBootstrap.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ReconcileVerdictEmitFailed",
+      "kind": "unregistered",
+      "owner": "Operation/ReconcileDriven",
+      "file": "Frame/CsharpPrj/Operation/ReconcileDriven/Host/ReconcileStage.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/ReconcileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RenderDeclaration_label_undeclared",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/RenderDeclarationCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RenderDeclarationGather_bind_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/RenderDeclarationGatherModule.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RenderDeclarationGather_surface_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/RenderDeclarationGatherModule.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RenderSurfaceGather_closed_with_issues",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/RenderSurfaceGatherModule.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ResourceDiscoveryPipeline_discover_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Discovery/ResourceDiscoveryPipeline.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ResourceDiscoveryService_assess_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/ResourceDiscoveryService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ResourceDiscoveryService_discover_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/ResourceDiscoveryService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ResourceDiscoveryService_resolve_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/ResourceDiscoveryService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Response_turn_stage_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Kernel/AgentTurnPipeline.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RoundMessageSettlement_NoFrame",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/History/RoundMessageSettlement.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RoutingStandardCatalog_rejected",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Routing/RoutingStandardCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RunBoundary_calls_open",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Loops/AgentStageFixedLayer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RunBoundary_calls_unbound",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Loops/AgentStageFixedLayer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RunBoundary_round_body_orphaned",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Loops/AgentStageFixedLayer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RunBoundary_run_calls_settle_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Loops/AgentRunner.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RunBoundary_run_calls_settled",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Loops/AgentRunner.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "RunJson_flag_unknown_op_fallback",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Connection/Handlers/FlagHandlers.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SceneProjectionFamily_class_mismatch",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneNodeBuilder.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SceneProjectionFamily_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/SceneProjectionFamily.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ScopeLifecycleAdapter_lifecycle_hook_error",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ScopeLifecycleAdapter_render_host_closed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SessionMessageSource_coordinate_unresolved",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Context/SessionMessageSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SessionMessageSource_partial_rejected",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Context/SessionMessageSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SessionMessageSource_role_unrecognized",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Context/SessionMessageSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SignalOpsFunctions_flush",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Signal/SignalOpsFunctions.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SingleStep_invalid_retry",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/SubAgent/SingleStep/SingleStepDispatcher.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SkConversationFoldOperator_chat_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Signal/SkConversationFoldOperator.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SkinAppearance_ContractViolation",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SkinDecorator_backdrop_snapshot_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsBackdropSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SkinDecorator_doublebuffer_unavailable",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsSurfaceHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "StateResponse_transfer_publish",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/StateResponseFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "StateResponseFunction_governance_switch_strategy",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/StateResponseFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "StateResponseFunction_governance_terminated",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/StateResponseFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "StateResponseFunction_token_blocked",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/StateResponseFunction.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "StorageBundleLevelingNotEnforced",
+      "kind": "unregistered",
+      "owner": "Agent.Launcher",
+      "file": "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/AgentStorageBundle.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Launcher 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "StrategyDecisionSource_resolve_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Response/StrategyDecisionSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceDescriptorSource_unbound",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceDescriptorSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceRenderHost_declarations_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceRenderHost_emit_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceRenderHost_winforms_skin_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceThemeBinding_glass_skipped",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceThemeBinding.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceThemeBinding_push_retry_exhausted",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceThemeBinding.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "SurfaceThemeBinding_push_retry_settled",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceThemeBinding.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "test_integration_log",
+      "kind": "unregistered",
+      "owner": "Environment/CentralTest",
+      "file": "Environment/CentralTest/Frame/CSharpTest/Operation.Tests/WdUI.Tests/WdUIIntegrationTestWindow.cs",
+      "line": 0,
+      "exitCondition": "登记进 Environment/CentralTest 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "TestLogger",
+      "kind": "unregistered",
+      "owner": "Environment/CentralTest",
+      "file": "Environment/CentralTest/Frame/CSharpTest/BasicMethod.Tests/Pipeline.Tests/Core/PipelineExtensionsTests.cs",
+      "line": 0,
+      "exitCondition": "登记进 Environment/CentralTest 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "TransferQueryScanTruncated",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Transfer/TransferKeyStore.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "Ui_HtmlText_nonScalar",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/HtmlText.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ui.activity_clock.start",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ui.activity_clock.stop",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ui.activity_clock.tick_failed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ui.drag.begin",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ui.drag.cancel",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ui.drag.end",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiDispatcher_dispatch_slow",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Utils/UiDispatcherCore.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiJsonAssist",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Registration/UiJsonAssistLibrary.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_format_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/AgentUiDeclarationProvider.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_label_override_unavailable",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/AgentUiDeclarationProvider.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_required_const_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/AgentUiDeclarationProvider.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_resource_unusable",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/AgentUiDeclarationProvider.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_undeclared_class",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/UiLocCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_undeclared_const",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/UiLocCatalog.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiLoc_undeclared_text",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/AgentUiDeclarationProvider.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonLocTable_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/UiReasonLocTable.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonLocTable_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/UiReasonLocTable.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonLocTable_root_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/UiReasonLocTable.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonMap_empty",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/UiReasonMap.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonMap_invalid",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/UiReasonMap.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonMap_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/UiReasonMap.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UiReasonMap_root_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Projection/UiReasonMap.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UIToolbox_ClearOutput_error",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Business/Registrations/UI/UIToolbox.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UsharpDeclarationLoader_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Response/Declarations/UsharpDeclarationLoader.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UsharpRuleSet_compile_errors",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Decision/Rules/UsharpRuleSetSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UsharpRuleSet_compile_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Decision/Rules/UsharpRuleSetSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "UsharpRuleSet_read_failed",
+      "kind": "unregistered",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Engine/Decision/Rules/UsharpRuleSetSource.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "ValidatorBase_Error",
+      "kind": "unregistered",
+      "owner": "Operation/BackEndDriven",
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/Abstractions/ValidatorBase.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WinFormApplier_ApplyFailed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WinFormApplier_Skip_Disposed",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WinFormsOutputPort_Skip_InvalidTargetPanel",
+      "kind": "unregistered",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "wire.delivery",
+      "kind": "unregistered",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Wiring/WorkflowWiringHost.cs",
+      "line": 0,
+      "exitCondition": "登记进 Operation/WorkFlowMethod 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WireFabric_attach",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Host/AgentUiWiring.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WireFabric_attach_missing",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Host/AgentUiWiring.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WireFabric_delivery",
+      "kind": "unregistered",
+      "owner": "Agent.Ui",
+      "file": "Projects/Plug/Agent/src/Agent.Ui/Core/Host/AgentWireLedger.cs",
+      "line": 0,
+      "exitCondition": "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WorkflowBrowserService_InitializeTreeView",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Utilities/UI/WorkflowBrowserService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WorkflowBrowserService_InitializeTreeView_completed",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Utilities/UI/WorkflowBrowserService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WorkflowBrowserService_InitializeTreeView_error",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Utilities/UI/WorkflowBrowserService.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WorkflowExecutionLayer_ExecuteWorkflow_failed",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Business/Workflow/WorkflowExecutionLayer.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WorkflowLoader_Load_failed",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Business/Workflow/WorkflowLoader.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "WorkflowLoader_Load_file_not_found",
+      "kind": "unregistered",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Business/Workflow/WorkflowLoader.cs",
+      "line": 0,
+      "exitCondition": "登记进 Projects/FileDriven 的 *_log_messages.json，或删除该发射点"
+    },
+    {
+      "id": "AgentNodeSpec_FrameworkAssembled",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "AgentNodeSpec_SpecSourceMissing",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "AgentRunner_NextHybridRound_timeout",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "AgentUi_Refresh_push",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "AgentUi_Refresh_push_skipped",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "AgentUiLibraryConversation_send_diag",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "BoundaryConfigLoader_Load_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "BoundaryConfigLoader_Load_not_found",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "BoundaryConfigLoader_Load_validation_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConfigDeduplicationProcessor_ComposeWarning",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConvCentral_spec",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConvCreateTool_exec",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConvCreateTool_result",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "conversation_bootstrap_forced_local",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationCentralPipeline_phase_unknown",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationHosting_AttributionFlow_unavailable",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationHosting_hierarchySchema_fallback",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationHosting_hierarchySchema_loaded",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationHosting_PsRuntime_capability",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationHosting_TaskProvisionFlow_unavailable",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationPipeline_taskRuntime",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationPipeline_taskRuntime_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_HistoryAggregate_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_PromptSource_empty",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_RefreshScope",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_TaskNodesPanel_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_TaskNodesPanel_portFailed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_TaskNodesPanel_sources",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_WriteRegion_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConversationView_WriteRegions_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConvPipeline_run",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConvSend_std_branch",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ConvSend_std_entry",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "DispatchTargetPipeline_stagnation",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "DispatchTargetPipeline_trace",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "EcsEventBus_Dispatch",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "EcsEventBus_Dispatch_output_decision",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "EcsEventBus_Enqueue",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ExecutionManager_CancelError",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ExecutionManager_DisposeError",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ExecutionResultMatrix_Failed",
+      "kind": "orphan",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Projects/FileDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "FoldChat_result",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "FoldChat_step",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "FrameworkReactiveStage_dependency_missing",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "GatherViews_decl_invalid",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "GatherViews_decl_loaded",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "GatherViews_decl_missing",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "GovernanceRound_lease_rejected",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "HierarchySchemaSpecLoader_builtin_fallback",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "HistoryCommand_root_mirror_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "HistorySeed_subAgent",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "HistorySeed_subAgent_unknown",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "HostCreateTaskPort_subAgentApplied",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "JobRegistry_subscriber_failed",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "LlmRoutingClient_guard_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "LlmRoutingClient_guard_ok",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "LlmRoutingClient_guard_timeout",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "MathFunctionRegistrar_FindConfigPath_result",
+      "kind": "orphan",
+      "owner": "Operation/StateHoldDriven",
+      "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/StateHoldDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "MathFunctionRegistrar_RegisterAll_result",
+      "kind": "orphan",
+      "owner": "Operation/StateHoldDriven",
+      "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/StateHoldDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "McpClientManager_ConnectAsync_ready",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "McpClientManager_ConnectAsync_skip",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "McpClientManager_ConnectAsync_start",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "McpClientManager_DisconnectAsync_completed",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "McpClientManager_Dispose",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeDomainPort_ScopeGuard",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeExecutionService_ExecuteAsync_funcReturned",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeExecutionService_ExecuteAsync_invokeStart",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeExecutionService_ResolveInputs_enumerateStart",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeExecutionService_ResolveInputs_graphKeysDone",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeExecutionService_ResolveInputs_urNodesDone",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeProcessPipelineBuilder_NodeExecution_error",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeRoundContentArchive_MaterializeRejected",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeStepExecutionService_ExecuteAsync_funcReturned",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "NodeStepExecutionService_ExecuteAsync_invokeStart",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "OrchestrationOpsSpecLoader_builtin_fallback",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "OutboxWriter_flush_slow",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "OutboxWriter_item_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "OutboxWriter_item_timeout",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ParameterTypeConverter_ChangeType_Failed",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ParameterTypeConverter_Convert_Failed",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "PipelineEntry_ShowFormInternal_Timeout",
+      "kind": "orphan",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Pipeline/Diagnostics/pipeline_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Projects/FileDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "PipelineStages_LoggingStage",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ProcessNodes_KeyConflict",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ProcessNodes_RoundAdvancedWithPendingNodes",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "RenderStageRunner_sync_over_async_on_ui",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "RenderSurfaceGather_unclosed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "RoundMessageSettlement_SessionAttributionFlow_missing",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "RoundSpecLoader_LoadWorkflow_fallback",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "RunJson_bus_forward_skipped",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ScriptLoad_Contract_CheckError",
+      "kind": "orphan",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Projects/FileDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ScriptLoad_Contract_Failed",
+      "kind": "orphan",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Projects/FileDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ScriptLoad_Contract_Passed",
+      "kind": "orphan",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Projects/FileDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ScriptLoad_Contract_Warnings",
+      "kind": "orphan",
+      "owner": "Projects/FileDriven",
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Projects/FileDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SessionFactSpecLoader_builtin_default",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SessionLifecycleSpecLoader_fallback",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SingleStep_handler_missing",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SkinDecorator_custom_paint_unavailable",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "StateResponseFunction_create_task_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "StateResponseFunction_inject_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "StateResponseFunction_transfer_dispatch_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "StateResponseFunction_transfer_unattached",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgent_delegate_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgent_result_node_published",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgent_result_not_published",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgent_result_writeback_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgentHosting_attached",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgentRunBoundary_begin_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgentRunBoundary_commit_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgentTaskExecutor_transfer_result_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SubAgentTools_resolved",
+      "kind": "orphan",
+      "owner": "Agent.Modules",
+      "file": "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "surface.gather.fallback",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "surface.light.unavailable",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "surface.paint.failed",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "surface.paint.skipped",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "SurfaceRefresh_ensure_unresolved",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "ToolRuntime_configured",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "UILogger_LogMessage",
+      "kind": "orphan",
+      "owner": "Operation/FrontEndDriven",
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WireTool_create_exec",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WireTool_create_result",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowEngine_ExecutionCancelled",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowEngine_ExecutionCompleted",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowEngine_ExecutionFailed",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowEngine_ExecutionStarted",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowEngine_SessionPaused",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowEngine_SessionResumed",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowMethodExecution_BasicRegistry_diag",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowMethodExecution_Items_Getter",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowMethodExecution_Registry_diagnostic",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowMethodExecution_Registry_empty",
+      "kind": "orphan",
+      "owner": "Operation/WorkFlowMethod",
+      "file": "Frame/CsharpPrj/Operation/WorkFlowMethod/workflowmethod_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowRunner_ExecuteAsync_guard_input_echo",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowRunner_historyPersist_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowRunner_ParseReturnSpec",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    },
+    {
+      "id": "WorkflowRunner_step_failed",
+      "kind": "orphan",
+      "owner": "Agent.Core",
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "line": 0,
+      "exitCondition": "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+    }
+  ]
 }

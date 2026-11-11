@@ -11,6 +11,7 @@ using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.Concurrency;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
@@ -34,49 +35,36 @@ public static class SurfaceEngineFramePump
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Bitmap> Cache = new(StringComparer.Ordinal);
 
-    // 引擎帧降级是"持续失败"：同 reason 首次 Warning，5s 内的重复只计数，到期补一条 repeat（Debug）带 count。
-    private static readonly Dictionary<string, (long LastMs, int Folded)> _degradedLog = new(StringComparer.Ordinal);
-    // 两个调用线程（帧泵后台线程 / 页场 UI 线程）都会改写上表：共用即必须串行，否则可能撕裂字典。
-    private static readonly object DegradedGate = new();
-    private static long _degradedEmitted;
-    private static long _degradedFolded;
-
-    /// <summary>实际落盘的降级行数（削减验收用）。</summary>
-    public static long DegradedLinesEmitted => Interlocked.Read(ref _degradedEmitted);
+    /// <summary>实际落盘的降级行数（削减验收用）；与刷新渲染器共用同一发射闸。</summary>
+    public static long DegradedLinesEmitted => SurfaceDegradationLog.EmittedLines;
 
     /// <summary>被 5s 窗口聚合掉的降级行数。</summary>
-    public static long DegradedLinesFolded => Interlocked.Read(ref _degradedFolded);
+    public static long DegradedLinesFolded => SurfaceDegradationLog.FoldedLines;
 
     /// <summary>
     /// 降级行落盘（**唯一降频实现**）：同 (reason, content) 5s 窗口内只落一条，其余折叠计数。
-    /// <para>供帧泵与页场降级共用；原先页场另写一份逐帧不折叠的同义行，既丢模板字段又刷屏。</para>
+    /// <para>发射策略单源 = <see cref="SurfaceDegradationLog"/>；帧泵与刷新渲染器共用同一闸。</para>
     /// </summary>
     /// <param name="log">事件日志（可空）。</param>
     /// <param name="reason">降级原因码。</param>
     /// <param name="contentToken">内容/主体（窗口、宿主 id 等）。</param>
     internal static void LogDegraded(ISurfaceEventLog? log, string reason, string contentToken)
     {
-        var key = (string.IsNullOrEmpty(reason) ? "unknown" : reason) + "|" + contentToken;
-        var nowMs = Environment.TickCount64;
-        bool first;
-        int folded;
-        lock (DegradedGate)
-        {
-            if (_degradedLog.TryGetValue(key, out var state) && nowMs - state.LastMs < 5000)
-            {
-                _degradedLog[key] = (state.LastMs, state.Folded + 1);
-                Interlocked.Increment(ref _degradedFolded);
-                return;
-            }
+        var verdict = SurfaceDegradationLog.Observe(reason, contentToken);
+        if (!verdict.Emit) return;
 
-            first = !_degradedLog.ContainsKey(key);
-            folded = _degradedLog.TryGetValue(key, out var previous) ? previous.Folded : 0;
-            _degradedLog[key] = (nowMs, 0);
+        if (verdict.First)
+        {
+            log?.Write("surface.frame.degraded", new { reason, content = contentToken });
+            return;
         }
 
-        Interlocked.Increment(ref _degradedEmitted);
-        log?.Write(first ? "surface.frame.degraded" : "surface.frame.degraded.repeat",
-            new { reason, content = contentToken, count = folded + 1 });
+        log?.Write("surface.frame.degraded.repeat", new
+        {
+            reason,
+            content = contentToken,
+            count = verdict.Folded + 1,
+        });
     }
 
     /// <summary>缓存 LRU 序（尾=最近使用；容量上限内只淘汰最旧一项，不再整表清空）。</summary>

@@ -36,6 +36,9 @@ public sealed class SurfaceFrameComposer
 
     private long _lastComposedLogMs;
 
+    /// <summary>上一帧背板汇总签名（变化才输出；无变化的帧不再每帧补一条同值 summary）。</summary>
+    private (long Version, int Cards, int Emitted, int Unchanged, int Lower)? _lastBackdropSummary;
+
     private static long _layerLinesEmitted;
     private static long _layerLinesFolded;
     private static long _composedLinesEmitted;
@@ -433,16 +436,27 @@ public sealed class SurfaceFrameComposer
         // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`unchanged` = 被折叠的卡数（同值 + 正常变化）。
         if (layered)
         {
-            _log.Write("surface.backdrop.layer.summary", new
+            // 变化才输出：同版本/同计数/同下层的帧不再每帧补一条同值 summary。
+            var summarySignature = (
+                Version: layerVersion,
+                Cards: ordered.Count,
+                Emitted: layerEmitted,
+                Unchanged: layerFolded,
+                Lower: lowerKeys.Count);
+            if (_lastBackdropSummary is null || !_lastBackdropSummary.Value.Equals(summarySignature))
             {
-                window = input.WindowId,
-                frame = generation,
-                version = layerVersion,
-                cards = ordered.Count,
-                emitted = layerEmitted,
-                unchanged = layerFolded,
-                lowerNonEmpty = lowerKeys.Count,
-            });
+                _lastBackdropSummary = summarySignature;
+                _log.Write("surface.backdrop.layer.summary", new
+                {
+                    window = input.WindowId,
+                    frame = generation,
+                    version = layerVersion,
+                    cards = ordered.Count,
+                    emitted = layerEmitted,
+                    unchanged = layerFolded,
+                    lowerNonEmpty = lowerKeys.Count,
+                });
+            }
         }
 
         // A2 采样：首 3 帧必打；可见化字段（glass/quality/blur/backend/engineReady/ambient/degradations）

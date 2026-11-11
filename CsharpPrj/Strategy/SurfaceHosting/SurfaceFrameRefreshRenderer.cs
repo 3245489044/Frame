@@ -121,7 +121,10 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             var view = _viewSource.View;
             if (view is null)
             {
-                Block("declaration-missing");
+                // 归因分流：端口未由组合根注入 ⇒ port-unbound（启动时序问题）；
+                // 端口已注入但声明取不到 ⇒ declaration-missing（声明/装配缺陷，必须补齐，不宽容）。
+                var injected = _viewSource is not ISurfaceFrameSourceState state || state.SourcesInjected;
+                Block(injected ? "declaration-missing" : "port-unbound");
                 return null;
             }
 
@@ -176,6 +179,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             _session = session;
             _blockedReason = null;
+            SurfaceFrameHealth.RecordSessionOpen(view.View);
             Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                 "surface-frame-session-open", new { slug = SlotKey, view = view.View });
             return session;
@@ -187,6 +191,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     {
         if (string.Equals(_blockedReason, reason, StringComparison.Ordinal)) return;
         _blockedReason = reason;
+        SurfaceFrameHealth.RecordBlocked(reason);
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
             "surface-frame-module-unavailable",
             new { slug = SlotKey, reason, exception = exception is null ? string.Empty : exception.GetType().Name });
@@ -307,6 +312,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             }
 
             var snapshot = _composer.Compose(input, gather, ct);
+            SurfaceFrameHealth.RecordComposed();
             if (timing)
             {
                 LastComposeMs = SurfaceFrameTiming.ElapsedMs(composeStarted);

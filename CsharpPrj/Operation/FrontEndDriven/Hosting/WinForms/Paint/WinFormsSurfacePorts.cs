@@ -346,10 +346,11 @@ internal static class SurfaceFramePump
 
     internal static System.Drawing.Bitmap? TryFrameRaw(
         Control control, System.Collections.Generic.IReadOnlyList<SurfaceDrawItem> items,
-        string contentToken, SurfaceLightState? light, string quality)
+        string contentToken, SurfaceLightState? light, string quality, string domain)
         => SurfaceEngineFramePump.TryFrameRaw(
             SurfaceAmbient.ViewportOf(control), items, contentToken, light, quality,
-            WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance, null, WinFormsSurfacePorts.Log);
+            WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance, domain,
+            null, WinFormsSurfacePorts.Log);
 }
 
 /// <summary>

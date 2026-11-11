@@ -56,11 +56,23 @@ internal sealed class SurfaceRefreshHost
     private bool _pointerSeeded;
     private bool _attachLogged;
 
+    /// <summary>
+    /// 本窗口的卡片几何缓存（跨线程封送的唯一数据源）：把「每帧全表同步采集」收敛为「只算脏控件」。
+    /// 只在 UI 线程（控件事件 / Attach / 采集封送体内）改写，刷新线程只读 CanSkip。
+    /// </summary>
+    private readonly SurfaceCardCache _cards = new();
+
+    /// <summary>最近一次采集结果（仅当 <see cref="SurfaceCardCache.CanSkip"/> 为真时复用其卡片集合）。</summary>
+    private SurfaceFrameInput? _lastCaptured;
+
     private static long _pushes;
     private static long _unchanged;
     private static long _pointerPublishes;
     private static long _pointerKicks;
     private static long _pointerSkips;
+    private static long _captureMarshals;
+    private static long _captureSkips;
+    private static long _captureDirtyControls;
 
     /// <summary>窗口帧推送次数（诊断；框架 UnchangedDeliveries 恒 0，故自建）。</summary>
     internal static long PushCount => System.Threading.Interlocked.Read(ref _pushes);
@@ -73,6 +85,25 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>事件驱动踢拍次数（A2 诊断：静止后不再增长）。</summary>
     internal static long PointerKickCount => System.Threading.Interlocked.Read(ref _pointerKicks);
+
+    /// <summary>
+    /// 采集封送次数（本线判据）：跨线程 <c>Invoke</c> 把采集拉回 UI 线程的次数。
+    /// 增量缓存命中时该计数**不增长**（零封送），因此「悬停 1 秒」应稳定不涨。
+    /// </summary>
+    internal static long CaptureMarshalCount => System.Threading.Interlocked.Read(ref _captureMarshals);
+
+    /// <summary>零封送复用次数（与 <see cref="CaptureMarshalCount"/> 对照，二者之和 = 采集请求数）。</summary>
+    internal static long CaptureSkipCount => System.Threading.Interlocked.Read(ref _captureSkips);
+
+    /// <summary>累计进入封送的脏控件数（判据「每次封送处理的控件数」，应远小于窗口内卡片总数）。</summary>
+    internal static long CaptureDirtyControlCount => System.Threading.Interlocked.Read(ref _captureDirtyControls);
+
+    /// <summary>
+    /// 负向验证开关（默认关闭）：置 1 即退化为「每帧全量采集」，用于反证增量缓存确实生效。
+    /// 只影响采集，不改语义；取值来自环境变量 <c>SURFACE_CAPTURE_FORCE_FULL</c>（一次性读取）。
+    /// </summary>
+    private static readonly bool ForceFullCapture =
+        string.Equals(Environment.GetEnvironmentVariable("SURFACE_CAPTURE_FORCE_FULL"), "1", StringComparison.Ordinal);
 
     private SurfaceRefreshHost(Form form)
     {
@@ -90,8 +121,16 @@ internal sealed class SurfaceRefreshHost
             SkinDecoratorPorts.Instance,
             WinFormsPointerSource.Instance);
         _layoutSource = new SurfaceLayoutRefreshSource(form);
+        // 窗口几何/DPI 变化 ⇒ 全部 DIP 边界失效（缓存只能全量重算）；由 UI 线程直接告知，
+        // 刷新线程不需要为了「视口是否变化」再读一次窗体属性（跨线程读 UI 属性属违规）。
+        _form.SizeChanged += OnWindowGeometryChanged;
+        _form.LocationChanged += OnWindowGeometryChanged;
+        _form.DpiChanged += OnWindowGeometryChanged;
+        _form.DpiChangedAfterParent += OnWindowGeometryChanged;
         _form.FormClosed += (_, _) => Detach();
     }
+
+    private void OnWindowGeometryChanged(object? sender, EventArgs e) => _cards.MarkFull();
 
     /// <summary>确保帧宿主启动的尝试次数（诊断；含延迟挂起）。</summary>
     internal static long EnsureAttemptCount => System.Threading.Interlocked.Read(ref _ensureAttempts);
@@ -432,7 +471,10 @@ internal sealed class SurfaceRefreshHost
     {
         var form = control?.FindForm();
         if (form is null) return;
-        if (Hosts.TryGetValue(form, out var host)) host._service?.MarkDirty(scope);
+        if (!Hosts.TryGetValue(form, out var host)) return;
+        // 采集缓存同步收脏：只有该控件的几何/材质槽需要重算，而不是整窗全表。
+        if (control is not null) host._cards.MarkDirty(control);
+        host._service?.MarkDirty(scope);
     }
 
     /// <summary>绘制完成后释放更早代（幂等；借用位图仍归帧泵所有）。</summary>
@@ -694,6 +736,10 @@ internal sealed class SurfaceRefreshHost
     {
         _lightSource.Stop();
         _layoutSource.Stop();
+        _form.SizeChanged -= OnWindowGeometryChanged;
+        _form.LocationChanged -= OnWindowGeometryChanged;
+        _form.DpiChanged -= OnWindowGeometryChanged;
+        _form.DpiChangedAfterParent -= OnWindowGeometryChanged;
         WinFormsPointerSource.Instance.Changed -= OnPointerChanged;
         SurfaceLightRegistry.PublishPointer(null);
         _service?.Detach();
@@ -704,9 +750,24 @@ internal sealed class SurfaceRefreshHost
     private SurfaceFrameInput? CaptureInput()
     {
         if (_form.IsDisposed || _form.Disposing) return null;
-        SurfaceFrameInput? captured = null;
-        void Capture() => captured = SkinDecorator.CaptureWindow(_form);
 
+        if (ForceFullCapture) _cards.MarkFull();
+
+        // 零封送快路径：无脏控件 + 无全量失效 + 上次采集有结果 ⇒ 复用上一帧卡片。
+        // 指针是逐帧独立真值（Pointer 事件本就在 UI 线程），只换 Pointer，不重算任何几何。
+        // 这不改变「一帧」的语义：指纹只随卡片/背景/视口变化，指针变化仍会推动光斑重绘。
+        if (_cards.CanSkip && _lastCaptured is { } reusable)
+        {
+            System.Threading.Interlocked.Increment(ref _captureSkips);
+            return reusable with { Pointer = WinFormsPointerSource.Instance.Read() };
+        }
+
+        var dirty = _cards.DirtyCount;
+        var full = _cards.IsFull;
+        SurfaceFrameInput? captured = null;
+        void Capture() => captured = SkinDecorator.CaptureWindow(_form, _cards);
+
+        var waitStarted = Environment.TickCount64;
         if (_form.InvokeRequired)
         {
             _form.Invoke((Action)Capture);
@@ -715,6 +776,20 @@ internal sealed class SurfaceRefreshHost
         {
             Capture();
         }
+        var waitMs = Environment.TickCount64 - waitStarted;
+
+        _lastCaptured = captured;
+        System.Threading.Interlocked.Increment(ref _captureMarshals);
+        System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);
+
+        FrontEndDrivenLog.Log("surface.capture.marshal", new
+        {
+            window = _windowId,
+            kind = full ? "full" : "delta",
+            dirty,
+            cards = captured?.Cards.Count ?? 0,
+            waitMs,
+        });
 
         return captured;
     }
@@ -767,7 +842,7 @@ internal sealed class SurfaceRefreshHost
     /// 构造期按值取 <see cref="SkinDecorator.FrameGatherSource"/> 会把当时的 null 冻结，
     /// 因此每次读取都转发到静态属性，由渲染器在首次 RenderAsync 时解析。
     /// </summary>
-    private sealed class SkinDecoratorPorts : ISurfaceFrameGatherSource, ISurfaceFrameModuleSource
+    private sealed class SkinDecoratorPorts : ISurfaceFrameGatherSource, ISurfaceFrameModuleSource, ISurfaceFrameSourceState
     {
         internal static readonly SkinDecoratorPorts Instance = new();
 
@@ -775,5 +850,127 @@ internal sealed class SurfaceRefreshHost
 
         public IGatherModule? Create(GatherViewSpec view, SurfaceFrameContext context)
             => SkinDecorator.FrameModuleSource?.Create(view, context);
+
+        /// <summary>组合根是否已注入声明端口（false ⇒ 首帧期 port-unbound，不是声明缺失）。</summary>
+        public bool SourcesInjected
+            => SkinDecorator.FrameGatherSource is not null && SkinDecorator.FrameModuleSource is not null;
     }
+}
+
+/// <summary>
+/// 窗口卡片采集缓存：把「每帧对全表做 PointToScreen/ClientSize 换算」收敛为「只算脏控件」。
+/// <para>脏源：控件的几何/可见性/父链事件、<c>SkinDecorator.Attach</c> 的材质槽变化（经 MarkDirty）；
+/// 窗口尺寸/位置/DPI 变化 ⇒ 全量失效。</para>
+/// <para>线程：改写只在 UI 线程（控件事件、Attach、Invoke 体内的采集）；刷新线程只读 <see cref="CanSkip"/>。</para>
+/// </summary>
+internal sealed class SurfaceCardCache
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<Control, SurfaceCardGeometry> _cards = new();
+    private readonly HashSet<Control> _dirty = new();
+    private bool _full = true;
+    private bool _hasResult;
+
+    internal void MarkDirty(Control control)
+    {
+        lock (_gate) _dirty.Add(control);
+    }
+
+    internal void MarkFull()
+    {
+        lock (_gate) _full = true;
+    }
+
+    /// <summary>零封送判据：无脏控件 + 无全量失效 + 上次采集产出了卡片。</summary>
+    internal bool CanSkip
+    {
+        get { lock (_gate) return !_full && _hasResult && _dirty.Count == 0; }
+    }
+
+    internal bool IsFull
+    {
+        get { lock (_gate) return _full; }
+    }
+
+    internal int DirtyCount
+    {
+        get { lock (_gate) return _dirty.Count; }
+    }
+
+    /// <summary>取该控件的缓存几何；全量模式或该控件已脏 ⇒ null（调用方重新换算）。</summary>
+    internal SurfaceCardGeometry? Reuse(Control control)
+    {
+        lock (_gate)
+        {
+            if (_full || _dirty.Contains(control)) return null;
+            return _cards.TryGetValue(control, out var card) ? card : null;
+        }
+    }
+
+    internal void Store(Control control, SurfaceCardGeometry card)
+    {
+        lock (_gate) _cards[control] = card;
+    }
+
+    /// <summary>丢弃该控件的缓存（视口不可用/不再成卡）：防止下一拍用旧几何「复活」已消失的卡片。</summary>
+    internal void Forget(Control control)
+    {
+        lock (_gate)
+        {
+            _cards.Remove(control);
+            _dirty.Remove(control);
+        }
+    }
+
+    /// <summary>
+    /// 结束一次采集：清脏、清全量标记，并剔除本次未存活/未属于本窗口的缓存条目。
+    /// <paramref name="live"/> 为 null（全量直采、无缓存）时不做剔除。
+    /// </summary>
+    internal void Complete(HashSet<Control>? live, bool hasResult)
+    {
+        lock (_gate)
+        {
+            if (!hasResult)
+            {
+                // 采集无卡片（宿主未就位/整窗不可见）：保留脏标记与全量标记，下一拍重试，禁止假绿复用空帧。
+                _cards.Clear();
+                _full = true;
+                _hasResult = false;
+                return;
+            }
+
+            if (live is not null)
+            {
+                List<Control>? stale = null;
+                foreach (var key in _cards.Keys)
+                {
+                    if (!live.Contains(key)) (stale ??= new List<Control>()).Add(key);
+                }
+
+                if (stale is not null)
+                {
+                    foreach (var key in stale) _cards.Remove(key);
+                }
+            }
+
+            _dirty.Clear();
+            _full = false;
+            _hasResult = true;
+        }
+    }
+}
+
+/// <summary>
+/// 窗口帧健康读数门面（启动报告/诊断用，只读）：宿主只经此读事实，不穿透内部宿主实例。
+/// </summary>
+public static class SurfaceFrameDiagnostics
+{
+    /// <summary>端口接线 + 合成健康快照（供 MainForm 启动报告落一条可检索事实）。</summary>
+    public static object Snapshot() => new
+    {
+        sourcesInjected = SkinDecorator.FrameGatherSource is not null && SkinDecorator.FrameModuleSource is not null,
+        composedFrames = SurfaceFrameHealth.ComposedFrames,
+        sessionView = SurfaceFrameHealth.SessionView,
+        lastBlockedReason = SurfaceFrameHealth.LastBlockedReason,
+    };
 }

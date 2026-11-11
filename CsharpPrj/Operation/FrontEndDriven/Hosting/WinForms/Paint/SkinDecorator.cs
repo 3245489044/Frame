@@ -80,6 +80,33 @@ public static class SkinDecorator
 
     private static readonly object PropertyOwnedMarker = new();
 
+    /// <summary>最近一次 Attach 收敛的前置事实（清册代次 + 控件 DPI）：便宜的重挂判据（不解析材质）。</summary>
+    private static readonly ConditionalWeakTable<Control, AttachStamp> Attached = new();
+
+    private sealed class AttachStamp
+    {
+        internal long Revision;
+        internal int Dpi;
+    }
+
+    private static void StampAttached(Control control)
+        => Attached.AddOrUpdate(
+            control, new AttachStamp { Revision = SkinMaterialCatalog.Revision, Dpi = control.DeviceDpi });
+
+    /// <summary>
+    /// 重挂判据（**不解析材质**）：未挂过 / 清册代次变 / 控件 DPI 变 ⇒ true。
+    /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。Attach 的幂等键必须先算
+    /// <c>FingerprintOf(material)</c>（逐层排序 + 拼串）；对整页静止控件逐帧重算，正是
+    /// 「1 事件 → 整 scope 全量扫描」的主放大点。此处只比对两个整数。</para>
+    /// </summary>
+    internal static bool NeedsAttach(Control? control)
+    {
+        if (control is null) return false;
+        if (!Enabled) return true; // 关闭期不做挂载判断：交给 Attach 自己走「卸除」路径
+        if (!Attached.TryGetValue(control, out var stamp)) return true;
+        return stamp.Revision != SkinMaterialCatalog.Revision || stamp.Dpi != control.DeviceDpi;
+    }
+
     /// <summary>按描述符挂载/更新绘制（幂等；未启用/无材质/不支持 ⇒ 卸除，禁残留旧绘制）。</summary>
     public static void Attach(Control? control, ISurfaceDescriptor descriptor)
     {
@@ -150,6 +177,7 @@ public static class SkinDecorator
                 });
             }
 
+            StampAttached(control);
             return;
         }
 
@@ -222,6 +250,7 @@ public static class SkinDecorator
         // 宿主已在方法入口通过 EnsureFor 启动（含延迟重试），此处只补一次脏标记。
         SurfaceRefreshHost.MarkDirty(control, "theme");
 
+        StampAttached(control);
         control.Invalidate();
     }
 
@@ -248,9 +277,11 @@ public static class SkinDecorator
         ReleaseShadowOverflow(control, state);
         state.Session?.Dispose();
         state.Session = null;
-        state.MaterialKey = null;
+        // 与 0b6bb356 的改名保持同一映射：MaterialKey（材质指纹）→ Readiness（载荷指纹 + 前置事实代次）。
+        state.Readiness = null;
         SurfaceAmbient.Release(control);
         States.Remove(control);
+        Attached.Remove(control);
         SkinDiagnostics.RecordAttach(false);
     }
 
@@ -458,23 +489,46 @@ public static class SkinDecorator
     /// 采集窗口级帧输入（**UI 线程**）：控件/材质/视口 → 不可变请求集；组合器随后可在后台执行。
     /// <para>不再逐控件抓背景：背景由窗口级事实/后续批次统一提供。</para>
     /// </summary>
-    internal static SurfaceFrameInput? CaptureWindow(Form form)
+    internal static SurfaceFrameInput? CaptureWindow(Form form) => CaptureWindow(form, null);
+
+    /// <summary>
+    /// 采集窗口级帧输入（**UI 线程**）：控件/材质/视口 → 不可变请求集；组合器随后可在后台执行。
+    /// <para>不再逐控件抓背景：背景由窗口级事实/后续批次统一提供。</para>
+    /// <para><paramref name="cache"/> 非空 ⇒ 只对脏控件重算几何（PointToScreen/ClientSize 等 Win32 换算），
+    /// 其余直接复用缓存；null ⇒ 全量重算（旧行为，测试/无缓存调用）。</para>
+    /// </summary>
+    internal static SurfaceFrameInput? CaptureWindow(Form form, SurfaceCardCache? cache)
     {
         if (form is null || form.IsDisposed) return null;
 
         var windowViewport = SurfaceAmbient.ViewportOf(form);
         if (!windowViewport.IsValid) return null;
 
+        var full = cache is null || cache.IsFull;
         var cards = new List<SurfaceCardGeometry>();
+        HashSet<Control>? live = cache is null ? null : new HashSet<Control>();
         foreach (var pair in States)
         {
             var control = pair.Key;
             var state = pair.Value;
             if (control.IsDisposed || !control.IsHandleCreated || !control.Visible) continue;
             if (!ReferenceEquals(control.FindForm(), form)) continue;
+            live?.Add(control);
+
+            // 增量命中：几何与材质槽都沿用上次结果（材质槽只在 Attach/MarkDirty 时可能变化）。
+            if (!full && cache!.Reuse(control) is { } cached)
+            {
+                cards.Add(cached);
+                continue;
+            }
 
             var viewport = SurfaceAmbient.ViewportOf(control);
-            if (!viewport.IsValid) continue;
+            if (!viewport.IsValid)
+            {
+                // 该控件本次不可成像：同时清掉缓存，避免「本次丢弃、下次又复用旧几何」的抖动。
+                cache?.Forget(control);
+                continue;
+            }
 
             // 采集期只取几何 + 槽名（不解析材质、不采样光）。几何一律 DIP（px 在非 96 DPI 下会让光斑/引擎偏移二次缩放）。
             var dpi = BorderUnits.NormalizeDpi(control.DeviceDpi);
@@ -488,10 +542,13 @@ public static class SkinDecorator
             var slot = state.Session?.Material?.Slot ?? SurfaceCardGeometry.NoMaterial;
             // B6-3：容器键 = 控件声明名（与 surface.ushar 的 key 对齐）；空名 ⇒ 视图根直属。
             var containerKey = string.IsNullOrWhiteSpace(control.Name) ? null : control.Name;
-            cards.Add(new SurfaceCardGeometry(
-                SurfaceAmbient.IdOf(control), bounds, "control", containerKey, DepthHint: 0, MaterialSlot: slot));
+            var card = new SurfaceCardGeometry(
+                SurfaceAmbient.IdOf(control), bounds, "control", containerKey, DepthHint: 0, MaterialSlot: slot);
+            cards.Add(card);
+            cache?.Store(control, card);
         }
 
+        cache?.Complete(live, cards.Count > 0);
         if (cards.Count == 0) return null;
 
         // 窗口级背景：唯一 producer（2s 节流 + 重入闸）；失败为显式 Unavailable，不伪造像素。

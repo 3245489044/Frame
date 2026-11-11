@@ -161,7 +161,7 @@ public static class SurfaceEngineFramePump
 
         return PrepareRaw(
             renderViewport, BuildItems(material, content, scale, light, backdrop, glass),
-            "material:" + material.MaterialId, light, quality, backdrop, log);
+            "material:" + material.MaterialId, light, quality, backdrop, log, domain);
     }
 
     /// <summary>
@@ -170,19 +170,22 @@ public static class SurfaceEngineFramePump
     /// </summary>
     public static Bitmap? TryFrameRaw(
         SurfaceViewport viewport, IReadOnlyList<SurfaceDrawItem> items, string contentToken,
-        SurfaceLightState? light, string quality, ISurfaceEnginePort port,
+        SurfaceLightState? light, string quality, ISurfaceEnginePort port, string domain,
         SurfaceTextureFrame? backdrop = null, ISurfaceEventLog? log = null)
     {
         if (!viewport.IsValid) return null;
-        var job = PrepareRaw(viewport, items, contentToken, light, quality, backdrop, log);
+        var job = PrepareRaw(viewport, items, contentToken, light, quality, backdrop, log, domain);
         return job is null ? null : TryFrameJob(job, port, log);
     }
 
-    /// <summary>构建渲染作业（请求 + token）；无效视口 ⇒ null（不发起调用）。</summary>
+    /// <summary>
+    /// 构建渲染作业（请求 + token）；无效视口 ⇒ null（不发起调用）。
+    /// <para>domain = 缓存域（窗口 id）：非单卡路径也必须带上，否则多窗口会互相命中同一 token 的位图。</para>
+    /// </summary>
     private static SurfaceFrameJob? PrepareRaw(
         SurfaceViewport viewport, IReadOnlyList<SurfaceDrawItem> items, string contentToken,
         SurfaceLightState? light, string quality,
-        SurfaceTextureFrame? backdrop, ISurfaceEventLog? log)
+        SurfaceTextureFrame? backdrop, ISurfaceEventLog? log, string domain)
     {
         if (!viewport.IsValid) return null;
 

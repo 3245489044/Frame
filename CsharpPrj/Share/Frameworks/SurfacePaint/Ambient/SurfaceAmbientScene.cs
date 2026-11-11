@@ -119,9 +119,11 @@ public static class SurfaceAmbientScene
             else
             {
                 var bounds = viewport.Bounds;
+                // 缓存域 = 宿主 id：页面场位图不得跨窗口命中（与卡面 request.WindowId 同一语义）。
                 var engine = SurfaceEngineFramePump.TryFrameRaw(
                     viewport, BuildSceneItems(bounds, viewport.HostScale, light),
-                    "page:" + _params.Token, light, SurfaceEngineFramePump.Quality, enginePort, null, log);
+                    "page:" + _params.Token, light, SurfaceEngineFramePump.Quality, enginePort, hostId,
+                    null, log);
                 if (engine is not null)
                 {
                     graphics.DrawImageUnscaled(engine, 0, 0);

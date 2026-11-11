@@ -145,6 +145,21 @@ public sealed class ApplyResult
     /// <summary>成功挂载数——仅含「AddControl 返回 true 且物理核验（Contains）通过」的关系（M2 物理闭环）。</summary>
     public int RelationsApplied { get; set; }
 
+    /// <summary>实际发生物理搬迁的挂载数（已挂载的幂等关系不计）：用于判定本次渲染是否动了结构。</summary>
+    public int RelationsRemounted { get; set; }
+
+    /// <summary>
+    /// 本次「需要重画」的控件数（属性阶段唯一判据）：属性差异非空，或必须重挂（首挂/清册代次/DPI 变化）。
+    /// <para>0 ⇒ 属性阶段对控件树零写入；后续可见性断言/自愈可以整体跳过，避免每遍扫描各自判一次。</para>
+    /// </summary>
+    public int DirtyControlCount { get; set; }
+
+    /// <summary>
+    /// 本次渲染是否可能改变 UI 事实（唯一入口）：有重画控件 / 新建控件 / 物理搬迁。
+    /// <para>false ⇒ 控件树与上一渲染逐位相同，后续全量扫描阶段（可见性断言）跳过是安全的。</para>
+    /// </summary>
+    public bool HasUiChanges => DirtyControlCount > 0 || CreatedCount > 0 || RelationsRemounted > 0;
+
     /// <summary>关系挂载跳过数（父/子未找到、目标面板无效、AddControl 失败、或物理核验未入宿主）。</summary>
     public int RelationsSkipped { get; set; }
 

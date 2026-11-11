@@ -192,13 +192,14 @@ public sealed class EcsGate : IDisposable
         {
             // Load/Creation 区间返回的 RootEntity 即该 scope 渲染根实体（RenderLoadStage 于 PartLoad 时回填）。
             // C5：Execute 的 rootContainer 参数已删除（仅日志用），宿主寻址统一经 HostMountService。
-            _composition.Execute(op.Config, op.Scope);
+            // 启动链路异步化：不再在 UI 线程上 GetAwaiter().GetResult() 同步等管线 Task（与既有 E2E livelock 同族）。
+            var coreResult = await _composition.ExecuteAsync(op.Config, op.Scope).ConfigureAwait(true);
             // 物理挂载由渲染管线内 RenderMountStage（Apply→Mount→Bind 时相）完成，此处不再手调 AttachRootToHost
             // （历史时序断链根因）；宿主真实子控件数也已由 RenderMountStage 回填进结果（R5 单算），不再二次覆盖。
 
             // S3：重渲染限定作用域 scope，消除「Side 加载却全量重放（误清 Content）」缺陷
             // P7：渲染结果（含挂载统计）作为结果契约回传——「渲染执行 ≠ 挂载可见」由 Succeeded 判据暴露
-            var result = _composition.ExecuteRenderStage(op.Scope);
+            var result = await _composition.ExecuteRenderStageAsync(op.Scope).ConfigureAwait(true);
 
             // M6·MarkMounted 单写：挂载状态写入从本处移除——ScopeLifecycleAdapter.RenderAsync ⑥ 为唯一权威点
             // （宿主注入成功处，经 StateCenter 状态层落定）。本处仅回传 HostActualChildCount 供状态层判定。
@@ -212,6 +213,9 @@ public sealed class EcsGate : IDisposable
                 new
                 {
                     scope = op.Scope,
+                    // 启动期 UI 阻塞拆分：Load/Creation 与 Render 两段各自耗时（原 869ms 整段黑盒）。
+                    loadCreationMs = coreResult.ElapsedMs,
+                    renderMs = result.ElapsedMs,
                     succeeded = result.Succeeded,
                     collectedCount = result.CollectedCount,
                     appliedCount = result.AppliedCount,

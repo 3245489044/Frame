@@ -464,6 +464,15 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
             return Task.CompletedTask;
         }
 
+        // 通知扇出收敛（唯一判据）：本次渲染若无 UI 变更（重画控件/新建/搬迁均为 0），
+        // 控件树与上一渲染逐位相同 ⇒ 断言结果不可能改变，跳过整 scope 枚举（省掉一遍全量扫描）。
+        if (ctx.ApplyResult is { HasUiChanges: false })
+        {
+            FrontEndDrivenLog.Log("RenderVisibilityCheckStage_skipped_not_applied",
+                new { scope = ctx.Scope, reason = "HasUiChanges=false（属性差异/新建/搬迁均为 0，控件树与上帧逐位相同）" });
+            return Task.CompletedTask;
+        }
+
         // S2·坐标换算单一出口：统一经 LayoutCoordinateResolver.ToFormRelative（父链 .Location 累加，不含窗体）——
         // 与重叠检测/位置报告同基准（form 相对），不依赖窗体屏幕定位/控件句柄。
         var hostRect = LayoutCoordinateResolver.ToFormRelative(host);

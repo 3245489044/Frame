@@ -32,7 +32,9 @@ public readonly record struct TerrainConstants(
 {
     /// <summary>
     /// 地表高度量子（cm）：<c>GroundY</c> 只取该量子整数倍的值。
-    /// <para><b>唯一声明处</b>：CPU 列高、批量求值、GPU 光线步进都从这一处取值（GPU 侧由
+    /// <para><b>取值真源是生成件 <see cref="TerrainBuildTuning.SurfaceQuantumCm"/></b>（由
+    /// <c>Mathematics.csproj</c> 的 <c>TerrainSurfaceQuantumCm</c> 属性在构建期注入；本处只转发，
+    /// 不再写第二份字面量）。CPU 列高、批量求值、GPU 光线步进都从这一处取值（GPU 侧由
     /// <c>VoxelInjection</c> 注入同名常量），不允许任何一侧再写一遍。</para>
     /// <para>取 16 cm 的依据：① 16 = 2⁴，<c>h / q</c> 在 float 中是精确缩放，CPU/GPU 不会因除法
     /// 舍入在 0.5 边界上分叉；② 地形最细噪声波长为 4 m，16 cm 相当于 25 个采样/波长，仍高于
@@ -40,8 +42,10 @@ public readonly record struct TerrainConstants(
     /// 竖向尺寸对齐，一个区块的地表最多只剩一层台面。</para>
     /// <para><b>边界</b>：该项只降低台阶的<b>频次</b>（面数、空间频率），不改变立面的<b>面积占比</b>；
     /// 它是「性能与混叠修复」，不是「画质修复」——光滑地表需要连续高度表面，见设计文档。</para>
+    /// <para><b>const 内联事实</b>：改量子必须重建全链路（Mathematics → GameEditor.Scene → Standalone
+    /// → Mathematics.Parity），不能只替换 Mathematics.dll——const 已在各消费程序集里内联。</para>
     /// </summary>
-    public const int SurfaceQuantumCm = 16;
+    public const int SurfaceQuantumCm = TerrainBuildTuning.SurfaceQuantumCm;
 
     /// <summary>
     /// 地表 Y 量化：<c>roundEven(h / q) * q</c>，与 GPU <c>RoundEven(h / SurfaceQuantum) * SurfaceQuantum</c> 同判据。
@@ -204,7 +208,7 @@ public sealed class TerrainHeightModel
         return HeightFormula.Evaluate(_constants, _biomes.Biomes, sample, noise);
     }
 
-    /// <summary>地表 Y（cm，量化到 <see cref="TerrainConstants.SurfaceQuantumCm"/>，四舍六入五取偶，与 GPU RoundEven 同判据）。</summary>
+    /// <summary>地表 Y（cm，量化到 <see cref="TerrainConstants.SurfaceQuantumCm"/>，四舍六入五取偶，与 GPU RoundEven 同判据；量子值见 <see cref="TerrainBuildTuning"/>）。</summary>
     public int GroundYCm(int x, int z) => TerrainConstants.QuantizeGroundYCm(HeightCm(x, z));
 
     /// <summary>单格高度带判定：判据顺序与迁移前 <c>VoxelTerrainGen.Generate</c> 完全一致。</summary>

@@ -38,8 +38,14 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     private readonly ControlPool _controlPool;
     private readonly ISplitterAdapter _adapter;
 
+    /// <summary>候选索引（成员唯一真源）：收敛循环内不再重复全局枚举与排序。</summary>
+    private readonly LayoutCandidateIndex _index;
+
     // 首显回归取证 D4/D5（一次性）：每个 scope 只在前两次投影调用逐实体采样，避免逐帧刷屏。
     private readonly Dictionary<string, int> _diagProjectCalls = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>最近一次投影度量（诊断/取证：遍数、目标数、实际变更数、是否收敛）。</summary>
+    internal LayoutProjectionStats LastProjectionStats { get; private set; } = LayoutProjectionStats.Empty;
 
     private int RegisterDiagCall(string scope)
     {
@@ -53,6 +59,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         _controlPool = controlPool ?? throw new ArgumentNullException(nameof(controlPool));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
+        _index = new LayoutCandidateIndex(entityManager);
     }
 
     /// <summary>
@@ -68,13 +75,42 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         _projectionDepth++;
         try
         {
+            // 成员+深度排序每 scope 只算一次：收敛循环内成员/物理深度不随投影变化 → 不再「每遍 2 次全局 ToList + 重复排序」。
+            var targets = BuildProjectionTargets(scope);
+            var splitters = _index.SplittersInScope(scope);
+
             int totalChanged = 0;
-            for (int pass = 0; pass < LayoutConvergencePolicy.MaxProjectionPasses; pass++)
+            int executed = 0;
+            int changedLastPass = 0;
+            bool converged = false;
+
+            // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不留给下一次投影）。
+            for (; executed < LayoutConvergencePolicy.MaxProjectionPasses; executed++)
             {
-                int changedThisPass = ProjectScopeOnce(scope);
-                totalChanged += changedThisPass;
-                if (changedThisPass == 0)
+                changedLastPass = ProjectScopeOnce(scope, targets, splitters);
+                totalChanged += changedLastPass;
+                if (changedLastPass == 0)
+                {
+                    executed++;
+                    converged = true;
                     break;
+                }
+            }
+
+            LastProjectionStats = new LayoutProjectionStats(
+                executed, targets.Count, splitters.Count, totalChanged, changedLastPass, converged);
+
+            if (!converged)
+            {
+                FrontEndDrivenLog.Log("LayoutConvergenceProjection_violated", new
+                {
+                    scope,
+                    passes = executed,
+                    maxPasses = LayoutConvergencePolicy.MaxProjectionPasses,
+                    targets = targets.Count,
+                    changedLastPass,
+                    totalChanged,
+                });
             }
 
             return totalChanged;
@@ -85,38 +121,39 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         }
     }
 
-    private int ProjectScopeOnce(string scope)
+    /// <summary>
+    /// 投影目标集的唯一口径：比例布局实体 ∨ 定点布局实体（与历史投影集逐值一致）；
+    /// 原生接管实体跳过；按物理深度升序（父先子后）只排一次。
+    /// </summary>
+    private List<Entity> BuildProjectionTargets(string scope)
+    {
+        var targets = new List<Entity>();
+        foreach (var entity in _index.CandidatesInScope(scope))
+        {
+            if (LayoutQuery.IsNativeIntent(_entityManager, entity))
+                continue;
+
+            bool proportional = _entityManager.HasComponent<ProportionalLayoutComponent>(entity);
+            if (!proportional && !LayoutQuery.IsFixedPixels(_entityManager, entity))
+                continue;
+
+            if (!_entityManager.HasComponent<ComputedLayoutComponent>(entity))
+                continue;
+
+            targets.Add(entity);
+        }
+
+        targets.Sort((a, b) => LayoutQuery.PhysicalDepth(GetControl(a)).CompareTo(LayoutQuery.PhysicalDepth(GetControl(b))));
+        return targets;
+    }
+
+    private int ProjectScopeOnce(string scope, IReadOnlyList<Entity> proportional, IReadOnlyList<Entity> splitters)
     {
         int changed = 0;
 
         int diagPass = RegisterDiagCall(scope);
         bool diag = diagPass <= 2;
         int diagBudget = diag ? 40 : 0;
-
-        // 父先子后：父控件 SetBounds 就位后，子 ToParentRelative 换算基准（父当前物理位置）才正确。
-        var proportional = new List<Entity>();
-        foreach (var entity in _entityManager.GetEntities<ProportionalLayoutComponent>())
-        {
-            if (!LayoutQuery.IsInScope(_entityManager, entity, scope)
-                || LayoutQuery.IsNativeIntent(_entityManager, entity))
-                continue;
-            if (!_entityManager.HasComponent<ComputedLayoutComponent>(entity))
-                continue;
-            proportional.Add(entity);
-        }
-        // P1·固定布局实体同走 bounds-only 投影：位置随父容器移动、尺寸按 DIP 折算（此前永不投影）。
-        foreach (var entity in _entityManager.GetEntities<PixelLayoutComponent>())
-        {
-            if (!LayoutQuery.IsFixedPixels(_entityManager, entity)
-                || !LayoutQuery.IsInScope(_entityManager, entity, scope)
-                || LayoutQuery.IsNativeIntent(_entityManager, entity))
-                continue;
-            if (!_entityManager.HasComponent<ComputedLayoutComponent>(entity) || proportional.Contains(entity))
-                continue;
-            proportional.Add(entity);
-        }
-
-        proportional.Sort((a, b) => LayoutQuery.PhysicalDepth(GetControl(a)).CompareTo(LayoutQuery.PhysicalDepth(GetControl(b))));
 
         foreach (var entity in proportional)
         {
@@ -180,10 +217,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         }
 
         // 分割容器：尺寸变化时按 SplitterRatio 重算 SplitterDistance（物理基线差异，容差 1px）。
-        foreach (var entity in _entityManager.GetEntities<SplitterRatioComponent>())
+        // 成员来自索引的 scope 分组（不再每次投影全局枚举 SplitterRatioComponent）。
+        foreach (var entity in splitters)
         {
-            if (!LayoutQuery.IsInScope(_entityManager, entity, scope))
-                continue;
             if (!_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var cl))
                 continue;
 

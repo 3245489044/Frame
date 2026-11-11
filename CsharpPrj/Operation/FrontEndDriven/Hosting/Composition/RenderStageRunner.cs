@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using ECS.Core;
 using ECS.Bridge;
@@ -84,6 +85,15 @@ public sealed class RenderStageRunner
     public RenderRunResult ExecuteCore(
         UIConfiguration config,
         string scope)
+        => BlockOnPipeline(ExecuteCoreAsync(config, scope), nameof(ExecuteCore));
+
+    /// <summary>
+    /// Load/Creation 区间的异步入口（启动链路专用）：不再在 UI 线程上 <c>GetAwaiter().GetResult()</c>
+    /// 同步等待管线 Task（该形态与既有 E2E livelock 同族）。
+    /// </summary>
+    public async Task<RenderRunResult> ExecuteCoreAsync(
+        UIConfiguration config,
+        string scope)
     {
         var sw = Stopwatch.StartNew();
         var ctx = CreateSharedContext();
@@ -92,7 +102,7 @@ public sealed class RenderStageRunner
 
         // 等价原 ExecuteCore：Load → Creation（PartLoad+PartCreation，PartRender=false）
         SetParts(ctx, load: true, creation: true, render: false);
-        _pipeline.ExecuteAsync(ctx).GetAwaiter().GetResult();
+        await _pipeline.ExecuteAsync(ctx).ConfigureAwait(true);
         sw.Stop();
 
         return BuildResult(ctx, renderExecuted: false, sw.ElapsedMilliseconds);
@@ -103,6 +113,36 @@ public sealed class RenderStageRunner
     /// 显式 scope 时收集器按 ScopeComponent 过滤，仅渲染目标作用域（修复「Side 加载却全量重放」缺陷）。
     /// </summary>
     public RenderRunResult ExecuteRenderStage(string? scope = null)
+        => BlockOnPipeline(ExecuteRenderStageAsync(scope), nameof(ExecuteRenderStage));
+
+    /// <summary>
+    /// 同步等待管线任务（仅兼容入口使用）。
+    /// <para><b>为什么保留</b>：这两个同步入口被非 UI 线程的启动/命令链按「同步返回」契约调用；管线阶段当前
+    /// 全部同步完成（<c>Task.CompletedTask</c>），因此 <c>GetResult()</c> 实际不产生阻塞。</para>
+    /// <para><b>为什么不能无条件用</b>：若某阶段真变成异步，UI 线程上的 <c>GetResult()</c> 会与
+    /// <c>ConfigureAwait(true)</c> 回投的续体自锁（与既有 E2E livelock 同族）。UI 线程必须走
+    /// <c>...Async</c>（渲染队列已改成异步委托）。命中「未完成任务 + UI 线程」即视为契约破坏：
+    /// Debug 断言 + Warning 留痕，但仍同步等待——同一 scope 的两帧不允许交错改 ECS/控件树（顺序临界区）。</para>
+    /// </summary>
+    private static T BlockOnPipeline<T>(Task<T> task, string entry)
+    {
+        if (!task.IsCompleted)
+        {
+            if (SynchronizationContext.Current is System.Windows.Forms.WindowsFormsSynchronizationContext)
+            {
+                FrontEndDrivenLog.Log("RenderStageRunner_sync_over_async_on_ui",
+                    new { entry, status = task.Status.ToString() });
+                System.Diagnostics.Debug.Fail($"UI 线程同步等待渲染管线（{entry}）：该路径必须改走 ...Async 入口");
+            }
+
+            return task.GetAwaiter().GetResult();
+        }
+
+        return task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>渲染区间的异步入口（启动链路专用，语义同 <see cref="ExecuteRenderStage"/>）。</summary>
+    public async Task<RenderRunResult> ExecuteRenderStageAsync(string? scope = null)
     {
         var sw = Stopwatch.StartNew();
         var ctx = CreateSharedContext();
@@ -115,7 +155,7 @@ public sealed class RenderStageRunner
             ctx.Scope = scope;
         }
         SetParts(ctx, load: false, creation: false, render: true);
-        _pipeline.ExecuteAsync(ctx).GetAwaiter().GetResult();
+        await _pipeline.ExecuteAsync(ctx).ConfigureAwait(true);
 
         // S3·挂载后 ECS_MISMATCH 审计：布局真源在挂载后（ReflowNow 重算 + 投影）才收敛，
         // 审计须于管线（含挂载）完成后执行——否则首渲时物理 Bounds 尚未由投影写入 → 误报 ECS_MISMATCH。

@@ -607,6 +607,41 @@
       "level": "Warning",
       "category": "Layout"
     },
+    "LayoutConvergenceCycle_violated": {
+      "template": "布局收敛循环未收敛（达上限仍有产出） — scope={scope}, passes={passes}, maxPasses={maxPasses}, remaining={remaining}, dirty={dirty}",
+      "level": "Warning",
+      "category": "Layout"
+    },
+    "LayoutConvergenceProjection_violated": {
+      "template": "投影收敛循环未收敛（达上限仍有变更） — scope={scope}, passes={passes}, maxPasses={maxPasses}, targets={targets}, changedLastPass={changedLastPass}, totalChanged={totalChanged}",
+      "level": "Warning",
+      "category": "Layout"
+    },
+    "LayoutContract_basis_not_host": {
+      "template": "布局契约违规·基准非物理宿主 — entity={entity}, basis={basis}, source={source}",
+      "level": "Warning",
+      "category": "Layout"
+    },
+    "LayoutContract_entry_bypassed": {
+      "template": "布局契约违规·几何重算绕过 LayoutSubsystem — scope={scope}, source={source}",
+      "level": "Warning",
+      "category": "Layout"
+    },
+    "LayoutContract_cache_advanced_without_execution": {
+      "template": "布局契约违规·缓存未执行即推进 — scope={scope}, geometry={geometry}",
+      "level": "Warning",
+      "category": "Layout"
+    },
+    "LayoutSubsystem_geometry_deferred_next_round": {
+      "template": "投影期几何漂移已排入下一轮 — scope={scope}, used={used}, settled={settled}, updated={updated}",
+      "level": "Debug",
+      "category": "Layout"
+    },
+    "LayoutSubsystem_geometry_deferred_drained": {
+      "template": "投影期抑制的几何信号已消费 — scope={scope}",
+      "level": "Debug",
+      "category": "Layout"
+    },
     "HostBasisSystem_ResolveBasis": {
       "template": "宿主基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
       "level": "Debug",
@@ -972,6 +1007,16 @@
       "template": "[表面] 帧事实降级 — host={host}, reason={reason}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
+    },
+    "surface.capture.marshal": {
+      "template": "[表面] 采集封送 — window={window}, kind={kind}, dirty={dirty}, cards={cards}, waitMs={waitMs}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf"
+    },
+    "RenderStageRunner_sync_over_async_on_ui": {
+      "template": "UI 线程同步等待渲染管线（契约破坏）— entry={entry}, status={status}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Perf"
     },
     "surface.backdrop.layer": {
       "template": "[表面] 分层背板裁片 — depth={depth}, lowerNonEmpty={lowerNonEmpty}, degraded={degraded}, version={version}, card={card}, crop={crop}, lower={lower}, window={window}",

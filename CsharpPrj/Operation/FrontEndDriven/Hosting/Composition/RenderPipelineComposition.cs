@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using ECS.Core;
 using ECS.Bridge;
@@ -126,6 +127,12 @@ public sealed class RenderPipelineComposition : IDisposable
     public RenderRunResult Execute(
         UIConfiguration config,
         string scope = "MainLayout")
+        => ExecuteAsync(config, scope).GetAwaiter().GetResult();
+
+    /// <summary>Load/Creation 区间异步入口（启动链路专用：UI 线程不再同步等 Task）。</summary>
+    public async Task<RenderRunResult> ExecuteAsync(
+        UIConfiguration config,
+        string scope = "MainLayout")
     {
         ThrowIfDisposed();
 
@@ -133,7 +140,7 @@ public sealed class RenderPipelineComposition : IDisposable
             throw new ArgumentNullException(nameof(config));
 
         // C5：rootContainer 参数已删除（仅 BuildResult 日志用，渲染管线无任何 Stage 消费；宿主寻址统一经 HostMountService）
-        var result = _renderStageRunner.ExecuteCore(config, scope);
+        var result = await _renderStageRunner.ExecuteCoreAsync(config, scope).ConfigureAwait(true);
 
         // Execute 仅执行 Load/Creation 区间（RenderExecuted=false，不渲染）；
         // 渲染计数由后续 ExecuteRenderStage 实际产出，此处不计入避免误导（collected=0 是"区间未运行"而非"结果为空"）。
@@ -171,9 +178,13 @@ public sealed class RenderPipelineComposition : IDisposable
     /// P7：返回 RenderRunResult（含挂载统计），供 EcsGate/审计判定「渲染是否挂载可见」。
     /// </summary>
     public RenderRunResult ExecuteRenderStage(string? scope = null)
+        => ExecuteRenderStageAsync(scope).GetAwaiter().GetResult();
+
+    /// <summary>渲染区间异步入口（启动链路专用：UI 线程不再同步等 Task）。</summary>
+    public async Task<RenderRunResult> ExecuteRenderStageAsync(string? scope = null)
     {
         ThrowIfDisposed();
-        var result = _renderStageRunner.ExecuteRenderStage(scope);
+        var result = await _renderStageRunner.ExecuteRenderStageAsync(scope).ConfigureAwait(true);
         ApplyRunResult(result);
         return result;
     }

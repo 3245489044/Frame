@@ -32,9 +32,23 @@ public sealed class ConfigurationLifecycleManager
             // F5（boot 串行就绪闸门）：await EnqueueFullLoad 的结果契约保证——
             // 下一 phase 在上一 phase 完整渲染挂载（StateCenter 落 Loaded/Mounted）后才入队其宿主解析，
             // 杜绝「宿主未就绪即按名查找」的 boot 竞态噪音（D4）；无需额外显式调度。
+            var phaseStarted = System.Diagnostics.Stopwatch.StartNew();
             var outcome = await queue.EnqueueFullLoad(phase.Scope, phase.Load, "boot").ConfigureAwait(true);
+            FrontEndDrivenLog.Log("ConfigurationLifecycleManager_bootstrap_phase",
+                new
+                {
+                    phase = phase.Id,
+                    scope = phase.Scope,
+                    elapsedMs = phaseStarted.ElapsedMilliseconds,
+                    succeeded = outcome.Succeeded,
+                });
             if (outcome.Succeeded)
+            {
+                // 启动期让点：boot 各 phase 是连续的同步渲染块，第一个 phase 已可上屏；
+                // 让出一次消息循环 ⇒ 壳先绘制，再把剩余 phase 的 UI 占用拆成独立连续段。
+                await Task.Yield();
                 continue;
+            }
 
             // E-09 修复：boot 阶段失败必须中止后续阶段并向上抛出——此前丢弃 bool，
             // 「首屏渲染全失败 + 主窗体空白」仍被装配成功掩盖（无任何可见失败）。

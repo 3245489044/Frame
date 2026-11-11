@@ -191,8 +191,12 @@ public sealed class WinFormApplier
         if (controls == null)
             return;
 
-        // 单次遍历解析实体/控件（复用解析结果，避免排序与处理阶段重复解析）
-        var work = new List<(ControlDescriptor Desc, Entity Entity, Control Control)>();
+        // ── 唯一入口：先算属性差异，再决定「这次要重画哪些控件」 ──
+        // 旧形态：整 scope 先全量 Attach（每控件都要算材质指纹）+ 全量排序，再靠差异门挡写入。
+        // 新形态：静止控件（差异为空且无需重挂）直接跳过——不 Attach、不排序、不写快照。
+        // 重挂条件：首挂（无基线）/ 差异非空 / 前置事实变化（清册代次或 DPI，见 SkinDecorator.NeedsAttach）。
+        var work = new List<(ControlDescriptor Desc, Entity Entity, Control Control,
+            Dictionary<string, object?> Normalized, Dictionary<string, object?> Changed)>();
         foreach (var desc in controls)
         {
             if (!TryResolveEntity(desc, out var entity))
@@ -212,6 +216,15 @@ public sealed class WinFormApplier
                     new { nodeId = desc.Id, name = desc.Name });
                 continue;
             }
+
+            var hasBaseline = _appliedSnapshots.TryGet(entity, out var baseline);
+            var normalized = Normalize(desc, control, entity);
+            var changed = hasBaseline && baseline is not null
+                ? PropertyComparer.GetChangedProperties(baseline, normalized)
+                : new Dictionary<string, object?>(normalized);
+
+            if (hasBaseline && changed.Count == 0 && !SkinDecorator.NeedsAttach(control))
+                continue; // 静止控件：本阶段对它零工作
 
             // M5b：已解析材质 owner-draw（默认关闭；开关 = SkinDecorator.Enabled）。
             // 单控件装配失败 ⇒ 可见降级并继续（禁让一个控件的配色能力不匹配中断整页渲染）。
@@ -235,47 +248,26 @@ public sealed class WinFormApplier
                     new { nodeId = desc.Id, type = control.GetType().Name, error = ex.Message });
             }
 
-            work.Add((desc, entity, control));
-        }
-
-        // 父先子后：父控件 Bounds/SplitterDistance 先就位，子控件 ToParentRelative 换算基准才正确
-        work.Sort((a, b) => LayoutQuery.PhysicalDepth(a.Control).CompareTo(LayoutQuery.PhysicalDepth(b.Control)));
-
-        foreach (var (desc, entity, control) in work)
-        {
-            var normalized = NormalizeSnapshot(desc, control, BuildPropertyDict(desc));
-
-            // E2·属性通道单一写者：材质投影器已接管该控件 BackColor 时，声明属性不得再写（禁顺序依赖；
-            // 剥离发生在归一化产物上，故回写基线同一份，不会造成「未应用属性进入基线」）。
-            // C 类收编：玻璃/非 DirectColor 族由材质通道负责底色，旧样式 BackColor 不得再写（禁第二写者）。
-            if (SkinDecorator.IsPropertyChannelOwned(control)
-                || (SurfaceStyleBridge.SuppressStyleBackColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
-                normalized.Remove(UIProtocol.Prop_BackColor);
-
-            // U1·前景色同源：材质通道已裁决对比色时，声明的 ForeColor（如 styles.json 的白字）
-            // 不得再写，否则会在材质面上覆盖成不可见文字（P-A 根因）。
-            if (SkinDecorator.IsPropertyChannelOwned(control)
-                || (SurfaceStyleBridge.SuppressStyleForeColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
-                normalized.Remove(UIProtocol.Prop_ForeColor);
-
-            // R3·布局真源收敛（SingleImplementation）：ECS 布局托管实体（proportional / dock·anchor 原生意图）
-            // 的像素 Bounds 不再由内容 Apply 写入——物理 Bounds 唯一由 LayoutProjector（纯 ECS 父原点）在挂载后投影。
-            // dock/anchor 由原生布局引擎接管（Dock/Anchor 属性仍由属性投影设置），两者均不依赖本处像素 Bounds。
-            if (_entityManager != null && IsEcsLayoutManaged(entity))
-                ProjectionKeys.StripCoordinates(normalized);
-
-            // E3·SplitterRatio 双写消除：含 SplitterRatioComponent 的 splitcontainer，其 SplitterDistance 物理属性
-            // 唯一由 LayoutProjector 按比例投影（SplitterMath 单一权威），内容 Apply 不再写该键。
-            if (_entityManager != null && _entityManager.HasComponent<SplitterRatioComponent>(entity))
-                normalized.Remove(UIProtocol.Prop_SplitterDistance);
-
-            // 快照差异判定（唯一路径）：目标快照 vs 上次 AppliedSnapshot，无快照（新控件/首渲）→ 全量。
-            var changed = _appliedSnapshots.TryGet(entity, out var last)
-                ? PropertyComparer.GetChangedProperties(last, normalized)
+            // Attach 可能改变属性通道归属（BackColor/ForeColor 剥离判据），归一化必须在挂载之后重算一次。
+            normalized = Normalize(desc, control, entity);
+            changed = hasBaseline && baseline is not null
+                ? PropertyComparer.GetChangedProperties(baseline, normalized)
                 : new Dictionary<string, object?>(normalized);
 
+            work.Add((desc, entity, control, normalized, changed));
+        }
+
+        // 本次「需要重画」的控件数（唯一判据；0 ⇒ 本阶段对控件树零写入）。
+        result.DirtyControlCount = work.Count;
+
+        // 父先子后：父控件 Bounds/SplitterDistance 先就位，子控件 ToParentRelative 换算基准才正确。
+        // 只排重画集：子集内相对次序与全量排序一致（父仍在子前），不再为静止控件付 O(N log N × 深度)。
+        work.Sort((a, b) => LayoutQuery.PhysicalDepth(a.Control).CompareTo(LayoutQuery.PhysicalDepth(b.Control)));
+
+        foreach (var (desc, entity, control, normalized, changed) in work)
+        {
             if (changed.Count == 0)
-                continue;
+                continue; // 仅需重挂（材质/DPI 变化），无属性写入
 
             // E7·逐控件隔离：单个控件的非法属性值不得中断整页渲染（与 tolerated 口径一致；失败可见化并跳过基线回写）。
             try
@@ -296,6 +288,42 @@ public sealed class WinFormApplier
             // 后续差异恒为空、物理值不再更新（E-04①）。
             _appliedSnapshots.Set(entity, normalized);
         }
+    }
+
+    /// <summary>
+    /// 目标快照归一化（投影策略 + 单一写者剥离；顺序即语义）。
+    /// <para>与 Attach 的先后关系：BackColor/ForeColor 的剥离判据含属性通道归属，必须在 Attach 之后调用一次；
+    /// 差异门之前那次归一化只用于判断「是否需要重挂」。</para>
+    /// </summary>
+    private Dictionary<string, object?> Normalize(ControlDescriptor desc, Control control, Entity entity)
+    {
+        var normalized = NormalizeSnapshot(desc, control, BuildPropertyDict(desc));
+
+        // E2·属性通道单一写者：材质投影器已接管该控件 BackColor 时，声明属性不得再写（禁顺序依赖；
+        // 剥离发生在归一化产物上，故回写基线同一份，不会造成「未应用属性进入基线」）。
+        // C 类收编：玻璃/非 DirectColor 族由材质通道负责底色，旧样式 BackColor 不得再写（禁第二写者）。
+        if (SkinDecorator.IsPropertyChannelOwned(control)
+            || (SurfaceStyleBridge.SuppressStyleBackColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
+            normalized.Remove(UIProtocol.Prop_BackColor);
+
+        // U1·前景色同源：材质通道已裁决对比色时，声明的 ForeColor（如 styles.json 的白字）
+        // 不得再写，否则会在材质面上覆盖成不可见文字（P-A 根因）。
+        if (SkinDecorator.IsPropertyChannelOwned(control)
+            || (SurfaceStyleBridge.SuppressStyleForeColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
+            normalized.Remove(UIProtocol.Prop_ForeColor);
+
+        // R3·布局真源收敛（SingleImplementation）：ECS 布局托管实体（proportional / dock·anchor 原生意图）
+        // 的像素 Bounds 不再由内容 Apply 写入——物理 Bounds 唯一由 LayoutProjector（纯 ECS 父原点）在挂载后投影。
+        // dock/anchor 由原生布局引擎接管（Dock/Anchor 属性仍由属性投影设置），两者均不依赖本处像素 Bounds。
+        if (_entityManager != null && IsEcsLayoutManaged(entity))
+            ProjectionKeys.StripCoordinates(normalized);
+
+        // E3·SplitterRatio 双写消除：含 SplitterRatioComponent 的 splitcontainer，其 SplitterDistance 物理属性
+        // 唯一由 LayoutProjector 按比例投影（SplitterMath 单一权威），内容 Apply 不再写该键。
+        if (_entityManager != null && _entityManager.HasComponent<SplitterRatioComponent>(entity))
+            normalized.Remove(UIProtocol.Prop_SplitterDistance);
+
+        return normalized;
     }
 
     /// <summary>ECS 布局托管判定：实体是否由 ECS 布局（LayoutProjector 投影）或原生布局引擎接管，其像素 Bounds 不应由内容 Apply 写入。</summary>
@@ -392,6 +420,8 @@ public sealed class WinFormApplier
             }
 
             result.RelationsApplied++;
+            // 物理搬迁计数（幂等挂载不计）：HasUiChanges 的结构侧判据——搬迁会改 Bounds/父链。
+            result.RelationsRemounted++;
 
             // 架构收口（方案3 + M6）：MountState 写入从本处移除——挂载事实不再由「配置关系边」驱动。
             // 真实挂载机制是「宿主注入」（ScopeLifecycleAdapter.RenderAsync ⑥ = MarkMounted 唯一权威点，

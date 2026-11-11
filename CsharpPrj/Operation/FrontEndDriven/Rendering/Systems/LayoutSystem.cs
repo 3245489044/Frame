@@ -1,7 +1,7 @@
+#nullable enable
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using ECS.Bridge;
 using ECS.Core;
@@ -16,6 +16,16 @@ using ECS.Components;
 
 namespace FrontEndDriven.ECS.Systems;
 
+/// <summary>布局重算入口来源（「唯一入口=LayoutSubsystem」契约的可观测证据）。</summary>
+internal enum LayoutEntrySource
+{
+    /// <summary>内容管线 / 单测直调（非几何反应式入口）。</summary>
+    Legacy,
+
+    /// <summary>几何反应式入口 LayoutSubsystem.Reflow。</summary>
+    GeometrySubsystem
+}
+
 public class LayoutSystem
 {
     private readonly EntityManager _entityManager;
@@ -23,32 +33,99 @@ public class LayoutSystem
     /// <summary>基准解析（父容器可达成显示区 / root 自身基准 / 物理 DPI）；由本系统构造注入解析器与控件池。</summary>
     private readonly LayoutBasisReader _basis;
 
+    /// <summary>候选/父子索引（脏块与投影成员唯一真源；结构稳定时零枚举）。</summary>
+    private readonly LayoutCandidateIndex _candidates;
+
+    /// <summary>脏块判定唯一真源。</summary>
+    private readonly LayoutDirtyTracker _dirtyTracker;
+
     /// <summary>注入统一同步父容器可达成显示区解析器（TabControl 自动扣页签条+边框 inset）；测试态可传 null 走父 ContainerSize 单跳兜底。</summary>
     public LayoutSystem(EntityManager entityManager, ContainerBasisResolver? basisResolver, ControlPool? controlPool = null)
     {
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         _basis = new LayoutBasisReader(_entityManager, basisResolver, controlPool);
+        _candidates = new LayoutCandidateIndex(_entityManager);
+        _dirtyTracker = new LayoutDirtyTracker(_entityManager, _candidates, _basis);
     }
 
+    /// <summary>候选索引（同程序集投影器共享，避免重复全局枚举）。</summary>
+    internal LayoutCandidateIndex CandidateIndex => _candidates;
+
+    /// <summary>最近一次重算度量（诊断/取证）。</summary>
+    internal LayoutWorkStats LastWorkStats { get; private set; } = LayoutWorkStats.Empty;
+
+    /// <summary>最近一次重算入口来源。</summary>
+    internal LayoutEntrySource LastEntrySource { get; private set; } = LayoutEntrySource.Legacy;
+
+    /// <summary>由 LayoutSubsystem 装配时置 true：几何重算必须来自子系统入口 + root 基准必须是物理宿主。</summary>
+    internal bool EnforceGeometryContracts { get; set; }
+
+    /// <summary>入口契约违规次数（非 0 = 有几何重算绕过 LayoutSubsystem）。</summary>
+    internal int EntryContractViolations { get; private set; }
+
+    /// <summary>基准契约违规次数（非 0 = root 使用了声明值兜底而非物理宿主）。</summary>
+    internal int BasisContractViolations { get; private set; }
+
+    /// <summary>内容管线 / 单测入口：只消费显式 Pending（结构变更后的重算），不做几何脏块判定。</summary>
     public void Update()
     {
-        // S12：候选集只物化一次作为工作集；每趟对「未完成子集」迭代，结算成功即移出，
-        // 不再在每趟重新全量枚举三组 GetEntities（原实现每趟重复查询，上限 17 次）。
-        var pending = new HashSet<Entity>(GetLayoutPendingEntities());
+        var candidates = _candidates.AllCandidates;
+        var pending = new HashSet<Entity>();
+        var parents = new HashSet<Entity>();
+        foreach (var entity in candidates)
+        {
+            if (!_entityManager.HasComponent<PendingLayoutComponent>(entity))
+                continue;
+            pending.Add(entity);
+            parents.Add(entity);
+            if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentComp)
+                && parentComp.ParentEntity.IsValid)
+            {
+                parents.Add(parentComp.ParentEntity);
+            }
+        }
+
         if (pending.Count == 0)
             return;
 
-        // 收敛循环：父先子后由 ContainerBasisResolver 在单趟内保证（父基准未就绪的子以 Pending 保持，
-        // 收敛循环按深度推进重试）。不再需要独立的「深度排序预结算」趟——同一批实体由收敛循环重算至无变化。
-        for (int pass = 0; pass < LayoutConvergencePolicy.MaxLayoutPasses; pass++)
+        RunPending(string.Empty, pending, parents, candidates.Count);
+    }
+
+    /// <summary>脏块级重算（几何反应式唯一实现）：只置脏/清尺寸/重算/报告脏块内实体。</summary>
+    internal void Update(LayoutDirtyBlock block)
+    {
+        if (block.IsEmpty)
+            return;
+
+        var pending = new HashSet<Entity>();
+        foreach (var entity in block.Entities)
         {
-            // 每趟先按父容器重算「比例 + 最小像素」分配：父尺寸在本趟追平后，子分配下一趟即收敛。
-            ReconcileMinAllocations();
+            if (_entityManager.HasComponent<PendingLayoutComponent>(entity))
+                pending.Add(entity);
+        }
+
+        if (pending.Count == 0)
+            return;
+
+        RunPending(block.Scope, pending, block.Parents, block.Entities.Count);
+    }
+
+    private void RunPending(string scope, HashSet<Entity> pending, HashSet<Entity> parents, int candidateCount)
+    {
+        int passes = 0;
+        int reconcileScans = 0;
+        int computeAttempts = 0;
+        bool converged = false;
+
+        // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不把问题留给下一拍）。
+        for (; passes < LayoutConvergencePolicy.MaxLayoutPasses; passes++)
+        {
+            reconcileScans += ReconcileMinAllocations(parents);
 
             bool anyComputedThisPass = false;
-
             foreach (var entity in pending.ToArray())
             {
+                computeAttempts++;
                 if (TryComputeEntityLayout(entity))
                 {
                     anyComputedThisPass = true;
@@ -57,59 +134,57 @@ public class LayoutSystem
             }
 
             if (!anyComputedThisPass)
+            {
+                converged = true;
                 break;
+            }
         }
 
-        // M1·结果契约：每次布局计算后断言收敛（缺失/0 尺寸实体显式 Warning，Info 常开）
-        LayoutConvergenceReport.Report(_entityManager);
-    }
+        var report = LayoutConvergenceReport.Report(_entityManager, scope, null);
 
-    /// <summary>
-    /// 布局计算候选集唯一口径：比例布局 ∨ dock=Fill ∨ 定点布局；<paramref name="scope"/> 为空表示全部作用域。
-    /// <para>「置脏 / 清 ContainerSize / 逐趟计算」三个环节统一消费本口径，禁止各自另写一份集合
-    /// （历史缺陷：RecalculateAll 只置脏「比例∨定点」却清全部 ContainerSize → dock=Fill 容器尺寸被清空且永不重建）。</para>
-    /// dock=Fill 容器的尺寸真源在此结算：此前无 ProportionalLayoutComponent 而不在计算集合内 → 永无
-    /// ComputedLayoutComponent → ECS 真源 0x0。anchor 意图由原生 Anchor 接管，不参与 ECS 尺寸计算。
-    /// </summary>
-    private IEnumerable<Entity> GetLayoutCandidates(string? scope)
-    {
-        foreach (var entity in _entityManager.GetEntities<ProportionalLayoutComponent>())
-        {
-            if (IsInScope(entity, scope))
-                yield return entity;
-        }
+        LastWorkStats = new LayoutWorkStats(
+            candidateCount,
+            passes,
+            converged,
+            pending.Count,
+            reconcileScans,
+            computeAttempts,
+            report.Total);
 
-        // R1·仅 dock=Fill 参与结算：候选集合与 TryComputeEntityLayout 结算条件对齐，
-        // 排除非 Fill dock（原生 Dock 接管）被错误打上 Pending 而永不结算的空转。
-        foreach (var entity in _entityManager.GetEntities<LayoutIntentComponent>())
+        if (!converged)
         {
-            if (LayoutQuery.IsFillDock(_entityManager, entity) && IsInScope(entity, scope))
-                yield return entity;
-        }
-
-        // P1·固定布局：父基准/DPI 变化时重新折算。
-        foreach (var entity in _entityManager.GetEntities<PixelLayoutComponent>())
-        {
-            if (LayoutQuery.IsFixedPixels(_entityManager, entity) && IsInScope(entity, scope))
-                yield return entity;
+            FrontEndDrivenLog.Log("LayoutConvergenceCycle_violated", new
+            {
+                scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
+                passes,
+                maxPasses = LayoutConvergencePolicy.MaxLayoutPasses,
+                remaining = pending.Count,
+                dirty = candidateCount,
+            });
         }
     }
-
-    private bool IsInScope(Entity entity, string? scope)
-        => string.IsNullOrWhiteSpace(scope) || LayoutQuery.IsInScope(_entityManager, entity, scope);
-
-    /// <summary>待计算集 = 候选集中仍未结算（带 PendingLayout）的实体。</summary>
-    private IEnumerable<Entity> GetLayoutPendingEntities()
-        => GetLayoutCandidates(null)
-            .Where(e => _entityManager.HasComponent<PendingLayoutComponent>(e))
-            .Distinct();
 
     private bool TryComputeEntityLayout(Entity entity)
     {
         if (!_basis.TryGetParentContainerSize(entity,
-            out var parentLeft, out var parentTop, out var parentWidth, out var parentHeight))
+            out var parentLeft, out var parentTop, out var parentWidth, out var parentHeight,
+            out var selfBasisSource))
         {
             return false;
+        }
+
+        // 契约①：root 基准必须是物理宿主（HostBasisComponent）。声明值兜底只允许作为无宿主解析器的单测缝，
+        // 生产几何入口出现即记违规（负向用例据此变红），不静默采用配置值当真源。
+        if (EnforceGeometryContracts
+            && selfBasisSource == LayoutSelfBasisSource.DeclaredFallback)
+        {
+            BasisContractViolations++;
+            FrontEndDrivenLog.Log("LayoutContract_basis_not_host", new
+            {
+                entity = ControlNameOf(entity),
+                basis = $"{parentLeft},{parentTop},{parentWidth}x{parentHeight}",
+                source = "declared",
+            });
         }
 
         // P1·固定布局：layout.intent=fixed 的 DIP 声明值按宿主 DPI 折算像素，
@@ -181,6 +256,7 @@ public class LayoutSystem
         }
 
         _entityManager.AddOrSetComponent(entity, computed);
+        WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight);
 
         if (IsContainerEntity(entity) || IsSplitterPanelEntity(entity))
         {
@@ -228,41 +304,62 @@ public class LayoutSystem
         };
 
         _entityManager.AddOrSetComponent(entity, computed);
+        WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, dpi);
         _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
         _entityManager.AddComponent(entity, new LayoutAppliedComponent());
         return true;
     }
 
+    /// <summary>写基准戳（缓存只在重算成功后推进的唯一落点）。</summary>
+    private void WriteBasisStamp(
+        Entity entity, int parentLeft, int parentTop, int parentWidth, int parentHeight, int deviceDpi = 0)
+    {
+        _entityManager.AddOrSetComponent(entity, new LayoutBasisStampComponent
+        {
+            ParentLeft = parentLeft,
+            ParentTop = parentTop,
+            ParentWidth = parentWidth,
+            ParentHeight = parentHeight,
+            DeviceDpi = deviceDpi,
+            InputHash = LayoutDirtyTracker.ComputeInputHash(_entityManager, entity)
+        });
+    }
+
     /// <summary>
     /// 「比例 + 最小像素」双约束分配：按父实体分组重算，写入 <see cref="LayoutAllocationComponent"/>。
     /// 仅当组内存在 MinWidthDip &gt; 0 才计算；无最小配置的父容器保持原比例路径（逐值不变）。
+    /// <para>分组来源 = 父子索引的子实体（不再每趟全局枚举 ProportionalLayoutComponent）。</para>
     /// </summary>
-    private void ReconcileMinAllocations()
+    private int ReconcileMinAllocations(IReadOnlySet<Entity> parents)
     {
+        int scans = 0;
         var groups = new Dictionary<Entity, List<Entity>>();
 
-        foreach (var entity in _entityManager.GetEntities<ProportionalLayoutComponent>())
+        foreach (var parent in parents)
         {
-            if (IsSplitterPanelEntity(entity))
-                continue;
-            if (_entityManager.HasComponent<LayoutIntentComponent>(entity)
-                || LayoutQuery.IsNativeIntent(_entityManager, entity))
-                continue;
-            if (!_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parent)
-                || !parent.ParentEntity.IsValid)
-                continue;
-
-            if (!groups.TryGetValue(parent.ParentEntity, out var siblings))
+            List<Entity>? siblings = null;
+            foreach (var child in _candidates.ChildrenOf(parent))
             {
-                siblings = new List<Entity>();
-                groups[parent.ParentEntity] = siblings;
+                scans++;
+                if (!_entityManager.HasComponent<ProportionalLayoutComponent>(child))
+                    continue;
+                if (IsSplitterPanelEntity(child))
+                    continue;
+                if (_entityManager.HasComponent<LayoutIntentComponent>(child)
+                    || LayoutQuery.IsNativeIntent(_entityManager, child))
+                    continue;
+
+                (siblings ??= new List<Entity>()).Add(child);
             }
 
-            siblings.Add(entity);
+            if (siblings is { Count: > 0 })
+                groups[parent] = siblings;
         }
 
         foreach (var group in groups)
             ReconcileSiblingGroup(group.Key, group.Value);
+
+        return scans;
     }
 
     /// <summary>
@@ -466,46 +563,82 @@ public class LayoutSystem
     }
 
     public void RecalculateAll()
+        => RecalculateAll(LayoutEntrySource.Legacy);
+
+    internal void RecalculateAll(LayoutEntrySource source)
     {
-        // P1·固定布局随全量重算一并置脏：DPI/宿主基准变化时 DIP 声明值需重新折算像素。
-        Recalculate(GetLayoutCandidates(scope: null));
+        RecordEntry(string.Empty, source);
+
+        var all = _candidates.AllCandidates;
+        var recalcSet = new HashSet<Entity>(all);
+        MarkPendingForRecalculate(recalcSet);
+        DropContainerSize(recalcSet);
+
+        var parents = new HashSet<Entity>();
+        foreach (var entity in recalcSet)
+        {
+            parents.Add(entity);
+            if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentComp)
+                && parentComp.ParentEntity.IsValid)
+            {
+                parents.Add(parentComp.ParentEntity);
+            }
+        }
+
+        RunPending(string.Empty, recalcSet, parents, recalcSet.Count);
     }
 
     /// <summary>
-    /// Phase 2·scope 感知增量重算：仅把 <paramref name="scope"/> 内的布局候选实体（比例 + dock=Fill + 定点）置脏并重算，
-    /// 防止「Content 宿主重排误重算 MainLayout splitter」等跨 scope 误伤（宿主 Resize 触发重排时的正确性前提——
-    /// 否则 Content 重排会用旧 ECS SplitterRatio 覆盖物理拖拽结果，重演 M1「拖拽被回滚」缺陷）。
+    /// Phase 2·scope 感知增量重算：仅重算脏块（基准/输入变化的实体 + 其子孙 + 同父兄弟组），
+    /// 跨 scope 零误伤（宿主 Resize 触发重排时的正确性前提——否则 Content 重排会用旧 ECS SplitterRatio
+    /// 覆盖物理拖拽结果，重演 M1「拖拽被回滚」缺陷）。
     /// scope 为空/空串时回退全量 <see cref="RecalculateAll"/>（兼容旧语义）。
     /// </summary>
     public void RecalculateScope(string scope)
+        => RecalculateScope(scope, LayoutEntrySource.Legacy);
+
+    internal void RecalculateScope(string scope, LayoutEntrySource source)
     {
+        RecordEntry(scope, source);
+
         if (string.IsNullOrWhiteSpace(scope))
         {
-            RecalculateAll();
+            RecalculateAll(source);
             return;
         }
 
-        Recalculate(GetLayoutCandidates(scope));
+        var block = _dirtyTracker.Build(scope);
+        if (block.IsEmpty)
+        {
+            LastWorkStats = LayoutWorkStats.Empty;
+            return;
+        }
+
+        MarkPendingForRecalculate(block.Entities);
+        // 脏块内容器清 ContainerSize，强制按新基准重算（中间容器尺寸不作为跨 scope 的独立真源）。
+        DropContainerSize(block.Entities);
+        Update(block);
     }
 
-    /// <summary>
-    /// 重算唯一实现：候选集同时决定「置脏」「清 ContainerSize」两个动作，
-    /// 二者由同一个 <see cref="HashSet{T}"/> 承载 —— 不存在「清掉了尺寸却没人补算」的调用形态
-    /// （<see cref="DropContainerSize"/> 只接受重算集合，无法再传入「全部」谓词）。
-    /// </summary>
-    private void Recalculate(IEnumerable<Entity> candidates)
+    private void RecordEntry(string scope, LayoutEntrySource source)
     {
-        var recalcSet = new HashSet<Entity>(candidates);
-        MarkPendingForRecalculate(recalcSet);
-        // 本集合容器清 ContainerSize，强制按新基准重算（中间容器尺寸不作为跨 scope 的独立真源）。
-        DropContainerSize(recalcSet);
-        Update();
+        LastEntrySource = source;
+
+        // 契约②：几何反应式重算的唯一入口是 LayoutSubsystem。
+        if (EnforceGeometryContracts && source != LayoutEntrySource.GeometrySubsystem)
+        {
+            EntryContractViolations++;
+            FrontEndDrivenLog.Log("LayoutContract_entry_bypassed", new
+            {
+                scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
+                source = source.ToString(),
+            });
+        }
     }
 
     /// <summary>
     /// 置脏：撤 LayoutApplied、补 PendingLayout（已存在则不重复加）。
-    /// 对重算集合内所有实体无条件补 Pending —— 保证后续必然进入 <see cref="Update"/> 计算，
-    /// 与 <see cref="DropContainerSize"/> 的清尺寸范围严格对应。
+    /// 只作用于脏块实体——不再「全 scope 无条件置脏」。
     /// </summary>
     private void MarkPendingForRecalculate(IEnumerable<Entity> entities)
     {
@@ -520,15 +653,13 @@ public class LayoutSystem
     }
 
     /// <summary>
-    /// 仅清「重算集合内且有父实体」的 ContainerSize；集合由调用方的候选集唯一决定。
+    /// 仅清「重算集合内且有父实体」的 ContainerSize；集合由脏块唯一决定。
+    /// 直接迭代重算集合（不再全局枚举 ContainerSizeComponent）。
     /// </summary>
     private void DropContainerSize(IReadOnlyCollection<Entity> recalcSet)
     {
-        foreach (var entity in _entityManager.GetEntities<ContainerSizeComponent>())
+        foreach (var entity in recalcSet)
         {
-            if (!recalcSet.Contains(entity))
-                continue;
-
             if (!_entityManager.HasComponent<ParentEntityComponent>(entity))
                 continue;
 

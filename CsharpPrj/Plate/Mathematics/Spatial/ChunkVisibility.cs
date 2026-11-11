@@ -1,7 +1,33 @@
+using System.Diagnostics;
 using MathematicalAlgorithms.Culling;
 using TConfig.GameMath;
 
 namespace MathematicalAlgorithms.Spatial;
+
+/// <summary>
+/// 一次候选生成的二级拆分（只读观测，不参与任何判定）。
+/// <para>四段对应 <see cref="ChunkVisibility.Plan"/> 里真正花时间的四块；<see cref="Other"/> 是它们
+/// 没解释掉的部分（列内记账、循环控制等）——差额为正是信息，说明还有未归段的代码。</para>
+/// <para><see cref="Marks"/> 是本次记录实际发出的 <see cref="Stopwatch.GetTimestamp"/> 次数，
+/// 供调用方按实测单次成本折算二级计时自身开销（不假定它可忽略）。</para>
+/// </summary>
+public readonly record struct CandidatePhaseTiming(
+    TimeSpan Height,
+    TimeSpan Frustum,
+    TimeSpan Refine,
+    TimeSpan Collect,
+    TimeSpan Total,
+    int Columns,
+    int Candidates,
+    int GeometryTests,
+    int GeometryPassed,
+    int Marks,
+    long HeightTileHits = 0,
+    long HeightTileMisses = 0)
+{
+    /// <summary>四段没覆盖的耗时（列内候选记账、循环控制等）。</summary>
+    public TimeSpan Other => Total - Height - Frustum - Refine - Collect;
+}
 
 /// <summary>
 /// 分块可见性规划：候选域枚举 + 视锥剔除 + 距离上限 + 近→远排序 + 限额截断 + 保守渲染域。
@@ -27,6 +53,23 @@ public static class ChunkVisibility
         in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
         HeightSpanQuery? heightSpan = null, bool captureDiagnostics = true)
     {
+        CandidatePhaseTiming ignored = default;
+        return Plan(eye, frustum, options, chunkSize, heightSpan, captureDiagnostics, ref ignored);
+    }
+
+    /// <summary>
+    /// 同 <see cref="Plan(in Vec3, in Frustum, in ChunkStreamOptions, int, HeightSpanQuery?, bool)"/>，
+    /// 额外回填候选生成的四段耗时与计数；<b>只读观测，不改变任何判定与输出</b>。
+    /// </summary>
+    public static ChunkStreamSnapshot Plan(
+        in Vec3 eye, in Frustum frustum, in ChunkStreamOptions options, int chunkSize,
+        HeightSpanQuery? heightSpan, bool captureDiagnostics, ref CandidatePhaseTiming timing)
+    {
+        long planStart = Stopwatch.GetTimestamp();
+        long heightTicks = 0, frustumTicks = 0, refineTicks = 0, collectTicks = 0;
+        int marks = 0;
+        int columns = 0, geometryTests = 0, geometryPassed = 0;
+
         int horizontal = Math.Max(0, options.HorizontalChunks);
         int vertical = Math.Max(1, options.VerticalChunks);
         var eyeChunk = ChunkCoord.Of(eye, chunkSize);
@@ -50,6 +93,8 @@ public static class ChunkVisibility
         for (int cx = eyeChunk.X - horizontal; cx <= eyeChunk.X + horizontal; cx++)
         for (int cz = eyeChunk.Z - horizontal; cz <= eyeChunk.Z + horizontal; cz++)
         {
+            columns++;
+
             int minX = ChunkSpace.ChunkOrigin(cx, chunkSize);
             int minZ = ChunkSpace.ChunkOrigin(cz, chunkSize);
             int maxX = minX + chunkSize - 1;
@@ -63,7 +108,10 @@ public static class ChunkVisibility
             {
                 // 有内容高度带 ⇒ 只枚举可能非空气的分块（空列直接跳过）。
                 // 不用眼点邻域兜底：眼点周围全是空气，按距离排序会挤掉脚下的地表（tris=0 的来源）。
+                long heightStart = Stopwatch.GetTimestamp();
                 var span = heightSpan(minX, minZ, maxX, maxZ);
+                heightTicks += Stopwatch.GetTimestamp() - heightStart;
+                marks += 2;
                 if (span.IsEmpty)
                     continue;
                 cy0 = ChunkSpace.ChunkIndex(span.MinY, chunkSize);
@@ -99,7 +147,12 @@ public static class ChunkVisibility
             // 这里做列级解析求交，不是对「细高列盒」做保守球测试：块判据说到底也是逐平面
             // 「最大支撑 ≥ D」，footprint 的 x/z 支撑是常数，沿 Y 只剩单侧界，O(1) 即可解出区间；
             // 而列盒在 Y 上跨上千厘米时，中心 + 半径会尾数抵消（实测余量只剩 1e-4 cm 时判反）。
-            if (!TryColumnRange(planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop))
+            long frustumStart = Stopwatch.GetTimestamp();
+            bool columnIntersects = TryColumnRange(
+                planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop);
+            frustumTicks += Stopwatch.GetTimestamp() - frustumStart;
+            marks += 2;
+            if (!columnIntersects)
                 continue;
 
             // 区间只保证覆盖（两端各含一个区块余量），精确判定交给逐块 Intersects。
@@ -108,8 +161,11 @@ public static class ChunkVisibility
             if (bottom > top)
                 continue;
 
+            long refineStart = Stopwatch.GetTimestamp();
             for (int cy = bottom; cy <= top; cy++)
             {
+                geometryTests++;
+
                 var coord = new ChunkCoord(cx, cy, cz);
                 var chunkBounds = coord.Bounds(chunkSize);
 
@@ -119,6 +175,7 @@ public static class ChunkVisibility
 
                 if (!frustum.Intersects(chunkBounds))
                     continue;
+                geometryPassed++;
 
                 var center = new Vec3(
                     (chunkBounds.MinX + chunkBounds.MaxX) * 0.5f,
@@ -138,7 +195,12 @@ public static class ChunkVisibility
                         if (kept.Distance > farthestKept) farthestKept = kept.Distance;
                 }
             }
+            refineTicks += Stopwatch.GetTimestamp() - refineStart;
+            marks += 2;
         }
+
+        // 结果收集与写表：排序 + 几何通过集/可见集三张表（含各自的 List 增长）。
+        long collectStart = Stopwatch.GetTimestamp();
 
         // 近→远：渲染与流式都按此顺序消费，保证先看到近处数据。
         visible.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
@@ -166,11 +228,28 @@ public static class ChunkVisibility
             visibleCenters.Add(visible[i].Center);
         }
 
+        collectTicks += Stopwatch.GetTimestamp() - collectStart;
+        marks += 2;
+
         // 保守渲染域 = 候选范围并集（不因朝向裁掉射线可能进入的 chunk）。
-        return new ChunkStreamSnapshot(
+        var snapshot = new ChunkStreamSnapshot(
             visibleChunks, streamBounds, candidateCount, visibleBounds, visibleCenters, frustum,
             candidates, admittedChunks, admittedCount);
+
+        // 二级拆分：只回填观测值，不影响上面的任何判定与输出。
+        timing = new CandidatePhaseTiming(
+            TraceTickToTimeSpan(heightTicks),
+            TraceTickToTimeSpan(frustumTicks),
+            TraceTickToTimeSpan(refineTicks),
+            TraceTickToTimeSpan(collectTicks),
+            Stopwatch.GetElapsedTime(planStart),
+            columns, candidateCount, geometryTests, geometryPassed, marks);
+        return snapshot;
     }
+
+    /// <summary>把「两次 GetTimestamp 之差」换算成 TimeSpan（delta 语义，不是时间点）。</summary>
+    private static TimeSpan TraceTickToTimeSpan(long deltaTicks) =>
+        deltaTicks <= 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(0, deltaTicks);
 
     /// <summary>
     /// 一列内可能通过 <see cref="Frustum.Intersects"/> 的竖直块区间（含两端各一个区块余量）。

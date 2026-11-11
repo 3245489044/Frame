@@ -64,16 +64,17 @@ public sealed class RenderRequestQueue
     private readonly VersionedKeyedQueue<string, PendingEntry> _latest = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Func<string, string?, Task<RenderOutcome>> _fullLoadRenderer;
-    private readonly Func<string, object?> _incrementalRenderer;
+    private readonly Func<string, Task<object?>> _incrementalRenderer;
     private readonly Func<IUIDispatcher?> _dispatcherResolver;
 
     /// <param name="dispatcherResolver">UI 线程调度器解析（composition 装配期 dispatcher 未注册，延迟到消费期解析；null → 退化同步 Drain）。</param>
     /// <param name="fullLoad">FullLoad 渲染委托（scope, configPath）→ 渲染结果（StateCenter.Scopes.LoadAsync 事务；失败含原因）。</param>
-    /// <param name="incremental">IncrementalRender 渲染委托（scope）→ 渲染结果（ExecuteRenderStage）。</param>
+    /// <param name="incremental">IncrementalRender 渲染委托（scope）→ 渲染结果（ExecuteRenderStageAsync）。
+    /// 必须是异步委托：消费发生在 UI 线程，同步等待会与消息泵自锁，见 <see cref="DrainAsync"/>。</param>
     public RenderRequestQueue(
         Func<IUIDispatcher?> dispatcherResolver,
         Func<string, string?, Task<RenderOutcome>> fullLoad,
-        Func<string, object?> incremental)
+        Func<string, Task<object?>> incremental)
     {
         _dispatcherResolver = dispatcherResolver ?? throw new ArgumentNullException(nameof(dispatcherResolver));
         _fullLoadRenderer = fullLoad ?? throw new ArgumentNullException(nameof(fullLoad));
@@ -157,7 +158,7 @@ public sealed class RenderRequestQueue
                     RenderOutcome outcome = entry.Request.Kind switch
                     {
                         RenderRequestKind.FullLoad => await _fullLoadRenderer(scope, entry.Request.ConfigPath).ConfigureAwait(true),
-                        _ => RunIncremental(scope, entry.Request)
+                        _ => await RunIncrementalAsync(scope, entry.Request).ConfigureAwait(true)
                     };
 
                     if (!outcome.Succeeded)
@@ -181,9 +182,13 @@ public sealed class RenderRequestQueue
             maxPasses: QueueDrainPolicy.MaxPassesPerDrain);
     }
 
-    private RenderOutcome RunIncremental(string scope, RenderRequest request)
+    /// <summary>
+    /// 增量渲染（**异步**）：消费在 UI 线程，渲染阶段若返回未完成任务必须 await 放行消息泵，
+    /// 不得 <c>GetResult()</c>——同步等待会与同一 UI 线程上的续体自锁（本类头注 D6 的同一约束）。
+    /// </summary>
+    private async Task<RenderOutcome> RunIncrementalAsync(string scope, RenderRequest request)
     {
-        var result = _incrementalRenderer(scope);
+        var result = await _incrementalRenderer(scope).ConfigureAwait(true);
         FrontEndDrivenLog.Log("RenderRequestQueue_incremental_done",
             new { scope, reason = request.Reason, result = result?.ToString() });
 

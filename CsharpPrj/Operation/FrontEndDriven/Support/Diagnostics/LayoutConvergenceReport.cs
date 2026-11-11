@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ECS.Core;
 using ECS.Components;
 using FrontEndDriven.Diagnostics;
@@ -30,15 +31,24 @@ public sealed record LayoutConvergenceResult(
 /// </summary>
 public static class LayoutConvergenceReport
 {
-    public static LayoutConvergenceResult Report(EntityManager entityManager, string? scope = null)
+    /// <param name="entities">
+    /// 显式工作集（脏块）。非 null 时只报告该集合（零全局枚举）；null = 旧语义（全局枚举比例布局实体）。
+    /// </param>
+    public static LayoutConvergenceResult Report(
+        EntityManager entityManager, string? scope = null, IReadOnlyList<Entity>? entities = null)
     {
         var problems = new List<string>();
         int total = 0, valid = 0, zeroSized = 0, missing = 0;
 
         // 布局收敛判据口径：仅断言「有布局计算义务」的实体（含 ProportionalLayoutComponent），
         // 排除宿主注入类容器（如 type=container 的 EcsConfigContainer，不参与 ECS 比例布局）
-        foreach (var entity in entityManager.GetEntities<ProportionalLayoutComponent>())
+        var candidates = entities ?? entityManager.GetEntities<ProportionalLayoutComponent>().ToList();
+        foreach (var entity in candidates)
         {
+            // 收敛口径与全局路径一致：只断言比例布局实体（定点/dock=Fill 无此义务）。
+            if (!entityManager.HasComponent<ProportionalLayoutComponent>(entity))
+                continue;
+
             // SplitterPanel 实体由 SplitContainerSystem 管理，不属于控件投影，排除
             if (entityManager.HasComponent<SplitterPanelComponent>(entity))
                 continue;

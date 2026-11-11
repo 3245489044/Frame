@@ -458,8 +458,10 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
         var hostRect = LayoutCoordinateResolver.ToFormRelative(host);
         int checkedCount = 0;
         int violated = 0;
-        int healViolated = 0;     // 瞬态类「应可见却不可见」（ExpectVisible 违规，父链合法但布局/时序未就位）——可经重渲染自愈
-        int structuralViolated = 0;  // 结构类「应可见却不可见」（父链非法/孤立）——重渲染永不可修，升 Error 提示人工修配置
+        int healViolated = 0;     // 瞬态类「应可见却不可见」（ExpectVisible 违规，父链合法且几何可容纳）——可经重渲染自愈
+        int structuralViolated = 0;  // 结构类「应可见却不可见」（父链非法/几何永久越界）——重渲染永不可修，升 Error 提示人工修配置
+        int structuralParentChain = 0;   // 结构类明细：父链非法/孤立
+        int structuralExtent = 0;        // 结构类明细：控件自身尺寸超过宿主客户区（几何永久越界）
 
         foreach (var entity in _entityManager.GetEntities<ControlInfoComponent>())
         {
@@ -508,12 +510,22 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
             if (intent == VisibilityIntent.ExpectVisible)
             {
                 // M5 根因门：区分「瞬态（可自愈）」与「结构（不可自愈，需人工修配置）」。
-                // 结构类 = 父链非法/孤立（Parent==null 或 TabPage 无 TabControl 宿主）——重渲染无法修复。
-                isStructural = IsStructuralViolation(control);
+                // 结构类判据见 VisibilityViolationClassifier：父链非法/孤立，或控件自身尺寸超过宿主客户区
+                // （几何永久越界，重渲染只会复现同一声明尺寸）。
+                var kind = ClassifyViolation(control, host);
+                isStructural = VisibilityViolationClassifier.IsStructural(kind);
                 if (isStructural)
+                {
                     structuralViolated++;
+                    if (kind == VisibilityViolationKind.ExtentExceedsHost)
+                        structuralExtent++;
+                    else
+                        structuralParentChain++;
+                }
                 else
+                {
                     healViolated++;
+                }
             }
 
             string ecsLayout = "?";
@@ -558,13 +570,15 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
                         scope = ctx.Scope,
                         checkedCount,
                         structuralViolated,
-                        note = "结构类违规不自愈：父链非法或控件孤立（如 tabpage 无 TabControl 宿主），请检查配置结构（config-error）"
+                        note = "结构类违规不自愈（父链非法=" + structuralParentChain
+                            + ", 尺寸越界=" + structuralExtent
+                            + "）：父链非法/孤立或控件自身尺寸超过宿主客户区，重渲染永不修复，请检查配置结构（config-error）"
                     });
             }
 
             // M1·可见性自愈接通：仅「瞬态类」（ExpectVisible 违规且父链合法，布局/时序未就位）才请求自愈——
             // 语义隐藏（SemanticHidden）/ 生命周期态（DeferredHidden）属合法状态，不触发多余重渲染；
-            // 结构类（IsStructuralViolation）不入队自愈（重渲染无法修复）。
+            // 结构类（VisibilityViolationClassifier 判定）不入队自愈（重渲染无法修复）。
             // 时间窗防重入：2s 内同 scope 仅入队一次（E5 承诺项，由 TryRequestSelfHeal 拦截）。
             if (healViolated > 0 && TryRequestSelfHeal(ctx.Scope))
             {
@@ -641,28 +655,34 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
     }
 
     /// <summary>
-    /// M5 根因门·结构类违规判定：物理树中父链非法或孤立，重渲染永不可修（需人工修配置）。
-    /// 判定准则：控件 Parent==null（物理孤立，无宿主）；或 TabPage 的父链向上找不到任何 TabControl 宿主
-    /// （配置误嵌套，如 tabpage 被错挂到 Panel/根面板）。区别于瞬态类（父链合法但布局/时序未就位）。
+    /// M5 根因门·结构类违规判定：把物理事实喂给 <see cref="VisibilityViolationClassifier"/>，
+    /// 由纯判据区分「结构类（重渲染永不可修）」与「瞬态类（可自愈）」。
+    /// 结构类 = 父链非法/孤立，或控件自身尺寸超过宿主客户区（几何永久越界）。
     /// </summary>
-    private static bool IsStructuralViolation(Control control)
+    private static VisibilityViolationKind ClassifyViolation(Control control, Control host)
     {
         if (control == null || control.IsDisposed)
-            return false;
+            return VisibilityViolationKind.Transient;
 
-        // 物理孤立：无父宿主（非 root——root 父为宿主控件；此处只对内容控件判定，调用方已排除 host 自身）
-        if (control.Parent == null)
-            return true;
+        bool isTabPage = control is TabPage;
 
-        // TabPage 必须位于某 TabControl.TabPages；父链无 TabControl 宿主 → 结构违规
-        if (control is TabPage)
+        return VisibilityViolationClassifier.Classify(
+            hasParent: control.Parent != null,
+            isTabPage: isTabPage,
+            tabPageHasTabControlHost: isTabPage && HasTabControlAncestor(control),
+            controlWidth: control.Width,
+            controlHeight: control.Height,
+            hostClientWidth: host.ClientSize.Width,
+            hostClientHeight: host.ClientSize.Height);
+    }
+
+    /// <summary>TabPage 父链向上是否命中 TabControl 宿主（配置误嵌套的判据）。</summary>
+    private static bool HasTabControlAncestor(Control control)
+    {
+        for (var node = control.Parent; node != null; node = node.Parent)
         {
-            for (var node = control.Parent; node != null; node = node.Parent)
-            {
-                if (node is TabControl)
-                    return false;
-            }
-            return true;
+            if (node is TabControl)
+                return true;
         }
 
         return false;

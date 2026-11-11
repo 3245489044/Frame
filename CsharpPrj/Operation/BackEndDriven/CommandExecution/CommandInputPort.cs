@@ -168,21 +168,22 @@ public sealed class CommandInputPort
         }
     }
 
-    public void ExecuteAll()
+    /// <summary>同步执行全部 pending 命令，返回本批次被跳过的命令数（halt/exit 短路后仍 Pending）。</summary>
+    public int ExecuteAll()
     {
         // F4.3：作用域 Failed 时短路（策略位开时）
         if (TryFailFastStop())
-            return;
+            return 0;
 
-        _coordinator.Update();
+        return _coordinator.Update();
     }
 
-    /// <summary>异步执行全部 pending 命令：对异步命令系统以 await 执行，不阻塞调用线程。</summary>
-    public Task ExecuteAllAsync()
+    /// <summary>异步执行全部 pending 命令，返回本批次被跳过的命令数（halt/exit 短路后仍 Pending）。</summary>
+    public Task<int> ExecuteAllAsync()
     {
         // F4.3：作用域 Failed 时短路（策略位开时）
         if (TryFailFastStop())
-            return Task.CompletedTask;
+            return Task.FromResult(0);
 
         return _coordinator.UpdateAsync();
     }

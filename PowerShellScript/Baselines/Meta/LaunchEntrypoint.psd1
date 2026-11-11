@@ -6,7 +6,7 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'LaunchEntrypoint'
 
-    MaxEffectiveLines  = @{ Value = 5; Origin = 'Verdict'; DueWhen = 'K1 判据本体（过渡白名单可≤5行，目标态 2 行）' }
+    MaxEffectiveLines  = @{ Value = 2; Origin = 'Derived'; DueWhen = '目标态 2 行（实测 2，原过渡白名单 5）；只减不增' }
     ForbiddenTokens    = @{ Value = @('if', 'set', 'pause', 'chcp', 'call', 'for'); Origin = 'Verdict'; DueWhen = 'K1 禁用 token 集（D6 解析事故面）' }
     RequiredPattern    = @{ Value = 'Invoke-LaunchBootstrap.ps1'; Origin = 'Verdict'; DueWhen = '唯一入口：bat 只经引导件解析 pwsh（禁裸调 pwsh，双击环境 PATH 无此命令）' }
     RequiredProductArg = @{ Value = '-Product'; Origin = 'Derived'; DueWhen = '' }

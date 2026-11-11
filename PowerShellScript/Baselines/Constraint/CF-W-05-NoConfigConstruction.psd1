@@ -10,7 +10,7 @@
         DueWhen = ''
     }
 
-    ScanFiles = @{ Value = 357; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：实现侧现存显式配置构造/反序列化点。
     FileCounts = @{

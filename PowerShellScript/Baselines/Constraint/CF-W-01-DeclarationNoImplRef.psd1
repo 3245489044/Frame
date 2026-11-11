@@ -11,7 +11,7 @@
     }
 
     # 正对照下限：声明面扫描文件数不得收缩（派生自实测，不是债务）。
-    ScanFiles = @{ Value = 55; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 57; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：只减不增。存量 = NodeConfig.cs 对 I 接口的 using 别名（B-5 标本）。
     FileCounts = @{

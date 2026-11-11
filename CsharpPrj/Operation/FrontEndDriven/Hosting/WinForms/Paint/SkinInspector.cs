@@ -28,6 +28,14 @@ public sealed class SkinInspector : ISkinInspector
     private static readonly ConcurrentDictionary<string, PixelCapture> Captures =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// capture 尝试的失败记录（键 = 捕获 id）。与 <see cref="Captures"/> 互补：
+    /// 前者只收成功快照，本表记录「同 id 的 capture 确实执行过但失败」，使 <c>against</c> 能区分
+    /// 「使用者漏写 capture」与「capture 已执行但没采到样」——后者才是真实原因，不能再报成前者。
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, string> CaptureFailures =
+        new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>按控件查找器构造（null ⇒ 像素判定恒失败并给出原因，禁静默通过）。</summary>
     /// <param name="controlFinder">控件查找器（与 validate/get 同一寻址口径）。</param>
     public SkinInspector(IControlFinder? controlFinder) => _controlFinder = controlFinder;
@@ -87,18 +95,11 @@ public sealed class SkinInspector : ISkinInspector
     /// <inheritdoc />
     public bool TryInspectPixels(string controlName, SkinPixelCriteria criteria, out string evidence)
     {
-        if (!TryResolve(controlName, out var control, out evidence)) return false;
-
-        // 像素判据只对 owner-draw 成立：属性通道没有 owner-draw 像素，也没有「材质落像素」这回事。
+        // 通道门禁单源（inspect/capture/against 共用）：像素判据只对 owner-draw 成立。
+        // 属性通道（GroupBox/Label/Button…）没有 owner-draw 像素，也没有「材质落像素」这回事；
         // 旧实现此处直接 return true（以通道判据冒充像素判据），使 skin-pixels 对内容控件恒假通过；
         // 结构判据请改用 assert skin-channel。
-        var channel = SkinDecorator.ResolveChannel(control);
-        if (channel != SkinChannel.OwnerDraw)
-        {
-            evidence = $"skin.pixels-not-applicable channel={channel}（像素判据只适用于 owner-draw；结构判据用 assert skin-channel）"
-                       + " " + SkinDecorator.Judge(control!).Describe();
-            return false;
-        }
+        if (!TryResolveProbeTarget(controlName, out var control, out evidence)) return false;
 
         // 只读实测：运行时只判「材质是否真的落像素」，不与实现自绘的期望比对（同源自证）
         var report = SkinPixelProbe.Probe(control!, Math.Max(0, criteria.Grid));
@@ -107,9 +108,7 @@ public sealed class SkinInspector : ISkinInspector
 
         if (report.Samples.Count == 0)
         {
-            evidence += string.IsNullOrEmpty(report.Failure)
-                ? " 无法采样（尺寸为 0）"
-                : $" 绘制中止/未执行（{report.Failure}）";
+            evidence += DescribeNoSamples(report);
             return false;
         }
 
@@ -154,12 +153,19 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
-        if (!TryResolve(controlName, out var control, out evidence)) return false;
+        if (!TryResolveProbeTarget(controlName, out var control, out var reason))
+        {
+            RecordCaptureFailure(captureId, reason);
+            evidence = reason;
+            return false;
+        }
 
         var report = SkinPixelProbe.Probe(control!, Math.Max(0, grid));
         if (report.Samples.Count == 0)
         {
-            evidence = report.Describe() + " 无法采样（尺寸为 0 或绘制中止）";
+            var noSamples = DescribeNoSamples(report);
+            evidence = report.Describe() + noSamples;
+            RecordCaptureFailure(captureId, noSamples.Trim());
             return false;
         }
 
@@ -168,6 +174,7 @@ public sealed class SkinInspector : ISkinInspector
             sample => sample.Actual,
             StringComparer.Ordinal);
         Captures[captureId] = new PixelCapture(report.Samples.Count, pixels);
+        CaptureFailures.TryRemove(captureId, out _);
         evidence = $"capture={captureId} grid={grid} samples={report.Samples.Count} maxDelta={report.MaxDelta:0.0} maxPoint={report.MaxPoint}";
         return true;
     }
@@ -181,69 +188,24 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
+        // 先解析控件与通道：控件不可寻址 / 判据不适用才是第一原因，快照缺失只是它的下游后果。
+        // 旧实现先查快照，于是 capture 明明执行过（只是失败）也被报成「需先 capture」，把根因降级成脚本顺序问题。
+        if (!TryResolveProbeTarget(controlName, out var control, out evidence)) return false;
+
         if (!Captures.TryGetValue(captureId, out var capture))
         {
-            evidence = $"未找到像素快照 '{captureId}'（需先 assert skin-pixels capture={captureId}）";
+            evidence = DescribeMissingCapture(captureId, "skin-pixels");
             return false;
         }
-
-        if (!TryResolve(controlName, out var control, out evidence)) return false;
 
         var report = SkinPixelProbe.Probe(control!, Math.Max(0, grid));
         if (report.Samples.Count == 0)
         {
-            evidence = report.Describe() + " 无法采样（尺寸为 0 或绘制中止）";
+            evidence = report.Describe() + DescribeNoSamples(report);
             return false;
         }
 
-        if (report.Samples.Count != capture.Count)
-        {
-            evidence = $"采样点数与快照不一致（当前 {report.Samples.Count}，快照 {capture.Count}；grid 必须与捕获时一致）";
-            return false;
-        }
-
-        var deltas = new List<(string Point, double Delta, Color Actual, Color Reference)>(report.Samples.Count);
-        foreach (var sample in report.Samples)
-        {
-            if (!capture.Pixels.TryGetValue(sample.Point, out var reference))
-            {
-                evidence = $"快照缺少采样点 '{sample.Point}'（grid 与捕获时不一致）";
-                return false;
-            }
-
-            deltas.Add((sample.Point, RgbaDistance(sample.Actual, reference), sample.Actual, reference));
-        }
-
-        var maxPoint = deltas.OrderByDescending(entry => entry.Delta).First();
-        var max = maxPoint.Delta;
-        var mean = deltas.Average(entry => entry.Delta);
-
-        // 失败时把最偏离的点（最多 6 个）连同参考/实际色一起写出，避免只报一句不匹配。
-        var offending = string.Join(" ", deltas
-            .Where(entry => entry.Delta > Math.Max(criteria.BaselineEpsilon, criteria.ExpectBaseline ? 0 : criteria.MinDelta))
-            .OrderByDescending(entry => entry.Delta)
-            .Take(6)
-            .Select(entry => $"{entry.Point}={entry.Actual.ToHex()}/{entry.Reference.ToHex()}({entry.Delta:0.0})"));
-
-        evidence = $"against={captureId} grid={grid} samples={deltas.Count} maxDelta={max:0.0} meanDelta={mean:0.0} maxPoint={maxPoint.Point}"
-                   + (offending.Length > 0 ? " diff=" + offending : string.Empty);
-
-        var lower = criteria.ExpectBaseline ? 0 : criteria.MinDelta;
-        var upper = criteria.ExpectBaseline ? criteria.BaselineEpsilon : criteria.MaxDelta;
-
-        if (max < lower)
-        {
-            evidence += $" 相对快照变化不足（maxDelta={max:0.0} < {lower:0.0}）";
-            return false;
-        }
-
-        if (max > upper)
-        {
-            evidence += $" 相对快照变化超上界（maxDelta={max:0.0} > {upper:0.0}）";
-            return false;
-        }
-
-        return true;
+        return CompareWithCapture(report, capture, captureId, criteria, CompareScope.Control, grid, out evidence);
     }
 
     /// <inheritdoc />
@@ -294,10 +256,15 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
-        if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence)) return false;
+        if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence))
+        {
+            RecordCaptureFailure(captureId, evidence);
+            return false;
+        }
 
         var pixels = report!.Samples.ToDictionary(sample => sample.Point, sample => sample.Actual, StringComparer.Ordinal);
         Captures[captureId] = new PixelCapture(report.Samples.Count, pixels);
+        CaptureFailures.TryRemove(captureId, out _);
         evidence = $"region-capture={captureId} grid={criteria.Grid} " + report.Describe();
         return true;
     }
@@ -313,12 +280,12 @@ public sealed class SkinInspector : ISkinInspector
 
         if (!Captures.TryGetValue(captureId, out var capture))
         {
-            evidence = $"未找到像素快照 '{captureId}'（需先 assert skin-region capture={captureId}）";
+            evidence = DescribeMissingCapture(captureId, "skin-region");
             return false;
         }
 
         if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence)) return false;
-        return CompareWithCapture(report!, capture, captureId, criteria, out evidence);
+        return CompareWithCapture(report!, capture, captureId, criteria, CompareScope.Region, criteria.Grid, out evidence);
     }
 
     /// <summary>区域探针：解析宿主 → 解析排除矩形 → 实测。失败写结构化证据（不静默通过）。</summary>
@@ -361,7 +328,7 @@ public sealed class SkinInspector : ISkinInspector
 
         if (probed.Samples.Count == 0)
         {
-            evidence = probed.Describe() + " 区域无可用采样点（区域为空/全部被排除/绘制中止）";
+            evidence = probed.Describe() + DescribeNoSamples(probed);
             return false;
         }
 
@@ -385,13 +352,29 @@ public sealed class SkinInspector : ISkinInspector
         return new SkinRect(rect.X - margin, rect.Y - margin, rect.Width + margin * 2, rect.Height + margin * 2);
     }
 
-    /// <summary>当前实测报告 vs 快照逐点比差（上下界同时判；失败输出最偏离点）。</summary>
-    private static bool CompareWithCapture(
-        SkinActualReport report, PixelCapture capture, string captureId, SkinPixelCriteria criteria, out string evidence)
+    /// <summary>比差作用域：只影响 evidence 文案（<c>grid=</c> 字段与「区域/」前缀），不影响算法。</summary>
+    private enum CompareScope
     {
+        /// <summary>整控件（<c>against</c>）：evidence 带 <c>grid=</c>。</summary>
+        Control,
+
+        /// <summary>宿主区域（<c>skin-region against</c>）：evidence 不带 <c>grid=</c>，差异文案带「区域/」前缀。</summary>
+        Region,
+    }
+
+    /// <summary>
+    /// 比差唯一内核：当前实测报告 vs 快照逐点比差（上下界同时判；失败输出最偏离点）。
+    /// <para>为什么只有一份：控件 against 与区域 against 的判定口径必须一致，唯一差别只是 evidence 呈现，
+    /// 该差别由 <paramref name="scope"/> 表达；拆成两套实现会让容差/比较口径改一处漏一处。</para>
+    /// </summary>
+    private static bool CompareWithCapture(
+        SkinActualReport report, PixelCapture capture, string captureId, SkinPixelCriteria criteria,
+        CompareScope scope, int grid, out string evidence)
+    {
+        var scopePrefix = scope == CompareScope.Region ? "区域/" : string.Empty;
         if (report.Samples.Count != capture.Count)
         {
-            evidence = $"采样点数与快照不一致（当前 {report.Samples.Count}，快照 {capture.Count}；区域/grid 必须与捕获时一致）";
+            evidence = $"采样点数与快照不一致（当前 {report.Samples.Count}，快照 {capture.Count}；{scopePrefix}grid 必须与捕获时一致）";
             return false;
         }
 
@@ -400,7 +383,7 @@ public sealed class SkinInspector : ISkinInspector
         {
             if (!capture.Pixels.TryGetValue(sample.Point, out var reference))
             {
-                evidence = $"快照缺少采样点 '{sample.Point}'（区域/grid 与捕获时不一致）";
+                evidence = $"快照缺少采样点 '{sample.Point}'（{scopePrefix}grid 与捕获时不一致）";
                 return false;
             }
 
@@ -411,13 +394,17 @@ public sealed class SkinInspector : ISkinInspector
         var max = maxPoint.Delta;
         var mean = deltas.Average(entry => entry.Delta);
         var threshold = Math.Max(criteria.BaselineEpsilon, criteria.ExpectBaseline ? 0 : criteria.MinDelta);
+
+        // 失败时把最偏离的点（最多 6 个）连同参考/实际色一起写出，避免只报一句不匹配。
         var offending = string.Join(" ", deltas
             .Where(entry => entry.Delta > threshold)
             .OrderByDescending(entry => entry.Delta)
             .Take(6)
             .Select(entry => $"{entry.Point}={entry.Actual.ToHex()}/{entry.Reference.ToHex()}({entry.Delta:0.0})"));
 
-        evidence = $"against={captureId} samples={deltas.Count} maxDelta={max:0.0} meanDelta={mean:0.0} maxPoint={maxPoint.Point}"
+        evidence = $"against={captureId}"
+                   + (scope == CompareScope.Control ? $" grid={grid}" : string.Empty)
+                   + $" samples={deltas.Count} maxDelta={max:0.0} meanDelta={mean:0.0} maxPoint={maxPoint.Point}"
                    + (offending.Length > 0 ? " diff=" + offending : string.Empty);
 
         var lower = criteria.ExpectBaseline ? 0 : criteria.MinDelta;
@@ -438,7 +425,13 @@ public sealed class SkinInspector : ISkinInspector
         return true;
     }
 
-    private bool TryResolve(string controlName, out Control? control, out string evidence)
+    /// <summary>
+    /// 像素探针的唯一入口门禁：解析控件 → 通道必须是 owner-draw → 通道判据达成。
+    /// <para>为什么单源：属性通道在装配期已被 <see cref="SkinDecorator"/> 卸掉绘制会话（<c>MaterialOf</c> 恒 null），
+    /// 像素探针结构上不可用；inspect / capture / against 三条路径必须共用本判定，
+    /// 否则同一控件会给出两种互相矛盾的结论（一处 pixels-not-applicable，一处「绘制中止」）。</para>
+    /// </summary>
+    private bool TryResolveProbeTarget(string controlName, out Control? control, out string evidence)
     {
         control = null;
         if (_controlFinder is null)
@@ -454,6 +447,15 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
+        // 通道门禁先于材质判据：属性通道先明确「这条判据不适用」，而不是让探针采到 0 样本后再说。
+        var channel = SkinDecorator.ResolveChannel(control);
+        if (channel != SkinChannel.OwnerDraw)
+        {
+            evidence = $"skin.pixels-not-applicable channel={channel}（像素判据只适用于 owner-draw；结构判据用 assert skin-channel）"
+                       + " " + SkinDecorator.Judge(control).Describe();
+            return false;
+        }
+
         // 判据单源：通道 + 达成条件由 SkinDecorator.Judge 给出（禁在断言侧再组合白名单 + 材质）。
         var judgment = SkinDecorator.Judge(control);
         if (!judgment.Released)
@@ -466,6 +468,34 @@ public sealed class SkinInspector : ISkinInspector
         evidence = string.Empty;
         return true;
     }
+
+    /// <summary>零样本证据的唯一文案来源：按结构化原因码给出真实原因（禁「尺寸为 0 或绘制中止」式猜测）。</summary>
+    private static string DescribeNoSamples(SkinActualReport report)
+    {
+        var detail = string.IsNullOrEmpty(report.Failure) ? string.Empty : $"（{report.Failure}）";
+        return report.FailureCode switch
+        {
+            SkinProbeFailure.MaterialUnattached =>
+                " 无绘制材质（控件没有 owner-draw 绘制会话，像素不可采样；结构判据用 assert skin-channel）",
+            SkinProbeFailure.ControlEmpty => " 控件客户区尺寸为 0（无采样区域）" + detail,
+            SkinProbeFailure.PaintNotRun => " 绘制未执行（已接线但一帧都没画）" + detail,
+            SkinProbeFailure.PaintThrew => " 绘制中止" + detail,
+            SkinProbeFailure.LayersFailed => " 绘制层失败" + detail,
+            SkinProbeFailure.HostEmpty => " 宿主尺寸为 0（无采样区域）" + detail,
+            SkinProbeFailure.RegionEmpty => " 区域为空或全部被排除" + detail,
+            _ => string.IsNullOrEmpty(report.Failure) ? " 无可用采样点" : " 无法采样" + detail,
+        };
+    }
+
+    /// <summary>快照缺失证据：区分「从未 capture」与「capture 已执行但失败」（后者才是真实原因）。</summary>
+    private static string DescribeMissingCapture(string captureId, string captureCommand)
+        => CaptureFailures.TryGetValue(captureId, out var prior)
+            ? $"快照 '{captureId}' 未建立：同 id 的 capture 已执行但失败（{prior}）；against 无可比基线"
+            : $"未找到像素快照 '{captureId}'（需先 assert {captureCommand} capture={captureId}）";
+
+    /// <summary>记录一次 capture 失败（供 against 分辨「漏写」与「执行过但失败」）。</summary>
+    private static void RecordCaptureFailure(string captureId, string reason)
+        => CaptureFailures[captureId] = string.IsNullOrWhiteSpace(reason) ? "-" : reason;
 
     private static double RgbaDistance(Color left, Color right)
         => SurfaceProbeMath.RgbaDistance(left.A, left.R, left.G, left.B, right.A, right.R, right.G, right.B);

@@ -177,26 +177,31 @@ public static class SkinDiagnostics
         }
     }
 
-    /// <summary>按材质记录本帧落笔面（首次/明细变化时才落日志，禁逐帧刷屏）。</summary>
+    /// <summary>按「载体 + 材质」记录本帧落笔面（首次/明细变化时才落日志，禁逐帧刷屏）。</summary>
     /// <param name="materialId">材质 id。</param>
     /// <param name="report">本帧静态 + 动态合并报告。</param>
-    public static void RecordPaintCount(string materialId, SurfacePaintReport report)
+    /// <param name="host">载体 id（与会话层 <c>surface.paint.snapshot-missing</c> 的 host 同源，跨层可 join）。</param>
+    public static void RecordPaintCount(string materialId, SurfacePaintReport report, string? host = null)
     {
         ArgumentNullException.ThrowIfNull(report);
         if (string.IsNullOrWhiteSpace(materialId)) return;
 
+        var hostText = string.IsNullOrEmpty(host) ? "-" : host;
         var summary = report.PaintedLayers.ToString()
             + "|" + report.Ok + "|" + report.Degraded + "|" + report.Failed
             + "|" + string.Join(",", report.Details);
-        if (_lastPaintSummary.TryGetValue(materialId, out var previous)
+        // 去重域 = 载体 + 材质：同一材质在不同载体上各自成条，不互相覆盖。
+        var key = hostText + "@" + materialId;
+        if (_lastPaintSummary.TryGetValue(key, out var previous)
             && string.Equals(previous, summary, StringComparison.Ordinal))
         {
             return;
         }
 
-        _lastPaintSummary[materialId] = summary;
+        _lastPaintSummary[key] = summary;
         SurfaceCompatLog.Log("SkinDecorator_paint_count", new
         {
+            host = hostText,
             material = materialId,
             paintedLayers = report.PaintedLayers,
             ok = report.Ok,
@@ -207,25 +212,6 @@ public static class SkinDiagnostics
     }
 
     private static readonly Dictionary<string, string> _lastPaintSummary = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// 旧版分段绘制记录（**兼容保留**，勿在新代码调用；用 <see cref="RecordFrame"/> 以免一帧计两次）。
-    /// </summary>
-    /// <param name="skipped">跳过/降级项。</param>
-    /// <param name="paintedLayers">本次实际落笔的图层数（静态+动态合计）。</param>
-    public static void RecordPaint(IReadOnlyList<string>? skipped, int paintedLayers = -1)
-    {
-        Interlocked.Increment(ref _paintCount);
-        lock (Gate)
-        {
-            _current = _current with
-            {
-                PaintCount = Interlocked.Read(ref _paintCount),
-                PaintedLayers = paintedLayers >= 0 ? paintedLayers : _current.PaintedLayers,
-                LastSkipped = skipped is { Count: > 0 } ? skipped.ToArray() : _current.LastSkipped,
-            };
-        }
-    }
 
     /// <summary>
     /// 一次性锚点坐标系诊断（P0-3）：虚拟屏、控件屏幕矩形、HTML 实际播出的锚点 px 各打印一次。
@@ -249,24 +235,67 @@ public static class SkinDiagnostics
 
     private static readonly Dictionary<string, LightDegradedEntry> _lightDegradedCounts = new(StringComparer.Ordinal);
 
-    /// <summary>光样降级计数条目（L-4：同因重复时只递增计数，不刷屏）。</summary>
-    public readonly record struct LightDegradedEntry(int Count, DateTime FirstUtc, DateTime LastUtc, string DetailTail);
+    /// <summary>
+    /// 光样降级阶段（**去重键的一半**）：同一原因在不同阶段是不同的事实，
+    /// 不能互相吞并；同阶段同原因的多次命中只累计计数、保留 last-wins 的 detail。
+    /// </summary>
+    public static class LightDegradedStages
+    {
+        /// <summary>主题投影采样（<c>LightSample</c>）：投影时读不到光帧。</summary>
+        public const string Sample = "sample";
+
+        /// <summary>窗口帧合成 / 绘制：本拍无光帧。</summary>
+        public const string Paint = "paint";
+
+        /// <summary>光泵取数（端口异常 / 解析失败）。</summary>
+        public const string Pump = "pump";
+
+        /// <summary>Agent 场景光照投影。</summary>
+        public const string Scene = "scene";
+
+        /// <summary>主题绑定（表面未解析）。</summary>
+        public const string Binding = "binding";
+
+        /// <summary>HTML 视口未就绪（帧在但锚点无法换算）。</summary>
+        public const string Viewport = "viewport";
+    }
+
+    /// <summary>光样降级计数条目（L-4：同因同上下文只落一条，之后只递增计数）。</summary>
+    /// <param name="Count">命中次数。</param>
+    /// <param name="FirstUtc">首次命中的 UTC 时间。</param>
+    /// <param name="LastUtc">最近一次命中的 UTC 时间。</param>
+    /// <param name="DetailTail">最近一次的结构事实（last-wins；只保留尾部）。</param>
+    /// <param name="Stage">降级阶段（见 <see cref="LightDegradedStages"/>）。</param>
+    /// <param name="Reason">稳定原因码。</param>
+    /// <param name="Scope">上下文标识（viewer 等；无 ⇒ <c>-</c>）。</param>
+    public readonly record struct LightDegradedEntry(
+        int Count, DateTime FirstUtc, DateTime LastUtc, string DetailTail,
+        string Stage, string Reason, string Scope);
+
+    private static string LightDegradedKey(string stage, string reason, string scope)
+        => stage + "|" + reason + "|" + (string.IsNullOrEmpty(scope) ? "-" : scope);
 
     /// <summary>
-    /// 光样降级诊断（L-4 计数式）：按原因码计数；首次出现落日志，之后只更新计数与尾因。
-    /// <para>原因码：<c>engine-frame-unavailable</c> / <c>gather-fallback</c> / <c>port-parse-null</c> /
-    /// <c>port-exception</c> / <c>light-frame-mismatch</c> / <c>surface-frame:*</c>（帧泵原因码）。</para>
+    /// 光样降级诊断（**单一真源**）：键 = 阶段 + 原因码 + 上下文（viewer 等）。
+    /// <para>同一键只落一条日志（其余命中只累计计数并更新尾因），不同阶段/上下文各自可见，
+    /// 不再由 <c>surface-anchor-unbound</c> / <c>surface.light.unavailable</c> 重复播报原因码。</para>
+    /// <para>原因码：<c>engine-frame-unavailable</c> / <c>light-stale</c> / <c>port-parse-null</c> /
+    /// <c>port-exception</c> / <c>viewport-*</c> / <c>pointer-unavailable</c> / <c>surface-light-unavailable</c>。</para>
     /// </summary>
+    /// <param name="stage">降级阶段（<see cref="LightDegradedStages"/>）。</param>
     /// <param name="reason">稳定原因码。</param>
     /// <param name="detail">该原因的结构事实（只保留尾部）。</param>
-    public static void RecordLightDegraded(string reason, string detail)
+    /// <param name="scope">上下文标识（如 viewer 名；在同一阶段内区分不同载体）。</param>
+    public static void RecordLightDegraded(string stage, string reason, string detail, string? scope = null)
     {
         var now = DateTime.UtcNow;
+        var scopeText = string.IsNullOrEmpty(scope) ? "-" : scope;
+        var key = LightDegradedKey(stage, reason, scopeText);
         LightDegradedEntry entry;
         var first = false;
         lock (Gate)
         {
-            if (_lightDegradedCounts.TryGetValue(reason, out var existing))
+            if (_lightDegradedCounts.TryGetValue(key, out var existing))
             {
                 entry = existing with
                 {
@@ -278,20 +307,19 @@ public static class SkinDiagnostics
             else
             {
                 first = true;
-                entry = new LightDegradedEntry(1, now, now, Tail(detail, 160));
+                entry = new LightDegradedEntry(
+                    1, now, now, Tail(detail, 160), stage, reason, scopeText);
             }
 
-            _lightDegradedCounts[reason] = entry;
+            _lightDegradedCounts[key] = entry;
         }
 
         if (!first) return;
+        // 模板已发布、占位符冻结（L2）：阶段/上下文/计数折进 detail，不改 reason/detail 两个既有占位符。
         SurfaceCompatLog.Log("SkinDiagnostics_light_sample_degraded", new
         {
             reason,
-            count = entry.Count,
-            firstUtc = entry.FirstUtc,
-            lastUtc = entry.LastUtc,
-            detail = entry.DetailTail,
+            detail = "stage=" + stage + ";scope=" + scopeText + ";count=" + entry.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";" + entry.DetailTail,
         });
     }
 

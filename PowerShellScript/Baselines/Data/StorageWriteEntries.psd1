@@ -28,8 +28,8 @@
 
     # SW4 生产侧 UpdatePayloadAsync 调用点（Agent 侧；轮边界唯一写点 + 适配器/查询转发）。
     TaskPayloadWrite = @{
-        Value   = 6
+        Value   = 4
         Origin  = 'Derived'
-        DueWhen = 'AgentRunner.Persistence / NodeWritePipeline 收口后下调'
+        DueWhen = '已收口（实测 4，原 6）；只减不增'
     }
 }

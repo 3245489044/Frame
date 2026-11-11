@@ -3,7 +3,7 @@
     Gate = 'CF-W-08-NoAmbientLookup'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-08-NoAmbientLookup.ps1'
 
-    ScanFiles = @{ Value = 357; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }
 
     # 语义键登记（path-key-v1）：FileCounts 的键 = ns:<Namespace>/<File>.cs，
     # 由 Constraint\PathKeys.psm1 解析成当前物理路径；目录移动不再逐条改基线。

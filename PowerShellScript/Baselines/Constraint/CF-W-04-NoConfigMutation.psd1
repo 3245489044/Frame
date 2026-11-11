@@ -10,7 +10,7 @@
         DueWhen = ''
     }
 
-    ScanFiles = @{ Value = 356; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 384; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：实现侧对已持有配置的写入点（C 白名单为空）。
     FileCounts = @{

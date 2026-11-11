@@ -262,10 +262,16 @@ public class LayoutSystem
         }
 
         foreach (var group in groups)
-            ReconcileSiblingGroup(group.Value);
+            ReconcileSiblingGroup(group.Key, group.Value);
     }
 
-    private void ReconcileSiblingGroup(List<Entity> siblings)
+    /// <summary>
+    /// 行带级溢出上报去重：key = 父实体 → 当前仍在溢出的带签名集合。
+    /// 同一带（成员集合/位置/亏空不变）只上报一次；亏空消失或形态变化后再次溢出会重新上报。
+    /// </summary>
+    private readonly Dictionary<Entity, HashSet<string>> _reportedBandOverflow = new();
+
+    private void ReconcileSiblingGroup(Entity parent, List<Entity> siblings)
     {
         bool anyMin = false;
         foreach (var sibling in siblings)
@@ -279,6 +285,7 @@ public class LayoutSystem
 
         if (!anyMin)
         {
+            _reportedBandOverflow.Remove(parent);
             foreach (var sibling in siblings)
             {
                 if (_entityManager.HasComponent<LayoutAllocationComponent>(sibling))
@@ -317,9 +324,70 @@ public class LayoutSystem
                 prop.ShrinkPriority));
         }
 
-        foreach (var allocation in ProportionalLayoutPolicy.Allocate(parentWidth, parentHeight, dpi, slots))
-            StoreAllocation(allocation);
+        var overflowBands = new HashSet<string>(StringComparer.Ordinal);
+        _reportedBandOverflow.TryGetValue(parent, out var previouslyReported);
+
+        // 溢出是「带」的事实：每带汇总一条，成员明细内附；成员各自保留自身生效约束（ratio/min/shrunk）。
+        foreach (var band in ProportionalLayoutPolicy.AllocateBands(parentWidth, parentHeight, dpi, slots))
+        {
+            foreach (var allocation in band.Members)
+                StoreAllocation(allocation);
+
+            if (band.OverflowPx <= 0)
+                continue;
+
+            string key = BandOverflowKey(band);
+            overflowBands.Add(key);
+
+            if (previouslyReported != null && previouslyReported.Contains(key))
+                continue;
+
+            LogBandOverflow(parent, band);
+        }
+
+        if (overflowBands.Count == 0)
+            _reportedBandOverflow.Remove(parent);
+        else
+            _reportedBandOverflow[parent] = overflowBands;
     }
+
+    /// <summary>行带溢出上报签名：成员身份 + 位置 + 亏空；任一变化即视为新事实（重新上报）。</summary>
+    private static string BandOverflowKey(ProportionalLayoutPolicy.BandResult band)
+    {
+        var members = new List<string>(band.Members.Count);
+        foreach (var member in band.Members)
+            members.Add(member.Entity.ToString());
+
+        return $"{band.Index}|{band.Top}|{band.OverflowPx}|{string.Join(',', members)}";
+    }
+
+    /// <summary>带级溢出唯一上报点：一条日志汇总该带亏空，成员明细作为字段内附（不再逐成员各打一条同源日志）。</summary>
+    private void LogBandOverflow(Entity parent, ProportionalLayoutPolicy.BandResult band)
+    {
+        var members = new List<string>(band.Members.Count);
+        foreach (var member in band.Members)
+        {
+            members.Add(
+                $"{ControlNameOf(member.Entity)}(nominal={member.NominalWidth},min={member.MinWidthPx},allocated={member.Width},effective={member.Effective})");
+        }
+
+        FrontEndDrivenLog.Log("Layout_Band_Overflow", new
+        {
+            parent = ControlNameOf(parent),
+            bandTop = band.Top,
+            bandHeight = band.Height,
+            parentWidth = band.ParentWidth,
+            overflowPx = band.OverflowPx,
+            memberCount = band.Members.Count,
+            members = string.Join(" | ", members)
+        });
+    }
+
+    private string ControlNameOf(Entity entity)
+        => _entityManager.TryGetComponent<ControlInfoComponent>(entity, out var info)
+            && !string.IsNullOrEmpty(info.Name)
+                ? info.Name
+                : entity.ToString();
 
     /// <summary>写分配记录（值未变化则零写入，保证重复重排幂等）。</summary>
     private void StoreAllocation(ProportionalLayoutPolicy.Result allocation)
@@ -349,6 +417,8 @@ public class LayoutSystem
             OverflowPx = allocation.OverflowPx
         });
 
+        // 成员自身亏空（分配宽 < 自身最小宽）才是「最小宽度溢出」；行带级亏空由 LogBandOverflow 汇总上报，
+        // 不在此逐实体重复（同一带亏空 ≠ 每个成员都溢出）。
         if (allocation.OverflowPx > 0)
         {
             FrontEndDrivenLog.Log("Layout_MinWidth_Overflow", new

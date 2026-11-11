@@ -40,28 +40,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private volatile GatherSession? _session;
     private SurfaceFrameInput? _lastInput;
 
-    // 光帧不可用是"持续状态"，不是"每次事件"：按 1s 聚合 + 末尾结清，保留累计次数（级别 Info，见 F-01 说明）。
-    private long _lightUnavailableCount;
-    private long _lightUnavailableLastLogMs;
-    private string? _lightUnavailableReason;
-
-    private void NoteLightUnavailable(string? reason)
-    {
-        _lightUnavailableReason = reason;
-        Interlocked.Increment(ref _lightUnavailableCount);
-        var nowMs = Environment.TickCount64;
-        if (nowMs - _lightUnavailableLastLogMs < 1000) return;
-        _lightUnavailableLastLogMs = nowMs;
-        FlushLightUnavailable();
-    }
-
-    private void FlushLightUnavailable()
-    {
-        var count = Interlocked.Exchange(ref _lightUnavailableCount, 0);
-        if (count <= 0) return;
-        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-            "surface.light.unavailable", new { reason = _lightUnavailableReason, count });
-    }
+    // 光帧不可用不再单独播报（原 surface.light.unavailable 与主题侧各报一次同一原因码）；
+    // 统一记入 SkinDiagnostics 单一真源：stage=paint、scope=frame，同因只落一条、其余只累计计数。
     private string? _lastFingerprint;
     private string? _blockedReason;
     private bool _openFrozen;
@@ -258,12 +238,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                     if (lightValue is SurfaceLightFrame frame)
                     {
                         lightFrame = frame;
-                        // 光帧恢复：把欠着的不可用次数结清（不足 1s 的短故障也留一条带 count 的汇总）。
-                        FlushLightUnavailable();
                     }
                     else if (lightValue is SurfaceLightUnavailable unavailable)
                     {
-                        NoteLightUnavailable(unavailable.Reason);
+                        Share.SurfacePaint.Compat.SkinDiagnostics.RecordLightDegraded(
+                            Share.SurfacePaint.Compat.SkinDiagnostics.LightDegradedStages.Paint,
+                            string.IsNullOrWhiteSpace(unavailable.Reason) ? "engine-frame-unavailable" : unavailable.Reason,
+                            "frame-light-unavailable",
+                            "frame");
                     }
                 }
                 if (stage.Values.TryGetValue("surface-pointer", out var pointerValue) && pointerValue is SurfacePointerState pointerState)
@@ -410,10 +392,12 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         if (applied is null)
         {
             Share.SurfacePaint.Compat.SkinDiagnostics.RecordLightDegraded(
+                Share.SurfacePaint.Compat.SkinDiagnostics.LightDegradedStages.Paint,
                 frame is null ? "pointer-unavailable" : "surface-light-unavailable",
                 string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    $"frame={(frame is null ? "null" : "present")};inside={(pointer.Inside ? "true" : "false")};host={viewport.HostWidthDip:F0}x{viewport.HostHeightDip:F0};fallback={(fallback is null ? "null" : "present")}"));
+                    $"frame={(frame is null ? "null" : "present")};inside={(pointer.Inside ? "true" : "false")};host={viewport.HostWidthDip:F0}x{viewport.HostHeightDip:F0};fallback={(fallback is null ? "null" : "present")}"),
+                "frame");
             return fallback;
         }
 
@@ -421,10 +405,12 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         {
             // 正例证据：无环境光帧仍产出了指针光（HasValue=false，环境层保持声明值）。
             Share.SurfacePaint.Compat.SkinDiagnostics.RecordLightDegraded(
+                Share.SurfacePaint.Compat.SkinDiagnostics.LightDegradedStages.Paint,
                 "light-pointer-only",
                 string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    $"inside=true;host={viewport.HostWidthDip:F0}x{viewport.HostHeightDip:F0};weight={applied.Value.PointerWeight:F2}"));
+                    $"inside=true;host={viewport.HostWidthDip:F0}x{viewport.HostHeightDip:F0};weight={applied.Value.PointerWeight:F2}"),
+                "frame");
         }
         return applied;
     }

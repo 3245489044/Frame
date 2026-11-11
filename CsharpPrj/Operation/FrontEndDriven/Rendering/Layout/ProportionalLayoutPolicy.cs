@@ -102,19 +102,90 @@ public static class ProportionalLayoutPolicy
         public int Height { get; }
         public int NominalWidth { get; }
         public int MinWidthPx { get; }
+
+        /// <summary>成员自身生效约束：ratio | min | shrunk；仅当成员自身低于其最小像素下界时为 overflow。
+        /// 行带级亏空记录在 <see cref="BandResult.OverflowPx"/>，不覆盖本字段。</summary>
         public string Effective { get; }
+
+        /// <summary>成员自身亏空 = max(0, 最小物理宽 − 分配宽)，即「该成员自己的最小宽没被满足」。
+        /// 行带级亏空属带的事实（<see cref="BandResult.OverflowPx"/>），不摊派给成员。</summary>
         public int OverflowPx { get; }
     }
 
-    /// <summary>对同一父容器的比例子实体做双约束分配；返回每个实体的父相对矩形与生效约束记录。</summary>
+    /// <summary>
+    /// 行带级分配结果：成员明细 + 该带的不可回收亏空（band-level 单一真源）。
+    /// 溢出是「带」的事实而非「成员」的事实——一个带亏空只产生一条带级记录，成员各自保留自身生效约束。
+    /// </summary>
+    public readonly struct BandResult
+    {
+        public BandResult(
+            int index,
+            int top,
+            int bottom,
+            int parentWidth,
+            int overflowPx,
+            IReadOnlyList<Result> members)
+        {
+            Index = index;
+            Top = top;
+            Bottom = bottom;
+            ParentWidth = parentWidth;
+            OverflowPx = overflowPx;
+            Members = members;
+        }
+
+        /// <summary>行带序号（同一父容器内按 top/left 排序后的 0 基序号）。</summary>
+        public int Index { get; }
+
+        /// <summary>行带顶边（物理 px，父相对）。</summary>
+        public int Top { get; }
+
+        /// <summary>行带底边（物理 px，父相对）。</summary>
+        public int Bottom { get; }
+
+        /// <summary>行带高度（物理 px）。</summary>
+        public int Height => Bottom - Top;
+
+        /// <summary>父容器宽（物理 px）。</summary>
+        public int ParentWidth { get; }
+
+        /// <summary>行带级亏空：回收弹性列后仍超出父宽的像素（0 = 该带可容纳）。</summary>
+        public int OverflowPx { get; }
+
+        /// <summary>带内成员分配结果（顺序 = 排布顺序）。</summary>
+        public IReadOnlyList<Result> Members { get; }
+    }
+
+    /// <summary>对同一父容器的比例子实体做双约束分配；返回每个实体的父相对矩形与生效约束记录（按带顺序摊平）。</summary>
     public static IReadOnlyList<Result> Allocate(
         int parentWidth,
         int parentHeight,
         int dpi,
         IReadOnlyList<Slot> slots)
     {
-        if (slots.Count == 0 || parentWidth <= 0 || parentHeight <= 0)
+        var bands = AllocateBands(parentWidth, parentHeight, dpi, slots);
+        if (bands.Count == 0)
             return Array.Empty<Result>();
+
+        var results = new List<Result>(slots.Count);
+        foreach (var band in bands)
+            results.AddRange(band.Members);
+
+        return results;
+    }
+
+    /// <summary>
+    /// 带级分配（溢出判定的唯一入口）：返回每个行带的成员明细与带级亏空。
+    /// 调用方据此「每带汇总一条、成员明细内附」，避免把同一带亏空逐成员重复上报。
+    /// </summary>
+    public static IReadOnlyList<BandResult> AllocateBands(
+        int parentWidth,
+        int parentHeight,
+        int dpi,
+        IReadOnlyList<Slot> slots)
+    {
+        if (slots.Count == 0 || parentWidth <= 0 || parentHeight <= 0)
+            return Array.Empty<BandResult>();
 
         int count = slots.Count;
         var nominalLeft = new int[count];
@@ -137,27 +208,35 @@ public static class ProportionalLayoutPolicy
 
         var results = new Result[count];
         var assigned = new bool[count];
+        var bandResults = new List<BandResult>();
 
         foreach (var band in BuildBands(nominalTop, nominalHeight, nominalLeft))
         {
-            AllocateBand(band, slots, nominalLeft, nominalTop, nominalWidth, nominalHeight,
-                minWidthPx, minHeightPx, parentWidth, results, assigned);
+            bandResults.Add(AllocateBand(bandResults.Count, band, slots, nominalLeft, nominalTop,
+                nominalWidth, nominalHeight, minWidthPx, minHeightPx, parentWidth, results, assigned));
         }
 
-        // 理论上所有索引都会被某个带覆盖；防御：未分配的按单槽带兜底。
+        // 理论上所有索引都会被某个带覆盖；防御：未分配的按单槽带兜底（单成员带，无带级亏空）。
         for (int i = 0; i < count; i++)
         {
             if (assigned[i])
                 continue;
 
-            results[i] = new Result(slots[i].Entity,
+            int width = Math.Max(nominalWidth[i], minWidthPx[i]);
+            var result = new Result(slots[i].Entity,
                 nominalLeft[i], nominalTop[i],
-                Math.Max(nominalWidth[i], minWidthPx[i]),
+                width,
                 Math.Max(nominalHeight[i], minHeightPx[i]),
-                nominalWidth[i], minWidthPx[i], EffectiveRatio, 0);
+                nominalWidth[i], minWidthPx[i],
+                width < minWidthPx[i] ? EffectiveOverflow : EffectiveRatio,
+                Math.Max(0, minWidthPx[i] - width));
+
+            results[i] = result;
+            bandResults.Add(new BandResult(bandResults.Count,
+                nominalTop[i], nominalTop[i] + result.Height, parentWidth, 0, new[] { result }));
         }
 
-        return results;
+        return bandResults;
     }
 
     /// <summary>按垂直重叠聚成行带（交集 &gt; 较矮者高度的一半视为同一带）。</summary>
@@ -212,7 +291,8 @@ public static class ProportionalLayoutPolicy
         return bands;
     }
 
-    private static void AllocateBand(
+    private static BandResult AllocateBand(
+        int bandIndex,
         IReadOnlyList<int> band,
         IReadOnlyList<Slot> slots,
         int[] nominalLeft,
@@ -304,13 +384,18 @@ public static class ProportionalLayoutPolicy
 
         // 顺序排布：起点 = 首列名义左边界；其后各列紧接前列 + 名义间隙。
         int cursor = start;
+        int bandTop = int.MaxValue;
+        int bandBottom = int.MinValue;
+        var members = new Result[count];
+
         for (int k = 0; k < count; k++)
         {
             int index = band[k];
             int left = cursor;
             int height = Math.Max(nominalHeight[index], minHeightPx[index]);
+            int memberOverflow = Math.Max(0, minWidthPx[index] - widths[k]);
 
-            results[index] = new Result(
+            members[k] = new Result(
                 slots[index].Entity,
                 left,
                 nominalTop[index],
@@ -318,11 +403,19 @@ public static class ProportionalLayoutPolicy
                 height,
                 nominalWidth[index],
                 minWidthPx[index],
-                overflow > 0 ? EffectiveOverflow : effective[k],
-                overflow);
+                // 成员自身生效约束不被带级亏空覆盖：band 亏空只记在 BandResult.OverflowPx。
+                memberOverflow > 0 ? EffectiveOverflow : effective[k],
+                memberOverflow);
 
+            results[index] = members[k];
             assigned[index] = true;
+
+            bandTop = Math.Min(bandTop, nominalTop[index]);
+            bandBottom = Math.Max(bandBottom, nominalTop[index] + height);
+
             cursor = left + widths[k] + gaps[k];
         }
+
+        return new BandResult(bandIndex, bandTop, bandBottom, parentWidth, overflow, members);
     }
 }

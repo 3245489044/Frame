@@ -17,7 +17,8 @@ public struct LayoutAppliedComponent : IComponent
 
 /// <summary>
 /// 比例 + 最小像素双约束的分配记录（诊断/可观测）：
-/// 记录名义比例宽度、折算后的最小物理宽、实际分配矩形与生效约束（ratio/min/shrunk/overflow）。
+/// 记录名义比例宽度、折算后的最小物理宽、实际分配矩形与成员自身生效约束（ratio/min/shrunk/overflow）。
+/// 行带级亏空不写入本组件（成员各自保留自身生效值），由 <c>Layout_Band_Overflow</c> 每带汇总一条。
 /// 写入方：LayoutSystem.ReconcileMinAllocations；消费方：LayoutSystem 比例分支优先采用本组件。
 /// </summary>
 public struct LayoutAllocationComponent : IComponent
@@ -30,9 +31,9 @@ public struct LayoutAllocationComponent : IComponent
     public int NominalWidth;
     /// <summary>按 DeviceDpi 折算后的最小物理宽度（物理 px）。</summary>
     public int MinWidthPx;
-    /// <summary>生效约束：ratio | min | shrunk | overflow。</summary>
+    /// <summary>成员自身生效约束：ratio | min | shrunk | overflow（仅成员自身低于最小宽时为 overflow）。</summary>
     public string Effective;
-    /// <summary>超额无法回收时剩余的溢出像素（0 = 无溢出）。</summary>
+    /// <summary>成员自身亏空 = max(0, 最小宽 − 分配宽)；0 = 该成员自身未被压到下界以下。</summary>
     public int OverflowPx;
 }
 

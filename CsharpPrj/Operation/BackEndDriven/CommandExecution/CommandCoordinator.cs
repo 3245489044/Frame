@@ -253,7 +253,10 @@ public class CommandSystemCoordinator
         public bool HangReported;
     }
 
-    public void Update()
+    /// <summary>
+    /// 同步批量执行，返回本批次<b>被跳过</b>的命令数（halt/exit/close 等 StopRequested 短路后仍为 Pending 的命令）。
+    /// </summary>
+    public int Update()
     {
         // 聚拢点重构：手写 for 循环收敛为 StaticPipeline<CommandContext>
         // （命令执行内核唯一入口，CommandPipelineFactory 承载编排与中止语义）。
@@ -271,13 +274,17 @@ public class CommandSystemCoordinator
             pendingEntities,
             (entity, ctx) => ProcessEntity(entity, ctx));
         pipeline.Execute(context);
+
+        // SkipCount 唯一自增点：短路命令不再执行、不产生结果行，只能在本批次边界结账。
+        return context.SkipCount = CountSkipped(pendingEntities);
     }
 
     /// <summary>
     /// 异步更新：逐条处理 pending 命令，对实现 <see cref="IAsyncCommandSystem"/> 的命令以 await 执行
     /// （不阻塞命令线程），其余命令走同步 <see cref="ICommandSystem.Execute"/>。
+    /// 返回本批次<b>被跳过</b>的命令数（halt / 空闲终止短路后仍为 Pending 的命令）。
     /// </summary>
-    public async Task UpdateAsync()
+    public async Task<int> UpdateAsync()
     {
         var pendingEntities = _entityManager.GetPendingCommandEntities();
 
@@ -294,6 +301,27 @@ public class CommandSystemCoordinator
             if (context.StopRequested || context.Termination?.IsTerminated == true) break; // halt / 强制退出在命令边界短路
             await ProcessEntityAsync(entity, context).ConfigureAwait(false);
         }
+
+        // SkipCount 唯一自增点：短路命令不再执行、不产生结果行，只能在本批次边界结账。
+        return context.SkipCount = CountSkipped(pendingEntities);
+    }
+
+    /// <summary>
+    /// 统计本批次中「已入队但从未执行」的命令：终态为 Pending（未进入 Executing，也未落 Success/Failed/ParseError）。
+    /// </summary>
+    private int CountSkipped(List<Entity> pendingEntities)
+    {
+        var skipped = 0;
+        foreach (var entity in pendingEntities)
+        {
+            if (_entityManager.TryGetComponent<CommandStatusComponent>(entity, out var status)
+                && status.State == CommandState.Pending)
+            {
+                skipped++;
+            }
+        }
+
+        return skipped;
     }
 
     /// <summary>

@@ -1,13 +1,14 @@
 ﻿{
   "schema": "fallback-registry-v1",
   "note": "框架回退合法面登记（出口 T=throw / N=命名 Null 对象 / D=显式 Degrade+可见 / U=Unknown 显式占位）。whitelistPaths=组合根文件（其内 ?? new 合法）；nullFactories=非 Null* 前缀的显式空对象名；entries=P1 起逐项登记的合法回退；valueVisibility=「缺值可见化（U 出口）」维度登记（与 Check-UnknownVisible 对账）。未登记命中的回退计入棘轮（fallback-baseline.json）。entries 中 type=C2 项 = catch 出口登记（file 可带 :line，由 Invoke-CatchOutletPatch -Register 产出；命中即免计 catchSwallow）。",
+  "ownerRule": "owner 由 file 路径唯一推导（owner-path-v1）：去掉 :line 后缀并统一 /；Projects/Plug/Agent/** => src；Frame/<X>/**（X=CsharpPrj 时跳过）=> Frame/<首段>/<次段>；其余 => 首段。不能由路径推出的条目必须带 ownerReason 写明判断依据。",
   "valueVisibility": [
     {
       "dimension": "actor",
       "token": "unknown",
       "file": "Frame/CsharpPrj/Plate/HtmlViewer/Html/Render/Projection/HtmlStateBadgeProjector.cs",
       "exit": "U",
-      "owner": "plate-htmlviewer",
+      "owner": "Frame/Plate/HtmlViewer",
       "note": "M1 已接线：供数侧声明 ActorApplicable + ActorPlaceholder；缺值 ⇒ 占位（UnknownTokens）"
     },
     {
@@ -15,7 +16,7 @@
       "token": "unknown",
       "file": "Frame/CsharpPrj/Plate/HtmlViewer/Assets/templates.default.json",
       "exit": "U",
-      "owner": "plate-htmlviewer",
+      "owner": "Frame/Plate/HtmlViewer",
       "note": "M1 已接线：模板去 {?subagent} 包裹，改供数侧可见位 {?showSubagent}"
     },
     {
@@ -23,7 +24,7 @@
       "token": "unknown",
       "file": "Frame/CsharpPrj/Plate/HtmlViewer/Assets/templates.default.json",
       "exit": "U",
-      "owner": "plate-htmlviewer",
+      "owner": "Frame/Plate/HtmlViewer",
       "note": "M1 已接线：模板去 {?targets} 包裹，改供数侧可见位 {?showTargets}"
     }
   ],
@@ -72,6 +73,7 @@
       "target": "InMemoryConfigStore",
       "reason": "非 Sqlite 后端配置内存占位（代码文档化设计）",
       "owner": "datastore-driven",
+      "ownerReason": "文件无目录前缀（FacadeDataStore.cs），owner 取模块令牌 datastore-driven：该门面是配置数据源唯一出口",
       "expires": null
     },
     {
@@ -82,6 +84,7 @@
       "target": "InMemoryNodeStore",
       "reason": "非 Sqlite 后端节点内存占位（代码文档化设计）",
       "owner": "datastore-driven",
+      "ownerReason": "文件无目录前缀（FacadeDataStore.cs），owner 取模块令牌 datastore-driven：该门面是配置数据源唯一出口",
       "expires": null
     },
     {
@@ -92,6 +95,7 @@
       "target": "InMemorySnapshotGraphStore",
       "reason": "非 Sqlite 后端快照内存占位（代码文档化设计）",
       "owner": "datastore-driven",
+      "ownerReason": "文件无目录前缀（FacadeDataStore.cs），owner 取模块令牌 datastore-driven：该门面是配置数据源唯一出口",
       "expires": null
     },
     {
@@ -102,6 +106,7 @@
       "target": "CacheManager",
       "reason": "Mediator 缺省缓存（可注入覆盖；框架内聚）",
       "owner": "universal-middleware",
+      "ownerReason": "路径 UniversalMiddleware/Infrastructure.cs 落在共享模块，无法由路径区分消费方；owner 取被替换的中间件模块令牌",
       "expires": null
     },
     {
@@ -112,6 +117,7 @@
       "target": "StateManager",
       "reason": "Mediator 缺省状态管理（可注入覆盖；框架内聚）",
       "owner": "universal-middleware",
+      "ownerReason": "路径 UniversalMiddleware/Infrastructure.cs 落在共享模块，无法由路径区分消费方；owner 取被替换的中间件模块令牌",
       "expires": null
     },
     {
@@ -122,6 +128,7 @@
       "target": "ErrorCollector",
       "reason": "PipelineResult 空错误累积器默认（值对象归一，非隐藏服务）",
       "owner": "pipeline",
+      "ownerReason": "路径只到 Modules/Composition/Pipeline，规则会落到容器 Modules；owner 按调用链归属取 pipeline",
       "expires": null
     },
     {
@@ -132,6 +139,7 @@
       "target": "PipelineContext",
       "reason": "PipelineResult 空上下文默认 / SkeletonContext 适配兜底（值对象归一）",
       "owner": "pipeline",
+      "ownerReason": "路径只到 Modules/Composition/Pipeline，规则会落到容器 Modules；owner 按调用链归属取 pipeline",
       "expires": null
     },
     {
@@ -142,6 +150,7 @@
       "target": "Expansion",
       "reason": "ChainExpanderOptions.NormalizationConfig 配置优先级缺省（命名空间限定值对象默认）",
       "owner": "graph-framework",
+      "ownerReason": "路径 Share/Frameworks/GraphFramework 的规则输出是容器 Share；owner 取框架令牌 graph-framework",
       "expires": null
     },
     {
@@ -152,6 +161,7 @@
       "target": "ChangeFilter",
       "reason": "QueryChanges 查询过滤器缺省（值对象默认 = 无过滤条件，非隐藏服务）",
       "owner": "cell-frame",
+      "ownerReason": "路径 BasicMethod/CellFrame 的规则输出是容器 BasicMethod；owner 取框架令牌 cell-frame",
       "expires": null
     },
     {
@@ -162,6 +172,7 @@
       "target": "CommandExecutionContext",
       "reason": "撤销/重做缺省空执行上下文（值对象默认，非隐藏服务）",
       "owner": "command-framework",
+      "ownerReason": "路径 Share/Composition/CommandFramework 的规则输出是容器 Share；owner 取框架令牌 command-framework",
       "expires": null
     },
     {
@@ -172,6 +183,7 @@
       "target": "DelegateFactory",
       "reason": "提取器缺省委托工厂（无状态工厂，可选默认；调用点众多，登记为合法默认）",
       "owner": "registry",
+      "ownerReason": "路径 Modules/Composition/Registry/AutoRegister 的规则输出是容器 Modules；owner 取注册表模块令牌 registry",
       "expires": null
     },
     {
@@ -2432,6 +2444,7 @@
       "target": "catch",
       "reason": "工具级诊断：单文件读取失败 ⇒ 计数 + stderr 可见化，不中断整批盘点（有界降级）",
       "owner": "roslynmethod-tools",
+      "ownerReason": "规则输出为 Frame/Plate/RoslynMethod.Tools；owner 取工程名 kebab 化 roslynmethod-tools",
       "expires": null
     },
     {
@@ -2442,6 +2455,7 @@
       "target": "catch",
       "reason": "工具级诊断：单文件解析失败 ⇒ 计数 + stderr 可见化，不中断整批盘点（有界降级）",
       "owner": "roslynmethod-tools",
+      "ownerReason": "规则输出为 Frame/Plate/RoslynMethod.Tools；owner 取工程名 kebab 化 roslynmethod-tools",
       "expires": null
     },
     {
@@ -2711,7 +2725,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2721,7 +2735,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2731,7 +2745,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2741,7 +2755,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2751,7 +2765,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2761,7 +2775,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2771,7 +2785,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2781,7 +2795,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "有界降级/显式结果：XML 文档缺失→空串；类型/编译解析失败→null 且下游 Bag[...Error] 可见化；Task.FromException 为错误传播非吞并",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2791,7 +2805,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2801,7 +2815,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2811,7 +2825,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2821,7 +2835,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2831,7 +2845,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2841,7 +2855,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2851,7 +2865,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     },
     {
@@ -2861,7 +2875,7 @@
       "exit": "N",
       "target": "catch",
       "reason": "类型化 catch 控制流（ALC 装载链 FileNotFound/BadImageFormat/FileLoad/IO）+ 文档化有界回退（清单/索引解析失败→默认回退，仅影响诊断）+ 解析器 null 契约",
-      "owner": "Frame/Modules/Registry",
+      "owner": "Frame/Modules/Composition",
       "expires": null
     }
   ],

@@ -22,7 +22,7 @@
         DueWhen = '条目消失时必须在此登记 OriginalPath/Kind/Gate/Date/Reason'
     }
 
-    ScanFiles = @{ Value = 357; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：平台隔离边界之外的平台类型出现点（含 using 与 Control 类型引用）。
     FileCounts = @{

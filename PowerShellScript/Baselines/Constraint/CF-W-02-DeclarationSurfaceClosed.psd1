@@ -10,7 +10,7 @@
         DueWhen = ''
     }
 
-    ScanFiles = @{ Value = 55; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 57; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：只减不增。存量 = D 契约/模型中的 object/Delegate/平台类型等显式禁型。
     FileCounts = @{

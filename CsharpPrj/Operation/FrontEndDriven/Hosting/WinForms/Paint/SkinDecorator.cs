@@ -119,22 +119,12 @@ public static class SkinDecorator
                 // 自绘外壳族：面材质取族 draw 材质（与材质声明同槽），文字仍由控件自绘。
                 if (customShell) propertyMaterial = material ?? propertyMaterial;
                 tint = SurfaceStyleBridge.TintFor(descriptor, family.StyleRole);
-                // C2：RequireGlassFace 族不得越过声明最低档（越级即记账，不静默变实心 muted 面）。
-                if (propertyMaterial is { } glassFace
-                    && !SurfaceFallbackStepPolicy.MeetsMinimum(glassFace.FallbackStep, family.MinimumStep))
+                // C2：RequireGlassFace 族不得越过声明最低档。
+                // 一次判定产出两个事实（belowMinimum / glassSimulationLost），只落一条日志——
+                // 两个谓词在 MinimumStep=L2SolidFace 时等价，不能各判一次再靠去重表互相吞。
+                if (propertyMaterial is { } glassFace)
                 {
-                    LogFallbackBelowMinimum(control, family, glassFace);
-                }
-
-                if (propertyMaterial is { FallbackStep: > SurfaceFallbackStep.L2SolidFace })
-                {
-                    FrontEndDrivenLog.Log("SkinDecorator_face_degraded", new
-                    {
-                        type = control.GetType().Name,
-                        family = family.TypeKey,
-                        material = propertyMaterial.MaterialId,
-                        step = propertyMaterial.FallbackStep.ToString(),
-                    });
+                    LogFaceDegradation(control, family, glassFace);
                 }
             }
             else
@@ -650,7 +640,7 @@ public static class SkinDecorator
                 SkinDiagnostics.RecordFrame(report);
                 if (session.Material is { } material)
                 {
-                    SkinDiagnostics.RecordPaintCount(material.MaterialId, report);
+                    SkinDiagnostics.RecordPaintCount(material.MaterialId, report, SurfaceAmbient.IdOf(control));
                 }
             }
 
@@ -814,13 +804,20 @@ public static class SkinDecorator
     private static ResolvedMaterial? SelectMaterial(IReadOnlyDictionary<string, ResolvedMaterial>? materials)
         => SurfaceSlotSelection.SelectBackground(materials);
 
-    /// <summary>诊断去重标记（每控件一条，防日志噪声）。</summary>
-    private static readonly PerControlOnce<Control> DiagnosticLogged = new();
+    /// <summary>
+    /// 面降级诊断去重（每控件一条，键 = 族|材质|档位|两个判定位）。
+    /// <para>与 <see cref="MaterialMissLogged"/> 分表；键随材质/档位变化，换档后仍能重新提示。</para>
+    /// </summary>
+    private static readonly ConditionalWeakTable<Control, FaceDiagnosticState> FaceDiagnosticLogged = new();
 
-    /// <summary>材质未命中的逐级诊断（每控件一条；与 <see cref="DiagnosticLogged"/> 分表，互不吞并）。</summary>
+    /// <summary>材质未命中的逐级诊断（每控件一条；与面降级分表，互不吞并）。</summary>
     private static readonly PerControlOnce<Control> MaterialMissLogged = new();
 
-    private static readonly object DiagnosticMarker = new();
+    private sealed class FaceDiagnosticState
+    {
+        /// <summary>最近一次已落盘的降级键（空 = 当前无降级）。</summary>
+        internal string Key = string.Empty;
+    }
 
     /// <summary>C1：自绘外壳族的原生控件准备（去平台 3D 边；内容仍由控件自身绘制）。</summary>
     private static void PrepareCustomShell(Control control)
@@ -839,34 +836,59 @@ public static class SkinDecorator
         }
     }
 
-    /// <summary>C1 降级可见化：族声明了自绘外壳却没有 draw 材质 ⇒ 回落属性面（禁静默）。</summary>
-    private static void LogCustomShellUnavailable(Control control, SurfaceControlFamilySpec? family)
+    /// <summary>
+    /// C2 降级可见化（**一次判定、一条日志**）：
+    /// <c>belowMinimum</c> = 越过族契约最低档；<c>glassSimulationLost</c> = 当前档位不再是玻璃仿真。
+    /// <para>两者在 <c>MinimumStep=L2SolidFace</c> 时等价，但契约最低档为其它档时不等价；两个判定位都进去重键。</para>
+    /// <para>去重键 = 族 + 材质 + 档位 + 两个判定位：换档/换材质会重新提示，状态恢复后再次降级也会重新提示。</para>
+    /// </summary>
+    private static void LogFaceDegradation(Control control, SurfaceControlFamilySpec family, ResolvedMaterial material)
     {
-        if (DiagnosticLogged.TryGetValue(control, out _)) return;
-        DiagnosticLogged.Add(control, DiagnosticMarker);
-        FrontEndDrivenLog.Log("SkinDecorator_custom_paint_unavailable", new
-        {
-            type = control.GetType().Name,
-            family = family?.TypeKey,
-            slot = family?.MaterialSlot,
-            reason = "family-draw-material-missing",
-        });
-    }
+        var step = material.FallbackStep;
+        var belowMinimum = !SurfaceFallbackStepPolicy.MeetsMinimum(step, family.MinimumStep);
+        var glassSimulationLost = step > SurfaceFallbackStep.L2SolidFace;
 
-    /// <summary>C2 降级可见化：RequireGlassFace 族越过最低档（如退到 muted 实心面）。</summary>
-    private static void LogFallbackBelowMinimum(Control control, SurfaceControlFamilySpec family, ResolvedMaterial material)
-    {
-        if (DiagnosticLogged.TryGetValue(control, out _)) return;
-        DiagnosticLogged.Add(control, DiagnosticMarker);
-        FrontEndDrivenLog.Log("SkinDecorator_fallback_below_minimum", new
+        var state = FaceDiagnosticLogged.GetValue(control, static _ => new FaceDiagnosticState());
+        if (!belowMinimum && !glassSimulationLost)
         {
-            type = control.GetType().Name,
-            family = family.TypeKey,
-            material = material.MaterialId,
-            step = material.FallbackStep.ToString(),
-            minimum = family.MinimumStep.ToString(),
-            policy = family.FallbackPolicy.ToString(),
-        });
+            state.Key = string.Empty;
+            return;
+        }
+
+        var key = string.Join(
+            "|",
+            family.TypeKey,
+            material.MaterialId,
+            step.ToString(),
+            belowMinimum ? "1" : "0",
+            glassSimulationLost ? "1" : "0");
+        if (string.Equals(state.Key, key, StringComparison.Ordinal)) return;
+        state.Key = key;
+
+        // 模板占位符已冻结（L2）：按诊断择一发一条，不新增字段、不双写——
+        // belowMinimum 用带 minimum/policy 的「越过最低档」；仅失去玻璃仿真才用 face_degraded。
+        if (belowMinimum)
+        {
+            FrontEndDrivenLog.Log("SkinDecorator_fallback_below_minimum", new
+            {
+                type = control.GetType().Name,
+                family = family.TypeKey,
+                material = material.MaterialId,
+                step = step.ToString(),
+                minimum = family.MinimumStep.ToString(),
+                policy = family.FallbackPolicy.ToString(),
+            });
+        }
+        else
+        {
+            FrontEndDrivenLog.Log("SkinDecorator_face_degraded", new
+            {
+                type = control.GetType().Name,
+                family = family.TypeKey,
+                material = material.MaterialId,
+                step = step.ToString(),
+            });
+        }
     }
 
     /// <summary>属性通道材质：声明 Id/Name 槽 → 全局属性材质（属性面与旧路径共用同一梯度）。</summary>

@@ -154,7 +154,8 @@ internal static class SurfaceLightPump
                 // 原因码 port-parse-null：端口已注册且被调用，但快照被引擎明示不可用（diag）或格式不符。
                 // 与端口异常同一退化节奏：先保留上一帧，连续失败达阈值才发布 null（避免单次抖动闪断光源）。
                 SetReason("port-parse-null", Clip(raw, 160));
-                SkinDiagnostics.RecordLightDegraded("port-parse-null", Clip(raw, 160));
+                SkinDiagnostics.RecordLightDegraded(
+                    SkinDiagnostics.LightDegradedStages.Pump, "port-parse-null", Clip(raw, 160));
                 DegradeIfIdle();
                 return;
             }
@@ -177,7 +178,8 @@ internal static class SurfaceLightPump
         {
             // 原因码 port-exception：端口调用本身抛出（跨 ALC 类型/序列化等）。
             SetReason("port-exception", ex.GetType().Name + ":" + ex.Message);
-            SkinDiagnostics.RecordLightDegraded("port-exception", ex.GetType().Name + ":" + ex.Message);
+            SkinDiagnostics.RecordLightDegraded(
+                SkinDiagnostics.LightDegradedStages.Pump, "port-exception", ex.GetType().Name + ":" + ex.Message);
             // 通道异常只能降级为「无帧」，不得让绘制线程承担光计算。
             DegradeIfIdle();
         }

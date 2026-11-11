@@ -30,7 +30,7 @@
         DueWhen = ''
     }
 
-    ScanFiles = @{ Value = 362; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：实现侧（非 Adapter）配置语义字段读取点。
     FileCounts = @{

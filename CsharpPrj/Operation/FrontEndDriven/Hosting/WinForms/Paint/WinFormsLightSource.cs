@@ -37,7 +37,9 @@ internal sealed class WinFormsLightSource : ISurfaceLightSource
             if (!_fallbackLogged)
             {
                 _fallbackLogged = true;
-                SkinDiagnostics.RecordLightDegraded("engine-frame-unavailable", "SurfaceLightRegistry.Current=null");
+                SkinDiagnostics.RecordLightDegraded(
+                    SkinDiagnostics.LightDegradedStages.Pump,
+                    "engine-frame-unavailable", "SurfaceLightRegistry.Current=null");
             }
 
             return null;

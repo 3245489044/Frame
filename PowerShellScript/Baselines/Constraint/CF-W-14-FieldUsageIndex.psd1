@@ -4,7 +4,7 @@
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-14-FieldUsageIndex.ps1'
 
     # 正对照下限：索引确实覆盖当前扫描面（源树数）。扫描面扩面须同步重基线（一次性诚实重基线）。
-    ScanFiles = @{ Value = 413; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 442; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：符号为 null 的成员访问中，成员名属于配置字段的计数（缺引用装配的间接后果）。
     UnresolvedReceivers = @{

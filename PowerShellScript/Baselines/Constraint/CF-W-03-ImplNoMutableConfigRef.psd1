@@ -10,7 +10,7 @@
         DueWhen = ''
     }
 
-    ScanFiles = @{ Value = 97; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 100; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：核心目录现存的可变配置类型声明（字段/参数/局部/属性）。
     FileCounts = @{

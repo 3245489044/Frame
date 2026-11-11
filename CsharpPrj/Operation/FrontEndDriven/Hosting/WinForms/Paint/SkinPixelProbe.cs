@@ -17,6 +17,39 @@ using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
 
+/// <summary>
+/// 探针零样本的结构化原因码（**唯一失败分类**）。
+/// <para>为什么需要：无材质 / 零尺寸 / 绘制中止是三种不同的结构事实；旧实现只留空 <c>Failure</c>，
+/// 上层只能用「尺寸为 0 或绘制中止」这种猜测文案，把排障引向错误方向。
+/// 上层文案必须按本码生成，禁再自行推测。</para>
+/// </summary>
+public enum SkinProbeFailure
+{
+    /// <summary>无失败（正常产样，或绘制层失败但仍有像素可判）。</summary>
+    None = 0,
+
+    /// <summary>控件没有绘制材质（属性通道 / 未装配 owner-draw 会话），像素探针结构上不可用。</summary>
+    MaterialUnattached = 1,
+
+    /// <summary>控件客户区尺寸为 0（无采样区域）。</summary>
+    ControlEmpty = 2,
+
+    /// <summary>已接线但一帧绘制都没执行。</summary>
+    PaintNotRun = 3,
+
+    /// <summary>绘制抛异常（<see cref="SkinActualReport.Failure"/> 带异常类型/消息）。</summary>
+    PaintThrew = 4,
+
+    /// <summary>绘制执行但有层级失败（<see cref="SkinActualReport.Failure"/> 带层级报告）。</summary>
+    LayersFailed = 5,
+
+    /// <summary>区域宿主尺寸为 0（无采样区域）。</summary>
+    HostEmpty = 6,
+
+    /// <summary>采样区域为空 / 全部被排除。</summary>
+    RegionEmpty = 7,
+}
+
 /// <summary>单点像素样本（实际 / 未换肤基线 / 按材质拟合的期望）。</summary>
 /// <param name="Point">采样点标签（center/tl/tr/bl/br）。</param>
 /// <param name="Actual">控件真实绘制结果（<see cref="Control.DrawToBitmap"/>）。</param>
@@ -79,6 +112,9 @@ public sealed record SkinActualReport(
     string Material, IReadOnlyList<SkinActualSample> Samples, bool Painted = false, string Failure = "",
     int ExcludedPoints = 0)
 {
+    /// <summary>零样本 / 绘制异常的结构化原因（<see cref="SkinProbeFailure.None"/> ⇒ 有可用样本且无异常）。</summary>
+    public SkinProbeFailure FailureCode { get; init; } = SkinProbeFailure.None;
+
     /// <summary>实际像素相对未换肤基线的最大偏移。</summary>
     public double MaxDelta => Samples.Count == 0 ? 0 : Samples.Max(sample => sample.Delta);
 
@@ -216,7 +252,10 @@ public static class SkinPixelProbe
         ArgumentNullException.ThrowIfNull(control);
         using var raster = Rasterize(control, SkinDecorator.MaterialOf(control));
         if (raster.Bitmap is null)
-            return new SkinActualReport(raster.MaterialId, Array.Empty<SkinActualSample>(), raster.Painted, raster.Failure);
+            return new SkinActualReport(raster.MaterialId, Array.Empty<SkinActualSample>(), raster.Painted, raster.Failure)
+            {
+                FailureCode = raster.FailureCode,
+            };
 
         var samples = new List<SkinActualSample>();
         foreach (var (label, point) in Points(raster.Bitmap.Width, raster.Bitmap.Height, grid))
@@ -226,7 +265,11 @@ public static class SkinPixelProbe
                 label, actual, raster.Baseline, Distance(actual, raster.Baseline), point.X, point.Y));
         }
 
-        return new SkinActualReport(raster.MaterialId, samples, raster.Painted);
+        // 有像素可判 ≠ 无异常：层级失败等仍要带进证据（否则局部 GDI 失败会被像素断言掩盖）。
+        return new SkinActualReport(raster.MaterialId, samples, raster.Painted, raster.Failure)
+        {
+            FailureCode = raster.FailureCode,
+        };
     }
 
     /// <summary>
@@ -247,7 +290,10 @@ public static class SkinPixelProbe
         var width = host.ClientSize.Width > 0 ? host.ClientSize.Width : host.Width;
         var height = host.ClientSize.Height > 0 ? host.ClientSize.Height : host.Height;
         if (width <= 0 || height <= 0)
-            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false, "host-empty");
+            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false, "host-empty")
+            {
+                FailureCode = SkinProbeFailure.HostEmpty,
+            };
 
         // 区域夹到宿主客户区（右/下为开区间）。
         var rx0 = Math.Clamp(region.X, 0, width);
@@ -258,7 +304,10 @@ public static class SkinPixelProbe
         var ry1 = Math.Clamp(ry0 + rh, 0, height);
         if (rx1 - rx0 < 2 || ry1 - ry0 < 2)
             return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false,
-                $"region-empty:{region.X},{region.Y},{region.Width},{region.Height}");
+                $"region-empty:{region.X},{region.Y},{region.Width},{region.Height}")
+            {
+                FailureCode = SkinProbeFailure.RegionEmpty,
+            };
 
         var baseline = BaselineOf(host);
         var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
@@ -279,7 +328,10 @@ public static class SkinPixelProbe
         {
             bitmap.Dispose();
             return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false,
-                ex.GetType().Name + ": " + ex.Message);
+                ex.GetType().Name + ": " + ex.Message)
+            {
+                FailureCode = SkinProbeFailure.PaintThrew,
+            };
         }
 
         try
@@ -379,11 +431,22 @@ public static class SkinPixelProbe
             MaterialId = material?.MaterialId ?? string.Empty,
             Baseline = BaselineOf(control),
         };
-        if (material is null) return raster;
+        if (material is null)
+        {
+            // 无绘制材质 ⇒ 结构上没有可采样的绘制会话（属性通道在装配期已被 Detach）。
+            raster.Failure = "material-unattached";
+            raster.FailureCode = SkinProbeFailure.MaterialUnattached;
+            return raster;
+        }
 
         var width = control.ClientSize.Width > 0 ? control.ClientSize.Width : control.Width;
         var height = control.ClientSize.Height > 0 ? control.ClientSize.Height : control.Height;
-        if (width <= 0 || height <= 0) return raster;
+        if (width <= 0 || height <= 0)
+        {
+            raster.Failure = $"control-empty:{width}x{height}";
+            raster.FailureCode = SkinProbeFailure.ControlEmpty;
+            return raster;
+        }
 
         raster.Inputs = SkinDecorator.BuildRenderInputs(control, material);
         var frameBefore = SkinDecorator.LastFrameOf(control);
@@ -434,14 +497,16 @@ public static class SkinPixelProbe
         {
             // 已接线却一次绘制都没跑 ⇒ 绘制中止/未执行，判红；未接线则继续采样，用「等于基线」证明没有换肤。
             raster.Failure = failure is null ? "paint-not-run" : failure.GetType().Name + ": " + failure.Message;
+            raster.FailureCode = failure is null ? SkinProbeFailure.PaintNotRun : SkinProbeFailure.PaintThrew;
             bitmap.Dispose();
             return raster;
         }
 
-        if (frameAfter.Report.Failed > 0 && raster.Failure is null)
+        if (frameAfter.Report.Failed > 0 && raster.Failure.Length == 0)
         {
             // 单层异常不抛出，但必须在证据面可见（否则 GDI 局部失败会被像素断言掩盖）。
             raster.Failure = "layers-failed:" + frameAfter.Report.Describe();
+            raster.FailureCode = SkinProbeFailure.LayersFailed;
         }
 
         raster.Bitmap = bitmap;
@@ -543,6 +608,7 @@ public static class SkinPixelProbe
         public SurfaceRenderInputs? Inputs;
         public bool Painted;
         public string Failure = string.Empty;
+        public SkinProbeFailure FailureCode = SkinProbeFailure.None;
         public Color Baseline;
 
         public void Dispose()

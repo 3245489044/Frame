@@ -187,9 +187,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var hits = Interlocked.Increment(ref state.Hits);
             if (hits == 1)
             {
-                // 首采样（每 id 仅一次）：保住真实参数名/值 + 首个发射点定位，补登记模板时不必再猜、也不必全局搜索。
-                // 定位走 StackTrace(fNeedFileInfo:true)，仅此处付一次（每未登记 id 一次，非每条日志一次）。
-                state.Line = $"[未登记模板] {msgId} 首见 {GetCallerLocation()} 首采样参数：{FormatFallbackParameters(parameters)}；后续同 id 只计数";
+                // 首采样（每 id 仅一次）：保住真实参数名/值；发射点定位只由 TryResolveMessage 的
+                // 「日志消息定义未找到」WARN 做一次栈回溯，这里不再二次回溯（同一事件只定位一次）。
+                state.Line = $"[未登记模板] {msgId} hits=1 首采样参数：{FormatFallbackParameters(parameters)}；首个发射点见同 id 的 WARN 行；后续同 id 只计数";
             }
             else if ((hits & (hits - 1)) == 0)
             {
@@ -263,15 +263,13 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             return true;
         }
 
-        private static string GetCallerInfo() => GetCallerInfoCore(compact: false);
-
         /// <summary>
-        /// 首采样用的紧凑定位（<c>类型.方法 @ 文件:行</c>）：只由「未登记模板首次命中」调用一次。
-        /// 无 PDB 时退化为 <c>类型.方法()</c>，仍可检索。
+        /// 未登记模板的**唯一**一次栈回溯（由 <see cref="TryResolveMessage"/> 调用）：
+        /// 返回 <c>类型.方法() [程序集] in 文件:行</c>；无 PDB 时退化为 <c>类型.方法() [程序集]</c>。
         /// </summary>
-        private static string GetCallerLocation() => GetCallerInfoCore(compact: true);
+        private static string GetCallerInfo() => GetCallerInfoCore();
 
-        private static string GetCallerInfoCore(bool compact)
+        private static string GetCallerInfoCore()
         {
             try
             {
@@ -304,15 +302,6 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                                         && method.Name.StartsWith("Log", StringComparison.Ordinal);
                     if (isPassThrough) continue;
 
-                    if (compact)
-                    {
-                        var frameFile = frame!.GetFileName();
-                        var frameLine = frame.GetFileLineNumber();
-                        return !string.IsNullOrEmpty(frameFile)
-                            ? $"{type.FullName}.{method.Name} @ {frameFile}:{frameLine}"
-                            : $"{type.FullName}.{method.Name}()";
-                    }
-
                     var assemblyName = type.Assembly.GetName().Name;
                     var callerInfo = $" | {type.FullName}.{method.Name}() [{assemblyName}]";
 
@@ -326,7 +315,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             }
             catch { }
 
-            return compact ? "(定位不可用)" : "";
+            return "";
         }
 
         public bool CanHandle(Graphkey.Core.Placeholder placeholder)

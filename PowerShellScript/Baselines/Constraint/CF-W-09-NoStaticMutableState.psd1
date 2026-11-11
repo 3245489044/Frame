@@ -10,7 +10,7 @@
         DueWhen = ''
     }
 
-    ScanFiles = @{ Value = 357; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：实现侧静态可变字段/自动属性/静态单例引用。
     FileCounts = @{

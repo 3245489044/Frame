@@ -3,7 +3,7 @@
     Gate = 'CF-W-10-NoZombieConfigField'
     Source = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-10-NoZombieConfigField.ps1'
 
-    ScanFiles = @{ Value = 362; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：可判子集（唯一名）内的僵尸配置字段；同名冲突字段留在 attest。
     FileCounts = @{

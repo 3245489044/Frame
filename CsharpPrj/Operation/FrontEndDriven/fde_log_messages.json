@@ -132,6 +132,11 @@
       "level": "Warn",
       "category": "FrontEndDriven.Layout"
     },
+    "Layout_Band_Overflow": {
+      "template": "[布局] 行带溢出（带级汇总，成员明细内附） — parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, memberCount={memberCount}, members={members}",
+      "level": "Warn",
+      "category": "FrontEndDriven.Layout"
+    },
     "SkinAppearance_Install": {
       "template": "[皮肤] 外观装配完成 — enabled={enabled}, profile={profile}, carrier={carrier}, catalog={catalog}, catalogProperty={catalogProperty}, global={global}, globalProperty={globalProperty}, layers={layers}, unresolvedTokens={unresolvedTokens}",
       "level": "Debug",

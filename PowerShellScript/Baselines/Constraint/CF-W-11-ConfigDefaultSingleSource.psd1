@@ -18,7 +18,7 @@
         Origin = 'Verdict'
         DueWhen = '条目消失时必须在此登记 OriginalPath/Kind/Gate/Date/Reason'
     }
-    ScanFiles = @{ Value = 356; Origin = 'Derived'; DueWhen = '' }
+    ScanFiles = @{ Value = 384; Origin = 'Derived'; DueWhen = '' }
 
     # 棘轮：实现侧 `<配置接收段>.<字段> ?? <literal>` 配置缺省（第二真源）。
     FileCounts = @{

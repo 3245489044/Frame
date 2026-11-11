@@ -434,6 +434,10 @@ function Invoke-GateCountChecks {
                 continue
             }
             $passed++
+            # 通过态回显（常驻）：实测 / 基线 / 方向 / 余量 —— 绿了也要能看出离红线多远。
+            # 仅可见化，不参与判定，不改退出码。余量 0 标 [贴线]。
+            $margin = $expected - $actual
+            Write-Host ("  [{0}] {1,-4} {2,-46} {3,3}  (基线 {4} / 方向 le↓ / 余量 {5})" -f $(if ($margin -eq 0) { '贴线' } else { '实测' }), $id, $title, $actual, $expected, $margin) -ForegroundColor $(if ($margin -eq 0) { 'DarkYellow' } else { 'DarkGray' })
         }
         elseif ($mode -eq 'ge') {
             if ($null -eq $expected) {
@@ -446,6 +450,9 @@ function Invoke-GateCountChecks {
                 continue
             }
             $passed++
+            # 通过态回显（常驻）：ge 为下限，余量 = 实测 - 基线。
+            $margin = $actual - $expected
+            Write-Host ("  [{0}] {1,-4} {2,-46} {3,3}  (基线 {4} / 方向 ge↑ / 余量 {5})" -f $(if ($margin -eq 0) { '贴线' } else { '实测' }), $id, $title, $actual, $expected, $margin) -ForegroundColor $(if ($margin -eq 0) { 'DarkYellow' } else { 'DarkGray' })
         }
         elseif ($mode -eq 'target') {
             # target：非 Final = 基线内待消除；Final = Target 硬阈。

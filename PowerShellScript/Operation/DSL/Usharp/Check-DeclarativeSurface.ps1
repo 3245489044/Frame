@@ -106,7 +106,9 @@ if (Test-Path -LiteralPath $diagnosticsPath)
 $carriers = @(
     'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\TemplateSurface.cs',
     'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\HtmlStreamRenderer.cs',
-    'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\Projection\RowModels.cs',
+    # 销账记录（2026-11-11）：删除 Rendering\Html\Projection\RowModels.cs。
+    # 该文件在 HEAD 中从未存在；实际仅在 Projection\_deprecated\RowModels.cs，
+    # 且 _deprecated 已被 csproj 排除、不参与编译。不重指 _deprecated（理由见 CF-W-12 基线销账记录）。
     'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\FoldPolicy.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationRendererFactory.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationTemplates.cs',

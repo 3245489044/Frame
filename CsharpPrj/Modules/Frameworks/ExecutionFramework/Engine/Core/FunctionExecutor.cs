@@ -195,7 +195,9 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         catch (Exception ex)
         {
             stopwatch.Stop();
-            return ExecutionResult.Failure(ex.Message, ex);
+            // 展开 TargetInvocationException 内层：只回传 ex.Message 会把真实类型/栈吞成
+            // "Exception has been thrown by the target of an invocation."。
+            return ExecutionResult.Failure(ExceptionText.Describe(ex), ex);
         }
         finally
         {
@@ -264,14 +266,14 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
             var inner = ex.InnerException ?? ex;
             Trace?.Invoke("FunctionExecutor_DelegateFailed",
                 new { method = function.Method?.Name, error = inner.Message, errorType = inner.GetType().Name, elapsedMs = stopwatch.ElapsedMilliseconds });
-            return ExecutionResult.Failure(inner.Message, inner);
+            return ExecutionResult.Failure(ExceptionText.Describe(inner), inner);
         }
         catch (Exception ex)
         {
             stopwatch.Stop();
             Trace?.Invoke("FunctionExecutor_DelegateFailed",
                 new { method = function.Method?.Name, error = ex.Message, errorType = ex.GetType().Name, elapsedMs = stopwatch.ElapsedMilliseconds });
-            return ExecutionResult.Failure(ex.Message, ex);
+            return ExecutionResult.Failure(ExceptionText.Describe(ex), ex);
         }
     }
 
@@ -298,5 +300,26 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
             () => config.Invoke(invokeArgs),
             config.ReturnType,
             cancellationToken);
+    }
+}
+
+/// <summary>
+/// 异常文本展开：反射委托（<c>Delegate.DynamicInvoke</c>）抛出的 <see cref="TargetInvocationException"/>
+/// 会把真实异常藏在内层；只回传 <c>ex.Message</c> 时，上层日志只剩
+/// “Exception has been thrown by the target of an invocation.”，类型与栈全部丢失。
+/// 这里展开到最内层真实异常，并保留类型与原始栈。
+/// </summary>
+internal static class ExceptionText
+{
+    public static string Describe(Exception ex)
+    {
+        var current = ex;
+        while (current is TargetInvocationException { InnerException: not null } tie)
+            current = tie.InnerException;
+
+        var stack = current.StackTrace;
+        return string.IsNullOrEmpty(stack)
+            ? $"{current.GetType().Name}: {current.Message}"
+            : $"{current.GetType().Name}: {current.Message}{System.Environment.NewLine}{stack}";
     }
 }

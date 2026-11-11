@@ -6,7 +6,6 @@ using Modules.GraphProcessing.Normalization;
 using Modules.GraphProcessing.Orchestration;
 using Modules.GraphProcessing.Reference;
 using GraphFoundation.Topology.Transformers;
-using WorkflowExecution.Abstractions;
 using WorkFlowMethod.Skeletons.NodeProcess.Models;
 #endregion
 

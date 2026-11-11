@@ -34,7 +34,11 @@ public static class SurfaceGlassCompositionMath
     public static float CardRelativeOrigin(float backdropOriginDip, double cardOriginDip)
         => (float)(backdropOriginDip - cardOriginDip);
 
-    /// <summary>同一换算的像素形式（按背景自身 DPI）。</summary>
+    /// <summary>
+    /// 同一换算的像素形式（按背景自身 DPI）。
+    /// <para><paramref name="backdropDpi"/> ≤ 0（DPI 未知/控件未就绪）时按 96 DPI 处理，即 1.0 倍 —— 这是本函数对
+    /// 「DPI 无效」的唯一定义，调用方不得再自行写 <c>dpi &gt; 0 ? dpi/96f : 1f</c> 或裸 <c>dpi/96f</c>。</para>
+    /// </summary>
     public static float ToBackdropPixels(float dip, int backdropDpi)
     {
         var scale = backdropDpi > 0 ? backdropDpi / 96f : 1f;

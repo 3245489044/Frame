@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using WorkflowExecution.Abstractions;
 
 namespace WorkFlowMethod.Infrastructure.Abstractions
 {

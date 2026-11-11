@@ -24,13 +24,9 @@ public sealed class RuleSignalResolver<TState, TVertex> : ISignalResolver<TState
     /// <inheritdoc />
     public SignalDirective<TState, TVertex>? Resolve(FoldSignal<TVertex> signal, TState state, FoldContext<TVertex> ctx)
     {
-        // 显式决策载荷：Stop/Error → 链终点（终止）；Continue → 链推进。
-        if (signal.Decision is { } decision)
-        {
-            if (decision != FoldDecision.Continue) return null;
-            return _chain.Resolve(signal, state, ctx);
-        }
-        // 无决策载荷 → 回退纯表驱动（既有 ChainSignalResolver 语义；Terminal 恒终止由链解析器保证）。
+        // 显式决策载荷：Stop/Error → 链终点（终止）；Continue / 无载荷 → 链推进。
+        if (signal.Decision is { } decision && decision != FoldDecision.Continue)
+            return null;
         return _chain.Resolve(signal, state, ctx);
     }
 }

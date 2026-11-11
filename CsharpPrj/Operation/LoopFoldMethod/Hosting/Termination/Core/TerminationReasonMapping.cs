@@ -49,6 +49,7 @@ public static class TerminationReasonMapping
         FoldCut.Success => TerminationReason.Completed,
         FoldCut.BudgetExhausted => TerminationReason.BudgetExhausted,
         FoldCut.TripTerminated => TerminationReason.Failed,
+        FoldCut.Failed => TerminationReason.Failed,
         FoldCut.Cancelled => TerminationReason.Cancelled,
         _ => TerminationReason.None,
     };

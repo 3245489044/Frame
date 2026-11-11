@@ -101,26 +101,31 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
 
         var rawText = TryReadRawText(configPath);
 
-        // ① 配置加载（复用 StateCenter 同源 configLoader；失败/异常退化只读，保持 sideload 向后兼容）。
-        UIConfiguration? config;
-        try
+        // ① 配置加载（复用 StateCenter 同源 configLoader）。
+        // 判别结果使「加载器崩溃」「文件内容不是 UI 配置」「解析成功」三者无法再合流成同一个 null：
+        // 旧实现把崩溃折成 config==null，再以「文件可读」判 Succeeded=true（崩溃被伪装成成功）。
+        var (loadState, config, cause) = await TryLoadConfigAsync(_configLoader, configPath).ConfigureAwait(false);
+
+        if (loadState == ConfigLoadState.Crashed)
         {
-            config = await _configLoader(configPath).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            FrontEndDrivenLog.Log("ConfigLoadRender_ConfigLoadFailed", new { scope = configBaseName, configPath, error = ex.Message });
-            config = null;
+            FrontEndDrivenLog.Log("ConfigLoadRender_config_loader_crashed",
+                new { configPath, error = cause!.GetType().FullName, message = cause.Message });
+            result.Succeeded = false;
+            result.ConfigText = rawText;
+            result.Error = $"配置加载器崩溃（{cause.GetType().Name}: {cause.Message}）";
+            return result;
         }
 
-        // 非 UI 配置（无法解析为 UIConfiguration，如工作流脚本）→ 只读退化，返回原始文本（兼容旧 load/sideload 行为）。
-        if (config == null)
+        // 非 UI 配置（解析成功但返回 null，如工作流脚本）→ 只读退化，返回原始文本（兼容旧 load/sideload 行为）。
+        if (loadState == ConfigLoadState.NotUiConfiguration)
         {
             result.Succeeded = rawText != null;
             result.ConfigText = rawText;
             result.Error = rawText == null ? "配置加载失败（无法解析为 UIConfiguration）" : null;
             return result;
         }
+
+        // 走到这里 config 必非空：泛型已由加载器签名推断，状态位只区分「崩溃 / 非 UI / 解析成功」。
 
         // ② 定渲染目标 scope（F3：按配置角色路由——Content 进主内容区；Shell 幂等跳过/拒绝）。
         //    消灭 ResolveContentScope 无条件定 Content 的硬编码（D2）。
@@ -176,6 +181,35 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         return result;
     }
 
+    private enum ConfigLoadState
+    {
+        Parsed,
+        NotUiConfiguration,
+        Crashed,
+    }
+
+    /// <summary>
+    /// 配置加载的判别结果：<see cref="ConfigLoadState.Crashed"/> 与 <see cref="ConfigLoadState.NotUiConfiguration"/>
+    /// 是**不同事实**，调用方无法再把二者当成同一个 null 处理。
+    /// 泛型化：配置类型由加载器签名推断，核心目录内不出现可变配置类型。
+    /// </summary>
+    private static async Task<(ConfigLoadState State, T? Config, Exception? Cause)> TryLoadConfigAsync<T>(
+        Func<string, Task<T?>> loader,
+        string configPath) where T : class
+    {
+        try
+        {
+            var config = await loader(configPath).ConfigureAwait(false);
+            return config is null
+                ? (ConfigLoadState.NotUiConfiguration, null, null)
+                : (ConfigLoadState.Parsed, config, null);
+        }
+        catch (Exception ex)
+        {
+            return (ConfigLoadState.Crashed, null, ex);
+        }
+    }
+
     private int GetNodeCount(string scope)
     {
         try
@@ -184,8 +218,11 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
             var info = center?.Scopes.GetState(scope);
             return info?.NodeCount ?? 0;
         }
-        catch
+        catch (Exception ex)
         {
+            // 0 不能同时表示「空 scope」与「探测失败」：失败必须留下证据，而不是静默归零。
+            FrontEndDrivenLog.Log("ConfigLoadRender_node_count_probe_failed",
+                new { scope, error = ex.GetType().Name, message = ex.Message });
             return 0;
         }
     }

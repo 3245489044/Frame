@@ -3,12 +3,12 @@ using System;
 using System.Threading.Tasks;
 using SkeletonFlow;
 using WorkflowExecution.Pipeline;
+using WorkFlowMethod.Diagnostics;
 using WorkFlowMethod.GraphFramework.Services;
 using WorkFlowMethod.Infrastructure.Abstractions;
 using WorkFlowMethod.Skeletons.NodeProcess.Abstractions;
 using WorkFlowMethod.Skeletons.NodeProcess.Models;
 using GraphFramework.Models;
-using UniversalMiddleware.Chain;
 #endregion
 
 namespace WorkFlowMethod.Skeletons.NodeProcess
@@ -37,6 +37,8 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
             {
                 context.SetItem("NodeChainSkeleton.Status", "Skipped");
                 context.SetItem("NodeChainSkeleton.Warning", "未找到 JSON 配置（键: NodeChain.JsonConfig），跳过链创建");
+                WorkFlowMethodLog.Warn("NodeChainSkeleton",
+                    "未找到 JSON 配置（键: NodeChain.JsonConfig），链创建被跳过（Status=Skipped）");
                 return input;
             }
 
@@ -44,33 +46,39 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
             {
                 context.SetItem("NodeChainSkeleton.Status", "Skipped");
                 context.SetItem("NodeChainSkeleton.Warning", "链数量 <= 0（键: NodeChain.ChainCount），跳过链创建");
+                WorkFlowMethodLog.Warn("NodeChainSkeleton",
+                    $"链数量 <= 0（NodeChain.ChainCount={chainCount}），链创建被跳过（Status=Skipped）");
                 return input;
             }
 
             try
             {
-                // 通用链定义加载骨架（P0）：parse 委托 NodeChainService.CreateChain；
-                // 不注入 normalize/validate（保持既有行为，不新增校验/规范化语义）。
-                // CreateChain 对非法 JSON 抛异常 → 经 Load 原样上抛（行为与迁移前一致）。
-                var skeleton = new ChainDefinitionLoadSkeleton<Chain<string, NodeConfig>>(
-                    json => _chainService.CreateChain<NodeConfig>(json, chainCount, workflowId));
+                // 链创建结果自带成败：ChainLoadResult.Success=false 与空节点集都不可被当成成功。
+                var result = _chainService.CreateChain<NodeConfig>(jsonConfig, chainCount, workflowId);
 
-                var result = skeleton.Load(jsonConfig);
-
-                if (result.Success && result.Definition != null)
-                {
-                    input.SetData("NodeChain.ChainInfo", result.Definition);
-
-                    context.SetItem("NodeChainSkeleton.NodeCount", result.Definition.AllNodes?.Count ?? 0);
-                    context.SetItem("NodeChainSkeleton.ChainCount", chainCount);
-                    context.SetItem("NodeChainSkeleton.WorkflowId", workflowId ?? "default");
-                    context.SetItem("NodeChainSkeleton.Status", "Success");
-                }
-                else
+                if (!result.Success || result.Definition == null)
                 {
                     context.SetItem("NodeChainSkeleton.Status", "Failed");
                     context.SetItem("NodeChainSkeleton.Error", result.Error ?? "链定义加载失败");
+                    throw new InvalidOperationException(result.Error ?? "链定义加载失败");
                 }
+
+                var nodeCount = result.Definition.AllNodes?.Count ?? 0;
+                // 不变量：成功的链必须至少包含一个节点。
+                if (nodeCount == 0)
+                {
+                    const string error = "链定义不包含任何节点";
+                    context.SetItem("NodeChainSkeleton.Status", "Failed");
+                    context.SetItem("NodeChainSkeleton.Error", error);
+                    throw new InvalidOperationException(error);
+                }
+
+                input.SetData("NodeChain.ChainInfo", result.Definition);
+
+                context.SetItem("NodeChainSkeleton.NodeCount", nodeCount);
+                context.SetItem("NodeChainSkeleton.ChainCount", chainCount);
+                context.SetItem("NodeChainSkeleton.WorkflowId", workflowId ?? "default");
+                context.SetItem("NodeChainSkeleton.Status", "Success");
             }
             catch (Exception ex)
             {

@@ -14,23 +14,18 @@ namespace WorkFlowMethod.GraphFramework.Services
     public class GraphValidator
     {
         /// <summary>
-        /// 链连通性校验（环 / 悬空 / 键重复）：判据唯一算法 = 框架
-        /// <see cref="Modules.Node.Spec.NodeSpecValidator.ValidateChains"/>（治 P19，与语言侧同一图后端）。
-        /// 链为 null → 失败；链级违规 → 失败（消息聚合）。
+        /// 链连通性校验（环 / 悬空 / 键重复）：判据唯一实现见
+        /// <see cref="WorkFlowMethod.Orchestration.Config.ModularValidator.ConnectionValidator.ValidateChainConnectivityResult"/>，
+        /// 本方法只做结果类型转换（不再复制算法）。
         /// </summary>
         public static Infrastructure.ValidationResult ValidateChainConnectivity(Chain<string, NodeConfig> chain)
         {
-            if (chain == null)
-                return Infrastructure.ValidationResult.Failure("链为 null");
+            var result = WorkFlowMethod.Orchestration.Config.ModularValidator.ConnectionValidator
+                .ValidateChainConnectivityResult(chain);
 
-            var report = NodeChainDocuments.ChainValidator.ValidateChains(
-                new[] { NodeChainDocuments.FromChain(chain) },
-                requireEntry: false,
-                requireExit: false);
-
-            return report.Errors.Count == 0
+            return result.IsValid
                 ? Infrastructure.ValidationResult.Success()
-                : Infrastructure.ValidationResult.Failure(string.Join("; ", report.Errors.Select(violation => violation.Message)));
+                : Infrastructure.ValidationResult.Failure(result.GetErrorString());
         }
 
         public static Infrastructure.ValidationResult Validate(IGraph<string, NodeConfig, object> graph)

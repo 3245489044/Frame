@@ -14,7 +14,7 @@ using WinFormsValueContract;
 
 namespace FrontEndDriven.WinForms.Adapter
 {
-    public class WinFormsControlAdapter : IControlAdapter
+    public class WinFormsControlAdapter : ISplitterAdapter
     {
 
         public void SetBounds(object control, int left, int top, int width, int height)

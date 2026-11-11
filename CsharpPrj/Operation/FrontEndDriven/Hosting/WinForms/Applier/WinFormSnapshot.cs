@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using FrontEndDriven.WinForms.Paint;
 using ParameterResolver.Abstractions;
 using Share.Conversation.Rendering.Surface;
 
@@ -14,7 +15,7 @@ public sealed class WinFormSnapshot
     public List<ChildRelation> Relations { get; set; } = [];
 }
 
-public sealed class ControlDescriptor : IMetadataProvider<ControlDescriptor>
+public sealed class ControlDescriptor : IMetadataProvider<ControlDescriptor>, ISurfaceDescriptor
 {
     public string Id { get; set; } = "";
 

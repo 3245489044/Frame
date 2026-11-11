@@ -15,8 +15,7 @@ public static class ControlTypeRegistry
     private sealed record ControlTypeEntry(
         string TypeName,
         Func<object> ControlFactory,
-        Func<JsonSchema> SchemaFactory,
-        bool IsContainer = false);
+        Func<JsonSchema> SchemaFactory);
 
     private static readonly List<ControlTypeEntry> _entries = new();
 
@@ -50,9 +49,9 @@ public static class ControlTypeRegistry
             StringComparer.OrdinalIgnoreCase);
     }
 
-    private static void Register(string typeName, Func<object> controlFactory, Func<JsonSchema> schemaFactory, bool isContainer = false)
+    private static void Register(string typeName, Func<object> controlFactory, Func<JsonSchema> schemaFactory)
     {
-        _entries.Add(new ControlTypeEntry(typeName, controlFactory, schemaFactory, isContainer));
+        _entries.Add(new ControlTypeEntry(typeName, controlFactory, schemaFactory));
     }
 
     private static void RegisterAll()
@@ -153,12 +152,10 @@ public static class ControlTypeRegistry
                 .WithOptional("text", "splitterDistance", "panel1Controls", "panel2Controls")
                 .WithAllowedValues("orientation", new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                     { "vertical", "horizontal" })
-                .Build(),
-            isContainer: true);
+                .Build());
 
         Register("splitterpanel", () => new Panel(),
-            () => ContractBuilder.ContainerControl().Build(),
-            isContainer: true);
+            () => ContractBuilder.ContainerControl().Build());
     }
 
 
@@ -172,7 +169,7 @@ public static class ControlTypeRegistry
         => Register(typeName, factory, () => GetOrBuildSchema("text,items"));
 
     private static void RegisterContainer(string typeName, Func<object> factory, params string[] optionalFields)
-        => Register(typeName, factory, () => BuildSimpleContainer(optionalFields), isContainer: true);
+        => Register(typeName, factory, () => BuildSimpleContainer(optionalFields));
 
     private static JsonSchema BuildSimpleContainer(params string[] optionalFields)
         => GetOrBuildSchema("controls" + (optionalFields.Length > 0 ? "," + string.Join(",", optionalFields) : string.Empty));

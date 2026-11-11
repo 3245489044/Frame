@@ -126,15 +126,18 @@ namespace FrontEndDriven.Finder
             return hop < maxDepth && ControlTraverser.IsDescendantOf(target, root);
         }
 
-        public static bool IsDescendantOf(Control control, Control ancestor)
-            => ControlTraverser.IsDescendantOf(control, ancestor);
-
-        public static int GetDepth(Control control)
-            => ControlTraverser.GetDepth(control);
-
         #endregion
 
         #region 跨 Form 查找（整合 WinFormsCommandEngine 的手写遍历逻辑）
+
+        /// <summary>
+        /// 窗体名匹配唯一实现（S8/S9）：Name 或 Text 任一命中即算（OrdinalIgnoreCase）。
+        /// 两个 finder 的 FindInForm 必须共用本函数，禁止各自再写一份大小写口径。
+        /// </summary>
+        public static bool MatchesFormName(Form form, string formName)
+            => form != null
+               && (string.Equals(form.Name, formName, StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(form.Text, formName, StringComparison.OrdinalIgnoreCase));
 
         public static bool ForEachOpenFormSafe(Func<Form, bool> formAction)
         {
@@ -189,7 +192,7 @@ namespace FrontEndDriven.Finder
             policy ??= RecursionPolicy.Default;
 
             return FindAcrossForms(
-                formMatcher: form => form.Name == formName || form.Text == formName,
+                formMatcher: form => MatchesFormName(form, formName),
                 controlLookup: form => FindRecursive(form, controlName, policy));
         }
 

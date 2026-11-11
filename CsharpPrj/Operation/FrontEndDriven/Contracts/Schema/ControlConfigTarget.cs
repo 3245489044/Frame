@@ -4,7 +4,6 @@ using System.Linq.Expressions;
 using System.Reflection;
 using TConfig;
 using Common.PlaceholderFramework.SchemaValidation;
-using FrontEndDriven.Diagnostics;
 
 namespace FrontEndDriven.Shared
 {
@@ -36,11 +35,11 @@ namespace FrontEndDriven.Shared
                     var accessor = Expression.Lambda<Func<ControlConfig, object?>>(convert, param).Compile();
                     cache[prop.Name] = new PropertyEntry(accessor, prop);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    // E8 修复：空 catch 显式化——个别属性表达式编译失败仅记日志并跳过（不阻断其余属性注册）
-                    FrontEndDrivenLog.Log("ControlConfigTarget_BuildAccessorCache_skip",
-                        new { property = prop.Name, error = ex.Message, exceptionType = ex.GetType().Name });
+                    // E8：个别属性表达式编译失败仅跳过该属性（不阻断其余属性注册）。
+                    // 原实现此处写 FrontEndDrivenLog，使 Contracts → Support 形成反向依赖（C2 环 B），
+                    // 日志已按要求上移/移除：契约层不再引用 Support。
                 }
             }
             return cache;

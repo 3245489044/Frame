@@ -132,14 +132,14 @@ public static class CssSurfaceProjector
         if (light is { HasValue: true } lightState) builder.Rule(":root", LightVariables(lightState));
 
         // 页场：令牌开关打开时，HTML 宿主自身承载与 WinForms 同一套渐变/径向光/丝带。
-        // 声明表只构造一次（原实现同一调用内重复构造 3 次）。
+        // 声明表只构造一次，四个选择器合并为一条规则（原实现同一份声明被序列化 4 次）。
         if (tokens is not null && PageFieldEnabled(tokens))
         {
             var pageField = PageFieldDeclarations(tokens);
-            builder.Rule("body", pageField);
-            builder.Rule("[data-surface=\"panel_card\"]", pageField);
-            builder.Rule("[data-surface=\"panel_surface\"]", pageField);
-            builder.Rule(CssSelector.Class(ClassName("panel_card")), pageField);
+            builder.Rule(
+                "body, [data-surface=\"panel_card\"], [data-surface=\"panel_surface\"], " +
+                CssSelector.Class(ClassName("panel_card")),
+                pageField);
         }
 
         foreach (var (slot, material) in materials)
@@ -147,20 +147,24 @@ public static class CssSurfaceProjector
             if (material.Layers.Count == 0) continue;
 
             var className = ClassName(material.FallbackUsed ?? material.MaterialId);
-            if (emittedClasses.Add(className))
+            var needClassRule = emittedClasses.Add(className);
+            var needSlotRule = !string.IsNullOrEmpty(slot) && emittedSlots.Add(slot);
+            if (!needClassRule && !needSlotRule) continue;
+
+            // 同一材质一次投影、两条规则复用同一份声明（原实现 MaterialToCss 被调用两次且各判一次光谱）。
+            var decls = MaterialToCss(material, light, tokens, skipped, out var isSpectral);
+            if (needClassRule)
             {
-                builder.Rule(CssSelector.Class(className), MaterialToCss(material, light, tokens, skipped, out var isSpectral));
+                builder.Rule(CssSelector.Class(className), decls);
                 if (isSpectral) spectral.Add(className);
             }
 
             // 语义槽规则：硬编码 data-surface 的外壳也解析到「当前档位实际材质」，
             // 不再要求模板知道 panel_card_quiet 之类的档位别名（D6）。
-            if (!string.IsNullOrEmpty(slot) && emittedSlots.Add(slot))
+            if (needSlotRule)
             {
-                builder.Rule(
-                    CssSelector.Attr("data-surface", slot),
-                    MaterialToCss(material, light, tokens, skipped, out var slotSpectral));
-                if (slotSpectral && !spectral.Contains(className)) spectral.Add(className);
+                builder.Rule(CssSelector.Attr("data-surface", slot), decls);
+                if (isSpectral && !spectral.Contains(className)) spectral.Add(className);
             }
         }
 

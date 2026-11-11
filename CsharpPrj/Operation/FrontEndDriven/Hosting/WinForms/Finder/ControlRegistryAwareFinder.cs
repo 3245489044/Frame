@@ -83,6 +83,18 @@ public class ControlRegistryAwareFinder : IControlFinder
         if (root == null || string.IsNullOrWhiteSpace(name))
             return null;
 
+        // S9·语义统一：Control 根走同一查找内核（含根作用域重载），不再旁路成「仅实体树」的第二套语义。
+        if (root is Control controlRoot)
+        {
+            var scoped = _lookup.FindByName(controlRoot, name);
+            if (scoped.IsHit)
+                return scoped.Control;
+
+            FrontEndDrivenLog.Log("ControlRegistryAwareFinder_FindByName_not_found_under_root",
+                new { name, rootType = root.GetType().Name });
+            return null;
+        }
+
         if (root is not IEntityTreeRoot entityRoot)
             return null;
 
@@ -163,9 +175,7 @@ public class ControlRegistryAwareFinder : IControlFinder
         var entityTree = GetEntityTreeService();
 
         var result = ControlFinder.FindAcrossForms(
-            formMatcher: form =>
-                string.Equals(form.Name, formName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(form.Text, formName, StringComparison.OrdinalIgnoreCase),
+            formMatcher: form => ControlFinder.MatchesFormName(form, formName),
             controlLookup: form =>
             {
                 if (form is IEntityTreeRoot root)
@@ -196,8 +206,9 @@ public class ControlRegistryAwareFinder : IControlFinder
 
     public bool IsDescendantOf(object control, object ancestor)
     {
+        // S9·去掉 ControlFinder 中间层：直接消费唯一遍历内核。
         if (control is Control c && ancestor is Control a)
-            return ControlFinder.IsDescendantOf(c, a);
+            return Share.ControlLookup.ControlTraverser.IsDescendantOf(c, a);
 
         return false;
     }
@@ -205,7 +216,7 @@ public class ControlRegistryAwareFinder : IControlFinder
     public int GetDepth(object control)
     {
         if (control is Control c)
-            return ControlFinder.GetDepth(c);
+            return Share.ControlLookup.ControlTraverser.GetDepth(c);
 
         return -1;
     }

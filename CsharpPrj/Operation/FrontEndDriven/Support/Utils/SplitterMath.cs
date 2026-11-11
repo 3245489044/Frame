@@ -14,6 +14,40 @@ namespace FrontEndDriven.Shared.Utils;
 /// </summary>
 public static class SplitterMath
 {
+    /// <summary>比例缺省值（配置未声明/不可用时）：0.5。</summary>
+    public const double DefaultRatio = 0.5;
+
+    /// <summary>比例合法域（闭区间 [0,1]；0/1 是拖拽可达的极端值）。校验与夹取共用此定义。</summary>
+    public const double MinRatio = 0.0;
+    public const double MaxRatio = 1.0;
+
+    /// <summary>
+    /// 比例是否合法：有限且落在 [MinRatio, MaxRatio]。
+    /// 校验（LayoutValidator）与结算（SplitterLayoutSolver）共用本判定，禁止各处再写「NaN 判定 + 区间判断」的组合。
+    /// </summary>
+    public static bool IsValidRatio(double ratio)
+        => double.IsFinite(ratio) && ratio >= MinRatio && ratio <= MaxRatio;
+
+    /// <summary>
+    /// 比例唯一归一化入口：合法值原样返回；有限越界值夹取到 [MinRatio, MaxRatio]；
+    /// NaN/Infinity 等不可解析值回退 <see cref="DefaultRatio"/>（与布局缺省兜底一致）。
+    /// 写入 ECS/config 前（ConfigDrivenControlFactory、拖拽回写）必须经本函数，避免「四处四种处理」。
+    /// </summary>
+    public static double NormalizeRatio(double ratio)
+        => IsValidRatio(ratio)
+            ? ratio
+            : double.IsFinite(ratio) ? Math.Clamp(ratio, MinRatio, MaxRatio) : DefaultRatio;
+
+    /// <summary>
+    /// 方向回退唯一真源：物理 Orientation 优先（用户可拖拽/热重排改变），物理控件不可得时按配置声明解析。
+    /// 配置缺省/非法 ⇒ Vertical（历史默认）。布局结算（SplitterLayoutSolver）与快照收集（Ports）共用本函数，
+    /// 禁止各自再写「恒定 Vertical」或「只解析配置」的第二套回退。
+    /// </summary>
+    public static Orientation ResolveOrientation(Orientation? physical, string? configured)
+        => physical ?? (string.Equals(configured, "Horizontal", StringComparison.OrdinalIgnoreCase)
+            ? Orientation.Horizontal
+            : Orientation.Vertical);
+
     /// <summary>由比例 + 方向 + 容器尺寸结算 SplitterDistance；尺寸 ≤ 0 返回 0。</summary>
     public static int Distance(double ratio, Orientation orientation, int width, int height)
     {

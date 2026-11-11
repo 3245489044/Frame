@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
+using MathematicalAlgorithms.Lighting;
 using Share.SurfacePaint.Geometry;
 using UiBackend;
 
@@ -318,11 +319,13 @@ internal sealed class CardFlightLayer
         // 飞行期是否有新快照（每次 Compose 都会推进 generation）：用于"零 Compose"取证。
         var generationNow = form.IsDisposed ? -1 : CurrentGeneration(form);
 
-        // 1) 收覆盖层（先撤像素，再让控件出现，避免"两层同时在"的一帧）。
-        flight.Dispose();
-
-        // 2) 一次性写回布局：只写 left/top/width/height 这类布局属性，飞行期从不逐帧写。
+        // 1) 一次性写回布局：**先落位并恢复可见性，再撤覆盖层**。
+        //    旧顺序（先撤覆盖层再写回）在写回抛异常时会让卡片永久 Visible=false —— 覆盖层已消失、卡片也不可见，
+        //    用户看到「卡片凭空消失」且日志只有一个异常类型名。调整顺序后覆盖层在上、卡片在下，
+        //    短暂共存不会露底；异常路径再补一次显式可见性恢复（整体回滚到进入前状态）。
         var written = false;
+        string? writebackFailure = null;
+        var visibilityRestored = true;
         if (card is not null && !card.IsDisposed && !form.IsDisposed)
         {
             try
@@ -333,8 +336,31 @@ internal sealed class CardFlightLayer
             }
             catch (Exception ex)
             {
-                FrontEndDrivenLog.Log("card.flight.writeback.failed", new { card = cardId, error = ex.GetType().Name });
+                writebackFailure = $"{ex.GetType().Name}: {ex.Message}";
+                try
+                {
+                    if (!card.IsDisposed) card.Visible = true;
+                }
+                catch (Exception restoreEx)
+                {
+                    visibilityRestored = false;
+                    writebackFailure += $" | 可见性恢复失败: {restoreEx.GetType().Name}: {restoreEx.Message}";
+                }
             }
+        }
+
+        // 2) 收覆盖层（此刻卡片已落位；写回失败时也已在上面恢复可见，不会出现「覆盖层没了、卡也没了」）。
+        flight.Dispose();
+
+        if (writebackFailure is not null)
+        {
+            FrontEndDrivenLog.Log("card.flight.writeback.failed", new
+            {
+                card = cardId,
+                error = writebackFailure,
+                target = finalBounds.ToString(),
+                restored = visibilityRestored,
+            });
         }
 
         // 3) 一次性写回 ECS 布局真源：fixed 卡 = PixelLayout(DIP) + ComputedLayout(form 像素) + 一次 reflow。
@@ -349,7 +375,7 @@ internal sealed class CardFlightLayer
             }
             catch (Exception ex)
             {
-                ecsDetail = "threw:" + ex.GetType().Name;
+                ecsDetail = "threw:" + ex.GetType().Name + ": " + ex.Message;
             }
 
             if (!ecsWritten)
@@ -420,28 +446,26 @@ internal sealed class CardFlightLayer
     /// </summary>
     private static Point FaceScreenLocation(Form form, Rectangle dipBounds, Size faceSize, int dpi)
     {
-        var scale = dpi / 96f;
-        var widthPx = Math.Max(1, (int)Math.Round(dipBounds.Width * scale));
-        var heightPx = Math.Max(1, (int)Math.Round(dipBounds.Height * scale));
+        var widthPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Width, dpi)));
+        var heightPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Height, dpi)));
         var pad = SurfaceFaceGeometry.PadOfFace(faceSize, new Size(widthPx, heightPx));
-        var clientX = (int)Math.Round(dipBounds.X * scale) - pad.X;
-        var clientY = (int)Math.Round(dipBounds.Y * scale) - pad.Y;
+        var clientX = (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.X, dpi)) - pad.X;
+        var clientY = (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Y, dpi)) - pad.Y;
         return form.PointToScreen(new Point(clientX, clientY));
     }
 
     /// <summary>窗口客户区 DIP → 控件父级客户区像素（<see cref="Control.Bounds"/> 的口径）。</summary>
     private static Rectangle ToParentBounds(Form form, Control card, Rectangle dipBounds, int dpi)
     {
-        var scale = dpi / 96f;
         var screen = form.PointToScreen(new Point(
-            (int)Math.Round(dipBounds.X * scale),
-            (int)Math.Round(dipBounds.Y * scale)));
+            (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.X, dpi)),
+            (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Y, dpi))));
         var origin = card.Parent is { } parent ? parent.PointToClient(screen) : screen;
         return new Rectangle(
             origin,
             new Size(
-                Math.Max(1, (int)Math.Round(dipBounds.Width * scale)),
-                Math.Max(1, (int)Math.Round(dipBounds.Height * scale))));
+                Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Width, dpi))),
+                Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Height, dpi)))));
     }
 
     // ── A·整卡内容捕获 ─────────────────────────────────────────────────────────
@@ -465,9 +489,8 @@ internal sealed class CardFlightLayer
             return false;
         }
 
-        var scale = dpi / 96f;
-        var widthPx = Math.Max(1, (int)Math.Round(dipBounds.Width * scale));
-        var heightPx = Math.Max(1, (int)Math.Round(dipBounds.Height * scale));
+        var widthPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Width, dpi)));
+        var heightPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Height, dpi)));
         var childRects = CollectVisibleChildRects(card, new Size(widthPx, heightPx));
 
         using var content = new Bitmap(widthPx, heightPx, PixelFormat.Format32bppPArgb);

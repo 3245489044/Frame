@@ -66,11 +66,75 @@ namespace WorkFlowMethod.Execution.Session
             _nodeStates[state.NodeKey] = state;
         }
 
-        public void MarkNodeCompleted(string nodeKey) => GetOrCreateNodeState(nodeKey).Complete();
+        /// <summary>
+        /// 节点完成。会话状态由节点状态变化驱动（不再依赖外部记得调用 MarkRunning/MarkCompleted）：
+        /// 首个节点推进时进入 Running；全部节点进入终态时进入 Completed。
+        /// </summary>
+        public void MarkNodeCompleted(string nodeKey)
+        {
+            var state = GetOrCreateNodeState(nodeKey);
+            EnsureSessionRunning();
 
-        public void MarkNodeFailed(string nodeKey, string errorMessage) => GetOrCreateNodeState(nodeKey).Fail(errorMessage);
+            if (state.Status != NodeStatus.Running && !state.TryStart())
+            {
+                // 超过失败重试上限：显式失败，不再静默吞掉完成事件。
+                MarkNodeFailed(nodeKey, $"节点超过最大失败重试次数（{state.MaxAttempts}）");
+                return;
+            }
 
-        public void MarkNodeSkipped(string nodeKey, string reason = null) => GetOrCreateNodeState(nodeKey).Skip(reason);
+            state.Complete();
+            CompleteSessionIfAllTerminal();
+        }
+
+        /// <summary>节点失败。会话立即进入 Failed（失败是粘性的，后续完成不能覆盖）。</summary>
+        public void MarkNodeFailed(string nodeKey, string errorMessage, Exception? exception = null)
+        {
+            var state = GetOrCreateNodeState(nodeKey);
+            EnsureSessionRunning();
+
+            if (state.Status == NodeStatus.Pending)
+                state.TryStart();
+
+            state.Fail(errorMessage, exception);
+            FailSession(errorMessage, exception);
+        }
+
+        public void MarkNodeSkipped(string nodeKey, string reason = null)
+        {
+            var state = GetOrCreateNodeState(nodeKey);
+            EnsureSessionRunning();
+            state.Skip(reason);
+            CompleteSessionIfAllTerminal();
+        }
+
+        /// <summary>把会话从 Pending 推进到 Running（幂等；已进入终态则保持不变）。</summary>
+        public void EnsureSessionRunning()
+        {
+            if (_shareSession.Status == ExecutionStatus.Pending)
+                _shareSession.MarkRunning();
+        }
+
+        private void FailSession(string errorMessage, Exception? exception)
+        {
+            if (_shareSession.Status == ExecutionStatus.Running)
+                _shareSession.MarkFailed(errorMessage, exception);
+        }
+
+        private void CompleteSessionIfAllTerminal()
+        {
+            if (TotalNodeCount == 0) return;
+            if (_nodeStates.Values.Any(s => s.Status is NodeStatus.Pending or NodeStatus.Running)) return;
+
+            if (_shareSession.Status == ExecutionStatus.Running)
+                _shareSession.MarkCompleted();
+        }
+
+        /// <summary>按当前节点状态重算会话状态（热重载/恢复后调用）。</summary>
+        public void ReconcileStatus()
+        {
+            EnsureSessionRunning();
+            CompleteSessionIfAllTerminal();
+        }
 
         public IReadOnlyDictionary<string, NodeExecutionState> GetAllNodeStates()
         {

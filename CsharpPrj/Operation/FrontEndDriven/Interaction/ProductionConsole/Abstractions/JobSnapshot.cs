@@ -62,6 +62,19 @@ public sealed class JobSnapshot
     public bool IsTerminal => Status is JobStatus.Succeeded or JobStatus.Failed or JobStatus.Cancelled;
 }
 
+/// <summary>
+/// 任务快照通知结果：<see cref="Runtime.JobRegistry"/> 的通知是观测系统的输出——
+/// 订阅方异常必须以「值」的形式返回（投递了几次、失败几次），不能作为被吞掉的副作用。
+/// </summary>
+public readonly record struct JobNotifyResult(int Delivered, int Failed)
+{
+    public static readonly JobNotifyResult Empty = new(0, 0);
+
+    public bool AnyFailed => Failed > 0;
+
+    public int Attempted => Delivered + Failed;
+}
+
 /// <summary>任务执行结果（Runner 返回给 JobRegistry 的唯一形态；错误即数据，不抛）。</summary>
 public sealed class JobExecutionResult
 {

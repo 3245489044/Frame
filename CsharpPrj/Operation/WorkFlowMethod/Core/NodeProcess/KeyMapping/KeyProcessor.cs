@@ -132,46 +132,12 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.KeyMapping
 
         #region 层次化处理
 
-        // A1：链序号词法唯一来源 = Modules.Parsing.Keys（声明模板，不是自建正则）。
-        private static readonly string[] ChainTemplates =
-        {
-            "{symbol}_c{index:digits}",
-            "{symbol}_chain{index:digits}",
-        };
-
         /// <summary>
-        /// 解析 Callkey 尾部的 <c>_c{n}</c> / <c>_chain{n}</c>（0 基序号）与去掉尾缀的基键。
-        /// <para>命中两种历史写法；不合模板 ⇒ false（不猜）。</para>
+        /// 解析 Callkey 的链序号（0 基）与基键。格式定义唯一来源见 <see cref="NodeCallkeyFormat"/>：
+        /// 支持规范节点键 <c>{symbol}_c{chain}_n{node}</c> 与历史尾缀 <c>_c{n}</c> / <c>_chain{n}</c>；不合格式 ⇒ false（不猜）。
         /// </summary>
-        public static bool TryParseChainSuffix(string? key, out int index, out string baseKey)
-        {
-            index = 0;
-            baseKey = key ?? string.Empty;
-            if (string.IsNullOrEmpty(key))
-            {
-                return false;
-            }
-
-            foreach (var template in ChainTemplates)
-            {
-                if (!KeyTemplates.TryParseValues(template, key, out var values))
-                {
-                    continue;
-                }
-
-                if (!values.TryGetValue("index", out var raw) ||
-                    !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
-                {
-                    continue;
-                }
-
-                index = parsed;
-                baseKey = values.TryGetValue("symbol", out var symbol) ? symbol : string.Empty;
-                return true;
-            }
-
-            return false;
-        }
+        public static bool TryParseChainSuffix(string? key, out int index, out string baseKey) =>
+            NodeCallkeyFormat.TryParseChainSuffix(key, out index, out baseKey);
 
         public static string ExtractHierarchyFromNode(NodeConfig node, KeyHierarchyFormat format = null)
         {
@@ -256,16 +222,8 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.KeyMapping
 
     public static class KeyManager
     {
-        public static string EnsureChainSuffix(string key, int index)
-        {
-            if (string.IsNullOrEmpty(key)) return key;
-
-            // A1：命中历史尾缀 ⇒ 以基键重建；否则原样追加（与原 Regex.Replace 语义一致）。
-            var baseKey = KeyProcessor.TryParseChainSuffix(key, out _, out var parsedBase)
-                ? parsedBase
-                : key;
-            return baseKey + $"_c{index}";
-        }
+        public static string EnsureChainSuffix(string key, int index) =>
+            NodeCallkeyFormat.EnsureChainSuffix(key, index);
 
         public static void ProcessKeyMapping(
             WorkflowConnection<string, string> connection,
@@ -278,27 +236,19 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.KeyMapping
             int chainIndex,
             int nodeIndex,
             WorkflowRuntimeContext context = null,
-            string pattern = null)
-        {
-            var effectivePattern = pattern ?? IdConstants.DefaultNodeCallkeyPattern;
-            return effectivePattern
-                .Replace("{symbol}", symbol)
-                .Replace("{chainIndex}", chainIndex.ToString())
-                .Replace("{nodeIndex}", nodeIndex.ToString());
-        }
+            string pattern = null) =>
+            NodeCallkeyFormat.Build(symbol, chainIndex, nodeIndex, pattern);
 
+        /// <summary>
+        /// 引用键 = 链作用域键（指向链，不是节点）：生成 <c>{symbol}_c{chainIndex}</c>。
+        /// 旧实现把 nodeIndex 硬编码为 0，产出 <c>{symbol}_c{n}_n0</c>，解析后被 EnsureChainSuffix 追成 <c>..._c1</c>。
+        /// </summary>
         public static string GenerateReference(
             string reference,
             int chainIndex,
             WorkflowRuntimeContext context = null,
-            string pattern = null)
-        {
-            var effectivePattern = pattern ?? IdConstants.DefaultNodeCallkeyPattern;
-            return effectivePattern
-                .Replace("{symbol}", reference)
-                .Replace("{chainIndex}", chainIndex.ToString())
-                .Replace("{nodeIndex}", "0");
-        }
+            string pattern = null) =>
+            NodeCallkeyFormat.BuildChainScoped(reference, chainIndex, pattern);
 
         public static int? ExtractChainIndex(string key)
             => KeyProcessor.TryParseChainSuffix(key, out var index, out _) ? index : null;

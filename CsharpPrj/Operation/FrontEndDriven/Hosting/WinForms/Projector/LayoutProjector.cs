@@ -22,7 +22,7 @@ namespace FrontEndDriven.ControlRender.Layout;
 /// 原生接管（dock/anchor）实体跳过——由 WinForms 原生布局引擎随宿主缩放，无需框架投影。
 /// 分割容器：尺寸变化时按 SplitterRatio 重算 SplitterDistance（面板随之缩放，面板内子 scope 经宿主 Resize 自触发重排）。
 /// </summary>
-public sealed class LayoutProjector
+public sealed class LayoutProjector : ILayoutProjectionSink
 {
     private static int _projectionDepth;
 
@@ -35,9 +35,9 @@ public sealed class LayoutProjector
 
     private readonly EntityManager _entityManager;
     private readonly ControlPool _controlPool;
-    private readonly IControlAdapter _adapter;
+    private readonly ISplitterAdapter _adapter;
 
-    public LayoutProjector(EntityManager entityManager, ControlPool controlPool, IControlAdapter adapter)
+    public LayoutProjector(EntityManager entityManager, ControlPool controlPool, ISplitterAdapter adapter)
     {
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         _controlPool = controlPool ?? throw new ArgumentNullException(nameof(controlPool));
@@ -146,7 +146,7 @@ public sealed class LayoutProjector
                 continue;
 
             // E1·分割基准按方向选取（SplitterMath 单一权威）：Vertical 沿宽、Horizontal 沿高，
-            // 与 Ports.CalculateSplitterDistance / LayoutSystem.TryComputeSplitterPanelLayout 一致，
+            // 方向回退同样经 SplitterMath.ResolveOrientation（物理方向优先、配置声明兜底），与 Ports.CalculateSplitterDistance 同源，
             // 消除 Math.Max 对「比高还宽的横向分割/比宽还高的纵向分割」取错基准维度的缺陷。
             // E-12：distance=0 是合法极端值（比例 0），不得短路跳过；仅容器尺寸无效（≤0）时跳过，避免 Set 抛越界。
             int dimension = sc.Orientation == Orientation.Vertical ? cl.Width : cl.Height;

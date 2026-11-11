@@ -35,7 +35,7 @@ public sealed class SnapshotLoopResult<TState, TResult>
     /// <summary>唯一终态（唯一控制流判据）。未赋值默认 <see cref="LoopVerdict.Abort"/>。</summary>
     public LoopVerdict FinalVerdict { get; set; } = LoopVerdict.Abort;
 
-    /// <summary>终止失败事实（Abort 时非空；外部取消 / 轮次上限 / 无效终态）。</summary>
+    /// <summary>终止失败事实（失败侧终态非空：调用方经 <see cref="BudgetVerdict"/> 提供；外部取消/轮次上限由引擎给出具体码）。</summary>
     public Failure? Failure { get; set; }
 
     public TimeSpan TotalDuration { get; set; }
@@ -47,8 +47,8 @@ public sealed class SnapshotLoopResult<TState, TResult>
 /// 每轮：读当前快照 → execute（单轮执行体，如五步骨架）→ next（混合机制：读快照+数据，LLM+计算变更整体状态）→ 更新快照。
 /// 与 Agent / 状态管理无关（自包含；决策域与引擎同库 —— 统一上下文原语 LoopDecision 等一并下沉至 Share.TaskStatusPool.Loops）。
 /// 终止二分（AX.TerminationBipartition）：
-///   · 预算终止（可判定，引擎内）：<paramref name="budgetTerminate"/> 返回 LoopDecision 终止值（TS/TO/TM）→ 引擎内 break，
-///     阈值到达即触发，不外置；决策值由引擎承载到 <see cref="SnapshotLoopResult{TState,TResult}.FinalDecision"/>。
+///   · 预算终止（可判定，引擎内）：<paramref name="budgetTerminate"/> 返回 <see cref="BudgetVerdict"/> 终止值（TS/TO/TM/Abort）→ 引擎内 break，
+///     阈值到达即触发，不外置；决策值与失败事实由引擎原样承载到结果（引擎不再自行编造 UNRESOLVED）。
 ///   · 探索终止（不可判定，外置）：取消令牌 / <paramref name="externalTerminate"/> 谓词（宿主 watchdog）→ 停（AX-CORE.EssentiallyUndecidable）。
 /// </summary>
 public sealed class SnapshotDrivenLoopEngine<TState, TResult>
@@ -62,8 +62,9 @@ public sealed class SnapshotDrivenLoopEngine<TState, TResult>
     /// <param name="ct">取消令牌（探索终止信号之一）。</param>
     /// <param name="maxRounds">轮次硬上限（必填，&lt;=0 抛）：引擎内可判定预算终止，到达即停。</param>
     /// <param name="externalTerminate">探索终止谓词（宿主级 watchdog/观察者；默认 null = 仅取消令牌可停）。</param>
-    /// <param name="budgetTerminate">预算终止决策谓词（引擎内，可判定；默认 null = 仅 <paramref name="maxRounds"/> 兜底）。
-    /// 返回 LoopDecision 终止值 → 引擎在循环头停；决策值承载到 <see cref="SnapshotLoopResult{TState,TResult}.FinalDecision"/>。</param>
+    /// <param name="budgetTerminate">预算终止裁决谓词（引擎内，可判定；默认 null = 仅 <paramref name="maxRounds"/> 兜底）。
+    /// 返回 <see cref="BudgetVerdict"/> 终止值 → 引擎在循环头停；决策与失败事实原样承载到结果。
+    /// 失败侧终态（Abort/TO/TM）的 Failure 必须由调用方提供（<see cref="BudgetVerdict"/> 构造期保证）。</param>
     public async Task<SnapshotLoopResult<TState, TResult>> RunAsync(
         TState initialState,
         Func<TState, CancellationToken, Task<TResult>> execute,
@@ -71,7 +72,7 @@ public sealed class SnapshotDrivenLoopEngine<TState, TResult>
         int maxRounds,
         CancellationToken ct = default,
         Func<TState, CancellationToken, Task<bool>>? externalTerminate = null,
-        Func<TState, LoopDecision>? budgetTerminate = null)
+        Func<TState, BudgetVerdict>? budgetTerminate = null)
     {
         PortGuard.Required(execute, nameof(execute));
         PortGuard.Required(next, nameof(next));
@@ -96,17 +97,16 @@ public sealed class SnapshotDrivenLoopEngine<TState, TResult>
                     break;
                 }
 
-                // 预算终止（引擎内，可判定，阈值到达即触发）：决策谓词返回终止值 → 停，不外置（AX.TerminationBipartition.Budgetary）。
+                // 预算终止（引擎内，可判定，阈值到达即触发）：裁决谓词返回终止值 → 停，不外置（AX.TerminationBipartition.Budgetary）。
                 if (budgetTerminate != null)
                 {
-                    var decision = budgetTerminate(state);
-                    if (DecisionTerminals.IsTerminal(decision))
+                    var verdict = budgetTerminate(state);
+                    if (verdict.IsTerminal)
                     {
                         result.TerminatedByBudget = true;
-                        result.FinalDecision = decision;
-                        result.FinalVerdict = LoopVerdicts.FromLegacy(decision);
-                        if (result.FinalVerdict == LoopVerdict.Abort)
-                            result.Failure = Failure.Domain(FailureCodes.Unresolved, $"终止决策 {decision}。");
+                        result.FinalDecision = verdict.Decision;
+                        result.FinalVerdict = LoopVerdicts.FromLegacy(verdict.Decision);
+                        result.Failure = verdict.Failure;
                         result.FinalState = state;
                         break;
                     }
@@ -119,36 +119,48 @@ public sealed class SnapshotDrivenLoopEngine<TState, TResult>
                 state = await next(state, roundResult, ct).ConfigureAwait(false);
                 result.FinalState = state;
 
-                // 轮末预算检查：阈值到达即触发（否则 maxRounds 会先于预算谓词裁决，退化为 UNRESOLVED）。
+                // 轮末预算检查：阈值到达即触发（否则 maxRounds 会先于预算谓词裁决，退化为轮次兜底）。
                 if (budgetTerminate != null)
                 {
-                    var tailDecision = budgetTerminate(state);
-                    if (DecisionTerminals.IsTerminal(tailDecision))
+                    var tailVerdict = budgetTerminate(state);
+                    if (tailVerdict.IsTerminal)
                     {
                         result.TerminatedByBudget = true;
-                        result.FinalDecision = tailDecision;
-                        result.FinalVerdict = LoopVerdicts.FromLegacy(tailDecision);
-                        if (result.FinalVerdict == LoopVerdict.Abort)
-                            result.Failure = Failure.Domain(FailureCodes.Unresolved, $"终止决策 {tailDecision}。");
+                        result.FinalDecision = tailVerdict.Decision;
+                        result.FinalVerdict = LoopVerdicts.FromLegacy(tailVerdict.Decision);
+                        result.Failure = tailVerdict.Failure;
                         break;
                     }
                 }
             }
 
-            // 轮次上限到达且无任何显式终态 ⇒ 未解决（禁兜底成功）。
+            // 轮次上限到达且无任何显式终态 ⇒ 未解决（禁兜底成功）；用 NO_PROGRESS 区分于调用方提供的失败码。
             if (!result.TerminatedByExternal && !result.TerminatedByBudget)
             {
                 result.TerminatedByBudget = true;
                 result.FinalVerdict = LoopVerdict.Abort;
                 result.FinalDecision = LoopDecision.Abort;
-                result.Failure = Failure.Domain(FailureCodes.Unresolved, $"达到轮次上限 {maxRounds} 仍未产生终态。");
+                result.Failure = Failure.Domain(FailureCodes.NoProgress, $"达到轮次上限 {maxRounds} 仍未产生终态。");
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            // 调用方/宿主真取消：探索终止。
             result.TerminatedByExternal = true;
             result.FinalVerdict = LoopVerdict.Abort;
             result.Failure = Failure.Environment(FailureCodes.Cancelled, "执行体取消。");
+            result.FinalState = state;
+        }
+        catch (OperationCanceledException ex)
+        {
+            // 执行体抛出取消异常但调用方未取消：属内部故障，不得伪报「用户取消」，
+            // 也不得覆盖已有失败事实（失败信息保真）。
+            result.TerminatedByBudget = true;
+            result.FinalVerdict = LoopVerdict.Abort;
+            result.FinalDecision = LoopDecision.Abort;
+            result.Failure ??= Failure.Domain(
+                FailureCodes.ExecutionFailure,
+                $"执行体抛出 OperationCanceledException，但调用方未取消：{ex.Message}");
             result.FinalState = state;
         }
         finally

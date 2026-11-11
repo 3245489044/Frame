@@ -26,6 +26,22 @@ $script:DeclarationCache = @{}
 $script:UsageCache = @{}
 $script:TableCache = @{}
 
+function Resolve-ConstraintFieldDirRelative
+{
+    # 目录登记项可为 dir:/mod:/any:；唯一解析实现 = PathKeys（单一真源），失败即抛。
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Key
+    )
+    if (-not (Get-Command Resolve-PathKeyScope -ErrorAction SilentlyContinue))
+    {
+        Import-Module (Join-Path $PSScriptRoot 'PathKeys.psm1') -Force -DisableNameChecking
+    }
+    $scopes = @(Resolve-PathKeyScope -Root $Root -Key $Key)
+    if ($scopes.Count -eq 0) { throw "ConstraintFieldIndex: 目录登记项解析为空 '$Key'（判据无标的 ⇒ 拒绝假绿）" }
+    return [string]$scopes[0].RelativePath
+}
+
 function Import-ConstraintFieldDependencies
 {
     [CmdletBinding()]
@@ -163,8 +179,9 @@ function Get-ConstraintFieldDeclarations
     $list = [System.Collections.Generic.List[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-    foreach ($relDir in @($catalog.DeclarationDirs))
+    foreach ($dirKey in @($catalog.DeclarationDirs))
     {
+        $relDir = Resolve-ConstraintFieldDirRelative -Root $Root -Key ([string]$dirKey)
         $dir = Join-Path $Root $relDir
         if (-not (Test-Path -LiteralPath $dir -PathType Container))
         {
@@ -273,8 +290,9 @@ function Get-ConstraintFieldUsageIndex
         # 单一低成本成员访问正则 + 字段名哈希过滤；不用 170+ 分支交替（逐行交替正则在本机实测 30s+）。
         $rx = [regex]::new('\.(?<f>[A-Za-z_]\w*)\b(?!\s*\()', [System.Text.RegularExpressions.RegexOptions]::Compiled)
 
-        foreach ($relDir in @($catalog.ImplScopeDirs))
+        foreach ($dirKey in @($catalog.ImplScopeDirs))
         {
+            $relDir = Resolve-ConstraintFieldDirRelative -Root $Root -Key ([string]$dirKey)
             $dir = Join-Path $Root $relDir
             if (-not (Test-Path -LiteralPath $dir -PathType Container))
             {

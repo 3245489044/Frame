@@ -5,6 +5,7 @@ using System.Linq;
 using Share.LogicComposition.Abstractions;
 using Share.LogicComposition.DefaultImplementations;
 using Share.LogicComposition.Models;
+using WorkFlowMethod.Diagnostics;
 using WorkFlowMethod.Skeletons.NodeProcess.Models;
 #endregion
 
@@ -34,13 +35,23 @@ namespace WorkFlowMethod.GraphFramework.Deduplication
             });
         }
 
-        /// <summary>便捷：返回去重合并后的节点列表（失败/空 → 空列表）。</summary>
+        /// <summary>便捷：返回去重合并后的节点列表；合并失败 → 显式异常（E-29，禁止以空列表冒充「合并成功但 0 节点」）。</summary>
         public static IReadOnlyList<NodeConfig> MergeNodes(
             IEnumerable<IEnumerable<NodeConfig>> chains,
             DuplicateHandling handling = DuplicateHandling.Skip)
         {
             var result = Merge(chains, handling);
-            return result.Result?.ToList() ?? new List<NodeConfig>();
+            if (result.Result == null || !result.IsSuccess)
+            {
+                var detail = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? $"冲突 {result.Conflicts.Count} 项"
+                    : result.ErrorMessage;
+                var message = $"链合并失败（DuplicateHandling={handling}）：{detail}";
+                WorkFlowMethodLog.Error("NodeChainMerge_MergeFailed", message);
+                throw new InvalidOperationException(message);
+            }
+
+            return result.Result.ToList();
         }
     }
 }

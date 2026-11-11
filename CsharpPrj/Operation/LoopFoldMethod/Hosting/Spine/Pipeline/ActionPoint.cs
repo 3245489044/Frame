@@ -40,8 +40,9 @@ public sealed class ActionPoint<TState>
     /// <summary>
     /// 在有界守卫内执行本作用点：Select → HandleAsync → MayYield。
     /// </summary>
-    /// <returns>处理后状态 + 收敛终态（handler 就此收敛时非 null，供管道终止后续级）。</returns>
-    public async Task<(HandlerOutcome<TState> Outcome, LoopDecision? Yield)> RunAsync(
+    /// <returns>处理后状态 + 收敛终态（handler 就此收敛时非 null，供管道终止后续级）+ 失败事实
+    /// （E-12：超时/Abort/TM 一律带阶段标识，取消仍是上抛 OCE 而非失败）。</returns>
+    public async Task<(HandlerOutcome<TState> Outcome, LoopDecision? Yield, Failure? Failure)> RunAsync(
         ActionCall<TState> call, CancellationToken ct)
     {
         // 路由：自由层选择 handler（窄接缝）。有路由但 Select 未命中 → fail-fast（不静默吞语义）。
@@ -73,7 +74,12 @@ public sealed class ActionPoint<TState>
             {
                 // BoundedExecution 保证仅「自身预算耗尽」抛此强类型（外层取消已上抛 OCE）→ 确定性预算终止：
                 // 以 Timeout 终态短路口停止后续级（SpinalDecisions.IsTerminal(Timeout)=true），状态保持进入前快照。
-                return (new HandlerOutcome<TState>(call.State), LoopDecision.Timeout);
+                // E-12：失败事实带阶段标识（此前阶段信息被吞，超时统一落成 Abort）。
+                return (new HandlerOutcome<TState>(call.State), LoopDecision.Timeout,
+                    Failure.Domain(
+                        FailureCodes.Timeout,
+                        $"阶段 {StageId} 超出有界守卫预算（{Timeout}）。",
+                        step: StageId.ToString()));
             }
         }
         else
@@ -82,6 +88,19 @@ public sealed class ActionPoint<TState>
             outcome = await handler.HandleAsync(call, external).ConfigureAwait(false);
             yield = handler.MayYield(out var decision) ? decision : null;
         }
-        return (outcome, yield);
+
+        // 失败侧终态必须携带失败事实（E-12）：handler 只给决策时由本层补具体码 + 阶段标识。
+        return (outcome, yield, yield is { } yielded ? FailureFor(yielded) : null);
     }
+
+    private Failure? FailureFor(LoopDecision decision) => decision switch
+    {
+        LoopDecision.Abort => Failure.Domain(
+            FailureCodes.ExecutionFailure, $"阶段 {StageId} 判定 Abort，但未提供失败事实。", step: StageId.ToString()),
+        LoopDecision.Timeout => Failure.Domain(
+            FailureCodes.Timeout, $"阶段 {StageId} 判定超时，但未提供失败事实。", step: StageId.ToString()),
+        LoopDecision.TripTerminated => Failure.Domain(
+            FailureCodes.ExecutionFailure, $"阶段 {StageId} 判定熔断，但未提供失败事实。", step: StageId.ToString()),
+        _ => null,
+    };
 }

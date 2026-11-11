@@ -246,17 +246,7 @@ namespace WorkflowExecution.Pipeline
         {
             get
             {
-                var hasWrapper = _itemsWrapper != null;
-                if (!hasWrapper)
-                {
-                    var sd = _sharedData;
-                    _itemsWrapper = new ObservableDictionaryWrapper(sd, () => _parametersCacheDirty = true);
-                }
-                WorkFlowMethod.Diagnostics.WorkFlowMethodLog.Log("WorkflowMethodExecution_Items_Getter", new
-                {
-                    HasWrapper = hasWrapper,
-                    SdType = _sharedData?.GetType().FullName ?? "null"
-                });
+                _itemsWrapper ??= new ObservableDictionaryWrapper(_sharedData!, () => _parametersCacheDirty = true);
                 return _itemsWrapper;
             }
         }

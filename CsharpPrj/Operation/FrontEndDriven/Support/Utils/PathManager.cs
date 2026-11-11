@@ -8,49 +8,10 @@ namespace FrontEndDriven.Shared.Utils;
 /// </summary>
 public static class PathManager
 {
-    // 兼容声明：PublicApiAdditive 门禁按「行」采集 public 访问器签名（不区分宿主类型可见性），
-    // 该 DTO 的声明行已进入 Baselines\PublicApi.json。路径解析逻辑已全部下沉
-    // FileDrivenPaths（本类不再读写此 DTO），仅保留签名以免制造假回归。
-    private sealed class PathConfig
-    {
-        public string ProjectRoot { get; set; } = "";
-
-        public string FileDrivenRoot { get; set; } = "Projects/FileDriven";
-
-        public string DrivenConfig { get; set; } = "Projects/Information/DrivenConfig";
-
-        public string JsonConfig { get; set; } = "Projects/Information/DrivenConfig/JsonConfig";
-
-        public string Scripts { get; set; } = "Projects/Information/DrivenConfig/Scripts";
-
-        public string Workflow { get; set; } = "Projects/Information/DrivenConfig/WorkFlow";
-
-        public string TempletConfig { get; set; } = "Projects/Information/DrivenConfig/TempletConfig";
-
-        public string Templates { get; set; } = "Projects/Information/DrivenConfig/Templates";
-
-        public string Configs { get; set; } = "Projects/Information/DrivenConfig/Configs";
-
-        public string Usings { get; set; } = "Projects/Information/DrivenConfig/Usings";
-
-        public string LogMessages { get; set; } = "Projects/FileDriven/filedriven_log_messages.json";
-
-        public string LogFilterConfig { get; set; } = "Projects/FileDriven/LogFilterConfig.json";
-
-        public string FrameworkConfig { get; set; } = "Projects/FileDriven/framework.config.json";
-
-        public string BuildOutput { get; set; } = "Projects/FileDriven/BuildOutput";
-
-        public string DiagnosticsConfig { get; set; } = "Projects/FileDriven/DiagnosticsConfig";
-    }
-
     public static string GetProjectRoot()
         => global::PathManager.FileDrivenPaths.GetProjectRoot();
 
     public static void ResetProjectRootCache()
-        => global::PathManager.FileDrivenPaths.ResetCache();
-
-    public static void ReloadConfig()
         => global::PathManager.FileDrivenPaths.ResetCache();
 
     public static string GetFileDrivenRoot()

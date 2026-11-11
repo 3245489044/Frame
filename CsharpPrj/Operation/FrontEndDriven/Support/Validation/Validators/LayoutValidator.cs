@@ -1,6 +1,7 @@
 #nullable enable
 using ECS.Core;
 using TConfig.ECS.Components;
+using FrontEndDriven.Shared.Utils;
 
 namespace FrontEndDriven.Validation.Validators;
 
@@ -56,8 +57,8 @@ public class LayoutValidator : IEntityValidator
 
         if (entityManager.TryGetComponent<SplitterRatioComponent>(entity, out var ratio))
         {
-            // E-14②：NaN 对上下界比较均为 false，需显式拒绝。
-            if (double.IsNaN(ratio.Ratio) || ratio.Ratio < 0.0 || ratio.Ratio > 1.0)
+            // E-14②：合法域判定与布局结算共用 SplitterMath.IsValidRatio（显式拒绝 NaN）。
+            if (!SplitterMath.IsValidRatio(ratio.Ratio))
             {
                 result.AddError(new ValidationError(
                     entity, entityName, Category,

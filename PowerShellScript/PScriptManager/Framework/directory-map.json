@@ -8,6 +8,8 @@
   },
   "paths": {
     "Frame": "Frame",
+    "FrameCsharpPrj": "Frame/CsharpPrj",
+    "Operation": "Frame/CsharpPrj/Operation",
     "PowerShellScript": "Frame/PowerShellScript",
     "Modules": "Frame/PowerShellScript/Modules",
     "Baselines": "Frame/PowerShellScript/Baselines",

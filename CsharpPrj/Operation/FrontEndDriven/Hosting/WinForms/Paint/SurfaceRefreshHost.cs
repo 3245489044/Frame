@@ -33,8 +33,10 @@ internal sealed class SurfaceRefreshHost
     /// <summary>尚未挂进窗口/句柄未就绪的待挂控件（弱引用；空闲时重试一次即可解析）。</summary>
     private static readonly List<WeakReference<Control>> Pending = new();
 
-    private static readonly ConditionalWeakTable<Control, object> Deferred = new();
-    private static readonly object DeferredMarker = new();
+    private static readonly ConditionalWeakTable<Control, int[]> Deferred = new();
+
+    /// <summary>单个控件的宿主解析延迟重试上限：超限即终态放弃并上报（不再无限登记、也不再静默）。</summary>
+    private const int MaxDeferredAttempts = 8;
 
     private static EventHandler? _idleHandler;
     private static long _ensureAttempts;
@@ -141,7 +143,16 @@ internal sealed class SurfaceRefreshHost
             reason = "off-ui-thread";
             return false;
         }
-        Ensure(form);
+        // Ensure 返回 null 表示宿主确实没起来（原因已由 RecordEnsureFailure 记录）：
+        // 旧实现忽略返回值仍返回 true ⇒ 上层把「未解析」当成「已解析」，控件永久失帧且无后续重试。
+        var host = Ensure(form);
+        if (host is null)
+        {
+            reason = LastEnsureReason is { Length: > 0 } last && last != "ready"
+                ? "ensure-null:" + last
+                : "ensure-null";
+            return false;
+        }
         MarkDirty(control, "theme");
         reason = string.Empty;
         return true;
@@ -149,9 +160,10 @@ internal sealed class SurfaceRefreshHost
 
     private static void Defer(Control control, string reason)
     {
-        if (!Deferred.TryGetValue(control, out _))
+        if (!Deferred.TryGetValue(control, out var attempts))
         {
-            Deferred.Add(control, DeferredMarker);
+            attempts = new int[1];
+            Deferred.Add(control, attempts);
             control.ParentChanged += OnDeferredControlChanged;
             control.HandleCreated += OnDeferredControlChanged;
             control.Disposed += OnDeferredControlDisposed;
@@ -164,6 +176,22 @@ internal sealed class SurfaceRefreshHost
                 reason,
             });
         }
+
+        // 重试次数上限：宿主长期不可解析时终态放弃并上报，而不是每帧空闲都登记一次（无界重试 = 另一种静默）。
+        if (++attempts[0] > MaxDeferredAttempts)
+        {
+            var target = $"{control.GetType().Name}:{control.Name}";
+            ResolveDeferred(control);
+            Volatile.Write(ref _lastEnsureReason, "exhausted:" + reason);
+            FrontEndDrivenLog.Log("SurfaceRefresh_defer_exhausted", new
+            {
+                target,
+                attempts = attempts[0],
+                reason,
+            });
+            return;
+        }
+
         Volatile.Write(ref _lastEnsureReason, "deferred:" + reason);
 
         if (control.IsHandleCreated && !control.InvokeRequired)
@@ -319,13 +347,50 @@ internal sealed class SurfaceRefreshHost
         return host;
     }
 
+    /// <summary>
+    /// 探针线程级帧覆盖：探针在 <see cref="Control.DrawToBitmap"/> 期间用它自己的同步帧，
+    /// 避免探针反向依赖消息泵/声明装配（只读，不写 store、不推进真实代次）。
+    /// </summary>
+    [ThreadStatic] private static SurfaceFrameSnapshot? t_probeSnapshot;
+
+    /// <summary>探针覆盖是否仍处于打开状态（作用域释放后必须为 false）。</summary>
+    internal static bool ProbeFrameActive => t_probeSnapshot is not null;
+
+    /// <summary>
+    /// 在当前线程打开探针帧覆盖（Dispose 恢复上一层）。
+    /// <para>唯一入口只在 <see cref="SkinPixelProbe"/> 内部；不是可长期驻留的开关。</para>
+    /// </summary>
+    internal static IDisposable BeginProbeFrame(SurfaceFrameSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var previous = t_probeSnapshot;
+        t_probeSnapshot = snapshot;
+        return new ProbeSnapshotScope(previous);
+    }
+
     /// <summary>取窗口最新快照（未生产 ⇒ <see cref="SurfaceFrameSnapshot.Empty"/>）。</summary>
     internal static SurfaceFrameSnapshot SnapshotOf(Form? form)
     {
+        if (t_probeSnapshot is { } probe) return probe;
         if (form is null) return SurfaceFrameSnapshot.Empty;
         return Hosts.TryGetValue(form, out var host)
             ? host._store.Read(host._windowId) ?? SurfaceFrameSnapshot.Empty
             : SurfaceFrameSnapshot.Empty;
+    }
+
+    private sealed class ProbeSnapshotScope : IDisposable
+    {
+        private readonly SurfaceFrameSnapshot? _previous;
+        private bool _disposed;
+
+        internal ProbeSnapshotScope(SurfaceFrameSnapshot? previous) => _previous = previous;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            t_probeSnapshot = _previous;
+        }
     }
 
     /// <summary>标记窗口脏（供载体事件/主题切换调用）。</summary>

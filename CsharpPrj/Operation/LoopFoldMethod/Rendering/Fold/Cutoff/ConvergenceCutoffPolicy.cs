@@ -19,10 +19,6 @@ public sealed class ConvergenceCutoffPolicy<TState> : ICutoffPolicy<TState>
     private bool _hasPrev;
     private TState? _prev;
 
-    // E-03：同一坐标只裁决一次（引擎每轮头/末双调用；重复调用若再次推进 _prev 会丢掉一整个前缀）。
-    private int _lastCoordinate = int.MinValue;
-    private FoldCut _lastCut = FoldCut.Continue;
-
     /// <summary>默认相等比较收敛（EqualityComparer）。</summary>
     public ConvergenceCutoffPolicy(IEqualityComparer<TState>? comparer = null)
         => _converged = comparer is null
@@ -35,10 +31,6 @@ public sealed class ConvergenceCutoffPolicy<TState> : ICutoffPolicy<TState>
 
     public FoldCut Decide(TState head, int coordinate, FoldBudget budget)
     {
-        // 同一坐标（同一折叠头）重复调用直接返回缓存，不得二次推进 _prev。
-        if (coordinate == _lastCoordinate)
-            return _lastCut;
-
         FoldCut cut;
         // 预算执法是强制底线（不信任外部收敛判定）：即使收敛谓词不触发，预算耗尽也必须熔断，避免无限展开。
         var budgetCut = budget.Decide(coordinate);
@@ -59,8 +51,6 @@ public sealed class ConvergenceCutoffPolicy<TState> : ICutoffPolicy<TState>
             cut = FoldCut.Continue;
         }
 
-        _lastCoordinate = coordinate;
-        _lastCut = cut;
         return cut;
     }
 }

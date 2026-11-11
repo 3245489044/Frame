@@ -38,8 +38,18 @@ namespace WorkFlowMethod.Diagnostics
         public static void Debug(string category, string message, object? data = null)
             => _log("Wfm_SessionDebug", new { category, message, data = data is null ? "" : JsonSerializer.Serialize(data) });
 
-        /// <summary>记录一条 Error 级分类日志（可选携带异常消息）。</summary>
+        /// <summary>记录一条 Error 级分类日志（保留异常类型 / 堆栈 / 内部异常，避免只剩 Message 无法定位）。</summary>
         public static void Error(string category, string message, Exception? ex = null, object? data = null)
-            => _log("Wfm_SessionError", new { category, message, error = ex?.Message ?? "", data = data is null ? "" : JsonSerializer.Serialize(data) });
+            => _log("Wfm_SessionError", new
+            {
+                category,
+                message,
+                error = ex?.Message ?? "",
+                errorType = ex?.GetType().FullName ?? "",
+                stackTrace = ex?.StackTrace ?? "",
+                innerError = ex?.InnerException?.Message ?? "",
+                innerErrorType = ex?.InnerException?.GetType().FullName ?? "",
+                data = data is null ? "" : JsonSerializer.Serialize(data)
+            });
     }
 }

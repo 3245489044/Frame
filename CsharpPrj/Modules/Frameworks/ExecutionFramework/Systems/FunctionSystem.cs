@@ -92,7 +92,7 @@ public sealed class FunctionSystem : IIntentSystem
         }
         catch (Exception ex)
         {
-            return IntentResult.Failure($"函数 '{funcRef}' 执行异常: {ex.Message}");
+            return IntentResult.Failure($"函数 '{funcRef}' 执行异常: {ExceptionText.Describe(ex)}");
         }
     }
 }

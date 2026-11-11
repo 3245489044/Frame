@@ -64,8 +64,9 @@ public class StepExecutor : IStepExecutor
         catch (Exception ex)
         {
             stopwatch.Stop();
-            _logger?.LogStepError(step.Id, step.Name, ex.Message);
-            return TConfig.ExecutionResult.Failure($"Step '{step.Name}' failed: {ex.Message}", ex);
+            var detail = ExceptionText.Describe(ex);
+            _logger?.LogStepError(step.Id, step.Name, detail);
+            return TConfig.ExecutionResult.Failure($"Step '{step.Name}' failed: {detail}", ex);
         }
     }
 

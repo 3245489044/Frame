@@ -53,6 +53,14 @@ public sealed class FoldEngine<TState, TVertex>
         ArgumentNullException.ThrowIfNull(cutoff);
         ArgumentNullException.ThrowIfNull(budget);
 
+        // 无界组合 fail-closed：本引擎只有「坐标上限」与「协作取消」，没有墙钟截断入口。
+        // FoldBudget.Unlimited（int.MaxValue 轮）在此等于事实无界，循环开始前即拒绝。
+        if (budget.IsUnbounded)
+            throw new ArgumentOutOfRangeException(
+                nameof(budget),
+                budget,
+                "无界折叠被拒绝：FoldEngine 没有墙钟截断入口，FoldBudget.Unlimited 等于 int.MaxValue 轮的事实无界。请传有限 MaxCoordinate；需要墙钟硬上限请改用 LoopRunner + TerminationScope。");
+
         var trace = new FoldTrace<TState>();
         trace.Append(initialState);
         var vertices = new List<FoldVertex<TVertex>>();
@@ -67,7 +75,34 @@ public sealed class FoldEngine<TState, TVertex>
         // 引擎每轮在「循环头」与「轮末」各调用一次 budgetTerminate；状态型截断策略（收敛/指纹/终止链）
         // 若同坐标重复裁决会被计成多轮，产生提前收敛等错误。此处按坐标去重：同一坐标只裁决一次。
         var lastCutCoordinate = -1;
-        var lastDecision = LoopDecision.Continue;
+        var lastVerdict = BudgetVerdict.Continue;
+
+        // 折叠截断 → 预算终止裁决（E-11：失败事实由本层给出具体码，引擎不再代编 UNRESOLVED）。
+        BudgetVerdict VerdictFor(FoldCut cut) => cut switch
+        {
+            FoldCut.Success => BudgetVerdict.Completed(),
+            FoldCut.BudgetExhausted => BudgetVerdict.TimedOut(
+                Failure.Domain(
+                    FailureCodes.NoProgress,
+                    $"折叠预算耗尽：坐标达到 {budget.MaxCoordinate}。",
+                    step: $"coordinate:{coordinate}")),
+            FoldCut.TripTerminated => BudgetVerdict.Tripped(
+                Failure.Contract(
+                    FailureCodes.ContractUnassigned,
+                    "算子返回 null（契约违约），折叠被熔断。",
+                    step: $"coordinate:{coordinate}")),
+            FoldCut.Cancelled => BudgetVerdict.Aborted(
+                Failure.Environment(
+                    FailureCodes.Cancelled,
+                    "折叠被取消（取消令牌/宿主关闭）。",
+                    step: $"coordinate:{coordinate}")),
+            FoldCut.Failed => BudgetVerdict.Aborted(
+                Failure.Domain(
+                    FailureCodes.ExecutionFailure,
+                    "折叠失败。",
+                    step: $"coordinate:{coordinate}")),
+            _ => BudgetVerdict.Continue,
+        };
 
         // 复用最底层快照驱动循环引擎（TH-12）：fold 概念映射到既有 while。
         var engine = new SnapshotDrivenLoopEngine<TState, FoldVertex<TVertex>>();
@@ -107,19 +142,19 @@ public sealed class FoldEngine<TState, TVertex>
             {
                 // 执法：空值守卫终值优先；否则经折叠头 + 截断策略裁决（不信任算子自停）。
                 if (defensiveCut != FoldCut.Continue)
-                    return FoldCutMapping.ToLoopDecision(defensiveCut);
+                    return VerdictFor(defensiveCut);
 
                 // E-03：同一坐标只裁决一次（引擎头/末双调用，状态型策略不得被重复计轮）。
                 if (coordinate == lastCutCoordinate)
-                    return lastDecision;
+                    return lastVerdict;
 
                 var head = headProjector.Head(trace.AsReadOnly());
                 var cut = cutoff.Decide(head, coordinate, budget);
                 lastCutCoordinate = coordinate;
-                lastDecision = FoldCutMapping.ToLoopDecision(cut);
+                lastVerdict = VerdictFor(cut);
                 if (cut != FoldCut.Continue)
                     decisiveCut = cut;
-                return lastDecision;
+                return lastVerdict;
             }).ConfigureAwait(false);
 
         // 收敛（权威顺序）：空值守卫 > 截断面终值 > 外部终止 > 引擎终态映射。
@@ -132,7 +167,8 @@ public sealed class FoldEngine<TState, TVertex>
                   : FoldCutMapping.FromLoopDecision(snapshot.FinalDecision));
 
         var failure = snapshot.Failure;
-        if (finalCut == FoldCut.Cancelled)
+        // 取消语义只补空，不覆盖既有失败事实（失败信息保真）。
+        if (finalCut == FoldCut.Cancelled && failure is null)
             failure = Failure.Environment(FailureCodes.Cancelled, "折叠被取消（取消令牌/宿主关闭）。");
 
         var head = headProjector.Head(trace.AsReadOnly());

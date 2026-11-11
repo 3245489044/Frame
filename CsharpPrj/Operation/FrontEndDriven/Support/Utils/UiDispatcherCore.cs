@@ -15,7 +15,14 @@ namespace FrontEndDriven.Shared.Utils;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class UiDispatcherCore
 {
-    /// <summary>同步封送超时（毫秒），与历史语义一致（5s）。</summary>
+    /// <summary>
+    /// 同步封送超时（毫秒）：这是<b>UI 线程活性上限</b>，不是业务等待时长。
+    /// <para>取值依据（2026-11-11 实测）：Mesh E2E 单帧约 217ms（见 02-错误逻辑 §8.5），
+    /// 5000ms ≈ 23 帧——允许 UI 线程连续跑完 23 个慢帧仍不判死。启动期若存在单次
+    /// 超过该窗口的长操作（设备创建/首帧编译），同步封送必然超时，调用方应改用异步路径。</para>
+    /// <para>刻意不随引擎帧预算自动派生：本类是跨模块 UI 封送原语，不得依赖引擎常量；
+    /// 引擎命令面（Engine_Stop）已改为“投递即返回 + 轮询 Engine_IsRunning”，不再用此超时等停机。</para>
+    /// </summary>
     public const int SyncDispatchTimeoutMs = 5000;
 
     /// <summary>
@@ -40,7 +47,7 @@ public static class UiDispatcherCore
         if (!tcs.Task.Wait(TimeSpan.FromMilliseconds(SyncDispatchTimeoutMs)))
         {
             throw new TimeoutException(
-                "UI 线程封送等待超时（5s）。若 UI 线程当前被同步阻塞（如 OnLoadAsync/GetAwaiter().GetResult()），" +
+                $"UI 线程封送等待超时（{SyncDispatchTimeoutMs}ms）。若 UI 线程当前被同步阻塞（如 OnLoadAsync/GetAwaiter().GetResult()），" +
                 "BeginInvoke 投递无法被执行，请使用异步调度路径。");
         }
 

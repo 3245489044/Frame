@@ -5,6 +5,7 @@ using System.Windows.Forms;
 using ECS.Core;
 using ECS.Bridge;
 using TConfig.ECS.Components;
+using TConfig.Controls;
 using UniversalMiddleware.Abstractions;
 using FrontEndDriven.Diagnostics;
 
@@ -52,19 +53,10 @@ public class EntityTreeService : IEntityTreeService
         if (!rootEntity.IsValid)
             return null;
 
-        var control = _controlPool.GetControl(name);
-        if (control is T typed)
-            return typed;
-
-        var entity = FindEntityByName(rootEntity, name);
-        if (!entity.IsValid)
-            return null;
-
-        control = _controlPool.GetControl(entity);
-        if (control is T typed2)
-            return typed2;
-
-        return null;
+        // S10·单次解析：name → 实体（唯一权威索引，含当前代校验）→ 控件。
+        // 不再走「name→控件 / name→实体 / entity→控件」三次查池，也不再将按名解析中转成 FindEntityByName。
+        var entity = _controlPool.GetEntity(name);
+        return entity.IsValid ? _controlPool.GetControl(entity) as T : null;
     }
 
     /// <summary>按名查控件（未命中返回 null，不再抛 KeyNotFoundException——E3 异常契约统一）。</summary>
@@ -96,8 +88,9 @@ public class EntityTreeService : IEntityTreeService
 
         foreach (var entity in _entityManager.GetEntities<ControlTypeComponent>())
         {
+            // S5·容器判定唯一真源 = TConfig.Controls.ControlTypeCatalog（不再只认裸字面量 "container"）。
             if (_entityManager.TryGetComponent<ControlTypeComponent>(entity, out var typeComp) &&
-                string.Equals(typeComp.Type, "container", StringComparison.OrdinalIgnoreCase))
+                ControlTypeCatalog.IsContainer(typeComp.Type))
             {
                 var control = _controlPool.GetControl(entity);
                 if (control is IConfigContainer container)

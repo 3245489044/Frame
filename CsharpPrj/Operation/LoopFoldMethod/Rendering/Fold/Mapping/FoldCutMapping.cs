@@ -12,11 +12,6 @@ namespace Operation.LoopFoldMethod.Select;
 /// </summary>
 public static class FoldCutMapping
 {
-    /// <summary>是否为终值（折叠应停止）。</summary>
-    public static bool IsTerminal(FoldCut cut)
-        => cut is FoldCut.Success or FoldCut.BudgetExhausted or FoldCut.TripTerminated
-            or FoldCut.Cancelled or FoldCut.Failed;
-
     /// <summary>
     /// <see cref="FoldCut"/> → <see cref="LoopDecision"/>（终值映射到引擎预算终止值；Continue→Continue）。
     /// <see cref="FoldCut.Cancelled"/> 属<b>探索终止</b>（外部取消/宿主关闭），在本引擎中表现为

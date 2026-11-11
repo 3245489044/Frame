@@ -15,10 +15,21 @@ namespace FrontEndDriven.ControlLookup;
 /// </summary>
 public static class EntityLookup
 {
-    /// <summary>作用域感知按名解析；未命中返回 <see cref="Entity.Invalid"/>。</summary>
+    /// <summary>作用域感知按名解析；未命中返回 <see cref="Entity.Invalid"/>（兼容语义：跨 scope 回退全局）。</summary>
     public static Entity FindByName(EntityQueryService query, string controlName)
+        => ResolveByName(query, controlName, ScopeMatchPolicy.FallbackGlobal).Entity ?? Entity.Invalid;
+
+    /// <summary>显式指定命中策略的按名解析；未命中/跨 scope 被拒均返回 <see cref="Entity.Invalid"/>。</summary>
+    public static Entity FindByName(EntityQueryService query, string controlName, ScopeMatchPolicy policy)
+        => ResolveByName(query, controlName, policy).Entity ?? Entity.Invalid;
+
+    /// <summary>三态解析（Hit / ScopeMismatch / Missing），供需要区分「不存在」与「跨作用域」的调用方使用。</summary>
+    public static ScopeResolution ResolveByName(
+        EntityQueryService query,
+        string controlName,
+        ScopeMatchPolicy policy)
     {
         var ctx = AppServiceProvider.Resolve<IScopeContext>();
-        return ScopeAwareResolver.ResolveEntity(query, ctx, controlName) ?? Entity.Invalid;
+        return ScopeAwareResolver.Resolve(query, ctx, controlName, policy);
     }
 }

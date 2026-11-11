@@ -53,6 +53,11 @@ public static class PipelineCompositionFactory
             ?? throw new InvalidOperationException(
                 "IControlAdapter 未注册到 AppServiceProvider。请确保 ControlServiceCollection.RegisterAll() 已执行。");
 
+        // IControlAdapter 已收敛为 UI 无关端口；SplitContainer 专属能力单独走 ISplitterAdapter。
+        var splitterAdapter = adapter as ISplitterAdapter
+            ?? throw new InvalidOperationException(
+                "IControlAdapter 实现未提供 ISplitterAdapter（SplitContainer 专属能力），当前渲染管线需要拆分器支持。");
+
         var world = new EcsWorld(ecsStorage, storageRegistry);
         var entityManager = world.EntityManager;
         var storageCell = cell ?? new StorageCell($"RenderPipelineComposition-{Guid.NewGuid():N}");
@@ -102,8 +107,6 @@ public static class PipelineCompositionFactory
 
         var csgEntryPoint = new CsgEntryPoint(entityManager, entityQueryService);
 
-        var splitterPanelRegistry = new SplitterPanelRegistry();
-
         var valueAccessor = AppServiceProvider.Resolve<TConfig.Controls.IControlValueAccessor>()
             ?? throw new InvalidOperationException(
                 "IControlValueAccessor 未注册到 AppServiceProvider。请确保 ControlServiceCollection.RegisterAll() 已执行。");
@@ -115,7 +118,7 @@ public static class PipelineCompositionFactory
 
         var winFormsOutputPort = new WinFormsOutputPort(
             winFormsAdapter,
-            entityManager, controlPool, adapter, splitterPanelRegistry, entityIdCache);
+            entityManager, controlPool, splitterAdapter, entityIdCache);
 
         // M3·事件与命令收编：ECS 状态访问器 + 事件总线 + 输入采集端口（装配后注册 Provider 供命令/采集懒解析）
         // D5 收敛：EcsStateAccessor 仅依赖单一 IControlService（物理内核兜底在 bridge 内），删除 IControlValueAccessor 双依赖
@@ -160,7 +163,6 @@ public static class PipelineCompositionFactory
             entityManager: entityManager,
             capabilityApplier: capabilityApplier,
             layoutSystem: layoutSystem,
-            hostBasisSystem: hostBasisSystem,
             splitContainerSystem: splitContainerSystem,
             styleSystem: styleSystem,
             eventBindingSystem: eventBindingSystem);
@@ -193,7 +195,7 @@ public static class PipelineCompositionFactory
         // Phase 1·反应式布局子系统：宿主容器尺寸变化 → 布局重算 + 仅 Bounds 差异投影（独立于内容管线）。
         // LayoutProjector = 布局重排唯一物理写入出口（不碰结构/属性/状态，不污染内容差异快照）。
         // 惰性解析 IUIDispatcher/HostMountService（装配期晚于 composition），消费经 LayoutScheduler 在 UI 线程单消费者执行。
-        var layoutProjector = new LayoutProjector(entityManager, controlPool, adapter);
+        var layoutProjector = new LayoutProjector(entityManager, controlPool, splitterAdapter);
         var layoutSubsystem = LayoutSubsystem.Create(
             dispatcherResolver: () => AppServiceProvider.Resolve<TConfig.Abstractions.IUIDispatcher>(),
             hostMountResolver: () => AppServiceProvider.Resolve<FrontEndDriven.Container.HostMountService>(),

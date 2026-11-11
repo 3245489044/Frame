@@ -12,6 +12,8 @@ using Modules.Common.Drawing;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Hosting;
+using SurfacePaint.Contracts;
+using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
 
@@ -392,8 +394,18 @@ public static class SkinPixelProbe
         using (var prefill = Graphics.FromImage(bitmap)) prefill.Clear(raster.Baseline);
 
         Exception? failure = null;
+        SurfaceFrameSnapshot? probeFrame = null;
+        IDisposable? probeScope = null;
         try
         {
+            if (attached)
+            {
+                // 探针不能等窗口帧泵（依赖消息泵/声明装配）：同步产一张探针帧，
+                // 仍由唯一组合器 → SurfacePaintSession 落像素，不另造绘制路径。
+                probeFrame = BuildProbeFrame(control, material, raster.Inputs, width, height);
+                if (probeFrame is not null) probeScope = SurfaceRefreshHost.BeginProbeFrame(probeFrame);
+            }
+
             using var pin = SkinDecorator.PinInputs(control, raster.Inputs);
             System.Threading.Interlocked.Increment(ref _probeDepth);
             try
@@ -408,6 +420,11 @@ public static class SkinPixelProbe
         catch (Exception ex)
         {
             failure = ex;
+        }
+        finally
+        {
+            probeScope?.Dispose();
+            probeFrame?.ReleaseFrames();
         }
 
         // K6：帧序号推进 + 该帧报告至少一层 Ok 才算「画了」（处理器被调用 ≠ 画了）。
@@ -429,6 +446,69 @@ public static class SkinPixelProbe
 
         raster.Bitmap = bitmap;
         return raster;
+    }
+
+    /// <summary>
+    /// 同步合成一张探针帧（CPU 离屏；不依赖消息泵/声明装配）。
+    /// <para>材质直接作为 plan 的唯一来源进入生产组合器，再由 <see cref="SurfacePaintSession"/> 贴图：
+    /// 与窗口帧同一绘制链，不新增第二套绘制语义。</para>
+    /// </summary>
+    private static SurfaceFrameSnapshot? BuildProbeFrame(
+        Control control, ResolvedMaterial material, SurfaceRenderInputs inputs, int width, int height)
+    {
+        var viewport = SurfaceAmbient.ViewportOf(control);
+        if (!viewport.IsValid) return null;
+
+        var slot = string.IsNullOrEmpty(material.Slot) ? "panel_surface" : material.Slot;
+        var scale = BorderUnits.BaseDpi / BorderUnits.NormalizeDpi(control.DeviceDpi);
+        var card = new SurfaceCardGeometry(
+            SurfaceAmbient.IdOf(control),
+            new Rectangle(
+                0,
+                0,
+                Math.Max(1, (int)Math.Round(width * scale)),
+                Math.Max(1, (int)Math.Round(height * scale))),
+            "control",
+            string.IsNullOrWhiteSpace(control.Name) ? null : control.Name,
+            DepthHint: 0,
+            MaterialSlot: slot);
+
+        var container = new ResolvedContainer(
+            "probe:card",
+            "probe",
+            "card",
+            slot,
+            "material",
+            Parent: null,
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal) { [slot] = material },
+            Array.Empty<SurfaceIssue>());
+        var view = new ResolvedSurface(
+            "probe", "probe", "winforms", "probe",
+            new[] { container }, Array.Empty<SurfaceIssue>());
+        var plan = SurfacePlanBundle.Empty with
+        {
+            Views = new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal) { ["probe"] = view },
+        };
+
+        // 与 BuildRenderInputs 同源：同一份 light；B4 会话不产窗口 backdrop（null）。
+        var gather = new SurfaceGatherFrame(
+            plan,
+            SurfaceDecorBundle.Empty,
+            inputs.Light,
+            SurfacePointerState.Unavailable,
+            SurfaceFrameBudget.Default,
+            null,
+            SurfaceCompositionCapability.Unavailable,
+            viewport);
+        var input = new SurfaceFrameInput(
+            SurfaceAmbient.IdOf(control.FindForm() ?? control),
+            viewport,
+            inputs.Light,
+            new[] { card },
+            Array.Empty<string>());
+
+        return new SurfaceFrameComposer(engine: null, log: null).Compose(input, gather);
     }
 
     /// <summary>期望位图：预填未换肤基线后**复刻实际的两段绘制**（静态层 → 动态 sheen），并吃冻结的同一份 light/backdrop。</summary>

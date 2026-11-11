@@ -9,7 +9,6 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
-using FrontEndDriven.WinForms.Applier;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
@@ -36,7 +35,7 @@ public enum SkinChannel
 }
 
 /// <summary>
-/// 皮肤装饰器（**WinForms 薄绑定层**，owner-draw 接线）：按 <see cref="ControlDescriptor.SkinRefs"/> 取层栈绘制。
+/// 皮肤装饰器（**WinForms 薄绑定层**，owner-draw 接线）：按 <see cref="ISurfaceDescriptor.SkinRefs"/> 取层栈绘制。
 /// <para>绘制编排/缓存/阶段/报告 = <see cref="SurfacePaintSession"/>（Share.SurfacePaint，载体无关）；
 /// 本类只做：材质选择、Paint 事件挂载、视口/快照/光端口装配、定时失效与诊断记账。</para>
 /// <para>默认关闭（<see cref="Enabled"/>=false）：未接线时回到纯属性着色，零行为变化。</para>
@@ -73,7 +72,7 @@ public static class SkinDecorator
     private static readonly object PropertyOwnedMarker = new();
 
     /// <summary>按描述符挂载/更新绘制（幂等；未启用/无材质/不支持 ⇒ 卸除，禁残留旧绘制）。</summary>
-    public static void Attach(Control? control, ControlDescriptor descriptor)
+    public static void Attach(Control? control, ISurfaceDescriptor descriptor)
     {
         if (control is null) return;
         if (!Enabled)
@@ -414,7 +413,7 @@ public static class SkinDecorator
     /// </summary>
     internal static void RefreshAttached()
     {
-        var pending = new List<(Control Control, ControlDescriptor Descriptor)>();
+        var pending = new List<(Control Control, ISurfaceDescriptor Descriptor)>();
         foreach (var pair in States)
         {
             if (pair.Key.IsDisposed || pair.Value.Descriptor is null) continue;
@@ -519,7 +518,7 @@ public static class SkinDecorator
 
     /// <summary>同一判据的带族重载（装配期已有族声明时禁再解析一次）。</summary>
     private static SkinChannel ResolveChannel(
-        Control? control, ControlDescriptor? descriptor, SurfaceControlFamilySpec? family)
+        Control? control, ISurfaceDescriptor? descriptor, SurfaceControlFamilySpec? family)
     {
         if (control is null) return SkinChannel.Unsupported;
         family ??= WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
@@ -745,7 +744,7 @@ public static class SkinDecorator
     /// <para>诊断码由 <see cref="SurfaceMaterialGap"/> 单源给出；解析成功后补记一条 resolved 并撤销 miss 标记。</para>
     /// </summary>
     private static ResolvedMaterial? ResolveDeclaredMaterial(
-        Control control, ControlDescriptor descriptor, SurfaceControlFamilySpec? family, bool propertyChannel)
+        Control control, ISurfaceDescriptor descriptor, SurfaceControlFamilySpec? family, bool propertyChannel)
     {
         if (descriptor.SkinRefs is { Count: > 0 } skinRefs && SelectMaterial(skinRefs) is { } declared)
         {
@@ -870,7 +869,7 @@ public static class SkinDecorator
     }
 
     /// <summary>属性通道材质：声明 Id/Name 槽 → 全局属性材质（属性面与旧路径共用同一梯度）。</summary>
-    private static ResolvedMaterial? SelectPropertyMaterial(ControlDescriptor descriptor)
+    private static ResolvedMaterial? SelectPropertyMaterial(ISurfaceDescriptor descriptor)
         => SelectMaterial(
                SkinMaterialCatalog.ForProperty(descriptor.Id)
                ?? SkinMaterialCatalog.ForProperty(descriptor.Name))
@@ -879,7 +878,7 @@ public static class SkinDecorator
     private sealed class SkinState
     {
         /// <summary>最近一次装配用的描述符（换档重挂时按它重放，禁丢材质槽/SkinRefs）。</summary>
-        internal ControlDescriptor? Descriptor { get; set; }
+        internal ISurfaceDescriptor? Descriptor { get; set; }
 
         /// <summary>材质指纹（同材质不重挂）。</summary>
         internal string? MaterialKey { get; set; }

@@ -52,10 +52,18 @@ namespace WorkflowExecution.Execution
         object? Call(string funcName, FuncExecutionContext context);
     }
 
-    public class WorkflowFunctionNotFoundException : Exception
+    /// <summary>函数管线执行失败（携带失败函数名与调用序号；原始异常保留在 InnerException）。</summary>
+    public class WorkflowFuncExecutionException : Exception
     {
-        public WorkflowFunctionNotFoundException(string funcName)
-            : base($"工作流函数未找到: {funcName}") { }
+        public WorkflowFuncExecutionException(string funcName, int callIndex, string message, Exception? inner = null)
+            : base($"函数执行失败: {funcName}（调用序号 {callIndex}）: {message}", inner)
+        {
+            FuncName = funcName;
+            CallIndex = callIndex;
+        }
+
+        public string FuncName { get; }
+        public int CallIndex { get; }
     }
 
     public static class FuncCallRun
@@ -95,9 +103,13 @@ namespace WorkflowExecution.Execution
             if (funcPipeline?.Calls == null) return new List<object?>();
 
             var result = new List<object?>();
-            foreach (var call in funcPipeline.Calls)
+            for (var index = 0; index < funcPipeline.Calls.Count; index++)
             {
-                if (string.IsNullOrEmpty(call.FuncName)) continue;
+                var call = funcPipeline.Calls[index];
+                // 空函数名不能静默跳过：结果列表按调用位置消费，跳过会导致下游按位置错位。
+                if (string.IsNullOrWhiteSpace(call?.FuncName))
+                    throw new WorkflowFuncExecutionException(
+                        call?.FuncName ?? "<null>", index, "调用项缺少 FuncName，无法定位要执行的函数");
 
                 object? parameter = null;
                 if (call.PipelineGroup != null)
@@ -112,17 +124,20 @@ namespace WorkflowExecution.Execution
                 {
                     dispatched = dispatcher.Dispatch(call, callContext, call.Kind);
                 }
-                catch (WorkflowFunctionNotFoundException)
+                catch (WorkflowFuncExecutionException)
                 {
                     throw;
                 }
                 catch (Exception ex)
                 {
-                    throw new Exception($"函数执行失败: {call.FuncName}: {ex.Message}", ex);
+                    // 保留原始异常类型与堆栈（不再压成 Exception），附加上下文后原样抛出。
+                    ex.Data["Workflow.FuncName"] = call.FuncName;
+                    ex.Data["Workflow.CallIndex"] = index;
+                    throw;
                 }
 
                 if (!dispatched.Ok)
-                    throw new Exception($"函数执行失败: {call.FuncName}: {dispatched.Error}");
+                    throw new WorkflowFuncExecutionException(call.FuncName, index, dispatched.Error ?? "未知错误");
 
                 parameter = dispatched.Value;
                 result.Add(parameter);

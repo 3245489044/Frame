@@ -1,12 +1,32 @@
 ﻿@{
     Schema = 'constraint-wall-v1'
 
+    # 字段形态契约（path-key-form-v1）：**字段的消费语义决定它能接受哪种形态**，
+    # 由 PathKeys.Assert-PathKeyFieldForms 在门禁启动时校验；放错形态 ⇒ exit 2（不可判定），
+    # 不允许「配了但永远匹配不到 ⇒ 静默 0 贡献」。
+    #   Key         = 值必须是 ns:/mod:/dir:/any: 语义键，只有经 PathKeys 解析的字段可用
+    #   Physical    = 值必须是无前缀物理相对路径（被消费方直接当路径/前缀使用）
+    #   PhysicalDir = Physical 且目录必须存在（不存在 = 消费方静默 0 贡献）
+    FieldForms = @{
+        DeclarationDirs           = 'Key'
+        ImplScopeDirs             = 'Key'
+        CoreDirs                  = 'Key'
+        PlatformDirs              = 'Key'
+        KernelDirs                = 'PhysicalDir'
+        ComposeWriteWhitelistDirs = 'PhysicalDir'
+        SemanticReadAllowedDirs   = 'PhysicalDir'
+        IndexOutputDirRel         = 'Physical'
+        IndexBuildOutputDirRel    = 'Physical'
+        ExcludePathSegments       = 'Physical'
+    }
+
     # D 声明面：契约（Abstractions）、配置模型（Models）与样本 I 装配中的声明模型。
     # 依据 ConstraintFramework-WallBridge.md §1.1（D / I / C 三类）与 §2.2 CW-01/02。
+    # 语义键（path-key-v1）：dir:/mod: 由 PathKeys 解析成当前物理路径；目录移动不再逐条改本表。
     DeclarationDirs = @(
-        'Frame/CsharpPrj/Plate/TConfig/Models'
-        'Frame/CsharpPrj/Plate/TConfig/Abstractions'
-        'Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Models'
+        'dir:FrameCsharpPrj/Plate/TConfig/Models'
+        'dir:FrameCsharpPrj/Plate/TConfig/Abstractions'
+        'mod:WorkFlowMethod/Core/NodeProcess/Models'
     )
 
     # D 不得引用的 I 命名空间（CW-01）。WorkFlowMethod 用于抓「声明模型反向别名实现接口」这类自引用。
@@ -62,33 +82,42 @@
 
     # 实现侧扫描面（CW-03/05/07/08/09）。本轮限定文档样本两模块，扩面须同时改基线扫描面计数。
     ImplScopeDirs = @(
-        'Frame/CsharpPrj/Operation/FrontEndDriven'
-        'Frame/CsharpPrj/Operation/WorkFlowMethod'
+        'mod:FrontEndDriven'
+        'mod:WorkFlowMethod'
     )
 
     # 核心目录（CW-03）。等价路径集按文档「或等价路径集」显式登记，不做模糊匹配。
     CoreDirs = @(
-        'Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Execution'
-        'Frame/CsharpPrj/Operation/WorkFlowMethod/GraphUsing'
-        'Frame/CsharpPrj/Operation/WorkFlowMethod/Parameters'
-        'Frame/CsharpPrj/Operation/WorkFlowMethod/Context'
-        'Frame/CsharpPrj/Operation/WorkFlowMethod/Orchestration'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Components'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Systems'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Style'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Creation'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Events'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State'
+        'mod:WorkFlowMethod/Core/NodeProcess/Execution'
+        'mod:WorkFlowMethod/Graph/GraphUsing'
+        'mod:WorkFlowMethod/Data/Parameters'
+        'mod:WorkFlowMethod/Core/Context'
+        'mod:WorkFlowMethod/Core/Orchestration'
+        'mod:FrontEndDriven/Contracts/Components'
+        'mod:FrontEndDriven/Rendering/Layout'
+        'mod:FrontEndDriven/Rendering/Systems'
+        'mod:FrontEndDriven/Rendering/Style'
+        'mod:FrontEndDriven/Hosting/Creation'
+        'mod:FrontEndDriven/Interaction/Commands'
+        'mod:FrontEndDriven/Hosting/LoadRender'
+        'mod:FrontEndDriven/Hosting/Lifecycle'
+        'mod:FrontEndDriven/Interaction/Events'
+        'mod:FrontEndDriven/Rendering/Pipeline'
+        # 目录重分类（git mv）后同一批代码的新落点：namespace 未变（FrontEndDriven.Pipeline /
+        # WorkFlowMethod.GraphFramework.Services），若只改基线路径就会把 5 条存量债静默移出作用域。
+        # 作用域表是唯一该改的地方 ⇒ 在此补登记（收紧，不是放宽）。
+        'mod:FrontEndDriven/Hosting/Composition'
+        'mod:WorkFlowMethod/Core/NodeProcess/Services'
+        'mod:FrontEndDriven/Hosting/State'
     )
 
     # 不可替换内核（KernelDirs）。语义 = 「上层无法替换、只能依赖的框架域」。
+    # **形态 = 物理相对路径**（FieldForms.KernelDirs = PhysicalDir）：值被 leveling.json 的
+    # external 直接当目录前缀消费（ConstraintLeveling.Read-ConstraintLevelWallArray），不经 PathKeys。
+    # 因此此处禁用 dir:/mod:/any:/ns: 语义键——写成键会让 external 解析出 0 条贡献且不报错。
     # 与 CoreDirs 的分工（两者**无**包含、推导、派生关系，各自独立取值）：
-    #   · CoreDirs 回答「哪里不许碰配置」——它是 CW-03 的**配置污染作用域**，只在 CW-03/05 判据内生效；
+    #   · CoreDirs 回答「哪里不许碰配置」——它是 CW-03 的**配置污染作用域**，只在 CW-03 判据内生效
+    #     （CW-05 走 ImplScopeDirs；消费者清单见设计文档 §6.1.5）；
     #   · KernelDirs 回答「哪些目录一旦被上层反向依赖，就是判据错」——供分级（leveling.json 的 external）定级用。
     # 值由墙侧维护（本表是唯一作者）；分级侧只读本键，**不得**在 Projects/Plug/Agent 侧复制这份清单。
     # 准入判据（每条都必须能回答「Agent 无法替换它」，且以 Agent core 的实际 using 面为证据）：
@@ -143,11 +172,11 @@
 
     # 平台目录白名单（CW-07）。命中令牌但位于这些目录内 = 合法隔离边界。
     PlatformDirs = @(
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint'
-        'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html'
-        'Frame/CsharpPrj/Plate/MarkdownViewer'
-        'Frame/CsharpPrj/Plate/HtmlViewer'
+        'mod:FrontEndDriven/Hosting/WinForms'
+        'mod:FrontEndDriven/Hosting/WinForms/Paint'
+        'mod:FrontEndDriven/Hosting/Html'
+        'mod:MarkdownViewer'
+        'mod:HtmlViewer'
     )
 
     PlatformTokens = @(

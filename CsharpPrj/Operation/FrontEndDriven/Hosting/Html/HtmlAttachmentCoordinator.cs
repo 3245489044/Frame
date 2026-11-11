@@ -91,14 +91,18 @@ public sealed class HtmlAttachmentCoordinator
     /// <summary>装配失败统一出口：诊断可见（宿主控件名/注册库/配置路径错配不再静默）。
     /// <para>同因失败只发一次（如面板尚未 sideload 时的逐轮轮询）：重复同签名失败静默，避免刷屏；
     /// 原因变化或装配成功后重置。</para></summary>
-    public string ReportFailure(string message)
+    public string ReportFailure(string message) => ReportFailureReport(message).Text;
+
+    private HtmlAttachReport ReportFailureReport(string message, string? cause = null)
     {
         if (!string.Equals(_lastAttachFailure, message, StringComparison.Ordinal))
         {
             _lastAttachFailure = message;
             _backend.DiagnosticsSink?.Invoke("HtmlChannel_attach_failed", message);
+            Diagnostics.FrontEndDrivenLog.Log("HtmlChannel_attach_failed", new { error = cause ?? message });
         }
-        return message;
+
+        return HtmlAttachReport.Failed(message, cause);
     }
 
     /// <summary>
@@ -106,32 +110,43 @@ public sealed class HtmlAttachmentCoordinator
     /// 取控件经 <see cref="IHtmlBackendAttachment.HtmlViewerResolver"/>，注册库取提供者，配置路径取
     /// <see cref="IHtmlBackendAttachment.ConfigPath"/> —— 消除「完整装配生产无调用点」缺口。
     /// </summary>
-    public async Task<string> AttachAsync()
+    public async Task<string> AttachAsync() => (await AttachReportAsync().ConfigureAwait(false)).Text;
+
+    /// <summary>
+    /// 装配的**可判别结果**：失败不再是「一段可以随手丢弃的字符串」——调用方拿到的是
+    /// <see cref="HtmlAttachReport"/>，必须显式判断 <see cref="HtmlAttachReport.IsFailure"/>
+    /// 才能继续在 runtime 上分发（失败态同时写入 <see cref="LastAttachFailure"/> 与 DiagnosticsSink）。
+    /// </summary>
+    public async Task<HtmlAttachReport> AttachReportAsync()
     {
         // B1 幂等装配（**身份化**）：仅当「已装配 ∧ 运行时绑定的通道仍是当前解析到的控件实例」才跳过重复装配。
         // 只看 HasHtmlUi 会把「控件已被配置重载/作用域重建换掉」误判为「已装配」——旧运行时把
         // HostContentWriter / RenderPlanExecutor 写在旧实例上，新实例无执行器 ⇒ ECS 计划产物无法落地（面板空）。
         if (IsAttachedToCurrentViewer())
-            return $"（HTML 后端已装配且绑定当前控件，幂等跳过重复装配；hostControl={_hostControl}）";
+        {
+            _lastAttachFailure = null;
+            return HtmlAttachReport.AlreadyAttached(
+                $"（HTML 后端已装配且绑定当前控件，幂等跳过重复装配；hostControl={_hostControl}）");
+        }
         DetachStaleRuntime();
         try
         {
             // 两种情况语义完全不同：解析器未注入 = 真装配缺失；解析器返回 null = 控件尚未创建（时序状态）。
             var resolver = _backend.HtmlViewerResolver;
             if (resolver is null)
-                return ReportFailure(_labels.ViewerUnresolved);
+                return ReportFailureReport(_labels.ViewerUnresolved);
             var viewer = resolver(_hostControl);
             if (viewer is null)
-                return ReportFailure(_labels.HostControlNotFound(_hostControl));
+                return ReportFailureReport(_labels.HostControlNotFound(_hostControl));
             var registry = _registryProvider();
             if (registry is null)
-                return ReportFailure(_labels.RegistryNotAttached);
+                return ReportFailureReport(_labels.RegistryNotAttached);
             var configPath = _backend.ConfigPath;
             if (string.IsNullOrWhiteSpace(configPath) || !System.IO.File.Exists(configPath))
-                return ReportFailure(_labels.ConfigPathNotReady(configPath));
+                return ReportFailureReport(_labels.ConfigPathNotReady(configPath));
             var uiConfig = HtmlBridgeAssembly.Load(configPath);
             if (uiConfig is null)
-                return ReportFailure($"（配置加载失败）configPath={configPath}");
+                return ReportFailureReport($"（配置加载失败）configPath={configPath}");
             var report = HtmlBridgeAssembly.Attach(viewer, uiConfig, registry, _host, _hostControl, _pageName,
                 _interactionPolicy.ResolvePort(), _interactionPolicy.ResolveRoute());
             var runtime = _backend.HtmlUi;
@@ -169,23 +184,27 @@ public sealed class HtmlAttachmentCoordinator
             }
 
             // P1 就绪契约强制：缺任一绑定/问题即返回明确「装配不完整」失败，不再以「已装配」掩盖（消除「桥就绪=True 但消息桥从未生效」）。
+            // 该失败同样必须进入可见化出口（写 _lastAttachFailure + DiagnosticsSink），否则调用方丢弃文本后无任何证据。
             if (!report.IsFullyReady)
             {
                 var problems = report.Problems.Count > 0
                     ? string.Join("; ", report.Problems)
                     : report.Summary();
-                return $"HTML 装配不完整（就绪契约未满足）: {problems}";
+                return ReportFailureReport($"HTML 装配不完整（就绪契约未满足）: {problems}", report.Summary());
             }
 
             _lastAttachFailure = null;
-            return _labels.AttachedSummary(
+            return HtmlAttachReport.Attached(_labels.AttachedSummary(
                 report.Summary(),
                 _backend.Templates is not null,
-                _backend.PageDeclaration is not null);
+                _backend.PageDeclaration is not null));
         }
         catch (Exception ex)
         {
-            return $"HTML 装配失败[{ex.GetType().Name}]: {ex.Message}";
+            // 装配异常必须成为一等可观测状态：异常类型 + 消息都进诊断通道，并由返回值携带，
+            // 调用方据此拒绝在旧 runtime 上继续分发（旧实现只返回文本，调用方丢弃后即静默）。
+            var cause = $"{ex.GetType().FullName}: {ex.Message}";
+            return ReportFailureReport($"HTML 装配失败[{ex.GetType().Name}]: {ex.Message}", cause);
         }
     }
 
@@ -196,16 +215,20 @@ public sealed class HtmlAttachmentCoordinator
     /// <para>返回装配结论文本（成功摘要或失败原因）：失败不得静默——否则「宿主控件名写错」会表现为
     /// 点击无效/整页重建而无任何日志证据（NoSilentOutlet）。</para>
     /// </summary>
-    public async Task<string> EnsureAttachedAsync()
+    public async Task<string> EnsureAttachedAsync() => (await EnsureAttachedReportAsync().ConfigureAwait(false)).Text;
+
+    /// <summary>自愈装配的可判别结果（同 <see cref="AttachReportAsync"/>：失败必须被调用方显式处理）。</summary>
+    public async Task<HtmlAttachReport> EnsureAttachedReportAsync()
     {
         // 身份化判据（A）：控件实例被配置重载/作用域重建换掉后，旧运行时的执行器留在旧实例 ⇒ 必须重挂。
         if (IsAttachedToCurrentViewer())
         {
             _lastAttachFailure = null;
-            return $"（HTML 后端已装配且绑定当前控件，hostControl={_hostControl}）";
+            return HtmlAttachReport.AlreadyAttached(
+                $"（HTML 后端已装配且绑定当前控件，hostControl={_hostControl}）");
         }
 
-        return await AttachAsync().ConfigureAwait(false);
+        return await AttachReportAsync().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -226,4 +249,46 @@ public sealed class HtmlAttachmentCoordinator
         return runtime.AttachHostMessage(viewer, extraHostControl, _backend.HtmlContentSink);
     }
 
+}
+
+/// <summary>HTML 装配结论的三态（成功 / 幂等跳过 / 失败）。</summary>
+public enum HtmlAttachStatus
+{
+    Attached,
+    AlreadyAttached,
+    Failed,
+}
+
+/// <summary>
+/// HTML 装配结论——失败是一等状态而非「一段可丢弃的文本」。
+/// <para>引用类型（而非 struct）刻意让 <c>null</c> 成为唯一非法表示：不存在「默认值恰好是失败/成功」的歧义；
+/// 调用方必须读取 <see cref="IsFailure"/> 才能继续在 runtime 上分发。</para>
+/// </summary>
+public sealed record HtmlAttachReport
+{
+    private HtmlAttachReport(HtmlAttachStatus status, string text, string? cause)
+    {
+        Status = status;
+        Text = text;
+        Cause = cause;
+    }
+
+    public HtmlAttachStatus Status { get; }
+
+    /// <summary>面向调用方/用户的结论文本（成功摘要或失败原因）。</summary>
+    public string Text { get; }
+
+    /// <summary>失败根因（异常全名 + 消息，或就绪契约未满足的明细）。</summary>
+    public string? Cause { get; }
+
+    public bool IsFailure => Status == HtmlAttachStatus.Failed;
+
+    public static HtmlAttachReport Attached(string text) =>
+        new(HtmlAttachStatus.Attached, text, null);
+
+    public static HtmlAttachReport AlreadyAttached(string text) =>
+        new(HtmlAttachStatus.AlreadyAttached, text, null);
+
+    public static HtmlAttachReport Failed(string text, string? cause = null) =>
+        new(HtmlAttachStatus.Failed, text, cause);
 }

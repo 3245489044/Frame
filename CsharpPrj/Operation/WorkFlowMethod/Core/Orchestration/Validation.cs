@@ -16,63 +16,89 @@ namespace WorkFlowMethod.Orchestration.Config
 {
     public static class ModularValidator
     {
-        public static DefaultCompositionValidator CreateValidator()
+        /// <summary>
+        /// 运行框架校验器并把「规则失败」提升为 Error。
+        /// 框架 <see cref="DefaultCompositionValidator"/> 只把规则失败记成 Warning（IsValid 恒 true），
+        /// 这里作为模块内唯一出口，保证默认结论是「未通过」。
+        /// </summary>
+        private static ValidationResult Run(DefaultCompositionValidator validator, CompositionValidationContext ctx)
         {
-            var rules = new List<Validator<CompositionValidationContext>>
+            var result = validator.Validate(ctx);
+            foreach (var warning in result.Warnings)
+                result.AddError(warning);
+
+            return result;
+        }
+
+        private static List<Validator<CompositionValidationContext>> BaseRules() => new()
+        {
+            new("ContextNotNull", ctx => ctx != null, "验证上下文不能为 null"),
+            new("OperationTypeSpecified", ctx => ctx != null && !string.IsNullOrWhiteSpace(ctx.OperationType), "操作类型未指定")
+        };
+
+        /// <summary>链校验：键缺失 / 类型不符 / 空链 一律不通过（缺键不是通过）。</summary>
+        private static DefaultCompositionValidator CreateChainValidator()
+        {
+            var rules = BaseRules();
+            rules.Add(new("WorkflowChainNotEmpty", ctx =>
             {
-                new("ContextNotNull", ctx => ctx != null, "验证上下文不能为 null"),
-                new("OperationTypeSpecified", ctx => ctx != null && !string.IsNullOrWhiteSpace(ctx.OperationType), "操作类型未指定"),
+                if (ctx?.CustomRules == null) return false;
+                if (!ctx.CustomRules.TryGetValue("Chain<string, NodeConfig>", out var chainObj)) return false;
+                return chainObj is Chain<string, NodeConfig> chain
+                       && chain.AllNodes != null
+                       && chain.AllNodes.Count > 0;
+            }, "工作流链为空或未提供（Chain<string, NodeConfig>）"));
 
-                new("WorkflowChainNotEmpty", ctx =>
+            return new DefaultCompositionValidator(rules);
+        }
+
+        private static DefaultCompositionValidator CreateConnectionsValidator()
+        {
+            var rules = BaseRules();
+            rules.Add(new("ConnectionsValid", ctx =>
+            {
+                if (ctx?.CustomRules == null) return false;
+                if (!ctx.CustomRules.TryGetValue("Connections", out var connectionsObj)) return false;
+                if (connectionsObj is not IEnumerable<WorkflowConnection<string, string>> connections) return false;
+
+                foreach (var connection in connections)
                 {
-                    if (ctx.CustomRules.TryGetValue("Chain<string, NodeConfig>", out var chainObj))
-                    {
-                        if (chainObj is Chain<string, NodeConfig> chain)
-                            return chain.AllNodes != null && chain.AllNodes.Count > 0;
-                    }
-                    return true;
-                }, "工作流链为空"),
+                    if (connection is null) return false;
+                    if (string.IsNullOrWhiteSpace(connection.FromNode)) return false;
+                    if (string.IsNullOrWhiteSpace(connection.ToNode)) return false;
+                }
 
-                new("ConnectionPositionValid", ctx =>
-                {
-                    if (ctx.CustomRules.TryGetValue("ConnectionPosition", out var posObj))
-                    {
-                        if (posObj is ConnectionPositionInfo<string> pos)
-                            return pos.InsertAfterNodeCallkey != null || pos.InsertBeforeNodeCallkey != null;
-                    }
-                    return true;
-                }, "插入位置信息无效，需要指定 InsertAfterNodeCallkey 或 InsertBeforeNodeCallkey"),
+                return true;
+            }, "连接列表无效或未提供：连接项为空或起止节点未指定"));
 
-                new("ChainConfigNotNull", ctx =>
-                {
-                    if (ctx.CustomRules.TryGetValue("ChainConfig", out var configObj))
-                    {
-                        if (configObj is ChainConfig config)
-                            return config != null && config.Chains != null && config.Chains.Count > 0;
-                    }
-                    return true;
-                }, "链配置为空"),
+            return new DefaultCompositionValidator(rules);
+        }
 
-                // P0-1：连接校验必须读取 ValidateWorkflowConnections 实际写入的键（此前写 "Connections"、
-                // 规则只读 "ConnectionPosition"，连接校验永远 Success）。
-                new("ConnectionsValid", ctx =>
-                {
-                    if (!ctx.CustomRules.TryGetValue("Connections", out var connectionsObj))
-                        return true;
+        private static DefaultCompositionValidator CreateInsertPositionValidator()
+        {
+            var rules = BaseRules();
+            rules.Add(new("ConnectionPositionValid", ctx =>
+            {
+                if (ctx?.CustomRules == null) return false;
+                if (!ctx.CustomRules.TryGetValue("ConnectionPosition", out var posObj)) return false;
+                return posObj is ConnectionPositionInfo<string> pos
+                       && (pos.InsertAfterNodeCallkey != null || pos.InsertBeforeNodeCallkey != null);
+            }, "插入位置信息无效或未提供，需要指定 InsertAfterNodeCallkey 或 InsertBeforeNodeCallkey"));
 
-                    if (connectionsObj is not IEnumerable<WorkflowConnection<string, string>> connections)
-                        return false;
+            return new DefaultCompositionValidator(rules);
+        }
 
-                    foreach (var connection in connections)
-                    {
-                        if (connection is null) return false;
-                        if (string.IsNullOrWhiteSpace(connection.FromNode)) return false;
-                        if (string.IsNullOrWhiteSpace(connection.ToNode)) return false;
-                    }
-
-                    return true;
-                }, "连接列表无效：连接项为空或起止节点未指定"),
-            };
+        private static DefaultCompositionValidator CreateConfigValidator()
+        {
+            var rules = BaseRules();
+            rules.Add(new("ChainConfigNotNull", ctx =>
+            {
+                if (ctx?.CustomRules == null) return false;
+                if (!ctx.CustomRules.TryGetValue("ChainConfig", out var configObj)) return false;
+                return configObj is ChainConfig config
+                       && config.Chains != null
+                       && config.Chains.Count > 0;
+            }, "链配置为空或未提供（ChainConfig）"));
 
             return new DefaultCompositionValidator(rules);
         }
@@ -87,7 +113,7 @@ namespace WorkFlowMethod.Orchestration.Config
         {
             public static ValidationResult ValidateWorkflowChain(Chain<string, NodeConfig> chain)
             {
-                var validator = CreateValidator();
+                var validator = CreateChainValidator();
                 var ctx = new CompositionValidationContext
                 {
                     OperationType = "WorkflowValidation",
@@ -95,7 +121,7 @@ namespace WorkFlowMethod.Orchestration.Config
                     TargetDescription = "Chain<string, NodeConfig>",
                     CustomRules = new Dictionary<string, object> { ["Chain<string, NodeConfig>"] = chain }
                 };
-                return validator.Validate(ctx);
+                return Run(validator, ctx);
             }
 
             public static void ValidateNodeListNotEmpty(List<NodeConfig> nodes) =>
@@ -114,52 +140,27 @@ namespace WorkFlowMethod.Orchestration.Config
         {
             public static ValidationResult ValidateWorkflowConnections(List<WorkflowConnection<string, string>> connections)
             {
-                var validator = CreateValidator();
+                if (connections is null || connections.Count == 0)
+                {
+                    var empty = new ValidationResult();
+                    empty.AddError("连接列表为空");
+                    return empty;
+                }
+
+                var validator = CreateConnectionsValidator();
                 var ctx = new CompositionValidationContext
                 {
                     OperationType = "ConnectionValidation",
                     SourceDescription = "WorkflowConnections",
                     TargetDescription = "ConnectionList",
-                    CustomRules = new Dictionary<string, object>
-                    {
-                        ["Connections"] = connections ?? new List<WorkflowConnection<string, string>>()
-                    }
+                    CustomRules = new Dictionary<string, object> { ["Connections"] = connections }
                 };
-
-                // P0-1：框架 Validate 把规则失败记为 Warning（IsValid 恒 true），因此连接校验必须在
-                // 宿主侧把结构失败提升为 Error，避免「连接校验永远 Success」。
-                var result = validator.Validate(ctx);
-                if (connections is null || connections.Count == 0)
-                {
-                    result.AddError("连接列表为空");
-                    return result;
-                }
-
-                foreach (var connection in connections)
-                {
-                    if (connection is null)
-                    {
-                        result.AddError("连接项为 null");
-                        continue;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(connection.FromNode))
-                    {
-                        result.AddError($"连接起点节点未指定（To={connection.ToNode}）");
-                    }
-
-                    if (string.IsNullOrWhiteSpace(connection.ToNode))
-                    {
-                        result.AddError($"连接终点节点未指定（From={connection.FromNode}）");
-                    }
-                }
-
-                return result;
+                return Run(validator, ctx);
             }
 
             public static ValidationResult ValidateInsertOperation(ConnectionPositionInfo<string> pos)
             {
-                var validator = CreateValidator();
+                var validator = CreateInsertPositionValidator();
                 var ctx = new CompositionValidationContext
                 {
                     OperationType = "InsertOperation",
@@ -167,12 +168,28 @@ namespace WorkFlowMethod.Orchestration.Config
                     TargetDescription = "ConnectionPositionInfo",
                     CustomRules = new Dictionary<string, object> { ["ConnectionPosition"] = pos }
                 };
-                return validator.Validate(ctx);
+                return Run(validator, ctx);
             }
 
-            public static void ValidateChainConnectivity(Chain<string, NodeConfig> chain)
+            /// <summary>
+            /// 链连通性判据的唯一实现（环 / 悬空 / 键重复）。
+            /// 返回通道只有一种：<see cref="ValidationResult"/>；抛异常入口只是它的适配器。
+            /// </summary>
+            public static ValidationResult ValidateChainConnectivityResult(Chain<string, NodeConfig> chain)
             {
-                ValidateNotEmpty(chain.AllNodes, nameof(chain.AllNodes));
+                if (chain == null)
+                {
+                    var nullResult = new ValidationResult();
+                    nullResult.AddError("链为 null");
+                    return nullResult;
+                }
+
+                if (chain.AllNodes == null || chain.AllNodes.Count == 0)
+                {
+                    var emptyResult = new ValidationResult();
+                    emptyResult.AddError("链节点列表为空");
+                    return emptyResult;
+                }
 
                 // 环/悬空/键重复判据唯一算法 = 框架 NodeSpecValidator.ValidateChains（治 P19）；
                 // 入口/出口存在性不在本方法既有口径内，故不参与判定（requireEntry/Exit=false）。
@@ -181,11 +198,19 @@ namespace WorkFlowMethod.Orchestration.Config
                     requireEntry: false,
                     requireExit: false);
 
-                if (report.Errors.Count > 0)
-                {
-                    throw new InvalidOperationException(
-                        string.Join("; ", report.Errors.Select(violation => violation.Message)));
-                }
+                var result = new ValidationResult();
+                foreach (var violation in report.Errors)
+                    result.AddError(violation.Message);
+
+                return result;
+            }
+
+            /// <summary>抛异常适配器：失败即 <see cref="InvalidOperationException"/>（与既有调用约定一致）。</summary>
+            public static void ValidateChainConnectivity(Chain<string, NodeConfig> chain)
+            {
+                var result = ValidateChainConnectivityResult(chain);
+                if (!result.IsValid)
+                    throw new InvalidOperationException(result.GetErrorString());
             }
         }
 
@@ -193,7 +218,7 @@ namespace WorkFlowMethod.Orchestration.Config
         {
             public static ValidationResult ValidateChainConfig(ChainConfig config)
             {
-                var validator = CreateValidator();
+                var validator = CreateConfigValidator();
                 var ctx = new CompositionValidationContext
                 {
                     OperationType = "ConfigValidation",
@@ -201,7 +226,7 @@ namespace WorkFlowMethod.Orchestration.Config
                     TargetDescription = "Config",
                     CustomRules = new Dictionary<string, object> { ["ChainConfig"] = config }
                 };
-                return validator.Validate(ctx);
+                return Run(validator, ctx);
             }
         }
     }

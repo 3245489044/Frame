@@ -16,7 +16,7 @@ public static class PropertyApplier
     public static void ApplyProperties(
         Control control,
         Dictionary<string, object?> properties,
-        IControlAdapter adapter,
+        ISplitterAdapter adapter,
         Point? ecsParentOrigin = null)
     {
         if (control == null) throw new ArgumentNullException(nameof(control));

@@ -23,8 +23,7 @@ namespace FrontEndDriven.WinForms.Applier;
 public sealed class WinFormApplier
 {
     private readonly ControlPool _controlPool;
-    private readonly IControlAdapter _adapter;
-    private readonly SplitterPanelRegistry _splitterPanelRegistry;
+    private readonly ISplitterAdapter _adapter;
     private readonly EntityIdCache _entityIdCache;
     private readonly EntityManager? _entityManager;
 
@@ -37,8 +36,7 @@ public sealed class WinFormApplier
 
     public WinFormApplier(
         ControlPool controlPool,
-        IControlAdapter adapter,
-        SplitterPanelRegistry? splitterPanelRegistry = null,
+        ISplitterAdapter adapter,
         EntityIdCache? entityIdCache = null,
         AppliedSnapshotRegistry? appliedSnapshotRegistry = null,
         EntityManager? entityManager = null,
@@ -46,7 +44,6 @@ public sealed class WinFormApplier
     {
         _controlPool = controlPool ?? throw new ArgumentNullException(nameof(controlPool));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
-        _splitterPanelRegistry = splitterPanelRegistry ?? new SplitterPanelRegistry();
         _entityIdCache = entityIdCache ?? EntityIdCache.Instance;
         _entityManager = entityManager;
 
@@ -180,9 +177,6 @@ public sealed class WinFormApplier
             sc.Panel1.Name = $"{descName}_Panel1";
         if (string.IsNullOrEmpty(sc.Panel2.Name))
             sc.Panel2.Name = $"{descName}_Panel2";
-
-        _splitterPanelRegistry.Register(splitContainerEntity, UIProtocol.SplitterPanel1, sc.Panel1);
-        _splitterPanelRegistry.Register(splitContainerEntity, UIProtocol.SplitterPanel2, sc.Panel2);
     }
 
     /// <summary>
@@ -225,7 +219,14 @@ public sealed class WinFormApplier
             {
                 SkinDecorator.Attach(control, desc);
                 if (control is SplitContainer split)
-                    SurfaceDescriptorSource.BindInheritedPanels(split, desc);
+                    SurfaceDescriptorSource.BindInheritedPanels(split, panel => new ControlDescriptor
+                    {
+                        Id = panel.Name,
+                        Name = panel.Name,
+                        Type = "splitterpanel",
+                        SkinRefs = desc.SkinRefs,
+                        Issues = desc.Issues,
+                    });
             }
             catch (Exception ex)
             {

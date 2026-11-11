@@ -19,7 +19,6 @@ using TConfig;
 using TConfig.Abstractions;
 using TConfig.ContextFrame.Abstractions;
 using TConfig.ECS.Components;
-using FrontEndDriven.ControlLookup;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS;
 using ECS.Components;
@@ -53,7 +52,6 @@ public sealed class RenderPipelineComposition : IDisposable
     private readonly EventBindingSystem _eventBindingSystem;
     private readonly ControlPool _controlPool;
     private readonly EntityManager _entityManager;
-    private readonly SplitterPanelRegistry _splitterPanelRegistry;
     private readonly RenderStageRunner _renderStageRunner;
 
 
@@ -93,7 +91,6 @@ public sealed class RenderPipelineComposition : IDisposable
         EntityManager entityManager,
         EcsCapabilityApplier capabilityApplier,
         LayoutSystem layoutSystem,
-        HostBasisSystem hostBasisSystem,
         SplitContainerSystem splitContainerSystem,
         StyleSystem styleSystem,
         EventBindingSystem eventBindingSystem)
@@ -109,8 +106,6 @@ public sealed class RenderPipelineComposition : IDisposable
         _styleSystem = styleSystem ?? throw new ArgumentNullException(nameof(styleSystem));
         _eventBindingSystem = eventBindingSystem ?? throw new ArgumentNullException(nameof(eventBindingSystem));
 
-        _splitterPanelRegistry = outputPort.SplitterPanelRegistry;
-
         // P2: RenderRunResult 单一回传（RD4）——LastCollectedNodeCount/HasExecuted 由 Execute/ExecuteRenderStage 消费 result 置位
         _renderStageRunner = new RenderStageRunner(
             entityManager,
@@ -120,11 +115,9 @@ public sealed class RenderPipelineComposition : IDisposable
             outputPort,
             capabilityApplier,
             layoutSystem,
-            hostBasisSystem,
             splitContainerSystem,
             styleSystem,
             eventBindingSystem,
-            outputPort.SplitterPanelRegistry,
             () => _disposed);
 
     }

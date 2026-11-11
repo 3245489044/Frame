@@ -31,11 +31,9 @@ public sealed class RenderStageRunner
     private readonly WinFormsOutputPort _outputPort;
     private readonly EcsCapabilityApplier _capabilityApplier;
     private readonly LayoutSystem _layoutSystem;
-    private readonly HostBasisSystem _hostBasisSystem;
     private readonly SplitContainerSystem _splitContainerSystem;
     private readonly StyleSystem _styleSystem;
     private readonly EventBindingSystem _eventBindingSystem;
-    private readonly SplitterPanelRegistry _splitterPanelRegistry;
 
     private readonly Func<bool> _isDisposedCheck;
 
@@ -52,11 +50,9 @@ public sealed class RenderStageRunner
         WinFormsOutputPort outputPort,
         EcsCapabilityApplier capabilityApplier,
         LayoutSystem layoutSystem,
-        HostBasisSystem hostBasisSystem,
         SplitContainerSystem splitContainerSystem,
         StyleSystem styleSystem,
         EventBindingSystem eventBindingSystem,
-        SplitterPanelRegistry splitterPanelRegistry,
         Func<bool> isDisposedCheck)
     {
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
@@ -66,11 +62,9 @@ public sealed class RenderStageRunner
         _outputPort = outputPort ?? throw new ArgumentNullException(nameof(outputPort));
         _capabilityApplier = capabilityApplier ?? throw new ArgumentNullException(nameof(capabilityApplier));
         _layoutSystem = layoutSystem ?? throw new ArgumentNullException(nameof(layoutSystem));
-        _hostBasisSystem = hostBasisSystem ?? throw new ArgumentNullException(nameof(hostBasisSystem));
         _splitContainerSystem = splitContainerSystem ?? throw new ArgumentNullException(nameof(splitContainerSystem));
         _styleSystem = styleSystem ?? throw new ArgumentNullException(nameof(styleSystem));
         _eventBindingSystem = eventBindingSystem ?? throw new ArgumentNullException(nameof(eventBindingSystem));
-        _splitterPanelRegistry = splitterPanelRegistry ?? throw new ArgumentNullException(nameof(splitterPanelRegistry));
         _isDisposedCheck = isDisposedCheck ?? throw new ArgumentNullException(nameof(isDisposedCheck));
 
         // 构造五 Stage 管线（复用同一 composition 装配的端口/系统，符合双渲染管线 scope 参数化）
@@ -114,26 +108,11 @@ public sealed class RenderStageRunner
         var ctx = CreateSharedContext();
         if (!string.IsNullOrEmpty(scope))
         {
+            // S1·单一结算入口：布局基准决议 + ECS 重算 + 物理投影统一由挂载阶段
+            // RenderMountStage → LayoutSubsystem.ReflowNow 完成（root 已挂宿主、真实客户区就绪）。
+            // 此前此处还会先调一次 RecalculateComposition（ResolveBasis + RecalculateScope），
+            // 与 ReflowNow 同链重复，导致每次渲染布局完整重算两遍；已删除。
             ctx.Scope = scope;
-            // M1·真源单向化：宿主驱动的布局基准决议（HostBasisSystem 统一写 root 的 HostBasisComponent）。
-            // M4 挂载前移尝试（基准决议移入 RenderMountStage）因 root 控件依赖 Apply 创建而回滚，保持渲染前决议。
-            // 布局重算须与 S3 作用域感知一致：scope 非空时用 RecalculateScope 限定本作用域，
-            // 避免 RecalculateAll 全量清除并置脏其它 scope（如 MainLayout）的 ContainerSize，造成跨 scope 误伤。
-            // Step3·注册式收敛：基准决议 + ECS 重算统一归口 LayoutSubsystem.RecalculateComposition
-            // （仅 ECS 组合、不投影，投影延后到挂载 ReflowNow），渲染管线不再直接持有 HostBasisSystem/LayoutSystem 协调逻辑。
-            var layoutSubsystem = AppServiceProvider.Resolve<FrontEndDriven.ControlRender.Layout.LayoutSubsystem>();
-            if (layoutSubsystem != null)
-            {
-                layoutSubsystem.RecalculateComposition(scope);
-            }
-            else
-            {
-                // 兜底：未注册布局子系统时保持原语义（基准决议 → 仅 ECS 重算，不投影）。
-                if (_hostBasisSystem.ResolveBasis(scope))
-                {
-                    _layoutSystem.RecalculateScope(scope);
-                }
-            }
         }
         SetParts(ctx, load: false, creation: false, render: true);
         _pipeline.ExecuteAsync(ctx).GetAwaiter().GetResult();
@@ -177,8 +156,6 @@ public sealed class RenderStageRunner
 
         foreach (var entity in toDestroy)
         {
-            _splitterPanelRegistry.Unregister(entity);
-
             _outputPort.UnsubscribeSplitterMoved(entity);
 
             _splitContainerSystem.RemoveSubscription(entity);

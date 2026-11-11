@@ -109,11 +109,17 @@ function Get-ConstraintIndexExpectation
         throw "ConstraintIndex: BuildOutput 缺失 $buildOut（拒绝产出部分绑定索引）"
     }
 
+    # 目录登记项可为 dir:/mod:/any:；先解析成当前物理相对目录（单一真源 = PathKeys）。
+    if (-not (Get-Command Resolve-PathKeyScope -ErrorAction SilentlyContinue))
+    {
+        Import-Module (Join-Path $PSScriptRoot 'PathKeys.psm1') -Force -DisableNameChecking
+    }
     $roots = New-Object System.Collections.Generic.List[string]
     foreach ($d in @($settings.DeclarationDirs) + @($settings.ImplScopeDirs) + @($settings.CoreDirs))
     {
-        if ($roots.Contains($d)) { continue }
-        $roots.Add($d)
+        $rel = [string](@(Resolve-PathKeyScope -Root $Root -Key ([string]$d))[0].RelativePath)
+        if ($roots.Contains($rel)) { continue }
+        $roots.Add($rel)
     }
 
     $files = New-Object System.Collections.Generic.List[string]

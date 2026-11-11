@@ -1,0 +1,845 @@
+﻿{
+    "schema":  "pathkey-ledger-v2",
+    "note":  "曾登记过的语义键唯一清册（`_` 前缀 = 清册，不进入单件门禁基线）。键减少但未销账 ⇒ 门禁 exit 2（防悄悄删键）；新增/改动基线必须同步本表。棘轮条目须为对象形态：key / owner（谁在还）/ exitCondition（什么时候减，可判定）/ count（登记时基线值）；当前值 > count 视为第二轮登棘轮，必须给 reductionPlan 或改判据（ratchet-registry-v1，见 Baselines\\README.md）。",
+    "ratchetPolicy":  {
+                          "schema":  "ratchet-registry-v1",
+                          "requireMetaGates":  [
+                                                   "CF-W-03-ImplNoMutableConfigRef",
+                                                   "CF-W-09-NoStaticMutableState"
+                                               ],
+                          "rule":  "同一文件不得连续两轮以登棘轮处置：第二轮必须给 reductionPlan（减量计划）或改判据；棘轮不得成为唯一出路。",
+                          "round":  "2026-11-11-r1"
+                      },
+    "gates":  {
+                  "CF-W-07-PlatformTypeQuarantine":  {
+                                                         "keys":  [
+                                                                      "ns:FrontEndDriven.Container/EcsConfigContainer.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.EventBinding/EcsEventBus.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.EventBinding/InputCapturePort.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.State/EcsStateAccessor.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Commands/LayoutInspectSystem.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/ContainerBasisResolver.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutProjector.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutQuery.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutSubsystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/EventBindingSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/HostBasisSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/TabContentReflowSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS/ControlStaticDataApplier.cs",
+                                                                      "ns:FrontEndDriven.Gate/EcsGate.cs",
+                                                                      "ns:FrontEndDriven.Gate/EcsOperation.cs",
+                                                                      "ns:FrontEndDriven.HtmlViewerBridge/ObservedHtmlChannel.cs",
+                                                                      "ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderPipelineComposition.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderStageRunner.cs",
+                                                                      "ns:FrontEndDriven.Services/WinFormsUIDispatcher.cs",
+                                                                      "ns:FrontEndDriven.Shared.Utils/PropertyApplier.cs",
+                                                                      "ns:FrontEndDriven.Shared.Utils/SplitterMath.cs",
+                                                                      "ns:FrontEndDriven.Shared.Utils/UiDispatcherCore.cs",
+                                                                      "ns:FrontEndDriven.Shared/ControlTypeRegistry.cs",
+                                                                      "ns:FrontEndDriven.Shared/EventSubscriptionHelper.cs",
+                                                                      "ns:FrontEndDriven.State.Projection/ScopeLifecycleAdapter.cs",
+                                                                      "ns:FrontEndDriven.State/StateServiceCollection.cs",
+                                                                      "ns:FrontEndDriven.Validation.Validators/StyleValidator.cs",
+                                                                      "ns:FrontEndDriven/UiCatalogLibrary.cs",
+                                                                      "ns:FrontEndDriven/UiCommandLibrary.cs",
+                                                                      "ns:Ports/CsgEntryPoint.cs",
+                                                                      "ns:Ports/EcsInputPort.cs",
+                                                                      "ns:Ports/WinFormsOutputPort.cs",
+                                                                      "ns:WorkFlowMethod.Execution/WorkflowMethodExecutionWorkflow.cs"
+                                                                  ],
+                                                         "writeOffs":  [
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs"
+                                                                       ]
+                                                     },
+                  "CF-W-12-SemanticReadClassified":  {
+                                                         "keys":  [
+                                                                      "mod:WorkFlowMethod/Core/WorkflowExecution/Execution/WorkflowBuilder.cs",
+                                                                      "mod:WorkFlowMethod/GlobalUsings.cs",
+                                                                      "ns:WorkflowExecution.Pipeline/PipelineBase.cs",
+                                                                      "ns:FrontEndDriven.Catalog/TemplateCatalogSource.cs",
+                                                                      "ns:FrontEndDriven.Container/ContainerRegistry.cs",
+                                                                      "ns:FrontEndDriven.Container/ControlIndexRegistry.cs",
+                                                                      "ns:FrontEndDriven.Container/EcsConfigContainer.cs",
+                                                                      "ns:FrontEndDriven.Container/HostMountService.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.EventBinding/EcsEventBus.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.EventBinding/InputCapturePort.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.Interaction/InteractionEntityRegistrar.cs",
+                                                                      "ns:FrontEndDriven.ControlInteraction.State/EcsStateAccessor.cs",
+                                                                      "ns:FrontEndDriven.ControlLookup/EntityQueryService.cs",
+                                                                      "ns:FrontEndDriven.ControlLookup/ScopeContext.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Commands/LayoutInspectSystem.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Diagnostics/LayoutConvergenceReport.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/ContainerBasisResolver.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/EcsParentOrigin.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/GeometrySnapshot.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutConvergencePolicy.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutProjector.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutQuery.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutScheduler.cs",
+                                                                      "ns:FrontEndDriven.ControlRender.Layout/LayoutSubsystem.cs",
+                                                                      "ns:FrontEndDriven.Diagnostics/FrontEndDrivenEventBindingLogger.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/ContainerSizeComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/ControlInfoComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/ControlValueComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/HostBasisComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/InteractionDomainComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/PendingSplitterSubscriptionComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/PipelineStateComponents.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/ScopeComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Components/VisibilitySemanticsComponent.cs",
+                                                                      "ns:FrontEndDriven.ECS.Creation/ConfigDrivenControlFactory.cs",
+                                                                      "ns:FrontEndDriven.ECS.Services/EntityTreeService.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/ControlCreateSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/EventBindingSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/HostBasisSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/SplitContainerSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/StyleSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS.Systems/TabContentReflowSystem.cs",
+                                                                      "ns:FrontEndDriven.ECS/ControlStaticDataApplier.cs",
+                                                                      "ns:FrontEndDriven.ECS/ControlStrategyRegistry.cs",
+                                                                      "ns:FrontEndDriven.Eventing/EventPlatform.cs",
+                                                                      "ns:FrontEndDriven.Finder/ControlFinder.cs",
+                                                                      "ns:FrontEndDriven.Finder/ControlIndex.cs",
+                                                                      "ns:FrontEndDriven.Gate/EcsGate.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlAttachmentCoordinator.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlBridgeAssembly.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlBridgeLibrary.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlInteractionAdapter.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlUiHost.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlUiHostAccess.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/HtmlUiHostSlot.cs",
+                                                                      "ns:FrontEndDriven.HtmlHosting/RefreshPublisherHost.cs",
+                                                                      "ns:FrontEndDriven.HtmlViewerBridge.Surface/CssSurfaceProjector.cs",
+                                                                      "ns:FrontEndDriven.HtmlViewerBridge.Surface/HtmlSurfaceBackend.cs",
+                                                                      "ns:FrontEndDriven.HtmlViewerBridge.Surface/SurfaceFragmentPlanner.cs",
+                                                                      "ns:FrontEndDriven.HtmlViewerBridge/HtmlStreamRenderer.cs",
+                                                                      "ns:FrontEndDriven.Implementation/CompositeValueWriter.cs",
+                                                                      "ns:FrontEndDriven.Implementation/ControlRegistryAwareFinder.cs",
+                                                                      "ns:FrontEndDriven.Implementation/WinFormsControlValueWriter.cs",
+                                                                      "ns:FrontEndDriven.Initial.RenderPipeline/FunctionExecutedRenderBridge.cs",
+                                                                      "ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs",
+                                                                      "ns:FrontEndDriven.Lifecycle/InitCommandExecutor.cs",
+                                                                      "ns:FrontEndDriven.Lifecycle/InitCommandGate.cs",
+                                                                      "ns:FrontEndDriven.Lifecycle/LifecycleHookExecutor.cs",
+                                                                      "ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs",
+                                                                      "ns:FrontEndDriven.LoadRender/IRenderTargetRouter.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/PipelineCompositionFactory.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderPipelineComposition.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderRequestQueue.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderStageRunner.cs",
+                                                                      "ns:FrontEndDriven.Pipeline/RenderValidationStage.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole.Assistant/ParameterAssistant.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole.Console/ConsoleCommandRouter.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole.Console/ConsoleHtmlKit.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole.Console/ConsoleTemplateSet.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole.Runtime/ContainerStore.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole.Runtime/JobRegistry.cs",
+                                                                      "ns:FrontEndDriven.ProductionConsole/ArtifactSpec.cs",
+                                                                      "ns:FrontEndDriven.Protocol/UIProtocol.cs",
+                                                                      "ns:FrontEndDriven.Registration/ControlServiceCollection.cs",
+                                                                      "ns:FrontEndDriven.Rendering/TaskPoolMarkdownRenderer.cs",
+                                                                      "ns:FrontEndDriven.Shared.Catalog/FileCatalogService.cs",
+                                                                      "ns:FrontEndDriven.Shared.Utils/PathManager.cs",
+                                                                      "ns:FrontEndDriven.Shared.Utils/PropertyApplier.cs",
+                                                                      "ns:FrontEndDriven.Shared/ConfigRole.cs",
+                                                                      "ns:FrontEndDriven.Shared/ControlConfigTarget.cs",
+                                                                      "ns:FrontEndDriven.Shared/ControlTypeRegistry.cs",
+                                                                      "ns:FrontEndDriven.Shared/EventBindingFormatter.cs",
+                                                                      "ns:FrontEndDriven.Shared/EventHelper.cs",
+                                                                      "ns:FrontEndDriven.Shared/EventSubscriptionHelper.cs",
+                                                                      "ns:FrontEndDriven.Shared/LoadedConfigInfo.cs",
+                                                                      "ns:FrontEndDriven.Shared/SplitterPanelHelper.cs",
+                                                                      "ns:FrontEndDriven.State.Projection/BootHostBindingRegistrar.cs",
+                                                                      "ns:FrontEndDriven.State.Projection/ScopeLifecycleAdapter.cs",
+                                                                      "ns:FrontEndDriven.State.Projection/StateCenterFactory.cs",
+                                                                      "ns:FrontEndDriven.State/StateServiceCollection.cs",
+                                                                      "ns:FrontEndDriven.Surface/HeadlessSurfaceBackend.cs",
+                                                                      "ns:FrontEndDriven.Surface/TextSurfaceBackend.cs",
+                                                                      "ns:FrontEndDriven.Validation.Validators/ComponentCompletenessValidator.cs",
+                                                                      "ns:FrontEndDriven.Validation.Validators/EventBindingValidator.cs",
+                                                                      "ns:FrontEndDriven.Validation.Validators/LayoutValidator.cs",
+                                                                      "ns:FrontEndDriven.Validation.Validators/StyleValidator.cs",
+                                                                      "ns:FrontEndDriven.Validation/EntityValidationEngine.cs",
+                                                                      "ns:FrontEndDriven.Validation/EntityValidationHelper.cs",
+                                                                      "ns:FrontEndDriven.Validation/EntityValidationRule.cs",
+                                                                      "ns:FrontEndDriven.Validation/RenderHostCycleGuard.cs",
+                                                                      "ns:FrontEndDriven.Validation/ValidationService.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Adapter/ContainerAccessPortAdapter.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Adapter/WinFormsControlAdapter.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Adapter/WinFormsElementNode.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Adapter/WinFormsUIAdapter.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Applier.Projection/TabPageProjector.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Applier/WinFormApplier.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Applier/WinFormSnapshot.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Container/ContainerControl.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Paint/SkinAppearanceInstaller.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Paint/SkinDecorator.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Paint/SkinDoubleBuffer.cs",
+                                                                      "ns:FrontEndDriven.WinForms.Projector/WinFormsSurfaceBackend.cs",
+                                                                      "ns:FrontEndDriven/UiCatalogLibrary.cs",
+                                                                      "ns:FrontEndDriven/UiCommandLibrary.cs",
+                                                                      "ns:Ports/CsgEntryPoint.cs",
+                                                                      "ns:Ports/EcsInputPort.cs",
+                                                                      "ns:Ports/WinFormsOutputPort.cs",
+                                                                      "ns:WorkflowExecution.Execution/FuncCallDispatch.cs",
+                                                                      "ns:WorkflowExecution.Execution/FuncCallRun.cs",
+                                                                      "ns:WorkflowExecution.Pipeline/CentralPipeline.cs",
+                                                                      "ns:WorkflowExecution.Pipeline/PipelineSession.cs",
+                                                                      "ns:WorkflowExecution.Pipeline/WorkflowContext.cs",
+                                                                      "ns:WorkFlowMethod.CallFrame.Core/CallFrameService.cs",
+                                                                      "ns:WorkFlowMethod.CSG.Adapters/GraphSnapshotGraphAdapter.cs",
+                                                                      "ns:WorkFlowMethod.CSG.Adapters/PipelineContextConfigAdapter.cs",
+                                                                      "ns:WorkFlowMethod.CSG.Adapters/PipelineContextStateMachineAdapter.cs",
+                                                                      "ns:WorkFlowMethod.CSG/CsgIntegrationService.cs",
+                                                                      "ns:WorkFlowMethod.Execution/WorkflowMethodExecutionWorkflow.cs",
+                                                                      "ns:WorkFlowMethod.FunctionExecutionFramework.Core/DefaultWorkflowRegistry.cs",
+                                                                      "ns:WorkFlowMethod.FunctionExecutionFramework/FunctionExecutionFramework.cs",
+                                                                      "ns:WorkFlowMethod.FunctionExecutionFramework/FunctionExecutionFrameworkExtensions.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Deduplication/ChainComposerFactory.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigDeduplicationProcessor.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigRelationHandler.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Deduplication/DeduplicationConfig.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Directives/GraphUpdateDirective.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Services/NodeChainDocuments.cs",
+                                                                      "ns:WorkFlowMethod.GraphFramework.Services/NodeChainService.cs",
+                                                                      "ns:WorkFlowMethod.Infrastructure/ExecutionContext.cs",
+                                                                      "ns:WorkFlowMethod.KeySpace.Adapters/WorkflowKeySpaceDefaults.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Content/NodeIdentityGenerator.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Content/WorkflowMediator.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Content/WorkflowRegistrar.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Content/WorkflowTools.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutor.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutorFactory.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Context.Models/WorkflowContextParams.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.Context.Runtime/WorkflowRuntimeContext.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.ModuleCreation/ModuleCreationServices.cs",
+                                                                      "ns:WorkFlowMethod.Orchestration.State/StageBridge.cs",
+                                                                      "ns:WorkFlowMethod.Output.Stages/OutputStageBase.cs",
+                                                                      "ns:WorkFlowMethod.Output.Stages/OutputWriteStage.cs",
+                                                                      "ns:WorkFlowMethod.Output.Stages/RollbackStage.cs",
+                                                                      "ns:WorkFlowMethod.Output.Stages/SnapshotStage.cs",
+                                                                      "ns:WorkFlowMethod.Output.Strategies/ListWriteStrategy.cs",
+                                                                      "ns:WorkFlowMethod.Output.Strategies/SelectedItemReadStrategy.cs",
+                                                                      "ns:WorkFlowMethod.Output.Strategies/TextReadStrategy.cs",
+                                                                      "ns:WorkFlowMethod.Output.Strategies/TextWriteStrategy.cs",
+                                                                      "ns:WorkFlowMethod.Output/OutputPipelineBuilder.cs",
+                                                                      "ns:WorkFlowMethod.Output/OutputPipelineRunner.cs",
+                                                                      "ns:WorkFlowMethod.Output/OutputWriteContext.cs",
+                                                                      "ns:WorkFlowMethod.Output/StrategyResolver.cs",
+                                                                      "ns:WorkFlowMethod.Parameters.Abstractions/IParameterConfigProvider.cs",
+                                                                      "ns:WorkFlowMethod.Parameters.Abstractions/IParameterContextFactory.cs",
+                                                                      "ns:WorkFlowMethod.Parameters.Abstractions/IParameterKeyMapper.cs",
+                                                                      "ns:WorkFlowMethod.Parameters.Abstractions/IParameterTypeConverter.cs",
+                                                                      "ns:WorkFlowMethod.Parameters.Abstractions/IParameterValueResolver.cs",
+                                                                      "ns:WorkFlowMethod.Parameters/ParameterConfigProvider.cs",
+                                                                      "ns:WorkFlowMethod.Parameters/ParameterContextFactory.cs",
+                                                                      "ns:WorkFlowMethod.Parameters/ParameterKeyMapper.cs",
+                                                                      "ns:WorkFlowMethod.Parameters/ParameterTypeConverter.cs",
+                                                                      "ns:WorkFlowMethod.Parameters/ParameterValueResolver.cs",
+                                                                      "ns:WorkFlowMethod.Parameters/ServiceCollectionExtensions.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Adapters/NodeExtractorAdapter.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodeExecutionStage.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodeExecutionStepSkeleton.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodePortContractRegistry.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodeResultExtractor.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Graph/NodeDirectivePlanAdapter.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.KeyMapping/KeyProcessor.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Lifecycle/NodeMetricsStage.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.ReferenceRegistration/NodeReferenceFields.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Wiring/WorkflowWiringCatalogBuilder.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess.Wiring/WorkflowWiringHost.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess/NodeConfigFactory.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons.NodeProcess/NodeProcessPipelineBuilder.cs",
+                                                                      "ns:WorkFlowMethod.Skeletons/PipelineBuilder.cs",
+                                                                      "ns:WorkFlowMethod.Usage/WorkflowMethodExecutionService.cs",
+                                                                      "ns:WorkFlowMethod.Usage/WorkflowMethodUseage.cs",
+                                                                      "ns:WorkFlowMethod.WorkFlowPipeline/PipelineContextAccessor.cs"
+                                                                  ],
+                                                         "writeOffs":  [
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/Projection/AttachProjector.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/Projection/RowModels.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/Projection/HeadBandProjector.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/Projection/OperationProjector.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/HtmlViewerBridge/Projection/RoundSectionProjector.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/WinForms/Paint/SkinPaintEngine.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ContractValidator.cs",
+                                                                           "Frame/CsharpPrj/Operation/FrontEndDriven/ControlLookup/SplitterPanelRegistry.cs"
+                                                                       ]
+                                                     },
+                  "CF-W-08-NoAmbientLookup":  {
+                                                  "keys":  [
+                                                               "ns:FrontEndDriven.Container/HostMountService.cs",
+                                                               "ns:FrontEndDriven.ControlLookup/EntityLookup.cs",
+                                                               "ns:FrontEndDriven.ControlRender.Commands/LayoutInspectSystem.cs",
+                                                               "ns:FrontEndDriven.ControlRender.Layout/LayoutSubsystem.cs",
+                                                               "ns:FrontEndDriven.ECS.Creation/ConfigDrivenControlFactory.cs",
+                                                               "ns:FrontEndDriven.ECS.Systems/EventBindingSystem.cs",
+                                                               "ns:FrontEndDriven.ECS.Systems/HostBasisSystem.cs",
+                                                               "ns:FrontEndDriven.ECS.Systems/LayoutSystem.cs",
+                                                               "ns:FrontEndDriven.ECS.Systems/TabContentReflowSystem.cs",
+                                                               "ns:FrontEndDriven.ECS/ControlStrategyRegistry.cs",
+                                                               "ns:FrontEndDriven.HtmlHosting/HtmlInteractionRoutePolicy.cs",
+                                                               "ns:FrontEndDriven.Initial.RenderPipeline/FunctionExecutedRenderBridge.cs",
+                                                               "ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs",
+                                                               "ns:FrontEndDriven.Lifecycle/InitCommandExecutor.cs",
+                                                               "ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs",
+                                                               "ns:FrontEndDriven.Pipeline/PipelineCompositionFactory.cs",
+                                                               "ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs",
+                                                               "ns:FrontEndDriven.Pipeline/RenderStageRunner.cs",
+                                                               "ns:FrontEndDriven.Pipeline/RenderValidationStage.cs",
+                                                               "ns:FrontEndDriven.State.Commands/ContainerCommandExecutor.cs",
+                                                               "ns:FrontEndDriven.State/StateServiceCollection.cs",
+                                                               "ns:FrontEndDriven/UiCatalogLibrary.cs",
+                                                               "ns:FrontEndDriven/UiCommandLibrary.cs",
+                                                               "ns:Ports/CsgEntryPoint.cs",
+                                                               "ns:Ports/WinFormsOutputPort.cs",
+                                                               "ns:WorkFlowMethod.KeySpace.Adapters/KeySetParse.cs",
+                                                               "ns:WorkFlowMethod.KeySpace.Adapters/WorkflowKeySpaceDefaults.cs",
+                                                               "ns:WorkFlowMethod.Usage/WorkflowMethodUseage.cs"
+                                                           ],
+                                                  "writeOffs":  [
+
+                                                                ]
+                                              },
+                  "CF-W-01-DeclarationNoImplRef":  {
+                                                       "keys":  [
+                                                                    "ns:WorkFlowMethod.Skeletons.NodeProcess.Models/NodeConfig.cs"
+                                                                ],
+                                                       "writeOffs":  [
+
+                                                                     ]
+                                                   },
+                  "CF-W-02-DeclarationSurfaceClosed":  {
+                                                           "keys":  [
+                                                                        "ns:TConfig.Abstractions/IRenderPipeline.cs",
+                                                                        "ns:TConfig/ConfigModels.cs",
+                                                                        "ns:TConfig/ControlConfig.cs",
+                                                                        "ns:TConfig/ConversionOptions.cs",
+                                                                        "ns:TConfig/EventBinding.cs",
+                                                                        "ns:TConfig/EventBindingOptions.cs",
+                                                                        "ns:TConfig/EventResult.cs",
+                                                                        "ns:TConfig/ExecutionModels.cs",
+                                                                        "ns:TConfig/ExecutionPlan.cs",
+                                                                        "ns:TConfig/FunctionContext.cs",
+                                                                        "ns:TConfig/FunctionUnit.cs",
+                                                                        "ns:TConfig/IControlFinderStrategy.cs",
+                                                                        "ns:TConfig/IDataAccessor.cs",
+                                                                        "ns:TConfig/IEventBinder.cs",
+                                                                        "ns:TConfig/IEventBindingResolver.cs",
+                                                                        "ns:TConfig/IEventBindingService.cs",
+                                                                        "ns:TConfig/IEventBus.cs",
+                                                                        "ns:TConfig/IEventExecutionService.cs",
+                                                                        "ns:TConfig/IEventHandlerFactory.cs",
+                                                                        "ns:TConfig/IEventMappingRegistry.cs",
+                                                                        "ns:TConfig/IEventTriggerResult.cs",
+                                                                        "ns:TConfig/IEventTriggerService.cs",
+                                                                        "ns:TConfig/IExecutionEngine.cs",
+                                                                        "ns:TConfig/IFunctionExecutor.cs",
+                                                                        "ns:TConfig/ParamConfig.cs",
+                                                                        "ns:TConfig/ParameterExecutionRequest.cs",
+                                                                        "ns:TConfig/ParameterExecutionResult.cs",
+                                                                        "ns:TConfig/TrConfigRecord.cs",
+                                                                        "ns:TConfig/WorkflowDefinitionEntry.cs",
+                                                                        "ns:WorkFlowMethod.Skeletons.NodeProcess.Models/Dtos.cs",
+                                                                        "ns:WorkFlowMethod.Skeletons.NodeProcess.Models/NodeDefinition.cs"
+                                                                    ],
+                                                           "writeOffs":  [
+
+                                                                         ]
+                                                       },
+                  "CF-W-03-ImplNoMutableConfigRef":  {
+                                                         "keys":  [
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.GraphFramework.Deduplication/ChainComposerFactory.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  3
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.Parameters/ParameterConfigProvider.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  5
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigRelationHandler.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  3
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Pipeline/RenderPipelineComposition.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.ECS.Creation/ConfigDrivenControlFactory.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  8
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Shared/EventBindingFormatter.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1,
+                                                                          "ratchetedIn":  "2026-11-11-r1"
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.GraphFramework.Deduplication/NodeChainMergeFacade.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  5
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Lifecycle/InitCommandExecutor.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  2
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Gate/EcsGate.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1,
+                                                                          "ratchetedIn":  "2026-11-11-r1"
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.GraphFramework.Services/NodeChainDocuments.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  2
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.GraphFramework.Services/NodeChainService.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodePortContractRegistry.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  2
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.LoadRender/IRenderTargetRouter.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  3
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodeResultExtractor.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Shared/EventHelper.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  2,
+                                                                          "ratchetedIn":  "2026-11-11-r1"
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigDeduplicationProcessor.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  8
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.State.Projection/BootHostBindingRegistrar.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  2
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.Orchestration.Context.Runtime/WorkflowRuntimeContext.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  2
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.State.Projection/ScopeLifecycleAdapter.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.Parameters.Abstractions/IParameterConfigProvider.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  5
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Pipeline/RenderStageRunner.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  0
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:FrontEndDriven.Gate/EcsOperation.cs",
+                                                                          "owner":  "FE",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1,
+                                                                          "ratchetedIn":  "2026-11-11-r1"
+                                                                      },
+                                                                      {
+                                                                          "key":  "ns:WorkFlowMethod.Orchestration.Config/Validation.cs",
+                                                                          "owner":  "WF-Impl",
+                                                                          "exitCondition":  "形参/字段改 ConfigSnapshot<T> 或值对象读取；该文件命中归 0 后销账",
+                                                                          "count":  1
+                                                                      }
+                                                                  ],
+                                                         "writeOffs":  [
+
+                                                                       ]
+                                                     },
+                  "CF-W-04-NoConfigMutation":  {
+                                                   "keys":  [
+                                                                "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigDeduplicationProcessor.cs",
+                                                                "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigRelationHandler.cs",
+                                                                "ns:WorkFlowMethod.Parameters/ParameterConfigProvider.cs",
+                                                                "ns:WorkFlowMethod.Skeletons.NodeProcess.KeyMapping/KeyProcessor.cs"
+                                                            ],
+                                                   "writeOffs":  [
+
+                                                                 ]
+                                               },
+                  "CF-W-05-NoConfigConstruction":  {
+                                                       "keys":  [
+                                                                    "ns:FrontEndDriven.ECS.Creation/ConfigDrivenControlFactory.cs",
+                                                                    "ns:FrontEndDriven.ProductionConsole.Console/ConsoleTemplateSet.cs",
+                                                                    "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigDeduplicationProcessor.cs",
+                                                                    "ns:WorkFlowMethod.GraphFramework.Directives/GraphUpdateDirective.cs",
+                                                                    "ns:WorkFlowMethod.Orchestration.Content/WorkflowTools.cs"
+                                                                ],
+                                                       "writeOffs":  [
+
+                                                                     ]
+                                                   },
+                  "CF-W-09-NoStaticMutableState":  {
+                                                       "keys":  [
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/WinFormsSurfacePorts.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  12,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SkinDecorator.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "6 处 static 与 CM-GLOBAL-STATE 同族：并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  7,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/WinFormsLightSource.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.CallFrame.Core/CallFrameService.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.Skeletons.NodeProcess.KeyMapping/KeyHierarchyFormat.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.Shared.Utils/PathManager.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "已归零（0 值键只为防悄悄删键）；下一轮登记 WriteOffs 后删键",
+                                                                        "count":  0
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.HtmlHosting/HtmlUiHost.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven/UiCommandLibrary.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.HtmlHosting/HtmlHostingLabels.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.Registration/ControlServiceCollection.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SurfaceWindowBackdropSource.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  9,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SurfaceAppearanceSwitch.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  2,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.ProductionConsole.Assistant/NullJsonProposalSource.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  3
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.Usage/WorkflowMethodUseage.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  4
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.Shared.Utils/EntityIdCache.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.HtmlHosting/HtmlInteractionRoutePolicy.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.Skeletons.NodeProcess.KeyMapping/KeyProcessor.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SurfaceLightPump.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  13,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven/UiCatalogLibrary.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SkinPixelProbe.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/WinFormsPointerSource.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.State/StateServiceCollection.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/CarrierActivityClock.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  12,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodePortContractRegistry.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.Shared/ControlTypeRegistry.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  3
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SurfaceRefreshHost.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  11,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.GraphFramework.Services/NodeChainDocuments.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SurfaceQualitySettings.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.State.Projection/InvocationNameSpaceProbes.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.State.Projection/StateCenterFactory.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.Skeletons.NodeProcess/NodeConfigFactory.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.Lifecycle/InitCommandGate.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  2
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.ControlRender.Layout/LayoutProjector.cs",
+                                                                        "owner":  "FE",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:FrontEndDriven.WinForms.Paint/SurfaceAmbient.cs",
+                                                                        "owner":  "FE-WinForms.Paint",
+                                                                        "exitCondition":  "绘制/光/刷新状态并入 SurfaceThemeBinding 实例并经组合根注入；该文件命中归 0 后销账",
+                                                                        "count":  1,
+                                                                        "ratchetedIn":  "2026-11-11-r1"
+                                                                    },
+                                                                    {
+                                                                        "key":  "ns:WorkFlowMethod.FunctionExecutionFramework.Core/DefaultWorkflowRegistry.cs",
+                                                                        "owner":  "WF-Impl",
+                                                                        "exitCondition":  "静态可变状态改实例/构造注入（组合根装配）；该文件命中归 0 后销账",
+                                                                        "count":  1
+                                                                    }
+                                                                ],
+                                                       "writeOffs":  [
+
+                                                                     ]
+                                                   },
+                  "CF-W-11-ConfigDefaultSingleSource":  {
+                                                            "keys":  [
+
+                                                                     ],
+                                                            "writeOffs":  [
+                                                                              "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ContractValidator.cs"
+                                                                          ]
+                                                        },
+                  "CF-W-13-SnapshotOnly":  {
+                                               "keys":  [
+                                                            "ns:FrontEndDriven.ECS.Creation/ConfigDrivenControlFactory.cs",
+                                                            "ns:FrontEndDriven.Gate/EcsGate.cs",
+                                                            "ns:FrontEndDriven.Gate/EcsOperation.cs",
+                                                            "ns:FrontEndDriven.HtmlHosting/HtmlBridgeAssembly.cs",
+                                                            "ns:FrontEndDriven.HtmlHosting/HtmlUiHost.cs",
+                                                            "ns:FrontEndDriven.HtmlHosting/HtmlUiHostAccess.cs",
+                                                            "ns:FrontEndDriven.HtmlHosting/HtmlUiHostComposition.cs",
+                                                            "ns:FrontEndDriven.HtmlHosting/HtmlUiHostSlot.cs",
+                                                            "ns:FrontEndDriven.Lifecycle/ConfigurationLifecycleManager.cs",
+                                                            "ns:FrontEndDriven.Lifecycle/InitCommandExecutor.cs",
+                                                            "ns:FrontEndDriven.LoadRender/ConfigLoadRenderService.cs",
+                                                            "ns:FrontEndDriven.LoadRender/IRenderTargetRouter.cs",
+                                                            "ns:FrontEndDriven.Pipeline/RenderPipelineComposition.cs",
+                                                            "ns:FrontEndDriven.Pipeline/RenderPipelineStages.cs",
+                                                            "ns:FrontEndDriven.Pipeline/RenderStageRunner.cs",
+                                                            "ns:FrontEndDriven.ProductionConsole.Console/ConsoleTemplateSet.cs",
+                                                            "ns:FrontEndDriven.Shared/ConfigRole.cs",
+                                                            "ns:FrontEndDriven.Shared/ControlConfigTarget.cs",
+                                                            "ns:FrontEndDriven.Shared/EventBindingFormatter.cs",
+                                                            "ns:FrontEndDriven.Shared/EventHelper.cs",
+                                                            "ns:FrontEndDriven.Shared/LoadedConfigInfo.cs",
+                                                            "ns:FrontEndDriven.State.Projection/BootHostBindingRegistrar.cs",
+                                                            "ns:FrontEndDriven.State.Projection/ScopeLifecycleAdapter.cs",
+                                                            "ns:FrontEndDriven.Validation/RenderHostCycleGuard.cs",
+                                                            "ns:Ports/EcsInputPort.cs",
+                                                            "ns:WorkFlowMethod.CallFrame.Abstractions/ICallFrameService.cs",
+                                                            "ns:WorkFlowMethod.CallFrame.Core/CallFrameService.cs",
+                                                            "ns:WorkFlowMethod.CSG/CsgIntegrationService.cs",
+                                                            "ns:WorkFlowMethod.GraphFramework.Deduplication/ChainComposerFactory.cs",
+                                                            "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigDeduplicationProcessor.cs",
+                                                            "ns:WorkFlowMethod.GraphFramework.Deduplication/ConfigRelationHandler.cs",
+                                                            "ns:WorkFlowMethod.GraphFramework.Deduplication/NodeChainMergeFacade.cs",
+                                                            "ns:WorkFlowMethod.GraphFramework.Services/NodeChainDocuments.cs",
+                                                            "ns:WorkFlowMethod.GraphFramework.Services/NodeChainService.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Config/Validation.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Content/NodeIdentityGenerator.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Content/WorkflowMediator.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Content/WorkflowRegistrar.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Content/WorkflowTools.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutor.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Context.Execution/INodeExecutorFactory.cs",
+                                                            "ns:WorkFlowMethod.Orchestration.Context.Runtime/WorkflowRuntimeContext.cs",
+                                                            "ns:WorkFlowMethod.Parameters.Abstractions/IParameterConfigProvider.cs",
+                                                            "ns:WorkFlowMethod.Parameters/ParameterConfigProvider.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodePortContractRegistry.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess.Execution/NodeResultExtractor.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess.KeyMapping/KeyProcessor.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess.Wiring/WorkflowWiringCatalogBuilder.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess/NodeChainSkeleton.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess/NodeConfigFactory.cs",
+                                                            "ns:WorkFlowMethod.Skeletons.NodeProcess/NodeProcessPipelineBuilder.cs",
+                                                            "ns:WorkFlowMethod.Usage/WorkflowMethodUseage.cs"
+                                                        ],
+                                               "writeOffs":  [
+                                                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ContractValidator.cs"
+                                                             ]
+                                           }
+              }
+}

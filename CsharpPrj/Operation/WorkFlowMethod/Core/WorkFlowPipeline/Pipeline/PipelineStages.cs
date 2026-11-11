@@ -3,8 +3,6 @@ using ExecutionFramework.Abstractions;
 
 namespace WorkflowExecution.Pipeline;
 
-using Abstractions;
-
 public class StageRunner : IPipelineStage
 {
     public string Name { get; }

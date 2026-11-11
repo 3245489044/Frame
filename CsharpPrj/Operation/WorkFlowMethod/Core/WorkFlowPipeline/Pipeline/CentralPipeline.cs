@@ -1,15 +1,12 @@
 using System.Diagnostics;
 using BasicExecutionResult = TConfig.ExecutionResult;
-using CommandFramework.Execution;
 using ExecutionFramework.Abstractions;
 using ExecutionFramework.Engine;
 using WorkFlowMethod.Diagnostics;
 
 namespace WorkflowExecution.Pipeline;
 
-using Abstractions;
-
-public class CentralPipeline : PipelineBase<TConfig.IExecutionContext>
+public class CentralPipeline : PipelineBase
 {
     private readonly IStepExecutor _stepExecutor;
 

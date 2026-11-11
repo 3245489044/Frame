@@ -6,6 +6,7 @@ using System.Linq;
 using NewtonsoftJson = Newtonsoft.Json;
 using WorkFlowMethod.Infrastructure;
 using WorkFlowMethod.Skeletons.NodeProcess.Models;
+using WorkFlowMethod.Skeletons.NodeProcess.KeyMapping;
 using WorkFlowMethod.Orchestration.IdManagement;
 using WorkFlowMethod.Orchestration.Config;
 #endregion
@@ -16,7 +17,14 @@ namespace WorkFlowMethod.Orchestration.Content
     {
         public static string GenerateCallkey(NodeConfig node)
         {
-            return node?.basicConfig?.Callkey ?? IdServices.Generator.GenerateId();
+            var existing = node?.basicConfig?.Callkey;
+            if (!string.IsNullOrWhiteSpace(existing)) return existing;
+
+            // 与解析侧共用同一格式定义：不再产出无法被解析的裸 Guid。
+            return NodeCallkeyFormat.Build(
+                node?.Symbol ?? IdServices.Generator.GenerateId(),
+                chainIndex: 0,
+                nodeIndex: 0);
         }
 
         public static string SerializeChain(Chain<string, NodeConfig> chain)
@@ -45,16 +53,6 @@ namespace WorkFlowMethod.Orchestration.Content
         }
 
         public static bool IsChainValid(Chain<string, NodeConfig> chain)
-        {
-            try
-            {
-                ModularValidator.ConnectionValidator.ValidateChainConnectivity(chain);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
+            => ModularValidator.ConnectionValidator.ValidateChainConnectivityResult(chain).IsValid;
     }
 }

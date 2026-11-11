@@ -19,7 +19,7 @@ namespace WorkFlowMethod.Orchestration.Context.Models;
 public static class WorkflowContextParams
 {
     /// <summary>
-    /// 取字符串入参（缺键 / null ⇒ 空串）。
+    /// 取字符串入参（缺键 / null ⇒ 空串，但**不再静默**：走键空间诊断通道）。
     /// <para>
     /// A3 兼容适配器：**不区分「缺键」与「存在且为空」**。新调用点必须使用
     /// <see cref="TryRead"/>（三态）；本方法仅保留给既有调用点，不得新增。
@@ -28,11 +28,22 @@ public static class WorkflowContextParams
     /// <param name="context">工作流上下文（可空）。</param>
     /// <param name="name">入参键名（= 声明面 <c>inports=</c> 项）。</param>
     public static string Get(WfContext? context, string name)
-        => context is not null
-           && context.Parameters.TryGetValue(name, out var value)
-           && value is not null
-            ? value.ToString() ?? string.Empty
-            : string.Empty;
+    {
+        var read = TryRead(context, name);
+        if (read.State == KeyValueState.Known)
+        {
+            return read.Value ?? string.Empty;
+        }
+
+        // 活路径（Agent *OpsFunctions）依赖「缺键 ⇒ 空串」的既有契约，不能直接抛；
+        // 但缺失必须可见：复用键空间诊断通道，不再以空串冒充「存在且为空」。
+        if (read.Diagnostic is not null)
+        {
+            WorkflowKeyDiagnosticsSink.Instance.Report(read.Diagnostic);
+        }
+
+        return string.Empty;
+    }
 
     /// <summary>
     /// 三态读取（键空间 I1）：缺键 / null ⇒ <see cref="KeyValueState.Unknown"/>，不再以空串冒充「存在且为空」。

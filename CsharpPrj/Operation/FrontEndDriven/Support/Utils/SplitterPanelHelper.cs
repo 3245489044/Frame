@@ -38,7 +38,7 @@ public static class SplitterPanelHelper
     }
 
     public static bool TryAddControl(
-        IControlAdapter adapter,
+        ISplitterAdapter adapter,
         object parentControl,
         string? targetPanel,
         object childControl)

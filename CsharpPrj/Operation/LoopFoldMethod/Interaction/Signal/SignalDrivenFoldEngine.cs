@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -57,6 +58,14 @@ public sealed class SignalDrivenFoldEngine<TState, TVertex>
         ArgumentNullException.ThrowIfNull(headProjector);
         ArgumentNullException.ThrowIfNull(cutoff);
         ArgumentNullException.ThrowIfNull(budget);
+
+        // 无界组合 fail-closed：与 FoldEngine 同口径，且必须在首次 resolver.Resolve 之前拒绝
+        // （解析器可能非纯，不能先跑一轮再报配置非法）。
+        if (budget.IsUnbounded)
+            throw new ArgumentOutOfRangeException(
+                nameof(budget),
+                budget,
+                "无界信号折叠被拒绝：SignalDrivenFoldEngine 没有墙钟截断入口，FoldBudget.Unlimited 等于 int.MaxValue 轮的事实无界。请传有限 MaxCoordinate；需要墙钟硬上限请改用 LoopRunner + TerminationScope。");
 
         // E-05：每条信号只在「产生它的那一轮」解析一次，结果缓存进运行态；截断面只读缓存，
         // 不再二次 Resolve（解析器可能非纯，重复解析会产生不同结论/额外副作用）。
@@ -119,13 +128,16 @@ public sealed class SignalDrivenFoldEngine<TState, TVertex>
                 step.Vertex);
 
             // 用「下一轮展开将看到的上下文」解析一次，并缓存进下一运行态（坐标 +1、已含本步顶点）。
-            var nextVertices = new List<FoldVertex<TVertex>>(ctx.PreviousVertices.Count + 1);
-            nextVertices.AddRange(ctx.PreviousVertices);
-            nextVertices.Add(new FoldVertex<TVertex>(ctx.Coordinate, step.Vertex));
+            // 顶点表按视图追加（O(1) 分配），不再每步整表复制。
             var nextDirective = _resolver.Resolve(
                 nextSignal,
                 step.Next,
-                new FoldContext<TVertex>(ctx.Coordinate + 1, ctx.Budget, nextVertices));
+                new FoldContext<TVertex>(
+                    ctx.Coordinate + 1,
+                    ctx.Budget,
+                    new AppendedVertices<TVertex>(
+                        ctx.PreviousVertices,
+                        new FoldVertex<TVertex>(ctx.Coordinate, step.Vertex))));
 
             return new FoldStep<RunState, TVertex>(
                 new RunState(step.Next, nextSignal, nextDirective),
@@ -149,6 +161,38 @@ public sealed class SignalDrivenFoldEngine<TState, TVertex>
                 return FoldCut.Success;
             return _inner.Decide(head.State, coordinate, budget);
         }
+    }
+
+    /// <summary>
+    /// 只读顶点表视图：前缀（快照长度）+ 末尾一个追加元素，O(1) 分配替代整表复制；
+    /// 前缀长度在构造时固定，后续对底层带的追加不会渗入本视图。
+    /// </summary>
+    private sealed class AppendedVertices<TItem> : IReadOnlyList<FoldVertex<TItem>>
+    {
+        private readonly IReadOnlyList<FoldVertex<TItem>> _prefix;
+        private readonly int _prefixCount;
+        private readonly FoldVertex<TItem> _extra;
+
+        public AppendedVertices(IReadOnlyList<FoldVertex<TItem>> prefix, FoldVertex<TItem> extra)
+        {
+            _prefix = prefix;
+            _prefixCount = prefix.Count;
+            _extra = extra;
+        }
+
+        public int Count => _prefixCount + 1;
+
+        public FoldVertex<TItem> this[int index]
+            => index == _prefixCount ? _extra : _prefix[index];
+
+        public IEnumerator<FoldVertex<TItem>> GetEnumerator()
+        {
+            for (var i = 0; i < _prefixCount; i++)
+                yield return _prefix[i];
+            yield return _extra;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>观测适配：RunState 带推进 → 用户 TState 状态推进；顶点原样透传。</summary>

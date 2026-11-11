@@ -16,18 +16,18 @@
                              ]
              },
     "totals":  {
-                   "catchTotal":  2454,
+                   "catchTotal":  2457,
                    "candidate":  2014,
                    "registered":  37
                },
     "byClass":  [
                     {
                         "class":  "candidate-empty",
-                        "count":  1764
+                        "count":  1760
                     },
                     {
                         "class":  "candidate-logonly",
-                        "count":  287
+                        "count":  291
                     },
                     {
                         "class":  "degrade",
@@ -35,7 +35,7 @@
                     },
                     {
                         "class":  "rethrow",
-                        "count":  371
+                        "count":  374
                     }
                 ],
     "items":  [
@@ -6380,82 +6380,42 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ContractValidator.cs",
-                      "line":  82,
-                      "endLine":  87,
-                      "exception":  "ex",
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ControlConfigTarget.cs",
+                      "line":  38,
+                      "endLine":  43,
+                      "exception":  "",
                       "class":  "candidate-empty",
-                      "bodyHash":  "3ea46535c97d95b7893b46a306e5b1ec6c913a9a7d23298ed10d1928a097623b",
+                      "bodyHash":  "6795eee04df47b1486a6c5f7464aa54ef36d59ea4d94732cd84e994858a5546c",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ContractValidator.cs",
-                      "line":  88,
-                      "endLine":  92,
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Composition/Gate/EcsGate.cs",
+                      "line":  73,
+                      "endLine":  77,
                       "exception":  "ex",
                       "class":  "rethrow",
-                      "bodyHash":  "211cd7d781e380113e4c9542150fa90cb3ac9cf79b84f14bddde3859371151ec",
+                      "bodyHash":  "d73f0b6dbc065e842eb119e2f604d128af5d40f360dbc9bf1d16b1377600ffc7",
                       "registered":  false,
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Contracts/Schema/ControlConfigTarget.cs",
-                      "line":  39,
-                      "endLine":  44,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "9889a0d5038cd2d1c6262da7ec0720d6a9fa742dc78f1d7c5fd10b88cf9f3867",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs",
-                      "line":  543,
-                      "endLine":  548,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "43c1a16975cde72446a1f76621950054d4b60f652b185dd1b2bbaadb568011ec",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs",
-                      "line":  828,
-                      "endLine":  832,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "7e866ea6bfc72d0a560a70673295f1b48cb8c5e2deb9c01c790045f7c3272046",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs",
-                      "line":  927,
-                      "endLine":  931,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "10098149558bb5181f7c2a7c0537293432da2b16a398a8398fda2b6a00b03bdb",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports.cs",
-                      "line":  1040,
-                      "endLine":  1045,
-                      "exception":  "ex",
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Composition/Gate/EcsGate.cs",
+                      "line":  225,
+                      "endLine":  230,
+                      "exception":  "",
                       "class":  "rethrow",
-                      "bodyHash":  "a601cf9279a9e3d56686d65bb573ad3b85c4dfa8b7a897c8e40859a25def044d",
+                      "bodyHash":  "5c4d5f256902c19e9f9adf269543568ca008a52a7d53e0c3290ab34f08d2df66",
                       "registered":  false,
                       "candidate":  false
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlAttachmentCoordinator.cs",
-                      "line":  186,
-                      "endLine":  189,
+                      "line":  202,
+                      "endLine":  208,
                       "exception":  "ex",
                       "class":  "candidate-empty",
-                      "bodyHash":  "2c10b7ea5ef820a57a8e1ad0ea84138e3c0a1034a4e826998d1f2266d66d6677",
+                      "bodyHash":  "392e8a709a136a43de9915a64b1bafbf846271b5e6b2b9069e44d4a72ebb7bed",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -6471,8 +6431,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlBridgeLibrary.cs",
-                      "line":  171,
-                      "endLine":  174,
+                      "line":  173,
+                      "endLine":  176,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "e57b449456b6cd6096f403997e203673071d41388ea3bd0befa8fa7ebb2cd70e",
@@ -6481,8 +6441,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlBridgeLibrary.cs",
-                      "line":  194,
-                      "endLine":  198,
+                      "line":  197,
+                      "endLine":  201,
                       "exception":  "",
                       "class":  "rethrow",
                       "bodyHash":  "e29a86d26ce50600c18f12e00cc7323387eabecefad4a9dfd46e1ca0645f9abf",
@@ -6491,8 +6451,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlBridgeLibrary.cs",
-                      "line":  199,
-                      "endLine":  202,
+                      "line":  202,
+                      "endLine":  205,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "30d3c39a36eccbb72405bab8b7ca4184e460106ddf6f065cd2a18db45443abd2",
@@ -6530,6 +6490,36 @@
                       "candidate":  true
                   },
                   {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+                      "line":  44,
+                      "endLine":  48,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "91f6f302687e5e75aaa0b3f9d99ad484233b5a7d3e8a5f9d47a84a0c255b39a8",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
+                      "line":  81,
+                      "endLine":  85,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "91f6f302687e5e75aaa0b3f9d99ad484233b5a7d3e8a5f9d47a84a0c255b39a8",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandGate.cs",
+                      "line":  80,
+                      "endLine":  85,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "c3d6ef4dfd8feb8654f04cbabcfb6d225106172c63e27c03534cdb89daf3da9d",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
                       "line":  59,
                       "endLine":  70,
@@ -6541,28 +6531,28 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
-                      "line":  110,
-                      "endLine":  114,
+                      "line":  217,
+                      "endLine":  220,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "b364d7f405d7cdc1c4cf33ecbc139096fa0b202461926b0f44c4d6a275104baf",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
+                      "line":  231,
+                      "endLine":  237,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
-                      "bodyHash":  "a4d394597d0b3855152df9345d0ca6569ec6fd6778ae095b757ea3d0cc36e58f",
+                      "bodyHash":  "ba86dab5e23760e00907319335029aa4fee6ba3b45933d3fac3541beac9b0508",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
-                      "line":  187,
-                      "endLine":  190,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "a77c018ef93c776f9564ca27da6980fb3656ae2d82a42b0315a32033944cc997",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
-                      "line":  199,
-                      "endLine":  202,
+                      "line":  246,
+                      "endLine":  249,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "918c35a4db8930567471610dfe15f3d93809875f1503251674d5c557d1032093",
@@ -6576,6 +6566,46 @@
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "c5c5232597325cc1628ff6fd4c4145cd5ec6ff014a7cec8fd9eb2ad30fbeea3f",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/EcsInputPort.cs",
+                      "line":  131,
+                      "endLine":  136,
+                      "exception":  "ex",
+                      "class":  "rethrow",
+                      "bodyHash":  "a601cf9279a9e3d56686d65bb573ad3b85c4dfa8b7a897c8e40859a25def044d",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
+                      "line":  119,
+                      "endLine":  124,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "43c1a16975cde72446a1f76621950054d4b60f652b185dd1b2bbaadb568011ec",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
+                      "line":  404,
+                      "endLine":  408,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "7e866ea6bfc72d0a560a70673295f1b48cb8c5e2deb9c01c790045f7c3272046",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
+                      "line":  503,
+                      "endLine":  507,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "10098149558bb5181f7c2a7c0537293432da2b16a398a8398fda2b6a00b03bdb",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -6641,8 +6671,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
-                      "line":  230,
-                      "endLine":  235,
+                      "line":  231,
+                      "endLine":  236,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "40bee8793f5ebc11d41babbc0dab24756aa4b04bc5bc741577d0a84489677540",
@@ -6651,8 +6681,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
-                      "line":  285,
-                      "endLine":  291,
+                      "line":  286,
+                      "endLine":  292,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "748abb944884ba18cc9679240306986c222570ab26912861779583b36b3012cd",
@@ -6670,32 +6700,332 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands/InitCommandExecutor.cs",
-                      "line":  44,
-                      "endLine":  48,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "91f6f302687e5e75aaa0b3f9d99ad484233b5a7d3e8a5f9d47a84a0c255b39a8",
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
+                      "line":  271,
+                      "endLine":  274,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "4bf7bb1af231a8db91595161f66af70dfedd962f2bfce551576f81e7e53a58aa",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands/InitCommandExecutor.cs",
-                      "line":  81,
-                      "endLine":  85,
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  168,
+                      "endLine":  172,
                       "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "91f6f302687e5e75aaa0b3f9d99ad484233b5a7d3e8a5f9d47a84a0c255b39a8",
+                      "class":  "degrade",
+                      "bodyHash":  "36f56d1110ca50c77d5ea5acdab969dfa8e271cc4d58db7dd5cc829995619f21",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  261,
+                      "endLine":  268,
+                      "exception":  "ex",
+                      "class":  "degrade",
+                      "bodyHash":  "c384fd8723a1b82cbc601d0c3e0094f3b57a000158360596e693d62cd1ad6a90",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  337,
+                      "endLine":  349,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "5cad0abf73b5d40955aa1ee92a73564d54db7488419922a4acc4d6032a86fd30",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands/InitCommandGate.cs",
-                      "line":  80,
-                      "endLine":  85,
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  344,
+                      "endLine":  348,
+                      "exception":  "restoreEx",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "a181703fd948f4f1006e2b61188d434a71cbcc15284a49a5c9a75422d4814872",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  376,
+                      "endLine":  379,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "29220c0f64c7fade3b6c2f354afa5f1fb276c4656fa12a35c1b7de6989341f48",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  417,
+                      "endLine":  417,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "f86890b9fb49886d56a3f7aa4566a59850a83159d146e4dac8bb4ac025a4b681",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  530,
+                      "endLine":  533,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "00162cd55becc29949e4c26e31698c41b3212e936521431ca42672275c65e682",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  556,
+                      "endLine":  559,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "ad30f99beec20c475c75e6f3576fccc5e42d7425d6d35f94fdfb11ba950e170f",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  753,
+                      "endLine":  753,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "38be9b0dd939cf9a701af4233282b42c54c156fe2dea4117e0bee8d1b99c046c",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardFlightLayer.cs",
+                      "line":  754,
+                      "endLine":  754,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "ab65f3929338f24b49c7d5697388cb9d19b8dbfc1165af10850a0a83bc298f9f",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
+                      "line":  197,
+                      "endLine":  204,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
-                      "bodyHash":  "c3d6ef4dfd8feb8654f04cbabcfb6d225106172c63e27c03534cdb89daf3da9d",
+                      "bodyHash":  "fda28da6cca0172bf0a5871f04d9c5b4d5a97c20ebad93dc19d2482731045a72",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinDecorator.cs",
+                      "line":  667,
+                      "endLine":  679,
+                      "exception":  "ex",
+                      "class":  "degrade",
+                      "bodyHash":  "cb58ff21bdd9e84e67e0e0cc7e6b654d3efd5a66c1bb40334e702f1d0d29afc4",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinDecorator.cs",
+                      "line":  692,
+                      "endLine":  701,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "5aa0bfa6e045ab46476d5b21428c1992790b865f6a43060e45dbb0332234c518",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinDoubleBuffer.cs",
+                      "line":  57,
+                      "endLine":  61,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "4bc487f6b58729888e0fa2693c6feae4420db282d626e971e0c87565a2b7b314",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinPixelProbe.cs",
+                      "line":  276,
+                      "endLine":  281,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "211f2c11d1bda97ed162e5b36e26aa5faf092e52aaf897621e2ec0d3be04013f",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinPixelProbe.cs",
+                      "line":  408,
+                      "endLine":  411,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "91fb90c5e5eebb5bfa60767061016c06d9cbd19de4f8aec230862f6be5abc336",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs",
+                      "line":  190,
+                      "endLine":  193,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "ba21aa9f5a23419555991938baf935017ec3a9cbd300b58f3ab0f1474e5fa948",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceLightPump.cs",
+                      "line":  176,
+                      "endLine":  183,
+                      "exception":  "ex",
+                      "class":  "degrade",
+                      "bodyHash":  "7db70bfde6cfbef50459077fda826c35e4110d84906495f069e1c2e9b1dca7f0",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs",
+                      "line":  211,
+                      "endLine":  213,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "24a8d73c4e3d376482e0e890cff85a1bf4f5219dce5af5ad35661cd0171e5391",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs",
+                      "line":  318,
+                      "endLine":  322,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "13b1025499019d54d5762d6da568873f0415c85b2f9c91e9c39305982eab376d",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs",
+                      "line":  329,
+                      "endLine":  333,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "d717ce9d6704036a57ed7f29b4238cbafe08af05a504769ace971b8f8b27f51e",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs",
+                      "line":  528,
+                      "endLine":  531,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "a02493d3ec8af05711bae4b308a40b84ebfb5911cf1dccc07ea5b64911a7475d",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs",
+                      "line":  532,
+                      "endLine":  536,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "1d6af5f84e995b803a9f39391c568ad036ccf69233c7979b678409e6922957cb",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceWindowBackdropSource.cs",
+                      "line":  146,
+                      "endLine":  149,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "f99c7e68cc6bc57aa75ba21a42343ca507cf4f66545d16ea0a82a233ca96d6fa",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceWindowBackdropSource.cs",
+                      "line":  278,
+                      "endLine":  282,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "0e8ca823c1ec974df3e8382ae261d4dadb0e3c15fbc0633f93e80dc23f74bc09",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsPointerSource.cs",
+                      "line":  147,
+                      "endLine":  150,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "24d053041c9751e0e6f5476627dc85e19b2daaef06711f1e1b9b053e6bce52a0",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsPointerSource.cs",
+                      "line":  217,
+                      "endLine":  221,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "e32e752622d14e0f2b3bbeba09562eb7169ebca864c9bb70969b50d823aaa022",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsPointerSource.cs",
+                      "line":  297,
+                      "endLine":  300,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "dbe22ea5a810bf2751068b8b411664f240f65726574d520274db3217b7d9d936",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsPointerSource.cs",
+                      "line":  313,
+                      "endLine":  316,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "82df4e83c96a9e2814096217dd4f936b942d1054320bb2b2a241b896c736e0a5",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsSurfacePorts.cs",
+                      "line":  174,
+                      "endLine":  179,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "245565a8b0c0aef2ff4839f067c076f2028d8d0b1bc5875a414d937402347b7d",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsSurfacePorts.cs",
+                      "line":  219,
+                      "endLine":  241,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "8dc4ff656a0b0d2e564e7ab77fcbc7ce00fe11dec9193af18dc5d50fe2210d7b",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Registration/UiCommandLibrary.cs",
+                      "line":  418,
+                      "endLine":  421,
+                      "exception":  "",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "d4ab154b53f952e39b8c232f429c105c7b046d26fb6db45cedd2da7f84663956",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -6711,8 +7041,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  236,
-                      "endLine":  236,
+                      "line":  255,
+                      "endLine":  255,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "3e13d36c292be8a9d847f03d8b273dd982fd1c8e18181e7751ddcc4fb7abb6f0",
@@ -6721,8 +7051,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  501,
-                      "endLine":  517,
+                      "line":  531,
+                      "endLine":  547,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "4bce2ec3e440c1a5d73d774b0719f3b6037a5d3c49dfc4695f883026724a0493",
@@ -6731,8 +7061,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  566,
-                      "endLine":  570,
+                      "line":  596,
+                      "endLine":  600,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "b6f379e092ab10528e6bf32837a4bfe4d3484f5057a6f4ded2a56b7c48210fad",
@@ -6741,8 +7071,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  599,
-                      "endLine":  602,
+                      "line":  629,
+                      "endLine":  632,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "2d02a141b3c8ca55092e8c90c037c214b60df426b07e90f4c35a4f5d6c58df9f",
@@ -6751,8 +7081,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  733,
-                      "endLine":  748,
+                      "line":  763,
+                      "endLine":  778,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "4c098eab09da26e5e7208bd705a5775abd22322c0eb369bc53e240e23b14194a",
@@ -6761,8 +7091,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  777,
-                      "endLine":  783,
+                      "line":  807,
+                      "endLine":  813,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "4c6fa035884351172730ae7b0c814e50ef829e4f83c173711cde2d1e2ef7f87c",
@@ -6771,8 +7101,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  794,
-                      "endLine":  800,
+                      "line":  824,
+                      "endLine":  830,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "0dc1964a852071f43a1745c4881389a94c1e280f64f3994cfb0ccd3fd21ff2cf",
@@ -6781,8 +7111,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  823,
-                      "endLine":  828,
+                      "line":  853,
+                      "endLine":  858,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "047eaaee58f27e1f474de89388ea0fc4cac01e39f1d72b687e25034080a339c0",
@@ -6791,11 +7121,21 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                      "line":  873,
-                      "endLine":  879,
+                      "line":  903,
+                      "endLine":  909,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "95a0a8fca181e366e444fbf397c845e8e9f6a695b7860542decbc0fc648561a4",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Lookup/Catalog/UiCatalogLibrary.cs",
+                      "line":  155,
+                      "endLine":  158,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "58afc4119d3217e6096648f9ba158c427e093afaf6a6bb627565a91c82e7e9be",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -6890,6 +7230,16 @@
                       "candidate":  true
                   },
                   {
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Registration/UiJsonAssistLibrary.cs",
+                      "line":  117,
+                      "endLine":  121,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "cc193f4d083871d6dc28e218a5cabc15bec2da851c63005c3f62ce6113ae5e62",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Runtime/ArtifactPublisher.cs",
                       "line":  40,
                       "endLine":  40,
@@ -6951,8 +7301,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Runtime/JobRegistry.cs",
-                      "line":  203,
-                      "endLine":  203,
+                      "line":  225,
+                      "endLine":  225,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "abc62994916bc7738cd9456aaec6df11a5105582e5a5ae146d0c86bf5c31af95",
@@ -6961,8 +7311,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Runtime/JobRegistry.cs",
-                      "line":  262,
-                      "endLine":  265,
+                      "line":  284,
+                      "endLine":  287,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "11d768cdc1361749bbf636e9a3406764631dbbbf4b2e795ba57dfda2785b06a2",
@@ -6971,8 +7321,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Runtime/JobRegistry.cs",
-                      "line":  266,
-                      "endLine":  275,
+                      "line":  288,
+                      "endLine":  297,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "d4648491328d181ab8243b0e238b72f3ac6cb888dc563c85016a6a05d6cbeaca",
@@ -6981,18 +7331,18 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Runtime/JobRegistry.cs",
-                      "line":  387,
-                      "endLine":  387,
-                      "exception":  "",
+                      "line":  431,
+                      "endLine":  435,
+                      "exception":  "ex",
                       "class":  "candidate-empty",
-                      "bodyHash":  "b65c73c15535cc6bb941a10f185a3b953c68ef79a1c829aee2980dda31e3a1a1",
+                      "bodyHash":  "5d89f4ede4ccbfb64ffb23a5c342aa7f20e4b5f2de945fc558dbadd806e2911b",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Runtime/JobRegistry.cs",
-                      "line":  412,
-                      "endLine":  412,
+                      "line":  482,
+                      "endLine":  482,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "5b65ec0878b59c4098fcf53f262e123dc7aa3916c1159b5aef80bb91657608f8",
@@ -7050,26 +7400,6 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Gate/EcsGate.cs",
-                      "line":  73,
-                      "endLine":  77,
-                      "exception":  "ex",
-                      "class":  "rethrow",
-                      "bodyHash":  "d73f0b6dbc065e842eb119e2f604d128af5d40f360dbc9bf1d16b1377600ffc7",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Gate/EcsGate.cs",
-                      "line":  225,
-                      "endLine":  230,
-                      "exception":  "",
-                      "class":  "rethrow",
-                      "bodyHash":  "5c4d5f256902c19e9f9adf269543568ca008a52a7d53e0c3290ab34f08d2df66",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Html/RegionRenderPipeline.cs",
                       "line":  180,
                       "endLine":  185,
@@ -7081,18 +7411,18 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutScheduler.cs",
-                      "line":  130,
-                      "endLine":  133,
+                      "line":  107,
+                      "endLine":  110,
                       "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "e7d386e7e91cce51fb9543e099bccd0dc3674e80c78a4e99ed52b9e0415916f1",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "cdc8478156d13b78626d01e7456732ddcf7442b0276f157bb6fed3ccb9fa0003",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutSubsystem.cs",
-                      "line":  54,
-                      "endLine":  54,
+                      "line":  55,
+                      "endLine":  55,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "9d08fd89d0b989d82750857c9c4a332bcc8e9c4847538b5ffadb2f63139b9229",
@@ -7101,8 +7431,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutSubsystem.cs",
-                      "line":  585,
-                      "endLine":  585,
+                      "line":  568,
+                      "endLine":  568,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "9e7e5a266529c8ccfb41a1c36fad2fedc7d1ef90b5afd8d22bb758fef734d982",
@@ -7120,319 +7450,19 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardDragSession.cs",
-                      "line":  271,
-                      "endLine":  274,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "4bf7bb1af231a8db91595161f66af70dfedd962f2bfce551576f81e7e53a58aa",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  167,
-                      "endLine":  171,
-                      "exception":  "ex",
-                      "class":  "degrade",
-                      "bodyHash":  "36f56d1110ca50c77d5ea5acdab969dfa8e271cc4d58db7dd5cc829995619f21",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  260,
-                      "endLine":  267,
-                      "exception":  "ex",
-                      "class":  "degrade",
-                      "bodyHash":  "c384fd8723a1b82cbc601d0c3e0094f3b57a000158360596e693d62cd1ad6a90",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  334,
-                      "endLine":  337,
+                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/FunctionExecutedRenderBridge.cs",
+                      "line":  133,
+                      "endLine":  142,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
-                      "bodyHash":  "c32edab271ccdc09b50fe658515b2238304c14d9519c8e6a7bcf1540265ad9f6",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  350,
-                      "endLine":  353,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "1a3fa107a9f14c5ad4a1dd4bd1812fb693ae6666d10568702ec86ac9a8881628",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  391,
-                      "endLine":  391,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "f86890b9fb49886d56a3f7aa4566a59850a83159d146e4dac8bb4ac025a4b681",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  507,
-                      "endLine":  510,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "00162cd55becc29949e4c26e31698c41b3212e936521431ca42672275c65e682",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  533,
-                      "endLine":  536,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "ad30f99beec20c475c75e6f3576fccc5e42d7425d6d35f94fdfb11ba950e170f",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  730,
-                      "endLine":  730,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "38be9b0dd939cf9a701af4233282b42c54c156fe2dea4117e0bee8d1b99c046c",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CardFlightLayer.cs",
-                      "line":  731,
-                      "endLine":  731,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "ab65f3929338f24b49c7d5697388cb9d19b8dbfc1165af10850a0a83bc298f9f",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/CarrierActivityClock.cs",
-                      "line":  197,
-                      "endLine":  204,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "fda28da6cca0172bf0a5871f04d9c5b4d5a97c20ebad93dc19d2482731045a72",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SkinDecorator.cs",
-                      "line":  668,
-                      "endLine":  680,
-                      "exception":  "ex",
-                      "class":  "degrade",
-                      "bodyHash":  "cb58ff21bdd9e84e67e0e0cc7e6b654d3efd5a66c1bb40334e702f1d0d29afc4",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SkinDecorator.cs",
-                      "line":  693,
-                      "endLine":  702,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "5aa0bfa6e045ab46476d5b21428c1992790b865f6a43060e45dbb0332234c518",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SkinDoubleBuffer.cs",
-                      "line":  57,
-                      "endLine":  61,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "4bc487f6b58729888e0fa2693c6feae4420db282d626e971e0c87565a2b7b314",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SkinPixelProbe.cs",
-                      "line":  276,
-                      "endLine":  281,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "211f2c11d1bda97ed162e5b36e26aa5faf092e52aaf897621e2ec0d3be04013f",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SkinPixelProbe.cs",
-                      "line":  408,
-                      "endLine":  411,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "91fb90c5e5eebb5bfa60767061016c06d9cbd19de4f8aec230862f6be5abc336",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceAppearanceSwitch.cs",
-                      "line":  190,
-                      "endLine":  193,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "ba21aa9f5a23419555991938baf935017ec3a9cbd300b58f3ab0f1474e5fa948",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceLightPump.cs",
-                      "line":  176,
-                      "endLine":  183,
-                      "exception":  "ex",
-                      "class":  "degrade",
-                      "bodyHash":  "7db70bfde6cfbef50459077fda826c35e4110d84906495f069e1c2e9b1dca7f0",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceRefreshHost.cs",
-                      "line":  183,
-                      "endLine":  185,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "24a8d73c4e3d376482e0e890cff85a1bf4f5219dce5af5ad35661cd0171e5391",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceRefreshHost.cs",
-                      "line":  290,
-                      "endLine":  294,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "13b1025499019d54d5762d6da568873f0415c85b2f9c91e9c39305982eab376d",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceRefreshHost.cs",
-                      "line":  301,
-                      "endLine":  305,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "d717ce9d6704036a57ed7f29b4238cbafe08af05a504769ace971b8f8b27f51e",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceRefreshHost.cs",
-                      "line":  500,
-                      "endLine":  503,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "a02493d3ec8af05711bae4b308a40b84ebfb5911cf1dccc07ea5b64911a7475d",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceRefreshHost.cs",
-                      "line":  504,
-                      "endLine":  508,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "1d6af5f84e995b803a9f39391c568ad036ccf69233c7979b678409e6922957cb",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceWindowBackdropSource.cs",
-                      "line":  146,
-                      "endLine":  149,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "f99c7e68cc6bc57aa75ba21a42343ca507cf4f66545d16ea0a82a233ca96d6fa",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/SurfaceWindowBackdropSource.cs",
-                      "line":  278,
-                      "endLine":  282,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "0e8ca823c1ec974df3e8382ae261d4dadb0e3c15fbc0633f93e80dc23f74bc09",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/WinFormsPointerSource.cs",
-                      "line":  147,
-                      "endLine":  150,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "24d053041c9751e0e6f5476627dc85e19b2daaef06711f1e1b9b053e6bce52a0",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/WinFormsPointerSource.cs",
-                      "line":  217,
-                      "endLine":  221,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "e32e752622d14e0f2b3bbeba09562eb7169ebca864c9bb70969b50d823aaa022",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/WinFormsPointerSource.cs",
-                      "line":  297,
-                      "endLine":  300,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "dbe22ea5a810bf2751068b8b411664f240f65726574d520274db3217b7d9d936",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/WinFormsPointerSource.cs",
-                      "line":  313,
-                      "endLine":  316,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "82df4e83c96a9e2814096217dd4f936b942d1054320bb2b2a241b896c736e0a5",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/WinFormsSurfacePorts.cs",
-                      "line":  174,
-                      "endLine":  179,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "245565a8b0c0aef2ff4839f067c076f2028d8d0b1bc5875a414d937402347b7d",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Paint/WinFormsSurfacePorts.cs",
-                      "line":  219,
-                      "endLine":  241,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "8dc4ff656a0b0d2e564e7ab77fcbc7ce00fe11dec9193af18dc5d50fe2210d7b",
+                      "bodyHash":  "5504fd75e390508ec2e39a1d249c4f6872303d328c09a02eeff6510ea6f8760a",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/FunctionExecutedRenderBridge.cs",
-                      "line":  100,
-                      "endLine":  103,
+                      "line":  171,
+                      "endLine":  174,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "f74a24a26558cfd27da39ece6fd57b636754e8c893d399965a6ba3fdee44e53f",
@@ -7490,42 +7520,12 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Catalog/UiCatalogLibrary.cs",
-                      "line":  155,
-                      "endLine":  158,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "58afc4119d3217e6096648f9ba158c427e093afaf6a6bb627565a91c82e7e9be",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
                       "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Diagnostics/FrontEndDrivenEventBindingLogger.cs",
-                      "line":  21,
-                      "endLine":  26,
+                      "line":  32,
+                      "endLine":  37,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "0f5efc4dbfba2018332e0bdfd5df68f2f38329cbfeb56836b1929eeb2dca4c88",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Registration/UiCommandLibrary.cs",
-                      "line":  418,
-                      "endLine":  421,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "d4ab154b53f952e39b8c232f429c105c7b046d26fb6db45cedd2da7f84663956",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Registration/UiJsonAssistLibrary.cs",
-                      "line":  117,
-                      "endLine":  121,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "cc193f4d083871d6dc28e218a5cabc15bec2da851c63005c3f62ce6113ae5e62",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -7991,11 +7991,11 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/LoopFoldMethod/Hosting/Spine/Pipeline/ActionPoint.cs",
-                      "line":  72,
-                      "endLine":  77,
+                      "line":  73,
+                      "endLine":  83,
                       "exception":  "",
                       "class":  "candidate-empty",
-                      "bodyHash":  "afcd5c3115fa8510236d5ab9761568c64079b933958c02e4c63c5800cd8f555c",
+                      "bodyHash":  "dde27289f912eb57812fbc84b5b5dd397b9ddec7eeaac146997fd8b900f42e40",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -8461,8 +8461,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowMethodExecutionService.cs",
-                      "line":  72,
-                      "endLine":  76,
+                      "line":  78,
+                      "endLine":  82,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "7550e8cbbbeecae9872ada830c77cf5b81b7c8cd0b7f7a81cd80036baa9d43f5",
@@ -8471,8 +8471,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowMethodExecutionService.cs",
-                      "line":  144,
-                      "endLine":  148,
+                      "line":  160,
+                      "endLine":  164,
                       "exception":  "",
                       "class":  "rethrow",
                       "bodyHash":  "734680ab0c79b180c6a31cd8f75bcadf0c08661cd47628a9579864bb386c2657",
@@ -8481,8 +8481,8 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowMethodExecutionService.cs",
-                      "line":  149,
-                      "endLine":  158,
+                      "line":  165,
+                      "endLine":  174,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "ccc25ad03b3ab038ffe772b3045770d02f6b974d5e5d17496712c9596eb0ac05",
@@ -8490,7 +8490,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Context/Models/WorkflowContext.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/Context/Models/WorkflowContext.cs",
                       "line":  57,
                       "endLine":  60,
                       "exception":  "ex",
@@ -8500,7 +8500,7 @@
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Context/Models/WorkflowContext.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/Context/Models/WorkflowContext.cs",
                       "line":  69,
                       "endLine":  69,
                       "exception":  "",
@@ -8510,9 +8510,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/NodeChainSkeleton.cs",
-                      "line":  75,
-                      "endLine":  80,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/NodeChainSkeleton.cs",
+                      "line":  83,
+                      "endLine":  88,
                       "exception":  "ex",
                       "class":  "rethrow",
                       "bodyHash":  "97dffb45583a8f15b9160302663f5aefe97d155082696e3d4f795f409648b88c",
@@ -8520,9 +8520,19 @@
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Execution/NodeExecutionStage.cs",
-                      "line":  154,
-                      "endLine":  157,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Execution/NodeExecutionStage.cs",
+                      "line":  118,
+                      "endLine":  122,
+                      "exception":  "ex",
+                      "class":  "rethrow",
+                      "bodyHash":  "1c0e03ceeb8e370fec35b0131380bcb6f5d8f7df196f4c24754858940f5b6114",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Execution/NodeExecutionStage.cs",
+                      "line":  196,
+                      "endLine":  199,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "72cdaa78dd5bc690515202445417f8fc04ec130fa11b757f5251c74d7f057c48",
@@ -8530,9 +8540,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Execution/NodeExecutionStage.cs",
-                      "line":  180,
-                      "endLine":  184,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Execution/NodeExecutionStage.cs",
+                      "line":  226,
+                      "endLine":  230,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "ac4b367cdb42659959b44de4e480a668cfd565fc5fb7b5b24c870ba1907030de",
@@ -8540,9 +8550,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Execution/NodeExecutionStage.cs",
-                      "line":  356,
-                      "endLine":  360,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Execution/NodeExecutionStage.cs",
+                      "line":  432,
+                      "endLine":  436,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "9a035c6608c533a1e6c83de3cdbde7bbb5c6abdd60dd6dbc274b8f7b62141525",
@@ -8550,17 +8560,17 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Execution/NodeExecutionStepSkeleton.cs",
-                      "line":  71,
-                      "endLine":  80,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Execution/NodeExecutionStepSkeleton.cs",
+                      "line":  72,
+                      "endLine":  82,
                       "exception":  "ex",
                       "class":  "rethrow",
-                      "bodyHash":  "4896a2861fdae4b8bd1731aa8b9da0bcbcd210593f6a0f3f4b612be0e53b3339",
+                      "bodyHash":  "1fe2a7e1c2a94ce33a6d7333bbbb4f65e37683d5986fe0d68c52029d3b0bda5f",
                       "registered":  false,
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/Graph/GraphChainUpdateStage.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/Graph/GraphChainUpdateStage.cs",
                       "line":  103,
                       "endLine":  108,
                       "exception":  "ex",
@@ -8570,7 +8580,7 @@
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/KeyMapping/KeyProcessor.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/KeyMapping/KeyProcessor.cs",
                       "line":  60,
                       "endLine":  60,
                       "exception":  "",
@@ -8580,7 +8590,7 @@
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/KeyMapping/KeyProcessor.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/KeyMapping/KeyProcessor.cs",
                       "line":  61,
                       "endLine":  64,
                       "exception":  "ex",
@@ -8590,7 +8600,7 @@
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/NodeProcess/KeyMapping/KeyProcessor.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/NodeProcess/KeyMapping/KeyProcessor.cs",
                       "line":  117,
                       "endLine":  125,
                       "exception":  "ex",
@@ -8600,7 +8610,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Orchestration/ModuleCreation/ModuleCreationServices.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/Orchestration/ModuleCreation/ModuleCreationServices.cs",
                       "line":  101,
                       "endLine":  105,
                       "exception":  "ex",
@@ -8610,7 +8620,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Orchestration/ModuleCreation/ModuleCreationServices.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/Orchestration/ModuleCreation/ModuleCreationServices.cs",
                       "line":  172,
                       "endLine":  176,
                       "exception":  "ex",
@@ -8620,9 +8630,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Orchestration/State/StageBridge.cs",
-                      "line":  75,
-                      "endLine":  78,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/Orchestration/State/StageBridge.cs",
+                      "line":  73,
+                      "endLine":  76,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "e5c77d5dacf87369e5b9c3bec796f325c71b0e15ef73572ea19183d8ea8411ac",
@@ -8630,9 +8640,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Orchestration/State/StageBridge.cs",
-                      "line":  79,
-                      "endLine":  82,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/Orchestration/State/StageBridge.cs",
+                      "line":  77,
+                      "endLine":  80,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "5b2960c63fbba27ed73e43aadcb4530f1007bb9f42198b338d8ffa07848c41b9",
@@ -8640,7 +8650,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/INodeExecutor.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/INodeExecutor.cs",
                       "line":  39,
                       "endLine":  47,
                       "exception":  "ex",
@@ -8650,7 +8660,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
                       "line":  79,
                       "endLine":  83,
                       "exception":  "",
@@ -8660,7 +8670,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
                       "line":  84,
                       "endLine":  93,
                       "exception":  "ex",
@@ -8670,37 +8680,47 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
                       "line":  147,
-                      "endLine":  152,
-                      "exception":  "",
+                      "endLine":  153,
+                      "exception":  "ex",
                       "class":  "candidate-logonly",
-                      "bodyHash":  "96d25b773d4b972e95c4b6668754e534d608488b08c61b03419908b66f83bb30",
+                      "bodyHash":  "b65d8bfe1f89781a6c25d76c0ba843e4ccc186374004756500ea1f1134faa2d2",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/FuncCallRun.cs",
-                      "line":  115,
-                      "endLine":  118,
-                      "exception":  "",
-                      "class":  "rethrow",
-                      "bodyHash":  "843fa0fef8d5f78d6ceacf2d95581d911677858b42aa66963ae00c199dd20433",
-                      "registered":  false,
-                      "candidate":  false
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/FuncCallRun.cs",
-                      "line":  119,
-                      "endLine":  122,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/WorkflowMethodExecutionWorkflow.cs",
+                      "line":  273,
+                      "endLine":  277,
                       "exception":  "ex",
                       "class":  "rethrow",
-                      "bodyHash":  "3b01be0caa3140e6818769411af3acc5a2d3f6a3afdc20cc28e4447a7ee11810",
+                      "bodyHash":  "aa659869ea6b2e8001d1d76d0a3a5b8bf73eb70ff10ef6d56a425a8b0a121440",
                       "registered":  false,
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/WorkflowBuilder.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/Execution/FuncCallRun.cs",
+                      "line":  127,
+                      "endLine":  130,
+                      "exception":  "",
+                      "class":  "rethrow",
+                      "bodyHash":  "7eba6ffe9bf65bb7097b73fb508e98897c7c0e1488461e77c998d17ea4744e85",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/Execution/FuncCallRun.cs",
+                      "line":  131,
+                      "endLine":  137,
+                      "exception":  "ex",
+                      "class":  "rethrow",
+                      "bodyHash":  "e0af930699ac7a3ac1ef9e3670864ffb3b6fefdc2d7f890a12e79356c784692f",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/Execution/WorkflowBuilder.cs",
                       "line":  132,
                       "endLine":  136,
                       "exception":  "ex",
@@ -8710,39 +8730,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/Builders/WorkflowTools.cs",
-                      "line":  54,
-                      "endLine":  57,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "1560a56fa760c933a2a28e8743c890a8086c16ebb9b1e6067292175d935cdf69",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/Engine/ExecutionManager.cs",
-                      "line":  47,
-                      "endLine":  54,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "89d8952953485d6a1a7bb485b0ff1b3a663e1ca0f8c94e767dd6a7848fae07ca",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/Engine/ExecutionManager.cs",
-                      "line":  70,
-                      "endLine":  77,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "4ecd86220f07e3a23dc117d2d601b8ec31b3c6e511a99c65660916589f11f1a0",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/Session/ExecutionSession.cs",
-                      "line":  125,
-                      "endLine":  125,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/Execution/Session/ExecutionSession.cs",
+                      "line":  189,
+                      "endLine":  189,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "7204b861aac4a169e893e1bb6f09a28918e9060bfcee677bceff566bd63416ad",
@@ -8750,9 +8740,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/Session/ExecutionSession.cs",
-                      "line":  126,
-                      "endLine":  126,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/Execution/Session/ExecutionSession.cs",
+                      "line":  190,
+                      "endLine":  190,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "c9f49fe559662fc5567486549aacb376c39eb49a314d42e4c3b8e2c2366ad6d5",
@@ -8760,9 +8750,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/Execution/Session/ExecutionSession.cs",
-                      "line":  127,
-                      "endLine":  127,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/Execution/Session/ExecutionSession.cs",
+                      "line":  191,
+                      "endLine":  191,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "4e11405289b4dd1b174c49749f5fe75462d81edf0c9f4c054f3d8d4cb958406f",
@@ -8770,7 +8760,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/FunctionExecutionFramework/FunctionExecutionFrameworkExtensions.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/FunctionExecutionFramework/FunctionExecutionFrameworkExtensions.cs",
                       "line":  68,
                       "endLine":  71,
                       "exception":  "ex",
@@ -8780,7 +8770,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkflowExecution/FunctionExecutionFramework/ExecutionPipeline/ExecutionPipelineRunner.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkflowExecution/FunctionExecutionFramework/ExecutionPipeline/ExecutionPipelineRunner.cs",
                       "line":  68,
                       "endLine":  71,
                       "exception":  "",
@@ -8790,9 +8780,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkFlowPipeline/Pipeline/PipelineSession.cs",
-                      "line":  91,
-                      "endLine":  99,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkFlowPipeline/Pipeline/PipelineSession.cs",
+                      "line":  90,
+                      "endLine":  98,
                       "exception":  "",
                       "class":  "candidate-logonly",
                       "bodyHash":  "8faec7489234216ad961dee33c555f31634ac7c7caa1ff6f1d0f836d62641cb8",
@@ -8800,9 +8790,9 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/WorkFlowPipeline/Pipeline/PipelineSession.cs",
-                      "line":  100,
-                      "endLine":  109,
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Core/WorkFlowPipeline/Pipeline/PipelineSession.cs",
+                      "line":  99,
+                      "endLine":  108,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "51b5fd6ccc1edcef9b267a555dc517f79ac4641537b610be6f9a1681bd66783f",
@@ -8810,7 +8800,17 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Output/Stages/OutputWriteStage.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Data/Output/Stages/OutputStageBase.cs",
+                      "line":  49,
+                      "endLine":  54,
+                      "exception":  "ex",
+                      "class":  "rethrow",
+                      "bodyHash":  "5d8f95420ed80fe2195dab454d0149680ad84cf7a9d7648cd8d8a8b7bf2ebb57",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Data/Output/Stages/OutputWriteStage.cs",
                       "line":  44,
                       "endLine":  53,
                       "exception":  "ex",
@@ -8820,7 +8820,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Output/Stages/RollbackStage.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Data/Output/Stages/RollbackStage.cs",
                       "line":  47,
                       "endLine":  53,
                       "exception":  "ex",
@@ -8830,7 +8830,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Output/Stages/SnapshotStage.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Data/Output/Stages/SnapshotStage.cs",
                       "line":  29,
                       "endLine":  34,
                       "exception":  "ex",
@@ -8840,7 +8840,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Output/Strategies/SelectedItemReadStrategy.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Data/Output/Strategies/SelectedItemReadStrategy.cs",
                       "line":  28,
                       "endLine":  31,
                       "exception":  "",
@@ -8850,17 +8850,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Parameters/ParameterTypeConverter.cs",
-                      "line":  54,
-                      "endLine":  59,
-                      "exception":  "ex",
-                      "class":  "candidate-logonly",
-                      "bodyHash":  "33fc4095c9e53a185f8927e339a50dc592783db09341518546e2e9bbc2d96f8b",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Adapters/WinFormsThreadDispatcher.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Adapters/WinFormsThreadDispatcher.cs",
                       "line":  27,
                       "endLine":  30,
                       "exception":  "",
@@ -8870,47 +8860,47 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Adapters/WinFormsThreadDispatcher.cs",
-                      "line":  62,
-                      "endLine":  66,
-                      "exception":  "",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Adapters/WinFormsThreadDispatcher.cs",
+                      "line":  72,
+                      "endLine":  77,
+                      "exception":  "ex",
                       "class":  "rethrow",
-                      "bodyHash":  "c2a2dbd4aecca0fab7d96bec889457b137824996aba117506b3530d1cd963e8d",
+                      "bodyHash":  "9771a049d486caa2cb35989c1adf8fc5190d4aa538a6ea43c169f9cc27e2b660",
                       "registered":  false,
                       "candidate":  false
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Adapters/WinFormsThreadDispatcher.cs",
-                      "line":  69,
-                      "endLine":  73,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "9881e03cf3b43440262bbf622ed41f03ff1cbc648e18dc204264554683c05fb5",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Adapters/WinFormsThreadDispatcher.cs",
+                      "line":  80,
+                      "endLine":  86,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "e1aa667807d82117c32498d9fe166f94e95330d442d0fdc6d6cc2ed6a6be004d",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Adapters/WinFormsThreadDispatcher.cs",
-                      "line":  86,
-                      "endLine":  89,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "d8b6c5c0d2153a62e2a3b573c968d2a6000db4adca97702adcad4ffa415b5945",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Adapters/WinFormsThreadDispatcher.cs",
+                      "line":  109,
+                      "endLine":  115,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "32bb55e9a9100d3e50297933aaf39da2456af591527412214fde5b71d14e252c",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Adapters/WinFormsThreadDispatcher.cs",
-                      "line":  102,
-                      "endLine":  105,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "d8b6c5c0d2153a62e2a3b573c968d2a6000db4adca97702adcad4ffa415b5945",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Adapters/WinFormsThreadDispatcher.cs",
+                      "line":  138,
+                      "endLine":  144,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "672ec5143362c1df5cd741850ee9c7cf0be44e725310e120cf58dd4b47ebde97",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Infrastructure/WorkflowLogger.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Infrastructure/WorkflowLogger.cs",
                       "line":  32,
                       "endLine":  36,
                       "exception":  "ex",
@@ -8920,7 +8910,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Infrastructure/WorkflowLogger.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Infrastructure/WorkflowLogger.cs",
                       "line":  47,
                       "endLine":  51,
                       "exception":  "ex",
@@ -8930,7 +8920,7 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Infrastructure/WorkflowLogger.cs",
+                      "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Support/Infrastructure/WorkflowLogger.cs",
                       "line":  62,
                       "endLine":  65,
                       "exception":  "ex",
@@ -15471,11 +15461,21 @@
                   },
                   {
                       "file":  "Frame/CsharpPrj/Share/Orchestration/TaskStatusPool/Loops/SnapshotDrivenLoopEngine.cs",
-                      "line":  147,
+                      "line":  146,
                       "endLine":  153,
                       "exception":  "",
                       "class":  "candidate-empty",
-                      "bodyHash":  "3c2371bc8ba3f62be0bfb4a1d762d4ec0ce2cb2306ac41bad669b9c3351ae80d",
+                      "bodyHash":  "21c76b2b3fbda116c75566d02b13b85e851f427f6d29e93a4fb1fb817f3150b4",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Frame/CsharpPrj/Share/Orchestration/TaskStatusPool/Loops/SnapshotDrivenLoopEngine.cs",
+                      "line":  154,
+                      "endLine":  165,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "5d3f4411c730d7f8619c963590b0a40544d835b42e5914a7e3ca54a383d65800",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -17101,8 +17101,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Contract/Llm/LocalLlmClient.cs",
-                      "line":  292,
-                      "endLine":  296,
+                      "line":  294,
+                      "endLine":  298,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "252b36b716025ac40eed2d53e8519bd9d3c7aeb5995f9687eeed5bb8c05cd460",
@@ -17501,8 +17501,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  128,
-                      "endLine":  139,
+                      "line":  132,
+                      "endLine":  143,
                       "exception":  "",
                       "class":  "rethrow",
                       "bodyHash":  "acd5d1d88ba81f5e37209e0f8a46d8156334654c17d8b9a18fb43ffd388830a5",
@@ -17511,8 +17511,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  166,
-                      "endLine":  166,
+                      "line":  170,
+                      "endLine":  170,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "8a890405567cc57643159b5bb3406f47c9f3c0b32befc817bcbd419f74d9f55e",
@@ -17521,8 +17521,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  193,
-                      "endLine":  196,
+                      "line":  235,
+                      "endLine":  238,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "767e3ce8f1414a05a49bd67ac80d3a743ac41f93de0d67c627abedf3f3c33215",
@@ -17531,28 +17531,38 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  202,
-                      "endLine":  202,
+                      "line":  253,
+                      "endLine":  257,
                       "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "7ee6f2d68da7e8016c13f3df748b5f9d6ad05c66ede78cc9d479c251d3cf3e6e",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "53b66c6ab8b6a211486826c46ea539261144fb82438970b14780b90de61cddc6",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  203,
-                      "endLine":  203,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "0d484dab8044f45f9b74549c92ad452a5524078ddee077afc54a991a336112f1",
+                      "line":  258,
+                      "endLine":  283,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "4446a37de8db282db2aeb15ebea0a5e1a13d2c01019d86ed0b0a81ca14233aac",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  220,
-                      "endLine":  223,
+                      "line":  274,
+                      "endLine":  282,
+                      "exception":  "writeEx",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "08391764e28651cd0b5279d4e4e719ac2d7e807e45c66358c42d449a45b83b0f",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
+                      "line":  300,
+                      "endLine":  303,
                       "exception":  "",
                       "class":  "rethrow",
                       "bodyHash":  "33952f7831bf0ceef13f36462f8254de700d2cd44d48579f7f0a7c4a9dfc62de",
@@ -17561,8 +17571,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  224,
-                      "endLine":  231,
+                      "line":  304,
+                      "endLine":  311,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "7d51d53f6d3b389002e8612a5075c986ac010bceee16246e245b8c32d2196ff8",
@@ -17571,8 +17581,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  259,
-                      "endLine":  267,
+                      "line":  339,
+                      "endLine":  347,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "5d333641b9ca4afc5600808e85be188936ee7c0534aa38a7d8a2b6fa82cea9ee",
@@ -17581,8 +17591,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/DataStream/ReactiveTrigger.cs",
-                      "line":  282,
-                      "endLine":  285,
+                      "line":  362,
+                      "endLine":  365,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "afe6bc40fed0732fe6932bddf32b00e64f0215140a94b8d952c3019abe23a222",
@@ -18011,8 +18021,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Engine/Signal/SkConversationFoldOperator.cs",
-                      "line":  417,
-                      "endLine":  417,
+                      "line":  513,
+                      "endLine":  513,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "2d0b4bd91b23f42204c77a40313a747bb28cd3cb5bde3ba4b61e9b4efc752db4",
@@ -18121,8 +18131,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Engine/TaskPool/FanoutGate.cs",
-                      "line":  102,
-                      "endLine":  106,
+                      "line":  106,
+                      "endLine":  110,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "c9edd02a89280889e6d79d615f6332962386ffc24645ddcb68ea71d1c7b92b7e",
@@ -18191,11 +18201,11 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Entry/NodeDeleteService.cs",
-                      "line":  48,
-                      "endLine":  51,
+                      "line":  51,
+                      "endLine":  54,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
-                      "bodyHash":  "c25ed3df4eb38016b3193f7c0060a5c879b93182eb975d188097931affa112f1",
+                      "bodyHash":  "2fc27dc5e07ed0d64097957a4e2dbd20386d9eea267a46b5697735e4f4570edd",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -18341,18 +18351,28 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/LlmToolExecutor.cs",
-                      "line":  136,
-                      "endLine":  139,
+                      "line":  140,
+                      "endLine":  145,
+                      "exception":  "",
+                      "class":  "rethrow",
+                      "bodyHash":  "640b1f8edb46e45e40583230b931eb1c8692705090dece9e7b3f28dfa1e8b4de",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/LlmToolExecutor.cs",
+                      "line":  146,
+                      "endLine":  150,
                       "exception":  "",
                       "class":  "candidate-empty",
-                      "bodyHash":  "351af11bade111e042ddd9148d97405df86cc8aeb8706e66a2f2e8f2c7576b71",
+                      "bodyHash":  "62d35524cb57e0df255d3c9dc7326efe05d55d4c5b0d6ebc5472119424fc99fd",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/LlmToolExecutor.cs",
-                      "line":  140,
-                      "endLine":  143,
+                      "line":  151,
+                      "endLine":  154,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "9489343260c92212d81f133c691bc1009e314285288dbbca07fc18a519732e89",
@@ -18361,8 +18381,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/LlmToolRegistry.cs",
-                      "line":  131,
-                      "endLine":  135,
+                      "line":  133,
+                      "endLine":  137,
                       "exception":  "",
                       "class":  "rethrow",
                       "bodyHash":  "3404410bb694bc955cb2b1b7a1335c5c5623d9b97262c58d8ca30ee591fdab60",
@@ -18371,8 +18391,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/LlmToolRegistry.cs",
-                      "line":  136,
-                      "endLine":  139,
+                      "line":  138,
+                      "endLine":  141,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "bb2614e80e1f467141b0a266d50ce879eec3207ebcd8bbba5327c04f03ef6cdd",
@@ -18380,22 +18400,12 @@
                       "candidate":  true
                   },
                   {
-                      "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/LlmToolRegistry.cs",
-                      "line":  165,
-                      "endLine":  168,
-                      "exception":  "ex",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "dcbe5287ca14349bf7b8b9d76cca3844f103b4205f18bf6f070285e2931085fe",
-                      "registered":  false,
-                      "candidate":  true
-                  },
-                  {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Operation/Tool/ToolFaceHost.cs",
-                      "line":  106,
-                      "endLine":  111,
+                      "line":  103,
+                      "endLine":  107,
                       "exception":  "",
                       "class":  "candidate-empty",
-                      "bodyHash":  "4e0f5a3f7e57839384cf4539d3fcdf881d297477614151ce9707fb5d4d312abf",
+                      "bodyHash":  "35d644bac77d0a8e238a783c1ab45c0581e8f4203497da6fd0fb3ed01895413f",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -18671,18 +18681,18 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Runtime/State/Loops/AgentLoopFunction.cs",
-                      "line":  51,
-                      "endLine":  51,
+                      "line":  57,
+                      "endLine":  57,
                       "exception":  "",
                       "class":  "candidate-empty",
-                      "bodyHash":  "e8266e8f8881638889832c02637a21e8c753d820cbb591dfc406c144f81796ce",
+                      "bodyHash":  "6734fe697fa6bb1a9d204e3ebfd77442ca431e9ccf8ac3147913c2c694a143e4",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Core/Runtime/State/Loops/AgentLoopFunction.cs",
-                      "line":  67,
-                      "endLine":  67,
+                      "line":  77,
+                      "endLine":  77,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "e8266e8f8881638889832c02637a21e8c753d820cbb591dfc406c144f81796ce",
@@ -19071,13 +19081,13 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Leveling/AgentLevelingRuntime.cs",
-                      "line":  234,
-                      "endLine":  242,
+                      "line":  249,
+                      "endLine":  258,
                       "exception":  "ex",
-                      "class":  "rethrow",
-                      "bodyHash":  "56cc9cd81ff305a1e5f6fc0c1724f5981b74bde165e1b94f95ac4b108a99962b",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "796504e9620b772b8f9888364732b19249d1a1ece5d132bd3b57c6e48a31ca04",
                       "registered":  false,
-                      "candidate":  false
+                      "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Llm/LlmJsonLeg.cs",
@@ -19211,8 +19221,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/AgentStorageBundle.cs",
-                      "line":  177,
-                      "endLine":  181,
+                      "line":  189,
+                      "endLine":  193,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "b055f8aeee62f319c2af542f5b5e86db08d2be00c12f001f5f144933467e5c09",
@@ -19221,8 +19231,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/AgentStorageBundle.cs",
-                      "line":  437,
-                      "endLine":  440,
+                      "line":  449,
+                      "endLine":  452,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "93e69cc7928bddb03809ef61a4852536001f5ab336d3f692d43719ba5cc2200d",
@@ -19281,8 +19291,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/StorageConsistencyHook.cs",
-                      "line":  63,
-                      "endLine":  67,
+                      "line":  70,
+                      "endLine":  74,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "04053fa8dafb5ce171b9032e1bc4f82d739a685b0679ec7811a5da013c633963",
@@ -19291,11 +19301,21 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/StorageConsistencyHook.cs",
-                      "line":  107,
-                      "endLine":  111,
+                      "line":  156,
+                      "endLine":  161,
                       "exception":  "ex",
                       "class":  "candidate-empty",
-                      "bodyHash":  "4752ef2165457be43be5a9c0fddb59aefb8aadfa1056ab57ce45ffdd6b1f9a3c",
+                      "bodyHash":  "61573f5a8af4cae4e5a39ad7dc35610daa4dfc6063626a0e067b6161df9a09b1",
+                      "registered":  false,
+                      "candidate":  true
+                  },
+                  {
+                      "file":  "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/StorageConsistencyHook.cs",
+                      "line":  162,
+                      "endLine":  175,
+                      "exception":  "ex",
+                      "class":  "candidate-empty",
+                      "bodyHash":  "99e10c0cf285daf083d8274093e8e8e65416fcc05a1a77e0a7cc5c47b15ddc4e",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -19521,8 +19541,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/AgentMcpLoopback.cs",
-                      "line":  189,
-                      "endLine":  189,
+                      "line":  194,
+                      "endLine":  194,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "f0fbb1e5a58bdd826a21bdeb22d5b5886199df2db0d2cac14eccdb37a11f50bc",
@@ -19921,8 +19941,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/DeclarationEditMcpTools.cs",
-                      "line":  76,
-                      "endLine":  76,
+                      "line":  81,
+                      "endLine":  81,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "14c5f670ff03febe22772aca39acdccb72b45c8edbf9092820c9c8cb789cfee1",
@@ -19931,8 +19951,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/DeclarationEditMcpTools.cs",
-                      "line":  139,
-                      "endLine":  139,
+                      "line":  144,
+                      "endLine":  144,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "5f6ec13e32b7309270b5aa14baf220a1f70445516bce81786e4bcd9d765f40cc",
@@ -19941,8 +19961,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/DeclarationEditMcpTools.cs",
-                      "line":  147,
-                      "endLine":  147,
+                      "line":  152,
+                      "endLine":  152,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "860b1ab3bb3ca8c5099d8d843891b82bf42e1891a953fa7e8276f87dba3105d2",
@@ -19951,8 +19971,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/DeclarationEditMcpTools.cs",
-                      "line":  155,
-                      "endLine":  155,
+                      "line":  160,
+                      "endLine":  160,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "860b1ab3bb3ca8c5099d8d843891b82bf42e1891a953fa7e8276f87dba3105d2",
@@ -19961,8 +19981,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/DeclarationEditMcpTools.cs",
-                      "line":  183,
-                      "endLine":  183,
+                      "line":  188,
+                      "endLine":  188,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "140bd00d8206e815cf6fd1ce969e7cb6678f8e06678532bca8d2752bd7a53fef",
@@ -19971,8 +19991,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/GraphTaskTools.cs",
-                      "line":  103,
-                      "endLine":  103,
+                      "line":  108,
+                      "endLine":  108,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "14c5f670ff03febe22772aca39acdccb72b45c8edbf9092820c9c8cb789cfee1",
@@ -19981,8 +20001,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/GraphTaskTools.cs",
-                      "line":  122,
-                      "endLine":  125,
+                      "line":  127,
+                      "endLine":  130,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "21fd9ae3895b5690878185ee4f837a384706033942d8a647d73f944a8cdb8600",
@@ -19991,8 +20011,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/GraphTaskTools.cs",
-                      "line":  158,
-                      "endLine":  161,
+                      "line":  163,
+                      "endLine":  166,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "78e6d515d1994d9342c7fa081fc91803da9f9ea425c57bf845f8e94433ce9377",
@@ -20001,8 +20021,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/GraphTaskTools.cs",
-                      "line":  210,
-                      "endLine":  213,
+                      "line":  215,
+                      "endLine":  218,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "5ea2bffb6479cf1e1cd1b73911d86597a03e8723e1a2fa52ae2a4aa3dd7d0120",
@@ -20011,8 +20031,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  86,
-                      "endLine":  86,
+                      "line":  91,
+                      "endLine":  91,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "14c5f670ff03febe22772aca39acdccb72b45c8edbf9092820c9c8cb789cfee1",
@@ -20021,8 +20041,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  101,
-                      "endLine":  101,
+                      "line":  106,
+                      "endLine":  106,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "273abb450103574b2d84c8f5c9e710fbd7c42e6c04727471e2a9818d3ef9f6ce",
@@ -20031,8 +20051,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  131,
-                      "endLine":  131,
+                      "line":  136,
+                      "endLine":  136,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "717616195c6b1ddd8b620f19a857b49c837236d37232d20daba819fb782e37dc",
@@ -20041,8 +20061,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  193,
-                      "endLine":  193,
+                      "line":  198,
+                      "endLine":  198,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "fe59f4d0b91d8259ce0b54057e2dc53ff94e06bea3651988492b2daa5e8b582e",
@@ -20051,8 +20071,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  219,
-                      "endLine":  222,
+                      "line":  224,
+                      "endLine":  227,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "78f7b0bbefabbef3c803b51f4d1ba0de7306cbb0f3e4ecba554ac6c14e9d6063",
@@ -20061,8 +20081,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  342,
-                      "endLine":  342,
+                      "line":  347,
+                      "endLine":  347,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "140bd00d8206e815cf6fd1ce969e7cb6678f8e06678532bca8d2752bd7a53fef",
@@ -20071,8 +20091,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tools/LocalDbMcpTools.cs",
-                      "line":  354,
-                      "endLine":  354,
+                      "line":  359,
+                      "endLine":  359,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "14dc6642e3bab45aa3e3fd0ad0dfa194f4ef4fa46abce5cc15b385b4143a2c80",
@@ -20101,21 +20121,31 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tracks/AgentEntryForward.cs",
-                      "line":  40,
-                      "endLine":  40,
+                      "line":  42,
+                      "endLine":  45,
                       "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "9ddb42de2b95ecb873af1d67249dd20bd979ca5d94e1f9930ef41b412b1ae9d1",
+                      "class":  "rethrow",
+                      "bodyHash":  "5a8c78b78144ffc66425681a875f90ed853264671ba33ee5b2609a458c37f5fb",
+                      "registered":  false,
+                      "candidate":  false
+                  },
+                  {
+                      "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tracks/AgentEntryForward.cs",
+                      "line":  46,
+                      "endLine":  57,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "2b46022d1b3243d539070bb7a602a5cfe543bf011f59a805f27b7e93c622270b",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.McpRegistryHost/Tracks/AgentEntryForward.cs",
-                      "line":  44,
-                      "endLine":  44,
-                      "exception":  "",
-                      "class":  "candidate-empty",
-                      "bodyHash":  "9ddb42de2b95ecb873af1d67249dd20bd979ca5d94e1f9930ef41b412b1ae9d1",
+                      "line":  64,
+                      "endLine":  76,
+                      "exception":  "ex",
+                      "class":  "candidate-logonly",
+                      "bodyHash":  "da9546484e006fee981506a460017d7a20304d0d3f083aa42935d517b08deefa",
                       "registered":  false,
                       "candidate":  true
                   },
@@ -21951,8 +21981,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/Framework/Messaging/MessageBusCatalog.cs",
-                      "line":  47,
-                      "endLine":  51,
+                      "line":  50,
+                      "endLine":  54,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "fd988d68a9dcfcf1d1042e247be688cfc3be9bf20952154e51c3a60eabea23f1",
@@ -21961,8 +21991,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/Framework/Messaging/MessageBusCatalog.cs",
-                      "line":  118,
-                      "endLine":  122,
+                      "line":  121,
+                      "endLine":  125,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "db6260c621fb648407fc16a3a11a2665dfa73bb471c4fa4247f10be044d4d944",
@@ -22871,8 +22901,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Runtime/TaskAwaitAdapter.cs",
-                      "line":  185,
-                      "endLine":  193,
+                      "line":  184,
+                      "endLine":  192,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "f23312afca9b2c5a114ed7e68a5f6ef9352b3a5684b87bcabe79794a90596c56",
@@ -22881,8 +22911,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Runtime/TaskAwaitAdapter.cs",
-                      "line":  194,
-                      "endLine":  205,
+                      "line":  193,
+                      "endLine":  204,
                       "exception":  "",
                       "class":  "rethrow",
                       "bodyHash":  "cada272f10ea5c88f8944c0d99d7ed7094a6a9c557636263d0639c8349a77f38",
@@ -22891,8 +22921,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Runtime/TaskAwaitAdapter.cs",
-                      "line":  206,
-                      "endLine":  218,
+                      "line":  205,
+                      "endLine":  217,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
                       "bodyHash":  "8d085eac323e8002b62900e4bd4aac7f7b73ef2f127fc9e818a4fe5b76627bc8",
@@ -22901,18 +22931,18 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Runtime/TaskAwaitAdapter.cs",
-                      "line":  392,
-                      "endLine":  404,
+                      "line":  390,
+                      "endLine":  401,
                       "exception":  "ex",
                       "class":  "candidate-logonly",
-                      "bodyHash":  "9c57953dc83569be4b8b37ba595d7f5a4e554cd4fe397b5d10e7b982fccd4df4",
+                      "bodyHash":  "add974b4581dc4c115224622ce9f3e901ee017693ed7e67df5401836303413e1",
                       "registered":  false,
                       "candidate":  true
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Runtime/TaskAwaitAdapter.cs",
-                      "line":  415,
-                      "endLine":  418,
+                      "line":  412,
+                      "endLine":  415,
                       "exception":  "",
                       "class":  "candidate-empty",
                       "bodyHash":  "5fc86cdb259889b1f16806ab4ff4b284dfba68f964145e40fd33c4c560dad88a",
@@ -23651,8 +23681,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-                      "line":  572,
-                      "endLine":  575,
+                      "line":  575,
+                      "endLine":  578,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "8b20457bf7c26b8636ced5d4c9849435398770d09c18d97c140db11c152acbf4",
@@ -23661,8 +23691,8 @@
                   },
                   {
                       "file":  "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-                      "line":  594,
-                      "endLine":  597,
+                      "line":  597,
+                      "endLine":  600,
                       "exception":  "ex",
                       "class":  "candidate-empty",
                       "bodyHash":  "7e8e4a4d1294c69fa4804e6d1f69443eb88cfaa8f8cbb9b4f3c90801fefddd12",

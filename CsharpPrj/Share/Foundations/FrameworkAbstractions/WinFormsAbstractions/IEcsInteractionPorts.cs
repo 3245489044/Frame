@@ -68,6 +68,12 @@ public enum EventDispatchOutcome
     /// <summary>实体存在但无匹配事件绑定（无绑定组件或绑定事件名不匹配）。</summary>
     NoBinding,
 
+    /// <summary>
+    /// 绑定命中但**参数无法解析**（未知 sourceType / 声明的源控件不存在 / 必填无值）：
+    /// 函数不会被调用，命令层据此判红——不再用 DefaultValue/空串把缺失参数填平。
+    /// </summary>
+    ParameterFault,
+
     /// <summary>已入队但因分发重入由外层分发循环消费，同步无法确知该事件结果。</summary>
     Dispatching,
 
@@ -105,6 +111,12 @@ public enum EventFunctionResultKind
     /// <summary>调用完成但输出回写失败（写回阶段框架错，不与函数错混同）。</summary>
     OutputWriteFault,
 
+    /// <summary>
+    /// 输出未在封送预算内落地（启动推进期 UI 泵被长阻塞占用）：这是**已接受的延迟**，不是成功。
+    /// 独立成第三态，让命令层显式选择「接受延迟」或「判红」，而不是把它折成 Succeeded。
+    /// </summary>
+    OutputDeferred,
+
     /// <summary>完成信号未落定 → 框架缺陷（明确可判）。</summary>
     SignalLost
 }
@@ -117,6 +129,10 @@ public sealed record EventFunctionOutcome(bool Succeeded, EventFunctionResultKin
 {
     public static EventFunctionOutcome Success()
         => new(true, EventFunctionResultKind.Succeeded, null);
+
+    /// <summary>输出未落地（延迟已接受，但不是成功）：调用方必须显式处理该第三态。</summary>
+    public static EventFunctionOutcome Deferred(string? error)
+        => new(false, EventFunctionResultKind.OutputDeferred, error);
 }
 
 /// <summary>

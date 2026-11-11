@@ -161,7 +161,9 @@ public sealed class HtmlBridgeLibrary
     {
         // 交互入口自愈（B）：控件实例可能因配置重载/作用域重建被更换——先按「装配身份」校验并重挂，
         // 否则事件产出无法落地（旧运行时把写回/计划执行器留在旧实例上）。
-        await EnsureHtmlUiAttachedAsync().ConfigureAwait(false);
+        // 装配失败是一等状态：绝不能在旧 runtime 上继续分发（否则表现为「点击静默无效」且无日志）。
+        var attach = await _attach.EnsureAttachedReportAsync().ConfigureAwait(false);
+        if (attach.IsFailure) return attach.Text;
         var runtime = _backend.HtmlUi;
         if (runtime is null) return HtmlUiNotAttached;
         try
@@ -178,8 +180,9 @@ public sealed class HtmlBridgeLibrary
     /// <see cref="HtmlScriptBridge.ParseCommands"/>（单一真源，不在插件侧私有实现）。</summary>
     public async Task<string> HtmlScriptAsync(string scriptJson)
     {
-        // 交互入口自愈（B），语义同 HtmlEventDispatchAsync。
-        await EnsureHtmlUiAttachedAsync().ConfigureAwait(false);
+        // 交互入口自愈（B），语义同 HtmlEventDispatchAsync：装配失败时不得在旧 runtime 上继续分发。
+        var attach = await _attach.EnsureAttachedReportAsync().ConfigureAwait(false);
+        if (attach.IsFailure) return attach.Text;
         var runtime = _backend.HtmlUi;
         if (runtime is null) return HtmlUiNotAttached;
         try

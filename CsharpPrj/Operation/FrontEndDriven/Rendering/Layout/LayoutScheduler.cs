@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,24 @@ using TConfig.Abstractions;
 namespace FrontEndDriven.ControlRender.Layout;
 
 /// <summary>
+/// 单次布局 work 的结果：失败是**返回值**而不是逃逸异常——<c>default</c> 表示成功（无失败原因），
+/// 不存在「失败但没有原因」的表示，从类型上杜绝把异常吞成「无事发生」。
+/// </summary>
+public readonly struct LayoutWorkResult
+{
+    private LayoutWorkResult(Exception cause) => Failure = cause;
+
+    public Exception? Failure { get; }
+
+    public bool Succeeded => Failure is null;
+
+    public static LayoutWorkResult Completed => default;
+
+    public static LayoutWorkResult Failed(Exception cause) =>
+        new(cause ?? throw new ArgumentNullException(nameof(cause)));
+}
+
+/// <summary>
 /// 布局反应式调度器（LayoutScheduler）：以 scope 为键的 latest-wins 合并调度，UI 线程单消费者。
 /// 收敛 RenderRequestQueue 的 scope+version 去重模式：同 scope 尺寸变化风暴合并为最终一次重算，
 /// 期间新事件仅更新版本号（旧版本消费时经 TryConsumeIfLatest 判定过期而丢弃）。
@@ -19,8 +38,15 @@ namespace FrontEndDriven.ControlRender.Layout;
 public sealed class LayoutScheduler
 {
     private readonly Func<IUIDispatcher?> _dispatcherResolver;
-    private readonly Action<string> _work;
+    private readonly Func<string, LayoutWorkResult> _work;
     private readonly VersionedKeyedQueue<string, string> _pending = new(StringComparer.OrdinalIgnoreCase);
+
+    // work 失败按 scope 独立计费（ConvergenceController 只统计「排空预算」这一维度，不能混用）：
+    //   连续失败 ≤ DrainBudget → 记录 + 重新入队重试；超限 → 终态隔离（移出待办 + 上报收敛机 + 日志），
+    // 因此坏 scope 不会「抛一次异常就永久停更」，也不会无限空转。
+    private readonly ConcurrentDictionary<string, int> _workFailures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _isolated = new(StringComparer.OrdinalIgnoreCase);
+    private long _workFailureCount;
 
     // 预算耗尽重排判定（由 LayoutSubsystem 收敛状态机注入）：仅 Retrying 可重试，Blocked/Converged/Abandoned 不重排。
     // null（测试态独立构造）→ 一律视为可重试（默认 true），保留「不静默滞留」护栏。
@@ -50,6 +76,15 @@ public sealed class LayoutScheduler
         Action<string> work,
         Func<string, bool>? shouldRetry = null,
         Action<string>? onBudgetExhausted = null)
+        : this(dispatcherResolver, WrapAction(work), shouldRetry, onBudgetExhausted)
+    {
+    }
+
+    public LayoutScheduler(
+        Func<IUIDispatcher?> dispatcherResolver,
+        Func<string, LayoutWorkResult> work,
+        Func<string, bool>? shouldRetry = null,
+        Action<string>? onBudgetExhausted = null)
     {
         _dispatcherResolver = dispatcherResolver ?? throw new ArgumentNullException(nameof(dispatcherResolver));
         _work = work ?? throw new ArgumentNullException(nameof(work));
@@ -57,14 +92,46 @@ public sealed class LayoutScheduler
         _onBudgetExhausted = onBudgetExhausted;
     }
 
+    /// <summary>旧 <see cref="Action{T}"/> 形态适配：把逃逸异常在边界上转成 <see cref="LayoutWorkResult"/>，
+    /// 使调度器的失败处理始终是「读返回值」这一条路径（不再依赖就地 try/catch 吞掉）。</summary>
+    private static Func<string, LayoutWorkResult> WrapAction(Action<string> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return scope =>
+        {
+            try
+            {
+                work(scope);
+                return LayoutWorkResult.Completed;
+            }
+            catch (Exception ex)
+            {
+                return LayoutWorkResult.Failed(ex);
+            }
+        };
+    }
+
     /// <summary>待重算作用域数（诊断用）。</summary>
     public int PendingScopeCount => _pending.Count;
+
+    /// <summary>work 失败累计次数（诊断：大于 0 表示布局重算曾抛异常，已重试/隔离而非静默停更）。</summary>
+    public long WorkFailureCount => Interlocked.Read(ref _workFailureCount);
+
+    /// <summary>被终态隔离的作用域数（诊断/测试可读）。</summary>
+    public int IsolatedScopeCount => _isolated.Count;
 
     /// <summary>入队一次作用域重算（同 scope 旧版本自动失效，latest-wins）。</summary>
     public void Schedule(string scope)
     {
         if (string.IsNullOrWhiteSpace(scope))
             return;
+
+        // 新的调度请求 = 外部触发的一次「再给它机会」：解除终态隔离并清零连续失败计数。
+        if (_isolated.TryRemove(scope, out _))
+        {
+            _workFailures.TryRemove(scope, out _);
+            FrontEndDrivenLog.Log("LayoutScheduler_scope_revived", new { scope });
+        }
 
         _pending.Register(scope, scope);
         ScheduleDrain();
@@ -103,12 +170,16 @@ public sealed class LayoutScheduler
         // 记入本 pass 集合，drain 返回后重新登记，交给尾部预算逻辑决定 重试/终态隔离（不静默丢任务）。
         var stormed = new List<string>();
 
+        // work 抛异常的作用域不能就此出队（旧实现 catch 后直接出队 ⇒ 该 scope 布局永久停更）。
+        // 记入本 pass 集合，drain 返回后重新登记，交给下方预算逻辑决定 重试/终态隔离。
+        var workFailed = new List<string>();
+
         try
         {
             _convergence.BeginPass();
 
             await _pending.DrainAllAsync(
-                execute: (scope, _, version) =>
+                execute: (scope, entry, version) =>
                 {
                     // 重排风暴护栏：单次 Drain 内同一 scope 连续重排超过阈值 → 记告警并终止本 pass 剩余遍历，
                     // 避免 `_work` 内对同一 scope 反复 Schedule 造成 ScheduleDrain 重入无限风暴。
@@ -123,14 +194,41 @@ public sealed class LayoutScheduler
                         return Task.FromResult(false); // = 原 `break`：终止本 pass 剩余遍历
                     }
 
-                    try
+                    // work 的结果是值：成功/失败都走同一判定，不存在「异常被就地 try/catch 吃掉」的分支。
+                    var outcome = _work(scope);
+                    if (outcome.Succeeded)
                     {
-                        _work(scope);
+                        _workFailures.TryRemove(scope, out _);
+                        return Task.FromResult(true);
                     }
-                    catch (Exception ex)
+
+                    Interlocked.Increment(ref _workFailureCount);
+                    var failures = _workFailures.AddOrUpdate(scope, 1, static (_, count) => count + 1);
+                    FrontEndDrivenLog.Log("LayoutScheduler_work_failed", new
                     {
-                        FrontEndDrivenLog.Log("LayoutScheduler_work_failed", new { scope, error = ex.Message });
+                        scope,
+                        error = outcome.Failure!.Message,
+                        exceptionType = outcome.Failure.GetType().Name,
+                        stack = outcome.Failure.StackTrace,
+                        attempt = failures,
+                    });
+
+                    if (failures > LayoutConvergencePolicy.DrainBudget)
+                    {
+                        // 终态隔离：可观测地摘除（不再无限重试），并通知收敛机退订触发源，避免后续重新入队空转。
+                        _isolated[scope] = 1;
+                        _pending.TryRemove(scope);
+                        _onBudgetExhausted?.Invoke(scope);
+                        FrontEndDrivenLog.Log("LayoutScheduler_scope_isolated", new
+                        {
+                            scope,
+                            failures,
+                            error = outcome.Failure.Message,
+                        });
+                        return Task.FromResult(true);
                     }
+
+                    workFailed.Add(scope);
                     return Task.FromResult(true);
                 },
                 maxPasses: QueueDrainPolicy.MaxPassesPerDrain);
@@ -149,11 +247,20 @@ public sealed class LayoutScheduler
                 _pending.Register(scope, scope);
         }
 
+        // work 失败（未达隔离阈值）的 scope 重新入队：下一次 drain 重试，绝不让它永久消失。
+        foreach (var scope in workFailed)
+        {
+            if (!_isolated.ContainsKey(scope) &&
+                _pending.Count < QueueDrainPolicy.MaxPassesPerDrain * 8)
+                _pending.Register(scope, scope);
+        }
+
         if (_pending.Count == 0)
         {
             // 本 drain 已清空（scope 全部收敛）→ 复位全部预算耗尽计数（per-scope），
             // 保证健康 scope 收敛后计数归零、不积累误判。
             _convergence.Reset();
+            _workFailures.Clear();
             return;
         }
 
@@ -173,6 +280,13 @@ public sealed class LayoutScheduler
         const string noteOnDrop = "剩余 scope 无可重试（Blocked/Converged/Abandoned）";
         foreach (var (key, _, _) in remaining)
         {
+            // 已由 work 失败预算终态隔离：摘除即可，不再重复通知收敛机（避免同一 scope 二次 Abandon）。
+            if (_isolated.ContainsKey(key))
+            {
+                _pending.TryRemove(key);
+                continue;
+            }
+
             bool retryable = _shouldRetry?.Invoke(key) ?? true;
             var decision = _convergence.ClassifyRemaining(key, retryable);
 

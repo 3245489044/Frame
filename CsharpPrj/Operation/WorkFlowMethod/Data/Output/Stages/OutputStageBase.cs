@@ -28,8 +28,29 @@ public abstract class OutputStageBase : IPipelineStage
     {
         var ctx = TryGetContext(input, errors, Name);
         if (ctx == null)
+        {
+            // 经统一入口记账：消费方（OutputPipelineRunner）读取的 StageSuccess 不再恒空。
+            WorkflowExecution.Pipeline.StageAccounting.Fail(context, Name, $"{Name} 输入类型不是 OutputWriteContext");
             return null;
+        }
 
-        return ExecuteCore(ctx, errors, context);
+        try
+        {
+            var result = ExecuteCore(ctx, errors, context);
+            var success = result != null;
+            var error = success ? null : $"{Name} 返回 null";
+
+            // 同时写入业务上下文（OutputPipelineRunner 读取处）与管线上下文（PipelineResult.Context）。
+            WorkflowExecution.Pipeline.StageAccounting.Report(ctx, Name, success, error);
+            WorkflowExecution.Pipeline.StageAccounting.Report(context, Name, success, error);
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            WorkflowExecution.Pipeline.StageAccounting.Fail(ctx, Name, $"{Name} 抛出异常: {ex.Message}");
+            WorkflowExecution.Pipeline.StageAccounting.Fail(context, Name, $"{Name} 抛出异常: {ex.Message}");
+            throw;
+        }
     }
 }

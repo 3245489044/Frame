@@ -10,6 +10,7 @@ namespace Operation.LoopFoldMethod.Fold;
 public sealed class FoldTrace<TState>
 {
     private readonly List<TState> _states;
+    private IReadOnlyList<TState>? _view;
 
     public FoldTrace() => _states = new List<TState>();
 
@@ -18,13 +19,15 @@ public sealed class FoldTrace<TState>
     /// <summary>已展开的状态点数量（含初始点 s₀）。</summary>
     public int Count => _states.Count;
 
-    /// <summary>当前最后一个状态点（空带回退 default）。</summary>
-    public TState? Last => _states.Count > 0 ? _states[^1] : default;
-
     /// <summary>追加一个状态点（只增带，不覆盖既有）。</summary>
-    public void Append(TState state) => _states.Add(state);
+    public void Append(TState state)
+    {
+        _states.Add(state);
+        _view = null;
+    }
 
     /// <summary>只读快照（供折叠头投影 / 观测 / 消费方读取）。返回独立副本，调用方无法看到后续追加，
-    /// 也无法把视图强转为可变集合改写内部带（信息只增不回写）。</summary>
-    public IReadOnlyList<TState> AsReadOnly() => System.Array.AsReadOnly(_states.ToArray());
+    /// 也无法把视图强转为可变集合改写内部带（信息只增不回写）。同一未变更的带只复制一次。</summary>
+    public IReadOnlyList<TState> AsReadOnly()
+        => _view ??= System.Array.AsReadOnly(_states.ToArray());
 }

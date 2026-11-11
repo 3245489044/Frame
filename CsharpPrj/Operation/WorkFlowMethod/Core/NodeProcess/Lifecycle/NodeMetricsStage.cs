@@ -55,18 +55,14 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Lifecycle
             session.Data?.Set("FailedNodes", failedNodes);
             session.Data?.Set("TotalDuration", duration);
 
-            WorkFlowMethodLog.Info("NodeRecord",
-                $"节点执行汇总: 共 {totalNodes} 节点, 完成 {completedNodes}, " +
-                $"{failedNodes} 失败, 耗时 {duration.TotalSeconds:F2}s");
-
             input.SetData("Metrics_CompletedNodes", completedNodes);
             input.SetData("Metrics_FailedNodes", failedNodes);
             input.SetData("Metrics_TotalDuration", duration);
             input.SetData("Metrics_TotalNodeCount", totalNodes);
 
             WorkFlowMethodLog.Info("NodeMetrics",
-                $"指标收集完成: 完成={completedNodes}, 失败={failedNodes}, " +
-                $"耗时={duration}");
+                $"指标收集完成: 共 {totalNodes} 节点, 完成={completedNodes}, " +
+                $"失败={failedNodes}, 耗时={duration.TotalSeconds:F2}s");
 
             return input;
         }

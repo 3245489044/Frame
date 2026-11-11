@@ -61,12 +61,12 @@ public static class MessageFlowGuard
             : MessageFlowVerdict.Reject(MessageDiagnostics.ScopeDenied, $"Scope 越权：{message.Scope}。");
     }
 
-    /// <summary>深度判据：Hop ≥ MaxHop ⇒ 死信。</summary>
+    /// <summary>深度判据：Hop &gt; MaxHop ⇒ 死信（与 <see cref="CheckFanout"/> 及 Agent <c>FanoutGate</c> 同口径：超过才拒）。</summary>
     public static MessageFlowVerdict CheckHop(MessageEnvelope message, IMessagePolicy policy)
-        => message.Hop < policy.MaxHop
+        => message.Hop <= policy.MaxHop
             ? MessageFlowVerdict.Pass
             : MessageFlowVerdict.Reject(MessageDiagnostics.HopExceeded,
-                $"Hop={message.Hop} ≥ MaxHop={policy.MaxHop}。");
+                $"Hop={message.Hop} > MaxHop={policy.MaxHop}。");
 
     /// <summary>扇出判据：目标数 &gt; MaxFanout ⇒ 拒绝。</summary>
     public static MessageFlowVerdict CheckFanout(int targets, IMessagePolicy policy)

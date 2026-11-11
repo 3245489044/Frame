@@ -65,6 +65,7 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
                 if (!skipped && executionStage != null && executionId != null && !string.IsNullOrEmpty(nodeKey))
                     executionStage.MarkNodeCompleted(executionId, nodeKey);
 
+                WriteStepLedger(input, nodeKey, success: true);
                 AdvanceToNextNode(result);
                 return result;
             }
@@ -76,6 +77,7 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
                 if (executionStage != null && executionId != null && !string.IsNullOrEmpty(nodeKey))
                     executionStage.MarkNodeFailed(executionId, nodeKey, ex);
 
+                WriteStepLedger(input, nodeKey, success: false, error: ex.Message);
                 throw;
             }
         }
@@ -89,9 +91,10 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
 
             if (executionStage == null || executionId == null || string.IsNullOrEmpty(nodeKey))
             {
-                // 无法推进游标时终止循环，避免在同一节点上空转。
-                input.SetData("NodeLoop.StopRequested", true);
-                return;
+                // 缺执行上下文属于装配错误：显式失败，不再「静默停转」。
+                const string error = "单步执行缺少 ExecutionStage / ExecutionSession / CurrentNodeKey，无法执行节点";
+                WriteStepLedger(input, nodeKey, success: false, error: error);
+                throw new InvalidOperationException(error);
             }
 
             var parameters = executionStage.GetExecutionParameters(executionId);
@@ -110,6 +113,8 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
                     MarkSessionFailed(session, nodeKey, result.Error?.Message ?? "节点执行失败");
             }
 
+            WriteStepLedger(input, nodeKey, result.Success, result.Error?.Message);
+
             if (result.Success)
             {
                 AdvanceToNextNode(input);
@@ -119,6 +124,19 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
                 // 失败停机：循环 predicate 读到该标记后终止，避免在同一节点上空转。
                 input.SetData("NodeLoop.StopRequested", true);
             }
+        }
+
+        /// <summary>
+        /// 写入单步执行账本：循环谓词据此判断「本轮显式失败」，未写账本的轮次不再被当成成功。
+        /// 同时维护连续失败计数（熔断依据）。
+        /// </summary>
+        private static void WriteStepLedger(WfPipelineContext input, string nodeKey, bool success, string? error = null)
+        {
+            StageAccounting.Report(input, StageAccounting.NodeExecutionStepKey, success, error);
+            input.SetData("NodeLoop.LastNodeKey", nodeKey);
+
+            var consecutiveFailures = input.GetData<int>("NodeLoop.ConsecutiveFailures");
+            input.SetData("NodeLoop.ConsecutiveFailures", success ? 0 : consecutiveFailures + 1);
         }
 
         private static bool IsSkipped(SkeletonContext context)

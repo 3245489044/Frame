@@ -3,6 +3,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Eventing;
 using FrontEndDriven.Pipeline;
 using FrameworkAbstractions.ComponentRegistry;
@@ -31,6 +32,13 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
     /// </summary>
     private readonly ThrottleGate _rerenderGate;
 
+    private readonly TimeSpan _resetWindow;
+
+    // 节流拒绝 = 合并，不是丢弃：记录被合并期间的最后一个 scope，窗口结束后补投一次。
+    private volatile string? _mergedScope;
+    private int _mergedCount;
+    private int _mergedScheduled;
+
     private int _disposed;
 
     public FunctionExecutedRenderBridge(
@@ -40,9 +48,10 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         TimeSpan? resetWindow = null)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _resetWindow = resetWindow ?? DefaultResetWindow;
         _rerenderGate = new ThrottleGate(
             maxRerenderCount > 0 ? maxRerenderCount : DefaultMaxRerenderCount,
-            resetWindow ?? DefaultResetWindow);
+            _resetWindow);
 
         var p = platform ?? throw new ArgumentNullException(nameof(platform));
         _subscription = p.SubscribeAsync(EventTypeNames.FunctionExecuted, OnFunctionExecutedAsync);
@@ -68,18 +77,80 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
             return Task.CompletedTask;
         }
 
-        // A15：节流窗口内最多 N 次；TryEnter 拒绝时保持窗口起点不变，窗口到期自动重置。
-        if (!_rerenderGate.TryEnter("function-executed"))
-            return Task.CompletedTask;
-
-        if (Interlocked.Exchange(ref _pendingRerenders, 1) == 1)
-            return Task.CompletedTask;
-
         // 缺陷2 修复：按事件携带的 scope 限定重渲染。
         // 函数执行事件通常由某作用域的函数调用触发（如 LoadConfigToTarget 在 Side 作用域），
         // 事件 scope 非空时仅重渲染该作用域（配合 S3 收集器作用域过滤），
         // 空 scope 保持全量语义（向后兼容，如无作用域上下文的通用函数执行）。
         var scope = evt.Scope;
+
+        // A15：节流窗口内最多 N 次；TryEnter 拒绝时保持窗口起点不变，窗口到期自动重置。
+        // 被拒绝的事件不再「静默丢弃」：记录最后一个 scope 并在窗口末尾补投一次（合并语义）。
+        if (!_rerenderGate.TryEnter("function-executed"))
+        {
+            _mergedScope = scope;
+            Interlocked.Increment(ref _mergedCount);
+            if (Interlocked.Exchange(ref _mergedScheduled, 1) == 0)
+                _ = DrainMergedRerenderAsync();
+            return Task.CompletedTask;
+        }
+
+        PostRerender(scope);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>窗口末尾补投被合并的重渲染：有界重试，失败也不静默（记录 landed=false）。</summary>
+    private async Task DrainMergedRerenderAsync()
+    {
+        try
+        {
+            const int MaxTrailingAttempts = 3;
+            for (var attempt = 0; attempt < MaxTrailingAttempts; attempt++)
+            {
+                await Task.Delay(_resetWindow).ConfigureAwait(false);
+                if (Volatile.Read(ref _disposed) == 1) return;
+
+                if (!_rerenderGate.TryEnter("function-executed")) continue;
+
+                var merged = Interlocked.Exchange(ref _mergedCount, 0);
+                FrontEndDrivenLog.Log("FunctionExecutedRender_reflow_merged", new
+                {
+                    windowMs = (long)_resetWindow.TotalMilliseconds,
+                    mergedTimes = merged,
+                    landed = true,
+                });
+                PostRerender(_mergedScope);
+                return;
+            }
+
+            // 连续多个窗口仍进不去：说明期间已有放行的渲染，合并请求被覆盖——记 landed=false 而不是静默丢失。
+            FrontEndDrivenLog.Log("FunctionExecutedRender_reflow_merged", new
+            {
+                windowMs = (long)_resetWindow.TotalMilliseconds,
+                mergedTimes = Interlocked.Exchange(ref _mergedCount, 0),
+                landed = false,
+            });
+        }
+        catch (Exception ex)
+        {
+            FrontEndDrivenLog.Log("FunctionExecutedRender_reflow_merged", new
+            {
+                windowMs = (long)_resetWindow.TotalMilliseconds,
+                mergedTimes = Interlocked.Exchange(ref _mergedCount, 0),
+                landed = false,
+                error = ex.GetType().Name + ": " + ex.Message,
+            });
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _mergedScheduled, 0);
+        }
+    }
+
+    private void PostRerender(string? scope)
+    {
+        if (Interlocked.Exchange(ref _pendingRerenders, 1) == 1)
+            return;
+
         // IEF+ C3：改用栅栏投递（hostAlive ∧ 控件存活才封送）——关窗后丢弃而非抛 BeginInvoke 异常。
         var posted = _dispatcher.TryPost(() =>
         {
@@ -109,8 +180,6 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
         // 宿主已关闭 ⇒ 投递被丢弃：复位 pending，避免后续事件被静默卡死（不再重复触发）。
         if (!posted) Interlocked.Exchange(ref _pendingRerenders, 0);
-
-        return Task.CompletedTask;
     }
 
     public void Dispose()

@@ -392,9 +392,6 @@ namespace WorkFlowMethod.Usage
 
         #region ---- 第七部分：Orchestration ----
 
-        public static DefaultCompositionValidator CreateValidator()
-            => ModularValidator.CreateValidator();
-
         public static Share.LogicComposition.Models.ValidationResult ValidateWorkflowChain(Chain<string, NodeConfig> chain)
             => ModularValidator.WorkflowValidator.ValidateWorkflowChain(chain);
 

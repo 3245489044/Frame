@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
+using FrontEndDriven.Abstractions;
 using FrontEndDriven.Container;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Systems;
@@ -39,7 +40,7 @@ public sealed class LayoutSubsystem : IDisposable
     // 重流依赖：生产路径由 Create 注入；测试态（仅验证订阅/调度接线）可为空，重流方法短路返回。
     private readonly HostBasisSystem? _hostBasisSystem;
     private readonly LayoutSystem? _layoutSystem;
-    private readonly LayoutProjector? _projector;
+    private readonly ILayoutProjectionSink? _projector;
 
     private sealed record Tracked(Control Host, EventHandler Handler)
     {
@@ -83,7 +84,7 @@ public sealed class LayoutSubsystem : IDisposable
         Func<HostMountService?> hostMountResolver,
         HostBasisSystem hostBasisSystem,
         LayoutSystem layoutSystem,
-        LayoutProjector projector)
+        ILayoutProjectionSink projector)
     {
         if (dispatcherResolver == null) throw new ArgumentNullException(nameof(dispatcherResolver));
         if (hostMountResolver == null) throw new ArgumentNullException(nameof(hostMountResolver));
@@ -115,7 +116,7 @@ public sealed class LayoutSubsystem : IDisposable
         Func<string, LayoutHostReadiness>? readinessResolver = null,
         HostBasisSystem? hostBasisSystem = null,
         LayoutSystem? layoutSystem = null,
-        LayoutProjector? projector = null)
+        ILayoutProjectionSink? projector = null)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _hostMountResolver = hostMountResolver ?? throw new ArgumentNullException(nameof(hostMountResolver));
@@ -131,7 +132,7 @@ public sealed class LayoutSubsystem : IDisposable
         Func<HostMountService?> hostMountResolver,
         HostBasisSystem hostBasisSystem,
         LayoutSystem layoutSystem,
-        LayoutProjector projector)
+        ILayoutProjectionSink projector)
     {
         _hostMountResolver = hostMountResolver ?? throw new ArgumentNullException(nameof(hostMountResolver));
         _hostResolver = null;
@@ -323,24 +324,6 @@ public sealed class LayoutSubsystem : IDisposable
         if (IsAbandoned(scope) && !TryReviveIfHostReady(scope, "reflow-now")) return;
 
         Reflow(scope);
-    }
-
-    /// <summary>
-    /// Step3·注册式收敛：渲染管线「仅 ECS 组合、暂不物理投影」阶段的统一入口。
-    /// 与 Reflow 的区别：本方法只做「基准决议(ResolveBasis) + 作用域 ECS 重算(RecalculateScope)」，
-    /// 不触发物理投影（Bounds 由挂载路径 ReflowNow 统一写入，避免渲染组合阶段双重投影）。
-    /// 归口本子系统后，渲染管线不再直接依赖 HostBasisSystem/LayoutSystem，基准决议→重算协调集中到单一仲裁者。
-    /// 仅重流依赖齐备时执行（生产路径）；测试态/未注册子系统短路，由调用方回退旧语义。
-    /// </summary>
-    public void RecalculateComposition(string scope)
-    {
-        if (_disposed) return;
-        if (string.IsNullOrWhiteSpace(scope)) return;
-        if (IsAbandoned(scope) && !TryReviveIfHostReady(scope, "recalculate-composition")) return;
-        if (_hostBasisSystem == null || _layoutSystem == null) return; // 测试态短路
-
-        if (_hostBasisSystem.ResolveBasis(scope))
-            _layoutSystem.RecalculateScope(scope);
     }
 
     /// <summary>
@@ -612,7 +595,7 @@ public sealed class LayoutSubsystem : IDisposable
     /// 终态隔离（Quarantine）：由 LayoutScheduler 预算耗尽超限触发（per-scope 判定，仅影响该 scope）。
     /// 退订 scope 宿主几何信号 + 拆分粒子系统，并把收敛状态置 Abandoned——
     /// 使后续 <see cref="OnHostGeometryChange"/> / <see cref="RequestReflow"/> / <see cref="ReflowNow"/> /
-    /// <see cref="RecalculateComposition"/> / <see cref="Reflow"/> 全部短路（不再入队/重排），
+    /// <see cref="Reflow"/> 全部短路（不再入队/重排），
     /// 从触发源上掐断「无法物理收敛 scope」跨 drain 反复重新入队的空转；
     /// 保留 Abandoned 标记（区别于 <see cref="RemoveScope"/> 的清缓存），等待重新挂载
     /// （<see cref="RegisterScope"/>）或有效重排请求（<see cref="RequestReflow"/>/<see cref="ReflowNow"/>）自愈。

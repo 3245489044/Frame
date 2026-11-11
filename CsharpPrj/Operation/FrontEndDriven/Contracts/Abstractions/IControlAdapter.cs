@@ -11,6 +11,8 @@ namespace FrontEndDriven.Abstractions
     /// 原 <c>IWinFormsControlAdapter</c> 的通用化：签名仅依赖 <see cref="System.Drawing"/> 与
     /// <see cref="EventHandler"/>，不含任何 <c>System.Windows.Forms</c> 类型，故可脱离 WinForms 命名。
     /// 编排内核（Applier/LayoutProjector/PropertyApplier）只依赖本端口，与具体 UI 工具包解耦。
+    /// <para>SplitContainer 专属能力（拆分距离/面板/方向/拖拽订阅）不在本契约内，见
+    /// <see cref="ISplitterAdapter"/>；实现方若支持分割器，需同时实现该扩展端口。</para>
     /// </summary>
     public interface IControlAdapter
     {
@@ -74,17 +76,6 @@ namespace FrontEndDriven.Abstractions
         void SetVisible(object control, bool visible);
 
         string? GetName(object control);
-
-
-        int GetSplitterDistance(object splitContainer);
-
-        void SetSplitterDistance(object splitContainer, int distance);
-
-        Orientation GetOrientation(object splitContainer);
-
-        object? GetSplitterPanel(object splitContainer, string panelSide);
-
-        Action SubscribeSplitterMoved(object splitContainer, EventHandler handler);
 
 
         void SetBorderStyle(object control, int borderWidth, string borderColor);

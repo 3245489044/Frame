@@ -13,6 +13,12 @@ namespace WorkFlowMethod.Usage
 {
     public class WorkflowMethodExecutionService : IEventExecutionService, TConfig.IFunctionExecutor
     {
+        /// <summary>
+        /// 失败是否继续（RGE 调度策略）——本模块唯一定义点（01§8.3 单值化）。
+        /// 活链只有这一个取值；模块外构造的 <c>RgeExecutionOrchestrator</c> 不采用本常量。
+        /// </summary>
+        public const bool ContinueOnFailure = true;
+
         private readonly IFunctionHub _functionHub;
         private readonly IStepExecutor _stepExecutor;
         private readonly CallChainGuard _callChainGuard;
@@ -31,7 +37,7 @@ namespace WorkFlowMethod.Usage
             ConditionSystem.Trace = static (messageId, data) => WorkFlowMethodLog.Log(messageId, data);
             // 工作流执行采用 RGE 内核；开启"失败不中断"对齐栈B 语义（失败仅记录，继续执行后续步骤）。
             var scheduler = RgeGraphSchedulerExtensions.CreateDefault(atomExecutor);
-            scheduler.ContinueOnFailure = true;
+            scheduler.ContinueOnFailure = ContinueOnFailure;
             _rgeOrchestrator = new RgeExecutionOrchestrator(scheduler);
         }
 
@@ -100,7 +106,17 @@ namespace WorkFlowMethod.Usage
             try
             {
                 // _stepSelector 起点语义：从选中步骤起执行（对齐栈B CanExecute: index >= StartIndex）。
-                var startIndex = ResolveStartIndex(workflowDef, namedParameters);
+                var startIndex = ResolveStartIndex(workflowDef, namedParameters, out var unmatchedSelector);
+                if (startIndex < 0)
+                {
+                    // E-27：显式指定起点是强意图，未命中必须失败，不得 Skip(0) 把前面步骤的副作用重跑一遍。
+                    var available = string.Join(", ",
+                        workflowDef.Nodes.Where(n => n != null).Select(n => n!.Id));
+                    return ExecutionResult.Failure(
+                        $"Workflow '{workflowDef.Name}' 起点选择器 '{unmatchedSelector}' 未匹配任何节点 Id；" +
+                        $"可用节点：{available}");
+                }
+
                 var effectiveNodes = workflowDef.Nodes
                     .Where(n => n != null)
                     .Skip(startIndex)
@@ -160,29 +176,34 @@ namespace WorkFlowMethod.Usage
 
         /// <summary>
         /// 解析工作流起点：优先 <c>_stepSelector</c> 命名参数，其次工作流静态 StepSelector，
-        /// 按节点 Id 匹配返回索引；未匹配或空则从 0 开始。
+        /// 按节点 Id 匹配返回索引；未指定 → 0；显式指定但未命中 → -1（调用方必须显式失败）。
         /// </summary>
+        /// <param name="unmatchedSelector">未命中的选择器（未指定时为 null）。</param>
         private static int ResolveStartIndex(
             WorkflowDefinitionEntry def,
-            Dictionary<string, object> namedParameters)
+            Dictionary<string, object> namedParameters,
+            out string? unmatchedSelector)
         {
-            var selector = namedParameters.TryGetValue("_stepSelector", out var sel)
+            unmatchedSelector = namedParameters.TryGetValue("_stepSelector", out var sel)
                 ? sel?.ToString()
                 : null;
 
-            if (string.IsNullOrWhiteSpace(selector))
-                selector = def.StepSelector;
+            if (string.IsNullOrWhiteSpace(unmatchedSelector))
+                unmatchedSelector = def.StepSelector;
 
-            if (string.IsNullOrWhiteSpace(selector))
+            if (string.IsNullOrWhiteSpace(unmatchedSelector))
+            {
+                unmatchedSelector = null;
                 return 0;
+            }
 
             for (int i = 0; i < def.Nodes.Count; i++)
             {
-                if (def.Nodes[i].Id.Equals(selector, StringComparison.OrdinalIgnoreCase))
+                if (def.Nodes[i].Id.Equals(unmatchedSelector, StringComparison.OrdinalIgnoreCase))
                     return i;
             }
 
-            return 0;
+            return -1;
         }
 
         /// <summary>递归查找不可解析节点（叶子缺 functionName 且无子节点）；返回节点 Id 或 null。</summary>
@@ -275,33 +296,6 @@ namespace WorkFlowMethod.Usage
             return result;
         }
 
-        private static Dictionary<string, object> MergeNodeParameters(
-            Dictionary<string, object> namedParameters,
-            object? nodeParameters)
-        {
-            var merged = new Dictionary<string, object>(namedParameters);
-
-            if (nodeParameters == null)
-                return merged;
-
-            if (nodeParameters is Dictionary<string, object> dict)
-            {
-                foreach (var kvp in dict)
-                    if (!merged.ContainsKey(kvp.Key))
-                        merged[kvp.Key] = kvp.Value;
-            }
-            else if (nodeParameters is System.Text.Json.JsonElement json
-                     && json.ValueKind == System.Text.Json.JsonValueKind.Object)
-            {
-                foreach (var prop in json.EnumerateObject())
-                    if (!merged.ContainsKey(prop.Name))
-                        merged[prop.Name] = ConvertJsonToObject(prop.Value);
-            }
-
-            return merged;
-        }
-
-
         public WorkflowDefinitionEntry? FindWorkflow(string functionName)
         {
             return _functionHub.Resolve(functionName)?.WorkflowDef;
@@ -367,7 +361,9 @@ namespace WorkFlowMethod.Usage
             {
                 for (int i = 0; i < parameters.Length; i++)
                 {
-                    result[$"param{i}"] = parameters[i] ?? string.Empty;
+                    // E-26：null 原样保留（区分「未传」与「传了空串」），由被调函数决定 null 语义。
+                    // 只在边界停止改写，不扩大公共签名。
+                    result[$"param{i}"] = parameters[i]!;
                 }
             }
             return result;
@@ -378,7 +374,8 @@ namespace WorkFlowMethod.Usage
             var result = new Dictionary<string, object>(parameters.Count);
             foreach (var kvp in parameters)
             {
-                result[kvp.Key] = kvp.Value ?? string.Empty;
+                // E-26：命名参数同样保留 null 语义，不再改写为空串。
+                result[kvp.Key] = kvp.Value!;
             }
             return result;
         }

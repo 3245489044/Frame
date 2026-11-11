@@ -4,6 +4,7 @@ using ECS.Bridge;
 using ECS.Components;
 using ECS.Core;
 using FrontEndDriven.ECS.Components;
+using FrontEndDriven.Protocol;
 using FrontEndDriven.Shared.Utils;
 using FrameworkAbstractions.ComponentRegistry;
 using TConfig.ECS.Components;
@@ -36,24 +37,25 @@ internal static class SplitterLayoutSolver
 
         double r;
         if (entityManager.TryGetComponent<SplitterRatioComponent>(splitContainerEntity, out var ratio)
-            // E-12：比例合法域为闭区间 [0,1]；0/1 是拖拽可到达的极端值，不得回退 0.5。
-            && ratio.Ratio >= 0.0 && ratio.Ratio <= 1.0)
+            // E-12：合法域判定收敛到 SplitterMath.IsValidRatio（闭区间 [0,1]；0/1 是拖拽可到达的极端值，不得回退缺省）。
+            && SplitterMath.IsValidRatio(ratio.Ratio))
         {
             r = ratio.Ratio;
         }
         else
         {
-            r = 0.5;
+            r = SplitterMath.DefaultRatio;
         }
 
-        // E1·方向统一：真源 = 物理 Orientation（用户可拖拽/热重排改变），取不到回退配置声明。
-        var orientation = TryResolvePhysicalOrientation(splitContainerEntity)
-                          ?? ParseOrientation(panel.Orientation);
+        // E1·方向统一：真源 = 物理 Orientation（用户可拖拽/热重排改变），取不到回退配置声明；
+        // 回退规则收敛到 SplitterMath.ResolveOrientation（与 Ports.CalculateSplitterDistance 同一处）。
+        var orientation = SplitterMath.ResolveOrientation(
+            TryResolvePhysicalOrientation(splitContainerEntity), panel.Orientation);
 
         // E1·栏宽统一：真源 = 物理 SplitterWidth，取不到回退默认 4（与历史一致）。
         int barWidth = TryResolvePhysicalSplitterWidth(splitContainerEntity) ?? 4;
 
-        bool isPanel1 = string.Equals(panel.PanelSide, "Panel1", StringComparison.OrdinalIgnoreCase);
+        bool isPanel1 = string.Equals(panel.PanelSide, UIProtocol.SplitterPanel1, StringComparison.OrdinalIgnoreCase);
         var rect = SplitterMath.PanelRect(isPanel1, r, orientation, parentWidth, parentHeight, barWidth);
 
         computed = new ComputedLayoutComponent
@@ -86,9 +88,4 @@ internal static class SplitterLayoutSolver
             ? sc.SplitterWidth
             : null;
     }
-
-    private static Orientation ParseOrientation(string? orientation)
-        => string.Equals(orientation, "Horizontal", StringComparison.OrdinalIgnoreCase)
-            ? Orientation.Horizontal
-            : Orientation.Vertical;
 }

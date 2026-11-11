@@ -19,7 +19,7 @@ namespace FrontEndDriven.ECS.Systems;
 /// 统一写入 root 实体的 <see cref="HostBasisComponent"/>，替代 RenderStageRunner.AlignLayoutBasisToHost 的渲染前校准补丁。
 /// 幂等：基准已一致则短路；字面 Form 宿主保持配置基准；宿主与父面板均未就绪时保持配置基准。
 /// 只写 ECS（HostBasisComponent），重算由调用方在返回 true（基准变更）时触发作用域感知重算
-/// （RenderStageRunner.ExecuteRenderStage → LayoutSystem.RecalculateScope(scope)，scope 为空时回退全量 RecalculateAll）。
+/// （LayoutSubsystem.Reflow / ReflowNow → LayoutSystem.RecalculateScope(scope)，scope 为空时回退全量 RecalculateAll）。
 /// </summary>
 public sealed class HostBasisSystem
 {

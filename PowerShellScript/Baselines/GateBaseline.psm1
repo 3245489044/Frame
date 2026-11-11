@@ -171,6 +171,109 @@ function Get-InlineBaselineRegex
     return '\$(?<name>[A-Za-z_][A-Za-z0-9_]*[Bb]aseline[A-Za-z0-9_]*)\s*=\s*(?<value>\d+)'
 }
 
+<#
+.SYNOPSIS
+    path-key-v1 门禁接线的唯一实现（CF-W 棘轮门共用；新增基线只需加一行调用）。
+
+.DESCRIPTION
+    迁移前：计数键 = 物理路径；迁移后：计数键 = 语义键（ns:/mod:），且基线键必须能解析。
+    这段差异收进本函数，避免每个门禁各抄一遍——**漏接不是静默通过，而是必然判红**：
+    基线是 ns: 键、计数是物理路径 ⇒ Test-BaselineNoIncrease 把每条命中都报成「新增散落点」。
+
+    判据（全部 fail-closed；任一不成立 ⇒ 打印明细并 exit 2）：
+      ① 守恒：FileCounts.Sum 必须显式登记且等于键值之和（改计数不改 Sum 即红）；
+      ② 闭合：基线键全部可解析（缺失 / 歧义 / 销账复活 / 销账字段非法 ⇒ exit 2）；
+      ③ 清册：当前键与 _pathkey-ledger.json 对账（新增未入册 / 删除未销账 ⇒ exit 2）；
+      ④ 清册文件缺失 ⇒ exit 2（禁无册运行）；
+      ⑤ 完备性（给了 -Hits 才判）：每个命中键必须在 FileCounts 或 Exemptions 里，
+         否则 = 未登记存量 ⇒ exit 2（守恒只验 Sum，看不见「作用域内命中从未登记」）。
+
+    未迁移基线（无 PathKeys 块）⇒ 返回 Migrated=$false、KeyIndex=$null，调用方维持旧物理路径计数。
+
+.PARAMETER ScanFiles
+    与门禁判据同源的扫描面文件清单（禁用另一份清单，防索引面与判据面漂移）。
+.PARAMETER Hits
+    门禁判据的命中项（与 Get-ConstraintWallCounts 同一份）。给出即启用⑤完备性判据。
+
+.OUTPUTS
+    [pscustomobject] Migrated / Gate / KeyIndex / Keys / Sum / Completeness
+#>
+function Initialize-PathKeyGate
+{
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Baseline,
+        [Parameter(Mandatory = $true)][string]$Gate,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$ScanFiles,
+        [AllowNull()][object[]]$Hits = $null
+    )
+
+    if (-not $Baseline.Contains('PathKeys'))
+    {
+        return [pscustomobject]@{ Migrated = $false; Gate = $Gate; KeyIndex = $null; Keys = 0; Sum = $null; Completeness = $null }
+    }
+
+    Import-Module (Join-Path $script:BaselinesRoot '..\Modules\Constraint\PathKeys.psm1') -Force -DisableNameChecking
+
+    $baselineCounts = [hashtable]$Baseline.FileCounts.Value
+    $writeOffs = if ($Baseline.Contains('WriteOffs')) { @($Baseline.WriteOffs.Value) } else { @() }
+    $fatal = [System.Collections.Generic.List[string]]::new()
+
+    # ① 守恒判据：Sum 是显式登记值，不由运行时重算覆盖。
+    $sum = 0
+    foreach ($v in @($baselineCounts.Values)) { $sum += [int]$v }
+    if (-not $Baseline.FileCounts.Contains('Sum'))
+    {
+        $fatal.Add("基线 $Gate 的 FileCounts 缺 Sum（守恒判据缺失 ⇒ 计数被静默改动也不会发现）")
+    }
+    elseif ([int]$Baseline.FileCounts.Sum -ne $sum)
+    {
+        $fatal.Add("基线 $Gate 的 FileCounts.Sum=$([int]$Baseline.FileCounts.Sum) ≠ 键值和 $sum（改计数必须同步改 Sum）")
+    }
+
+    # ② 键闭合（含销账复活 / 销账字段非法）。
+    $keyIndex = New-PathKeyIndex -Root $Root -Files $ScanFiles
+    $closure = Test-PathKeyClosure -Root $Root -Keys @($baselineCounts.Keys) -Index $keyIndex -WriteOffs $writeOffs -Gate $Gate
+    Write-PathKeySurvival -Closure $closure
+    foreach ($m in @($closure.Fatal)) { if ($m) { $fatal.Add([string]$m) } }
+
+    # ③ 清册对账（防悄悄删键 / 未入册新键）。
+    $ledgerPath = Join-Path $script:BaselinesRoot ([string]$Baseline.PathKeys.Ledger -replace '/', '\')
+    if (-not (Test-Path -LiteralPath $ledgerPath))
+    {
+        $fatal.Add("path-key 清册缺失：$ledgerPath（禁无册运行）")
+    }
+    else
+    {
+        $ledger = Get-Content -LiteralPath $ledgerPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ledgerCheck = Test-PathKeyLedger -Ledger $ledger -Gate $Gate -Keys @($baselineCounts.Keys) -WriteOffs $writeOffs
+        foreach ($m in @($ledgerCheck.Fatal)) { if ($m) { $fatal.Add([string]$m) } }
+    }
+
+    # ⑤ 完备性：命中项必须在基线或豁免里。守恒只验 Sum，看不见「作用域内命中从未登记」的存量债。
+    $completeness = $null
+    if ($null -ne $Hits)
+    {
+        $exemptions = if ($Baseline.Contains('Exemptions')) { @($Baseline.Exemptions.Value) } else { @() }
+        $completeness = Test-PathKeyCompleteness -Gate $Gate -Hits $Hits -Index $keyIndex `
+            -BaselineKeys @($baselineCounts.Keys) -Exemptions $exemptions
+        Write-Host ("[path-key] 扫描面命中覆盖：命中 {0} 处 ⇒ 已登记 {1} 处 / 豁免 {2} 处 / 未登记 {3} 键" -f `
+                [int]$completeness.HitTotal, [int]$completeness.Registered, [int]$completeness.Exempt, [int]$completeness.UnregisteredKeys) `
+            -ForegroundColor $(if ($completeness.UnregisteredKeys -gt 0) { 'Yellow' } else { 'Gray' })
+        foreach ($m in @($completeness.Fatal)) { if ($m) { $fatal.Add([string]$m) } }
+    }
+
+    if ($fatal.Count -gt 0)
+    {
+        foreach ($m in $fatal) { Write-Host "[FAIL] $m" -ForegroundColor Red }
+        Write-Host '结论：路径键不可判定（exit 2），不是通过。' -ForegroundColor Red
+        exit 2
+    }
+
+    return [pscustomobject]@{ Migrated = $true; Gate = $Gate; KeyIndex = $keyIndex; Keys = $baselineCounts.Count; Sum = $sum; Completeness = $completeness }
+}
+
 # 装载契约：**必须** `Import-Module <path> -Force`。
 #   实测（SR-W1c 验证批）：点源 `. <path>.psm1` **不会**把函数带进调用方作用域 ⇒ 消费方报
 #   「术语 'Get-InlineBaselineRegex' 不会被识别为 cmdlet、函数…」。故消费方一律 Import-Module。

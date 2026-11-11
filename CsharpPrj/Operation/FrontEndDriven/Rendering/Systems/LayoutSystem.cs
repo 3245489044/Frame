@@ -32,9 +32,10 @@ public class LayoutSystem
 
     public void Update()
     {
-        var pendingEntities = GetLayoutPendingEntities().ToList();
-
-        if (pendingEntities.Count == 0)
+        // S12：候选集只物化一次作为工作集；每趟对「未完成子集」迭代，结算成功即移出，
+        // 不再在每趟重新全量枚举三组 GetEntities（原实现每趟重复查询，上限 17 次）。
+        var pending = new HashSet<Entity>(GetLayoutPendingEntities());
+        if (pending.Count == 0)
             return;
 
         // 收敛循环：父先子后由 ContainerBasisResolver 在单趟内保证（父基准未就绪的子以 Pending 保持，
@@ -46,10 +47,13 @@ public class LayoutSystem
 
             bool anyComputedThisPass = false;
 
-            foreach (var entity in GetLayoutPendingEntities())
+            foreach (var entity in pending.ToArray())
             {
                 if (TryComputeEntityLayout(entity))
+                {
                     anyComputedThisPass = true;
+                    pending.Remove(entity);
+                }
             }
 
             if (!anyComputedThisPass)
@@ -61,19 +65,44 @@ public class LayoutSystem
     }
 
     /// <summary>
-    /// 布局计算候选集：比例布局实体 + dock 意图实体（A2·布局真相缺失修复——
-    /// dock=Fill 容器此前无 ProportionalLayoutComponent 而不在计算集合内 → 永无
-    /// ComputedLayoutComponent → ECS 真源 0x0）。anchor 意图由原生 Anchor 接管，不参与 ECS 尺寸计算。
+    /// 布局计算候选集唯一口径：比例布局 ∨ dock=Fill ∨ 定点布局；<paramref name="scope"/> 为空表示全部作用域。
+    /// <para>「置脏 / 清 ContainerSize / 逐趟计算」三个环节统一消费本口径，禁止各自另写一份集合
+    /// （历史缺陷：RecalculateAll 只置脏「比例∨定点」却清全部 ContainerSize → dock=Fill 容器尺寸被清空且永不重建）。</para>
+    /// dock=Fill 容器的尺寸真源在此结算：此前无 ProportionalLayoutComponent 而不在计算集合内 → 永无
+    /// ComputedLayoutComponent → ECS 真源 0x0。anchor 意图由原生 Anchor 接管，不参与 ECS 尺寸计算。
     /// </summary>
-    private IEnumerable<Entity> GetLayoutPendingEntities()
+    private IEnumerable<Entity> GetLayoutCandidates(string? scope)
     {
-        return _entityManager.GetEntities<ProportionalLayoutComponent, PendingLayoutComponent>()
-            .Concat(_entityManager.GetEntities<LayoutIntentComponent, PendingLayoutComponent>()
-                .Where(e => LayoutQuery.IsFillDock(_entityManager, e)))
-            .Concat(_entityManager.GetEntities<PixelLayoutComponent, PendingLayoutComponent>()
-                .Where(e => LayoutQuery.IsFixedPixels(_entityManager, e)))
-            .Distinct();
+        foreach (var entity in _entityManager.GetEntities<ProportionalLayoutComponent>())
+        {
+            if (IsInScope(entity, scope))
+                yield return entity;
+        }
+
+        // R1·仅 dock=Fill 参与结算：候选集合与 TryComputeEntityLayout 结算条件对齐，
+        // 排除非 Fill dock（原生 Dock 接管）被错误打上 Pending 而永不结算的空转。
+        foreach (var entity in _entityManager.GetEntities<LayoutIntentComponent>())
+        {
+            if (LayoutQuery.IsFillDock(_entityManager, entity) && IsInScope(entity, scope))
+                yield return entity;
+        }
+
+        // P1·固定布局：父基准/DPI 变化时重新折算。
+        foreach (var entity in _entityManager.GetEntities<PixelLayoutComponent>())
+        {
+            if (LayoutQuery.IsFixedPixels(_entityManager, entity) && IsInScope(entity, scope))
+                yield return entity;
+        }
     }
+
+    private bool IsInScope(Entity entity, string? scope)
+        => string.IsNullOrWhiteSpace(scope) || LayoutQuery.IsInScope(_entityManager, entity, scope);
+
+    /// <summary>待计算集 = 候选集中仍未结算（带 PendingLayout）的实体。</summary>
+    private IEnumerable<Entity> GetLayoutPendingEntities()
+        => GetLayoutCandidates(null)
+            .Where(e => _entityManager.HasComponent<PendingLayoutComponent>(e))
+            .Distinct();
 
     private bool TryComputeEntityLayout(Entity entity)
     {
@@ -369,17 +398,11 @@ public class LayoutSystem
     public void RecalculateAll()
     {
         // P1·固定布局随全量重算一并置脏：DPI/宿主基准变化时 DIP 声明值需重新折算像素。
-        // 集合口径（与 RecalculateScope 的差异是刻意的）：All = LayoutApplied ∧ (比例 ∨ 定点)。
-        MarkPendingForRecalculate(_entityManager.GetEntities<LayoutAppliedComponent>()
-            .Where(e => _entityManager.HasComponent<ProportionalLayoutComponent>(e)
-                || LayoutQuery.IsFixedPixels(_entityManager, e))
-            .ToList());
-        DropContainerSize(_ => true);
-        Update();
+        Recalculate(GetLayoutCandidates(scope: null));
     }
 
     /// <summary>
-    /// Phase 2·scope 感知增量重算：仅把 <paramref name="scope"/> 内的布局实体（比例 + dock=Fill）置脏并重算，
+    /// Phase 2·scope 感知增量重算：仅把 <paramref name="scope"/> 内的布局候选实体（比例 + dock=Fill + 定点）置脏并重算，
     /// 防止「Content 宿主重排误重算 MainLayout splitter」等跨 scope 误伤（宿主 Resize 触发重排时的正确性前提——
     /// 否则 Content 重排会用旧 ECS SplitterRatio 覆盖物理拖拽结果，重演 M1「拖拽被回滚」缺陷）。
     /// scope 为空/空串时回退全量 <see cref="RecalculateAll"/>（兼容旧语义）。
@@ -392,24 +415,32 @@ public class LayoutSystem
             return;
         }
 
-        // 集合口径（与 RecalculateAll 的差异是刻意的）：scope = GetScopeLayoutEntities（比例 + Fill-Dock + 定点）。
-        MarkPendingForRecalculate(GetScopeLayoutEntities(scope));
-        // 本 scope 容器清 ContainerSize，强制按新基准重算（中间容器尺寸不作为跨 scope 的独立真源）。
-        DropContainerSize(e => LayoutQuery.IsInScope(_entityManager, e, scope));
+        Recalculate(GetLayoutCandidates(scope));
+    }
+
+    /// <summary>
+    /// 重算唯一实现：候选集同时决定「置脏」「清 ContainerSize」两个动作，
+    /// 二者由同一个 <see cref="HashSet{T}"/> 承载 —— 不存在「清掉了尺寸却没人补算」的调用形态
+    /// （<see cref="DropContainerSize"/> 只接受重算集合，无法再传入「全部」谓词）。
+    /// </summary>
+    private void Recalculate(IEnumerable<Entity> candidates)
+    {
+        var recalcSet = new HashSet<Entity>(candidates);
+        MarkPendingForRecalculate(recalcSet);
+        // 本集合容器清 ContainerSize，强制按新基准重算（中间容器尺寸不作为跨 scope 的独立真源）。
+        DropContainerSize(recalcSet);
         Update();
     }
 
     /// <summary>
-    /// 两个重算入口共用的置脏步骤：撤 LayoutApplied、补 PendingLayout（已存在则不重复加）。
-    /// <para>集合来源由调用方决定，避免「补一种实体种类只改一处、另一个入口漏刷」。</para>
+    /// 置脏：撤 LayoutApplied、补 PendingLayout（已存在则不重复加）。
+    /// 对重算集合内所有实体无条件补 Pending —— 保证后续必然进入 <see cref="Update"/> 计算，
+    /// 与 <see cref="DropContainerSize"/> 的清尺寸范围严格对应。
     /// </summary>
     private void MarkPendingForRecalculate(IEnumerable<Entity> entities)
     {
         foreach (var entity in entities)
         {
-            if (!_entityManager.HasComponent<LayoutAppliedComponent>(entity))
-                continue;
-
             _entityManager.RemoveComponent<LayoutAppliedComponent>(entity);
             if (!_entityManager.HasComponent<PendingLayoutComponent>(entity))
             {
@@ -419,50 +450,19 @@ public class LayoutSystem
     }
 
     /// <summary>
-    /// 两个重算入口共用的容器清尺寸步骤：仅清「在范围内且有父实体」的 ContainerSize。
+    /// 仅清「重算集合内且有父实体」的 ContainerSize；集合由调用方的候选集唯一决定。
     /// </summary>
-    private void DropContainerSize(Func<Entity, bool> inRange)
+    private void DropContainerSize(IReadOnlyCollection<Entity> recalcSet)
     {
         foreach (var entity in _entityManager.GetEntities<ContainerSizeComponent>())
         {
-            if (!inRange(entity))
+            if (!recalcSet.Contains(entity))
                 continue;
 
             if (!_entityManager.HasComponent<ParentEntityComponent>(entity))
                 continue;
 
             _entityManager.RemoveComponent<ContainerSizeComponent>(entity);
-        }
-    }
-
-    /// <summary>scope 内布局实体（比例 + dock=Fill），供 scope 感知重算。</summary>
-    private IEnumerable<Entity> GetScopeLayoutEntities(string scope)
-    {
-        foreach (var entity in _entityManager.GetEntities<ProportionalLayoutComponent>())
-        {
-            if (LayoutQuery.IsInScope(_entityManager, entity, scope))
-                yield return entity;
-        }
-
-        // R1·仅 dock=Fill 参与结算：候选集合与 TryComputeEntityLayout 结算条件对齐，
-        // 排除非 Fill dock（原生 Dock 接管）被错误打上 Pending 而永不结算的空转。
-        foreach (var entity in _entityManager.GetEntities<LayoutIntentComponent>())
-        {
-            if (LayoutQuery.IsFillDock(_entityManager, entity)
-                && LayoutQuery.IsInScope(_entityManager, entity, scope))
-            {
-                yield return entity;
-            }
-        }
-
-        // P1·固定布局：scope 感知重排同样覆盖 fixed 实体（父基准/DPI 变化时重新折算）。
-        foreach (var entity in _entityManager.GetEntities<PixelLayoutComponent>())
-        {
-            if (LayoutQuery.IsFixedPixels(_entityManager, entity)
-                && LayoutQuery.IsInScope(_entityManager, entity, scope))
-            {
-                yield return entity;
-            }
         }
     }
 }

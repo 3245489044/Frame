@@ -1,4 +1,12 @@
 
+// ★ 兼容门面（勿删）：本目录的 .cs 由主工程 WorkFlowMethod.csproj 通配编译，
+//   类型 WorkFlowMethod.FunctionExecutionFramework.* 已被以下外部工程直接消费：
+//     · Projects\FileDriven\GlobalUsings\Usings.Operation.cs（global using ...Core）
+//     · Projects\Plug\Produce\src\Produce.Core\ProduceBootstrapper.cs
+//     · Projects\Plug\Agent\src\Agent.McpRegistryHost\Registry\WorkflowRegistryBootstrap.cs
+//   原嵌套工程 FunctionExecutionFramework.csproj 无人引用且两条相对路径已失效，已于 2026-11-11 删除；
+//   不要再对本目录做 Compile Remove。
+
 using BmFunctionRegistry = TConfig.ITrConfigRegistry;
 using BmFunctionExecutor = ExecutionFramework.Engine.FunctionExecutor;
 using BmPipelineExecutor = ExecutionFramework.Engine.PipelineExecutor;

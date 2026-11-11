@@ -6,6 +6,7 @@ using Modules.KeySpace.Abstractions;
 using Modules.KeySpace.Model;
 using Modules.KeySpace.Rules;
 using Modules.Node.Ports;
+using WorkFlowMethod.KeySpace.Adapters;
 using WorkFlowMethod.Skeletons.NodeProcess.Models;
 
 namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
@@ -21,14 +22,20 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
     public sealed class NodePortContractRegistry
     {
         private static NodePortContractRegistry _shared =
-            new(KeySpaceDeclaration.Empty("workflow"));
+            new(KeySpaceDeclarationHolder.Current);
 
         /// <summary>当前组合根注入的实例（兼容静态调用点；新代码应注入实例）。</summary>
         public static NodePortContractRegistry Shared => Volatile.Read(ref _shared);
 
-        /// <summary>组合根注入声明（可多次调用；每次重建实例并清空契约缓存）。</summary>
+        /// <summary>
+        /// 组合根注入声明（可多次调用；每次重建实例并清空契约缓存）。
+        /// 同时写入 <see cref="KeySpaceDeclarationHolder"/>：Model 侧只依赖该持有者，不再反向引用本类。
+        /// </summary>
         public static void Configure(IKeySpaceDeclaration declaration)
-            => Volatile.Write(ref _shared, new NodePortContractRegistry(declaration));
+        {
+            KeySpaceDeclarationHolder.Set(declaration);
+            Volatile.Write(ref _shared, new NodePortContractRegistry(declaration));
+        }
 
         // 缓存与投影单源 = Modules.Node.Ports.NodePortContractCatalog（实例级，不读进程静态）。
         private readonly NodePortContractCatalog _catalog;

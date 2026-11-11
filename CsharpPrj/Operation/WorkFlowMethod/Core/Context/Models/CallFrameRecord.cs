@@ -30,9 +30,5 @@ namespace WorkFlowMethod.Orchestration.Context.Models
         public Dictionary<string, object> Inputs { get; set; } = new();
 
         public Dictionary<string, object> Outputs { get; set; } = new();
-
-        public string Error { get; set; }
-
-        public List<CallFrameRecord> Children { get; set; } = new();
     }
 }

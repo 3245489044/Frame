@@ -37,6 +37,20 @@
 
 > ⚠️ `Debt` 一旦被生成器重算成"当前值"，棘轮即失真为恒绿（假绿）。这是 `Origin` 必须显式标注的原因（对齐 `ANTI-PROXY-SCOREBOARD`）。
 
+## 棘轮登记规则（ratchet-registry-v1）
+
+适用：`FileCounts` 形态的棘轮基线；当前**策略门** = `CF-W-03-ImplNoMutableConfigRef` / `CF-W-09-NoStaticMutableState`（清册 `ratchetPolicy.requireMetaGates`，与本文同步改）。
+
+| # | 规则 | 判据落点 |
+|---|---|---|
+| R1 | 每条棘轮键在 `_pathkey-ledger.json` 必须是**对象**：`key` / `owner`（谁在还）/ `exitCondition`（什么时候减，一句话、可判定）/ `count`（登记时的基线值）。本轮新登的另记 `ratchetedIn` | `Test-PathKeyRatchetPolicy`（CF-T-02），缺任一字段 ⇒ exit 2 |
+| R2 | **同一文件不得连续两轮以「登棘轮」处置**：当前基线值 > 清册 `count` ⇒ 必须给 `reductionPlan`（减量计划）或改判据，否则 exit 2 | 同上（`count` 是上轮快照，禁随基线同步上调） |
+| R3 | 减量是默认出路：先修（命中归零）→ 从 `FileCounts` 删键并改 `Sum` → 登记 `WriteOffs`；棘轮只是存量债的**显式容器**，不是长期容器 | `Sum` 守恒 + `Test-PathKeyLedger`（删键未销账 ⇒ exit 2） |
+| R4 | 完备性：扫描面的每个**命中项**必须在 `FileCounts` 或 `Exemptions` 里；未登记存量 ⇒ exit 2（守恒只验 Sum，看不见「作用域内命中从未登记」） | `Test-PathKeyCompleteness`（各门禁，经 `Initialize-PathKeyGate -Hits`） |
+| R5 | 豁免不是免死金牌：`Exemptions` 条目必须带 `Reason`、键必须存活、不得与 `FileCounts` 双登记 | CF-T-02 |
+
+`Sum` 只保证「改计数时同步改了总和」，**不保证作用域里的东西都进了基线**——R4 才是那一维；`count` 只记登记当时的值，**下一轮不得因基线调高而跟着调高**，否则 R2 失效。
+
 ## 生成物哨兵与漂移判据
 
 同目录 `_generated-artifacts.psd1` 登记「生成物 ↔ 生成器 ↔ 易变字段」。守卫

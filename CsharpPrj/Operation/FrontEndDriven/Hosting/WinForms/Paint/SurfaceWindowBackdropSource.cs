@@ -241,12 +241,16 @@ internal static class SurfaceWindowBackdropSource
                 }
             }
 
+            // 帧原点契约：客户区左上角的**屏幕 DIP**（与 SurfaceFaceGeometry 的卡原点同一坐标系）。
+            // 写成窗口局部 (0,0) 会让 CPU/GDI 路径按屏幕坐标取样而越界，退化成 backdrop:emulated。
+            var screenOrigin = form.PointToScreen(Point.Empty);
+            var dipScale = 96f / dpi;
             var frame = new SurfaceTextureFrame(
                 SurfaceTextureKind.ParentSnapshot,
                 new SurfaceLightCoverage(0f, 0f, size.Width, size.Height),
                 dpi,
-                0f,
-                0f,
+                screenOrigin.X * dipScale,
+                screenOrigin.Y * dipScale,
                 NextVersion(includeChildren),
                 bitmap,
                 "bitmap",

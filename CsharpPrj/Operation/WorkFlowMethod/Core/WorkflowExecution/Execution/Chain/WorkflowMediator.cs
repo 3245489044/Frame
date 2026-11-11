@@ -101,9 +101,17 @@ namespace WorkFlowMethod.Orchestration.Content
                     TrackConflicts = true
                 });
 
-            var mergedNodes = composeResult.IsSuccess && composeResult.Result != null
-                ? composeResult.Result.ToList()
-                : source.AllNodes.Concat(target.AllNodes ?? Enumerable.Empty<NodeConfig>()).ToList();
+            // 合并失败不能被静默降级为「直接拼接」：那会产出未校验的链并当作成功。
+            if (!composeResult.IsSuccess || composeResult.Result == null)
+            {
+                var conflicts = composeResult.Conflicts.Count == 0
+                    ? ""
+                    : "；冲突: " + string.Join(", ", composeResult.Conflicts.Select(c => c.ToString()));
+                throw new InvalidOperationException(
+                    $"工作流合并失败：{composeResult.ErrorMessage ?? "未返回合并结果"}{conflicts}");
+            }
+
+            var mergedNodes = composeResult.Result.ToList();
 
             var merged = new Chain<string, NodeConfig>
             {

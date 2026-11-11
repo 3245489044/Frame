@@ -2,7 +2,6 @@
 
 using System;
 using System.Windows.Forms;
-using FrontEndDriven.WinForms.Applier;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
@@ -19,15 +18,15 @@ public static class SurfaceStyleBridge
     private const int AccentTintAlpha = 0x26;
 
     /// <summary>样式色在表面体系中的角色（族声明是唯一真源；未登记 ⇒ 保留业务色）。</summary>
-    /// <param name="desc">控件描述符（族未传入时按 <see cref="ControlDescriptor.Type"/> 回查登记表）。</param>
+    /// <param name="desc">控件描述符（族未传入时按 <see cref="ISurfaceDescriptor.Type"/> 回查登记表）。</param>
     /// <param name="family">已登记族（可空）。</param>
-    public static SurfaceStyleRole RoleFor(ControlDescriptor desc, SurfaceControlFamilySpec? family)
+    public static SurfaceStyleRole RoleFor(ISurfaceDescriptor desc, SurfaceControlFamilySpec? family)
         => (family ?? SurfaceControlFamilyRegistry.For(desc.Type))?.StyleRole ?? SurfaceStyleRole.DirectColor;
 
     /// <summary>AccentTint 的 tint ARGB（其余角色 ⇒ null）。</summary>
     /// <param name="desc">控件描述符。</param>
     /// <param name="role">样式角色。</param>
-    public static int? TintFor(ControlDescriptor desc, SurfaceStyleRole role)
+    public static int? TintFor(ISurfaceDescriptor desc, SurfaceStyleRole role)
     {
         if (role != SurfaceStyleRole.AccentTint || desc.BackColor is not { Length: > 0 } text) return null;
         if (!UiBackend.SurfaceColor.TryParseColor(text, out var argb)) return null;
@@ -44,14 +43,14 @@ public static class SurfaceStyleBridge
     /// </summary>
     /// <param name="desc">控件描述符。</param>
     /// <param name="control">目标控件。</param>
-    public static bool SuppressStyleForeColor(ControlDescriptor desc, Control control)
+    public static bool SuppressStyleForeColor(ISurfaceDescriptor desc, Control control)
         => SuppressStyleColor(desc, control);
 
-    public static bool SuppressStyleBackColor(ControlDescriptor desc, Control control)
+    public static bool SuppressStyleBackColor(ISurfaceDescriptor desc, Control control)
         => SuppressStyleColor(desc, control);
 
     /// <summary>剥离声明色判据（前景/背景同一条规则；实现唯一）。</summary>
-    private static bool SuppressStyleColor(ControlDescriptor desc, Control control)
+    private static bool SuppressStyleColor(ISurfaceDescriptor desc, Control control)
     {
         var family = WinFormsControlFamilyMap.Resolve(control, desc.Type);
         // C3：玻璃族的声明色一律不写控件 BackColor（材质通道是唯一写者；

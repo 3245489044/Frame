@@ -88,10 +88,32 @@ public sealed class JobRegistry : IDisposable
     private readonly Dictionary<string, Task> _pumps = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _pushIntervalMs;
     private long _lastPushTick = long.MinValue / 2;
+    private long _notifyFaults;
+    private int _notifyDirty;
+    private JobSnapshot? _latestSnapshot;
+    private JobNotifyResult _lastNotifyResult = JobNotifyResult.Empty;
     private bool _disposed;
 
     /// <summary>任务快照变化（已按 <paramref name="pushIntervalMs"/> 节流；终态/入队强制推送）。</summary>
     public event Action<JobSnapshot>? Changed;
+
+    /// <summary>订阅方投递失败的累计次数（诊断：大于 0 表示控制台曾收不到推送）。</summary>
+    public long NotifyFaultCount => Interlocked.Read(ref _notifyFaults);
+
+    /// <summary>最近一次通知的投递结果（成功/失败数；无订阅方时为 0/0）。</summary>
+    public JobNotifyResult LastNotifyResult
+    {
+        get { lock (_pushGate) return _lastNotifyResult; }
+    }
+
+    /// <summary>最近一次已发布的快照。订阅方异常时控制台轮询此值，避免停在旧的节流快照上。</summary>
+    public JobSnapshot? LatestSnapshot
+    {
+        get { lock (_pushGate) return _latestSnapshot; }
+    }
+
+    /// <summary>上次通知有订阅方失败（下一次发布将绕过节流强制重投）。</summary>
+    public bool HasUndeliveredChanges => Volatile.Read(ref _notifyDirty) == 1;
 
     public JobRegistry(int pushIntervalMs = 200)
     {
@@ -380,11 +402,59 @@ public sealed class JobRegistry : IDisposable
         var now = Environment.TickCount64;
         lock (_pushGate)
         {
+            // 最新快照不受节流影响：订阅方异常后控制台仍能轮询到当前值，而不是停在旧快照。
+            _latestSnapshot = snapshot;
+            // 上次有订阅方失败 → 本次绕过节流强制重投，否则节流窗口会永久压住「已发生的故障」。
+            if (Volatile.Read(ref _notifyDirty) == 1) force = true;
             if (!force && now - _lastPushTick < _pushIntervalMs) return;
             _lastPushTick = now;
         }
-        try { Changed?.Invoke(snapshot); }
-        catch { /* 订阅方异常不得击穿注册表 */ }
+
+        var handler = Changed;
+        if (handler is null)
+        {
+            lock (_pushGate) _lastNotifyResult = JobNotifyResult.Empty;
+            return;
+        }
+
+        // 逐个订阅方隔离：一个订阅方抛异常不得中断其余订阅方，也不得击穿注册表。
+        var delivered = 0;
+        var failed = 0;
+        Exception? firstFault = null;
+        foreach (var subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((Action<JobSnapshot>)subscriber)(snapshot);
+                delivered++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                firstFault ??= ex;
+            }
+        }
+
+        var result = new JobNotifyResult(delivered, failed);
+        lock (_pushGate) _lastNotifyResult = result;
+
+        if (failed == 0)
+        {
+            Volatile.Write(ref _notifyDirty, 0);
+            return;
+        }
+
+        Interlocked.Add(ref _notifyFaults, failed);
+        Volatile.Write(ref _notifyDirty, 1);
+        Diagnostics.FrontEndDrivenLog.Log("JobRegistry_subscriber_failed", new
+        {
+            jobId = snapshot.JobId,
+            status = snapshot.Status.ToString(),
+            delivered,
+            failed,
+            error = firstFault?.GetType().Name,
+            message = firstFault?.Message,
+        });
     }
 
     private void ThrowIfDisposed()

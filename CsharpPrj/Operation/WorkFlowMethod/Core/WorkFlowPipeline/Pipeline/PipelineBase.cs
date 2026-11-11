@@ -1,11 +1,14 @@
 
 using System.Collections.Concurrent;
-using WorkflowExecution.Abstractions;
-using WorkflowExecution.Pipeline;
 
-namespace CommandFramework.Execution;
+namespace WorkflowExecution.Pipeline;
 
-public abstract class PipelineBase<TContext>
+/// <summary>
+/// 阶段集合管线基类。
+/// 原先的 <c>TContext</c> 是死参数（未被任何成员使用，也不约束阶段执行），已移除；
+/// 阶段的上下文类型由所注册的 <see cref="IPipelineStage"/> 自行决定。
+/// </summary>
+public abstract class PipelineBase
 {
     private readonly List<IPipelineStage> _fixedStages;
     private readonly ConcurrentDictionary<string, IPipelineStage> _dynamicStages = new(StringComparer.OrdinalIgnoreCase);

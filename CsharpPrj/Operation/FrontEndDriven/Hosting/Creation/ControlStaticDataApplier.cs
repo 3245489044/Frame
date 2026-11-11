@@ -16,38 +16,28 @@ namespace FrontEndDriven.ECS;
 /// </summary>
 public static class ControlStaticDataApplier
 {
-    /// <summary>已覆盖静态数据应用的控件类型集合（声明即覆盖守卫：有静态数据但无应用器的类型 → 显式告警，不再静默丢弃）。</summary>
-    private static readonly HashSet<string> CoveredTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "combobox", "listbox", "checkedlistbox", "domainupdown", "listview", "checkbox"
-    };
+    /// <summary>
+    /// 控件类型 → 静态数据应用器（唯一真源）：<see cref="HasApplier"/> 的守卫集合与 <see cref="Apply"/> 的分派
+    /// 由同一张表决定，不再维护「HashSet 白名单 + switch」两份（二者漂移会导致「声明覆盖却不应用」）。
+    /// </summary>
+    private static readonly Dictionary<string, Action<Control, ControlStaticDataComponent>> Appliers =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["combobox"] = (control, data) => ApplyComboBox(control as ComboBox, data),
+            ["listbox"] = (control, data) => ApplyListBox(control as ListBox, data),
+            ["checkedlistbox"] = (control, data) => ApplyCheckedListBox(control as CheckedListBox, data),
+            ["domainupdown"] = (control, data) => ApplyDomainUpDown(control as DomainUpDown, data),
+            ["listview"] = (control, data) => ApplyListView(control as ListView, data),
+            ["checkbox"] = (control, data) => ApplyCheckBox(control as CheckBox, data)
+        };
 
     public static bool HasApplier(string controlType)
-        => !string.IsNullOrWhiteSpace(controlType) && CoveredTypes.Contains(controlType);
+        => !string.IsNullOrWhiteSpace(controlType) && Appliers.ContainsKey(controlType);
 
     public static void Apply(string controlType, Control control, ControlStaticDataComponent data)
     {
-        switch (controlType.ToLowerInvariant())
-        {
-            case "combobox":
-                ApplyComboBox(control as ComboBox, data);
-                break;
-            case "listbox":
-                ApplyListBox(control as ListBox, data);
-                break;
-            case "checkedlistbox":
-                ApplyCheckedListBox(control as CheckedListBox, data);
-                break;
-            case "domainupdown":
-                ApplyDomainUpDown(control as DomainUpDown, data);
-                break;
-            case "listview":
-                ApplyListView(control as ListView, data);
-                break;
-            case "checkbox":
-                ApplyCheckBox(control as CheckBox, data);
-                break;
-        }
+        if (!string.IsNullOrWhiteSpace(controlType) && Appliers.TryGetValue(controlType, out var apply))
+            apply(control, data);
     }
 
     private static void ApplyComboBox(ComboBox? comboBox, ControlStaticDataComponent data)

@@ -43,7 +43,7 @@
       "category": "General"
     },
     "card.flight.writeback.failed": {
-      "template": "[飞行] 布局写回失败 — card={card}, error={error}",
+      "template": "[飞行] 布局写回失败 — card={card}, error={error}, target={target}, restored={restored}",
       "level": "Warning",
       "category": "General"
     },
@@ -1052,6 +1052,71 @@
       "template": "[表面] 窗口帧刷新失败 — slot={slot}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
+    },
+    "JobRegistry_subscriber_failed": {
+      "template": "[任务] 快照通知订阅方异常（已隔离，其余订阅方继续，下一次发布强制重投）— jobId={jobId}, status={status}, delivered={delivered}, failed={failed}, error={error}, message={message}",
+      "level": "Warning",
+      "category": "FrontEndDriven.ProductionConsole"
+    },
+    "HtmlChannel_attach_failed": {
+      "template": "[HTML] 装配失败（已记为可观测失败态，禁止在旧 runtime 上继续分发）— error={error}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Html"
+    },
+    "LayoutScheduler_scope_isolated": {
+      "template": "布局调度器隔离作用域（work 连续失败超预算，已从待办摘除并上报，不再静默停更）— scope={scope}, failures={failures}, error={error}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutScheduler_scope_revived": {
+      "template": "布局调度器解除作用域隔离（新调度请求到达）— scope={scope}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Layout"
+    },
+    "ConfigLoadRender_config_loader_crashed": {
+      "template": "配置加载器崩溃（与「非 UI 配置」不再合流）— configPath={configPath}, error={error}, message={message}",
+      "level": "Warning",
+      "category": "FrontEndDriven.LoadRender"
+    },
+    "ConfigLoadRender_node_count_probe_failed": {
+      "template": "节点数探测失败（不再静默归零，0 无法区分空 scope 与探测异常）— scope={scope}, error={error}, message={message}",
+      "level": "Warning",
+      "category": "FrontEndDriven.LoadRender"
+    },
+    "EcsEventBus_Dispatch_output_deferred": {
+      "template": "ECS 事件输出未落地（显式 Deferred，不再折成成功）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, attempts={attempts}, error={error}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "EcsEventBus_Dispatch_parameter_fault": {
+      "template": "ECS 事件参数绑定失败（未调用函数）— controlName={controlName}, eventName={eventName}, functionName={functionName}, target={target}, sourceType={sourceType}, reason={reason}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "EcsEventBus_Dispatch_source_type_unknown": {
+      "template": "ECS 事件参数 sourceType 未知（拒绝按 control 猜测）— controlName={controlName}, eventName={eventName}, target={target}, sourceType={sourceType}, accepted={accepted}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "EcsEventBus_Dispatch_scope_mismatch": {
+      "template": "ECS 事件分发拒绝跨作用域命中（严格模式）— controlName={controlName}, eventName={eventName}, activeScope={activeScope}, hitScope={hitScope}",
+      "level": "Warning",
+      "category": "General"
+    },
+    "SurfaceRefresh_ensure_unresolved": {
+      "template": "[表面] 宿主 Ensure 返回 null（不再视为已解析，延后处理）— target={target}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SurfaceRefresh_defer_exhausted": {
+      "template": "[表面] 宿主解析延后次数耗尽（终态放弃并上报）— target={target}, attempts={attempts}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "FunctionExecutedRender_reflow_merged": {
+      "template": "[重渲染] 节流窗口内请求已合并（不丢弃，窗口末尾补一次）— windowMs={windowMs}, mergedTimes={mergedTimes}, landed={landed}",
+      "level": "Debug",
+      "category": "FrontEndDriven.RenderStage"
     }
   }
 }

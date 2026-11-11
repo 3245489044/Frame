@@ -34,11 +34,14 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
 {
     public class NodeProcessPipelineBuilder
     {
-        /// <summary>节点执行阶段注册名（未启用错误处理）。</summary>
-        public const string NodeExecutionStageName = "NodeExecution";
+        /// <summary>节点执行阶段注册名。</summary>
+        public const string NodeExecutionStageName = WorkflowExecution.Pipeline.StageAccounting.NodeExecutionStageName;
 
-        /// <summary>节点执行阶段注册名（启用错误处理时由 TryCatch 包装）。</summary>
-        public const string NodeExecutionTryCatchStageName = "NodeExecution.TryCatch";
+        /// <summary>
+        /// 单步节点执行账本键：<see cref="NodeExecutionStepSkeleton"/> 每轮写入成功/失败，
+        /// 循环谓词据此判断「本轮是否显式失败」，而不是把「未写账本」当成功。
+        /// </summary>
+        public const string NodeExecutionStepLedgerKey = WorkflowExecution.Pipeline.StageAccounting.NodeExecutionStepKey;
 
         private readonly StagePipeline<WfPipelineContext> _pipeline;
         private INodeOutputStore? _outputStore;
@@ -94,46 +97,20 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
 
         public NodeProcessPipelineBuilder AddNodeExecution(
             IExecutionStateStore<SMExecutionStatus>? stateStore = null,
-            Share.StateManagement.INodeExecutionCoordinator? coordinator = null,
-            bool enableErrorHandling = true)
+            Share.StateManagement.INodeExecutionCoordinator? coordinator = null)
         {
+            // 直接注册异步阶段：节点异常经 StagePipeline 转成 BlockResult.Fail 并由管线统一终止。
+            // 此前用 TryCatch 包裹且无 fallback，等于把节点异常「吞掉后继续跑后继」。
             var executionStage = new NodeExecutionStage(stateStore, coordinator);
-
-            if (enableErrorHandling)
-            {
-                // P0-5：异步路径直达 asyncWithCtx，禁止在 stage action 内 GetAwaiter().GetResult()（SyncContext 死锁风险）。
-                var stagePipeline = PipelineUsage.CreateWithContext<WfPipelineContext, WfPipelineContext>(
-                    name: NodeExecutionStageName,
-                    syncWithCtx: (_, _) => throw new NotSupportedException(
-                        "NodeExecution 仅支持异步管线执行（请使用 ExecuteAsync）。"),
-                    asyncWithCtx: async (ctx, pipelineCtx) =>
-                    {
-                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(pipelineCtx.CancellationToken);
-                        await executionStage.ExecuteAsync(ctx, cts.Token).ConfigureAwait(false);
-                        return ctx;
-                    });
-
-                var tryCatchPipeline = PipelineUsage.TryCatch<WfPipelineContext>(
-                    mainPipeline: stagePipeline,
-                    fallbackPipeline: null,
-                    onError: ex => WorkFlowMethodLog.Log("NodeProcessPipelineBuilder_NodeExecution_error",
-                        new { error = ex.Message }),
-                    name: NodeExecutionTryCatchStageName);
-
-                _pipeline.Register(new PipelineToStageAdapter(tryCatchPipeline));
-            }
-            else
-            {
-                _pipeline.Register(executionStage);
-            }
-
+            _pipeline.Register(executionStage);
             return this;
         }
 
         public NodeProcessPipelineBuilder AddNodeLoop(
             ISkeleton<WfPipelineContext, WfPipelineContext>? nodeProcessor = null,
             int maxIterations = 10000,
-            Share.StateManagement.INodeExecutor? executor = null)
+            Share.StateManagement.INodeExecutor? executor = null,
+            int maxConsecutiveFailures = 10)
         {
             // P0-4：注入的处理器必须被真正使用（此前只判断 null，参数值被丢弃）。
             var stepSkeleton = new NodeExecutionStepSkeleton(nodeProcessor, executor);
@@ -173,23 +150,24 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
                     if (ctx.GetData<bool>("NodeLoop.StopRequested"))
                         return false;
 
-                    // ERR-02：按实际注册的阶段名记账（错误处理开启时为 TryCatch 包装名）。
-                    var executionStageResult =
-                        ctx.GetStageSuccess(NodeExecutionTryCatchStageName) ||
-                        ctx.GetStageSuccess(NodeExecutionStageName);
-                    if (!executionStageResult)
+                    // 单步账本由 NodeExecutionStepSkeleton 每轮显式写入：
+                    // 显式失败 → 立即终止，失败节点的后继不再执行。
+                    if (ctx.IsStageExplicitlySet(NodeExecutionStepLedgerKey)
+                        && !ctx.GetStageSuccess(NodeExecutionStepLedgerKey))
                     {
-                        var snapshot = ctx.GetGraphSnapshot<GraphSnapshot<string, NodeConfig, object>>();
-                        if (snapshot != null && !string.IsNullOrEmpty(ctx.CurrentNodeKey))
-                        {
-                            var nextKeys = snapshot.GetNextNodeKeys(ctx.CurrentNodeKey);
-                            if (nextKeys == null || nextKeys.Count == 0)
-                                return false;
-                        }
-                        else
-                        {
-                            return false;
-                        }
+                        WorkFlowMethodLog.Warn("NodeLoop",
+                            $"节点执行显式失败，终止循环：node={ctx.GetData<string>("NodeLoop.LastNodeKey")}, " +
+                            $"error={ctx.GetStageError(NodeExecutionStepLedgerKey)}");
+                        return false;
+                    }
+
+                    // 连续失败熔断：即使单步未抛错，连续失败达到阈值也停止。
+                    var consecutiveFailures = ctx.GetData<int>("NodeLoop.ConsecutiveFailures");
+                    if (maxConsecutiveFailures > 0 && consecutiveFailures >= maxConsecutiveFailures)
+                    {
+                        WorkFlowMethodLog.Warn("NodeLoop",
+                            $"连续失败达到上限 ({maxConsecutiveFailures})，终止循环：node={ctx.CurrentNodeKey}");
+                        return false;
                     }
 
                     // ERR-01：轮次由 NodeExecutionStepSkeleton 写入，保护不再恒不触发。
@@ -197,9 +175,13 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
                     if (loopCount >= maxIterations)
                     {
                         WorkFlowMethodLog.Warn("NodeLoop",
-                            $"循环次数超过最大限制 ({maxIterations})，强制终止");
+                            $"循环次数超过最大限制 ({maxIterations})，强制终止：node={ctx.CurrentNodeKey}, " +
+                            $"consecutiveFailures={consecutiveFailures}");
                         return false;
                     }
+
+                    WorkFlowMethodLog.Debug("NodeLoop",
+                        $"进入下一轮：iteration={loopCount}, node={ctx.CurrentNodeKey}");
 
                     return true;
                 },
@@ -284,7 +266,6 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
             IExecutionStateStore<SMExecutionStatus>? stateStore = null,
             Share.StateManagement.INodeExecutionCoordinator? coordinator = null,
             ISkeleton<WfPipelineContext, WfPipelineContext>? nodeProcessor = null,
-            bool enableErrorHandling = true,
             Share.StateManagement.INodeExecutor? executor = null)
         {
             return this
@@ -292,7 +273,7 @@ namespace WorkFlowMethod.Skeletons.NodeProcess
                 .AddNodeChain(chainService, contextAccessor)
                 .AddNodeExtractor()
                 .AddGraphChainUpdate()
-                .AddNodeExecution(stateStore, coordinator, enableErrorHandling)
+                .AddNodeExecution(stateStore, coordinator)
                 .AddNodeLoop(nodeProcessor, executor: executor)
                 .AddNodeMetrics();
         }

@@ -144,11 +144,12 @@ namespace WorkFlowMethod.Execution
                         {
                             paramValue = TypeConverter.ConvertTo(rawVal, targetType);
                         }
-                        catch
+                        catch (Exception ex)
                         {
                             paramValue = rawVal ?? string.Empty;
-                            WorkFlowMethodLog.Log("WorkflowMethodExecution_TypeConversionFallback",
-                                new { parameter = ctrl, targetType = targetType.Name, value = rawVal });
+                            // 转换层已显式失败；这里的「降级为原始字符串」是本调用方的明确决定，必须可观测。
+                            WorkFlowMethodLog.Warn("WorkflowMethodExecution_TypeConversionFallback",
+                                $"参数 '{ctrl}' 无法转换为 {targetType.FullName}，已降级为原始字符串 '{rawVal}'：{ex.Message}");
                         }
                     }
                     else
@@ -244,6 +245,10 @@ namespace WorkFlowMethod.Execution
 
     public static class TypeConverter
     {
+        /// <summary>
+        /// 只做「可空 / 枚举」的前置归一化，真正的转换统一交给 <see cref="ParameterTypeConverter"/>（唯一内核）。
+        /// 失败语义与内核一致：抛 <see cref="InvalidCastException"/>，不再把原值当成功返回。
+        /// </summary>
         public static object? ConvertTo(string? value, Type targetType)
         {
             var underlyingType = Nullable.GetUnderlyingType(targetType);
@@ -258,9 +263,21 @@ namespace WorkFlowMethod.Execution
                 return targetType.IsValueType ? Activator.CreateInstance(targetType) : null;
 
             if (targetType == typeof(string)) return value;
-            if (targetType.IsEnum) return Enum.Parse(targetType, value);
 
-            return ParameterTypeConverter.Default.ConvertTo(value, targetType.Name);
+            if (targetType.IsEnum)
+            {
+                try
+                {
+                    return Enum.Parse(targetType, value);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidCastException(
+                        $"无法将 '{value}' 转换为枚举 {targetType.FullName}", ex);
+                }
+            }
+
+            return ParameterTypeConverter.Default.ConvertTo(value, targetType);
         }
 
         public static string FormatValue(object? value)

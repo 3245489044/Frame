@@ -4,7 +4,6 @@ using Modules.KeySpace.Abstractions;
 using Modules.KeySpace.Diagnostics;
 using Modules.KeySpace.Model;
 using Modules.KeySpace.Parsing;
-using WorkFlowMethod.Skeletons.NodeProcess.Execution;
 
 namespace WorkFlowMethod.KeySpace.Adapters;
 
@@ -33,7 +32,7 @@ public static class KeySetParse
     /// </summary>
     public static KeySetParseResult Parse(string? raw, string family)
     {
-        var parsed = KeySetParser.Parse(raw, family, NodePortContractRegistry.Shared.Declaration);
+        var parsed = KeySetParser.Parse(raw, family, KeySpaceDeclarationHolder.Current);
         return new KeySetParseResult(parsed.Members, parsed.Plan, parsed.Diagnostic);
     }
 }

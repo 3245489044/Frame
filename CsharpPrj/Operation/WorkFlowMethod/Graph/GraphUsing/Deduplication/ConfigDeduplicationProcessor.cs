@@ -93,10 +93,12 @@ namespace WorkFlowMethod.GraphFramework.Deduplication
                         };
                     }
                 }
-                else if (_config.VerboseLogging)
+                else
                 {
-                    WorkFlowMethodLog.Log("ConfigDeduplicationProcessor_ComposeWarning",
-                        new { error = composeResult.ErrorMessage });
+                    // E-09：合并失败不能只在 VerboseLogging 下才可见（默认 false 等于静默丢弃）。
+                    WorkFlowMethodLog.Error("ConfigDeduplicationProcessor_ComposeFailed",
+                        $"配置去重合并失败：ErrorMessage={composeResult.ErrorMessage}，" +
+                        $"ChainCount={resultChains.Count}, ValidateIntegrity={_config.ValidateIntegrity}");
                 }
             }
 

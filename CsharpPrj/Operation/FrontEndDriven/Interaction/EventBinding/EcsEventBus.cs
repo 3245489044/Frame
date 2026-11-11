@@ -198,6 +198,7 @@ public sealed class EcsEventBus : IInteractionEventPort
 
         int matched = 0;
         string? matchedFunction = null;
+        string? firstParameterFault = null;
         // A5：多绑定同一事件时，完成信号/取消必须覆盖全部绑定，而非只保留最后一个。
         var completionTasks = new List<Task<EventFunctionOutcome>>();
         var cancels = new List<Action>();
@@ -212,6 +213,24 @@ public sealed class EcsEventBus : IInteractionEventPort
             matched++;
             matchedFunction = binding.FunctionName;
             var parameters = BuildParameters(binding, evt);
+            if (!parameters.Resolved)
+            {
+                // 参数绑定失败即「该绑定不可执行」：不调用函数（旧实现会用 DefaultValue/空串填平后照跑），
+                // 归因写入参数失败日志；若全部绑定都失败，分发结果落 ParameterFault。
+                firstParameterFault ??= parameters.FaultReason;
+                FrontEndDrivenLog.Log("EcsEventBus_Dispatch_parameter_fault",
+                    new
+                    {
+                        controlName = evt.ControlName,
+                        eventName = evt.EventName,
+                        functionName = binding.FunctionName,
+                        target = parameters.FaultTarget,
+                        sourceType = (binding.Parameters?.FirstOrDefault(p =>
+                            string.Equals(p.Target, parameters.FaultTarget, StringComparison.Ordinal))?.SourceType) ?? "control",
+                        reason = parameters.FaultReason
+                    });
+                continue;
+            }
 
             // 调用关联 ID：一次函数调用的唯一追溯键（贯穿内核/日志）。
             opId = Guid.NewGuid();
@@ -239,7 +258,7 @@ public sealed class EcsEventBus : IInteractionEventPort
             // 异步分发：结果回写（OutputTarget）与函数执行解耦，异常仅日志不阻断后续事件；
             // 函数执行预算透传（R·等待/执行对齐）：命令层 click-wait 的 timeout 优先，其次绑定级声明（bindings.functionTimeoutMs），
             // 皆缺省才回落框架默认（30s）——分钟级长任务（如 conversation/send agent=cline）须显式声明，否则被预算点终止。
-            _ = DispatchFunctionAsync(binding, parameters, evt, completionOp, evt.FunctionTimeoutMs ?? binding.FunctionTimeoutMs, opId, cts);
+            _ = DispatchFunctionAsync(binding, parameters.Parameters!, evt, completionOp, evt.FunctionTimeoutMs ?? binding.FunctionTimeoutMs, opId, cts);
         }
 
         if (matched == 0)
@@ -253,6 +272,12 @@ public sealed class EcsEventBus : IInteractionEventPort
                     availableEvents = string.Join(",", bindings.Bindings.Select(b => b.EventName ?? string.Empty))
                 });
             return new EventDispatchResult(EventDispatchOutcome.NoBinding);
+        }
+
+        // 全部命中绑定都因参数问题不可执行 → 显式 ParameterFault（函数一次都没被调用，不得报 Dispatched）。
+        if (completionTasks.Count == 0 && firstParameterFault is not null)
+        {
+            return new EventDispatchResult(EventDispatchOutcome.ParameterFault, matchedFunction, firstParameterFault);
         }
 
         // A5：聚合全部绑定——Completion 仅当所有绑定都成功时成功；任一失败即失败（等待方不会被最后一个覆盖）。
@@ -375,10 +400,14 @@ public sealed class EcsEventBus : IInteractionEventPort
                 }
 
                 // P1·启动推进中（Host 的 UiBlockBudgetHintMs > 0）：UI 线程正被单阶段长阻塞占用，
-                // 单次封送失败不得直接判 OutputWriteFault（否则状态框卡死）；落可归因日志后按推进成功收尾，
-                // 最终值由 EcsStateAccessor 的待回写合并队列保留最后一次并随后续写回落地。
+                // 单次封送失败不得直接判 OutputWriteFault（否则状态框卡死）。
+                // 但「未落地」也**不是成功**：Completion 落 OutputDeferred 第三态，命令层显式选择接受或判红，
+                // 不再用 EventFunctionOutcome.Success() 把「输出没写进去」伪装成成功。
                 if (!landed && UiThreadMarshaler.BudgetHintMs > 0)
                 {
+                    var deferredReason = writeError is { Length: > 0 }
+                        ? $"输出未落地（UI 泵占用中，预算 {UiThreadMarshaler.BudgetHintMs}ms，已接受延迟）：{writeError}"
+                        : $"输出未落地（UI 泵占用中，预算 {UiThreadMarshaler.BudgetHintMs}ms，已接受延迟）";
                     FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_deferred",
                         new
                         {
@@ -389,9 +418,10 @@ public sealed class EcsEventBus : IInteractionEventPort
                             outputTarget = binding.OutputTarget,
                             uiBlockBudgetHintMs = UiThreadMarshaler.BudgetHintMs,
                             marshalBudgetMs = UiThreadMarshaler.TimeoutMs,
+                            attempts = 2,
                             error = writeError
                         });
-                    op?.Complete(EventFunctionOutcome.Success());
+                    op?.Complete(EventFunctionOutcome.Deferred(deferredReason));
                     return;
                 }
 
@@ -930,26 +960,45 @@ public sealed class EcsEventBus : IInteractionEventPort
         _ => string.Empty
     };
 
+    /// <summary>参数绑定结果：解析成功给出参数字典；失败给出目标名 + 原因（调用方据此不执行函数并显式归因）。</summary>
+    private readonly record struct ParameterBindingOutcome(
+        Dictionary<string, object?>? Parameters,
+        string? FaultTarget,
+        string? FaultReason)
+    {
+        public bool Resolved => Parameters is not null;
+
+        public static ParameterBindingOutcome Ok(Dictionary<string, object?> parameters) =>
+            new(parameters, null, null);
+
+        public static ParameterBindingOutcome Fault(string target, string reason) =>
+            new(null, target, reason);
+    }
+
     /// <summary>
     /// 参数求值（M3·读控件值，替代 ParameterBinder 物理控件反射）：
     /// sourceType=literal → 原义；sourceType=control（默认）→ EcsStateAccessor.GetLiveValue(source)（物理当前真值优先）；
     /// 无参数 → value=payload/控件实时值。
+    /// <para>失败即结果：未知 sourceType / 声明的源控件不存在 / 必填无值 一律返回 Fault，绝不退化成「按 control 猜测」或空串，
+    /// 由调用方跳过函数调用并返回 <see cref="EventDispatchOutcome.ParameterFault"/>。</para>
     /// </summary>
-    private Dictionary<string, object?> BuildParameters(EventBindingComponent binding, UIInteractionEvent evt)
+    private ParameterBindingOutcome BuildParameters(EventBindingComponent binding, UIInteractionEvent evt)
     {
         if (binding.Parameters is not { Length: > 0 } parameters)
         {
-            return new Dictionary<string, object?>
+            return ParameterBindingOutcome.Ok(new Dictionary<string, object?>
             {
                 ["value"] = evt.Payload ?? _stateAccessor.GetLiveValue(evt.ControlName) ?? string.Empty
-            };
+            });
         }
 
+        const string AcceptedSourceTypes = "literal,control,eventPayload";
         var result = new Dictionary<string, object?>(parameters.Length);
         for (int i = 0; i < parameters.Length; i++)
         {
             var p = parameters[i];
-            var sourceType = p.SourceType ?? "control";
+            var rawSourceType = p.SourceType;
+            var sourceType = string.IsNullOrWhiteSpace(rawSourceType) ? "control" : rawSourceType.Trim();
             var sourceName = p.Source ?? string.Empty;
             var targetName = p.Target ?? (string.IsNullOrEmpty(sourceName) ? $"param{i}" : sourceName);
 
@@ -968,6 +1017,21 @@ public sealed class EcsEventBus : IInteractionEventPort
                 var payloadText = (srcControl as HtmlViewer)?.LastMessagePayloadJson;
                 value = string.IsNullOrEmpty(payloadText) ? (evt.Payload?.ToString() ?? string.Empty) : payloadText;
             }
+            else if (!string.Equals(sourceType, "control", StringComparison.OrdinalIgnoreCase))
+            {
+                // 旧行为：任何未知 sourceType 一律当 control（拼错也照样执行）——这正是「静默走错分支」的根因。
+                FrontEndDrivenLog.Log("EcsEventBus_Dispatch_source_type_unknown",
+                    new
+                    {
+                        controlName = evt.ControlName,
+                        eventName = evt.EventName,
+                        target = targetName,
+                        sourceType = rawSourceType,
+                        accepted = AcceptedSourceTypes
+                    });
+                return ParameterBindingOutcome.Fault(targetName,
+                    $"未知 sourceType「{rawSourceType}」（合法值：{AcceptedSourceTypes}）");
+            }
             else if (string.IsNullOrEmpty(sourceName))
             {
                 // 无显式 source 的 control 参数：读触发控件自身当前值（实时真值，与 GetLiveValue 语义一致）
@@ -979,7 +1043,8 @@ public sealed class EcsEventBus : IInteractionEventPort
                 // 避免空值/过期 ECS 状态遮蔽用户当前选择（如下拉框已选但 ECS 未回灌/为空）。
                 // ECS 真源读（GetValue）仍服务 get 命令/脚本回读（set 历史优先）——两条读语义分离（GetLiveValue vs GetValue）。
                 // property 显式路径（如 SelectedItems.0.Tag）仅作实时读仍为空时的嵌套属性物理兜底。
-                if (!FindEntityByName(sourceName).IsValid)
+                var sourceEntity = FindEntityByName(sourceName);
+                if (!sourceEntity.IsValid)
                 {
                     FrontEndDrivenLog.Log("EcsEventBus_Parameter_source_missing",
                         new
@@ -990,14 +1055,15 @@ public sealed class EcsEventBus : IInteractionEventPort
                             sourceName,
                             targetName
                         });
+                    return ParameterBindingOutcome.Fault(targetName,
+                        $"参数源控件「{sourceName}」在 ECS 中不存在");
                 }
 
                 value = _stateAccessor.GetLiveValue(sourceName);
 
                 if (value == null && !string.IsNullOrWhiteSpace(p.Property))
                 {
-                    var sourceEntity = FindEntityByName(sourceName);
-                    var sourceControl = sourceEntity.IsValid ? _controlPool.GetControl(sourceEntity) : null;
+                    var sourceControl = _controlPool.GetControl(sourceEntity);
                     if (sourceControl != null)
                     {
                         value = PropertyPathResolver.ReadNestedProperty(sourceControl, p.Property);
@@ -1008,15 +1074,26 @@ public sealed class EcsEventBus : IInteractionEventPort
                 // 绑定声明的默认参数全部被空串覆盖。
             }
 
+            // 必填无值 → 失败（不调用函数）；可选参数才允许声明的 DefaultValue/空串兜底。
+            if (value == null && p.Required)
+            {
+                return ParameterBindingOutcome.Fault(targetName,
+                    string.IsNullOrEmpty(sourceName)
+                        ? $"必填参数「{targetName}」无值"
+                        : $"必填参数「{targetName}」无值（源「{sourceName}」为空）");
+            }
+
             if (value == null && p.DefaultValue != null)
                 value = p.DefaultValue;
 
             result[targetName] = value ?? string.Empty;
         }
 
-        return result;
+        return ParameterBindingOutcome.Ok(result);
     }
 
     private Entity FindEntityByName(string controlName)
-        => EntityLookup.FindByName(_entityQuery, controlName);
+        // 事件分发是「按当前作用域执行」的写操作：跨 scope 回退会把点击落到另一个同名控件上（串扰），
+        // 故此处显式 Strict——未命中即 EntityNotFound（并记录 scope_mismatch 诊断），不再静默回退全局。
+        => EntityLookup.FindByName(_entityQuery, controlName, ScopeMatchPolicy.Strict);
 }

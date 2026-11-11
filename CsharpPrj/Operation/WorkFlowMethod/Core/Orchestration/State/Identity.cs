@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using WorkFlowMethod.Skeletons.NodeProcess.KeyMapping;
 #endregion
 
 namespace WorkFlowMethod.Orchestration.IdManagement
@@ -18,7 +19,8 @@ namespace WorkFlowMethod.Orchestration.IdManagement
         public const string DefaultCategory = "Default";
         public const int DefaultSequenceLength = 6;
 
-        public const string DefaultNodeCallkeyPattern = "{symbol}_c{chainIndex}_n{nodeIndex}";
+        /// <summary>节点 Callkey 规范格式的唯一来源见 <see cref="NodeCallkeyFormat.Pattern"/>。</summary>
+        public const string DefaultNodeCallkeyPattern = NodeCallkeyFormat.Pattern;
     }
 
     public interface IIdGenerator

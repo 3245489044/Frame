@@ -3079,6 +3079,40 @@
         Note    = '分级静态接线：external 必须解析出 ≥1 条目录（KernelDirs 缺失/为空 ⇒ 分级静默不生效，必须判红）／声明自洽（dir 有实体、同目标不同级）／声明根全域无未定级 *.cs／csproj ProjectReference 与 Agent 树内 using 的越级依赖／GlobalUsings 按消费工程归级一致性；判据单源 Modules\Constraint\ConstraintLeveling.psm1；负对照'
     }
 
+    'CF-T-02-PathKeyIntegrity' = @{
+        Domain  = 'Constraint'
+        Args    = @{ Check = $true }
+        Expect  = 0
+        Carrier = 'Baselines\Constraint\CF-*.psd1（FileCounts）× 全仓 .cs 语义键索引 × _pathkey-ledger.json × shader-gate-baseline.json:retirementCandidates'
+        Note    = '路径键完整性元门禁：任意基线键指向的实体消失且未显式销账 ⇒ exit 2（已接 PathKeys 的基线）；未迁移基线的死键逐条列出（B3–B8 清单，迁移当天自动升级为 exit 2）。覆盖非 CF-W 的路径基线与符号基线的待销账候选结构'
+    }
+
+    'FrontEndDrivenRenderingBoundary' = @{
+        Domain  = 'Constraint'
+        Args    = @{ Check = $true }
+        Tier    = 'fast'
+        Expect  = 0
+        Carrier = 'Frame/PowerShellScript/Guard/Assert-RenderingPlatformBoundary.ps1 × Guard/GuardRoster.psd1'
+        Note    = 'Rendering 平台边界白名单闭包（守卫接线壳）：只允许 8 个已登记基座文件使用平台命名空间；新增即红、白名单条目失效也红；防假绿阈值 Rendering 下 .cs ≥ 38。守卫必须先有 GuardRoster 登记与反向验证证据，否则 exit 2（防「脚本在但没人跑」）'
+    }
+
+    'CF-T-03-RegistryKeySweep' = @{
+        Domain  = 'Constraint'
+        Args    = @{ Check = $true }
+        Expect  = 0
+        Carrier = 'ConstraintWall.settings.psd1(FieldForms) × Baselines/Constraint/*.psd1 × _pathkey-ledger.json × _catalog.psd1 × _generated-artifacts.psd1 × GateRegistry.psd1 × PublicApi.json × fallback-registry.json × catch-triage.json × shader-gate-baseline.json × contract-consts.residual.txt'
+        Note    = '全登记面失效键清扫（一条命令出表）：基线 | 键 | 原指向 | 状态（存活/已移走/已删除/同名歧义/销账/符号键）。手写登记面的死键与同名歧义 ⇒ exit 2；新增未声明适配器的登记面 ⇒ exit 2（禁漏扫）；生成侧产物（PublicApi/catch-triage/residual）的死条目单列[需重生成]'
+    }
+
+    'CrossModuleGuardSelfTest' = @{
+        Domain  = 'Constraint'
+        Args    = @{ Check = $true }
+        Tier    = 'fast'
+        Expect  = 0
+        Carrier = 'Frame/PowerShellScript/Guard/Assert-CrossModuleTypeReferences.ps1 × Guard/Tests/Test-AssertCrossModuleTypeReferences.ps1 × Guard/GuardRoster.psd1'
+        Note    = '符号层守卫「是否还能判」的周期性证明（10.9s）：调用自测 6 用例（REFUSE=1 / 干净=0 / 参数非法=2 / 配置命中=2 / 不可读=2 / 子串排除=0），自测不过 ⇒ exit 2（判据不可信，不是通过）。退出码契约：0 通过 / 1 真实违规 / 2 不可判定；调用必须 -File（-Command "& <script>" 会把子进程 exit 2 压成 1）'
+    }
+
 
     # ── 补登记（GateTaxonomy T3 收口：脚本在盘但未入册；Domain 解析逐条核过）──
     WaitProbeEcho = @{

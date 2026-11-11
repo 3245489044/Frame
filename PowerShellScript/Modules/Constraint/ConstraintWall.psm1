@@ -4,6 +4,38 @@
 
 $script:CatalogCache = @{}
 $script:RuleRegexCache = @{}
+$script:DirResolveCache = @{}
+$script:DirPrefixCache = @{}
+
+# 语义路径键解析（path-key-v1）唯一实现：ConstraintWall 只消费，不复制键语法。
+function Import-ConstraintWallPathKeys
+{
+    if (Get-Command Resolve-PathKeyScope -ErrorAction SilentlyContinue) { return }
+    $p = Join-Path $PSScriptRoot 'PathKeys.psm1'
+    if (-not (Test-Path -LiteralPath $p)) { throw "ConstraintWall: 缺路径键解析件 $p" }
+    Import-Module -Name $p -Force -DisableNameChecking
+}
+
+function Resolve-ConstraintWallDirRelative
+{
+    <#
+    .SYNOPSIS
+        目录登记项（dir: / mod: / any: / 旧物理路径）→ 仓库相对目录（posix，无尾斜杠）。
+    .DESCRIPTION
+        解析失败即抛（禁静默空集）；any: 返回其枚举根，供前缀判据使用。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Key
+    )
+    $cacheKey = ([IO.Path]::GetFullPath($Root).TrimEnd('\', '/')) + '|' + $Key
+    if ($script:DirResolveCache.ContainsKey($cacheKey)) { return $script:DirResolveCache[$cacheKey] }
+    Import-ConstraintWallPathKeys
+    $scopes = @(Resolve-PathKeyScope -Root $Root -Key $Key)
+    if ($scopes.Count -eq 0) { throw "ConstraintWall: 目录登记项解析为空 '$Key'（判据无标的 ⇒ 拒绝假绿）" }
+    $script:DirResolveCache[$cacheKey] = [string]$scopes[0].RelativePath
+    return $script:DirResolveCache[$cacheKey]
+}
 
 function Get-ConstraintWallCachedRegex
 {
@@ -34,6 +66,12 @@ function Get-ConstraintWallCatalog
     }
 
     $catalog = Import-PowerShellDataFile -LiteralPath $path
+    # 字段形态 fail-closed（path-key-form-v1）：消费语义决定可接受形态；放错形态 ⇒ exit 2。
+    # 放在 catalog 入口，保证所有消费本表的门禁都不会在「配了但判空集」的状态下给出 0/1。
+    Import-ConstraintWallPathKeys
+    $null = Assert-PathKeyFieldForms -Root $key -SettingsPath $path
+    # 解析 dir:/mod:/any: 目录登记项需要仓库根；随 catalog 缓存，避免逐条判据重复传参。
+    $catalog['_Root'] = $key
     $script:CatalogCache[$key] = $catalog
     return $catalog
 }
@@ -97,12 +135,14 @@ function Get-ConstraintWallScanFiles
 
     $excludes = @($catalog.ExcludePathSegments)
     $files = [System.Collections.Generic.List[string]]::new()
-    foreach ($rel in @($dirs))
+    foreach ($relKey in @($dirs))
     {
-        $dir = Join-Path $Root $rel
+        # 登记面可为 dir: / mod: / any: / 旧物理路径；解析失败即抛（禁空集假绿）。
+        $rel = Resolve-ConstraintWallDirRelative -Root $Root -Key ([string]$relKey)
+        $dir = Join-Path $Root ($rel -replace '/', '\')
         if (-not (Test-Path -LiteralPath $dir -PathType Container))
         {
-            throw "ConstraintWall: 扫描目录不存在 $rel（判据无标的 ⇒ 拒绝假绿）"
+            throw "ConstraintWall: 扫描目录不存在 $relKey → $rel（判据无标的 ⇒ 拒绝假绿）"
         }
 
         foreach ($f in @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter '*.cs' -ErrorAction Stop))
@@ -122,22 +162,53 @@ function Get-ConstraintWallScanFiles
     {
         # 声明面（TConfig/Models 等）本身就是可变配置模型的定义处，不参与「实现侧持有/写/缺省」判定。
         $files = @($files | Where-Object {
-                -not (Test-ConstraintWallInDeclarationDir -Catalog $catalog -RelativePath (ConvertTo-ConstraintWallRelative -Root $Root -Path $_))
+                -not (Test-ConstraintWallInDeclarationDir -Root $Root -Catalog $catalog -RelativePath (ConvertTo-ConstraintWallRelative -Root $Root -Path $_))
             })
     }
 
     return @($files | Sort-Object -Unique)
 }
 
+function Get-ConstraintWallDirPrefixes
+{
+    <#
+    .SYNOPSIS
+        目录登记面 → 已解析的前缀数组（带尾斜杠），按 Root+登记面缓存。
+    .DESCRIPTION
+        解析是「每文件/每行判据的前置」，必须只做一次：逐行调用 Resolve-* 会让函数调用开销
+        压过判据本身（实测 W07 全量从 ~2min 退化到 8min+）。语义不变：仍是同一解析件的结果。
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Catalog,
+        [Parameter(Mandatory = $true)][ValidateSet('DeclarationDirs', 'PlatformDirs')][string]$Property,
+        [string]$Root = ''
+    )
+
+    $keys = @($Catalog.$Property)
+    $rootKey = if ($Root) { ([IO.Path]::GetFullPath($Root).TrimEnd('\', '/')) } else { '<noroot>' }
+    $cacheKey = $rootKey + '|' + $Property + '|' + ($keys -join ';')
+    if ($script:DirPrefixCache.ContainsKey($cacheKey)) { return $script:DirPrefixCache[$cacheKey] }
+
+    $prefixes = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in $keys)
+    {
+        $dir = if ($Root) { Resolve-ConstraintWallDirRelative -Root $Root -Key ([string]$k) } else { [string]$k }
+        $prefixes.Add($dir.TrimEnd('/', '\') + '/')
+    }
+    $arr = $prefixes.ToArray()
+    $script:DirPrefixCache[$cacheKey] = $arr
+    return $arr
+}
+
 function Test-ConstraintWallInDeclarationDir
 {
     param(
         [Parameter(Mandatory = $true)]$Catalog,
-        [Parameter(Mandatory = $true)][string]$RelativePath
+        [Parameter(Mandatory = $true)][string]$RelativePath,
+        [string]$Root = ''
     )
-    foreach ($dir in @($Catalog.DeclarationDirs))
+    foreach ($prefix in @(Get-ConstraintWallDirPrefixes -Catalog $Catalog -Property 'DeclarationDirs' -Root $Root))
     {
-        $prefix = $dir.TrimEnd('/', '\') + '/'
         if ($RelativePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
@@ -148,12 +219,13 @@ function Test-ConstraintWallInPlatformDir
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Catalog,
-        [Parameter(Mandatory = $true)][string]$RelativePath
+        [Parameter(Mandatory = $true)][string]$RelativePath,
+        [string]$Root = ''
     )
 
-    foreach ($dir in @($Catalog.PlatformDirs))
+    foreach ($prefix in @(Get-ConstraintWallDirPrefixes -Catalog $Catalog -Property 'PlatformDirs' -Root $Root))
     {
-        if ($RelativePath.StartsWith($dir.TrimEnd('/', '\') + '/', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($RelativePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     if ($RelativePath -match '/Platform/' -or $RelativePath -match '/WinForms/') { return $true }
     return $false
@@ -242,7 +314,7 @@ function Test-ConstraintWallLine
 
         'W07-PlatformType'
         {
-            if ($RelativePath -ne '' -and (Test-ConstraintWallInPlatformDir -Catalog $Catalog -RelativePath $RelativePath)) { return $false }
+            if ($RelativePath -ne '' -and (Test-ConstraintWallInPlatformDir -Catalog $Catalog -RelativePath $RelativePath -Root ([string]$Catalog['_Root']))) { return $false }
             foreach ($token in @($Catalog.PlatformTokens))
             {
                 if ($token -match '\.')
@@ -423,13 +495,21 @@ function Get-ConstraintWallCounts
 {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()]$Hits
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()]$Hits,
+        # 传入扫描面索引时，按语义键（ns:/mod:）计数；否则保持旧的物理路径计数。
+        $KeyIndex = $null
     )
 
+    if ($null -ne $KeyIndex) { Import-ConstraintWallPathKeys }
     $counts = @{}
     foreach ($h in @($Hits))
     {
-        $key = [string]$h.File
+        $key = if ($null -ne $KeyIndex)
+        {
+            $rel = ConvertTo-ConstraintWallRelative -Root ([string]$KeyIndex.Root) -Path ([string]$h.File)
+            ConvertTo-PathKey -Index $KeyIndex -RelativePath $rel
+        }
+        else { [string]$h.File }
         if ($counts.ContainsKey($key)) { $counts[$key] = [int]$counts[$key] + 1 }
         else { $counts[$key] = 1 }
     }

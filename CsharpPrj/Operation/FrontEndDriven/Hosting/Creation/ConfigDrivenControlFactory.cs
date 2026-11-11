@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using ECS.Core;
@@ -14,6 +15,8 @@ using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Container;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Abstractions;
+using FrontEndDriven.Protocol;
+using FrontEndDriven.Shared.Utils;
 using FrameworkAbstractions.ComponentRegistry;
 
 namespace FrontEndDriven.ECS.Creation;
@@ -105,7 +108,13 @@ public class ConfigDrivenControlFactory
 
         // P1·布局指纹：本次配置的「版本 + 分隔声明」决定用户比例缓存是否仍属同一版式。
         // 消费顺序关键：先算新指纹、再在 ConvertControl 内与缓存旧指纹比对、最后（全部转换完成）落盘新指纹。
-        _layoutFingerprint = ComputeLayoutFingerprint(config);
+        _layoutFingerprint = ComputeLayoutFingerprint(
+            config.Version,
+            config.Views?.SelectMany(v => MergeChildren(v.Controls)),
+            c => c.Name,
+            c => c.Type,
+            c => c.SplitterDistance,
+            c => MergeChildren(c.Controls, c.Panel1Controls, c.Panel2Controls));
 
         if (config.Views is { Count: > 0 })
         {
@@ -187,7 +196,8 @@ public class ConfigDrivenControlFactory
             // 无条件建组件：无配置项的 splitter 也必须能被拖拽回写/持久化（修「缺组件即不记录」）。
             _entityManager.AddOrSetComponent(entity, new SplitterRatioComponent
             {
-                Ratio = Math.Clamp(ratioValue, 0.0, 1.0)
+                // 合法域归一只经 SplitterMath.NormalizeRatio（NaN/Infinity 回退 DefaultRatio，越界夹取）。
+                Ratio = SplitterMath.NormalizeRatio(ratioValue)
             });
         }
 
@@ -202,7 +212,7 @@ public class ConfigDrivenControlFactory
 
         if (control.Panel1Controls is { Count: > 0 })
         {
-            var panel1Entity = CreateSplitterPanelEntity(entity, $"{control.Name}_Panel1", "Panel1", control.Orientation);
+            var panel1Entity = CreateSplitterPanelEntity(entity, $"{control.Name}_Panel1", UIProtocol.SplitterPanel1, control.Orientation);
             for (int i = 0; i < control.Panel1Controls.Count; i++)
             {
                 ConvertControl(control.Panel1Controls[i], panel1Entity, "splitterpanel", i);
@@ -211,7 +221,7 @@ public class ConfigDrivenControlFactory
 
         if (control.Panel2Controls is { Count: > 0 })
         {
-            var panel2Entity = CreateSplitterPanelEntity(entity, $"{control.Name}_Panel2", "Panel2", control.Orientation);
+            var panel2Entity = CreateSplitterPanelEntity(entity, $"{control.Name}_Panel2", UIProtocol.SplitterPanel2, control.Orientation);
             for (int i = 0; i < control.Panel2Controls.Count; i++)
             {
                 ConvertControl(control.Panel2Controls[i], panel2Entity, "splitterpanel", i);
@@ -464,38 +474,56 @@ public class ConfigDrivenControlFactory
     /// <summary>
     /// 布局指纹 = 配置 version + 全部 splitContainer 的「名称=声明比例」序列哈希（前 16 位十六进制）。
     /// 只覆盖版式相关声明：非布局改动（文案/日志开关）不会误清用户比例；version 变更必然失效。
+    /// 泛型化：控件类型由调用点推断，核心目录内不出现可变配置类型。
     /// </summary>
-    private static string ComputeLayoutFingerprint(UIConfiguration config)
+    private static string ComputeLayoutFingerprint<T>(
+        string? version,
+        IEnumerable<T>? roots,
+        Func<T, string?> nameOf,
+        Func<T, string?> typeOf,
+        Func<T, double?> splitterOf,
+        Func<T, IEnumerable<T>?> childrenOf)
     {
-        var builder = new StringBuilder(config.Version?.Trim() ?? string.Empty);
-        if (config.Views is { Count: > 0 })
-        {
-            foreach (var view in config.Views)
-                AppendSplitterDeclarations(view.Controls, builder);
-        }
+        var builder = new StringBuilder(version?.Trim() ?? string.Empty);
+        AppendSplitterDeclarations(roots, builder, nameOf, typeOf, splitterOf, childrenOf);
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
         return System.Convert.ToHexString(hash).Substring(0, 16).ToLowerInvariant();
     }
 
-    private static void AppendSplitterDeclarations(List<ControlConfig>? controls, StringBuilder builder)
+    private static void AppendSplitterDeclarations<T>(
+        IEnumerable<T>? controls,
+        StringBuilder builder,
+        Func<T, string?> nameOf,
+        Func<T, string?> typeOf,
+        Func<T, double?> splitterOf,
+        Func<T, IEnumerable<T>?> childrenOf)
     {
-        if (controls is not { Count: > 0 })
+        if (controls is null)
             return;
 
         foreach (var control in controls)
         {
-            if (string.Equals(control.Type, "splitcontainer", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(typeOf(control), "splitcontainer", StringComparison.OrdinalIgnoreCase))
             {
                 builder.Append('|')
-                    .Append(control.Name)
+                    .Append(nameOf(control))
                     .Append('=')
-                    .Append((control.SplitterDistance ?? 0.5).ToString("R", CultureInfo.InvariantCulture));
+                    .Append((splitterOf(control) ?? 0.5).ToString("R", CultureInfo.InvariantCulture));
             }
 
-            AppendSplitterDeclarations(control.Controls, builder);
-            AppendSplitterDeclarations(control.Panel1Controls, builder);
-            AppendSplitterDeclarations(control.Panel2Controls, builder);
+            AppendSplitterDeclarations(childrenOf(control), builder, nameOf, typeOf, splitterOf, childrenOf);
+        }
+    }
+
+    private static IEnumerable<T> MergeChildren<T>(params IEnumerable<T>?[] parts)
+    {
+        foreach (var part in parts)
+        {
+            if (part is null)
+                continue;
+            foreach (var item in part)
+                yield return item;
         }
     }
 }

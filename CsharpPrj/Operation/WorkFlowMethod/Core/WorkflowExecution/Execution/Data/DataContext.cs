@@ -73,13 +73,6 @@ namespace WorkFlowMethod.Execution.Session
             _store.Clear();
         }
 
-        public void SetByPath(string path, object value)
-        {
-            if (string.IsNullOrWhiteSpace(path))
-                throw new ArgumentException("路径不能为空", nameof(path));
-            _store[path] = value;
-        }
-
         public Dictionary<string, object> CreateSnapshot()
         {
             return new Dictionary<string, object>(_store, StringComparer.OrdinalIgnoreCase);
@@ -95,7 +88,8 @@ namespace WorkFlowMethod.Execution.Session
             }
         }
 
-        public void MergeFrom(DataContext other, bool overwrite = true)
+        /// <summary>内部合并步骤：仅由 <see cref="IDataContext.Merge"/> 显式实现调用（全仓零外部调用，勿新增）。</summary>
+        private void MergeFrom(DataContext other, bool overwrite = true)
         {
             if (other == null) throw new ArgumentNullException(nameof(other));
             foreach (var kvp in other._store)

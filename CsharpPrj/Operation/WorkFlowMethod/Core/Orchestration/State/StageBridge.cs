@@ -6,17 +6,15 @@ using System.Threading.Tasks;
 using Modules.Pipeline;
 using Share.StateManagement;
 using Share.StateManagement.Stages;
-using WorkflowExecution.Pipeline;
-using WorkflowExecution.Abstractions;
+using WfPipelineStage = WorkflowExecution.Pipeline.IPipelineStage;
 using BasicExecutionResult = TConfig.ExecutionResult;
-using WorkFlowMethod.Orchestration.State.Stages;
 #endregion
 
 using WfPipelineContext = WorkflowExecution.Pipeline.PipelineContext;
 
 namespace WorkFlowMethod.Orchestration.State
 {
-    public class StageBridge<TStage> : PipelineStageBase<WfPipelineContext>, WorkflowExecution.Abstractions.IPipelineStage
+    public class StageBridge<TStage> : PipelineStageBase<WfPipelineContext>, WfPipelineStage
         where TStage : StageBase
     {
         private readonly TStage _innerStage;
@@ -41,7 +39,7 @@ namespace WorkFlowMethod.Orchestration.State
 
         public TStage InnerStage => _innerStage;
 
-        float WorkflowExecution.Abstractions.IPipelineStage.Order => _order;
+        float WfPipelineStage.Order => _order;
 
         protected override async Task ExecuteCoreAsync(
             WfPipelineContext context,
@@ -61,7 +59,7 @@ namespace WorkFlowMethod.Orchestration.State
         }
 
 
-        async Task<BasicExecutionResult> WorkflowExecution.Abstractions.IPipelineStage.ExecuteAsync(
+        async Task<BasicExecutionResult> WfPipelineStage.ExecuteAsync(
             TConfig.IExecutionContext context,
             CancellationToken cancellationToken)
         {
@@ -91,7 +89,10 @@ namespace WorkFlowMethod.Orchestration.State
     /// 宿主 stage ↔ 管线 stage 的装配工厂。
     /// </summary>
     /// <remarks>
-    /// 【实验态·未接线】全仓无外部调用点（含 <c>GetFullStages</c>），该目录整体未接入主链路。
+    /// 【实验态·未接线】全仓无外部调用点（E-33），该目录整体未接入主链路，本文件不改变任何运行时行为。
+    /// 2026-11-11：本模块自带的同名 Stage 副本（ExecutionStage/LoopStage/ErrorHandlingStage）已删除，
+    /// 此处 <c>ExecutionStage</c>/<c>LoopStage</c> 现解析到 <c>Share.StateManagement.Stages</c> 的框架实现；
+    /// <c>GetDefaultStages()</c>/<c>GetFullStages()</c> 两个装配入口已删除，仅保留单 stage 工厂。
     /// 接线前需先收敛 DUP-02 的两条装配入口（详见 WorkFlowMethod 审计 2026-11-04）。
     /// </remarks>
     public static class StageBridgeFactory
@@ -176,35 +177,6 @@ namespace WorkFlowMethod.Orchestration.State
                 name,
                 description ?? "最终清理 - 委托给 Share.StateManagement.FinalizeStage",
                 order: 70);
-        }
-
-
-        public static StageBase[] GetDefaultStages()
-        {
-            return new StageBase[]
-            {
-                new AdapterStage(new Modules.StateManagement.HandlerRegistry<string, Share.StateManagement.IWorkflowAdapter>()),
-                new OrchestrationExecutionStage(),
-                new OrchestrationLoopStage(),
-                new OrchestrationErrorHandlingStage()
-            };
-        }
-
-        public static StageBase[] GetFullStages()
-        {
-            return new StageBase[]
-            {
-                new InitStage(),
-                new PauseStage(),
-                new ConfigStage(),
-                new AdapterStage(new Modules.StateManagement.HandlerRegistry<string, Share.StateManagement.IWorkflowAdapter>()),
-                new OrchestrationExecutionStage(),
-                new OrchestrationLoopStage(),
-                new RecordStage(),
-                new MetricsStage(),
-                new OrchestrationErrorHandlingStage(),
-                new FinalizeStage()
-            };
         }
     }
 }

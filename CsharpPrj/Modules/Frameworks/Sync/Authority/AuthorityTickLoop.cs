@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Modules.Sync.Contracts;
 
 namespace Modules.Sync.Authority;
@@ -85,6 +86,13 @@ public sealed class AuthorityTickLoop : IAuthorityDiagnostics
 
     /// <summary>tick 时钟（可读，不提供推进入口，推进只经本类的 <see cref="AdvanceSimTick"/>）。</summary>
     public AuthorityTickClock Clock => _clock;
+
+    /// <summary>
+    /// 逐步耗时回调：步下标 0..8 与耗时（<see cref="Stopwatch.Frequency"/> 分之一秒）。
+    /// <para>只读观测：计时值不进入 <see cref="SyncStateProjection"/>，也不参与 <see cref="StateHash.Compute"/>；
+    /// null 时不回调、不分配，但仍保留同一份九步调用顺序。</para>
+    /// </summary>
+    public Action<int, long>? StepTimed { get; set; }
 
     /// <summary>当前决策 tick。</summary>
     public long DecisionTick => _clock.DecisionTick;
@@ -219,16 +227,35 @@ public sealed class AuthorityTickLoop : IAuthorityDiagnostics
     {
         _started = true;
         var input = new TickInputs(_clock.DecisionTick);
+        Action<int, long>? timed = StepTimed;
 
+        // 计时只读包裹：九步调用顺序仍是唯一一份，计时值不回写状态、不参与哈希。
+        long mark = Stopwatch.GetTimestamp();
         AuthoritySteps.ApplyTakeovers(in input, ref _state, ref _scratch);
+        mark = Mark(0, mark, timed);
         AuthoritySteps.RegenerateSync(in input, ref _state);
+        mark = Mark(1, mark, timed);
         AuthoritySteps.ChargeAtb(in input, ref _state);
+        mark = Mark(2, mark, timed);
         AuthoritySteps.RegeneratePp(in input, ref _state);
+        mark = Mark(3, mark, timed);
         AuthoritySteps.ComputeTelegraph(in input, ref _state);
+        mark = Mark(4, mark, timed);
         AuthoritySteps.EvaluateRules(in input, ref _state);
+        mark = Mark(5, mark, timed);
         AuthoritySteps.ResolveEnemyAttack(in input, ref _state);
+        mark = Mark(6, mark, timed);
         AuthoritySteps.ExpireGuard(in input, ref _state);
+        mark = Mark(7, mark, timed);
         AuthoritySteps.ReportEvaluation(in input, in _state, _observer);
+        Mark(8, mark, timed);
+    }
+
+    private static long Mark(int step, long since, Action<int, long>? sink)
+    {
+        long now = Stopwatch.GetTimestamp();
+        sink?.Invoke(step, now - since);
+        return now;
     }
 
     // ---------------------------------------------------------------- 接管输入

@@ -4,7 +4,27 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- 地表量化量子（cm）构建期可注入：默认 16。对照实验用独立输出目录 + 本属性覆盖，
+         不再改 / 还原源码常量，共享 BuildOutput 全程保持默认值。 -->
+    <TerrainSurfaceQuantumCm Condition="'$(TerrainSurfaceQuantumCm)' == ''">16</TerrainSurfaceQuantumCm>
   </PropertyGroup>
+
+  <!-- 量子的唯一字面量只出现在生成件里；源码只消费 TerrainBuildTuning.SurfaceQuantumCm。
+       生成件放在 IntermediateOutputPath，随构建产出，不提交。 -->
+  <Target Name="EmitTerrainBuildTuning" BeforeTargets="BeforeCompile">
+    <PropertyGroup>
+      <_TerrainBuildTuningFile>$(IntermediateOutputPath)TerrainBuildTuning.g.cs</_TerrainBuildTuningFile>
+    </PropertyGroup>
+    <WriteLinesToFile
+      File="$(_TerrainBuildTuningFile)"
+      Overwrite="true"
+      Lines="// &lt;auto-generated/&gt; 由 Mathematics.csproj 生成；值来自构建属性 TerrainSurfaceQuantumCm。%0Anamespace MathematicalAlgorithms.Noise%3B%0A%0Ainternal static class TerrainBuildTuning%0A{%0A    public const int SurfaceQuantumCm = $(TerrainSurfaceQuantumCm)%3B%0A}" />
+    <ItemGroup>
+      <Compile Remove="$(_TerrainBuildTuningFile)" />
+      <Compile Include="$(_TerrainBuildTuningFile)" Visible="false" />
+      <FileWrites Include="$(_TerrainBuildTuningFile)" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="MathNet.Numerics" Version="$(MathNetNumericsVersion)" />

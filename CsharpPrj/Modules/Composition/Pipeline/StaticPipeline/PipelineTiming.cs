@@ -42,6 +42,14 @@ namespace Modules.Pipeline.StaticPipeline
 
         public IReadOnlyList<StepTiming> Timings => _timings.AsReadOnly();
 
+        /// <summary>复用同一实例的前提：每次执行前清空，避免上一拍的记录串进本拍。</summary>
+        public void Reset()
+        {
+            _timings.Clear();
+            _sw.Reset();
+            _lastTimestamp = TimeSpan.Zero;
+        }
+
         public TimeSpan TotalElapsed => _sw.Elapsed;
 
         public void Start()

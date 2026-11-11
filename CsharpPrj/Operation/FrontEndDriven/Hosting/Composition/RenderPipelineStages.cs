@@ -357,6 +357,17 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
         // TabPage 基准由 ContainerBasisResolver 在 ReflowNow 内同步推导（父区扣 inset），无需预先捕获几何缓存。
         layoutSubsystem?.ReflowNow(ctx.Scope);
 
+        // 首显回归取证 D1（一次性，Info 级）：证明首轮唯一入口是否真的发生，以及入口时宿主几何是多少。
+        FrontEndDrivenLog.Log("LayoutFirstShow_mount", new
+        {
+            scope = ctx.Scope,
+            partRender = ctx.PartRender,
+            host = host?.Name ?? "<null>",
+            hostClient = host == null ? "null" : $"{host.ClientSize.Width}x{host.ClientSize.Height}",
+            layoutSubsystem = layoutSubsystem == null ? "null" : "ok",
+            reflowNowInvoked = layoutSubsystem != null && host != null,
+        });
+
         // R5：宿主物理挂载完成后回填真实子控件数（唯一真值），替代 BuildResult 挂载前预计算（恒为 0）
         // 与 EcsGate 挂载后二次覆盖的双算。无宿主时为 0。
         ctx.HostActualChildCount = hostMount.GetDirectChildCount(ctx.Scope);
@@ -574,6 +585,15 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
                             + ", 尺寸越界=" + structuralExtent
                             + "）：父链非法/孤立或控件自身尺寸超过宿主客户区，重渲染永不修复，请检查配置结构（config-error）"
                     });
+
+                // F-07/U-4：结构违规 = Abort 候选。默认 shadow（只红不拦），
+                // SURFACE_STRUCTURAL_ENFORCE=1 才翻 enforce（旧配置越界时先修配置，避免直接起不来）。
+                if (StructuralEnforceEnabled())
+                {
+                    throw new InvalidOperationException(
+                        $"可见性契约结构类违规 {structuralViolated} 项（父链非法={structuralParentChain}, "
+                        + $"尺寸越界={structuralExtent}, scope={ctx.Scope}）：重渲染不可修，启动中止。");
+                }
             }
 
             // M1·可见性自愈接通：仅「瞬态类」（ExpectVisible 违规且父链合法，布局/时序未就位）才请求自愈——
@@ -603,6 +623,16 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
     /// <summary>自愈请求节流：时间窗（2s）内同 scope 仅首次违规请求自愈，后续违规不再重复入队。</summary>
     private bool TryRequestSelfHeal(string scope)
         => _selfHealGate.TryEnter(scope);
+
+    /// <summary>结构违规 enforce 开关（默认 shadow：只记 Error 不拦截）。</summary>
+    private static bool StructuralEnforceEnabled()
+    {
+        var raw = Environment.GetEnvironmentVariable("SURFACE_STRUCTURAL_ENFORCE");
+        if (string.IsNullOrEmpty(raw)) return false;
+        return raw.Equals("1", StringComparison.OrdinalIgnoreCase)
+               || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
+               || raw.Equals("on", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// 可见性语义判定（替代逐一硬编码豁免）：把「物理不可见」分类为语义意图，校验器按意图走不同断言分支。

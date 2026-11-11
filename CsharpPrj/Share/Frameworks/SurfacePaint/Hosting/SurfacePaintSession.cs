@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Linq;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Geometry;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
@@ -36,7 +37,10 @@ public sealed class SurfacePaintSession : IDisposable
     private SurfaceEdgeMode _edgeMode = SurfaceEdgeMode.Material;
     private long _frame;
     private SurfacePaintReport _lastReport = SurfacePaintReport.Empty;
-    private bool _missingLogged;
+    private long _missingGeneration = long.MinValue;
+
+    /// <summary>最近一次失败出口（U-4；成功帧 ⇒ null）。</summary>
+    public FailureOutcome? LastFailure { get; private set; }
 
     /// <summary>构造会话。</summary>
     /// <param name="hostId">宿主标识（与快照卡片键同源）。</param>
@@ -107,7 +111,8 @@ public sealed class SurfacePaintSession : IDisposable
     {
         _material = null;
         _lastReport = SurfacePaintReport.Empty;
-        _missingLogged = false;
+        _missingGeneration = long.MinValue;
+        LastFailure = null;
     }
 
     /// <inheritdoc />
@@ -150,6 +155,8 @@ public sealed class SurfacePaintSession : IDisposable
             {
                 _frame++;
                 _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, new[] { "snapshot-inherit" });
+                LastFailure = null;
+                _missingGeneration = long.MinValue;
                 return new SurfaceFrameResult(_frame, _lastReport, false);
             }
 
@@ -161,15 +168,22 @@ public sealed class SurfacePaintSession : IDisposable
                 graphics.DrawImageUnscaled(card.Face, bounds.X - pad.X, bounds.Y - pad.Y);
                 _frame++;
                 _lastReport = new SurfacePaintReport(1, 1, 0, 0, 0, new[] { "snapshot-face" });
+                LastFailure = null;
+                _missingGeneration = long.MinValue;
                 return new SurfaceFrameResult(_frame, _lastReport, false);
             }
         }
 
-        if (!_missingLogged)
+        // E-4：静默按代次重置——同一代次只报一次；持续缺面必须随新帧持续可见（可降频）。
+        var generation = snapshot?.Generation ?? 0;
+        if (_missingGeneration != generation)
         {
-            _missingLogged = true;
+            _missingGeneration = generation;
             _log.Write("surface.paint.snapshot-missing", new { host = _hostId, edge = _edgeMode.ToString() });
         }
+
+        LastFailure = FailureOutcome.SkipUnit(
+            "snapshot-missing", _hostId, snapshot is null ? "no-snapshot" : "face-missing");
 
         _frame++;
         _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, new[] { "snapshot-face-missing" });

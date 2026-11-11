@@ -269,6 +269,17 @@ public sealed class LayoutSubsystem : IDisposable
             if (!quiet && _hostBasisSystem != null
                 && HostBasisSystem.TryBuildGeometrySnapshot(host) is { IsValid: true } suppressed)
             {
+                FrontEndDrivenLog.Log("LayoutFirstShow_geometry", new
+                {
+                    scope,
+                    hostClient = $"{suppressed.Width}x{suppressed.Height}",
+                    cachedBefore = "<suppressed>",
+                    cachedAfter = "<suppressed>",
+                    changed = true,
+                    quiet,
+                    suppressed = true,
+                    scheduled = false,
+                });
                 FrontEndDrivenLog.Log("LayoutSubsystem_geometry_suppressed_in_project",
                     new { scope, geometry = suppressed.ToString() });
             }
@@ -286,8 +297,24 @@ public sealed class LayoutSubsystem : IDisposable
                 return;
 
             var last = _lastGeometry.TryGetValue(scope, out var prev) ? prev : default;
+            var geometryChanged = current.Changed(in last);
+            // 首显回归取证 D3（一次性，Info 级）：几何信号是否到达、缓存推进到哪、是否真的调度。
+            if (geometryChanged || !quiet)
+            {
+                FrontEndDrivenLog.Log("LayoutFirstShow_geometry", new
+                {
+                    scope,
+                    hostClient = $"{current.Width}x{current.Height}",
+                    cachedBefore = last.IsValid ? last.ToString() : "<none>",
+                    cachedAfter = current.ToString(),
+                    changed = geometryChanged,
+                    quiet,
+                    suppressed = false,
+                    scheduled = geometryChanged,
+                });
+            }
             _lastGeometry[scope] = current; // 刷新缓存，供下次差集判定
-            if (!current.Changed(in last))
+            if (!geometryChanged)
             {
                 // 主回路（非 quiet）记录未变化；兜底扫描（quiet）静默返回，避免 1Hz 空转日志刷屏。
                 if (!quiet)
@@ -361,6 +388,16 @@ public sealed class LayoutSubsystem : IDisposable
         {
             case LayoutHostReadiness.Blocked:
                 SetConvergenceState(scope, LayoutConvergenceState.Blocked);
+                FrontEndDrivenLog.Log("LayoutFirstShow_reflow", new
+                {
+                    scope,
+                    readiness = readiness.ToString(),
+                    hostClient = "blocked",
+                    basisBefore = "n/a",
+                    basisAfter = "n/a",
+                    executed = "blocked",
+                    updated = 0,
+                });
                 FrontEndDrivenLog.Log("LayoutSubsystem_convergence_blocked",
                     new { scope, note = "宿主未挂载/Form，等待挂载信号，不重排不空转" });
                 return;
@@ -368,6 +405,16 @@ public sealed class LayoutSubsystem : IDisposable
                 switch (TryAdvanceRetry(scope))
                 {
                     case RetryAdvance.Deferred:
+                        FrontEndDrivenLog.Log("LayoutFirstShow_reflow", new
+                        {
+                            scope,
+                            readiness = readiness.ToString(),
+                            hostClient = "retrying",
+                            basisBefore = "n/a",
+                            basisAfter = "n/a",
+                            executed = "deferred",
+                            updated = 0,
+                        });
                         return; // 退避窗口内：静默等待，不重排、不消耗预算
                     case RetryAdvance.Exhausted:
                         // 退避预算耗尽 → 统一 Abandon 入口（budgetKind=reflow；不误退订宿主）
@@ -393,11 +440,15 @@ public sealed class LayoutSubsystem : IDisposable
             return;
         }
 
+        // 一次性诊断（首渲回归取证 D2）：记录 ResolveBasis 前后的宿主几何，用于区分
+        // 「基准没更新」与「基准更新了但重排用了旧值」；执行结果另记一条 LayoutFirstShow_reflow。
+        var hostForGeometry = ResolveHostControl(scope);
+        var basisBeforeResolve = hostForGeometry is { IsDisposed: false, Disposing: false }
+            ? HostBasisSystem.TryBuildGeometrySnapshot(hostForGeometry)
+            : null;
+
         _hostBasisSystem.ResolveBasis(scope); // 更新基准（若宿主变化则同步，幂等）
 
-        // 一次性诊断（首渲回归取证）：记录本次求解实际使用的宿主几何，并在投影后比对。
-        // 若两者不同 ⇒ 本轮布局是拿旧基准算的，而 Pillar B 会把快照刷成新值，主回路/兜底扫描都收不到「该重算」的信号。
-        var hostForGeometry = ResolveHostControl(scope);
         var basisUsed = hostForGeometry is { IsDisposed: false, Disposing: false }
             ? HostBasisSystem.TryBuildGeometrySnapshot(hostForGeometry)
             : null;
@@ -440,6 +491,19 @@ public sealed class LayoutSubsystem : IDisposable
         }
 
         // ③ 幂等短路：本轮投影无实际变更 → 已收敛（收敛状态落定，不再产生调度）
+        FrontEndDrivenLog.Log("LayoutFirstShow_reflow", new
+        {
+            scope,
+            readiness = readiness.ToString(),
+            hostClient = hostForGeometry == null
+                ? "null"
+                : $"{hostForGeometry.ClientSize.Width}x{hostForGeometry.ClientSize.Height}",
+            basisBefore = basisBeforeResolve?.ToString() ?? "invalid",
+            basisAfter = basisUsed?.ToString() ?? "invalid",
+            executed = "ran",
+            updated,
+        });
+
         SetConvergenceState(scope, LayoutConvergenceState.Converged);
         if (updated == 0)
             FrontEndDrivenLog.Log("LayoutSubsystem_reflow_converged", new { scope });

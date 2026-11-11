@@ -4,6 +4,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Modules.Gather;
+using Modules.Threading;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
 using Share.SurfacePaint.Hosting;
@@ -70,6 +71,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     }
 
     public string SlotKey { get; }
+
+    /// <summary>单拍帧预算（毫秒；0 = 关闭预算，回退旧行为）。</summary>
+    private static readonly int FrameDeadlineMs = ReadFrameDeadlineMs();
+
+    private static int ReadFrameDeadlineMs()
+    {
+        var raw = Environment.GetEnvironmentVariable("SURFACE_FRAME_DEADLINE_MS");
+        if (string.IsNullOrEmpty(raw)) return 200;
+        return int.TryParse(raw, out var value) ? Math.Max(0, value) : 200;
+    }
 
     /// <summary>本拍聚拢耗时（毫秒；计时关闭时为 0）。</summary>
     public double LastGatherMs { get; private set; }
@@ -212,8 +223,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             var gatherStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             failStage = SurfaceDegradationStage.Plan;
+            // U-1：一拍有上界。超界不得继续合成/交付（上一帧仍在屏上），并显式记账。
+            using var deadline = DeadlineScope.Begin("frame", FrameDeadlineMs, ct);
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
             if (timing) LastGatherMs = SurfaceFrameTiming.ElapsedMs(gatherStarted);
+            if (deadline.Expired)
+            {
+                return DeadlineUnchanged(deadline);
+            }
             SurfaceFrameInput? input = null;
             SurfacePlanBundle? plan = null;
             SurfaceDecorBundle? decor = null;
@@ -284,12 +301,24 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             var composeStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             failStage = SurfaceDegradationStage.Compose;
             failSubject = input.WindowId;
+            if (deadline.Expired)
+            {
+                return DeadlineUnchanged(deadline);
+            }
+
             var snapshot = _composer.Compose(input, gather, ct);
             if (timing)
             {
                 LastComposeMs = SurfaceFrameTiming.ElapsedMs(composeStarted);
                 LastGeneration = snapshot.Generation;
                 LastCards = snapshot.Cards.Count;
+            }
+
+            if (deadline.Expired)
+            {
+                // 预算在合成后耗尽：不得把这一帧当作本拍新结果交付。
+                snapshot.ReleaseFrames();
+                return DeadlineUnchanged(deadline);
             }
             var fingerprint = snapshot.Fingerprint;
             if (string.Equals(_lastFingerprint, fingerprint, StringComparison.Ordinal))
@@ -362,6 +391,19 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 });
             return RefreshArtifact.Failed(degradation.Code.Text, failure);
         }
+    }
+
+    /// <summary>预算超界：不产新帧（上一帧仍在屏上），显式记账并返回 Unchanged。</summary>
+    private RefreshArtifact DeadlineUnchanged(DeadlineScope deadline)
+    {
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+            "surface.frame.degraded",
+            new
+            {
+                reason = "deadline-exceeded:" + (deadline.ExpiredPhase ?? "unknown"),
+                content = SlotKey,
+            });
+        return RefreshArtifact.Unchanged(_lastFingerprint ?? "deadline-exceeded", "0");
     }
 
     private Func<SurfaceFrameInput?> CaptureAndRemember(Func<SurfaceFrameInput?> capture)

@@ -80,10 +80,12 @@ public sealed class SurfaceFrameComposer
     private static bool ReadComposeSkipSwitch()
     {
         var raw = Environment.GetEnvironmentVariable("SURFACE_COMPOSE_SKIP_UNCHANGED");
-        return raw is not null
-               && (raw.Equals("1", StringComparison.OrdinalIgnoreCase)
-                   || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
-                   || raw.Equals("on", StringComparison.OrdinalIgnoreCase));
+        // 默认开（S2-2 接线生效）：判不了/页场参与像素/光不同源时仍照旧算，不会跳过有像素变化的帧。
+        // 只接受显式 0/false/off 关闭，避免「存在但永不生效」的死路径。
+        if (string.IsNullOrEmpty(raw)) return true;
+        return !(raw.Equals("0", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("off", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>批量通道开关：默认**开**（缺失批端口 ⇒ 逐卡；单卡失败 ⇒ CPU 回退；仅无分层帧生效）。</summary>
@@ -264,7 +266,7 @@ public sealed class SurfaceFrameComposer
 
                     var request = new SurfaceBackendRequest(
                         card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
-                        lease?.Frame ?? input.Backdrop);
+                        lease?.Frame ?? input.Backdrop, input.WindowId);
 
                     // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
                     if (pendingBatch is not null)

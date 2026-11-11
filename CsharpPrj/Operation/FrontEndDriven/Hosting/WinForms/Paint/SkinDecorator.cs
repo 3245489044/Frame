@@ -17,6 +17,7 @@ using Share.SurfacePaint;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint;
@@ -168,11 +169,15 @@ public static class SkinDecorator
             });
         }
 
-        // 幂等键必须含边缘模式：仅族 EdgeMode 变化（材质不变）时，也要把新模式推给会话。
-        var key = (material is null ? "no-material" : SurfacePaintSession.FingerprintOf(material)) + "|" + state.EdgeMode;
-        if (string.Equals(state.MaterialKey, key, StringComparison.Ordinal) && state.Handler is not null)
+        // 幂等键必须含「前置事实」：仅材质指纹+EdgeMode 会把「清册未就绪导致的失败」永久冻结。
+        // 前置事实 = 清册代次 + 控件 DPI（二者变化都必须重新解析）；失败态（material=null）不缓存。
+        var payload = (material is null ? "no-material" : SurfacePaintSession.FingerprintOf(material))
+                      + "|" + state.EdgeMode;
+        var readiness = new ReadinessKey(
+            payload, SkinMaterialCatalog.Revision, "catalog+dpi=" + control.DeviceDpi);
+        if (material is not null && state.Readiness == readiness && state.Handler is not null)
         {
-            return; // 同材质：不重挂、不重绘
+            return; // 同材质且前置事实未变：不重挂、不重绘
         }
 
         // 解析期问题可见化（回退/不支持/模拟；禁静默）。
@@ -186,7 +191,7 @@ public static class SkinDecorator
             });
         }
 
-        state.MaterialKey = key;
+        state.Readiness = readiness;
         if (state.Session is null)
         {
             var host = new WinFormsSurfaceHost(control);
@@ -420,7 +425,9 @@ public static class SkinDecorator
 
         foreach (var (control, descriptor) in pending)
         {
-            if (States.TryGetValue(control, out var state)) state.MaterialKey = null;
+            if (States.TryGetValue(control, out var state)) state.Readiness = null;
+            // 目录换代后允许重新落一条 miss（历史 miss 不顶替当前状态）。
+            MaterialMissLogged.Forget(control);
             Attach(control, descriptor);
         }
     }
@@ -628,7 +635,9 @@ public static class SkinDecorator
         try
         {
             var bounds = new Rectangle(Point.Empty, control.ClientSize);
-            var snapshot = SurfaceRefreshHost.SnapshotOf(control.FindForm());
+            // E-3：三态查找，禁止把 NoHost/NotProduced 压平成 Empty 后当「有快照但缺面」。
+            var lookup = SurfaceRefreshHost.LookupSnapshot(control.FindForm());
+            var snapshot = lookup.Snapshot;
             var result = session.Paint(e.Graphics, bounds, snapshot);
             var report = result.Report;
 
@@ -636,8 +645,18 @@ public static class SkinDecorator
             var probing = SkinPixelProbe.IsProbing;
             if (!probing)
             {
-                SurfaceRefreshHost.ReleaseConsumed(control, snapshot);
+                if (snapshot is not null) SurfaceRefreshHost.ReleaseConsumed(control, snapshot);
                 SkinDiagnostics.RecordFrame(report);
+
+                // F-06：缺面不是「只记一次」的终点——按帧登记一次待补面请求（同一帧只请求一次）。
+                var missingFace = report.Details.Contains("snapshot-face-missing", StringComparer.Ordinal);
+                if (missingFace
+                    && lookup.Kind != SurfaceRefreshHost.SurfaceSnapshotKind.NoHost
+                    && state.LastMissingRequestFrame != session.Frame)
+                {
+                    state.LastMissingRequestFrame = session.Frame;
+                    SurfaceRefreshHost.MarkDirty(control, "paint-missing");
+                }
                 if (session.Material is { } material)
                 {
                     SkinDiagnostics.RecordPaintCount(material.MaterialId, report, SurfaceAmbient.IdOf(control));
@@ -903,8 +922,8 @@ public static class SkinDecorator
         /// <summary>最近一次装配用的描述符（换档重挂时按它重放，禁丢材质槽/SkinRefs）。</summary>
         internal ISurfaceDescriptor? Descriptor { get; set; }
 
-        /// <summary>材质指纹（同材质不重挂）。</summary>
-        internal string? MaterialKey { get; set; }
+        /// <summary>幂等键（载荷指纹 + 前置事实代次；失败态不写入）。</summary>
+        internal ReadinessKey? Readiness { get; set; }
 
         /// <summary>族声明的边缘归类（Material = 材质自带 stroke；FrameHost = 由边框宿主补边）。</summary>
         internal SurfaceEdgeMode EdgeMode { get; set; } = SurfaceEdgeMode.Material;
@@ -916,6 +935,9 @@ public static class SkinDecorator
 
         /// <summary>绘制链已失败（后续帧走属性实心面，不再重复抛）。</summary>
         internal bool Failed { get; set; }
+
+        /// <summary>最近一次已请求补面的帧号（同帧不重复 MarkDirty）。</summary>
+        internal long LastMissingRequestFrame { get; set; } = -1;
 
         /// <summary>外阴影溢出通道所在的父画布（null ⇒ 未挂）。</summary>
         internal Control? ShadowHost { get; set; }

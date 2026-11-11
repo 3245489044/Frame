@@ -55,6 +55,11 @@ namespace Modules.Pipeline.StaticPipeline
 
         public bool HasFatalErrors { get; }
 
+        /// <summary>
+        /// 本次执行的逐步耗时（未开启计时时为 null）。
+        /// <para><b>契约：每次执行新建，调用方不得跨拍缓存这个引用</b>——下一次 Execute 会给出新的实例，
+        /// 旧引用不保证仍反映当前帧。需要长期保存请自行拷贝数值（这是为了每拍不重复分配计时容器）。</para>
+        /// </summary>
         public IReadOnlyList<StepTiming>? Timings { get; }
 
         public TimeSpan? TotalElapsed

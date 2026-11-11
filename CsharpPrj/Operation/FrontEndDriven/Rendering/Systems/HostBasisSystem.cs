@@ -42,6 +42,15 @@ public sealed class HostBasisSystem
         var host = hostMount?.ResolveHost(scope);
         if (host == null)
         {
+            FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
+            {
+                scope,
+                host = "<null>",
+                hostClient = "null",
+                basis = "<none>",
+                basisSource = "none",
+                result = "host_not_resolved",
+            });
             // Step2：放开 Form 宿主——窗体宿主同样以客户区为基准随缩放/DPI 反应式对齐
             //（原「host is Form → 保持配置基准」的跳过使 Form 直挂 scope 永不自动刷新）。
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_skip",
@@ -54,6 +63,16 @@ public sealed class HostBasisSystem
         var (targetWidth, targetHeight, basisSource) = ResolveTargetSize(host);
         if (targetWidth <= 0 || targetHeight <= 0)
         {
+            // 首显回归取证 D2（一次性，Info 级）：基准不可达不是静默路径，必须点名。
+            FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
+            {
+                scope,
+                host = host.Name ?? "<unnamed>",
+                hostClient = "<zero>",
+                basis = "<none>",
+                basisSource,
+                result = "zero_client",
+            });
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_unavailable",
                 new { scope, host = host.Name ?? "<unnamed>", reason = "host_and_parent_zero_client" });
             return false;
@@ -68,6 +87,15 @@ public sealed class HostBasisSystem
         var root = FindRootEntity(scope);
         if (!root.IsValid)
         {
+            FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
+            {
+                scope,
+                host = host.Name ?? "<unnamed>",
+                hostClient = $"{targetWidth}x{targetHeight}",
+                basis = $"({basisX},{basisY})",
+                basisSource,
+                result = "root_not_found",
+            });
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_root_not_found",
                 new { scope, rootName = $"root:{scope}" });
             return false;
@@ -80,6 +108,15 @@ public sealed class HostBasisSystem
             && current.Width == targetWidth
             && current.Height == targetHeight)
         {
+            FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
+            {
+                scope,
+                host = host.Name ?? "<unnamed>",
+                hostClient = $"{targetWidth}x{targetHeight}",
+                basis = $"({basisX},{basisY})",
+                basisSource,
+                result = "aligned",
+            });
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_already_aligned",
                 new { scope, host = host.Name ?? "<unnamed>", hostClient = $"{targetWidth}x{targetHeight}", basisSource });
             return false;
@@ -92,6 +129,16 @@ public sealed class HostBasisSystem
             Width = targetWidth,
             Height = targetHeight,
             BasisSource = basisSource
+        });
+
+        FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
+        {
+            scope,
+            host = host.Name ?? "<unnamed>",
+            hostClient = $"{targetWidth}x{targetHeight}",
+            basis = $"({basisX},{basisY})",
+            basisSource,
+            result = "changed",
         });
 
         FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis",

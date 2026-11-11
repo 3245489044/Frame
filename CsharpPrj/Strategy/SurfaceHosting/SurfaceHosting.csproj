@@ -28,6 +28,8 @@
     <ProjectReference Include="$(Proj_Refresh)" />
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
     <ProjectReference Include="$(Proj_Gather)" />
+    <!-- U-1 统一时间预算（BCL-only 执行作用域）。 -->
+    <ProjectReference Include="$(Proj_Threading)" />
   </ItemGroup>
 
 </Project>

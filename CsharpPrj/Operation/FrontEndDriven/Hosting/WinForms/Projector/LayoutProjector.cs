@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using ECS.Bridge;
 using ECS.Core;
 using FrontEndDriven.Abstractions;
+using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Shared.Utils;
 using TConfig.ECS.Components;
@@ -36,6 +37,16 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     private readonly EntityManager _entityManager;
     private readonly ControlPool _controlPool;
     private readonly ISplitterAdapter _adapter;
+
+    // 首显回归取证 D4/D5（一次性）：每个 scope 只在前两次投影调用逐实体采样，避免逐帧刷屏。
+    private readonly Dictionary<string, int> _diagProjectCalls = new(StringComparer.OrdinalIgnoreCase);
+
+    private int RegisterDiagCall(string scope)
+    {
+        var n = _diagProjectCalls.TryGetValue(scope, out var prev) ? prev + 1 : 1;
+        _diagProjectCalls[scope] = n;
+        return n;
+    }
 
     public LayoutProjector(EntityManager entityManager, ControlPool controlPool, ISplitterAdapter adapter)
     {
@@ -77,6 +88,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     private int ProjectScopeOnce(string scope)
     {
         int changed = 0;
+
+        int diagPass = RegisterDiagCall(scope);
+        bool diag = diagPass <= 2;
+        int diagBudget = diag ? 40 : 0;
 
         // 父先子后：父控件 SetBounds 就位后，子 ToParentRelative 换算基准（父当前物理位置）才正确。
         var proportional = new List<Entity>();
@@ -122,7 +137,40 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // 消除「物理读回 → SetBounds → ResumeLayout 二次调整 → 物理≠ECS → 再写」的振荡环；
             // 已就位则零 SetBounds（无冗余、不扰动）。同 ECS 两次投影零写入（幂等）。
             if (IsProjected(entity, relX, relY, cl.Width, cl.Height))
+            {
+                if (diag && diagBudget-- > 0)
+                {
+                    FrontEndDrivenLog.Log("LayoutFirstShow_project", new
+                    {
+                        scope,
+                        pass = diagPass,
+                        control = control.Name ?? "<unnamed>",
+                        ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
+                        rel = $"{relX},{relY},{cl.Width},{cl.Height}",
+                        marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
+                            ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>",
+                        skipped = true,
+                        physical = $"{control.Left},{control.Top},{control.Width},{control.Height}",
+                    });
+                }
                 continue;
+            }
+
+            if (diag && diagBudget-- > 0)
+            {
+                FrontEndDrivenLog.Log("LayoutFirstShow_project", new
+                {
+                    scope,
+                    pass = diagPass,
+                    control = control.Name ?? "<unnamed>",
+                    ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
+                    rel = $"{relX},{relY},{cl.Width},{cl.Height}",
+                    marker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var mp)
+                        ? $"{mp.Left},{mp.Top},{mp.Width},{mp.Height}" : "<none>",
+                    skipped = false,
+                    physical = $"{control.Left},{control.Top},{control.Width},{control.Height}",
+                });
+            }
 
             // Bounds 写入只经 PropertyApplier 内核（单一权威）：控件能力适配（如 TextBoxBase.AutoSize=false）
             // 与像素属性路径共用，杜绝「比例投影绕过适配 → 声明高度被原生回缩」。
@@ -171,6 +219,20 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             }
 
             int distance = SplitterMath.Distance(ratio.Ratio, sc.Orientation, cl.Width, cl.Height);
+            if (diag && diagBudget-- > 0)
+            {
+                // 首显回归取证 D5（一次性，Info 级）：分割条距离用什么基准结算，物理宽与 ECS 宽是否已收敛。
+                FrontEndDrivenLog.Log("LayoutFirstShow_splitter", new
+                {
+                    scope,
+                    control = sc.Name ?? "<unnamed>",
+                    ratio = ratio.Ratio,
+                    ecsWidth = cl.Width,
+                    physicalWidth,
+                    distance,
+                    physicalDistance = _adapter.GetSplitterDistance(sc),
+                });
+            }
             if (Math.Abs(_adapter.GetSplitterDistance(sc) - distance) <= 1)
                 continue;
 

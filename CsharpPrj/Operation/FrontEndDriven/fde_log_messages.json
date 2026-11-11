@@ -252,6 +252,36 @@
       "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
+    "LayoutFirstShow_mount": {
+      "template": "首显取证·挂载入口 — scope={scope}, partRender={partRender}, host={host}, hostClient={hostClient}, layoutSubsystem={layoutSubsystem}, reflowNowInvoked={reflowNowInvoked}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutFirstShow_basis": {
+      "template": "首显取证·基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basis={basis}, basisSource={basisSource}, result={result}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutFirstShow_reflow": {
+      "template": "首显取证·重排执行 — scope={scope}, readiness={readiness}, hostClient={hostClient}, basisBefore={basisBefore}, basisAfter={basisAfter}, executed={executed}, updated={updated}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutFirstShow_geometry": {
+      "template": "首显取证·几何信号 — scope={scope}, hostClient={hostClient}, cachedBefore={cachedBefore}, cachedAfter={cachedAfter}, changed={changed}, quiet={quiet}, suppressed={suppressed}, scheduled={scheduled}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutFirstShow_project": {
+      "template": "首显取证·投影 — scope={scope}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "LayoutFirstShow_splitter": {
+      "template": "首显取证·分割条 — scope={scope}, control={control}, ratio={ratio}, ecsWidth={ecsWidth}, physicalWidth={physicalWidth}, distance={distance}, physicalDistance={physicalDistance}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
     "LayoutSubsystem_untracked": {
       "template": "布局子系统：退订宿主 Resize — scope={scope}",
       "level": "Debug",

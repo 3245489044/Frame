@@ -41,7 +41,7 @@ public readonly record struct TerrainConstants(
     /// <para><b>边界</b>：该项只降低台阶的<b>频次</b>（面数、空间频率），不改变立面的<b>面积占比</b>；
     /// 它是「性能与混叠修复」，不是「画质修复」——光滑地表需要连续高度表面，见设计文档。</para>
     /// </summary>
-    public const int SurfaceQuantumCm = 1;
+    public const int SurfaceQuantumCm = 16;
 
     /// <summary>
     /// 地表 Y 量化：<c>roundEven(h / q) * q</c>，与 GPU <c>RoundEven(h / SurfaceQuantum) * SurfaceQuantum</c> 同判据。

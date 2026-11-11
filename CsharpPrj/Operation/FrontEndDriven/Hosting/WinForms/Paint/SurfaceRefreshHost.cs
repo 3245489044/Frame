@@ -370,15 +370,47 @@ internal sealed class SurfaceRefreshHost
         return new ProbeSnapshotScope(previous);
     }
 
-    /// <summary>取窗口最新快照（未生产 ⇒ <see cref="SurfaceFrameSnapshot.Empty"/>）。</summary>
-    internal static SurfaceFrameSnapshot SnapshotOf(Form? form)
+    /// <summary>快照查找三态（E-3）：禁止用 <c>?? Empty</c> 把「无宿主」与「未产出」压平。</summary>
+    internal enum SurfaceSnapshotKind
     {
-        if (t_probeSnapshot is { } probe) return probe;
-        if (form is null) return SurfaceFrameSnapshot.Empty;
-        return Hosts.TryGetValue(form, out var host)
-            ? host._store.Read(host._windowId) ?? SurfaceFrameSnapshot.Empty
-            : SurfaceFrameSnapshot.Empty;
+        /// <summary>没有窗口宿主（未 Ensure/已释放）。</summary>
+        NoHost,
+
+        /// <summary>宿主存在但尚未产出帧。</summary>
+        NotProduced,
+
+        /// <summary>有可用快照。</summary>
+        Available,
+
+        /// <summary>探针覆盖（线程级，仅探针生命周期内）。</summary>
+        Probe,
     }
+
+    /// <summary>快照查找结果（三态 + 值）。</summary>
+    internal readonly record struct SurfaceSnapshotLookup(SurfaceSnapshotKind Kind, SurfaceFrameSnapshot? Snapshot);
+
+    /// <summary>取窗口最新快照（三态；调用方据此分报不同 reason）。</summary>
+    internal static SurfaceSnapshotLookup LookupSnapshot(Form? form)
+    {
+        if (t_probeSnapshot is { } probe)
+        {
+            return new SurfaceSnapshotLookup(SurfaceSnapshotKind.Probe, probe);
+        }
+
+        if (form is null || !Hosts.TryGetValue(form, out var host))
+        {
+            return new SurfaceSnapshotLookup(SurfaceSnapshotKind.NoHost, null);
+        }
+
+        var snapshot = host._store.Read(host._windowId);
+        return snapshot is null
+            ? new SurfaceSnapshotLookup(SurfaceSnapshotKind.NotProduced, null)
+            : new SurfaceSnapshotLookup(SurfaceSnapshotKind.Available, snapshot);
+    }
+
+    /// <summary>取窗口最新快照（兼容入口；未生产 ⇒ <see cref="SurfaceFrameSnapshot.Empty"/>）。</summary>
+    internal static SurfaceFrameSnapshot SnapshotOf(Form? form)
+        => LookupSnapshot(form).Snapshot ?? SurfaceFrameSnapshot.Empty;
 
     private sealed class ProbeSnapshotScope : IDisposable
     {

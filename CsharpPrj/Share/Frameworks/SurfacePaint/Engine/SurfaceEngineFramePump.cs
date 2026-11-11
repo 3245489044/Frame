@@ -351,12 +351,22 @@ public static class SurfaceEngineFramePump
             var job = jobs![i];
             if (job is null) continue;
 
+            var budgetKey = CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken);
+            if (DegradeUntil.TryGetValue(budgetKey, out var until) && Environment.TickCount64 < until)
+            {
+                reasons[i] = "transient-degraded";
+                continue;
+            }
+
+            var cacheKey = CacheKey(job.Domain, job.Token);
             lock (Gate)
             {
-                if (Cache.TryGetValue(job.Token, out var cached))
+                if (Cache.TryGetValue(cacheKey, out var cached))
                 {
                     Interlocked.Increment(ref _cacheHits);
-                    Touch(job.Token);
+                    Touch(cacheKey);
+                    BudgetFor(job.Domain, job.ContentToken).Reset();
+                    DegradeUntil.TryRemove(budgetKey, out _);
                     results[i] = cached;
                     continue;
                 }
@@ -387,7 +397,23 @@ public static class SurfaceEngineFramePump
                 LastReason = failure;
                 if (IsTransient(failure))
                 {
-                    log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
+                    var verdict = BudgetFor(job.Domain, job.ContentToken).Observe(failure);
+                    var budgetKey = CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken);
+                    switch (verdict)
+                    {
+                        case TransientVerdict.Retry:
+                            log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
+                            break;
+                        case TransientVerdict.Degrade:
+                            DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
+                            reasons[index] = "transient-degraded:" + failure;
+                            LogDegraded(log, reasons[index], job.ContentToken);
+                            break;
+                        default:
+                            LogDegraded(log, failure, job.ContentToken);
+                            break;
+                    }
+
                     continue;
                 }
 
@@ -395,7 +421,10 @@ public static class SurfaceEngineFramePump
                 continue;
             }
 
-            results[index] = StoreFrame(frame, job.Token, job.ContentToken, log);
+            BudgetFor(job.Domain, job.ContentToken).Reset();
+            DegradeUntil.TryRemove(
+                CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken), out _);
+            results[index] = StoreFrame(frame, job.Token, job.ContentToken, log, job.Domain);
             if (results[index] is null)
             {
                 reasons[index] = string.IsNullOrEmpty(LastReason) ? "bitmap-conversion-failed" : LastReason;
@@ -405,9 +434,9 @@ public static class SurfaceEngineFramePump
         return results;
     }
 
-    /// <summary>帧 → 位图 → 缓存落位（引擎回读是异步 FIFO，缓存键用实际帧 token）。</summary>
+    /// <summary>帧 → 位图 → 缓存落位（引擎回读是异步 FIFO，缓存键用实际帧 token；键含窗口域）。</summary>
     private static Bitmap? StoreFrame(
-        EngineSurfaceFrame frame, string token, string contentToken, ISurfaceEventLog? log)
+        EngineSurfaceFrame frame, string token, string contentToken, ISurfaceEventLog? log, string domain)
     {
         var bitmap = ToBitmap(frame, out var conversionReason);
         if (bitmap is null)
@@ -421,14 +450,15 @@ public static class SurfaceEngineFramePump
         // 引擎回读是异步 FIFO：返回帧的 token 可能对应上一拍请求。
         // 缓存键必须用**实际帧 token**，否则旧像素会被贴上新 token 永久复用（D2）。
         var actualToken = string.IsNullOrEmpty(frame.FrameToken) ? token : frame.FrameToken;
+        var cacheKey = CacheKey(domain, actualToken);
         lock (Gate)
         {
             // 同一 token 可能已被并发帧写入：以首个命中为准，后者释放自己的副本（缓存所有权唯一）。
-            if (Cache.TryGetValue(actualToken, out var existing))
+            if (Cache.TryGetValue(cacheKey, out var existing))
             {
                 bitmap.Dispose();
                 Interlocked.Increment(ref _cacheHits);
-                Touch(actualToken);
+                Touch(cacheKey);
                 return existing;
             }
 
@@ -448,8 +478,8 @@ public static class SurfaceEngineFramePump
                 }
             }
 
-            Cache[actualToken] = bitmap;
-            CacheOrder.AddLast(actualToken);
+            Cache[cacheKey] = bitmap;
+            CacheOrder.AddLast(cacheKey);
         }
 
         LastReason = string.Empty;

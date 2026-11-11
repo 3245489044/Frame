@@ -19,7 +19,10 @@ namespace Modules.Pipeline.StaticPipeline
         private readonly Action<TContext>? _onBeforeStep;
         private readonly Action<TContext, string>? _onAfterStep;
         private readonly Action<TContext, string, Exception>? _onStepError;
-        private readonly bool _enableTiming;
+
+        // 计时缓冲只在构造时分配一次：逐步骤计时常开后，每拍 new 一个 Stopwatch 会变成
+        // 稳定的每拍分配。复用同一实例（管线本身单线程推进），每拍只做一次 Reset。
+        private readonly PipelineStopwatch? _stopwatch;
 
         public StaticPipeline(
             IEnumerable<Step<TContext>> steps,
@@ -33,7 +36,7 @@ namespace Modules.Pipeline.StaticPipeline
             _onBeforeStep = onBeforeStep;
             _onAfterStep = onAfterStep;
             _onStepError = onStepError;
-            _enableTiming = enableTiming;
+            _stopwatch = enableTiming ? new PipelineStopwatch() : null;
 
             if (_steps.Count == 0)
                 throw new ArgumentException("至少需要一个步骤", nameof(steps));
@@ -45,7 +48,7 @@ namespace Modules.Pipeline.StaticPipeline
 
         public PipelineResult Execute(TContext context)
         {
-            var stopwatch = _enableTiming ? new PipelineStopwatch() : null;
+            _stopwatch?.Reset();
 
             return PipelineExecutor.Execute(
                 _steps,
@@ -53,7 +56,7 @@ namespace Modules.Pipeline.StaticPipeline
                 _onBeforeStep,
                 _onAfterStep,
                 _onStepError,
-                stopwatch);
+                _stopwatch);
         }
 
         public void ExecuteOrThrow(TContext context)

@@ -117,14 +117,21 @@ namespace Modules.Pipeline.StaticPipeline
             BlockRunResult run,
             string[] stepNames)
         {
-            var byName = new Dictionary<string, BlockDiagnostic>(StringComparer.Ordinal);
-            foreach (var diagnostic in run.Diagnostics)
-                byName[diagnostic.BlockName] = diagnostic;
-
+            // 不复用字典：步骤数固定且很小，线性查找避免每拍多分配一个 Dictionary。
             var timings = new List<StepTiming>(stepNames.Length);
             foreach (var name in stepNames)
             {
-                if (byName.TryGetValue(name, out var diagnostic))
+                BlockDiagnostic? matched = null;
+                foreach (var candidate in run.Diagnostics)
+                {
+                    if (string.Equals(candidate.BlockName, name, StringComparison.Ordinal))
+                    {
+                        matched = candidate;
+                        break;
+                    }
+                }
+
+                if (matched is { } diagnostic)
                 {
                     timings.Add(new StepTiming(
                         name,

@@ -2,6 +2,8 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Common.Diagnostics;
@@ -63,9 +65,46 @@ public readonly record struct RenderOutcome(bool Succeeded, string? Error)
 /// </summary>
 public sealed class RenderRequestQueue
 {
-    private sealed record PendingEntry(RenderRequest Request, TaskCompletionSource<RenderOutcome> Tcs);
+    /// <summary>
+    /// 待执行条目：同 scope 合并后可能挂多个等待者（每次入队调用都要拿到同一次渲染的结果），
+    /// <see cref="Reasons"/> 记录折叠前的触发原因（去重、保序），用于解释「一条渲染为何由多次请求构成」。
+    /// </summary>
+    private sealed class PendingEntry
+    {
+        public PendingEntry(RenderRequest request)
+        {
+            Request = request;
+            Reasons.Add(request.Reason);
+        }
 
-    // scope+version 去重存储收敛到通用 VersionedKeyedQueue（latest-wins）。
+        public RenderRequest Request { get; private set; }
+
+        public List<TaskCompletionSource<RenderOutcome>> Waiters { get; } = new();
+
+        public List<string> Reasons { get; } = new();
+
+        public bool HasReason(string reason) => Reasons.Contains(reason, StringComparer.Ordinal);
+
+        /// <summary>
+        /// 把同 scope 的后续请求并入本条目：kind 只升不降（FullLoad &gt; IncrementalRender，不允许增量降级掉全量），
+        /// reason 去重折叠（同一拍内重复原因只保留一条），等待者追加（所有调用方共享一次渲染结果）。
+        /// </summary>
+        public void Absorb(PendingEntry incoming)
+        {
+            var incomingRequest = incoming.Request;
+
+            // 首次原因即归因：合并保留 Request.Reason（谁先触发），后续原因只进 Reasons 集合。
+            if (incomingRequest.Kind == RenderRequestKind.FullLoad)
+                Request = incomingRequest with { Reason = Request.Reason };
+
+            if (!HasReason(incomingRequest.Reason))
+                Reasons.Add(incomingRequest.Reason);
+
+            Waiters.AddRange(incoming.Waiters);
+        }
+    }
+
+    // scope+version 去重存储收敛到通用 VersionedKeyedQueue（latest-wins）；同 scope 合并经 TryMergeOrRegister（原子）。
     private readonly VersionedKeyedQueue<string, PendingEntry> _latest = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Func<string, string?, Task<RenderOutcome>> _fullLoadRenderer;
@@ -144,11 +183,29 @@ public sealed class RenderRequestQueue
             return tcs.Task;
         }
 
-        // 版本号由通用 VersionedKeyedQueue 唯一分配（latest-wins），请求去重比较统一经队列条目版本。
-        _latest.Register(request.Scope, new PendingEntry(request, tcs));
+        // R9·同 scope 跨批次合并：未消费的同 scope 请求并入同一待执行条目（强 kind 胜出、reason 去重折叠），
+        // 不再「同 scope 连续入队 ⇒ 连续重渲染」。首次原因作为该条目的归因，后续原因进 Reasons 集合。
+        var pending = new PendingEntry(request);
+        pending.Waiters.Add(tcs);
 
-        FrontEndDrivenLog.Log("RenderRequestQueue_Enqueue",
-            new { scope = request.Scope, scopeAll = request.ScopeAll, kind = request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
+        bool duplicateReason = false;
+        bool merged = _latest.TryMergeOrRegister(
+            request.Scope,
+            pending,
+            (existing, incoming) =>
+            {
+                duplicateReason = existing.HasReason(incoming.Request.Reason);
+                existing.Absorb(incoming);
+                return existing;
+            },
+            out var live);
+
+        // 同拍内重复 reason 折叠为一条：该待执行条目已含同一原因时不再重复落行（真实渲染次数由 drain 完成日志承载）。
+        if (!merged || !duplicateReason)
+        {
+            FrontEndDrivenLog.Log("RenderRequestQueue_Enqueue",
+                new { scope = live.Request.Scope, scopeAll = live.Request.ScopeAll, kind = live.Request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
+        }
 
         ScheduleDrain();
         return tcs.Task;
@@ -175,8 +232,15 @@ public sealed class RenderRequestQueue
         {
             if (!_latest.TryRemove(scope)) continue;
             Interlocked.Increment(ref _dispatcherMissing);
-            entry.Tcs.TrySetResult(RenderOutcome.Fail(reason));
+            Complete(entry, RenderOutcome.Fail(reason));
         }
+    }
+
+    /// <summary>完成条目的全部等待者（合并后同一条目承载多次入队调用，结果必须一次发给所有调用方）。</summary>
+    private static void Complete(PendingEntry entry, RenderOutcome outcome)
+    {
+        foreach (var waiter in entry.Waiters)
+            waiter.TrySetResult(outcome);
     }
 
     /// <summary>
@@ -205,18 +269,17 @@ public sealed class RenderRequestQueue
                             new { scope, kind = entry.Request.Kind.ToString(), reason = entry.Request.Reason, error = outcome.Error });
                     }
 
-                    entry.Tcs.TrySetResult(outcome);
+                    Complete(entry, outcome);
                 }
                 catch (Exception ex)
                 {
                     FrontEndDrivenLog.Log("RenderRequestQueue_render_failed",
                         new { scope, kind = entry.Request.Kind.ToString(), reason = entry.Request.Reason, error = ex.Message });
-                    entry.Tcs.TrySetResult(RenderOutcome.Fail(ex.Message));
+                    Complete(entry, RenderOutcome.Fail(ex.Message));
                 }
-
                 return true; // 渲染队列无 break 语义，恒继续遍历
             },
-            onStale: (scope, entry) => entry.Tcs.TrySetResult(RenderOutcome.Fail("superseded：被同 scope 新版本请求取代")),
+            onStale: (scope, entry) => Complete(entry, RenderOutcome.Fail("superseded：被同 scope 新版本请求取代")),
             // 帧边界：一次 Post = 一帧，只做一轮遍历。执行期新登记的请求已由 EnqueueCore 各自 Post 到下一帧，
             // 不再在同一次 drain 里反复消化（原 32 轮上限既无来源，也让单帧长期占住 UI 线程）。
             maxPasses: 1);

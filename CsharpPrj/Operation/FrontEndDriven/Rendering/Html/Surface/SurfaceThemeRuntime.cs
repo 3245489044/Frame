@@ -71,11 +71,14 @@ public static partial class SurfaceThemeRuntime
     /// <summary>逐 viewer 上次推送的主题签名（CSS 文本哈希）；值未变不碰 DOM。</summary>
     private static readonly ConcurrentDictionary<Guid, string> _pushedTheme = new();
 
-    /// <summary>逐 viewer 上次「记录过」的主题签名（整页重写后的同值重推不落事件，防自激刷新）。</summary>
-    private static readonly ConcurrentDictionary<Guid, string> _loggedTheme = new();
+    /// <summary>
+    /// 按「主题签名」记录已落事件的回读指纹（同签名跨 viewer 只落一条；回读变化仍落）。
+    /// <para>同一份主题会被推给多个 viewer（会话页 / 日志页 / 宿主页），逐 viewer 去重会把同一次解析记成 N 条。
+    /// 这里以签名为键：签名相同且回读一致 ⇒ 已记过；任一 viewer 的回读不同（例如某页未装配）仍各落一条，
+    /// 保证「跨页读数分歧」可见，只消除纯重复。</para>
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, string> _loggedThemeBySignature = new(StringComparer.Ordinal);
 
-    /// <summary>逐 viewer 上次记录过的材质判据值；值变化 ⇒ 必须再落一条事件。</summary>
-    private static readonly ConcurrentDictionary<Guid, int> _loggedMaterials = new();
 
     private static long _lastStableLightRevision;
 
@@ -140,6 +143,9 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>判据「不适用」哨兵：文档不经容器壳（无槽/无材质类），与「0 命中」严格区分。</summary>
     private const int MaterialNotApplicable = -2;
+
+    /// <summary>判据「未知」哨兵：回读缺 applicable 键，不得当成命中（与 -2「明确不适用」区分）。</summary>
+    private const int MaterialUnknown = -1;
 
     /// <summary>宿主端口与观测端口注册（幂等，首次胜）；任意线程可调，须在任何 Ensure/Rebind 之前完成。</summary>
     public static void Configure(ISurfaceThemeHost host, ISurfaceThemeObserver observer)

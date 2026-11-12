@@ -153,18 +153,25 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             // 取证聚合（单一事实来源）：一次投影只落一条汇总，替代「逐控件 × 逐 pass」的明细刷屏。
             // 判据可复算：passes/targets/totalChanged/changedLastPass 即 LastProjectionStats 原值。
-            FrontEndDrivenLog.Log("LayoutProjection_summary", new
+            // R2：同 scope 的「第二条零产出汇总」不再产出——两轮 Reflow 的第 2 轮恒为 totalChanged=0 的空转，
+            // 该事实已由 LayoutSubsystem_zero_yield_projection（Debug）承载；再落一条 Info 只会让投影条数虚增一倍。
+            // 汇总字段与消费端契约不变（首条 / 有产出条仍照常输出）。
+            bool repeatedNoopSummary = converged && totalChanged == 0 && call > 1;
+            if (!repeatedNoopSummary)
             {
-                scope,
-                call,
-                passes,
-                targets = targets.Count,
-                splitters = splitters.Count,
-                totalChanged,
-                changedLastPass,
-                converged,
-                diag,
-            });
+                FrontEndDrivenLog.Log("LayoutProjection_summary", new
+                {
+                    scope,
+                    call,
+                    passes,
+                    targets = targets.Count,
+                    splitters = splitters.Count,
+                    totalChanged,
+                    changedLastPass,
+                    converged,
+                    diag,
+                });
+            }
 
             if (!converged && LogEmissionGate.ShouldEmit($"fde:LayoutConvergenceProjection_violated|{scope}", 5000))
             {

@@ -40,7 +40,13 @@ internal sealed class LayoutReflowPortAdapter : ILayoutReflowPort
     public void Recalculate(string scope)
         => _layoutSystem.RecalculateScope(scope, LayoutEntrySource.GeometrySubsystem);
 
-    public int Project(string scope) => _projector.ProjectScope(scope);
+    public int Project(string scope)
+    {
+        var written = _projector.ProjectScope(scope);
+        // 投影端口是「几何已落到实体」的唯一咽喉：只在这里放行收敛报告闸门。
+        _layoutSystem.MarkProjected(scope);
+        return written;
+    }
 
     public bool RequiresReflowAfterProjection => _projector.RequiresReflowAfterProjection;
 

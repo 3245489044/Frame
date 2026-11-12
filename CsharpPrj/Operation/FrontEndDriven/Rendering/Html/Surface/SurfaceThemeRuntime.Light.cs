@@ -35,10 +35,11 @@ public static partial class SurfaceThemeRuntime
         SurfaceLightState? sample;
         if (frame is null)
         {
-            // 原因码 engine-frame-unavailable：光帧缺失。附带光场端口注册状态，区分「引擎未注册」与「注册了但尚未发布」。
+            // 原因码区分「引擎没起来」与「起来了但本窗口尚未发布帧」：两者处置不同（等启动 vs 等出帧）。
+            var reason = ResolveFrameUnavailableReason(read.Reason);
             SkinDiagnostics.RecordLightDegraded(
                 SkinDiagnostics.LightDegradedStages.Sample,
-                read.Reason, DescribeLightPort());
+                reason, DescribeLightPort());
             // 指针光与环境光帧解耦：HTML 本地读开关打开时仍产出「仅指针」光态（HasValue=false）；
             // 否则无帧即无指针（禁伪造环境光）。位置由页面本地写，这里只提供存在性/半径/权重。
             sample = PointerOnlySample(viewport);
@@ -134,6 +135,33 @@ public static partial class SurfaceThemeRuntime
         catch (Exception ex)
         {
             return "registry-error:" + ex.GetType().Name;
+        }
+    }
+
+    /// <summary>
+    /// 光帧缺失原因码的统一细分：只有基础码 <c>engine-frame-unavailable</c> 会被拆成
+    /// <c>engine-not-started</c>（会话未进入 Running/Blocked）与 <c>engine-frame-not-published</c>（会话在跑但本窗口没拿到帧）。
+    /// <para>其他原因码（如 <c>light-stale</c>）原样透传；寄存器探测失败时保留基础码 —— 不把探测失败伪造成「没起来」。</para>
+    /// </summary>
+    private static string ResolveFrameUnavailableReason(string baseReason)
+    {
+        if (!string.Equals(baseReason, "engine-frame-unavailable", StringComparison.Ordinal)) return baseReason;
+        try
+        {
+            var registry = Share.Registry.RegistryCoordinator.Registry;
+            if (!registry.TryGetDelegate("Engine_SessionState", out var function) || function is not Func<string> state)
+            {
+                return "engine-not-started";
+            }
+
+            var text = state() ?? string.Empty;
+            var started = text.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("Blocked", StringComparison.OrdinalIgnoreCase) >= 0;
+            return started ? "engine-frame-not-published" : "engine-not-started";
+        }
+        catch (Exception)
+        {
+            return baseReason;
         }
     }
 
@@ -340,7 +368,7 @@ public static partial class SurfaceThemeRuntime
             {
                 SkinDiagnostics.RecordLightPush(
                     ViewerLabel(viewer), viewer.InstanceId, string.Empty, string.Empty,
-                    "exception:" + ex.GetType().Name, false);
+                    "exception:" + ex.GetType().Name, inside: false, landed: false);
             }
         }
 
@@ -401,7 +429,8 @@ public static partial class SurfaceThemeRuntime
                     {
                         viewer = ViewerLabel(viewer),
                         instance = viewer.InstanceId,
-                        reason = read.Reason,
+                        // 与 LightSample 同一细分：区分「引擎没起来」与「起来了但没发布帧」。
+                        reason = ResolveFrameUnavailableReason(read.Reason),
                     });
                 }
 
@@ -445,7 +474,7 @@ public static partial class SurfaceThemeRuntime
             _pushedAnchor.TryRemove(viewer.InstanceId, out _);
             SkinDiagnostics.RecordLightPush(
                 ViewerLabel(viewer), viewer.InstanceId, string.Empty, string.Empty,
-                "exception:" + ex.GetType().Name, false);
+                "exception:" + ex.GetType().Name, inside: false, landed: false);
         }
     }
 
@@ -480,7 +509,8 @@ public static partial class SurfaceThemeRuntime
             }
             if (changedSinceLogged)
             {
-                SkinDiagnostics.RecordLightPush(label, viewer.InstanceId, oldValue, newValue, page, inside);
+                // inside 只由本侧唯一换算入口判定（不受页面实现差异影响）；landed=脚本返回非空（上方已校验）。
+                SkinDiagnostics.RecordLightPush(label, viewer.InstanceId, oldValue, newValue, page, inside, landed: true);
                 _loggedAnchor[viewer.InstanceId] = newValue;
             }
         }
@@ -489,7 +519,7 @@ public static partial class SurfaceThemeRuntime
             _pushedAnchor.TryRemove(viewer.InstanceId, out _);
             SkinDiagnostics.RecordLightPush(
                 label, viewer.InstanceId, oldValue, newValue,
-                "exception:" + ex.GetType().Name, false);
+                "exception:" + ex.GetType().Name, inside: false, landed: false);
         }
     }
 

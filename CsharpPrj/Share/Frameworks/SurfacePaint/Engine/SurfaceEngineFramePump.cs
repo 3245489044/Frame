@@ -23,7 +23,10 @@ namespace Share.SurfacePaint.Engine;
 /// <param name="Token">帧 token（缓存键 / 内容指纹）。</param>
 /// <param name="ContentToken">内容 token（归因日志用）。</param>
 /// <param name="Domain">缓存域（窗口 id；多窗口不得互相命中）。</param>
-public sealed record SurfaceFrameJob(EngineSurfaceRequest Request, string Token, string ContentToken, string Domain = "");
+/// <param name="Role">限流角色（材质槽：panel_surface / host_surface / …；空 = 不区分）。
+/// 壳与卡可能共用同一材质 id，只按内容键限流会让壳的失败冷却掉卡的额度。</param>
+public sealed record SurfaceFrameJob(
+    EngineSurfaceRequest Request, string Token, string ContentToken, string Domain = "", string Role = "");
 
 /// <summary>
 /// 引擎帧泵（**载体无关**）：材质声明 → 绘制项 → Engine 帧 → 位图。
@@ -42,6 +45,12 @@ public static class SurfaceEngineFramePump
     public static long DegradedLinesFolded => SurfaceDegradationLog.FoldedLines;
 
     /// <summary>
+    /// 仍在宽限期内、会阻塞同键重提交的在途键数（降级行的可观测字段）：
+    /// 0 ⇒ 在途闸已收敛（下一拍失败是新一轮而非积压未清）；&gt;0 ⇒ 上一次「帧未就绪」仍未被成功帧清除。
+    /// </summary>
+    public static int ResubmitInFlight => Inflight.ActiveCount;
+
+    /// <summary>
     /// 降级行落盘（**唯一降频实现**）：同 (reason, content) 5s 窗口内只落一条，其余折叠计数。
     /// <para>发射策略单源 = <see cref="SurfaceDegradationLog"/>；帧泵与刷新渲染器共用同一闸。</para>
     /// </summary>
@@ -55,7 +64,7 @@ public static class SurfaceEngineFramePump
 
         if (verdict.First)
         {
-            log?.Write("surface.frame.degraded", new { reason, content = contentToken });
+            log?.Write("surface.frame.degraded", new { reason, content = contentToken, resubmitInFlight = ResubmitInFlight });
             return;
         }
 
@@ -64,6 +73,7 @@ public static class SurfaceEngineFramePump
             reason,
             content = contentToken,
             count = verdict.Folded + 1,
+            resubmitInFlight = ResubmitInFlight,
         });
     }
 
@@ -72,6 +82,13 @@ public static class SurfaceEngineFramePump
 
     /// <summary>瞬态降级冷却（key → 到期 TickCount64）：降级后 2s 内不再发起端口调用。</summary>
     private static readonly ConcurrentDictionary<string, long> DegradeUntil = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 在途闸（通用重试策略，实现在 Modules.Concurrency）：键 = 域|请求 token。
+    /// <para>引擎回 `frame-not-ready` = 上一份同 token 请求仍在画；宽限期内不占尺寸额度、不再提交
+    /// （重提交只会把「未就绪」叠成「永不就绪」），超过宽限才放一次跨拍重试。</para>
+    /// </summary>
+    private static readonly InflightGate Inflight = new(500);
 
     /// <summary>瞬态预算（按内容键；成功一次即清零）。</summary>
     private static readonly ConcurrentDictionary<string, TransientBudget> TransientBudgets = new(StringComparer.Ordinal);
@@ -129,20 +146,35 @@ public static class SurfaceEngineFramePump
     private static string CacheKey(string domain, string token)
         => string.IsNullOrEmpty(domain) ? token : domain + "|" + token;
 
-    private static TransientBudget BudgetFor(string domain, string contentToken)
+    private static TransientBudget BudgetFor(SurfaceFrameJob job)
         => TransientBudgets.GetOrAdd(
-            CacheKey(domain, string.IsNullOrEmpty(contentToken) ? "no-content" : contentToken),
+            BudgetKey(job),
             static _ => new TransientBudget("readback", TransientSoftLimit, TransientHardLimit));
 
-    /// <summary>测试/排障：清空瞬态预算与冷却（不触碰帧缓存）。</summary>
+    /// <summary>
+    /// 瞬态预算/降级冷却键：域 | 角色 | 内容。
+    /// <para>角色必须参与：面板壳与卡片可能共用同一材质 id（如 <c>panel_surface</c> → <c>panel_card_ref</c>），
+    /// 只按内容键会让壳的一次失败把卡的额度一起冷却掉。</para>
+    /// </summary>
+    private static string BudgetKey(SurfaceFrameJob job)
+        => CacheKey(
+            job.Domain,
+            (string.IsNullOrEmpty(job.Role) ? "-" : job.Role) + "|" +
+            (string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken));
+
+    /// <summary>测试/排障：清空瞬态预算、降级冷却与在途闸（不触碰帧缓存）。</summary>
     public static void ResetTransientBudgets()
     {
         TransientBudgets.Clear();
         DegradeUntil.Clear();
+        Inflight.ClearAll();
     }
 
     /// <summary>当前受预算跟踪的内容键数（诊断）。</summary>
     public static int TransientBudgetCount => TransientBudgets.Count;
+
+    /// <summary>当前在途（已回未就绪、等跨拍重试）的请求数（诊断）。</summary>
+    public static int PendingRenderCount => Inflight.Count;
 
     /// <summary>缓存容量上限（条数兜底；主约束见 <see cref="CacheByteLimit"/>）。</summary>
     private const int CacheCapacity = 24;
@@ -203,12 +235,16 @@ public static class SurfaceEngineFramePump
     private static void ReportCacheHeartbeat(ISurfaceEventLog? log)
     {
         if (log is null) return;
+        // 空转心跳不发：requests=0 时缓存账全为 0，逐周期落行只会淹没有效窗口（且缺少可判读字段）。
+        // 首次真实渲染之后恢复按周期上报，缓存账仍可从日志复算。
+        var requests = Volatile.Read(ref _renderRequests);
+        if (requests == 0) return;
         var now = Environment.TickCount64;
         if (now - Interlocked.Read(ref _lastCacheBeatMs) < CacheBeatIntervalMs) return;
         Interlocked.Exchange(ref _lastCacheBeatMs, now);
         log.Write("surface.frame.cache", new
         {
-            requests = Volatile.Read(ref _renderRequests),
+            requests,
             hits = Volatile.Read(ref _cacheHits),
             count = CacheCount,
             bytes = CacheBytes,
@@ -251,9 +287,9 @@ public static class SurfaceEngineFramePump
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
         string domain, ISurfaceEnginePort port, SurfaceTextureFrame? backdrop = null,
         SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null,
-        SurfaceFrameBudget? budget = null)
+        SurfaceFrameBudget? budget = null, string role = "")
     {
-        var job = PrepareFrame(viewport, material, light, quality, domain, backdrop, glass, log, budget);
+        var job = PrepareFrame(viewport, material, light, quality, domain, backdrop, glass, log, budget, role);
         return job is null ? null : TryFrameJob(job, port, log);
     }
 
@@ -265,7 +301,7 @@ public static class SurfaceEngineFramePump
     public static SurfaceFrameJob? PrepareFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
         string domain, SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
-        ISurfaceEventLog? log = null, SurfaceFrameBudget? budget = null)
+        ISurfaceEventLog? log = null, SurfaceFrameBudget? budget = null, string role = "")
     {
         if (material is null || !viewport.IsValid) return null;
         var scale = viewport.Scale;
@@ -290,7 +326,7 @@ public static class SurfaceEngineFramePump
 
         return PrepareRaw(
             renderViewport, BuildItems(material, content, scale, light, backdrop, glass),
-            "material:" + material.MaterialId, light, quality, backdrop, log, domain, budget);
+            "material:" + material.MaterialId, light, quality, backdrop, log, domain, budget, role);
     }
 
     /// <summary>
@@ -300,10 +336,10 @@ public static class SurfaceEngineFramePump
     public static Bitmap? TryFrameRaw(
         SurfaceViewport viewport, IReadOnlyList<SurfaceDrawItem> items, string contentToken,
         SurfaceLightState? light, string quality, ISurfaceEnginePort port, string domain,
-        SurfaceTextureFrame? backdrop = null, ISurfaceEventLog? log = null)
+        SurfaceTextureFrame? backdrop = null, ISurfaceEventLog? log = null, string role = "")
     {
         if (!viewport.IsValid) return null;
-        var job = PrepareRaw(viewport, items, contentToken, light, quality, backdrop, log, domain);
+        var job = PrepareRaw(viewport, items, contentToken, light, quality, backdrop, log, domain, role: role);
         return job is null ? null : TryFrameJob(job, port, log);
     }
 
@@ -315,7 +351,7 @@ public static class SurfaceEngineFramePump
         SurfaceViewport viewport, IReadOnlyList<SurfaceDrawItem> items, string contentToken,
         SurfaceLightState? light, string quality,
         SurfaceTextureFrame? backdrop, ISurfaceEventLog? log, string domain,
-        SurfaceFrameBudget? budget = null)
+        SurfaceFrameBudget? budget = null, string role = "")
     {
         if (!viewport.IsValid) return null;
 
@@ -373,7 +409,7 @@ public static class SurfaceEngineFramePump
             quality, lightData, items, frameBackdrop, budget);
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
-        return new SurfaceFrameJob(request, token, contentToken, domain);
+        return new SurfaceFrameJob(request, token, contentToken, domain, role);
     }
 
     /// <summary>渲染作业：缓存 → 退避 → 端口 → 位图 → 缓存落位（单卡路径的唯一实现）。</summary>
@@ -390,7 +426,7 @@ public static class SurfaceEngineFramePump
         var token = job.Token;
         var contentToken = job.ContentToken;
         var cacheKey = CacheKey(job.Domain, token);
-        var budgetKey = CacheKey(job.Domain, string.IsNullOrEmpty(contentToken) ? "no-content" : contentToken);
+        var budgetKey = BudgetKey(job);
 
         // 降级冷却期内不再跨边界（一次降级换 2s 静默，避免每拍重试）。
         if (DegradeUntil.TryGetValue(budgetKey, out var until) && Environment.TickCount64 < until)
@@ -406,10 +442,19 @@ public static class SurfaceEngineFramePump
             {
                 Interlocked.Increment(ref _cacheHits);
                 Touch(cacheKey);
-                BudgetFor(job.Domain, contentToken).Reset();
+                BudgetFor(job).Reset();
                 DegradeUntil.TryRemove(budgetKey, out _);
+                Inflight.Clear(cacheKey);
                 return cached;
             }
+        }
+
+        // 在途闸（T4）：引擎回「未就绪」= 上一份同 token 请求仍在画。宽限期内**不占尺寸额度、不重提交**，
+        // 直接交回缓存/载体回退；超过宽限才放一次跨拍重试。否则每拍重提交会让回读永远等不到「画完」。
+        if (Inflight.Blocks(cacheKey))
+        {
+            LastReason = "frame-not-ready";
+            return null;
         }
 
         // 可用性/退避不在这里判断：唯一真源是引擎自报的 usable/nextRetryMs（端口按它闸门）。
@@ -430,8 +475,12 @@ public static class SurfaceEngineFramePump
             LastReason = string.IsNullOrEmpty(failure) ? "engine-frame-missing" : failure;
             if (IsTransient(LastReason))
             {
+                // 在途记账（T4）：未就绪/积压不是「失败」，是「上一份同 token 请求还没画完」。
+                // 记下时刻后，宽限期内后续调用在占额度之前就被挡回（见上方在途闸），
+                // 只保留宽限之后的跨拍重试。
+                Inflight.Mark(cacheKey);
                 // 节奏问题有额度：Retry 记账继续；Degrade 一次性降级 + 冷却；Fail 按失败处置。
-                var verdict = BudgetFor(job.Domain, contentToken).Observe(LastReason);
+                var verdict = BudgetFor(job).Observe(LastReason);
                 switch (verdict)
                 {
                     case TransientVerdict.Retry:
@@ -453,8 +502,9 @@ public static class SurfaceEngineFramePump
             return null;
         }
 
-        BudgetFor(job.Domain, contentToken).Reset();
+        BudgetFor(job).Reset();
         DegradeUntil.TryRemove(budgetKey, out _);
+        Inflight.Clear(cacheKey);
         var bitmap = StoreFrame(
             frame, token, contentToken, log, job.Domain, out var actualToken, out var storeReason);
         if (bitmap is null)
@@ -470,6 +520,8 @@ public static class SurfaceEngineFramePump
         {
             Interlocked.Increment(ref _pairRejections);
             LastReason = SurfaceFramePairing.NotReadyReason;
+            // 收到的帧属于更早的请求 ⇒ 本次请求仍在途：记在途闸，宽限期内不重提交（与未就绪同口径）。
+            Inflight.Mark(cacheKey);
             log?.Write("surface.frame.pending", new
             {
                 reason = SurfaceFramePairing.NotReadyReason,
@@ -530,7 +582,7 @@ public static class SurfaceEngineFramePump
             var job = jobs![i];
             if (job is null) continue;
 
-            var budgetKey = CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken);
+            var budgetKey = BudgetKey(job);
             if (DegradeUntil.TryGetValue(budgetKey, out var until) && Environment.TickCount64 < until)
             {
                 reasons[i] = "transient-degraded";
@@ -544,11 +596,19 @@ public static class SurfaceEngineFramePump
                 {
                     Interlocked.Increment(ref _cacheHits);
                     Touch(cacheKey);
-                    BudgetFor(job.Domain, job.ContentToken).Reset();
+                    BudgetFor(job).Reset();
                     DegradeUntil.TryRemove(budgetKey, out _);
+                    Inflight.Clear(cacheKey);
                     results[i] = cached;
                     continue;
                 }
+            }
+
+            // 在途闸（T4，与单卡同口径）：未就绪的 token 在宽限期内不再占额度重提交。
+            if (Inflight.Blocks(cacheKey))
+            {
+                reasons[i] = "frame-not-ready";
+                continue;
             }
 
             // B1 限流：同一尺寸槽一拍最多提交 SlotPacePerBeat 张，按游标轮转；
@@ -605,8 +665,10 @@ public static class SurfaceEngineFramePump
                 LastReason = failure;
                 if (IsTransient(failure))
                 {
-                    var verdict = BudgetFor(job.Domain, job.ContentToken).Observe(failure);
-                    var budgetKey = CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken);
+                    // 在途记账（T4，与单卡同口径）：未就绪/积压 = 上一份同 token 请求还在画。
+                    Inflight.Mark(CacheKey(job.Domain, job.Token));
+                    var verdict = BudgetFor(job).Observe(failure);
+                    var budgetKey = BudgetKey(job);
                     switch (verdict)
                     {
                         case TransientVerdict.Retry:
@@ -632,9 +694,9 @@ public static class SurfaceEngineFramePump
                 continue;
             }
 
-            BudgetFor(job.Domain, job.ContentToken).Reset();
-            DegradeUntil.TryRemove(
-                CacheKey(job.Domain, string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken), out _);
+            BudgetFor(job).Reset();
+            DegradeUntil.TryRemove(BudgetKey(job), out _);
+            Inflight.Clear(CacheKey(job.Domain, job.Token));
             results[index] = StoreFrame(
                 frame, job.Token, job.ContentToken, log, job.Domain, out _, out var storeReason);
             if (results[index] is null)

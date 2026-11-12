@@ -79,25 +79,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         // 定义缺失负缓存：同一 (keyPrefix|msgId) 只上报一次；后续 Log 直接短路（不再每次查表重报 30+ 行）。
         private static readonly ConcurrentDictionary<string, byte> _missingDefinitions = new();
 
-        /// <summary>模板缺失的累计命中（按 (keyPrefix|msgId) 计数；键随「未登记发射点」数量增长，不随卡数/码数增长）。</summary>
-        private static readonly ConcurrentDictionary<string, MissingTemplateState> _missingTemplateStates = new();
-
-        /// <summary>缺失态桶上限（有界；超限整表清理，仅影响计数起点，不丢事件）。</summary>
-        private const int MissingTemplateStateCapacity = 512;
-
-        private sealed class MissingTemplateState
-        {
-            public long Hits;
-
-            /// <summary>最近一次构造的降级正文（复用同一实例 ⇒ 后续同语义行的去重/折叠键恒定）。</summary>
-            public string Line = string.Empty;
-        }
-
         // LOG-6 载荷预算：单条日志文本上限（超限截断并显式标注原文长度；禁整段模型输出内联）。
         private const int MaxMessageChars = 2048;
-
-        // 定义缺失的回退级别：显式「未知」，不得伪装成 INFO（F9：级别缺失必须可辨识，不能与「信息」同形）。
-        private const string UnknownLevel = "UNKNOWN";
 
         private static string CapPayload(string msgId, string message)
         {
@@ -124,7 +107,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 missingDefinition = true;
 
-                // 负缓存：同类缺失只上报一次元警告（业务事件仍由调用方降级落盘，见 Log 重载）。
+                // 负缓存：同类缺失只上报一次定位行（业务事件不再追加采样行，见 Log 重载）。
                 if (!_missingDefinitions.TryAdd($"{keyPrefix}|{msgId}", 0))
                     return false;
 
@@ -132,7 +115,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 var jsonFile = loader.JsonFilePath ?? "(未知)";
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix, callerInfo });
                 LogRepository.Write("WARN", "System", moduleName,
-                    $"日志消息定义未找到（业务事件降级为「模板缺失 + 命中计数」，不内联参数；同类缺失仅提示一次）: msgId='{msgId}', keyPrefix='{keyPrefix}', 应添加到文件 '{jsonFile}' 的 messages 节点中.{callerInfo}");
+                    $"日志消息定义未找到（模板缺失只保留本定位行，不追加采样/计数行；模板登记后自动恢复渲染）: msgId='{msgId}', keyPrefix='{keyPrefix}', 应添加到文件 '{jsonFile}' 的 messages 节点中.{callerInfo}");
                 return false;
             }
             return true;
@@ -142,8 +125,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         /// 发射许可（成本前置的唯一入口）：级别/类别未通过即在**参数构造之前**短路。
         /// <para>返回 false 时已计入 <see cref="LogRepository.FilteredCount"/>，
         /// 供区分「没发生」与「发生了但按策略不打」。</para>
-        /// <para>模板缺失路径（<see cref="UnknownLevel"/>）也必须走这里：否则该路径会变成
-        /// 「任何级别/类别配置都静音不了」的旁路。</para>
+        /// <para>模板缺失路径不走参数渲染（只落定位 WARN），因此无需为它再开旁路。</para>
         /// </summary>
         private static bool IsEmissionAllowed(string level, string category)
         {
@@ -167,71 +149,18 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             return LogFilterLoader.ShouldPrint(msgDef.Level, msgDef.Category);
         }
 
-        /// <summary>模板缺失行的级别（配置缺陷；替代旧的伪级别 UNKNOWN）。</summary>
-        private const string MissingTemplateLevel = "Error";
-
         /// <summary>
-        /// 模板缺失时的降级正文：**每条未登记模板只反射一次**（首采样），之后零反射、零拼接。
-        /// <para>参数内联（<c>StringUtils.ConvertParameters</c>）是"每卡每帧都付"的成本，且该路径本身是登记违规；
-        /// 故首条保留一次真实参数名/值（用于补登记模板，信息不丢），后续命中只做计数（1/2/4/8… 时刷新一行），
-        /// 其余次复用同一字符串实例，由通道的去重/折叠按同一键归并。事件本身仍逐条落档，不静默丢弃。</para>
-        /// <para>取舍：严格"零反射"意味着连首条参数也看不到；这里选择"每 id 一次"，
-        /// 把成本从 O(发射次数) 降到 O(未登记模板数)，同时保住失败/降级信息。</para>
+        /// 模板缺失时的唯一发射形态：**只保留定位行**（<see cref="TryResolveMessage"/> 中那条带 msgId / keyPrefix / 发射点的 WARN）。
+        /// <para>不再追加「[未登记模板] 采样行」：一次缺失只应产生一条可定位记录；参数采样在模板登记后由正常模板路径恢复
+        /// （登记前不渲染参数，避免每 id 一次反射与双写）。</para>
         /// </summary>
-        private static string MissingTemplateLine(string stateKey, string msgId, object? parameters)
-        {
-            if (_missingTemplateStates.Count >= MissingTemplateStateCapacity)
-            {
-                // 有界：键只应来自「未登记的发射点」；超限说明有动态 msgId，整表重来但事件不丢。
-                _missingTemplateStates.Clear();
-            }
-
-            var state = _missingTemplateStates.GetOrAdd(stateKey, _ => new MissingTemplateState());
-            var hits = Interlocked.Increment(ref state.Hits);
-            if (hits == 1)
-            {
-                // 首采样（每 id 仅一次）：保住真实参数名/值；发射点定位只由 TryResolveMessage 的
-                // 「日志消息定义未找到」WARN 做一次栈回溯，这里不再二次回溯（同一事件只定位一次）。
-                state.Line = $"[未登记模板] {msgId} hits=1 首采样参数：{FormatFallbackParameters(parameters)}；首个发射点见同 id 的 WARN 行；后续同 id 只计数";
-            }
-            else if ((hits & (hits - 1)) == 0)
-            {
-                // 2/4/8… 次刷新一行：明确标注"未登记路径"（前缀 + UNKNOWN 级别双重可辨），不伪装成正常日志。
-                state.Line = $"[未登记模板] {msgId} hits={hits}（参数未渲染；首见定位见首采样行）";
-            }
-            return state.Line;
-        }
-
-        /// <summary>仅用于「模板缺失」首采样的参数内联（每 id 一次，不是每条日志一次）。</summary>
-        private static string FormatFallbackParameters(object? parameters)
-        {
-            try
-            {
-                var dict = StringUtils.ConvertParameters(parameters);
-                if (dict is null || dict.Count == 0) return "(none)";
-                return string.Join(", ", dict.Select(pair => $"{pair.Key}={pair.Value}"));
-            }
-            catch
-            {
-                return parameters?.ToString() ?? "(none)";
-            }
-        }
-
         public static bool Log(string msgId, string moduleName, string keyPrefix, object? parameters = null)
         {
             if (!TryResolveMessage(msgId, moduleName, keyPrefix, out var msgDef, out var missingDefinition))
             {
                 if (!missingDefinition) return false;
 
-                // 模板缺失 = 配置缺陷（不是「级别未知」）：升为 Error，并在窗口内首见一条 + 计数，
-                // 不再产出 [UNKNOWN]（该伪级别使按级别过滤/告警失效，且与 WARN 定位行重复刷屏）。
-                if (!LogRepository.Enabled) return true;
-                var missingGateKey = $"template-missing|{keyPrefix}|{msgId}";
-                if (!LogEmissionGate.ShouldEmit(missingGateKey, 30000, 1)) return true;
-
-                if (!IsEmissionAllowed(MissingTemplateLevel, "System")) return true;
-                LogRepository.Write(MissingTemplateLevel, "System", moduleName,
-                    MissingTemplateLine($"{keyPrefix}|{msgId}", msgId, parameters), msgId);
+                // 定位行已由 TryResolveMessage 落过一次（WARN + 发射点）；此处不追加采样行，避免一次缺失两条。
                 return true;
             }
 
@@ -255,12 +184,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 if (!missingDefinition) return false;
 
-                if (!LogRepository.Enabled) return true;
-                var missingGateKey = $"template-missing|{keyPrefix}|{msgId}";
-                if (!LogEmissionGate.ShouldEmit(missingGateKey, 30000, 1)) return true;
-                if (!IsEmissionAllowed(MissingTemplateLevel, "System")) return true;
-                LogRepository.Write(MissingTemplateLevel, "System", moduleName,
-                    CapPayload(msgId, $"[未登记模板] {msgId} 原文：{message}（模板缺失，原文内联；未登记路径）"), msgId);
+                // 同上：模板缺失只保留定位行（原文采样在模板登记后由正常路径落地）。
                 return true;
             }
 

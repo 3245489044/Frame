@@ -291,7 +291,8 @@ public static class SkinDiagnostics
     /// <para>同一键只落一条日志（其余命中只累计计数并更新尾因），不同阶段/上下文各自可见。
     /// 锚点推送阶段的原因码由 <c>surface-anchor-unbound</c>（每 viewer 一条）承载，此处不重复；
     /// 原 <c>surface.light.unavailable</c> 的逐秒聚合已并入 <see cref="LightDegradedStages.Paint"/>。</para>
-    /// <para>原因码：<c>engine-frame-unavailable</c> / <c>light-stale</c> / <c>port-parse-null</c> /
+    /// <para>原因码：<c>engine-frame-unavailable</c>（基础码）/ <c>engine-not-started</c>（引擎会话未进入运行）/
+    /// <c>engine-frame-not-published</c>（引擎在跑但本窗口未发布帧）/ <c>light-stale</c> / <c>port-parse-null</c> /
     /// <c>port-exception</c> / <c>viewport-*</c> / <c>pointer-unavailable</c> / <c>surface-light-unavailable</c>。</para>
     /// </summary>
     /// <param name="stage">降级阶段（<see cref="LightDegradedStages"/>）。</param>
@@ -357,21 +358,27 @@ public static class SkinDiagnostics
 
     /// <summary>
     /// 锚点推送可观测记录：成功每次值变化记一条；**失败每 viewer 实例只记一次**（禁止静默丢）。
+    /// <para><c>ok</c> 是**两个独立事实的合成**，不再由页面侧实现决定：
+    /// <c>landed</c>（脚本执行返回了可解析结果）且 <c>inside</c>（本侧唯一换算入口算出的锚点在载体矩形内）。
+    /// 失败落 WARN 专用事件（<c>SkinDiagnostics_light_push_failed</c>），成功落 INFO；两者都带 ok/inside/landed。</para>
     /// </summary>
     /// <param name="viewer">控件名（多视图时区分载体）。</param>
     /// <param name="instance">控件实例 id（同一名字的重建实例不串号）。</param>
     /// <param name="oldValue">推送前的页面 inline 值。</param>
     /// <param name="newValue">本次推送的载体坐标值。</param>
     /// <param name="pageValue">推送后从页面读回的值（证明 DOM 已生效）。</param>
-    /// <param name="ok">是否推送成功。</param>
+    /// <param name="inside">锚点是否落在该 viewer 的载体矩形内（由 <c>SurfaceLightCarrierProjection</c> 单点判定）。</param>
+    /// <param name="landed">页面脚本是否执行成功并返回可解析结果。</param>
     public static void RecordLightPush(
         string viewer,
         Guid instance,
         string oldValue,
         string newValue,
         string pageValue,
-        bool ok)
+        bool inside,
+        bool landed)
     {
+        var ok = landed && inside;
         if (!ok)
         {
             lock (Gate)
@@ -380,7 +387,7 @@ public static class SkinDiagnostics
             }
         }
 
-        SurfaceCompatLog.Log("SkinDiagnostics_light_push", new
+        SurfaceCompatLog.Log(ok ? "SkinDiagnostics_light_push" : "SkinDiagnostics_light_push_failed", new
         {
             viewer,
             instance = instance.ToString(),
@@ -388,6 +395,8 @@ public static class SkinDiagnostics
             newValue,
             pageValue,
             ok,
+            inside,
+            landed,
         });
     }
 

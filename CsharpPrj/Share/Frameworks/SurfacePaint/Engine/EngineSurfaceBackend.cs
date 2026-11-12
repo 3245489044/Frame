@@ -80,7 +80,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
         var frame = SurfaceEngineFramePump.TryFrame(
             cardViewport, material, request.Light,
             request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId, _port,
-            request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget);
+            request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget, Role(request));
         if (frame is null)
         {
             reason = string.IsNullOrEmpty(SurfaceEngineFramePump.LastReason)
@@ -92,6 +92,13 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
         face = frame;
         return true;
     }
+
+    /// <summary>
+    /// 限流角色 = 材质槽（<see cref="SurfaceBackendRequest.Decor"/> 的槽名）。
+    /// <para>面板壳与卡片可能落到同一材质 id（如 <c>panel_surface</c> → <c>panel_card_ref</c>），
+    /// 只按内容键限流/冷却会让壳的失败把卡的额度一起吃掉；槽名由声明给出，不在宿主另造分类。</para>
+    /// </summary>
+    private static string Role(SurfaceBackendRequest request) => request.Decor.MaterialSlot;
 
     /// <summary>
     /// 单卡/批量共用的准入判据（唯一实现；两入口不得各写一份）。
@@ -153,7 +160,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             jobs[i] = SurfaceEngineFramePump.PrepareFrame(
                 SurfaceViewportPixels.Card(request.Viewport, request.Card.BoundsDip), material, request.Light,
                 request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId,
-                request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget);
+                request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget, Role(request));
             if (jobs[i] is null) reasons[i] = "engine-frame-missing";
         }
 

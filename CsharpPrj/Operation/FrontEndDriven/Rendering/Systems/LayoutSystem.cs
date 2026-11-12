@@ -45,20 +45,97 @@ public class LayoutSystem
     private long _layoutEpoch;
 
     /// <summary>待后置上报的收敛工作集（按 scope；由 FlushConvergenceReport 消费一次）。</summary>
-    private readonly Dictionary<string, IReadOnlyList<Entity>?> _pendingConvergenceReports =
+    private readonly Dictionary<string, PendingReport> _pendingConvergenceReports =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>「报告滞后于投影」的时序闸门：未投影的 scope 只延后，不产出违规结论。</summary>
+    private readonly LayoutKernel.Runtime.ProjectionCompletionGate _projectionGate = new();
+
+    /// <summary>延后提示的去重锚（同 scope 同代次只落一条 Debug）。</summary>
+    private long _lastDeferredEpoch = -1;
+    private string? _lastDeferredScope;
+
+    /// <summary>待上报的收敛工作集 + 产生它的重算代次（代次用于与投影完成度对齐）。</summary>
+    private readonly record struct PendingReport(IReadOnlyList<Entity>? Entities, long Epoch);
 
     /// <summary>
     /// 后置上报收敛结论（唯一上报点：Recalculate → Project 全部结束后调用一次）。
     /// 投影前实体尚无 ComputedLayout，若在重算内部就地上报，必然显示 missing=全部。
+    /// <para>时序闸门：该 scope 的投影代次未追平本报告的重算代次时<b>只延后</b>（Debug），
+    /// 绝不产出违规结论——否则启动期必刷一条恒红 WARNING（2026-11-12 日志 19/37 行实证）。</para>
     /// </summary>
     internal void FlushConvergenceReport(string scope)
     {
-        if (!_pendingConvergenceReports.TryGetValue(scope, out var entities))
+        if (!_pendingConvergenceReports.TryGetValue(scope, out var pending))
             return;
 
+        if (!_projectionGate.IsSatisfied(scope, pending.Epoch))
+        {
+            // 同一 scope 同一代次只提示一次：延后是常态（重算与投影本就分阶段），不该按帧刷屏。
+            if (_lastDeferredEpoch != pending.Epoch || !string.Equals(_lastDeferredScope, scope, StringComparison.Ordinal))
+            {
+                _lastDeferredEpoch = pending.Epoch;
+                _lastDeferredScope = scope;
+                // 必须打印真实已投影代次：旧值恒 -1 时「闸门生效」与「闸门未接线」在日志上不可区分。
+                var hasProjected = _projectionGate.TryGetProjectedEpoch(scope, out var projected);
+                FrontEndDrivenLog.Log("LayoutConvergenceReport_deferred", new
+                {
+                    scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
+                    reason = "projection-not-completed",
+                    epoch = pending.Epoch,
+                    projectedEpoch = hasProjected ? projected : -1,
+                });
+            }
+
+            return;
+        }
+
         _pendingConvergenceReports.Remove(scope);
-        LayoutConvergenceReport.Report(_entityManager, scope, entities, emit: true);
+        LayoutConvergenceReport.Report(_entityManager, scope, pending.Entities, emit: true);
+    }
+
+    /// <summary>
+    /// 登记后置收敛报告：报告单元 = 「实体所属 scope」，不是「调用方 scope」。
+    /// <para>全量入口（scope 为空）按实体 ScopeComponent 分区登记，使各 scope 只断言自己的实体、
+    /// 且只在自己投影完成后出结论——跨 scope 混报会让 A 的投影替 B 的缺失背书，
+    /// total 也会随装载顺序漂移（实测同一 scope 一次运行 11→16 两次）。</para>
+    /// <para>无 ScopeComponent 的实体不在任何 scope 的投影目标集内
+    /// （<c>LayoutProjector.BuildProjectionTargets</c> 按 scope 建集），不属于本报告的断言域。</para>
+    /// </summary>
+    private void RegisterPendingReports(string? scope, IReadOnlyList<Entity>? entities, long epoch)
+    {
+        if (!string.IsNullOrEmpty(scope) || entities == null)
+        {
+            _pendingConvergenceReports[scope ?? string.Empty] = new PendingReport(entities, epoch);
+            return;
+        }
+
+        Dictionary<string, List<Entity>>? byScope = null;
+        foreach (var entity in entities)
+        {
+            if (!_entityManager.TryGetComponent<ScopeComponent>(entity, out var scopeComp)
+                || string.IsNullOrEmpty(scopeComp.Scope))
+            {
+                continue;
+            }
+
+            byScope ??= new Dictionary<string, List<Entity>>(StringComparer.OrdinalIgnoreCase);
+            if (!byScope.TryGetValue(scopeComp.Scope, out var list))
+                byScope[scopeComp.Scope] = list = new List<Entity>();
+            list.Add(entity);
+        }
+
+        if (byScope == null)
+            return;
+
+        foreach (var (entityScope, list) in byScope)
+            _pendingConvergenceReports[entityScope] = new PendingReport(list, epoch);
+    }
+
+    /// <summary>投影完成回调（唯一入口：投影端口 Project 成功后）。推进该 scope 的已投影代次。</summary>
+    internal void MarkProjected(string scope)
+    {
+        _projectionGate.MarkProjected(scope, _layoutEpoch);
     }
 
     /// <summary>注入统一同步父容器可达成显示区解析器（TabControl 自动扣页签条+边框 inset）；测试态可传 null 走父 ContainerSize 单跳兜底。</summary>
@@ -114,9 +191,10 @@ public class LayoutSystem
             return;
 
         // 报告口径 = 本次工作集：不得让增量重算以「全进程实体」为分母（否则会替他 scope 的实体报违规）。
+        // 本入口只重算、不投影：报告按实体自身 scope 分区登记，由各自 scope 的投影完成点触发上报。
+        // 禁止在此补 FlushConvergenceReport(string.Empty)：空 scope 永远不会被任何投影追平，
+        // 那会把「延后」变成「静默消失」（比误报更坏）；这是 R1 已封堵的旁路，改回即同一病灶复发。
         RunPending(string.Empty, pending, parents, candidates.Count, pending.ToArray(), null);
-        // 全量入口是自终结的（后面没有投影阶段），在此上报；scoped 路径由 LayoutSubsystem 在两轮投影后上报。
-        FlushConvergenceReport(string.Empty);
     }
 
     /// <summary>脏块级重算（几何反应式唯一实现）：只置脏/清尺寸/重算/报告脏块内实体。</summary>
@@ -135,11 +213,8 @@ public class LayoutSystem
         if (pending.Count == 0)
             return;
 
+        // 上报统一由投影完成点触发（LayoutSubsystem 两轮 Recalculate → Project 之后），此处只登记。
         RunPending(block.Scope, pending, block.Parents, block.Entities.Count, block.Entities, block.InputHashes);
-
-        // 无 scope 的脏块同样是自终结入口；scoped 脏块由 LayoutSubsystem 在两轮 Recalculate → Project 后上报。
-        if (string.IsNullOrEmpty(block.Scope))
-            FlushConvergenceReport(string.Empty);
     }
 
     private void RunPending(
@@ -217,10 +292,11 @@ public class LayoutSystem
             reportSet = filtered;
         }
 
-        // 收敛报告后置：此处只取样（不落日志），由 LayoutSubsystem 在 Recalculate → Project 全部结束后
-        // 调 FlushConvergenceReport 统一上报。投影前实体尚无 ComputedLayout，就地上报必然 missing=全部。
+        // 收敛报告后置：此处只取样（不落日志），由报告闸门在「该报告所属 scope 的投影完成后」统一上报。
+        // 空 scope 的全量入口必须按实体自身 scope 分区——报告单元是 scope，不是调用：若以 "" 记账，
+        // 该条目永远等不到同名投影（投影永远带具体 scope），报告退化为「永久延后 = 静默消失」。
         var report = LayoutConvergenceReport.Report(_entityManager, scope, reportSet, emit: false);
-        _pendingConvergenceReports[scope ?? string.Empty] = reportSet;
+        RegisterPendingReports(scope, reportSet, _layoutEpoch);
 
         if (basisBlocked.Count > 0)
         {

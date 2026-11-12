@@ -33,6 +33,9 @@ public static class SurfaceLightReader
             var frame = SurfaceLightRegistry.Current;
             if (frame is null)
             {
+                // 基础码「没有光帧」：本层不读引擎会话态（Share 不认识 registry），
+                // 需要区分的调用方（如 HTML 光采样）会按 Engine_SessionState 细分为
+                // engine-not-started / engine-frame-not-published。
                 _lastReason = "engine-frame-unavailable";
                 return new SurfaceLightRead(null, _lastReason);
             }

@@ -52,14 +52,15 @@ public static class SurfaceDegradationLog
     /// </summary>
     /// <param name="reason">降级原因码。</param>
     /// <param name="content">内容/主体。</param>
-    public static void Write(string reason, string content)
+    /// <param name="resubmitInFlight">仍在宽限期内的在途重提交键数（可观测字段；null = 调用方未提供，按未知渲染）。</param>
+    public static void Write(string reason, string content, int? resubmitInFlight = null)
     {
         var verdict = Observe(reason, content);
         if (!verdict.Emit) return;
 
         if (verdict.First)
         {
-            SurfaceCompatLog.Log("surface.frame.degraded", new { reason, content });
+            SurfaceCompatLog.Log("surface.frame.degraded", new { reason, content, resubmitInFlight });
             return;
         }
 
@@ -68,6 +69,7 @@ public static class SurfaceDegradationLog
             reason,
             content,
             count = verdict.Folded + 1,
+            resubmitInFlight,
         });
     }
 

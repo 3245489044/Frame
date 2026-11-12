@@ -1237,12 +1237,16 @@ internal sealed class SurfaceRefreshHost
             {
                 System.Threading.Volatile.Write(ref abandoned, 1);
                 System.Threading.Interlocked.Increment(ref _captureTimeouts);
+                // 状态机必须反映「本拍为什么没有输入」：只记计数不置 Blocked，外部只能从日志数超时，
+                // 健康读数还是 lastBlockedReason=null（2026-11-12 日志 L81/L93 → L158 实证）。
+                SurfaceFrameHealth.RecordBlocked("marshal-timeout");
                 FrontEndDrivenLog.Log("surface.capture.marshal_timeout", new
                 {
                     window = _windowId,
                     timeoutMs = CaptureMarshalTimeoutMs,
                     dirty,
                     full,
+                    blocked = "marshal-timeout",
                 });
                 // 已排队的采集体不再回写结果（abandoned）；这里只负责回收 IAsyncResult，避免泄漏。
                 _ = Task.Run(() =>
@@ -1274,6 +1278,8 @@ internal sealed class SurfaceRefreshHost
 
         var computed = _cards.LastComputed;
         _lastCaptured = captured;
+        // 成功采到输入 ⇒ 解除上拍的超时阻塞（Blocked 只表达「最近一次失败原因」）。
+        SurfaceFrameHealth.ClearBlocked();
         System.Threading.Interlocked.Increment(ref _captureCount);
         if (marshaled) System.Threading.Interlocked.Increment(ref _captureMarshals);
         System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);

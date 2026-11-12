@@ -121,8 +121,12 @@ public enum SurfaceThemeGlassSkipKind
 }
 
 /// <summary>推送回读判据（适用性 + 规则/命中/样本；不适用时 <see cref="MaterialRules"/>=null）。</summary>
+/// <param name="Applicable">页面是否经容器壳：true/false；<c>null</c> = 回读缺键（未知，不得当成命中）。</param>
+/// <param name="MaterialRules">载荷落地的材质规则数（未知 ⇒ null）。</param>
+/// <param name="MaterialRuleHits">命中 DOM 的材质规则数（未知 ⇒ null）。</param>
+/// <param name="MaterialSample">首条命中选择器（不可用 ⇒ 空串）。</param>
 public readonly record struct SurfaceThemeReadback(
-    bool Applicable,
+    bool? Applicable,
     int? MaterialRules,
     int? MaterialRuleHits,
     string MaterialSample);

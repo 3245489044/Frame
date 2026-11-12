@@ -617,7 +617,8 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
             // 语义隐藏（SemanticHidden）/ 生命周期态（DeferredHidden）属合法状态，不触发多余重渲染；
             // 结构类（VisibilityViolationClassifier 判定）不入队自愈（重渲染无法修复）。
             // 时间窗防重入：2s 内同 scope 仅入队一次（E5 承诺项，由 TryRequestSelfHeal 拦截）。
-            if (healViolated > 0 && TryRequestSelfHeal(ctx.Scope))
+            // 结构类违规存在时整 scope 不自愈：结构缺陷重渲染永不修复，自愈只会形成「报警 → 重渲染 → 再报警」放大回路。
+            if (healViolated > 0 && structuralViolated == 0 && TryRequestSelfHeal(ctx.Scope))
             {
                 var renderQueue = AppServiceProvider.Resolve<RenderRequestQueue>();
                 if (renderQueue != null)
@@ -680,8 +681,29 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
         if (_entityManager.TryGetComponent<VisibilitySemanticsComponent>(entity, out var sem))
             return sem.Intent;
 
-        // 4) 默认
+        // 4) 继承性不可见：自身「应可见」但父链上有一层不可见（宿主/面板未显示）——这是父的合法状态，
+        //    不是逐控件违规（实测 5 条违规里 4 条是 startPanel 的子控件）。放在配置语义之后，
+        //    显式声明仍优先；缺省时才把「继承自父的不可见」判为语义隐藏而非缺陷。
+        if (HasHiddenAncestor(control))
+            return VisibilityIntent.SemanticHidden;
+
+        // 5) 默认
         return VisibilityIntent.ExpectVisible;
+    }
+
+    /// <summary>
+    /// 父链（含宿主及更上层）是否存在不可见的一层。WinForms 的 <see cref="Control.Visible"/> 在有句柄时
+    /// 等于 IsWindowVisible（含祖先），故子控件报 visible=false 常常只是「继承父的不可见」而非自身缺陷。
+    /// </summary>
+    private static bool HasHiddenAncestor(Control control)
+    {
+        for (var node = control.Parent; node != null; node = node.Parent)
+        {
+            if (!node.Visible)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>

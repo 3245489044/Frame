@@ -178,6 +178,16 @@ internal static partial class BuiltInValueContracts
             return cb.SelectedItem?.ToString();
         }
 
+        // 值不在候选项内：并入末尾并选中，禁止静默吞掉写值。
+        // 反例（本规则要消除的）：持久化配置的值不在声明 items 内 → 旧实现保持默认项未变，
+        // 用户未改动直接保存即把已存值覆盖成默认项。
+        if (!string.IsNullOrWhiteSpace(str))
+        {
+            cb.Items.Add(str);
+            cb.SelectedIndex = cb.Items.Count - 1;
+            return str;
+        }
+
         return null;
     }
 

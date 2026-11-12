@@ -32,10 +32,10 @@ public enum SurfaceFallbackStep
 }
 
 /// <summary>
-/// 回落梯度判据（**唯一实现**）：实心面识别 + 各通道 L0–L5 映射。
+/// 回落梯度的**基础判据**（实心面识别 + 档位比较）。
 /// <para>
-/// 解析内核（<see cref="LayeredResolver"/>）与声明适配层（<c>SurfaceResolver</c>）都必须走本类：
-/// 同一层栈、同一通道在两条入口上必须得到相同梯度，禁止各写一份级联。
+/// 等级裁决的唯一入口是 <see cref="SurfaceTransparencyPolicy"/>（按能力协商与声明事实决定）；本类只提供与业务无关的谓词，
+/// 不再按通道名映射档位，避免「通道名 → 档位」的隐式级联各写一份。
 /// </para>
 /// </summary>
 public static class SurfaceFallbackStepPolicy
@@ -46,36 +46,6 @@ public static class SurfaceFallbackStepPolicy
         => layers.Any(layer =>
             string.Equals(layer.Primitive, "fill", StringComparison.Ordinal)
             || string.Equals(layer.Primitive, "gradient", StringComparison.Ordinal));
-
-    /// <summary>有实心面 ⇒ <see cref="SurfaceFallbackStep.L2SolidFace"/>，否则 <see cref="SurfaceFallbackStep.L5Unsupported"/>。</summary>
-    /// <param name="hasSolidFace">实心面判据结果。</param>
-    public static SurfaceFallbackStep SolidFaceOrUnsupported(bool hasSolidFace)
-        => hasSolidFace ? SurfaceFallbackStep.L2SolidFace : SurfaceFallbackStep.L5Unsupported;
-
-    /// <summary>属性通道的实心面档（不区分是否降级：fill 已在宿主预合成）。</summary>
-    /// <param name="layers">生效层栈。</param>
-    public static SurfaceFallbackStep PropertySolidFace(IReadOnlyList<ResolvedLayer> layers)
-        => SolidFaceOrUnsupported(HasSolidFace(layers));
-
-    /// <summary>
-    /// draw 通道：未回退 ⇒ 降级 <see cref="SurfaceFallbackStep.L1Emulated"/> / 完整
-    /// <see cref="SurfaceFallbackStep.L0Full"/>；回退 ⇒ 实心面 <see cref="SurfaceFallbackStep.L2SolidFace"/>。
-    /// </summary>
-    /// <param name="degraded">是否发生降级。</param>
-    /// <param name="fallbackUsed">实际生效的回退名（null = 未回退）。</param>
-    public static SurfaceFallbackStep Draw(bool degraded, string? fallbackUsed)
-        => fallbackUsed is null
-            ? (degraded ? SurfaceFallbackStep.L1Emulated : SurfaceFallbackStep.L0Full)
-            : SurfaceFallbackStep.L2SolidFace;
-
-    /// <summary>
-    /// 属性通道的页面/宿主槽：未回退 ⇒ 实心面档；回退 ⇒ 取父级 SurfaceFace 代表色
-    /// <see cref="SurfaceFallbackStep.L3ParentCompositeFace"/>。
-    /// </summary>
-    /// <param name="fallbackUsed">实际生效的回退名（null = 未回退）。</param>
-    /// <param name="layers">生效层栈（用于实心面判据）。</param>
-    public static SurfaceFallbackStep PropertyPanel(string? fallbackUsed, IReadOnlyList<ResolvedLayer> layers)
-        => fallbackUsed is null ? PropertySolidFace(layers) : SurfaceFallbackStep.L3ParentCompositeFace;
 
     /// <summary>
     /// 族声明的最低档是否满足（数值越小越接近完整玻璃；<paramref name="step"/> 大于 <paramref name="minimum"/> 即越级降级）。

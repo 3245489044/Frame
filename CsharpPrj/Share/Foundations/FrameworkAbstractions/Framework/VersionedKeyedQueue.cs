@@ -22,6 +22,9 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     private long _nextVersion;
     private int _draining;
 
+    /// <summary>「注册/合并」与「消费/移除」的互斥点：合并必须在键仍在队列内的瞬间完成，不能与消费交错。</summary>
+    private readonly object _gate = new();
+
     private sealed record Item(long Version, TEntry Entry);
 
     public VersionedKeyedQueue(IEqualityComparer<TKey>? keyComparer = null)
@@ -36,9 +39,39 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     /// <summary>注册新版本（latest-wins），返回分配的单调版本号。</summary>
     public long Register(TKey key, TEntry entry)
     {
-        var version = Interlocked.Increment(ref _nextVersion);
-        _latest[key] = new Item(version, entry);
-        return version;
+        lock (_gate)
+        {
+            var version = Interlocked.Increment(ref _nextVersion);
+            _latest[key] = new Item(version, entry);
+            return version;
+        }
+    }
+
+    /// <summary>
+    /// 同键合并注册（原子）：键已存在时由 <paramref name="merge"/> 把 <paramref name="incoming"/> 并入现有条目，
+    /// 并保留原版本号（同一逻辑待执行请求的强度提升/等待者追加，不制造过期版本）；键不存在时按
+    /// <see cref="Register"/> 语义新建。返回 true = 已并入既有条目（<paramref name="live"/> 为合并结果）。
+    /// <para>为什么必须原子：先 <see cref="TryGet"/> 再 <see cref="Register"/> 的两步式合并会与并发消费互相盖写——
+    /// 既可能丢失更强的请求，也可能让调用方的结果契约（TCS）无人完成。</para>
+    /// </summary>
+    public bool TryMergeOrRegister(TKey key, TEntry incoming, Func<TEntry, TEntry, TEntry> merge, out TEntry live)
+    {
+        if (merge == null) throw new ArgumentNullException(nameof(merge));
+
+        lock (_gate)
+        {
+            if (_latest.TryGetValue(key, out var item))
+            {
+                live = merge(item.Entry, incoming);
+                _latest[key] = item with { Entry = live };
+                return true;
+            }
+
+            var version = Interlocked.Increment(ref _nextVersion);
+            _latest[key] = new Item(version, incoming);
+            live = incoming;
+            return false;
+        }
     }
 
     /// <summary>当前全部条目快照（含各自版本号），供单消费者遍历。</summary>
@@ -52,19 +85,28 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
 
     public bool TryGet(TKey key, out TEntry entry, out long version)
     {
-        if (_latest.TryGetValue(key, out var item))
+        lock (_gate)
         {
-            entry = item.Entry;
-            version = item.Version;
-            return true;
+            if (_latest.TryGetValue(key, out var item))
+            {
+                entry = item.Entry;
+                version = item.Version;
+                return true;
+            }
         }
+
         entry = default!;
         version = 0;
         return false;
     }
 
     public bool TryRemove(TKey key)
-        => _latest.TryRemove(key, out _);
+    {
+        lock (_gate)
+        {
+            return _latest.TryRemove(key, out _);
+        }
+    }
 
     /// <summary>
     /// 仅当 key 仍持有 <paramref name="snapshotVersion"/> 时才移除并返回其条目（true）；
@@ -72,12 +114,16 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     /// </summary>
     public bool TryConsumeIfLatest(TKey key, long snapshotVersion, out TEntry entry)
     {
-        if (_latest.TryGetValue(key, out var item) && item.Version == snapshotVersion)
+        lock (_gate)
         {
-            _latest.TryRemove(key, out _);
-            entry = item.Entry;
-            return true;
+            if (_latest.TryGetValue(key, out var item) && item.Version == snapshotVersion)
+            {
+                _latest.TryRemove(key, out _);
+                entry = item.Entry;
+                return true;
+            }
         }
+
         entry = default!;
         return false;
     }

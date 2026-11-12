@@ -206,7 +206,13 @@ internal static class SurfaceLightPump
         }
         if (changed)
         {
-            FrontEndDrivenLog.Log("surface.light.pump_reason", new { reason, detail });
+            // publishing = 成功发布新帧，不是失败：旧实现复用「取帧失败」模板，
+            // 于是每次正常发布都留一条 WARNING「取帧失败」（2026-11-12 日志 L149 实证）。
+            // 成功与失败必须分属两个 msgId，级别才与行为一致。
+            if (string.Equals(reason, "publishing", StringComparison.Ordinal))
+                FrontEndDrivenLog.Log("surface.light.pump_reason_ok", new { reason, detail });
+            else
+                FrontEndDrivenLog.Log("surface.light.pump_reason", new { reason, detail });
         }
     }
 

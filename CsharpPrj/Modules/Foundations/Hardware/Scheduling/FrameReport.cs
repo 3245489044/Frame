@@ -35,14 +35,18 @@ public readonly record struct ChannelReport(
     public bool Over => ItemsOver || TimeOver;
 }
 
-/// <summary>单相位汇总：声明额度、实测耗时/条目、执行状态与降级原因。</summary>
+/// <summary>
+/// 单相位汇总：声明额度、实测耗时/条目、执行状态与降级原因。
+/// <para><see cref="DeclaredLane"/> 是宿主声明的归属标签，**不表示实际执行线程**：
+/// 本工程相位体在宿主线程同步执行，读它不得推断「这段跑在另一条车道上」。</para>
+/// </summary>
 public readonly record struct PhaseReport(
     FramePhase Phase,
     int Items,
     double ElapsedMs,
     int QuotaItems,
     double QuotaMs,
-    string Lane,
+    string DeclaredLane,
     FramePhaseStatus Status,
     string? DegradeReason)
 {

@@ -63,6 +63,59 @@ public static class UiDispatcherCore
         }
     }
 
+    /// <summary>
+    /// 同步封送并带上界：超过 <paramref name="giveUpAfterMs"/> 仍未完成则以 <see cref="TimeoutException"/> 失败，
+    /// 调用线程不再无限挂住。
+    /// <para>与无上界重载并存、语义独立：到 <see cref="SyncDispatchWarnAfterMs"/> 仍只告警，
+    /// 到 <paramref name="giveUpAfterMs"/> 才放弃等待。放弃后委托可能仍在 UI 队列里，
+    /// 其结果被丢弃（<c>TrySet*</c> 不会与后到的结果冲突）。
+    /// <paramref name="giveUpAfterMs"/> &lt;= 0 视为「无上界」，等价于无参重载。</para>
+    /// </summary>
+    public static TResult DispatchIfNeeded<TResult>(Control? target, Func<TResult> func, int giveUpAfterMs)
+    {
+        if (func == null) throw new ArgumentNullException(nameof(func));
+        if (giveUpAfterMs <= 0) return DispatchIfNeeded(target, func);
+
+        if (target == null || !target.InvokeRequired)
+            return func();
+
+        var tcs = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler onDisposed = (_, _) => tcs.TrySetException(HostClosed(target));
+        target.Disposed += onDisposed;
+        try
+        {
+            target.BeginInvoke(new Action(() =>
+            {
+                try { tcs.TrySetResult(func()); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            }));
+
+            var handle = ((IAsyncResult)tcs.Task).AsyncWaitHandle;
+            var deadline = Environment.TickCount64 + giveUpAfterMs;
+            while (true)
+            {
+                var remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0)
+                {
+                    tcs.TrySetException(new TimeoutException(
+                        $"UI 封送超过 {giveUpAfterMs}ms 未完成（{target.GetType().Name}）：放弃等待，不挂住调用线程。"));
+                    break;
+                }
+
+                if (handle.WaitOne((int)Math.Min(remaining, SyncDispatchWarnAfterMs)))
+                    break;
+
+                WarnSlowDispatch(target, sync: true);
+            }
+
+            return tcs.Task.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            target.Disposed -= onDisposed;
+        }
+    }
+
     /// <summary>同步封送（无返回值）。</summary>
     public static void DispatchIfNeeded(Control? target, Action action)
     {

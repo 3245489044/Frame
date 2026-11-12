@@ -51,6 +51,20 @@ public static class SkinAppearanceInstaller
             SurfaceSelectionProvider.Current.Select("render-surface", carrierId),
             WinFormsPropertyProjector.ChannelId,
             profileOverride: profile);
+        // 解析摘要（additive 可观测字段）：属性面为何落 L2 可据此直接判定，不再从层栈/像素反推。
+        // propertyFill = 属性通道 fill 能力词（如 supported-opaque）；propertyAlpha = alpha 处理原因码（如 alpha-opaque-only）。
+        FrontEndDrivenLog.Log("SurfaceResolver_face_summary", new
+        {
+            carrier = carrierId,
+            profile,
+            propertyChannel = WinFormsPropertyProjector.ChannelId,
+            propertyFill = bundle.PropertyFace.Fill,
+            propertyAlpha = bundle.PropertyFace.Alpha,
+            drawFill = bundle.DrawFace.Fill,
+            drawAlpha = bundle.DrawFace.Alpha,
+            views = bundle.Views.Count,
+            propertyViews = bundle.PropertyViews.Count,
+        });
         // 容器目录（draw / property 两面）由单一实现构建：键规则只在这里生效一次。
         var byKey = SurfaceMaterialIndex.Build(bundle.Views.Values);
         var byKeyProperty = SurfaceMaterialIndex.Build(bundle.PropertyViews.Values);

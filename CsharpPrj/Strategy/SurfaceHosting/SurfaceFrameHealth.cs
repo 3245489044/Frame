@@ -31,5 +31,13 @@ public static class SurfaceFrameHealth
         Volatile.Write(ref _lastBlockedReason, null);
     }
 
-    internal static void RecordBlocked(string reason) => Volatile.Write(ref _lastBlockedReason, reason);
+    /// <summary>
+    /// 记录「最近一次失败原因」（覆盖写，不累计）。
+    /// <para>public 而非 internal：调用方 <c>FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs</c>
+    /// 与本程序集不同，internal 成员不会出现在引用程序集的成员表里（表现为 CS0117「未包含定义」）。</para>
+    /// </summary>
+    public static void RecordBlocked(string reason) => Volatile.Write(ref _lastBlockedReason, reason);
+
+    /// <summary>本拍成功拿到输入/合成 ⇒ 清空阻塞原因（阻塞原因只描述「最近一次」，不是累计）。</summary>
+    public static void ClearBlocked() => Volatile.Write(ref _lastBlockedReason, null);
 }

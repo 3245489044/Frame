@@ -188,6 +188,11 @@
       "category": "BackEndDriven_Execution",
       "template": "[Command] 函数执行异常: function={function}, error={error}"
     },
+    "ScriptCommand_Failed": {
+      "level": "Error",
+      "category": "BackEndDriven_Execution",
+      "template": "[Command] 脚本命令抛出异常（结构化归因）: index={index}, action={action}, target={target}, exceptionType={exceptionType}, stack={stack}"
+    },
     "Command_Exec_ExpectedContains_Match": {
       "level": "Info",
       "category": "BackEndDriven_Execution",

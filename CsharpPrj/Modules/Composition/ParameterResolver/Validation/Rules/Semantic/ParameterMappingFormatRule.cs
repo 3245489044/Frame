@@ -72,7 +72,14 @@ public partial class ParameterMappingFormatRule : ValidationRuleBase
                 }
             }
 
-            if (paramItem.TryGetProperty("source", out var sourceValue) &&
+            // sourceType=literal：source 承载的是字面量值而不是控件名/属性名，控件名格式规则不适用。
+            // 绑定层（ParameterBinder / EcsEventBus）已按 sourceType 分流，校验器必须同口径，否则字面量被误报 warning。
+            var isLiteralSource = paramItem.TryGetProperty("sourceType", out var sourceTypeValue) &&
+                sourceTypeValue.ValueKind == JsonValueKind.String &&
+                string.Equals(sourceTypeValue.GetString(), "literal", StringComparison.OrdinalIgnoreCase);
+
+            if (!isLiteralSource &&
+                paramItem.TryGetProperty("source", out var sourceValue) &&
                 sourceValue.ValueKind == JsonValueKind.String)
             {
                 var source = sourceValue.GetString();

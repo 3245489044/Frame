@@ -124,12 +124,15 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
                 var invocation = run.Value!;
                 if (!invocation.PlatformAvailable || invocation.Result is null)
                 {
-                    lastText = invocation.Error;
+                    // 目标执行面已消失（IEventPlatform 未注册/已释放）：重试不可能恢复 ⇒ 显式终止，禁空转到超时。
+                    frameworkFailure = invocation.Error ?? "IEventPlatform 不可用（目标执行面已消失）";
+                    break;
                 }
-                else if (!invocation.Result.IsSuccess)
+
+                if (!invocation.Result.IsSuccess)
                 {
                     lastText = invocation.Result.ErrorMessage;
-                    // 框架级终态（超时/空闲挂起/信号丢失/框架异常/对账失败）重试无意义 ⇒ 立即失败，
+                    // 框架级终态（超时/空闲挂起/信号丢失/框架异常/对账失败/已取消）重试无意义 ⇒ 立即失败，
                     // 不再「每 30s 撞一次、空转整段 timeout」。
                     if (IsTerminalFrameworkFailure(invocation.Result.Outcome))
                     {
@@ -226,7 +229,8 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
             or InvocationOutcome.FrameworkIdleHung
             or InvocationOutcome.FrameworkFault
             or InvocationOutcome.SignalLost
-            or InvocationOutcome.ReconcileFault;
+            or InvocationOutcome.ReconcileFault
+            or InvocationOutcome.Cancelled;
 
     /// <summary>终态失败判据（纯函数，唯一判据内核）：探测文本命中任一失败词即真（空词表/空文本恒假）。</summary>
     public static bool MatchesFailure(string? text, IReadOnlyList<string> failTokens)

@@ -109,6 +109,10 @@ public static class SurfacePlanBuilder
             PlanMaterials = planMaterials,
             Settings = program.Declaration.Settings,
             PropertyViews = propertyViews,
+            DrawFace = SurfaceResolver.SummarizeFace(context, effectiveCarrier),
+            PropertyFace = string.IsNullOrWhiteSpace(propertyChannel)
+                ? new SurfaceFaceSummary(string.Empty, string.Empty)
+                : SurfaceResolver.SummarizeFace(context, effectiveCarrier, propertyChannel),
             GlassLook = GlassLookOf(program.Declaration),
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),

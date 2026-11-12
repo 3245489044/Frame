@@ -30,9 +30,14 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
     /// <summary>
     /// 待重渲染 scope 集（**按 scope 去重**）：旧实现是单个全局标志，pending 期间另一个 scope 的事件会被整体吞掉
     /// （事件语义丢失）。空串 = 全量，与 RenderRequestQueue 的空 scope 归一语义一致。
+    /// <para>值携带事件的来源与渲染亲和度：空 scope 是否值得补偿由<b>声明</b>决定（<see cref="RenderingAffinity.ReRenderScope"/>），
+    /// 不能对所有函数执行事件一律重绘（否则每个 exec 都会触发一次整窗重绘）。</para>
     /// </summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _pendingScopes =
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, PendingScope> _pendingScopes =
         new(StringComparer.Ordinal);
+
+    /// <summary>待重渲染条目的归因载荷（来源 + 渲染亲和度声明）。</summary>
+    private readonly record struct PendingScope(string? Source, RenderingAffinity Affinity);
 
     /// <summary>排空投递单飞标志（同一时刻最多一次 UI 排空在飞）。</summary>
     private int _drainScheduled;
@@ -53,6 +58,9 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
     /// <summary>被合并请求的事件来源（<c>IEvent.Source</c>，真实归因；合并补投时要随 scope 一起带上）。</summary>
     private volatile string? _mergedSource;
+
+    /// <summary>被合并请求的渲染亲和度声明（与 scope/source 同批补投，避免补偿判据丢失）。</summary>
+    private volatile RenderingAffinity _mergedAffinity;
     private int _mergedCount;
     private int _mergedScheduled;
 
@@ -89,7 +97,8 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         // 形成同 scope 双渲染（既有故障：Side 加载后全量快照重复收集与重放）。
         // 阶段2.2：裁决改读函数副作用元数据（RenderingAffinity.SelfRendered），替代 StartsWith("LoadConfig") 前缀黑魔法；
         // 其余函数（如 LoadJsonConfigList 填充列表）保持重放快照语义。
-        if (evt.Payload is FunctionExecutedPayload { RenderingAffinity: RenderingAffinity.SelfRendered })
+        var affinity = (evt.Payload as FunctionExecutedPayload)?.RenderingAffinity ?? RenderingAffinity.None;
+        if (affinity == RenderingAffinity.SelfRendered)
         {
             return Task.CompletedTask;
         }
@@ -106,13 +115,14 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         {
             _mergedScope = scope;
             _mergedSource = evt.Source;
+            _mergedAffinity = affinity;
             Interlocked.Increment(ref _mergedCount);
             if (Interlocked.Exchange(ref _mergedScheduled, 1) == 0)
                 _ = DrainMergedRerenderAsync();
             return Task.CompletedTask;
         }
 
-        PostRerender(scope, evt.Source);
+        PostRerender(scope, evt.Source, affinity);
         return Task.CompletedTask;
     }
 
@@ -136,7 +146,7 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     mergedTimes = merged,
                     landed = true,
                 });
-                PostRerender(_mergedScope, _mergedSource);
+                PostRerender(_mergedScope, _mergedSource, _mergedAffinity);
                 return;
             }
 
@@ -164,12 +174,12 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         }
     }
 
-    private void PostRerender(string? scope, string? source)
+    private void PostRerender(string? scope, string? source, RenderingAffinity affinity)
     {
         var key = scope ?? string.Empty;
 
         // 同 scope 已有待重渲染 ⇒ 合并（消息重复投递/同拍多事件），计数可见；跨 scope 不再互相吞掉。
-        if (!_pendingScopes.TryAdd(key, source))
+        if (!_pendingScopes.TryAdd(key, new PendingScope(source, affinity)))
         {
             Interlocked.Increment(ref _suppressedDuplicates);
             return;
@@ -205,7 +215,8 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         {
             foreach (var key in new List<string>(_pendingScopes.Keys))
             {
-                if (!_pendingScopes.TryRemove(key, out var source)) continue;
+                if (!_pendingScopes.TryRemove(key, out var pending)) continue;
+                var source = pending.Source;
 
                 // 双重防护：Post 回调与 Dispose 之间可能存在竞态（dispose 发生在队列消费前）。
                 if (Volatile.Read(ref _disposed) == 1) continue;
@@ -213,12 +224,66 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                 // M5·单入口收敛：重渲染统一经 RenderRequestQueue（scope+version 去重，单消费者），
                 // 消除「函数执行事件 → 直接 ExecuteRenderStage」与加载/分割条/重算入口的竞态叠加。
                 // C11：RenderRequestQueue 由 PipelineCompositionFactory 恒注册，原 else 回退分支为死代码已删除。
-                // 空 scope = 事件未带作用域（不是调用点漏传）⇒ 显式归因，不再「无因全量」。
+                // 空 scope = 事件未带作用域（不是调用点漏传）⇒ 走「重判 → 有界兜底 → 显式失败」三级，不再只记账并抑制。
                 // 载荷字段一律先落局部变量：日志门禁按逗号切字段，不解析嵌套调用；对象初始化器内不写注释。
+                var renderQueue = AppServiceProvider.Resolve<RenderRequestQueue>()
+                    ?? throw new InvalidOperationException("RenderRequestQueue 未注册到 AppServiceProvider");
+
                 if (key.Length == 0)
                 {
-                    // 空 scope = 事件未带作用域（不是「全量」信号）：只记账并抑制，不再入队。
-                    // 旧实现把空串归一为 ScopeAll ⇒ 每次无 scope 事件都触发无因全量重渲染（E1）。
+                    // 只有声明了 ReRenderScope（执行后需要重放快照）的函数才为「空 scope」付出渲染代价；
+                    // None 表示该函数不触发 UI 渲染（契约见 RenderingAffinity），补偿它属于无因重绘。
+                    if (pending.Affinity != RenderingAffinity.ReRenderScope)
+                    {
+                        var noneGateKey = "fde:FunctionExecutedRender_scope_unresolved";
+                        if (LogEmissionGate.ShouldEmit(noneGateKey, 5000))
+                        {
+                            var noneSource = source;
+                            FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
+                            {
+                                scope = key,
+                                reason = WorkReasonCode.ScopeUnresolved.ToCode(),
+                                source = noneSource,
+                            });
+                        }
+
+                        continue;
+                    }
+
+                    // ①重判：已注册补偿器 → 同 source 最近成功 scope（窗内）。
+                    var resolution = RenderScopeCompensation.Instance.Resolve(key, source);
+                    if (resolution.Resolved)
+                    {
+                        FrontEndDrivenLog.Log("FunctionExecutedRender_scope_compensated", new
+                        {
+                            scope = resolution.Scope,
+                            kind = resolution.Kind.ToString(),
+                            source,
+                            reason = "R-SCOPE-COMPENSATED",
+                        });
+                        _ = renderQueue.Enqueue(
+                            resolution.Scope,
+                            "function-executed:compensated:" + resolution.Kind);
+                        continue;
+                    }
+
+                    // ②兜底：无法重判时按 source 有界地全量重渲染一次（显式归因，不是「无因全量」）。
+                    if (RenderScopeCompensation.Instance.TryBeginFullFallback(source))
+                    {
+                        FrontEndDrivenLog.Log("FunctionExecutedRender_scope_compensation_full", new
+                        {
+                            scope = key,
+                            reason = WorkReasonCode.ScopeUnresolved.ToCode(),
+                            source,
+                            fallback = "full-bounded",
+                        });
+                        _ = renderQueue.Enqueue(
+                            string.Empty,
+                            "function-executed:compensated:full-fallback:source=" + (source ?? "(unknown)"));
+                        continue;
+                    }
+
+                    // ③显式失败：重判与兜底额度都不可用 ⇒ 上报失败（不再有「静默跳过」这条路径）。
                     var unresolvedGateKey = "fde:FunctionExecutedRender_scope_unresolved";
                     if (LogEmissionGate.ShouldEmit(unresolvedGateKey, 5000))
                     {
@@ -231,11 +296,24 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                         });
                     }
 
+                    var failedGateKey = "fde:FunctionExecutedRender_scope_compensation_failed";
+                    if (LogEmissionGate.ShouldEmit(failedGateKey, 5000))
+                    {
+                        var failedSource = source;
+                        FrontEndDrivenLog.Log("FunctionExecutedRender_scope_compensation_failed", new
+                        {
+                            scope = key,
+                            reason = WorkReasonCode.ScopeUnresolved.ToCode(),
+                            source = failedSource,
+                            fallback = "exhausted",
+                        });
+                    }
+
                     continue;
                 }
 
-                var renderQueue = AppServiceProvider.Resolve<RenderRequestQueue>()
-                    ?? throw new InvalidOperationException("RenderRequestQueue 未注册到 AppServiceProvider");
+                // 非空 scope 成功入队即记为候选：后续同 source 的空 scope 才能被重判补偿。
+                RenderScopeCompensation.Instance.ObserveRendered(key, source);
                 _ = renderQueue.Enqueue(key, ReasonOf(key));
             }
         }

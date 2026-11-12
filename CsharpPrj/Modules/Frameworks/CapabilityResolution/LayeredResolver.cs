@@ -105,13 +105,10 @@ public static class LayeredResolver
             Degraded: true);
     }
 
-    /// <summary>属性通道 id（与声明面 caps 键一致；本类只做通道名判定，不依赖宿主）。</summary>
-    public const string PropertyChannel = "property";
-
     /// <summary>
-    /// 带回落梯度的解析（**属性通道专用**）：降级但 direct 仍含 fill/gradient ⇒ 保留 direct 层并记 L2，
-    /// 不再把玻璃材质换成 <c>flat</c>/<c>row_surface</c> 实色；direct 无 fill 才使用 fallback。
-    /// <para>draw/HTML 仍走 <see cref="Resolve"/>，语义零变化。</para>
+    /// 梯度解析（**通道无关**）：降级但 direct 仍含 fill/gradient ⇒ 保留 direct 层，不把材质换成 fallback 实色；
+    /// direct 无实心面才使用 fallback。
+    /// <para>本类只产出层栈与降级事实；等级与 alpha 处理由 <see cref="SurfaceTransparencyPolicy"/> 裁决。</para>
     /// </summary>
     /// <param name="layers">层定义。</param>
     /// <param name="layerRefs">角色 → 层名。</param>
@@ -120,7 +117,7 @@ public static class LayeredResolver
     /// <param name="tokenResolver">参数换值（null = 原样）。</param>
     /// <param name="fallback">回退名（空 = 无回退）。</param>
     /// <param name="fallbackRefs">回退层引用。</param>
-    /// <param name="channel">通道（属性通道 = <see cref="PropertyChannel"/>）。</param>
+    /// <param name="channel">写面通道。</param>
     /// <param name="domainClassifier">值域分类（null = 不检查）。</param>
     public static LayerResolution ResolveGraded(
         IReadOnlyDictionary<string, LayerSpec> layers,
@@ -138,23 +135,9 @@ public static class LayeredResolver
         ArgumentNullException.ThrowIfNull(capabilities);
 
         var direct = ResolveOnce(layers, layerRefs, capabilities, carrier, tokenResolver, channel, domainClassifier);
-        var propertyChannel = string.Equals(channel, PropertyChannel, StringComparison.Ordinal);
-        if (!direct.Degraded)
+        if (!direct.Degraded || SurfaceFallbackStepPolicy.HasSolidFace(direct.Layers))
         {
-            // 属性通道永远是“预合成实心面”，即使无降级也只能到 L2（不是真玻璃）。
-            var step = propertyChannel
-                ? SurfaceFallbackStepPolicy.PropertySolidFace(direct.Layers)
-                : SurfaceFallbackStepPolicy.Draw(degraded: false, fallbackUsed: null);
-            return direct with { FallbackStep = step };
-        }
-
-        // 保留 direct fill：属性通道的 fill 会在宿主合成期叠到父级不透明底，仍是玻璃族实心面（L2）。
-        if (SurfaceFallbackStepPolicy.HasSolidFace(direct.Layers))
-        {
-            var step = propertyChannel
-                ? SurfaceFallbackStepPolicy.SolidFaceOrUnsupported(hasSolidFace: true)
-                : SurfaceFallbackStepPolicy.Draw(degraded: true, fallbackUsed: null);
-            return direct with { FallbackStep = step };
+            return direct;
         }
 
         if (!string.IsNullOrWhiteSpace(fallback) && fallbackRefs is not null)
@@ -166,18 +149,14 @@ public static class LayeredResolver
             var fallbackResolution = ResolveOnce(
                 layers, fallbackRefs, capabilities, carrier, tokenResolver, channel, domainClassifier);
             issues.AddRange(fallbackResolution.Issues);
-            var step = SurfaceFallbackStepPolicy.PropertySolidFace(fallbackResolution.Layers);
             return new LayerResolution(
                 fallbackResolution.Layers,
                 issues,
                 fallback,
-                Degraded: true)
-            {
-                FallbackStep = step,
-            };
+                Degraded: true);
         }
 
-        return direct with { FallbackStep = SurfaceFallbackStepPolicy.SolidFaceOrUnsupported(hasSolidFace: false) };
+        return direct;
     }
 
     private static LayerResolution ResolveOnce(

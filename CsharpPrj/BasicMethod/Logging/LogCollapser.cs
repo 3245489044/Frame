@@ -13,6 +13,12 @@ namespace Common.Diagnostics
 
         public int MaxCollapsedLines { get; set; } = 5;
 
+        /// <summary>
+        /// 启动期同一键出现次数超过该值（即 &gt;2）时补一条 WARN：启动期同 id 反复出现是「重复装配/重复预热」
+        /// 的症状，不能只当成正常去重静默展示。0 = 关闭该提示。
+        /// </summary>
+        public int StartupDuplicateWarnThreshold { get; set; } = 2;
+
         public string SummaryFormat { get; set; } = "[折叠] {0} (x{1})";
     }
 
@@ -28,6 +34,9 @@ namespace Common.Diagnostics
         private static int _stateCount;
 
         private static volatile bool _timerStarted;
+
+        /// <summary>启动期窗口：装配完成前打开；期间同键 &gt;2 次补 WARN（重复装配/预热可见）。</summary>
+        private static volatile bool _startupWindowOpen = true;
 
         public static CollapserConfig Config
         {
@@ -68,6 +77,15 @@ namespace Common.Diagnostics
                         Console.WriteLine(message);
                         state.MarkPrinted();
                         return true;
+                    }
+
+                    // 启动期重复装配症状：同键超过告警阈值时补一条 WARN（每桶仅一次），不再只当正常去重。
+                    var warnThreshold = _config.StartupDuplicateWarnThreshold;
+                    if (_startupWindowOpen && warnThreshold > 0 && count == warnThreshold + 1 && !state.Warned)
+                    {
+                        state.MarkWarned();
+                        Console.WriteLine(
+                            $"[WARN] [折叠] 启动期同一日志重复 {count} 次（疑似重复装配/重复预热，非正常去重）: {state.OriginalMessage}");
                     }
 
                     // 达到/超过阈值：实例不再逐条打印，由 Flush 的汇总行给出精确总数。
@@ -136,7 +154,19 @@ namespace Common.Diagnostics
                 _flushTimer?.Dispose();
                 _flushTimer = null;
                 _timerStarted = false;
+                _startupWindowOpen = true;
             }
+        }
+
+        /// <summary>
+        /// 启动期结束（装配完成 / 脚本开始执行 / 窗体首帧就绪）：关闭重复装配告警窗口，并立即汇总启动期折叠桶。
+        /// 幂等：重复调用只做一次 Flush。
+        /// </summary>
+        public static void MarkStartupComplete()
+        {
+            if (!_startupWindowOpen) return;
+            _startupWindowOpen = false;
+            Flush();
         }
 
         public static int ActiveCount => _states.Count;
@@ -181,6 +211,9 @@ namespace Common.Diagnostics
             /// <summary>已按原量打到控制台的条数；<c>Count - Printed</c> = 被折叠抑制、只体现在汇总行里的条数。</summary>
             public int Printed { get; private set; }
 
+            /// <summary>启动期重复装配 WARN 已发过（每桶仅一次）。</summary>
+            public bool Warned { get; private set; }
+
             public CollapseState(string originalMessage, string? summarySuffix = null)
             {
                 OriginalMessage = originalMessage;
@@ -193,6 +226,8 @@ namespace Common.Diagnostics
             {
                 Printed++;
             }
+
+            public void MarkWarned() => Warned = true;
 
             public int Increment()
             {

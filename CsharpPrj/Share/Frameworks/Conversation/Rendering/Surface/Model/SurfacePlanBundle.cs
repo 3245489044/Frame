@@ -61,6 +61,12 @@ public sealed record SurfacePlanBundle(
     public IReadOnlyDictionary<string, ResolvedSurface> PropertyViews { get; init; } =
         new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal);
 
+    /// <summary>绘制通道面能力摘要（fill 能力词 + alpha 处理原因码；未解析 ⇒ 空串）。</summary>
+    public SurfaceFaceSummary DrawFace { get; init; } = new(string.Empty, string.Empty);
+
+    /// <summary>属性通道面能力摘要（<c>property_fill</c> 能力词 + alpha 处理原因码；无属性通道 ⇒ 空串）。</summary>
+    public SurfaceFaceSummary PropertyFace { get; init; } = new(string.Empty, string.Empty);
+
     /// <summary>玻璃形态声明表（tier → 参数 + 染色；空 ⇒ 选层显式降级）。</summary>
     public UiBackend.SurfaceGlassLookTable GlassLook { get; init; } = UiBackend.SurfaceGlassLookTable.Empty;
 

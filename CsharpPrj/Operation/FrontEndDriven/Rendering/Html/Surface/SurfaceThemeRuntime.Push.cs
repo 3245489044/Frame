@@ -224,23 +224,26 @@ public static partial class SurfaceThemeRuntime
             // 但「材质判据值发生变化」必须落事件——首帧推送常发生在页面装配前（恒 0），
             // 装配完成后的重推若被同签名吞掉，就永远只有那条 0 的读数。
             var materials = MaterialElementsOf(page);
-            var applicable = ReadBool(page, "\"applicable\":") ?? true;
+            // 缺键 = 未知：不得用 true 兜底（那会把「没读到」伪装成「经容器壳」）。
+            var applicable = ReadBool(page, "\"applicable\":");
             // 判据三元组（推送与重采样同口径）：不适用页由宿主映射为 "n/a"（不是 0，也不是空串）；
-            // 适用但缺字段 ⇒ null（未知，不进命中率分母）。
+            // 适用但缺字段 ⇒ null（未知，不进命中率分母）；适用性未知 ⇒ 三字段全 null。
+            var applicableKnown = applicable == true;
             var readback = new SurfaceThemeReadback(
                 applicable,
-                applicable ? ReadIntOrNull(page, "\"materialRules\":") : null,
-                applicable ? ReadIntOrNull(page, "\"materialRuleHits\":") : null,
-                applicable ? ReadString(page, "\"materialSample\":\"") : string.Empty);
+                applicableKnown ? ReadIntOrNull(page, "\"materialRules\":") : null,
+                applicableKnown ? ReadIntOrNull(page, "\"materialRuleHits\":") : null,
+                applicableKnown ? ReadString(page, "\"materialSample\":\"") : string.Empty);
 
-            var changedSinceLogged = !_loggedTheme.TryGetValue(viewer.InstanceId, out var logged)
-                || !string.Equals(logged, signature, StringComparison.Ordinal)
-                || !_loggedMaterials.TryGetValue(viewer.InstanceId, out var loggedMaterials)
-                || loggedMaterials != materials;
+            // 同签名跨 viewer 去重：签名相同且回读指纹一致 ⇒ 已记过（四行同签名只落一条）；
+            // 任一 viewer 回读不同仍各落一条，保证「跨页读数分歧」可见。整页重写后的同值重推也因此不落事件（防自激刷新）。
+            var fingerprint = $"{applicable}|{readback.MaterialRules}|{readback.MaterialRuleHits}|{readback.MaterialSample}|{materials}";
+            var changedSinceLogged = !_loggedThemeBySignature.TryGetValue(signature, out var loggedFingerprint)
+                || !string.Equals(loggedFingerprint, fingerprint, StringComparison.Ordinal);
             if (changedSinceLogged)
             {
-                _loggedTheme[viewer.InstanceId] = signature;
-                _loggedMaterials[viewer.InstanceId] = materials;
+                if (_loggedThemeBySignature.Count > 256) _loggedThemeBySignature.Clear();
+                _loggedThemeBySignature[signature] = fingerprint;
                 Observer.OnEvent(new SurfaceThemePushedEvent(label, signature, bytes, readback));
             }
 
@@ -252,7 +255,7 @@ public static partial class SurfaceThemeRuntime
 
             // 只有「适用且仍为 0」才值得补采样：可能是采样早于装配（区域补丁不走 SetHtmlAsync、
             // 不触发 ContentWritten，首拍之后没有第二次读数）。不适用页不再排表。
-            if (applicable && materials <= 0) ScheduleResampleOnce(viewer);
+            if (applicable == true && materials <= 0) ScheduleResampleOnce(viewer);
             else _resampleArmed.TryRemove(viewer.InstanceId, out _);
         }
         catch (Exception ex)
@@ -349,13 +352,15 @@ public static partial class SurfaceThemeRuntime
     /// <summary>
     /// 从回读 JSON 取材质判据值：优先 <c>materialRuleHits</c>（DOM 中命中的材质规则数 = 判据主口径），
     /// 旧回读无该字段时回退 <c>materials</c>（元素计数）；<c>applicable=false</c> ⇒ <see cref="MaterialNotApplicable"/>；
-    /// 都取不到 ⇒ -1。
+    /// <c>applicable</c> 缺键（未知）⇒ -1（不得当成命中）；都取不到 ⇒ -1。
     /// <para>只认字符串键，不会误取 <c>declaredMaterials</c>。</para>
     /// </summary>
     private static int MaterialElementsOf(string readback)
     {
-        // 不经容器壳的文档不参与判据分母。
-        if (ReadBool(readback, "\"applicable\":") == false) return MaterialNotApplicable;
+        // 不经容器壳的文档不参与判据分母；回读缺 applicable 键 = 未知，同样不参与。
+        var applicable = ReadBool(readback, "\"applicable\":");
+        if (applicable == false) return MaterialNotApplicable;
+        if (applicable is null) return MaterialUnknown;
         var hits = ReadInt(readback, "\"materialRuleHits\":");
         return hits < 0 ? ReadInt(readback, "\"materials\":") : hits;
     }

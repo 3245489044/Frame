@@ -638,7 +638,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         var reason = (deadline.Canceled ? CanceledReason : DeadlineExceededReason)
                      + ":" + (deadline.ExpiredPhase ?? "unknown");
         // 降级发射单源：与帧泵共用 5s 折叠 + .repeat 计次，禁止此处再写一份逐拍不折叠的同义行。
-        Share.SurfacePaint.Compat.SurfaceDegradationLog.Write(reason, SlotKey);
+        // resubmitInFlight：同一在途闸的当前阻塞键数（0 ⇒ 闸已收敛，本次失败是新问题而非积压）。
+        Share.SurfacePaint.Compat.SurfaceDegradationLog.Write(
+            reason, SlotKey, Share.SurfacePaint.Engine.SurfaceEngineFramePump.ResubmitInFlight);
         return RefreshArtifact.Unchanged(_lastFingerprint ?? reason, "0");
     }
 

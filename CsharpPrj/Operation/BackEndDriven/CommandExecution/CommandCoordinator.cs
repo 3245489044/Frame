@@ -98,6 +98,12 @@ public class CommandSystemCoordinator
         => _telemetry = telemetry;
 
     /// <summary>
+    /// 命令开始回调（宿主取证接线：进程被不可捕获终止时，下次启动据此回答「在途是哪一条命令」）。
+    /// 参数 = 命令序号 / action / target；未接线 = 不做任何事（零开销）。
+    /// </summary>
+    public Action<int, string?, string?>? CommandStarted { get; set; }
+
+    /// <summary>
     /// IEF+ C1：结果集增量单写——命令协调器为**唯一写者**：每完成一条命令即追加一条结果，使
     /// 「任何时刻 CommandResults.Count == 已执行数」（关窗时可读回真实已执行数，禁 totalCommands=0 丢尾）。
     /// 由执行入口（FileDrivenPipelineRunner）挂接为运行期上下文的 CommandResults 列表；未挂接 = 旧批量语义不变。
@@ -383,6 +389,7 @@ public class CommandSystemCoordinator
 
         // 运行期实时：命令开始
         _telemetry?.OnCommandBegin(meta.Index, meta.RawCommand, meta.Action, meta.Target);
+        CommandStarted?.Invoke(meta.Index, meta.Action, meta.Target);
 
         var sw = Stopwatch.StartNew();
         bool hasSystem = _systems.TryGetValue(meta.Action, out var system);
@@ -406,6 +413,7 @@ public class CommandSystemCoordinator
         }
         catch (Exception ex)
         {
+            LogCommandException(meta, ex);
             MarkFailed(entity, $"Command '{meta.Action}' error: {ex.Message}", sw, ex);
             return;
         }
@@ -454,6 +462,7 @@ public class CommandSystemCoordinator
 
         // 运行期实时：命令开始
         _telemetry?.OnCommandBegin(meta.Index, meta.RawCommand, meta.Action, meta.Target);
+        CommandStarted?.Invoke(meta.Index, meta.Action, meta.Target);
 
         var sw = Stopwatch.StartNew();
         bool hasSystem = _systems.TryGetValue(meta.Action, out var system);
@@ -513,6 +522,7 @@ public class CommandSystemCoordinator
         }
         catch (Exception ex)
         {
+            LogCommandException(meta, ex);
             MarkFailed(entity, $"Command '{meta.Action}' error: {ex.Message}", sw, ex);
             return;
         }
@@ -588,6 +598,22 @@ public class CommandSystemCoordinator
             ErrorMessage = $"命令空闲超过 {scope.IdleWindow}，强制退出"
         });
         return true;
+    }
+
+    /// <summary>
+    /// 脚本命令异常的结构化取证（唯一发射点）：命令体抛出的异常必须以「序号 + action + target + 异常类型 + 完整栈」
+    /// 落在日志面，再以结构化失败（MarkFailed → 失败熔断）结束；禁只留一句 ex.Message 让排障靠猜。
+    /// </summary>
+    private static void LogCommandException(CommandMetaComponent meta, Exception ex)
+    {
+        BackEndLog.Log("ScriptCommand_Failed", new
+        {
+            index = meta.Index,
+            action = meta.Action,
+            target = meta.Target,
+            exceptionType = ex.GetType().FullName,
+            stack = ex.ToString()
+        });
     }
 
     private void MarkFailed(Entity entity, string errorMessage, Stopwatch sw, Exception? exception = null)

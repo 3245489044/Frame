@@ -19,6 +19,15 @@ public sealed record SurfaceResolveContext(
     IReadOnlyDictionary<string, SurfaceIssue> AssetIssuesByLayer);
 
 /// <summary>
+/// 面能力解析摘要（可观测字段；纯函数产物）。
+/// <para>用途：让「某通道的面为何落到 L2 / 为何按不透明放行」可直接从摘要判定，
+/// 不必再从层栈/像素反推（基线可判定性要求）。</para>
+/// </summary>
+/// <param name="Fill">该通道 fill 图元的能力词（supported / supported-opaque / emulated / unsupported）。</param>
+/// <param name="Alpha">alpha 处理结论（preserve / alpha-opaque-only / face-unsupported）。</param>
+public readonly record struct SurfaceFaceSummary(string Fill, string Alpha);
+
+/// <summary>
 /// 表面解析器（**纯函数**）：程序 + 视图 + 档 + 载体 + token 表 → <see cref="ResolvedSurface"/>。
 /// <para>
 /// 结构解析（映射）与外观解析（材质/层/能力）分离：结构不随档变，外观只由档 + 载体能力决定；
@@ -33,6 +42,15 @@ public static class SurfaceResolver
 
     /// <summary>控件面槽 id：属性通道唯一允许保留 fill 到 L2 的槽（页面/宿主槽不得走梯度保留）。</summary>
     public const string ControlFaceSlot = "control_face";
+
+    /// <summary>实心面图元：fill。</summary>
+    private const string FillPrimitive = "fill";
+
+    /// <summary>实心面图元：gradient。</summary>
+    private const string GradientPrimitive = "gradient";
+
+    /// <summary>背景采样图元（真玻璃的唯一声明证据）。</summary>
+    private const string BackdropPrimitive = "backdrop";
 
     /// <summary>
     /// 解析外观档的单个语义槽材质（**与容器同一个 <see cref="ResolveMaterial"/>**，不写第二套）。
@@ -442,45 +460,58 @@ public static class SurfaceResolver
             fallbackRefs = fallbackMaterial.Layers;
         }
 
-        var propertyChannel = string.Equals(channel, LayeredResolver.PropertyChannel, StringComparison.Ordinal);
-        // 属性通道的 alpha 由宿主预合成成 A=255：解析期把 alpha 视为“已预合成的不透明值”，
-        // 否则 glass_fill 会被 supported-opaque 值域拒绝，退回 muted_surface 黑面。
-        Func<string, string?>? domainClassifier = propertyChannel
-            ? value =>
+        // 面能力协商（只喂事实）：实心面图元是否可用 / 能否承载 alpha、该通道能否承载 backdrop、材质是否声明 backdrop。
+        // 等级与 alpha 处理一律由 Modules 的透明策略裁决；本层不再按通道名写 Opaque，也不再强制 L2。
+        var faceAvailable = false;
+        var faceAcceptsAlpha = true;
+        var declaresBackdrop = false;
+        foreach (var layerName in ReferencedLayers(material, fallbackRefs))
+        {
+            if (!layerSpecs.TryGetValue(layerName, out var layerSpec)) continue;
+            if (string.Equals(layerSpec.Primitive, BackdropPrimitive, StringComparison.Ordinal))
             {
-                var domain = SurfaceColorDomain.Classify(value);
-                return string.Equals(domain, SurfaceColorDomain.Alpha, StringComparison.Ordinal)
-                    ? SurfaceColorDomain.Opaque
-                    : domain;
+                declaresBackdrop = true;
+                continue;
             }
-            : SurfaceColorDomain.Classify;
-        // 属性通道一律走「保留 fill」的降级（L2 实心玻璃面）：所有族槽（含 panel_surface）都不得退成
-        // flat/页色，否则文本面会在玻璃卡上打一块页色补丁（= 全场只剩一个底色）。
-        // draw 通道仍走原 Resolve（层栈语义零变化）。
+
+            if (!IsSolidFacePrimitive(layerSpec.Primitive)) continue;
+            var spec = capabilities.SpecOf(carrierId, channel, layerSpec.Primitive);
+            if (!spec.Supported) continue;
+            faceAvailable = true;
+            if (!spec.Accepts(CapabilityStates.DomainAlpha)) faceAcceptsAlpha = false;
+        }
+
+        var plan = SurfaceTransparencyPolicy.Negotiate(
+            faceAvailable,
+            faceAcceptsAlpha,
+            carrierCanBackdrop: capabilities.SpecOf(carrierId, channel, BackdropPrimitive).Supported,
+            declaresBackdrop);
+
         // 令牌换值（两条通道共用同一映射：未命中 ⇒ 原样）。
         Func<string, string> resolveToken = value =>
             tokens.TryGetValue(value, out var resolved) ? resolved : value;
-        var resolution = propertyChannel
+        var domainClassifier = SurfaceTransparencyPolicy.Classifier(SurfaceColorDomain.Classify, plan);
+        var resolution = plan.Strategy == SurfaceFaceStrategy.Graded
             ? LayeredResolver.ResolveGraded(
                 layerSpecs,
                 material.Layers,
                 capabilities,
                 carrierId,
-                tokenResolver: resolveToken,
-                fallback: material.Fallback,
-                fallbackRefs: fallbackRefs,
-                channel: channel,
-                domainClassifier: domainClassifier)
+                resolveToken,
+                material.Fallback,
+                fallbackRefs,
+                channel,
+                domainClassifier)
             : LayeredResolver.Resolve(
                 layerSpecs,
                 material.Layers,
                 capabilities,
                 carrierId,
-                tokenResolver: resolveToken,
-                fallback: material.Fallback,
-                fallbackRefs: fallbackRefs,
-                channel: channel,
-                domainClassifier: domainClassifier);
+                resolveToken,
+                material.Fallback,
+                fallbackRefs,
+                channel,
+                domainClassifier);
 
         var issues = new List<SurfaceIssue>(resolution.Issues.Count + 1);
         // 同因多报去重：载体未声明已在表面级报过一次，此处不逐层重复（内核保持「每层可见」，去重归口调用方）。
@@ -519,6 +550,7 @@ public static class SurfaceResolver
             issues.Add(new SurfaceIssue("decor-unknown", decorSource.Name + ":" + token));
         }
 
+        var effectiveLayers = new List<Modules.CapabilityResolution.ResolvedLayer>(resolution.Layers.Count);
         var layers = new List<ResolvedLayer>(resolution.Layers.Count);
         foreach (var layer in resolution.Layers)
         {
@@ -526,17 +558,30 @@ public static class SurfaceResolver
             // 但 GDI+ 抗锯齿仍会在圆角边缘留下 1 通道级的合成残差。剔除后
             // 「某档把 token 置为全透明」= 该档像素与没有此层时逐像素一致（深档等价判据）。
             if (IsInvisible(layer)) continue;
+            effectiveLayers.Add(layer);
             layers.Add(new ResolvedLayer(layer.Role, layer.Primitive, layer.Z, layer.Params));
         }
 
-        // 属性通道的梯度步由 ResolveGraded 单源给出（保 fill ⇒ L2；无 fill 才 L5）；draw 通道按降级/回退判。
-        var step = propertyChannel
-            ? resolution.FallbackStep
-            : SurfaceFallbackStepPolicy.Draw(resolution.Degraded, resolution.FallbackUsed);
+        // 等级裁决（单一入口）：实际层栈 + 降级事实 → 等级 + alpha 处理 + 原因码。
+        var decision = SurfaceTransparencyPolicy.Decide(new SurfaceTransparencyFacts(
+            plan,
+            SurfaceFallbackStepPolicy.HasSolidFace(effectiveLayers),
+            resolution.Degraded,
+            resolution.FallbackUsed));
+        if (decision.Degraded && decision.Reason.Length > 0 && plan.DeclaresBackdrop)
+        {
+            // 只有「声明了真玻璃（backdrop）」的面被降级才入账：普通实心面不是该策略的对象，避免噪声淹没病因。
+            issues.Add(new SurfaceIssue("face-degraded", material.Name + ":" + decision.Reason));
+        }
 
         return new ResolvedMaterial(slot, materialId, resolution.FallbackUsed, layers, issues)
-            with { FallbackStep = step, Decoration = decoration, DecorDeclared = decorDeclared };
+            with { FallbackStep = decision.Step, Decoration = decoration, DecorDeclared = decorDeclared };
     }
+
+    /// <summary>实心面图元（材质能否承载 alpha 的判据面；与 <see cref="SurfaceFallbackStepPolicy.HasSolidFace"/> 同口径）。</summary>
+    private static bool IsSolidFacePrimitive(string primitive)
+        => string.Equals(primitive, FillPrimitive, StringComparison.Ordinal)
+           || string.Equals(primitive, GradientPrimitive, StringComparison.Ordinal);
 
     /// <summary>层不可见 = 主色 alpha 为 00（只识别 <c>#RRGGBBAA</c> 的完全透明，其余原样保留）。</summary>
     private static bool IsInvisible(Modules.CapabilityResolution.ResolvedLayer layer)
@@ -553,4 +598,46 @@ public static class SurfaceResolver
         if (fallbackRefs is null) yield break;
         foreach (var layerRef in fallbackRefs.Values) yield return layerRef;
     }
+
+    /// <summary>
+    /// 通道级面能力摘要（**纯函数**）：只读能力矩阵，不改任何解析结果。
+    /// <para>与 <see cref="ResolveMaterial"/> 的面协商同一判据（fill/gradient 是否可用、是否全部接受 alpha），
+    /// 因此摘要里的原因码与逐材质裁决一致（如属性通道 fill=supported-opaque ⇒ <c>alpha-opaque-only</c>）。</para>
+    /// </summary>
+    /// <param name="context">解析上下文。</param>
+    /// <param name="carrierId">载体 id。</param>
+    /// <param name="channel">通道（空 ⇒ <see cref="CapabilityMatrix.DefaultChannel"/>）。</param>
+    public static SurfaceFaceSummary SummarizeFace(
+        SurfaceResolveContext context,
+        string carrierId,
+        string? channel = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var carrier = carrierId ?? string.Empty;
+        var resolvedChannel = string.IsNullOrWhiteSpace(channel) ? CapabilityMatrix.DefaultChannel : channel!;
+        var fill = context.Capabilities.SpecOf(carrier, resolvedChannel, FillPrimitive);
+        var gradient = context.Capabilities.SpecOf(carrier, resolvedChannel, GradientPrimitive);
+        var faceAvailable = fill.Supported || gradient.Supported;
+        var faceAcceptsAlpha = (!fill.Supported || fill.Accepts(CapabilityStates.DomainAlpha))
+                               && (!gradient.Supported || gradient.Accepts(CapabilityStates.DomainAlpha));
+        var plan = SurfaceTransparencyPolicy.Negotiate(faceAvailable, faceAcceptsAlpha, false, false);
+        var alpha = plan.Alpha switch
+        {
+            SurfaceAlphaHandling.Preserve => nameof(SurfaceAlphaHandling.Preserve).ToLowerInvariant(),
+            SurfaceAlphaHandling.PrecompositeOpaque => SurfaceTransparencyPolicy.ReasonAlphaOpaqueOnly,
+            _ => SurfaceTransparencyPolicy.ReasonFaceUnsupported,
+        };
+
+        return new SurfaceFaceSummary(FaceWord(fill), alpha);
+    }
+
+    /// <summary>能力条目 → 声明面词（与 <see cref="CapabilityStates.ParseSpec"/> 互逆；诊断单源）。</summary>
+    private static string FaceWord(CapabilitySpec spec)
+        => !spec.Supported
+            ? CapabilityStates.Unsupported
+            : spec.State == CapabilityState.Emulated
+                ? CapabilityStates.Emulated
+                : spec.Accepts(CapabilityStates.DomainAlpha)
+                    ? CapabilityStates.Supported
+                    : CapabilityStates.SupportedOpaque;
 }

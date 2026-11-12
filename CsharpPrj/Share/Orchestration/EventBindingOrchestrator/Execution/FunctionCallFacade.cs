@@ -146,6 +146,10 @@ public static class FunctionCallFacade
             ["LoadSidePanel"] = RenderingAffinity.SelfRendered,
             ["BrowseConfigFile"] = RenderingAffinity.SelfRendered,
             ["LoadJsonConfigList"] = RenderingAffinity.ReRenderScope,
+            // 表面/面板用户态写入：改的是渲染输入（主题键、面板状态），执行后必须重放快照，
+            // 否则「已保存但不重绘」——2026-11-12 像素恒不变失败链的直接成因。
+            ["Ui_SurfaceParamSave"] = RenderingAffinity.ReRenderScope,
+            ["Ui_PanelStateReset"] = RenderingAffinity.ReRenderScope,
         };
 
     private static RenderingAffinity ResolveRenderingAffinity(FunctionCallRequest request)

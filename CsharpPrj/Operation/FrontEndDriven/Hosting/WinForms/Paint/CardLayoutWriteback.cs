@@ -155,6 +155,9 @@ internal static class CardLayoutWriteback
 
         layoutSystem?.RecalculateScope(scope!);
         projector?.ProjectScope(scope!);
+        // 兜底路径绕开了 LayoutReflowPortAdapter.Project（那里是闸门的唯一推进点），必须在此补推进：
+        // 否则收敛报告闸门永远认为该 scope 未投影，报告只延后不产出（= 静默消失）。删掉此行即同一病灶复发。
+        layoutSystem?.MarkProjected(scope!);
         // 兜底路径没有 Reflow 负责收尾：报告必须在此后置上报，否则该入口的收敛结论永不落日志。
         layoutSystem?.FlushConvergenceReport(scope!);
         return true;

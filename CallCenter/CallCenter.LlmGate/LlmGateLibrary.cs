@@ -79,6 +79,9 @@ public static class LlmGateLibrary
         registry.Register("LlmGate_UpstreamGet", (Func<string>)(() => UpstreamGet()),
             "当前生效 upstream（供输入框回填）");
 
+        registry.Register("LlmGate_ProviderGet", (Func<string>)(() => ProviderGet()),
+            "当前生效 provider（供下拉框回填；未配置返回空串，由界面声明默认值兜底）");
+
         registry.Register("LlmGate_ConfigSet", (Func<string, string, string, string>)((upstream, apiKey, provider) =>
             WithControl(c => c.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider)))),
             "保存上游/key/provider（空串=不改该字段；上游/key 立即生效，listen/阈值需重启）");
@@ -121,6 +124,22 @@ public static class LlmGateLibrary
             return ports.Control is null
                 ? ports.Message ?? NotBound()
                 : ports.Control.GetConfig().Upstream;
+        }
+        catch (Exception ex)
+        {
+            return NotBound(ex);
+        }
+    }
+
+    /// <summary>已配置 provider；未配置返回空串（不落默认值——默认值唯一真源在 UI 声明，避免两处漂移）。</summary>
+    private static string ProviderGet()
+    {
+        try
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            return ports.Control is null
+                ? ports.Message ?? NotBound()
+                : ports.Control.GetConfig().UpstreamProvider ?? string.Empty;
         }
         catch (Exception ex)
         {

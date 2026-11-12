@@ -308,6 +308,10 @@ public static class SurfaceReasonCode
         // 它表达「没有光帧」，不是「引擎帧缺失」：旧映射到 EngineFrameMissing 会让 composed 行出现
         // 「backend=engine, engineReady=true, EngineFrameMissing=1」的自相矛盾。光帧缺失归 LightUnavailable。
         Add(map, "engine-frame-unavailable", SurfaceReason.LightUnavailable);
+        // 细分码（同一「光帧缺失」概念，按引擎会话态拆因）：仍归 LightUnavailable，
+        // 避免 composed 行把「引擎没起来」误记成 EngineFrameMissing（自相矛盾：backend=engine, engineReady=true）。
+        Add(map, "engine-not-started", SurfaceReason.LightUnavailable);
+        Add(map, "engine-frame-not-published", SurfaceReason.LightUnavailable);
 
         // 引擎故障码（状态机线 WireCodes → 框架受控词；拼写按该线的表，不改）。
         Add(map, "engine.contract.drift", SurfaceReason.ResponseParseError);

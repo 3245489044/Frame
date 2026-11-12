@@ -218,8 +218,13 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinDiagnostics_light_push": {
-      "template": "[表面] 锚点推送到已渲染页面 — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}",
+      "template": "[表面] 锚点推送到已渲染页面 — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
       "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDiagnostics_light_push_failed": {
+      "template": "[表面] 锚点推送失败（落界/落地分离判定；每 viewer 实例一条） — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
+      "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDiagnostics_carrier_projection": {
@@ -229,7 +234,7 @@
     },
     "SkinDiagnostics_carrier_out_of_bounds": {
       "template": "[表面] 锚点越界（只记账，不夹取） — carrier={carrier}, detail={detail}",
-      "level": "Info",
+      "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_paint_failed": {
@@ -635,6 +640,11 @@
     "LayoutConvergenceReport_basis_blocked": {
       "template": "布局基准未就绪（声明值兜底被契约拒绝，保持 Pending，不计入缺失） — scope={scope}, count={count}, entities={entities}",
       "level": "Info",
+      "category": "Layout"
+    },
+    "LayoutConvergenceReport_deferred": {
+      "template": "布局收敛报告延后（投影尚未完成，不产出违规结论） — scope={scope}, reason={reason}, epoch={epoch}, projectedEpoch={projectedEpoch}",
+      "level": "Debug",
       "category": "Layout"
     },
     "LayoutConvergenceCycle_violated": {
@@ -1143,6 +1153,11 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.light.pump_reason_ok": {
+      "template": "[表面] 光泵已发布新帧（成功路径，非失败） — reason={reason}, detail={detail}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.light.pump_started": {
       "template": "[表面] 光泵启动 — uiThread={uiThread}, messageLoop={messageLoop}, intervalMs={intervalMs}",
       "level": "Info",
@@ -1174,12 +1189,12 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.degraded": {
-      "template": "[表面] 引擎帧降级 — reason={reason}, content={content}",
+      "template": "[表面] 引擎帧降级 — reason={reason}, content={content}, resubmitInFlight={resubmitInFlight}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.degraded.repeat": {
-      "template": "[表面] 引擎帧降级（持续） — reason={reason}, count={count}, content={content}",
+      "template": "[表面] 引擎帧降级（持续） — reason={reason}, count={count}, content={content}, resubmitInFlight={resubmitInFlight}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
@@ -1288,6 +1303,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "SurfaceResolver_face_summary": {
+      "template": "[表面] 解析摘要（面能力 + alpha 处理，可判定属性面等级） — carrier={carrier}, profile={profile}, propertyChannel={propertyChannel}, propertyFill={propertyFill}, propertyAlpha={propertyAlpha}, drawFill={drawFill}, drawAlpha={drawAlpha}, views={views}, propertyViews={propertyViews}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "SkinDecorator_paint_count": {
       "template": "[皮肤] 一次绘制的层统计 — host={host}, material={material}, paintedLayers={paintedLayers}, ok={ok}, degraded={degraded}, failed={failed}, skipped={skipped}",
       "level": "Debug",
@@ -1306,6 +1326,21 @@
     "FunctionExecutedRender_scope_unresolved": {
       "template": "[重渲染] 触发 scope 未解析（空 scope 不再无因全量）— scope={scope}, reason={reason}, source={source}",
       "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "FunctionExecutedRender_scope_compensated": {
+      "template": "[重渲染] 空 scope 已重判补偿（不再静默跳过）— scope={scope}, kind={kind}, reason={reason}, source={source}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "FunctionExecutedRender_scope_compensation_full": {
+      "template": "[重渲染] 空 scope 无法重判，已按 source 有界全量兜底一次 — scope={scope}, reason={reason}, source={source}, fallback={fallback}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Perf"
+    },
+    "FunctionExecutedRender_scope_compensation_failed": {
+      "template": "[重渲染] 空 scope 补偿失败（重判与兜底额度均不可用，显式上报）— scope={scope}, reason={reason}, source={source}, fallback={fallback}",
+      "level": "Warning",
       "category": "FrontEndDriven.Perf"
     },
     "FunctionExecutedRender_reflow_merged": {

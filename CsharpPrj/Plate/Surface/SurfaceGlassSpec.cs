@@ -130,15 +130,25 @@ public sealed record SurfaceGlassSpec(
             return Opaque with { Reason = "glass-look-undeclared:" + tier };
         }
 
+        var reason = tier < declaredTier ? "tier-clamped" : string.Empty;
+        // 预算的模糊上限是 BlurSigma 的唯一钳制点：着色器按本值算模糊占比，超限必须在此降级而不是交给下游。
+        var blurSigma = layer.BlurSigma;
+        if (budget is { MaxBlurSigma: > 0f } && blurSigma > budget.MaxBlurSigma)
+        {
+            blurSigma = budget.MaxBlurSigma;
+            // Reason 是单码字段（词表闭集）：两者同时命中时取更具体的 blur-clamped，层差可由 Tier≠Declared 推出。
+            reason = "blur-clamped";
+        }
+
         return new SurfaceGlassSpec(
             tier,
-            layer.BlurSigma,
+            blurSigma,
             layer.RefractStrength,
             layer.Dispersion,
             layer.FresnelStrength,
             table.TintArgb,
             SurfaceGlassFallback.Opaque,
-            tier < declaredTier ? "tier-clamped" : string.Empty);
+            reason);
     }
 
     private static string Value(string? text) => string.IsNullOrWhiteSpace(text) ? "-" : text;

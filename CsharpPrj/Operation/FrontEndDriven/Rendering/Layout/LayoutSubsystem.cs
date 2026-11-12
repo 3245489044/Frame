@@ -203,6 +203,7 @@ public sealed class LayoutSubsystem : IDisposable
         EventHandler handler = new((_, _) => OnHostGeometryChange(scope, host));
         host.Resize += handler;
         host.Move += handler;
+        host.Resize += (_, _) => Diag($"resize scope={scope} host={host.Name} type={host.GetType().Name} client={host.ClientSize.Width}x{host.ClientSize.Height}");
         _tracked[scope] = new Tracked(host, handler);
 
         // 挂载就绪信号（RenderMountStage 在挂载完成后调用本方法）：重置该 scope 的收敛状态，
@@ -272,6 +273,7 @@ public sealed class LayoutSubsystem : IDisposable
     private void OnHostGeometryChange(string scope, Control host, bool quiet = false)
     {
         if (_disposed) return;
+        Diag($"geometry scope={scope} quiet={quiet} projecting={_projecting} client={host.ClientSize.Width}x{host.ClientSize.Height}");
 
         if (host.IsDisposed || host.Disposing)
         {
@@ -413,6 +415,7 @@ public sealed class LayoutSubsystem : IDisposable
 
         // ① 宿主就绪门控（不依赖重流依赖，测试态也执行，短路后无更多动作）
         var readiness = ClassifyReadiness(scope);
+        Diag($"reflow scope={scope} readiness={readiness} host={ResolveHostControl(scope)?.ClientSize}");
         switch (readiness)
         {
             case LayoutHostReadiness.Blocked:
@@ -477,6 +480,7 @@ public sealed class LayoutSubsystem : IDisposable
             : null;
 
         _hostBasisSystem.ResolveBasis(scope); // 更新基准（若宿主变化则同步，幂等）
+        Diag($"resolved scope={scope} basisAfter={(hostForGeometry is { IsDisposed: false, Disposing: false } h2 ? HostBasisSystem.TryBuildGeometrySnapshot(h2)?.ToString() : "n/a")}");
 
         var basisUsed = hostForGeometry is { IsDisposed: false, Disposing: false }
             ? HostBasisSystem.TryBuildGeometrySnapshot(hostForGeometry)
@@ -506,6 +510,7 @@ public sealed class LayoutSubsystem : IDisposable
         _layoutSystem.RecalculateScope(scope, LayoutEntrySource.GeometrySubsystem);
 
         int updated = Project(scope);
+        Diag($"projected scope={scope} updated={updated}");
 
         // 投影期若发生「物理尺寸 → ECS 基准」回流，则本轮重算用的是旧基准：
         // 必须追加一轮重算（新增脏由子实体与解析基准比较自然得出），否则脱钩修正要等到下一次外部几何信号。
@@ -630,6 +635,21 @@ public sealed class LayoutSubsystem : IDisposable
 
     /// <summary>取证：待消费的投影期抑制信号数。</summary>
     internal int DeferredScopeCount => _deferredScopes.Count;
+
+    // [DIAG-O1] 临时诊断（定位完成后必须删除）
+    private static void Diag(string message)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fde_layout_diag.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+        }
+        catch
+        {
+            // 诊断失败不影响布局
+        }
+    }
 
     /// <summary>取证：缓存成功推进次数（Blocked 重排后必须保持 0）。</summary>
     internal long CacheAdvanceCount => Interlocked.Read(ref _cacheAdvanceCount);

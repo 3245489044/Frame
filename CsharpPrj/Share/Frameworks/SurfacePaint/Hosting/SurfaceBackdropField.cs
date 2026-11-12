@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -45,9 +46,10 @@ public interface IBackdropField : IDisposable
 /// <summary>
 /// 块缓存背景场（<see cref="IBackdropField"/> 的本地实现）：一张整窗累加位图 + 按矩形只读求值。
 /// <para>
-/// **分配口径**：整窗位图只在建场时分配一次（每帧 1 次，与卡数无关）；
-/// <see cref="TryEvaluate"/> 不分配任何位图，返回的 <see cref="SurfaceBackdropView"/> 只是
-/// 对同一块像素的受限视图。回退用的旧裁片路径 <see cref="TryCropLegacy"/> 仍按卡分配（仅开关关闭时走）。
+/// **分配口径**：整窗位图只在建场时分配一次；<see cref="TryReset"/> 让同一实例跨帧复用
+/// （尺寸不变 ⇒ 零分配，只把上一帧写过的矩形从底图复原），<see cref="TryEvaluate"/> 也不分配位图，
+/// 返回的 <see cref="SurfaceBackdropView"/> 只是对同一块像素的受限视图。
+/// 回退用的旧裁片路径 <see cref="TryCropLegacy"/> 仍按卡分配（仅开关关闭时走）。
 /// </para>
 /// <para>所有失败都返回 false + 原因码，不抛异常。</para>
 /// </summary>
@@ -58,18 +60,26 @@ public sealed class SurfaceBackdropField : IBackdropField
     private static long _viewEvaluations;
     private static long _evaluateBufferAllocations;
     private static long _copiedBytes;
+    private static long _incrementalResets;
+    private static long _fullRebuilds;
+    private static long _restoredAreaPx;
 
     private readonly Bitmap _canvas;
     private readonly object _sync = new();
 
+    /// <summary>本帧已写入的矩形：下一帧复位时按它们逐块复原，取代整窗 Clear + 整窗 Blit。</summary>
+    private readonly List<Rectangle> _writes = new();
+
     private long _version;
-    private long _writes;
+    private long _writes_count;
+    private long _baseVersion;
     private int _disposed;
 
     private SurfaceBackdropField(Bitmap canvas, long seedVersion)
     {
         _canvas = canvas;
         _version = seedVersion;
+        _baseVersion = seedVersion;
     }
 
     /// <summary>整窗尺寸位图的累计分配次数（诊断/验收：单帧应为常数 1，与卡数无关）。</summary>
@@ -87,6 +97,15 @@ public sealed class SurfaceBackdropField : IBackdropField
     /// <summary>场侧累计拷贝字节数（诊断/验收：逐卡口径对比用；不含引擎桥的 shm 上传）。</summary>
     public static long CopiedBytes => Interlocked.Read(ref _copiedBytes);
 
+    /// <summary>按失效矩形复位的累计次数（诊断：与 <see cref="FullRebuildCount"/> 对比即得增量命中率）。</summary>
+    public static long IncrementalResetCount => Interlocked.Read(ref _incrementalResets);
+
+    /// <summary>整窗重建的累计次数（诊断：背景版本变化或首帧才应增长）。</summary>
+    public static long FullRebuildCount => Interlocked.Read(ref _fullRebuilds);
+
+    /// <summary>复位时从底图复原的累计像素数（诊断：整窗口径的对照量）。</summary>
+    public static long RestoredAreaPixels => Interlocked.Read(ref _restoredAreaPx);
+
     internal static void NoteWholeWindowAllocation() => Interlocked.Increment(ref _wholeWindowAllocations);
 
     internal static void NoteEvaluateBufferAllocation() => Interlocked.Increment(ref _evaluateBufferAllocations);
@@ -103,6 +122,9 @@ public sealed class SurfaceBackdropField : IBackdropField
         Interlocked.Exchange(ref _viewEvaluations, 0);
         Interlocked.Exchange(ref _evaluateBufferAllocations, 0);
         Interlocked.Exchange(ref _copiedBytes, 0);
+        Interlocked.Exchange(ref _incrementalResets, 0);
+        Interlocked.Exchange(ref _fullRebuilds, 0);
+        Interlocked.Exchange(ref _restoredAreaPx, 0);
     }
 
     /// <summary>
@@ -139,6 +161,7 @@ public sealed class SurfaceBackdropField : IBackdropField
                 graphics.DrawImageUnscaled(source, 0, 0);
             }
 
+            Interlocked.Increment(ref _fullRebuilds);
             return new SurfaceBackdropField(canvas, frame.Version);
         }
         catch (Exception ex)
@@ -149,6 +172,96 @@ public sealed class SurfaceBackdropField : IBackdropField
         }
     }
 
+    /// <summary>
+    /// 跨帧复位到「底图」状态（**复用本实例的位图，不分配**）：
+    /// 背景版本未变 ⇒ 只把上一帧写入过的矩形逐块从底图复原；版本/尺寸变化 ⇒ 重建底图并整窗复位。
+    /// <para>尺寸变化返回 false（"size-changed"）：调用方应丢弃本实例重建，降级口径与 <see cref="Create"/> 一致。</para>
+    /// </summary>
+    /// <param name="background">新一帧的背景帧（须为 bitmap 载荷）。</param>
+    /// <param name="reason">失败原因码。</param>
+    public bool TryReset(SurfaceTextureFrame? background, out string reason)
+    {
+        reason = string.Empty;
+        if (Volatile.Read(ref _disposed) == 1)
+        {
+            reason = "field-disposed";
+            return false;
+        }
+
+        if (background is not { Available: true } frame || frame.Content is not Bitmap source)
+        {
+            reason = "base-unavailable";
+            return false;
+        }
+
+        if (source.Width != _canvas.Width || source.Height != _canvas.Height)
+        {
+            reason = "size-changed";
+            return false;
+        }
+
+        try
+        {
+            lock (_sync)
+            {
+                if (_baseVersion == frame.Version)
+                {
+                    RestoreWritesLocked(source);
+                    _version = frame.Version;
+                    Interlocked.Increment(ref _incrementalResets);
+                    return true;
+                }
+
+                using (var graphics = Graphics.FromImage(_canvas))
+                {
+                    graphics.CompositingMode = CompositingMode.SourceOver;
+                    graphics.Clear(Color.Black);
+                    graphics.DrawImageUnscaled(source, 0, 0);
+                }
+
+                _baseVersion = frame.Version;
+                _version = frame.Version;
+                _writes.Clear();
+                Interlocked.Increment(ref _fullRebuilds);
+                NoteCopyBytes((long)_canvas.Width * _canvas.Height * 4);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            reason = "reset-failed:" + ex.GetType().Name;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 把上一帧写过的矩形复原成「黑底 + 背景」：逐块填黑再贴回背景对应区域。
+    /// <para>用 <see cref="Graphics.FillRectangle(Brush, Rectangle)"/> 而非 <c>Graphics.Clear</c>：
+    /// <c>Clear</c> 无视裁剪区，会把整窗清成黑色（先前的整窗清屏正是要消除的成本）。</para>
+    /// <para>调用方须持 <see cref="_sync"/>；rect 已在写入时与画布求交，不会越界。</para>
+    /// </summary>
+    private void RestoreWritesLocked(Bitmap source)
+    {
+        if (_writes.Count == 0) return;
+        using var graphics = Graphics.FromImage(_canvas);
+        graphics.CompositingMode = CompositingMode.SourceOver;
+        long restored = 0;
+        for (var i = 0; i < _writes.Count; i++)
+        {
+            var rect = _writes[i];
+            graphics.FillRectangle(BlackBrush, rect);
+            graphics.DrawImage(source, rect, rect, GraphicsUnit.Pixel);
+            restored += (long)rect.Width * rect.Height;
+        }
+
+        Interlocked.Add(ref _restoredAreaPx, restored);
+        NoteCopyBytes(restored * 4);
+        _writes.Clear();
+    }
+
+    /// <summary>不透明黑（背景底色的唯一来源，与 <see cref="Create"/> 的清屏同色）。</summary>
+    private static readonly SolidBrush BlackBrush = new(Color.Black);
+
     /// <inheritdoc />
     public Size Size => new(_canvas.Width, _canvas.Height);
 
@@ -156,7 +269,7 @@ public sealed class SurfaceBackdropField : IBackdropField
     public long Version => Interlocked.Read(ref _version);
 
     /// <summary>已成功写入次数（诊断）。</summary>
-    public long WriteCount => Interlocked.Read(ref _writes);
+    public long WriteCount => Interlocked.Read(ref _writes_count);
 
     /// <inheritdoc />
     public bool TryWrite(Bitmap source, Rectangle destination, out string reason)
@@ -181,11 +294,15 @@ public sealed class SurfaceBackdropField : IBackdropField
                 using var graphics = Graphics.FromImage(_canvas);
                 graphics.CompositingMode = CompositingMode.SourceOver;
                 graphics.DrawImageUnscaled(source, destination.X, destination.Y);
+                // 记账「本帧改过的矩形」：下一帧复位只复原这些块，不再整窗 Clear + 整窗 Blit。
+                var touched = Rectangle.Intersect(
+                    destination, new Rectangle(0, 0, _canvas.Width, _canvas.Height));
+                if (touched.Width > 0 && touched.Height > 0) _writes.Add(touched);
             }
 
             // 同口径：把"写入时的卡面拷贝"也计入场侧拷贝字节（旧实现不计，导致与稀疏后端不可比）。
             NoteCopyBytes((long)source.Width * source.Height * 4);
-            Interlocked.Increment(ref _writes);
+            Interlocked.Increment(ref _writes_count);
             Interlocked.Increment(ref _version);
             return true;
         }

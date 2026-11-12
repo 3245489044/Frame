@@ -352,6 +352,14 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
         // 惰性解析 LayoutSubsystem（composition 装配后注册）；宿主为 Form 时 RegisterScope 内部跳过订阅。
         var layoutSubsystem = AppServiceProvider.Resolve<LayoutSubsystem>();
         var host = hostMount.ResolveHost(ctx.Scope);
+        // [DIAG-O1] 临时诊断（定位完成后必须删除）
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fde_layout_diag.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} mount scope={ctx.Scope} subsystem={(layoutSubsystem != null)} host={host?.Name}/{host?.GetType().Name} client={host?.ClientSize} rootAttached={rootAlreadyAttached}{Environment.NewLine}");
+        }
+        catch { }
         if (host != null)
         {
             layoutSubsystem?.RegisterScope(ctx.Scope, host);

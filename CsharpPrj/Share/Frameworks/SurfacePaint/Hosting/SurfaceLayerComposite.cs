@@ -78,13 +78,14 @@ public sealed class SurfaceLayerComposite : IDisposable
     private readonly float _scale;
     private readonly long _baseVersion;
     private readonly List<LayerStamp> _layers = new();
+    private readonly bool _ownsField;
 
     private long _version;
     private bool _disposed;
 
     private SurfaceLayerComposite(
         IBackdropField field, SurfaceBackdropField? legacyCropSource, FieldMode mode,
-        SurfaceViewport viewport, long baseVersion)
+        SurfaceViewport viewport, long baseVersion, bool ownsField = true)
     {
         _field = field;
         _legacyCropSource = legacyCropSource;
@@ -92,6 +93,7 @@ public sealed class SurfaceLayerComposite : IDisposable
         _viewport = viewport;
         _scale = viewport.Scale;
         _baseVersion = baseVersion;
+        _ownsField = ownsField;
         _version = VersionOf(0);
     }
 
@@ -143,6 +145,20 @@ public sealed class SurfaceLayerComposite : IDisposable
     /// <param name="reason">失败原因码。</param>
     internal static SurfaceLayerComposite? Create(
         SurfaceTextureFrame? background, SurfaceViewport viewport, out string reason)
+        => Create(background, viewport, null, out reason);
+
+    /// <summary>
+    /// 建累加器（复用外部背景场）：<paramref name="reusableField"/> 由调用方跨帧持有并已复位到「底图」状态，
+    /// 本实例不拥有它（<see cref="Dispose"/> 不释放场），避免每帧重建整窗位图。
+    /// <para>复用只在 <c>cache</c> 后端生效：<c>sparse</c>/<c>legacy</c> 仍走各自路径（复用会改变其像素语义）。</para>
+    /// </summary>
+    /// <param name="background">背景帧（须为 bitmap 载荷）。</param>
+    /// <param name="viewport">窗口视口。</param>
+    /// <param name="reusableField">外部持有的块缓存背景场（尺寸须与背景一致）。</param>
+    /// <param name="reason">失败原因码。</param>
+    internal static SurfaceLayerComposite? Create(
+        SurfaceTextureFrame? background, SurfaceViewport viewport, SurfaceBackdropField? reusableField,
+        out string reason)
     {
         reason = string.Empty;
         if (!Enabled)
@@ -170,6 +186,19 @@ public sealed class SurfaceLayerComposite : IDisposable
         }
 
         var requested = (FieldMode)Volatile.Read(ref _fieldMode);
+        if (reusableField is not null && requested == FieldMode.Cache)
+        {
+            var size = reusableField.Size;
+            if (size.Width == source.Width && size.Height == source.Height)
+            {
+                return new SurfaceLayerComposite(
+                    reusableField, null, FieldMode.Cache, viewport, frame.Version, ownsField: false);
+            }
+
+            reason = "field-size-mismatch";
+            return null;
+        }
+
         var effective = requested;
         IBackdropField? field = null;
         SurfaceBackdropField? legacySource = null;
@@ -364,14 +393,17 @@ public sealed class SurfaceLayerComposite : IDisposable
         return VersionOf(count);
     }
 
+    /// <summary>当前背景场（复用模式下是调用方持有的同一实例；只读诊断/续帧用）。</summary>
+    internal SurfaceBackdropField? CacheField => _field as SurfaceBackdropField;
+
     /// <inheritdoc />
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _layers.Clear();
-        _field.Dispose();
-        // Cache/Legacy 模式下两者是同一个对象（只释放一次）。
+        if (_ownsField) _field.Dispose();
+        // Cache/Legacy 模式下两者是同一个对象（只释放一次）；复用模式下 _field 归调用方，不在此释放。
         if (!ReferenceEquals(_field, _legacyCropSource)) _legacyCropSource?.Dispose();
     }
 

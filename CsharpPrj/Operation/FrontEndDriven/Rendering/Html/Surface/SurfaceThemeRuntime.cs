@@ -260,7 +260,9 @@ public static partial class SurfaceThemeRuntime
             else
             {
                 // 光必须随投影一起交给 HTML 侧：--sl-* 与页场令牌都来自同一份聚拢产物。
-                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample());
+                // 玻璃选层结论一并传入：CSS 的 blur(N) 必须读 SurfaceGlassSpec.BlurSigma（唯一真值），
+                // 否则同一材质两载体出现两种模糊（G-01/G-02），且层内 blur 字面量又成第二真值。
+                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), SurfaceHostFacts.Glass());
                 if (surfaceSheet.Css.Length > 0)
                 {
                     var fp = surface.Fingerprint ?? plan.ProfileId;

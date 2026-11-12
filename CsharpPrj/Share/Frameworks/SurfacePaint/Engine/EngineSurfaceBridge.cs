@@ -16,12 +16,17 @@ using SurfacePaint.Contracts;
 namespace Share.SurfacePaint.Engine;
 
 /// <summary>宿主侧一帧请求（绘制项已由材质声明生成）。</summary>
+/// <param name="Budget">
+/// 帧预算（质量档的四个上限）。引擎侧据此配置模糊配方（降采样倍率/tap/σ/节流窗口）；
+/// 缺省 null ⇒ 引擎按 balanced 兜底（不改变既有行为）。
+/// </param>
 public sealed record EngineSurfaceRequest(
     int Width, int Height, int Dpi,
     string LightToken, string Quality,
     SurfaceFrameLightData Light,
     IReadOnlyList<SurfaceDrawItem> Items,
-    UiBackend.SurfaceTextureFrame? Backdrop = null);
+    UiBackend.SurfaceTextureFrame? Backdrop = null,
+    UiBackend.SurfaceFrameBudget? Budget = null);
 
 /// <summary>整帧光照参数（与引擎契约同序）。</summary>
 public readonly record struct SurfaceFrameLightData(
@@ -247,41 +252,84 @@ public static partial class EngineSurfaceBridge
     /// 帧 token（同视口/同绘制项/同光/同背景 ⇒ 同帧）。
     /// <para>绘制项的**全部像素字段**都进键：玻璃档位（模糊/折射/色散/菲涅耳）就落在 Param0..3，
     /// 不进键会在切档后复用旧档位像素（同一材质/光/尺寸 ⇒ 假命中）。</para>
+    /// <para>键的载体是**定长二进制**（量化后的定点整数），不再逐字段 <c>float.ToString</c>：
+    /// 原实现对每项 11 个浮点各分配一个字符串，15 卡 × 5 项 ≈ 825 次格式化/帧。
+    /// 量化位数与旧格式一致（F1/F2/F3），因此「近似相等 ⇒ 同键」的缓存语义不变。</para>
     /// </summary>
     public static string FrameTokenOf(EngineSurfaceRequest request, IReadOnlyList<SurfaceDrawItem> items)
     {
-        var builder = new StringBuilder(96 + items.Count * 16);
-        builder.Append(request.Width).Append('x').Append(request.Height)
-            .Append('@').Append(request.Dpi)
-            .Append('|').Append(request.LightToken)
-            .Append('|').Append(request.Quality)
-            .Append('|').Append(request.Backdrop?.Kind ?? UiBackend.SurfaceTextureKind.None)
-            .Append('@').Append(request.Backdrop?.Version ?? 0L)
-            .Append('@').Append(request.Backdrop?.Transport ?? string.Empty)
-            .Append('@').Append((request.Backdrop?.Coverage.Width ?? 0f).ToString("F1", CultureInfo.InvariantCulture))
-            .Append('x').Append((request.Backdrop?.Coverage.Height ?? 0f).ToString("F1", CultureInfo.InvariantCulture))
-            // 卡片相对原点必须进键：同尺寸不同位置的卡片若共用键，会复用别的卡的玻璃采样像素。
-            .Append('@').Append((request.Backdrop?.OriginX ?? 0f).ToString("F1", CultureInfo.InvariantCulture))
-            .Append('@').Append((request.Backdrop?.OriginY ?? 0f).ToString("F1", CultureInfo.InvariantCulture));
+        // 头 68 字节 + 每项 60 字节（15 个 int）；小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
+        var size = 68 + items.Count * 60;
+        Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : new byte[size];
+        var offset = 0;
+
+        WriteInt(buffer, ref offset, request.Width);
+        WriteInt(buffer, ref offset, request.Height);
+        WriteInt(buffer, ref offset, request.Dpi);
+        WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.LightToken));
+        WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.Quality));
+        WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.Backdrop?.Transport));
+        WriteInt(buffer, ref offset, (int)(request.Backdrop?.Kind ?? UiBackend.SurfaceTextureKind.None));
+        WriteLong(buffer, ref offset, request.Backdrop?.Version ?? 0L);
+        // 覆盖区/原点：旧键用 F1（0.1 像素），这里同样按 ×10 量化，保住「抖动 0.05 像素仍命中」。
+        WriteInt(buffer, ref offset, Quantize(request.Backdrop?.Coverage.Width ?? 0f, 10f));
+        WriteInt(buffer, ref offset, Quantize(request.Backdrop?.Coverage.Height ?? 0f, 10f));
+        WriteInt(buffer, ref offset, Quantize(request.Backdrop?.OriginX ?? 0f, 10f));
+        WriteInt(buffer, ref offset, Quantize(request.Backdrop?.OriginY ?? 0f, 10f));
+        WriteInt(buffer, ref offset, items.Count);
+
         foreach (var item in items)
         {
-            builder.Append('|').Append(item.X.ToString("F1", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Y.ToString("F1", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Width.ToString("F1", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Height.ToString("F1", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Radius.ToString("F2", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Argb).Append(',').Append(item.Kind)
-                .Append(',').Append(item.Flags)
-                .Append(',').Append(item.Opacity.ToString("F2", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Z.ToString("F2", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.TextureId)
-                .Append(',').Append(item.Param0.ToString("F3", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Param1.ToString("F3", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Param2.ToString("F3", CultureInfo.InvariantCulture))
-                .Append(',').Append(item.Param3.ToString("F3", CultureInfo.InvariantCulture));
+            WriteInt(buffer, ref offset, Quantize(item.X, 10f));
+            WriteInt(buffer, ref offset, Quantize(item.Y, 10f));
+            WriteInt(buffer, ref offset, Quantize(item.Width, 10f));
+            WriteInt(buffer, ref offset, Quantize(item.Height, 10f));
+            WriteInt(buffer, ref offset, Quantize(item.Radius, 100f));
+            WriteInt(buffer, ref offset, unchecked((int)item.Argb));
+            WriteInt(buffer, ref offset, (int)item.Kind);
+            WriteInt(buffer, ref offset, (int)item.Flags);
+            WriteInt(buffer, ref offset, Quantize(item.Opacity, 100f));
+            WriteInt(buffer, ref offset, Quantize(item.Z, 100f));
+            WriteInt(buffer, ref offset, item.TextureId);
+            WriteInt(buffer, ref offset, Quantize(item.Param0, 1000f));
+            WriteInt(buffer, ref offset, Quantize(item.Param1, 1000f));
+            WriteInt(buffer, ref offset, Quantize(item.Param2, 1000f));
+            WriteInt(buffer, ref offset, Quantize(item.Param3, 1000f));
         }
 
-        return SurfaceFrameContract.Fingerprint(builder.ToString());
+        return SurfaceFrameContract.Fingerprint(buffer.Slice(0, offset));
+    }
+
+    private const ulong FnvOffset = 14695981039346656037UL;
+
+    /// <summary>浮点 → 定点（不可表示的值走位模式，避免 NaN/∞ 全部塌成 0 而误命中）。</summary>
+    private static int Quantize(float value, float scale)
+        => float.IsFinite(value)
+            ? (int)MathF.Round(value * scale, MidpointRounding.AwayFromZero)
+            : unchecked((int)BitConverter.SingleToUInt32Bits(value));
+
+    private static ulong HashText(ulong hash, string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return hash;
+        for (var i = 0; i < text.Length; i++)
+        {
+            hash ^= text[i];
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
+    }
+
+    private static void WriteInt(Span<byte> buffer, ref int offset, int value)
+    {
+        MemoryMarshal.Write(buffer.Slice(offset), in value);
+        offset += sizeof(int);
+    }
+
+    private static void WriteLong(Span<byte> buffer, ref int offset, long value)
+    {
+        MemoryMarshal.Write(buffer.Slice(offset), in value);
+        offset += sizeof(long);
     }
 
     private static string BuildRequest(
@@ -306,9 +354,24 @@ public static partial class EngineSurfaceBridge
         }
 
         AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
+        AppendBudgetField(builder, request.Budget);
         AppendLightField(builder, light);
         builder.Append('}');
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// 帧预算段（四个上限的**唯一跨边界载体**）：引擎侧据此推导模糊配方，禁在引擎侧另立质量档常量表。
+    /// <para>缺省（无预算）⇒ 不写该段，引擎按 balanced 兜底（与既有行为逐位一致）。</para>
+    /// </summary>
+    private static void AppendBudgetField(StringBuilder builder, UiBackend.SurfaceFrameBudget? budget)
+    {
+        if (budget is null) return;
+        builder.Append(",\"blur\":{\"maxPixels\":").Append(budget.MaxPixels)
+            .Append(",\"maxBlurSigma\":").Append(budget.MaxBlurSigma.ToString("F1", CultureInfo.InvariantCulture))
+            .Append(",\"intervalMs\":").Append(budget.IntervalMs)
+            .Append(",\"maxReadbackMs\":").Append(budget.MaxReadbackLatencyMs)
+            .Append('}');
     }
 
     /// <summary>背景段（单卡与批量共用同一序列化，禁两处漂移）。</summary>

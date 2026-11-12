@@ -1076,13 +1076,19 @@ public sealed class SurfaceFrameComposer
         => gather.Decor.For(card.Key)?.Depth ?? card.DepthHint;
 
     /// <summary>
+    /// 本窗口跨帧复用的背景场（**持有权在本组合器**）：同一尺寸下每帧只做「按失效矩形复原」，
+    /// 不再每帧 new 一张整窗位图 + 整窗清屏 + 整窗 Blit。尺寸/后端变化时替换。
+    /// </summary>
+    private SurfaceBackdropField? _backdropField;
+
+    /// <summary>
     /// 按需创建分层累加器；返回 null 的条件（按判定顺序）：
     /// <list type="number">
     /// <item><c>_layeredDisabledByFallback == true</c>（上一帧 <c>cardFaceFallbacks == renderableCards &gt; 0</c>，全卡 CPU 回退）；</item>
     /// <item><c>SurfaceLayerComposite.Enabled == false</c> 或 <c>facts.Glass.Tier &lt; GlassTier.T0</c>；</item>
     /// <item><c>backendKind != SurfaceBackendKind.Engine</c>（CPU 载体没有可裁片的累加器载荷）；</item>
     /// <item><c>input.Backdrop is not { Available: true }</c>（记账 <see cref="SurfaceReason.LayeredBackdropAbsent"/>）；</item>
-    /// <item>建场返回 null 或抛异常（记账 `LayeredBackdropDegraded` / `LayeredBackdropException`）。</item>
+    /// <item>背景场复位/建场失败，或建场返回 null 或抛异常（记账 `LayeredBackdropDegraded` / `LayeredBackdropException`）。</item>
     /// </list>
     /// </summary>
     private SurfaceLayerComposite? CreateComposite(
@@ -1108,7 +1114,26 @@ public sealed class SurfaceFrameComposer
 
         try
         {
-            var composite = SurfaceLayerComposite.Create(input.Backdrop, input.Viewport, out var reason);
+            // 复用只对 cache 后端成立（sparse/legacy 的像素语义不同，不能拿整窗累加画布替代）。
+            var cacheMode = SurfaceLayerComposite.BackdropFieldBackend == "cache";
+            if (!cacheMode)
+            {
+                _backdropField?.Dispose();
+                _backdropField = null;
+            }
+
+            // 复用场先复位到「底图」：背景版本未变 ⇒ 只复原上一帧写过的卡矩形（增量），
+            // 版本/尺寸变化 ⇒ 重建底图（整窗口径，但只在背景换帧时付一次）。
+            if (cacheMode && !TryResetBackdropField(input.Backdrop, out var fieldReason))
+            {
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.LayeredBackdropDegraded, SurfaceDegradationStage.Layer,
+                    SurfaceDegradationScope.Window, detail: "field:" + fieldReason));
+                return null;
+            }
+
+            var composite = SurfaceLayerComposite.Create(
+                input.Backdrop, input.Viewport, cacheMode ? _backdropField : null, out var reason);
             if (composite is null)
             {
                 degradations.Add(SurfaceDegradation.Create(
@@ -1126,6 +1151,38 @@ public sealed class SurfaceFrameComposer
                 SurfaceDegradationScope.Window, detail: ex.GetType().Name));
             return null;
         }
+    }
+
+    /// <summary>
+    /// 让本窗口的背景场进入「底图 + 零卡」状态：同尺寸复用，尺寸变化则重建（旧场释放）。
+    /// <para>失败只影响分层（调用方退回窗口级背景），不抛异常。</para>
+    /// </summary>
+    private bool TryResetBackdropField(SurfaceTextureFrame background, out string reason)
+    {
+        reason = string.Empty;
+        var source = background.Content as Bitmap;
+        if (source is null)
+        {
+            reason = "base-not-bitmap";
+            return false;
+        }
+
+        if (_backdropField is { } cached)
+        {
+            var size = cached.Size;
+            if (size.Width == source.Width && size.Height == source.Height
+                && cached.TryReset(background, out reason))
+            {
+                return true;
+            }
+
+            // 尺寸变化/场已失效：丢旧建新（尺寸只在窗口缩放时变，属正确性路径而非每帧路径）。
+            cached.Dispose();
+            _backdropField = null;
+        }
+
+        _backdropField = SurfaceBackdropField.Create(background, out reason);
+        return _backdropField is not null;
     }
 
     /// <summary>裁本卡背后的下层合成区域；失败 ⇒ 记账并返回 null（调用方退回 <c>input.Backdrop</c>）。</summary>

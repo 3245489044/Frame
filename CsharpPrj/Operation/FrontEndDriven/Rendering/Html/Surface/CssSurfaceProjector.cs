@@ -56,22 +56,26 @@ public static class CssSurfaceProjector
             foreach (var pair in container.Materials) materials.Add((pair.Key, pair.Value));
         }
 
-        return ProjectMaterials(materials, tokens, ToState(light));
+        return ProjectMaterials(materials, tokens, ToState(light), null);
     }
 
     /// <summary>按聚拢产物投影材质类（HTML 侧唯一入口；Plan 决定类名，Tokens 决定页场）。</summary>
     /// <param name="bundle">表面计划产物（全部视图 + 令牌）。</param>
     /// <param name="light">全局光场采样；null ⇒ 只用材质声明值。</param>
-    public static SurfaceStyleSheet Project(SurfacePlanBundle bundle, SurfaceLightSample? light = null)
+    /// <param name="glass">玻璃选层结论（BlurSigma 单一真值；null ⇒ 用材质层声明值兜底）。</param>
+    public static SurfaceStyleSheet Project(
+        SurfacePlanBundle bundle, SurfaceLightSample? light = null, SurfaceGlassSpec? glass = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
-        return Project(bundle, ToState(light));
+        return Project(bundle, ToState(light), glass);
     }
 
     /// <summary>按聚拢产物投影材质类（光态入口：与窗口帧同一份窄视图）。</summary>
     /// <param name="bundle">表面计划产物。</param>
     /// <param name="light">运行时光态（null/无值 ⇒ 静态声明值）。</param>
-    public static SurfaceStyleSheet Project(SurfacePlanBundle bundle, SurfaceLightState? light)
+    /// <param name="glass">玻璃选层结论（<c>SurfaceGlassSpec.BlurSigma</c> 是模糊半径唯一真值）。</param>
+    public static SurfaceStyleSheet Project(
+        SurfacePlanBundle bundle, SurfaceLightState? light, SurfaceGlassSpec? glass = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
         var materials = new List<(string Slot, ResolvedMaterial Material)>();
@@ -86,7 +90,11 @@ public static class CssSurfaceProjector
         var tokens = bundle.Tokens.Count > 0 ? bundle.Tokens : null;
         // 指针光与环境光帧解耦：无帧的「仅指针」态 HasValue=false，但指针成员仍必须交给材质投影；
         // 环境段由 ProjectMaterials 内的 HasValue 门禁保持不落笔（不伪造环境光）。
-        return ProjectMaterials(materials, tokens, light is { } state && (state.HasValue || HasPointer(state)) ? state : null);
+        return ProjectMaterials(
+            materials,
+            tokens,
+            light is { } state && (state.HasValue || HasPointer(state)) ? state : null,
+            glass);
     }
 
     /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>
@@ -120,7 +128,8 @@ public static class CssSurfaceProjector
     private static SurfaceStyleSheet ProjectMaterials(
         IReadOnlyList<(string Slot, ResolvedMaterial Material)> materials,
         IReadOnlyDictionary<string, string>? tokens,
-        SurfaceLightState? light)
+        SurfaceLightState? light,
+        SurfaceGlassSpec? glass)
     {
         var builder = new CssDocumentBuilder();
         var skipped = new List<string>();
@@ -152,7 +161,7 @@ public static class CssSurfaceProjector
             if (!needClassRule && !needSlotRule) continue;
 
             // 同一材质一次投影、两条规则复用同一份声明（原实现 MaterialToCss 被调用两次且各判一次光谱）。
-            var decls = MaterialToCss(material, light, tokens, skipped, out var isSpectral);
+            var decls = MaterialToCss(material, light, tokens, glass, skipped, out var isSpectral);
             if (needClassRule)
             {
                 builder.Rule(CssSelector.Class(className), decls);
@@ -201,10 +210,12 @@ public static class CssSurfaceProjector
             : argb;
 
     /// <summary>单个材质 → 声明列表（阴影/背景多值合并；边框走 BorderSpec）。</summary>
+    /// <param name="glass">玻璃选层结论（BlurSigma 唯一真值 = <c>SurfaceGlassSpec.BlurSigma</c>；null ⇒ 用层声明值）。</param>
     private static List<KeyValuePair<string, string>> MaterialToCss(
         ResolvedMaterial material,
         SurfaceLightState? light,
         IReadOnlyDictionary<string, string>? tokens,
+        SurfaceGlassSpec? glass,
         List<string> skipped,
         out bool spectral)
     {
@@ -262,8 +273,14 @@ public static class CssSurfaceProjector
                     break;
 
                 case LayerPrimitive.Backdrop:
-                    backdropFilter = $"blur({CssValue.Px(layerSpec.Blur)})";
+                {
+                    // 模糊半径的唯一真值 = 选层结论 SurfaceGlassSpec.BlurSigma（← glass_blur_sigma 令牌，且已过预算钳制）；
+                    // 层里的 blur 参数只在宿主未登记选层事实（纯 HTML 预览）时兜底，不再构成第二真值。
+                    var blurSigma = glass is { SupportsBlur: true } glassSpec ? glassSpec.BlurSigma : layerSpec.Blur;
+                    if (blurSigma > 0f) backdropFilter = $"blur({CssValue.Px(blurSigma)})";
+                    else SkipLayer(skipped, "backdrop-glass-unsupported", CssValue.Px(layerSpec.Blur));
                     break;
+                }
 
                 case LayerPrimitive.Stroke:
                     // 几何/颜色统一在循环后由 BorderSpec 输出（这里只标记已投影）。

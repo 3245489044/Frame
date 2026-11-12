@@ -99,8 +99,22 @@ public static class SurfaceEngineFramePump
     /// <summary>当前受预算跟踪的内容键数（诊断）。</summary>
     public static int TransientBudgetCount => TransientBudgets.Count;
 
-    /// <summary>缓存容量上限。</summary>
+    /// <summary>缓存容量上限（条数兜底；主约束见 <see cref="CacheByteLimit"/>）。</summary>
     private const int CacheCapacity = 24;
+
+    /// <summary>
+    /// 活体帧缓存字节预算（默认 96 MB）。
+    /// <para>条数上限单独存在时会放大内存：24 张 1600×1000（6.1 MB/张）≈ 147 MB，
+    /// 叠加退役区（再 24 张）≈ 294 MB。字节预算把「张数」换成「面积」，大卡先被淘汰、小卡可多留。</para>
+    /// <para>可写：仅测试/对照用（设为 <see cref="long.MaxValue"/> 复原旧的纯条数口径）。</para>
+    /// </summary>
+    public static long CacheByteLimit { get; set; } = 96L * 1024 * 1024;
+
+    /// <summary>
+    /// 退役区字节预算（默认 32 MB）：已淘汰但可能仍被上一帧绘制引用的位图延迟释放，
+    /// 但合计超限即按 FIFO 释放（始终保留最新 2 项，保证至少跨一次淘汰周期）。
+    /// </summary>
+    private const long RetiredByteBudget = 32L * 1024 * 1024;
 
     /// <summary>已退役但可能仍被上一帧绘制引用的位图（延迟一代释放，避免绘制中 Dispose）。</summary>
     private static readonly List<Bitmap> Retired = new();
@@ -108,6 +122,32 @@ public static class SurfaceEngineFramePump
     private static int _renderRequests;
     private static int _cacheHits;
     private static long _pairRejections;
+    private static long _cacheBytes;
+    private static long _retiredBytes;
+    private static long _cacheEvictions;
+    private static long _cacheRejections;
+    private static long _peakCacheBytes;
+
+    /// <summary>活体缓存合计字节（诊断/验收：字节预算生效后应稳定在 <see cref="CacheByteLimit"/> 附近）。</summary>
+    public static long CacheBytes { get { lock (Gate) return _cacheBytes; } }
+
+    /// <summary>退役区合计字节（延迟释放窗口内的常驻量）。</summary>
+    public static long RetiredBytes { get { lock (Gate) return _retiredBytes; } }
+
+    /// <summary>活体缓存条数。</summary>
+    public static int CacheCount { get { lock (Gate) return Cache.Count; } }
+
+    /// <summary>因字节/条数预算被淘汰的帧数（累计）。</summary>
+    public static long CacheEvictions => Interlocked.Read(ref _cacheEvictions);
+
+    /// <summary>单张就超过字节预算、独占缓存的次数（累计；旧条目已全部让位）。</summary>
+    public static long CacheRejections => Interlocked.Read(ref _cacheRejections);
+
+    /// <summary>活体缓存字节峰值（累计，<see cref="ClearCache"/> 重置）。</summary>
+    public static long PeakCacheBytes => Interlocked.Read(ref _peakCacheBytes);
+
+    /// <summary>一张 32bpp 位图的常驻字节（32bppPArgb、按宽×高×4）。</summary>
+    private static long BytesOf(Bitmap bitmap) => (long)bitmap.Width * bitmap.Height * 4;
 
     /// <summary>实际向引擎端口发起的渲染次数（诊断/断言用）。</summary>
     public static int RenderRequests => Volatile.Read(ref _renderRequests);
@@ -132,12 +172,14 @@ public static class SurfaceEngineFramePump
 
     /// <summary>以材质取一帧（静态/动态全含）。</summary>
     /// <param name="domain">窗口域（缓存键隔离；**必填**，不给默认值——空域会让多窗口串帧静默生效）。</param>
+    /// <param name="budget">帧预算（跨边界到引擎的模糊配方；null ⇒ 引擎按 balanced 兜底）。</param>
     public static Bitmap? TryFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
         string domain, ISurfaceEnginePort port, SurfaceTextureFrame? backdrop = null,
-        SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null)
+        SurfaceGlassSpec? glass = null, ISurfaceEventLog? log = null,
+        SurfaceFrameBudget? budget = null)
     {
-        var job = PrepareFrame(viewport, material, light, quality, domain, backdrop, glass, log);
+        var job = PrepareFrame(viewport, material, light, quality, domain, backdrop, glass, log, budget);
         return job is null ? null : TryFrameJob(job, port, log);
     }
 
@@ -145,10 +187,11 @@ public static class SurfaceEngineFramePump
     /// 构建一卡渲染作业（**不**发起端口调用）：批量入口用，与单卡 <see cref="TryFrame"/> 共用同一构建路径。
     /// </summary>
     /// <param name="domain">窗口域（缓存键隔离；**必填**，不给默认值）。</param>
+    /// <param name="budget">帧预算（跨边界到引擎的模糊配方；null ⇒ 引擎按 balanced 兜底）。</param>
     public static SurfaceFrameJob? PrepareFrame(
         SurfaceViewport viewport, ResolvedMaterial? material, SurfaceLightState? light, string quality,
         string domain, SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
-        ISurfaceEventLog? log = null)
+        ISurfaceEventLog? log = null, SurfaceFrameBudget? budget = null)
     {
         if (material is null || !viewport.IsValid) return null;
         var scale = viewport.Scale;
@@ -173,7 +216,7 @@ public static class SurfaceEngineFramePump
 
         return PrepareRaw(
             renderViewport, BuildItems(material, content, scale, light, backdrop, glass),
-            "material:" + material.MaterialId, light, quality, backdrop, log, domain);
+            "material:" + material.MaterialId, light, quality, backdrop, log, domain, budget);
     }
 
     /// <summary>
@@ -197,7 +240,8 @@ public static class SurfaceEngineFramePump
     private static SurfaceFrameJob? PrepareRaw(
         SurfaceViewport viewport, IReadOnlyList<SurfaceDrawItem> items, string contentToken,
         SurfaceLightState? light, string quality,
-        SurfaceTextureFrame? backdrop, ISurfaceEventLog? log, string domain)
+        SurfaceTextureFrame? backdrop, ISurfaceEventLog? log, string domain,
+        SurfaceFrameBudget? budget = null)
     {
         if (!viewport.IsValid) return null;
 
@@ -252,7 +296,7 @@ public static class SurfaceEngineFramePump
         var request = new EngineSurfaceRequest(
             viewport.Width, viewport.Height, dpi,
             (light?.CacheToken ?? "no-light") + "|" + contentToken,
-            quality, lightData, items, frameBackdrop);
+            quality, lightData, items, frameBackdrop, budget);
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
         return new SurfaceFrameJob(request, token, contentToken, domain);
@@ -503,6 +547,7 @@ public static class SurfaceEngineFramePump
         // 缓存键必须用**实际帧 token**，否则旧像素会被贴上新 token 永久复用（D2）。
         actualToken = string.IsNullOrEmpty(frame.FrameToken) ? token : frame.FrameToken;
         var cacheKey = CacheKey(domain, actualToken);
+        var bytes = BytesOf(bitmap);
         lock (Gate)
         {
             // 同一 token 可能已被并发帧写入：以首个命中为准，后者释放自己的副本（缓存所有权唯一）。
@@ -514,24 +559,42 @@ public static class SurfaceEngineFramePump
                 return existing;
             }
 
-            // LRU：只淘汰最旧一项（上一代延迟释放，避免绘制中 Dispose）。
-            if (Cache.Count >= CacheCapacity && CacheOrder.First is { } oldest)
+            // 字节预算优先、条数兜底：按 LRU 从最旧开始淘汰，直到「本条装得下」。
+            // 淘汰顺序 = 最近最少使用（与旧实现一致），只是触发条件从「满 24 张」提前/推迟到「满 96 MB 或 24 张」。
+            var oversized = bytes > CacheByteLimit;
+            if (oversized && Cache.Count > 0)
+            {
+                // 单张就超预算：全部让位，让它独占（否则大卡永远进不了缓存，每帧重渲，比多占内存更贵）。
+                Interlocked.Increment(ref _cacheRejections);
+            }
+
+            while (CacheOrder.First is { } oldest
+                   && (oversized || Cache.Count >= CacheCapacity
+                       || (Cache.Count > 0 && _cacheBytes + bytes > CacheByteLimit)))
             {
                 CacheOrder.RemoveFirst();
-                if (Cache.Remove(oldest.Value, out var evicted))
-                {
-                    Retired.Add(evicted);
-                }
+                if (!Cache.Remove(oldest.Value, out var evicted)) continue;
+                var evictedBytes = BytesOf(evicted);
+                _cacheBytes -= evictedBytes;
+                _retiredBytes += evictedBytes;
+                Retired.Add(evicted);
+                Interlocked.Increment(ref _cacheEvictions);
+            }
 
-                while (Retired.Count > CacheCapacity)
-                {
-                    Retired[0].Dispose();
-                    Retired.RemoveAt(0);
-                }
+            // 退役区：延迟一代释放（避免绘制中 Dispose），但仍受字节约束。
+            // 始终保留最新 2 项 ≈ 一次淘汰周期，防止「刚淘汰就被上一帧绘制引用」。
+            while (Retired.Count > 2 && _retiredBytes > RetiredByteBudget)
+            {
+                _retiredBytes -= BytesOf(Retired[0]);
+                Retired[0].Dispose();
+                Retired.RemoveAt(0);
             }
 
             Cache[cacheKey] = bitmap;
             CacheOrder.AddLast(cacheKey);
+            _cacheBytes += bytes;
+            var peak = Interlocked.Read(ref _peakCacheBytes);
+            if (_cacheBytes > peak) Interlocked.Exchange(ref _peakCacheBytes, _cacheBytes);
         }
 
         LastReason = string.Empty;
@@ -564,9 +627,16 @@ public static class SurfaceEngineFramePump
         {
             foreach (var stale in Retired) stale.Dispose();
             Retired.Clear();
-            foreach (var value in Cache.Values) Retired.Add(value);
+            _retiredBytes = 0;
+            foreach (var value in Cache.Values)
+            {
+                Retired.Add(value);
+                _retiredBytes += BytesOf(value);
+            }
             Cache.Clear();
             CacheOrder.Clear();
+            _cacheBytes = 0;
+            Interlocked.Exchange(ref _peakCacheBytes, 0);
         }
     }
 

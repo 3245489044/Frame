@@ -75,11 +75,10 @@ public class ConfigDrivenControlFactory
 
         AddControlInfoComponent(rootEntity, rootName, config.Form?.Title ?? "Root", true);
 
-        var width = config.Form?.Width ?? 1200;
-        var height = config.Form?.Height ?? 800;
-        LayoutComponentWriter.WriteContainer(
-            _entityManager, rootEntity, 0, 0, width > 0 ? width : 1200, height > 0 ? height : 800);
-
+        // 根容器尺寸的唯一真源是宿主基准：创建期既无句柄（DeviceDpi 恒 96）也无可达宿主客户区，
+        // 把 form 的 DIP 设计尺寸当设备像素写入会与 HostBasisSystem 各持一份根尺寸，
+        // 并经 BasisFeedbackChannel 把该值回灌成基准（高 DPI 下整窗锁死在设计尺寸）。
+        // 故此处只声明比例语义，容器尺寸留待挂载后由宿主基准（HostBasisComponent）结算。
         _entityManager.AddComponent(rootEntity, new ProportionalLayoutComponent
         {
             Left = 0, Top = 0, Width = 1, Height = 1

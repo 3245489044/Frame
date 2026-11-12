@@ -330,6 +330,9 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
         }
 
         var stateId = StateId(state);
+        // 状态词落 DOM（唯一消费点 = assets/styles 的状态层）：此前 disabled 只用于挑声明槽，
+        // 页面上没有任何可判据的属性，导致「属性存在但无样式」。
+        if (stateId is not null) attributes["data-state"] = stateId;
         var style = new List<string>();
         foreach (var visual in theme.Visuals(BackendId, stateId))
         {

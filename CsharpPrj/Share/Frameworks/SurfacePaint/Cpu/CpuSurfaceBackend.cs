@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using Share.Conversation.Rendering.Surface;
@@ -22,6 +23,21 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 {
     /// <summary>最近一次单卡合成的绘制报告（诊断/像素断言：引擎关闭时 specular 仍应落笔）。</summary>
     public static SurfacePaintReport LastReport { get; private set; } = SurfacePaintReport.Empty;
+
+    /// <summary>裁片缓存条目上限（每条约一张卡面尺寸位图；按版本/源裁剪，超限整体清空）。</summary>
+    private const int CropCacheCapacity = 64;
+
+    /// <summary>
+    /// 按帧复用的卡背景裁片：键含「源图身份 + 背景帧版本 + 取图矩形 + 卡尺寸/DPI」。
+    /// <para>作用：同帧同卡重绘（指针/光照变化）不再每帧 new 一张卡面位图、不再让上层模糊缓存失配
+    /// （裁片引用稳定 ⇒ <c>SurfaceBlurCache</c> 才能命中）。</para>
+    /// </summary>
+    private readonly Dictionary<BackdropCropKey, Bitmap> _crops = new();
+    private readonly object _cropSync = new();
+
+    /// <summary>裁片缓存的键（全值类型 ⇒ 默认相等语义即正确）。</summary>
+    private readonly record struct BackdropCropKey(
+        int SourceId, long Version, Rectangle Requested, Rectangle Clipped, Size CardSize, int Dpi);
 
     /// <summary>后端类别。</summary>
     public SurfaceBackendKind Kind => SurfaceBackendKind.Cpu;
@@ -183,7 +199,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
     /// 按卡的屏幕原点从背景帧**取卡矩形**（与引擎 Origin/UV 同一口径），不再把整张背景拉伸进卡框。
     /// <para>取不到（无背景 / 载荷不是位图 / 与图像不相交）⇒ null：绘制侧按声明降级，不伪造。</para>
     /// </summary>
-    private static Image? BackdropForCard(
+    private Image? BackdropForCard(
         SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, out Bitmap? owned)
     {
         owned = null;
@@ -199,6 +215,15 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         var clipped = Rectangle.Intersect(requested, new Rectangle(Point.Empty, image.Size));
         if (clipped.Width <= 0 || clipped.Height <= 0) return null;
 
+        var key = new BackdropCropKey(
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(image), frame.Version,
+            requested, clipped, geometry.CardPx, cardViewport.Dpi);
+
+        lock (_cropSync)
+        {
+            if (_crops.TryGetValue(key, out var cached)) return cached;
+        }
+
         // 帧与卡的 DIP→像素比可能不同：按比例把交集放回卡矩形，不隐式拉伸整帧。
         var scaleX = (double)geometry.CardPx.Width / requested.Width;
         var scaleY = (double)geometry.CardPx.Height / requested.Height;
@@ -210,10 +235,60 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
         var crop = new Bitmap(geometry.CardPx.Width, geometry.CardPx.Height);
         if (cardViewport.Dpi > 0) crop.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
-        using var graphics = Graphics.FromImage(crop);
-        graphics.Clear(Color.Transparent);
-        graphics.DrawImage(image, destination, clipped, GraphicsUnit.Pixel);
-        owned = crop;
+        using (var graphics = Graphics.FromImage(crop))
+        {
+            graphics.Clear(Color.Transparent);
+            graphics.DrawImage(image, destination, clipped, GraphicsUnit.Pixel);
+        }
+
+        lock (_cropSync)
+        {
+            PruneCropsLocked(key);
+            if (_crops.TryGetValue(key, out var raced))
+            {
+                // 并发绘制同一张卡：后到者丢弃自己那份，统一用先到的那份（保证引用稳定 ⇒ 模糊缓存可命中）。
+                crop.Dispose();
+                return raced;
+            }
+
+            _crops[key] = crop;
+        }
+
+        // 缓存持有 ⇒ 调用方（finally backdropCrop?.Dispose()）不释放。
+        owned = null;
         return crop;
+    }
+
+    /// <summary>
+    /// 剔除不属于当前背景帧/当前源图的裁片，并在超容量时整体清空（只保留本次键）。
+    /// <para>背景每换一帧才需要新裁片，所以「版本不同」即可判定为过期，无需 LRU 记账。</para>
+    /// </summary>
+    private void PruneCropsLocked(BackdropCropKey current)
+    {
+        if (_crops.Count == 0) return;
+
+        if (_crops.Count >= CropCacheCapacity)
+        {
+            foreach (var pair in _crops)
+            {
+                if (!pair.Key.Equals(current)) pair.Value.Dispose();
+            }
+
+            _crops.Clear();
+            return;
+        }
+
+        List<BackdropCropKey>? stale = null;
+        foreach (var pair in _crops)
+        {
+            if (pair.Key.SourceId != current.SourceId || pair.Key.Version != current.Version)
+                (stale ??= new List<BackdropCropKey>()).Add(pair.Key);
+        }
+
+        if (stale is null) return;
+        foreach (var key in stale)
+        {
+            if (_crops.Remove(key, out var dead)) dead.Dispose();
+        }
     }
 }

@@ -1,10 +1,11 @@
-/* token 值单源 = Config/ui/ui.ushar（经 SurfaceCssProjector 投影为 --bg/--fg/…）。
-   本文件只保留结构/选择器；禁止在此新增色值或尺寸值（门禁 SurfaceSourceSingle）。 */
+/* token 值单源 = Config/ui/ui.ushar（经 SurfaceCssProjector 投影为 --bg/--fg/--muted/--size-*…）。
+   本文件只保留结构/选择器 + 令牌引用：新增色值/尺寸值时先在 ui.ushar 建 token 与 alias，再在此 var() 消费。
+   状态层（焦点/悬停/按下/禁用/加载/错误）在本文件末尾集中声明，材质类只声明「面」。 */
 * { box-sizing: border-box; }
 body {
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
     margin: 0; padding: 10px 12px;
-    font-size: 14px; line-height: 1.55;
+    font-size: var(--size); line-height: 1.55;
     color: var(--fg); background: var(--bg);
     word-wrap: break-word;
 }
@@ -14,27 +15,35 @@ body {
 .block.assistant { align-items: flex-start; }
 .block.answer { align-items: flex-start; }
 .block-badge {
-    font-size: 12px; color: var(--muted);
+    font-size: var(--size-caption); color: var(--muted);
     margin: 0 6px 3px; letter-spacing: .02em;
 }
 .block-body { min-width: 0; white-space: pre-wrap; word-break: break-word; }
-/* 气泡面：材质只消费声明投影的原地变量（--bg/--fg/--pad/--radius），不另命名。 */
+/* 气泡面：材质只消费声明投影的原地变量（--bg/--fg/--pad/--radius），不另命名。
+   角色面改为**半透明**（玻璃档不再退化为「透明底 + 同色文字」）：用户/助手靠面色区分，不靠宽度差。 */
 .block[data-part^="class_"] .block-body,
-.block.user .block-body,
 .block.assistant .block-body,
 .block.answer .block-body,
 .block.bubble-reasoning .block-body,
 .block[data-style="bubble-reasoning"] .block-body {
     max-width: 78%; padding: var(--pad); border-radius: var(--radius);
-    background: var(--bg); color: var(--fg);
+    color: var(--fg);
 }
-.block.user .block-body { max-width: 72%; border-top-right-radius: 2px; }
+.block[data-part^="class_"] .block-body,
+.block.bubble-reasoning .block-body,
+.block[data-style="bubble-reasoning"] .block-body { background: var(--bg); }
+.block.user .block-body {
+    max-width: 72%;
+    padding: var(--pad); border-radius: var(--radius); border-top-right-radius: 2px;
+    background: color-mix(in srgb, var(--user-bg) 74%, transparent);
+    color: var(--user-fg);
+}
 .block.assistant .block-body,
-.block.answer .block-body { border-top-left-radius: 2px; }
-/* 模板路径（无节点角色属性）：沿用角色别名色，防模板气泡失色。 */
-.block.user:not([data-role]) .block-body { background: var(--user-bg); color: var(--user-fg); }
-.block.assistant:not([data-role]) .block-body,
-.block.answer:not([data-role]) .block-body { background: var(--agent-bg); color: var(--agent-fg); }
+.block.answer .block-body {
+    border-top-left-radius: 2px;
+    background: color-mix(in srgb, var(--agent-bg) 78%, transparent);
+    color: var(--agent-fg);
+}
 /* 泡内代码/结构文本：自身横向滚动，不撑破气泡。 */
 .block-body pre { max-width: 100%; min-width: 0; overflow: auto; white-space: pre; }
 .empty { color: var(--muted); text-align: center; margin-top: 24px; }
@@ -44,21 +53,25 @@ section[data-part="overview"] { margin: 0 0 var(--gap); }
 /* ── 层次化对话 ── */
 .section { margin: 4px 0 14px; }
 .section-header {
-    font-size: 12px; color: var(--muted);
+    font-size: var(--size-caption); color: var(--muted);
     margin: 8px 0 4px; padding-bottom: 3px;
     letter-spacing: .04em; cursor: pointer; user-select: none;
     border-bottom: 1px solid var(--border);
 }
 .section-header:hover { color: var(--fg); }
 .block.nested .fold-layer { margin: 0 6px; }
-.fold-summary { font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+.fold-summary { font-size: var(--size-caption); color: var(--muted); cursor: pointer; user-select: none; }
 .fold-summary::before { content: "▸ "; }
 details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
-.block.error .block-body { background: var(--error-bg); color: var(--error-fg); }
+/* 错误态：半透明染色面 + 左标识带（不再整块不透明粉卡，玻璃连续性保留）。 */
+.block.error .block-body {
+    background: var(--error-bg); color: var(--error-fg);
+    border-left: 3px solid var(--danger);
+}
 .block.system { align-items: center; }
 .block.system .block-body {
     background: transparent; color: var(--muted);
-    border: 1px dashed var(--border); font-size: 13px;
+    border: 1px dashed var(--border); font-size: var(--size);
 }
 /* 思考气泡：弱化呈现（淡色/虚线边/斜体）——值仍来自 --bg/--fg/--border，不新增色值。 */
 .block.bubble-reasoning .block-body,
@@ -69,11 +82,11 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
 }
 /* ── 呈现类分派：终答沿用助手气泡样式；过程/通知行不占气泡面 ── */
 .process-row { margin: 2px 6px; padding: 2px 0; }
-.process-badge { font-size: 12px; color: var(--muted); letter-spacing: .02em; }
-.process-text { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--fg); }
+.process-badge { font-size: var(--size-caption); color: var(--muted); letter-spacing: .02em; }
+.process-text { white-space: pre-wrap; word-break: break-word; font-size: var(--size); color: var(--fg); }
 .notice-row { margin: 2px 6px; padding: 2px 0; }
-.notice-badge { font-size: 12px; color: var(--muted); }
-.notice-text { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--muted); }
+.notice-badge { font-size: var(--size-caption); color: var(--muted); }
+.notice-text { white-space: pre-wrap; word-break: break-word; font-size: var(--size); color: var(--muted); }
 .process-row.unknown, .notice-row.unknown { border-left: 2px solid var(--border); }
 /* ── 折叠壳（轮次 / 段首前导 / 区域面板） ── */
 .round-fold > .round-summary { margin-top: 0; }
@@ -91,9 +104,9 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
    避免「框架 DefaultCss ↔ 应用 theme」两份逐字复制漂移。 */
 
 /* ── 声明化呈现面（loc 反转）最小样式：模板只引用类，样式值不入 C# ── */
-.cost-badge { display:inline-block; margin-left:8px; padding:1px 6px; border-radius:999px; font-size:.86em; border:1px solid rgba(148,163,184,.45); background:rgba(20,184,166,.10); color:var(--accent); }
-.cost-badge.day { margin-left:6px; font-size:.82em; color:var(--muted); background:rgba(100,116,139,.10); border-color:rgba(148,163,184,.45); }
-.cost-view { font-size:13px; line-height:1.5; }
+.cost-badge { display:inline-block; margin-left:8px; padding:1px 6px; border-radius:999px; font-size:var(--size-micro); border:1px solid var(--border); background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); }
+.cost-badge.day { margin-left:6px; color:var(--muted); background:color-mix(in srgb, var(--muted) 10%, transparent); }
+.cost-view { font-size:var(--size); line-height:1.5; }
 .cost-head { margin:12px 0 6px; }
 .cost-table { border-collapse:collapse; width:100%; }
 .cost-table th, .cost-table td { border-bottom:1px solid var(--border); padding:2px 4px; }
@@ -103,7 +116,7 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
 /* ── 通用折叠/字段布局（RenderPlan 语义角色 → 载体外观；禁页面手写类） ── */
 details.fold { margin: 2px 6px 6px; }
 details.fold > summary.fold-summary {
-    cursor: pointer; user-select: none; font-size: 12px; color: var(--muted);
+    cursor: pointer; user-select: none; font-size: var(--size-caption); color: var(--muted);
     letter-spacing: .02em; padding: 2px 0;
 }
 details.fold > summary.fold-summary::before { content: "▸ "; }
@@ -115,20 +128,20 @@ details.fold[open] > summary.fold-summary::before { content: "▾ "; }
 
 /* ── 行族 + 成本余项 + 分页（模板引用的通用类；值只用 token 引用） ── */
 .operation-row { margin: 2px 6px; padding: 2px 0; }
-.operation-badge { font-size: 12px; color: var(--muted); letter-spacing: .02em; }
-.operation-text { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--fg); }
-.notice-subject { font-size: 12px; color: var(--muted); }
+.operation-badge { font-size: var(--size-caption); color: var(--muted); letter-spacing: .02em; }
+.operation-text { white-space: pre-wrap; word-break: break-word; font-size: var(--size); color: var(--fg); }
+.notice-subject { font-size: var(--size-caption); color: var(--muted); }
 .unknown-badge { border: 1px dashed var(--border); padding: 0 4px; }
 .round-cost { margin-left: 6px; }
-.render-degraded { font-size: 12px; color: var(--danger); }
-.cost-coverage { font-size: 12px; color: var(--muted); }
-.cost-list { margin: 4px 0 4px 18px; font-size: 12px; }
+.render-degraded { font-size: var(--size-caption); color: var(--danger); }
+.cost-coverage { font-size: var(--size-caption); color: var(--muted); }
+.cost-list { margin: 4px 0 4px 18px; font-size: var(--size-caption); }
 .cost-summary { display: flex; flex-wrap: wrap; gap: 6px; }
 .msg { margin: 2px 6px; padding: 2px 0; }
-.msg-stage { font-size: 12px; color: var(--muted); margin-right: 6px; }
-.msg-text { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--fg); }
-.pager-prev, .pager-next { font-size: 12px; }
-.pager-pos { font-size: 12px; color: var(--muted); padding: 0 6px; }
+.msg-stage { font-size: var(--size-caption); color: var(--muted); margin-right: 6px; }
+.msg-text { white-space: pre-wrap; word-break: break-word; font-size: var(--size); color: var(--fg); }
+.pager-prev, .pager-next { font-size: var(--size-caption); }
+.pager-pos { font-size: var(--size-caption); color: var(--muted); padding: 0 6px; }
 
 /* ── 分类段头：三维区分（左标识带 / 几何 / 图标+字重） ──
    颜色取节点自身 --accent（由 ui_part_class_group_* 的 accent 槽位注入），
@@ -165,3 +178,74 @@ details.fold[data-category="diagnostic"] > summary.fold-summary { height: 28px; 
 details.fold[data-category="diagnostic"] > summary.fold-summary::before { content: "! ▸ "; }
 details.fold[data-category="diagnostic"][open] > summary.fold-summary::before { content: "! ▾ "; }
 
+/* ══ 状态层（唯一落点）══
+   材质类只声明「面」（材质层），悬停/按下/禁用/加载/错误的差异在此表达：
+   叠加色 = 前景色 6%/12% 的半透明墨（不用不透明面，玻璃上不出现硬边色块），120ms 过渡。 */
+:root {
+    --state-hover: color-mix(in srgb, var(--fg) 6%, transparent);
+    --state-press: color-mix(in srgb, var(--fg) 12%, transparent);
+    --state-ring: color-mix(in srgb, var(--accent) 26%, transparent);
+    --dur: 120ms;
+}
+
+/* 键盘焦点：玻璃面会吃掉浏览器默认 outline ⇒ outline + 外光圈双保险（非文本 ≥3:1）。
+   外光圈只加在叶控件上：材质容器已带内衬描边/光谱环，覆盖其 box-shadow 会抹掉玻璃体积。 */
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: inherit;
+}
+:where(.btn, .btn-icon, .btn-primary, .btn-danger, .btn-ghost, .item, .tab, .seg-item,
+       summary, .pager-prev, .pager-next, .attach-toggle, .attach-result-toggle):focus-visible {
+    box-shadow: 0 0 0 4px var(--state-ring);
+}
+:focus:not(:focus-visible) { outline: none; }
+
+/* 凹陷面（行/表单/属性面）专用墨色：同一 --muted 在各面上「忽达标忽不达标」的根治点。 */
+.material-panel_sunken,
+.material-panel_sunken_ref,
+.material-panel_sunken_quiet,
+.material-leaf_surface,
+.material-muted_surface { --muted: var(--muted-sunken); }
+
+/* 可交互元素：过渡源（悬停/按下/焦点都不再 0ms 跳变）。 */
+.item, .btn, .btn-icon, .btn-primary, .seg-item, .tab, .group-head, .fold-header,
+.card-head, .data-summary, .attach-toggle, .toolbar-more-summary, .pager-prev, .pager-next,
+.row, .data-row, .feed-row, .fold-summary, .attach-result-toggle {
+    transition: background-color var(--dur) ease, box-shadow var(--dur) ease,
+                border-color var(--dur) ease, color var(--dur) ease;
+}
+
+/* 悬停：半透明墨色叠加（常态为 transparent ⇒ 过渡成立）。 */
+.item:hover, .seg-item:hover, .btn:hover, .btn-icon:hover, .group-head:hover,
+.fold-header:hover, .card-head:hover, .data-summary:hover, .toolbar-more-summary:hover,
+.row:hover, .data-row:hover, .feed-row:hover, .fold-summary:hover, .attach-toggle:hover,
+.attach-result-toggle:hover { background-color: var(--state-hover); }
+
+/* 按下：比悬停深一档（可辨但不改变布局）。 */
+.item:active, .seg-item:active, .btn:active, .btn-icon:active, .tab:active,
+.row:active, .data-row:active { background-color: var(--state-press); }
+
+/* 禁用：属性/状态双入口（DOM 侧 data-state 由 HtmlSurfaceBackend 透传，禁用态不再「看起来正常」）。 */
+.btn:disabled, .input:disabled, .input-lg:disabled, [disabled],
+[data-state="disabled"] {
+    opacity: .55;
+    filter: saturate(.5);
+    cursor: not-allowed;
+    pointer-events: none;
+}
+/* 加载：保留既有 data-pending 语义，补「进行中」光标与呼吸提示（减少动态效果时自动静止）。 */
+[data-pending="1"] { cursor: progress; }
+.btn[data-pending="1"] { outline: 2px solid var(--warn); outline-offset: 1px; }
+
+/* 减少动态效果：关掉呼吸与过渡（指针光的位置写入由脚本侧开关控制，不在此另立规则）。 */
+@media (prefers-reduced-motion: reduce) {
+    :root { --dur: 1ms; }
+    .dot.running, .dot.started { animation: none; }
+}
+
+/* 强制配色/高对比：玻璃材质让位于系统色（关闭 backdrop 与光谱环，面按系统 Canvas 绘制）。 */
+@media (forced-colors: active) {
+    * { backdrop-filter: none; }
+    [class*="material-"]::after { display: none; }
+}

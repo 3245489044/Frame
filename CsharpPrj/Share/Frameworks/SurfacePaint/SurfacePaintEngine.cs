@@ -317,14 +317,17 @@ public static class SurfacePaintEngine
                 {
                     // 真「采样背后 + 模糊」：只做 blur（与 CSS backdrop-filter 同一权威）；
                     // 染色由 fill 层的声明 alpha 承担，不再用固定 alpha 覆盖声明值。
+                    // 同一张整窗背景在同帧被 N 张卡采样 ⇒ 模糊共享（否则 N 次整窗重采样 = 降级更贵的根因）。
                     var saved = graphics.Save();
                     try
                     {
                         if (path is not null) graphics.SetClip(path);
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
-                        using var blurred = SurfaceRaster.Blur(
-                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(spec.Blur, graphics.DpiX / 96f));
-                        SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
+                        var blurred = SurfaceBlurCache.Acquire(
+                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(spec.Blur, graphics.DpiX / 96f),
+                            out var blurComputed);
+                        // 共享对象归缓存所有：既不能 using，也不能 Dispose。
+                        if (blurComputed) SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
                         graphics.DrawImage(blurred, bounds);
                     }
                     finally

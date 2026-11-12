@@ -175,13 +175,10 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
             return;
         }
 
-        // 可见性守卫：root 以 0x0 尺寸 Add 进宿主=「日志全绿但 UI 空」直接来源，此时 Dock=Fill 填满宿主。
-        // E-05②：仅在「确无尺寸」时兜底；200x100 是 WinForms Panel 默认尺寸，但对显式声明该尺寸的合法 root
-        // （或无 ComputedLayout 但已由调用方设尺寸）不得强制 Dock=Fill 覆盖布局投影结果。
-        if (rootControl.Width == 0 && rootControl.Height == 0)
-        {
-            rootControl.Dock = System.Windows.Forms.DockStyle.Fill;
-        }
+        // 作用域根容器 = 宿主客户区的从属面：root 物理尺寸必须由宿主决定。
+        // 仅在「确无尺寸」时兜底会让创建期残留尺寸活下来，再经 BasisFeedbackChannel 回灌成根基准，
+        // 使高 DPI 下整窗锁在声明尺寸（root 无实体→控件映射，逐控件投影不会纠正它）。
+        rootControl.Dock = System.Windows.Forms.DockStyle.Fill;
 
         // 宿主自愈：root 挂进宿主，但宿主自身客户区为 0x0（典型：SplitContainer.Panel 子容器，如
         // sideContainer ），SplitterPanel 尺寸由父 SplitContainer.SplitterDistance 在布局时相分配，

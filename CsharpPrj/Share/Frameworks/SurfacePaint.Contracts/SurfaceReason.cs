@@ -118,6 +118,9 @@ public enum SurfaceReason
     /// <summary>声明层级高于可达层级，已钳制。</summary>
     TierClamped,
 
+    /// <summary>层级可达但模糊直径超过帧预算上限（<c>MaxBlurSigma</c>），已钳到预算值。</summary>
+    BlurClamped,
+
     /// <summary>合成能力缺失。</summary>
     CompositionMissing,
 
@@ -223,6 +226,7 @@ public static class SurfaceReasonCode
         SurfaceReason.GlassLookUndeclared => "glass-look-undeclared",
         SurfaceReason.TierUnavailable => "tier-unavailable",
         SurfaceReason.TierClamped => "tier-clamped",
+        SurfaceReason.BlurClamped => "blur-clamped",
         SurfaceReason.CompositionMissing => "composition-missing",
         SurfaceReason.LightStale => "light-stale",
         SurfaceReason.LightSourceFailed => "light-source-failed",

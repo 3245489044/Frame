@@ -49,7 +49,7 @@ public readonly struct LayoutWorkResult
 /// <list type="bullet">
 ///   <item><see cref="IUIDispatcher"/> → <see cref="KernelAbstractions.IDispatcher"/>（null 保持「同步消费」语义）；</item>
 ///   <item><see cref="FrontEndDrivenLog"/> → <see cref="KernelAbstractions.ILayoutTrace"/>；</item>
-///   <item><c>Strategy...RefreshContract.TickMs</c> → <c>LayoutSchedulerOptions.RefreshTickMs</c>（刷新周期由宿主注入，内核不反向读上层配置）。</item>
+///   <item>宿主刷新节拍 → <c>LayoutSchedulerOptions.RefreshTickMs</c>（刷新周期由宿主注入，内核不反向读上层配置）。</item>
 /// </list>
 /// 公开成员与构造重载保持原样，<see cref="LayoutSubsystem"/> 与既有单测无需改动。
 /// </summary>

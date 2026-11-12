@@ -60,11 +60,22 @@ public readonly struct GpuLease : IDisposable
 {
     private readonly IGpuMemoryBudget? _budget;
 
+    /// <summary>
+    /// 构造租约。仅供 <see cref="IGpuMemoryBudget.TryReserve"/> 的实现调用：
+    /// 构造器收在程序集内，外部只能经 <see cref="Create"/> 拿到一份与预算实例绑定的租约。
+    /// </summary>
     internal GpuLease(IGpuMemoryBudget budget, GpuMemoryClass memoryClass, long bytes)
     {
         _budget = budget;
         MemoryClass = memoryClass;
         Bytes = bytes;
+    }
+
+    /// <summary>由预算实现（<see cref="IGpuMemoryBudget.TryReserve"/>）创建租约；<paramref name="budget"/> 必须非空。</summary>
+    public static GpuLease Create(IGpuMemoryBudget budget, GpuMemoryClass memoryClass, long bytes)
+    {
+        ArgumentNullException.ThrowIfNull(budget);
+        return new GpuLease(budget, memoryClass, bytes);
     }
 
     public GpuMemoryClass MemoryClass { get; }
@@ -77,7 +88,9 @@ public readonly struct GpuLease : IDisposable
 }
 
 /// <summary>
-/// 显存预算：按类别预留/归还/裁剪。实现方负责数据源（如适配器预算），接口不绑定后端。
+/// 显存预算：按类别预留/归还。实现方负责数据源（如适配器预算），接口不绑定后端。
+/// <para>不提供 Trim：裁剪需要「可淘汰清单」输入，而本契约没有该输入，任何 trim 实现都只能
+/// 静默空转或越权处置调用方资源。淘汰策略由持有资源的调用方在自己那层实现。</para>
 /// </summary>
 public interface IGpuMemoryBudget
 {
@@ -88,9 +101,6 @@ public interface IGpuMemoryBudget
 
     /// <summary>归还预留（由 <see cref="GpuLease.Dispose"/> 调用）。</summary>
     void Release(GpuMemoryClass memoryClass, long bytes);
-
-    /// <summary>把某类别裁到目标比例；调用方负责给出可淘汰清单（见 <see cref="IGpuResource"/>）。</summary>
-    void Trim(GpuMemoryClass memoryClass, double targetRatio);
 }
 
 /// <summary>可被预算与代际管理的 GPU 资源视图（后端实现，契约只读）。</summary>

@@ -69,6 +69,48 @@ public interface IBoundsSink
     void EndBatch();
 }
 
+/// <summary>宿主几何信号源：订阅/退订 scope 宿主的失效信号（Resize/Move 等），触发时回调回路。</summary>
+public interface ILayoutSignalSource
+{
+    /// <summary>订阅 scope 宿主的几何信号；已订阅同宿主时幂等。</summary>
+    void Attach(string scope);
+
+    /// <summary>退订 scope 宿主的几何信号（即使用户已释放宿主也不得抛异常）。</summary>
+    void Detach(string scope);
+}
+
+/// <summary>兜底扫描节拍源（宿主 Timer/Dispatcher）：只有生产装配启动，测试态不启动。</summary>
+public interface ILayoutTickSource
+{
+    /// <summary>按固定间隔回调 <paramref name="tick"/>；重复调用等价于先 Stop 再 Start。</summary>
+    void Start(int intervalMs, Action tick);
+
+    /// <summary>停止并释放底层节拍资源。</summary>
+    void Stop();
+}
+
+/// <summary>
+/// 一次重排需要的宿主能力（不泄漏宿主控件）：基准决议、重算、投影、上报。
+/// 全部实现只在宿主线程调用，回路保持单消费者假设。
+/// </summary>
+public interface ILayoutReflowPort
+{
+    /// <summary>更新 scope 的布局基准（幂等；宿主变化才写）。</summary>
+    void ResolveBasis(string scope);
+
+    /// <summary>scope 感知重算（只重算脏块）。</summary>
+    void Recalculate(string scope);
+
+    /// <summary>差异投影，返回本轮实际写入数。</summary>
+    int Project(string scope);
+
+    /// <summary>本轮投影是否触发基准回流（消费方需追加一轮重算）。</summary>
+    bool RequiresReflowAfterProjection { get; }
+
+    /// <summary>收敛报告后置上报（唯一上报点）。</summary>
+    void FlushReport(string scope);
+}
+
 /// <summary>分割条端口：方向/栏宽/距离的物理真源读写。</summary>
 public interface ISplitterPort
 {

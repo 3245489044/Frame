@@ -148,8 +148,9 @@ public static class VoxelMesher
         ReadOnlySpan<byte> paddedLight,
         ReadOnlySpan<VoxelTraits> traits)
     {
-        int dim = chunkSize + 2;
-        int volume = dim * dim * dim;
+        var halo = new HaloShape(chunkSize);
+        int dim = halo.Dim;
+        int volume = halo.Volume;
         if (paddedBlocks.Length < volume)
             throw new ArgumentException("padded 数组不足 (chunkSize+2)^3", nameof(paddedBlocks));
         if (paddedLight.Length < volume)

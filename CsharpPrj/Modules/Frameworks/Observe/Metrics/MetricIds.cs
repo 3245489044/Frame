@@ -1,7 +1,8 @@
 namespace Modules.Observe.Metrics;
 
 /// <summary>
-/// 指标身份：枚举固定顺序，下标即预分配数组索引。禁止运行时拼接字符串，名字只在输出时查一次表。
+/// 指标槽位：内置段枚举，下标即数组索引。禁止运行时拼接字符串，名字只在输出时查一次表。
+/// <para>新增指标走 <see cref="MetricCatalog.Register"/>，不再改本枚举；登记返回的槽位值不在枚举定义内。</para>
 /// </summary>
 public enum MetricId
 {
@@ -153,14 +154,21 @@ public enum MetricKind
 }
 
 /// <summary>
-/// 指标元数据：与 <see cref="MetricId"/> 一一对应的稳定名字与类型表，只在 flush 时读取。
+/// 指标目录：内置段（<see cref="MetricId"/> 枚举）的名字/类型固定，其余槽位由 <see cref="Register"/> 在装配期登记。
+/// <para>槽位数组按 <see cref="Capacity"/> 一次预分配：登记只占用空槽，运行期不扩容、不分配；
+/// 超出容量直接抛错，不做静默丢弃。</para>
+/// <para>并发边界：登记只在装配期、采集开始前（<see cref="MetricSession.BeginFrame"/> 之前）单线程调用；
+/// 采集侧无锁只读。登记先写名字/类型、最后写 <see cref="Count"/>，读侧以 <see cref="Count"/> 为界，
+/// 因此看不到写了一半的槽位，也不存在「一边扩容一边读」的窗口。</para>
 /// </summary>
 public static class MetricCatalog
 {
-    /// <summary>指标总数 = 既有 20 + 同步协议 17 + 帧尾补齐 3 = 40。必须与 <c>Names</c>/<c>Kinds</c> 长度一致。</summary>
-    public const int Count = 40;
+    /// <summary>槽位上限：内置 40 + 预留 88。登记只占空槽；超过即装配期失败。</summary>
+    public const int Capacity = 128;
 
-    private static readonly string[] Names =
+    private static readonly object RegistrationGate = new();
+
+    private static readonly string[] BuiltinNames =
     {
         "collide.cellReads",
         "height.query",
@@ -204,7 +212,7 @@ public static class MetricCatalog
         "frame.marshal",
     };
 
-    private static readonly MetricKind[] Kinds =
+    private static readonly MetricKind[] BuiltinKinds =
     {
         MetricKind.Counter,
         MetricKind.Histogram,
@@ -248,15 +256,61 @@ public static class MetricCatalog
         MetricKind.Counter,
     };
 
+    private static readonly string[] Names = new string[Capacity];
+    private static readonly MetricKind[] Kinds = new MetricKind[Capacity];
+    private static int _count;
+
+    static MetricCatalog()
+    {
+        Array.Copy(BuiltinNames, Names, BuiltinNames.Length);
+        Array.Copy(BuiltinKinds, Kinds, BuiltinKinds.Length);
+        _count = BuiltinNames.Length;
+    }
+
+    /// <summary>指标总数 = 内置 40 + 已登记项；也是采集侧的可见边界。</summary>
+    public static int Count => Volatile.Read(ref _count);
+
+    /// <summary>
+    /// 登记一个指标名，返回其槽位（下标即数组索引）。
+    /// <para>同名同类型重复登记返回既有槽位（装配期可重入）；同名不同类型或超出 <see cref="Capacity"/> 直接抛错，不做静默覆盖/丢弃。</para>
+    /// </summary>
+    public static MetricId Register(string name, MetricKind kind)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("指标名不得为空。", nameof(name));
+
+        lock (RegistrationGate)
+        {
+            int count = _count;
+            for (int i = 0; i < count; i++)
+            {
+                if (!string.Equals(Names[i], name, StringComparison.Ordinal)) continue;
+                if (Kinds[i] != kind)
+                    throw new InvalidOperationException($"指标 '{name}' 已按 {Kinds[i]} 登记，不能再登记为 {kind}。");
+                return (MetricId)i;
+            }
+
+            if (count >= Capacity)
+                throw new InvalidOperationException($"指标目录已达容量上限 {Capacity}（'{name}' 无法登记）。");
+
+            Names[count] = name;
+            Kinds[count] = kind;
+            // 直方图单元必须在本槽位可见前建好：Count 一旦推进，采集侧就可能写入该槽位。
+            MetricSession.PrepareSlot((MetricId)count, kind);
+            Volatile.Write(ref _count, count + 1);
+            return (MetricId)count;
+        }
+    }
+
     public static string NameOf(MetricId id)
     {
         int index = (int)id;
-        return (uint)index < (uint)Names.Length ? Names[index] : id.ToString();
+        return (uint)index < (uint)Count ? Names[index] : id.ToString();
     }
 
     public static MetricKind KindOf(MetricId id)
     {
         int index = (int)id;
-        return (uint)index < (uint)Kinds.Length ? Kinds[index] : MetricKind.Counter;
+        return (uint)index < (uint)Count ? Kinds[index] : MetricKind.Counter;
     }
 }

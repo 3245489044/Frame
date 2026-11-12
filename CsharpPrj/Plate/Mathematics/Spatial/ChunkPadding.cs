@@ -1,3 +1,5 @@
+using MathematicalAlgorithms.Meshing;
+
 namespace MathematicalAlgorithms.Spatial;
 
 /// <summary>
@@ -13,8 +15,7 @@ public static class ChunkPadding
     public static T[] Pad<T>(
         in ChunkCoord chunk, int chunkSize, ReadOnlySpan<T> center, Func<int, int, int, T> sample)
     {
-        int dim = chunkSize + 2;
-        var padded = new T[dim * dim * dim];
+        var padded = new T[HaloShape.VolumeOf(chunkSize)];
         Fill(chunk, chunkSize, center, sample, padded);
         return padded;
     }
@@ -30,12 +31,12 @@ public static class ChunkPadding
 
         ChunkSpace.ShiftOf(chunkSize); // 2 的幂校验与分块协议一致（非 2 的幂直接抛）
 
-        int volume = chunkSize * chunkSize * chunkSize;
+        var shape = new HaloShape(chunkSize);
+        int volume = shape.CenterVolume;
         if (center.Length < volume)
             throw new ArgumentException($"中心载荷不足 chunkSize³：需要 {volume}，实际 {center.Length}", nameof(center));
 
-        int dim = chunkSize + 2;
-        int paddedVolume = dim * dim * dim;
+        int paddedVolume = shape.Volume;
         if (destination.Length < paddedVolume)
             throw new ArgumentException($"目标缓冲不足 (chunkSize+2)³：需要 {paddedVolume}，实际 {destination.Length}", nameof(destination));
 
@@ -43,18 +44,17 @@ public static class ChunkPadding
         int oy = ChunkSpace.ChunkOrigin(chunk.Y, chunkSize);
         int oz = ChunkSpace.ChunkOrigin(chunk.Z, chunkSize);
 
-        for (int z = 0; z < dim; z++)
+        for (int z = 0; z < shape.Dim; z++)
         {
             int wz = oz + z - 1;
-            for (int y = 0; y < dim; y++)
+            for (int y = 0; y < shape.Dim; y++)
             {
                 int wy = oy + y - 1;
-                int row = dim * (y + dim * z);
-                for (int x = 0; x < dim; x++)
+                for (int x = 0; x < shape.Dim; x++)
                 {
-                    int dst = row + x;
-                    if (x > 0 && x <= chunkSize && y > 0 && y <= chunkSize && z > 0 && z <= chunkSize)
-                        destination[dst] = center[(x - 1) + chunkSize * ((y - 1) + chunkSize * (z - 1))];
+                    int dst = shape.IndexOf(x, y, z);
+                    if (shape.IsInterior(x, y, z))
+                        destination[dst] = center[shape.CenterIndexOf(x, y, z)];
                     else
                         destination[dst] = sample(ox + x - 1, wy, wz);
                 }

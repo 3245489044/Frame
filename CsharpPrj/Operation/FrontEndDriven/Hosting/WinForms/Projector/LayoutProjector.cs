@@ -10,6 +10,7 @@ using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Shared.Utils;
+using Modules.Frameworks.LayoutKernel.Scheduling;
 using TConfig.ECS.Components;
 
 namespace FrontEndDriven.ControlRender.Layout;

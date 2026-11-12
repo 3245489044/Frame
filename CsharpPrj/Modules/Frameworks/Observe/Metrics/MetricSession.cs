@@ -19,6 +19,9 @@ public static class MetricSession
 
     public static void Configure(bool enabled) => _enabled = enabled;
 
+    /// <summary>槽位登记挂钩：装配期由 <see cref="MetricCatalog.Register"/> 在 Count 推进前调用（采集期不得登记）。</summary>
+    internal static void PrepareSlot(MetricId id, MetricKind kind) => Cells.Attach(id, kind);
+
     /// <summary>帧首：开启时帧计数 +1；关闭时立即返回。</summary>
     /// <para>调用方可只在真正执行的拍上调用（整拍跳过不计数）：本计数是窗口内**执行拍数**，
     /// 不是帧序号/ID，跳过不会产生空号；读日志时不要把它当成墙钟拍数。</para>
@@ -42,11 +45,12 @@ public static class MetricSession
 
     public static MetricSnapshot Capture()
     {
-        var counters = new List<CounterSample>(MetricCatalog.Count);
-        var gauges = new List<GaugeSample>(MetricCatalog.Count);
-        var histograms = new List<HistogramSample>(MetricCatalog.Count);
+        int count = MetricCatalog.Count;
+        var counters = new List<CounterSample>(count);
+        var gauges = new List<GaugeSample>(count);
+        var histograms = new List<HistogramSample>(count);
 
-        for (int i = 0; i < MetricCatalog.Count; i++)
+        for (int i = 0; i < count; i++)
         {
             var id = (MetricId)i;
             switch (MetricCatalog.KindOf(id))

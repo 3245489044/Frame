@@ -22,12 +22,6 @@ public interface IFramePump : IDisposable
     /// </summary>
     void BeginFrame();
 
-    /// <summary>请求补帧（原因位标志由宿主空闲判定消费；帧泵不解释语义）。</summary>
-    void RequestRedraw(RedrawReason reason);
-
-    /// <summary>待消费的补帧原因。</summary>
-    RedrawReason PendingRedraw { get; }
-
     /// <summary>推进到指定相位（含）；返回非 null 表示本帧已结账。</summary>
     FrameReport? PumpThrough(FramePhase through);
 

@@ -14,6 +14,7 @@ using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
 using FrameworkAbstractions.ComponentRegistry;
 using ECS.Components;
+using Modules.Frameworks.LayoutKernel.Scheduling;
 
 namespace FrontEndDriven.ECS.Systems;
 

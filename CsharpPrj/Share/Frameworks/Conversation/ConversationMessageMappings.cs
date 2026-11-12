@@ -49,6 +49,6 @@ public static class ConversationMessageMappings
     /// <summary>角色枚举 → 传输/展示角色名（system/user/assistant/tool/error）。单源 = <see cref="ConversationRoleWordingMap"/>。</summary>
     public static string RoleName(ConversationRole role) => ConversationRoleWordingMap.Of(role).Wire;
 
-    /// <summary>角色名（大小写不敏感）→ 角色枚举；未知 → User（与历史既有宽容读取一致）。单源 = <see cref="ConversationRoleWordingMap"/>。</summary>
+    /// <summary>角色名（大小写不敏感）→ 角色枚举；未识别词落 <see cref="ConversationRole.Unknown"/>，不静默降级。单源 = <see cref="ConversationRoleWordingMap"/>。</summary>
     public static ConversationRole ParseRole(string? role) => ConversationRoleWordingMap.Parse(role);
 }

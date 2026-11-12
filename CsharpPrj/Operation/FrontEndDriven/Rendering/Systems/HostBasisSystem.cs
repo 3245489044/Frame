@@ -10,6 +10,7 @@ using FrontEndDriven.ControlLookup;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
+using Modules.Frameworks.LayoutKernel.Abstractions;
 using Modules.LayoutAnalysis.UIInspector;
 
 namespace FrontEndDriven.ECS.Systems;
@@ -177,13 +178,13 @@ public sealed class HostBasisSystem
     /// 未挂载 → Blocked；宿主/父面板均 0×0 → Retrying；基准可达 → Ready。
     /// 尺寸规则只在本类出现，判定层不再复制（F-07 单源）。
     /// </summary>
-    public static LayoutHostReadiness ClassifyHost(Control? host)
+    public static HostReadiness ClassifyHost(Control? host)
     {
         if (host is null || host.IsDisposed || host.Disposing)
-            return LayoutHostReadiness.Blocked;
+            return HostReadiness.Blocked;
 
         var (width, height, _) = ResolveTargetSize(host);
-        return width > 0 && height > 0 ? LayoutHostReadiness.Ready : LayoutHostReadiness.Retrying;
+        return width > 0 && height > 0 ? HostReadiness.Ready : HostReadiness.Retrying;
     }
 
     private Entity FindRootEntity(string scope)

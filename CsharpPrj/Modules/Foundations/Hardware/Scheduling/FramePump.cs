@@ -36,7 +36,6 @@ public sealed class FramePump : IFramePump
     private FrameLedger? _ledger;
     private int _next;
     private long _frameIndex;
-    private RedrawReason _redraw;
     private bool _skipOptional;
     private bool _disposed;
 
@@ -45,8 +44,6 @@ public sealed class FramePump : IFramePump
     public FrameReport? LastReport { get; private set; }
 
     public bool FrameOpen => _ledger != null;
-
-    public RedrawReason PendingRedraw => _redraw;
 
     public void Start(in FramePumpOptions options)
     {
@@ -94,16 +91,6 @@ public sealed class FramePump : IFramePump
         _ledger = ledger;
         _next = 0;
         _skipOptional = false;
-    }
-
-    public void RequestRedraw(RedrawReason reason) => _redraw |= reason;
-
-    /// <summary>取走补帧请求（清零）。由宿主空闲判定消费一次。</summary>
-    public RedrawReason ConsumeRedraw()
-    {
-        var reason = _redraw;
-        _redraw = RedrawReason.None;
-        return reason;
     }
 
     public FrameReport? PumpThrough(FramePhase through)

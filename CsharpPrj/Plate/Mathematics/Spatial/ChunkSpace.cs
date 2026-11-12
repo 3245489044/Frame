@@ -34,6 +34,78 @@ public static class ChunkSpace
     /// <summary>体素在分块内的局部索引 [0, chunkSize)。</summary>
     public static int LocalIndex(int voxel, int chunkSize) => voxel & (chunkSize - 1);
 
+    /// <summary>中心块体素数（chunkSize³），即局部索引的合法上界（不含）。</summary>
+    public static int LocalVolume(int chunkSize)
+    {
+        ShiftOf(chunkSize);
+        return chunkSize * chunkSize * chunkSize;
+    }
+
+    /// <summary>块内格坐标 → 局部索引（任一轴超出 [0,chunkSize) 按掩码回绕，与 <see cref="LocalIndex(int,int)"/> 同式）。</summary>
+    public static int LocalIndex(int x, int y, int z, int chunkSize)
+    {
+        int shift = ShiftOf(chunkSize);
+        int mask = chunkSize - 1;
+        return (x & mask) | ((y & mask) << shift) | ((z & mask) << (2 * shift));
+    }
+
+    /// <summary>局部分量 → 局部索引（不掩码：分量应已在块内）。</summary>
+    public static int LocalIndex(in ChunkLocal local, int chunkSize)
+    {
+        int shift = ShiftOf(chunkSize);
+        return local.X | (local.Y << shift) | (local.Z << (2 * shift));
+    }
+
+    /// <summary>局部索引 → 局部分量；越界返回 false（不静默截断）。</summary>
+    public static bool TryFromLocal(int local, int chunkSize, out ChunkLocal result)
+    {
+        int shift = ShiftOf(chunkSize);
+        int mask = chunkSize - 1;
+        int volume = chunkSize * chunkSize * chunkSize;
+        if ((uint)local >= (uint)volume)
+        {
+            result = default;
+            return false;
+        }
+
+        result = new ChunkLocal(local & mask, (local >> shift) & mask, (local >> (2 * shift)) & mask);
+        return true;
+    }
+
+    /// <summary>局部索引 → 局部分量；越界抛 <see cref="ArgumentOutOfRangeException"/>。</summary>
+    public static ChunkLocal FromLocal(int local, int chunkSize)
+    {
+        if (!TryFromLocal(local, chunkSize, out var result))
+            throw new ArgumentOutOfRangeException(nameof(local),
+                $"局部索引 {local} 越界（合法 0..{(chunkSize * chunkSize * chunkSize) - 1}）");
+        return result;
+    }
+
+    /// <summary>局部索引 → 世界格坐标（分块原点 + 局部分量）；越界返回 false。</summary>
+    public static bool TryWorldOf(in ChunkCoord chunk, int local, int chunkSize, out int x, out int y, out int z)
+    {
+        if (!TryFromLocal(local, chunkSize, out var offset))
+        {
+            x = y = z = 0;
+            return false;
+        }
+
+        x = ChunkOrigin(chunk.X, chunkSize) + offset.X;
+        y = ChunkOrigin(chunk.Y, chunkSize) + offset.Y;
+        z = ChunkOrigin(chunk.Z, chunkSize) + offset.Z;
+        return true;
+    }
+
+    /// <summary>局部索引 → 世界格坐标；越界抛。返回值的分量是世界坐标（沿用内核旧语义）。</summary>
+    public static ChunkLocal WorldOf(in ChunkCoord chunk, int local, int chunkSize)
+    {
+        var offset = FromLocal(local, chunkSize);
+        return new ChunkLocal(
+            ChunkOrigin(chunk.X, chunkSize) + offset.X,
+            ChunkOrigin(chunk.Y, chunkSize) + offset.Y,
+            ChunkOrigin(chunk.Z, chunkSize) + offset.Z);
+    }
+
     /// <summary>分块起始体素坐标。</summary>
     public static int ChunkOrigin(int chunkIndex, int chunkSize) => chunkIndex * chunkSize;
 
@@ -128,6 +200,9 @@ public readonly struct ChunkCoord : IEquatable<ChunkCoord>
     public static bool operator !=(ChunkCoord a, ChunkCoord b) => !a.Equals(b);
     public override string ToString() => $"chunk({X},{Y},{Z})";
 }
+
+/// <summary>局部分量（块内三维坐标，各分量 ∈ [0, chunkSize)）或世界格坐标，由上下文决定语义。</summary>
+public readonly record struct ChunkLocal(int X, int Y, int Z);
 
 /// <summary>轴对齐整数区域（含端点）——脏区、编辑范围、切片范围共用一种区域表示。</summary>
 public readonly struct ChunkRegion

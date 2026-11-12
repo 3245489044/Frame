@@ -155,6 +155,8 @@ internal static class CardLayoutWriteback
 
         layoutSystem?.RecalculateScope(scope!);
         projector?.ProjectScope(scope!);
+        // 兜底路径没有 Reflow 负责收尾：报告必须在此后置上报，否则该入口的收敛结论永不落日志。
+        layoutSystem?.FlushConvergenceReport(scope!);
         return true;
     }
 

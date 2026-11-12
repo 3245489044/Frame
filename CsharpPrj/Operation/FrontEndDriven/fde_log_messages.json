@@ -337,6 +337,11 @@
       "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
+    "LayoutSubsystem_zero_yield_projection": {
+      "template": "布局投影 0 产出取证（只对 totalChanged==0 打一行，用于确认第二次投影是否来自 Reflow 收敛循环） — scope={scope}, caller={caller}, round={round}, basisFeedback={basisFeedback}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Layout"
+    },
     "LayoutScheduler_work_failed": {
       "template": "布局调度器执行失败 — scope={scope}, error={error}",
       "level": "Warning",
@@ -353,7 +358,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "LayoutScheduler_drain_reschedule_giveup": {
-      "template": "布局调度器连续预算耗尽超过上限，放弃重新调度（scope 保持 pending，由后续 Schedule 再触发，防挂死 UI） — pendingCount={pendingCount}, consecutive={consecutive}",
+      "template": "布局调度器放弃重新调度 — scope={scope}, budgetKind={budgetKind}, decision={decision}, pendingCount={pendingCount}, consecutive={consecutive}, note={note}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
     },
@@ -658,8 +663,13 @@
       "category": "Layout"
     },
     "LayoutSubsystem_geometry_deferred_next_round": {
-      "template": "投影期几何漂移已排入下一轮 — scope={scope}, used={used}, settled={settled}, updated={updated}",
+      "template": "投影期几何漂移已在本工作项内追加第 2 轮 — scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",
+      "category": "Layout"
+    },
+    "LayoutSubsystem_reflow_unconverged": {
+      "template": "重排两轮仍未收敛（不再自我排下一轮）— scope={scope}, rounds={rounds}, basisFeedback={basisFeedback}, geometryMoved={geometryMoved}, used={used}, settled={settled}, updated={updated}",
+      "level": "Warning",
       "category": "Layout"
     },
     "LayoutSubsystem_geometry_deferred_drained": {
@@ -1074,12 +1084,12 @@
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.capture.wait": {
-      "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}",
+      "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.compose.segments": {
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}",
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },

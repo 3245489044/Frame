@@ -119,14 +119,7 @@ public readonly struct ChunkCoord : IEquatable<ChunkCoord>
     }
 
     /// <summary>分块中心（cm）——与 <see cref="Bounds"/> 的几何中心一致，供距离计算复用。</summary>
-    public Vec3 Center(int chunkSize)
-    {
-        var b = Bounds(chunkSize);
-        return new Vec3(
-            (b.MinX + b.MaxX) * 0.5f,
-            (b.MinY + b.MaxY) * 0.5f,
-            (b.MinZ + b.MaxZ) * 0.5f);
-    }
+    public Vec3 Center(int chunkSize) => Bounds(chunkSize).Center;
 
     public bool Equals(ChunkCoord other) => X == other.X && Y == other.Y && Z == other.Z;
     public override bool Equals(object? obj) => obj is ChunkCoord c && Equals(c);

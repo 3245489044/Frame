@@ -698,6 +698,8 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>采集封送等待证据行的 1 秒窗口闸（单调毫秒）。</summary>
     private long _lastCaptureWaitLogMs;
+    /// <summary>上一次采集在 UI 线程上的执行耗时（B0：与封送等待分离；写入点唯一 = <c>CaptureInput</c>）。</summary>
+    private double _lastCaptureExecMs;
 
     /// <summary>指针事件源：16ms 合并后发布指针成员并踢一拍（无定时轮询）。</summary>
     private void OnPointerChanged()
@@ -1063,6 +1065,7 @@ internal sealed class SurfaceRefreshHost
             frame,
             captureWaitMs,
             captureMarshals,
+            captureExecMs = Math.Round(_lastCaptureExecMs, 2),
         });
     }
 
@@ -1177,12 +1180,15 @@ internal sealed class SurfaceRefreshHost
         var waitStarted = SurfaceFrameTiming.Timestamp();
         var waitStartedTick = Environment.TickCount64;
         var captureWaitMs = 0.0;
+        var captureExecMs = 0.0;
 
         void Capture()
         {
             if (System.Threading.Volatile.Read(ref abandoned) != 0) return; // 已超时放弃：不再回写结果
             if (marshaled) captureWaitMs = SurfaceFrameTiming.ElapsedMs(waitStarted);
+            var execStarted = SurfaceFrameTiming.Timestamp();
             captured = SkinDecorator.CaptureWindow(_form, _cards);
+            captureExecMs = SurfaceFrameTiming.ElapsedMs(execStarted);
         }
 
         if (marshaled)
@@ -1227,6 +1233,7 @@ internal sealed class SurfaceRefreshHost
 
         // 上报实测等待：渲染器据此等额追补帧预算（等待不计入 200ms），并单独成 1 秒窗口证据行。
         _renderer.ReportCaptureWait(captureWaitMs);
+        _lastCaptureExecMs = captureExecMs;
 
         var computed = _cards.LastComputed;
         _lastCaptured = captured;

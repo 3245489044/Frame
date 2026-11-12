@@ -43,6 +43,23 @@ public class LayoutSystem
     /// <summary>布局结算代次（每次 RunPending 递增；ComputedLayout.Generation 的写入源）。</summary>
     private long _layoutEpoch;
 
+    /// <summary>待后置上报的收敛工作集（按 scope；由 FlushConvergenceReport 消费一次）。</summary>
+    private readonly Dictionary<string, IReadOnlyList<Entity>?> _pendingConvergenceReports =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 后置上报收敛结论（唯一上报点：Recalculate → Project 全部结束后调用一次）。
+    /// 投影前实体尚无 ComputedLayout，若在重算内部就地上报，必然显示 missing=全部。
+    /// </summary>
+    internal void FlushConvergenceReport(string scope)
+    {
+        if (!_pendingConvergenceReports.TryGetValue(scope, out var entities))
+            return;
+
+        _pendingConvergenceReports.Remove(scope);
+        LayoutConvergenceReport.Report(_entityManager, scope, entities, emit: true);
+    }
+
     /// <summary>注入统一同步父容器可达成显示区解析器（TabControl 自动扣页签条+边框 inset）；测试态可传 null 走父 ContainerSize 单跳兜底。</summary>
     public LayoutSystem(EntityManager entityManager, ContainerBasisResolver? basisResolver, ControlPool? controlPool = null)
     {
@@ -70,6 +87,9 @@ public class LayoutSystem
     /// <summary>基准契约违规次数（非 0 = root 使用了声明值兜底而非物理宿主）。</summary>
     internal int BasisContractViolations { get; private set; }
 
+    /// <summary>DPI 契约违规次数（非 0 = 有 DIP→像素换算发生在设备 DPI 未知时）。</summary>
+    internal int DpiContractViolations { get; private set; }
+
     /// <summary>内容管线 / 单测入口：只消费显式 Pending（结构变更后的重算），不做几何脏块判定。</summary>
     public void Update()
     {
@@ -94,6 +114,8 @@ public class LayoutSystem
 
         // 报告口径 = 本次工作集：不得让增量重算以「全进程实体」为分母（否则会替他 scope 的实体报违规）。
         RunPending(string.Empty, pending, parents, candidates.Count, pending.ToArray(), null);
+        // 全量入口是自终结的（后面没有投影阶段），在此上报；scoped 路径由 LayoutSubsystem 在两轮投影后上报。
+        FlushConvergenceReport(string.Empty);
     }
 
     /// <summary>脏块级重算（几何反应式唯一实现）：只置脏/清尺寸/重算/报告脏块内实体。</summary>
@@ -113,6 +135,10 @@ public class LayoutSystem
             return;
 
         RunPending(block.Scope, pending, block.Parents, block.Entities.Count, block.Entities, block.InputHashes);
+
+        // 无 scope 的脏块同样是自终结入口；scoped 脏块由 LayoutSubsystem 在两轮 Recalculate → Project 后上报。
+        if (string.IsNullOrEmpty(block.Scope))
+            FlushConvergenceReport(string.Empty);
     }
 
     private void RunPending(
@@ -129,6 +155,8 @@ public class LayoutSystem
         bool converged = false;
         var basisBlocked = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
+        // 本趟内尺寸真的变了的父实体（用于把「按旧父基准结算过的直接子」重新入队，见 RequeueChildrenWithStaleBasis）
+        var resizedParents = new List<Entity>();
 
         // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不把问题留给下一拍）。
         for (; passes < LayoutConvergencePolicy.MaxLayoutPasses; passes++)
@@ -146,17 +174,26 @@ public class LayoutSystem
             foreach (var entity in pending.ToArray())
             {
                 computeAttempts++;
+                _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeBefore);
                 long? knownHash = knownInputHashes != null && knownInputHashes.TryGetValue(entity, out var h) ? h : null;
                 if (TryComputeEntityLayout(entity, knownHash, epoch, out var blockedByBasis))
                 {
                     anyComputedThisPass = true;
                     pending.Remove(entity);
+                    if (_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeAfter)
+                        && (sizeAfter.Width != sizeBefore.Width || sizeAfter.Height != sizeBefore.Height))
+                    {
+                        resizedParents.Add(entity);
+                    }
                 }
                 else if (blockedByBasis)
                 {
                     basisBlocked.Add(entity);
                 }
             }
+
+            if (anyComputedThisPass && resizedParents.Count > 0)
+                RequeueChildrenWithStaleBasis(resizedParents, pending);
 
             if (!anyComputedThisPass)
             {
@@ -179,7 +216,10 @@ public class LayoutSystem
             reportSet = filtered;
         }
 
-        var report = LayoutConvergenceReport.Report(_entityManager, scope, reportSet);
+        // 收敛报告后置：此处只取样（不落日志），由 LayoutSubsystem 在 Recalculate → Project 全部结束后
+        // 调 FlushConvergenceReport 统一上报。投影前实体尚无 ComputedLayout，就地上报必然 missing=全部。
+        var report = LayoutConvergenceReport.Report(_entityManager, scope, reportSet, emit: false);
+        _pendingConvergenceReports[scope ?? string.Empty] = reportSet;
 
         if (basisBlocked.Count > 0)
         {
@@ -219,6 +259,34 @@ public class LayoutSystem
         }
     }
 
+    /// <summary>
+    /// 趟内工作集补偿：同一趟里子先于父被消费时，子按旧父基准结算并出队，父随后写入新尺寸，
+    /// 本趟便以「pending 已空」判定收敛 —— 子再也不会被重估（表现为嵌套分栏滞后一档）。
+    /// 这里只对「本趟尺寸/原点确实变化」的父的**直接子**、且「基准戳记录的父基准 ≠ 当前实时父基准」
+    /// 的实体重新入队：既不重算整棵子树，也不会把写入被拒（TabPage 等）的实体反复拉回队列。
+    /// </summary>
+    private void RequeueChildrenWithStaleBasis(IReadOnlyList<Entity> resizedParents, HashSet<Entity> pending)
+    {
+        foreach (var parent in resizedParents)
+        {
+            foreach (var child in _candidates.ChildrenOf(parent))
+            {
+                if (!_entityManager.TryGetComponent<LayoutBasisStampComponent>(child, out var stamp))
+                    continue;
+
+                if (!_basis.TryGetParentContainerSize(child,
+                    out var parentLeft, out var parentTop, out var parentWidth, out var parentHeight, out _))
+                    continue;
+
+                if (stamp.ParentLeft == parentLeft && stamp.ParentTop == parentTop
+                    && stamp.ParentWidth == parentWidth && stamp.ParentHeight == parentHeight)
+                    continue;
+
+                pending.Add(child);
+            }
+        }
+    }
+
     private bool TryComputeEntityLayout(Entity entity, long? knownInputHash, long epoch, out bool blockedByBasis)
     {
         blockedByBasis = false;
@@ -249,7 +317,7 @@ public class LayoutSystem
         // 参与 ComputedLayout 真源（此前固定控件只有 PixelLayout 组件、永不生 ComputedLayout，
         // 物理尺寸由 WinForms 默认值决定 → 无法统一改版式）。
         if (LayoutQuery.IsFixedPixels(_entityManager, entity))
-            return TryComputeFixedLayout(entity, parentLeft, parentTop, parentWidth, parentHeight, epoch, knownInputHash);
+            return TryComputeFixedLayout(entity, parentLeft, parentTop, parentWidth, parentHeight, epoch, knownInputHash, out blockedByBasis);
 
         ComputedLayoutComponent computed;
         if (IsSplitterPanelEntity(entity))
@@ -359,12 +427,14 @@ public class LayoutSystem
         => _entityManager.AddOrSetComponent(entity, new LayoutAppliedComponent());
 
     /// <summary>
-    /// 固定布局结算：PixelLayout 声明值（DIP）→ 物理像素（宿主 DeviceDpi，控件未就绪回退父 DPI，再回退 96）。
+    /// 固定布局结算：PixelLayout 声明值（DIP）→ 物理像素（宿主 DeviceDpi，控件未就绪回退父 DPI；仍未知则不换算）。
     /// 与比例布局共用 ComputedLayout 真源，供投影/快照/检查统一消费。
     /// </summary>
     private bool TryComputeFixedLayout(
-        Entity entity, int parentLeft, int parentTop, int parentWidth, int parentHeight, long epoch, long? knownInputHash)
+        Entity entity, int parentLeft, int parentTop, int parentWidth, int parentHeight, long epoch, long? knownInputHash,
+        out bool blockedByBasis)
     {
+        blockedByBasis = false;
         if (parentWidth <= 0 || parentHeight <= 0)
             return false;
 
@@ -377,8 +447,8 @@ public class LayoutSystem
             dpi = _basis.ResolveDeviceDpi(parent.ParentEntity);
         }
 
-        if (dpi <= 0)
-            dpi = ProportionalLayoutPolicy.ReferenceDpi;
+        if (dpi <= 0 && !ResolveUnknownLayoutDpi(entity, ref dpi, ref blockedByBasis))
+            return false;
 
         int ToPixels(int value) => pixel.Unit == 1 ? value : ProportionalLayoutPolicy.ScaleDip(value, dpi);
 
@@ -397,6 +467,28 @@ public class LayoutSystem
         WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, dpi, knownInputHash);
         _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
         MarkLayoutApplied(entity);
+        return true;
+    }
+
+    /// <summary>
+    /// 契约③·设备 DPI 未知时的唯一裁决点：DIP→像素的分母必须是真实设备 DPI（控件句柄建好后才可读，
+    /// 创建期恒 96 只是 DIP 定义基准）。生产入口拒绝换算并保持 Pending；单测缝退参考 DPI。
+    /// </summary>
+    private bool ResolveUnknownLayoutDpi(Entity entity, ref int dpi, ref bool blocked)
+    {
+        DpiContractViolations++;
+        blocked = EnforceGeometryContracts;
+        FrontEndDrivenLog.Log("LayoutContract_dpi_unknown", new
+        {
+            entity = ControlNameOf(entity),
+            reason = "handle_absent_before_host_mount",
+            enforced = EnforceGeometryContracts,
+        });
+
+        if (EnforceGeometryContracts)
+            return false;
+
+        dpi = ProportionalLayoutPolicy.ReferenceDpi;
         return true;
     }
 

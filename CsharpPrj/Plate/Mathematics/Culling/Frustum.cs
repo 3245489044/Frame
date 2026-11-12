@@ -91,15 +91,12 @@ public sealed class Frustum
     /// </summary>
     public bool Intersects(in Aabb box, out Vec3 center)
     {
-        float cx = (box.MinX + box.MaxX) * 0.5f;
-        float cy = (box.MinY + box.MaxY) * 0.5f;
-        float cz = (box.MinZ + box.MaxZ) * 0.5f;
+        center = box.Center;
         // +0.5：整数包围盒覆盖的是体素中心，半边长需含半个体素。
         float ex = (box.MaxX - box.MinX) * 0.5f + 0.5f;
         float ey = (box.MaxY - box.MinY) * 0.5f + 0.5f;
         float ez = (box.MaxZ - box.MinZ) * 0.5f + 0.5f;
 
-        center = new Vec3(cx, cy, cz);
         return _left.Outside(center, ex, ey, ez) is false
             && _right.Outside(center, ex, ey, ez) is false
             && _bottom.Outside(center, ex, ey, ez) is false

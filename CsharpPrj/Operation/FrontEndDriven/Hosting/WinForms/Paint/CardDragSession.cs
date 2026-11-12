@@ -222,8 +222,9 @@ internal sealed class CardDragSession
     ///   Key 即卡键（与 <c>SkinDecorator.InvalidateCards</c> 的映射同源）；</item>
     /// <item>快照为空（首帧未产）⇒ 控件树回退：<c>GetChildAtPoint</c> 取最深层控件，再上溯到最近的有名控件作为卡。</item>
     /// </list>
-    /// <para>命中矩形 = 绘制矩形：卡面按材质外扩（<see cref="SurfaceCardFace.FaceBoundsDip"/>）绘制，命中必须用同一矩形，
-    /// 否则落在外扩环带上的按下会穿透到父容器。</para>
+    /// <para>命中矩形 = **卡（内容）矩形**：装饰（阴影外扩）只影响像素，不参与交互；若把
+    /// <see cref="SurfaceCardFace.FaceBoundsDip"/> 当命中区，点在外扩环带上会命中该卡并穿透父容器。
+    /// 需要容错时另立 <c>hit_slop</c> 声明，不得复用视觉外扩值。</para>
     /// <para>只允许落在真实子控件上：命中不到控件（窗体背景/分隔条缝隙）⇒ 不建会话，避免抓整窗。</para>
     /// </summary>
     private static bool TryHit(
@@ -240,13 +241,13 @@ internal sealed class CardDragSession
         foreach (var card in snapshot.Cards.Values)
         {
             if (card.Inherited) continue;
-            if (!card.FaceBoundsDip.Contains(px, py)) continue;
-            if (best is null || Area(card.FaceBoundsDip) < Area(best.FaceBoundsDip)) best = card;
+            if (!Contains(card.Bounds, px, py)) continue;
+            if (best is null || Area(card.Bounds) < Area(best.Bounds)) best = card;
         }
 
         if (best is not null)
         {
-            hit = new HitResult(best.Key, best.FaceBoundsDip, deepest, "frame-snapshot");
+            hit = new HitResult(best.Key, best.Bounds, deepest, "frame-snapshot");
             return true;
         }
 
@@ -325,6 +326,13 @@ internal sealed class CardDragSession
     }
 
     private static double Area(RectangleF bounds) => (double)bounds.Width * bounds.Height;
+
+    /// <summary>
+    /// 整型卡矩形 vs 浮点指针坐标的包含判定：按边界直接比较，**不把指针取整**（取整会让命中边界
+    /// 随四舍五入前后移动半像素）；右/下边界取开区间，与 <see cref="RectangleF.Contains(float, float)"/> 同语义。
+    /// </summary>
+    private static bool Contains(Rectangle bounds, float x, float y)
+        => x >= bounds.Left && x < bounds.Right && y >= bounds.Top && y < bounds.Bottom;
 
     // ── 速度估计 ────────────────────────────────────────────────────────────────
 

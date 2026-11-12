@@ -13,21 +13,36 @@ using TConfig.Abstractions;
 namespace FrontEndDriven.ControlRender.Layout;
 
 /// <summary>
-/// 单次布局 work 的结果：失败是**返回值**而不是逃逸异常——<c>default</c> 表示成功（无失败原因），
+/// 单次布局 work 的结果：失败是**返回值**而不是逃逸异常——<see cref="Failure"/> 为 null 表示成功
+/// （<c>default</c> 同样表示成功，但不算「前进」；需要表达"执行了但几何没变"请返回 <see cref="Satisfied"/>）。
 /// 不存在「失败但没有原因」的表示，从类型上杜绝把异常吞成「无事发生」。
 /// </summary>
 public readonly struct LayoutWorkResult
 {
-    private LayoutWorkResult(Exception cause) => Failure = cause;
+    private LayoutWorkResult(Exception? cause, bool progressed)
+    {
+        Failure = cause;
+        Progressed = progressed;
+    }
 
     public Exception? Failure { get; }
 
+    /// <summary>
+    /// 本次执行是否让几何/基准前进了一步（可数事实，由 work 自己给出）。
+    /// 调度器只用它区分「执行后仍被重新登记」是连锁前进还是自喂重复——不用等待、不用次数阈值。
+    /// </summary>
+    public bool Progressed { get; }
+
     public bool Succeeded => Failure is null;
 
-    public static LayoutWorkResult Completed => default;
+    /// <summary>成功且前进了一步（旧 <see cref="Action{T}"/> 形态无法细分，一律按前进处理）。</summary>
+    public static LayoutWorkResult Completed => new(null, true);
+
+    /// <summary>成功但几何没有任何变化（同输入重复执行 = 自喂）。</summary>
+    public static LayoutWorkResult Satisfied => new(null, false);
 
     public static LayoutWorkResult Failed(Exception cause) =>
-        new(cause ?? throw new ArgumentNullException(nameof(cause)));
+        new(cause ?? throw new ArgumentNullException(nameof(cause)), false);
 }
 
 /// <summary>
@@ -88,6 +103,9 @@ public sealed class LayoutScheduler
     // 会误隔离健康 scope（压力测实测）——故顶层 drain 才允许跑预算隔离，嵌套调用直接返回，由外层 while 吞新注册。
     private int _draining;
 
+    // 同步路径（无 dispatcher）的"下一帧"请求：由 DrainAsync 的外层循环消费，不递归调用。
+    private int _rerunRequested;
+
     public LayoutScheduler(
         Func<IUIDispatcher?> dispatcherResolver,
         Action<string> work,
@@ -107,6 +125,35 @@ public sealed class LayoutScheduler
         _work = work ?? throw new ArgumentNullException(nameof(work));
         _shouldRetry = shouldRetry;
         _onBudgetExhausted = onBudgetExhausted;
+    }
+
+    /// <summary>
+    /// 「是否前进」形态：work 返回 true 表示本次执行改变了基准/几何。异常仍由边界转成失败值，
+    /// 使调度器能区分「连锁前进」与「同输入自喂」——判据来自执行结果，不来自等待或次数。
+    /// </summary>
+    public LayoutScheduler(
+        Func<IUIDispatcher?> dispatcherResolver,
+        Func<string, bool> work,
+        Func<string, bool>? shouldRetry = null,
+        Action<string>? onBudgetExhausted = null)
+        : this(dispatcherResolver, WrapProgressFunc(work), shouldRetry, onBudgetExhausted)
+    {
+    }
+
+    private static Func<string, LayoutWorkResult> WrapProgressFunc(Func<string, bool> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return scope =>
+        {
+            try
+            {
+                return work(scope) ? LayoutWorkResult.Completed : LayoutWorkResult.Satisfied;
+            }
+            catch (Exception ex)
+            {
+                return LayoutWorkResult.Failed(ex);
+            }
+        };
     }
 
     /// <summary>旧 <see cref="Action{T}"/> 形态适配：把逃逸异常在边界上转成 <see cref="LayoutWorkResult"/>，
@@ -160,6 +207,13 @@ public sealed class LayoutScheduler
         if (dispatcher == null)
         {
             // 调度器未注册（测试/装配期）→ 同步 Drain（单消费者在调用线程直接执行，保持同步语义）。
+            // 若当前正处在 drain 内（工作项再次请求），由外层 drain 循环消费，避免递归加深调用栈。
+            if (Volatile.Read(ref _draining) != 0)
+            {
+                Interlocked.Exchange(ref _rerunRequested, 1);
+                return;
+            }
+
             _ = DrainAsync();
             return;
         }
@@ -168,105 +222,120 @@ public sealed class LayoutScheduler
     }
 
     /// <summary>
-    /// 单消费者：对每个有待重算作用域仅执行最新版本（过期丢弃），执行后出队。
-    /// drain 循环骨架（重入守卫 / 快照 / 版本去重 / 预算 / try/finally / while 吞执行期新请求）收敛到
-    /// <see cref="VersionedKeyedQueue{TKey,TEntry}.DrainAllAsync"/>；本方法仅提供最新版本执行的 work 委托，
-    /// 并在其中做「重排风暴护栏」（同一 scope 连续重排超阈值 → 记告警并返回 false = break，与原实现逐行一致的终止语义）。
-    /// 预算用尽仍有剩余 → 按 scope 独立计费，仍在排空预算内（<see cref="LayoutConvergencePolicy.DrainBudget"/>）的可重试
-    /// scope 有限次重新调度消化剩余；超限或无可重试的 scope 终态隔离（移出待重算 + 通知收敛机 Abandoned）。
+    /// 单消费者：一帧一轮 drain；同步路径（无 dispatcher）由外层循环消费"下一帧"请求。
+    /// 帧边界判定（同 scope 一帧至多执行一次）之外，本方法只区分两种「排空后仍在队列里」的键：
+    /// <list type="bullet">
+    ///   <item>本帧未取得执行位的新请求（顺延 / 执行期新注册）→ 保证下一帧消费，不做任何滞留计费；</item>
+    ///   <item>本帧执行过但仍被重新注册 → 按 work 返回的 <see cref="LayoutWorkResult.Progressed"/> 分流：
+    ///     前进 = 连锁下一步（下一帧继续）；无变化 = 同输入自喂（立即摘除）；
+    ///     失败/退避中 = 交给收敛机按滞留帧预算判定 Retry/Drop/Abandon。</item>
+    /// </list>
+    /// 两者不可混判：新请求没有「未收敛」事实，若交给 <c>ShouldRetry</c> 判定，
+    /// Converged scope 的新请求会被 Drop（旧实现），真实几何变化要等下一次 1Hz 兜底扫描才生效。
     /// </summary>
     private async Task DrainAsync()
     {
-        // 防重入：drain 进行中再触发 ScheduleDrain → 嵌套 DrainAsync 直接返回。
-        // 由外层 drain 的 DrainAllAsync `while(_latest.Count>0)` 循环吞掉执行期新注册，确保不重复消费；
-        // 同时杜绝「嵌套 drain 在重入守卫下未消费却仍执行预算/隔离」误伤健康 scope。
+        // 防重入：drain 进行中再触发 ScheduleDrain → 置 _rerunRequested，由本方法的外层循环消费（同步路径）。
         if (Interlocked.Exchange(ref _draining, 1) == 1)
             return;
 
-        // F4.5：帧内顺延的 scope（本帧已执行过）与 work 失败的 scope 都记入本 pass 集合，
-        // drain 返回后重新登记，由帧尾判定决定 顺延/终态隔离（不静默丢任务）。
-        var deferred = new List<string>();
-        var workFailed = new List<string>();
-
         try
         {
-            // 帧边界：本帧已执行账清空；跨帧滞留账保留（排空即复位）。
-            var frameStartTick = Environment.TickCount64;
-            if (_lastDrainStartTick != 0)
+            do
             {
-                var interval = frameStartTick - _lastDrainStartTick;
-                _frameIntervalMs = _frameIntervalMs <= 0 ? interval : _frameIntervalMs * 0.8 + interval * 0.2;
+                Interlocked.Exchange(ref _rerunRequested, 0);
+                await DrainFrameAsync().ConfigureAwait(true);
             }
-
-            _lastDrainStartTick = frameStartTick;
-            // 滞留帧上限按「一个表拍能容纳多少帧」推导（帧成本取实测帧间隔与实测重排耗时的较大者），不写死常量。
-            _convergence.PendingFrameBudget =
-                LayoutConvergencePolicy.DerivePendingFrameBudget(_frameIntervalMs, _maxWorkMs);
-            _convergence.BeginFrame(Interlocked.Increment(ref _frame));
-
-            await _pending.DrainAllAsync(
-                execute: (scope, entry, version) =>
-                {
-                    // 帧边界判定（替代原「同拍同一 scope 连续 16 次即中断」）：
-                    // 同帧已执行过 ⇒ 顺延到下一帧（重新登记），不 break、不计风暴、不误伤合法连锁重排。
-                    if (!_convergence.TryBeginExecution(scope))
-                    {
-                        // E-09 可数判据：同帧同 scope 的第二次执行请求只会落在这里（顺延），不会真的执行。
-                        Interlocked.Increment(ref _frameDeferrals);
-                        deferred.Add(scope);
-                        FrontEndDrivenLog.Log("LayoutScheduler_frame_deferred",
-                            new { scope, frame = _convergence.Frame, executionsThisFrame = _convergence.ExecutionsThisFrame(scope) });
-                        return Task.FromResult(true);
-                    }
-
-                    // work 的结果是值：成功/失败都走同一判定，不存在「异常被就地 try/catch 吃掉」的分支。
-                    var workStarted = Environment.TickCount64;
-                    var outcome = _work(scope);
-                    // 历史峰值缓慢衰减：帧成本不会因偶发一次慢重排永久抬高滞留上限。
-                    _maxWorkMs = Math.Max(_maxWorkMs * 0.98, Environment.TickCount64 - workStarted);
-                    if (outcome.Succeeded)
-                    {
-                        _workFailures.TryRemove(scope, out _);
-                        return Task.FromResult(true);
-                    }
-
-                    Interlocked.Increment(ref _workFailureCount);
-                    var failures = _workFailures.AddOrUpdate(scope, 1, static (_, count) => count + 1);
-                    FrontEndDrivenLog.Log("LayoutScheduler_work_failed", new
-                    {
-                        scope,
-                        error = outcome.Failure!.Message,
-                        exceptionType = outcome.Failure.GetType().Name,
-                        stack = outcome.Failure.StackTrace,
-                        attempt = failures,
-                    });
-
-                    if (failures > LayoutConvergencePolicy.DrainBudget)
-                    {
-                        // 终态隔离：可观测地摘除（不再无限重试），并通知收敛机退订触发源，避免后续重新入队空转。
-                        _isolated[scope] = 1;
-                        _pending.TryRemove(scope);
-                        _onBudgetExhausted?.Invoke(scope);
-                        FrontEndDrivenLog.Log("LayoutScheduler_scope_isolated", new
-                        {
-                            scope,
-                            failures,
-                            error = outcome.Failure.Message,
-                        });
-                        return Task.FromResult(true);
-                    }
-
-                    workFailed.Add(scope);
-                    return Task.FromResult(true);
-                },
-                // 一帧只做一轮遍历：执行期新登记的键留到下一帧（帧边界），不在同一次 drain 里反复消化。
-                maxPasses: 1);
+            while (Volatile.Read(ref _rerunRequested) != 0 && _pending.Count > 0);
         }
         finally
         {
-            // 消费阶段结束即释放守卫，使帧尾的 ScheduleDrain（同步路径）可正常再入。
             Interlocked.Exchange(ref _draining, 0);
         }
+    }
+
+    private async Task DrainFrameAsync()
+    {
+        // 本帧真正进入 work 的 scope：用于把「新请求」与「执行后仍滞留」分开（帧尾唯一判据）。
+        var executed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var executedProgress = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); // 该次执行是否让几何前进
+        var deferred = new List<string>();
+        var workFailed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 帧边界：本帧已执行账清空；跨帧滞留账保留（排空即复位）。
+        var frameStartTick = Environment.TickCount64;
+        if (_lastDrainStartTick != 0)
+        {
+            var interval = frameStartTick - _lastDrainStartTick;
+            _frameIntervalMs = _frameIntervalMs <= 0 ? interval : _frameIntervalMs * 0.8 + interval * 0.2;
+        }
+
+        _lastDrainStartTick = frameStartTick;
+        // 滞留帧上限按「一个表拍能容纳多少帧」推导（帧成本取实测帧间隔与实测重排耗时的较大者），不写死常量。
+        _convergence.PendingFrameBudget =
+            LayoutConvergencePolicy.DerivePendingFrameBudget(_frameIntervalMs, _maxWorkMs);
+        _convergence.BeginFrame(Interlocked.Increment(ref _frame));
+
+        await _pending.DrainAllAsync(
+            execute: (scope, entry, version) =>
+            {
+                // 帧边界判定（替代原「同拍同一 scope 连续 16 次即中断」）：
+                // 同帧已执行过 ⇒ 顺延到下一帧（重新登记），不 break、不计风暴、不误伤合法连锁重排。
+                if (!_convergence.TryBeginExecution(scope))
+                {
+                    // E-09 可数判据：同帧同 scope 的第二次执行请求只会落在这里（顺延），不会真的执行。
+                    Interlocked.Increment(ref _frameDeferrals);
+                    deferred.Add(scope);
+                    FrontEndDrivenLog.Log("LayoutScheduler_frame_deferred",
+                        new { scope, frame = _convergence.Frame, executionsThisFrame = _convergence.ExecutionsThisFrame(scope) });
+                    return Task.FromResult(true);
+                }
+
+                executed.Add(scope);
+
+                // work 的结果是值：成功/失败都走同一判定，不存在「异常被就地 try/catch 吃掉」的分支。
+                var workStarted = Environment.TickCount64;
+                var outcome = _work(scope);
+                // 历史峰值缓慢衰减：帧成本不会因偶发一次慢重排永久抬高滞留上限。
+                _maxWorkMs = Math.Max(_maxWorkMs * 0.98, Environment.TickCount64 - workStarted);
+                if (outcome.Succeeded)
+                {
+                    executedProgress[scope] = outcome.Progressed;
+                    _workFailures.TryRemove(scope, out _);
+                    return Task.FromResult(true);
+                }
+
+                Interlocked.Increment(ref _workFailureCount);
+                var failures = _workFailures.AddOrUpdate(scope, 1, static (_, count) => count + 1);
+                FrontEndDrivenLog.Log("LayoutScheduler_work_failed", new
+                {
+                    scope,
+                    error = outcome.Failure!.Message,
+                    exceptionType = outcome.Failure.GetType().Name,
+                    stack = outcome.Failure.StackTrace,
+                    attempt = failures,
+                });
+
+                if (failures > LayoutConvergencePolicy.DrainBudget)
+                {
+                    // 终态隔离：可观测地摘除（不再无限重试），并通知收敛机退订触发源，避免后续重新入队空转。
+                    _isolated[scope] = 1;
+                    _pending.TryRemove(scope);
+                    _onBudgetExhausted?.Invoke(scope);
+                    FrontEndDrivenLog.Log("LayoutScheduler_scope_isolated", new
+                    {
+                        scope,
+                        failures,
+                        error = outcome.Failure.Message,
+                    });
+                    return Task.FromResult(true);
+                }
+
+                workFailed.Add(scope);
+                return Task.FromResult(true);
+            },
+            // 一帧只做一轮遍历：执行期新登记的键留到下一帧（帧边界），不在同一次 drain 里反复消化。
+            maxPasses: 1);
 
         // 帧内顺延 / work 失败的 scope 重新登记：是否执行由下一帧的帧边界判定决定。
         foreach (var scope in deferred)
@@ -289,17 +358,17 @@ public sealed class LayoutScheduler
         FrontEndDrivenLog.Log("LayoutScheduler_drain_budget_exhausted",
             new { budgetKind = "drain", pendingCount = _pending.Count, frame = _convergence.Frame });
 
-        // 四态化隔离（per-scope）：预算耗尽计费按 scope 计——单条坏 scope 不再毒化全局重排。
-        // 对每个「执行 _work 后仍被重新入队、未物理收敛」的 scope：
-        //   ① 递增其独立预算耗尽计数；
-        //   ② 超过 DrainBudget → 终态隔离：通知收敛机（_onBudgetExhausted → Abandon(drain) + 退订宿主几何，
-        //      掐断后续重新入队），并移出待重算，不再重排（杜绝不可收敛 scope 无限自激）；
-        //   ③ 未超限但状态为 Blocked/Converged/Abandoned（无可重试）→ 移出待重算，不静默滞留。
-        // 预算计数仅队列整体清空时复位（见下方 final），健康 scope 收敛即复位，不积累误判。
+        // 帧尾分类（per-scope，只用可数事实，不用等待/次数阈值）：
+        //   ① 本帧未执行 = 新请求 → 下一帧必消费（它没有「未收敛」事实，不得参与 Drop/Abandon 判定）；
+        //   ② 本帧执行过且几何前进了一步（work 返回 Progressed）→ 连锁请求，下一帧继续；
+        //   ③ 本帧执行过但几何无变化（同输入重复排自己 = 自喂）→ 立即摘除，不重复重排；
+        //   ④ 已执行、失败或在退避中 → 交给收敛机按滞留帧预算判 Retry/Drop/Abandon。
         var remaining = _pending.Snapshot();
+        bool needsNextFrame = false;
         bool anyReschedulable = false;
         const string noteOnAbandon = "连续预算耗尽超上限，已终态隔离";
         const string noteOnDrop = "剩余 scope 无可重试（Blocked/Converged/Abandoned）";
+        const string noteOnNoProgress = "已执行但几何无变化，同输入重复登记（自喂），摘除";
         foreach (var (key, _, _) in remaining)
         {
             // 已由 work 失败预算终态隔离：摘除即可，不再重复通知收敛机（避免同一 scope 二次 Abandon）。
@@ -309,7 +378,21 @@ public sealed class LayoutScheduler
                 continue;
             }
 
-            bool retryable = _shouldRetry?.Invoke(key) ?? true;
+            if (!executed.Contains(key))
+            {
+                needsNextFrame = true; // 新请求：下一帧必须消费
+                continue;
+            }
+
+            if (executedProgress.TryGetValue(key, out bool progressed) && progressed
+                && !workFailed.Contains(key))
+            {
+                needsNextFrame = true; // 执行后几何前进但仍被重新登记 ⇒ 连锁下一步
+                continue;
+            }
+
+            // work 失败是显式的可重试事实，不因收敛状态（Converged）被当成"无需重算"。
+            bool retryable = workFailed.Contains(key) || (_shouldRetry?.Invoke(key) ?? true);
             var decision = _convergence.ClassifyRemaining(key, retryable);
 
             if (decision.Kind != ConvergenceDecisionKind.Retry)
@@ -325,9 +408,10 @@ public sealed class LayoutScheduler
                         pendingCount = _pending.Count,
                         consecutive = decision.Attempt,
                         budgetKind = "drain",
+                        decision = decision.Kind.ToString(),
                         note = decision.Kind == ConvergenceDecisionKind.Abandon
                             ? noteOnAbandon
-                            : noteOnDrop
+                            : executedProgress.ContainsKey(key) ? noteOnNoProgress : noteOnDrop
                     });
                 continue;
             }
@@ -341,7 +425,7 @@ public sealed class LayoutScheduler
         foreach (var (key, _, _) in _pending.Snapshot()) live.Add(key);
         _convergence.EndFrame(live);
 
-        if (anyReschedulable && _pending.Count > 0)
+        if ((needsNextFrame || anyReschedulable) && _pending.Count > 0)
             ScheduleDrain();
     }
 }

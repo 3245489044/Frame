@@ -81,6 +81,51 @@ public static class SurfaceEngineFramePump
     private const int TransientSoftLimit = 3;
     private const int TransientHardLimit = 8;
 
+    /// <summary>
+    /// B1：每拍每个「尺寸槽」允许提交的卡数。设备侧同一 (W,H,Dpi) 共用一条回读 FIFO、容量 2
+    /// （SurfaceFrameDeviceHost.SlotReadbackCapacity），一拍内 15 张同尺寸卡全提交必然满态。
+    /// 这里按槽限流并轮转，保证每张卡在有限拍内至少成功一次（成功即入缓存，环才可能断开）。
+    /// </summary>
+    private const int SlotPacePerBeat = 2;
+
+    /// <summary>B1：按尺寸槽轮转的提交游标（key → 本拍起点序号）。</summary>
+    private static readonly ConcurrentDictionary<string, int> SlotCursor = new(StringComparer.Ordinal);
+
+    /// <summary>B1：单卡路径的按槽配额窗口（key → 窗口起点 + 已提交数）；与批量路径同一额度口径。</summary>
+    private static readonly ConcurrentDictionary<string, (long Start, int Count)> SlotWindow = new(StringComparer.Ordinal);
+
+    private const int SlotWindowMs = 1000;
+
+    /// <summary>
+    /// 取本拍该尺寸槽的一个提交额度（每槽每 <see cref="SlotWindowMs"/> 最多 <see cref="SlotPacePerBeat"/> 个）。
+    /// 设备侧同尺寸共用一条容量 2 的回读 FIFO，超过额度的提交只会换来满态/未就绪。
+    /// </summary>
+    private static bool TryTakeSlotBudget(SurfaceFrameJob job)
+    {
+        var key = SlotPaceKey(job);
+        var now = Environment.TickCount64;
+        while (true)
+        {
+            if (!SlotWindow.TryGetValue(key, out var state) || now - state.Start >= SlotWindowMs)
+            {
+                if (!SlotWindow.TryGetValue(key, out state))
+                {
+                    if (SlotWindow.TryAdd(key, (now, 1))) return true;
+                    continue;
+                }
+
+                if (SlotWindow.TryUpdate(key, (now, 1), state)) return true;
+                continue;
+            }
+
+            if (state.Count >= SlotPacePerBeat) return false;
+            if (SlotWindow.TryUpdate(key, (state.Start, state.Count + 1), state)) return true;
+        }
+    }
+
+    private static string SlotPaceKey(SurfaceFrameJob job)
+        => CacheKey(job.Domain, job.Request.Width + "x" + job.Request.Height + "@" + job.Request.Dpi);
+
     private static string CacheKey(string domain, string token)
         => string.IsNullOrEmpty(domain) ? token : domain + "|" + token;
 
@@ -145,6 +190,35 @@ public static class SurfaceEngineFramePump
 
     /// <summary>活体缓存字节峰值（累计，<see cref="ClearCache"/> 重置）。</summary>
     public static long PeakCacheBytes => Interlocked.Read(ref _peakCacheBytes);
+
+    /// <summary>缓存账心跳周期（毫秒）。</summary>
+    private const int CacheBeatIntervalMs = 5000;
+
+    private static long _lastCacheBeatMs;
+
+    /// <summary>
+    /// 缓存账心跳（上述计数的唯一读点）：最多每 5 s 落一行，字节预算是否生效可直接从日志复算。
+    /// <para>没有这一行时，<see cref="CacheBytes"/> 等只是「写给自己看」的静态属性。</para>
+    /// </summary>
+    private static void ReportCacheHeartbeat(ISurfaceEventLog? log)
+    {
+        if (log is null) return;
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastCacheBeatMs) < CacheBeatIntervalMs) return;
+        Interlocked.Exchange(ref _lastCacheBeatMs, now);
+        log.Write("surface.frame.cache", new
+        {
+            requests = Volatile.Read(ref _renderRequests),
+            hits = Volatile.Read(ref _cacheHits),
+            count = CacheCount,
+            bytes = CacheBytes,
+            retiredBytes = RetiredBytes,
+            evictions = CacheEvictions,
+            rejections = CacheRejections,
+            peakBytes = PeakCacheBytes,
+            pairRejections = PairRejections,
+        });
+    }
 
     /// <summary>一张 32bpp 位图的常驻字节（32bppPArgb、按宽×高×4）。</summary>
     private static long BytesOf(Bitmap bitmap) => (long)bitmap.Width * bitmap.Height * 4;
@@ -306,6 +380,7 @@ public static class SurfaceEngineFramePump
     private static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
     {
+        ReportCacheHeartbeat(log);
         if (port is null)
         {
             LastReason = "port-missing";
@@ -339,6 +414,13 @@ public static class SurfaceEngineFramePump
 
         // 可用性/退避不在这里判断：唯一真源是引擎自报的 usable/nextRetryMs（端口按它闸门）。
 
+        // B1：单卡路径也按尺寸槽限流（与批量路径同额度），否则逐卡合成时同尺寸 15 张仍会一拍全提交。
+        if (!TryTakeSlotBudget(job))
+        {
+            LastReason = "slot-paced";
+            return null;
+        }
+
         Interlocked.Increment(ref _renderRequests);
         if (!port.TryRender(job.Request, out var frame, out var reason) || frame is null || !frame.HasPixels)
         {
@@ -360,6 +442,8 @@ public static class SurfaceEngineFramePump
                         LogDegraded(log, "transient-degraded:" + LastReason, contentToken);
                         return null;
                     default:
+                        // B1：与批量路径同口径——硬失败也必须进冷却，否则「每拍重做全尺寸渲染」无出口。
+                        DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
                         LogDegraded(log, LastReason, contentToken);
                         return null;
                 }
@@ -419,6 +503,7 @@ public static class SurfaceEngineFramePump
         var results = new Bitmap?[count];
         reasons = new string[count];
         if (count == 0) return results;
+        ReportCacheHeartbeat(log);
         if (port is null)
         {
             for (var i = 0; i < count; i++) reasons[i] = "port-missing";
@@ -428,6 +513,18 @@ public static class SurfaceEngineFramePump
 
         var pending = new List<(int Index, SurfaceFrameJob Job)>(count);
         var requests = new List<EngineSurfaceRequest>(count);
+
+        // B1 预扫：按尺寸槽统计本批卡数，供轮转限流使用（缓存命中不占额度）。
+        var slotCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < count; i++)
+        {
+            if (jobs![i] is not { } probe) continue;
+            var paceKey = SlotPaceKey(probe);
+            slotCounts[paceKey] = (slotCounts.TryGetValue(paceKey, out var seen) ? seen : 0) + 1;
+        }
+
+        var slotSeen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var slotTaken = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < count; i++)
         {
             var job = jobs![i];
@@ -454,8 +551,32 @@ public static class SurfaceEngineFramePump
                 }
             }
 
+            // B1 限流：同一尺寸槽一拍最多提交 SlotPacePerBeat 张，按游标轮转；
+            // 未获额度的卡本拍不跨边界（返回 null 由调用方走回退载体），下一拍优先。
+            var paceKey = SlotPaceKey(job);
+            var group = slotCounts.TryGetValue(paceKey, out var groupSize) ? groupSize : 1;
+            var cursor = SlotCursor.TryGetValue(paceKey, out var cursorRaw) && group > 0 ? cursorRaw % group : 0;
+            var ordinal = slotSeen.TryGetValue(paceKey, out var ordinalRaw) ? ordinalRaw : 0;
+            slotSeen[paceKey] = ordinal + 1;
+            if (group > 0 && (ordinal - cursor + group) % group >= SlotPacePerBeat
+                || !TryTakeSlotBudget(job))
+            {
+                reasons[i] = "slot-paced";
+                continue;
+            }
+
+            slotTaken[paceKey] = (slotTaken.TryGetValue(paceKey, out var taken) ? taken : 0) + 1;
             pending.Add((i, job));
             requests.Add(job.Request);
+        }
+
+        // 游标推进：下一拍从下一组卡开始，避免固定顺序让后面的卡永远轮不到。
+        foreach (var pair in slotTaken)
+        {
+            var groupSize = slotCounts.TryGetValue(pair.Key, out var size) ? size : 1;
+            if (groupSize <= 0) continue;
+            var next = (SlotCursor.TryGetValue(pair.Key, out var current) ? current : 0) + SlotPacePerBeat;
+            SlotCursor[pair.Key] = next % groupSize;
         }
 
         if (pending.Count == 0) return results;
@@ -497,6 +618,9 @@ public static class SurfaceEngineFramePump
                             LogDegraded(log, reasons[index], job.ContentToken);
                             break;
                         default:
+                            // B1：硬失败也进冷却。旧行为只记一条降级就返回，下一拍立刻重新提交全尺寸渲染，
+                            // 「成功才入缓存 ⇒ 永不命中 ⇒ 每拍重做」这个环因此没有出口（见 02-渲染效率与调用链 §0）。
+                            DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
                             LogDegraded(log, failure, job.ContentToken);
                             break;
                     }

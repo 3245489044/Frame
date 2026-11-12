@@ -1,11 +1,11 @@
-﻿# 门禁索引（生成产物，禁手改）
+# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（141 件）
+## Agent（146 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -111,6 +111,11 @@
 | `ShareMessagingBoundary` | fast | 0 | Boundary | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-ShareMessagingBoundary.ps1` |
 | `SignalDeclaration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-SignalDeclaration.ps1` |
 | `SignalTraceSchema` | fast | 0 | Observability | Closure | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-SignalTraceSchema.ps1` |
+| `StateMachineDefinition` | fast | 0 | Runtime | Declaration | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineDefinition.ps1` |
+| `StateMachineSingleWriter` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineSingleWriter.ps1` |
+| `StateMachineTerminalOrder` | fast | 0 | Runtime | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineTerminalOrder.ps1` |
+| `StateSnapshotContract` | fast | 0 | Runtime | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateSnapshotContract.ps1` |
+| `StateVocabularySingleSource` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateVocabularySingleSource.ps1` |
 | `SubprocessEncoding` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-SubprocessEncoding.ps1` |
 | `SurfaceAssets` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-SurfaceAssets.ps1` |
 | `SurfaceCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-SurfaceCoverage.ps1` |
@@ -418,7 +423,7 @@
 | `SpecPortLedger` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecPortLedger.ps1` |
 | `SpecToolingContract` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecToolingContract.ps1` |
 
-## TestLayout（8 件）
+## TestLayout（9 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -428,6 +433,7 @@
 | `TestLayoutOverride` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestLayoutOverride.ps1` |
 | `TestNamingVariant` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestNamingVariant.ps1` |
 | `TestPathMirror` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestPathMirror.ps1` |
+| `TestProductFreshness` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestProductFreshness.ps1` |
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 

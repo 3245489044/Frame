@@ -34,8 +34,12 @@ public static class LayoutConvergenceReport
     /// <param name="entities">
     /// 显式工作集（脏块）。非 null 时只报告该集合（零全局枚举）；null = 旧语义（全局枚举比例布局实体）。
     /// </param>
+    /// <param name="emit">
+    /// false = 只计算并返回结论、不落日志。用于「先取样、后后置上报」：收敛结论必须在
+    /// Recalculate → Project 全部结束后才有意义（投影前实体尚无 ComputedLayout，必然 missing=全部）。
+    /// </param>
     public static LayoutConvergenceResult Report(
-        EntityManager entityManager, string? scope = null, IReadOnlyList<Entity>? entities = null)
+        EntityManager entityManager, string? scope = null, IReadOnlyList<Entity>? entities = null, bool emit = true)
     {
         var problems = new List<string>();
         int total = 0, valid = 0, zeroSized = 0, missing = 0;
@@ -98,6 +102,9 @@ public static class LayoutConvergenceReport
         var result = new LayoutConvergenceResult(total, valid, zeroSized, missing, problems);
         // 空串同样是「全量/未限定」：`?? "(all)"` 对 "" 不生效，日志会打印出 scope=,（本仓库日志实测）。
         var scopeText = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+
+        if (!emit)
+            return result;
 
         if (result.IsConverged)
         {

@@ -1001,10 +1001,7 @@ public static class ChunkVisibility
             var bounds = coord.Bounds(chunkSize);
             visibleChunks.Add(coord);
             visibleBounds.Add(bounds);
-            visibleCenters.Add(new Vec3(
-                (bounds.MinX + bounds.MaxX) * 0.5f,
-                (bounds.MinY + bounds.MaxY) * 0.5f,
-                (bounds.MinZ + bounds.MaxZ) * 0.5f));
+            visibleCenters.Add(bounds.Center);
         }
 
         collectClock.End();

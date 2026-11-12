@@ -681,6 +681,10 @@ function Write-GateSkip {
     门名（用于 PASS 行）。
 .PARAMETER ReportOnly
     报告模式提示语（有违规且非 -Check 时附加）。
+.PARAMETER Repro
+    复现命令（门禁输出纪律：结论必须可复现；缺省不打印）。
+.PARAMETER Artifact
+    结论产物路径（门禁输出纪律：结论必须附产物；缺省不打印）。
 #>
 function Write-GateVerdict {
     param(
@@ -694,7 +698,10 @@ function Write-GateVerdict {
         [switch]$EmitActual,
         [System.Collections.IDictionary]$Actual,
         # 门内保留的修复口径 / 判据摘要（统一文案出口，避免各门各写一套头尾）
-        [string]$Hint = ''
+        [string]$Hint = '',
+        # 门禁输出纪律（04-门禁与测试基础设施 §4）：结论必须带可复现命令 + 产物路径，口径说法才可复核。
+        [string]$Repro = '',
+        [string]$Artifact = ''
     )
     $v = if ($null -eq $Violations) { @() } else { @($Violations) }
     $count = $v.Count
@@ -714,9 +721,15 @@ function Write-GateVerdict {
             passed     = ($count -eq 0)
             violations = @($v)
             actual     = $actualTable
+            repro      = $Repro
+            artifact   = $Artifact
         } | ConvertTo-Json -Depth 8 -Compress
         exit $exit
     }
+
+    # 证据行先于裁决行：即便 -Json 之外的消费方只截取尾部，裁决与证据仍相邻。
+    if ($Repro)    { Write-Host "  [EVIDENCE] repro: $Repro" -ForegroundColor DarkGray }
+    if ($Artifact) { Write-Host "  [EVIDENCE] artifact: $Artifact" -ForegroundColor DarkGray }
 
     if ($count -eq 0) {
         Write-Host ""

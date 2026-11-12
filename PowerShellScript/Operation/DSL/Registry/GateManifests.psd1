@@ -1645,6 +1645,14 @@
         Note   = 'FA4 例外有效性：Kind ∈ {Edge,Waiver}（Edge: From(tst)/To(src) 存在且 Applied=true；Waiver: Scope ∈ 能力集且 Target 存在）；Origin ∈ 能力集，Debt 必带 Owner+DueWhen；Granularity 无判据消费 ⇒ 仅 attest 形状'
     }
 
+    TestProductFreshness = @{
+        Domain = 'TestLayout'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'FA7 跑前新鲜度（治 §9 假阴性陷阱）：产品工程最新源 mtime ≤ 权威 dll mtime（F1）、staged 副本与权威 (mtime,length) 相等（F2）、权威 dll 必须有同名源工程（F3）、ShaderDecl 工具不旧于其源（F4）、测试构建框架 props/targets 必须 XML 合法（F5，治「注释里 -- 让整树无法求值」）；GameEditor.GlassSpike 显式排除（孤儿工程，不计入验收）；产物 = Data\Tests\gate\TestProductFreshness\latest.json'
+    }
+
     PsCapabilityFileOnly = @{
         Domain = 'Meta'
         Args   = @{ Check = $true }

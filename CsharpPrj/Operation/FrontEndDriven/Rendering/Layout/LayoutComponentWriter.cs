@@ -6,6 +6,7 @@ using ECS.Bridge;
 using ECS.Core;
 using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.ECS.Components;
+using FrontEndDriven.WinForms.Paint;
 using TConfig.ECS.Components;
 
 namespace FrontEndDriven.ControlRender.Layout;
@@ -66,10 +67,12 @@ internal static class LayoutComponentWriter
         }
 
         var padding = control.Padding;
-        left += padding.Left;
-        top += padding.Top;
-        right += padding.Right;
-        bottom += padding.Bottom;
+        // 装饰内衬与 Padding 同点扣减：装饰边界是布局的唯一输入（换算只在 SurfaceDecorMetrics，渲染期不再补偿）。
+        var decoration = SurfaceDecorMetrics.LayoutInsetPx(control);
+        left += padding.Left + decoration;
+        top += padding.Top + decoration;
+        right += padding.Right + decoration;
+        bottom += padding.Bottom + decoration;
     }
 
     /// <summary>ComputedLayout 唯一写入点（布局结算真源；尺寸回流同点写入）。</summary>

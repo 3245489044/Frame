@@ -78,6 +78,13 @@ public static class LayoutConvergencePolicy
     /// <summary>兜底扫描间隔（毫秒，Step2）：主回路（Resize/Move）之外的周期性值差扫描频率。</summary>
     public const int GeometrySweepIntervalMs = 1000;
 
+    /// <summary>
+    /// 单个调度工作项内部允许的重排轮数上限（不是投影趟数，`MaxProjectionPasses` 仍管趟）。
+    /// 第 1 轮 = 正常重算+投影；第 2 轮只在「投影期发生基准回流」或「宿主几何在重排期漂移」时执行，
+    /// 使一次外部信号只产生一次 Reflow（一次应用、一次重绘），而不是再排一次调度。
+    /// </summary>
+    public const int MaxReflowRounds = 2;
+
     /// <summary>下一次退避（attempt 为 0-based：0→1, 1→2, 2→4）；超出预算返回 null。</summary>
     public static int? NextBackoff(int attempt)
         => attempt >= 0 && attempt < RetryBackoff.Length ? RetryBackoff[attempt] : null;

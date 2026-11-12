@@ -86,6 +86,31 @@ public readonly record struct SurfaceFaceGeometry(
     }
 
     /// <summary>
+    /// 材质层栈 → 单边**向内**装饰厚度（像素）：取描边 / 内阴影 / 高光环的厚度最大值。
+    /// <para>三者画在同一条边带上（都从卡边界向内延伸），故取最大值而不是相加；该值就是内容框
+    /// 相对卡矩形至少要让出的距离，否则子控件不透明底会把装饰压住（**正算唯一实现**）。</para>
+    /// </summary>
+    /// <param name="material">已解析材质（可空 ⇒ 0）。</param>
+    /// <param name="scale">DIP → 像素。</param>
+    public static int ComputeInsetPx(ResolvedMaterial? material, float scale)
+    {
+        if (material is null || scale <= 0f) return 0;
+
+        var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
+        var thickness = 0f;
+        for (var i = 0; i < specs.Count; i++)
+        {
+            var spec = specs[i];
+            if (spec.Kind is not (LayerPrimitive.Stroke or LayerPrimitive.InnerShadow or LayerPrimitive.Specular))
+                continue;
+
+            if (spec.Width > thickness) thickness = spec.Width;
+        }
+
+        return thickness <= 0f ? 0 : (int)Math.Ceiling(thickness * scale);
+    }
+
+    /// <summary>
     /// 面尺寸 + 卡尺寸 → 单边外扩（**唯一反推实现**；整数像素形态，逐轴截断）。
     /// <para>反推只用于「只拿到位图与控件尺寸」的载体侧（贴图/外阴影带/飞行层）；有材质时一律用正算。</para>
     /// </summary>

@@ -203,7 +203,6 @@ public sealed class LayoutSubsystem : IDisposable
         EventHandler handler = new((_, _) => OnHostGeometryChange(scope, host));
         host.Resize += handler;
         host.Move += handler;
-        host.Resize += (_, _) => Diag($"resize scope={scope} host={host.Name} type={host.GetType().Name} client={host.ClientSize.Width}x{host.ClientSize.Height}");
         _tracked[scope] = new Tracked(host, handler);
 
         // 挂载就绪信号（RenderMountStage 在挂载完成后调用本方法）：重置该 scope 的收敛状态，
@@ -273,7 +272,6 @@ public sealed class LayoutSubsystem : IDisposable
     private void OnHostGeometryChange(string scope, Control host, bool quiet = false)
     {
         if (_disposed) return;
-        Diag($"geometry scope={scope} quiet={quiet} projecting={_projecting} client={host.ClientSize.Width}x{host.ClientSize.Height}");
 
         if (host.IsDisposed || host.Disposing)
         {
@@ -302,7 +300,7 @@ public sealed class LayoutSubsystem : IDisposable
                     scope,
                     hostClient = $"{suppressed.Width}x{suppressed.Height}",
                     cachedBefore = suppressedCached.IsValid ? suppressedCached.ToString() : "<none>",
-                    cachedAfter = suppressedCached.IsValid ? suppressedCached.ToString() : "<none>",
+                    cachedAfter = suppressed.ToString(),
                     changed = suppressedChanged,
                     quiet,
                     suppressed = true,
@@ -338,7 +336,7 @@ public sealed class LayoutSubsystem : IDisposable
                     scope,
                     hostClient = $"{current.Width}x{current.Height}",
                     cachedBefore = last.IsValid ? last.ToString() : "<none>",
-                    cachedAfter = last.IsValid ? last.ToString() : "<none>",
+                    cachedAfter = current.ToString(),
                     changed = geometryChanged,
                     quiet,
                     suppressed = false,
@@ -407,15 +405,19 @@ public sealed class LayoutSubsystem : IDisposable
     ///   Retrying（宿主已挂载但基准瞬态 0x0）→ 真实时间窗退避（1s/2s/4s），窗口内 Deferred 不耗预算；
     ///   Abandoned（退避预算耗尽）→ 明确放弃并告警；有效几何变化/重新挂载/有效重排请求可自愈。
     /// </summary>
-    private void Reflow(string scope)
+    /// <returns>
+    /// true = 本次执行让基准/几何前进了一步（缓存推进、基准回流、宿主几何漂移三者之一）；
+    /// false = 执行完毕但几何无任何变化（含 Blocked/Retrying 与两轮收敛）。
+    /// 调度器只用这个可数事实判断「执行后仍重新登记」是连锁前进还是自喂重复，不用等待或次数阈值。
+    /// </returns>
+    private bool Reflow(string scope)
     {
-        if (_disposed) return;
-        if (string.IsNullOrWhiteSpace(scope)) return;
-        if (IsAbandoned(scope)) return; // 终态隔离兜底：即便被直接调用也不重排
+        if (_disposed) return false;
+        if (string.IsNullOrWhiteSpace(scope)) return false;
+        if (IsAbandoned(scope)) return false; // 终态隔离兜底：即便被直接调用也不重排
 
         // ① 宿主就绪门控（不依赖重流依赖，测试态也执行，短路后无更多动作）
         var readiness = ClassifyReadiness(scope);
-        Diag($"reflow scope={scope} readiness={readiness} host={ResolveHostControl(scope)?.ClientSize}");
         switch (readiness)
         {
             case LayoutHostReadiness.Blocked:
@@ -432,7 +434,7 @@ public sealed class LayoutSubsystem : IDisposable
                 });
                 FrontEndDrivenLog.Log("LayoutSubsystem_convergence_blocked",
                     new { scope, note = "宿主未挂载/Form，等待挂载信号，不重排不空转" });
-                return;
+                return false;
             case LayoutHostReadiness.Retrying:
                 switch (TryAdvanceRetry(scope))
                 {
@@ -447,12 +449,12 @@ public sealed class LayoutSubsystem : IDisposable
                             executed = "deferred",
                             updated = 0,
                         });
-                        return; // 退避窗口内：静默等待，不重排、不消耗预算
+                        return false; // 退避窗口内：静默等待，不重排、不消耗预算
                     case RetryAdvance.Exhausted:
                         // 退避预算耗尽 → 统一 Abandon 入口（budgetKind=reflow；不误退订宿主）
                         Abandon(scope, "宿主/基准连续未就绪，退避预算耗尽，明确放弃（有效几何或重新挂载可自愈）",
                             budgetKind: "reflow", detach: false);
-                        return;
+                        return false;
                     default:
                         SetConvergenceState(scope, LayoutConvergenceState.Retrying);
                         FrontEndDrivenLog.Log("LayoutSubsystem_convergence_retrying",
@@ -469,7 +471,7 @@ public sealed class LayoutSubsystem : IDisposable
             // Retrying 已在上方推进退避，不得被覆写为 Converged。
             if (readiness == LayoutHostReadiness.Ready)
                 SetConvergenceState(scope, LayoutConvergenceState.Converged);
-            return;
+            return false;
         }
 
         // 一次性诊断（首渲回归取证 D2）：记录 ResolveBasis 前后的宿主几何，用于区分
@@ -480,7 +482,6 @@ public sealed class LayoutSubsystem : IDisposable
             : null;
 
         _hostBasisSystem.ResolveBasis(scope); // 更新基准（若宿主变化则同步，幂等）
-        Diag($"resolved scope={scope} basisAfter={(hostForGeometry is { IsDisposed: false, Disposing: false } h2 ? HostBasisSystem.TryBuildGeometrySnapshot(h2)?.ToString() : "n/a")}");
 
         var basisUsed = hostForGeometry is { IsDisposed: false, Disposing: false }
             ? HostBasisSystem.TryBuildGeometrySnapshot(hostForGeometry)
@@ -504,47 +505,110 @@ public sealed class LayoutSubsystem : IDisposable
             });
         }
 
-        // Tab 可达成显示区 = ContainerSizeComponent 内容框（唯一写入点已扣 DisplayRectangle 偏移 + 非客户区边框）：
-        // 本处不预读缓存。宿主 Resize 时嵌套 TabControl 尚未被 WinForms 布局引擎重新布局，
-        // 但内容框随父几何同趟重算下发（inset 相对稳定），且 TabControl 自身 Resize 会再触发一次 reflow 自愈。
-        _layoutSystem.RecalculateScope(scope, LayoutEntrySource.GeometrySubsystem);
+        // 投影窗口唯一：一次 Reflow 最多两轮（基准回流 / 宿主几何漂移各需一轮消费），
+        // 但 SuspendLayout/ResumeLayout(true) 与几何回声抑制只做一次 —— 一次重排、一次应用、一次重绘。
+        int updated = 0;
+        int rounds = 0;
+        bool basisFeedback = false;
+        bool geometryMoved = false;
+        GeometrySnapshot? committed = basisUsed;
+        var projectionHost = hostForGeometry is { IsDisposed: false, Disposing: false } ? hostForGeometry : null;
+        bool suspended = projectionHost != null;
 
-        int updated = Project(scope);
-        Diag($"projected scope={scope} updated={updated}");
-
-        // 投影期若发生「物理尺寸 → ECS 基准」回流，则本轮重算用的是旧基准：
-        // 必须追加一轮重算（新增脏由子实体与解析基准比较自然得出），否则脱钩修正要等到下一次外部几何信号。
-        bool basisFeedback = _projector?.RequiresReflowAfterProjection ?? false;
-
-        // 契约③·缓存只在重排成功后推进，且不得被「投影期几何漂移」冒名顶替：
-        // basisUsed = 本次重算实际采用的基准；settled = 投影结束后的宿主几何。
-        // 若 settled != basisUsed，本轮 ECS 结果基于旧基准 → 提交 basisUsed 并立即排下一轮，
-        // 绝不把未参与重算的新几何写进缓存（否则值差门控从此判「未变化」，变化永久丢失）。
-        var settled = ReadHostGeometry(scope);
-        bool geometryMovedDuringReflow = basisUsed is { IsValid: true } used
-            && settled is { IsValid: true } after && after.Changed(in used);
-
-        var committed = geometryMovedDuringReflow ? basisUsed : settled;
-        AdvanceGeometryCache(scope, committed);
-
-        if (geometryMovedDuringReflow)
+        Interlocked.Increment(ref _projecting);
+        Interlocked.Increment(ref s_projecting);
+        try
         {
-            _deferredScopes.TryRemove(scope, out _);
-            FrontEndDrivenLog.Log("LayoutSubsystem_geometry_deferred_next_round", new
+            if (suspended)
+                projectionHost!.SuspendLayout();
+
+            try
             {
-                scope,
-                used = basisUsed?.ToString() ?? "invalid",
-                settled = settled?.ToString() ?? "invalid",
-                updated,
-            });
-            _scheduler?.Schedule(scope);
+                for (; rounds < LayoutConvergencePolicy.MaxReflowRounds; rounds++)
+                {
+                    // 第 2 轮以「上一轮投影后的最新宿主几何」为基准：回流写回/漂移只在本工作项内消费，
+                    // 不再回调度器排下一轮（旧实现即此：一次外部信号 = 两次 Reflow = 两次全窗原生布局）。
+                    if (rounds > 0)
+                        _hostBasisSystem.ResolveBasis(scope);
+
+                    var roundBasis = ReadHostGeometry(scope) ?? basisUsed;
+
+                    // Tab 可达成显示区 = ContainerSizeComponent 内容框（唯一写入点已扣 DisplayRectangle 偏移 + 非客户区边框）：
+                    // 本处不预读缓存。宿主 Resize 时嵌套 TabControl 尚未被 WinForms 布局引擎重新布局，
+                    // 但内容框随父几何同趟重算下发（inset 相对稳定），且 TabControl 自身 Resize 会再触发一次 reflow 自愈。
+                    _layoutSystem.RecalculateScope(scope, LayoutEntrySource.GeometrySubsystem);
+
+                    var roundUpdated = _projector!.ProjectScope(scope);
+                    updated += roundUpdated;
+                    if (roundUpdated == 0)
+                        TraceZeroYieldProjection(scope, rounds, basisFeedback);
+
+                    // 投影期的两类「基准已变」事实：物理基准回流（改 ECS 基准）与宿主几何漂移（改物理基准）。
+                    basisFeedback = _projector.RequiresReflowAfterProjection;
+                    var settledRound = ReadHostGeometry(scope);
+                    geometryMoved = roundBasis is { IsValid: true } used
+                        && settledRound is { IsValid: true } after && after.Changed(in used);
+                    committed = geometryMoved ? roundBasis : settledRound;
+
+                    if (!basisFeedback && !geometryMoved)
+                        break;
+
+                    if (rounds + 1 >= LayoutConvergencePolicy.MaxReflowRounds)
+                    {
+                        // 两轮用尽仍未收敛：提交最后一轮采用的基准并显式告警，不再自我排下一轮；
+                        // 同一输入不重复重排（下一次真实几何变化或 1Hz 扫描才重新评估）。
+                        FrontEndDrivenLog.Log("LayoutSubsystem_reflow_unconverged", new
+                        {
+                            scope,
+                            rounds = rounds + 1,
+                            basisFeedback,
+                            geometryMoved,
+                            used = roundBasis?.ToString() ?? "invalid",
+                            settled = settledRound?.ToString() ?? "invalid",
+                            updated,
+                        });
+                        break;
+                    }
+
+                    FrontEndDrivenLog.Log("LayoutSubsystem_geometry_deferred_next_round", new
+                    {
+                        scope,
+                        used = roundBasis?.ToString() ?? "invalid",
+                        settled = settledRound?.ToString() ?? "invalid",
+                        updated,
+                    });
+                }
+            }
+            finally
+            {
+                // 必须与 SuspendLayout 成对：投影抛异常（控件已释放 / SetBounds 非法值 / 并行销毁容器）
+                // 时若跳过 ResumeLayout，宿主将永久挂起布局，其后 Dock/Anchor 全部停止响应。
+                if (suspended)
+                {
+                    try { projectionHost!.ResumeLayout(true); } // true = 一次到位；仍处于 _projecting → 回声被抑制
+                    catch { /* 宿主已释放：布局状态已无意义 */ }
+                }
+            }
         }
+        finally
+        {
+            Interlocked.Decrement(ref _projecting);
+            Interlocked.Decrement(ref s_projecting);
+        }
+
+        // 契约③·缓存只在重排成功后推进，且只推进一次：提交「最后一轮重算实际采用（或已结算）」的几何，
+        // 绝不把未参与重算的新几何写进缓存（否则值差门控从此判「未变化」，变化永久丢失）。
+        bool cacheAdvanced = AdvanceGeometryCache(scope, committed);
+
+        // 收敛报告后置（唯一上报点）：两轮 Recalculate → Project 全部结束后再断言，
+        // 避免「投影前实体尚无 ComputedLayout」把正常首渲报成 missing=全部。
+        _layoutSystem.FlushConvergenceReport(scope);
 
         // 其它 scope 在本次投影窗口内被抑制的几何变化同样不得丢失：
         // 投影全部结束后立即用「最新宿主快照 vs 已提交缓存」重判一次（复用同一门控，无第二套判定）。
         DrainDeferredGeometry();
 
-        if (basisUsed is { IsValid: true } usedBasis && settled is { IsValid: true } settledBasis
+        if (basisUsed is { IsValid: true } usedBasis && committed is { IsValid: true } settledBasis
             && (usedBasis.Width != settledBasis.Width || usedBasis.Height != settledBasis.Height
                 || usedBasis.OriginX != settledBasis.OriginX || usedBasis.OriginY != settledBasis.OriginY
                 || usedBasis.DeviceDpi != settledBasis.DeviceDpi))
@@ -562,7 +626,7 @@ public sealed class LayoutSubsystem : IDisposable
                 ? "null"
                 : $"{hostForGeometry.ClientSize.Width}x{hostForGeometry.ClientSize.Height}",
             basisBefore = basisBeforeResolve?.ToString() ?? "invalid",
-            basisAfter = basisUsed?.ToString() ?? "invalid",
+            basisAfter = committed?.ToString() ?? "invalid",
             executed = "ran",
             updated,
         });
@@ -573,11 +637,9 @@ public sealed class LayoutSubsystem : IDisposable
         else
             FrontEndDrivenLog.Log("LayoutSubsystem_reflow", new { scope, updated });
 
-        if (basisFeedback)
-        {
-            FrontEndDrivenLog.Log("LayoutSubsystem_basis_feedback_rescheduled", new { scope, updated });
-            _scheduler?.Schedule(scope);
-        }
+        // 可数进展判据：缓存推进 / 基准回流 / 宿主几何漂移 —— 三者之一才算「前进了一步」。
+        // updated>0 不算进展（TabPage 等原生托管控件的写入会被 WinForms 拒绝，每趟都 changed 但几何没变）。
+        return cacheAdvanced || geometryMoved || basisFeedback;
     }
 
     /// <summary>
@@ -597,13 +659,17 @@ public sealed class LayoutSubsystem : IDisposable
     /// 契约③唯一推进点：只有「本次几何确实参与了成功重算」才写缓存（唯一调用点在 Reflow 成功路径）。
     /// 负向用例（Blocked 重排不得推进）由 <see cref="CacheAdvanceCount"/> 为 0 断言，不再另设恒 0 计数器。
     /// </summary>
-    private void AdvanceGeometryCache(string scope, GeometrySnapshot? snapshot)
+    /// <returns>true = 提交值与上次缓存不同（几何确实前进）；false = 无效快照或与原值相同。</returns>
+    private bool AdvanceGeometryCache(string scope, GeometrySnapshot? snapshot)
     {
         if (snapshot is not { IsValid: true } s)
-            return;
+            return false;
 
+        bool changed = !_lastGeometry.TryGetValue(scope, out var previous) || previous.Changed(in s);
         _lastGeometry[scope] = s;
-        Interlocked.Increment(ref _cacheAdvanceCount);
+        if (changed)
+            Interlocked.Increment(ref _cacheAdvanceCount);
+        return changed;
     }
 
     /// <summary>
@@ -635,21 +701,6 @@ public sealed class LayoutSubsystem : IDisposable
 
     /// <summary>取证：待消费的投影期抑制信号数。</summary>
     internal int DeferredScopeCount => _deferredScopes.Count;
-
-    // [DIAG-O1] 临时诊断（定位完成后必须删除）
-    private static void Diag(string message)
-    {
-        try
-        {
-            System.IO.File.AppendAllText(
-                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fde_layout_diag.log"),
-                $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
-        }
-        catch
-        {
-            // 诊断失败不影响布局
-        }
-    }
 
     /// <summary>取证：缓存成功推进次数（Blocked 重排后必须保持 0）。</summary>
     internal long CacheAdvanceCount => Interlocked.Read(ref _cacheAdvanceCount);
@@ -761,6 +812,23 @@ public sealed class LayoutSubsystem : IDisposable
         FrontEndDrivenLog.Log("LayoutSubsystem_convergence_revived", new { scope, reason });
     }
 
+    /// <summary>
+    /// 0 产出投影取证（B0-6）：只对 <c>totalChanged==0</c> 的一轮打一行，用于确认第二次投影来自
+    /// 「Reflow 收敛循环的第 2 轮」而不是另一个调用方；<paramref name="caller"/> 由编译器填入本方法的调用方名。
+    /// </summary>
+    private void TraceZeroYieldProjection(string scope, int rounds, bool basisFeedback,
+        [System.Runtime.CompilerServices.CallerMemberName] string? caller = null)
+    {
+        if (!LogEmissionGate.ShouldEmit($"fde:LayoutSubsystem_zero_yield_projection|{scope}", 5000)) return;
+        FrontEndDrivenLog.Log("LayoutSubsystem_zero_yield_projection", new
+        {
+            scope,
+            caller,
+            round = rounds + 1,
+            basisFeedback,
+        });
+    }
+
     /// <summary>放弃诊断：把「为什么判定未就绪」变成结构事实（宿主/客户区/父客户区/attempt）。</summary>
     private object BuildAbandonDiagnostics(string scope, string note, string budgetKind)
     {
@@ -779,57 +847,8 @@ public sealed class LayoutSubsystem : IDisposable
     }
 
     /// <summary>
-    /// 仅 Bounds 差异投影（重入守卫包裹），返回变更实体数。
-    /// 批量 SetBounds 以宿主 SuspendLayout/ResumeLayout(true) 包裹——抑制投影自身 SetBounds
-    /// 触发的宿主/子容器 Resize 自触发（治「Reflow → Project → Resize → 再 Reflow」反馈回路），
-    /// ResumeLayout(true) 使挂起布局一次性到位。
-    /// Pillar B·settle 窗口：`_projecting` 从 SuspendLayout 前起、到 ResumeLayout(true) 执行完毕止，
-    /// 使延迟布局引擎（Dock/Anchor 二次调整）同步触发的 Resize/Move 几何事件也处于守卫内而被抑制入队——
-    /// 消除「延迟布局在 _projecting 归 0 后才执行 → 自写回事件逃逸守卫 → 重新入队」的振荡通道。
-    /// </summary>
-    private int Project(string scope)
-    {
-        if (_projector == null)
-            return 0;
-
-        var host = ResolveHostControl(scope);
-        bool suspended = host != null && !host.IsDisposed && !host.Disposing;
-
-        Interlocked.Increment(ref _projecting);
-        // 刷新侧共用同一判据（E-02）：投影写回的 SetBounds 也会触发控件几何事件，
-        // 刷新层据此把逐事件标脏合并成投影结束后的尾随一次，而不是按控件数各标一次。
-        Interlocked.Increment(ref s_projecting);
-        try
-        {
-            if (suspended)
-                host!.SuspendLayout();
-
-            try
-            {
-                return _projector.ProjectScope(scope);
-            }
-            finally
-            {
-                // 必须与 SuspendLayout 成对：ProjectScope 抛异常（控件已释放 / SetBounds 非法值 / 并行销毁容器）
-                // 时若跳过 ResumeLayout，宿主将永久挂起布局，其后 Dock/Anchor 全部停止响应直到进程重启。
-                // ResumeLayout 自身失败（宿主已销毁）不得掩盖投影原始异常。
-                if (suspended)
-                {
-                    try { host!.ResumeLayout(true); } // true = 立即执行挂起的布局（一次性到位）；仍处于 _projecting → 事件被抑制
-                    catch { /* 宿主已释放：布局状态已无意义，保留投影原始异常 */ }
-                }
-            }
-        }
-        finally
-        {
-            Interlocked.Decrement(ref _projecting);
-            Interlocked.Decrement(ref s_projecting);
-        }
-    }
-
-    /// <summary>
     /// 是否处于投影窗口（进程级只读判据；刷新侧据此区分「布局自写回声」与「外部真实变更」）。
-    /// <para>与实例 <c>_projecting</c> 同源递增/递减：只在 <see cref="Project"/> 的进入/退出各改一次。</para>
+    /// <para>与实例 <c>_projecting</c> 同源递增/递减：只在 <c>Reflow</c> 的投影窗口进入/退出各改一次。</para>
     /// </summary>
     internal static bool IsProjecting => Volatile.Read(ref s_projecting) > 0;
 

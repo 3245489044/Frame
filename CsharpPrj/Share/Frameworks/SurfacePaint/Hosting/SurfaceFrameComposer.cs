@@ -235,6 +235,18 @@ public sealed class SurfaceFrameComposer
         var cardsCpuMs = 0d;
         var buildFaceMs = 0d;
         var fingerprintMs = 0d;
+        // 残差切片（B0）：把「totalMs 之外无分段覆盖」的部分拆成 准备/卡循环其余/批量/收尾，
+        // 逐帧可复算 residualMs = totalMs − 已列各段；只计时，不改任何分支与顺序。
+        var prepMs = 0d;
+        var cardLoopMs = 0d;
+        var batchMs = 0d;
+        var tailMs = 0d;
+        var residualMs = 0d;
+        var cardsRendered = 0;
+        var cardsBatched = 0;
+        var gc0AtStart = GC.CollectionCount(0);
+        var gc2AtStart = GC.CollectionCount(2);
+        var allocAtStart = GC.GetAllocatedBytesForCurrentThread();
 
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
         var degradations = new List<SurfaceDegradation>(input.Degradations.Count + gather.Plan.Degradations.Count);
@@ -267,6 +279,8 @@ public sealed class SurfaceFrameComposer
             degradations.Add(SurfaceDegradation.Create(
                 SurfaceReason.BackendMissing, SurfaceDegradationStage.Compose, SurfaceDegradationScope.Frame));
         }
+
+        prepMs = composeClock.Elapsed.TotalMilliseconds;
 
         // 页场前取消检查：此前只有逐卡检查，页场阶段整段不可取消（大窗口页场是单次长任务）。
         Interlocked.Increment(ref _pageFieldCancelChecks);
@@ -323,8 +337,10 @@ public sealed class SurfaceFrameComposer
         // 两者相等 ⇒ 本帧全卡 CPU 面，分层累加器没有任何收益（判定见循环末）。
         var renderableCards = 0;
         var cardFaceFallbacks = 0;
+        var loopStartedMs = 0d;
         try
         {
+            loopStartedMs = composeClock.Elapsed.TotalMilliseconds;
             foreach (var card in ordered)
             {
                 Interlocked.Increment(ref _cardCancelChecks);
@@ -395,6 +411,7 @@ public sealed class SurfaceFrameComposer
 
                     try
                     {
+                        cardsRendered++;
                         var engineStarted = composeClock.Elapsed.TotalMilliseconds;
                         rendered = backend.TryRender(request, out face, out reason);
                         cardsEngineMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
@@ -524,11 +541,15 @@ public sealed class SurfaceFrameComposer
             }
 
             // 一次性批量产面：失败按卡归因并逐卡 CPU 回退（不整批失败）。
+            cardLoopMs = composeClock.Elapsed.TotalMilliseconds - loopStartedMs;
             if (pendingBatch is { Count: > 0 })
             {
+                var batchStartedMs = composeClock.Elapsed.TotalMilliseconds;
+                cardsBatched = pendingBatch.Count;
                 FlushBatch(
                     pendingBatch, backend, faces, degradations, input.Viewport, ct, ref cardFaceFallbacks,
                     pixelInputs);
+                batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
             }
 
             // 分层开关的**滞回**（防逐帧开关抖动）：
@@ -578,6 +599,7 @@ public sealed class SurfaceFrameComposer
         var fingerprintStarted = composeClock.Elapsed.TotalMilliseconds;
         var fingerprint = FrameFingerprint(input, gather, pageField, faces, pixelInputs, layered);
         fingerprintMs = composeClock.Elapsed.TotalMilliseconds - fingerprintStarted;
+        var tailStartedMs = composeClock.Elapsed.TotalMilliseconds;
         var snapshot = new SurfaceFrameSnapshot(
             input.WindowId,
             generation,
@@ -679,6 +701,8 @@ public sealed class SurfaceFrameComposer
         // 合成分段计时：慢帧（≥1s）必打、首 3 帧必打，其余按 1s 采样——指针光开启后每次移动都可能合成，
         // 逐帧一条会放大日志。残余 = totalMs − 已列各段（准备/排序/记账/落盘）。
         var segmentsMs = composeClock.Elapsed.TotalMilliseconds;
+        tailMs = segmentsMs - tailStartedMs;
+        residualMs = segmentsMs - prepMs - pageFieldMs - cardLoopMs - batchMs - fingerprintMs - tailMs;
         if (generation <= 3 || segmentsMs >= 1000 || Environment.TickCount64 - _lastSegmentsLogMs >= 1000)
         {
             _lastSegmentsLogMs = Environment.TickCount64;
@@ -692,6 +716,16 @@ public sealed class SurfaceFrameComposer
                 cardsCpuMs = Math.Round(cardsCpuMs, 2),
                 buildFaceMs = Math.Round(buildFaceMs, 2),
                 fingerprintMs = Math.Round(fingerprintMs, 2),
+                prepMs = Math.Round(prepMs, 2),
+                cardLoopMs = Math.Round(cardLoopMs, 2),
+                cardsRendered,
+                cardsBatched,
+                batchMs = Math.Round(batchMs, 2),
+                tailMs = Math.Round(tailMs, 2),
+                residualMs = Math.Round(residualMs, 2),
+                gc0 = GC.CollectionCount(0) - gc0AtStart,
+                gc2 = GC.CollectionCount(2) - gc2AtStart,
+                allocKB = (GC.GetAllocatedBytesForCurrentThread() - allocAtStart) / 1024,
             });
         }
 

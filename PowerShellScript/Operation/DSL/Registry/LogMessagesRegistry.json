@@ -142,11 +142,11 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}",
-      "placeholders": ["captureMarshals", "captureWaitMs", "frame", "window"],
+      "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
+      "placeholders": ["captureExecMs", "captureMarshals", "captureWaitMs", "frame", "window"],
       "triggers": ["SurfaceRefreshHost 采集封送等待，1 秒窗口最多 1 条，仅在实际等待 > 0 时出行"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。"
+      "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。"
     },
     {
       "domain": "合成分段耗时",
@@ -156,11 +156,11 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}",
-      "placeholders": ["buildFaceMs", "cardsCpuMs", "cardsEngineMs", "fingerprintMs", "frame", "pageMs", "totalMs", "window"],
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
+      "placeholders": ["allocKB", "batchMs", "buildFaceMs", "cardLoopMs", "cardsBatched", "cardsCpuMs", "cardsEngineMs", "cardsRendered", "fingerprintMs", "frame", "gc0", "gc2", "pageMs", "prepMs", "residualMs", "tailMs", "totalMs", "window"],
       "triggers": ["SurfaceFrameComposer.Compose（每帧；totalMs≥1000 与 generation≤3 必打，其余 1s 窗口采样）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "只回答「composeMs 花在哪一段」；残余 = totalMs − 已列各段（准备/排序/记账/落盘日志），不改合成结构。"
+      "note": "只回答「composeMs 花在哪一段」；residualMs=totalMs−prep−page−cardLoop−batch−fingerprint−tail，卡循环内「非产面」时间 = cardLoopMs−cardsEngineMs−cardsCpuMs；gc0/gc2/allocKB 为单帧增量。不改合成结构。"
     },
     {
       "domain": "TOF 帧合成线程归属",
@@ -303,6 +303,20 @@
       "triggers": ["LayoutProjector.ProjectScope 收敛循环结束（每次投影一条）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "判据可复算：passes/targets/totalChanged/changedLastPass 直接取 LastProjectionStats；逐控件 LayoutFirstShow_project 降 Debug 后只在 diag 前两次投影首 pass 输出。"
+    },
+    {
+      "domain": "布局投影 0 产出取证",
+      "batch": "2026-11-12 UI 运行性能（B0-6）",
+      "channel": "msgId",
+      "msgId": "LayoutSubsystem_zero_yield_projection",
+      "owner": "Operation/FrontEndDriven（LayoutSubsystem.Reflow）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "布局投影 0 产出取证（只对 totalChanged==0 打一行，用于确认第二次投影是否来自 Reflow 收敛循环） — scope={scope}, caller={caller}, round={round}, basisFeedback={basisFeedback}",
+      "placeholders": ["basisFeedback", "caller", "round", "scope"],
+      "triggers": ["LayoutSubsystem.Reflow 收敛循环内 ProjectScope 返回 0 时（每 scope 5s 窗口一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "caller 由 [CallerMemberName] 填入（预期恒为 Reflow）；round 为 1 基轮次。用途：确认日志中 call=N+1/passes=1/totalChanged=0 的第二次投影确为收敛循环第 2 轮，而非第二个调用方；不改任何跳过逻辑。"
     },
     {
       "domain": "渲染请求排到下一帧",

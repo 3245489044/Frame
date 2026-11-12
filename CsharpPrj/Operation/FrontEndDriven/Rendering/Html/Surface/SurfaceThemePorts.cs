@@ -87,7 +87,24 @@ public sealed record SurfaceThemeGlassEvent(
     int DeclaredMaterials,
     int BackdropLayers,
     int DeclaredBackdrop,
-    SurfaceThemeGlassSkip? Skip) : SurfaceThemeEvent;
+    SurfaceThemeGlassSkip? Skip,
+    SurfaceThemeGlassCapability? Capability = null,
+    IReadOnlyList<string>? SkippedLayers = null) : SurfaceThemeEvent;
+
+/// <summary>参数级能力协商结果（只携带诊断词，不携带宿主类型）。</summary>
+/// <param name="DeclaredTier">声明层级（词形，如 <c>T4</c>）。</param>
+/// <param name="EffectiveTier">生效层级（词形）。</param>
+/// <param name="UnsupportedParams">载体不支持的参数名。</param>
+/// <param name="ScopeKind">采样契约判别（<c>Enumerable</c> / <c>Unenumerable</c> / <c>Unavailable</c>）。</param>
+/// <param name="ScopeReason">采样契约降级原因码（空 = 正常）。</param>
+/// <param name="BlurApplied">本帧是否真的产出了模糊（区分「T0 但有 blur」与「T0 且什么都没做」）。</param>
+public sealed record SurfaceThemeGlassCapability(
+    string DeclaredTier,
+    string EffectiveTier,
+    IReadOnlyList<string> UnsupportedParams,
+    string ScopeKind,
+    string? ScopeReason,
+    bool BlurApplied = false);
 
 /// <summary>跳过原因（受控词；不携带日志文案）。</summary>
 public readonly record struct SurfaceThemeGlassSkip(

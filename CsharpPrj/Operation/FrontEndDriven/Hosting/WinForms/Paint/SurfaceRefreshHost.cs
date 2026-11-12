@@ -52,6 +52,11 @@ internal sealed class SurfaceRefreshHost
     private readonly Form _form;
     private readonly string _windowId;
     private readonly string _slotKey;
+
+    /// <summary>
+    /// 合成期定值（构造时定，无运行时开关）：true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。
+    /// </summary>
+    private readonly bool _composed;
     private readonly SurfaceFrameStore _store = new();
     private readonly SurfaceFrameRefreshRenderer _renderer;
     private readonly SurfaceFrameRefreshSink _sink;
@@ -103,6 +108,7 @@ internal sealed class SurfaceRefreshHost
     private static long _captureComputedControls;
     private static long _deltaDeliveries;
     private static long _fullDeliveries;
+    private static long _composedDeliveries;
     private static long _invalidatedCardControls;
     private static long _invalidatedAreaPx;
     private static long _kickSkipped;
@@ -116,6 +122,12 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>全量交付次数（首帧 / 窗口几何变化 / 无卡级增量且指纹变了：整窗体客户区失效）。</summary>
     internal static long FullDeliveryCount => System.Threading.Interlocked.Read(ref _fullDeliveries);
+
+    /// <summary>
+    /// 整窗合成路径的交付次数（每次 = 一次窗体失效 + 一次上屏；不做逐卡失效）。
+    /// <para>与 <see cref="FullDeliveryCount"/> 分账：合成路径的「整窗体失效」是常态而非回落，混记会让 S3 判据失真。</para>
+    /// </summary>
+    internal static long ComposedDeliveryCount => System.Threading.Interlocked.Read(ref _composedDeliveries);
 
     /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
     internal static long InvalidatedCardControlCount => System.Threading.Interlocked.Read(ref _invalidatedCardControls);
@@ -213,6 +225,8 @@ internal sealed class SurfaceRefreshHost
         _form = form;
         _windowId = SurfaceAmbient.IdOf(form);
         _slotKey = "surface:" + _windowId;
+        // 构造期定值：本宿主的呈现模型在生命周期内不变（避免两套绘制路径在同一窗口交替）。
+        _composed = SurfaceCompositionOptions.Default.ComposedPresent;
         _sink = new SurfaceFrameRefreshSink(Deliver);
         _renderer = new SurfaceFrameRefreshRenderer(
             _slotKey,
@@ -554,6 +568,13 @@ internal sealed class SurfaceRefreshHost
     internal static SurfaceFrameSnapshot SnapshotOf(Form? form)
         => LookupSnapshot(form).Snapshot ?? SurfaceFrameSnapshot.Empty;
 
+    /// <summary>
+    /// 该窗口的呈现模型（构造期定值）：true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。
+    /// <para>宿主未建 ⇒ false（未接线的窗口走默认路径，不做任何假设）。</para>
+    /// </summary>
+    internal static bool ComposedWindow(Form? form)
+        => form is not null && Hosts.TryGetValue(form, out var host) && host._composed;
+
     private sealed class ProbeSnapshotScope : IDisposable
     {
         private readonly SurfaceFrameSnapshot? _previous;
@@ -653,6 +674,14 @@ internal sealed class SurfaceRefreshHost
         host._store.Release(snapshot.WindowId, snapshot.Generation);
     }
 
+    /// <summary>整窗上屏后的释放入口（合成路径没有控件级绘制回调，故按窗体释放）。</summary>
+    internal static void ReleaseConsumed(Form? form, SurfaceFrameSnapshot? snapshot)
+    {
+        if (snapshot is null || form is null) return;
+        if (!Hosts.TryGetValue(form, out var host)) return;
+        host._store.Release(snapshot.WindowId, snapshot.Generation);
+    }
+
     private void Attach()
     {
         if (_service is not null) return;
@@ -674,6 +703,13 @@ internal sealed class SurfaceRefreshHost
         service.EnableIdlePolling(30_000);
         service.Attach();
         _service = service;
+
+        if (_composed)
+        {
+            // 整窗合成路径：窗体一次上屏，已挂控件的自绘与外阴影带一并退出（像素归合成层）。
+            SurfacePresentHost.Attach(_form);
+            SkinDecorator.EnterComposedWindow(_form);
+        }
         // 指针是事件驱动成员：输入源（应用消息过滤器）变化后发布到 registry，
         // 由 PointerRevision 去重，再 MarkDirty("pointer") + 踢一拍（复用 RefreshScheduler 的单飞，不新增第二个 Timer）。
         WinFormsPointerSource.Instance.Changed += OnPointerChanged;
@@ -1131,6 +1167,7 @@ internal sealed class SurfaceRefreshHost
 
     private void Detach()
     {
+        SurfacePresentHost.Detach(_form);
         _lightSource.Stop();
         _layoutSource.Stop();
         _form.SizeChanged -= OnWindowGeometryChanged;
@@ -1292,6 +1329,18 @@ internal sealed class SurfaceRefreshHost
             // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
             if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
             _deliveredFingerprint = snapshot.Fingerprint;
+
+            if (_composed)
+            {
+                // 整窗合成路径：失效口径 = 窗体一次（上屏阶段整窗合成一次），不做逐卡失效。
+                System.Threading.Interlocked.Increment(ref _composedDeliveries);
+                _form.BeginInvoke(new Action(() =>
+                {
+                    if (_form.IsDisposed) return;
+                    _form.Invalidate(invalidateChildren: false);
+                }));
+                return;
+            }
 
             // **失效口径唯一来源** = 卡片采集缓存的本帧变更投影（M3），不再用全量卡键 + 整窗失效（R-05/R-06）。
             // 消失的键没有新几何，按上一帧交付时记下的面矩形擦除；只有「无任何卡级增量但指纹变了」

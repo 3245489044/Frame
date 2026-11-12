@@ -50,7 +50,7 @@ public readonly record struct SurfaceFaceGeometry(
     public static SurfaceFaceGeometry ForCard(
         Rectangle boundsDip, SurfaceViewport viewport, ResolvedMaterial? material)
     {
-        var card = viewport.Card(boundsDip);
+        var card = SurfaceViewportPixels.Card(viewport, boundsDip);
         var pad = ComputePadPx(material, viewport.Scale);
         return new SurfaceFaceGeometry(
             boundsDip,
@@ -60,6 +60,61 @@ public readonly record struct SurfaceFaceGeometry(
             card.OriginXDip,
             card.OriginYDip);
     }
+
+    /// <summary>
+    /// 按卡的 DIP 矩形 + 视口 + 材质层栈 + **轮廓**求面几何。
+    /// <para>轮廓为 null 或 <see cref="SurfaceSilhouette.IsRect"/> 时与三参重载逐位相同；
+    /// 非矩形轮廓按「越出卡盒的最大像素量」增加外扩（阴影要落在轮廓之外）。</para>
+    /// </summary>
+    /// <param name="boundsDip">卡在宿主客户区内的矩形（DIP）。</param>
+    /// <param name="viewport">窗口视口（DIP→像素的唯一换算依据）。</param>
+    /// <param name="material">已解析材质（可空 ⇒ 无外扩）。</param>
+    /// <param name="silhouette">轮廓（可空 ⇒ 按矩形处理）。</param>
+    public static SurfaceFaceGeometry ForCard(
+        Rectangle boundsDip, SurfaceViewport viewport, ResolvedMaterial? material, SurfaceSilhouette? silhouette)
+    {
+        var rectangular = ForCard(boundsDip, viewport, material);
+        var overshoot = SilhouetteOvershootPx(silhouette, rectangular.ContentPx.Size);
+        if (overshoot <= 0) return rectangular;
+
+        var pad = rectangular.PadPx + overshoot;
+        var card = rectangular.ContentPx.Size;
+        return new SurfaceFaceGeometry(
+            boundsDip,
+            new Rectangle(0, 0, card.Width + pad * 2, card.Height + pad * 2),
+            new Rectangle(pad, pad, card.Width, card.Height),
+            pad,
+            rectangular.OriginXDip,
+            rectangular.OriginYDip);
+    }
+
+    /// <summary>
+    /// 非矩形轮廓越出卡盒的最大像素量（矩形轮廓恒 0，保证迁移前后数值逐位相同）。
+    /// <para>轮廓坐标与卡盒同空间：左/上为 0，右/下为卡像素尺寸。</para>
+    /// </summary>
+    /// <param name="silhouette">轮廓（可空 ⇒ 0）。</param>
+    /// <param name="cardPx">卡像素尺寸。</param>
+    public static int SilhouetteOvershootPx(SurfaceSilhouette? silhouette, Size cardPx)
+    {
+        if (silhouette is null || silhouette.IsRect) return 0;
+
+        var bounds = silhouette.Bounds;
+        var overshoot = Math.Max(
+            Math.Max(-bounds.X, -bounds.Y),
+            Math.Max(bounds.Right - cardPx.Width, bounds.Bottom - cardPx.Height));
+        return overshoot <= 0 ? 0 : (int)Math.Ceiling(overshoot);
+    }
+
+    /// <summary>
+    /// 材质层栈 + 轮廓 → 单边外扩（像素）：矩形轮廓与两参重载逐位相同；非矩形叠加越界量。
+    /// </summary>
+    /// <param name="material">已解析材质（可空 ⇒ 0）。</param>
+    /// <param name="scale">DIP → 像素。</param>
+    /// <param name="silhouette">轮廓（可空 ⇒ 0）。</param>
+    /// <param name="cardPx">卡像素尺寸。</param>
+    public static int ComputePadPx(
+        ResolvedMaterial? material, float scale, SurfaceSilhouette? silhouette, Size cardPx)
+        => ComputePadPx(material, scale) + SilhouetteOvershootPx(silhouette, cardPx);
 
     /// <summary>
     /// 材质层栈 → 单边外扩（像素）：取所有 <see cref="LayerPrimitive.Shadow"/> 层可达半径的最大值，

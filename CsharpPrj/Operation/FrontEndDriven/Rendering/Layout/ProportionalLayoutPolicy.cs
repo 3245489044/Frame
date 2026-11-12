@@ -3,6 +3,9 @@
 using System;
 using System.Collections.Generic;
 using ECS.Core;
+using KernelArrangeInput = Modules.Frameworks.LayoutKernel.Policies.ArrangeInput;
+using KernelArrangePolicy = Modules.Frameworks.LayoutKernel.Policies.ArrangePolicy;
+using KernelArrangeRule = Modules.Frameworks.LayoutKernel.Policies.ArrangeRule;
 using KernelDipScale = Modules.Frameworks.LayoutKernel.Geometry.DipScale;
 using KernelNodeId = Modules.Frameworks.LayoutKernel.Abstractions.LayoutNodeId;
 using KernelPolicy = Modules.Frameworks.LayoutKernel.Policies.ProportionalBandPolicy;
@@ -220,7 +223,12 @@ public static class ProportionalLayoutPolicy
         for (int i = 0; i < slots.Count; i++)
             lookup[entities[i]] = slots[i].Entity;
 
-        var kernelBands = KernelPolicy.AllocateBands(parentWidth, parentHeight, dpi, kernelSlots);
+        // Canvas 只是排布唯一入口 Arrange(rule) 的一个分支（LY2 单一入口）：
+        // 入口内部委托 AllocateBands，输入/输出原样传递 ⇒ 与迁移前逐值一致。
+        var arranged = KernelArrangePolicy.Arrange(
+            KernelArrangeRule.Canvas(),
+            KernelArrangeInput.ForCanvas(parentWidth, parentHeight, dpi, kernelSlots));
+        var kernelBands = arranged.Bands;
         if (kernelBands.Count == 0)
             return Array.Empty<BandResult>();
 

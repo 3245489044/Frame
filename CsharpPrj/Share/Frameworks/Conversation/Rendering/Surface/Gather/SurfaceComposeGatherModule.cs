@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Modules.Gather;
 using Share.SurfacePaint.Hosting;
+using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface.Gather;
 
@@ -87,7 +88,11 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
                 : SurfaceDecorPlan.Resolve(material, scope, pageField);
             entries[card.Key] = new SurfaceDecorEntry(
                 card.Key, roleName, tier, depth, decorPlan, slot,
-                MissingDeclaration: decorPlan.Missing.Length > 0);
+                MissingDeclaration: decorPlan.Missing.Length > 0)
+            {
+                // 声明期唯一赋值点：仰角只在这里定型，合成器与作用域只读。
+                Elevation = SurfaceElevationOrder.Of(null, slot, roleName),
+            };
         }
 
         return new SurfaceDecorBundle(entries);

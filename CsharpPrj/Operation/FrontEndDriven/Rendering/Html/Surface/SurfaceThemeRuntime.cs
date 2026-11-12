@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -324,6 +325,30 @@ public static partial class SurfaceThemeRuntime
             var plan = Host.ResolvePlan(Host.CarrierId, surface);
             var usedSkin = SurfaceResolver.SkinForProfile(surface, plan.ProfileId);
 
+            // HTML 载体自报合成事实（按载体×视图注册）：CSS 只有页内模糊，不再消费 WinForms 协商出的层级。
+            // declared 取声明形态表的最高档（声明上限本身），真实上限仍由 Clamp 取 min 后裁决。
+            var viewKey = ViewKey();
+            DeclareHtmlFacts(Host.CarrierId, viewKey, plan);
+
+            // 参数级能力协商：只把「声明值」钳到载体能兑现的上限；最终层级仍由 SurfaceGlassSpec.Clamp 单点裁决。
+            var capabilities = surface is null ? null : SurfaceResolver.Prepare(surface).Capabilities;
+            var negotiation = SurfaceGlassCapabilityGate.Negotiate(
+                capabilities, Host.CarrierId, SurfaceGlassCapabilityGate.ChannelCss,
+                DeclaredTierOf(plan.GlassLook));
+            var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey, negotiation.EffectiveDeclaredTier);
+
+            // HTML 采样契约：集合由层叠上下文决定 ⇒ 显式 Unenumerable（可数降级，不冒充可枚举）。
+            var scope = SurfaceBackdropScope.Css(
+                Host.CarrierId, viewKey, plan.ProfileId,
+                new SurfaceLightCoverage(0f, 0f, 1f, 1f), 96, "backdrop-scope-unenumerable");
+            var capability = new SurfaceThemeGlassCapability(
+                DeclaredTier: negotiation.DeclaredTier.ToString(),
+                EffectiveTier: glassSpec.Tier.ToString(),
+                UnsupportedParams: negotiation.UnsupportedParams,
+                ScopeKind: scope.Kind.ToString(),
+                ScopeReason: scope.Reason,
+                BlurApplied: glassSpec.SupportsBlur);
+
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
             // 类规则只引用变量名 ⇒ 令牌变化不必重算类规则；变量块变化不必重建材质目录。
             // 解析入口唯一：TokenDocument 合并两库后给出载体视图（同名不同值以 Conflicts 暴露）。
@@ -370,14 +395,15 @@ public static partial class SurfaceThemeRuntime
                     BackdropLayers: 0,
                     DeclaredBackdrop: 0,
                     Skip: new SurfaceThemeGlassSkip(
-                        SurfaceThemeGlassSkipKind.SurfaceUndeclared, Host.CarrierId, null)));
+                        SurfaceThemeGlassSkipKind.SurfaceUndeclared, Host.CarrierId, null),
+                    Capability: capability));
             }
             else
             {
                 // 光必须随投影一起交给 HTML 侧：--sl-* 与页场令牌都来自同一份聚拢产物。
                 // 玻璃选层结论一并传入：CSS 的 blur(N) 必须读 SurfaceGlassSpec.BlurSigma（唯一真值），
                 // 否则同一材质两载体出现两种模糊（G-01/G-02），且层内 blur 字面量又成第二真值。
-                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), SurfaceHostFacts.Glass());
+                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec);
                 if (surfaceSheet.Css.Length > 0)
                 {
                     var fp = surface.Fingerprint ?? plan.ProfileId;
@@ -407,7 +433,9 @@ public static partial class SurfaceThemeRuntime
                         DeclaredMaterials: glass.DeclaredMaterials,
                         BackdropLayers: glass.BackdropLayers,
                         DeclaredBackdrop: glass.DeclaredBackdrop,
-                        Skip: null));
+                        Skip: null,
+                        Capability: capability,
+                        SkippedLayers: surfaceSheet.Skipped));
                 }
                 else
                 {
@@ -424,7 +452,9 @@ public static partial class SurfaceThemeRuntime
                             null,
                             plan.Contract.Violations.Count == 0
                                 ? "-"
-                                : string.Join(",", plan.Contract.Violations.Select(v => v.Code + ":" + v.Detail)))));
+                                : string.Join(",", plan.Contract.Violations.Select(v => v.Code + ":" + v.Detail))),
+                        Capability: capability,
+                        SkippedLayers: surfaceSheet.Skipped));
                 }
 
                 // 页底色单源（方向 = HTML 读窗口侧）：窗口根 BackColor 的唯一真源是
@@ -477,6 +507,55 @@ public static partial class SurfaceThemeRuntime
         => SkinMaterialCatalog.PageBackground is { } color
             ? $"#{color.R:X2}{color.G:X2}{color.B:X2}"
             : string.Empty;
+
+    /// <summary>事实注册表视图键（同进程多页不互相覆盖）。</summary>
+    private static string ViewKey()
+        => string.IsNullOrWhiteSpace(Host.PrimaryViewerName)
+            ? SurfaceHostFacts.DefaultView
+            : Host.PrimaryViewerName;
+
+    /// <summary>
+    /// HTML 载体自报合成事实（唯一写入点）：合成通道 = 无合成器、只允许载体自绘 ⇒ 可达 T0（页内真模糊）；
+    /// 背景源 = 页内内容。声明上限取形态表最高档，让 <see cref="SurfaceGlassSpec.Clamp"/> 产生 tier-clamped 事实。
+    /// </summary>
+    /// <param name="carrier">载体 id。</param>
+    /// <param name="view">视图键。</param>
+    /// <param name="plan">已解析计划（形态表来源）。</param>
+    private static void DeclareHtmlFacts(string carrier, string view, SurfacePlanBundle plan)
+    {
+        SurfaceHostFacts.DeclareComposition(carrier, view, new SurfaceCompositionCapability(
+            SurfaceCompositionMode.None,
+            SurfaceAlphaMode.Ignore,
+            SupportsOwnerDraw: true,
+            SupportsGpuComposition: false,
+            SupportsDesktopBackdrop: false,
+            "html-css-backdrop-filter"));
+        SurfaceHostFacts.DeclareBackdrop(carrier, view, new SurfaceBackdropFrame(
+            SurfaceBackdropKind.PageContent,
+            new SurfaceLightCoverage(0f, 0f, 1f, 1f),
+            96,
+            0f,
+            0f,
+            0L,
+            null,
+            string.Empty,
+            "html-page-content"));
+        SurfaceHostFacts.DeclareTier(carrier, view, DeclaredTierOf(plan.GlassLook));
+        SurfaceHostFacts.DeclareGlassLook(carrier, view, plan.GlassLook);
+    }
+
+    /// <summary>声明形态表里的最高档（= 声明上限；空表 ⇒ T0，避免伪造更高档）。</summary>
+    /// <param name="look">形态声明表。</param>
+    private static GlassTier DeclaredTierOf(SurfaceGlassLookTable? look)
+    {
+        if (look is null) return GlassTier.T0;
+        for (var i = (int)GlassTier.T4; i >= (int)GlassTier.T0; i--)
+        {
+            if (look.TryGet((GlassTier)i, out _)) return (GlassTier)i;
+        }
+
+        return GlassTier.T0;
+    }
 
     /// <summary>推送文本中材质选择器出现次数 —— 载荷侧判据（0 = 推下去就是空的）。</summary>
     private static int CountSelectors(string css, string marker)

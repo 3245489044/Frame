@@ -3,7 +3,11 @@
 using System.Collections.Generic;
 using ECS.Core;
 using FrontEndDriven.ECS.Components;
+using FrontEndDriven.ECS.Systems;
 using KernelAbstractions = Modules.Frameworks.LayoutKernel.Abstractions;
+using KernelArrangeInput = Modules.Frameworks.LayoutKernel.Policies.ArrangeInput;
+using KernelArrangePolicy = Modules.Frameworks.LayoutKernel.Policies.ArrangePolicy;
+using KernelArrangeRule = Modules.Frameworks.LayoutKernel.Policies.ArrangeRule;
 using KernelPolicies = Modules.Frameworks.LayoutKernel.Policies;
 using TConfig.ECS.Components;
 
@@ -62,7 +66,10 @@ internal static class StackArrangementPolicy
             : KernelPolicies.SpacingScalePolicy.Resolve(declaration.Density, dpi).GapPx;
 
         var rule = new KernelPolicies.StackRule(declaration.Axis, gapPx, declaration.Align, declaration.Justify);
-        var arranged = KernelPolicies.StackPolicy.Arrange(rule, parentWidth, parentHeight, dpi, items);
+        // 排布唯一入口（LY2）：Stack 是 Arrange(rule) 的一个分支，不绕过入口直调策略。
+        var arranged = KernelArrangePolicy.Arrange(
+            KernelArrangeRule.ForStack(rule),
+            KernelArrangeInput.ForStack(parentWidth, parentHeight, dpi, items));
 
         for (int i = 0; i < arranged.Boxes.Count; i++)
         {

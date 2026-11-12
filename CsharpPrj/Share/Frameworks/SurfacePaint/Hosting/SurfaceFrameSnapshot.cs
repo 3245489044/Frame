@@ -26,6 +26,12 @@ public sealed record SurfaceFrameSnapshot(
     string Fingerprint,
     long CreatedAtMs)
 {
+    /// <summary>
+    /// 卡片叠放顺序（深度 → 面积↓ → 键；由 <see cref="SurfaceFrameComposer"/> 输出）。
+    /// <para>合成/呈现的**唯一顺序真源**：下游不得自算排序，也不得改用载体 z-order。</para>
+    /// </summary>
+    public IReadOnlyList<string> OrderedKeys { get; init; } = Array.Empty<string>();
+
     /// <summary>指针输入（阶段一进快照；<see cref="SurfacePointerState.Unavailable"/> = 无指针源）。</summary>
     public SurfacePointerState Pointer { get; init; }
 

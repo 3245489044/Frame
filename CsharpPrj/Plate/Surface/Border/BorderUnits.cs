@@ -21,15 +21,15 @@ public static class BorderUnits
     /// <param name="dpi">设备 DPI（≤0 时按 96）。</param>
     public static int NormalizeDpi(int dpi) => dpi <= 0 ? (int)BaseDpi : dpi;
 
-    /// <summary>DIP → 设备像素（浮点，不取整）。</summary>
+    /// <summary>DIP → 设备像素（浮点，不取整；转发 <see cref="SurfaceRasterSpace"/> 的唯一实现）。</summary>
     /// <param name="dips">逻辑像素（DIP）。</param>
     /// <param name="dpi">目标设备 DPI（≤0 时按 96）。</param>
     public static float DipsToPixels(float dips, float dpi)
-        => (float)(dips * (dpi <= 0 ? BaseDpi : dpi) / BaseDpi);
+        => SurfaceRasterSpace.AtDpi((int)Math.Round(dpi)).PxOf(dips);
 
-    /// <summary>设备像素 → DIP（浮点，不取整）。</summary>
+    /// <summary>设备像素 → DIP（浮点，不取整；转发 <see cref="SurfaceRasterSpace"/> 的唯一实现）。</summary>
     /// <param name="pixels">设备像素。</param>
     /// <param name="dpi">目标设备 DPI（≤0 时按 96）。</param>
     public static float PixelsToDips(float pixels, float dpi)
-        => (float)(pixels * BaseDpi / (dpi <= 0 ? BaseDpi : dpi));
+        => SurfaceRasterSpace.AtDpi((int)Math.Round(dpi)).DipOf(pixels);
 }

@@ -251,7 +251,8 @@ public static class SkinDecorator
                       + "|" + state.EdgeMode;
         var readiness = new ReadinessKey(
             payload, SkinMaterialCatalog.Revision, "catalog+dpi=" + control.DeviceDpi);
-        if (material is not null && state.Readiness == readiness && state.Handler is not null)
+        if (material is not null && state.Readiness == readiness
+            && (state.Handler is not null || state.PaintFree))
         {
             return; // 同材质且前置事实未变：不重挂、不重绘
         }
@@ -281,6 +282,16 @@ public static class SkinDecorator
         // C1：自绘外壳族先去平台 3D 边（只影响外观，不接管内容绘制）。
         if (customShell) PrepareCustomShell(control);
         state.Session.Attach(material, state.EdgeMode);
+
+        // 整窗合成路径（构造期定值）：控件退化为命中区域——不自绘、不挂外阴影带，像素由合成层负责。
+        if (SurfaceRefreshHost.ComposedWindow(control.FindForm()))
+        {
+            EnterPaintFree(control, state);
+            WatchGeometry(control);
+            StampAttached(control, descriptor);
+            SurfaceRefreshHost.MarkDirty(control, "theme");
+            return;
+        }
 
         if (state.Handler is null)
         {
@@ -323,6 +334,12 @@ public static class SkinDecorator
         if (control is null || !States.TryGetValue(control, out var state)) return;
         if (state.Handler is not null) control.Paint -= state.Handler;
         state.Handler = null;
+        if (state.PaintFree)
+        {
+            // 归还平台绘制：离开合成路径后控件必须能自己画出内容（否则留白）。
+            state.PaintFree = false;
+            SkinDoubleBuffer.TryRestorePainting(control, out _);
+        }
         ReleaseShadowOverflow(control, state);
         state.Session?.Dispose();
         state.Session = null;
@@ -563,6 +580,91 @@ public static class SkinDecorator
     /// <param name="control">目标控件。</param>
     public static ResolvedMaterial? MaterialOf(Control? control)
         => control is not null && States.TryGetValue(control, out var state) ? state.Session?.Material : null;
+
+    /// <summary>
+    /// 把本窗口已挂控件切换到「不绘制命中区」（整窗合成路径的进入动作；幂等）。
+    /// <para>控件可能早于宿主构造就已 Attach（那时还不知道呈现模型），因此必须有一次统一迁移，
+    /// 否则这些控件会继续自绘旧面并盖住合成层。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static void EnterComposedWindow(Form? form)
+    {
+        if (form is null) return;
+        foreach (var pair in States)
+        {
+            var control = pair.Key;
+            if (control.IsDisposed || !ReferenceEquals(control.FindForm(), form)) continue;
+            EnterPaintFree(control, pair.Value);
+        }
+    }
+
+    /// <summary>本窗口的合成输入（窗体客户区像素）：卡矩形 + 祖先裁剪；不含排序（顺序取快照）。</summary>
+    /// <param name="form">窗口根。</param>
+    internal static List<SurfaceComposedCard> ComposedCardsOf(Form? form)
+    {
+        var cards = new List<SurfaceComposedCard>();
+        if (form is null || form.IsDisposed) return cards;
+
+        foreach (var pair in States)
+        {
+            var control = pair.Key;
+            if (control.IsDisposed || !control.Visible || pair.Value.Session is null) continue;
+            if (!ReferenceEquals(control.FindForm(), form)) continue;
+
+            var clientSize = control.ClientSize;
+            if (clientSize.Width <= 0 || clientSize.Height <= 0) continue;
+
+            var space = SpaceOf(control, form);
+            cards.Add(new SurfaceComposedCard(
+                SurfaceAmbient.IdOf(control),
+                space.CardInForm(clientSize),
+                ClipInForm(control, form),
+                clientSize,
+                space.Scale));
+        }
+
+        return cards;
+    }
+
+    /// <summary>控件祖先裁剪（窗体客户区像素；逐级取父容器 ClientRectangle 交）。</summary>
+    private static Rectangle ClipInForm(Control control, Form form)
+    {
+        var clip = form.ClientRectangle;
+        for (var parent = control.Parent; parent is not null && !ReferenceEquals(parent, form); parent = parent.Parent)
+        {
+            if (parent.IsDisposed) break;
+            var origin = form.PointToClient(parent.PointToScreen(Point.Empty));
+            clip = Rectangle.Intersect(clip, new Rectangle(origin, parent.ClientSize));
+            if (clip.Width <= 0 || clip.Height <= 0) return Rectangle.Empty;
+        }
+
+        return clip;
+    }
+
+    /// <summary>放弃自绘（摘绘制回调 + 摘外阴影带 + 置不擦底不自绘）。</summary>
+    private static void EnterPaintFree(Control control, SkinState state)
+    {
+        if (state.PaintFree) return;
+        state.PaintFree = true;
+        if (state.Handler is not null)
+        {
+            control.Paint -= state.Handler;
+            state.Handler = null;
+        }
+
+        ReleaseShadowOverflow(control, state);
+        if (!SkinDoubleBuffer.TryMakeNonPainting(control, out var reason))
+        {
+            FrontEndDrivenLog.Log("SkinDecorator_paint_free_unavailable", new
+            {
+                type = control.GetType().Name,
+                control = control.Name,
+                reason,
+            });
+        }
+
+        control.Invalidate();
+    }
 
     /// <summary>
     /// 按窗口帧卡片键失效（仅命中本窗口已挂载控件；供 <see cref="SurfaceRefreshHost"/> 的逐卡片失效使用）。
@@ -1171,6 +1273,12 @@ public static class SkinDecorator
         internal SurfaceEdgeMode EdgeMode { get; set; } = SurfaceEdgeMode.Material;
 
         internal PaintEventHandler? Handler { get; set; }
+
+        /// <summary>
+        /// 整窗合成路径下本控件只作命中区域（不自绘、无外阴影钩子）。
+        /// <para>与 <see cref="Handler"/> 互斥：合成路径不挂绘制回调，故幂等判据要看本标志。</para>
+        /// </summary>
+        internal bool PaintFree { get; set; }
 
         /// <summary>通用绘制会话（缓存/阶段/报告）。</summary>
         internal SurfacePaintSession? Session { get; set; }

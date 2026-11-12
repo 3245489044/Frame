@@ -242,6 +242,11 @@
       "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
+    "SkinDecorator_paint_free_unavailable": {
+      "template": "[皮肤] 无法置为不绘制命中区（整窗合成路径将退化为控件自绘覆盖） — type={type}, control={control}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface-anchor-unbound": {
       "template": "[表面] 无光帧 ⇒ 锚点回退到页面中心（50%/30%） — viewer={viewer}, instance={instance}, reason={reason}",
       "level": "Warning",

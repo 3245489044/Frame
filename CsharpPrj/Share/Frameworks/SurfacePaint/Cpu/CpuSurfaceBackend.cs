@@ -82,7 +82,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         reason = string.Empty;
 
         var card = request.Card;
-        var cardViewport = request.Viewport.Card(card.BoundsDip);
+        var cardViewport = SurfaceViewportPixels.Card(request.Viewport, card.BoundsDip);
 
         // 槽级解析（唯一契约）：plan 承载 ⇒ 用 plan；plan 缺槽但档里声明了该槽 ⇒ 用声明的族材质；
         // 两者都没有 ⇒ 显式缺失。**本后端不再用 `?? Global` 静默换皮**：缺失时由调用方按显式失败记账。

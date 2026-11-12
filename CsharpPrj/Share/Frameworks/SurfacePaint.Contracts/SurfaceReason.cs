@@ -171,6 +171,26 @@ public enum SurfaceReason
     /// <summary>surface 程序未装配。</summary>
     PlanProgramUnavailable,
 
+    // ---- 载体能力 / 背景采样契约（参数级） ----
+
+    /// <summary>载体不支持声明的参数（逐项记账；声明层级已按能力矩阵重新协商）。</summary>
+    ParamUnsupported,
+
+    /// <summary>背景采样契约缺失（无采样集合/裁剪/版本/冻结时刻）。</summary>
+    BackdropScopeUndeclared,
+
+    /// <summary>背景采样集含自身（自反馈）。</summary>
+    BackdropScopeSelfFeedback,
+
+    /// <summary>采样契约版本与背景内容版本不一致。</summary>
+    BackdropScopeVersionMismatch,
+
+    /// <summary>载体无法枚举采样集合（CSS 层叠上下文），显式降级。</summary>
+    BackdropScopeUnenumerable,
+
+    /// <summary>同一计划在两个载体上的不变量结论不一致。</summary>
+    CarrierVisualDivergence,
+
     // ---- 兜底 ----
 
     /// <summary>旧文本里的码不在受控词内（原文进降级的 Detail，码落到本值）。</summary>
@@ -243,6 +263,12 @@ public static class SurfaceReasonCode
         SurfaceReason.PlanCarrierUndeclared => "carrier-undeclared",
         SurfaceReason.PlanValueOutOfDomain => "value-out-of-domain",
         SurfaceReason.PlanProgramUnavailable => "program-unavailable",
+        SurfaceReason.ParamUnsupported => "param-unsupported",
+        SurfaceReason.BackdropScopeUndeclared => "backdrop-scope-undeclared",
+        SurfaceReason.BackdropScopeSelfFeedback => "backdrop-scope-self-feedback",
+        SurfaceReason.BackdropScopeVersionMismatch => "scope-version-mismatch",
+        SurfaceReason.BackdropScopeUnenumerable => "backdrop-scope-unenumerable",
+        SurfaceReason.CarrierVisualDivergence => "carrier-visual-divergence",
         SurfaceReason.Unspecified => "unspecified",
         _ => reason.ToString(),
     };

@@ -612,6 +612,8 @@ public sealed class SurfaceFrameComposer
             fingerprint,
             Environment.TickCount64)
         {
+            // 叠放顺序由本处唯一产出：下游（整窗合成/上屏）只按此表落笔，不另算排序、不用载体 z-order。
+            OrderedKeys = ordered.Select(item => item.Key).ToArray(),
             Pointer = gather.Pointer,
             AmbientEnabled = SurfaceAmbientScene.Enabled,
             QualityProfile = gather.Budget.Quality.ToString().ToLowerInvariant(),

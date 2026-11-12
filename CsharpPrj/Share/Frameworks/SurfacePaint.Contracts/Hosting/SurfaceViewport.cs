@@ -38,10 +38,12 @@ public readonly record struct SurfaceViewport(
     /// <summary>控件矩形（原点固定在 0,0）。</summary>
     public Rectangle Bounds => new(0, 0, Width, Height);
 
-    /// <summary>控件 DPI 缩放（96 = 1.0）。</summary>
+    /// <summary>控件 DPI 缩放（96 = 1.0）。
+    /// <para>仅供构造栅格空间（<c>SurfaceRasterSpace.AtDpi</c>）与诊断键；**不得**在调用点直接乘除做 DIP↔px 换算。</para>
+    /// </summary>
     public float Scale => Dpi > 0 ? Dpi / 96f : 1f;
 
-    /// <summary>宿主 DPI 缩放。</summary>
+    /// <summary>宿主 DPI 缩放（同上：只作事实，不作换算）。</summary>
     public float HostScale => HostDpi > 0 ? HostDpi / 96f : 1f;
 
     /// <summary>宿主客户区宽（DIP）：与控件 DIP 原点同口径，光探针/覆盖区一律取本值。</summary>
@@ -59,23 +61,4 @@ public readonly record struct SurfaceViewport(
     /// <summary>以指定客户区尺寸重算（宿主尺寸/原点不变）。</summary>
     public SurfaceViewport WithSize(int width, int height)
         => this with { Width = width, Height = height };
-
-    /// <summary>
-    /// 卡片视口（**唯一换算入口**）：DIP 矩形 → 像素视口（宽高/偏移为像素，原点为屏幕 DIP）。
-    /// <para>卡片的位图与引擎请求都按像素尺寸；调用方不得再各自乘/除 scale。</para>
-    /// </summary>
-    /// <param name="boundsDip">卡片在宿主客户区内的矩形（DIP）。</param>
-    public SurfaceViewport Card(Rectangle boundsDip)
-    {
-        var scale = Scale;
-        return this with
-        {
-            Width = Math.Max(1, (int)Math.Round(boundsDip.Width * scale)),
-            Height = Math.Max(1, (int)Math.Round(boundsDip.Height * scale)),
-            OffsetX = (int)Math.Round(boundsDip.X * scale),
-            OffsetY = (int)Math.Round(boundsDip.Y * scale),
-            OriginXDip = HostOriginXDip + boundsDip.X,
-            OriginYDip = HostOriginYDip + boundsDip.Y,
-        };
-    }
 }

@@ -8,13 +8,13 @@ namespace Modules.Frameworks.LayoutKernel.Policies;
 /// <summary>信息密度档（LY4）：只选择节奏表里的一组值，不参与几何算法。</summary>
 public enum DensityClass
 {
-    /// <summary>紧凑：gap/inset 各取 8 DIP。</summary>
+    /// <summary>紧凑：gap 8 / inset 4 DIP。</summary>
     Compact,
 
-    /// <summary>常规：gap/inset 各取 12 DIP。</summary>
+    /// <summary>常规：gap 16 / inset 8 DIP（与存量页面实测节奏一致）。</summary>
     Regular,
 
-    /// <summary>宽松：gap/inset 各取 16 DIP。</summary>
+    /// <summary>宽松：gap 24 / inset 12 DIP。</summary>
     Comfortable,
 }
 
@@ -66,20 +66,32 @@ public static class SpacingScalePolicy
 
     /// <summary>
     /// 密度档 → (gap, inset, minSize) 物理 px。
-    /// <para>表值均为 DIP 字面量，落 px 只经 <see cref="DipScale"/>；档位本身不改变几何算法。</para>
+    /// <para>取值依据（可复算，见实施记录 §8）：</para>
+    /// <list type="bullet">
+    /// <item>regular.gap = 13 份真实配置「组内 gap 众数」的中位数（n=24，中位数与众数均为 16 px @96 dpi），
+    /// 取节奏表成员 16 DIP。</item>
+    /// <item>compact / comfortable.gap = regular 在节奏表上的相邻档（16 → 8 / 24），三档互不相同且都是表成员。</item>
+    /// <item>inset 取自 <c>Config\ui\ui.ushar</c> 的 <c>pad_md</c> 分量：compact <c>"4 8"</c> → 4；
+    /// light（即 comfortable）<c>"8 12"</c> → 8 / 12。</item>
+    /// <item>minSize = 叶控件高 p10（34 px）向下取节奏表成员 32 DIP；**三档同值**——
+    /// V3 要求控件外框尺寸不随密度档改变，只有 gap/inset 变。</item>
+    /// </list>
     /// </summary>
     public static DensityMetrics Resolve(DensityClass densityClass, int dpi)
     {
-        var (gapDip, insetDip, minSizeDip) = densityClass switch
+        var (gapDip, insetDip) = densityClass switch
         {
-            DensityClass.Compact => (8, 8, 24),
-            DensityClass.Comfortable => (16, 16, 32),
-            _ => (12, 12, 28),
+            DensityClass.Compact => (8, 4),
+            DensityClass.Comfortable => (24, 12),
+            _ => (16, 8),
         };
 
         return new DensityMetrics(
             DipScale.ToPixels(gapDip, dpi),
             DipScale.ToPixels(insetDip, dpi),
-            DipScale.ToPixels(minSizeDip, dpi));
+            DipScale.ToPixels(MinSizeDip, dpi));
     }
+
+    /// <summary>控件最小边长（DIP）：与密度档无关（V3：控件外框尺寸不随档变）。</summary>
+    private const int MinSizeDip = 32;
 }

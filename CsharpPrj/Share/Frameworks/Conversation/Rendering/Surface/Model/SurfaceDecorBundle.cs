@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -44,9 +45,18 @@ public sealed record SurfaceDecorEntry(
     /// <summary>是否继承父面（不产面）。</summary>
     public bool Inherits => !string.Equals(Tier, "root", StringComparison.Ordinal) && Plan.Stages.Count == 0;
 
+    /// <summary>
+    /// 语义仰角（声明期定型）：合成序的**首键**与背景采样带的划分依据。
+    /// <para>默认 <see cref="SurfaceElevation.Content"/>；缺声明卡片按「不高于内容面」处理，禁按面积猜测。</para>
+    /// </summary>
+    public SurfaceElevation Elevation { get; init; } = SurfaceElevation.Content;
+
     /// <summary>缺失声明条目（显式降级载体）。</summary>
     /// <param name="cardKey">卡片键。</param>
     /// <param name="slot">材质槽。</param>
     public static SurfaceDecorEntry Missing(string cardKey, string slot)
-        => new(cardKey, "face", "root", 0, SurfaceDecorPlan.None, slot, true);
+        => new(cardKey, "face", "root", 0, SurfaceDecorPlan.None, slot, true)
+        {
+            Elevation = SurfaceElevationOrder.Of(null, slot, null),
+        };
 }

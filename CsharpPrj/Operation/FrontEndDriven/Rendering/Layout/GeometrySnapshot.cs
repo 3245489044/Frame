@@ -1,5 +1,7 @@
 #nullable enable
 
+using KernelSnapshot = Modules.Frameworks.LayoutKernel.Geometry.GeometrySnapshot;
+
 namespace FrontEndDriven.ControlRender.Layout;
 
 /// <summary>
@@ -29,13 +31,17 @@ public readonly record struct GeometrySnapshot
     public bool IsValid => Width > 0 && Height > 0;
 
     /// <summary>判定：当前快照相较于上一次快照是否发生几何变化。</summary>
-    public readonly bool Changed(in GeometrySnapshot other)
-        => Width != other.Width
-        || Height != other.Height
-        || OriginX != other.OriginX
-        || OriginY != other.OriginY
-        || DeviceDpi != other.DeviceDpi;
+    public readonly bool Changed(in GeometrySnapshot other) => ToKernel().Changed(other.ToKernel());
 
     public override readonly string ToString()
         => $"{Width}x{Height}@({OriginX},{OriginY})dpi={DeviceDpi}";
+
+    private readonly KernelSnapshot ToKernel() => new()
+    {
+        Width = Width,
+        Height = Height,
+        OriginX = OriginX,
+        OriginY = OriginY,
+        DeviceDpi = DeviceDpi
+    };
 }

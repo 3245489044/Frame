@@ -2,7 +2,7 @@
 
 > 与 `Share\ShareDefinition.md` 同构：先按职责分组，再按模块落工程，模块内按架构角色切子目录。
 > 分组 = 职责分类，不是严格依赖分层；成员以磁盘目录与 `modules.json` 登记为准。
-> 共 27 个一级模块 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 29 个模块工程（不含 `Modules.csproj` 聚合工程）。
+> 共 28 个一级模块 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 30 个模块工程（不含 `Modules.csproj` 聚合工程）。
 
 ## 分组总览
 
@@ -10,7 +10,7 @@
 |---|---:|---|
 | `Foundations` | 7 | 基础内核：计算、并发、契约、治理、存储、线程、诊断基础设施 |
 | `Data` | 6 | 数据与键空间：组件数据、数据流、图、键、解析、节点 |
-| `Frameworks` | 6 | 通用框架：事件、执行、逻辑组合、观测、同步、校验 |
+| `Frameworks` | 7 | 通用框架：事件、执行、逻辑组合、观测、同步、校验、排布 |
 | `Composition` | 5 | 组合与接线：元命令、参数解析、管线、注册表、端口接盒 |
 | `Orchestration` | 3 | 运行期编排：采集、维护、插件宿主 |
 
@@ -47,6 +47,7 @@
 | `Observe` | `Modules\Frameworks\Observe` | 观测协议、指标、传输 |
 | `Sync` | `Modules\Frameworks\Sync` | 同步协议 v1 契约与三端环路（Authority/Replica/Transport） |
 | `ValidationFramework` | `Modules\Frameworks\ValidationFramework` | 声明式校验引擎、提供器、反馈与验证 |
+| `LayoutKernel` | `Modules\Frameworks\LayoutKernel` | UI 智能排布内核：比例/最小像素/行带回收、分割面板几何、脏块判定、latest-wins 调度与收敛、投影判据 |
 
 ## Composition（组合与接线）
 

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.LayoutKernel - UI 智能排布内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>领域无关的布局排布内核：比例+最小像素双约束、行带划分与超额回收、分割面板几何与距离夹取、分栏内容适配、几何快照值差、投影三方判据、latest-wins 调度与收敛状态机、脏块判定。零 UI/ECS 依赖，载体能力一律经端口注入。</ModuleRule_Description>
+    <ModuleRule_Keywords>布局;排布;比例;最小像素;行带;分割条;脏块;收敛;投影;调度</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only 内核：禁止 using System.Windows.Forms / System.Drawing / ECS.* / Share.* / Strategy.* / Operation.*" />
+    <ModuleRule_Rule Include="进制载体无关：矩形 / 方向 / DPI / 宿主几何一律用本模块值类型，宿主适配在消费方" />
+    <ModuleRule_Rule Include="纯策略单源：行带分配、最小父宽、距离夹取、投影判据只允许一份实现，消费方禁复制公式" />
+    <ModuleRule_Rule Include="阈值单源：趟数 / 帧边界 / 退避 / 预算只在 LayoutConvergencePolicy 声明，刷新周期由构造参数注入" />
+    <ModuleRule_Rule Include="确定性：禁用 Random / DateTime.Now；时钟经 ILayoutClock 注入" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Modules.Frameworks.LayoutKernel</AssemblyName>
+    <RootNamespace>Modules.Frameworks.LayoutKernel</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <Description>UI 智能排布内核 — 比例/最小像素/行带回收/分割面板/脏块/收敛调度/投影判据（BCL-only）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 复用收敛控制律（帧内执行上限 + 跨帧滞留判定）；不复制公式。 -->
+    <ProjectReference Include="$(Proj_Regulation)" />
+  </ItemGroup>
+
+</Project>

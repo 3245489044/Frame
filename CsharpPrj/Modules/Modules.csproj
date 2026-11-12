@@ -39,6 +39,9 @@
     <!-- 通用计算基底（Modules\Foundations\Compute，L1、BCL + Modules.Threading）：扁平/SoA 布局、Arena/Scratch、
          3D cache-block 遍历、具名 SIMD 核、tile 调度、算子图编译；不含体素/群系语义 -->
     <ProjectReference Include="$(Proj_Compute)" />
+    <!-- 硬件管理与调度契约（Modules\Foundations\Hardware，L1、BCL-only）：帧相位预算账本、
+         GPU 资源域/上传队列/显存预算/批次编码；不含后端与产品语义 -->
+    <ProjectReference Include="$(Proj_Hardware)" />
     <!-- 通用并发策略内核（Modules\Foundations\Concurrency，L1、BCL-only）：复杂度/拆分/成本门禁/组键/成本记账；
          价格/容量/成本账经端口反转由宿主注入（零 Frame 依赖） -->
     <ProjectReference Include="$(Proj_Concurrency)" />
@@ -94,6 +97,9 @@
     <!-- 2D 刚体求解器（Modules\Frameworks\Physics2D，BCL-only、零渲染依赖、确定性）：
          飞行层（载体侧）与指针会话共同消费；不收编进 Card.Engine（会逆行烘焙轨） -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Physics2D)" />
+    <!-- UI 智能排布内核（Modules\Frameworks\LayoutKernel，L1、BCL-only + Modules.Regulation）：
+         比例/最小像素/行带回收、分割面板几何、脏块判定、latest-wins 调度与收敛、投影判据；载体能力经端口注入 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_LayoutKernel)" />
     <!-- 函数化场内核（Modules\Frameworks\FunctionFieldKernel，L1、BCL-only）：真源即该工程目录，
          供背景场按 IBackdropField 消费 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FunctionFieldKernel)" />
@@ -105,6 +111,7 @@
   <ItemGroup>
     <Compile Remove="Data\ComponentData\**\*.cs" />
     <Compile Remove="Foundations\Compute\**\*.cs" />
+    <Compile Remove="Foundations\Hardware\**\*.cs" />
     <Compile Remove="Foundations\Concurrency\**\*.cs" />
     <Compile Remove="Foundations\PathBoundary\**\*.cs" />
     <Compile Remove="Foundations\Regulation\**\*.cs" />
@@ -139,6 +146,7 @@
     <Compile Remove="Frameworks\Leveling\**\*.cs" />
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />
     <Compile Remove="Frameworks\Physics2D\**\*.cs" />
+    <Compile Remove="Frameworks\LayoutKernel\**\*.cs" />
     <Compile Remove="Frameworks\Sync\**\*.cs" />
   </ItemGroup>
 

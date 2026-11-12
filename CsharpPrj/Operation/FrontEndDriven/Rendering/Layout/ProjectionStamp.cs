@@ -4,6 +4,8 @@ using System;
 using System.Windows.Forms;
 using FrontEndDriven.ECS.Components;
 using TConfig.ECS.Components;
+using KernelProjectionGuard = Modules.Frameworks.LayoutKernel.Geometry.ProjectionGuard;
+using KernelStamp = Modules.Frameworks.LayoutKernel.Geometry.ProjectionStamp;
 
 namespace FrontEndDriven.ControlRender.Layout;
 
@@ -53,11 +55,11 @@ public readonly struct ProjectionStamp : IEquatable<ProjectionStamp>
 
     /// <summary>矩形完全一致（位置 + 尺寸）。</summary>
     public bool SameBounds(in ProjectionStamp other)
-        => Left == other.Left && Top == other.Top && Width == other.Width && Height == other.Height;
+        => ToKernel().SameBounds(other.ToKernel());
 
     /// <summary>尺寸一致（位置可合法地不同：位置由 ECS 决定，尺寸才是基准脱钩的判据）。</summary>
     public bool SameSize(in ProjectionStamp other)
-        => Width == other.Width && Height == other.Height;
+        => ToKernel().SameSize(other.ToKernel());
 
     public bool Equals(ProjectionStamp other) => SameBounds(other) && Generation == other.Generation;
 
@@ -66,6 +68,8 @@ public readonly struct ProjectionStamp : IEquatable<ProjectionStamp>
     public override int GetHashCode() => HashCode.Combine(Left, Top, Width, Height, Generation);
 
     public override string ToString() => $"{Left},{Top},{Width},{Height}@g{Generation}";
+
+    internal readonly KernelStamp ToKernel() => new(Left, Top, Width, Height, Generation);
 }
 
 /// <summary>投影判据结论（三种必须显式区分的情况 + 位置漂移这一独立分支）。</summary>
@@ -114,19 +118,16 @@ public static class ProjectionGuard
         in ProjectionStamp projected,
         in ProjectionStamp physical)
     {
-        // ① 无标记（从未投影）或 ECS 目标相对上次投影已变：ECS 是唯一真源，正常重投影。
-        if (!hasProjectedMarker || !projected.SameBounds(ecs))
-            return new ProjectionVerdict(ProjectionDecision.EcsAdvanced);
+        // 判定顺序与分支必须只在内核里有一份：本方法只做平台类型 ↔ 值对象映射。
+        var verdict = KernelProjectionGuard.Evaluate(
+            hasProjectedMarker, ecs.ToKernel(), projected.ToKernel(), physical.ToKernel());
 
-        // ② ECS 自洽（标记 == 目标），但物理尺寸与 ECS 基准不一致：
-        //    旧判据在此回答「已投影」→ 永久冻结。物理尺寸才是在屏幕上的事实，必须回流校准。
-        if (!physical.SameSize(ecs))
-            return new ProjectionVerdict(ProjectionDecision.BasisDecoupled);
-
-        // ③ 尺寸一致、位置漂移（原生布局/父链时序）：重投影位置即可，不涉及基准。
-        if (!physical.SameBounds(ecs))
-            return new ProjectionVerdict(ProjectionDecision.PhysicalDrift);
-
-        return new ProjectionVerdict(ProjectionDecision.Consistent);
+        return new ProjectionVerdict(verdict.Decision switch
+        {
+            Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.Consistent => ProjectionDecision.Consistent,
+            Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.EcsAdvanced => ProjectionDecision.EcsAdvanced,
+            Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.PhysicalDrift => ProjectionDecision.PhysicalDrift,
+            _ => ProjectionDecision.BasisDecoupled
+        });
     }
 }

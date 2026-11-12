@@ -9,6 +9,8 @@ using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Protocol;
 using FrontEndDriven.Shared.Utils;
 using TConfig.ECS.Components;
+using KernelSplitterAxis = Modules.Frameworks.LayoutKernel.Abstractions.SplitterAxis;
+using KernelSplitterContentFitPolicy = Modules.Frameworks.LayoutKernel.Policies.SplitterContentFitPolicy;
 
 namespace FrontEndDriven.ControlRender.Layout;
 
@@ -79,55 +81,34 @@ public readonly struct SplitterContentFit
 /// </summary>
 public static class SplitterContentFitPolicy
 {
-    public const string VerdictFits = "fits";
-    public const string VerdictFirstUnderflow = "first-underflow";
-    public const string VerdictSecondUnderflow = "second-underflow";
-    public const string VerdictBothUnderflow = "both-underflow";
-    public const string VerdictUndetermined = "undetermined";
+    public const string VerdictFits = KernelSplitterContentFitPolicy.VerdictFits;
+    public const string VerdictFirstUnderflow = KernelSplitterContentFitPolicy.VerdictFirstUnderflow;
+    public const string VerdictSecondUnderflow = KernelSplitterContentFitPolicy.VerdictSecondUnderflow;
+    public const string VerdictBothUnderflow = KernelSplitterContentFitPolicy.VerdictBothUnderflow;
+    public const string VerdictUndetermined = KernelSplitterContentFitPolicy.VerdictUndetermined;
 
     public static SplitterContentFit Evaluate(
         Orientation orientation,
         int width, int height, int barPx, double ratio,
         int firstMinContentPx, int secondMinContentPx)
     {
-        var first = SplitterMath.PanelRect(true, ratio, orientation, width, height, barPx);
-        var second = SplitterMath.PanelRect(false, ratio, orientation, width, height, barPx);
-
-        int firstPx = orientation == Orientation.Vertical ? first.Width : first.Height;
-        int secondPx = orientation == Orientation.Vertical ? second.Width : second.Height;
-        int splitterPx = orientation == Orientation.Vertical ? width : height;
-
-        int firstMin = Math.Max(0, firstMinContentPx);
-        int secondMin = Math.Max(0, secondMinContentPx);
-
-        bool firstShort = firstMin > 0 && firstPx < firstMin;
-        bool secondShort = secondMin > 0 && secondPx < secondMin;
-        bool determined = firstMin > 0 || secondMin > 0;
-
-        int deficit = Math.Max(0, firstMin - firstPx) + Math.Max(0, secondMin - secondPx);
-
-        string verdict = !determined
-            ? VerdictUndetermined
-            : firstShort && secondShort
-                ? VerdictBothUnderflow
-                : firstShort
-                    ? VerdictFirstUnderflow
-                    : secondShort
-                        ? VerdictSecondUnderflow
-                        : VerdictFits;
+        // 判定逻辑只在内核一份；本方法只做 WinForms Orientation ↔ 内核方向映射与结论回填。
+        var fit = KernelSplitterContentFitPolicy.Evaluate(
+            orientation == Orientation.Vertical ? KernelSplitterAxis.Vertical : KernelSplitterAxis.Horizontal,
+            width, height, barPx, ratio, firstMinContentPx, secondMinContentPx);
 
         return new SplitterContentFit(
-            determined,
-            determined && deficit == 0,
-            splitterPx,
-            Math.Max(0, barPx),
-            ratio,
-            firstPx,
-            secondPx,
-            firstMin,
-            secondMin,
-            deficit,
-            verdict);
+            fit.Determined,
+            fit.Fits,
+            fit.SplitterPx,
+            fit.BarPx,
+            fit.Ratio,
+            fit.FirstPanelPx,
+            fit.SecondPanelPx,
+            fit.FirstMinContentPx,
+            fit.SecondMinContentPx,
+            fit.DeficitPx,
+            fit.Verdict);
     }
 }
 

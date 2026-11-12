@@ -61,6 +61,8 @@
     <ProjectReference Include="$(Proj_ComponentData)" />
     <!-- LayoutAnalysis（共享布局分析：控件遍历、重叠检测等） -->
     <ProjectReference Include="$(Proj_LayoutAnalysis)" />
+    <!-- UI 智能排布内核（比例/最小像素/行带回收、脏块、调度收敛、投影判据）：纯算法与调度，载体能力经适配层注入 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_LayoutKernel)" />
 
     <!-- 收敛控制律内核（Modules\Foundations\Regulation，L1、BCL-only）：LayoutScheduler 的风暴护栏 +
          按键预算耗尽重试/终态隔离（ConvergenceController）；阈值仍由 LayoutConvergencePolicy 注入 -->

@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-11 12:25:23
+  生成时间: 2026-11-12 19:15:36
 -->
 <Project>
 
@@ -48,6 +48,7 @@
     <Mod_UniversalLayoutMath>$(CsharpPrjDir)BasicMethod\UniversalLayout\</Mod_UniversalLayoutMath>
     <Mod_ComponentData>$(CsharpPrjDir)Modules\Data\ComponentData\</Mod_ComponentData>
     <Mod_Compute>$(CsharpPrjDir)Modules\Foundations\Compute\</Mod_Compute>
+    <Mod_Hardware>$(CsharpPrjDir)Modules\Foundations\Hardware\</Mod_Hardware>
     <Mod_Concurrency>$(CsharpPrjDir)Modules\Foundations\Concurrency\</Mod_Concurrency>
     <Mod_PathBoundary>$(CsharpPrjDir)Modules\Foundations\PathBoundary\</Mod_PathBoundary>
     <Mod_PortContext>$(CsharpPrjDir)Modules\Foundations\PortContext\</Mod_PortContext>
@@ -77,6 +78,7 @@
     <Mod_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\</Mod_Modules_Frameworks_Signal>
     <Mod_Modules_Frameworks_SurfaceModel>$(CsharpPrjDir)Modules\Frameworks\SurfaceModel\</Mod_Modules_Frameworks_SurfaceModel>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
+    <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
     <Mod_Node>$(CsharpPrjDir)Modules\Data\Node\</Mod_Node>
     <Mod_Modules_Data_NodeText>$(CsharpPrjDir)Modules\Data\NodeText\</Mod_Modules_Data_NodeText>
     <Mod_Observe>$(CsharpPrjDir)Modules\Frameworks\Observe\</Mod_Observe>
@@ -205,6 +207,7 @@
     <Proj_UniversalLayoutMath>$(CsharpPrjDir)BasicMethod\UniversalLayout\UniversalLayoutMath.csproj</Proj_UniversalLayoutMath>
     <Proj_ComponentData>$(CsharpPrjDir)Modules\Data\ComponentData\ComponentData.csproj</Proj_ComponentData>
     <Proj_Compute>$(CsharpPrjDir)Modules\Foundations\Compute\Compute.csproj</Proj_Compute>
+    <Proj_Hardware>$(CsharpPrjDir)Modules\Foundations\Hardware\Hardware.csproj</Proj_Hardware>
     <Proj_Concurrency>$(CsharpPrjDir)Modules\Foundations\Concurrency\Concurrency.csproj</Proj_Concurrency>
     <Proj_PathBoundary>$(CsharpPrjDir)Modules\Foundations\PathBoundary\PathBoundary.csproj</Proj_PathBoundary>
     <Proj_PortContext>$(CsharpPrjDir)Modules\Foundations\PortContext\PortContext.csproj</Proj_PortContext>
@@ -234,6 +237,7 @@
     <Proj_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\Modules.Frameworks.Signal.csproj</Proj_Modules_Frameworks_Signal>
     <Proj_Modules_Frameworks_SurfaceModel>$(CsharpPrjDir)Modules\Frameworks\SurfaceModel\Modules.Frameworks.SurfaceModel.csproj</Proj_Modules_Frameworks_SurfaceModel>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
+    <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>
     <Proj_Node>$(CsharpPrjDir)Modules\Data\Node\Modules.Node.csproj</Proj_Node>
     <Proj_Modules_Data_NodeText>$(CsharpPrjDir)Modules\Data\NodeText\Modules.Data.NodeText.csproj</Proj_Modules_Data_NodeText>
     <Proj_Observe>$(CsharpPrjDir)Modules\Frameworks\Observe\Observe.csproj</Proj_Observe>

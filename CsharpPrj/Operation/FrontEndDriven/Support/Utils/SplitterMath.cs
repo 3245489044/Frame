@@ -57,6 +57,45 @@ public static class SplitterMath
         return dimension > 0 ? (int)System.Math.Round(ratio * dimension) : 0;
     }
 
+    /// <summary>物理可表达域结算结果：夹取后的距离 + 是否发生夹取（声明比例越过物理域的证据）。</summary>
+    public readonly struct DistanceResult
+    {
+        public DistanceResult(int value, bool clamped)
+        {
+            Value = value;
+            Clamped = clamped;
+        }
+
+        /// <summary>夹取后的分割条距离（物理 px）：可直接写入 SplitterDistance，读回差 ≤ 1。</summary>
+        public int Value { get; }
+
+        /// <summary>true = 声明比例落在物理可表达域之外（Panel1MinSize / Panel2MinSize / SplitterWidth 边界带）。</summary>
+        public bool Clamped { get; }
+    }
+
+    /// <summary>
+    /// 物理可表达域结算（夹取前置的唯一实现）：SplitterDistance 的可写域是
+    /// <c>[Panel1MinSize, dimension − Panel2MinSize − SplitterWidth]</c>，而比例域是 <c>[0,1]</c>，两者不等。
+    /// 声明比例落在边界带时若按原始值写入，平台会自行钳制，读回差恒 &gt; 1 ⇒ 投影每趟判「需重写」，跑满
+    /// <c>MaxProjectionPasses</c> 仍不收敛。夹取必须在声明侧闭合（本方法为唯一夹取点）：
+    /// 消费方以 <see cref="DistanceResult.Value"/> 同时作为写入值与比较目标，禁止在适配器/调用点再夹一次。
+    /// <para>极端窄容器（下界 &gt; 上界，两个 Min 不可同时满足）显式降级到 Panel1MinSize：保写下界可达，Panel2MinSize 让位。</para>
+    /// </summary>
+    public static DistanceResult ResolveDistance(
+        double ratio, Orientation orientation, int width, int height,
+        int panel1MinSize, int panel2MinSize, int splitterWidth)
+    {
+        int dimension = orientation == Orientation.Vertical ? width : height;
+        if (dimension <= 0 || !double.IsFinite(ratio))
+            return new DistanceResult(0, false);
+
+        int raw = Distance(ratio, orientation, width, height);
+        int lower = System.Math.Max(0, panel1MinSize);
+        int upper = System.Math.Max(lower, dimension - System.Math.Max(0, panel2MinSize) - System.Math.Max(0, splitterWidth));
+        int value = System.Math.Max(lower, System.Math.Min(raw, upper));
+        return new DistanceResult(value, value != raw);
+    }
+
     /// <summary>
     /// 单面板矩形（Panel1/Panel2）统一结算：第一面板尺寸 = SplitterDistance，第二面板依栏宽偏移。
     /// E1·收敛：消解 LayoutSystem 此前「固定栏宽 4 手工近似」与 LayoutProjector「真实 Distance 投影」的口径分叉——

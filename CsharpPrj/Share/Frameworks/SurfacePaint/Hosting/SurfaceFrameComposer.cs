@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -36,6 +37,9 @@ public sealed class SurfaceFrameComposer
         _lastComposedSignature;
 
     private long _lastComposedLogMs;
+
+    /// <summary>上一帧分段计时行的 1s 窗口闸（慢帧不受限）。</summary>
+    private long _lastSegmentsLogMs;
 
     /// <summary>上一帧背板汇总签名（变化才输出；无变化的帧不再每帧补一条同值 summary）。</summary>
     private (long Version, int Cards, int Emitted, int Unchanged, int Lower)? _lastBackdropSummary;
@@ -224,6 +228,14 @@ public sealed class SurfaceFrameComposer
 
         Interlocked.Increment(ref _composeCalls);
 
+        // 分段计时（只诊断，不改合成结构）：回答「composeMs 到底花在哪一段」。
+        var composeClock = Stopwatch.StartNew();
+        var pageFieldMs = 0d;
+        var cardsEngineMs = 0d;
+        var cardsCpuMs = 0d;
+        var buildFaceMs = 0d;
+        var fingerprintMs = 0d;
+
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
         var degradations = new List<SurfaceDegradation>(input.Degradations.Count + gather.Plan.Degradations.Count);
         var planDegradations = new List<SurfaceDegradation>(gather.Plan.Degradations.Count);
@@ -264,7 +276,9 @@ public sealed class SurfaceFrameComposer
         Bitmap? pageField = null;
         if (SurfaceAmbientScene.Enabled)
         {
+            var pageStarted = composeClock.Elapsed.TotalMilliseconds;
             pageField = backend.RenderPageField(gather.Decor, input.Viewport, gather.Light, facts, gather.Budget);
+            pageFieldMs = composeClock.Elapsed.TotalMilliseconds - pageStarted;
             if (pageField is null)
             {
                 degradations.Add(SurfaceDegradation.Create(
@@ -381,7 +395,9 @@ public sealed class SurfaceFrameComposer
 
                     try
                     {
+                        var engineStarted = composeClock.Elapsed.TotalMilliseconds;
                         rendered = backend.TryRender(request, out face, out reason);
+                        cardsEngineMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
                         renderedKind = backend.Kind;
 
                         // 单卡失败只降级该卡：先用 CPU 后端重试，仍失败则留空面并记账；禁把整窗判 Blocked。
@@ -393,7 +409,10 @@ public sealed class SurfaceFrameComposer
                             var cpuRequest = request.Backdrop?.Content is Image
                                 ? request
                                 : request with { Backdrop = input.Backdrop };
-                            if (cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                            var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
+                            var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
+                            cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
+                            if (cpuRendered && cpuFace is not null)
                             {
                                 face = cpuFace;
                                 rendered = true;
@@ -428,9 +447,11 @@ public sealed class SurfaceFrameComposer
                             SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
                     }
 
+                    var faceStarted = composeClock.Elapsed.TotalMilliseconds;
                     var cardFace = BuildCardFace(
                         card, entry, cardLight, material, face, renderedKind, input.Viewport, pointerTouched,
                         usedBackdrop, layered, out var cardInputs);
+                    buildFaceMs += composeClock.Elapsed.TotalMilliseconds - faceStarted;
                     faces[card.Key] = cardFace;
                     pixelInputs.Add(cardInputs);
 
@@ -554,6 +575,9 @@ public sealed class SurfaceFrameComposer
         }
 
         var generation = Interlocked.Increment(ref _generation);
+        var fingerprintStarted = composeClock.Elapsed.TotalMilliseconds;
+        var fingerprint = FrameFingerprint(input, gather, pageField, faces, pixelInputs, layered);
+        fingerprintMs = composeClock.Elapsed.TotalMilliseconds - fingerprintStarted;
         var snapshot = new SurfaceFrameSnapshot(
             input.WindowId,
             generation,
@@ -563,7 +587,7 @@ public sealed class SurfaceFrameComposer
             pageField,
             faces,
             SurfaceDegradationSet.From(degradations),
-            FrameFingerprint(input, gather, pageField, faces, pixelInputs, layered),
+            fingerprint,
             Environment.TickCount64)
         {
             Pointer = gather.Pointer,
@@ -650,6 +674,25 @@ public sealed class SurfaceFrameComposer
         else
         {
             Interlocked.Increment(ref _composedLinesFolded);
+        }
+
+        // 合成分段计时：慢帧（≥1s）必打、首 3 帧必打，其余按 1s 采样——指针光开启后每次移动都可能合成，
+        // 逐帧一条会放大日志。残余 = totalMs − 已列各段（准备/排序/记账/落盘）。
+        var segmentsMs = composeClock.Elapsed.TotalMilliseconds;
+        if (generation <= 3 || segmentsMs >= 1000 || Environment.TickCount64 - _lastSegmentsLogMs >= 1000)
+        {
+            _lastSegmentsLogMs = Environment.TickCount64;
+            _log.Write("surface.frame.compose.segments", new
+            {
+                window = input.WindowId,
+                frame = generation,
+                totalMs = Math.Round(segmentsMs, 2),
+                pageMs = Math.Round(pageFieldMs, 2),
+                cardsEngineMs = Math.Round(cardsEngineMs, 2),
+                cardsCpuMs = Math.Round(cardsCpuMs, 2),
+                buildFaceMs = Math.Round(buildFaceMs, 2),
+                fingerprintMs = Math.Round(fingerprintMs, 2),
+            });
         }
 
         // 前置闸状态只在开关开启时维护（默认关 ⇒ 零额外成本）；键构造失败 ⇒ 置空，下一拍照旧算。

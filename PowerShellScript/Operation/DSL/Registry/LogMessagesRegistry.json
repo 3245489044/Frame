@@ -149,6 +149,20 @@
       "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。"
     },
     {
+      "domain": "合成分段耗时",
+      "batch": "FrontEndDriven-三现象-鼠标光源",
+      "channel": "msgId",
+      "msgId": "surface.frame.compose.segments",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}",
+      "placeholders": ["buildFaceMs", "cardsCpuMs", "cardsEngineMs", "fingerprintMs", "frame", "pageMs", "totalMs", "window"],
+      "triggers": ["SurfaceFrameComposer.Compose（每帧；totalMs≥1000 与 generation≤3 必打，其余 1s 窗口采样）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "只回答「composeMs 花在哪一段」；残余 = totalMs − 已列各段（准备/排序/记账/落盘日志），不改合成结构。"
+    },
+    {
       "domain": "TOF 帧合成线程归属",
       "batch": "TOF-T2",
       "channel": "msgId",
@@ -275,6 +289,62 @@
       "triggers": ["SurfaceThemeBinding.PushThemeToRenderedPages / PushThemeOneOnUi（reason=viewer-disposed / timer-failed:* / begininvoke-failed:*）"],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "良性错过，独立成键：不得再并入 SurfaceThemeBinding_theme_push_failed 的 error=resample-missed:*，否则统计「推送失败」的地方会把良性错过算成失败（分母被污染）。"
+    },
+    {
+      "domain": "投影汇总（逐控件明细替代）",
+      "batch": "2026-11-12 日志收拢",
+      "channel": "msgId",
+      "msgId": "LayoutProjection_summary",
+      "owner": "Operation/FrontEndDriven（LayoutProjector）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}",
+      "placeholders": ["call", "changedLastPass", "converged", "diag", "passes", "scope", "splitters", "targets", "totalChanged"],
+      "triggers": ["LayoutProjector.ProjectScope 收敛循环结束（每次投影一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "判据可复算：passes/targets/totalChanged/changedLastPass 直接取 LastProjectionStats；逐控件 LayoutFirstShow_project 降 Debug 后只在 diag 前两次投影首 pass 输出。"
+    },
+    {
+      "domain": "渲染请求排到下一帧",
+      "batch": "2026-11-12 日志收拢",
+      "channel": "msgId",
+      "msgId": "RenderRequestQueue_deferred_to_next_frame",
+      "owner": "Operation/FrontEndDriven（RenderRequestQueue）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[重渲染] 执行期新请求已排到下一帧（正常帧边界，非异常）— pendingScopes={pendingScopes}, suppressed={suppressed}",
+      "placeholders": ["pendingScopes", "suppressed"],
+      "triggers": ["RenderRequestQueue.DrainAsync 结束且仍有 pending（5s 窗口一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "设计正常路径（maxPasses=1 的帧边界），非异常；旧实现每帧一行且未登记模板，现由 LogEmissionGate 窗口聚合。"
+    },
+    {
+      "domain": "帧采集封送超时",
+      "batch": "2026-11-12 日志收拢",
+      "channel": "msgId",
+      "msgId": "surface.capture.marshal_timeout",
+      "owner": "Operation/FrontEndDriven（SurfaceRefreshHost）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[表面] 帧采集封送超时 — window={window}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}",
+      "placeholders": ["dirty", "full", "timeoutMs", "window"],
+      "triggers": ["SurfaceRefreshHost.CaptureInput 封送等待超时"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "首帧 UI 阻塞的可见化信号（与 UiStallProbe 同源事实），保留 Warning。"
+    },
+    {
+      "domain": "UI 封送慢",
+      "batch": "2026-11-12 日志收拢",
+      "channel": "msgId",
+      "msgId": "UiDispatcher_dispatch_slow",
+      "owner": "Operation/FrontEndDriven（UiDispatcherCore）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[UI] 封送慢（超过阈值，继续等待真实完成，不截断）— sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
+      "placeholders": ["control", "note", "sync", "thresholdMs"],
+      "triggers": ["UiDispatcherCore.WarnSlowDispatch（到点只记一次并继续等待）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "E3 语义：无响应告警阈值，不是硬超时；失败上界挂宿主生命周期（Disposed）。"
     }
   ]
 }

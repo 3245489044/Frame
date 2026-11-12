@@ -88,6 +88,23 @@ internal sealed class LayoutBasisReader
 
         var parentEntity = parentComp.ParentEntity;
 
+        // 单一父矩形：父实体已结算的 ComputedLayout 是本趟真值（LayoutSystem 自己写的），
+        // ContainerSize 可能停留在上一轮（198 vs 真实 643），只作父未结算时的兜底。
+        // 分配侧与定位侧都经本函数读同一基准，消除同一面板内多套父宽。
+        if (_entityManager.TryGetComponent<ComputedLayoutComponent>(parentEntity, out var parentLayout)
+            && parentLayout.Width > 0 && parentLayout.Height > 0)
+        {
+            // 兄弟可达成区 = 父内容框：扣减仍只经 LayoutComponentWriter 的唯一扣减层取一次。
+            LayoutComponentWriter.ResolveContentInset(TryGetControl(parentEntity),
+                out var insetLeft, out var insetTop, out var insetRight, out var insetBottom);
+
+            parentLeft = parentLayout.Left + insetLeft;
+            parentTop = parentLayout.Top + insetTop;
+            width = Math.Max(0, parentLayout.Width - insetLeft - insetRight);
+            height = Math.Max(0, parentLayout.Height - insetTop - insetBottom);
+            return true;
+        }
+
         if (_basisResolver != null)
         {
             return _basisResolver.TryResolveChildArea(parentEntity, out parentLeft, out parentTop, out width, out height);

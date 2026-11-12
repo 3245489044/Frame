@@ -269,17 +269,17 @@
     },
     "LayoutFirstShow_mount": {
       "template": "首显取证·挂载入口 — scope={scope}, partRender={partRender}, host={host}, hostClient={hostClient}, layoutSubsystem={layoutSubsystem}, reflowNowInvoked={reflowNowInvoked}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "LayoutFirstShow_basis": {
       "template": "首显取证·基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basis={basis}, basisSource={basisSource}, result={result}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "LayoutFirstShow_reflow": {
       "template": "首显取证·重排执行 — scope={scope}, readiness={readiness}, hostClient={hostClient}, basisBefore={basisBefore}, basisAfter={basisAfter}, executed={executed}, updated={updated}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "LayoutFirstShow_geometry": {
@@ -289,12 +289,12 @@
     },
     "LayoutFirstShow_project": {
       "template": "首显取证·投影 — scope={scope}, call={call}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}, relBasis={relBasis}, ecsBasis={ecsBasis}, physicalBasis={physicalBasis}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "LayoutFirstShow_splitter": {
       "template": "首显取证·分割条 — scope={scope}, control={control}, ratio={ratio}, ecsWidth={ecsWidth}, physicalWidth={physicalWidth}, distance={distance}, physicalDistance={physicalDistance}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "LayoutSubsystem_untracked": {
@@ -1073,6 +1073,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
+    "surface.frame.compose.segments": {
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
     "surface.frame.host_deferred": {
       "template": "[表面] 帧宿主延迟装配 — window={window}, type={type}, name={name}, reason={reason}",
       "level": "Debug",
@@ -1095,7 +1100,7 @@
     },
     "surface.light.mismatch": {
       "template": "[表面] 光帧签名不匹配（请求≠已发布） — request={request}, registry={registry}, content={content}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "surface.light.pump_null": {
@@ -1125,7 +1130,7 @@
     },
     "surface.paint.snapshot-missing": {
       "template": "[表面] 绘制缺卡面快照 — host={host}, edge={edge}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "surface-frame-session-open": {
@@ -1260,7 +1265,7 @@
     },
     "SkinDecorator_paint_count": {
       "template": "[皮肤] 一次绘制的层统计 — host={host}, material={material}, paintedLayers={paintedLayers}, ok={ok}, degraded={degraded}, failed={failed}, skipped={skipped}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_property_stroke_unavailable": {
@@ -1302,6 +1307,26 @@
       "template": "[布局] 分割面板内容最小宽不足（比例合法但内容装不下） — splitter={splitter}, verdict={verdict}, splitterPx={splitterPx}, ratio={ratio}, bar={bar}, firstPanelPx={firstPanelPx}, firstMinContentPx={firstMinContentPx}, secondPanelPx={secondPanelPx}, secondMinContentPx={secondMinContentPx}, deficitPx={deficitPx}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
+    },
+    "RenderRequestQueue_deferred_to_next_frame": {
+      "template": "[重渲染] 执行期新请求已排到下一帧（正常帧边界，非异常）— pendingScopes={pendingScopes}, suppressed={suppressed}",
+      "level": "Debug",
+      "category": "FrontEndDriven.RenderStage"
+    },
+    "LayoutProjection_summary": {
+      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "surface.capture.marshal_timeout": {
+      "template": "[表面] 帧采集封送超时 — window={window}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "UiDispatcher_dispatch_slow": {
+      "template": "[UI] 封送慢（超过阈值，继续等待真实完成，不截断）— sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Perf"
     }
   }
 }

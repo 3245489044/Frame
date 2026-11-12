@@ -110,6 +110,7 @@ public class ConfigDrivenControlFactory
             c => c.Name,
             c => c.Type,
             c => c.SplitterDistance,
+            c => c.Layout,
             c => MergeChildren(c.Controls, c.Panel1Controls, c.Panel2Controls));
 
         if (config.Views is { Count: > 0 })
@@ -468,8 +469,11 @@ public class ConfigDrivenControlFactory
     }
 
     /// <summary>
-    /// 布局指纹 = 配置 version + 全部 splitContainer 的「名称=声明比例」序列哈希（前 16 位十六进制）。
-    /// 只覆盖版式相关声明：非布局改动（文案/日志开关）不会误清用户比例；version 变更必然失效。
+    /// 布局指纹 = 配置 version + 全部控件版式声明值的序列哈希（前 16 位十六进制）。
+    /// 覆盖每一处会改变「可用宽度 / 行带 / 分隔位置」的声明：嵌套结构、type/name、layout 矩形、
+    /// 最小宽高、超额回收优先级、布局意图与分隔比例。只改文案/日志开关不会误清用户比例；
+    /// 任何版式数值变化都会让旧比例缓存失效——旧实现只拼分隔器的名称与声明比例，
+    /// 面板内容与子控件版式变化不参与指纹，有效比例因此可以长期盖住声明值。
     /// 泛型化：控件类型由调用点推断，核心目录内不出现可变配置类型。
     /// </summary>
     private static string ComputeLayoutFingerprint<T>(
@@ -478,21 +482,23 @@ public class ConfigDrivenControlFactory
         Func<T, string?> nameOf,
         Func<T, string?> typeOf,
         Func<T, double?> splitterOf,
+        Func<T, LayoutPosition?> layoutOf,
         Func<T, IEnumerable<T>?> childrenOf)
     {
         var builder = new StringBuilder(version?.Trim() ?? string.Empty);
-        AppendSplitterDeclarations(roots, builder, nameOf, typeOf, splitterOf, childrenOf);
+        AppendLayoutDeclarations(roots, builder, nameOf, typeOf, splitterOf, layoutOf, childrenOf);
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
         return System.Convert.ToHexString(hash).Substring(0, 16).ToLowerInvariant();
     }
 
-    private static void AppendSplitterDeclarations<T>(
+    private static void AppendLayoutDeclarations<T>(
         IEnumerable<T>? controls,
         StringBuilder builder,
         Func<T, string?> nameOf,
         Func<T, string?> typeOf,
         Func<T, double?> splitterOf,
+        Func<T, LayoutPosition?> layoutOf,
         Func<T, IEnumerable<T>?> childrenOf)
     {
         if (controls is null)
@@ -500,15 +506,33 @@ public class ConfigDrivenControlFactory
 
         foreach (var control in controls)
         {
-            if (string.Equals(typeOf(control), "splitcontainer", StringComparison.OrdinalIgnoreCase))
+            builder.Append('|')
+                .Append(typeOf(control) ?? string.Empty)
+                .Append(':')
+                .Append(nameOf(control) ?? string.Empty);
+
+            var layout = layoutOf(control);
+            if (layout is not null)
             {
-                builder.Append('|')
-                    .Append(nameOf(control))
-                    .Append('=')
-                    .Append((splitterOf(control) ?? 0.5).ToString("R", CultureInfo.InvariantCulture));
+                builder.Append(':')
+                    .Append(layout.Left.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(layout.Top.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(layout.Width.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(layout.Height.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(layout.Right.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(layout.Bottom.ToString("R", CultureInfo.InvariantCulture)).Append(';')
+                    .Append(layout.MinWidth).Append(',')
+                    .Append(layout.MinHeight).Append(',')
+                    .Append(layout.ShrinkPriority).Append(';')
+                    .Append(layout.Intent ?? string.Empty).Append(',')
+                    .Append(layout.Dock ?? string.Empty).Append(',')
+                    .Append(layout.Anchor ?? string.Empty);
             }
 
-            AppendSplitterDeclarations(childrenOf(control), builder, nameOf, typeOf, splitterOf, childrenOf);
+            builder.Append(":sd=")
+                .Append((splitterOf(control) ?? 0.5).ToString("R", CultureInfo.InvariantCulture));
+
+            AppendLayoutDeclarations(childrenOf(control), builder, nameOf, typeOf, splitterOf, layoutOf, childrenOf);
         }
     }
 

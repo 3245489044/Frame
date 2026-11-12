@@ -287,34 +287,51 @@ public class LayoutSystem
         {
             var propLayout = _entityManager.GetComponent<ProportionalLayoutComponent>(entity);
 
+            int boxLeft;
+            int boxTop;
+            int boxWidth;
+            int boxHeight;
+
             // 「比例 + 最小像素」双约束：有分配记录时优先采用（含最小宽下界与超额回收结果）；
             // 无最小配置的实体不产生记录 → 走原公式，逐值不变（其它面板零影响）。
             if (_entityManager.TryGetComponent<LayoutAllocationComponent>(entity, out var allocation))
             {
-                computed = new ComputedLayoutComponent
-                {
-                    Left = parentLeft + allocation.Left,
-                    Top = parentTop + allocation.Top,
-                    Width = allocation.Width,
-                    Height = allocation.Height,
-                    ParentWidth = parentWidth,
-                    ParentHeight = parentHeight,
-                    Generation = epoch
-                };
+                // 分配与定位必须同一父矩形：父宽不符 = 该分配按旧父矩形算的旧几何，不得盖章（保持 Pending 等本趟重建）。
+                if (allocation.ParentWidth != parentWidth || allocation.ParentHeight != parentHeight)
+                    return false;
+
+                boxLeft = allocation.Left;
+                boxTop = allocation.Top;
+                boxWidth = allocation.Width;
+                boxHeight = allocation.Height;
             }
             else
             {
-                computed = new ComputedLayoutComponent
-                {
-                    Left = parentLeft + (int)(propLayout.Left * parentWidth),
-                    Top = parentTop + (int)(propLayout.Top * parentHeight),
-                    Width = (int)(propLayout.Width * parentWidth),
-                    Height = (int)(propLayout.Height * parentHeight),
-                    ParentWidth = parentWidth,
-                    ParentHeight = parentHeight,
-                    Generation = epoch
-                };
+                boxLeft = (int)(propLayout.Left * parentWidth);
+                boxTop = (int)(propLayout.Top * parentHeight);
+                boxWidth = (int)(propLayout.Width * parentWidth);
+                boxHeight = (int)(propLayout.Height * parentHeight);
             }
+
+            // 叶控件固有高度（ComboBox 等固定高控件不服从分配高）：有物理回流值时以它为外框高，
+            // 并在声明盒内垂直居中——WinForms 对固定高控件贴顶绘制，同排标签按盒中心居中，两者中心差 (盒高−固有高)/2。
+            if (_entityManager.TryGetComponent<LayoutIntrinsicHeightComponent>(entity, out var intrinsic)
+                && intrinsic.HeightPx > 0 && intrinsic.HeightPx < boxHeight)
+            {
+                boxTop += (boxHeight - intrinsic.HeightPx) / 2;
+                boxHeight = intrinsic.HeightPx;
+            }
+
+            computed = new ComputedLayoutComponent
+            {
+                Left = parentLeft + boxLeft,
+                Top = parentTop + boxTop,
+                Width = boxWidth,
+                Height = boxHeight,
+                ParentWidth = parentWidth,
+                ParentHeight = parentHeight,
+                Generation = epoch
+            };
         }
 
         LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
@@ -327,10 +344,18 @@ public class LayoutSystem
 
 
         _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
-        _entityManager.AddComponent(entity, new LayoutAppliedComponent());
+        MarkLayoutApplied(entity);
 
         return true;
     }
+
+    /// <summary>
+    /// 「结算完成」标记的唯一写入点（幂等）：同一实体在同一趟内可能因父几何刷新被二次结算
+    /// （ReconcileMinAllocations 把分配变更成员重新入 pending），旧址无条件 AddComponent 会让
+    /// ArchetypeManager 抛 'already has component'（EcsGate 审计将其放大为启动失败）。
+    /// </summary>
+    private void MarkLayoutApplied(Entity entity)
+        => _entityManager.AddOrSetComponent(entity, new LayoutAppliedComponent());
 
     /// <summary>
     /// 固定布局结算：PixelLayout 声明值（DIP）→ 物理像素（宿主 DeviceDpi，控件未就绪回退父 DPI，再回退 96）。
@@ -370,7 +395,7 @@ public class LayoutSystem
         LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
         WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, dpi, knownInputHash);
         _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
-        _entityManager.AddComponent(entity, new LayoutAppliedComponent());
+        MarkLayoutApplied(entity);
         return true;
     }
 
@@ -396,7 +421,7 @@ public class LayoutSystem
     /// 仅当组内存在 MinWidthDip &gt; 0 才计算；无最小配置的父容器保持原比例路径（逐值不变）。
     /// <para>分组来源 = 父子索引的子实体（不再每趟全局枚举 ProportionalLayoutComponent）。</para>
     /// </summary>
-    private int ReconcileMinAllocations(IReadOnlySet<Entity> parents, IReadOnlySet<Entity> pending, long epoch)
+    private int ReconcileMinAllocations(IReadOnlySet<Entity> parents, HashSet<Entity> pending, long epoch)
     {
         int scans = 0;
         var groups = new Dictionary<Entity, List<Entity>>();
@@ -423,7 +448,7 @@ public class LayoutSystem
         }
 
         foreach (var group in groups)
-            ReconcileSiblingGroup(group.Key, group.Value, !pending.Contains(group.Key), epoch);
+            ReconcileSiblingGroup(group.Key, group.Value, !pending.Contains(group.Key), epoch, pending);
 
         return scans;
     }
@@ -449,7 +474,8 @@ public class LayoutSystem
     /// <summary>测试缝：最近一次行带结算上报的溢出带数。</summary>
     internal int LastBandOverflowCount { get; private set; }
 
-    private void ReconcileSiblingGroup(Entity parent, List<Entity> siblings, bool parentSettled, long epoch)
+    private void ReconcileSiblingGroup(
+        Entity parent, List<Entity> siblings, bool parentSettled, long epoch, HashSet<Entity> pending)
     {
         bool anyMin = false;
         foreach (var sibling in siblings)
@@ -475,32 +501,22 @@ public class LayoutSystem
             return;
         }
 
-        // 父几何读数与布局同源：优先父实体已结算的 ComputedLayout（LayoutSystem 自己写的真值），
-        // 不再经 ContainerSizeComponent 二次解析——后者可能停留在上一轮（日志实测 198 vs 真实 643），
-        // 会让判据对自己的布局结果发出假溢出；仅当父从未结算时才回落布局同一解析器。
+        // 父几何读数与定位同源（LayoutBasisReader 单一父矩形：父 ComputedLayout 优先，ContainerSize 兜底），
+        // 不再在分配侧维护第二套「父 ComputedLayout − inset」口径——两套口径正是同面板多套父宽的来源。
         int parentWidth;
         int parentHeight;
         var parentGeometryCurrent = false;
+        if (!_basis.TryGetParentContainerSize(siblings[0], out _, out _, out parentWidth, out parentHeight)
+            || parentWidth <= 0 || parentHeight <= 0)
+        {
+            return;
+        }
+
+        // 代次相等 ⇒ 父几何是本趟 RunPending 的产物；否则是上一轮旧宽（溢出判定只认本趟产物）。
         if (_entityManager.TryGetComponent<ComputedLayoutComponent>(parent, out var parentLayout)
             && parentLayout.Width > 0 && parentLayout.Height > 0)
         {
-            // 行带在父内容框内排布（兄弟可达成区 = 内容框，不是外框）：内衬只从唯一扣减层取一次。
-            _entityManager.TryGetComponent<ContainerSizeComponent>(parent, out var parentBox);
-            int insetX = parentBox.IsValid && parentBox.Width == parentLayout.Width
-                ? parentBox.Width - parentBox.ContentWidth
-                : LayoutComponentWriter.ContentInsetX(parent);
-            int insetY = parentBox.IsValid && parentBox.Height == parentLayout.Height
-                ? parentBox.Height - parentBox.ContentHeight
-                : LayoutComponentWriter.ContentInsetY(parent);
-            parentWidth = Math.Max(0, parentLayout.Width - insetX);
-            parentHeight = Math.Max(0, parentLayout.Height - insetY);
-            // 代次相等 ⇒ 父几何是本趟 RunPending 的产物；否则是上一轮旧宽（198 vs 643 假警的成因）。
             parentGeometryCurrent = parentLayout.Generation == epoch;
-        }
-        else if (!_basis.TryGetParentContainerSize(siblings[0], out _, out _, out parentWidth, out parentHeight)
-                 || parentWidth <= 0 || parentHeight <= 0)
-        {
-            return;
         }
 
         LastBandParentWidth = parentWidth;
@@ -535,7 +551,11 @@ public class LayoutSystem
         foreach (var band in bands)
         {
             foreach (var allocation in band.Members)
-                StoreAllocation(allocation);
+            {
+                // 分配刷新必须回流：消费者若不在待算集合，旧几何会以「已按新父矩形算过」留在 ECS 里。
+                if (StoreAllocation(allocation, parentWidth, parentHeight))
+                    pending.Add(allocation.Entity);
+            }
         }
 
         // 父本趟仍在待算集合，或父几何不是本趟产物（旧代次）：只能落分配、不能判溢出——
@@ -711,20 +731,22 @@ public class LayoutSystem
                 ? info.Name
                 : entity.ToString();
 
-    /// <summary>写分配记录（值未变化则零写入，保证重复重排幂等）。</summary>
-    private void StoreAllocation(ProportionalLayoutPolicy.Result allocation)
+    /// <summary>写分配记录（值未变化则零写入，保证重复重排幂等）；返回是否发生实际刷新。</summary>
+    private bool StoreAllocation(ProportionalLayoutPolicy.Result allocation, int parentWidth, int parentHeight)
     {
         if (_entityManager.TryGetComponent<LayoutAllocationComponent>(allocation.Entity, out var existing)
             && existing.Left == allocation.Left
             && existing.Top == allocation.Top
             && existing.Width == allocation.Width
             && existing.Height == allocation.Height
+            && existing.ParentWidth == parentWidth
+            && existing.ParentHeight == parentHeight
             && existing.NominalWidth == allocation.NominalWidth
             && existing.MinWidthPx == allocation.MinWidthPx
             && existing.OverflowPx == allocation.OverflowPx
             && string.Equals(existing.Effective, allocation.Effective, StringComparison.Ordinal))
         {
-            return;
+            return false;
         }
 
         _entityManager.AddOrSetComponent(allocation.Entity, new LayoutAllocationComponent
@@ -733,6 +755,8 @@ public class LayoutSystem
             Top = allocation.Top,
             Width = allocation.Width,
             Height = allocation.Height,
+            ParentWidth = parentWidth,
+            ParentHeight = parentHeight,
             NominalWidth = allocation.NominalWidth,
             MinWidthPx = allocation.MinWidthPx,
             Effective = allocation.Effective,
@@ -749,9 +773,12 @@ public class LayoutSystem
                 nominalWidth = allocation.NominalWidth,
                 minWidthPx = allocation.MinWidthPx,
                 allocatedWidth = allocation.Width,
-                overflowPx = allocation.OverflowPx
+                overflowPx = allocation.OverflowPx,
+                parentWidth
             });
         }
+
+        return true;
     }
 
     private bool IsContainerEntity(Entity entity)

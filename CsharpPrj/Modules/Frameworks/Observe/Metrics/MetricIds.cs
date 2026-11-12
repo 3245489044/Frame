@@ -121,13 +121,26 @@ public enum MetricId
 
     // ── 帧尾口径补齐（追加段 37..39；禁止插队，下标即数组索引） ──
 
-    /// <summary>帧阶段：BindBackBuffer + 4x MSAA Resolve + Present（<c>frame.render</c> 之外的真实上屏成本）。</summary>
+    /// <summary>
+    /// 帧阶段：BindBackBuffer + 4x MSAA Resolve + Present（<c>frame.render</c> 之外的真实上屏成本）。
+    /// <para>单位 ms；统计窗 = 上次 <see cref="MetricSession.Flush"/>/<see cref="MetricSession.Reset"/> 起；样本 = 每执行拍 1 个
+    /// （<see cref="MetricSession.BeginFrame"/> 之后，含 SkipRender 拍）。</para>
+    /// </summary>
     FramePresent = 37,
 
-    /// <summary>帧阶段：本拍空闲早退判定（最小化/遮挡/无脏/静止 → 跳过级别）。</summary>
+    /// <summary>
+    /// 帧阶段：本拍空闲早退判定（最小化/遮挡/无脏/静止 → 跳过级别），计时包住 <c>TryBeginTick</c>。
+    /// <para><b>样本数 = 尝试拍数</b>（含被整拍跳过、<see cref="MetricSession.BeginFrame"/> 未计数的拍），
+    /// 恒 ≥ <see cref="MetricSession.Frames"/>。算 idle 占比时<b>分母只能用本指标自身的样本数</b>，
+    /// 用 <see cref="MetricSession.Frames"/> 会系统性低估（跳过的拍进了分子、没进分母）。</para>
+    /// </summary>
     FrameIdle = 38,
 
-    /// <summary>UI 线程封送次数（跨线程/排队投递；帧内应为 0，非 0 即说明有帧内封送往返）。</summary>
+    /// <summary>
+    /// UI 线程封送次数（跨线程/排队投递）。<b>窗口内累计</b>，含启动/命令面/自动起表探针，
+    /// 不是「每帧封送数」：除以 <see cref="MetricSession.Frames"/> 得到的是不存在的量。
+    /// <para>唯一可用读法：看本窗口是否为 0（帧内 0 次封送）；非 0 需回到调用点定位是哪条命令/探针。</para>
+    /// </summary>
     FrameMarshal = 39,
 }
 

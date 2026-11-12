@@ -55,25 +55,35 @@ public readonly struct MetricProbe
 /// <summary>
 /// using 计时作用域：开启时在 Dispose 记录一次时间戳差；关闭时 Dispose 立即返回。
 /// </summary>
-public readonly struct MetricScope : IDisposable
+public struct MetricScope : IDisposable
 {
     private readonly MetricId _id;
     private readonly long _start;
     private readonly bool _active;
+    private bool _discarded;
 
     private MetricScope(MetricId id)
     {
         _id = id;
         _start = Stopwatch.GetTimestamp();
         _active = true;
+        _discarded = false;
     }
 
     internal static MetricScope Start(MetricId id) => new(id);
 
+    /// <summary>
+    /// 丢弃本次样本：Dispose 时不再记录。
+    /// <para>用于「作用域跑完但这拍没有产生被度量的事件」——例如 present 未真正上屏、
+    /// 或帧尾抛异常。没有这个开关时，`using` 的 Dispose 仍会落一条样本，
+    /// 指标里就会出现「没出帧却记了一次 present」。</para>
+    /// </summary>
+    public void Discard() => _discarded = true;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose()
     {
-        if (!_active) return;
+        if (!_active || _discarded) return;
         MetricSession.Record(_id, Stopwatch.GetTimestamp() - _start);
     }
 }

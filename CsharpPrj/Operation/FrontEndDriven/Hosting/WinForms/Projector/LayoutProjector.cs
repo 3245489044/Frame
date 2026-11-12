@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using ECS.Bridge;
 using ECS.Core;
 using FrontEndDriven.Abstractions;
@@ -47,14 +48,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     // 首显回归取证 D4/D5（一次性）：每个 scope 只在前两次投影调用逐实体采样，避免逐帧刷屏。
     private readonly Dictionary<string, int> _diagProjectCalls = new(StringComparer.OrdinalIgnoreCase);
 
-    // 同一几何/基准的 skipped 行只落一次：pass=2 的全量确认趟不再逐控件复读。
-    private readonly HashSet<string> _skippedProjectLogged = new(StringComparer.OrdinalIgnoreCase);
-
-    // 分割条同一结算签名只落一次：两遍投影不再各打一条同参行。
-    private readonly HashSet<string> _splitterLogged = new(StringComparer.OrdinalIgnoreCase);
-
-    // 基准脱钩同一签名只落一次：脱钩被计数，但不能因收敛循环每趟重刷。
-    private readonly HashSet<string> _decoupledLogged = new(StringComparer.OrdinalIgnoreCase);
+    // 取证行去重/限频统一经 Common.Diagnostics.LogEmissionGate（单一实现，有界）：
+    // 旧实现用 3 个 HashSet 且键含 bounds/stamp（无界增长），且与日志层折叠策略重复。
 
     /// <summary>最近一次 ProjectScope 是否发生过基准回流（消费方需追加一轮重算）。</summary>
     private bool _needsReflowAfterProjection;
@@ -67,6 +62,12 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
     /// <summary>基准脱钩判定次数（ECS 未变而物理尺寸不符；必须可数，不允许静默）。</summary>
     internal long BasisDecoupledCount { get; private set; }
+
+    /// <summary>
+    /// 声明比例超出物理可表达域、被 <see cref="SplitterMath.ResolveDistance"/> 夹取的结算次数。
+    /// 0 = 所有配置比例均物理可表达；&gt;0 表示配置声明了写不进 SplitterDistance 的边界比例（夹取仍是收敛的正确目标）。
+    /// </summary>
+    internal long ClampedSplitterCount { get; private set; }
 
     /// <summary>基准回流成功次数（经 <see cref="BasisFeedbackChannel"/> 写回 ECS 基准）。</summary>
     internal long BasisCalibrationCount => _basisFeedback.CalibrationCount;
@@ -149,7 +150,22 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             LastProjectionStats = new LayoutProjectionStats(
                 passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged);
 
-            if (!converged)
+            // 取证聚合（单一事实来源）：一次投影只落一条汇总，替代「逐控件 × 逐 pass」的明细刷屏。
+            // 判据可复算：passes/targets/totalChanged/changedLastPass 即 LastProjectionStats 原值。
+            FrontEndDrivenLog.Log("LayoutProjection_summary", new
+            {
+                scope,
+                call,
+                passes,
+                targets = targets.Count,
+                splitters = splitters.Count,
+                totalChanged,
+                changedLastPass,
+                converged,
+                diag,
+            });
+
+            if (!converged && LogEmissionGate.ShouldEmit($"fde:LayoutConvergenceProjection_violated|{scope}", 5000))
             {
                 FrontEndDrivenLog.Log("LayoutConvergenceProjection_violated", new
                 {
@@ -251,8 +267,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             {
                 if (diag && diagBudget-- > 0)
                 {
-                    var skipKey = $"{scope}|{DisplayName(control)}|{relX},{relY},{cl.Width},{cl.Height}|{markerStamp}|{physicalStamp}";
-                    if (_skippedProjectLogged.Add(skipKey))
+                    var skipKey = $"fde:LayoutFirstShow_project|{scope}|{DisplayName(control)}|skipped";
+                    if (LogEmissionGate.ShouldEmit(skipKey, 60000))
                     {
                         FrontEndDrivenLog.Log("LayoutFirstShow_project", new
                         {
@@ -275,7 +291,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 continue;
             }
 
-            if (diag && diagBudget-- > 0)
+            if (diag && pass == 1 && diagBudget-- > 0
+                && LogEmissionGate.ShouldEmit($"fde:LayoutFirstShow_project|{scope}|{DisplayName(control)}|changed", 60000))
             {
                 FrontEndDrivenLog.Log("LayoutFirstShow_project", new
                 {
@@ -369,13 +386,23 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 changed++;
             }
 
-            int distance = SplitterMath.Distance(ratio.Ratio, sc.Orientation, cl.Width, cl.Height);
+            // E2-1·夹取前置（SplitterMath 单一夹取点）：SplitterDistance 的物理可表达域是
+            // [Panel1MinSize, dimension − Panel2MinSize − SplitterWidth]，与比例域 [0,1] 不等；
+            // 声明比例落在边界带时按原始值写入会被平台钳制，读回差恒 >1 ⇒ 每趟 changed++ ⇒ 跑满 MaxProjectionPasses。
+            // 故以夹取后的值同时作为写入值与比较目标（适配器不得再夹一次：WinFormsControlAdapter.SetSplitterDistance 直写）。
+            var resolved = SplitterMath.ResolveDistance(
+                ratio.Ratio, sc.Orientation, cl.Width, cl.Height,
+                sc.Panel1MinSize, sc.Panel2MinSize, sc.SplitterWidth);
+            int distance = resolved.Value;
+            if (resolved.Clamped)
+                ClampedSplitterCount++;
+
+            int physicalDistance = _adapter.GetSplitterDistance(sc);
             if (diag && diagBudget-- > 0)
             {
                 // 首显回归取证 D5（一次性，Info 级）：分割条距离用什么基准结算，物理宽与 ECS 宽是否已收敛。
-                var physicalDistance = _adapter.GetSplitterDistance(sc);
-                var splitterKey = $"{scope}|{DisplayName(sc)}|{ratio.Ratio}|{cl.Width}x{cl.Height}|{physicalWidth}x{physicalHeight}|{distance}|{physicalDistance}";
-                if (_splitterLogged.Add(splitterKey))
+                var splitterKey = $"fde:LayoutFirstShow_splitter|{scope}|{DisplayName(sc)}";
+                if (LogEmissionGate.ShouldEmit(splitterKey, 60000))
                 {
                     FrontEndDrivenLog.Log("LayoutFirstShow_splitter", new
                     {
@@ -389,7 +416,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                     });
                 }
             }
-            if (Math.Abs(_adapter.GetSplitterDistance(sc) - distance) <= 1)
+            if (Math.Abs(physicalDistance - distance) <= 1)
                 continue;
 
             _adapter.SetSplitterDistance(sc, distance);
@@ -486,8 +513,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     /// <summary>基准脱钩记录（同一签名只落一条）：ECS 不变而物理尺寸不符是缺陷事实，必须可数可查。</summary>
     private void LogBasisDecoupled(string scope, Control control, in BasisCalibration calibration)
     {
-        var key = $"{scope}|{DisplayName(control)}|{calibration.Ecs}|{calibration.Physical}";
-        if (!_decoupledLogged.Add(key))
+        var key = $"fde:LayoutProjection_basis_decoupled|{scope}|{DisplayName(control)}";
+        if (!LogEmissionGate.ShouldEmit(key, 60000))
             return;
 
         FrontEndDrivenLog.Log("LayoutProjection_basis_decoupled", new

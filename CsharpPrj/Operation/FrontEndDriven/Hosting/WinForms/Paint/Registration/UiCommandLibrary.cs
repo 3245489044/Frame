@@ -169,11 +169,23 @@ public static class UiCommandLibrary
             "画质设置：清除已保存设置并恢复声明缺省（重新装配）");
     }
 
-    /// <summary>应用画质设置（切档走唯一入口；成功后持久化，未安装过 ⇒ 明确未应用，不假装生效）。</summary>
+    /// <summary>应用画质设置（切档走唯一入口；档名不存在/未安装/装配失败 ⇒ 明确未应用，不假装生效）。</summary>
     private static string GraphicsApply()
-        => SurfaceAppearanceSwitch.ReapplyRequested()
-            ? $"画质设置已应用并持久化（当前档：{Share.Conversation.Rendering.Surface.Selection.SurfaceSelectionProvider.Current.ProfileId}）"
-            : "画质设置未应用：外观尚未安装，或请求档位在声明中不存在";
+    {
+        var result = SurfaceAppearanceSwitch.ReapplyRequested();
+        return result.Status switch
+        {
+            SurfaceApplyStatus.Applied => $"画质设置已应用并持久化（当前档：{result.Profile}）",
+            SurfaceApplyStatus.Unchanged => $"画质设置已应用（请求档与当前档相同：{result.Profile}）",
+            SurfaceApplyStatus.Defaulted => $"画质设置已应用并持久化（未指定档，采用声明缺省：{result.Profile}）",
+            SurfaceApplyStatus.ProfileNotDeclared =>
+                $"画质设置未应用：档名「{result.Profile}」在表面声明中不存在（可用档：{SurfaceAppearanceSwitch.DeclaredProfileList}）",
+            SurfaceApplyStatus.NoDeclaredProfile => "画质设置未应用：表面声明未提供可用外观档",
+            SurfaceApplyStatus.InstallFailed => $"画质设置未应用：外观装配失败（目标档：{result.Profile}）",
+            SurfaceApplyStatus.NotInstalled => "画质设置未应用：外观尚未安装",
+            _ => "画质设置未应用",
+        };
+    }
 
     /// <summary>恢复画质设置的声明缺省（清画质面板 + 已提交档，不动分隔比例/窗体边界）。</summary>
     private static string GraphicsReset()
@@ -183,7 +195,7 @@ public static class UiCommandLibrary
         store?.ResetSurfaceValues();
         store?.ResetSurfaceSelection();
         store?.Flush();
-        return SurfaceAppearanceSwitch.ReapplyRequested()
+        return SurfaceAppearanceSwitch.ReapplyRequested().Applied
             ? "画质设置已恢复缺省并重新装配"
             : "画质设置已清除；外观尚未安装";
     }
@@ -239,11 +251,46 @@ public static class UiCommandLibrary
         if (store is null)
             return "表面用户态：布局缓存端口未装配";
 
+        // 档位是切档请求而非装配覆盖：写草稿前先验声明存在性，拼错的档名不得以「已保存」落库。
+        if (!string.IsNullOrWhiteSpace(value)
+            && string.Equals(key?.Trim(), SurfaceQualitySettings.KeyProfile, StringComparison.OrdinalIgnoreCase)
+            && !SurfaceAppearanceSwitch.TryValidateProfile(value, out var invalid))
+        {
+            return "表面用户态未保存：" + invalid;
+        }
+
         store.SetSurfaceValue(key, value);
         store.Flush();
-        return string.IsNullOrWhiteSpace(value)
+
+        var saved = string.IsNullOrWhiteSpace(value)
             ? $"表面用户态已清除：{key}"
             : $"表面用户态已保存：{key}";
+
+        if (!string.Equals(key?.Trim(), SurfaceQualitySettings.KeyPointer, StringComparison.OrdinalIgnoreCase))
+            return saved;
+
+        // 鼠标光源开关不只落盘：立即同步光态（否则要等下一次指针消息才生效）。
+        bool switched;
+        try
+        {
+            switched = SkinAppearanceInstaller.SyncPointerSwitch();
+        }
+        catch (Exception ex)
+        {
+            FrontEndDrivenLog.Log("Ui_SurfaceParamSave_pointer_sync_failed", new { message = ex.Message });
+            return saved + "；光源开关同步失败：" + ex.Message;
+        }
+
+        if (!switched)
+            return saved + "；光源开关未变化";
+
+        var form = System.Windows.Forms.Form.ActiveForm;
+        if (form is null)
+            return saved + "；光源开关已切换，但未找到活动窗体（标脏延迟到下一次指针消息）";
+
+        // 脏源与指针消息侧同名（WinFormsPointerSource.SyncPointerLightSwitch），不另造作用域名。
+        SurfaceRefreshHost.MarkDirty(form, "pointer-switch");
+        return saved + "；光源开关已即时生效";
     }
 
     /// <summary>导出面板全部持久化值（JSON；无缓存 ⇒ 空对象）。</summary>

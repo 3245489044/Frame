@@ -167,6 +167,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             return LogFilterLoader.ShouldPrint(msgDef.Level, msgDef.Category);
         }
 
+        /// <summary>模板缺失行的级别（配置缺陷；替代旧的伪级别 UNKNOWN）。</summary>
+        private const string MissingTemplateLevel = "Error";
+
         /// <summary>
         /// 模板缺失时的降级正文：**每条未登记模板只反射一次**（首采样），之后零反射、零拼接。
         /// <para>参数内联（<c>StringUtils.ConvertParameters</c>）是"每卡每帧都付"的成本，且该路径本身是登记违规；
@@ -220,12 +223,14 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 if (!missingDefinition) return false;
 
-                // 缺失即丢事件是观测断链：降级为「模板缺失 + 首采样 + 命中计数」，业务事实仍可见。
+                // 模板缺失 = 配置缺陷（不是「级别未知」）：升为 Error，并在窗口内首见一条 + 计数，
+                // 不再产出 [UNKNOWN]（该伪级别使按级别过滤/告警失效，且与 WARN 定位行重复刷屏）。
                 if (!LogRepository.Enabled) return true;
+                var missingGateKey = $"template-missing|{keyPrefix}|{msgId}";
+                if (!LogEmissionGate.ShouldEmit(missingGateKey, 30000, 1)) return true;
 
-                // 降级路径同样是"日志发射"，必须过统一前置过滤（否则它是一装就静音不了的旁路）。
-                if (!IsEmissionAllowed(UnknownLevel, "System")) return true;
-                LogRepository.Write(UnknownLevel, "System", moduleName,
+                if (!IsEmissionAllowed(MissingTemplateLevel, "System")) return true;
+                LogRepository.Write(MissingTemplateLevel, "System", moduleName,
                     MissingTemplateLine($"{keyPrefix}|{msgId}", msgId, parameters), msgId);
                 return true;
             }
@@ -251,8 +256,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 if (!missingDefinition) return false;
 
                 if (!LogRepository.Enabled) return true;
-                if (!IsEmissionAllowed(UnknownLevel, "System")) return true;
-                LogRepository.Write(UnknownLevel, "System", moduleName,
+                var missingGateKey = $"template-missing|{keyPrefix}|{msgId}";
+                if (!LogEmissionGate.ShouldEmit(missingGateKey, 30000, 1)) return true;
+                if (!IsEmissionAllowed(MissingTemplateLevel, "System")) return true;
+                LogRepository.Write(MissingTemplateLevel, "System", moduleName,
                     CapPayload(msgId, $"[未登记模板] {msgId} 原文：{message}（模板缺失，原文内联；未登记路径）"), msgId);
                 return true;
             }

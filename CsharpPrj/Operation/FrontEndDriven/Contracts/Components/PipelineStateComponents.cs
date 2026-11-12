@@ -27,6 +27,10 @@ public struct LayoutAllocationComponent : IComponent
     public int Top;
     public int Width;
     public int Height;
+    /// <summary>分配所依据的父矩形（分配侧与定位侧同一基准；不匹配即旧几何，不得采用）。</summary>
+    public int ParentWidth;
+    /// <summary>分配所依据的父矩形（高度）。</summary>
+    public int ParentHeight;
     /// <summary>名义比例宽度（物理 px），用于对比最小像素约束是否生效。</summary>
     public int NominalWidth;
     /// <summary>按 DeviceDpi 折算后的最小物理宽度（物理 px）。</summary>

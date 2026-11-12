@@ -187,6 +187,8 @@ public static class SkinAppearanceInstaller
             specBoost = pointerBoost,
             htmlLocal = SurfaceLightPointer.HtmlLocalRead,
         });
+        // 起表对齐一次（初始化，不是第二触发源）：装配到首帧之间用户值若已漂移，这里补齐。
+        SyncPointerSwitch();
         // 换档/重装配：目录已换，已挂控件必须按新目录重挂（否则切到 show 档仍画旧 quiet 材质）。
         if (SkinDecorator.Enabled) SkinDecorator.RefreshAttached();
         else SkinDecorator.Disable();
@@ -227,6 +229,29 @@ public static class SkinAppearanceInstaller
             decorUndeclared,
         });
         return SkinDecorator.Enabled;
+    }
+
+    /// <summary>
+    /// 运行期同步「鼠标光源」用户开关（面板切换后立即生效，不重装材质目录）。
+    /// <para>面板侧 <c>Ui_SurfaceParamSave</c> 只落盘、不重装光态也不标脏，故由指针消息侧按节流复核后调用本方法；
+    /// 返回值只表示「开关值变了」，重绘标脏由调用方负责。</para>
+    /// </summary>
+    /// <returns>true = 开关值已变化并已应用（<see cref="SurfaceLightPointer.ConfigureEnabled"/>）。</returns>
+    public static bool SyncPointerSwitch()
+    {
+        var enabled = SurfaceQualitySettings.Load().PointerEnabled ?? true;
+        if (enabled == SurfaceLightPointer.PointerEnabled) return false;
+
+        SurfaceLightPointer.ConfigureEnabled(enabled);
+        // 与装配期同一条可见化：weight 记生效值（关闭 = 0），可直接从日志判开关。
+        FrontEndDrivenLog.Log("SkinAppearance_PointerLight", new
+        {
+            weight = enabled ? SurfaceLightPointer.PointerWeight : 0f,
+            sigma = SurfaceLightPointer.PointerSigma,
+            specBoost = SurfaceLightPointer.SpecBoost,
+            htmlLocal = SurfaceLightPointer.HtmlLocalRead,
+        });
+        return true;
     }
 
     /// <summary>

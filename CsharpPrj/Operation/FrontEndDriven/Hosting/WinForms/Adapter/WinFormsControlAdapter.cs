@@ -253,6 +253,10 @@ namespace FrontEndDriven.WinForms.Adapter
             return 0;
         }
 
+        /// <summary>
+        /// 直写 SplitterDistance：夹取已在 SplitterMath.ResolveDistance（声明侧）唯一完成，
+        /// 本层不得再造第二套夹取（禁两套并存，否则「声明侧目标」与「适配器目标」会再次分叉）。
+        /// </summary>
         public void SetSplitterDistance(object splitContainer, int distance)
         {
             if (splitContainer is SplitContainer sc && !sc.IsDisposed)

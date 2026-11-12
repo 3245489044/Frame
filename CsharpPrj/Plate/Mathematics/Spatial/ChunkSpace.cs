@@ -55,6 +55,12 @@ public static class ChunkSpace
         (int)(((key >> 42) & 0x1FFFFF) - (1 << 20)));
 
     /// <summary>
+    /// 列键（XZ 分块坐标打包、Y 置 0）：高度通道的最小失效单位。
+    /// <para>高度段只随该列体素变化，编辑触发的列级失效按这个键对齐可见性缓存的列序。</para>
+    /// </summary>
+    public static long ColumnKey(int chunkX, int chunkZ) => ChunkKey(chunkX, 0, chunkZ);
+
+    /// <summary>
     /// 六邻域键（±X/±Y/±Z 各一）。纯格点运算，供驻留光环（halo）使用；不解释键的空间语义。
     /// </summary>
     public static IEnumerable<long> NeighborKeys(long key)
@@ -269,6 +275,14 @@ public readonly record struct ChunkStreamSnapshot(
 {
     /// <summary>几何通过（视锥 + 距离）的分块数；未采集坐标表时退回同次枚举的计数（不静默造假值）。</summary>
     public int AdmittedChunks => AdmittedCoords?.Count ?? (AdmittedChunkCount >= 0 ? AdmittedChunkCount : VisibleChunks.Count);
+
+    /// <summary>
+    /// 本次规划中「本可整段搬用、但入口配额状态与缓存不一致而回落重算」的列数。
+    /// <para><b>判据（不是计数装饰）</b>：稳态必须恒为 0；有编辑时应为个位数且<b>不随编辑次数线性增长</b>
+    /// （只有脏列改变了配额填满点、且其后紧邻的少数列入口状态随之变化时才非 0）。
+    /// 若它随编辑次数递增，说明列缓存的状态记录不完整——增量正在退化成全量，必须按缺陷处理。</para>
+    /// </summary>
+    public int ColumnRecomputeFallbacks { get; init; }
 }
 
 /// <summary>脏分块（编辑改动的更新调度单元，版本号用于消费侧判断是否需要重建）。</summary>

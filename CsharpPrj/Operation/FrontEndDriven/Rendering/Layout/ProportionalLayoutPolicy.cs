@@ -124,6 +124,8 @@ public static class ProportionalLayoutPolicy
             int bottom,
             int parentWidth,
             int overflowPx,
+            int heightOverflowPx,
+            IReadOnlyList<Result> sacrificedMembers,
             IReadOnlyList<Result> members)
         {
             Index = index;
@@ -131,6 +133,8 @@ public static class ProportionalLayoutPolicy
             Bottom = bottom;
             ParentWidth = parentWidth;
             OverflowPx = overflowPx;
+            HeightOverflowPx = heightOverflowPx;
+            SacrificedMembers = sacrificedMembers;
             Members = members;
         }
 
@@ -151,6 +155,18 @@ public static class ProportionalLayoutPolicy
 
         /// <summary>行带级亏空：回收弹性列后仍超出父宽的像素（0 = 该带可容纳）。</summary>
         public int OverflowPx { get; }
+
+        /// <summary>
+        /// 行带纵向降级量：带底越过父底的像素（0 = 带在父高内）。
+        /// 成员高度取 <c>max(名义高, 最小高)</c>，带高同步按该放大值结算，故此处 &gt;0 即「父高确实放不下」的显式降级事实。
+        /// </summary>
+        public int HeightOverflowPx { get; }
+
+        /// <summary>
+        /// 被牺牲成员（仅当 <see cref="HeightOverflowPx"/> &gt; 0 时非空）：自身底边越过父底、被父边界裁掉的成员。
+        /// 成员仍保最小高（不静默截断），此处只把「谁被牺牲」显式登记，供上层汇总一条带级降级记录。
+        /// </summary>
+        public IReadOnlyList<Result> SacrificedMembers { get; }
 
         /// <summary>带内成员分配结果（顺序 = 排布顺序）。</summary>
         public IReadOnlyList<Result> Members { get; }
@@ -192,6 +208,7 @@ public static class ProportionalLayoutPolicy
         var nominalTop = new int[count];
         var nominalWidth = new int[count];
         var nominalHeight = new int[count];
+        var effectiveHeight = new int[count];
         var minWidthPx = new int[count];
         var minHeightPx = new int[count];
 
@@ -206,16 +223,19 @@ public static class ProportionalLayoutPolicy
             // 只做 DIP→px，不再加内容内衬——内衬只由 LayoutComponentWriter.WriteContainer 扣一次形成内容框。
             minWidthPx[i] = ScaleDip(slot.MinWidthDip, dpi);
             minHeightPx[i] = ScaleDip(slot.MinHeightDip, dpi);
+            // E2-2：成员高度最终取 max(名义, 最小)，分带必须先按同一放大值算交叠，
+            // 否则「分带用名义高、落位用放大高」会让带底越过下一带顶 —— 带与带的重叠不被检测。
+            effectiveHeight[i] = Math.Max(nominalHeight[i], minHeightPx[i]);
         }
 
         var results = new Result[count];
         var assigned = new bool[count];
         var bandResults = new List<BandResult>();
 
-        foreach (var band in BuildBands(nominalTop, nominalHeight, nominalLeft))
+        foreach (var band in BuildBands(nominalTop, effectiveHeight, nominalLeft))
         {
             bandResults.Add(AllocateBand(bandResults.Count, band, slots, nominalLeft, nominalTop,
-                nominalWidth, nominalHeight, minWidthPx, minHeightPx, parentWidth, results, assigned));
+                nominalWidth, effectiveHeight, minWidthPx, parentWidth, parentHeight, results, assigned));
         }
 
         // 理论上所有索引都会被某个带覆盖；防御：未分配的按单槽带兜底（单成员带，无带级亏空）。
@@ -228,14 +248,20 @@ public static class ProportionalLayoutPolicy
             var result = new Result(slots[i].Entity,
                 nominalLeft[i], nominalTop[i],
                 width,
-                Math.Max(nominalHeight[i], minHeightPx[i]),
+                effectiveHeight[i],
                 nominalWidth[i], minWidthPx[i],
                 width < minWidthPx[i] ? EffectiveOverflow : EffectiveRatio,
                 Math.Max(0, minWidthPx[i] - width));
 
             results[i] = result;
+            int fallbackTop = nominalTop[i];
+            int fallbackBottom = fallbackTop + result.Height;
+            int fallbackHeightOverflow = Math.Max(0, fallbackBottom - parentHeight);
             bandResults.Add(new BandResult(bandResults.Count,
-                nominalTop[i], nominalTop[i] + result.Height, parentWidth, 0, new[] { result }));
+                fallbackTop, fallbackBottom, parentWidth, 0,
+                fallbackHeightOverflow,
+                fallbackHeightOverflow > 0 ? new[] { result } : Array.Empty<Result>(),
+                new[] { result }));
         }
 
         return bandResults;
@@ -300,9 +326,13 @@ public static class ProportionalLayoutPolicy
         }
     }
 
-    /// <summary>按垂直重叠聚成行带（交集 &gt; 较矮者高度的一半视为同一带）。</summary>
+    /// <summary>
+    /// 按垂直重叠聚成行带（交集 &gt; 较矮者高度的一半视为同一带）。
+    /// 入参 <paramref name="bandHeight"/> 必须是成员的**最终**高度 <c>max(名义高, 最小高)</c>：
+    /// 分带与落位同一放大值，才不会有「带底越过下一带顶」的未检测重叠（E2-2）。
+    /// </summary>
     private static IReadOnlyList<IReadOnlyList<int>> BuildBands(
-        int[] nominalTop, int[] nominalHeight, int[] nominalLeft)
+        int[] nominalTop, int[] bandHeight, int[] nominalLeft)
     {
         var order = new List<int>(nominalTop.Length);
         for (int i = 0; i < nominalTop.Length; i++)
@@ -322,7 +352,7 @@ public static class ProportionalLayoutPolicy
         foreach (int index in order)
         {
             int top = nominalTop[index];
-            int height = Math.Max(0, nominalHeight[index]);
+            int height = Math.Max(0, bandHeight[index]);
             int bottom = top + height;
 
             bool sameBand = current.Count > 0
@@ -359,10 +389,10 @@ public static class ProportionalLayoutPolicy
         int[] nominalLeft,
         int[] nominalTop,
         int[] nominalWidth,
-        int[] nominalHeight,
+        int[] effectiveHeight,
         int[] minWidthPx,
-        int[] minHeightPx,
         int parentWidth,
+        int parentHeight,
         Result[] results,
         bool[] assigned)
     {
@@ -453,7 +483,8 @@ public static class ProportionalLayoutPolicy
         {
             int index = band[k];
             int left = cursor;
-            int height = Math.Max(nominalHeight[index], minHeightPx[index]);
+            // 高度与分带同源（max(名义, 最小)）：分带已按该值算交叠，落位不得再用另一套。
+            int height = effectiveHeight[index];
             int memberOverflow = Math.Max(0, minWidthPx[index] - widths[k]);
 
             members[k] = new Result(
@@ -477,6 +508,23 @@ public static class ProportionalLayoutPolicy
             cursor = left + widths[k] + gaps[k];
         }
 
-        return new BandResult(bandIndex, bandTop, bandBottom, parentWidth, overflow, members);
+        // E2-2·显式降级：带高按成员最小高放大后若仍越过父底，登记「带纵向降级」与被牺牲成员
+        // （成员自身高度不被截断，仍取最小高；只把事实显式化，禁静默裁掉谁）。
+        int heightOverflow = Math.Max(0, bandBottom - parentHeight);
+        IReadOnlyList<Result> sacrificed = Array.Empty<Result>();
+        if (heightOverflow > 0)
+        {
+            var sacrificedList = new List<Result>();
+            for (int k = 0; k < count; k++)
+            {
+                if (members[k].Top + members[k].Height > parentHeight)
+                    sacrificedList.Add(members[k]);
+            }
+
+            sacrificed = sacrificedList;
+        }
+
+        return new BandResult(bandIndex, bandTop, bandBottom, parentWidth, overflow,
+            heightOverflow, sacrificed, members);
     }
 }

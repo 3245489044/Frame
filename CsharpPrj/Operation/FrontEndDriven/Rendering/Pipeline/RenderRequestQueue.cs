@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Common.Diagnostics;
 using FrontEndDriven.Diagnostics;
 using FrameworkAbstractions.Framework;
 using TConfig.Abstractions;
@@ -222,9 +223,14 @@ public sealed class RenderRequestQueue
 
         if (_latest.Count > 0)
         {
-            // 执行期新请求已被各自 Post 排到下一帧（帧边界），这里只做可数留痕，不重复调度。
-            FrontEndDrivenLog.Log("RenderRequestQueue_deferred_to_next_frame",
-                new { pendingScopes = _latest.Count });
+            // 执行期新请求已被各自 Post 排到下一帧（帧边界）：这是**设计正常路径**，不是异常。
+            // 收敛为窗口内一条汇总（含被折叠条数），避免每帧两行噪音（原每帧 Info + 未登记模板 UNKNOWN）。
+            const string deferredGateKey = "fde:RenderRequestQueue_deferred";
+            if (LogEmissionGate.ShouldEmit(deferredGateKey, 5000))
+            {
+                FrontEndDrivenLog.Log("RenderRequestQueue_deferred_to_next_frame",
+                    new { pendingScopes = _latest.Count, suppressed = LogEmissionGate.ConsumeSuppressed(deferredGateKey) });
+            }
         }
     }
 

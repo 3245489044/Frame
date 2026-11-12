@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Common.Diagnostics;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Eventing;
 using FrontEndDriven.Pipeline;
@@ -216,15 +217,21 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                 // 载荷字段一律先落局部变量：日志门禁按逗号切字段，不解析嵌套调用；对象初始化器内不写注释。
                 if (key.Length == 0)
                 {
-                    var unresolvedReason = WorkReasonCode.ScopeUnresolved.ToCode();
-                    var unresolvedScope = key;
-                    var unresolvedSource = source;
-                    FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
+                    // 空 scope = 事件未带作用域（不是「全量」信号）：只记账并抑制，不再入队。
+                    // 旧实现把空串归一为 ScopeAll ⇒ 每次无 scope 事件都触发无因全量重渲染（E1）。
+                    var unresolvedGateKey = "fde:FunctionExecutedRender_scope_unresolved";
+                    if (LogEmissionGate.ShouldEmit(unresolvedGateKey, 5000))
                     {
-                        scope = unresolvedScope,
-                        reason = unresolvedReason,
-                        source = unresolvedSource,
-                    });
+                        var unresolvedSource = source;
+                        FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
+                        {
+                            scope = key,
+                            reason = WorkReasonCode.ScopeUnresolved.ToCode(),
+                            source = unresolvedSource,
+                        });
+                    }
+
+                    continue;
                 }
 
                 var renderQueue = AppServiceProvider.Resolve<RenderRequestQueue>()

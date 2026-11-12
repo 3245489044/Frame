@@ -72,20 +72,6 @@ internal static class LayoutComponentWriter
         bottom += padding.Bottom;
     }
 
-    /// <summary>横向内容内衬（物理 px，外框 − 内容框）：minWidth 由内容框口径折算外框口径时使用。</summary>
-    internal static int ContentInsetX(Entity entity)
-    {
-        ResolveContentInset(ControlOf(entity), out var left, out _, out var right, out _);
-        return left + right;
-    }
-
-    /// <summary>纵向内容内衬（物理 px）。</summary>
-    internal static int ContentInsetY(Entity entity)
-    {
-        ResolveContentInset(ControlOf(entity), out _, out var top, out _, out var bottom);
-        return top + bottom;
-    }
-
     /// <summary>ComputedLayout 唯一写入点（布局结算真源；尺寸回流同点写入）。</summary>
     internal static bool WriteComputed(EntityManager entityManager, Entity entity, in ComputedLayoutComponent value)
     {
@@ -152,6 +138,19 @@ internal static class LayoutComponentWriter
         }
 
         entityManager.AddOrSetComponent(entity, value);
+        return true;
+    }
+
+    /// <summary>叶控件固有高度唯一写入点（物理外框回灌；只回流高度）。</summary>
+    internal static bool WriteIntrinsicHeight(EntityManager entityManager, Entity entity, int heightPx)
+    {
+        if (entityManager.TryGetComponent<LayoutIntrinsicHeightComponent>(entity, out var current)
+            && current.HeightPx == heightPx)
+        {
+            return false;
+        }
+
+        entityManager.AddOrSetComponent(entity, new LayoutIntrinsicHeightComponent { HeightPx = heightPx });
         return true;
     }
 }

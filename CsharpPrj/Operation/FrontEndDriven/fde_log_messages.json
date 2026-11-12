@@ -657,6 +657,11 @@
       "level": "Info",
       "category": "Layout"
     },
+    "LayoutSubsystem_geometry_refired_after_project": {
+      "template": "投影期发生真实宿主几何变化，投影结束后补发一次重排（绕过值差门控） — scope={scope}, suppressedChanges={suppressedChanges}",
+      "level": "Info",
+      "category": "Layout"
+    },
     "LayoutSubsystem_basis_drift_in_reflow": {
       "template": "投影期基准漂移（本轮使用的基准 ≠ 落定基准，已补排下一轮）— scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",

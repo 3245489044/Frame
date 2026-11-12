@@ -68,6 +68,12 @@ public sealed class LayoutSubsystem : IDisposable
     // 不允许「丢弃且无信号」。只记录 scope，判定仍在投影结束后用最新宿主快照 vs 已提交缓存完成（单一门控）。
     private readonly ConcurrentDictionary<string, byte> _deferredScopes = new(StringComparer.OrdinalIgnoreCase);
 
+    // 投影期发生「真实几何变化」的 scope 账本：与 _deferredScopes 的区别是**绕过值差门控**补发一次。
+    // 原因：窗口内可能已有一次重排用旧基准推进了 _lastGeometry，事后用值差门控会把真实变化判成「未变化」
+    // （表现就是嵌套 scope 根控件要等 1Hz 兜底扫描才纠正）。判据 = 「抑制期内真实变化计数 > 0」，与时间无关。
+    private readonly ConcurrentDictionary<string, byte> _suppressedChangedScopes = new(StringComparer.OrdinalIgnoreCase);
+    private int _suppressedGeometryChanges;
+
     // 契约③取证：缓存推进次数（未执行却推进 = 缓存被提前推进，由「Blocked 重排后 CacheAdvanceCount 必须为 0」覆盖）。
     private long _cacheAdvanceCount;
 
@@ -288,6 +294,18 @@ public sealed class LayoutSubsystem : IDisposable
         {
             _deferredScopes[scope] = 0;
 
+            // quiet（1Hz 兜底扫描等）同样必须记账真实变化：补发判据只看「快照 vs 已提交缓存」，与是否写日志无关。
+            if (quiet && _hostBasisSystem != null
+                && HostBasisSystem.TryBuildGeometrySnapshot(host) is { IsValid: true } quietSuppressed)
+            {
+                var quietCached = _lastGeometry.TryGetValue(scope, out var prevQuiet) ? prevQuiet : default;
+                if (quietSuppressed.Changed(in quietCached))
+                {
+                    _suppressedChangedScopes[scope] = 0;
+                    Interlocked.Increment(ref _suppressedGeometryChanges);
+                }
+            }
+
             if (!quiet && _hostBasisSystem != null
                 && HostBasisSystem.TryBuildGeometrySnapshot(host) is { IsValid: true } suppressed)
             {
@@ -308,6 +326,8 @@ public sealed class LayoutSubsystem : IDisposable
                 });
                 if (suppressedChanged)
                 {
+                    _suppressedChangedScopes[scope] = 0;
+                    Interlocked.Increment(ref _suppressedGeometryChanges);
                     FrontEndDrivenLog.Log("LayoutSubsystem_geometry_suppressed_in_project",
                         new { scope, geometry = suppressed.ToString(), deferred = true });
                 }
@@ -607,6 +627,27 @@ public sealed class LayoutSubsystem : IDisposable
         // 其它 scope 在本次投影窗口内被抑制的几何变化同样不得丢失：
         // 投影全部结束后立即用「最新宿主快照 vs 已提交缓存」重判一次（复用同一门控，无第二套判定）。
         DrainDeferredGeometry();
+
+        // 抑制期补发（本区唯一职责）：判据是「抑制期内真实几何变化计数 > 0」，与时间/上轮进展无关。
+        // 必须绕过值差门控——窗口内可能已有一次重排用旧基准推进了 _lastGeometry，事后用值差门控会把
+        // 真实变化判成「未变化」，现象就是嵌套 scope 根控件要等 1Hz 兜底扫描才纠正。
+        int suppressedChanges = Interlocked.Exchange(ref _suppressedGeometryChanges, 0);
+        if (suppressedChanges > 0)
+        {
+            foreach (var suppressedScope in _suppressedChangedScopes.Keys)
+            {
+                if (!_suppressedChangedScopes.TryRemove(suppressedScope, out _))
+                    continue;
+
+                var suppressedHost = ResolveHostControl(suppressedScope);
+                if (suppressedHost == null || suppressedHost.IsDisposed || suppressedHost.Disposing)
+                    continue;
+
+                FrontEndDrivenLog.Log("LayoutSubsystem_geometry_refired_after_project",
+                    new { scope = suppressedScope, suppressedChanges });
+                RequestReflow(suppressedScope);
+            }
+        }
 
         if (basisUsed is { IsValid: true } usedBasis && committed is { IsValid: true } settledBasis
             && (usedBasis.Width != settledBasis.Width || usedBasis.Height != settledBasis.Height

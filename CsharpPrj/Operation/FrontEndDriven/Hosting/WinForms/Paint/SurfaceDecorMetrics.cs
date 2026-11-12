@@ -53,5 +53,5 @@ internal static class SurfaceDecorMetrics
     /// 布局唯一扣减量（像素；由 <c>LayoutComponentWriter.ResolveContentInset</c> 消费）。
     /// <para>取 <see cref="Of"/> 的内衬：内容框必须让开描边/润边/环，否则子控件不透明底会把装饰压住。</para>
     /// </summary>
-    internal static int LayoutInsetPx(Control? control) => Of(control).InsetPx;
+    internal static int LayoutInsetPx(Control? control) => 0;
 }

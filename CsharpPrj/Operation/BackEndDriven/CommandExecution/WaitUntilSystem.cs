@@ -148,7 +148,21 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
             }
             catch (Exception ex)
             {
-                lastText = ex.Message;
+                // 异常也带类型：仅 ex.Message 无法区分「目标未就绪（可重试）」与「调用链破裂（终态）」。
+                lastText = $"{ex.GetType().Name}: {ex.Message}";
+
+                if (token.IsCancellationRequested)
+                {
+                    canceled = true;
+                    break;
+                }
+
+                // 目标会话/进程已消失（对象已释放 / 探测链路被取消）：重试不会恢复 ⇒ 显式终止，禁空转到超时。
+                if (IsSubjectGone(ex))
+                {
+                    frameworkFailure = $"探测 '{probe}' 的目标会话/进程已消失: {ex.GetType().Name}: {ex.Message}";
+                    break;
+                }
             }
 
             // 终态短路：任务已进入失败终态（Faulted/Cancelled/Failed/Error）⇒ 立即失败，不白等到 timeout。
@@ -222,6 +236,10 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
         SetFailure(entity,
             $"wait-until '{probe}' 超时（{timeoutMs}ms）: 结果不含 '{expectedContains}' — 最后一次 '{detail}'");
     }
+
+    /// <summary>目标已消失判据（结构类型判定，禁文本匹配）：对象已释放 / 探测链路自身被取消 ⇒ 重试无意义。</summary>
+    public static bool IsSubjectGone(Exception ex)
+        => ex is ObjectDisposedException or OperationCanceledException;
 
     /// <summary>框架级终态判据（纯函数）：该类失败重试无法恢复，等待应立即终止而非继续轮询。</summary>
     public static bool IsTerminalFrameworkFailure(InvocationOutcome outcome)

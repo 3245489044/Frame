@@ -402,6 +402,100 @@ public static class SkinDiagnostics
 
     private static readonly HashSet<string> _carrierBoundsReported = new(StringComparer.Ordinal);
 
+    /// <summary>指针光源成员事实（**生产与显示分离**：未生产 / 已生产未落到任何卡面 / 已落到卡面）。</summary>
+    /// <param name="Scope">载体/宿主标识。</param>
+    /// <param name="State">成员状态（<c>absent</c>/<c>produced</c>/<c>unpainted</c>/<c>painted</c>）。</param>
+    /// <param name="Detail">结构化原因（开关/指针位置/权重/命中卡数）。</param>
+    public readonly record struct PointerMemberFact(string Scope, string State, string Detail);
+
+    private static readonly Dictionary<string, PointerMemberFact> _pointerMemberLast = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 记录指针光源成员的**当前状态**（按 scope 变化才落一条，不随 16ms 指针节拍刷屏）。
+    /// <para>为什么需要：开关关闭时"没有光"是正确行为，但"未生产"与"生产了却没显示"在旧日志里
+    /// 都是"没有光"，无法区分。本方法把二者写成不同 <c>state</c>，只增加可观测性，不改变生产行为。</para>
+    /// </summary>
+    /// <param name="scope">载体/宿主标识（如 <c>winforms</c>）。</param>
+    /// <param name="state">成员状态。</param>
+    /// <param name="detail">结构化原因（键值串，调用方给出真实取值）。</param>
+    public static void RecordPointerMember(string scope, string state, string detail)
+    {
+        var scopeText = string.IsNullOrEmpty(scope) ? "-" : scope;
+        lock (Gate)
+        {
+            // 只按 state 去重：指针移动时几何（权重/命中卡数）逐 16ms 变化，
+            // 若按 detail 去重会把「painted」刷成每帧一条。状态切换才落行，detail 取切换时的真实值。
+            if (_pointerMemberLast.TryGetValue(scopeText, out var last)
+                && string.Equals(last.State, state, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _pointerMemberLast[scopeText] = new PointerMemberFact(scopeText, state, detail);
+        }
+
+        SurfaceCompatLog.Log("SkinDiagnostics_pointer_member", new { scope = scopeText, state, detail });
+    }
+
+    /// <summary>光探针样本来源（**只是环境光锚点，还是同时含指针成员**）。</summary>
+    /// <param name="Scope">载体标识。</param>
+    /// <param name="Source">来源（<c>ambient-anchor</c>/<c>ambient+pointer</c>/<c>pointer-only</c>）。</param>
+    /// <param name="PointerEmitters">样本内 pointer 发射体数。</param>
+    /// <param name="PointerWeight">指针权重。</param>
+    /// <param name="Anchor">世界锚点（屏幕 DIP）。</param>
+    public readonly record struct LightProbeFact(
+        string Scope, string Source, int PointerEmitters, float PointerWeight, string Anchor);
+
+    private static readonly Dictionary<string, LightProbeFact> _lightProbeLast = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 记录一次光探针样本的来源（按 scope 变化才落一条）。
+    /// <para>为什么需要：WinForms/页场探针走 <c>SurfaceLightPointer.Apply(..., Unavailable, ...)</c>，
+    /// 样本里只有**环境光锚点**、没有指针成员。若日志不分来源，会把「探针没看到光标光」
+    /// 读成「光源没亮」。本方法只写事实，不改变采样口径。</para>
+    /// </summary>
+    public static void RecordLightProbe(
+        string scope, string source, int pointerEmitters, float pointerWeight, string anchor)
+    {
+        var scopeText = string.IsNullOrEmpty(scope) ? "-" : scope;
+        var fact = new LightProbeFact(scopeText, source, pointerEmitters, pointerWeight, anchor ?? "-");
+        lock (Gate)
+        {
+            if (_lightProbeLast.TryGetValue(scopeText, out var last) && last.Equals(fact)) return;
+            _lightProbeLast[scopeText] = fact;
+        }
+
+        SurfaceCompatLog.Log("SkinDiagnostics_light_probe", new
+        {
+            scope = scopeText,
+            source,
+            pointerEmitters,
+            pointerWeight,
+            anchor = fact.Anchor,
+        });
+    }
+
+    /// <summary>最近一次光探针来源（诊断读取面；无样本 ⇒ null）。</summary>
+    public static LightProbeFact? LastLightProbe
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _lightProbeLast.Count == 0 ? null : _lightProbeLast.Values.Last();
+            }
+        }
+    }
+
+    /// <summary>光探针来源单行描述（并进像素判据证据；无样本 ⇒ 显式 unknown，不伪造）。</summary>
+    public static string DescribeLightProbe()
+    {
+        if (LastLightProbe is not { } probe) return " light-probe=unknown（尚无光探针样本）";
+        return FormattableString.Invariant(
+            $" light-probe={probe.Source} scope={probe.Scope} pointerEmitters={probe.PointerEmitters}"
+            + $" pointerWeight={probe.PointerWeight:F3} anchor={probe.Anchor}");
+    }
+
     /// <summary>
     /// 载体锚点越界记账（**不夹取**）：每载体只记一次，保留 world/origin/local/rect 原始事实。
     /// </summary>

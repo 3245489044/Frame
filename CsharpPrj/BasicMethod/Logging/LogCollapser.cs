@@ -35,8 +35,11 @@ namespace Common.Diagnostics
 
         private static volatile bool _timerStarted;
 
-        /// <summary>启动期窗口：装配完成前打开；期间同键 &gt;2 次补 WARN（重复装配/预热可见）。</summary>
-        private static volatile bool _startupWindowOpen = true;
+        /// <summary>
+        /// 启动期窗口：默认关闭（仅显式 <see cref="MarkStartupBegin"/> 的宿主开启），期间同键 &gt;2 次补 WARN
+        /// （重复装配/预热可见）。默认关闭 ⇒ 其它长驻宿主的重复杂志不会被误标为「启动期」。
+        /// </summary>
+        private static volatile bool _startupWindowOpen;
 
         public static CollapserConfig Config
         {
@@ -56,7 +59,8 @@ namespace Common.Diagnostics
         /// 汇总行只在 Flush（计时器/进程退出/桶淘汰）时按<b>最终总数</b>打一次，并显式给出"已单列/未展开"的拆分，
         /// 因此不会再出现同一桶既有 (x3) 又有 (x4) 的两条互相矛盾的汇总。</para>
         /// </summary>
-        public static bool Write(string message, string? collapseKey = null, string? summarySuffix = null)
+        public static bool Write(string message, string? collapseKey = null, string? summarySuffix = null,
+            bool startupDuplicateWarn = true)
         {
             if (!_config.Enabled)
             {
@@ -81,7 +85,8 @@ namespace Common.Diagnostics
 
                     // 启动期重复装配症状：同键超过告警阈值时补一条 WARN（每桶仅一次），不再只当正常去重。
                     var warnThreshold = _config.StartupDuplicateWarnThreshold;
-                    if (_startupWindowOpen && warnThreshold > 0 && count == warnThreshold + 1 && !state.Warned)
+                    if (startupDuplicateWarn && _startupWindowOpen && warnThreshold > 0
+                        && count == warnThreshold + 1 && !state.Warned)
                     {
                         state.MarkWarned();
                         Console.WriteLine(
@@ -154,9 +159,12 @@ namespace Common.Diagnostics
                 _flushTimer?.Dispose();
                 _flushTimer = null;
                 _timerStarted = false;
-                _startupWindowOpen = true;
+                _startupWindowOpen = false;
             }
         }
+
+        /// <summary>启动期开始（宿主进程入口显式调用；默认不开 ⇒ 非该宿主零影响）。幂等。</summary>
+        public static void MarkStartupBegin() => _startupWindowOpen = true;
 
         /// <summary>
         /// 启动期结束（装配完成 / 脚本开始执行 / 窗体首帧就绪）：关闭重复装配告警窗口，并立即汇总启动期折叠桶。

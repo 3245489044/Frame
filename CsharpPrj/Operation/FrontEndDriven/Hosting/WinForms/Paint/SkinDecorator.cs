@@ -798,8 +798,10 @@ public static class SkinDecorator
 
     /// <summary>
     /// 单控件换肤判据（断言/诊断的唯一读取面）：按通道给出"该通道下是否达成"。
-    /// <para>owner-draw ⇒ 绘制材质必须挂载；property ⇒ 属性通道必须被材质投影接管；
-    /// 目录未装载（<c>catalog=0</c>）判 <c>Pending</c>（⊥，不是"未挂载材质"）。</para>
+    /// <para>owner-draw ⇒ 绘制材质必须挂载；property ⇒ **只判结构归属，不产出 Pass**：
+    /// 「属性被投影器写过」不构成像素证据，渲染正确性在该通道下不可判定（NotApplicable），
+    /// 需要像素导出 / 区域采样 / 期望色（金样）另行判定。</para>
+    /// <para>目录未装载（<c>catalog=0</c>）判 <c>Pending</c>（⊥，不是"未挂载材质"）。</para>
     /// </summary>
     /// <param name="control">目标控件。</param>
     public static JudgmentFact Judge(Control? control)
@@ -822,11 +824,20 @@ public static class SkinDecorator
             case SurfaceChannelKind.Property:
             {
                 var owned = IsPropertyChannelOwned(control);
-                var counts = JudgmentCounts.Of(("catalog", catalog), ("propertyOwned", owned ? 1 : 0));
-                return owned
-                    ? JudgmentFact.Pass(axis, subject, counts, "property-channel")
-                    : JudgmentFact.Fail(axis, subject, "skin.property-channel-unowned",
+                if (!owned)
+                {
+                    var counts = JudgmentCounts.Of(("catalog", catalog), ("propertyOwned", 0));
+                    return JudgmentFact.Fail(axis, subject, "skin.property-channel-unowned",
                         $"控件 '{subject}' 走属性通道但材质投影未接管", counts);
+                }
+
+                // 属性通道不产出像素：PropertyOwned 只证明 BackColor 被写过一次，不证明渲染正确。
+                // 结论必须是「不适用/不可判定」，不得再以结构事实冒充像素判据的 Pass。
+                return JudgmentFact.NotApplicable(
+                    axis, subject, "skin.property-channel-pixels-undecidable",
+                    $"控件 '{subject}' 的属性通道已接管（propertyOwned=1, catalog={catalog}），"
+                    + "但该通道不产出像素证据：渲染正确性不可判定；"
+                    + "需要像素导出 / 区域采样 / 期望色（金样 PNG）才能判定");
             }
 
             case SurfaceChannelKind.OwnerDraw:

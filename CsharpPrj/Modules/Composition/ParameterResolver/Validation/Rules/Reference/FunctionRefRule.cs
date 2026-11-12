@@ -23,11 +23,11 @@ public class FunctionRefRule : ValidationRuleBase
 
         if (context.FunctionRegistry == null)
         {
-            // 未配置提供者 = 该校验功能未启用，属提示性信息而非警告
+            // 未装配 ≠ 校验通过：给 Warning（不阻断加载），使「引用校验未执行」在报告面可见。
             diagnostics.Add(
-                ValidationDiagnostic.CreateInfo(
+                ValidationDiagnostic.CreateWarning(
                     RuleName,
-                    "函数注册表提供者未配置，跳过函数引用校验"));
+                    "函数注册表提供者未配置，函数引用校验未执行（未装配，不等于通过）"));
             return Task.FromResult<IReadOnlyList<ValidationDiagnostic>>(diagnostics);
         }
 

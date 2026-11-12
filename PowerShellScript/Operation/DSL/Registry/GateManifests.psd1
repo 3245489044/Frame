@@ -160,7 +160,7 @@
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '三入口装配计划（06 §1 G2）：P1 三档步骤名非空/唯一 / P2 Host 派生自 EngineStartupPlan.HostSteps 且与基线逐项相等+Kind 键集闭合 / P3 枚举值⇔Register 分支全覆盖且带 default / P4 基线对账（步骤序列+Kind 映射+枚举集）/ P5 判据自证（未登记 Kind·重复名·Host 行数 12 三负样本必红）'
+        Note   = '三入口装配计划（06 §1 G2）：P1 三档步骤名非空/唯一 / P2 三档「名称:致命性:种类」逐项等于外部基线+计划文件无表外步骤字面量 / P3 枚举值⇔EngineStartupLedger.Register 分支全覆盖且带 default / P4 枚举集对账 / P5 判据自证（未登记 Kind·重复名·Host 行数 12 三负样本必红）'
     }
 
     ShareMessagingBoundary = @{

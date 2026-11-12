@@ -51,7 +51,26 @@ internal sealed class WinFormsLightSource : ISurfaceLightSource
         var state = SurfaceLightPointer.Apply(
             current, coverage, carrier.Dpi,
             SurfacePointerState.Unavailable, carrier.WidthDip, carrier.HeightDip);
-        return state is { HasValue: true } ? state : null;
+        if (state is not { HasValue: true }) return null;
+
+        // 探针口径可见化：本探针用 SurfacePointerState.Unavailable 采样，样本里**没有**指针成员，
+        // 只有环境光锚点。把来源写清楚，避免「探针没看到光标光」被读成「光源没亮」。
+        var pointerEmitters = 0;
+        if (state.Value.Emitters is { Count: > 0 } emitters)
+        {
+            for (var i = 0; i < emitters.Count; i++)
+            {
+                if (emitters[i].Kind == SurfaceLightEmitterKind.Pointer && emitters[i].Weight > 0f) pointerEmitters++;
+            }
+        }
+
+        SkinDiagnostics.RecordLightProbe(
+            CarrierId(),
+            pointerEmitters > 0 ? "ambient+pointer" : "ambient-anchor",
+            pointerEmitters,
+            state.Value.PointerWeight,
+            FormattableString.Invariant($"({current.AnchorX:F1},{current.AnchorY:F1})"));
+        return state;
     }
 
     private string CarrierId() => SurfaceAmbient.IdOf(_control);

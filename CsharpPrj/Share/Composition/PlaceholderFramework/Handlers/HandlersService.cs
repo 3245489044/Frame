@@ -51,11 +51,6 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             LogMessagesFileName = logMessagesFileName ?? throw new ArgumentNullException(nameof(logMessagesFileName));
         }
 
-        private LogMessageLoader GetLoader()
-        {
-            return _loaders.GetOrAdd(KeyPrefix, _ => new LogMessageLoader());
-        }
-
         public static void Reset(string keyPrefix)
         {
             _loaders.TryRemove(keyPrefix, out _);
@@ -173,9 +168,45 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             // 改模板后旧存档里同 msgId 的行不再匹配新模板，判据会静默退化为 UNDETERMINED（或被读成"没发生"）。
             // 需要新增可观测字段时，请**新开一个 msgId**（如 *.summary），不要改已发布的 template。
             var paramDict = StringUtils.ConvertParameters(parameters);
-            var message = CapPayload(msgId, StringUtils.FormatTemplate(msgDef.Template, paramDict));
+            // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder）。
+            var binding = LogTemplateBinder.Bind(msgDef.Template, paramDict);
+            ReportBindingMismatch(msgId, moduleName, keyPrefix, binding);
+            var message = CapPayload(msgId, binding.Message);
             LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, message, msgId);
             return true;
+        }
+
+        // 模板/载荷绑定失配负缓存：同一 (keyPrefix|msgId|未绑定集|未使用集) 只上报一次定位行；
+        // 后续同形态只按模板渲染，不再重复告警（否则热路径每次调用都会刷一条）。
+        private static readonly ConcurrentDictionary<string, byte> _templateBindingMismatches = new();
+
+        /// <summary>
+        /// 模板占位符 ≠ 调用点参数名时的唯一告警出口（ERR-09）。
+        /// <para>未绑定 = 模板要、载荷没给：该条日志的字段值不可信 → WARN；
+        /// 仅多余载荷键 = 模板没引用、字段静默丢弃 → INFO（信息缺失但不产生错值）。</para>
+        /// </summary>
+        private static void ReportBindingMismatch(string msgId, string moduleName, string keyPrefix, LogTemplateBinding binding)
+        {
+            if (!binding.HasMismatch) return;
+
+            var signature = string.Concat(
+                keyPrefix, "|", msgId, "|",
+                string.Join(",", binding.Unbound), "|",
+                string.Join(",", binding.Unused));
+            if (!_templateBindingMismatches.TryAdd(signature, 0)) return;
+
+            var unbound = binding.Unbound.Count == 0 ? "-" : string.Join(",", binding.Unbound);
+            var unused = binding.Unused.Count == 0 ? "-" : string.Join(",", binding.Unused);
+
+            PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record(
+                "placeholder.log.template_binding_mismatch",
+                new { msgId, keyPrefix, unbound = binding.Unbound, unused = binding.Unused });
+
+            var level = binding.Unbound.Count > 0 ? "WARN" : "INFO";
+            LogRepository.Write(level, "System", moduleName,
+                $"日志模板与载荷不绑定（模板是运行期数据，调用点参数名与其不一致）: msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
+                + $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不输出裸占位符，避免被读成真实取值）.{GetCallerInfo()}");
         }
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)
@@ -257,8 +288,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         {
             var msgId = placeholder.Key.Substring(KeyPrefix.Length);
 
-            var loader = GetLoader();
-            if (!loader.TryGetMessage(msgId, out var msgDef)) return;
+            // 模板缺失 / 加载器未初始化必须可观察：与 Log(msgId, params) 共用同一条定位 WARN，
+            // 不得在此静默 return（否则占位符路径上的未登记 id 完全无痕）。
+            if (!TryResolveMessage(msgId, ModuleName, KeyPrefix, out var msgDef, out _)) return;
 
             // ★ 成本前置：解析参数/模板之前先过级别与类别（否则每批占位符都要反序列化一次 payload）。
             if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return;
@@ -276,9 +308,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 catch { }
             }
 
-            var message = StringUtils.FormatTemplate(msgDef.Template, parameters);
+            var binding = LogTemplateBinder.Bind(msgDef.Template, parameters);
+            ReportBindingMismatch(msgId, ModuleName, KeyPrefix, binding);
 
-            LogRepository.Write(msgDef.Level, msgDef.Category, ModuleName, message, msgId);
+            LogRepository.Write(msgDef.Level, msgDef.Category, ModuleName, binding.Message, msgId);
         }
     }
 

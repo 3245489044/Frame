@@ -131,8 +131,12 @@ public class AssertSystem : CommandSystemBase
                     AssertSkinRegion(entity, meta);
                     break;
 
+                case "pixel-region":
+                    AssertPixelRegion(entity, meta);
+                    break;
+
                 default:
-                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-channel/skin-pixels/skin-region）");
+                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-channel/skin-pixels/skin-region/pixel-region）");
                     break;
             }
         }
@@ -493,6 +497,9 @@ public class AssertSystem : CommandSystemBase
             return;
         }
 
+        // 交换链宿主在 DrawToBitmap 下只得到未绘制底色：像素判据没有执行体，必须显式判红而不是空过。
+        if (RejectNonWindowPixelTarget(entity, controlName, "assert-skin-pixels")) return;
+
         var inspector = SkinInspector;
         if (inspector is null)
         {
@@ -536,6 +543,142 @@ public class AssertSystem : CommandSystemBase
         }
 
         SetFailure(entity, $"assert-skin-pixels: 控件 '{controlName}' 未通过 — {evidence}");
+    }
+
+    /// <summary>
+    /// 区域像素判据（L2 macro，**文件级**）：在导出的视口位图上按区域网格采样，与调用方声明的期望色比较。
+    /// <para>为什么需要它：<c>skin-pixels</c> / <c>skin-region</c> 的实测像素来自 <c>Control.DrawToBitmap</c>，
+    /// 而交换链内容不进 WM_PRINT —— 3D 视口「渲染对不对」根本没有样本。真实像素只能来自
+    /// <c>exec Engine_CaptureFrame</c> 导出的后缓冲位图。</para>
+    /// <para>语法：<c>assert pixel-region &lt;bmpPath&gt; rect=x,y,w,h expect=#RRGGBB tolerance=&lt;n&gt; [grid=9]</c>。</para>
+    /// <para><c>expect</c> 与 <c>tolerance</c> 均为必填：判据内**不内置任何阈值/期望常量**，
+    /// 阈值必须由调用方声明，否则「阈值从哪来」不可复核。</para>
+    /// <para>结论四态：只有 Pass 算通过；Fail（测到但超差）、NotApplicable（源无像素）、Unknown（测不了）
+    /// 全部判红且原因码不同 —— 任何一态都不允许落成"静默通过"。</para>
+    /// </summary>
+    private void AssertPixelRegion(Entity entity, CommandMetaComponent meta)
+    {
+        var rest = InvocationTokens.TailAfter(meta.Target, "pixel-region") ?? string.Empty;
+        var tokens = InvocationTokens.Tokenize(rest);
+        if (tokens.Count == 0)
+        {
+            SetFailure(entity, "assert-pixel-region: 缺少取样位图路径（应先 exec Engine_CaptureFrame path=...）");
+            return;
+        }
+
+        var path = tokens[0];
+        var x = 0;
+        var y = 0;
+        var w = 0;
+        var h = 0;
+        var grid = PixelRegionCriterion.DefaultGrid;
+        PixelColor? expect = null;
+        double? tolerance = null;
+
+        for (var i = 1; i < tokens.Count; i++)
+        {
+            if (!TrySplitCondition(tokens[i], out var key, out _, out var value)) continue;
+            switch (key)
+            {
+                case "path":
+                    path = value;
+                    break;
+                case "rect" when TryParseRect(value, out var rect):
+                    x = rect.X; y = rect.Y; w = rect.Width; h = rect.Height;
+                    break;
+                case "x" when int.TryParse(value, out var parsedX):
+                    x = parsedX;
+                    break;
+                case "y" when int.TryParse(value, out var parsedY):
+                    y = parsedY;
+                    break;
+                case "w" or "width" when int.TryParse(value, out var parsedW):
+                    w = parsedW;
+                    break;
+                case "h" or "height" when int.TryParse(value, out var parsedH):
+                    h = parsedH;
+                    break;
+                case "grid" when int.TryParse(value, out var parsedGrid):
+                    grid = parsedGrid;
+                    break;
+                case "expect" or "color" when PixelColor.TryParse(value, out var parsedColor):
+                    expect = parsedColor;
+                    break;
+                case "tolerance" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsedTolerance):
+                    tolerance = parsedTolerance;
+                    break;
+            }
+        }
+
+        // 判据参数缺失 = 声明不成立，直接红在「命令层」而不是让判据带缺省值跑出一个看似有效的结论。
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            SetFailure(entity, "assert-pixel-region: 缺少取样位图路径（应先 exec Engine_CaptureFrame path=...）");
+            return;
+        }
+
+        if (expect is null)
+        {
+            SetFailure(entity, "assert-pixel-region: 缺少期望色 expect=#RRGGBB（判据不内置期望色）");
+            return;
+        }
+
+        if (tolerance is null)
+        {
+            SetFailure(entity, "assert-pixel-region: 缺少容差 tolerance=<n>（阈值由调用方声明，判据内无缺省值）");
+            return;
+        }
+
+        if (x < 0 || y < 0 || w <= 0 || h <= 0)
+        {
+            SetFailure(entity, $"assert-pixel-region: 区域无效（rect={x},{y},{w},{h}；必须 w>0 且 h>0，不接受隐含全图）");
+            return;
+        }
+
+        var report = PixelRegionCriterion.Evaluate(path, new PixelRect(x, y, w, h), expect.Value, tolerance.Value, grid);
+        BackEndLog.Log("Command_Assert_PixelRegion", new
+        {
+            path,
+            region = $"{x},{y},{w},{h}",
+            grid,
+            expect = expect.Value.ToHex(),
+            tolerance = tolerance.Value,
+            verdict = report.Verdict.ToString(),
+            code = report.Code,
+            maxDelta = report.MaxDelta,
+            meanDelta = report.MeanDelta,
+        });
+
+        if (report.Passed)
+        {
+            SetSuccess(entity, report.Describe());
+            return;
+        }
+
+        // Fail / NotApplicable / Unknown 都是红，但文案保留验证式原因码：三者混为一谈会让「没取证」冒充「取证不通过」。
+        SetFailure(entity, $"assert-pixel-region: {report.Verdict} — {report.Describe()}");
+    }
+
+    /// <summary>
+    /// 无窗口像素门禁（**声明了像素判据却没有执行体 ⇒ 显式失败**）。
+    /// <para>登记表 = <see cref="PixelCriterionCapability"/>（由持有交换链的控件在句柄创建时登记）。
+    /// 未登记 ⇒ 返回 false（照旧走原判据），因此不改变其它控件的既有语义。</para>
+    /// </summary>
+    /// <returns>true = 已判红并给出替代出口（调用方必须立即 return）。</returns>
+    private bool RejectNonWindowPixelTarget(Entity entity, string controlName, string command)
+    {
+        var control = _controlFinder?.FindByName<Control>(controlName);
+        if (control is null) return false; // 控件不存在交给下游给出「未找到控件」，不在这里抢根因
+        if (!PixelCriterionCapability.TryDescribe(control, out var reason, out var exportCommand)) return false;
+
+        var message = $"{command}: 控件 '{controlName}' 没有可经窗口打印取得的像素（{reason}）"
+                      + " —— 该像素判据在本架构下没有执行体，不判通过。"
+                      + $"像素取证改用 `exec {exportCommand} path=...` 导出位图，再 `assert pixel-region <位图> rect=x,y,w,h expect=#RRGGBB tolerance=<n>`；"
+                      + "结构判据用 assert skin-channel";
+        BackEndLog.Log("Command_Assert_NoWindowPixels", new { command, controlName, reason, exportCommand });
+        SetFailure(entity, message);
+        return true;
     }
 
     /// <summary>
@@ -649,6 +792,9 @@ public class AssertSystem : CommandSystemBase
             SetFailure(entity, $"assert-skin-region: 区域参数不能为负（x={x} y={y} w={w} h={h}）");
             return;
         }
+
+        // 宿主本身是交换链宿主时同理：宿主位图不含后缓冲像素，区域统计会拿到底色冒充实测。
+        if (RejectNonWindowPixelTarget(entity, hostName, "assert-skin-region")) return;
 
         var inspector = SkinInspector;
         if (inspector is null)

@@ -17,6 +17,7 @@ using Modules.Threading.Orchestration;
 using Share.Composition.AssemblyFramework;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
+using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Strategy.SurfaceHosting;
@@ -771,6 +772,14 @@ internal sealed class SurfaceRefreshHost
 
         var emitter = SurfaceLightPointer.BuildPointerEmitter(pointer, originX, originY, widthDip, heightDip);
         var previousEmitter = SurfaceLightRegistry.Pointer;
+        // 只增加可观测性：「开关关闭 / 指针在窗口外 ⇒ 不生产成员」的行为不变；
+        // 这里把「未生产」的原因写清楚，避免与「生产了但没显示」在日志上不可区分。
+        if (emitter is null)
+        {
+            SkinDiagnostics.RecordPointerMember(
+                "winforms", "absent", PointerAbsenceDetail(pointer, widthDip, heightDip, previousEmitter is not null));
+        }
+
         var before = SurfaceLightRegistry.PointerRevision;
         SurfaceLightRegistry.PublishPointer(emitter);
         if (SurfaceLightRegistry.PointerRevision == before) return; // 静止：不标脏、不踢拍。
@@ -788,6 +797,11 @@ internal sealed class SurfaceRefreshHost
             var hits = CountPointerHitCards(in pointerEmitter, out var dirty);
             System.Threading.Volatile.Write(ref _lastPointerHitCards, hits);
             System.Threading.Volatile.Write(ref _lastPointerDirtyCards, dirty);
+            // 成员已生产，但命中 0 张卡面 ⇒ 有成员、无显示：与 absent 分开记账。
+            SkinDiagnostics.RecordPointerMember(
+                "winforms",
+                hits == 0 ? "unpainted" : hits < 0 ? "produced-geometry-unknown" : "painted",
+                PointerDetail(in pointerEmitter, hits, dirty));
             if (hits == 0)
             {
                 System.Threading.Interlocked.Increment(ref _pointerSkips);
@@ -798,10 +812,39 @@ internal sealed class SurfaceRefreshHost
         {
             System.Threading.Volatile.Write(ref _lastPointerHitCards, -1);
             System.Threading.Volatile.Write(ref _lastPointerDirtyCards, -1);
+            // 进入窗口 = 成员刚被生产；离开窗口（emitter=null）已由 absent 记账，此处不重复。
+            if (emitter is { } entered)
+            {
+                SkinDiagnostics.RecordPointerMember(
+                    "winforms", "produced",
+                    PointerDetail(in entered, hits: -1, dirtyCards: -1) + " transition=enter");
+            }
         }
 
         MarkWindowDirty("pointer");
     }
+
+    /// <summary>未生产指针成员的结构化原因（开关/指针位置/权重/几何；调用方给出真实取值）。</summary>
+    private static string PointerAbsenceDetail(
+        SurfacePointerState pointer, double widthDip, double heightDip, bool previousPresent)
+    {
+        var reason = !SurfaceLightPointer.PointerEnabled ? "switch-off"
+            : !pointer.Inside ? "pointer-outside"
+            : SurfaceLightPointer.PointerWeight <= 0f ? "weight-zero"
+            : Math.Min(widthDip, heightDip) <= 0 ? "no-geometry"
+            : "no-emitter";
+        return FormattableString.Invariant(
+            $"reason={reason} enabled={SurfaceLightPointer.PointerEnabled} inside={pointer.Inside}"
+            + $" weight={SurfaceLightPointer.PointerWeight:F3} client={widthDip:F1}x{heightDip:F1}"
+            + $" previous={(previousPresent ? "present" : "absent")}");
+    }
+
+    /// <summary>已生产指针成员的几何事实（权重/半径/屏幕位置/命中卡面数）。</summary>
+    private static string PointerDetail(in SurfaceLightEmitter emitter, int hits, int dirtyCards)
+        => FormattableString.Invariant(
+            $"weight={emitter.Weight:F3} radius={emitter.RadiusDips:F1}"
+            + $" screen=({emitter.ScreenX:F1},{emitter.ScreenY:F1})"
+            + $" hitCards={hits} dirtyCards={dirtyCards}");
 
     /// <summary>
     /// 指针光斑在本帧几何下命中的卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。

@@ -12,6 +12,7 @@ using System.Threading;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Raster;
 using Share.SurfacePaint.Diagnostics;
 using Share.SurfacePaint.Engine;
@@ -736,12 +737,25 @@ public static class SurfaceAmbientScene
             global::SurfacePaint.Contracts.SurfacePointerState.Unavailable, carrier.WidthDip, carrier.HeightDip);
         if (state is { HasValue: true })
         {
-            SurfaceAmbientLog.RecordCarrierProjection(
+            // 载体投影走唯一换算入口：inside/detail 必须取投影真实结果，旧实现硬编码 inside=true
+            // 会让「锚点在载体外」在日志里显示为在界内。越界只记账（框架语义：不夹取，可见性由 Shade 判定），
+            // 但必须显式记为越界/拒绝，不得当作已落界成功。
+            var carrierPoint = SurfaceLightCarrierProjection.Project(frame.Anchor, carrier);
+            SurfaceAmbientLog.RecordCarrierProjection("carrier:" + hostId, frame.Anchor, carrier, carrierPoint);
+            if (!carrierPoint.Inside)
+            {
+                SurfaceAmbientLog.RecordCarrierOutOfBounds(
+                    "carrier:" + hostId, carrierPoint.OutOfBoundsDetail ?? string.Empty);
+            }
+
+            // 探针口径可见化：本页场探针用 SurfacePointerState.Unavailable 采样，
+            // 样本里只有环境光锚点、没有指针成员 —— 「探针没看到光标光」不等于「光源没亮」。
+            SkinDiagnostics.RecordLightProbe(
                 "carrier:" + hostId,
-                frame.Anchor,
-                carrier,
-                new SurfaceLightCarrierPoint(
-                    state.Value.SpotLocalX, state.Value.SpotLocalY, true, string.Empty));
+                "ambient-anchor",
+                0,
+                state.Value.PointerWeight,
+                FormattableString.Invariant($"({frame.AnchorX:F1},{frame.AnchorY:F1})"));
         }
 
         _stateFrameToken = frameToken;

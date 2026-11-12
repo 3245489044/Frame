@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using ContractFramework.Runtime;
 using FrameworkAbstractions.Skinning;
 using FrameworkAbstractions.WinFormsAbstractions;
 using MathematicalAlgorithms.Surface;
@@ -35,6 +36,14 @@ public sealed class SkinInspector : ISkinInspector
     /// </summary>
     private static readonly ConcurrentDictionary<string, string> CaptureFailures =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 下界/相对判据的能力缺口（**唯一文案来源**）：<c>MinDelta</c> 只证「偏离未换肤基线」，
+    /// 相对快照只证「两帧不同」；二者都不含期望色，因此**不能**推出「渲染正确」。
+    /// </summary>
+    private const string RenderCorrectnessGap =
+        " criterion=material-landed(下界偏离基线) render-correctness=undecidable"
+        + " requires=pixel-export|region-sampling|expected-color(golden)";
 
     /// <summary>按控件查找器构造（null ⇒ 像素判定恒失败并给出原因，禁静默通过）。</summary>
     /// <param name="controlFinder">控件查找器（与 validate/get 同一寻址口径）。</param>
@@ -89,6 +98,14 @@ public sealed class SkinInspector : ISkinInspector
         var channel = SkinDecorator.ResolveChannel(control);
         var judgment = SkinDecorator.Judge(control);
         evidence = $"channel={channel} " + judgment.Describe();
+        // 属性通道永不判 Pass：NotApplicable 时必须把「这是结构事实、不是渲染结论」写进同一行，
+        // 否则命令层的「未通过」文案会被读成「渲染错了」。
+        if (judgment.Applicability == JudgmentApplicability.NotApplicable)
+        {
+            evidence += " verdict-scope=structural-only（属性通道不产出像素证据；"
+                        + "渲染正确性不可判定，需要像素导出 / 区域采样 / 期望色）";
+        }
+
         return judgment.Released;
     }
 
@@ -103,7 +120,7 @@ public sealed class SkinInspector : ISkinInspector
 
         // 只读实测：运行时只判「材质是否真的落像素」，不与实现自绘的期望比对（同源自证）
         var report = SkinPixelProbe.Probe(control!, Math.Max(0, criteria.Grid));
-        evidence = report.Describe();
+        evidence = report.Describe() + DescribeLightProbe();
         var unresolved = SkinDiagnostics.DescribeUnresolved();
 
         if (report.Samples.Count == 0)
@@ -123,6 +140,7 @@ public sealed class SkinInspector : ISkinInspector
                 return false;
             }
 
+            evidence += RenderCorrectnessGap;
             return true;
         }
 
@@ -141,6 +159,8 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
+        // 下界通过只证明「偏离未换肤基线」，不证明「渲染正确」：结论必须显式标为不可判定。
+        evidence += RenderCorrectnessGap;
         return true;
     }
 
@@ -212,6 +232,7 @@ public sealed class SkinInspector : ISkinInspector
     public bool TryInspectRegion(string hostName, SkinRegionSpec region, SkinPixelCriteria criteria, out string evidence)
     {
         if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence)) return false;
+        evidence += DescribeLightProbe();
 
         var max = report!.MaxDelta;
 
@@ -225,6 +246,7 @@ public sealed class SkinInspector : ISkinInspector
                 return false;
             }
 
+            evidence += RenderCorrectnessGap;
             return true;
         }
 
@@ -244,6 +266,8 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
+        // 区域下界同样只证「变了」，不证「对」：渲染正确性仍不可判定（需金样/期望色）。
+        evidence += RenderCorrectnessGap;
         return true;
     }
 
@@ -286,6 +310,32 @@ public sealed class SkinInspector : ISkinInspector
 
         if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence)) return false;
         return CompareWithCapture(report!, capture, captureId, criteria, CompareScope.Region, criteria.Grid, out evidence);
+    }
+
+    /// <summary>
+    /// 渲染正确性判据（**当前唯一能给出 pass/fail 的像素判据**）：实测 vs 独立金样 PNG。
+    /// <para>为什么只有它能判"对"：下界判据（<see cref="SkinPixelCriteria.MinDelta"/>）只证"偏离了未换肤基线"，
+    /// 相对快照比差只证"两帧不同"；两者都不含"期望色"。金样的期望只来自文件（非绘制实现自绘），
+    /// 因此不存在同源自证。命令层接线（<c>assert skin-golden</c>）不在本类范围内。</para>
+    /// </summary>
+    /// <param name="controlName">目标控件名（与 skin-pixels 同一寻址口径）。</param>
+    /// <param name="goldenPath">金样 PNG；同名 <c>.golden.json</c> 必须存在且来源在白名单内。</param>
+    /// <param name="evidence">单行证据（金样哈希/差异占比/边界带差异）。</param>
+    /// <returns>仅当金样判定为 <c>Match</c> 时为 true；Unknown/Mismatch 均为 false。</returns>
+    public bool TryInspectGolden(string controlName, string goldenPath, out string evidence)
+    {
+        if (string.IsNullOrWhiteSpace(goldenPath))
+        {
+            evidence = "golden 判据缺少金样路径（空路径恒不可判定）";
+            return false;
+        }
+
+        // 与像素探针共用同一门禁：金样也只对 owner-draw 成立（属性通道没有本控件像素）。
+        if (!TryResolveProbeTarget(controlName, out var control, out evidence)) return false;
+
+        var report = SkinPixelProbe.InspectAgainstGolden(control!, material: null, goldenPath);
+        evidence = report.Describe() + DescribeLightProbe();
+        return report.Passed;
     }
 
     /// <summary>区域探针：解析宿主 → 解析排除矩形 → 实测。失败写结构化证据（不静默通过）。</summary>
@@ -422,6 +472,8 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
+        // 与快照比差只证「两帧不同」，方向不明：渲染正确性不可判定（需独立金样/期望色）。
+        evidence += RenderCorrectnessGap;
         return true;
     }
 
@@ -468,6 +520,13 @@ public sealed class SkinInspector : ISkinInspector
         evidence = string.Empty;
         return true;
     }
+
+    /// <summary>
+    /// 光探针来源（与像素判据同行输出）：显式区分「探针只看环境光锚点」与「指针成员也在样本里」，
+    /// 避免把「探针没看到光标光」读成「光源没亮」。
+    /// </summary>
+    private static string DescribeLightProbe()
+        => SkinDiagnostics.DescribeLightProbe();
 
     /// <summary>零样本证据的唯一文案来源：按结构化原因码给出真实原因（禁「尺寸为 0 或绘制中止」式猜测）。</summary>
     private static string DescribeNoSamples(SkinActualReport report)

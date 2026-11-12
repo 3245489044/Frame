@@ -604,7 +604,7 @@ public class CommandSystemCoordinator
     /// 脚本命令异常的结构化取证（唯一发射点）：命令体抛出的异常必须以「序号 + action + target + 异常类型 + 完整栈」
     /// 落在日志面，再以结构化失败（MarkFailed → 失败熔断）结束；禁只留一句 ex.Message 让排障靠猜。
     /// </summary>
-    private static void LogCommandException(CommandMetaComponent meta, Exception ex)
+    internal static void LogCommandException(CommandMetaComponent meta, Exception ex)
     {
         BackEndLog.Log("ScriptCommand_Failed", new
         {

@@ -461,6 +461,11 @@
             "level": "Info",
             "category": "FunctionStorage_Registration",
             "template": "[WorkflowFunctionLibrary] 注册完成"
+        },
+        "WorkflowFunctionLibrary_RegisterAll_skipped": {
+            "level": "Debug",
+            "category": "FunctionStorage_Registration",
+            "template": "[WorkflowFunctionLibrary] 重复注册已跳过（幂等门）: repeat={repeat}"
         }
     },
     "description": "FunctionStorage 日志消息定义 - 由 FsLog 静态类使用，keyPrefix='fs:'",

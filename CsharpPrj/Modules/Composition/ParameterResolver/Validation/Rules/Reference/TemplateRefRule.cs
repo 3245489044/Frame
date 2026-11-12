@@ -23,11 +23,12 @@ public class TemplateRefRule : ValidationRuleBase
 
         if (context.TemplateRegistry == null)
         {
-            // 未配置提供者 = 该校验功能未启用，属提示性信息而非警告
+            // 未装配 ≠ 校验通过：给 Warning（不阻断加载），使「引用校验未执行」在报告面可见，
+            // 避免 Validator 以 errors=0/warnings=0 输出「ValidationPassed」把未装配读成已校验。
             diagnostics.Add(
-                ValidationDiagnostic.CreateInfo(
+                ValidationDiagnostic.CreateWarning(
                     RuleName,
-                    "模板注册表提供者未配置，跳过模板引用校验"));
+                    "模板注册表提供者未配置，模板引用校验未执行（未装配，不等于通过）"));
             return Task.FromResult<IReadOnlyList<ValidationDiagnostic>>(diagnostics);
         }
 

@@ -80,6 +80,9 @@
     <!-- ★ 2026-08-07 新增：ComponentData（响应式 ComponentDataStore，await 命令订阅 control:{name} 发布流） -->
     <ProjectReference Include="$(Proj_ComponentData)" />
 
+    <!-- 像素判据的布点/色差数学（SurfaceProbeMath 唯一来源，禁止在命令层另写一份网格与距离公式） -->
+    <ProjectReference Include="$(Proj_Mathematics)" />
+
 
   </ItemGroup>
 

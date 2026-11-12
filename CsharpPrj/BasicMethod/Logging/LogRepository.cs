@@ -221,7 +221,8 @@ namespace Common.Diagnostics
             {
                 if (printable && !suppressed)
                 {
-                    LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey, CollapseSummarySuffix(collapseKey, msgId));
+                    LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
+                        CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level));
                     // Console 模式同样广播：GUI 默认即 Console 模式，不广播则进程内订阅者（UI 终端）永收不到日志。
                     LogWritten?.Invoke(entry);
                 }
@@ -237,7 +238,8 @@ namespace Common.Diagnostics
             // LogFilterLoader 也把 WARN 与 WARNING 同判为 3 级）；只认全称会让短名告警在非 Console 模式静默。
             if (entry.Level is "ERROR" or "WARNING" or "WARN" && printable && !suppressed)
             {
-                LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey, CollapseSummarySuffix(collapseKey, msgId));
+                LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
+                    CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level));
             }
 
             Record(entry);

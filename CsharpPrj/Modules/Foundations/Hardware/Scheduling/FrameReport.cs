@@ -2,6 +2,22 @@ using System.Collections.Generic;
 
 namespace Modules.Hardware.Scheduling;
 
+/// <summary>相位在本帧的执行状态（只承载事实，不表达好坏）。</summary>
+public enum FramePhaseStatus
+{
+    /// <summary>本帧未推进到该相位（例如渲染入口被宿主跳过）。</summary>
+    NotRun,
+
+    /// <summary>已执行。</summary>
+    Ran,
+
+    /// <summary>额度耗尽 / 降级策略命中，本帧未执行。</summary>
+    Skipped,
+
+    /// <summary>并入其他相位执行（例如上传并入编码）；原因见 <see cref="PhaseReport.DegradeReason"/>。</summary>
+    Fused,
+}
+
 /// <summary>单个通道在一帧内的账目（条目数与毫秒数各一套额度）。</summary>
 public readonly record struct ChannelReport(
     FramePhase Phase,
@@ -19,18 +35,38 @@ public readonly record struct ChannelReport(
     public bool Over => ItemsOver || TimeOver;
 }
 
-/// <summary>单相位汇总（同相位所有通道的耗时与条目合计）。</summary>
-public readonly record struct PhaseReport(FramePhase Phase, int Items, double ElapsedMs);
+/// <summary>单相位汇总：声明额度、实测耗时/条目、执行状态与降级原因。</summary>
+public readonly record struct PhaseReport(
+    FramePhase Phase,
+    int Items,
+    double ElapsedMs,
+    int QuotaItems,
+    double QuotaMs,
+    string Lane,
+    FramePhaseStatus Status,
+    string? DegradeReason)
+{
+    /// <summary>毫秒超支（额度未声明时为 false）。</summary>
+    public bool TimeOver => QuotaMs > 0d && ElapsedMs > QuotaMs;
+
+    /// <summary>条目超支（额度未声明时为 false）。</summary>
+    public bool ItemsOver => QuotaItems > 0 && Items > QuotaItems;
+
+    /// <summary>任一维度超支。</summary>
+    public bool Over => TimeOver || ItemsOver;
+}
 
 /// <summary>
 /// 一帧的结账报告：相位耗时、通道账目、超支清单。
-/// <para>只承载事实：不做降级决策，不吞超支；调用方按 <see cref="Overruns"/> 决定下一步。</para>
+/// <para>只承载事实：不做降级决策，不吞超支；调用方按 <see cref="Overruns"/> /
+/// <see cref="PhaseOverruns"/> 决定下一步。</para>
 /// </summary>
 public sealed class FrameReport
 {
     private readonly ChannelReport[] _channels;
     private readonly PhaseReport[] _phases;
     private readonly ChannelReport[] _overruns;
+    private readonly PhaseReport[] _phaseOverruns;
 
     internal FrameReport(
         long frameIndex,
@@ -53,13 +89,35 @@ public sealed class FrameReport
         }
 
         _overruns = overruns.ToArray();
+
+        var phaseOverruns = new List<PhaseReport>();
+        foreach (var phase in phases)
+        {
+            if (phase.Over)
+                phaseOverruns.Add(phase);
+        }
+
+        _phaseOverruns = phaseOverruns.ToArray();
     }
 
     public long FrameIndex { get; }
 
     public double FrameTargetMs { get; }
 
+    /// <summary>墙钟耗时（自账本 Begin 起算，含宿主在两次推进之间的拍级工作）。</summary>
     public double TotalElapsedMs { get; }
+
+    /// <summary>相位耗时之和（预算判据；与 <see cref="TotalElapsedMs"/> 的差额是宿主拍级工作的耗时）。</summary>
+    public double PhaseMsTotal
+    {
+        get
+        {
+            double total = 0d;
+            foreach (var phase in _phases)
+                total += phase.ElapsedMs;
+            return total;
+        }
+    }
 
     public IReadOnlyList<ChannelReport> Channels => _channels;
 
@@ -68,5 +126,24 @@ public sealed class FrameReport
     /// <summary>超支或未声明额度的通道（未声明 ≠ 未超支，显式列出）。</summary>
     public IReadOnlyList<ChannelReport> Overruns => _overruns;
 
-    public bool WithinBudget => TotalElapsedMs <= FrameTargetMs && _overruns.Length == 0;
+    /// <summary>超支的相位（按固定相位序）。</summary>
+    public IReadOnlyList<PhaseReport> PhaseOverruns => _phaseOverruns;
+
+    /// <summary>本帧是否推进到了 Present（未推进 = 渲染入口被跳过，不是失败）。</summary>
+    public bool ReachedPresent
+    {
+        get
+        {
+            foreach (var phase in _phases)
+            {
+                if (phase.Phase == FramePhase.Present)
+                    return phase.Status == FramePhaseStatus.Ran || phase.Status == FramePhaseStatus.Fused;
+            }
+
+            return false;
+        }
+    }
+
+    public bool WithinBudget =>
+        PhaseMsTotal <= FrameTargetMs && _overruns.Length == 0 && _phaseOverruns.Length == 0;
 }

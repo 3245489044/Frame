@@ -47,6 +47,10 @@ public sealed class FrameLedger
     private readonly List<Entry> _order = new();
     private readonly double[] _phaseMs = new double[Enum.GetValues<FramePhase>().Length];
     private readonly int[] _phaseItems = new int[Enum.GetValues<FramePhase>().Length];
+    private readonly FramePhaseQuota[] _phaseQuotas = new FramePhaseQuota[Enum.GetValues<FramePhase>().Length];
+    private readonly bool[] _phaseQuotaDeclared = new bool[Enum.GetValues<FramePhase>().Length];
+    private readonly FramePhaseStatus[] _phaseStatus = new FramePhaseStatus[Enum.GetValues<FramePhase>().Length];
+    private readonly string?[] _phaseReasons = new string?[Enum.GetValues<FramePhase>().Length];
     private readonly long _startTicks;
     private bool _sealed;
 
@@ -127,6 +131,63 @@ public sealed class FrameLedger
     internal void EndPhase(FramePhase phase, double elapsedMs)
         => _phaseMs[(int)phase] += elapsedMs;
 
+    /// <summary>帧内已流逝毫秒（单调时钟，自 <see cref="Begin"/> 起算）。</summary>
+    public double ElapsedMs => (Stopwatch.GetTimestamp() - _startTicks) * 1000d / Stopwatch.Frequency;
+
+    /// <summary>
+    /// 本帧相位耗时之和（毫秒）。预算判据用它而不是墙钟：宿主在两次推进之间做的拍级工作
+    /// （持久化/输入/日志）不属于任何相位，混进「帧耗时」会让超额判定失真。
+    /// </summary>
+    public double PhaseTotalMs
+    {
+        get
+        {
+            double total = 0d;
+            for (int i = 0; i < _phaseMs.Length; i++)
+                total += _phaseMs[i];
+            return total;
+        }
+    }
+
+    /// <summary>某相位已记账的条目数。</summary>
+    public int PhaseItems(FramePhase phase) => _phaseItems[(int)phase];
+
+    /// <summary>某相位已记账的毫秒数（含 <see cref="BeginPhase"/> 计时与通道记账带入的耗时）。</summary>
+    public double PhaseElapsedMs(FramePhase phase) => _phaseMs[(int)phase];
+
+    /// <summary>
+    /// 声明某相位在本帧的额度（毫秒/条目/车道标签）。同一相位只允许声明一次；
+    /// 声明的主通道同时按条目额度登记，供 <see cref="TryReserve"/> 与报告使用。
+    /// </summary>
+    public void DeclarePhase(in FramePhaseQuota quota)
+    {
+        if (_sealed)
+            throw new InvalidOperationException("账本已结账，不能声明相位额度");
+        if (quota.Items < 0 || quota.Milliseconds < 0d)
+            throw new ArgumentOutOfRangeException(nameof(quota), "配额不能为负");
+
+        int index = (int)quota.Phase;
+        if (index < 0 || index >= _phaseQuotas.Length)
+            throw new ArgumentOutOfRangeException(nameof(quota), $"未知相位 {quota.Phase}");
+        if (_phaseQuotaDeclared[index])
+            throw new InvalidOperationException($"相位 {quota.Phase} 的额度已声明，不能重复声明");
+
+        _phaseQuotas[index] = quota;
+        _phaseQuotaDeclared[index] = true;
+        _phaseStatus[index] = FramePhaseStatus.NotRun;
+
+        if (quota.Channel is { } channel)
+            Declare(new PhaseQuota(quota.Phase, channel, quota.Items, 0d));
+    }
+
+    /// <summary>登记相位在本帧的执行状态（Ran / Skipped / Fused）；原因随报告露出。</summary>
+    public void NotePhase(FramePhase phase, FramePhaseStatus status, string? reason)
+    {
+        int index = (int)phase;
+        _phaseStatus[index] = status;
+        _phaseReasons[index] = reason;
+    }
+
     /// <summary>
     /// 结账：产出不可变报告。同一账本只允许结账一次（重复结账即状态不一致，直接抛）。
     /// </summary>
@@ -152,10 +213,20 @@ public sealed class FrameLedger
 
         var phases = new PhaseReport[_phaseMs.Length];
         for (int i = 0; i < phases.Length; i++)
-            phases[i] = new PhaseReport((FramePhase)i, _phaseItems[i], _phaseMs[i]);
+        {
+            var quota = _phaseQuotas[i];
+            phases[i] = new PhaseReport(
+                (FramePhase)i,
+                _phaseItems[i],
+                _phaseMs[i],
+                quota.Items,
+                quota.Milliseconds,
+                quota.Lane,
+                _phaseStatus[i],
+                _phaseReasons[i]);
+        }
 
-        double totalMs = (Stopwatch.GetTimestamp() - _startTicks) * 1000d / Stopwatch.Frequency;
-        return new FrameReport(frameIndex, _profile.FrameTargetMs, totalMs, channels, phases);
+        return new FrameReport(frameIndex, _profile.FrameTargetMs, ElapsedMs, channels, phases);
     }
 
     private Entry GetOrAdd(FramePhase phase, BudgetChannel channel)

@@ -83,11 +83,30 @@ public static class SurfacePlanBuilder
             }
         }
 
+        // 计划级槽表：档里声明但没有任何容器承载的槽（host_surface / nested_surface / leaf_surface 等）
+        // 也要可解析，否则结构宿主在合成期读不到材质（无面/无边）。容器槽仍优先（见 FindMaterial）。
+        var planMaterials = new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal);
+        var slotProfile = string.IsNullOrWhiteSpace(profile) ? SurfaceResolver.DefaultProfile : profile;
+        var slotSpec = program.Declaration.EffectiveProfile(slotProfile)
+                       ?? program.Declaration.EffectiveProfile(SurfaceResolver.DefaultProfile);
+        if (slotSpec is not null)
+        {
+            foreach (var slot in slotSpec.Materials.Keys)
+            {
+                if (SurfaceResolver.ResolveProfileSlot(
+                        program.Declaration, context, slotProfile, effectiveCarrier, slot) is { } material)
+                {
+                    planMaterials[slot] = material;
+                }
+            }
+        }
+
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
             Tokens = effective,
             DeclaredTokens = declared,
             TokenSources = sources,
+            PlanMaterials = planMaterials,
             Settings = program.Declaration.Settings,
             PropertyViews = propertyViews,
             GlassLook = GlassLookOf(program.Declaration),

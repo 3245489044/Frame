@@ -34,6 +34,13 @@ public sealed record SurfacePlanBundle(
         new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal),
         Array.Empty<SurfaceIssue>());
 
+    /// <summary>
+    /// 计划级槽表（档内声明但没有任何容器承载的槽，如 <c>host_surface</c> / <c>nested_surface</c>）。
+    /// <para>容器槽优先：本表只补「档里有、容器里没有」的槽，避免结构宿主因缺槽而整面无材质。</para>
+    /// </summary>
+    public IReadOnlyDictionary<string, ResolvedMaterial> PlanMaterials { get; init; } =
+        new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal);
+
     /// <summary>外观令牌（档位已换值 + 用户覆盖；CSS 页场/指针增幅的同一来源）。</summary>
     public IReadOnlyDictionary<string, string> Tokens { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
@@ -90,7 +97,7 @@ public sealed record SurfacePlanBundle(
     /// <summary>是否来自可用声明。</summary>
     public bool IsDeclared => Views.Count > 0;
 
-    /// <summary>按槽取材质（跨视图首个命中；未命中 ⇒ null）。</summary>
+    /// <summary>按槽取材质（跨视图首个命中 → 计划级槽表；未命中 ⇒ null）。</summary>
     /// <param name="slot">材质槽。</param>
     public ResolvedMaterial? FindMaterial(string slot)
     {
@@ -103,7 +110,7 @@ public sealed record SurfacePlanBundle(
             }
         }
 
-        return null;
+        return PlanMaterials.TryGetValue(slot, out var planned) ? planned : null;
     }
 
     /// <summary>按槽取容器角色/层级（未命中 ⇒ null）。</summary>

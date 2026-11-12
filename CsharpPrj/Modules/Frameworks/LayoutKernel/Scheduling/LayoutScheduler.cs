@@ -284,6 +284,9 @@ public sealed class LayoutScheduler
         var remaining = _pending.Snapshot();
         bool needsNextFrame = false;
         bool anyReschedulable = false;
+        const string noteOnAbandon = "连续预算耗尽超上限，已终态隔离";
+        const string noteOnDrop = "剩余 scope 无可重试（Blocked/Converged/Abandoned）";
+        const string noteOnNoProgress = "已执行但几何无变化，同输入重复登记（自喂），摘除";
         foreach (var (key, _, _) in remaining)
         {
             if (_isolated.ContainsKey(key))
@@ -320,7 +323,10 @@ public sealed class LayoutScheduler
                     ("pendingCount", _pending.Count),
                     ("consecutive", decision.Attempt),
                     ("budgetKind", "drain"),
-                    ("decision", decision.Kind.ToString()));
+                    ("decision", decision.Kind.ToString()),
+                    ("note", decision.Kind == ConvergenceDecisionKind.Abandon
+                        ? noteOnAbandon
+                        : executedProgress.ContainsKey(key) ? noteOnNoProgress : noteOnDrop));
                 continue;
             }
 

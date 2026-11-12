@@ -2,9 +2,10 @@ namespace MathematicalAlgorithms.Spatial;
 
 /// <summary>
 /// 分块脏块 / 版本追踪（生产侧）：写前 <see cref="BeginChange"/> 自增版本，
-/// <see cref="Mark"/> 把区域覆盖的分块按键去重标脏并记录"首次触碰"的版本，<see cref="Drain"/> 取走并清空。
+/// <see cref="Mark"/> 把区域覆盖的分块按键去重标脏并记录<b>本批最后触碰</b>的版本
+/// （同一 <see cref="BeginChange"/> 内版本相同；跨批重复触碰会覆盖为新批版本），<see cref="Drain"/> 取走并清空。
 /// <para>与 <see cref="ResidencyScheduler"/>（消费侧调度）对偶；不认体素/节点/编辑语义，只对分块协议成立。</para>
-/// <para>版本表只增不减（与既有内核一致）：已流式区块的签名依赖首次写入版本，不得顺手回收。</para>
+/// <para>版本表只增不减（与既有内核一致）：已流式区块的签名依赖该块最后写入版本，不得顺手回收。</para>
 /// </summary>
 public sealed class ChunkDirtyTracker
 {
@@ -27,15 +28,6 @@ public sealed class ChunkDirtyTracker
     {
         foreach (var chunk in region.Chunks(chunkSize))
             Touch(chunk);
-    }
-
-    /// <summary>区块 + 外扩 1 格（面邻接影响的面相邻块）标脏。</summary>
-    public void MarkExpanded(in ChunkCoord chunk, int chunkSize)
-    {
-        var bounds = chunk.Bounds(chunkSize);
-        Mark(new ChunkRegion(
-            bounds.MinX - 1, bounds.MinY - 1, bounds.MinZ - 1,
-            bounds.MaxX + 1, bounds.MaxY + 1, bounds.MaxZ + 1), chunkSize);
     }
 
     /// <summary>取走当前脏块快照并清空；顺序 = 首次触碰撞序。</summary>

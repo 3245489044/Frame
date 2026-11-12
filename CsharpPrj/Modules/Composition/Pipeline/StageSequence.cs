@@ -21,6 +21,7 @@ public readonly record struct StageFailure(string Stage, Exception Error);
 public sealed class StageSequence
 {
     private readonly List<StageFailure> _failures = new();
+    private readonly object _failureGate = new();
     private readonly Action<StageFailure>? _onFailure;
     private readonly Func<string, bool>? _faultInjection;
     private readonly bool _continueOnFailure;
@@ -41,13 +42,22 @@ public sealed class StageSequence
     /// <summary>最近进入的阶段名；未开始时为空串。</summary>
     public string CurrentStage { get; private set; } = string.Empty;
 
-    /// <summary>全部失败（按发生顺序）。</summary>
-    public IReadOnlyList<StageFailure> Failures => _failures;
+    /// <summary>全部失败（按发生顺序的快照）。</summary>
+    public IReadOnlyList<StageFailure> Failures
+    {
+        get { lock (_failureGate) return _failures.ToArray(); }
+    }
 
-    public int FailureCount => _failures.Count;
+    public int FailureCount
+    {
+        get { lock (_failureGate) return _failures.Count; }
+    }
 
     /// <summary>最近一次失败；无失败为 null。</summary>
-    public StageFailure? LastFailure => _failures.Count > 0 ? _failures[^1] : null;
+    public StageFailure? LastFailure
+    {
+        get { lock (_failureGate) return _failures.Count > 0 ? _failures[^1] : null; }
+    }
 
     /// <summary>只登记阶段名、不执行动作（供调用方包住自己的 try/catch 块）。</summary>
     public void Enter(string stage) => CurrentStage = stage ?? string.Empty;
@@ -72,17 +82,29 @@ public sealed class StageSequence
         catch (Exception ex)
         {
             var failure = new StageFailure(stage, ex);
-            _failures.Add(failure);
+            lock (_failureGate) _failures.Add(failure);
             _onFailure?.Invoke(failure);
             if (!_continueOnFailure) throw;
             return false;
         }
     }
 
+    /// <summary>
+    /// 登记一个不在 <see cref="Run"/> 内部发生的失败（后台线程续体、调用方 catch 到的逃逸异常）。
+    /// <para>与 <see cref="Run"/> 共用同一账本与观察者：失败只有一本账，不需要调用方另建计数器。</para>
+    /// </summary>
+    public void RecordExternal(string stage, Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        var failure = new StageFailure(stage ?? string.Empty, error);
+        lock (_failureGate) _failures.Add(failure);
+        _onFailure?.Invoke(failure);
+    }
+
     /// <summary>清空账本与当前阶段（不触碰任何外部资源）。</summary>
     public void Reset()
     {
-        _failures.Clear();
+        lock (_failureGate) _failures.Clear();
         CurrentStage = string.Empty;
     }
 }

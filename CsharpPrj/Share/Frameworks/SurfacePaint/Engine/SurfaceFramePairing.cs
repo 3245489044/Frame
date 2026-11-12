@@ -26,6 +26,16 @@ internal static class SurfaceFramePairing
     /// <summary>没配到本卡请求帧时的原因码（瞬态：下一拍会再来；与批量路径同一口径）。</summary>
     internal const string NotReadyReason = "frame-not-ready";
 
+    /// <summary>回读队列满（本拍既未提交也未读取）：同属瞬态节奏问题，与未就绪一起构成瞬态集合。</summary>
+    internal const string BackloggedReason = "readback-backlogged";
+
+    /// <summary>
+    /// 瞬态原因集合（唯一判据）：只有这些码表示「下一拍再来」，其余一律按真实故障处置。
+    /// <para>引擎侧词表唯一真源是 <c>SurfaceFrameVocab</c>；本表是它在框架侧的唯一读点，禁在调用方另写字符串判等。</para>
+    /// </summary>
+    internal static bool IsTransient(string reason)
+        => reason is NotReadyReason or BackloggedReason;
+
     /// <summary>
     /// 这一帧能否交给请求 token 为 <paramref name="requestedToken"/> 的卡（契约的唯一判定实现）。
     /// </summary>

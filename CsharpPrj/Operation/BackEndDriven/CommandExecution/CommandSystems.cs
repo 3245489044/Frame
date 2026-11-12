@@ -328,7 +328,7 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         catch (Exception ex)
         {
             // exec 自行捕获异常：结构化取证必须在此补发，否则异常只剩一句话、无类型无栈。
-            CommandCoordinator.LogCommandException(meta, ex);
+            CommandSystemCoordinator.LogCommandException(meta, ex);
             BackEndLog.Log("Command_Exec_Error", new { function = target, error = ex.Message });
             SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）");
         }
@@ -354,7 +354,7 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         catch (Exception ex)
         {
             // exec 自行捕获异常：结构化取证必须在此补发，否则异常只剩一句话、无类型无栈。
-            CommandCoordinator.LogCommandException(meta, ex);
+            CommandSystemCoordinator.LogCommandException(meta, ex);
             BackEndLog.Log("Command_Exec_Error", new { function = target, error = ex.Message });
             SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）");
         }

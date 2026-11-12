@@ -492,8 +492,7 @@ public static class SkinDiagnostics
     {
         if (LastLightProbe is not { } probe) return " light-probe=unknown（尚无光探针样本）";
         return FormattableString.Invariant(
-            $" light-probe={probe.Source} scope={probe.Scope} pointerEmitters={probe.PointerEmitters}"
-            + $" pointerWeight={probe.PointerWeight:F3} anchor={probe.Anchor}");
+            $" light-probe={probe.Source} scope={probe.Scope} pointerEmitters={probe.PointerEmitters} pointerWeight={probe.PointerWeight:F3} anchor={probe.Anchor}");
     }
 
     /// <summary>

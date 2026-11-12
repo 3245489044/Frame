@@ -453,7 +453,7 @@ public static class SurfaceEngineFramePump
         // 直接交回缓存/载体回退；超过宽限才放一次跨拍重试。否则每拍重提交会让回读永远等不到「画完」。
         if (Inflight.Blocks(cacheKey))
         {
-            LastReason = "frame-not-ready";
+            LastReason = SurfaceFramePairing.NotReadyReason;
             return null;
         }
 
@@ -533,9 +533,8 @@ public static class SurfaceEngineFramePump
         return bitmap;
     }
 
-    /// <summary>节奏类原因（未就绪/积压）：进入瞬态预算，不再无条件 Retry。</summary>
-    private static bool IsTransient(string reason)
-        => reason is "frame-not-ready" or "readback-backlogged";
+    /// <summary>节奏类原因（未就绪/积压）：进入瞬态预算，不再无条件 Retry。判据单源见 <see cref="SurfaceFramePairing.IsTransient"/>。</summary>
+    private static bool IsTransient(string reason) => SurfaceFramePairing.IsTransient(reason);
 
     /// <summary>
     /// 批量取帧：缓存命中照旧即时返回；未命中合并成**一次**端口批量调用（失败按卡归因）。
@@ -607,7 +606,7 @@ public static class SurfaceEngineFramePump
             // 在途闸（T4，与单卡同口径）：未就绪的 token 在宽限期内不再占额度重提交。
             if (Inflight.Blocks(cacheKey))
             {
-                reasons[i] = "frame-not-ready";
+                reasons[i] = SurfaceFramePairing.NotReadyReason;
                 continue;
             }
 

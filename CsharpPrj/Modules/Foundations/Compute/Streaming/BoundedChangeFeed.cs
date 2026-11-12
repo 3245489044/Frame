@@ -11,17 +11,26 @@ public interface IChangeFeedArchive<in TBatch>
 }
 
 /// <summary>
-/// 命名 Null 归档（显式出口，不是静默吞）：只累计被弹出的条数供自检读取。
-/// <para>宿主未注入真正归档时用它，被丢弃的量因此可观测；<see cref="DiscardedCount"/> &gt; 0
+/// 计数型归档出口（计数 + 可选转发，唯一实现）：累计被弹出的条数，并可以把它继续交给真正的
+/// 持久化 sink。
+/// <para>宿主未注入真正归档时只计数，被丢弃的量因此可观测；<see cref="DiscardedCount"/> &gt; 0
 /// 即说明历史已被截断且没有持久化副本——这是可见的降级，不是无痕丢弃。</para>
 /// </summary>
 public sealed class CountingChangeFeedArchive<TBatch> : IChangeFeedArchive<TBatch>
 {
+    private readonly IChangeFeedArchive<TBatch>? _sink;
     private long _discarded;
+
+    /// <param name="sink">可选的转发目标（持久化历史）；为空时只计数。</param>
+    public CountingChangeFeedArchive(IChangeFeedArchive<TBatch>? sink = null) => _sink = sink;
 
     public long DiscardedCount => Interlocked.Read(ref _discarded);
 
-    public void Archive(long sequence, TBatch batch) => Interlocked.Increment(ref _discarded);
+    public void Archive(long sequence, TBatch batch)
+    {
+        Interlocked.Increment(ref _discarded);
+        _sink?.Archive(sequence, batch);
+    }
 }
 
 /// <summary>一条带序号的变更条目（序号由流分配，单调递增，从 1 开始）。</summary>

@@ -28,6 +28,19 @@ public readonly record struct UploadCommand(
 }
 
 /// <summary>
+/// 上传字节账快照：<see cref="EnqueuedBytes"/> = <see cref="SubmittedBytes"/> + <see cref="DroppedBytes"/> + <see cref="PendingBytes"/>。
+/// <para>任何后端都必须闭合这条恒等式；命令条数与字节数用同一集合定义，禁止只给其中一个分母。</para>
+/// </summary>
+public readonly record struct UploadByteLedger(
+    long EnqueuedBytes,
+    long SubmittedBytes,
+    long DroppedBytes,
+    long PendingBytes)
+{
+    public bool IsBalanced => EnqueuedBytes == SubmittedBytes + DroppedBytes + PendingBytes;
+}
+
+/// <summary>
 /// GPU 上传队列：把"逐块即时创建/更新"收敛为帧内批量 + 分段提交。
 /// <para><see cref="Pump"/> 由 EngineIo 车道调用；耗时上限由帧账本的 <c>GpuUploadBytes</c> 通道核算。</para>
 /// </summary>

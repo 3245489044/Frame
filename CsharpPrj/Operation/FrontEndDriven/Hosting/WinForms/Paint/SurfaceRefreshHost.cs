@@ -834,17 +834,13 @@ internal sealed class SurfaceRefreshHost
             : Math.Min(widthDip, heightDip) <= 0 ? "no-geometry"
             : "no-emitter";
         return FormattableString.Invariant(
-            $"reason={reason} enabled={SurfaceLightPointer.PointerEnabled} inside={pointer.Inside}"
-            + $" weight={SurfaceLightPointer.PointerWeight:F3} client={widthDip:F1}x{heightDip:F1}"
-            + $" previous={(previousPresent ? "present" : "absent")}");
+            $"reason={reason} enabled={SurfaceLightPointer.PointerEnabled} inside={pointer.Inside} weight={SurfaceLightPointer.PointerWeight:F3} client={widthDip:F1}x{heightDip:F1} previous={(previousPresent ? "present" : "absent")}");
     }
 
     /// <summary>已生产指针成员的几何事实（权重/半径/屏幕位置/命中卡面数）。</summary>
     private static string PointerDetail(in SurfaceLightEmitter emitter, int hits, int dirtyCards)
         => FormattableString.Invariant(
-            $"weight={emitter.Weight:F3} radius={emitter.RadiusDips:F1}"
-            + $" screen=({emitter.ScreenX:F1},{emitter.ScreenY:F1})"
-            + $" hitCards={hits} dirtyCards={dirtyCards}");
+            $"weight={emitter.Weight:F3} radius={emitter.RadiusDips:F1} screen=({emitter.ScreenX:F1},{emitter.ScreenY:F1}) hitCards={hits} dirtyCards={dirtyCards}");
 
     /// <summary>
     /// 指针光斑在本帧几何下命中的卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。

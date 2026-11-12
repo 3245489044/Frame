@@ -52,6 +52,12 @@ public sealed class GenerationJobScheduler : IDisposable
     public int DiscardedCount => Volatile.Read(ref _discarded);
     public int CompletedCount => _completed.Count;
 
+    /// <summary>
+    /// 调度器是否已释放。<see cref="Submit"/> 在释放后不再入队（直接返回键），
+    /// 调用方须据此决定是否记账「已提交」，否则在途标记会永久成立。
+    /// </summary>
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
     /// <summary>提交一个作业；返回实际采用的键（含版本）。同一键的新版本会令旧结果过期。</summary>
     public JobKey Submit(JobKey key, Func<object?> work)
     {

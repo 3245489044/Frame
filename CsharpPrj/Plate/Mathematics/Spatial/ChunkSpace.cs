@@ -351,6 +351,21 @@ public readonly record struct ChunkStreamSnapshot(
     /// 若它随编辑次数递增，说明列缓存的状态记录不完整——增量正在退化成全量，必须按缺陷处理。</para>
     /// </summary>
     public int ColumnRecomputeFallbacks { get; init; }
+
+    /// <summary>
+    /// 第 <paramref name="index"/> 个可见块的包围盒：快照带同序表则直接取，缺省时按 chunkSize 现算。
+    /// <para>「缺省兜底」只在这一处解释，消费方不再各自判空。</para>
+    /// </summary>
+    public Aabb BoundsAt(int index, int chunkSize)
+        => VisibleBounds is { } bounds && index < bounds.Count
+            ? bounds[index]
+            : VisibleChunks[index].Bounds(chunkSize);
+
+    /// <summary>第 <paramref name="index"/> 个可见块的中心；缺省时取 <see cref="BoundsAt"/> 的几何中心。</summary>
+    public Vec3 CenterAt(int index, int chunkSize)
+        => VisibleCenters is { } centers && index < centers.Count
+            ? centers[index]
+            : BoundsAt(index, chunkSize).Center;
 }
 
 /// <summary>脏分块（编辑改动的更新调度单元，版本号用于消费侧判断是否需要重建）。</summary>

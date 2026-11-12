@@ -376,7 +376,8 @@ namespace MathematicalAlgorithms
             return Math.Exp(-0.5 * (distance / bandwidth) * (distance / bandwidth));
         }
 
-        public static double GaussianPDF(double[] x, double[] mean, double[,] covariance)
+        /// <summary>仅对角协方差的高斯密度：只读 <c>covariance[i,i]</c>，非对角元被忽略。</summary>
+        public static double DiagonalGaussianPDF(double[] x, double[] mean, double[,] covariance)
         {
             int dim = x.Length;
             double det = 1;
@@ -609,15 +610,7 @@ namespace MathematicalAlgorithms
         #region 基础距离函数
 
         internal static double EuclideanDistance(double[] a, double[] b)
-        {
-            double sum = 0;
-            for (int i = 0; i < a.Length; i++)
-            {
-                double diff = a[i] - b[i];
-                sum += diff * diff;
-            }
-            return Math.Sqrt(sum);
-        }
+            => EuclideanDistanceCalculator.Distance(a, b);
 
         #endregion
     }

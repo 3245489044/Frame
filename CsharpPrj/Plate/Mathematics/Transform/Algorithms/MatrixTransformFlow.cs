@@ -188,15 +188,6 @@ namespace MathematicalAlgorithms
                 new MatrixShape(rows, cols));
         }
 
-        public static TransformResult<Matrix<double>> CreateDistanceMatrix(int size, double scale = 1.0)
-        {
-            return CreateMatrix(
-                "DistanceMatrix",
-                (Size: size, Scale: scale),
-                (input, i, j) => Math.Exp(-Math.Pow(i - j, 2) / input.Scale),
-                new MatrixShape(size, size));
-        }
-
         #endregion
     }
 

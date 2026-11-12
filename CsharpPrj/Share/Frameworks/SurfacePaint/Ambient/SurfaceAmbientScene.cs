@@ -333,7 +333,7 @@ public static class SurfaceAmbientScene
         // 几何/强度单源 = Plate.Mathematics（照度阈值与 alpha 取整都在那里）。
         var glow = SurfaceAmbientLayoutMath.RadialGlow(
             width, height, _params.RadialAlpha, _params.RadialRadius, scale,
-            light?.Shade ?? 1f, light?.SpotX ?? 0.5f, light?.SpotY ?? 0.5f);
+            light?.Shade ?? 0f, light?.SpotX ?? 0.5f, light?.SpotY ?? 0.5f);
         if (glow.Alpha <= 0) return;
 
         // 光栅原语在 Share.SurfacePaint.Raster（载体无关）；本层只负责从光态算出中心/半径/强度。

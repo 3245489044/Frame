@@ -277,9 +277,11 @@ namespace MathematicalAlgorithms
 
         public static class Similarity
         {
+            /// <summary>Jaccard 相似度契约：双空集 = 1.0；null → ArgumentNullException。</summary>
             public static double Jaccard(HashSet<string> setA, HashSet<string> setB)
                 => DistanceCalculator.JaccardSimilarity(setA, setB);
 
+            /// <summary>余弦相似度契约：任一范数 &lt; 1e-10 → 0；null/长度不等 → ArgumentException。</summary>
             public static double Cosine(double[] vectorA, double[] vectorB)
                 => DistanceCalculator.CosineSimilarity(vectorA, vectorB);
 

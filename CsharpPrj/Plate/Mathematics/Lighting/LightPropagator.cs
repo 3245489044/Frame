@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using Modules.Compute.Layout;
 
 namespace MathematicalAlgorithms.Lighting;
 
@@ -11,6 +11,10 @@ namespace MathematicalAlgorithms.Lighting;
 public static class LightPropagator
 {
     public const byte MaxLight = 15;
+
+    // 线程私有池（Solve 在 worker 线程调用，租与还在同一线程完成）：队列存储按 (int, dim³) 分桶复用。
+    [ThreadStatic]
+    private static ScratchPool? _queuePool;
 
     /// <param name="dim">立方体边长（= chunkSize + 2）。</param>
     /// <param name="opaque">每格是否不透明（非 0 即不透明），长度 ≥ dim³。</param>
@@ -44,45 +48,84 @@ public static class LightPropagator
         }
 
         // 方块光：以发光格为源，向非不透明邻接扩散，逐级衰减 1。
-        var queue = new Queue<int>();
-        for (int z = 0; z < dim; z++)
-        for (int y = 0; y < dim; y++)
-        for (int x = 0; x < dim; x++)
+        // 队列语义严格 FIFO（与旧 Queue<int> 同入队点、同出队点），池化只换存储不换访问序。
+        var pool = _queuePool ??= new ScratchPool();
+        ScratchBuffer<int> lease = pool.Rent<int>(volume);
+        try
         {
-            int index = x + dim * (y + dim * z);
-            byte value = Math.Min(emission[index], MaxLight);
-            if (value <= light[index]) continue;
-            light[index] = value;
-            queue.Enqueue(index);
-        }
+            Span<int> queue = lease.Span;
+            int head = 0;
+            int count = 0;
 
-        while (queue.Count > 0)
-        {
-            int index = queue.Dequeue();
-            int level = light[index];
-            if (level <= 1) continue;
-
-            int x = index % dim;
-            int y = (index / dim) % dim;
-            int z = index / (dim * dim);
-
-            for (int axis = 0; axis < 3; axis++)
-            for (int sign = -1; sign <= 1; sign += 2)
+            for (int z = 0; z < dim; z++)
+            for (int y = 0; y < dim; y++)
+            for (int x = 0; x < dim; x++)
             {
-                int nx = x, ny = y, nz = z;
-                if (axis == 0) nx += sign;
-                else if (axis == 1) ny += sign;
-                else nz += sign;
-                if (nx < 0 || nx >= dim || ny < 0 || ny >= dim || nz < 0 || nz >= dim) continue;
+                int index = x + dim * (y + dim * z);
+                byte value = Math.Min(emission[index], MaxLight);
+                if (value <= light[index]) continue;
+                light[index] = value;
+                Push(ref queue, ref lease, pool, ref head, ref count, index);
+            }
 
-                int nIndex = nx + dim * (ny + dim * nz);
-                if (opaque[nIndex] != 0) continue;
+            while (count > 0)
+            {
+                int index = queue[head];
+                head = head + 1 == queue.Length ? 0 : head + 1;
+                count--;
 
-                byte next = (byte)(level - 1);
-                if (next <= light[nIndex]) continue;
-                light[nIndex] = next;
-                queue.Enqueue(nIndex);
+                int level = light[index];
+                if (level <= 1) continue;
+
+                int x = index % dim;
+                int y = (index / dim) % dim;
+                int z = index / (dim * dim);
+
+                for (int axis = 0; axis < 3; axis++)
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    int nx = x, ny = y, nz = z;
+                    if (axis == 0) nx += sign;
+                    else if (axis == 1) ny += sign;
+                    else nz += sign;
+                    if (nx < 0 || nx >= dim || ny < 0 || ny >= dim || nz < 0 || nz >= dim) continue;
+
+                    int nIndex = nx + dim * (ny + dim * nz);
+                    if (opaque[nIndex] != 0) continue;
+
+                    byte next = (byte)(level - 1);
+                    if (next <= light[nIndex]) continue;
+                    light[nIndex] = next;
+                    Push(ref queue, ref lease, pool, ref head, ref count, nIndex);
+                }
             }
         }
+        finally
+        {
+            lease.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 严格 FIFO 入队（环形）；同一格可因光强提升多次入队，故容量用满时按 2 倍重租并线性化拷贝。
+    /// <para>旧租约在重租后立刻在同线程归还；外层 <c>finally</c> 归还最终租约。</para>
+    /// </summary>
+    private static void Push(
+        ref Span<int> queue, ref ScratchBuffer<int> lease, ScratchPool pool, ref int head, ref int count, int value)
+    {
+        if (count == queue.Length)
+        {
+            var bigger = pool.Rent<int>(queue.Length * 2);
+            Span<int> target = bigger.Span;
+            for (int i = 0; i < count; i++)
+                target[i] = queue[(head + i) % queue.Length];
+            lease.Dispose();
+            lease = bigger;
+            queue = target;
+            head = 0;
+        }
+
+        queue[(head + count) % queue.Length] = value;
+        count++;
     }
 }

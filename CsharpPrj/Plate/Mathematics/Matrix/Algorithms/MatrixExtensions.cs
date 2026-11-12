@@ -41,14 +41,6 @@ namespace MathematicalAlgorithms
                 "IdentityMatrix");
         }
 
-        public static IMatrixAlgorithm<(int Size, double Scale)> CreateDistanceMatrix()
-        {
-            return Create<(int Size, double Scale)>(
-                input => new MatrixShape(input.Size, input.Size),
-                (input, i, j) => Math.Exp(-Math.Pow(i - j, 2) / input.Scale),
-                "DistanceMatrix");
-        }
-
         public static IMatrixAlgorithm<(int Rows, int Cols)> CreateOnesMatrix()
         {
             return Create<(int Rows, int Cols)>(

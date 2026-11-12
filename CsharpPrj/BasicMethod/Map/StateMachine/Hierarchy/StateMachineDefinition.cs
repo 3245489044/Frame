@@ -54,10 +54,35 @@ namespace Modules.StateMachine.Hierarchy
         public int IndexOf(StateId id)
             => _order.TryGetValue(id.Name, out var i) ? i : int.MaxValue;
 
-        /// <summary>根状态（无父）。</summary>
-        public StateId Root
+        /// <summary>首个顶层状态（无父；仅诊断/展示用——允许顶层多状态，不构成唯一根）。</summary>
+        public StateId FirstTopLevelState
             => States.FirstOrDefault(s => s.Parent is null)?.Id
-               ?? throw new StateMachineConfigurationException($"状态机 '{Id}' 缺少根状态");
+               ?? throw new StateMachineConfigurationException($"状态机 '{Id}' 缺少顶层状态");
+
+        /// <summary>[dep] 旧名（误导性：顶层可多状态）；等价 <see cref="FirstTopLevelState"/>。</summary>
+        [Obsolete("语义已更名：顶层可多状态，请使用 FirstTopLevelState（仅诊断用）。")]
+        public StateId Root => FirstTopLevelState;
+
+        /// <summary>复合态的初始子态（显式 InitialChild 优先，否则唯一/首个声明子态；非复合 ⇒ null）。</summary>
+        public StateId? InitialChildOf(StateNode node)
+        {
+            if (!node.IsComposite) return null;
+            if (node.InitialChild is { } initial) return initial;
+            return States.FirstOrDefault(s => s.Parent is { } p && p.Name == node.Id.Name)?.Id;
+        }
+
+        /// <summary>state 是否等于 ancestor 或位于其下（单一父链遍历实现）。</summary>
+        public bool IsDescendant(StateId state, StateId ancestor)
+        {
+            var cur = state;
+            for (var guard = 0; guard < 128; guard++)
+            {
+                if (string.Equals(cur.Name, ancestor.Name, StringComparison.Ordinal)) return true;
+                if (!TryGet(cur, out var node) || node.Parent is not { } parent) return false;
+                cur = parent;
+            }
+            return false;
+        }
 
         /// <summary>root → target 的路径（按 Parent 链）。</summary>
         public IReadOnlyList<StateId> PathTo(StateId target)
@@ -79,17 +104,10 @@ namespace Modules.StateMachine.Hierarchy
         {
             var cur = Get(composite);
             var guard = 0;
-            while (cur.IsComposite)
+            while (InitialChildOf(cur) is { } next)
             {
                 if (++guard > 64) throw new StateMachineConfigurationException($"初始子态链过深: '{composite.Name}'");
-                var next = cur.InitialChild;
-                if (next is null)
-                {
-                    var child = States.FirstOrDefault(s => s.Parent is { } p && p.Name == cur.Id.Name);
-                    if (child is null) break;
-                    next = child.Id;
-                }
-                cur = Get(next.Value);
+                cur = Get(next);
             }
             return cur.Id;
         }

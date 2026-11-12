@@ -9,7 +9,7 @@ namespace FrontEndDriven.WinForms.Paint;
 /// <para>
 /// 静态侧只保留 <c>static readonly</c> 引用与转发入口，不再声明静态可变字段/自动属性（CW-09 / CM-GLOBAL-STATE）。
 /// 形态与 <c>KeySpaceDeclarationHolder</c> 一致：消费方（Frame）定义持有者，组合根（Agent.Ui
-/// <c>SurfaceThemeBinding</c>）经 <see cref="SkinDecorator.ConfigureFrameSources"/> 做端口唯一写入，
+/// <c>SurfaceThemeRuntime</c>）经 <see cref="SkinDecorator.ConfigureFrameSources"/> 做端口唯一写入，
 /// Frame 侧不反向依赖 Agent.Ui。
 /// </para>
 /// </summary>

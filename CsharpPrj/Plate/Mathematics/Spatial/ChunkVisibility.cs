@@ -151,6 +151,13 @@ public readonly record struct CandidatePhaseTiming(
     public TimeSpan Other => Total - Height - Frustum - Refine - Collect;
 
     /// <summary>
+    /// 域量候选：通过列级视锥的列 × 段块数（与配额无关）。
+    /// <para><b>只在采样拍计算</b>；非采样拍为 <c>null</c>——不填 0、不沿用旧值（0 可能是真值，未计算不能冒充）。
+    /// 消费方必须容忍 null；要跨帧比这个量，只允许在同为采样拍的样本之间比。</para>
+    /// </summary>
+    public int? DomainCandidates { get; init; }
+
+    /// <summary>
     /// 本拍解析出的高度段数（<see cref="HeightSpanSet.Count"/> 之和，仅统计真正做了高度查询的列）。
     /// <para>与 <see cref="Candidates"/> 不是同一口径：后者是「段 × 块」，本值是「段」。</para>
     /// </summary>
@@ -338,9 +345,9 @@ public sealed class ChunkVisibilityScratch
 /// 进入候选集（1 cm 世界里眼点比地表高约 1.6 m ≈ 10 个 16 cm 区块）。内容带可以是单个区间
 /// （旧入口，包成 1 段）或 <see cref="HeightSpanSet"/> 的分层段集合——后者让「段间实心岩层」
 /// 不进候选域，是候选数唯一的乘法点。</para>
-/// <para>候选<b>计数</b>口径（2026-11-12 起）：只统计「列级视锥通过 × 内容段集合」解析出的块数，
-/// 因此与朝向有关；视锥外的列不再做高度查询，也不再计入候选数。逐列顺序是中心→外环，
-/// 配额填满后，平面距离超过 <c>farthestKept</c> 的列会在高度查询与逐块判定之前被剪掉。</para>
+/// <para>候选<b>计数</b>口径（2026-11-12 修订，双字段）：<c>Candidates</c> 是<b>工作量</b>口径（配额早退后计入的块数，
+/// 与配额相关，逐拍都给真值）；<c>DomainCandidates</c> 是<b>域量</b>口径（通过列级视锥的列 × 段块数，与配额无关），
+/// <b>只在采样拍计算</b>，非采样拍为 null。两者不可混比：域量只允许在采样拍样本之间比。</para>
 /// <para>列级求交按 6 个半空间的「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="FrustumColumnRange"/>，O(1)），
 /// 再与各段各夹一次（段数 1–4），区间外的块必然通不过 <see cref="Frustum.Intersects(in Aabb)"/>，无需访问。</para>
 /// <para>近→远不再「全量排序后截断」：几何通过项写入复用缓冲后交给 <see cref="DistanceTopKSelector"/>
@@ -638,6 +645,7 @@ public static class ChunkVisibility
 
         int maxVisible = options.MaxVisibleChunks > 0 ? options.MaxVisibleChunks : int.MaxValue;
         int candidateCount = 0;
+        int skippedDomain = 0;
         var candidates = captureDiagnostics ? new List<ChunkCoord>() : null;
 
         // 候选条带跨帧复用：只置计数，不清数组（<see cref="DistanceCandidate"/> 不含引用）。
@@ -694,9 +702,17 @@ public static class ChunkVisibility
 
             float planarDistance = MathF.Sqrt(dx * dx + dz * dz) * chunkSize;
 
+            ref var slot = ref columnCache[order];
+            bool entryFilled = quotaFilled;
+            float entryFarthest = farthestKept;
+
             // 配额已满且本列水平距离更远 ⇒ 列内所有块都不可能比已录取项更近：footprint 的平面距离
-            // 是块心距离的下界。距离序保证这里一旦成立，后续所有列立即被剪掉。
-            if (quotaFilled && planarDistance > farthestKept)
+            // 是块心距离的下界。
+            // 非采样拍：整列早退（工作量口径，与改前逐值一致；缓存条目照旧写「无输出」）。
+            // 采样拍：只为本拍补算域量（<see cref="CandidatePhaseTiming.DomainCandidates"/>），
+            //         不碰工作账、不碰列缓存——工作量口径必须是配额相关的真值，域量另立字段。
+            bool quotaSkip = entryFilled && planarDistance > entryFarthest;
+            if (quotaSkip && !sample)
             {
                 // 剪掉的列也写一条「无输出」缓存：否则残留条目会在将来配额未满的轮次被误判为可复用。
                 if (!reuseColumns)
@@ -712,12 +728,9 @@ public static class ChunkVisibility
                 continue;
             }
 
-            ref var slot = ref columnCache[order];
-            bool entryFilled = quotaFilled;
-            float entryFarthest = farthestKept;
-
             // 整段搬用：该列未脏，且入口配额状态与缓存记录逐位一致 ⇒ 重算不会产生任何不同结果。
-            if (reuseColumns && !IsDirtyColumn(dirtyColumns, cx, cz)
+            // 域量补算列（quotaSkip && sample）不走缓存，避免把域量当成工作量写回去。
+            if (reuseColumns && !quotaSkip && !IsDirtyColumn(dirtyColumns, cx, cz)
                 && slot.EntryQuotaFilled == entryFilled
                 && slot.EntryFarthestKept == entryFarthest)
             {
@@ -774,8 +787,11 @@ public static class ChunkVisibility
             HeightSpanSet bands = default;
             if (columnIntersects)
             {
-                resolved = true;
-                resolvedColumns++;
+                if (!quotaSkip)
+                {
+                    resolved = true;
+                    resolvedColumns++;
+                }
 
                 if (setQuery != null)
                 {
@@ -807,7 +823,8 @@ public static class ChunkVisibility
             if (hasBands)
             {
                 int bandCount = bands.Count;
-                segments += bandCount;
+                if (!quotaSkip)
+                    segments += bandCount;
 
                 // 一列内各段各块包围盒的并集就是该段所在列盒：候选计数与保守渲染域逐段解析累加，
                 // 与逐块 Union 逐字节一致，但不产生逐块访问。段间空档不计候选；
@@ -817,6 +834,13 @@ public static class ChunkVisibility
                     var segment = bands[band];
                     int segCy0 = ChunkSpace.ChunkIndex(segment.MinY, chunkSize);
                     int segCy1 = ChunkSpace.ChunkIndex(segment.MaxY, chunkSize);
+
+                    if (quotaSkip)
+                    {
+                        // 域量补算列：只累计块数，不并入工作量口径（candidateCount/segments/渲染域/候选表）。
+                        skippedDomain += segCy1 - segCy0 + 1;
+                        continue;
+                    }
 
                     candidateCount += segCy1 - segCy0 + 1;
 
@@ -851,7 +875,7 @@ public static class ChunkVisibility
                     }
                 }
 
-                if (anyBand)
+                if (!quotaSkip && anyBand)
                 {
                     refineClock.Begin();
                     for (int band = 0; band < bandCount; band++)
@@ -904,8 +928,14 @@ public static class ChunkVisibility
             }
 
             // 写回列级缓存：候选区间 + 计数增量 + 入口/出口配额状态。整段搬用时按这些值原样复现。
+            // 域量补算列（quotaSkip && sample）不写缓存：它没走工作账，写回去会让将来复用读到假值。
             int added = scratch.Count - candStart;
             int cacheStart = 0;
+            if (quotaSkip)
+            {
+                continue;
+            }
+
             if (added > 0)
             {
                 EnsureColumnCandidateCapacity(scratch, added, compact: reuseColumns);
@@ -1003,7 +1033,11 @@ public static class ChunkVisibility
             columns, candidateCount, geometryTests, geometryPassed,
             heightClock.Marks + frustumClock.Marks + refineClock.Marks + collectClock.Marks,
             HeightSegments: segments,
-            ResolvedColumns: resolvedColumns);
+            ResolvedColumns: resolvedColumns)
+        {
+            // 域量只在采样拍现算：非采样拍为 null（未计算 ≠ 0）。
+            DomainCandidates = sample ? candidateCount + skippedDomain : null,
+        };
         return snapshot;
     }
 

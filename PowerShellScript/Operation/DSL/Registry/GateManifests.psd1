@@ -2545,6 +2545,56 @@
         Note   = '执行体身份单写（K-2）：AgentStatus.TryAdd 仅允许 ActorBinding/SnapshotMergePolicy/JsonConverter 三处（身份/合并回填/反序列化）· 裸改写=0 · ActorIdentity.Resolve 定义恰 1 · ReadActorId 读点带 preferred；正/负对照'
     }
 
+    StateMachineDefinition = @{
+        Domain = 'Agent'
+        Family = 'Runtime'
+        Form   = 'Declaration'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '状态机定义（D1–D4）：定义必须 Build（启动期校验）· ValidateAndThrow 定义点恰 1 · Agent 根定义复用 Instance · 负对照必红'
+    }
+
+    StateMachineSingleWriter = @{
+        Domain = 'Agent'
+        Family = 'Runtime'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '状态机单写（W1–W5）：_path 只在运行时 · 状态机不直写宿主字段 · AgentStatus 只在投影器 · turn.Stage 写点=0 · 策略只在施加器'
+    }
+
+    StateVocabularySingleSource = @{
+        Domain = 'Agent'
+        Family = 'Runtime'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '状态词表单源（V1–V4）：登记表↔定义点齐备 · 投影点在位 · 未登记生命周期词表=0 · IStateMachine 定义点≤3'
+    }
+
+    StateSnapshotContract = @{
+        Domain = 'Agent'
+        Family = 'Runtime'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '快照契约（S1–S4）：快照字段齐备 · 未知不折 0（CallCountsOrUnknown）· 调用面事实注入供数口 · 负对照必红'
+    }
+
+    StateMachineTerminalOrder = @{
+        Domain = 'Agent'
+        Family = 'Runtime'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '终态顺序（T1–T4）：终态只从 Projecting 进入 · RunCompleted→CallsSettled→Committed→Projected · 终态取快照派生 · 负对照必红'
+    }
+
     ActorObservationSurface = @{
         Domain = 'Agent'
         Family = 'Observability'

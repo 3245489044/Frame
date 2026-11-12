@@ -15,9 +15,6 @@ namespace MathematicalAlgorithms.Discrete;
 /// </summary>
 public readonly record struct QuotaPolicy(int MaxVisibleChunks, int NearReserveChunks, int MaxPerLevel, int MaxLevel)
 {
-    /// <summary>02 §5.1 的建议档：总预算 256、近层保底 160、单级上限 96、级数上限 10。</summary>
-    public static QuotaPolicy Default => new(256, 160, 96, 10);
-
     /// <summary>单级上限的实际生效值（<c>MaxPerLevel ≤ 0</c> ⇒ 不设上限）。</summary>
     public int EffectivePerLevelCap
         => MaxPerLevel > 0 ? MaxPerLevel : (MaxVisibleChunks > 0 ? MaxVisibleChunks : int.MaxValue);

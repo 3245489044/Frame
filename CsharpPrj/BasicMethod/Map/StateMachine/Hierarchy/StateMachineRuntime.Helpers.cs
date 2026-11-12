@@ -7,10 +7,11 @@ namespace Modules.StateMachine.Hierarchy
 {
     public sealed partial class StateMachineRuntime
     {
-        private async Task EntryAsync(StateId id, TransitionContext ctx, CancellationToken ct)
+        private async Task EntryAsync(
+            StateId id, TransitionContext ctx, CancellationToken ct, List<string>? createdRegions = null)
         {
             if (!_definition.TryGet(id, out var node)) return;
-            if (node.Regions is { Count: > 0 }) await EnsureRegionsAsync(node, ct).ConfigureAwait(false);
+            if (node.Regions is { Count: > 0 }) await EnsureRegionsAsync(node, ct, createdRegions).ConfigureAwait(false);
             if (node.OnEntry is null) return;
             try
             {
@@ -37,7 +38,7 @@ namespace Modules.StateMachine.Hierarchy
             }
         }
 
-        private async Task EnsureRegionsAsync(StateNode node, CancellationToken ct)
+        private async Task EnsureRegionsAsync(StateNode node, CancellationToken ct, List<string>? createdRegions = null)
         {
             if (node.Regions is null) return;
             foreach (var definition in node.Regions)
@@ -52,6 +53,7 @@ namespace Modules.StateMachine.Hierarchy
                     }
                 };
                 _regions[definition.Id] = runtime;
+                createdRegions?.Add(definition.Id);
                 await runtime.StartAsync(ct).ConfigureAwait(false);
             }
         }
@@ -86,7 +88,7 @@ namespace Modules.StateMachine.Hierarchy
                 StateId? next = null;
                 if (node.History != HistoryMode.None && _history.TryGetValue(node.Id.Name, out var restored))
                     next = restored;
-                else if (node.InitialChild is { } initial)
+                else if (_definition.InitialChildOf(node) is { } initial)
                     next = initial;
                 if (next is null) break;
 
@@ -99,17 +101,7 @@ namespace Modules.StateMachine.Hierarchy
         }
 
         private bool IsUnder(StateId state, StateId ancestor)
-        {
-            var cur = state;
-            var guard = 0;
-            while (++guard < 128)
-            {
-                if (string.Equals(cur.Name, ancestor.Name, StringComparison.Ordinal)) return true;
-                if (!_definition.TryGet(cur, out var node) || node.Parent is not { } parent) return false;
-                cur = parent;
-            }
-            return false;
-        }
+            => _definition.IsDescendant(state, ancestor);
 
         private static int CommonPrefix(IReadOnlyList<StateId> left, IReadOnlyList<StateId> right)
         {

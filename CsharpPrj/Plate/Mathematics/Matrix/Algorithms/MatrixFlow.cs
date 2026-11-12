@@ -193,10 +193,11 @@ namespace MathematicalAlgorithms
                 new MatrixShape(rows, cols));
         }
 
-        public static MatrixResult CreateDistanceMatrix(int size, double scale = 1.0)
+        /// <summary>高斯核（相似度）矩阵 exp(-(i-j)²/scale)，对角=1、对称；不是距离矩阵。</summary>
+        public static MatrixResult CreateGaussianKernel(int size, double scale = 1.0)
         {
             return CreateMatrix(
-                "DistanceMatrix",
+                "GaussianKernel",
                 (Size: size, Scale: scale),
                 (input, i, j) => Math.Exp(-Math.Pow(i - j, 2) / input.Scale),
                 new MatrixShape(size, size));

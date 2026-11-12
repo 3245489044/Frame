@@ -68,9 +68,9 @@ internal readonly struct FrustumPlane
 /// 契约：通过 <see cref="Frustum.Intersects(in Aabb)"/> 的块，其 Y 下标必在
 /// [<paramref name="bottom"/>, <paramref name="top"/>] 内。</para>
 /// </summary>
-internal static class FrustumColumnRange
+public static class FrustumColumnRange
 {
-    internal static bool TryRange(
+    public static bool TryRange(
         in Frustum frustum, int minX, int maxX, int minZ, int maxZ, int chunkSize,
         out int bottom, out int top)
     {

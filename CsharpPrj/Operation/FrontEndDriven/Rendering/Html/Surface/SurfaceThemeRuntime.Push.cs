@@ -76,7 +76,7 @@ public static partial class SurfaceThemeRuntime
             Observer.OnEvent(new SurfaceThemeFailedEvent(
                 resample ? SurfaceThemeFailureStage.Resample : SurfaceThemeFailureStage.Push,
                 resample ? null : ViewerLabel(viewer),
-                resample ? ex.GetType().Name + ":" + ex.Message : ex.GetType().Name + ":" + ex.Message));
+                ex.GetType().Name + ":" + ex.Message));
         }
     }
 

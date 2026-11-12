@@ -13,6 +13,7 @@
 
     Entries = @(
         # ---- Role=Data（A2 域序与 directory-map.json 的 gateDomains 一致）----
+        @{ File = 'Agent\StateVocabulary.psd1'; Role = 'Data'; Domain = 'Agent'; Gate = 'StateVocabularySingleSource'; Shape = 'Table'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateVocabularySingleSource.ps1' }
         @{ File = 'Agent\DelegateEntry.psd1'; Role = 'Data'; Domain = 'Agent'; Gate = 'DelegateEntry'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Agent\Contract\Check-DelegateEntry.ps1' }
         @{ File = 'Agent\McpSemantics.psd1'; Role = 'Data'; Domain = 'Agent'; Gate = 'McpSemantics'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Agent\Contract\Check-McpSemantics.ps1' }
         @{ File = 'Agent\EffectiveFace.psd1'; Role = 'Data'; Domain = 'Agent'; Gate = 'EffectiveFace'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Frame\PowerShellScript\Operation\DSL\Agent\Runtime\Check-EffectiveFace.ps1' }

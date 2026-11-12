@@ -65,7 +65,7 @@ namespace MathematicalAlgorithms
                             for (int k = 0; k < _nComponents; k++)
                             {
                                 state.Responsibilities[i, k] = state.Weights[k] *
-                                    ClusteringEngine.GaussianPDF(input[i], state.Means[k], state.Covariances[k]);
+                                    ClusteringEngine.DiagonalGaussianPDF(input[i], state.Means[k], state.Covariances[k]);
                                 total += state.Responsibilities[i, k];
                             }
                             if (total > 0)

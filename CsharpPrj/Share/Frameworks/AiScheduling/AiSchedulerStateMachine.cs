@@ -35,22 +35,26 @@ public sealed class AiSchedulerStateMachine<TState> : ISchedulerStateMachine
     private readonly double _minConfidence;
     private readonly string _arbitrationKey;
     private readonly TState _state;
+    private readonly ISchedulerStateApplier _applier;
 
     /// <param name="director">状态导演（提议源）。</param>
     /// <param name="guard">转移守卫（确定性校验）。</param>
     /// <param name="state">整体状态宿主（实现 <see cref="IStateFacet"/>）。</param>
     /// <param name="minConfidence">最小置信度（低于则 stay，fail-safe）。</param>
     /// <param name="arbitrationKey">仲裁权威锚点（GlobalDecisionKey 实例，默认引擎轴控制流）。</param>
+    /// <param name="applier">状态施加端口（缺省 = 写 <paramref name="state"/> 的兼容实现）。</param>
     public AiSchedulerStateMachine(
         IStateDirector director,
         ITransitionGuard guard,
         TState state,
         double minConfidence = 0.0,
-        string? arbitrationKey = null)
+        string? arbitrationKey = null,
+        ISchedulerStateApplier? applier = null)
     {
         _director = PortGuard.Required(director, nameof(director));
         _guard = PortGuard.Required(guard, nameof(guard));
         _state = state ?? throw new ArgumentNullException(nameof(state));
+        _applier = applier ?? new FacetSchedulerStateApplier<TState>(state);
         _minConfidence = minConfidence;
         _arbitrationKey = arbitrationKey ?? "EngineAxis.L1.control-flow";
     }
@@ -177,7 +181,7 @@ public sealed class AiSchedulerStateMachine<TState> : ISchedulerStateMachine
         var same = string.Equals(_state.CurrentStrategyId, target, StringComparison.Ordinal);
         if (!same)
         {
-            _state.CurrentStrategyId = target;
+            _applier.ApplyStrategy(target, p.Reason ?? string.Empty);
             RecordTransition($"strategy:{target} | {p.Reason}");
         }
 
@@ -208,7 +212,7 @@ public sealed class AiSchedulerStateMachine<TState> : ISchedulerStateMachine
         var same = string.Equals(from, target, StringComparison.Ordinal);
         if (!same)
         {
-            _state.AgentStatus[executor] = target;
+            _applier.ApplyRunStatus(executor, target, p.Reason ?? string.Empty);
             RecordTransition($"{executor}:{from}→{target} | {p.Reason}");
         }
 

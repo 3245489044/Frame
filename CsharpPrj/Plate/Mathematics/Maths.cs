@@ -278,10 +278,10 @@ namespace MathematicalAlgorithms
         public static class Similarity
         {
             public static double Jaccard(HashSet<string> setA, HashSet<string> setB)
-                => SimilarityCalculators.JaccardSimilarity(setA, setB);
+                => DistanceCalculator.JaccardSimilarity(setA, setB);
 
             public static double Cosine(double[] vectorA, double[] vectorB)
-                => SimilarityCalculators.CosineSimilarity(vectorA, vectorB);
+                => DistanceCalculator.CosineSimilarity(vectorA, vectorB);
 
             public static double PearsonCorrelation(double[] x, double[] y)
                 => SimilarityCalculators.PearsonCorrelation(x, y);
@@ -338,8 +338,8 @@ namespace MathematicalAlgorithms
             public static List<Cluster<double[]>> DBSCAN(double[][] data, double epsilon, int minPoints)
                 => ClusteringAlgorithms.DBSCAN(data, epsilon, minPoints);
 
-            public static List<Cluster<double[]>> Spectral(double[][] data, int nClusters)
-                => ClusteringAlgorithms.SpectralClustering(data, nClusters);
+            public static List<Cluster<double[]>> KMeansAlias(double[][] data, int nClusters)
+                => ClusteringAlgorithms.KMeansAliasClustering(data, nClusters);
 
             public static List<Cluster<double[]>> AffinityPropagation(double[][] data)
                 => ClusteringAlgorithms.AffinityPropagation(data);

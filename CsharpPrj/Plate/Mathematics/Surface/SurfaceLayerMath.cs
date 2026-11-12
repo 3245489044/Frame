@@ -158,8 +158,8 @@ public static class SurfaceLayerMath
     {
         var factor = SpotRadiusFactor(radiusFactor);
         var radius = spotRadiusDips > 0f
-            ? Math.Max(8f, spotRadiusDips * dpiScale * factor)
-            : Math.Max(8f, Math.Min(width, height) * factor);
+            ? Math.Max(SurfaceAmbientMath.MinRadialRadiusPx, spotRadiusDips * dpiScale * factor)
+            : Math.Max(SurfaceAmbientMath.MinRadialRadiusPx, Math.Min(width, height) * factor);
         var centerX = spotRadiusDips > 0f
             ? boundsX + spotLocalX * dpiScale
             : boundsX + width * Math.Clamp(spotX, 0.05f, 0.95f);

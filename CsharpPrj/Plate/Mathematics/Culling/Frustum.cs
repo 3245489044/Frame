@@ -1,3 +1,4 @@
+using MathematicalAlgorithms.Foundation;
 using TConfig.GameMath;
 
 namespace MathematicalAlgorithms.Culling;
@@ -9,11 +10,14 @@ namespace MathematicalAlgorithms.Culling;
 /// </summary>
 public sealed class Frustum
 {
-    private readonly Plane _left, _right, _bottom, _top, _near, _far;
+    private readonly FrustumPlane _left, _right, _bottom, _top, _near, _far;
     private readonly Vec3 _eye;
     private readonly Vec3 _forward;
 
-    private Frustum(in Vec3 eye, in Vec3 forward, Plane left, Plane right, Plane bottom, Plane top, Plane near, Plane far)
+    private Frustum(
+        in Vec3 eye, in Vec3 forward,
+        FrustumPlane left, FrustumPlane right, FrustumPlane bottom,
+        FrustumPlane top, FrustumPlane near, FrustumPlane far)
     {
         _eye = eye;
         _forward = forward;
@@ -22,6 +26,15 @@ public sealed class Frustum
 
     public Vec3 Eye => _eye;
     public Vec3 Forward => _forward;
+
+    // 同程序集列界判据（FrustumColumnRange）零拷贝读 6 个平面：矩阵/网格约定不进入本类型。
+
+    internal FrustumPlane Left => _left;
+    internal FrustumPlane Right => _right;
+    internal FrustumPlane Bottom => _bottom;
+    internal FrustumPlane Top => _top;
+    internal FrustumPlane Near => _near;
+    internal FrustumPlane Far => _far;
 
     /// <summary>从相机姿态构造视锥（near/far 为世界单位）。</summary>
     public static Frustum FromPose(
@@ -40,12 +53,12 @@ public sealed class Frustum
 
         // 各平面法线朝向视锥内部（Plane 内部判据：dot(n, p) >= D）。
         // 注意：本引擎基为左手的 (R = F × Up, U = R × F)，左右/上下平面法线的叉乘顺序不对称。
-        var left = Plane.Through(eye, Vec3.Cross(forward - right * tanH, up));
-        var rightPlane = Plane.Through(eye, Vec3.Cross(up, forward + right * tanH));
-        var bottom = Plane.Through(eye, Vec3.Cross(right, forward - up * tanV));
-        var top = Plane.Through(eye, Vec3.Cross(forward + up * tanV, right));
-        var nearPlane = Plane.Through(eye + forward * near, forward);
-        var farPlane = Plane.Through(eye + forward * far, -forward);
+        var left = FrustumPlane.Through(eye, Vec3.Cross(forward - right * tanH, up));
+        var rightPlane = FrustumPlane.Through(eye, Vec3.Cross(up, forward + right * tanH));
+        var bottom = FrustumPlane.Through(eye, Vec3.Cross(right, forward - up * tanV));
+        var top = FrustumPlane.Through(eye, Vec3.Cross(forward + up * tanV, right));
+        var nearPlane = FrustumPlane.Through(eye + forward * near, forward);
+        var farPlane = FrustumPlane.Through(eye + forward * far, -forward);
 
         return new Frustum(eye, forward, left, rightPlane, bottom, top, nearPlane, farPlane);
     }
@@ -54,13 +67,29 @@ public sealed class Frustum
     public static Frustum FromPose(in Vec3 eye, float yaw, float pitch, float verticalFov)
         => FromPose(eye, yaw, pitch, verticalFov, 16f / 9f, 0.1f, 512f);
 
+    /// <summary>
+    /// 本地帧视锥：世界眼点经 <paramref name="frame"/> 转本地后构造（原点为 0 时与旧重载逐值一致）。
+    /// <para>返回的 6 个平面都在<b>本地帧</b>：查询点/包围盒也必须先经同一 <paramref name="frame"/> 转本地，
+    /// 否则「本地眼点 + 世界包围盒」会得到错误剔除。</para>
+    /// </summary>
+    public static Frustum FromPose(
+        in Vec3 worldEye, float yaw, float pitch,
+        float verticalFov, float aspect, float near, float far, in WorldFrame frame)
+        => FromPose(frame.ToLocal(worldEye), yaw, pitch, verticalFov, aspect, near, far);
+
     public bool Contains(in Vec3 point)
         => _left.Distance(point) >= 0 && _right.Distance(point) >= 0
         && _bottom.Distance(point) >= 0 && _top.Distance(point) >= 0
         && _near.Distance(point) >= 0 && _far.Distance(point) >= 0;
 
     /// <summary>AABB 与 6 个平面相交判定（中心 + 半径投影，保守且无假阴性）。</summary>
-    public bool Intersects(in Aabb box)
+    public bool Intersects(in Aabb box) => Intersects(box, out _);
+
+    /// <summary>
+    /// 同 <see cref="Intersects(in Aabb)"/>，另回传判据实际使用的盒中心——调用方的距离排序必须与判据同源，
+    /// 否则同一个盒子会算出两个中心。
+    /// </summary>
+    public bool Intersects(in Aabb box, out Vec3 center)
     {
         float cx = (box.MinX + box.MaxX) * 0.5f;
         float cy = (box.MinY + box.MaxY) * 0.5f;
@@ -70,7 +99,7 @@ public sealed class Frustum
         float ey = (box.MaxY - box.MinY) * 0.5f + 0.5f;
         float ez = (box.MaxZ - box.MinZ) * 0.5f + 0.5f;
 
-        var center = new Vec3(cx, cy, cz);
+        center = new Vec3(cx, cy, cz);
         return _left.Outside(center, ex, ey, ez) is false
             && _right.Outside(center, ex, ey, ez) is false
             && _bottom.Outside(center, ex, ey, ez) is false
@@ -103,28 +132,5 @@ public sealed class Frustum
     {
         float dx = point.X - _eye.X, dy = point.Y - _eye.Y, dz = point.Z - _eye.Z;
         return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
-    }
-
-    private readonly struct Plane
-    {
-        public readonly Vec3 Normal;
-        public readonly float D;
-
-        private Plane(in Vec3 normal, float d) => (Normal, D) = (normal, d);
-
-        public static Plane Through(in Vec3 point, in Vec3 normal)
-        {
-            var n = normal.Normalized();
-            return new Plane(n, Vec3.Dot(n, point));
-        }
-
-        /// <summary>平面内为正；AABB 在该平面外侧（完全被剔除）时返回 true。</summary>
-        public bool Outside(in Vec3 center, float ex, float ey, float ez)
-        {
-            float radius = ex * MathF.Abs(Normal.X) + ey * MathF.Abs(Normal.Y) + ez * MathF.Abs(Normal.Z);
-            return Vec3.Dot(Normal, center) - D < -radius;
-        }
-
-        public float Distance(in Vec3 point) => Vec3.Dot(Normal, point) - D;
     }
 }

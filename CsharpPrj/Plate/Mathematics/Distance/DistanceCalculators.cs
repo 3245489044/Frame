@@ -11,6 +11,11 @@ namespace MathematicalAlgorithms
             if (a == null || b == null || a.Length != b.Length)
                 throw new ArgumentException("Vectors must be non-null and have same length");
 
+            return Distance(a, b);
+        }
+
+        internal static double Distance(double[] a, double[] b)
+        {
             double sum = 0;
             for (int i = 0; i < a.Length; i++)
             {
@@ -46,6 +51,14 @@ namespace MathematicalAlgorithms
             if (a == null || b == null || a.Length != b.Length)
                 throw new ArgumentException("Vectors must be non-null and have same length");
 
+            var (dotProduct, normA, normB) = CosineCore(a, b);
+
+            double denominator = normA * normB;
+            return denominator < MathConstants.EPSILON ? 1.0 : 1.0 - dotProduct / denominator;
+        }
+
+        internal static (double Dot, double NormA, double NormB) CosineCore(double[] a, double[] b)
+        {
             double dotProduct = 0, normA = 0, normB = 0;
             for (int i = 0; i < a.Length; i++)
             {
@@ -54,8 +67,7 @@ namespace MathematicalAlgorithms
                 normB += b[i] * b[i];
             }
 
-            double denominator = Math.Sqrt(normA) * Math.Sqrt(normB);
-            return denominator < MathConstants.EPSILON ? 1.0 : 1.0 - dotProduct / denominator;
+            return (dotProduct, Math.Sqrt(normA), Math.Sqrt(normB));
         }
     }
 

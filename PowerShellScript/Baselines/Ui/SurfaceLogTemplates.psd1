@@ -154,7 +154,6 @@
         'MainForm_restore_bounds_skipped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'ExecutionLog'; Emitters = 2 }
         'mcp_structured_fallback' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'McpFoldProvider_tools_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'MountProvenance_derive_product_undeclared' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'NodePanel3D_SurfaceDecision' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ObservabilityFrameShaping_load_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ObservabilityFrameShaping_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }

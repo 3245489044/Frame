@@ -66,7 +66,7 @@ namespace MathematicalAlgorithms
         public static double Norm(double[] vector)
         {
             if (vector == null || vector.Length == 0) return 0;
-            return Math.Sqrt(vector.Sum(v => v * v));
+            return Math.Sqrt(DotProduct(vector, vector));
         }
     }
 

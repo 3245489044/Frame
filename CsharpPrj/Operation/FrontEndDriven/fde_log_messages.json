@@ -652,6 +652,11 @@
       "level": "Info",
       "category": "Layout"
     },
+    "LayoutSubsystem_basis_drift_in_reflow": {
+      "template": "投影期基准漂移（本轮使用的基准 ≠ 落定基准，已补排下一轮）— scope={scope}, used={used}, settled={settled}, updated={updated}",
+      "level": "Debug",
+      "category": "Layout"
+    },
     "LayoutSubsystem_geometry_deferred_next_round": {
       "template": "投影期几何漂移已排入下一轮 — scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",

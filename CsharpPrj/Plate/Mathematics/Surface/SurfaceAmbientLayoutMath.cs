@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using MathematicalAlgorithms.Lighting;
 
 namespace MathematicalAlgorithms.Surface;
 
@@ -42,21 +43,20 @@ public static class SurfaceAmbientLayoutMath
     /// <summary>无光阴影方向的缺省分量（两载体同一口径）。</summary>
     public const float DefaultShadowDirection = 0.35f;
 
-    /// <summary>径向光：中心 = 页面尺寸 × 归一化光斑；半径 = max(8, 声明半径 × scale)；alpha = 声明 × 照度。</summary>
+    /// <summary>
+    /// 径向光：中心 = 页面尺寸 × 归一化光斑；半径 = max(8, 声明半径 × scale)；alpha = round(声明 × 照度 × 255)。
+    /// <para>几何/阈值唯一实现 = <see cref="SurfaceAmbientMath.ResolveRadialSpot"/>；本方法只把峰值量化为 8bit。
+    /// 逐像素衰减形态见 <see cref="SurfaceAmbientMath.RadialCoverage"/>（同一几何，输出连续覆盖率）。</para>
+    /// </summary>
     public static SurfaceRadialGlowGeometry RadialGlow(
         int width, int height, float radialAlpha, float radialRadius,
         float scale, float shade, float spotX, float spotY)
     {
-        var lit = Math.Clamp(shade, 0f, 1f);
-        // 照度低于阈值 ⇒ 关闭径向光（与旧实现 shade<=0.02 的早退同一判据）。
-        var alpha = lit <= 0.02f
-            ? 0
-            : Math.Clamp((int)Math.Round(radialAlpha * lit * 255f), 0, 255);
-        return new SurfaceRadialGlowGeometry(
-            width * spotX,
-            height * spotY,
-            Math.Max(8f, radialRadius * scale),
-            alpha);
+        var litUp = SurfaceAmbientMath.ResolveRadialSpot(
+            width, height, radialRadius, scale, shade, spotX, spotY,
+            out var centerX, out var centerY, out var radius, out var lit);
+        var alpha = litUp ? Math.Clamp((int)Math.Round(radialAlpha * lit * 255f), 0, 255) : 0;
+        return new SurfaceRadialGlowGeometry(centerX, centerY, radius, alpha);
     }
 
     /// <summary>丝带几何：跨度取「声明跨度 ∩ 色相预算 ∩ 族宽」，中心 18% × 46%，波长 1.05×页宽。</summary>

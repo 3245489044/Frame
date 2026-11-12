@@ -1482,9 +1482,9 @@
 
     LogMessages = @{
         Domain = 'Declarations'
-        Args   = @{ StrictChanged = $true; FailOnDynamic = $true }
+        Args   = @{ StrictChanged = $true; StrictFields = $true; FailOnDynamic = $true }
         Expect = 0
-        Note   = '基线棘轮（检查 3/4/5 计数只减不增）+ 增量红线（-StrictChanged：仅对 git 改动文件的未注册引用判红）；-Strict/-StrictOrphans 仍为全量严格模式；-UpdateBaseline 为写操作，聚合器禁用'
+        Note   = '基线棘轮（检查 3/4/5 计数只减不增）+ 增量红线（-StrictChanged：仅对 git 改动文件的未注册引用与字段漂移判红）+ 字段双向契约（-StrictFields，2026-11-12 E13 升档）；测试面（Environment\CentralTest）显式移出发射点扫描面；-Strict/-StrictOrphans 仍为全量严格模式；-NegativeControl 为判据自证（注入未登记 msgId 必须 exit=1）；-UpdateBaseline 为写操作，聚合器禁用'
     }
 
     ThreadingLogKeys = @{

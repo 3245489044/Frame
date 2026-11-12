@@ -210,8 +210,10 @@ public static class SurfaceRaster
             CenterColor = Color.FromArgb(alpha, Color.White),
             SurroundColors = surround,
             CenterPoint = new PointF(centerX, centerY),
-            // 焦点区 = 中心纯色区；越小核心越亮、向外衰减越长。
-            FocusScales = new PointF(0.12f, 0.12f),
+            // 焦点区 = 中心纯色区；越小核心越亮、向外衰减越长。比例与解析覆盖率同一常量。
+            FocusScales = new PointF(
+                MathematicalAlgorithms.Lighting.SurfaceAmbientMath.RadialFocusRatio,
+                MathematicalAlgorithms.Lighting.SurfaceAmbientMath.RadialFocusRatio),
         };
         graphics.FillRectangle(brush, 0, 0, width, height);
     }

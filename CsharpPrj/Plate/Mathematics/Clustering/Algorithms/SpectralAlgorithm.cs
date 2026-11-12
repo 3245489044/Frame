@@ -8,11 +8,12 @@ using System.Threading.Tasks;
 
 namespace MathematicalAlgorithms
 {
-    public class SpectralAlgorithm : IClusteringAlgorithm<double[][]>
+    /// <summary>名字保留别名语义：实现直接委托 <see cref="KMeansAlgorithm"/>，不做谱分解。</summary>
+    public class KMeansAliasAlgorithm : IClusteringAlgorithm<double[][]>
     {
         private readonly int _nClusters;
 
-        public SpectralAlgorithm(int nClusters)
+        public KMeansAliasAlgorithm(int nClusters)
         {
             _nClusters = nClusters;
         }
@@ -25,10 +26,6 @@ namespace MathematicalAlgorithms
         {
             return Task.Run(() =>
             {
-                int n = input.Length;
-                var features = input.Select(d => (double[])d.Clone()).ToList();
-
-
                 progress?.Report(new ComputationProgress(50, "Running K-Means clustering..."));
                 cancellationToken.ThrowIfCancellationRequested();
 

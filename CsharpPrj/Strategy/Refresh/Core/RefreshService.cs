@@ -26,6 +26,13 @@ namespace Strategy.Refresh.Core
         private readonly Action<string, object?>? _diagnostics;
         private long _unchangedDeliveries;
 
+        /// <summary>
+        /// 日志载荷单点：<see cref="long.MinValue"/> 是本模块「尚未交付」的哨兵，落日志须显示 <c>"-"</c>
+        /// 而不是 <c>-9223372036854775808</c>（哨兵外泄不可判读）。
+        /// </summary>
+        internal static object VersionForLog(long version)
+            => version == long.MinValue ? "-" : version;
+
         public RefreshService(
             ChannelPush push,
             IRefreshSink sink,
@@ -60,7 +67,7 @@ namespace Strategy.Refresh.Core
                         trigger = d.LastTrigger.ToString(),
                         reason = "scheduler-state",
                         outcome = d.LastOutcome.ToString(),
-                        version = d.LastVersion,
+                        version = VersionForLog(d.LastVersion),
                         noChange = d.ConsecutiveNoChange,
                         deliveryFailures = d.ConsecutiveDeliveryFailures,
                         retrySuspended = d.RetrySuspended,
@@ -163,7 +170,7 @@ namespace Strategy.Refresh.Core
                 _diagnostics?.Invoke("刷新轨迹", new
                 {
                     slot, trigger = trigger.ToString(), reason = "beat-suppressed",
-                    version = beatState.LastDeliveredVersion,
+                    version = VersionForLog(beatState.LastDeliveredVersion),
                 });
                 return Result(slot, beatState.LastDeliveredVersion, trigger, RefreshOutcome.Unchanged,
                     AcceptDecision.Skip, false, false, false, beatState.LastFingerprint, started, null, null);
@@ -182,7 +189,7 @@ namespace Strategy.Refresh.Core
                     _diagnostics?.Invoke("刷新轨迹", new
                     {
                         slot, trigger = trigger.ToString(), reason = "version-same",
-                        version = versionState.LastDeliveredVersion,
+                        version = VersionForLog(versionState.LastDeliveredVersion),
                     });
                     return Result(slot, versionState.LastDeliveredVersion, trigger, RefreshOutcome.Unchanged,
                         AcceptDecision.Skip, false, false, false, versionState.LastFingerprint, started, null, null);

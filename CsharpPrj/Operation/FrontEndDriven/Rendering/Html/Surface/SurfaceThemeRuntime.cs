@@ -1,0 +1,455 @@
+#nullable enable
+
+using System;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using FrontEndDriven.WinForms.Paint;
+using Plate.HtmlViewer;
+using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Selection;
+using Share.SurfacePaint.Compat;
+using SurfacePaint.Contracts;
+using UiBackend;
+using UiBackend.Html;
+
+namespace FrontEndDriven.HtmlViewerBridge.Surface;
+
+/// <summary>
+/// 声明主题绑定机制（唯一实现）：把已解析声明投影成 CSS 模块、注册到资产层、推送到存活页面，
+/// 并由换档 / 光帧 / 内容写入三类事件驱动重投影。
+/// <para>宿主差异（声明来源、计划解析、材质发布、刷新提交、诊断词表）全部经 <see cref="ISurfaceThemeHost"/> /
+/// <see cref="ISurfaceThemeObserver"/> 注入；本类零宿主类型引用。</para>
+/// <para>状态唯一属主 = 本文件；其余 partial 文件只放方法、零字段。</para>
+/// </summary>
+public static partial class SurfaceThemeRuntime
+{
+    private static ISurfaceThemeHost? _host;
+    private static ISurfaceThemeObserver? _observer;
+
+    /// <summary>已绑定键（声明指纹 + 皮肤版本）；同键第二次绑定被抑制。</summary>
+    private static readonly ConcurrentDictionary<string, byte> BoundKeys = new(StringComparer.Ordinal);
+
+    private static int _themeBindCount;
+
+    /// <summary>已订阅宿主的唯一换档入口（一次；换档后由本类失效宿主侧缓存）。</summary>
+    private static int _switchSubscribed;
+
+    /// <summary>最近一次绑定的主题 CSS 文本（整页重写后按它重推；空 ⇒ 未绑定）。</summary>
+    private static volatile string _lastThemeCss = string.Empty;
+
+    /// <summary>逐 viewer 上次推送的主题签名（CSS 文本哈希）；值未变不碰 DOM。</summary>
+    private static readonly ConcurrentDictionary<Guid, string> _pushedTheme = new();
+
+    /// <summary>逐 viewer 上次「记录过」的主题签名（整页重写后的同值重推不落事件，防自激刷新）。</summary>
+    private static readonly ConcurrentDictionary<Guid, string> _loggedTheme = new();
+
+    /// <summary>逐 viewer 上次记录过的材质判据值；值变化 ⇒ 必须再落一条事件。</summary>
+    private static readonly ConcurrentDictionary<Guid, int> _loggedMaterials = new();
+
+    private static long _lastStableLightRevision;
+
+    private static bool _lightSubscribed;
+    private static bool _pushSubscribed;
+    private static bool _pointerSubscribed;
+
+    /// <summary>指针成员「CSS 相关」签名（权重/半径/色）；位置变化不重投影。</summary>
+    private static string _lastPointerCssSignature = string.Empty;
+
+    /// <summary>逐 viewer 上次成功推送的载体坐标签名（InstanceId 隔离，多页面互不串值）。</summary>
+    private static readonly ConcurrentDictionary<Guid, string> _pushedAnchor = new();
+
+    /// <summary>逐 viewer 上次「记录过」的载体坐标签名（整页重写后的同值重推不落事件）。</summary>
+    private static readonly ConcurrentDictionary<Guid, string> _loggedAnchor = new();
+
+    /// <summary>逐 viewer 是否已注入「HTML 本地读指针」脚本。</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> _pointerLocalScript = new();
+
+    /// <summary>已记录过「无帧 ⇒ 锚点回退」的 viewer（每实例一次，防刷屏）。</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> _unboundLogged = new();
+
+    /// <summary>已记录过的跨 viewer 同值锚点签名（每签名一次，防刷屏）。</summary>
+    private static readonly ConcurrentDictionary<string, byte> _anchorCollisionLogged = new();
+
+    private static int _anchorProbeWritten;
+
+    private static int _viewportRetryStarted;
+    private static int _viewportRetryAttempts;
+    private static System.Windows.Forms.Timer? _viewportRetryTimer;
+
+    /// <summary>已排过装后重采样的实例（每实例一次，防自激刷新）。</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> _resampleArmed = new();
+
+    /// <summary>逐实例的重采样定时器（Dispose 时停表 + 解绑，防已关闭 viewer 回写）。</summary>
+    private static readonly ConcurrentDictionary<Guid, System.Windows.Forms.Timer> _resampleTimers = new();
+
+    /// <summary>已真正执行过重采样的实例（之后关闭不再算「错过」）。</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> _resampleDone = new();
+
+    private static int _pushRetryStarted;
+    private static int _pushRetryAttempts;
+
+    /// <summary>玻璃模式模块名（<c>surface-*</c> ⇒ 由 HtmlAssetRegistry 追加到声明模块之后）。</summary>
+    private const string GlassModeModule = "surface-runtime-glass-mode";
+
+    /// <summary>玻璃模式样式正文（注册进模块表 + 与模块同一份文本推送进存活页）。</summary>
+    private const string GlassModeCss = ":root{--bg:transparent}";
+
+    /// <summary>存活页中主题样式的唯一节点 id（推送 = 替换该节点文本，不整页重载）。</summary>
+    private const string LiveThemeStyleId = "sl-surface-theme-live";
+
+    /// <summary>视口重试预算（250ms × 12 ≈ 3s）；耗尽即停，不再刷屏。</summary>
+    private const int ViewportRetryLimit = 12;
+
+    /// <summary>装后重采样延迟（ms）。</summary>
+    private const int ResampleDelayMs = 1500;
+
+    /// <summary>主题补推预算（250ms × 20 ≈ 5s；覆盖页面导航窗口）。</summary>
+    private const int PushRetryLimit = 20;
+    private const int PushRetryIntervalMs = 250;
+
+    /// <summary>判据「不适用」哨兵：文档不经容器壳（无槽/无材质类），与「0 命中」严格区分。</summary>
+    private const int MaterialNotApplicable = -2;
+
+    /// <summary>宿主端口与观测端口注册（幂等，首次胜）；任意线程可调，须在任何 Ensure/Rebind 之前完成。</summary>
+    public static void Configure(ISurfaceThemeHost host, ISurfaceThemeObserver observer)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(observer);
+        if (Interlocked.CompareExchange(ref _host, host, null) is null)
+        {
+            Interlocked.CompareExchange(ref _observer, observer, null);
+        }
+    }
+
+    private static ISurfaceThemeHost Host
+        => _host ?? throw new InvalidOperationException("surface-theme-host-unbound");
+
+    private static ISurfaceThemeObserver Observer
+        => _observer ?? throw new InvalidOperationException("surface-theme-observer-unbound");
+
+    /// <summary>实际绑定次数（诊断/断言）。</summary>
+    public static int ThemeBindCount => Volatile.Read(ref _themeBindCount);
+
+    /// <summary>绑定键（声明指纹 + 当前档）：同键只绑定一次。</summary>
+    private static string BindKey()
+        => "surface-theme:" + (Host.DeclarationFingerprint ?? "no-decl") + ":"
+           + SurfaceSelectionProvider.Current.ProfileId;
+
+    /// <summary>重新绑定（换肤）：显式清门闩后按当前选择重算材质类（幂等）。</summary>
+    public static void Rebind()
+    {
+        BoundKeys.Clear();
+        Ensure();
+    }
+
+    /// <summary>绑定声明主题（宿主入口；未显式传声明时取宿主当前聚拢结果）。</summary>
+    /// <param name="ui">已装载的 UI 声明（可空 ⇒ 取宿主当前聚拢结果）。</param>
+    /// <param name="surface">已装载的表面程序（可空 ⇒ 取宿主当前聚拢结果）。</param>
+    public static void Ensure(UiDeclaration? ui = null, SurfaceProgramDeclaration? surface = null)
+    {
+        if (ui is null || surface is null)
+        {
+            // 外部入口：聚合值已完成，读取安全（值工厂内不得走到这里）。
+            var declarations = Host.ReadDeclarations();
+            ui ??= declarations.Ui;
+            surface ??= declarations.Surface;
+        }
+
+        if (ui is null || surface is null)
+        {
+            throw new InvalidOperationException("surface-theme-declaration-unavailable");
+        }
+
+        Bind(ui, surface);
+    }
+
+    /// <summary>首帧前端口接线（幂等，只做「端口 + 声明视图」，不做主题投影）。</summary>
+    public static void EnsureFrameSources() => Host.EnsureFrameSources();
+
+    /// <summary>
+    /// 用<b>已解析</b>的声明完成装配。
+    /// <para>
+    /// 不变式：本方法只在宿主聚合值工厂<b>完成之后</b>被调用，且内部<b>不得回读</b>宿主的聚合结果：
+    /// 在 Lazy 值工厂内回读自身会抛重入异常，异常被吞后声明会永久变空。
+    /// </para>
+    /// </summary>
+    internal static void Bind(UiDeclaration ui, SurfaceProgramDeclaration surface)
+    {
+        // 窗口帧视图声明单源：把宿主声明面注入 Frame 端口（幂等；缺失由 Frame 显式回退）。
+        EnsureFrameSources();
+
+        // 宿主未装配外观（无启动链）⇒ 用同一入口按已解析声明装配一次（唯一写选择源的地方）。
+        if (!SurfaceAppearanceSwitch.IsInstalled)
+        {
+            SurfaceAppearanceSwitch.Apply(surface);
+        }
+
+        // 换档通知（宿主唯一入口）：档位已由入口写入选择源并完成装配，这里只失效本侧缓存。
+        if (Interlocked.Exchange(ref _switchSubscribed, 1) == 0)
+        {
+            SurfaceAppearanceSwitch.Applied += OnAppearanceApplied;
+        }
+
+        // 一次性门闩：键 = 声明指纹 + 皮肤版本；同版本再次绑定被抑制（禁每秒重复投影）。
+        var bindKey = BindKey();
+        if (!BoundKeys.TryAdd(bindKey, 0))
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _themeBindCount);
+        if (!_lightSubscribed)
+        {
+            _lightSubscribed = true;
+            SurfaceLightRegistry.Changed += OnLightChanged;
+        }
+
+        if (!_pointerSubscribed)
+        {
+            _pointerSubscribed = true;
+            // 指针是光源集合的独立成员（不顶高整帧 StableRevision）：单独订阅，走既有推送入口，不新增定时器。
+            SurfaceLightRegistry.PointerChanged += OnPointerChanged;
+        }
+
+        if (!_pushSubscribed)
+        {
+            _pushSubscribed = true;
+            // 整页导航会清掉 inline 锚点：内容写入完成后清缓存并重推（值未变也能落地）。
+            HtmlViewerLiveRegistry.ContentWritten += OnViewerContentWritten;
+        }
+
+        try
+        {
+            if (!ui.IsDeclared) return;
+
+            // 主题 CSS 的存活页副本：模块注册只改进程内字典，已渲染页面不会重载表头，
+            // 必须把同一份 CSS 文本推送进各页（与锚点同通道）。
+            var liveCss = new StringBuilder();
+
+            // 皮肤单源：投影与诊断都必须用同一档位的 values.ui_skin（玻璃档=dark）；
+            // 取声明缺省皮肤会在 glass_dark 档投影出白底岛，也会让报告的 skin 与 profile 自相矛盾。
+            var plan = Host.ResolvePlan(Host.CarrierId, surface);
+            var usedSkin = SurfaceResolver.SkinForProfile(surface, plan.ProfileId);
+            var css = SurfaceCssProjector.Project(ui, surface, plan.ProfileId);
+            if (css.Length > 0)
+            {
+                HtmlAssetRegistry.RegisterStyleModule(SurfaceCssProjector.ModuleName, css);
+                liveCss.Append(css);
+            }
+
+            // 聚拢产物 → .material-* 规则（唯一入口 = CssSurfaceProjector.Project(bundle)）。
+            if (!plan.IsDeclared)
+            {
+                // 可诊断性：表面未解析时根本不会进入 LightSample，必须单独记一条原因码。
+                SkinDiagnostics.RecordLightDegraded(
+                    SkinDiagnostics.LightDegradedStages.Binding,
+                    "surface-null", "ResolvePlan returned empty");
+                // 玻璃注入不满足条件也不得静默——显式跳过原因（装配侧可据此区分「未解析」与「材质无 backdrop」）。
+                Observer.OnEvent(new SurfaceThemeGlassEvent(
+                    Injected: false,
+                    Profile: null,
+                    DeclaredMaterials: 0,
+                    BackdropLayers: 0,
+                    DeclaredBackdrop: 0,
+                    Skip: new SurfaceThemeGlassSkip(
+                        SurfaceThemeGlassSkipKind.SurfaceUndeclared, Host.CarrierId, null)));
+            }
+            else
+            {
+                // 光必须随投影一起交给 HTML 侧：--sl-* 与页场令牌都来自同一份聚拢产物。
+                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample());
+                if (surfaceSheet.Css.Length > 0)
+                {
+                    var fp = surface.Fingerprint ?? plan.ProfileId;
+                    var module = "surface-materials-" + (fp.Length > 8 ? fp[..8] : fp);
+                    HtmlAssetRegistry.RegisterStyleModule(module, surfaceSheet.Css);
+                    liveCss.Append('\n').Append(surfaceSheet.Css);
+                }
+
+                // 光谱样式独立模块（正文归 SpectralStyleModule，不塞进 CssSurfaceProjector 的材质方法）。
+                var spectralCss = SpectralStyleModule.Build(surfaceSheet.SpectralClasses);
+                if (spectralCss.Length > 0)
+                {
+                    HtmlAssetRegistry.RegisterStyleModule(SpectralStyleModule.ModuleName, spectralCss);
+                    liveCss.Append('\n').Append(spectralCss);
+                }
+
+                // 玻璃档识别不写死档名：表面里出现 backdrop 图元即视为需要真实透明。
+                // 判据 = 契约层同一谓词（SurfaceCapabilityContract.HasBackdropLayer），不另立一套。
+                var glass = InspectGlass(plan);
+                if (glass.BackdropLayers > 0)
+                {
+                    HtmlAssetRegistry.RegisterStyleModule(GlassModeModule, GlassModeCss);
+                    liveCss.Append('\n').Append(GlassModeCss);
+                    Observer.OnEvent(new SurfaceThemeGlassEvent(
+                        Injected: true,
+                        Profile: plan.ProfileId,
+                        DeclaredMaterials: glass.DeclaredMaterials,
+                        BackdropLayers: glass.BackdropLayers,
+                        DeclaredBackdrop: glass.DeclaredBackdrop,
+                        Skip: null));
+                }
+                else
+                {
+                    Observer.OnEvent(new SurfaceThemeGlassEvent(
+                        Injected: false,
+                        Profile: plan.ProfileId,
+                        DeclaredMaterials: glass.DeclaredMaterials,
+                        BackdropLayers: glass.BackdropLayers,
+                        DeclaredBackdrop: glass.DeclaredBackdrop,
+                        Skip: new SurfaceThemeGlassSkip(
+                            glass.DeclaredBackdrop > 0
+                                ? SurfaceThemeGlassSkipKind.DeclaredWithoutBackdropLayer
+                                : SurfaceThemeGlassSkipKind.NoBackdropLayer,
+                            null,
+                            plan.Contract.Violations.Count == 0
+                                ? "-"
+                                : string.Join(",", plan.Contract.Violations.Select(v => v.Code + ":" + v.Detail)))));
+                }
+
+                // 页底色单源（方向 = HTML 读窗口侧）：窗口根 BackColor 的唯一真源是
+                // SkinMaterialCatalog.PageBackground（声明 page_fill），HTML 侧不再按 page_gradient_* 另写一份页色。
+                // 追加在材质/页场之后且选择器同为 body ⇒ 同优先级下本规则胜出；不复制页场投影逻辑。
+                if (PageBackgroundHex() is { Length: > 0 } pageBackground)
+                {
+                    liveCss.Append('\n')
+                        .Append("body{background-image:none;background-color:")
+                        .Append(pageBackground)
+                        .Append('}');
+                }
+            }
+
+            _lastThemeCss = liveCss.ToString();
+
+            Observer.OnEvent(new SurfaceThemeBoundEvent(
+                PayloadBytes: _lastThemeCss.Length,
+                UiCssBytes: css.Length,
+                SurfaceViews: plan.Views.Count,
+                // 与投影同源：档位未声明 ui_skin 时投影器回落声明缺省皮肤，这里也必须回落。
+                Skin: string.IsNullOrWhiteSpace(usedSkin) ? ui.Resolve().Skin : usedSkin,
+                // 载荷侧判据（与 DOM 回读分开）：推送文本里到底有没有材质类规则。
+                // 0 ⇒「推下去时就是空的」；>0 而回读命中=0 ⇒「推了但 DOM 没落位」。
+                MaterialSelectors: CountSelectors(_lastThemeCss, ".material-"),
+                PageBackground: PageBackgroundHex()));
+
+            // 共享模块只是字典快照，已渲染页面不会自动重载 CSS：绑定完成即对存活页面补推逐载体锚点。
+            _lastStableLightRevision = SurfaceLightRegistry.StableRevision;
+            PushAnchorToRenderedPages();
+            PushThemeToRenderedPages();
+
+            // WinForms 载体同源接线（材质目录 + 资源根 + owner-draw 开关）。
+            // 声明必须显式传入：本方法运行在聚合值工厂完成之后，但内部不得回读该聚合值。
+            Host.EnsureWinFormsSkin(surface);
+        }
+        catch (Exception ex)
+        {
+            Observer.OnEvent(new SurfaceThemeFailedEvent(
+                SurfaceThemeFailureStage.Bind, null, ex.Message));
+        }
+    }
+
+    /// <summary>窗口侧页底色的十六进制文本；未发布 ⇒ 空串（既有出口约定，不伪造颜色）。</summary>
+    private static string PageBackgroundHex()
+        => SkinMaterialCatalog.PageBackground is { } color
+            ? $"#{color.R:X2}{color.G:X2}{color.B:X2}"
+            : string.Empty;
+
+    /// <summary>推送文本中材质选择器出现次数 —— 载荷侧判据（0 = 推下去就是空的）。</summary>
+    private static int CountSelectors(string css, string marker)
+    {
+        var count = 0;
+        var at = 0;
+        while ((at = css.IndexOf(marker, at, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            at += marker.Length;
+        }
+
+        return count;
+    }
+
+    /// <summary>宿主换档完成 → 校验事件档与选择源一致 → 失效载体闭合缓存 → 按新档重绑材质类 → 提交刷新。</summary>
+    private static void OnAppearanceApplied(string profile)
+    {
+        // 事件参数是本次生效档；与选择源不一致说明提交顺序被破坏，必须可见化（否则会按旧档重投影）。
+        var currentProfileId = SurfaceSelectionProvider.Current.ProfileId;
+        if (!string.Equals(profile, currentProfileId, StringComparison.Ordinal))
+        {
+            Observer.OnEvent(new SurfaceThemeProfileMismatchEvent(profile, currentProfileId));
+        }
+
+        Host.InvalidateHostCaches();
+        Rebind();
+        Host.RequestRepaint();
+    }
+
+    /// <summary>光帧变更 → 稳定签名变化才重投影；每拍都补推锚点（窗口移动依赖它）。</summary>
+    private static void OnLightChanged()
+    {
+        if (!_lightSubscribed) return;
+
+        var revision = SurfaceLightRegistry.StableRevision;
+        if (revision != _lastStableLightRevision)
+        {
+            _lastStableLightRevision = revision;
+            Rebind();
+        }
+
+        PushAnchorToRenderedPages();
+    }
+
+    /// <summary>
+    /// 指针成员变更（独立事件，不顶高整帧 StableRevision）：只影响指针成员，不重烘材质。
+    /// <para>位置变化不重投影（CSS 只依赖权重/半径/色）；仅「存在性/半径/色」变化才重投影 CSS。</para>
+    /// </summary>
+    private static void OnPointerChanged()
+    {
+        if (!_pointerSubscribed) return;
+
+        var pointer = SurfaceLightRegistry.Pointer;
+        var signature = pointer is null
+            ? "none"
+            : FormattableString.Invariant(
+                $"{pointer.Value.Weight:F3}:{pointer.Value.RadiusDips:F1}:{pointer.Value.TintArgb:X8}");
+        var cssChanged = !string.Equals(signature, _lastPointerCssSignature, StringComparison.Ordinal);
+        _lastPointerCssSignature = signature;
+        if (cssChanged && pointer is not null)
+        {
+            Rebind();
+            return;
+        }
+
+        PushAnchorToRenderedPages();
+    }
+
+    /// <summary>玻璃判据事实面（诊断用）：材质定义数 / 层栈里真有的 backdrop 层数 / decor 声明了 backdrop 的材质数。</summary>
+    private readonly record struct GlassFacts(int DeclaredMaterials, int BackdropLayers, int DeclaredBackdrop);
+
+    /// <summary>
+    /// 玻璃模式判据：只认 <see cref="SurfaceCapabilityContract.HasBackdropLayer"/> 的层栈事实，
+    /// 不看档名、不看 decor 字符串；「声明了 backdrop 但层栈没有」单独计数，作为跳过原因的可归因事实。
+    /// </summary>
+    private static GlassFacts InspectGlass(SurfacePlanBundle plan)
+    {
+        var materials = 0;
+        var backdropLayers = 0;
+        var declaredBackdrop = 0;
+        foreach (var surface in plan.Views.Values)
+        {
+            foreach (var container in surface.Containers)
+            {
+                foreach (var material in container.Materials.Values)
+                {
+                    materials++;
+                    if (SurfaceCapabilityContract.HasBackdropLayer(material)) backdropLayers++;
+                    if ((material.Decoration & SurfaceDecoration.Backdrop) != 0) declaredBackdrop++;
+                }
+            }
+        }
+
+        return new GlassFacts(materials, backdropLayers, declaredBackdrop);
+    }
+}

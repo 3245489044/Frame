@@ -204,12 +204,10 @@ namespace MathematicalAlgorithms
                 });
             }
 
-            var distanceMatrix = ClusteringEngine.ComputeDistanceMatrix(features, _distanceCalculator);
-
             while (clusters.Count > maxClusters)
             {
                 ClusteringEngine.TryMergeClosestClusters(clusters,
-                    (a, b) => CalculateLinkageDistance(a, b, distanceMatrix));
+                    (a, b) => CalculateLinkageDistance(a, b));
 
                 progress?.Report(new ComputationProgress(
                     (double)(n - clusters.Count) / (n - maxClusters) * 100,
@@ -219,7 +217,7 @@ namespace MathematicalAlgorithms
             return clusters;
         }
 
-        private double CalculateLinkageDistance(Cluster<T> clusterA, Cluster<T> clusterB, double[,] distanceMatrix)
+        private double CalculateLinkageDistance(Cluster<T> clusterA, Cluster<T> clusterB)
         {
             return _linkageMethod switch
             {
@@ -347,12 +345,12 @@ namespace MathematicalAlgorithms
             return ConvertToClusters(result, data);
         }
 
-        public static List<Cluster<double[]>> SpectralClustering(double[][] data, int nClusters)
+        public static List<Cluster<double[]>> KMeansAliasClustering(double[][] data, int nClusters)
         {
             ClusteringValidator.ValidateData(data);
             ClusteringValidator.ValidateNClusters(nClusters, data.Length);
 
-            var algorithm = new SpectralAlgorithm(nClusters);
+            var algorithm = new KMeansAliasAlgorithm(nClusters);
             var result = algorithm.ComputeAsync(data, ClusteringComputationConfig.Default)
                 .GetAwaiter().GetResult();
 

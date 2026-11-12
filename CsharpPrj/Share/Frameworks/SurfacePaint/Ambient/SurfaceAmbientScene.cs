@@ -651,11 +651,6 @@ public static class SurfaceAmbientScene
         b = lab.B;
     }
 
-    /// <summary>径向光在该点的合成白量（0..1），与 <see cref="PaintRadialGlow"/> 同一形态。</summary>
-    private static float RadialCoverage(float x, float y, int width, int height, float scale, SurfaceLightState? light)
-        => SurfaceAmbientMath.RadialCoverage(
-            _params.RadialAlpha, _params.RadialRadius, x, y, width, height, scale, ToSample(light));
-
     /// <summary>引擎光态 → 页面装饰数学样本（唯一投影点；无光 = <see cref="AmbientLightSample.None"/>，不做太阳近似）。</summary>
     private static AmbientLightSample ToSample(SurfaceLightState? light)
     {

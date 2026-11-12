@@ -9,9 +9,22 @@ namespace MathematicalAlgorithms.Spatial;
 /// </summary>
 public static class ChunkPadding
 {
-    /// <summary>构造 chunkSize+2 光环快照。中心区从 <paramref name="center"/> 复制，外圈调用 <paramref name="sample"/>（世界坐标）。</summary>
+    /// <summary>构造 chunkSize+2 光环快照（自建数组返回；临时缓冲带宿主的调用方改用 <see cref="Fill{T}"/>）。</summary>
     public static T[] Pad<T>(
         in ChunkCoord chunk, int chunkSize, ReadOnlySpan<T> center, Func<int, int, int, T> sample)
+    {
+        int dim = chunkSize + 2;
+        var padded = new T[dim * dim * dim];
+        Fill(chunk, chunkSize, center, sample, padded);
+        return padded;
+    }
+
+    /// <summary>
+    /// 写入调用方提供的 <paramref name="destination"/>（长度 ≥ (chunkSize+2)³），语义与 <see cref="Pad{T}"/> 逐元素相同。
+    /// <para>供 scratch 池化调用方复用中间体：租约由调用方负责（同线程租、同线程还）。</para>
+    /// </summary>
+    public static void Fill<T>(
+        in ChunkCoord chunk, int chunkSize, ReadOnlySpan<T> center, Func<int, int, int, T> sample, Span<T> destination)
     {
         ArgumentNullException.ThrowIfNull(sample);
 
@@ -22,7 +35,9 @@ public static class ChunkPadding
             throw new ArgumentException($"中心载荷不足 chunkSize³：需要 {volume}，实际 {center.Length}", nameof(center));
 
         int dim = chunkSize + 2;
-        var padded = new T[dim * dim * dim];
+        int paddedVolume = dim * dim * dim;
+        if (destination.Length < paddedVolume)
+            throw new ArgumentException($"目标缓冲不足 (chunkSize+2)³：需要 {paddedVolume}，实际 {destination.Length}", nameof(destination));
 
         int ox = ChunkSpace.ChunkOrigin(chunk.X, chunkSize);
         int oy = ChunkSpace.ChunkOrigin(chunk.Y, chunkSize);
@@ -39,13 +54,11 @@ public static class ChunkPadding
                 {
                     int dst = row + x;
                     if (x > 0 && x <= chunkSize && y > 0 && y <= chunkSize && z > 0 && z <= chunkSize)
-                        padded[dst] = center[(x - 1) + chunkSize * ((y - 1) + chunkSize * (z - 1))];
+                        destination[dst] = center[(x - 1) + chunkSize * ((y - 1) + chunkSize * (z - 1))];
                     else
-                        padded[dst] = sample(ox + x - 1, wy, wz);
+                        destination[dst] = sample(ox + x - 1, wy, wz);
                 }
             }
         }
-
-        return padded;
     }
 }

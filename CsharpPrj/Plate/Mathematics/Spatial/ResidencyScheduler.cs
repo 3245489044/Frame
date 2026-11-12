@@ -48,7 +48,6 @@ public sealed class ResidencyPlan
     public IReadOnlyList<long> Leave { get; }
     public IReadOnlyList<ResidencyCandidate> Deferred { get; }
     public IReadOnlyList<ResidencyCandidate> Desired { get; }
-    public int ResidentBefore { get; }
     public int ResidentAfter => Keep.Count + Enter.Count;
 
     /// <summary>
@@ -72,7 +71,6 @@ public sealed class ResidencyPlan
         IReadOnlyList<ResidencyCandidate> keep,
         IReadOnlyList<long> leave,
         IReadOnlyList<ResidencyCandidate> deferred,
-        int residentBefore,
         IReadOnlySet<long>? visible,
         int protectedVisible)
     {
@@ -81,7 +79,6 @@ public sealed class ResidencyPlan
         Keep = keep;
         Leave = leave;
         Deferred = deferred;
-        ResidentBefore = residentBefore;
         Visible = visible;
         ProtectedVisible = protectedVisible;
     }
@@ -142,12 +139,6 @@ public static class ResidencyScheduler
     }
 
     private static readonly Comparison<ResidencyCandidate> ByDistanceThenKey = Compare;
-
-    private static readonly Comparison<ResidencyCandidate> EvictionOrder = (a, b) =>
-    {
-        int byDistance = b.Distance.CompareTo(a.Distance);
-        return byDistance != 0 ? byDistance : a.Key.CompareTo(b.Key);
-    };
 
     /// <summary>
     /// 退出滞回的量化余量（chunk 数）：进入用 <c>enterDistance</c>（可见性上限），退出用
@@ -351,7 +342,7 @@ public static class ResidencyScheduler
         keep.Sort(ByDistanceThenKey);
         leave.Sort(static (a, b) => a.CompareTo(b));
 
-        return new ResidencyPlan(desiredList, enter, keep, leave, deferred, residentMap.Count, visible, protectedVisible);
+        return new ResidencyPlan(desiredList, enter, keep, leave, deferred, visible, protectedVisible);
     }
 
     private static void Merge(Dictionary<long, float> map, long key, float distance)

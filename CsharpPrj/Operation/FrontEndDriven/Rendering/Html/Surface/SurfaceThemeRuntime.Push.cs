@@ -1,0 +1,418 @@
+#nullable enable
+
+using System;
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Plate.HtmlViewer;
+using UiBackend.Html;
+
+namespace FrontEndDriven.HtmlViewerBridge.Surface;
+
+public static partial class SurfaceThemeRuntime
+{
+    /// <summary>
+    /// 把主题 CSS 推给所有已渲染页面：与锚点同一条送达通道（<see cref="HtmlViewerLiveRegistry"/> + <c>ExecuteScriptAsync</c>），
+    /// 只替换页面内唯一主题 style 节点，不整页重载。
+    /// </summary>
+    /// <param name="resample">
+    /// true = 允许「签名未变也执行一次」：只用于内容写入后的重采样（DOM 增长不改 CSS 签名，
+    /// 否则回读永远停在装配前那一次 0）。脚本内按文本相等短路，不重复写 style。
+    /// </param>
+    private static void PushThemeToRenderedPages(bool resample = false)
+    {
+        var payload = _lastThemeCss;
+        if (payload.Length == 0) return;
+
+        // 同一份载荷的签名与注入脚本只算一次（原实现逐 viewer 重算哈希、重建 JS 串）。
+        var signature = ThemeSignature(payload);
+        var js = BuildThemePushScript(payload);
+        foreach (var viewer in HtmlViewerLiveRegistry.Snapshot())
+        {
+            try
+            {
+                if (viewer.IsDisposed || !viewer.IsHandleCreated) continue;
+                if (viewer.InvokeRequired)
+                {
+                    viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample)));
+                    continue;
+                }
+
+                PushThemeOneOnUi(viewer, signature, payload.Length, js, resample);
+            }
+            catch (Exception ex)
+            {
+                Observer.OnEvent(new SurfaceThemeFailedEvent(
+                    SurfaceThemeFailureStage.Push,
+                    ViewerLabel(viewer),
+                    ex.GetType().Name + ":" + ex.Message));
+            }
+        }
+    }
+
+    /// <summary>UI 线程上的单 viewer 推送：CSS 文本签名门闩 + 回读实际生效值（可观测，不只“代码里写了”）。</summary>
+    private static void PushThemeOneOnUi(HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false)
+    {
+        try
+        {
+            if (viewer.IsDisposed || !viewer.IsHandleCreated) return;
+            if (payloadBytes == 0) return;
+
+            if (!resample
+                && _pushedTheme.TryGetValue(viewer.InstanceId, out var pushed)
+                && string.Equals(pushed, signature, StringComparison.Ordinal))
+            {
+                return; // 主题未变：不碰 DOM（内容写入后的重采样走 resample=true）
+            }
+
+            _pushedTheme[viewer.InstanceId] = signature;
+            _ = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample);
+        }
+        catch (Exception ex)
+        {
+            _pushedTheme.TryRemove(viewer.InstanceId, out _);
+            Observer.OnEvent(new SurfaceThemeFailedEvent(
+                resample ? SurfaceThemeFailureStage.Resample : SurfaceThemeFailureStage.Push,
+                resample ? null : ViewerLabel(viewer),
+                resample ? ex.GetType().Name + ":" + ex.Message : ex.GetType().Name + ":" + ex.Message));
+        }
+    }
+
+    /// <summary>主题注入脚本（同一份载荷 → 同一段脚本；逐 viewer 只重放，不重建）。</summary>
+    private static string BuildThemePushScript(string payload)
+    {
+        return "(()=>{const id='" + LiveThemeStyleId + "';"
+            + "let el=document.getElementById(id);"
+            + "if(!el){el=document.createElement('style');el.id=id;"
+            + "(document.head||document.documentElement).appendChild(el);}"
+            + "const css=" + System.Text.Json.JsonSerializer.Serialize(payload) + ";"
+            // 文本相等即短路；**不等时会把同一份内容重写一次**（等价内容，但浏览器会重解析该样式表）。
+            // 所以装后重采样只保证「内容不变时不重解析」，不是零成本只读。
+            + "if(el.textContent!==css)el.textContent=css;"
+            + "const cs=getComputedStyle(document.documentElement);"
+            + "const m=document.querySelector('[class*=\"material-\"]');"
+            // 适用性分流（判据分母）：本页是否经容器壳。
+            //   普通文档（日志页/输出框）不经壳 ⇒ 无槽、无材质类，记为 null + applicable=false，**不进分母**。
+            //   绝不能记成 0：0 等于「该落位却没落位」，与「本就不适用」必须一眼可分。
+            //   运行时证据 = 壳宿主节点 .view-host（容器壳渲染器的唯一产物）。
+            + "const applicable=!!document.querySelector('.view-host');"
+            // 判据 = 「DOM 里能查到对应规则」而不是元素计数：先数载荷里落地的材质规则（materialRules），
+            // 再数其中「确实命中了 DOM 元素」的条数（materialRuleHits）。
+            //   materialRules=0            ⇒ 推下去时就是空的（投影侧无材质规则）
+            //   materialRules>0 && hits=0  ⇒ 有数据但 DOM 没落位（渲染器未给元素挂类）
+            //   hits>0                     ⇒ 真实消费（附首条命中选择器作证据）
+            + "let materialRules=0,materialRuleHits=0,materialSample='';"
+            + "try{const rules=(el.sheet&&el.sheet.cssRules)?el.sheet.cssRules:[];"
+            + "for(let i=0;i<rules.length;i++){const sel=rules[i].selectorText||'';"
+            + "if(sel.indexOf('.material-')<0)continue;let counted=false;"
+            + "const parts=sel.split(',');"
+            + "for(let k=0;k<parts.length;k++){const one=parts[k].trim();"
+            + "if(one.indexOf('.material-')<0)continue;"
+            + "if(!counted){materialRules++;counted=true;}"
+            + "try{if(document.querySelector(one)){materialRuleHits++;"
+            + "if(!materialSample)materialSample=one.slice(0,80);break;}}catch(e){}}}}"
+            + "catch(e){materialSample='sheet-unreadable:'+e.name;}"
+            + "return JSON.stringify({len:el.textContent.length,"
+            + "tint:cs.getPropertyValue('--sl-tint').trim(),"
+            + "angle:cs.getPropertyValue('--sl-angle').trim(),"
+            + "irid:cs.getPropertyValue('--sl-irid-angle').trim(),"
+            + "applicable:applicable,"
+            + "applicableBasis:'dom-view-host',"
+            + "materialRules:applicable?materialRules:null,"
+            + "materialRuleHits:applicable?materialRuleHits:null,"
+            + "materialSample:applicable?materialSample:'n/a',"
+            + "materials:document.querySelectorAll('[class*=\"material-\"]').length,"
+            // 口径声明：materials 数的是「DOM 中带 material-* 类的元素个数」，
+            // 不是声明面材质定义数（那是 glass_injected.declaredMaterials）。二者数量级不同，禁止互相校验。
+            // 第二条身份通道（属性通道）：DOM 中带 data-surface 语义槽的元素数。
+            + "materialSurfaces:document.querySelectorAll('[data-surface]').length,"
+            + "materialsScope:'dom-material-rule-hits',"
+            + "materialBg:m?getComputedStyle(m).backgroundImage.slice(0,120):''});})()";
+    }
+
+    private static async Task PushThemeAsync(
+        HtmlViewer viewer, string label, string signature, int bytes, string js, bool resample = false)
+    {
+        try
+        {
+            var page = await ((IHtmlChannel)viewer).ExecuteScriptAsync(js).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(page) || page == "null")
+            {
+                throw new InvalidOperationException("empty-execute-result");
+            }
+
+            // 同值重推（整页重写后）不再落事件：日志页自身重写 → 推送事件 → 再重写会形成自激刷新。
+            // 但「材质判据值发生变化」必须落事件——首帧推送常发生在页面装配前（恒 0），
+            // 装配完成后的重推若被同签名吞掉，就永远只有那条 0 的读数。
+            var materials = MaterialElementsOf(page);
+            var applicable = ReadBool(page, "\"applicable\":") ?? true;
+            // 判据三元组（推送与重采样同口径）：不适用页由宿主映射为 "n/a"（不是 0，也不是空串）；
+            // 适用但缺字段 ⇒ null（未知，不进命中率分母）。
+            var readback = new SurfaceThemeReadback(
+                applicable,
+                applicable ? ReadIntOrNull(page, "\"materialRules\":") : null,
+                applicable ? ReadIntOrNull(page, "\"materialRuleHits\":") : null,
+                applicable ? ReadString(page, "\"materialSample\":\"") : string.Empty);
+
+            var changedSinceLogged = !_loggedTheme.TryGetValue(viewer.InstanceId, out var logged)
+                || !string.Equals(logged, signature, StringComparison.Ordinal)
+                || !_loggedMaterials.TryGetValue(viewer.InstanceId, out var loggedMaterials)
+                || loggedMaterials != materials;
+            if (changedSinceLogged)
+            {
+                _loggedTheme[viewer.InstanceId] = signature;
+                _loggedMaterials[viewer.InstanceId] = materials;
+                Observer.OnEvent(new SurfaceThemePushedEvent(label, signature, bytes, readback));
+            }
+
+            // 装后重采样：无论判据是否变化都落一条（专用事件；借用推送失败会把良性采样错过算成推送失败）。
+            if (resample)
+            {
+                Observer.OnEvent(new SurfaceThemeResampledEvent(readback));
+            }
+
+            // 只有「适用且仍为 0」才值得补采样：可能是采样早于装配（区域补丁不走 SetHtmlAsync、
+            // 不触发 ContentWritten，首拍之后没有第二次读数）。不适用页不再排表。
+            if (applicable && materials <= 0) ScheduleResampleOnce(viewer);
+            else _resampleArmed.TryRemove(viewer.InstanceId, out _);
+        }
+        catch (Exception ex)
+        {
+            _pushedTheme.TryRemove(viewer.InstanceId, out _);
+            // 采样错过走专用阶段：不混入推送失败，否则失败统计会把良性错过计成推送失败。
+            Observer.OnEvent(new SurfaceThemeFailedEvent(
+                resample ? SurfaceThemeFailureStage.Resample : SurfaceThemeFailureStage.Push,
+                resample ? null : label,
+                ex.GetType().Name + ":" + ex.Message));
+            // 切档瞬间推送常命中页面导航（empty-execute-result）——自驱动有界重推，
+            // 不再等页面 30s 兜底轮询才生效。
+            RetryVisualPush();
+        }
+    }
+
+    /// <summary>
+    /// 首拍判据为 0 时补一次「装后读数」：区域补丁不触发 <see cref="HtmlViewerLiveRegistry.ContentWritten"/>，
+    /// 页面长出来之后没有第二次采样机会。
+    /// <para>生命周期：定时器逐实例登记；viewer <c>Disposed</c> 时停表 + 解绑 + 落失败事件（错过不静默）。</para>
+    /// </summary>
+    private static void ScheduleResampleOnce(HtmlViewer viewer)
+    {
+        var id = viewer.InstanceId;
+        if (!_resampleArmed.TryAdd(id, 0)) return;
+        try
+        {
+            if (viewer.IsDisposed || !viewer.IsHandleCreated)
+            {
+                AbortResample(viewer, "viewer-not-alive");
+                return;
+            }
+
+            // 实例关闭即撤表：不留「已关闭的 viewer 到点回写」窗口。
+            viewer.Disposed += (_, _) => AbortResample(viewer, "viewer-disposed");
+
+            // Timer 必须建在有消息泵的线程上：统一封送到 UI 线程再建表（本方法可能在 await 之后）。
+            viewer.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    if (viewer.IsDisposed) { AbortResample(viewer, "viewer-disposed-before-arm"); return; }
+
+                    var timer = new System.Windows.Forms.Timer { Interval = ResampleDelayMs };
+                    timer.Tick += (_, _) =>
+                    {
+                        timer.Stop();
+                        timer.Dispose();
+                        _resampleTimers.TryRemove(id, out _);
+                        if (viewer.IsDisposed)
+                        {
+                            AbortResample(viewer, "viewer-disposed-before-sample");
+                            return;
+                        }
+
+                        PushThemeToRenderedPages(resample: true);
+                        _resampleDone[id] = 0;
+                    };
+
+                    // 登记失败（已被撤表/替换）⇒ 立即释放，不启动。
+                    if (!_resampleArmed.ContainsKey(id)) { timer.Dispose(); return; }
+                    _resampleTimers[id] = timer;
+                    timer.Start();
+                }
+                catch (Exception ex)
+                {
+                    AbortResample(viewer, "timer-failed:" + ex.GetType().Name + ":" + ex.Message);
+                }
+            }));
+        }
+        catch (Exception ex)
+        {
+            AbortResample(viewer, "begininvoke-failed:" + ex.GetType().Name + ":" + ex.Message);
+        }
+    }
+
+    /// <summary>撤销该实例的重采样：停表、解绑、落失败事件。
+    /// <para>已完成过采样的实例关闭时只清理、不再报错（避免把正常关闭当成错过）。</para></summary>
+    private static void AbortResample(HtmlViewer viewer, string reason)
+    {
+        var id = viewer.InstanceId;
+        var wasArmed = _resampleArmed.TryRemove(id, out _);
+        var hadTimer = _resampleTimers.TryRemove(id, out var timer);
+        timer?.Stop();
+        timer?.Dispose();
+
+        var sampled = _resampleDone.TryRemove(id, out _);
+        if (!wasArmed && !hadTimer) return; // 已撤过表：不重复报
+        if (sampled) return;                // 本实例已采到：关闭不算错过
+
+        Observer.OnEvent(new SurfaceThemeFailedEvent(SurfaceThemeFailureStage.Resample, null, reason));
+    }
+
+    /// <summary>
+    /// 从回读 JSON 取材质判据值：优先 <c>materialRuleHits</c>（DOM 中命中的材质规则数 = 判据主口径），
+    /// 旧回读无该字段时回退 <c>materials</c>（元素计数）；<c>applicable=false</c> ⇒ <see cref="MaterialNotApplicable"/>；
+    /// 都取不到 ⇒ -1。
+    /// <para>只认字符串键，不会误取 <c>declaredMaterials</c>。</para>
+    /// </summary>
+    private static int MaterialElementsOf(string readback)
+    {
+        // 不经容器壳的文档不参与判据分母。
+        if (ReadBool(readback, "\"applicable\":") == false) return MaterialNotApplicable;
+        var hits = ReadInt(readback, "\"materialRuleHits\":");
+        return hits < 0 ? ReadInt(readback, "\"materials\":") : hits;
+    }
+
+    private static bool? ReadBool(string readback, string marker)
+    {
+        var at = readback.IndexOf(marker, StringComparison.Ordinal);
+        if (at < 0) return null;
+        var span = readback.AsSpan(at + marker.Length);
+        return span.StartsWith("true", StringComparison.Ordinal) ? true
+            : span.StartsWith("false", StringComparison.Ordinal) ? false
+            : null;
+    }
+
+    /// <summary>取整数字段；缺失/非数字（含 JSON <c>null</c>）⇒ null。用于区分「不适用」与「0」。</summary>
+    private static int? ReadIntOrNull(string readback, string marker)
+    {
+        var value = ReadInt(readback, marker);
+        return value < 0 ? null : value;
+    }
+
+    /// <summary>取字符串字段（marker 到下一个引号）；缺失 ⇒ 空串。</summary>
+    private static string ReadString(string readback, string marker)
+    {
+        var at = readback.IndexOf(marker, StringComparison.Ordinal);
+        if (at < 0) return string.Empty;
+        var start = at + marker.Length;
+        var end = readback.IndexOf('"', start);
+        return end > start ? readback.Substring(start, end - start) : string.Empty;
+    }
+
+    private static int ReadInt(string readback, string marker)
+    {
+        var at = readback.IndexOf(marker, StringComparison.Ordinal);
+        if (at < 0) return -1;
+        var start = at + marker.Length;
+        var end = start;
+        while (end < readback.Length && readback[end] >= '0' && readback[end] <= '9') end++;
+        return end > start && int.TryParse(readback.AsSpan(start, end - start), out var value) ? value : -1;
+    }
+
+    /// <summary>主题文本签名（同值不重推）；只用于门闩与事件关联。</summary>
+    private static string ThemeSignature(string css)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(css));
+        return Convert.ToHexString(hash).Substring(0, 16).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// 主题推送命中瞬态（页面导航中 <c>ExecuteScriptAsync</c> 返回空 / 抛）时起一次性有界重推。
+    /// <para>
+    /// 根因：页面兜底轮询周期是数十秒级；切档后的立即推送失败，就只能等下一轮兜底轮询才更新。
+    /// 这里不依赖外部节拍，按短周期自驱重推，直到全部存活页都落地当前主题；耗尽则落耗尽事件（不静默）。
+    /// </para>
+    /// </summary>
+    private static void RetryVisualPush()
+    {
+        if (!ThemePushPending()) return;
+        if (Interlocked.CompareExchange(ref _pushRetryStarted, 1, 0) == 1) return;
+
+        var viewer = (System.Windows.Forms.Control?)null;
+        try
+        {
+            viewer = Host.ResolveViewer(Host.PrimaryViewerName);
+        }
+        catch (Exception)
+        {
+            viewer = null;
+        }
+
+        if (viewer is null || viewer.IsDisposed || !viewer.IsHandleCreated)
+        {
+            Interlocked.Exchange(ref _pushRetryStarted, 0);
+            return;
+        }
+
+        try
+        {
+            viewer.BeginInvoke(new Action(ArmPushRetry));
+        }
+        catch (Exception)
+        {
+            Interlocked.Exchange(ref _pushRetryStarted, 0);
+        }
+    }
+
+    /// <summary>在 UI 线程上建一次性补推定时器；全部落地或预算耗尽即自行停表。</summary>
+    private static void ArmPushRetry()
+    {
+        var timer = new System.Windows.Forms.Timer { Interval = PushRetryIntervalMs };
+        timer.Tick += (_, _) =>
+        {
+            if (!ThemePushPending())
+            {
+                timer.Stop();
+                timer.Dispose();
+                Observer.OnEvent(new SurfaceThemeRetryEvent(
+                    SurfaceThemeRetryOutcome.Settled, Volatile.Read(ref _pushRetryAttempts), PushRetryIntervalMs));
+                Interlocked.Exchange(ref _pushRetryStarted, 0);
+                Interlocked.Exchange(ref _pushRetryAttempts, 0);
+                return;
+            }
+
+            if (Interlocked.Increment(ref _pushRetryAttempts) > PushRetryLimit)
+            {
+                timer.Stop();
+                timer.Dispose();
+                Observer.OnEvent(new SurfaceThemeRetryEvent(
+                    SurfaceThemeRetryOutcome.Exhausted, PushRetryLimit, PushRetryIntervalMs));
+                Interlocked.Exchange(ref _pushRetryStarted, 0);
+                Interlocked.Exchange(ref _pushRetryAttempts, 0);
+                return;
+            }
+
+            PushThemeToRenderedPages();
+        };
+        timer.Start();
+    }
+
+    /// <summary>重推停止判据：是否仍有存活页未落地当前主题。</summary>
+    private static bool ThemePushPending()
+    {
+        if (_lastThemeCss.Length == 0) return false;
+        var signature = ThemeSignature(_lastThemeCss);
+        foreach (var viewer in HtmlViewerLiveRegistry.Snapshot())
+        {
+            if (viewer.IsDisposed || !viewer.IsHandleCreated) continue;
+            if (!_pushedTheme.TryGetValue(viewer.InstanceId, out var pushed)
+                || !string.Equals(pushed, signature, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

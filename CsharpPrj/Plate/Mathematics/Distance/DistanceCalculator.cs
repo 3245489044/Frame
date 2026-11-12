@@ -11,7 +11,7 @@ namespace MathematicalAlgorithms
         public static double EuclideanDistance(double[] point1, double[] point2)
         {
             ValidateArrays(point1, point2);
-            return MathematicalAlgorithms.VectorMath.EuclideanDistance(point1, point2);
+            return EuclideanDistanceCalculator.Distance(point1, point2);
         }
 
         public static double ManhattanDistance(double[] point1, double[] point2)
@@ -24,19 +24,7 @@ namespace MathematicalAlgorithms
         {
             ValidateArrays(vector1, vector2);
 
-            double dotProduct = 0;
-            double norm1 = 0;
-            double norm2 = 0;
-
-            for (int i = 0; i < vector1.Length; i++)
-            {
-                dotProduct += vector1[i] * vector2[i];
-                norm1 += vector1[i] * vector1[i];
-                norm2 += vector2[i] * vector2[i];
-            }
-
-            norm1 = Math.Sqrt(norm1);
-            norm2 = Math.Sqrt(norm2);
+            var (dotProduct, norm1, norm2) = CosineDistanceCalculator.CosineCore(vector1, vector2);
 
             if (norm1 < MathConstants.EPSILON || norm2 < MathConstants.EPSILON)
                 return 0;
@@ -49,6 +37,7 @@ namespace MathematicalAlgorithms
             return 1.0 - CosineSimilarity(vector1, vector2);
         }
 
+        /// <summary>Jaccard 相似度；双空集返回 1.0（两集合完全相同），由此 <see cref="JaccardDistance{T}"/> 双空集为 0。</summary>
         public static double JaccardSimilarity<T>(HashSet<T> set1, HashSet<T> set2)
         {
             if (set1 == null || set2 == null)

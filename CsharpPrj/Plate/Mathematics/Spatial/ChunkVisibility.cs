@@ -341,8 +341,8 @@ public sealed class ChunkVisibilityScratch
 /// <para>候选<b>计数</b>口径（2026-11-12 起）：只统计「列级视锥通过 × 内容段集合」解析出的块数，
 /// 因此与朝向有关；视锥外的列不再做高度查询，也不再计入候选数。逐列顺序是中心→外环，
 /// 配额填满后，平面距离超过 <c>farthestKept</c> 的列会在高度查询与逐块判定之前被剪掉。</para>
-/// <para>列级求交按 6 个半空间的「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="TryColumnRange"/>，O(1)），
-/// 再与各段各夹一次（段数 1–4），区间外的块必然通不过 <see cref="Frustum.Intersects"/>，无需访问。</para>
+/// <para>列级求交按 6 个半空间的「最大支撑 ≥ D」解出 Y 上的单侧界（<see cref="FrustumColumnRange"/>，O(1)），
+/// 再与各段各夹一次（段数 1–4），区间外的块必然通不过 <see cref="Frustum.Intersects(in Aabb)"/>，无需访问。</para>
 /// <para>近→远不再「全量排序后截断」：几何通过项写入复用缓冲后交给 <see cref="DistanceTopKSelector"/>
 /// 做有界 Top-K（4096 桶直方图 + 边界桶排序），结果与全排序取前 K 逐项一致。</para>
 /// <para>诊断集合按需采集（<c>captureDiagnostics</c>）：热路径只计数量，不分配候选/几何通过坐标表；
@@ -656,10 +656,8 @@ public static class ChunkVisibility
         float farthestKept = float.PositiveInfinity;
         float maxPlanarOfKept = 0f;
 
-        // 半空间与列无关：每次 Plan 只导出一次，列级求交复用（避免逐列 stackalloc + 拷贝）。
-        Span<Frustum.HalfSpace> planes = stackalloc Frustum.HalfSpace[6];
-        frustum.CopyHalfSpaces(planes);
-
+        // 半空间与列无关：列界求解读的是视锥自身的 6 个平面（<see cref="Frustum.TryConservativeColumnRange"/>），
+        // 这里不再导出第二份平面数组。
         // 列遍历序：按平面距离严格升序（见 ChunkVisibilityScratch.EnsureColumnOrder）。
         // 近列先入录取集，配额填满时 farthestKept 才是「第 K 项的界」；
         // 旧的「从 (-h,-h) 起逐行扫描」会让首列把 farthestKept 播成窗对角（≈√2·h·chunkSize），
@@ -765,11 +763,11 @@ public static class ChunkVisibility
             int maxX = minX + chunkSize - 1;
             int maxZ = minZ + chunkSize - 1;
 
-            // 列级视锥剔除前置：TryColumnRange 只依赖半空间与 XZ footprint，不需要高度带。
+            // 列级视锥剔除前置：列界只看半空间与 XZ footprint，不需要高度带。
             // 先剪视锥外的列，再对留下的列做高度查询（旧顺序让视锥外列白付一次查询）。
             frustumClock.Begin();
-            bool columnIntersects = TryColumnRange(
-                planes, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop);
+            bool columnIntersects = FrustumColumnRange.TryRange(
+                frustum, minX, maxX, minZ, maxZ, chunkSize, out int rangeBottom, out int rangeTop);
             frustumClock.End();
 
             bool hasBands = false;
@@ -875,14 +873,9 @@ public static class ChunkVisibility
                             if (quotaFilled && planarDistance > farthestKept)
                                 continue;
 
-                            if (!frustum.Intersects(chunkBounds))
+                            if (!frustum.Intersects(chunkBounds, out var center))
                                 continue;
                             geometryPassed++;
-
-                            var center = new Vec3(
-                                (chunkBounds.MinX + chunkBounds.MaxX) * 0.5f,
-                                (chunkBounds.MinY + chunkBounds.MaxY) * 0.5f,
-                                (chunkBounds.MinZ + chunkBounds.MaxZ) * 0.5f);
 
                             float distance = frustum.DistanceTo(center);
                             if (distance > options.MaxDistance)
@@ -1013,52 +1006,6 @@ public static class ChunkVisibility
             ResolvedColumns: resolvedColumns);
         return snapshot;
     }
-
-    /// <summary>
-    /// 一列内可能通过 <see cref="Frustum.Intersects"/> 的竖直块区间（含两端各一个区块余量）。
-    /// <para>逐块判据是 6 个半空间的「最大支撑 ≥ D」；footprint 的 x/z 支撑与 Y 无关，
-    /// 于是每个平面把 Y 约束成单侧界（n.y &gt; 0 给下界、n.y &lt; 0 给上界），求交即区间。</para>
-    /// <para>用 double 累加支撑：列在 Y 上可跨上千厘米，「中心 + 半径」会在大坐标下尾数抵消。</para>
-    /// <para>返回 false 表示整列没有任何块能通过；返回 true 时区间只保证覆盖、不保证精确。</para>
-    /// </summary>
-    private static bool TryColumnRange(
-        Span<Frustum.HalfSpace> planes, int minX, int maxX, int minZ, int maxZ, int chunkSize,
-        out int bottom, out int top)
-    {
-        // 统一以「块底 y」为变量：n.y > 0 时块顶才是真正的约束面，
-        // 用块底给出的下界更严，但两端各放宽一个区块即可覆盖（块高差 S-1 < S）。
-        double lo = double.NegativeInfinity;
-        double hi = double.PositiveInfinity;
-        foreach (ref readonly var plane in planes)
-        {
-            double nx = plane.Normal.X, ny = plane.Normal.Y, nz = plane.Normal.Z;
-            // 与 Intersects 同口径：整数端点外扩半个体素。
-            double support = Math.Max(nx * (minX - 0.5), nx * (maxX + 0.5))
-                           + Math.Max(nz * (minZ - 0.5), nz * (maxZ + 0.5));
-            double rhs = plane.D - support;
-
-            if (Math.Abs(ny) < 1e-9)
-            {
-                if (rhs > 0)
-                {
-                    bottom = top = 0;
-                    return false; // 与 Y 无关：整列在这一侧之外
-                }
-                continue;
-            }
-
-            if (ny > 0) lo = Math.Max(lo, rhs / ny - 0.5);
-            else hi = Math.Min(hi, rhs / ny + 0.5);
-        }
-
-        bottom = BlockOf(lo - chunkSize, chunkSize);
-        top = BlockOf(hi, chunkSize);
-        return true;
-    }
-
-    /// <summary>世界 Y → 区块下标；先夹到可表示范围，±1e9 等价于「无界」。</summary>
-    private static int BlockOf(double y, int chunkSize) =>
-        ChunkSpace.ChunkIndex(ChunkSpace.ToVoxel((float)Math.Clamp(y, -1e9, 1e9)), chunkSize);
 
     private static Aabb Union(in Aabb a, in Aabb b) => new(
         Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),

@@ -184,7 +184,6 @@
         'unregistered:LoopConfigHotReload_invalid_loop_scope'
         'unregistered:MainForm_restore_bounds'
         'unregistered:MainForm_restore_bounds_skipped'
-        'unregistered:MountProvenance_derive_product_undeclared'
         'unregistered:ObservabilityFrameShaping_load_failed'
         'unregistered:ObservabilityFrameShaping_unavailable'
         'unregistered:ObservabilityMessageSource_failed'

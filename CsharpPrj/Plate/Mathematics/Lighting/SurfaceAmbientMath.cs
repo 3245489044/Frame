@@ -26,29 +26,58 @@ public static class SurfaceAmbientMath
 {
     public const float FamilyHueBase = 190f;
     public const float FamilySpan = 40f;
-    public const float DecorChroma = 3f;
+    public const float DecorChroma = Color.ColorScience.DecorChroma;
     public const float DefaultHueBudget = 150f;
     public const float EdgeAlpha = 255f;
+
+    /// <summary>径向光关闭阈值（照度 0..1）：低于此值不画、覆盖率恒 0。</summary>
+    public const float MinRadialShade = 0.02f;
+
+    /// <summary>径向光最小半径（设备像素）：声明半径退化时仍保留可见核心。</summary>
+    public const float MinRadialRadiusPx = 8f;
+
+    /// <summary>径向光焦点比例：中心纯色区半径 = 半径 × 此值，之外线性衰减到 0。</summary>
+    public const float RadialFocusRatio = 0.12f;
 
     public static float HueBudget(float declared) => declared > 0f ? declared : DefaultHueBudget;
 
     public static float ShapePhase(in AmbientLightSample light) => light.Phase;
 
-    /// <summary>径向光在该点的合成白量（0..1；焦点 0.12 + 线性衰减）。</summary>
+    /// <summary>
+    /// 径向光几何与照度（**唯一定义**）：中心 = 页面尺寸 × 归一化光斑；半径 = max(8, 声明半径 × scale)。
+    /// <para>返回 true 表示照度高于 <see cref="MinRadialShade"/>；几何与阈值只此一处，
+    /// <c>SurfaceAmbientLayoutMath.RadialGlow</c>（量化峰值）与 <see cref="RadialCoverage"/>（逐像素）共用。</para>
+    /// </summary>
+    internal static bool ResolveRadialSpot(
+        int width, int height, float radialRadius, float scale,
+        float shade, float spotX, float spotY,
+        out float centerX, out float centerY, out float radius, out float lit)
+    {
+        centerX = width * spotX;
+        centerY = height * spotY;
+        radius = Math.Max(MinRadialRadiusPx, radialRadius * scale);
+        lit = Math.Clamp(shade, 0f, 1f);
+        return lit > MinRadialShade;
+    }
+
+    /// <summary>
+    /// 径向光在该点的合成白量（0..1；焦点内 = 1，焦点到半径线性衰减）。
+    /// <para>几何/阈值与绘制侧的 <c>SurfaceAmbientLayoutMath.RadialGlow</c> 同一份；本函数只补逐像素衰减，
+    /// 不做 8bit 量化（量化属绘制侧出口）。</para>
+    /// </summary>
     public static float RadialCoverage(
         float radialAlpha, float radialRadius,
         float x, float y, int width, int height, float scale,
         in AmbientLightSample light)
     {
         if (radialAlpha <= 0f || radialRadius <= 0f) return 0f;
-        var shade = Math.Clamp(light.Shade, 0f, 1f);
-        if (shade <= 0.02f) return 0f;
-        var radius = Math.Max(8f, radialRadius * scale);
-        var dx = x - width * light.SpotX;
-        var dy = y - height * light.SpotY;
+        if (!ResolveRadialSpot(width, height, radialRadius, scale, light.Shade, light.SpotX, light.SpotY,
+                out var centerX, out var centerY, out var radius, out var shade)) return 0f;
+        var dx = x - centerX;
+        var dy = y - centerY;
         var distance = Math.Sqrt(dx * dx + dy * dy);
         if (distance >= radius) return 0f;
-        var focus = radius * 0.12f;
+        var focus = radius * RadialFocusRatio;
         var falloff = distance <= focus ? 1.0 : 1.0 - (distance - focus) / (radius - focus);
         return (float)(radialAlpha * shade * falloff);
     }

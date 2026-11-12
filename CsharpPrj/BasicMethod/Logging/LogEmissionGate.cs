@@ -22,9 +22,16 @@ public static class LogEmissionGate
     private static readonly object Gate = new();
     private static readonly Dictionary<string, WindowState> States = new(StringComparer.Ordinal);
     private static long _suppressedTotal;
+    private static long _capacityClears;
 
     /// <summary>累计被本闸抑制的发射次数（诊断口径：应为 0 增长的部分可被显式观测）。</summary>
     public static long SuppressedTotal => Interlocked.Read(ref _suppressedTotal);
+
+    /// <summary>
+    /// 因受控桶达上限而整表清空的次数（判据：正常负载下 = 0）。
+    /// 清空只重置窗口起点，不丢事件；但清空次数非 0 说明 key 空间无界（多半是把 bounds/时间戳放进了 key）。
+    /// </summary>
+    public static long CapacityClears => Interlocked.Read(ref _capacityClears);
 
     /// <summary>窗口内是否允许发射（固定窗口：首条开启窗口，窗口到期重置）。</summary>
     /// <param name="key">受控键（建议 <c>{msgId}|{scope}|{subject}</c>；禁把时间戳/bounds 等易变值放进 key）。</param>
@@ -59,6 +66,7 @@ public static class LogEmissionGate
             if (States.Count >= Capacity)
             {
                 States.Clear();
+                Interlocked.Increment(ref _capacityClears);
             }
 
             States[key] = new WindowState { WindowStart = now, Emitted = 1 };
@@ -87,6 +95,7 @@ public static class LogEmissionGate
             States.Clear();
         }
         Interlocked.Exchange(ref _suppressedTotal, 0);
+        Interlocked.Exchange(ref _capacityClears, 0);
     }
 
     private sealed class WindowState

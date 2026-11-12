@@ -58,37 +58,6 @@ namespace MathematicalAlgorithms
             return matrix;
         }
 
-        public static double[,] ComputeSimilarityMatrix(
-            List<double[]> features,
-            double sigma = 1.0,
-            ClusteringComputationConfig config = null)
-        {
-            int n = features.Count;
-            var matrix = new double[n, n];
-            config ??= ClusteringComputationConfig.Default;
-
-            for (int i = 0; i < n; i++)
-                matrix[i, i] = 1.0;
-
-            var loopConfig = CreateLoopConfig(config);
-            _loopEngine.ExecuteInPlaceSync(
-                (Features: features, Matrix: matrix, Sigma: sigma),
-                (ctx, i, j) =>
-                {
-                    if (j > i)
-                    {
-                        double dist = EuclideanDistance(ctx.Features[i], ctx.Features[j]);
-                        double sim = Math.Exp(-dist * dist / (2.0 * ctx.Sigma * ctx.Sigma));
-                        ctx.Matrix[i, j] = sim;
-                        ctx.Matrix[j, i] = sim;
-                    }
-                },
-                new LoopShape(n, n),
-                loopConfig);
-
-            return matrix;
-        }
-
         public static double[,] ComputeNegativeDistanceMatrix(
             List<double[]> features,
             ClusteringComputationConfig config = null)
@@ -214,36 +183,6 @@ namespace MathematicalAlgorithms
             return false;
         }
 
-        public static bool AssignClustersEuclidean(
-            List<double[]> data,
-            int[] labels,
-            double[][] centroids)
-        {
-            bool changed = false;
-            for (int i = 0; i < data.Count; i++)
-            {
-                int bestCluster = 0;
-                double bestDist = double.MaxValue;
-
-                for (int k = 0; k < centroids.Length; k++)
-                {
-                    double dist = EuclideanDistance(data[i], centroids[k]);
-                    if (dist < bestDist)
-                    {
-                        bestDist = dist;
-                        bestCluster = k;
-                    }
-                }
-
-                if (labels[i] != bestCluster)
-                {
-                    labels[i] = bestCluster;
-                    changed = true;
-                }
-            }
-            return changed;
-        }
-
         public static double[][] UpdateCentroids(
             List<double[]> features,
             int[] assignments,
@@ -321,17 +260,6 @@ namespace MathematicalAlgorithms
             cluster.Radius = cluster.MaxDistance;
             cluster.Diameter = cluster.AverageDistance * 2;
             cluster.Density = cluster.FeatureVectors.Count / (1 + cluster.AverageDistance);
-        }
-
-        public static List<Cluster<T>> FinalizeClusters<T>(List<Cluster<T>> clusters)
-        {
-            foreach (var cluster in clusters)
-            {
-                if (cluster.FeatureVectors.Count > 0)
-                    cluster.Centroid = VectorOperations.CalculateCentroid(cluster.FeatureVectors);
-            }
-
-            return clusters.Where(c => c.FeatureVectors.Count > 0).ToList();
         }
 
         #endregion

@@ -270,7 +270,7 @@
       "msgId": "SurfaceThemeBinding_resampled",
       "owner": "Projects/Plug/Agent（Agent.Ui SurfaceThemeBinding）",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[表面] 主题重采样完成 — applicable={applicable}, materialRules={materialRules}, materialRuleHits={materialRuleHits}, materialSample={materialSample}",
       "placeholders": ["applicable", "materialRuleHits", "materialRules", "materialSample"],
       "triggers": ["SurfaceThemeBinding.PushThemeOneOnUi（resample=true 且推送成功后的装后重采样）"],
@@ -345,6 +345,20 @@
       "triggers": ["UiDispatcherCore.WarnSlowDispatch（到点只记一次并继续等待）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "E3 语义：无响应告警阈值，不是硬超时；失败上界挂宿主生命周期（Disposed）。"
+    },
+    {
+      "domain": "投影期基准漂移",
+      "batch": "2026-11-12 日志收拢-B2",
+      "channel": "msgId",
+      "msgId": "LayoutSubsystem_basis_drift_in_reflow",
+      "owner": "Operation/FrontEndDriven（LayoutSubsystem）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "投影期基准漂移（本轮使用的基准 ≠ 落定基准，已补排下一轮）— scope={scope}, used={used}, settled={settled}, updated={updated}",
+      "placeholders": ["scope", "settled", "updated", "used"],
+      "triggers": ["LayoutSubsystem.Reflow（投影结束后的宿主几何与本轮实际使用基准不一致时；与 LayoutSubsystem_geometry_deferred_next_round 同源成对出现）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有未登记（L3 欠账）补登记：判据是「本轮基准 ≠ 落定基准」，解释几何漂移为何补排下一轮；占位符集合即调用点载荷，改集合须新开 msgId。"
     }
   ]
 }

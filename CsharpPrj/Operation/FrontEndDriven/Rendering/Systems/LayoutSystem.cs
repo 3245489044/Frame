@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Common.Diagnostics;
 using ECS.Bridge;
 using ECS.Core;
 using TConfig.ECS.Components;
@@ -453,15 +454,6 @@ public class LayoutSystem
         return scans;
     }
 
-    /// <summary>
-    /// 行带级溢出上报去重：key = 父实体 → 当前仍在溢出的带签名集合。
-    /// 同一带（成员集合/位置/亏空不变）只上报一次；亏空消失或形态变化后再次溢出会重新上报。
-    /// </summary>
-    private readonly Dictionary<Entity, HashSet<string>> _reportedBandOverflow = new();
-
-    /// <summary>分割面板内容最小宽不足的上报去重：同一实体同一亏空签名只上报一次。</summary>
-    private readonly Dictionary<Entity, string> _reportedSplitterUnderflow = new();
-
     /// <summary>测试缝：最近一次分割面板内容最小宽校验结论（含数值与 verdict）。</summary>
     internal SplitterContentFit? LastSplitterFit { get; private set; }
 
@@ -491,7 +483,6 @@ public class LayoutSystem
         {
             LastBandParentWidth = 0;
             LastBandOverflowCount = 0;
-            _reportedBandOverflow.Remove(parent);
             foreach (var sibling in siblings)
             {
                 if (_entityManager.HasComponent<LayoutAllocationComponent>(sibling))
@@ -566,38 +557,23 @@ public class LayoutSystem
             return;
         }
 
-        var overflowBands = new HashSet<string>(StringComparer.Ordinal);
-        _reportedBandOverflow.TryGetValue(parent, out var previouslyReported);
-
+        int overflowCount = 0;
         foreach (var band in bands)
         {
             if (band.OverflowPx <= 0)
                 continue;
 
-            string key = BandOverflowKey(band);
-            overflowBands.Add(key);
+            overflowCount++;
 
-            if (previouslyReported != null && previouslyReported.Contains(key))
+            // 上报去重统一经 Common.Diagnostics.LogEmissionGate：键只含 msgId+父+带序号，
+            // 禁把 bounds/亏空/时间戳放进 key（否则 key 空间无界，闸会整表清空）。
+            if (!LogEmissionGate.ShouldEmit($"fde:Layout_Band_Overflow|{ControlNameOf(parent)}|{band.Index}", 60000))
                 continue;
 
             LogBandOverflow(parent, band);
         }
 
-        LastBandOverflowCount = overflowBands.Count;
-        if (overflowBands.Count == 0)
-            _reportedBandOverflow.Remove(parent);
-        else
-            _reportedBandOverflow[parent] = overflowBands;
-    }
-
-    /// <summary>行带溢出上报签名：成员身份 + 位置 + 亏空；任一变化即视为新事实（重新上报）。</summary>
-    private static string BandOverflowKey(ProportionalLayoutPolicy.BandResult band)
-    {
-        var members = new List<string>(band.Members.Count);
-        foreach (var member in band.Members)
-            members.Add(member.Entity.ToString());
-
-        return $"{band.Index}|{band.Top}|{band.OverflowPx}|{string.Join(',', members)}";
+        LastBandOverflowCount = overflowCount;
     }
 
     /// <summary>带级溢出唯一上报点：一条日志汇总该带亏空，成员明细作为字段内附（不再逐成员各打一条同源日志）。</summary>
@@ -699,15 +675,14 @@ public class LayoutSystem
 
         if (!fit.Determined || fit.Fits)
         {
-            _reportedSplitterUnderflow.Remove(entity);
             return;
         }
 
-        string key = $"{fit.Verdict}|{fit.SplitterPx}|{fit.Ratio:F4}|{fit.FirstPanelPx}|{fit.SecondPanelPx}|{fit.DeficitPx}";
-        if (_reportedSplitterUnderflow.TryGetValue(entity, out var previous) && previous == key)
+        // 上报去重统一经 Common.Diagnostics.LogEmissionGate：键只含 msgId+splitter，
+        // 不含 verdict/数值/时间戳；同一 splitter 60s 内最多一条，欠账消失不再需要逐条清理去重记录。
+        if (!LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentUnderflow|{ControlNameOf(entity)}", 60000))
             return;
 
-        _reportedSplitterUnderflow[entity] = key;
         SplitterContentUnderflowCount++;
 
         FrontEndDrivenLog.Log("Layout_Splitter_ContentUnderflow", new

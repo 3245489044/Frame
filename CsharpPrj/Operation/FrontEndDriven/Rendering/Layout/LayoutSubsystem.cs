@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using FrontEndDriven.Abstractions;
 using FrontEndDriven.Container;
 using FrontEndDriven.Diagnostics;
@@ -71,7 +72,7 @@ public sealed class LayoutSubsystem : IDisposable
     private long _cacheAdvanceCount;
 
     // 首渲回归取证：每个 scope 只记一轮「首次求解时相」（宿主/窗口尺寸），避免逐帧刷屏。
-    private readonly ConcurrentDictionary<string, byte> _firstReflowLogged = new(StringComparer.OrdinalIgnoreCase);
+    // 去重统一经 Common.Diagnostics.LogEmissionGate（单一实现；旧 _firstReflowLogged 无生命周期清理已移除）。
 
     // 确定性收敛状态机：每 scope 的收敛状态、退避次数与下一次允许重试时间（UI 单消费者，无锁访问）。
     private sealed record ConvergenceTrack(LayoutConvergenceState State, int RetryAttempt, long NextRetryAtMs);
@@ -481,8 +482,9 @@ public sealed class LayoutSubsystem : IDisposable
             ? HostBasisSystem.TryBuildGeometrySnapshot(hostForGeometry)
             : null;
 
-        // 首渲回归取证：记录「首次求解时」宿主/窗口几何（只看第一轮，幂等去重）。
-        if (hostForGeometry != null && _firstReflowLogged.TryAdd(scope, 0))
+        // 首渲回归取证：记录「首次求解时」宿主/窗口几何（key 只含 msgId+scope，凭 60s 窗口限频）。
+        if (hostForGeometry != null
+            && LogEmissionGate.ShouldEmit($"fde:LayoutSubsystem_first_reflow_geometry|{scope}", 60000))
         {
             var form = hostForGeometry.FindForm();
             FrontEndDrivenLog.Log("LayoutSubsystem_first_reflow_geometry", new

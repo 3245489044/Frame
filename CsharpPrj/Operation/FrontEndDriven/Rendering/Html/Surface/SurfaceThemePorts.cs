@@ -1,0 +1,139 @@
+#nullable enable
+
+using System.Collections.Generic;
+using System.Windows.Forms;
+using Share.Conversation.Rendering.Surface;
+
+namespace FrontEndDriven.HtmlViewerBridge.Surface;
+
+/// <summary>
+/// 声明主题机制的宿主端口（唯一注入点 = <see cref="SurfaceThemeRuntime.Configure"/>）。
+/// <para>机制侧只知道「声明 / 计划 / 控件 / 刷新」四类能力，不知道任何宿主类型；每个成员都由宿主实现，
+/// 机制侧不复制其内部实现。</para>
+/// </summary>
+public interface ISurfaceThemeHost
+{
+    /// <summary>声明指纹（绑定键的声明段；null ⇒ 未聚拢）。</summary>
+    string? DeclarationFingerprint { get; }
+
+    /// <summary>HTML 载体 id（计划解析与诊断载荷共用；机制侧不写死载体名）。</summary>
+    string CarrierId { get; }
+
+    /// <summary>取当前已解析声明；只在无参 <c>Ensure</c> 路径调用，实现方不得在 Lazy 值工厂内回读。</summary>
+    (UiDeclaration? Ui, SurfaceProgramDeclaration? Surface) ReadDeclarations();
+
+    /// <summary>载体计划解析（唯一实现留在宿主，机制侧不重建计划）。</summary>
+    SurfacePlanBundle ResolvePlan(string carrier, SurfaceProgramDeclaration? surface);
+
+    /// <summary>视口探针/失败重试挂靠的主控件名。</summary>
+    string PrimaryViewerName { get; }
+
+    /// <summary>DPI 兜底的候选控件名。</summary>
+    IReadOnlyList<string> ViewerNames { get; }
+
+    /// <summary>按名解析存活控件；未知 ⇒ null（实现方自行兜异常）。</summary>
+    Control? ResolveViewer(string name);
+
+    /// <summary>声明帧端口注入 + 视图预热（宿主专属动作整体外置）。</summary>
+    void EnsureFrameSources();
+
+    /// <summary>WinForms 载体材质发布。</summary>
+    void EnsureWinFormsSkin(SurfaceProgramDeclaration? surface);
+
+    /// <summary>换档后失效宿主侧渲染缓存。</summary>
+    void InvalidateHostCaches();
+
+    /// <summary>提交刷新（脏标记）。</summary>
+    void RequestRepaint();
+}
+
+/// <summary>声明主题机制的观测端口：每发生一个语义事件调用一次，由宿主映射到自己的诊断词表。</summary>
+public interface ISurfaceThemeObserver
+{
+    /// <summary>按事件类型判别取值；机制侧不携带任何具体消息 id 或日志字段名。</summary>
+    void OnEvent(SurfaceThemeEvent e);
+}
+
+/// <summary>语义事件基类（子类型即判别式）。</summary>
+public abstract record SurfaceThemeEvent;
+
+/// <summary>绑定完成。</summary>
+public sealed record SurfaceThemeBoundEvent(
+    int PayloadBytes,
+    int UiCssBytes,
+    int SurfaceViews,
+    string Skin,
+    int MaterialSelectors,
+    string PageBackground) : SurfaceThemeEvent;
+
+/// <summary>绑定/推送/重采样失败（阶段 + 失败事实）。</summary>
+public sealed record SurfaceThemeFailedEvent(
+    SurfaceThemeFailureStage Stage,
+    string? Viewer,
+    string Reason) : SurfaceThemeEvent;
+
+/// <summary>失败阶段（受控词，宿主据此选自己的词表项）。</summary>
+public enum SurfaceThemeFailureStage
+{
+    Bind = 0,
+    Push = 1,
+    Resample = 2,
+}
+
+/// <summary>玻璃注入判定结果（Injected=false 时 <see cref="Skip"/> 非空）。</summary>
+public sealed record SurfaceThemeGlassEvent(
+    bool Injected,
+    string? Profile,
+    int DeclaredMaterials,
+    int BackdropLayers,
+    int DeclaredBackdrop,
+    SurfaceThemeGlassSkip? Skip) : SurfaceThemeEvent;
+
+/// <summary>跳过原因（受控词；不携带日志文案）。</summary>
+public readonly record struct SurfaceThemeGlassSkip(
+    SurfaceThemeGlassSkipKind Kind,
+    string? Carrier,
+    string? ContractViolations);
+
+/// <summary>玻璃跳过原因判别。</summary>
+public enum SurfaceThemeGlassSkipKind
+{
+    SurfaceUndeclared = 0,
+    NoBackdropLayer = 1,
+    DeclaredWithoutBackdropLayer = 2,
+}
+
+/// <summary>推送回读判据（适用性 + 规则/命中/样本；不适用时 <see cref="MaterialRules"/>=null）。</summary>
+public readonly record struct SurfaceThemeReadback(
+    bool Applicable,
+    int? MaterialRules,
+    int? MaterialRuleHits,
+    string MaterialSample);
+
+/// <summary>主题已推送到单个存活页。</summary>
+public sealed record SurfaceThemePushedEvent(
+    string Viewer,
+    string Signature,
+    int Bytes,
+    SurfaceThemeReadback Readback) : SurfaceThemeEvent;
+
+/// <summary>装后重采样回读。</summary>
+public sealed record SurfaceThemeResampledEvent(SurfaceThemeReadback Readback) : SurfaceThemeEvent;
+
+/// <summary>补推收敛/预算耗尽。</summary>
+public sealed record SurfaceThemeRetryEvent(
+    SurfaceThemeRetryOutcome Outcome,
+    int Attempts,
+    int IntervalMs) : SurfaceThemeEvent;
+
+/// <summary>补推终态判别。</summary>
+public enum SurfaceThemeRetryOutcome
+{
+    Settled = 0,
+    Exhausted = 1,
+}
+
+/// <summary>换档事件档与选择源不一致（观测点，不得静默）。</summary>
+public sealed record SurfaceThemeProfileMismatchEvent(
+    string ObservedProfile,
+    string SelectedProfile) : SurfaceThemeEvent;

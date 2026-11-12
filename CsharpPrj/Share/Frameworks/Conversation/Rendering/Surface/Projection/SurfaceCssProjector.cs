@@ -9,16 +9,15 @@ using UiBackend;
 namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>
-/// 声明 → CSS 投影器（**唯一 CSS 生成点**）：把已解析的 token/单元样式投影成层叠样式文本。
-/// <para>
-/// 输出两段：① <c>:root</c> 下 <c>--ui-*</c> 变量（token 语义值，单位less + 载体单位）；
-/// ② 每个单元按声明 <c>html.cls</c> 生成类规则（槽位 → cssvar 变量），使声明成为外观的唯一来源。
-/// </para>
+/// 声明 → CSS 投影器（**唯一 CSS 生成点**）：拆成两件互不依赖的产物。
+/// <para>① <see cref="ProjectTokens"/>：<c>:root</c> 变量块（令牌值 + 单位；换档只换这一块）。</para>
+/// <para>② <see cref="ProjectParts"/>：每个单元按声明 <c>html.cls</c> 生成的类规则，**只引用变量名不引用值**
+/// ⇒ 令牌变化不必重算类规则（<c>Project</c> = 两段拼接，等价于旧整份文本）。</para>
 /// <para>纪律：本类不含任何具体选择器/色值（全部来自声明）；未声明 <c>cls</c> 的单元不产出规则。</para>
 /// </summary>
 public static class SurfaceCssProjector
 {
-    /// <summary>样式模块名（注册到 <c>HtmlAssetRegistry.RegisterStyleModule</c>）。</summary>
+    /// <summary>样式模块名（静态档 = 令牌变量块 + 单元类规则；页面首帧不必等推送）。</summary>
     public const string ModuleName = "ui-declaration";
 
     /// <summary>CSS 载体 id（声明面键）。</summary>
@@ -31,9 +30,17 @@ public static class SurfaceCssProjector
     private static IEnumerable<(string Token, string Variable, string Unit)> AliasesOf(ResolvedUi resolved)
         => resolved.Aliases.Select(alias => (alias.Token, alias.Variable, alias.Unit));
 
-    /// <summary>按已解析皮肤投影 CSS（token 变量 + 单元类规则）。</summary>
+    /// <summary>按已解析皮肤投影整份 CSS（变量块 + 单元类规则）。</summary>
     /// <param name="resolved">已解析渲染上下文。</param>
     public static string Project(ResolvedUi resolved)
+        => ProjectTokens(resolved) + ProjectParts(resolved);
+
+    /// <summary>
+    /// 只投影令牌变量块（<c>:root{--ui-*:值;--别名:值}</c>）。
+    /// <para>单位由令牌类别推导（<see cref="TokenKinds.CssSuffix"/>），载体不再各自解释 px/pt。</para>
+    /// </summary>
+    /// <param name="resolved">已解析渲染上下文。</param>
+    public static string ProjectTokens(ResolvedUi resolved)
     {
         ArgumentNullException.ThrowIfNull(resolved);
         var builder = new StringBuilder();
@@ -41,7 +48,9 @@ public static class SurfaceCssProjector
         builder.Append(":root{");
         foreach (var pair in resolved.Tokens.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
-            builder.Append(Var(pair.Key)).Append(':').Append(pair.Value).Append(';');
+            builder.Append(Var(pair.Key)).Append(':')
+                .Append(CssValue.AppendUnit(pair.Value, resolved.CssUnitSuffixOf(pair.Key)))
+                .Append(';');
         }
 
         // 载体变量别名（值单源 = 声明；CSS/组件只读 var(--bg) 等，不再自带值）。
@@ -52,6 +61,18 @@ public static class SurfaceCssProjector
         }
 
         builder.Append('}');
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 只投影单元类规则（<c>.cls{prop:var(--ui-token)}</c>）。
+    /// <para>产物与令牌**值**无关：只要令牌 id 集合不变，换皮肤/换密度都无需重算本段。</para>
+    /// </summary>
+    /// <param name="resolved">已解析渲染上下文（只读其结构与令牌 id 集合）。</param>
+    public static string ProjectParts(ResolvedUi resolved)
+    {
+        ArgumentNullException.ThrowIfNull(resolved);
+        var builder = new StringBuilder();
 
         foreach (var name in resolved.PartNames)
         {
@@ -66,7 +87,8 @@ public static class SurfaceCssProjector
             {
                 if (!string.Equals(visual.Bind, "cssvar", StringComparison.Ordinal)) continue;
                 if (visual.Prop.Length == 0) continue;
-                declarations.Add($"{visual.Prop}:{CssValue.AppendUnit(visual.Value, visual.Unit)}");
+                if (visual.Token.Length == 0) continue;
+                declarations.Add($"{visual.Prop}:var({Var(visual.Token)})");
             }
 
             if (declarations.Count == 0) continue;

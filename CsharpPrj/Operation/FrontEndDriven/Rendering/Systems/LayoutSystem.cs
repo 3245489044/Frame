@@ -536,8 +536,17 @@ public class LayoutSystem
                 (siblings ??= new List<Entity>()).Add(child);
             }
 
-            if (siblings is { Count: > 0 })
-                groups[parent] = siblings;
+            if (siblings is not { Count: > 0 })
+                continue;
+
+            // 父级 Stack 声明（LY2）：该组子项由排布原语一次产出，与行带路径互斥（不并存两套排布语义）。
+            if (_entityManager.TryGetComponent<LayoutStackComponent>(parent, out var stackDeclaration))
+            {
+                ReconcileStackGroup(parent, stackDeclaration, siblings, pending);
+                continue;
+            }
+
+            groups[parent] = siblings;
         }
 
         foreach (var group in groups)
@@ -557,6 +566,13 @@ public class LayoutSystem
 
     /// <summary>测试缝：最近一次行带结算上报的溢出带数。</summary>
     internal int LastBandOverflowCount { get; private set; }
+
+    /// <summary>
+    /// 富余吸收权重解析（SEM1 拆分的唯一兼容点）：<c>GrowPriority == 0</c> 沿用旧语义（= ShrinkPriority）；
+    /// <c>&gt;0</c> 显式吸收权重；<c>&lt;0</c> 明确不吸收。内核只接收解析后的显式权重，不感知兼容规则。
+    /// </summary>
+    internal static int ResolveGrowWeight(in ProportionalLayoutComponent prop)
+        => prop.GrowPriority == 0 ? prop.ShrinkPriority : (prop.GrowPriority > 0 ? prop.GrowPriority : 0);
 
     private void ReconcileSiblingGroup(
         Entity parent, List<Entity> siblings, bool parentSettled, long epoch, HashSet<Entity> pending)
@@ -626,7 +642,8 @@ public class LayoutSystem
                 prop.Height,
                 prop.MinWidthDip,
                 prop.MinHeightDip,
-                prop.ShrinkPriority));
+                prop.ShrinkPriority,
+                ResolveGrowWeight(prop)));
         }
 
         // 溢出是「带」的事实：每带汇总一条，成员明细内附；成员各自保留自身生效约束（ratio/min/shrunk）。
@@ -666,6 +683,57 @@ public class LayoutSystem
         }
 
         LastBandOverflowCount = overflowCount;
+    }
+
+    /// <summary>
+    /// 父级 Stack 声明的排布结算（LY2）：一次产出全部子项矩形并写分配记录。
+    /// <para>与行带路径互斥：声明存在即由本方法接管该组子项；不存在时本方法与内核 Stack 策略均不在链路上。</para>
+    /// <para>溢出只记账（MIG-2 不做压缩/换行/裁剪，动作归 LY3）。</para>
+    /// </summary>
+    private void ReconcileStackGroup(
+        Entity parent, in LayoutStackComponent declaration, List<Entity> children, HashSet<Entity> pending)
+    {
+        if (!_basis.TryGetParentContainerSize(children[0], out _, out _, out var parentWidth, out var parentHeight)
+            || parentWidth <= 0 || parentHeight <= 0)
+        {
+            return;
+        }
+
+        int dpi = 0;
+        foreach (var child in children)
+            dpi = Math.Max(dpi, _basis.ResolveDeviceDpi(child));
+
+        if (dpi <= 0)
+            dpi = _basis.ResolveDeviceDpi(parent);
+
+        if (dpi <= 0)
+            dpi = ProportionalLayoutPolicy.ReferenceDpi;
+
+        var allocations = new List<ProportionalLayoutPolicy.Result>(children.Count);
+        int overflowPx = StackArrangementPolicy.Arrange(
+            _entityManager, declaration, children, parentWidth, parentHeight, dpi, allocations);
+
+        foreach (var allocation in allocations)
+        {
+            // 与行带路径同一回流口径：分配刷新必须把成员重新入队，否则消费者以旧几何留在 ECS。
+            if (StoreAllocation(allocation, parentWidth, parentHeight))
+                pending.Add(allocation.Entity);
+        }
+
+        if (overflowPx <= 0)
+            return;
+
+        if (!LogEmissionGate.ShouldEmit($"fde:Layout_Stack_Overflow|{ControlNameOf(parent)}", 60000))
+            return;
+
+        FrontEndDrivenLog.Log("Layout_Stack_Overflow", new
+        {
+            parent = ControlNameOf(parent),
+            parentWidth,
+            parentHeight,
+            overflowPx,
+            memberCount = children.Count,
+        });
     }
 
     /// <summary>带级溢出唯一上报点：一条日志汇总该带亏空，成员明细作为字段内附（不再逐成员各打一条同源日志）。</summary>

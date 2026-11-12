@@ -522,7 +522,8 @@ public class ConfigDrivenControlFactory
                     .Append(layout.Bottom.ToString("R", CultureInfo.InvariantCulture)).Append(';')
                     .Append(layout.MinWidth).Append(',')
                     .Append(layout.MinHeight).Append(',')
-                    .Append(layout.ShrinkPriority).Append(';')
+                    .Append(layout.ShrinkPriority).Append(',')
+                    .Append(layout.GrowPriority).Append(';')
                     .Append(layout.Intent ?? string.Empty).Append(',')
                     .Append(layout.Dock ?? string.Empty).Append(',')
                     .Append(layout.Anchor ?? string.Empty);

@@ -52,6 +52,83 @@ public static partial class SurfaceThemeRuntime
         }
     }
 
+    /// <summary>令牌变量块在存活页中的独立节点 id（P1 只替换它，不动整份主题节点）。</summary>
+    private const string LiveTokensStyleId = "sl-surface-theme-tokens";
+
+    /// <summary>逐 viewer 上次推送的令牌块签名（同值不碰 DOM）。</summary>
+    private static readonly ConcurrentDictionary<Guid, string> _pushedTokens = new();
+
+    /// <summary>
+    /// P1 推送：只把令牌变量块写进独立样式节点（页面上其他样式节点与 DOM 结构均不动）。
+    /// <para>返回值不回读整页判据：变量块没有材质类，回读口径由整份主题推送负责。</para>
+    /// </summary>
+    private static void PushTokensToRenderedPages()
+    {
+        var payload = _lastTokenCss;
+        if (payload.Length == 0) return;
+
+        var signature = ThemeSignature(payload);
+        var js = BuildTokensPushScript(payload);
+        foreach (var viewer in HtmlViewerLiveRegistry.Snapshot())
+        {
+            try
+            {
+                if (viewer.IsDisposed || !viewer.IsHandleCreated) continue;
+                if (viewer.InvokeRequired)
+                {
+                    viewer.BeginInvoke(new Action(() => PushTokensOneOnUi(viewer, signature, js)));
+                    continue;
+                }
+
+                PushTokensOneOnUi(viewer, signature, js);
+            }
+            catch (Exception ex)
+            {
+                Observer.OnEvent(new SurfaceThemeFailedEvent(
+                    SurfaceThemeFailureStage.Push,
+                    ViewerLabel(viewer),
+                    ex.GetType().Name + ":" + ex.Message));
+            }
+        }
+    }
+
+    /// <summary>UI 线程上的单 viewer 令牌块推送（签名门闩；脚本内文本相等再短路一次）。</summary>
+    private static void PushTokensOneOnUi(HtmlViewer viewer, string signature, string js)
+    {
+        try
+        {
+            if (viewer.IsDisposed || !viewer.IsHandleCreated) return;
+            if (_pushedTokens.TryGetValue(viewer.InstanceId, out var pushed)
+                && string.Equals(pushed, signature, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _pushedTokens[viewer.InstanceId] = signature;
+            _ = ((IHtmlChannel)viewer).ExecuteScriptAsync(js);
+        }
+        catch (Exception ex)
+        {
+            _pushedTokens.TryRemove(viewer.InstanceId, out _);
+            Observer.OnEvent(new SurfaceThemeFailedEvent(
+                SurfaceThemeFailureStage.Push,
+                ViewerLabel(viewer),
+                ex.GetType().Name + ":" + ex.Message));
+        }
+    }
+
+    /// <summary>令牌块注入脚本（独立节点；只写文本，不做整页回读）。</summary>
+    private static string BuildTokensPushScript(string payload)
+    {
+        return "(()=>{const id='" + LiveTokensStyleId + "';"
+            + "let el=document.getElementById(id);"
+            + "if(!el){el=document.createElement('style');el.id=id;"
+            + "(document.head||document.documentElement).appendChild(el);}"
+            + "const css=" + System.Text.Json.JsonSerializer.Serialize(payload) + ";"
+            + "if(el.textContent!==css)el.textContent=css;"
+            + "return 'ok';})()";
+    }
+
     /// <summary>UI 线程上的单 viewer 推送：CSS 文本签名门闩 + 回读实际生效值（可观测，不只“代码里写了”）。</summary>
     private static void PushThemeOneOnUi(HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false)
     {

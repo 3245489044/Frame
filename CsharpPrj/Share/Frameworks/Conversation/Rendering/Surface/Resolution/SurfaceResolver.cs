@@ -230,11 +230,24 @@ public static class SurfaceResolver
         string? profileId)
     {
         ArgumentNullException.ThrowIfNull(program);
+        return TokensForSkin(program, SkinForProfile(program, profileId));
+    }
+
+    /// <summary>
+    /// 取某皮肤档的令牌值表（token → 值）：<paramref name="skin"/> = 令牌档位键，缺该档位回 <c>default</c>。
+    /// <para>这是「档位 → 值」的唯一实现；<see cref="TokensForProfile"/> 只做 profile→skin 的桥接。</para>
+    /// </summary>
+    /// <param name="program">表面程序。</param>
+    /// <param name="skin">皮肤档（空 ⇒ 只取 default）。</param>
+    public static IReadOnlyDictionary<string, string> TokensForSkin(
+        SurfaceProgramDeclaration program,
+        string? skin)
+    {
+        ArgumentNullException.ThrowIfNull(program);
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         if (program.Tokens.Count == 0) return map;
 
-        var skin = SkinForProfile(program, profileId);
-        var tier = skin.Length > 0 ? skin : null;
+        var tier = string.IsNullOrWhiteSpace(skin) ? null : skin;
 
         foreach (var pair in program.Tokens)
         {
@@ -441,13 +454,13 @@ public static class SurfaceResolver
                     : domain;
             }
             : SurfaceColorDomain.Classify;
-        // 只有「控件面」槽允许在属性通道保留 fill 走到 L2；页面/宿主槽（panel_surface 等）必须保持原回落
-        // （flat → 页面声明底色），否则整窗会被同一块 glass_fill 预合成色铺平（panelToPage 掉到 1.0）。
-        var controlFaceSlot = string.Equals(slot, ControlFaceSlot, StringComparison.Ordinal);
+        // 属性通道一律走「保留 fill」的降级（L2 实心玻璃面）：所有族槽（含 panel_surface）都不得退成
+        // flat/页色，否则文本面会在玻璃卡上打一块页色补丁（= 全场只剩一个底色）。
+        // draw 通道仍走原 Resolve（层栈语义零变化）。
         // 令牌换值（两条通道共用同一映射：未命中 ⇒ 原样）。
         Func<string, string> resolveToken = value =>
             tokens.TryGetValue(value, out var resolved) ? resolved : value;
-        var resolution = propertyChannel && controlFaceSlot
+        var resolution = propertyChannel
             ? LayeredResolver.ResolveGraded(
                 layerSpecs,
                 material.Layers,
@@ -516,10 +529,9 @@ public static class SurfaceResolver
             layers.Add(new ResolvedLayer(layer.Role, layer.Primitive, layer.Z, layer.Params));
         }
 
+        // 属性通道的梯度步由 ResolveGraded 单源给出（保 fill ⇒ L2；无 fill 才 L5）；draw 通道按降级/回退判。
         var step = propertyChannel
-            ? controlFaceSlot
-                ? resolution.FallbackStep
-                : SurfaceFallbackStepPolicy.PropertyPanel(resolution.FallbackUsed, resolution.Layers)
+            ? resolution.FallbackStep
             : SurfaceFallbackStepPolicy.Draw(resolution.Degraded, resolution.FallbackUsed);
 
         return new ResolvedMaterial(slot, materialId, resolution.FallbackUsed, layers, issues)

@@ -18,6 +18,7 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
 {
     private readonly SurfaceMapDeclaration _map;
     private readonly UiDeclaration? _declaration;
+    private readonly ComponentCatalog? _catalog;
     private readonly string? _skin;
     private readonly ResolvedSurface? _surface;
     private readonly HashSet<UnsupportedSlot> _unsupported = new();
@@ -36,6 +37,8 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
     {
         _map = map ?? throw new ArgumentNullException(nameof(map));
         _declaration = declaration;
+        // 组件契约（唯一 id 空间）：原生族与声明单元共用一份描述符，缺口在此可归因。
+        _catalog = declaration is null ? null : ComponentCatalog.Build(declaration);
         _skin = skin;
         _surface = surface;
         BackendId = backendId;
@@ -53,7 +56,7 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
         ArgumentNullException.ThrowIfNull(plan);
         var snapshot = new WinFormSnapshot();
         var counter = 0;
-        var theme = _declaration?.Resolve(_skin);
+        var theme = UiThemeSelection.Resolve(_declaration, _skin);
         foreach (var node in plan.Roots)
         {
             ProjectNode(node, null, 0, snapshot, ref counter, theme);
@@ -106,7 +109,7 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
             descriptor.Issues = AggregateIssues(container);
         }
 
-        ApplyTheme(descriptor, theme?.ThemeFor(node.Role, node.Class), node.State, node.Role);
+        ApplyTheme(descriptor, theme?.ThemeFor(node.Role, node.Class), node.State, node.Role, theme);
         snapshot.Controls.Add(descriptor);
 
         if (parentId is not null)
@@ -142,7 +145,7 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
                 Enabled = true,
                 Dock = "Top",
             };
-            ApplyTheme(fieldDescriptor, theme?.ThemeForCell(field.Cell), UiNodeState.Open, field.Cell);
+            ApplyTheme(fieldDescriptor, theme?.ThemeForCell(field.Cell), field.IsUnknown ? UiNodeState.Unknown : UiNodeState.Open, field.Cell, theme);
             snapshot.Controls.Add(fieldDescriptor);
             snapshot.Relations.Add(new ChildRelation { ParentId = id, ChildId = fieldId, OrderIndex = childOrder++ });
         }
@@ -173,19 +176,16 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
     /// <summary>
     /// 应用声明式主题：槽位绑定 prop → 控件属性；未支持属性/槽位 → <see cref="UnsupportedCells"/>（可见降级）。
     /// <para>结构来自角色部件、外观来自呈现类部件（合并由 <see cref="UiTheme"/> 单点裁决）。</para>
+    /// <para>状态先于主题落描述符：无主题的控件也必须可见其禁用/未知态。</para>
     /// </summary>
-    private void ApplyTheme(ControlDescriptor descriptor, UiTheme? theme, UiNodeState state, string key)
+    private void ApplyTheme(
+        ControlDescriptor descriptor, UiTheme? theme, UiNodeState state, string key, ResolvedUi? resolved)
     {
+        var themeStateId = UiNodeVisualStates.ThemeStateIdOf(state);
+        ApplyVisualState(descriptor, state);
         if (theme is null) return;
 
-        var stateId = state switch
-        {
-            UiNodeState.Closed => "closed",
-            UiNodeState.Disabled => "disabled",
-            _ => null,
-        };
-
-        foreach (var visual in theme.Visuals(BackendId, stateId))
+        foreach (var visual in theme.Visuals(BackendId, themeStateId))
         {
             if (!string.Equals(visual.Bind, "prop", StringComparison.Ordinal)) continue;
             switch (visual.Prop)
@@ -201,16 +201,44 @@ public sealed class WinFormsSurfaceBackend : IBackendProjector<WinFormSnapshot>
                     descriptor.FontFamily = SurfaceFontResolver.ResolveFamily(visual.Value);
                     break;
                 case "FontSize":
-                    if (TryParseSize(visual.Value, out var size)) descriptor.FontSize = size;
-                    else _unsupported.Add(new UnsupportedSlot(BackendId, key, visual.Slot, "size"));
+                    if (TryParseSize(visual.Value, out var size))
+                    {
+                        // 令牌声明口径 = dip(px@96dpi)；控件字体以 pt 计，必须换算（否则物理尺寸大 4/3）。
+                        var unit = resolved?.UnitOf(visual.Token) ?? TokenUnit.None;
+                        descriptor.FontSize = unit == TokenUnit.Dip ? SurfaceCarrierUnits.DipToPoint(size) : size;
+                    }
+                    else
+                    {
+                        _unsupported.Add(new UnsupportedSlot(BackendId, key, visual.Slot, "size"));
+                    }
+
+                    break;
+                case "Padding":
+                    // 通道已在声明面登记（ui_slot_pad → Padding），属性投影尚未接线：
+                    // 用独立原因码显式记账（不落默认桶、不静默），Applier 接线后此分支自然失效。
+                    _unsupported.Add(new UnsupportedSlot(BackendId, key, visual.Slot, "padding-channel-pending"));
                     break;
                 default:
-                    _unsupported.Add(new UnsupportedSlot(BackendId, key, visual.Slot, visual.Prop));
+                    // 缺口归因：走组件契约查该槽位在本载体声明的通道，而不是无差别落「未支持」桶。
+                    var channel = _catalog?.For(key)?.ChannelOf(BackendId, visual.Slot) ?? ComponentChannel.Unsupported;
+                    _unsupported.Add(new UnsupportedSlot(BackendId, key, visual.Slot, "channel-" + channel.ToString().ToLowerInvariant()));
                     break;
             }
         }
 
-        foreach (var slot in theme.MissingSlots(BackendId, stateId)) _unsupported.Add(new UnsupportedSlot(BackendId, key, slot, "token-missing"));
+        foreach (var slot in theme.MissingSlots(BackendId, themeStateId)) _unsupported.Add(new UnsupportedSlot(BackendId, key, slot, "token-missing"));
+    }
+
+    /// <summary>
+    /// 状态投影（与 HTML 同一合并器）：属性面只承载颜色通道 ⇒ 环/变换降级必须留原因码。
+    /// <para>本方法不写 Bounds/Dock/Size，也不触发刷新；呈现由属性应用器本地生效。</para>
+    /// </summary>
+    private void ApplyVisualState(ControlDescriptor descriptor, UiNodeState state)
+    {
+        var resolved = UiNodeVisualStates.Resolve(state, VisualCapabilities.ForCarrier(BackendId));
+        descriptor.StateId = resolved.PrimaryId;
+        if (resolved.States.Count > 1) descriptor.States = resolved.StackedIds;
+        descriptor.StateDegradation = resolved.DegradationReason;
     }
 
     /// <summary>声明值（单位less）→ 控件字号；解析失败 ⇒ 可见降级（禁静默默认）。</summary>

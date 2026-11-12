@@ -216,6 +216,17 @@ internal sealed class LayoutDirtyTracker
             {
                 h = (h ^ parent.ParentEntity.Id) * FnvPrime;
                 h = (h ^ parent.ParentEntity.Version) * FnvPrime;
+
+                // 父级排布规则（LY2/LY4）：规则或密度档变化必须让全部子项失效（否则"切档没反应"）。
+                if (parent.ParentEntity.IsValid
+                    && entityManager.TryGetComponent<LayoutStackComponent>(parent.ParentEntity, out var stackRule))
+                {
+                    h = (h ^ (int)stackRule.Axis) * FnvPrime;
+                    h = (h ^ stackRule.GapStep) * FnvPrime;
+                    h = (h ^ (int)stackRule.Align) * FnvPrime;
+                    h = (h ^ (int)stackRule.Justify) * FnvPrime;
+                    h = (h ^ (int)stackRule.Density) * FnvPrime;
+                }
             }
 
             if (entityManager.TryGetComponent<ProportionalLayoutComponent>(entity, out var prop))
@@ -227,6 +238,7 @@ internal sealed class LayoutDirtyTracker
                 h = (h ^ prop.MinWidthDip) * FnvPrime;
                 h = (h ^ prop.MinHeightDip) * FnvPrime;
                 h = (h ^ prop.ShrinkPriority) * FnvPrime;
+                h = (h ^ prop.GrowPriority) * FnvPrime;
             }
 
             if (entityManager.TryGetComponent<PixelLayoutComponent>(entity, out var pixel))

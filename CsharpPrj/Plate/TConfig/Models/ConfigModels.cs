@@ -144,6 +144,12 @@ public class LayoutPosition
     /// <summary>超额回收优先级：0 = 刚性列（永不低于最小宽）；&gt;0 = 弹性列，数值越大越先让出空间。</summary>
     public int ShrinkPriority { get; set; }
 
+    /// <summary>
+    /// 富余吸收优先级：0 = 沿用 <see cref="ShrinkPriority"/>（旧配置逐值不变）；
+    /// &gt;0 = 显式吸收权重，数值越小越优先吸收富余；&lt;0 = 明确不吸收富余。
+    /// </summary>
+    public int GrowPriority { get; set; }
+
     // M2·布局意图化：可选意图字段（缺省=proportional 存量兼容）。
     // "proportional"：比例布局（现行为）；"dock"：原生 Dock 接管；"anchor"：原生 Anchor 接管；"fixed"：像素直定位。
     public string? Intent { get; set; }

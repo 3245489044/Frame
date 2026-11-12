@@ -46,7 +46,7 @@ public sealed class TextSurfaceBackend : IBackendProjector<string>
     {
         ArgumentNullException.ThrowIfNull(plan);
         var builder = new StringBuilder();
-        var theme = _declaration?.Resolve(_skin);
+        var theme = UiThemeSelection.Resolve(_declaration, _skin);
         foreach (var node in plan.Roots) Render(node, 0, builder, theme);
         return builder.ToString();
     }

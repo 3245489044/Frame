@@ -13,8 +13,8 @@ namespace Modules.Frameworks.LayoutKernel.Policies;
 /// 超额回收规则：
 ///   1) 同一父内按垂直重叠划分「行带」；
 ///   2) 每带按声明左序顺序排布，间隙取名义间隙（名义左边界差 − 名义宽）；
-///   3) 带内总宽超出父宽时，只从 ShrinkPriority &gt; 0 的弹性列按优先级降序回收，最低到其最小像素宽；
-///      刚性列（ShrinkPriority = 0）永不低于下界；
+///   3) 带内总宽超出父宽时，只从 ShrinkWeight &gt; 0 的弹性列按权重降序回收，最低到其最小像素宽；
+///      刚性列（ShrinkWeight = 0）永不低于下界；富余则交给 GrowWeight 最小的吸收列（两权重相互独立）；
 ///   4) 回收后仍超出 → 记录 overflow（不换行、不裁字、不侵占相邻带）。
 /// </summary>
 public static class ProportionalBandPolicy
@@ -24,11 +24,12 @@ public static class ProportionalBandPolicy
     public const string EffectiveShrunk = "shrunk";
     public const string EffectiveOverflow = "overflow";
 
-    /// <summary>名义比例尺寸（截断语义与现役实现一致，保证无最小约束时逐值不变）。</summary>
-    public static int Nominal(float ratio, int extent) => (int)(ratio * extent);
+    /// <summary>名义比例尺寸（截断口径的唯一实现在轴约束代数内，保证无最小约束时逐值不变）。</summary>
+    public static int Nominal(float ratio, int extent) => AxisConstraintPolicy.Nominal(ratio, extent);
 
     public readonly struct Slot
     {
+        /// <summary>兼容构造：回收与富余吸收沿用同一优先级（旧语义，逐值不变）。</summary>
         public Slot(
             LayoutNodeId entity,
             float left,
@@ -37,7 +38,26 @@ public static class ProportionalBandPolicy
             float height,
             int minWidthDip,
             int minHeightDip,
-            int shrinkPriority)
+            int shrinkWeight)
+            : this(entity, left, top, width, height, minWidthDip, minHeightDip, shrinkWeight, shrinkWeight)
+        {
+        }
+
+        /// <summary>
+        /// 双权重构造（约束语义拆分）：<paramref name="shrinkWeight"/> 只决定「超额回收顺序」，
+        /// <paramref name="growWeight"/> 只决定「富余吸收者」——两者不再互相绑定。
+        /// <para>0 = 该方向不参与（刚性 / 不吸收）；回收按权重降序，吸收取权重最小者（与旧实现逐值一致）。</para>
+        /// </summary>
+        public Slot(
+            LayoutNodeId entity,
+            float left,
+            float top,
+            float width,
+            float height,
+            int minWidthDip,
+            int minHeightDip,
+            int shrinkWeight,
+            int growWeight)
         {
             Entity = entity;
             Left = left;
@@ -46,7 +66,8 @@ public static class ProportionalBandPolicy
             Height = height;
             MinWidthDip = minWidthDip;
             MinHeightDip = minHeightDip;
-            ShrinkPriority = shrinkPriority;
+            ShrinkWeight = shrinkWeight;
+            GrowWeight = growWeight;
         }
 
         public LayoutNodeId Entity { get; }
@@ -56,7 +77,12 @@ public static class ProportionalBandPolicy
         public float Height { get; }
         public int MinWidthDip { get; }
         public int MinHeightDip { get; }
-        public int ShrinkPriority { get; }
+
+        /// <summary>超额回收权重：0 = 刚性列（永不低于最小宽）；&gt;0 = 可回收，数值越大越先让出。</summary>
+        public int ShrinkWeight { get; }
+
+        /// <summary>富余吸收权重：0 = 不吸收；&gt;0 = 可吸收，数值最小者吸收全部富余（旧语义单吸收器）。</summary>
+        public int GrowWeight { get; }
     }
 
     public readonly struct Result
@@ -184,19 +210,25 @@ public static class ProportionalBandPolicy
         var effectiveHeight = new int[count];
         var minWidthPx = new int[count];
         var minHeightPx = new int[count];
+        var widthConstraints = new AxisConstraint[count];
 
         for (int i = 0; i < count; i++)
         {
             var slot = slots[i];
+            // 尺寸求解全部下沉到轴约束代数（LY1）：此处不再出现乘法/取整/钳制。
+            var widthAxis = AxisConstraint.FromRatio(slot.Width, slot.MinWidthDip, slot.ShrinkWeight, slot.GrowWeight);
+            var heightAxis = AxisConstraint.FromRatio(slot.Height, slot.MinHeightDip, slot.ShrinkWeight, slot.GrowWeight);
+            widthConstraints[i] = widthAxis;
+
             nominalLeft[i] = Nominal(slot.Left, parentWidth);
             nominalTop[i] = Nominal(slot.Top, parentHeight);
-            nominalWidth[i] = Nominal(slot.Width, parentWidth);
-            nominalHeight[i] = Nominal(slot.Height, parentHeight);
+            nominalWidth[i] = AxisConstraintPolicy.ResolveNominal(widthAxis, parentWidth, dpi);
+            nominalHeight[i] = AxisConstraintPolicy.ResolveNominal(heightAxis, parentHeight, dpi);
             // min 是外框下界：只做 DIP→px，不再加内容内衬（内衬由宿主的唯一扣减层负责）。
-            minWidthPx[i] = DipScale.ToPixels(slot.MinWidthDip, dpi);
-            minHeightPx[i] = DipScale.ToPixels(slot.MinHeightDip, dpi);
+            minWidthPx[i] = AxisConstraintPolicy.ResolveMin(widthAxis, dpi);
+            minHeightPx[i] = AxisConstraintPolicy.ResolveMin(heightAxis, dpi);
             // 分带与落位必须同一放大值，否则"分带用名义高、落位用放大高"会让带底越过下一带顶。
-            effectiveHeight[i] = Math.Max(nominalHeight[i], minHeightPx[i]);
+            effectiveHeight[i] = AxisConstraintPolicy.ApplyMinimum(nominalHeight[i], minHeightPx[i]);
         }
 
         var results = new Result[count];
@@ -205,7 +237,7 @@ public static class ProportionalBandPolicy
 
         foreach (var band in BuildBands(nominalTop, effectiveHeight, nominalLeft))
         {
-            bandResults.Add(AllocateBand(bandResults.Count, band, slots, nominalLeft, nominalTop,
+            bandResults.Add(AllocateBand(bandResults.Count, band, slots, widthConstraints, nominalLeft, nominalTop,
                 nominalWidth, effectiveHeight, minWidthPx, parentWidth, parentHeight, results, assigned));
         }
 
@@ -356,6 +388,7 @@ public static class ProportionalBandPolicy
         int bandIndex,
         IReadOnlyList<int> band,
         IReadOnlyList<Slot> slots,
+        AxisConstraint[] widthConstraints,
         int[] nominalLeft,
         int[] nominalTop,
         int[] nominalWidth,
@@ -373,7 +406,7 @@ public static class ProportionalBandPolicy
         for (int k = 0; k < count; k++)
         {
             int index = band[k];
-            widths[k] = Math.Max(nominalWidth[index], minWidthPx[index]);
+            widths[k] = AxisConstraintPolicy.ApplyMinimum(nominalWidth[index], minWidthPx[index]);
             effective[k] = widths[k] > nominalWidth[index] ? EffectiveMin : EffectiveRatio;
         }
 
@@ -399,13 +432,13 @@ public static class ProportionalBandPolicy
             var elastic = new List<int>();
             for (int k = 0; k < count; k++)
             {
-                if (slots[band[k]].ShrinkPriority > 0)
+                if (AxisConstraintPolicy.CanShrink(widthConstraints[band[k]]))
                     elastic.Add(k);
             }
 
             elastic.Sort((a, b) =>
             {
-                int cmp = slots[band[b]].ShrinkPriority.CompareTo(slots[band[a]].ShrinkPriority);
+                int cmp = widthConstraints[band[b]].ShrinkWeight.CompareTo(widthConstraints[band[a]].ShrinkWeight);
                 return cmp != 0 ? cmp : a.CompareTo(b);
             });
 
@@ -427,13 +460,15 @@ public static class ProportionalBandPolicy
         }
         else if (deficit < 0)
         {
-            // 富余空间交给弹性「吸收器」，使带右缘与父右缘对齐（无弹性列则保持设计间距）。
+            // 富余空间交给弹性「吸收器」，使带右缘与父右缘对齐（无吸收器则保持设计间距）。
+            // 吸收权重与回收权重相互独立：可让出空间的列不一定吸收富余（SEM1 拆分）。
             int absorber = -1;
             for (int k = 0; k < count; k++)
             {
-                if (slots[band[k]].ShrinkPriority <= 0)
+                if (!AxisConstraintPolicy.CanGrow(widthConstraints[band[k]]))
                     continue;
-                if (absorber < 0 || slots[band[k]].ShrinkPriority < slots[band[absorber]].ShrinkPriority)
+                if (absorber < 0
+                    || widthConstraints[band[k]].GrowWeight < widthConstraints[band[absorber]].GrowWeight)
                     absorber = k;
             }
 

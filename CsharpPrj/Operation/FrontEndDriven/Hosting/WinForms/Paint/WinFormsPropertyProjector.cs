@@ -67,7 +67,7 @@ public static class WinFormsPropertyProjector
         if (needsBackColor) control.BackColor = baseColor;
         if (needsForeColor) control.ForeColor = contrast;
 
-        ApplyStroke(control, material, baseColor, stroke);
+        ApplyStroke(control, material, baseColor, contrast, stroke);
         return true;
     }
 
@@ -75,19 +75,20 @@ public static class WinFormsPropertyProjector
     /// 描边落属性面：可表达的组合控件（Button/CheckBox/ComboBox）取声明色；不可表达者显式记降级（禁伪造）。
     /// <para>只改颜色，不改 <c>BorderSize</c> / 尺寸 / Dock（描边几何不在本批）。</para>
     /// </summary>
-    private static void ApplyStroke(Control control, ResolvedMaterial material, Color baseColor, Color? stroke)
+    private static void ApplyStroke(Control control, ResolvedMaterial material, Color baseColor, Color contrast, Color? stroke)
     {
         var border = stroke ?? ControlPaint.Dark(baseColor, 0.15f);
         switch (control)
         {
             case Button button:
-                // P1-6·按钮规格统一：去系统 3D 边（BorderSize=0）+ 材质色 ±8% 的 hover/pressed，
+                // P1-6·按钮规格统一：描边宽取材质声明（未写 width ⇒ 1 DIP）+ 状态墨色（与 CSS --state-* 同比例），
                 // 最小高度 24 DIP（不再是 32 统一），避免「系统 3D 边 + 白岛」。
-                ApplyButtonSpec(button, baseColor, border);
+                ApplyButtonSpec(button, material, baseColor, border, contrast);
                 return;
             case ButtonBase buttonBase when buttonBase.FlatStyle == FlatStyle.Standard:
                 buttonBase.FlatStyle = FlatStyle.Flat;
                 buttonBase.FlatAppearance.BorderColor = border;
+                WinFormsStateChannel.Bind(buttonBase, baseColor.ToArgb(), contrast.ToArgb());
                 return;
             case ComboBox combo:
                 // 系统扁平边框不接受颜色；语义保留「可点击面」，不伪造描边。
@@ -134,10 +135,12 @@ public static class WinFormsPropertyProjector
     };
 
     /// <summary>
-    /// 按钮统一规格（P1-6）：Flat + BorderSize=0 + 居中 + Padding(8,0) + 不画视觉样式背景；
-    /// hover/pressed 取材质底色 ±8%，最小高度 24 DIP。幂等，属性应用可重复调用。
+    /// 按钮统一规格（P1-6）：Flat + 声明描边宽度 + 居中 + Padding(8,0) + 不画视觉样式背景；
+    /// hover/pressed 取状态墨色表（与 CSS <c>--state-*</c> 同源），最小高度 24 DIP。幂等，属性应用可重复调用。
+    /// <para>描边宽度是几何：只能取材质声明（<see cref="SurfaceMaterialFace.DeclaredStroke"/>，未写 width ⇒ 1 DIP），
+    /// 不得由状态层或载体常量另立。</para>
     /// </summary>
-    private static void ApplyButtonSpec(Button button, Color baseColor, Color border)
+    private static void ApplyButtonSpec(Button button, ResolvedMaterial material, Color baseColor, Color border, Color contrast)
     {
         if (button.FlatStyle != FlatStyle.Flat)
         {
@@ -145,16 +148,29 @@ public static class WinFormsPropertyProjector
             button.FlatAppearance.BorderColor = border;
         }
 
-        button.FlatAppearance.BorderSize = SurfaceButtonSpec.BorderSize;
+        button.FlatAppearance.BorderSize = DeclaredBorderSize(button, material);
         button.Padding = new Padding(SurfaceButtonSpec.PaddingXDip, 0, SurfaceButtonSpec.PaddingXDip, 0);
         button.UseVisualStyleBackColor = false;
-        button.FlatAppearance.MouseOverBackColor = ControlPaint.Light(baseColor, SurfaceButtonSpec.HoverLighten);
-        button.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(baseColor, SurfaceButtonSpec.PressedDarken);
+        WinFormsStateChannel.Bind(button, baseColor.ToArgb(), contrast.ToArgb());
 
         var minHeight = (int)Math.Round(
             BorderUnits.DipsToPixels(SurfaceButtonSpec.MinHeightDip, button.DeviceDpi));
         if (button.MinimumSize.Height < minHeight)
             button.MinimumSize = new Size(button.MinimumSize.Width, minHeight);
+    }
+
+    /// <summary>
+    /// 声明描边宽度 → 像素（**唯一来源** = 材质描边层：未写 <c>width</c> ⇒ 1 DIP，见 BorderSpec.TryParseWidths）。
+    /// <para>WinForms <c>BorderSize</c> 只能单值 ⇒ 取四边最大；无描边声明 ⇒ 0（不伪造几何）。</para>
+    /// </summary>
+    private static int DeclaredBorderSize(Control control, ResolvedMaterial material)
+    {
+        var stroke = SurfaceMaterialFace.DeclaredStroke(material);
+        if (stroke is null || !stroke.HasVisibleWidth) return SurfaceButtonSpec.BorderSize;
+
+        var pixels = (int)Math.Round(
+            BorderUnits.DipsToPixels(stroke.Widths.Max, control.DeviceDpi), MidpointRounding.AwayFromZero);
+        return Math.Max(pixels, SurfaceButtonSpec.BorderSize);
     }
 
     /// <summary>材质声明的描边色（唯一口径 = <see cref="SurfaceMaterialFace.DeclaredStroke"/>：末条可见描边；无声明 ⇒ null）。</summary>

@@ -32,6 +32,7 @@ public static class ProportionalLayoutPolicy
 
     public readonly struct Slot
     {
+        /// <summary>兼容构造：回收与富余吸收沿用同一权重（旧语义，逐值不变）。</summary>
         public Slot(
             Entity entity,
             float left,
@@ -40,7 +41,22 @@ public static class ProportionalLayoutPolicy
             float height,
             int minWidthDip,
             int minHeightDip,
-            int shrinkPriority)
+            int shrinkWeight)
+            : this(entity, left, top, width, height, minWidthDip, minHeightDip, shrinkWeight, shrinkWeight)
+        {
+        }
+
+        /// <summary>双权重构造：<paramref name="shrinkWeight"/> 只管回收顺序，<paramref name="growWeight"/> 只管富余吸收。</summary>
+        public Slot(
+            Entity entity,
+            float left,
+            float top,
+            float width,
+            float height,
+            int minWidthDip,
+            int minHeightDip,
+            int shrinkWeight,
+            int growWeight)
         {
             Entity = entity;
             Left = left;
@@ -49,7 +65,8 @@ public static class ProportionalLayoutPolicy
             Height = height;
             MinWidthDip = minWidthDip;
             MinHeightDip = minHeightDip;
-            ShrinkPriority = shrinkPriority;
+            ShrinkWeight = shrinkWeight;
+            GrowWeight = growWeight;
         }
 
         public Entity Entity { get; }
@@ -59,7 +76,12 @@ public static class ProportionalLayoutPolicy
         public float Height { get; }
         public int MinWidthDip { get; }
         public int MinHeightDip { get; }
-        public int ShrinkPriority { get; }
+
+        /// <summary>超额回收权重：0 = 刚性；&gt;0 数值越大越先让出。</summary>
+        public int ShrinkWeight { get; }
+
+        /// <summary>富余吸收权重：0 = 不吸收；&gt;0 数值最小者吸收全部富余。</summary>
+        public int GrowWeight { get; }
     }
 
     public readonly struct Result
@@ -190,7 +212,7 @@ public static class ProportionalLayoutPolicy
             kernelSlots[i] = new KernelPolicy.Slot(
                 nodeId,
                 slot.Left, slot.Top, slot.Width, slot.Height,
-                slot.MinWidthDip, slot.MinHeightDip, slot.ShrinkPriority);
+                slot.MinWidthDip, slot.MinHeightDip, slot.ShrinkWeight, slot.GrowWeight);
         }
 
         // 内核结果按节点标识回填 Entity：映射表只建一次，避免逐结果线性查找。
@@ -239,7 +261,7 @@ public static class ProportionalLayoutPolicy
             kernelSlots[i] = new KernelPolicy.Slot(
                 new KernelNodeId(slot.Entity.Id, slot.Entity.Version),
                 slot.Left, slot.Top, slot.Width, slot.Height,
-                slot.MinWidthDip, slot.MinHeightDip, slot.ShrinkPriority);
+                slot.MinWidthDip, slot.MinHeightDip, slot.ShrinkWeight, slot.GrowWeight);
         }
 
         return KernelPolicy.MinimumParentWidth(parentHeight, dpi, kernelSlots, upperBound);

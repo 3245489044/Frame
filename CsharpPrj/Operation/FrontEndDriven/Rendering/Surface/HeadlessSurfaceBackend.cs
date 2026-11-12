@@ -38,7 +38,7 @@ public sealed class HeadlessSurfaceBackend : IBackendProjector<string>
     public string Project(RenderPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        var theme = _declaration?.Resolve(_skin);
+        var theme = UiThemeSelection.Resolve(_declaration, _skin);
         var snapshot = new
         {
             schema = "surface-snapshot-v1",

@@ -11,7 +11,9 @@ namespace Share.Conversation.Rendering.Surface;
 /// <param name="Prop">载体属性名。</param>
 /// <param name="Value">已解析 token 值（单位less）。</param>
 /// <param name="Unit">载体侧声明的单位（token 不含单位）。</param>
-public readonly record struct UiVisual(string Slot, string Bind, string Prop, string Value, string Unit);
+/// <param name="Token">token id（类别/单位的唯一回查键）。</param>
+public readonly record struct UiVisual(
+    string Slot, string Bind, string Prop, string Value, string Unit, string Token = "");
 
 /// <summary>
 /// 一次渲染的样式上下文（**唯一解析产物**）：皮肤 + 密度 + token 值 + 每单元结构/样式。
@@ -48,6 +50,21 @@ public sealed class ResolvedUi
 
     /// <summary>已解析 token 值（皮肤链 + 覆盖后）。</summary>
     public IReadOnlyDictionary<string, string> Tokens { get; }
+
+    /// <summary>已解析 token id 集（部件规则只依赖它，不依赖值 ⇒ 换档不必重算类规则）。</summary>
+    public IReadOnlyCollection<string> TokenIds => (IReadOnlyCollection<string>)Tokens.Keys;
+
+    /// <summary>令牌类别（未声明 ⇒ <see cref="TokenKind.Unknown"/>）。</summary>
+    /// <param name="token">令牌 id。</param>
+    public TokenKind KindOf(string token) => _declaration.KindOf(token);
+
+    /// <summary>令牌单位（由类别推导；载体不再各自解释）。</summary>
+    /// <param name="token">令牌 id。</param>
+    public TokenUnit UnitOf(string token) => TokenKinds.UnitOf(KindOf(token));
+
+    /// <summary>令牌的 CSS 单位后缀（无单位 ⇒ 空）。</summary>
+    /// <param name="token">令牌 id。</param>
+    public string CssUnitSuffixOf(string token) => TokenKinds.CssSuffix(UnitOf(token));
 
     /// <summary>token → 载体变量别名（N-03：单源 = 声明面；空 = 声明缺该项）。</summary>
     public IReadOnlyList<UiAliasSpec> Aliases => _aliases;
@@ -212,7 +229,7 @@ public sealed class ResolvedPart
             if (slot is null || !slot.Bindings.TryGetValue(carrierId, out var binding)) continue;
             if (string.Equals(binding.Bind, "none", StringComparison.Ordinal)) continue;
             if (binding.Prop.Length == 0) continue;
-            visuals.Add(new UiVisual(pair.Key, binding.Bind, binding.Prop, value, binding.Unit));
+            visuals.Add(new UiVisual(pair.Key, binding.Bind, binding.Prop, value, binding.Unit, pair.Value));
         }
 
         return visuals;

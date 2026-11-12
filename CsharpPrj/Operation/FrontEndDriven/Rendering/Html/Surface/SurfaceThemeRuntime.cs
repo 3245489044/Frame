@@ -40,6 +40,33 @@ public static partial class SurfaceThemeRuntime
     /// <summary>最近一次绑定的主题 CSS 文本（整页重写后按它重推；空 ⇒ 未绑定）。</summary>
     private static volatile string _lastThemeCss = string.Empty;
 
+    /// <summary>最近一次的令牌变量块（P1 只替换这一份）。</summary>
+    private static volatile string _lastTokenCss = string.Empty;
+
+    /// <summary>最近一次的单元类规则（声明不变即整段复用）。</summary>
+    private static volatile string _lastPartsCss = string.Empty;
+
+    /// <summary>最近一次的表面/材质段（材质引用集合不变即整段复用）。</summary>
+    private static volatile string _lastSurfaceCss = string.Empty;
+
+    /// <summary>声明指纹（类规则失效判据；不含皮肤/档位）。</summary>
+    private static volatile string _lastDeclKey = string.Empty;
+
+    /// <summary>令牌档位键（变量块失效判据）。</summary>
+    private static volatile string _lastTokenKey = string.Empty;
+
+    /// <summary>材质引用集合键（P2 结构换档判据）。</summary>
+    private static volatile string _lastMaterialKey = string.Empty;
+
+    private static int _tokensOnlySwitchCount;
+    private static int _lastTokensOnlyBytes;
+
+    /// <summary>P1（令牌单换档）次数：材质目录未重建、类规则未重算的换档计数。</summary>
+    public static int TokensOnlySwitchCount => Volatile.Read(ref _tokensOnlySwitchCount);
+
+    /// <summary>最近一次 P1 推送的字节数（判据：应远小于整份主题）。</summary>
+    public static int LastTokensOnlyBytes => Volatile.Read(ref _lastTokensOnlyBytes);
+
     /// <summary>逐 viewer 上次推送的主题签名（CSS 文本哈希）；值未变不碰 DOM。</summary>
     private static readonly ConcurrentDictionary<Guid, string> _pushedTheme = new();
 
@@ -145,6 +172,69 @@ public static partial class SurfaceThemeRuntime
         Ensure();
     }
 
+    /// <summary>令牌档位键（声明指纹 + 皮肤 + 密度；类规则不含它）。</summary>
+    private static string TokenKey(string declarationFingerprint, string skin, string density)
+        => "ui-tokens:" + declarationFingerprint + ":" + skin + ":" + density;
+
+    /// <summary>
+    /// 材质引用集合键（P1/P2 判据）：档位的 <c>materials</c> 逐字相等 ⇒ 换的是令牌，不是材质。
+    /// <para>不含卫生值（色值/参数）：那些变化由声明指纹引发全量重投影。</para>
+    /// </summary>
+    private static string MaterialKey(SurfaceProgramDeclaration surface, string profileId)
+    {
+        var profile = surface.EffectiveProfile(profileId);
+        if (profile is null) return "profile-missing:" + profileId;
+
+        var builder = new StringBuilder(profile.Name);
+        foreach (var pair in profile.Materials.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value);
+        }
+
+        return builder.Append('|').Append(profile.Requires).ToString();
+    }
+
+    /// <summary>
+    /// P1（令牌单换档）：材质引用集合逐字相等时只重算令牌快照 → 替换变量块节点。
+    /// <para>不重算类规则、不重建材质目录、不重推表面段；返回 false ⇒ 调用方走 P2 全量路径。</para>
+    /// </summary>
+    /// <param name="profile">本次生效档。</param>
+    private static bool TryApplyTokensOnly(string profile)
+    {
+        if (_lastSurfaceCss.Length == 0 || _lastPartsCss.Length == 0) return false;
+
+        var declarations = Host.ReadDeclarations();
+        var ui = declarations.Ui;
+        var surface = declarations.Surface;
+        if (ui is null || surface is null || !ui.IsDeclared) return false;
+
+        if (!string.Equals(MaterialKey(surface, profile), _lastMaterialKey, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var skin = SurfaceResolver.SkinForProfile(surface, profile);
+        var resolved = TokenDocument.Merge(ui, surface).ResolveUi(
+            string.IsNullOrWhiteSpace(skin) ? null : skin,
+            SurfaceSelectionProvider.Current.DensityId);
+        var key = TokenKey(ui.Fingerprint, resolved.Skin, resolved.Density);
+        if (string.Equals(key, _lastTokenKey, StringComparison.Ordinal)) return true;
+
+        var tokensCss = SurfaceCssProjector.ProjectTokens(resolved);
+        _lastTokenKey = key;
+        _lastTokenCss = tokensCss;
+        _lastThemeCss = tokensCss + _lastPartsCss + _lastSurfaceCss;
+
+        // 静态档同步（只重拼字符串，类规则原样复用）：换档后新建页面不落旧令牌。
+        HtmlAssetRegistry.RegisterStyleModule(
+            SurfaceCssProjector.ModuleName, tokensCss + _lastPartsCss);
+
+        Interlocked.Increment(ref _tokensOnlySwitchCount);
+        Volatile.Write(ref _lastTokensOnlyBytes, tokensCss.Length);
+        PushTokensToRenderedPages();
+        return true;
+    }
+
     /// <summary>绑定声明主题（宿主入口；未显式传声明时取宿主当前聚拢结果）。</summary>
     /// <param name="ui">已装载的 UI 声明（可空 ⇒ 取宿主当前聚拢结果）。</param>
     /// <param name="surface">已装载的表面程序（可空 ⇒ 取宿主当前聚拢结果）。</param>
@@ -233,14 +323,39 @@ public static partial class SurfaceThemeRuntime
             // 取声明缺省皮肤会在 glass_dark 档投影出白底岛，也会让报告的 skin 与 profile 自相矛盾。
             var plan = Host.ResolvePlan(Host.CarrierId, surface);
             var usedSkin = SurfaceResolver.SkinForProfile(surface, plan.ProfileId);
-            var css = SurfaceCssProjector.Project(ui, surface, plan.ProfileId);
-            if (css.Length > 0)
+
+            // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
+            // 类规则只引用变量名 ⇒ 令牌变化不必重算类规则；变量块变化不必重建材质目录。
+            // 解析入口唯一：TokenDocument 合并两库后给出载体视图（同名不同值以 Conflicts 暴露）。
+            var tokenDocument = TokenDocument.Merge(ui, surface);
+            var resolvedUi = tokenDocument.ResolveUi(
+                string.IsNullOrWhiteSpace(usedSkin) ? null : usedSkin,
+                SurfaceSelectionProvider.Current.DensityId);
+            var tokensCss = SurfaceCssProjector.ProjectTokens(resolvedUi);
+            var partsCss = SurfaceCssProjector.ProjectParts(resolvedUi);
+
+            var declKey = "ui-parts:" + ui.Fingerprint + ":" + Host.CarrierId;
+            var partsChanged = !string.Equals(declKey, _lastDeclKey, StringComparison.Ordinal);
+            if (partsChanged) _lastDeclKey = declKey;
+
+            var tokenKey = TokenKey(ui.Fingerprint, resolvedUi.Skin, resolvedUi.Density);
+            var tokensChanged = !string.Equals(tokenKey, _lastTokenKey, StringComparison.Ordinal);
+            if (tokensChanged) _lastTokenKey = tokenKey;
+
+            // 静态档保持「变量块 + 类规则」一份：页面首帧即有变量可用。
+            // 令牌变化只重拼字符串（类规则原样复用），不重算规则、不重建材质。
+            if (partsChanged || tokensChanged)
             {
-                HtmlAssetRegistry.RegisterStyleModule(SurfaceCssProjector.ModuleName, css);
-                liveCss.Append(css);
+                HtmlAssetRegistry.RegisterStyleModule(SurfaceCssProjector.ModuleName, tokensCss + partsCss);
             }
 
+            _lastPartsCss = partsCss;
+            _lastTokenCss = tokensCss;
+            liveCss.Append(tokensCss).Append(partsCss);
+
             // 聚拢产物 → .material-* 规则（唯一入口 = CssSurfaceProjector.Project(bundle)）。
+            // 表面段单列：它是 P2（结构/材质）产物，令牌单换档时整段不动、不重推。
+            var surfaceCss = new StringBuilder();
             if (!plan.IsDeclared)
             {
                 // 可诊断性：表面未解析时根本不会进入 LightSample，必须单独记一条原因码。
@@ -268,7 +383,7 @@ public static partial class SurfaceThemeRuntime
                     var fp = surface.Fingerprint ?? plan.ProfileId;
                     var module = "surface-materials-" + (fp.Length > 8 ? fp[..8] : fp);
                     HtmlAssetRegistry.RegisterStyleModule(module, surfaceSheet.Css);
-                    liveCss.Append('\n').Append(surfaceSheet.Css);
+                    surfaceCss.Append('\n').Append(surfaceSheet.Css);
                 }
 
                 // 光谱样式独立模块（正文归 SpectralStyleModule，不塞进 CssSurfaceProjector 的材质方法）。
@@ -276,7 +391,7 @@ public static partial class SurfaceThemeRuntime
                 if (spectralCss.Length > 0)
                 {
                     HtmlAssetRegistry.RegisterStyleModule(SpectralStyleModule.ModuleName, spectralCss);
-                    liveCss.Append('\n').Append(spectralCss);
+                    surfaceCss.Append('\n').Append(spectralCss);
                 }
 
                 // 玻璃档识别不写死档名：表面里出现 backdrop 图元即视为需要真实透明。
@@ -285,7 +400,7 @@ public static partial class SurfaceThemeRuntime
                 if (glass.BackdropLayers > 0)
                 {
                     HtmlAssetRegistry.RegisterStyleModule(GlassModeModule, GlassModeCss);
-                    liveCss.Append('\n').Append(GlassModeCss);
+                    surfaceCss.Append('\n').Append(GlassModeCss);
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: true,
                         Profile: plan.ProfileId,
@@ -317,18 +432,22 @@ public static partial class SurfaceThemeRuntime
                 // 追加在材质/页场之后且选择器同为 body ⇒ 同优先级下本规则胜出；不复制页场投影逻辑。
                 if (PageBackgroundHex() is { Length: > 0 } pageBackground)
                 {
-                    liveCss.Append('\n')
+                    surfaceCss.Append('\n')
                         .Append("body{background-image:none;background-color:")
                         .Append(pageBackground)
                         .Append('}');
                 }
             }
 
+            _lastSurfaceCss = surfaceCss.ToString();
+            _lastMaterialKey = MaterialKey(surface, plan.ProfileId);
+            liveCss.Append(_lastSurfaceCss);
+
             _lastThemeCss = liveCss.ToString();
 
             Observer.OnEvent(new SurfaceThemeBoundEvent(
                 PayloadBytes: _lastThemeCss.Length,
-                UiCssBytes: css.Length,
+                UiCssBytes: tokensCss.Length + partsCss.Length,
                 SurfaceViews: plan.Views.Count,
                 // 与投影同源：档位未声明 ui_skin 时投影器回落声明缺省皮肤，这里也必须回落。
                 Skin: string.IsNullOrWhiteSpace(usedSkin) ? ui.Resolve().Skin : usedSkin,
@@ -384,7 +503,8 @@ public static partial class SurfaceThemeRuntime
         }
 
         Host.InvalidateHostCaches();
-        Rebind();
+        // 换档两相：材质引用集合不变 ⇒ 只换变量块（P1）；否则走全量（P2）。
+        if (!TryApplyTokensOnly(profile)) Rebind();
         Host.RequestRepaint();
     }
 

@@ -56,11 +56,33 @@ public static class SurfaceCellIds
     public static string Normalize(string? cell) => IsKnown(cell) ? cell! : Unknown;
 }
 
-/// <summary>节点折叠/选中态（声明与运行态共用；不参与键）。</summary>
+/// <summary>
+/// 节点态（声明与运行态共用；不参与键）。
+/// <para><see cref="Open"/>/<see cref="Closed"/> 是结构态，其余与交互态词表（<c>VisualState</c>，9 值）同名；
+/// 载体投影必须经合并器（<c>UiNodeVisualStates.Resolve</c>）取值，禁各自 switch。</para>
+/// </summary>
 public enum UiNodeState
 {
     Open = 0,
     Closed = 1,
     Selected = 2,
     Disabled = 3,
+
+    /// <summary>悬停（声明值；运行期高频指针态由载体本地产生）。</summary>
+    Hover = 4,
+
+    /// <summary>按下未抬起（声明值）。</summary>
+    Pressed = 5,
+
+    /// <summary>键盘焦点可见（声明值）。</summary>
+    Focus = 6,
+
+    /// <summary>进行中（替代 <c>data-pending</c>）。</summary>
+    Loading = 7,
+
+    /// <summary>校验失败/错误。</summary>
+    Error = 8,
+
+    /// <summary>事实缺失（显式占位；对齐 VisibleValue）。</summary>
+    Unknown = 9,
 }

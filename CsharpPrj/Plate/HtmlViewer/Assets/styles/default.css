@@ -179,13 +179,26 @@ details.fold[data-category="diagnostic"] > summary.fold-summary::before { conten
 details.fold[data-category="diagnostic"][open] > summary.fold-summary::before { content: "! ▾ "; }
 
 /* ══ 状态层（唯一落点）══
-   材质类只声明「面」（材质层），悬停/按下/禁用/加载/错误的差异在此表达：
-   叠加色 = 前景色 6%/12% 的半透明墨（不用不透明面，玻璃上不出现硬边色块），120ms 过渡。 */
+   材质类只声明「面」（材质层）；状态只叠加呈现通道（墨/环/阴影/不透明度/位移），不改几何、不改布局。
+   状态词唯一来源 = 合并器（data-state 单值 + data-states 叠加集）；:hover/:active/:focus-visible
+   只是浏览器本地的指针层输入，不构成第二套状态词。模块 CSS 不得再写状态声明。 */
 :root {
+    /* 9 态墨色（token 名 = 状态名，与控件名无关） */
     --state-hover: color-mix(in srgb, var(--fg) 6%, transparent);
     --state-press: color-mix(in srgb, var(--fg) 12%, transparent);
+    --state-selected: color-mix(in srgb, var(--user-bg) 74%, transparent);
     --state-ring: color-mix(in srgb, var(--accent) 26%, transparent);
-    --dur: 120ms;
+    --state-error-veil: color-mix(in srgb, var(--danger) 8%, transparent);
+    --state-error-ring: color-mix(in srgb, var(--danger) 34%, transparent);
+    /* motion 令牌分档（时长 × 曲线同源；悬停进入必须即时） */
+    --motion-enter: 0ms;
+    --motion-exit: 120ms;
+    --motion-press: 80ms;
+    --motion-release: 160ms;
+    --motion-emphasis: 200ms;
+    --motion-ease-out: ease-out;
+    --motion-spring: cubic-bezier(.2, 0, 0, 1);
+    --dur: var(--motion-exit);
 }
 
 /* 键盘焦点：玻璃面会吃掉浏览器默认 outline ⇒ outline + 外光圈双保险（非文本 ≥3:1）。
@@ -194,9 +207,12 @@ details.fold[data-category="diagnostic"][open] > summary.fold-summary::before { 
     outline: 2px solid var(--accent);
     outline-offset: 2px;
     border-radius: inherit;
+    transition: box-shadow var(--motion-release) var(--motion-spring),
+                outline-color var(--motion-release) var(--motion-spring);
 }
 :where(.btn, .btn-icon, .btn-primary, .btn-danger, .btn-ghost, .item, .tab, .seg-item,
-       summary, .pager-prev, .pager-next, .attach-toggle, .attach-result-toggle):focus-visible {
+       summary, .pager-prev, .pager-next, .attach-toggle, .attach-result-toggle):focus-visible,
+[data-state="focus"] {
     box-shadow: 0 0 0 4px var(--state-ring);
 }
 :focus:not(:focus-visible) { outline: none; }
@@ -208,39 +224,94 @@ details.fold[data-category="diagnostic"][open] > summary.fold-summary::before { 
 .material-leaf_surface,
 .material-muted_surface { --muted: var(--muted-sunken); }
 
-/* 可交互元素：过渡源（悬停/按下/焦点都不再 0ms 跳变）。 */
-.item, .btn, .btn-icon, .btn-primary, .seg-item, .tab, .group-head, .fold-header,
-.card-head, .data-summary, .attach-toggle, .toolbar-more-summary, .pager-prev, .pager-next,
-.row, .data-row, .feed-row, .fold-summary, .attach-result-toggle {
-    transition: background-color var(--dur) ease, box-shadow var(--dur) ease,
-                border-color var(--dur) ease, color var(--dur) ease;
+/* 可交互元素：过渡源（离开 = exit；进入 = enter；按下 = press；选中/落定 = emphasis）。 */
+.item, .btn, .btn-icon, .btn-primary, .btn-ghost, .btn-danger, .seg-item, .tab,
+.group-head, .fold-header, .fold-name, .card-head, .data-summary, .attach-toggle,
+.toolbar-more-summary, .pager-prev, .pager-next, .row, .data-row, .feed-row,
+.fold-summary, .attach-result-toggle {
+    transition: background-color var(--motion-exit) var(--motion-ease-out),
+                box-shadow var(--motion-exit) var(--motion-ease-out),
+                border-color var(--motion-exit) var(--motion-ease-out),
+                color var(--motion-exit) var(--motion-ease-out);
 }
 
-/* 悬停：半透明墨色叠加（常态为 transparent ⇒ 过渡成立）。 */
-.item:hover, .seg-item:hover, .btn:hover, .btn-icon:hover, .group-head:hover,
-.fold-header:hover, .card-head:hover, .data-summary:hover, .toolbar-more-summary:hover,
-.row:hover, .data-row:hover, .feed-row:hover, .fold-summary:hover, .attach-toggle:hover,
-.attach-result-toggle:hover { background-color: var(--state-hover); }
+/* 悬停：半透明墨色叠加（常态 transparent ⇒ 过渡成立）。 */
+.item:hover, .seg-item:hover, .btn:hover, .btn-icon:hover, .btn-primary:hover,
+.btn-ghost:hover, .btn-danger:hover, .group-head:hover, .fold-header:hover, .fold-name:hover,
+.card-head:hover, .data-summary:hover, .toolbar-more-summary:hover, .row:hover, .data-row:hover,
+.feed-row:hover, .fold-summary:hover, .attach-toggle:hover, .attach-result-toggle:hover,
+[data-state="hover"] {
+    background-color: var(--state-hover);
+    transition-duration: var(--motion-enter);
+}
 
 /* 按下：比悬停深一档（可辨但不改变布局）。 */
 .item:active, .seg-item:active, .btn:active, .btn-icon:active, .tab:active,
-.row:active, .data-row:active { background-color: var(--state-press); }
+.row:active, .data-row:active, [data-state="pressed"] {
+    background-color: var(--state-press);
+    transition-duration: var(--motion-press);
+}
+/* 位移只给非材质面：玻璃/背板材质在状态切换期不得位移（只允许墨/阴影/不透明度）。 */
+.btn:active:not([class*="material-"]), .btn-icon:active:not([class*="material-"]),
+.item:active:not([class*="material-"]), .seg-item:active:not([class*="material-"]),
+.tab:active:not([class*="material-"]), [data-state="pressed"]:not([class*="material-"]) {
+    transform: translateY(1px);
+}
 
-/* 禁用：属性/状态双入口（DOM 侧 data-state 由 HtmlSurfaceBackend 透传，禁用态不再「看起来正常」）。 */
+/* 选中：唯一来源（.active / aria-pressed 仅作既有生产者的别名，声明只在这里）。
+   列表项/分段保留可读前景色反转；卡片只加墨与内环（卡内正文保持原色）。 */
+.item.active, .seg-item.active, [data-state="selected"] {
+    background-color: var(--state-selected);
+    box-shadow: inset 0 0 0 1px var(--state-ring);
+    transition-duration: var(--motion-emphasis);
+}
+.item.active, .seg-item.active { color: var(--user-fg); border-color: var(--user-bg); }
+.card.active { background-color: var(--state-selected); border-color: var(--user-bg); box-shadow: inset 0 0 0 1px var(--state-ring); }
+.item.active .tag, .item.active .chip { background: var(--user-bg); color: var(--user-fg); opacity: 0.8; }
+.btn[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--state-ring);
+    transition-duration: var(--motion-emphasis);
+}
+
+/* 禁用：属性/状态双入口（DOM 侧 data-state 由载体投影透传；aria-disabled 是同一状态的镜像）。
+   级联：容器禁用 ⇒ 子元素随 opacity/pointer-events 一并失效（视觉全灰，不只是容器）。 */
 .btn:disabled, .input:disabled, .input-lg:disabled, [disabled],
-[data-state="disabled"] {
+[data-state="disabled"], [data-states~="disabled"], [aria-disabled="true"] {
     opacity: .55;
     filter: saturate(.5);
     cursor: not-allowed;
     pointer-events: none;
 }
-/* 加载：保留既有 data-pending 语义，补「进行中」光标与呼吸提示（减少动态效果时自动静止）。 */
-[data-pending="1"] { cursor: progress; }
-.btn[data-pending="1"] { outline: 2px solid var(--warn); outline-offset: 1px; }
+/* 加载：data-state="loading" 为唯一词；data-pending/aria-busy 仅为既有生产者的别名。 */
+[data-state="loading"], [data-pending="1"], [aria-busy="true"] { cursor: progress; }
+[data-state="loading"], .btn[data-pending="1"] {
+    outline: 2px solid var(--warn);
+    outline-offset: 1px;
+    transition-duration: var(--motion-emphasis);
+}
+/* 错误：墨 + 环（不只改文字色，避免「错误不可见」）。 */
+[data-state="error"], [data-states~="error"], [aria-invalid="true"] {
+    background-color: var(--state-error-veil);
+    box-shadow: 0 0 0 1px var(--state-error-ring);
+    border-color: var(--danger);
+}
+/* 未知：显式占位（虚线轮廓不占布局盒；禁空/禁 0，对齐 VisibleValue）。 */
+[data-state="unknown"], [data-states~="unknown"] {
+    outline: 1px dashed var(--border);
+    outline-offset: 2px;
+    cursor: help;
+}
 
-/* 减少动态效果：关掉呼吸与过渡（指针光的位置写入由脚本侧开关控制，不在此另立规则）。 */
+/* 减少动态效果：全部 motion 令牌收敛到 1ms（过渡均引用令牌，无需逐选择器重写）。 */
 @media (prefers-reduced-motion: reduce) {
-    :root { --dur: 1ms; }
+    :root {
+        --motion-enter: 1ms;
+        --motion-exit: 1ms;
+        --motion-press: 1ms;
+        --motion-release: 1ms;
+        --motion-emphasis: 1ms;
+        --dur: 1ms;
+    }
     .dot.running, .dot.started { animation: none; }
 }
 

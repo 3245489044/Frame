@@ -64,7 +64,14 @@ public sealed record SurfaceControlFamilySpec(
     SurfaceFallbackPolicy FallbackPolicy,
     SurfaceStyleRole StyleRole,
     SurfaceContentKind Content,
-    SurfaceFallbackStep MinimumStep);
+    SurfaceFallbackStep MinimumStep)
+{
+    /// <summary>
+    /// 组件契约 id（两载体共用；缺省 = 类型键）。
+    /// <para>目的：原生族与 <c>ui_part_*</c> 落在同一 id 空间，改一个令牌两载体同时生效。</para>
+    /// </summary>
+    public string ComponentId { get; init; } = TypeKey;
+}
 
 /// <summary>
 /// 控件族注册表（取代“白名单 + SplitterPanel 过滤”的自造限制）。

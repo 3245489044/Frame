@@ -22,6 +22,7 @@ public sealed class SurfaceSelectionProvider : ISurfaceSelectionSource
         new Dictionary<string, string>(StringComparer.Ordinal);
 
     private volatile string _profileId = DefaultProfile;
+    private volatile string _densityId = string.Empty;
     private IReadOnlyDictionary<string, string> _overrides = EmptyOverrides;
 
     /// <summary>当前选择源（装配期注入/运行期换肤的单一访问点）。</summary>
@@ -32,6 +33,13 @@ public sealed class SurfaceSelectionProvider : ISurfaceSelectionSource
     {
         get => _profileId;
         set => _profileId = string.IsNullOrWhiteSpace(value) ? DefaultProfile : value;
+    }
+
+    /// <summary>当前密度档（空 ⇒ 皮肤自身声明的密度；只作用于标量类令牌）。</summary>
+    public string DensityId
+    {
+        get => _densityId;
+        set => _densityId = value?.Trim() ?? string.Empty;
     }
 
     /// <summary>当前覆盖（只读快照；设置后指纹变化 ⇒ 旧缓存/旧写槽失效）。</summary>

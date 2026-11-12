@@ -94,8 +94,9 @@ internal sealed class LayoutBasisReader
         if (_entityManager.TryGetComponent<ComputedLayoutComponent>(parentEntity, out var parentLayout)
             && parentLayout.Width > 0 && parentLayout.Height > 0)
         {
-            // 兄弟可达成区 = 父内容框：扣减仍只经 LayoutComponentWriter 的唯一扣减层取一次。
-            LayoutComponentWriter.ResolveContentInset(TryGetControl(parentEntity),
+            // 兄弟可达成区 = 父内容框：扣减仍只经 LayoutComponentWriter 的唯一扣减层取一次
+            // （声明式 inset 优先，无声明时逐值回退物理读数）。
+            LayoutComponentWriter.ResolveContentInset(_entityManager, parentEntity, TryGetControl(parentEntity),
                 out var insetLeft, out var insetTop, out var insetRight, out var insetBottom);
 
             parentLeft = parentLayout.Left + insetLeft;

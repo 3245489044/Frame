@@ -2,9 +2,11 @@
 
 using System;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using ECS.Bridge;
 using ECS.Core;
 using FrameworkAbstractions.ComponentRegistry;
+using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.WinForms.Paint;
 using TConfig.ECS.Components;
@@ -43,6 +45,53 @@ internal static class LayoutComponentWriter
         right = borderWidth - left;
         top = borderHeight / 2;
         bottom = borderHeight - top;
+    }
+
+    /// <summary>
+    /// 外框 → 内容框的唯一扣减（声明真源优先，SEM2）：
+    /// 存在 <see cref="LayoutContentInsetComponent"/> ⇒ 以声明值为真源，物理读数只做校验（偏差 &gt;1 px 落诊断）；
+    /// 不存在 ⇒ 逐值回退物理读数（与历史口径一致）。
+    /// </summary>
+    internal static void ResolveContentInset(
+        EntityManager entityManager, Entity entity, Control? control,
+        out int left, out int top, out int right, out int bottom)
+    {
+        if (entityManager.TryGetComponent<LayoutContentInsetComponent>(entity, out var declared))
+        {
+            left = Math.Max(0, declared.Left);
+            top = Math.Max(0, declared.Top);
+            right = Math.Max(0, declared.Right);
+            bottom = Math.Max(0, declared.Bottom);
+            ValidateDeclaredInset(entity, control, left, top, right, bottom);
+            return;
+        }
+
+        ResolveContentInset(control, out left, out top, out right, out bottom);
+    }
+
+    /// <summary>物理读数只做校验：与声明值偏差 &gt;1 px 时落一条诊断（不改变布局输入）。</summary>
+    private static void ValidateDeclaredInset(
+        Entity entity, Control? control, int declaredLeft, int declaredTop, int declaredRight, int declaredBottom)
+    {
+        ResolveContentInset(control, out var physicalLeft, out var physicalTop, out var physicalRight, out var physicalBottom);
+        if (Math.Abs(declaredLeft - physicalLeft) <= 1
+            && Math.Abs(declaredTop - physicalTop) <= 1
+            && Math.Abs(declaredRight - physicalRight) <= 1
+            && Math.Abs(declaredBottom - physicalBottom) <= 1)
+        {
+            return;
+        }
+
+        if (!LogEmissionGate.ShouldEmit($"fde:LayoutContract_content_inset_mismatch|{entity.Id}", 60000))
+            return;
+
+        FrontEndDrivenLog.Log("LayoutContract_content_inset_mismatch", new
+        {
+            entity = control?.Name ?? "<unnamed>",
+            declared = $"{declaredLeft},{declaredTop},{declaredRight},{declaredBottom}",
+            physical = $"{physicalLeft},{physicalTop},{physicalRight},{physicalBottom}",
+            note = "声明式 inset 为布局真源，物理仅校验",
+        });
     }
 
     /// <summary>
@@ -96,7 +145,8 @@ internal static class LayoutComponentWriter
     {
         var control = ControlOf(entity);
         ResolveFrameInset(control, out var frameLeft, out var frameTop, out var frameRight, out var frameBottom);
-        ResolveContentInset(control, out var contentLeft, out var contentTop, out var contentRight, out var contentBottom);
+        ResolveContentInset(entityManager, entity, control,
+            out var contentLeft, out var contentTop, out var contentRight, out var contentBottom);
 
         var value = new ContainerSizeComponent
         {

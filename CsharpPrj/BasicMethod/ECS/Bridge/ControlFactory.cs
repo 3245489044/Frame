@@ -109,7 +109,8 @@ public class ControlFactory
                             Height = (float)layout.Height,
                             MinWidthDip = layout.MinWidth,
                             MinHeightDip = layout.MinHeight,
-                            ShrinkPriority = layout.ShrinkPriority
+                            ShrinkPriority = layout.ShrinkPriority,
+                            GrowPriority = layout.GrowPriority
                         });
                         layoutIntentResolved = true;
                     }

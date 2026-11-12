@@ -41,6 +41,15 @@ public sealed class ControlDescriptor : IMetadataProvider<ControlDescriptor>, IS
     public string? ForeColor { get; set; }
     public string? BackColor { get; set; }
 
+    /// <summary>状态 id（9 值词表；默认态 ⇒ null）：与 HTML 侧 <c>data-state</c> 同源（合并器唯一输出）。</summary>
+    public string? StateId { get; set; }
+
+    /// <summary>可叠加状态集（优先级序；空白分隔；仅叠加集 &gt; 1 时非空）。</summary>
+    public string? States { get; set; }
+
+    /// <summary>状态降级原因码（载体缺通道时的显式记账；null = 未降级）。</summary>
+    public string? StateDegradation { get; set; }
+
     public int BorderWidth { get; set; }
     public string? BorderColor { get; set; }
 

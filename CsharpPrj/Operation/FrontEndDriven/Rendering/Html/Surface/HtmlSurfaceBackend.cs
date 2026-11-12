@@ -51,7 +51,7 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
     public UiNode Project(RenderPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        var theme = _declaration?.Resolve(_skin);
+        var theme = UiThemeSelection.Resolve(_declaration, _skin);
         return UiNode.Element(
             string.Empty,
             plan.ViewKey,
@@ -264,7 +264,7 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
             attributes["data-unknown-reason"] = field.UnknownReason ?? "missing-value";
         }
 
-        ApplyTheme(attributes, theme?.ThemeForCell(field.Cell), UiNodeState.Open);
+        ApplyTheme(attributes, theme?.ThemeForCell(field.Cell), field.IsUnknown ? UiNodeState.Unknown : UiNodeState.Open);
 
         return new UiNode(tag, $"{field.Name}", attributes, TextOf(field), null, null);
     }
@@ -305,9 +305,12 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
     /// <summary>
     /// 应用声明式主题：结构类（角色部件 cls）→ class；槽位绑定 cssvar → style；无法承载的槽位 → 可见标记。
     /// <para>结构来自角色部件，外观来自呈现类部件（合并由 <see cref="UiTheme"/> 单点裁决）。</para>
+    /// <para>状态先于主题落 DOM：无主题的节点也必须可见其禁用/加载/未知态。</para>
     /// </summary>
     private void ApplyTheme(IDictionary<string, string> attributes, UiTheme? theme, UiNodeState state)
     {
+        var themeStateId = UiNodeVisualStates.ThemeStateIdOf(state);
+        ApplyVisualState(attributes, state);
         if (theme is null) return;
 
         var structure = theme.Structure(BackendId);
@@ -329,12 +332,8 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
             MergeClasses(attributes, visualCls);
         }
 
-        var stateId = StateId(state);
-        // 状态词落 DOM（唯一消费点 = assets/styles 的状态层）：此前 disabled 只用于挑声明槽，
-        // 页面上没有任何可判据的属性，导致「属性存在但无样式」。
-        if (stateId is not null) attributes["data-state"] = stateId;
         var style = new List<string>();
-        foreach (var visual in theme.Visuals(BackendId, stateId))
+        foreach (var visual in theme.Visuals(BackendId, themeStateId))
         {
             if (!string.Equals(visual.Bind, "cssvar", StringComparison.Ordinal)) continue;
             style.Add($"{visual.Prop}:{CssValue.AppendUnit(visual.Value, visual.Unit)}");
@@ -350,8 +349,39 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
         if (theme.Name is { Length: > 0 } partName) attributes["data-part"] = partName;
 
         // 槽位缺口只保留 DOM 属性（单一表示：供诊断读取；不进 UnsupportedCells）。
-        var missing = theme.MissingSlots(BackendId, stateId);
+        var missing = theme.MissingSlots(BackendId, themeStateId);
         if (missing.Count > 0) attributes["data-unsupported"] = string.Join(",", missing);
+    }
+
+    /// <summary>
+    /// 状态词落 DOM（**唯一状态投影点** = 合并器）：<c>data-state</c> 单值 + <c>data-states</c> 叠加集。
+    /// <para><c>aria-*</c> 是同一输出的无障碍镜像，不单独手写（否则又会「有 aria 无样式」）。</para>
+    /// </summary>
+    private void ApplyVisualState(IDictionary<string, string> attributes, UiNodeState state)
+    {
+        var resolved = UiNodeVisualStates.Resolve(state, VisualCapabilities.ForCarrier(BackendId));
+        if (resolved.PrimaryId is { } primary) attributes["data-state"] = primary;
+        if (resolved.States.Count > 1) attributes["data-states"] = resolved.StackedIds;
+        if (resolved.DegradationReason is { Length: > 0 } reason) attributes["data-state-degraded"] = reason;
+
+        foreach (var item in resolved.States)
+        {
+            switch (item)
+            {
+                case VisualState.Disabled:
+                    attributes["aria-disabled"] = "true";
+                    break;
+                case VisualState.Loading:
+                    attributes["aria-busy"] = "true";
+                    break;
+                case VisualState.Error:
+                    attributes["aria-invalid"] = "true";
+                    break;
+                case VisualState.Selected:
+                    attributes["aria-pressed"] = "true";
+                    break;
+            }
+        }
     }
 
     /// <summary>并入结构类词：空白归一、按词去重，不覆盖既有来源。</summary>
@@ -362,13 +392,6 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
             (existing + " " + cls).Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 .Distinct(StringComparer.Ordinal));
     }
-
-    private static string? StateId(UiNodeState state) => state switch
-    {
-        UiNodeState.Closed => "closed",
-        UiNodeState.Disabled => "disabled",
-        _ => null,
-    };
 
     /// <summary>字段值 → 文本（唯一合成点 = <see cref="FieldTextFormatter"/>）。</summary>
     /// <param name="field">字段。</param>

@@ -56,14 +56,31 @@ public sealed class LayoutScheduler
     // 从触发源上掐断「无法物理收敛 scope」跨 drain 反复重新入队的空转。
     private readonly Action<string>? _onBudgetExhausted;
 
-    // 收敛阈值单源：MaxDrainPasses / ReflowStormThreshold / DrainBudget 定义见
-    // LayoutConvergencePolicy（确定性收敛状态机的阈值单一权威），本处不再散落硬编码。
+    // 收敛阈值单源：MaxReflowsPerScopePerFrame / DrainBudget 定义见
+    // LayoutConvergencePolicy（确定性收敛状态机的阈值单一权威），滞留帧上限由实测帧成本推导，本处不再散落硬编码。
 
-    // 收敛控制律（Modules.Regulation 单一实现）：风暴跟踪 + 按键预算耗尽重试/终态隔离。
-    // 阈值来自 LayoutConvergencePolicy（UI 体验调参仍留在本工程），控制律本身不再散落。
+    // 帧边界（E-09）：一次 drain = 一帧（一次 UI 调度轮次）。
+    // 判定维度 = 帧：同帧同 scope 最多执行 MaxReflowsPerScopePerFrame 次，其余顺延到下一帧；
+    // 不再有「同拍连续 16 次」阈值、也不再用 maxPasses 在一次 drain 里反复消化（那等于同帧多拍）。
+    private long _frame;
+
+    // 帧成本实测（用于推导滞留帧上限，不写常量）：
+    //   帧间隔 = 相邻两次 drain 起点之差（EMA）；单次重排耗时 = `_work` 实际耗时（缓慢衰减的历史峰值）。
+    private long _lastDrainStartTick;
+    private double _frameIntervalMs;
+    private double _maxWorkMs;
+
+    // E-09 可数判据：本帧内被顺延（同 scope 第二次执行请求）的次数。恒 ≥0，且不产生实际重排。
+    private long _frameDeferrals;
+
+    /// <summary>本帧内被帧边界封顶挡下、顺延到下一帧的执行请求总数（判据：它只增不减地记顺延，不记执行）。</summary>
+    internal long FrameDeferralCount => Interlocked.Read(ref _frameDeferrals);
+
+    // 收敛控制律（Modules.Regulation 单一实现）：帧内执行账 + 跨帧滞留账。
+    // 阈值来自 LayoutConvergencePolicy（帧口径），控制律本身不再散落；滞留上限每帧由实测帧成本推导后注入。
     private readonly ConvergenceController _convergence = new(
-        LayoutConvergencePolicy.ReflowStormThreshold,
-        LayoutConvergencePolicy.DrainBudget,
+        LayoutConvergencePolicy.MaxReflowsPerScopePerFrame,
+        0,
         StringComparer.OrdinalIgnoreCase);
 
     // 防重入守卫（独立于 VersionedKeyedQueue 内部 _draining）：`_work` 内可能再 Schedule（如 Reflow→RequestReflow），
@@ -166,36 +183,47 @@ public sealed class LayoutScheduler
         if (Interlocked.Exchange(ref _draining, 1) == 1)
             return;
 
-        // F4.5：风暴 scope 已被 TryConsumeIfLatest 出队；不能再「只 break 不登记」直接丢弃。
-        // 记入本 pass 集合，drain 返回后重新登记，交给尾部预算逻辑决定 重试/终态隔离（不静默丢任务）。
-        var stormed = new List<string>();
-
-        // work 抛异常的作用域不能就此出队（旧实现 catch 后直接出队 ⇒ 该 scope 布局永久停更）。
-        // 记入本 pass 集合，drain 返回后重新登记，交给下方预算逻辑决定 重试/终态隔离。
+        // F4.5：帧内顺延的 scope（本帧已执行过）与 work 失败的 scope 都记入本 pass 集合，
+        // drain 返回后重新登记，由帧尾判定决定 顺延/终态隔离（不静默丢任务）。
+        var deferred = new List<string>();
         var workFailed = new List<string>();
 
         try
         {
-            _convergence.BeginPass();
+            // 帧边界：本帧已执行账清空；跨帧滞留账保留（排空即复位）。
+            var frameStartTick = Environment.TickCount64;
+            if (_lastDrainStartTick != 0)
+            {
+                var interval = frameStartTick - _lastDrainStartTick;
+                _frameIntervalMs = _frameIntervalMs <= 0 ? interval : _frameIntervalMs * 0.8 + interval * 0.2;
+            }
+
+            _lastDrainStartTick = frameStartTick;
+            // 滞留帧上限按「一个表拍能容纳多少帧」推导（帧成本取实测帧间隔与实测重排耗时的较大者），不写死常量。
+            _convergence.PendingFrameBudget =
+                LayoutConvergencePolicy.DerivePendingFrameBudget(_frameIntervalMs, _maxWorkMs);
+            _convergence.BeginFrame(Interlocked.Increment(ref _frame));
 
             await _pending.DrainAllAsync(
                 execute: (scope, entry, version) =>
                 {
-                    // 重排风暴护栏：单次 Drain 内同一 scope 连续重排超过阈值 → 记告警并终止本 pass 剩余遍历，
-                    // 避免 `_work` 内对同一 scope 反复 Schedule 造成 ScheduleDrain 重入无限风暴。
-                    // （正常路径下一 scope 的 reflow 不会无界重排自身；此处仅护栏，不吞正确任务——
-                    //  风暴 scope 已被 DrainAllAsync 经 TryConsumeIfLatest 出队且未执行 _work，
-                    //  本 pass 结束后会重新登记，由预算逻辑重试或终态隔离。）
-                    if (!_convergence.TrackExecution(scope))
+                    // 帧边界判定（替代原「同拍同一 scope 连续 16 次即中断」）：
+                    // 同帧已执行过 ⇒ 顺延到下一帧（重新登记），不 break、不计风暴、不误伤合法连锁重排。
+                    if (!_convergence.TryBeginExecution(scope))
                     {
-                        stormed.Add(scope);
-                        FrontEndDrivenLog.Log("LayoutScheduler_reflow_storm",
-                            new { scope, consecutive = _convergence.ConsecutiveCount });
-                        return Task.FromResult(false); // = 原 `break`：终止本 pass 剩余遍历
+                        // E-09 可数判据：同帧同 scope 的第二次执行请求只会落在这里（顺延），不会真的执行。
+                        Interlocked.Increment(ref _frameDeferrals);
+                        deferred.Add(scope);
+                        FrontEndDrivenLog.Log("LayoutScheduler_frame_deferred",
+                            new { scope, frame = _convergence.Frame, executionsThisFrame = _convergence.ExecutionsThisFrame(scope) });
+                        return Task.FromResult(true);
                     }
 
                     // work 的结果是值：成功/失败都走同一判定，不存在「异常被就地 try/catch 吃掉」的分支。
+                    var workStarted = Environment.TickCount64;
                     var outcome = _work(scope);
+                    // 历史峰值缓慢衰减：帧成本不会因偶发一次慢重排永久抬高滞留上限。
+                    _maxWorkMs = Math.Max(_maxWorkMs * 0.98, Environment.TickCount64 - workStarted);
                     if (outcome.Succeeded)
                     {
                         _workFailures.TryRemove(scope, out _);
@@ -231,41 +259,35 @@ public sealed class LayoutScheduler
                     workFailed.Add(scope);
                     return Task.FromResult(true);
                 },
-                maxPasses: QueueDrainPolicy.MaxPassesPerDrain);
+                // 一帧只做一轮遍历：执行期新登记的键留到下一帧（帧边界），不在同一次 drain 里反复消化。
+                maxPasses: 1);
         }
         finally
         {
-            // 消费阶段结束即释放守卫，使预算逻辑尾部的 ScheduleDrain（同步路径）可正常再入。
+            // 消费阶段结束即释放守卫，使帧尾的 ScheduleDrain（同步路径）可正常再入。
             Interlocked.Exchange(ref _draining, 0);
         }
 
-        // F4.5：被风暴中断的 scope 重新入队（未被 _work 执行过，不存在重复执行），
-        // 由下方预算判定收敛：仍在预算内 → 重试；超出 → Abandoned 并通知收敛机隔离。
-        foreach (var scope in stormed)
-        {
-            if (_pending.Count < QueueDrainPolicy.MaxPassesPerDrain * 8)
-                _pending.Register(scope, scope);
-        }
+        // 帧内顺延 / work 失败的 scope 重新登记：是否执行由下一帧的帧边界判定决定。
+        foreach (var scope in deferred)
+            _pending.Register(scope, scope);
 
-        // work 失败（未达隔离阈值）的 scope 重新入队：下一次 drain 重试，绝不让它永久消失。
         foreach (var scope in workFailed)
         {
-            if (!_isolated.ContainsKey(scope) &&
-                _pending.Count < QueueDrainPolicy.MaxPassesPerDrain * 8)
+            if (!_isolated.ContainsKey(scope))
                 _pending.Register(scope, scope);
         }
 
         if (_pending.Count == 0)
         {
-            // 本 drain 已清空（scope 全部收敛）→ 复位全部预算耗尽计数（per-scope），
-            // 保证健康 scope 收敛后计数归零、不积累误判。
+            // 本 drain 已清空（scope 全部收敛）→ 复位全部滞留账，保证健康 scope 收敛后计数归零、不积累误判。
             _convergence.Reset();
             _workFailures.Clear();
             return;
         }
 
         FrontEndDrivenLog.Log("LayoutScheduler_drain_budget_exhausted",
-            new { budgetKind = "drain", pendingCount = _pending.Count });
+            new { budgetKind = "drain", pendingCount = _pending.Count, frame = _convergence.Frame });
 
         // 四态化隔离（per-scope）：预算耗尽计费按 scope 计——单条坏 scope 不再毒化全局重排。
         // 对每个「执行 _work 后仍被重新入队、未物理收敛」的 scope：
@@ -312,6 +334,12 @@ public sealed class LayoutScheduler
 
             anyReschedulable = true; // 仍在退避预算内的可重试 scope → 消化剩余
         }
+
+        // 帧尾结算：已不在待重算集合里的键视为本轮收敛（滞留帧账清零，下一轮重新计），
+        // 这是「帧口径」的复位点——不靠「连续预算耗尽 3 次」这种无时间窗次数。
+        var live = new List<string>(_pending.Count);
+        foreach (var (key, _, _) in _pending.Snapshot()) live.Add(key);
+        _convergence.EndFrame(live);
 
         if (anyReschedulable && _pending.Count > 0)
             ScheduleDrain();

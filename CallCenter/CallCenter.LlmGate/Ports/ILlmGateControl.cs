@@ -11,6 +11,12 @@ public interface ILlmGateControl
     string Resume();
     bool TryApprove(string callId, out string message);
     bool TryDeny(string callId, string? reason, out string message);
+
+    /// <summary>配置只读视图（无 key 值）。</summary>
+    GateConfigView GetConfig();
+
+    /// <summary>保存并热应用配置（失败不改变运行时面）。</summary>
+    string SetConfig(GateConfigUpdate update);
 }
 
 /// <summary>读面（只读快照）。</summary>

@@ -62,6 +62,15 @@ public static class SkinDecorator
 
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
 
+    /// <summary>
+    /// 缺面补面请求次数（E-04 可数判据）：代次守卫生效后，同一快照代次内重复 Paint 只会计 1 次；
+    /// 该数应与「缺面且出现新代次的次数」一致，而不是与 Paint 次数一致。
+    /// </summary>
+    private static long s_missingFaceRequests;
+
+    /// <summary>缺面补面请求累计次数（判据：远小于该控件 Paint 次数，且与快照代次变化次数同阶）。</summary>
+    internal static long MissingFaceRequestCount => System.Threading.Interlocked.Read(ref s_missingFaceRequests);
+
     /// <summary>父画布上的外阴影钩子（**每父级一个**，子级只记引用数；避免 N 个子控件各画一遍）。</summary>
     private static readonly ConditionalWeakTable<Control, ShadowParentPass> ShadowPasses = new();
 
@@ -365,6 +374,12 @@ public static class SkinDecorator
     /// <summary>断开某控件的外阴影溢出通道（幂等）；父级引用计数归零时摘掉父画布的 Paint 钩子。</summary>
     private static void ReleaseShadowOverflow(Control control, SkinState state)
     {
+        // 卸除前先显式擦掉旧带：摘掉订阅后没有人再为这条带负责（E-01）。
+        if (state.ShadowHost is { IsDisposed: false } lastHost && lastHost.IsHandleCreated)
+            InvalidateLastBand(state, lastHost);
+        else
+            state.LastBandPx = Rectangle.Empty;
+
         if (state.ShadowInvalidate is not null)
         {
             control.LocationChanged -= state.ShadowInvalidate;
@@ -455,6 +470,15 @@ public static class SkinDecorator
     {
         var parent = state.ShadowHost;
         if (parent is null || parent.IsDisposed || !parent.IsHandleCreated) return;
+
+        // 旧带显式失效（E-01）：控件移动/滚动/隐藏后，旧位置的带没有任何新几何可正算，
+        // 只能按上一次真实失效过的矩形擦除；否则去掉整窗失效即留下残影。
+        if (!child.Visible || child.Width <= 0 || child.Height <= 0)
+        {
+            InvalidateLastBand(state, parent);
+            return;
+        }
+
         // 外扩正算单源 = SurfaceFaceGeometry.ComputePadPx；DPI 口径统一走 ViewportOf（不再自算 DeviceDpi/96）。
         var pad = SurfaceFaceGeometry.ComputePadPx(
             state.Session?.Material, SurfaceAmbient.ViewportOf(child).Scale);
@@ -463,7 +487,30 @@ public static class SkinDecorator
         // 失效范围与绘制带读**同一份**几何（SurfaceShadowBand），且卡矩形与绘制侧同源（父客户区 + ClientSize）：
         // 任一不同源都会表现为「画了带没失效」或「失效了带没画」。
         var cardRect = SpaceOf(child).CardInParent(child.ClientSize);
-        parent.Invalidate(SurfaceShadowBand.FromPad(cardRect, pad).OuterPx);
+        var current = SurfaceShadowBand.FromPad(cardRect, pad).OuterPx;
+        var union = state.LastBandPx.IsEmpty ? current : Rectangle.Union(state.LastBandPx, current);
+        parent.Invalidate(union);
+        state.LastBandPx = current;
+    }
+
+    /// <summary>
+    /// 显式失效「最近一次真实画过/失效过的外阴影带」并清空记录（飞行层起飞前调用）：
+    /// 不再依赖 <c>Visible=false</c> 的 VisibleChanged 回调去补旧带（E-01 的硬补通道）。
+    /// </summary>
+    internal static void InvalidateShadowBandOf(Control? child)
+    {
+        if (child is null || !States.TryGetValue(child, out var state)) return;
+        var parent = state.ShadowHost;
+        if (parent is null || parent.IsDisposed || !parent.IsHandleCreated) return;
+        InvalidateLastBand(state, parent);
+    }
+
+    /// <summary>失效并清空已记录的阴影带（唯一实现；旧带矩形只在这里与 <see cref="InvalidateShadowBand"/> 中维护）。</summary>
+    private static void InvalidateLastBand(SkinState state, Control parent)
+    {
+        if (state.LastBandPx.IsEmpty) return;
+        parent.Invalidate(state.LastBandPx);
+        state.LastBandPx = Rectangle.Empty;
     }
 
     /// <summary>
@@ -755,13 +802,17 @@ public static class SkinDecorator
                 if (snapshot is not null) SurfaceRefreshHost.ReleaseConsumed(control, snapshot);
                 SkinDiagnostics.RecordFrame(report);
 
-                // F-06：缺面不是「只记一次」的终点——按帧登记一次待补面请求（同一帧只请求一次）。
+                // F-06：缺面不是「只记一次」的终点——按**帧代次**登记一次待补面请求。
+                // E-04：原判据用 session.Frame（每次 Paint 自增）与上一次 Paint 帧号比较，下一次必然不等 ⇒ 守卫恒真。
+                // 现在只随「新快照代次」重开一次：同一代次内反复 Paint 不再自激 MarkDirty。
                 var missingFace = IsCardFaceMissing(report);
+                var missingGeneration = snapshot?.Generation ?? -1L;
                 if (missingFace
                     && lookup.Kind != SurfaceRefreshHost.SurfaceSnapshotKind.NoHost
-                    && state.LastMissingRequestFrame != session.Frame)
+                    && state.LastMissingRequestGeneration != missingGeneration)
                 {
-                    state.LastMissingRequestFrame = session.Frame;
+                    state.LastMissingRequestGeneration = missingGeneration;
+                    System.Threading.Interlocked.Increment(ref s_missingFaceRequests);
                     SurfaceRefreshHost.MarkDirty(control, "paint-missing");
                 }
                 if (session.Material is { } material)
@@ -1127,8 +1178,11 @@ public static class SkinDecorator
         /// <summary>绘制链已失败（后续帧走属性实心面，不再重复抛）。</summary>
         internal bool Failed { get; set; }
 
-        /// <summary>最近一次已请求补面的帧号（同帧不重复 MarkDirty）。</summary>
-        internal long LastMissingRequestFrame { get; set; } = -1;
+        /// <summary>最近一次已请求补面的帧代次（同代次不重复请求；缺面守卫的判据载体不再是自增的 Paint 帧号）。</summary>
+        internal long LastMissingRequestGeneration { get; set; } = long.MinValue;
+
+        /// <summary>最近一次真实失效过的外阴影带（父客户区像素；空 ⇒ 无待擦除旧带）。</summary>
+        internal Rectangle LastBandPx { get; set; } = Rectangle.Empty;
 
         /// <summary>外阴影溢出通道所在的父画布（null ⇒ 未挂）。</summary>
         internal Control? ShadowHost { get; set; }

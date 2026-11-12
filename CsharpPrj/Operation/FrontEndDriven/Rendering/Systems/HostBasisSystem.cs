@@ -128,7 +128,7 @@ public sealed class HostBasisSystem
             return false;
         }
 
-        _entityManager.AddOrSetComponent(root, new HostBasisComponent
+        LayoutComponentWriter.WriteHostBasis(_entityManager, root, new HostBasisComponent
         {
             Left = basisX,
             Top = basisY,

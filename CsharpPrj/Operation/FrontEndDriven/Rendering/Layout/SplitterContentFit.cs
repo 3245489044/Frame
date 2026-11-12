@@ -210,6 +210,7 @@ internal static class SplitterContentFitProbe
             if (entityManager.HasComponent<SplitterPanelComponent>(child))
                 continue;
 
+            // minWidth 是外框下界（P2 契约同口径）：只做 DIP→px，不叠加内容内衬。
             int ownMinPx = ProportionalLayoutPolicy.ScaleDip(prop.MinWidthDip, dpi);
             int intrinsicPx = MeasureContentWidth(entityManager, index, child, dpi, depth + 1);
             int minPx = Math.Max(ownMinPx, intrinsicPx);

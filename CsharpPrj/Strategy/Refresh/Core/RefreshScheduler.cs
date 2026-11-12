@@ -198,8 +198,12 @@ namespace Strategy.Refresh.Core
                 _store.ResetProgress(slot, now);
         }
 
-        /// <summary>驱动一拍：Change → Heartbeat → Fallback 依次裁决；全空 ⇒ 零推送。</summary>
-        public async Task TickAsync()
+        /// <summary>
+        /// 驱动一拍：Change → Heartbeat → Fallback 依次裁决；全空 ⇒ 零推送。
+        /// <para>返回值 = 本拍是否**真的执行**：<c>false</c> 表示被在飞一拍的重入闸挡回（脏集未消费）。
+        /// 调用方据此区分「已服务」与「被挡回」，不得把被挡回记成已服务（E-05）。</para>
+        /// </summary>
+        public async Task<bool> TickAsync()
         {
             // 重入闸下沉到**唯一入口**：定时器 OnTick 与宿主 Kick 都经过这里，同一时刻只允许一拍。
             // 跳过语义：直接返回且**不产生任何副作用**——脏标记/心跳到期表一概不动，留给在飞那一拍或下一拍。
@@ -207,7 +211,7 @@ namespace Strategy.Refresh.Core
             {
                 // 「被闸挡住」与「跑了但炸了」必须可区分：各自计数，互不掩盖。
                 Interlocked.Increment(ref _tickSkips);
-                return;
+                return false;
             }
 
             try
@@ -241,7 +245,7 @@ namespace Strategy.Refresh.Core
                 if (trigger == RefreshTrigger.Heartbeat)
                 {
                     var due = await PickDueHeartbeatsAsync(now).ConfigureAwait(false);
-                    if (due.Count == 0) return;
+                    if (due.Count == 0) return true;
                     scopes = due;
                 }
 
@@ -283,7 +287,7 @@ namespace Strategy.Refresh.Core
                     }
 
                     ReportDiagnostics(trigger, scopes, terminal);
-                    return;
+                    return true;
                 }
 
                 lock (_gate)
@@ -296,12 +300,42 @@ namespace Strategy.Refresh.Core
                     ScheduleNext(now, scopes);
 
                 ReportDiagnostics(trigger, scopes);
+                return true;
             }
             finally
             {
                 Interlocked.Exchange(ref _ticking, 0);
+                SignalTickIdle();
             }
         }
+
+        /// <summary>
+        /// 等在飞一拍结束（帧边界）：被 <c>_ticking</c> 挡回的调用方据此在原拍结束后立即重试，
+        /// 而不是等下一次表拍（1000ms）。无在飞拍 ⇒ 立即完成。
+        /// </summary>
+        public Task WaitForTickIdleAsync()
+        {
+            lock (_tickIdleGate)
+            {
+                if (Volatile.Read(ref _ticking) == 0) return Task.CompletedTask;
+                return (_tickIdle ??= new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            }
+        }
+
+        private void SignalTickIdle()
+        {
+            TaskCompletionSource<bool>? waiters;
+            lock (_tickIdleGate)
+            {
+                waiters = _tickIdle;
+                _tickIdle = null;
+            }
+            waiters?.TrySetResult(true);
+        }
+
+        private readonly object _tickIdleGate = new();
+        private TaskCompletionSource<bool>? _tickIdle;
 
         /// <summary>
         /// 未送达置回：只恢复本拍被清空的 dirty 标记，不重置退避 / 熔断历史（那是 MarkDirty 的语义，不是失败的语义）。

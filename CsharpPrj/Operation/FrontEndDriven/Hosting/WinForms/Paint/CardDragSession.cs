@@ -222,6 +222,8 @@ internal sealed class CardDragSession
     ///   Key 即卡键（与 <c>SkinDecorator.InvalidateCards</c> 的映射同源）；</item>
     /// <item>快照为空（首帧未产）⇒ 控件树回退：<c>GetChildAtPoint</c> 取最深层控件，再上溯到最近的有名控件作为卡。</item>
     /// </list>
+    /// <para>命中矩形 = 绘制矩形：卡面按材质外扩（<see cref="SurfaceCardFace.FaceBoundsDip"/>）绘制，命中必须用同一矩形，
+    /// 否则落在外扩环带上的按下会穿透到父容器。</para>
     /// <para>只允许落在真实子控件上：命中不到控件（窗体背景/分隔条缝隙）⇒ 不建会话，避免抓整窗。</para>
     /// </summary>
     private static bool TryHit(
@@ -233,19 +235,18 @@ internal sealed class CardDragSession
 
         var snapshot = SurfaceRefreshHost.SnapshotOf(form);
         SurfaceCardFace? best = null;
-        var px = (int)Math.Floor(pointer.X);
-        var py = (int)Math.Floor(pointer.Y);
+        var px = pointer.X;
+        var py = pointer.Y;
         foreach (var card in snapshot.Cards.Values)
         {
             if (card.Inherited) continue;
-            if (!card.Bounds.Contains(px, py)) continue;
-            if (best is null || Area(card.Bounds) < Area(best.Bounds)) best = card;
+            if (!card.FaceBoundsDip.Contains(px, py)) continue;
+            if (best is null || Area(card.FaceBoundsDip) < Area(best.FaceBoundsDip)) best = card;
         }
 
         if (best is not null)
         {
-            var bounds = new RectangleF(best.Bounds.X, best.Bounds.Y, best.Bounds.Width, best.Bounds.Height);
-            hit = new HitResult(best.Key, bounds, deepest, "frame-snapshot");
+            hit = new HitResult(best.Key, best.FaceBoundsDip, deepest, "frame-snapshot");
             return true;
         }
 
@@ -323,7 +324,7 @@ internal sealed class CardDragSession
             Math.Max(1f, control.ClientSize.Height * scale));
     }
 
-    private static long Area(Rectangle bounds) => (long)bounds.Width * bounds.Height;
+    private static double Area(RectangleF bounds) => (double)bounds.Width * bounds.Height;
 
     // ── 速度估计 ────────────────────────────────────────────────────────────────
 

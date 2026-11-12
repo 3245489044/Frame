@@ -455,9 +455,8 @@ public sealed class WinFormsOutputPort
                              && parentComp.ParentEntity.IsValid
                              && _basisResolver.TryResolveChildArea(parentComp.ParentEntity, out _, out _, out var tabW, out var tabH))
                     {
-                        // TabPage 为 TabControl 托管子容器：可达成显示区 = 父 TabControl 同步父区扣页签条+边框 inset，
-                        // 由 ContainerBasisResolver 同步推导（父 ContainerSize 减 DisplayRectangle 偏移），
-                        // 替代陈旧 ContainerSizeComponent——消除「TabPage 尺寸不一致」审计误报（与布局真源一致）。
+                        // TabPage 为 TabControl 托管子容器：可达成显示区 = 父 TabControl 的内容框（唯一写入点已扣
+                        // 非客户区边框 + DisplayRectangle 偏移），与布局真源同一口径，消除「TabPage 尺寸不一致」审计误报。
                         expectedWidth = tabW;
                         expectedHeight = tabH;
                     }
@@ -465,8 +464,8 @@ public sealed class WinFormsOutputPort
                     if (Math.Abs(expectedWidth - actualWidth) > 2
                         || Math.Abs(expectedHeight - actualHeight) > 2)
                     {
-                        // 重构前 Tab-managed 容器（TabPage）需要托管几何特殊预期；现在 TabPage 的
-                        // ContainerSizeComponent 已是「同步父区扣 inset」的可达成值 = 物理显示区，审计直接匹配。
+                        // 预期外框与物理外框同口径对照（ContainerSizeComponent 外框 = Control.Bounds）；
+                        // 只有带非客户区边框的控件才会出现 >2 的真实失配。
                         if (control is ComboBox comboBox && comboBox.DropDownStyle == ComboBoxStyle.DropDownList)
                         {
                             // S3·ComboBox 平台豁免：DropDownList 实际高度由字体约束（SetBounds 高度不生效），

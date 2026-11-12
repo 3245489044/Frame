@@ -91,7 +91,7 @@ public sealed class BasisFeedbackChannel
             if (basis.Width == physical.Width && basis.Height == physical.Height)
                 return false;
 
-            _entityManager.AddOrSetComponent(entity, new HostBasisComponent
+            LayoutComponentWriter.WriteHostBasis(_entityManager, entity, new HostBasisComponent
             {
                 Left = basis.Left,
                 Top = basis.Top,
@@ -105,20 +105,14 @@ public sealed class BasisFeedbackChannel
         }
         else
         {
-            // 容器：基准载体 = ContainerSizeComponent（子实体经 ContainerBasisResolver 解析它）。
+            // 容器：基准载体 = ContainerSizeComponent 外框（子实体经 ContainerBasisResolver 读其内容框）。
             if (!_entityManager.TryGetComponent<ContainerSizeComponent>(entity, out var size) || !size.IsValid)
                 return false;
 
             if (size.Width == physical.Width && size.Height == physical.Height)
                 return false;
 
-            _entityManager.AddOrSetComponent(entity, new ContainerSizeComponent
-            {
-                Left = size.Left,
-                Top = size.Top,
-                Width = physical.Width,
-                Height = physical.Height
-            });
+            LayoutComponentWriter.WriteContainer(_entityManager, entity, size.Left, size.Top, physical.Width, physical.Height);
 
             calibration = new BasisCalibration(entity, ContainerTarget, ecs, projected, physical);
         }
@@ -149,13 +143,7 @@ public sealed class BasisFeedbackChannel
             return;
         }
 
-        _entityManager.AddOrSetComponent(entity, new ContainerSizeComponent
-        {
-            Left = left,
-            Top = top,
-            Width = physical.Width,
-            Height = physical.Height
-        });
+        LayoutComponentWriter.WriteContainer(_entityManager, entity, left, top, physical.Width, physical.Height);
     }
 
     /// <summary>只改尺寸：位置（Left/Top）是布局意图的产物，不属于本通道的信任范围。</summary>
@@ -167,7 +155,7 @@ public sealed class BasisFeedbackChannel
         if (layout.Width == physical.Width && layout.Height == physical.Height)
             return;
 
-        _entityManager.AddOrSetComponent(entity, new ComputedLayoutComponent
+        LayoutComponentWriter.WriteComputed(_entityManager, entity, new ComputedLayoutComponent
         {
             Left = layout.Left,
             Top = layout.Top,

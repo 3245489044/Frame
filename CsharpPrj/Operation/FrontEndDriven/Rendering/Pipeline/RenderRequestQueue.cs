@@ -2,6 +2,7 @@
 #nullable enable
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using FrontEndDriven.Diagnostics;
 using FrameworkAbstractions.Framework;
@@ -119,9 +120,29 @@ public sealed class RenderRequestQueue
     }
 
 
+    /// <summary>
+    /// UI 调度器缺失导致请求被**显式拒绝**的次数（E-14）。
+    /// <para>判据可失败性：过去该分支在入队线程就地 drain（跨线程触碰控件树，且失败不可见）；现在只增本计数并
+    /// 把每个待执行请求完成为 <see cref="RenderOutcome.Fail"/>，不再有「静默降级」这条路径。</para>
+    /// </summary>
+    public long DispatcherMissingCount => Interlocked.Read(ref _dispatcherMissing);
+
+    private long _dispatcherMissing;
+
     private Task<RenderOutcome> EnqueueCore(RenderRequest request)
     {
         var tcs = new TaskCompletionSource<RenderOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 单消费者契约 = UI 线程。调度器缺失 ⇒ 显式失败（计数 + 日志 + 结果带原因），
+        // 绝不在入队线程跑 DrainAsync（那会把 ReflowNow/SetBounds 带到非 UI 线程）。
+        if (_dispatcherResolver() is null)
+        {
+            Interlocked.Increment(ref _dispatcherMissing);
+            FrontEndDrivenLog.Log("RenderRequestQueue_dispatcher_missing",
+                new { scope = request.Scope, kind = request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
+            tcs.TrySetResult(RenderOutcome.Fail("ui-dispatcher-unavailable"));
+            return tcs.Task;
+        }
+
         // 版本号由通用 VersionedKeyedQueue 唯一分配（latest-wins），请求去重比较统一经队列条目版本。
         _latest.Register(request.Scope, new PendingEntry(request, tcs));
 
@@ -133,17 +154,28 @@ public sealed class RenderRequestQueue
     }
 
     /// <summary>调度单消费者：经 UI 线程回投（Post），由消息泵串行执行（async Drain 循环吞掉执行期新请求）。
-    /// 调度器未注册（测试/装配期）→ 退化同步 Drain（Enqueue 线程直接消费，保持同步语义）。</summary>
+    /// 调度器缺失（测试/装配期）⇒ 显式失败全部待执行请求（不跨线程执行、不静默滞留）。</summary>
     private void ScheduleDrain()
     {
         var dispatcher = _dispatcherResolver();
         if (dispatcher == null)
         {
-            _ = DrainAsync();
+            FailAllPending("ui-dispatcher-unavailable");
             return;
         }
 
         dispatcher.Post(() => _ = DrainAsync());
+    }
+
+    /// <summary>把当前全部待执行请求完成为显式失败（唯一出口：调度器缺失）。</summary>
+    private void FailAllPending(string reason)
+    {
+        foreach (var (scope, entry, _) in _latest.Snapshot())
+        {
+            if (!_latest.TryRemove(scope)) continue;
+            Interlocked.Increment(ref _dispatcherMissing);
+            entry.Tcs.TrySetResult(RenderOutcome.Fail(reason));
+        }
     }
 
     /// <summary>
@@ -184,7 +216,16 @@ public sealed class RenderRequestQueue
                 return true; // 渲染队列无 break 语义，恒继续遍历
             },
             onStale: (scope, entry) => entry.Tcs.TrySetResult(RenderOutcome.Fail("superseded：被同 scope 新版本请求取代")),
-            maxPasses: QueueDrainPolicy.MaxPassesPerDrain);
+            // 帧边界：一次 Post = 一帧，只做一轮遍历。执行期新登记的请求已由 EnqueueCore 各自 Post 到下一帧，
+            // 不再在同一次 drain 里反复消化（原 32 轮上限既无来源，也让单帧长期占住 UI 线程）。
+            maxPasses: 1);
+
+        if (_latest.Count > 0)
+        {
+            // 执行期新请求已被各自 Post 排到下一帧（帧边界），这里只做可数留痕，不重复调度。
+            FrontEndDrivenLog.Log("RenderRequestQueue_deferred_to_next_frame",
+                new { pendingScopes = _latest.Count });
+        }
     }
 
     /// <summary>

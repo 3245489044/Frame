@@ -72,9 +72,61 @@ public static class LlmGateLibrary
 
         registry.Register("LlmGate_SetMode", (Func<string, string>)(mode => WithControl(c => c.SetMode(mode))),
             "切换模式（enforce/manual/off；非法值不改状态）");
+
+        registry.Register("LlmGate_ConfigGet", (Func<string>)(() => ConfigGet()),
+            "上游/鉴权配置只读视图（含 auth=configured|none；不含 key 值）");
+
+        registry.Register("LlmGate_UpstreamGet", (Func<string>)(() => UpstreamGet()),
+            "当前生效 upstream（供输入框回填）");
+
+        registry.Register("LlmGate_ConfigSet", (Func<string, string, string, string>)((upstream, apiKey, provider) =>
+            WithControl(c => c.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider)))),
+            "保存上游/key/provider（空串=不改该字段；上游/key 立即生效，listen/阈值需重启）");
+
+        registry.Register("LlmGate_ConfigClearKey", (Func<string>)(() =>
+            WithControl(c => c.SetConfig(new GateConfigUpdate(ClearApiKey: true)))),
+            "清除上游 key（此后按客户端 Authorization 透传）");
     }
 
     // ---- 实现 ----
+
+    private static string ConfigGet()
+    {
+        try
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            if (ports.Control is null)
+            {
+                return ports.Message ?? NotBound();
+            }
+
+            var view = ports.Control.GetConfig();
+            return $"upstream={view.Upstream} | auth={view.AuthState.Wire()}"
+                + $" | provider={view.UpstreamProvider ?? "(按主机推断)"}"
+                + $" | config={view.ConfigPath ?? "(默认)"}"
+                + $" | dataRoot={view.DataRoot ?? "(默认)"}"
+                + $" | upstreamTimeoutSec={view.UpstreamTimeoutSec}";
+        }
+        catch (Exception ex)
+        {
+            return NotBound(ex);
+        }
+    }
+
+    private static string UpstreamGet()
+    {
+        try
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            return ports.Control is null
+                ? ports.Message ?? NotBound()
+                : ports.Control.GetConfig().Upstream;
+        }
+        catch (Exception ex)
+        {
+            return NotBound(ex);
+        }
+    }
 
     private static string FormatStats()
     {

@@ -27,3 +27,17 @@ public static class GateModes
     public static bool IsValid(string? mode)
         => mode is Enforce or Manual or Off;
 }
+
+/// <summary>上游鉴权状态受控词（唯一来源；禁散落字符串）。</summary>
+public enum GateAuthState
+{
+    Configured,
+    None,
+}
+
+/// <summary>鉴权状态的线上词形（status / UI 出口）。</summary>
+public static class GateAuthStateNames
+{
+    public static string Wire(this GateAuthState state)
+        => state == GateAuthState.Configured ? "configured" : "none";
+}

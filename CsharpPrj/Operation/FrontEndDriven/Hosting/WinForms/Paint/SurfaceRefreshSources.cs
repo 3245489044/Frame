@@ -48,21 +48,22 @@ internal sealed class SurfaceLightRefreshSource : IRefreshSource
         var revision = SurfaceLightRegistry.StableRevision;
         if (revision == _lastStableRevision) return;
         _lastStableRevision = revision;
-        Changed?.Invoke("light");
+        // 光/指针只回答「窗口有脏」：不写 scope 名（写侧 scope 与取数侧 need.Scope 交集为 0，名字仅进日志）。
+        Changed?.Invoke(null);
     }
 
-    /// <summary>指针成员独立失效：只标 <c>pointer</c>，不冒充整帧光变化；活动期同样跳过。</summary>
+    /// <summary>指针成员独立失效：只标窗口脏；活动期同样跳过。</summary>
     private void OnPointerChanged()
     {
         if (CarrierActivityClock.IsActive) return;
         var revision = SurfaceLightRegistry.PointerRevision;
         if (revision == _lastPointerRevision) return;
         _lastPointerRevision = revision;
-        Changed?.Invoke("pointer");
+        Changed?.Invoke(null);
     }
 }
 
-/// <summary>布局变化源：窗口尺寸/位置变化即标脏 <c>layout</c>。</summary>
+/// <summary>布局变化源：窗口尺寸/位置变化即标窗口脏（不写 scope 名）。</summary>
 internal sealed class SurfaceLayoutRefreshSource : IRefreshSource
 {
     private readonly Form _form;
@@ -93,5 +94,5 @@ internal sealed class SurfaceLayoutRefreshSource : IRefreshSource
         _form.Move -= OnChanged;
     }
 
-    private void OnChanged(object? sender, EventArgs e) => Changed?.Invoke("layout");
+    private void OnChanged(object? sender, EventArgs e) => Changed?.Invoke(null);
 }

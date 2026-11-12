@@ -131,7 +131,10 @@ namespace Strategy.Refresh.Core
 
         public void MarkDirty(string? scopeKey, RefreshPriority priority) => _scheduler.MarkDirty(scopeKey, priority);
 
-        public Task TickAsync() => _scheduler.TickAsync();
+        public Task<bool> TickAsync() => _scheduler.TickAsync();
+
+        /// <summary>等在飞一拍结束（帧边界；被重入闸挡回的调用方据此立即重试，见 E-05）。</summary>
+        public Task WaitForTickIdleAsync() => _scheduler.WaitForTickIdleAsync();
 
         public Task<bool> PushOnceAsync(CancellationToken ct = default) => _scheduler.PushOnceAsync(ct);
 

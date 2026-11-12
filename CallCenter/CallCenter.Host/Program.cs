@@ -389,8 +389,9 @@ static async Task<int> RunLlmGateAsync(string[] args)
 {
     try
     {
-        var configPath = ReadOption(args, "--config") ?? CallCenter.LlmGate.Ledger.GateDataPaths.DefaultConfigPath();
-        var config = CallCenter.LlmGate.Hosting.GateConfigFile.Load(configPath);
+        var configPath = CallCenter.LlmGate.Ledger.GateDataPaths.ResolveConfigPath(
+            ReadOption(args, "--config"), ReadOption(args, "--data-root"));
+        var config = CallCenter.LlmGate.Rules.GateConfigFile.Load(configPath);
 
         var port = ReadPortArg(args);
         var listen = ReadOption(args, "--listen") ?? (port > 0 ? $"http://127.0.0.1:{port}" : null);
@@ -418,6 +419,8 @@ static async Task<int> RunLlmGateAsync(string[] args)
 
         Console.WriteLine($"[llm-gate] 已启动 listen={gate.ListenUrl} upstream={gate.Upstream} mode={options.Mode}");
         Console.WriteLine($"[llm-gate] config={configPath}");
+        Console.WriteLine($"[llm-gate] dataRoot={CallCenter.LlmGate.Ledger.GateDataPaths.ResolveDataRoot(options.DataRoot)}"
+            + $" auth={(string.IsNullOrWhiteSpace(options.UpstreamApiKey) ? "none" : "configured")}");
         Console.WriteLine("[llm-gate] Ctrl+C 停止；窗口 Halt/Resume 或 /api/gate/* 控制。");
 
         await gate.WaitForShutdownAsync(cts.Token).ConfigureAwait(false);

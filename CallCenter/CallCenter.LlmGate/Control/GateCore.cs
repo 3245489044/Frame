@@ -23,9 +23,13 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     private readonly GateCosting _costing;
     private readonly TimeProvider _time;
     private readonly string _traceId;
+    private readonly string? _dataRoot;
     private readonly DateTimeOffset _startedAt;
 
     private string _mode;
+    private string _upstream;
+    private string? _upstreamProvider;
+    private string? _apiKey;
     private bool _halted;
     private string? _haltReason;
     private long _seq;
@@ -43,11 +47,15 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         _buffer = new CallRingBuffer(_options.RingSize);
         _pending = new PendingRegistry(_options.MaxPending);
         _sink = sink ?? new JsonlCallSink(dataRoot ?? _options.DataRoot);
+        _dataRoot = dataRoot ?? _options.DataRoot;
         _costing = new GateCosting(prices);
         _time = time ?? TimeProvider.System;
         _startedAt = _time.GetUtcNow();
         _traceId = Guid.NewGuid().ToString("N")[..8];
         _mode = GateModes.IsValid(_options.Mode) ? _options.Mode : GateModes.Enforce;
+        _upstream = NormalizeUpstream(_options.Upstream);
+        _upstreamProvider = string.IsNullOrWhiteSpace(_options.UpstreamProvider) ? null : _options.UpstreamProvider.Trim();
+        _apiKey = string.IsNullOrWhiteSpace(_options.UpstreamApiKey) ? null : _options.UpstreamApiKey;
     }
 
     public GateOptions Options => _options;
@@ -58,7 +66,15 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     public CallRingBuffer Buffer => _buffer;
     public GateCosting Costing => _costing;
     public long ColdWriteFailures => Interlocked.Read(ref _coldWriteFailures);
-    public string Upstream => _options.Upstream;
+    public string Upstream => Volatile.Read(ref _upstream);
+    public string? UpstreamProvider => Volatile.Read(ref _upstreamProvider);
+
+    /// <summary>当前生效的上游 key（仅进程内注入用；禁止写入 status/账本/日志）。</summary>
+    public string? UpstreamApiKey => Volatile.Read(ref _apiKey);
+
+    /// <summary>鉴权状态（key 空/非空派生；出口只 configured/none）。</summary>
+    public GateAuthState AuthState
+        => string.IsNullOrWhiteSpace(Volatile.Read(ref _apiKey)) ? GateAuthState.None : GateAuthState.Configured;
     public string Listen => _options.Listen;
 
     /// <summary>分配调用 ID（traceId:seq，一次物理调用唯一）。</summary>
@@ -178,7 +194,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             EndedAt = at,
             DurationMs = 0,
             Endpoint = capture.Endpoint,
-            UpstreamBaseUrl = _options.Upstream,
+            UpstreamBaseUrl = Upstream,
             ModelRequest = capture.Model,
             Stream = capture.Stream,
             Hop = capture.Hop,
@@ -215,10 +231,75 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     {
         var uptime = _time.GetUtcNow() - _startedAt;
         var halted = Halted ? $"是（{_haltReason ?? "未提供原因"}）" : "否";
-        return $"mode={Mode} | listen={_options.Listen} | upstream={_options.Upstream} | halted={halted}"
+        return $"mode={Mode} | listen={_options.Listen} | upstream={Upstream} | halted={halted}"
             + $" | uptime={uptime:hh\\:mm\\:ss} | config={_options.ConfigPath ?? "(默认)"}"
+            + $" | dataRoot={_options.DataRoot ?? "(默认)"}"
+            + $" | auth={AuthState.Wire()}"
             + $" | coldWriteFailures={ColdWriteFailures}";
     }
+
+    /// <summary>配置只读视图（无 key 值；UI/status 唯一读面）。</summary>
+    public GateConfigView GetConfig()
+        => new(Upstream, UpstreamProvider, AuthState, _options.ConfigPath, _dataRoot, _options.UpstreamTimeoutSec);
+
+    /// <summary>保存并热应用配置（先校验/写盘，成功后才改运行时面；失败不改变运行时面）。</summary>
+    public string SetConfig(GateConfigUpdate update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        if (update.Upstream is not null && !IsAbsoluteHttpUrl(update.Upstream))
+        {
+            return $"已拒绝：upstream 必须为绝对 http/https URL（收到 '{update.Upstream}'）";
+        }
+
+        var path = GateDataPaths.ResolveWritableConfigPath(_dataRoot);
+        try
+        {
+            GateConfigFile.SavePartial(path, update.Upstream, update.ApiKey, update.ClearApiKey, update.UpstreamProvider);
+        }
+        catch (Exception ex)
+        {
+            return $"写入失败：{ex.Message}";
+        }
+
+        ApplyConfig(update);
+        return $"已保存 | config={path} | auth={AuthState.Wire()} | upstream={Upstream}";
+    }
+
+    /// <summary>运行时面单写入口（阈值/端口仍取启动值：改动需重启）。</summary>
+    public void ApplyConfig(GateConfigUpdate update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        if (!string.IsNullOrWhiteSpace(update.Upstream))
+        {
+            Volatile.Write(ref _upstream, NormalizeUpstream(update.Upstream));
+        }
+
+        if (!string.IsNullOrWhiteSpace(update.UpstreamProvider))
+        {
+            Volatile.Write(ref _upstreamProvider, update.UpstreamProvider.Trim());
+        }
+
+        if (update.ClearApiKey)
+        {
+            Volatile.Write(ref _apiKey, null);
+        }
+        else if (!string.IsNullOrWhiteSpace(update.ApiKey))
+        {
+            Volatile.Write(ref _apiKey, update.ApiKey);
+        }
+    }
+
+    private static string NormalizeUpstream(string upstream)
+    {
+        var text = upstream.Trim();
+        return text.EndsWith('/') ? text.TrimEnd('/') : text;
+    }
+
+    /// <summary>绝对 http/https URL 判据（结构事实：scheme + host 非空）。</summary>
+    internal static bool IsAbsoluteHttpUrl(string? value)
+        => Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri)
+           && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+           && !string.IsNullOrWhiteSpace(uri.Host);
 
     public string SetMode(string mode)
     {

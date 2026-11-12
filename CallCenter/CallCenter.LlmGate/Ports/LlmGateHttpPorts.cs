@@ -56,6 +56,24 @@ public sealed class LlmGateHttpPorts : ILlmGateControl, ILlmGateQuery, IDisposab
         return message.StartsWith("已拒绝", StringComparison.Ordinal);
     }
 
+    // ---- 配置面 ----
+
+    public GateConfigView GetConfig()
+        => GetJson<GateConfigView>("api/gate/config")
+           ?? throw new InvalidOperationException("LlmGate 配置响应为空");
+
+    public string SetConfig(GateConfigUpdate update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        return PostText("api/gate/config", new
+        {
+            upstream = update.Upstream,
+            apiKey = update.ApiKey,
+            clearApiKey = update.ClearApiKey,
+            upstreamProvider = update.UpstreamProvider,
+        });
+    }
+
     // ---- 读面 ----
 
     public GateStats SnapshotStats()

@@ -2,12 +2,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.ControlRender.Layout;
 using FrameworkAbstractions.ComponentRegistry;
 using Modules.Gather;
 using Modules.Threading;
@@ -61,6 +63,18 @@ internal sealed class SurfaceRefreshHost
     private bool _attachLogged;
 
     /// <summary>
+    /// 最近一次交付的卡面矩形（窗体客户区 DIP）：卡片消失后没有新几何，旧像素只能按它擦除。
+    /// <para>这是「增量失效」能覆盖 R-05 的前提：消失键必须留下旧矩形，否则只能退回整窗失效。</para>
+    /// </summary>
+    private readonly Dictionary<string, RectangleF> _deliveredFaceBounds = new(StringComparer.Ordinal);
+
+    /// <summary>本拍脏源标签（**只进日志**：不参与取数过滤，也不再作为调度器的 scope 键）。</summary>
+    private string _dirtyReason = "full";
+
+    /// <summary>投影回声的帧边界合并闸：一次投影窗口内只投一次尾随标脏。</summary>
+    private int _projectionFlushQueued;
+
+    /// <summary>
     /// T2·交付代际门：车道化后生产顺序不再等于完成顺序，UI 交付只接受单调递增代际（旧帧不得覆盖新帧）。
     /// 键 = 窗口 id（窗口关闭时 Reset，避免字典长存）。
     /// </summary>
@@ -87,6 +101,42 @@ internal sealed class SurfaceRefreshHost
     private static long _captureSkips;
     private static long _captureDirtyControls;
     private static long _captureComputedControls;
+    private static long _deltaDeliveries;
+    private static long _fullDeliveries;
+    private static long _invalidatedCardControls;
+    private static long _invalidatedAreaPx;
+    private static long _kickSkipped;
+    private static long _kickExecuted;
+    private static long _captureTimeouts;
+    private static long _projectionEchoEvents;
+    private static long _projectionFlushes;
+
+    /// <summary>增量交付次数（只失效本帧变更卡 + 变更矩形；判据：静止/单卡变化时本数应占绝大多数）。</summary>
+    internal static long DeltaDeliveryCount => System.Threading.Interlocked.Read(ref _deltaDeliveries);
+
+    /// <summary>全量交付次数（首帧 / 窗口几何变化 / 无卡级增量且指纹变了：整窗体客户区失效）。</summary>
+    internal static long FullDeliveryCount => System.Threading.Interlocked.Read(ref _fullDeliveries);
+
+    /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
+    internal static long InvalidatedCardControlCount => System.Threading.Interlocked.Read(ref _invalidatedCardControls);
+
+    /// <summary>累计失效像素面积（判据：增量交付的面积应远小于客户区面积 × 交付次数）。</summary>
+    internal static long InvalidatedAreaPx => System.Threading.Interlocked.Read(ref _invalidatedAreaPx);
+
+    /// <summary>Kick 被在飞一拍的重入闸挡回的次数（这些拍**不**推进已服务序号）。</summary>
+    internal static long KickSkippedCount => System.Threading.Interlocked.Read(ref _kickSkipped);
+
+    /// <summary>Kick 真正执行了调度拍的次数（判据：`_kickServed` 只随本数推进，被挡回的拍不再记已服务）。</summary>
+    internal static long KickExecutedCount => System.Threading.Interlocked.Read(ref _kickExecuted);
+
+    /// <summary>采集封送超时次数（E-13 兜底：超时即本拍无输入并计数，不再无限等待 UI 线程）。</summary>
+    internal static long CaptureTimeoutCount => System.Threading.Interlocked.Read(ref _captureTimeouts);
+
+    /// <summary>投影期几何回声事件数（E-02 分子：投影写回的 SetBounds 触发的控件几何事件）。</summary>
+    internal static long ProjectionEchoEventCount => System.Threading.Interlocked.Read(ref _projectionEchoEvents);
+
+    /// <summary>投影回声被合并成尾随标脏的次数（E-02 分母：应远小于事件数）。</summary>
+    internal static long ProjectionFlushCount => System.Threading.Interlocked.Read(ref _projectionFlushes);
 
     /// <summary>窗口帧推送次数（诊断；框架 UnchangedDeliveries 恒 0，故自建）。</summary>
     internal static long PushCount => System.Threading.Interlocked.Read(ref _pushes);
@@ -530,26 +580,68 @@ internal sealed class SurfaceRefreshHost
         if (form is null) return;
         if (!Hosts.TryGetValue(form, out var host)) return;
         host._cards.MarkDirty(control);
-        var service = host._service;
-        if (service is null) return;
-        service.MarkDirty("surface-layout");
-        // 控件被布局挪动不会触发窗口 Resize/Move，必须显式踢拍，否则增量几何要等调度器下一拍（≤1s）才生效。
-        // Kick 自带单飞 + 尾随合并：连续拖动只落一帧，不是「每事件一帧」。
-        host.Kick(service);
+        // 投影自写回声（SetBounds → LocationChanged/SizeChanged）：控件几何确实变了（卡片要重算），
+        // 但**本帧不逐事件标脏/踢拍**——累计到投影结束后的下一拍统一标一次（帧边界合并，E-02）。
+        if (LayoutSubsystem.IsProjecting)
+        {
+            System.Threading.Interlocked.Increment(ref _projectionEchoEvents);
+            host.RequestProjectionFlush();
+            return;
+        }
+        host.MarkWindowDirty("surface-layout");
     }
 
-    /// <summary>标记窗口脏（供载体事件/主题切换调用）。</summary>
-    internal static void MarkDirty(Control? control, string scope)
+    /// <summary>
+    /// 窗口级标脏的唯一入口：卡片缓存（控件级脏）已在调用方同步收脏，这里只推调度器并踢一拍。
+    /// <para><paramref name="reason"/> **只进日志**：不再作为调度器 scope 键（写侧 scope 与取数侧
+    /// <c>need.Scope</c> 交集为 0，保留它等于留一个永远放行的过滤名）。</para>
+    /// </summary>
+    private void MarkWindowDirty(string reason)
+    {
+        var service = _service;
+        if (service is null) return;
+        System.Threading.Volatile.Write(ref _dirtyReason, reason);
+        service.MarkDirty();
+        Kick(service);
+    }
+
+    /// <summary>
+    /// 投影窗口内合并的尾随标脏：一次投影（可能写回 N 个控件）只投一次，
+    /// 由下一拍统一标脏 + 踢拍；与逐事件标脏走同一条 <see cref="MarkWindowDirty"/>。
+    /// </summary>
+    private void RequestProjectionFlush()
+    {
+        if (System.Threading.Interlocked.CompareExchange(ref _projectionFlushQueued, 1, 0) != 0) return;
+        if (_form.IsDisposed || _form.Disposing || !_form.IsHandleCreated)
+        {
+            System.Threading.Interlocked.Exchange(ref _projectionFlushQueued, 0);
+            return;
+        }
+
+        try
+        {
+            _form.BeginInvoke(new Action(() =>
+            {
+                System.Threading.Interlocked.Exchange(ref _projectionFlushQueued, 0);
+                System.Threading.Interlocked.Increment(ref _projectionFlushes);
+                MarkWindowDirty("projection-echo");
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+            System.Threading.Interlocked.Exchange(ref _projectionFlushQueued, 0);
+        }
+    }
+
+    /// <summary>标记窗口脏（供载体事件/主题切换调用；<paramref name="reason"/> 只进日志）。</summary>
+    internal static void MarkDirty(Control? control, string reason = "theme")
     {
         var form = control?.FindForm();
         if (form is null) return;
         if (!Hosts.TryGetValue(form, out var host)) return;
         // 采集缓存同步收脏：只有该控件的几何/材质槽需要重算，而不是整窗全表。
         if (control is not null) host._cards.MarkDirty(control);
-        var service = host._service;
-        if (service is null) return;
-        service.MarkDirty(scope);
-        host.Kick(service);
+        host.MarkWindowDirty(reason);
     }
 
     /// <summary>绘制完成后释放更早代（幂等；借用位图仍归帧泵所有）。</summary>
@@ -578,7 +670,8 @@ internal sealed class SurfaceRefreshHost
         service.RegisterRenderer(_renderer);
         service.RegisterSource(new RefreshDescriptor("surface-light", "surface-light"), _lightSource);
         service.RegisterSource(new RefreshDescriptor("surface-layout", "surface-layout"), _layoutSource);
-        service.EnableIdlePolling(30_000, "layout");
+        // 兜底轮询只回答「有没有脏」：scope 键与取数侧 need.Scope 无交集，故按全量脏登记（不再造一个恒不命中的名）。
+        service.EnableIdlePolling(30_000);
         service.Attach();
         _service = service;
         // 指针是事件驱动成员：输入源（应用消息过滤器）变化后发布到 registry，
@@ -669,8 +762,7 @@ internal sealed class SurfaceRefreshHost
             System.Threading.Volatile.Write(ref _lastPointerDirtyCards, -1);
         }
 
-        service.MarkDirty("pointer");
-        Kick(service);
+        MarkWindowDirty("pointer");
     }
 
     /// <summary>
@@ -745,6 +837,12 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>车道执行预算（悬挂护栏，不是合成预算）：Refresh 一拍正常 &lt;10s，超此值判 TimedOut 并记录。</summary>
     private const int KickExecutionBudgetMs = 30_000;
+
+    /// <summary>
+    /// 采集封送等待上限（E-13）：UI 线程超过此值仍未开始采集 ⇒ 本拍判超时（无输入 + 计数），
+    /// 刷新线程不再被 UI 线程无限按住。取值 = 单拍正常合成耗时的数倍（实测 51–66ms）。
+    /// </summary>
+    private const int CaptureMarshalTimeoutMs = 500;
 
     /// <summary>
     /// 事件驱动踢拍：单飞 + 尾随合并（TickAsync 本身不防重入，这里负责）。
@@ -847,7 +945,17 @@ internal sealed class SurfaceRefreshHost
             {
                 var target = System.Threading.Interlocked.Read(ref _kickRequested);
                 if (target == System.Threading.Interlocked.Read(ref _kickServed)) return;
-                await service.TickAsync().ConfigureAwait(false);
+                var executed = await service.TickAsync().ConfigureAwait(false);
+                if (!executed)
+                {
+                    // 被在飞一拍的重入闸挡回：脏集仍归那一拍消费 ⇒ **不推进已服务序号**，
+                    // 等它结束（同一帧边界）后立即重试，而不是等到 1s 表拍（E-05）。
+                    System.Threading.Interlocked.Increment(ref _kickSkipped);
+                    await service.WaitForTickIdleAsync().ConfigureAwait(false);
+                    continue;
+                }
+
+                System.Threading.Interlocked.Increment(ref _kickExecuted);
                 System.Threading.Interlocked.Exchange(ref _kickServed, target);
                 System.Threading.Interlocked.Increment(ref _pointerKicks);
                 if (System.Threading.Interlocked.Read(ref _kickRequested) == target) return;
@@ -880,7 +988,11 @@ internal sealed class SurfaceRefreshHost
         var timing = SurfaceFrameTiming.Enabled;
         var cycleStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
         _lastDeliverMs = 0;
-        var request = new RefreshRequest(_slotKey, scopes?.ToArray());
+        // 作用域集合**不再携带名字**（写侧 scope 与取数侧 need.Scope 交集为 0），但必须保持「非 null 的空集合」：
+        // 取数侧的复用判据是 `changed is not null && !changed.Contains(scope)`（GatherHub:153-155），
+        // 传 null ⇒ unchanged 恒 false ⇒ 连 Reusable 的 need 也全量重求，等于把「按需重算」整条打回全量。
+        // 空集合 = 明确的「本拍无作用域级变更」：Reusable 的 need 照样复用上拍快照，non-reusable 照旧重求。
+        var request = new RefreshRequest(_slotKey, scopes?.ToArray() ?? Array.Empty<string>());
         var result = await _service.ExecuteAsync(request, RefreshTrigger.Change, ct).ConfigureAwait(false);
         System.Threading.Interlocked.Increment(ref _pushes);
         if (result.Outcome == RefreshOutcome.Unchanged)
@@ -994,20 +1106,9 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private string DescribeTrigger(IReadOnlyCollection<string>? scopes, RefreshOutcome outcome)
     {
-        string source;
-        if (scopes is { Count: 1 })
-        {
-            using var enumerator = scopes.GetEnumerator();
-            source = enumerator.MoveNext() ? enumerator.Current : "full";
-        }
-        else if (scopes is { Count: > 1 })
-        {
-            source = string.Join("+", scopes);
-        }
-        else
-        {
-            source = "full";
-        }
+        // 脏源标签只来自宿主本地（**不经调度器 scope**）：写侧 6 个 scope 与取数侧 need.Scope 交集为 0，
+        // 继续把它们当过滤键只会制造「永不命中的过滤」。这里只回答「谁踢的这一拍」。
+        var source = System.Threading.Volatile.Read(ref _dirtyReason) ?? "full";
 
         if (string.Equals(source, "pointer", StringComparison.Ordinal))
         {
@@ -1067,6 +1168,7 @@ internal sealed class SurfaceRefreshHost
 
         var dirty = _cards.DirtyCount;
         var full = _cards.IsFull;
+        var abandoned = 0;
         SurfaceFrameInput? captured = null;
 
         // 纯封送等待 = 从发起 Invoke 到 UI 线程真正开始执行采集的时长（不含采集自身耗时）。
@@ -1078,13 +1180,44 @@ internal sealed class SurfaceRefreshHost
 
         void Capture()
         {
+            if (System.Threading.Volatile.Read(ref abandoned) != 0) return; // 已超时放弃：不再回写结果
             if (marshaled) captureWaitMs = SurfaceFrameTiming.ElapsedMs(waitStarted);
             captured = SkinDecorator.CaptureWindow(_form, _cards);
         }
 
         if (marshaled)
         {
-            _form.Invoke((Action)Capture);
+            // E-13：同步封送必须有界。UI 线程被长任务占住时，无超时 Invoke 会让刷新线程永久等待，
+            // 且在飞的 _ticking 一直为 1（后续 Kick 全被挡）。超时 = 本拍无输入 + 计数 + 日志，下一拍重试。
+            var operation = _form.BeginInvoke((Action)Capture);
+            if (!operation.AsyncWaitHandle.WaitOne(CaptureMarshalTimeoutMs))
+            {
+                System.Threading.Volatile.Write(ref abandoned, 1);
+                System.Threading.Interlocked.Increment(ref _captureTimeouts);
+                FrontEndDrivenLog.Log("surface.capture.marshal_timeout", new
+                {
+                    window = _windowId,
+                    timeoutMs = CaptureMarshalTimeoutMs,
+                    dirty,
+                    full,
+                });
+                // 已排队的采集体不再回写结果（abandoned）；这里只负责回收 IAsyncResult，避免泄漏。
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        operation.AsyncWaitHandle.WaitOne();
+                        _form.EndInvoke(operation);
+                    }
+                    catch (Exception)
+                    {
+                        // 窗体已释放：无可回收的结果，超时已记账，不静默吞别的语义。
+                    }
+                });
+                return null;
+            }
+
+            _form.EndInvoke(operation);
         }
         else
         {
@@ -1153,12 +1286,49 @@ internal sealed class SurfaceRefreshHost
             if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
             _deliveredFingerprint = snapshot.Fingerprint;
 
-            var keys = snapshot.Cards.Keys.ToArray();
+            // **失效口径唯一来源** = 卡片采集缓存的本帧变更投影（M3），不再用全量卡键 + 整窗失效（R-05/R-06）。
+            // 消失的键没有新几何，按上一帧交付时记下的面矩形擦除；只有「无任何卡级增量但指纹变了」
+            // （环境光/指针光斑等整窗级像素变化）与首帧/窗口几何变化才回落整窗失效。
+            var delta = _cards.ChangedCards;
+            var union = Rectangle.Empty;
+            if (!delta.All)
+            {
+                foreach (var key in delta.Changed)
+                {
+                    if (snapshot.Cards.TryGetValue(key, out var card))
+                        union = Union(union, ToClientPx(card.FaceBoundsDip, snapshot.Viewport));
+                }
+
+                foreach (var key in delta.Removed)
+                {
+                    if (_deliveredFaceBounds.TryGetValue(key, out var previous))
+                        union = Union(union, ToClientPx(previous, snapshot.Viewport));
+                }
+            }
+
+            _deliveredFaceBounds.Clear();
+            foreach (var pair in snapshot.Cards)
+                _deliveredFaceBounds[pair.Key] = pair.Value.FaceBoundsDip;
+
+            var full = delta.All || union.Width <= 0 || union.Height <= 0;
+            var keys = full ? snapshot.Cards.Keys.ToArray() : delta.Changed.ToArray();
             _form.BeginInvoke(new Action(() =>
             {
                 if (_form.IsDisposed) return;
-                // 只重绘窗体自身 + 帧内卡片，不失效整窗子树。
-                _form.Invalidate(invalidateChildren: false);
+                if (full)
+                {
+                    System.Threading.Interlocked.Increment(ref _fullDeliveries);
+                    _form.Invalidate(invalidateChildren: false);
+                }
+                else
+                {
+                    System.Threading.Interlocked.Increment(ref _deltaDeliveries);
+                    System.Threading.Interlocked.Add(ref _invalidatedAreaPx, (long)union.Width * union.Height);
+                    _form.Invalidate(union, invalidateChildren: false);
+                }
+
+                if (keys.Length == 0) return;
+                System.Threading.Interlocked.Add(ref _invalidatedCardControls, keys.Length);
                 SkinDecorator.InvalidateCards(_form, keys);
             }));
         }
@@ -1167,6 +1337,24 @@ internal sealed class SurfaceRefreshHost
             if (timing) _lastDeliverMs = SurfaceFrameTiming.ElapsedMs(deliverStarted);
         }
     }
+
+    /// <summary>
+    /// 宿主客户区 DIP → 窗体客户区像素矩形（外扩 1px 吸收取整误差；失效只做并集，不裁剪已画内容）。
+    /// <para>FaceBoundsDip 已经是「宿主客户区 DIP」（<c>Card.BoundsDip</c> + pad），**不再叠 HostOrigin**：
+    /// HostOrigin 是宿主客户区的屏幕原点，只用于位图/引擎的屏幕锚点，不是窗体客户区偏移。</para>
+    /// </summary>
+    private static Rectangle ToClientPx(RectangleF dip, SurfaceViewport viewport)
+    {
+        var scale = viewport.Scale > 0 ? viewport.Scale : 1f;
+        var left = (int)Math.Floor(dip.X * scale);
+        var top = (int)Math.Floor(dip.Y * scale);
+        var right = (int)Math.Ceiling((dip.X + dip.Width) * scale);
+        var bottom = (int)Math.Ceiling((dip.Y + dip.Height) * scale);
+        return Rectangle.FromLTRB(left - 1, top - 1, right + 1, bottom + 1);
+    }
+
+    private static Rectangle Union(Rectangle a, Rectangle b)
+        => a.Width <= 0 || a.Height <= 0 ? b : Rectangle.Union(a, b);
 
     /// <summary>
     /// 声明端口活引用：端口在装配期由宿主静态注入，常晚于本宿主构造。

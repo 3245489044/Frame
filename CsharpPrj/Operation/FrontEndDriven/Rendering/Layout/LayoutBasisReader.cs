@@ -42,14 +42,15 @@ internal sealed class LayoutBasisReader
         _controlPool = controlPool;
     }
 
-    /// <summary>物理控件 DPI（真源）；取不到返回 0，由调用方回退父控件 / 96。</summary>
-    internal int ResolveDeviceDpi(Entity entity)
+    /// <summary>实体当前物理控件（未注册/已释放 ⇒ null）。</summary>
+    internal Control? TryGetControl(Entity entity)
     {
         var pool = _controlPool ?? AppServiceProvider.Resolve<ControlPool>();
-        return pool?.GetControl(entity) is Control control && !control.IsDisposed
-            ? control.DeviceDpi
-            : 0;
+        return pool?.GetControl(entity) is { IsDisposed: false } control ? control : null;
     }
+
+    /// <summary>物理控件 DPI（真源）；取不到返回 0，由调用方回退父控件 / 96。</summary>
+    internal int ResolveDeviceDpi(Entity entity) => TryGetControl(entity)?.DeviceDpi ?? 0;
 
     internal bool TryGetParentContainerSize(Entity entity,
         out int parentLeft, out int parentTop, out int width, out int height)
@@ -92,13 +93,13 @@ internal sealed class LayoutBasisReader
             return _basisResolver.TryResolveChildArea(parentEntity, out parentLeft, out parentTop, out width, out height);
         }
 
-        // 无 resolver（测试态单参构造）：退化为父 ContainerSize 单跳直读，保持旧语义。
+        // 无 resolver（测试态单参构造）：退化为父容器内容框单跳直读，保持旧语义。
         if (_entityManager.TryGetComponent<ContainerSizeComponent>(parentEntity, out var containerSize) && containerSize.IsValid)
         {
-            parentLeft = containerSize.Left;
-            parentTop = containerSize.Top;
-            width = containerSize.Width;
-            height = containerSize.Height;
+            parentLeft = containerSize.HasContentBox ? containerSize.ContentLeft : containerSize.Left;
+            parentTop = containerSize.HasContentBox ? containerSize.ContentTop : containerSize.Top;
+            width = containerSize.HasContentBox ? containerSize.ContentWidth : containerSize.Width;
+            height = containerSize.HasContentBox ? containerSize.ContentHeight : containerSize.Height;
             return true;
         }
 

@@ -125,7 +125,7 @@ internal static class CardLayoutWriteback
             computed.ParentHeight = height;
         }
 
-        entityManager.AddOrSetComponent(entity, computed);
+        LayoutComponentWriter.WriteComputed(entityManager, entity, computed);
 
         // 一次重投影：优先走反应式布局子系统（与 resize 完全同一条链路）。
         var scope = entityManager.TryGetComponent<ScopeComponent>(entity, out var scopeComponent)

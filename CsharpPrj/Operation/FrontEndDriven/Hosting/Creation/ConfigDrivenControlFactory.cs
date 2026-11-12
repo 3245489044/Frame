@@ -13,6 +13,7 @@ using ECS.Components;
 using FrontEndDriven.ECS;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Container;
+using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Abstractions;
 using FrontEndDriven.Protocol;
@@ -76,13 +77,8 @@ public class ConfigDrivenControlFactory
 
         var width = config.Form?.Width ?? 1200;
         var height = config.Form?.Height ?? 800;
-        _entityManager.AddComponent(rootEntity, new ContainerSizeComponent
-        {
-            Left = 0,
-            Top = 0,
-            Width = width > 0 ? width : 1200,
-            Height = height > 0 ? height : 800
-        });
+        LayoutComponentWriter.WriteContainer(
+            _entityManager, rootEntity, 0, 0, width > 0 ? width : 1200, height > 0 ? height : 800);
 
         _entityManager.AddComponent(rootEntity, new ProportionalLayoutComponent
         {

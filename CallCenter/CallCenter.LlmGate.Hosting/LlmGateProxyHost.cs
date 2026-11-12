@@ -71,7 +71,9 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
         await app.StartAsync(ct).ConfigureAwait(false);
         LlmGatePorts.Bind(core, core);
-        log?.Invoke($"[llm-gate] listen={options.Listen} upstream={options.Upstream} mode={options.Mode}");
+        log?.Invoke($"[llm-gate] listen={options.Listen} upstream={options.Upstream} mode={options.Mode}"
+            + $" auth={(string.IsNullOrWhiteSpace(options.UpstreamApiKey) ? "none" : "configured")}"
+            + $" config={options.ConfigPath ?? "(默认)"} dataRoot={options.DataRoot ?? "(默认)"}");
         return host;
     }
 
@@ -147,6 +149,27 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             return Results.Text(_core.SetMode(request?.Mode ?? string.Empty), "text/plain; charset=utf-8");
         });
 
+        // 配置面（上游/key/provider）：读无 key 值；写在非回环监听下拒绝（避免暴露写密钥能力）。
+        app.MapGet("/api/gate/config", (HttpContext _) =>
+            Results.Json(_core.GetConfig(), GateJson.Options));
+
+        app.MapPost("/api/gate/config", async (HttpContext ctx) =>
+        {
+            if (!IsLoopbackListen(_core.Listen))
+            {
+                return Results.Text("已拒绝：控制端点仅允许回环监听（listen 非回环时禁止写密钥）",
+                    "text/plain; charset=utf-8");
+            }
+
+            var request = await ReadJsonAsync<ConfigRequest>(ctx).ConfigureAwait(false);
+            var update = new GateConfigUpdate(
+                request?.Upstream,
+                request?.ApiKey,
+                request?.ClearApiKey ?? false,
+                request?.UpstreamProvider);
+            return Results.Text(_core.SetConfig(update), "text/plain; charset=utf-8");
+        });
+
         // OpenAI 兼容 wire（含任意路径）：低优先级 catch-all。
         app.Map("/{**path}", (HttpContext ctx) => HandleProxyAsync(ctx));
     }
@@ -167,6 +190,22 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
     public sealed record DenyRequest(string? CallId, string? Reason);
     public sealed record HaltRequest(string? Reason);
     public sealed record ModeRequest(string? Mode);
+    public sealed record ConfigRequest(string? Upstream, string? ApiKey, bool? ClearApiKey, string? UpstreamProvider);
+
+    private static bool IsLoopbackListen(string listen)
+    {
+        if (!Uri.TryCreate(listen, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return System.Net.IPAddress.TryParse(uri.Host, out var ip) && System.Net.IPAddress.IsLoopback(ip);
+    }
     // ================= 代理主流程 =================
 
     private async Task HandleProxyAsync(HttpContext ctx)
@@ -303,6 +342,12 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
     private string ProviderForKey()
     {
+        var configured = _core.UpstreamProvider;
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured!;
+        }
+
         var host = Uri.TryCreate(_core.Upstream, UriKind.Absolute, out var uri) ? uri.Host : string.Empty;
         return host.Contains("deepseek", StringComparison.OrdinalIgnoreCase) ? "DeepSeek" : "OpenAI";
     }
@@ -321,6 +366,15 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         }
 
         CopyRequestHeaders(ctx, request);
+        // 上游密钥单源：gate 持有真实 key ⇒ 覆盖客户端 Authorization（客户端占位 key 一律失效）；
+        // key 为空 ⇒ 不注入（保持客户端原值透传，零回归）。
+        var upstreamKey = _core.UpstreamApiKey;
+        if (!string.IsNullOrWhiteSpace(upstreamKey))
+        {
+            request.Headers.Remove("Authorization");
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + upstreamKey);
+        }
+
         request.Headers.Remove(_hopGuard.HeaderName);
         request.Headers.TryAddWithoutValidation(_hopGuard.HeaderName, _hopGuard.BuildHeaderValue(capture.Hop + 1));
 

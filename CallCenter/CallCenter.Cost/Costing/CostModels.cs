@@ -6,6 +6,9 @@ public enum CostSource
     Measured,
     Estimated,
     Unknown,
+
+    /// <summary>金额由 gate 单源记账（本账只投影来源标记，不写金额）。</summary>
+    GateProjection,
 }
 
 /// <summary>成本分解项（item 为稳定词：uncached/cached/cache_write/output/cpu/memory/disk_write/disk_footprint/per_call）。</summary>

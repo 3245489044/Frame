@@ -22,7 +22,7 @@ namespace FrontEndDriven.WinForms.Paint;
 /// <para><b>像素来源唯一</b>：调用方传入的 <c>carriedFace</c>（帧快照 <c>SurfaceCardFace.Face</c>）。本层在
 /// <see cref="BeginFlight"/> 时 <c>Clone</c> 一次并独占释放，**从不**向快照借图、从不重新渲染、从不对每帧取 Face。</para>
 /// <para><b>零 Compose</b>：飞行期只移动覆盖层窗口（<c>SetWindowPos</c>），不调 <c>MarkDirty</c>、不 <c>Invalidate</c> 父窗体、
-/// 不触碰 <c>SurfaceFrameComposer</c>；落位时才 <c>MarkDirty("surface-layout")</c> 一次，补一帧正确渲染。</para>
+/// 不触碰 <c>SurfaceFrameComposer</c>；落位时才 <c>SurfaceRefreshHost.MarkDirty(card, "surface-layout")</c> 一次，补一帧正确渲染。</para>
 /// <para><b>为什么不是普通子控件</b>：WinForms 的透明子控件只透出**父控件背景**，不会透出同层兄弟卡片；
 /// 飞行路径扫过别的卡时会露出窗体底色。故覆盖层是 owner 归属的 32bpp 逐像素 alpha 分层窗口
 /// （<c>WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT</c>）。</para>
@@ -237,8 +237,9 @@ internal sealed class CardFlightLayer
 
             // 摘掉原控件：其自身 Paint 与父画布"外阴影溢出"通道都以 Visible 为参与条件
             // （SkinDecorator.PaintShadowBands: `if (!child.Visible || ...) continue;`），
-            // 隐藏即可同时停掉"旧位置卡面"与"旧位置阴影"，无需改动 SkinDecorator。
-            // VisibleChanged 会触发 SkinDecorator.InvalidateShadowBand → 父画布重绘旧阴影带。
+            // 隐藏即可同时停掉"旧位置卡面"与"旧位置阴影"。
+            // 旧阴影带**显式**失效（E-01）：VisibleChanged 只是事件通道，飞行层不再依赖它去补旧带。
+            SkinDecorator.InvalidateShadowBandOf(card);
             if (card is not null && card.Visible) card.Visible = false;
 
             _flights[cardId] = flight;

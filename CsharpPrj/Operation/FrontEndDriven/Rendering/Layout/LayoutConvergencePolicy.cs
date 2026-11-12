@@ -45,8 +45,26 @@ public static class LayoutConvergencePolicy
     /// <summary>LayoutProjector.ProjectScope 收敛循环上限（原 LayoutProjector.MaxProjectionPasses=8）。</summary>
     public const int MaxProjectionPasses = 8;
 
-    /// <summary>单次 drain 内同一 scope 连续重排风暴阈值（原 LayoutScheduler.ReflowStormThreshold=16）。</summary>
-    public const int ReflowStormThreshold = 16;
+    /// <summary>
+    /// 同一 scope 在**一帧**（一次 UI 调度轮次）内允许的重排次数（帧边界判定）。
+    /// <para>替代原「单次 drain 内同键连续 16 次即判风暴」：判定维度由次数改为帧，
+    /// 同帧第二次请求顺延到下一帧，不中断遍历、不误伤合法连锁重排（E-09）。</para>
+    /// </summary>
+    public const int MaxReflowsPerScopePerFrame = 1;
+
+    /// <summary>
+    /// 滞留帧上限**不设常量**：由既有量推导 —— 一个调度表拍（<c>RefreshContract.TickMs</c>，全库唯一声明处）
+    /// 能容纳多少帧，取决于实测帧成本 <paramref name="frameIntervalMs"/> 与实测单次重排耗时 <paramref name="maxWorkMs"/>。
+    /// <para>语义：同一 scope 连续每帧自排队超过一个表拍 ⇒ 那时表拍/外部触发本来就会重新标脏它，
+    /// 此刻强制收敛只丢掉一次**冗余**布局，不产生可见空洞。</para>
+    /// <para>下限 2 = 「执行帧 + 结算帧」各一帧，是帧边界判定的最小结构，不是调参值。</para>
+    /// </summary>
+    public static int DerivePendingFrameBudget(double frameIntervalMs, double maxWorkMs)
+    {
+        var frameCost = Math.Max(1.0, Math.Max(frameIntervalMs, maxWorkMs));
+        var frames = (int)Math.Ceiling(Strategy.Refresh.Model.RefreshContract.TickMs / frameCost);
+        return Math.Max(2, frames);
+    }
 
     /// <summary>重排退避预算（收敛机对象 = 宿主未就绪次数；与调度 drain 预算分离）。</summary>
     public const int ReflowRetryBudget = 3;

@@ -317,7 +317,7 @@ public class LayoutSystem
             }
         }
 
-        _entityManager.AddOrSetComponent(entity, computed);
+        LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
         WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, knownInputHash: knownInputHash);
 
         if (IsContainerEntity(entity) || IsSplitterPanelEntity(entity))
@@ -367,7 +367,7 @@ public class LayoutSystem
             Generation = epoch
         };
 
-        _entityManager.AddOrSetComponent(entity, computed);
+        LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
         WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, dpi, knownInputHash);
         _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
         _entityManager.AddComponent(entity, new LayoutAppliedComponent());
@@ -484,8 +484,16 @@ public class LayoutSystem
         if (_entityManager.TryGetComponent<ComputedLayoutComponent>(parent, out var parentLayout)
             && parentLayout.Width > 0 && parentLayout.Height > 0)
         {
-            parentWidth = parentLayout.Width;
-            parentHeight = parentLayout.Height;
+            // 行带在父内容框内排布（兄弟可达成区 = 内容框，不是外框）：内衬只从唯一扣减层取一次。
+            _entityManager.TryGetComponent<ContainerSizeComponent>(parent, out var parentBox);
+            int insetX = parentBox.IsValid && parentBox.Width == parentLayout.Width
+                ? parentBox.Width - parentBox.ContentWidth
+                : LayoutComponentWriter.ContentInsetX(parent);
+            int insetY = parentBox.IsValid && parentBox.Height == parentLayout.Height
+                ? parentBox.Height - parentBox.ContentHeight
+                : LayoutComponentWriter.ContentInsetY(parent);
+            parentWidth = Math.Max(0, parentLayout.Width - insetX);
+            parentHeight = Math.Max(0, parentLayout.Height - insetY);
             // 代次相等 ⇒ 父几何是本趟 RunPending 的产物；否则是上一轮旧宽（198 vs 643 假警的成因）。
             parentGeometryCurrent = parentLayout.Generation == epoch;
         }
@@ -760,24 +768,7 @@ public class LayoutSystem
     }
 
     private void AddOrSetContainerSize(Entity entity, int left, int top, int width, int height)
-    {
-        var newSize = new ContainerSizeComponent
-        {
-            Left = left,
-            Top = top,
-            Width = width,
-            Height = height
-        };
-
-        if (_entityManager.TryGetComponent<ContainerSizeComponent>(entity, out var current)
-            && current.Left == left && current.Top == top
-            && current.Width == width && current.Height == height)
-        {
-            return;
-        }
-
-        _entityManager.AddOrSetComponent(entity, newSize);
-    }
+        => LayoutComponentWriter.WriteContainer(_entityManager, entity, left, top, width, height);
 
     public void RecalculateAll()
         => RecalculateAll(LayoutEntrySource.Legacy);

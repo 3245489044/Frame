@@ -80,6 +80,9 @@ public sealed class LayoutSubsystem : IDisposable
 
     private int _projecting;
 
+    /// <summary>投影窗口的进程级计数（与 <see cref="_projecting"/> 同步递增/递减；刷新侧只读）。</summary>
+    private static int s_projecting;
+
     // Step2·兜底网：低频定时扫描已注册 scope 的几何快照，值差真变才调度——
     // 兜住「主回路（Resize/Move）未收到信号」的边界（如仅 DPI 变而尺寸不变、个别宿主静默改几何）。
     // 仅生产路径创建；测试态（内部 ctor）不建定时器，保持订阅/调度接线纯同步。
@@ -495,10 +498,9 @@ public sealed class LayoutSubsystem : IDisposable
             });
         }
 
-        // Tab 可达成显示区由 ContainerBasisResolver 在本 reflow 内从物理 DisplayRectangle 偏移量同步推导：
+        // Tab 可达成显示区 = ContainerSizeComponent 内容框（唯一写入点已扣 DisplayRectangle 偏移 + 非客户区边框）：
         // 本处不预读缓存。宿主 Resize 时嵌套 TabControl 尚未被 WinForms 布局引擎重新布局，
-        // 但 TabPage 基准的尺寸取同步父区（ContainerSizeComponent）、仅 inset 取偏移量（相对稳定），
-        // 且 TabControl 自身 Resize 会再触发一次 reflow 自愈——不会再读滞后旧值覆盖正确基准。
+        // 但内容框随父几何同趟重算下发（inset 相对稳定），且 TabControl 自身 Resize 会再触发一次 reflow 自愈。
         _layoutSystem.RecalculateScope(scope, LayoutEntrySource.GeometrySubsystem);
 
         int updated = Project(scope);
@@ -772,6 +774,9 @@ public sealed class LayoutSubsystem : IDisposable
         bool suspended = host != null && !host.IsDisposed && !host.Disposing;
 
         Interlocked.Increment(ref _projecting);
+        // 刷新侧共用同一判据（E-02）：投影写回的 SetBounds 也会触发控件几何事件，
+        // 刷新层据此把逐事件标脏合并成投影结束后的尾随一次，而不是按控件数各标一次。
+        Interlocked.Increment(ref s_projecting);
         try
         {
             if (suspended)
@@ -796,8 +801,15 @@ public sealed class LayoutSubsystem : IDisposable
         finally
         {
             Interlocked.Decrement(ref _projecting);
+            Interlocked.Decrement(ref s_projecting);
         }
     }
+
+    /// <summary>
+    /// 是否处于投影窗口（进程级只读判据；刷新侧据此区分「布局自写回声」与「外部真实变更」）。
+    /// <para>与实例 <c>_projecting</c> 同源递增/递减：只在 <see cref="Project"/> 的进入/退出各改一次。</para>
+    /// </summary>
+    internal static bool IsProjecting => Volatile.Read(ref s_projecting) > 0;
 
     /// <summary>诊断：scope 当前收敛状态（审计/单测用；未跟踪视为已收敛）。</summary>
     internal LayoutConvergenceState GetConvergenceState(string scope)

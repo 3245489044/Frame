@@ -32,10 +32,20 @@ public static class EcsParentOrigin
             return Point.Empty;
         }
 
-        // 有 ECS 父：原点 = 父实体 ComputedLayout（全局 form 相对）
+        // 有 ECS 父：原点 = 父实体内框原点（全局 form 相对）。
+        // 物理子坐标相对父客户区，故必须用内框（外框扣非客户区边框）；扣减量取自唯一扣减层产出的 ContainerSize，
+        // 且仅当其外框原点与当前 ComputedLayout 同源时采用（旧盒不参与，避免滞后基准）。
         var parent = parentComp.ParentEntity;
         if (parent.IsValid && em.TryGetComponent<ComputedLayoutComponent>(parent, out var parentCl))
+        {
+            if (em.TryGetComponent<ContainerSizeComponent>(parent, out var box)
+                && box.IsValid && box.Left == parentCl.Left && box.Top == parentCl.Top)
+            {
+                return new Point(box.ClientLeft, box.ClientTop);
+            }
+
             return new Point(parentCl.Left, parentCl.Top);
+        }
 
         return Point.Empty;
     }

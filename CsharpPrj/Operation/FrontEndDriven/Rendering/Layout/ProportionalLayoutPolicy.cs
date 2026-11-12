@@ -202,6 +202,8 @@ public static class ProportionalLayoutPolicy
             nominalTop[i] = Nominal(slot.Top, parentHeight);
             nominalWidth[i] = Nominal(slot.Width, parentWidth);
             nominalHeight[i] = Nominal(slot.Height, parentHeight);
+            // minWidth/minHeight 是外框下界（与 P2 契约 width ≥ MeasureText + 16 DIP 同口径）：
+            // 只做 DIP→px，不再加内容内衬——内衬只由 LayoutComponentWriter.WriteContainer 扣一次形成内容框。
             minWidthPx[i] = ScaleDip(slot.MinWidthDip, dpi);
             minHeightPx[i] = ScaleDip(slot.MinHeightDip, dpi);
         }

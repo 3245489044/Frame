@@ -7,6 +7,12 @@ public sealed record GateOptions
     public string Listen { get; init; } = "http://127.0.0.1:8790";
     public string Upstream { get; init; } = "https://api.deepseek.com";
 
+    /// <summary>真实上游 key（仅来自可写覆盖层）；空 = 不注入（透传客户端 Authorization）。</summary>
+    public string? UpstreamApiKey { get; init; }
+
+    /// <summary>定价映射 provider；缺省按 upstream 主机推断。</summary>
+    public string? UpstreamProvider { get; init; }
+
     public int MaxHop { get; init; } = 8;
     public int LoopRepeat { get; init; } = 6;
     public int LoopWindowSec { get; init; } = 60;

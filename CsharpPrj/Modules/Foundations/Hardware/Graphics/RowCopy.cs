@@ -1,14 +1,16 @@
 using System;
+using System.Buffers;
 using System.Runtime.InteropServices;
 
 namespace Modules.Hardware.Graphics;
 
 /// <summary>
-/// 带行填充的逐行块拷贝与行距充分性判据的唯一实现（载体中立，BCL-only）。
+/// 带行填充的逐行块拷贝与行距充分性判据的唯一实现（载体中立，BCL-only，不使用 unsafe）。
 /// <para>判据：源行距、目标行距都必须不小于单行字节数。不满足时显式失败（抛），
 /// 不允许按「小行距」步进把行写穿到相邻行或缓冲尾部之外（原生越界写）。</para>
-/// <para>原生缓冲以 <see cref="IntPtr"/> 表达、托管缓冲以 <see cref="Span{T}"/> 表达，
-/// 三种组合共用同一判据与同一整块/逐行退化规则，不需要 unsafe。</para>
+/// <para>托管侧只经 <c>byte[]</c> 与 <c>Marshal.Copy</c> 的数组重载交互：
+/// BCL 没有 <see cref="IntPtr"/> → <see cref="IntPtr"/> 的直拷重载，该组合按行经租用行缓冲中转，
+/// 字节结果与整块直拷完全一致。</para>
 /// </summary>
 public static class RowCopy
 {
@@ -31,7 +33,7 @@ public static class RowCopy
     public static void Copy(
         IntPtr source,
         int sourcePitch,
-        Span<byte> destination,
+        byte[] destination,
         int destinationPitch,
         int rowBytes,
         int height)
@@ -43,21 +45,17 @@ public static class RowCopy
 
         if (sourcePitch == rowBytes && destinationPitch == rowBytes)
         {
-            Marshal.Copy(source, destination[..(rowBytes * height)]);
+            Marshal.Copy(source, destination, 0, rowBytes * height);
             return;
         }
 
         for (var y = 0; y < height; y++)
-        {
-            Marshal.Copy(
-                Offset(source, (long)y * sourcePitch),
-                destination.Slice(y * destinationPitch, rowBytes));
-        }
+            Marshal.Copy(Offset(source, (long)y * sourcePitch), destination, y * destinationPitch, rowBytes);
     }
 
     /// <summary>托管缓冲 → 原生内存。</summary>
     public static void Copy(
-        ReadOnlySpan<byte> source,
+        byte[] source,
         int sourcePitch,
         IntPtr destination,
         int destinationPitch,
@@ -71,23 +69,23 @@ public static class RowCopy
 
         if (sourcePitch == rowBytes && destinationPitch == rowBytes)
         {
-            Marshal.Copy(source[..(rowBytes * height)], destination);
+            Marshal.Copy(source, 0, destination, rowBytes * height);
             return;
         }
 
         for (var y = 0; y < height; y++)
-        {
-            Marshal.Copy(
-                source.Slice(y * sourcePitch, rowBytes),
-                Offset(destination, (long)y * destinationPitch));
-        }
+            Marshal.Copy(source, y * sourcePitch, Offset(destination, (long)y * destinationPitch), rowBytes);
     }
 
-    /// <summary>托管缓冲 → 托管缓冲（无原生指针参与，零中间副本）。</summary>
+    /// <summary>
+    /// 原生内存 → 原生内存。
+    /// <para>BCL 无 <see cref="IntPtr"/> → <see cref="IntPtr"/> 直拷：按行经租用行缓冲中转，
+    /// 每次调用只租一行（不做整块租用，避免为一次上载临时占用与纹理等大的缓冲）。</para>
+    /// </summary>
     public static void Copy(
-        ReadOnlySpan<byte> source,
+        IntPtr source,
         int sourcePitch,
-        Span<byte> destination,
+        IntPtr destination,
         int destinationPitch,
         int rowBytes,
         int height)
@@ -97,14 +95,19 @@ public static class RowCopy
 
         Validate(sourcePitch, destinationPitch, rowBytes);
 
-        if (sourcePitch == rowBytes && destinationPitch == rowBytes)
+        var rowBuffer = ArrayPool<byte>.Shared.Rent(rowBytes);
+        try
         {
-            source[..(rowBytes * height)].CopyTo(destination);
-            return;
+            for (var y = 0; y < height; y++)
+            {
+                Marshal.Copy(Offset(source, (long)y * sourcePitch), rowBuffer, 0, rowBytes);
+                Marshal.Copy(rowBuffer, 0, Offset(destination, (long)y * destinationPitch), rowBytes);
+            }
         }
-
-        for (var y = 0; y < height; y++)
-            source.Slice(y * sourcePitch, rowBytes).CopyTo(destination.Slice(y * destinationPitch));
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rowBuffer);
+        }
     }
 
     private static IntPtr Offset(IntPtr pointer, long bytes) => new(pointer.ToInt64() + bytes);

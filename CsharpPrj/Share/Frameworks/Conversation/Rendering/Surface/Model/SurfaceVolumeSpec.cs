@@ -62,8 +62,8 @@ public static class SurfaceVolumeAssembly
     /// <param name="material">已解析材质（体积列与相交行为已就位）。</param>
     /// <param name="look">玻璃光学声明表（<c>null</c> ⇒ 光学字段全部未声明）。</param>
     /// <param name="sigmaPerDepthUnit">
-    /// τ→σ 的换算函数。<b>唯一合法实现</b>是 <c>GameEditor.Surface.SurfaceGlassContract.SigmaPerDepthUnit</c>
-    /// （Frame 不可反向引用引擎程序集，故由能同时看到两者的组合根 —— <c>GameEditor.Host</c> 一侧 —— 注入）。
+    /// τ→σ 的换算函数。<b>唯一合法实现</b>是 <c>MathematicalAlgorithms.Optics.OpticalMath.SigmaFromTransmittance</c>
+    /// （两仓单源；本参数只保留注入形态，禁另写公式）。
     /// <para>契约：声明了 τ 而本参数为 <c>null</c> ⇒ <see cref="InvalidOperationException"/>（fail-fast）；
     /// 未声明 τ ⇒ σ 保持 <c>null</c>。两者是两个事实，禁以 null 静默走「无光学」路径。</para>
     /// </param>

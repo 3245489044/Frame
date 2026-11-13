@@ -198,12 +198,10 @@ internal static class SurfacePresentHost
         var composite = hook.Composite;
         if (composite is null || composite.Width <= 0 || composite.Height <= 0) return false;
 
-        // 停滞：已接管却兑现不了像素 ⇒ 交给状态机退回 legacy（同拍就恢复自绘，不留真空）。
-        if (!hook.IsFresh(Environment.TickCount64))
-        {
-            SurfaceRefreshHost.ObservePresent(form, composed: false);
-            return false;
-        }
+        // 注：**不以「合成图是否新鲜」决定退回**。已接管后，上一帧合成图是最后一张已知正确的整窗像素，
+        // 贴它永远优于退回逐控件自绘（两套模型的像素会来回翻，实测会 composed→legacy→composed 抖动）。
+        // 「无产出」的退回由 <see cref="EnsureComposite"/> 在**交付到空帧**时回报状态机完成（stall-timeout），
+        // 静止但不空白：像素仍是最后一张好帧，不存在「谁都不画」。
 
         Point origin;
         try
@@ -763,9 +761,6 @@ internal static class SurfacePresentHost
 
         /// <summary>最近一次成功合成时刻（TickCount64；0 = 从未成功）。</summary>
         internal long LastComposeMs { get; set; }
-
-        /// <summary>合成图是否仍在停滞时限内（控件落笔与状态机共用同一判据）。</summary>
-        internal bool IsFresh(long now) => LastComposeMs != 0 && now - LastComposeMs <= SurfacePresentModelMachine.StallTimeoutMs;
 
         /// <summary>NoHost 事实是否已上报（每窗口一次）。</summary>
         internal bool NoHostReported { get; set; }

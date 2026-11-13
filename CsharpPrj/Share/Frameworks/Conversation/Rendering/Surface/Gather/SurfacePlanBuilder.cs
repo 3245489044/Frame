@@ -186,9 +186,9 @@ public static class SurfacePlanBuilder
     /// <summary>
     /// 体积光学声明值（<c>glass_transmittance / glass_absorb_color / glass_ior / glass_blur_per_depth / glass_thickness</c>）。
     /// <para>缺令牌 ⇒ 该字段 <c>null</c>（Unknown），**不补缺省**（0 与「没声明」是两个事实）。
-    /// 值域夹取与 τ→σ 换算都不在这里做：权威登记表与唯一换算入口是
-    /// <c>GameEditor.Surface.SurfaceGlassContract</c> 的 <c>OpticalParams</c> / <c>ClampOptical</c> / <c>SigmaPerDepthUnit</c>；
-    /// Frame 侧不引用引擎程序集，禁写第二份公式或第二张值域表。</para>
+    /// 值域夹取的权威登记表是 <c>GameEditor.Surface.SurfaceGlassContract.OpticalParams</c> / <c>ClampOptical</c>，
+    /// τ→σ 的唯一换算是 <c>MathematicalAlgorithms.Optics.OpticalMath.SigmaFromTransmittance</c>；
+    /// Frame 侧禁写第二份公式或第二张值域表。</para>
     /// </summary>
     /// <param name="declaration">表面声明。</param>
     private static SurfaceGlassOptics OpticsOf(SurfaceProgramDeclaration declaration)

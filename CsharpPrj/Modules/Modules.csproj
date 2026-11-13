@@ -72,6 +72,9 @@
     <!-- 键文法内核（Modules\Data\Parsing\Keys，BCL-only）：键空间单源；经本聚合工程纳入构建与烘焙闭包 -->
     <ProjectReference Include="$(Proj_Parsing_Keys)" />
     <ProjectReference Include="$(Proj_Pipeline)" />
+    <!-- 装配计划账本内核（Modules\Composition\AssemblyLedger，L1、仅依赖 BasicMethod.Block）：
+         计划行表 + 种类绑定分派 + 步骤账本投影 + 报告模型；执行循环仍归 BasicMethod.Block 的 BlockPipeline -->
+    <ProjectReference Include="$(Proj_AssemblyLedger)" />
     <ProjectReference Include="$(Proj_Registry)" />
     <!-- P2 插件宿主：宿主与中性契约同处 PluginHost 程序集（P1 RuntimeLayout 之上）。 -->
     <ProjectReference Include="$(Proj_PluginHost)" />
@@ -130,6 +133,7 @@
     <Compile Remove="Data\Node\**\*.cs" />
     <Compile Remove="Data\Parsing\**\*.cs" />
     <Compile Remove="Composition\Pipeline\**\*.cs" />
+    <Compile Remove="Composition\AssemblyLedger\**\*.cs" />
     <Compile Remove="Composition\Registry\**\*.cs" />
     <Compile Remove="Orchestration\PluginHost\**\*.cs" />
     <Compile Remove="Foundations\Threading\**\*.cs" />

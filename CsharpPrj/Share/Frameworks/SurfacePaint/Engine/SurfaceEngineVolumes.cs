@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using MathematicalAlgorithms.Optics;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
@@ -169,8 +170,8 @@ internal static class SurfaceEngineVolumes
 
     /// <summary>
     /// 内核拥有的光学换算的**唯一 Frame 侧实现**（σ=−lnτ、sRGB→线性）：
-    /// 跨程序集不可反引 <c>GameEditor.Surface.SurfaceGlassContract</c> / <c>LinearColor</c>，
-    /// 公式与值域口径必须与内核两处同步；本类只被 <see cref="Collect"/> 使用，禁再写第二份。
+    /// 公式本体在 <c>MathematicalAlgorithms.Optics.OpticalMath</c>（两仓单源），本类只做 ARGB 拆通道与端口形态适配；
+    /// 跨程序集不可反引 <c>GameEditor.VirtualMatrix</c> 的值类型，故端口仍由本类实现。
     /// </summary>
     private sealed class OpticsPort : ISurfaceVolumeOpticsPort
     {
@@ -179,16 +180,7 @@ internal static class SurfaceEngineVolumes
 
         /// <inheritdoc />
         public float ExtinctionPerUnit(float transmittancePerUnit)
-        {
-            if (!float.IsFinite(transmittancePerUnit) || transmittancePerUnit <= 0f)
-            {
-                throw new ArgumentOutOfRangeException(
-                    nameof(transmittancePerUnit),
-                    $"单位深度透射率必须为有限正数（{transmittancePerUnit}）");
-            }
-
-            return transmittancePerUnit >= 1f ? 0f : -MathF.Log(transmittancePerUnit);
-        }
+            => OpticalMath.SigmaFromTransmittance(transmittancePerUnit);
 
         /// <inheritdoc />
         public SurfaceVolumeTint DecodeAbsorbColor(int argb)

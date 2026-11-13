@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Modules.Composition.Assembly</RootNamespace>
+    <AssemblyName>Modules.AssemblyLedger</AssemblyName>
+    <Description>装配计划账本内核（L1，仅依赖 BasicMethod.Block）：计划行表 + 种类绑定 + 计划→登记分派 + 报告模型；执行循环仍归 BlockPipeline</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 执行循环唯一来源：本内核只做「计划 → 登记 → 投影」，不新增第二套执行器 -->
+    <ProjectReference Include="$(Proj_Block)" />
+  </ItemGroup>
+
+</Project>

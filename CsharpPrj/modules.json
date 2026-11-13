@@ -108,6 +108,7 @@
     "Parsing": "Modules\\Data\\Parsing\\Parsing.csproj",
     "Parsing.Keys": "Modules\\Data\\Parsing\\Keys\\Modules.Parsing.Keys.csproj",
     "Pipeline": "Modules\\Composition\\Pipeline\\Pipeline.csproj",
+    "AssemblyLedger": "Modules\\Composition\\AssemblyLedger\\AssemblyLedger.csproj",
     "Registry": "Modules\\Composition\\Registry\\Registry.csproj",
     "Regulation": "Modules\\Foundations\\Regulation\\Regulation.csproj",
     "Sequencing": "Modules\\Foundations\\Sequencing\\Sequencing.csproj",

@@ -72,8 +72,8 @@ public sealed record SurfaceGlassSpec(
     /// <summary>
     /// 体积光学声明值（τ/吸收色/Ior/随深度模糊/板厚；未声明字段为 <c>null</c>）。
     /// <para>与选层结论独立：即便本卡未达玻璃层，声明过的体积光学仍是事实，故各返回路径都带上它。
-    /// σ 不在这里换算 —— 唯一换算入口是 <c>GameEditor.Surface.SurfaceGlassContract.SigmaPerDepthUnit</c>
-    /// （Frame 不可反向引用引擎程序集，禁写第二份公式）。</para>
+    /// σ 不在这里换算 —— 唯一换算入口是 <c>MathematicalAlgorithms.Optics.OpticalMath.SigmaFromTransmittance</c>
+    /// （两仓单源，禁写第二份公式）。</para>
     /// </summary>
     public SurfaceGlassOptics Optics { get; init; } = SurfaceGlassOptics.None;
 

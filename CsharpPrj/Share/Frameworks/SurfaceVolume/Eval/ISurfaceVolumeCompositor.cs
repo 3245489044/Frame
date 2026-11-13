@@ -18,14 +18,39 @@ public enum SurfaceEvalTileStatus
     Rejected = 2,
 }
 
-/// <summary>合成结果的像素格式（线性浮点为默认口径：出屏编码只做一次）。</summary>
+/// <summary>
+/// 合成结果的像素格式。**α 语义在这里写死，两个出口（端口实现 / 内核单像素出口）都只能按这一份**：
+/// <para><b>α = 1 − T</b>（T = 该像素沿视线的透射率，取值 0..1）。α=0 ⇒ 全透（已烘像素原样透出），
+/// α=1 ⇒ 全遮挡（合成色完全覆盖）。<b>禁恒写 255</b>：那会把 D≥2 tile 内的已烘卡面（文字/描边/贴图）
+/// 整块替换成「背景 × T + tint × α」。</para>
+/// <para><b>通道口径 = 预乘 sRGB</b>：<c>SrgbRgba8</c> 的 R/G/B 是已乘 α/255 的值，因为上屏载体是
+/// <c>Format32bppPArgb</c> 且以 <c>SourceOver</c> 叠加——直通色写进 PArgb 会过亮。
+/// 求值端口的写入点一律经 <see cref="SurfaceEvalAlpha"/>（α 取整与预乘各只有一处）。</para>
+/// </summary>
 public enum SurfaceEvalPixelFormat
 {
     /// <summary>RGBA 四通道 float32（线性光；每像素 16 字节）。</summary>
     LinearRgbaF32 = 0,
 
-    /// <summary>RGBA 8 位（仅当实现被迫提前编码时使用；会引入量化差）。</summary>
+    /// <summary>RGBA 8 位（仅当实现被迫提前编码时使用；会引入量化差）。α 与预乘口径见类型注释。</summary>
     SrgbRgba8 = 1,
+}
+
+/// <summary>
+/// α 通道的唯一换算（<see cref="SurfaceEvalPixelFormat"/> 的语义实现）：<c>α = 1 − T</c> + 预乘 sRGB。
+/// </summary>
+public static class SurfaceEvalAlpha
+{
+    /// <summary>透射率 → 8 位覆盖（<c>α = round(255·(1 − T))</c>；非有限/越界按 0/1 夹取）。</summary>
+    public static byte Coverage(float transmittance)
+    {
+        var coverage = 1f - Math.Clamp(float.IsFinite(transmittance) ? transmittance : 0f, 0f, 1f);
+        return (byte)Math.Clamp((int)MathF.Round(coverage * 255f), 0, 255);
+    }
+
+    /// <summary>sRGB 直通通道 → 预乘通道（<c>round(channel·α/255)</c>；只此一处取整）。</summary>
+    public static byte Premultiply(byte channel, byte coverage)
+        => (byte)((channel * coverage + 127) / 255);
 }
 
 /// <summary>

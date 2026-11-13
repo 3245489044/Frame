@@ -13,6 +13,8 @@ public interface ISurfaceEvalSurface
     void KeepComposed(int tileIndex);
 
     /// <summary>D≥2：用已合成结果覆写该 tile（唯一改像素的出口）。</summary>
+    /// <para>结果是 <see cref="SurfaceEvalPixelFormat.SrgbRgba8"/> 的**预乘**像素、α = 1 − T：
+    /// 载体须按 <c>SourceOver</c> 合成（α=0 处保留已烘像素），禁先把结果当作不透明块铺满矩形。</para>
     /// <param name="tileIndex">tile 下标（行主序）。</param>
     /// <param name="pixelBounds">覆写矩形（设备像素）。</param>
     /// <param name="result">已合成结果（尺寸须与矩形一致）。</param>

@@ -57,12 +57,12 @@ public static class UnknownTokens
     public static string Narrow => Token("narrow");
 
     /// <summary>占位样式类（可见 / 可样式化 / 可断言）。</summary>
-    public static string CssClass => Model().CssClass;
+    public static string CssClass => GetModel().CssClass;
 
     /// <summary>按维度取占位形态（未声明维度回落文本占位 <see cref="Unknown"/>，fail-visible：宁显示不缺省）。</summary>
     public static string For(string? dimension)
     {
-        var model = Model();
+        var model = GetModel();
         var key = dimension is not null && model.Dimensions.TryGetValue(dimension, out var token) ? token : FallbackKey;
         return Token(key);
     }
@@ -128,7 +128,7 @@ public static class UnknownTokens
 
     private static string Token(string key)
     {
-        var model = Model();
+        var model = GetModel();
         if (!model.Tokens.TryGetValue(key, out var value) || string.IsNullOrEmpty(value))
         {
             throw new UnknownTokensException(
@@ -141,7 +141,7 @@ public static class UnknownTokens
         return value;
     }
 
-    private static Model Model()
+    private static Model GetModel()
     {
         lock (Gate)
         {

@@ -8,6 +8,7 @@ using FrontEndDriven.Gate;
 using FrontEndDriven.Lifecycle;
 using FrontEndDriven.Pipeline;
 using FrontEndDriven.Validation;
+using Modules.Threading;
 using Share.StateManagement;
 using TConfig;
 using TConfig.Abstractions;
@@ -32,6 +33,14 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
     private readonly HostMountService _hostMount;
     private readonly EventPlatform? _platform;
 
+    /// <summary>
+    /// ⑦ afterLoad（OnAfterLoad / initCommands）等待上界。
+    /// <para>取值依据：与框架既有"命令停滞"判据同值（<see cref="TimingDefaults.HangStall"/> = 30s）——
+    /// 实测卡死点正是 afterLoad 不回：命令在 30.2s 才被判 Hang，而 scope 此前会永久停在 Loading。
+    /// 让 scope 在**同一阈值**落 Failed，两个判据对同一事实给出同一时刻的结论。</para>
+    /// </summary>
+    private readonly TimeSpan _afterLoadBudget;
+
     public ScopeLifecycleAdapter(
         EcsGate gate,
         IUIDispatcher uiDispatcher,
@@ -39,7 +48,8 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
         ICompositionLifecycle composition,
         IContainerLifecycle containers,
         HostMountService hostMount,
-        EventPlatform? platform = null)
+        EventPlatform? platform = null,
+        TimeSpan? afterLoadBudget = null)
     {
         _gate = gate ?? throw new ArgumentNullException(nameof(gate));
         _uiDispatcher = uiDispatcher ?? throw new ArgumentNullException(nameof(uiDispatcher));
@@ -48,6 +58,11 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
         _containers = containers ?? throw new ArgumentNullException(nameof(containers));
         _hostMount = hostMount ?? throw new ArgumentNullException(nameof(hostMount));
         _platform = platform;
+
+        var budget = afterLoadBudget ?? TimingDefaults.HangStall;
+        if (budget <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(afterLoadBudget), "afterLoad 上界必须为正（无上界会让 Loading 永久停住）");
+        _afterLoadBudget = budget;
 
         _machine = new ScopeLifecycleStateMachine(
             renderDelegate: RenderAsync,
@@ -72,8 +87,8 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
 
     // ── IScopeLifecycle：委托状态机 ──
 
-    public Task<ScopeLoadResult> LoadAsync(string scope, string configPath, bool forceReload = false)
-        => _machine.LoadAsync(scope, configPath, forceReload);
+    public Task<ScopeLoadResult> LoadAsync(string scope, string configPath, bool forceReload = false, CancellationToken cancellationToken = default)
+        => _machine.LoadAsync(scope, configPath, forceReload, cancellationToken);
 
     public Task DestroyAsync(string scope)
         => _machine.DestroyAsync(scope);
@@ -92,7 +107,7 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
 
     // ── 渲染段（StateMachine 委托的 Func） ──
 
-    private async Task<ScopeLoadResult> RenderAsync(string scope, string configPath, bool forceReload)
+    private async Task<ScopeLoadResult> RenderAsync(string scope, string configPath, bool forceReload, CancellationToken cancellationToken)
     {
         // ① 宿主解析（唯一权威链路：HostMountService → ContainerRegistry）
         var handle = _hostMount.ResolveByScope(scope);
@@ -158,16 +173,29 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
 
         // ⑦ 生命周期：OnAfterLoad 钩子（挂载成功后才执行；渲染失败时跳过——避免在失效 UI 上运行初始化污染状态）。
         //    向后兼容：未声明 lifecycle.onAfterLoad 时回退执行旧 initCommands（initCommands → lifecycle 迁移期双支持）。
+        //    W2 有界：此前是无令牌无上界的裸 await ⇒ 钩子/初始化命令不返回时 scope 永久停在 Loading
+        //    （实测：命令 30.2s 才被判 Hang，而 scope 永远不落 Failed）。现由 BoundedWait 按预算放弃/取消，
+        //    并以 LoadResult(false) 让状态机走 Loading→Failed(timeout)，不新增定时器、不留中间态。
         if (succeeded)
         {
             var afterLoadHooks = config.Lifecycle?.OnAfterLoad;
-            if (afterLoadHooks is { Count: > 0 })
+            Task? hookWork = afterLoadHooks is { Count: > 0 }
+                ? ExecuteHooksSafelyAsync(afterLoadHooks, scope)
+                : config.InitCommands is { Count: > 0 }
+                    ? ExecuteInitCommandsAsync(config, scope)
+                    : null;
+            if (hookWork is not null)
             {
-                await ExecuteHooksSafelyAsync(afterLoadHooks, scope).ConfigureAwait(false);
-            }
-            else if (config.InitCommands is { Count: > 0 })
-            {
-                await ExecuteInitCommandsAsync(config, scope).ConfigureAwait(false);
+                var bound = WaitBound.Bounded("scope.afterLoad:" + scope, (int)_afterLoadBudget.TotalMilliseconds);
+                var hook = await BoundedWait.AwaitAsync(CompletedTrue(hookWork), bound, cancellationToken).ConfigureAwait(false);
+                if (!hook.IsSuccess)
+                {
+                    return Reject(scope, configPath,
+                        hook.Outcome == TimeoutOutcome.Abandoned ? "afterLoad-timeout" : "afterLoad-" + hook.Outcome,
+                        hook.Outcome == TimeoutOutcome.Abandoned
+                            ? $"afterLoad 超过 {_afterLoadBudget.TotalMilliseconds:F0}ms 未返回（钩子仍在执行；scope 落 Failed，不再停在 Loading）"
+                            : $"afterLoad {hook.Outcome}: {hook.Error?.Message}");
+                }
             }
         }
 
@@ -205,8 +233,7 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
                         : "渲染未成功");
     }
 
-    /// <summary>
-    /// 渲染段拒绝出口（单一实现）：失败原因必须可见——早退分支此前无任何日志，
+    /// <summary>渲染段拒绝出口（单一实现）：失败原因必须可见——早退分支此前无任何日志，
     /// 使「首屏空白」只能靠读代码推演。统一落到 ScopeLifecycleAdapter_render_rejected。
     /// </summary>
     private static ScopeLoadResult Reject(string scope, string configPath, string stage, string error)
@@ -243,5 +270,12 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
         => config.InitCommandSpecs is { Count: > 0 }
             ? InitCommandExecutor.ExecuteSpecsAsync(_platform, config.InitCommandSpecs, scope)   // B3：带 requires 相位门 + pending 重放
             : InitCommandExecutor.ExecuteAllAsync(_platform, config.InitCommands, scope);        // 旧字符串通道（零回归）
+
+    /// <summary>把无返回值的工作任务适配成 <see cref="BoundedWait.AwaitAsync{T}"/> 可等待的完成信号（异常原样传递，由 BoundedWait 归为 Failed）。</summary>
+    private static async Task<bool> CompletedTrue(Task work)
+    {
+        await work.ConfigureAwait(false);
+        return true;
+    }
 
 }

@@ -37,6 +37,8 @@
     <ProjectReference Include="$(Proj_GraphProcessing)" />
     <!-- ★ 严格枚举名解析（StrictParse）：读写两端共用「只认名称」口径，禁 Enum.TryParse 数值旁路 -->
     <ProjectReference Include="$(Proj_FrameworkAbstractions)" />
+    <!-- 中性结果语义词表 OutcomeClass 单一物理定义（layer 1、BCL-only）：关系/挂载结果归一后与该词表同源 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
     <!-- PathManager 和 Logging 已整合到 BasicMethod.csproj -->
 
   </ItemGroup>

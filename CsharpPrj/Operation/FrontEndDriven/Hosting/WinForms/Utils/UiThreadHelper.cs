@@ -2,15 +2,29 @@
 #nullable enable
 
 using System.Runtime.Versioning;
+using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.Finder;
 using FrontEndDriven.Shared.Utils;
+using Modules.Threading;
 
 namespace FrontEndDriven.Utils
 {
     [SupportedOSPlatform("windows")]
     public static class UiThreadHelper
     {
+        /// <summary>
+        /// 写回/值投影链的封送放弃上界（毫秒）。
+        /// <para>取值依据：实测 UI 线程最长**合法**阻塞 8141ms（`UiStallProbe_stall` 单次峰值，2026-11-11 启动日志），
+        /// 取 2× 告警节拍（5s）= 10s 使合法长阻塞仍能完成；而实测卡死窗口是 70s 无界等待（`UiDispatcher_dispatch_slow`
+        /// 同一等待告警 14 次），10s 把"永不返回"压成可归因的放弃。告警节拍保持 5s，判据键不变。</para>
+        /// </summary>
+        public const int WriteBackMarshalGiveUpMs = 10_000;
+
+        /// <summary>写回/值投影链统一使用的封送上界（唯一来源）。</summary>
+        public static WaitBound WriteBackMarshalBound
+            => WaitBound.Bounded("ui.writeback.marshal", WriteBackMarshalGiveUpMs, UiDispatcherCore.SyncDispatchWarnAfterMs);
+
         /// <summary>
         /// 在 UI 线程同步执行委托（任一线程）。
         /// 统一委托 <see cref="DispatchIfNeeded{T}"/>——与 EL-4 修复语义一致：不再使用 control.Invoke（同步阻塞死锁），
@@ -34,6 +48,26 @@ namespace FrontEndDriven.Utils
                 throw new ArgumentNullException(nameof(func));
 
             return UiDispatcherCore.DispatchIfNeeded(target as Control, func);
+        }
+
+        /// <summary>带上界的同步封送：放弃 = <see cref="TimeoutOutcome.Abandoned"/>（不抛，调用方须显式处理）。</summary>
+        public static TimeoutResult<TResult> DispatchIfNeeded<TResult>(
+            object target, Func<TResult> func, WaitBound bound, CancellationToken cancellationToken = default)
+        {
+            if (func == null)
+                throw new ArgumentNullException(nameof(func));
+
+            return UiDispatcherCore.DispatchIfNeeded(target as Control, func, bound, cancellationToken);
+        }
+
+        /// <summary>带上界的同步封送（无返回值）。</summary>
+        public static TimeoutResult<bool> DispatchIfNeeded(
+            object target, Action action, WaitBound bound, CancellationToken cancellationToken = default)
+        {
+            if (action == null)
+                throw new ArgumentNullException(nameof(action));
+
+            return UiDispatcherCore.DispatchIfNeeded(target as Control, action, bound, cancellationToken);
         }
 
         /// <summary>

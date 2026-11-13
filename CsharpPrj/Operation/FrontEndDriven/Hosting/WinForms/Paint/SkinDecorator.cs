@@ -79,34 +79,40 @@ public static class SkinDecorator
 
     private static readonly object PropertyOwnedMarker = new();
 
-    /// <summary>最近一次 Attach 收敛的前置事实（清册代次 + 控件 DPI）：便宜的重挂判据（不解析材质）。</summary>
+    /// <summary>最近一次 Attach 的幂等键（<see cref="AttachKey"/>）：闸门与挂载共用的**唯一**判据载体。</summary>
     private static readonly ConditionalWeakTable<Control, AttachStamp> Attached = new();
 
     private sealed class AttachStamp
     {
-        internal long Revision;
-        internal int Dpi;
-        internal string Signature = string.Empty;
+        internal AttachKey Key;
     }
 
-    private static void StampAttached(Control control, ISurfaceDescriptor descriptor)
-        => Attached.AddOrUpdate(control, new AttachStamp
-        {
-            Revision = SkinMaterialCatalog.Revision,
-            Dpi = control.DeviceDpi,
-            Signature = SkinSignature(descriptor),
-        });
+    /// <summary>
+    /// 重挂幂等键（**唯一判据**）：输入 = 所有会改变绘制结果的可变状态。
+    /// <para><see cref="ReadinessKey"/> 承载「清册代次 + 控件 DPI + 描述符材质输入签名 + 边缘归类 + 绘制通道」；
+    /// <see cref="DeclaredMaterial"/> 承载「描述符携带的材质值」（同 id 换内容 / 换档必须重挂）。</para>
+    /// <para>刻意**不含** <c>FingerprintOf(material)</c>：那是逐层排序拼串，若放进闸门，整页静止控件每趟都要重算
+    /// （W4 已治的放大点会回退）。材质内容变化由「清册代次（每次发布必增）+ 描述符材质值」覆盖。</para>
+    /// </summary>
+    private readonly record struct AttachKey(ReadinessKey Readiness, ResolvedMaterial? DeclaredMaterial);
+
+    private static void StampAttached(Control control, in AttachKey key)
+        => Attached.AddOrUpdate(control, new AttachStamp { Key = key });
 
     /// <summary>
-    /// 描述符的材质输入签名（廉价值语义）：类型 + 各 SkinRefs 键与材质 id。
+    /// 描述符的材质输入签名（廉价值语义）：类型 + 标识 + 各 SkinRefs 键与材质 id。
+    /// <para>材质解析的输入 = 类型（族回查）+ Id/Name（属性槽与容器键回查）+ SkinRefs；任一变化都可能换材质，
+    /// 故全部并入签名。清册内容本身不进签名（由 <see cref="SkinMaterialCatalog.Revision"/> 覆盖）。</para>
     /// <para>用途是补上「配置里换了 skin 引用、但投影到 WinForms 的属性值没变」这一洞：属性差异门看不到它。</para>
     /// <para>顺序不排序：顺序抖动只会多挂一次（正确但慢），不会漏挂。</para>
     /// </summary>
     private static string SkinSignature(ISurfaceDescriptor? descriptor)
     {
         if (descriptor is null) return string.Empty;
-        if (descriptor.SkinRefs is not { Count: > 0 } refs) return descriptor.Type;
-        var builder = new System.Text.StringBuilder(descriptor.Type, 32);
+        var builder = new System.Text.StringBuilder(descriptor.Type, 48)
+            .Append('|').Append(descriptor.Id)
+            .Append('|').Append(descriptor.Name);
+        if (descriptor.SkinRefs is not { Count: > 0 } refs) return builder.ToString();
         foreach (var pair in refs)
         {
             builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value?.MaterialId ?? "<none>");
@@ -116,18 +122,51 @@ public static class SkinDecorator
     }
 
     /// <summary>
-    /// 重挂判据（**不解析材质指纹**）：未挂过 / 清册代次变 / 控件 DPI 变 / 描述符材质输入变 ⇒ true。
-    /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。Attach 的幂等键必须先算
-    /// <c>FingerprintOf(material)</c>（逐层排序 + 拼串）；对整页静止控件逐帧重算，正是
-    /// 「1 事件 → 整 scope 全量扫描」的主放大点。此处只比两个整数 + 一个短串。</para>
+    /// 重挂幂等键的**唯一构造点**（<see cref="NeedsAttach"/> 与 <see cref="Attach"/> 共用，禁止第二份判据）。
+    /// </summary>
+    /// <param name="control">目标控件（提供 DPI）。</param>
+    /// <param name="descriptor">控件描述符（提供材质输入与声明的强调色）。</param>
+    /// <param name="channel">绘制通道（换通道 ⇒ 装配产物不同）。</param>
+    /// <param name="edgeMode">族声明的边缘归类（档位变化会改绘制结果）。</param>
+    private static AttachKey KeyOf(
+        Control control, ISurfaceDescriptor? descriptor, SurfaceChannelKind channel, SurfaceEdgeMode edgeMode)
+        => new(
+            new ReadinessKey(
+                SkinSignature(descriptor)
+                + "|edge=" + edgeMode
+                + "|ch=" + channel
+                + "|back=" + (descriptor?.BackColor ?? string.Empty),
+                SkinMaterialCatalog.Revision,
+                "dpi=" + control.DeviceDpi),
+            descriptor?.SkinRefs is { Count: > 0 } refs ? SelectMaterial(refs) : null);
+
+    /// <summary>该控件是否已处于这把键对应的装配态（闸门与 Attach 早退共用；禁第二份判据）。</summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="key">当前应得的幂等键。</param>
+    /// <param name="channel">当前绘制通道。</param>
+    private static bool IsCurrent(Control control, in AttachKey key, SurfaceChannelKind channel)
+    {
+        if (!Attached.TryGetValue(control, out var stamp) || !stamp.Key.Equals(key)) return false;
+        // owner-draw 的装配产物是绘制回调（或整窗合成的「无绘制」标记）；键在而钩子被外部摘掉时必须重挂。
+        if (channel != SurfaceChannelKind.OwnerDraw) return true;
+        return States.TryGetValue(control, out var state) && (state.Handler is not null || state.PaintFree);
+    }
+
+    /// <summary>
+    /// 重挂判据（**与 <see cref="Attach"/> 共用同一把键、不解析材质指纹**）。
+    /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。此处只比两个整数 + 一个短串 + 两个枚举，
+    /// 不做材质解析与 <c>FingerprintOf</c>（对整页静止控件逐帧重算是「1 事件 → 整 scope 全量扫描」的主放大点）。</para>
     /// </summary>
     internal static bool NeedsAttach(Control? control, ISurfaceDescriptor? descriptor)
     {
         if (control is null) return false;
         if (!Enabled) return true; // 关闭期不做挂载判断：交给 Attach 自己走「卸除」路径
-        if (!Attached.TryGetValue(control, out var stamp)) return true;
-        if (stamp.Revision != SkinMaterialCatalog.Revision || stamp.Dpi != control.DeviceDpi) return true;
-        return !string.Equals(stamp.Signature, SkinSignature(descriptor), StringComparison.Ordinal);
+        if (control.IsDisposed) return true;
+
+        var family = WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
+        var channel = SurfaceChannelPolicy.ChannelOf(family);
+        var key = KeyOf(control, descriptor, channel, family?.EdgeMode ?? SurfaceEdgeMode.Material);
+        return !IsCurrent(control, key, channel);
     }
 
     /// <summary>逐控件几何监听标记（只订阅一次，避免多次 Attach 叠加同一处理器）。</summary>
@@ -174,6 +213,14 @@ public static class SkinDecorator
         var customShell = family is { Strategy: SurfaceStrategy.CustomPaint };
         // 声明材质仅用于诊断/属性通道；绘制像素来自窗口帧快照。
         var channel = ResolveChannel(control, descriptor, family);
+        var edgeMode = family?.EdgeMode ?? SurfaceEdgeMode.Material;
+
+        // 重挂唯一判据（key 由 NeedsAttach / Attach 共用，见 AttachKey）：owner-draw 的装配产物是绘制钩子，
+        // 键相等 ⇒ 不解析材质、不重挂、不重绘（含整窗合成的「无绘制」路径）。
+        // 属性通道的装配产物是控件属性（强调色随描述符 BackColor 变），调用即重放，不在此早退。
+        var key = KeyOf(control, descriptor, channel, edgeMode);
+        if (channel == SurfaceChannelKind.OwnerDraw && IsCurrent(control, key, channel)) return;
+
         // 需要绘制材质 = owner-draw 通道，或自绘外壳族（族 draw 材质同时充当属性面底色）。
         // 纯属性通道不解析、不产生 binding、不记缺口（属性面由投影器着色，与绘制材质无关）。
         var needsDrawMaterial = channel == SurfaceChannelKind.OwnerDraw || customShell;
@@ -225,7 +272,7 @@ public static class SkinDecorator
                 });
             }
 
-            StampAttached(control, descriptor);
+            StampAttached(control, key);
             return;
         }
 
@@ -233,7 +280,7 @@ public static class SkinDecorator
         var state = States.GetValue(control, static _ => new SkinState());
         state.Descriptor = descriptor;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
-        state.EdgeMode = family?.EdgeMode ?? SurfaceEdgeMode.Material;
+        state.EdgeMode = edgeMode;
         if (state.EdgeMode == SurfaceEdgeMode.FrameHost && (material is null || SurfaceFrameHost.EdgeStrokeFor(material) is null))
         {
             FrontEndDrivenLog.Log("SkinDecorator_frame_host_unavailable", new
@@ -243,18 +290,6 @@ public static class SkinDecorator
                 material = material?.MaterialId,
                 reason = "stroke-source-missing",
             });
-        }
-
-        // 幂等键必须含「前置事实」：仅材质指纹+EdgeMode 会把「清册未就绪导致的失败」永久冻结。
-        // 前置事实 = 清册代次 + 控件 DPI（二者变化都必须重新解析）；失败态（material=null）不缓存。
-        var payload = (material is null ? "no-material" : SurfacePaintSession.FingerprintOf(material))
-                      + "|" + state.EdgeMode;
-        var readiness = new ReadinessKey(
-            payload, SkinMaterialCatalog.Revision, "catalog+dpi=" + control.DeviceDpi);
-        if (material is not null && state.Readiness == readiness
-            && (state.Handler is not null || state.PaintFree))
-        {
-            return; // 同材质且前置事实未变：不重挂、不重绘
         }
 
         // 解析期问题可见化（回退/不支持/模拟；禁静默）。
@@ -268,7 +303,6 @@ public static class SkinDecorator
             });
         }
 
-        state.Readiness = readiness;
         if (state.Session is null)
         {
             var host = new WinFormsSurfaceHost(control);
@@ -288,7 +322,7 @@ public static class SkinDecorator
         {
             EnterPaintFree(control, state);
             WatchGeometry(control);
-            StampAttached(control, descriptor);
+            StampAttached(control, key);
             SurfaceRefreshHost.MarkDirty(control, "theme");
             return;
         }
@@ -310,7 +344,7 @@ public static class SkinDecorator
         SurfaceRefreshHost.MarkDirty(control, "theme");
 
         WatchGeometry(control);
-        StampAttached(control, descriptor);
+        StampAttached(control, key);
         control.Invalidate();
     }
 
@@ -343,8 +377,6 @@ public static class SkinDecorator
         ReleaseShadowOverflow(control, state);
         state.Session?.Dispose();
         state.Session = null;
-        // 与 0b6bb356 的改名保持同一映射：MaterialKey（材质指纹）→ Readiness（载荷指纹 + 前置事实代次）。
-        state.Readiness = null;
         SurfaceAmbient.Release(control);
         States.Remove(control);
         Attached.Remove(control);
@@ -429,8 +461,9 @@ public static class SkinDecorator
         if (SurfaceWindowBackdropSource.IsCapturing) return;
         var form = parent.FindForm();
         if (form is null) return;
-        var snapshot = SurfaceRefreshHost.SnapshotOf(form);
-        if (snapshot is null) return;
+        // 四态查找（D1）：NoHost/NotProduced 都意味着「没有卡面可补」，显式返回；不再用 Empty 冒充空卡表。
+        var lookup = SurfaceRefreshHost.LookupSnapshot(form);
+        if (lookup.Snapshot is not { } snapshot) return;
 
         PaintShadowBands(parent, e.Graphics, snapshot.Cards);
     }
@@ -571,7 +604,8 @@ public static class SkinDecorator
 
         foreach (var (control, descriptor) in pending)
         {
-            if (States.TryGetValue(control, out var state)) state.Readiness = null;
+            // 显式重挂入口：无条件作废幂等键（本入口的语义就是「不看键、重放一次」）。
+            Attached.Remove(control);
             // 目录换代后允许重新落一条 miss（历史 miss 不顶替当前状态）。
             MaterialMissLogged.Forget(control);
             Attach(control, descriptor);
@@ -1381,9 +1415,6 @@ public static class SkinDecorator
     {
         /// <summary>最近一次装配用的描述符（换档重挂时按它重放，禁丢材质槽/SkinRefs）。</summary>
         internal ISurfaceDescriptor? Descriptor { get; set; }
-
-        /// <summary>幂等键（载荷指纹 + 前置事实代次；失败态不写入）。</summary>
-        internal ReadinessKey? Readiness { get; set; }
 
         /// <summary>族声明的边缘归类（Material = 材质自带 stroke；FrameHost = 由边框宿主补边）。</summary>
         internal SurfaceEdgeMode EdgeMode { get; set; } = SurfaceEdgeMode.Material;

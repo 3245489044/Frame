@@ -1,0 +1,11 @@
+{
+  "$comment": "未知可见化占位词的**框架缺省**声明（禁静默出口 U / 占位形态单源 I3）。本文件与产品覆盖（宿主程序集 Observability\\unknown_tokens.json，经 UnknownTokens.BindProduct 登记）构成两层解析：逐键合并、产品覆盖优先；产品未声明时本缺省可判定地生效（UnknownTokens.Resolution.ProductOverrideApplied=false）。契约：tokens 键 = 合法占位形态名；dimensions 值 ∈ tokens 键；必含 unknown/dash/narrow 与 cssClass，缺失即抛 UnknownTokensException（禁空词表降级）。具体词面属产品/语言决策，产品可整键覆盖。",
+  "version": "1.0",
+  "cssClass": "unknown",
+  "tokens": {
+    "unknown": "未知",
+    "dash": "-",
+    "narrow": "[?]"
+  },
+  "dimensions": {}
+}

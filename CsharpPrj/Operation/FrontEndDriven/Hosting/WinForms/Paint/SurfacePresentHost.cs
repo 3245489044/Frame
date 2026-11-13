@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
+using ContractFramework.Runtime;
 using Share.SurfacePaint.Hosting;
 
 namespace FrontEndDriven.WinForms.Paint;
@@ -68,7 +69,16 @@ internal static class SurfacePresentHost
             return;
         }
 
-        var snapshot = SurfaceRefreshHost.SnapshotOf(form);
+        // 四态查找（D1）：NoHost 是「接线缺失」，与「首帧未产出」的处置不同，不得压平成一个空快照。
+        var lookup = SurfaceRefreshHost.LookupSnapshot(form);
+        if (lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost)
+        {
+            ReportNoHostOnce(form);
+            Interlocked.Increment(ref _emptyPresents);
+            return;
+        }
+
+        var snapshot = lookup.Snapshot;
         if (snapshot is null || !snapshot.HasContent)
         {
             Interlocked.Increment(ref _emptyPresents);
@@ -88,8 +98,26 @@ internal static class SurfacePresentHost
         SurfaceRefreshHost.ReleaseConsumed(form, snapshot);
     }
 
+    /// <summary>
+    /// 整窗上屏已挂载却查不到宿主 ⇒ 本窗口永远不会产出帧：同一窗口只发一次判据事实（不逐帧刷）。
+    /// <para>这正是 D1 要保留的区分：旧 <c>?? Empty</c> 把它记成「首帧前的空上屏」，接线缺失因此永久不可见。</para>
+    /// </summary>
+    private static void ReportNoHostOnce(Form form)
+    {
+        if (!Hooks.TryGetValue(form, out var hook) || hook.NoHostReported) return;
+        hook.NoHostReported = true;
+        JudgmentHub.Publish(JudgmentFact.Fail(
+            "surface",
+            "present-host",
+            "surface-present-no-host",
+            "整窗上屏已挂载，但该窗口没有 SurfaceRefreshHost（未 EnsureFor 或已释放）：本窗口不会产出任何帧"));
+    }
+
     private sealed class Hook
     {
         internal PaintEventHandler? Handler { get; set; }
+
+        /// <summary>NoHost 事实是否已上报（每窗口一次）。</summary>
+        internal bool NoHostReported { get; set; }
     }
 }

@@ -12,14 +12,22 @@ namespace Share.StateManagement
     /// </summary>
     public sealed class ScopeLifecycleStateMachine : IScopeLifecycle
     {
-        private readonly Func<string, string, bool, Task<LoadResult>> _renderDelegate;
+        private readonly Func<string, string, bool, CancellationToken, Task<LoadResult>> _renderDelegate;
         private readonly Action<string>? _destroyDelegate;
         private readonly ConcurrentDictionary<string, ScopeLifecycleInfo> _states = new(StringComparer.Ordinal);
 
         public event Action<ScopeLifecycleInfo>? ScopeStateChanged;
 
+        /// <summary>源兼容构造：三参渲染委托（不带令牌）经单一四参执行体转发，不形成第二条渲染路径。</summary>
         public ScopeLifecycleStateMachine(
             Func<string, string, bool, Task<LoadResult>> renderDelegate,
+            Action<string>? destroyDelegate = null)
+            : this((scope, configPath, forceReload, _) => renderDelegate(scope, configPath, forceReload), destroyDelegate)
+        {
+        }
+
+        public ScopeLifecycleStateMachine(
+            Func<string, string, bool, CancellationToken, Task<LoadResult>> renderDelegate,
             Action<string>? destroyDelegate = null)
         {
             _renderDelegate = PortGuard.Required(renderDelegate, nameof(renderDelegate));
@@ -28,7 +36,7 @@ namespace Share.StateManagement
 
         // ── IScopeLifecycle ──
 
-        public async Task<LoadResult> LoadAsync(string scope, string configPath, bool forceReload = false)
+        public async Task<LoadResult> LoadAsync(string scope, string configPath, bool forceReload = false, CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(scope);
             ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
@@ -49,11 +57,15 @@ namespace Share.StateManagement
                 : current with { State = ScopeState.Loading, ConfigPath = configPath, LastError = null, UpdatedAtUtc = DateTime.UtcNow };
             SetState(loading);
 
-            // 渲染段委托（P3 测试桩 / P4 Provider）
+            // 渲染段委托（P3 测试桩 / P4 Provider）；令牌贯通到等待点（取消 ⇒ Failed，不留 Loading 中间态）
             LoadResult result;
             try
             {
-                result = await _renderDelegate(scope, configPath, forceReload).ConfigureAwait(false);
+                result = await _renderDelegate(scope, configPath, forceReload, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                result = new LoadResult(scope, false, 0, 0, $"加载被取消（scope={scope}）");
             }
             catch (Exception ex)
             {

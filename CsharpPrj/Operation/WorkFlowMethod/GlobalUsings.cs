@@ -26,7 +26,8 @@ global using ControlFlag = Share.TaskStatusPool.Loops.ControlFlag;
 global using ILoopState = Share.TaskStatusPool.Loops.ILoopState;
 global using EvalOutcome = Share.TaskStatusPool.Loops.EvalOutcome;
 global using LoopDecision = Share.TaskStatusPool.Loops.LoopDecision;
-global using ErrorClass = Share.TaskStatusPool.Loops.ErrorClass;
+// ErrorClass 单一物理定义在 BasicMethod.Initialization（layer 1）；本别名仅保持既有裸引用可解析。
+global using ErrorClass = BasicMethod.Initialization.Errors.ErrorClass;
 global using ProgressUpdater = Share.TaskStatusPool.Loops.ProgressUpdater;
 global using BudgetEscalator = Share.TaskStatusPool.Loops.BudgetEscalator;
 global using TerminationDecider = Share.TaskStatusPool.Loops.TerminationDecider;

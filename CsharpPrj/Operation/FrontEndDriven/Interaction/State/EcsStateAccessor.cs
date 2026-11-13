@@ -2,8 +2,7 @@
 #nullable enable
 
 using System;
-using System.Collections.Concurrent;
-using System.Linq;
+using System.Collections.Generic;
 using System.Windows.Forms;
 using ECS.Core;
 using ECS.Bridge;
@@ -13,6 +12,7 @@ using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Utils;
 using Modules.ComponentData.Extensions;
+using Modules.Threading;
 using Plate.HtmlViewer;
 using TConfig.Controls;
 using UiBackend.Html;
@@ -21,7 +21,8 @@ namespace FrontEndDriven.ControlInteraction.State;
 
 /// <summary>
 /// ECS 状态访问器（M3·事件与命令收编 + P2·值语义契约接管）：命令 set/get 与 GUI 输入回灌统一读写 ECS 状态。
-/// 真源方向：写 ECS（ControlValueComponent）→ 契约投影物理；读分离为两条语义——
+/// 真源方向：契约投影物理成功后才提交 ECS（ControlValueComponent 只承载「已投影成功」的值，投影失败不产生可读值）；
+/// 读分离为两条语义——
 ///   <see cref="GetValue"/>（命令/脚本真源读，DOM 承载控件活文档优先 → ECS 优先 → 物理兜底）；
 ///   <see cref="GetLiveValue"/>（交互分发实时真值读，DOM 承载控件活文档优先 → 物理优先 → ECS 兜底）。
 /// <para>DOM 承载控件（htmlviewer）单列一条：内容可经区域写回（region-*）直接落 DOM 而不回写 ECS 值，
@@ -42,15 +43,15 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     private readonly IControlService _valueService;
     private readonly EntityQueryService _entityQuery;
 
-    /// <summary>待回写合并队列（P1）：目标 → 最新代次值；同一可见控件只保留最后一次覆盖写。</summary>
-    private readonly ConcurrentDictionary<string, CoalescedWrite> _pendingWrites = new(StringComparer.Ordinal);
+    /// <summary>覆盖写代次账（P1 合并判据的唯一载体）：目标 → 最新代次；最后一笔完成即回收条目，无长期留存。</summary>
+    private readonly Dictionary<string, long> _writeVersions = new(StringComparer.Ordinal);
+    private readonly object _writeVersionGate = new();
 
-    private sealed class CoalescedWrite
-    {
-        internal readonly object Gate = new();
-        internal long Version;
-        internal string? Latest;
-    }
+    /// <summary>投影回声标记（UI 线程内）：本次投影自身触发的物理值变更信号不得另起一次写（ECS 由本次投影结果提交）。</summary>
+    [ThreadStatic] private static string? t_projectionTarget;
+
+    /// <summary>写入结果（内部判据形态）：成功仅一种，未投影/放弃/失败分列——不得压平为 bool false。</summary>
+    private enum WriteOutcome { Landed, Skipped, Abandoned, Failed }
 
     public EcsStateAccessor(
         EntityManager entityManager,
@@ -176,7 +177,7 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     /// <summary>
     /// 追加写（outputMode=append 输出语义，终端/日志型目标专用）：
     /// 读取目标控件当前显示值（物理优先，见 <see cref="GetLiveValue"/>）→ 追加一行 → 复用 <see cref="SetValue"/>
-    /// 回写 ECS 并投影。基值取物理真值，避免覆盖经非 ECS 路径直写的内容（如命令回显）。
+    /// 投影并按落地结果提交 ECS。基值取物理真值，避免覆盖经非 ECS 路径直写的内容（如命令回显）。
     /// 空文本按空行追加（保持「每次运行一行」的节奏，不静默丢弃）。
     /// </summary>
     public bool AppendValue(string controlName, string? value)
@@ -214,169 +215,196 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
         var control = _controlPool.GetControl(entity);
         if (control is not TextBoxBase textBox) return;
 
-        RunOnUiThread(control, () =>
+        // 纯视觉跟随：放弃/失败不构成写入事实，不需要账目（值落地与否已由 SetValue 的投影结果承载）。
+        UiThreadHelper.DispatchIfNeeded(control, () =>
         {
             textBox.SelectionStart = textBox.TextLength;
             textBox.ScrollToCaret();
-        });
+        }, UiThreadHelper.WriteBackMarshalBound);
     }
 
     public bool SetValue(string controlName, string? value)
     {
         if (string.IsNullOrWhiteSpace(controlName)) return false;
 
-        // P1·回写合并（唯一队列口径）：同一目标的覆盖式文本写只保留最后一次。
-        // 启动推进中（Engine_Start → 状态框连续推进）多个写回会并发在途，旧值后落地会覆盖新值，
-        // 故入队即做代次判优：被更新值超越的旧值不落地，直接按「已合并」返回。
-        var slot = _pendingWrites.GetOrAdd(controlName, _ => new CoalescedWrite());
-        long version;
-        lock (slot.Gate)
+        // 投影回声：本次投影自身触发的物理值变更信号（同一 UI 线程内、同一目标）不得另起一次写——ECS 由本次投影结果提交。
+        if (t_projectionTarget is { } projectingTarget
+            && string.Equals(projectingTarget, controlName, StringComparison.Ordinal))
+            return true;
+
+        // P1·回写合并（唯一判据=代次账）：同一目标的覆盖式文本写只保留最后一次。
+        // 启动推进中（Engine_Start → 状态框连续推进）多个写回会并发在途，故被更新值超越的旧值不投影，
+        // 直接按「已合并」返回（最终值由更新代次负责落地）。
+        var version = BeginWrite(controlName);
+        if (CurrentVersion(controlName) != version)
         {
-            slot.Latest = value;
-            version = ++slot.Version;
+            FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_coalesced",
+                new
+                {
+                    controlName,
+                    droppedValue = TruncatePreview(value),
+                    version,
+                    latestVersion = CurrentVersion(controlName)
+                });
+            return true;
         }
 
-        lock (slot.Gate)
+        WriteOutcome outcome;
+        try
         {
-            if (slot.Version != version)
-            {
-                FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_coalesced",
-                    new
-                    {
-                        controlName,
-                        droppedValue = TruncatePreview(value),
-                        version,
-                        latestVersion = slot.Version,
-                        pendingWriteCount = PendingWriteCount
-                    });
-                return true;
-            }
+            outcome = SetValueCore(controlName, value, version);
+        }
+        catch
+        {
+            DrainWrite(controlName, version);
+            throw;
         }
 
-        var landed = SetValueCore(controlName, value);
+        // 期间出现更新值 ⇒ 最终值由更新代次负责落地，本代次不构成失败（避免把「被合并」误判成写回失败）。
+        return outcome == WriteOutcome.Landed || !DrainWrite(controlName, version);
+    }
 
-        lock (slot.Gate)
+    private long BeginWrite(string controlName)
+    {
+        lock (_writeVersionGate)
         {
-            var superseded = slot.Version != version;
-            if (!superseded) slot.Latest = null;
-            // 期间出现更新值 ⇒ 最终值由更新代次负责落地，本代次不构成失败（避免把「被合并」误判成写回失败）。
-            return landed || superseded;
+            var version = _writeVersions.TryGetValue(controlName, out var latest) ? latest + 1 : 1;
+            _writeVersions[controlName] = version;
+            return version;
         }
     }
 
-    /// <summary>
-    /// 待回写合并队列深度（口径单源）：Latest 非空 = 该目标仍有未确认落地的最后值。
-    /// 供封送预算诊断与事件总线共用（0 = 无积压）。
-    /// </summary>
-    public int PendingWriteCount => _pendingWrites.Count(kv =>
+    private long CurrentVersion(string controlName)
     {
-        lock (kv.Value.Gate) return kv.Value.Latest is not null;
-    });
+        lock (_writeVersionGate)
+            return _writeVersions.TryGetValue(controlName, out var latest) ? latest : 0;
+    }
 
-    /// <summary>待回写合并队列的目标快照（诊断用）。</summary>
-    public IReadOnlyList<string> PendingWriteTargets => _pendingWrites
-        .Where(kv =>
+    /// <summary>本代次完成：最后一笔完成即回收账目（drain）；返回本代次是否为最后一笔。</summary>
+    private bool DrainWrite(string controlName, long version)
+    {
+        lock (_writeVersionGate)
         {
-            lock (kv.Value.Gate) return kv.Value.Latest is not null;
-        })
-        .Select(kv => kv.Key)
-        .ToArray();
+            if (_writeVersions.TryGetValue(controlName, out var latest) && latest != version) return false;
+            _writeVersions.Remove(controlName);
+            return true;
+        }
+    }
 
-    private bool SetValueCore(string controlName, string? value)
+    private WriteOutcome SetValueCore(string controlName, string? value, long version)
     {
         var entity = FindEntityByName(controlName);
-        if (!entity.IsValid) return false;
+        if (!entity.IsValid) return WriteOutcome.Skipped;
 
-        // 真源写入：ECS 状态（唯一事实）
-        _entityManager.AddOrSetComponent(entity, new ControlValueComponent { Value = value });
-
-        string? effective = value;
         bool controlFound = false;
         string? physicalAfter = null;
-        string? projectionError = null;
+        string? canonical = null;
+        var committed = false;
 
-        // 投影：契约写（默认语义）+ 写后规范值回写 ECS（保证"写入 ECS 的值 = 物理读回的值"一致；
-        // 如 set MathFunctions → 匹配选中 → 规范值回写为 Tag 完整路径）
         try
         {
             var control = _controlPool.GetControl(entity);
             if (control == null)
             {
-                // E2 修复：控件未入池时物理投影未发生，返回 false 反映「ECS 已写但物理未投影」——
-                // 旧实现返回 true 使调用方误判投影成功（返回值契约失效）。
+                // E-1/E-2：投影未发生 ⇒ 不提交 ECS（不产生可读幽灵值）、不发布值变更（await 不得据此放行）。
                 FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_no_control",
-                    new { controlName, value, entityId = entity.Id.ToString() });
-                PublishValueChange(controlName, effective);
+                    new { controlName, value, entityId = entity.Id.ToString(), errorKind = "skipped-no-control" });
                 LogProjection(controlName, entity, value, controlFound: false, physicalAfter: "(no control)", projection: "skipped", error: null);
-                return false;
+                return WriteOutcome.Skipped;
             }
             controlFound = true;
 
             // D5 收敛：单一服务入口——契约写（默认语义）+ 契约未覆盖类型经物理内核（IControlService 内部兜底）。
-            // 跨线程安全：命令/脚本在后台线程执行，物理控件写与写后回读须封送到 UI 线程（Control.Invoke），
+            // 跨线程安全：命令/脚本在后台线程执行，物理控件写与写后回读须封送到 UI 线程，
             // 否则 ECS 投影遇 TreeView/ListView 等原生控件抛「正在从错误的线程调用」跨线程异常（StateSnapshot 确定性约束）。
-            string? canonical = null;
-            RunOnUiThread(control, () =>
+            var bound = UiThreadHelper.WriteBackMarshalBound;
+            var marshal = UiThreadHelper.DispatchIfNeeded(control, () =>
             {
-                canonical = _valueService.SetValue(control, value);
-                physicalAfter = TryReadPhysicalText(control);
-            });
-            if (canonical != null && !string.Equals(canonical, value, StringComparison.Ordinal))
+                var previousTarget = t_projectionTarget;
+                t_projectionTarget = controlName;
+                try
+                {
+                    canonical = _valueService.SetValue(control, value);
+                    physicalAfter = TryReadPhysicalText(control);
+
+                    // E-1：投影成功且本代次仍是最新 ⇒ 同一临界区内提交 ECS（提交 = 已投影成功，唯一个 ECS 写点）。
+                    if (CurrentVersion(controlName) != version) return;
+                    _entityManager.AddOrSetComponent(entity, new ControlValueComponent { Value = canonical ?? value });
+                    committed = true;
+                }
+                finally
+                {
+                    t_projectionTarget = previousTarget;
+                }
+            }, bound);
+
+            if (!marshal.IsSuccess)
             {
-                _entityManager.AddOrSetComponent(entity, new ControlValueComponent { Value = canonical });
-                effective = canonical;
-                FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_canonical",
-                    new { controlName, value, canonical });
+                // E-6/D-2：直接消费统一等待结果——「放弃」（被等方可能仍在执行）与「失败」不再压成同一判据；
+                // 预算/耗时取本次实际生效的 bound 与结果体（与封送同一来源），不再旁取 Plate 侧常量。
+                var kind = marshal.Outcome switch
+                {
+                    TimeoutOutcome.Abandoned => "marshal-abandoned",
+                    TimeoutOutcome.Cancelled => "marshal-cancelled",
+                    _ => "projection-failed"
+                };
+                FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_projection_failed",
+                    new
+                    {
+                        controlName,
+                        entityId = entity.Id.ToString(),
+                        error = marshal.Error?.Message ?? marshal.Outcome.ToString(),
+                        errorKind = kind,
+                        uiMarshalBound = bound.Label,
+                        uiMarshalBudgetMs = bound.IsBounded ? bound.GiveUpAfterMs : (int?)null,
+                        uiMarshalElapsedMs = (int)Math.Min(int.MaxValue, (long)marshal.Elapsed.TotalMilliseconds),
+                        note = marshal.Outcome == TimeoutOutcome.Abandoned
+                            ? "放弃等待：委托仍在 UI 队列，值可能稍后落地；本次不提交 ECS、不发布值变更"
+                            : null
+                    });
+                LogProjection(controlName, entity, value, controlFound, physicalAfter: "(not landed)",
+                    projection: marshal.Outcome == TimeoutOutcome.Abandoned ? "abandoned" : "failed",
+                    error: marshal.Error?.Message);
+                return marshal.Outcome == TimeoutOutcome.Abandoned ? WriteOutcome.Abandoned : WriteOutcome.Failed;
             }
         }
         catch (Exception ex)
         {
-            projectionError = ex.Message;
-            var marshalTimeout = IsMarshalTimeout(ex);
-            // P1：投影失败必须带可归因分类（封送超时 vs 其它），否则上层只能看到 false 而丢掉根因。
             FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_projection_failed",
                 new
                 {
                     controlName,
                     entityId = entity.Id.ToString(),
                     error = ex.Message,
-                    errorKind = marshalTimeout ? "marshal-timeout" : "other",
-                    uiMarshalBudgetMs = marshalTimeout ? UiThreadMarshaler.TimeoutMs : (int?)null,
-                    note = marshalTimeout
-                        ? "UI 线程被同步阶段占用导致投影未落地；事件总线按覆盖语义重投一次"
-                        : null
+                    errorKind = "projection-failed",
+                    uiMarshalBound = (string?)null,
+                    uiMarshalBudgetMs = (int?)null,
+                    uiMarshalElapsedMs = (int?)null,
+                    note = (string?)null
                 });
             LogProjection(controlName, entity, value, controlFound, physicalAfter: "(exception)", projection: "failed", error: ex.Message);
-            return false;
+            return WriteOutcome.Failed;
+        }
+
+        // 投影期间被更新代次超越 ⇒ 物理已落地但本代次不提交/不发布（ECS 与发布由该代次负责）。
+        if (!committed) return WriteOutcome.Landed;
+
+        if (canonical != null && !string.Equals(canonical, value, StringComparison.Ordinal))
+        {
+            FrontEndDrivenLog.Log("EcsStateAccessor_SetValue_canonical",
+                new { controlName, value, canonical });
         }
 
         FrontEndDrivenLog.Log("EcsStateAccessor_SetValue",
             new { controlName, value, entityId = entity.Id.ToString() });
 
         // 输出联动诊断（Info）：物理投影是否真正写入可见控件、写后物理值——定位「ECS 已写但界面不刷新」断点。
-        LogProjection(controlName, entity, effective, controlFound, physicalAfter, projection: "written", error: null);
+        LogProjection(controlName, entity, value, controlFound, physicalAfter, projection: "written", error: null);
 
-        PublishValueChange(controlName, effective);
+        // E-2：发布只发生在落地后（await 的完成判据与物理投影是同一事实）。
+        PublishValueChange(controlName, canonical ?? value);
 
-        return true;
-    }
-
-    /// <summary>
-    /// 物理投影封送：控件在非 UI 线程（命令/脚本执行线程）时经统一封送路径写/读，避免跨线程异常（StateSnapshot）。
-    /// E1 修复：弃用团队已明令移走的 <c>Control.Invoke</c>（同步阻塞死锁），改用统一权威
-    /// <see cref="UiThreadHelper.DispatchIfNeeded"/>（= UiDispatcherCore：BeginInvoke + TCS + 5s 超时，已在线程/无目标直跑）。
-    /// </summary>
-    private static void RunOnUiThread(object control, Action action)
-        => UiThreadHelper.DispatchIfNeeded(control, action);
-
-    /// <summary>P1：判定投影失败是否源于 UI 封送预算耗尽（UI 泵被同步阶段占用），供错误面分类。</summary>
-    private static bool IsMarshalTimeout(Exception ex)
-    {
-        for (var e = ex; e != null; e = e.InnerException)
-        {
-            if (e is TimeoutException) return true;
-        }
-        return false;
+        return WriteOutcome.Landed;
     }
 
     /// <summary>输出联动诊断日志（见 fde_log_messages.json，Debug）：报告物理投影结果与写后物理真值。
@@ -417,8 +445,8 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     }
 
     /// <summary>
-    /// 发布桥：控件值写回 ECS 后发布到响应式 ComponentDataStore（键 control:{name}），
-    /// 供 await 等响应式消费者订阅（事件驱动等待，非轮询）。
+    /// 发布桥：仅当物理投影已落地（并已提交 ECS）后发布到响应式 ComponentDataStore（键 control:{name}），
+    /// 供 await 等响应式消费者订阅（事件驱动等待，非轮询）。未投影/放弃/失败一律不发布。
     /// </summary>
     private void PublishValueChange(string controlName, string? value)
     {

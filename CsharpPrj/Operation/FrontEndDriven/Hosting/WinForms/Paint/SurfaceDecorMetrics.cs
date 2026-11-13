@@ -8,50 +8,43 @@ using UiBackend;
 namespace FrontEndDriven.WinForms.Paint;
 
 /// <summary>
-/// 装饰 → 盒模型的**唯一换算点**（一份声明、一处换算、布局与绘制共用）。
+/// 装饰换算的定义域解析器（布局侧唯一取数入口；**类内不含第二份换算**）。
 /// <para>
-/// 输入 = 表面材质栈（`Config\ui\appearance.ushar` → 解析材质 → 控件族槽位），
-/// 输出 = 每边两类量：<see cref="DecorBox.OutsetPx"/>（阴影向外可达，绘制要画到卡外，布局必须占位）与
-/// <see cref="DecorBox.InsetPx"/>（描边/润边/环绕卡边界向内，内容框必须让出）。
+/// 口径（唯一）：换算定义域 = <c>(material, scale)</c>，公式唯一实现 =
+/// <see cref="SurfaceFaceGeometry.ComputeInsetPx"/>（单边内衬：描边 / 内阴影 / 高光环，向卡内）与
+/// <see cref="SurfaceFaceGeometry.ComputePadPx"/>（单边外扩：阴影可达半径，向卡外）。
+/// 本类只做 <c>Control → (material, scale)</c> 的解析，不定义新定义域、不另算一遍。
 /// </para>
 /// <para>
-/// 布局侧只经 <see cref="LayoutInsetPx"/> 取数（<c>LayoutComponentWriter.ResolveContentInset</c> 是唯一扣减点），
-/// 绘制侧只经 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 取外扩——两侧输入同源，禁止各自另算。
+/// 解析走**声明侧**：族槽（<see cref="WinFormsControlFamilyMap"/>）→ 清册族绘制材质 → DPI 归一。
+/// 禁止读 <c>SkinDecorator</c> 的附着状态（布局层不得反向依赖绘制层）；因此当描述符 <c>SkinRefs</c>
+/// 覆盖族槽时，本解析可能与实际绘制材质不同——属已登记偏差，不在此处补第二条链。
+/// </para>
+/// <para>
+/// 内衬只由 <see cref="LayoutInsetPx"/> 供布局消费（<c>LayoutComponentWriter.ResolveContentInset</c> 是唯一扣减点）；
+/// 外扩只由绘制侧直调 <see cref="SurfaceFaceGeometry.ComputePadPx"/>。两条语义各有一个显式入口，
+/// 不再保留「同时产出外扩/内衬、却无人消费」的装饰盒中间态。
 /// </para>
 /// </summary>
 internal static class SurfaceDecorMetrics
 {
-    /// <summary>装饰盒（像素；四边同值）。</summary>
-    /// <param name="OutsetPx">单边外扩（阴影可达半径，已按渲染同一口径夹取）。</param>
-    /// <param name="InsetPx">单边内衬（描边/润边/环的最大厚度）。</param>
-    internal readonly record struct DecorBox(int OutsetPx, int InsetPx)
-    {
-        /// <summary>无装饰（取不到物理控件/族/材质）。</summary>
-        public static readonly DecorBox Zero = new(0, 0);
-    }
-
-    /// <summary>控件 → 装饰盒（族槽位 → 材质 → 层栈换算；任一环缺失 ⇒ <see cref="DecorBox.Zero"/>）。</summary>
-    internal static DecorBox Of(Control? control)
-    {
-        if (control is null || control.IsDisposed) return DecorBox.Zero;
-
-        var family = WinFormsControlFamilyMap.Resolve(control, null);
-        if (family is null) return DecorBox.Zero;
-
-        var material = SkinMaterialCatalog.FamilyDraw(family.MaterialSlot);
-        if (material is null) return DecorBox.Zero;
-
-        // 与绘制侧同一视口口径（SkinDecorator 的 scale 同式），否则高 DPI 下布局与画面差半个像素级。
-        var dpi = BorderUnits.NormalizeDpi(control.DeviceDpi);
-        var scale = BorderUnits.BaseDpi / dpi;
-        return new DecorBox(
-            SurfaceFaceGeometry.ComputePadPx(material, scale),
-            SurfaceFaceGeometry.ComputeInsetPx(material, scale));
-    }
-
     /// <summary>
     /// 布局唯一扣减量（像素；由 <c>LayoutComponentWriter.ResolveContentInset</c> 消费）。
-    /// <para>取 <see cref="Of"/> 的内衬：内容框必须让开描边/润边/环，否则子控件不透明底会把装饰压住。</para>
+    /// <para>内容框必须让开描边/内阴影/高光环，否则子控件不透明底会把装饰压住。
+    /// 取不到控件/族/材质 ⇒ 0（此时绘制侧同样无装饰可压）。</para>
     /// </summary>
-    internal static int LayoutInsetPx(Control? control) => 0;
+    internal static int LayoutInsetPx(Control? control)
+    {
+        if (control is null || control.IsDisposed) return 0;
+
+        var family = WinFormsControlFamilyMap.Resolve(control, null);
+        if (family is null) return 0;
+
+        var material = SkinMaterialCatalog.FamilyDraw(family.MaterialSlot);
+        if (material is null) return 0;
+
+        // scale 口径 = 绘制侧 SurfaceViewport.Scale（dpi/96，DIP → 像素），与 SkinDecorator 的外扩同式。
+        var scale = BorderUnits.NormalizeDpi(control.DeviceDpi) / BorderUnits.BaseDpi;
+        return SurfaceFaceGeometry.ComputeInsetPx(material, scale);
+    }
 }

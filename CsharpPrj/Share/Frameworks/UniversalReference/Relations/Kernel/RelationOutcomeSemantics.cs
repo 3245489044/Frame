@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ContractFramework.Abstractions;
 using UniversalWorkflowFramework.Relations.Mounting;
 
 namespace UniversalWorkflowFramework.Relations.Kernel;

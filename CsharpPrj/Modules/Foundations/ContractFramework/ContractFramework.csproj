@@ -28,4 +28,11 @@
 
   <!-- 零 ProjectReference：BCL-only；System.Text.Json 经 Directory.Build.props 全局可用 -->
 
+  <ItemGroup>
+    <!-- 未知可见化占位词**框架缺省**声明（禁静默出口 U / 占位形态单源 I3）：
+         与产品覆盖（宿主程序集 Observability\unknown_tokens.json，经 UnknownTokens.BindProduct 登记）构成两层解析；
+         本资源恒存在（缺失即抛 framework_default_missing，禁空词表降级）。 -->
+    <EmbeddedResource Include="Observability\unknown_tokens.default.json" />
+  </ItemGroup>
+
 </Project>

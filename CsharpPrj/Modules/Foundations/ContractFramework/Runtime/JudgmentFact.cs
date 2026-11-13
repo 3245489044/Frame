@@ -62,7 +62,8 @@ public sealed record JudgmentFact(
 
     /// <summary>
     /// 合取合成（同一主体上的多条判据）。
-    /// <para>空入参 ⇒ <c>NotApplicable</c>；全为不适用 ⇒ 不适用；否则逐条合取，
+    /// <para>空入参 ⇒ <c>⊥</c>（无判据 = 未知，不作放行依据；与 <c>CriterionRegistry.Evaluate</c> 空判据同一定义）；
+    /// 全为不适用 ⇒ <c>NotApplicable</c>（有判据且结构上不成立）；否则逐条合取，
     /// 码取首个与聚合裁决同档的非空码，计数按「后到覆盖」合并。</para>
     /// </summary>
     public static JudgmentFact Combine(string axis, string subject, params JudgmentFact[] facts)
@@ -70,7 +71,8 @@ public sealed record JudgmentFact(
         var list = facts is null ? Array.Empty<JudgmentFact>() : facts.Where(fact => fact is not null).ToArray();
         if (list.Length == 0)
         {
-            return NotApplicable(axis, subject, "empty", "没有可合成的判据");
+            // 权威: «axioms:AX-FRAME.CriterionWellFormedness»（¬wellformed → ⊥）· «axioms:AX.NoSilentOutlet»
+            return Pending(axis, subject, "empty", "没有可合成的判据");
         }
 
         var applicable = list.Where(fact => fact.Applicability == JudgmentApplicability.Applicable).ToArray();

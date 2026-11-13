@@ -398,7 +398,10 @@ internal sealed class CardFlightLayer
         {
             card = cardId,
             updates = flight.UpdateCount,
-            composeDelta = generationNow < 0 ? -1 : generationNow - flight.StartGeneration,
+            // 任一端代次未知（-1）都无法比较 ⇒ 输出 -1，不得把未知差写成 0。
+            composeDelta = generationNow < 0 || flight.StartGeneration < 0
+                ? -1
+                : generationNow - flight.StartGeneration,
             writeback = !written ? "skipped" : ecsWritten ? "bounds+ecs:" + ecsDetail : "bounds",
             refreshed = written,
             bounds = new { finalBounds.X, finalBounds.Y, finalBounds.Width, finalBounds.Height },
@@ -426,8 +429,12 @@ internal sealed class CardFlightLayer
 
     private Control? ResolveCard(int cardId) => _cards.TryGetValue(cardId, out var card) ? card : null;
 
+    /// <summary>
+    /// 当前帧代次；无宿主/首帧未产出 ⇒ -1（未知），不得填 0 —— 0 是合法首帧代次。
+    /// <para>消费方 <c>EndFlight</c> 已把负值当作「无法比较」输出 composeDelta=-1。</para>
+    /// </summary>
     private static long CurrentGeneration(Form form)
-        => SurfaceRefreshHost.SnapshotOf(form)?.Generation ?? 0;
+        => SurfaceRefreshHost.LookupSnapshot(form).Snapshot?.Generation ?? -1;
 
     private void Degrade(int cardId, string reason, Rectangle bounds, Bitmap? face)
     {

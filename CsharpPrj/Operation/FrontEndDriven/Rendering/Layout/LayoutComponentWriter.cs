@@ -116,7 +116,8 @@ internal static class LayoutComponentWriter
         }
 
         var padding = control.Padding;
-        // 装饰内衬与 Padding 同点扣减：装饰边界是布局的唯一输入（换算只在 SurfaceDecorMetrics，渲染期不再补偿）。
+        // 装饰内衬与 Padding 同点扣减：装饰边界是布局的唯一输入。
+        // 换算定义域 = (material, scale)，公式单源 = SurfaceFaceGeometry.ComputeInsetPx（本处只解析材质，不另算）。
         var decoration = SurfaceDecorMetrics.LayoutInsetPx(control);
         left += padding.Left + decoration;
         top += padding.Top + decoration;

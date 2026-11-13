@@ -8,7 +8,7 @@
 
     # 迁移说明（PS4：Breaking 必填；指向可复算的迁移映射）。
     MigrationNote = @{
-        Value = '类型仅迁移命名空间（UniversalWorkflowFramework.Relations → .Kernel/.Derivation/.Gather/.Gather.Adapters）；类型名与签名不变；端口命名空间只保留契约；DTO 辅助成员迁至 Relations.Kernel 语义助手（IsRemove()/Probes()/Targets()/ToGuard()/Rejected()/Empty()/RelationPlans.Empty）'
+        Value = '类型仅迁移命名空间（UniversalWorkflowFramework.Relations → .Kernel/.Derivation/.Gather/.Gather.Adapters）；类型名与签名不变；端口命名空间只保留契约；DTO 辅助成员迁至 Relations.Kernel 语义助手（IsRemove()/Probes()/Targets()/ToGuard()/Rejected()/Empty()/RelationPlans.Empty）；OutcomeClass 已迁出端口面至 ContractFramework.Abstractions（同名同 8 成员，替代引用 = using ContractFramework.Abstractions）'
         Origin = 'Derived'
     }
 

@@ -2338,7 +2338,7 @@
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '未知可见化守卫（禁静默出口 U）：unknown_tokens.json 载体在册（unknown/dash tokens + EmbeddedResource + UnknownTokens 门面）∧ G2 身份维度判空隐藏（M1 后已归零）∧ G3 正/负对照；权威 = Docs\analysis\2026\10\10.17 设计单'
+        Note   = '未知可见化守卫（禁静默出口 U）：两层词表在册（框架缺省 unknown_tokens.default.json + 产品覆盖 unknown_tokens.json + EmbeddedResource + UnknownTokens 门面 + 组合根 BindProduct 登记）∧ G2 身份维度判空隐藏（M1 后已归零）∧ G3 正/负对照；权威 = Docs\analysis\2026\11\13\2026-11-13-Agent框架上提判定\02-契约与判据层.md'
     }
 
     RecordDraftSingleSource = @{
@@ -3158,8 +3158,8 @@
         Domain  = 'Constraint'
         Args    = @{ Check = $true }
         Expect  = 0
-        Carrier = '实现目录内占位文案字面量 `"未知"` / `"N/A"` / `"不适用"`（白名单 = SurfaceGlyphs token 定义处）'
-        Note    = 'CW-19 实现层零本地占位（原文档 CW-14 因编号被 FieldUsageIndex 占用而改号）：占位只允许 SurfaceGlyphs/UnknownTokens/声明面；负对照'
+        Carrier = '实现目录内占位文案字面量 `"未知"` / `"N/A"` / `"不适用"`（.cs 侧白名单为空；token 定义处已上提为 JSON 声明）'
+        Note    = 'CW-19 实现层零本地占位（原文档 CW-14 因编号被 FieldUsageIndex 占用而改号）：占位只允许 UnknownTokens（ContractFramework 框架缺省 + 产品覆盖声明）/声明面；负对照'
     }
 
     'CF-T-01-LevelingStatic' = @{
@@ -3307,7 +3307,7 @@
         Args   = @{ Check = $true }
         Family = 'Presentation'
         Form   = 'SingleSource'
-        Note   = '未知单源：呈现生产层不得自造未知占位'
+        Note   = '未知单源：呈现生产层不得自造未知占位（Frame 字形须委托 UnknownTokens.Unknown；框架缺省声明须有 tokens.unknown）'
     }
     LayoutTextFit = @{
         Domain = 'Constraint'

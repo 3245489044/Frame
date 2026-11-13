@@ -8,9 +8,18 @@ using Share.Conversation.ContextBinding;
 namespace Share.Conversation;
 
 /// <summary>
-/// 会话消息「去重 + 轮次/角色序」唯一实现（跨层复用：读投影 / 读执行器 / 补位合并）。
-/// <para>去重键 = <c>(Round, Role, Stage, SubAgent, Hash(Text))</c>；<c>includeBinding=true</c> 时并入锚点键
-/// （同一文本不同锚点视为不同事实）。源序即优先级：先出现者胜。</para>
+/// 会话消息「去重 + 轮次/角色序」唯一实现（跨层复用：读投影 / 读执行器 / 补位合并 / UI 观测归位）。
+/// <para>去重键 = <c>(Round, Role, Kind, SubAgent, Hash(Text))</c>；<c>includeBinding=true</c> 时并入锚点键
+/// （同一文本不同锚点视为不同事实）。</para>
+/// <para>
+/// **胜出方向裁决（唯一）**：<b>先出现者胜（first-wins）</b>，其含义是**源序优先级**（调用方声明 spine &gt; supplement），
+/// 不是「较新者胜」。理由（结构事实）：<see cref="ConversationMessage"/> 不携带修订号/序号；
+/// <c>AtUtc</c> 是墙钟且可回退为投影时刻（<c>ConversationFrame.ToMessage</c> / <c>ObservabilityMessageSource.FrameAtUtc</c>
+/// 均在缺失时取当前时刻），故「同一身份的两条谁更新」**不可判定**。
+/// ⇒ 禁以到达顺序或 <c>AtUtc</c> 裁决新旧；同一锚点但内容不同者**不是同一身份**（键含 Hash(Text)），
+/// 两条都保留（不裁新旧 ⇒ 不丢内容），该情形由 <see cref="AnchorConflicts"/> 显式化以便判红。
+/// 同身份的重复项只做「字段并集」（先非空者胜，见 <see cref="MergeSameKey"/>），恒不丢字段。
+/// </para>
 /// <para>放置依据：键语义只依赖 <see cref="ConversationMessage"/> 自身，属平台层能力，消费方禁各自重写。</para>
 /// </summary>
 public static class ConversationOrdering
@@ -35,19 +44,23 @@ public static class ConversationOrdering
             });
 
     /// <summary>
-    /// 按源序去重（先出现者胜）；**重复项合并事实字段袋**（先非空者胜），
+    /// 按源序去重（**先出现者胜 = 源序优先级**，非新旧）；**重复项合并事实字段袋**（先非空者胜），
     /// 防「同一事实多源到达时先到者字段少 ⇒ 后到者的事实被整条丢弃」。
     /// <para>去重原语单源 = <see cref="KeyedMerge.DistinctMerge{T}"/>（与会话帧合并共用）。</para>
+    /// <para>同一锚点、不同文本/类别者键不同 ⇒ 两者都保留（见类型级裁决说明）。</para>
     /// </summary>
     public static List<ConversationMessage> Distinct(
         IEnumerable<ConversationMessage> messages, bool includeBinding = false)
         => KeyedMerge.DistinctMerge(
             messages,
             message => Key(message, includeBinding),
-            MergeFacts);
+            MergeSameKey);
 
-    /// <summary>同键消息的事实合并（左 = 高优先级；补齐后到源的全部非空字段 + 字段袋并集）。</summary>
-    private static ConversationMessage MergeFacts(ConversationMessage winner, ConversationMessage other)
+    /// <summary>
+    /// 同键消息的字段合并唯一实现（左 = 高优先级；补齐后到源的全部非空字段 + 字段袋并集）。
+    /// <para>消费方（如 UI 观测归位、补位合并）须经本方法合并，禁各自写 <c>with { … ?? … }</c> 的第二套口径。</para>
+    /// </summary>
+    public static ConversationMessage MergeSameKey(ConversationMessage winner, ConversationMessage other)
     {
         var winnerFacts = ConversationFacts.From(winner.Fields);
         var mergedFacts = winnerFacts.Merge(ConversationFacts.From(other.Fields));
@@ -80,6 +93,52 @@ public static class ConversationOrdering
     }
 
     /// <summary>
+    /// 同锚点冲突（**「新旧不可判定」的唯一判据载体**）：同一 <see cref="Share.Conversation.ContextBinding.AnchorKey"/>
+    /// 下存在被判为**不同身份**（<see cref="Key"/> 不同）的消息。
+    /// <para>
+    /// 语义：该情形下「哪条更新」在数据上不可判定（消息无修订号；<c>AtUtc</c> 可回退为投影时刻，非事实），
+    /// 故 <see cref="Distinct"/> **不裁决新旧**——两条都保留（身份不同即两条事实）。
+    /// 本方法不做选择，只把该情形显式化：空集 = 无冲突；非空 = 存量载荷出现「同锚点不同内容」，
+    /// 应由写侧修复（帧身份 + 合并键），并在读侧以本判据判红/可见化。
+    /// </para>
+    /// </summary>
+    /// <param name="messages">待判定消息（源序；无绑定锚点者不参与）。</param>
+    public static IReadOnlyList<ConversationAnchorConflict> AnchorConflicts(
+        IEnumerable<ConversationMessage>? messages)
+    {
+        var order = new List<string>();
+        var groups = new Dictionary<string, List<ConversationMessage>>(StringComparer.Ordinal);
+        var identities = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+
+        foreach (var message in messages ?? Array.Empty<ConversationMessage>())
+        {
+            if (message is null || message.Binding is not { } binding) continue;
+            var anchor = binding.Key.Value;
+            if (string.IsNullOrEmpty(anchor)) continue;
+
+            if (!groups.TryGetValue(anchor, out var group))
+            {
+                group = new List<ConversationMessage>();
+                groups[anchor] = group;
+                identities[anchor] = new HashSet<string>(StringComparer.Ordinal);
+                order.Add(anchor);
+            }
+
+            group.Add(message);
+            identities[anchor].Add(Key(message, includeBinding: true));
+        }
+
+        var conflicts = new List<ConversationAnchorConflict>();
+        foreach (var anchor in order)
+        {
+            if (identities[anchor].Count <= 1) continue;
+            conflicts.Add(new ConversationAnchorConflict(anchor, groups[anchor]));
+        }
+
+        return conflicts;
+    }
+
+    /// <summary>
     /// 生效帧类别（唯一口径）：显式 <see cref="ConversationMessage.Kind"/> → 字段袋 <c>kind</c> → 旧 Stage。
     /// 去重/分组/呈现一律经本方法，禁直接以 Stage 当类别。
     /// </summary>
@@ -97,3 +156,11 @@ public static class ConversationOrdering
         return message.Stage ?? string.Empty;
     }
 }
+
+/// <summary>
+/// 同锚点冲突组：同一锚点键下被判为不同身份（<see cref="ConversationOrdering.Key"/> 不同）的消息集合。
+/// <para>「哪条更新」不可判定，故不产生胜者；本类型仅作可见化/判红载体（见 <see cref="ConversationOrdering.AnchorConflicts"/>）。</para>
+/// </summary>
+/// <param name="BindingKey">锚点键（组内相同）。</param>
+/// <param name="Messages">该锚点下的消息（源序；≥2 且身份互异）。</param>
+public sealed record ConversationAnchorConflict(string BindingKey, IReadOnlyList<ConversationMessage> Messages);

@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 //   IRelationPorts,IRelationPortsProvider,IRelationOperationResolver,
 //   RelationEdgeSpec,RelationConstraintSpec,IRelationPolicy,IWorkflowNamespace,IEntityExistenceProbe,IRelationDiagnostics,
 //   RelationContainerStatus,RelationContainerResolution,IRelationContainerResolver,
-//   OutcomeClass,RelationOperation,RelationInvariant,RelationDerivation,RelationPlan,RelationBinding,RelationProvision,
+//   RelationOperation,RelationInvariant,RelationDerivation,RelationPlan,RelationBinding,RelationProvision,
 //   RelationViolationKind,RelationViolation,RelationIntent,IRelationGatherPoint,IRelationGatherPointByEdge
 //
 // 端口面纪律（PS1–PS6，守卫 = Operation\DSL\Node\Check-GraphPortSurface.ps1）：
@@ -397,19 +397,6 @@ public sealed record RelationContainerResolution(
 public interface IRelationContainerResolver
 {
     Task<RelationContainerResolution> ResolveAsync(string entityType, string key, CancellationToken ct = default);
-}
-
-/// <summary>关系/挂载结果的中性语义（跨层映射单点；领域枚举保留，本类只做归一）。</summary>
-public enum OutcomeClass
-{
-    Ok,
-    Duplicate,
-    NotApplicable,
-    Rejected,
-    Missing,
-    Unavailable,
-    Partial,
-    Failed,
 }
 
 /// <summary>关系操作声明（<c>[Relation]</c> 的中性运行期形态；边类型/端点/作用域的唯一来源）。</summary>

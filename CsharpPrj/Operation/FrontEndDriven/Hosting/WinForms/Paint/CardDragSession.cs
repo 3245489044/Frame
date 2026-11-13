@@ -218,9 +218,10 @@ internal sealed class CardDragSession
     /// <summary>
     /// 命中路径（优先复用现有能力，不新增几何真源）：
     /// <list type="number">
-    /// <item>帧快照 <c>SurfaceRefreshHost.SnapshotOf(form).Cards</c>：取包含指针的面积最小卡片（= 最内层已挂载控件），
+    /// <item>帧快照 <c>SurfaceRefreshHost.LookupSnapshot(form).Snapshot?.Cards</c>：取包含指针的面积最小卡片（= 最内层已挂载控件），
     ///   Key 即卡键（与 <c>SkinDecorator.InvalidateCards</c> 的映射同源）；</item>
-    /// <item>快照为空（首帧未产）⇒ 控件树回退：<c>GetChildAtPoint</c> 取最深层控件，再上溯到最近的有名控件作为卡。</item>
+    /// <item>无宿主或快照未产出（四态查找非 Available）⇒ 控件树回退：<c>GetChildAtPoint</c> 取最深层控件，再上溯到最近的有名控件作为卡
+    ///   （回退来源在 <see cref="HitResult"/> 里显式标注，不把「未知」当成「空卡表」）。</item>
     /// </list>
     /// <para>命中矩形 = **卡（内容）矩形**：装饰（阴影外扩）只影响像素，不参与交互；若把
     /// <see cref="SurfaceCardFace.FaceBoundsDip"/> 当命中区，点在外扩环带上会命中该卡并穿透父容器。
@@ -234,15 +235,18 @@ internal sealed class CardDragSession
         var deepest = DeepestAt(form, clientPixel);
         if (deepest is null || IsExcluded(deepest)) return false;
 
-        var snapshot = SurfaceRefreshHost.SnapshotOf(form);
+        var lookup = SurfaceRefreshHost.LookupSnapshot(form);
         SurfaceCardFace? best = null;
         var px = pointer.X;
         var py = pointer.Y;
-        foreach (var card in snapshot.Cards.Values)
+        if (lookup.Snapshot is { } snapshot)
         {
-            if (card.Inherited) continue;
-            if (!Contains(card.Bounds, px, py)) continue;
-            if (best is null || Area(card.Bounds) < Area(best.Bounds)) best = card;
+            foreach (var card in snapshot.Cards.Values)
+            {
+                if (card.Inherited) continue;
+                if (!Contains(card.Bounds, px, py)) continue;
+                if (best is null || Area(card.Bounds) < Area(best.Bounds)) best = card;
+            }
         }
 
         if (best is not null)

@@ -39,6 +39,12 @@ public static class JudgmentHub
     /// <summary>接收端口抛异常的次数（判据：正常负载下 = 0）。</summary>
     public static long SinkErrors => Interlocked.Read(ref _sinkErrors);
 
+    /// <summary>已装配的接收端口数（判据：装配完成后 ≥ 1；0 即有裁决必然悬空）。</summary>
+    public static int SinkCount
+    {
+        get { lock (Gate) return Sinks.Count; }
+    }
+
     /// <summary>最近判据快照（追加序，容量 <see cref="RecentCapacity"/>）。</summary>
     public static IReadOnlyList<JudgmentFact> RecentFacts
     {

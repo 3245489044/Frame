@@ -570,7 +570,10 @@ internal sealed class SurfaceRefreshHost
     /// <summary>快照查找结果（三态 + 值）。</summary>
     internal readonly record struct SurfaceSnapshotLookup(SurfaceSnapshotKind Kind, SurfaceFrameSnapshot? Snapshot);
 
-    /// <summary>取窗口最新快照（三态；调用方据此分报不同 reason）。</summary>
+    /// <summary>
+    /// 取窗口最新快照（四态，**唯一入口**）：调用方必须按 <see cref="SurfaceSnapshotLookup.Kind"/> 分支，
+    /// 不得把 NoHost/NotProduced 当作「有快照但为空」（D1：不再提供 <c>?? Empty</c> 压平重载）。
+    /// </summary>
     internal static SurfaceSnapshotLookup LookupSnapshot(Form? form)
     {
         if (t_probeSnapshot is { } probe)
@@ -588,10 +591,6 @@ internal sealed class SurfaceRefreshHost
             ? new SurfaceSnapshotLookup(SurfaceSnapshotKind.NotProduced, null)
             : new SurfaceSnapshotLookup(SurfaceSnapshotKind.Available, snapshot);
     }
-
-    /// <summary>取窗口最新快照（兼容入口；未生产 ⇒ <see cref="SurfaceFrameSnapshot.Empty"/>）。</summary>
-    internal static SurfaceFrameSnapshot SnapshotOf(Form? form)
-        => LookupSnapshot(form).Snapshot ?? SurfaceFrameSnapshot.Empty;
 
     /// <summary>
     /// 该窗口的呈现模型（构造期定值）：true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。

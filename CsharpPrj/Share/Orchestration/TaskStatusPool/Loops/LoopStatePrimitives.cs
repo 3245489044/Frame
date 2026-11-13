@@ -151,15 +151,7 @@ public enum LoopDecision
     SwitchStrategy,
 }
 
-/// <summary>错误分类（clinerules axioms §4）。</summary>
-public enum ErrorClass
-{
-    ParseError,
-    CompilationError,
-    ExecutionFailure,
-    Timeout,
-    PartialOutput,
-    EmptyResult,
-    ResourceExhausted,
-    Irrecoverable,
-}
+// ErrorClass 不在此定义：单一物理定义 = BasicMethod.Initialization.Errors.ErrorClass
+// （layer 1、零工程引用，且 ErrorOutcome/FailSink/IErrorClassifier 已钉在该类型上）。
+// 本文件首行已 using BasicMethod.Initialization.Errors；此前同命名空间的第二份枚举遮蔽了它，
+// 造成「两份定义、成员逐字相同」的漂移温床（Strategy.SingleImplementation）。

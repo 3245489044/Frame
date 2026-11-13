@@ -205,7 +205,7 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         }
 
         var revisionBefore = SurfaceLightRegistry.PointerRevision;
-        var generationBefore = SurfaceRefreshHost.SnapshotOf(form).Generation;
+        var snapshotBefore = SurfaceRefreshHost.LookupSnapshot(form);
 
         void Apply() => InjectSyntheticMove(form, new System.Drawing.Point(clientX, clientY));
 
@@ -230,18 +230,27 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         var published = SurfaceLightRegistry.PointerRevision != revisionBefore;
 
         // 等合帧：命中卡为 0 时 host 不 Kick（产不出新帧），这不属于注入失败，只记录代次。
+        // 判据含 Kind：NoHost→Available 也是「产出了新帧」，不得因两边代次都取不到而误判为没变。
         var composeBudget = Math.Min(budget, 400);
         while (published && watch.ElapsedMilliseconds < composeBudget)
         {
-            if (SurfaceRefreshHost.SnapshotOf(form).Generation != generationBefore) break;
+            if (!SameSnapshot(snapshotBefore, SurfaceRefreshHost.LookupSnapshot(form))) break;
             Thread.Sleep(5);
         }
 
         evidence = $"client={clientX},{clientY} inside={form.ClientRectangle.Contains(new System.Drawing.Point(clientX, clientY))} " +
-                   $"published={published} gen={generationBefore}->{SurfaceRefreshHost.SnapshotOf(form).Generation} " +
+                   $"published={published} gen={DescribeSnapshot(snapshotBefore)}->{DescribeSnapshot(SurfaceRefreshHost.LookupSnapshot(form))} " +
                    $"notify={NotifyCount} ms={watch.ElapsedMilliseconds}";
         return true;
     }
+
+    /// <summary>两次查找是否指向同一帧（Kind 相同且代次相同；未知态之间不互相当作新帧）。</summary>
+    private static bool SameSnapshot(in SurfaceRefreshHost.SurfaceSnapshotLookup before, in SurfaceRefreshHost.SurfaceSnapshotLookup after)
+        => before.Kind == after.Kind && Equals(before.Snapshot?.Generation, after.Snapshot?.Generation);
+
+    /// <summary>取证字段（未知态写 Kind 名，不写 0——0 是合法首帧代次，会与「无快照」混淆）。</summary>
+    private static string DescribeSnapshot(in SurfaceRefreshHost.SurfaceSnapshotLookup lookup)
+        => lookup.Snapshot is { } snapshot ? snapshot.Generation.ToString() : lookup.Kind.ToString();
 
     private void InjectSyntheticMove(Form form, System.Drawing.Point client)
     {

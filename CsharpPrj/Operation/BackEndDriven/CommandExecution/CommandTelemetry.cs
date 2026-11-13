@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Collections.Generic;
+using ContractFramework.Runtime;
 using Modules.Threading;
 
 namespace BackEndDriven.CommandExecution;
@@ -89,6 +90,12 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
     public void OnCommandSlowOrHang(int index, string rawCommand, string? action, string? target, long elapsedMs, bool isHang)
     {
         var seconds = elapsedMs / 1000.0;
+        // P8：慢/卡死不再"只报告不裁决"——观测同时经 JudgmentHub 入账（F/⊥ 由 FailureBudgetJudgmentSink 映射为
+        // 失败预算，达 level=3 置 halt）。15s 为「尚不可判定」（命令可能只是慢），30s 为「有证据的卡死」。
+        var counts = JudgmentCounts.Of(
+            ("elapsedMs", (int)Math.Min(int.MaxValue, elapsedMs)),
+            ("slowThresholdMs", (int)_options.SlowReport.TotalMilliseconds),
+            ("hangThresholdMs", (int)_options.HangReport.TotalMilliseconds));
         if (isHang)
         {
             Console.WriteLine($"[运行期诊断·卡死] 命令 #{index} 已停滞 {seconds:0.#}s 仍未返回: {rawCommand}");
@@ -102,6 +109,8 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
             PrintEvidenceBlock(index, target, elapsedMs, evidence);
             Diagnostics.BackEndLog.Log("CommandCoordinator_realtime_hang",
                 new { index, rawCommand, action, target, elapsedMs });
+            JudgmentHub.Publish(JudgmentFact.Fail("command", $"#{index}", "command-hang",
+                $"命令停滞 {seconds:0.#}s 未返回（action={action} target={target}）：{rawCommand}", counts));
         }
         else
         {
@@ -109,6 +118,8 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
             Console.WriteLine($"            action={action} target={target}");
             Diagnostics.BackEndLog.Log("CommandCoordinator_realtime_slow",
                 new { index, rawCommand, action, target, elapsedMs });
+            JudgmentHub.Publish(JudgmentFact.Pending("command", $"#{index}", "command-slow",
+                $"命令执行 {seconds:0.#}s 未返回，尚未达卡死阈值（action={action} target={target}）：{rawCommand}", counts));
         }
     }
 

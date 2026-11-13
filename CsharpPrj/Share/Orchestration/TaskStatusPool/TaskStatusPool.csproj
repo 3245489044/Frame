@@ -27,6 +27,8 @@
     <ProjectReference Include="$(Proj_KeySpace)" />
     <!-- USharp 映射忽略标记（B3a：持久化单载体，运行时镜像不落盘） -->
     <ProjectReference Include="$(Proj_DslMethod)" />
+    <!-- 判据 → 失败账本映射（FailureBudgetJudgmentSink 实现 ContractFramework 的 IJudgmentSink；layer=1、BCL-only） -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
   </ItemGroup>
 
   <ItemGroup>

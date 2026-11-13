@@ -83,6 +83,10 @@
     <!-- 像素判据的布点/色差数学（SurfaceProbeMath 唯一来源，禁止在命令层另写一份网格与距离公式） -->
     <ProjectReference Include="$(Proj_Mathematics)" />
 
+    <!-- 通用判据内核（ContractFramework.Runtime，layer=1、BCL-only）：命令慢/卡死观测经 JudgmentHub 入账
+         （此前 15s/30s 只打文本、不裁决） -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
+
 
   </ItemGroup>
 

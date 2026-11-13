@@ -35,20 +35,24 @@ public class WinFormsControlValueWriter : TConfig.Controls.IControlValueAccessor
     public object? GetValue(object control)
     {
         if (control == null) return null;
-        if (FindAdapter(control.GetType()) is { } entry)
-            return UiThreadHelper.DispatchIfNeeded(control, () => entry.Reader(control));
-        return UiThreadHelper.DispatchIfNeeded(control, () => _contractService.GetValue(control));
+        // 写回/值读取链有界：放弃返回 null（本接口的"未取得"既有信号），不伪装成空值、不向上抛控制流错误；
+        // 放弃事实经 UiDispatcherCore 的 JudgmentFact(ui/dispatch-abandoned) 入账。
+        var result = FindAdapter(control.GetType()) is { } entry
+            ? UiThreadHelper.DispatchIfNeeded(control, () => entry.Reader(control), UiThreadHelper.WriteBackMarshalBound)
+            : UiThreadHelper.DispatchIfNeeded(control, () => _contractService.GetValue(control), UiThreadHelper.WriteBackMarshalBound);
+        return result.IsSuccess ? result.Value : null;
     }
 
     public void SetValue(object control, object? value)
     {
         if (control == null) return;
+        // 有界封送：放弃时委托仍在 UI 队列中（写不会丢），由被等方自行收敛；本接口无成功信号，不存在"伪装成功"。
         if (FindAdapter(control.GetType()) is { } entry)
         {
-            UiThreadHelper.DispatchIfNeeded(control, () => entry.Setter(control, value));
+            UiThreadHelper.DispatchIfNeeded(control, () => entry.Setter(control, value), UiThreadHelper.WriteBackMarshalBound);
             return;
         }
-        UiThreadHelper.DispatchIfNeeded(control, () => _contractService.SetValue(control, value));
+        UiThreadHelper.DispatchIfNeeded(control, () => _contractService.SetValue(control, value), UiThreadHelper.WriteBackMarshalBound);
     }
 
     public bool IsSupported(object control)

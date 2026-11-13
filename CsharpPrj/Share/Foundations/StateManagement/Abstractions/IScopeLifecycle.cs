@@ -18,7 +18,9 @@ namespace Share.StateManagement
     /// </summary>
     public interface IScopeLifecycle
     {
-        Task<LoadResult> LoadAsync(string scope, string configPath, bool forceReload = false);
+        /// <summary>加载并渲染作用域。<paramref name="cancellationToken"/> 贯通到等待点（预算/宿主取消），
+        /// 默认值保持源兼容；实现必须让等待可被取消或到上界放弃，不得裸 await 无出口。</summary>
+        Task<LoadResult> LoadAsync(string scope, string configPath, bool forceReload = false, CancellationToken cancellationToken = default);
 
         Task DestroyAsync(string scope);
 

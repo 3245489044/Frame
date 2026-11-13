@@ -29,6 +29,7 @@ public sealed record LayoutConvergenceResult(
 /// 布局收敛报告（M1·结果契约）：每次布局计算后断言「全部实体已取得 ComputedLayout 且尺寸>0」。
 /// 缺失/0 尺寸实体显式 Warning（Info 常开）——「控件在树但屏幕不可见」的 ECS 侧可观测基线，
 /// 与物理侧只读审计（SyncActualContainerSizes/AuditContainerSizeConsistency）构成双向对照。
+/// <para>时序约束（先算后报）：全部缺失只说明布局尚未计算/投影，落 <c>not_computed</c> 而非违规结论。</para>
 /// </summary>
 public static class LayoutConvergenceReport
 {
@@ -113,6 +114,22 @@ public static class LayoutConvergenceReport
         if (!emit)
             return result;
 
+        // 先算后报：先判定「结论是否成立」，再决定上报形态。
+        // 全部实体都没有 ComputedLayout = 计算/投影尚未发生的结构信号，不是布局缺陷；
+        // 以违规结论落盘会把「没算」写成「缺失」（07:51 运行 L26/L83/L210：valid=0 ∧ missing=total）。
+        if (result.Total > 0 && result.Missing == result.Total)
+        {
+            FrontEndDrivenLog.Log("LayoutConvergenceReport_not_computed",
+                new
+                {
+                    scope = scopeText,
+                    total = result.Total,
+                    missing = result.Missing,
+                    reason = "no-computed-layout",
+                });
+            return result;
+        }
+
         if (result.IsConverged)
         {
             FrontEndDrivenLog.Log("LayoutConvergenceReport",
@@ -127,6 +144,12 @@ public static class LayoutConvergenceReport
         }
         else
         {
+            // 正文只带前 N 条示例：逐项全量内联是单条 1.3–2.2KB 的唯一来源；
+            // 全量明细以 Debug 走结构化通道，信息不丢、正文有界（≤512 字节判据）。
+            var examples = result.Problems.Count <= ProblemSampleLimit
+                ? (IReadOnlyList<string>)result.Problems
+                : result.Problems.Take(ProblemSampleLimit).ToArray();
+            var truncated = result.Problems.Count - examples.Count;
             FrontEndDrivenLog.Log("LayoutConvergenceReport_violated",
                 new
                 {
@@ -135,8 +158,28 @@ public static class LayoutConvergenceReport
                     valid = result.Valid,
                     zeroSized = result.ZeroSized,
                     missing = result.Missing,
-                    problems = result.Problems
+                    problems = string.Join("; ", examples),
+                    problemsTruncated = truncated,
+                    problemsTotal = result.Problems.Count
                 });
+
+            if (truncated > 0)
+            {
+                DiagnosticRouter.Publish(new DiagnosticReport(
+                    msgId: "LayoutConvergenceReport_violated.detail",
+                    severity: DiagnosticSeverity.Debug,
+                    module: DiagnosticModule,
+                    message: $"布局收敛违规明细 scope={scopeText} problems={result.Problems.Count}",
+                    collapseKey: "scope:" + scopeText,
+                    fields: new Dictionary<string, object?>
+                    {
+                        ["scope"] = scopeText,
+                        ["total"] = result.Total,
+                        ["missing"] = result.Missing,
+                        ["zeroSized"] = result.ZeroSized,
+                        ["problems"] = string.Join("; ", result.Problems),
+                    }));
+            }
         }
 
         return result;

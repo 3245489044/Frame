@@ -194,7 +194,8 @@ public sealed class WinFormApplier
         // ── 唯一入口：先算属性差异，再决定「这次要重画哪些控件」 ──
         // 旧形态：整 scope 先全量 Attach（每控件都要算材质指纹）+ 全量排序，再靠差异门挡写入。
         // 新形态：静止控件（差异为空且无需重挂）直接跳过——不 Attach、不排序、不写快照。
-        // 重挂条件：首挂（无基线）/ 差异非空 / 前置事实变化（清册代次或 DPI，见 SkinDecorator.NeedsAttach）。
+        // 重挂条件：首挂（无基线）/ 差异非空 / 幂等键变化（清册代次、DPI、描述符材质输入、边缘归类、通道，
+        // 见 SkinDecorator.NeedsAttach——本类只调度，不持有「挂不挂」的判据）。
         var work = new List<(ControlDescriptor Desc, Entity Entity, Control Control,
             Dictionary<string, object?> Normalized, Dictionary<string, object?> Changed)>();
         foreach (var desc in controls)

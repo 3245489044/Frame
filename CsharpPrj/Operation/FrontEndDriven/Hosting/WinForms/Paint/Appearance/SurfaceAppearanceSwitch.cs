@@ -5,11 +5,12 @@ using System.Linq;
 using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Kernel;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Compat;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Appearance;
 
 /// <summary>切档结果分类（回执文案的唯一判据；禁按布尔返回值反推原因）。</summary>
 public enum SurfaceApplyStatus

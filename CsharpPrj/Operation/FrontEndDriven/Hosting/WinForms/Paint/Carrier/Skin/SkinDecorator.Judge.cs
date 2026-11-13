@@ -23,7 +23,7 @@ using UiBackend;
 // 缺口判定的唯一实现已迁到 Materials；Compat 只留同名转发别名，此处显式取框架实现，避免两处同名歧义。
 using SurfaceMaterialGap = Share.SurfacePaint.Materials.SurfaceMaterialGap;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 皮肤装饰器·判据分部：单控件换肤通道的**唯一读取面**（断言/诊断只经这里取结论，不穿透状态表）。

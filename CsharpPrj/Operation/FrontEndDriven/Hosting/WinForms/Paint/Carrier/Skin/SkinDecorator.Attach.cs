@@ -9,6 +9,10 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Kernel;
+using FrontEndDriven.WinForms.Paint.Ports;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
@@ -23,7 +27,7 @@ using UiBackend;
 // 缺口判定的唯一实现已迁到 Materials；Compat 只留同名转发别名，此处显式取框架实现，避免两处同名歧义。
 using SurfaceMaterialGap = Share.SurfacePaint.Materials.SurfaceMaterialGap;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 皮肤装饰器·装配分部：挂载/卸除判据、绘制钩子与外阴影溢出通道的挂拆、整窗合成路径迁移。
@@ -174,7 +178,23 @@ public static partial class SkinDecorator
         if (customShell) PrepareCustomShell(control);
         state.Session.Attach(material, state.EdgeMode);
 
-        // 整窗合成路径（构造期定值）：控件退化为命中区域——不自绘、不挂外阴影带，像素由合成层负责。
+        // 绘制回调常驻：进入 composed 只置 PaintFree（回调空转），退回 legacy 直接恢复落笔。
+        // 若在进入时摘掉订阅，退回就必须重挂——重挂会叠加 Disposed 订阅且漏挂外阴影带。
+        if (state.Handler is null)
+        {
+            var target = control;
+            state.Handler = (_, e) =>
+            {
+                if (state.PaintFree) return;
+                PaintControl(target, state, e);
+            };
+            control.Paint += state.Handler;
+            control.Disposed += (_, _) => Detach(target);
+            SkinDiagnostics.RecordAttach(true);
+        }
+
+        // 整窗合成**已接管**（生效模型 = composed）：控件退化为命中区域——不自绘、不挂外阴影带。
+        // 判据是生效模型而不是构造期申请：申请了但还没成功合成过一帧时，控件必须继续自绘。
         if (SurfaceRefreshHost.ComposedWindow(control.FindForm()))
         {
             EnterPaintFree(control, state);
@@ -182,15 +202,6 @@ public static partial class SkinDecorator
             StampAttached(control, key);
             SurfaceRefreshHost.MarkDirty(control, "theme");
             return;
-        }
-
-        if (state.Handler is null)
-        {
-            var target = control;
-            state.Handler = (_, e) => PaintControl(target, state, e);
-            control.Paint += state.Handler;
-            control.Disposed += (_, _) => Detach(target);
-            SkinDiagnostics.RecordAttach(true);
         }
 
         // 外阴影溢出通道：控件客户区会裁掉负坐标阴影，外扩部分改由父画布落笔（挖掉控件矩形，不双画）。
@@ -342,9 +353,10 @@ public static partial class SkinDecorator
     }
 
     /// <summary>
-    /// 把本窗口已挂控件切换到「不绘制命中区」（整窗合成路径的进入动作；幂等）。
-    /// <para>控件可能早于宿主构造就已 Attach（那时还不知道呈现模型），因此必须有一次统一迁移，
-    /// 否则这些控件会继续自绘旧面并盖住合成层。</para>
+    /// 把本窗口已挂控件切换到「不绘制命中区」（呈现模型 legacy → composed 的唯一执行体；幂等）。
+    /// <para>**只在成功合成过一帧之后**由状态机调用（<see cref="SurfaceRefreshHost.ObservePresent"/>）：
+    /// 控件可能早于接管就已 Attach，故需要一次统一迁移；但迁移的前提是像素真的有人产出，
+    /// 否则这些控件会集体进入「不擦底 + 不自绘 + 无人贴图」的真空。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static void EnterComposedWindow(Form? form)
@@ -358,16 +370,62 @@ public static partial class SkinDecorator
         }
     }
 
-    /// <summary>放弃自绘（摘绘制回调 + 摘外阴影带 + 置不擦底不自绘）。</summary>
+    /// <summary>
+    /// 退回逐控件自绘（呈现模型 composed → legacy 的唯一执行体；幂等）。
+    /// <para>必须把「不擦底 / 不自绘 / 无外阴影带」三项全部归还：任何一项没归还，控件就处于
+    /// 「不擦底 + 不自绘 + 无人贴图」的真空，像素停在双缓冲初值（纯黑）。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static void ExitComposedWindow(Form? form)
+    {
+        if (form is null) return;
+        // 先快照：退出过程会触发外阴影通道重挂与失效，直接枚举 States 不安全。
+        var attached = new List<(Control Control, SkinState State)>();
+        foreach (var pair in States)
+        {
+            if (pair.Key.IsDisposed || !ReferenceEquals(pair.Key.FindForm(), form)) continue;
+            if (!pair.Value.PaintFree) continue;
+            attached.Add((pair.Key, pair.Value));
+        }
+
+        foreach (var (control, state) in attached) ExitPaintFree(control, state);
+
+        // 窗口级标脏一次（逐控件各标一次会把同一拍踢 N 次，调度器只是白做合并）。
+        SurfaceRefreshHost.MarkDirty(form, "present-model");
+    }
+
+    /// <summary>归还自绘（恢复擦底 + 解除回调空转 + 重挂外阴影带；幂等）。</summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="state">该控件的装配状态。</param>
+    private static void ExitPaintFree(Control control, SkinState state)
+    {
+        if (!state.PaintFree) return;
+        state.PaintFree = false;
+
+        if (!SkinDoubleBuffer.TryRestorePainting(control, out var reason))
+        {
+            // 恢复失败 ⇒ 控件仍然不擦底（会留黑）：必须可见，不得静默。
+            FrontEndDrivenLog.Log("SkinDecorator_paint_free_unavailable", new
+            {
+                type = control.GetType().Name,
+                control = control.Name,
+                reason = "restore:" + reason,
+            });
+        }
+
+        EnsureShadowOverflow(control, state);
+        control.Invalidate();
+    }
+
+    /// <summary>放弃自绘（摘外阴影带 + 置不擦底不自绘）。</summary>
+    /// <remarks>
+    /// 不摘绘制回调：回调是常驻的，由 <see cref="SkinState.PaintFree"/> 空转。
+    /// 这样退回 legacy 只需清标志，不必重挂订阅（重挂会叠加 Disposed 订阅）。
+    /// </remarks>
     private static void EnterPaintFree(Control control, SkinState state)
     {
         if (state.PaintFree) return;
         state.PaintFree = true;
-        if (state.Handler is not null)
-        {
-            control.Paint -= state.Handler;
-            state.Handler = null;
-        }
 
         ReleaseShadowOverflow(control, state);
         if (!SkinDoubleBuffer.TryMakeNonPainting(control, out var reason))

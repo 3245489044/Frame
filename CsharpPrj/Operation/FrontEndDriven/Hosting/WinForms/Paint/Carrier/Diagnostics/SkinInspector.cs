@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
@@ -13,7 +14,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.Common.Drawing;
 using Share.Conversation.Rendering.Surface;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Diagnostics;
 
 /// <summary>
 /// <see cref="ISkinInspector"/> 的唯一实现：把绑定快照与像素探针暴露给命令层（不泄漏绘制细节）。

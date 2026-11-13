@@ -5,9 +5,10 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using Share.SurfacePaint.Hosting;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>
 /// WinForms 背后快照来源（<see cref="ISurfaceBackdropSource"/> 唯一实现）：

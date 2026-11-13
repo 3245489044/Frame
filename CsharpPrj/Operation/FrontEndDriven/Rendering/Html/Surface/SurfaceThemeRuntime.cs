@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using FrontEndDriven.WinForms.Paint;
+using FrontEndDriven.WinForms.Paint.Appearance;
 using Modules.Governance;
 using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;

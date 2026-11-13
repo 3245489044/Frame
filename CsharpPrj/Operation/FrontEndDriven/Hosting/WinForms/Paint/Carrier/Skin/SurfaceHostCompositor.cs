@@ -9,7 +9,7 @@ using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 宿主合成面（本批只做 A=255 的实心玻璃面）：fill 叠到父链不透明底。

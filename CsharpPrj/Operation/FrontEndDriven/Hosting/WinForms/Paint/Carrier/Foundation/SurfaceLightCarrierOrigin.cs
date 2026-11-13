@@ -5,7 +5,7 @@ using System.Windows.Forms;
 using MathematicalAlgorithms.Surface;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 
 /// <summary>
 /// 载体屏幕原点的唯一产出点：WinForms 控件的客户区左上角 + 客户区尺寸，换算到 DIP。

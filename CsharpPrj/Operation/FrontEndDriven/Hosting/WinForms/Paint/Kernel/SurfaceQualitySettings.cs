@@ -10,7 +10,7 @@ using FrontEndDriven.Diagnostics;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Kernel;
 
 /// <summary>
 /// 画质设置（用户态）：与窗体尺寸/分隔比例**同一存储件**（数据根 <c>\UI\ui-layout-state.json</c> 的 <c>panels</c> 段）。

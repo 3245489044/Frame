@@ -9,12 +9,14 @@ using FrameworkAbstractions.ComponentRegistry;
 using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Shared.Catalog;
-using FrontEndDriven.WinForms.Paint;
+using FrontEndDriven.WinForms.Paint.Appearance;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Kernel;
 using Modules.Registry;
 using Share.EventBindingOrchestrator.Execution;
 using TConfig;
 
-namespace FrontEndDriven;
+namespace FrontEndDriven.WinForms.Paint.Registration;
 
 /// <summary>
 /// 通用命令库：把「输入 + 执行」抽象为命令——选模板(catalog id) + JSON 输入(payload)

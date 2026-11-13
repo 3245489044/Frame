@@ -1,11 +1,13 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Kernel;
 using System.Windows.Forms;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// C 类样式桥：把旧样式系统的 <c>BackColor</c>（<c>#F0F0F0</c> / <c>#2563EB</c> / <c>#2D2D2D</c> / <c>#3C3C3C</c>）

@@ -4,7 +4,7 @@ using System;
 using System.Reflection;
 using System.Windows.Forms;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>
 /// 双缓冲启用（owner-draw 前置）：<see cref="Control.SetStyle"/> 与 <c>DoubleBuffered</c> 均为受保护成员，

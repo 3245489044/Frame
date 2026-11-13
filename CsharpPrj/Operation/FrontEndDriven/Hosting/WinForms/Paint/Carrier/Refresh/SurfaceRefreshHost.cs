@@ -11,6 +11,10 @@ using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ControlRender.Layout;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+using FrontEndDriven.WinForms.Paint.Ports;
 using FrameworkAbstractions.ComponentRegistry;
 using Modules.Gather;
 using Modules.Threading;
@@ -30,7 +34,7 @@ using Strategy.Refresh.Model;
 using Strategy.Refresh.Ports;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 
 /// <summary>
 /// 窗口级 Surface 刷新宿主（**唯一接线点**）：把 Strategy.Refresh 的调度/退避/单飞
@@ -61,11 +65,29 @@ internal sealed class SurfaceRefreshHost
     private readonly string _slotKey;
 
     /// <summary>
-    /// 合成期定值（构造时从组合根派生，宿主生命周期内不变）：
-    /// true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。
-    /// <para>不读环境变量、不读第二处开关：唯一来源是 <see cref="SurfaceCompositionRoot.Mode"/>（经 <see cref="SurfaceCompositionOptions.Default"/>）。</para>
+    /// 本窗口是否**申请**走整窗合成（构造时从组合根派生；申请 ≠ 接管）。
+    /// <para>像素所有权由 <see cref="SurfacePresentModelMachine"/> 按实拍证据迁移；
+    /// 本字段只决定「是否挂整窗上屏、是否整窗失效」，不决定控件是否自绘。</para>
     /// </summary>
-    private readonly bool _composed;
+    private readonly bool _composedIntent;
+
+    /// <summary>
+    /// 当前呈现模型（<see cref="SurfacePresentModel"/> 的整型值）。
+    /// <para>唯一写者是 UI 线程的上屏段回报（<see cref="ObservePresent"/>）；刷新线程只读（整窗/增量失效口径）。</para>
+    /// </summary>
+    private int _presentModel;
+
+    /// <summary>呈现模型首次评估起点（挂载时刻；就绪时限从这里算）。</summary>
+    private long _presentModelEpochMs;
+
+    /// <summary>最近一次成功合成时刻（0 = 从未成功）。</summary>
+    private long _lastComposeMs;
+
+    /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
+    private int _readyTimeoutReported;
+
+    /// <summary>退回 legacy 的次数（诊断：稳态 0；非 0 即「composed 曾接管却兑现不了像素」）。</summary>
+    private static long _presentModelFallbacks;
     private readonly SurfaceFrameStore _store = new();
     private readonly SurfaceFrameRefreshRenderer _renderer;
     private readonly SurfaceFrameRefreshSink _sink;
@@ -301,6 +323,10 @@ internal sealed class SurfaceRefreshHost
             // 组合根身份（启动期一次）：结论与可定位明细（原因码 + 两侧 ALC/程序集）随启动报告落一条可检索事实。
             ["volumeIdentityOutcome"] = SurfaceVolumeIdentityGuard.Outcome.ToString(),
             ["volumeIdentityDetail"] = SurfaceVolumeIdentityGuard.Detail,
+            // 呈现模型（申请 vs 生效）：生效值只由「是否成功合成过一帧」决定，不读配置/身份闸。
+            ["presentIntent"] = SurfaceCompositionOptions.Default.ComposedPresent ? "composed" : "legacy",
+            ["presentModel"] = CurrentPresentModelCode(),
+            ["presentModelFallbacks"] = PresentModelFallbackCount,
             // 增量采集判据（静置期应：skip 随帧增长、marshal≈0、computed≈0）。
             ["captureCount"] = CaptureCount,
             ["captureMarshalCount"] = CaptureMarshalCount,
@@ -317,6 +343,9 @@ internal sealed class SurfaceRefreshHost
                 ["sourcesInjected"] = "接线",
                 ["volumeIdentityOutcome"] = "正交事实",
                 ["volumeIdentityDetail"] = "正交事实",
+                ["presentIntent"] = "正交事实",
+                ["presentModel"] = "实跑",
+                ["presentModelFallbacks"] = "实跑",
                 ["captureCount"] = "实跑",
                 ["captureMarshalCount"] = "实跑",
                 ["captureSkipCount"] = "实跑",
@@ -333,8 +362,8 @@ internal sealed class SurfaceRefreshHost
         _form = form;
         _windowId = SurfaceAmbient.IdOf(form);
         _slotKey = "surface:" + _windowId;
-        // 构造期定值：本宿主的呈现模型在生命周期内不变（避免两套绘制路径在同一窗口交替）。
-        _composed = SurfaceCompositionOptions.Default.ComposedPresent;
+        // 构造期只定「申请」，不接管：像素所有权由呈现模型状态机按证据迁移。
+        _composedIntent = SurfaceCompositionOptions.Default.ComposedPresent;
         _sink = new SurfaceFrameRefreshSink(Deliver);
         _renderer = new SurfaceFrameRefreshRenderer(
             _slotKey,
@@ -646,6 +675,10 @@ internal sealed class SurfaceRefreshHost
                 tickMs = 1000,
                 uiThread = System.Environment.CurrentManagedThreadId,
                 messageLoop = Application.MessageLoop,
+                // 显式呈现模型：不再靠 surface-volume:verified 反推窗口走的是哪条路径。
+                // intent = 申请的路径（构造期定值）；model = 当前生效的像素所有者（由证据迁移）。
+                presentIntent = host._composedIntent ? "composed" : "legacy",
+                presentModel = ((SurfacePresentModel)System.Threading.Volatile.Read(ref host._presentModel)).ToString().ToLowerInvariant(),
             });
         }
         return host;
@@ -765,11 +798,115 @@ internal sealed class SurfaceRefreshHost
     internal static long OrderMismatchFrameCount => System.Threading.Interlocked.Read(ref _orderMismatchFrames);
 
     /// <summary>
-    /// 该窗口的呈现模型（构造期定值）：true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。
+    /// 该窗口当前**生效**的呈现模型：true = 整窗合成（控件应退化为命中区）；false = 逐控件自绘。
     /// <para>宿主未建 ⇒ false（未接线的窗口走默认路径，不做任何假设）。</para>
+    /// <para>这是 <see cref="SkinDecorator.Attach"/> 判定「新挂上的控件要不要接管自绘」的唯一判据：
+    /// 申请 composed 但还没产出过一帧时返回 false，控件必须继续自绘。</para>
     /// </summary>
     internal static bool ComposedWindow(Form? form)
-        => form is not null && Hosts.TryGetValue(form, out var host) && host._composed;
+        => form is not null
+           && Hosts.TryGetValue(form, out var host)
+           && Volatile.Read(ref host._presentModel) == (int)SurfacePresentModel.Composed;
+
+    /// <summary>进程内生效模型汇总（任一窗口已接管 composed ⇒ composed；健康快照与用例读它）。</summary>
+    internal static string CurrentPresentModelCode()
+    {
+        foreach (var pair in Hosts)
+        {
+            if (Volatile.Read(ref pair.Value._presentModel) == (int)SurfacePresentModel.Composed)
+            {
+                return "composed";
+            }
+        }
+
+        return "legacy";
+    }
+
+    /// <summary>退回 legacy 的累计次数（诊断：稳态 0）。</summary>
+    internal static long PresentModelFallbackCount => System.Threading.Interlocked.Read(ref _presentModelFallbacks);
+
+    /// <summary>
+    /// 上屏段每拍回报一次「本拍合成是否真的落笔并上屏」，是呈现模型的**唯一迁移驱动**（UI 线程）。
+    /// <para>进 composed 的证据 = 成功合成过一帧（不是配置、不是身份闸、不是「计划要走」）；
+    /// 退 composed 的证据 = 停滞超时（已接管却持续兑现不了像素）。</para>
+    /// <para>就绪超时只留证据不迁移：那时模型本来就是 legacy，控件从未停止自绘，像素仍是完整的。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="composed">本拍是否成功合成并上屏。</param>
+    internal static void ObservePresent(Form? form, bool composed)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        host.ObservePresentCore(composed);
+    }
+
+    private void ObservePresentCore(bool composed)
+    {
+        var now = Environment.TickCount64;
+        var current = (SurfacePresentModel)Volatile.Read(ref _presentModel);
+        if (composed) _lastComposeMs = now;
+
+        var evt = composed
+            ? SurfacePresentModelEvent.ComposeSucceeded
+            : current == SurfacePresentModel.Composed
+                ? (now - _lastComposeMs >= SurfacePresentModelMachine.StallTimeoutMs
+                    ? SurfacePresentModelEvent.Stalled
+                    : SurfacePresentModelEvent.ComposeMissing)
+                : (now - _presentModelEpochMs >= SurfacePresentModelMachine.ReadyTimeoutMs
+                    ? SurfacePresentModelEvent.ReadyExpired
+                    : SurfacePresentModelEvent.ComposeMissing);
+
+        var decision = SurfacePresentModelMachine.Decide(current, evt);
+
+        switch (decision.Transition)
+        {
+            case SurfacePresentModelTransition.EnterComposed:
+                Volatile.Write(ref _presentModel, (int)decision.Model);
+                // 像素所有权迁移：已挂控件置为「不擦底 + 不自绘」（绘制回调空转），新挂控件经 ComposedWindow 直接进入命中区。
+                SkinDecorator.EnterComposedWindow(_form);
+                ReportPresentModel(current, decision);
+                MarkWindowDirty("present-model");
+                break;
+
+            case SurfacePresentModelTransition.FallBackLegacy:
+                Volatile.Write(ref _presentModel, (int)decision.Model);
+                System.Threading.Interlocked.Increment(ref _presentModelFallbacks);
+                // 归还自绘：不归还就是「不擦底 + 不自绘 + 无人贴图」的三重真空（纯黑）。
+                SkinDecorator.ExitComposedWindow(_form);
+                ReportPresentModel(current, decision);
+                JudgmentHub.Publish(JudgmentFact.Fail(
+                    "surface",
+                    "present-model",
+                    "surface-present-model-fallback",
+                    $"整窗合成已接管却连续 {SurfacePresentModelMachine.StallTimeoutMs}ms 无产出，像素所有权退回 legacy（控件恢复自绘）"));
+                MarkWindowDirty("present-model");
+                break;
+
+            case SurfacePresentModelTransition.None
+                when decision.Code == SurfacePresentModelMachine.CodeReadyTimeout
+                     && System.Threading.Interlocked.Exchange(ref _readyTimeoutReported, 1) == 0:
+                // 从未产出过：申请作废（不接管自绘），但把事实留成可检索证据。
+                ReportPresentModel(current, decision);
+                JudgmentHub.Publish(JudgmentFact.Fail(
+                    "surface",
+                    "present-model",
+                    "surface-present-ready-timeout",
+                    $"整窗合成申请后 {SurfacePresentModelMachine.ReadyTimeoutMs}ms 未产出任何一帧：呈现模型暂保持 legacy（控件继续自绘）；之后若仍有成功合成仍会接管"));
+                break;
+        }
+    }
+
+    /// <summary>呈现模型迁移事实（每次迁移一条，不逐帧刷）。</summary>
+    /// <param name="from">迁移前模型。</param>
+    /// <param name="decision">裁决（目的态 + 原因码）。</param>
+    private void ReportPresentModel(SurfacePresentModel from, in SurfacePresentModelDecision decision)
+        => FrontEndDrivenLog.Log("surface.frame.present_model", new
+        {
+            window = _windowId,
+            fromModel = from.ToString().ToLowerInvariant(),
+            toModel = decision.Model.ToString().ToLowerInvariant(),
+            reason = decision.Code,
+            emptyPresents = SurfacePresentHost.EmptyPresents,
+        });
 
     private sealed class ProbeSnapshotScope : IDisposable
     {
@@ -902,11 +1039,12 @@ internal sealed class SurfaceRefreshHost
         service.Attach();
         _service = service;
 
-        if (_composed)
+        if (_composedIntent)
         {
-            // 整窗合成路径：窗体一次上屏，已挂控件的自绘与外阴影带一并退出（像素归合成层）。
+            // 整窗合成**申请**：挂上屏段（它是「空上屏铺页底」的唯一责任方），但**不接管自绘**。
+            // 控件保持各画各的，直到上屏段真的合成并上屏过一帧（§ 呈现模型状态机）。
+            _presentModelEpochMs = Environment.TickCount64;
             SurfacePresentHost.Attach(_form);
-            SkinDecorator.EnterComposedWindow(_form);
         }
         // 指针是事件驱动成员：输入源（应用消息过滤器）变化后发布到 registry，
         // 由 PointerRevision 去重，再 MarkDirty("pointer") + 踢一拍（复用 RefreshScheduler 的单飞，不新增第二个 Timer）。
@@ -1712,9 +1850,10 @@ internal sealed class SurfaceRefreshHost
             if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
             _deliveredFingerprint = snapshot.Fingerprint;
 
-            if (_composed)
+            if (_composedIntent)
             {
-                // 整窗合成路径：失效口径 = 窗体一次（上屏阶段整窗合成一次），不做逐卡失效。
+                // 整窗合成申请：失效口径 = 窗体一次（上屏段整窗合成/铺页底），不做逐卡失效。
+                // 与生效模型无关：即使当前还在 legacy（证据未到），窗体也由同一段负责铺像素。
                 System.Threading.Interlocked.Increment(ref _composedDeliveries);
                 _form.BeginInvoke(new Action(() =>
                 {

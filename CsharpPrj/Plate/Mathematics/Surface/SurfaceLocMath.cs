@@ -23,12 +23,56 @@ public readonly record struct SurfaceCoverageLoc(float X, float Y, float Width, 
 public readonly record struct SurfaceScreenRectLoc(int X, int Y, int Width, int Height);
 
 /// <summary>
-/// 位置/坐标换算（**纯数值、零载体类型**）：把「控件客户区 + 屏幕原点 + DPI 比例」
-/// 换算成视口/载体帧/覆盖区。调用方只负责取 Control 实测值与 <c>scale</c>（96/dpi）。
-/// <para>DPI 归一与 <c>scale</c> 求值仍走 <c>BorderUnits</c> 单源；本类只承载坐标算术。</para>
+/// 位置/坐标换算（**纯数值、零载体类型**）：把「控件客户区 + 屏幕原点 + DPI」换算成
+/// 视口/载体帧/覆盖区，并给出 DPI 比例与整数像素取整的**唯一执行点**。
+/// <para>DPI 归一、比例（<c>dpi/96</c> 与 <c>96/dpi</c>）与取整口径只在本类定义：
+/// 调用方只取 Control 实测值，禁再自写 <c>dpi / 96f</c>、<c>96f / dpi</c> 或 <c>(int)Math.Round(...)</c>。</para>
+/// <para>分工：栅格/描边侧（矩形对齐、描边宽）仍走 <c>BorderUnits</c> → <c>SurfaceRasterSpace</c>；
+/// 本类只承载载体坐标换算。两者不互相引用（本工程是 Plate.Mathematics，反向依赖载体工程即越界）。</para>
+/// <para>比例方向是两个语义，不是一个的倒数：<see cref="PixelsPerDip"/> = 像素/DIP（DIP → 像素），
+/// <see cref="DipsPerPixel"/> = DIP/像素（像素 → DIP）；各自与迁移前的浮点算式逐位一致。</para>
 /// </summary>
 public static class SurfaceLocMath
 {
+    /// <summary>DPI 基准（96 DIP = 1 逻辑英寸）。</summary>
+    public const int BaseDpi = 96;
+
+    /// <summary>设备 DPI 归一（**唯一判据**）：未取到 DPI（≤0）一律按 <see cref="BaseDpi"/>。</summary>
+    /// <param name="dpi">设备 DPI（控件/窗体报告值，可能为 0）。</param>
+    public static int NormalizeDpi(int dpi) => dpi <= 0 ? BaseDpi : dpi;
+
+    /// <summary>像素 / DIP（DIP → 像素的**唯一比例**；= 归一 DPI / 96）。</summary>
+    /// <param name="dpi">设备 DPI（≤0 时按 96 ⇒ 比例 1）。</param>
+    public static float PixelsPerDip(int dpi) => NormalizeDpi(dpi) / (float)BaseDpi;
+
+    /// <summary>DIP / 像素（像素 → DIP 的**唯一比例**；= 96 / 归一 DPI）。</summary>
+    /// <param name="dpi">设备 DPI（≤0 时按 96 ⇒ 比例 1）。</param>
+    public static float DipsPerPixel(int dpi) => BaseDpi / (float)NormalizeDpi(dpi);
+
+    /// <summary>像素 → DIP（浮点，**不取整**；按 <c>px × 96 / dpi</c> 先乘后除，与逐点写法逐位一致）。</summary>
+    /// <param name="px">设备像素。</param>
+    /// <param name="dpi">设备 DPI（≤0 时按 96）。</param>
+    public static float DipsOf(float px, int dpi) => px * BaseDpi / NormalizeDpi(dpi);
+
+    /// <summary>像素取整（**唯一取整口径**）：最近像素，中点用 .NET 默认 ToEven，与既有 <c>(int)Math.Round(x)</c> 逐位一致。</summary>
+    /// <param name="px">像素值（可含小数）。</param>
+    public static int PixelRound(float px) => (int)Math.Round(px);
+
+    /// <summary>像素取整（指定中点口径；只为既有 AwayFromZero 调用点保留同一执行点，不新增第二套判据）。</summary>
+    /// <param name="px">像素值（可含小数）。</param>
+    /// <param name="mode">中点取整口径。</param>
+    public static int PixelRound(float px, MidpointRounding mode) => (int)Math.Round(px, mode);
+
+    /// <summary>DIP 长度 → 整数像素（乘比例 + 取整的**唯一组合**）。</summary>
+    /// <param name="dips">逻辑像素（DIP）。</param>
+    /// <param name="dpi">设备 DPI（≤0 时按 96）。</param>
+    public static int DipsToPixelsRound(float dips, int dpi) => PixelRound(dips * PixelsPerDip(dpi));
+
+    /// <summary>像素长度 → 整数 DIP（除比例 + 取整的**唯一组合**）。</summary>
+    /// <param name="px">设备像素。</param>
+    /// <param name="dpi">设备 DPI（≤0 时按 96）。</param>
+    public static int PixelsToDipsRound(float px, int dpi) => PixelRound(px / PixelsPerDip(dpi));
+
     /// <summary>控件客户区 → 屏幕 DIP 载体帧。</summary>
     /// <param name="originX">客户区左上角屏幕 X（px）。</param>
     /// <param name="originY">客户区左上角屏幕 Y（px）。</param>

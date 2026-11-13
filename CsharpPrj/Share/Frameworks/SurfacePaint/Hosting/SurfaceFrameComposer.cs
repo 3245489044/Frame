@@ -722,7 +722,7 @@ public sealed class SurfaceFrameComposer
                 cardsBatched = pendingBatch.Count;
                 FlushBatch(
                     pendingBatch, backend, faces, degradations, input.Viewport, ct, ref cardFaceFallbacks,
-                    pixelInputs);
+                    pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsCpuMs, ref cardsRendered);
                 batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
             }
 
@@ -1194,12 +1194,15 @@ public sealed class SurfaceFrameComposer
     /// 批量产面：一次跨边界调用 + 逐卡归因 + 逐卡 CPU 回退。
     /// <para>前置条件：调用方已确认本帧无分层累加器（卡间无像素依赖），因此不需要裁片、叠入与层日志。</para>
     /// <para>批量通道**自身**逐卡检查取消：跨边界调用不可拆分，但批内每卡的归因/回退/建面都可取消。</para>
+    /// <para>耗时与单卡分支同口径累加进本帧的 <c>cardsPrimaryMs</c> / <c>cardsCpuMs</c> / <c>cardsRendered</c>
+    /// （同一 <c>composeClock</c>）：否则 <c>cardsBatched&gt;0</c> 的帧这两个字段恒为 0，最大的一帧无法复算。</para>
     /// </summary>
     private void FlushBatch(
         List<PendingCard> pending, ISurfaceRenderBackend backend,
         Dictionary<string, SurfaceCardFace> faces, List<SurfaceDegradation> degradations,
         SurfaceViewport viewport, CancellationToken ct, ref int cardFaceFallbacks,
-        List<SurfacePixelInputs> pixelInputs)
+        List<SurfacePixelInputs> pixelInputs, Stopwatch composeClock,
+        ref double cardsPrimaryMs, ref double cardsCpuMs, ref int cardsRendered)
     {
         var count = pending.Count;
         var requests = new SurfaceBackendRequest[count];
@@ -1207,6 +1210,7 @@ public sealed class SurfaceFrameComposer
 
         var bitmaps = new Bitmap?[count];
         var reasons = new string[count];
+        var engineStarted = composeClock.Elapsed.TotalMilliseconds;
         try
         {
             backend.TryRenderMany(requests, bitmaps, reasons);
@@ -1215,6 +1219,13 @@ public sealed class SurfaceFrameComposer
         {
             // 批量入口本身失败 ⇒ 全批按未产出处理，逐卡继续走 CPU 回退，不杀整帧。
             for (var i = 0; i < count; i++) reasons[i] = ex.GetType().Name;
+        }
+        finally
+        {
+            // 引擎侧耗时：整批一次跨边界调用的墙钟（含批内逐卡读回），口径与单卡分支的 TryRender 段一致。
+            cardsPrimaryMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
+            // 与单卡分支同口径：cardsRendered = 走过主后端的卡数（批量入口一次装下整批）。
+            cardsRendered += count;
         }
 
         MergeEngineDegradations(degradations);
@@ -1242,7 +1253,11 @@ public sealed class SurfaceFrameComposer
                 if (!rendered && backend.Kind != SurfaceBackendKind.Cpu)
                 {
                     var cpu = _backends[SurfaceBackendKind.Cpu];
-                    if (cpu.TryRender(item.Request, out var cpuFace, out var cpuReason) && cpuFace is not null)
+                    var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
+                    var cpuRendered = cpu.TryRender(item.Request, out var cpuFace, out var cpuReason);
+                    // CPU 回退耗时与单卡分支同口径累加：批量帧的返工成本必须能直接读出。
+                    cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
+                    if (cpuRendered && cpuFace is not null)
                     {
                         face = cpuFace;
                         rendered = true;

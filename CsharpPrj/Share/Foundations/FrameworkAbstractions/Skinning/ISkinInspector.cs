@@ -6,7 +6,7 @@ namespace FrameworkAbstractions.Skinning;
 /// 外观诊断/像素判定的中性读面（命令层与皮肤实现之间的唯一桥）。
 /// <para>为什么需要：<c>BackEndDriven</c>（命令层）与 <c>FrontEndDriven</c>（皮肤实现）互不可引用
 /// （FrontEndDriven → StateHoldDriven → BackEndDriven 已构成单向链），故以本接口做依赖倒置。</para>
-/// <para>实现唯一：<c>FrontEndDriven.WinForms.Paint.SkinInspector</c>；消费方：断言命令（skin-binding / skin-pixels）。</para>
+/// <para>实现唯一：<c>FrontEndDriven.WinForms.Paint.Carrier.Diagnostics.SkinInspector</c>；消费方：断言命令（skin-binding / skin-pixels）。</para>
 /// </summary>
 public interface ISkinInspector
 {

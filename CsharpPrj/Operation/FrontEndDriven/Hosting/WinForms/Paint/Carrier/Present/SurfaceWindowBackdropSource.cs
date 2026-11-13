@@ -11,7 +11,7 @@ using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
 /// <summary>
 /// 窗口级真实背景采集（**唯一 producer**）：每窗口 ≤1 次/2s，`WM_PRINT` 窗体自身，
@@ -246,7 +246,7 @@ internal static class SurfaceWindowBackdropSource
     /// <param name="screenOriginPx">客户区左上角的屏幕坐标（物理像素）。</param>
     public static SurfaceCarrierLoc FrameGeometry(Size clientPx, int dpi, Point screenOriginPx)
     {
-        var scale = dpi > 0 ? 96f / dpi : 1f;
+        var scale = SurfaceLocMath.DipsPerPixel(dpi);
         // 换算单源在 SurfaceLocMath（宿主 px + 屏幕 px 原点 → DIP 载体帧），这里不再自乘自除。
         return SurfaceLocMath.CarrierOf(
             screenOriginPx.X, screenOriginPx.Y, clientPx.Width, clientPx.Height, scale, dpi);

@@ -6,7 +6,7 @@ using Share.Conversation.Rendering.Surface;
 using Strategy.Refresh.Ports;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 
 /// <summary>光变化源：环境光看 StableRevision，指针成员看 PointerRevision（分成员失效）。</summary>
 internal sealed class SurfaceLightRefreshSource : IRefreshSource

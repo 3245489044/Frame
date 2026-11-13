@@ -83,8 +83,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     public string SlotKey { get; }
 
-    /// <summary>单拍帧预算（毫秒；0 = 关闭预算，回退旧行为）。</summary>
-    private static readonly int FrameDeadlineMs = ReadFrameDeadlineMs();
+    /// <summary>
+    /// **聚拢相位**预算（毫秒；0 = 关闭预算，回退旧行为）。存量为 <c>SURFACE_FRAME_DEADLINE_MS</c>（默认 200）。
+    /// <para>按相位分账（<c>logic:LO.Resolve</c> 策略=pipeline 的 budget(相位)）：聚拢实测 60–800ms、
+    /// 合成实测 2.7–7.6s，两者差两个数量级，用同一个 200ms 掐「整拍」必然把合成的拍也杀掉
+    /// —— 这正是「一拍从未合成成功」的前置拦截。合成相位有它自己的预算
+    /// <see cref="ComposeExecutionMs"/>（同一常量同时是车道 ExecutionDeadline，单一来源）。</para>
+    /// </summary>
+    private static readonly int GatherDeadlineMs = ReadGatherDeadlineMs();
 
     /// <summary>
     /// 合成下沉开关（T2）：默认**启用 Compose 车道**；显式设 <c>SURFACE_FRAME_COMPOSE_OFFLOAD=0</c> 时回到就地合成
@@ -93,10 +99,23 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private static readonly bool ComposeLaneDisabled =
         string.Equals(Environment.GetEnvironmentVariable("SURFACE_FRAME_COMPOSE_OFFLOAD"), "0", StringComparison.Ordinal);
 
-    /// <summary>合成执行预算（毫秒）：护栏而非目标值（实测合成 2.7–7.6s，取 10s 只挡悬挂）。</summary>
+    /// <summary>
+    /// **合成相位**预算（毫秒）：护栏而非目标值（实测合成 2.7–7.6s，取 10s 只挡悬挂）。
+    /// <para>同一值三处复用（单一来源，避免第二份手写数值）：① 本拍 <see cref="DeadlineScope"/> 相位 <c>compose</c>；
+    /// ② 车道票的 <see cref="WorkTicket.ExecutionDeadline"/>；③ 车道票的 <see cref="WorkTicket.FreshnessDeadline"/>
+    /// （排队已超这个时长的票即使执行也只会交付过时内容，由车道判丢弃）。</para>
+    /// </summary>
     private const int ComposeExecutionMs = 10_000;
 
     private long _composeGeneration;
+
+    /// <summary>
+    /// 同窗口合成票**串行提交闸**（唯一）：上一张票未落地前不投新票。
+    /// <para>作用不是限流，而是语义：并发 beat 各自投一张同键票时，后一张会把前一张顶成 Superseded，
+    /// 而前一张的调用方只看到「没合成」—— 合成因此可以永远不发生（实测 composeMs=0 持续整个运行）。
+    /// 加闸后新 beat 只能等待，票不再互相取代；闸只包「提交 + 等待结果」，不含聚拢。</para>
+    /// </summary>
+    private readonly SemaphoreSlim _composeSubmitGate = new(1, 1);
 
     /// <summary>超预算码（**唯一定义处**；归因表按码分列，见 <see cref="DeadlineUnchanged"/>）。</summary>
     internal const string DeadlineExceededReason = "deadline-exceeded";
@@ -118,7 +137,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>累计「因超过落后上限被丢弃」次数（方案 A 的熔断边界证据）。</summary>
     public long LateDroppedByCap => Interlocked.Read(ref _lateDroppedByCap);
 
-    private static int ReadFrameDeadlineMs()
+    private static int ReadGatherDeadlineMs()
     {
         var raw = Environment.GetEnvironmentVariable("SURFACE_FRAME_DEADLINE_MS");
         if (string.IsNullOrEmpty(raw)) return 200;
@@ -296,14 +315,17 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             var gatherStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             failStage = SurfaceDegradationStage.Plan;
-            // U-1：一拍有上界。超界不得继续合成/交付（上一帧仍在屏上），并显式记账。
+            // U-1：**聚拢相位**有上界。超界不得继续合成/交付（上一帧仍在屏上），并显式记账：
+            // 归因码带相位（deadline-exceeded:gather），与「死在合成」（:compose）分开。
+            // 合成不再受本预算约束——它有自己的相位预算（ComposeExecutionMs），
+            // 否则 200ms 会掐掉实测 2.7–7.6s 的合成（一拍永远合成不出来）。
             // `using var` 声明的是只读局部（编译期约束，与 Dispose 是否有实现无关），不能重赋值。
             // 不变量：deadlineScope = 原始实例（由 using 的隐式 finally 释放恰好一次）；
             //         deadline      = 延长后的副本（Extend 的返回值，用于过期判定）。
             //         两者**只在过期判定上等价**，释放面不等价 —— 所以 DeadlineScope.Dispose 必须保持无副作用：
             //         若将来有人在 Dispose 里加计时上报/资源释放，延长出来的时间不会体现在被释放的实例上，
             //         而且不会有任何报错（静默失真）。
-            using var deadlineScope = DeadlineScope.Begin("frame", FrameDeadlineMs, ct);
+            using var deadlineScope = DeadlineScope.Begin("gather", GatherDeadlineMs, ct);
             var deadline = deadlineScope;
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
 
@@ -331,6 +353,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             }
             if (deadline.Expired)
             {
+                // 死在聚拢（合成一行未执行）：归因 deadline-exceeded:gather，与死在合成（:compose）可区分。
                 return DeadlineUnchanged(deadline);
             }
             SurfaceFrameInput? input = null;
@@ -410,9 +433,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             var composeStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             failStage = SurfaceDegradationStage.Compose;
             failSubject = input.WindowId;
-            if (deadline.Expired)
+
+            // 合成相位独立预算：不再复用聚拢的 200ms（那会把每拍都判死），也不另写一个手写数值
+            // —— 与车道 ExecutionDeadline 同一常量，掐断时归因 deadline-exceeded:compose。
+            using var composeDeadlineScope = DeadlineScope.Begin("compose", ComposeExecutionMs, ct);
+            var composeDeadline = composeDeadlineScope;
+            if (composeDeadline.Expired)
             {
-                return DeadlineUnchanged(deadline);
+                // 只有「已取消」会在这里命中（预算刚开、不可能已耗尽）：关窗/换帧不再发起合成，
+                // 归因 canceled:compose（不是 deadline-exceeded）。超时仍由车道 ExecutionDeadline 裁决。
+                return DeadlineUnchanged(composeDeadline);
             }
 
             var composeLane = ComposeLaneDisabled ? null : ThreadingBridge.Orchestration?.Lane(ThreadLane.Compose);
@@ -425,6 +455,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 {
                     // Superseded/Dropped/TimedOut/Cancelled（含队列拒绝）= 本拍不出帧，**不是错误**：
                     // 上一帧仍在屏上，沿用未变化语义；升成 Failed 会触发调度层重试风暴。
+                    // 但「本拍没合成」本身必须可见：ComposeOnLaneAsync 已经在出口处落
+                    // frame.pipeline.compose.abandoned + 健康分出口账（见 RecordComposeAbandoned），
+                    // 所以这里不再是静默出口。
                     // 本拍未合成 ⇒ 不刷新「线程/耗时/代次」三元组，保留上一成功拍的同拍证据。
                     return RefreshArtifact.Unchanged(_lastFingerprint ?? "compose-not-run", "0");
                 }
@@ -437,8 +470,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 // 就地合成：合成线程 = 调用方线程（该值用于与 UI 线程对照，说明「车道确实被绕过」）。
                 composeThreadId = Environment.CurrentManagedThreadId;
                 snapshot = _composer.Compose(input, gather, ct);
+                SurfaceFrameHealth.RecordComposed();
             }
-            SurfaceFrameHealth.RecordComposed();
             if (timing)
             {
                 // 三元组同一拍一起发布：threadId / composeMs / generation 必须指向同一次合成，
@@ -449,15 +482,15 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 LastCards = snapshot.Cards.Count;
             }
 
-            // 方案 A（超预算不再一律丢弃）：
+            // 方案 A（超预算不再一律丢弃）：判据改为**合成相位**预算（聚拢超界已在上面单独掐断并归因 :gather）。
             // ① 迟到帧**仍要过指纹判定** —— 与上一帧相同就没有新内容可交付，按未变化处理；
             // ② 有差异且未到落后上限 ⇒ 交付这一帧（它比屏上那帧新），并让下一拍跳过合成；
             // ③ 到上限 / 外部取消 ⇒ 仍然丢弃（避免无限落后、避免关窗时交付旧帧）。
-            if (deadline.Expired)
+            if (composeDeadline.Expired)
             {
                 var lateFingerprint = snapshot.Fingerprint;
                 var sameAsLast = string.Equals(_lastFingerprint, lateFingerprint, StringComparison.Ordinal);
-                if (!sameAsLast && !deadline.Canceled)
+                if (!sameAsLast && !composeDeadline.Canceled)
                 {
                     if (_lateStreak >= MaxLateDeliveries)
                     {
@@ -465,7 +498,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                         _lateStreak = 0;
                         Interlocked.Increment(ref _lateDroppedByCap);
                         snapshot.ReleaseFrames();
-                        return DeadlineUnchanged(deadline);
+                        return DeadlineUnchanged(composeDeadline);
                     }
 
                     _lateStreak++;
@@ -477,7 +510,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 {
                     // 未变化（无可交付的新内容）或外部取消：沿用旧归因，不交付。
                     snapshot.ReleaseFrames();
-                    return DeadlineUnchanged(deadline);
+                    return DeadlineUnchanged(composeDeadline);
                 }
             }
             else
@@ -560,78 +593,124 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>
     /// 在 Compose 车道上执行一次合成；返回 null ⇒ 本拍未产出帧（被取代/丢弃/超时/取消/队列拒绝）。
-    /// <para>票据结构事实：<c>CoalesceKey=WindowId</c>（同窗口旧帧可被新帧取代）、
-    /// <c>FreshnessDeadline=FrameDeadlineMs</c>（过新即不可交付）、<c>ExecutionDeadline=ComposeExecutionMs</c>
-    /// （悬挂护栏）、<c>AllowDrop=true</c>（帧可丢）。</para>
+    /// <para>票据结构事实：<c>CoalesceKey=WindowId</c>（同窗口的排队票可被更新代际合并）、
+    /// <c>FreshnessDeadline=ComposeExecutionMs</c>（排队超过合成预算的票只交付过时内容 ⇒ 车道判丢弃）、
+    /// <c>ExecutionDeadline=ComposeExecutionMs</c>（悬挂护栏）、<c>AllowDrop=true</c>（帧可丢）。
+    /// 三者同源（<see cref="ComposeExecutionMs"/>），不再拿聚拢预算 200ms 当新鲜期。</para>
+    /// <para><b>同窗口串行提交</b>：上一张票未落地前不投新票 —— 新 beat 在闸上**合并等待**，
+    /// 而不是发一张新票把在算的票顶成 Superseded。这样「票永远被下一拍顶掉」在结构上不可发生
+    /// （配合车道「执行中的票不在取代扫描面」）。</para>
     /// <para><c>LastComposeThreadId</c> 必须在此工作体内取：调用方线程 id 无法证明合成线程。</para>
     /// </summary>
     private async Task<(SurfaceFrameSnapshot? Snapshot, int ComposeThreadId)> ComposeOnLaneAsync(
         IWorkLane lane, SurfaceFrameInput input, SurfaceGatherFrame gather, CancellationToken ct)
     {
-        var windowId = input.WindowId;
-        var ticket = new WorkTicket(
-            Id: "surface.compose:" + windowId,
-            Purpose: "surface.frame.compose",
-            Lane: ThreadLane.Compose,
-            Affinity: WorkAffinity.Background,
-            Cost: WorkCost.High,
-            CoalesceKey: windowId,
-            Generation: Interlocked.Increment(ref _composeGeneration),
-            FreshnessDeadline: FrameDeadlineMs > 0 ? TimeSpan.FromMilliseconds(FrameDeadlineMs) : null,
-            ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
-            AllowDrop: true,
-            CorrelationId: SlotKey);
-
-        SurfaceFrameSnapshot? composed = null;
-        Exception? fault = null;
-        var composeThreadId = 0;
-
-        var result = await lane.RunAsync(ticket, laneToken =>
+        await _composeSubmitGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            // 只取到工作体局部：与 composeMs/LastGeneration 同一拍一起发布（避免「异常拍」只更新线程 id）。
-            composeThreadId = Environment.CurrentManagedThreadId;
-            try
+            var windowId = input.WindowId;
+            var ticket = new WorkTicket(
+                Id: "surface.compose:" + windowId,
+                Purpose: "surface.frame.compose",
+                Lane: ThreadLane.Compose,
+                Affinity: WorkAffinity.Background,
+                Cost: WorkCost.High,
+                CoalesceKey: windowId,
+                Generation: Interlocked.Increment(ref _composeGeneration),
+                FreshnessDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
+                ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
+                AllowDrop: true,
+                CorrelationId: SlotKey);
+
+            SurfaceFrameSnapshot? composed = null;
+            Exception? fault = null;
+            var composeThreadId = 0;
+
+            var result = await lane.RunAsync(ticket, laneToken =>
             {
-                composed = _composer.Compose(input, gather, laneToken);
-            }
-            catch (Exception ex)
+                // 只取到工作体局部：与 composeMs/LastGeneration 同一拍一起发布（避免「异常拍」只更新线程 id）。
+                composeThreadId = Environment.CurrentManagedThreadId;
+                try
+                {
+                    composed = _composer.Compose(input, gather, laneToken);
+                    // 记录点在工作体里：调用方即便已被取代/取消，「合成确实发生过」也不会被抹掉。
+                    SurfaceFrameHealth.RecordComposed();
+                }
+                catch (Exception ex)
+                {
+                    fault = ex;
+                    throw;
+                }
+
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
+
+            if (fault is { } failure)
             {
-                fault = ex;
-                throw;
+                // 外部取消（关窗/让位）照旧上抛；预算导致的取消归入「本拍不出帧」。
+                if (failure is OperationCanceledException)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return (null, 0);
+                }
+
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             }
 
-            return ValueTask.CompletedTask;
-        }).ConfigureAwait(false);
-
-        if (fault is { } failure)
-        {
-            // 外部取消（关窗/让位）照旧上抛；预算导致的取消归入「本拍不出帧」。
-            if (failure is OperationCanceledException)
+            if (!result.Succeeded)
             {
-                ct.ThrowIfCancellationRequested();
+                composed?.ReleaseFrames();
+                RecordComposeAbandoned(lane, result, windowId);
                 return (null, 0);
             }
 
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            return (composed, composeThreadId);
         }
-
-        if (!result.Succeeded)
+        finally
         {
-            composed?.ReleaseFrames();
-            return (null, 0);
+            _composeSubmitGate.Release();
         }
+    }
 
-        return (composed, composeThreadId);
+    /// <summary>
+    /// 「本拍没合成」的唯一可见化出口（**同一条事实只在这里写一次**）：
+    /// <list type="bullet">
+    /// <item>落 <c>frame.pipeline.compose.abandoned</c>（逐票、与 <c>frame.pipeline.capture.abandoned</c> 同级），
+    /// 载荷带车道累计 Superseded/Dropped/Rejected —— 这就是 <c>BoundedWorkLane._superseded/_dropped</c> 的消费者。</item>
+    /// <item>把出口分账并入健康快照（<see cref="SurfaceFrameHealth.RecordComposeExit"/>）。</item>
+    /// </list>
+    /// </summary>
+    private void RecordComposeAbandoned(IWorkLane lane, WorkResult result, string windowId)
+    {
+        var snapshot = lane.Snapshot();
+        SurfaceFrameHealth.RecordComposeExit(result.Outcome, result.QueueMs);
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+            "frame.pipeline.compose.abandoned",
+            new
+            {
+                window = windowId,
+                outcome = result.Outcome.ToString(),
+                reason = result.Reason.ToCode(),
+                generation = result.Generation,
+                queueMs = (int)Math.Round(result.QueueMs),
+                runMs = (int)Math.Round(result.RunMs),
+                superseded = snapshot.Superseded,
+                dropped = snapshot.Dropped,
+                rejected = snapshot.Rejected,
+                error = result.Error ?? string.Empty,
+            });
     }
 
     /// <summary>预算超界：不产新帧（上一帧仍在屏上），显式记账并返回 Unchanged。</summary>
     /// <remarks>
-    /// 归因分两码（<c>码:相位</c>）：
+    /// 归因分两码（<c>码:相位</c>），**相位来自 <see cref="DeadlineScope.Phase"/> 而非常量**：
     /// <list type="bullet">
-    /// <item><c>deadline-exceeded:frame</c> —— 本拍真的超预算。</item>
-    /// <item><c>canceled:frame</c> —— 外部取消（换帧/关窗/让位）。**不得计入降级分子**：
+    /// <item><c>deadline-exceeded:gather</c> —— 聚拢相位超预算（死在这一段，合成一行没执行）。</item>
+    /// <item><c>deadline-exceeded:compose</c> —— 合成相位超预算（聚拢已过，是一帧画不出来）。</item>
+    /// <item><c>canceled:&lt;相位&gt;</c> —— 外部取消（换帧/关窗/让位）。**不得计入降级分子**：
     /// 它不表示帧源缺失，混入会让「帧不可用」的统计分母与分子同时失真。</item>
     /// </list>
+    /// 相位必须在码里：只有一个 <c>:frame</c> 时无法判定该修聚拢还是修合成（两个数量级的差异）。
     /// </remarks>
     private RefreshArtifact DeadlineUnchanged(DeadlineScope deadline)
     {

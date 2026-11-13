@@ -9,7 +9,7 @@ using Share.Conversation.Rendering.Surface;
 using TConfig;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 
 /// <summary>
 /// 光场通道泵（**进程内唯一生产者**）：低频调用 <c>Engine_SampleSurfaceLight</c>，

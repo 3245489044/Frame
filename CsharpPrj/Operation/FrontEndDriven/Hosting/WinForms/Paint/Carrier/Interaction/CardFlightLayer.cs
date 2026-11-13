@@ -10,11 +10,14 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
-using MathematicalAlgorithms.Lighting;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Geometry;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Interaction;
 
 /// <summary>
 /// 飞行层（引力驱动 UI 第三路）：把快照里**已经烘好的卡面位图**按坐标贴到窗口之上的自绘覆盖层。
@@ -491,11 +494,11 @@ internal sealed class CardFlightLayer
     /// </summary>
     private static Point FaceScreenLocation(Form form, Rectangle dipBounds, Size faceSize, int dpi)
     {
-        var widthPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Width, dpi)));
-        var heightPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Height, dpi)));
+        var widthPx = Math.Max(1, SurfaceLocMath.DipsToPixelsRound(dipBounds.Width, dpi));
+        var heightPx = Math.Max(1, SurfaceLocMath.DipsToPixelsRound(dipBounds.Height, dpi));
         var pad = SurfaceFaceGeometry.PadOfFace(faceSize, new Size(widthPx, heightPx));
-        var clientX = (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.X, dpi)) - pad.X;
-        var clientY = (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Y, dpi)) - pad.Y;
+        var clientX = SurfaceLocMath.DipsToPixelsRound(dipBounds.X, dpi) - pad.X;
+        var clientY = SurfaceLocMath.DipsToPixelsRound(dipBounds.Y, dpi) - pad.Y;
         return form.PointToScreen(new Point(clientX, clientY));
     }
 
@@ -503,14 +506,14 @@ internal sealed class CardFlightLayer
     private static Rectangle ToParentBounds(Form form, Control card, Rectangle dipBounds, int dpi)
     {
         var screen = form.PointToScreen(new Point(
-            (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.X, dpi)),
-            (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Y, dpi))));
+            SurfaceLocMath.DipsToPixelsRound(dipBounds.X, dpi),
+            SurfaceLocMath.DipsToPixelsRound(dipBounds.Y, dpi)));
         var origin = card.Parent is { } parent ? parent.PointToClient(screen) : screen;
         return new Rectangle(
             origin,
             new Size(
-                Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Width, dpi))),
-                Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Height, dpi)))));
+                Math.Max(1, SurfaceLocMath.DipsToPixelsRound(dipBounds.Width, dpi)),
+                Math.Max(1, SurfaceLocMath.DipsToPixelsRound(dipBounds.Height, dpi))));
     }
 
     // ── A·整卡内容捕获 ─────────────────────────────────────────────────────────
@@ -534,8 +537,8 @@ internal sealed class CardFlightLayer
             return false;
         }
 
-        var widthPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Width, dpi)));
-        var heightPx = Math.Max(1, (int)Math.Round(SurfaceGlassCompositionMath.ToBackdropPixels(dipBounds.Height, dpi)));
+        var widthPx = Math.Max(1, SurfaceLocMath.DipsToPixelsRound(dipBounds.Width, dpi));
+        var heightPx = Math.Max(1, SurfaceLocMath.DipsToPixelsRound(dipBounds.Height, dpi));
         var childRects = CollectVisibleChildRects(card, new Size(widthPx, heightPx));
 
         using var content = new Bitmap(widthPx, heightPx, PixelFormat.Format32bppPArgb);

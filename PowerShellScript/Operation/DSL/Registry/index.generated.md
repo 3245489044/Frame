@@ -437,12 +437,13 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（15 件）
+## Ui（17 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `SurfaceCacheLedger` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceCacheLedger.gate.psd1` |
 | `SurfaceCardFaceSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceCardFaceSingle.ps1` |
+| `SurfaceCarrierNeutral` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceCarrierNeutral.gate.psd1` |
 | `SurfaceDeclarationParity` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceDeclarationParity.ps1` |
 | `SurfaceFrameBudget` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceFrameBudget.gate.psd1` |
 | `SurfaceFrameSingleProducer` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceFrameSingleProducer.ps1` |
@@ -452,6 +453,7 @@
 | `SurfaceNoPerControlTimer` | full | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1` |
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |
 | `SurfaceRoleCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceRoleCoverage.ps1` |
+| `SurfaceSecondImplementation` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceSecondImplementation.gate.psd1` |
 | `SurfaceShadowSoft` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Spec\SurfaceShadowSoft.gate.psd1` |
 | `SurfaceSinglePlacement` | full | 0 | Presentation | Boundary | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSinglePlacement.ps1` |
 | `SurfaceSingleSource` | full | 0 | Presentation | SingleSource | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSingleSource.ps1` |

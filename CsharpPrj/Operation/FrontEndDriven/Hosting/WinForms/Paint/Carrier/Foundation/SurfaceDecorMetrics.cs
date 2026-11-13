@@ -5,7 +5,7 @@ using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Geometry;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 
 /// <summary>
 /// 装饰换算的定义域解析器（布局侧唯一取数入口；**类内不含第二份换算**）。

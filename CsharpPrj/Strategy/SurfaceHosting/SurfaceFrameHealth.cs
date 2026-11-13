@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Modules.Threading.Orchestration;
 
 namespace Strategy.SurfaceHosting;
 
@@ -23,8 +24,48 @@ public static class SurfaceFrameHealth
     private static Func<IReadOnlyDictionary<string, object?>>? _detail;
     private static int _detailRegistered;
 
+    // 合成未发生的分出口账（**唯一写入者** = SurfaceFrameRefreshRenderer 的 Compose 出口）。
+    // 存在理由：车道把票判成 Superseded/Dropped/Rejected/... 时渲染器原本直接 Unchanged 返回，
+    // 既不落日志也不计数 ⇒ 「一拍没合成」在健康面完全不可见（AX.NoSilentOutlet 的静默省略）。
+    private static long _composeSuperseded;
+    private static long _composeDropped;
+    private static long _composeRejected;
+    private static long _composeCanceled;
+    private static long _composeTimedOut;
+    private static long _composeFaulted;
+    private static long _composeQueueMicros = -1; // 最近一次未合成出口的排队等待（-1 = 尚未发生）
+
     /// <summary>累计合成帧数（每拍成功调用合成器即 +1，含内容未变化的拍）。crit:micro</summary>
     public static long ComposedFrames => Interlocked.Read(ref _composedFrames);
+
+    /// <summary>最近一次未合成出口的排队耗时（毫秒；-1 = 尚无未合成出口）。crit:micro</summary>
+    private static double LastComposeQueueMs
+        => Interlocked.Read(ref _composeQueueMicros) < 0
+            ? -1d
+            : Interlocked.Read(ref _composeQueueMicros) / 1000.0;
+
+    /// <summary>
+    /// 记一次「本拍未合成」的车道出口（**唯一写者**）。
+    /// <para>按 <see cref="WorkOutcome"/> 分账而不是只记一个总数：取代/丢弃/拒绝/取消/超时/故障的处置方向完全不同
+    /// （取代=有更新的票会跑；丢弃=队列策略；拒绝=准入/容量；取消=外部让位；超时=单个执行体太慢；故障=代码缺陷）。</para>
+    /// </summary>
+    /// <param name="outcome">车道结果分类。</param>
+    /// <param name="queueMs">该票在车道里的排队耗时（毫秒；未知传 0）。</param>
+    internal static void RecordComposeExit(WorkOutcome outcome, double queueMs)
+    {
+        switch (outcome)
+        {
+            case WorkOutcome.Superseded: Interlocked.Increment(ref _composeSuperseded); break;
+            case WorkOutcome.Dropped: Interlocked.Increment(ref _composeDropped); break;
+            case WorkOutcome.Rejected: Interlocked.Increment(ref _composeRejected); break;
+            case WorkOutcome.Cancelled: Interlocked.Increment(ref _composeCanceled); break;
+            case WorkOutcome.TimedOut: Interlocked.Increment(ref _composeTimedOut); break;
+            case WorkOutcome.Faulted: Interlocked.Increment(ref _composeFaulted); break;
+            default: return; // Completed 归 RecordComposed，不在此账
+        }
+
+        Interlocked.Exchange(ref _composeQueueMicros, (long)Math.Round(Math.Max(0d, queueMs) * 1000.0));
+    }
 
     /// <summary>当前已打开的帧会话视图键（null ⇒ 尚未打开）。</summary>
     public static string? SessionView => Volatile.Read(ref _sessionView);
@@ -32,6 +73,11 @@ public static class SurfaceFrameHealth
     /// <summary>最近一次不可用原因（会话打开后清空）。</summary>
     public static string? LastBlockedReason => Volatile.Read(ref _lastBlockedReason);
 
+    /// <summary>
+    /// 记一次「合成器确实成功返回」（**写入点在合成工作体内**，不是调用方等待处）。
+    /// <para>写在调用方会让「合成已完成但调用方已被取代/取消」的拍不计入，使本数在车道抖动时永远读 0；
+    /// 写在合成体内 ⇒ 本数是「合成本身发生过」的结构事实，与票是否被交付解耦。</para>
+    /// </summary>
     internal static void RecordComposed() => Interlocked.Increment(ref _composedFrames);
 
     internal static void RecordSessionOpen(string view)
@@ -73,6 +119,14 @@ public static class SurfaceFrameHealth
             ["composedFrames"] = ComposedFrames,
             ["sessionView"] = SessionView,
             ["lastBlockedReason"] = LastBlockedReason,
+            // 合成未发生的分出口账：0 才是「没发生」，非 0 即「本窗口确实被这条出口挡过」。
+            ["composeSuperseded"] = Interlocked.Read(ref _composeSuperseded),
+            ["composeDropped"] = Interlocked.Read(ref _composeDropped),
+            ["composeRejected"] = Interlocked.Read(ref _composeRejected),
+            ["composeCanceled"] = Interlocked.Read(ref _composeCanceled),
+            ["composeTimedOut"] = Interlocked.Read(ref _composeTimedOut),
+            ["composeFaulted"] = Interlocked.Read(ref _composeFaulted),
+            ["composeQueueMs"] = LastComposeQueueMs,
         };
 
         var detail = Volatile.Read(ref _detail);

@@ -5,6 +5,11 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+using FrontEndDriven.WinForms.Paint.Kernel;
+using FrontEndDriven.WinForms.Paint.Ports;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
@@ -13,7 +18,7 @@ using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Materials;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Appearance;
 
 /// <summary>
 /// 外观安装器（**宿主无关的唯一装配入口**）：吃表面声明 → 解析材质目录 + 全局回退材质 → 点亮 owner-draw。

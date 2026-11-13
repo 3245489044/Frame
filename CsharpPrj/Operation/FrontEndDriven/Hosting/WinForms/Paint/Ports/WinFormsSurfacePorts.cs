@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using System.Windows.Forms;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
@@ -11,7 +12,7 @@ using SurfacePaint.Contracts;
 using TConfig;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>WinForms 端口宿主（装配期设置一次；框架侧经端口读取）。</summary>
 internal static class WinFormsSurfacePorts

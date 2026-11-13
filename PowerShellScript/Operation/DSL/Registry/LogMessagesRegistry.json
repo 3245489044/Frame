@@ -149,6 +149,32 @@
       "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。2026-11-13：本键只报本拍成功值（不再读 renderer.LastCaptureWaitMs 复读上一拍），超时拍另开 abandoned 键，消除同一秒内「23ms 等待」与「500ms 超时」并存。"
     },
     {
+      "domain": "帧宿主就绪",
+      "channel": "msgId",
+      "msgId": "surface.frame.host_ready",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}",
+      "placeholders": ["messageLoop", "presentIntent", "presentModel", "tickMs", "uiThread", "window"],
+      "triggers": ["SurfaceRefreshHost.Ensure（每窗口首次就绪 1 条，_attachLogged 守卫；Payload 见 SurfaceRefreshHost.cs:668-678）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "presentIntent = 窗口申请的呈现路径（构造期定值），presentModel = 当前生效的像素所有者（由证据迁移）——两者正交，取值域均为 composed | legacy。缺这两个字段时只能靠 surface-volume:verified 反推窗口走哪条路径。"
+    },
+    {
+      "domain": "呈现模型迁移",
+      "channel": "msgId",
+      "msgId": "surface.frame.present_model",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
+      "placeholders": ["emptyPresents", "fromModel", "reason", "toModel", "window"],
+      "triggers": ["SurfaceRefreshHost.ReportPresentModel（每次模型迁移 1 条，不逐帧刷；Payload 见 SurfaceRefreshHost.cs:897-905）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "fromModel/toModel 取值域 composed | legacy；reason 取值域 compose-succeeded | compose-missing | ready-timeout | stall-timeout（SurfacePresentModelDecision.Code）；emptyPresents = 空呈现累计（SurfacePresentHost.EmptyPresents），用于区分「迁移了但没有一帧可呈现」。"
+    },
+    {
       "domain": "采集封送放弃",
       "channel": "msgId",
       "msgId": "frame.pipeline.capture.abandoned",
@@ -160,6 +186,19 @@
       "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（超时拍逐拍 1 条，不受窗口抑制；与 surface.capture.marshal_timeout 同一拍、同一 timeoutMs）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "与 frame.pipeline.capture.wait 按拍互斥：成功拍只出 wait，放弃拍只出 abandoned。waitMs = 本拍实际等到的时长（≈timeoutMs），streak = 本窗口连续超时拍数。"
+    },
+    {
+      "domain": "合成未执行（车道出口）",
+      "channel": "msgId",
+      "msgId": "frame.pipeline.compose.abandoned",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
+      "placeholders": ["dropped", "error", "generation", "outcome", "queueMs", "reason", "rejected", "runMs", "superseded", "window"],
+      "triggers": ["SurfaceFrameRefreshRenderer.RecordComposeAbandoned（Compose 车道每张未执行的票逐票 1 条，不受窗口抑制，与 frame.pipeline.capture.abandoned 同级可见）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "消灭「合成没发生却什么都不留」的静默出口：outcome 取 WorkOutcome（Superseded/Dropped/Rejected/Cancelled/TimedOut/Faulted），reason 取 WorkReasonCode.ToCode() 稳定文本，queueMs/runMs 为该票在车道里的排队与执行耗时；superseded/dropped/rejected 是车道累计读数（IWorkLane.Snapshot()，BoundedWorkLane 的 _superseded/_dropped 由此首次获得消费者）；error 写明具体判据（例如「陈旧票排队超新鲜期」与「队列满」都记 Dropped，靠本字段区分）。逐票不折叠：折叠会把「同一拍被反复顶掉」的数量藏起来，而这正是需要看见的量。"
     },
     {
       "domain": "日志闸窗口折叠",

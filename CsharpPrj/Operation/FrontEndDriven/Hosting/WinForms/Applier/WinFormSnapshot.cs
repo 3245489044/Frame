@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FrontEndDriven.WinForms.Paint;
+using FrontEndDriven.WinForms.Paint.Kernel;
 using ParameterResolver.Abstractions;
 using Share.Conversation.Rendering.Surface;
 

@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// WinForms 载体状态层（**唯一状态呈现写点**）：合并器输出 → 平台属性面通道。

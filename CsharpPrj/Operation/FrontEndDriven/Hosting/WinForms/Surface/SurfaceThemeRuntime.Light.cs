@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using FrontEndDriven.WinForms.Paint;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Compat;

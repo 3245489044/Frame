@@ -9,6 +9,7 @@ using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.WinForms.Paint;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using TConfig.ECS.Components;
 
 namespace FrontEndDriven.ControlRender.Layout;

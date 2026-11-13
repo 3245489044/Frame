@@ -2,7 +2,7 @@
 
 using System.Threading;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// <see cref="SkinDecorator"/> 的运行期可变状态（**实例载体**）。

@@ -351,13 +351,17 @@ public static partial class EngineSurfaceBridge
         }
         catch (Exception ex)
         {
+            // 此处只剩批级失败（items 段写入 / 协议整体不可解析等），逐卡异常已在 ParseBatchResponse 内就地归因。
             var reason = SurfaceReasonCode.Of(SurfaceReason.ResponseParseError) + ":" + ex.GetType().Name;
+            var failed = 0;
             for (var i = 0; i < count; i++)
             {
-                if (string.IsNullOrEmpty(reasons[start + i])) reasons[start + i] = reason;
+                if (!string.IsNullOrEmpty(reasons[start + i])) continue;
+                reasons[start + i] = reason;
+                failed++;
             }
 
-            Interlocked.Add(ref _batchCardFailures, count);
+            if (failed > 0) Interlocked.Add(ref _batchCardFailures, failed);
         }
         finally
         {
@@ -417,7 +421,20 @@ public static partial class EngineSurfaceBridge
         foreach (var card in cards.EnumerateArray())
         {
             if (index >= count) break;
-            ParseCard(card, requests[start + index], sections[index], frames, reasons, start + index, reports, index);
+            var cardIndex = start + index;
+            try
+            {
+                ParseCard(card, requests[start + index], sections[index], frames, reasons, cardIndex, reports, index);
+            }
+            catch (Exception ex)
+            {
+                // 逐卡异常边界（契约：失败按卡归因）：读回/解码一张卡抛异常（如 OpenExisting 的
+                // FileNotFoundException）只把该卡记失败，不得让整批其余卡被同一 reason 连坐。
+                // 该卡 frames 保持 null ⇒ 调用方按既有语义逐卡 CPU 回退。
+                reasons[cardIndex] = SurfaceReasonCode.Of(SurfaceReason.ResponseParseError) + ":" + ex.GetType().Name;
+                Interlocked.Increment(ref _batchCardFailures);
+            }
+
             index++;
         }
 

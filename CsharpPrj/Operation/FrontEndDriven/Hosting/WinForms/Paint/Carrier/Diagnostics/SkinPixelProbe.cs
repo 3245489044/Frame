@@ -1,6 +1,9 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -15,7 +18,7 @@ using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Diagnostics;
 
 /// <summary>
 /// 探针零样本的结构化原因码（**唯一失败分类**）。
@@ -525,14 +528,14 @@ public static class SkinPixelProbe
         if (!viewport.IsValid) return null;
 
         var slot = string.IsNullOrEmpty(material.Slot) ? "panel_surface" : material.Slot;
-        var scale = BorderUnits.BaseDpi / BorderUnits.NormalizeDpi(control.DeviceDpi);
+        var scale = SurfaceLocMath.DipsPerPixel(control.DeviceDpi);
         var card = new SurfaceCardGeometry(
             SurfaceAmbient.IdOf(control),
             new Rectangle(
                 0,
                 0,
-                Math.Max(1, (int)Math.Round(width * scale)),
-                Math.Max(1, (int)Math.Round(height * scale))),
+                Math.Max(1, SurfaceLocMath.PixelRound(width * scale)),
+                Math.Max(1, SurfaceLocMath.PixelRound(height * scale))),
             "control",
             string.IsNullOrWhiteSpace(control.Name) ? null : control.Name,
             DepthHint: 0,

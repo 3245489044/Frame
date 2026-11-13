@@ -2,7 +2,7 @@ using System;
 using System.Windows.Forms;
 using Share.Observe.Probing;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Diagnostics;
 
 /// <summary>
 /// 像素探针适配：把 <see cref="SkinActualReport"/> 转成统一探针观测与结论。

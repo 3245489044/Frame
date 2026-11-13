@@ -9,10 +9,11 @@ using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.ECS.Systems;
+using MathematicalAlgorithms.Surface;
 using TConfig.ECS;
 using TConfig.ECS.Components;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Interaction;
 
 /// <summary>
 /// 落位写回 ECS 布局真源（引力驱动 UI 第三路 · B）。
@@ -65,8 +66,6 @@ internal static class CardLayoutWriteback
             return false;
         }
 
-        var scale = dpi > 0 ? dpi / 96f : 1f;
-
         if (LayoutQuery.IsFixedPixels(entityManager, entity))
         {
             var pixel = entityManager.GetComponent<PixelLayoutComponent>(entity);
@@ -79,10 +78,10 @@ internal static class CardLayoutWriteback
             }
             else
             {
-                pixel.Left = (int)Math.Round(boundsPx.X / scale);
-                pixel.Top = (int)Math.Round(boundsPx.Y / scale);
-                pixel.Width = (int)Math.Round(boundsPx.Width / scale);
-                pixel.Height = (int)Math.Round(boundsPx.Height / scale);
+                pixel.Left = SurfaceLocMath.PixelsToDipsRound(boundsPx.X, dpi);
+                pixel.Top = SurfaceLocMath.PixelsToDipsRound(boundsPx.Y, dpi);
+                pixel.Width = SurfaceLocMath.PixelsToDipsRound(boundsPx.Width, dpi);
+                pixel.Height = SurfaceLocMath.PixelsToDipsRound(boundsPx.Height, dpi);
             }
 
             entityManager.AddOrSetComponent(entity, pixel);

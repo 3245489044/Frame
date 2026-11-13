@@ -1078,6 +1078,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
+    "frame.pipeline.compose.abandoned": {
+      "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
     "surface.log.suppressed": {
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
       "level": "Debug",
@@ -1094,7 +1099,12 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.host_ready": {
-      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}",
+      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.present_model": {
+      "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

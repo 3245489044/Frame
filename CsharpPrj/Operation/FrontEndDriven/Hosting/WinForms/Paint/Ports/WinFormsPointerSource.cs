@@ -1,16 +1,19 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Interaction;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using FrameworkAbstractions.Input;
+using MathematicalAlgorithms.Surface;
 using SurfacePaint.Contracts;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>
 /// WinForms 指针来源（<see cref="ISurfacePointerSource"/> 的唯一实现）：事件驱动，无定时轮询。
@@ -272,9 +275,8 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// </summary>
     private SurfacePointerState Sample(Form form, System.Drawing.Point client, bool inside)
     {
-        var dpi = form.DeviceDpi > 0 ? form.DeviceDpi : 96;
-        _x = client.X * 96f / dpi;
-        _y = client.Y * 96f / dpi;
+        _x = SurfaceLocMath.DipsOf(client.X, form.DeviceDpi);
+        _y = SurfaceLocMath.DipsOf(client.Y, form.DeviceDpi);
         _inside = inside;
         _stamp = Environment.TickCount64;
         _form = new WeakReference<Form>(form);

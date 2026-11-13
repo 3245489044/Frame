@@ -9,6 +9,8 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Kernel;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
@@ -23,7 +25,7 @@ using UiBackend;
 // 缺口判定的唯一实现已迁到 Materials；Compat 只留同名转发别名，此处显式取框架实现，避免两处同名歧义。
 using SurfaceMaterialGap = Share.SurfacePaint.Materials.SurfaceMaterialGap;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 皮肤装饰器·材质分部：材质解析（声明→族槽→目录→全局）、批次汇总、降级可见化与通道判定。

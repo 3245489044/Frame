@@ -3,7 +3,7 @@
 using System.Collections.Generic;
 using Share.Conversation.Rendering.Surface;
 
-namespace FrontEndDriven.WinForms.Paint
+namespace FrontEndDriven.WinForms.Paint.Kernel
 {
     /// <summary>
     /// 皮肤/表面子系统对「控件描述符」的唯一读取契约。

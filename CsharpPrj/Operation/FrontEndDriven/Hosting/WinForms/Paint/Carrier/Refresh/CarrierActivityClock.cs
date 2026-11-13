@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FrontEndDriven.Diagnostics;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 
 /// <summary>
 /// 载体活动期 16ms 时钟（**只在有拖拽或有飞行时运行**）。

@@ -311,12 +311,12 @@
         )
         # 装配根：每根恰 1 次 Publish（多份载荷须合成一份快照）。
         AssemblyRoots  = @(
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs'
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Appearance/SkinAppearanceInstaller.cs'
             'Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs'
         )
         # SkinDecorator.Enabled 的写入点白名单（取值由 HasPublishedSurfaces / 硬 false 决定）。
         EnabledWriteFiles = @(
-            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs'
+            'Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Appearance/SkinAppearanceInstaller.cs'
             'Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs'
         )
     }

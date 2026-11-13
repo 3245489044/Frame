@@ -5,10 +5,13 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Interaction;
 
 /// <summary>拖拽会话状态（Idle ↔ Dragging；取消与正常结束都回到 Idle）。</summary>
 internal enum CardDragState
@@ -319,8 +322,7 @@ internal sealed class CardDragSession
     /// <summary>控件客户区 → 窗口客户区 DIP 矩形（与 <c>SkinDecorator.CaptureWindow</c> 同一换算口径）。</summary>
     private static RectangleF ControlBoundsDip(Form form, Control control)
     {
-        var dpi = control.DeviceDpi > 0 ? control.DeviceDpi : 96;
-        var scale = 96f / dpi;
+        var scale = SurfaceLocMath.DipsPerPixel(control.DeviceDpi);
         var origin = form.PointToClient(control.PointToScreen(Point.Empty));
         return new RectangleF(
             origin.X * scale,

@@ -3,7 +3,7 @@
 using System.Windows.Forms;
 using Share.Conversation.Rendering.Surface;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 
 /// <summary>
 /// WinForms 控件类型 → 表面族键（唯一映射点）。

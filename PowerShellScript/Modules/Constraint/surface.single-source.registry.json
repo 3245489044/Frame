@@ -42,7 +42,7 @@
     "definitionFile": "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Materials/SurfaceMaterialCatalog.cs",
     "assemblyRoots": [
       {
-        "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs",
+        "file": "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Appearance/SkinAppearanceInstaller.cs",
         "expectedPublish": 1
       },
       {
@@ -51,7 +51,7 @@
       }
     ],
     "enabledWriteFiles": [
-      "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs",
+      "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Appearance/SkinAppearanceInstaller.cs",
       "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceRenderHost.cs"
     ]
   }

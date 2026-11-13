@@ -98,6 +98,15 @@
 
     RetiredPlaceholders = @(
         @{
+            MsgId               = 'surface.frame.host_ready'
+            RemovedPlaceholders = @()
+            AddedPlaceholders   = @('presentIntent', 'presentModel')
+            NewTemplate         = '[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}'
+            Reason              = '就绪行原本只报 window/tickMs/uiThread/messageLoop，「窗口申请的呈现路径」与「实际生效的像素所有者」这两个**正交**事实在日志面不可见，只能靠 surface-volume:verified 反推。发射点已同时补出 presentIntent/presentModel，模板必须同步带出，否则载荷被静默丢弃（检查7 正向：多传字段会被丢弃）。仅新增两个占位符，既有措辞与字段顺序未变，RemovedPlaceholders 为空。'
+            Evidence            = 'SurfaceRefreshHost.cs:668-678（Ensure 内的 host_ready 发射点：presentIntent = `host._composedIntent ? "composed" : "legacy"`，presentModel = `((SurfacePresentModel)Volatile.Read(ref host._presentModel)).ToString().ToLowerInvariant()`）；取值域均为 composed | legacy。'
+            Decided             = '2026-11-13'
+        },
+        @{
             MsgId              = 'EcsEventBus_Dispatch_output_appended'
             RemovedPlaceholders = @('appended')
             AddedPlaceholders   = @()

@@ -7,6 +7,17 @@ namespace Modules.Threading.Orchestration;
 /// <para>复用边界：预算判定对齐 <see cref="DeadlineScope"/>；worker 线程模型对齐
 /// <see cref="SingleWriterActor{TResource}"/>（专用后台线程，工作体以同步执行为主）；
 /// 不新建线程池、不接管消息泵。</para>
+/// <para><b>合并语义（同 <see cref="WorkTicket.CoalesceKey"/>）——执行中的票不受后续票影响</b>：</para>
+/// <list type="bullet">
+/// <item>排队中遇到同键更新代际 ⇒ 旧票被取代（<see cref="WorkOutcome.Superseded"/>），只做一次。</item>
+/// <item>正在执行的票已由 worker 在 <see cref="_sync"/> 内移出 <see cref="_queue"/>，
+/// 因此不再出现在取代扫描面内 —— 「执行中被新票顶掉」在结构上不可发生；新票只能入队等待。</item>
+/// <item>同键旧票执行完毕即把同键待执行票提到队首：新票是「合并等待」，不是排在别的键后面干等。</item>
+/// <item>排队超过 <see cref="WorkTicket.FreshnessDeadline"/> 且同键已有更新代际 ⇒ 出队时判
+/// <see cref="WorkOutcome.Dropped"/>（不执行早已过时的输入；最新票仍会执行，不饿死）。</item>
+/// </list>
+/// <para>以上四种出口都落 <see cref="WorkOutcome"/>，并在 <see cref="Snapshot"/> 的
+/// Superseded/Dropped/Rejected 上可读（调用方据此可见化，禁静默吞掉）。</para>
 /// </summary>
 public sealed class BoundedWorkLane : IWorkLane, IDisposable
 {
@@ -134,6 +145,9 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
                 _latest[ticket.CoalesceKey!] = ticket.Generation;
 
+                // 取代面**只有队列**：执行中的票在 worker 的 lock 内已移出 _queue（见 WorkerLoop），
+                // 所以这里任何一次命中的都是「尚未开始的排队票」。若把执行中的票也纳入取代面，
+                // 正在算的结果会被丢弃而调用方只看得到 Superseded —— 这正是「票永远被顶掉」的形态。
                 for (var node = _queue.First; node is not null; node = node.Next)
                 {
                     if (!string.Equals(node.Value.Ticket.CoalesceKey, ticket.CoalesceKey, StringComparison.Ordinal))
@@ -315,8 +329,51 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
             ReleaseSpace();
             if (item is null) continue;
 
+            // 出队即判新鲜度：同键已有更新代际且本票排队已超 FreshnessDeadline ⇒ 不执行过时输入。
+            // 判据只读结构事实（入队时刻 + 队列里的代际），不读执行者叙述；最新票不会被判掉（无更新代际即照常执行）。
+            if (TryDropStale(item, out var stale)) { item.Completion.TrySetResult(stale); continue; }
+
             Execute(item);
         }
+    }
+
+    /// <summary>
+    /// 陈旧票判定：<see cref="WorkTicket.FreshnessDeadline"/> 已过 ∧ 同键存在更高代际的排队票。
+    /// <para>命中 ⇒ 计入 <c>Dropped</c>（与队列挤掉的计数同一账），原因码沿用受控词
+    /// <see cref="WorkReasonCode.QueueEvicted"/>，message 里写清「陈旧」以便与队列满区分。</para>
+    /// </summary>
+    private bool TryDropStale(WorkItem item, out WorkResult result)
+    {
+        result = default;
+        if (item.Ticket.FreshnessDeadline is not { } freshness) return false;
+        if (string.IsNullOrEmpty(item.Ticket.CoalesceKey)) return false;
+
+        var queueMs = ElapsedMs(item.EnqueuedTimestamp);
+        if (queueMs <= freshness.TotalMilliseconds) return false;
+        if (!HasQueuedNewerGeneration(item.Ticket.CoalesceKey!, item.Ticket.Generation)) return false;
+
+        Interlocked.Increment(ref _dropped);
+        var error = $"陈旧票被丢弃（排队 {queueMs:F0}ms > 新鲜期 {freshness.TotalMilliseconds:F0}ms，且同键已有更新代际）";
+        RecordError($"{WorkReasonCode.QueueEvicted.ToCode()}: 陈旧票（排队 {queueMs:F0}ms > 新鲜期 {freshness.TotalMilliseconds:F0}ms）");
+        EmitTrace(item, WorkOutcome.Dropped, WorkReasonCode.QueueEvicted, error, queueMs, 0, Environment.CurrentManagedThreadId);
+        result = new WorkResult(
+            WorkOutcome.Dropped, item.Ticket.Generation, WorkReasonCode.QueueEvicted,
+            error, queueMs, 0, Environment.CurrentManagedThreadId);
+        return true;
+    }
+
+    /// <summary>同键是否还有更高代际在队列里（决定「陈旧票可丢」而不是「唯一票必须执行」）。</summary>
+    private bool HasQueuedNewerGeneration(string coalesceKey, long generation)
+    {
+        lock (_sync)
+        {
+            foreach (var node in _queue)
+            {
+                if (node.Ticket.CoalesceKey == coalesceKey && node.Ticket.Generation > generation) return true;
+            }
+        }
+
+        return false;
     }
 
     private void Execute(WorkItem item)
@@ -409,6 +466,30 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
             EmitTrace(item, outcome, reason, error, queueMs, runMs, threadId);
             item.Completion.TrySetResult(new WorkResult(outcome, item.Ticket.Generation, reason, error, queueMs, runMs, threadId));
+
+            // 同键旧票落地 ⇒ 同键待执行票提到队首：后到的新票是「合并等待」，不在别的键后面干等。
+            PromoteQueuedKeyHead(item.Ticket.CoalesceKey);
+        }
+    }
+
+    /// <summary>把同键待执行票提到队首（只影响排队顺序，不改变任何票的结果/计数）。</summary>
+    private void PromoteQueuedKeyHead(string? coalesceKey)
+    {
+        if (string.IsNullOrEmpty(coalesceKey)) return;
+
+        lock (_sync)
+        {
+            for (var node = _queue.First; node is not null; node = node.Next)
+            {
+                if (!string.Equals(node.Value.Ticket.CoalesceKey, coalesceKey, StringComparison.Ordinal)) continue;
+                if (!ReferenceEquals(node, _queue.First))
+                {
+                    _queue.Remove(node);
+                    _queue.AddFirst(node);
+                }
+
+                return;
+            }
         }
     }
 

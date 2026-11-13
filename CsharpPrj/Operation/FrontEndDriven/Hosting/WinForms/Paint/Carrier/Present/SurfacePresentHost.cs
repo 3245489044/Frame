@@ -1,6 +1,8 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -9,18 +11,21 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
+using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Hosting;
 using Share.SurfaceVolume;
 using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
 /// <summary>
 /// 整窗上屏阶段（**窗口像素唯一上屏点**）：一次合成 + 一次贴图，与控件数无关。
-/// <para>仅在构造期选择整窗合成（<see cref="SurfaceCompositionOptions.ComposedPresent"/>）的宿主上挂载；
-/// 默认路径仍由各控件 <see cref="SkinDecorator"/> 自绘贴图，两路径不共存于同一窗口。</para>
-/// <para>层级：窗体自身 Paint 先于子控件，故合成层在底；原生控件（属性通道）仍自绘于其上，与现状一致。</para>
+/// <para>仅在**申请**整窗合成的宿主上挂载（<see cref="SurfaceCompositionOptions.ComposedPresent"/>）；
+/// 但「挂上屏段」≠「接管自绘」：像素所有权由
+/// <see cref="Share.SurfacePaint.Hosting.SurfacePresentModelMachine"/> 按实拍证据迁移，
+/// 未成功合成过一帧时控件照旧自绘（本段只负责铺页底与试探合成）。</para>
+/// <para>层级：窗体自身 Paint 先于子控件，故合成层在底；原生控件（属性通道）仍自绘于其上。</para>
 /// </summary>
 internal static class SurfacePresentHost
 {
@@ -82,8 +87,23 @@ internal static class SurfacePresentHost
     internal static bool IsAttached(Form? form) => form is not null && Hooks.ContainsKey(form);
 
     private static void Present(Form form, PaintEventArgs e)
+        => PresentTo(form, e.Graphics, form.ClientSize);
+
+    /// <summary>
+    /// 上屏段的**唯一落笔体**（Paint 事件只做转发，像素判据用例调同一入口）。
+    /// <para>不变式：本方法返回后窗体客户区一定有不透明像素——有合成就贴整窗合成图，
+    /// 没有就铺页底色。<c>return</c> 前必须已经落过笔，否则窗体在 <c>AllPaintingInWmPaint</c> 下
+    /// 直接停在双缓冲初值（纯黑），这正是「合成没产出 ⇒ 整窗大面积纯黑」的结构成因。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="graphics">窗体绘制面（Paint 事件给出的 Graphics）。</param>
+    /// <param name="client">客户区像素尺寸。</param>
+    internal static void PresentTo(Form form, Graphics graphics, Size client)
     {
+        if (client.Width <= 0 || client.Height <= 0) return;
+
         // 窗口级背板采集会以 WM_PRINT 重入；此时留空（父级背景即「背后」），防递归。
+        // 这一条是**唯一**允许不落笔的出口：它不面向屏幕（采集读的是「背后」，铺页底会污染背板）。
         if (SurfaceWindowBackdropSource.IsCapturing)
         {
             Interlocked.Increment(ref _capturedSkips);
@@ -96,6 +116,8 @@ internal static class SurfacePresentHost
         {
             ReportNoHostOnce(form);
             Interlocked.Increment(ref _emptyPresents);
+            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            SurfaceRefreshHost.ObservePresent(form, composed: false);
             return;
         }
 
@@ -103,11 +125,12 @@ internal static class SurfacePresentHost
         if (snapshot is null || !snapshot.HasContent)
         {
             Interlocked.Increment(ref _emptyPresents);
+            // 合成缺失时页面底色必须有人铺：否则 owner-draw 控件被置为 Opaque 后
+            // 「不擦底 + 不自绘 + 无人贴图」三重真空 ⇒ 纯黑。页底不透明，黑在结构上不再可能。
+            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            SurfaceRefreshHost.ObservePresent(form, composed: false);
             return;
         }
-
-        var client = form.ClientSize;
-        if (client.Width <= 0 || client.Height <= 0) return;
 
         // 顺序**只在这里**执行一次：载体只提供「键 → 几何」查表（SkinDecorator.ComposedCardsByKey），
         // 排序真源是快照的 OrderedKeys（Depth → 面积↓ → Key，由 Composer 唯一产出）。
@@ -127,7 +150,7 @@ internal static class SurfacePresentHost
         }
 
         // 上屏：整窗一次贴图（唯一落笔点）。
-        e.Graphics.DrawImageUnscaled(target, 0, 0);
+        graphics.DrawImageUnscaled(target, 0, 0);
         Interlocked.Add(ref _orderedDraws, order.Ordered);
         Interlocked.Add(ref _unorderedDraws, order.Unordered);
         Interlocked.Increment(ref _presents);
@@ -135,6 +158,9 @@ internal static class SurfacePresentHost
         // 单帧单代：本拍所有像素只来自这一份快照（同一窗口不会半新半旧）。
         SurfaceRefreshHost.RecordPaintedGeneration(form, snapshot.Generation);
         SurfaceRefreshHost.ReleaseConsumed(form, snapshot);
+
+        // 证据面：只有「合成真的落笔并上屏」才允许呈现模型迁移到 composed。
+        SurfaceRefreshHost.ObservePresent(form, composed: true);
     }
 
     /// <summary>
@@ -196,7 +222,7 @@ internal static class SurfacePresentHost
         var table = hook.EvalTable;
         if (table is null) return;
 
-        var grid = new SurfaceEvalTileGrid(table, form.DeviceDpi / 96f);
+        var grid = new SurfaceEvalTileGrid(table, SurfaceLocMath.PixelsPerDip(form.DeviceDpi));
         if (grid.PixelWidth != client.Width || grid.PixelHeight != client.Height)
         {
             ReportEvalOnce(hook, "surface-eval-viewport-mismatch",
@@ -512,55 +538,5 @@ internal static class SurfacePresentHost
 
         /// <summary><see cref="Plan"/> 对应的内容代次（同代不重规划）。</summary>
         internal long PlanGeneration { get; set; } = -1;
-    }
-}
-
-/// <summary>
-/// 整窗合成前的**唯一排序执行点**：把「键 → 几何」按快照声明顺序排成落笔序列。
-/// <para>为什么必须有这一层：<see cref="SurfaceWindowComposition.Compose"/> 只按传入列表的先后落笔，
-/// 而载体侧的卡片表来自弱表/控件树（枚举序未定义）。声明顺序的唯一真源是
-/// <see cref="SurfaceFrameSnapshot.OrderedKeys"/>，因此排序只能发生在这里一次，
-/// 下游（合成器）继续不自算排序，载体侧也不再提供任何顺序（只给几何）。</para>
-/// <para>判据（可失败）：<see cref="Unordered"/> 必须为 0。它只在「载体有卡、声明表里没有该键」时增长，
-/// 也就是顺序出现第二根的唯一痕迹；把它计数而不是静默追加，是为了让「又绕回枚举序」可被读数抓到。</para>
-/// </summary>
-internal static class SurfacePresentOrder
-{
-    /// <summary>按声明顺序排好的落笔序列 + 两条判据计数。</summary>
-    /// <param name="Cards">落笔序列（声明序的子序列；声明表里没有的卡不进入）。</param>
-    /// <param name="Ordered">来自声明表的条目数。</param>
-    /// <param name="Unordered">不在声明表里的条目数（必须为 0）。</param>
-    internal readonly record struct Result(List<SurfaceComposedCard> Cards, int Ordered, int Unordered);
-
-    /// <summary>按 <see cref="SurfaceFrameSnapshot.OrderedKeys"/> 排序（每键只落一次）。</summary>
-    /// <param name="snapshot">窗口帧快照（提供声明顺序）。</param>
-    /// <param name="byKey">载体侧几何（键 → 合成输入；不含顺序）。</param>
-    internal static Result Of(
-        SurfaceFrameSnapshot snapshot, IReadOnlyDictionary<string, SurfaceComposedCard> byKey)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(byKey);
-
-        var keys = snapshot.OrderedKeys;
-        var cards = new List<SurfaceComposedCard>(Math.Min(keys.Count, byKey.Count));
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var ordered = 0;
-        for (var i = 0; i < keys.Count; i++)
-        {
-            var key = keys[i];
-            if (!seen.Add(key)) continue;
-            if (!byKey.TryGetValue(key, out var card)) continue;
-            cards.Add(card);
-            ordered++;
-        }
-
-        // 声明表外的键：计数但不落笔（落笔等于承认载体枚举序是第二套顺序真源）。
-        var unordered = 0;
-        foreach (var key in byKey.Keys)
-        {
-            if (!seen.Contains(key)) unordered++;
-        }
-
-        return new Result(cards, ordered, unordered);
     }
 }

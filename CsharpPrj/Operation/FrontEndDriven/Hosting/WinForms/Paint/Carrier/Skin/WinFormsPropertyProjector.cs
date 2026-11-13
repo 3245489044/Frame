@@ -5,11 +5,12 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 属性通道投影器（**唯一 Control.BackColor 写点**）：把已解析材质投到控件属性面。
@@ -153,8 +154,8 @@ public static class WinFormsPropertyProjector
         button.UseVisualStyleBackColor = false;
         WinFormsStateChannel.Bind(button, baseColor.ToArgb(), contrast.ToArgb());
 
-        var minHeight = (int)Math.Round(
-            BorderUnits.DipsToPixels(SurfaceButtonSpec.MinHeightDip, button.DeviceDpi));
+        var minHeight = SurfaceLocMath.DipsToPixelsRound(
+            SurfaceButtonSpec.MinHeightDip, button.DeviceDpi);
         if (button.MinimumSize.Height < minHeight)
             button.MinimumSize = new Size(button.MinimumSize.Width, minHeight);
     }
@@ -168,7 +169,7 @@ public static class WinFormsPropertyProjector
         var stroke = SurfaceMaterialFace.DeclaredStroke(material);
         if (stroke is null || !stroke.HasVisibleWidth) return SurfaceButtonSpec.BorderSize;
 
-        var pixels = (int)Math.Round(
+        var pixels = SurfaceLocMath.PixelRound(
             BorderUnits.DipsToPixels(stroke.Widths.Max, control.DeviceDpi), MidpointRounding.AwayFromZero);
         return Math.Max(pixels, SurfaceButtonSpec.BorderSize);
     }

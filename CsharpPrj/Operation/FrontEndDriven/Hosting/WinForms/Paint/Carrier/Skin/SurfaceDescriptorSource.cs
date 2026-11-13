@@ -3,8 +3,9 @@
 using System;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Kernel;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// A2：把 <see cref="SplitterPanel"/> 从“被实体查询过滤”补回描述符树。

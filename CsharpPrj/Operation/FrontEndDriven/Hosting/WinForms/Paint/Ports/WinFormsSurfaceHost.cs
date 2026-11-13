@@ -3,10 +3,12 @@
 using System;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>
 /// WinForms 宿主适配（<see cref="ISurfaceHost"/> 唯一实现）：视口/失效/属性面/双缓冲。

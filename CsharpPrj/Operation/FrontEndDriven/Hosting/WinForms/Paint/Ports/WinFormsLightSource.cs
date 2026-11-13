@@ -1,13 +1,15 @@
 #nullable enable
 
 using System;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using System.Windows.Forms;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>
 /// WinForms 运行时光来源（<see cref="ISurfaceLightSource"/> 唯一实现）：

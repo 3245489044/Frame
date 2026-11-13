@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Drawing;
+using FrontEndDriven.WinForms.Paint.Ports;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -11,7 +12,7 @@ using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint;
+namespace FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 
 /// <summary>
 /// 页面装饰层（WinForms 兼容门面）：实现单源 = <see cref="SurfaceAmbientScene"/>（Share.SurfacePaint）。

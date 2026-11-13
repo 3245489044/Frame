@@ -342,12 +342,9 @@ public static class SurfacePaintEngine
                     return true;
                 }
 
-                // 无快照来源（非窗口载体/宿主未注入）：按声明 alpha 近似，并显式记账，禁伪装真模糊。
-                var topAlpha = spec.Alpha;
-                var bottomAlpha = SurfaceLayerMath.BackdropBottomAlpha(topAlpha);
-                using var brush = new LinearGradientBrush(
-                    bounds, Color.FromArgb(topAlpha, Lighten(color, 0.28)), Color.FromArgb(bottomAlpha, color),
-                    LinearGradientMode.Vertical);
+                // 无快照来源（非窗口载体/宿主未注入）：只按**声明 alpha** 单值近似，并显式记账，禁伪装真模糊。
+                // 不再伪造「上亮下暗」的渐变 α：那是背板不透明度的第二真值，与声明值冲突。
+                using var brush = new SolidBrush(Color.FromArgb(spec.Alpha, color));
                 if (path is null) graphics.FillRectangle(brush, bounds);
                 else graphics.FillPath(brush, path);
                 skipped.Add("backdrop:emulated");
@@ -941,14 +938,6 @@ public static class SurfacePaintEngine
         if (radius <= 0) return 0f;
         return radius; // DIP；设备像素上限统一由 SkinGeometry 在换算后收敛（不在 DIP/px 混算）
     }
-
-    /// <summary>提亮（磨砂高光；amount 0..1）。公式单源 = <see cref="SurfaceLayerMath"/>。</summary>
-    private static Color Lighten(Color color, double amount)
-        => Color.FromArgb(
-            color.A,
-            SurfaceLayerMath.LightenChannel(color.R, amount),
-            SurfaceLayerMath.LightenChannel(color.G, amount),
-            SurfaceLayerMath.LightenChannel(color.B, amount));
 
     /// <summary>
     /// 材质底色（首个 fill/gradient 层的首个色）——**兼容保留**；属性通道请走

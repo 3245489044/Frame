@@ -17,7 +17,30 @@ public sealed record SurfaceIssue(string Code, string Detail);
 /// <param name="Z">叠放序。</param>
 /// <param name="Params">已解析参数。</param>
 public sealed record ResolvedLayer(
-    string Role, string Primitive, int Z, IReadOnlyDictionary<string, string> Params);
+    string Role, string Primitive, int Z, IReadOnlyDictionary<string, string> Params)
+{
+    /// <summary>
+    /// 体积列 <c>depth</c>（z 起点；单位 = 声明深度单位，不是 DIP）。
+    /// <c>null</c> = 未声明（Unknown）；<c>0</c> = 显式零起点薄片。缺省不补 0（禁把「未知」压平成「零」）。
+    /// </summary>
+    public float? Depth { get; init; }
+
+    /// <summary>
+    /// 体积列 <c>thickness</c>（占据长度；单位 = 声明深度单位）。
+    /// <c>null</c> = 未声明；<c>0</c> = 零厚度薄片（不产体积）；<c>&gt;0</c> = 介质体积。
+    /// </summary>
+    public float? Thickness { get; init; }
+}
+
+/// <summary>z 相交时的行为声明（<c>overlap</c> 列的受控词；缺声明 = <c>null</c>，不落缺省值）。</summary>
+public enum SurfaceOverlap
+{
+    /// <summary>层叠（相交时按叠放序盖住，顶层赢）。</summary>
+    Stack = 0,
+
+    /// <summary>穿透（相交时进入同一体积求值，共程段混合）。</summary>
+    Penetrate = 1,
+}
 
 /// <summary>已解析材质（容器级或部件级共用）。</summary>
 /// <param name="Slot">语义槽（panel_surface / bubble_surface / row_hover…）。</param>
@@ -40,6 +63,12 @@ public sealed record ResolvedMaterial(
 
     /// <summary>材质是否写了 <c>decor</c> 列（区分「声明为空」与「根本没声明」）。</summary>
     public bool DecorDeclared { get; init; }
+
+    /// <summary>
+    /// z 相交行为（<c>overlap</c> 列）：<c>null</c> = 未声明（Unknown），<see cref="SurfaceOverlap.Stack"/> = 显式声明层叠。
+    /// 两事实不可互相冒充：缺声明时下游必须自己显式选缺省，不许读成「声明过 stack」。
+    /// </summary>
+    public SurfaceOverlap? Overlap { get; init; }
 }
 
 /// <summary>已解析容器（结构 + 容器级外观）。</summary>

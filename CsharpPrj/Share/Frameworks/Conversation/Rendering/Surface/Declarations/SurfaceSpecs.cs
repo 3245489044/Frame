@@ -56,10 +56,23 @@ public sealed record SurfaceMappingSpec(
 /// <summary>一层图元（z 序由解析期排序）。</summary>
 /// <param name="Name">层名。</param>
 /// <param name="Primitive">图元（fill/gradient/stroke/shadow/backdrop/specular…）。</param>
-/// <param name="Z">叠放序。</param>
+/// <param name="Z">叠放序（同相位落笔序，无物理含义）。</param>
 /// <param name="Params">参数（value 可为 token 名，解析期换值）。</param>
 public sealed record SurfaceLayerSpec(
-    string Name, string Primitive, int Z, IReadOnlyDictionary<string, string> Params);
+    string Name, string Primitive, int Z, IReadOnlyDictionary<string, string> Params)
+{
+    /// <summary>
+    /// 该层在中性体积模型里的 z 起点（材质局部坐标，抽象深度单位）。空串 = **未声明**（Unknown），
+    /// 与 <c>"0"</c>（显式零厚度薄片的起点）是两个事实，禁按缺省补 0。
+    /// </summary>
+    public string Depth { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 该层占据的 z 长度。<see cref="Depth"/> 空串 = 未声明（Unknown）；<c>"0"</c> = 零厚度薄片（不参与体积求值，等价于现状）；
+    /// <c>&gt; 0</c> = 声明了介质体积。相交由区间求交推导，不在此声明。
+    /// </summary>
+    public string Thickness { get; init; } = string.Empty;
+}
 
 /// <summary>材质 = 层引用（角色 → 层名）+ fallback（载体做不到时的回退材质）。</summary>
 /// <param name="Name">材质名。</param>
@@ -76,6 +89,12 @@ public sealed record SurfaceMaterialSpec(
     /// <c>true</c> 且 <see cref="Decor"/> 为空 = 显式声明「本面不承接装饰」。
     /// </summary>
     public bool DecorDeclared { get; init; }
+
+    /// <summary>
+    /// z 相交时的行为枚举（<c>stack</c> / <c>penetrate</c>）。空串 = **未声明**（消费侧按缺省 <c>stack</c> 运行），
+    /// 与显式 <c>"stack"</c>（声明过「本材质层叠」）是两个事实，禁把缺省值写回本字段。
+    /// </summary>
+    public string Overlap { get; init; } = string.Empty;
 }
 
 /// <summary>外观档（Profile）：继承链 + 值覆盖 + 语义槽 → 材质映射。</summary>

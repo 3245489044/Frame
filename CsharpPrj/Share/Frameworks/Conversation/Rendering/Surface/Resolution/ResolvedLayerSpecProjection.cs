@@ -67,7 +67,12 @@ public static class ResolvedLayerSpecProjection
     /// <summary>层最小只读视图（搬运，不做语义解释）。</summary>
     /// <param name="layer">已解析层。</param>
     public static BorderLayerInput ToInput(ResolvedLayer layer)
-        => new(layer.Role, layer.Primitive, layer.Z, layer.Params);
+        => new(layer.Role, layer.Primitive, layer.Z, layer.Params)
+        {
+            // 体积列随行搬运（null = 未声明）：投影层不得再解析或补缺省，否则「未知」会在第二次读取时被压平。
+            Depth = layer.Depth,
+            Thickness = layer.Thickness,
+        };
 
     private static IReadOnlyList<SurfaceIssue> ToSurfaceIssues(IReadOnlyList<LayerIssue> issues)
     {

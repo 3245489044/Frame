@@ -601,6 +601,16 @@
         Note   = '表面程序结构闭合（surface-v1）：容器 view=owner / write 受控 / 映射存在 / 视图→容器闭合 / 无孤儿映射 / 外观闭合（层→图元、材质→层+fallback、Profile→材质、caps 三态、每图元有落地载体）；负对照删映射必红'
     }
 
+    SurfaceDeclarationParity = @{
+        Domain = 'Ui'
+        Family = 'Presentation'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '声明→产物对拍：appearance.ushar 的层 primitive/z/depth/thickness、材质 overlap、令牌 value/tiers 与 surface.generated.json 逐字相等；声明未写 ⇒ 产物不得有该键（禁缺省压平）、产物不得有声明外条目；负对照改档值/删体积键/改声明 z 必红'
+    }
+
     SurfaceFrameSingleProducer = @{
         Domain = 'Ui'
         Form   = 'SingleSource'

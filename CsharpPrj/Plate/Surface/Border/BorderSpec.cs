@@ -68,7 +68,20 @@ public sealed record BorderSheen(int Z, int Argb, string Mode, float Width, floa
 }
 
 /// <summary>模型输入：材质层的最小只读视图（Share 适配层只做搬运，不解释语义）。</summary>
-public sealed record BorderLayerInput(string Role, string Primitive, int Z, IReadOnlyDictionary<string, string> Params);
+public sealed record BorderLayerInput(string Role, string Primitive, int Z, IReadOnlyDictionary<string, string> Params)
+{
+    /// <summary>
+    /// 体积列 <c>depth</c>（该层在中性体积模型里的 z 起点，单位 = 声明深度单位，**不是 DIP**）。
+    /// <c>null</c> = 未声明（Unknown）；<c>0</c> = 显式声明的零起点薄片 —— 两个事实，禁互相补齐。
+    /// </summary>
+    public float? Depth { get; init; }
+
+    /// <summary>
+    /// 体积列 <c>thickness</c>（该层占据的长度，单位 = 声明深度单位）。
+    /// <c>null</c> = 未声明；<c>0</c> = 零厚度薄片（不产体积）；<c>&gt;0</c> = 介质体积。
+    /// </summary>
+    public float? Thickness { get; init; }
+}
 
 /// <summary>
 /// 边框单一模型（载体无关）：从现有材质层归一化而来，不拥有层、不替代 <c>ResolvedMaterial</c>。

@@ -253,7 +253,12 @@ public sealed class SurfaceProgramDeclaration
                         entry.Name,
                         Str(entry.Value, "primitive"),
                         Int(entry.Value, "z"),
-                        StrMap(entry.Value, "params"));
+                        StrMap(entry.Value, "params"))
+                    {
+                        // 体积列：产物缺该键 = 未声明（Unknown）；有键（含 "0"）= 已声明，逐字保留原值。
+                        Depth = Str(entry.Value, "depth"),
+                        Thickness = Str(entry.Value, "thickness"),
+                    };
                 }
             }
 
@@ -270,6 +275,8 @@ public sealed class SurfaceProgramDeclaration
                         DecorDeclared = entry.Value.TryGetProperty("decor_declared", out var declaredDecor)
                             ? declaredDecor.ValueKind == JsonValueKind.True
                             : Str(entry.Value, "decor").Length > 0,
+                        // 相交策略：产物缺该键 ⇒ 未声明（未知），不按缺省 stack 冒充「声明过 stack」。
+                        Overlap = Str(entry.Value, "overlap"),
                     };
                 }
             }

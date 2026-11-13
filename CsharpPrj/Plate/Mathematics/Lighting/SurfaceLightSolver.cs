@@ -83,12 +83,12 @@ public static class SurfaceLightSolver
             sun.Y + p.LocalDeviation * normal.Y,
             sun.Z + p.LocalDeviation * (normal.Z - 1f));
 
-        var clamped = Math.Clamp(density, 0f, 1f);
-        var transmission = Math.Clamp(0.55f + 0.45f * (1f - clamped), 0f, 1f);
         var tint = TintOf(p.TintArgb, p.TintTransfer, macroR, macroG, macroB);
+        // 单元透射率不再由密度反推：透射是 σ_t·厚度的导出量，唯一真值来自穿透内核；
+        // 本字段只作载体槽位，内核给出取值前按「不调制」= 1 填（下游 0 消费）。
         return new SurfaceLightCellSample(
             direction.X, direction.Y, direction.Z,
-            Math.Clamp(specular, 0f, 1f), transmission,
+            Math.Clamp(specular, 0f, 1f), 1f,
             PackArgb(255, tint.R, tint.G, tint.B));
     }
 

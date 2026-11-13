@@ -121,6 +121,18 @@ public sealed record ResolvedLayerSpec(
     /// <summary>本层解析期问题（无问题 = 空；载体按此判定「本层是否可落笔」）。</summary>
     public IReadOnlyList<LayerIssue> Issues { get; init; } = Array.Empty<LayerIssue>();
 
+    /// <summary>
+    /// 体积列 <c>depth</c>（z 起点；单位 = 声明深度单位，**不是 DIP**）。
+    /// <c>null</c> = 未声明（Unknown，与显式 <c>0</c> 是两个事实）：缺失不回落 0，读到 null 的消费方必须显式选择。
+    /// </summary>
+    public float? Depth { get; init; }
+
+    /// <summary>
+    /// 体积列 <c>thickness</c>（占据长度；单位 = 声明深度单位）。
+    /// <c>null</c> = 未声明；<c>0</c> = 零厚度薄片（不产体积）。缺省静默回落已在本链路移除。
+    /// </summary>
+    public float? Thickness { get; init; }
+
     /// <summary>spectral 高光的色相跨度（度；0 ⇒ 走普通边缘光）。两载体共用，禁各自定色。</summary>
     public float SpectralSpan { get; init; }
 
@@ -309,6 +321,9 @@ public sealed record ResolvedLayerSpec(
         {
             Issues = issues,
             SpectralSpan = spectralSpan,
+            // 体积列与层参数同源同一次成型：值已由上游按声明列定成可空（null = 未声明），此处只搬运，不再给缺省。
+            Depth = layer.Depth,
+            Thickness = layer.Thickness,
         };
     }
 

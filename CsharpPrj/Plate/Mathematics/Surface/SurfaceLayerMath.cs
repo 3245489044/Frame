@@ -82,10 +82,6 @@ public static class SurfaceLayerMath
     public static int RoundedNonNegative(float value)
         => (int)Math.Round(Math.Max(0, value));
 
-    /// <summary>backdrop 近似渐变的底端 alpha（顶端 × 0.24）。</summary>
-    public static int BackdropBottomAlpha(int topAlpha)
-        => (int)Math.Round(topAlpha * 0.24);
-
     /// <summary>内环填充的几何：环宽至少 1px，内盒宽高至少 0.5px，内半径扣掉环宽。</summary>
     public static SurfaceInnerRingGeometry InnerRing(
         float boundsX, float boundsY, float width, float height,

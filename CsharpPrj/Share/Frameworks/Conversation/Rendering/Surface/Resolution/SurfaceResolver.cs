@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using Modules.CapabilityResolution;
@@ -558,6 +559,8 @@ public static class SurfaceResolver
 
         var effectiveLayers = new List<Modules.CapabilityResolution.ResolvedLayer>(resolution.Layers.Count);
         var layers = new List<ResolvedLayer>(resolution.Layers.Count);
+        // 生效层栈来自哪张引用表（direct 或 fallback）：体积列必须与生效层栈同源，不能反读主材质。
+        var effectiveRefs = resolution.FallbackUsed is null ? material.Layers : fallbackRefs ?? material.Layers;
         foreach (var layer in resolution.Layers)
         {
             // 全透明层（#RRGGBB00）在解析期剔除，不进入渲染栈：它本来就不可见，
@@ -565,7 +568,12 @@ public static class SurfaceResolver
             // 「某档把 token 置为全透明」= 该档像素与没有此层时逐像素一致（深档等价判据）。
             if (IsInvisible(layer)) continue;
             effectiveLayers.Add(layer);
-            layers.Add(new ResolvedLayer(layer.Role, layer.Primitive, layer.Z, layer.Params));
+            layers.Add(new ResolvedLayer(layer.Role, layer.Primitive, layer.Z, layer.Params)
+            {
+                // 体积列：声明缺列 ⇒ null（Unknown），显式 "0" ⇒ 0。两者不互相冒充（禁「缺省即 0」压平）。
+                Depth = VolumeColumnOf(program, effectiveRefs, layer.Role, "depth", l => l.Depth, material.Name, issues),
+                Thickness = VolumeColumnOf(program, effectiveRefs, layer.Role, "thickness", l => l.Thickness, material.Name, issues),
+            });
         }
 
         // 等级裁决（单一入口）：实际层栈 + 降级事实 → 等级 + alpha 处理 + 原因码。
@@ -581,7 +589,14 @@ public static class SurfaceResolver
         }
 
         return new ResolvedMaterial(slot, materialId, resolution.FallbackUsed, layers, issues)
-            with { FallbackStep = decision.Step, Decoration = decoration, DecorDeclared = decorDeclared };
+            with
+            {
+                FallbackStep = decision.Step,
+                Decoration = decoration,
+                DecorDeclared = decorDeclared,
+                // 相交行为与装饰同源（生效材质）：未声明 ⇒ null，显式 stack ⇒ Stack，禁把缺省写回。
+                Overlap = OverlapOf(decorSource.Overlap, decorSource.Name, issues),
+            };
     }
 
     /// <summary>实心面图元（材质能否承载 alpha 的判据面；与 <see cref="SurfaceFallbackStepPolicy.HasSolidFace"/> 同口径）。</summary>
@@ -603,6 +618,61 @@ public static class SurfaceResolver
         foreach (var layerRef in material.Layers.Values) yield return layerRef;
         if (fallbackRefs is null) yield break;
         foreach (var layerRef in fallbackRefs.Values) yield return layerRef;
+    }
+
+    /// <summary>
+    /// 层体积列的唯一读取点（角色 → 生效引用表的层名 → 声明列原文 → 可空浮点）。
+    /// <para>缺列 = <c>null</c>（Unknown），显式 <c>"0"</c> = <c>0</c>（NotApplicable）——两者是两个事实；
+    /// 非法值产材质级 <c>&lt;column&gt;-invalid</c> 并同样返回 <c>null</c>（不静默取 0）。</para>
+    /// <para>单位 = 声明深度单位（<c>appearance.ushar</c> 的中性体积坐标系），不是 DIP：本层不做任何 cm/DIP 桥换算。</para>
+    /// </summary>
+    /// <param name="program">表面程序（声明列来源）。</param>
+    /// <param name="refs">生效层引用表（角色 → 层名；direct 或 fallback）。</param>
+    /// <param name="role">层角色。</param>
+    /// <param name="column">列名（<c>depth</c> / <c>thickness</c>；仅用于问题码定位）。</param>
+    /// <param name="read">列取值器。</param>
+    /// <param name="materialName">材质名（问题定位前缀）。</param>
+    /// <param name="issues">材质级问题登记。</param>
+    private static float? VolumeColumnOf(
+        SurfaceProgramDeclaration program,
+        IReadOnlyDictionary<string, string> refs,
+        string role,
+        string column,
+        Func<SurfaceLayerSpec, string> read,
+        string materialName,
+        List<SurfaceIssue> issues)
+    {
+        if (!refs.TryGetValue(role, out var layerName)) return null;
+        if (!program.Layers.TryGetValue(layerName, out var layer)) return null;
+
+        var raw = read(layer);
+        if (raw.Length == 0) return null;
+        if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            && float.IsFinite(value))
+        {
+            return value;
+        }
+
+        issues.Add(new SurfaceIssue(column + "-invalid", materialName + ":" + layerName + "=" + raw));
+        return null;
+    }
+
+    /// <summary>
+    /// 相交行为列的唯一解析点（<c>stack</c> / <c>penetrate</c>）。
+    /// <para>缺列 ⇒ <c>null</c>（Unknown，下游自选缺省）；未知词 ⇒ <c>overlap-unknown</c> 记账并同样返回 <c>null</c>，
+    /// 禁静默落成 <see cref="SurfaceOverlap.Stack"/>（那会把「没声明」伪装成「声明过层叠」）。</para>
+    /// </summary>
+    /// <param name="raw">列原文。</param>
+    /// <param name="materialName">材质名（问题定位）。</param>
+    /// <param name="issues">材质级问题登记。</param>
+    private static SurfaceOverlap? OverlapOf(string raw, string materialName, List<SurfaceIssue> issues)
+    {
+        if (raw.Length == 0) return null;
+        if (string.Equals(raw, "stack", StringComparison.Ordinal)) return SurfaceOverlap.Stack;
+        if (string.Equals(raw, "penetrate", StringComparison.Ordinal)) return SurfaceOverlap.Penetrate;
+
+        issues.Add(new SurfaceIssue("overlap-unknown", materialName + ":" + raw));
+        return null;
     }
 
     /// <summary>

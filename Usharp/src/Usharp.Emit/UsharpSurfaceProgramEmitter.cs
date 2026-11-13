@@ -64,6 +64,10 @@ public static class UsharpSurfaceProgramEmitter
     public static readonly IReadOnlySet<string> MappingKinds =
         new HashSet<string>(new[] { "container", "item", "cell" }, StringComparer.Ordinal);
 
+    /// <summary>相交策略受控词（材质 <c>overlap</c> 列）。缺键 = 未声明 ⇒ 消费侧按 <c>stack</c> 运行（现状语义）。</summary>
+    public static readonly IReadOnlySet<string> OverlapModes =
+        new HashSet<string>(new[] { "stack", "penetrate" }, StringComparer.Ordinal);
+
     /// <summary>发射（结构不闭合 ⇒ 不产出 + 诊断）。</summary>
     /// <param name="compilation">声明编译结果。</param>
     /// <param name="tokens">token/皮肤表（null ⇒ 不做值替换，与历史产物等价）。</param>
@@ -209,19 +213,35 @@ public static class UsharpSurfaceProgramEmitter
             else if (record.RecordId.StartsWith(LayerPrefix, StringComparison.Ordinal))
             {
                 var name = UsharpRecordJson.Str(record.Body, "name", record.RecordId[LayerPrefix.Length..]);
-                layers[name] = new JsonObject
+                var layer = new JsonObject
                 {
                     ["name"] = name,
                     ["primitive"] = UsharpRecordJson.Str(record.Body, "primitive", string.Empty),
                     // z 发数字：读取侧按 JSON 数字解析层序，发字符串会让所有层 z 退化为 0（描边被填充覆盖）。
                     ["z"] = LayerZ(record.Body, diagnostics, file, name),
-                    ["params"] = Nested(record.Body, "params"),
                 };
+                // 体积列：显式声明才发（未声明 = Unknown），显式 0 = 零厚度薄片（NotApplicable）。
+                // 两者在产物里必须是不同事实，禁补默认值把「没写」压平成 0。
+                LayerVolume(layer, record.Body, diagnostics, file, name);
+                layer["params"] = Nested(record.Body, "params");
+                layers[name] = layer;
             }
             else if (record.RecordId.StartsWith(MaterialPrefix, StringComparison.Ordinal))
             {
                 var name = UsharpRecordJson.Str(record.Body, "name", record.RecordId[MaterialPrefix.Length..]);
-                materials[name] = new JsonObject
+                // 相交策略：**显式声明才发**（缺键 = 未声明 ⇒ 消费侧按缺省 stack 运行，与显式 stack 是两个事实）。
+                var overlap = string.Empty;
+                if (UsharpRecordJson.Has(record.Body, "overlap"))
+                {
+                    overlap = UsharpRecordJson.Str(record.Body, "overlap", string.Empty).Trim();
+                    if (!OverlapModes.Contains(overlap))
+                    {
+                        diagnostics.Add(Error(file, $"材质 '{name}' 的 overlap 非法：'{overlap}'（须 ∈ {{stack,penetrate}}）"));
+                        continue;
+                    }
+                }
+
+                var material = new JsonObject
                 {
                     ["name"] = name,
                     ["fallback"] = UsharpRecordJson.Str(record.Body, "fallback", string.Empty),
@@ -230,8 +250,10 @@ public static class UsharpSurfaceProgramEmitter
                     // 该区别是 decorUndeclared 非空即红的判据，必须在产物里保真。
                     ["decor"] = UsharpRecordJson.Str(record.Body, "decor", string.Empty),
                     ["decor_declared"] = UsharpRecordJson.Has(record.Body, "decor"),
-                    ["layers"] = Nested(record.Body, "layers"),
                 };
+                if (overlap.Length > 0) material["overlap"] = overlap;
+                material["layers"] = Nested(record.Body, "layers");
+                materials[name] = material;
             }
             else if (record.RecordId.StartsWith(ProfilePrefix, StringComparison.Ordinal))
             {
@@ -506,6 +528,9 @@ public static class UsharpSurfaceProgramEmitter
     private static readonly HashSet<string> ColorPrimitives =
         new(StringComparer.Ordinal) { "fill", "gradient", "stroke", "shadow", "innerShadow", "backdrop", "specular" };
 
+    /// <summary>体积列（层表新增两列的唯一读写口径）。</summary>
+    private static readonly string[] VolumeColumns = { "depth", "thickness" };
+
     /// <summary>层参数换字面值 + 色值落地校验 + 「令牌 → 档位 → 值」产出（两档同键两值）。</summary>
     private static void ApplyTokens(
         JsonObject layers,
@@ -652,5 +677,28 @@ public static class UsharpSurfaceProgramEmitter
 
         diagnostics.Add(Error(file, $"层 '{name}' 的 z 非法：{raw}（须整数）"));
         return JsonValue.Create(0)!;
+    }
+
+    /// <summary>
+    /// 层体积列（<c>depth</c> / <c>thickness</c>）：**显式声明才发**。
+    /// <para>未声明 = Unknown（该层是否参与体积求值未知）；显式 0 = 零厚度薄片（NotApplicable，与现状逐像素等价）。
+    /// 两者必须是产物里的两个不同事实，故不补缺省值。取值原样发字符串：深度是抽象单位，转 double 会引入格式漂移。</para>
+    /// </summary>
+    private static void LayerVolume(
+        JsonObject layer, UsharpRecord record, List<UsharpDiagnostic> diagnostics, string file, string name)
+    {
+        foreach (var column in VolumeColumns)
+        {
+            if (!UsharpRecordJson.Has(record, column)) continue;
+
+            var raw = UsharpRecordJson.Str(record, column, string.Empty).Trim();
+            if (!decimal.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value < 0)
+            {
+                diagnostics.Add(Error(file, $"层 '{name}' 的 {column} 非法：'{raw}'（须非负十进制）"));
+                continue;
+            }
+
+            layer[column] = raw;
+        }
     }
 }

@@ -1,5 +1,7 @@
 #nullable enable
 
+using System;
+
 namespace MathematicalAlgorithms.Lighting;
 
 /// <summary>
@@ -16,16 +18,65 @@ public static class SurfaceGlassCompositionMath
     public const float DispersionPixelScale = 9f;
 
     /// <summary>
-    /// 玻璃基底的最大输出不透明度。
-    /// <para>必须严格小于 1：玻璃是**叠加层**，下层填充与描边要能透出；等于 1 会整块覆盖下层。</para>
+    /// 卡内内容压到玻璃基底上的**内容混合权重**（不是背景透过率）。
+    /// <para>着色器用法：<c>lerp(glass, under, ContentMixWeight · under.a)</c>，只决定「卡内 Underlay 内容盖过玻璃多少」；
+    /// 背景透过率 <c>T</c> 是导出量（σ_t·厚度，见穿透内核），不得由本常量兼任——两者混为一谈会让「调透」
+    /// 同时把内容一起变淡，信息量单调下降。</para>
     /// </summary>
-    public const float TransmissionAlpha = 0.78f;
+    public const float ContentMixWeight = 0.78f;
 
     /// <summary>边缘倒角宽度相对圆角半径的比例（决定折射/色散的作用带宽度）。</summary>
     public const float BevelRadiusRatio = 0.35f;
 
     /// <summary>倒角最小宽度（像素）：小圆角也要有可见的边缘带。</summary>
     public const float MinBevelPixels = 8f;
+
+    /// <summary>
+    /// 绘制项 <c>Flags</c> 的「介质已声明」位（低字节 0..2 仍是 <c>SurfaceDrawFlags</c>；位 3 留空）。
+    /// <para>它是**事实位**而不是哨兵：把「无介质」与「T=0 的全挡介质」分开，禁止用 255/0 之类的值域巧合压平。</para>
+    /// </summary>
+    public const uint MediumDeclaredFlag = 8u;
+
+    /// <summary>透射率在 <c>Flags</c> 中的位偏移（高字节；低字节留给标志位）。</summary>
+    public const int TransmissionShift = 8;
+
+    /// <summary>
+    /// 介质透射率 → 出口不透明度（唯一关系：<c>α = 1 − T</c>）。着色器同式镜像，禁第二处换算。
+    /// </summary>
+    /// <param name="transmittance">透射率（非有限值按 1 处理 ⇒ 不吸收）。</param>
+    public static float OpacityFromTransmittance(float transmittance)
+    {
+        var t = float.IsFinite(transmittance) ? Math.Clamp(transmittance, 0f, 1f) : 1f;
+        return 1f - t;
+    }
+
+    /// <summary>透射率 → 8 位定点（唯一量化口；四舍五入）。</summary>
+    /// <param name="transmittance">透射率（非有限值按 1 处理）。</param>
+    public static int QuantizeTransmission(float transmittance)
+    {
+        var t = float.IsFinite(transmittance) ? Math.Clamp(transmittance, 0f, 1f) : 1f;
+        return (int)Math.Round(t * 255f, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>8 位定点 → 透射率（唯一反量化口；越界夹取）。</summary>
+    /// <param name="quantized">8 位定点（0..255）。</param>
+    public static float DequantizeTransmission(int quantized)
+        => Math.Clamp(quantized, 0, 255) / 255f;
+
+    /// <summary>
+    /// 把「介质已声明 + 透射率」编进 <c>Flags</c>（唯一编码点；着色器按同一位移/位解码）。
+    /// </summary>
+    /// <param name="flags">原始标志位（低字节，原样保留）。</param>
+    /// <param name="mediumDeclared">是否声明了介质体积。</param>
+    /// <param name="transmittance">透射率（仅 <paramref name="mediumDeclared"/> 为真时编码）。</param>
+    public static uint PackTransmission(uint flags, bool mediumDeclared, float transmittance)
+    {
+        var low = flags & 0xFFu;
+        if (!mediumDeclared) return low;
+
+        var quantized = QuantizeTransmission(transmittance) & 0xFF;
+        return low | MediumDeclaredFlag | ((uint)quantized << TransmissionShift);
+    }
 
     /// <summary>
     /// 把背景纹理原点换算成**卡片相对**原点（DIP）。

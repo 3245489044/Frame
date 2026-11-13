@@ -160,6 +160,7 @@
     <Mod_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\</Mod_Share_Observe_Probing>
     <Mod_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\</Mod_Share_ContextGeometry>
     <Mod_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\</Mod_Share_PortContext>
+    <Mod_Share_SurfaceVolume>$(CsharpPrjDir)Share\Frameworks\SurfaceVolume\</Mod_Share_SurfaceVolume>
     <Mod_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\</Mod_Diagnostics>
     <Mod_GraphFramework>$(CsharpPrjDir)Share\Frameworks\GraphFramework\</Mod_GraphFramework>
     <Mod_LayoutAnalysis>$(CsharpPrjDir)Share\Frameworks\LayoutAnalysis\</Mod_LayoutAnalysis>
@@ -319,6 +320,7 @@
     <Proj_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\Share.Observe.Probing.csproj</Proj_Share_Observe_Probing>
     <Proj_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\Share.ContextGeometry.csproj</Proj_Share_ContextGeometry>
     <Proj_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\Share.PortContext.csproj</Proj_Share_PortContext>
+    <Proj_Share_SurfaceVolume>$(CsharpPrjDir)Share\Frameworks\SurfaceVolume\Share.SurfaceVolume.csproj</Proj_Share_SurfaceVolume>
     <Proj_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\Diagnostics.csproj</Proj_Diagnostics>
     <Proj_GraphFramework>$(CsharpPrjDir)Share\Frameworks\GraphFramework\GraphFramework.csproj</Proj_GraphFramework>
     <Proj_LayoutAnalysis>$(CsharpPrjDir)Share\Frameworks\LayoutAnalysis\LayoutAnalysis.csproj</Proj_LayoutAnalysis>

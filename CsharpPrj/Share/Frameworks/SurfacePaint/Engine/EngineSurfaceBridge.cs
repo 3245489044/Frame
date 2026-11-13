@@ -26,7 +26,17 @@ public sealed record EngineSurfaceRequest(
     SurfaceFrameLightData Light,
     IReadOnlyList<SurfaceDrawItem> Items,
     UiBackend.SurfaceTextureFrame? Backdrop = null,
-    UiBackend.SurfaceFrameBudget? Budget = null);
+    UiBackend.SurfaceFrameBudget? Budget = null)
+{
+    /// <summary>
+    /// 旁带体积（进程内装配面；<c>null</c> = 本帧不带体积带，旧语义逐位不变；
+    /// <b>空集 ≠ null</b>：空集表示「有开关、合法为 0 条」，带必须写出 count=0，供读侧区分「没写」与「没有体积」）。
+    /// <para>体积**不**进 56B item：走独立共享段（见 <c>EngineSurfaceBridge.Volumes.cs</c>）。
+    /// 生产者（声明/合成侧）负责给出 DIP 域的值与 sRGB8 介质色；本属性参与
+    /// <see cref="EngineSurfaceBridge.FrameTokenOf"/> ⇒ 体积变化必然换帧，不会命中旧像素。</para>
+    /// </summary>
+    internal IReadOnlyList<EngineSurfaceVolume>? Volumes { get; init; }
+}
 
 /// <summary>整帧光照参数（与引擎契约同序）。</summary>
 public readonly record struct SurfaceFrameLightData(
@@ -89,7 +99,12 @@ public static partial class EngineSurfaceBridge
 {
     private static int _sequence;
 
-    static EngineSurfaceBridge() => SurfaceFrameContract.Validate();
+    static EngineSurfaceBridge()
+    {
+        SurfaceFrameContract.Validate();
+        // 旁带体积带的布局断言与绘制项分开：两条线各自的漂移必须各自 fail-fast。
+        SurfaceVolumeBandContract.Validate();
+    }
 
     /// <summary>渲染一帧；端口缺失/失败 ⇒ null（调用方必须可见降级）。</summary>
     public static EngineSurfaceFrame? TryRender(
@@ -125,10 +140,21 @@ public static partial class EngineSurfaceBridge
         // 每次调用重置线程暂存：失败路径没有帧对象可挂，降级只能经此交给组合器。
         // 上一批若没人取走，重置会把它折成一条 loss 记录（见 ResetPendingDegradations），不静默蒸发。
         ResetPendingDegradations();
+        var volumeCount = request.Volumes?.Count ?? 0;
+        if (volumeCount > SurfaceVolumeBandContract.MaxVolumes)
+        {
+            reason = "volume-band-overflow";
+            return null;
+        }
+
         var token = FrameTokenOf(request, items);
+        var frameSequence = NextFrameSequence();
+
         SharedSection? itemsSection = null;
         SharedSection? frameSection = null;
+        SharedSection? volumeSection = null;
         MemoryMappedFile? oneShotItems = null;
+        MemoryMappedFile? oneShotVolumes = null;
         MemoryMappedFile? textureMapping = null;
         try
         {
@@ -136,10 +162,12 @@ public static partial class EngineSurfaceBridge
             // items 段按条目数、输出帧段按 (w,h,单卡槽位)。池命中 ⇒ 只重写内容，不再每卡 CreateNew。
             // “零新建”的前提：每帧卡数、每卡尺寸、每卡条目总数都不变；任一项变化各触发一次新建。
             var itemsShm = string.Empty;
-            if (items.Count > 0)
+            // 有体积时即使 0 条目也要发 items 段：体积带靠 items 头的帧序号证明「同帧」，
+            // 没有这一段就没有可比的序号，读侧只能整帧拒绝。
+            if (items.Count > 0 || request.Volumes is not null)
             {
                 itemsSection = AcquireItemsSection(items.Count);
-                if (itemsSection is not null && TryWriteSingleItems(itemsSection, items, out _))
+                if (itemsSection is not null && TryWriteSingleItems(itemsSection, items, frameSequence, out _))
                 {
                     itemsShm = itemsSection.Name;
                 }
@@ -152,7 +180,37 @@ public static partial class EngineSurfaceBridge
                         itemsSection = null;
                     }
 
-                    oneShotItems = WriteItems(items, out itemsShm);
+                    oneShotItems = WriteItems(items, frameSequence, out itemsShm);
+                }
+            }
+
+            // 体积带：与 items 同一帧序号；写不出来就整帧失败（禁把有体积的帧当无体积画）。
+            var volumeShm = string.Empty;
+            ulong volumeBandToken = 0UL;
+            if (request.Volumes is not null)
+            {
+                volumeSection = AcquireVolumeSection(volumeCount);
+                if (volumeSection is null
+                    || !TryWriteVolumeBand(volumeSection, request.Volumes!, frameSequence, out volumeBandToken))
+                {
+                    if (volumeSection is not null)
+                    {
+                        ReleaseSection(_volumeSections, volumeCount, volumeSection);
+                        volumeSection = null;
+                    }
+
+                    oneShotVolumes = WriteVolumeBandOneShot(
+                        request.Volumes!, frameSequence, out volumeShm, out volumeBandToken);
+                }
+                else
+                {
+                    volumeShm = volumeSection.Name;
+                }
+
+                if (string.IsNullOrEmpty(volumeShm))
+                {
+                    reason = "volume-band-unwritable";
+                    return null;
                 }
             }
 
@@ -162,7 +220,8 @@ public static partial class EngineSurfaceBridge
             frameSection = AcquireFrameSection(
                 request.Width, request.Height, SingleFrameSlot, out var outputShm);
             var json = BuildRequest(
-                request, token, itemsShm, items.Count, textureShm, textureWidth, textureHeight, outputShm);
+                request, token, itemsShm, items.Count, textureShm, textureWidth, textureHeight, outputShm,
+                volumeShm, volumeCount, frameSequence, volumeBandToken);
             string? response;
             try
             {
@@ -236,6 +295,11 @@ public static partial class EngineSurfaceBridge
         {
             // 段必须活到端口调用返回（引擎按名字打开）；一次性的（池不可用）在这里释放。
             if (itemsSection is not null) ReleaseSection(_itemsSections, items.Count, itemsSection);
+            if (volumeSection is not null)
+            {
+                ReleaseSection(_volumeSections, volumeCount, volumeSection);
+            }
+
             if (frameSection is not null)
             {
                 ReleaseSection(
@@ -244,6 +308,7 @@ public static partial class EngineSurfaceBridge
             }
 
             oneShotItems?.Dispose();
+            oneShotVolumes?.Dispose();
             textureMapping?.Dispose();
         }
     }
@@ -258,8 +323,11 @@ public static partial class EngineSurfaceBridge
     /// </summary>
     public static string FrameTokenOf(EngineSurfaceRequest request, IReadOnlyList<SurfaceDrawItem> items)
     {
-        // 头 68 字节 + 每项 60 字节（15 个 int）；小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
-        var size = 68 + items.Count * 60;
+        var volumes = request.Volumes;
+        var volumeCount = volumes?.Count ?? 0;
+        // 头 68 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
+        // 小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
+        var size = 68 + items.Count * 60 + 4 + volumeCount * 48;
         Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : new byte[size];
         var offset = 0;
 
@@ -295,6 +363,27 @@ public static partial class EngineSurfaceBridge
             WriteInt(buffer, ref offset, Quantize(item.Param1, 1000f));
             WriteInt(buffer, ref offset, Quantize(item.Param2, 1000f));
             WriteInt(buffer, ref offset, Quantize(item.Param3, 1000f));
+        }
+
+        // 体积进键：同一批 item 换体积（厚度/光学/区间）必须换帧，否则会复用旧体积的像素。
+        WriteInt(buffer, ref offset, volumeCount);
+        if (volumes is not null)
+        {
+            foreach (var volume in volumes)
+            {
+                WriteInt(buffer, ref offset, volume.ItemIndex);
+                WriteInt(buffer, ref offset, Quantize(volume.MinXDip, 10f));
+                WriteInt(buffer, ref offset, Quantize(volume.MinYDip, 10f));
+                WriteInt(buffer, ref offset, Quantize(volume.MaxXDip, 10f));
+                WriteInt(buffer, ref offset, Quantize(volume.MaxYDip, 10f));
+                WriteInt(buffer, ref offset, Quantize(volume.NearDepthDip, 100f));
+                WriteInt(buffer, ref offset, Quantize(volume.FarDepthDip, 100f));
+                WriteInt(buffer, ref offset, Quantize(volume.ThicknessDip, 100f));
+                WriteInt(buffer, ref offset, Quantize(volume.CornerRadiusDip, 100f));
+                WriteInt(buffer, ref offset, Quantize(volume.SigmaPerDip, 1000f));
+                WriteInt(buffer, ref offset, Quantize(volume.Ior, 1000f));
+                WriteInt(buffer, ref offset, volume.TintArgb);
+            }
         }
 
         return SurfaceFrameContract.Fingerprint(buffer.Slice(0, offset));
@@ -334,7 +423,8 @@ public static partial class EngineSurfaceBridge
 
     private static string BuildRequest(
         EngineSurfaceRequest request, string token, string itemsShm, int itemCount,
-        string textureShm, int textureWidth, int textureHeight, string outputShm)
+        string textureShm, int textureWidth, int textureHeight, string outputShm,
+        string volumeShm, int volumeCount, ulong frameSequence, ulong volumeBandToken)
     {
         var light = request.Light;
         var builder = new StringBuilder(512);
@@ -354,6 +444,7 @@ public static partial class EngineSurfaceBridge
         }
 
         AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
+        AppendVolumeBandField(builder, volumeShm, volumeCount, frameSequence, volumeBandToken, string.Empty);
         AppendBudgetField(builder, request.Budget);
         AppendLightField(builder, light);
         builder.Append('}');
@@ -429,7 +520,8 @@ public static partial class EngineSurfaceBridge
         builder.Append('}');
     }
 
-    private static MemoryMappedFile WriteItems(IReadOnlyList<SurfaceDrawItem> items, out string name)
+    private static MemoryMappedFile WriteItems(
+        IReadOnlyList<SurfaceDrawItem> items, ulong frameSequence, out string name)
     {
         name = SurfaceFrameContract.DrawShmPrefix + Environment.ProcessId + "_"
                + System.Threading.Interlocked.Increment(ref _sequence);
@@ -444,6 +536,8 @@ public static partial class EngineSurfaceBridge
                 ItemSize = SurfaceFrameContract.ItemSize,
                 Count = items.Count,
                 Dpi = 96,
+                // 帧序号：体积带靠它与本段同帧（读侧比对 header.TokenA 与 band.FrameSequence）。
+                TokenA = frameSequence,
             };
             view.Write(0, ref header);
             if (items.Count > 0)

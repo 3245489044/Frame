@@ -15,6 +15,10 @@ using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Cpu;
 using Share.SurfacePaint.Engine;
+using Share.SurfaceVolume;
+using Share.SurfaceVolume.Assembly;
+using Share.SurfaceVolume.Eval;
+using VolumeModel = Share.SurfaceVolume.Model.SurfaceVolume;
 using Share.SurfacePaint.Geometry;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -209,6 +213,78 @@ public sealed class SurfaceFrameComposer
         _backends = backends;
     }
 
+    /// <summary>
+    /// 整窗体积并集 → 求值表发布（唯一发布点；空并集也发布为 null 表，禁沿用上一代）。
+    /// <para>σ 系数取声明 k（1/DIP）、入射正弦 0（屏面正视）、单带（多带预算门未接线）。</para>
+    /// <para><b>不复静默</b>：要产体积却拿不到能收体积的帧源 = 配置自相矛盾，必须落一条降级（码
+    /// <c>volume-frame-source-missing</c>）；只有 <c>ProduceVolumes=false</c>（并集为 null）才是「本帧不产」。</para>
+    /// </summary>
+    /// <param name="union">整窗体积并集（null = 本帧不产体积，非错误）。</param>
+    /// <param name="protectedRegions">继承卡矩形（求值端不得覆写的区域；null = 本帧不产体积）。</param>
+    /// <param name="facts">帧事实（取声明光学）。</param>
+    /// <param name="viewport">视口（DIP 换算与表尺寸）。</param>
+    /// <param name="degradations">本帧降级清单（可见性唯一出口；本方法只追加，不清空）。</param>
+    private static void PublishVolumeTable(
+        List<VolumeModel>? union,
+        List<SurfaceVolumeProtectedRegion>? protectedRegions,
+        SurfaceRenderFacts facts,
+        SurfaceViewport viewport,
+        List<SurfaceDegradation> degradations)
+    {
+        // 开关关着 ⇒ 本帧不产体积（不是矛盾）。此时也不推进代次，行为与接线前逐位一致。
+        if (union is null) return;
+
+        if (SurfaceCompositionRoot.Ports.FrameSource is not SurfaceVolumeEvalFrameSource source)
+        {
+            // 只有「本帧该求值」的档位才需要一个收表方：PageField 档无人读表，纯旁带配置（WriteSideband）合法，
+            // 此时不发布也不报。BakedFaces/Composite 档在 Configure 期已强制要求 FrameSource 非空，
+            // 走到这里 = 注入的是别的实现（类型不符）——必须可见，不许静默空转。
+            if (SurfaceCompositionRoot.Mode.ScreenEvalTier != SurfaceEvalDepthTier.PageField)
+            {
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.VolumeFrameSourceMissing,
+                    SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Frame,
+                    detail: "produce-volumes-without-frame-source"));
+            }
+
+            return;
+        }
+
+        var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
+        var widthDip = (int)MathF.Round(viewport.Width / scale);
+        var heightDip = (int)MathF.Round(viewport.Height / scale);
+        if (widthDip <= 0 || heightDip <= 0) return;
+
+        // 交叠是**风险**而非已发生：D≥2 tile 一覆写就会抹掉继承面。在这里先落一条可定位的码（逐继承卡一条），
+        // 求值端再用同一份保护集拒绝该 tile（ProtectedRegionsOf）。
+        if (protectedRegions is { Count: > 0 })
+        {
+            foreach (var region in protectedRegions)
+            {
+                var hits = 0;
+                foreach (var volume in union)
+                {
+                    if (volume.IsIdentity) continue;
+                    if (region.Intersects(volume)) hits++;
+                }
+
+                if (hits == 0) continue;
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.InheritedFaceUnderVolume,
+                    SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Card,
+                    subject: region.Subject,
+                    detail: hits.ToString(CultureInfo.InvariantCulture)));
+            }
+        }
+
+        var parameters = new SurfaceEvalParameters(
+            0f, facts.Glass.Spec.Optics.BlurPerDepth ?? 0f, 1);
+        // 空并集也发布：本代「不走体积路径」必须显式落成 null 表（不是沿用上一代）。
+        source.Publish(union.ToArray(), widthDip, heightDip, parameters, protectedRegions);
+    }
+
     /// <summary>组合一帧（可在后台线程执行；不触碰 Control）。</summary>
     /// <param name="input">窗口级输入（由 UI 线程采集）。</param>
     /// <param name="gather">本轮聚拢事实。</param>
@@ -338,6 +414,13 @@ public sealed class SurfaceFrameComposer
         var renderableCards = 0;
         var cardFaceFallbacks = 0;
         var loopStartedMs = 0d;
+        // 整窗体积并集（FaceId = 本帧可产体积卡的稠密下标：同代唯一、与卡一一对应）。
+        var volumeUnion = SurfaceCompositionRoot.Mode.ProduceVolumes ? new List<VolumeModel>() : null;
+        var volumeFaceId = 0;
+        // 受保护区域（继承卡矩形）：继承卡不产体积，D≥2 覆写会把它的已烘面抹掉——必须随代次发布给求值端。
+        var volumeProtected = SurfaceCompositionRoot.Mode.ProduceVolumes
+            ? new List<SurfaceVolumeProtectedRegion>()
+            : null;
         try
         {
             loopStartedMs = composeClock.Elapsed.TotalMilliseconds;
@@ -362,10 +445,20 @@ public sealed class SurfaceFrameComposer
                     if (entry.Inherits)
                     {
                         faces[card.Key] = SurfaceCardFace.Inherit(card, entry);
-                        // 继承卡也进整帧指纹：遮挡关系改变像素，但无材质/光/裁片。
+                        var inheritedBounds = FaceBoundsDipOf(card, null, input.Viewport);
+                        // 继承卡也要进整帧指纹：遮挡关系改变像素，但无材质/光/裁片。
                         pixelInputs.Add(FaceFingerprint(
                             card, entry, null, null, false,
-                            FaceBoundsDipOf(card, null, input.Viewport), input.Backdrop, layered));
+                            inheritedBounds, input.Backdrop, layered));
+                        // 像素来自父卡已烘面：登记为受保护区域，求值端据此拒绝与它相交的 D≥2 tile。
+                        volumeProtected?.Add(new SurfaceVolumeProtectedRegion
+                        {
+                            MinXDip = inheritedBounds.Left,
+                            MinYDip = inheritedBounds.Top,
+                            MaxXDip = inheritedBounds.Right,
+                            MaxYDip = inheritedBounds.Bottom,
+                            Subject = card.Key,
+                        });
                         continue;
                     }
 
@@ -392,6 +485,14 @@ public sealed class SurfaceFrameComposer
                     var request = new SurfaceBackendRequest(
                         card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
                         lease?.Frame ?? input.Backdrop, input.WindowId);
+
+                    // 整窗表候选：与旁带同源装配（同一 Collect、同一「声明 → 体积」口径）。
+                    // FaceId 由本处按卡赋稠密号；旁带不承载该字段（旁带内用 ItemIndex），两边不是同一个号。
+                    if (volumeUnion is not null)
+                    {
+                        volumeUnion.AddRange(
+                            SurfaceEngineVolumes.Collect(request, material, volumeFaceId++).Volumes);
+                    }
                     // 本卡**实际**采样的 backdrop（引擎用请求里的，CPU 回退可能换成窗口背景）。
                     var usedBackdrop = request.Backdrop;
                     var pointerTouched = PointerTouchesCard(card, material, gather, input.Viewport);
@@ -594,6 +695,9 @@ public sealed class SurfaceFrameComposer
         {
             composite?.Dispose();
         }
+
+        // 整窗体积并集 → 建表并发布（唯一发布点；表内 VolumeId = 全序下标）。
+        PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
 
         var generation = Interlocked.Increment(ref _generation);
         var fingerprintStarted = composeClock.Elapsed.TotalMilliseconds;

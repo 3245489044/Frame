@@ -183,6 +183,7 @@
     "Share.Observe.Probing": "Share\\Frameworks\\Observe.Probing\\Share.Observe.Probing.csproj",
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
+    "Share.SurfaceVolume": "Share\\Frameworks\\SurfaceVolume\\Share.SurfaceVolume.csproj",
 
     "Diagnostics": "Share\\Frameworks\\Diagnostics\\Diagnostics.csproj",
     "GraphFramework": "Share\\Frameworks\\GraphFramework\\GraphFramework.csproj",

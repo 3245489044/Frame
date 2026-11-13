@@ -1227,6 +1227,20 @@
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
     {
+      "domain": "背板采样证据",
+      "batch": "2026-11-13 表面三维体积接线（组合根与呈现）",
+      "channel": "msgId",
+      "msgId": "surface.backdrop.sample",
+      "owner": "Operation/FrontEndDriven（表面呈现）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[表面] 背板采样证据 — window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
+      "placeholders": ["backdropAgeMs", "backdropEmulated", "backdropSampled", "backdropSource", "backdropVersion", "window"],
+      "triggers": ["SurfaceRefreshHost.Capture（每次采集封送后同拍发射；与 surface.capture.marshal 分离）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "判据 D：背面层是否真采样、来源、版本与年龄。surface.capture.marshal 只讲采集与封送，不承载背板语义。"
+    },
+    {
       "domain": "输出端口",
       "batch": "HEAD 既有（2026-11-13 诊断装配与日志模板批次补登记）",
       "channel": "msgId",

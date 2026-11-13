@@ -38,6 +38,8 @@
     <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
     <!-- ★ 上行端口上下文内核（Share.PortContext）：容器-成员上下文唯一装配器/空因码/键轴/三出口同形，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_PortContext)" />
+    <!-- ★ 屏幕空间体积表模型（Share.SurfaceVolume）：DIP 体积字段 / tile 16×16 索引 / z 事件表 / 可见性归属纯函数；零依赖（厚度场公式经端口注入，真源在内核） -->
+    <ProjectReference Include="$(Proj_Share_SurfaceVolume)" />
     <!-- ★ HierarchySupport 叶工程已整项目并入 Strategy\Observability（命名空间 Share.HierarchySupport 保留，源文件随迁）；本聚合不再承载该子项 -->
     <ProjectReference Include="$(Proj_Diagnostics)" />
     <ProjectReference Include="$(Proj_FrameworkAbstractions)" />

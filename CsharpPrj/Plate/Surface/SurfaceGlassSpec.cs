@@ -70,6 +70,14 @@ public sealed record SurfaceGlassSpec(
     public bool SupportsBlur => Tier >= GlassTier.T0 && BlurSigma > 0f;
 
     /// <summary>
+    /// 体积光学声明值（τ/吸收色/Ior/随深度模糊/板厚；未声明字段为 <c>null</c>）。
+    /// <para>与选层结论独立：即便本卡未达玻璃层，声明过的体积光学仍是事实，故各返回路径都带上它。
+    /// σ 不在这里换算 —— 唯一换算入口是 <c>GameEditor.Surface.SurfaceGlassContract.SigmaPerDepthUnit</c>
+    /// （Frame 不可反向引用引擎程序集，禁写第二份公式）。</para>
+    /// </summary>
+    public SurfaceGlassOptics Optics { get; init; } = SurfaceGlassOptics.None;
+
+    /// <summary>
     /// 选层（唯一入口）：tier = min(声明, 合成上限, 背景源上限, 预算上限)；低于 T0 ⇒ 显式降级。
     /// </summary>
     /// <param name="composition">宿主合成能力。</param>
@@ -98,15 +106,16 @@ public sealed record SurfaceGlassSpec(
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look)
     {
+        var table = look ?? SurfaceGlassLookTable.Empty;
         if (composition is null)
         {
-            return Opaque with { Reason = "composition-missing" };
+            return Opaque with { Reason = "composition-missing", Optics = table.Optics };
         }
 
         if (declared is null)
         {
             // Unknown ≠ NotApplicable：材质未声明层级不得用 T0 兜底（E-12）。
-            return Opaque with { Reason = "glass-undeclared" };
+            return Opaque with { Reason = "glass-undeclared", Optics = table.Optics };
         }
 
         var source = backdrop ?? SurfaceBackdropFrame.Unavailable;
@@ -121,13 +130,13 @@ public sealed record SurfaceGlassSpec(
             return Opaque with
             {
                 Reason = "tier-unavailable:" + Value(composition.Reason) + "/" + Value(source.Reason),
+                Optics = table.Optics,
             };
         }
 
-        var table = look ?? SurfaceGlassLookTable.Empty;
         if (!table.TryGet(tier, out var layer))
         {
-            return Opaque with { Reason = "glass-look-undeclared:" + tier };
+            return Opaque with { Reason = "glass-look-undeclared:" + tier, Optics = table.Optics };
         }
 
         var reason = tier < declaredTier ? "tier-clamped" : string.Empty;
@@ -148,7 +157,11 @@ public sealed record SurfaceGlassSpec(
             layer.FresnelStrength,
             table.TintArgb,
             SurfaceGlassFallback.Opaque,
-            reason);
+            reason)
+        {
+            // 体积光学随选层结论下发（声明值原样；未声明字段保持 null）。
+            Optics = table.Optics,
+        };
     }
 
     private static string Value(string? text) => string.IsNullOrWhiteSpace(text) ? "-" : text;

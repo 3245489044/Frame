@@ -32,7 +32,12 @@ public static class BorderSpecProjection
         for (var index = 0; index < material.Layers.Count; index++)
         {
             var layer = material.Layers[index];
-            inputs[index] = new BorderLayerInput(layer.Role, layer.Primitive, layer.Z, layer.Params);
+            inputs[index] = new BorderLayerInput(layer.Role, layer.Primitive, layer.Z, layer.Params)
+            {
+                // 同一次搬运携带全部层事实（边框归一化不读体积列，但不得在适配处悄悄丢掉它们）。
+                Depth = layer.Depth,
+                Thickness = layer.Thickness,
+            };
         }
 
         var spec = BorderSpec.FromLayers(inputs, out var borderIssues);

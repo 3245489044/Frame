@@ -1033,6 +1033,11 @@
       "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
+    "surface.backdrop.sample": {
+      "template": "[表面] 背板采样证据 — window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.backdrop.layer": {
       "template": "[表面] 分层背板裁片 — depth={depth}, lowerNonEmpty={lowerNonEmpty}, degraded={degraded}, version={version}, card={card}, crop={crop}, lower={lower}, window={window}",
       "level": "Debug",

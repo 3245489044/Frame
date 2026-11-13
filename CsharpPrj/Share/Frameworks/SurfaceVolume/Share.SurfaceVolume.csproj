@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>屏幕空间体积表（SurfaceVolume）</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>屏幕空间体积表的模型层：DIP 域体积字段、16×16 DIP tile 求值索引、tile 级 z 事件表，以及可见性归属的三条纯函数（贡献者/序/共程段）。零像素求值、零渲染、零 ProjectReference。</ModuleRule_Description>
+    <ModuleRule_Keywords>体积表;屏幕空间;tile索引;z事件;共程段;穿透模型</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="零 ProjectReference：只允许 BCL；禁引用 GameEditor.VirtualMatrix（Frame 不得反向引用内核）" />
+    <ModuleRule_Rule Include="厚度场公式 t(u)=2√(r²−(r−u)²) 的真源是内核 RoundedEdgeThickness；本工程只声明注入端口，禁复制第二份公式" />
+    <ModuleRule_Rule Include="本工程无像素求值/无渲染/无 IO/无时钟：只产出数据与判定，求值由整屏求值器消费" />
+    <ModuleRule_Rule Include="单位域显式：几何/厚度/深度 DIP，消光 1/DIP，折射率无量纲，tint 线性光；禁隐式换算" />
+    <ModuleRule_Rule Include="tile 是求值遍历序的唯一空间划分；chunk 只作增量粒度，禁作遍历序" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Share.SurfaceVolume</RootNamespace>
+    <AssemblyName>Share.SurfaceVolume</AssemblyName>
+    <Description>屏幕空间体积表模型 — 体积字段/tile 索引/z 事件表/可见性归属纯函数（无求值无渲染）</Description>
+  </PropertyGroup>
+
+</Project>

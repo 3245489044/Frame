@@ -101,6 +101,20 @@ public enum SurfaceReason
     /// <summary>分层裁片/建累加器抛异常（退回窗口级背景）。</summary>
     LayeredBackdropException,
 
+    // ---- 体积链（产/发布/求值接线） ----
+
+    /// <summary>
+    /// 组合根要求产体积（<c>ProduceVolumes</c>），但没有能接收体积表的帧源（缺失或实现类型不符）。
+    /// <para>这是配置自相矛盾：产了没人读。不许静默跳过发布（否则代次恒 0、像素永远停在已烘面且无任何记录）。</para>
+    /// </summary>
+    VolumeFrameSourceMissing,
+
+    /// <summary>
+    /// 继承卡矩形与穿透体积矩形相交：该区域一旦按 D≥2 求值，继承卡的已烘面会被整块覆写抹掉。
+    /// <para>求值端必须拒绝与其相交的 D≥2 tile（保留已烘像素），不得静默覆写。</para>
+    /// </summary>
+    InheritedFaceUnderVolume,
+
     // ---- 事实层（玻璃/光/背景/阶段所有权） ----
 
     /// <summary>组合能力不支持任何玻璃层。</summary>
@@ -241,6 +255,8 @@ public static class SurfaceReasonCode
         SurfaceReason.LayeredBackdropHole => "layered-backdrop-hole",
         SurfaceReason.LayeredBackdropDegraded => "layered-backdrop-degraded",
         SurfaceReason.LayeredBackdropException => "layered-backdrop-exception",
+        SurfaceReason.VolumeFrameSourceMissing => "volume-frame-source-missing",
+        SurfaceReason.InheritedFaceUnderVolume => "inherited-face-under-volume",
         SurfaceReason.GlassUnsupported => "glass-unsupported",
         SurfaceReason.GlassUndeclared => "glass-undeclared",
         SurfaceReason.GlassLookUndeclared => "glass-look-undeclared",

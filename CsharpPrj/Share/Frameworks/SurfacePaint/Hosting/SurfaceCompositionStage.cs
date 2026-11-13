@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using Share.SurfacePaint.Geometry;
+using Share.SurfaceVolume;
 
 namespace Share.SurfacePaint.Hosting;
 
@@ -30,9 +31,10 @@ public enum SurfaceCompositionStage
 }
 
 /// <summary>
-/// 合成期构造参数（**构造期定值，无运行时开关**）。
+/// 合成期构造参数（**只是组合根的只读视图，不是开关**）。
 /// <para><see cref="ComposedPresent"/> = true 时窗口走「整窗合成 + 单次上屏」；
 /// false（默认）保留逐控件自绘贴图路径。两路径不得在同一宿主生命周期内切换。</para>
+/// <para>唯一决策源是 <see cref="SurfaceCompositionRoot"/>：本类型不再读环境变量，也不得被别的线当作第二处开关。</para>
 /// </summary>
 public sealed record SurfaceCompositionOptions(bool ComposedPresent)
 {
@@ -40,10 +42,9 @@ public sealed record SurfaceCompositionOptions(bool ComposedPresent)
     public static readonly SurfaceCompositionOptions Legacy = new(false);
 
     /// <summary>
-    /// 进程级默认值：只在宿主构造时读一次环境变量 <c>SURFACE_COMPOSED_PRESENT=1</c> 才选整窗合成。
+    /// 当前组合根派生值（每次读取都看 <see cref="SurfaceCompositionRoot.Mode"/>，不做进程级缓存）。
     /// </summary>
-    public static SurfaceCompositionOptions Default { get; } = new(string.Equals(
-        Environment.GetEnvironmentVariable("SURFACE_COMPOSED_PRESENT"), "1", StringComparison.Ordinal));
+    public static SurfaceCompositionOptions Default => new(SurfaceCompositionRoot.Mode.ComposedPresent);
 }
 
 /// <summary>

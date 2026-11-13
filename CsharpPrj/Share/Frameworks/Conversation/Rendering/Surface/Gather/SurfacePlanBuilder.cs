@@ -168,8 +168,6 @@ public static class SurfacePlanBuilder
             }
         }
 
-        if (layers.Count == 0) return SurfaceGlassLookTable.Empty;
-
         var tintArgb = 0;
         if (declaration.Tokens.TryGetValue("glass_tint", out var tint)
             && TryDefault(tint, out var text)
@@ -178,7 +176,49 @@ public static class SurfacePlanBuilder
             tintArgb = argb;
         }
 
-        return new SurfaceGlassLookTable(layers, tintArgb);
+        // 体积光学与档位形态独立（缺 tier 声明也可能声明了 τ/Ior/吸收色）：两者都无才是「未装配」。
+        var optics = OpticsOf(declaration);
+        if (layers.Count == 0 && optics == SurfaceGlassOptics.None) return SurfaceGlassLookTable.Empty;
+
+        return new SurfaceGlassLookTable(layers, tintArgb, optics);
+    }
+
+    /// <summary>
+    /// 体积光学声明值（<c>glass_transmittance / glass_absorb_color / glass_ior / glass_blur_per_depth / glass_thickness</c>）。
+    /// <para>缺令牌 ⇒ 该字段 <c>null</c>（Unknown），**不补缺省**（0 与「没声明」是两个事实）。
+    /// 值域夹取与 τ→σ 换算都不在这里做：权威登记表与唯一换算入口是
+    /// <c>GameEditor.Surface.SurfaceGlassContract</c> 的 <c>OpticalParams</c> / <c>ClampOptical</c> / <c>SigmaPerDepthUnit</c>；
+    /// Frame 侧不引用引擎程序集，禁写第二份公式或第二张值域表。</para>
+    /// </summary>
+    /// <param name="declaration">表面声明。</param>
+    private static SurfaceGlassOptics OpticsOf(SurfaceProgramDeclaration declaration)
+        => new(
+            TokenNullableFloat(declaration.Tokens, "glass_transmittance"),
+            AbsorbColorOf(declaration.Tokens),
+            TokenNullableFloat(declaration.Tokens, "glass_ior"),
+            TokenNullableFloat(declaration.Tokens, "glass_blur_per_depth"),
+            TokenNullableFloat(declaration.Tokens, "glass_thickness"));
+
+    /// <summary>介质吸收色令牌（缺声明 / 非法色 ⇒ <c>null</c>）。</summary>
+    /// <param name="tokens">令牌表（token → 档位 → 值）。</param>
+    private static int? AbsorbColorOf(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens)
+        => tokens.TryGetValue("glass_absorb_color", out var values)
+           && TryDefault(values, out var text)
+           && SurfaceColor.TryParseColor(text, out var argb)
+            ? argb
+            : null;
+
+    /// <summary>可空浮点令牌（缺令牌 / 空值 / 非法 ⇒ <c>null</c>，不回落 0）。</summary>
+    /// <param name="tokens">令牌表（token → 档位 → 值）。</param>
+    /// <param name="key">令牌名。</param>
+    private static float? TokenNullableFloat(
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens, string key)
+    {
+        if (!tokens.TryGetValue(key, out var values) || !TryDefault(values, out var text)) return null;
+        return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+               && float.IsFinite(value)
+            ? value
+            : null;
     }
 
     /// <summary>引擎光 look 子集（<c>light_*</c>；未声明字段保持 NaN ⇒ 引擎派生）。</summary>

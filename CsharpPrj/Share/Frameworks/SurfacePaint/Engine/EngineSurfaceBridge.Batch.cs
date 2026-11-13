@@ -213,19 +213,28 @@ public static partial class EngineSurfaceBridge
         EngineSelfReport?[] reports)
     {
         var itemTotal = 0;
-        for (var i = 0; i < count; i++) itemTotal += requests[start + i].Items?.Count ?? 0;
+        var volumeTotal = 0;
+        for (var i = 0; i < count; i++)
+        {
+            itemTotal += requests[start + i].Items?.Count ?? 0;
+            volumeTotal += requests[start + i].Volumes?.Count ?? 0;
+        }
 
+        var frameSequence = NextFrameSequence();
         SharedSection? itemsSection = null;
         var textureMappings = new List<MemoryMappedFile>(count);
+        var volumeMappings = new List<MemoryMappedFile>(count);
         var frameSections = new SharedSection?[count];
+        var volumeSections = new SharedSection?[count];
         try
         {
             var itemsShm = string.Empty;
-            if (itemTotal > 0)
+            // 有体积时即使 0 条目也要发 items 段（同帧序号的唯一可比载体，见单卡路径同处注释）。
+            if (itemTotal > 0 || volumeTotal > 0)
             {
                 var itemsError = SurfaceReasonCode.Of(SurfaceReason.PixelsUnreadable);
                 itemsSection = AcquireItemsSection(itemTotal);
-                if (itemsSection is null || !TryWriteItems(itemsSection, requests, start, count, out itemsError))
+                if (itemsSection is null || !TryWriteItems(itemsSection, requests, start, count, frameSequence, out itemsError))
                 {
                     for (var i = 0; i < count; i++) reasons[start + i] = itemsError;
                     return;
@@ -252,6 +261,39 @@ public static partial class EngineSurfaceBridge
                 // 输出帧段：按 (w,h,批内槽位) 预建；建不出来就让引擎自建（退回单卡语义）。
                 frameSections[i] = AcquireFrameSection(request.Width, request.Height, i, out var outputShm);
 
+                // 体积带：逐卡一条，回指整批共用的帧序号；写不出来就让该卡显式降级（available:false）。
+                var volumeCount = request.Volumes?.Count ?? 0;
+                var volumeShm = string.Empty;
+                var volumeUnavailable = string.Empty;
+                ulong volumeBandToken = 0UL;
+                if (volumeCount > SurfaceVolumeBandContract.MaxVolumes)
+                {
+                    volumeUnavailable = "volume-band-overflow";
+                }
+                else if (request.Volumes is not null)
+                {
+                    volumeSections[i] = AcquireVolumeSection(volumeCount);
+                    if (volumeSections[i] is null
+                        || !TryWriteVolumeBand(volumeSections[i]!, request.Volumes!, frameSequence, out volumeBandToken))
+                    {
+                        if (volumeSections[i] is not null)
+                        {
+                            ReleaseSection(_volumeSections, volumeCount, volumeSections[i]!);
+                            volumeSections[i] = null;
+                        }
+
+                        var oneShot = WriteVolumeBandOneShot(
+                            request.Volumes!, frameSequence, out volumeShm, out volumeBandToken);
+                        if (oneShot is not null) volumeMappings.Add(oneShot);
+                    }
+                    else
+                    {
+                        volumeShm = volumeSections[i]!.Name;
+                    }
+
+                    if (string.IsNullOrEmpty(volumeShm)) volumeUnavailable = "volume-band-unwritable";
+                }
+
                 if (i > 0) builder.Append(',');
                 builder.Append("{\"width\":").Append(request.Width);
                 builder.Append(",\"height\":").Append(request.Height);
@@ -268,6 +310,8 @@ public static partial class EngineSurfaceBridge
                 }
 
                 AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
+                AppendVolumeBandField(
+                    builder, volumeShm, volumeCount, frameSequence, volumeBandToken, volumeUnavailable);
                 AppendLightField(builder, request.Light);
                 builder.Append('}');
             }
@@ -311,9 +355,17 @@ public static partial class EngineSurfaceBridge
                         _frameSections, (requests[start + i].Width, requests[start + i].Height, i), section,
                         framePool: true);
                 }
+
+                var volumeSection = volumeSections[i];
+                if (volumeSection is not null)
+                {
+                    ReleaseSection(
+                        _volumeSections, requests[start + i].Volumes?.Count ?? 0, volumeSection);
+                }
             }
 
             foreach (var mapping in textureMappings) mapping.Dispose();
+            foreach (var mapping in volumeMappings) mapping.Dispose();
         }
     }
 
@@ -562,7 +614,7 @@ public static partial class EngineSurfaceBridge
 
     private static bool TryWriteItems(
         SharedSection section, IReadOnlyList<EngineSurfaceRequest> requests,
-        int start, int count, out string error)
+        int start, int count, ulong frameSequence, out string error)
     {
         error = string.Empty;
         var total = 0;
@@ -583,6 +635,8 @@ public static partial class EngineSurfaceBridge
                 ItemSize = SurfaceFrameContract.ItemSize,
                 Count = total,
                 Dpi = 96,
+                // 整批共用一段 ⇒ 共用一个帧序号；每卡的体积带必须回指它。
+                TokenA = frameSequence,
             };
             view.Write(0, ref header);
             if (total == 0) return true;
@@ -616,7 +670,7 @@ public static partial class EngineSurfaceBridge
 
     /// <summary>单卡路径复用 items 段：只写一张卡的条目（按条目数池化，与批量入口同一张表）。</summary>
     private static bool TryWriteSingleItems(
-        SharedSection section, IReadOnlyList<SurfaceDrawItem> items, out string error)
+        SharedSection section, IReadOnlyList<SurfaceDrawItem> items, ulong frameSequence, out string error)
     {
         error = string.Empty;
         var total = items.Count;
@@ -637,6 +691,7 @@ public static partial class EngineSurfaceBridge
                 ItemSize = SurfaceFrameContract.ItemSize,
                 Count = total,
                 Dpi = 96,
+                TokenA = frameSequence,
             };
             view.Write(0, ref header);
             if (total == 0) return true;

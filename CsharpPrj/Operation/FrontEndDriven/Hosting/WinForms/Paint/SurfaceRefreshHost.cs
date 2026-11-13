@@ -19,8 +19,10 @@ using Share.Composition.AssemblyFramework;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Engine;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
+using Share.SurfaceVolume;
 using Strategy.SurfaceHosting;
 using SurfacePaint.Contracts;
 using Strategy.Refresh.Core;
@@ -59,7 +61,9 @@ internal sealed class SurfaceRefreshHost
     private readonly string _slotKey;
 
     /// <summary>
-    /// 合成期定值（构造时定，无运行时开关）：true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。
+    /// 合成期定值（构造时从组合根派生，宿主生命周期内不变）：
+    /// true = 整窗合成 + 单次上屏；false = 逐控件自绘贴图。
+    /// <para>不读环境变量、不读第二处开关：唯一来源是 <see cref="SurfaceCompositionRoot.Mode"/>（经 <see cref="SurfaceCompositionOptions.Default"/>）。</para>
     /// </summary>
     private readonly bool _composed;
     private readonly SurfaceFrameStore _store = new();
@@ -264,6 +268,18 @@ internal sealed class SurfaceRefreshHost
         System.Threading.Interlocked.Exchange(ref _captureComputedControls, 0);
     }
 
+    /// <summary>组合根身份结论是否已上报（进程内一次；判据本身仍由守卫按需重试）。</summary>
+    private static int _volumeIdentityReported;
+
+    /// <summary>身份结论 → 原因码（原因码只从守卫结论派生，不另立词表）。</summary>
+    private static string VolumeIdentityCodeOf(SurfaceVolumeIdentityOutcome outcome) => outcome switch
+    {
+        SurfaceVolumeIdentityOutcome.AlcSplit => "surface-volume:alc-split",
+        SurfaceVolumeIdentityOutcome.ConfigurationNotShared => "surface-volume:configuration-not-shared",
+        SurfaceVolumeIdentityOutcome.Verified => "surface-volume:verified",
+        _ => "surface-volume:unverified",
+    };
+
     /// <summary>
     /// 载体侧明细（唯一健康快照 <see cref="SurfaceFrameHealth.Snapshot"/> 的贡献者）：采集/交付/指针判据计数。
     /// <para>crit:micro —— 全是 micro 统计，只用于诊断读数，不得作为「渲染正确 / 帧可用」的放行依据
@@ -273,6 +289,9 @@ internal sealed class SurfaceRefreshHost
         => new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["sourcesInjected"] = SkinDecorator.FrameGatherSource is not null && SkinDecorator.FrameModuleSource is not null,
+            // 组合根身份（启动期一次）：结论与可定位明细（原因码 + 两侧 ALC/程序集）随启动报告落一条可检索事实。
+            ["volumeIdentityOutcome"] = SurfaceVolumeIdentityGuard.Outcome.ToString(),
+            ["volumeIdentityDetail"] = SurfaceVolumeIdentityGuard.Detail,
             // 增量采集判据（静置期应：skip 随帧增长、marshal≈0、computed≈0）。
             ["captureCount"] = CaptureCount,
             ["captureMarshalCount"] = CaptureMarshalCount,
@@ -540,6 +559,32 @@ internal sealed class SurfaceRefreshHost
 
         SurfaceLightPump.EnsureStarted(form);
         WinFormsPointerSource.Ensure(form);
+
+        // 四道闸的唯一写入点：进程首个宿主装配前落默认模式（全关、D=0）。
+        // 引擎侧组合根（GameEditor.Host）若已在更早处 Configure，则不覆盖（ConfigureIfUnset 只写一次）。
+        SurfaceCompositionRoot.ConfigureIfUnset();
+
+        // 组合根身份（启动期一次，不进像素路径）：引擎插件若已配置，必须与本侧读到的是同一份程序集实例。
+        // 启动期不得因此中止：守卫不抛（见 SurfaceVolumeIdentityGuard），判定结果只落可见事实（进程内一次），
+        // 档位保持调用前状态（默认 Legacy），窗口照常起 ——「验不了/验不过」不等于「启动失败」。
+        var volumeIdentityPort = WinFormsSurfaceEnginePort.TryVolumeIdentityPort();
+        if (volumeIdentityPort is not null)
+        {
+            var identity = SurfaceVolumeIdentityGuard.VerifyOnce(volumeIdentityPort);
+            if (identity is SurfaceVolumeIdentityOutcome.AlcSplit or SurfaceVolumeIdentityOutcome.ConfigurationNotShared)
+            {
+                if (System.Threading.Volatile.Read(ref _volumeIdentityReported) == 0
+                    && System.Threading.Interlocked.Exchange(ref _volumeIdentityReported, 1) == 0)
+                {
+                    // 判据接收端口（非模板日志）：结论码 + 两侧 ALC/程序集随 Detail 一次落账，不随控件装配刷屏。
+                    JudgmentHub.Publish(JudgmentFact.Fail(
+                        "surface",
+                        "volume-identity",
+                        VolumeIdentityCodeOf(identity),
+                        "组合根身份校验未通过，档位保持 Legacy（不阻断启动） — " + SurfaceVolumeIdentityGuard.Detail));
+                }
+            }
+        }
 
         if (!Hosts.TryGetValue(form, out var host))
         {
@@ -1534,6 +1579,8 @@ internal sealed class SurfaceRefreshHost
         System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);
         System.Threading.Interlocked.Add(ref _captureComputedControls, computed);
 
+        // 语义边界：surface.capture.marshal 只讲「采集与封送」（窗口/方式/增量规模/等待）；
+        // 背板来源与陈旧度是另一条语义（背面层），由紧随其后的 surface.backdrop.sample 承载。
         FrontEndDrivenLog.Log("surface.capture.marshal", new
         {
             window = _windowId,
@@ -1543,13 +1590,6 @@ internal sealed class SurfaceRefreshHost
             computed,
             cards = captured?.Cards.Count ?? 0,
             waitMs,
-            // 背板证据（判据 D）：是否**真采样**、版本、年龄。近似路径在这里与其他 Info 同频，
-            // 不再依赖 Debug + 节流的 `SkinDecorator_skipped`（01 §3：那条被埋掉后「看起来 0」）。
-            backdropSampled = captured?.Backdrop is { Available: true },
-            backdropEmulated = captured?.Backdrop is not { Available: true },
-            backdropVersion = captured?.Backdrop?.Version ?? 0L,
-            backdropSource = captured?.Backdrop?.Detail ?? string.Empty,
-            backdropAgeMs = SurfaceWindowBackdropSource.LastAgeMs(_form),
             // 单帧单代（判据 C）：本 Paint 周期绑定的快照代次数；>1 即同屏混代。
             paintedGenerations = PaintedGenerationCount,
             mixedGenerationFrames = MixedGenerationFrameCount,
@@ -1560,6 +1600,18 @@ internal sealed class SurfaceRefreshHost
             orderMismatchFrames = OrderMismatchFrameCount,
             // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（-1 = 卡数超上界，不作判断）。
             paintedOverlapPairs = _lastPaintedOverlapPairs,
+        });
+
+        // 背板证据（判据 D）：是否**真采样**、来源、版本、年龄。近似路径在这里与其他 Info 同频，
+        // 不再依赖 Debug + 节流的 `SkinDecorator_skipped`（01 §3：那条被埋掉后「看起来 0」）。
+        FrontEndDrivenLog.Log("surface.backdrop.sample", new
+        {
+            window = _windowId,
+            backdropSampled = captured?.Backdrop is { Available: true },
+            backdropEmulated = captured?.Backdrop is not { Available: true },
+            backdropVersion = captured?.Backdrop?.Version ?? 0L,
+            backdropSource = captured?.Backdrop?.Detail ?? string.Empty,
+            backdropAgeMs = SurfaceWindowBackdropSource.LastAgeMs(_form),
         });
 
         return captured;

@@ -314,6 +314,10 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         if (RegistryCoordinator.Registry is not ITrConfigRegistry registry) return null;
         return registry.TryGetDelegate(key, out var function) ? function as Func<string, string> : null;
     }
+
+    /// <summary>组合根身份端口（启动期一次；缺省 = 引擎未提供身份，不视为失败）。</summary>
+    internal static Func<string, string>? TryVolumeIdentityPort()
+        => TryPortByKey("Engine_SurfaceVolumeIdentity");
 }
 
 /// <summary>日志端口实现：转发到本工程 ModuleLog 门面。</summary>

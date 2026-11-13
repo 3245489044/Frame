@@ -330,6 +330,27 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>
+    /// 把旁带体积挂到作业上（**唯一挂载点**）：token 随体积重算，调用方不得自行 <c>with</c> 改 Request
+    /// （否则体积变了而缓存键没变，会复用旧体积的像素）。
+    /// <para><c>null</c> ⇒ 作业原样返回 / 剥掉旧体积（旧语义逐位不变）。<b>空数组 ⇒ 合法空集</b>：
+    /// 照样挂上并写出 count=0 的带，读侧据此区分「没写带」与「写了但 0 条」。</para>
+    /// </summary>
+    internal static SurfaceFrameJob? WithVolumes(
+        SurfaceFrameJob? job, IReadOnlyList<EngineSurfaceVolume>? volumes)
+    {
+        if (job is null) return null;
+        if (volumes is null)
+        {
+            return job.Request.Volumes is null
+                ? job
+                : job with { Request = job.Request with { Volumes = null } };
+        }
+
+        var request = job.Request with { Volumes = volumes };
+        return job with { Request = request, Token = EngineSurfaceBridge.FrameTokenOf(request, request.Items) };
+    }
+
+    /// <summary>
     /// 以显式绘制项取一帧（页面场/chrome 等非材质路径；同一 token 命中缓存）。
     /// <para>所有权：缓存是返回位图的**唯一所有者**，调用方只借用（禁 Dispose，禁跨帧持有）。</para>
     /// </summary>
@@ -413,7 +434,7 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>渲染作业：缓存 → 退避 → 端口 → 位图 → 缓存落位（单卡路径的唯一实现）。</summary>
-    private static Bitmap? TryFrameJob(
+    internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
     {
         ReportCacheHeartbeat(log);

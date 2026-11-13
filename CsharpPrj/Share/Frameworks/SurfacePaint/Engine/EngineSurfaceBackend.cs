@@ -77,10 +77,14 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
         var card = request.Card;
         var cardViewport = SurfaceViewportPixels.Card(request.Viewport, card.BoundsDip);
 
-        var frame = SurfaceEngineFramePump.TryFrame(
+        // 体积在 PrepareFrame 之后、发起端口调用之前挂载（WithVolumes 会随体积重算 token）。
+        var job = SurfaceEngineFramePump.PrepareFrame(
             cardViewport, material, request.Light,
-            request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId, _port,
+            request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId,
             request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget, Role(request));
+        job = SurfaceEngineVolumes.Attach(job, request, material);
+
+        var frame = job is null ? null : SurfaceEngineFramePump.TryFrameJob(job, _port, _log);
         if (frame is null)
         {
             reason = string.IsNullOrEmpty(SurfaceEngineFramePump.LastReason)
@@ -161,6 +165,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
                 SurfaceViewportPixels.Card(request.Viewport, request.Card.BoundsDip), material, request.Light,
                 request.Budget.Quality.ToString().ToLowerInvariant(), request.WindowId,
                 request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget, Role(request));
+            jobs[i] = SurfaceEngineVolumes.Attach(jobs[i], request, material);
             if (jobs[i] is null) reasons[i] = "engine-frame-missing";
         }
 

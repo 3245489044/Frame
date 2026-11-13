@@ -9,6 +9,9 @@ public enum TimeoutOutcome
     Cancelled = 2,
     IdleHung = 3,
     Failed = 4,
+
+    /// <summary>调用方放弃等待：委托可能仍在执行，其结果由被等待方自行收敛（≠ TimedOut 的"已完成失败"）。</summary>
+    Abandoned = 5,
 }
 
 /// <summary>超时运行的结果契约。</summary>

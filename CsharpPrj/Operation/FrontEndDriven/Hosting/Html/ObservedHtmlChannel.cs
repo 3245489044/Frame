@@ -88,6 +88,7 @@ public sealed class ObservedHtmlChannel : IObservedHtmlChannel
                 ChangeResult.Degraded => HtmlWriteBackStatus.Degraded,
                 _ => HtmlWriteBackStatus.Failed,
             };
-            return new HtmlWriteBackResult(status, outcome.Window, outcome.HighestAck.ToString());
+            return new HtmlWriteBackResult(status, outcome.Window, outcome.HighestAck.ToString(),
+                outcome.FailureType, outcome.FailureMessage);
         };
 }

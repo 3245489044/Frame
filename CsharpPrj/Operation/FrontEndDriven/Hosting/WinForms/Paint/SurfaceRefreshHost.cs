@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ControlRender.Layout;
 using FrameworkAbstractions.ComponentRegistry;
@@ -79,6 +80,29 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>投影回声的帧边界合并闸：一次投影窗口内只投一次尾随标脏。</summary>
     private int _projectionFlushQueued;
+
+    /// <summary>
+    /// 采集封送上界（E-13 的声明式形态）：到点即本拍无输入，刷新线程不再被 UI 线程按住。
+    /// <para>与裸 <c>WaitOne(500)</c> 的差别：上界是显式声明（<see cref="WaitBound"/>），结果统一为
+    /// <see cref="TimeoutResult{T}"/> 的 <see cref="TimeoutOutcome.Abandoned"/>，与其它封送点同一出口。</para>
+    /// </summary>
+    private static readonly WaitBound CaptureMarshalBound =
+        WaitBound.Bounded("surface.capture.marshal", CaptureMarshalTimeoutMs);
+
+    /// <summary>连续采集超时判「帧源失活」的拍数（L3 参数；单拍有界 ≠ 整体有界）。</summary>
+    private const int CaptureTimeoutStreakLimit = 3;
+
+    /// <summary>本窗口连续采集超时拍数（成功取到输入即归零）。</summary>
+    private int _captureTimeoutStreak;
+
+    /// <summary>本窗口帧源失活裁决是否已发（同一连续段只发一次，避免逐拍刷裁决）。</summary>
+    private int _frameSourceInactiveReported;
+
+    /// <summary>空拍并入的 1 秒窗口起点（0 = 尚无空拍）。</summary>
+    private long _lastEmptyFrameLogMs;
+
+    /// <summary>当前窗口内被并入、未逐拍落盘的空拍数（随窗口首条回填）。</summary>
+    private int _emptyFramesSuppressed;
 
     /// <summary>
     /// T2·交付代际门：车道化后生产顺序不再等于完成顺序，UI 交付只接受单调递增代际（旧帧不得覆盖新帧）。
@@ -1089,6 +1113,7 @@ internal sealed class SurfaceRefreshHost
     /// 每帧一条分段耗时。msgId 已登记在 <c>fde_log_messages.json</c>（**Info**）：2026-11-11 由 Debug 提升——
     /// 「合成为什么 3–9.5s」只能由 gatherMs/composeMs 拆分回答，单帧 1 条、约 1 行/秒，不值得为了省日志让分段无法取证。
     /// 注意：<c>frame.</c> 前缀是刻意避开 <c>surface.*</c> 命名空间——它不是漏注册的 surface 键。
+    /// <para>该结论只对「有产出的帧」成立：空拍（frame/compose/cards 全 0）没有分段价值，按 1 秒窗口合并。</para>
     /// </summary>
     private void EmitCycleTiming(RefreshCycleResult result, IReadOnlyCollection<string>? scopes, long cycleStarted)
     {
@@ -1096,6 +1121,25 @@ internal sealed class SurfaceRefreshHost
         // 触发描述先算出来：写成 `trigger = DescribeTrigger(scopes, result.Outcome)` 时，
         // Check-LogMessages 的检查 7 按逗号切字段、不识别嵌套调用，会把内层 `result` 当成额外实参。
         var trigger = DescribeTrigger(scopes, result.Outcome);
+
+        // P15：空拍（无代际、无合成、无卡）不逐拍落盘——它既没有分段也没有产出，逐拍一条只是噪声；
+        // 并入 1 秒窗口（与 capture.wait 同一范式），有产出的帧仍逐帧一条。被并入的条数随窗口首条回填，
+        // 「没有发生」与「发生了但被窗口合并」仍可区分（禁静默省略）。
+        var empty = renderer.LastGeneration == 0 && renderer.LastComposeMs <= 0 && renderer.LastCards == 0;
+        if (empty)
+        {
+            var now = System.Environment.TickCount64;
+            if (_lastEmptyFrameLogMs != 0 && now - _lastEmptyFrameLogMs < 1000)
+            {
+                _emptyFramesSuppressed++;
+                return;
+            }
+
+            _lastEmptyFrameLogMs = now;
+        }
+
+        var emptySuppressed = _emptyFramesSuppressed;
+        _emptyFramesSuppressed = 0;
         // lateDelivered / lateDropped 是方案 A 的两个证据计数（累计值）：前者持续增长 = 慢速下仍在出帧；
         // 后者 = 落后边界真的被触发过。注意：载荷对象内**不写注释**——检查 7 按「逗号后紧跟标识符」
         // 取字段，注释行会把紧随其后的字段（此处是 lateDelivered）整条漏掉，从而误报「占位符未提供」。
@@ -1113,6 +1157,7 @@ internal sealed class SurfaceRefreshHost
             pointerPublishes = PointerPublishCount,
             lateDelivered = renderer.LateDelivered,
             lateDropped = renderer.LateDroppedByCap,
+            emptySuppressed,
         });
     }
 
@@ -1271,8 +1316,22 @@ internal sealed class SurfaceRefreshHost
         {
             // E-13：同步封送必须有界。UI 线程被长任务占住时，无超时 Invoke 会让刷新线程永久等待，
             // 且在飞的 _ticking 一直为 1（后续 Kick 全被挡）。超时 = 本拍无输入 + 计数 + 日志，下一拍重试。
-            var operation = _form.BeginInvoke((Action)Capture);
-            if (!operation.AsyncWaitHandle.WaitOne(CaptureMarshalTimeoutMs))
+            // 上界经 WaitBound 声明、由 BoundedWait 执行（唯一出口形态 = TimeoutResult，不再自带一套 WaitOne 约定）。
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var operation = _form.BeginInvoke((Action)(() =>
+            {
+                try
+                {
+                    Capture();
+                }
+                finally
+                {
+                    completion.TrySetResult(true);
+                }
+            }));
+
+            var wait = BoundedWait.Wait(completion.Task, CaptureMarshalBound);
+            if (wait.Outcome != TimeoutOutcome.Completed)
             {
                 System.Threading.Volatile.Write(ref abandoned, 1);
                 System.Threading.Interlocked.Increment(ref _captureTimeouts);
@@ -1287,6 +1346,26 @@ internal sealed class SurfaceRefreshHost
                     full,
                     blocked = "marshal-timeout",
                 });
+
+                // B5：单拍有界不等于整体有界。连续 N 拍都取不到输入 ⇒ 帧源判定失活并发裁决，
+                // 否则「每拍安静地失败一次」永远不会升级为可入账的结论（70s 不产帧场景）。
+                var streak = ++_captureTimeoutStreak;
+                if (streak >= CaptureTimeoutStreakLimit
+                    && System.Threading.Interlocked.Exchange(ref _frameSourceInactiveReported, 1) == 0)
+                {
+                    JudgmentHub.Publish(JudgmentFact.Fail(
+                        "frame", "capture", "frame-source-inactive",
+                        $"连续 {streak} 拍采集封送超时（timeoutMs={CaptureMarshalTimeoutMs}）：帧源判定失活",
+                        JudgmentCounts.Of(("streak", streak), ("timeouts", (int)CaptureTimeoutCount))));
+                    FrontEndDrivenLog.Log("surface.capture.source_inactive", new
+                    {
+                        window = _windowId,
+                        streak,
+                        timeoutMs = CaptureMarshalTimeoutMs,
+                        timeouts = CaptureTimeoutCount,
+                    });
+                }
+
                 // 已排队的采集体不再回写结果（abandoned）；这里只负责回收 IAsyncResult，避免泄漏。
                 _ = Task.Run(() =>
                 {
@@ -1319,6 +1398,9 @@ internal sealed class SurfaceRefreshHost
         _lastCaptured = captured;
         // 成功采到输入 ⇒ 解除上拍的超时阻塞（Blocked 只表达「最近一次失败原因」）。
         SurfaceFrameHealth.ClearBlocked();
+        // 连续段结束：下一次失活判定必须重新累计 N 拍（不允许跨段沿用旧计数）。
+        _captureTimeoutStreak = 0;
+        System.Threading.Interlocked.Exchange(ref _frameSourceInactiveReported, 0);
         System.Threading.Interlocked.Increment(ref _captureCount);
         if (marshaled) System.Threading.Interlocked.Increment(ref _captureMarshals);
         System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);

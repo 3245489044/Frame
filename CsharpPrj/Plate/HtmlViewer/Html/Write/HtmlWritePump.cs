@@ -15,7 +15,9 @@ namespace UiBackend.Html;
 public readonly record struct HtmlWriteBackResult(
     HtmlWriteBackStatus Status,
     TimeSpan? Window = null,
-    string? Detail = null);
+    string? Detail = null,
+    string? FailureType = null,
+    string? FailureMessage = null);
 
 /// <summary>宿主内容写回收敛状态（映射自 Observe 收敛语义，plate 本地独立枚举）。</summary>
 public enum HtmlWriteBackStatus

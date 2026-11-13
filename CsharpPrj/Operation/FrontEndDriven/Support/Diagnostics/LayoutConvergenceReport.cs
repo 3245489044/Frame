@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ContractFramework.Diagnostics;
 using ECS.Core;
 using ECS.Components;
 using FrontEndDriven.Diagnostics;
@@ -31,6 +32,12 @@ public sealed record LayoutConvergenceResult(
 /// </summary>
 public static class LayoutConvergenceReport
 {
+    /// <summary>违规正文内联的示例上限（P14）：明细走结构化诊断通道，正文只留前 N 条。</summary>
+    private const int ProblemSampleLimit = 3;
+
+    /// <summary>明细诊断的上报模块名（结构化通道的归因键）。</summary>
+    private const string DiagnosticModule = "FrontEndDriven.Layout";
+
     /// <param name="entities">
     /// 显式工作集（脏块）。非 null 时只报告该集合（零全局枚举）；null = 旧语义（全局枚举比例布局实体）。
     /// </param>

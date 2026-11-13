@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using ContractFramework.Runtime;
 using Plate.HtmlViewer;
 using TConfig;
 using UiBackend.Abstractions;
@@ -204,6 +205,21 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
     // 使「写回↔消息桥成环」在结构上无法累积深度/并发。
     private readonly ControlSerialQueue _writeQueue = new();
 
+    /// <summary>目标级连续失败计数（熔断判据：达 <see cref="UiWriteRuntimeOptions.ConsecutiveFailureLimit"/> 即降级）。</summary>
+    private readonly ConcurrentDictionary<string, int> _consecutiveWriteFailures = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>目标级降级退避到点时刻（Environment.TickCount64；缺键 = 未降级）。窗口内不再发起写回。</summary>
+    private readonly ConcurrentDictionary<string, long> _writeBackoffUntilMs = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>一次写回核心的结局（单条结果行的唯一数据源；核心本身不出声，避免入口/核心各打一条）。</summary>
+    private readonly record struct HostWriteOutcome(
+        string Result,
+        bool Written,
+        TimeSpan? Window = null,
+        string? Ack = null,
+        string? FailureType = null,
+        string? FailureMessage = null);
+
     /// <summary>脚本桥命令协议 set/get/click/exec/sleep 落到 HTML 原生元素——运行时唯一实例。</summary>
     public HtmlScriptBridge ScriptBridge => _scriptBridge;
 
@@ -361,6 +377,8 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
     /// 宿主内容写回入口（F1 单飞合并）：空结果跳过；同控件在飞期间的重入/并发写**合并为最新一次**
     /// （按来源优先级，不递归）——使「写回↔消息桥成环」在结构上无法累积深度/并发。
     /// <para>去重只在唯一账本（<see cref="WriteLedger"/>）判定一次；入口不再持有第二套"上次内容"。</para>
+    /// <para>P4 单行结果：入口**不单独出声**——合并数经队列计数器并入本次 drain 的
+    /// <c>EventBridge_writeback.result</c>；否则一次写回会产生「合并 + 收敛」成对两条（实测 651 对/97s）。</para>
     /// </summary>
     private Task WriteHostContentAsync(
         string hostControlName, HtmlWriteBackMode writeMode, Action<string>? contentSink, string html,
@@ -369,24 +387,31 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
         // L2 类型化：空结果 = 无内容写回（取代 NoWrite 哨兵串；调用方已按区域直接写回即返回空串）。
         if (string.IsNullOrEmpty(html))
         {
-            Report("EventBridge_writeback", $"写回 {hostControlName} 跳过（空结果 = 无写回内容）");
+            Report("EventBridge_writeback.empty", $"写回 {hostControlName} 跳过（空结果 = 无写回内容）");
+            return Task.CompletedTask;
+        }
+
+        // P5 熔断：目标级降级退避窗口内不再发起写回（判据：1s 内尝试次数 ≤ ConsecutiveFailureLimit）。
+        if (TryGetBackoffRemainingMs(hostControlName, out var backoffRemaining))
+        {
+            Report("EventBridge_writeback.degraded",
+                $"写回 {hostControlName} 降级退避中（剩余 {backoffRemaining}ms，source={source}）：不再发起");
             return Task.CompletedTask;
         }
 
         if (!_writeQueue.TryBegin(hostControlName, html, source, out var first))
         {
             // F1 单飞合并：在飞期间的重入/并发写 → 合入待写槽（按来源优先级，不递归、不触 DOM）。
-            var counters = _writeQueue.TakeCounters(hostControlName);
-            _metrics.OnCoalesced((int)Math.Max(1, counters.Coalesced));
-            Report("EventBridge_writeback",
-                $"写回 {hostControlName} 合并（在飞中 source={source}，来源优先级择优；dropped={counters.Dropped}" +
-                (counters.DroppedPreview is not null ? $", droppedPreview={counters.DroppedPreview}" : string.Empty) + ")");
+            // 计数留在队列内，由本次 drain 的末行一并复算（merged/dropped），此处不另发一条。
+            _metrics.OnCoalesced();
             return Task.CompletedTask;
         }
         return DrainHostWriteAsync(hostControlName, writeMode, contentSink, first, source, ct);
     }
 
-    /// <summary>F1 单飞 drain：串行执行该控件写；执行期间到达的写请求被合并，末态以最新一并落盘。</summary>
+    /// <summary>F1 单飞 drain：串行执行该控件写；执行期间到达的写请求被合并，末态以最新一并落盘。
+    /// <para>P4：一次 drain 只产一条 <c>EventBridge_writeback.result</c>（无事可写时不出声）；
+    /// P5：连续失败达阈值即停止本次 drain 并进入目标级退避。</para></summary>
     private async Task DrainHostWriteAsync(
         string hostControlName, HtmlWriteBackMode writeMode, Action<string>? contentSink,
         string firstHtml, UiWriteSource firstSource, CancellationToken ct)
@@ -394,12 +419,28 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
         var html = firstHtml;
         var source = firstSource;
         var drained = false;
+        HostWriteOutcome? lastWritten = null;
         try
         {
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                await WriteHostContentCoreAsync(hostControlName, writeMode, contentSink, html, source, ct).ConfigureAwait(false);
+                // 熔断只在 drain 内检查：长跑 drain 期间入口不会被再调用，闸门必须落在循环里。
+                if (TryGetBackoffRemainingMs(hostControlName, out var backoffRemaining))
+                {
+                    var counters = _writeQueue.TakeCounters(hostControlName);
+                    var dropped = _writeQueue.ForceExit(hostControlName);
+                    drained = true;
+                    Report("EventBridge_writeback.degraded",
+                        $"写回 {hostControlName} drain 中止（连续失败达阈值，退避剩余 {backoffRemaining}ms）：" +
+                        $"merged={counters.Coalesced}, dropped={counters.Dropped}" +
+                        (dropped is not null ? $", droppedPreview={dropped}" : string.Empty));
+                    break;
+                }
+
+                var outcome = await WriteHostContentCoreAsync(hostControlName, writeMode, contentSink, html, source, ct).ConfigureAwait(false);
+                if (outcome.Written) lastWritten = outcome;
+                UpdateWriteHealth(hostControlName, outcome);
                 if (!_writeQueue.TryDequeue(hostControlName, out var next, out var nextSource))
                 {
                     drained = true;
@@ -417,14 +458,71 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
                 var counters = _writeQueue.TakeCounters(hostControlName);
                 var droppedPreview = _writeQueue.ForceExit(hostControlName);
                 if (counters.Dropped > 0 || droppedPreview is not null)
-                    Report("EventBridge_writeback",
+                    Report("EventBridge_writeback.exception_exit",
                         $"写回 {hostControlName} 异常退出丢弃待写（replaced={counters.Dropped}, preview={droppedPreview ?? counters.DroppedPreview ?? "-"}）");
             }
         }
+
+        if (lastWritten is { } written)
+        {
+            var counters = _writeQueue.TakeCounters(hostControlName);
+            Report("EventBridge_writeback.result", FormatResultLine(hostControlName, written, counters.Coalesced, counters.Dropped));
+        }
     }
 
-    /// <summary>写回核心（单点执行，仅经 drain 串行调用）：去重 → 补丁/收敛写/纯渲染 → 记录去重。</summary>
-    private async Task WriteHostContentCoreAsync(
+    /// <summary>单条结果行（P4 唯一形状）：结局 + 来源 + 合并/丢弃 + 窗口 + 失败归因。</summary>
+    private static string FormatResultLine(string hostControlName, in HostWriteOutcome outcome, long merged, long dropped)
+    {
+        var line = $"写回 {hostControlName}: result={outcome.Result}, merged={merged}, dropped={dropped}";
+        if (outcome.Ack is not null) line += $", ack={outcome.Ack}";
+        if (outcome.Window is not null) line += $", window={outcome.Window.Value.TotalMilliseconds:F0}ms";
+        if (outcome.FailureType is not null) line += $", failureType={outcome.FailureType}";
+        if (outcome.FailureMessage is not null) line += $", failureMessage={TextUtil.Truncate(outcome.FailureMessage)}";
+        return line;
+    }
+
+    /// <summary>
+    /// P5 失败熔断（机制在 Frame，阈值在 <see cref="UiWriteRuntimeOptions"/>）：
+    /// 连续 Failed 达阈值 ⇒ 该目标降级退避，并把裁决交 <see cref="JudgmentHub"/>（账本/ halt 由 IJudgmentSink 映射）。
+    /// </summary>
+    private void UpdateWriteHealth(string hostControlName, in HostWriteOutcome outcome)
+    {
+        if (outcome.Result != nameof(HtmlWriteBackStatus.Failed))
+        {
+            if (outcome.Result == nameof(HtmlWriteBackStatus.Committed))
+                _consecutiveWriteFailures.TryRemove(hostControlName, out _);
+            return;
+        }
+
+        var failures = _consecutiveWriteFailures.AddOrUpdate(hostControlName, 1, static (_, current) => current + 1);
+        if (failures < _options.ConsecutiveFailureLimit) return;
+
+        // 进入降级：计数归零，下一次「满 N 次」即下一个降级周期（每个周期只判一次，不逐次刷裁决）。
+        _consecutiveWriteFailures[hostControlName] = 0;
+        _writeBackoffUntilMs[hostControlName] = Environment.TickCount64 + _options.FailureBackoffMs;
+
+        JudgmentHub.Publish(JudgmentFact.Fail(
+            "writeback",
+            hostControlName,
+            "writeback-target-degraded",
+            $"连续 {failures} 次写回失败（failureType={outcome.FailureType ?? "-"}），目标降级退避 {_options.FailureBackoffMs}ms",
+            JudgmentCounts.Of(("consecutiveFailures", failures), ("backoffMs", _options.FailureBackoffMs))));
+    }
+
+    /// <summary>是否处于目标级退避窗口（到点即清除并视为可写）。</summary>
+    private bool TryGetBackoffRemainingMs(string hostControlName, out long remainingMs)
+    {
+        remainingMs = 0;
+        if (!_writeBackoffUntilMs.TryGetValue(hostControlName, out var until)) return false;
+        remainingMs = until - Environment.TickCount64;
+        if (remainingMs > 0) return true;
+        _writeBackoffUntilMs.TryRemove(hostControlName, out _);
+        return false;
+    }
+
+    /// <summary>写回核心（单点执行，仅经 drain 串行调用）：去重 → 补丁/收敛写/纯渲染 → 记录去重。
+    /// <para>不出结果行：结局由 drain 统一落 <c>EventBridge_writeback.result</c>（一次写回一条）。</para></summary>
+    private async Task<HostWriteOutcome> WriteHostContentCoreAsync(
         string hostControlName, HtmlWriteBackMode writeMode, Action<string>? contentSink,
         string html, UiWriteSource source, CancellationToken ct)
     {
@@ -433,13 +531,14 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
             Report("EventBridge_invariant", $"写回核心被直接调用（inFlight=false, site={hostControlName}）：单飞不变量被破坏");
         // L2 类型化：空结果 = 无内容写回（drain 已短路，此处兜底）。
         if (string.IsNullOrEmpty(html))
-            return;
+            return new HostWriteOutcome("Skipped", false);
         var slotKey = HostSlot(hostControlName);
         var dedupKey = _fingerprint(html);
         if (!_ledger.TryAdmit(slotKey, dedupKey, out var version))
         {
-            Report("EventBridge_writeback", $"写回 {hostControlName} 跳过（仲裁：未变/过期；mode={writeMode}）");
-            return;
+            // 仲裁跳过不是「一次写回」：独立 msgId，不与结果行混装。
+            Report("EventBridge_writeback.admitted_skip", $"写回 {hostControlName} 跳过（仲裁：未变/过期；mode={writeMode}）");
+            return new HostWriteOutcome("Skipped", false);
         }
         contentSink?.Invoke(html);
         if (writeMode == HtmlWriteBackMode.Patch && _navigatedHosts.ContainsKey(hostControlName))
@@ -448,15 +547,12 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
             if (status == DomOpStatus.Ok)
             {
                 _ledger.Commit(slotKey, version, dedupKey);
-                Report("EventBridge_writeback", $"补丁写回 {hostControlName}: {DomOpStatus.Ok}（不重载文档，UI 位置保持）");
-                return;
+                return new HostWriteOutcome("PatchApplied", true);
             }
             _ledger.MarkFailure(slotKey, dedupKey);
             // 断整页回退链：**已挂载**宿主补丁未生效 ⇒ 不整页重载（避免 document 重建丢展开/滚动/焦点），
             // 仅记诊断并保留现有 DOM；下一拍重试（reconcile 自愈会在后续调用补注入）。整页仅用于首挂载。
-            Report("EventBridge_writeback",
-                $"补丁写回 {hostControlName} 未生效（{status}）→ 保留现状（不整页回退，保护交互态）");
-            return;
+            return new HostWriteOutcome("PatchNotApplied", true, FailureType: status.ToString());
         }
         if (_writePump is not null)
         {
@@ -466,18 +562,18 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
             else _ledger.MarkFailure(slotKey, dedupKey);
             if (result.Status != HtmlWriteBackStatus.Failed)
                 _navigatedHosts.TryAdd(hostControlName, 0);
-            Report("EventBridge_writeback",
-                $"收敛写回 {hostControlName}: result={result.Status} source={source}" +
-                (result.Detail is not null ? $", ack={result.Detail}" : "") +
-                (result.Window is not null ? $", window={result.Window.Value.TotalMilliseconds:F0}ms" : ""));
+            return result.Status switch
+            {
+                HtmlWriteBackStatus.Committed => new HostWriteOutcome("Committed", true, result.Window, result.Detail),
+                HtmlWriteBackStatus.Degraded => new HostWriteOutcome("Degraded", true, result.Window, result.Detail),
+                _ => new HostWriteOutcome("Failed", true, result.Window, result.Detail, result.FailureType, result.FailureMessage),
+            };
         }
-        else
-        {
-            await _channel.RenderHtmlAsync(html, ct).ConfigureAwait(false);
-            _ledger.Commit(slotKey, version, dedupKey);
-            _navigatedHosts.TryAdd(hostControlName, 0);
-            Report("EventBridge_writeback", $"写回 {hostControlName}（无收敛 pump，走纯渲染）");
-        }
+
+        await _channel.RenderHtmlAsync(html, ct).ConfigureAwait(false);
+        _ledger.Commit(slotKey, version, dedupKey);
+        _navigatedHosts.TryAdd(hostControlName, 0);
+        return new HostWriteOutcome("Rendered", true);
     }
 
     /// <summary>执行受控 DOM 指令并回串为类型化状态（单点：消除 <c>UnwrapString + Parse</c> 组合的多处重复）。</summary>

@@ -560,6 +560,8 @@ public static class SkinDecorator
     /// </summary>
     internal static void RefreshAttached()
     {
+        // 一次显式重挂遍历 = 一个批次：进入前先收口上一批，结束时再收口本批（各一条汇总）。
+        FlushMaterialSummary();
         var pending = new List<(Control Control, ISurfaceDescriptor Descriptor)>();
         foreach (var pair in States)
         {
@@ -574,6 +576,8 @@ public static class SkinDecorator
             MaterialMissLogged.Forget(control);
             Attach(control, descriptor);
         }
+
+        FlushMaterialSummary();
     }
 
     /// <summary>控件当前生效材质（未挂载 ⇒ null；断言/诊断读取面）。</summary>
@@ -697,6 +701,10 @@ public static class SkinDecorator
     /// </summary>
     internal static SurfaceFrameInput? CaptureWindow(Form form, SurfaceCardCache? cache)
     {
+        // 帧边界 = 装饰批次的收口点：渲染阶段（Attach→ResolveDeclaredMaterial）累计的判定在这里压成一条汇总，
+        // 不再按控件逐条落 Info。即使本次采集随后早退（无窗体/无卡），批次也已收口，不会跨拍累积。
+        FlushMaterialSummary();
+
         if (form is null || form.IsDisposed) return null;
 
         var windowViewport = SurfaceAmbient.ViewportOf(form);
@@ -1044,20 +1052,22 @@ public static class SkinDecorator
     /// <para>段序与键规则全在框架：声明 → 族槽 → 目录 → 全局 → Pending/Unresolved；宿主只负责把
     /// 「各级是否命中 + 命中到什么」查成结构事实（<see cref="SurfaceMaterialQuery"/>）。</para>
     /// <para>通道分流在调用前完成：<paramref name="needsDrawMaterial"/> 为 false（纯属性通道）时
-    /// 不进 Resolver、不产生 binding、不记缺口，只落一条 Info。</para>
+    /// 不进 Resolver、不产生 binding、不记缺口；逐控件行只留 Debug，Info 面由一次遍历一条汇总承担。</para>
     /// </summary>
     private static ResolvedMaterial? ResolveDeclaredMaterial(
         Control control, ISurfaceDescriptor descriptor, SurfaceControlFamilySpec? family, bool needsDrawMaterial)
     {
+        var controlType = control.GetType().Name;
         if (!needsDrawMaterial)
         {
             // 属性通道不需要绘制材质：这不是缺口，也不占 MaterialMissLogged 的「每控件一条」去重位。
             MaterialMissLogged.Forget(control);
+            MaterialBatch.Note(controlType, MaterialDecisionKind.NotApplicable);
             if (MaterialNotApplicableLogged.TryMark(control))
             {
                 FrontEndDrivenLog.Log("SkinDecorator_material_not_applicable", new
                 {
-                    type = control.GetType().Name,
+                    type = controlType,
                     descriptorType = descriptor.Type,
                     id = descriptor.Id,
                     name = descriptor.Name,
@@ -1085,10 +1095,12 @@ public static class SkinDecorator
         switch (binding)
         {
             case SurfaceMaterialBinding.Bound bound:
+                MaterialBatch.Note(controlType, MaterialDecisionKind.Applicable);
                 MarkResolved(control, bound);
                 return bound.Material;
 
             case SurfaceMaterialBinding.Pending pending:
+                MaterialBatch.Note(controlType, MaterialDecisionKind.Pending);
                 if (MaterialMissLogged.TryMark(control))
                 {
                     // Pending 不是缺口：不调 RecordGap，只提示「目录还没装载」。
@@ -1100,6 +1112,7 @@ public static class SkinDecorator
                 return null;
 
             case SurfaceMaterialBinding.Unresolved unresolved:
+                MaterialBatch.Note(controlType, MaterialDecisionKind.Unresolved);
                 if (MaterialMissLogged.TryMark(control))
                 {
                     var gap = unresolved.Reason switch
@@ -1159,6 +1172,8 @@ public static class SkinDecorator
         if (!globalHit) GlobalFallbackLogged.Forget(control);
         if (!recovered && !globalFirst) return;
 
+        // 「恢复/首次回退」是本批的可解释子集：随汇总回填 resolved，逐控件行只留 Debug 明细。
+        MaterialBatch.Resolved++;
         FrontEndDrivenLog.Log("SkinDecorator_material_resolved", new
         {
             type = control.GetType().Name,
@@ -1178,10 +1193,100 @@ public static class SkinDecorator
     /// </summary>
     private static readonly ConditionalWeakTable<Control, FaceDiagnosticState> FaceDiagnosticLogged = new();
 
+    /// <summary>
+    /// 一次装饰遍历的材质判定汇总（P13）：逐控件 28+9 条 Info ⇒ 一条批汇总。
+    /// <para>批次边界 = 帧采集入口（<see cref="CaptureWindow(Form, SurfaceCardCache?)"/>）与显式重挂遍历
+    /// （<see cref="RefreshAttached"/>）。装饰发生在渲染阶段、采集在随后一拍收口，因此二者之间不跨批。</para>
+    /// <para>计数口径与逐控件行一致：每个进入 <see cref="ResolveDeclaredMaterial"/> 的控件记一次，
+    /// <c>byType</c> 之和恒等于 <c>total</c>（判据可复算，不靠正文解析）。只在本层的 UI 线程调用点读写。</para>
+    /// </summary>
+    private static readonly MaterialDecisionBatch MaterialBatch = new();
+
+    /// <summary>本批材质判定去向（互斥闭集；四者之和 = 遍历控件数）。</summary>
+    private enum MaterialDecisionKind
+    {
+        /// <summary>需要绘制材质且解析为 Bound。</summary>
+        Applicable,
+
+        /// <summary>属性通道：不需要绘制材质（非缺口）。</summary>
+        NotApplicable,
+
+        /// <summary>目录未就绪（Pending，不是缺口）。</summary>
+        Pending,
+
+        /// <summary>真缺口（Unresolved，已入账）。</summary>
+        Unresolved,
+    }
+
+    /// <summary>材质判定批次累加器（一次遍历 → 一条汇总；逐控件行只留 Debug 明细）。</summary>
+    private sealed class MaterialDecisionBatch
+    {
+        internal int Applicable;
+        internal int NotApplicable;
+        internal int Pending;
+        internal int Unresolved;
+        internal int Resolved;
+        internal readonly Dictionary<string, int> ByType = new(StringComparer.Ordinal);
+
+        internal void Note(string type, MaterialDecisionKind kind)
+        {
+            switch (kind)
+            {
+                case MaterialDecisionKind.Applicable: Applicable++; break;
+                case MaterialDecisionKind.NotApplicable: NotApplicable++; break;
+                case MaterialDecisionKind.Pending: Pending++; break;
+                default: Unresolved++; break;
+            }
+
+            ByType.TryGetValue(type, out var count);
+            ByType[type] = count + 1;
+        }
+
+        internal void Reset()
+        {
+            Applicable = NotApplicable = Pending = Unresolved = Resolved = 0;
+            ByType.Clear();
+        }
+    }
+
+    /// <summary>
+    /// 收口一次装饰遍历：把本批计数压成一条 Info（<c>SkinDecorator_material_summary</c>）。
+    /// <para>空批不落盘（没有遍历 ⇒ 没有汇总，禁「无事件也报一条」）。</para>
+    /// </summary>
+    private static void FlushMaterialSummary()
+    {
+        var batch = MaterialBatch;
+        if (batch.ByType.Count == 0) return;
+
+        // 先取值再清零：汇总行必须对应「已结束的批」，清零后的新批不得混入本条。
+        var applicable = batch.Applicable;
+        var notApplicable = batch.NotApplicable;
+        var pending = batch.Pending;
+        var unresolved = batch.Unresolved;
+        var resolved = batch.Resolved;
+        var byType = string.Join(
+            ",",
+            batch.ByType.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Key + "=" + pair.Value));
+        var total = applicable + notApplicable + pending + unresolved;
+        batch.Reset();
+
+        FrontEndDrivenLog.Log("SkinDecorator_material_summary", new
+        {
+            total,
+            applicable,
+            notApplicable,
+            pending,
+            unresolved,
+            resolved,
+            byType,
+        });
+    }
+
     /// <summary>材质未命中的逐级诊断（每控件一条；与面降级分表，互不吞并）。</summary>
     private static readonly PerControlOnce<Control> MaterialMissLogged = new();
 
-    /// <summary>「属性通道不需要绘制材质」的 Info（每控件一条；**不是缺口**，不占 <see cref="MaterialMissLogged"/>）。</summary>
+    /// <summary>「属性通道不需要绘制材质」的逐控件明细（每控件一条；**不是缺口**，不占 <see cref="MaterialMissLogged"/>）。</summary>
     private static readonly PerControlOnce<Control> MaterialNotApplicableLogged = new();
 
     /// <summary>首次命中全局回退（每控件一条；离开回退后重置，再次回退可再报）。</summary>

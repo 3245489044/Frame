@@ -34,6 +34,9 @@
     <!-- 挂载租约/每拍写判定原语（Modules.DeclarativeDataflow.Lease，BCL-only 零传递依赖）：
          Phase 状态机 + 单槽 + TickDecision 单源；UI 侧只做薄适配（UiViewHost / RegionRenderPipeline） -->
     <ProjectReference Include="$(Proj_DeclarativeDataflow)" />
+    <!-- 通用判据内核（ContractFramework.Runtime，layer=1、BCL-only）：写回目标级熔断裁决
+         （writeback-target-degraded）经 JudgmentHub 单点上报，不在 plate 另造判据形态 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
     <!-- ★ 2026-09 依赖倒置（DIP）：Observe.csproj / Share.Conversation.csproj 两个上游引用已移除——
          收敛写（ObservedHtmlChannel/WebView2Transport）与会话渲染（HtmlStreamRenderer）迁移至 FrontEndDriven/HtmlViewerBridge，
          plate 回归「纯渲染基础设施」定位。 -->

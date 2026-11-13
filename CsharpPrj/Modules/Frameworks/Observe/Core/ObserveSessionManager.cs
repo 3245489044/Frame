@@ -41,7 +41,8 @@ public sealed class ObserveSessionManager : IObserveCoordinator, IDisposable
 
         // 取消即落 Failed（显式结果，不静默）；send 期间取消也能覆盖。
         using var cancelReg = ct.Register(() =>
-            tcs.TrySetResult(new ObserveOutcome(id, key, version, session.HighestAck, TimeSpan.Zero, ChangeResult.Failed)));
+            tcs.TrySetResult(new ObserveOutcome(id, key, version, session.HighestAck, TimeSpan.Zero, ChangeResult.Failed,
+                nameof(OperationCanceledException), "发送期间被取消")));
 
         try
         {
@@ -52,10 +53,12 @@ public sealed class ObserveSessionManager : IObserveCoordinator, IDisposable
             _sessions.TryRemove(id, out _);
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            // 失败必须可归因：此前直接丢弃 ex，上层只剩 result=Failed（致命错误被伪装成可重试空结果）。
             _sessions.TryRemove(id, out _);
-            return new ObserveOutcome(id, key, version, session.HighestAck, TimeSpan.Zero, ChangeResult.Failed);
+            return new ObserveOutcome(id, key, version, session.HighestAck, TimeSpan.Zero, ChangeResult.Failed,
+                ex.GetType().Name, ex.Message);
         }
 
         if (options.Barrier == BarrierMode.FireAndForget)
@@ -73,7 +76,8 @@ public sealed class ObserveSessionManager : IObserveCoordinator, IDisposable
             }
             catch (OperationCanceledException)
             {
-                return new ObserveOutcome(id, key, version, session.HighestAck, TimeSpan.Zero, ChangeResult.Failed);
+                return new ObserveOutcome(id, key, version, session.HighestAck, TimeSpan.Zero, ChangeResult.Failed,
+                    nameof(OperationCanceledException), "等待收敛期间被取消");
             }
             finally
             {

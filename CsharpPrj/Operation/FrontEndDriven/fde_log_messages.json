@@ -109,11 +109,16 @@
     },
     "SkinDecorator_material_not_applicable": {
       "template": "[装饰器] 绘制材质不适用（属性通道无需 draw 面） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_material_resolved": {
       "template": "[装饰器] 材质已解析（撤销先前未解析记录） — type={type}, name={name}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_material_summary": {
+      "template": "[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细） — total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1094,7 +1099,7 @@
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.timing": {
-      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}",
+      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}, emptySuppressed={emptySuppressed}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
@@ -1380,6 +1385,11 @@
     },
     "surface.capture.marshal_timeout": {
       "template": "[表面] 帧采集封送超时 — window={window}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.capture.source_inactive": {
+      "template": "[表面] 帧源判定失活（连续采集封送超时） — window={window}, streak={streak}, timeoutMs={timeoutMs}, timeouts={timeouts}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },

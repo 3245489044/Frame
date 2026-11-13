@@ -46,34 +46,45 @@ internal static class SurfaceQualitySettings
     }
 
     /// <summary>
+    /// 单键兼容读（**唯一入口**）：<c>surface</c> 节点优先，旧 <c>panels[Scope]</c> 兜底。
+    /// <para>空白值视为未设置（不遮蔽旧值），与 <see cref="Load"/> 的整表合并同一优先级；禁在调用点各写一份「先 surface 后 panels」短路。</para>
+    /// </summary>
+    /// <param name="key">键名。</param>
+    /// <param name="value">命中的原值（未裁空白；调用方按需 <c>Trim</c>）。</param>
+    internal static bool TryReadParam(string key, out string value)
+    {
+        value = string.Empty;
+        var store = AppServiceProvider.Resolve<IUiLayoutStateStore>();
+        if (store is null)
+            return false;
+
+        if (store.TryGetSurfaceValues(out var surface)
+            && surface.TryGetValue(key, out var current)
+            && !string.IsNullOrWhiteSpace(current))
+        {
+            value = current;
+            return true;
+        }
+
+        // 升级期兼容：老构建只写过 panels[Scope]。
+        if (store.TryGetPanelValues(Scope, out var legacy)
+            && legacy.TryGetValue(key, out var previous)
+            && !string.IsNullOrWhiteSpace(previous))
+        {
+            value = previous;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 用户主动切换时要应用的档（草稿优先）：<c>surface.values.profile</c>（兼容读旧 <c>panels.profile</c>）；
     /// 未改过下拉时回落已提交 <see cref="CommittedProfile"/>。
     /// <para>只由 <see cref="SurfaceAppearanceSwitch"/> 消费；它表达"用户请求的档"，不是"当前档"。</para>
     /// </summary>
     internal static string? RequestedProfile()
-    {
-        var store = AppServiceProvider.Resolve<IUiLayoutStateStore>();
-        if (store is null)
-            return CommittedProfile();
-
-        // 新：surface.values.profile（唯一用户可写节点）。
-        if (store.TryGetSurfaceValues(out var surfaceValues)
-            && surfaceValues.TryGetValue(KeyProfile, out var surfaceValue)
-            && !string.IsNullOrWhiteSpace(surfaceValue))
-        {
-            return surfaceValue.Trim();
-        }
-
-        // 升级期兼容：老构建只写过 panels.profile。
-        if (store.TryGetPanelValues(Scope, out var raw)
-            && raw.TryGetValue(KeyProfile, out var value)
-            && !string.IsNullOrWhiteSpace(value))
-        {
-            return value.Trim();
-        }
-
-        return CommittedProfile();
-    }
+        => TryReadParam(KeyProfile, out var profile) ? profile.Trim() : CommittedProfile();
 
     /// <summary>
     /// 已提交的档（启动装配的唯一依据）：优先 <c>surface.profile</c>；
@@ -103,16 +114,23 @@ internal static class SurfaceQualitySettings
         if (store is null)
             return Values.Empty;
 
-        // 升级期兼容：老值在 panels[panel/graphics]；surface 覆盖逐键胜出（可只迁移部分键）。
+        // 升级期兼容：老值在 panels[Scope]；surface 覆盖逐键胜出（可只迁移部分键）。
+        // 空白值与 <see cref="TryReadParam"/> 同口径：视为未设置，不遮蔽旧值（两入口对同一键必须给出同一值）。
         var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (store.TryGetPanelValues(Scope, out var legacy))
         {
-            foreach (var pair in legacy) merged[pair.Key] = pair.Value;
+            foreach (var pair in legacy)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Value)) merged[pair.Key] = pair.Value;
+            }
         }
 
         if (store.TryGetSurfaceValues(out var surface))
         {
-            foreach (var pair in surface) merged[pair.Key] = pair.Value;
+            foreach (var pair in surface)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Value)) merged[pair.Key] = pair.Value;
+            }
         }
 
         if (merged.Count == 0)

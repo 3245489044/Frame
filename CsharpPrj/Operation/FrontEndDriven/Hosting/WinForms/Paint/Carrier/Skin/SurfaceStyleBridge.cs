@@ -2,7 +2,6 @@
 
 using System;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
-using FrontEndDriven.WinForms.Paint.Kernel;
 using System.Windows.Forms;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
@@ -43,16 +42,13 @@ public static class SurfaceStyleBridge
     public static bool SuppressStyleBackColor(ISurfaceDescriptor desc, Control control)
         => SuppressStyleColor(desc, control);
 
-    /// <summary>剥离声明色判据（前景/背景同一条规则；实现唯一）。</summary>
+    /// <summary>剥离声明色判据（前景/背景同一条规则；实现唯一 = <see cref="Share.SurfacePaint.Materials.SurfaceStyleRolePolicy.ShouldStripDeclaredColor"/>）。</summary>
     private static bool SuppressStyleColor(ISurfaceDescriptor desc, Control control)
     {
         var family = WinFormsControlFamilyMap.Resolve(control, desc.Type);
-        // C3：玻璃族的声明色一律不写控件 BackColor（材质通道是唯一写者；
-        // styles.json / 旧样式不得覆盖玻璃面，否则出现第二个写者）。
-        // ERR-03：关肤（SkinDecorator.Enabled=false）时无人接盘 ⇒ 必须归还声明侧，禁剥成白岛。
-        if (family?.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace) return SkinDecorator.Enabled;
-        var role = RoleFor(desc, family);
-        if (role == SurfaceStyleRole.DirectColor) return false;
-        return family?.OwnsBackColor ?? SkinDecorator.IsPropertyChannelOwned(control);
+        // 载体只取两个布尔（皮肤开关 / 属性通道是否已接管），判据本体不在此处。
+        // ERR-03：关肤时必须把真实 Enabled 传入，glass 族才能归还声明侧（禁字面量 true）。
+        return Share.SurfacePaint.Materials.SurfaceStyleRolePolicy.ShouldStripDeclaredColor(
+            family, RoleFor(desc, family), SkinDecorator.IsPropertyChannelOwned(control), SkinDecorator.Enabled);
     }
 }

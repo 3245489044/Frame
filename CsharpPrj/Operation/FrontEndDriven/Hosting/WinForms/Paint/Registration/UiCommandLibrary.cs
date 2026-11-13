@@ -9,7 +9,7 @@ using FrameworkAbstractions.ComponentRegistry;
 using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Shared.Catalog;
-using FrontEndDriven.WinForms.Paint.Appearance;
+using Share.SurfacePaint.Appearance;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Kernel;
 using Modules.Registry;
@@ -230,21 +230,10 @@ public static class UiCommandLibrary
 
     /// <summary>
     /// 读取 surface 节点单键值（未装配/未缓存 ⇒ 空串，禁静默编造）。
+    /// <para>兼容读只经 <see cref="SurfaceQualitySettings.TryReadParam"/> 一层（surface 优先，旧 panels 兜底），禁在此再写一份短路。</para>
     /// </summary>
     private static string SurfaceParamGet(string key)
-    {
-        var store = AppServiceProvider.Resolve<FrontEndDriven.Abstractions.IUiLayoutStateStore>();
-        if (store is null)
-            return string.Empty;
-
-        if (store.TryGetSurfaceValues(out var values) && values.TryGetValue(key, out var value))
-            return value;
-        // 升级期：老构建把画质设置写在 panels[panel/graphics]，读时兼容、写时只写 surface。
-        return store.TryGetPanelValues(SurfaceQualitySettings.Scope, out var legacy)
-               && legacy.TryGetValue(key, out var legacyValue)
-            ? legacyValue
-            : string.Empty;
-    }
+        => SurfaceQualitySettings.TryReadParam(key, out var value) ? value : string.Empty;
 
     /// <summary>写 surface 节点单键值（立即落盘：设置面板需可被外部复算/取证）。</summary>
     private static string SurfaceParamSave(string key, string value)

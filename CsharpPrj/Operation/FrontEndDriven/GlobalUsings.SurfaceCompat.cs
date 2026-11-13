@@ -4,3 +4,6 @@
 global using Share.SurfacePaint.Compat;
 // 2026-11-09 重构：窗口帧渲染器/视图端口自 Strategy.Refresh.Surface 迁出到独立宿主层。
 global using Strategy.SurfaceHosting;
+// 2026-11-13：控件描述符契约已上提 Share.SurfacePaint.Hosting（单源，Paint\Kernel 旧声明已删除）。
+// 以别名保持既有调用点（含并发任务占用的 SkinDecorator.Attach.cs）不变；新代码请直接 using Share.SurfacePaint.Hosting。
+global using ISurfaceDescriptor = Share.SurfacePaint.Hosting.ISurfaceDescriptor;

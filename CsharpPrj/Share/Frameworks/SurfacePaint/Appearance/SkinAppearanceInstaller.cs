@@ -4,38 +4,36 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
-using FrontEndDriven.Diagnostics;
-using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
-using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
-using FrontEndDriven.WinForms.Paint.Carrier.Skin;
-using FrontEndDriven.WinForms.Paint.Kernel;
-using FrontEndDriven.WinForms.Paint.Ports;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Engine;
 using Share.SurfacePaint.Materials;
 using UiBackend;
 
-namespace FrontEndDriven.WinForms.Paint.Appearance;
+namespace Share.SurfacePaint.Appearance;
 
 /// <summary>
-/// 外观安装器（**宿主无关的唯一装配入口**）：吃表面声明 → 解析材质目录 + 全局回退材质 → 点亮 owner-draw。
-/// <para>宿主只需一行：<c>SkinAppearanceInstaller.Install(program, profileId)</c>；运行期换档走唯一入口 <see cref="SurfaceAppearanceSwitch"/>。</para>
+/// 外观安装器（**载体无关的唯一装配入口**）：吃表面声明 → 解析材质目录 + 全局回退材质 → 点亮 owner-draw。
+/// <para>宿主只需一行：<c>SkinAppearanceInstaller.Install(program, profileId, carrierId)</c>；运行期换档走唯一入口 <see cref="SurfaceAppearanceSwitch"/>。</para>
 /// <para>声明不可用 ⇒ 卸载并回到纯属性着色（零回归）；档位由调用方显式给出，禁代码硬编码。</para>
+/// <para>载体事实（property 通道 id / 页面兜底色 / owner-draw 开关 / 引擎光 / 重挂）只经
+/// <see cref="ISurfaceInstallTarget"/>，用户态偏好只经 <see cref="ISurfacePreferenceStore"/>；本类不引用任何宿主程序集。</para>
 /// </summary>
 public static class SkinAppearanceInstaller
 {
     /// <summary>按声明安装（幂等；可重复调用以换档）。</summary>
     /// <param name="program">表面声明（<c>surface.generated.json</c> 解析结果）。</param>
     /// <param name="profileId">外观档（**显式必填**：档位只有一个来源，见 <see cref="SurfaceAppearanceSwitch"/>）。</param>
-    /// <param name="carrierId">载体 id（WinForms = <c>winforms</c>）。</param>
+    /// <param name="carrierId">载体 id（**必填**：框架不给载体默认值）。</param>
     /// <returns>是否已启用 owner-draw。</returns>
     public static bool Install(
         SurfaceProgramDeclaration program,
         string profileId,
-        string carrierId = "winforms")
+        string carrierId)
     {
         if (program is null || !program.IsDeclared || string.IsNullOrWhiteSpace(profileId))
         {
@@ -43,26 +41,28 @@ public static class SkinAppearanceInstaller
             return false;
         }
 
+        var target = SurfaceAppearancePorts.RequireInstallTarget();
+        var preferences = SurfaceAppearancePorts.RequirePreferences();
         var profile = profileId.Trim();
         // 画质设置（用户态，数据根同 UI 布局）：只覆盖引擎/质量/玻璃/光场；档位不在此处覆盖。
-        var quality = SurfaceQualitySettings.Load();
+        var quality = preferences.LoadOverrides();
         // 覆盖项唯一发布点：两载体与缓存键都从选择源读到同一份「参与解析的覆盖」。
-        SurfaceSelectionProvider.Current.Overrides = SurfaceQualitySettings.OverridesOf(quality);
+        SurfaceSelectionProvider.Current.Overrides = quality.ToTokenOverrides();
 
         // 生效快照（唯一装配入口）：声明 + 档 + 覆盖 ⇒ 全视图/令牌/设置/玻璃/引擎光同源。
         var bundle = SurfacePlanBuilder.Build(
             SurfaceProgram.From(program),
             carrierId,
             SurfaceSelectionProvider.Current.Select("render-surface", carrierId),
-            WinFormsPropertyProjector.ChannelId,
+            target.PropertyChannelId,
             profileOverride: profile);
         // 解析摘要（additive 可观测字段）：属性面为何落 L2 可据此直接判定，不再从层栈/像素反推。
         // propertyFill = 属性通道 fill 能力词（如 supported-opaque）；propertyAlpha = alpha 处理原因码（如 alpha-opaque-only）。
-        FrontEndDrivenLog.Log("SurfaceResolver_face_summary", new
+        SurfaceCompatLog.Log("SurfaceResolver_face_summary", new
         {
             carrier = carrierId,
             profile,
-            propertyChannel = WinFormsPropertyProjector.ChannelId,
+            propertyChannel = target.PropertyChannelId,
             propertyFill = bundle.PropertyFace.Fill,
             propertyAlpha = bundle.PropertyFace.Alpha,
             drawFill = bundle.DrawFace.Fill,
@@ -77,10 +77,10 @@ public static class SkinAppearanceInstaller
         // 能力矩阵/层规格只建一次：档级单槽查询（page/role slot）共用同一上下文。
         var context = SurfaceResolver.Prepare(program);
         // 页面底色也进发布快照：Publish 是七个面的唯一写入口，此处单写会留下「目录已换、底色还是旧档」的半换。
-        var pageBackground = ResolvePageColor(program, context, carrierId, bundle.Tokens);
+        var pageBackground = ResolvePageColor(program, context, carrierId, bundle.Tokens, target.DefaultPageFillArgb);
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
         var ambient = SurfaceAmbientTokens.FromTokens(bundle.Tokens);
-        SurfaceAmbient.Configure(ambient);
+        SurfaceAmbientScene.Configure(ambient);
         // 引擎帧开关/质量档（配置态，非代码分支；缺失 ⇒ 默认 on/balanced）；用户设置优先。
         // 预算/玻璃上限都从这同一份「生效质量档」派生（禁常量默认）。
         var engineEnabled = !bundle.Settings.TryGetValue("surface_engine", out var engineSwitch)
@@ -109,13 +109,11 @@ public static class SkinAppearanceInstaller
         SurfaceHostFacts.DeclareTier(quality.Tier ?? budget.MaxTier);
         // 玻璃形态：声明表唯一值源（tier 参数/染色），选层不再按 tier 硬编码。
         SurfaceHostFacts.DeclareGlassLook(bundle.GlassLook);
-        // 2026-11-08：端口装配（引擎/日志/兼容层）走唯一装配点，避免与静态构造器两处接线。
-        WinFormsSurfacePorts.Configure();
-        SurfaceFramePump.Enabled = engineEnabled;
+        SurfaceEngineFramePump.Enabled = engineEnabled;
         // 覆盖项被清空 ⇒ 回到声明默认（原先只在非空时赋值，清空设置后旧档位残留）。
-        SurfaceFramePump.Quality = string.IsNullOrWhiteSpace(engineQuality) ? "balanced" : engineQuality!;
+        SurfaceEngineFramePump.Quality = string.IsNullOrWhiteSpace(engineQuality) ? "balanced" : engineQuality!;
         // 引擎光 look 子集：生效快照唯一来源，泵只负责把 JSON 交给引擎（引擎侧仍可派生缺省字段）。
-        SurfaceLightPump.Look = bundle.EngineLight;
+        target.SetEngineLight(bundle.EngineLight);
         // 能力契约（结构槽已迁入 SurfaceCapabilityContract；求值在 SurfacePlanBuilder 一次完成）。
         // 与 ambient/quality 开关解耦：声明不满足即红——不再用 ambient.HasScene 门控（那会让静音档静默合法）。
         var contract = bundle.Contract;
@@ -128,7 +126,7 @@ public static class SkinAppearanceInstaller
             .Select(issue => issue.Detail));
         if (contractViolations.Length > 0)
         {
-            FrontEndDrivenLog.Log("SkinAppearance_ContractViolation", new
+            SurfaceCompatLog.Log("SkinAppearance_ContractViolation", new
             {
                 profile,
                 carrier = carrierId,
@@ -140,11 +138,11 @@ public static class SkinAppearanceInstaller
         // 属性通道全局回退：优先声明档的 row_surface（实心 muted 材质），缺失才回落面板槽（零回归）。
         var globalProperty = SurfaceResolver.ResolveProfileSlot(
                                 program, context, profile, carrierId, SurfaceSlotNames.RowSurface,
-                                WinFormsPropertyProjector.ChannelId)
+                                target.PropertyChannelId)
                             ?? SelectGlobal(byKeyProperty, SurfaceSlotNames.PanelSurface);
         // 族槽目录：槽名来自族声明（不是装配器硬编码），draw / property 各解析一次。
         var familyProperty = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
-                program, context, profile, carrierId, slot, WinFormsPropertyProjector.ChannelId));
+                program, context, profile, carrierId, slot, target.PropertyChannelId));
         var familyDraw = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
                 program, context, profile, carrierId, slot));
         var controlFace = familyProperty.TryGetValue(SurfaceSlotNames.ControlFace, out var face) ? face : null;
@@ -156,7 +154,8 @@ public static class SkinAppearanceInstaller
             byKey, byKeyProperty, familyDraw, familyProperty, global, globalProperty, pageBackground);
         SurfaceMaterialCatalog.Publish(publication);
         // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
-        SkinDecorator.Enabled = SkinMaterialCatalog.HasPublishedSurfaces;
+        var enabled = SkinMaterialCatalog.HasPublishedSurfaces;
+        target.OwnerDrawEnabled = enabled;
 
 
         // 指针光（声明令牌单源）：weight = 峰值权重（0 = 关闭/回滚），sigma = 半径系数，boost = 高光增幅。
@@ -200,20 +199,20 @@ public static class SkinAppearanceInstaller
         SurfaceLightPointer.ConfigureHtmlLocal(htmlLocal);
         // 唯一发射点：weight 只报存储值（开关关闭时不再改写成 0），开关状态由 enabled 单独承载。
         LogPointerLight();
-        // 起表对齐一次（初始化，不是第二触发源）：装配到首帧之间用户值若已漂移，这里补齐。
-        SyncPointerSwitch();
+        // 指针开关已在上面按本次装配读到的 quality 写入（ConfigureEnabled），此处不再第二次读配置
+        // （同一次安装只读一次配置存储：第二次读到的必然是同一值，恒为 no-op）。
         // 换档/重装配：目录已换，已挂控件必须按新目录重挂（否则切到 show 档仍画旧 quiet 材质）。
-        if (SkinDecorator.Enabled) SkinDecorator.RefreshAttached();
-        else SkinDecorator.Disable();
+        if (enabled) target.RefreshAttached();
+        else target.DisableOwnerDraw();
         // 边框模型可见化：遮挡/多描边/非法宽度都在安装期落日志，避免「边被盖掉」静默。
         var border = global is null ? null : BorderSpecProjection.Inspect(global);
         SkinDiagnostics.RecordInstall(
-            SkinDecorator.Enabled, profile, carrierId, program.Fingerprint, byKey.Count, global, globalProperty);
+            enabled, profile, carrierId, program.Fingerprint, byKey.Count, global, globalProperty);
         // 装配可见化：unresolvedTokens>0 表示层值仍是 token 名（运行期会解析成透明），
         // 由 assert skin-binding 判红；此处落日志便于在「框架日志」直接看到。
-        FrontEndDrivenLog.Log("SkinAppearance_Install", new
+        SurfaceCompatLog.Log("SkinAppearance_Install", new
         {
-            enabled = SkinDecorator.Enabled,
+            enabled,
             profile,
             carrier = carrierId,
             catalog = byKey.Count,
@@ -234,14 +233,14 @@ public static class SkinAppearanceInstaller
                 : string.Join(",", border.Issues.Select(issue => issue.Code).Distinct()),
             ambient = ambient.HasScene,
             ambientScene = ambient.HasScene,
-            engineEnabled = SurfaceFramePump.Enabled,
-            engineQuality = SurfaceFramePump.Quality,
+            engineEnabled = SurfaceEngineFramePump.Enabled,
+            engineQuality = SurfaceEngineFramePump.Quality,
             pageBackground = pageBackground?.ToArgb(),
             ambientGutter = ambient.Gutter,
             ambientRibbon = ambient.RibbonWidth,
             decorUndeclared,
         });
-        return SkinDecorator.Enabled;
+        return enabled;
     }
 
     /// <summary>
@@ -252,7 +251,7 @@ public static class SkinAppearanceInstaller
     /// <returns>true = 开关值已变化并已应用（<see cref="SurfaceLightPointer.ConfigureEnabled"/>）。</returns>
     public static bool SyncPointerSwitch()
     {
-        var enabled = SurfaceQualitySettings.Load().PointerEnabled ?? true;
+        var enabled = SurfaceAppearancePorts.RequirePreferences().LoadOverrides().PointerEnabled ?? true;
         if (enabled == SurfaceLightPointer.PointerEnabled) return false;
 
         SurfaceLightPointer.ConfigureEnabled(enabled);
@@ -267,7 +266,7 @@ public static class SkinAppearanceInstaller
     /// 开关状态由 <c>enabled</c> 单独承载，两者正交可判。</para>
     /// </summary>
     private static void LogPointerLight()
-        => FrontEndDrivenLog.Log("SkinAppearance_PointerLight", new
+        => SurfaceCompatLog.Log("SkinAppearance_PointerLight", new
         {
             enabled = SurfaceLightPointer.PointerEnabled,
             weight = SurfaceLightPointer.PointerWeight,
@@ -287,7 +286,8 @@ public static class SkinAppearanceInstaller
         SurfaceProgramDeclaration program,
         SurfaceResolveContext context,
         string carrierId,
-        IReadOnlyDictionary<string, string> tokens)
+        IReadOnlyDictionary<string, string> tokens,
+        int defaultPageFillArgb)
     {
         foreach (var view in program.Views.Keys)
         {
@@ -300,7 +300,7 @@ public static class SkinAppearanceInstaller
                 {
                     // 取值口径单源 = SurfaceMaterialFace（fill|gradient、A>0 叠到系统面）：
                     // 与属性通道/宿主合成器同一判据，避免「有材质却无页底色」回落成系统灰。
-                    if (SurfaceMaterialFace.TryGetOpaqueFill(material, SystemColors.Control.ToArgb(), out var argb))
+                    if (SurfaceMaterialFace.TryGetOpaqueFill(material, defaultPageFillArgb, out var argb))
                         return Color.FromArgb(argb);
                 }
             }
@@ -317,10 +317,11 @@ public static class SkinAppearanceInstaller
     /// <summary>卸载外观（清目录 + 清全局材质 + 全量 Detach）。</summary>
     public static void Uninstall()
     {
+        var target = SurfaceAppearancePorts.RequireInstallTarget();
         // 清目录（唯一写入口）：draw/property 容器目录、draw/property 族槽、draw/property 全局回退、页面底色一并清空。
         SkinMaterialCatalog.Clear();
-        SurfaceAmbient.Reset();
-        SkinDecorator.Disable();
+        SurfaceAmbientScene.Reset();
+        target.DisableOwnerDraw();
         SkinDiagnostics.RecordUninstall();
         // E-21：卸载即清宿主事实，避免测试/重装配串状态。
         SurfaceHostFacts.Reset();

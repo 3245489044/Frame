@@ -1793,6 +1793,17 @@ internal sealed class SurfaceRefreshHost
             orderMismatchFrames = OrderMismatchFrameCount,
             // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（-1 = 卡数超上界，不作判断）。
             paintedOverlapPairs = _lastPaintedOverlapPairs,
+            // 上屏链路证据（接管判据）：交付驱动请求数 / 重合成数 / 整窗落笔数 / 控件拷贝数，
+            // 以及整屏求值执行数、产出 tile 数、失败数。旧实现这几项恒为 0，正是「合成成功但从未上屏」的锚点。
+            presentRequests = SurfacePresentHost.PresentRequestCount,
+            recomposes = SurfacePresentHost.RecomposeCount,
+            composedPresents = SurfacePresentHost.PresentCount,
+            cardBlits = SurfacePresentHost.CardBlitCount,
+            emptyPresents = SurfacePresentHost.EmptyPresents,
+            captureSkips = SurfacePresentHost.CaptureSkips,
+            evalRuns = SurfacePresentHost.ScreenEvalRunCount,
+            evalTiles = SurfacePresentHost.ScreenEvalComposedTiles,
+            evalFailures = SurfacePresentHost.ScreenEvalFailureCount,
         });
 
         // 背板证据（判据 D）：是否**真采样**、来源、版本、年龄。近似路径在这里与其他 Info 同频，
@@ -1852,13 +1863,15 @@ internal sealed class SurfaceRefreshHost
 
             if (_composedIntent)
             {
-                // 整窗合成申请：失效口径 = 窗体一次（上屏段整窗合成/铺页底），不做逐卡失效。
-                // 与生效模型无关：即使当前还在 legacy（证据未到），窗体也由同一段负责铺像素。
+                // 整窗合成申请：主驱动 = 交付（不再依赖窗体 WM_PAINT —— 客户区被 Dock=Fill 根容器
+                // 整块覆盖，窗体更新区恒为空，挂在 Paint 上等于永不执行）。
+                // 上屏段自己负责：合成 → 求值 → 窗体露出区 + 已挂控件（各自拷合成图对应区域）。
                 System.Threading.Interlocked.Increment(ref _composedDeliveries);
-                _form.BeginInvoke(new Action(() =>
+                var form = _form;
+                form.BeginInvoke(new Action(() =>
                 {
-                    if (_form.IsDisposed) return;
-                    _form.Invalidate(invalidateChildren: false);
+                    if (form.IsDisposed || !form.IsHandleCreated) return;
+                    SurfacePresentHost.RequestPresent(form);
                 }));
                 return;
             }

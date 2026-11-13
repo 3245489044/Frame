@@ -1108,6 +1108,16 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.frame.screen_eval": {
+      "template": "[表面] 整屏求值 — window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.eval.degraded": {
+      "template": "[表面] 求值降级 — window={window}, generation={generation}, reason={reason}, detail={detail}, kept={kept}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.frame.host_unavailable": {
       "template": "[表面] 帧宿主不可用 — window={window}, type={type}, reason={reason}, exception={exception}",
       "level": "Warning",

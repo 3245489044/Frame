@@ -3,7 +3,6 @@
 using System;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
-using FrontEndDriven.WinForms.Paint.Kernel;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 

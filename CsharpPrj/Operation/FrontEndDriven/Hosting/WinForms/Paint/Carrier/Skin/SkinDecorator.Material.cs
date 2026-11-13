@@ -10,7 +10,6 @@ using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
-using FrontEndDriven.WinForms.Paint.Kernel;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
@@ -455,10 +454,13 @@ public static partial class SkinDecorator
         }
     }
 
-    /// <summary>属性通道材质：声明 Id/Name 槽 → 全局属性材质（属性面与旧路径共用同一梯度）。</summary>
+    /// <summary>
+    /// 属性通道材质：段序（声明 Id → 声明 Name → 全局属性材质）的**唯一实现在 <see cref="SurfacePropertyMaterialPolicy"/>**，此处只转发。
+    /// <para>族属性槽与「未登记族的兼容回退」由装配分部（<c>Attach</c>）按族登记状态处理，故本入口按
+    /// 「已登记族、无族槽」调用：既不在这里第二次决定族槽，也不重复兼容规则
+    /// （该规则在 <see cref="SurfacePropertyMaterialSource.LegacyFallbackOverride"/> 处打标）。</para>
+    /// </summary>
     private static ResolvedMaterial? SelectPropertyMaterial(ISurfaceDescriptor descriptor)
-        => SelectMaterial(
-               SkinMaterialCatalog.ForProperty(descriptor.Id)
-               ?? SkinMaterialCatalog.ForProperty(descriptor.Name))
-           ?? SkinMaterialCatalog.GlobalProperty;
+        => SurfacePropertyMaterialPolicy.Resolve(
+            descriptor.Id, descriptor.Name, familySlot: null, familyRegistered: true).Material;
 }

@@ -13,6 +13,7 @@ using FrameworkAbstractions.WinFormsAbstractions;
 using MathematicalAlgorithms.Surface;
 using Modules.Common.Drawing;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Diagnostics;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Diagnostics;
 
@@ -139,31 +140,22 @@ public sealed class SkinInspector : ISkinInspector
 
         var max = report.MaxDelta;
 
-        if (criteria.ExpectBaseline)
+        // 判据单源：三分支由 SurfacePixelVerdictKernel 唯一判定，本处只按分支选文案。
+        var verdict = JudgePixels(criteria, max);
+        if (!verdict.Passed)
         {
-            if (max > criteria.BaselineEpsilon)
+            evidence += verdict.Branch switch
             {
-                evidence += $" 未回到基线（maxDelta={max:0.0} > ε={criteria.BaselineEpsilon:0.0}；maxPoint={report.MaxPoint}） "
-                            + report.Detail();
-                return false;
-            }
-
-            evidence += RenderCorrectnessGap;
-            return true;
-        }
-
-        if (max < criteria.MinDelta)
-        {
-            evidence += $" 材质未落像素（maxDelta={max:0.0} < {criteria.MinDelta:0.0}；疑似 token 未换值或开关关闭）"
-                        + (unresolved.Length > 0 ? " " + unresolved : string.Empty)
-                        + " " + report.Detail();
-            return false;
-        }
-
-        if (max > criteria.MaxDelta)
-        {
-            evidence += $" 偏移超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
-                        + report.Detail();
+                SurfacePixelVerdictBranch.BaselineExceeded =>
+                    $" 未回到基线（maxDelta={max:0.0} > ε={criteria.BaselineEpsilon:0.0}；maxPoint={report.MaxPoint}） "
+                    + report.Detail(),
+                SurfacePixelVerdictBranch.BelowMinimum =>
+                    $" 材质未落像素（maxDelta={max:0.0} < {criteria.MinDelta:0.0}；疑似 token 未换值或开关关闭）"
+                    + (unresolved.Length > 0 ? " " + unresolved : string.Empty)
+                    + " " + report.Detail(),
+                _ => $" 偏移超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
+                     + report.Detail(),
+            };
             return false;
         }
 
@@ -239,38 +231,27 @@ public sealed class SkinInspector : ISkinInspector
     /// <inheritdoc />
     public bool TryInspectRegion(string hostName, SkinRegionSpec region, SkinPixelCriteria criteria, out string evidence)
     {
-        if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence)) return false;
+        if (!TryResolveRegion(hostName, region, out var host, out var excluded, out evidence)) return false;
+        if (!TryProbeRegion(host!, excluded, region, criteria, out var report, out evidence)) return false;
         evidence += DescribeLightProbe();
 
         var max = report!.MaxDelta;
 
-        if (criteria.ExpectBaseline)
+        // 判据单源：与控件入口同一判据核（区域/单点「实测」同义），本处只按分支选文案。
+        var verdict = JudgePixels(criteria, max);
+        if (!verdict.Passed)
         {
-            if (max > criteria.BaselineEpsilon)
+            evidence = report.Describe() + verdict.Branch switch
             {
-                evidence = report.Describe()
-                           + $" 未回到基线（maxDelta={max:0.0} > ε={criteria.BaselineEpsilon:0.0}；maxPoint={report.MaxPoint}） "
-                           + report.Detail();
-                return false;
-            }
-
-            evidence += RenderCorrectnessGap;
-            return true;
-        }
-
-        if (max < criteria.MinDelta)
-        {
-            evidence = report.Describe()
-                       + $" 区域像素变化不足（maxDelta={max:0.0} < {criteria.MinDelta:0.0}；页面级光照未落像素或被排除区吃光） "
-                       + report.Detail();
-            return false;
-        }
-
-        if (max > criteria.MaxDelta)
-        {
-            evidence = report.Describe()
-                       + $" 区域像素变化超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
-                       + report.Detail();
+                SurfacePixelVerdictBranch.BaselineExceeded =>
+                    $" 未回到基线（maxDelta={max:0.0} > ε={criteria.BaselineEpsilon:0.0}；maxPoint={report.MaxPoint}） "
+                    + report.Detail(),
+                SurfacePixelVerdictBranch.BelowMinimum =>
+                    $" 区域像素变化不足（maxDelta={max:0.0} < {criteria.MinDelta:0.0}；页面级光照未落像素或被排除区吃光） "
+                    + report.Detail(),
+                _ => $" 区域像素变化超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
+                     + report.Detail(),
+            };
             return false;
         }
 
@@ -288,7 +269,8 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
-        if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence))
+        if (!TryResolveRegion(hostName, region, out var host, out var excluded, out evidence)
+            || !TryProbeRegion(host!, excluded, region, criteria, out var report, out evidence))
         {
             RecordCaptureFailure(captureId, evidence);
             return false;
@@ -310,13 +292,16 @@ public sealed class SkinInspector : ISkinInspector
             return false;
         }
 
+        // 先解析宿主：控件不可寻址才是第一原因，快照缺失只是它的下游后果（与 TryComparePixels 同一口径）。
+        if (!TryResolveRegion(hostName, region, out var host, out var excluded, out evidence)) return false;
+
         if (!Captures.TryGetValue(captureId, out var capture))
         {
             evidence = DescribeMissingCapture(captureId, "skin-region");
             return false;
         }
 
-        if (!TryProbeRegion(hostName, region, criteria, out var report, out evidence)) return false;
+        if (!TryProbeRegion(host!, excluded, region, criteria, out var report, out evidence)) return false;
         return CompareWithCapture(report!, capture, captureId, criteria, CompareScope.Region, criteria.Grid, out evidence);
     }
 
@@ -346,26 +331,25 @@ public sealed class SkinInspector : ISkinInspector
         return report.Passed;
     }
 
-    /// <summary>区域探针：解析宿主 → 解析排除矩形 → 实测。失败写结构化证据（不静默通过）。</summary>
-    private bool TryProbeRegion(
-        string hostName, SkinRegionSpec region, SkinPixelCriteria criteria,
-        out SkinActualReport? report, out string evidence)
+    /// <summary>区域探针的解析段（唯一解析点）：宿主 → 排除矩形（控件换算到宿主客户区）。失败写结构化证据。</summary>
+    private bool TryResolveRegion(
+        string hostName, SkinRegionSpec region, out Control? host, out List<SkinRect> excluded, out string evidence)
     {
-        report = null;
+        host = null;
+        excluded = new List<SkinRect>();
         if (_controlFinder is null)
         {
             evidence = "IControlFinder 未注册（控件寻址不可用）";
             return false;
         }
 
-        var host = _controlFinder.FindByName<Control>(hostName);
+        host = _controlFinder.FindByName<Control>(hostName);
         if (host is null)
         {
             evidence = $"未找到区域宿主 '{hostName}'";
             return false;
         }
 
-        var excluded = new List<SkinRect>();
         foreach (var name in region.ExcludeControls ?? Array.Empty<string>())
         {
             var control = _controlFinder.FindByName<Control>(name);
@@ -381,11 +365,21 @@ public sealed class SkinInspector : ISkinInspector
         foreach (var rect in region.ExcludeRects ?? Array.Empty<SkinRect>())
             excluded.Add(Inflate(rect, region.ExcludeMargin));
 
+        evidence = string.Empty;
+        return true;
+    }
+
+    /// <summary>区域探针的执行段：已解析宿主 → 实测。失败写结构化证据（不静默通过）。</summary>
+    private static bool TryProbeRegion(
+        Control host, List<SkinRect> excluded, SkinRegionSpec region, SkinPixelCriteria criteria,
+        out SkinActualReport? report, out string evidence)
+    {
         var probed = SkinPixelProbe.ProbeRegion(
             host, new SkinRect(region.X, region.Y, region.Width, region.Height), excluded, criteria.Grid);
 
         if (probed.Samples.Count == 0)
         {
+            report = null;
             evidence = probed.Describe() + DescribeNoSamples(probed);
             return false;
         }
@@ -421,9 +415,10 @@ public sealed class SkinInspector : ISkinInspector
     }
 
     /// <summary>
-    /// 比差唯一内核：当前实测报告 vs 快照逐点比差（上下界同时判；失败输出最偏离点）。
-    /// <para>为什么只有一份：控件 against 与区域 against 的判定口径必须一致，唯一差别只是 evidence 呈现，
+    /// 比差唯一实现：当前实测报告 vs 快照逐点比差（失败输出最偏离点）。
+    /// <para>为什么只有一份：控件 against 与区域 against 的比差口径必须一致，唯一差别只是 evidence 呈现，
     /// 该差别由 <paramref name="scope"/> 表达；拆成两套实现会让容差/比较口径改一处漏一处。</para>
+    /// <para>判定不在此处：上下界比较由 <see cref="SurfacePixelVerdictKernel"/> 唯一裁决，本方法只算逐点距离。</para>
     /// </summary>
     private static bool CompareWithCapture(
         SkinActualReport report, PixelCapture capture, string captureId, SkinPixelCriteria criteria,
@@ -465,18 +460,15 @@ public sealed class SkinInspector : ISkinInspector
                    + $" samples={deltas.Count} maxDelta={max:0.0} meanDelta={mean:0.0} maxPoint={maxPoint.Point}"
                    + (offending.Length > 0 ? " diff=" + offending : string.Empty);
 
-        var lower = criteria.ExpectBaseline ? 0 : criteria.MinDelta;
-        var upper = criteria.ExpectBaseline ? criteria.BaselineEpsilon : criteria.MaxDelta;
-
-        if (max < lower)
+        // 判据单源：与 inspect/region 共用同一判据核（旧实现此处把三分支压成 lower/upper，判据等价但形态不同）。
+        var verdict = JudgePixels(criteria, max);
+        if (!verdict.Passed)
         {
-            evidence += $" 相对快照变化不足（maxDelta={max:0.0} < {lower:0.0}）";
-            return false;
-        }
-
-        if (max > upper)
-        {
-            evidence += $" 相对快照变化超上界（maxDelta={max:0.0} > {upper:0.0}）";
+            evidence += verdict.Branch == SurfacePixelVerdictBranch.BaselineExceeded
+                ? $" 相对快照变化超上界（maxDelta={max:0.0} > {verdict.UpperBound:0.0}）"
+                : verdict.Branch == SurfacePixelVerdictBranch.BelowMinimum
+                    ? $" 相对快照变化不足（maxDelta={max:0.0} < {verdict.LowerBound:0.0}）"
+                    : $" 相对快照变化超上界（maxDelta={max:0.0} > {verdict.UpperBound:0.0}）";
             return false;
         }
 
@@ -484,6 +476,14 @@ public sealed class SkinInspector : ISkinInspector
         evidence += RenderCorrectnessGap;
         return true;
     }
+
+    /// <summary>
+    /// 像素判据适配（criteria → 判据核入参）：三条入口（inspect / region / against）唯一的判据调用点。
+    /// <para>阈值、模式、比较顺序都只在 <see cref="SurfacePixelVerdictKernel"/> 内决定；本方法只做入参搬运。</para>
+    /// </summary>
+    private static SurfacePixelVerdict JudgePixels(SkinPixelCriteria criteria, double observedMaxDelta)
+        => SurfacePixelVerdictKernel.Judge(
+            criteria.ExpectBaseline, criteria.BaselineEpsilon, criteria.MinDelta, criteria.MaxDelta, observedMaxDelta);
 
     /// <summary>
     /// 像素探针的唯一入口门禁：解析控件 → 通道必须是 owner-draw → 通道判据达成。

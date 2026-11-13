@@ -222,26 +222,24 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
                 var reason = SurfaceReasonCode.Of(SurfaceReason.PortCallException) + ":" + ex.GetType().Name;
                 Observe(null, false, reason);
                 LogBatchFallback(reason);
-                for (var i = 0; i < requests.Count; i++) reasons[i] = reason;
-                for (var i = 0; i < requests.Count; i++)
-                {
-                    if (TryRender(requests[i], out var frame, out var singleReason))
-                    {
-                        frames[i] = frame;
-                        reasons[i] = string.Empty;
-                    }
-                    else
-                    {
-                        frames[i] = null;
-                        reasons[i] = string.IsNullOrEmpty(singleReason) ? reason : singleReason;
-                    }
-                }
-
+                FallbackPerRequest(requests, frames, reasons, reason);
                 return;
             }
         }
 
         LogBatchFallback("batch-port-missing");
+        FallbackPerRequest(requests, frames, reasons, SurfaceReasonCode.Of(SurfaceReason.PortMissing));
+    }
+
+    /// <summary>
+    /// 批量失败 ⇒ 逐卡回落（**唯一执行点**）：两段同构循环体合并，失败原因的回退值由调用点给出。
+    /// <para>回退值只在逐卡自己也给不出原因时兜底。修前「批量端口缺失」分支直接把可能为空的
+    /// <c>singleReason</c> 写进回执，于是「为什么没有帧」会退化成一个空串。</para>
+    /// </summary>
+    private void FallbackPerRequest(
+        System.Collections.Generic.IReadOnlyList<EngineSurfaceRequest> requests,
+        EngineSurfaceFrame?[] frames, string[] reasons, string fallbackReason)
+    {
         for (var i = 0; i < requests.Count; i++)
         {
             if (TryRender(requests[i], out var frame, out var singleReason))
@@ -252,7 +250,7 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
             else
             {
                 frames[i] = null;
-                reasons[i] = singleReason;
+                reasons[i] = string.IsNullOrEmpty(singleReason) ? fallbackReason : singleReason;
             }
         }
     }
@@ -301,12 +299,10 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         }
     }
 
+    /// <summary>引擎帧端口的具名入口（默认键）；解析本体只有 <see cref="TryPortByKey"/> 一处。</summary>
     private static bool TryPort(out Func<string, string>? port)
     {
-        port = null;
-        if (RegistryCoordinator.Registry is not ITrConfigRegistry registry) return false;
-        if (!registry.TryGetDelegate("Engine_SurfaceFrame", out var function)) return false;
-        port = function as Func<string, string>;
+        port = TryPortByKey("Engine_SurfaceFrame");
         return port is not null;
     }
 

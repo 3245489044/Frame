@@ -175,6 +175,32 @@
       "note": "fromModel/toModel 取值域 composed | legacy；reason 取值域 compose-succeeded | compose-missing | ready-timeout | stall-timeout（SurfacePresentModelDecision.Code）；emptyPresents = 空呈现累计（SurfacePresentHost.EmptyPresents），用于区分「迁移了但没有一帧可呈现」。"
     },
     {
+      "domain": "整屏求值",
+      "channel": "msgId",
+      "msgId": "surface.frame.screen_eval",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 整屏求值 — window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
+      "placeholders": ["backdrop", "composed", "elapsedMs", "generation", "kept", "protectedTiles", "seamLevel", "skipped", "tier", "tiles", "window"],
+      "triggers": ["SurfacePresentHost.RunScreenEval（每个体积内容代次 1 条；同代复用叠加层不重算，Payload 见 SurfacePresentHost.cs）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "tier 取值域 bakedfaces | composite；backdrop 取值域 page-field | page-base（页场缺失时退到页底纯色的确定性降级）。这是「求值真的执行过」的唯一判据：旧实现该键 0 条。"
+    },
+    {
+      "domain": "求值降级",
+      "channel": "msgId",
+      "msgId": "surface.eval.degraded",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[表面] 求值降级 — window={window}, generation={generation}, reason={reason}, detail={detail}, kept={kept}",
+      "placeholders": ["detail", "generation", "kept", "reason", "window"],
+      "triggers": ["SurfacePresentHost.RunScreenEval（按内容代次去重 1 条：页场缺失 backdrop-uniform / 求值异常 eval-failed）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "reason 取值域 backdrop-uniform | eval-failed。两者都不抛到 Paint：像素保持已烘面（kept=baked / baked+evaluated），保证「谁都不画」的真空不出现。"
+    },
+    {
       "domain": "采集封送放弃",
       "channel": "msgId",
       "msgId": "frame.pipeline.capture.abandoned",

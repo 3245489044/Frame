@@ -2,15 +2,11 @@
 
 using System;
 using System.Linq;
-using FrameworkAbstractions.ComponentRegistry;
-using FrontEndDriven.Abstractions;
-using FrontEndDriven.Diagnostics;
-using FrontEndDriven.WinForms.Paint.Kernel;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Compat;
 
-namespace FrontEndDriven.WinForms.Paint.Appearance;
+namespace Share.SurfacePaint.Appearance;
 
 /// <summary>切档结果分类（回执文案的唯一判据；禁按布尔返回值反推原因）。</summary>
 public enum SurfaceApplyStatus
@@ -50,7 +46,8 @@ public readonly record struct SurfaceApplyResult(SurfaceApplyStatus Status, stri
 /// 外观档切换（**唯一入口**）：校验声明档存在 → 装配 → 验证 → 提交选择源 → 通知消费方 → 落盘。
 /// <para>启动装配与运行期换档走同一条路径；「当前档」只有 <see cref="SurfaceSelectionProvider"/> 一份。</para>
 /// <para>原子性：提交前失败 ⇒ 回装旧档并恢复选择源，且**不落盘**；只有用户主动切换且事务成功才写盘。</para>
-/// <para>宿主反向依赖：本类不引用任何宿主程序集；宿主侧缓存失效由订阅 <see cref="Applied"/> 完成。</para>
+/// <para>宿主反向依赖：本类不引用任何宿主程序集；载体事实（偏好存储 / 安装目标）只经
+/// <see cref="SurfaceAppearancePorts"/> 端口；宿主侧缓存失效由订阅 <see cref="Applied"/> 完成。</para>
 /// </summary>
 public static class SurfaceAppearanceSwitch
 {
@@ -58,7 +55,7 @@ public static class SurfaceAppearanceSwitch
 
     /// <summary>最近一次成功装配的声明与载体（换档/重装配的唯一依据；null ⇒ 尚未装配）。</summary>
     private static SurfaceProgramDeclaration? _currentProgram;
-    private static string _currentCarrier = "winforms";
+    private static string _currentCarrier = string.Empty;
 
     /// <summary>切档完成（参数 = 生效档）。订阅方负责失效自身缓存并重绑；异常被记录，不回滚切档结果。</summary>
     public static event Action<string>? Applied;
@@ -71,12 +68,12 @@ public static class SurfaceAppearanceSwitch
     /// </summary>
     /// <param name="program">表面声明。</param>
     /// <param name="profileId">目标档（null/空 ⇒ 按来源读持久化档）。</param>
-    /// <param name="carrierId">载体 id。</param>
+    /// <param name="carrierId">载体 id（**必填**：框架不给载体默认值）。</param>
     /// <param name="persistSelection">是否为用户主动切换（true 才会在成功后写盘）。</param>
     public static bool Apply(
         SurfaceProgramDeclaration program,
-        string? profileId = null,
-        string carrierId = "winforms",
+        string? profileId,
+        string carrierId,
         bool persistSelection = false)
         => TryApply(program, profileId, carrierId, persistSelection).Applied;
 
@@ -90,38 +87,39 @@ public static class SurfaceAppearanceSwitch
     /// </summary>
     /// <param name="program">表面声明。</param>
     /// <param name="profileId">目标档（null/空 ⇒ 按来源读持久化档）。</param>
-    /// <param name="carrierId">载体 id。</param>
+    /// <param name="carrierId">载体 id（**必填**：框架不给载体默认值）。</param>
     /// <param name="persistSelection">是否为用户主动切换（true 才会在成功后写盘）。</param>
     public static SurfaceApplyResult TryApply(
         SurfaceProgramDeclaration program,
-        string? profileId = null,
-        string carrierId = "winforms",
+        string? profileId,
+        string carrierId,
         bool persistSelection = false)
     {
         if (program is null || !program.IsDeclared)
             return new SurfaceApplyResult(SurfaceApplyStatus.NoDeclaredProfile, string.Empty);
+
+        var preferences = SurfaceAppearancePorts.RequirePreferences();
 
         var explicitProfile = !string.IsNullOrWhiteSpace(profileId);
         var startup = !explicitProfile && !persistSelection;
         var requested = (explicitProfile
                 ? profileId!.Trim()
                 : (persistSelection
-                    ? SurfaceQualitySettings.RequestedProfile()
-                    : SurfaceQualitySettings.CommittedProfile())?.Trim())
+                    ? preferences.RequestedProfile()
+                    : preferences.CommittedProfile())?.Trim())
             ?? string.Empty;
 
-        var view = SurfaceProgram.From(program);
         var defaulted = false;
         string target;
 
-        if (requested.Length > 0 && view.EffectiveProfile(requested) is not null)
+        if (requested.Length > 0 && IsDeclaredProfile(program, requested))
         {
             target = requested;
         }
         else if (requested.Length > 0 && !startup)
         {
             // 显式档名 / 用户主动切换：档名不存在即失败；不替换成 active_profile（否则状态栏会假成功）。
-            FrontEndDrivenLog.Log("SurfaceAppearanceSwitch_profile_not_declared", new
+            SurfaceCompatLog.Log("SurfaceAppearanceSwitch_profile_not_declared", new
             {
                 profile = requested,
                 carrier = carrierId,
@@ -134,9 +132,9 @@ public static class SurfaceAppearanceSwitch
         {
             // 请求为空（首次/恢复缺省）或启动期已提交档在声明中失效：采用声明缺省档，并显式落日志。
             var active = program.ActiveProfile?.Trim() ?? string.Empty;
-            if (active.Length == 0 || view.EffectiveProfile(active) is null)
+            if (!IsDeclaredProfile(program, active))
             {
-                FrontEndDrivenLog.Log("SurfaceAppearanceSwitch_no_declared_profile", new
+                SurfaceCompatLog.Log("SurfaceAppearanceSwitch_no_declared_profile", new
                 {
                     requested,
                     carrier = carrierId,
@@ -147,7 +145,7 @@ public static class SurfaceAppearanceSwitch
 
             if (requested.Length > 0)
             {
-                FrontEndDrivenLog.Log("SurfaceAppearanceSwitch_committed_profile_defaulted", new
+                SurfaceCompatLog.Log("SurfaceAppearanceSwitch_committed_profile_defaulted", new
                 {
                     committed = requested,
                     applied = active,
@@ -159,38 +157,36 @@ public static class SurfaceAppearanceSwitch
             defaulted = true;
         }
 
-        var profileChanged = _currentProgram is not { IsDeclared: true }
-                             || !string.Equals(SurfaceSelectionProvider.Current.ProfileId, target, StringComparison.Ordinal);
-
+        var profileChanged = false;
         lock (Gate)
         {
             // 1) snapshot：回滚只依赖这几个值，commit 段之前不许前移。
+            //    「当前档」只从选择源读这一次（锁内，唯一读点）：锁外读不受 Gate 保护，会让 Applied/Unchanged 失真。
             var previousProgram = _currentProgram;
             var previousCarrier = _currentCarrier;
-            var previousProfile = _currentProgram is { IsDeclared: true }
-                ? SurfaceSelectionProvider.Current.ProfileId
-                : null;
+            var installedBefore = previousProgram is { IsDeclared: true };
+            var previousProfile = installedBefore ? SurfaceSelectionProvider.Current.ProfileId : null;
+            profileChanged = !installedBefore
+                             || !string.Equals(previousProfile, target, StringComparison.Ordinal);
 
             // 2) Install（不预先改写选择源，避免失败留下半态）。
             var installed = SkinAppearanceInstaller.Install(program, target, carrierId);
 
-            // 3) 验证：安装返回值 + 装配记录必须同时指向目标档。
-            var verified = installed
-                && string.Equals(SkinDiagnostics.Current.Profile, target, StringComparison.Ordinal);
-            if (!verified)
+            // 3) 失败回滚；装配记录（SkinDiagnostics）只是只读镜像，不作为「是否已生效」的第二判据。
+            if (!installed)
             {
                 RollbackLocked(previousProgram, previousProfile, previousCarrier, target, carrierId);
-                FrontEndDrivenLog.Log("SurfaceAppearanceSwitch_commit_failed", new
+                SurfaceCompatLog.Log("SurfaceAppearanceSwitch_commit_failed", new
                 {
                     target,
                     carrier = carrierId,
-                    stage = installed ? "verify" : "install",
+                    stage = "install",
                     previous = previousProfile
                 });
                 return new SurfaceApplyResult(SurfaceApplyStatus.InstallFailed, target);
             }
 
-            // 4) commit：选择源与「已装配声明」一起前移。
+            // 4) commit：选择源（「当前档」的唯一写者）与「已装配声明」一起前移。
             SurfaceSelectionProvider.Current.ProfileId = target;
             _currentProgram = program;
             _currentCarrier = carrierId;
@@ -202,9 +198,7 @@ public static class SurfaceAppearanceSwitch
         // 6) 只有用户主动切换且事务成功才落盘。
         if (persistSelection)
         {
-            var store = AppServiceProvider.Resolve<IUiLayoutStateStore>();
-            store?.SetSurfaceSelection(target, program.Fingerprint);
-            store?.Flush();
+            preferences.CommitSelection(target, program.Fingerprint);
         }
 
         return new SurfaceApplyResult(
@@ -235,7 +229,7 @@ public static class SurfaceAppearanceSwitch
             return false;
         }
 
-        if (name.Length > 0 && SurfaceProgram.From(program).EffectiveProfile(name) is not null)
+        if (IsDeclaredProfile(program, name))
         {
             receipt = string.Empty;
             return true;
@@ -244,6 +238,17 @@ public static class SurfaceAppearanceSwitch
         receipt = $"档名「{name}」不在表面声明中（可用档：{DeclaredProfiles(program)}）";
         return false;
     }
+
+    /// <summary>
+    /// 档名存在性（**唯一判据**）：应用、缺省回落、写入校验三处共用。
+    /// <para>只看声明的档表（<c>Profiles</c>）；未声明/空名 ⇒ 不存在。不展开 <c>extends</c> 链（那只是取值，不改变存在性）。</para>
+    /// </summary>
+    /// <param name="program">表面声明。</param>
+    /// <param name="profileId">档名（可空/含空白）。</param>
+    private static bool IsDeclaredProfile(SurfaceProgramDeclaration program, string profileId)
+        => program is { IsDeclared: true }
+           && !string.IsNullOrWhiteSpace(profileId)
+           && program.Profiles.ContainsKey(profileId);
 
     /// <summary>声明中可用档名的稳定文本（回执/校验共用；禁各处各拼一份）。</summary>
     public static string DeclaredProfileList
@@ -256,9 +261,9 @@ public static class SurfaceAppearanceSwitch
     /// 启动装配：只用**已提交**档（<c>surface.profile</c>，旧文件兼容 <c>panels.profile</c>），
     /// 缺省回落声明 <c>active_profile</c>；**不写盘**。
     /// </summary>
-    public static bool ApplyCommitted(
-        SurfaceProgramDeclaration program,
-        string carrierId = "winforms")
+    /// <param name="program">表面声明。</param>
+    /// <param name="carrierId">载体 id（**必填**：框架不给载体默认值）。</param>
+    public static bool ApplyCommitted(SurfaceProgramDeclaration program, string carrierId)
         => Apply(program, null, carrierId, persistSelection: false);
 
     /// <summary>失败回滚：有旧档则回装旧档，否则卸载；选择源恢复到旧值。调用方必须持有 <see cref="Gate"/>。</summary>
@@ -286,7 +291,7 @@ public static class SurfaceAppearanceSwitch
 
         SkinAppearanceInstaller.Uninstall();
         SurfaceSelectionProvider.Current.ProfileId = SurfaceSelectionProvider.DefaultProfile;
-        FrontEndDrivenLog.Log("SurfaceAppearanceSwitch_rollback_failed", new
+        SurfaceCompatLog.Log("SurfaceAppearanceSwitch_rollback_failed", new
         {
             target,
             previous = previousProfile,
@@ -308,7 +313,7 @@ public static class SurfaceAppearanceSwitch
             }
             catch (Exception ex)
             {
-                FrontEndDrivenLog.Log("SurfaceAppearanceSwitch_consumer_failed", new { profile, message = ex.Message });
+                SurfaceCompatLog.Log("SurfaceAppearanceSwitch_consumer_failed", new { profile, message = ex.Message });
             }
         }
     }

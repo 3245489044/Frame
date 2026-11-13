@@ -876,11 +876,29 @@ public static class SurfaceEngineFramePump
         if (backdrop is { Available: true } && glass is { Tier: >= GlassTier.T0 })
         {
             var radius = Math.Max(0f, specs.MaterialRadius) * scale;
+
+            // 介质光学进像素：厚度 × 消光 → T = exp(−σ·d)，由 Flags 位 3 + 高字节 8 位定点带给着色器。
+            // 这是「声明厚度真的产像素」的唯一通道（此前 medium 恒为 null ⇒ 着色器一直走 0.78 常数混合）。
+            var thicknessDip = DeclaredThicknessDip(specs, glass);
+            var tau = glass.Optics.TransmittancePerDepthUnit;
+            var mediumDeclared = thicknessDip > 0f && tau.HasValue;
+            var transmission = mediumDeclared
+                ? SurfaceGlassCompositionMath.TransmissionOf(
+                    SurfaceGlassCompositionMath.SigmaPerDepthUnit(tau!.Value), thicknessDip)
+                : 1f;
+
+            // glass_ior 折算进已有的无量纲折射强度槽位（不新增 b0 字段）；1.5 = 参考值 ⇒ 比值 1.0，旧观感不变。
+            var refract = glass.RefractStrength;
+            if (glass.Optics.Ior is { } ior)
+                refract *= SurfaceGlassCompositionMath.IorDeviationRatio(ior);
+
             items.Add(new SurfaceDrawItem(
                 bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 radius, unchecked((uint)glass.TintArgb), 1f, 0f,
-                SurfaceDrawKind.Backdrop, SurfaceDrawFlags.Decor,
-                glass.BlurSigma, glass.RefractStrength, glass.Dispersion, glass.FresnelStrength,
+                SurfaceDrawKind.Backdrop,
+                unchecked((ushort)SurfaceGlassCompositionMath.PackTransmission(
+                    SurfaceDrawFlags.Decor, mediumDeclared, transmission)),
+                glass.BlurSigma, refract, glass.Dispersion, glass.FresnelStrength,
                 textureId: 1));
             hasBackdropItem = true;
         }
@@ -948,6 +966,23 @@ public static class SurfaceEngineFramePump
         }
 
         return items;
+    }
+
+    /// <summary>
+    /// 本卡声明的板厚（DIP）：层栈里正厚度之和；全为 0/未声明 ⇒ 取光学声明的板厚；仍无 ⇒ 0（零厚薄片）。
+    /// <para>与 <c>SurfaceEngineVolumes.Collect</c> 同一解析源（层栈 <c>Thickness</c> 优先，光学 <c>glass_thickness</c> 兜底），
+    /// 保证「旁带体积的厚度」与「像素里用的厚度」是同一个数。</para>
+    /// </summary>
+    private static float DeclaredThicknessDip(ResolvedLayerSpecSet specs, SurfaceGlassSpec glass)
+    {
+        var sum = 0f;
+        for (var i = 0; i < specs.Specs.Count; i++)
+        {
+            if (specs.Specs[i].Thickness is { } thickness && thickness > 0f) sum += thickness;
+        }
+
+        if (sum > 0f) return sum;
+        return glass.Optics.ThicknessDepthUnits is { } declared && declared > 0f ? declared : 0f;
     }
 
     private static Bitmap? ToBitmap(EngineSurfaceFrame frame, out string reason)

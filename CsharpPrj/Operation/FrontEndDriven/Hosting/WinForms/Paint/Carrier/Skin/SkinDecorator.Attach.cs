@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Kernel;
 using FrontEndDriven.WinForms.Paint.Ports;
@@ -178,13 +179,17 @@ public static partial class SkinDecorator
         if (customShell) PrepareCustomShell(control);
         state.Session.Attach(material, state.EdgeMode);
 
-        // 绘制回调常驻：进入 composed 只置 PaintFree（回调空转），退回 legacy 直接恢复落笔。
+        // 绘制回调常驻：进入 composed 只置 PaintFree，回调改走「从整窗合成图拷本控件区域」。
         // 若在进入时摘掉订阅，退回就必须重挂——重挂会叠加 Disposed 订阅且漏挂外阴影带。
         if (state.Handler is null)
         {
             var target = control;
             state.Handler = (_, e) =>
             {
+                // PaintFree = 整窗合成已接管像素：控件不再是像素生产者，只把合成图里属于自己的那块拷上来。
+                // 子控件是独立 HWND，窗体的贴图压不到它们之上——不走这一步，接管后这些区域会停在旧像素（或纯黑）。
+                // 合成图缺失/停滞时返回 false 并回报状态机，本拍立即回退自绘（不存在「谁都不画」的真空）。
+                if (state.PaintFree && SurfacePresentHost.TryPaintComposed(target, e.Graphics)) return;
                 if (state.PaintFree) return;
                 PaintControl(target, state, e);
             };
@@ -367,6 +372,24 @@ public static partial class SkinDecorator
             var control = pair.Key;
             if (control.IsDisposed || !ReferenceEquals(control.FindForm(), form)) continue;
             EnterPaintFree(control, pair.Value);
+        }
+    }
+
+    /// <summary>
+    /// 整窗合成已接管时请求一次逐控件重绘：控件只把合成图里属于自己的区域拷上来。
+    /// <para>必须逐控件失效：它们是独立 HWND，窗体的失效不会让它们重画；不失效就会停在上一拍像素。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static void InvalidateComposedWindow(Form? form)
+    {
+        if (form is null) return;
+        foreach (var pair in States)
+        {
+            var control = pair.Key;
+            if (!pair.Value.PaintFree) continue;
+            if (control.IsDisposed || !control.IsHandleCreated) continue;
+            if (!ReferenceEquals(control.FindForm(), form)) continue;
+            control.Invalidate();
         }
     }
 

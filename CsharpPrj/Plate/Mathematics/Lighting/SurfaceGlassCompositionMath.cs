@@ -18,12 +18,16 @@ public static class SurfaceGlassCompositionMath
     public const float DispersionPixelScale = 9f;
 
     /// <summary>
-    /// 卡内内容压到玻璃基底上的**内容混合权重**（不是背景透过率）。
-    /// <para>着色器用法：<c>lerp(glass, under, ContentMixWeight · under.a)</c>，只决定「卡内 Underlay 内容盖过玻璃多少」；
-    /// 背景透过率 <c>T</c> 是导出量（σ_t·厚度，见穿透内核），不得由本常量兼任——两者混为一谈会让「调透」
-    /// 同时把内容一起变淡，信息量单调下降。</para>
+    /// 折射偏离比的参考折射率（BK7 玻璃 ≈1.5）：<see cref="IorDeviationRatio"/> 以它为 1.0，
+    /// 使声明 <c>glass_ior=1.5</c> 时旧观感逐位不变，只有偏离参考值才改变像素。
     /// </summary>
-    public const float ContentMixWeight = 0.78f;
+    public const float ReferenceIor = 1.5f;
+
+    /// <summary>
+    /// 折射偏离比所用的名义入射角正弦（卡面正视 + 少量斜视）：<c>sinθ=0.5</c> 即 θ≈30°。
+    /// <para>它不是「第二个光真源」——只用于把折射率换成**无量纲偏离比**；实际光仍由光帧唯一提供。</para>
+    /// </summary>
+    public const float RefractionIncidentSinTheta = 0.5f;
 
     /// <summary>边缘倒角宽度相对圆角半径的比例（决定折射/色散的作用带宽度）。</summary>
     public const float BevelRadiusRatio = 0.35f;
@@ -62,6 +66,53 @@ public static class SurfaceGlassCompositionMath
     /// <param name="quantized">8 位定点（0..255）。</param>
     public static float DequantizeTransmission(int quantized)
         => Math.Clamp(quantized, 0, 255) / 255f;
+
+    /// <summary>
+    /// 单位深度透射率 → 消光系数：<c>σ = −ln τ</c>（与穿透内核 <c>SigmaFromTransmittance</c> 同式）。
+    /// <para>τ 必须为有限正数；τ≥1 ⇒ 0（全透）。σ 的单位是「1/声明深度单位」，与厚度同域。</para>
+    /// </summary>
+    /// <param name="transmittancePerDepthUnit">单位深度透射率 τ。</param>
+    public static float SigmaPerDepthUnit(float transmittancePerDepthUnit)
+    {
+        if (!(transmittancePerDepthUnit > 0f) || !float.IsFinite(transmittancePerDepthUnit))
+            throw new ArgumentOutOfRangeException(
+                nameof(transmittancePerDepthUnit), $"透射率必须为有限正数（{transmittancePerDepthUnit}）");
+
+        return transmittancePerDepthUnit >= 1f ? 0f : -MathF.Log(transmittancePerDepthUnit);
+    }
+
+    /// <summary>
+    /// 整板透射率 <c>T = exp(−σ·d)</c>：声明厚度 <paramref name="thicknessUnits"/> 与 σ 同域，
+    /// 这是**唯一**把「厚度 + 透射率」变成像素不透明度的换算口（替代旧的常数混合权重）。
+    /// <para>非有限/负厚度按 0 处理（T=1，即不吸收）；σ≤0 ⇒ T=1。</para>
+    /// </summary>
+    /// <param name="sigmaPerDepthUnit">消光系数（1/深度单位）。</param>
+    /// <param name="thicknessUnits">板厚（深度单位）。</param>
+    public static float TransmissionOf(float sigmaPerDepthUnit, float thicknessUnits)
+    {
+        if (!(sigmaPerDepthUnit > 0f) || !float.IsFinite(sigmaPerDepthUnit)) return 1f;
+        if (!(thicknessUnits > 0f) || !float.IsFinite(thicknessUnits)) return 1f;
+
+        var opticalDepth = sigmaPerDepthUnit * thicknessUnits;
+        return MathF.Exp(-opticalDepth);
+    }
+
+    /// <summary>
+    /// 折射率 → 无量纲偏离比（以 <see cref="ReferenceIor"/> 为 1.0）：<c>tan(asin(sinθ/n))</c> 的比值。
+    /// <para>用途：把声明 <c>glass_ior</c> 折算进**已有的**无量纲折射强度槽位，不新增 b0 字段
+    /// （扩 b0 会同时破坏着色器与 HLSL 布局，见 <c>SurfaceGlassContract.OpticalParams</c>）。
+    /// <c>n=1</c> ⇒ 0（无折射），<c>n=ReferenceIor</c> ⇒ 1.0（旧观感不变），<c>n&gt;ReferenceIor</c> ⇒ &lt;1（偏离角更小，位移更短）。</para>
+    /// </summary>
+    /// <param name="ior">折射率（≥1）。</param>
+    public static float IorDeviationRatio(float ior)
+    {
+        if (!float.IsFinite(ior) || ior <= 1f) return 0f;
+
+        var sinTheta = Math.Clamp(RefractionIncidentSinTheta, 0f, 1f);
+        var actual = MathF.Tan(MathF.Asin(Math.Clamp(sinTheta / ior, 0f, 1f)));
+        var reference = MathF.Tan(MathF.Asin(Math.Clamp(sinTheta / ReferenceIor, 0f, 1f)));
+        return reference <= 0f ? 0f : actual / reference;
+    }
 
     /// <summary>
     /// 把「介质已声明 + 透射率」编进 <c>Flags</c>（唯一编码点；着色器按同一位移/位解码）。

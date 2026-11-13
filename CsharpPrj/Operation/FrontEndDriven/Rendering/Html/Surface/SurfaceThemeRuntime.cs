@@ -7,12 +7,11 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
-using FrontEndDriven.WinForms.Paint;
-using FrontEndDriven.WinForms.Paint.Appearance;
 using Modules.Governance;
 using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Selection;
+using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -294,7 +293,7 @@ public static partial class SurfaceThemeRuntime
         // 宿主未装配外观（无启动链）⇒ 用同一入口按已解析声明装配一次（唯一写选择源的地方）。
         if (!SurfaceAppearanceSwitch.IsInstalled)
         {
-            SurfaceAppearanceSwitch.Apply(surface);
+            SurfaceAppearanceSwitch.Apply(surface, profileId: null, carrierId: Host.CarrierId);
         }
 
         // 换档通知（宿主唯一入口）：档位已由入口写入选择源并完成装配，这里只失效本侧缓存。

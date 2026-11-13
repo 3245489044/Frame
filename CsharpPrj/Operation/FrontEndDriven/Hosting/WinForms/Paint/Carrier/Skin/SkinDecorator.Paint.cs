@@ -65,7 +65,8 @@ public static partial class SkinDecorator
         Control parent, Graphics graphics, IReadOnlyDictionary<string, SurfaceCardFace> cards,
         IReadOnlyList<string>? order = null)
     {
-        var rank = RankOf(order ?? Array.Empty<string>(), parent.Controls.Count);
+        // 名次表只查单源（SurfacePresentOrder.Ranks）：本类不再自建第二份「键 → 名次」容器。
+        var rank = SurfacePresentOrder.Ranks.Of(order);
         var children = new List<Control>(parent.Controls.Count);
         foreach (Control child in parent.Controls)
         {
@@ -76,7 +77,7 @@ public static partial class SkinDecorator
         }
 
         // 升序：唯一比较键 = 声明排名；同排名（声明表外的键）保持控件集合序（OrderBy 稳定）。
-        var ordered = children.OrderBy(child => RankValue(rank, child)).ToList();
+        var ordered = children.OrderBy(child => rank.RankOrLast(SurfaceAmbient.IdOf(child))).ToList();
 
         foreach (var child in ordered)
         {
@@ -113,18 +114,6 @@ public static partial class SkinDecorator
             }
         }
     }
-
-    /// <summary>键 → 声明排名（不在表内 ⇒ <see cref="int.MaxValue"/>，即排最后）。</summary>
-    private static Dictionary<string, int> RankOf(IReadOnlyList<string> order, int capacity)
-    {
-        var rank = new Dictionary<string, int>(Math.Max(4, Math.Min(order.Count, Math.Max(capacity, 4))),
-            StringComparer.Ordinal);
-        for (var i = 0; i < order.Count; i++) rank.TryAdd(order[i], i);
-        return rank;
-    }
-
-    private static int RankValue(Dictionary<string, int> rank, Control child)
-        => rank.TryGetValue(SurfaceAmbient.IdOf(child), out var value) ? value : int.MaxValue;
 
     /// <summary>该控件是否已挂上父画布外阴影通道（装配判据）。</summary>
     internal static bool HasShadowOverflowPass(Control control)

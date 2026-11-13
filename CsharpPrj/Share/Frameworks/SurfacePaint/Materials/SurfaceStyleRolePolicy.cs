@@ -21,6 +21,27 @@ public static class SurfaceStyleRolePolicy
     public static SurfaceStyleRole RoleFor(string controlType, SurfaceControlFamilySpec? family)
         => (family ?? SurfaceControlFamilyRegistry.For(controlType))?.StyleRole ?? SurfaceStyleRole.DirectColor;
 
+    /// <summary>
+    /// 声明色是否让位给材质通道（**唯一判据**：前景/背景同一条规则）。
+    /// <para>判据（顺序即语义，禁调换）：
+    /// 玻璃族 <see cref="SurfaceFallbackPolicy.RequireGlassFace"/> ⇒ 返回 <paramref name="skinEnabled"/>
+    /// （关肤时无人接盘，必须归还声明侧，禁剥成白岛 —— ERR-03）；
+    /// <see cref="SurfaceStyleRole.DirectColor"/> ⇒ false（保留业务色）；
+    /// 其余 ⇒ 族声明 <see cref="SurfaceControlFamilySpec.OwnsBackColor"/>，未登记族退回「属性通道是否已接管」。</para>
+    /// <para>载体只负责取两个布尔（皮肤开关、属性通道是否已接管），不得在载体侧再判一次。</para>
+    /// </summary>
+    /// <param name="family">已登记族（可空）。</param>
+    /// <param name="role">样式角色。</param>
+    /// <param name="materialChannelOwns">属性通道是否已接管该控件的底色（载体事实）。</param>
+    /// <param name="skinEnabled">皮肤当前是否启用（载体事实；玻璃族必须传真实值，禁字面量 true）。</param>
+    public static bool ShouldStripDeclaredColor(
+        SurfaceControlFamilySpec? family, SurfaceStyleRole role, bool materialChannelOwns, bool skinEnabled)
+    {
+        if (family?.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace) return skinEnabled;
+        if (role == SurfaceStyleRole.DirectColor) return false;
+        return family?.OwnsBackColor ?? materialChannelOwns;
+    }
+
     /// <summary>AccentTint 的 tint ARGB（其余角色 ⇒ null）。</summary>
     /// <param name="declaredBackColor">描述符声明的 BackColor 文本（<c>#RRGGBB</c> 等）；空 ⇒ null。</param>
     /// <param name="role">样式角色。</param>

@@ -279,6 +279,10 @@ public static class SkinPixelProbe
     /// 区域实测：在宿主客户区的指定矩形内网格采样，跳过排除区域，读**真实绘制位图**像素。
     /// <para>为什么需要：页面级光照落在页面承载面（PageField）上，可单点探针的不透明卡片 face 看不到它。</para>
     /// <para>采样点落在排除矩形内一律跳过（阴影带/卡片 face/装饰），避免把卡片自身像素计入页面光统计。</para>
+    /// <para><c>Painted</c> 与单点探针同义 = **实测**而非断言：宿主在采样期间确实处理了绘制消息
+    /// （<see cref="Control.Paint"/> 触发）或任一已接线子控件的绘制会话帧号推进，二者皆无 ⇒
+    /// <c>DrawToBitmap</c> 静默未绘 ⇒ <see cref="SkinProbeFailure.PaintNotRun"/>，且不产出样本
+    /// （预填基线会被当成「像素没变」的证据，属伪证据）。</para>
     /// </summary>
     /// <param name="host">宿主控件（窗体/页面容器；须已创建）。</param>
     /// <param name="region">采样矩形（宿主客户区物理像素；宽/高 ≤ 0 ⇒ 整个客户区）。</param>
@@ -314,6 +318,12 @@ public static class SkinPixelProbe
 
         var baseline = BaselineOf(host);
         var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+
+        // 绘制是否真的发生：宿主 Paint 事件（WM_PRINT 走的正是这条）或子树已接线会话帧号推进。
+        var framesBefore = SubtreeFrames(host);
+        var hostPainted = false;
+        PaintEventHandler onPaint = (_, _) => hostPainted = true;
+        host.Paint += onPaint;
         try
         {
             using (var prefill = Graphics.FromImage(bitmap)) prefill.Clear(baseline);
@@ -334,6 +344,20 @@ public static class SkinPixelProbe
                 ex.GetType().Name + ": " + ex.Message)
             {
                 FailureCode = SkinProbeFailure.PaintThrew,
+            };
+        }
+        finally
+        {
+            host.Paint -= onPaint;
+        }
+
+        var painted = hostPainted || SubtreeFrames(host) > framesBefore;
+        if (!painted)
+        {
+            bitmap.Dispose();
+            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false, "paint-not-run")
+            {
+                FailureCode = SkinProbeFailure.PaintNotRun,
             };
         }
 
@@ -358,13 +382,20 @@ public static class SkinPixelProbe
                     "r" + point.Label, actual, baseline, Distance(actual, baseline), x, y));
             }
 
-            var report = new SkinActualReport(label, samples, true, string.Empty, skipped);
-            return report;
+            return new SkinActualReport(label, samples, painted, string.Empty, skipped);
         }
         finally
         {
             bitmap.Dispose();
         }
+    }
+
+    /// <summary>宿主子树里「已接线绘制会话」的帧序号总和（区域绘制是否真的发生过的实测依据之一）。</summary>
+    private static long SubtreeFrames(Control root)
+    {
+        var total = SkinDecorator.LastFrameOf(root).Frame;
+        foreach (Control child in root.Controls) total += SubtreeFrames(child);
+        return total;
     }
 
     /// <summary>采样点是否落在任一排除矩形内（右/下开区间）。</summary>

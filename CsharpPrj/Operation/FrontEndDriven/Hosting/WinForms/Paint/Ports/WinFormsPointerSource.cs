@@ -4,7 +4,6 @@ using System;
 using FrontEndDriven.WinForms.Paint.Carrier.Interaction;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -36,15 +35,18 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// <summary>进程内单例（无状态注册，状态按窗口更新）。</summary>
     public static readonly WinFormsPointerSource Instance = new();
 
-    private static readonly ConditionalWeakTable<Form, object> Attached = new();
-    private static readonly object Marker = new();
-
     [ThreadStatic]
     private static bool _filterInstalledOnThread;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetCapture();
 
+    /// <summary>
+    /// 「本指针源当前附着在哪个窗口」的**唯一账本**（单写者：<see cref="Attach"/>/<see cref="Detach"/>）。
+    /// <para>修前这里是双账：一张 <c>ConditionalWeakTable</c> 记「挂过哪些窗体」+ 本字段记「当前窗体」，
+    /// 两本账在 Detach 时不同步（`_form` 不清空，存活窗体摘除后仍被判为已挂载）。订阅是否已建立改由
+    /// 「命名处理器 + <c>-=</c> 前置」保证幂等，不再需要第二本账。</para>
+    /// </summary>
     private WeakReference<Form>? _form;
     private float _x;
     private float _y;
@@ -96,33 +98,44 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     public static void Ensure(Form? form)
     {
         if (form is null || form.IsDisposed) return;
-        if (!Attached.TryGetValue(form, out _))
-        {
-            Attached.Add(form, Marker);
-            form.Disposed += (_, _) => Instance.Detach(form);
-            // 窗口失焦 = 拖拽必须确定性结束（不能留下卡住的会话）。
-            form.Deactivate += (_, _) => Instance.ForceEndDrag("window-deactivate");
-        }
         Instance.Attach(form);
     }
 
     private void Attach(Form form)
     {
         _form = new WeakReference<Form>(form);
+        // 先摘再挂：同一窗体重复 Ensure 只保留一次订阅（匿名 lambda 无法摘除是 V-05 的成因）。
+        form.Disposed -= OnFormDisposed;
+        form.Disposed += OnFormDisposed;
+        // 窗口失焦 = 拖拽必须确定性结束（不能留下卡住的会话）。
+        form.Deactivate -= OnFormDeactivate;
+        form.Deactivate += OnFormDeactivate;
+
         if (_filterInstalledOnThread) return;
         _filterInstalledOnThread = true;
         // 过滤器挂在当前 UI 线程的消息循环上：子控件（含 SplitterPanel）的 WM_MOUSEMOVE 也会经过这里。
         Application.AddMessageFilter(this);
     }
 
+    private void OnFormDisposed(object? sender, EventArgs e)
+    {
+        if (sender is Form form) Detach(form);
+    }
+
+    private void OnFormDeactivate(object? sender, EventArgs e) => ForceEndDrag("window-deactivate");
+
     private void Detach(Form form)
     {
-        if (_form is not null && _form.TryGetTarget(out var tracked) && ReferenceEquals(tracked, form))
-        {
-            ForceEndDrag("window-detached");
-            _inside = false;
-            _stamp = Environment.TickCount64;
-        }
+        // 订阅随账本一起摘除：窗体销毁后不得再回灌本源（也无法再回灌）。
+        form.Deactivate -= OnFormDeactivate;
+        form.Disposed -= OnFormDisposed;
+
+        if (_form is null || !_form.TryGetTarget(out var tracked) || !ReferenceEquals(tracked, form)) return;
+        ForceEndDrag("window-detached");
+        _inside = false;
+        _stamp = Environment.TickCount64;
+        // 唯一账本的单写者：摘除即失联（修前这里保留旧引用 ⇒ 存活窗体摘除后仍被判为已挂载）。
+        _form = null;
     }
 
     bool IMessageFilter.PreFilterMessage(ref Message m)
@@ -279,7 +292,7 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         _y = SurfaceLocMath.DipsOf(client.Y, form.DeviceDpi);
         _inside = inside;
         _stamp = Environment.TickCount64;
-        _form = new WeakReference<Form>(form);
+        // 不在这里回写 _form：采样只产指针状态，附着关系由 Attach/Detach 单一写者维护。
         return new SurfacePointerState(_x, _y, _inside, _stamp);
     }
 

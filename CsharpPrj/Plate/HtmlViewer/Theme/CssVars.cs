@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Text;
 
 namespace Plate.HtmlViewer;
@@ -27,18 +28,82 @@ public static class CssVars
     }
 
     /// <summary>扫描全部变量声明（变量名不带前导 <c>--</c>）；同名取最后一条。</summary>
+    /// <para>按**内容键**记忆解析结果：同一份 CSS（内容未变）不重复做 StripComments/StripDarkMedia/逐字符扫描——
+    /// 渲染链每次换页都会重取一次「完整生效 CSS」，重复全量解析曾把 UI 线程压成纯 CPU 占用。
+    /// 命中判据三重：长度 → 哈希 → 全串相等，任一不符即视为未命中（内容一变 key 立即失效）。</para>
     /// <param name="css">完整 CSS。</param>
     /// <param name="excludeDarkMedia">true ⇒ 剔除深色媒体块后再扫描。</param>
     public static IReadOnlyDictionary<string, string> Collect(string? css, bool excludeDarkMedia)
     {
-        var declarations = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(css)) return declarations;
+        if (string.IsNullOrWhiteSpace(css)) return EmptyDeclarations;
+        if (TryGetCached(css, excludeDarkMedia, out var cached)) return cached;
 
+        var declarations = new Dictionary<string, string>(StringComparer.Ordinal);
         var text = StripComments(css);
         if (excludeDarkMedia) text = StripDarkMedia(text);
 
         Scan(text, declarations);
-        return declarations;
+
+        IReadOnlyDictionary<string, string> result = declarations.Count == 0
+            ? EmptyDeclarations
+            : new ReadOnlyDictionary<string, string>(declarations);
+        Remember(css, excludeDarkMedia, result);
+        return result;
+    }
+
+    /// <summary>空结果单例（免去每次 Collect 分配空字典）。</summary>
+    private static readonly IReadOnlyDictionary<string, string> EmptyDeclarations =
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal));
+
+    // ── 内容键缓存（有界：主题只有「当前 / 上一个」两份，容量 4 足以覆盖切换期过渡） ──
+    private const int CacheCapacity = 4;
+    private static readonly object CacheGate = new();
+    private static readonly CacheEntry?[] Cache = new CacheEntry?[CacheCapacity];
+    private static int _cacheCursor;
+
+    private sealed class CacheEntry
+    {
+        public CacheEntry(string css, bool excludeDarkMedia, IReadOnlyDictionary<string, string> declarations)
+        {
+            Css = css;
+            ExcludeDarkMedia = excludeDarkMedia;
+            Declarations = declarations;
+            Length = css.Length;
+            Hash = css.GetHashCode();
+        }
+
+        public string Css { get; }
+        public bool ExcludeDarkMedia { get; }
+        public int Length { get; }
+        public int Hash { get; }
+        public IReadOnlyDictionary<string, string> Declarations { get; }
+    }
+
+    private static bool TryGetCached(string css, bool excludeDarkMedia, out IReadOnlyDictionary<string, string> declarations)
+    {
+        lock (CacheGate)
+        {
+            foreach (var entry in Cache)
+            {
+                if (entry is null || entry.ExcludeDarkMedia != excludeDarkMedia || entry.Length != css.Length) continue;
+                if (entry.Hash != css.GetHashCode()) continue;
+                if (!string.Equals(entry.Css, css, StringComparison.Ordinal)) continue;
+                declarations = entry.Declarations;
+                return true;
+            }
+        }
+
+        declarations = EmptyDeclarations;
+        return false;
+    }
+
+    private static void Remember(string css, bool excludeDarkMedia, IReadOnlyDictionary<string, string> declarations)
+    {
+        lock (CacheGate)
+        {
+            Cache[_cacheCursor] = new CacheEntry(css, excludeDarkMedia, declarations);
+            _cacheCursor = (_cacheCursor + 1) % CacheCapacity;
+        }
     }
 
     private static string NormalizeName(string variable)

@@ -1,16 +1,28 @@
 #nullable enable
 
 using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Shared.Utils;
 using FrontEndDriven.Utils;
+using Modules.Threading;
 using TConfig.Abstractions;
+using UiBackend.Html;
 
 namespace FrontEndDriven.Services;
 
 public sealed class WinFormsUIDispatcher : IUIDispatcher
 {
+    /// <summary>
+    /// 异步封送的显式无界声明（非默认路径）：`InvokeAsync` 不阻塞调用方，故不设放弃上界；
+    /// 唯一出口 = 宿主控件 <c>Disposed</c>（放弃会让调用方把「仍在执行」误判成「未执行」）。
+    /// </summary>
+    private static readonly WaitBound AsyncDispatchBound = WaitBound.Unbounded(
+        "ui.dispatch.async",
+        "异步封送不阻塞调用方（无预算压力），唯一出口 = 宿主控件 Disposed",
+        UiThreadMarshaler.MarshalWarnAfterMs);
+
     private readonly Control _pumpControl;
     private readonly Func<bool> _hostAlive;
     private int _droppedAfterHostClosed;
@@ -92,8 +104,8 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
         if (!HostAcceptsDispatch()) return;
 
         // 统一封送核心（UiDispatcherCore，与 UiThreadHelper.DispatchIfNeeded 同一权威，消除缺陷漂移）：
-        // 有界：上界 = WriteBackMarshalBound（10s，唯一来源见 UiThreadHelper）；放弃 ⇒ 抛 TimeoutException（显式失败，
-        // 不再无限期挂住调用线程）；委托异常由核心原样回抛（InvalidOperationException 包装由调用方/适配层承担）。
+        // 有界：上界 = WriteBackMarshalBound（数值唯一来源 = UiThreadMarshaler.MarshalGiveUpMs）；放弃 ⇒ 抛 TimeoutException
+        // （显式失败，不再无限期挂住调用线程）；委托异常由核心原样回抛（InvalidOperationException 包装由调用方/适配层承担）。
         UiThreadHelper.DispatchIfNeeded(_pumpControl, action);
     }
 
@@ -139,10 +151,11 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
                 throw HostClosedException();
             }
 
-            if (await Task.WhenAny(tcs.Task, Task.Delay(UiDispatcherCore.SyncDispatchWarnAfterMs))
+            var clock = Stopwatch.StartNew();
+            if (await Task.WhenAny(tcs.Task, Task.Delay(AsyncDispatchBound.EffectiveWarnAfterMs))
                     .ConfigureAwait(false) != tcs.Task)
             {
-                UiDispatcherCore.WarnSlowDispatch(_pumpControl, sync: false);
+                UiDispatcherCore.WarnSlowDispatch(_pumpControl, false, AsyncDispatchBound, clock.Elapsed);
             }
 
             return await tcs.Task.ConfigureAwait(false);

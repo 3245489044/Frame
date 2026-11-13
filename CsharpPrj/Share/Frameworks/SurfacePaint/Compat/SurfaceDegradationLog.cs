@@ -14,7 +14,6 @@ namespace Share.SurfacePaint.Compat;
 /// </summary>
 public static class SurfaceDegradationLog
 {
-    private const int FoldWindowMs = 5000;
     private const string KeyPrefix = "surface.frame.degraded";
 
     private static long _emittedLines;
@@ -35,7 +34,7 @@ public static class SurfaceDegradationLog
     public static EmissionVerdict Observe(string reason, string content)
     {
         var key = BuildKey(reason, content);
-        if (!LogEmissionGate.ShouldEmit(key, FoldWindowMs))
+        if (!LogEmissionGate.ShouldEmit(key, SurfaceLogEmission.DegradedMs))
         {
             Interlocked.Increment(ref _foldedLines);
             return new EmissionVerdict(false, false, 0, 0);

@@ -122,11 +122,6 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
-    "SkinDecorator_custom_paint_unavailable": {
-      "template": "[装饰器] 自绘外壳缺 draw 材质，回落属性面 — type={type}, family={family}, slot={slot}, reason={reason}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
     "SkinDecorator_fallback_below_minimum": {
       "template": "[装饰器] 回退越过最低档 — type={type}, family={family}, material={material}, step={step}, minimum={minimum}, policy={policy}",
       "level": "Warning",
@@ -162,23 +157,8 @@
       "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
-    "SurfaceAppearanceSwitch_unknown_profile": {
-      "template": "[皮肤] 外观档切换被拒绝（声明中不存在该档，保持现状） — profile={profile}, carrier={carrier}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
-    "SurfaceAppearanceSwitch_requested_profile_invalid": {
-      "template": "[皮肤] 请求档不可用，回退声明默认档 — profile={profile}, carrier={carrier}, fallback={fallback}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
-    "SurfaceAppearanceSwitch_no_profile": {
-      "template": "[皮肤] 声明无可用档，外观不装配 — carrier={carrier}, declared={declared}",
-      "level": "Error",
-      "category": "FrontEndDriven.Skin"
-    },
     "SurfaceAppearanceSwitch_consumer_failed": {
-      "template": "[皮肤] 切档后的消费方处理失败（不回滚切档结果） — profile={profile}, consumer={consumer}, error={error}",
+      "template": "[皮肤] 切档后的消费方处理失败（不回滚切档结果） — profile={profile}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
@@ -367,11 +347,6 @@
       "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
-    "LayoutScheduler_reflow_storm": {
-      "template": "布局调度器重排风暴护栏触发（单次 drain 内同一 scope 连续重排超阈值，跳过本轮 work） — scope={scope}, consecutive={consecutive}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Layout"
-    },
     "LayoutScheduler_drain_reschedule_giveup": {
       "template": "布局调度器放弃重新调度 — scope={scope}, budgetKind={budgetKind}, decision={decision}, pendingCount={pendingCount}, consecutive={consecutive}, note={note}",
       "level": "Warning",
@@ -404,11 +379,6 @@
     },
     "ControlRegistryAwareFinder_Found_in_lookup": {
       "template": "[ControlRegistryAwareFinder] Found in lookup: name={name}, source={source}",
-      "level": "Debug",
-      "category": "General"
-    },
-    "UILogger_LogMessage": {
-      "template": "[UILogger] {message}",
       "level": "Debug",
       "category": "General"
     },
@@ -737,11 +707,6 @@
       "level": "Warning",
       "category": "Layout"
     },
-    "EcsEventBus_Enqueue": {
-      "template": "ECS 事件入队 — controlName={controlName}, eventName={eventName}, payload={payload}",
-      "level": "Debug",
-      "category": "General"
-    },
     "EcsEventBus_Dispatch_start": {
       "template": "ECS 事件分发开始 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, budgetMs={budgetMs}",
       "level": "Info",
@@ -760,11 +725,6 @@
     "EcsEventBus_Dispatch_scope_failed_aggregate": {
       "template": "ECS 事件指向 Failed 作用域（已聚合跳过）— controlName={controlName}, failedScopes={failedScopes}",
       "level": "Warning",
-      "category": "General"
-    },
-    "EcsEventBus_Dispatch_output_decision": {
-      "template": "ECS 事件输出决策 — opId={opId}, controlName={controlName}, functionName={functionName}, success={success}, outcome={outcome}, outputTarget={outputTarget}, outputType={outputType}, outputPreview={outputPreview}, foldedRepeats={foldedRepeats}",
-      "level": "Info",
       "category": "General"
     },
     "EcsEventBus_Dispatch_output_empty": {
@@ -808,7 +768,7 @@
       "category": "General"
     },
     "EcsEventBus_Dispatch_output_appended": {
-      "template": "ECS 事件输出追加写（outputMode=append，终端语义）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, appended={appended}",
+      "template": "ECS 事件输出追加写（outputMode=append，终端语义）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
       "level": "Info",
       "category": "General"
     },
@@ -1068,19 +1028,9 @@
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle"
     },
-    "surface.gather.fallback": {
-      "template": "[表面] 帧事实降级 — host={host}, reason={reason}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
-    },
     "surface.capture.marshal": {
       "template": "[表面] 采集封送 — window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, waitMs={waitMs}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
-    },
-    "RenderStageRunner_sync_over_async_on_ui": {
-      "template": "UI 线程同步等待渲染管线（契约破坏）— entry={entry}, status={status}",
-      "level": "Warning",
       "category": "FrontEndDriven.Perf"
     },
     "surface.backdrop.layer": {
@@ -1116,6 +1066,16 @@
     "frame.pipeline.capture.wait": {
       "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
       "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "frame.pipeline.capture.abandoned": {
+      "template": "[帧管线] 采集封送放弃 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, streak={streak}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "surface.log.suppressed": {
+      "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.compose.segments": {
@@ -1193,6 +1153,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.frame.cache": {
+      "template": "[表面] 帧缓存周期账 — requests={requests}, hits={hits}, count={count}, bytes={bytes}, retiredBytes={retiredBytes}, evictions={evictions}, rejections={rejections}, peakBytes={peakBytes}, pairRejections={pairRejections}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface-frame-module-unavailable": {
       "template": "[表面] 帧模块不可用（本拍阻塞） — slug={slug}, reason={reason}, exception={exception}",
       "level": "Warning",
@@ -1220,21 +1185,6 @@
     },
     "surface.light.degraded": {
       "template": "[表面] 光样降级 — reason={reason}, detail={detail}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
-    },
-    "surface.paint.failed": {
-      "template": "[表面] 绘制帧失败 — host={host}, material={material}, exception={exception}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
-    "surface.paint.skipped": {
-      "template": "[表面] 绘制层跳过 — host={host}, material={material}, skipped={skipped}",
-      "level": "Debug",
-      "category": "FrontEndDriven.Skin"
-    },
-    "surface.decor.undeclared": {
-      "template": "[表面] 装饰未声明 — host={host}, material={material}, detail={detail}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1284,14 +1234,9 @@
       "category": "General"
     },
     "EcsEventBus_Dispatch_scope_mismatch": {
-      "template": "ECS 事件分发拒绝跨作用域命中（严格模式）— controlName={controlName}, eventName={eventName}, activeScope={activeScope}, hitScope={hitScope}",
+      "template": "ECS 事件分发拒绝跨作用域命中（严格模式）— controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
       "level": "Warning",
       "category": "General"
-    },
-    "SurfaceRefresh_ensure_unresolved": {
-      "template": "[表面] 宿主 Ensure 返回 null（不再视为已解析，延后处理）— target={target}, reason={reason}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
     },
     "SurfaceRefresh_defer_exhausted": {
       "template": "[表面] 宿主解析延后次数耗尽（终态放弃并上报）— target={target}, attempts={attempts}, reason={reason}",
@@ -1371,7 +1316,8 @@
     "LayoutSubsystem_basis_feedback_rescheduled": {
       "template": "[布局] 基准回流后追加一轮重排（本趟重算用的是旧基准） — scope={scope}, updated={updated}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "note": "2026-11-13 死登记复核：全仓 .cs 无发射点，但属 2026-11-12 布局基准回流批已登记契约、发射点由布局线在途补齐；暂留并标注，待发射点落地后销账。"
     },
     "Layout_Splitter_ContentUnderflow": {
       "template": "[布局] 分割面板内容最小宽不足（比例合法但内容装不下） — splitter={splitter}, verdict={verdict}, splitterPx={splitterPx}, ratio={ratio}, bar={bar}, firstPanelPx={firstPanelPx}, firstMinContentPx={firstMinContentPx}, secondPanelPx={secondPanelPx}, secondMinContentPx={secondMinContentPx}, deficitPx={deficitPx}",
@@ -1400,6 +1346,11 @@
     },
     "UiDispatcher_dispatch_slow": {
       "template": "[UI] 封送慢（超过阈值，继续等待真实完成，不截断）— sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Perf"
+    },
+    "UiDispatcher_dispatch_abandoned": {
+      "template": "[UI] 封送放弃（到上界未完成；委托可能仍在 UI 队列）— sync={sync}, bound={bound}, giveUpAfterMs={giveUpAfterMs}, elapsedMs={elapsedMs}, control={control}",
       "level": "Warning",
       "category": "FrontEndDriven.Perf"
     },

@@ -4,10 +4,12 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Finder;
 using FrontEndDriven.Shared.Utils;
 using Modules.Threading;
+using UiBackend.Html;
 
 namespace FrontEndDriven.Utils
 {
@@ -15,16 +17,15 @@ namespace FrontEndDriven.Utils
     public static class UiThreadHelper
     {
         /// <summary>
-        /// 写回/值投影链的封送放弃上界（毫秒）。
-        /// <para>取值依据：实测 UI 线程最长**合法**阻塞 8141ms（`UiStallProbe_stall` 单次峰值，2026-11-11 启动日志），
-        /// 取 2× 告警节拍（5s）= 10s 使合法长阻塞仍能完成；而实测卡死窗口是 70s 无界等待（`UiDispatcher_dispatch_slow`
-        /// 同一等待告警 14 次），10s 把"永不返回"压成可归因的放弃。告警节拍保持 5s，判据键不变。</para>
+        /// 写回/值投影链的封送放弃上界（毫秒）：唯一来源 = <see cref="UiThreadMarshaler.MarshalGiveUpMs"/>。
+        /// <para>取值依据见该常量：实测 UI 线程最长**合法**阻塞 8141ms，取 10s 使合法长阻塞仍能完成；
+        /// 实测卡死窗口是 70s 无界等待，10s 把"永不返回"压成可归因的放弃。</para>
         /// </summary>
-        public const int WriteBackMarshalGiveUpMs = 10_000;
+        public static int WriteBackMarshalGiveUpMs => UiThreadMarshaler.MarshalGiveUpMs;
 
-        /// <summary>写回/值投影链统一使用的封送上界（唯一来源）。</summary>
+        /// <summary>写回/值投影链统一使用的封送上界（数值与节拍唯一来源 = <see cref="UiThreadMarshaler"/> 的公开常量）。</summary>
         public static WaitBound WriteBackMarshalBound
-            => WaitBound.Bounded("ui.writeback.marshal", WriteBackMarshalGiveUpMs, UiDispatcherCore.SyncDispatchWarnAfterMs);
+            => WaitBound.Bounded("ui.writeback.marshal", WriteBackMarshalGiveUpMs, UiThreadMarshaler.MarshalWarnAfterMs);
 
         /// <summary>
         /// 结构写入（<c>Controls.Add</c> / <c>TabPages.Add</c>）的封送放弃上界（毫秒）。
@@ -42,7 +43,7 @@ namespace FrontEndDriven.Utils
 
         /// <summary>结构写入链统一使用的封送上界。</summary>
         public static WaitBound StructureWriteMarshalBound
-            => WaitBound.Bounded("ui.structure.marshal", StructureWriteMarshalGiveUpMs, UiDispatcherCore.SyncDispatchWarnAfterMs);
+            => WaitBound.Bounded("ui.structure.marshal", StructureWriteMarshalGiveUpMs, UiThreadMarshaler.MarshalWarnAfterMs);
 
         /// <summary>
         /// 结构写入封送（<c>Controls.Add</c>/<c>TabPages.Add</c> 的唯一入口）：返回放弃/失败形态供调用方显式分支。
@@ -91,8 +92,8 @@ namespace FrontEndDriven.Utils
         }
 
         /// <summary>
-        /// 异步在 UI 线程执行并返回结果（任一线程），不阻塞调用线程。
-        /// 与同步版 <see cref="DispatchIfNeeded{TResult}"/> 互补：async 调用链内应使用本方法，避免同步阻塞线程池线程。
+        /// 异步在 UI 线程执行并返回结果（源兼容重载，全仓内部读点 = 0）：实现改走同一有界执行体，
+        /// 不再是「无限 await」——上界 = <see cref="UiDispatcherCore.DefaultMarshalBound"/>，放弃 ⇒ <see cref="TimeoutException"/>。
         /// </summary>
         public static Task<TResult> DispatchIfNeededAsync<TResult>(object target, Func<TResult> func)
         {

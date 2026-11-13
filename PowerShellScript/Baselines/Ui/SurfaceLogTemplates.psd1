@@ -9,11 +9,8 @@
     # 禁止：为了让新 id 过门禁而往这里加行（新 id 必须先登记模板）。
     LegacyUnregistered = @{
         'AdmissionConfig_invalid' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'AdmissionGate_configured' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'AgentApiComposition_unimplemented_intents' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'AgentCost_bootstrap_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'AgentScene_CardBridge_attach_edge' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'AgentScene_CardBridge_deferred' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
         'AgentScene_CardBridge_edges' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'AgentScene_CardBridge_edges_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'AgentScene_CardBridge_edges_read_truncated' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -29,7 +26,6 @@
         'AgentUiLibraryTaskPool_subagent_derive_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'AgentUiLibraryTaskPool_subagent_derive_miss' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'Attribution_endpoint_namespace_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'capability_dropped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 2 }
         'CapabilityForge_execute_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ClineAgentToolCatalog_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'CollabChannel_delivery_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -50,11 +46,6 @@
         'CommandInputPort_ExecuteSingle_workflow_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }
         'CommandInputPort_ExecuteSingle_workflow_timeout' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }
         'CommandInputPort_fail_fast_on_scope_error' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }
-        'CompositeValueWriter_SetValue_no_supported_writer' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ConfigLoadRender_ConfigLoadFailed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ConfigLoadRender_Exception' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ConfigLoadRender_IdempotentSkip' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ConfigLoadRender_NoContentHostReadOnly' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'ContextGeometry_assembled' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ContextGeometry_delegate_deadletter' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ContextGeometry_delegate_snapshot_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -73,13 +64,6 @@
         'ContextGeometry_toolface_frozen_mismatch' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ContextGeometry_toolface_observed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ContextGeometry_toolface_violation' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'ContractValidator_ValidationErrors' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ContractValidator_ValidationWarnings' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ControlConfigTarget_BuildAccessorCache_skip' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ControlRegistryAwareFinder_EntityTreeNotReady_fallback_treewalk' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ControlRegistryAwareFinder_FindByName_not_found_in_entity' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ControlRegistryAwareFinder_FindInForm_not_found_in_entity_tree' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ControlStaticData_dropped_no_applier' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'ConversationCanon_emit_rejected' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ConversationCanon_userText_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ConversationRenderer_AttachClassification_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -93,28 +77,15 @@
         'ConversationView_PromptSurface_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ConversationView_TemplateSet_invalid' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'cost_action_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'CsgEntryPoint_CollectComponentData_missing_ControlInfoComponent' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'DbBatchDeleted' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'DbPage_RecordSave' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'DbPage_RecordSave_read_port_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'DeclarationLayout_invalid' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'EcsEventBus_Dispatch_completion_consumed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsEventBus_Dispatch_failure_status_landed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsEventBus_Dispatch_failure_status_unlanded' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsEventBus_Dispatch_output_deferred' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsEventBus_Dispatch_output_retried' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsInputPort_ApplyDataChange_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsStateAccessor_PublishValueChange_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsStateAccessor_SetValue_coalesced' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EcsStateAccessor_SetValue_no_control' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'EntityTreeService_FindEntityByName_found' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'EventBindingInitializer_skipped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'ExecutionLog'; Emitters = 1 }
         'EventPlatformExecutor_PlatformUnavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 2 }
         'FailureSignals_invalid' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
         'FailureSignals_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'FontFallback' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'SurfaceCompatLog'; Emitters = 2 }
         'FrameSelectorLoader_declaration_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
-        'FrontEndDrivenEventBindingLogger_FlattenData_skip' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'FunctionLibraryLoader_optional_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'ExecutionLog'; Emitters = 1 }
         'HistoryBoardReadModel_actors_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'HistoryBoardReadModel_feed_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -134,16 +105,6 @@
         'HistoryWindowPort_commit_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'HistoryWindowPort_submit_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'HistoryWindowPort_submitted' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'HostBindingRegistrar_Override' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'HostMountService_AdapterMissing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'HostMountService_AddControlFailed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'InitCommandExecutor_error' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 2 }
-        'InitCommandExecutor_function_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'InitCommandExecutor_output_no_accessor' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'InitCommandExecutor_output_skipped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'InitCommandExecutor_workflow_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'InitCommandGate_replay_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'InputCapturePort_SubscribeValueChanged_unsupported' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'IoC_WriteOutput_NoFormFound' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'IocLog'; Emitters = 1 }
         'JsonPreprocessor_pipeline_null_data' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'JsonReferLog'; Emitters = 1 }
         'JsonPreprocessor_pipeline_type_error' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'JsonReferLog'; Emitters = 1 }
@@ -153,19 +114,15 @@
         'LoopConfigHotReload_invalid_loop_scope' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'MainForm_restore_bounds_skipped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'ExecutionLog'; Emitters = 2 }
         'mcp_structured_fallback' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'McpFoldProvider_tools_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'NodePanel3D_SurfaceDecision' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ObservabilityFrameShaping_load_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ObservabilityFrameShaping_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ObservabilityMessageSource_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ObservabilityMessageSource_not_adopted' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
         'ObservabilityMessageSource_shaping_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'PipelineEntry_LoadConfig_showForm_deprecated' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'PortContextAssembly_registered' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'PresentationDeclaration_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'prompt.history_derived' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'prompt.history_derived_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'prompt.history_snapshot' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'prompt.history_snapshot_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'prompt.history_snapshot_key_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'PromptFrameworkFunction_task_key_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -192,16 +149,11 @@
         'RunJson_flag_unknown_op_fallback' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SceneProjectionFamily_class_mismatch' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SceneProjectionFamily_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'ScopeLifecycleAdapter_lifecycle_hook_error' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ScopeLifecycleAdapter_render_host_closed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'SessionMessageSource_coordinate_unresolved' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SessionMessageSource_partial_rejected' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SessionMessageSource_role_unrecognized' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SignalOpsFunctions_flush' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SingleStep_invalid_retry' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
-        'SkinAppearance_ContractViolation' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'SkinDecorator_backdrop_snapshot_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 2 }
-        'SkinDecorator_doublebuffer_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'StateResponse_transfer_publish' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'StateResponseFunction_governance_switch_strategy' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'StateResponseFunction_governance_terminated' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -218,22 +170,8 @@
         'SubAgent_task_cancelled' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SubAgentHosting_attach_skipped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'SubAgentRunBoundary_parent_call' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'SurfaceDescriptorSource_unbound' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'SurfaceRenderHost_declarations_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'SurfaceRenderHost_emit_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'SurfaceRenderHost_winforms_skin_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'SurfaceThemeBinding_glass_skipped' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 2 }
-        'SurfaceThemeBinding_push_retry_exhausted' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'SurfaceThemeBinding_push_retry_settled' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'TransferQueryScanTruncated' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'ui.activity_clock.start' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ui.activity_clock.stop' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 2 }
-        'ui.activity_clock.tick_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ui.drag.begin' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ui.drag.cancel' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'ui.drag.end' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'Ui_HtmlText_nonScalar' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
-        'UiJsonAssist' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 4 }
         'UiLoc_format_invalid' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UiLoc_label_override_unavailable' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UiLoc_required_const_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
@@ -249,14 +187,10 @@
         'UiReasonMap_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UiReasonMap_root_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UIToolbox_ClearOutput_error' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FsLog'; Emitters = 1 }
-        'UsharpDeclarationLoader_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UsharpRuleSet_compile_errors' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UsharpRuleSet_compile_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'UsharpRuleSet_read_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'ValidatorBase_Error' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }
-        'WinFormApplier_ApplyFailed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'WinFormApplier_Skip_Disposed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
-        'WinFormsOutputPort_Skip_InvalidTargetPanel' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'FrontEndDrivenLog'; Emitters = 1 }
         'wire.delivery' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'WorkFlowMethodLog'; Emitters = 1 }
         'WireFabric_attach' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'WireFabric_attach_missing' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }

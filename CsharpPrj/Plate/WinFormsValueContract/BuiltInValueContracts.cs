@@ -98,6 +98,8 @@ internal static partial class BuiltInValueContracts
                                     // D2 单写者：内容落地经控件协调器（HtmlBackendRuntime.WriteHostContentAsync → reconcile / 去重 / 区域，保态）；
                                     // 未挂接协调器时控件内部回退 SetHtmlAsync。Observe 收敛写上移 FrontEndDriven/Rendering/Html，plate 值契约不依赖 Observe。
                                     // F2：同步 setter 无法 await，改走受观察的 fire-and-forget（失败经 BridgeDiagnostics 上报，不逃逸为未观察 Task 异常）。
+                                    // 解耦：本调用只登记——ContentWriteCoordinator 先让出调用方回合再起写回，值 setter 的那次 UI 封送
+                                    // 不会把整条写回链（→ RenderHtmlAsync → EnsureReadyAsync）同步压进来；整页写回按自己的节奏在后续回合落地。
                                     hv.WriteContentDetached(text);
                             }
                             return v?.ToString();

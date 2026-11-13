@@ -27,6 +27,9 @@
     <Reference Include="Share.TaskStatusPool" HintPath="$(CsharpBuildOutputDir)Share.TaskStatusPool.dll" Private="false" />
     <!-- 状态契约（本扩展源码直用 Share.StateManagement） -->
     <Reference Include="Share.StateManagement" HintPath="$(CsharpBuildOutputDir)Share.StateManagement.dll" Private="false" />
+    <!-- 错误分类枚举（BasicMethod.Initialization.Errors.ErrorClass）：DecisionRecord.Error 的直接类型，
+         烘焙轨不传递上游引用，须直接声明 -->
+    <Reference Include="BasicMethod.Initialization" HintPath="$(CsharpBuildOutputDir)BasicMethod.Initialization.dll" Private="false" />
     <!-- 本区共享 Usings.External.cs 的编译期依赖（烘焙轨不传递，须直接声明） -->
     <Reference Include="CSG.Unified" HintPath="$(CsharpBuildOutputDir)CSG.Unified.dll" Private="false" />
     <Reference Include="Modules.TConfig" HintPath="$(CsharpBuildOutputDir)Modules.TConfig.dll" Private="false" />

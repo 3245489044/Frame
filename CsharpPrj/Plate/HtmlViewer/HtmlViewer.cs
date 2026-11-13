@@ -46,6 +46,12 @@ public sealed class HtmlViewer : WebView2, IHtmlChannel, IUiBridgeReadiness, IWe
     private bool _defaultShown;
     private string? _lastHtml;
 
+    /// <summary>控件级主题（<see cref="Theme"/>）的文档记忆：同一主题实例 + 同一 CSS 串 ⇒ 不重复构造 ThemeDocument
+    /// （文档是 <see cref="HtmlDocumentRenderer.EffectiveCss"/> 身份记忆的键，逐次新建会让「生效 CSS 只拼一次」失效）。</summary>
+    private ThemeDocument? _themeDocument;
+    private IHtmlTheme? _themeDocumentSource;
+    private string? _themeDocumentCss;
+
     /// <summary>控件实例唯一标识（就绪报告据此断言「渲染实例 == 订阅实例」，防多实例错配）。</summary>
     public Guid InstanceId { get; } = Guid.NewGuid();
 
@@ -200,9 +206,25 @@ public sealed class HtmlViewer : WebView2, IHtmlChannel, IUiBridgeReadiness, IWe
         UiBackend.Abstractions.UiWriteSource source = UiBackend.Abstractions.UiWriteSource.Mount)
         => _contentWriter.WriteDetached(html, source, (h, c) => SetHtmlAsync(h, c));
 
-    /// <summary>当前生效主题文档：控件级 <see cref="Theme"/>（IHtmlTheme 兼容）优先，未设置经全局 <see cref="HtmlTheme.ResolveProvider"/> 解析（主题单一源，唯一收敛点）。</summary>
+    /// <summary>当前生效主题文档：控件级 <see cref="Theme"/>（IHtmlTheme 兼容）优先，未设置经全局 <see cref="HtmlTheme.ResolveProvider"/> 解析（主题单一源，唯一收敛点）。
+    /// <para>控件级主题按 (主题实例, CSS 串引用) 记忆文档：同一主题不重复构造，使下游「生效 CSS 只拼一次」的身份记忆成立。</para></summary>
     private ThemeDocument ResolveThemeDocument()
-        => Theme is not null ? ThemeDocument.FromCss(Theme.Css) : HtmlTheme.ResolveProvider().Resolve(ThemeMode, ThemeScope.Document);
+    {
+        if (Theme is not { } theme)
+            return HtmlTheme.ResolveProvider().Resolve(ThemeMode, ThemeScope.Document);
+
+        var css = theme.Css;
+        if (_themeDocument is null
+            || !ReferenceEquals(theme, _themeDocumentSource)
+            || !ReferenceEquals(css, _themeDocumentCss))
+        {
+            _themeDocument = ThemeDocument.FromCss(css);
+            _themeDocumentSource = theme;
+            _themeDocumentCss = css;
+        }
+
+        return _themeDocument;
+    }
 
     /// <summary>仅更新字号并重渲染当前内容（若有）；无内容时仅记录字号，下次渲染生效。UI 线程封送同 <see cref="SetHtmlAsync"/>。</summary>
     public Task ApplyFontSizeAsync(double fontSizePx, CancellationToken ct = default)

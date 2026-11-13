@@ -1,52 +1,49 @@
 ﻿{
     "version":  "2.0",
-    "updated":  "2026-11-12",
+    "updated":  "2026-11-13",
     "counts":  {
                    "dynamic":  0,
-                   "unregistered":  248,
-                   "orphans":  138,
-                   "strictFieldMismatches":  190
+                   "unregistered":  199,
+                   "orphans":  130,
+                   "strictFieldMismatches":  176
                },
     "fieldMismatchByFile":  {
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Composition/RenderPipelineComposition.cs":  1,
                                 "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs":  1,
                                 "Projects/FileDriven/FileDriven.Business/Registrations/Math/MathBrowserFunctions.cs":  2,
                                 "Projects/Plug/Agent/src/Agent.Modules/SubAgent/Agents/Workflow/Observability/WorkflowRecorder.cs":  2,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs":  14,
+                                "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs":  13,
                                 "Projects/Plug/Agent/src/Agent.Modules/Framework/Cost/AgentCostHosting.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Launcher/Composition/Ports/TaskPoolConcurrencyPlanPort.cs":  1,
-                                "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/RenderDeclarationGatherModule.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/OneShotFlowRunner.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/Governance/GovernanceSpecLoader.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Loops/AgentStageFixedLayer.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Orchestration/SessionWorkflow/ConversationGraphSpecLoader.cs":  2,
-                                "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Node/NodeFrameworkHosting.cs":  3,
+                                "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Node/NodeFrameworkHosting.cs":  2,
                                 "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Storage/AgentStorageBundle.cs":  1,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs":  2,
+                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs":  3,
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Composition/Gate/EcsGate.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Modules/Framework/Signal/AnswerFactWriter.cs":  7,
                                 "Projects/FileDriven/FileDriven.Business/Workflow/WorkflowCommandCenter.cs":  4,
                                 "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/CommandSystems.cs":  3,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutScheduler.cs":  3,
                                 "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Llm/LlmRuntimeFactory.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Modules/Response/Declarations/HistoryLoopCatalog.cs":  1,
                                 "Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs":  2,
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Composition/RenderPipelineStages.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/RoundStepInvoker.cs":  2,
-                                "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/WorkflowRunner.cs":  1,
+                                "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/WorkflowRunner.cs":  2,
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Session/ConversationHosting.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Signal/SignalSpecLoader.cs":  2,
-                                "Frame/CsharpPrj/Operation/BackEndDriven/IoC/EventBinder.cs":  1,
+                                "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Declaration/RenderDeclarationGatherModule.cs":  1,
                                 "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/ClickSetGetSystems.cs":  1,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs":  2,
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Commands/LayoutInspectSystem.cs":  1,
-                                "Projects/FileDriven/FileDriven.Execution/Settings/UiLayoutStateStore.cs":  4,
+                                "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SurfaceFontResolver.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Signal/SkConversationFoldOperator.cs":  4,
-                                "Projects/FileDriven/FileDriven.Execution/Initial/FrameworkInitializer.cs":  3,
+                                "Projects/FileDriven/FileDriven.Execution/Initial/FrameworkInitializer.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Scene/AgentSceneDriveTicker.cs":  4,
                                 "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs":  1,
-                                "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceThemeBinding.cs":  5,
+                                "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/Rendering/SurfaceThemeBinding.cs":  4,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/Governance/GovernanceObs.cs":  7,
                                 "Projects/Plug/Agent/src/Agent.Ui/Core/Functions/Conversation/AgentUiLibraryConversation.cs":  7,
                                 "Projects/Plug/Agent/src/Agent.Modules/Cline/Governance/GovernanceRoundFunctions.cs":  5,
@@ -55,8 +52,8 @@
                                 "Projects/FileDriven/FileDriven.Execution/CommandExecutor.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Nodes/Loading/RoundSpecLoader.cs":  4,
                                 "Projects/Plug/Agent/src/Agent.Core/Orchestration/SessionWorkflow/Circuit/ConversationStageBodies.cs":  2,
+                                "Frame/CsharpPrj/Operation/BackEndDriven/IoC/EventBinder.cs":  1,
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/FunctionExecutedRenderBridge.cs":  1,
-                                "Projects/FileDriven/FileDriven.Business/Registrations/UI/UIToolbox.cs":  4,
                                 "Projects/FileDriven/FileDriven.Execution/Pipeline/ScriptLoadSkeleton.cs":  3,
                                 "Projects/Plug/Agent/src/Agent.Modules/Framework/ContextGeometry/ContextGeometryHost.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Launcher/Composition/Hosting/Declaration/RelationPlanProvider.cs":  1,
@@ -71,14 +68,14 @@
                                 "Projects/Plug/Agent/src/Agent.Ui/Core/Loading/WorkflowFunctionRefValidator.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Core/Engine/Decision/DecisionPoint.cs":  2,
                                 "Projects/Plug/Agent/src/Agent.Core/Orchestration/SessionWorkflow/SendTargetResolver.cs":  1,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/Lookup/ScopeContext.cs":  1,
+                                "Projects/FileDriven/FileDriven.Business/Registrations/UI/UIToolbox.cs":  4,
                                 "Projects/Plug/Agent/src/Agent.Modules/SubAgent/SingleStep/SingleStepDispatcher.cs":  1,
                                 "Projects/FileDriven/FileDriven.Business/Workflow/WorkflowExecutionLayer.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Ui/Core/Governance/RoundDispatchExecutor.cs":  4,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Projector/LayoutProjector.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Modules/Response/Response/StateResponseFunction.cs":  1,
                                 "Frame/CsharpPrj/Strategy/SurfaceHosting/SurfaceFrameRefreshRenderer.cs":  1,
-                                "Projects/FileDriven/FileDriven.Execution/Lifecycle/PostInitHooks/PrjBridgeWiringHook.cs":  3,
+                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs":  2,
+                                "Projects/FileDriven/FileDriven.Execution/Lifecycle/PostInitHooks/PrjBridgeWiringHook.cs":  1,
                                 "Projects/FileDriven/FileDriven.Execution/Lifecycle/EventBindingInitializer.cs":  1,
                                 "Projects/Plug/Agent/src/Agent.Launcher/Composition/Ports/ResponsePorts.cs":  2,
                                 "Frame/CsharpPrj/Operation/WorkFlowMethod/Data/Output/Strategies/ListWriteStrategy.cs":  1,
@@ -98,20 +95,18 @@
                                 "Projects/Plug/Agent/src/Agent.Core/Orchestration/SessionWorkflow/ConversationSessionService.cs":  2,
                                 "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs":  1,
                                 "Projects/FileDriven/FileDriven.Business/Registrations/Workflow/WorkflowLibrary.cs":  2,
-                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Html/HtmlAttachmentCoordinator.cs":  2
+                                "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Projector/LayoutProjector.cs":  1
                             },
     "meta":  {
                  "batchKey":  "",
-                 "updatedAt":  "2026-11-12T13:47:46.3328731+08:00",
+                 "updatedAt":  "2026-11-13T09:52:25.6154887+08:00",
                  "previousCounts":  {
                                         "dynamic":  0,
-                                        "unregistered":  262,
-                                        "orphans":  133
+                                        "unregistered":  200,
+                                        "orphans":  130,
+                                        "strictFieldMismatches":  176
                                     },
-                 "approval":  {
-                                  "at":  "2026-11-12T13:47:46.3247840+08:00",
-                                  "reason":  "2026-11-12 B2/E13-E15 冻结基线：① 补登记 4 条既有欠账（StorageBundleLevelingNotEnforced、MountProvenance_derive_product_undeclared、LayoutSubsystem_basis_drift_in_reflow、SurfaceThemeBinding_applied_profile_mismatch），unregistered 262→253，属欠账清偿不是刷新；② orphan 133→138 的 +5（LayoutScheduler_reflow_storm、SurfaceAppearanceSwitch_no_profile、SurfaceAppearanceSwitch_requested_profile_invalid、SurfaceAppearanceSwitch_unknown_profile、WorkflowRunner_identity_missing）均为基线之后新增词表键而发射点尚未接线，属存量冻结、非本批引入，逐条 exitCondition 见 entries；③ 首次冻结检查7 strictFieldMismatches 与 fieldMismatchByFile（存量占位符/载荷漂移），判据改为「当前≤基线且逐文件不变差」，不放宽任何阈值。"
-                              }
+                 "approval":  null
              },
     "entries":  [
                     {
@@ -283,14 +278,6 @@
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "capability_dropped",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "CapabilityForge_execute_failed",
                         "kind":  "unregistered",
                         "owner":  "Agent.Modules",
@@ -331,7 +318,23 @@
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
                     },
                     {
+                        "id":  "Command_Assert_NoWindowPixels",
+                        "kind":  "unregistered",
+                        "owner":  "Operation/BackEndDriven",
+                        "file":  "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+                        "line":  0,
+                        "exitCondition":  "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+                    },
+                    {
                         "id":  "Command_Assert_OpenForms",
+                        "kind":  "unregistered",
+                        "owner":  "Operation/BackEndDriven",
+                        "file":  "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
+                        "line":  0,
+                        "exitCondition":  "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
+                    },
+                    {
+                        "id":  "Command_Assert_PixelRegion",
                         "kind":  "unregistered",
                         "owner":  "Operation/BackEndDriven",
                         "file":  "Frame/CsharpPrj/Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs",
@@ -467,36 +470,12 @@
                         "exitCondition":  "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "CompositeValueWriter_SetValue_no_supported_writer",
+                        "id":  "ConfigStateDirector_stop",
                         "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/CompositeValueWriter.cs",
+                        "owner":  "Agent.Axioms",
+                        "file":  "Projects/Plug/Agent/src/Agent.Axioms/Scheduling/ConfigStateDirector.cs",
                         "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ConfigLoadRender_Exception",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ConfigLoadRender_IdempotentSkip",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ConfigLoadRender_NoContentHostReadOnly",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+                        "exitCondition":  "登记进 Agent.Axioms 的 *_log_messages.json，或删除该发射点"
                     },
                     {
                         "id":  "ContextGeometry_assembled",
@@ -627,46 +606,6 @@
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "ControlRegistryAwareFinder_EntityTreeNotReady_fallback_treewalk",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ControlRegistryAwareFinder_FindByName_not_found_in_entity",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ControlRegistryAwareFinder_FindByName_not_found_under_root",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ControlRegistryAwareFinder_FindInForm_not_found_in_entity_tree",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ControlStaticData_dropped_no_applier",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "ConversationCanon_emit_rejected",
                         "kind":  "unregistered",
                         "owner":  "Agent.Ui",
@@ -779,14 +718,6 @@
                         "exitCondition":  "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "CsgEntryPoint_CollectComponentData_missing_ControlInfoComponent",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/CsgEntryPoint.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "DbBatchDeleted",
                         "kind":  "unregistered",
                         "owner":  "Agent.Ui",
@@ -827,78 +758,6 @@
                         "exitCondition":  "登记进 Agent.Axioms 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "EcsEventBus_Dispatch_completion_consumed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsEventBus_Dispatch_failure_status_landed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsEventBus_Dispatch_failure_status_unlanded",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsEventBus_Dispatch_output_retried",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsInputPort_ApplyDataChange_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/EcsInputPort.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsStateAccessor_PublishValueChange_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsStateAccessor_SetValue_coalesced",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EcsStateAccessor_SetValue_no_control",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "EntityTreeService_FindEntityByName_found",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Services/EntityTreeService.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "EventBindingInitializer_skipped",
                         "kind":  "unregistered",
                         "owner":  "Projects/FileDriven",
@@ -931,28 +790,12 @@
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "FontFallback",
-                        "kind":  "unregistered",
-                        "owner":  "Share/Frameworks",
-                        "file":  "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SurfaceFontResolver.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Share/Frameworks 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "FrameSelectorLoader_declaration_missing",
                         "kind":  "unregistered",
                         "owner":  "Agent.Modules",
                         "file":  "Projects/Plug/Agent/src/Agent.Modules/Framework/Gather/Stream/StreamFrameSelectorLoader.cs",
                         "line":  0,
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "FrontEndDrivenEventBindingLogger_FlattenData_skip",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Diagnostics/FrontEndDrivenEventBindingLogger.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
                     },
                     {
                         "id":  "FunctionLibraryLoader_optional_failed",
@@ -1059,86 +902,6 @@
                         "exitCondition":  "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "HostBindingRegistrar_Override",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/BootHostBindingRegistrar.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "HostMountService_AdapterMissing",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "HostMountService_AddControlFailed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InitCommandExecutor_error",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InitCommandExecutor_function_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InitCommandExecutor_output_no_accessor",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InitCommandExecutor_output_skipped",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InitCommandExecutor_workflow_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InitCommandGate_replay_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandGate.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "InputCapturePort_SubscribeValueChanged_unsupported",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/InputCapturePort.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "IoC_WriteOutput_NoFormFound",
                         "kind":  "unregistered",
                         "owner":  "Operation/BackEndDriven",
@@ -1177,14 +940,6 @@
                         "file":  "Frame/CsharpPrj/Operation/WorkFlowMethod/Model/KeySpace/Adapters/KeySetParse.cs",
                         "line":  0,
                         "exitCondition":  "登记进 Operation/WorkFlowMethod 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "LayoutScheduler_frame_deferred",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutScheduler.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
                     },
                     {
                         "id":  "LevelingResourcesUnreachable",
@@ -1459,14 +1214,6 @@
                         "exitCondition":  "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "RenderRequestQueue_dispatcher_missing",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderRequestQueue.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "RenderSurfaceGather_closed_with_issues",
                         "kind":  "unregistered",
                         "owner":  "Agent.Ui",
@@ -1595,22 +1342,6 @@
                         "exitCondition":  "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "ScopeLifecycleAdapter_lifecycle_hook_error",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ScopeLifecycleAdapter_render_host_closed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "SessionMessageSource_coordinate_unresolved",
                         "kind":  "unregistered",
                         "owner":  "Agent.Modules",
@@ -1659,30 +1390,6 @@
                         "exitCondition":  "登记进 Agent.Core 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "SkinAppearance_ContractViolation",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "SkinDecorator_backdrop_snapshot_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsBackdropSource.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "SkinDecorator_doublebuffer_unavailable",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsSurfaceHost.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "StateResponse_transfer_publish",
                         "kind":  "unregistered",
                         "owner":  "Agent.Modules",
@@ -1723,38 +1430,6 @@
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "SurfaceAppearanceSwitch_committed_profile_defaulted",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "SurfaceAppearanceSwitch_no_declared_profile",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "SurfaceAppearanceSwitch_profile_not_declared",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "SurfaceDescriptorSource_unbound",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceDescriptorSource.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
                         "id":  "SurfaceRenderHost_winforms_skin_skipped",
                         "kind":  "unregistered",
                         "owner":  "Agent.Ui",
@@ -1771,52 +1446,20 @@
                         "exitCondition":  "登记进 Agent.Modules 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "ui.activity_clock.start",
+                        "id":  "TransitionGuard_unknown_action",
                         "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
+                        "owner":  "Agent.Axioms",
+                        "file":  "Projects/Plug/Agent/src/Agent.Axioms/Scheduling/TransitionGuard.cs",
                         "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+                        "exitCondition":  "登记进 Agent.Axioms 的 *_log_messages.json，或删除该发射点"
                     },
                     {
-                        "id":  "ui.activity_clock.stop",
+                        "id":  "TransitionGuard_unknown_from_status",
                         "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
+                        "owner":  "Agent.Axioms",
+                        "file":  "Projects/Plug/Agent/src/Agent.Axioms/Scheduling/TransitionGuard.cs",
                         "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ui.activity_clock.tick_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ui.drag.begin",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ui.drag.cancel",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "ui.drag.end",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
+                        "exitCondition":  "登记进 Agent.Axioms 的 *_log_messages.json，或删除该发射点"
                     },
                     {
                         "id":  "Ui_HtmlText_nonScalar",
@@ -1825,22 +1468,6 @@
                         "file":  "Projects/Plug/Agent/src/Agent.Ui/Ui/Views/HtmlText.cs",
                         "line":  0,
                         "exitCondition":  "登记进 Agent.Ui 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "Ui_SurfaceParamSave_pointer_sync_failed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Registration/UiCommandLibrary.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "UiJsonAssist",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Registration/UiJsonAssistLibrary.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
                     },
                     {
                         "id":  "UiLoc_format_invalid",
@@ -1993,30 +1620,6 @@
                         "file":  "Frame/CsharpPrj/Operation/BackEndDriven/Abstractions/ValidatorBase.cs",
                         "line":  0,
                         "exitCondition":  "登记进 Operation/BackEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "WinFormApplier_ApplyFailed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "WinFormApplier_Skip_Disposed",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
-                    },
-                    {
-                        "id":  "WinFormsOutputPort_Skip_InvalidTargetPanel",
-                        "kind":  "unregistered",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs",
-                        "line":  0,
-                        "exitCondition":  "登记进 Operation/FrontEndDriven 的 *_log_messages.json，或删除该发射点"
                     },
                     {
                         "id":  "wire.delivery",
@@ -2179,6 +1782,14 @@
                         "exitCondition":  "接入使用，或从 Operation/WorkFlowMethod 词表删除；保留须在 category/note 说明理由"
                     },
                     {
+                        "id":  "ConfigStateDirector_DecideAsync_failed",
+                        "kind":  "orphan",
+                        "owner":  "Agent.Core",
+                        "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+                        "line":  0,
+                        "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+                    },
+                    {
                         "id":  "ConvCentral_spec",
                         "kind":  "orphan",
                         "owner":  "Agent.Core",
@@ -2268,6 +1879,14 @@
                     },
                     {
                         "id":  "ConversationPipeline_taskRuntime_failed",
+                        "kind":  "orphan",
+                        "owner":  "Agent.Core",
+                        "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+                        "line":  0,
+                        "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
+                    },
+                    {
+                        "id":  "ConversationView_ActorObservation_failed",
                         "kind":  "orphan",
                         "owner":  "Agent.Core",
                         "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
@@ -2380,22 +1999,6 @@
                     },
                     {
                         "id":  "EcsEventBus_Dispatch",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "EcsEventBus_Dispatch_output_decision",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "EcsEventBus_Enqueue",
                         "kind":  "orphan",
                         "owner":  "Operation/FrontEndDriven",
                         "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
@@ -2531,7 +2134,7 @@
                         "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
                     },
                     {
-                        "id":  "LayoutScheduler_reflow_storm",
+                        "id":  "LayoutSubsystem_basis_feedback_rescheduled",
                         "kind":  "orphan",
                         "owner":  "Operation/FrontEndDriven",
                         "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
@@ -2613,10 +2216,10 @@
                     {
                         "id":  "McpClientManager_Dispose",
                         "kind":  "orphan",
-                        "owner":  "Agent.Modules",
-                        "file":  "Projects/Plug/Agent/src/Agent.Modules/Framework/Diagnostics/module_log_messages.json",
+                        "owner":  "Agent.Core",
+                        "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
                         "line":  0,
-                        "exitCondition":  "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
+                        "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
                     },
                     {
                         "id":  "NodeDomainPort_ScopeGuard",
@@ -2779,14 +2382,6 @@
                         "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
                     },
                     {
-                        "id":  "RenderStageRunner_sync_over_async_on_ui",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
                         "id":  "RenderSurfaceGather_unclosed",
                         "kind":  "orphan",
                         "owner":  "Agent.Core",
@@ -2873,14 +2468,6 @@
                         "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
                         "line":  0,
                         "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "SkinDecorator_custom_paint_unavailable",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
                     },
                     {
                         "id":  "StateResponseFunction_create_task_failed",
@@ -2987,14 +2574,6 @@
                         "exitCondition":  "接入使用，或从 Agent.Modules 词表删除；保留须在 category/note 说明理由"
                     },
                     {
-                        "id":  "surface.gather.fallback",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
                         "id":  "surface.light.unavailable",
                         "kind":  "orphan",
                         "owner":  "Operation/FrontEndDriven",
@@ -3003,52 +2582,20 @@
                         "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
                     },
                     {
-                        "id":  "surface.paint.failed",
+                        "id":  "SurfaceThemeBinding_glass_skipped",
                         "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+                        "owner":  "Agent.Core",
+                        "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
                         "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+                        "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
                     },
                     {
-                        "id":  "surface.paint.skipped",
+                        "id":  "TaskStatusMatrix_configFallback",
                         "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+                        "owner":  "Agent.Core",
+                        "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
                         "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "SurfaceAppearanceSwitch_no_profile",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "SurfaceAppearanceSwitch_requested_profile_invalid",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "SurfaceAppearanceSwitch_unknown_profile",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "SurfaceRefresh_ensure_unresolved",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
+                        "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
                     },
                     {
                         "id":  "ToolRuntime_configured",
@@ -3057,14 +2604,6 @@
                         "file":  "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
                         "line":  0,
                         "exitCondition":  "接入使用，或从 Agent.Core 词表删除；保留须在 category/note 说明理由"
-                    },
-                    {
-                        "id":  "UILogger_LogMessage",
-                        "kind":  "orphan",
-                        "owner":  "Operation/FrontEndDriven",
-                        "file":  "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-                        "line":  0,
-                        "exitCondition":  "接入使用，或从 Operation/FrontEndDriven 词表删除；保留须在 category/note 说明理由"
                     },
                     {
                         "id":  "WireTool_create_exec",

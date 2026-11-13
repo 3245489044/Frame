@@ -71,4 +71,37 @@ public sealed record UiWriteRuntimeOptions
     /// 同时远短于 5s 的 UI 告警节拍，不会掩盖恢复。</para>
     /// </summary>
     public int FailureBackoffMs { get; init; } = 1000;
+
+    /// <summary>
+    /// 单次 drain 分片的笔数上限（超出即让出 UI 回合，下一片继续）。
+    /// <para>取值依据：实测写回周期 149ms，4 笔 ≈ 0.6s 的稳态请求量；一片 4 笔在 <see cref="DrainSliceBudgetMs"/>
+    /// 预算内可完成，超过即说明请求在堆积（分片日志可见），正常单笔写回不受影响。</para>
+    /// </summary>
+    public int MaxWritesPerDrainSlice { get; init; } = 4;
+
+    /// <summary>
+    /// 单次 drain 分片的时间预算（毫秒；超出即让出 UI 回合）。
+    /// <para>取值依据：60fps 帧预算 16.7ms &lt; 40ms &lt; <see cref="MaxMsPerFlush"/>=50ms ⇒ 一片的工作量
+    /// 不超过「一次刷新的落地上限」量级，保证片与片之间消息循环能处理输入与重绘。</para>
+    /// </summary>
+    public int DrainSliceBudgetMs { get; init; } = 40;
+
+    /// <summary>
+    /// 长跑 drain 心跳间隔（毫秒）：同一 drain 超过该时长仍在跑 ⇒ 每片输出一行可判事实。
+    /// <para>取值依据：与 <see cref="FailureBackoffMs"/> 同量级（1000ms）⇒ 每秒一行，既能判「drain 未结束」，又不刷屏。</para>
+    /// </summary>
+    public int DrainHeartbeatMs { get; init; } = 1_000;
+
+    /// <summary>
+    /// 单次 drain 的笔数硬上限（超出即判重入自环并中止本 drain，待写内容留预览）。
+    /// <para>取值依据：实测失败写回环 651 次 / 97.2s ≈ 6.7 次/秒 ⇒ 5s 内稳态 ≤34 笔；64 笔约为其 2 倍余量。</para>
+    /// </summary>
+    public int MaxWritesPerDrain { get; init; } = 64;
+
+    /// <summary>
+    /// 单次 drain 的时长硬上限（毫秒；超出即中止本 drain）。
+    /// <para>取值依据：同上，稳态 5s 内 ≤34 笔 / 约 5s 写回周期累计；超出即说明写回已成自环，
+    /// 中止把「UI 线程挂死」转成可见失败（<c>EventBridge_writeback.drain_aborted</c>）。</para>
+    /// </summary>
+    public int MaxDrainDurationMs { get; init; } = 5_000;
 }

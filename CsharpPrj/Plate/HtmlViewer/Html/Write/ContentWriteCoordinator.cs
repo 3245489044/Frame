@@ -33,7 +33,16 @@ public sealed class ContentWriteCoordinator
             : renderFallback(html, ct);
 
     /// <summary>值契约 / 同步出口触发的写回（fire-and-forget）：失败经诊断出口上报，不以未观察 Task 异常逃逸。</summary>
+    /// <para>值写入 / 整页写回解耦：本方法**只登记**——先让出调用方回合再起写回，使整页落地不再发生在
+    /// 值 setter 的同一次封送里（同步内联会把整条写回链压成 UI 线程上的一次同步 CPU 调用）。
+    /// 让出用 <c>Task.Yield</c> 而非线程池跳转：延续回到调用方捕获的上下文（UI 线程），保 <c>contentSink</c> 的线程亲和。</para>
     public void WriteDetached(string? html, UiWriteSource source, Func<string?, CancellationToken, Task> renderFallback)
-        => AsyncObserve.Run(WriteAsync(html, source, default, renderFallback),
+        => AsyncObserve.Run(WriteDetachedCoreAsync(html, source, renderFallback),
             ex => _diagnostics.Report("HtmlChannel_writeback_observed_error", $"{ex.GetType().Name}: {ex.Message}"));
+
+    private async Task WriteDetachedCoreAsync(string? html, UiWriteSource source, Func<string?, CancellationToken, Task> renderFallback)
+    {
+        await Task.Yield();
+        await WriteAsync(html, source, default, renderFallback);
+    }
 }

@@ -82,8 +82,14 @@ public static class HtmlDocumentRenderer
     /// <summary>
     /// 页面生效 CSS（**唯一来源**）：文档注入与 WebView2 <c>DefaultBackgroundColor</c> 取同一表达式 ⇒
     /// 玻璃档 <c>--bg:transparent</c> 对「页面实际渲染」与「宿主可采样背景」同时成立。
+    /// <para>同一 <see cref="ThemeDocument"/> 实例只做一次 <see cref="ThemeDocument.ToCss"/>：渲染链每次落地都要取生效 CSS，
+    /// 逐次重建整份 CSS 是无谓的全量拼装（实例身份 = 主题不变，换肤必换实例）。</para>
     /// </summary>
-    public static string EffectiveCss(ThemeDocument? theme) => theme is null ? DefaultCss : theme.ToCss();
+    public static string EffectiveCss(ThemeDocument? theme)
+        => theme is null ? DefaultCss : CssByDocument.GetValue(theme, static document => document.ToCss());
+
+    /// <summary>主题文档 → 生效 CSS 的身份记忆（弱键：主题文档回收即释放，不延长其寿命）。</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ThemeDocument, string> CssByDocument = new();
 
     /// <summary>默认主题 CSS：气泡式对话布局（user 右蓝 / agent 左灰）+ 浅/深双主题（跟随系统 prefers-color-scheme）+ CJK 排版。
     /// 内容唯一真源在 L1 资产层 <see cref="UiBackend.Html.HtmlAssetRegistry"/>（按 <see cref="UiBackend.Html.HtmlAssetKeys.DefaultCss"/> 具名引用）。</summary>

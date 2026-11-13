@@ -485,13 +485,12 @@ public static partial class EngineSurfaceBridge
     private static readonly Dictionary<(int Width, int Height), byte[]> _backdropBuffers = new();
     private static long _backdropBytes;
 
-    // 低频汇总（修前/修后同一计数器对比）；每 ≥1s 落一条。
+    // 低频汇总（修前/修后同一计数器对比）；窗口与执行体见 SurfaceLogEmission。
     private static long _publishedSections;
     private static long _reusedSections;
     private static long _copiedBytes;
     private static long _versionMisses;
     private static long _cropMisses;
-    private static long _lastTextureLogMs;
 
     // 累计口径（不被低频日志的 Exchange 归零），供验收断言使用。
     private static long _totalBackdropCreated;
@@ -727,13 +726,27 @@ public static partial class EngineSurfaceBridge
         return buffer;
     }
 
-    /// <summary>命名段创建/复用/搬运字节低频汇总（≥1s 一条，绝不逐卡刷屏）。</summary>
+    /// <summary>命名段创建/复用/搬运字节低频汇总（窗口见 <see cref="SurfaceLogEmission.TexturePublishMs"/>）。</summary>
     private static void LogTexturePublish(int width, int height)
     {
-        var now = Environment.TickCount64;
-        var last = System.Threading.Volatile.Read(ref _lastTextureLogMs);
-        if (now - last < 1000) return;
-        if (Interlocked.CompareExchange(ref _lastTextureLogMs, now, last) != last) return;
+        if (!SurfaceLogEmission.ShouldEmit(
+                SurfaceLogEmission.TexturePublishKey, SurfaceLogEmission.TexturePublishMs))
+        {
+            return;
+        }
+
+        // 被窗口折叠的条数随下一条汇总回填（计数器本身不被折叠，稳态字节数仍完整）。
+        var suppressed = SurfaceLogEmission.ConsumeSuppressed(SurfaceLogEmission.TexturePublishKey);
+        if (suppressed > 0)
+        {
+            SurfaceCompatLog.Log("surface.log.suppressed", new
+            {
+                window = "global",
+                source = SurfaceLogEmission.TexturePublishKey,
+                windowMs = SurfaceLogEmission.TexturePublishMs,
+                suppressed,
+            });
+        }
 
         SurfaceCompatLog.Log("engine.texture.publish", new
         {

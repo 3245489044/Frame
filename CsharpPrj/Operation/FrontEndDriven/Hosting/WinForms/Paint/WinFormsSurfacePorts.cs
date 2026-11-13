@@ -72,7 +72,6 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     private static string _transportFault = string.Empty;
 
     private static long _checkedAt = long.MinValue / 2;
-    private static long _lastBatchFallbackLogMs;
 
     /// <inheritdoc />
     public PortStatus Status
@@ -257,12 +256,30 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         }
     }
 
-    /// <summary>批量通道不可用的低频可见化（≥5s 一条，不逐帧刷屏）。</summary>
+    /// <summary>批量通道不可用的低频可见化（窗口常量与执行体见 <see cref="Share.SurfacePaint.Compat.SurfaceLogEmission"/>）。</summary>
     private static void LogBatchFallback(string reason)
     {
-        var now = Environment.TickCount64;
-        if (now - System.Threading.Volatile.Read(ref _lastBatchFallbackLogMs) < 5000) return;
-        System.Threading.Volatile.Write(ref _lastBatchFallbackLogMs, now);
+        if (!Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmit(
+                Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
+                Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs))
+        {
+            return;
+        }
+
+        // 被窗口折叠的条数随下一条明细回填，不静默省略发生量。
+        var suppressed = Share.SurfacePaint.Compat.SurfaceLogEmission.ConsumeSuppressed(
+            Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey);
+        if (suppressed > 0)
+        {
+            Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.log.suppressed", new
+            {
+                window = "global",
+                source = Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
+                windowMs = Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs,
+                suppressed,
+            });
+        }
+
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log("engine.batch.fallback", new { reason });
     }
 

@@ -36,6 +36,29 @@
 
 > 迁移映射：旧 `.\<X>.ps1 -P v` ⇔ 新 `.\Invoke-Frame.ps1 -Action <x> -P v`（`<x>` = 旧文件名小写连字符，如 `Locate-Port` → `locate-port`）。
 
+## 混合部署检测（独立脚本 · 非 `-Action`）
+
+`pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root <目录> [-Json]`
+
+判断同一目录内的程序集是否来自同一次构建（检测「不同构建时刻混装 / 运行期被原地覆盖」）：
+
+```powershell
+pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root 'D:\Project\Main\Runtime'
+pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root 'Frame\CsharpPrj\BuildOutput\Debug' -Fast -Json
+```
+
+- 判据载体 = `.build-identity.json`（`buildId` / 逐文件 `sha256` / `buildId` / `rosterSha256` / `manifest` 哈希），
+  mtime 只作证据（`POST_BUILD_MUTATION`）与无身份时的聚类旁证。
+- 红色（退出码 1）：`IDENTITY_MISSING`、`ROSTER_TAMPERED`、`MANIFEST_MISMATCH`、`ASSEMBLY_DRIFT`、
+  `ASSEMBLY_MISSING`、`ASSEMBLY_UNLISTED`、`POST_BUILD_MUTATION`；`PROVENANCE_MIXED` 仅在 `-StrictSameBuild` 时红。
+- 黄色（不改变退出码）：`IDENTITY_FOREIGN`（整体拷贝部署）、`PROVENANCE_MIXED`（增量继承）、
+  `MTIME_MULTI_CLUSTER`、`BAKE_MANIFEST_STALE`、`SIBLING_COPY_DIVERGED`。
+- 误报条件：整体拷贝 Runtime（root 不同）、正常增量发布（多 buildId）、仅改时间戳不改内容、用户自放第三方 dll、
+  `-Fast` 只比大小（同大小替换漏报）。
+- 身份写入方：`Distribution` 提交流程（Runtime）与 `Frame\CsharpPrj\Bake-CsharpPrj.ps1`（活构建目录，
+  经 `Safety\New-BuildOutputIdentity.ps1`）；本脚本只读，不写盘、不构建。
+
+
 ## 用法
 
 ### 检索
@@ -215,6 +238,7 @@ MyNewGate = @{
 Frame/Invoke/             ← 入口（本目录，仅转发）
   ├─ Invoke-Frame.ps1     ← 单一入口（-Action 分发）
   ├─ entries.psd1         ← 分发表（20 动作：Kind/Target/Verb/Map/Always/Fixed/Options）
+  ├─ Test-BuildCoherence.ps1 ← 混合部署检测（独立只读诊断，非 -Action；实现原语在 BuildFramework\Foundation）
   └─ README.md
 Frame/PowerShellScript/   ← 主体实现
   ├─ Modules/             ← .psm1 可复用模块

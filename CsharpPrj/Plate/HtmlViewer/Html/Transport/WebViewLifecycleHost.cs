@@ -25,6 +25,15 @@ public sealed class WebViewLifecycleHost
     private readonly DiagnosticPort _diagnostics = new();
     private bool _ready;
 
+    /// <summary>上次完成背景解析的主题文档（身份比较：主题实例未变 ⇒ CSS 内容未变）。</summary>
+    private ThemeDocument? _themeMemo;
+
+    /// <summary>上次完成背景解析的深浅色模式。</summary>
+    private ThemeMode _modeMemo;
+
+    /// <summary>是否已有可复用的背景解析结果（首次必解析）。</summary>
+    private bool _backgroundResolved;
+
     /// <param name="host">控件宿主核心端口。</param>
     /// <param name="content">视图内容提供者。</param>
     /// <param name="ensureBridgeInstalled">就绪后绑定消息桥（幂等）——由消息传输组件提供；无桥查看器传空操作。</param>
@@ -58,21 +67,29 @@ public sealed class WebViewLifecycleHost
                 _ready = true;
             }
 
-            // 主题锚定**每次**执行（不再只初始化一次）：换主题后 DefaultBackgroundColor / 配色必须同步，
-            // 否则主窗口深色底与 `--bg` 不同源，玻璃层没有可采样内容。
+            // 主题锚定**每次**校验（换主题后 DefaultBackgroundColor / 配色必须同步，否则主窗口深色底与 `--bg`
+            // 不同源、玻璃层没有可采样内容）；但「解析」只在主题实例或模式变化时做——同一份 CSS（内容未变）
+            // 不再重复一遍全量变量解析（StripComments + 逐字符扫描 + StringBuilder），也不重复设原生属性。
+            var mode = _content.Mode;
             var theme = _content.ResolveTheme();
             if (_host.Core?.Profile is not null)
-                _host.Core.Profile.PreferredColorScheme = _content.Mode.Map();
-            // 必须取**完整生效 CSS**而非主题 IR tokens：运行期模块（玻璃档等）会在主题之后追加 `--bg` 覆盖，
-            // token 直读重载只用于无 CSS 场景，走这里会丢运行期覆盖。
-            var bg = HtmlThemeBackground.Resolve(HtmlDocumentRenderer.EffectiveCss(theme), _content.Mode);
-            // 玻璃档把 --bg 覆盖成 transparent（让 WinForms 背板透出），CSS 解析会得到 null；
-            // 此时必须回落到主题 IR 的 bg/surface_plain，否则 WebView2 沿用默认白/宿主 #F0F0F0，
-            // 透明 body 的空白区会露出浅色带（实测约 5.9 万 px #F0F0F0，占全图 63%）。
-            if (bg.HasValue)
-                _host.DefaultBackgroundColor = bg.Value;
-            else if (HtmlThemeBackground.Resolve(theme, _content.Mode) is { } opaqueBg)
-                _host.DefaultBackgroundColor = opaqueBg;
+                _host.Core.Profile.PreferredColorScheme = mode.Map();
+
+            if (!_backgroundResolved || !ReferenceEquals(theme, _themeMemo) || _modeMemo != mode)
+            {
+                // 必须取**完整生效 CSS**而非主题 IR tokens：运行期模块（玻璃档等）会在主题之后追加 `--bg` 覆盖，
+                // token 直读重载只用于无 CSS 场景，走这里会丢运行期覆盖。
+                var bg = HtmlThemeBackground.Resolve(HtmlDocumentRenderer.EffectiveCss(theme), mode);
+                // 玻璃档把 --bg 覆盖成 transparent（让 WinForms 背板透出），CSS 解析会得到 null；
+                // 此时必须回落到主题 IR 的 bg/surface_plain，否则 WebView2 沿用默认白/宿主 #F0F0F0，
+                // 透明 body 的空白区会露出浅色带（实测约 5.9 万 px #F0F0F0，占全图 63%）。
+                if (!bg.HasValue) bg = HtmlThemeBackground.Resolve(theme, mode);
+
+                _themeMemo = theme;
+                _modeMemo = mode;
+                _backgroundResolved = true;
+                if (bg.HasValue) _host.DefaultBackgroundColor = bg.Value;
+            }
 
             if (firstRun
                 && _host.Core is not null

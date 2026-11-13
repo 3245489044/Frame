@@ -98,12 +98,6 @@ internal sealed class SurfaceRefreshHost
     /// <summary>本窗口帧源失活裁决是否已发（同一连续段只发一次，避免逐拍刷裁决）。</summary>
     private int _frameSourceInactiveReported;
 
-    /// <summary>空拍并入的 1 秒窗口起点（0 = 尚无空拍）。</summary>
-    private long _lastEmptyFrameLogMs;
-
-    /// <summary>当前窗口内被并入、未逐拍落盘的空拍数（随窗口首条回填）。</summary>
-    private int _emptyFramesSuppressed;
-
     /// <summary>
     /// T2·交付代际门：车道化后生产顺序不再等于完成顺序，UI 交付只接受单调递增代际（旧帧不得覆盖新帧）。
     /// 键 = 窗口 id（窗口关闭时 Reset，避免字典长存）。
@@ -745,28 +739,36 @@ internal sealed class SurfaceRefreshHost
             : System.Environment.CurrentManagedThreadId;
     }
 
-    private long _lastPointerDirtyMs;
     private int _lastPointerHitCards = -1;
     private int _lastPointerDirtyCards = -1;
-    private double _lastDeliverMs;
+
+    /// <summary>本拍交付耗时（毫秒）；**-1 = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。</summary>
+    private double _lastDeliverMs = -1;
 
     /// <summary>UI 线程真实 id（Attach 时在 UI 线程捕获；组合根已装配时取其记录值）。</summary>
     private int _uiThreadId;
 
-    /// <summary>合成线程证据行的 1 秒窗口闸（单调毫秒）。</summary>
-    private long _lastComposeThreadLogMs;
+    // 本拍采集封送事实：PushOnceAsync 每拍复位，CaptureInput 内唯一写入（超时拍同样写入）。
+    // 不得从 renderer 复读上一拍成功值——否则同一秒内 capture.wait 与 marshal_timeout 会互相矛盾。
+    private double _tickCaptureWaitMs;
+    private double _tickCaptureExecMs;
+    private string _tickCaptureOutcome = CaptureOutcomeNotRun;
 
-    /// <summary>采集封送等待证据行的 1 秒窗口闸（单调毫秒）。</summary>
-    private long _lastCaptureWaitLogMs;
-    /// <summary>上一次采集在 UI 线程上的执行耗时（B0：与封送等待分离；写入点唯一 = <c>CaptureInput</c>）。</summary>
-    private double _lastCaptureExecMs;
+    private const string CaptureOutcomeNotRun = "not-run";
+    private const string CaptureOutcomeReuse = "reuse";
+    private const string CaptureOutcomeDirect = "direct";
+    private const string CaptureOutcomeCompleted = "completed";
+    private const string CaptureOutcomeTimeout = "timeout";
 
-    /// <summary>指针事件源：16ms 合并后发布指针成员并踢一拍（无定时轮询）。</summary>
+    /// <summary>指针事件源：合并窗口与其它限频同源（<see cref="SurfaceLogEmission"/> → LogEmissionGate）。</summary>
     private void OnPointerChanged()
     {
-        var now = System.Environment.TickCount64;
-        if (now - _lastPointerDirtyMs < 16) return;
-        _lastPointerDirtyMs = now;
+        if (!SurfaceLogEmission.ShouldEmit(
+                SurfaceLogEmission.PointerCoalesceKey, SurfaceLogEmission.PointerCoalesceMs, _windowId))
+        {
+            return;
+        }
+
         PublishPointer();
     }
 
@@ -1087,7 +1089,11 @@ internal sealed class SurfaceRefreshHost
         if (_service is null) return false;
         var timing = SurfaceFrameTiming.Enabled;
         var cycleStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
-        _lastDeliverMs = 0;
+        // 每拍复位本拍事实：本拍没发生的事情不得沿用上一拍的值（交付/采集都按此口径）。
+        _lastDeliverMs = -1;
+        _tickCaptureOutcome = CaptureOutcomeNotRun;
+        _tickCaptureWaitMs = 0;
+        _tickCaptureExecMs = 0;
         // 作用域集合**不再携带名字**（写侧 scope 与取数侧 need.Scope 交集为 0），但必须保持「非 null 的空集合」：
         // 取数侧的复用判据是 `changed is not null && !changed.Contains(scope)`（GatherHub:153-155），
         // 传 null ⇒ unchanged 恒 false ⇒ 连 Reusable 的 need 也全量重求，等于把「按需重算」整条打回全量。
@@ -1122,23 +1128,30 @@ internal sealed class SurfaceRefreshHost
         var trigger = DescribeTrigger(scopes, result.Outcome);
 
         // P15：空拍（无代际、无合成、无卡）不逐拍落盘——它既没有分段也没有产出，逐拍一条只是噪声；
-        // 并入 1 秒窗口（与 capture.wait 同一范式），有产出的帧仍逐帧一条。被并入的条数随窗口首条回填，
-        // 「没有发生」与「发生了但被窗口合并」仍可区分（禁静默省略）。
+        // 并入窗口（窗口常量/执行体统一在 SurfaceLogEmission → LogEmissionGate）。有产出的帧仍逐帧一条。
+        // 被折叠的条数随下一条（空或非空）回填：「没有发生」与「发生了但被折叠」仍可区分（禁静默省略）。
         var empty = renderer.LastGeneration == 0 && renderer.LastComposeMs <= 0 && renderer.LastCards == 0;
-        if (empty)
+        if (empty && !SurfaceLogEmission.ShouldEmit(
+                SurfaceLogEmission.FrameTimingKey, SurfaceLogEmission.FrameTimingMs, _windowId))
         {
-            var now = System.Environment.TickCount64;
-            if (_lastEmptyFrameLogMs != 0 && now - _lastEmptyFrameLogMs < 1000)
-            {
-                _emptyFramesSuppressed++;
-                return;
-            }
-
-            _lastEmptyFrameLogMs = now;
+            return;
         }
 
-        var emptySuppressed = _emptyFramesSuppressed;
-        _emptyFramesSuppressed = 0;
+        var emptySuppressed = SurfaceLogEmission.ConsumeSuppressed(
+            SurfaceLogEmission.FrameTimingKey, _windowId);
+        // 指针合并的折叠量是事件级的：随每帧（或空拍窗口）一条回填，而不是在 16ms 合并点逐条落盘。
+        var pointerSuppressed = SurfaceLogEmission.ConsumeSuppressed(
+            SurfaceLogEmission.PointerCoalesceKey, _windowId);
+        if (pointerSuppressed > 0)
+        {
+            FrontEndDrivenLog.Log("surface.log.suppressed", new
+            {
+                window = _windowId,
+                source = SurfaceLogEmission.PointerCoalesceKey,
+                windowMs = SurfaceLogEmission.PointerCoalesceMs,
+                suppressed = pointerSuppressed,
+            });
+        }
         // lateDelivered / lateDropped 是方案 A 的两个证据计数（累计值）：前者持续增长 = 慢速下仍在出帧；
         // 后者 = 落后边界真的被触发过。注意：载荷对象内**不写注释**——检查 7 按「逗号后紧跟标识符」
         // 取字段，注释行会把紧随其后的字段（此处是 lateDelivered）整条漏掉，从而误报「占位符未提供」。
@@ -1161,35 +1174,61 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
-    /// 采集封送等待证据行（msgId <c>frame.pipeline.capture.wait</c>）：1 秒窗口最多一条。
-    /// <para>只记**实测**等待 —— <c>_form.Invoke</c> 把采集体排到 UI 线程所花的时间，不含采集执行耗时；
-    /// 该等待已从 200ms 帧预算剔除（渲染器等额 <c>Extend</c>），因此不能再混进 <c>gatherMs</c> 解读。</para>
+    /// 采集封送等待证据行（msgId <c>frame.pipeline.capture.wait</c>）：窗口最多一条，只记**本拍**事实。
+    /// <para>本拍成功封送 ⇒ 本键（等待 = 本拍从发起 Invoke 到 UI 线程开始执行的时长，不含采集执行）；
+    /// 本拍超时放弃 ⇒ <c>frame.pipeline.capture.abandoned</c>（与 <c>surface.capture.marshal_timeout</c> 同一拍）。
+    /// 两条键按拍互斥，因此同一秒内不会出现「等待 23ms」与「超时 500ms」并存的自相矛盾证据。</para>
     /// </summary>
     private void EmitCaptureWaitEvidence()
     {
-        var captureWaitMs = Math.Round(_renderer.LastCaptureWaitMs, 2);
-        if (captureWaitMs <= 0) return;
+        var outcome = _tickCaptureOutcome;
+        if (outcome != CaptureOutcomeCompleted && outcome != CaptureOutcomeTimeout) return;
 
-        var now = System.Environment.TickCount64;
-        if (_lastCaptureWaitLogMs != 0 && now - _lastCaptureWaitLogMs < 1000) return;
-        _lastCaptureWaitLogMs = now;
+        var timeout = outcome == CaptureOutcomeTimeout;
+        // 超时拍不受窗口抑制：放弃是必须逐拍可见的事实（否则会被同窗口的成功行盖住）。
+        if (!timeout && !SurfaceLogEmission.ShouldEmit(
+                SurfaceLogEmission.CaptureWaitKey, SurfaceLogEmission.CaptureWaitMs, _windowId))
+        {
+            return;
+        }
 
-        var window = _windowId;
-        var frame = _renderer.LastGeneration;
-        var captureMarshals = CaptureMarshalCount;
+        var suppressed = SurfaceLogEmission.ConsumeSuppressed(
+            SurfaceLogEmission.CaptureWaitKey, _windowId);
+        if (suppressed > 0)
+        {
+            FrontEndDrivenLog.Log("surface.log.suppressed", new
+            {
+                window = _windowId,
+                source = SurfaceLogEmission.CaptureWaitKey,
+                windowMs = SurfaceLogEmission.CaptureWaitMs,
+                suppressed,
+            });
+        }
+
+        if (timeout)
+        {
+            FrontEndDrivenLog.Log("frame.pipeline.capture.abandoned", new
+            {
+                window = _windowId,
+                waitMs = Math.Round(_tickCaptureWaitMs, 2),
+                timeoutMs = CaptureMarshalTimeoutMs,
+                streak = _captureTimeoutStreak,
+            });
+            return;
+        }
 
         FrontEndDrivenLog.Log("frame.pipeline.capture.wait", new
         {
-            window,
-            frame,
-            captureWaitMs,
-            captureMarshals,
-            captureExecMs = Math.Round(_lastCaptureExecMs, 2),
+            window = _windowId,
+            frame = _renderer.LastGeneration,
+            captureWaitMs = Math.Round(_tickCaptureWaitMs, 2),
+            captureMarshals = CaptureMarshalCount,
+            captureExecMs = Math.Round(_tickCaptureExecMs, 2),
         });
     }
 
     /// <summary>
-    /// 「合成是否已离开 UI 线程」的证据行（msgId <c>frame.pipeline.compose.thread</c>）：1 秒窗口最多一条。
+    /// 「合成是否已离开 UI 线程」的证据行（msgId <c>frame.pipeline.compose.thread</c>）：窗口最多一条。
     /// <para>取 <see cref="SurfaceFrameRefreshRenderer.LastComposeThreadId"/>—— 它在 Compose 工作体内部取，
     /// 因此 <c>composeThreadId == uiThreadId</c> 即「合成事实仍在 UI 线程」（组合根未装配/车道 inline 的直接判据）。</para>
     /// </summary>
@@ -1197,14 +1236,29 @@ internal sealed class SurfaceRefreshHost
     {
         // 尚未发生成功合成 ⇒ 三元组仍是初值（threadId=0 / composeMs=0）：本拍**不出行**。
         // 打 0 会被读成「合成线程 id 就是 0」并导出「≠ UI 线程」的反向结论；打空字段则像解析失败。
-        // 此分支不动 _lastComposeThreadLogMs，下一拍继续尝试。
+        // 此分支不动窗口闸，下一拍继续尝试。
         var lastThreadId = _renderer.LastComposeThreadId;
         var lastComposeMs = _renderer.LastComposeMs;
         if (lastThreadId <= 0 || lastComposeMs <= 0) return;
 
-        var now = System.Environment.TickCount64;
-        if (_lastComposeThreadLogMs != 0 && now - _lastComposeThreadLogMs < 1000) return;
-        _lastComposeThreadLogMs = now;
+        if (!SurfaceLogEmission.ShouldEmit(
+                SurfaceLogEmission.ComposeThreadKey, SurfaceLogEmission.ComposeThreadMs, _windowId))
+        {
+            return;
+        }
+
+        var suppressed = SurfaceLogEmission.ConsumeSuppressed(
+            SurfaceLogEmission.ComposeThreadKey, _windowId);
+        if (suppressed > 0)
+        {
+            FrontEndDrivenLog.Log("surface.log.suppressed", new
+            {
+                window = _windowId,
+                source = SurfaceLogEmission.ComposeThreadKey,
+                windowMs = SurfaceLogEmission.ComposeThreadMs,
+                suppressed,
+            });
+        }
 
         var window = _windowId;
         var frame = _renderer.LastGeneration;
@@ -1286,6 +1340,7 @@ internal sealed class SurfaceRefreshHost
         if (_cards.CanSkip && _lastCaptured is { } reusable)
         {
             System.Threading.Interlocked.Increment(ref _captureSkips);
+            _tickCaptureOutcome = CaptureOutcomeReuse;
             return reusable with { Pointer = WinFormsPointerSource.Instance.Read() };
         }
 
@@ -1334,6 +1389,9 @@ internal sealed class SurfaceRefreshHost
             {
                 System.Threading.Volatile.Write(ref abandoned, 1);
                 System.Threading.Interlocked.Increment(ref _captureTimeouts);
+                // 本拍事实：放弃也要给出「等了多少、为什么没有输入」，不得让证据行去复读上一拍成功值。
+                _tickCaptureOutcome = CaptureOutcomeTimeout;
+                _tickCaptureWaitMs = SurfaceFrameTiming.ElapsedMs(waitStarted);
                 // 状态机必须反映「本拍为什么没有输入」：只记计数不置 Blocked，外部只能从日志数超时，
                 // 健康读数还是 lastBlockedReason=null（2026-11-12 日志 L81/L93 → L158 实证）。
                 SurfaceFrameHealth.RecordBlocked("marshal-timeout");
@@ -1365,19 +1423,27 @@ internal sealed class SurfaceRefreshHost
                     });
                 }
 
-                // 已排队的采集体不再回写结果（abandoned）；这里只负责回收 IAsyncResult，避免泄漏。
-                _ = Task.Run(() =>
-                {
-                    try
+                // 已排队的采集体不再回写结果（abandoned）。回收**不得再引入无界等待**：
+                // 旧实现另起 Task.Run + AsyncWaitHandle.WaitOne() 把刚建立的上界换回无界，
+                // UI 冻结期内每次超时都占住一个线程池线程。这里改为完成续延——
+                // 不阻塞、不占线程：冻结期内不排队任何工作，回调真正执行后才 EndInvoke。
+                _ = completion.Task.ContinueWith(
+                    static (_, state) =>
                     {
-                        operation.AsyncWaitHandle.WaitOne();
-                        _form.EndInvoke(operation);
-                    }
-                    catch (Exception)
-                    {
-                        // 窗体已释放：无可回收的结果，超时已记账，不静默吞别的语义。
-                    }
-                });
+                        var (form, operation) = ((Form, IAsyncResult))state!;
+                        try
+                        {
+                            form.EndInvoke(operation);
+                        }
+                        catch (Exception)
+                        {
+                            // 窗体已释放：无可回收的结果；超时本身已记账，不静默吞别的语义。
+                        }
+                    },
+                    (_form, operation),
+                    default(CancellationToken),
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
                 return null;
             }
 
@@ -1389,9 +1455,11 @@ internal sealed class SurfaceRefreshHost
         }
         var waitMs = Environment.TickCount64 - waitStartedTick;
 
-        // 上报实测等待：渲染器据此等额追补帧预算（等待不计入 200ms），并单独成 1 秒窗口证据行。
+        // 上报实测等待：渲染器据此等额追补帧预算（等待不计入 200ms），并单独成窗口证据行。
         _renderer.ReportCaptureWait(captureWaitMs);
-        _lastCaptureExecMs = captureExecMs;
+        _tickCaptureWaitMs = marshaled ? captureWaitMs : 0;
+        _tickCaptureExecMs = captureExecMs;
+        _tickCaptureOutcome = marshaled ? CaptureOutcomeCompleted : CaptureOutcomeDirect;
 
         var computed = _cards.LastComputed;
         _lastCaptured = captured;

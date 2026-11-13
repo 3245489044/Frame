@@ -417,7 +417,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                             stage = "OutputWrite",
                             outputTarget = binding.OutputTarget,
                             uiBlockBudgetHintMs = UiThreadMarshaler.BudgetHintMs,
-                            marshalBudgetMs = UiThreadMarshaler.TimeoutMs,
+                            marshalBudgetMs = UiThreadMarshaler.MarshalGiveUpAfterMs,
                             attempts = 2,
                             error = writeError
                         });

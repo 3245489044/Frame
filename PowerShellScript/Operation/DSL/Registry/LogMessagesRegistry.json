@@ -129,11 +129,11 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}",
-      "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "frame", "gatherMs", "lateDelivered", "lateDropped", "pointerPublishes", "trigger", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCycleTiming（每次执行成功的刷新周期 1 条；仅 SurfaceFrameTiming.Enabled 静态开关，无采样/窗口节流）"],
+      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}, emptySuppressed={emptySuppressed}",
+      "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "emptySuppressed", "frame", "gatherMs", "lateDelivered", "lateDropped", "pointerPublishes", "trigger", "window"],
+      "triggers": ["SurfaceRefreshHost.EmitCycleTiming（有产出的帧逐帧 1 条；空拍按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "判读口径（产品线改完代码后的实际语义）：① composeMs = **该行所属快照的合成耗时**，不是这一拍的耗时；未发生新合成的拍会显示上一成功合成的耗时，不是 0。② 判别法：frame 取 LastGeneration，**连续多拍 frame 不变即表示这几拍没有新合成**；要判断「本拍是否真合成」看 frame 是否推进，不看 composeMs。成因：产品线把 composeThreadId / composeMs / frame 三项收进同一次成功合成后一起发布（修掉跨拍错配 —— 之前线程 id 在工作体首行写、合成抛异常也更新，而耗时和代次来自上一拍；composeThreadId 已迁至独立键 frame.pipeline.compose.thread），代价是未合成拍的 composeMs 从「近乎 0 的假值」变成「上一拍的真实值」，即一种误读换成另一种误读；加字段会撞 L2，故不加，用 frame 单调性判别。"
+      "note": "判读口径（产品线改完代码后的实际语义）：① composeMs = **该行所属快照的合成耗时**，不是这一拍的耗时；未发生新合成的拍会显示上一成功合成的耗时，不是 0。② 判别法：frame 取 LastGeneration，**连续多拍 frame 不变即表示这几拍没有新合成**；要判断「本拍是否真合成」看 frame 是否推进，不看 composeMs。成因：产品线把 composeThreadId / composeMs / frame 三项收进同一次成功合成后一起发布（修掉跨拍错配 —— 之前线程 id 在工作体首行写、合成抛异常也更新，而耗时和代次来自上一拍；composeThreadId 已迁至独立键 frame.pipeline.compose.thread），代价是未合成拍的 composeMs 从「近乎 0 的假值」变成「上一拍的真实值」，即一种误读换成另一种误读；加字段会撞 L2，故不加，用 frame 单调性判别。③ deliverMs = 本拍交付耗时；**-1 = 本拍无交付**（0 是合法交付耗时，2026-11-13 起不再用 0 冒充「未交付」）。"
     },
     {
       "domain": "采集封送等待",
@@ -144,9 +144,35 @@
       "level": "Info",
       "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
       "placeholders": ["captureExecMs", "captureMarshals", "captureWaitMs", "frame", "window"],
-      "triggers": ["SurfaceRefreshHost 采集封送等待，1 秒窗口最多 1 条，仅在实际等待 > 0 时出行"],
+      "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（成功封送的拍，1 秒窗口最多 1 条；超时拍走 frame.pipeline.capture.abandoned，两键按拍互斥）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。"
+      "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。2026-11-13：本键只报本拍成功值（不再读 renderer.LastCaptureWaitMs 复读上一拍），超时拍另开 abandoned 键，消除同一秒内「23ms 等待」与「500ms 超时」并存。"
+    },
+    {
+      "domain": "采集封送放弃",
+      "channel": "msgId",
+      "msgId": "frame.pipeline.capture.abandoned",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[帧管线] 采集封送放弃 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, streak={streak}",
+      "placeholders": ["streak", "timeoutMs", "waitMs", "window"],
+      "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（超时拍逐拍 1 条，不受窗口抑制；与 surface.capture.marshal_timeout 同一拍、同一 timeoutMs）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "与 frame.pipeline.capture.wait 按拍互斥：成功拍只出 wait，放弃拍只出 abandoned。waitMs = 本拍实际等到的时长（≈timeoutMs），streak = 本窗口连续超时拍数。"
+    },
+    {
+      "domain": "日志闸窗口折叠",
+      "channel": "msgId",
+      "msgId": "surface.log.suppressed",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
+      "placeholders": ["source", "suppressed", "window", "windowMs"],
+      "triggers": ["各限频发射点在窗口放行且折叠数 > 0 时随明细回填（执行体 = Common.Diagnostics.LogEmissionGate，窗口常量 = Share.SurfacePaint.Compat.SurfaceLogEmission）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "限频统一后的抑制量可见化：source 为受控键（engine.batch.fallback / engine.texture.publish / frame.pipeline.capture.wait / frame.pipeline.compose.thread / surface.pointer.coalesce），suppressed = 上次回填以来被折叠的条数。空拍的折叠数仍走 frame.pipeline.timing 的 emptySuppressed 字段。"
     },
     {
       "domain": "合成分段耗时",
@@ -172,7 +198,7 @@
       "level": "Info",
       "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}, composeMs={composeMs}",
       "placeholders": ["composeMs", "composeThreadId", "frame", "uiThreadId", "window"],
-      "triggers": ["SurfaceRefreshHost 1 秒窗口最多 1 条"],
+      "triggers": ["SurfaceRefreshHost.EmitComposeThreadEvidence（窗口见 SurfaceLogEmission.ComposeThreadMs，默认 1s；只有本拍真正发生合成才出行）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "resolution": {
         "decisionAt": "2026-11-11",
@@ -215,12 +241,26 @@
       "msgId": "SkinDecorator_material_not_applicable",
       "owner": "Operation/FrontEndDriven（Skin 材质解析）",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[装饰器] 绘制材质不适用（属性通道无需 draw 面） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
       "placeholders": ["channel", "descriptorType", "id", "name", "type"],
       "triggers": ["SkinDecorator 材质解析（属性通道无需 draw 面分支）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "由对应线直接写入 fde 词表，本次由 registry owner 补登记（模板以词表为准）。"
+    },
+    {
+      "domain": "表面帧缓存周期账",
+      "batch": "2026-11-13 日志模板漂移清理",
+      "channel": "msgId",
+      "msgId": "surface.frame.cache",
+      "owner": "Share/Frameworks/SurfacePaint（SurfaceEngineFramePump）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[表面] 帧缓存周期账 — requests={requests}, hits={hits}, count={count}, bytes={bytes}, retiredBytes={retiredBytes}, evictions={evictions}, rejections={rejections}, peakBytes={peakBytes}, pairRejections={pairRejections}",
+      "placeholders": ["bytes", "count", "evictions", "hits", "pairRejections", "peakBytes", "rejections", "requests", "retiredBytes"],
+      "triggers": ["SurfaceEngineFramePump.BeatCache（SurfaceEngineFramePump.cs:245，log.Write）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "L1 缺口：surface.* 事件此前无任何词表登记；SurfacePaint 无独立词表，按 surface.* 归属补入 fde。"
     },
     {
       "domain": "渲染宿主产物发射失败",
@@ -359,6 +399,20 @@
       "triggers": ["UiDispatcherCore.WarnSlowDispatch（到点只记一次并继续等待）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "E3 语义：无响应告警阈值，不是硬超时；失败上界挂宿主生命周期（Disposed）。"
+    },
+    {
+      "domain": "UI 封送放弃",
+      "batch": "2026-11-13 等待契约收敛",
+      "channel": "msgId",
+      "msgId": "UiDispatcher_dispatch_abandoned",
+      "owner": "Operation/FrontEndDriven（UiDispatcherCore）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[UI] 封送放弃（到上界未完成；委托可能仍在 UI 队列）— sync={sync}, bound={bound}, giveUpAfterMs={giveUpAfterMs}, elapsedMs={elapsedMs}, control={control}",
+      "placeholders": ["bound", "control", "elapsedMs", "giveUpAfterMs", "sync"],
+      "triggers": ["UiDispatcherCore.DispatchIfNeeded（BoundedWait 返回 Abandoned 时；与 UiDispatcher_dispatch_slow 成对区分「仍在等 / 已放弃」）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "放弃 ≠ 超时失败：被等委托可能仍在 UI 队列执行；新键而非改旧模板（已发布模板占位符不可变）。"
     },
     {
       "domain": "投影期基准漂移",

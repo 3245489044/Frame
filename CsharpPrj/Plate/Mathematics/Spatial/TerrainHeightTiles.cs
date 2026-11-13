@@ -108,7 +108,8 @@ public sealed class TerrainHeightTiles
             return rebuilt;
         }
 
-        // 批量路径：柱高采样由 TerrainHeightBatchEvaluator 的 stride 批量求值完成（逐位同值）。
+        // 段集合口径只在 TerrainHeightModel.SurfaceSpanSetCore 定义一次（格极值 → SpanOf → 内容段）；
+        // 本层只做按瓦片的缓存与逐段并集，不再有第二套柱高采样。
         var set = Evaluate(tileX, tileZ);
 
         Misses++;

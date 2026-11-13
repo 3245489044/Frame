@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Modules.Hardware.Graphics;
@@ -178,34 +177,17 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
             try
             {
                 var rowBytes = _width * 4;
-                // Map 成功 ≠ 子资源可用：空指针或行距不足时读裸指针即原生 AV。
-                if (rows.DataPointer == IntPtr.Zero || rows.RowPitch < rowBytes)
+                // Map 成功 ≠ 子资源可用：空指针读裸指针即原生 AV；行距不足由 RowCopy 的
+                // 同一判据拒绝（判据只有一处），此处只把它转成可判定的 Invalid 并出队。
+                if (rows.DataPointer == IntPtr.Zero || !RowsAreUsable(rows.RowPitch, rowBytes))
                 {
                     _pending.Dequeue(); // 丢弃不可用帧，避免队列被永久卡住。
                     LastReadSpinMs = SinceEntryMs();
                     return ReadbackStatus.Invalid;
                 }
 
-                var totalBytes = rowBytes * _height;
-                var buffer = new byte[totalBytes];
-                if (rows.RowPitch == rowBytes)
-                {
-                    // 行距连续：整块一次拷贝。
-                    Marshal.Copy(rows.DataPointer, buffer, 0, totalBytes);
-                }
-                else
-                {
-                    // 有行填充：按行块拷贝，绝不按 rowBytes 连续读（会跨行读坏）。
-                    for (var y = 0; y < _height; y++)
-                    {
-                        Marshal.Copy(
-                            IntPtr.Add(rows.DataPointer, y * rows.RowPitch),
-                            buffer,
-                            y * rowBytes,
-                            rowBytes);
-                    }
-                }
-
+                var buffer = new byte[rowBytes * _height];
+                RowCopy.Copy(rows.DataPointer, rows.RowPitch, buffer, rowBytes, rowBytes, _height);
                 rgba = buffer;
             }
             finally
@@ -219,6 +201,20 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
                 (Stopwatch.GetTimestamp() - frame.SubmittedTicks) * 1000.0 / Stopwatch.Frequency;
             submittedTimestamp = frame.SubmittedTimestamp;
             return ReadbackStatus.Ready;
+        }
+    }
+
+    /// <summary>行距是否足够读到完整一行（判据转译：<see cref="RowCopy.Validate"/> 抛即不可用）。</summary>
+    private static bool RowsAreUsable(int rowPitch, int rowBytes)
+    {
+        try
+        {
+            RowCopy.Validate(rowPitch, rowBytes, rowBytes);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
         }
     }
 

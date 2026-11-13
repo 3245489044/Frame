@@ -48,6 +48,14 @@ public readonly record struct TerrainConstants(
     public const int SurfaceQuantumCm = TerrainBuildTuning.SurfaceQuantumCm;
 
     /// <summary>
+    /// 半个量子（cm）：格心双线性与列高公式之间的已接受误差上界。
+    /// <para>取值依据：设计文档把「高度探针 <c>maxAbs &lt; 量子/2</c>」定为高度场的可见性判据，
+    /// 故格极值查询在量化后必须上下各放 <see cref="HalfQuantumCm"/>，才能保证对「逐点公式采样」
+    /// 只宽不窄（候选域不允许漏段）。</para>
+    /// </summary>
+    public const int HalfQuantumCm = SurfaceQuantumCm / 2;
+
+    /// <summary>
     /// 地表 Y 量化：<c>roundEven(h / q) * q</c>，与 GPU <c>RoundEven(h / SurfaceQuantum) * SurfaceQuantum</c> 同判据。
     /// <para>银行家舍入（.NET <see cref="MathF.Round(float)"/> 默认 ToEven）是两侧一致的硬约束，
     /// 由 <c>KernelSelfTest</c> 的 HLSL 文本断言与 <c>Mathematics.Parity</c> 的逐点断言共同守住。</para>
@@ -91,6 +99,7 @@ public sealed class TerrainHeightModel
     private readonly long _baseSignature;
     private IHeightSpanSource? _contentSpans;
     private TerrainHeightBatchEvaluator? _batch;
+    private HeightFieldMatrix? _heightField;
 
     /// <summary>
     /// <paramref name="biomes"/> 为 null ⇒ 保持原「单调高度」公式；非 null ⇒ 高度幅度/偏移由群系决定。
@@ -143,6 +152,13 @@ public sealed class TerrainHeightModel
     /// <para>实例无可变 scratch（<c>TileCache</c> 并发安全）⇒ 可跨 worker 共用。</para>
     /// </summary>
     public TerrainHeightBatchEvaluator Batch => _batch ??= new TerrainHeightBatchEvaluator(this);
+
+    /// <summary>
+    /// 2D 高度标量场（瓦片矩阵）：采样 / 梯度 / footprint 段集合的<b>唯一</b>查询入口。
+    /// <para>格值来自本模型的 <see cref="HeightCm"/>（不复制第二套高度公式）；16² 格/瓦片懒求值 + LRU。
+    /// CPU 段集合与 GPU 高度探针共用这一张表（GPU 侧上传的格块由 <see cref="HeightFieldMatrix.FillCellBlock"/> 取出）。</para>
+    /// </summary>
+    public HeightFieldMatrix HeightField => _heightField ??= new HeightFieldMatrix(HeightCm);
 
     /// <summary>批量高度（cm，未取整）：逐点结果与 <see cref="HeightCm"/> 逐位一致（A 档）。</summary>
     public void FillHeightCm(GridRect rect, Span<float> dst) => Batch.FillHeightCm(rect, dst);
@@ -234,73 +250,25 @@ public sealed class TerrainHeightModel
     }
 
     /// <summary>
-    /// 水平 footprint 内的地表 Y 采样区间（保守）：按 1/8 m 步长在网格点上求值，包含四角与上界。
-    /// <para>用于高度加速提示；步长小于最小的 4 m 噪声波长，外接查询时再由 <see cref="SurfaceSpan"/> 加余量。</para>
+    /// 水平 footprint 内的地表 Y 区间（保守）：<see cref="HeightField"/> 覆盖格的极值 + 半个量子余量。
+    /// <para>改前按 1/8 m 步长逐点求值；现在格极值由同一张 2D 瓦片矩阵给出，且量化后上下各放
+    /// <see cref="TerrainConstants.HalfQuantumCm"/> ⇒ 新区间是旧采样结果的上界（只宽不窄）。</para>
     /// </summary>
     public HeightSpan GroundSpan(int minX, int minZ, int maxX, int maxZ) =>
-        GroundSpanCore(minX, minZ, maxX, maxZ, useBatch: false);
+        GroundSpanCore(minX, minZ, maxX, maxZ);
 
-    /// <summary>
-    /// 与 <see cref="GroundSpan"/> <b>逐点逐位同值</b>，但采样走 <see cref="Batch"/> 的 stride 批量求值
-    /// （同一角值缓存跨 chunk 复用，采样集合与原来完全相同）。
-    /// </summary>
+    /// <summary>与 <see cref="GroundSpan"/> <b>同一实现</b>（保留旧入口：调用方无需区分采样路径）。</summary>
     public HeightSpan GroundSpanBatch(int minX, int minZ, int maxX, int maxZ) =>
-        GroundSpanCore(minX, minZ, maxX, maxZ, useBatch: true);
+        GroundSpanCore(minX, minZ, maxX, maxZ);
 
-    private HeightSpan GroundSpanCore(int minX, int minZ, int maxX, int maxZ, bool useBatch)
+    private HeightSpan GroundSpanCore(int minX, int minZ, int maxX, int maxZ)
     {
-        int x0 = Math.Min(minX, maxX), x1 = Math.Max(minX, maxX);
-        int z0 = Math.Min(minZ, maxZ), z1 = Math.Max(minZ, maxZ);
-        int step = Math.Max(1, _constants.UnitsPerMeter / 8);
+        var range = HeightField.QueryGroundRange(minX, minZ, maxX, maxZ);
+        if (!range.HasValue) return HeightSpan.Empty;
 
-        int minGround, maxGround;
-        if (useBatch)
-        {
-            if (!Batch.TryGroundYRange(x0, z0, x1, z1, step, out minGround, out maxGround))
-                return HeightSpan.Empty;
-        }
-        else
-        {
-            minGround = int.MaxValue;
-            maxGround = int.MinValue;
-            for (int z = z0; ; z += step)
-            {
-                int sz = Math.Min(z, z1);
-                for (int x = x0; ; x += step)
-                {
-                    int sx = Math.Min(x, x1);
-                    int ground = GroundYCm(sx, sz);
-                    if (ground < minGround) minGround = ground;
-                    if (ground > maxGround) maxGround = ground;
-                    if (sx >= x1) break;
-                }
-                if (sz >= z1) break;
-            }
-        }
-
-        // 补中心点：chunk footprint 的查询点（自检与网格中心）可能落在粗采样格之间。
-        if (minGround != int.MaxValue)
-        {
-            int cx = (x0 + x1) / 2;
-            int cz = (z0 + z1) / 2;
-            int centerGround;
-            if (useBatch)
-            {
-                if (Batch.TryGroundYRange(cx, cz, cx, cz, 1, out int c, out _))
-                    centerGround = c;
-                else
-                    centerGround = GroundYCm(cx, cz);
-            }
-            else
-            {
-                centerGround = GroundYCm(cx, cz);
-            }
-
-            if (centerGround < minGround) minGround = centerGround;
-            if (centerGround > maxGround) maxGround = centerGround;
-        }
-
-        return minGround == int.MaxValue ? HeightSpan.Empty : new HeightSpan(minGround, maxGround);
+        return new HeightSpan(
+            TerrainConstants.QuantizeGroundYCm(range.Min) - TerrainConstants.HalfQuantumCm,
+            TerrainConstants.QuantizeGroundYCm(range.Max) + TerrainConstants.HalfQuantumCm);
     }
 
     /// <summary>
@@ -310,54 +278,37 @@ public sealed class TerrainHeightModel
     /// 由各 section 显式声明，不再靠固定常量猜测。</para>
     /// <para>返回值是 <see cref="SurfaceSpanSet"/> 的<b>包络</b>，供只接受单区间的旧调用方使用；
     /// 需要候选域精度时用 <see cref="SurfaceSpanSet"/>。</para>
-    /// <paramref name="marginCm"/> 覆盖采样步长内的插值起伏；逐 chunk 查询时传 0，避免把上方空气块带进候选。
+    /// <paramref name="marginCm"/> 在格极值余量之外再加一圈额外余量；逐 chunk 查询时传 0，避免把上方空气块带进候选。
     /// </summary>
     public HeightSpan SurfaceSpan(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
-        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: false).Envelope;
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm).Envelope;
 
-    /// <summary>
-    /// 与 <see cref="SurfaceSpan"/> <b>逐值同结果</b>，但柱高采样走批量路径（见 <see cref="GroundSpanBatch"/>）。
-    /// </summary>
+    /// <summary>与 <see cref="SurfaceSpan"/> <b>逐值同结果</b>（同一实现；旧入口保留）。</summary>
     public HeightSpan SurfaceSpanBatch(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
-        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: true).Envelope;
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm).Envelope;
 
     /// <summary>
     /// 候选域口径的高度区间集：地表壳（1 段）+ 各 section 声明的分层内容段。
     /// <para>这是候选域的唯一乘法点：这里返回集合而不是单区间包络，中间几百米实心岩层就不会被算进候选。</para>
     /// </summary>
     public HeightSpanSet SurfaceSpanSet(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
-        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: false);
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm);
 
-    /// <summary>与 <see cref="SurfaceSpanSet"/> 逐值同结果，柱高采样走批量路径。</summary>
+    /// <summary>与 <see cref="SurfaceSpanSet"/> 逐值同结果（同一实现；旧入口保留）。</summary>
     public HeightSpanSet SurfaceSpanSetBatch(int minX, int minZ, int maxX, int maxZ, int marginCm = 0) =>
-        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm, useBatch: true);
+        SurfaceSpanSetCore(minX, minZ, maxX, maxZ, marginCm);
 
-    private HeightSpanSet SurfaceSpanSetCore(int minX, int minZ, int maxX, int maxZ, int marginCm, bool useBatch)
+    private HeightSpanSet SurfaceSpanSetCore(int minX, int minZ, int maxX, int maxZ, int marginCm)
     {
-        var ground = useBatch
-            ? GroundSpanBatch(minX, minZ, maxX, maxZ)
-            : GroundSpan(minX, minZ, maxX, maxZ);
+        var ground = GroundSpanCore(minX, minZ, maxX, maxZ);
         if (ground.IsEmpty) return HeightSpanSet.Empty;
 
-        int minY = ground.MinY - _constants.SoilDepthCm;
-        int maxY = ground.MaxY;
-        // 地表以上还有树冠等可见内容（由世界生成器注入的保守上界）。
-        maxY += _surfaceExtraAboveCm;
-
-        if (marginCm > 0)
-        {
-            minY -= marginCm;
-            maxY += marginCm;
-        }
-
-        var set = HeightSpanSet.Of(minY, maxY);
-
-        // 水面：水下列从 ground 到 SeaLevel 全是水，唯一可见面是海平面那一层的顶面。
-        // 单区间时代必须把 (ground, SeaLevel] 整段并进壳里才能保证该面进候选，分段后只留一层。
-        if (ground.MinY < _constants.SeaLevelCm)
-            set.Add(
-                _constants.SeaLevelCm - marginCm,
-                _constants.SeaLevelCm + marginCm);
+        // 段集合的形状只在 HeightFieldMatrix.SpanOf 定义一次（地表壳 + 水面 + 余量 + 夹取顺序）；
+        // 世界边界夹取仍由调用方在并完编辑段之后做（内核 QueryHeightSpanSet 的既有顺序）。
+        var policy = new HeightBandPolicy(
+            _constants.SeaLevelCm, _constants.SoilDepthCm, _surfaceExtraAboveCm);
+        var set = HeightFieldMatrix.SpanOf(
+            ground.MinY, ground.MaxY, policy, marginCm, int.MinValue, int.MaxValue);
 
         // 内容段：由分节流水线按真实 section 声明求值（洞穴交界、矿脉、植被）。
         if (_contentSpans is not null)

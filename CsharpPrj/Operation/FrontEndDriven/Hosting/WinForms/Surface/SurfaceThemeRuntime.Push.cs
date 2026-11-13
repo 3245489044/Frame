@@ -2,17 +2,23 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Modules.Common.Utilities;
 using Plate.HtmlViewer;
 using UiBackend.Html;
 
 namespace FrontEndDriven.HtmlViewerBridge.Surface;
 
+/// <remarks>
+/// 平台面（B1）：本件随推送/重采样泵迁出 <c>Rendering\Html\Surface</c>，平台类型与调度只允许出现在宿主侧；
+/// 投影面（CSS/AST/端口声明）仍留在 Rendering，二者同属一个 partial 类。
+/// </remarks>
 public static partial class SurfaceThemeRuntime
 {
+    /// <summary>逐实例的重采样定时器（Dispose 时停表 + 解绑，防已关闭 viewer 回写）。</summary>
+    private static readonly ConcurrentDictionary<Guid, System.Windows.Forms.Timer> _resampleTimers = new();
+
     /// <summary>
     /// 把主题 CSS 推给所有已渲染页面：与锚点同一条送达通道（<see cref="HtmlViewerLiveRegistry"/> + <c>ExecuteScriptAsync</c>），
     /// 只替换页面内唯一主题 style 节点，不整页重载。
@@ -402,12 +408,8 @@ public static partial class SurfaceThemeRuntime
         return end > start && int.TryParse(readback.AsSpan(start, end - start), out var value) ? value : -1;
     }
 
-    /// <summary>主题文本签名（同值不重推）；只用于门闩与事件关联。</summary>
-    private static string ThemeSignature(string css)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(css));
-        return Convert.ToHexString(hash).Substring(0, 16).ToLowerInvariant();
-    }
+    /// <summary>主题文本签名（同值不重推）；只用于门闩与事件关联（哈希复用 <see cref="ShortHash"/>）。</summary>
+    private static string ThemeSignature(string css) => ShortHash.Sha256Hex(css, 16, lowercase: true);
 
     /// <summary>
     /// 主题推送命中瞬态（页面导航中 <c>ExecuteScriptAsync</c> 返回空 / 抛）时起一次性有界重推。

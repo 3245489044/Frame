@@ -400,7 +400,13 @@ public static class SurfaceResolver
             issues);
     }
 
-    /// <summary>容器角色 → 外观槽（与声明面 Profile.materials 的语义槽同名）。</summary>
+    /// <summary>
+    /// 容器角色 → 外观槽（与声明面 Profile.materials 的语义槽同名）。
+    /// <para>为什么 <c>content</c> 派 <c>region_surface</c> 而不是 <c>panel_surface</c>：内容容器是**区域**，
+    /// 不是卡面。卡面语义（玻璃体积 + 6px 谱环 + 1px 边 + 投影 + backdrop 模糊）只属于卡这一层；
+    /// 区域再来一张完整卡 ⇒ 每层嵌套各套一张卡（层叠声明的 <c>region_surface → panel_region_ref</c>
+    /// 反倒永不被派生，成了死槽）。嵌套 n 层时 backdrop 层数应恒为 1（只有卡面那层），本映射是它的声明侧保证。</para>
+    /// </summary>
     private static IEnumerable<string> DerivedSlots(SurfaceContainerSpec container)
     {
         if (container.IsStream) return new[] { "stream_surface" };
@@ -409,7 +415,7 @@ public static class SurfaceResolver
             "aside" => new[] { "sidebar_surface" },
             "composer" => new[] { "composer_surface" },
             "overlay" => new[] { "overlay_surface" },
-            "content" => new[] { "panel_surface" },
+            "content" => new[] { "region_surface" },
             _ => Array.Empty<string>(),
         };
     }

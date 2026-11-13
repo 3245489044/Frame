@@ -28,7 +28,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
     private const int CropCacheCapacity = 64;
 
     /// <summary>
-    /// 按帧复用的卡背景裁片：键含「源图身份 + 背景帧版本 + 取图矩形 + 卡尺寸/DPI」。
+    /// 按帧复用的卡背景裁片：键含「源图身份 + 背景帧版本 + 取样矩形（含模糊外扩）+ 裁片尺寸/DPI」。
     /// <para>作用：同帧同卡重绘（指针/光照变化）不再每帧 new 一张卡面位图、不再让上层模糊缓存失配
     /// （裁片引用稳定 ⇒ <c>SurfaceBlurCache</c> 才能命中）。</para>
     /// </summary>
@@ -37,7 +37,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
     /// <summary>裁片缓存的键（全值类型 ⇒ 默认相等语义即正确）。</summary>
     private readonly record struct BackdropCropKey(
-        int SourceId, long Version, Rectangle Requested, Rectangle Clipped, Size CardSize, int Dpi);
+        int SourceId, long Version, Rectangle Requested, Rectangle Clipped, Size CropSize, int Dpi);
 
     /// <summary>后端类别。</summary>
     public SurfaceBackendKind Kind => SurfaceBackendKind.Cpu;
@@ -109,7 +109,9 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             graphics.Clear(Color.Transparent);
 
             var bounds = geometry.ContentPx;
-            var backdrop = BackdropForCard(request.Backdrop, geometry, cardViewport, out backdropCrop);
+            var backdrop = BackdropForCard(
+                request.Backdrop, geometry, cardViewport,
+                SurfaceFaceGeometry.ComputeBlurMarginPx(material, request.Viewport.Scale), out backdropCrop);
             var lightContext = new SurfaceFrameLightContext(request.Light, request.Facts, 0);
             var plan = request.Decor.Plan;
 
@@ -196,11 +198,13 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
     }
 
     /// <summary>
-    /// 按卡的屏幕原点从背景帧**取卡矩形**（与引擎 Origin/UV 同一口径），不再把整张背景拉伸进卡框。
+    /// 按卡的屏幕原点从背景帧**取卡矩形 ⊕ 模糊外扩**（与引擎 Origin/UV 同一口径），
+    /// 外扩那圈是卷积余量，避免核在卡边被 clamp（02 §3.6）。
     /// <para>取不到（无背景 / 载荷不是位图 / 与图像不相交）⇒ null：绘制侧按声明降级，不伪造。</para>
     /// </summary>
     private Image? BackdropForCard(
-        SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, out Bitmap? owned)
+        SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, int blurMarginPx,
+        out Bitmap? owned)
     {
         owned = null;
         if (frame is not { Available: true }
@@ -211,13 +215,24 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             return null;
         }
 
-        var requested = SurfaceFaceGeometry.BackdropRequestPixels(geometry, image.Size, frame);
+        var cardRequested = SurfaceFaceGeometry.BackdropRequestPixels(geometry, image.Size, frame);
+        var scaleX = (double)geometry.CardPx.Width / Math.Max(1, cardRequested.Width);
+        var scaleY = (double)geometry.CardPx.Height / Math.Max(1, cardRequested.Height);
+        // 外扩在卡像素口径给出：先换帧像素取样，再按整数卡像素分配裁片（内区原点与卡原点同格）。
+        var marginX = (int)Math.Ceiling(blurMarginPx / scaleX);
+        var marginY = (int)Math.Ceiling(blurMarginPx / scaleY);
+        var requested = Rectangle.Inflate(cardRequested, marginX, marginY);
         var clipped = Rectangle.Intersect(requested, new Rectangle(Point.Empty, image.Size));
         if (clipped.Width <= 0 || clipped.Height <= 0) return null;
 
+        var cropMargin = new Size(
+            SurfaceRasterSpace.Base96.PixelRound((float)(marginX * scaleX)),
+            SurfaceRasterSpace.Base96.PixelRound((float)(marginY * scaleY)));
+        var cropSize = new Size(
+            geometry.CardPx.Width + cropMargin.Width * 2, geometry.CardPx.Height + cropMargin.Height * 2);
         var key = new BackdropCropKey(
             System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(image), frame.Version,
-            requested, clipped, geometry.CardPx, cardViewport.Dpi);
+            requested, clipped, cropSize, cardViewport.Dpi);
 
         lock (_cropSync)
         {
@@ -225,15 +240,15 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         }
 
         // 帧与卡的 DIP→像素比可能不同：按比例把交集放回卡矩形，不隐式拉伸整帧。
-        var scaleX = (double)geometry.CardPx.Width / requested.Width;
-        var scaleY = (double)geometry.CardPx.Height / requested.Height;
-        var destination = new Rectangle(
-            (int)Math.Round((clipped.X - requested.X) * scaleX),
-            (int)Math.Round((clipped.Y - requested.Y) * scaleY),
-            Math.Max(1, (int)Math.Round(clipped.Width * scaleX)),
-            Math.Max(1, (int)Math.Round(clipped.Height * scaleY)));
+        // 取整只走 SurfaceRasterSpace（03 §3.1）：同一交集在裁片坐标系里只落一次格点。
+        var raster = SurfaceRasterSpace.Base96;
+        var destination = raster.Rect(new RectangleF(
+            (float)(cropMargin.Width + (clipped.X - requested.X) * scaleX),
+            (float)(cropMargin.Height + (clipped.Y - requested.Y) * scaleY),
+            (float)(clipped.Width * scaleX),
+            (float)(clipped.Height * scaleY)));
 
-        var crop = new Bitmap(geometry.CardPx.Width, geometry.CardPx.Height);
+        var crop = new Bitmap(cropSize.Width, cropSize.Height);
         if (cardViewport.Dpi > 0) crop.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
         using (var graphics = Graphics.FromImage(crop))
         {

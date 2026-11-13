@@ -226,6 +226,25 @@ public readonly record struct SurfaceFaceGeometry(
     }
 
     /// <summary>
+    /// 卡面 DIP 矩形 → 窗体客户区失效矩形（像素；**唯一实现**）：原点 Floor、右/下 Ceil，再四边外扩 1px。
+    /// <para>为什么外扩 1px：Floor/Ceil 本身已让像素盒成为 DIP 盒的超集，但 GDI+ 抗锯齿会向声明边界外
+    /// 溢出不到 1px 的墨；不外扩就会在移动/消失时留下 1px 残边（失效只做并集，不裁剪已画内容）。</para>
+    /// <para>取整语义与 <see cref="SurfaceRasterSpace.OriginPx"/>/<see cref="SurfaceRasterSpace.ExtentPx"/> 同源，
+    /// 不在调用点另写 <c>Math.Floor/Math.Ceiling</c>。</para>
+    /// </summary>
+    /// <param name="faceDip">卡面矩形（宿主客户区 DIP；<c>Card.BoundsDip</c> + pad）。</param>
+    /// <param name="scale">像素 / DIP（= <c>SurfaceViewport.Scale</c>；≤0 ⇒ 1）。</param>
+    public static Rectangle InvalidationPx(RectangleF faceDip, float scale)
+    {
+        var raster = SurfaceRasterSpace.FromRatio(scale);
+        var left = raster.OriginPx(faceDip.X);
+        var top = raster.OriginPx(faceDip.Y);
+        var right = raster.ExtentPx(faceDip.X + faceDip.Width);
+        var bottom = raster.ExtentPx(faceDip.Y + faceDip.Height);
+        return Rectangle.FromLTRB(left - 1, top - 1, right + 1, bottom + 1);
+    }
+
+    /// <summary>
     /// 整体包围盒（像素；与入参同一坐标系）：**卡（控件）矩形**按阴影外扩逐边放大。
     /// <para>入参是**卡（控件）矩形**，不是面矩形；返回值才是「面矩形」映射到该坐标系后的整体包围盒。</para>
     /// </summary>
@@ -302,10 +321,52 @@ public readonly record struct SurfaceFaceGeometry(
     {
         var scaleX = frame.Coverage.Width > 1e-4f ? imagePx.Width / frame.Coverage.Width : 1.0;
         var scaleY = frame.Coverage.Height > 1e-4f ? imagePx.Height / frame.Coverage.Height : 1.0;
-        var x = (int)Math.Round((geometry.OriginXDip - frame.OriginX) * scaleX);
-        var y = (int)Math.Round((geometry.OriginYDip - frame.OriginY) * scaleY);
-        var width = Math.Max(1, (int)Math.Round(geometry.CardDip.Width * scaleX));
-        var height = Math.Max(1, (int)Math.Round(geometry.CardDip.Height * scaleY));
-        return new Rectangle(x, y, width, height);
+        // 取整只走 SurfaceRasterSpace（03 §3.1）：裁片原点与卡原点必须落同一格点，否则模糊后错一格。
+        var left = SurfaceRasterSpace.FromRatio((float)scaleX).OriginPx((float)(geometry.OriginXDip - frame.OriginX));
+        var top = SurfaceRasterSpace.FromRatio((float)scaleY).OriginPx((float)(geometry.OriginYDip - frame.OriginY));
+        var right = SurfaceRasterSpace.FromRatio((float)scaleX).ExtentPx(
+            (float)(geometry.OriginXDip - frame.OriginX + geometry.CardDip.Width));
+        var bottom = SurfaceRasterSpace.FromRatio((float)scaleY).ExtentPx(
+            (float)(geometry.OriginYDip - frame.OriginY + geometry.CardDip.Height));
+        return new Rectangle(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
+    }
+
+    /// <summary>
+    /// 背景裁片 → 卡内容区的取样矩形（像素）：裁片 = 卡 ⊕ 模糊外扩（<see cref="ComputeBlurMarginPx"/>），
+    /// 只取中心卡区落回卡矩形，外扩那圈只作为卷积余量（**反推单源 = <see cref="PadOfFace"/>**）。
+    /// </summary>
+    /// <param name="backdropPx">裁片像素尺寸（含外扩）。</param>
+    /// <param name="contentPx">卡内容区像素尺寸（不含外扩）。</param>
+    public static Rectangle BackdropInnerSource(Size backdropPx, Size contentPx)
+    {
+        var margin = PadOfFace(backdropPx, contentPx);
+        return new Rectangle(
+            margin.X, margin.Y,
+            Math.Max(1, backdropPx.Width - margin.X * 2),
+            Math.Max(1, backdropPx.Height - margin.Y * 2));
+    }
+
+    /// <summary>
+    /// 材质层栈 → 背景模糊外扩（像素）：取所有 backdrop 层模糊支撑半径的最大值（**正算唯一实现**）。
+    /// <para>为什么要有外扩：模糊核在裁片边界被 clamp ⇒ 卡边吸卡外色、相邻卡模糊不一致（02 §3.6）。</para>
+    /// </summary>
+    /// <param name="material">已解析材质（可空 ⇒ 0）。</param>
+    /// <param name="scale">DIP → 像素。</param>
+    public static int ComputeBlurMarginPx(ResolvedMaterial? material, float scale)
+    {
+        if (material is null || scale <= 0f) return 0;
+
+        var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
+        var margin = 0;
+        for (var i = 0; i < specs.Count; i++)
+        {
+            var spec = specs[i];
+            if (spec.Kind != LayerPrimitive.Backdrop) continue;
+
+            var candidate = BlurRadiusPx(spec.Blur, scale);
+            if (candidate > margin) margin = candidate;
+        }
+
+        return margin;
     }
 }

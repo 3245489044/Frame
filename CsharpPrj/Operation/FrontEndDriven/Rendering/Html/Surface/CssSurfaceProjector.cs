@@ -249,7 +249,7 @@ public static class CssSurfaceProjector
                     }
 
                     // 分层同源：叠加 fill 与 GDI+ 一样是「画在基底之上的一层」，不是替换基底色。
-                    backgrounds.Add($"linear-gradient({fillColor}, {fillColor})");
+                    backgrounds.Add(CssFunction.Call("linear-gradient", fillColor, fillColor));
                     backgroundAttachments.Add("scroll");
                     break;
                 }
@@ -261,7 +261,10 @@ public static class CssSurfaceProjector
                         break;
                     }
 
-                    backgrounds.Add($"linear-gradient({CssValue.Deg(layerSpec.Angle)}deg, {GradientStopsCss(layerSpec.Gradient)})");
+                    backgrounds.Add(CssFunction.Call(
+                        "linear-gradient",
+                        $"{CssValue.Deg(layerSpec.Angle)}deg",
+                        GradientStopsCss(layerSpec.Gradient)));
                     backgroundAttachments.Add("scroll");
                     if (!faceBaseAssigned)
                     {
@@ -274,11 +277,27 @@ public static class CssSurfaceProjector
 
                 case LayerPrimitive.Backdrop:
                 {
-                    // 模糊半径的唯一真值 = 选层结论 SurfaceGlassSpec.BlurSigma（← glass_blur_sigma 令牌，且已过预算钳制）；
-                    // 层里的 blur 参数只在宿主未登记选层事实（纯 HTML 预览）时兜底，不再构成第二真值。
-                    var blurSigma = glass is { SupportsBlur: true } glassSpec ? glassSpec.BlurSigma : layerSpec.Blur;
-                    if (blurSigma > 0f) backdropFilter = $"blur({CssValue.Px(blurSigma)})";
-                    else SkipLayer(skipped, "backdrop-glass-unsupported", CssValue.Px(layerSpec.Blur));
+                    // 模糊半径的唯一真值 = 选层结论 SurfaceGlassSpec.BlurSigma（← glass_blur_sigma 令牌，且已过预算钳制）。
+                    // 选层判死时不得回落到层字面量：否则 blurApplied=false 与 blur(18px) 同时成立（诊断与像素反相关）。
+                    // 明细带材质/层角色/选层原因，同串去重后仍可归因到具体层。
+                    var detail = string.Concat(
+                        material.FallbackUsed ?? material.MaterialId, "/",
+                        layerSpec.Role.Length == 0 ? "backdrop" : layerSpec.Role, "/",
+                        glass is null
+                            ? "no-selection"
+                            : glass.Tier.ToString() + ":" + (glass.Reason.Length == 0 ? "-" : glass.Reason), "/",
+                        CssValue.Px(layerSpec.Blur));
+
+                    if (glass is { SupportsBlur: false })
+                    {
+                        SkipLayer(skipped, "backdrop-glass-unsupported", detail);
+                        break;
+                    }
+
+                    // 层里的 blur 参数只在宿主未登记选层事实（纯 HTML 预览）时兜底，不构成第二真值。
+                    var blurSigma = glass is { } glassSpec ? glassSpec.BlurSigma : layerSpec.Blur;
+                    if (blurSigma > 0f) backdropFilter = CssFunction.Call("blur", CssValue.Px(blurSigma));
+                    else SkipLayer(skipped, "backdrop-glass-unsupported", detail);
                     break;
                 }
 
@@ -297,7 +316,7 @@ public static class CssSurfaceProjector
                         break;
                     }
 
-                    backgrounds.Add($"url(\"{layerSpec.Asset}\")");
+                    backgrounds.Add(CssFunction.Call("url", $"\"{layerSpec.Asset}\""));
                     backgroundAttachments.Add("scroll");
                     extra.Add(Pair("background-repeat", layerSpec.Repeat.Length > 0 ? layerSpec.Repeat : "repeat"));
                     if (layerSpec.Anchor.Length > 0) extra.Add(Pair("background-position", layerSpec.Anchor));
@@ -313,7 +332,7 @@ public static class CssSurfaceProjector
                         break;
                     }
 
-                    backgrounds.Add($"url(\"{layerSpec.Asset}\")");
+                    backgrounds.Add(CssFunction.Call("url", $"\"{layerSpec.Asset}\""));
                     backgroundAttachments.Add("scroll");
                     extra.Add(Pair("background-repeat", "no-repeat"));
                     extra.Add(Pair("background-position", layerSpec.Anchor.Length > 0 ? layerSpec.Anchor : "center"));
@@ -338,7 +357,7 @@ public static class CssSurfaceProjector
             };
             if (glow.Spread > 0) parts.Add(CssValue.Px(glow.Spread));
             parts.Add(SurfaceColor.ToCssHexCompact(glow.Argb));
-            shadows.Add(string.Join(" ", parts));
+            shadows.Add(CssValueList.JoinSpace(parts));
         }
 
         foreach (var innerLight in spec.InnerLights)
@@ -408,8 +427,11 @@ public static class CssSurfaceProjector
                 }
 
                 var spotShape = "circle calc(var(--sl-spot-r, 22vmin) * var(--sl-zoom-inv, 1)) at var(--sl-anchor-x, 50%) var(--sl-anchor-y, 30%)";
-                backgrounds.Add(
-                    $"radial-gradient({spotShape}, var(--sl-spot-color, {SurfaceColor.ToCssHexCompact(sheen.Argb)}) 0%, transparent 100%)");
+                backgrounds.Add(CssFunction.Call(
+                    "radial-gradient",
+                    spotShape,
+                    $"var(--sl-spot-color, {SurfaceColor.ToCssHexCompact(sheen.Argb)}) 0%",
+                    "transparent 100%"));
                 backgroundAttachments.Add("fixed");
 
                 // 指针光：光源集合的第二成员（仅在显式豁免开关打开时投影）。
@@ -431,10 +453,12 @@ public static class CssSurfaceProjector
                         declarations.Add(Pair("--sl-pointer-color",
                             SurfaceColor.ToCssHexCompact((pointerPeak << 24) | (pointerColor & 0x00FFFFFF))));
                         // 默认把圆心放到视口外：页面尚未收到 mouseMove 时不显示指针光。
-                        backgrounds.Add(
-                            "radial-gradient(circle calc(var(--sl-pointer-r, 22vmin) * var(--sl-zoom-inv, 1)) at " +
-                            "var(--sl-pointer-x, -100vmax) var(--sl-pointer-y, -100vmax), " +
-                            "var(--sl-pointer-color, transparent) 0%, transparent 100%)");
+                        backgrounds.Add(CssFunction.Call(
+                            "radial-gradient",
+                            "circle calc(var(--sl-pointer-r, 22vmin) * var(--sl-zoom-inv, 1)) at " +
+                            "var(--sl-pointer-x, -100vmax) var(--sl-pointer-y, -100vmax)",
+                            "var(--sl-pointer-color, transparent) 0%",
+                            "transparent 100%"));
                         backgroundAttachments.Add("fixed");
                     }
                 }
@@ -452,8 +476,12 @@ public static class CssSurfaceProjector
                         "--sl-tint", SurfaceColor.ToCssHexCompact((bandPeak << 24) | (bandColor & 0x00FFFFFF))));
                 }
 
-                backgrounds.Add(
-                    $"linear-gradient(var(--sl-angle, {CssValue.Deg(SurfaceShadingMath.ToCssAngle(sheen.Angle))}deg), transparent 40%, var(--sl-tint, {SurfaceColor.ToCssHexCompact(LightColor(sheen.Argb, light))}) 50%, transparent 60%)");
+                backgrounds.Add(CssFunction.Call(
+                    "linear-gradient",
+                    $"var(--sl-angle, {CssValue.Deg(SurfaceShadingMath.ToCssAngle(sheen.Angle))}deg)",
+                    "transparent 40%",
+                    $"var(--sl-tint, {SurfaceColor.ToCssHexCompact(LightColor(sheen.Argb, light))}) 50%",
+                    "transparent 60%"));
                 backgroundAttachments.Add("scroll");
             }
         }
@@ -505,15 +533,15 @@ public static class CssSurfaceProjector
                 orderedAttachments.Add(backgroundAttachments[i]);
             }
 
-            declarations.Add(Pair("background-image", string.Join(", ", ordered)));
+            declarations.Add(Pair("background-image", CssValueList.Join(ordered)));
             // 只有存在「屏幕固定」层时才写 attachment 列表（顺序与 background-image 对齐）。
             if (orderedAttachments.Contains("fixed", StringComparer.Ordinal))
             {
-                declarations.Add(Pair("background-attachment", string.Join(", ", orderedAttachments)));
+                declarations.Add(Pair("background-attachment", CssValueList.Join(orderedAttachments)));
             }
         }
         foreach (var pair in extra) declarations.Add(pair);
-        if (shadows.Count > 0) declarations.Add(Pair("box-shadow", string.Join(", ", shadows)));
+        if (shadows.Count > 0) declarations.Add(Pair("box-shadow", CssValueList.Join(shadows)));
         if (backdropFilter is not null) declarations.Add(Pair("backdrop-filter", backdropFilter));
         // border-box：外沿与 GDI+ 的 bounds 同锚点（width/height 含边框，不再向外撑大）。
         declarations.Add(Pair("box-sizing", "border-box"));
@@ -563,15 +591,17 @@ public static class CssSurfaceProjector
         {
             // P1·圆角硬夹取：min(r, 50%) 从源头杜绝「半径 > 半边长 → 胶囊/圆斑」，
             // 与 GDI+ 侧 BorderGeometry.Clamp 的下限同源（任何令牌值都不会把控件画成药丸）。
-            declarations.Add(Pair("border-radius", string.Join(' ',
+            declarations.Add(Pair("border-radius", CssValueList.JoinSpace(new[]
+            {
                 ClampHalf(radii.TopLeft), ClampHalf(radii.TopRight),
-                ClampHalf(radii.BottomRight), ClampHalf(radii.BottomLeft))));
+                ClampHalf(radii.BottomRight), ClampHalf(radii.BottomLeft),
+            })));
         }
     }
 
     /// <summary>半径 → <c>min(r, 50%)</c>（CSS 百分比按对应轴/短边解析，等价于半边长硬上限）。</summary>
     private static string ClampHalf(float radius)
-        => $"min({CssValue.Px(radius)}, 50%)";
+        => CssFunction.Call("min", CssValue.Px(radius), "50%");
 
     /// <summary>全局光态 → <c>--sl-*</c> 变量（唯一格式化实现；采样入口先投影成窄视图）。</summary>
     private static List<KeyValuePair<string, string>> LightVariables(SurfaceLightSample sample)
@@ -593,29 +623,37 @@ public static class CssSurfaceProjector
         var to = tokens["page_gradient_to"];
         var images = new List<string>
         {
-            $"linear-gradient(45deg, {from}, {to})",
+            CssFunction.Call("linear-gradient", "45deg", from, to),
         };
         var attachments = new List<string> { "scroll" };
 
         var radialAlpha = Number(tokens, "ambient_radial_alpha", 0.42f);
         var radialRadius = Number(tokens, "ambient_radial_radius", 200f);
-        var radialShape = $"radial-gradient(circle {CssValue.Px(radialRadius)} at var(--sl-anchor-x,50%) var(--sl-anchor-y,30%)";
-        images.Add($"{radialShape}, rgba(255,255,255,{CssValue.Ratio(radialAlpha)}) 0%, transparent 100%)");
+        var radialShape = $"circle {CssValue.Px(radialRadius)} at var(--sl-anchor-x,50%) var(--sl-anchor-y,30%)";
+        images.Add(CssFunction.Call(
+            "radial-gradient",
+            radialShape,
+            $"rgba(255,255,255,{CssValue.Ratio(radialAlpha)}) 0%",
+            "transparent 100%"));
         attachments.Add("fixed");
 
         if (tokens.TryGetValue("glass_edge_light", out var ribbonColor)
             && tokens.TryGetValue("ambient_ribbon_alpha", out _))
         {
             var ribbonAlpha = Number(tokens, "ambient_ribbon_alpha", 0.30f);
-            images.Add(
-                $"linear-gradient(135deg, transparent 35%, {SurfaceColor.ToCssRgba(ribbonColor, ribbonAlpha)} 50%, transparent 65%)");
+            images.Add(CssFunction.Call(
+                "linear-gradient",
+                "135deg",
+                "transparent 35%",
+                $"{SurfaceColor.ToCssRgba(ribbonColor, ribbonAlpha)} 50%",
+                "transparent 65%"));
             attachments.Add("scroll");
         }
 
         return new List<KeyValuePair<string, string>>
         {
-            Pair("background-image", string.Join(", ", images)),
-            Pair("background-attachment", string.Join(", ", attachments)),
+            Pair("background-image", CssValueList.Join(images)),
+            Pair("background-attachment", CssValueList.Join(attachments)),
             Pair("background-repeat", "no-repeat"),
             Pair("background-size", "auto"),
         };
@@ -632,7 +670,7 @@ public static class CssSurfaceProjector
     {
         var slice = layerSpec.SliceText;
         yield return Pair("border-style", "solid");
-        yield return Pair("border-image-source", $"url(\"{layerSpec.Asset}\")");
+        yield return Pair("border-image-source", CssFunction.Call("url", $"\"{layerSpec.Asset}\""));
         yield return Pair("border-image-slice", $"{slice} fill");
         yield return Pair("border-image-repeat", layerSpec.Repeat.Length > 0 ? layerSpec.Repeat : "stretch");
         yield return Pair("border-image-width", slice);
@@ -654,7 +692,7 @@ public static class CssSurfaceProjector
             parts.Add(text);
         }
 
-        return string.Join(", ", parts);
+        return CssValueList.Join(parts);
     }
 
     private static KeyValuePair<string, string> Pair(string property, string value) => new(property, value);

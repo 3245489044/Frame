@@ -83,7 +83,14 @@ public sealed record SurfacePlanBundle(
     /// </summary>
     public SurfaceCapabilityContract Contract { get; init; } = SurfaceCapabilityContract.Empty;
 
-    /// <summary>按角色取材质槽（未声明 ⇒ 内置约定；未知角色 ⇒ 原样返回）。</summary>
+    /// <summary>
+    /// 按角色取材质槽（未声明 ⇒ 内置约定；未知角色 ⇒ 原样返回）。
+    /// <para>内置约定必须覆盖**声明里真实出现的全部角色**：旧表漏了 <c>region</c>，于是区域容器的
+    /// 角色槽解析为空、<see cref="DescribeCard"/> 回落到控件族槽（<c>panel_surface</c>）——
+    /// 每个区域各得一张完整卡（渐变 + 1px 边 + 阴影 + 6px 谱环 + 再一次 backdrop 模糊），
+    /// 这就是嵌套套娃的直接来源；而专为消层叠声明的 <c>region_surface → panel_region_ref</c> 永不被派生。
+    /// 这里补上 <c>region</c>，使「区域只保留单层区域底色」在角色路径上真正生效。</para>
+    /// </summary>
     /// <param name="role">角色（host/card/nested/leaf/region/stream…）。</param>
     public string RoleSlot(string? role)
     {
@@ -95,6 +102,7 @@ public sealed record SurfacePlanBundle(
             "card" => "panel_surface",
             "nested" => "nested_surface",
             "leaf" => "leaf_surface",
+            "region" => "region_surface",
             "stream" => "nested_surface",
             _ => string.Empty,
         };

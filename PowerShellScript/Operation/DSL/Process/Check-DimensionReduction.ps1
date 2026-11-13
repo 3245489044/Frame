@@ -10,6 +10,7 @@
       C2 形态走私点数 |S| ≤ 基线（白名单外的 Parse/ToHtml 回流，ADR-2）
       C3 写原语数     |W| ≤ 基线（ADR-3 双路径并存）
       C4 账本写者数   |L| ≤ 基线（ADR-5 多账本）
+      C1b 投影第二实现：RenderPlan→UiNode 的 ProjectNode 只允许唯一实现文件（零容忍；不入 |F| 棘轮）
       C5 取证下限：黄金/取证文件数 ≥ 基线（降维不得删信息，ADR-6）
       C6 声明面完备：含 rules 的声明面须声明集合级 default 且条目无步骤/顺序键（ADR-1/ADR-7）；无 rules ⇒ 显式 N/A
       C7 正对照：|F|/|W|/|L| 各 ≥1 命中（符号清单被掏空 ⇒ 判「判据无标的」，禁假绿）
@@ -68,6 +69,18 @@ $ledgerPatterns = @('WriteLedger', 'IWriteArbiter')
 # - HtmlShellProjector.cs：装配边界（71c431fb 落地的「本边界一次 Parse 收敛为真元素 + 纯文本」）。
 #   该件是声明式装配的单向入口，不构成「双表示并存」；其余 Parse/ToHtml 仍按走私计数。
 $smugglingWhitelist = @('HtmlNodeParser.cs', 'HtmlShellProjector.cs')
+
+# 投影第二实现（R3 单形态）：RenderPlan → UiNode 的节点投影只允许一个实现文件。
+# 计数面不并入 |F|（棘轮符号清单口径不变），按「唯一实现之外是否出现同名投影」判零容忍。
+$projectionCanonical = 'HtmlSurfaceBackend.cs'
+$projectionPattern = '\bUiNode\s+ProjectNode\s*\('
+
+function Test-ProjectionDuplicateText {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    return ($Text -match $projectionPattern)
+}
+
 function Read-TextFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return '' }
@@ -131,6 +144,18 @@ function Measure-SmugglingSites {
     return $sites.ToArray()
 }
 
+function Measure-ProjectionDuplicates {
+    param([string[]]$RelRoots, [string[]]$Extension, [string]$Canonical)
+    $sites = [System.Collections.Generic.List[string]]::new()
+    foreach ($rel in @($RelRoots)) {
+        foreach ($f in (Get-IndexedFiles -RelRoot $rel -Extension $Extension)) {
+            if ([IO.Path]::GetFileName($f) -eq $Canonical) { continue }
+            if (Test-ProjectionDuplicateText -Text (Read-TextFile -Path $f)) { $sites.Add($f) }
+        }
+    }
+    return $sites.ToArray()
+}
+
 function Test-EvidenceFloor {
     param([int]$Actual, [int]$Floor)
     return ($Actual -ge $Floor)
@@ -184,6 +209,7 @@ if ($NegativeControl) {
     if (-not (Test-NarrativeCarrier -Text '影响面太大，先不改')) { $fail.Add('ADR-4 叙述代判据未命中') }
     if ((Measure-SymbolPresence -Text 'WriteLedger a; IWriteArbiter b' -Patterns $ledgerPatterns).Count -lt 2) { $fail.Add('ADR-5 多账本未命中') }
     if (Test-EvidenceFloor -Actual 1 -Floor 5) { $fail.Add('ADR-6 降维成删信息未命中') }
+    if (-not (Test-ProjectionDuplicateText -Text 'private UiNode ProjectNode(UiSurfaceNode node, ResolvedUi? theme) => new UiNode(node.Role, node.Key, null, null, null, null);')) { $fail.Add('ADR-2b 第二投影实现未命中') }
     if ($fail.Count -gt 0) {
         Write-Output ('FAIL DimensionReduction: ' + ($fail -join ' / '))
         exit 1
@@ -198,6 +224,7 @@ $conversions = @(Measure-SymbolPresence -Text $scope.Text -Patterns $conversionP
 $writes = @(Measure-SymbolPresence -Text $scope.Text -Patterns $writePatterns)
 $ledgers = @(Measure-SymbolPresence -Text $scope.Text -Patterns $ledgerPatterns)
 $smuggling = @(Measure-SmugglingSites -RelRoots $scanRoots -Extension $scanExtensions -Whitelist $smugglingWhitelist)
+$projectionDuplicates = @(Measure-ProjectionDuplicates -RelRoots $scanRoots -Extension $scanExtensions -Canonical $projectionCanonical)
 $evidence = @(Get-IndexedFiles -RelRoot $evidenceRel -Extension @('cs'))
 
 $measured = [pscustomobject]@{
@@ -246,6 +273,11 @@ foreach ($r in $ratchet) {
     if ($r.Actual -gt $r.Limit) {
         $violations.Add("[C1] $($r.Name) 实测 $($r.Actual) > 基线 $($r.Limit)（棘轮只降不升）")
     }
+}
+
+# ---- C1b 投影第二实现（R3 单形态；零容忍，不入棘轮计数）----
+foreach ($dup in $projectionDuplicates) {
+    $violations.Add("[C1b][ADR-2] 第二投影实现：RenderPlan→UiNode 只允许 $projectionCanonical，另有 $dup")
 }
 
 # ---- C5 取证下限（ADR-6）----

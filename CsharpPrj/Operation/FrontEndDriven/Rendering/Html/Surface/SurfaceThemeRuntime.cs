@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using FrontEndDriven.WinForms.Paint;
+using Modules.Governance;
 using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Selection;
@@ -108,13 +109,9 @@ public static partial class SurfaceThemeRuntime
 
     private static int _viewportRetryStarted;
     private static int _viewportRetryAttempts;
-    private static System.Windows.Forms.Timer? _viewportRetryTimer;
 
     /// <summary>已排过装后重采样的实例（每实例一次，防自激刷新）。</summary>
     private static readonly ConcurrentDictionary<Guid, byte> _resampleArmed = new();
-
-    /// <summary>逐实例的重采样定时器（Dispose 时停表 + 解绑，防已关闭 viewer 回写）。</summary>
-    private static readonly ConcurrentDictionary<Guid, System.Windows.Forms.Timer> _resampleTimers = new();
 
     /// <summary>已真正执行过重采样的实例（之后关闭不再算「错过」）。</summary>
     private static readonly ConcurrentDictionary<Guid, byte> _resampleDone = new();
@@ -186,19 +183,22 @@ public static partial class SurfaceThemeRuntime
     /// <summary>
     /// 材质引用集合键（P1/P2 判据）：档位的 <c>materials</c> 逐字相等 ⇒ 换的是令牌，不是材质。
     /// <para>不含卫生值（色值/参数）：那些变化由声明指纹引发全量重投影。</para>
+    /// <para>组键复用 <see cref="LogicalKey.Of"/>：段内不再用 <c>|</c>/<c>=</c> 手拼，材料名或值含这两个字符时不会碰撞。</para>
     /// </summary>
     private static string MaterialKey(SurfaceProgramDeclaration surface, string profileId)
     {
         var profile = surface.EffectiveProfile(profileId);
         if (profile is null) return "profile-missing:" + profileId;
 
-        var builder = new StringBuilder(profile.Name);
+        var parts = new List<string>(profile.Materials.Count * 2 + 2) { profile.Name };
         foreach (var pair in profile.Materials.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
-            builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value);
+            parts.Add(pair.Key);
+            parts.Add(pair.Value);
         }
 
-        return builder.Append('|').Append(profile.Requires).ToString();
+        parts.Add(profile.Requires);
+        return LogicalKey.Of(parts.ToArray());
     }
 
     /// <summary>
@@ -338,10 +338,23 @@ public static partial class SurfaceThemeRuntime
 
             // 参数级能力协商：只把「声明值」钳到载体能兑现的上限；最终层级仍由 SurfaceGlassSpec.Clamp 单点裁决。
             var capabilities = surface is null ? null : SurfaceResolver.Prepare(surface).Capabilities;
+            // 键文法裁决：载体声明的是裸键（矩阵只产出 draw 通道），按 css_* 查必然落到「未声明」。
+            // 「未声明」≠「不支持」：通道缺失时显式退回协商门的内置表，并把来源记进诊断（不静默压成不支持）。
+            var capabilitySource = capabilities is not null && capabilities.HasCarrier(Host.CarrierId)
+                ? capabilities.Channels(Host.CarrierId)
+                    .Contains(SurfaceGlassCapabilityGate.ChannelCss, StringComparer.Ordinal)
+                        ? "carrier"
+                        : "builtin-channel-missing:" + SurfaceGlassCapabilityGate.ChannelCss
+                : "builtin";
+
             var negotiation = SurfaceGlassCapabilityGate.Negotiate(
-                capabilities, Host.CarrierId, SurfaceGlassCapabilityGate.ChannelCss,
+                string.Equals(capabilitySource, "carrier", StringComparison.Ordinal) ? capabilities : null,
+                Host.CarrierId, SurfaceGlassCapabilityGate.ChannelCss,
                 DeclaredTierOf(plan.GlassLook));
             var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey, negotiation.EffectiveDeclaredTier);
+
+            // 档名双列：plan.ProfileId 是请求名，未知档会被解析器静默回落 default ⇒ 诊断只报生效名等于假绿。
+            var effectiveProfile = EffectiveProfileName(surface, plan.ProfileId);
 
             // HTML 采样契约：集合由层叠上下文决定 ⇒ 显式 Unenumerable（可数降级，不冒充可枚举）。
             var scope = SurfaceBackdropScope.Css(
@@ -353,7 +366,10 @@ public static partial class SurfaceThemeRuntime
                 UnsupportedParams: negotiation.UnsupportedParams,
                 ScopeKind: scope.Kind.ToString(),
                 ScopeReason: scope.Reason,
-                BlurApplied: glassSpec.SupportsBlur);
+                // 未投影前不得声称「已模糊」：BlurApplied 在产物投影后按 backdrop 规则数派生。
+                BlurApplied: false,
+                BlurSigmaPx: glassSpec.BlurSigma,
+                CapabilitySource: capabilitySource);
 
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
             // 类规则只引用变量名 ⇒ 令牌变化不必重算类规则；变量块变化不必重建材质目录。
@@ -402,7 +418,8 @@ public static partial class SurfaceThemeRuntime
                     DeclaredBackdrop: 0,
                     Skip: new SurfaceThemeGlassSkip(
                         SurfaceThemeGlassSkipKind.SurfaceUndeclared, Host.CarrierId, null),
-                    Capability: capability));
+                    Capability: capability,
+                    RequestedProfile: plan.ProfileId));
             }
             else
             {
@@ -410,6 +427,14 @@ public static partial class SurfaceThemeRuntime
                 // 玻璃选层结论一并传入：CSS 的 blur(N) 必须读 SurfaceGlassSpec.BlurSigma（唯一真值），
                 // 否则同一材质两载体出现两种模糊（G-01/G-02），且层内 blur 字面量又成第二真值。
                 var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec);
+                // 产物侧计数：数已产出 CSS 里的字面量（不读 SupportsBlur / 任何 lift 结论），
+                // 用于区分「协商说可模糊」与「像素上真有 backdrop 规则」。
+                var backdropRules = CountSelectors(surfaceSheet.Css, "backdrop-filter");
+                var glassCapability = capability with
+                {
+                    BackdropRules = backdropRules,
+                    BlurApplied = glassSpec.SupportsBlur && backdropRules > 0,
+                };
                 if (surfaceSheet.Css.Length > 0)
                 {
                     var fp = surface.Fingerprint ?? plan.ProfileId;
@@ -435,19 +460,20 @@ public static partial class SurfaceThemeRuntime
                     surfaceCss.Append('\n').Append(GlassModeCss);
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: true,
-                        Profile: plan.ProfileId,
+                        Profile: effectiveProfile,
                         DeclaredMaterials: glass.DeclaredMaterials,
                         BackdropLayers: glass.BackdropLayers,
                         DeclaredBackdrop: glass.DeclaredBackdrop,
                         Skip: null,
-                        Capability: capability,
-                        SkippedLayers: surfaceSheet.Skipped));
+                        Capability: glassCapability,
+                        SkippedLayers: surfaceSheet.Skipped,
+                        RequestedProfile: plan.ProfileId));
                 }
                 else
                 {
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: false,
-                        Profile: plan.ProfileId,
+                        Profile: effectiveProfile,
                         DeclaredMaterials: glass.DeclaredMaterials,
                         BackdropLayers: glass.BackdropLayers,
                         DeclaredBackdrop: glass.DeclaredBackdrop,
@@ -459,14 +485,16 @@ public static partial class SurfaceThemeRuntime
                             plan.Contract.Violations.Count == 0
                                 ? "-"
                                 : string.Join(",", plan.Contract.Violations.Select(v => v.Code + ":" + v.Detail))),
-                        Capability: capability,
-                        SkippedLayers: surfaceSheet.Skipped));
+                        Capability: glassCapability,
+                        SkippedLayers: surfaceSheet.Skipped,
+                        RequestedProfile: plan.ProfileId));
                 }
 
                 // 页底色单源（方向 = HTML 读窗口侧）：窗口根 BackColor 的唯一真源是
                 // SkinMaterialCatalog.PageBackground（声明 page_fill），HTML 侧不再按 page_gradient_* 另写一份页色。
-                // 追加在材质/页场之后且选择器同为 body ⇒ 同优先级下本规则胜出；不复制页场投影逻辑。
-                if (PageBackgroundHex() is { Length: > 0 } pageBackground)
+                // 玻璃档不与 `--bg:transparent` 并存：同选择器后写会压成不透明纯色，并抹掉页场（backdrop 将无可模糊内容）。
+                // 二者取「按是否玻璃裁决」：有 backdrop 层时不写本规则，玻璃档的页底由 background:var(--bg) 单源给出。
+                if (glass.BackdropLayers == 0 && PageBackgroundHex() is { Length: > 0 } pageBackground)
                 {
                     surfaceCss.Append('\n')
                         .Append("body{background-image:none;background-color:")
@@ -508,11 +536,26 @@ public static partial class SurfaceThemeRuntime
         }
     }
 
-    /// <summary>窗口侧页底色的十六进制文本；未发布 ⇒ 空串（既有出口约定，不伪造颜色）。</summary>
+    /// <summary>
+    /// 窗口侧页底色的十六进制文本；未发布 ⇒ 空串（既有出口约定，不伪造颜色）。
+    /// <para>编码复用 <see cref="SurfaceColor.ToCssHexCompact"/>：不透明 ⇒ <c>#RRGGBB</c>，半透明 ⇒ <c>#RRGGBBAA</c>
+    /// （原实现固定丢 alpha，静默把半透明页底变不透明）。</para>
+    /// </summary>
     private static string PageBackgroundHex()
         => SkinMaterialCatalog.PageBackground is { } color
-            ? $"#{color.R:X2}{color.G:X2}{color.B:X2}"
+            ? SurfaceColor.ToCssHexCompact(color.ToArgb())
             : string.Empty;
+
+    /// <summary>
+    /// 生效档名（诊断用）：未知档会被 <see cref="SurfaceResolver"/> 静默回落 default，
+    /// 对外只报请求名即为假绿；请求名与生效名必须并列可见。
+    /// </summary>
+    /// <param name="surface">表面程序（null ⇒ 无声明，原样返回请求名）。</param>
+    /// <param name="requested">请求档名。</param>
+    private static string EffectiveProfileName(SurfaceProgramDeclaration? surface, string requested)
+        => surface?.EffectiveProfile(requested)?.Name
+           ?? surface?.EffectiveProfile(SurfaceResolver.DefaultProfile)?.Name
+           ?? requested;
 
     /// <summary>事实注册表视图键（同进程多页不互相覆盖）。</summary>
     private static string ViewKey()

@@ -39,14 +39,21 @@ public sealed class LayoutDirtyTracker<TNode>
                 continue;
             }
 
-            // 指纹只算一次：判定用它，结算成功写基准戳也复用它。
-            long inputHash = _model.ComputeInputHash(node);
-            if (InputsChanged(node, inputHash))
+            // 基准不可解析 = 无法比对，按脏处理；指纹由输入快照携带，判定与写戳复用同一值（只算一次）。
+            bool isDirty;
+            if (!_model.TryGetInputs(node, out var inputs))
             {
-                inputHashes[node] = inputHash;
-                if (visited.Add(node))
-                    stack.Push(node);
+                isDirty = true;
             }
+            else
+            {
+                isDirty = InputsChanged(inputs);
+                if (isDirty)
+                    inputHashes[node] = inputs.InputHash;
+            }
+
+            if (isDirty && visited.Add(node))
+                stack.Push(node);
         }
 
         if (stack.Count == 0)
@@ -95,13 +102,10 @@ public sealed class LayoutDirtyTracker<TNode>
         return new LayoutDirtyBlock<TNode>(scope, dirty, parents, inputHashes);
     }
 
-    private bool InputsChanged(TNode node, long inputHash)
+    private bool InputsChanged(in LayoutInputs inputs)
     {
-        if (!_model.TryGetInputs(node, out var inputs))
-            return true;
-
         var stamp = inputs.Stamp;
-        if (stamp.InputHash != inputHash)
+        if (stamp.InputHash != inputs.InputHash)
             return true;
 
         var parent = inputs.ParentContentBox;

@@ -15,8 +15,14 @@ using UiBackend.Html;
 
 namespace FrontEndDriven.HtmlViewerBridge.Surface;
 
+/// <remarks>
+/// 平台面（B1）：视口探针/DPI 兜底/重试泵属宿主事实，随本件迁出 <c>Rendering\Html\Surface</c>；
+/// 投影面（CSS/端口声明）仍留在 Rendering，二者同属一个 partial 类。
+/// </remarks>
 public static partial class SurfaceThemeRuntime
 {
+    private static System.Windows.Forms.Timer? _viewportRetryTimer;
+
     /// <summary>
     /// 取当前帧的光样本。锚点是帧级量、与面板位置无关，故探针取整个覆盖区即可。
     /// <para>帧未发布 ⇒ 返回 null（并且不生成 <c>--sl-*</c>）：动态光显式取消，不再局部伪造太阳帧。</para>

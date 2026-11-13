@@ -76,6 +76,7 @@ public sealed class SurfaceLayerComposite : IDisposable
     private readonly FieldMode _mode;
     private readonly SurfaceViewport _viewport;
     private readonly float _scale;
+    private readonly SurfaceRasterSpace _raster;
     private readonly long _baseVersion;
     private readonly List<LayerStamp> _layers = new();
     private readonly bool _ownsField;
@@ -92,6 +93,7 @@ public sealed class SurfaceLayerComposite : IDisposable
         _mode = mode;
         _viewport = viewport;
         _scale = viewport.Scale;
+        _raster = SurfaceRasterSpace.FromRatio(viewport.Scale);
         _baseVersion = baseVersion;
         _ownsField = ownsField;
         _version = VersionOf(0);
@@ -251,12 +253,12 @@ public sealed class SurfaceLayerComposite : IDisposable
 
         try
         {
-            var targetWidth = Math.Max(1, (int)Math.Round(face.Bounds.Width * _scale));
-            var targetHeight = Math.Max(1, (int)Math.Round(face.Bounds.Height * _scale));
+            // 取整只走 SurfaceRasterSpace（03 §3.1）：贴图与裁片必须落同一格点，否则两侧各取一次整就出 1px 缝。
+            var target = _raster.Rect(face.Bounds);
             // 外扩只从几何真源反推一次（SurfaceFaceGeometry.PadOfFace），不再各写一遍减法。
-            var pad = SurfaceFaceGeometry.PadOfFace(bitmap.Size, new Size(targetWidth, targetHeight));
-            var x = (int)Math.Round(face.Bounds.X * _scale) - pad.X;
-            var y = (int)Math.Round(face.Bounds.Y * _scale) - pad.Y;
+            var pad = SurfaceFaceGeometry.PadOfFace(bitmap.Size, target.Size);
+            var x = target.X - pad.X;
+            var y = target.Y - pad.Y;
 
             if (!_field.TryWrite(bitmap, new Rectangle(x, y, bitmap.Width, bitmap.Height), out var writeReason))
             {
@@ -299,13 +301,11 @@ public sealed class SurfaceLayerComposite : IDisposable
 
         try
         {
-            var x = (int)Math.Round(card.BoundsDip.X * _scale);
-            var y = (int)Math.Round(card.BoundsDip.Y * _scale);
-            var width = Math.Max(1, (int)Math.Round(card.BoundsDip.Width * _scale));
-            var height = Math.Max(1, (int)Math.Round(card.BoundsDip.Height * _scale));
+            // 取整只走 SurfaceRasterSpace（03 §3.1）：与 Put 同一格点，外扩/交集都基于同一矩形。
+            var cardRect = _raster.Rect(card.BoundsDip);
 
             var inflate = Math.Max(0, padPx) + Math.Max(0, blurMarginPx);
-            var rect = Rectangle.Inflate(new Rectangle(x, y, width, height), inflate, inflate);
+            var rect = Rectangle.Inflate(cardRect, inflate, inflate);
             rect.Intersect(new Rectangle(0, 0, _field.Size.Width, _field.Size.Height));
             if (rect.Width <= 0 || rect.Height <= 0)
             {

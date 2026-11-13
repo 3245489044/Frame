@@ -30,9 +30,10 @@ UI 智能排布内核。来源：`Operation\FrontEndDriven\Rendering\Layout` 与
 | `Rendering\Layout\ProportionalLayoutPolicy.cs` | `ProportionalBandPolicy` |
 | `Rendering\Layout\SplitterContentFit.cs` | `SplitterContentFitPolicy` |
 | `Rendering\Layout\LayoutScheduler.cs` | `Scheduling.LayoutScheduler`（`IUIDispatcher`→`IDispatcher`、`FrontEndDrivenLog`→`ILayoutTrace`、`RefreshTickMs` 由宿主注入） |
+| `Rendering\Layout\LayoutDirtyTracker.cs` | `Solving.LayoutDirtyTracker<Entity>`（算法本体在内核；FED 只提供 `ILayoutModel<Entity>` 适配：成员索引 + 输入映射 + 输入指纹） |
+| `Rendering\Systems\LayoutSystem.cs` | `Solving.LayoutSolver`（单节点比例/固定/dock=Fill 矩形）+ `Solving.LayoutPassRunner<Entity>`（结算趟循环）；写回与契约出口留 FED |
 
-尚未接线（内核已具备能力，FED 仍用原实现）：`LayoutDirtyTracker`（FED `LayoutDirtyBlock`）、
-`LayoutSolver` / `LayoutPassRunner`（FED `LayoutSystem.RecalculateScope`）、`LayoutProjectionRunner`（FED `LayoutProjector`）。
+尚未接线（内核已具备能力，FED 仍用原实现）：`LayoutProjectionRunner`（FED `LayoutProjector`）。
 
 ## 非生产真源声明
 

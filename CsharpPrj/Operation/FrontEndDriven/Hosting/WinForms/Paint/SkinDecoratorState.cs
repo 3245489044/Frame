@@ -16,9 +16,6 @@ namespace FrontEndDriven.WinForms.Paint;
 internal sealed class SkinDecoratorState
 {
     private bool _enabled;
-    private long _skippedEmitted;
-    private long _skippedPending;
-    private long _skippedLastLogMs;
 
     /// <summary>是否启用 owner-draw（回退开关；默认关闭）。</summary>
     internal bool Enabled
@@ -39,26 +36,5 @@ internal sealed class SkinDecoratorState
     {
         FrameGatherSource = gatherSource;
         FrameModuleSource = moduleSource;
-    }
-
-    /// <summary>
-    /// 记一次「快照面缺失」：首 3 条逐条落盘，之后每 5s 一条带累计数，避免每次绘制打一条同文。
-    /// </summary>
-    /// <param name="nowMs">当前时刻（<see cref="System.Environment.TickCount64"/>）。</param>
-    /// <param name="suppressed">本条落盘时被抑制的累计条数（不含本条）。</param>
-    /// <returns>true ⇒ 本条应落盘。</returns>
-    internal bool TryTakeSkippedReport(long nowMs, out long suppressed)
-    {
-        Interlocked.Increment(ref _skippedPending);
-        if (Volatile.Read(ref _skippedEmitted) >= 3 && nowMs - Volatile.Read(ref _skippedLastLogMs) < 5000)
-        {
-            suppressed = 0;
-            return false;
-        }
-
-        suppressed = Interlocked.Exchange(ref _skippedPending, 0) - 1;
-        Volatile.Write(ref _skippedLastLogMs, nowMs);
-        Interlocked.Increment(ref _skippedEmitted);
-        return true;
     }
 }

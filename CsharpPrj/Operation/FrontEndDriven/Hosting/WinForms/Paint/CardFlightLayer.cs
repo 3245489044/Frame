@@ -52,14 +52,22 @@ internal sealed class CardFlightLayer
     private string? _lastCapturePath;
 
     /// <summary>
-    /// C·z 序是否按控件深度重排。
-    /// <para>实测单次重排 1.415–1.578ms（三窗口，含 <c>SetWindowPos</c> 与深度解析），远超 0.2ms 门限，
-    /// 故**关闭**，回退为覆盖窗口创建顺序（后起飞在上）。关闭时飞行重叠可能遮挡反序，已在文档写明。</para>
+    /// 多飞行叠放是否按**声明顺序**（快照 <c>OrderedKeys</c> 排名）重排。
+    /// <para>旧实现按控件深度重排且恒为 false：深度不是落笔序的真源（Composer 用角色深度、
+    /// 控件树用父子深度，两者不是同一个数），关闭后回退为覆盖窗口创建顺序 ——
+    /// 于是「谁压谁」由创建时刻决定，与声明无关（03 §4.2）。现在按快照排名排序，
+    /// 与整窗合成/父带落笔读同一份声明。</para>
+    /// <para>代价口径没变：只在本层集合变化（<see cref="_zOrderDirty"/> = 起飞/落位）时重排一次，
+    /// <see cref="UpdateFlight"/> 的每拍路径仍不重排。</para>
     /// </summary>
-    private const bool ZOrderByDepth = false;
+    private const bool ZOrderByDeclaration = true;
 
-    /// <summary>z 序是否按深度（诊断/测试口径；false = 按窗口创建顺序）。</summary>
-    internal static bool ZOrderByDepthEnabled => ZOrderByDepth;
+    /// <summary>
+    /// z 序是否按声明顺序重排（诊断/测试口径；false = 按窗口创建顺序）。
+    /// <para>属性名保留 <c>ZOrderByDepth</c> 是既有测试口径（<c>CardFlightLayerTests</c> 按它选择断言），
+    /// 但比较键已换成**声明排名**：深度只在排名无法区分时作次序项。</para>
+    /// </summary>
+    internal static bool ZOrderByDepthEnabled => ZOrderByDeclaration;
 
     private readonly List<IntPtr> _appliedZOrder = new();
     private bool _zOrderDirty = true;
@@ -232,7 +240,7 @@ internal sealed class CardFlightLayer
             }
 
             flight = new Flight(cardId, card, form, clone, created, startBounds, dpi,
-                CurrentGeneration(form));
+                CurrentGeneration(form), DeclarationRank(form, card));
             created = null;
 
             // 摘掉原控件：其自身 Paint 与父画布"外阴影溢出"通道都以 Visible 为参与条件
@@ -294,8 +302,8 @@ internal sealed class CardFlightLayer
             _updateCount++;
         }
 
-        // C·z 序：默认关闭（实测单次重排 1.4–1.6ms > 0.2ms 门限），走创建顺序；开启时才按控件深度重排。
-        if (ZOrderByDepth && _zOrderDirty) ApplyZOrder();
+        // C·z 序：集合变化时才按声明排名重排（本方法每拍都跑，不能在这里重排）。
+        if (ZOrderByDeclaration && _zOrderDirty) ApplyZOrder();
     }
 
     /// <summary>
@@ -320,10 +328,9 @@ internal sealed class CardFlightLayer
         // 飞行期是否有新快照（每次 Compose 都会推进 generation）：用于"零 Compose"取证。
         var generationNow = form.IsDisposed ? -1 : CurrentGeneration(form);
 
-        // 1) 一次性写回布局：**先落位并恢复可见性，再撤覆盖层**。
-        //    旧顺序（先撤覆盖层再写回）在写回抛异常时会让卡片永久 Visible=false —— 覆盖层已消失、卡片也不可见，
-        //    用户看到「卡片凭空消失」且日志只有一个异常类型名。调整顺序后覆盖层在上、卡片在下，
-        //    短暂共存不会露底；异常路径再补一次显式可见性恢复（整体回滚到进入前状态）。
+        // 1) 一次性写回布局：**先写几何（控件仍不可见，不产像素）**，覆盖层继续显示在终点。
+        //    旧顺序是「先恢复 Visible 再撤覆盖层」：落位瞬间同一张卡在**同一位置**上屏两次
+        //    （控件首帧 + 覆盖层最后一次），叠化差异被看成落位闪一下（03 §4.2）。
         var written = false;
         string? writebackFailure = null;
         var visibilityRestored = true;
@@ -332,26 +339,36 @@ internal sealed class CardFlightLayer
             try
             {
                 card.Bounds = ToParentBounds(form, card, finalBounds, flight.Dpi);
-                if (!card.Visible) card.Visible = true;   // 恢复：自身 Paint 与父画布外阴影溢出同时回到参与集合
                 written = true;
             }
             catch (Exception ex)
             {
                 writebackFailure = $"{ex.GetType().Name}: {ex.Message}";
-                try
-                {
-                    if (!card.IsDisposed) card.Visible = true;
-                }
-                catch (Exception restoreEx)
-                {
-                    visibilityRestored = false;
-                    writebackFailure += $" | 可见性恢复失败: {restoreEx.GetType().Name}: {restoreEx.Message}";
-                }
             }
         }
 
-        // 2) 收覆盖层（此刻卡片已落位；写回失败时也已在上面恢复可见，不会出现「覆盖层没了、卡也没了」）。
+        // 2) 收覆盖层：此刻卡片几何已就位、但仍不可见 ⇒ 关窗后卡片以**唯一一次**上屏出现在终点位置。
         flight.Dispose();
+
+        // 2b) 恢复可见性放在关窗之后、且**无条件下发**：几何写失败时也要让卡片回来，
+        //     否则出现「覆盖层没了、卡也不可见」——用户看到卡片凭空消失。
+        if (card is not null && !card.IsDisposed && !form.IsDisposed)
+        {
+            try
+            {
+                if (!card.Visible) card.Visible = true;
+            }
+            catch (ObjectDisposedException)
+            {
+                // 控件已销毁：无需恢复。
+            }
+            catch (Exception restoreEx)
+            {
+                visibilityRestored = false;
+                var detail = $"可见性恢复失败: {restoreEx.GetType().Name}: {restoreEx.Message}";
+                writebackFailure = writebackFailure is null ? detail : writebackFailure + " | " + detail;
+            }
+        }
 
         if (writebackFailure is not null)
         {
@@ -435,6 +452,26 @@ internal sealed class CardFlightLayer
     /// </summary>
     private static long CurrentGeneration(Form form)
         => SurfaceRefreshHost.LookupSnapshot(form).Snapshot?.Generation ?? -1;
+
+    /// <summary>
+    /// 卡在快照声明顺序（<c>OrderedKeys</c>）里的排名；无快照 / 卡不在表里 ⇒ -1（未知，不作判断）。
+    /// <para>唯一比较键与整窗合成一致（声明序），本层不再自算第二套叠放序。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="card">卡控件（null ⇒ 未知）。</param>
+    private static int DeclarationRank(Form form, Control? card)
+    {
+        if (card is null) return -1;
+        var keys = SurfaceRefreshHost.LookupSnapshot(form).Snapshot?.OrderedKeys;
+        if (keys is null) return -1;
+        var key = SurfaceAmbient.IdOf(card);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (string.Equals(keys[i], key, StringComparison.Ordinal)) return i;
+        }
+
+        return -1;
+    }
 
     private void Degrade(int cardId, string reason, Rectangle bounds, Bitmap? face)
     {
@@ -720,7 +757,7 @@ internal sealed class CardFlightLayer
     {
         internal Flight(
             int cardId, Control? card, Form owner, Bitmap face,
-            FlightOverlay? overlay, Rectangle bounds, int dpi, long startGeneration)
+            FlightOverlay? overlay, Rectangle bounds, int dpi, long startGeneration, int rank)
         {
             CardId = cardId;
             Card = card;
@@ -730,6 +767,7 @@ internal sealed class CardFlightLayer
             Bounds = bounds;
             Dpi = dpi;
             StartGeneration = startGeneration;
+            Rank = rank;
         }
 
         internal int CardId { get; }
@@ -748,6 +786,13 @@ internal sealed class CardFlightLayer
         internal int Dpi { get; }
 
         internal long StartGeneration { get; }
+
+        /// <summary>
+        /// 起飞时该卡在快照声明顺序里的排名（<c>OrderedKeys</c> 下标）；-1 = 未知（无快照 / 卡不在声明表里）。
+        /// <para>排名在起飞时**冻结**：飞行期快照可能推进，但一次飞行的叠放关系必须稳定
+        /// （否则中途重排会让用户看到覆盖层互相跳）。</para>
+        /// </summary>
+        internal int Rank { get; }
 
         internal long UpdateCount { get; set; }
 
@@ -851,14 +896,14 @@ internal sealed class CardFlightLayer
             SwpNoSize | SwpNoZOrder | SwpNoActivate);
 
     /// <summary>
-    /// C·多飞行窗口按**控件深度**排 z（浅在下、深在上）。
-    /// <para>顺序与上次相同则直接返回：飞行期深度不变，故每 tick 只多一次引用比较，零 <c>SetWindowPos</c>；
-    /// 只有起飞/落位改变集合时才真正重排。</para>
+    /// C·多飞行窗口按**快照声明排名**排 z（排名大 = 后落笔 = 在上）。
+    /// <para>顺序与上次相同则直接返回：飞行期排名在起飞时冻结，故每 tick 只多一次引用比较，
+    /// 零 <c>SetWindowPos</c>；只有起飞/落位改变集合时才真正重排。</para>
     /// </summary>
     private void ApplyZOrder()
     {
         _zOrderDirty = false;
-        if (!ZOrderByDepth || _flights.Count < 2)
+        if (!ZOrderByDeclaration || _flights.Count < 2)
         {
             _appliedZOrder.Clear();
             return;
@@ -876,8 +921,14 @@ internal sealed class CardFlightLayer
             return;
         }
 
-        // 深 → 浅：深的先放到最上，后续逐个"放在上一个之下"。
-        ordered.Sort(static (a, b) => Depth(b.Card).CompareTo(Depth(a.Card)));
+        // 声明序后落笔者在上：排名大 → 先置于最上，后续逐个"放在上一个之下"。
+        // 排名未知（-1，无快照/卡不在声明表）排在已知之后（更靠下），同级再用控件深度作次序项，
+        // 深度**只在排名无法区分时**参与 —— 不再单独承担叠放语义。
+        ordered.Sort(static (a, b) =>
+        {
+            var cmp = b.Rank.CompareTo(a.Rank);
+            return cmp != 0 ? cmp : Depth(b.Card).CompareTo(Depth(a.Card));
+        });
 
         var unchanged = ordered.Count == _appliedZOrder.Count;
         if (unchanged)

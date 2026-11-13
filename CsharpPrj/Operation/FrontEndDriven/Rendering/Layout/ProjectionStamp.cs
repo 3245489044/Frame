@@ -72,23 +72,27 @@ public readonly struct ProjectionStamp : IEquatable<ProjectionStamp>
     internal readonly KernelStamp ToKernel() => new(Left, Top, Width, Height, Generation);
 }
 
-/// <summary>投影判据结论（三种必须显式区分的情况 + 位置漂移这一独立分支）。</summary>
+/// <summary>
+/// 投影判据结论（三种必须显式区分的情况 + 位置漂移这一独立分支）。
+/// <para>唯一转换点：值集以内核 <see cref="Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision"/>
+/// 的成员显式绑定（数值锁定）；本枚举只为保持既有公开签名而保留，禁止另立值或改序。</para>
+/// </summary>
 public enum ProjectionDecision
 {
     /// <summary>ECS 目标、已投影标记、物理结果三者一致 → 跳过（零 SetBounds）。</summary>
-    Consistent,
+    Consistent = (int)Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.Consistent,
 
     /// <summary>ECS 目标相对上一次投影已变化 → 正常重投影。</summary>
-    EcsAdvanced,
+    EcsAdvanced = (int)Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.EcsAdvanced,
 
     /// <summary>ECS 与标记一致，但物理位置漂移（尺寸一致）→ 重投影位置，不做基准回流。</summary>
-    PhysicalDrift,
+    PhysicalDrift = (int)Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.PhysicalDrift,
 
     /// <summary>
     /// ECS 与标记一致（幂等判据会回答「已投影」），但物理<b>尺寸</b>与 ECS 基准脱钩 →
     /// 必须先经基准回流通道用物理尺寸校准 ECS 基准，再投影；该情况必须计数/记录，不得静默。
     /// </summary>
-    BasisDecoupled
+    BasisDecoupled = (int)Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.BasisDecoupled
 }
 
 /// <summary>投影判据结论 + 派生动作（是否需要写入、是否需要基准回流）。</summary>
@@ -119,15 +123,10 @@ public static class ProjectionGuard
         in ProjectionStamp physical)
     {
         // 判定顺序与分支必须只在内核里有一份：本方法只做平台类型 ↔ 值对象映射。
+        // 结论映射按数值直转（值集已在枚举声明处绑定内核成员），不设默认分支吞未识别值。
         var verdict = KernelProjectionGuard.Evaluate(
             hasProjectedMarker, ecs.ToKernel(), projected.ToKernel(), physical.ToKernel());
 
-        return new ProjectionVerdict(verdict.Decision switch
-        {
-            Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.Consistent => ProjectionDecision.Consistent,
-            Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.EcsAdvanced => ProjectionDecision.EcsAdvanced,
-            Modules.Frameworks.LayoutKernel.Geometry.ProjectionDecision.PhysicalDrift => ProjectionDecision.PhysicalDrift,
-            _ => ProjectionDecision.BasisDecoupled
-        });
+        return new ProjectionVerdict((ProjectionDecision)(int)verdict.Decision);
     }
 }

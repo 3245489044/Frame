@@ -145,21 +145,7 @@ public static class SurfaceWindowComposition
                     graphics.SetClip(clip, CombineMode.Intersect);
                 }
 
-                // 外阴影带并入合成段：只落面外那圈，面内不双画。
-                using (var band = SurfaceFaceGeometry.ShadowBandOfFace(card.CardPx, bitmap.Size))
-                {
-                    var bandSaved = graphics.Save();
-                    try
-                    {
-                        graphics.SetClip(band, CombineMode.Intersect);
-                        graphics.DrawImageUnscaled(bitmap, fit.OuterPx.Location);
-                    }
-                    finally
-                    {
-                        graphics.Restore(bandSaved);
-                    }
-                }
-
+                // 面位图本身已含 pad 外圈阴影（02 §3.4：band 再画一次 = 2a−a²，band 内沿出现硬跳变）。
                 graphics.DrawImageUnscaled(bitmap, fit.OuterPx.Location);
                 drawn++;
             }

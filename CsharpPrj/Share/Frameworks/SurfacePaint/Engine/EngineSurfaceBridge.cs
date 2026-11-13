@@ -729,37 +729,31 @@ public static partial class EngineSurfaceBridge
     /// <summary>命名段创建/复用/搬运字节低频汇总（窗口见 <see cref="SurfaceLogEmission.TexturePublishMs"/>）。</summary>
     private static void LogTexturePublish(int width, int height)
     {
-        if (!SurfaceLogEmission.ShouldEmit(
-                SurfaceLogEmission.TexturePublishKey, SurfaceLogEmission.TexturePublishMs))
-        {
-            return;
-        }
-
-        // 被窗口折叠的条数随下一条汇总回填（计数器本身不被折叠，稳态字节数仍完整）。
-        var suppressed = SurfaceLogEmission.ConsumeSuppressed(SurfaceLogEmission.TexturePublishKey);
-        if (suppressed > 0)
-        {
-            SurfaceCompatLog.Log("surface.log.suppressed", new
+        // 四步编排（判定 → 取折叠数 → 折叠行 → 汇总行）由声明层一次完成。
+        SurfaceLogEmission.Emit(
+            SurfaceLogEmission.TexturePublishKey,
+            SurfaceLogEmission.TexturePublishMs,
+            null,
+            force: false,
+            static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
             {
                 window = "global",
-                source = SurfaceLogEmission.TexturePublishKey,
-                windowMs = SurfaceLogEmission.TexturePublishMs,
+                source,
+                windowMs,
                 suppressed,
-            });
-        }
-
-        SurfaceCompatLog.Log("engine.texture.publish", new
-        {
-            created = Interlocked.Exchange(ref _publishedSections, 0),
-            reused = Interlocked.Exchange(ref _reusedSections, 0),
-            copiedBytes = Interlocked.Exchange(ref _copiedBytes, 0),
-            // 失效原因分开记：versionMiss=版本变了（真该重发）/ cropMiss=同版本换了裁片键（缓存没覆盖住）。
-            versionMiss = Interlocked.Exchange(ref _versionMisses, 0),
-            cropMiss = Interlocked.Exchange(ref _cropMisses, 0),
-            width,
-            height,
-            cached = _backdropSections.Count,
-        });
+            }),
+            _ => SurfaceCompatLog.Log("engine.texture.publish", new
+            {
+                created = Interlocked.Exchange(ref _publishedSections, 0),
+                reused = Interlocked.Exchange(ref _reusedSections, 0),
+                copiedBytes = Interlocked.Exchange(ref _copiedBytes, 0),
+                // 失效原因分开记：versionMiss=版本变了（真该重发）/ cropMiss=同版本换了裁片键（缓存没覆盖住）。
+                versionMiss = Interlocked.Exchange(ref _versionMisses, 0),
+                cropMiss = Interlocked.Exchange(ref _cropMisses, 0),
+                width,
+                height,
+                cached = _backdropSections.Count,
+            }));
     }
 
     private static bool IsTextureSizeValid(int width, int height)

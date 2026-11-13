@@ -68,11 +68,13 @@ public static class LayoutSolver
         int boxHeight;
 
         // 「比例 + 最小像素」双约束：有分配记录时优先采用（含最小宽下界与超额回收结果）。
-        // 分配与定位必须同一父矩形：父宽不符 = 按旧父矩形算的旧几何，不得采用。
-        if (hasAllocation
-            && allocation.ParentWidth == parent.Width
-            && allocation.ParentHeight == parent.Height)
+        // 分配与定位必须同一父矩形：父宽不符 = 按旧父矩形算的旧几何，不得采用也不得退回比例公式
+        // （退回公式会以旧父宽盖章，重演「拖拽/嵌套分栏被回滚」）；保持待算，等本趟重建分配。
+        if (hasAllocation)
         {
+            if (allocation.ParentWidth != parent.Width || allocation.ParentHeight != parent.Height)
+                return LayoutSolveResult.Retry();
+
             boxLeft = allocation.Left;
             boxTop = allocation.Top;
             boxWidth = allocation.Width;

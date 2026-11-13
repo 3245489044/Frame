@@ -1,7 +1,7 @@
 #nullable enable
 
 using System.Collections.Generic;
-using System.Windows.Forms;
+using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;
 
 namespace FrontEndDriven.HtmlViewerBridge.Surface;
@@ -31,8 +31,9 @@ public interface ISurfaceThemeHost
     /// <summary>DPI 兜底的候选控件名。</summary>
     IReadOnlyList<string> ViewerNames { get; }
 
-    /// <summary>按名解析存活控件；未知 ⇒ null（实现方自行兜异常）。</summary>
-    Control? ResolveViewer(string name);
+    /// <summary>按名解析存活载体；未知 ⇒ null（实现方自行兜异常）。
+    /// <para>声明面只认载体类型 <see cref="HtmlViewer"/>（B1）：平台控件类型不得出现在 Rendering。</para></summary>
+    HtmlViewer? ResolveViewer(string name);
 
     /// <summary>声明帧端口注入 + 视图预热（宿主专属动作整体外置）。</summary>
     void EnsureFrameSources();
@@ -81,6 +82,8 @@ public enum SurfaceThemeFailureStage
 }
 
 /// <summary>玻璃注入判定结果（Injected=false 时 <see cref="Skip"/> 非空）。</summary>
+/// <param name="Profile">生效档名（解析器对未知档静默回落 default 后，这里必须是回落后的名字）。</param>
+/// <param name="RequestedProfile">请求档名（与生效档并列，回落不可见即为假绿）。</param>
 public sealed record SurfaceThemeGlassEvent(
     bool Injected,
     string? Profile,
@@ -89,7 +92,8 @@ public sealed record SurfaceThemeGlassEvent(
     int DeclaredBackdrop,
     SurfaceThemeGlassSkip? Skip,
     SurfaceThemeGlassCapability? Capability = null,
-    IReadOnlyList<string>? SkippedLayers = null) : SurfaceThemeEvent;
+    IReadOnlyList<string>? SkippedLayers = null,
+    string? RequestedProfile = null) : SurfaceThemeEvent;
 
 /// <summary>参数级能力协商结果（只携带诊断词，不携带宿主类型）。</summary>
 /// <param name="DeclaredTier">声明层级（词形，如 <c>T4</c>）。</param>
@@ -97,14 +101,20 @@ public sealed record SurfaceThemeGlassEvent(
 /// <param name="UnsupportedParams">载体不支持的参数名。</param>
 /// <param name="ScopeKind">采样契约判别（<c>Enumerable</c> / <c>Unenumerable</c> / <c>Unavailable</c>）。</param>
 /// <param name="ScopeReason">采样契约降级原因码（空 = 正常）。</param>
-/// <param name="BlurApplied">本帧是否真的产出了模糊（区分「T0 但有 blur」与「T0 且什么都没做」）。</param>
+/// <param name="BlurApplied">本帧是否真的产出了模糊（产物派生：选层可模糊且产物里确有 backdrop-filter 规则）。</param>
+/// <param name="BlurSigmaPx">选层结论的模糊半径（必须与产物里的 <c>blur(Npx)</c> 逐字相等，否则即「第二真值」）。</param>
+/// <param name="BackdropRules">产物 CSS 里 <c>backdrop-filter</c> 的条数（0 = 像素上不可能有模糊，不读任何协商结论）。</param>
+/// <param name="CapabilitySource">能力来源（<c>carrier</c> / <c>builtin</c> / <c>builtin-channel-missing:&lt;channel&gt;</c>；缺键不得冒充「不支持」）。</param>
 public sealed record SurfaceThemeGlassCapability(
     string DeclaredTier,
     string EffectiveTier,
     IReadOnlyList<string> UnsupportedParams,
     string ScopeKind,
     string? ScopeReason,
-    bool BlurApplied = false);
+    bool BlurApplied = false,
+    float BlurSigmaPx = 0f,
+    int BackdropRules = 0,
+    string CapabilitySource = "");
 
 /// <summary>跳过原因（受控词；不携带日志文案）。</summary>
 public readonly record struct SurfaceThemeGlassSkip(

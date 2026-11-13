@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Modules.Parsing.Markup;
 using Share.Conversation.Presentation;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
@@ -296,7 +297,8 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
 
         if (classes.Count > 0)
         {
-            attributes["class"] = string.Join(" ", classes.Distinct(StringComparer.Ordinal));
+            // 段级拼接/去重复用 <see cref="MarkupClass.JoinDistinct"/>（类名约定唯一实现）。
+            attributes["class"] = MarkupClass.JoinDistinct(classes.ToArray());
         }
 
         return tag;
@@ -384,13 +386,12 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
         }
     }
 
-    /// <summary>并入结构类词：空白归一、按词去重，不覆盖既有来源。</summary>
+    /// <summary>并入结构类词：空白归一、按词去重，不覆盖既有来源（复用 <see cref="MarkupClass.JoinDistinct"/>）。</summary>
     private static void MergeClasses(IDictionary<string, string> attributes, string cls)
     {
         var existing = attributes.TryGetValue("class", out var current) ? current : string.Empty;
-        attributes["class"] = string.Join(" ",
-            (existing + " " + cls).Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Distinct(StringComparer.Ordinal));
+        attributes["class"] = MarkupClass.JoinDistinct(
+            (existing + " " + cls).Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 
     /// <summary>字段值 → 文本（唯一合成点 = <see cref="FieldTextFormatter"/>）。</summary>

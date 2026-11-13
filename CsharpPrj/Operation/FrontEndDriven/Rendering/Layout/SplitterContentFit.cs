@@ -9,6 +9,7 @@ using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Protocol;
 using FrontEndDriven.Shared.Utils;
 using TConfig.ECS.Components;
+using KernelDipScale = Modules.Frameworks.LayoutKernel.Geometry.DipScale;
 using KernelSplitterAxis = Modules.Frameworks.LayoutKernel.Abstractions.SplitterAxis;
 using KernelSplitterContentFitPolicy = Modules.Frameworks.LayoutKernel.Policies.SplitterContentFitPolicy;
 
@@ -202,7 +203,7 @@ internal static class SplitterContentFitProbe
                 prop.Top,
                 prop.Width,
                 prop.Height,
-                ToDip(minPx, dpi),
+                KernelDipScale.ToDip(minPx, dpi),
                 prop.MinHeightDip,
                 prop.ShrinkPriority));
         }
@@ -237,15 +238,5 @@ internal static class SplitterContentFitProbe
 
         int bar = SplitterLayoutSolver.ResolveBarWidth(entityManager, splitterEntity);
         return first + second + bar;
-    }
-
-    /// <summary>物理 px → DIP（向上取整，保证最小宽不被低估）。</summary>
-    private static int ToDip(int px, int dpi)
-    {
-        if (px <= 0)
-            return 0;
-
-        int effectiveDpi = dpi <= 0 ? ProportionalLayoutPolicy.ReferenceDpi : dpi;
-        return (int)Math.Ceiling(px * ProportionalLayoutPolicy.ReferenceDpi / (double)effectiveDpi);
     }
 }

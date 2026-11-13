@@ -46,22 +46,14 @@ public interface IHostMetrics
     bool TryGetSnapshot(string scope, out GeometrySnapshot snapshot);
 
     HostReadiness Classify(string scope);
-
-    /// <summary>节点当前设备 DPI；取不到返回 0（由调用方回退父节点/参考 DPI）。</summary>
-    int ResolveDeviceDpi(LayoutNodeId node);
 }
 
 /// <summary>
-/// 物理写入端口：仅 Bounds。宿主的 Suspend/Resume 由实现成对处理，内核不感知平台布局挂起。
+/// 物理写入的批量窗口：宿主的 Suspend/Resume 由实现成对处理，内核不感知平台布局挂起。
+/// <para>写入内容由投影方经宿主端口完成；内核只负责把「一批写」括起来，故本接口不暴露写入明细。</para>
 /// </summary>
 public interface IBoundsSink
 {
-    /// <summary>批量写入，返回实际变更数。</summary>
-    int Apply(string scope, IReadOnlyList<LayoutWrite> writes);
-
-    /// <summary>本次写入触发了基准回流（消费方需追加一轮重算）。</summary>
-    bool RequiresReflowAfterApply { get; }
-
     /// <summary>批量窗口开始（对应宿主挂起布局）。</summary>
     void BeginBatch();
 

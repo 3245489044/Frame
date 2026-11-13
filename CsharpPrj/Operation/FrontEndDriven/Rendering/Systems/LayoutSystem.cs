@@ -14,7 +14,9 @@ using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Diagnostics;
 using FrameworkAbstractions.ComponentRegistry;
 using ECS.Components;
+using Modules.Frameworks.LayoutKernel.Abstractions;
 using Modules.Frameworks.LayoutKernel.Scheduling;
+using Modules.Frameworks.LayoutKernel.Solving;
 
 namespace FrontEndDriven.ECS.Systems;
 
@@ -38,8 +40,14 @@ public class LayoutSystem
     /// <summary>候选/父子索引（脏块与投影成员唯一真源；结构稳定时零枚举）。</summary>
     private readonly LayoutCandidateIndex _candidates;
 
-    /// <summary>脏块判定唯一真源。</summary>
-    private readonly LayoutDirtyTracker _dirtyTracker;
+    /// <summary>脏块判定：算法本体在内核，本侧只提供 ECS 成员索引与输入映射（<see cref="LayoutEntityModel"/>）。</summary>
+    private readonly LayoutDirtyTracker<Entity> _dirtyTracker;
+
+    /// <summary>ECS → 内核模型端口（判脏与结算共用同一输入映射）。</summary>
+    private readonly LayoutEntityModel _model;
+
+    /// <summary>结算趟循环（无状态，复用实例避免每次重排分配）。</summary>
+    private readonly LayoutPassRunner<Entity> _passRunner = new();
 
     /// <summary>布局结算代次（每次 RunPending 递增；ComputedLayout.Generation 的写入源）。</summary>
     private long _layoutEpoch;
@@ -144,7 +152,8 @@ public class LayoutSystem
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         _basis = new LayoutBasisReader(_entityManager, basisResolver, controlPool);
         _candidates = new LayoutCandidateIndex(_entityManager);
-        _dirtyTracker = new LayoutDirtyTracker(_entityManager, _candidates, _basis);
+        _model = new LayoutEntityModel(_entityManager, _candidates, _basis);
+        _dirtyTracker = new LayoutDirtyTracker<Entity>(_model);
     }
 
     /// <summary>候选索引（同程序集投影器共享，避免重复全局枚举）。</summary>
@@ -198,7 +207,7 @@ public class LayoutSystem
     }
 
     /// <summary>脏块级重算（几何反应式唯一实现）：只置脏/清尺寸/重算/报告脏块内实体。</summary>
-    internal void Update(LayoutDirtyBlock block)
+    internal void Update(LayoutDirtyBlock<Entity> block)
     {
         if (block.IsEmpty)
             return;
@@ -225,58 +234,16 @@ public class LayoutSystem
         IReadOnlyList<Entity>? reportEntities,
         IReadOnlyDictionary<Entity, long>? knownInputHashes)
     {
-        int passes = 0;
-        int reconcileScans = 0;
-        int computeAttempts = 0;
-        bool converged = false;
         var basisBlocked = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
-        // 本趟内尺寸真的变了的父实体（用于把「按旧父基准结算过的直接子」重新入队，见 RequeueChildrenWithStaleBasis）
-        var resizedParents = new List<Entity>();
 
-        // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不把问题留给下一拍）。
-        for (; passes < LayoutConvergencePolicy.MaxLayoutPasses; passes++)
-        {
-            // 待算集合已空 = 本趟必然零产出（等价于确认趟的结果），不再空跑一次兄弟组重算。
-            if (pending.Count == 0)
-            {
-                converged = true;
-                break;
-            }
-
-            reconcileScans += ReconcileMinAllocations(parents, pending, epoch);
-
-            bool anyComputedThisPass = false;
-            foreach (var entity in pending.ToArray())
-            {
-                computeAttempts++;
-                _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeBefore);
-                long? knownHash = knownInputHashes != null && knownInputHashes.TryGetValue(entity, out var h) ? h : null;
-                if (TryComputeEntityLayout(entity, knownHash, epoch, out var blockedByBasis))
-                {
-                    anyComputedThisPass = true;
-                    pending.Remove(entity);
-                    if (_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeAfter)
-                        && (sizeAfter.Width != sizeBefore.Width || sizeAfter.Height != sizeBefore.Height))
-                    {
-                        resizedParents.Add(entity);
-                    }
-                }
-                else if (blockedByBasis)
-                {
-                    basisBlocked.Add(entity);
-                }
-            }
-
-            if (anyComputedThisPass && resizedParents.Count > 0)
-                RequeueChildrenWithStaleBasis(resizedParents, pending);
-
-            if (!anyComputedThisPass)
-            {
-                converged = true;
-                break;
-            }
-        }
+        // 结算趟循环（零产出即收敛 / 趟数上限单源）在内核；本侧只提供重算、单节点结算、旧基准补偿三个回调。
+        var outcome = _passRunner.Run(
+            pending,
+            epoch,
+            (pendingSet, generation) => ReconcileMinAllocations(parents, pendingSet, generation),
+            (entity, generation) => ComputeOne(entity, knownInputHashes, generation, basisBlocked),
+            (pendingSet, resized) => RequeueChildrenWithStaleBasis(resized, pendingSet));
 
         // 「基准未就绪（声明值兜底被契约拒绝）」是排队事实，不是布局缺陷：不得计入 missing 触发违规。
         // 首显固定顺序为 Creation 先于挂载，此时 root 尚无可解析的物理宿主——每次首显都会误报一次违规。
@@ -313,27 +280,77 @@ public class LayoutSystem
 
         LastWorkStats = new LayoutWorkStats(
             candidateCount,
-            passes,
-            converged,
-            pending.Count,
-            reconcileScans,
-            computeAttempts,
+            outcome.Passes,
+            outcome.Converged,
+            outcome.RemainingPending,
+            outcome.ReconcileScans,
+            outcome.ComputeAttempts,
             report.Total);
 
         // 分割面板内容最小宽校验：几何已在本趟收敛，按真几何 + 子树声明最小宽给出结论（组件 + 数值）。
         ValidateSplitterContentFit(scope, reportSet);
 
-        if (!converged)
+        if (!outcome.Converged)
         {
             FrontEndDrivenLog.Log("LayoutConvergenceCycle_violated", new
             {
                 scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
-                passes,
+                passes = outcome.Passes,
                 maxPasses = LayoutConvergencePolicy.MaxLayoutPasses,
-                remaining = pending.Count,
+                remaining = outcome.RemainingPending,
                 dirty = candidateCount,
             });
         }
+        else if (outcome.RemainingPending > 0)
+        {
+            // 反复 Retry 而本趟零产出：保持 Pending 是如实表达（不写 0 尺寸假几何），但代价必须可观测，
+            // 否则「父区长期不可解析」会变成无界静默堆积。契约拒绝已有 basis_blocked 单独记账，此处只报其余。
+            var names = new List<string>(3);
+            foreach (var entity in pending)
+            {
+                if (basisBlocked.Contains(entity))
+                    continue;
+
+                names.Add(ControlNameOf(entity));
+                if (names.Count == 3)
+                    break;
+            }
+
+            if (names.Count > 0
+                && LogEmissionGate.ShouldEmit($"fde:Layout_Pending_Unsettled|{scope}", 60000))
+            {
+                FrontEndDrivenLog.Log("Layout_Pending_Unsettled", new
+                {
+                    scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
+                    remaining = outcome.RemainingPending,
+                    passes = outcome.Passes,
+                    entities = string.Join(",", names),
+                });
+            }
+        }
+    }
+
+    /// <summary>单节点结算回调：结算成功时比对外框尺寸，供内核把「父先子后」错序的间接子重新入队。</summary>
+    private LayoutComputeOutcome ComputeOne(
+        Entity entity, IReadOnlyDictionary<Entity, long>? knownInputHashes, long epoch, HashSet<Entity> basisBlocked)
+    {
+        _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeBefore);
+        long? knownHash = knownInputHashes != null && knownInputHashes.TryGetValue(entity, out var h) ? h : null;
+
+        if (!TryComputeEntityLayout(entity, knownHash, epoch, out var blockedByBasis))
+        {
+            if (blockedByBasis)
+            {
+                basisBlocked.Add(entity);
+                return LayoutComputeOutcome.Blocked;
+            }
+
+            return LayoutComputeOutcome.NotComputed;
+        }
+
+        bool sizeChanged = _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeAfter)
+            && (sizeAfter.Width != sizeBefore.Width || sizeAfter.Height != sizeBefore.Height);
+        return LayoutComputeOutcome.Succeeded(sizeChanged);
     }
 
     /// <summary>
@@ -390,110 +407,98 @@ public class LayoutSystem
             return false;
         }
 
-        // P1·固定布局：layout.intent=fixed 的 DIP 声明值按宿主 DPI 折算像素，
-        // 参与 ComputedLayout 真源（此前固定控件只有 PixelLayout 组件、永不生 ComputedLayout，
-        // 物理尺寸由 WinForms 默认值决定 → 无法统一改版式）。
-        if (LayoutQuery.IsFixedPixels(_entityManager, entity))
-            return TryComputeFixedLayout(entity, parentLeft, parentTop, parentWidth, parentHeight, epoch, knownInputHash, out blockedByBasis);
+        var inputs = _model.BuildInputs(entity, parentLeft, parentTop, parentWidth, parentHeight);
 
-        ComputedLayoutComponent computed;
+        // P1·固定布局：DPI 读数与「未知 DPI 拒绝」出口留 FED（平台读点 + 契约日志），换算与矩形公式在内核。
+        if (inputs.Constraints.IsFixedPixels)
+        {
+            if (parentWidth <= 0 || parentHeight <= 0)
+                return false;
+
+            int dpi = inputs.DeviceDpi;
+            if (dpi <= 0 && _entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parent)
+                && parent.ParentEntity.IsValid)
+            {
+                dpi = _basis.ResolveDeviceDpi(parent.ParentEntity);
+            }
+
+            if (dpi <= 0 && !ResolveUnknownLayoutDpi(entity, ref dpi, ref blockedByBasis))
+                return false;
+
+            inputs = inputs with { DeviceDpi = dpi };
+        }
+
+        // 分割面板不入内核单节点分支：方向/栏宽物理真源在 SplitterLayoutSolver（只读宿主）。
         if (IsSplitterPanelEntity(entity))
         {
-            if (!SplitterLayoutSolver.TryCompute(_entityManager, entity, parentLeft, parentTop, parentWidth, parentHeight, out computed))
-            {
+            if (!SplitterLayoutSolver.TryCompute(_entityManager, entity, parentLeft, parentTop, parentWidth, parentHeight, out var splitterComputed))
                 return false;
-            }
 
-            computed.Generation = epoch;
+            splitterComputed.Generation = epoch;
+            LayoutComponentWriter.WriteComputed(_entityManager, entity, splitterComputed);
+            WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, knownInputHash: knownInputHash);
+            AddOrSetContainerSize(entity, splitterComputed.Left, splitterComputed.Top, splitterComputed.Width, splitterComputed.Height);
+            _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
+            MarkLayoutApplied(entity);
+            return true;
         }
-        else if (LayoutQuery.IsDockIntent(_entityManager, entity))
+
+        // 单节点矩形结算（比例 / 固定像素 / dock=Fill）：公式与分支顺序的唯一实现在内核 LayoutSolver。
+        bool hasAllocation = _entityManager.TryGetComponent<LayoutAllocationComponent>(entity, out var allocation);
+        var solved = LayoutSolver.Solve(
+            inputs,
+            hasAllocation,
+            hasAllocation ? ToKernelAllocation(allocation) : LayoutAllocation.None,
+            epoch,
+            EnforceGeometryContracts);
+
+        if (solved.Status != SolveStatus.Computed)
         {
-            // A2·dock 真源：dock=Fill 实体（容器默认布局语义）按父客户区结算（与 WinForms Dock=Fill 对齐），
-            // 空载容器（autoLoad=false）在 ECS 真源中即获得尺寸，不再静默 0x0。
-            // 父尺寸未就绪 → 返回 false 保持 Pending，由收敛循环在父面板结算后重试（避免写入 0 尺寸假真相）。
-            // 非 Fill dock（Top/Bottom/Left/Right）由原生 Dock 排布，尺寸真源不在此结算（保持现状）。
-            if (!LayoutQuery.IsFillDock(_entityManager, entity)
-                || parentWidth <= 0 || parentHeight <= 0)
-            {
-                return false;
-            }
-
-            computed = new ComputedLayoutComponent
-            {
-                Left = parentLeft,
-                Top = parentTop,
-                Width = parentWidth,
-                Height = parentHeight,
-                ParentWidth = parentWidth,
-                ParentHeight = parentHeight,
-                Generation = epoch
-            };
+            // 原生接管（dock 非 Fill）/ 基准未就绪 / 契约拒绝：保持 Pending 等下一趟或等父结算。
+            if (solved.Status == SolveStatus.BasisRejected)
+                blockedByBasis = EnforceGeometryContracts;
+            return false;
         }
-        else
+
+        var box = solved.Box;
+        var computed = new ComputedLayoutComponent
         {
-            var propLayout = _entityManager.GetComponent<ProportionalLayoutComponent>(entity);
-
-            int boxLeft;
-            int boxTop;
-            int boxWidth;
-            int boxHeight;
-
-            // 「比例 + 最小像素」双约束：有分配记录时优先采用（含最小宽下界与超额回收结果）；
-            // 无最小配置的实体不产生记录 → 走原公式，逐值不变（其它面板零影响）。
-            if (_entityManager.TryGetComponent<LayoutAllocationComponent>(entity, out var allocation))
-            {
-                // 分配与定位必须同一父矩形：父宽不符 = 该分配按旧父矩形算的旧几何，不得盖章（保持 Pending 等本趟重建）。
-                if (allocation.ParentWidth != parentWidth || allocation.ParentHeight != parentHeight)
-                    return false;
-
-                boxLeft = allocation.Left;
-                boxTop = allocation.Top;
-                boxWidth = allocation.Width;
-                boxHeight = allocation.Height;
-            }
-            else
-            {
-                boxLeft = (int)(propLayout.Left * parentWidth);
-                boxTop = (int)(propLayout.Top * parentHeight);
-                boxWidth = (int)(propLayout.Width * parentWidth);
-                boxHeight = (int)(propLayout.Height * parentHeight);
-            }
-
-            // 叶控件固有高度（ComboBox 等固定高控件不服从分配高）：有物理回流值时以它为外框高，
-            // 并在声明盒内垂直居中——WinForms 对固定高控件贴顶绘制，同排标签按盒中心居中，两者中心差 (盒高−固有高)/2。
-            if (_entityManager.TryGetComponent<LayoutIntrinsicHeightComponent>(entity, out var intrinsic)
-                && intrinsic.HeightPx > 0 && intrinsic.HeightPx < boxHeight)
-            {
-                boxTop += (boxHeight - intrinsic.HeightPx) / 2;
-                boxHeight = intrinsic.HeightPx;
-            }
-
-            computed = new ComputedLayoutComponent
-            {
-                Left = parentLeft + boxLeft,
-                Top = parentTop + boxTop,
-                Width = boxWidth,
-                Height = boxHeight,
-                ParentWidth = parentWidth,
-                ParentHeight = parentHeight,
-                Generation = epoch
-            };
-        }
+            Left = box.Left,
+            Top = box.Top,
+            Width = box.Width,
+            Height = box.Height,
+            ParentWidth = box.ParentWidth,
+            ParentHeight = box.ParentHeight,
+            Generation = box.Generation
+        };
 
         LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
-        WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, knownInputHash: knownInputHash);
+        // 比例/dock 路径的基准戳不记 DPI（仅固定像素参与 DPI 脏判定），保持旧口径逐值不变。
+        WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight,
+            deviceDpi: inputs.Constraints.IsFixedPixels ? inputs.DeviceDpi : 0,
+            knownInputHash: knownInputHash);
 
-        if (IsContainerEntity(entity) || IsSplitterPanelEntity(entity))
-        {
+        if (!inputs.Constraints.IsFixedPixels && IsContainerEntity(entity))
             AddOrSetContainerSize(entity, computed.Left, computed.Top, computed.Width, computed.Height);
-        }
-
 
         _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
         MarkLayoutApplied(entity);
 
         return true;
     }
+
+    private static LayoutAllocation ToKernelAllocation(in LayoutAllocationComponent allocation)
+        => new(
+            allocation.Left,
+            allocation.Top,
+            allocation.Width,
+            allocation.Height,
+            allocation.ParentWidth,
+            allocation.ParentHeight,
+            allocation.NominalWidth,
+            allocation.MinWidthPx,
+            allocation.Effective,
+            allocation.OverflowPx);
 
     /// <summary>
     /// 「结算完成」标记的唯一写入点（幂等）：同一实体在同一趟内可能因父几何刷新被二次结算
@@ -502,50 +507,6 @@ public class LayoutSystem
     /// </summary>
     private void MarkLayoutApplied(Entity entity)
         => _entityManager.AddOrSetComponent(entity, new LayoutAppliedComponent());
-
-    /// <summary>
-    /// 固定布局结算：PixelLayout 声明值（DIP）→ 物理像素（宿主 DeviceDpi，控件未就绪回退父 DPI；仍未知则不换算）。
-    /// 与比例布局共用 ComputedLayout 真源，供投影/快照/检查统一消费。
-    /// </summary>
-    private bool TryComputeFixedLayout(
-        Entity entity, int parentLeft, int parentTop, int parentWidth, int parentHeight, long epoch, long? knownInputHash,
-        out bool blockedByBasis)
-    {
-        blockedByBasis = false;
-        if (parentWidth <= 0 || parentHeight <= 0)
-            return false;
-
-        var pixel = _entityManager.GetComponent<PixelLayoutComponent>(entity);
-
-        var dpi = _basis.ResolveDeviceDpi(entity);
-        if (dpi <= 0 && _entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parent)
-            && parent.ParentEntity.IsValid)
-        {
-            dpi = _basis.ResolveDeviceDpi(parent.ParentEntity);
-        }
-
-        if (dpi <= 0 && !ResolveUnknownLayoutDpi(entity, ref dpi, ref blockedByBasis))
-            return false;
-
-        int ToPixels(int value) => pixel.Unit == 1 ? value : ProportionalLayoutPolicy.ScaleDip(value, dpi);
-
-        var computed = new ComputedLayoutComponent
-        {
-            Left = parentLeft + ToPixels(pixel.Left),
-            Top = parentTop + ToPixels(pixel.Top),
-            Width = ToPixels(pixel.Width),
-            Height = ToPixels(pixel.Height),
-            ParentWidth = parentWidth,
-            ParentHeight = parentHeight,
-            Generation = epoch
-        };
-
-        LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
-        WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, dpi, knownInputHash);
-        _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
-        MarkLayoutApplied(entity);
-        return true;
-    }
 
     /// <summary>
     /// 契约③·设备 DPI 未知时的唯一裁决点：DIP→像素的分母必须是真实设备 DPI（控件句柄建好后才可读，

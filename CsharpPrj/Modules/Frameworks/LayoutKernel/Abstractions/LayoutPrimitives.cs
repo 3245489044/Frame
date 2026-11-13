@@ -95,15 +95,6 @@ public readonly record struct LayoutAllocation(
     public static readonly LayoutAllocation None = new(0, 0, 0, 0, 0, 0, 0, 0, string.Empty, 0);
 }
 
-/// <summary>一次物理写入请求（仅 Bounds，不含结构/属性/状态）。</summary>
-public readonly record struct LayoutWrite(
-    LayoutNodeId Node,
-    int Left,
-    int Top,
-    int Width,
-    int Height,
-    long Generation);
-
 /// <summary>
 /// 单次布局 work 的结果：失败是返回值而不是逃逸异常。
 /// <para><see cref="Progressed"/> 是可数事实：调度器据此区分"连锁前进"与"同输入自喂"。</para>

@@ -194,6 +194,43 @@ internal static class SurfaceWindowBackdropSource
     }
 
     /// <summary>
+    /// 通知「本窗口背后内容变了」（版式/主题/尺寸无关的内容变化）：下一拍捕获必须换帧，不再等节流窗。
+    /// <para>为什么必须有：旧缓存键只有尺寸/DPI/屏幕原点/时间，**没有内容版本** ⇒ 内容变了 2s 内仍复用旧帧
+    /// （03 §3.2 / 判据 D）。版本与内容同源（唯一写入点在本类），捕获帧记录它取自哪一版。</para>
+    /// </summary>
+    /// <param name="form">窗口根（null/已释放 ⇒ 忽略）。</param>
+    internal static void NotifyContentChanged(Form? form)
+    {
+        if (form is null || form.IsDisposed) return;
+        var state = States.GetValue(form, static _ => new CaptureState());
+        System.Threading.Interlocked.Increment(ref state.ContentVersion);
+    }
+
+    /// <summary>
+    /// 上一次纯背景捕获距现在多少毫秒（判据 D 的 <c>backdrop.AgeMs</c>；未捕获过 ⇒ -1，不得填 0）。
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static long LastAgeMs(Form? form)
+    {
+        if (form is null || !States.TryGetValue(form, out var state)) return -1;
+        lock (state.Sync)
+        {
+            return state.Background.At == 0 ? -1 : Environment.TickCount64 - state.Background.At;
+        }
+    }
+
+    /// <summary>上一次纯背景捕获使用的版本（与内容版本同源；未捕获过 ⇒ 0）。</summary>
+    /// <param name="form">窗口根。</param>
+    internal static long LastVersion(Form? form)
+    {
+        if (form is null || !States.TryGetValue(form, out var state)) return 0;
+        lock (state.Sync)
+        {
+            return state.Background.Version;
+        }
+    }
+
+    /// <summary>
     /// 采集帧的坐标契约（**唯一实现**）。
     /// <para>
     /// <b>口径</b>：<c>OriginX/Y</c> 与 <c>Coverage</c> 一律<b>屏幕 DIP</b>；位图（<c>Content</c>）保持
@@ -246,6 +283,7 @@ internal static class SurfaceWindowBackdropSource
         if (slot.Frame is not null
             && slot.Width == size.Width && slot.Height == size.Height && slot.Dpi == dpi
             && slot.ScreenOriginPx == screenOriginPx
+            && slot.ContentVersion == System.Threading.Volatile.Read(ref state.ContentVersion)
             && now - slot.At < CaptureIntervalMs)
         {
             System.Threading.Interlocked.Increment(ref _skipped);
@@ -302,6 +340,9 @@ internal static class SurfaceWindowBackdropSource
                 slot.Height = size.Height;
                 slot.Dpi = dpi;
                 slot.ScreenOriginPx = screenOriginPx;
+                // 本帧取自哪一版内容：版本与内容同源（缓存的命中条件与这里读的是同一个计数器）。
+                slot.ContentVersion = System.Threading.Volatile.Read(ref state.ContentVersion);
+                slot.Version = frame.Version;
                 slot.At = now;
             }
 
@@ -382,6 +423,13 @@ internal static class SurfaceWindowBackdropSource
 
         /// <summary>按窗口复用的复制缓冲（<see cref="CaptureBackgroundCopy"/>；尺寸变化才换新）。</summary>
         internal BitmapSlot Copy { get; } = new();
+
+        /// <summary>
+        /// 窗口背后内容版本（<see cref="NotifyContentChanged"/> 唯一写入，单调整体增）。
+        /// <para>进入缓存键：内容变了就必须换帧，否则玻璃里是「上一个内容状态」的背景
+        /// （旧键只有尺寸/DPI/屏幕原点/2s，内容变化被节流吞掉）。</para>
+        /// </summary>
+        internal long ContentVersion;
     }
 
     private sealed class FrameSlot
@@ -393,6 +441,12 @@ internal static class SurfaceWindowBackdropSource
 
         /// <summary>采集时客户区左上角的屏幕坐标（物理像素）：<see cref="FrameGeometry"/> 的第三个输入，必须参与节流键。</summary>
         internal Point ScreenOriginPx;
+
+        /// <summary>本帧捕获时使用的内容版本（与 <see cref="CaptureState.ContentVersion"/> 同源）。</summary>
+        internal long ContentVersion;
+
+        /// <summary>本帧的位图版本号（<see cref="SurfaceTextureFrame.Version"/> 的留存副本，供 Info 上报）。</summary>
+        internal long Version;
         internal long At;
     }
 

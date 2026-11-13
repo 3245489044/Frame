@@ -259,7 +259,8 @@ public static class SurfacePaintEngine
                     {
                         layerGraphics.SmoothingMode = SmoothingMode.AntiAlias;
                         var local = new RectangleF(0, 0, width, height);
-                        using var brush = new SolidBrush(Color.FromArgb(shadow.Alpha, color));
+                        // 浓度唯一来源 = 声明色 alpha（02 §3.1）：blur 只定支撑半径，不派生浓度。
+                        using var brush = new SolidBrush(color);
                         using var path = SurfaceGeometry.Shaped(local, radius, graphics.DpiX);
                         if (path is null) layerGraphics.FillRectangle(brush, local);
                         else layerGraphics.FillPath(brush, path);
@@ -304,7 +305,7 @@ public static class SurfacePaintEngine
             {
                 if (!valid) return false;
                 PaintInnerRing(graphics, bounds, RadiusOf(spec, bounds, materialRadius), spec.Width,
-                    Color.FromArgb(spec.ColorArgb));
+                    Color.FromArgb(spec.ColorArgb), spec.Blur);
                 return true;
             }
 
@@ -328,7 +329,10 @@ public static class SurfacePaintEngine
                             out var blurComputed);
                         // 共享对象归缓存所有：既不能 using，也不能 Dispose。
                         if (blurComputed) SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
-                        graphics.DrawImage(blurred, bounds);
+                        // 裁片 = 卡 ⊕ 模糊外扩（02 §3.6）：核在卡边不被 clamp，故只取中心卡区落回 bounds。
+                        graphics.DrawImage(
+                            blurred, bounds, SurfaceFaceGeometry.BackdropInnerSource(blurred.Size, bounds.Size),
+                            GraphicsUnit.Pixel);
                     }
                     finally
                     {
@@ -363,7 +367,8 @@ public static class SurfacePaintEngine
                     if (spec.Mode == "inner")
                     {
                         // 模型形态 <c>inner</c>：与 innerShadow 同一环填充（不再被误当成 band）。
-                        PaintInnerRing(graphics, bounds, RadiusOf(spec, bounds, materialRadius), spec.Width, color);
+                        PaintInnerRing(graphics, bounds, RadiusOf(spec, bounds, materialRadius), spec.Width, color,
+                            spec.Blur);
                         return true;
                     }
 
@@ -486,19 +491,54 @@ public static class SurfacePaintEngine
     }
 
     /// <summary>内环填充（innerShadow / specular inner 共用同一模型口径）。</summary>
+    /// <param name="blurDips">声明 blur（DIP）；&gt;0 ⇒ 离屏环 + 真实柔化（02 §3.2：外沿 0 → 中段峰值 → 内侧 0）。</param>
     private static void PaintInnerRing(
-        Graphics graphics, Rectangle bounds, float radiusDips, float widthDips, Color color)
+        Graphics graphics, Rectangle bounds, float radiusDips, float widthDips, Color color, float blurDips)
     {
         var dpi = graphics.DpiX;
         var ringWidth = BorderUnits.DipsToPixels(widthDips, dpi);
         var radiusPx = BorderUnits.DipsToPixels(radiusDips, dpi);
-        var geometry = SurfaceLayerMath.InnerRing(
-            bounds.X, bounds.Y, bounds.Width, bounds.Height, ringWidth, radiusPx);
+        var blurPx = SurfaceFaceGeometry.BlurRadiusPx(blurDips, dpi / 96f);
+        if (blurPx <= 0)
+        {
+            // 未声明 blur（specular inner）：实心环保持原算术，声明噪声不进像素。
+            FillInnerRing(graphics, bounds.X, bounds.Y, bounds.Width, bounds.Height, ringWidth, radiusPx, color);
+            return;
+        }
+
+        using var layer = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+        using (var layerGraphics = Graphics.FromImage(layer))
+        {
+            layerGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+            FillInnerRing(layerGraphics, 0, 0, bounds.Width, bounds.Height, ringWidth, radiusPx, color);
+        }
+
+        using var blurred = SurfaceRaster.Blur(layer, blurPx);
+        var saved = graphics.Save();
+        try
+        {
+            // 柔化会向环两侧摊开：出轮廓的部分按同一圆角裁掉，不把外沿糊到卡外。
+            using var clip = SurfaceGeometry.Path(
+                new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height), CornerRadii.Uniform(radiusPx));
+            graphics.SetClip(clip, CombineMode.Intersect);
+            graphics.DrawImageUnscaled(blurred, bounds.Location);
+        }
+        finally
+        {
+            graphics.Restore(saved);
+        }
+    }
+
+    /// <summary>实心内环（outerPath − innerPath 交替填充；无 blur 退化路径的唯一落笔）。</summary>
+    private static void FillInnerRing(
+        Graphics graphics, float x, float y, float width, float height, float ringWidthPx, float radiusPx, Color color)
+    {
+        var geometry = SurfaceLayerMath.InnerRing(x, y, width, height, ringWidthPx, radiusPx);
         var innerRect = new RectangleF(
             geometry.Inner.X, geometry.Inner.Y, geometry.Inner.Width, geometry.Inner.Height);
         using var ring = new GraphicsPath(FillMode.Alternate);
         using var outerPath = SurfaceGeometry.Path(
-            new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height),
+            new RectangleF(x, y, width, height),
             CornerRadii.Uniform(geometry.OuterRadiusPx));
         using var innerPath = SurfaceGeometry.Path(innerRect,
             CornerRadii.Uniform(geometry.InnerRadiusPx));

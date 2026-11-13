@@ -73,6 +73,9 @@
     <ProjectReference Include="$(Proj_EventFramework)" />
     <!-- 调用面契约内核（声明/绑定/命名空间索引）：加载期校验与运行期寻址共用同一判据载体 -->
     <ProjectReference Include="$(Proj_Parsing)" />
+    <!-- 逻辑键派生单点（Modules\Foundations\Governance，L2、BCL-only、零引用）：MaterialKey 组键的
+         段分隔歧义（材料名/值含 |/= 时碰撞）改由 LogicalKey.Of 承载，不再手拼分隔符 -->
+    <ProjectReference Include="$(Proj_Governance)" />
 
   </ItemGroup>
 

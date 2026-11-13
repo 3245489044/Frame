@@ -27,16 +27,20 @@ public static class SpectralStyleModule
     /// 色相环：令牌色相 ± span/2 + 世界相位（与 WinForms IridescenceRamp 同一公式）。
     /// 旧实现是固定六色 + hue-rotate，无法与令牌/配置对齐；现在色标由 <c>--sl-spectral-hue/span</c> 生成。
     /// </summary>
-    private static readonly string RingGradient = string.Join(string.Empty, new[]
-    {
-        "conic-gradient(from 135deg at var(--sl-anchor-x,30vw) var(--sl-anchor-y,18vh),",
-        "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) - var(--sl-spectral-span,180deg) * 0.5),85%,78%) 0deg,",
-        "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) - var(--sl-spectral-span,180deg) * 0.3),85%,78%) 72deg,",
-        "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) - var(--sl-spectral-span,180deg) * 0.1),85%,78%) 144deg,",
-        "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) + var(--sl-spectral-span,180deg) * 0.1),85%,78%) 216deg,",
-        "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) + var(--sl-spectral-span,180deg) * 0.3),85%,78%) 288deg,",
-        "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) + var(--sl-spectral-span,180deg) * 0.5),85%,78%) 360deg)",
-    });
+    private static readonly string RingGradient = CssFunction.Call(
+        "conic-gradient",
+        "from 135deg at var(--sl-anchor-x,30vw) var(--sl-anchor-y,18vh)",
+        RingStop("-", "0.5", "0deg"),
+        RingStop("-", "0.3", "72deg"),
+        RingStop("-", "0.1", "144deg"),
+        RingStop("+", "0.1", "216deg"),
+        RingStop("+", "0.3", "288deg"),
+        RingStop("+", "0.5", "360deg"));
+
+    /// <summary>色相环单个色标（骨架 = 令牌色相 ± span 系数 + 世界相位；数值仍是本域的令牌名）。</summary>
+    private static string RingStop(string sign, string spanFactor, string angle)
+        => "hsl(calc(var(--sl-spectral-hue,190deg) + var(--sl-irid-angle,0deg) "
+           + sign + " var(--sl-spectral-span,180deg) * " + spanFactor + "),85%,78%) " + angle;
 
     /// <summary>只留 border 区：padding-box 挖掉 border-box ⇒ 得到声明带宽的窄环（union 相减，非径向近似）。</summary>
     private const string RingMask =

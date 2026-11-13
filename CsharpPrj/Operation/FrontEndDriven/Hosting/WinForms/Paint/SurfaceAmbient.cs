@@ -44,7 +44,13 @@ internal static class SurfaceAmbient
     internal static void PaintPanelChrome(Control control, Graphics graphics, Rectangle bounds, ResolvedMaterial material)
         => SurfaceAmbientScene.PaintPanelChrome(IdOf(control), ViewportOf(control), graphics, bounds, material);
 
-    /// <summary>控件 → 视口（坐标换算唯一入口）。</summary>
+    /// <summary>
+    /// 控件 → 视口（宿主内偏移 + 控件/宿主双 DPI 的 <see cref="SurfaceViewport"/>）。
+    /// <para>三个入口分工（不再有「唯一入口」的单点声明）：① 视口 = 本方法（控件尺寸 + 偏移）；
+    /// ② 屏幕客户区 DIP 载体帧 = <see cref="SurfaceLightCarrierOrigin.Of"/>（锚点发布用）；
+    /// ③ 卡矩形 → 窗体客户区像素 = <c>SkinDecorator.SpaceOf</c> 的 <c>SurfaceRectSpace</c>。
+    /// 三者共用同一算术单源 <see cref="SurfaceLocMath"/>，各自只取不同的 Control 实测值。</para>
+    /// </summary>
     internal static SurfaceViewport ViewportOf(Control control)
     {
         var form = control.FindForm() ?? control;

@@ -16,11 +16,11 @@ public enum LayerPhase
     /// <summary>填充（fill / gradient / texture / decal）。</summary>
     Fill = 1,
 
-    /// <summary>描边（stroke）。</summary>
-    Edge = 2,
-
     /// <summary>内衬（innerShadow）：在填充之上、描边之下沿内沿落笔。</summary>
-    Overlay = 3,
+    Overlay = 2,
+
+    /// <summary>描边（stroke）。</summary>
+    Edge = 3,
 
     /// <summary>高光（specular）：唯一随时间/光标变化的相位。</summary>
     Sheen = 4,

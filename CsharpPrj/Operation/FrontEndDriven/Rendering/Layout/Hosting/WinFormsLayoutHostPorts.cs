@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Windows.Forms;
 using FrontEndDriven.ECS.Systems;
 using Modules.Frameworks.LayoutKernel.Abstractions;
@@ -112,12 +111,6 @@ internal sealed class WinFormsLayoutHostPorts : IHostMetrics, ILayoutSignalSourc
 
     public HostReadiness Classify(string scope)
         => _readinessResolver?.Invoke(scope) ?? HostBasisSystem.ClassifyHost(ResolveHost(scope));
-
-    public int ResolveDeviceDpi(LayoutNodeId node) => 0;
-
-    public int Apply(string scope, IReadOnlyList<LayoutWrite> writes) => 0;
-
-    public bool RequiresReflowAfterApply => false;
 
     public void BeginBatch()
     {

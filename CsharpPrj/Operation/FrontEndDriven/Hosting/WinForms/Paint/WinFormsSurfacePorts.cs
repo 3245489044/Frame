@@ -259,28 +259,21 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     /// <summary>批量通道不可用的低频可见化（窗口常量与执行体见 <see cref="Share.SurfacePaint.Compat.SurfaceLogEmission"/>）。</summary>
     private static void LogBatchFallback(string reason)
     {
-        if (!Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmit(
-                Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
-                Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs))
-        {
-            return;
-        }
-
-        // 被窗口折叠的条数随下一条明细回填，不静默省略发生量。
-        var suppressed = Share.SurfacePaint.Compat.SurfaceLogEmission.ConsumeSuppressed(
-            Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey);
-        if (suppressed > 0)
-        {
-            Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.log.suppressed", new
-            {
-                window = "global",
-                source = Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
-                windowMs = Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs,
-                suppressed,
-            });
-        }
-
-        Share.SurfacePaint.Compat.SurfaceCompatLog.Log("engine.batch.fallback", new { reason });
+        // 四步（判定 → 取折叠数 → 折叠行 → 主行）由声明层一次完成；调用点只给落盘方式。
+        Share.SurfacePaint.Compat.SurfaceLogEmission.Emit(
+            Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
+            Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs,
+            null,
+            force: false,
+            static (source, windowMs, suppressed) => Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+                "surface.log.suppressed", new
+                {
+                    window = "global",
+                    source,
+                    windowMs,
+                    suppressed,
+                }),
+            _ => Share.SurfacePaint.Compat.SurfaceCompatLog.Log("engine.batch.fallback", new { reason }));
     }
 
     /// <summary>解析端口一次（5s 复检）；缺失 ⇒ <see cref="PortReadiness.Missing"/>，不冒充可调用。</summary>

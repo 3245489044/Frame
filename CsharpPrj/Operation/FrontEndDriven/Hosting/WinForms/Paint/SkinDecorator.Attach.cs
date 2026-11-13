@@ -1,0 +1,402 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Windows.Forms;
+using ContractFramework.Runtime;
+using FrontEndDriven.Diagnostics;
+using MathematicalAlgorithms.Lighting;
+using MathematicalAlgorithms.Surface;
+using Modules.CapabilityResolution;
+using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint;
+using Share.SurfacePaint.Geometry;
+using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Hosting;
+using Share.SurfacePaint.Materials;
+using SurfacePaint.Contracts;
+using UiBackend;
+// 缺口判定的唯一实现已迁到 Materials；Compat 只留同名转发别名，此处显式取框架实现，避免两处同名歧义。
+using SurfaceMaterialGap = Share.SurfacePaint.Materials.SurfaceMaterialGap;
+
+namespace FrontEndDriven.WinForms.Paint;
+
+/// <summary>
+/// 皮肤装饰器·装配分部：挂载/卸除判据、绘制钩子与外阴影溢出通道的挂拆、整窗合成路径迁移。
+/// <para>本分部不解析材质像素、不做三空间换算（分别见 Material / Paint 分部）。</para>
+/// </summary>
+public static partial class SkinDecorator
+{
+    /// <summary>
+    /// 重挂判据（**与 <see cref="Attach"/> 共用同一把键、不解析材质指纹**）。
+    /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。此处只比两个整数 + 一个短串 + 两个枚举，
+    /// 不做材质解析与 <c>FingerprintOf</c>（对整页静止控件逐帧重算是「1 事件 → 整 scope 全量扫描」的主放大点）。</para>
+    /// </summary>
+    internal static bool NeedsAttach(Control? control, ISurfaceDescriptor? descriptor)
+    {
+        if (control is null) return false;
+        if (!Enabled) return true; // 关闭期不做挂载判断：交给 Attach 自己走「卸除」路径
+        if (control.IsDisposed) return true;
+
+        var family = WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
+        var channel = SurfaceChannelPolicy.ChannelOf(family);
+        var key = KeyOf(control, descriptor, channel, family?.EdgeMode ?? SurfaceEdgeMode.Material);
+        return !IsCurrent(control, key, channel);
+    }
+
+    /// <summary>按描述符挂载/更新绘制（幂等；未启用/无材质/不支持 ⇒ 卸除，禁残留旧绘制）。</summary>
+    public static void Attach(Control? control, ISurfaceDescriptor descriptor)
+    {
+        if (control is null) return;
+        if (!Enabled)
+        {
+            Detach(control);
+            return;
+        }
+
+        // 帧宿主必须在「同材质早退」之前启动：首次 Attach 常早于 MainForm 装配（FindForm()==null），
+        // 统一走 EnsureFor 的延迟重试，不能静默空转后被永久掐断；属性通道路径同样保证窗口帧可用
+        // （指针光/环境光来自窗口帧，而不是某个控件的绘制）。
+        SurfaceRefreshHost.EnsureFor(control);
+
+        // 族声明的材质槽优先：结构宿主（host_surface）不得被背景槽（panel_surface→panel_frost）顶替，
+        // 否则 SplitContainer 自身与两个 SplitterPanel 会把整窗铺成同一块玻璃面（panelToPage → 1.0）。
+        var family = WinFormsControlFamilyMap.Resolve(control, descriptor.Type);
+        // B4-3：绘制通道目录分发已取消（合成归 Composer）；自绘外壳只按族策略判定。
+        var customShell = family is { Strategy: SurfaceStrategy.CustomPaint };
+        // 声明材质仅用于诊断/属性通道；绘制像素来自窗口帧快照。
+        var channel = ResolveChannel(control, descriptor, family);
+        var edgeMode = family?.EdgeMode ?? SurfaceEdgeMode.Material;
+
+        // 重挂唯一判据（key 由 NeedsAttach / Attach 共用，见 AttachKey）：owner-draw 的装配产物是绘制钩子，
+        // 键相等 ⇒ 不解析材质、不重挂、不重绘（含整窗合成的「无绘制」路径）。
+        // 属性通道的装配产物是控件属性（强调色随描述符 BackColor 变），调用即重放，不在此早退。
+        var key = KeyOf(control, descriptor, channel, edgeMode);
+        if (channel == SurfaceChannelKind.OwnerDraw && IsCurrent(control, key, channel)) return;
+
+        // 需要绘制材质 = owner-draw 通道，或自绘外壳族（族 draw 材质同时充当属性面底色）。
+        // 纯属性通道不解析、不产生 binding、不记缺口（属性面由投影器着色，与绘制材质无关）。
+        var needsDrawMaterial = channel == SurfaceChannelKind.OwnerDraw || customShell;
+        var material = ResolveDeclaredMaterial(control, descriptor, family, needsDrawMaterial);
+
+        // 文本/内容控件禁止不透明 owner-draw：Button/Label 在自身 OnPaint 末尾才触发 Paint 事件，
+        // 在事件里铺不透明面会把控件自己画的文字盖掉（实测按钮文字消失）。
+        // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
+        if (channel != SurfaceChannelKind.OwnerDraw)
+        {
+            if (customShell) PrepareCustomShell(control);
+            int? tint = null;
+            ResolvedMaterial? propertyMaterial;
+            if (family is { Strategy: SurfaceStrategy.PropertyFace or SurfaceStrategy.CustomPaint })
+            {
+                // B 类：族级 control_face（glass_fill）优先；不再因 FallbackUsed 换 GlobalProperty(row_surface)。
+                propertyMaterial = SkinMaterialCatalog.FamilyProperty(family.MaterialSlot)
+                                   ?? SelectPropertyMaterial(descriptor);
+                // 自绘外壳族：面材质取族 draw 材质（与材质声明同槽），文字仍由控件自绘。
+                if (customShell) propertyMaterial = material ?? propertyMaterial;
+                tint = SurfaceStyleBridge.TintFor(descriptor, family.StyleRole);
+                // C2：RequireGlassFace 族不得越过声明最低档。
+                // 一次判定产出两个事实（belowMinimum / glassSimulationLost），只落一条日志——
+                // 两个谓词在 MinimumStep=L2SolidFace 时等价，不能各判一次再靠去重表互相吞。
+                if (propertyMaterial is { } glassFace)
+                {
+                    LogFaceDegradation(control, family, glassFace);
+                }
+            }
+            else
+            {
+                // 未登记族保持旧路径（零回归）：降级才换全局实心材质。
+                propertyMaterial = SelectPropertyMaterial(descriptor);
+                if (propertyMaterial is { FallbackUsed.Length: > 0 } && SkinMaterialCatalog.GlobalProperty is { } propertyFallback)
+                {
+                    propertyMaterial = propertyFallback;
+                }
+            }
+
+            var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
+            Detach(control);
+            if (!themed)
+            {
+                FrontEndDrivenLog.Log("SkinDecorator_unsupported", new
+                {
+                    type = control.GetType().Name,
+                    material = propertyMaterial?.MaterialId,
+                    channel = WinFormsPropertyProjector.ChannelId,
+                });
+            }
+
+            StampAttached(control, key);
+            return;
+        }
+
+        // B4：owner-draw 容器不再要求绘制材质（像素由快照提供）；声明材质可为空。
+        var state = States.GetValue(control, static _ => new SkinState());
+        state.Descriptor = descriptor;
+        // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
+        state.EdgeMode = edgeMode;
+        if (state.EdgeMode == SurfaceEdgeMode.FrameHost && (material is null || SurfaceFrameHost.EdgeStrokeFor(material) is null))
+        {
+            FrontEndDrivenLog.Log("SkinDecorator_frame_host_unavailable", new
+            {
+                type = control.GetType().Name,
+                family = family?.TypeKey,
+                material = material?.MaterialId,
+                reason = "stroke-source-missing",
+            });
+        }
+
+        // 解析期问题可见化（回退/不支持/模拟；禁静默）。
+        if (descriptor.Issues is { Count: > 0 } issues)
+        {
+            FrontEndDrivenLog.Log("SkinDecorator_issues", new
+            {
+                type = control.GetType().Name,
+                material = material?.MaterialId,
+                issues = string.Join(";", issues.Take(4).Select(issue => issue.Code + ":" + issue.Detail)),
+            });
+        }
+
+        if (state.Session is null)
+        {
+            var host = new WinFormsSurfaceHost(control);
+            // B4：合成/采集/光采样全部归 Composer；会话只保留贴图入口。
+            state.Session = new SurfacePaintSession(
+                SurfaceAmbient.IdOf(control), host, log: WinFormsSurfacePorts.Log);
+            // 首挂：双缓冲失败只记账不抛（绘制仍正确，仅闪烁风险，禁静默）。
+            host.PrepareSurface();
+        }
+
+        // C1：自绘外壳族先去平台 3D 边（只影响外观，不接管内容绘制）。
+        if (customShell) PrepareCustomShell(control);
+        state.Session.Attach(material, state.EdgeMode);
+
+        // 整窗合成路径（构造期定值）：控件退化为命中区域——不自绘、不挂外阴影带，像素由合成层负责。
+        if (SurfaceRefreshHost.ComposedWindow(control.FindForm()))
+        {
+            EnterPaintFree(control, state);
+            WatchGeometry(control);
+            StampAttached(control, key);
+            SurfaceRefreshHost.MarkDirty(control, "theme");
+            return;
+        }
+
+        if (state.Handler is null)
+        {
+            var target = control;
+            state.Handler = (_, e) => PaintControl(target, state, e);
+            control.Paint += state.Handler;
+            control.Disposed += (_, _) => Detach(target);
+            SkinDiagnostics.RecordAttach(true);
+        }
+
+        // 外阴影溢出通道：控件客户区会裁掉负坐标阴影，外扩部分改由父画布落笔（挖掉控件矩形，不双画）。
+        EnsureShadowOverflow(control, state);
+
+        // 窗口级刷新：一次 tick 生产一帧；控件不再各建 Timer。
+        // 宿主已在方法入口通过 EnsureFor 启动（含延迟重试），此处只补一次脏标记。
+        SurfaceRefreshHost.MarkDirty(control, "theme");
+
+        WatchGeometry(control);
+        StampAttached(control, key);
+        control.Invalidate();
+    }
+
+
+    /// <summary>关闭 owner-draw 并卸除全部已挂绘制（开关关闭 ⇒ 回到纯属性着色，零残留）。</summary>
+    public static void Disable()
+    {
+        Enabled = false;
+        SurfaceAmbient.Reset();
+        // 关肤后属性通道归还声明侧：清空接管标记，否则声明颜色会被永久剥离（E2 豁免失效）。
+        PropertyOwned.Clear();
+        // 接管标记被清 ⇒ 已装配事实不再成立：幂等键必须一并作废，否则重新开肤时「键相同」会让属性面停在未着色态。
+        Attached.Clear();
+        // 先快照：Detach 会从 States 中移除条目，直接枚举会破坏表。
+        var attached = new List<Control>();
+        foreach (var pair in States) attached.Add(pair.Key);
+        foreach (var control in attached) Detach(control);
+    }
+
+    /// <summary>卸除绘制（控件复用/材质消失/开关关闭；幂等）。</summary>
+    public static void Detach(Control? control)
+    {
+        if (control is null || !States.TryGetValue(control, out var state)) return;
+        if (state.Handler is not null) control.Paint -= state.Handler;
+        state.Handler = null;
+        if (state.PaintFree)
+        {
+            // 归还平台绘制：离开合成路径后控件必须能自己画出内容（否则留白）。
+            state.PaintFree = false;
+            SkinDoubleBuffer.TryRestorePainting(control, out _);
+        }
+        ReleaseShadowOverflow(control, state);
+        state.Session?.Dispose();
+        state.Session = null;
+        SurfaceAmbient.Release(control);
+        States.Remove(control);
+        Attached.Remove(control);
+        SkinDiagnostics.RecordAttach(false);
+    }
+
+    /// <summary>
+    /// 外阴影溢出：控件自身的 WM_PAINT 按客户区裁剪，画到负坐标的外阴影必被切掉。
+    /// <para>做法 = 父画布补一笔：把子控件的背板位图按原坐标画到父级 <see cref="Graphics"/>，
+    /// 裁剪区取「外扩矩形 − 控件矩形」，只落外阴影带；控件矩形内仍由子控件自己画 ⇒ 不双画、不残影。</para>
+    /// </summary>
+    private static void EnsureShadowOverflow(Control control, SkinState state)
+    {
+        var parent = control.Parent;
+        if (parent is null)
+        {
+            ReleaseShadowOverflow(control, state);
+            return;
+        }
+
+        if (state.ShadowHost is not null && ReferenceEquals(state.ShadowHost, parent)) return;
+        ReleaseShadowOverflow(control, state);
+
+        if (!ShadowPasses.TryGetValue(parent, out var pass))
+        {
+            pass = new ShadowParentPass();
+            var host = parent;
+            pass.Handler = (_, e) => PaintChildShadowOverflow(host, e);
+            parent.Paint += pass.Handler;
+            parent.Disposed += (_, _) => UnhookShadowPass(host);
+            ShadowPasses.Add(parent, pass);
+        }
+
+        pass.Users++;
+        EventHandler invalidate = (_, _) => InvalidateShadowBand(control, state);
+        control.LocationChanged += invalidate;
+        control.SizeChanged += invalidate;
+        control.VisibleChanged += invalidate;
+        state.ShadowHost = parent;
+        state.ShadowInvalidate = invalidate;
+        InvalidateShadowBand(control, state);
+    }
+
+    /// <summary>断开某控件的外阴影溢出通道（幂等）；父级引用计数归零时摘掉父画布的 Paint 钩子。</summary>
+    private static void ReleaseShadowOverflow(Control control, SkinState state)
+    {
+        // 卸除前先显式擦掉旧带：摘掉订阅后没有人再为这条带负责（E-01）。
+        if (state.ShadowHost is { IsDisposed: false } lastHost && lastHost.IsHandleCreated)
+            InvalidateLastBand(state, lastHost);
+        else
+            state.LastBandPx = Rectangle.Empty;
+
+        if (state.ShadowInvalidate is not null)
+        {
+            control.LocationChanged -= state.ShadowInvalidate;
+            control.SizeChanged -= state.ShadowInvalidate;
+            control.VisibleChanged -= state.ShadowInvalidate;
+            state.ShadowInvalidate = null;
+        }
+
+        if (state.ShadowHost is null) return;
+        if (ShadowPasses.TryGetValue(state.ShadowHost, out var pass))
+        {
+            pass.Users--;
+            if (pass.Users <= 0) UnhookShadowPass(state.ShadowHost);
+        }
+
+        state.ShadowHost = null;
+    }
+
+    private static void UnhookShadowPass(Control parent)
+    {
+        if (!ShadowPasses.TryGetValue(parent, out var pass)) return;
+        if (pass.Handler is not null) parent.Paint -= pass.Handler;
+        pass.Handler = null;
+        ShadowPasses.Remove(parent);
+    }
+
+    /// <summary>
+    /// 按最新材质目录重挂全部已附加控件（装配/换档/画质应用后调用）。
+    /// <para>Install 只换目录；已挂控件仍持有旧材质的会话 ⇒ 不重挂就看不到新档位（切 show 后仍是 quiet）。</para>
+    /// </summary>
+    internal static void RefreshAttached()
+    {
+        // 一次显式重挂遍历 = 一个批次：进入前先收口上一批，结束时再收口本批（各一条汇总）。
+        FlushMaterialSummary();
+        var pending = new List<(Control Control, ISurfaceDescriptor Descriptor)>();
+        foreach (var pair in States)
+        {
+            if (pair.Key.IsDisposed || pair.Value.Descriptor is null) continue;
+            pending.Add((pair.Key, pair.Value.Descriptor!));
+        }
+
+        foreach (var (control, descriptor) in pending)
+        {
+            // 显式重挂入口：无条件作废幂等键（本入口的语义就是「不看键、重放一次」）。
+            Attached.Remove(control);
+            // 目录换代后允许重新落一条 miss（历史 miss 不顶替当前状态）。
+            MaterialMissLogged.Forget(control);
+            Attach(control, descriptor);
+        }
+
+        FlushMaterialSummary();
+    }
+
+    /// <summary>
+    /// 把本窗口已挂控件切换到「不绘制命中区」（整窗合成路径的进入动作；幂等）。
+    /// <para>控件可能早于宿主构造就已 Attach（那时还不知道呈现模型），因此必须有一次统一迁移，
+    /// 否则这些控件会继续自绘旧面并盖住合成层。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static void EnterComposedWindow(Form? form)
+    {
+        if (form is null) return;
+        foreach (var pair in States)
+        {
+            var control = pair.Key;
+            if (control.IsDisposed || !ReferenceEquals(control.FindForm(), form)) continue;
+            EnterPaintFree(control, pair.Value);
+        }
+    }
+
+    /// <summary>放弃自绘（摘绘制回调 + 摘外阴影带 + 置不擦底不自绘）。</summary>
+    private static void EnterPaintFree(Control control, SkinState state)
+    {
+        if (state.PaintFree) return;
+        state.PaintFree = true;
+        if (state.Handler is not null)
+        {
+            control.Paint -= state.Handler;
+            state.Handler = null;
+        }
+
+        ReleaseShadowOverflow(control, state);
+        if (!SkinDoubleBuffer.TryMakeNonPainting(control, out var reason))
+        {
+            FrontEndDrivenLog.Log("SkinDecorator_paint_free_unavailable", new
+            {
+                type = control.GetType().Name,
+                control = control.Name,
+                reason,
+            });
+        }
+
+        control.Invalidate();
+    }
+
+    /// <summary>C1：自绘外壳族的原生控件准备（去平台 3D 边；内容仍由控件自身绘制）。</summary>
+    private static void PrepareCustomShell(Control control)
+    {
+        switch (control)
+        {
+            case Button button:
+                button.FlatStyle = FlatStyle.Flat;
+                button.UseVisualStyleBackColor = false;
+                button.FlatAppearance.BorderSize = 0;
+                break;
+            case CheckBox checkBox:
+                checkBox.FlatStyle = FlatStyle.Flat;
+                checkBox.UseVisualStyleBackColor = false;
+                break;
+        }
+    }
+}

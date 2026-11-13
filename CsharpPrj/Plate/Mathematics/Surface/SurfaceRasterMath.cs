@@ -23,9 +23,9 @@ public static class SurfaceRasterMath
     public static int SpotMaskAlpha(double distance)
         => distance >= 1.0 ? 0 : (int)Math.Round(255 * (1 - distance) * (1 - distance));
 
-    /// <summary>模糊降采样因子（radius≤0 不在本函数口径内；18 ⇒ 4，约 4×4 降采样）。</summary>
+    /// <summary>模糊降采样因子 = 支撑半径（02 §3.6 判据 E）：核宽≈因子，18 ⇒ 18，16 与 19 必须输出不同。</summary>
     public static int BlurDownsampleFactor(int radius)
-        => Math.Max(2, radius / 4);
+        => Math.Max(2, radius);
 
     /// <summary>降采样后的边长（至少 1px）。</summary>
     public static int BlurDownsampleSize(int length, int factor)

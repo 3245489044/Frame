@@ -5,46 +5,12 @@ using System.Collections.Generic;
 using ECS.Core;
 using ECS.Components;
 using FrontEndDriven.ECS.Components;
+using Modules.Frameworks.LayoutKernel.Abstractions;
+using Modules.Frameworks.LayoutKernel.Geometry;
 using TConfig.ECS;
 using TConfig.ECS.Components;
 
 namespace FrontEndDriven.ControlRender.Layout;
-
-/// <summary>脏块（一次重排实际需要触及的实体集合 + 需要重算兄弟分配的父集合）。</summary>
-internal sealed class LayoutDirtyBlock
-{
-    internal static readonly LayoutDirtyBlock Empty =
-        new(string.Empty, Array.Empty<Entity>(), new HashSet<Entity>());
-
-    internal LayoutDirtyBlock(
-        string scope,
-        IReadOnlyList<Entity> entities,
-        HashSet<Entity> parents,
-        IReadOnlyDictionary<Entity, long>? inputHashes = null)
-    {
-        Scope = scope;
-        Entities = entities;
-        Parents = parents;
-        InputHashes = inputHashes;
-    }
-
-    internal string Scope { get; }
-
-    /// <summary>脏块内的布局候选（有序：索引枚举序，父先子后由收敛循环保证）。</summary>
-    internal IReadOnlyList<Entity> Entities { get; }
-
-    /// <summary>需要重算「比例 + 最小像素」分配的父实体集合（只含脏块相关父）。</summary>
-    internal HashSet<Entity> Parents { get; }
-
-    /// <summary>
-    /// 判定期已算出的声明输入指纹（实体 → hash），供结算成功时直接写入基准戳，
-    /// 不再在 WriteBasisStamp 里对同一实体二次计算（判据与写入共用同一来源）。
-    /// 仅含本次实际参与判定的实体；Pending 直通实体与扩展出的子孙无条目。
-    /// </summary>
-    internal IReadOnlyDictionary<Entity, long>? InputHashes { get; }
-
-    internal bool IsEmpty => Entities.Count == 0;
-}
 
 /// <summary>单次布局工作的度量（诊断/取证：脏块大小、趟数、枚举扫描量、是否收敛）。</summary>
 internal readonly record struct LayoutWorkStats(
@@ -72,134 +38,15 @@ internal readonly record struct LayoutProjectionStats(
 }
 
 /// <summary>
-/// 脏块判定唯一真源。
-/// <para>脏 = 无基准戳 ∨ 基准戳与当前解析基准不符 ∨ 声明输入指纹变化 ∨ 显式 Pending。</para>
-/// <para>扩展 = 脏实体 → 其子孙（父尺寸变化向下传导）+ 同父兄弟组（行带最小宽重分配横向传导）。
-/// 扩展后只保留本 scope 的布局候选，跨 scope 零误伤。</para>
+/// 声明输入指纹（失效定义的 FED 侧唯一实现）：比例/像素/分割比/意图/父实体/父级 Stack 规则/scope。
+/// <para>脏块构建与传播算法已上提内核 <c>Solving.LayoutDirtyTracker&lt;TNode&gt;</c>；
+/// 此处只保留「哪些 ECS 字段构成失效输入」这一结构事实，经 <see cref="ILayoutModel{TNode}.TryGetInputs"/> 的输入快照供内核调用。</para>
 /// </summary>
-internal sealed class LayoutDirtyTracker
+internal static class LayoutDirtyTracker
 {
     private const long FnvOffset = 1469598103934665603L;
     private const long FnvPrime = 1099511628211L;
 
-    private readonly EntityManager _entityManager;
-    private readonly LayoutCandidateIndex _index;
-    private readonly LayoutBasisReader _basis;
-
-    internal LayoutDirtyTracker(
-        EntityManager entityManager,
-        LayoutCandidateIndex index,
-        LayoutBasisReader basis)
-    {
-        _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
-        _index = index ?? throw new ArgumentNullException(nameof(index));
-        _basis = basis ?? throw new ArgumentNullException(nameof(basis));
-    }
-
-    internal LayoutDirtyBlock Build(string scope)
-    {
-        var candidates = _index.CandidatesInScope(scope);
-        if (candidates.Count == 0)
-            return LayoutDirtyBlock.Empty;
-
-        var visited = new HashSet<Entity>();
-        var stack = new Stack<Entity>();
-
-        var inputHashes = new Dictionary<Entity, long>();
-        foreach (var entity in candidates)
-        {
-            if (_entityManager.HasComponent<PendingLayoutComponent>(entity))
-            {
-                if (visited.Add(entity))
-                    stack.Push(entity);
-                continue;
-            }
-
-            // 指纹只算一次：判定用的是它，结算成功写基准戳也复用它（不再二次计算同一实体）。
-            long inputHash = ComputeInputHash(_entityManager, entity);
-            if (InputsChanged(entity, inputHash))
-            {
-                inputHashes[entity] = inputHash;
-                if (visited.Add(entity))
-                    stack.Push(entity);
-            }
-        }
-
-        if (stack.Count == 0)
-            return LayoutDirtyBlock.Empty;
-
-        // 脏块扩展：子孙（纵向）+ 同父兄弟组（横向），穿透非布局候选的中间节点。
-        while (stack.Count > 0)
-        {
-            var node = stack.Pop();
-
-            foreach (var child in _index.ChildrenOf(node))
-            {
-                if (visited.Add(child))
-                    stack.Push(child);
-            }
-
-            if (_entityManager.TryGetComponent<ParentEntityComponent>(node, out var parentComp)
-                && parentComp.ParentEntity.IsValid)
-            {
-                foreach (var sibling in _index.ChildrenOf(parentComp.ParentEntity))
-                {
-                    if (visited.Add(sibling))
-                        stack.Push(sibling);
-                }
-            }
-        }
-
-        var dirty = new List<Entity>();
-        foreach (var entity in candidates)
-        {
-            if (visited.Contains(entity))
-                dirty.Add(entity);
-        }
-
-        if (dirty.Count == 0)
-            return LayoutDirtyBlock.Empty;
-
-        var parents = new HashSet<Entity>();
-        foreach (var entity in dirty)
-        {
-            if (_index.ChildrenOf(entity).Count > 0)
-                parents.Add(entity);
-            if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentComp)
-                && parentComp.ParentEntity.IsValid)
-                parents.Add(parentComp.ParentEntity);
-        }
-
-        return new LayoutDirtyBlock(scope, dirty, parents, inputHashes);
-    }
-
-    private bool InputsChanged(Entity entity, long inputHash)
-    {
-        if (!_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var stamp))
-            return true;
-
-        if (stamp.InputHash != inputHash)
-            return true;
-
-        if (!_basis.TryGetParentContainerSize(entity,
-            out int parentLeft, out int parentTop, out int parentWidth, out int parentHeight))
-        {
-            return true;
-        }
-
-        if (stamp.ParentLeft != parentLeft
-            || stamp.ParentTop != parentTop
-            || stamp.ParentWidth != parentWidth
-            || stamp.ParentHeight != parentHeight)
-        {
-            return true;
-        }
-
-        return LayoutQuery.IsFixedPixels(_entityManager, entity)
-            && stamp.DeviceDpi != _basis.ResolveDeviceDpi(entity);
-    }
-
-    /// <summary>声明输入指纹（唯一实现）：比例/像素/分割比/意图/父实体/scope。</summary>
     internal static long ComputeInputHash(EntityManager entityManager, Entity entity)
     {
         unchecked
@@ -279,5 +126,150 @@ internal sealed class LayoutDirtyTracker
                 hash = (hash ^ c) * FnvPrime;
             return hash;
         }
+    }
+}
+
+/// <summary>
+/// ECS → 内核布局模型端口适配：成员集合来自 <see cref="LayoutCandidateIndex"/>，
+/// 输入快照（父基准 / DPI / 固有高 / 基准戳）来自 <see cref="LayoutBasisReader"/>，
+/// 声明输入指纹来自 <see cref="LayoutDirtyTracker.ComputeInputHash"/>。
+/// <para>映射必须无副作用（内核脏判定会重复调用）；平台读取只发生在本侧，内核只收值对象。</para>
+/// </summary>
+internal sealed class LayoutEntityModel : ILayoutModel<Entity>
+{
+    private readonly EntityManager _entityManager;
+    private readonly LayoutCandidateIndex _index;
+    private readonly LayoutBasisReader _basis;
+
+    internal LayoutEntityModel(EntityManager entityManager, LayoutCandidateIndex index, LayoutBasisReader basis)
+    {
+        _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
+        _index = index ?? throw new ArgumentNullException(nameof(index));
+        _basis = basis ?? throw new ArgumentNullException(nameof(basis));
+    }
+
+    public IReadOnlyList<Entity> CandidatesInScope(string scope) => _index.CandidatesInScope(scope);
+
+    public IReadOnlyList<Entity> ChildrenOf(Entity parent) => _index.ChildrenOf(parent);
+
+    public IReadOnlyList<Entity> SplittersInScope(string scope) => _index.SplittersInScope(scope);
+
+    public bool IsPending(Entity node) => _entityManager.HasComponent<PendingLayoutComponent>(node);
+
+    public bool TryGetParent(Entity node, out Entity parent)
+    {
+        if (_entityManager.TryGetComponent<ParentEntityComponent>(node, out var parentComp)
+            && parentComp.ParentEntity.IsValid)
+        {
+            parent = parentComp.ParentEntity;
+            return true;
+        }
+
+        parent = Entity.Invalid;
+        return false;
+    }
+
+    public bool TryGetInputs(Entity node, out LayoutInputs inputs)
+    {
+        inputs = default;
+
+        // 基准不可解析 = 无法比对 → 由内核按「脏」处理（与上提前口径一致）。
+        if (!_basis.TryGetParentContainerSize(node,
+            out var parentLeft, out var parentTop, out var parentWidth, out var parentHeight))
+        {
+            return false;
+        }
+
+        inputs = BuildInputs(node, parentLeft, parentTop, parentWidth, parentHeight);
+        return true;
+    }
+
+    /// <summary>
+    /// 用已解析的父基准组装输入快照（结算侧与判脏侧共用同一映射，避免两套「父矩形→输入」口径）。
+    /// <para>指纹在此只算一次：内核判定与结算成功写戳共用（经 <see cref="LayoutInputs.InputHash"/> 回传）。</para>
+    /// </summary>
+    internal LayoutInputs BuildInputs(
+        Entity node, int parentLeft, int parentTop, int parentWidth, int parentHeight,
+        LayoutBasisStamp? stamp = null)
+    {
+        int intrinsicHeightPx = _entityManager.TryGetComponent<LayoutIntrinsicHeightComponent>(node, out var intrinsic)
+            && intrinsic.HeightPx > 0
+                ? intrinsic.HeightPx
+                : 0;
+
+        return new LayoutInputs(
+            BuildConstraints(node),
+            new LayoutRect(parentLeft, parentTop, parentWidth, parentHeight),
+            _basis.ResolveDeviceDpi(node),
+            intrinsicHeightPx,
+            stamp ?? ReadStamp(node),
+            LayoutDirtyTracker.ComputeInputHash(_entityManager, node));
+    }
+
+    private LayoutBasisStamp ReadStamp(Entity node)
+        => _entityManager.TryGetComponent<LayoutBasisStampComponent>(node, out var existing)
+            ? new LayoutBasisStamp(
+                existing.ParentLeft, existing.ParentTop, existing.ParentWidth, existing.ParentHeight,
+                existing.DeviceDpi, existing.InputHash)
+            : LayoutBasisStamp.None;
+
+    private LayoutConstraints BuildConstraints(Entity node)
+    {
+        float left = 0, top = 0, width = 0, height = 0;
+        int minWidthDip = 0, minHeightDip = 0, shrinkPriority = 0;
+        if (_entityManager.TryGetComponent<ProportionalLayoutComponent>(node, out var prop))
+        {
+            left = prop.Left;
+            top = prop.Top;
+            width = prop.Width;
+            height = prop.Height;
+            minWidthDip = prop.MinWidthDip;
+            minHeightDip = prop.MinHeightDip;
+            shrinkPriority = prop.ShrinkPriority;
+        }
+
+        int pixelLeft = 0, pixelTop = 0, pixelWidth = 0, pixelHeight = 0;
+        bool isFixed = false, fixedIsPixelUnit = false;
+        if (_entityManager.TryGetComponent<PixelLayoutComponent>(node, out var pixel))
+        {
+            pixelLeft = pixel.Left;
+            pixelTop = pixel.Top;
+            pixelWidth = pixel.Width;
+            pixelHeight = pixel.Height;
+            isFixed = pixel.IsFixed;
+            fixedIsPixelUnit = pixel.Unit == 1;
+        }
+
+        var dock = DockMode.None;
+        bool nativeHandled = false;
+        if (!isFixed && _entityManager.TryGetComponent<LayoutIntentComponent>(node, out var intent))
+        {
+            dock = MapDock(intent.Dock);
+            // 非 Fill 的 dock 由原生排布接管，不参与像素结算（Fill 由内核按父内容区结算）。
+            nativeHandled = LayoutQuery.IsDockIntent(_entityManager, node) && dock != DockMode.Fill;
+        }
+
+        return new LayoutConstraints(
+            left, top, width, height,
+            minWidthDip, minHeightDip, shrinkPriority,
+            isFixed, fixedIsPixelUnit,
+            pixelLeft, pixelTop, pixelWidth, pixelHeight,
+            dock, nativeHandled);
+    }
+
+    private static DockMode MapDock(string? dock)
+    {
+        if (string.Equals(dock, "Fill", StringComparison.OrdinalIgnoreCase))
+            return DockMode.Fill;
+        if (string.Equals(dock, "Top", StringComparison.OrdinalIgnoreCase))
+            return DockMode.Top;
+        if (string.Equals(dock, "Bottom", StringComparison.OrdinalIgnoreCase))
+            return DockMode.Bottom;
+        if (string.Equals(dock, "Left", StringComparison.OrdinalIgnoreCase))
+            return DockMode.Left;
+        if (string.Equals(dock, "Right", StringComparison.OrdinalIgnoreCase))
+            return DockMode.Right;
+
+        return DockMode.None;
     }
 }

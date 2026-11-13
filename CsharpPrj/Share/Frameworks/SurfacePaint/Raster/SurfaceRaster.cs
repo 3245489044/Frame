@@ -81,7 +81,8 @@ public static class SurfaceRaster
             return copy;
         }
 
-        var factor = SurfaceRasterMath.BlurDownsampleFactor(radius); // 18 ⇒ 4（约 4×4 降采样）
+        // 权威: 支撑半径 = 降采样因子（02 §3.6 判据 E），唯一实现 SurfaceRasterMath.BlurDownsampleFactor。
+        var factor = SurfaceRasterMath.BlurDownsampleFactor(radius);
         var smallWidth = SurfaceRasterMath.BlurDownsampleSize(source.Width, factor);
         var smallHeight = SurfaceRasterMath.BlurDownsampleSize(source.Height, factor);
         var small = new Bitmap(smallWidth, smallHeight);
@@ -162,12 +163,20 @@ public static class SurfaceRaster
                 {
                     var offset = y * stride + x * 4;
                     var value = Marshal.ReadInt32(buffer, offset);
-                    var blue = value & 0xFF;
-                    var green = (value >> 8) & 0xFF;
-                    var red = (value >> 16) & 0xFF;
+                    var alpha = (value >> 24) & 0xFF;
+                    // 缓冲是预乘 PArgb（02 §3.5）：先还原直通色再移相，按原 α 重新预乘，禁强写 α=255。
+                    // 取整按四舍五入，α=255 时两个方向都精确（零误差），α<255 不丢原有 alpha。
+                    if (alpha == 0) continue;
+                    var blue = ((value & 0xFF) * 255 + alpha / 2) / alpha;
+                    var green = (((value >> 8) & 0xFF) * 255 + alpha / 2) / alpha;
+                    var red = (((value >> 16) & 0xFF) * 255 + alpha / 2) / alpha;
                     var (shiftR, shiftG, shiftB) =
                         MathematicalAlgorithms.Color.ColorScience.ShiftChroma(red, green, blue, hue);
-                    Marshal.WriteInt32(buffer, offset, (0xFF << 24) | (shiftR << 16) | (shiftG << 8) | shiftB);
+                    Marshal.WriteInt32(buffer, offset,
+                        (alpha << 24)
+                        | ((shiftR * alpha + 127) / 255) << 16
+                        | ((shiftG * alpha + 127) / 255) << 8
+                        | ((shiftB * alpha + 127) / 255));
                 }
             }
         }

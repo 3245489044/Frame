@@ -8,8 +8,8 @@ namespace MathematicalAlgorithms.Surface;
 /// <summary>浮点盒（设备像素或 DIP，由调用方口径决定）。</summary>
 public readonly record struct SurfaceBoxF(float X, float Y, float Width, float Height);
 
-/// <summary>阴影落笔盒 + 峰值 alpha。</summary>
-public readonly record struct SurfaceShadowGeometry(SurfaceBoxF Box, int Alpha);
+/// <summary>阴影落笔盒（浓度不在此给出：声明色 alpha 是唯一来源，02 §3.1）。</summary>
+public readonly record struct SurfaceShadowGeometry(SurfaceBoxF Box);
 
 /// <summary>内环落笔几何（外沿半径/内沿半径/环宽，均为设备像素）。</summary>
 public readonly record struct SurfaceInnerRingGeometry(
@@ -42,7 +42,7 @@ public static class SurfaceLayerMath
         offsetY = shadowDirY * magnitude;
     }
 
-    /// <summary>偏移/扩散 → 阴影落笔盒（宽高至少 1）+ alpha。</summary>
+    /// <summary>偏移/扩散 → 阴影落笔盒（宽高至少 1）。</summary>
     public static SurfaceShadowGeometry ShadowBox(
         float boundsX, float boundsY, float width, float height,
         float offsetX, float offsetY, float spread, float blur)
@@ -51,12 +51,7 @@ public static class SurfaceLayerMath
                 boundsX + offsetX - spread,
                 boundsY + offsetY - spread,
                 Math.Max(1f, width + spread * 2),
-                Math.Max(1f, height + spread * 2)),
-            ShadowAlpha(blur));
-
-    /// <summary>阴影 alpha（声明 blur 越大越深，封顶 120）。</summary>
-    public static int ShadowAlpha(float blur)
-        => Math.Min(120, 40 + RoundedNonNegative(blur) * 4);
+                Math.Max(1f, height + spread * 2)));
 
     /// <summary>阴影向外扩张量（设备像素）：扩散 + 模糊半径（模糊至少 1px，保证边缘能被摊开）。</summary>
     public static float ShadowPadding(float spread, float blur)
@@ -80,8 +75,7 @@ public static class SurfaceLayerMath
                 boundsX + offsetX - padding,
                 boundsY + offsetY - padding,
                 Math.Max(1f, width + padding * 2),
-                Math.Max(1f, height + padding * 2)),
-            ShadowAlpha(blur));
+                Math.Max(1f, height + padding * 2)));
     }
 
     /// <summary>四舍五入后的非负值（模糊半径/采样半径口径）。</summary>

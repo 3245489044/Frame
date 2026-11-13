@@ -41,12 +41,20 @@ public static class SurfacePaintPlan
             ordered.Add(spec);
         }
 
-        ordered.Sort(static (left, right) =>
+        // 权威: 全序 = (Phase, Z, 声明索引)。List.Sort 不稳定，同 (Phase,Z) 的先后必须由声明顺序决定，不由排序实现决定。
+        var keyed = new List<(ResolvedLayerSpec Spec, int Index)>(ordered.Count);
+        for (var i = 0; i < ordered.Count; i++) keyed.Add((ordered[i], i));
+        keyed.Sort(static (left, right) =>
         {
-            var phaseOrder = (int)left.Phase - (int)right.Phase;
-            return phaseOrder != 0 ? phaseOrder : left.Z - right.Z;
+            var phaseOrder = ((int)left.Spec.Phase).CompareTo((int)right.Spec.Phase);
+            if (phaseOrder != 0) return phaseOrder;
+            var zOrder = left.Spec.Z.CompareTo(right.Spec.Z);
+            return zOrder != 0 ? zOrder : left.Index.CompareTo(right.Index);
         });
-        return ordered;
+
+        var sorted = new List<ResolvedLayerSpec>(keyed.Count);
+        foreach (var entry in keyed) sorted.Add(entry.Spec);
+        return sorted;
     }
 
     /// <summary>有序指令表（阶段标签 + 层）；顺序即落笔顺序。</summary>

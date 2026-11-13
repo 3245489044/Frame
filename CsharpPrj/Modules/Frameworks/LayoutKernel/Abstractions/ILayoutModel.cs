@@ -21,15 +21,16 @@ public interface ILayoutModel<TNode>
     /// <summary>scope 内的分割容器。</summary>
     IReadOnlyList<TNode> SplittersInScope(string scope);
 
-    bool TryGetInputs(TNode node, out LayoutInputs inputs);
-
-    bool TryGetParent(TNode node, out TNode parent);
-
     /// <summary>是否有显式待算标记（结构变更等，无需比对基准戳）。</summary>
     bool IsPending(TNode node);
 
-    /// <summary>声明输入指纹（比例/像素/分割比/意图/父节点/scope）。</summary>
-    long ComputeInputHash(TNode node);
+    /// <summary>
+    /// 输入快照（含声明输入指纹 <see cref="LayoutInputs.InputHash"/>）：实现方在此一次性给出全部判定输入，
+    /// 内核据此判脏并把同一指纹回传给写戳方，避免对同一节点二次计算。
+    /// </summary>
+    bool TryGetInputs(TNode node, out LayoutInputs inputs);
+
+    bool TryGetParent(TNode node, out TNode parent);
 }
 
 /// <summary>结算结果写回端口：写回必须幂等（值未变零写入）。</summary>

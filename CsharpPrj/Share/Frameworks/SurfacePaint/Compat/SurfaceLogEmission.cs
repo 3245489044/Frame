@@ -1,5 +1,7 @@
 #nullable enable
 
+using System;
+
 namespace Share.SurfacePaint.Compat;
 
 /// <summary>
@@ -48,6 +50,15 @@ public static class SurfaceLogEmission
     /// <summary>表面降级日志的折叠窗口（<see cref="SurfaceDegradationLog"/>）。</summary>
     public const int DegradedMs = 5000;
 
+    /// <summary>「快照面缺失」报告的受控键（<c>SkinDecorator_skipped</c> 的发射闸）。</summary>
+    public const string SkippedReportKey = "SkinDecorator.skipped";
+
+    /// <summary>「快照面缺失」首段逐条落盘的条数（之后转入窗口限频）。</summary>
+    public const int SkippedReportBurst = 3;
+
+    /// <summary>「快照面缺失」首段之后的窗口（与原手写「每 5s 一条」一致）。</summary>
+    public const int SkippedReportMs = 5000;
+
     /// <summary>受控键：<c>{事实}|{主体}</c>；主体为空 ⇒ 全局桶（禁把时间戳/尺寸等易变值放进主体）。</summary>
     public static string Key(string messageId, string? subject)
         => string.IsNullOrEmpty(subject) ? messageId : messageId + "|" + subject;
@@ -59,4 +70,79 @@ public static class SurfaceLogEmission
     /// <summary>取走并清零该键窗口内被折叠的条数（用于「首见一条 + 折叠 N 条」）。</summary>
     public static long ConsumeSuppressed(string messageId, string? subject = null)
         => Common.Diagnostics.LogEmissionGate.ConsumeSuppressed(Key(messageId, subject));
+
+    /// <summary>取走指针成员合并的折叠数（事件合并的计数，随下一帧 timing 回填；调用点不再直接持有键）。</summary>
+    /// <param name="subject">窗口键（空 ⇒ 全局桶）。</param>
+    public static long ConsumePointerSuppressed(string? subject = null)
+        => ConsumeSuppressed(PointerCoalesceKey, subject);
+
+    /// <summary>
+    /// 声明式发射（**四步的唯一编排点**）：窗口判定 → 取走折叠数 → 折叠行 → 主行。
+    /// <para>调用点只给「怎么落盘」（两个委托），不再各自拼 <see cref="ShouldEmit"/> + <see cref="ConsumeSuppressed"/>
+    /// 的顺序——顺序写错会让折叠数丢失或重复回填（禁静默省略）。</para>
+    /// <para><paramref name="force"/>=true 表示该事实必须逐条可见（如采集封送超时放弃），但仍会取走折叠数并回填。</para>
+    /// </summary>
+    /// <param name="messageId">主行 msgId（同时是闸的受控键前缀）。</param>
+    /// <param name="windowMs">窗口毫秒（≤0 ⇒ 不限频）。</param>
+    /// <param name="subject">主体（窗口/控件键；空 ⇒ 全局桶）。</param>
+    /// <param name="force">true ⇒ 绕过窗口，本条必发。</param>
+    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed），仅在 suppressed &gt; 0 时调用。</param>
+    /// <param name="emitMain">主行落盘（suppressed），本条放行时调用一次。</param>
+    /// <returns>true ⇒ 本次主行已落盘；false ⇒ 被窗口抑制（调用方不得再记账为「已发射」）。</returns>
+    public static bool Emit(
+        string messageId,
+        int windowMs,
+        string? subject,
+        bool force,
+        Action<string, int, long> emitFold,
+        Action<long> emitMain)
+    {
+        if (!force && !ShouldEmit(messageId, windowMs, subject)) return false;
+
+        var suppressed = ConsumeSuppressed(messageId, subject);
+        if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        emitMain(suppressed);
+        return true;
+    }
+
+    /// <summary>
+    /// 「首 N 条逐条 + 之后每窗口一条」的发射判定：把原手写的 <c>_skippedEmitted &gt;= 3 &amp;&amp; now - last &lt; 5000</c>
+    /// 表达为**两个受控键**的组合，机制仍是 <see cref="Common.Diagnostics.LogEmissionGate"/>（无第二套限频实现）。
+    /// <para>首段键窗口取 <c>int.MaxValue</c>：永不重置 ⇒ 最多放行 N 条；之后由窗口键接管。</para>
+    /// </summary>
+    /// <param name="messageId">主行 msgId。</param>
+    /// <param name="burstCount">首段逐条条数（&lt;1 视为纯窗口限频）。</param>
+    /// <param name="windowMs">首段之后的窗口毫秒。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="suppressed">本条落盘时被抑制的累计条数（不含本条）；未放行 ⇒ 0。</param>
+    /// <returns>true ⇒ 本条应落盘。</returns>
+    public static bool ShouldEmitBurstThenWindow(
+        string messageId, int burstCount, int windowMs, string? subject, out long suppressed)
+    {
+        suppressed = 0;
+        if (burstCount <= 0)
+        {
+            if (!ShouldEmit(messageId, windowMs, subject)) return false;
+            suppressed = ConsumeSuppressed(messageId, subject);
+            return true;
+        }
+
+        var burstKey = Key(messageId + ".burst", subject);
+        if (Common.Diagnostics.LogEmissionGate.ShouldEmit(burstKey, int.MaxValue, burstCount))
+        {
+            suppressed = Common.Diagnostics.LogEmissionGate.ConsumeSuppressed(Key(messageId, subject));
+            return true;
+        }
+
+        if (!ShouldEmit(messageId, windowMs, subject)) return false;
+        suppressed = Common.Diagnostics.LogEmissionGate.ConsumeSuppressed(burstKey)
+                     + Common.Diagnostics.LogEmissionGate.ConsumeSuppressed(Key(messageId, subject));
+        return true;
+    }
+
+    /// <summary>「快照面缺失」报告闸（首 3 条逐条，之后每 5s 一条；键与窗口集中在上面三个常量）。</summary>
+    /// <param name="suppressed">本条落盘时被抑制的累计条数（不含本条）。</param>
+    /// <returns>true ⇒ 本条应落盘。</returns>
+    public static bool TryEmitSkippedReport(out long suppressed)
+        => ShouldEmitBurstThenWindow(SkippedReportKey, SkippedReportBurst, SkippedReportMs, null, out suppressed);
 }

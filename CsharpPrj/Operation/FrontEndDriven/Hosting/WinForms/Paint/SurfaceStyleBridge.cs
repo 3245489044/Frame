@@ -14,25 +14,17 @@ namespace FrontEndDriven.WinForms.Paint;
 /// </summary>
 public static class SurfaceStyleBridge
 {
-    /// <summary>accent 叠加强度（旧样式色只做提示，不覆盖玻璃面；非新色值）。</summary>
-    private const int AccentTintAlpha = 0x26;
-
-    /// <summary>样式色在表面体系中的角色（族声明是唯一真源；未登记 ⇒ 保留业务色）。</summary>
+    /// <summary>样式色在表面体系中的角色（薄转发：判定唯一实现在 <see cref="Share.SurfacePaint.Materials.SurfaceStyleRolePolicy"/>）。</summary>
     /// <param name="desc">控件描述符（族未传入时按 <see cref="ISurfaceDescriptor.Type"/> 回查登记表）。</param>
     /// <param name="family">已登记族（可空）。</param>
     public static SurfaceStyleRole RoleFor(ISurfaceDescriptor desc, SurfaceControlFamilySpec? family)
-        => (family ?? SurfaceControlFamilyRegistry.For(desc.Type))?.StyleRole ?? SurfaceStyleRole.DirectColor;
+        => Share.SurfacePaint.Materials.SurfaceStyleRolePolicy.RoleFor(desc.Type, family);
 
-    /// <summary>AccentTint 的 tint ARGB（其余角色 ⇒ null）。</summary>
+    /// <summary>AccentTint 的 tint ARGB（薄转发；判定唯一实现在材质层）。</summary>
     /// <param name="desc">控件描述符。</param>
     /// <param name="role">样式角色。</param>
     public static int? TintFor(ISurfaceDescriptor desc, SurfaceStyleRole role)
-    {
-        if (role != SurfaceStyleRole.AccentTint || desc.BackColor is not { Length: > 0 } text) return null;
-        if (!UiBackend.SurfaceColor.TryParseColor(text, out var argb)) return null;
-        if (((argb >> 24) & 0xFF) == 0) return null;
-        return (argb & 0x00FFFFFF) | (AccentTintAlpha << 24);
-    }
+        => Share.SurfacePaint.Materials.SurfaceStyleRolePolicy.TintFor(desc.BackColor, role);
 
     /// <summary>是否应剥离声明 <c>BackColor</c>（唯一写者归材质通道）。</summary>
     /// <param name="desc">控件描述符。</param>

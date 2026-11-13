@@ -389,8 +389,14 @@ public static class ExtensionGenerationFactory
 /// </summary>
 public sealed class ExtensionLoadContext : AssemblyLoadContext
 {
+    /// <summary>跨 ALC 共享契约程序集（Agent 就绪面 <c>AgentCapabilityState</c> 的宿主侧唯一副本）。</summary>
+    private const string SharedContractAssembly = "FileDriven.Abstractions";
+
     private readonly List<AssemblyDependencyResolver> _resolvers;
     private readonly List<string> _probeDirs;
+
+    /// <summary>共享契约签名探针状态（0=未探测, 1=已探测；每代仅探一次，不进热路径、不重复反射）。</summary>
+    private int _contractSurfaceProbed;
 
     /// <param name="depsJsonPaths">扩展 deps.json 清单集合。</param>
     /// <param name="name">ALC 名称（诊断用；默认 "ExtensionContext"，代数宿主按代数号命名）。</param>
@@ -472,6 +478,48 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
         return false;
     }
 
+    /// <summary>
+    /// 共享契约跨边界签名探针（<b>每代一次</b>，仅在扩展请求复用默认 ALC 的 <see cref="SharedContractAssembly"/> 时触发）。
+    /// <para>
+    /// 动机：共享契约程序集 <c>AssemblyVersion</c> 恒 1.0.0.0，CLR 无法区分新旧副本 ⇒ 扩展按新签名编译、
+    /// 宿主副本仍是旧签名时，调用点要到深处才以 <c>MissingMethodException</c> 爆出（真因被上层折叠）。
+    /// 此处按成员**存在性**（至少 <c>Ready</c> / <c>IsAvailable</c>）对账，失配即 fail-fast 并给出重编处置。
+    /// </para>
+    /// <para>成本：非共享契约程序集只做一次名称比较；命中后仅首代首次做一次反射（<see cref="_contractSurfaceProbed"/> 闸门）。</para>
+    /// </summary>
+    private void VerifySharedContractSurface(Assembly loaded)
+    {
+        if (!string.Equals(loaded.GetName().Name, SharedContractAssembly, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (Interlocked.Exchange(ref _contractSurfaceProbed, 1) != 0)
+            return;
+
+        var stateType = loaded.GetType("FileDriven.Abstractions.Ports.Agent.AgentCapabilityState", throwOnError: false);
+        var missing = new List<string>();
+        if (stateType is null)
+        {
+            missing.Add("FileDriven.Abstractions.Ports.Agent.AgentCapabilityState");
+        }
+        else
+        {
+            if (stateType.GetProperty("IsAvailable") is null)
+                missing.Add("AgentCapabilityState.IsAvailable");
+
+            // 契约已换签名（Ready(capabilities, phase, failedModules)）；旧副本只有 2 参 ⇒ 扩展调用必然 Method not found。
+            if (!stateType.GetMethods().Any(m => m.Name == "Ready" && m.GetParameters().Length == 3))
+                missing.Add("AgentCapabilityState.Ready(capabilities, phase, failedModules)");
+        }
+
+        if (missing.Count == 0)
+            return;
+
+        throw new FileLoadException(
+            $"[共享契约] '{SharedContractAssembly}' 的跨边界成员缺失（{string.Join("; ", missing)}）："
+            + "扩展程序集与宿主共享契约不同批（AssemblyVersion 恒 1.0.0.0，CLR 不区分版本）⇒ 跨 ALC 调用必然 MissingMethodException。 "
+            + @"处置：重编扩展（dotnet build Projects\PrjBridge\PrjBridge.sln）与宿主共享面（dotnet build Projects\FileDriven\FileDriven.sln）后重启。",
+            SharedContractAssembly);
+    }
+
     protected override Assembly? Load(AssemblyName assemblyName)
     {
         if (assemblyName.Name == null)
@@ -481,7 +529,10 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
         foreach (var loaded in AssemblyLoadContext.Default.Assemblies)
         {
             if (string.Equals(loaded.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                VerifySharedContractSurface(loaded);
                 return loaded;
+            }
         }
 
         // 反共享程序集双副本分裂（根治 Method not found / Entry point was not found）：
@@ -489,11 +540,10 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
         // 若此处按 deps.json 自装，宿主(默认 ALC)与 Agent(scoped ALC)各持一份 → 跨边界类型身份分裂 → 成员签名不相容。
         // 故：凡默认 ALC **可解析**（即 FileDriven 依赖链能装载的共享程序集）一律复用默认副本（单一身份）；
         // 仅 Agent-only / 扩展专属（默认解析不到）才落到本 scoped ALC 自装。
+        Assembly? byDefault = null;
         try
         {
-            var byDefault = AssemblyLoadContext.Default.LoadFromAssemblyName(assemblyName);
-            if (byDefault != null)
-                return byDefault;
+            byDefault = AssemblyLoadContext.Default.LoadFromAssemblyName(assemblyName);
         }
         catch (FileNotFoundException) { /* 默认 ALC 无法解析 = Agent-only/扩展专属，落入下方自装 */ }
         catch (BadImageFormatException) { /* 交由下方自装（按 deps.json 定位）兜底 */ }
@@ -501,6 +551,13 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
         // 原仅捕前两类会让异常从 ALC 装载路径（AssemblyResolve）冒泡；统一交下方自装兜底。
         catch (FileLoadException) { /* 交下方自装兜底 */ }
         catch (IOException) { /* 交下方自装兜底 */ }
+
+        // 探针在异常边界**之外**执行：契约失配必须冒泡为 fail-fast，不得被上方装载容错吞掉。
+        if (byDefault != null)
+        {
+            VerifySharedContractSurface(byDefault);
+            return byDefault;
+        }
 
         // ★ 共享边界程序集（宿主默认 ALC 与扩展 scoped ALC 的共用面）：唯一合法来源 = 宿主默认 ALC
         //   （权威目录 $(CsharpBuildOutputDir)，经 LauncherBootstrap 的 Default.Resolving 探针就地解析）。

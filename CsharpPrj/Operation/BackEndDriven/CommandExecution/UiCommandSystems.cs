@@ -345,8 +345,9 @@ public class AssertSystem : CommandSystemBase
 
     /// <summary>
     /// 通道断言（micro，结构判据）：该控件在其换肤通道下是否达成（属性通道已接管 / owner-draw 已挂材质）。
-    /// <para>语法：<c>assert skin-channel tierGroup</c>。与 <c>skin-pixels</c> 的分工：后者只判 owner-draw 的真实像素，
-    /// 对属性通道判 <c>skin.pixels-not-applicable</c>（不再返回 true 冒充通过）。</para>
+    /// <para>结构轴与像素轴分离：属性通道的 <c>NotApplicable</c>（不产出像素证据）按结构通过处理并标注
+    /// <c>verdict-scope=structural-only</c>，不压成失败；只有 propertyOwned=0 / 材质缺失 / 真正注册失败才判 Fail。</para>
+    /// <para>语法：<c>assert skin-channel tierGroup</c>。像素判据见 <c>skin-pixels</c>（只对 owner-draw 成立）。</para>
     /// </summary>
     private void AssertSkinChannel(Entity entity, CommandMetaComponent meta)
     {
@@ -365,14 +366,20 @@ public class AssertSystem : CommandSystemBase
             return;
         }
 
-        if (inspector.TryInspectChannel(controlName, out var evidence))
+        var verdict = inspector.TryInspectChannel(controlName, out var evidence);
+        switch (verdict)
         {
-            BackEndLog.Log("Command_Assert_SkinChannel", new { controlName, evidence });
-            SetSuccess(entity, evidence);
-            return;
-        }
+            // Pass = owner-draw 已挂材质；StructuralOnly = 属性通道已接管（像素判据不适用，不是失败）。
+            case SkinChannelVerdict.Pass:
+            case SkinChannelVerdict.StructuralOnly:
+                BackEndLog.Log("Command_Assert_SkinChannel", new { controlName, verdict = verdict.ToString(), evidence });
+                SetSuccess(entity, evidence);
+                return;
 
-        SetFailure(entity, $"assert-skin-channel: 控件 '{controlName}' 通道判据未通过 — {evidence}");
+            default:
+                SetFailure(entity, $"assert-skin-channel: 控件 '{controlName}' 通道判据未通过 — {evidence}");
+                return;
+        }
     }
 
     /// <summary>条件切分（运算符按长度降序匹配，避免 "&gt;=1" 被 "&gt;" 抢断）。</summary>

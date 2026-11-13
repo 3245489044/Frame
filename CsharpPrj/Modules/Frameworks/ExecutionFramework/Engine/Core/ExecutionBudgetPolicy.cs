@@ -84,7 +84,12 @@ public static class ExecutionBudgetPolicy
                 => new ExecutionBudgetResult<T>(ExecutionBudgetOutcome.Completed, run.Value, declared),
             BoundedRunOutcomeKind.TimedOut
                 => new ExecutionBudgetResult<T>(ExecutionBudgetOutcome.TimedOut, default, declared),
-            _ => new ExecutionBudgetResult<T>(ExecutionBudgetOutcome.OuterCanceled, default, declared)
+            BoundedRunOutcomeKind.OuterCanceled
+                => new ExecutionBudgetResult<T>(ExecutionBudgetOutcome.OuterCanceled, default, declared),
+            // 三态必须完备（BoundedRun 契约）：新增状态时这里要显式补分支，
+            // 不能用 `_ =>` 静默落成「外层取消」——那正是把本地超时写成外部终止的通道。
+            var unknown => throw new InvalidOperationException(
+                $"未知的 BoundedRunOutcomeKind: {unknown}（预算结局分类必须完备）")
         };
     }
 

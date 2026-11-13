@@ -22,14 +22,14 @@ public interface ISkinInspector
     string DescribeUnresolved();
 
     /// <summary>
-    /// 通道/达成判据（结构判据，micro）：该控件在其换肤通道下是否达成。
-    /// <para>与 <see cref="TryInspectPixels"/> 分离：像素判据只适用于 owner-draw；属性通道的"已接管"是结构事实，
-    /// 必须由本方法以 `assert skin-channel` 断言，禁再用像素断言返回 true 冒充通过。</para>
+    /// 通道/达成判据（结构判据，micro）：该控件在其换肤通道下是否达成（属性通道已接管 / owner-draw 已挂材质）。
+    /// <para>与 <see cref="TryInspectPixels"/> 分轴：像素判据只适用于 owner-draw；属性通道的"已接管"是结构事实，
+    /// 本方法返回 <see cref="SkinChannelVerdict.StructuralOnly"/> 并在证据里保留 <c>NotApplicable</c>。</para>
     /// </summary>
     /// <param name="controlName">目标控件名。</param>
-    /// <param name="evidence">单行证据（通道 + 判据码 + 计数）。</param>
-    /// <returns>是否达成。</returns>
-    bool TryInspectChannel(string controlName, out string evidence);
+    /// <param name="evidence">单行证据（通道 + 判据码 + 适用性 + verdict-scope）。</param>
+    /// <returns>结构裁决三态（<see cref="SkinChannelVerdict"/>）。</returns>
+    SkinChannelVerdict TryInspectChannel(string controlName, out string evidence);
 
     /// <summary>
     /// 像素判定：控件真实绘制结果 vs 未换肤基线（只读实测，无实现自绘期望）。
@@ -88,6 +88,21 @@ public interface ISkinInspector
     /// <param name="captureId">快照 id。</param>
     /// <param name="evidence">单行证据（失败含最偏离的采样点与色值）。</param>
     bool TryCompareRegion(string hostName, SkinRegionSpec region, SkinPixelCriteria criteria, string captureId, out string evidence);
+}
+
+/// <summary>
+/// <see cref="ISkinInspector.TryInspectChannel"/> 的三态结构裁决：把「不适用」与「真正失败」分开，禁把 <c>NotApplicable</c> 压成失败。
+/// </summary>
+public enum SkinChannelVerdict
+{
+    /// <summary>结构判据未达成或不可判定（propertyOwned=0 / 材质缺失 / 目录未就绪 / 通道不支持）。</summary>
+    Fail = 0,
+
+    /// <summary>结构已达成但该通道不产出像素证据（属性通道已接管）：像素判据不适用，不是失败。</summary>
+    StructuralOnly = 1,
+
+    /// <summary>结构已达成且像素判据适用（owner-draw 已挂材质）。</summary>
+    Pass = 2,
 }
 
 /// <summary>矩形（宿主客户区物理像素；<see cref="Width"/>/<see cref="Height"/> ≤ 0 表示由调用方解释为全区域）。</summary>

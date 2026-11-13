@@ -105,6 +105,14 @@ public sealed record SurfaceThemeGlassEvent(
 /// <param name="BlurSigmaPx">选层结论的模糊半径（必须与产物里的 <c>blur(Npx)</c> 逐字相等，否则即「第二真值」）。</param>
 /// <param name="BackdropRules">产物 CSS 里 <c>backdrop-filter</c> 的条数（0 = 像素上不可能有模糊，不读任何协商结论）。</param>
 /// <param name="CapabilitySource">能力来源（<c>carrier</c> / <c>builtin</c> / <c>builtin-channel-missing:&lt;channel&gt;</c>；缺键不得冒充「不支持」）。</param>
+/// <param name="EffectiveDeclaredTier">
+/// 能力门（参数级协商）钳制**后**的声明层级（词形；与 <paramref name="DeclaredTier"/> 并列即「协商前 → 协商后」可对照）。
+/// <para>选择事实，非像素事实：不得单独作为「已生效」的完成判据（<c>SEP.JudgmentCarrierStructural</c>）。</para>
+/// </param>
+/// <param name="Reason">
+/// 选层 <c>SurfaceGlassSpec.Clamp</c> 的原因码（空 = 未降级；<c>tier-clamped</c> / <c>blur-clamped</c> / <c>tier-unavailable:…</c> 等）。
+/// <para>与 <paramref name="EffectiveDeclaredTier"/> 合读即「T4 → T1（能力门：UnsupportedParams）→ T?（Clamp：Reason）」。选择事实，非像素事实。</para>
+/// </param>
 public sealed record SurfaceThemeGlassCapability(
     string DeclaredTier,
     string EffectiveTier,
@@ -114,7 +122,9 @@ public sealed record SurfaceThemeGlassCapability(
     bool BlurApplied = false,
     float BlurSigmaPx = 0f,
     int BackdropRules = 0,
-    string CapabilitySource = "");
+    string CapabilitySource = "",
+    string EffectiveDeclaredTier = "",
+    string Reason = "");
 
 /// <summary>跳过原因（受控词；不携带日志文案）。</summary>
 public readonly record struct SurfaceThemeGlassSkip(

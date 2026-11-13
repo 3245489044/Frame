@@ -186,12 +186,14 @@ public static partial class EngineSurfaceBridge
 
             // 体积带：与 items 同一帧序号；写不出来就整帧失败（禁把有体积的帧当无体积画）。
             var volumeShm = string.Empty;
+            var volumeError = string.Empty;
             ulong volumeBandToken = 0UL;
             if (request.Volumes is not null)
             {
-                volumeSection = AcquireVolumeSection(volumeCount);
+                volumeSection = AcquireVolumeSection(volumeCount, out volumeError);
                 if (volumeSection is null
-                    || !TryWriteVolumeBand(volumeSection, request.Volumes!, frameSequence, out volumeBandToken))
+                    || !TryWriteVolumeBand(
+                        volumeSection, request.Volumes!, frameSequence, out volumeBandToken, out volumeError))
                 {
                     if (volumeSection is not null)
                     {
@@ -200,7 +202,11 @@ public static partial class EngineSurfaceBridge
                     }
 
                     oneShotVolumes = WriteVolumeBandOneShot(
-                        request.Volumes!, frameSequence, out volumeShm, out volumeBandToken);
+                        request.Volumes!, frameSequence, out volumeShm, out volumeBandToken, out var oneShotError);
+                    if (oneShotVolumes is null && !string.IsNullOrEmpty(oneShotError))
+                    {
+                        volumeError = oneShotError;
+                    }
                 }
                 else
                 {
@@ -209,7 +215,8 @@ public static partial class EngineSurfaceBridge
 
                 if (string.IsNullOrEmpty(volumeShm))
                 {
-                    reason = "volume-band-unwritable";
+                    // 分类码 + 实际错误原样带出（禁压平成一句 unwritable）。
+                    reason = string.IsNullOrEmpty(volumeError) ? SurfaceVolumeBandCodes.Write : volumeError;
                     return null;
                 }
             }
@@ -573,10 +580,18 @@ public static partial class EngineSurfaceBridge
         public int Length;
     }
 
+    /// <summary>像素缓冲池的桶上界（有界：不随窗口尺寸/裁片集合增长）。</summary>
+    private const int BackdropBufferLimit = 8;
+
     private static readonly object _backdropCacheGate = new();
     private static readonly Dictionary<(long Version, int Width, int Height, int X, int Y), BackdropSection>
         _backdropSections = new();
-    private static readonly Dictionary<(int Width, int Height), byte[]> _backdropBuffers = new();
+    /// <summary>
+    /// 像素缓冲池：键 = 桶字节数（面积向上取 2 的幂 × 4B），不是精确 <c>(w,h)</c>。
+    /// <para>键取精确尺寸时，一帧 17 张卡的裁片尺寸各异 ⇒ 组数超界就整池清零 ⇒ 帧内命中率≈0，
+    /// 每卡都新分配一块（<c>allocKB</c> / <c>gc2</c> 的直接来源）。按面积分桶后，面积相近的裁片共用同一块缓冲。</para>
+    /// </summary>
+    private static readonly Dictionary<int, byte[]> _backdropBuffers = new();
     private static long _backdropBytes;
 
     // 低频汇总（修前/修后同一计数器对比）；窗口与执行体见 SurfaceLogEmission。
@@ -722,7 +737,7 @@ public static partial class EngineSurfaceBridge
                 Interlocked.Increment(ref _totalVersionMisses);
             }
 
-            var rgba = RentBackdropBuffer(width, height, length);
+            var rgba = RentBackdropBuffer(length);
             try
             {
                 fill(rgba);
@@ -808,16 +823,44 @@ public static partial class EngineSurfaceBridge
         return true;
     }
 
-    /// <summary>按 (w,h) 池化像素缓冲（上界 8 组；超界整池丢弃，避免随窗口尺寸增长）。</summary>
-    private static byte[] RentBackdropBuffer(int width, int height, int length)
+    /// <summary>
+    /// 按**面积分桶**池化像素缓冲（上界 8 个桶；超界只淘汰最大的一块，不整池清零）。
+    /// <para>桶 = 面积向上取 2 的幂，返回缓冲长度 ≥ <paramref name="length"/>。
+    /// 只要求「装得下」：写入侧（<c>ReadBitmapRgba</c> / <c>CopyToRgba</c> / <c>WriteArray(count: length)</c>）
+    /// 一律只碰前 <paramref name="length"/> 字节，多出来的尾部不会被读进命名段。</para>
+    /// <para>淘汰策略：旧实现「满 8 组整池清零」会让同帧后续卡重新分配（帧内命中率≈0，<c>allocKB</c>/<c>gc2</c> 的直接来源）；
+    /// 这里只丢最大的一块，小/中桶的工作集得以跨卡跨帧存活。</para>
+    /// </summary>
+    private static byte[] RentBackdropBuffer(int length)
     {
-        var key = (Width: width, Height: height);
-        if (_backdropBuffers.TryGetValue(key, out var buffer) && buffer.Length == length) return buffer;
+        var bucketLength = BackdropBufferBucket(length);
+        if (_backdropBuffers.TryGetValue(bucketLength, out var buffer)) return buffer;
 
-        if (_backdropBuffers.Count >= 8) _backdropBuffers.Clear();
-        buffer = new byte[length];
-        _backdropBuffers[key] = buffer;
+        if (_backdropBuffers.Count >= BackdropBufferLimit)
+        {
+            var largestKey = 0;
+            foreach (var pair in _backdropBuffers)
+            {
+                if (pair.Key > largestKey) largestKey = pair.Key;
+            }
+
+            if (largestKey > 0) _backdropBuffers.Remove(largestKey);
+        }
+
+        buffer = new byte[bucketLength];
+        _backdropBuffers[bucketLength] = buffer;
         return buffer;
+    }
+
+    /// <summary>桶字节数 = 面积向上取 2 的幂 × 每像素字节（最小 1 像素）；溢出 <see cref="int"/> ⇒ 原长度（一次性）。</summary>
+    private static int BackdropBufferBucket(int length)
+    {
+        var pixels = (long)length / UiBackend.SurfacePixelFormat.BytesPerPixel;
+        var bucketPixels = 1L;
+        while (bucketPixels < pixels) bucketPixels <<= 1;
+
+        var bucketLength = bucketPixels * UiBackend.SurfacePixelFormat.BytesPerPixel;
+        return bucketLength > int.MaxValue ? length : (int)bucketLength;
     }
 
     /// <summary>命名段创建/复用/搬运字节低频汇总（窗口见 <see cref="SurfaceLogEmission.TexturePublishMs"/>）。</summary>

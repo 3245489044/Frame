@@ -313,10 +313,22 @@ public static partial class SkinDecorator
     }
 
     /// <summary>
+    /// 上次已落盘汇总的内容键（<c>scope|total|resolved|byType|byMaterial</c>）：与本次逐字相同 ⇒ 本批不落盘，只计折叠。
+    /// <para>键取内容而非时间：同一棵确定性子树无变更时，每帧重算出的汇总是逐字段相同的；
+    /// 1 秒窗口挡不住它（两次采集本身就可能相隔数秒），只有「内容相同才折叠」才能消掉「同一条事实被当成两次观测」。</para>
+    /// </summary>
+    private static string? _lastMaterialSummaryKey;
+
+    /// <summary>内容键未变而被折叠的批次数（随下一条汇总回填 <c>folded</c>，禁静默省略）。</summary>
+    private static long _foldedMaterialSummaries;
+
+    /// <summary>
     /// 收口一次装饰遍历：把本批计数压成一条 Info（<c>SkinDecorator_material_summary</c>）。
     /// <para>空批不落盘（没有遍历 ⇒ 没有汇总，禁「无事件也报一条」）。</para>
+    /// <para><paramref name="scope"/> = 收口点（调用方方法名）：不同收口点的批次互不折叠，
+    /// 同一收口点产出的相同汇总只落盘一次。</para>
     /// </summary>
-    private static void FlushMaterialSummary()
+    private static void FlushMaterialSummary([CallerMemberName] string scope = "")
     {
         var batch = MaterialBatch;
         if (batch.ByType.Count == 0) return;
@@ -342,8 +354,20 @@ public static partial class SkinDecorator
         var total = applicable + notApplicable + pending + unresolved;
         batch.Reset();
 
+        // 折叠闸：汇总的每个字段都是这批遍历的确定函数 ⇒ 内容键相同即「没有新事实」。
+        var key = scope + "|" + total + "|" + resolved + "|" + byType + "|" + byMaterial;
+        if (string.Equals(key, _lastMaterialSummaryKey, StringComparison.Ordinal))
+        {
+            _foldedMaterialSummaries++;
+            return;
+        }
+        _lastMaterialSummaryKey = key;
+        var folded = _foldedMaterialSummaries;
+        _foldedMaterialSummaries = 0;
+
         FrontEndDrivenLog.Log("SkinDecorator_material_summary", new
         {
+            scope,
             total,
             applicable,
             notApplicable,
@@ -355,6 +379,7 @@ public static partial class SkinDecorator
             // 嵌套 n 层容器：backdropMaterials/backdropLayers 应恒为「只有卡面那层」的值（区域层 0 层）。
             backdropMaterials,
             backdropLayers,
+            folded,
         });
     }
 

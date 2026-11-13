@@ -124,5 +124,51 @@
             Evidence           = 'SurfaceAppearanceSwitch.cs:310 `new { profile, message = ex.Message }`。'
             Decided            = '2026-11-13'
         }
+        @{
+            MsgId              = 'frame.pipeline.timing'
+            RemovedPlaceholders = @('pointerPublishes', 'lateDelivered', 'lateDropped')
+            AddedPlaceholders   = @('produced', 'pointerPublishesDelta', 'lateDeliveredDelta', 'lateDroppedDelta')
+            NewTemplate        = '[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}'
+            Reason             = '① frame=0 是「本拍未完成合成」的哨兵而非帧号 0，改由显式 produced 承载；② 三个累计计数在空拍行与上一帧行逐字相同，被读成帧级事实，改为「距上一条已落盘行」的增量（改名 -Delta 以免同名字段跨版本两义）。'
+            Evidence           = 'SurfaceRefreshHost.cs:1352-1368 EmitCycleTiming 载荷；startup-trace-1627 L144/L146/L161 三行 pointerPublishes=11, lateDelivered=2 逐字相同（窗口累计），L128/L146/L161 frame=0 即未产帧。'
+            Decided            = '2026-11-13'
+        }
+        @{
+            MsgId              = 'frame.pipeline.compose.thread'
+            RemovedPlaceholders = @('composeMs')
+            AddedPlaceholders   = @()
+            NewTemplate        = '[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}'
+            Reason             = 'composeMs 与 frame.pipeline.timing 的 composeMs 是同一帧的同一个值（逐字相同），本键只保留线程身份，避免「两处独立测量」的错觉。'
+            Evidence           = 'SurfaceRefreshHost.cs:1462-1474 EmitComposeThreadEvidence 载荷仅 window/frame/uiThreadId/composeThreadId；startup-trace-1627 L124/L125 两行 composeMs 均为 2713.7。'
+            Decided            = '2026-11-13'
+        }
+        @{
+            MsgId              = 'SkinDecorator_material_summary'
+            RemovedPlaceholders = @()
+            AddedPlaceholders   = @('scope', 'folded')
+            NewTemplate        = '[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细；内容未变则折叠） — scope={scope}, total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}, byMaterial={byMaterial}, backdropMaterials={backdropMaterials}, backdropLayers={backdropLayers}, folded={folded}'
+            Reason             = '汇总缺折叠闸：同一棵确定性子树无变更时被重复遍历，产出逐字段相同的汇总（不是同一批重发）。新增 scope（收口点）与 folded（折叠数回填），键 = scope|total|resolved|byType|byMaterial。'
+            Evidence           = 'SkinDecorator.Material.cs FlushMaterialSummary；startup-trace-1627 L84(17.487) 与 L127(20.240) 字段逐个相同（total=16, applicable=10, notApplicable=6, byType=Button=5,EngineRenderControl=1,Label=6,Panel=4），两次采集相隔 2.75s，1s 窗口挡不住，故按键内容折叠。'
+            Decided            = '2026-11-13'
+        }
+        # ── 字段改名（原字段名承载错误语义）：只改字段名，事实与顺序不动 ──
+        @{
+            MsgId              = 'surface.frame.compose.segments'
+            RemovedPlaceholders = @('totalMs', 'cardsEngineMs')
+            AddedPlaceholders   = @('segmentsSumMs', 'cardsPrimaryMs')
+            NewTemplate        = '[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardsPrimaryMs={cardsPrimaryMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}'
+            Reason             = '两个字段名承载错误语义：totalMs 实为「本方法内部各分段之和」（计时起点在 Compose 内部，不含调用方开销），却与 frame.pipeline.timing 的 composeMs（包住整个 Compose 调用的墙钟）同名，同一帧差 10.36ms 无法归因 ⇒ 改名 segmentsSumMs；cardsEngineMs 实为 Pick(...) 选中的主后端产面耗时，backend=cpu 时它是 CPU 产面成本而不是引擎成本 ⇒ 改名 cardsPrimaryMs。'
+            Evidence           = 'SurfaceFrameComposer.cs Compose：segmentsMs = composeClock.Elapsed（起点在方法内）；cardsPrimaryMs 只在 backend.TryRender 一处累加，而 backend = Pick(...) 可为 Cpu。'
+            Decided            = '2026-11-13'
+        }
+        @{
+            MsgId              = 'surface.backdrop.layer.summary'
+            RemovedPlaceholders = @('unchanged')
+            AddedPlaceholders   = @('folded')
+            NewTemplate        = '[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}'
+            Reason             = 'unchanged 实为「被折叠进 summary 的卡数」：非异常卡无条件 +1，与像素是否变化无关 ⇒ 改名 folded；要判「下层是否真变」必须另看裁片签名，不得复用本字段。'
+            Evidence           = 'SurfaceFrameComposer.cs Compose：abnormal = cropDegraded is not null || face is null || (composite is not null && !putSucceeded)，其 else 分支执行 layerFolded++ 并写入本字段。'
+            Decided            = '2026-11-13'
+        }
     )
 }

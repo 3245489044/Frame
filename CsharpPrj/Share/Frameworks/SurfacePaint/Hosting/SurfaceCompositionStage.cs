@@ -90,14 +90,18 @@ public static class SurfaceWindowComposition
     public static long PoolMisses => System.Threading.Interlocked.Read(ref _poolMisses);
 
     /// <summary>
-    /// 把一帧合成到整窗目标（复用池化缓冲）：页场 → 深度序卡面 → 外阴影带，各落一次。
+    /// 把一帧合成到整窗目标（复用池化缓冲）：页底 → 页场 → 深度序卡面，各落一次。
     /// </summary>
     /// <param name="snapshot">窗口帧快照。</param>
     /// <param name="cards">载体侧合成输入（键与快照一致；可缺 = 该卡跳过）。</param>
     /// <param name="target">整窗目标（由 <see cref="Rent"/> 取得，绘制后归还 <see cref="Return"/>）。</param>
+    /// <param name="pageBase">页面底色（载体解析的不透明值，与 legacy 窗体底色同源）。
+    /// 页场是**叠加层**（后端以透明初值开始画）；未覆盖处必须由底色承接，否则透明像素经
+    /// <c>DrawImage</c> 上屏时 alpha 被丢弃、RGB=0 呈现为纯黑。</param>
     /// <returns>实际落笔的卡数。</returns>
     public static int Compose(
-        SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target)
+        SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
+        Color pageBase)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(cards);
@@ -108,7 +112,8 @@ public static class SurfaceWindowComposition
         using var graphics = Graphics.FromImage(target);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.CompositingMode = CompositingMode.SourceOver;
-        graphics.Clear(Color.Transparent);
+        // 底色是不透明事实：页场缺失/透明时露出的就是它（legacy 由窗体 BackColor 承接同一层）。
+        graphics.Clear(pageBase);
 
         // 页场整窗一次（不再按控件数切片重贴）。
         if (snapshot.PageField is { } pageField

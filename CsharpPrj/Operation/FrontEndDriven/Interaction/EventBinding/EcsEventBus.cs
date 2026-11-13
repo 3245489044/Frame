@@ -343,7 +343,7 @@ public sealed class EcsEventBus : IInteractionEventPort
             // 诊断：确认传给内核的预算（函数执行超时预算 = click 的 timeout 或默认值）。
             FrontEndDrivenLog.Log("EcsEventBus_Dispatch_start",
                 new { opId, controlName = evt.ControlName, eventName = evt.EventName,
-                      functionName = binding.FunctionName, budgetMs = budget, parameters });
+                      functionName = binding.FunctionName, budgetMs = budget });
 
             var result = await FunctionCallFacade.ExecuteAsync(request).ConfigureAwait(false);
 

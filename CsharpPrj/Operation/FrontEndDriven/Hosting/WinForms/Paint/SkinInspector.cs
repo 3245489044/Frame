@@ -79,34 +79,41 @@ public sealed class SkinInspector : ISkinInspector
     public string DescribeUnresolved() => SkinDiagnostics.DescribeUnresolved();
 
     /// <inheritdoc />
-    public bool TryInspectChannel(string controlName, out string evidence)
+    public SkinChannelVerdict TryInspectChannel(string controlName, out string evidence)
     {
         if (_controlFinder is null)
         {
             evidence = "IControlFinder 未注册（控件寻址不可用）";
-            return false;
+            return SkinChannelVerdict.Fail;
         }
 
         var control = _controlFinder.FindByName<Control>(controlName);
         if (control is null)
         {
             evidence = $"未找到控件 '{controlName}'";
-            return false;
+            return SkinChannelVerdict.Fail;
         }
 
         // 判据单源：通道 + 达成条件由 SkinDecorator.Judge 给出（禁在断言侧再组合白名单 + 材质）。
         var channel = SkinDecorator.ResolveChannel(control);
         var judgment = SkinDecorator.Judge(control);
         evidence = $"channel={channel} " + judgment.Describe();
-        // 属性通道永不判 Pass：NotApplicable 时必须把「这是结构事实、不是渲染结论」写进同一行，
-        // 否则命令层的「未通过」文案会被读成「渲染错了」。
+
+        // 结构轴与像素轴分离：属性通道的 NotApplicable = 已接管但不产出像素证据，不是失败。
         if (judgment.Applicability == JudgmentApplicability.NotApplicable)
         {
-            evidence += " verdict-scope=structural-only（属性通道不产出像素证据；"
-                        + "渲染正确性不可判定，需要像素导出 / 区域采样 / 期望色）";
+            if (channel == SurfaceChannelKind.Property && SkinDecorator.IsPropertyChannelOwned(control))
+            {
+                evidence += " verdict-scope=structural-only（属性通道已接管，像素判据不适用；"
+                            + "渲染正确性需像素导出 / 区域采样 / 期望色）";
+                return SkinChannelVerdict.StructuralOnly;
+            }
+
+            evidence += " 结构判据无事实支撑（NotApplicable 且属性通道未接管）";
+            return SkinChannelVerdict.Fail;
         }
 
-        return judgment.Released;
+        return judgment.Released ? SkinChannelVerdict.Pass : SkinChannelVerdict.Fail;
     }
 
     /// <inheritdoc />

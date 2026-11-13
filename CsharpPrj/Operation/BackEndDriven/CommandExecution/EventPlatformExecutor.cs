@@ -32,10 +32,13 @@ public static class EventPlatformExecutor
     /// <param name="functionName">要执行的函数名。</param>
     /// <param name="parameters">函数参数；null 视为无参数。</param>
     /// <param name="timeoutMs">显式预算（ms）；null 用 <see cref="DefaultTimeoutMs"/>。</param>
+    /// <param name="scope">命令活动渲染作用域（空 = 未声明）。命令层知道输出控件所属 scope 时必须传，
+    /// 否则 FunctionExecuted 事件带空 scope，重渲染桥只能走「重判/兜底/失败」三级，UI 不会反映命令结果。</param>
     public static EventPlatformInvocation Invoke(
         string functionName,
         Dictionary<string, object?>? parameters,
-        int? timeoutMs = null)
+        int? timeoutMs = null,
+        string scope = "")
     {
         var platform = AppServiceProvider.Resolve<IEventPlatform>();
         if (platform == null)
@@ -46,7 +49,7 @@ public static class EventPlatformExecutor
                 Error: "IEventPlatform 未注册到 AppServiceProvider");
         }
 
-        var result = platform.InvokeFunction(functionName, parameters, Source, timeoutMs ?? DefaultTimeoutMs);
+        var result = platform.InvokeFunction(functionName, parameters, Source, timeoutMs ?? DefaultTimeoutMs, scope);
         return new EventPlatformInvocation(result, Error: null);
     }
 
@@ -56,10 +59,12 @@ public static class EventPlatformExecutor
     /// <param name="functionName">要执行的函数名。</param>
     /// <param name="parameters">函数参数；null 视为无参数。</param>
     /// <param name="timeoutMs">显式预算（ms）；null 用 <see cref="DefaultTimeoutMs"/>。</param>
+    /// <param name="scope">命令活动渲染作用域（空 = 未声明），语义同 <see cref="Invoke"/>。</param>
     public static async Task<EventPlatformInvocation> InvokeAsync(
         string functionName,
         Dictionary<string, object?>? parameters,
-        int? timeoutMs = null)
+        int? timeoutMs = null,
+        string scope = "")
     {
         var platform = AppServiceProvider.Resolve<IEventPlatform>();
         if (platform == null)
@@ -70,7 +75,7 @@ public static class EventPlatformExecutor
                 Error: "IEventPlatform 未注册到 AppServiceProvider");
         }
 
-        var result = await platform.InvokeFunctionAsync(functionName, parameters, Source, timeoutMs ?? DefaultTimeoutMs)
+        var result = await platform.InvokeFunctionAsync(functionName, parameters, Source, timeoutMs ?? DefaultTimeoutMs, scope)
             .ConfigureAwait(false);
         return new EventPlatformInvocation(result, Error: null);
     }

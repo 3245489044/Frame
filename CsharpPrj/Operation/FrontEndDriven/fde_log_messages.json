@@ -118,7 +118,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_material_summary": {
-      "template": "[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细） — total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}",
+      "template": "[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细；内容未变则折叠） — scope={scope}, total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}, byMaterial={byMaterial}, backdropMaterials={backdropMaterials}, backdropLayers={backdropLayers}, folded={folded}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -353,7 +353,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "VisibilityContract_self_heal_requested": {
-      "template": "可见性契约违规已入队自愈重渲染（2s 节流窗） — scope={scope}, healViolated={healViolated}",
+      "template": "可见性契约违规已入队自愈重渲染（2s 节流窗） — scope={scope}, violated={violated}, stillViolated={stillViolated}, healableViolated={healableViolated}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage"
     },
@@ -944,7 +944,7 @@
       "category": "Layout"
     },
     "VisibilityContract_summary_violated": {
-      "template": "可见性契约汇总（违规） — scope={scope}, checkedCount={checkedCount}, violated={violated}, healViolated={healViolated}, structuralViolated={structuralViolated}",
+      "template": "可见性契约汇总（违规） — scope={scope}, checkedCount={checkedCount}, violated={violated}, stillViolated={stillViolated}, cleared={cleared}, structuralViolated={structuralViolated}",
       "level": "Warning",
       "category": "Layout"
     },
@@ -954,7 +954,7 @@
       "category": "Layout"
     },
     "VisibilityContract_ok": {
-      "template": "可见性契约通过 — scope={scope}, checkedCount={checkedCount}",
+      "template": "可见性契约通过 — scope={scope}, checkedCount={checkedCount}, cleared={cleared}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage"
     },
@@ -1029,7 +1029,7 @@
       "category": "FrontEndDriven.Lifecycle"
     },
     "surface.capture.marshal": {
-      "template": "[表面] 采集封送 — window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, waitMs={waitMs}",
+      "template": "[表面] 采集封送 — window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, waitMs={waitMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
@@ -1044,7 +1044,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.backdrop.layer.summary": {
-      "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, unchanged={unchanged}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
+      "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1059,12 +1059,12 @@
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.timing": {
-      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}, emptySuppressed={emptySuppressed}",
+      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.compose.thread": {
-      "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}, composeMs={composeMs}",
+      "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
@@ -1084,7 +1084,7 @@
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.compose.segments": {
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardsPrimaryMs={cardsPrimaryMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
@@ -1134,7 +1134,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.light.pump_started": {
-      "template": "[表面] 光泵启动 — uiThread={uiThread}, messageLoop={messageLoop}, intervalMs={intervalMs}",
+      "template": "[表面] 光泵启动 — started={started}, intervalMs={intervalMs}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1259,7 +1259,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "SkinAppearance_PointerLight": {
-      "template": "[皮肤] 指针光装配 — weight={weight}, sigma={sigma}, specBoost={specBoost}, htmlLocal={htmlLocal}",
+      "template": "[皮肤] 指针光装配 — enabled={enabled}, weight={weight}, sigma={sigma}, specBoost={specBoost}, htmlLocal={htmlLocal}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1284,8 +1284,8 @@
       "category": "FrontEndDriven.Interaction"
     },
     "FunctionExecutedRender_scope_unresolved": {
-      "template": "[重渲染] 触发 scope 未解析（空 scope 不再无因全量）— scope={scope}, reason={reason}, source={source}",
-      "level": "Info",
+      "template": "[重渲染] 函数声明不触发重渲染（RenderingAffinity=None，设计内非缺参）— scope={scope}, reason={reason}, source={source}, affinity={affinity}",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
     "FunctionExecutedRender_scope_compensated": {

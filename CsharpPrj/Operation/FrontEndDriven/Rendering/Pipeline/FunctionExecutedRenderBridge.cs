@@ -235,15 +235,19 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     // None 表示该函数不触发 UI 渲染（契约见 RenderingAffinity），补偿它属于无因重绘。
                     if (pending.Affinity != RenderingAffinity.ReRenderScope)
                     {
+                        // 设计内不渲染（RenderingAffinity=None）：空 scope 是预期，不是缺参。
+                        // 保留原 msgId 但降为 Debug（见模板），并带上 affinity 让"为什么不需要 scope"可读。
                         var noneGateKey = "fde:FunctionExecutedRender_scope_unresolved";
                         if (LogEmissionGate.ShouldEmit(noneGateKey, 5000))
                         {
                             var noneSource = source;
+                            var noneAffinity = pending.Affinity.ToString();
                             FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
                             {
                                 scope = key,
                                 reason = WorkReasonCode.ScopeUnresolved.ToCode(),
                                 source = noneSource,
+                                affinity = noneAffinity,
                             });
                         }
 
@@ -284,18 +288,8 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     }
 
                     // ③显式失败：重判与兜底额度都不可用 ⇒ 上报失败（不再有「静默跳过」这条路径）。
-                    var unresolvedGateKey = "fde:FunctionExecutedRender_scope_unresolved";
-                    if (LogEmissionGate.ShouldEmit(unresolvedGateKey, 5000))
-                    {
-                        var unresolvedSource = source;
-                        FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
-                        {
-                            scope = key,
-                            reason = WorkReasonCode.ScopeUnresolved.ToCode(),
-                            source = unresolvedSource,
-                        });
-                    }
-
+                    // 与分支①分出口：真失败只落 compensation_failed（Warning），不再复用 scope_unresolved
+                    //（后者已降 Debug，只表示"设计内不需要渲染"）。两者共用出口会让 5s 闸窗把真失败折叠掉。
                     var failedGateKey = "fde:FunctionExecutedRender_scope_compensation_failed";
                     if (LogEmissionGate.ShouldEmit(failedGateKey, 5000))
                     {

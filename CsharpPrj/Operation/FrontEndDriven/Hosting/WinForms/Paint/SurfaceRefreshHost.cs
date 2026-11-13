@@ -210,6 +210,12 @@ internal sealed class SurfaceRefreshHost
     /// <summary>事件驱动踢拍次数（A2 诊断：静止后不再增长）。</summary>
     internal static long PointerKickCount => System.Threading.Interlocked.Read(ref _pointerKicks);
 
+    /// <summary>
+    /// 指针命中 0 卡、按设计跳过整帧标脏的次数（与 <see cref="PointerKickCount"/> 分开记账）：
+    /// 读者据此区分「命中 0 卡按设计跳过」与「踢拍丢了」（publish 在涨而 kick/skip 都不涨 = 丢了）。
+    /// </summary>
+    internal static long PointerSkipCount => System.Threading.Interlocked.Read(ref _pointerSkips);
+
     /// <summary>被交付代际门拒绝的旧帧数（诊断：应恒为 0 或极小；持续增长 ⇒ 车道内并发交付失控）。</summary>
     internal static long DeliverySupersededCount => System.Threading.Interlocked.Read(ref _deliverySuperseded);
 
@@ -284,6 +290,9 @@ internal sealed class SurfaceRefreshHost
     /// 载体侧明细（唯一健康快照 <see cref="SurfaceFrameHealth.Snapshot"/> 的贡献者）：采集/交付/指针判据计数。
     /// <para>crit:micro —— 全是 micro 统计，只用于诊断读数，不得作为「渲染正确 / 帧可用」的放行依据
     /// （<c>AX.MacroMicroSeparation</c>）。</para>
+    /// <para>claim-scope（每个字段各自能证明什么，见同名字典 <c>claimScope</c>）：
+    /// <c>接线</c> = 只证明回调/端口已挂上，不证明跑过；<c>实跑</c> = 证明本进程确实执行并计数；
+    /// <c>正交事实</c> = 与渲染正确性无关的独立事实（身份/装配结果），不得当效果判据。</para>
     /// </summary>
     internal static IReadOnlyDictionary<string, object?> HealthDetail()
         => new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -300,6 +309,23 @@ internal sealed class SurfaceRefreshHost
             ["captureComputedControlCount"] = CaptureComputedControlCount,
             ["pointerPublishCount"] = PointerPublishCount,
             ["pointerKickCount"] = PointerKickCount,
+            // 指针跳过账：publish 增长而 kick 不增长时，本数区分「命中 0 卡按设计跳过」与「踢拍丢了」。
+            ["pointerSkipCount"] = PointerSkipCount,
+            // 逐字段 claim-scope（与上方键同名同序）：只把声明力写清，不改变任何计数口径。
+            ["claimScope"] = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["sourcesInjected"] = "接线",
+                ["volumeIdentityOutcome"] = "正交事实",
+                ["volumeIdentityDetail"] = "正交事实",
+                ["captureCount"] = "实跑",
+                ["captureMarshalCount"] = "实跑",
+                ["captureSkipCount"] = "实跑",
+                ["captureDirtyControlCount"] = "实跑",
+                ["captureComputedControlCount"] = "实跑",
+                ["pointerPublishCount"] = "实跑",
+                ["pointerKickCount"] = "实跑",
+                ["pointerSkipCount"] = "实跑",
+            },
         };
 
     private SurfaceRefreshHost(Form form)
@@ -891,6 +917,12 @@ internal sealed class SurfaceRefreshHost
         _uiThreadId = orchestrationUiThreadId > 0
             ? orchestrationUiThreadId
             : System.Environment.CurrentManagedThreadId;
+
+        // 增量基线随窗口建立：PointerPublishCount 是进程级累加，若基线留 0，新窗口首帧会把上一窗口的
+        // 全部发布量记成本帧增量。renderer 是逐宿主实例，其余两个基线取它的初值（通常为 0）。
+        _lastEmittedPointerPublishes = PointerPublishCount;
+        _lastEmittedLateDelivered = _renderer.LateDelivered;
+        _lastEmittedLateDropped = _renderer.LateDroppedByCap;
     }
 
     private int _lastPointerHitCards = -1;
@@ -898,6 +930,12 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>本拍交付耗时（毫秒）；**-1 = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。</summary>
     private double _lastDeliverMs = -1;
+
+    // 逐帧增量基线：上一次**已落盘** timing 行时的累计值。累计值若直接进逐帧行，空拍行会与上一帧行
+    // 数值逐字相同（读成「本帧也发布了 11 次指针」）；故载荷只报「距上一条已落盘行」的增量。
+    private long _lastEmittedPointerPublishes;
+    private long _lastEmittedLateDelivered;
+    private long _lastEmittedLateDropped;
 
     /// <summary>UI 线程真实 id（Attach 时在 UI 线程捕获；组合根已装配时取其记录值）。</summary>
     private int _uiThreadId;
@@ -1284,7 +1322,10 @@ internal sealed class SurfaceRefreshHost
         // P15：空拍（无代际、无合成、无卡）不逐拍落盘——它既没有分段也没有产出，逐拍一条只是噪声；
         // 并入窗口（窗口常量/执行体统一在 SurfaceLogEmission → LogEmissionGate）。有产出的帧仍逐帧一条。
         // 被折叠的条数随下一条（空或非空）回填：「没有发生」与「发生了但被折叠」仍可区分（禁静默省略）。
-        var empty = renderer.LastGeneration == 0 && renderer.LastComposeMs <= 0 && renderer.LastCards == 0;
+        // produced 是本拍是否产帧的**显式**判据：frame 取 LastGeneration，0 只表示「本拍未完成合成」，
+        // 它不是帧号 0（帧号从 1 起）；分开写之后 frame=0 不再需要读者靠哨兵约定反推。
+        var produced = renderer.LastGeneration > 0;
+        var empty = !produced && renderer.LastComposeMs <= 0 && renderer.LastCards == 0;
         if (!SurfaceLogEmission.Emit(
                 SurfaceLogEmission.FrameTimingKey,
                 SurfaceLogEmission.FrameTimingMs,
@@ -1304,13 +1345,15 @@ internal sealed class SurfaceRefreshHost
                             pointerSuppressed);
                     }
 
-                    // lateDelivered / lateDropped 是方案 A 的两个证据计数（累计值）：前者持续增长 = 慢速下仍在出帧；
-                    // 后者 = 落后边界真的被触发过。注意：载荷对象内**不写注释**——检查 7 按「逗号后紧跟标识符」
-                    // 取字段，注释行会把紧随其后的字段（此处是 lateDelivered）整条漏掉，从而误报「占位符未提供」。
+                    // pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta 是**距上一条已落盘行**的增量
+                    // （-Delta 不只是命名：累计值放进逐帧行时，空拍行会与上一帧行逐字相同，读成「本帧事实」）。
+                    // 注意：载荷对象内**不写注释**——检查 7 按「逗号后紧跟标识符」
+                    // 取字段，注释行会把紧随其后的字段整条漏掉，从而误报「占位符未提供」。
                     FrontEndDrivenLog.Log("frame.pipeline.timing", new
                     {
                         window = _windowId,
                         frame = renderer.LastGeneration,
+                        produced = produced,
                         trigger,
                         gatherMs = Math.Round(renderer.LastGatherMs, 2),
                         composeMs = Math.Round(renderer.LastComposeMs, 2),
@@ -1318,15 +1361,27 @@ internal sealed class SurfaceRefreshHost
                         deliverMs = Math.Round(_lastDeliverMs, 2),
                         cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
                         cards = renderer.LastCards,
-                        pointerPublishes = PointerPublishCount,
-                        lateDelivered = renderer.LateDelivered,
-                        lateDropped = renderer.LateDroppedByCap,
+                        pointerPublishesDelta = TakeDelta(PointerPublishCount, ref _lastEmittedPointerPublishes),
+                        lateDeliveredDelta = TakeDelta(renderer.LateDelivered, ref _lastEmittedLateDelivered),
+                        lateDroppedDelta = TakeDelta(renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
                         emptySuppressed,
                     });
                 }))
         {
             return;
         }
+    }
+
+    /// <summary>
+    /// 把累计计数换算成「距上一条已落盘行」的增量，并原位推进基线（只在真正落盘时调用）。
+    /// <para>计数被清零（<see cref="ResetCaptureCounters"/> 类入口或宿主重建）时以当前值为增量，不得输出负值。</para>
+    /// </summary>
+    private static long TakeDelta(long current, ref long last)
+    {
+        var delta = current - last;
+        if (delta < 0) delta = current;
+        last = current;
+        return delta;
     }
 
     /// <summary>折叠行（唯一落盘点）：<c>surface.log.suppressed</c> 的字段与模板保持不变，只由闸回填。</summary>
@@ -1387,6 +1442,8 @@ internal sealed class SurfaceRefreshHost
     /// 「合成是否已离开 UI 线程」的证据行（msgId <c>frame.pipeline.compose.thread</c>）：窗口最多一条。
     /// <para>取 <see cref="SurfaceFrameRefreshRenderer.LastComposeThreadId"/>—— 它在 Compose 工作体内部取，
     /// 因此 <c>composeThreadId == uiThreadId</c> 即「合成事实仍在 UI 线程」（组合根未装配/车道 inline 的直接判据）。</para>
+    /// <para>本行只保留线程身份：同一帧的合成耗时已由 <c>frame.pipeline.timing</c> 的 composeMs 承载，
+    /// 两处写同一个值（逐字相同）只会制造「两个独立测量」的错觉。</para>
     /// </summary>
     private void EmitComposeThreadEvidence()
     {
@@ -1401,7 +1458,6 @@ internal sealed class SurfaceRefreshHost
         var frame = _renderer.LastGeneration;
         var uiThreadId = _uiThreadId;
         var composeThreadId = lastThreadId;
-        var composeMs = Math.Round(lastComposeMs, 2);
 
         SurfaceLogEmission.Emit(
             SurfaceLogEmission.ComposeThreadKey,
@@ -1415,7 +1471,6 @@ internal sealed class SurfaceRefreshHost
                 frame,
                 uiThreadId,
                 composeThreadId,
-                composeMs,
             }));
     }
 

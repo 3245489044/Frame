@@ -129,11 +129,11 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishes={pointerPublishes}, lateDelivered={lateDelivered}, lateDropped={lateDropped}, emptySuppressed={emptySuppressed}",
-      "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "emptySuppressed", "frame", "gatherMs", "lateDelivered", "lateDropped", "pointerPublishes", "trigger", "window"],
+      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
+      "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "emptySuppressed", "frame", "gatherMs", "lateDeliveredDelta", "lateDroppedDelta", "pointerPublishesDelta", "produced", "trigger", "window"],
       "triggers": ["SurfaceRefreshHost.EmitCycleTiming（有产出的帧逐帧 1 条；空拍按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "判读口径（产品线改完代码后的实际语义）：① composeMs = **该行所属快照的合成耗时**，不是这一拍的耗时；未发生新合成的拍会显示上一成功合成的耗时，不是 0。② 判别法：frame 取 LastGeneration，**连续多拍 frame 不变即表示这几拍没有新合成**；要判断「本拍是否真合成」看 frame 是否推进，不看 composeMs。成因：产品线把 composeThreadId / composeMs / frame 三项收进同一次成功合成后一起发布（修掉跨拍错配 —— 之前线程 id 在工作体首行写、合成抛异常也更新，而耗时和代次来自上一拍；composeThreadId 已迁至独立键 frame.pipeline.compose.thread），代价是未合成拍的 composeMs 从「近乎 0 的假值」变成「上一拍的真实值」，即一种误读换成另一种误读；加字段会撞 L2，故不加，用 frame 单调性判别。③ deliverMs = 本拍交付耗时；**-1 = 本拍无交付**（0 是合法交付耗时，2026-11-13 起不再用 0 冒充「未交付」）。"
+      "note": "判读口径（产品线改完代码后的实际语义）：① produced = 本拍是否产帧（= LastGeneration>0）。frame 取 LastGeneration，**0 只表示本拍未完成合成，不是帧号 0**（帧号从 1 起）；分开写之后不再需要读者靠「frame 是否推进」反推本拍有无合成。② composeMs = 该行所属快照的合成耗时；PushOnce 每拍把 renderer 的分段量复位，未合成拍为 0（2026-11-13 复核：旧注「未合成拍显示上一拍耗时」与 SurfaceFrameRefreshRenderer 的每拍复位不一致）。③ deliverMs = 本拍交付耗时；**-1 = 本拍无交付**（0 是合法交付耗时）。④ pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta = **距上一条已落盘 timing 行**的增量（不是累计值）：累计值放进逐帧行时，空拍行会与上一帧行数值逐字相同，被读成「本帧事实」；空拍被窗口折叠期间的增量会在下一条回填，故三列之和仍等于总计。⑤ composeThreadId 不在本行（独立键 frame.pipeline.compose.thread），composeMs 也不在那里重复出现：同一帧两处写同一个值只会制造「两个独立测量」的错觉。"
     },
     {
       "domain": "采集封送等待",
@@ -182,11 +182,11 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, totalMs={totalMs}, pageMs={pageMs}, cardsEngineMs={cardsEngineMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
-      "placeholders": ["allocKB", "batchMs", "buildFaceMs", "cardLoopMs", "cardsBatched", "cardsCpuMs", "cardsEngineMs", "cardsRendered", "fingerprintMs", "frame", "gc0", "gc2", "pageMs", "prepMs", "residualMs", "tailMs", "totalMs", "window"],
-      "triggers": ["SurfaceFrameComposer.Compose（每帧；totalMs≥1000 与 generation≤3 必打，其余 1s 窗口采样）"],
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardsPrimaryMs={cardsPrimaryMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
+      "placeholders": ["allocKB", "batchMs", "buildFaceMs", "cardLoopMs", "cardsBatched", "cardsCpuMs", "cardsPrimaryMs", "cardsRendered", "fingerprintMs", "frame", "gc0", "gc2", "pageMs", "prepMs", "residualMs", "segmentsSumMs", "tailMs", "window"],
+      "triggers": ["SurfaceFrameComposer.Compose（每帧；segmentsSumMs≥1000 与 generation≤3 必打，其余 1s 窗口采样）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "只回答「composeMs 花在哪一段」；residualMs=totalMs−prep−page−cardLoop−batch−fingerprint−tail，卡循环内「非产面」时间 = cardLoopMs−cardsEngineMs−cardsCpuMs；gc0/gc2/allocKB 为单帧增量。不改合成结构。"
+      "note": "只回答「composeMs 花在哪一段」；segmentsSumMs=本方法内部各分段之和（计时起点在 Compose 内部），唯一「合成墙钟」是 frame.pipeline.timing 的 composeMs。residualMs=segmentsSumMs−prep−page−cardLoop−batch−fingerprint−tail，卡循环内「非产面」时间 = cardLoopMs−cardsPrimaryMs−cardsCpuMs；cardsPrimaryMs 是 Pick 选中的主后端耗时（backend=cpu 时是 CPU 产面成本，故不叫 Engine）；cardsBatched/batchMs 在批量通道本帧未启用时输出 n/a。gc0/gc2/allocKB 为单帧增量。不改合成结构。"
     },
     {
       "domain": "TOF 帧合成线程归属",
@@ -196,8 +196,8 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}, composeMs={composeMs}",
-      "placeholders": ["composeMs", "composeThreadId", "frame", "uiThreadId", "window"],
+      "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
+      "placeholders": ["composeThreadId", "frame", "uiThreadId", "window"],
       "triggers": ["SurfaceRefreshHost.EmitComposeThreadEvidence（窗口见 SurfaceLogEmission.ComposeThreadMs，默认 1s；只有本拍真正发生合成才出行）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "resolution": {
@@ -207,7 +207,7 @@
         "requiredAction": "产品线（T2 / fde 词表 owner）从 frame.pipeline.timing 模板与 SurfaceRefreshHost.EmitCycleTiming 载荷中移除 composeThreadId；本键接线并写入 fde 后由 registry owner 翻 registered。",
         "deletedAlternative": "无（未登记第二条键；也未把 composeThreadId 合并进 timing）"
       },
-      "note": "1s 窗口采样本键，逐帧的 timing 不再携带该字段：合成线程归属是低频稳定事实，塞进每帧日志只会每帧多一个几乎不变的字段，且撞 L2『已发布模板禁增删占位符』。"
+      "note": "1s 窗口采样本键，逐帧的 timing 不再携带该字段：合成线程归属是低频稳定事实，塞进每帧日志只会每帧多一个几乎不变的字段，且撞 L2『已发布模板禁增删占位符』。2026-11-13：本键也不再携带 composeMs——它与 frame.pipeline.timing 的 composeMs 是同一帧的同一个值（日志中逐字相同，如 2713.7），本键只保留线程身份（uiThreadId/composeThreadId）。"
     },
     {
       "domain": "重渲染触发 scope 未解析",

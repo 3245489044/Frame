@@ -69,15 +69,21 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
         // 先留一个轮询间隔的余量自行收尾，才能把「最后一次探针文本」带进失败证据。
         var selfBudgetMs = timeoutMs > 0 ? Math.Max(1, timeoutMs - Math.Max(intervalMs, 100)) : 0;
         var deadline = selfBudgetMs > 0 ? Environment.TickCount64 + selfBudgetMs : long.MaxValue;
-        // 双源合一：命令级预算令牌 ∪ 外层终止令牌 → 单一观察面（任一即停），预算 ct 不再被丢弃。
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken,
-            scope?.Token ?? CancellationToken.None);
+
+        // 两枚令牌各自保留，不合并成一个观察面：合并后「本命令预算到点」与「作用域/宿主终止」不可区分，
+        // 只会一律记成后者（29766ms≈30000-250 那次就是这样被写成"被外层取消"的）。
+        // linked 只负责"任一即停"，归因用 cancelSource（1=预算先触发，2=作用域先触发，先到先记）。
+        var budgetCt = cancellationToken;
+        var scopeCt = scope?.Token ?? CancellationToken.None;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(budgetCt, scopeCt);
         var token = linked.Token;
+        // 归因标志用堆上对象持有（供多线程回调 ref 写，避免捕获局部变量取 ref 的可移植性问题）。
+        var cancelSource = new CancelSourceFlag();
+        using var budgetReg = budgetCt.Register(() => Interlocked.CompareExchange(ref cancelSource.Value, 1, 0));
+        using var scopeReg = scopeCt.Register(() => Interlocked.CompareExchange(ref cancelSource.Value, 2, 0));
         string? lastText = null;
         var matched = false;
         var failedByTerminal = false;
-        var canceled = false;
         string? frameworkFailure = null;
 
         while (true)
@@ -85,7 +91,8 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
             // 强制退出/外部取消：立即停止轮询（不等待探测返回）。
             if (token.IsCancellationRequested)
             {
-                canceled = true;
+                // 回调理论上已同步跑过；兜底仍按"本地预算"归因，不得默认冒充外部终止。
+                if (cancelSource.Value == 0) cancelSource.Value = 1;
                 break;
             }
 
@@ -117,7 +124,8 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
                 }
                 if (run.Kind == BoundedRunOutcomeKind.OuterCanceled)
                 {
-                    canceled = true;
+                    // 谁先触发由 cancelSource 归因，这里只停轮询。
+                    if (cancelSource.Value == 0) cancelSource.Value = 1;
                     break;
                 }
 
@@ -153,7 +161,7 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
 
                 if (token.IsCancellationRequested)
                 {
-                    canceled = true;
+                    if (cancelSource.Value == 0) cancelSource.Value = 1;
                     break;
                 }
 
@@ -188,7 +196,7 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
             }
             catch (OperationCanceledException)
             {
-                canceled = true;
+                if (cancelSource.Value == 0) cancelSource.Value = 1;
                 break;
             }
         }
@@ -204,10 +212,22 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
 
         var detail = string.IsNullOrWhiteSpace(lastText) ? "(空)" : LogTextTruncation.TruncateForLog(lastText);
 
-        // 取消 ≠ 超时：外层终止（窗体关闭/宿主终止）必须如实上报，禁冒充 IdleHung/超时（否则「被取消」永不作为成因出现）。
-        if (canceled)
+        // 取消 ≠ 超时：按「谁先触发」如实归因，禁把本命令自己的预算到点冒充成外部终止。
+        if (cancelSource.Value == 2)
         {
-            SetFailure(entity, $"wait-until '{probe}' 被取消（宿主终止/窗体关闭），未产出结果；最后一次: '{detail}'");
+            // 作用域令牌先触发 = 真正的窗体关闭/宿主终止。
+            SetFailure(entity, $"wait-until '{probe}' 被外部终止（宿主终止/窗体关闭），未产出结果；最后一次: '{detail}'");
+            return;
+        }
+
+        if (cancelSource.Value == 1)
+        {
+            // 预算令牌先触发 = 本命令自己的超时：先落终态再请求强制退出（顺序不能反，
+            // 否则 scope.Terminate 会把协调器当作 outer 的令牌先打掉，反被归类成「被外层取消」）。
+            SetFailure(entity,
+                $"wait-until '{probe}' 超时（{timeoutMs}ms）: 结果不含 '{expectedContains}' — 最后一次 '{detail}'");
+            scope?.Terminate(TerminationReason.IdleHung,
+                $"wait-until '{probe}' 未在 {timeoutMs}ms 内命中 '{expectedContains}'");
             return;
         }
 
@@ -215,26 +235,32 @@ public class WaitUntilSystem : CommandSystemBase, IAsyncCommandSystem
         if (frameworkFailure is not null)
         {
             var reason = LogTextTruncation.TruncateForLog(frameworkFailure);
-            scope?.Terminate(TerminationReason.Failed, $"wait-until '{probe}' 探测失败（框架终态）: {reason}");
             SetFailure(entity,
                 $"wait-until '{probe}' 探测失败（框架终态，不再空转）: {reason}");
+            scope?.Terminate(TerminationReason.Failed, $"wait-until '{probe}' 探测失败（框架终态）: {reason}");
             return;
         }
 
         if (failedByTerminal)
         {
-            scope?.Terminate(TerminationReason.Failed,
-                $"wait-until '{probe}' 命中终态失败（failWhen）");
             SetFailure(entity,
                 $"wait-until '{probe}' 终态失败（命中 failWhen）: '{detail}'");
+            scope?.Terminate(TerminationReason.Failed,
+                $"wait-until '{probe}' 命中终态失败（failWhen）");
             return;
         }
 
-        // 超时 = 无进展终止：先请求强制退出（作用域存在时后续命令不再执行），再显式失败（不吞成普通失败）。
-        scope?.Terminate(TerminationReason.IdleHung,
-            $"wait-until '{probe}' 未在 {timeoutMs}ms 内命中 '{expectedContains}'");
+        // 超时 = 无进展终止：先落终态再请求强制退出（作用域存在时后续命令不再执行）。
         SetFailure(entity,
             $"wait-until '{probe}' 超时（{timeoutMs}ms）: 结果不含 '{expectedContains}' — 最后一次 '{detail}'");
+        scope?.Terminate(TerminationReason.IdleHung,
+            $"wait-until '{probe}' 未在 {timeoutMs}ms 内命中 '{expectedContains}'");
+    }
+
+    /// <summary>取消归因标志（1=命令预算先触发，2=作用域/宿主终止先触发）：供跨线程回调 ref 写。</summary>
+    private sealed class CancelSourceFlag
+    {
+        public int Value;
     }
 
     /// <summary>目标已消失判据（结构类型判定，禁文本匹配）：对象已释放 / 探测链路自身被取消 ⇒ 重试无意义。</summary>

@@ -429,6 +429,13 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
     /// </summary>
     private readonly ThrottleGate _selfHealGate = new(1, TimeSpan.FromSeconds(2));
 
+    /// <summary>
+    /// 上一轮违规控件 id 集（按 scope 分开；只挂 stage 实例，**非 static** —— 多窗口各自一份，绝不串）。
+    /// <para>用于把「本轮违规」拆成三态可分辨的事实：stillViolated（与上轮交集＝还没修好）、
+    /// cleared（上轮有本轮无＝自愈真的生效了）。单个 healViolated 既不能证明修了、也不能证明还是那一个。</para>
+    /// </summary>
+    private readonly ConcurrentDictionary<string, HashSet<string>> _lastViolationIds = new(StringComparer.Ordinal);
+
     public RenderVisibilityCheckStage(EntityManager entityManager, ControlPool controlPool)
         : base("RenderVisibilityCheckStage", "可见性契约断言（Bounds ⊆ 宿主客户区 && 尺寸>0 && Visible）")
     {
@@ -486,10 +493,11 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
         var hostRect = LayoutCoordinateResolver.ToFormRelative(host);
         int checkedCount = 0;
         int violated = 0;
-        int healViolated = 0;     // 瞬态类「应可见却不可见」（ExpectVisible 违规，父链合法且几何可容纳）——可经重渲染自愈
+        int healableViolated = 0;  // 瞬态类「应可见却不可见」（ExpectVisible 违规，父链合法且几何可容纳）——可经重渲染自愈
         int structuralViolated = 0;  // 结构类「应可见却不可见」（父链非法/几何永久越界）——重渲染永不可修，升 Error 提示人工修配置
         int structuralParentChain = 0;   // 结构类明细：父链非法/孤立
         int structuralExtent = 0;        // 结构类明细：控件自身尺寸超过宿主客户区（几何永久越界）
+        var currentViolationIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var entity in _entityManager.GetEntities<ControlInfoComponent>())
         {
@@ -534,6 +542,11 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
                 continue;
 
             violated++;
+            // 违规控件 id（= Name；无名控件带父名与类型）：三态差集的唯一键。
+            var violationId = string.IsNullOrEmpty(control.Name)
+                ? $"{control.GetType().Name}@{control.Parent?.Name}"
+                : control.Name;
+            currentViolationIds.Add(violationId);
             bool isStructural = false;
             if (intent == VisibilityIntent.ExpectVisible)
             {
@@ -552,7 +565,7 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
                 }
                 else
                 {
-                    healViolated++;
+                    healableViolated++;
                 }
             }
 
@@ -582,14 +595,32 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
                 });
         }
 
+        // ── 三态差集（按 scope 保存上一轮违规 id 集，只在本 stage 实例内）──
+        // violated = 本轮违规数；stillViolated = 与上轮交集（还没修好）；cleared = 上轮有本轮无（真的消除了）。
+        var scopeKey = ctx.Scope ?? string.Empty;
+        var previousIds = _lastViolationIds.TryGetValue(scopeKey, out var lastIds) ? lastIds : null;
+        var stillViolated = 0;
+        var cleared = 0;
+        if (previousIds is not null)
+        {
+            var intersection = new HashSet<string>(currentViolationIds, StringComparer.Ordinal);
+            intersection.IntersectWith(previousIds);
+            stillViolated = intersection.Count;
+
+            var disappeared = new HashSet<string>(previousIds, StringComparer.Ordinal);
+            disappeared.ExceptWith(currentViolationIds);
+            cleared = disappeared.Count;
+        }
+
+        _lastViolationIds[scopeKey] = currentViolationIds;
+
         if (violated > 0)
         {
             FrontEndDrivenLog.Log("VisibilityContract_summary_violated",
-                new { scope = ctx.Scope, checkedCount, violated, healViolated, structuralViolated });
+                new { scope = ctx.Scope, checkedCount, violated, stillViolated, cleared, structuralViolated });
 
             // M5 根因门：结构类违规（父链非法/孤立，如 tabpage 无 TabControl 宿主）——
             // 重渲染永不可修，**不自愈**，升 Error 标 config-error，提示人工修配置。
-            // 移除「healViolated 计数即代表已修复」的语义——结构类不再计入自愈请求。
             if (structuralViolated > 0)
             {
                 FrontEndDrivenLog.Log("VisibilityContract_summary_structural",
@@ -618,21 +649,22 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
             // 结构类（VisibilityViolationClassifier 判定）不入队自愈（重渲染无法修复）。
             // 时间窗防重入：2s 内同 scope 仅入队一次（E5 承诺项，由 TryRequestSelfHeal 拦截）。
             // 结构类违规存在时整 scope 不自愈：结构缺陷重渲染永不修复，自愈只会形成「报警 → 重渲染 → 再报警」放大回路。
-            if (healViolated > 0 && structuralViolated == 0 && TryRequestSelfHeal(ctx.Scope))
+            if (healableViolated > 0 && structuralViolated == 0 && TryRequestSelfHeal(ctx.Scope))
             {
                 var renderQueue = AppServiceProvider.Resolve<RenderRequestQueue>();
                 if (renderQueue != null)
                 {
                     renderQueue.Enqueue(ctx.Scope, "visibility-self-heal");
                     FrontEndDrivenLog.Log("VisibilityContract_self_heal_requested",
-                        new { scope = ctx.Scope, healViolated });
+                        new { scope = ctx.Scope, violated, stillViolated, healableViolated });
                 }
             }
         }
         else if (checkedCount > 0)
         {
+            // cleared>0 = 上一轮有、本轮无：自愈/布局就位真的生效了（不再用"没再报"这种间接推断）。
             FrontEndDrivenLog.Log("VisibilityContract_ok",
-                new { scope = ctx.Scope, checkedCount });
+                new { scope = ctx.Scope, checkedCount, cleared });
         }
 
         return Task.CompletedTask;

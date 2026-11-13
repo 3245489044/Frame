@@ -328,7 +328,7 @@
                        "public bool TryGetLast(out TSnapshot snapshot)",
                        "public bool TryGetValue(string name, out object? control)",
                        "public bool TryGetValue(TKey key, out object? value)",
-                       "public bool TryInspectChannel(string controlName, out string evidence)",
+                       "public SkinChannelVerdict TryInspectChannel(string controlName, out string evidence)",
                        "public bool TryInspectPixels(string controlName, SkinPixelCriteria criteria, out string evidence)",
                        "public bool TryInspectRegion(string hostName, SkinRegionSpec region, SkinPixelCriteria criteria, out string evidence)",
                        "public bool TryMark(TKey key)",

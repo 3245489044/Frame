@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -265,16 +266,18 @@ public static partial class EngineSurfaceBridge
                 var volumeCount = request.Volumes?.Count ?? 0;
                 var volumeShm = string.Empty;
                 var volumeUnavailable = string.Empty;
+                var volumeError = string.Empty;
                 ulong volumeBandToken = 0UL;
                 if (volumeCount > SurfaceVolumeBandContract.MaxVolumes)
                 {
-                    volumeUnavailable = "volume-band-overflow";
+                    volumeUnavailable = SurfaceVolumeBandCodes.Overflow + ":" + volumeCount;
                 }
                 else if (request.Volumes is not null)
                 {
-                    volumeSections[i] = AcquireVolumeSection(volumeCount);
+                    volumeSections[i] = AcquireVolumeSection(volumeCount, out volumeError);
                     if (volumeSections[i] is null
-                        || !TryWriteVolumeBand(volumeSections[i]!, request.Volumes!, frameSequence, out volumeBandToken))
+                        || !TryWriteVolumeBand(
+                            volumeSections[i]!, request.Volumes!, frameSequence, out volumeBandToken, out volumeError))
                     {
                         if (volumeSections[i] is not null)
                         {
@@ -283,15 +286,28 @@ public static partial class EngineSurfaceBridge
                         }
 
                         var oneShot = WriteVolumeBandOneShot(
-                            request.Volumes!, frameSequence, out volumeShm, out volumeBandToken);
-                        if (oneShot is not null) volumeMappings.Add(oneShot);
+                            request.Volumes!, frameSequence, out volumeShm, out volumeBandToken, out var oneShotError);
+                        if (oneShot is not null)
+                        {
+                            volumeMappings.Add(oneShot);
+                        }
+                        else if (!string.IsNullOrEmpty(oneShotError))
+                        {
+                            volumeError = oneShotError;
+                        }
                     }
                     else
                     {
                         volumeShm = volumeSections[i]!.Name;
                     }
 
-                    if (string.IsNullOrEmpty(volumeShm)) volumeUnavailable = "volume-band-unwritable";
+                    // 分类码 + 实际错误（异常类型/HRESULT/Win32）原样进 reason：该卡降级，其余照画。
+                    if (string.IsNullOrEmpty(volumeShm))
+                    {
+                        volumeUnavailable = string.IsNullOrEmpty(volumeError)
+                            ? SurfaceVolumeBandCodes.Write
+                            : volumeError;
+                    }
                 }
 
                 if (i > 0) builder.Append(',');
@@ -538,8 +554,12 @@ public static partial class EngineSurfaceBridge
     }
 
     private static SharedSection? CreateSection(string prefix, int length, out bool created)
+        => CreateSection(prefix, length, out created, out _);
+
+    private static SharedSection? CreateSection(string prefix, int length, out bool created, out string error)
     {
         created = false;
+        error = string.Empty;
         try
         {
             var name = prefix + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence);
@@ -554,9 +574,13 @@ public static partial class EngineSurfaceBridge
             created = true;
             return section;
         }
-        catch
+        catch (Exception ex)
         {
-            // 段创建失败不拖垮渲染：调用方据此退回引擎自建发布段。
+            // 不吞错误：段创建失败要把类型与 Win32 码带出去，供调用方分类（不许退化成一句不可写）。
+            error = ex.GetType().Name + ":hr=0x"
+                    + ex.HResult.ToString("X8", System.Globalization.CultureInfo.InvariantCulture)
+                    + ":win32=0x" + Marshal.GetLastWin32Error().ToString("X8", System.Globalization.CultureInfo.InvariantCulture)
+                    + ":" + ex.Message;
             return null;
         }
     }

@@ -31,7 +31,7 @@ public static partial class SurfaceThemeRuntime
     private static ISurfaceThemeHost? _host;
     private static ISurfaceThemeObserver? _observer;
 
-    /// <summary>已绑定键（声明指纹 + 皮肤版本）；同键第二次绑定被抑制。</summary>
+    /// <summary>已绑定键（声明指纹 + 档 + 光样签名）；同键第二次绑定被抑制。</summary>
     private static readonly ConcurrentDictionary<string, byte> BoundKeys = new(StringComparer.Ordinal);
 
     private static int _themeBindCount;
@@ -164,17 +164,29 @@ public static partial class SurfaceThemeRuntime
     /// <summary>实际绑定次数（诊断/断言）。</summary>
     public static int ThemeBindCount => Volatile.Read(ref _themeBindCount);
 
-    /// <summary>绑定键（声明指纹 + 当前档）：同键只绑定一次。</summary>
+    /// <summary>
+    /// 绑定键（声明指纹 + 当前档 + 光样签名）：同键只绑定一次。
+    /// <para>光样签名进键 ⇒ 光变化天然落到新键（保留「光变化会重绑」），不必清空门闩：
+    /// 清空会让换档通知把同档同指纹的键一并抹掉，导致一次启动内重复绑定同一份主题。</para>
+    /// </summary>
     private static string BindKey()
         => "surface-theme:" + (Host.DeclarationFingerprint ?? "no-decl") + ":"
-           + SurfaceSelectionProvider.Current.ProfileId;
+           + SurfaceSelectionProvider.Current.ProfileId + ":"
+           + FormattableString.Invariant(
+               $"{SurfaceLightRegistry.StableRevision}:{PointerCssSignature(SurfaceLightRegistry.Pointer)}");
 
-    /// <summary>重新绑定（换肤）：显式清门闩后按当前选择重算材质类（幂等）。</summary>
-    public static void Rebind()
-    {
-        BoundKeys.Clear();
-        Ensure();
-    }
+    /// <summary>指针 CSS 相关签名（权重/半径/色；位置不参与）：绑定键与指针订阅共用同一判据。</summary>
+    private static string PointerCssSignature(SurfaceLightEmitter? pointer)
+        => pointer is null
+            ? "none"
+            : FormattableString.Invariant(
+                $"{pointer.Value.Weight:F3}:{pointer.Value.RadiusDips:F1}:{pointer.Value.TintArgb:X8}");
+
+    /// <summary>
+    /// 重新绑定（换肤/光变）：不清门闩，按当前键（声明指纹 + 档 + 光样签名）重投影；键未变即幂等返回。
+    /// <para>派生缓存（令牌/类规则/材质段/推送签名）由 <see cref="Bind"/> 在键变化后整份重算，不受门闩保留影响。</para>
+    /// </summary>
+    public static void Rebind() => Ensure();
 
     /// <summary>令牌档位键（声明指纹 + 皮肤 + 密度；类规则不含它）。</summary>
     private static string TokenKey(string declarationFingerprint, string skin, string density)
@@ -290,7 +302,7 @@ public static partial class SurfaceThemeRuntime
             SurfaceAppearanceSwitch.Applied += OnAppearanceApplied;
         }
 
-        // 一次性门闩：键 = 声明指纹 + 皮肤版本；同版本再次绑定被抑制（禁每秒重复投影）。
+        // 一次性门闩：键 = 声明指纹 + 档 + 光样签名；同键再次绑定被抑制（禁每秒重复投影，光变化走新键）。
         var bindKey = BindKey();
         if (!BoundKeys.TryAdd(bindKey, 0))
         {
@@ -369,7 +381,11 @@ public static partial class SurfaceThemeRuntime
                 // 未投影前不得声称「已模糊」：BlurApplied 在产物投影后按 backdrop 规则数派生。
                 BlurApplied: false,
                 BlurSigmaPx: glassSpec.BlurSigma,
-                CapabilitySource: capabilitySource);
+                CapabilitySource: capabilitySource,
+                // 档位降级三段并列可读：DeclaredTier（声明）→ EffectiveDeclaredTier（能力门钳制）→ EffectiveTier（Clamp 选层）；
+                // Reason 是 Clamp 的降级/钳制原因码（空 = 未降级），不再让协商后钳到的档位与原因只活在局部变量里。
+                EffectiveDeclaredTier: negotiation.EffectiveDeclaredTier.ToString(),
+                Reason: glassSpec.Reason);
 
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
             // 类规则只引用变量名 ⇒ 令牌变化不必重算类规则；变量块变化不必重建材质目录。
@@ -660,10 +676,7 @@ public static partial class SurfaceThemeRuntime
         if (!_pointerSubscribed) return;
 
         var pointer = SurfaceLightRegistry.Pointer;
-        var signature = pointer is null
-            ? "none"
-            : FormattableString.Invariant(
-                $"{pointer.Value.Weight:F3}:{pointer.Value.RadiusDips:F1}:{pointer.Value.TintArgb:X8}");
+        var signature = PointerCssSignature(pointer);
         var cssChanged = !string.Equals(signature, _lastPointerCssSignature, StringComparison.Ordinal);
         _lastPointerCssSignature = signature;
         if (cssChanged && pointer is not null)

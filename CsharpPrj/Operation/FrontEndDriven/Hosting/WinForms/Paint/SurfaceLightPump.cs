@@ -88,10 +88,11 @@ internal static class SurfaceLightPump
 
         if (started)
         {
+            // uiThread/messageLoop 属进程级事实，唯一播报点是 surface.frame.host_ready；这里只报本泵的启动状态与节拍，
+            // 同一事实不读两处（两处各读一份会漂移，读者无法判断哪份是当前结论）。
             FrontEndDrivenLog.Log("surface.light.pump_started", new
             {
-                uiThread = _uiThreadId,
-                messageLoop = Application.MessageLoop,
+                started = true,
                 intervalMs = IntervalMs,
             });
         }

@@ -500,6 +500,13 @@ public class CommandSystemCoordinator
                         // 外层取消（窗体关闭/宿主终止）：命令已被放弃，必须落终态，否则只能报「未设置最终状态」。
                         if (run.Outcome == ExecutionBudgetOutcome.OuterCanceled)
                         {
+                            // 命令体可能**先自行落了终态**：如 wait-until 本地预算到点，会先 SetFailure 再
+                            // scope.Terminate；而该作用域令牌正是协调器这里当作 outer 的那一枚，竞速随后
+                            // 看到 OuterCanceled 就把「超时」覆盖成了「被外层取消」。已有终态时保留命令自己的归因。
+                            if (_entityManager.TryGetComponent<CommandStatusComponent>(entity, out var settled)
+                                && settled.State != CommandState.Executing)
+                                return;
+
                             MarkFailed(entity, $"Command '{meta.Action}' 被外层取消（窗体关闭/宿主终止，强制退出）", sw);
                             return;
                         }

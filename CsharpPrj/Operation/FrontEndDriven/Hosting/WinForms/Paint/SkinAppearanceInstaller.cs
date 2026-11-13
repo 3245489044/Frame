@@ -193,14 +193,8 @@ public static class SkinAppearanceInstaller
             htmlLocal = parsedHtml != 0;
         }
         SurfaceLightPointer.ConfigureHtmlLocal(htmlLocal);
-        // 既有模板（不改占位符）：关闭时 weight 记生效值 0，htmlLocal 记生效值 false，便于日志直接判开关。
-        FrontEndDrivenLog.Log("SkinAppearance_PointerLight", new
-        {
-            weight = pointerEnabled ? pointerWeight : 0f,
-            sigma = pointerSigma,
-            specBoost = pointerBoost,
-            htmlLocal = SurfaceLightPointer.HtmlLocalRead,
-        });
+        // 唯一发射点：weight 只报存储值（开关关闭时不再改写成 0），开关状态由 enabled 单独承载。
+        LogPointerLight();
         // 起表对齐一次（初始化，不是第二触发源）：装配到首帧之间用户值若已漂移，这里补齐。
         SyncPointerSwitch();
         // 换档/重装配：目录已换，已挂控件必须按新目录重挂（否则切到 show 档仍画旧 quiet 材质）。
@@ -257,16 +251,26 @@ public static class SkinAppearanceInstaller
         if (enabled == SurfaceLightPointer.PointerEnabled) return false;
 
         SurfaceLightPointer.ConfigureEnabled(enabled);
-        // 与装配期同一条可见化：weight 记生效值（关闭 = 0），可直接从日志判开关。
-        FrontEndDrivenLog.Log("SkinAppearance_PointerLight", new
-        {
-            weight = enabled ? SurfaceLightPointer.PointerWeight : 0f,
-            sigma = SurfaceLightPointer.PointerSigma,
-            specBoost = SurfaceLightPointer.SpecBoost,
-            htmlLocal = SurfaceLightPointer.HtmlLocalRead,
-        });
+        LogPointerLight();
         return true;
     }
+
+    /// <summary>
+    /// 指针光日志（**唯一发射点**：装配期与运行期开关同步共用）。
+    /// <para><c>weight</c> 只报存储值 <see cref="SurfaceLightPointer.PointerWeight"/>（声明令牌单源），
+    /// 关闭时不再改写成 0 —— 历史上「weight=0」被读成「权重被配成 0」正是双口径造成的；
+    /// 开关状态由 <c>enabled</c> 单独承载，两者正交可判。</para>
+    /// </summary>
+    private static void LogPointerLight()
+        => FrontEndDrivenLog.Log("SkinAppearance_PointerLight", new
+        {
+            enabled = SurfaceLightPointer.PointerEnabled,
+            weight = SurfaceLightPointer.PointerWeight,
+            sigma = SurfaceLightPointer.PointerSigma,
+            specBoost = SurfaceLightPointer.SpecBoost,
+            // htmlLocal 是生效值（配置开关 ∧ 用户总开关）：关闭指针光后页面不注入监听，与 enabled 一致可对账。
+            htmlLocal = SurfaceLightPointer.HtmlLocalRead,
+        });
 
     /// <summary>
     /// 页面底色 = 默认档 <c>panel_surface</c> 槽的首个不透明 fill 层值。

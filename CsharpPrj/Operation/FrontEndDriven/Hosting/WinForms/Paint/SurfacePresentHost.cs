@@ -115,7 +115,9 @@ internal static class SurfacePresentHost
         var order = SurfacePresentOrder.Of(snapshot, SkinDecorator.ComposedCardsByKey(form));
 
         var target = SurfaceWindowComposition.Rent(client);
-        SurfaceWindowComposition.Compose(snapshot, order.Cards, target);
+        // 页底取窗体实际底色（SurfaceHostCompositor.EnsurePageBackground 落的同一个值）：
+        // 整窗合成替换了 WinForms 的背景绘制，这一层不显式铺就是透明的 —— 上屏 alpha 被丢弃后呈纯黑。
+        SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
 
         // ④ 整屏求值：唯一决策源是组合根。默认 D=0 ⇒ 本段不执行，像素与 legacy 逐像素一致。
         var evalTier = SurfaceCompositionRoot.Mode.ScreenEvalTier;

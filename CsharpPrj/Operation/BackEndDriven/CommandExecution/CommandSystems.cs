@@ -322,7 +322,7 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         try
         {
             // 同步路径（保留）：兼容调用 Execute 的旧调用方。
-            var invocation = EventPlatformExecutor.Invoke(target, parameters, commandTimeoutMs);
+            var invocation = EventPlatformExecutor.Invoke(target, parameters, commandTimeoutMs, ActiveScope());
             HandleInvocation(entity, target, invocation, outputTarget, expectedContains, expectedJson);
         }
         catch (Exception ex)
@@ -347,7 +347,7 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
 
         try
         {
-            var invocation = await EventPlatformExecutor.InvokeAsync(target, parameters, commandTimeoutMs)
+            var invocation = await EventPlatformExecutor.InvokeAsync(target, parameters, commandTimeoutMs, ActiveScope())
                 .ConfigureAwait(false);
             HandleInvocation(entity, target, invocation, outputTarget, expectedContains, expectedJson);
         }
@@ -359,6 +359,14 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）");
         }
     }
+
+    /// <summary>
+    /// 命令活动渲染作用域（与 EcsStateAccessor 的命令寻址用同一枚 <see cref="IScopeContext"/>）。
+    /// <para>exec 的输出控件（如 statusLabel）在活动 scope 内；不传 scope 会让 FunctionExecuted 事件
+    /// 带空作用域，重渲染桥只能走「重判/兜底/失败」三级，UI 永不反映命令结果（Engine_Stop 即此契约错）。</para>
+    /// </summary>
+    private static string ActiveScope()
+        => AppServiceProvider.Resolve<IScopeContext>()?.CurrentScope ?? string.Empty;
 
     /// <summary>解析 exec 参数（目标函数名 + 命令级元数据 + 函数参数）。命令级元数据（timeout/output/expectedContains）用于本命令层，不传入函数。</summary>
     private static bool TryParseExec(

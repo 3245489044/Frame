@@ -46,7 +46,7 @@ public sealed class SurfaceFrameComposer
     private long _lastSegmentsLogMs;
 
     /// <summary>上一帧背板汇总签名（变化才输出；无变化的帧不再每帧补一条同值 summary）。</summary>
-    private (long Version, int Cards, int Emitted, int Unchanged, int Lower)? _lastBackdropSummary;
+    private (long Version, int Cards, int Emitted, int Folded, int Lower)? _lastBackdropSummary;
 
     private static long _layerLinesEmitted;
     private static long _layerLinesFolded;
@@ -62,6 +62,8 @@ public sealed class SurfaceFrameComposer
     private static long _lightNullCpuPicks;
     private static long _layeredDisableTriggers;
     private static long _layeredFallbackRetries;
+    private static long _engineReadbackNotReadyBeats;
+    private static long _engineShortCircuitCards;
 
     /// <summary>页场前取消检查点被执行次数。**进程级累计（跨窗口共享，无重置入口）**，非每窗、非每帧。</summary>
     public static long PageFieldCancelChecks => Interlocked.Read(ref _pageFieldCancelChecks);
@@ -80,6 +82,21 @@ public sealed class SurfaceFrameComposer
 
     /// <summary>关闭期冷却满后重新试探分层的次数（试探帧若再全卡回退，冷却翻倍）。**进程级累计（跨窗口共享）**。</summary>
     public static long LayeredFallbackRetries => Interlocked.Read(ref _layeredFallbackRetries);
+
+    /// <summary>
+    /// 引擎调用返回「readback 未就绪」瞬态原因的**尝试**次数（<c>frame-not-ready</c> / <c>readback-backlogged</c>）。
+    /// <para>**不是第二本账**：<see cref="SurfaceReason.CardFaceFallback"/> 记的是「结果（这张卡最终由 CPU 出图）」，
+    /// 本计数记的是「原因（引擎这一拍为什么没给面）」。两者分母不同：CPU 也失败、或芯片未尝试的卡只进本计数。</para>
+    /// **进程级累计（跨窗口共享，无重置入口）**。
+    /// </summary>
+    public static long EngineReadbackNotReadyBeats => Interlocked.Read(ref _engineReadbackNotReadyBeats);
+
+    /// <summary>
+    /// 因**帧内短路**而不再尝试引擎、直接走 CPU 的卡数（见 <see cref="EngineReadbackNotReadyShortCircuit"/>）。
+    /// <para>这是新事实：这些卡没有发生引擎调用，<see cref="SurfaceReason.CardFaceFallback"/> 只覆盖「调用过且失败」的卡。
+    /// **进程级累计（跨窗口共享，无重置入口）**。</para>
+    /// </summary>
+    public static long EngineShortCircuitCards => Interlocked.Read(ref _engineShortCircuitCards);
 
     // ---- S2-2 前置闸：输入未变时跳过整帧合成（默认关；SURFACE_COMPOSE_SKIP_UNCHANGED=1/true/on 才生效）----
     // 只在「上一次完整合成已产出的同口径廉价键」完全一致时跳过；任一量判不了 ⇒ 照旧算。
@@ -116,6 +133,18 @@ public sealed class SurfaceFrameComposer
     private string? _lastComposeFingerprint;
     private int _lastComposedCards;
     private long _lastSkipLogMs;
+
+    // ---- 帧内短路参数（实例级无关：纯常量）----
+
+    /// <summary>
+    /// 帧内短路阈值：本帧**连续** N 张卡的引擎面 readback 未就绪 ⇒ 余下卡直接走 CPU（不再逐张试引擎）。
+    /// <para>与帧末滞回（<see cref="_layeredDisabledByFallback"/>）同构，但作用域不同：滞回只决定**下一帧**是否建分层累加器，
+    /// 不阻止本帧后续卡继续逐张试引擎；本短路补的是「帧内」这一段。</para>
+    /// <para>取 2 的理由：引擎回读是同一 FIFO，第 1 张未就绪仍可能是单卡瞬态（保留一次真实尝试，也保留「本帧内就绪」的机会）；
+    /// 第 2 张连续未就绪即证明这些卡请求的帧都排在同一个还没完成的队列尾巴上，第 3 张起再试只是每卡重复付
+    /// 跨边界往返 + 有界自旋（日志：17 张全退、<c>cardsPrimaryMs=739.31</c> 全是白花的引擎调用）。</para>
+    /// </summary>
+    private const int EngineReadbackNotReadyShortCircuit = 2;
 
     // ---- 分层开关的滞回参数（实例级，逐合成器独立；不是进程级计数）----
 
@@ -307,12 +336,12 @@ public sealed class SurfaceFrameComposer
         // 分段计时（只诊断，不改合成结构）：回答「composeMs 到底花在哪一段」。
         var composeClock = Stopwatch.StartNew();
         var pageFieldMs = 0d;
-        var cardsEngineMs = 0d;
+        var cardsPrimaryMs = 0d;
         var cardsCpuMs = 0d;
         var buildFaceMs = 0d;
         var fingerprintMs = 0d;
-        // 残差切片（B0）：把「totalMs 之外无分段覆盖」的部分拆成 准备/卡循环其余/批量/收尾，
-        // 逐帧可复算 residualMs = totalMs − 已列各段；只计时，不改任何分支与顺序。
+        // 残差切片（B0）：把「segmentsSumMs 之外无分段覆盖」的部分拆成 准备/卡循环其余/批量/收尾，
+        // 逐帧可复算 residualMs = segmentsSumMs − 已列各段；只计时，不改任何分支与顺序。
         var prepMs = 0d;
         var cardLoopMs = 0d;
         var batchMs = 0d;
@@ -325,8 +354,13 @@ public sealed class SurfaceFrameComposer
         var allocAtStart = GC.GetAllocatedBytesForCurrentThread();
 
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
-        var degradations = new List<SurfaceDegradation>(input.Degradations.Count + gather.Plan.Degradations.Count);
-        var planDegradations = new List<SurfaceDegradation>(gather.Plan.Degradations.Count);
+        // 计划级降级只在这里落一次结构化记录：既进整帧清单，也留一份计划段给快照的两段视图。
+        // 计划条数直接读 gather.Plan.Degradations.Count（日志字段 planDegradations 的唯一来源），
+        // 不再为「计数」额外维护一份 List。
+        var planIssues = gather.Plan.Degradations;
+        var planRecords = new SurfaceDegradation[planIssues.Count];
+        var degradations = new List<SurfaceDegradation>(
+            input.Degradations.Count + planIssues.Count + facts.Degradations.Count);
         foreach (var legacy in input.Degradations)
         {
             var record = SurfaceDegradation.FromLegacy(
@@ -334,12 +368,13 @@ public sealed class SurfaceFrameComposer
             if (record is { } value) degradations.Add(value);
         }
 
-        foreach (var issue in gather.Plan.Degradations)
+        for (var i = 0; i < planIssues.Count; i++)
         {
             var record = SurfaceDegradation.FromParts(
-                issue.Code, issue.Detail, SurfaceDegradationStage.Plan, SurfaceDegradationScope.Frame);
+                planIssues[i].Code, planIssues[i].Detail,
+                SurfaceDegradationStage.Plan, SurfaceDegradationScope.Frame);
+            planRecords[i] = record;
             degradations.Add(record);
-            planDegradations.Add(record);
         }
 
         foreach (var legacy in facts.Degradations)
@@ -413,6 +448,9 @@ public sealed class SurfaceFrameComposer
         // 两者相等 ⇒ 本帧全卡 CPU 面，分层累加器没有任何收益（判定见循环末）。
         var renderableCards = 0;
         var cardFaceFallbacks = 0;
+        // 帧内短路的输入：本帧**连续**几张卡的引擎面 readback 未就绪（瞬态原因）。
+        // 成功一次即归零；非瞬态失败（端口异常/材质缺失/设备丢失）也归零——那不是「队列还没画完」的证据。
+        var engineNotReadyStreak = 0;
         var loopStartedMs = 0d;
         // 整窗体积并集（FaceId = 本帧可产体积卡的稠密下标：同代唯一、与卡一一对应）。
         var volumeUnion = SurfaceCompositionRoot.Mode.ProduceVolumes ? new List<VolumeModel>() : null;
@@ -510,13 +548,42 @@ public sealed class SurfaceFrameComposer
                     var rendered = false;
                     var renderedKind = backend.Kind;
 
+                    // 帧内短路：本帧已连续 N 张卡的引擎面 readback 未就绪 ⇒ 余下卡不再试引擎，直接走下方 CPU 回退。
+                    // 与帧末滞回同构，但这里决定的是**本帧余下卡**（滞回只管下一帧是否建累加器）。
+                    var engineShortCircuited = engineNotReadyStreak >= EngineReadbackNotReadyShortCircuit;
+                    if (engineShortCircuited)
+                    {
+                        reason = SurfaceFramePairing.NotReadyReason;
+                        Interlocked.Increment(ref _engineShortCircuitCards);
+                    }
+
                     try
                     {
                         cardsRendered++;
                         var engineStarted = composeClock.Elapsed.TotalMilliseconds;
-                        rendered = backend.TryRender(request, out face, out reason);
-                        cardsEngineMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
+                        if (!engineShortCircuited)
+                        {
+                            rendered = backend.TryRender(request, out face, out reason);
+                        }
+
+                        cardsPrimaryMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
                         renderedKind = backend.Kind;
+
+                        // readback 未就绪的连续证据：只有瞬态原因（frame-not-ready / readback-backlogged）才计数；
+                        // 其他失败（端口异常 / 材质缺失 / 设备丢失）既不算证据，也必须把连续计数打断。
+                        if (rendered && face is not null)
+                        {
+                            engineNotReadyStreak = 0;
+                        }
+                        else if (SurfaceFramePairing.IsTransient(reason))
+                        {
+                            engineNotReadyStreak++;
+                            Interlocked.Increment(ref _engineReadbackNotReadyBeats);
+                        }
+                        else
+                        {
+                            engineNotReadyStreak = 0;
+                        }
 
                         // 单卡失败只降级该卡：先用 CPU 后端重试，仍失败则留空面并记账；禁把整窗判 Blocked。
                         if ((!rendered || face is null) && backend.Kind != SurfaceBackendKind.Cpu)
@@ -538,9 +605,15 @@ public sealed class SurfaceFrameComposer
                                 // 回退可能把裁片换成窗口级背景：指纹必须记**实际**用的那份。
                                 usedBackdrop = cpuRequest.Backdrop;
                                 cardFaceFallbacks++;
+                                // 这里的 reason 不再是只写字段：帧内短路用同一份 reason 走 SurfaceFramePairing.IsTransient
+                                // 做连续判定，并计入 EngineReadbackNotReadyBeats。
+                                // 短路卡没有发生引擎调用，单独标注，避免与「调用过且未就绪」混读。
                                 degradations.Add(SurfaceDegradation.Create(
                                     SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
-                                    SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
+                                    SurfaceDegradationScope.Card, subject: card.Key,
+                                    detail: engineShortCircuited
+                                        ? "in-frame-short-circuit:" + engineNotReadyStreak.ToString(CultureInfo.InvariantCulture)
+                                        : reason));
                             }
                             else
                             {
@@ -704,6 +777,9 @@ public sealed class SurfaceFrameComposer
         var fingerprint = FrameFingerprint(input, gather, pageField, faces, pixelInputs, layered);
         fingerprintMs = composeClock.Elapsed.TotalMilliseconds - fingerprintStarted;
         var tailStartedMs = composeClock.Elapsed.TotalMilliseconds;
+        // 计划段的排除集：SurfaceDegradation 是 readonly record struct，等值比较按（码, 主体, 细节），
+        // 与 SurfaceDegradationSet.From 的去重口径同一个相等性；这里只是把线性扫描换成 O(1) 查找。
+        var planRecordSet = new HashSet<SurfaceDegradation>(planRecords);
         var snapshot = new SurfaceFrameSnapshot(
             input.WindowId,
             generation,
@@ -723,13 +799,17 @@ public sealed class SurfaceFrameComposer
             QualityProfile = gather.Budget.Quality.ToString().ToLowerInvariant(),
             EngineReady = _backends.TryGetValue(SurfaceBackendKind.Engine, out var engineBackend)
                           && engineBackend.Status.IsReady,
-            PlanDegradations = SurfaceDegradationSet.From(planDegradations),
+            // 计划段 / 帧段的唯一划分点：计划记录已在上面落过，这里按引用集合排除（逐条 O(1)），
+            // 不再对每一条做 planDegradations.Contains 的 23×N 线性扫描。
+            PlanDegradations = SurfaceDegradationSet.From(planRecords),
             FrameDegradations = SurfaceDegradationSet.From(
-                degradations.Where(item => !planDegradations.Contains(item))),
+                degradations.Where(item => !planRecordSet.Contains(item))),
         };
 
-        // 帧末一条 summary：逐卡行退出热路径后，本帧的变化/折叠/累积效果全部由这一条承载。
-        // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`unchanged` = 被折叠的卡数（同值 + 正常变化）。
+        // 帧末一条 summary：逐卡行退出热路径后，本帧的逐卡行落盘/折叠效果全部由这一条承载。
+        // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`folded` = 被折叠进本行的卡数。
+        // **字段名用 folded 而不是 unchanged**：被折叠的条件是「本卡不异常」，与像素是否变化无关
+        // （:593-623 对任何非异常卡无条件 +1）。要判「下层是否真变」必须另看裁片签名，不得复用本字段。
         if (layered)
         {
             // 变化才输出：同版本/同计数/同下层的帧不再每帧补一条同值 summary。
@@ -737,7 +817,7 @@ public sealed class SurfaceFrameComposer
                 Version: layerVersion,
                 Cards: ordered.Count,
                 Emitted: layerEmitted,
-                Unchanged: layerFolded,
+                Folded: layerFolded,
                 Lower: lowerKeys.Count);
             if (_lastBackdropSummary is null || !_lastBackdropSummary.Value.Equals(summarySignature))
             {
@@ -749,7 +829,7 @@ public sealed class SurfaceFrameComposer
                     version = layerVersion,
                     cards = ordered.Count,
                     emitted = layerEmitted,
-                    unchanged = layerFolded,
+                    folded = layerFolded,
                     lowerNonEmpty = lowerKeys.Count,
                 });
             }
@@ -786,7 +866,8 @@ public sealed class SurfaceFrameComposer
                 quality = snapshot.QualityProfile,
                 engineReady = snapshot.EngineReady,
                 degradations = frameDegradations.Count,
-                planDegradations = planDegradationSet.Count,
+                // 计划级条数直接取采集产物的原始条数（不再为计数单独物化一份 List / Set 再取 Count）。
+                planDegradations = planIssues.Count,
                 // 降级分类基数（kind → 条目数）：只报总数时「多少条与材质相关」无法复算，任何拆分都只能是推算。
                 degradationKinds = frameDegradations.RenderKinds(),
                 // 主体清单（卡 key / 窗口 id）：与 kinds 同一个结构体实例投影，精确码用 ContainsCode 判定。
@@ -805,10 +886,17 @@ public sealed class SurfaceFrameComposer
         }
 
         // 合成分段计时：慢帧（≥1s）必打、首 3 帧必打，其余按 1s 采样——指针光开启后每次移动都可能合成，
-        // 逐帧一条会放大日志。残余 = totalMs − 已列各段（准备/排序/记账/落盘）。
+        // 逐帧一条会放大日志。segmentsSumMs = **本方法内部各分段之和**（计时起点在 Compose 内部），
+        // 不是「合成墙钟」；唯一墙钟字段是 frame.pipeline.timing 的 composeMs（包住整个 Compose 调用）。
         var segmentsMs = composeClock.Elapsed.TotalMilliseconds;
         tailMs = segmentsMs - tailStartedMs;
         residualMs = segmentsMs - prepMs - pageFieldMs - cardLoopMs - batchMs - fingerprintMs - tailMs;
+        // 批量通道本帧是否启用（pendingBatch 只在「无分层 + 引擎后端 + 多卡 + 开关开」时非空）。
+        // 「未启用」与「已启用但 0 卡」是两件事：前者显示 n/a，后者才显示实数。
+        var batchEngaged = pendingBatch is not null;
+        // 「未启用」输出 n/a（字符串），「已启用」保留数值类型与格式：两者在模板里同一占位符。
+        object cardsBatchedField = batchEngaged ? cardsBatched : "n/a";
+        object batchMsField = batchEngaged ? Math.Round(batchMs, 2) : "n/a";
         if (generation <= 3 || segmentsMs >= 1000 || Environment.TickCount64 - _lastSegmentsLogMs >= 1000)
         {
             _lastSegmentsLogMs = Environment.TickCount64;
@@ -816,17 +904,18 @@ public sealed class SurfaceFrameComposer
             {
                 window = input.WindowId,
                 frame = generation,
-                totalMs = Math.Round(segmentsMs, 2),
+                segmentsSumMs = Math.Round(segmentsMs, 2),
                 pageMs = Math.Round(pageFieldMs, 2),
-                cardsEngineMs = Math.Round(cardsEngineMs, 2),
+                // 主后端（Pick 选中）产面耗时：backend=cpu 时这是 CPU 产面成本，不是引擎成本 ⇒ 字段名不得叫 Engine。
+                cardsPrimaryMs = Math.Round(cardsPrimaryMs, 2),
                 cardsCpuMs = Math.Round(cardsCpuMs, 2),
                 buildFaceMs = Math.Round(buildFaceMs, 2),
                 fingerprintMs = Math.Round(fingerprintMs, 2),
                 prepMs = Math.Round(prepMs, 2),
                 cardLoopMs = Math.Round(cardLoopMs, 2),
                 cardsRendered,
-                cardsBatched,
-                batchMs = Math.Round(batchMs, 2),
+                cardsBatched = cardsBatchedField,
+                batchMs = batchMsField,
                 tailMs = Math.Round(tailMs, 2),
                 residualMs = Math.Round(residualMs, 2),
                 gc0 = GC.CollectionCount(0) - gc0AtStart,
@@ -1142,6 +1231,12 @@ public sealed class SurfaceFrameComposer
                 var reason = reasons[i] ?? string.Empty;
                 var rendered = face is not null;
                 var renderedKind = backend.Kind;
+                // 批量入口一次提交、逐卡归因：每张卡的一次尝试都算一条「readback 未就绪」证据。
+                // 批量本身没有帧内逐卡短路（卡间无二阶段重试），所以这里只计数、不改控制流。
+                if (!rendered && SurfaceFramePairing.IsTransient(reason))
+                {
+                    Interlocked.Increment(ref _engineReadbackNotReadyBeats);
+                }
 
                 // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
                 if (!rendered && backend.Kind != SurfaceBackendKind.Cpu)

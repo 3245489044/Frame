@@ -14,8 +14,16 @@ public static class SurfaceShadingMath
     /// <summary>镜面指数（与 HLSL <c>pow(..., exp)</c> 同源）。</summary>
     public const float SpecularExponent = 12f;
 
-    /// <summary>镜面增益（与 HLSL <c>specular * gain</c> 同源）。</summary>
-    public const float SpecularGain = 0.35f;
+    /// <summary>
+    /// 镜面增益（与 HLSL <c>specular * gain</c> 同源）。
+    /// <para>取值依据（参考图 B5 反算）：胶囊体 206~220、镜面峰 255 ⇒ 峰值需在体色上加
+    /// Δ=(255−206)/255=0.192（最坏口径）。菲涅尔/边光项的几何因子 <c>pow(dot(n,h),12)</c>
+    /// 在法线偏离镜像点 19.3° 时降到 0.5（<c>cos19.3°^12≈0.5</c>，指数 12 的半宽），
+    /// 峰值肩部照度权重 <c>Shade≈0.7</c>（锚点径向衰减），故 gain ≥ 0.192/(0.5×0.7)=0.549 ⇒ 取 <c>0.55</c>。
+    /// 0.35 时肩部只能加 0.35×0.5×0.7=0.123（≈31/255），参考的 255 饱和峰在肩区不可达。</para>
+    /// <para>本常量只作用于引擎 Kind==8 的加法项；GDI/CSS 的峰值另受 <see cref="SheenPeak"/> 的 200 上限约束。</para>
+    /// </summary>
+    public const float SpecularGain = 0.55f;
 
     /// <summary>暖度混合上限（与 HLSL <c>Warmth * mix</c> 同源）。</summary>
     public const float WarmthMix = 0.35f;

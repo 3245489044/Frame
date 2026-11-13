@@ -9,7 +9,7 @@
 
   <ItemGroup Label="ModuleRule_Rules">
     <ModuleRule_Rule Include="本工程是 Strategy.Refresh 之外唯一的 Surface 宿主：Refresh 源码不得再出现任何 Surface* 类型" />
-    <ModuleRule_Rule Include="只依赖 Strategy.Refresh（通用调度）+ Share.SurfacePaint（帧组合/快照）+ Modules.Gather（取数声明）+ Modules.Observe（发射闸/降频）" />
+    <ModuleRule_Rule Include="只依赖 Strategy.Refresh（通用调度）+ Share.SurfacePaint（帧组合/快照）+ Modules.Gather（取数声明）+ Modules.Observe（发射闸/降频）+ ContractFramework（占位词单源）" />
     <ModuleRule_Rule Include="禁 Control/Form/Timer/消息循环；窗口能力经端口注入，禁读前端静态单例" />
     <ModuleRule_Rule Include="唯一帧生产者：快照构造只发生在 Share.SurfacePaint.Hosting.SurfaceFrameComposer" />
   </ItemGroup>
@@ -32,6 +32,9 @@
     <ProjectReference Include="$(Proj_Observe)" />
     <!-- U-1 统一时间预算（BCL-only 执行作用域）。 -->
     <ProjectReference Include="$(Proj_Threading)" />
+    <!-- 占位词单源（UnknownTokens，layer=1 且零依赖）：缺值一律经 UnknownTokens.Dash/Narrow，
+         禁在本工程裸写 "-"/"未知"（axioms:Type.UnknownTokens）。 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
   </ItemGroup>
 
 </Project>

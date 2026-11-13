@@ -184,41 +184,47 @@ public static class SurfacePlanBuilder
     }
 
     /// <summary>
-    /// 体积光学声明值（<c>glass_transmittance / glass_absorb_color / glass_ior / glass_blur_per_depth / glass_thickness</c>）。
+    /// 体积光学声明值（<c>glass_transmittance / glass_absorb_color / glass_ior / glass_blur_per_depth</c>）。
     /// <para>缺令牌 ⇒ 该字段 <c>null</c>（Unknown），**不补缺省**（0 与「没声明」是两个事实）。
-    /// 值域夹取的权威登记表是 <c>GameEditor.Surface.SurfaceGlassContract.OpticalParams</c> / <c>ClampOptical</c>，
-    /// τ→σ 的唯一换算是 <c>MathematicalAlgorithms.Optics.OpticalMath.SigmaFromTransmittance</c>；
-    /// Frame 侧禁写第二份公式或第二张值域表。</para>
+    /// 值域夹取与登记表自洽校验的唯一执行点 = <see cref="SurfaceGlassOpticalRules"/>（越界即夹、登记漂移即抛）；
+    /// τ→σ 的唯一换算是 <c>MathematicalAlgorithms.Optics.OpticalMath.SigmaFromTransmittance</c>。
+    /// 板厚不在此处：唯一来源是层 <c>thickness</c>（<c>glass_thickness</c> 令牌已退役）。</para>
     /// </summary>
     /// <param name="declaration">表面声明。</param>
     private static SurfaceGlassOptics OpticsOf(SurfaceProgramDeclaration declaration)
-        => new(
-            TokenNullableFloat(declaration.Tokens, "glass_transmittance"),
+    {
+        SurfaceGlassOpticalRules.EnsureOpticalValid();
+        return new(
+            TokenOpticalFloat(declaration.Tokens, SurfaceGlassOpticalRules.TokenTransmittance),
             AbsorbColorOf(declaration.Tokens),
-            TokenNullableFloat(declaration.Tokens, "glass_ior"),
-            TokenNullableFloat(declaration.Tokens, "glass_blur_per_depth"),
-            TokenNullableFloat(declaration.Tokens, "glass_thickness"));
+            TokenOpticalFloat(declaration.Tokens, SurfaceGlassOpticalRules.TokenIor),
+            TokenOpticalFloat(declaration.Tokens, SurfaceGlassOpticalRules.TokenBlurPerDepth));
+    }
 
-    /// <summary>介质吸收色令牌（缺声明 / 非法色 ⇒ <c>null</c>）。</summary>
+    /// <summary>介质吸收色令牌（缺声明 / 非法色 ⇒ <c>null</c>；越界掩到 0xRRGGBB）。</summary>
     /// <param name="tokens">令牌表（token → 档位 → 值）。</param>
     private static int? AbsorbColorOf(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens)
-        => tokens.TryGetValue("glass_absorb_color", out var values)
+        => tokens.TryGetValue(SurfaceGlassOpticalRules.TokenAbsorbColor, out var values)
            && TryDefault(values, out var text)
            && SurfaceColor.TryParseColor(text, out var argb)
-            ? argb
+            ? (int)SurfaceGlassOpticalRules.ClampOptical(
+                SurfaceGlassOpticalRules.TokenAbsorbColor, argb & 0xFFFFFF)
             : null;
 
-    /// <summary>可空浮点令牌（缺令牌 / 空值 / 非法 ⇒ <c>null</c>，不回落 0）。</summary>
+    /// <summary>可空光学浮点令牌：缺令牌 / 空值 / 非法 ⇒ <c>null</c>（不回落 0）；合法值经登记表夹取。</summary>
     /// <param name="tokens">令牌表（token → 档位 → 值）。</param>
     /// <param name="key">令牌名。</param>
-    private static float? TokenNullableFloat(
+    private static float? TokenOpticalFloat(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens, string key)
     {
         if (!tokens.TryGetValue(key, out var values) || !TryDefault(values, out var text)) return null;
-        return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-               && float.IsFinite(value)
-            ? value
-            : null;
+        if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            || !float.IsFinite(value))
+        {
+            return null;
+        }
+
+        return SurfaceGlassOpticalRules.ClampOptical(key, value);
     }
 
     /// <summary>引擎光 look 子集（<c>light_*</c>；未声明字段保持 NaN ⇒ 引擎派生）。</summary>
@@ -330,21 +336,17 @@ public static class SurfacePlanBuilder
         return value;
     }
 
+    /// <summary>
+    /// 取令牌的 <c>default</c> 档值：缺 <c>default</c> ⇒ false（Unknown），**不再退化为「字典里第一个非空值」**。
+    /// <para>档位键（<c>t0..t4</c> / <c>light/dark/show</c>）必须由读取方按自己的轴显式解析；
+    /// 让 default 之外的键在 default 缺失时「碰巧生效」是静默默认出口。</para>
+    /// </summary>
     private static bool TryDefault(IReadOnlyDictionary<string, string> values, out string text)
     {
         if (values.TryGetValue("default", out var declaredText) && declaredText.Length > 0)
         {
             text = declaredText;
             return true;
-        }
-
-        foreach (var pair in values)
-        {
-            if (pair.Value.Length > 0)
-            {
-                text = pair.Value;
-                return true;
-            }
         }
 
         text = string.Empty;

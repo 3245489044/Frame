@@ -24,9 +24,11 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
 /// <summary>
 /// 整窗上屏阶段（**窗口像素唯一生产点**）：一次合成 + 只贴一次图，与控件数无关。
-/// <para>驱动有两条，共用同一个 <see cref="EnsureComposite"/>：
+/// <para>驱动有三条，共用同一个 <see cref="EnsureComposite"/>：
 /// ①帧交付（<see cref="RequestPresent"/>，UI 线程消息）——**主驱动**；
-/// ②窗体自身 Paint（<see cref="PresentTo"/>）——只负责窗体自己的露出区。
+/// ②窗体自身 Paint（<see cref="PresentTo"/>）——只负责窗体自己的露出区；
+/// ③心跳（<see cref="DrivePresent"/>，<see cref="SurfacePresentWatch"/> 按拍调用）——不依赖「有帧」，
+/// 让「申请进入 composed」与「就绪超时求值」都不再寄生在交付上。
 /// 为什么必须以①为主：窗体客户区被 <c>Dock=Fill</c> 的根容器整块覆盖，窗体更新区恒为空，
 /// <c>Invalidate</c> 不产生 WM_PAINT；把迁移挂在 Paint 上等于让它永不发生（2026-11-13 实证）。</para>
 /// <para>为什么控件也要参与：子控件是独立 HWND，各自持有像素面，窗体的贴图压不到它们之上。
@@ -100,8 +102,18 @@ internal static class SurfacePresentHost
         var hook = new Hook(form);
         hook.Handler = (_, e) => Present(form, e);
         form.Paint += hook.Handler;
+
+        // 首次真正可见 = 第三个驱动点：显式推进一次合成，不再只在「有帧交付」时才推进。
+        // 用 DrivePresent 而非 RequestPresent：presentRequests 的口径保持「交付驱动的上屏请求」，
+        // 心跳/首次可见的驱动单独记 watchDrives（同一事实不设两个写者）。
+        hook.ShownHandler = (_, _) => DrivePresent(form);
+        form.Shown += hook.ShownHandler;
+
         form.Disposed += (_, _) => Detach(form);
         Hooks.Add(form, hook);
+
+        // 观测/驱动心跳：挂载即首拍（已可见窗口在此完成首次驱动，Shown 尚未发生时由 Shown 补）。
+        SurfacePresentWatch.Start(form);
     }
 
     /// <summary>摘除整窗上屏（幂等）。</summary>
@@ -110,13 +122,43 @@ internal static class SurfacePresentHost
     {
         if (!Hooks.TryGetValue(form, out var hook)) return;
         if (hook.Handler is not null && !form.IsDisposed) form.Paint -= hook.Handler;
+        if (hook.ShownHandler is not null && !form.IsDisposed) form.Shown -= hook.ShownHandler;
         hook.Handler = null;
+        hook.ShownHandler = null;
+        SurfacePresentWatch.Stop(form);
         hook.Dispose();
         Hooks.Remove(form);
     }
 
     /// <summary>窗体当前是否挂着整窗上屏。</summary>
     internal static bool IsAttached(Form? form) => form is not null && Hooks.ContainsKey(form);
+
+    /// <summary>
+    /// 心跳驱动的上屏尝试（**UI 线程**；不依赖帧交付，也不为空内容整窗失效）。
+    /// <para>存在理由：唯一的旧驱动点 <see cref="RequestPresent"/> 只由交付分支经 BeginInvoke 调用；
+    /// 交付不发生则「申请进入 composed」永不推进，连「没合成」的证据也产不出来（2026-11-14 实证）。</para>
+    /// <para>空内容只记 <see cref="EmptyPresents"/> 并回报状态机（页底承接即可），**不失效**：
+    /// 否则每秒一次整窗重绘；同代复用同样不失效（像素没变）。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <returns>是否真的尝试过（false = 未挂载 / 已生效 / 客户区为 0，不构成本拍驱动）。</returns>
+    internal static bool DrivePresent(Form? form)
+    {
+        if (form is null || form.IsDisposed || !form.IsHandleCreated) return false;
+        if (!Hooks.TryGetValue(form, out var hook)) return false;
+        if (SurfaceRefreshHost.ComposedWindow(form)) return false;
+
+        var client = form.ClientSize;
+        if (client.Width <= 0 || client.Height <= 0) return false;
+
+        var before = Interlocked.Read(ref _presents);
+        if (!EnsureComposite(form, hook, client)) return true;
+        if (Interlocked.Read(ref _presents) == before) return true;
+
+        form.Invalidate(invalidateChildren: false);
+        SkinDecorator.InvalidateComposedWindow(form);
+        return true;
+    }
 
     private static void Present(Form form, PaintEventArgs e)
         => PresentTo(form, e.Graphics, form.ClientSize);
@@ -752,6 +794,9 @@ internal static class SurfacePresentHost
         internal Hook(Form form) => Form = form;
 
         internal PaintEventHandler? Handler { get; set; }
+
+        /// <summary>窗体首次可见的处理器（摘除时解绑；这是与交付并行的第二个上屏请求点）。</summary>
+        internal EventHandler? ShownHandler { get; set; }
 
         /// <summary>本拍可上屏的整窗合成图（池化缓冲；不要 Dispose）。</summary>
         internal Bitmap? Composite { get; set; }

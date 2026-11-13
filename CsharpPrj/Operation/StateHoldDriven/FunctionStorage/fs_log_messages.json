@@ -1,6 +1,6 @@
 {
     "version": "1.1",
-    "description": "FunctionStorage 模块日志消息注册文件 - ★ 2026-08-05 级别降噪：MathFunctionRegistrar_RegisterAll_result→Debug，WorkflowLibrary_RegisterAll_completed→Debug（超长 warnings 仅排查时查看）",
+    "description": "FunctionStorage 模块日志消息注册文件 - ★ 2026-08-05 级别降噪：MathFunctionRegistrar_RegisterAll_result→Debug；WorkflowLibrary 两条装载/注册计数 2026-11-14 恢复 Info（Debug 级等于不可观测）",
     "messages": {
         "MathFunctionRegistrar_FindConfigPath_result": {
             "level": "Debug",
@@ -273,9 +273,9 @@
             "template": "[WorkflowCommandCenter] 异步执行工作流: workflowName={workflowName}"
         },
         "WorkflowLibrary_RegisterAll_completed": {
-            "level": "Debug",
+            "level": "Info",
             "category": "Workflow_Registration",
-            "template": "[WorkflowLibrary] 注册完成: total={total}, registered={registered}, errors={errors}, warnings=\"{warnings}\""
+            "template": "[WorkflowLibrary] 注册完成: total={total}, errors={errors}, files={files}, bytes={bytes}, fromCache={fromCache}, warnings=\"{warnings}\""
         },
         "WorkflowLibrary_RegisterWorkflow": {
             "level": "Debug",
@@ -293,7 +293,7 @@
             "template": "[WorkflowLibrary] 工作流注册到 Hub 失败: 原因={reason}, 残留待注册={count}"
         },
         "WorkflowLibrary_RegisterWorkflowsToHub_completed": {
-            "level": "Debug",
+            "level": "Info",
             "category": "Workflow_Registration",
             "template": "[WorkflowLibrary] 已注册工作流到 Hub: count={count}"
         },
@@ -461,11 +461,6 @@
             "level": "Info",
             "category": "FunctionStorage_Registration",
             "template": "[WorkflowFunctionLibrary] 注册完成"
-        },
-        "WorkflowFunctionLibrary_RegisterAll_skipped": {
-            "level": "Debug",
-            "category": "FunctionStorage_Registration",
-            "template": "[WorkflowFunctionLibrary] 重复注册已跳过（幂等门）: repeat={repeat}"
         }
     },
     "description": "FunctionStorage 日志消息定义 - 由 FsLog 静态类使用，keyPrefix='fs:'",

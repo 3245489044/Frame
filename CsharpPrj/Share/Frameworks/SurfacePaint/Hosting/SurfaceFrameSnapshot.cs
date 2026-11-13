@@ -50,6 +50,14 @@ public sealed record SurfaceFrameSnapshot(
     /// <summary>本帧新增降级（不含计划级；`degradations` 日志字段只读这个集合）。</summary>
     public SurfaceDegradationSet FrameDegradations { get; init; } = SurfaceDegradationSet.Empty;
 
+    /// <summary>
+    /// 本拍卡面的像素来源事实（引擎 / CPU 回退 / 短路 / 无面）。
+    /// <para>帧级 <see cref="EngineReady"/> 只说明「引擎可用」，说明不了「这一拍实际是谁产的像素」；
+    /// 尺寸槽限流会让同一帧里既有引擎面又有 CPU 回退面，必须逐拍可判（见 <see cref="SurfaceFaceSourceFacts.Source"/>）。</para>
+    /// <para>被前置闸跳过的拍沿用上一次完整合成的事实（与 <see cref="Fingerprint"/> 同一口径：本拍没有新像素）。</para>
+    /// </summary>
+    public SurfaceFaceSourceFacts FaceSources { get; init; } = SurfaceFaceSourceFacts.Empty;
+
     /// <summary>结构化诊断（与 <see cref="Degradations"/> 同源；供帧证据读取）。</summary>
     public IReadOnlyList<SurfaceDegradation> Diagnostics => Degradations;
 

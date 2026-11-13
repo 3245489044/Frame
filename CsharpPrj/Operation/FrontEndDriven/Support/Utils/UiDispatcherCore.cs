@@ -51,7 +51,7 @@ public static class UiDispatcherCore
         if (func == null) throw new ArgumentNullException(nameof(func));
         bound.Validate();
 
-        if (target == null || !target.InvokeRequired)
+        if (target == null || IsOnTargetThread(target))
         {
             try
             {
@@ -99,6 +99,19 @@ public static class UiDispatcherCore
         }
     }
 
+    /// <summary>
+    /// 「调用线程是否就是目标控件的 UI 线程」：判定唯一实现 = <see cref="ThreadAffinityJudge.Evaluate"/>。
+    /// <para>本入口沿用既有语义：<c>InvokeRequired</c> 无条件权威（句柄未建时它恒为 false ⇒ 判为同线程并内联），
+    /// 因此这里只把探针结论交给统一判定，不改变「句柄前内联」的既有行为。</para>
+    /// </summary>
+    private static bool IsOnTargetThread(Control target)
+        => ThreadAffinityJudge.Evaluate(
+                probeOnTarget: !target.InvokeRequired,
+                probeAuthoritative: true,
+                declaredThreadId: 0,
+                context: null)
+            .IsOnTarget;
+
     /// <summary>同步封送（无返回值，带同一上界声明）。</summary>
     public static TimeoutResult<bool> DispatchIfNeeded(
         Control? target, Action action, WaitBound bound, CancellationToken cancellationToken = default)
@@ -125,7 +138,7 @@ public static class UiDispatcherCore
     {
         if (func == null) throw new ArgumentNullException(nameof(func));
 
-        if (target == null || !target.InvokeRequired)
+        if (target == null || IsOnTargetThread(target))
             return func();
 
         var bound = DefaultMarshalBound;

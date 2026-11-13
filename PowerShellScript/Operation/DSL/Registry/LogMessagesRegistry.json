@@ -131,9 +131,23 @@
       "level": "Info",
       "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
       "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "emptySuppressed", "frame", "gatherMs", "lateDeliveredDelta", "lateDroppedDelta", "pointerPublishesDelta", "produced", "trigger", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCycleTiming（有产出的帧逐帧 1 条；空拍按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）"],
+      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleTimingRow（有产出的帧逐帧 1 条；合法空拍（Unchanged 且未交付）按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "判读口径（产品线改完代码后的实际语义）：① produced = 本拍是否产帧（= LastGeneration>0）。frame 取 LastGeneration，**0 只表示本拍未完成合成，不是帧号 0**（帧号从 1 起）；分开写之后不再需要读者靠「frame 是否推进」反推本拍有无合成。② composeMs = 该行所属快照的合成耗时；PushOnce 每拍把 renderer 的分段量复位，未合成拍为 0（2026-11-13 复核：旧注「未合成拍显示上一拍耗时」与 SurfaceFrameRefreshRenderer 的每拍复位不一致）。③ deliverMs = 本拍交付耗时；**-1 = 本拍无交付**（0 是合法交付耗时）。④ pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta = **距上一条已落盘 timing 行**的增量（不是累计值）：累计值放进逐帧行时，空拍行会与上一帧行数值逐字相同，被读成「本帧事实」；空拍被窗口折叠期间的增量会在下一条回填，故三列之和仍等于总计。⑤ composeThreadId 不在本行（独立键 frame.pipeline.compose.thread），composeMs 也不在那里重复出现：同一帧两处写同一个值只会制造「两个独立测量」的错觉。"
+      "note": "判读口径（2026-11-14 帧有效性契约批次后的实际语义）：① produced = 契约字段投影，RefreshCycleResult.Outcome == Changed（本拍有新增内容并交付）；不再由 LastGeneration>0 就地重算。frame = 渲染器快照代次，**未完成合成为占位词 \"-\"（UnknownTokens.Dash）**，不是帧号 0。② composeMs/gatherMs/emitMs/cards = 本拍实测；**未执行该段为 \"-\"（null）**，0 只表示执行过且耗时 0——三态不再由 0 兼任。③ deliverMs = 契约判据 Delivered 为真时才投影实测毫秒，否则 \"-\"；不再用 -1。④ trigger = 宿主脏源 + \"@\" + RefreshCycleResult.Trigger + \"/\" + 5 值结论受控码（changed/unchanged/skipped/failed/blocked），不再读环境值 RefreshCycleContext.Trigger、也不再只给 Failed 加后缀。⑤ pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta = 距上一条已落盘 timing 行的增量（不是累计值）。⑥ composeThreadId 不在本行（独立键 frame.pipeline.compose.thread）。"
+    },
+    {
+      "domain": "帧管线每拍结论（健康行）",
+      "batch": "框架调用链缺陷实施-02-帧有效性契约",
+      "channel": "msgId",
+      "msgId": "frame.pipeline.health",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
+      "placeholders": ["capturedCards", "composedDeliveries", "composedPresents", "delivered", "durationMs", "emptyPresents", "failure", "fingerprint", "gatherLate", "gatherOverrunMs", "lateGatherBeats", "lateGatherDelivered", "outcome", "presentRequests", "produced", "trigger", "window"],
+      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleHealthRow（与 frame.pipeline.timing 共用同一次 SurfaceLogEmission 放行判定：合法空拍按窗口折叠，Skipped/Blocked/Failed 逐拍可见）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "帧有效性契约的单一出口：本行只投影 RefreshCycleResult（outcome/produced/delivered/trigger/durationMs/fingerprint/failure）与本拍实测事实（gatherLate/gatherOverrunMs/lateGatherBeats/lateGatherDelivered）。① outcome = 5 值结论受控码，失败拍与空闲拍不再同形；② gatherLate=true ∧ delivered=true 即「迟到聚拢但已交付」，gatherLate=true ∧ delivered=false 表示迟到聚拢未产出新内容（均非丢弃）；③ composedDeliveries/上屏三计数原先只拼在「采集成功」路径的载荷里，而该模板未声明这些占位符 ⇒ 字段被静默丢弃；现由本行承载，失败拍同样可见；④ capturedCards 暂为字段占位 \"not-wired\"（逐拍采集卡数尚无写者，接线需改采集侧，超出本批「只改发布/投影」范围）；⑤ 无值一律为占位词单源 \"-\"（UnknownTokens.Dash），不使用 -1/0/null/裸 unknown。"
     },
     {
       "domain": "采集封送等待",
@@ -173,6 +187,32 @@
       "triggers": ["SurfaceRefreshHost.ReportPresentModel（每次模型迁移 1 条，不逐帧刷；Payload 见 SurfaceRefreshHost.cs:897-905）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "fromModel/toModel 取值域 composed | legacy；reason 取值域 compose-succeeded | compose-missing | ready-timeout | stall-timeout（SurfacePresentModelDecision.Code）；emptyPresents = 空呈现累计（SurfacePresentHost.EmptyPresents），用于区分「迁移了但没有一帧可呈现」。"
+    },
+    {
+      "domain": "呈现心跳与申请兑现",
+      "channel": "msgId",
+      "msgId": "surface.frame.present_tick",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
+      "placeholders": ["chain", "composedDeliveries", "composedPresents", "counterScope", "drove", "emptyPresents", "intent", "model", "presentRequests", "sinceMountMs", "watchDrives", "window"],
+      "triggers": ["SurfacePresentWatch.Tick（1s 心跳；不依赖采集成功，见 SurfacePresentWatch.cs）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "四个呈现计数（presentRequests/composedPresents/emptyPresents/composedDeliveries）每拍都有，取代只在采集成功行里可见的旧口径；chain 取值域 composed | no-drive | drive-no-content | delivery-not-requested | request-no-content | request-no-outcome（SurfacePresentWatch.ChainCode，链断点归因）；counterScope=process 表示计数为进程级累计，逐拍差分才是本拍增量。"
+    },
+    {
+      "domain": "呈现心跳与申请兑现",
+      "channel": "msgId",
+      "msgId": "surface.frame.present_unfulfilled",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, verdict={verdict}, migrationCondition={migrationCondition}",
+      "placeholders": ["chain", "composedDeliveries", "composedPresents", "emptyPresents", "intent", "migrationCondition", "model", "presentRequests", "sinceMountMs", "verdict", "watchDrives", "window"],
+      "triggers": ["SurfacePresentWatch.Tick（申请 composed 且超过就绪时限仍未生效，每窗口 1 条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "intent=composed 与 model=legacy 长期并存时必须有名有姓：chain 给出断点归因，verdict=surface-present-ready-timeout 指向状态机的既有裁决（本行不另立判据），migrationCondition 固定文案声明唯一迁移条件。"
     },
     {
       "domain": "整屏求值",
@@ -1306,6 +1346,34 @@
       "note": "判据 D：背面层是否真采样、来源、版本与年龄。surface.capture.marshal 只讲采集与封送，不承载背板语义。"
     },
     {
+      "domain": "布局·逐控件耗时按类型聚合",
+      "batch": "2026-11-14 UI玻璃与性能实施（布局与构造期埋点）",
+      "channel": "msgId",
+      "msgId": "Layout_timing_by_type",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
+      "placeholders": ["avgMs", "call", "count", "maxMs", "scope", "stage", "totalMs", "type"],
+      "triggers": ["FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（LayoutProjector.ProjectScope 的 project 段；LayoutSystem.RunPending 的 compute 段）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "开关 FILEDRIVEN_PERF_TIMING（默认开，=0 关闭）；关闭态不取时间戳、不聚合、不格式化。上界：类型桶不超过 64（超出并入 other）；每个 scope 前 2 次投影 / 前 2 次结算发射。"
+    },
+    {
+      "domain": "布局·投影判定四字段单源取证",
+      "batch": "2026-11-14 UI玻璃与性能实施（布局与构造期埋点）",
+      "channel": "msgId",
+      "msgId": "LayoutProjection_decision_trace",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",
+      "placeholders": ["call", "control", "duplicate", "marker", "ms", "pass", "scope", "skipped", "type"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Projector/LayoutProjector.cs 的 EmitDecisionTrace（唯一发射点）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "开关 FILEDRIVEN_PERF_TRACE（默认开，=0 关闭）；模板级别 Debug，与既有逐控件取证同一观察窗口（INFO 级常态不增行）。开启时它替代 LayoutFirstShow_project 的逐控件双发射点，成为单源。判读：call 同 + pass 1/2 + skipped false/true = 同一调用两趟；call 1/2 + pass 同 + skipped 均 true = 两轮 Reflow 零产出；四字段全同且 duplicate=true = 纯重复打印。上界：每 scope 前 2 次投影 × 每次不超过 40 行。"
+    },
+    {
       "domain": "输出端口",
       "batch": "HEAD 既有（2026-11-13 诊断装配与日志模板批次补登记）",
       "channel": "msgId",
@@ -1318,6 +1386,90 @@
       "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs:290"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
+    },
+    {
+      "domain": "启动阶段逐项计时",
+      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "channel": "msgId",
+      "msgId": "FrameworkInitializer_stage_completed",
+      "owner": "Projects/FileDriven（FrameworkInitializer）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[启动] 阶段完成: name={name}, elapsedMs={elapsedMs}, success={success}, error={error}",
+      "placeholders": ["elapsedMs", "error", "name", "success"],
+      "triggers": ["FrameworkInitializer.Initialize → LogStageDurations（每个 InitializerResult 一条，失败路径同样发射）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "编排器已算好的 Duration 不再丢弃；elapsedMs 与阶段作用域同源（单调时钟），不接受调用点自取时间戳相减。"
+    },
+    {
+      "domain": "启动阶段总账",
+      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "channel": "msgId",
+      "msgId": "FrameworkInitializer_stages_completed",
+      "owner": "Projects/FileDriven（FrameworkInitializer）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[启动] 阶段总账: stageCount={stageCount}, totalMs={totalMs}, stages={stages}",
+      "placeholders": ["stageCount", "stages", "totalMs"],
+      "triggers": ["FrameworkInitializer.Initialize → LogStageDurations（每次装配一条）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "stages 为 name=elapsedMs 的逐项拼接，可独立相加复算 totalMs；用于替代「有总数无分项」。"
+    },
+    {
+      "domain": "启动计时时间线导出",
+      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "channel": "msgId",
+      "msgId": "FrameworkInitializer_timeline_export",
+      "owner": "Projects/FileDriven（FrameworkInitializer）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[启动] 计时时间线导出: elapsedMs={elapsedMs}, sampleCount={sampleCount}, samples={samples}",
+      "placeholders": ["elapsedMs", "sampleCount", "samples"],
+      "triggers": ["FrameworkInitializer.Initialize 成功收口 → LogTimelineExport（每次装配一条）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "samples 为 JSON 数组（key/parent/depth/kind/startMs/elapsedMs/status），来自 ContractFramework.Time.PhaseTimeline.Snapshot()，用于复算阶段父子关系。"
+    },
+    {
+      "domain": "PostInit hook 逐项计时",
+      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "channel": "msgId",
+      "msgId": "PostInitHook_completed",
+      "owner": "Projects/FileDriven（PostInitHookRegistry）",
+      "status": "registered",
+      "level": "Info",
+      "template": "PostInitHook 完成: name={name}, priority={priority}, index={index}, elapsedMs={elapsedMs}, status={status}, isPartial={isPartial}, error={error}",
+      "placeholders": ["elapsedMs", "error", "index", "isPartial", "name", "priority", "status"],
+      "triggers": ["PostInitHookRegistry.ExecuteAll（每个 hook 一条，异常路径同样发射）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "index 为实际执行序（同优先级顺序可见），elapsedMs 为该 hook 独立作用域时长；PostInitHooks_completed.elapsedMs 仍是总时，二者可对拍。"
+    },
+    {
+      "domain": "UI 阻塞相位（连续阻塞）",
+      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "channel": "msgId",
+      "msgId": "UiStallProbe_stall_phase",
+      "owner": "Projects/FileDriven（UiStallProbe）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[UI阻塞] UI 线程连续阻塞 {blockMs}ms（阈值 {thresholdMs}ms，装配相位 {phase}）",
+      "placeholders": ["blockMs", "phase", "thresholdMs"],
+      "triggers": ["UiStallProbe.Delivered（blockMs > thresholdMs 时，与 UiStallProbe_stall 同一阻塞事件双行）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "已发布模板不得增删占位符，故相位走新 msgId；phase 取自 MainForm._onLoadPhase（start/boot-config/bootstrap/html-compose/theme-templates/produce-compose/agent-readiness）。"
+    },
+    {
+      "domain": "UI 阻塞相位（待落地超阈值）",
+      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "channel": "msgId",
+      "msgId": "UiStallProbe_pending_expired_phase",
+      "owner": "Projects/FileDriven（UiStallProbe）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[UI阻塞] 待落地心跳超阈值（装配相位）: pendingMs={pendingMs}, thresholdMs={thresholdMs}, phase={phase}, samples={samples}, stalls={stalls}, windowMs={windowMs}",
+      "placeholders": ["pendingMs", "phase", "samples", "stalls", "thresholdMs", "windowMs"],
+      "triggers": ["UiStallProbe.ReportPendingExpired（限频窗口放行时，与 UiStallProbe_pending_expired 同一事件双行）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "已发布模板不得增删占位符，故相位走新 msgId；phase 含义同 UiStallProbe_stall_phase。"
     }
   ]
 }

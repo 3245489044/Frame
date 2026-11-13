@@ -36,6 +36,13 @@ public sealed record EngineSurfaceRequest(
     /// <see cref="EngineSurfaceBridge.FrameTokenOf"/> ⇒ 体积变化必然换帧，不会命中旧像素。</para>
     /// </summary>
     internal IReadOnlyList<EngineSurfaceVolume>? Volumes { get; init; }
+
+    /// <summary>
+    /// 本帧玻璃声明的模糊 σ（DIP；已过选层与预算钳制；0 = 本帧无玻璃）。
+    /// <para>引擎按它烘焙模糊底并把同一个值作为着色器的模糊参考，声明因此直接决定模糊幅度；
+    /// 引擎侧不再存在「与令牌同值」的参考常量。</para>
+    /// </summary>
+    public float GlassBlurSigmaDip { get; init; }
 }
 
 /// <summary>整帧光照参数（与引擎契约同序）。</summary>
@@ -453,6 +460,13 @@ public static partial class EngineSurfaceBridge
         AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
         AppendVolumeBandField(builder, volumeShm, volumeCount, frameSequence, volumeBandToken, string.Empty);
         AppendBudgetField(builder, request.Budget);
+        // 玻璃声明 σ 与预算分开：预算是上限，声明是幅度；引擎按 min(两者) 烘焙，不另立参考常量。
+        if (request.GlassBlurSigmaDip > 0f)
+        {
+            builder.Append(",\"glassBlurSigma\":")
+                .Append(request.GlassBlurSigmaDip.ToString("F2", CultureInfo.InvariantCulture));
+        }
+
         AppendLightField(builder, light);
         builder.Append('}');
         return builder.ToString();

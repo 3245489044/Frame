@@ -52,6 +52,13 @@ public class LayoutSystem
     /// <summary>布局结算代次（每次 RunPending 递增；ComputedLayout.Generation 的写入源）。</summary>
     private long _layoutEpoch;
 
+    // 逐控件结算耗时按类型聚合（默认开；FILEDRIVEN_PERF_TIMING=0 关闭）。关闭态为 null：不取时间戳、不构造类型名。
+    private readonly TypeTimingAccumulator? _computeTiming = PerfTrace.TimingEnabled ? new TypeTimingAccumulator() : null;
+
+    /// <summary>每个 scope 的结算计时发射窗口（前两次；使运行期反复重排不会无界增行）。</summary>
+    private readonly Dictionary<string, int> _computeTimingRuns = new(StringComparer.OrdinalIgnoreCase);
+    private const int ComputeTimingRunsPerScope = 2;
+
     /// <summary>待后置上报的收敛工作集（按 scope；由 FlushConvergenceReport 消费一次）。</summary>
     private readonly Dictionary<string, PendingReport> _pendingConvergenceReports =
         new(StringComparer.OrdinalIgnoreCase);
@@ -237,13 +244,20 @@ public class LayoutSystem
         var basisBlocked = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
 
+        // 本次结算的逐类型耗时样本（关闭态为 null ⇒ 回调内不做任何计时）。
+        var computeTiming = _computeTiming;
+        computeTiming?.Reset();
+
         // 结算趟循环（零产出即收敛 / 趟数上限单源）在内核；本侧只提供重算、单节点结算、旧基准补偿三个回调。
         var outcome = _passRunner.Run(
             pending,
             epoch,
             (pendingSet, generation) => ReconcileMinAllocations(parents, pendingSet, generation),
-            (entity, generation) => ComputeOne(entity, knownInputHashes, generation, basisBlocked),
+            (entity, generation) => ComputeOne(entity, knownInputHashes, generation, basisBlocked, computeTiming),
             (pendingSet, resized) => RequeueChildrenWithStaleBasis(resized, pendingSet));
+
+        // 按控件类型聚合的结算耗时（每种类型一行；仅每个 scope 前两次结算，量有界）。
+        EmitComputeTiming(scope, computeTiming);
 
         // 「基准未就绪（声明值兜底被契约拒绝）」是排队事实，不是布局缺陷：不得计入 missing 触发违规。
         // 首显固定顺序为 Creation 先于挂载，此时 root 尚无可解析的物理宿主——每次首显都会误报一次违规。
@@ -332,8 +346,12 @@ public class LayoutSystem
 
     /// <summary>单节点结算回调：结算成功时比对外框尺寸，供内核把「父先子后」错序的间接子重新入队。</summary>
     private LayoutComputeOutcome ComputeOne(
-        Entity entity, IReadOnlyDictionary<Entity, long>? knownInputHashes, long epoch, HashSet<Entity> basisBlocked)
+        Entity entity, IReadOnlyDictionary<Entity, long>? knownInputHashes, long epoch, HashSet<Entity> basisBlocked,
+        TypeTimingAccumulator? computeTiming)
     {
+        var layoutType = computeTiming != null ? ResolveLayoutType(entity) : null;
+        using var itemTiming = PerfTrace.Measure(layoutType, computeTiming);
+
         _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeBefore);
         long? knownHash = knownInputHashes != null && knownInputHashes.TryGetValue(entity, out var h) ? h : null;
 
@@ -897,6 +915,29 @@ public class LayoutSystem
             deficitPx = fit.DeficitPx,
         });
     }
+
+    /// <summary>按控件类型聚合的结算耗时发射（每种类型一行；每个 scope 仅前 <see cref="ComputeTimingRunsPerScope"/> 次结算）。</summary>
+    private void EmitComputeTiming(string scope, TypeTimingAccumulator? computeTiming)
+    {
+        if (computeTiming == null || computeTiming.IsEmpty)
+            return;
+
+        var key = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        var run = _computeTimingRuns.TryGetValue(key, out var previous) ? previous + 1 : 1;
+        _computeTimingRuns[key] = run;
+
+        if (run > ComputeTimingRunsPerScope)
+            return;
+
+        computeTiming.Emit(key, run, "compute");
+    }
+
+    /// <summary>结算计时的类型键：取实体声明控件类型（与投影侧的物理类型名同口径，缺失记 unknown）。</summary>
+    private string ResolveLayoutType(Entity entity)
+        => _entityManager.TryGetComponent<ControlTypeComponent>(entity, out var type)
+           && !string.IsNullOrEmpty(type.Type)
+                ? type.Type
+                : "unknown";
 
     private string ControlNameOf(Entity entity)
         => _entityManager.TryGetComponent<ControlInfoComponent>(entity, out var info)

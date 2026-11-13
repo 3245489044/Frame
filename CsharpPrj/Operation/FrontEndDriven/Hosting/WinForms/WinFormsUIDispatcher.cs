@@ -25,6 +25,7 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
 
     private readonly Control _pumpControl;
     private readonly Func<bool> _hostAlive;
+    private readonly ThreadAffinity _uiAffinity;
     private int _droppedAfterHostClosed;
 
     public WinFormsUIDispatcher(Control? pumpControl = null, Func<bool>? hostAlive = null)
@@ -39,10 +40,19 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
             _pumpControl = pumpControl;
         }
         _hostAlive = hostAlive ?? (static () => true);
+
+        // 亲和声明（显式证据，不另立判据）：
+        // ① 句柄已创建 ⇒ 精确探针 `!InvokeRequired`（此时它精确，句柄未建时恒 false 是已知坑，故不作证据）；
+        // ② 句柄未建 ⇒ 回退到「构造点所在同步上下文实例」（旧判据 `Current is WindowsFormsSynchronizationContext`
+        //    的等价形态，改为实例相等，与 MainThreadDispatcher 同口径）。
+        _uiAffinity = ThreadAffinity.ForProbe(
+            nameof(WinFormsUIDispatcher),
+            probe: () => !_pumpControl.InvokeRequired,
+            probeAuthoritative: () => _pumpControl.IsHandleCreated,
+            fallbackContext: SynchronizationContext.Current);
     }
 
-    public bool IsUIThread =>
-        SynchronizationContext.Current is WindowsFormsSynchronizationContext;
+    public bool IsUIThread => _uiAffinity.IsOnTargetThread;
 
     /// <summary>IEF+ C3：宿主已关闭/控件已释放导致被丢弃的投递计数（可见化；关窗后 0 异常）。</summary>
     public int DroppedAfterHostClosed => System.Threading.Volatile.Read(ref _droppedAfterHostClosed);

@@ -111,13 +111,15 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             var bounds = geometry.ContentPx;
             var backdrop = BackdropForCard(
                 request.Backdrop, geometry, cardViewport,
-                SurfaceFaceGeometry.ComputeBlurMarginPx(material, request.Viewport.Scale), out backdropCrop);
+                SurfaceFaceGeometry.ComputeBlurMarginPx(
+                    material, request.Viewport.Scale, request.Facts?.Glass.Spec.BlurSigma), out backdropCrop);
             var lightContext = new SurfaceFrameLightContext(request.Light, request.Facts, 0);
             var plan = request.Decor.Plan;
 
             // Base + Dynamic（含 specular 高光）。
             LastReport = SurfacePaintEngine.Paint(
-                graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All);
+                graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All,
+                glass: request.Facts?.Glass.Spec);
 
             // 「解析到了但不合规」必须在同一份绘制报告里可见（先画完再合并，避免被 Paint 的返回值覆盖）。
             if (binding.Gap is not null)

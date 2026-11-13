@@ -1,5 +1,6 @@
 
 using System.Collections.Concurrent;
+using ContractFramework.Time;
 using Modules.InternalStorage.Core;
 using TConfig.ContextFrame.Abstractions;
 
@@ -97,17 +98,24 @@ public class InitializationOrchestrator
         {
             ct.ThrowIfCancellationRequested();
 
-            var startTime = DateTime.UtcNow;
+            // 阶段计时唯一实现点：单调时钟 + 阶段键 + 嵌套作用域（子阶段自动带父键/深度）。
+            // Duration 与该作用域同源，宿主消费 result.Results 即得到可归因的阶段账。
+            using var phase = PhaseTimeline.Begin(initializer.Name, kind: "stage");
             try
             {
                 await initializer.ExecuteAsync(context);
-                var duration = DateTime.UtcNow - startTime;
-                results.Add(new InitializerResult(initializer.Name, true, null, duration));
+                phase.Complete("ok");
+                results.Add(new InitializerResult(initializer.Name, true, null, phase.Elapsed));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
             {
-                var duration = DateTime.UtcNow - startTime;
-                results.Add(new InitializerResult(initializer.Name, false, ex, duration));
+                phase.Complete("cancelled");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                phase.Complete("failed", ex.Message);
+                results.Add(new InitializerResult(initializer.Name, false, ex, phase.Elapsed));
 
                 if (_failFast)
                 {

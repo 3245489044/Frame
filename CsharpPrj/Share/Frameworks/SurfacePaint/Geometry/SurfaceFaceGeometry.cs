@@ -352,9 +352,13 @@ public readonly record struct SurfaceFaceGeometry(
     /// </summary>
     /// <param name="material">已解析材质（可空 ⇒ 0）。</param>
     /// <param name="scale">DIP → 像素。</param>
-    public static int ComputeBlurMarginPx(ResolvedMaterial? material, float scale)
+    /// <param name="declaredBlurSigma">玻璃声明的模糊 σ（DIP；null ⇒ 用层字面量，仅兼容无选层结论的调用）。</param>
+    public static int ComputeBlurMarginPx(ResolvedMaterial? material, float scale, float? declaredBlurSigma = null)
     {
         if (material is null || scale <= 0f) return 0;
+
+        // 有选层结论时只看声明 σ：外扩必须覆盖**实际**卷积核（层字面量可能小于声明值 ⇒ 卡边吸色）。
+        if (declaredBlurSigma is { } sigma) return BlurRadiusPx(sigma, scale);
 
         var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
         var margin = 0;

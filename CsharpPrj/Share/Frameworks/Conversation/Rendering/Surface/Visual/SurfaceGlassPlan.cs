@@ -31,17 +31,7 @@ public sealed record SurfaceGlassPlan(
         => Ownership.OwnedBy(stage, SurfaceStageOwner.EngineFrame);
 
     /// <summary>
-    /// 装配计划：<see cref="SurfaceGlassSpec.Clamp"/> → <see cref="SurfaceStageOwnership.Resolve"/> → 降级账本。
-    /// </summary>
-    public static SurfaceGlassPlan Negotiate(
-        SurfaceCompositionCapability? composition,
-        SurfaceTextureFrame? backdrop,
-        SurfaceFrameBudget? budget,
-        GlassTier? declared)
-        => Negotiate(composition, backdrop, budget, declared, SurfaceGlassLookTable.BuiltIn);
-
-    /// <summary>
-    /// 装配计划（声明值版）：玻璃形态从 <paramref name="look"/> 读取。
+    /// 装配计划（声明值版）：玻璃形态从 <paramref name="look"/> 读取；未登记 ⇒ 空表 ⇒ 显式降级。
     /// </summary>
     /// <param name="composition">合成能力。</param>
     /// <param name="backdrop">背后内容源。</param>

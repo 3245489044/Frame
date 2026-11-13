@@ -1,6 +1,8 @@
 
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Common.Diagnostics;
 using TConfig;
 
 namespace Modules.Registry;
@@ -12,7 +14,25 @@ namespace Modules.Registry;
         /// 权威: 函数库注册 IoC 解耦（宿主 config 仅留宿主域）。</summary>
         public const string DomainManifestFileName = "function-libraries.domain.json";
 
-        private static readonly HashSet<string> _loadedLibraryTypes = new(StringComparer.Ordinal);
+        /// <summary>进程级注册世代：宿主函数库（<see cref="Load"/>）的唯一作用域键。</summary>
+        private static readonly object ProcessScope = new();
+
+        /// <summary>
+        /// 幂等门唯一实现：库类型 × 注册世代（作用域）。<see cref="Load"/> 用进程作用域；
+        /// <see cref="LoadInto"/> 用目标函数表实例作世代，一次换代一份，旧表随 ALC 弃引用后自动失效。
+        /// </summary>
+        private static readonly ConditionalWeakTable<object, HashSet<string>> _registeredByScope = new();
+
+        private static int _registeredTypeCount;
+        private static int _skippedDuplicateCount;
+
+        private static readonly ILogger _log = LoggingSetup.CreateLogger("FunctionLibraryLoader");
+
+        /// <summary>已执行注册的函数库类型数（库 × 世代；诊断口径）。</summary>
+        public static int RegisteredTypeCount => Volatile.Read(ref _registeredTypeCount);
+
+        /// <summary>被幂等门跳过重复注册的次数（库 × 世代；诊断口径）。</summary>
+        public static int SkippedDuplicateCount => Volatile.Read(ref _skippedDuplicateCount);
 
         /// <summary>反射调用失败时解包 <see cref="TargetInvocationException"/>，把库内真实异常（含堆栈）抛给调用方，
         /// 避免只留下 "Target of an invocation" 这类无法定位根因的外层黑盒。</summary>
@@ -30,6 +50,9 @@ namespace Modules.Registry;
             public string Name { get; init; } = "";
 
             public bool Success { get; init; }
+
+            /// <summary>该条目被幂等门跳过（同一库类型已在本世代注册）；<see cref="Success"/> 仍为 true。</summary>
+            public bool Skipped { get; init; }
 
             public int FunctionCount { get; init; }
 
@@ -105,7 +128,8 @@ namespace Modules.Registry;
             var results = new List<LoadEntryResult>();
             var registry = new FunctionRegistry();
             var nameTracker = new DuplicateNameTracker();
-            var generationGuard = new HashSet<string>(StringComparer.Ordinal);
+            // 幂等世代 = 本代函数表：同一表重复进入按「库 × 世代」跳过并计数；新表即新世代，照常注册。
+            var registrationScope = (object?)registerFunction.Target ?? registerFunction;
 
             using var doc = JsonDocument.Parse(File.ReadAllText(configPath));
             if (!doc.RootElement.TryGetProperty("libraries", out var libraries))
@@ -138,11 +162,12 @@ namespace Modules.Registry;
                         continue;
                     }
 
-                    RegisterType(registry, type, descriptor.MethodName, nameTracker, generationGuard, context);
+                    var registered = RegisterType(registry, type, descriptor.MethodName, nameTracker, registrationScope, context);
                     results.Add(new LoadEntryResult
                     {
                         Name = descriptor.Name,
                         Success = true,
+                        Skipped = !registered,
                         Required = descriptor.Required,
                         ManifestPath = manifestPath,
                         ConfigPath = context?.ResolveOptionalResource(descriptor.ConfigPath)
@@ -257,11 +282,12 @@ namespace Modules.Registry;
                     continue;
                 }
 
-                RegisterType(registry, type, descriptor.MethodName, nameTracker, context: context);
+                var registered = RegisterType(registry, type, descriptor.MethodName, nameTracker, ProcessScope, context: context);
                 results.Add(new LoadEntryResult
                 {
                     Name = descriptor.Name,
                     Success = true,
+                    Skipped = !registered,
                     FunctionCount = 0,
                     Required = descriptor.Required,
                     ManifestPath = manifestPath,
@@ -360,17 +386,16 @@ namespace Modules.Registry;
             if (!attr.AutoDiscover)
                 continue;
 
-            var typeKey = type.FullName ?? type.Name;
-            lock (_loadedLibraryTypes)
-            {
-                if (_loadedLibraryTypes.Contains(typeKey))
-                    continue;
-            }
-
             try
             {
                 var countBefore = registry.GetRegisteredNames().Count();
-                RegisterType(registry, type, methodName: null, nameTracker);
+                if (!RegisterType(registry, type, methodName: null, nameTracker, ProcessScope))
+                {
+                    // 自动发现与清单装载共用同一道门：重复发现按「库 × 世代」跳过并计数，不再静默 continue。
+                    results.Add(new LoadEntryResult { Name = type.Name, Success = true, Skipped = true });
+                    continue;
+                }
+
                 var registeredCount = registry.GetRegisteredNames().Count() - countBefore;
 
                 results.Add(new LoadEntryResult
@@ -392,25 +417,56 @@ namespace Modules.Registry;
         }
     }
 
-    private static void RegisterType(
+    /// <summary>
+    /// 幂等门唯一判定点：库类型 × 注册世代。命中已注册 ⇒ 计数 + Info 可见化后返回 false（调用方记 Skipped）。
+    /// </summary>
+    private static bool TryEnterScope(object registrationScope, string typeKey)
+    {
+        var registered = _registeredByScope.GetOrCreateValue(registrationScope);
+        lock (registered)
+        {
+            if (!registered.Add(typeKey))
+            {
+                Interlocked.Increment(ref _skippedDuplicateCount);
+                _log.Info(
+                    "Registry",
+                    $"跳过重复注册: type={typeKey}, scope={ScopeLabel(registrationScope)}（同一库在同一世代只注册一次）");
+                return false;
+            }
+        }
+
+        Interlocked.Increment(ref _registeredTypeCount);
+        return true;
+    }
+
+    private static string ScopeLabel(object registrationScope)
+        => ReferenceEquals(registrationScope, ProcessScope)
+            ? "process"
+            : $"{registrationScope.GetType().Name}@{RuntimeHelpers.GetHashCode(registrationScope):X8}";
+
+    private static bool RegisterType(
         FunctionRegistry registry,
         Type type,
         string? methodName,
         DuplicateNameTracker nameTracker,
-        HashSet<string>? generationGuard = null,
+        object registrationScope,
         IFunctionLibraryContext? context = null)
     {
         var typeKey = type.FullName ?? type.Name;
-        var guard = generationGuard ?? _loadedLibraryTypes;
-        lock (guard)
-        {
-            if (!guard.Add(typeKey))
-            {
-                throw new InvalidOperationException(
-                    $"函数库类型 '{typeKey}' 已被注册一次。每个函数库只允许通过 FunctionLibraryLoader 注册一次，" +
-                    "请检查 function-libraries.json 中是否存在重复条目，以及是否存在其他代码路径重复调用了 FunctionLibraryLoader.Load()。");
-            }
-        }
+        if (!TryEnterScope(registrationScope, typeKey))
+            return false;
+
+        InvokeRegistration(registry, type, methodName, nameTracker, context);
+        return true;
+    }
+
+    private static void InvokeRegistration(
+        FunctionRegistry registry,
+        Type type,
+        string? methodName,
+        DuplicateNameTracker nameTracker,
+        IFunctionLibraryContext? context = null)
+    {
 
         MethodInfo? method = null;
 

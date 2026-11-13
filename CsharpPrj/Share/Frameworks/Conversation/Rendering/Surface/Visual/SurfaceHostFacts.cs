@@ -126,19 +126,19 @@ public static class SurfaceHostFacts
         }
     }
 
-    /// <summary>登记玻璃形态声明表（兼容槽；null ⇒ 回退内置形态）。</summary>
+    /// <summary>登记玻璃形态声明表（兼容槽；null ⇒ 空表，选层显式判「未声明」）。</summary>
     public static void DeclareGlassLook(SurfaceGlassLookTable? look)
         => DeclareGlassLook(DefaultCarrier, DefaultView, look);
 
     /// <summary>登记指定载体/视图的玻璃形态声明表。</summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
-    /// <param name="look">形态声明表（null ⇒ 内置形态）。</param>
+    /// <param name="look">形态声明表（null ⇒ 空表，不再回退硬编码内置形态）。</param>
     public static void DeclareGlassLook(string? carrier, string? view, SurfaceGlassLookTable? look)
     {
         lock (Gate)
         {
-            WritableSlotOf(carrier, view).Look = look ?? SurfaceGlassLookTable.BuiltIn;
+            WritableSlotOf(carrier, view).Look = look ?? SurfaceGlassLookTable.Empty;
         }
     }
 
@@ -197,7 +197,7 @@ public static class SurfaceHostFacts
         internal SurfaceTextureFrame Backdrop = SurfaceTextureFrame.Unavailable;
         internal SurfaceFrameBudget Budget = SurfaceFrameBudget.Default;
         internal GlassTier? DeclaredTier;
-        internal SurfaceGlassLookTable Look = SurfaceGlassLookTable.BuiltIn;
+        internal SurfaceGlassLookTable Look = SurfaceGlassLookTable.Empty;
 
         internal SurfaceHostFactsSnapshot Snapshot()
             => new(Composition, Backdrop, Budget, DeclaredTier, Look);

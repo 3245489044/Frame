@@ -86,7 +86,7 @@ public static class SurfaceGlassCompositionMath
     /// <summary>
     /// 折射率 → 无量纲偏离比（以 <see cref="ReferenceIor"/> 为 1.0）：<c>tan(asin(sinθ/n))</c> 的比值。
     /// <para>用途：把声明 <c>glass_ior</c> 折算进**已有的**无量纲折射强度槽位，不新增 b0 字段
-    /// （扩 b0 会同时破坏着色器与 HLSL 布局，见 <c>SurfaceGlassContract.OpticalParams</c>）。
+    /// （b0 声明由 <c>SurfaceShader.SurfaceItemLayout</c> 的字段表注入；扩字段必须同时改该表与写入点）。
     /// <c>n=1</c> ⇒ 0（无折射），<c>n=ReferenceIor</c> ⇒ 1.0（旧观感不变），<c>n&gt;ReferenceIor</c> ⇒ &lt;1（偏离角更小，位移更短）。</para>
     /// </summary>
     /// <param name="ior">折射率（≥1）。</param>

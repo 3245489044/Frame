@@ -7,6 +7,7 @@ using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
@@ -14,22 +15,30 @@ using UiBackend;
 namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
 /// <summary>
-/// 窗口级真实背景采集（**唯一 producer**）：每窗口 ≤1 次/2s，`WM_PRINT` 窗体自身，
-/// 产出 <see cref="SurfaceTextureFrame"/>（ParentSnapshot）。
+/// 窗口级背板采集（**唯一 producer**）：每窗口 ≤1 次/2s，产出 <see cref="SurfaceTextureFrame"/>（ParentSnapshot）。
 /// <para>
-/// 两条通道（共用节流间隔与重入闸，各自缓存/版本序列——共用缓存会让"无子控件"读到含子控件的旧帧）：
+/// <b>采样内容</b> = 页背景 + **非玻璃控件的内容层**（文字/色块），玻璃卡自身的像素被排除。
+/// 为什么必须含内容：对平坦渐变做 blur/refract/dispersion 的结果仍是平坦——参考图的玻璃感来自背后压着内容，
+/// 只采「不含子控件的纯窗口背景」会让三个效应全部退化为恒等变换（05 文档 R1）。
 /// </para>
-/// <list type="bullet">
-/// <item><see cref="Capture"/>：<c>PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND</c>，含子控件（旧语义，保持兼容）。</item>
-/// <item><see cref="CaptureBackground"/>：<c>PRF_CLIENT | PRF_ERASEBKGND</c>，**不含子控件**——分层累加的纯背景基底。</item>
-/// </list>
-/// <para>失败/节流不得伪造像素：返回 <see cref="SurfaceTextureFrame.Unavailable"/> 并带原因码。</para>
+/// <para>
+/// <b>自采样防护</b>（唯一处）：<see cref="SkinDecorator.IsGlassSurface"/> 为真的控件不落自己的像素，
+/// 但仍递归其子控件——文字是卡片的子控件，必须进背板；卡面已由合成层落笔，再采进来就是幽灵。
+/// </para>
+/// <para>
+/// <b>采样时机</b>：<c>WM_PRINT</c> 在采集瞬间同步重画内容层，取的是控件**当前属性状态**，不是屏幕上的旧帧；
+/// 节流窗（<see cref="CaptureIntervalMs"/>）决定它与屏幕的**最大年龄**，不是内容正确性。
+/// </para>
+/// <para>
+/// <b>可判定降级</b>：失败/不可得一律返回 <see cref="SurfaceTextureFrame.Unavailable"/> 并携带原因码，
+/// 绝不回落到「纯背景也当成功」——那正是旧症状。帧的 <c>Detail</c> 是内容来源事实
+/// （<c>window-content;controls=N;excluded=M;failed=K</c>），日志 <c>surface.backdrop.sample</c> 原样上报。
+/// </para>
 /// <para>
 /// <b>生命周期</b>：<see cref="SurfaceTextureFrame.Content"/> 是**源持有的借用位图**（发布后不再写入）。
 /// 源替换帧时不立即 Dispose 旧位图，而是把它放进「退休队列」保留
 /// <see cref="RetiredRetention"/> 代再释放（2s 节流下 ≥4s 宽限），
-/// 避免后台合成线程读到已释放位图（旧实现在替换瞬间释放，与 1Hz 合成存在竞争）。
-/// 需要与源缓存解耦的读方改用 <see cref="CaptureBackgroundCopy"/>（按窗口复用一块副本，借用语义）。
+/// 避免后台合成线程读到已释放位图。需要与源缓存解耦的读方改用 <see cref="CaptureContentLayerCopy"/>。
 /// </para>
 /// </summary>
 internal static class SurfaceWindowBackdropSource
@@ -43,15 +52,13 @@ internal static class SurfaceWindowBackdropSource
     private const int WM_PRINT = 0x0317;
     private const int PRF_CLIENT = 0x04;
     private const int PRF_ERASEBKGND = 0x08;
-    private const int PRF_CHILDREN = 0x10;
 
     private static readonly ConditionalWeakTable<Form, CaptureState> States = new();
 
-    /// <summary>全局版本序列（偶数 = 含子控件通道，奇数 = 无子控件通道；见 <see cref="NextVersion"/>）。</summary>
+    /// <summary>帧版本序列（单一采集通道；只服务缓存键与引擎帧 token）。</summary>
     private static long _version;
 
-    private static int _captures;
-    private static int _backgroundCaptures;
+    private static int _contentCaptures;
     private static int _unavailable;
     private static int _skipped;
     private static int _retiredDisposed;
@@ -59,11 +66,8 @@ internal static class SurfaceWindowBackdropSource
     private static int _copyAllocations;
     private static int _copyReuses;
 
-    /// <summary>真实采集次数（含子控件通道；诊断/断言）。</summary>
-    internal static int CaptureCount => System.Threading.Volatile.Read(ref _captures);
-
-    /// <summary>真实采集次数（无子控件通道；诊断/断言）。</summary>
-    internal static int BackgroundCaptureCount => System.Threading.Volatile.Read(ref _backgroundCaptures);
+    /// <summary>内容层采样次数（诊断/断言）。</summary>
+    internal static int ContentCaptureCount => System.Threading.Volatile.Read(ref _contentCaptures);
 
     /// <summary>不可用次数（诊断/断言）。</summary>
     internal static int UnavailableCount => System.Threading.Volatile.Read(ref _unavailable);
@@ -83,21 +87,14 @@ internal static class SurfaceWindowBackdropSource
     /// <summary>副本缓冲的复用次数（诊断/验收：稳态下每次调用都应命中复用）。</summary>
     internal static int CopyReuseCount => System.Threading.Volatile.Read(ref _copyReuses);
 
-    /// <summary>采集一帧窗口背景（UI 线程；含子控件；节流 + 重入闸）。</summary>
-    internal static SurfaceTextureFrame Capture(Form form) => CaptureCore(form, includeChildren: true);
-
     /// <summary>
-    /// 采集一帧**纯背景**（UI 线程；不含子控件；与 <see cref="Capture"/> 共用节流间隔与重入闸）。
-    /// <para>
-    /// 语义：只有窗体的客户区背景（<c>PRF_CLIENT | PRF_ERASEBKGND</c>），不叠任何已绘制的子控件像素，
-    /// 因此可直接作为「分层累加」的基底层——不会把上一次的卡面/空白洞带进来。
-    /// </para>
-    /// <para>返回位图仍为**源持有借用帧**；跨线程长期使用请见 <see cref="CaptureBackgroundCopy"/>。</para>
+    /// 采集一帧**内容层**（UI 线程；节流 + 重入闸）：页背景 + 非玻璃控件内容，排除玻璃卡自身。
+    /// <para>返回位图仍为**源持有借用帧**；跨线程长期使用请见 <see cref="CaptureContentLayerCopy"/>。</para>
     /// </summary>
-    internal static SurfaceTextureFrame CaptureBackground(Form form) => CaptureCore(form, includeChildren: false);
+    internal static SurfaceTextureFrame CaptureContentLayer(Form form) => CaptureContentCore(form);
 
     /// <summary>
-    /// 采集一帧纯背景并写入**按窗口复用**的自持副本（UI 线程）。
+    /// 采集一帧内容层并写入**按窗口复用**的自持副本（UI 线程）。
     /// <para>
     /// 分配口径：副本缓冲按窗口只保留一块，窗口尺寸变化时才换新（旧块进退休队列）。
     /// 因此调用次数不再与整窗位图分配次数挂钩（此前每次调用 new 一张整窗位图，14 MiB @2560×1440）。
@@ -108,13 +105,13 @@ internal static class SurfaceWindowBackdropSource
     /// </para>
     /// </summary>
     /// <returns>可用帧（Content 为复用副本）或 Unavailable（Reason 为原因码，Content 为 null）。</returns>
-    internal static SurfaceTextureFrame CaptureBackgroundCopy(Form form)
+    internal static SurfaceTextureFrame CaptureContentLayerCopy(Form form)
     {
-        var source = CaptureBackground(form);
+        var source = CaptureContentLayer(form);
         if (source.Content is not Bitmap bitmap) return source;
         if (!source.Available || bitmap.Width <= 0 || bitmap.Height <= 0)
         {
-            return Unavailable("window-background-copy-empty");
+            return Unavailable("window-content-copy-empty");
         }
 
         try
@@ -142,11 +139,11 @@ internal static class SurfaceWindowBackdropSource
                 graphics.DrawImageUnscaled(bitmap, 0, 0);
             }
 
-            return source with { Content = copy, Detail = "window-background-copy" };
+            return source with { Content = copy, Detail = "window-content-copy" };
         }
         catch (Exception ex)
         {
-            return Unavailable("window-background-copy-failed:" + ex.GetType().Name);
+            return Unavailable("window-content-copy-failed:" + ex.GetType().Name);
         }
     }
 
@@ -158,10 +155,8 @@ internal static class SurfaceWindowBackdropSource
             var state = pair.Value;
             lock (state.Sync)
             {
-                DisposeFrame(state.Window.Frame);
-                DisposeFrame(state.Background.Frame);
-                state.Window.Frame = null;
-                state.Background.Frame = null;
+                DisposeFrame(state.Content.Frame);
+                state.Content.Frame = null;
                 state.Copy.Frame?.Dispose();
                 state.Copy.Frame = null;
                 while (state.Retired.Count > 0) DisposeFrame(state.Retired.Dequeue());
@@ -170,8 +165,7 @@ internal static class SurfaceWindowBackdropSource
 
         States.Clear();
         System.Threading.Volatile.Write(ref _capturing, 0);
-        System.Threading.Volatile.Write(ref _captures, 0);
-        System.Threading.Volatile.Write(ref _backgroundCaptures, 0);
+        System.Threading.Volatile.Write(ref _contentCaptures, 0);
         System.Threading.Volatile.Write(ref _unavailable, 0);
         System.Threading.Volatile.Write(ref _skipped, 0);
         System.Threading.Volatile.Write(ref _retiredDisposed, 0);
@@ -180,23 +174,13 @@ internal static class SurfaceWindowBackdropSource
         System.Threading.Interlocked.Exchange(ref _version, 0);
     }
 
-    /// <summary>
-    /// 取下一个版本号：两通道各自单调，且**跨通道永不撞号**（奇偶分道）。
-    /// <para>
-    /// 不能各用一套从 1 开始的计数器：引擎侧 backdrop 去重键是 <c>(version,w,h)</c>，
-    /// 两通道首次采集都会得到 1，同尺寸下会让一张卡把「纯背景纹理」当成「含子控件纹理」复用。
-    /// </para>
-    /// </summary>
-    private static long NextVersion(bool includeChildren)
-    {
-        var sequence = System.Threading.Interlocked.Increment(ref _version);
-        return includeChildren ? sequence * 2 : sequence * 2 + 1;
-    }
+    /// <summary>取下一个版本号（单通道单调递增）。</summary>
+    private static long NextVersion() => System.Threading.Interlocked.Increment(ref _version);
 
     /// <summary>
     /// 通知「本窗口背后内容变了」（版式/主题/尺寸无关的内容变化）：下一拍捕获必须换帧，不再等节流窗。
-    /// <para>为什么必须有：旧缓存键只有尺寸/DPI/屏幕原点/时间，**没有内容版本** ⇒ 内容变了 2s 内仍复用旧帧
-    /// （03 §3.2 / 判据 D）。版本与内容同源（唯一写入点在本类），捕获帧记录它取自哪一版。</para>
+    /// <para>为什么必须有：缓存键只含尺寸/DPI/屏幕原点/时间，**没有内容版本** ⇒ 内容变了 2s 内仍复用旧帧。
+    /// 版本与内容同源（唯一写入点在本类），捕获帧记录它取自哪一版。</para>
     /// </summary>
     /// <param name="form">窗口根（null/已释放 ⇒ 忽略）。</param>
     internal static void NotifyContentChanged(Form? form)
@@ -207,7 +191,7 @@ internal static class SurfaceWindowBackdropSource
     }
 
     /// <summary>
-    /// 上一次纯背景捕获距现在多少毫秒（判据 D 的 <c>backdrop.AgeMs</c>；未捕获过 ⇒ -1，不得填 0）。
+    /// 上一次内容层捕获距现在多少毫秒（判据 D 的 <c>backdrop.AgeMs</c>；未捕获过 ⇒ -1，不得填 0）。
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static long LastAgeMs(Form? form)
@@ -215,18 +199,18 @@ internal static class SurfaceWindowBackdropSource
         if (form is null || !States.TryGetValue(form, out var state)) return -1;
         lock (state.Sync)
         {
-            return state.Background.At == 0 ? -1 : Environment.TickCount64 - state.Background.At;
+            return state.Content.At == 0 ? -1 : Environment.TickCount64 - state.Content.At;
         }
     }
 
-    /// <summary>上一次纯背景捕获使用的版本（与内容版本同源；未捕获过 ⇒ 0）。</summary>
+    /// <summary>上一次内容层捕获使用的版本（与内容版本同源；未捕获过 ⇒ 0）。</summary>
     /// <param name="form">窗口根。</param>
     internal static long LastVersion(Form? form)
     {
         if (form is null || !States.TryGetValue(form, out var state)) return 0;
         lock (state.Sync)
         {
-            return state.Background.Version;
+            return state.Content.Version;
         }
     }
 
@@ -252,18 +236,21 @@ internal static class SurfaceWindowBackdropSource
             screenOriginPx.X, screenOriginPx.Y, clientPx.Width, clientPx.Height, scale, dpi);
     }
 
-    private static SurfaceTextureFrame CaptureCore(Form form, bool includeChildren)
+    private static SurfaceTextureFrame CaptureContentCore(Form form)
     {
-        var noWindow = includeChildren ? "window-not-ready" : "window-background-not-ready";
-        if (form is null || form.IsDisposed || !form.IsHandleCreated) return Unavailable(noWindow);
+        if (form is null || form.IsDisposed || !form.IsHandleCreated)
+        {
+            return Unavailable("window-content-not-ready");
+        }
+
         var size = form.ClientSize;
         if (size.Width <= 0 || size.Height <= 0)
         {
-            return Unavailable(includeChildren ? "window-empty" : "window-background-empty");
+            return Unavailable("window-content-empty-window");
         }
 
         var state = States.GetValue(form, static _ => new CaptureState());
-        var slot = includeChildren ? state.Window : state.Background;
+        var slot = state.Content;
         var dpi = form.DeviceDpi > 0 ? form.DeviceDpi : 96;
         var now = Environment.TickCount64;
 
@@ -276,8 +263,7 @@ internal static class SurfaceWindowBackdropSource
         }
         catch (Exception ex)
         {
-            return Unavailable((includeChildren ? "window-capture-failed:" : "window-background-failed:")
-                + ex.GetType().Name);
+            return Unavailable("window-content-failed:" + ex.GetType().Name);
         }
 
         if (slot.Frame is not null
@@ -292,30 +278,47 @@ internal static class SurfaceWindowBackdropSource
 
         if (System.Threading.Interlocked.Exchange(ref _capturing, 1) == 1)
         {
-            return slot.Frame ?? Unavailable(
-                includeChildren ? "capture-reentrant" : "window-background-reentrant");
+            return slot.Frame ?? Unavailable("content-capture-reentrant");
         }
 
+        Bitmap? bitmap = null;
         try
         {
-            var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
+            bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
+            var pass = new ContentPass();
             using (var graphics = Graphics.FromImage(bitmap))
             {
                 graphics.Clear(form.BackColor);
                 var hdc = graphics.GetHdc();
                 try
                 {
-                    // 无子控件通道：PRF_CHILDREN 会截到子控件（正被装饰层留白 ⇒ 空白洞 + 旧卡幽灵）。
-                    var flags = includeChildren
-                        ? (IntPtr)(PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND)
-                        : (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND);
-                    SendMessage(form.Handle, WM_PRINT, hdc, flags);
+                    // ① 页背景：只铺窗体自身的客户区（不含子控件）——内容层随后按 z 序叠加。
+                    SendMessage(form.Handle, WM_PRINT, hdc, (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND));
+                    // ② 内容层：排除玻璃卡自身、保留其子内容（自采样防护的唯一处）。
+                    PaintChildren(hdc, form, form, new Rectangle(Point.Empty, size), ref pass);
                 }
                 finally
                 {
                     graphics.ReleaseHdc(hdc);
                 }
             }
+
+            // 可判定降级：内容层一个控件都没落成、且失败数非零 ⇒ 本拍**没有**可信背板。
+            // 不得把刚铺好的纯背景当成功返回（那正是「平坦背景」旧症状）。
+            if (pass.Painted == 0 && pass.Failed > 0)
+            {
+                bitmap.Dispose();
+                bitmap = null;
+                return Unavailable("window-content-failed:" + pass.Failed + "-controls");
+            }
+
+            var detail = pass.Painted == 0
+                ? "window-content-empty"
+                : pass.Failed == 0
+                    ? "window-content"
+                    : "window-content-partial";
+            detail += ";controls=" + pass.Painted + ";excluded=" + pass.Excluded;
+            if (pass.Failed > 0) detail += ";failed=" + pass.Failed + ":" + pass.FirstFailure;
 
             // 坐标契约：Origin / Coverage 一律屏幕 DIP（位图仍是物理像素，见 FrameGeometry）。
             var geometry = FrameGeometry(size, dpi, screenOriginPx);
@@ -325,11 +328,11 @@ internal static class SurfaceWindowBackdropSource
                 geometry.Dpi,
                 geometry.ScreenXDip,
                 geometry.ScreenYDip,
-                NextVersion(includeChildren),
+                NextVersion(),
                 bitmap,
                 "bitmap",
                 string.Empty,
-                includeChildren ? "window-capture" : "window-background");
+                detail);
 
             // 替换缓存：旧帧进退休队列（延迟释放），不在本线程立刻 Dispose —— 后台合成可能仍持有它。
             lock (state.Sync)
@@ -346,25 +349,105 @@ internal static class SurfaceWindowBackdropSource
                 slot.At = now;
             }
 
-            if (includeChildren)
-            {
-                System.Threading.Interlocked.Increment(ref _captures);
-            }
-            else
-            {
-                System.Threading.Interlocked.Increment(ref _backgroundCaptures);
-            }
-
+            System.Threading.Interlocked.Increment(ref _contentCaptures);
             return frame;
         }
         catch (Exception ex)
         {
-            return Unavailable((includeChildren ? "window-capture-failed:" : "window-background-failed:")
-                + ex.GetType().Name);
+            bitmap?.Dispose();
+            return Unavailable("window-content-failed:" + ex.GetType().Name);
         }
         finally
         {
             System.Threading.Volatile.Write(ref _capturing, 0);
+        }
+    }
+
+    /// <summary>
+    /// 按屏幕叠放顺序把子控件的内容层落进背板（页背景已由调用方铺好）。
+    /// <para>排除规则：<see cref="SkinDecorator.IsGlassSurface"/> 为真 ⇒ 不画它自己的像素，但递归其子控件。</para>
+    /// <para>单个控件失败不拖垮整帧：失败数进 <see cref="ContentPass.Failed"/>，最终由帧事实决定是否降级。</para>
+    /// </summary>
+    /// <param name="hdc">背板位图的设备上下文（设备像素 = 窗体客户区物理像素）。</param>
+    /// <param name="form">窗口根（坐标基准）。</param>
+    /// <param name="parent">当前父容器。</param>
+    /// <param name="clip">父级可见裁剪（窗体客户区物理像素）。</param>
+    /// <param name="pass">本次采集的计数事实。</param>
+    private static void PaintChildren(IntPtr hdc, Form form, Control parent, Rectangle clip, ref ContentPass pass)
+    {
+        var children = parent.Controls;
+        // Controls[0] 是 z 序最前；背板要按屏幕上「谁压在谁上面」落笔 ⇒ 从最底（末项）往前画。
+        for (var index = children.Count - 1; index >= 0; index--)
+        {
+            var child = children[index];
+            if (child is null || child.IsDisposed || !child.Visible || !child.IsHandleCreated) continue;
+            if (child.Width <= 0 || child.Height <= 0) continue;
+
+            Point origin;
+            try
+            {
+                // 用屏幕坐标换算而不是累加 Location：滚动容器/嵌套容器的显示偏移都由此一次算对。
+                origin = form.PointToClient(child.PointToScreen(Point.Empty));
+            }
+            catch (Exception ex)
+            {
+                pass.Failed++;
+                pass.FirstFailure ??= ex.GetType().Name;
+                continue;
+            }
+
+            var visible = Rectangle.Intersect(clip, new Rectangle(origin, child.ClientSize));
+            if (visible.Width <= 0 || visible.Height <= 0) continue;
+
+            if (SkinDecorator.IsGlassSurface(child))
+            {
+                // 自采样防护：玻璃卡自身不入背板；文字等子控件仍要进（它们不是玻璃面）。
+                pass.Excluded++;
+                PaintChildren(hdc, form, child, visible, ref pass);
+                continue;
+            }
+
+            try
+            {
+                PrintControl(hdc, child, origin, visible);
+                pass.Painted++;
+            }
+            catch (Exception ex)
+            {
+                pass.Failed++;
+                pass.FirstFailure ??= ex.GetType().Name;
+            }
+
+            PaintChildren(hdc, form, child, visible, ref pass);
+        }
+    }
+
+    /// <summary>
+    /// 把一个控件的**自身**内容画进背板（不含子控件：子控件由 <see cref="PaintChildren"/> 递归处理）。
+    /// <para>用 <c>SaveDC/RestoreDC</c> 隔离视口原点与裁剪，避免逐控件状态互相污染。</para>
+    /// </summary>
+    /// <param name="hdc">背板位图的设备上下文。</param>
+    /// <param name="control">目标控件（有句柄、可见、未释放）。</param>
+    /// <param name="origin">控件客户区左上角在窗体客户区中的物理像素坐标。</param>
+    /// <param name="visible">祖先可见裁剪（窗体客户区物理像素）。</param>
+    private static void PrintControl(IntPtr hdc, Control control, Point origin, Rectangle visible)
+    {
+        var saved = SaveDC(hdc);
+        if (saved == 0) throw new InvalidOperationException("content-capture-save-dc");
+
+        try
+        {
+            // 视口原点移到控件左上：逻辑 (0,0,w,h) 即控件自身矩形，WM_PRINT 按客户区坐标绘制。
+            SetViewportOrgEx(hdc, origin.X, origin.Y, IntPtr.Zero);
+            IntersectClipRect(hdc, 0, 0, control.Width, control.Height);
+            IntersectClipRect(
+                hdc, visible.X - origin.X, visible.Y - origin.Y,
+                visible.Right - origin.X, visible.Bottom - origin.Y);
+            SendMessage(control.Handle, WM_PRINT, hdc, (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND));
+        }
+        finally
+        {
+            RestoreDC(hdc, saved);
         }
     }
 
@@ -390,7 +473,7 @@ internal static class SurfaceWindowBackdropSource
             bitmap,
             "bitmap",
             string.Empty,
-            "window-background-copy-retired");
+            "window-content-copy-retired");
 
     private static void DisposeFrame(SurfaceTextureFrame? frame)
     {
@@ -399,35 +482,51 @@ internal static class SurfaceWindowBackdropSource
         System.Threading.Interlocked.Increment(ref _retiredDisposed);
     }
 
+    /// <summary>
+    /// 显式不可用：<c>Detail</c> 必须携带**原因码**（日志只投影 Detail，不带 Reason），
+    /// 否则降级看起来与「采到了平坦背景」无法区分。
+    /// </summary>
     private static SurfaceTextureFrame Unavailable(string reason)
     {
         System.Threading.Interlocked.Increment(ref _unavailable);
         return new SurfaceTextureFrame(
             SurfaceTextureKind.None,
             new SurfaceLightCoverage(0f, 0f, 1f, 1f),
-            96, 0f, 0f, 0L, null, string.Empty, reason, "window-capture-unavailable");
+            96, 0f, 0f, 0L, null, string.Empty, reason, "window-capture-unavailable:" + reason);
+    }
+
+    /// <summary>内容层采集的计数事实（是否落成、排除了几个玻璃面、失败几个）。</summary>
+    private struct ContentPass
+    {
+        /// <summary>真正落成像素的非玻璃控件数。</summary>
+        internal int Painted;
+
+        /// <summary>被自采样防护排除的玻璃面数（其子控件仍递归）。</summary>
+        internal int Excluded;
+
+        /// <summary>单个控件落笔失败数（含坐标换算失败）。</summary>
+        internal int Failed;
+
+        /// <summary>首个失败的原因（异常类型名；用于帧 Detail 的归因，不逐控件刷日志）。</summary>
+        internal string? FirstFailure;
     }
 
     private sealed class CaptureState
     {
         internal object Sync { get; } = new();
 
-        /// <summary>含子控件缓存（<see cref="Capture"/>）。</summary>
-        internal FrameSlot Window { get; } = new();
+        /// <summary>内容层缓存（<see cref="CaptureContentLayer"/>）。</summary>
+        internal FrameSlot Content { get; } = new();
 
-        /// <summary>无子控件缓存（<see cref="CaptureBackground"/>）。</summary>
-        internal FrameSlot Background { get; } = new();
-
-        /// <summary>已退休、尚未释放的帧（两通道共用一个额度，避免内存翻倍）。</summary>
+        /// <summary>已退休、尚未释放的帧（避免内存翻倍）。</summary>
         internal Queue<SurfaceTextureFrame> Retired { get; } = new();
 
-        /// <summary>按窗口复用的复制缓冲（<see cref="CaptureBackgroundCopy"/>；尺寸变化才换新）。</summary>
+        /// <summary>按窗口复用的复制缓冲（<see cref="CaptureContentLayerCopy"/>；尺寸变化才换新）。</summary>
         internal BitmapSlot Copy { get; } = new();
 
         /// <summary>
         /// 窗口背后内容版本（<see cref="NotifyContentChanged"/> 唯一写入，单调整体增）。
-        /// <para>进入缓存键：内容变了就必须换帧，否则玻璃里是「上一个内容状态」的背景
-        /// （旧键只有尺寸/DPI/屏幕原点/2s，内容变化被节流吞掉）。</para>
+        /// <para>进入缓存键：内容变了就必须换帧，否则玻璃里是「上一个内容状态」的背景。</para>
         /// </summary>
         internal long ContentVersion;
     }
@@ -457,4 +556,16 @@ internal static class SurfaceWindowBackdropSource
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int SaveDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int RestoreDC(IntPtr hdc, int savedDc);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int SetViewportOrgEx(IntPtr hdc, int x, int y, IntPtr previousOrigin);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);
 }

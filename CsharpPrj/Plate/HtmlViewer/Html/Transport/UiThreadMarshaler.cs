@@ -124,6 +124,7 @@ public sealed class UiThreadMarshaler
 
     private readonly IUiThreadAffine _host;
     private readonly int _uiThreadId;
+    private readonly ThreadAffinity _affinity;
 
     // 封送排队探针（单源只读）：调用 → action 真正开始执行的等待时长。用于区分「UI 线程被占」与「V8 执行慢」。
     private static long _lastQueueWaitMs;
@@ -133,6 +134,15 @@ public sealed class UiThreadMarshaler
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _uiThreadId = Environment.CurrentManagedThreadId;
+
+        // 亲和声明：三类判据收敛为一份（ThreadAffinityJudge）。
+        // ① 句柄已创建 ⇒ 精确探针 `!InvokeRequired`（权威）；
+        // ② 句柄未建 ⇒ 回退到构造点线程 id（旧实现里同一判据的分支，此处显式声明为回退证据）。
+        _affinity = ThreadAffinity.ForProbe(
+            nameof(UiThreadMarshaler),
+            probe: () => !_host.InvokeRequired,
+            probeAuthoritative: () => _host.IsHandleCreated,
+            fallbackThreadId: _uiThreadId);
     }
 
     /// <summary>最近一次封送排队时长（毫秒）。</summary>
@@ -145,24 +155,19 @@ public sealed class UiThreadMarshaler
     public async Task RunAsync(Func<CancellationToken, ValueTask> action, CancellationToken ct)
     {
         var started = Environment.TickCount64;
-        if (_host.IsHandleCreated)
-        {
-            if (!_host.InvokeRequired)
-            {
-                await action(ct).ConfigureAwait(false);
-                return;
-            }
 
-            await AwaitMarshalAsync(
-                _host.InvokeOnUiAsync(c => { MarkQueueWait(started); return action(c); }, ct),
-                "控件句柄已创建", started, ct).ConfigureAwait(false);
+        // 判据唯一实现：句柄已建 ⇒ 精确探针；句柄未建 ⇒ 回退构造线程 id。
+        if (_affinity.IsOnTargetThread)
+        {
+            await action(ct).ConfigureAwait(false);
             return;
         }
 
-        if (Environment.CurrentManagedThreadId == _uiThreadId)
+        if (_host.IsHandleCreated)
         {
-            // 句柄前且仍在控件创建线程：该线程将成为句柄所属线程，直接执行安全。
-            await action(ct).ConfigureAwait(false);
+            await AwaitMarshalAsync(
+                _host.InvokeOnUiAsync(c => { MarkQueueWait(started); return action(c); }, ct),
+                "控件句柄已创建", started, ct).ConfigureAwait(false);
             return;
         }
 
@@ -173,18 +178,16 @@ public sealed class UiThreadMarshaler
     public async Task<T> RunAsync<T>(Func<CancellationToken, ValueTask<T>> action, CancellationToken ct)
     {
         var started = Environment.TickCount64;
+
+        if (_affinity.IsOnTargetThread)
+            return await action(ct).ConfigureAwait(false);
+
         if (_host.IsHandleCreated)
         {
-            if (!_host.InvokeRequired)
-                return await action(ct).ConfigureAwait(false);
-
             return await AwaitMarshalAsync(
                 _host.InvokeOnUiAsync(c => { MarkQueueWait(started); return action(c); }, ct),
                 "控件句柄已创建", started, ct).ConfigureAwait(false);
         }
-
-        if (Environment.CurrentManagedThreadId == _uiThreadId)
-            return await action(ct).ConfigureAwait(false);
 
         return await RunWhenHandleReadyAsync(started, action, ct).ConfigureAwait(false);
     }

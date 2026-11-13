@@ -73,14 +73,16 @@ public static class SurfacePaintEngine
     /// <param name="light">运行时光（只作用于 specular）。</param>
     /// <param name="scope">绘制范围（All / Static / Dynamic）。</param>
     /// <param name="telemetry">可选成本采样钩子（null ⇒ 不采样）。</param>
+    /// <param name="glass">玻璃选层结论（<c>BlurSigma</c> 是模糊半径唯一真值；null ⇒ 纯 GDI 预览，用层声明兜底并显式记账）。</param>
     public static SurfacePaintReport Paint(
         Graphics graphics, Rectangle bounds, ResolvedMaterial? material, Image? backdrop,
-        SurfaceLightState? light, SurfacePaintScope scope, SurfacePaintTelemetry? telemetry = null)
+        SurfaceLightState? light, SurfacePaintScope scope, SurfacePaintTelemetry? telemetry = null,
+        SurfaceGlassSpec? glass = null)
     {
         var previous = SurfacePaintTelemetry.Push(telemetry ?? SurfacePaintTelemetry.None);
         try
         {
-            return PaintCore(graphics, bounds, material, backdrop, light, scope);
+            return PaintCore(graphics, bounds, material, backdrop, light, scope, glass);
         }
         finally
         {
@@ -90,7 +92,7 @@ public static class SurfacePaintEngine
 
     private static SurfacePaintReport PaintCore(
         Graphics graphics, Rectangle bounds, ResolvedMaterial? material, Image? backdrop,
-        SurfaceLightState? light, SurfacePaintScope scope)
+        SurfaceLightState? light, SurfacePaintScope scope, SurfaceGlassSpec? glass)
     {
         ArgumentNullException.ThrowIfNull(graphics);
         if (material is null)
@@ -312,6 +314,27 @@ public static class SurfacePaintEngine
             case LayerPrimitive.Backdrop:
             {
                 if (!valid) return false;
+                // 选层判死（宿主不支持模糊）⇒ 与 CSS 同语义：整层不落笔并记账，**不得**回落到层字面量
+                // （那会让「声明不支持的载体」悄悄拿到一张模糊底）。
+                if (glass is { SupportsBlur: false })
+                {
+                    skipped.Add("backdrop-glass-unsupported");
+                    degraded = true;
+                    return true;
+                }
+
+                // 模糊半径的唯一真值 = 选层结论的 σ；只有「无选层结论」（纯 GDI 预览/兼容调用）才用层声明，
+                // 且该回落会被记成 backdrop:declared-blur，可在报告里区分，不再伪装成声明生效。
+                var blurSigma = spec.Blur;
+                if (glass is { } selected)
+                {
+                    blurSigma = selected.BlurSigma;
+                }
+                else if (backdrop is not null && backdrop.Width > 0 && backdrop.Height > 0)
+                {
+                    skipped.Add("backdrop:declared-blur");
+                }
+
                 var color = Color.FromArgb(spec.ColorArgb);
                 using var path = SurfaceGeometry.Shaped(bounds, RadiusOf(spec, bounds, materialRadius), graphics.DpiX);
                 if (backdrop is not null && backdrop.Width > 0 && backdrop.Height > 0)
@@ -325,7 +348,7 @@ public static class SurfacePaintEngine
                         if (path is not null) graphics.SetClip(path);
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
                         var blurred = SurfaceBlurCache.Acquire(
-                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(spec.Blur, graphics.DpiX / 96f),
+                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, graphics.DpiX / 96f),
                             out var blurComputed);
                         // 共享对象归缓存所有：既不能 using，也不能 Dispose。
                         if (blurComputed) SurfacePaintTelemetry.Current.RecordBlur(blurBegin);

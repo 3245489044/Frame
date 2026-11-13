@@ -49,6 +49,21 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     // 首显回归取证 D4/D5（一次性）：每个 scope 只在前两次投影调用逐实体采样，避免逐帧刷屏。
     private readonly Dictionary<string, int> _diagProjectCalls = new(StringComparer.OrdinalIgnoreCase);
 
+    // 逐控件判定四字段单源取证（默认开，FILEDRIVEN_PERF_TRACE=0 关闭）：同一控件再次出现相同
+    // (call,pass,skipped,marker) ⇒ duplicate=true。
+    // 判读口径（不再靠人肉推理）：call 同、pass 1/2、skipped false/true = 同一调用两趟；
+    // call 1/2、pass 同、skipped true/true = 两轮 Reflow 的零产出投影；四字段全同且 duplicate=true = 纯重复打印。
+    private readonly Dictionary<string, DecisionStamp>? _decisionStamps =
+        PerfTrace.DecisionTraceEnabled ? new Dictionary<string, DecisionStamp>(StringComparer.Ordinal) : null;
+
+    /// <summary>判定取证键上限（有界；超限整表清空，只丢重复比对起点，不丢本行事实）。</summary>
+    private const int DecisionStampCapacity = 512;
+
+    /// <summary>单次调用内判定取证行上限（有界：一次投影最多 32 目标 × 趟数，取 40 覆盖常见两趟）。</summary>
+    private const int DecisionTraceBudgetPerCall = 40;
+
+    private int _decisionTraceBudget;
+
     // 取证行去重/限频统一经 Common.Diagnostics.LogEmissionGate（单一实现，有界）：
     // 旧实现用 3 个 HashSet 且键含 bounds/stamp（无界增长），且与日志层折叠策略重复。
 
@@ -135,10 +150,18 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             int call = RegisterDiagCall(scope);
             bool diag = call <= 2;
 
+            // 判定四字段单源取证：仅前两次调用窗口内发射，且每次调用有行数预算（关闭态零开销）。
+            bool trace = diag && PerfTrace.DecisionTraceEnabled;
+            if (trace)
+                _decisionTraceBudget = DecisionTraceBudgetPerCall;
+
+            // 逐控件耗时按类型聚合：只在开关开启时分配累加器；关闭态不取时间戳、不构造类型名。
+            var typeTiming = PerfTrace.TimingEnabled ? new TypeTimingAccumulator() : null;
+
             // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不留给下一次投影）。
             for (; passes < LayoutConvergencePolicy.MaxProjectionPasses; passes++)
             {
-                changedLastPass = ProjectScopeOnce(scope, call, passes + 1, diag, targets, splitters);
+                changedLastPass = ProjectScopeOnce(scope, call, passes + 1, diag, trace, typeTiming, targets, splitters);
                 totalChanged += changedLastPass;
                 if (changedLastPass == 0)
                 {
@@ -186,6 +209,12 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 });
             }
 
+            // 按控件类型聚合的耗时（一次投影每种类型一行；仅前两次调用窗口，量有界）：
+            // stage=project 覆盖「判定 + ApplyBounds + splitter distance 写入」，用于回答控件类型分布，
+            // 不再用逐控件判定行（那是决策取证，不是计时器）反推创建成本。
+            if (typeTiming != null && diag)
+                typeTiming.Emit(scope, call, "project");
+
             return totalChanged;
         }
         finally
@@ -221,7 +250,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     }
 
     private int ProjectScopeOnce(
-        string scope, int call, int pass, bool diag,
+        string scope, int call, int pass, bool diag, bool trace, TypeTimingAccumulator? typeTiming,
         IReadOnlyList<Entity> proportional, IReadOnlyList<Entity> splitters)
     {
         int changed = 0;
@@ -233,6 +262,12 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             var control = GetControl(entity);
             if (control == null || control.IsDisposed)
                 continue;
+
+            // 计时样本 = 本控件的整段投影（判据 + 可选基准回流 + ApplyBounds）；关闭态 Measure 返回空作用域。
+            var controlType = typeTiming != null ? control.GetType().Name : null;
+            using var itemTiming = PerfTrace.Measure(controlType, typeTiming);
+            long itemStarted = trace ? PerfTrace.Timestamp() : 0;
+
             if (!_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var cl))
                 continue;
 
@@ -273,7 +308,11 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             if (!verdict.RequiresProjection)
             {
-                if (diag && diagBudget-- > 0)
+                if (trace)
+                {
+                    EmitDecisionTrace(scope, call, pass, control, controlType, skipped: true, hasMarker, markerStamp, itemStarted);
+                }
+                else if (diag && diagBudget-- > 0)
                 {
                     var skipKey = $"fde:LayoutFirstShow_project|{scope}|{DisplayName(control)}|skipped";
                     if (LogEmissionGate.ShouldEmit(skipKey, 60000))
@@ -299,7 +338,11 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 continue;
             }
 
-            if (diag && pass == 1 && diagBudget-- > 0
+            if (trace)
+            {
+                EmitDecisionTrace(scope, call, pass, control, controlType, skipped: false, hasMarker, markerStamp, itemStarted);
+            }
+            else if (diag && pass == 1 && diagBudget-- > 0
                 && LogEmissionGate.ShouldEmit($"fde:LayoutFirstShow_project|{scope}|{DisplayName(control)}|changed", 60000))
             {
                 FrontEndDrivenLog.Log("LayoutFirstShow_project", new
@@ -337,6 +380,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             var control = GetControl(entity);
             if (control is not SplitContainer sc || sc.IsDisposed)
                 continue;
+
+            // 分割容器同属「投影目标」，按类型聚合时单列（其成本含 SplitterDistance 结算）。
+            var splitterType = typeTiming != null ? sc.GetType().Name : null;
+            using var splitterTiming = PerfTrace.Measure(splitterType, typeTiming);
 
             // 防御并发：枚举到 splitter 组件后可能已被并发销毁移除，Try 读避免抛异常。
             if (!_entityManager.TryGetComponent<SplitterRatioComponent>(entity, out var ratio))
@@ -517,6 +564,53 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         bool hasMarker, in ComputedLayoutComponent layout, int relX, int relY,
         in ProjectionStamp marker, in ProjectionStamp physical)
         => ProjectionGuard.Evaluate(hasMarker, ProjectionStamp.From(layout, relX, relY), marker, physical);
+
+    /// <summary>
+    /// 逐控件判定四字段单源取证（默认开，<c>FILEDRIVEN_PERF_TRACE=0</c> 关闭）。
+    /// <para>同一控件只从这里发射，字段 <c>call/pass/skipped/marker</c> 即判读口径：</para>
+    /// <list type="bullet">
+    /// <item>call 相同、pass 1→2、skipped false→true ⇒ 同一次投影内的两趟（布局算 1 次，投影遍历 2 趟）。</item>
+    /// <item>call 1→2、pass 相同、skipped 均 true ⇒ 两轮 Reflow 的零产出投影（第二趟不写 Bounds）。</item>
+    /// <item>四字段完全相同且 duplicate=true ⇒ 纯重复打印（同一状态被发射两次，不是第二次布局）。</item>
+    /// </list>
+    /// <para>有界：仅前两次投影调用窗口内发射；每次调用最多 <see cref="DecisionTraceBudgetPerCall"/> 行；
+    /// 重复比对表达 <see cref="DecisionStampCapacity"/> 后整表清空（只丢比对起点，不丢本行事实）。</para>
+    /// </summary>
+    private void EmitDecisionTrace(
+        string scope, int call, int pass, Control control, string? controlType,
+        bool skipped, bool hasMarker, ProjectionStamp markerStamp, long itemStartedTicks)
+    {
+        if (_decisionStamps == null || _decisionTraceBudget <= 0)
+            return;
+
+        var name = DisplayName(control);
+        var marker = hasMarker ? markerStamp.ToString() : "<none>";
+        var key = scope + "|" + name;
+        var stamp = new DecisionStamp(call, pass, skipped, marker);
+
+        bool duplicate = _decisionStamps.TryGetValue(key, out var last) && last.Equals(stamp);
+        if (_decisionStamps.Count >= DecisionStampCapacity && !_decisionStamps.ContainsKey(key))
+            _decisionStamps.Clear();
+
+        _decisionStamps[key] = stamp;
+        _decisionTraceBudget--;
+
+        FrontEndDrivenLog.Log("LayoutProjection_decision_trace", new
+        {
+            scope,
+            call,
+            pass,
+            control = name,
+            type = controlType ?? control.GetType().Name,
+            skipped,
+            marker,
+            duplicate,
+            ms = Math.Round(PerfTrace.ElapsedMs(itemStartedTicks), 1),
+        });
+    }
+
+    /// <summary>判定四字段元组（call/pass/skipped/marker）：用于识别「同一状态被重复发射」。</summary>
+    private readonly record struct DecisionStamp(int Call, int Pass, bool Skipped, string Marker);
 
     /// <summary>基准脱钩记录（同一签名只落一条）：ECS 不变而物理尺寸不符是缺陷事实，必须可数可查。</summary>
     private void LogBasisDecoupled(string scope, Control control, in BasisCalibration calibration)

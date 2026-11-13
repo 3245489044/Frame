@@ -17,9 +17,9 @@ public readonly record struct SurfaceGlassLayer(
     float FresnelStrength);
 
 /// <summary>
-/// 体积光学声明值（<c>glass_transmittance / glass_absorb_color / glass_ior / glass_blur_per_depth / glass_thickness</c>）。
+/// 体积光学声明值（<c>glass_transmittance / glass_absorb_color / glass_ior / glass_blur_per_depth</c>）。
 /// <para>全部可空：<c>null</c> = 该令牌未声明（Unknown），与声明值 0/1 是两个事实，禁按缺省补齐。</para>
-/// <para>单位：τ 与厚度都用「声明深度单位」（<c>appearance.ushar</c> 的中性体积坐标系，1 单位 = 1 个 z 步），
+/// <para>单位：τ 用「声明深度单位」（<c>appearance.ushar</c> 的中性体积坐标系，1 单位 = 1 个 z 步），
 /// 因此 σ = −ln τ 的单位是 1/声明深度单位。<b>本类型不把深度单位换成 DIP 或 cm</b>：
 /// 唯一的物理换算桥是 <c>PenetrationContract.CmPerDip = 2.54/96</c>，只在「世界光学 1/cm ↔ 穿透 1/DIP」那一侧使用；
 /// <c>SurfaceLightFieldProbe</c> 的 <c>0.6 cm/DIP</c> 只做 UI→世界格的位置映射，与 σ/厚度无关。两桥禁混算（差 22.68 倍）。</para>
@@ -28,16 +28,139 @@ public readonly record struct SurfaceGlassLayer(
 /// <param name="AbsorbColorArgb">介质吸收色（sRGB 8 位打包 0xRRGGBB；线性化只在消费者唯一入口做）。</param>
 /// <param name="Ior">折射率（无量纲，≥1；1 = 无折射位移）。</param>
 /// <param name="BlurPerDepth">背景核宽随深度增长系数（σ 单位/深度单位；0 = 不分深度模糊）。</param>
-/// <param name="ThicknessDepthUnits">板厚（声明深度单位；0 = 零厚薄片，不参与积分）。</param>
+/// <remarks>板厚不在本类型：唯一来源是层声明的 <c>thickness</c>（<c>glass_thickness</c> 令牌已退役，避免双真值）。</remarks>
 public readonly record struct SurfaceGlassOptics(
     float? TransmittancePerDepthUnit,
     int? AbsorbColorArgb,
     float? Ior,
-    float? BlurPerDepth,
-    float? ThicknessDepthUnits)
+    float? BlurPerDepth)
 {
     /// <summary>未声明（全部 Unknown）。</summary>
     public static readonly SurfaceGlassOptics None = default;
+}
+
+/// <summary>
+/// 体积光学令牌的**值域登记表与执行点**（越界即夹，登记表不合法即抛）。
+/// <para>放在 Plate（装配侧可引用）而不是 Engine 契约里：这些值在装配期就被消费成像素，
+/// 契约侧只保留「有槽位的 b0 四分量」（<c>GameEditor.Surface.SurfaceGlassContract</c>）。</para>
+/// <para>原 <c>glass_thickness</c> 已退役：板厚的唯一来源是层 <c>thickness</c>，声明面不再存在该令牌。</para>
+/// </summary>
+public static class SurfaceGlassOpticalRules
+{
+    /// <summary>单位深度透射率 τ（每声明深度单位；1 = 全透）。</summary>
+    public const string TokenTransmittance = "glass_transmittance";
+
+    /// <summary>介质吸收色（sRGB 8 位打包 0xRRGGBB）。</summary>
+    public const string TokenAbsorbColor = "glass_absorb_color";
+
+    /// <summary>折射率（无量纲，≥1）。</summary>
+    public const string TokenIor = "glass_ior";
+
+    /// <summary>背景核宽随深度增长系数（px/DIP）。</summary>
+    public const string TokenBlurPerDepth = "glass_blur_per_depth";
+
+    /// <summary>单条光学令牌的值域契约。</summary>
+    /// <param name="Token">声明令牌名。</param>
+    /// <param name="Unit">单位（ratio / srgb8 / ratio / px-dip）。</param>
+    /// <param name="Min">值域下界（含）。</param>
+    /// <param name="Max">值域上界（含）。</param>
+    /// <param name="Consumer">唯一消费点（结构事实，须能在源码定位）。</param>
+    /// <param name="Degrade">越界/缺值时的显式降级行为。</param>
+    public readonly record struct Rule(
+        string Token,
+        string Unit,
+        float Min,
+        float Max,
+        string Consumer,
+        string Degrade);
+
+    /// <summary>登记表（唯一处）；<see cref="EnsureValid"/> 在装配入口执行。</summary>
+    public static readonly IReadOnlyList<Rule> Rules = new[]
+    {
+        new Rule(
+            TokenTransmittance, "ratio/dip", 1e-3f, 1f,
+            Consumer: "SurfacePlanBuilder.OpticsOf → SurfaceGlassCompositionMath.SigmaPerDepthUnit（σ=-ln τ）",
+            Degrade: "越界夹到 [1e-3,1]；τ=1 ⇒ σ=0（全透），τ 压到 0 不允许（更不透明请加大层厚度）"),
+        new Rule(
+            TokenAbsorbColor, "srgb8", 0f, 16777215f,
+            Consumer: "SurfaceVolumeAssembler → PenetrationVolume.Tint（LinearColor.FromSrgb8 线性化）",
+            Degrade: "越界夹到 0..0xFFFFFF；缺值 ⇒ 白（不染色）"),
+        new Rule(
+            TokenIor, "ratio", 1f, 3f,
+            Consumer: "SurfaceEngineFramePump.BuildItems（IorDeviationRatio 折算进 Params.y）",
+            Degrade: "越界夹到 [1,3]；1 ⇒ 无折射位移"),
+        new Rule(
+            TokenBlurPerDepth, "px/dip", 0f, 4f,
+            Consumer: "SurfaceFrameComposer（SurfaceEvalParameters.BlurPerDepth）",
+            Degrade: "越界夹到 [0,4]；0 ⇒ 背景不分深度模糊"),
+    };
+
+    /// <summary>按令牌取登记项（未登记 ⇒ false）。</summary>
+    /// <param name="token">声明令牌名。</param>
+    /// <param name="rule">登记项。</param>
+    public static bool TryGet(string token, out Rule rule)
+    {
+        foreach (var candidate in Rules)
+        {
+            if (!string.Equals(candidate.Token, token, StringComparison.Ordinal)) continue;
+            rule = candidate;
+            return true;
+        }
+
+        rule = default;
+        return false;
+    }
+
+    /// <summary>把光学值夹到登记值域（未登记 ⇒ <paramref name="value"/> 原样；NaN ⇒ 下界）。</summary>
+    /// <param name="token">声明令牌名。</param>
+    /// <param name="value">原始值。</param>
+    public static float ClampOptical(string token, float value)
+    {
+        if (!TryGet(token, out var rule)) return value;
+        if (!float.IsFinite(value)) return rule.Min;
+        return Math.Clamp(value, rule.Min, rule.Max);
+    }
+
+    /// <summary>登记表自洽校验（令牌唯一、值域合法、消费点/降级已登记）。</summary>
+    public static IReadOnlyList<string> ValidateOptical()
+    {
+        var issues = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rule in Rules)
+        {
+            if (string.IsNullOrWhiteSpace(rule.Token) || !seen.Add(rule.Token))
+            {
+                issues.Add("optical-token-invalid:" + rule.Token);
+            }
+
+            if (rule.Min > rule.Max)
+            {
+                issues.Add("optical-range-invalid:" + rule.Token);
+            }
+
+            if (string.IsNullOrWhiteSpace(rule.Consumer) || string.IsNullOrWhiteSpace(rule.Degrade))
+            {
+                issues.Add("optical-accountability-missing:" + rule.Token);
+            }
+        }
+
+        return issues;
+    }
+
+    /// <summary>校验失败即抛（登记表是编译期常量；漂移属编程错误，禁静默沿用）。装配入口每帧调用。</summary>
+    public static void EnsureOpticalValid()
+    {
+        if (_validated) return;
+        var issues = ValidateOptical();
+        if (issues.Count > 0)
+        {
+            throw new InvalidOperationException("glass-optical-rules:" + string.Join(";", issues));
+        }
+
+        _validated = true;
+    }
+
+    private static volatile bool _validated;
 }
 
 /// <summary>
@@ -51,20 +174,6 @@ public sealed class SurfaceGlassLookTable
     /// <summary>空表：未装配声明 ⇒ 选层显式降级（不得伪造玻璃形态）。</summary>
     public static readonly SurfaceGlassLookTable Empty = new(
         new Dictionary<GlassTier, SurfaceGlassLayer>(), unchecked((int)0xFF000000));
-
-    /// <summary>
-    /// 历史内置形态（仅用于无声明装配的纯函数调用/单元契约；生产装配必须传入声明表）。
-    /// </summary>
-    public static readonly SurfaceGlassLookTable BuiltIn = new(
-        new Dictionary<GlassTier, SurfaceGlassLayer>
-        {
-            [GlassTier.T0] = new(8f, 0f, 0f, 0.35f),
-            [GlassTier.T1] = new(12f, 0f, 0f, 0.45f),
-            [GlassTier.T2] = new(18f, 0.35f, 0f, 0.55f),
-            [GlassTier.T3] = new(24f, 0.55f, 0.25f, 0.65f),
-            [GlassTier.T4] = new(32f, 0.75f, 0.45f, 0.75f),
-        },
-        unchecked((int)0xFFDCEBFF));
 
     /// <summary>构造声明表（无体积光学声明）。</summary>
     /// <param name="layers">tier → 形态。</param>
@@ -104,4 +213,30 @@ public sealed class SurfaceGlassLookTable
     /// <param name="layer">形态。</param>
     public bool TryGet(GlassTier tier, out SurfaceGlassLayer layer)
         => _layers.TryGetValue(tier, out layer);
+
+    /// <summary>
+    /// 某形态参数开始生效的最低档（**从声明推导**：最低的非零档）。
+    /// <para>生效面（选层 / 参数可用性）的门槛只从这里取；不要在选层侧再抄一份档位数字。</para>
+    /// <para><c>null</c> = 该参数在全部已声明档上都是 0（未声明或永久关闭），不是「需要 T0」。</para>
+    /// </summary>
+    /// <param name="feature">形态参数。</param>
+    public GlassTier? FloorOf(SurfaceGlassFeature feature)
+    {
+        for (var i = (int)GlassTier.T0; i <= (int)GlassTier.T4; i++)
+        {
+            if (!_layers.TryGetValue((GlassTier)i, out var layer)) continue;
+            if (ValueOf(layer, feature) > 0f) return (GlassTier)i;
+        }
+
+        return null;
+    }
+
+    private static float ValueOf(in SurfaceGlassLayer layer, SurfaceGlassFeature feature) => feature switch
+    {
+        SurfaceGlassFeature.Blur => layer.BlurSigma,
+        SurfaceGlassFeature.Refract => layer.RefractStrength,
+        SurfaceGlassFeature.Dispersion => layer.Dispersion,
+        SurfaceGlassFeature.Fresnel => layer.FresnelStrength,
+        _ => 0f,
+    };
 }

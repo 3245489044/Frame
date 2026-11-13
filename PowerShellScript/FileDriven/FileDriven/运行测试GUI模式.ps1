@@ -84,48 +84,111 @@ function Write-LauncherLog {
 }
 
 # ============================================
-#  退出码契约（供 CI/自动化判定；不得只看 Launcher 自身退出码）
-#    0 = 全部通过
-#    1 = 存在 fail（用例已执行完成，但内含红色命令：断言/命令失败）
-#    2 = 存在 error（依赖/环境类执行错误，或未产出完成结果/启动失败/卡死）
-#    3 = 全部跳过（请求运行但没有任何用例被执行）
-#  格式: pass=<n> fail=<n> error=<n>
+#  结果契约（供 CI/自动化判定；不得只看 Launcher 自身退出码）
+#    分类唯一真源 = Frame 的 ExecutionVerdictClassifier（完成行 verdict / exitCode / errored 字段）。
+#    本脚本不再按 success/completed/errorMessage 二次分类：只搬运 token 与计数。
+#    四类互斥（部分通过不被整体压成 Error）：
+#      Pass  = 拿到了结论，全部通过（命令级 passed>0，failed=errored=0）
+#      Fail  = 拿到了结论，存在断言/命令失败（passed/failed/errored/skipped 计数一并保留）
+#      Error = 连可用结论都拿不到（无完成行 / 未完成 / 管线失败 / 超时）
+#      Skip  = 拿到了结论，但没有任何用例被执行（全部跳过）
+#    退出码由分类结果单一派生（唯一映射表 = $script:VerdictExitCode）：
+#      0 = Pass / 1 = Fail / 2 = Error / 3 = Skip
+#  格式: pass=<n> fail=<n> error=<n> skip=<n>（用例级）+ 命令账 passed/failed/errored/skipped
 # ============================================
-$script:RunStats = @{ Pass = 0; Fail = 0; Error = 0 }
+$script:VerdictExitCode = [ordered]@{ Pass = 0; Fail = 1; Error = 2; Skip = 3 }
+$script:RunStats = @{ Pass = 0; Fail = 0; Error = 0; Skip = 0 }
+# 命令级总账：逐用例从完成行原样累加，只做搬运，不重算（19 通过 + 1 失败不再消失）
+$script:CommandLedger = @{ Passed = 0; Failed = 0; Errored = 0; Skipped = 0 }
 $script:RunRequested = $false
 
+# 完成行（GUI / CLI 共用）唯一解析模式：分类结果与计数都从这一行取，不再出现第二套判据
+$script:CompletionLinePattern =
+    '(?:GUI|CLI) 模式脚本执行完成: success=(?<success>true|false), completed=(?<completed>true|false), ' +
+    'verdict=(?<verdict>[A-Za-z]+), exitCode=(?<exitCode>\d+), errored=(?<errored>\d+), ' +
+    'termination=(?<termination>[\w-]+), declaredCommands=(?<declared>\d+), executedCommands=(?<executed>\d+), ' +
+    'successCount=(?<passed>\d+), failCount=(?<failed>\d+), skipped=(?<skipped>\d+)'
+
 function Add-RunStat {
-    param([ValidateSet('Pass', 'Fail', 'Error')][string]$Kind)
+    param([ValidateSet('Pass', 'Fail', 'Error', 'Skip')][string]$Kind)
     $script:RunStats[$Kind]++
 }
 
 function Get-RunExitCode {
-    if ($script:RunStats.Error -gt 0) { return 2 }
-    if ($script:RunStats.Fail -gt 0) { return 1 }
-    if ($script:RunStats.Pass -gt 0) { return 0 }
-    return 3
+    <#
+        多例聚合：优先级 Error > Fail > Pass > Skip，码值只来自 $script:VerdictExitCode（不另写数字）。
+    #>
+    foreach ($kind in @('Error', 'Fail', 'Pass')) {
+        if ($script:RunStats[$kind] -gt 0) { return $script:VerdictExitCode[$kind] }
+    }
+    return $script:VerdictExitCode['Skip']
 }
 
 function Format-RunStats {
-    return ("pass={0} fail={1} error={2}" -f `
-        $script:RunStats.Pass, $script:RunStats.Fail, $script:RunStats.Error)
+    return ("pass={0} fail={1} error={2} skip={3}" -f `
+        $script:RunStats.Pass, $script:RunStats.Fail, $script:RunStats.Error, $script:RunStats.Skip)
 }
 
-function Get-CaseVerdict {
+function Format-CommandLedger {
+    param([int]$Passed = 0, [int]$Failed = 0, [int]$Errored = 0, [int]$Skipped = 0, [switch]$Run)
+    if ($Run) {
+        $Passed = $script:CommandLedger.Passed
+        $Failed = $script:CommandLedger.Failed
+        $Errored = $script:CommandLedger.Errored
+        $Skipped = $script:CommandLedger.Skipped
+    }
+    return ("passed={0} failed={1} errored={2} skipped={3}" -f $Passed, $Failed, $Errored, $Skipped)
+}
+
+function Add-CaseVerdict {
     <#
-        把单例结果归入 Pass/Fail/Error：
-        - 未产出完成行（启动失败/管道未连接/卡死）→ Error
-        - success=true → Pass
-        - success=false 且 completed=true：
-            依赖未注册（Workflow definition ... not found）或宿主渲染未就绪（sideload ... 渲染失败）→ Error
-            其余（断言/命令失败）→ Fail
+        唯一用例入账点（替代旧的三分支判定函数）：
+          - 分类不在本脚本：由 Frame ExecutionVerdictClassifier 产出（完成行 verdict / exitCode）。
+          - 本函数只做：token 合法性校验、计数搬运、一行判定日志。
+          - 无 token（完成行缺失）⇒ 分类器的 result-unavailable 行 ⇒ Error；这不是第二次分类，
+            而是「没有分类结果」这一事实的唯一投影。
     #>
-    param([bool]$Completed, [bool]$Success, [string]$ErrorMessage)
-    if (-not $Completed) { return 'Error' }
-    if ($Success) { return 'Pass' }
-    if ($ErrorMessage -match "Workflow definition .* not found" -or
-        $ErrorMessage -match "^sideload: .*渲染失败") { return 'Error' }
-    return 'Fail'
+    param(
+        [string]$Case = "",
+        [string]$VerdictToken = "",
+        [int]$Passed = 0,
+        [int]$Failed = 0,
+        [int]$Errored = 0,
+        [int]$Skipped = 0,
+        [int]$ClassifierExitCode = -1,
+        [switch]$WithLedger,
+        [string]$Source = ""
+    )
+
+    $verdict = if ($script:VerdictExitCode.Contains($VerdictToken)) { $VerdictToken } else { 'Error' }
+    if (-not $script:VerdictExitCode.Contains($VerdictToken) -and
+        -not [string]::IsNullOrWhiteSpace($VerdictToken)) {
+        # 非空但非法 = 契约漂移（分类器新增了 token），显式报冲突而不是静默归并
+        Write-Host ("  [契约冲突] 未识别的 verdict token: '{0}'（来源 {1}）→ 按 Error 入账" -f `
+            $VerdictToken, $Source) -ForegroundColor Red
+    }
+    if ($ClassifierExitCode -ge 0 -and $ClassifierExitCode -ne $script:VerdictExitCode[$verdict]) {
+        # 单例退出码由分类器给出；与本地契约表不一致即漂移，显式报冲突（两处打脸变为可观测）
+        Write-Host ("  [契约冲突] verdict={0} 分类器 exitCode={1} ≠ 契约表 {2}" -f `
+            $verdict, $ClassifierExitCode, $script:VerdictExitCode[$verdict]) -ForegroundColor Red
+    }
+
+    Add-RunStat $verdict
+    if ($WithLedger) {
+        $script:CommandLedger.Passed += $Passed
+        $script:CommandLedger.Failed += $Failed
+        $script:CommandLedger.Errored += $Errored
+        $script:CommandLedger.Skipped += $Skipped
+        $ledgerText = Format-CommandLedger -Passed $Passed -Failed $Failed -Errored $Errored -Skipped $Skipped
+    } else {
+        $ledgerText = "passed=0 failed=0 errored=0 skipped=0（无结果）"
+    }
+
+    $line = ("  [判定] {0} → {1}（命令 {2}；用例 {3}；退出码 {4}）" -f `
+        $Case, $verdict, $ledgerText, (Format-RunStats), (Get-RunExitCode))
+    Write-Host $line
+    Write-LauncherLog ("[判定] {0} => {1} | 命令 {2} | 用例 {3} | exit={4} | 来源={5}" -f `
+        $Case, $verdict, $ledgerText, (Format-RunStats), (Get-RunExitCode), $Source)
 }
 
 function Write-HangDiagnostics {
@@ -410,7 +473,8 @@ $runAction = {
         if ($batchFiles.Count -eq 0) {
             # 空文件夹：提示即可，不抛错误、不中断调用方；按契约归入"全部跳过"（退出码 3）
             Write-Host "  [提示] 该文件夹无可用用例: $displayDir" -ForegroundColor Yellow
-            Write-Host "  汇总: pass=0 fail=0 error=0（已执行 0 个）→ 退出码 3（全部跳过）" -ForegroundColor Yellow
+            Write-Host ("  汇总: {0}（已入账 0 个用例）→ 退出码 {1}（全部跳过）" -f `
+                (Format-RunStats), (Get-RunExitCode)) -ForegroundColor Yellow
             return
         }
 
@@ -444,7 +508,8 @@ $runAction = {
         Write-Host ""
         Write-Host ("=" * 60)
         Write-Host ("  批量运行结束: {0}（共 {1} 个用例，总墙钟 {2:N1}s）" -f $displayDir, $batchFiles.Count, $batchWatch.Elapsed.TotalSeconds)
-        Write-Host ("  汇总: {0}（已执行 {1} 个）" -f (Format-RunStats), ($script:RunStats.Pass + $script:RunStats.Fail + $script:RunStats.Error))
+        Write-Host ("  汇总: {0}（已入账 {1} 个用例；命令 {2}）" -f `
+            (Format-RunStats), ($script:RunStats.Pass + $script:RunStats.Fail + $script:RunStats.Error + $script:RunStats.Skip), (Format-CommandLedger -Run))
         Write-Host ("  退出码: {0}" -f (Get-RunExitCode))
         Write-Host ("=" * 60)
         return
@@ -452,12 +517,16 @@ $runAction = {
 
     # ★ 以下代码仅 run 分支需要，log 分支不经过此处
 
+    # ★ 运行意图在此唯一置位：早退（启动器目录缺失/脚本不存在/请求体解析失败）同样是「发起过运行」，
+    #   否则这些 Error 不会进入汇总，脚本最终以 0 退出（契约漏账）。
+    $script:RunRequested = $true
+
     # 查找启动器目录
     $findScript = Join-Path $scriptModulesDir "FileDriven\FindLauncherDir.ps1"
     $launcherDir = Find-LauncherDir -FindScriptPath $findScript -FileDrivenDir $fileDrivenDir
     if (-not $launcherDir) {
         Write-Host "[ERROR] 无法获取启动器目录" -ForegroundColor Red
-        Add-RunStat 'Error'
+        Add-CaseVerdict -Case $Arg -Source 'launcher-dir-missing'
         if (-not $script:BatchRunning) { Read-Host "按回车键退出" }
         return
     }
@@ -519,7 +588,7 @@ $runAction = {
         Write-Host "[错误] JSON 请求体解析失败（可能是转义或引号问题）:" -ForegroundColor Red
         Write-Host "  $bodyParseError" -ForegroundColor Red
         Write-Host "  请确认为合法 JSON（路径反斜杠需写为 \\）后重试。" -ForegroundColor Yellow
-        Add-RunStat 'Error'
+        Add-CaseVerdict -Case "即时指令(Raw-Body)" -Source 'raw-body-parse-failed'
         Read-Host "按回车键退出"
         return
     }
@@ -533,7 +602,7 @@ $runAction = {
         Write-Host "可用的测试脚本:"
         $scripts = Get-ScriptFiles -ScriptsDir $scriptsDir
         $scripts | ForEach-Object { Write-Host "  $($_.Name)" }
-        Add-RunStat 'Error'
+        Add-CaseVerdict -Case $Arg -Source 'script-not-found'
         if (-not $script:BatchRunning) { Read-Host "按回车键退出" }
         return
     }
@@ -576,12 +645,14 @@ $runAction = {
     Write-Header ""
 
     # 切换回项目根目录执行
-    # ★ 单例结果判定状态：由管道回读的"脚本执行完成"行填充，缺行按 error 计
-    $script:RunRequested = $true
+    # ★ 单例结果状态：分类结论与四类计数均由完成行回读（分类发生在 Frame 分类器），缺行按 Error 计
     $caseSawCompletion = $false
-    $caseSuccess = $false
-    $caseCompleted = $false
-    $caseErrorMessage = ""
+    $caseVerdictToken = ""
+    $caseExitCode = -1
+    $casePassed = 0
+    $caseFailed = 0
+    $caseErrored = 0
+    $caseSkipped = 0
     $caseStatRecorded = $false
 
     Push-Location $projectRoot
@@ -743,13 +814,15 @@ $runAction = {
                         if ($null -ne $line) {
                             Write-Host $line
                             # ★ 捕获最终结果行（唯一的判定依据；Launcher 自身退出码在 EOF 时尚未可靠落定）
-                            if ($line -match 'GUI 模式脚本执行完成: success=(true|false), completed=(true|false)') {
+                            #   分类结论（verdict/exitCode）与四类计数均来自这一行，脚本不再二次分类。
+                            if ($line -match $script:CompletionLinePattern) {
                                 $caseSawCompletion = $true
-                                $caseSuccess = ($matches[1] -eq 'true')
-                                $caseCompleted = ($matches[2] -eq 'true')
-                                if ($line -match 'errorMessage=(.*?)(?:, elapsedMs=\d+|$)') {
-                                    $caseErrorMessage = $matches[1]
-                                }
+                                $caseVerdictToken = $matches['verdict']
+                                $caseExitCode = [int]$matches['exitCode']
+                                $caseErrored = [int]$matches['errored']
+                                $casePassed = [int]$matches['passed']
+                                $caseFailed = [int]$matches['failed']
+                                $caseSkipped = [int]$matches['skipped']
                             }
                             # ★ 维护卡死诊断缓冲（保序、只留最近 N 条，天然去掉空行噪声可选——保留全部便于定位）
                             $recentOutput.Add($line)
@@ -797,7 +870,8 @@ $runAction = {
 
             # 显示退出状态
             # ★ EOF 后 Launcher 可能尚未完全退出：短暂等待再读 ExitCode，避免打印空错误码。
-            #   注意：判定以回读的"脚本执行完成"行为准，此处仅用于日志可读性。
+            # ★ Launcher 进程退出码 ≠ 判定契约退出码（前者只表示进程自身状态）。两者共用数字空间
+            #   正是「日志说 1、契约说 2」的来源，故此处显式改名，契约码只在 [判定] 行给出。
             Write-Host ""
             $launcherExit = $null
             try {
@@ -805,11 +879,11 @@ $runAction = {
                 $process.Refresh()
                 if ($process.HasExited) { $launcherExit = $process.ExitCode }
             } catch { }
-            Write-LauncherLog "Launcher 退出: ExitCode=$(if ($null -ne $launcherExit) { $launcherExit } else { '(未取得)' })"
-            if ($null -ne $launcherExit -and $launcherExit -ne 0) {
-                Write-Host "[完成] 测试执行结束（Launcher 退出码: $launcherExit）"
+            Write-LauncherLog "Launcher 进程退出码（不参与判定）: $(if ($null -ne $launcherExit) { $launcherExit } else { '(未取得)' })"
+            if ($null -ne $launcherExit) {
+                Write-Host ("[完成] 测试执行结束（Launcher 进程退出码: {0}，不参与判定；契约退出码见下方 [判定] 行）" -f $launcherExit)
             } else {
-                Write-Host "[完成] 测试执行结束"
+                Write-Host "[完成] 测试执行结束（Launcher 进程退出码: 未取得，不参与判定；契约退出码见下方 [判定] 行）"
             }
 
             if ($runMode -eq "manual" -and -not (Test-PipeMode) -and -not $script:BatchRunning) {
@@ -822,13 +896,12 @@ $runAction = {
             if ($pipeServer) { $pipeServer.Dispose() }
         }
 
-        # ★ 单例判定入账（完成行缺失/管道未连接/卡死均归 error）
-        $verdict = Get-CaseVerdict -Completed ($caseSawCompletion -and $caseCompleted) `
-            -Success $caseSuccess -ErrorMessage $caseErrorMessage
-        Add-RunStat $verdict
+        # ★ 单例入账（唯一入口）：完成行带 verdict ⇒ 原样采用；缺行 ⇒ 无结果 ⇒ Error。
+        #   四类命令计数随判定一起入账，19 通过 + 1 失败不会再从账面消失。
+        Add-CaseVerdict -Case $Arg -VerdictToken $caseVerdictToken `
+            -Passed $casePassed -Failed $caseFailed -Errored $caseErrored -Skipped $caseSkipped `
+            -ClassifierExitCode $caseExitCode -WithLedger -Source $(if ($caseSawCompletion) { 'completion-line' } else { 'completion-line-missing' })
         $caseStatRecorded = $true
-        Write-Host ("  [判定] {0} → {1}（{2}）" -f $Arg, $verdict, (Format-RunStats))
-        Write-LauncherLog "[判定] $Arg => $verdict | $(Format-RunStats)"
     }
     finally {
         # 即时指令合成的临时脚本清理
@@ -836,11 +909,10 @@ $runAction = {
             Remove-Item $synthesizedTemp -Force
         }
         Pop-Location
-        # ★ 异常路径兜底：未入账的 run 一律按 error 计，避免静默漏计
+        # ★ 异常路径兜底：未入账的 run 一律按 error 计，避免静默漏计（仍走唯一入账点）
         if (-not $caseStatRecorded -and $script:RunRequested) {
-            Add-RunStat 'Error'
+            Add-CaseVerdict -Case $Arg -Source 'aborted-before-completion'
             $caseStatRecorded = $true
-            Write-Host ("  [判定] {0} → error（异常中断，未产出结果）" -f $Arg) -ForegroundColor Red
         }
     }
 }
@@ -962,8 +1034,8 @@ $runner.Invoke($ScriptName, $List, $Info, $Show, $Dirs, $Help, $Log)
 # ============================================
 if ($script:RunRequested) {
     Write-Host ""
-    Write-Host ("  汇总: {0}（已执行 {1} 个）→ 退出码 {2}" -f `
-        (Format-RunStats), ($script:RunStats.Pass + $script:RunStats.Fail + $script:RunStats.Error), (Get-RunExitCode))
+    Write-Host ("  汇总: {0}（已入账 {1} 个用例；命令 {2}）→ 退出码 {3}" -f `
+        (Format-RunStats), ($script:RunStats.Pass + $script:RunStats.Fail + $script:RunStats.Error + $script:RunStats.Skip), (Format-CommandLedger -Run), (Get-RunExitCode))
     exit (Get-RunExitCode)
 }
 exit 0

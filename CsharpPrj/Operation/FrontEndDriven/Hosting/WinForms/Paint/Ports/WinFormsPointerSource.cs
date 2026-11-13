@@ -9,6 +9,7 @@ using System.Threading;
 using System.Windows.Forms;
 using FrameworkAbstractions.Input;
 using MathematicalAlgorithms.Surface;
+using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -87,6 +88,13 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         return new SurfacePointerState(_x, _y, _inside, _stamp);
     }
 
+    /// <summary>
+    /// 合成线程用的**无 Control** 读取器（纯字段读）：不判窗体就绪、不触碰 Form。
+    /// <para>只服务于「交付时刻对齐」；<see cref="Read"/> 的就绪语义（未挂载 ⇒ Unavailable）不变。</para>
+    /// </summary>
+    private SurfacePointerState ReadForCompose()
+        => new(Volatile.Read(ref _x), Volatile.Read(ref _y), _inside, Volatile.Read(ref _stamp));
+
     /// <summary>左键是否处于按下状态（拖拽会话的原始状态；只读诊断）。</summary>
     internal bool ButtonDown => _buttonDown;
 
@@ -104,6 +112,9 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     private void Attach(Form form)
     {
         _form = new WeakReference<Form>(form);
+        // 合成期指针采样（对齐到合成入口）只认这一个源：挂载即推入，卸载即摘除。
+        // 推入的是「无 Control 读取器」而不是 Read()：Compose 在后台线程，契约禁止触碰 Control。
+        SurfacePointerComposeSample.Bind(ReadForCompose);
         // 先摘再挂：同一窗体重复 Ensure 只保留一次订阅（匿名 lambda 无法摘除是 V-05 的成因）。
         form.Disposed -= OnFormDisposed;
         form.Disposed += OnFormDisposed;
@@ -136,6 +147,8 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         _stamp = Environment.TickCount64;
         // 唯一账本的单写者：摘除即失联（修前这里保留旧引用 ⇒ 存活窗体摘除后仍被判为已挂载）。
         _form = null;
+        // 采样源同步解绑：合成器不得继续从已摘除的窗口读位置。
+        SurfacePointerComposeSample.Bind(null);
     }
 
     bool IMessageFilter.PreFilterMessage(ref Message m)
@@ -207,7 +220,8 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
                 break;
         }
 
-        NotifyChanged(wasInside);
+        // 按下/抬起是结构性事件（权重/拖拽会话边界）：必须立即通知，不受活动期节拍限制。
+        NotifyChanged(wasInside, force: message is WmLeftButtonDown or WmLeftButtonUp);
     }
 
     /// <inheritdoc />
@@ -298,14 +312,17 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
 
     /// <summary>
     /// 指针光通知（保留既有语义：仅在进入客户区或自内向外离开时触发）。
-    /// <para><b>绕过整帧 Compose</b>：活动期（拖拽/飞行）时钟在跑时**不发** <see cref="Changed"/>，
-    /// 因为订阅链 <c>SurfaceRefreshHost.OnPointerChanged</c> → <c>PublishPointer</c> → <c>MarkDirty("pointer")</c> → <c>Kick</c>
-    /// 会触发整窗 Compose（实测上界 51–66ms），动画期不能走这条路。</para>
+    /// <para><b>活动期按节拍发，不是不发</b>：拖拽/飞行时 <see cref="CarrierActivityClock"/> 在跑，
+    /// 旧口径直接 return ⇒ 指针光斑冻住；现在由 <see cref="SurfacePointerEmissionPolicy"/> 按固定节拍放行
+    ///（20Hz），结构性事件（按下/抬起/离开）用 <paramref name="force"/> 立即放行。</para>
     /// </summary>
-    private void NotifyChanged(bool wasInside)
+    /// <param name="wasInside">进入本消息前是否在客户区内。</param>
+    /// <param name="force">true = 结构性事件，跳过活动期节拍限制。</param>
+    private void NotifyChanged(bool wasInside, bool force = false)
     {
-        if (CarrierActivityClock.IsActive) return;
         if (!_inside && !wasInside) return;
+        if (!SurfacePointerEmissionPolicy.Allows(Environment.TickCount64, CarrierActivityClock.IsActive, force))
+            return;
         Interlocked.Increment(ref _notifyCount);
         Changed?.Invoke();
     }
@@ -355,9 +372,12 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// <summary>强制结束拖拽（失焦 / 捕获被夺走 / 窗口销毁）：释放捕获并让会话回 Idle。</summary>
     internal void ForceEndDrag(string reason)
     {
+        var wasButtonDown = _buttonDown;
         _buttonDown = false;
         CardDragSession.Instance.Cancel(reason);
         ReleaseCapture();
+        // 活动期节拍可能吞掉了最后一条位移：拖拽结束强制发一次（否则光斑停在节流窗口内的旧位置）。
+        if (wasButtonDown) NotifyChanged(_inside, force: true);
     }
 
     private void ClearInside()
@@ -365,8 +385,9 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         if (!_inside) return;
         _inside = false;
         _stamp = Environment.TickCount64;
-        // 离开客户区同样走通知闸：活动期不触发整帧 Compose。
-        if (CarrierActivityClock.IsActive) return;
+        // 离开客户区是结构性事件（权重 0↔峰值，所有镜面一起变）：必须立即通知，不受活动期节拍限制。
+        if (!SurfacePointerEmissionPolicy.Allows(Environment.TickCount64, CarrierActivityClock.IsActive, force: true))
+            return;
         Interlocked.Increment(ref _notifyCount);
         Changed?.Invoke();
     }

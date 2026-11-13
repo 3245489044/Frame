@@ -150,6 +150,10 @@ public static class FunctionCallFacade
             // 否则「已保存但不重绘」——2026-11-12 像素恒不变失败链的直接成因。
             ["Ui_SurfaceParamSave"] = RenderingAffinity.ReRenderScope,
             ["Ui_PanelStateReset"] = RenderingAffinity.ReRenderScope,
+            // 面板用户态保存：与 Ui_SurfaceParamSave / Ui_PanelStateReset 同一个布局用户态存储
+            //（SurfaceQualitySettings 的 panels 兜底读源 = 渲染输入），原漏登记 ⇒ 非空 scope 下靠隐式重绘掩盖；
+            // 判定点前移后必须显式补登，与「Reset 已登记、Save 未登记」的不对称收口。
+            ["Ui_PanelStateSave"] = RenderingAffinity.ReRenderScope,
         };
 
     private static RenderingAffinity ResolveRenderingAffinity(FunctionCallRequest request)

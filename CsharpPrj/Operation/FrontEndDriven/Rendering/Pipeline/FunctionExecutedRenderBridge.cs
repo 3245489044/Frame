@@ -30,14 +30,15 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
     /// <summary>
     /// 待重渲染 scope 集（**按 scope 去重**）：旧实现是单个全局标志，pending 期间另一个 scope 的事件会被整体吞掉
     /// （事件语义丢失）。空串 = 全量，与 RenderRequestQueue 的空 scope 归一语义一致。
-    /// <para>值携带事件的来源与渲染亲和度：空 scope 是否值得补偿由<b>声明</b>决定（<see cref="RenderingAffinity.ReRenderScope"/>），
-    /// 不能对所有函数执行事件一律重绘（否则每个 exec 都会触发一次整窗重绘）。</para>
+    /// <para>进入本集的唯一条件是 <see cref="FunctionRerenderCriterion"/> 放行（= 声明 <c>ReRenderScope</c>）：
+    /// <c>None</c>/<c>SelfRendered</c> 已在 <see cref="OnFunctionExecutedAsync"/> 入队前拒绝，
+    /// 因此本集不再需要携带/复判亲和度（判定只保留一处实现）。</para>
     /// </summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, PendingScope> _pendingScopes =
         new(StringComparer.Ordinal);
 
-    /// <summary>待重渲染条目的归因载荷（来源 + 渲染亲和度声明）。</summary>
-    private readonly record struct PendingScope(string? Source, RenderingAffinity Affinity);
+    /// <summary>待重渲染条目的归因载荷（事件来源；亲和度恒为 ReRenderScope，不再重复存储）。</summary>
+    private readonly record struct PendingScope(string? Source);
 
     /// <summary>排空投递单飞标志（同一时刻最多一次 UI 排空在飞）。</summary>
     private int _drainScheduled;
@@ -59,8 +60,6 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
     /// <summary>被合并请求的事件来源（<c>IEvent.Source</c>，真实归因；合并补投时要随 scope 一起带上）。</summary>
     private volatile string? _mergedSource;
 
-    /// <summary>被合并请求的渲染亲和度声明（与 scope/source 同批补投，避免补偿判据丢失）。</summary>
-    private volatile RenderingAffinity _mergedAffinity;
     private int _mergedCount;
     private int _mergedScheduled;
 
@@ -95,11 +94,17 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         // LoadAndRender 已在 EcsGate 内完成完整渲染（Load→Creation→Collect→Apply→Mount→Bind）。
         // 若此处再触发 ExecuteRenderStage(scope)，与 LoadAndRender 的渲染在毫秒级窗口内叠加，
         // 形成同 scope 双渲染（既有故障：Side 加载后全量快照重复收集与重放）。
-        // 阶段2.2：裁决改读函数副作用元数据（RenderingAffinity.SelfRendered），替代 StartsWith("LoadConfig") 前缀黑魔法；
-        // 其余函数（如 LoadJsonConfigList 填充列表）保持重放快照语义。
-        var affinity = (evt.Payload as FunctionExecutedPayload)?.RenderingAffinity ?? RenderingAffinity.None;
-        if (affinity == RenderingAffinity.SelfRendered)
+        // 阶段2.2：裁决改读函数副作用元数据（RenderingAffinity），替代 StartsWith("LoadConfig") 前缀黑魔法。
+        var payload = evt.Payload as FunctionExecutedPayload;
+        var affinity = payload?.RenderingAffinity ?? RenderingAffinity.None;
+
+        // 声明式判据（唯一实现、唯一判定点）：None/SelfRendered 在这里就被拒绝，
+        // 既不进节流窗口、也不进待办集、更不产生 RenderRequestQueue 入队。
+        // 非空 scope 不再享有隐式重渲染——「是否重渲染」只由声明决定，与 scope 是否为空无关。
+        var decision = FunctionRerenderCriterion.Evaluate(affinity);
+        if (!decision.ShouldRerender)
         {
+            EmitDeclined(evt.Scope, payload?.FunctionName, evt.Source, affinity, decision.ReasonCode);
             return Task.CompletedTask;
         }
 
@@ -115,15 +120,35 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         {
             _mergedScope = scope;
             _mergedSource = evt.Source;
-            _mergedAffinity = affinity;
             Interlocked.Increment(ref _mergedCount);
             if (Interlocked.Exchange(ref _mergedScheduled, 1) == 0)
                 _ = DrainMergedRerenderAsync();
             return Task.CompletedTask;
         }
 
-        PostRerender(scope, evt.Source, affinity);
+        PostRerender(scope, evt.Source);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 声明拒绝出口（Debug，按 函数+归因码 分键 5s 闸窗）：证明「不重渲染是声明结果，不是缺参漏判」，
+    /// 同时避免每次 exec 都落一行（如 1s 轮询的只读查询函数）。
+    /// </summary>
+    private static void EmitDeclined(
+        string? scope, string? function, string? source, RenderingAffinity affinity, string reason)
+    {
+        var gateKey = "fde:FunctionExecutedRender_declined|" + (function ?? string.Empty) + "|" + reason;
+        if (!LogEmissionGate.ShouldEmit(gateKey, 5000))
+            return;
+
+        FrontEndDrivenLog.Log("FunctionExecutedRender_declined", new
+        {
+            scope = scope ?? string.Empty,
+            function = function ?? string.Empty,
+            affinity = affinity.ToString(),
+            reason,
+            source = source ?? string.Empty,
+        });
     }
 
     /// <summary>窗口末尾补投被合并的重渲染：有界重试，失败也不静默（记录 landed=false）。</summary>
@@ -146,7 +171,7 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     mergedTimes = merged,
                     landed = true,
                 });
-                PostRerender(_mergedScope, _mergedSource, _mergedAffinity);
+                PostRerender(_mergedScope, _mergedSource);
                 return;
             }
 
@@ -174,12 +199,12 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         }
     }
 
-    private void PostRerender(string? scope, string? source, RenderingAffinity affinity)
+    private void PostRerender(string? scope, string? source)
     {
         var key = scope ?? string.Empty;
 
         // 同 scope 已有待重渲染 ⇒ 合并（消息重复投递/同拍多事件），计数可见；跨 scope 不再互相吞掉。
-        if (!_pendingScopes.TryAdd(key, new PendingScope(source, affinity)))
+        if (!_pendingScopes.TryAdd(key, new PendingScope(source)))
         {
             Interlocked.Increment(ref _suppressedDuplicates);
             return;
@@ -231,29 +256,8 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
                 if (key.Length == 0)
                 {
-                    // 只有声明了 ReRenderScope（执行后需要重放快照）的函数才为「空 scope」付出渲染代价；
-                    // None 表示该函数不触发 UI 渲染（契约见 RenderingAffinity），补偿它属于无因重绘。
-                    if (pending.Affinity != RenderingAffinity.ReRenderScope)
-                    {
-                        // 设计内不渲染（RenderingAffinity=None）：空 scope 是预期，不是缺参。
-                        // 保留原 msgId 但降为 Debug（见模板），并带上 affinity 让"为什么不需要 scope"可读。
-                        var noneGateKey = "fde:FunctionExecutedRender_scope_unresolved";
-                        if (LogEmissionGate.ShouldEmit(noneGateKey, 5000))
-                        {
-                            var noneSource = source;
-                            var noneAffinity = pending.Affinity.ToString();
-                            FrontEndDrivenLog.Log("FunctionExecutedRender_scope_unresolved", new
-                            {
-                                scope = key,
-                                reason = WorkReasonCode.ScopeUnresolved.ToCode(),
-                                source = noneSource,
-                                affinity = noneAffinity,
-                            });
-                        }
-
-                        continue;
-                    }
-
+                    // 走到这里必然已由 FunctionRerenderCriterion 放行（= ReRenderScope），
+                    // 空 scope 是「事件未带作用域」而不是「该函数不需要渲染」⇒ 进入补偿三级。
                     // ①重判：已注册补偿器 → 同 source 最近成功 scope（窗内）。
                     var resolution = RenderScopeCompensation.Instance.Resolve(key, source);
                     if (resolution.Resolved)
@@ -288,8 +292,8 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     }
 
                     // ③显式失败：重判与兜底额度都不可用 ⇒ 上报失败（不再有「静默跳过」这条路径）。
-                    // 与分支①分出口：真失败只落 compensation_failed（Warning），不再复用 scope_unresolved
-                    //（后者已降 Debug，只表示"设计内不需要渲染"）。两者共用出口会让 5s 闸窗把真失败折叠掉。
+                    // 与「声明拒绝」分出口：真失败落 compensation_failed（Warning）；声明内不渲染的函数
+                    // 在入队前已由 FunctionRerenderCriterion 拒绝（declined，Debug），两者不会共用出口被 5s 闸窗折叠。
                     var failedGateKey = "fde:FunctionExecutedRender_scope_compensation_failed";
                     if (LogEmissionGate.ShouldEmit(failedGateKey, 5000))
                     {

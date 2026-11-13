@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using ContractFramework.Observability;
 using Modules.Threading.Orchestration;
+using Strategy.Refresh.Model;
 
 namespace Strategy.SurfaceHosting;
 
@@ -33,16 +35,45 @@ public static class SurfaceFrameHealth
     private static long _composeCanceled;
     private static long _composeTimedOut;
     private static long _composeFaulted;
-    private static long _composeQueueMicros = -1; // 最近一次未合成出口的排队等待（-1 = 尚未发生）
+    private static long _composeQueueMicros = -1; // 内部哨兵：最近一次未合成出口的排队等待（-1 = 尚未发生；**不对外发布**）
+    private static long _cycles;
+    private static CycleProjection? _lastCycle;
 
     /// <summary>累计合成帧数（每拍成功调用合成器即 +1，含内容未变化的拍）。crit:micro</summary>
     public static long ComposedFrames => Interlocked.Read(ref _composedFrames);
 
-    /// <summary>最近一次未合成出口的排队耗时（毫秒；-1 = 尚无未合成出口）。crit:micro</summary>
-    private static double LastComposeQueueMs
+    /// <summary>
+    /// 最近一次未合成出口的排队耗时（毫秒）。**null = 尚无未合成出口**（不是 0 ms）。
+    /// 对外只经快照发布，未发生一律渲染为 <see cref="UnknownTokens.Dash"/>（单一占位词），
+    /// 不再用 <c>-1</c> 这种值域值冒充「无值」。
+    /// </summary>
+    private static double? LastComposeQueueMs
         => Interlocked.Read(ref _composeQueueMicros) < 0
-            ? -1d
+            ? null
             : Interlocked.Read(ref _composeQueueMicros) / 1000.0;
+
+    /// <summary>
+    /// 记录一次刷新周期的**契约结论**（<see cref="RefreshCycleResult"/> 投影，**唯一写者** = 帧宿主每拍调用一次）。
+    /// <para>健康快照因此可直接读出「本帧是否有效 + 为什么」，不再由 <c>LastGeneration&gt;0</c>、<c>composeMs==0</c>
+    /// 之类的渲染器内部计数二次推导（<c>logic.md:P7</c> macro/micro 分离）。</para>
+    /// <para>整体以不可变记录原子换入：读侧不会读到「结论取自 A 拍、耗时取自 B 拍」的拼接。</para>
+    /// </summary>
+    /// <remarks>public 而非 internal：调用方帧宿主在 FrontEndDriven 程序集，internal 成员不会出现在引用程序集的成员表里。</remarks>
+    public static void RecordCycle(RefreshCycleResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        Interlocked.Increment(ref _cycles);
+        Volatile.Write(ref _lastCycle, new CycleProjection(
+            result.Outcome.ToString(),
+            result.Delivered,
+            Math.Round(result.Duration.TotalMilliseconds, 2),
+            result.Failure?.Kind ?? UnknownTokens.Dash,
+            result.Trigger.ToString()));
+    }
+
+    /// <summary>最近一次刷新周期的契约结论（null ⇒ 尚未跑过一拍）。</summary>
+    private sealed record CycleProjection(
+        string Outcome, bool Delivered, double DurationMs, string Failure, string Trigger);
 
     /// <summary>
     /// 记一次「本拍未合成」的车道出口（**唯一写者**）。
@@ -114,11 +145,14 @@ public static class SurfaceFrameHealth
     /// </summary>
     public static IReadOnlyDictionary<string, object?> Snapshot()
     {
+        var lastCycle = Volatile.Read(ref _lastCycle);
         var snapshot = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["composedFrames"] = ComposedFrames,
-            ["sessionView"] = SessionView,
-            ["lastBlockedReason"] = LastBlockedReason,
+            // 「未打开/无阻塞」也是「无值」，与其它缺值同一占位词（不再让 null 直出到日志里，
+            // 那会与「字段解析失败」「序列化漏字段」同形）。
+            ["sessionView"] = SessionView ?? UnknownTokens.Dash,
+            ["lastBlockedReason"] = LastBlockedReason ?? UnknownTokens.Dash,
             // 合成未发生的分出口账：0 才是「没发生」，非 0 即「本窗口确实被这条出口挡过」。
             ["composeSuperseded"] = Interlocked.Read(ref _composeSuperseded),
             ["composeDropped"] = Interlocked.Read(ref _composeDropped),
@@ -126,7 +160,15 @@ public static class SurfaceFrameHealth
             ["composeCanceled"] = Interlocked.Read(ref _composeCanceled),
             ["composeTimedOut"] = Interlocked.Read(ref _composeTimedOut),
             ["composeFaulted"] = Interlocked.Read(ref _composeFaulted),
-            ["composeQueueMs"] = LastComposeQueueMs,
+            // 「无值」唯一表达 = 占位词单源（UnknownTokens.Dash），不再用 -1 冒充。
+            ["composeQueueMs"] = LastComposeQueueMs is { } queueMs ? (object)queueMs : UnknownTokens.Dash,
+            // 最近一拍刷新周期的**契约结论**（RefreshCycleResult 投影）：结论/交付/耗时/失败码/触发，单源可判。
+            ["cycles"] = Interlocked.Read(ref _cycles),
+            ["lastCycleOutcome"] = lastCycle?.Outcome ?? UnknownTokens.Dash,
+            ["lastCycleTrigger"] = lastCycle?.Trigger ?? UnknownTokens.Dash,
+            ["lastCycleDelivered"] = lastCycle is { } deliveredCycle ? (object)deliveredCycle.Delivered : UnknownTokens.Dash,
+            ["lastCycleDurationMs"] = lastCycle is { } timedCycle ? (object)timedCycle.DurationMs : UnknownTokens.Dash,
+            ["lastCycleFailure"] = lastCycle?.Failure ?? UnknownTokens.Dash,
         };
 
         var detail = Volatile.Read(ref _detail);

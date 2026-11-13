@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <ProjectReference Include="$(Proj_TConfig)" />
+    <!-- 统一计时契约（BCL-only，layer=1）：初始化编排器只声明阶段键与作用域，不自取时间戳相减 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
   </ItemGroup>
 
 </Project>

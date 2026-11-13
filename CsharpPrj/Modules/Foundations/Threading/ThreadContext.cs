@@ -1,36 +1,53 @@
 
+using System;
+using System.Threading;
+
 namespace Modules.Threading
 {
+    /// <summary>
+    /// 主线程上下文：主线程亲和 + 回投。
+    /// <para><b>亲和改为显式声明</b>：目标线程只来自 <see cref="SetMainThread()"/> / <see cref="SetMainThread(int)"/>
+    /// 的显式调用，读取路径（<see cref="IsMainThread"/>）<b>不再在首次访问时隐式把当前线程当主线程</b>
+    /// （旧实现在 <c>EnsureInitialized</c> 里自动取 <c>CurrentManagedThreadId</c>，谁先读谁是主线程）。</para>
+    /// <para>未声明时 <see cref="IsMainThread"/> 为 false（= 未证明在主线程），不猜。</para>
+    /// </summary>
     public static class ThreadContext
     {
-        private static int _mainThreadId;
-
-        private static bool _initialized;
+        private static ThreadAffinity? _mainThread;
 
         private static Action<Action>? _customDispatcher;
 
         private static readonly object _lock = new();
 
+        /// <summary>是否在主线程。<see cref="ThreadAffinityState.Undetermined"/>（未声明）一律为 false。</summary>
         public static bool IsMainThread
         {
             get
             {
-                EnsureInitialized();
-                return Environment.CurrentManagedThreadId == _mainThreadId;
+                var affinity = Volatile.Read(ref _mainThread);
+                return affinity is not null && affinity.IsOnTargetThread;
             }
         }
 
-        public static void SetMainThread()
+        /// <summary>主线程亲和是否已被显式声明（供装配期断言「先声明再读」）。</summary>
+        public static bool IsDeclared => Volatile.Read(ref _mainThread) is not null;
+
+        /// <summary>显式声明主线程：由使用方给出目标线程 id（组合根已持有 UI 线程号时用此重载）。</summary>
+        public static void SetMainThread(int threadId)
         {
+            var affinity = new ThreadAffinity(threadId, nameof(ThreadContext));
             lock (_lock)
             {
-                if (!_initialized)
-                {
-                    _mainThreadId = Environment.CurrentManagedThreadId;
-                    _initialized = true;
-                }
+                // 首声明生效（与旧行为一致：只认第一次），但值来自调用方而非环境。
+                _mainThread ??= affinity;
             }
         }
+
+        /// <summary>
+        /// 兼容入口：调用点即断言「当前线程是主线程」（组合根显式调用一次）。
+        /// 这是<b>显式声明</b>而非读取期隐式捕获——除本方法与 <see cref="SetMainThread(int)"/> 外无其他写入点。
+        /// </summary>
+        public static void SetMainThread() => SetMainThread(Environment.CurrentManagedThreadId);
 
         public static void SetDispatcher(Action<Action> dispatcher)
         {
@@ -132,21 +149,6 @@ namespace Modules.Threading
             });
 
             return tcs.Task;
-        }
-
-        private static void EnsureInitialized()
-        {
-            if (!_initialized)
-            {
-                lock (_lock)
-                {
-                    if (!_initialized)
-                    {
-                        _mainThreadId = Environment.CurrentManagedThreadId;
-                        _initialized = true;
-                    }
-                }
-            }
         }
     }
 }

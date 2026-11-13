@@ -13,6 +13,7 @@ namespace FrontEndDriven.WinForms.Paint.Ports;
 /// <summary>
 /// WinForms 背后快照来源（<see cref="ISurfaceBackdropSource"/> 唯一实现）：
 /// **只读窗口级背板**（<see cref="SurfaceWindowBackdropSource"/>，每窗口 ≤1 次/2s），按控件视口切片。
+/// <para>背板内容 = 页背景 + 非玻璃控件的内容层，玻璃卡自身已由 producer 排除（自采样防护）。</para>
 /// <para>边界：Paint 期禁止 <c>DrawToBitmap</c>/逐兄弟合成；采集失败 ⇒ 返回 null，调用侧降级并记账。</para>
 /// </summary>
 internal sealed class WinFormsBackdropSource : ISurfaceBackdropSource
@@ -30,7 +31,7 @@ internal sealed class WinFormsBackdropSource : ISurfaceBackdropSource
         if (form is null) return null;
 
         // 窗口级缓存是唯一像素来源（2s 节流 + 重入闸由 producer 自己保证）；此处不再自拍。
-        var frame = SurfaceWindowBackdropSource.Capture(form);
+        var frame = SurfaceWindowBackdropSource.CaptureContentLayer(form);
         if (!frame.Available || frame.Content is not Bitmap window)
         {
             FrontEndDrivenLog.Log("SkinDecorator_backdrop_snapshot_failed", new

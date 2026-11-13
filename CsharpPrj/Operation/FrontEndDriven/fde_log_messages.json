@@ -1063,6 +1063,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
+    "frame.pipeline.health": {
+      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
     "frame.pipeline.compose.thread": {
       "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
       "level": "Info",
@@ -1106,6 +1111,16 @@
     "surface.frame.present_model": {
       "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
       "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.present_tick": {
+      "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.frame.present_unfulfilled": {
+      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, verdict={verdict}, migrationCondition={migrationCondition}",
+      "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.screen_eval": {
@@ -1308,6 +1323,11 @@
       "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
+    "FunctionExecutedRender_declined": {
+      "template": "[重渲染] 按渲染亲和度声明拒绝重渲染（入队前拒绝，非空 scope 不再隐式重绘）— scope={scope}, function={function}, affinity={affinity}, reason={reason}, source={source}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf"
+    },
     "FunctionExecutedRender_scope_compensated": {
       "template": "[重渲染] 空 scope 已重判补偿（不再静默跳过）— scope={scope}, kind={kind}, reason={reason}, source={source}",
       "level": "Info",
@@ -1357,6 +1377,16 @@
     "LayoutProjection_summary": {
       "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}",
       "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "Layout_timing_by_type": {
+      "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf"
+    },
+    "LayoutProjection_decision_trace": {
+      "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "surface.capture.marshal_timeout": {

@@ -104,6 +104,10 @@ public sealed class SurfaceFrameComposer
 
     private static long _composeCalls;
     private static long _composeSkips;
+    private static long _composeForcedByMedium;
+    private static long _composeForcedByCards;
+    private static long _composeForcedByPointerCrossing;
+    private static long _composeForcedByPointerHit;
 
     // ---- 引擎批量通道（默认开；SURFACE_ENGINE_BATCH=0/false/off 关闭）----
     // 仅「本帧无分层累加器」时生效：此时 20 卡共用同一背景、卡间无像素依赖，可合并成 1 次跨边界调用。
@@ -125,14 +129,49 @@ public sealed class SurfaceFrameComposer
     /// <summary>本进程被前置闸判定「输入未变」而跳过的合成次数。</summary>
     public static long ComposeSkips => Interlocked.Read(ref _composeSkips);
 
+    // ---- 前置闸的强制合成分因（只增；判据唯一实现 = SurfaceComposeNecessityCriterion）----
+    /// <summary>因「介质参数变了」而必须重合成的次数（进程级累计）。</summary>
+    public static long ComposeForcedByMedium => Interlocked.Read(ref _composeForcedByMedium);
+
+    /// <summary>因「卡片集合变了」而必须重合成的次数（进程级累计）。</summary>
+    public static long ComposeForcedByCards => Interlocked.Read(ref _composeForcedByCards);
+
+    /// <summary>因「指针进出窗口」而必须重合成的次数（进程级累计）。</summary>
+    public static long ComposeForcedByPointerCrossing
+        => Interlocked.Read(ref _composeForcedByPointerCrossing);
+
+    /// <summary>因「指针位移 ≥ 阈值且命中卡面」而必须重合成的次数（进程级累计）。</summary>
+    public static long ComposeForcedByPointerHit => Interlocked.Read(ref _composeForcedByPointerHit);
+
     private static readonly IReadOnlyDictionary<string, SurfaceCardFace> EmptyCards =
         new Dictionary<string, SurfaceCardFace>(StringComparer.Ordinal);
 
-    /// <summary>上一次完整合成的廉价键/指纹/证据（仅前置闸开启时维护；刷新路径按窗口串行，无并发写）。</summary>
-    private string? _lastComposeGateKey;
+    /// <summary>
+    /// 前置闸的等价键（两段拆分）：<see cref="Medium"/> = 窗口级介质参数；
+    /// <see cref="Cards"/> = 卡片集合（逐卡静态面指纹）。
+    /// <para>拆成两段是为了让判据能给出**原因码**（介质 vs 卡片集合），而不是只知「键不等」。
+    /// 指针位置**不进键**：它的失效面由 <see cref="SurfaceComposeNecessityCriterion"/> 单独判定
+    /// （位移阈值 + 命中集），否则「指针在空白处移动」会被误判成必合成。</para>
+    /// </summary>
+    private readonly record struct ComposeGateKeys(string Medium, string Cards);
+
+    /// <summary>上一次完整合成的等价键/指纹/证据（仅前置闸开启时维护；刷新路径按窗口串行，无并发写）。</summary>
+    private ComposeGateKeys? _lastComposeGateKey;
     private string? _lastComposeFingerprint;
     private int _lastComposedCards;
     private long _lastSkipLogMs;
+
+    /// <summary>上一次完整合成实际使用的指针样本（判据「位移阈值」的比较基准；被跳过时不更新）。</summary>
+    private SurfacePointerState _lastComposedPointer;
+
+    /// <summary>
+    /// 上一次完整合成的**命中集令牌**（命中卡 key 按输入顺序用 ',' 连接；"-" = 未命中任何卡）。
+    /// <para>命中集变化必须重合成：指针离开某张卡时位移可能不足阈值，但那张卡要回到无光斑状态。</para>
+    /// </summary>
+    private string _lastComposedHitToken = "-";
+
+    /// <summary>上一次完整合成的卡面来源事实（跳过拍沿用，与指纹同一口径）。</summary>
+    private SurfaceFaceSourceFacts _lastFaceSources;
 
     // ---- 帧内短路参数（实例级无关：纯常量）----
 
@@ -324,6 +363,11 @@ public sealed class SurfaceFrameComposer
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(gather);
 
+        // 指针采样时刻的**唯一定义处**：合成入口（像素生产前一刻）重新取样本，替换聚拢时的旧样本。
+        // 旧口径「聚拢时采样」会把采集封送（既有实测 61.74–803.94ms）也算进光斑位置陈旧度；
+        // 对齐后「交付位置」与「像素生产时刻」同一时刻（期望滞后 ≈ 一次合成 + 上屏）。
+        gather = SurfacePointerComposeSample.Align(gather, input.Viewport);
+
         // S2-2 前置闸（入口最前）：输入的全部廉价量都与上一次完整合成一致 ⇒ 直接复用上一次指纹，
         // 不再付 Compose 的渲染/合成成本。判不了（页场/光态不同源/键构造失败）⇒ 落到下方照旧算。
         if (TrySkipUnchanged(input, gather, out var skipped))
@@ -402,7 +446,12 @@ public sealed class SurfaceFrameComposer
         if (SurfaceAmbientScene.Enabled)
         {
             var pageStarted = composeClock.Elapsed.TotalMilliseconds;
-            pageField = backend.RenderPageField(gather.Decor, input.Viewport, gather.Light, facts, gather.Budget);
+            // 页场光态剥离指针成员：页场从不落指针光斑（窗口级 PointerRadiusDips 恒 0 ⇒ 着色器 PointerFalloff 恒 0），
+            // 但引擎请求 token 含 P{PointerToken} ⇒ 不剥离则指针每动一次页场缓存必 miss（整窗重渲）。
+            // 剥离后像素逐位不变、页场可跨指针移动复用（这是「前置闸不得因页场整体禁用」的前提）。
+            pageField = backend.RenderPageField(
+                gather.Decor, input.Viewport, SurfacePointerComposeSample.WithoutPointer(gather.Light),
+                facts, gather.Budget);
             pageFieldMs = composeClock.Elapsed.TotalMilliseconds - pageStarted;
             if (pageField is null)
             {
@@ -448,6 +497,9 @@ public sealed class SurfaceFrameComposer
         // 两者相等 ⇒ 本帧全卡 CPU 面，分层累加器没有任何收益（判定见循环末）。
         var renderableCards = 0;
         var cardFaceFallbacks = 0;
+        // 帧内短路卡数（本帧未再尝试引擎、直接走 CPU 的卡）：与 cardFaceFallbacks 分开计，
+        // 因为它不是「调用过引擎且失败」，而是「因前序连续未就绪根本没调用」。
+        var shortCircuitedCards = 0;
         // 帧内短路的输入：本帧**连续**几张卡的引擎面 readback 未就绪（瞬态原因）。
         // 成功一次即归零；非瞬态失败（端口异常/材质缺失/设备丢失）也归零——那不是「队列还没画完」的证据。
         var engineNotReadyStreak = 0;
@@ -554,6 +606,7 @@ public sealed class SurfaceFrameComposer
                     if (engineShortCircuited)
                     {
                         reason = SurfaceFramePairing.NotReadyReason;
+                        shortCircuitedCards++;
                         Interlocked.Increment(ref _engineShortCircuitCards);
                     }
 
@@ -772,6 +825,18 @@ public sealed class SurfaceFrameComposer
         // 整窗体积并集 → 建表并发布（唯一发布点；表内 VolumeId = 全序下标）。
         PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
 
+        // 本拍「谁产的像素」的唯一事实：分母 = 真正产面的卡（继承卡不产面）。
+        // 引擎面 = 分母 − CPU 回退 − 无面；短路卡单列（它们是 CPU 回退的子集，不是「引擎尝试失败」）。
+        var missingFaces = 0;
+        foreach (var face in faces.Values)
+        {
+            if (!face.Inherited && face.Face is null) missingFaces++;
+        }
+
+        var engineFaces = Math.Max(0, renderableCards - cardFaceFallbacks - missingFaces);
+        var faceSources = new SurfaceFaceSourceFacts(
+            engineFaces, cardFaceFallbacks, shortCircuitedCards, missingFaces);
+
         var generation = Interlocked.Increment(ref _generation);
         var fingerprintStarted = composeClock.Elapsed.TotalMilliseconds;
         var fingerprint = FrameFingerprint(input, gather, pageField, faces, pixelInputs, layered);
@@ -804,6 +869,8 @@ public sealed class SurfaceFrameComposer
             PlanDegradations = SurfaceDegradationSet.From(planRecords),
             FrameDegradations = SurfaceDegradationSet.From(
                 degradations.Where(item => !planRecordSet.Contains(item))),
+            // 本拍像素来源（引擎 / CPU 回退 / 短路 / 无面）：尺寸槽限流导致的「双源交替」只能从这里判定。
+            FaceSources = faceSources,
         };
 
         // 帧末一条 summary：逐卡行退出热路径后，本帧的逐卡行落盘/折叠效果全部由这一条承载。
@@ -925,13 +992,21 @@ public sealed class SurfaceFrameComposer
         }
 
         // 前置闸状态只在开关开启时维护（默认关 ⇒ 零额外成本）；键构造失败 ⇒ 置空，下一拍照旧算。
-        // 页场参与像素 ⇒ TrySkipUnchanged 恒返回 false：此时维护键毫无用处，却要每卡再算一遍
-        // 卡级光/材质/指针/指纹（与上面的合成循环重复一遍）。可证明永不命中 ⇒ 不维护。
-        if (ComposeSkipEnabled && !SurfaceAmbientScene.Enabled)
+        // 页场开启时同样维护：页场光态已剥离指针成员（页场不落指针光斑），指针移动不再使页场失效，
+        // 因此「介质 + 卡片集合」等价就是真的像素等价 —— 不再需要「页场一开就一律合成」。
+        if (ComposeSkipEnabled)
         {
             _lastComposeFingerprint = snapshot.Fingerprint;
             _lastComposedCards = faces.Count;
-            _lastComposeGateKey = TryBuildGateKey(input, gather);
+            // 判据的比较基准必须取**本帧实际使用**的指针样本（合成入口对齐后的），不是聚拢样本。
+            _lastComposedPointer = gather.Pointer;
+            _lastComposedHitToken = PointerHitToken(input, gather);
+            _lastFaceSources = faceSources;
+            // 退化帧不得被「等价」复用：页场该有却没有（引擎被配额挡/失败）、或有卡面留空
+            // ⇒ 置空键，下一拍必然重试（否则缺失会一直停在屏上，直到别的输入变化）。
+            var degradedFrame = (SurfaceAmbientScene.Enabled && pageField is null)
+                                || (renderableCards > 0 && missingFaces > 0);
+            _lastComposeGateKey = degradedFrame ? null : TryBuildGateKeys(input, gather);
         }
 
         return snapshot;
@@ -948,8 +1023,11 @@ public sealed class SurfaceFrameComposer
         }, ct);
 
     /// <summary>
-    /// 前置闸：仅当本轮输入的全部廉价量都与上一次完整合成一致时跳过。
-    /// <para>「判不了」一律返回 false（照旧算）：页场按帧重绘、光态与注册表不同源、键构造失败都不允许当成未变化。</para>
+    /// 前置闸：本拍是否必须重新合成 —— 判据唯一实现 = <see cref="SurfaceComposeNecessityCriterion"/>。
+    /// <para>旧口径「页场装饰开启 ⇒ 一律合成」已删除：页场光态剥离指针成员后（见
+    /// <see cref="SurfacePointerComposeSample.WithoutPointer"/>），页场像素与指针位置无关，
+    /// 「介质 + 卡片集合」等价即像素等价。</para>
+    /// <para>「判不了」一律返回 false（照旧算）：光态与注册表不同源、键构造失败都不允许当成未变化。</para>
     /// </summary>
     private bool TrySkipUnchanged(
         SurfaceFrameInput input, SurfaceGatherFrame gather, out SurfaceFrameSnapshot snapshot)
@@ -957,12 +1035,10 @@ public sealed class SurfaceFrameComposer
         snapshot = SurfaceFrameSnapshot.Empty;
         if (!ComposeSkipEnabled) return false;
 
+        var previous = _lastComposeGateKey;
         var fingerprint = _lastComposeFingerprint;
-        if (_lastComposeGateKey is null || fingerprint is null) return false;
+        if (previous is null || fingerprint is null) return false;
         if (_lastComposedSignature is not { } evidence) return false;
-
-        // 页场（ambient）参与像素但廉价量无法证明等价 ⇒ 照旧算。
-        if (SurfaceAmbientScene.Enabled) return false;
 
         // 卡级光会回采样注册表 Current：与本轮光态不同源时，等价性判不了 ⇒ 照旧算。
         var published = SurfaceLightRegistry.Current;
@@ -972,14 +1048,46 @@ public sealed class SurfaceFrameComposer
             return false;
         }
 
-        var key = TryBuildGateKey(input, gather);
-        if (key is null || !string.Equals(key, _lastComposeGateKey, StringComparison.Ordinal)) return false;
+        var keys = TryBuildGateKeys(input, gather);
+        if (keys is not { } current) return false;
+
+        // 判据输入只有五项：介质参数、卡片集合、指针进出、指针命中集、指针位移×命中集。
+        // 指针位移的比较基准 = 上一次**完整合成实际使用**的样本（合成入口对齐后的），不是聚拢样本。
+        var hitToken = PointerHitToken(input, gather);
+        var necessity = SurfaceComposeNecessityCriterion.Evaluate(
+            mediumChanged: !string.Equals(previous.Value.Medium, current.Medium, StringComparison.Ordinal),
+            cardSetChanged: !string.Equals(previous.Value.Cards, current.Cards, StringComparison.Ordinal),
+            pointerInsideChanged: _lastComposedPointer.Inside != gather.Pointer.Inside,
+            pointerHitSetChanged: !string.Equals(_lastComposedHitToken, hitToken, StringComparison.Ordinal),
+            pointerMovedDips: SurfaceComposeNecessityCriterion.Distance(
+                _lastComposedPointer.X, _lastComposedPointer.Y, gather.Pointer.X, gather.Pointer.Y),
+            pointerTouchesAnyCard: !string.Equals(hitToken, "-", StringComparison.Ordinal));
+        if (necessity.MustCompose)
+        {
+            switch (necessity.Cause)
+            {
+                case SurfaceComposeCause.Medium:
+                    Interlocked.Increment(ref _composeForcedByMedium);
+                    break;
+                case SurfaceComposeCause.CardSet:
+                    Interlocked.Increment(ref _composeForcedByCards);
+                    break;
+                case SurfaceComposeCause.PointerCrossing:
+                    Interlocked.Increment(ref _composeForcedByPointerCrossing);
+                    break;
+                case SurfaceComposeCause.PointerHit:
+                    Interlocked.Increment(ref _composeForcedByPointerHit);
+                    break;
+            }
+
+            return false;
+        }
 
         var generation = Interlocked.Increment(ref _generation);
         Interlocked.Increment(ref _composeSkips);
         WriteSkipDiagnostic(input.WindowId, generation);
 
-        // 指纹沿用上一次完整合成 ⇒ 渲染方按 Unchanged 丢弃，不会交付空帧；本快照不持有任何位图。
+        // 指纹/来源事实沿用上一次完整合成 ⇒ 渲染方按 Unchanged 丢弃，不会交付空帧；本快照不持有任何位图。
         snapshot = SurfaceFrameSnapshot.Empty with
         {
             WindowId = input.WindowId,
@@ -1000,15 +1108,19 @@ public sealed class SurfaceFrameComposer
             AmbientEnabled = evidence.Ambient,
             QualityProfile = evidence.Quality,
             EngineReady = evidence.EngineReady,
+            FaceSources = _lastFaceSources,
         };
         return true;
     }
 
     /// <summary>
-    /// 构造「参与输出」的廉价键：覆盖 <see cref="FrameFingerprint"/> 的全部要素，另加背景版本/指针/窗口尺寸/预算/事实。
-    /// <para>任一要素取不到 ⇒ null（调用方照旧算），不把未知当未变化。</para>
+    /// 构造「参与输出」的等价键（**两段拆分**，判据据此给出原因码）：
+    /// <para><c>Medium</c> = 窗口级介质参数；<c>Cards</c> = 卡片集合（逐卡静态面指纹）。</para>
+    /// <para>覆盖 <see cref="FrameFingerprint"/> 的全部要素（指针位置除外）；任一要素取不到 ⇒ null（调用方照旧算）。
+    /// 指针位置**不进键**：它由 <see cref="SurfaceComposeNecessityCriterion"/> 用「位移阈值 + 命中集」判定；
+    /// 卡级一律用静态光令牌（<paramref name="pointerTouched"/> = false），否则指针在空白处移动会让键抖动。</para>
     /// </summary>
-    private string? TryBuildGateKey(SurfaceFrameInput input, SurfaceGatherFrame gather)
+    private ComposeGateKeys? TryBuildGateKeys(SurfaceFrameInput input, SurfaceGatherFrame gather)
     {
         try
         {
@@ -1021,58 +1133,61 @@ public sealed class SurfaceFrameComposer
             // 复用带 FrameLayered=true 的旧指纹，而本帧实际应为 false。
             var layeredCandidate = !_layeredDisabledByFallback;
 
-            var writer = new InputTokenWriter(512);
-            writer.Text(input.WindowId);
-            writer.Text(
+            var medium = new InputTokenWriter(512);
+            medium.Text(input.WindowId);
+            medium.Text(
                 input.Viewport.Width + "x" + input.Viewport.Height
                 + "@" + input.Viewport.Dpi
                 + "/" + Fmt(input.Viewport.HostDpi)
                 + "@" + Fmt(input.Viewport.HostOriginXDip) + "," + Fmt(input.Viewport.HostOriginYDip)
                 + "/" + Fmt(input.Viewport.Scale));
-            writer.Text(gather.Light is { } windowLight ? windowLight.StaticCacheToken : "no-light");
-            writer.Text(gather.Plan.ProfileId);
-            writer.Int(gather.Plan.Degradations.Count);
-            writer.Text(gather.Budget.Quality.ToString());
-            writer.Text(gather.Composition.Mode.ToString());
-            writer.Text((input.Backdrop is { } backdrop ? backdrop.Version : -1L).ToString(CultureInfo.InvariantCulture));
-            // 指针坐标/指针修订号**不进窗口键**：指针在空白处移动不改变任何像素。
-            // 「指针移动确有影响」由卡级指纹承载（命中卡用 CacheToken，见 PointerTouchesCard）。
-            writer.Bool(gather.Pointer.Inside);
+            medium.Text(gather.Light is { } windowLight ? windowLight.StaticCacheToken : "no-light");
+            medium.Text(gather.Plan.ProfileId);
+            medium.Int(gather.Plan.Degradations.Count);
+            medium.Text(gather.Budget.Quality.ToString());
+            medium.Text(gather.Composition.Mode.ToString());
+            medium.Text((input.Backdrop is { } backdrop ? backdrop.Version : -1L).ToString(CultureInfo.InvariantCulture));
             // 光源身份已在上一段 `StaticCacheToken` 的 `S{LightSignature}` 里（= StableSignature），
             // 不再重复拼 `StableRevision`/`StableSignature`：同内容重发布不改变像素，也不应使键变化；
             // 区分度由 StaticCacheToken（Angle/Specular/Shadow/LightSignature）+ ProfileId/Quality/预算/事实保证，
             // 且 TrySkipUnchanged 已拒绝「光态与注册表不同源」的帧（窗口光签名必须等于 StableSignature）。
             // 帧证据口径（与 composed 行一致）+ 渲染口径（facts 可能由 backdrop 现算）都进键。
-            writer.Text((gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString());
-            writer.Text(gather.Facts?.Glass.Spec.Reason ?? "facts-missing");
-            writer.Bool(gather.Facts?.Glass.Spec.SupportsBlur ?? false);
-            writer.Text(facts.Glass.Spec.Tier.ToString());
-            writer.Text(facts.Glass.Spec.Reason);
-            writer.Bool(facts.Glass.Spec.SupportsBlur);
-            writer.Bool(engineReady);
-            writer.Bool(layeredCandidate);
+            medium.Text((gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString());
+            medium.Text(gather.Facts?.Glass.Spec.Reason ?? "facts-missing");
+            medium.Bool(gather.Facts?.Glass.Spec.SupportsBlur ?? false);
+            medium.Text(facts.Glass.Spec.Tier.ToString());
+            medium.Text(facts.Glass.Spec.Reason);
+            medium.Bool(facts.Glass.Spec.SupportsBlur);
+            medium.Bool(engineReady);
+            medium.Bool(layeredCandidate);
+            // 页场装饰是否启用：开启/关闭都会改变输出像素（页场位图有无），必须作为介质参数入键；
+            // 页场参数本身是安装期令牌（Configure 只由 Profile 安装触发，随之 glass/plan 键一起变）。
+            medium.Bool(SurfaceAmbientScene.Enabled);
+            // 卡片集合基数：增删卡必须重合成（逐卡段也能体现，但基数单独入键让「空集合→非空」也可判）。
+            medium.Int(input.Cards.Count);
 
             // 卡级 backdrop 用窗口级实际值；卡级 layered 仍传 false（本门只做廉价前置闸，
             // 分层维度由上面的 layeredCandidate 与窗口级 backdrop/facts 覆盖）。
+            var cards = new InputTokenWriter(1024);
             foreach (var card in input.Cards)
             {
                 var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
-                writer.Text(card.Key);
+                cards.Text(card.Key);
                 if (entry.Inherits)
                 {
-                    writer.Text("inherit");
+                    cards.Text("inherit");
                     continue;
                 }
 
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
                 var material = gather.Plan.FindMaterial(entry.MaterialSlot);
-                writer.Text(FaceFingerprint(
+                cards.Text(FaceFingerprint(
                     card, entry, cardLight, material,
-                    PointerTouchesCard(card, material, gather, input.Viewport),
+                    pointerTouched: false,
                     FaceBoundsDipOf(card, material, input.Viewport), input.Backdrop, false).Token());
             }
 
-            return writer.ToString();
+            return new ComposeGateKeys(medium.ToString(), cards.ToString());
         }
         catch
         {
@@ -1100,7 +1215,7 @@ public sealed class SurfaceFrameComposer
             File.AppendAllText(
                 Path.Combine(directory, "skip.log"),
                 $"{DateTime.Now:O} window={window} generation={generation} skipped={ComposeSkips} "
-                + $"cards={_lastComposedCards} keys=light,layout,backdrop,pointer,viewport,facts,budget"
+                + $"cards={_lastComposedCards} keys=medium,cards,pointer,viewport,facts,budget"
                 + Environment.NewLine);
         }
         catch
@@ -1160,20 +1275,57 @@ public sealed class SurfaceFrameComposer
         SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceGatherFrame gather, SurfaceViewport viewport)
     {
         if (!gather.Pointer.Inside || gather.Light is not { } light) return false;
-        if (light.PointerWeight <= 0f || light.PointerRadiusDips <= 0f) return false;
+        // 只看权重：半径必须取**发射体自身**的 RadiusDips。窗口级 PointerRadiusDips 在
+        // SurfaceLightPointer.Apply 里从不赋值（恒 0），用它做前置判定会让命中判定恒假。
+        if (light.PointerWeight <= 0f) return false;
 
         var emitters = light.Emitters;
         if (emitters is not { Count: > 0 }) return false;
 
         var face = FaceBoundsDipOf(card, material, viewport);
+        // 坐标口径：发射体是**屏幕** DIP（BuildPointerEmitter 用 origin + client），
+        // 而卡片矩形是**宿主客户区** DIP ⇒ 命中判定前必须加宿主原点。
+        // 宿主侧的 CountPointerHitCards 也是这么做的（TryBuildFaceBoundsOnScreen）；
+        // 少了这一步会让命中集整体偏移一个窗口原点（窗口不在 (0,0) 时全部判错）。
+        var originX = (float)viewport.HostOriginXDip;
+        var originY = (float)viewport.HostOriginYDip;
+        var faceOnScreen = new RectangleF(
+            face.X + originX, face.Y + originY, face.Width, face.Height);
         for (var i = 0; i < emitters.Count; i++)
         {
             var emitter = emitters[i];
             if (emitter.Kind != SurfaceLightEmitterKind.Pointer) continue;
-            if (SurfacePointerInfluence.Touches(face, in emitter)) return true;
+            if (SurfacePointerInfluence.Touches(faceOnScreen, in emitter)) return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 指针命中集令牌：命中卡 key 按输入顺序用 ',' 连接；未命中任何卡 ⇒ "-"。
+    /// <para>唯一判定复用 <see cref="PointerTouchesCard"/>（同一实现 → 同一 <see cref="SurfacePointerInfluence.Touches"/>），
+    /// 因此「判据说会变」与「卡级指纹说会变」不会出现两套答案。</para>
+    /// </summary>
+    private static string PointerHitToken(SurfaceFrameInput input, SurfaceGatherFrame gather)
+    {
+        if (!gather.Pointer.Inside || gather.Light is not { } light || light.PointerWeight <= 0f) return "-";
+        if (light.Emitters is not { Count: > 0 }) return "-";
+
+        StringBuilder? hit = null;
+        var cards = input.Cards;
+        for (var i = 0; i < cards.Count; i++)
+        {
+            var card = cards[i];
+            var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
+            if (entry.Inherits) continue; // 继承卡不产面，指针不改它的像素
+            var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+            if (!PointerTouchesCard(card, material, gather, input.Viewport)) continue;
+            hit ??= new StringBuilder();
+            if (hit.Length > 0) hit.Append(',');
+            hit.Append(card.Key);
+        }
+
+        return hit?.ToString() ?? "-";
     }
 
     /// <summary>面矩形（DIP）：卡矩形外扩材质 pad（与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算）。</summary>

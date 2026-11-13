@@ -427,7 +427,12 @@ public static class SurfaceEngineFramePump
         var request = new EngineSurfaceRequest(
             viewport.Width, viewport.Height, dpi,
             (light?.CacheToken ?? "no-light") + "|" + contentToken,
-            quality, lightData, items, frameBackdrop, budget);
+            quality, lightData, items, frameBackdrop, budget)
+        {
+            // 本帧玻璃声明的 σ（已过选层/预算钳制）：引擎按它烘焙模糊底，声明直接进像素；
+            // 没有玻璃项（无背板/未达层）⇒ 0，引擎不回退到任何硬编码参考值。
+            GlassBlurSigmaDip = glass is { SupportsBlur: true } ? glass.BlurSigma : 0f,
+        };
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
         return new SurfaceFrameJob(request, token, contentToken, domain, role);
@@ -879,7 +884,7 @@ public static class SurfaceEngineFramePump
 
             // 介质光学进像素：厚度 × 消光 → T = exp(−σ·d)，由 Flags 位 3 + 高字节 8 位定点带给着色器。
             // 这是「声明厚度真的产像素」的唯一通道（此前 medium 恒为 null ⇒ 着色器一直走 0.78 常数混合）。
-            var thicknessDip = DeclaredThicknessDip(specs, glass);
+            var thicknessDip = DeclaredThicknessDip(specs);
             var tau = glass.Optics.TransmittancePerDepthUnit;
             var mediumDeclared = thicknessDip > 0f && tau.HasValue;
             var transmission = mediumDeclared
@@ -969,11 +974,11 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>
-    /// 本卡声明的板厚（DIP）：层栈里正厚度之和；全为 0/未声明 ⇒ 取光学声明的板厚；仍无 ⇒ 0（零厚薄片）。
-    /// <para>与 <c>SurfaceEngineVolumes.Collect</c> 同一解析源（层栈 <c>Thickness</c> 优先，光学 <c>glass_thickness</c> 兜底），
-    /// 保证「旁带体积的厚度」与「像素里用的厚度」是同一个数。</para>
+    /// 本卡声明的板厚（DIP）：层栈里正厚度之和；全为 0/未声明 ⇒ 0（零厚薄片）。
+    /// <para>厚度只有层 <c>thickness</c> 一个来源（<c>glass_thickness</c> 令牌已退役，避免第二个真值）；
+    /// 与 <c>SurfaceEngineVolumes.Collect</c> 同一解析源。</para>
     /// </summary>
-    private static float DeclaredThicknessDip(ResolvedLayerSpecSet specs, SurfaceGlassSpec glass)
+    private static float DeclaredThicknessDip(ResolvedLayerSpecSet specs)
     {
         var sum = 0f;
         for (var i = 0; i < specs.Specs.Count; i++)
@@ -981,8 +986,7 @@ public static class SurfaceEngineFramePump
             if (specs.Specs[i].Thickness is { } thickness && thickness > 0f) sum += thickness;
         }
 
-        if (sum > 0f) return sum;
-        return glass.Optics.ThicknessDepthUnits is { } declared && declared > 0f ? declared : 0f;
+        return sum;
     }
 
     private static Bitmap? ToBitmap(EngineSurfaceFrame frame, out string reason)

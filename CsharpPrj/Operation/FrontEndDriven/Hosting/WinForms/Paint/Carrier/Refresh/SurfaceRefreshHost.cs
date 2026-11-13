@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ContractFramework.Observability;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ControlRender.Layout;
@@ -125,8 +126,27 @@ internal sealed class SurfaceRefreshHost
     private static long _mixedGenerationFrames;
     private static long _orderMismatchFrames;
 
-    /// <summary>最近一次交付里「落笔矩形两两相交」的卡对数（载体 z 序是否构成第二套叠放真源的判据）。</summary>
-    private int _lastPaintedOverlapPairs;
+    /// <summary>
+    /// 最近一次交付里「落笔矩形两两相交」的卡对数（载体 z 序是否构成第二套叠放真源的判据）。
+    /// <para><c>null = 本拍未作判断</c>（卡数超上界 / 尚无交付），与「相交 0 对」严格区分；
+    /// 对外发布时渲染为占位词单源 <c>UnknownTokens.Dash</c>，不再用 -1 冒充。</para>
+    /// </summary>
+    private int? _lastPaintedOverlapPairs;
+
+    /// <summary>
+    /// 迟到聚拢通道的累计分账（**契约派生**）：拍数 = 渲染器标记本拍聚拢越界但继续；
+    /// 交付数 = 这些拍里契约判定 <see cref="RefreshCycleResult.Delivered"/> 为真。
+    /// <para>两个数放在一起才可判定「迟到交付而不是丢弃」：<c>beats &gt; delivered</c> 的部分是
+    /// 「迟到但本拍没有新内容」，仍不是丢弃（丢弃时 beats 也不会增加）。</para>
+    /// </summary>
+    private long _lateGatherBeats;
+    private long _lateGatherDelivered;
+
+    /// <summary>累计「聚拢越界但仍继续」的拍数（迟到聚拢通道的使用次数）。</summary>
+    private long LateGatherBeats => Interlocked.Read(ref _lateGatherBeats);
+
+    /// <summary>累计「聚拢越界且契约判定已交付」的次数（迟到交付，不是丢弃）。</summary>
+    private long LateGatherDelivered => Interlocked.Read(ref _lateGatherDelivered);
 
     /// <summary>本拍脏源标签（**只进日志**：不参与取数过滤，也不再作为调度器的 scope 键）。</summary>
     private string _dirtyReason = "full";
@@ -1066,8 +1086,12 @@ internal sealed class SurfaceRefreshHost
     private int _lastPointerHitCards = -1;
     private int _lastPointerDirtyCards = -1;
 
-    /// <summary>本拍交付耗时（毫秒）；**-1 = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。</summary>
-    private double _lastDeliverMs = -1;
+    /// <summary>
+    /// 本拍交付耗时（毫秒）。**null = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。
+    /// <para>是否「本拍有交付」的权威判据是契约字段 <see cref="RefreshCycleResult.Delivered"/>；
+    /// 本字段只在契约判定为已交付时被投影（见 <c>EmitCycleTimingRow</c>），自身不承担「有没有交付」的语义。</para>
+    /// </summary>
+    private double? _lastDeliverMs;
 
     // 逐帧增量基线：上一次**已落盘** timing 行时的累计值。累计值若直接进逐帧行，空拍行会与上一帧行
     // 数值逐字相同（读成「本帧也发布了 11 次指针」）；故载荷只报「距上一条已落盘行」的增量。
@@ -1089,6 +1113,14 @@ internal sealed class SurfaceRefreshHost
     private const string CaptureOutcomeDirect = "direct";
     private const string CaptureOutcomeCompleted = "completed";
     private const string CaptureOutcomeTimeout = "timeout";
+
+    /// <summary>
+    /// <c>frame.pipeline.health.capturedCards</c> 的字段占位：**未接线**。
+    /// <para>现实约束：逐拍采集卡数只在「采集成功」路径内算得出（<c>captured?.Cards.Count</c>），
+    /// 失败拍没有本拍事实可投影；接线需要在采集侧补一个逐拍写者（本轮只做发布/投影，不动采集实现）。
+    /// 这里先出字段并显式标注未接线，避免「字段缺席」被读成「0 张卡」。</para>
+    /// </summary>
+    private const string CaptureCardsNotWired = "not-wired";
 
     /// <summary>指针事件源：合并窗口与其它限频同源（<see cref="SurfaceLogEmission"/> → LogEmissionGate）。</summary>
     private void OnPointerChanged()
@@ -1194,9 +1226,14 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>已生产指针成员的几何事实（权重/半径/屏幕位置/命中卡面数）。</summary>
+    /// <para>卡数为负 = 无几何证据（内部哨兵），对外一律渲染成占位词 <see cref="UnknownTokens.Dash"/>：
+    /// 「没算」不得以 -1 出现在日志里冒充一个数值。</para>
     private static string PointerDetail(in SurfaceLightEmitter emitter, int hits, int dirtyCards)
         => FormattableString.Invariant(
-            $"weight={emitter.Weight:F3} radius={emitter.RadiusDips:F1} screen=({emitter.ScreenX:F1},{emitter.ScreenY:F1}) hitCards={hits} dirtyCards={dirtyCards}");
+            $"weight={emitter.Weight:F3} radius={emitter.RadiusDips:F1} screen=({emitter.ScreenX:F1},{emitter.ScreenY:F1}) hitCards={CardCount(hits)} dirtyCards={CardCount(dirtyCards)}");
+
+    /// <summary>卡数 → 日志文本：负值（无几何证据）⇒ 占位词单源。</summary>
+    private static string CardCount(int count) => count < 0 ? UnknownTokens.Dash : count.ToString();
 
     /// <summary>
     /// 指针光斑在本帧几何下命中的卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。
@@ -1420,7 +1457,8 @@ internal sealed class SurfaceRefreshHost
         var timing = SurfaceFrameTiming.Enabled;
         var cycleStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
         // 每拍复位本拍事实：本拍没发生的事情不得沿用上一拍的值（交付/采集都按此口径）。
-        _lastDeliverMs = -1;
+        // null = 本拍无交付（不再用 -1 哨兵；见 _lastDeliverMs 声明）。
+        _lastDeliverMs = null;
         _tickCaptureOutcome = CaptureOutcomeNotRun;
         _tickCaptureWaitMs = 0;
         _tickCaptureExecMs = 0;
@@ -1429,14 +1467,27 @@ internal sealed class SurfaceRefreshHost
         // 传 null ⇒ unchanged 恒 false ⇒ 连 Reusable 的 need 也全量重求，等于把「按需重算」整条打回全量。
         // 空集合 = 明确的「本拍无作用域级变更」：Reusable 的 need 照样复用上拍快照，non-reusable 照旧重求。
         var request = new RefreshRequest(_slotKey, scopes?.ToArray() ?? Array.Empty<string>());
+        var renderSerial = _renderer.RenderSerial;
         var result = await _service.ExecuteAsync(request, RefreshTrigger.Change, ct).ConfigureAwait(false);
+        // 本拍是否真的走过渲染：服务层可在渲染前早退（重复拍/版本单源），此时渲染器上的
+        // gatherLate/gatherOverrunMs 仍是上一拍留下的 —— 本拍证据必须按「未渲染」处理，不得当本拍事实读。
+        var rendered = _renderer.RenderSerial != renderSerial;
+        var gatherLate = rendered && _renderer.LastGatherLate;
         System.Threading.Interlocked.Increment(ref _pushes);
         if (result.Outcome == RefreshOutcome.Unchanged)
         {
             System.Threading.Interlocked.Increment(ref _unchanged);
         }
 
-        if (timing) EmitCycleTiming(result, scopes, cycleStarted);
+        // 契约结论的**唯一**消费者入口：健康快照聚合与两条证据行都从这里派生，禁止各自就地重算。
+        SurfaceFrameHealth.RecordCycle(result);
+        // 迟到聚拢的交付证据只能由契约盖章：本拍标记越界 ∧ 本拍契约判定已交付 ⇒ 迟到交付（不是丢弃）。
+        if (gatherLate)
+        {
+            System.Threading.Interlocked.Increment(ref _lateGatherBeats);
+            if (result.Delivered) System.Threading.Interlocked.Increment(ref _lateGatherDelivered);
+        }
+        EmitCycleEvidence(result, cycleStarted, rendered, gatherLate);
         // 「合成在哪个线程」是低频稳定事实：独立成 1 秒窗口证据行，不塞进每帧 timing（模板禁增删占位符）。
         EmitComposeThreadEvidence();
         // 采集封送等待同理：已从 gatherMs/预算里拆出，单独 1 秒窗口可读。
@@ -1445,70 +1496,162 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
-    /// 每帧一条分段耗时。msgId 已登记在 <c>fde_log_messages.json</c>（**Info**）：2026-11-11 由 Debug 提升——
-    /// 「合成为什么 3–9.5s」只能由 gatherMs/composeMs 拆分回答，单帧 1 条、约 1 行/秒，不值得为了省日志让分段无法取证。
-    /// 注意：<c>frame.</c> 前缀是刻意避开 <c>surface.*</c> 命名空间——它不是漏注册的 surface 键。
-    /// <para>该结论只对「有产出的帧」成立：空拍（frame/compose/cards 全 0）没有分段价值，按 1 秒窗口合并。</para>
+    /// 每拍两条证据（同一次限频判定、同一份契约结论）：
+    /// <list type="bullet">
+    /// <item><c>frame.pipeline.timing</c>（分段耗时；模板已发布，占位符不可增删）——
+    /// <c>produced</c> / <c>trigger</c> / <c>deliverMs</c> 全部由 <see cref="RefreshCycleResult"/> 投影，禁止就地重算。</item>
+    /// <item><c>frame.pipeline.health</c>（每拍结论）——契约结论 + **失败场景也能看见**的计数
+    /// （合成交付数 / 上屏请求数 / 上屏数 / 空上屏数 / 迟到聚拢事实）。</item>
+    /// </list>
+    /// <para>「无值」只有一种表达：占位词单源 <see cref="UnknownTokens.Dash"/>（不再用 -1 / 0 / null / 裸 "unknown"）。</para>
+    /// <para>折叠判据：<b>未产出且未真正合成</b>的 Unchanged 拍按窗口折叠；Skipped/Blocked/Failed 与
+    /// 「合成过但内容未变」一律逐拍可见（Blocked = 依赖未就绪，最需要被看见的一类）。</para>
     /// </summary>
-    private void EmitCycleTiming(RefreshCycleResult result, IReadOnlyCollection<string>? scopes, long cycleStarted)
+    private void EmitCycleEvidence(RefreshCycleResult result, long cycleStarted, bool rendered, bool gatherLate)
     {
         var renderer = _renderer;
-        // 触发描述先算出来：写成 `trigger = DescribeTrigger(scopes, result.Outcome)` 时，
-        // Check-LogMessages 的检查 7 按逗号切字段、不识别嵌套调用，会把内层 `result` 当成额外实参。
-        var trigger = DescribeTrigger(scopes, result.Outcome);
+        var timing = SurfaceFrameTiming.Enabled;
+        var trigger = DescribeTrigger(result.Trigger, result.Outcome);
+        var outcome = OutcomeCode(result.Outcome);
+        var produced = result.Outcome == RefreshOutcome.Changed;
+        // 折叠判据：本拍既没有产出、也没有真的执行合成。合成过但内容未变（Unchanged 且未交付）仍要出行——
+        // 那 2.7s 的合成成本是分段证据的全部意义，不能因为「契约说没事发生」就被折叠掉。
+        var composeRan = rendered && renderer.LastComposeMs.HasValue;
+        var quiet = !composeRan && result.Outcome == RefreshOutcome.Unchanged && !result.Delivered;
 
-        // P15：空拍（无代际、无合成、无卡）不逐拍落盘——它既没有分段也没有产出，逐拍一条只是噪声；
-        // 并入窗口（窗口常量/执行体统一在 SurfaceLogEmission → LogEmissionGate）。有产出的帧仍逐帧一条。
-        // 被折叠的条数随下一条（空或非空）回填：「没有发生」与「发生了但被折叠」仍可区分（禁静默省略）。
-        // produced 是本拍是否产帧的**显式**判据：frame 取 LastGeneration，0 只表示「本拍未完成合成」，
-        // 它不是帧号 0（帧号从 1 起）；分开写之后 frame=0 不再需要读者靠哨兵约定反推。
-        var produced = renderer.LastGeneration > 0;
-        var empty = !produced && renderer.LastComposeMs <= 0 && renderer.LastCards == 0;
-        if (!SurfaceLogEmission.Emit(
-                SurfaceLogEmission.FrameTimingKey,
-                SurfaceLogEmission.FrameTimingMs,
-                _windowId,
-                force: !empty,
-                LogSuppressed,
-                emptySuppressed =>
+        SurfaceLogEmission.Emit(
+            SurfaceLogEmission.FrameTimingKey,
+            SurfaceLogEmission.FrameTimingMs,
+            _windowId,
+            force: !quiet,
+            LogSuppressed,
+            emptySuppressed =>
+            {
+                // 指针合并的折叠量是事件级的：随每帧（或空拍窗口）一条回填，而不是在 16ms 合并点逐条落盘。
+                // 事件合并不是日志，故它的折叠量在此与日志折叠分账（键不同、窗口不同）。
+                var pointerSuppressed = SurfaceLogEmission.ConsumePointerSuppressed(_windowId);
+                if (pointerSuppressed > 0)
                 {
-                    // 指针合并的折叠量是事件级的：随每帧（或空拍窗口）一条回填，而不是在 16ms 合并点逐条落盘。
-                    // 事件合并不是日志，故它的折叠量在此与日志折叠分账（键不同、窗口不同）。
-                    var pointerSuppressed = SurfaceLogEmission.ConsumePointerSuppressed(_windowId);
-                    if (pointerSuppressed > 0)
-                    {
-                        LogSuppressed(
-                            SurfaceLogEmission.PointerCoalesceKey,
-                            SurfaceLogEmission.PointerCoalesceMs,
-                            pointerSuppressed);
-                    }
+                    LogSuppressed(
+                        SurfaceLogEmission.PointerCoalesceKey,
+                        SurfaceLogEmission.PointerCoalesceMs,
+                        pointerSuppressed);
+                }
 
-                    // pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta 是**距上一条已落盘行**的增量
-                    // （-Delta 不只是命名：累计值放进逐帧行时，空拍行会与上一帧行逐字相同，读成「本帧事实」）。
-                    // 注意：载荷对象内**不写注释**——检查 7 按「逗号后紧跟标识符」
-                    // 取字段，注释行会把紧随其后的字段整条漏掉，从而误报「占位符未提供」。
-                    FrontEndDrivenLog.Log("frame.pipeline.timing", new
-                    {
-                        window = _windowId,
-                        frame = renderer.LastGeneration,
-                        produced = produced,
-                        trigger,
-                        gatherMs = Math.Round(renderer.LastGatherMs, 2),
-                        composeMs = Math.Round(renderer.LastComposeMs, 2),
-                        emitMs = Math.Round(renderer.LastEmitMs, 2),
-                        deliverMs = Math.Round(_lastDeliverMs, 2),
-                        cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
-                        cards = renderer.LastCards,
-                        pointerPublishesDelta = TakeDelta(PointerPublishCount, ref _lastEmittedPointerPublishes),
-                        lateDeliveredDelta = TakeDelta(renderer.LateDelivered, ref _lastEmittedLateDelivered),
-                        lateDroppedDelta = TakeDelta(renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
-                        emptySuppressed,
-                    });
-                }))
-        {
-            return;
-        }
+                if (timing)
+                {
+                    EmitCycleTimingRow(result, renderer, trigger, produced, cycleStarted, emptySuppressed, rendered);
+                }
+
+                EmitCycleHealthRow(result, renderer, outcome, produced, trigger, gatherLate);
+            });
     }
+
+    /// <summary>
+    /// 分段耗时行（模板已发布：占位符集合不可增删；新增字段一律新开 msgId）。
+    /// <para>本行所有「有没有发生」的判据都来自契约或渲染器的显式三态（null = 未执行），
+    /// 不再由 0 反推「没走这段」。</para>
+    /// </summary>
+    private void EmitCycleTimingRow(
+        RefreshCycleResult result,
+        SurfaceFrameRefreshRenderer renderer,
+        string trigger,
+        bool produced,
+        long cycleStarted,
+        long emptySuppressed,
+        bool rendered)
+    {
+        // 未走过渲染 ⇒ 渲染器上的分段量是上一拍的，必须按「本拍未执行」出占位词（不得冒充本拍测量）。
+        // 指针/迟到计数的增量只在**真正落盘**时推进基线（被折叠的拍不推进，否则增量会丢）。
+        FrontEndDrivenLog.Log("frame.pipeline.timing", new
+        {
+            window = _windowId,
+            frame = Measurement(rendered ? renderer.LastGeneration : null),
+            produced,
+            trigger,
+            gatherMs = Milliseconds(rendered ? renderer.LastGatherMs : null),
+            composeMs = Milliseconds(rendered ? renderer.LastComposeMs : null),
+            emitMs = Milliseconds(rendered ? renderer.LastEmitMs : null),
+            deliverMs = DeliveredMilliseconds(result),
+            cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
+            cards = Measurement(rendered ? renderer.LastCards : null),
+            pointerPublishesDelta = TakeDelta(PointerPublishCount, ref _lastEmittedPointerPublishes),
+            lateDeliveredDelta = TakeDelta(renderer.LateDelivered, ref _lastEmittedLateDelivered),
+            lateDroppedDelta = TakeDelta(renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
+            emptySuppressed,
+        });
+    }
+
+    /// <summary>
+    /// 每拍健康行（<c>frame.pipeline.health</c>）：**只投影 <see cref="RefreshCycleResult"/> 与本拍实测事实**，
+    /// 让「失败拍」与「空闲拍」在观测面可区分（前者 outcome/trigger/failure 不同形）。
+    /// <para>此前的上屏计数只在「采集成功」路径里拼载荷，而该模板并未声明这些占位符 ⇒ 字段被静默丢弃，
+    /// 失败拍永远看不到它们。现在改由本行承载（每拍都发，不再依赖采集是否成功）。</para>
+    /// </summary>
+    private void EmitCycleHealthRow(
+        RefreshCycleResult result,
+        SurfaceFrameRefreshRenderer renderer,
+        string outcome,
+        bool produced,
+        string trigger,
+        bool gatherLate)
+    {
+        var durationMs = Math.Round(result.Duration.TotalMilliseconds, 2);
+        var fingerprint = string.IsNullOrEmpty(result.Fingerprint) ? UnknownTokens.Dash : result.Fingerprint;
+        var failure = result.Failure?.Kind ?? UnknownTokens.Dash;
+        var gatherOverrunMs = gatherLate && renderer.LastGatherOverrunMs is { } overrun
+            ? (object)Math.Round(overrun, 2)
+            : UnknownTokens.Dash;
+
+        FrontEndDrivenLog.Log("frame.pipeline.health", new
+        {
+            window = _windowId,
+            outcome,
+            produced,
+            delivered = result.Delivered,
+            trigger,
+            durationMs,
+            fingerprint,
+            failure,
+            gatherLate,
+            gatherOverrunMs,
+            lateGatherBeats = LateGatherBeats,
+            lateGatherDelivered = LateGatherDelivered,
+            composedDeliveries = ComposedDeliveryCount,
+            presentRequests = SurfacePresentHost.PresentRequestCount,
+            composedPresents = SurfacePresentHost.PresentCount,
+            emptyPresents = SurfacePresentHost.EmptyPresents,
+            capturedCards = CaptureCardsNotWired,
+        });
+    }
+
+    /// <summary>测量值 → 载荷值：未执行 ⇒ 占位词（<see cref="UnknownTokens.Dash"/>），执行过 ⇒ 数值（0 是合法值）。</summary>
+    private static object Measurement(long? value) => value is { } known ? (object)known : UnknownTokens.Dash;
+
+    private static object Measurement(int? value) => value is { } known ? (object)known : UnknownTokens.Dash;
+
+    private static object Milliseconds(double? value)
+        => value is { } known ? (object)Math.Round(known, 2) : UnknownTokens.Dash;
+
+    /// <summary>
+    /// 本拍交付耗时：**契约判据优先**——未交付（<see cref="RefreshCycleResult.Delivered"/> = false）一律占位，
+    /// 不管测量字段是否残留；已交付才投影实测毫秒。
+    /// </summary>
+    private object DeliveredMilliseconds(RefreshCycleResult result)
+        => result.Delivered && _lastDeliverMs is { } delivered
+            ? (object)Math.Round(delivered, 2)
+            : UnknownTokens.Dash;
+
+    /// <summary>契约结论 → 受控码（5 个 Outcome 各有独立码，不再把 4 个压成同一个标签）。</summary>
+    private static string OutcomeCode(RefreshOutcome outcome) => outcome switch
+    {
+        RefreshOutcome.Changed => "changed",
+        RefreshOutcome.Unchanged => "unchanged",
+        RefreshOutcome.Skipped => "skipped",
+        RefreshOutcome.Failed => "failed",
+        RefreshOutcome.Blocked => "blocked",
+        _ => UnknownTokens.Narrow,
+    };
 
     /// <summary>
     /// 把累计计数换算成「距上一条已落盘行」的增量，并原位推进基线（只在真正落盘时调用）。
@@ -1568,7 +1711,7 @@ internal sealed class SurfaceRefreshHost
                 FrontEndDrivenLog.Log("frame.pipeline.capture.wait", new
                 {
                     window = _windowId,
-                    frame = _renderer.LastGeneration,
+                    frame = Measurement(_renderer.LastGeneration),
                     captureWaitMs = Math.Round(_tickCaptureWaitMs, 2),
                     captureMarshals = CaptureMarshalCount,
                     captureExecMs = Math.Round(_tickCaptureExecMs, 2),
@@ -1590,10 +1733,11 @@ internal sealed class SurfaceRefreshHost
         // 此分支不动窗口闸，下一拍继续尝试。
         var lastThreadId = _renderer.LastComposeThreadId;
         var lastComposeMs = _renderer.LastComposeMs;
-        if (lastThreadId <= 0 || lastComposeMs <= 0) return;
+        // 未完成合成 ⇒ LastComposeMs = null（不是 0）：两者都要挡，且判据同为「本拍有没有合成」。
+        if (lastThreadId <= 0 || lastComposeMs is not > 0) return;
 
         var window = _windowId;
-        var frame = _renderer.LastGeneration;
+        var frame = Measurement(_renderer.LastGeneration);
         var uiThreadId = _uiThreadId;
         var composeThreadId = lastThreadId;
 
@@ -1613,10 +1757,14 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
-    /// 脏源（scopes：pointer/light/layout/full）+ 本拍车道（Change/Heartbeat/Fallback/Manual）
-    /// + 指针命中集（#skip / #hits=n / #full）+ 失败标记；压进一个占位符，避免为指针诊断再加字段。
+    /// 脏源（宿主本地：pointer/light/layout/full）+ 本拍车道（**契约字段 <see cref="RefreshCycleResult.Trigger"/>**）
+    /// + 指针命中集（#skip / #hits=n / #full）+ 结论受控码；压进一个占位符，避免为诊断再加字段。
+    /// <para>车道不再读环境值 <c>RefreshCycleContext.Trigger</c>：那会把「调度器这次怎么调的」与「本拍结论」
+    /// 分成两个真相源；<paramref name="trigger"/> 来自本拍返回值，与 <c>frame.pipeline.health.trigger</c> 同源。</para>
+    /// <para>结论码覆盖全部 5 个 <see cref="RefreshOutcome"/>（changed/unchanged/skipped/failed/blocked），
+    /// 不再只把 <c>Failed</c> 加个后缀、其余 4 个同形。</para>
     /// </summary>
-    private string DescribeTrigger(IReadOnlyCollection<string>? scopes, RefreshOutcome outcome)
+    private string DescribeTrigger(RefreshTrigger trigger, RefreshOutcome outcome)
     {
         // 脏源标签只来自宿主本地（**不经调度器 scope**）：写侧 6 个 scope 与取数侧 need.Scope 交集为 0，
         // 继续把它们当过滤键只会制造「永不命中的过滤」。这里只回答「谁踢的这一拍」。
@@ -1633,9 +1781,7 @@ internal sealed class SurfaceRefreshHost
                     : source + "#hits=" + hits + "#dirty=" + dirty;
         }
 
-        var lane = RefreshCycleContext.Trigger?.ToString();
-        if (lane is not null) source = source + "@" + lane;
-        return outcome == RefreshOutcome.Failed ? source + "/failed" : source;
+        return source + "@" + trigger + "/" + OutcomeCode(outcome);
     }
 
     private void Detach()
@@ -1791,15 +1937,13 @@ internal sealed class SurfaceRefreshHost
             unorderedDraws = SurfacePresentHost.UnorderedDrawCount,
             // legacy 口径：相交卡的实际落笔序是否偏离声明序（当前会红；不相交的卡不作判断）。
             orderMismatchFrames = OrderMismatchFrameCount,
-            // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（-1 = 卡数超上界，不作判断）。
-            paintedOverlapPairs = _lastPaintedOverlapPairs,
-            // 上屏链路证据（接管判据）：交付驱动请求数 / 重合成数 / 整窗落笔数 / 控件拷贝数，
-            // 以及整屏求值执行数、产出 tile 数、失败数。旧实现这几项恒为 0，正是「合成成功但从未上屏」的锚点。
-            presentRequests = SurfacePresentHost.PresentRequestCount,
+            // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（未作判断 ⇒ 占位词，不是 -1/0）。
+            paintedOverlapPairs = _lastPaintedOverlapPairs is { } overlapPairs ? overlapPairs : UnknownTokens.Dash,
+            // 上屏链路证据（接管判据）：重合成数 / 控件拷贝数，以及整屏求值执行数、产出 tile 数、失败数。
+            // （presentRequests/composedPresents/emptyPresents 已移到每拍健康行 frame.pipeline.health：
+            //   本行只在「采集成功」路径上执行，失败拍永远看不到它们。）
             recomposes = SurfacePresentHost.RecomposeCount,
-            composedPresents = SurfacePresentHost.PresentCount,
             cardBlits = SurfacePresentHost.CardBlitCount,
-            emptyPresents = SurfacePresentHost.EmptyPresents,
             captureSkips = SurfacePresentHost.CaptureSkips,
             evalRuns = SurfacePresentHost.ScreenEvalRunCount,
             evalTiles = SurfacePresentHost.ScreenEvalComposedTiles,
@@ -1901,7 +2045,9 @@ internal sealed class SurfaceRefreshHost
 
             // 载体 z 序是否构成第二套叠放真源：仅当卡与卡真的相交时「谁压谁」才有语义。
             // 两两相交数恒为 0 ⇒ 控件 z 序不承载叠放语义，声明序（OrderedKeys）是唯一真源。
-            _lastPaintedOverlapPairs = OverlapPairs(painted.Values);
+            // 「未作判断」（超上界）⇒ null，不得与「相交 0 对」同形。
+            var overlapPairs = OverlapPairs(painted.Values);
+            _lastPaintedOverlapPairs = overlapPairs >= 0 ? overlapPairs : null;
 
             _deliveredPaintedPx.Clear();
             foreach (var pair in painted) _deliveredPaintedPx[pair.Key] = pair.Value;
@@ -1951,7 +2097,7 @@ internal sealed class SurfaceRefreshHost
 
             // 判据 A（legacy 口径）：相交的卡必须按声明序落笔。不相交 ⇒ 先后不改变像素，不作判断；
             // -1（卡数超统计上界，未算）同样不作判断，不当成 0。
-            if (_paintedOrder.Count > 1 && _lastPaintedOverlapPairs > 0 && !IsDeclaredSubsequence(_paintedOrder, snapshot))
+            if (_paintedOrder.Count > 1 && _lastPaintedOverlapPairs is > 0 && !IsDeclaredSubsequence(_paintedOrder, snapshot))
             {
                 System.Threading.Interlocked.Increment(ref _orderMismatchFrames);
             }

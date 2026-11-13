@@ -24,7 +24,7 @@ namespace Modules.Threading
         private readonly ConcurrentQueue<Action> _queue = new();
         private readonly SynchronizationContext? _context;
         private readonly Action<Action>? _custom;
-        private readonly int? _affinityThreadId;
+        private readonly ThreadAffinity _affinity;
 
         private int _queuedTotal;
         private int _executedTotal;
@@ -35,13 +35,14 @@ namespace Modules.Threading
         public MainThreadDispatcher(SynchronizationContext context)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
+            _affinity = new ThreadAffinity(_context, nameof(MainThreadDispatcher));
         }
 
         /// <summary>以自定义 main-thread dispatcher（形如 WinForms 的 Post/BeginInvoke）回投；affinityThreadId=主线程 id。</summary>
         public MainThreadDispatcher(Action<Action> dispatcher, int affinityThreadId)
         {
             _custom = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
-            _affinityThreadId = affinityThreadId;
+            _affinity = new ThreadAffinity(affinityThreadId, nameof(MainThreadDispatcher));
         }
 
         /// <summary>
@@ -50,13 +51,14 @@ namespace Modules.Threading
         /// </summary>
         public MainThreadDispatcher(int affinityThreadId)
         {
-            _affinityThreadId = affinityThreadId;
+            _affinity = new ThreadAffinity(affinityThreadId, nameof(MainThreadDispatcher));
         }
 
-        /// <summary>是否处于该派发器所属线程（可内联）。</summary>
-        public bool IsOnTargetThread
-            => (_affinityThreadId.HasValue && Environment.CurrentManagedThreadId == _affinityThreadId.Value)
-               || (_context != null && ReferenceEquals(SynchronizationContext.Current, _context));
+        /// <summary>
+        /// 是否处于该派发器所属线程（可内联）。判定唯一实现 = <see cref="ThreadAffinityJudge.Evaluate"/>，
+        /// 本类型只提供「声明的目标线程 id / 同步上下文」两类证据，不再另立判据。
+        /// </summary>
+        public bool IsOnTargetThread => _affinity.IsOnTargetThread;
 
         /// <summary>累计入队数（只增不减；用于契约取证）。</summary>
         public int QueuedTotal => Volatile.Read(ref _queuedTotal);
@@ -101,11 +103,12 @@ namespace Modules.Threading
         /// <exception cref="InvalidOperationException">在非目标线程调用（拒绝错线程交付）。</exception>
         public int Pump(int maxItems = int.MaxValue)
         {
-            if (!IsOnTargetThread)
+            // 入口守门走统一亲和判定：失败在这里（第一跳）而不是在下游投递内容里。
+            // 异常类型保持 InvalidOperationException（既有捕获面与契约测试依赖该类型）。
+            if (!_affinity.TryEnter(nameof(Pump), out var violation))
             {
                 throw new InvalidOperationException(
-                    $"MainThreadDispatcher.Pump 必须在目标线程调用（当前线程 {Environment.CurrentManagedThreadId}）；" +
-                    "在其它线程排空会把投递执行到错误线程。");
+                    violation.Describe() + "在其它线程排空会把投递执行到错误线程。");
             }
 
             if (maxItems <= 0) return 0;

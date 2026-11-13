@@ -119,6 +119,16 @@ public static partial class SkinDecorator
     internal static bool HasShadowOverflowPass(Control control)
         => States.TryGetValue(control, out var state) && state.ShadowHost is not null;
 
+    /// <summary>
+    /// 该控件是否是「玻璃面」（owner-draw 卡面）。
+    /// <para>这是**背板自采样防护的唯一判据**：背板采集必须排除玻璃面自身的像素
+    /// （卡面已由合成层落笔，采进来就是幽灵），但仍要递归它的子控件（文字不是玻璃面）。</para>
+    /// <para>判据取 <see cref="SkinState.Session"/> 而不是「有没有 backdrop 材质」：属性通道控件根本不进
+    /// <see cref="States"/>，而进了 <see cref="States"/> 且持有会话的控件才是 owns-pixels 的卡面。</para>
+    /// </summary>
+    internal static bool IsGlassSurface(Control? control)
+        => control is not null && States.TryGetValue(control, out var state) && state.Session is not null;
+
     private static void InvalidateShadowBand(Control child, SkinState state)
     {
         var parent = state.ShadowHost;
@@ -331,9 +341,9 @@ public static partial class SkinDecorator
         if (cards.Count == 0) return null;
 
         // 窗口级背景：唯一 producer（节流 + 重入闸 + 内容版本键）；失败为显式 Unavailable，不伪造像素。
-        // **只走不含子控件**的纯背景通道：含子控件那一路会把「上一拍的卡面/留白洞」一起采进来
-        // （03 §3.2：空白洞 + 旧卡幽灵），而卡面本身已由合成层落笔，玻璃背后的内容里不该再有卡。
-        var backdrop = SurfaceWindowBackdropSource.CaptureBackground(form);
+        // 采样内容是**页背景 + 非玻璃控件的内容层**（文字/色块）；玻璃卡自身由 IsGlassSurface 排除。
+        // 旧实现只采「不含子控件的纯窗口背景」，而页面是平坦渐变 ⇒ blur/refract/dispersion 全部落空（05 §0 R1）。
+        var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
         SurfaceHostFacts.DeclareBackdrop(backdrop);
 
         return new SurfaceFrameInput(
@@ -352,7 +362,7 @@ public static partial class SkinDecorator
     /// <summary>一帧绘制：委托 <see cref="SurfacePaintSession"/>；本层只做重入闸、异常隔离与诊断记账。</summary>
     private static void PaintControl(Control control, SkinState state, PaintEventArgs e)
     {
-        // 窗口级背板采集期间会被父级 WM_PRINT 重入；此时留白（父级背景即「背后」），防递归。
+        // 采集期的重入闸（第二道）：采集本身已按 IsGlassSurface 跳过玻璃面，这里兜住其它路径的同步重入。
         if (SurfaceWindowBackdropSource.IsCapturing) return;
 
         var session = state.Session;

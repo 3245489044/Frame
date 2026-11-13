@@ -73,6 +73,9 @@ namespace Plate.JsonMethod.Declaration
     /// <para><b>单位不同，不是第二套实现</b>：<see cref="DeclarationFileSource{T}"/> 解决「单个逻辑声明按候选优先级定位」，
     /// 本类型解决「一个声明目录的全量枚举」；两者共用同一缓存范式（Shared 单例 + 键槽 + 单次 IO）。
     /// 目录级事实只有本类型一个写者，故不存在第十三条「同一事实两个写者」。</para>
+    /// <para><b>原文只有一份槽</b>：<c>_files</c>（键 = 绝对路径）是文件原文的唯一写入面；目录槽
+    /// <c>_directories</c> 只引用同一批 <see cref="DeclarationDocument"/> 实例，不另存副本。
+    /// 因此同一文件不会因「目录扫到」与「单文件读取」而各存一份原文。</para>
     /// <para><b>失败语义</b>：目录不存在 ⇒ 返回空目录（沿用既有「声明面缺失 = 空定义集」）；单文件读取失败 ⇒
     /// 记入 <see cref="DeclarationDocument.ReadError"/>，不中断整次装载（沿用既有逐文件容错）。</para>
     /// </summary>
@@ -144,21 +147,15 @@ namespace Plate.JsonMethod.Declaration
             if (!File.Exists(full))
                 return null;
 
-            var key = "file\n" + full;
-            var gate = _gates.GetOrAdd(key, static _ => new object());
-            lock (gate)
+            var loaded = GetOrRead(full, out var fromCache);
+            if (fromCache)
             {
-                if (_files.TryGetValue(key, out var cached))
-                {
-                    Interlocked.Increment(ref _cacheHitCount);
-                    return cached;
-                }
-
-                Interlocked.Increment(ref _scanCount);
-                var loaded = Read(full);
-                _files[key] = loaded;
+                Interlocked.Increment(ref _cacheHitCount);
                 return loaded;
             }
+
+            Interlocked.Increment(ref _scanCount);
+            return loaded;
         }
 
         /// <summary>清空全部缓存（重载声明面前调用；下一次装载重新发出 IO）。</summary>
@@ -168,7 +165,7 @@ namespace Plate.JsonMethod.Declaration
             _files.Clear();
         }
 
-        private static DeclarationDirectory Scan(string directory, string searchPattern, bool recursive)
+        private DeclarationDirectory Scan(string directory, string searchPattern, bool recursive)
         {
             if (!System.IO.Directory.Exists(directory))
                 return new DeclarationDirectory(directory, Array.Empty<DeclarationDocument>());
@@ -180,9 +177,29 @@ namespace Plate.JsonMethod.Declaration
 
             var documents = new List<DeclarationDocument>(files.Length);
             foreach (var file in files)
-                documents.Add(Read(file));
+                documents.Add(GetOrRead(file, out _));
 
             return new DeclarationDirectory(directory, documents);
+        }
+
+        /// <summary>原文槽的唯一读写点：命中即复用，未命中读一次并写槽（目录装载与单文件装载共用）。</summary>
+        private DeclarationDocument GetOrRead(string fullPath, out bool fromCache)
+        {
+            var key = "file\n" + fullPath;
+            var gate = _gates.GetOrAdd(key, static _ => new object());
+            lock (gate)
+            {
+                if (_files.TryGetValue(key, out var cached))
+                {
+                    fromCache = true;
+                    return cached;
+                }
+
+                var loaded = Read(fullPath);
+                _files[key] = loaded;
+                fromCache = false;
+                return loaded;
+            }
         }
 
         private static DeclarationDocument Read(string path)

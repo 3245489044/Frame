@@ -62,14 +62,6 @@ public sealed record SurfaceBackdropFrame(
         null,
         "backdrop-unavailable");
 
-    /// <summary>该来源可达的玻璃上限。</summary>
-    public GlassTier MaxTier => Kind switch
-    {
-        SurfaceBackdropKind.PageContent => GlassTier.T0,
-        SurfaceBackdropKind.ParentSnapshot => GlassTier.T2,
-        SurfaceBackdropKind.ScreenCapture => GlassTier.T3,
-        SurfaceBackdropKind.EngineTexture => GlassTier.T3,
-        SurfaceBackdropKind.EngineScene => GlassTier.T4,
-        _ => GlassTier.Unsupported,
-    };
+    /// <summary>该来源可达的玻璃上限（转调 <see cref="SurfaceTextureFrame.MaxTierOf"/>：档位映射只有一份）。</summary>
+    public GlassTier MaxTier => SurfaceTextureFrame.MaxTierOf(SurfaceTextureFrameAdapter.ToTextureKind(Kind));
 }

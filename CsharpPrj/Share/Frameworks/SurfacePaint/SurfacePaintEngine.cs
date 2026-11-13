@@ -139,7 +139,7 @@ public static class SurfacePaintEngine
                 try
                 {
                     outcome = PaintLayer(graphics, bounds, spec, materialRadius, details,
-                        backdrop, light, out degradedLayer)
+                        backdrop, light, glass, out degradedLayer)
                         ? (degradedLayer ? SurfacePaintOutcome.Degraded : SurfacePaintOutcome.Ok)
                         : SurfacePaintOutcome.Skipped;
                 }
@@ -176,7 +176,7 @@ public static class SurfacePaintEngine
 
     private static bool PaintLayer(
         Graphics graphics, Rectangle bounds, ResolvedLayerSpec spec, float materialRadius, List<string> skipped,
-        Image? backdrop, SurfaceLightState? light, out bool degraded)
+        Image? backdrop, SurfaceLightState? light, SurfaceGlassSpec? glass, out bool degraded)
     {
         degraded = false;
         // 描边几何走 Plate.Surface 的 BorderSpec（四边宽度/颜色/圆角/DPI 浮点都在那里归一化）；

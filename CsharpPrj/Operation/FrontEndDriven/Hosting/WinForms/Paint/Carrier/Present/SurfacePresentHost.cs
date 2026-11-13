@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -38,66 +39,57 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// </summary>
 internal static class SurfacePresentHost
 {
-    private static readonly Dictionary<Form, Hook> Hooks = new();
-
-    private static long _presents;
-    private static long _emptyPresents;
-    private static long _capturedSkips;
-    private static long _orderedDraws;
-    private static long _unorderedDraws;
-    private static long _presentRequests;
-    private static long _recomposes;
-    private static long _evalRuns;
-    private static long _evalComposedTiles;
-    private static long _evalFailures;
-    private static long _cardBlits;
-
-    /// <summary>整窗合成立即上屏次数（判据 S1：每窗口每帧恰 +1，与控件数无关）。</summary>
-    internal static long PresentCount => Interlocked.Read(ref _presents);
-
-    /// <summary>交付驱动的上屏请求次数（诊断：与 <see cref="PresentCount"/> + <see cref="EmptyPresents"/> 对账）。</summary>
-    internal static long PresentRequestCount => Interlocked.Read(ref _presentRequests);
-
-    /// <summary>重新合成次数（同一快照代次复用合成图，不重复合成）。</summary>
-    internal static long RecomposeCount => Interlocked.Read(ref _recomposes);
-
-    /// <summary>整屏求值实际执行次数（判据：composed 生效后必须 &gt; 0）。</summary>
-    internal static long ScreenEvalRunCount => Interlocked.Read(ref _evalRuns);
-
-    /// <summary>求值端口产出的 tile 数（累计）。</summary>
-    internal static long ScreenEvalComposedTiles => Interlocked.Read(ref _evalComposedTiles);
-
-    /// <summary>求值异常/拒绝次数（诊断：应 0；非 0 时像素保持已烘面，不抛到 Paint 外）。</summary>
-    internal static long ScreenEvalFailureCount => Interlocked.Read(ref _evalFailures);
-
-    /// <summary>composed 路径下控件从合成图拷贝的次数（判据：接管后应随帧增长）。</summary>
-    internal static long CardBlitCount => Interlocked.Read(ref _cardBlits);
+    // 键是 Form、值是每窗口账本；被**多个线程**读（UI 线程落笔、刷新线程发健康/采集行、心跳线程采样），
+    // 因此必须是线程安全的映射（与 SurfaceRefreshHost.Hosts 同一选择），不能是普通 Dictionary：
+    // 一个窗口的 Attach/Detach 与另一个窗口的读数并发时，普通 Dictionary 会撕裂/抛集合已修改。
+    private static readonly ConditionalWeakTable<Form, Hook> Hooks = new();
 
     /// <summary>
-    /// 按声明顺序落笔的卡数（判据 A 分子）：累计 = 每次上屏传入合成的卡片条目数，
-    /// 且**每一条**都来自 <see cref="SurfaceFrameSnapshot.OrderedKeys"/>。
+    /// 跨窗口累计的无内容上屏次数（**投影**：逐窗口账本求和，不是第二本账）。
+    /// <para>逐窗口判据必须用 <see cref="FactsOf"/>：进程累计按窗口发布会把其它窗口的量算进本窗口
+    /// （单窗口读数因此不可复算）。</para>
     /// </summary>
-    internal static long OrderedDrawCount => Interlocked.Read(ref _orderedDraws);
+    internal static long EmptyPresents
+    {
+        get
+        {
+            var total = 0L;
+            foreach (var pair in Hooks) total += Interlocked.Read(ref pair.Value.EmptyPresentsCount);
+            return total;
+        }
+    }
 
     /// <summary>
-    /// 不在声明顺序里的卡片条目数（判据 A 分母；**稳态必须为 0**）。
-    /// <para>它只可能在「载体有卡、快照声明表没有该键」时增长：那是顺序出现第二根
-    /// （弱表枚举序/控件 z 序）的**唯一可观测痕迹**，因此计数而不是静默追加。</para>
+    /// 该窗口的呈现账（**唯一账本**：每个事实只由本窗口的上屏段写入）。
+    /// <para>未挂载 ⇒ 全 0：调用方按窗口取增量，缺失即无事实（不拿别的窗口补）。</para>
     /// </summary>
-    internal static long UnorderedDrawCount => Interlocked.Read(ref _unorderedDraws);
+    /// <param name="form">窗口根。</param>
+    internal static PresentFacts FactsOf(Form? form)
+        => form is not null && Hooks.TryGetValue(form, out var hook) ? hook.Facts : default;
 
-    /// <summary>无快照时跳过的上屏次数（诊断；稳态应只在首帧前出现）。</summary>
-    internal static long EmptyPresents => Interlocked.Read(ref _emptyPresents);
-
-    /// <summary>背板采集期跳过次数（防止 WM_PRINT 重入）。</summary>
-    internal static long CaptureSkips => Interlocked.Read(ref _capturedSkips);
+    /// <summary>
+    /// 一个窗口的呈现计数集合。
+    /// <para><see cref="ComposedPresents"/>：成功合成并落笔次数（判据 S1：每帧恰 +1，与控件数无关）；
+    /// <see cref="OrderedDraws"/>/<see cref="UnorderedDraws"/>：判据 A 分子/分母（后者稳态必须 0）。</para>
+    /// </summary>
+    internal readonly record struct PresentFacts(
+        long PresentRequests,
+        long ComposedPresents,
+        long EmptyPresents,
+        long CaptureSkips,
+        long OrderedDraws,
+        long UnorderedDraws,
+        long CardBlits,
+        long EvalRuns,
+        long EvalTiles,
+        long EvalFailures);
 
     /// <summary>挂载整窗上屏（同一窗体幂等）。</summary>
     /// <param name="form">窗口根。</param>
     internal static void Attach(Form form)
     {
         ArgumentNullException.ThrowIfNull(form);
-        if (Hooks.ContainsKey(form)) return;
+        if (Hooks.TryGetValue(form, out _)) return;
 
         var hook = new Hook(form);
         hook.Handler = (_, e) => Present(form, e);
@@ -109,7 +101,9 @@ internal static class SurfacePresentHost
         hook.ShownHandler = (_, _) => DrivePresent(form);
         form.Shown += hook.ShownHandler;
 
-        form.Disposed += (_, _) => Detach(form);
+        // 命名处理器：Detach 能成对解绑。匿名 lambda 摘不掉，重复挂载即重复订阅（每多一次就多一条 Detach 链）。
+        hook.DisposedHandler = (_, _) => Detach(form);
+        form.Disposed += hook.DisposedHandler;
         Hooks.Add(form, hook);
 
         // 观测/驱动心跳：挂载即首拍（已可见窗口在此完成首次驱动，Shown 尚未发生时由 Shown 补）。
@@ -123,22 +117,25 @@ internal static class SurfacePresentHost
         if (!Hooks.TryGetValue(form, out var hook)) return;
         if (hook.Handler is not null && !form.IsDisposed) form.Paint -= hook.Handler;
         if (hook.ShownHandler is not null && !form.IsDisposed) form.Shown -= hook.ShownHandler;
+        if (hook.DisposedHandler is not null && !form.IsDisposed) form.Disposed -= hook.DisposedHandler;
         hook.Handler = null;
         hook.ShownHandler = null;
+        hook.DisposedHandler = null;
         SurfacePresentWatch.Stop(form);
         hook.Dispose();
         Hooks.Remove(form);
     }
 
     /// <summary>窗体当前是否挂着整窗上屏。</summary>
-    internal static bool IsAttached(Form? form) => form is not null && Hooks.ContainsKey(form);
+    internal static bool IsAttached(Form? form) => form is not null && Hooks.TryGetValue(form, out _);
 
     /// <summary>
     /// 心跳驱动的上屏尝试（**UI 线程**；不依赖帧交付，也不为空内容整窗失效）。
     /// <para>存在理由：唯一的旧驱动点 <see cref="RequestPresent"/> 只由交付分支经 BeginInvoke 调用；
     /// 交付不发生则「申请进入 composed」永不推进，连「没合成」的证据也产不出来（2026-11-14 实证）。</para>
-    /// <para>空内容只记 <see cref="EmptyPresents"/> 并回报状态机（页底承接即可），**不失效**：
-    /// 否则每秒一次整窗重绘；同代复用同样不失效（像素没变）。</para>
+    /// <para>空内容只记账并回报状态机（页底承接即可），**不失效**：否则每秒一次整窗重绘；
+    /// 同代复用同样不失效（像素没变）——「本拍是否新合成」由 <see cref="EnsureComposite"/> 自己回答，
+    /// 不再用计数前后值旁证。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
     /// <returns>是否真的尝试过（false = 未挂载 / 已生效 / 客户区为 0，不构成本拍驱动）。</returns>
@@ -151,9 +148,7 @@ internal static class SurfacePresentHost
         var client = form.ClientSize;
         if (client.Width <= 0 || client.Height <= 0) return false;
 
-        var before = Interlocked.Read(ref _presents);
-        if (!EnsureComposite(form, hook, client)) return true;
-        if (Interlocked.Read(ref _presents) == before) return true;
+        if (EnsureComposite(form, hook, client) != CompositeOutcome.Composed) return true;
 
         form.Invalidate(invalidateChildren: false);
         SkinDecorator.InvalidateComposedWindow(form);
@@ -166,7 +161,9 @@ internal static class SurfacePresentHost
     /// <summary>
     /// 帧交付驱动的上屏（**UI 线程**；由 <see cref="SurfaceRefreshHost.Deliver"/> 经 BeginInvoke 调用）。
     /// <para>不依赖 WM_PAINT：合成与呈现模型迁移都在这里发生，随后把重绘分发给窗体露出区与已挂控件。
-    /// 没有内容时只铺页底色并回报「本拍无合成」，绝不留下无人落笔的真空。</para>
+    /// 没有内容时页底色仍由 <see cref="PresentTo"/> 铺（唯一落笔体），绝不留下无人落笔的真空。</para>
+    /// <para>与 <see cref="DrivePresent"/> 共用同一条「合成 → 失效」实现：两条驱动只差「是否为本拍记一次交付请求」
+    /// 与「同代复用要不要重绘」这两项显式差异，不存在第二份失效/铺底逻辑。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static void RequestPresent(Form? form)
@@ -174,20 +171,14 @@ internal static class SurfacePresentHost
         if (form is null || form.IsDisposed || !form.IsHandleCreated) return;
         if (!Hooks.TryGetValue(form, out var hook)) return;
 
-        Interlocked.Increment(ref _presentRequests);
+        Interlocked.Increment(ref hook.PresentRequestsCount);
         var client = form.ClientSize;
         if (client.Width <= 0 || client.Height <= 0) return;
 
-        if (!EnsureComposite(form, hook, client))
-        {
-            // 本拍无内容：页底必须有人铺（窗体露出区），控件保持 legacy 自绘，像素仍然完整。
-            form.Invalidate(invalidateChildren: false);
-            return;
-        }
-
-        // 露出区由窗体 Paint 负责；卡片是我的 HWND，必须各自把合成图的对应区域拷上来。
+        var outcome = EnsureComposite(form, hook, client);
+        // 露出区由窗体 Paint 落笔（PresentTo 统一决定贴合成图还是铺页底）；已 composed 的控件各自拷贝对应区域。
         form.Invalidate(invalidateChildren: false);
-        SkinDecorator.InvalidateComposedWindow(form);
+        if (outcome != CompositeOutcome.Missing) SkinDecorator.InvalidateComposedWindow(form);
     }
 
     /// <summary>
@@ -207,12 +198,12 @@ internal static class SurfacePresentHost
         // 这一条是**唯一**允许不落笔的出口：它不面向屏幕（采集读的是「背后」，铺页底会污染背板）。
         if (SurfaceWindowBackdropSource.IsCapturing)
         {
-            Interlocked.Increment(ref _capturedSkips);
+            if (Hooks.TryGetValue(form, out var capturing)) Interlocked.Increment(ref capturing.CaptureSkipsCount);
             return;
         }
 
         if (!Hooks.TryGetValue(form, out var hook)) return;
-        if (!EnsureComposite(form, hook, client))
+        if (EnsureComposite(form, hook, client) == CompositeOutcome.Missing)
         {
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             return;
@@ -242,7 +233,8 @@ internal static class SurfacePresentHost
 
         // 注：**不以「合成图是否新鲜」决定退回**。已接管后，上一帧合成图是最后一张已知正确的整窗像素，
         // 贴它永远优于退回逐控件自绘（两套模型的像素会来回翻，实测会 composed→legacy→composed 抖动）。
-        // 「无产出」的退回由 <see cref="EnsureComposite"/> 在**交付到空帧**时回报状态机完成（stall-timeout），
+        // 「新鲜度」只有一个判据：SurfaceRefreshHost.ObservePresentCore 的同一只合成时钟
+        // （_lastComposeMs + StallTimeoutMs）决定模型是否退回 legacy；本方法只消费模型结论，不另立时钟。
         // 静止但不空白：像素仍是最后一张好帧，不存在「谁都不画」。
 
         Point origin;
@@ -262,32 +254,35 @@ internal static class SurfacePresentHost
 
         var destination = new Rectangle(source.X - origin.X, source.Y - origin.Y, source.Width, source.Height);
         graphics.DrawImage(composite, destination, source, GraphicsUnit.Pixel);
-        Interlocked.Increment(ref _cardBlits);
+        Interlocked.Increment(ref hook.CardBlitsCount);
         return true;
     }
 
     /// <summary>
     /// 保证本拍有一张可上屏的合成图（同一快照代次只合成一次）：合成 → 整屏求值 → 覆写。
-    /// <para>没有快照/没有内容 ⇒ 回报 <see cref="SurfacePresentModelEvent.ComposeMissing"/> 并返回 false
-    /// （页底色承接，绝不留真空）。</para>
+    /// <para>没有快照/没有内容 ⇒ 回报 <see cref="SurfacePresentModelEvent.ComposeMissing"/> 并返回
+    /// <see cref="CompositeOutcome.Missing"/>（页底色承接，绝不留真空）。</para>
+    /// <para>返回值同时回答两个不同问题：<see cref="CompositeOutcome.Missing"/> 之外 = 有图可贴
+    /// （PresentTo 据此选择贴图/铺页底）；<see cref="CompositeOutcome.Composed"/> = 本拍是否**新**合成
+    /// （心跳驱动据此决定要不要重绘）。两者由本方法唯一产出，调用方不再用计数前后值旁证。</para>
     /// </summary>
-    private static bool EnsureComposite(Form form, Hook hook, Size client)
+    private static CompositeOutcome EnsureComposite(Form form, Hook hook, Size client)
     {
         var lookup = SurfaceRefreshHost.LookupSnapshot(form);
         if (lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost)
         {
             ReportNoHostOnce(form, hook);
-            Interlocked.Increment(ref _emptyPresents);
+            Interlocked.Increment(ref hook.EmptyPresentsCount);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
-            return false;
+            return CompositeOutcome.Missing;
         }
 
         var snapshot = lookup.Snapshot;
         if (snapshot is null || !snapshot.HasContent)
         {
-            Interlocked.Increment(ref _emptyPresents);
+            Interlocked.Increment(ref hook.EmptyPresentsCount);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
-            return false;
+            return CompositeOutcome.Missing;
         }
 
         // 同代同尺寸复用：交付与 Paint 会各调一次，不得因此合成两遍。
@@ -295,7 +290,7 @@ internal static class SurfacePresentHost
             && hook.CompositeGeneration == snapshot.Generation
             && cached.Width == client.Width && cached.Height == client.Height)
         {
-            return true;
+            return CompositeOutcome.Reused;
         }
 
         // 顺序**只在这里**执行一次：载体只提供「键 → 几何」查表（SkinDecorator.ComposedCardsByKey），
@@ -304,9 +299,8 @@ internal static class SurfacePresentHost
 
         var target = SurfaceWindowComposition.Rent(client);
         SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
-        Interlocked.Add(ref _orderedDraws, order.Ordered);
-        Interlocked.Add(ref _unorderedDraws, order.Unordered);
-        Interlocked.Increment(ref _recomposes);
+        Interlocked.Add(ref hook.OrderedDrawsCount, order.Ordered);
+        Interlocked.Add(ref hook.UnorderedDrawsCount, order.Unordered);
 
         // ④ 整屏求值：唯一决策源是组合根。默认 D=0 ⇒ 本段不执行，像素与 legacy 逐像素一致。
         var evalTier = SurfaceCompositionRoot.Mode.ScreenEvalTier;
@@ -323,9 +317,9 @@ internal static class SurfacePresentHost
 
         hook.Composite = target;
         hook.CompositeGeneration = snapshot.Generation;
-        hook.LastComposeMs = Environment.TickCount64;
-        // 整窗上屏计数：一次成功合成 = 一帧窗口像素已产出（与控件数无关）。
-        Interlocked.Increment(ref _presents);
+        // 成功合成计数：一次成功合成 = 一帧窗口像素已产出（与控件数无关）。
+        // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
+        Interlocked.Increment(ref hook.ComposedPresentsCount);
 
         // 单帧单代：本拍所有像素只来自这一份快照（同一窗口不会半新半旧）。
         SurfaceRefreshHost.RecordPaintedGeneration(form, snapshot.Generation);
@@ -333,7 +327,19 @@ internal static class SurfacePresentHost
 
         // 证据面：只有「合成真的完成」才允许呈现模型迁移到 composed。
         SurfaceRefreshHost.ObservePresent(form, composed: true);
-        return true;
+        return CompositeOutcome.Composed;
+    }
+
+    /// <summary>
+    /// 一次 <see cref="EnsureComposite"/> 的三种结论（调用方按需取一个，不再用计数前后值旁证）。
+    /// <para>未产生合成图 ⇒ <see cref="Missing"/>；有图但与上一拍同代同尺寸 ⇒ <see cref="Reused"/>；
+    /// 本拍真的合成了 ⇒ <see cref="Composed"/>。</para>
+    /// </summary>
+    private enum CompositeOutcome
+    {
+        Missing,
+        Reused,
+        Composed,
     }
 
     /// <summary>
@@ -387,7 +393,7 @@ internal static class SurfacePresentHost
             catch (Exception ex)
             {
                 DropOverlay(hook);
-                Interlocked.Increment(ref _evalFailures);
+                Interlocked.Increment(ref hook.EvalFailureCount);
                 FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.eval.degraded", new
                 {
                     window = Glyph(form),
@@ -487,8 +493,8 @@ internal static class SurfacePresentHost
             var ledger = hook.Evaluator.Evaluate(
                 grid, table, surface, backdrop, hook.EvalParameters, protectedRegions, tier);
 
-            Interlocked.Increment(ref _evalRuns);
-            Interlocked.Add(ref _evalComposedTiles, ledger.ComposedTiles);
+            Interlocked.Increment(ref hook.EvalRunCount);
+            Interlocked.Add(ref hook.EvalComposedTileCount, ledger.ComposedTiles);
             FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.frame.screen_eval", new
             {
                 window = Glyph(form),
@@ -509,7 +515,7 @@ internal static class SurfacePresentHost
         {
             // 求值失败 ≠ 整帧失败：清空叠加层（避免半张旧像素）并保留已烘面像素。
             DropOverlay(hook);
-            Interlocked.Increment(ref _evalFailures);
+            Interlocked.Increment(ref hook.EvalFailureCount);
             FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.eval.degraded", new
             {
                 window = Glyph(form),
@@ -798,14 +804,42 @@ internal static class SurfacePresentHost
         /// <summary>窗体首次可见的处理器（摘除时解绑；这是与交付并行的第二个上屏请求点）。</summary>
         internal EventHandler? ShownHandler { get; set; }
 
+        /// <summary>窗体销毁的处理器（摘除时解绑；匿名 lambda 摘不掉，重复挂载即重复订阅）。</summary>
+        internal EventHandler? DisposedHandler { get; set; }
+
         /// <summary>本拍可上屏的整窗合成图（池化缓冲；不要 Dispose）。</summary>
         internal Bitmap? Composite { get; set; }
 
         /// <summary><see cref="Composite"/> 对应的快照代次。</summary>
         internal long CompositeGeneration { get; set; } = -1;
 
-        /// <summary>最近一次成功合成时刻（TickCount64；0 = 从未成功）。</summary>
-        internal long LastComposeMs { get; set; }
+        // —— 本窗口的呈现账（唯一写入者 = 本窗口上屏段；不再用进程静态计数冒充窗口事实）——
+        internal long PresentRequestsCount;
+        internal long ComposedPresentsCount;
+        internal long EmptyPresentsCount;
+        internal long CaptureSkipsCount;
+        internal long OrderedDrawsCount;
+        internal long UnorderedDrawsCount;
+        internal long CardBlitsCount;
+        internal long EvalRunCount;
+        internal long EvalComposedTileCount;
+        internal long EvalFailureCount;
+
+        /// <summary>
+        /// 本窗口呈现账的只读快照：每字段各读一次（单调累计，跨字段不保证同一瞬间；
+        /// 但绝不混入别的窗口，也不拼「本拍 vs 上一拍」）。
+        /// </summary>
+        internal PresentFacts Facts => new(
+            Interlocked.Read(ref PresentRequestsCount),
+            Interlocked.Read(ref ComposedPresentsCount),
+            Interlocked.Read(ref EmptyPresentsCount),
+            Interlocked.Read(ref CaptureSkipsCount),
+            Interlocked.Read(ref OrderedDrawsCount),
+            Interlocked.Read(ref UnorderedDrawsCount),
+            Interlocked.Read(ref CardBlitsCount),
+            Interlocked.Read(ref EvalRunCount),
+            Interlocked.Read(ref EvalComposedTileCount),
+            Interlocked.Read(ref EvalFailureCount));
 
         /// <summary>NoHost 事实是否已上报（每窗口一次）。</summary>
         internal bool NoHostReported { get; set; }

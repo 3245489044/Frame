@@ -200,7 +200,12 @@ internal sealed class SurfaceRefreshHost
     private static long _captureComputedControls;
     private static long _deltaDeliveries;
     private static long _fullDeliveries;
-    private static long _composedDeliveries;
+
+    /// <summary>
+    /// 本窗口整窗合成路径的交付次数（每次 = 一次窗体失效 + 一次上屏；不做逐卡失效）。
+    /// <para>逐窗口账：既是本窗口的事实，发布到 <c>surface.frame.present_tick</c> 时才不会被别的窗口污染。</para>
+    /// </summary>
+    private long _composedDeliveries;
     private static long _invalidatedCardControls;
     private static long _invalidatedAreaPx;
     private static long _captureTimeouts;
@@ -214,10 +219,13 @@ internal sealed class SurfaceRefreshHost
     internal static long FullDeliveryCount => System.Threading.Interlocked.Read(ref _fullDeliveries);
 
     /// <summary>
-    /// 整窗合成路径的交付次数（每次 = 一次窗体失效 + 一次上屏；不做逐卡失效）。
+    /// 该窗口整窗合成路径的交付次数（未挂载 ⇒ 0）。
     /// <para>与 <see cref="FullDeliveryCount"/> 分账：合成路径的「整窗体失效」是常态而非回落，混记会让 S3 判据失真。</para>
     /// </summary>
-    internal static long ComposedDeliveryCount => System.Threading.Interlocked.Read(ref _composedDeliveries);
+    internal static long ComposedDeliveryCountOf(Form? form)
+        => form is not null && Hosts.TryGetValue(form, out var host)
+            ? System.Threading.Interlocked.Read(ref host._composedDeliveries)
+            : 0;
 
     /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
     internal static long InvalidatedCardControlCount => System.Threading.Interlocked.Read(ref _invalidatedCardControls);
@@ -343,8 +351,9 @@ internal sealed class SurfaceRefreshHost
             // 组合根身份（启动期一次）：结论与可定位明细（原因码 + 两侧 ALC/程序集）随启动报告落一条可检索事实。
             ["volumeIdentityOutcome"] = SurfaceVolumeIdentityGuard.Outcome.ToString(),
             ["volumeIdentityDetail"] = SurfaceVolumeIdentityGuard.Detail,
-            // 呈现模型（申请 vs 生效）：生效值只由「是否成功合成过一帧」决定，不读配置/身份闸。
-            ["presentIntent"] = SurfaceCompositionOptions.Default.ComposedPresent ? "composed" : "legacy",
+            // 呈现模型（申请 vs 生效）：申请值取**已挂窗口构造期定下的**那一份（唯一写入点 host._composedIntent）；
+            // 不在健康明细里二次读 SurfaceCompositionOptions.Default（那会给出「配置今天说什么」而不是「窗口申请了什么」）。
+            ["presentIntent"] = CurrentPresentIntentCode(),
             ["presentModel"] = CurrentPresentModelCode(),
             ["presentModelFallbacks"] = PresentModelFallbackCount,
             // 增量采集判据（静置期应：skip 随帧增长、marshal≈0、computed≈0）。
@@ -828,6 +837,21 @@ internal sealed class SurfaceRefreshHost
            && Hosts.TryGetValue(form, out var host)
            && Volatile.Read(ref host._presentModel) == (int)SurfacePresentModel.Composed;
 
+    /// <summary>
+    /// 进程内「申请」汇总：任一窗口构造期申请 composed ⇒ composed；无宿主 ⇒ legacy。
+    /// <para>唯一写入点是各窗口的 <c>_composedIntent</c>（构造期定值）。健康明细曾二次读
+    /// <see cref="SurfaceCompositionOptions.Default"/>，那会把「配置现在说什么」冒充成「窗口申请了什么」。</para>
+    /// </summary>
+    internal static string CurrentPresentIntentCode()
+    {
+        foreach (var pair in Hosts)
+        {
+            if (pair.Value._composedIntent) return "composed";
+        }
+
+        return "legacy";
+    }
+
     /// <summary>进程内生效模型汇总（任一窗口已接管 composed ⇒ composed；健康快照与用例读它）。</summary>
     internal static string CurrentPresentModelCode()
     {
@@ -925,7 +949,7 @@ internal sealed class SurfaceRefreshHost
             fromModel = from.ToString().ToLowerInvariant(),
             toModel = decision.Model.ToString().ToLowerInvariant(),
             reason = decision.Code,
-            emptyPresents = SurfacePresentHost.EmptyPresents,
+            emptyPresents = SurfacePresentHost.FactsOf(_form).EmptyPresents,
         });
 
     private sealed class ProbeSnapshotScope : IDisposable
@@ -1083,8 +1107,13 @@ internal sealed class SurfaceRefreshHost
         _lastEmittedLateDropped = _renderer.LateDroppedByCap;
     }
 
-    private int _lastPointerHitCards = -1;
-    private int _lastPointerDirtyCards = -1;
+    /// <summary>指针命中集「拿不到几何」的唯一编码（没有快照/没有卡）；与命中 0 张卡语义不同。</summary>
+    private const int PointerGeometryUnknown = -1;
+
+    // 指针命中的几何证据：PointerGeometryUnknown = 本拍拿不到几何（没有快照/没有卡），
+    // 与「命中 0 张卡」是两个不同事实（0 是合法测量），故用同一常量在写侧与读侧表达，不再各自硬写 -1。
+    private int _lastPointerHitCards = PointerGeometryUnknown;
+    private int _lastPointerDirtyCards = PointerGeometryUnknown;
 
     /// <summary>
     /// 本拍交付耗时（毫秒）。**null = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。
@@ -1115,12 +1144,10 @@ internal sealed class SurfaceRefreshHost
     private const string CaptureOutcomeTimeout = "timeout";
 
     /// <summary>
-    /// <c>frame.pipeline.health.capturedCards</c> 的字段占位：**未接线**。
-    /// <para>现实约束：逐拍采集卡数只在「采集成功」路径内算得出（<c>captured?.Cards.Count</c>），
-    /// 失败拍没有本拍事实可投影；接线需要在采集侧补一个逐拍写者（本轮只做发布/投影，不动采集实现）。
-    /// 这里先出字段并显式标注未接线，避免「字段缺席」被读成「0 张卡」。</para>
+    /// 本拍采集侧的卡数（null = 本拍没有采集成功，**不是 0 张卡**）。
+    /// <para>唯一写入点 = CaptureInput；健康行的 capturedCards 与采集行的 cards 都读它，两处不各自重算。</para>
     /// </summary>
-    private const string CaptureCardsNotWired = "not-wired";
+    private int? _tickCapturedCards;
 
     /// <summary>指针事件源：合并窗口与其它限频同源（<see cref="SurfaceLogEmission"/> → LogEmissionGate）。</summary>
     private void OnPointerChanged()
@@ -1183,12 +1210,12 @@ internal sealed class SurfaceRefreshHost
         {
             var pointerEmitter = emitter!.Value;
             var hits = CountPointerHitCards(in pointerEmitter, out var dirty);
-            System.Threading.Volatile.Write(ref _lastPointerHitCards, hits);
-            System.Threading.Volatile.Write(ref _lastPointerDirtyCards, dirty);
+            _lastPointerHitCards = hits;
+            _lastPointerDirtyCards = dirty;
             // 成员已生产，但命中 0 张卡面 ⇒ 有成员、无显示：与 absent 分开记账。
             SkinDiagnostics.RecordPointerMember(
                 "winforms",
-                hits == 0 ? "unpainted" : hits < 0 ? "produced-geometry-unknown" : "painted",
+                hits == 0 ? "unpainted" : hits == PointerGeometryUnknown ? "produced-geometry-unknown" : "painted",
                 PointerDetail(in pointerEmitter, hits, dirty));
             if (hits == 0)
             {
@@ -1198,14 +1225,14 @@ internal sealed class SurfaceRefreshHost
         }
         else
         {
-            System.Threading.Volatile.Write(ref _lastPointerHitCards, -1);
-            System.Threading.Volatile.Write(ref _lastPointerDirtyCards, -1);
+            _lastPointerHitCards = PointerGeometryUnknown;
+            _lastPointerDirtyCards = PointerGeometryUnknown;
             // 进入窗口 = 成员刚被生产；离开窗口（emitter=null）已由 absent 记账，此处不重复。
             if (emitter is { } entered)
             {
                 SkinDiagnostics.RecordPointerMember(
                     "winforms", "produced",
-                    PointerDetail(in entered, hits: -1, dirtyCards: -1) + " transition=enter");
+                    PointerDetail(in entered, hits: PointerGeometryUnknown, dirtyCards: PointerGeometryUnknown) + " transition=enter");
             }
         }
 
@@ -1246,7 +1273,7 @@ internal sealed class SurfaceRefreshHost
     {
         dirtyCards = 0;
         var snapshot = _store.Read(_windowId);
-        if (snapshot is null || snapshot.Cards.Count == 0) return -1;
+        if (snapshot is null || snapshot.Cards.Count == 0) return PointerGeometryUnknown;
 
         var originX = (float)snapshot.Viewport.HostOriginXDip;
         var originY = (float)snapshot.Viewport.HostOriginYDip;
@@ -1462,6 +1489,7 @@ internal sealed class SurfaceRefreshHost
         _tickCaptureOutcome = CaptureOutcomeNotRun;
         _tickCaptureWaitMs = 0;
         _tickCaptureExecMs = 0;
+        _tickCapturedCards = null;
         // 作用域集合**不再携带名字**（写侧 scope 与取数侧 need.Scope 交集为 0），但必须保持「非 null 的空集合」：
         // 取数侧的复用判据是 `changed is not null && !changed.Contains(scope)`（GatherHub:153-155），
         // 传 null ⇒ unchanged 恒 false ⇒ 连 Reusable 的 need 也全量重求，等于把「按需重算」整条打回全量。
@@ -1489,9 +1517,9 @@ internal sealed class SurfaceRefreshHost
         }
         EmitCycleEvidence(result, cycleStarted, rendered, gatherLate);
         // 「合成在哪个线程」是低频稳定事实：独立成 1 秒窗口证据行，不塞进每帧 timing（模板禁增删占位符）。
-        EmitComposeThreadEvidence();
+        EmitComposeThreadEvidence(rendered);
         // 采集封送等待同理：已从 gatherMs/预算里拆出，单独 1 秒窗口可读。
-        EmitCaptureWaitEvidence();
+        EmitCaptureWaitEvidence(rendered);
         return result.Outcome != RefreshOutcome.Failed;
     }
 
@@ -1516,7 +1544,9 @@ internal sealed class SurfaceRefreshHost
         var produced = result.Outcome == RefreshOutcome.Changed;
         // 折叠判据：本拍既没有产出、也没有真的执行合成。合成过但内容未变（Unchanged 且未交付）仍要出行——
         // 那 2.7s 的合成成本是分段证据的全部意义，不能因为「契约说没事发生」就被折叠掉。
-        var composeRan = rendered && renderer.LastComposeMs.HasValue;
+        // 「本拍合成过」的唯一编码是渲染器的 LastGeneration（逐拍复位；合成身份不是耗时，
+        // 关掉计时刻度也必须可判）。不再同时用 LastComposeMs 编码同一事实。
+        var composeRan = rendered && renderer.LastGeneration.HasValue;
         var quiet = !composeRan && result.Outcome == RefreshOutcome.Unchanged && !result.Delivered;
 
         SurfaceLogEmission.Emit(
@@ -1602,6 +1632,8 @@ internal sealed class SurfaceRefreshHost
         var gatherOverrunMs = gatherLate && renderer.LastGatherOverrunMs is { } overrun
             ? (object)Math.Round(overrun, 2)
             : UnknownTokens.Dash;
+        // 呈现账按**本窗口**读：进程累计按窗口发布会把其它窗口的量算进来（单窗口读数不可复算）。
+        var present = SurfacePresentHost.FactsOf(_form);
 
         FrontEndDrivenLog.Log("frame.pipeline.health", new
         {
@@ -1617,11 +1649,12 @@ internal sealed class SurfaceRefreshHost
             gatherOverrunMs,
             lateGatherBeats = LateGatherBeats,
             lateGatherDelivered = LateGatherDelivered,
-            composedDeliveries = ComposedDeliveryCount,
-            presentRequests = SurfacePresentHost.PresentRequestCount,
-            composedPresents = SurfacePresentHost.PresentCount,
-            emptyPresents = SurfacePresentHost.EmptyPresents,
-            capturedCards = CaptureCardsNotWired,
+            composedDeliveries = Interlocked.Read(ref _composedDeliveries),
+            presentRequests = present.PresentRequests,
+            composedPresents = present.ComposedPresents,
+            emptyPresents = present.EmptyPresents,
+            // 采集侧卡数：唯一来源 = 本拍采集通道写入的 _tickCapturedCards（无采集 ⇒ 占位词，不冒充 0 张卡）。
+            capturedCards = Measurement(_tickCapturedCards),
         });
     }
 
@@ -1681,7 +1714,8 @@ internal sealed class SurfaceRefreshHost
     /// 本拍超时放弃 ⇒ <c>frame.pipeline.capture.abandoned</c>（与 <c>surface.capture.marshal_timeout</c> 同一拍）。
     /// 两条键按拍互斥，因此同一秒内不会出现「等待 23ms」与「超时 500ms」并存的自相矛盾证据。</para>
     /// </summary>
-    private void EmitCaptureWaitEvidence()
+    /// <param name="rendered">本拍是否真的走过渲染（未走过 ⇒ 代次是上一拍的，不得冒充本拍）。</param>
+    private void EmitCaptureWaitEvidence(bool rendered)
     {
         var outcome = _tickCaptureOutcome;
         if (outcome != CaptureOutcomeCompleted && outcome != CaptureOutcomeTimeout) return;
@@ -1711,7 +1745,7 @@ internal sealed class SurfaceRefreshHost
                 FrontEndDrivenLog.Log("frame.pipeline.capture.wait", new
                 {
                     window = _windowId,
-                    frame = Measurement(_renderer.LastGeneration),
+                    frame = Measurement(rendered ? _renderer.LastGeneration : null),
                     captureWaitMs = Math.Round(_tickCaptureWaitMs, 2),
                     captureMarshals = CaptureMarshalCount,
                     captureExecMs = Math.Round(_tickCaptureExecMs, 2),
@@ -1726,15 +1760,14 @@ internal sealed class SurfaceRefreshHost
     /// <para>本行只保留线程身份：同一帧的合成耗时已由 <c>frame.pipeline.timing</c> 的 composeMs 承载，
     /// 两处写同一个值（逐字相同）只会制造「两个独立测量」的错觉。</para>
     /// </summary>
-    private void EmitComposeThreadEvidence()
+    /// <param name="rendered">本拍是否真的走过渲染（服务层可在渲染前早退）。</param>
+    private void EmitComposeThreadEvidence(bool rendered)
     {
-        // 尚未发生成功合成 ⇒ 三元组仍是初值（threadId=0 / composeMs=0）：本拍**不出行**。
-        // 打 0 会被读成「合成线程 id 就是 0」并导出「≠ UI 线程」的反向结论；打空字段则像解析失败。
-        // 此分支不动窗口闸，下一拍继续尝试。
+        // 「本拍合成过」只有**一个**判据：LastComposeThreadId 逐拍复位，>0 即本拍确有成功合成。
+        // 不再叠加 LastComposeMs 的第二道闸：合成耗时是计时刻度的事实，关掉计时也会让本行消失
+        // （线程身份根本不是耗时测量，不该被计时开关连带）。
         var lastThreadId = _renderer.LastComposeThreadId;
-        var lastComposeMs = _renderer.LastComposeMs;
-        // 未完成合成 ⇒ LastComposeMs = null（不是 0）：两者都要挡，且判据同为「本拍有没有合成」。
-        if (lastThreadId <= 0 || lastComposeMs is not > 0) return;
+        if (!rendered || lastThreadId <= 0) return;
 
         var window = _windowId;
         var frame = Measurement(_renderer.LastGeneration);
@@ -1774,7 +1807,7 @@ internal sealed class SurfaceRefreshHost
         {
             var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
             var dirty = System.Threading.Volatile.Read(ref _lastPointerDirtyCards);
-            source = hits < 0
+            source = hits == PointerGeometryUnknown
                 ? source + "#full"
                 : hits == 0
                     ? source + "#skip"
@@ -1823,6 +1856,8 @@ internal sealed class SurfaceRefreshHost
         {
             System.Threading.Interlocked.Increment(ref _captureSkips);
             _tickCaptureOutcome = CaptureOutcomeReuse;
+            // 复用帧的卡数同样是本拍事实（复用不是「没有采集」，健康行不得读成 0）。
+            _tickCapturedCards = reusable.Cards.Count;
             return reusable with { Pointer = WinFormsPointerSource.Instance.Read() };
         }
 
@@ -1908,6 +1943,8 @@ internal sealed class SurfaceRefreshHost
 
         var computed = _cards.LastComputed;
         _lastCaptured = captured;
+        // 采集侧卡数：**本拍唯一写入点**（健康行的 capturedCards 与采集行的 cards 都读它，不各自重算）。
+        _tickCapturedCards = captured?.Cards.Count;
         // 成功采到输入 ⇒ 解除上拍的超时阻塞（Blocked 只表达「最近一次失败原因」）。
         SurfaceFrameHealth.ClearBlocked();
         // 连续段结束：下一次失活判定必须重新累计 N 拍（不允许跨段沿用旧计数）。
@@ -1918,6 +1955,9 @@ internal sealed class SurfaceRefreshHost
         System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);
         System.Threading.Interlocked.Add(ref _captureComputedControls, computed);
 
+        // 本窗口呈现账一次读齐（不逐字段读静态量：那会把别的窗口算进来，也会读到不同拍的组合）。
+        var present = SurfacePresentHost.FactsOf(_form);
+
         // 语义边界：surface.capture.marshal 只讲「采集与封送」（窗口/方式/增量规模/等待）；
         // 背板来源与陈旧度是另一条语义（背面层），由紧随其后的 surface.backdrop.sample 承载。
         FrontEndDrivenLog.Log("surface.capture.marshal", new
@@ -1927,27 +1967,28 @@ internal sealed class SurfaceRefreshHost
             marshaled,
             dirty,
             computed,
-            cards = captured?.Cards.Count ?? 0,
+            // 采集侧卡数：与健康行同源（_tickCapturedCards）；无采集 ⇒ 占位词，不冒充「0 张卡」。
+            cards = Measurement(_tickCapturedCards),
             waitMs,
             // 单帧单代（判据 C）：本 Paint 周期绑定的快照代次数；>1 即同屏混代。
             paintedGenerations = PaintedGenerationCount,
             mixedGenerationFrames = MixedGenerationFrameCount,
             // 顺序证据（判据 A）：声明序条目 / 声明表外条目（后者必须为 0）。
-            orderedDraws = SurfacePresentHost.OrderedDrawCount,
-            unorderedDraws = SurfacePresentHost.UnorderedDrawCount,
+            orderedDraws = present.OrderedDraws,
+            unorderedDraws = present.UnorderedDraws,
             // legacy 口径：相交卡的实际落笔序是否偏离声明序（当前会红；不相交的卡不作判断）。
             orderMismatchFrames = OrderMismatchFrameCount,
             // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（未作判断 ⇒ 占位词，不是 -1/0）。
-            paintedOverlapPairs = _lastPaintedOverlapPairs is { } overlapPairs ? overlapPairs : UnknownTokens.Dash,
-            // 上屏链路证据（接管判据）：重合成数 / 控件拷贝数，以及整屏求值执行数、产出 tile 数、失败数。
+            paintedOverlapPairs = _lastPaintedOverlapPairs is { } overlapPairs ? (object)overlapPairs : UnknownTokens.Dash,
+            // 上屏链路证据（接管判据）：控件拷贝数，以及整屏求值执行数、产出 tile 数、失败数。
             // （presentRequests/composedPresents/emptyPresents 已移到每拍健康行 frame.pipeline.health：
-            //   本行只在「采集成功」路径上执行，失败拍永远看不到它们。）
-            recomposes = SurfacePresentHost.RecomposeCount,
-            cardBlits = SurfacePresentHost.CardBlitCount,
-            captureSkips = SurfacePresentHost.CaptureSkips,
-            evalRuns = SurfacePresentHost.ScreenEvalRunCount,
-            evalTiles = SurfacePresentHost.ScreenEvalComposedTiles,
-            evalFailures = SurfacePresentHost.ScreenEvalFailureCount,
+            //   本行只在「采集成功」路径上执行，失败拍永远看不到它们。合成次数也不再单列第二本账：
+            //   它就是 health.composedPresents。）
+            cardBlits = present.CardBlits,
+            captureSkips = present.CaptureSkips,
+            evalRuns = present.EvalRuns,
+            evalTiles = present.EvalTiles,
+            evalFailures = present.EvalFailures,
         });
 
         // 背板证据（判据 D）：是否**真采样**、来源、版本、年龄。近似路径在这里与其他 Info 同频，

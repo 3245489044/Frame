@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 
 namespace Modules.Composition.Assembly;
 
@@ -41,9 +40,6 @@ public static class AssemblyStagePhaseContract
 {
     /// <summary>兼容期可接受的旧优先级上界（含）。</summary>
     public const int LegacyPriorityMax = 4;
-
-    /// <summary>兼容映射表覆盖的旧优先级全集（升序）。</summary>
-    public static IReadOnlyList<int> LegacyPriorities { get; } = new[] { 0, 1, 2, 3, 4 };
 
     /// <summary>旧优先级 → 阶段；超表即抛（不做「猜一个阶段」的静默兜底）。</summary>
     public static AssemblyStagePhase FromLegacyPriority(int priority)

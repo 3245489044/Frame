@@ -54,8 +54,6 @@ namespace Modules.Registry;
             /// <summary>该条目被幂等门跳过（同一库类型已在本世代注册）；<see cref="Success"/> 仍为 true。</summary>
             public bool Skipped { get; init; }
 
-            public int FunctionCount { get; init; }
-
             public string? Error { get; init; }
 
             public bool Required { get; init; }
@@ -126,7 +124,8 @@ namespace Modules.Registry;
 
             var manifestPath = Path.GetFullPath(configPath);
             var results = new List<LoadEntryResult>();
-            var registry = new FunctionRegistry();
+            // 惰性构建：全部条目被幂等门跳过时，临时函数表与遍历都不发生。
+            FunctionRegistry? registry = null;
             var nameTracker = new DuplicateNameTracker();
             // 幂等世代 = 本代函数表：同一表重复进入按「库 × 世代」跳过并计数；新表即新世代，照常注册。
             var registrationScope = (object?)registerFunction.Target ?? registerFunction;
@@ -162,7 +161,13 @@ namespace Modules.Registry;
                         continue;
                     }
 
-                    var registered = RegisterType(registry, type, descriptor.MethodName, nameTracker, registrationScope, context);
+                    var registered = RegisterType(
+                        () => registry ??= new FunctionRegistry(),
+                        type,
+                        descriptor.MethodName,
+                        nameTracker,
+                        registrationScope,
+                        context);
                     results.Add(new LoadEntryResult
                     {
                         Name = descriptor.Name,
@@ -189,10 +194,13 @@ namespace Modules.Registry;
 
             nameTracker.AssertNoDuplicates();
 
-            foreach (var name in registry.GetRegisteredNames())
+            if (registry is not null)
             {
-                if (registry.TryGetDelegate(name, out var handler) && handler is not null)
-                    registerFunction(name, handler);
+                foreach (var name in registry.GetRegisteredNames())
+                {
+                    if (registry.TryGetDelegate(name, out var handler) && handler is not null)
+                        registerFunction(name, handler);
+                }
             }
 
             return results.AsReadOnly();
@@ -282,13 +290,12 @@ namespace Modules.Registry;
                     continue;
                 }
 
-                var registered = RegisterType(registry, type, descriptor.MethodName, nameTracker, ProcessScope, context: context);
+                var registered = RegisterType(() => registry, type, descriptor.MethodName, nameTracker, ProcessScope, context: context);
                 results.Add(new LoadEntryResult
                 {
                     Name = descriptor.Name,
                     Success = true,
                     Skipped = !registered,
-                    FunctionCount = 0,
                     Required = descriptor.Required,
                     ManifestPath = manifestPath,
                     ConfigPath = context?.ResolveOptionalResource(descriptor.ConfigPath)
@@ -388,21 +395,17 @@ namespace Modules.Registry;
 
             try
             {
-                var countBefore = registry.GetRegisteredNames().Count();
-                if (!RegisterType(registry, type, methodName: null, nameTracker, ProcessScope))
+                if (!RegisterType(() => registry, type, methodName: null, nameTracker, ProcessScope))
                 {
                     // 自动发现与清单装载共用同一道门：重复发现按「库 × 世代」跳过并计数，不再静默 continue。
                     results.Add(new LoadEntryResult { Name = type.Name, Success = true, Skipped = true });
                     continue;
                 }
 
-                var registeredCount = registry.GetRegisteredNames().Count() - countBefore;
-
                 results.Add(new LoadEntryResult
                 {
                     Name = type.Name,
-                    Success = true,
-                    FunctionCount = registeredCount
+                    Success = true
                 });
             }
             catch (Exception ex) when (ex is not InvalidOperationException)
@@ -444,8 +447,9 @@ namespace Modules.Registry;
             ? "process"
             : $"{registrationScope.GetType().Name}@{RuntimeHelpers.GetHashCode(registrationScope):X8}";
 
+    /// <param name="registry">函数表供给器：<see cref="LoadInto"/> 借此在全部条目被幂等门跳过时不构建临时表。</param>
     private static bool RegisterType(
-        FunctionRegistry registry,
+        Func<FunctionRegistry> registry,
         Type type,
         string? methodName,
         DuplicateNameTracker nameTracker,
@@ -456,7 +460,7 @@ namespace Modules.Registry;
         if (!TryEnterScope(registrationScope, typeKey))
             return false;
 
-        InvokeRegistration(registry, type, methodName, nameTracker, context);
+        InvokeRegistration(registry(), type, methodName, nameTracker, context);
         return true;
     }
 

@@ -939,11 +939,12 @@ public class LayoutSystem
                 ? type.Type
                 : "unknown";
 
+    /// <summary>实体侧显示名：空名判定与占位策略走诊断标签单源（<see cref="DiagnosticLabel"/>），
+    /// 回落域为实体标识（无名实体仍可定位）。</summary>
     private string ControlNameOf(Entity entity)
-        => _entityManager.TryGetComponent<ControlInfoComponent>(entity, out var info)
-            && !string.IsNullOrEmpty(info.Name)
-                ? info.Name
-                : entity.ToString();
+        => DiagnosticLabel.Or(
+            _entityManager.TryGetComponent<ControlInfoComponent>(entity, out var info) ? info.Name : null,
+            entity.ToString());
 
     /// <summary>写分配记录（值未变化则零写入，保证重复重排幂等）；返回是否发生实际刷新。</summary>
     private bool StoreAllocation(ProportionalLayoutPolicy.Result allocation, int parentWidth, int parentHeight)

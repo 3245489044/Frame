@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading;
 
 namespace ContractFramework.Time;
 
@@ -19,7 +20,7 @@ public static class PhaseTimeline
     private static readonly object Gate = new();
     private static readonly List<PhaseSample> Samples = new();
     private static readonly AsyncLocal<PhaseNode?> Current = new();
-    private static readonly long Origin = Stopwatch.GetTimestamp();
+    internal static readonly long Origin = Stopwatch.GetTimestamp();
 
     /// <summary>
     /// 单调时钟当前刻度。仅用于跨作用域暂存（如探针的 pending 起点）；
@@ -56,27 +57,27 @@ public static class PhaseTimeline
 
     internal static void Complete(PhaseNode node, string status, string? detail)
     {
-        if (node.Completed)
-        {
-            return;
-        }
-
-        var endMs = MillisecondsSince(Origin);
-        var elapsedMs = MillisecondsSince(node.StartTimestamp);
-        node.Completed = true;
-
-        var sample = new PhaseSample(
-            node.Key,
-            node.Parent?.Key,
-            node.Depth,
-            node.Kind,
-            endMs - elapsedMs,
-            elapsedMs,
-            status,
-            detail ?? node.Detail);
-
+        // 幂等判定与入账同一临界区：多线程同时收口只落一条采样（旧实现判定在锁外）。
         lock (Gate)
         {
+            if (node.Completed)
+            {
+                return;
+            }
+
+            // 收口取样一次即冻结；此后 ElapsedMs 读入账值，不再重读时钟。
+            node.MarkCompleted(MillisecondsSince(node.StartTimestamp));
+
+            var sample = new PhaseSample(
+                node.Key,
+                node.Parent?.Key,
+                node.Depth,
+                node.Kind,
+                node.StartMs,
+                node.ElapsedMs,
+                status,
+                detail ?? node.Detail);
+
             Samples.Add(sample);
         }
     }
@@ -107,8 +108,11 @@ public readonly struct PhaseScope : IDisposable
 
     internal PhaseScope(PhaseNode node) => _node = node;
 
-    /// <summary>该阶段的单调时长（毫秒）。</summary>
-    public long ElapsedMs => _node is null ? 0 : PhaseTimeline.MillisecondsSince(_node.StartTimestamp);
+    /// <summary>该阶段的单调时长（毫秒）：收口后即入账值（一次取样），未收口时才现读。</summary>
+    public long ElapsedMs => _node is null ? 0 : _node.Completed ? _node.ElapsedMs : PhaseTimeline.MillisecondsSince(_node.StartTimestamp);
+
+    /// <summary>同一时长的 <see cref="System.TimeSpan"/> 形态（唯一派生点，不另起计时）。</summary>
+    public System.TimeSpan Elapsed => System.TimeSpan.FromMilliseconds(ElapsedMs);
 
     /// <summary>显式收口（幂等）；重复调用不会重复入账。</summary>
     public void Complete(string status = "ok", string? detail = null)
@@ -138,7 +142,10 @@ public readonly struct PhaseScope : IDisposable
 /// <summary>作用域栈节点（内部可变；对外只暴露不可变 <see cref="PhaseSample"/>）。</summary>
 internal sealed class PhaseNode
 {
-    internal PhaseNode(string key, string kind, string? detail, PhaseNode? parent, int depth)
+    private long _elapsedMs = -1;
+
+    internal PhaseNode(
+        string key, string kind, string? detail, PhaseNode? parent, int depth)
     {
         Key = key;
         Kind = kind;
@@ -146,6 +153,7 @@ internal sealed class PhaseNode
         Parent = parent;
         Depth = depth;
         StartTimestamp = Stopwatch.GetTimestamp();
+        StartMs = (long)Stopwatch.GetElapsedTime(PhaseTimeline.Origin, StartTimestamp).TotalMilliseconds;
     }
 
     internal string Key { get; }
@@ -158,7 +166,15 @@ internal sealed class PhaseNode
 
     internal int Depth { get; }
 
+    /// <summary>相对计时的起点（创建时读一次，导出行的 <c>startMs</c> 唯一来源）。</summary>
+    internal long StartMs { get; }
+
     internal long StartTimestamp { get; }
 
-    internal bool Completed { get; set; }
+    /// <summary>收口时冻结的时长；<c>-1</c> = 未收口（哨兵，非真实时长）。</summary>
+    internal long ElapsedMs => Interlocked.Read(ref _elapsedMs);
+
+    internal bool Completed => ElapsedMs >= 0;
+
+    internal void MarkCompleted(long elapsedMs) => Interlocked.Exchange(ref _elapsedMs, elapsedMs);
 }

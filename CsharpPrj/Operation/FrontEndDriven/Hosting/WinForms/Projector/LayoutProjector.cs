@@ -59,10 +59,15 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     /// <summary>判定取证键上限（有界；超限整表清空，只丢重复比对起点，不丢本行事实）。</summary>
     private const int DecisionStampCapacity = 512;
 
-    /// <summary>单次调用内判定取证行上限（有界：一次投影最多 32 目标 × 趟数，取 40 覆盖常见两趟）。</summary>
-    private const int DecisionTraceBudgetPerCall = 40;
+    /// <summary>
+    /// 单次投影调用内的逐控件诊断行上限（**唯一**行数上限）：判定取证（trace）与首显取证（legacy）
+    /// 两条路径共用同一预算与同一常量。旧实现另有一个局部 <c>diagBudget = 40</c>，同一次调用两个 40，
+    /// 且局部预算按「趟」重置、字段预算按「调用」重置，行数与窗口口径不一致。
+    /// </summary>
+    private const int DiagnosticRowBudgetPerCall = 40;
 
-    private int _decisionTraceBudget;
+    /// <summary>本次投影调用剩余可发射的诊断行数（每条调用复位一次）。</summary>
+    private int _diagRowBudget;
 
     // 取证行去重/限频统一经 Common.Diagnostics.LogEmissionGate（单一实现，有界）：
     // 旧实现用 3 个 HashSet 且键含 bounds/stamp（无界增长），且与日志层折叠策略重复。
@@ -71,7 +76,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     private bool _needsReflowAfterProjection;
 
     private static string DisplayName(Control control)
-        => string.IsNullOrEmpty(control.Name) ? "<unnamed>" : control.Name;
+        => DiagnosticLabel.Or(control.Name, DiagnosticLabel.Unnamed);
 
     /// <summary>最近一次投影度量（诊断/取证：遍数、目标数、实际变更数、是否收敛）。</summary>
     internal LayoutProjectionStats LastProjectionStats { get; private set; } = LayoutProjectionStats.Empty;
@@ -150,10 +155,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             int call = RegisterDiagCall(scope);
             bool diag = call <= 2;
 
-            // 判定四字段单源取证：仅前两次调用窗口内发射，且每次调用有行数预算（关闭态零开销）。
+            // 逐控件诊断行预算：一次投影调用一份；判定取证与首显取证共用（不再各持一个 40）。
             bool trace = diag && PerfTrace.DecisionTraceEnabled;
-            if (trace)
-                _decisionTraceBudget = DecisionTraceBudgetPerCall;
+            _diagRowBudget = diag ? DiagnosticRowBudgetPerCall : 0;
 
             // 逐控件耗时按类型聚合：只在开关开启时分配累加器；关闭态不取时间戳、不构造类型名。
             var typeTiming = PerfTrace.TimingEnabled ? new TypeTimingAccumulator() : null;
@@ -161,7 +165,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不留给下一次投影）。
             for (; passes < LayoutConvergencePolicy.MaxProjectionPasses; passes++)
             {
-                changedLastPass = ProjectScopeOnce(scope, call, passes + 1, diag, trace, typeTiming, targets, splitters);
+                changedLastPass = ProjectScopeOnce(scope, call, passes + 1, trace, typeTiming, targets, splitters);
                 totalChanged += changedLastPass;
                 if (changedLastPass == 0)
                 {
@@ -250,12 +254,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     }
 
     private int ProjectScopeOnce(
-        string scope, int call, int pass, bool diag, bool trace, TypeTimingAccumulator? typeTiming,
+        string scope, int call, int pass, bool trace, TypeTimingAccumulator? typeTiming,
         IReadOnlyList<Entity> proportional, IReadOnlyList<Entity> splitters)
     {
         int changed = 0;
-
-        int diagBudget = diag ? 40 : 0;
 
         foreach (var entity in proportional)
         {
@@ -264,9 +266,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 continue;
 
             // 计时样本 = 本控件的整段投影（判据 + 可选基准回流 + ApplyBounds）；关闭态 Measure 返回空作用域。
+            // 起点只取一次：类型累加与判定取证的 ms 共用同一时间戳（旧实现各取一次，同一控件两个起点）。
             var controlType = typeTiming != null ? control.GetType().Name : null;
-            using var itemTiming = PerfTrace.Measure(controlType, typeTiming);
-            long itemStarted = trace ? PerfTrace.Timestamp() : 0;
+            long itemStarted = typeTiming != null || trace ? PerfTrace.Timestamp() : 0;
+            using var itemTiming = PerfTrace.Measure(controlType, typeTiming, itemStarted);
 
             if (!_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var cl))
                 continue;
@@ -302,7 +305,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                         relY = cl.Top - originY;
                     }
 
-                    verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, ProjectionStamp.From(control));
+                    // 判据换用新物理快照重判，取证行必须与判据同源：
+                    // 旧实现就地重判却仍把校准前的 physicalStamp 写进取证行（physical 与 decision 不同源）。
+                    physicalStamp = ProjectionStamp.From(control);
+                    verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, physicalStamp);
                 }
             }
 
@@ -312,28 +318,10 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 {
                     EmitDecisionTrace(scope, call, pass, control, controlType, skipped: true, hasMarker, markerStamp, itemStarted);
                 }
-                else if (diag && diagBudget-- > 0)
+                else
                 {
-                    var skipKey = $"fde:LayoutFirstShow_project|{scope}|{DisplayName(control)}|skipped";
-                    if (LogEmissionGate.ShouldEmit(skipKey, 60000))
-                    {
-                        FrontEndDrivenLog.Log("LayoutFirstShow_project", new
-                        {
-                            scope,
-                            call,
-                            pass,
-                            control = DisplayName(control),
-                            ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
-                            rel = $"{relX},{relY},{cl.Width},{cl.Height}",
-                            marker = hasMarker ? markerStamp.ToString() : "<none>",
-                            skipped = true,
-                            physical = physicalStamp.ToString(),
-                            decision = verdict.Decision.ToString(),
-                            relBasis = $"ecsParentOrigin={originX},{originY}",
-                            ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs1) ? bs1.DeviceDpi : 0)}",
-                            physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
-                        });
-                    }
+                    EmitFirstShowProjectRow(scope, call, pass, entity, control, cl, relX, relY, originX, originY,
+                        hasMarker, markerStamp, physicalStamp, verdict.Decision, skipped: true);
                 }
                 continue;
             }
@@ -342,25 +330,11 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             {
                 EmitDecisionTrace(scope, call, pass, control, controlType, skipped: false, hasMarker, markerStamp, itemStarted);
             }
-            else if (diag && pass == 1 && diagBudget-- > 0
-                && LogEmissionGate.ShouldEmit($"fde:LayoutFirstShow_project|{scope}|{DisplayName(control)}|changed", 60000))
+            else
             {
-                FrontEndDrivenLog.Log("LayoutFirstShow_project", new
-                {
-                    scope,
-                    call,
-                    pass,
-                    control = DisplayName(control),
-                    ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
-                    rel = $"{relX},{relY},{cl.Width},{cl.Height}",
-                    marker = hasMarker ? markerStamp.ToString() : "<none>",
-                    skipped = false,
-                    physical = physicalStamp.ToString(),
-                    decision = verdict.Decision.ToString(),
-                    relBasis = $"ecsParentOrigin={originX},{originY}",
-                    ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var bs2) ? bs2.DeviceDpi : 0)}",
-                    physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
-                });
+                // 发射条件与 skipped 分支完全对称（旧实现此处额外要求 pass == 1，令「同一次投影的两趟」与「两轮 Reflow」不可区分）。
+                EmitFirstShowProjectRow(scope, call, pass, entity, control, cl, relX, relY, originX, originY,
+                    hasMarker, markerStamp, physicalStamp, verdict.Decision, skipped: false);
             }
 
             // Bounds 写入只经 PropertyApplier 内核（单一权威）：控件能力适配（如 TextBoxBase.AutoSize=false）
@@ -453,12 +427,14 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 ClampedSplitterCount++;
 
             int physicalDistance = _adapter.GetSplitterDistance(sc);
-            if (diag && diagBudget-- > 0)
+            if (_diagRowBudget > 0)
             {
                 // 首显回归取证 D5（一次性，Info 级）：分割条距离用什么基准结算，物理宽与 ECS 宽是否已收敛。
+                // 行预算与逐控件取共用同一个（旧实现另有局部 diagBudget，同一函数两套上限）。
                 var splitterKey = $"fde:LayoutFirstShow_splitter|{scope}|{DisplayName(sc)}";
                 if (LogEmissionGate.ShouldEmit(splitterKey, 60000))
                 {
+                    _diagRowBudget--;
                     FrontEndDrivenLog.Log("LayoutFirstShow_splitter", new
                     {
                         scope,
@@ -573,14 +549,15 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     /// <item>call 1→2、pass 相同、skipped 均 true ⇒ 两轮 Reflow 的零产出投影（第二趟不写 Bounds）。</item>
     /// <item>四字段完全相同且 duplicate=true ⇒ 纯重复打印（同一状态被发射两次，不是第二次布局）。</item>
     /// </list>
-    /// <para>有界：仅前两次投影调用窗口内发射；每次调用最多 <see cref="DecisionTraceBudgetPerCall"/> 行；
-    /// 重复比对表达 <see cref="DecisionStampCapacity"/> 后整表清空（只丢比对起点，不丢本行事实）。</para>
+    /// <para>有界：仅前两次投影调用窗口内发射；每次调用最多 <see cref="DiagnosticRowBudgetPerCall"/> 行
+    /// （与首显取证共用同一预算）；重复比对表达 <see cref="DecisionStampCapacity"/> 后整表清空
+    /// （只丢比对起点，不丢本行事实）。</para>
     /// </summary>
     private void EmitDecisionTrace(
         string scope, int call, int pass, Control control, string? controlType,
         bool skipped, bool hasMarker, ProjectionStamp markerStamp, long itemStartedTicks)
     {
-        if (_decisionStamps == null || _decisionTraceBudget <= 0)
+        if (_decisionStamps == null || _diagRowBudget <= 0)
             return;
 
         var name = DisplayName(control);
@@ -593,7 +570,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             _decisionStamps.Clear();
 
         _decisionStamps[key] = stamp;
-        _decisionTraceBudget--;
+        _diagRowBudget--;
 
         FrontEndDrivenLog.Log("LayoutProjection_decision_trace", new
         {
@@ -606,6 +583,46 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             marker,
             duplicate,
             ms = Math.Round(PerfTrace.ElapsedMs(itemStartedTicks), 1),
+        });
+    }
+
+    /// <summary>
+    /// 逐控件首显取证（**skipped / changed 唯一发射点**）：两分支原先各自维护一份逐字相同的匿名对象
+    /// （ecs/rel/marker/physical/decision/*Basis 绑定各写一遍），且 changed 分支额外要求 <c>pass == 1</c>——
+    /// 同一事实两条实现，条件不对称使「同一次投影的两趟」与「两轮 Reflow」在日志上不可区分。
+    /// <para>预算：与判定取证共用 <see cref="_diagRowBudget"/>（一次投影调用一份，发一行扣一行）；
+    /// 旧实现在检查处递减（被 60s 闸窗挡掉也扣额度），此处改为只在真正发射时扣。</para>
+    /// </summary>
+    private void EmitFirstShowProjectRow(
+        string scope, int call, int pass, Entity entity, Control control,
+        in ComputedLayoutComponent cl, int relX, int relY, int originX, int originY,
+        bool hasMarker, in ProjectionStamp markerStamp, in ProjectionStamp physicalStamp,
+        ProjectionDecision decision, bool skipped)
+    {
+        if (_diagRowBudget <= 0)
+            return;
+
+        var name = DisplayName(control);
+        var key = $"fde:LayoutFirstShow_project|{scope}|{name}|" + (skipped ? "skipped" : "changed");
+        if (!LogEmissionGate.ShouldEmit(key, 60000))
+            return;
+
+        _diagRowBudget--;
+        FrontEndDrivenLog.Log("LayoutFirstShow_project", new
+        {
+            scope,
+            call,
+            pass,
+            control = name,
+            ecs = $"{cl.Left},{cl.Top},{cl.Width},{cl.Height}",
+            rel = $"{relX},{relY},{cl.Width},{cl.Height}",
+            marker = hasMarker ? markerStamp.ToString() : "<none>",
+            skipped,
+            physical = physicalStamp.ToString(),
+            decision = decision.ToString(),
+            relBasis = $"ecsParentOrigin={originX},{originY}",
+            ecsBasis = $"dpi={(_entityManager.TryGetComponent<LayoutBasisStampComponent>(entity, out var basis) ? basis.DeviceDpi : 0)}",
+            physicalBasis = $"dpi={control.DeviceDpi},parentClient={control.Parent?.ClientSize.Width}x{control.Parent?.ClientSize.Height}",
         });
     }
 

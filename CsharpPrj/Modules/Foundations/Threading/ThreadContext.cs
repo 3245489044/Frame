@@ -19,6 +19,9 @@ namespace Modules.Threading
 
         private static readonly object _lock = new();
 
+        /// <summary>跨线程投递的唯一封送通道；投递时才解析，允许 <see cref="SetDispatcher"/> 后置。</summary>
+        private static readonly PostSeam Seam = new();
+
         /// <summary>是否在主线程。<see cref="ThreadAffinityState.Undetermined"/>（未声明）一律为 false。</summary>
         public static bool IsMainThread
         {
@@ -32,10 +35,13 @@ namespace Modules.Threading
         /// <summary>主线程亲和是否已被显式声明（供装配期断言「先声明再读」）。</summary>
         public static bool IsDeclared => Volatile.Read(ref _mainThread) is not null;
 
+        /// <summary>已声明的主线程 id；<c>0</c> = 未声明（只读声明，不按「谁在读」产生第二来源）。</summary>
+        public static int MainThreadId => Volatile.Read(ref _mainThread)?.TargetThreadId ?? 0;
+
         /// <summary>显式声明主线程：由使用方给出目标线程 id（组合根已持有 UI 线程号时用此重载）。</summary>
         public static void SetMainThread(int threadId)
         {
-            var affinity = new ThreadAffinity(threadId, nameof(ThreadContext));
+            var affinity = new ThreadAffinity(threadId, nameof(ThreadContext), post: Seam);
             lock (_lock)
             {
                 // 首声明生效（与旧行为一致：只认第一次），但值来自调用方而非环境。
@@ -49,37 +55,37 @@ namespace Modules.Threading
         /// </summary>
         public static void SetMainThread() => SetMainThread(Environment.CurrentManagedThreadId);
 
+        /// <summary>
+        /// 装配主线程消息泵（跨线程投递的唯一通道）。未装配时跨线程投递显式失败，不在池线程上静默代跑。
+        /// </summary>
         public static void SetDispatcher(Action<Action> dispatcher)
         {
             ArgumentNullException.ThrowIfNull(dispatcher);
             _customDispatcher = dispatcher;
         }
 
+        /// <summary>
+        /// 回主线程：已在主线程 ⇒ 就地执行（Invoke 语义）；跨线程 ⇒ 经 <see cref="ThreadAffinity.Post"/>
+        /// 的唯一封送入口排队。未声明主线程 / 未装配通道 ⇒ 可判定失败（不静默回退线程池或调用方上下文）。
+        /// </summary>
         public static void Post(Action action)
         {
             ArgumentNullException.ThrowIfNull(action);
 
-            if (IsMainThread)
+            var affinity = Volatile.Read(ref _mainThread)
+                ?? throw new ThreadAffinityViolationException(new ThreadAffinityViolation(
+                    nameof(ThreadContext),
+                    nameof(Post),
+                    ThreadAffinityReason.Undetermined,
+                    ThreadAffinityJudge.Evaluate(false, false, 0, null)));
+
+            if (affinity.IsOnTargetThread)
             {
                 action();
                 return;
             }
 
-            if (_customDispatcher != null)
-            {
-                _customDispatcher(action);
-                return;
-            }
-
-            var syncCtx = SynchronizationContext.Current;
-            if (syncCtx != null)
-            {
-                syncCtx.Post(_ => action(), null);
-            }
-            else
-            {
-                System.Threading.ThreadPool.QueueUserWorkItem(_ => action());
-            }
+            affinity.Post(action);
         }
 
         public static Task InvokeAsync(Action action)
@@ -149,6 +155,22 @@ namespace Modules.Threading
             });
 
             return tcs.Task;
+        }
+
+        /// <summary>唯一封送通道：装配值在投递时解析；未装配即抛（不静默内联）。</summary>
+        private sealed class PostSeam : IThreadDispatcher
+        {
+            public void Post(Action delivery)
+            {
+                var dispatcher = Volatile.Read(ref _customDispatcher)
+                    ?? throw new ThreadAffinityViolationException(
+                        ThreadAffinityViolation.MarshalSeamMissing(
+                            nameof(ThreadContext),
+                            nameof(ThreadContext.Post),
+                            ThreadAffinityJudge.Evaluate(false, false, MainThreadId, null)));
+
+                dispatcher(delivery);
+            }
         }
     }
 }

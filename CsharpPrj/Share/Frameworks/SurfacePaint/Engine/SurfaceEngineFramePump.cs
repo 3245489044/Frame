@@ -429,9 +429,11 @@ public static class SurfaceEngineFramePump
             (light?.CacheToken ?? "no-light") + "|" + contentToken,
             quality, lightData, items, frameBackdrop, budget)
         {
-            // 本帧玻璃声明的 σ（已过选层/预算钳制）：引擎按它烘焙模糊底，声明直接进像素；
-            // 没有玻璃项（无背板/未达层）⇒ 0，引擎不回退到任何硬编码参考值。
-            GlassBlurSigmaDip = glass is { SupportsBlur: true } ? glass.BlurSigma : 0f,
+            // 本帧玻璃 σ（已过选层/预算钳制）的唯一来源 = 本帧的玻璃绘制项：
+            // BuildItems 已把 SurfaceGlassSpec.BlurSigma 写进 Backdrop 项的 Param0，这里只读项、不再抄一份规格
+            // （规格与项两份 σ 必然漂移）。没有玻璃项（无背板/未达层/纯项路径）⇒ 0，
+            // 引擎不回退到任何硬编码参考值。
+            GlassBlurSigmaDip = GlassSigmaOf(items),
         };
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
@@ -867,6 +869,25 @@ public static class SurfaceEngineFramePump
     /// <summary>本材质为容纳外阴影所需的单边外扩（像素；0 ⇒ 不需要扩大目标）。</summary>
     private static int ShadowPaddingPixels(ResolvedMaterial material, float scale)
         => SurfaceFaceGeometry.ComputePadPx(material, scale);
+
+    /// <summary>
+    /// 帧级玻璃 σ（DIP）= 本帧玻璃绘制项携带的模糊半径（多玻璃项取最大；无玻璃项 ⇒ 0）。
+    /// <para>唯一来源是项本身（<see cref="SurfaceDrawItem.Param0"/>）：σ 由选层结论写入项后，
+    /// 请求级字段只是同一个事实的读出，不再从 <see cref="SurfaceGlassSpec"/> 另抄一份。</para>
+    /// </summary>
+    /// <param name="items">本帧绘制项。</param>
+    private static float GlassSigmaOf(IReadOnlyList<SurfaceDrawItem> items)
+    {
+        var sigma = 0f;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item.Kind != SurfaceDrawKind.Backdrop) continue;
+            if (item.Param0 > sigma) sigma = item.Param0;
+        }
+
+        return sigma;
+    }
 
     private static IReadOnlyList<SurfaceDrawItem> BuildItems(
         ResolvedMaterial material, Rectangle bounds, float scale, SurfaceLightState? light,

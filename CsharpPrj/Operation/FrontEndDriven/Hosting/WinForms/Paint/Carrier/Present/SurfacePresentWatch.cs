@@ -128,11 +128,13 @@ internal static class SurfacePresentWatch
         var composed = SurfaceRefreshHost.ComposedWindow(form);
 
         // 采样在驱动之前：本行报「本拍开始时」的事实，逐拍差分即可复算增量。
+        // 三项呈现计数与交付数都按**本窗口**读（进程累计按窗口发布会把别的窗口算进来）。
+        var present = SurfacePresentHost.FactsOf(form);
         var facts = new Facts(
-            SurfacePresentHost.PresentRequestCount,
-            SurfacePresentHost.PresentCount,
-            SurfacePresentHost.EmptyPresents,
-            SurfaceRefreshHost.ComposedDeliveryCount,
+            present.PresentRequests,
+            present.ComposedPresents,
+            present.EmptyPresents,
+            SurfaceRefreshHost.ComposedDeliveryCountOf(form),
             Interlocked.Read(ref state._drives));
         var chain = Classify(in facts);
 
@@ -163,7 +165,8 @@ internal static class SurfacePresentWatch
             sinceMountMs,
             chain,
             drove,
-            counterScope = "process",
+            // 计数口径如实标注：本行四项都是本窗口账（差分即本窗口增量）。
+            counterScope = "window",
         });
 
         // ④ 长期并存告警（每窗口一次）：申请 ≠ 生效必须有名有姓，不许无声共存。
@@ -203,10 +206,10 @@ internal static class SurfacePresentWatch
         /// <summary>挂载时刻（TickCount64；就绪时限从这里算）。</summary>
         internal long StartedMs { get; set; }
 
-        /// <summary>心跳驱动合成的次数（与交付驱动分开记账）。</summary>
-        private long _drives;
+        /// <summary>心跳驱动合成的次数（与交付驱动分开记账）。外层类读写，故 internal（State 本身不外泄）。</summary>
+        internal long _drives;
 
-        /// <summary>「申请未兑现」告警是否已发（每窗口一次）。</summary>
-        private int _unfulfilledReported;
+        /// <summary>「申请未兑现」告警是否已发（每窗口一次）。外层类读写，故 internal（State 本身不外泄）。</summary>
+        internal int _unfulfilledReported;
     }
 }

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading;
 using Share.Conversation.Rendering.Surface;
 using SurfacePaint.Contracts;
+using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
 

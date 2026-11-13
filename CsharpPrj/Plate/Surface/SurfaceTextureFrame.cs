@@ -19,6 +19,9 @@ public enum SurfaceTextureKind
 
     /// <summary>引擎背景纹理（离屏 RT）。</summary>
     EngineTexture = 4,
+
+    /// <summary>引擎场景（3D 场景玻璃；与 <see cref="EngineTexture"/> 分开：档位上限不同）。</summary>
+    EngineScene = 5,
 }
 
 /// <summary>
@@ -72,12 +75,20 @@ public sealed record SurfaceTextureFrame(
         "backdrop-unavailable");
 
     /// <summary>该来源可达的玻璃上限。</summary>
-    public GlassTier MaxTier => Kind switch
+    public GlassTier MaxTier => MaxTierOf(Kind);
+
+    /// <summary>
+    /// 背景源种类 → 玻璃档上限（**唯一映射表**：<see cref="SurfaceBackdropFrame.MaxTier"/> 也转调本方法）。
+    /// <para>新增/改名来源只改这里；别处再写一份 switch 即第二真值。</para>
+    /// </summary>
+    /// <param name="kind">背景源种类。</param>
+    public static GlassTier MaxTierOf(SurfaceTextureKind kind) => kind switch
     {
         SurfaceTextureKind.PageContent => GlassTier.T0,
         SurfaceTextureKind.ParentSnapshot => GlassTier.T2,
         SurfaceTextureKind.ScreenCapture => GlassTier.T3,
         SurfaceTextureKind.EngineTexture => GlassTier.T3,
+        SurfaceTextureKind.EngineScene => GlassTier.T4,
         _ => GlassTier.Unsupported,
     };
 }
@@ -121,13 +132,15 @@ public static class SurfaceTextureFrameAdapter
             frame.Detail);
     }
 
-    private static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
+    /// <summary>旧种类 → 新种类（**唯一映射表**，双射：<c>EngineScene</c> 不再折成 <c>EngineTexture</c>）。</summary>
+    /// <param name="kind">旧背景源种类。</param>
+    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
     {
         SurfaceBackdropKind.PageContent => SurfaceTextureKind.PageContent,
         SurfaceBackdropKind.ParentSnapshot => SurfaceTextureKind.ParentSnapshot,
         SurfaceBackdropKind.ScreenCapture => SurfaceTextureKind.ScreenCapture,
         SurfaceBackdropKind.EngineTexture => SurfaceTextureKind.EngineTexture,
-        SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineTexture,
+        SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineScene,
         _ => SurfaceTextureKind.None,
     };
 
@@ -137,6 +150,7 @@ public static class SurfaceTextureFrameAdapter
         SurfaceTextureKind.ParentSnapshot => SurfaceBackdropKind.ParentSnapshot,
         SurfaceTextureKind.ScreenCapture => SurfaceBackdropKind.ScreenCapture,
         SurfaceTextureKind.EngineTexture => SurfaceBackdropKind.EngineTexture,
+        SurfaceTextureKind.EngineScene => SurfaceBackdropKind.EngineScene,
         _ => SurfaceBackdropKind.None,
     };
 }

@@ -154,6 +154,39 @@ public sealed class SurfaceCapabilityContract
     };
 
     /// <summary>
+    /// 叶子槽（**不在结构槽表**：没有区域主容器的承接位）。与 <see cref="StructuralSlots"/> 合起来是本契约认得的全部槽名。
+    /// <para>profile 的 <c>materials</c> 只能出现这两张表的并集：新增/改名槽必须同时改这里，否则
+    /// <c>contract-slot-vocabulary-drift</c> 判红（槽位清单不再各写各的）。</para>
+    /// </summary>
+    public static IReadOnlyList<string> LeafSlots { get; } = new[]
+    {
+        "bubble_surface",
+        "bubble_stroke",
+        "panel_stroke",
+        "overlay_surface",
+        "row_surface",
+        "row_hover",
+        "control_face",
+    };
+
+    /// <summary>槽名是否属于本契约词表（结构槽 ∪ 叶子槽）。</summary>
+    /// <param name="slot">语义槽。</param>
+    public static bool IsKnownSlot(string slot)
+    {
+        foreach (var structural in StructuralSlots)
+        {
+            if (string.Equals(structural.Slot, slot, StringComparison.Ordinal)) return true;
+        }
+
+        foreach (var leaf in LeafSlots)
+        {
+            if (string.Equals(leaf, slot, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 能力位 ↔ 词 ↔ 载体图元（与 <see cref="SurfaceDecorPlan.Parse"/> 同一词表，不新造词）。
     /// <para><c>RequiresExact</c> = 该位必须 <c>supported</c> 才算兑现；<c>false</c> = <c>emulated</c> 可接受但必须记降级。</para>
     /// <para>**这是 requires 位 → 载体 caps 键的唯一翻译表**：别处再写一份映射即第二真值。</para>
@@ -220,6 +253,27 @@ public sealed class SurfaceCapabilityContract
             violations.Add(new SurfaceIssue("contract-requires-undeclared", profileName));
         }
 
+        // 槽名词表单源：profile 映射出现结构槽/叶子槽之外的键 ⇒ 声明与判据漂移（改名漏改即红）。
+        foreach (var slotName in profile.Materials.Keys.OrderBy(key => key, StringComparer.Ordinal))
+        {
+            if (!IsKnownSlot(slotName))
+            {
+                violations.Add(new SurfaceIssue(
+                    "contract-slot-vocabulary-drift", profileName + ":" + slotName));
+            }
+        }
+
+        // 同一槽只解析一次：结构槽循环与逐槽判定循环共用本缓存（旧实现把同批材质解析了两遍）。
+        var materials = new Dictionary<string, ResolvedMaterial?>(StringComparer.Ordinal);
+        ResolvedMaterial? MaterialOf(string slot)
+        {
+            if (materials.TryGetValue(slot, out var cached)) return cached;
+            var resolved = SurfaceResolver.ResolveProfileSlot(
+                program, context, profileName, carrierId, slot, channel);
+            materials[slot] = resolved;
+            return resolved;
+        }
+
         // requires 里没有任何结构槽可承接 ⇒ 声明了也无处兑现。
         var capacity = SurfaceDecoration.None;
         foreach (var slot in StructuralSlots) capacity |= slot.Capacity;
@@ -234,8 +288,7 @@ public sealed class SurfaceCapabilityContract
 
         foreach (var slot in StructuralSlots)
         {
-            var material = SurfaceResolver.ResolveProfileSlot(
-                program, context, profileName, carrierId, slot.Slot, channel);
+            var material = MaterialOf(slot.Slot);
             if (material is null)
             {
                 violations.Add(new SurfaceIssue("contract-slot-unmapped", slot.Slot));
@@ -331,8 +384,7 @@ public sealed class SurfaceCapabilityContract
 
         foreach (var slotName in profile.Materials.Keys.OrderBy(key => key, StringComparer.Ordinal))
         {
-            var material = SurfaceResolver.ResolveProfileSlot(
-                program, context, profileName, carrierId, slotName, channel);
+            var material = MaterialOf(slotName);
             if (material is null) continue;
 
             var declares = (material.Decoration & SurfaceDecoration.Backdrop) != 0;

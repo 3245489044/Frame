@@ -15,8 +15,8 @@ public sealed class ThreadingRuntimeOptions
     /// <summary>UI 交付唯一入口（宿主注入 WinForms 适配；null ⇒ 内联，便于无窗口自检）。</summary>
     public IThreadDispatcher? UiDispatcher { get; init; }
 
-    /// <summary>UI 线程 id（观测用；默认取当前线程，宿主应在 UI 线程创建运行时时装配）。</summary>
-    public int UiThreadId { get; init; } = ThreadContext.IsMainThread ? Environment.CurrentManagedThreadId : 0;
+    /// <summary>UI 线程 id（观测用；只读显式声明，未声明 = 0，不按「谁构造了本对象」回填）。</summary>
+    public int UiThreadId { get; init; } = ThreadContext.MainThreadId;
 
     public bool TraceEnabled { get; init; } = true;
 

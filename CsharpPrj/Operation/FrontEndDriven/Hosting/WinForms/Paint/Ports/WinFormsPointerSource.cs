@@ -386,10 +386,8 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         _inside = false;
         _stamp = Environment.TickCount64;
         // 离开客户区是结构性事件（权重 0↔峰值，所有镜面一起变）：必须立即通知，不受活动期节拍限制。
-        if (!SurfacePointerEmissionPolicy.Allows(Environment.TickCount64, CarrierActivityClock.IsActive, force: true))
-            return;
-        Interlocked.Increment(ref _notifyCount);
-        Changed?.Invoke();
+        // 与位移共用同一条发射闸（policy 的唯一调用点 + 同一次计数/通知），不另写一份同义收尾。
+        NotifyChanged(wasInside: true, force: true);
     }
 
     private Form? Current()

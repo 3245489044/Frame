@@ -53,14 +53,35 @@ public sealed record SurfaceCompositionCapability(
     public static readonly SurfaceCompositionCapability Unavailable =
         new(SurfaceCompositionMode.None, SurfaceAlphaMode.Ignore, false, false, false, "host-undeclared");
 
-    /// <summary>该宿主可达的玻璃上限。</summary>
-    public GlassTier MaxTier => Mode switch
-    {
-        SurfaceCompositionMode.EngineComposition => GlassTier.T4,
-        SurfaceCompositionMode.DirectComposition => GlassTier.T3,
-        SurfaceCompositionMode.LayeredWindow => GlassTier.T2,
-        SurfaceCompositionMode.WholeWindowDwm => GlassTier.T1,
-        SurfaceCompositionMode.None => SupportsOwnerDraw ? GlassTier.T0 : GlassTier.Unsupported,
-        _ => GlassTier.Unsupported,
-    };
+    /// <summary>
+    /// 该宿主可达的玻璃上限（**唯一推导**：通道 + 两个自述能力位共同决定，禁只读通道）。
+    /// <para>
+    /// <see cref="SupportsGpuComposition"/> 是 T4/T3 的前提：没有 GPU 合成面就不能走引擎合成或
+    /// DirectComposition 的逐元素合成，声明与能力互相矛盾时按「低者」兑现（不得自证为高 tier）。
+    /// <see cref="SupportsDesktopBackdrop"/> 是 T3 的前提：取不到桌面内容就没有逐像素桌面透明。
+    /// </para>
+    /// </summary>
+    public GlassTier MaxTier => TierOf(
+        Mode, SupportsGpuComposition, SupportsDesktopBackdrop, SupportsOwnerDraw);
+
+    /// <summary>可达档的唯一映射表（<see cref="MaxTier"/> 与诊断共用；别处再写一份 switch 即第二真值）。</summary>
+    /// <param name="mode">合成通道。</param>
+    /// <param name="supportsGpuComposition">是否存在 GPU 合成面。</param>
+    /// <param name="supportsDesktopBackdrop">是否能取到桌面/窗口后方内容。</param>
+    /// <param name="supportsOwnerDraw">是否允许载体自绘。</param>
+    public static GlassTier TierOf(
+        SurfaceCompositionMode mode,
+        bool supportsGpuComposition,
+        bool supportsDesktopBackdrop,
+        bool supportsOwnerDraw)
+        => mode switch
+        {
+            SurfaceCompositionMode.EngineComposition => supportsGpuComposition ? GlassTier.T4 : GlassTier.T2,
+            SurfaceCompositionMode.DirectComposition =>
+                supportsGpuComposition && supportsDesktopBackdrop ? GlassTier.T3 : GlassTier.T2,
+            SurfaceCompositionMode.LayeredWindow => GlassTier.T2,
+            SurfaceCompositionMode.WholeWindowDwm => GlassTier.T1,
+            SurfaceCompositionMode.None => supportsOwnerDraw ? GlassTier.T0 : GlassTier.Unsupported,
+            _ => GlassTier.Unsupported,
+        };
 }

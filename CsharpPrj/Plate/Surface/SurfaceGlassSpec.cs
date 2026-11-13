@@ -293,16 +293,15 @@ public sealed record SurfaceGlassSpec(
             new("backdrop.kind", source.Kind.ToString(), source.MaxTier),
         };
         if (budget is not null) limits.Add(new("budget.quality", budget.Quality.ToString(), budget.MaxTier));
-        limits.Add(new("declared.tier", declared.ToString(), declared));
 
+        // 宿主可达 = 合成 / 背景源 / 预算三键取最小；声明上限随后追加，但不参与本 min（它是另一类事实）。
         var max = limits[0].MaxTier;
-        foreach (var limit in limits)
+        for (var i = 1; i < limits.Count; i++)
         {
-            // 声明上限不参与「宿主可达」，故只对前三个键取最小。
-            if (string.Equals(limit.Key, "declared.tier", StringComparison.Ordinal)) continue;
-            if (limit.MaxTier < max) max = limit.MaxTier;
+            if (limits[i].MaxTier < max) max = limits[i].MaxTier;
         }
 
+        limits.Add(new("declared.tier", declared.ToString(), declared));
         return new SurfaceGlassReach(max, limits);
     }
 

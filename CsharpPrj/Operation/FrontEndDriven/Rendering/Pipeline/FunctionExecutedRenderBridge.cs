@@ -95,8 +95,19 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         // 若此处再触发 ExecuteRenderStage(scope)，与 LoadAndRender 的渲染在毫秒级窗口内叠加，
         // 形成同 scope 双渲染（既有故障：Side 加载后全量快照重复收集与重放）。
         // 阶段2.2：裁决改读函数副作用元数据（RenderingAffinity），替代 StartsWith("LoadConfig") 前缀黑魔法。
-        var payload = evt.Payload as FunctionExecutedPayload;
-        var affinity = payload?.RenderingAffinity ?? RenderingAffinity.None;
+        // 载荷缺失 = 发布方违约（无亲和度声明来源），不再是「按 None 静默处理」：
+        //   · 全仓唯一发布点 EventPlatform.InvokeFunctionAsync → PlatformEvent.FunctionDone 恒带载荷，
+        //     故本判定对既有调用方零行为变化；
+        //   · 抛错经 EventBus 的 handlerError → EventPlatform_handler_error 落日志（显式失败，
+        //     不中断其它订阅者、不崩进程），也不存在第二条「不重渲染」出口。
+        if (evt.Payload is not FunctionExecutedPayload payload)
+        {
+            throw new InvalidOperationException(
+                "function.Executed 事件缺少 FunctionExecutedPayload（亲和度无声明来源，禁止兜底 None）：source="
+                + (evt.Source ?? "(null)") + ", scope=" + evt.Scope);
+        }
+
+        var affinity = payload.RenderingAffinity;
 
         // 声明式判据（唯一实现、唯一判定点）：None/SelfRendered 在这里就被拒绝，
         // 既不进节流窗口、也不进待办集、更不产生 RenderRequestQueue 入队。
@@ -104,7 +115,7 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         var decision = FunctionRerenderCriterion.Evaluate(affinity);
         if (!decision.ShouldRerender)
         {
-            EmitDeclined(evt.Scope, payload?.FunctionName, evt.Source, affinity, decision.ReasonCode);
+            EmitDeclined(evt.Scope, payload.FunctionName, evt.Source, affinity, decision.ReasonCode);
             return Task.CompletedTask;
         }
 

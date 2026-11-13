@@ -48,7 +48,7 @@ public readonly record struct SurfaceComposeNecessity(bool MustCompose, SurfaceC
 /// 改写镜面权重（<see cref="SurfaceComposeCause.Medium"/> 也会变），如果不先归因，指针计数会恒为 0。</para>
 /// <para>② 必须独立于 ③：指针「离开某张卡的命中区」时位移可能不足阈值（或仍命中另一张卡），
 /// 但那张卡的像素必须回到无光斑状态；只看「移动且仍命中」会漏掉这条，光斑会冻在卡上。</para>
-</summary>
+/// </summary>
 public static class SurfaceComposeNecessityCriterion
 {
     /// <summary>

@@ -292,8 +292,9 @@ internal static class SurfaceWindowBackdropSource
                 var hdc = graphics.GetHdc();
                 try
                 {
-                    // ① 页背景：只铺窗体自身的客户区（不含子控件）——内容层随后按 z 序叠加。
-                    SendMessage(form.Handle, WM_PRINT, hdc, (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND));
+                    // ① 页背景只写一次：底色已由 graphics.Clear 铺好，WM_PRINT 只画客户区
+                    // （旧实现再带 PRF_ERASEBKGND 会把同一片像素擦第二遍）。
+                    SendMessage(form.Handle, WM_PRINT, hdc, (IntPtr)PRF_CLIENT);
                     // ② 内容层：排除玻璃卡自身、保留其子内容（自采样防护的唯一处）。
                     PaintChildren(hdc, form, form, new Rectangle(Point.Empty, size), ref pass);
                 }

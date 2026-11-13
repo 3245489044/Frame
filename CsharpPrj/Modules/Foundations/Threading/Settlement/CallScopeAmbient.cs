@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// 本轮调用作用域的 **ambient 通道**（唯一入口）——深层执行端（网关 / 工具执行）经此取租约，

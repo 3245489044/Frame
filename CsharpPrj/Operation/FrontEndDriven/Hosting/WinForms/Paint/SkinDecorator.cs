@@ -356,6 +356,8 @@ public static class SkinDecorator
         SurfaceAmbient.Reset();
         // 关肤后属性通道归还声明侧：清空接管标记，否则声明颜色会被永久剥离（E2 豁免失效）。
         PropertyOwned.Clear();
+        // 接管标记被清 ⇒ 已装配事实不再成立：幂等键必须一并作废，否则重新开肤时「键相同」会让属性面停在未着色态。
+        Attached.Clear();
         // 先快照：Detach 会从 States 中移除条目，直接枚举会破坏表。
         var attached = new List<Control>();
         foreach (var pair in States) attached.Add(pair.Key);

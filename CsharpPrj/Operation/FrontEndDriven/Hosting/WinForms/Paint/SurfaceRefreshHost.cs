@@ -551,7 +551,7 @@ internal sealed class SurfaceRefreshHost
         return new ProbeSnapshotScope(previous);
     }
 
-    /// <summary>快照查找三态（E-3）：禁止用 <c>?? Empty</c> 把「无宿主」与「未产出」压平。</summary>
+    /// <summary>快照查找四态（E-3）：禁止用 <c>?? Empty</c> 把「无宿主」「未产出」压平。</summary>
     internal enum SurfaceSnapshotKind
     {
         /// <summary>没有窗口宿主（未 Ensure/已释放）。</summary>
@@ -567,7 +567,7 @@ internal sealed class SurfaceRefreshHost
         Probe,
     }
 
-    /// <summary>快照查找结果（三态 + 值）。</summary>
+    /// <summary>快照查找结果（四态 + 值）。</summary>
     internal readonly record struct SurfaceSnapshotLookup(SurfaceSnapshotKind Kind, SurfaceFrameSnapshot? Snapshot);
 
     /// <summary>

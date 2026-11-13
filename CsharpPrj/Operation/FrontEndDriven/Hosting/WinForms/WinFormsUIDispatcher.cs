@@ -4,6 +4,7 @@ using System;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Shared.Utils;
+using FrontEndDriven.Utils;
 using TConfig.Abstractions;
 
 namespace FrontEndDriven.Services;
@@ -91,9 +92,9 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
         if (!HostAcceptsDispatch()) return;
 
         // 统一封送核心（UiDispatcherCore，与 UiThreadHelper.DispatchIfNeeded 同一权威，消除缺陷漂移）：
-        // 不再使用 _pumpControl.Invoke（同步阻塞死锁），改用 BeginInvoke + TCS + 5s 超时；保持同步返回语义，
-        // 避免 UI 线程被阻塞时挂起调用线程。委托异常由核心原样回抛（InvalidOperationException 包装由调用方/适配层承担）。
-        UiDispatcherCore.DispatchIfNeeded(_pumpControl, action);
+        // 有界：上界 = WriteBackMarshalBound（10s，唯一来源见 UiThreadHelper）；放弃 ⇒ 抛 TimeoutException（显式失败，
+        // 不再无限期挂住调用线程）；委托异常由核心原样回抛（InvalidOperationException 包装由调用方/适配层承担）。
+        UiThreadHelper.DispatchIfNeeded(_pumpControl, action);
     }
 
     public async Task InvokeAsync(Func<Task> asyncFunc)

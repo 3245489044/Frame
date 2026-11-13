@@ -2,7 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// **调用结算登记面**（进程内、只读消费）—— 结算闸门之外的宿主侧数据面：

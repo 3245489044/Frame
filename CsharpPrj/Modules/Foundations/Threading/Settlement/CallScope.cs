@@ -5,7 +5,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// 一轮调用的**作用域实现**（唯一写者 = 结算闸门 <see cref="RunCallSettlementGate"/>）。

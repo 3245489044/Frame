@@ -4,12 +4,15 @@
 using System;
 using System.Collections;
 using System.Drawing;
+using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
+using ContractFramework.Runtime;
 using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Protocol;
 using FrontEndDriven.Utils;
 using FrontEndDriven.WinForms.Paint;
+using Modules.Threading;
 using WinFormsValueContract;
 
 namespace FrontEndDriven.WinForms.Adapter
@@ -123,7 +126,8 @@ namespace FrontEndDriven.WinForms.Adapter
             {
                 if (tabControl.InvokeRequired)
                 {
-                    UiThreadHelper.ExecuteOnUiThread(tabControl, () => AddTabPage(tabControl, tabPage));
+                    if (!AttachOnUiThread(tabControl, tabPage, "AddTabPage", () => AddTabPage(tabControl, tabPage)))
+                        return false;
                 }
                 else
                 {
@@ -144,13 +148,47 @@ namespace FrontEndDriven.WinForms.Adapter
 
             if (parentCtrl.InvokeRequired)
             {
-                UiThreadHelper.ExecuteOnUiThread(parentCtrl, () => parentCtrl.Controls.Add(childCtrl));
+                if (!AttachOnUiThread(parentCtrl, childCtrl, "Controls.Add", () => parentCtrl.Controls.Add(childCtrl)))
+                    return false;
             }
             else
             {
                 parentCtrl.Controls.Add(childCtrl);
             }
             return true;
+        }
+
+        /// <summary>
+        /// 跨线程结构写入：放弃等待 ⇒ 返回 false 并落一条可归因失败事实。
+        /// <para>放弃 ≠ 未执行：委托仍在 UI 队列，可能迟到挂载。child 对象本身仍有效（可安全 Dispose 或重试），
+        /// 但调用方不得据此推断 parent 已包含 child，也不得继续按「已挂载」在其下写子树。</para>
+        /// </summary>
+        private static bool AttachOnUiThread(Control parent, Control child, string operation, Action write)
+        {
+            var result = UiThreadHelper.DispatchStructureWrite(parent, write);
+            switch (result.Outcome)
+            {
+                case TimeoutOutcome.Completed:
+                    return true;
+
+                case TimeoutOutcome.Abandoned:
+                    JudgmentHub.Publish(JudgmentFact.Fail(
+                        "ui",
+                        "structure-write:" + operation,
+                        "structure-write-abandoned",
+                        $"{operation} 超过结构写入上界 {UiThreadHelper.StructureWriteMarshalGiveUpMs}ms 未完成：放弃等待"
+                        + $"（委托可能仍在 UI 队列并迟到挂载，该子树不得视为已挂载） — parent={parent.Name}, child={child.Name}",
+                        JudgmentCounts.Of(
+                            ("giveUpAfterMs", UiThreadHelper.StructureWriteMarshalGiveUpMs),
+                            ("elapsedMs", (int)Math.Min(int.MaxValue, (long)result.Elapsed.TotalMilliseconds)))));
+                    return false;
+
+                default:
+                    // 委托异常/取消：维持「挂载失败沿调用链上抛」的既有语义。
+                    ExceptionDispatchInfo.Capture(
+                        result.Error ?? new TimeoutException($"[structure-write] {result.Outcome}")).Throw();
+                    return false;
+            }
         }
 
         /// <summary>把 TabPage 确定性加入 TabControl.TabPages 集合（幂等：已存在则跳过）。</summary>

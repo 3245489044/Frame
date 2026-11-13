@@ -2,9 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Modules.Threading;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// 调用取消原因（**受控词表**）——决定租约取消后的归属，而不是只留一个「已取消」。

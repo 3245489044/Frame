@@ -1404,7 +1404,7 @@
       "category": "FrontEndDriven.Perf"
     },
     "capability_dropped": {
-      "template": "[控件创建] 能力被丢弃（控件仍创建，能力未生效）— entity={entity}, reason={reason}, controlType={controlType}",
+      "template": "[控件创建] 能力被丢弃（控件仍创建，能力未生效）— entity={entity}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Host"
     },
@@ -1489,12 +1489,12 @@
       "category": "FrontEndDriven.State"
     },
     "EcsStateAccessor_SetValue_coalesced": {
-      "template": "[状态访问] 值写入合并（丢弃中间值）— controlName={controlName}, droppedValue={droppedValue}, version={version}, latestVersion={latestVersion}, pendingWriteCount={pendingWriteCount}",
+      "template": "[状态访问] 值写入合并（丢弃中间值）— controlName={controlName}, droppedValue={droppedValue}, version={version}, latestVersion={latestVersion}",
       "level": "Debug",
       "category": "FrontEndDriven.State"
     },
     "EcsStateAccessor_SetValue_no_control": {
-      "template": "[状态访问] 目标控件不存在，写入跳过 — controlName={controlName}, value={value}, entityId={entityId}",
+      "template": "[状态访问] 目标控件不存在，写入跳过 — controlName={controlName}, value={value}, entityId={entityId}, errorKind={errorKind}",
       "level": "Warning",
       "category": "FrontEndDriven.State"
     },
@@ -1504,7 +1504,7 @@
       "category": "FrontEndDriven.Host"
     },
     "FontFallback": {
-      "template": "[字体] 声明字体不可用，已回退 — declared={declared}, used={used}, reason={reason}",
+      "template": "[字体] 声明字体不可用，已回退 — declared={declared}, used={used}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
@@ -1644,7 +1644,7 @@
       "category": "FrontEndDriven.Interaction"
     },
     "ui.activity_clock.stop": {
-      "template": "[UI] 活动时钟停止 — source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}, activeSources={activeSources}, cleared={cleared}",
+      "template": "[UI] 活动时钟停止 — source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Interaction"
     },

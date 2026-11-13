@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using Modules.Threading;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// 调用租约实现（**在飞调用实体**）——令牌 = 轮令牌 ∪ 调用方令牌；终态由调用方报告、由结算闸门消费。

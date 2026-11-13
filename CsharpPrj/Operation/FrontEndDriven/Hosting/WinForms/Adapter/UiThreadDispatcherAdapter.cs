@@ -7,6 +7,10 @@ using TConfig.Abstractions;
 
 namespace FrontEndDriven.WinForms.Adapter;
 
+/// <summary>
+/// <see cref="IUiThreadDispatcher"/> 的宿主适配：同步封送统一走 <see cref="UiThreadHelper"/> 的写回上界（10s）。
+/// <para>放弃 ⇒ 抛 <see cref="TimeoutException"/>（不再沿用 UiDispatcherCore 的无界重载，避免 UI 失活时调用线程永挂）。</para>
+/// </summary>
 public sealed class UiThreadDispatcherAdapter : IUiThreadDispatcher
 {
     public TResult DispatchIfNeeded<TResult>(object target, Func<TResult> func)

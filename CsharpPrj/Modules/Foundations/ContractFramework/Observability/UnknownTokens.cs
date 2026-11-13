@@ -22,7 +22,7 @@ namespace ContractFramework.Observability;
 /// <para>
 /// 绑定是**惰性**的：登记时只记住「产品程序集从哪来」，不解析、不抛；解析在首次取值时发生，
 /// 失败一律以 <see cref="UnknownTokensException"/> 携带受控码 + 资源名 + 键归因（禁兜底成空）。
-/// 因此模块初始化期登记失败不会发生，也不会把故障放大成 CLR 级类型初始化错误。
+/// 因此登记本身不会失败，也不会把故障放大成 CLR 级类型初始化错误（登记点须在组合根，禁 [ModuleInitializer]）。
 /// </para>
 /// </summary>
 public static class UnknownTokens
@@ -42,7 +42,7 @@ public static class UnknownTokens
     private static readonly object Gate = new();
 
     private static Func<Assembly?>? _productProvider;
-    private static Assembly? _productAssembly;
+    private static Assembly? _resolvedProduct;
     private static Model? _model;
     private static UnknownTokensResolution? _resolution;
     private static bool _replacedAfterResolve;
@@ -91,8 +91,8 @@ public static class UnknownTokens
     }
 
     /// <summary>
-    /// 登记产品覆盖声明所在程序集（**惰性**：只登记来源，不解析；可在模块初始化期安全调用）。
-    /// 若登记发生在已解析之后，下次取值会重建解析并把
+    /// 登记产品覆盖声明所在程序集（**惰性**：只登记来源，不解析、不抛；须在组合根调用，禁 [ModuleInitializer]）。
+    /// 同程序集重复登记幂等；若登记的新程序集与已生效的不同，下次取值会重建解析并把
     /// <see cref="UnknownTokensResolution.ReplacedAfterResolve"/> 置为 true（可判定的补绑，而非静默沿用缺省）。
     /// </summary>
     /// <param name="provider">产品程序集来源（可为 null ⇒ 视作无产品声明）。</param>
@@ -104,6 +104,12 @@ public static class UnknownTokens
         {
             if (_model is not null)
             {
+                if (ReferenceEquals(_resolvedProduct, provider()))
+                {
+                    _productProvider = provider;
+                    return;
+                }
+
                 _replacedAfterResolve = true;
                 _model = null;
                 _resolution = null;
@@ -158,7 +164,7 @@ public static class UnknownTokens
                 FrameworkDefaultSuffix);
 
         var merged = ParseDeclaration(
-            Read(frameworkName, typeof(UnknownTokens).Assembly),
+            Read(frameworkName, typeof(UnknownTokens).Assembly, UnknownTokensErrorCodes.FrameworkDefaultMissing),
             frameworkName,
             UnknownTokensErrorCodes.FrameworkDefaultInvalid);
 
@@ -169,12 +175,16 @@ public static class UnknownTokens
             productName = name;
             merged = Merge(
                 merged,
-                ParseDeclaration(Read(name, product), name, UnknownTokensErrorCodes.ProductOverrideInvalid));
+                ParseDeclaration(
+                    Read(name, product, UnknownTokensErrorCodes.ProductOverrideInvalid),
+                    name,
+                    UnknownTokensErrorCodes.ProductOverrideInvalid));
         }
 
         var source = productName ?? frameworkName;
         Validate(merged, source);
 
+        _resolvedProduct = product;
         _model = merged;
         _resolution = new UnknownTokensResolution(
             frameworkName,
@@ -186,16 +196,7 @@ public static class UnknownTokens
         return merged;
     }
 
-    private static Assembly? ProductAssemblyLocked()
-    {
-        if (_productProvider is null)
-        {
-            return null;
-        }
-
-        _productAssembly = _productProvider();
-        return _productAssembly;
-    }
+    private static Assembly? ProductAssemblyLocked() => _productProvider?.Invoke();
 
     private static void Validate(Model model, string source)
     {
@@ -266,6 +267,14 @@ public static class UnknownTokens
 
         using (doc)
         {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new UnknownTokensException(
+                    invalidCode,
+                    $"占位词单源根节点不是对象（来源 {source}）",
+                    source);
+            }
+
             var tokens = new Dictionary<string, string>(StringComparer.Ordinal);
             if (doc.RootElement.TryGetProperty("tokens", out var tokenElement) && tokenElement.ValueKind == JsonValueKind.Object)
             {
@@ -322,11 +331,11 @@ public static class UnknownTokens
         => assembly.GetManifestResourceNames()
             .FirstOrDefault(name => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
 
-    private static string Read(string resourceName, Assembly assembly)
+    private static string Read(string resourceName, Assembly assembly, string missingCode)
     {
         using var stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new UnknownTokensException(
-                UnknownTokensErrorCodes.FrameworkDefaultMissing,
+                missingCode,
                 $"无法打开嵌入资源 {resourceName}（占位词单源不可读）",
                 resourceName);
         using var reader = new StreamReader(stream);

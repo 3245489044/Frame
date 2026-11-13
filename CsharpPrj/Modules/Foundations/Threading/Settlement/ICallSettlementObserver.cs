@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// 结算完成**告知端口**（宿主终态语义的唯一接缝）——框架只回答「这些轮的调用已结算（含被抛弃者）」，

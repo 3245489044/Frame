@@ -3,22 +3,14 @@
   <PropertyGroup Label="ModuleRule">
     <ModuleRule_Title>通用并发策略内核</ModuleRule_Title>
     <ModuleRule_Layer>1</ModuleRule_Layer>
-    <ModuleRule_Description>并发复杂度评估 / 拆分规划 / 成本门禁 / 组键派生 / 成本记账 / 在飞调用结算闸门的唯一内核：零上层引用（BCL + 同层 Modules.Threading）、零 Share/Operation/Agent 依赖；价格 / 容量 / 成本账一律经端口反转由宿主注入。</ModuleRule_Description>
-    <ModuleRule_Keywords>并发;复杂度;拆分;成本门禁;组键;成本记账;在飞结算;端口</ModuleRule_Keywords>
+    <ModuleRule_Description>并发复杂度评估 / 拆分规划 / 成本门禁 / 组键派生 / 成本记账的唯一内核：零投影引用、零 Frame 依赖（BCL only）；价格 / 容量 / 成本账一律经端口反转由宿主注入。</ModuleRule_Description>
+    <ModuleRule_Keywords>并发;复杂度;拆分;成本门禁;组键;成本记账;端口</ModuleRule_Keywords>
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
-    <ModuleRule_Rule Include="内核只依赖 BCL 与同层 Modules.Threading（其自身零外部依赖）；不得 using Share.* / Operation.* / Agent.*（宿主能力一律端口反转）" />
+    <ModuleRule_Rule Include="内核只依赖 BCL；不得 using Share.* / Operation.* / Agent.*（宿主能力一律端口反转）" />
     <ModuleRule_Rule Include="配置只读不可变快照 ConcurrencyOptions；禁读进程静态全局" />
     <ModuleRule_Rule Include="Unknown ≠ 0：缺价/缺用量记 Unknown，禁以 0 冒充" />
-    <ModuleRule_Rule Include="结算闸门的排空窗口/取消原因/告知端口一律由宿主给出；框架不设缺省值、不认识产品终态" />
-  </ItemGroup>
-
-  <ItemGroup Label="ConcurrencyReferences">
-    <!-- 在飞调用结算闸门复用同层 Threading 的进程句柄/推进证据受控词（AsyncEvidenceKind / IProcessHandle）：
-         避免在并发内核里再造第二份证据词表（SingleImplementation）；Threading 为 L1、零 ProjectReference、BCL-only，
-         依赖方向 L1→L1，不引入任何上层（Share/Operation/Agent）。 -->
-    <ProjectReference Include="$(Proj_Threading)" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -29,7 +21,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-    <Description>通用并发策略内核 — 复杂度 / 拆分 / 成本门禁 / 组键 / 成本记账 / 在飞调用结算闸门（BCL + 同层 Modules.Threading，端口反转）</Description>
+    <Description>通用并发策略内核 — 复杂度 / 拆分 / 成本门禁 / 组键 / 成本记账（BCL-only，端口反转）</Description>
   </PropertyGroup>
 
 </Project>

@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Modules.Concurrency.Settlement;
+namespace Modules.Threading.Settlement;
 
 /// <summary>
 /// **在飞调用结算闸门**（宿主运行边界的通用机制）——把「轮结算 = 先结算在飞调用，再结算宿主容器」

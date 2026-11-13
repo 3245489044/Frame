@@ -280,20 +280,71 @@ public sealed class VegetationSection : IWorldSection
         new(groundMinCm, groundMaxCm + _maxTreeTopAboveGroundCm);
 
     /// <summary>
-    /// 流式候选带不并入树冠高度：高度带是单个闭区间，一旦上界抬到树冠，
-    /// 地面与树冠之间的空气块也会被当成内容块，按距离排序会占满可见配额，地表永远画不出来。
-    /// 树干/树叶仍由体素生成写入；只有“高于地表”的候选优先级让给地表。
+    /// 单闭区间表达不了「树只长在部分列」的稀疏性：抬上界必然把地面与树冠之间的空气算成内容。
+    /// 候选域一律走带 footprint 的集合重载。
     /// </summary>
     public HeightSpan HeightSpanFor(
         int minX, int minZ, int maxX, int maxZ,
         int groundMinCm, int groundMaxCm, int seaLevelCm) =>
         HeightSpan.Empty;
 
-    /// <summary>树冠不并入候选段：理由同上（地表配额优先），且树冠与地表壳在 Y 上相连，分段也无法把它隔离。</summary>
+    /// <summary>
+    /// 只在 footprint 内确实有树时才抬升上界（稀疏内容，见 <see cref="IWorldSection.HeightSpanSetFor"/> 约定）。
+    /// <para>树干给出 [footprint 最低地面+1, 树干顶]；树冠按树心到 footprint 的最近水平距离折算该格的垂直半高，
+    /// 因此地表与树冠之间的空气不进候选，不会抢走地表配额。</para>
+    /// </summary>
     public HeightSpanSet HeightSpanSetFor(
         int minX, int minZ, int maxX, int maxZ,
-        int groundMinCm, int groundMaxCm, int seaLevelCm) =>
-        HeightSpanSet.Empty;
+        int groundMinCm, int groundMaxCm, int seaLevelCm)
+    {
+        var set = HeightSpanSet.Empty;
+        int radius = _vegetation.MaxCanopyRadiusCm;
+        int cell = _vegetation.CellSizeCm;
+        int cellX0 = FloorDiv(minX - radius, cell);
+        int cellX1 = FloorDiv(maxX + radius, cell);
+        int cellZ0 = FloorDiv(minZ - radius, cell);
+        int cellZ1 = FloorDiv(maxZ + radius, cell);
+        // Apply 的写入上界是「该列地面 + MaxTreeTop」；footprint 内不会更高，据此夹掉不可能有内容的块。
+        int lowLimit = groundMinCm + 1;
+        int highLimit = groundMaxCm + _maxTreeTopAboveGroundCm;
+
+        for (int cellZ = cellZ0; cellZ <= cellZ1; cellZ++)
+        for (int cellX = cellX0; cellX <= cellX1; cellX++)
+        {
+            if (!_vegetation.TryGetTree(cellX, cellZ, out var tree))
+                continue;
+
+            int dx = AxisDistance(tree.CenterX, minX, maxX);
+            int dz = AxisDistance(tree.CenterZ, minZ, maxZ);
+            int distanceSq = dx * dx + dz * dz;
+
+            // 树干逐列都从该列地面+1 起（见 VegetationField.Rasterize），下界取 footprint 最低地面即可覆盖。
+            if (distanceSq <= tree.TrunkRadiusCm * tree.TrunkRadiusCm)
+                set.Add(lowLimit, Math.Min(tree.TrunkTopY, highLimit));
+
+            if (tree.CanopyRadiusCm <= 0 || distanceSq > tree.CanopyRadiusCm * tree.CanopyRadiusCm)
+                continue;
+
+            double inside = 1.0 - distanceSq / (double)(tree.CanopyRadiusCm * tree.CanopyRadiusCm);
+            int half = (int)(tree.VerticalRadiusCm * Math.Sqrt(inside));
+            set.Add(
+                Math.Max(tree.CanopyCenterY - half, lowLimit),
+                Math.Min(tree.CanopyCenterY + half, highLimit));
+        }
+
+        return set;
+    }
+
+    private static int AxisDistance(int value, int min, int max) =>
+        value < min ? min - value : value > max ? value - max : 0;
+
+    private static int FloorDiv(int value, int divisor)
+    {
+        int quotient = value / divisor;
+        if (value % divisor != 0 && (value < 0) != (divisor < 0))
+            quotient--;
+        return quotient;
+    }
 
     public bool Apply(in WorldSectionInput input, out WorldVoxel output)
     {

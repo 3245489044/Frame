@@ -1,0 +1,8 @@
+{
+  "schema": "style-fact-diff-baseline-v1",
+  "note": "B0 差异账棘轮：只降不升。降条目须与本批同一改动下调本文件；新增条目一律判红。",
+  "facts": [
+    "page.background",
+    "radius.control"
+  ]
+}

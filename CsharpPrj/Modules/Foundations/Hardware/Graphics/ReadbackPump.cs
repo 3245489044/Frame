@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Modules.Hardware.Graphics;
+
+/// <summary>
+/// 异步 GPU→CPU 回读状态机（载体中立）：五态、槽环、满态自排空、有界自旋与超时归因。
+/// <para>提交阶段只经 <see cref="IReadbackBackend{TSource}.CopyToSlot"/> 发一次拷贝；读取阶段默认
+/// <c>DoNotWait</c>，拿不到就跳过本帧。需要「同一调用内提交并取回」的场景可传入有界 <paramref name="waitMs"/>：
+/// 只自旋等这一帧的拷贝完成（上限毫秒），不会无限期阻塞调用线程。</para>
+/// <para>满态由本类先自行排空（丢队首最旧帧）再重试提交：排空边与拒绝边必须同一 owner，
+/// 否则满态成为吸收态。丢帧是安全的——只有该帧已成功读取，它的 staging 槽才会被复用。</para>
+/// <para>返回的像素为行主序、自上而下；通道序与位深由后端保证，本类只做行拷贝。</para>
+/// </summary>
+public sealed class AsyncReadbackPump<TSource> : IDisposable
+{
+    private readonly record struct PendingFrame(int Slot, long SubmittedTimestamp, long SubmittedTicks);
+
+    private readonly IReadbackBackend<TSource> _backend;
+    private readonly Queue<PendingFrame> _pending = new();
+    private readonly int _width;
+    private readonly int _height;
+    private readonly int _capacity;
+    private int _nextSlot;
+    private bool _isDisposed;
+
+    public AsyncReadbackPump(IReadbackBackend<TSource> backend, int capacity, int width, int height)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        if (capacity < 2)
+            throw new ArgumentOutOfRangeException(nameof(capacity), "异步回读至少需要 2 个槽位（双缓冲）");
+        if (width <= 0 || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "回读尺寸必须为正");
+
+        _backend = backend;
+        _capacity = capacity;
+        _width = width;
+        _height = height;
+    }
+
+    /// <summary>正在等待读取的帧数。</summary>
+    public int PendingCount => _pending.Count;
+
+    /// <summary>staging 槽位数（诊断：待读帧数达到它时提交直接拒绝）。</summary>
+    public int Capacity => _capacity;
+
+    /// <summary>本帧是否攒下了一帧延迟（超过容量说明 GPU 跟不上，调用方应降频）。</summary>
+    public bool IsBacklogged => _pending.Count >= _capacity;
+
+    /// <summary>诊断：累计提交被拒拍数（满态且排空也没能腾出槽位）。</summary>
+    public long FullRejections { get; private set; }
+
+    /// <summary>诊断：当前连续被拒拍数（成功提交即归零）。</summary>
+    public int ConsecutiveFullBeats { get; private set; }
+
+    /// <summary>
+    /// 诊断：历史最长连续被拒拍数。
+    /// <para>它才是「队列自锁」的可观测答案：排空边在本类内部，能腾出槽位就不算卡住；
+    /// 只有排空也失败、提交被连续拒绝时才增长。</para>
+    /// </summary>
+    public int MaxConsecutiveFullBeats { get; private set; }
+
+    /// <summary>诊断：满态时由本类主动丢弃的最旧帧数。</summary>
+    public long DrainedFrames { get; private set; }
+
+    /// <summary>诊断：累计 Map 尝试次数。</summary>
+    public long MapAttempts { get; private set; }
+
+    /// <summary>诊断：Map 返回「尚未完成」的累计次数。</summary>
+    public long NotReadyAttempts { get; private set; }
+
+    /// <summary>诊断：最近一次读取调用的 Map 次数（自旋了几轮）。</summary>
+    public int LastReadAttempts { get; private set; }
+
+    /// <summary>诊断：最近一次读取调用实际耗时（毫秒）；与等待预算对比可看出自旋是否超时。</summary>
+    public double LastReadSpinMs { get; private set; }
+
+    /// <summary>
+    /// 诊断：进入最近一次读取时，被读那一帧「提交 → 本次查看」已经过去的毫秒数。
+    /// <para>它把「提交到可用」拆成两段：这段是两次调用之间的空档（调度），
+    /// <see cref="LastReadSpinMs"/> 是本次调用内的等待（GPU 在飞行中）。</para>
+    /// </summary>
+    public double LastPendingAgeAtEntryMs { get; private set; }
+
+    /// <summary>诊断：最近一次「提交 → 读取成功」的实测延迟（毫秒）。</summary>
+    public double LastAvailableDelayMs { get; private set; }
+
+    /// <summary>
+    /// 提交一次回读（仅拷贝到 staging，不阻塞）。
+    /// <para>返回 <see cref="ReadbackStatus.Ready"/> 表示已入队；<see cref="ReadbackStatus.Full"/>
+    /// 表示满态下连排空都没能腾出槽位（排空失败才拒绝）；<see cref="ReadbackStatus.DeviceLost"/>
+    /// 表示排空时 Map 报设备级致命，必须向上冒泡。</para>
+    /// </summary>
+    public ReadbackStatus Submit(TSource source, long submittedTimestamp)
+    {
+        if (_pending.Count >= _capacity)
+        {
+            var drain = DrainOldestFrame();
+            if (drain == ReadbackStatus.DeviceLost) return ReadbackStatus.DeviceLost;
+
+            // 排空后仍满 ⇒ 队首确实读不出来（GPU 未完成），这一拍才是真拒绝。
+            if (_pending.Count >= _capacity)
+            {
+                FullRejections++;
+                ConsecutiveFullBeats++;
+                if (ConsecutiveFullBeats > MaxConsecutiveFullBeats)
+                    MaxConsecutiveFullBeats = ConsecutiveFullBeats;
+                return ReadbackStatus.Full;
+            }
+        }
+
+        var slot = _nextSlot;
+        _nextSlot = (_nextSlot + 1) % _capacity;
+
+        _backend.CopyToSlot(slot, source);
+        _pending.Enqueue(new PendingFrame(slot, submittedTimestamp, Stopwatch.GetTimestamp()));
+        ConsecutiveFullBeats = 0;
+        return ReadbackStatus.Ready;
+    }
+
+    /// <summary>
+    /// 尝试读取最早提交的一帧。Map 使用 DoNotWait：GPU 未完成返回 <see cref="ReadbackStatus.NotReady"/>，
+    /// 不阻塞调用线程；设备移除/重置返回 <see cref="ReadbackStatus.DeviceLost"/>；子资源不可用返回
+    /// <see cref="ReadbackStatus.Invalid"/>。
+    /// <para><paramref name="waitMs"/> &gt; 0 时在截止时间内反复 DoNotWait 自旋；超时仍按 NotReady 返回。
+    /// 未声明预算（<paramref name="waitMs"/> ≤ 0）时按尝试数封顶：否则几十次 DoNotWait 只要几十微秒，
+    /// 会把「按延迟预算等待」截断成常量空转。</para>
+    /// </summary>
+    public ReadbackStatus TryRead(out byte[]? rgba, out long submittedTimestamp, int waitMs = 0)
+    {
+        rgba = null;
+        submittedTimestamp = 0;
+
+        if (_isDisposed || _pending.Count == 0)
+            return ReadbackStatus.NotReady;
+
+        var frame = _pending.Peek();
+        // 截止时间必须用高精度时钟：Environment.TickCount64 的粒度约 15.6ms，
+        // 拿它算 2ms 截止会随机「首轮就超时」或「空转十几毫秒」。
+        var entryTicks = Stopwatch.GetTimestamp();
+        // 「提交 → 本次查看」的空档：把总延迟拆成「两次调用之间的等待」与「本次调用内的自旋」两段。
+        LastPendingAgeAtEntryMs = (entryTicks - frame.SubmittedTicks) * 1000.0 / Stopwatch.Frequency;
+        LastReadAttempts = 0;
+        double SinceEntryMs() => (Stopwatch.GetTimestamp() - entryTicks) * 1000.0 / Stopwatch.Frequency;
+        var deadline = waitMs > 0
+            ? entryTicks + (long)(waitMs * (double)Stopwatch.Frequency / 1000.0)
+            : 0;
+
+        while (true)
+        {
+            MapAttempts++;
+            LastReadAttempts++;
+            var outcome = _backend.TryMapStart(frame.Slot, out var rows);
+            if (outcome.Kind == MapOutcomeKind.NotReady)
+            {
+                NotReadyAttempts++;
+                // 有界：未声明预算（waitMs ≤ 0）时本拍只试一次，由下一拍重试；
+                // 声明了预算就按时间界退出，绝不无限自旋、不 Sleep。
+                if (deadline == 0 || Stopwatch.GetTimestamp() >= deadline)
+                {
+                    LastReadSpinMs = SinceEntryMs();
+                    return ReadbackStatus.NotReady;
+                }
+                Thread.Yield(); // 有界让步：让 GPU/其他线程推进。
+                continue;
+            }
+
+            if (outcome.Kind == MapOutcomeKind.Failed)
+            {
+                LastReadSpinMs = SinceEntryMs();
+                _pending.Dequeue();
+                return outcome.DeviceLost ? ReadbackStatus.DeviceLost : ReadbackStatus.Invalid;
+            }
+
+            try
+            {
+                var rowBytes = _width * 4;
+                // Map 成功 ≠ 子资源可用：空指针或行距不足时读裸指针即原生 AV。
+                if (rows.DataPointer == IntPtr.Zero || rows.RowPitch < rowBytes)
+                {
+                    _pending.Dequeue(); // 丢弃不可用帧，避免队列被永久卡住。
+                    LastReadSpinMs = SinceEntryMs();
+                    return ReadbackStatus.Invalid;
+                }
+
+                var totalBytes = rowBytes * _height;
+                var buffer = new byte[totalBytes];
+                if (rows.RowPitch == rowBytes)
+                {
+                    // 行距连续：整块一次拷贝。
+                    Marshal.Copy(rows.DataPointer, buffer, 0, totalBytes);
+                }
+                else
+                {
+                    // 有行填充：按行块拷贝，绝不按 rowBytes 连续读（会跨行读坏）。
+                    for (var y = 0; y < _height; y++)
+                    {
+                        Marshal.Copy(
+                            IntPtr.Add(rows.DataPointer, y * rows.RowPitch),
+                            buffer,
+                            y * rowBytes,
+                            rowBytes);
+                    }
+                }
+
+                rgba = buffer;
+            }
+            finally
+            {
+                _backend.Unmap(frame.Slot);
+            }
+
+            _pending.Dequeue();
+            LastReadSpinMs = SinceEntryMs();
+            LastAvailableDelayMs =
+                (Stopwatch.GetTimestamp() - frame.SubmittedTicks) * 1000.0 / Stopwatch.Frequency;
+            submittedTimestamp = frame.SubmittedTimestamp;
+            return ReadbackStatus.Ready;
+        }
+    }
+
+    /// <summary>
+    /// 满态排空：丢掉最旧的一帧（不等待 GPU）。
+    /// <para>返回 <see cref="ReadbackStatus.Ready"/> 表示已腾出槽位；
+    /// <see cref="ReadbackStatus.NotReady"/> 表示队首还没完成，槽位不能复用；
+    /// <see cref="ReadbackStatus.DeviceLost"/> 必须向上冒泡（不能当满态吞掉）。</para>
+    /// </summary>
+    private ReadbackStatus DrainOldestFrame()
+    {
+        if (_pending.Count == 0) return ReadbackStatus.NotReady;
+
+        var status = TryRead(out _, out _, 0);
+        if (status == ReadbackStatus.Ready)
+        {
+            DrainedFrames++;
+            return ReadbackStatus.Ready;
+        }
+
+        // Invalid 已在 TryRead 内出队 ⇒ 等同于排空成功；继续重试提交。
+        if (status == ReadbackStatus.Invalid)
+        {
+            DrainedFrames++;
+            return ReadbackStatus.Ready;
+        }
+
+        return status;
+    }
+
+    public void Dispose()
+    {
+        if (_isDisposed) return;
+
+        _pending.Clear();
+        _isDisposed = true;
+    }
+}

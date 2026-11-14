@@ -93,6 +93,25 @@ public static class SkinDiagnostics
         Volatile.Write(ref _contract, contract);
     }
 
+    private static SurfaceCapabilityContract _propertyContract = SurfaceCapabilityContract.Empty;
+
+    /// <summary>
+    /// 同一装配期的**属性通道**能力契约（<see cref="SurfaceCapabilityContract.Evaluate"/> 只换写面通道的求值结果）。
+    /// <para>与 <see cref="Contract"/> 同表同判据，不共存一份结论：draw 契约归合成/选层，本份归属性面分类
+    /// （逐槽裁决 + 准入等级）。<see cref="SurfaceCapabilityContract.Violations"/> 在此**不是发布阻断**
+    /// ——属性通道本就兑现不了 chrome/ring（`property_shadow/property_specular = unsupported`），
+    /// 该清单正是「按属性类型可枚举的不支持理由」，不得据此把属性面判红。</para>
+    /// </summary>
+    public static SurfaceCapabilityContract PropertyContract => Volatile.Read(ref _propertyContract);
+
+    /// <summary>记录属性通道契约（唯一写入面；与 <see cref="RecordContract"/> 分槽，互不覆盖）。</summary>
+    /// <param name="contract">属性通道契约求值结果。</param>
+    public static void RecordPropertyContract(SurfaceCapabilityContract contract)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        Volatile.Write(ref _propertyContract, contract);
+    }
+
     /// <summary>空快照（未装配；禁伪造默认档）。</summary>
     public static SkinDiagnosticsSnapshot Empty() => new(
         false, string.Empty, string.Empty, string.Empty, 0, string.Empty, 0, 0,

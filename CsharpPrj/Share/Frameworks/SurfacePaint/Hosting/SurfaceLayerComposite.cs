@@ -72,6 +72,7 @@ public sealed class SurfaceLayerComposite : IDisposable
     private static int _fieldMode = ReadFieldMode();
 
     private readonly IBackdropField _field;
+    private readonly IBackdropFieldWriter? _writer;
     private readonly SurfaceBackdropField? _legacyCropSource;
     private readonly FieldMode _mode;
     private readonly SurfaceViewport _viewport;
@@ -89,6 +90,8 @@ public sealed class SurfaceLayerComposite : IDisposable
         SurfaceViewport viewport, long baseVersion, bool ownsField = true)
     {
         _field = field;
+        // 写面是载体私有能力（像素源为 Bitmap）：读面契约在中性层，故按能力探测而不是把 Bitmap 写进契约。
+        _writer = field as IBackdropFieldWriter;
         _legacyCropSource = legacyCropSource;
         _mode = mode;
         _viewport = viewport;
@@ -260,7 +263,13 @@ public sealed class SurfaceLayerComposite : IDisposable
             var x = target.X - pad.X;
             var y = target.Y - pad.Y;
 
-            if (!_field.TryWrite(bitmap, new Rectangle(x, y, bitmap.Width, bitmap.Height), out var writeReason))
+            if (_writer is null)
+            {
+                reason = "field-not-writable";
+                return false;
+            }
+
+            if (!_writer.TryWrite(bitmap, new Rectangle(x, y, bitmap.Width, bitmap.Height), out var writeReason))
             {
                 reason = "put-failed:" + writeReason;
                 return false;

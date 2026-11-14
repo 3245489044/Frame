@@ -103,7 +103,11 @@ public enum SurfaceBackdropPublishReason
 /// <param name="Failed">落笔失败数。</param>
 /// <param name="FirstFailure">首个失败的异常类型名（结构事实，不写消息文本）。</param>
 /// <param name="Samples">像素签名采样点数。</param>
-/// <param name="Differing">内容层相对页底发生变化的采样点数。</param>
+/// <param name="Differing">
+/// 内容层相对**页底（含页场）**发生变化的采样点数。
+/// 页底 = 不透明页色 + 声明页场；页场本身不构成「内容」（对平滑页场做模糊≈页场），
+/// 因此它不计入本值，只由 <see cref="PageDiffering"/> 单独证明「页场这一层真的落成了像素」。
+/// </param>
 /// <param name="Passes">本帧消耗的切片数。</param>
 public readonly record struct SurfaceBackdropFacts(
     string Token,
@@ -118,6 +122,15 @@ public readonly record struct SurfaceBackdropFacts(
     int Differing,
     int Passes)
 {
+    /// <summary>
+    /// 页场这一层的来源事实（逐层来源的单条证据）：<c>applied</c> / <c>absent</c> / <c>no-host</c> / <c>size-mismatch</c>。
+    /// <para>空串 = 本出口没有页场事实（就绪/失败这类还没走到分层），不等于「页场缺失」。</para>
+    /// </summary>
+    public string PageField { get; init; } = string.Empty;
+
+    /// <summary>页场层相对不透明页色发生的采样点变化数（&gt;0 = 该层真的落成了像素；-1 = 未测量）。</summary>
+    public int PageDiffering { get; init; } = -1;
+
     /// <summary>只有判定码、无事实（就绪/空窗这类「还没开始采」的出口）。</summary>
     public static SurfaceBackdropFacts TokenOnly(string token) => new(token, 0, 0, 0, 0, 0, 0, string.Empty, 0, 0, 0);
 
@@ -135,6 +148,12 @@ public readonly record struct SurfaceBackdropFacts(
         builder.Append(";samples=").Append(Samples.ToString(CultureInfo.InvariantCulture));
         builder.Append(";differing=").Append(Differing.ToString(CultureInfo.InvariantCulture));
         builder.Append(";passes=").Append(Passes.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrEmpty(PageField))
+        {
+            builder.Append(';').Append(SurfaceReasonCode.PageFieldKey).Append('=').Append(Sanitize(PageField));
+            builder.Append(";pagediff=").Append(PageDiffering.ToString(CultureInfo.InvariantCulture));
+        }
+
         if (!string.IsNullOrEmpty(FirstFailure)) builder.Append(";first=").Append(Sanitize(FirstFailure));
         return builder.ToString();
     }
@@ -158,6 +177,8 @@ public readonly record struct SurfaceBackdropFacts(
         var differing = 0;
         var passes = 0;
         var first = string.Empty;
+        var pageField = string.Empty;
+        var pageDiffering = -1;
 
         var segments = detail.Split(';', StringSplitOptions.RemoveEmptyEntries);
         for (var i = 0; i < segments.Length; i++)
@@ -182,11 +203,17 @@ public readonly record struct SurfaceBackdropFacts(
             else if (key.Equals("samples", StringComparison.Ordinal)) samples = ParseInt(value, samples);
             else if (key.Equals("differing", StringComparison.Ordinal)) differing = ParseInt(value, differing);
             else if (key.Equals("passes", StringComparison.Ordinal)) passes = ParseInt(value, passes);
+            else if (key.Equals(SurfaceReasonCode.PageFieldKey, StringComparison.Ordinal)) pageField = value.ToString();
+            else if (key.Equals("pagediff", StringComparison.Ordinal)) pageDiffering = ParseInt(value, pageDiffering);
             else if (key.Equals("first", StringComparison.Ordinal)) first = value.ToString();
         }
 
         facts = new SurfaceBackdropFacts(token, controls, excluded, occluded, skipped, vanished, failed,
-            first, samples, differing, passes);
+            first, samples, differing, passes)
+        {
+            PageField = pageField,
+            PageDiffering = pageDiffering,
+        };
         return token.Length > 0;
     }
 

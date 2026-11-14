@@ -205,6 +205,56 @@ public enum SurfaceReason
     /// <summary>同一计划在两个载体上的不变量结论不一致。</summary>
     CarrierVisualDivergence,
 
+    // ---- 判定码（前缀 + 参数化后缀；唯一文本化点 = <see cref="SurfaceReasonCode"/>） ----
+
+    /// <summary><c>contract-slot-not-glass:&lt;slot&gt;</c>：契约判该槽在该载体上非玻璃（**聚合码**：不含 NonGlass / CarrierUnmet / 未兑现的细分）。</summary>
+    SlotNotGlass,
+
+    /// <summary><c>glass-emulated:&lt;channel&gt;</c>：该槽按声明是玻璃面，但本通道只能染色近似（如 <c>property-face</c>）。</summary>
+    GlassEmulated,
+
+    /// <summary><c>carrier-unmet:&lt;capability&gt;</c>：载体不兑现某个已声明的图元（如 <c>backdrop</c>）。</summary>
+    CarrierUnmet,
+
+    /// <summary><c>glass-optics-degraded:&lt;key&gt;=&lt;actual&gt;</c>：档位不变，只摘掉依赖背板像素/载体算力的光学项。</summary>
+    OpticsDegraded,
+
+    /// <summary><c>contract-backdrop-structural-exception:&lt;slot&gt;:&lt;profile&gt;:&lt;material&gt;:&lt;reason&gt;</c>：例外槽声明了 backdrop（越界判红）。</summary>
+    BackdropStructuralException,
+
+    /// <summary><c>contract-declared-not-delivered</c>：档级要求了、本档声明/层栈没兑现（槽裁决 NotDelivered）。</summary>
+    DeclaredNotDelivered,
+
+    /// <summary><c>contract-consumed-not-declared</c>：层栈有 backdrop 但意图没声明（槽裁决 Undeclared）。</summary>
+    ConsumedNotDeclared,
+
+    /// <summary><c>property-contract-missing</c>：属性通道契约缺失（不回落到 draw 契约）。</summary>
+    PropertyContractMissing,
+
+    /// <summary><c>declaration:&lt;verdict&gt;</c>：槽裁决是「声明未兑现 / 被消费未声明」。</summary>
+    Declaration,
+
+    /// <summary><c>family-unregistered</c>：控件族未登记（无材质槽）。</summary>
+    FamilyUnregistered,
+
+    /// <summary><c>slot-unclaimed:&lt;slot&gt;</c>：族声明的槽不在裁决表内。</summary>
+    SlotUnclaimed,
+
+    /// <summary><c>face-unsupported</c>：属性面没有可用的不透明落笔。</summary>
+    FaceUnsupported,
+
+    /// <summary><c>base-not-bitmap</c>：底图内容的运行时类型不是 <c>Bitmap</c>（不猜内容）。</summary>
+    BaseNotBitmap,
+
+    /// <summary><c>material-missing:&lt;code&gt;:&lt;slot&gt;</c>：槽材质解析不出（不外推全局材质兜底）。</summary>
+    MaterialMissing,
+
+    /// <summary><c>frame-edge:&lt;reason&gt;</c>：边绘制侧给出的原因（不替代材质审计）。</summary>
+    FrameEdge,
+
+    /// <summary><c>cpu-render-failed:&lt;exception&gt;</c>：CPU 后端落笔抛异常。</summary>
+    CpuRenderFailed,
+
     // ---- 兜底 ----
 
     /// <summary>旧文本里的码不在受控词内（原文进降级的 Detail，码落到本值）。</summary>
@@ -221,7 +271,41 @@ public static class SurfaceReasonCode
     /// <summary>降级文本的字段分隔符（码 / 主体 / 细节三段；码与主体由本类保证不含它）。</summary>
     public const char Separator = ':';
 
+    /// <summary>载体能力图元词：<c>backdrop</c>（<c>carrier-unmet</c> 的后缀）。</summary>
+    public const string CapabilityBackdrop = "backdrop";
+
+    /// <summary>写面通道词：<c>property-face</c>（<c>glass-emulated</c> 的后缀）。</summary>
+    public const string ChannelPropertyFace = "property-face";
+
     private static readonly IReadOnlyDictionary<string, SurfaceReason> ByCode = BuildIndex();
+
+    /// <summary>参数化码（完整文本 = <see cref="Of"/> 的前缀 + <see cref="Separator"/> + 受控后缀）。</summary>
+    private static readonly SurfaceReason[] Parameterized =
+    {
+        SurfaceReason.SlotNotGlass,
+        SurfaceReason.GlassEmulated,
+        SurfaceReason.CarrierUnmet,
+        SurfaceReason.OpticsDegraded,
+        SurfaceReason.TierClamped,
+        SurfaceReason.TierUnavailable,
+        SurfaceReason.GlassLookUndeclared,
+        SurfaceReason.BackdropStructuralException,
+        SurfaceReason.Declaration,
+        SurfaceReason.SlotUnclaimed,
+        SurfaceReason.MaterialMissing,
+        SurfaceReason.FrameEdge,
+        SurfaceReason.CpuRenderFailed,
+    };
+
+    private static readonly HashSet<SurfaceReason> ParameterizedSet = new(Parameterized);
+
+    private static readonly string[] ParameterizedPrefixText = BuildPrefixes();
+
+    /// <summary>全部受控文本码（裸码 + 参数化前缀；<see cref="SurfaceReason.None"/> 不计）。门禁/脚本对拍用。</summary>
+    public static readonly IReadOnlyList<string> All = BuildAll();
+
+    /// <summary>参数化码前缀（其完整文本只允许由本类格式化，禁调用方自拼）。</summary>
+    public static readonly IReadOnlyList<string> ParameterizedPrefixes = ParameterizedPrefixText;
 
     /// <summary>取稳定码（<see cref="SurfaceReason.None"/> ⇒ 空串，便于日志省略）。</summary>
     public static string Of(SurfaceReason reason) => reason switch
@@ -285,6 +369,22 @@ public static class SurfaceReasonCode
         SurfaceReason.BackdropScopeVersionMismatch => "scope-version-mismatch",
         SurfaceReason.BackdropScopeUnenumerable => "backdrop-scope-unenumerable",
         SurfaceReason.CarrierVisualDivergence => "carrier-visual-divergence",
+        SurfaceReason.SlotNotGlass => "contract-slot-not-glass",
+        SurfaceReason.GlassEmulated => "glass-emulated",
+        SurfaceReason.CarrierUnmet => "carrier-unmet",
+        SurfaceReason.OpticsDegraded => "glass-optics-degraded",
+        SurfaceReason.BackdropStructuralException => "contract-backdrop-structural-exception",
+        SurfaceReason.DeclaredNotDelivered => "contract-declared-not-delivered",
+        SurfaceReason.ConsumedNotDeclared => "contract-consumed-not-declared",
+        SurfaceReason.PropertyContractMissing => "property-contract-missing",
+        SurfaceReason.Declaration => "declaration",
+        SurfaceReason.FamilyUnregistered => "family-unregistered",
+        SurfaceReason.SlotUnclaimed => "slot-unclaimed",
+        SurfaceReason.FaceUnsupported => "face-unsupported",
+        SurfaceReason.BaseNotBitmap => "base-not-bitmap",
+        SurfaceReason.MaterialMissing => "material-missing",
+        SurfaceReason.FrameEdge => "frame-edge",
+        SurfaceReason.CpuRenderFailed => "cpu-render-failed",
         SurfaceReason.Unspecified => "unspecified",
         _ => reason.ToString(),
     };
@@ -305,7 +405,165 @@ public static class SurfaceReasonCode
             return true;
         }
 
+        // 参数化码：只允许「已登记的参数化前缀 + 分隔符 + 受控后缀」。
+        var cut = trimmed.IndexOf(Separator);
+        if (cut > 0
+            && ByCode.TryGetValue(trimmed[..cut], out reason)
+            && ParameterizedSet.Contains(reason))
+        {
+            return true;
+        }
+
         return ByCode.TryGetValue(trimmed, out reason);
+    }
+
+    // ---- 参数化码的唯一格式化面（禁调用方自拼前缀） ----
+
+    /// <summary><c>contract-slot-not-glass:&lt;slot&gt;</c>（聚合码：契约判该槽非玻璃）。</summary>
+    public static string SlotNotGlass(string slot) => ParameterizedCode(SurfaceReason.SlotNotGlass, slot);
+
+    /// <summary><c>glass-emulated:&lt;channel&gt;</c>（声明要玻璃，本通道只能染色近似）。</summary>
+    public static string GlassEmulated(string channel) => ParameterizedCode(SurfaceReason.GlassEmulated, channel);
+
+    /// <summary><c>carrier-unmet:&lt;capability&gt;</c>（载体不兑现某图元；两个观察点由 Stage/Scope 区分）。</summary>
+    public static string CarrierUnmet(string capability) => ParameterizedCode(SurfaceReason.CarrierUnmet, capability);
+
+    /// <summary><c>tier-clamped:&lt;key&gt;=&lt;actual&gt;</c>（档位被某键扣减）。</summary>
+    public static string TierClamped(string key, string actual) => ParameterizedCode(SurfaceReason.TierClamped, key + "=" + actual);
+
+    /// <summary><c>tier-clamped:&lt;key&gt;</c>（无扣减键时落到声明键本身）。</summary>
+    public static string TierClamped(string key) => ParameterizedCode(SurfaceReason.TierClamped, key);
+
+    /// <summary><c>tier-unavailable:&lt;composition&gt;/&lt;backdrop&gt;</c>（合成/背景源无可达档）。</summary>
+    public static string TierUnavailable(string composition, string backdrop)
+        => ParameterizedCode(SurfaceReason.TierUnavailable, composition + "/" + backdrop);
+
+    /// <summary><c>glass-look-undeclared:&lt;tier&gt;</c>（该档形态未声明）。</summary>
+    public static string GlassLookUndeclared(string tier) => ParameterizedCode(SurfaceReason.GlassLookUndeclared, tier);
+
+    /// <summary><c>declaration:&lt;verdict&gt;</c>（声明未兑现 / 被消费未声明）。</summary>
+    public static string Declaration(string verdict) => ParameterizedCode(SurfaceReason.Declaration, verdict);
+
+    /// <summary><c>slot-unclaimed:&lt;slot&gt;</c>（族声明的槽不在裁决表内）。</summary>
+    public static string SlotUnclaimed(string slot) => ParameterizedCode(SurfaceReason.SlotUnclaimed, slot);
+
+    /// <summary><c>contract-backdrop-structural-exception:&lt;slot&gt;:&lt;profile&gt;:&lt;material&gt;:&lt;reason&gt;</c>（例外槽越界）。</summary>
+    public static string BackdropStructuralException(string slot, string profile, string material, string reason)
+        => ParametricCode(SurfaceReason.BackdropStructuralException, slot, profile, material, reason);
+
+    /// <summary><c>material-missing:&lt;code&gt;:&lt;slot&gt;</c>（槽内无空槽时第二段记 <c>-</c>）。</summary>
+    public static string MaterialMissing(string code, string slot)
+        => ParametricCode(SurfaceReason.MaterialMissing, code, slot.Length == 0 ? "-" : slot);
+
+    /// <summary><c>frame-edge:&lt;reason&gt;</c>（边绘制侧原因）。</summary>
+    public static string FrameEdge(string reason) => ParameterizedCode(SurfaceReason.FrameEdge, reason);
+
+    /// <summary><c>cpu-render-failed:&lt;exception&gt;</c>（CPU 后端落笔异常类型名）。</summary>
+    public static string CpuRenderFailed(string exceptionName)
+        => ParameterizedCode(SurfaceReason.CpuRenderFailed, exceptionName);
+
+    /// <summary><c>glass-optics-degraded:&lt;key&gt;=&lt;actual&gt;</c>（档位不变，只摘光学项；值域封闭）。</summary>
+    public static string OpticsDegraded(SurfaceOpticsDegradeKey key, string actual)
+    {
+        var keyText = OpticsDegradeKeyText(key);
+        if (!OpticsDegradeValues.TryGetValue(key, out var allowed) || Array.IndexOf(allowed, actual) < 0)
+        {
+            throw new ArgumentException(
+                $"光学降级值不在受控词内：'{actual}'（{keyText} 允许 {string.Join("|", allowed ?? Array.Empty<string>())}）",
+                nameof(actual));
+        }
+
+        return ParameterizedCode(SurfaceReason.OpticsDegraded, keyText + "=" + actual);
+    }
+
+    /// <summary><c>glass-optics-degraded</c> 判定键的文本（唯一映射点）。</summary>
+    public static string OpticsDegradeKeyText(SurfaceOpticsDegradeKey key) => key switch
+    {
+        SurfaceOpticsDegradeKey.BackdropContent => "backdrop.content",
+        SurfaceOpticsDegradeKey.CarrierCompute => "carrier.compute",
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, "未登记的光学降级键"),
+    };
+
+    /// <summary>背板逐层事实键（k=v；值域由 <see cref="PageFieldText"/> 封闭）。</summary>
+    public const string PageFieldKey = "pagefield";
+
+    /// <summary><c>pagefield</c> 的值域（受控四态；禁新增自由文本）。</summary>
+    public static string PageFieldText(SurfacePageFieldState state) => state switch
+    {
+        SurfacePageFieldState.Applied => "applied",
+        SurfacePageFieldState.Absent => "absent",
+        SurfacePageFieldState.NoHost => "no-host",
+        SurfacePageFieldState.SizeMismatch => "size-mismatch",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "未登记的页场状态"),
+    };
+
+    /// <summary><c>carrier-visual-divergence</c> 的 Detail 词（两条路径同名档位不同像素的逐项事实）。</summary>
+    public static string CarrierDivergenceText(SurfaceCarrierDivergence reason) => reason switch
+    {
+        SurfaceCarrierDivergence.CpuNoRefract => "cpu-no-refract",
+        SurfaceCarrierDivergence.CpuNoDispersion => "cpu-no-dispersion",
+        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "未登记的载体视觉分歧项"),
+    };
+
+    private static readonly IReadOnlyDictionary<SurfaceOpticsDegradeKey, string[]> OpticsDegradeValues =
+        new Dictionary<SurfaceOpticsDegradeKey, string[]>
+        {
+            [SurfaceOpticsDegradeKey.BackdropContent] = new[] { "Empty", "Flat" },
+            [SurfaceOpticsDegradeKey.CarrierCompute] = new[] { "cpu" },
+        };
+
+    private static string ParameterizedCode(SurfaceReason reason, string subject)
+        => Of(reason) + Separator + Require(subject, nameof(subject));
+
+    private static string ParametricCode(SurfaceReason reason, params string[] parts)
+    {
+        var builder = new System.Text.StringBuilder(Of(reason));
+        for (var index = 0; index < parts.Length; index++)
+        {
+            builder.Append(Separator).Append(Require(parts[index], "parts[" + index + "]"));
+        }
+
+        return builder.ToString();
+    }
+
+    private static string Require(string subject, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            throw new ArgumentException("参数化原因码的后缀不得为空", paramName);
+        }
+
+        if (subject.IndexOf(Separator) >= 0)
+        {
+            throw new ArgumentException(
+                $"参数化原因码的后缀不得含分隔符 '{Separator}'：'{subject}'", paramName);
+        }
+
+        return subject;
+    }
+
+    private static string[] BuildPrefixes()
+    {
+        var list = new List<string>(Parameterized.Length);
+        foreach (var reason in Parameterized)
+        {
+            list.Add(Of(reason));
+        }
+
+        return list.ToArray();
+    }
+
+    private static string[] BuildAll()
+    {
+        var values = Enum.GetValues<SurfaceReason>();
+        var list = new List<string>(values.Length);
+        foreach (var value in values)
+        {
+            var code = Of(value);
+            if (code.Length > 0) list.Add(code);
+        }
+
+        return list.ToArray();
     }
 
     private static IReadOnlyDictionary<string, SurfaceReason> BuildIndex()
@@ -351,6 +609,9 @@ public static class SurfaceReasonCode
         Add(map, "engine.readback.backlog", SurfaceReason.NoPixels);
         Add(map, "engine.publish.failed", SurfaceReason.PixelsUnreadable);
         Add(map, "engine.port.missing", SurfaceReason.PortMissing);
+
+        // 同一事实的旧拼写（契约违例侧的 contract- 前缀）：只用于读，新发射一律走 CarrierUnmet。
+        Add(map, "contract-carrier-unmet", SurfaceReason.CarrierUnmet);
         return map;
     }
 
@@ -368,4 +629,42 @@ public static class SurfaceReasonCode
                 $"{nameof(SurfaceReasonCode)} 受控码重复：'{code}'（{reason} 与 {map[code]} 同义）");
         }
     }
+}
+
+/// <summary>
+/// <c>glass-optics-degraded</c> 的判定键（封闭两值；键与值域都由 <see cref="SurfaceReasonCode.OpticsDegraded"/> 校验）。
+/// </summary>
+public enum SurfaceOpticsDegradeKey
+{
+    /// <summary><c>backdrop.content</c>：背板内容为空/平坦，依赖像素的光学项被摘（值域 <c>Empty|Flat</c>）。</summary>
+    BackdropContent = 0,
+
+    /// <summary><c>carrier.compute</c>：载体算力兑现不了该项（值域 <c>cpu</c>）。</summary>
+    CarrierCompute = 1,
+}
+
+/// <summary>背板 <c>pagefield</c> 层来源（封闭四态；<see cref="SurfaceReasonCode.PageFieldText"/> 是唯一文本化点）。</summary>
+public enum SurfacePageFieldState
+{
+    /// <summary>页场已贴入 L1。</summary>
+    Applied = 0,
+
+    /// <summary>有宿主/快照但无页场。</summary>
+    Absent = 1,
+
+    /// <summary>无快照宿主（未 Ensure/已释放）。</summary>
+    NoHost = 2,
+
+    /// <summary>页场像素尺寸与客户区不一致。</summary>
+    SizeMismatch = 3,
+}
+
+/// <summary><c>carrier-visual-divergence</c> 的逐项事实（封闭两值；两条路径同名档位不同像素）。</summary>
+public enum SurfaceCarrierDivergence
+{
+    /// <summary>CPU 路径无折射。</summary>
+    CpuNoRefract = 0,
+
+    /// <summary>CPU 路径无色散。</summary>
+    CpuNoDispersion = 1,
 }

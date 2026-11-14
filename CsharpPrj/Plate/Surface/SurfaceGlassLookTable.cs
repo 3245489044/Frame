@@ -40,6 +40,213 @@ public readonly record struct SurfaceGlassOptics(
 }
 
 /// <summary>
+/// 兑现计算路径（**值域与既有 <c>carrier.compute</c> 键同词**：cpu / engine / css）。
+/// <para>同一个宿主载体可以有多条计算路径（winforms = cpu ∨ engine），因此「能兑现哪几项」必须按本枚举分行，
+/// 不能按载体 id 分行 —— 否则引擎停帧回落到 CPU 时，两路会被迫共用一行。</para>
+/// </summary>
+public enum SurfaceGlassCompute
+{
+    /// <summary>GDI+ 离屏自绘（<c>CpuSurfaceBackend</c>）。</summary>
+    Cpu = 0,
+
+    /// <summary>引擎帧泵（<c>SurfaceEngineFramePump</c>）。</summary>
+    Engine = 1,
+
+    /// <summary>CSS 投影（<c>backdrop-filter</c>）。</summary>
+    Css = 2,
+}
+
+/// <summary>
+/// 光学项在某计算路径上的兑现状态（三值，**不是强度**）。
+/// <para>强度由档位回答；本枚举只回答「这一项有没有产出像素」。
+/// <see cref="Emulated"/> 计入集合（有可见近似、值仍保留），<see cref="Unsupported"/> 不计入（必须摘除并记账）。</para>
+/// </summary>
+public enum SurfaceGlassDeliveryState
+{
+    /// <summary>本路径不产出该项像素。</summary>
+    Unsupported = 0,
+
+    /// <summary>本路径按声明值产出该项像素。</summary>
+    Native = 1,
+
+    /// <summary>有可见近似，但不等于声明值（值保留、逐项记账）。</summary>
+    Emulated = 2,
+}
+
+/// <summary>兑现状态的来源：声明优先；声明缺席才兜底，且兜底必须显式标注（禁静默默认）。</summary>
+public enum SurfaceGlassDeliverySource
+{
+    /// <summary>来自 <c>appearance.ushar</c> 的载体能力声明。</summary>
+    Declared = 0,
+
+    /// <summary>声明缺席时的代码侧兜底（<see cref="SurfaceGlassDeliveryCell.Evidence"/> 必须给出源码位置）。</summary>
+    Assumed = 1,
+}
+
+/// <summary>兑现表的一格（计算路径 × 光学项）。</summary>
+/// <param name="Compute">计算路径。</param>
+/// <param name="Feature">光学项。</param>
+/// <param name="State">兑现状态。</param>
+/// <param name="Source">来源（声明 / 兜底）。</param>
+/// <param name="Evidence">可核对证据（<c>declared:&lt;caps 键&gt;=&lt;词&gt;</c> 或 <c>assumed:&lt;源码位置&gt;</c>）。</param>
+public readonly record struct SurfaceGlassDeliveryCell(
+    SurfaceGlassCompute Compute,
+    SurfaceGlassFeature Feature,
+    SurfaceGlassDeliveryState State,
+    SurfaceGlassDeliverySource Source,
+    string Evidence)
+{
+    /// <summary>本格是否计入兑现集合（<see cref="SurfaceGlassDeliveryState.Unsupported"/> 不计入）。</summary>
+    public bool Delivers => State != SurfaceGlassDeliveryState.Unsupported;
+}
+
+/// <summary>
+/// 载体 × 计算路径 × 光学项 的**兑现表**（唯一数据源）：档位只回答强度，本表回答「这一档声明的几项光学真的产出哪几项」。
+/// <para>取值优先读声明（<c>&lt;channel&gt;_&lt;feature&gt;</c>，如 <c>css_blur</c>）；键缺失才落兜底，并标注 <see cref="SurfaceGlassDeliverySource.Assumed"/>
+/// 与源码位置。**禁止**用 <c>CapabilityMatrix.SpecOf</c> 建表：它把「缺键」压成 <c>unsupported</c>，会把「没声明」误判成「声明了不支持」。</para>
+/// </summary>
+public sealed class SurfaceGlassDeliveryTable
+{
+    /// <summary>未建表（历史重载 / 未装配声明）：不产生任何兑现结论，保持旧行为。</summary>
+    public static readonly SurfaceGlassDeliveryTable None = new(
+        string.Empty, Array.Empty<SurfaceGlassDeliveryCell>());
+
+    private readonly SurfaceGlassDeliveryCell[] _cells;
+
+    /// <summary>构造兑现表。</summary>
+    /// <param name="carrier">载体 id（来源记账用）。</param>
+    /// <param name="cells">全部格子（应为 3 路径 × 4 项）。</param>
+    public SurfaceGlassDeliveryTable(string carrier, IReadOnlyList<SurfaceGlassDeliveryCell> cells)
+    {
+        Carrier = carrier ?? string.Empty;
+        _cells = new SurfaceGlassDeliveryCell[cells.Count];
+        for (var i = 0; i < cells.Count; i++) _cells[i] = cells[i];
+    }
+
+    /// <summary>载体 id。</summary>
+    public string Carrier { get; }
+
+    /// <summary>是否建过表（<c>false</c> ⇒ 所有查询都不得据此降级）。</summary>
+    public bool IsDeclared => _cells.Length > 0;
+
+    /// <summary>取一格（未登记 ⇒ <c>Unsupported</c> + <c>Assumed</c>，证据写明未登记）。</summary>
+    /// <param name="compute">计算路径。</param>
+    /// <param name="feature">光学项。</param>
+    public SurfaceGlassDeliveryCell CellOf(SurfaceGlassCompute compute, SurfaceGlassFeature feature)
+    {
+        foreach (var cell in _cells)
+        {
+            if (cell.Compute == compute && cell.Feature == feature) return cell;
+        }
+
+        return new SurfaceGlassDeliveryCell(
+            compute, feature, SurfaceGlassDeliveryState.Unsupported, SurfaceGlassDeliverySource.Assumed,
+            "assumed:table-cell-unregistered:" + compute + "/" + feature);
+    }
+
+    /// <summary>取兑现状态。</summary>
+    /// <param name="compute">计算路径。</param>
+    /// <param name="feature">光学项。</param>
+    public SurfaceGlassDeliveryState StateOf(SurfaceGlassCompute compute, SurfaceGlassFeature feature)
+        => CellOf(compute, feature).State;
+
+    /// <summary>
+    /// 按声明建表：逐计算路径查 <c>&lt;channel&gt;_&lt;feature&gt;</c>（cpu 先查 <c>draw_</c> 再查裸键，与能力矩阵的通道文法一致）；
+    /// 键缺失 ⇒ 兜底常量 + <c>assumed:&lt;源码位置&gt;</c>。
+    /// </summary>
+    /// <param name="carrier">载体 id。</param>
+    /// <param name="caps">该载体的能力声明词典（可空 ⇒ 全部兜底）。</param>
+    public static SurfaceGlassDeliveryTable FromCaps(string carrier, IReadOnlyDictionary<string, string>? caps)
+    {
+        var cells = new List<SurfaceGlassDeliveryCell>(12);
+        foreach (var compute in Computes)
+        {
+            foreach (var feature in SurfaceGlassFeatureText.Ordered)
+            {
+                cells.Add(CellFromCaps(compute, feature, caps));
+            }
+        }
+
+        return new SurfaceGlassDeliveryTable(carrier, cells);
+    }
+
+    /// <summary>全部计算路径（建表用；顺序固定）。</summary>
+    public static readonly SurfaceGlassCompute[] Computes =
+    {
+        SurfaceGlassCompute.Cpu,
+        SurfaceGlassCompute.Engine,
+        SurfaceGlassCompute.Css,
+    };
+
+    private static SurfaceGlassDeliveryCell CellFromCaps(
+        SurfaceGlassCompute compute, SurfaceGlassFeature feature, IReadOnlyDictionary<string, string>? caps)
+    {
+        var name = SurfaceGlassFeatureText.TokenOf(feature);
+        if (caps is not null)
+        {
+            foreach (var prefix in PrefixesOf(compute))
+            {
+                var key = prefix.Length == 0 ? name : prefix + name;
+                if (!caps.TryGetValue(key, out var word) || string.IsNullOrWhiteSpace(word)) continue;
+                return new SurfaceGlassDeliveryCell(
+                    compute, feature, StateOfWord(word), SurfaceGlassDeliverySource.Declared,
+                    "declared:" + key + "=" + word.Trim());
+            }
+        }
+
+        return Assumed(compute, feature);
+    }
+
+    private static string[] PrefixesOf(SurfaceGlassCompute compute) => compute switch
+    {
+        SurfaceGlassCompute.Css => new[] { "css_" },
+        SurfaceGlassCompute.Engine => new[] { "engine_" },
+        // 裸键在能力矩阵里归属于 draw 通道（CapabilityMatrix.DefaultChannel）。
+        _ => new[] { "draw_", "" },
+    };
+
+    private static SurfaceGlassDeliveryState StateOfWord(string word) => word.Trim().ToLowerInvariant() switch
+    {
+        "supported" => SurfaceGlassDeliveryState.Native,
+        "emulated" => SurfaceGlassDeliveryState.Emulated,
+        _ => SurfaceGlassDeliveryState.Unsupported,
+    };
+
+    /// <summary>
+    /// 声明缺席时的兜底（**逐格带源码位置**，可顺着位置核）。取值只记录「该路径真的有兑现点」：
+    /// 没有消费点的项一律 <see cref="SurfaceGlassDeliveryState.Unsupported"/>，不得登记成 <c>emulated</c>。
+    /// </summary>
+    private static SurfaceGlassDeliveryCell Assumed(SurfaceGlassCompute compute, SurfaceGlassFeature feature)
+    {
+        var evidence = compute switch
+        {
+            // 引擎帧泵把四项全部写进绘制项（Params.x..z + Fresnel）。
+            SurfaceGlassCompute.Engine =>
+                "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs:983-1010",
+            // CSS 通道：该载体已声明 css_* 四键，兜底不可达；若真缺键，沿用既有内置表的判定并标明出处。
+            SurfaceGlassCompute.Css =>
+                "assumed:Frame/CsharpPrj/Share/Frameworks/Conversation/Rendering/Surface/Resolution/SurfaceGlassCapabilityGate.cs:167-181",
+            // GDI：只有 SurfaceRaster.Blur 一个真算点；CPU 落笔只读 emits/blur，折射/色散/菲涅尔无通道。
+            _ => feature == SurfaceGlassFeature.Blur
+                ? "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Raster/SurfaceRaster.cs:74-112"
+                : "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/SurfacePaintEngine.cs:320-345",
+        };
+        var state = compute switch
+        {
+            SurfaceGlassCompute.Engine => SurfaceGlassDeliveryState.Native,
+            SurfaceGlassCompute.Css => feature == SurfaceGlassFeature.Blur
+                ? SurfaceGlassDeliveryState.Native
+                : SurfaceGlassDeliveryState.Unsupported,
+            _ => feature == SurfaceGlassFeature.Blur
+                ? SurfaceGlassDeliveryState.Native
+                : SurfaceGlassDeliveryState.Unsupported,
+        };
+        return new SurfaceGlassDeliveryCell(
+            compute, feature, state, SurfaceGlassDeliverySource.Assumed, evidence);
+    }
+}
+
+/// <summary>
 /// 体积光学令牌的**值域登记表与执行点**（越界即夹，登记表不合法即抛）。
 /// <para>放在 Plate（装配侧可引用）而不是 Engine 契约里：这些值在装配期就被消费成像素，
 /// 契约侧只保留「有槽位的 b0 四分量」（<c>GameEditor.Surface.SurfaceGlassContract</c>）。</para>
@@ -193,10 +400,25 @@ public sealed class SurfaceGlassLookTable
         IReadOnlyDictionary<GlassTier, SurfaceGlassLayer> layers,
         int tintArgb,
         SurfaceGlassOptics optics)
+        : this(layers, tintArgb, optics, SurfaceGlassDeliveryTable.None)
+    {
+    }
+
+    /// <summary>构造声明表（含体积光学与兑现表）。</summary>
+    /// <param name="layers">tier → 形态。</param>
+    /// <param name="tintArgb">玻璃染色（0xAARRGGBB）。</param>
+    /// <param name="optics">体积光学声明值（未声明字段为 <c>null</c>）。</param>
+    /// <param name="delivery">载体 × 计算路径 × 光学项的兑现表（未装配声明 ⇒ <see cref="SurfaceGlassDeliveryTable.None"/>）。</param>
+    public SurfaceGlassLookTable(
+        IReadOnlyDictionary<GlassTier, SurfaceGlassLayer> layers,
+        int tintArgb,
+        SurfaceGlassOptics optics,
+        SurfaceGlassDeliveryTable delivery)
     {
         _layers = layers ?? throw new ArgumentNullException(nameof(layers));
         TintArgb = tintArgb;
         Optics = optics;
+        Delivery = delivery ?? SurfaceGlassDeliveryTable.None;
     }
 
     /// <summary>玻璃染色（0xAARRGGBB）。</summary>
@@ -204,6 +426,12 @@ public sealed class SurfaceGlassLookTable
 
     /// <summary>体积光学声明值（与档位无关的全局声明；未声明字段为 <c>null</c>）。</summary>
     public SurfaceGlassOptics Optics { get; }
+
+    /// <summary>
+    /// 该载体的**兑现表**（计算路径 × 光学项）：档位只给强度，本表给「这一档声明的几项真的产出哪几项」。
+    /// <para>未装配声明 ⇒ <see cref="SurfaceGlassDeliveryTable.None"/>（选层不据此降级，保持旧行为）。</para>
+    /// </summary>
+    public SurfaceGlassDeliveryTable Delivery { get; }
 
     /// <summary>是否装配了声明形态。</summary>
     public bool IsDeclared => _layers.Count > 0;

@@ -118,6 +118,12 @@ public static class SkinAppearanceInstaller
         // 与 ambient/quality 开关解耦：声明不满足即红——不再用 ambient.HasScene 门控（那会让静音档静默合法）。
         var contract = bundle.Contract;
         SkinDiagnostics.RecordContract(contract);
+        // 属性通道契约：同一求值入口 + 同一张逐槽裁决表，只把写面通道换成属性面（无属性通道 ⇒ 显式空契约）。
+        // 用途 = 属性面分类（Glass ⇒ 染色近似；NonGlass ⇒ contract-slot-not-glass:<slot>），不是发布阻断。
+        SkinDiagnostics.RecordPropertyContract(string.IsNullOrWhiteSpace(target.PropertyChannelId)
+            ? SurfaceCapabilityContract.Empty
+            : SurfaceCapabilityContract.Evaluate(
+                program, context, carrierId, profile, target.PropertyChannelId));
         // 契约准入进宿主事实：让 WinForms 的选层带上「本载体 backdrop 是 supported / emulated / unsupported」，
         // 不再默认 Unknown（那会让 Unsupported 也照出玻璃，与契约结论相反）。
         SurfaceHostFacts.DeclareContract(contract);

@@ -13,13 +13,13 @@ public enum SurfaceBackdropContent
     /// <summary>未判定（旧载体未上报/来源从未采集）；不据此降级，也不冒充有内容。</summary>
     Unknown = 0,
 
-    /// <summary>内容层与页底存在像素差分（模糊/折射/色散可兑现）。</summary>
+    /// <summary>内容层与页底存在像素差分（模糊/折射/色散可兑现）。页场属于页底，不计入本判定。</summary>
     Present = 1,
 
     /// <summary>内容层为空（零控件落成）。</summary>
     Empty = 2,
 
-    /// <summary>内容层与页底零像素差分（平坦；<c>blur(flat)=flat</c>）。</summary>
+    /// <summary>内容层与页底零像素差分（平坦；<c>blur(flat)=flat</c>）。页场属于页底，不计入本判定。</summary>
     Flat = 3,
 }
 

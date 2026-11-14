@@ -27,7 +27,7 @@ namespace Share.SurfacePaint.Hosting;
 /// </para>
 /// <para>所有失败返回 false + 原因码，不抛异常（分层路径只降级）。</para>
 /// </summary>
-public sealed class SparseBackdropField : IBackdropField
+public sealed class SparseBackdropField : IBackdropField, IBackdropFieldWriter
 {
     /// <summary>场格边长（像素）：一个宏格 = 一个内核格。</summary>
     private const int MacroCellPixels = 64;
@@ -93,9 +93,6 @@ public sealed class SparseBackdropField : IBackdropField
 
     /// <inheritdoc />
     public Size Size => new(_width, _height);
-
-    /// <inheritdoc />
-    public long Version => _field.Version;
 
     /// <summary>已入场层数（诊断）。</summary>
     public int LayerCount => _faces.Count;
@@ -198,7 +195,7 @@ public sealed class SparseBackdropField : IBackdropField
     }
 
     /// <inheritdoc />
-    public bool TryEvaluate(Rectangle rect, out SurfaceBackdropView? view, out string reason)
+    public bool TryEvaluate(Rectangle rect, out IBackdropView? view, out string reason)
     {
         view = null;
         reason = string.Empty;

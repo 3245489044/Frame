@@ -122,6 +122,23 @@ public sealed record SurfaceGlassOpticsDegrade(
     string Actual,
     string Reason);
 
+/// <summary>
+/// 某计算路径在本次选层下的**兑现视图**：这一档声明了哪几项、这条路径真的兑现哪几项。
+/// <para>名字是机器可读的 <c>T&lt;tier&gt;/optics=&lt;a+b+c&gt;</c>（固定序 blur→refract→dispersion，空集写 <c>none</c>）；
+/// 同一完整名 ⇔ 同一光学项集合（名字里就是集合本身，天然可对拍）。</para>
+/// </summary>
+/// <param name="Compute">计算路径。</param>
+/// <param name="Name">完整名（可 grep / 可排序；不含空格与自然语言）。</param>
+/// <param name="Delivered">已兑现的档位项（依赖背板的三项；按固定序）。</param>
+/// <param name="Missing">未兑现的档位项（依赖背板的三项；按固定序）。</param>
+/// <param name="Degraded">本次实际摘除的项（档位项 + 叠加项；只描述事实，不生成词表条目）。</param>
+public sealed record SurfaceGlassDeliveryView(
+    SurfaceGlassCompute Compute,
+    string Name,
+    IReadOnlyList<SurfaceGlassFeature> Delivered,
+    IReadOnlyList<SurfaceGlassFeature> Missing,
+    IReadOnlyList<SurfaceGlassFeature> Degraded);
+
 /// <summary>未达层时的显式降级形态。</summary>
 public enum SurfaceGlassFallback
 {
@@ -276,6 +293,60 @@ public sealed record SurfaceGlassSpec(
     /// </summary>
     public IReadOnlyList<SurfaceGlassOpticsDegrade> OpticsDegrades { get; init; } =
         Array.Empty<SurfaceGlassOpticsDegrade>();
+
+    /// <summary>
+    /// 逐计算路径的兑现视图（<c>cpu</c> / <c>engine</c> / <c>css</c>）：**同一次选层、同一个档位、按路径分账**。
+    /// <para>空 = 未装配兑现表（历史重载）；此时任何路径都不得据此改名或降级。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceGlassDeliveryView> DeliveryViews { get; init; } =
+        Array.Empty<SurfaceGlassDeliveryView>();
+
+    /// <summary>
+    /// 取某计算路径的兑现视图（未装配 ⇒ <c>null</c>，调用方必须按「未判定」处理，禁当成全兑现）。
+    /// </summary>
+    /// <param name="compute">计算路径。</param>
+    public SurfaceGlassDeliveryView? DeliveryOf(SurfaceGlassCompute compute)
+    {
+        foreach (var view in DeliveryViews)
+        {
+            if (view.Compute == compute) return view;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 本规格在**该计算路径上**的形态（唯一交付读点）：档位不变，只把该路径兑现不了的项置 0。
+    /// <para>无摘除项时返回原实例（引擎路径全兑现 ⇒ 零分配）；名字请读 <see cref="DeliveryOf"/> 的 <see cref="SurfaceGlassDeliveryView.Name"/>。</para>
+    /// <para>内容型降级仍只在 <see cref="OpticsDegrades"/>（单写者 = <c>Clamp</c>）；载体型事实在 <see cref="DeliveryViews"/>，不越词表值域。</para>
+    /// </summary>
+    /// <param name="compute">计算路径。</param>
+    public SurfaceGlassSpec ForDelivery(SurfaceGlassCompute compute)
+    {
+        var view = DeliveryOf(compute);
+        if (view is null || view.Degraded.Count == 0) return this;
+
+        return this with
+        {
+            BlurSigma = Drops(view.Degraded, SurfaceGlassFeature.Blur) ? 0f : BlurSigma,
+            RefractStrength = Drops(view.Degraded, SurfaceGlassFeature.Refract) ? 0f : RefractStrength,
+            Dispersion = Drops(view.Degraded, SurfaceGlassFeature.Dispersion) ? 0f : Dispersion,
+            FresnelStrength = Drops(view.Degraded, SurfaceGlassFeature.Fresnel) ? 0f : FresnelStrength,
+        };
+    }
+
+    /// <summary>该项是否在摘除集合里。</summary>
+    /// <param name="features">摘除集合。</param>
+    /// <param name="feature">光学项。</param>
+    private static bool Drops(IReadOnlyList<SurfaceGlassFeature> features, SurfaceGlassFeature feature)
+    {
+        foreach (var item in features)
+        {
+            if (item == feature) return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// 该形态参数在本规格里是否真的生效（根档未达 ⇒ false；被档位卡住 ⇒ false；被内容型降级摘除 ⇒ false）。
@@ -466,6 +537,8 @@ public sealed record SurfaceGlassSpec(
             // 档位达不到的参数在这里显式标「不可用」，而不是留一个读出来恒 0 的活开关。
             FeatureGaps = GapsOf(table, tier, reach),
             OpticsDegrades = degradations,
+            // 同一档位按计算路径各出一份兑现视图（档位不变；路径不兑现的项在此显式列出）。
+            DeliveryViews = DeliveryViewsOf(table, tier),
         };
     }
 
@@ -502,6 +575,64 @@ public sealed record SurfaceGlassSpec(
         }
 
         return false;
+    }
+
+    /// <summary>逐计算路径建兑现视图（未装配兑现表 ⇒ 空，旧行为零变化）。</summary>
+    private static IReadOnlyList<SurfaceGlassDeliveryView> DeliveryViewsOf(SurfaceGlassLookTable table, GlassTier tier)
+    {
+        if (!table.Delivery.IsDeclared) return Array.Empty<SurfaceGlassDeliveryView>();
+
+        var views = new List<SurfaceGlassDeliveryView>(SurfaceGlassDeliveryTable.Computes.Length);
+        foreach (var compute in SurfaceGlassDeliveryTable.Computes)
+        {
+            views.Add(DeliveryViewOf(table, tier, compute));
+        }
+
+        return views;
+    }
+
+    /// <summary>
+    /// 单条计算路径的视图（**只看载体能力，不看本帧内容**）：兑现的档位项进 <c>Delivered</c>，不兑现的进 <c>Missing</c>；
+    /// 叠加项（Fresnel）不兑现时只进 <c>Degraded</c>，不进集合。
+    /// <para>内容型降级是另一本账（<c>backdrop.content</c>），不进名字 —— 否则同一载体的名字会随帧内容抖动，无法对拍。</para>
+    /// </summary>
+    private static SurfaceGlassDeliveryView DeliveryViewOf(
+        SurfaceGlassLookTable table, GlassTier tier, SurfaceGlassCompute compute)
+    {
+        var delivered = new List<SurfaceGlassFeature>(3);
+        var missing = new List<SurfaceGlassFeature>(3);
+        var degraded = new List<SurfaceGlassFeature>(4);
+        foreach (var feature in Features)
+        {
+            if (table.DeclaredValue(tier, feature) <= 0f) continue;
+
+            // 档位项 = 依赖背板的三项；叠加项（Fresnel）只记账，不进集合（润边不随背板像素有无变化）。
+            var tierItem = feature.DependsOnBackdrop();
+            if (table.Delivery.CellOf(compute, feature).Delivers)
+            {
+                if (tierItem) delivered.Add(feature);
+                continue;
+            }
+
+            if (tierItem) missing.Add(feature);
+            degraded.Add(feature);
+        }
+
+        return new SurfaceGlassDeliveryView(compute, OpticsName(tier, delivered), delivered, missing, degraded);
+    }
+
+    /// <summary>机器可读完整名：<c>T&lt;tier&gt;/optics=&lt;a+b+c&gt;</c>（固定序，空集 <c>none</c>）。</summary>
+    private static string OpticsName(GlassTier tier, IReadOnlyList<SurfaceGlassFeature> delivered)
+    {
+        var name = "T" + ((int)tier).ToString(System.Globalization.CultureInfo.InvariantCulture) + "/optics=";
+        if (delivered.Count == 0) return name + "none";
+        for (var i = 0; i < delivered.Count; i++)
+        {
+            if (i > 0) name += "+";
+            name += SurfaceGlassFeatureText.TokenOf(delivered[i]);
+        }
+
+        return name;
     }
 
     /// <summary>把一次 min 结果摊成结构化记录（声明一步 + 每个可达键一步 + 至多一个降级步）。**禁止在别处再组成第二份结论**。</summary>
@@ -592,7 +723,19 @@ public sealed record SurfaceGlassSpec(
         return gaps.Count == 0 ? Array.Empty<SurfaceGlassFeatureGap>() : (IReadOnlyList<SurfaceGlassFeatureGap>)gaps;
     }
 
-    private static readonly SurfaceGlassFeature[] Features =
+    private static readonly SurfaceGlassFeature[] Features = SurfaceGlassFeatureText.Ordered;
+
+    private static string Value(string? text) => string.IsNullOrWhiteSpace(text) ? "-" : text;
+}
+
+/// <summary>
+/// 光学项的**固定序与机器词**（唯一映射点）：完整名里的顺序、能力声明的键尾、账本遍历都读这里。
+/// <para>顺序 <c>blur → refract → dispersion → fresnel</c> 是名字可排序、可对拍的前提，禁在别处另立一套。</para>
+/// </summary>
+internal static class SurfaceGlassFeatureText
+{
+    /// <summary>全部光学项（顺序固定）。</summary>
+    public static readonly SurfaceGlassFeature[] Ordered =
     {
         SurfaceGlassFeature.Blur,
         SurfaceGlassFeature.Refract,
@@ -600,5 +743,13 @@ public sealed record SurfaceGlassSpec(
         SurfaceGlassFeature.Fresnel,
     };
 
-    private static string Value(string? text) => string.IsNullOrWhiteSpace(text) ? "-" : text;
+    /// <summary>机器词（小写、无空格；用于完整名与 <c>&lt;channel&gt;_&lt;feature&gt;</c> 键尾）。</summary>
+    /// <param name="feature">光学项。</param>
+    public static string TokenOf(SurfaceGlassFeature feature) => feature switch
+    {
+        SurfaceGlassFeature.Blur => "blur",
+        SurfaceGlassFeature.Refract => "refract",
+        SurfaceGlassFeature.Dispersion => "dispersion",
+        _ => "fresnel",
+    };
 }

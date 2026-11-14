@@ -574,7 +574,8 @@ public sealed class SurfaceFrameComposer
                     // 契约说本槽在该载体上不是玻璃 ⇒ 本卡改用不透明规格；放行判据仍只有 EmitsBackdrop 一处
                     // （Opaque ⇒ Tier=Unsupported ⇒ 不产背板层），本处不新增第二条判据。
                     var cardFacts = facts;
-                    if (!SlotAdmitsGlass(gather.Plan.Contract, entry.MaterialSlot))
+                    if (SlotVerdictOf(gather.Plan.Contract, entry.MaterialSlot) is { } slotVerdict
+                        && slotVerdict != SurfaceGlassVerdict.Glass)
                     {
                         cardFacts = facts with
                         {
@@ -582,7 +583,7 @@ public sealed class SurfaceFrameComposer
                             {
                                 Spec = SurfaceGlassSpec.Opaque with
                                 {
-                                    Reason = "contract-slot-not-glass:" + entry.MaterialSlot,
+                                    Reason = ReasonOfVerdict(slotVerdict, entry.MaterialSlot),
                                 },
                             },
                         };
@@ -1483,23 +1484,33 @@ public sealed class SurfaceFrameComposer
     private SurfaceBackdropField? _backdropField;
 
     /// <summary>
-    /// 契约逐槽放行（**唯一读取面**）：该槽在契约里被判 <see cref="SurfaceGlassVerdict.Glass"/> 才算可出玻璃。
-    /// <para>空裁决表 / 表内无该槽 ⇒ 未判定，不据此否决（与 <c>SurfaceBackdropAdmission.Unknown</c> 同一口径：
-    /// 「没判」不等于「不可用」）。本方法不重算 decor/层栈/载体，只读 <c>SurfaceCapabilityContract</c> 的结论。</para>
+    /// 契约逐槽裁决（**唯一读取面**）：空裁决表 / 表内无该槽 ⇒ <c>null</c> = 未判定，不据此否决
+    /// （与 <c>SurfaceBackdropAdmission.Unknown</c> 同一口径：「没判」不等于「不可用」）。
+    /// <para>本方法不重算 decor/层栈/载体，只读 <c>SurfaceCapabilityContract</c> 的结论。</para>
     /// </summary>
     /// <param name="contract">契约求值结果（<c>SurfacePlanBundle.Contract</c>）。</param>
     /// <param name="slot">本卡的材质槽。</param>
-    private static bool SlotAdmitsGlass(SurfaceCapabilityContract? contract, string slot)
+    private static SurfaceGlassVerdict? SlotVerdictOf(SurfaceCapabilityContract? contract, string slot)
     {
-        if (contract is null) return true;
+        if (contract is null) return null;
         foreach (var verdict in contract.SlotVerdicts)
         {
             if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
-            return verdict.Verdict == SurfaceGlassVerdict.Glass;
+            return verdict.Verdict;
         }
 
-        return true;
+        return null;
     }
+
+    /// <summary>非 <see cref="SurfaceGlassVerdict.Glass"/> 的裁决 → 落地码（按裁决选码，不把四种原因压成一个码）。</summary>
+    private static string ReasonOfVerdict(SurfaceGlassVerdict verdict, string slot) => verdict switch
+    {
+        SurfaceGlassVerdict.NonGlass => SurfaceReasonCode.SlotNotGlass(slot),
+        SurfaceGlassVerdict.CarrierUnmet => SurfaceReasonCode.CarrierUnmet(SurfaceReasonCode.CapabilityBackdrop),
+        SurfaceGlassVerdict.NotDelivered => SurfaceReasonCode.Of(SurfaceReason.DeclaredNotDelivered),
+        SurfaceGlassVerdict.Undeclared => SurfaceReasonCode.Of(SurfaceReason.ConsumedNotDeclared),
+        _ => SurfaceReasonCode.SlotNotGlass(slot),
+    };
 
     /// <summary>
     /// 按需创建分层累加器；返回 null 的条件（按判定顺序）：
@@ -1586,7 +1597,7 @@ public sealed class SurfaceFrameComposer
         var source = background.Content as Bitmap;
         if (source is null)
         {
-            reason = "base-not-bitmap";
+            reason = SurfaceReasonCode.Of(SurfaceReason.BaseNotBitmap);
             return false;
         }
 

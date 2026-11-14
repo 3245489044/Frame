@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Modules.CapabilityResolution;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -31,7 +32,7 @@ public enum SurfaceGlassVerdict
 /// <param name="Slot">语义槽。</param>
 /// <param name="MaterialId">解析后的材质 id。</param>
 /// <param name="StructuralCapacity">该槽是否在结构槽表中且承接 <c>backdrop</c>（叶子槽恒 false）。</param>
-/// <param name="DeclaresBackdrop">材质 <c>decor</c> 是否含 <c>backdrop</c>。</param>
+/// <param name="DeclaresBackdrop">该槽是否被玻璃意图（<c>glass_intent</c> ⊕ 档级 <c>values.glass</c> ⊕ 例外表）判为玻璃。</param>
 /// <param name="DeliversBackdrop">层栈是否真有 <c>backdrop</c> 层。</param>
 /// <param name="Verdict">判定结论。</param>
 public sealed record SurfaceSlotVerdict(
@@ -44,7 +45,11 @@ public sealed record SurfaceSlotVerdict(
 
 /// <summary>结构槽：区域主容器的语义槽 + 该槽**可承接**的能力位（实际下界 = 本值 ∧ 档级 <c>requires</c>）。</summary>
 /// <param name="Slot">语义槽（<c>host_surface</c> / <c>panel_surface</c> …）。</param>
-/// <param name="Capacity">该槽可承接的能力位（不是「必须满」，而是「允许承接」）。</param>
+/// <param name="Capacity">
+/// 结构容量（不是「必须满」，而是「允许承接」）。契约实例上的取值 = **声明投影**（见
+/// <see cref="SurfaceCapabilityContract.ProjectCapacities"/>）；<see cref="SurfaceCapabilityContract.StructuralSlots"/>
+/// 里的静态值只是「结构上限」，不再逐槽手写能力位。
+/// </param>
 public sealed record SurfaceStructuralSlot(string Slot, SurfaceDecoration Capacity);
 
 /// <summary>
@@ -61,7 +66,9 @@ public sealed record SurfaceStructuralSlot(string Slot, SurfaceDecoration Capaci
 /// <para>
 /// 另：结构槽材质必须显式写 <c>decor</c>（<c>decor=""</c> 合法 = 本面不承接装饰；根本不写 ⇒ 红）。
 /// 本类不读环境/质量/温控开关，也不读 ambient：声明不满足就是红，不许静默降级。
-/// 「本槽是不是玻璃面」只看 <see cref="SlotVerdicts"/>（声明 + 层栈 + 载体三事实的推导结果）。
+/// 「本槽是不是玻璃面」只看 <see cref="SlotVerdicts"/>（玻璃意图 + 层栈 + 载体三事实的推导结果）。
+/// 玻璃意图的单源 = 设置 <c>glass_intent</c>（档级 <c>values.glass</c> 覆盖 + 例外表）；本类不读材质
+/// <c>decor</c> 里的 <c>backdrop</c>（槽不再自己投票）。缺失/非法 ⇒ <c>contract-glass-intent-*</c> 且意图恒 false。
 /// </para>
 /// </summary>
 public sealed class SurfaceCapabilityContract
@@ -168,20 +175,45 @@ public sealed class SurfaceCapabilityContract
     /// <summary>契约是否成立。</summary>
     public bool IsSatisfied => Violations.Count == 0;
 
+    /// <summary>结构上限 = 装饰位全集的并（枚举定义处新增一位即自动纳入，无需改表）。</summary>
+    private static readonly SurfaceDecoration StructuralCeiling = Ceiling();
+
     /// <summary>
-    /// 结构槽表（**唯一来源**，原在载体侧 <c>SkinAppearanceInstaller</c>）。
-    /// 只列区域主容器；叶子槽（行/属性面/覆盖层）不入表。
+    /// 结构槽词表（**唯一来源**，原在载体侧 <c>SkinAppearanceInstaller</c>）：只列区域主容器，叶子槽不入表。
+    /// <para>
+    /// 这里的 <c>Capacity</c> = **结构上限**（本槽作为区域主容器可承接的全部装饰位），不是该槽的实际容量：
+    /// 实际容量由声明投影得出（<see cref="ProjectCapacities"/>），因此「把某个槽改成玻璃」只需改声明里的
+    /// 该槽材质（<c>decor</c> + <c>backdrop</c> 层），不需要在代码里再加一次「这个槽能不能放 backdrop」。
+    /// </para>
     /// </summary>
     public static IReadOnlyList<SurfaceStructuralSlot> StructuralSlots { get; } = new[]
     {
-        new SurfaceStructuralSlot("host_surface", SurfaceDecoration.PageField | SurfaceDecoration.Ring),
-        new SurfaceStructuralSlot("panel_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
-        new SurfaceStructuralSlot("sidebar_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
-        new SurfaceStructuralSlot("composer_surface", SurfaceDecoration.Chrome | SurfaceDecoration.Ring | SurfaceDecoration.EdgeBand | SurfaceDecoration.Backdrop),
-        new SurfaceStructuralSlot("stream_surface", SurfaceDecoration.Ring),
-        // 区域容器（L2）：只承接区域底色，不承接任何装饰位（decor 显式空 + 层栈无 spectral/backdrop）。
-        new SurfaceStructuralSlot("region_surface", SurfaceDecoration.None),
+        new SurfaceStructuralSlot("host_surface", StructuralCeiling),
+        new SurfaceStructuralSlot("panel_surface", StructuralCeiling),
+        new SurfaceStructuralSlot("sidebar_surface", StructuralCeiling),
+        new SurfaceStructuralSlot("composer_surface", StructuralCeiling),
+        new SurfaceStructuralSlot("stream_surface", StructuralCeiling),
+        new SurfaceStructuralSlot("region_surface", StructuralCeiling),
     };
+
+    /// <summary>
+    /// 背板结构例外表（**唯一例外**）：这些槽没有区域主容器的承接位（叶子槽），结构上不承接 <c>backdrop</c>。
+    /// <para>
+    /// 例外必须带理由，且**不允许**用「容量投影算成 0」隐式表达：声明若仍给例外槽写 <c>backdrop</c>，
+    /// <see cref="Evaluate"/> 直接判红 <c>contract-backdrop-structural-exception</c>（含槽/档/材质/理由）。
+    /// </para>
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["row_surface"] = "leaf-row-no-draw-surface",
+            ["row_hover"] = "leaf-row-no-draw-surface",
+            ["control_face"] = "leaf-property-face-no-session",
+            ["bubble_surface"] = "leaf-part-face-shares-host-session",
+            ["bubble_stroke"] = "leaf-stroke-no-area",
+            ["panel_stroke"] = "leaf-stroke-no-area",
+            ["overlay_surface"] = "leaf-overlay-samples-host-self",
+        };
 
     /// <summary>
     /// 叶子槽（**不在结构槽表**：没有区域主容器的承接位）。与 <see cref="StructuralSlots"/> 合起来是本契约认得的全部槽名。
@@ -306,9 +338,25 @@ public sealed class SurfaceCapabilityContract
             return resolved;
         }
 
-        // requires 里没有任何结构槽可承接 ⇒ 声明了也无处兑现。
+        // 结构容量 = **声明投影**（唯一来源）：不再在代码里另写一份「这个槽能不能放 backdrop」的名单。
+        // 例外表只否掉例外槽的 backdrop 位，且这些槽声明 backdrop 会被判红（不静默归零）。
+        var slots = ProjectCapacities(program, violations);
+
+        // 玻璃意图单源：全局 glass_intent + 档级 values.glass 覆盖 + 例外表。
+        // 意图不再读材质 decor（槽不自己投票）；delivers 仍读层栈，属实现事实。
+        // surfaces 的词义引用「声明投影出的容量」，不另存一份容量名单。
+        var glassIntent = GlassIntentModeOf(program, profileName, violations);
+        var glassExceptions = GlassExceptionsOf(program, slots, violations);
+        bool AcceptsBackdrop(string slot) => ProjectedAcceptsBackdrop(slots, slot);
+
+        bool IntentOf(string slot)
+            => glassIntent != GlassIntentMode.None
+               && !glassExceptions.Contains(slot)
+               && (glassIntent == GlassIntentMode.All || AcceptsBackdrop(slot));
+
+        // requires 里没有任何结构槽可承接 ⇒ 声明了也无处兑现（容量超限的唯一降级/判红点，不另设第二处）。
         var capacity = SurfaceDecoration.None;
-        foreach (var slot in StructuralSlots) capacity |= slot.Capacity;
+        foreach (var slot in slots) capacity |= slot.Capacity;
         var unroutable = requires & ~capacity;
         foreach (var (bit, word, _) in Words)
         {
@@ -318,7 +366,7 @@ public sealed class SurfaceCapabilityContract
             }
         }
 
-        foreach (var slot in StructuralSlots)
+        foreach (var slot in slots)
         {
             var material = MaterialOf(slot.Slot);
             if (material is null)
@@ -337,12 +385,16 @@ public sealed class SurfaceCapabilityContract
 
             var demanded = slot.Capacity & requires;
             var declared = material.Decoration;
+            var intentGlass = IntentOf(slot.Slot);
             foreach (var (bit, word, _) in Words)
             {
-                if ((demanded & bit) != 0 && (declared & bit) == 0)
+                // backdrop 位的「声明」= 玻璃意图；其余位仍读材质 decor。
+                var fulfilled = bit == SurfaceDecoration.Backdrop ? intentGlass : (declared & bit) != 0;
+                if ((demanded & bit) != 0 && !fulfilled)
                 {
                     violations.Add(new SurfaceIssue(
-                        "contract-declared-not-delivered", slot.Slot + ":" + word + ":" + material.MaterialId));
+                        SurfaceReasonCode.Of(SurfaceReason.DeclaredNotDelivered),
+                        slot.Slot + ":" + word + ":" + material.MaterialId));
                 }
             }
 
@@ -366,13 +418,13 @@ public sealed class SurfaceCapabilityContract
             if (hasSpectral && (declared & SurfaceDecoration.Ring) == 0)
             {
                 violations.Add(new SurfaceIssue(
-                    "contract-consumed-not-declared", slot.Slot + ":ring:" + material.MaterialId));
+                    SurfaceReasonCode.Of(SurfaceReason.ConsumedNotDeclared), slot.Slot + ":ring:" + material.MaterialId));
             }
 
-            if (hasBackdrop && (declared & SurfaceDecoration.Backdrop) == 0)
+            if (hasBackdrop && !intentGlass)
             {
                 violations.Add(new SurfaceIssue(
-                    "contract-consumed-not-declared", slot.Slot + ":backdrop:" + material.MaterialId));
+                    SurfaceReasonCode.Of(SurfaceReason.ConsumedNotDeclared), slot.Slot + ":backdrop:" + material.MaterialId));
             }
         }
 
@@ -382,7 +434,7 @@ public sealed class SurfaceCapabilityContract
         var backdropCarrierState = CarrierState(context.Capabilities, carrierId, effectiveChannel, "backdrop", out var backdropCarrierKnown);
         // 三态 → 准入等级只在这里算一次；下面的逐槽裁决与下游（选层/合成）都读这个结论，不再各自解释 emulated。
         var backdropAdmission = AdmissionOf(backdropCarrierState, backdropCarrierKnown);
-        foreach (var slot in StructuralSlots)
+        foreach (var slot in slots)
         {
             var demanded = slot.Capacity & requires;
             if (demanded == SurfaceDecoration.None) continue;
@@ -409,7 +461,7 @@ public sealed class SurfaceCapabilityContract
                 if (admission == SurfaceBackdropAdmission.Unknown) continue;
 
                 violations.Add(new SurfaceIssue(
-                    "contract-carrier-unmet",
+                    SurfaceReasonCode.CarrierUnmet(word),
                     slot.Slot + ":" + word + ":" + carrierId + "/" + effectiveChannel
                     + ":required=supported|emulated" + ":actual=" + StateWord(state)));
                 unmet |= bit;
@@ -417,8 +469,9 @@ public sealed class SurfaceCapabilityContract
         }
 
         // 逐槽玻璃判定（判定表 = 本清单；消费方读它，禁各自据 decor/层栈再推一遍）。
+        // 「承接 backdrop」= 声明投影出的容量含该位（例外槽已在投影里被否掉并单独判红）。
         var structural = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var slot in StructuralSlots)
+        foreach (var slot in slots)
         {
             if ((slot.Capacity & SurfaceDecoration.Backdrop) != 0) structural.Add(slot.Slot);
         }
@@ -428,7 +481,7 @@ public sealed class SurfaceCapabilityContract
             var material = MaterialOf(slotName);
             if (material is null) continue;
 
-            var declares = (material.Decoration & SurfaceDecoration.Backdrop) != 0;
+            var declares = IntentOf(slotName);
             var delivers = HasBackdropLayer(material);
             // 结构槽不承接 backdrop（叶子槽/区域槽）时，声明+层栈齐备也不是玻璃面——旧实现漏了这一维（E2）。
             var carrierOk = structural.Contains(slotName) && backdropAdmission.Admits();
@@ -445,7 +498,201 @@ public sealed class SurfaceCapabilityContract
 
         return new SurfaceCapabilityContract(
             profileName, requires, unmet, carrierId ?? string.Empty, effectiveChannel, backdropAdmission,
-            StructuralSlots, violations, degradations, verdicts);
+            slots, violations, degradations, verdicts);
+    }
+
+    /// <summary>装饰位全集（结构上限的唯一构造点；枚举新增一位即自动纳入）。</summary>
+    private static SurfaceDecoration Ceiling()
+    {
+        var bits = SurfaceDecoration.None;
+        foreach (SurfaceDecoration bit in Enum.GetValues(typeof(SurfaceDecoration)))
+        {
+            bits |= bit;
+        }
+
+        return bits;
+    }
+
+    /// <summary>
+    /// 结构容量的**唯一来源** = 声明投影：对每个已声明外观档（含 extends 合并），把该档映射到某结构槽的材质
+    /// <c>decor</c> 取并，再与结构上限取交。
+    /// <para>
+    /// 为什么要跨档取并：容量回答「这个槽**能不能**承接这一位」，不是「本档有没有」；本档缺失由
+    /// <c>contract-declared-not-delivered</c> 判红（否则本档缺失会被容量一起抹掉，判据失效）。
+    /// </para>
+    /// <para>
+    /// 例外槽（<see cref="BackdropStructuralExceptions"/>）只否掉 <c>backdrop</c> 一位，声明越界则在此处判红
+    /// <c>contract-backdrop-structural-exception</c>——不用「容量算成 0」隐式表达。
+    /// </para>
+    /// </summary>
+    /// <param name="program">表面程序（声明源）。</param>
+    /// <param name="violations">违例登记（例外越界在此追加）。</param>
+    private static IReadOnlyList<SurfaceStructuralSlot> ProjectCapacities(
+        SurfaceProgramDeclaration program, List<SurfaceIssue> violations)
+    {
+        var projected = new SurfaceDecoration[StructuralSlots.Count];
+        foreach (var declaredProfile in program.Profiles.Keys)
+        {
+            var profile = program.EffectiveProfile(declaredProfile);
+            if (profile is null) continue;
+
+            foreach (var pair in profile.Materials)
+            {
+                if (!program.Materials.TryGetValue(pair.Value, out var material)) continue;
+
+                var declared = SurfaceDecorPlan.Parse(material.Decor, out _);
+                if (BackdropStructuralExceptions.TryGetValue(pair.Key, out var reason))
+                {
+                    if ((declared & SurfaceDecoration.Backdrop) != 0)
+                    {
+                        violations.Add(new SurfaceIssue(
+                            SurfaceReasonCode.BackdropStructuralException(
+                                pair.Key, declaredProfile, material.Name, reason)));
+                    }
+
+                    declared &= ~SurfaceDecoration.Backdrop;
+                }
+
+                var index = IndexOfStructuralSlot(pair.Key);
+                if (index >= 0) projected[index] |= declared;
+            }
+        }
+
+        var slots = new SurfaceStructuralSlot[StructuralSlots.Count];
+        for (var i = 0; i < slots.Length; i++)
+        {
+            slots[i] = new SurfaceStructuralSlot(
+                StructuralSlots[i].Slot, projected[i] & StructuralSlots[i].Capacity);
+        }
+
+        return slots;
+    }
+
+    /// <summary>结构槽在词表中的下标（叶子槽/词表外槽 ⇒ -1：没有区域主容器承接位）。</summary>
+    /// <param name="slot">语义槽。</param>
+    private static int IndexOfStructuralSlot(string slot)
+    {
+        for (var i = 0; i < StructuralSlots.Count; i++)
+        {
+            if (string.Equals(StructuralSlots[i].Slot, slot, StringComparison.Ordinal)) return i;
+        }
+
+        return -1;
+    }
+
+    /// <summary>玻璃意图模式（词表 none/surfaces/all；单源 = 设置 <c>glass_intent</c>）。</summary>
+    private enum GlassIntentMode
+    {
+        None,
+        Surfaces,
+        All,
+    }
+
+    /// <summary>例外理由词表（与声明注释同一张表；未知理由 ⇒ 该条不生效并判红）。</summary>
+    private static readonly IReadOnlySet<string> GlassExceptionReasons =
+        new HashSet<string>(new[] { "stroke-only", "state-variant", "platform-native" }, StringComparer.Ordinal);
+
+    /// <summary>
+    /// 解析本档生效的玻璃意图模式：全局 <c>glass_intent</c> 是根，档自己的 <c>values.glass</c> 才是覆盖。
+    /// 覆盖只读本档记录、不沿 extends 合并，否则 default 的覆盖会漏到 glass_dark / glass_light。
+    /// 缺失/非法 ⇒ <see cref="GlassIntentMode.None"/> + <c>contract-glass-intent-*</c>（fail-closed）。
+    /// </summary>
+    private static GlassIntentMode GlassIntentModeOf(
+        SurfaceProgramDeclaration program, string profileName, List<SurfaceIssue> violations)
+    {
+        if (!program.Settings.TryGetValue("glass_intent", out var declared) || string.IsNullOrWhiteSpace(declared))
+        {
+            violations.Add(new SurfaceIssue("contract-glass-intent-undeclared", profileName + ":glass_intent"));
+            return GlassIntentMode.None;
+        }
+
+        var word = program.Profiles.TryGetValue(profileName, out var profile)
+                   && profile.Values is not null
+                   && profile.Values.TryGetValue("glass", out var own)
+                   && !string.IsNullOrWhiteSpace(own)
+            ? own
+            : declared;
+
+        var normalized = word.Trim().ToLowerInvariant();
+        if (normalized == "none") return GlassIntentMode.None;
+        if (normalized == "surfaces") return GlassIntentMode.Surfaces;
+        if (normalized == "all") return GlassIntentMode.All;
+
+        violations.Add(new SurfaceIssue("contract-glass-intent-invalid", profileName + ":" + word));
+        return GlassIntentMode.None;
+    }
+
+    /// <summary>
+    /// 解析意图例外表（<c>槽=理由</c>，逗号/分号分隔）。两表互斥域：
+    /// <list type="bullet">
+    /// <item>容量例外（<see cref="BackdropStructuralExceptions"/>）覆盖的槽 ⇒ <c>contract-glass-exception-overlap</c>；</item>
+    /// <item>容量投影装不下 <c>backdrop</c> 的槽 ⇒ 同一码（软理由不得盖硬约束）；</item>
+    /// <item>未注册槽或未知理由 ⇒ <c>contract-glass-exception-drift</c>。</item>
+    /// </list>
+    /// 命中任一条都不生效（不因笔误或双写把某个槽静默排除）。
+    /// </summary>
+    private static IReadOnlySet<string> GlassExceptionsOf(
+        SurfaceProgramDeclaration program,
+        IReadOnlyList<SurfaceStructuralSlot> slots,
+        List<SurfaceIssue> violations)
+    {
+        var exceptionSlots = new HashSet<string>(StringComparer.Ordinal);
+        if (!program.Settings.TryGetValue("glass_exceptions", out var text) || string.IsNullOrWhiteSpace(text))
+        {
+            return exceptionSlots;
+        }
+
+        foreach (var part in text.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split(new[] { '=' }, 2);
+            var slot = pair[0].Trim();
+            var reason = pair.Length == 2 ? pair[1].Trim() : string.Empty;
+
+            if (!IsKnownSlot(slot))
+            {
+                violations.Add(new SurfaceIssue("contract-glass-exception-drift", slot + "=" + reason));
+                continue;
+            }
+
+            // 域互斥：同一个槽只能有一个理由。装不下背板的槽归容量例外（结构事实），不归意图例外（设计偏好）。
+            if (BackdropStructuralExceptions.ContainsKey(slot))
+            {
+                violations.Add(new SurfaceIssue(
+                    "contract-glass-exception-overlap",
+                    slot + ":owned-by=BackdropStructuralExceptions:declared-in=glass_exceptions:reason=" + reason));
+                continue;
+            }
+
+            if (!ProjectedAcceptsBackdrop(slots, slot))
+            {
+                violations.Add(new SurfaceIssue(
+                    "contract-glass-exception-overlap",
+                    slot + ":owned-by=capacity-projection:declared-in=glass_exceptions:reason=" + reason));
+                continue;
+            }
+
+            if (!GlassExceptionReasons.Contains(reason))
+            {
+                violations.Add(new SurfaceIssue("contract-glass-exception-drift", slot + "=" + reason));
+                continue;
+            }
+
+            exceptionSlots.Add(slot);
+        }
+
+        return exceptionSlots;
+    }
+
+    /// <summary>声明投影出的容量是否承接 <c>backdrop</c>（不另存名单；例外槽已在投影里被否掉）。</summary>
+    private static bool ProjectedAcceptsBackdrop(IReadOnlyList<SurfaceStructuralSlot> slots, string slot)
+    {
+        foreach (var projected in slots)
+        {
+            if (string.Equals(projected.Slot, slot, StringComparison.Ordinal))
+                return (projected.Capacity & SurfaceDecoration.Backdrop) != 0;
+        }
+
+        return false;
     }
 
     /// <summary>查询「载体 × 通道 × 图元」的能力三态（未声明载体/通道 ⇒ 不可判定，<paramref name="known"/> = false）。</summary>

@@ -83,12 +83,15 @@ internal static class SurfaceWindowBackdropSource
     /// <summary>帧版本序列（单一采集通道；只服务缓存键与引擎帧 token）。</summary>
     private static long _version;
 
-    /// <summary>正在执行切片/整窗 WM_PRINT 的深度（装饰层重入闸：&gt;0 时控件自绘留白）。</summary>
+    /// <summary>正在执行**整窗基线** WM_PRINT 的深度（装饰层重入闸：&gt;0 时控件自绘留白）。</summary>
     private static int _captureDepth;
 
     /// <summary>
     /// 当前是否处于采集（装饰层重入闸：为 true 时控件自绘留白）。
-    /// <para>口径 = 「此刻正有一张 WM_PRINT 在重入」；切片之间为 false，窗口因此能正常自绘。</para>
+    /// <para>口径 = 「此刻正有一张**整窗基线** WM_PRINT 在重入」；逐控件落笔与切片间隙均为 false。</para>
+    /// <para>为什么逐控件落笔必须为 false：基线要的是「页底 + 页场」，控件要的是「内容层」——
+    /// 若在落笔期间仍为 true，<c>SkinDecorator.PaintControl</c> 会把所有持会话控件画成空白，
+    /// 内容层就恒空、<c>differing</c> 恒 0（<c>window-content-flat</c> 的第二个成因）。</para>
     /// </summary>
     internal static bool IsCapturing => Volatile.Read(ref _captureDepth) > 0;
 
@@ -302,13 +305,13 @@ internal static class SurfaceWindowBackdropSource
             bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
             using (var graphics = Graphics.FromImage(bitmap))
             {
-                graphics.Clear(form.BackColor);
+                // ① 页底 L0：不透明页色（声明推导；落笔单源 = SurfaceWindowComposition.PaintPageBase）。
+                Share.SurfacePaint.Hosting.SurfaceWindowComposition.PaintPageBase(graphics, size, form.BackColor);
                 var hdc = graphics.GetHdc();
                 Interlocked.Increment(ref _captureDepth);
                 try
                 {
-                    // ① 页背景只写一次：底色已由 graphics.Clear 铺好，WM_PRINT 只画客户区
-                    // （旧实现再带 PRF_ERASEBKGND 会把同一片像素擦第二遍）。
+                    // 整窗 WM_PRINT：只画客户区自身（present 在采集期留白，见 SurfacePresentHost.PresentTo）。
                     SendMessage(form.Handle, WM_PRINT, hdc, (IntPtr)PRF_CLIENT);
                 }
                 finally
@@ -319,7 +322,28 @@ internal static class SurfaceWindowBackdropSource
             }
 
             var pass = new CapturePass(form, bitmap, size, dpi, origin, contentVersion, now);
-            pass.Baseline = Sample(bitmap, pass.SampleStride);
+
+            // ② 页底 L1：声明页场（真实像素，取自**已生产**的帧快照；不是合成出来的渐变/噪声）。
+            //    必须在整窗 WM_PRINT 之后落笔：WM_PRINT 会用 BackColor 擦底，先画会被抹掉。
+            var pageField = ResolvePageField(form, size, out var pageFieldState);
+            pass.Counts.PageField = pageFieldState;
+            pass.Counts.PageDiffering = -1;
+            if (pageField is null)
+            {
+                pass.Baseline = Sample(bitmap, pass.SampleStride);
+            }
+            else
+            {
+                var beforePage = Sample(bitmap, pass.SampleStride);
+                using (var graphics = Graphics.FromImage(bitmap))
+                {
+                    graphics.DrawImageUnscaled(pageField, 0, 0);
+                }
+
+                pass.Baseline = Sample(bitmap, pass.SampleStride);
+                pass.Counts.PageDiffering = CountDifferences(beforePage, pass.Baseline);
+            }
+
             CollectNodes(pass, form, form, new Rectangle(Point.Empty, size), insideGlass: false);
             state.Pass = pass;
             return pass;
@@ -333,6 +357,39 @@ internal static class SurfaceWindowBackdropSource
             failure = StoreFailure(state, size, dpi, origin, contentVersion, now, Build(facts));
             return null;
         }
+    }
+
+    /// <summary>
+    /// 取本窗口的**声明页场**（真实像素层）。
+    /// <para>来源 = 帧生产已产出的 <c>SurfaceFrameSnapshot.PageField</c>（与上屏合成同一张图）；
+    /// 只读借用，落笔在一次同步调用内完成，不跨切片持有。</para>
+    /// <para>为什么不用 <c>form.BackColor</c> 代替：那只是**不透明页色**，会把页场渐变/径向光/丝带整层抹平
+    /// （<c>blur(flat)=flat</c> 的第一个成因）；但页场本身仍是低频背景，不能算作「内容」——它只进基线，
+    /// 由 <c>pagediff</c> 单独证明该层落成，不计入成功判据的 <c>differing</c>。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="size">客户区像素尺寸（与页场位图必须一致）。</param>
+    /// <param name="state">来源事实：<c>applied</c> / <c>absent</c> / <c>no-host</c> / <c>size-mismatch</c>。</param>
+    private static Bitmap? ResolvePageField(Form form, Size size, out string state)
+    {
+        var lookup = SurfaceRefreshHost.LookupSnapshot(form);
+        if (lookup.Snapshot?.PageField is not { } pageField)
+        {
+            state = SurfaceReasonCode.PageFieldText(
+                lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost
+                    ? SurfacePageFieldState.NoHost
+                    : SurfacePageFieldState.Absent);
+            return null;
+        }
+
+        if (pageField.Width != size.Width || pageField.Height != size.Height)
+        {
+            state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.SizeMismatch);
+            return null;
+        }
+
+        state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.Applied);
+        return pageField;
     }
 
     /// <summary>
@@ -442,7 +499,6 @@ internal static class SurfaceWindowBackdropSource
         using (var graphics = Graphics.FromImage(pass.Bitmap))
         {
             var hdc = graphics.GetHdc();
-            Interlocked.Increment(ref _captureDepth);
             try
             {
                 while (pass.Index < pass.Nodes.Count
@@ -456,7 +512,6 @@ internal static class SurfaceWindowBackdropSource
             }
             finally
             {
-                Interlocked.Decrement(ref _captureDepth);
                 graphics.ReleaseHdc(hdc);
             }
         }
@@ -519,7 +574,11 @@ internal static class SurfaceWindowBackdropSource
             pass.Counts.Painted, pass.Counts.Excluded, pass.Counts.Occluded,
             pass.Counts.Skipped, pass.Counts.Vanished, pass.Counts.Failed,
             pass.Counts.FirstFailure ?? string.Empty,
-            pass.Baseline.Length, differing, pass.Slices);
+            pass.Baseline.Length, differing, pass.Slices)
+        {
+            PageField = pass.Counts.PageField ?? string.Empty,
+            PageDiffering = pass.Counts.PageDiffering,
+        };
 
         state.Pass = null;
         if (pass.LastPaintedControl is { } painted) state.LastPaintedControl = painted;
@@ -677,7 +736,11 @@ internal static class SurfaceWindowBackdropSource
                 pass.Counts.Painted, pass.Counts.Excluded, pass.Counts.Occluded,
                 pass.Counts.Skipped, pass.Counts.Vanished, pass.Counts.Failed,
                 pass.Counts.FirstFailure ?? string.Empty,
-                pass.Baseline.Length, 0, pass.Slices);
+                pass.Baseline.Length, 0, pass.Slices)
+            {
+                PageField = pass.Counts.PageField ?? string.Empty,
+                PageDiffering = pass.Counts.PageDiffering,
+            };
 
         if (frame is null) return Build(facts);
 
@@ -764,7 +827,11 @@ internal static class SurfaceWindowBackdropSource
             pass.Counts.Painted, pass.Counts.Excluded, pass.Counts.Occluded,
             pass.Counts.Skipped, pass.Counts.Vanished, pass.Counts.Failed,
             pass.Counts.FirstFailure ?? string.Empty,
-            pass.Baseline.Length, 0, pass.Slices));
+            pass.Baseline.Length, 0, pass.Slices)
+        {
+            PageField = pass.Counts.PageField ?? string.Empty,
+            PageDiffering = pass.Counts.PageDiffering,
+        });
 
     /// <summary>
     /// 显式不可用：<c>Reason</c> 是受控原因码，<c>Detail</c> 是「判定码;结构事实」——
@@ -856,6 +923,12 @@ internal static class SurfaceWindowBackdropSource
     /// <summary>内容层采集的计数事实（是否落成、排除了几个玻璃面/前景、失败几个）。</summary>
     private struct ContentPass
     {
+        /// <summary>页场层来源事实（applied/absent/no-host/size-mismatch；null = 未走到分层）。</summary>
+        internal string? PageField;
+
+        /// <summary>页场层相对不透明页色的采样点变化数（0 = 该层未落成像素）。</summary>
+        internal int PageDiffering;
+
         /// <summary>落笔成功（WM_PRINT 未抛异常）的非玻璃控件数。注意：这是**结构事实**，不等于像素产出——是否真出像素由签名差分 <c>differing</c> 判定。</summary>
         internal int Painted;
 

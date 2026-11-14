@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
@@ -106,4 +107,120 @@ public static partial class SkinDecorator
     /// <param name="control">目标控件。</param>
     public static bool IsPropertyChannelOwned(Control? control)
         => control is not null && PropertyOwned.TryGetValue(control, out _);
+
+    /// <summary>
+    /// 属性面归属（**唯一读取面**）：同一张逐槽裁决表（属性通道契约）+ 解析器逐层问题 ⇒ 本控件的玻璃归属与可枚举限制。
+    /// <para><see cref="SurfaceGlassVerdict.Glass"/> = 该槽按声明是玻璃面，但属性面只能做**染色近似**：
+    /// 声明 fill/gradient 的 alpha 预合成到父链不透明底（<see cref="SurfaceHostCompositor.OpaqueBehind"/>），
+    /// 没有独立绘制面 ⇒ 模糊/折射/色散不可能；这正是 <see cref="SurfaceBackdropAdmission.Emulated"/> 的定义。</para>
+    /// <para><see cref="SurfaceGlassVerdict.NonGlass"/> = 该槽显式不承接 backdrop（<c>decor=""</c> 或叶子槽例外），
+    /// 实心是**该槽的声明结论**，不是「整条属性通道早退」。</para>
+    /// </summary>
+    /// <param name="control">目标控件（提供族兜底）。</param>
+    /// <param name="family">族声明（可空 ⇒ 按控件解析）。</param>
+    /// <param name="material">属性通道材质（可空 ⇒ 只给槽级结论，限制项为空）。</param>
+    public static PropertyFaceVerdict PropertyFaceOf(
+        Control? control, SurfaceControlFamilySpec? family = null, ResolvedMaterial? material = null)
+    {
+        family ??= control is null ? null : WinFormsControlFamilyMap.Resolve(control, null);
+        var slot = family?.MaterialSlot ?? string.Empty;
+        var contract = SkinDiagnostics.PropertyContract;
+        // 属性通道契约缺失 ⇒ 显式「契约缺失」，**不得**回落到 draw 契约裁决（两个通道的准入不是同一事实）。
+        if (contract.SlotVerdicts.Count == 0)
+        {
+            return new PropertyFaceVerdict(
+                slot, null, contract.BackdropAdmission, false,
+                SurfaceReasonCode.Of(SurfaceReason.PropertyContractMissing),
+                Array.Empty<string>());
+        }
+
+        SurfaceSlotVerdict? row = null;
+        foreach (var verdict in contract.SlotVerdicts)
+        {
+            if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
+            row = verdict;
+            break;
+        }
+
+        // 限制项 = 解析器按「层 × 图元 × 通道」逐条给出的问题码（声明投影，不是按控件类型另立的名单）。
+        var limits = material is null
+            ? Array.Empty<string>()
+            : material.Issues.Select(issue => issue.Code + ":" + issue.Detail).ToArray();
+        var verdictOfSlot = row?.Verdict;
+        var reason = verdictOfSlot switch
+        {
+            SurfaceGlassVerdict.Glass => SurfaceReasonCode.GlassEmulated(SurfaceReasonCode.ChannelPropertyFace),
+            SurfaceGlassVerdict.NonGlass => SurfaceReasonCode.SlotNotGlass(slot),
+            SurfaceGlassVerdict.CarrierUnmet => SurfaceReasonCode.CarrierUnmet(SurfaceReasonCode.CapabilityBackdrop),
+            SurfaceGlassVerdict.NotDelivered or SurfaceGlassVerdict.Undeclared
+                => SurfaceReasonCode.Declaration(verdictOfSlot.Value.ToString().ToLowerInvariant()),
+            _ => slot.Length == 0
+                ? SurfaceReasonCode.Of(SurfaceReason.FamilyUnregistered)
+                : SurfaceReasonCode.SlotUnclaimed(slot),
+        };
+
+        return new PropertyFaceVerdict(
+            slot,
+            verdictOfSlot,
+            contract.BackdropAdmission,
+            verdictOfSlot == SurfaceGlassVerdict.Glass,
+            reason,
+            limits);
+    }
+
+    /// <summary>
+    /// 属性面归属的结构事实（由 <see cref="PropertyFaceOf"/> 产出；不可判定用 <see cref="Verdict"/> = <c>null</c> 表达，
+    /// 不伪造 NonGlass）。
+    /// <para><see cref="SurfaceGlassVerdict.Glass"/> 时 <see cref="PropertyFaceVerdict.GlassIntent"/> 为真：
+    /// 声明要求玻璃，本通道以染色近似兑现，模糊/折射/色散由 <see cref="PropertyFaceVerdict.Limits"/> 逐项说明缺席原因。</para>
+    /// </summary>
+    /// <param name="Slot">族声明的材质槽。</param>
+    /// <param name="Verdict">逐槽裁决（<c>null</c> = 该槽未进裁决表）。</param>
+    /// <param name="Admission">属性通道的 backdrop 准入等级（由声明三态映射一次）。</param>
+    /// <param name="GlassIntent">是否按声明应参与玻璃。</param>
+    /// <param name="Reason">稳定原因码（Glass/NonGlass/CarrierUnmet/声明未兑现/未登记族）。</param>
+    /// <param name="Limits">可枚举限制（解析器逐层问题码；空 = 材质无受限层）。</param>
+    public readonly record struct PropertyFaceVerdict(
+        string Slot,
+        SurfaceGlassVerdict? Verdict,
+        SurfaceBackdropAdmission Admission,
+        bool GlassIntent,
+        string Reason,
+        IReadOnlyList<string> Limits);
+
+    /// <summary>属性面归属的最后一条已落盘结论（按 槽|裁决|准入|档|落笔 去重；换档/换材质会重新提示）。</summary>
+    private static readonly ConditionalWeakTable<Control, string> PropertyFaceLogged = new();
+
+    /// <summary>落一条属性面归属事实（每控件同结论只一条；<c>limits</c> 是可枚举的不支持理由）。</summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="family">族声明。</param>
+    /// <param name="material">属性通道材质。</param>
+    /// <param name="face">归属结论。</param>
+    /// <param name="themed">属性面是否真的被写过（false = 无可用不透明面）。</param>
+    private static void LogPropertyFace(
+        Control control, SurfaceControlFamilySpec? family, ResolvedMaterial? material,
+        in PropertyFaceVerdict face, bool themed)
+    {
+        var key = string.Join(
+            "|", face.Slot, face.Verdict?.ToString() ?? "-", face.Admission.ToString(),
+            material?.FallbackStep.ToString() ?? "-", themed ? "1" : "0");
+        if (PropertyFaceLogged.TryGetValue(control, out var last) && string.Equals(last, key, StringComparison.Ordinal))
+            return;
+
+        PropertyFaceLogged.AddOrUpdate(control, key);
+        FrontEndDrivenLog.Log("SkinDecorator_property_face", new
+        {
+            type = control.GetType().Name,
+            control = control.Name,
+            family = family?.TypeKey,
+            slot = face.Slot,
+            verdict = face.Verdict?.ToString() ?? "-",
+            admission = face.Admission.ToString(),
+            glassIntent = face.GlassIntent,
+            reason = themed ? face.Reason : SurfaceReasonCode.Of(SurfaceReason.FaceUnsupported),
+            step = material?.FallbackStep.ToString(),
+            material = material?.MaterialId,
+            limits = string.Join(";", face.Limits),
+        });
+    }
 }

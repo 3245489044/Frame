@@ -97,11 +97,14 @@ public static partial class SkinDecorator
             if (customShell) PrepareCustomShell(control);
             int? tint = null;
             ResolvedMaterial? propertyMaterial;
+            // 属性通道材质（限制项按它枚举）：自绘外壳的**落笔**材质可能取 draw 材质，但通道限制只能由属性通道的解析结果给出。
+            ResolvedMaterial? propertyFaceMaterial;
             if (family is { Strategy: SurfaceStrategy.PropertyFace or SurfaceStrategy.CustomPaint })
             {
                 // B 类：族级 control_face（glass_fill）优先；不再因 FallbackUsed 换 GlobalProperty(row_surface)。
                 propertyMaterial = SkinMaterialCatalog.FamilyProperty(family.MaterialSlot)
                                    ?? SelectPropertyMaterial(descriptor);
+                propertyFaceMaterial = propertyMaterial;
                 // 自绘外壳族：面材质取族 draw 材质（与材质声明同槽），文字仍由控件自绘。
                 if (customShell) propertyMaterial = material ?? propertyMaterial;
                 tint = SurfaceStyleBridge.TintFor(descriptor, family.StyleRole);
@@ -121,6 +124,8 @@ public static partial class SkinDecorator
                 {
                     propertyMaterial = propertyFallback;
                 }
+
+                propertyFaceMaterial = propertyMaterial;
             }
 
             var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
@@ -135,6 +140,10 @@ public static partial class SkinDecorator
                 });
             }
 
+            // 属性面不是「一律实心」：按属性通道契约的逐槽裁决 + 解析器逐层问题给出本控件的玻璃归属。
+            // 不建会话是**结构结论**而非通道早退：原生控件的客户区由控件类自绘（无独立绘制面、尺寸由布局器后置决定），
+            // Control.BackColor 也不承载 alpha ⇒ backdrop 层无处可挂，只能做「声明染色预合成到父链不透明底」的近似。
+            LogPropertyFace(control, family, propertyFaceMaterial, PropertyFaceOf(control, family, propertyFaceMaterial), themed);
             StampAttached(control, key);
             return;
         }

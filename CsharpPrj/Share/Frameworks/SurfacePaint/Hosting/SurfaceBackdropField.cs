@@ -12,35 +12,21 @@ using UiBackend;
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
-/// 背景场最小内核（唯一定义点）：**写入矩形 / 按矩形求值 / 版本号**。
+/// 背景场的**写入面**（载体私有：像素源是 <see cref="Bitmap"/>，只在本程序集内实现）。
 /// <para>
-/// 分层玻璃原先「每卡裁一张位图」；改成本接口后，累加内容只存在一份场里，
-/// 卡只携带裁剪矩形与原点，求值返回<strong>只读视图</strong>（不复制像素、不新分配缓冲）。
-/// </para>
-/// <para>
-/// 实现可替换：将来由函数化场内核（VirtualMatrix 那条线）实现同一接口即可接入，
-/// 本层不引用任何尚未存在的类型。
+/// 为什么写面不进中性契约：契约定义面在 <c>Plate.Surface</c>（net10.0、BCL-only），
+/// 把 GDI+ 类型写进契约会让 BCL-only 工程反向依赖 <c>net10.0-windows</c>（NU1201 的同一病根）。
+/// 读面 <see cref="IBackdropField"/> 因此留在中性层，写面在此扩展；同一实例实现两者，
+/// 依赖方向恒为「实现引用契约」。
 /// </para>
 /// </summary>
-public interface IBackdropField : IDisposable
+public interface IBackdropFieldWriter
 {
-    /// <summary>场覆盖的像素尺寸（原点恒为 0,0）。</summary>
-    Size Size { get; }
-
-    /// <summary>内容版本（建场取背景帧版本；每次成功写入推进；仅作缓存键，不含帧号）。</summary>
-    long Version { get; }
-
     /// <summary>把一个像素源写入场的目标矩形（合成语义由实现决定）。</summary>
     /// <param name="source">像素源（调用方持有，写入后即可释放）。</param>
     /// <param name="destination">目标矩形（场像素坐标）。</param>
     /// <param name="reason">失败原因码。</param>
     bool TryWrite(Bitmap source, Rectangle destination, out string reason);
-
-    /// <summary>按矩形求值：返回只读视图，**不复制整窗缓冲**。</summary>
-    /// <param name="rect">请求矩形（场像素坐标；实现会与场边界求交）。</param>
-    /// <param name="view">只读视图（成功时非空；不持有像素所有权）。</param>
-    /// <param name="reason">失败原因码。</param>
-    bool TryEvaluate(Rectangle rect, out SurfaceBackdropView? view, out string reason);
 }
 
 /// <summary>
@@ -53,7 +39,7 @@ public interface IBackdropField : IDisposable
 /// </para>
 /// <para>所有失败都返回 false + 原因码，不抛异常。</para>
 /// </summary>
-public sealed class SurfaceBackdropField : IBackdropField
+public sealed class SurfaceBackdropField : IBackdropField, IBackdropFieldWriter
 {
     private static long _wholeWindowAllocations;
     private static long _legacyCropAllocations;
@@ -70,7 +56,6 @@ public sealed class SurfaceBackdropField : IBackdropField
     /// <summary>本帧已写入的矩形：下一帧复位时按它们逐块复原，取代整窗 Clear + 整窗 Blit。</summary>
     private readonly List<Rectangle> _writes = new();
 
-    private long _version;
     private long _writes_count;
     private long _baseVersion;
     private int _disposed;
@@ -78,7 +63,6 @@ public sealed class SurfaceBackdropField : IBackdropField
     private SurfaceBackdropField(Bitmap canvas, long seedVersion)
     {
         _canvas = canvas;
-        _version = seedVersion;
         _baseVersion = seedVersion;
     }
 
@@ -207,7 +191,6 @@ public sealed class SurfaceBackdropField : IBackdropField
                 if (_baseVersion == frame.Version)
                 {
                     RestoreWritesLocked(source);
-                    _version = frame.Version;
                     Interlocked.Increment(ref _incrementalResets);
                     return true;
                 }
@@ -220,7 +203,6 @@ public sealed class SurfaceBackdropField : IBackdropField
                 }
 
                 _baseVersion = frame.Version;
-                _version = frame.Version;
                 _writes.Clear();
                 Interlocked.Increment(ref _fullRebuilds);
                 NoteCopyBytes((long)_canvas.Width * _canvas.Height * 4);
@@ -265,9 +247,6 @@ public sealed class SurfaceBackdropField : IBackdropField
     /// <inheritdoc />
     public Size Size => new(_canvas.Width, _canvas.Height);
 
-    /// <inheritdoc />
-    public long Version => Interlocked.Read(ref _version);
-
     /// <summary>已成功写入次数（诊断）。</summary>
     public long WriteCount => Interlocked.Read(ref _writes_count);
 
@@ -303,7 +282,6 @@ public sealed class SurfaceBackdropField : IBackdropField
             // 同口径：把"写入时的卡面拷贝"也计入场侧拷贝字节（旧实现不计，导致与稀疏后端不可比）。
             NoteCopyBytes((long)source.Width * source.Height * 4);
             Interlocked.Increment(ref _writes_count);
-            Interlocked.Increment(ref _version);
             return true;
         }
         catch (Exception ex)
@@ -314,7 +292,7 @@ public sealed class SurfaceBackdropField : IBackdropField
     }
 
     /// <inheritdoc />
-    public bool TryEvaluate(Rectangle rect, out SurfaceBackdropView? view, out string reason)
+    public bool TryEvaluate(Rectangle rect, out IBackdropView? view, out string reason)
     {
         view = null;
         reason = string.Empty;
@@ -395,7 +373,7 @@ public sealed class SurfaceBackdropField : IBackdropField
 /// 场释放后视图失效（层合成器保证视图不跨卡/不跨帧存活）。
 /// </para>
 /// </summary>
-public sealed class SurfaceBackdropView
+public sealed class SurfaceBackdropView : IBackdropView
 {
     private readonly Bitmap _source;
     private readonly Rectangle _sourceRect;
@@ -406,16 +384,22 @@ public sealed class SurfaceBackdropView
         _sourceRect = sourceRect;
     }
 
-    /// <summary>视图宽（像素）。</summary>
-    public int Width => _sourceRect.Width;
+    /// <summary>
+    /// 视图背后的场位图（**仅本程序集内可读**）：CPU 光栅要把它按矩形直接画进裁片，
+    /// 走 <see cref="CopyToRgba"/> 会多一次整块拷贝。公开面仍只有只读视图。
+    /// </summary>
+    internal Bitmap SourceBitmap => _source;
 
-    /// <summary>视图高（像素）。</summary>
-    public int Height => _sourceRect.Height;
-
-    /// <summary>视图在场像素坐标中的矩形（诊断/断言）。</summary>
+    /// <inheritdoc />
     public Rectangle SourceBounds => _sourceRect;
 
-    /// <summary>按视图尺寸换算的 RGBA 字节数（诊断/断言）。</summary>
+    /// <inheritdoc />
+    public int Width => _sourceRect.Width;
+
+    /// <inheritdoc />
+    public int Height => _sourceRect.Height;
+
+    /// <inheritdoc />
     public int ByteCount => _sourceRect.Width * _sourceRect.Height * 4;
 
     /// <summary>

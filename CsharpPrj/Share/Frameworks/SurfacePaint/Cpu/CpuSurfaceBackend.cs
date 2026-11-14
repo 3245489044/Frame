@@ -91,8 +91,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         if (material is null)
         {
             // 显式多态失败：原因码取受控码（catalog-not-ready / slot-material-absent），不外推为「用全局材质兜住」。
-            reason = "material-missing:" + binding.Code + ":"
-                     + (binding.Slot.Length == 0 ? "-" : binding.Slot);
+            reason = SurfaceReasonCode.MaterialMissing(binding.Code, binding.Slot);
             binding.Announce(card.Key);
             return false;
         }
@@ -116,10 +115,29 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             var lightContext = new SurfaceFrameLightContext(request.Light, request.Facts, 0);
             var plan = request.Decor.Plan;
 
+            // 无引擎（engine-not-started）时玻璃由本后端兑现：逐项真值读兑现表的 cpu 行，
+            // 本后端不再自行判「哪项兑现不了」（那是同一事实的第二份判定）。
+            var glassSpec = request.Facts?.Glass.Spec;
+            var delivery = glassSpec?.DeliveryOf(SurfaceGlassCompute.Cpu);
+            var glass = glassSpec?.ForDelivery(SurfaceGlassCompute.Cpu);
+
             // Base + Dynamic（含 specular 高光）。
             LastReport = SurfacePaintEngine.Paint(
                 graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All,
-                glass: request.Facts?.Glass.Spec);
+                glass: glass);
+
+            if (delivery is { Missing.Count: > 0 })
+            {
+                // 机器可读完整名（如 T2/optics=blur）：同完整名 ⇔ 同光学项集合，可直接 grep/对拍。
+                LastReport = LastReport.Merge(new SurfacePaintReport(
+                    0, 0, 0, 0, 0,
+                    SurfaceDegradationSet.From(new[]
+                    {
+                        SurfaceDegradation.Create(
+                            SurfaceReason.CarrierVisualDivergence, SurfaceDegradationStage.Cpu,
+                            SurfaceDegradationScope.Face, card.Key, delivery.Name),
+                    })));
+            }
 
             // 「解析到了但不合规」必须在同一份绘制报告里可见（先画完再合并，避免被 Paint 的返回值覆盖）。
             if (binding.Gap is not null)
@@ -151,7 +169,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                         graphics, bounds, SurfaceEdgeMode.FrameHost, material, cardViewport.Dpi, out var edgeReason)
                     && !string.IsNullOrEmpty(edgeReason))
                 {
-                    reason = "frame-edge:" + edgeReason;
+                    reason = SurfaceReasonCode.FrameEdge(edgeReason);
                 }
 
                 // 「槽存在但材质无边源」是结构事实：按材质审计入账，不信绘制侧的原因串。
@@ -168,7 +186,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         catch (Exception exception)
         {
             bitmap.Dispose();
-            reason = "cpu-render-failed:" + exception.GetType().Name;
+            reason = SurfaceReasonCode.CpuRenderFailed(exception.GetType().Name);
             return false;
         }
         finally

@@ -973,6 +973,8 @@ public static class SurfaceEngineFramePump
         SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
         ISurfaceEventLog? log = null, string subject = "")
     {
+        // 引擎也不「默认全能」：四项光学按兑现表的 engine 行取真值（全兑现 ⇒ 原实例返回，零分配、零像素变化）。
+        glass = glass?.ForDelivery(SurfaceGlassCompute.Engine);
         var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers);
         var ordered = SurfacePaintPlan.Order(specs.Specs, includeStatic: true, includeDynamic: true);
         var items = new List<SurfaceDrawItem>(ordered.Count + 1);

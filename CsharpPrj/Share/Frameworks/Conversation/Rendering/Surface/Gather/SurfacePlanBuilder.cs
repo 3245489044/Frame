@@ -113,7 +113,7 @@ public static class SurfacePlanBuilder
             PropertyFace = string.IsNullOrWhiteSpace(propertyChannel)
                 ? new SurfaceFaceSummary(string.Empty, string.Empty)
                 : SurfaceResolver.SummarizeFace(context, effectiveCarrier, propertyChannel),
-            GlassLook = GlassLookOf(program.Declaration),
+            GlassLook = GlassLookOf(program.Declaration, effectiveCarrier),
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),
             Contract = SurfaceCapabilityContract.Evaluate(
@@ -148,9 +148,12 @@ public static class SurfacePlanBuilder
         return tokens;
     }
 
-    /// <summary>玻璃形态声明表（<c>glass_*</c> 的 tier 键 <c>t0..t4</c>；未声明 ⇒ 空表）。</summary>
+    /// <summary>玻璃形态声明表（<c>glass_*</c> 的 tier 键 <c>t0..t4</c> + 兑现表；未声明 ⇒ 空表）。</summary>
     /// <param name="declaration">表面声明。</param>
-    public static SurfaceGlassLookTable GlassLookOf(SurfaceProgramDeclaration declaration)
+    /// <param name="carrierId">
+    /// 载体 id（决定兑现表读哪一组 <c>caps</c>；<c>null</c> = 未指明载体，逐格仍是显式 <c>assumed</c>，不静默补默认为 supported）。
+    /// </param>
+    public static SurfaceGlassLookTable GlassLookOf(SurfaceProgramDeclaration declaration, string? carrierId = null)
     {
         ArgumentNullException.ThrowIfNull(declaration);
         var layers = new Dictionary<GlassTier, SurfaceGlassLayer>();
@@ -180,7 +183,13 @@ public static class SurfacePlanBuilder
         var optics = OpticsOf(declaration);
         if (layers.Count == 0 && optics == SurfaceGlassOptics.None) return SurfaceGlassLookTable.Empty;
 
-        return new SurfaceGlassLookTable(layers, tintArgb, optics);
+        // 兑现表：读该载体的原始 caps 词典（缺键才兜底并标 assumed；不走 CapabilityMatrix —— 它把缺键压成 unsupported）。
+        var carrierKey = carrierId ?? string.Empty;
+        var delivery = SurfaceGlassDeliveryTable.FromCaps(
+            carrierKey,
+            declaration.Carriers.TryGetValue(carrierKey, out var carrierSpec) ? carrierSpec.Caps : null);
+
+        return new SurfaceGlassLookTable(layers, tintArgb, optics, delivery);
     }
 
     /// <summary>

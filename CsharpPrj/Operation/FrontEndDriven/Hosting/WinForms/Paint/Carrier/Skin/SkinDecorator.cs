@@ -43,6 +43,10 @@ public static partial class SkinDecorator
     /// <summary>是否启用 owner-draw（回退开关；默认关闭）。</summary>
     public static bool Enabled { get => Runtime.Enabled; set => Runtime.Enabled = value; }
 
+    /// <summary>设置 owner-draw（**唯一生产入口**：不暴露可写属性给装配端口）。</summary>
+    /// <param name="value">是否启用。</param>
+    public static void SetEnabled(bool value) => Runtime.Enabled = value;
+
     /// <summary>
     /// 窗口帧视图声明端口（装配期由组合根注入一次；null ⇒ 渲染器走显式回退并记
     /// <c>surface-frame-view-unavailable</c>）。

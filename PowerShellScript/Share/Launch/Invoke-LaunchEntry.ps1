@@ -127,6 +127,8 @@ try { $OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $appliedEnv = [System.Collections.Generic.List[string]]::new()
 foreach ($name in @($contract['Environment'].Keys)) {
     $value = [string]$contract['Environment'][$name]
+    # 空值不构成注入（K8 判据已判不合格）：只计真实写入，applied 不得虚报。
+    if ([string]::IsNullOrWhiteSpace($value)) { continue }
     if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
         Set-Item -Path ('Env:{0}' -f $name) -Value $value
         $appliedEnv.Add(('{0}={1}' -f $name, $value))
@@ -307,7 +309,7 @@ Write-LaunchTrace 'STEP' $decisionLine
 # 交互入口不 tee 子进程输出（控制台句柄独占），trace 文件因此不与应用日志合并；
 # 决策行必须同时进控制台，否则「本次为什么构建/跳过」在交互日志里不可见。
 Write-LaunchConsole ("  " + $decisionLine) 'DarkGray'
-# 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见 FileDriven LoggingInitializer）。
+# 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见宿主日志初始化件）。
 $env:FILEDRIVEN_LAUNCH_DECISION = $decisionLine
 if ($null -ne $gateJson) {
     Write-LaunchTrace 'EVIDENCE' ('[S3] gate=' + ($gateJson | ConvertTo-Json -Depth 6 -Compress))

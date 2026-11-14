@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Share.Conversation.Rendering.Surface.Contract;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -269,7 +270,7 @@ public static class SurfaceHostFacts
     public static SurfaceGlassSpec Glass(string? carrier, string? view)
     {
         var facts = CurrentFor(carrier, view);
-        return SurfaceGlassSpec.Clamp(
+        return SurfaceContractResolver.ResolveSpec(
             facts.Composition,
             facts.Backdrop.FromTextureFrame(),
             facts.Declared is { IsDeclared: true } declared ? declared.Tier : null,

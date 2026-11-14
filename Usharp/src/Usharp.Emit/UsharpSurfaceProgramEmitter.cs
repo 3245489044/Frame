@@ -253,6 +253,20 @@ public static class UsharpSurfaceProgramEmitter
                 };
                 if (overlap.Length > 0) material["overlap"] = overlap;
                 material["layers"] = Nested(record.Body, "layers");
+                // 通用材质声明（算子/族/前置/回退/值）：显式声明才发，缺键 = Unknown。
+                foreach (var column in new[] { "family", "ops", "requires", "op_fallback" })
+                {
+                    if (UsharpRecordJson.Has(record.Body, column))
+                    {
+                        material[column] = UsharpRecordJson.Str(record.Body, column, string.Empty);
+                    }
+                }
+
+                if (UsharpRecordJson.Has(record.Body, "values"))
+                {
+                    material["values"] = Nested(record.Body, "values");
+                }
+
                 materials[name] = material;
             }
             else if (record.RecordId.StartsWith(ProfilePrefix, StringComparison.Ordinal))
@@ -315,12 +329,18 @@ public static class UsharpSurfaceProgramEmitter
             else if (record.RecordId.StartsWith(CarrierPrefix, StringComparison.Ordinal))
             {
                 var id = UsharpRecordJson.Str(record.Body, "id", record.RecordId[CarrierPrefix.Length..]);
-                carriers[id] = new JsonObject
+                var carrier = new JsonObject
                 {
                     ["id"] = id,
                     ["dialect"] = UsharpRecordJson.Str(record.Body, "dialect", string.Empty),
                     ["caps"] = Nested(record.Body, "caps"),
                 };
+                if (UsharpRecordJson.Has(record.Body, "fulfillment"))
+                {
+                    carrier["fulfillment"] = Nested(record.Body, "fulfillment");
+                }
+
+                carriers[id] = carrier;
             }
         }
 

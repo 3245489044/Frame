@@ -3,6 +3,7 @@
 using System;
 using System.Threading.Tasks;
 using Modules.Gather;
+using Share.Conversation.Rendering.Surface.Contract;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface.Gather;
@@ -78,8 +79,8 @@ public sealed class SurfaceFoundationGatherModule : IGatherModule
 
     private SurfaceGlassSpec Glass()
         => _sources.Glass?.Invoke()
-           ?? SurfaceGlassSpec.Clamp(
-               _sources.Composition(), _sources.Backdrop(), declared: null, _sources.Budget());
+           ?? SurfaceContractResolver.ResolveSpec(
+               _sources.Composition(), _sources.Backdrop(), declared: null, _sources.Budget(), look: null);
 
     private object? Light()
     {

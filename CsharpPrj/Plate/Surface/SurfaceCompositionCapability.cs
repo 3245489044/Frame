@@ -74,14 +74,26 @@ public sealed record SurfaceCompositionCapability(
         bool supportsGpuComposition,
         bool supportsDesktopBackdrop,
         bool supportsOwnerDraw)
-        => mode switch
+    {
+        // 档序唯一来源 = 声明 tier_cap_composition_*（未声明回退 SurfaceTierCapTable 的缺省点）。
+        // 能力位只做「不得高于本通道可达档」的门控，不再各自写一套数字。
+        var table = SurfaceTierCapTable.Current;
+        var layered = table.CompositionOrder(SurfaceCompositionMode.LayeredWindow);
+        return mode switch
         {
-            SurfaceCompositionMode.EngineComposition => supportsGpuComposition ? GlassTier.T4 : GlassTier.T2,
-            SurfaceCompositionMode.DirectComposition =>
-                supportsGpuComposition && supportsDesktopBackdrop ? GlassTier.T3 : GlassTier.T2,
-            SurfaceCompositionMode.LayeredWindow => GlassTier.T2,
-            SurfaceCompositionMode.WholeWindowDwm => GlassTier.T1,
-            SurfaceCompositionMode.None => supportsOwnerDraw ? GlassTier.T0 : GlassTier.Unsupported,
+            SurfaceCompositionMode.EngineComposition => SurfaceTierCompat.FromOrder(
+                supportsGpuComposition ? table.CompositionOrder(SurfaceCompositionMode.EngineComposition) : layered),
+            SurfaceCompositionMode.DirectComposition => SurfaceTierCompat.FromOrder(
+                supportsGpuComposition && supportsDesktopBackdrop
+                    ? table.CompositionOrder(SurfaceCompositionMode.DirectComposition)
+                    : layered),
+            SurfaceCompositionMode.LayeredWindow => SurfaceTierCompat.FromOrder(layered),
+            SurfaceCompositionMode.WholeWindowDwm => SurfaceTierCompat.FromOrder(
+                table.CompositionOrder(SurfaceCompositionMode.WholeWindowDwm)),
+            SurfaceCompositionMode.None => supportsOwnerDraw
+                ? SurfaceTierCompat.FromOrder(table.CompositionOrder(SurfaceCompositionMode.None))
+                : GlassTier.Unsupported,
             _ => GlassTier.Unsupported,
         };
+    }
 }

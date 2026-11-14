@@ -309,6 +309,8 @@ public readonly record struct SurfaceLightSample(
 /// <summary>
 /// 唯一采样器（**全仓唯一的光场插值实现**）：帧 + 组件矩形 → 组件光态。
 /// <para>不做太阳/环境求值，不做时间近似，不按控件解算；两个载体必须共用本类。</para>
+/// <para>本类只做编排：插值/方位角/照度衰减/边缘权重/混色等标量运算统一在 <see cref="SurfaceMath"/>，
+/// 光照求解在引擎侧 <c>SurfaceLightSolver</c>（见 <see cref="SurfaceMath"/> 的分工说明）。</para>
 /// </summary>
 public static class SurfaceLightPort
 {
@@ -336,11 +338,16 @@ public static class SurfaceLightPort
         var c01 = frame.CellAt(x0, y1);
         var c11 = frame.CellAt(x1, y1);
 
-        var dirX = Bilinear(c00.DirX, c10.DirX, c01.DirX, c11.DirX, tx, ty);
-        var dirY = Bilinear(c00.DirY, c10.DirY, c01.DirY, c11.DirY, tx, ty);
-        var dirZ = Bilinear(c00.DirZ, c10.DirZ, c01.DirZ, c11.DirZ, tx, ty);
-        var specular = Math.Clamp(Bilinear(c00.Specular, c10.Specular, c01.Specular, c11.Specular, tx, ty), 0f, 1f);
-        var transmission = Math.Clamp(Bilinear(c00.Transmission, c10.Transmission, c01.Transmission, c11.Transmission, tx, ty), 0f, 1f);
+        var dirX = SurfaceMath.Bilinear(c00.DirX, c10.DirX, c01.DirX, c11.DirX, tx, ty);
+        var dirY = SurfaceMath.Bilinear(c00.DirY, c10.DirY, c01.DirY, c11.DirY, tx, ty);
+        var dirZ = SurfaceMath.Bilinear(c00.DirZ, c10.DirZ, c01.DirZ, c11.DirZ, tx, ty);
+        var specular = Math.Clamp(
+            SurfaceMath.Bilinear(c00.Specular, c10.Specular, c01.Specular, c11.Specular, tx, ty),
+            0f, 1f);
+        var transmission = Math.Clamp(
+            SurfaceMath.Bilinear(
+                c00.Transmission, c10.Transmission, c01.Transmission, c11.Transmission, tx, ty),
+            0f, 1f);
 
         var direction = new SurfaceLightDirection(dirX, dirY, dirZ).Normalized();
         if (direction == SurfaceLightDirection.Empty) direction = frame.Sun;
@@ -365,40 +372,27 @@ public static class SurfaceLightPort
         var spotY = probe.Height <= 1e-6f ? 0.5f : spotLocalY / probe.Height;
 
         // 照度权重：锚点外平方衰减；超出判定半径即 0（不受光组件不得再叠边缘光/条带）。
-        var shadeX = anchor.X - probe.CenterX;
-        var shadeY = anchor.Y - probe.CenterY;
-        var distance = MathF.Sqrt(shadeX * shadeX + shadeY * shadeY);
-        var litRadius = anchor.LitRadiusDips;
-        var shade = litRadius <= 1e-6f
-            ? 1f
-            : Math.Clamp(1f - (distance / litRadius) * (distance / litRadius), 0f, 1f);
+        var shade = SurfaceMath.Shade(
+            SurfaceMath.Distance(anchor.X, anchor.Y, probe.CenterX, probe.CenterY),
+            anchor.LitRadiusDips);
 
         // 虹彩相位：取「世界固定锚点 − 面板中心」的方位角。光斑不随面板移动，
         // 面板从光斑下方穿过时方位角变化 ⇒ 色相转动；这与「光不跟 UI 走」是同一模型的两面。
         var phase = IridescenceRamp.Bearing01(anchor.X - probe.CenterX, anchor.Y - probe.CenterY);
 
-        var edgeTop = Math.Max(0f, -direction.Y);
-        var edgeBottom = Math.Max(0f, direction.Y);
-        var edgeLeft = Math.Max(0f, -direction.X);
-        var edgeRight = Math.Max(0f, direction.X);
-        var edgePeak = Math.Max(Math.Max(edgeTop, edgeBottom), Math.Max(edgeLeft, edgeRight));
-        if (edgePeak > 1e-6f)
-        {
-            edgeTop /= edgePeak;
-            edgeBottom /= edgePeak;
-            edgeLeft /= edgePeak;
-            edgeRight /= edgePeak;
-        }
+        SurfaceMath.EdgeWeights(
+            direction,
+            out var edgeTop,
+            out var edgeLeft,
+            out var edgeRight,
+            out var edgeBottom);
+        var (shadowX, shadowY) = SurfaceMath.PlanarShadow(direction);
 
-        var planar = MathF.Sqrt(direction.X * direction.X + direction.Y * direction.Y);
-        var shadowX = planar > 1e-6f ? -direction.X / planar : 0f;
-        var shadowY = planar > 1e-6f ? -direction.Y / planar : 0f;
-
-        var tint = BlendArgb(
-            AverageArgb(c00.TintArgb, frame.TintArgb),
-            AverageArgb(c10.TintArgb, frame.TintArgb),
-            AverageArgb(c01.TintArgb, frame.TintArgb),
-            AverageArgb(c11.TintArgb, frame.TintArgb),
+        var tint = SurfaceMath.BlendArgb(
+            SurfaceMath.AverageArgb(c00.TintArgb, frame.TintArgb),
+            SurfaceMath.AverageArgb(c10.TintArgb, frame.TintArgb),
+            SurfaceMath.AverageArgb(c01.TintArgb, frame.TintArgb),
+            SurfaceMath.AverageArgb(c11.TintArgb, frame.TintArgb),
             tx, ty);
 
         var angle = AngleOf(direction);
@@ -442,46 +436,7 @@ public static class SurfaceLightPort
 
     /// <summary>方向 → 角度（度；0°=右、90°=上，与现有 <c>SpotCenter</c> 口径一致）。</summary>
     public static float AngleOf(SurfaceLightDirection direction)
-        => AzimuthDegrees(direction.X, direction.Y);
-
-    /// <summary>平面偏移 → 方位角（度，0..360；0°=右、90°=上）。唯一方位角公式。</summary>
-    internal static float AzimuthDegrees(float x, float y)
-    {
-        var degrees = MathF.Atan2(-y, x) * (180f / MathF.PI);
-        return SurfaceColor.WrapDegrees(degrees);
-    }
-
-    private static float Bilinear(float v00, float v10, float v01, float v11, float tx, float ty)
-    {
-        var top = v00 + (v10 - v00) * tx;
-        var bottom = v01 + (v11 - v01) * tx;
-        return top + (bottom - top) * ty;
-    }
-
-    private static int BlendArgb(int c00, int c10, int c01, int c11, float tx, float ty)
-    {
-        var (a, r, g, b) = (Average(c00, c10, c01, c11, tx, ty, 24), Average(c00, c10, c01, c11, tx, ty, 16),
-            Average(c00, c10, c01, c11, tx, ty, 8), Average(c00, c10, c01, c11, tx, ty, 0));
-        return unchecked((a << 24) | (r << 16) | (g << 8) | b);
-    }
-
-    private static int AverageArgb(int left, int right)
-    {
-        var a = (((left >> 24) & 0xFF) + ((right >> 24) & 0xFF)) / 2;
-        var r = (((left >> 16) & 0xFF) + ((right >> 16) & 0xFF)) / 2;
-        var g = (((left >> 8) & 0xFF) + ((right >> 8) & 0xFF)) / 2;
-        var b = ((left & 0xFF) + (right & 0xFF)) / 2;
-        return unchecked((a << 24) | (r << 16) | (g << 8) | b);
-    }
-
-    private static int Average(int c00, int c10, int c01, int c11, float tx, float ty, int shift)
-    {
-        var v00 = (c00 >> shift) & 0xFF;
-        var v10 = (c10 >> shift) & 0xFF;
-        var v01 = (c01 >> shift) & 0xFF;
-        var v11 = (c11 >> shift) & 0xFF;
-        return (int)Math.Clamp(Bilinear((float)v00, (float)v10, (float)v01, (float)v11, tx, ty), 0f, 255f);
-    }
+        => SurfaceMath.AzimuthDegrees(direction.X, direction.Y);
 }
 
 /// <summary>
@@ -498,7 +453,7 @@ public static class IridescenceRamp
     public static float Bearing01(float offsetX, float offsetY)
     {
         if (MathF.Abs(offsetX) <= 1e-6f && MathF.Abs(offsetY) <= 1e-6f) return 0.5f;
-        return SurfaceLightPort.AzimuthDegrees(offsetX, offsetY) / 360f;
+        return SurfaceMath.AzimuthDegrees(offsetX, offsetY) / 360f;
     }
 
     /// <summary>相位 + 沿轮廓/折面的参数 t（0..1）→ 色相（度）。</summary>

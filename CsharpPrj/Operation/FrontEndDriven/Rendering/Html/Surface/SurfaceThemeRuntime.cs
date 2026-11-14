@@ -119,12 +119,6 @@ public static partial class SurfaceThemeRuntime
     private static int _pushRetryStarted;
     private static int _pushRetryAttempts;
 
-    /// <summary>玻璃模式模块名（<c>surface-*</c> ⇒ 由 HtmlAssetRegistry 追加到声明模块之后）。</summary>
-    private const string GlassModeModule = "surface-runtime-glass-mode";
-
-    /// <summary>玻璃模式样式正文（注册进模块表 + 与模块同一份文本推送进存活页）。</summary>
-    private const string GlassModeCss = ":root{--bg:transparent}";
-
     /// <summary>存活页中主题样式的唯一节点 id（推送 = 替换该节点文本，不整页重载）。</summary>
     private const string LiveThemeStyleId = "sl-surface-theme-live";
 
@@ -463,8 +457,6 @@ public static partial class SurfaceThemeRuntime
                 var glass = InspectGlass(plan);
                 if (glass.BackdropLayers > 0)
                 {
-                    HtmlAssetRegistry.RegisterStyleModule(GlassModeModule, GlassModeCss);
-                    surfaceCss.Append('\n').Append(GlassModeCss);
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: true,
                         Profile: effectiveProfile,
@@ -499,8 +491,8 @@ public static partial class SurfaceThemeRuntime
 
                 // 页底色单源（方向 = HTML 读窗口侧）：窗口根 BackColor 的唯一真源是
                 // SkinMaterialCatalog.PageBackground（声明 page_fill），HTML 侧不再按 page_gradient_* 另写一份页色。
-                // 玻璃档不与 `--bg:transparent` 并存：同选择器后写会压成不透明纯色，并抹掉页场（backdrop 将无可模糊内容）。
-                // 二者取「按是否玻璃裁决」：有 backdrop 层时不写本规则，玻璃档的页底由 background:var(--bg) 单源给出。
+                // 玻璃档不写页底色：`--bg` 已无代码写入点（旧 GlassModeCss 常量已删除），
+                // `background:var(--bg)` 未定义即等价于透明；页底单源 = 声明 page_fill + 页场像素。
                 if (glass.BackdropLayers == 0 && PageBackgroundHex() is { Length: > 0 } pageBackground)
                 {
                     surfaceCss.Append('\n')

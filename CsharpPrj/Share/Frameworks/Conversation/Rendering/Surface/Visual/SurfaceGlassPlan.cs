@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Share.Conversation.Rendering.Surface.Contract;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -36,51 +37,5 @@ public sealed record SurfaceGlassPlan(
     public bool EngineOwns(SurfacePaintStage stage)
         => Ownership.OwnedBy(stage, SurfaceStageOwner.EngineFrame);
 
-    /// <summary>
-    /// 装配计划（声明值版）：玻璃形态从 <paramref name="look"/> 读取；未登记 ⇒ 空表 ⇒ 显式降级。
-    /// <para>**背板降级码的唯一所有者**：本方法把状态折成码并写进 <see cref="Degradations"/>；
-    /// 调用方只搬运该清单，禁按同一状态再补一次码（否则同一状态会有两个结论）。</para>
-    /// </summary>
-    /// <param name="composition">合成能力。</param>
-    /// <param name="backdrop">背后内容源。</param>
-    /// <param name="budget">帧预算。</param>
-    /// <param name="declared">声明层级上限。</param>
-    /// <param name="look">玻璃形态声明表。</param>
-    /// <param name="admission">载体对 backdrop 的兑现等级（缺省 <see cref="SurfaceBackdropAdmission.Unknown"/> = 未判定）。</param>
-    public static SurfaceGlassPlan Negotiate(
-        SurfaceCompositionCapability? composition,
-        SurfaceTextureFrame? backdrop,
-        SurfaceFrameBudget? budget,
-        GlassTier? declared,
-        SurfaceGlassLookTable? look,
-        SurfaceBackdropAdmission admission = SurfaceBackdropAdmission.Unknown)
-    {
-        var spec = SurfaceGlassSpec.Clamp(composition, backdrop.FromTextureFrame(), declared, budget, look, admission);
-        var ownership = SurfaceStageOwnership.Resolve(spec.Tier, composition?.Mode ?? SurfaceCompositionMode.None);
-        var degradations = new List<string>();
-        if (!string.IsNullOrWhiteSpace(spec.Reason)) degradations.Add(spec.Reason!);
-        // 内容为空/平坦：玻璃仍在，只是摘了依赖背板的光学项。原因码已由 spec.Reason 给出（逐项事实在
-        // Spec.OpticsDegrades），此处**不再**记成「背板不可用」——那会与「玻璃消失」混淆。
-        // 来源可按状态映射（**唯一映射** = 声明层 SurfaceSourceStateRules.DegradeCodeOf）：
-        // 只有 Unavailable 记已登记码；InProgress / NotRequested 不是降级（旧实现按「有没有源」判，
-        // 把「进行中」误读成「不可用」）。
-        if (spec.OpticsDegrades.Count == 0)
-        {
-            var code = backdrop is null
-                ? SurfaceSourceStateRules.TokenUnavailable          // null 不等于某个状态，仍记不可用
-                : SurfaceSourceStateRules.DegradeCodeOf(backdrop.State);
-            if (code.Length > 0) degradations.Add(code);
-        }
-
-        foreach (var stage in Enum.GetValues<SurfacePaintStage>())
-        {
-            if (ownership.Of(stage) == SurfaceStageOwner.None) degradations.Add("stage-orphan:" + stage);
-        }
-
-        return new SurfaceGlassPlan(
-            spec,
-            ownership,
-            SurfaceRenderFacts.Distinct(degradations),
-            spec.Reason ?? string.Empty);
-    }
 }
+

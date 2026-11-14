@@ -11,6 +11,7 @@ using Share.SurfacePaint;
 using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Engine;
+using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
 using UiBackend;
 
@@ -239,6 +240,8 @@ public static class SkinAppearanceInstaller
         LogPointerLight();
         // 指针开关已在上面按本次装配读到的 quality 写入（ConfigureEnabled），此处不再第二次读配置
         // （同一次安装只读一次配置存储：第二次读到的必然是同一值，恒为 no-op）。
+        // 组合根发布（唯一实例）：材质表只在这里构建一次，后续装配只读同一份。
+        SurfaceRuntime.Publish(program, program.Fingerprint).MarkOwnerDraw(enabled);
         // 换档/重装配：目录已换，已挂控件必须按新目录重挂（否则切到 show 档仍画旧 quiet 材质）。
         if (enabled) target.RefreshAttached();
         else target.DisableOwnerDraw();
@@ -361,6 +364,8 @@ public static class SkinAppearanceInstaller
         SurfaceAmbientScene.Reset();
         target.DisableOwnerDraw();
         SkinDiagnostics.RecordUninstall();
+        // 组合根同步释放（不触碰目录；目录清理已由上方唯一写入口完成）。
+        SurfaceRuntime.Reset();
         // E-21：卸载即清宿主事实，避免测试/重装配串状态。
         SurfaceHostFacts.Reset();
     }

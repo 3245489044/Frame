@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -95,7 +96,71 @@ public sealed record SurfaceMaterialSpec(
     /// 与显式 <c>"stack"</c>（声明过「本材质层叠」）是两个事实，禁把缺省值写回本字段。
     /// </summary>
     public string Overlap { get; init; } = string.Empty;
+
+    /// <summary>材质族（只用于分组与默认值，**不参与判定**；判定读 <see cref="Ops"/>）。</summary>
+    public string Family { get; init; } = string.Empty;
+
+    /// <summary>算子组合（空 = 由层栈 primitive 推导；显式声明优先）。</summary>
+    public IReadOnlyList<string> Ops { get; init; } = Array.Empty<string>();
+
+    /// <summary>材质值（键 → 值或 token 名；数值真源仍由声明令牌承担）。</summary>
+    public IReadOnlyDictionary<string, string> Values { get; init; } = EmptyMap();
+
+    /// <summary>能力前置（如 <c>backdrop=true</c>；只读，不参与名字判定）。</summary>
+    public IReadOnlyDictionary<string, string> Requires { get; init; } = EmptyMap();
+
+    /// <summary>档位声明（id + order + 覆盖值；空 = 由令牌 tier 键推导）。</summary>
+    public IReadOnlyList<SurfaceTierSpec> Tiers { get; init; } = Array.Empty<SurfaceTierSpec>();
+
+    /// <summary>算子回退（op → 回退 op / none；缺省 = 无回退，缺算子必须显式降级）。</summary>
+    public IReadOnlyDictionary<string, string> OpFallback { get; init; } = EmptyMap();
+
+    /// <summary>空映射（只读）。</summary>
+    public static IReadOnlyDictionary<string, string> EmptyMap()
+        => new Dictionary<string, string>(StringComparer.Ordinal);
 }
+
+/// <summary>算子声明（<c>surface.ops</c> 的一行；只描述能力与成本，不描述材质）。</summary>
+/// <param name="Id">算子 id（blur / tint / refract / aniso / grain…）。</param>
+/// <param name="Kind">类别（color / filter / distort / texture / geometry）。</param>
+/// <param name="Unit">参数单位（px / ratio / none）。</param>
+/// <param name="Range">值域（声明原文，如 <c>0..1</c>）。</param>
+/// <param name="Cost">成本档（low / medium / high）。</param>
+public sealed record SurfaceOpSpec(
+    string Id,
+    string Kind,
+    string Unit,
+    string Range,
+    string Cost);
+
+/// <summary>档位声明（<c>materials[].tiers[]</c> 的一行）。</summary>
+/// <param name="Id">档位 id（t0…；与声明键同源）。</param>
+/// <param name="Order">档位序（**唯一比较依据**；越大越强）。</param>
+/// <param name="Overrides">该档的值覆盖。</param>
+public sealed record SurfaceTierSpec(
+    string Id,
+    int Order,
+    IReadOnlyDictionary<string, string> Overrides)
+{
+    /// <summary>无覆盖的空档。</summary>
+    /// <param name="id">档位 id。</param>
+    /// <param name="order">档位序。</param>
+    public static SurfaceTierSpec Of(string id, int order) => new(id, order, SurfaceMaterialSpec.EmptyMap());
+}
+
+/// <summary>宿主事实 → 档位上限的声明行（替代代码里的档位枚举映射）。</summary>
+/// <param name="Id">行 id（稳定）。</param>
+/// <param name="Axis">轴（quality / composition / backdrop）。</param>
+/// <param name="Value">轴取值（枚举词）。</param>
+/// <param name="MaxTier">该取值可达的最高档 id。</param>
+public sealed record SurfaceTierCapSpec(string Id, string Axis, string Value, string MaxTier);
+
+/// <summary>载体能力格（载体 × 算子 → 三态 + 兑现方式）。</summary>
+/// <param name="Carrier">载体 id。</param>
+/// <param name="OpId">算子 id。</param>
+/// <param name="Support">三态（supported / emulated / unsupported / supported-opaque）。</param>
+/// <param name="Fulfillment">兑现方式（op id / none；空 = 未声明）。</param>
+public sealed record SurfaceCarrierCapability(string Carrier, string OpId, string Support, string Fulfillment);
 
 /// <summary>外观档（Profile）：继承链 + 值覆盖 + 语义槽 → 材质映射。</summary>
 /// <param name="Name">档名。</param>
@@ -130,6 +195,10 @@ public sealed record SurfaceCarrierSpec(
     [System.Obsolete("改用 CapabilityMatrix.SpecOf(carrier, channel, primitive)（通道/值域感知）；本方法下一版本移除。")]
     public string Capability(string primitive)
         => primitive is not null && Caps.TryGetValue(primitive, out var state) ? state : "unsupported";
+
+    /// <summary>兑现方式（算子 → 实际兑现算子 / none；缺省 = 未声明，不猜 supported）。</summary>
+    public IReadOnlyDictionary<string, string> Fulfillment { get; init; }
+        = SurfaceMaterialSpec.EmptyMap();
 }
 
 /// <summary>资源声明（载体无关相对路径；九宫格/填充语义由载体投影器解释）。</summary>

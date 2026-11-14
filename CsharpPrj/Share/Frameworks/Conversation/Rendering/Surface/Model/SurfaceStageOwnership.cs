@@ -75,7 +75,7 @@ public sealed record SurfaceStageOwnership(
         GlassTier tier,
         SurfaceCompositionMode mode)
     {
-        if (tier < GlassTier.T0 || mode != SurfaceCompositionMode.EngineComposition)
+        if (!SurfaceTierCompat.IsSupported(tier) || mode != SurfaceCompositionMode.EngineComposition)
         {
             return Carrier;
         }

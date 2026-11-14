@@ -115,15 +115,14 @@
     }
 
     # 启动上下文（空值才注入；调用方显式设置优先）
+    # FILEDRIVEN_LAUNCH_DECISION 不登记于此：判定行是运行期产物（执行体 S3 单点写入，子进程继承），
+    # 常量表登记空串会让 K8「禁注入空值」与占位语义互斥（S1 先于 S3 判定 ⇒ 每次启动都 exit 2）。
     Environment = @{
         AGENT_DATACENTER_ROOT_CELL          = '1'
         FILEDRIVEN_REQUIRE_ASSEMBLY_CLOSURE = '1'
         FILEDRIVEN_BATCH_NAME               = 'UI 启动测试'
         FILEDRIVEN_BATCH_SOURCE             = 'UI启动.bat'
         FILEDRIVEN_BATCH_DESC               = '从 UI启动.bat 启动的 GUI 模式运行'
-        # S3 判定行（执行体在判定后覆盖本值；静态空串只作契约占位）：
-        # 应用侧日志窗口只收本进程日志，交互入口又不 tee 子进程输出，故判定行必须经此通道进入应用日志。
-        FILEDRIVEN_LAUNCH_DECISION          = ''
     }
 
     Window = @{

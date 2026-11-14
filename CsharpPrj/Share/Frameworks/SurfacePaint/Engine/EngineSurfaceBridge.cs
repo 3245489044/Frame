@@ -320,22 +320,14 @@ public static partial class EngineSurfaceBridge
             var root = document.RootElement;
             report = ReadEngine(root);
             var degradations = ReadDegradations(root);
-            var ok = !root.TryGetProperty("ok", out var okElement) || okElement.ValueKind != JsonValueKind.False;
-            var degraded = GetString(root, "degraded");
-            var responseReason = GetString(root, "reason");
-            var pixelsShm = ReadPixelsShm(root);
-            if (!ok || !string.IsNullOrEmpty(degraded) || string.IsNullOrEmpty(pixelsShm))
+            // 响应头判据与批量同一实现（TryAcceptCard）：两处各写一遍会让同一响应在两条路径得出不同结论。
+            if (!TryAcceptCard(root, out var pixelsShm, out var failure))
             {
-                // degraded 是分类码（engine-error / device-lost …），reason 是明细（异常类型/消息）。
-                // 两者都要保留：只留分类码会把真实异常吞掉，导致根因不可见。
-                reason = ComposeFailureReason(degraded, responseReason);
+                reason = failure;
                 return null;
             }
 
-            var rgba = frameSection is not null
-                       && string.Equals(pixelsShm, frameSection.Name, StringComparison.Ordinal)
-                ? ReadPixelsFromSection(frameSection)
-                : ReadPixels(pixelsShm);
+            var rgba = ReadPixelsOf(pixelsShm, frameSection);
             if (rgba is null)
             {
                 // 读侧缺值只有一个表示：null（长度 0 已由契约头校验判死，不再做第二道判据）。

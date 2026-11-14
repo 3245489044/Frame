@@ -3373,5 +3373,26 @@
         Form   = 'SingleSource'
         Note   = '材质目录单写入口：Set* 外部调用为 0、每装配根 1 次 Publish、SkinDecorator.Enabled 只由 HasPublishedSurfaces 决定'
     }
+    SurfaceContractSingleSource = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '表面契约单源：Clamp=1 / LegacyTestLook=0 / Negotiate=0 / Enabled 外部写=0 / 档位字面量=0（解析器除外）'
+    }
+    SurfaceFrameLedger = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '表面帧账：账本单写者 + 三段恒等式可判 + 帧 id 唯一'
+    }
+    SurfaceMaterialGeneric = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '材质通用化：通用层存在 / 声明键齐全 / 核 σ 单源 / 无材质名分支'
+    }
 }
 

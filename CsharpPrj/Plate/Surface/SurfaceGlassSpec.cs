@@ -347,7 +347,7 @@ public sealed record SurfaceGlassSpec(
     /// <param name="feature">形态参数。</param>
     public bool FeatureActive(SurfaceGlassFeature feature)
     {
-        if (Tier < GlassTier.T0) return false;
+        if (!SurfaceTierCompat.IsSupported(Tier)) return false;
         foreach (var gap in FeatureGaps)
         {
             if (gap.Feature == feature) return false;
@@ -377,7 +377,7 @@ public sealed record SurfaceGlassSpec(
     public SurfaceSourceState BackdropState { get; init; } = SurfaceSourceState.Unavailable;
 
     /// <summary>是否在等待背板来源（未请求 / 进行中，且档位本身已达层）。</summary>
-    public bool AwaitingBackdrop => Tier >= GlassTier.T0 && BackdropState.IsWaitable();
+    public bool AwaitingBackdrop => SurfaceTierCompat.IsSupported(Tier) && BackdropState.IsWaitable();
 
     /// <summary>
     /// **唯一放行判据（合成侧）**：本规格下是否允许产出 <c>backdrop</c> 像素。
@@ -386,38 +386,9 @@ public sealed record SurfaceGlassSpec(
     /// <para>等待态（<see cref="AwaitingBackdrop"/>）不放行：没有像素时说「放行」就是冒充。</para>
     /// </summary>
     public bool EmitsBackdrop
-        => Tier >= GlassTier.T0
+        => SurfaceTierCompat.IsSupported(Tier)
            && !AwaitingBackdrop
            && (Admission == SurfaceBackdropAdmission.Unknown || Admission.Admits());
-
-    /// <summary>
-    /// 兼容重载（**仅基础契约测试/历史调用**）：生产装配必须走 5 参版本 + 声明表。
-    /// <para>生产侧的未登记形态表已改为 <see cref="SurfaceGlassLookTable.Empty"/>（显式 <c>glass-look-undeclared</c>），
-    /// 本重载用的私有夹具不会被任何生产路径取到（`SurfaceHostFacts` 默认槽与 `DeclareGlassLook(null)` 都不指向它）。
-    /// 删除本重载需同步改 <c>SurfaceFoundationContractTests</c> 的两处调用（不在本批文件归属内）。</para>
-    /// </summary>
-    /// <param name="composition">宿主合成能力。</param>
-    /// <param name="backdrop">背后内容源。</param>
-    /// <param name="declared">材质声明的层级上限。</param>
-    /// <param name="budget">帧预算（可空 ⇒ 不参与钳制）。</param>
-    public static SurfaceGlassSpec Clamp(
-        SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
-        GlassTier? declared,
-        SurfaceFrameBudget? budget)
-        => Clamp(composition, backdrop, declared, budget, LegacyTestLook);
-
-    /// <summary>兼容重载专用夹具（旧内置形态值）；**禁止生产路径引用**。</summary>
-    private static readonly SurfaceGlassLookTable LegacyTestLook = new(
-        new Dictionary<GlassTier, SurfaceGlassLayer>
-        {
-            [GlassTier.T0] = new(8f, 0f, 0f, 0.35f),
-            [GlassTier.T1] = new(12f, 0f, 0f, 0.45f),
-            [GlassTier.T2] = new(18f, 0.35f, 0f, 0.55f),
-            [GlassTier.T3] = new(24f, 0.55f, 0.25f, 0.65f),
-            [GlassTier.T4] = new(32f, 0.75f, 0.45f, 0.75f),
-        },
-        unchecked((int)0xFFDCEBFF));
 
     /// <summary>
     /// 选层（唯一入口，**单次求值 + 单向派生**）：声明档 → 载体可达档 → 有效档，随后按背板内容事实做**光学项降级**。
@@ -466,7 +437,7 @@ public sealed record SurfaceGlassSpec(
 
         var declaredTier = declared.Value;
         var tier = declaredTier < limit ? declaredTier : limit;
-        if (tier < GlassTier.T0)
+        if (!SurfaceTierCompat.IsSupported(tier))
         {
             // 扣到未达层的键决定原因码：载体不兑现 ≠ 合成/背景源达不到，两类事实不得共用一个词。
             var blocked = reach.LimiterOf(declaredTier);

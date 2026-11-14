@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Share.Conversation.Rendering.Surface.Contract;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -54,15 +55,17 @@ public static class SurfaceRenderFactsReader
         var host = SurfaceHostFacts.Current;
         var light = SurfaceLightReader.Read();
         var source = backdrop ?? host.Backdrop;
-        // 准入是选层的第 5 个可达键：与 SurfaceHostFacts.Glass 同一口径（Unsupported ⇒ 扣到未达层）。
+        // 选层走唯一入口（SurfaceContractResolver）：与 SurfaceHostFacts.Glass 同一实现；
+        // 准入是选层的第 5 个可达键（Unsupported ⇒ 扣到未达层）。
         // 声明档只在真的有人声明时传入（未声明 ⇒ null ⇒ glass-undeclared，不落成「碰巧 T0」）。
-        var plan = SurfaceGlassPlan.Negotiate(
+        var spec = SurfaceContractResolver.ResolveSpec(
             host.Composition,
-            source,
-            host.BudgetDeclared ? host.Budget : null,
+            source.FromTextureFrame(),
             host.Declared is { IsDeclared: true } declared ? declared.Tier : null,
+            host.BudgetDeclared ? host.Budget : null,
             host.Look,
             host.Admission);
+        var plan = SurfaceGlassPlanProjection.Build(spec, host.Composition, source);
 
         var degradations = new List<string>(plan.Degradations);
         if (!light.HasFrame && !string.IsNullOrWhiteSpace(light.Reason)) degradations.Add(light.Reason);

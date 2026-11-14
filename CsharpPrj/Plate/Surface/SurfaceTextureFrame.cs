@@ -253,15 +253,10 @@ public sealed record SurfaceTextureFrame(
     /// <para>新增/改名来源只改这里；别处再写一份 switch 即第二真值。</para>
     /// </summary>
     /// <param name="kind">背景源种类。</param>
-    public static GlassTier MaxTierOf(SurfaceTextureKind kind) => kind switch
-    {
-        SurfaceTextureKind.PageContent => GlassTier.T0,
-        SurfaceTextureKind.ParentSnapshot => GlassTier.T2,
-        SurfaceTextureKind.ScreenCapture => GlassTier.T3,
-        SurfaceTextureKind.EngineTexture => GlassTier.T3,
-        SurfaceTextureKind.EngineScene => GlassTier.T4,
-        _ => GlassTier.Unsupported,
-    };
+    public static GlassTier MaxTierOf(SurfaceTextureKind kind)
+        => kind == SurfaceTextureKind.None
+            ? GlassTier.Unsupported
+            : SurfaceTierCompat.FromOrder(SurfaceTierCapTable.Current.BackdropOrder(kind));
 }
 
 /// <summary>

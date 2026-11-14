@@ -73,7 +73,7 @@ internal sealed class WinFormsSurfaceInstallTarget : ISurfaceInstallTarget
     public bool OwnerDrawEnabled
     {
         get => SkinDecorator.Enabled;
-        set => SkinDecorator.Enabled = value;
+        set => SkinDecorator.SetEnabled(value);
     }
 
     /// <inheritdoc />

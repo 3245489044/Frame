@@ -450,10 +450,10 @@ public sealed class SurfaceGlassLookTable
     /// <param name="feature">形态参数。</param>
     public GlassTier? FloorOf(SurfaceGlassFeature feature)
     {
-        for (var i = (int)GlassTier.T0; i <= (int)GlassTier.T4; i++)
+        foreach (var tier in SurfaceTierCompat.SupportedTiers)
         {
-            if (!_layers.TryGetValue((GlassTier)i, out var layer)) continue;
-            if (ValueOf(layer, feature) > 0f) return (GlassTier)i;
+            if (!_layers.TryGetValue(tier, out var layer)) continue;
+            if (ValueOf(layer, feature) > 0f) return tier;
         }
 
         return null;
@@ -485,9 +485,10 @@ public sealed class SurfaceGlassLookTable
     {
         get
         {
-            for (var i = (int)GlassTier.T4; i >= (int)GlassTier.T0; i--)
+            for (var i = SurfaceTierCompat.MaxSupportedOrder; i >= SurfaceTierCompat.MinSupportedOrder; i--)
             {
-                if (_layers.ContainsKey((GlassTier)i)) return (GlassTier)i;
+                var tier = SurfaceTierCompat.FromOrder(i);
+                if (_layers.ContainsKey(tier)) return tier;
             }
 
             return null;

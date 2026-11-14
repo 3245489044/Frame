@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
 using UiBackend;
 
@@ -29,12 +30,20 @@ public static class SurfacePlanBuilder
     /// <param name="selection">选择快照（含档与覆盖）。</param>
     /// <param name="propertyChannel">属性写面通道（可空 ⇒ 不解析属性视图）。</param>
     /// <param name="profileOverride">强制档（装配期用将要生效的档，而不是选择源里的旧档）。</param>
+    /// <param name="declaredTier">声明档 id（材质计划用；null = 未声明 ⇒ 计划显式标 <c>tier-undeclared</c>）。</param>
+    /// <param name="reachableTier">宿主可达档 id（材质计划用；null = 未判定）。</param>
+    /// <param name="budgetTier">预算档 id（材质计划用；null = 未声明）。</param>
+    /// <param name="channel">材质计划所用通道（draw / property / css）。</param>
     public static SurfacePlanBundle Build(
         SurfaceProgram program,
         string carrier,
         SurfaceSelection selection,
         string? propertyChannel = null,
-        string? profileOverride = null)
+        string? profileOverride = null,
+        string? declaredTier = null,
+        string? reachableTier = null,
+        string? budgetTier = null,
+        string channel = "draw")
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(selection);
@@ -101,12 +110,36 @@ public static class SurfacePlanBuilder
             }
         }
 
+        // 面 → 材质计划（**唯一换算**）：槽→材质 id 绑定已由上面的解析给出，本段只调解释器，
+        // 消费方（四载体）读本表，不再各自算档位/算子。
+        var materialPlans = new Dictionary<string, SurfaceMaterialPlan>(StringComparer.Ordinal);
+        var materialTable = SurfaceMaterialTable.From(program.Declaration);
+        foreach (var view in views.Values)
+        {
+            foreach (var container in view.Containers)
+            {
+                foreach (var pair in container.Materials) AddPlan(pair.Key, pair.Value);
+            }
+        }
+
+        foreach (var pair in planMaterials) AddPlan(pair.Key, pair.Value);
+
+        void AddPlan(string slot, ResolvedMaterial material)
+        {
+            if (materialPlans.ContainsKey(slot) || string.IsNullOrEmpty(material.MaterialId)) return;
+            materialPlans[slot] = SurfaceMaterialInterpreter.Resolve(
+                materialTable,
+                new SurfaceFaceFacts(slot, material.MaterialId, declaredTier, reachableTier, budgetTier),
+                new SurfaceCarrierFacts(effectiveCarrier, channel));
+        }
+
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
             Tokens = effective,
             DeclaredTokens = declared,
             TokenSources = sources,
             PlanMaterials = planMaterials,
+            MaterialPlans = materialPlans,
             Settings = program.Declaration.Settings,
             PropertyViews = propertyViews,
             DrawFace = SurfaceResolver.SummarizeFace(context, effectiveCarrier),
@@ -157,9 +190,9 @@ public static class SurfacePlanBuilder
     {
         ArgumentNullException.ThrowIfNull(declaration);
         var layers = new Dictionary<GlassTier, SurfaceGlassLayer>();
-        foreach (var tier in new[] { GlassTier.T0, GlassTier.T1, GlassTier.T2, GlassTier.T3, GlassTier.T4 })
+        foreach (var tier in SurfaceTierCompat.SupportedTiers)
         {
-            var key = "t" + ((int)tier).ToString(CultureInfo.InvariantCulture);
+            var key = "t" + SurfaceTierCompat.OrderOf(tier).ToString(CultureInfo.InvariantCulture);
             var hasAny = false;
             var blur = TierFloat(declaration, "glass_blur_sigma", key, ref hasAny);
             var refract = TierFloat(declaration, "glass_refract_strength", key, ref hasAny);

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Share.Conversation.Rendering.Surface.Contract;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -76,6 +77,14 @@ public sealed record SurfacePlanBundle(
     /// <summary>角色 → 材质槽（声明 <c>role_*_slot</c>；未声明 ⇒ 内置约定）。</summary>
     public IReadOnlyDictionary<string, string> RoleSlots { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 面 → 材质计划（解释器产物，按槽去重保序）。
+    /// <para>**绑定面**：槽 → <see cref="ResolvedMaterial.MaterialId"/> 已由本包解析，解释器只做
+    /// 「材质 × 载体通道 × 档位事实 → 计划」，因此消费方无需再自己找材质 id。</para>
+    /// </summary>
+    public IReadOnlyDictionary<string, SurfaceMaterialPlan> MaterialPlans { get; init; } =
+        new Dictionary<string, SurfaceMaterialPlan>(StringComparer.Ordinal);
 
     /// <summary>
     /// 能力契约（档级 <c>requires</c> ⊕ 结构槽 ⊕ 实际材质）：<see cref="SurfaceCapabilityContract.Violations"/>

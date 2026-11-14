@@ -36,6 +36,8 @@ public sealed class SurfaceProgramDeclaration
         new Dictionary<string, SurfaceAssetSpec>(StringComparer.Ordinal),
         new Dictionary<string, string>(StringComparer.Ordinal),
         new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal),
+        Array.Empty<SurfaceTierCapSpec>(),
+        new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal),
         declared: false);
 
     private SurfaceProgramDeclaration(
@@ -53,6 +55,8 @@ public sealed class SurfaceProgramDeclaration
         IReadOnlyDictionary<string, SurfaceAssetSpec> assets,
         IReadOnlyDictionary<string, string> settings,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens,
+        IReadOnlyList<SurfaceTierCapSpec> tierCaps,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokenTiers,
         bool declared)
     {
         Schema = schema;
@@ -69,6 +73,8 @@ public sealed class SurfaceProgramDeclaration
         Assets = assets;
         Settings = settings;
         Tokens = tokens;
+        TierCaps = tierCaps;
+        TokenTiers = tokenTiers;
         IsDeclared = declared;
     }
 
@@ -119,6 +125,12 @@ public sealed class SurfaceProgramDeclaration
     /// 层参数在发射期已落地为 active_profile 的字面值；切档时按本表重新取值（两档同键两值）。
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Tokens { get; }
+
+    /// <summary>宿主事实 → 档位上限的声明行（quality / composition / backdrop）。</summary>
+    public IReadOnlyList<SurfaceTierCapSpec> TierCaps { get; }
+
+    /// <summary>令牌的档位键 → 值（token → tier → value；用于推导 material tiers）。</summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> TokenTiers { get; }
 
     /// <summary>默认外观档（未声明 ⇒ 空字符串；解析方不得硬编码替代）。</summary>
     public string ActiveProfile
@@ -238,6 +250,10 @@ public sealed class SurfaceProgramDeclaration
         IReadOnlyDictionary<string, string> settings = new Dictionary<string, string>(StringComparer.Ordinal);
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens =
             new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        IReadOnlyList<SurfaceTierCapSpec> tierCaps = Array.Empty<SurfaceTierCapSpec>();
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokenTiers =
+            new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+
 
         if (root.TryGetProperty("appearance", out var appearance) && appearance.ValueKind == JsonValueKind.Object)
         {
@@ -277,6 +293,12 @@ public sealed class SurfaceProgramDeclaration
                             : Str(entry.Value, "decor").Length > 0,
                         // 相交策略：产物缺该键 ⇒ 未声明（未知），不按缺省 stack 冒充「声明过 stack」。
                         Overlap = Str(entry.Value, "overlap"),
+                        Family = Str(entry.Value, "family"),
+                        Ops = SplitOps(Str(entry.Value, "ops")),
+                        Values = StrMap(entry.Value, "values"),
+                        Requires = SplitMap(Str(entry.Value, "requires")),
+                        Tiers = ReadTiers(entry.Value),
+                        OpFallback = SplitMap(Str(entry.Value, "op_fallback")),
                     };
                 }
             }
@@ -302,7 +324,10 @@ public sealed class SurfaceProgramDeclaration
                 {
                     if (entry.Value.ValueKind != JsonValueKind.Object) continue;
                     carriers[entry.Name] = new SurfaceCarrierSpec(
-                        entry.Name, Str(entry.Value, "dialect"), StrMap(entry.Value, "caps"));
+                        entry.Name, Str(entry.Value, "dialect"), StrMap(entry.Value, "caps"))
+                    {
+                        Fulfillment = StrMap(entry.Value, "fulfillment"),
+                    };
                 }
             }
 
@@ -323,12 +348,162 @@ public sealed class SurfaceProgramDeclaration
 
             settings = StrMap(appearance, "settings");
             tokens = NestedMap(appearance, "tokens");
+            tierCaps = ReadTierCaps(appearance);
+            if (tierCaps.Count == 0) tierCaps = ReadTierCapsFromSettings(settings);
+            tokenTiers = NestedMap(appearance, "token_tiers");
+            if (tokenTiers.Count == 0) tokenTiers = ReadTokenTiers(appearance);
         }
 
         return new SurfaceProgramDeclaration(
             SchemaName, Str(root, "fingerprint"), views, containers, mappings,
             primitives, states, layers, materials, profiles, carriers, assets, settings, tokens,
+            tierCaps, tokenTiers,
             declared: containers.Count > 0);
+    }
+
+    /// <summary>逗号/分号分隔的算子列表（重复去重，保序）。</summary>
+    private static IReadOnlyList<string> SplitOps(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return Array.Empty<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>();
+        foreach (var part in text.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var value = part.Trim();
+            if (value.Length > 0 && seen.Add(value)) list.Add(value);
+        }
+
+        return list;
+    }
+
+    /// <summary>逗号/分号分隔的 <c>key=value</c> 或 <c>key-&gt;value</c> 映射。</summary>
+    private static IReadOnlyDictionary<string, string> SplitMap(string text)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(text)) return map;
+        foreach (var part in text.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var value = part.Trim();
+            if (value.Length == 0) continue;
+            var arrow = value.IndexOf("->", StringComparison.Ordinal);
+            if (arrow > 0)
+            {
+                map[value[..arrow].Trim()] = value[(arrow + 2)..].Trim();
+                continue;
+            }
+
+            var eq = value.IndexOf('=');
+            if (eq > 0) map[value[..eq].Trim()] = value[(eq + 1)..].Trim();
+            else map[value] = "true";
+        }
+
+        return map;
+    }
+
+    /// <summary>材质档位：兼容数组形态（<c>[{id,order}]</c>）与记录形态（<c>{t0={order=0}}</c>）。</summary>
+    private static IReadOnlyList<SurfaceTierSpec> ReadTiers(JsonElement material)
+    {
+        var list = new List<SurfaceTierSpec>();
+        if (!material.TryGetProperty("tiers", out var tiers)) return list;
+        if (tiers.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in tiers.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var id = Str(item, "id");
+                if (id.Length == 0) continue;
+                list.Add(new SurfaceTierSpec(id, Int(item, "order"), StrMap(item, "overrides")));
+            }
+
+            return list;
+        }
+
+        if (tiers.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var entry in tiers.EnumerateObject())
+            {
+                var order = entry.Value.ValueKind == JsonValueKind.Object
+                    ? Int(entry.Value, "order")
+                    : (int.TryParse(entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null, out var parsed) ? parsed : -1);
+                var id = entry.Value.ValueKind == JsonValueKind.Object ? Str(entry.Value, "id") : string.Empty;
+                list.Add(new SurfaceTierSpec(id.Length > 0 ? id : entry.Name, order,
+                    entry.Value.ValueKind == JsonValueKind.Object ? StrMap(entry.Value, "overrides") : SurfaceMaterialSpec.EmptyMap()));
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>档位上限声明行（<c>appearance.tier_caps</c>；支持数组与对象）。</summary>
+    private static IReadOnlyList<SurfaceTierCapSpec> ReadTierCaps(JsonElement appearance)
+    {
+        var list = new List<SurfaceTierCapSpec>();
+        if (!appearance.TryGetProperty("tier_caps", out var caps)) return list;
+        if (caps.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in caps.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var axis = Str(item, "axis");
+                var value = Str(item, "value");
+                if (axis.Length == 0 || value.Length == 0) continue;
+                list.Add(new SurfaceTierCapSpec(Str(item, "id"), axis, value, Str(item, "max_tier")));
+            }
+        }
+        else if (caps.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var axisEntry in caps.EnumerateObject())
+            {
+                if (axisEntry.Value.ValueKind != JsonValueKind.Object) continue;
+                foreach (var valueEntry in axisEntry.Value.EnumerateObject())
+                {
+                    list.Add(new SurfaceTierCapSpec(
+                        axisEntry.Name + ":" + valueEntry.Name,
+                        axisEntry.Name,
+                        valueEntry.Name,
+                        valueEntry.Value.ValueKind == JsonValueKind.String ? valueEntry.Value.GetString() ?? string.Empty : string.Empty));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>档位上限（设置键 <c>tier_cap_&lt;axis&gt;_&lt;value&gt;</c> → 行）。</summary>
+    private static IReadOnlyList<SurfaceTierCapSpec> ReadTierCapsFromSettings(IReadOnlyDictionary<string, string> settings)
+    {
+        var list = new List<SurfaceTierCapSpec>();
+        foreach (var pair in settings)
+        {
+            if (!pair.Key.StartsWith("tier_cap_", StringComparison.Ordinal)) continue;
+            var rest = pair.Key["tier_cap_".Length..];
+            var separator = rest.IndexOf('_');
+            if (separator <= 0) continue;
+            list.Add(new SurfaceTierCapSpec(
+                pair.Key,
+                rest[..separator],
+                rest[(separator + 1)..],
+                pair.Value));
+        }
+
+        return list;
+    }
+
+    /// <summary>令牌的档位键（<c>appearance.tokens[*].tiers</c>）→ token → tier → value。</summary>
+    private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> ReadTokenTiers(JsonElement appearance)
+    {
+        var map = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        if (!appearance.TryGetProperty("tokens", out var tokens) || tokens.ValueKind != JsonValueKind.Object) return map;
+        foreach (var entry in tokens.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object) continue;
+            if (entry.Value.TryGetProperty("tiers", out var tiers) && tiers.ValueKind == JsonValueKind.Object)
+            {
+                map[entry.Name] = StrMap(entry.Value, "tiers");
+            }
+        }
+
+        return map;
     }
 
     private static string Str(JsonElement element, string name)

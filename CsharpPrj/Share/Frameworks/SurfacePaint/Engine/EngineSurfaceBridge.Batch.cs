@@ -523,6 +523,41 @@ public static partial class EngineSurfaceBridge
         if (pair.Pending > 0) Interlocked.Add(ref _pairPending, pair.Pending);
     }
 
+    /// <summary>
+    /// 单卡/批量共用的响应头判据（**唯一实现**）：ok / degraded / reason / pixels 段名 → 接受或失败原因。
+    /// <para>此前单卡与批量各写一遍同一段条件（`!ok || degraded≠"" || pixelsShm==""`），
+    /// 两处任一处改判据都会让同一响应在两条路径得出不同结论。抽到此处后解析判据 = 1。</para>
+    /// </summary>
+    /// <param name="element">单卡或批量元素。</param>
+    /// <param name="pixelsShm">像素段名（失败时为空）。</param>
+    /// <param name="failureReason">失败原因（成功时为空）。</param>
+    private static bool TryAcceptCard(JsonElement element, out string pixelsShm, out string failureReason)
+    {
+        var ok = !element.TryGetProperty("ok", out var okElement) || okElement.ValueKind != JsonValueKind.False;
+        var degraded = GetString(element, "degraded");
+        var responseReason = GetString(element, "reason");
+        pixelsShm = ReadPixelsShm(element);
+        if (!ok || !string.IsNullOrEmpty(degraded) || string.IsNullOrEmpty(pixelsShm))
+        {
+            // degraded 是分类码（engine-error / device-lost …），reason 是明细（异常类型/消息）。
+            // 两者都要保留：只留分类码会把真实异常吞掉，导致根因不可见。
+            failureReason = ComposeFailureReason(degraded, responseReason);
+            return false;
+        }
+
+        failureReason = string.Empty;
+        return true;
+    }
+
+    /// <summary>
+    /// 像素读取**唯一实现**：段名与预建段同名 ⇒ 直接读段（省一次 OpenExisting + 视图创建），否则按名打开。
+    /// <para>单卡与批量此前各写一遍同一三元条件；读侧缺值只有一个表示 = <c>null</c>，由调用方各自记账。</para>
+    /// </summary>
+    private static byte[]? ReadPixelsOf(string pixelsShm, SharedSection? section)
+        => section is not null && string.Equals(pixelsShm, section.Name, StringComparison.Ordinal)
+            ? ReadPixelsFromSection(section)
+            : ReadPixels(pixelsShm);
+
     private static void ParseCard(
         JsonElement card, EngineSurfaceRequest request, SharedSection? section,
         EngineSurfaceFrame?[] frames, string[] reasons, int index,
@@ -530,31 +565,19 @@ public static partial class EngineSurfaceBridge
     {
         reports[reportIndex] = ReadEngine(card);
         var degradations = ReadDegradations(card);
-        var ok = !card.TryGetProperty("ok", out var okElement) || okElement.ValueKind != JsonValueKind.False;
-        var degraded = GetString(card, "degraded");
-        var responseReason = GetString(card, "reason");
-        var pixelsShm = ReadPixelsShm(card);
-        if (!ok || !string.IsNullOrEmpty(degraded) || string.IsNullOrEmpty(pixelsShm))
+        if (!TryAcceptCard(card, out var pixelsShm, out var failure))
         {
             // 与单卡同一归因口径：分类码 + 明细都保留。
-            reasons[index] = ComposeFailureReason(degraded, responseReason);
+            reasons[index] = failure;
             Interlocked.Increment(ref _batchCardFailures);
             return;
         }
 
-        byte[]? rgba;
-        if (section is not null && string.Equals(pixelsShm, section.Name, StringComparison.Ordinal))
-        {
-            // 引擎写进了我们预建的段：省掉一次 OpenExisting + 视图创建。
-            rgba = ReadPixelsFromSection(section);
-        }
-        else
-        {
-            rgba = ReadPixels(pixelsShm);
-        }
+        byte[]? rgba = ReadPixelsOf(pixelsShm, section);
 
         if (rgba is null)
         {
+            // 读侧缺值只有一个表示：null（长度 0 已由契约头校验判死，不再做第二道判据）。
             reasons[index] = SurfaceReasonCode.Of(SurfaceReason.PixelsUnreadable);
             Interlocked.Increment(ref _batchCardFailures);
             return;

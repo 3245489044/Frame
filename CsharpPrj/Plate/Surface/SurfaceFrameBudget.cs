@@ -65,12 +65,6 @@ public sealed record SurfaceFrameBudget(
             _ => Default,
         };
 
-    /// <summary>该预算可达的玻璃上限。</summary>
-    public GlassTier MaxTier => Quality switch
-    {
-        SurfaceFrameQuality.Minimal => GlassTier.T0,
-        SurfaceFrameQuality.Balanced => GlassTier.T2,
-        SurfaceFrameQuality.Full => GlassTier.T4,
-        _ => GlassTier.T0,
-    };
+    /// <summary>该预算可达的玻璃上限（唯一来源 = 声明 <c>tier_cap_quality_*</c>，未声明回退表内缺省）。</summary>
+    public GlassTier MaxTier => SurfaceTierCompat.FromOrder(SurfaceTierCapTable.Current.QualityOrder(Quality));
 }

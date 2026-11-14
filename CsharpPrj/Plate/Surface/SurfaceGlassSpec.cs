@@ -94,14 +94,6 @@ public sealed record SurfaceGlassReach(GlassTier MaxReachable, IReadOnlyList<Sur
     }
 }
 
-/// <summary>
-/// 帧预算对模糊 σ 的钳制（**独立事实**：与档位钳制不共用一个字符串，也不与成员键并列成一条原因）。
-/// </summary>
-/// <param name="DeclaredSigma">本档声明值（钳制前）。</param>
-/// <param name="AppliedSigma">实际下发值（= 预算上限）。</param>
-/// <param name="MaxSigma">预算给出的上限（<see cref="SurfaceFrameBudget.MaxBlurSigma"/>）。</param>
-public sealed record SurfaceGlassBlurClamp(float DeclaredSigma, float AppliedSigma, float MaxSigma);
-
 /// <summary>某形态参数在当前生效档下不可用（附「要求什么 / 实际什么 / 哪个键卡住」）。</summary>
 /// <param name="Feature">形态参数。</param>
 /// <param name="Required">该参数开始生效的最低档（由声明推导）。</param>
@@ -202,7 +194,8 @@ public sealed record SurfaceGlassTierStep(string Stage, string Key, string Actua
 
 /// <summary>
 /// 档位解析（**唯一求值，单向派生**）：声明档 → 载体可达档 → 有效档。
-/// <para>每次选层只算一次；下游（契约 / 合成 / 主题运行期 / 日志）读本记录，禁止各自再推一遍档位。</para>
+/// <para>每次选层只算一次；本记录是档位链的唯一结构化来源，文本面由 <see cref="SurfaceGlassSpec.Clamp"/>
+/// 从 <see cref="Steps"/> 投影进 <see cref="SurfaceGlassSpec.Reason"/>（不另存第二份链）。</para>
 /// </summary>
 /// <param name="DeclaredTier">声明档（材质声明上限，未经任何扣减）。</param>
 /// <param name="ReachableTier">载体可达档（合成 /（内容层有像素时的）背景源 / 预算 / 载体兑现取最小；声明不参与）。</param>
@@ -216,72 +209,13 @@ public sealed record SurfaceGlassResolution(
 {
     /// <summary>
     /// 光学项降级（**唯一账本**）：档位不变，逐项记录「少了哪一项、因为什么」。
-    /// <para>空 = 无降级。单码 <c>Reason</c> 只取本账本的首项原因码，**不拼串**（多因歧义字符串不可复算）。</para>
+    /// <para>空 = 无降级。降级发生时 <c>Reason</c> 只取本账本的首项码，不把多项降级拼成一串（多因歧义不可复算）。</para>
     /// </summary>
     public IReadOnlyList<SurfaceGlassOpticsDegrade> Degradations { get; init; } =
         Array.Empty<SurfaceGlassOpticsDegrade>();
 
     /// <summary>本次是否有光学项被摘除。</summary>
     public bool OpticsDegraded => Degradations.Count > 0;
-
-    /// <summary>
-    /// 把声明档扣下来的**全部**键（按判定序；空 = 未扣减）。
-    /// <para>单码 <see cref="SurfaceGlassSpec.Reason"/> 只表达类别，键与档位只从本清单读——
-    /// 只留「第一个键」会把「两个键同时是上限」读成「只有一个原因」。</para>
-    /// </summary>
-    public IReadOnlyList<SurfaceGlassTierStep> Limiters
-    {
-        get
-        {
-            var list = new List<SurfaceGlassTierStep>(Steps.Count);
-            foreach (var step in Steps)
-            {
-                if (step.Stage == "reach" && step.MaxTier < DeclaredTier) list.Add(step);
-            }
-
-            return list;
-        }
-    }
-
-    /// <summary>
-    /// 真正把可达档压在 <see cref="ReachableTier"/> 上的**全部**键（每个键 + 它给出的档）。
-    /// <para>并列最小的键全部列出；未扣减（可达 ≥ 声明）⇒ 空。</para>
-    /// </summary>
-    public IReadOnlyList<SurfaceGlassTierStep> PinnedBy
-    {
-        get
-        {
-            var list = new List<SurfaceGlassTierStep>(Steps.Count);
-            if (ReachableTier >= DeclaredTier) return list;
-            foreach (var step in Steps)
-            {
-                if (step.Stage == "reach" && step.MaxTier == ReachableTier) list.Add(step);
-            }
-
-            return list;
-        }
-    }
-
-    /// <summary>
-    /// 全部 limiter 的**唯一文本面**：<c>key=actual/tier</c> 按判定序以 <c>+</c> 连接（空 = 未扣减）。
-    /// <para>诊断/日志要「每个键 + 各自档位」时读这里，禁止再挑一个键或另拼一份。</para>
-    /// </summary>
-    public string LimiterText
-    {
-        get
-        {
-            var limiters = Limiters;
-            if (limiters.Count == 0) return string.Empty;
-            var text = string.Empty;
-            for (var i = 0; i < limiters.Count; i++)
-            {
-                if (i > 0) text += "+";
-                text += limiters[i].Key + "=" + limiters[i].Actual + "/" + limiters[i].MaxTier;
-            }
-
-            return text;
-        }
-    }
 }
 
 /// <summary>
@@ -296,7 +230,11 @@ public sealed record SurfaceGlassResolution(
 /// <param name="FresnelStrength">菲涅尔边缘强度（0..1）。</param>
 /// <param name="TintArgb">玻璃染色（0xAARRGGBB）。</param>
 /// <param name="Fallback">未达层时的降级形态。</param>
-/// <param name="Reason">选层原因码（**单码单类**：降级 / <c>tier-clamped:&lt;key&gt;=&lt;actual&gt;</c> / <c>blur-clamped</c>；全量键与各自档位读 <see cref="SurfaceGlassResolution.Limiters"/>/<see cref="SurfaceGlassResolution.PinnedBy"/>/<see cref="SurfaceGlassResolution.LimiterText"/>，预算数值读 <see cref="BlurClamp"/>）。</param>
+/// <param name="Reason">
+/// 选层原因（**单字段可复算**，空 = 未降级/未钳制）：光学降级码 <c>glass-optics-degraded:&lt;key&gt;=&lt;actual&gt;</c> ∨
+/// 档位钳制链 <c>tier-clamped:&lt;键=取值/上限&gt;+…-&gt;&lt;生效档&gt;</c>（每个参与 min 的键 + 各自上限 + 最终选中者）∨
+/// 预算钳制 <c>blur-clamped:&lt;声明σ&gt;-&gt;&lt;下发σ&gt;</c>；档位与模糊同时被钳时以 <c>|</c> 并列，两类事实都不丢。
+/// </param>
 public sealed record SurfaceGlassSpec(
     GlassTier Tier,
     float BlurSigma,
@@ -438,12 +376,6 @@ public sealed record SurfaceGlassSpec(
     /// </summary>
     public SurfaceSourceState BackdropState { get; init; } = SurfaceSourceState.Unavailable;
 
-    /// <summary>
-    /// 帧预算对模糊 σ 的钳制事实（<c>null</c> = 未钳制）。
-    /// <para>与档位钳制分开表达：<see cref="Reason"/> 不承载「既有档位钳制又有预算钳制」的复合串。</para>
-    /// </summary>
-    public SurfaceGlassBlurClamp? BlurClamp { get; init; }
-
     /// <summary>是否在等待背板来源（未请求 / 进行中，且档位本身已达层）。</summary>
     public bool AwaitingBackdrop => Tier >= GlassTier.T0 && BackdropState.IsWaitable();
 
@@ -573,26 +505,23 @@ public sealed record SurfaceGlassSpec(
         var degradations = DegradesOf(table, tier, content);
         var resolution = Resolve(declaredTier, reach, tier, degradations);
 
-        // Reason 是单码字段：只表达**一类**事实（降级 > 档位钳制），按词表的参数化格式带一个键；
-        // 「全部扣减键 + 各自档位」在 Resolution.Limiters / PinnedBy / LimiterText，预算钳制在 BlurClamp。
-        // 这里取 PinnedBy 的首项（真正把值压住的那个键），不是「第一个低于声明档的键」。
+        // Reason 是**可复算的单字段**：档位钳制时把参与 min 的每个键（键=取值/上限）+ 最终选中档写进同一列，
+        // 读者不再需要内存对象里的第二份账本；光学降级优先（单码），预算钳制追加在 `|` 之后。
         var reason = resolution.OpticsDegraded
             ? degradations[0].Reason
             : tier < declaredTier
-                ? "tier-clamped:" + PinnedKeyText(resolution)
+                ? "tier-clamped:" + ReachChainOf(resolution, tier)
                 : string.Empty;
 
         var blurSigma = Degraded(degradations, SurfaceGlassFeature.Blur)
             ? 0f
             : table.DeclaredValue(tier, SurfaceGlassFeature.Blur);
         // 预算的模糊上限是 BlurSigma 的唯一钳制点：着色器按本值算模糊占比，超限必须在此降级而不是交给下游。
-        // 结果记在独立的 BlurClamp（不写进 Reason 与档位原因混成一句）。
-        SurfaceGlassBlurClamp? blurClamp = null;
         if (budget is { MaxBlurSigma: > 0f } && blurSigma > budget.MaxBlurSigma)
         {
-            blurClamp = new SurfaceGlassBlurClamp(blurSigma, budget.MaxBlurSigma, budget.MaxBlurSigma);
+            var clampedText = "blur-clamped:" + SigmaText(blurSigma) + "->" + SigmaText(budget.MaxBlurSigma);
             blurSigma = budget.MaxBlurSigma;
-            if (reason.Length == 0) reason = "blur-clamped";
+            reason = reason.Length == 0 ? clampedText : reason + "|" + clampedText;
         }
 
         return new SurfaceGlassSpec(
@@ -615,9 +544,8 @@ public sealed record SurfaceGlassSpec(
             Reach = reach,
             Resolution = resolution,
             Admission = admission,
-            // 来源状态与预算钳制各自成字段：等待态可被下游识别为「等」而不是「降级」。
+            // 来源状态各自成字段：等待态可被下游识别为「等」而不是「降级」。
             BackdropState = sourceState,
-            BlurClamp = blurClamp,
             // 档位达不到的参数在这里显式标「不可用」，而不是留一个读出来恒 0 的活开关。
             FeatureGaps = GapsOf(table, tier, reach),
             OpticsDegrades = degradations,
@@ -763,15 +691,27 @@ public sealed record SurfaceGlassSpec(
     }
 
     /// <summary>
-    /// 单码 <c>tier-clamped:&lt;key&gt;=&lt;actual&gt;</c> 的键段：取真正压住可达档的首个键
-    /// （<see cref="SurfaceGlassResolution.PinnedBy"/>）。全量键与各自档位读 <see cref="SurfaceGlassResolution.LimiterText"/>。
+    /// 档位钳制链的唯一文本面：从判定记录投影（不另存第二份）——`reach` 步（<c>key=actual/maxTier</c>，判定序）
+    /// 以 <c>+</c> 连接，末段 <c>-&gt;&lt;生效档&gt;</c> 为最终选中者。缺席的键 = 本次不构成判据（如未判定的 <c>carrier.backdrop</c>）。
     /// </summary>
-    /// <param name="resolution">档位解析记录。</param>
-    private static string PinnedKeyText(SurfaceGlassResolution resolution)
+    /// <param name="resolution">档位解析记录（唯一结构化事实）。</param>
+    /// <param name="effective">最终生效档。</param>
+    private static string ReachChainOf(SurfaceGlassResolution resolution, GlassTier effective)
     {
-        var pinned = resolution.PinnedBy;
-        return pinned.Count > 0 ? pinned[0].Key + "=" + pinned[0].Actual : "declared.tier";
+        var text = string.Empty;
+        foreach (var step in resolution.Steps)
+        {
+            if (step.Stage != "reach") continue;
+            if (text.Length > 0) text += "+";
+            text += step.Key + "=" + step.Actual + "/" + step.MaxTier;
+        }
+
+        return text + "->" + effective;
     }
+
+    /// <summary>σ 的日志词（不变文化；不打印无意义的尾零）。</summary>
+    private static string SigmaText(float sigma)
+        => sigma.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>逐键求可达上限（宿主键取最小；声明上限单列）。**唯一的 min 计算点**。</summary>
     private static SurfaceGlassReach ReachOf(

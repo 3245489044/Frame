@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Common.Diagnostics;
+using Common.PlaceholderFramework.Core;
 using ContractFramework.Runtime;
 using MathematicalAlgorithms.Surface;
 using Modules.Threading;
@@ -36,6 +37,9 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// 迁移后控件不再自绘，只把**同一张**合成图里属于自己的那块拷贝上来（见 <see cref="TryPaintComposed"/>），
 /// 因此像素仍只有一个生产者。</para>
 /// <para>层级：窗体贴图在底（露出区），原生控件（属性通道）自绘于其上。</para>
+/// <para>呈现账：三条驱动的**每一次上屏尝试**都在 <see cref="PresentLedger"/> 上结一笔（同一写者、同一时点整本替换），
+/// 「申请 = 合成 + 未合成」「交付 = 成功 + 空交付」由账本构造保证；只有账本缺席（未挂载/已摘除）时读方才渲染
+/// <c>null</c>（绑定期归一为 <see cref="LogAbsent.Token"/>），缺数据不再回填 0。</para>
 /// </summary>
 internal static class SurfacePresentHost
 {
@@ -45,7 +49,7 @@ internal static class SurfacePresentHost
     private static readonly ConditionalWeakTable<Form, Hook> Hooks = new();
 
     /// <summary>
-    /// 跨窗口累计的无内容上屏次数（**投影**：逐窗口账本求和，不是第二本账）。
+    /// 跨窗口累计的空交付次数（**投影**：逐窗口账本 <see cref="PresentLedger.Empty"/> 求和，不是第二本账）。
     /// <para>逐窗口判据必须用 <see cref="FactsOf"/>：进程累计按窗口发布会把其它窗口的量算进本窗口
     /// （单窗口读数因此不可复算）。</para>
     /// </summary>
@@ -54,7 +58,7 @@ internal static class SurfacePresentHost
         get
         {
             var total = 0L;
-            foreach (var pair in Hooks) total += Interlocked.Read(ref pair.Value.EmptyPresentsCount);
+            foreach (var pair in Hooks) total += pair.Value.Ledger.Empty;
             return total;
         }
     }
@@ -64,47 +68,140 @@ internal static class SurfacePresentHost
     /// <para>返回 <c>null</c> = 本窗口**当前没有账本**（未挂载，或已 Detach 摘除）。这与「账本存在但计数为 0」
     /// 是两个不同事实，调用方**必须各自分支**，不得用 <c>?? default</c> / <c>GetValueOrDefault()</c>
     /// 把缺失压回 0（那会把「窗口已摘除」渲染成测量值，2026-11-14 实证：emptyPresents 4 → 0）。</para>
-    /// <para>计数只由本窗口账本 <see cref="Interlocked.Increment(ref long)"/> 单调递增，不存在第二写者；
-    /// 读数只反映该账本生命周期内的事实，账本摘除后不再有任何读数（只有"无账本"这一状态）。</para>
+    /// <para>账本由 UI 线程的上屏段整本替换（每笔一次），不存在第二写者；读数只反映该账本生命周期内的事实，
+    /// 账本摘除后不再有任何读数（只有"无账本"这一状态）。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static PresentFacts? FactsOf(Form? form)
         => form is not null && Hooks.TryGetValue(form, out var hook) ? hook.Facts : null;
 
     /// <summary>
-    /// 一个窗口的呈现计数集合。
-    /// <para><see cref="ComposedPresents"/>：成功合成并落笔次数（判据 S1：每帧恰 +1，与控件数无关）；
-    /// <see cref="OrderedDraws"/>/<see cref="UnorderedDraws"/>：判据 A 分子/分母（后者稳态必须 0）。</para>
+    /// 本窗口呈现账的**唯一账本**：一次上屏尝试恰记一笔，把「申请 → 合成 → 交付」记成同一笔账的三个视图。
+    /// <para>唯一写者 = UI 线程的上屏段（<see cref="Hook.Record"/>）；形态不可变，写入即整本替换，
+    /// 因此读方永远拿到**同一时点**的整本账，不会读到「申请已加、结论未加」的半拍。</para>
+    /// <para>恒等式（由本类型构造，读方不做对账、不做缺省回填）：
+    /// ① 申请 = 合成 + 未合成（未合成 = 复用 + 空交付）；
+    /// ② 交付 = 成功 + 空交付（成功 = 合成 + 复用）。「交付」与「申请」是同一笔结算的两种切分，
+    /// 不另设第二个交付计数器——那正是同一事实的第二本账（审计 D2/R8）。</para>
+    /// </summary>
+    internal sealed record PresentLedger(
+        long Composed,
+        long Reused,
+        long EmptyNoHost,
+        long EmptyNoSnapshot,
+        long EmptyNoContent,
+        long EmptyNoClient,
+        long FirstComposeMs)
+    {
+        /// <summary>零账本（唯一初值；挂载后第一次尝试即整本替换，不再回到此值）。</summary>
+        internal static readonly PresentLedger Zero = new(0, 0, 0, 0, 0, 0, 0);
+
+        /// <summary>申请：每一次上屏尝试恰 +1（只由 <see cref="Record"/> 推进）。</summary>
+        internal long Requests => Composed + Reused + EmptyNoHost + EmptyNoSnapshot + EmptyNoContent + EmptyNoClient;
+
+        /// <summary>空交付：本拍没有合成图上屏（四条显式出口，互斥穷尽）。</summary>
+        internal long Empty => EmptyNoHost + EmptyNoSnapshot + EmptyNoContent + EmptyNoClient;
+
+        /// <summary>
+        /// 「进了合成段却一帧都没成」的时长（毫秒）：0 = 判据不成立（从未进过合成段，或已有成功）。
+        /// <para>申请未兑现的判据只读本字段 ⇒ 账存在但零申请时**结构上不可能**触发（不再靠调用点自觉）。</para>
+        /// </summary>
+        internal long OutstandingComposeMs(long now)
+        {
+            if (Composed > 0 || FirstComposeMs == 0) return 0;
+            var elapsed = now - FirstComposeMs;
+            return elapsed > 0 ? elapsed : 0;
+        }
+
+        /// <summary>
+        /// 结账（**唯一写点**）：一次尝试恰选一个终态，申请/合成/交付三个视图同时推进。
+        /// <para><see cref="FirstComposeMs"/> 只由**进入合成段**的尝试赋值：零客户区在合成段之前就被拒，
+        /// 不能当作「申请未兑现」的起点。</para>
+        /// </summary>
+        /// <param name="outcome">本拍终态（互斥穷尽）。</param>
+        /// <param name="now">当前 <c>TickCount64</c>（只用于首次合成段尝试的时间戳）。</param>
+        internal PresentLedger Record(PresentOutcome outcome, long now)
+        {
+            var first = FirstComposeMs != 0 || outcome == PresentOutcome.EmptyNoClient ? FirstComposeMs : now;
+            return outcome switch
+            {
+                PresentOutcome.Composed => this with { Composed = Composed + 1, FirstComposeMs = first },
+                PresentOutcome.Reused => this with { Reused = Reused + 1, FirstComposeMs = first },
+                PresentOutcome.EmptyNoHost => this with { EmptyNoHost = EmptyNoHost + 1, FirstComposeMs = first },
+                PresentOutcome.EmptyNoSnapshot => this with { EmptyNoSnapshot = EmptyNoSnapshot + 1, FirstComposeMs = first },
+                PresentOutcome.EmptyNoContent => this with { EmptyNoContent = EmptyNoContent + 1, FirstComposeMs = first },
+                PresentOutcome.EmptyNoClient => this with { EmptyNoClient = EmptyNoClient + 1 },
+                _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "上屏终态必须显式归账"),
+            };
+        }
+    }
+
+    /// <summary>一次上屏尝试的终态（互斥穷尽；上屏段每条出口恰对应一个取值）。</summary>
+    internal enum PresentOutcome
+    {
+        /// <summary>本拍新合成并上屏。</summary>
+        Composed,
+
+        /// <summary>同代同尺寸复用（有图上屏，本拍无新像素）。</summary>
+        Reused,
+
+        /// <summary>已挂载但该窗口没有宿主：不会产出任何帧。</summary>
+        EmptyNoHost,
+
+        /// <summary>宿主存在但尚无快照。</summary>
+        EmptyNoSnapshot,
+
+        /// <summary>快照存在但没有内容。</summary>
+        EmptyNoContent,
+
+        /// <summary>客户区为 0：交付已申请，但没有可落笔的像素。</summary>
+        EmptyNoClient,
+    }
+
+    /// <summary>
+    /// 一个窗口的呈现账快照（唯一账本 = <see cref="PresentLedger"/>；其余字段是各出口自己的计数）。
+    /// <para><see cref="PresentRequests"/>/<see cref="ComposedPresents"/>/<see cref="EmptyPresents"/> 是
+    /// <see cref="Ledger"/> 的**转发视图**（不是第二本账）：申请 = 合成 + 复用 + 空交付 由账本构造保证。
+    /// 累计量回答「曾经有没有成功过」；「本拍走到了哪一段」由 <c>chain</c> 按本拍位移回答，两者不共名。</para>
     /// </summary>
     internal readonly record struct PresentFacts(
-        long PresentRequests,
-        long ComposedPresents,
-        long EmptyPresents,
+        PresentLedger Ledger,
         long CaptureSkips,
         long OrderedDraws,
         long UnorderedDraws,
         long CardBlits,
         long EvalRuns,
         long EvalTiles,
-        long EvalFailures);
+        long EvalFailures)
+    {
+        /// <summary>申请：本窗口上屏段的每一次尝试（三驱动同口径，含入口即退）。</summary>
+        internal long PresentRequests => Ledger.Requests;
+
+        /// <summary>合成：本窗口**新**产出像素的次数（累计；与「本拍是否新合成」不是同一问题）。</summary>
+        internal long ComposedPresents => Ledger.Composed;
+
+        /// <summary>空交付：本窗口没有合成图上屏的次数（累计；四条显式出口之和）。</summary>
+        internal long EmptyPresents => Ledger.Empty;
+    }
 
     /// <summary>
-    /// 呈现计数的**唯一文本投影**：有账本 ⇒ 数值；无账本 ⇒ <see cref="Absent"/>。
-    /// <para>为什么必须单源：`absent` 与 `0` 是语义不同的两个值，只能有一处决定这枚令牌；
-    /// 否则四个消费点各发明写法（"n/a"、"-"、0），又回到「默认值冒充测量值」。</para>
-    /// <para>消费点仍须**各自分支**产出自己的事实（如心跳行同时改 <c>chain</c>），本类只负责令牌。</para>
+    /// 呈现计数的**唯一文本投影**：有账本 ⇒ 数值；无账本 ⇒ <c>null</c>
+    /// （由 <see cref="LogAbsent.Coerce"/> 在绑定期统一产出 <see cref="LogAbsent.Token"/>）。
+    /// <para>本类**不声明**缺值令牌：令牌只在 <see cref="LogAbsent"/> 一处产出，这里返回可空值即可，
+    /// 因此「账本缺席」与「账本存在且为零」在日志上可区分（前者 absent，后者 0）。</para>
+    /// <para>消费点仍须**各自分支**产出自己的事实（如心跳行同时改 <c>chain</c>），本类只负责取值。</para>
     /// </summary>
     internal static class PresentCounterText
     {
-        /// <summary>无账本令牌（可 grep；不得与数值 0 混同）。</summary>
-        internal const string Absent = "absent";
-
         /// <summary>有账本的数值文本。</summary>
         internal static string Of(long value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        /// <summary>按选择器取字段：无账本时返回 <see cref="Absent"/>，不做任何缺省回填。</summary>
-        internal static string Of(PresentFacts? facts, Func<PresentFacts, long> pick)
-            => facts is { } f ? Of(pick(f)) : Absent;
+        /// <summary>可空测量值：<c>null</c> ⇒ <c>null</c>（令牌由绑定期归一），<c>0</c> ⇒ <c>"0"</c>。</summary>
+        internal static string? Of(long? value) => value is { } known ? Of(known) : null;
+
+        /// <summary>按选择器取字段：无账本时返回 <c>null</c>，不做任何缺省回填。</summary>
+        internal static string? Of(PresentFacts? facts, Func<PresentFacts, long> pick)
+            => facts is { } f ? Of(pick(f)) : null;
     }
 
     /// <summary>挂载整窗上屏（同一窗体幂等）。</summary>
@@ -119,8 +216,8 @@ internal static class SurfacePresentHost
         form.Paint += hook.Handler;
 
         // 首次真正可见 = 第三个驱动点：显式推进一次合成，不再只在「有帧交付」时才推进。
-        // 用 DrivePresent 而非 RequestPresent：presentRequests 的口径保持「交付驱动的上屏请求」，
-        // 心跳/首次可见的驱动单独记 watchDrives（同一事实不设两个写者）。
+        // 用 DrivePresent 而非 RequestPresent：申请口径由账本统一（三条驱动的尝试都结一笔），
+        // 心跳/首次可见另记 watchDrives（「本窗口驱动过几拍」），两者不同义、不共用计数器。
         hook.ShownHandler = (_, _) => DrivePresent(form);
         form.Shown += hook.ShownHandler;
 
@@ -189,8 +286,9 @@ internal static class SurfacePresentHost
     /// 帧交付驱动的上屏（**UI 线程**；由 <see cref="SurfaceRefreshHost.Deliver"/> 经 BeginInvoke 调用）。
     /// <para>不依赖 WM_PAINT：合成与呈现模型迁移都在这里发生，随后把重绘分发给窗体露出区与已挂控件。
     /// 没有内容时页底色仍由 <see cref="PresentTo"/> 铺（唯一落笔体），绝不留下无人落笔的真空。</para>
-    /// <para>与 <see cref="DrivePresent"/> 共用同一条「合成 → 失效」实现：两条驱动只差「是否为本拍记一次交付请求」
-    /// 与「同代复用要不要重绘」这两项显式差异，不存在第二份失效/铺底逻辑。</para>
+    /// <para>与 <see cref="DrivePresent"/> 共用同一条「合成 → 失效」实现：两条驱动只差「同代复用要不要重绘」这一项
+    /// 显式差异，不存在第二份失效/铺底逻辑。本入口**不再自增申请计数**：申请与结论在
+    /// <see cref="EnsureComposite"/> 的单一出口同点结账（旧实现先记账后早退，申请可无结论）。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static void RequestPresent(Form? form)
@@ -198,9 +296,13 @@ internal static class SurfacePresentHost
         if (form is null || form.IsDisposed || !form.IsHandleCreated) return;
         if (!Hooks.TryGetValue(form, out var hook)) return;
 
-        Interlocked.Increment(ref hook.PresentRequestsCount);
         var client = form.ClientSize;
-        if (client.Width <= 0 || client.Height <= 0) return;
+        if (client.Width <= 0 || client.Height <= 0)
+        {
+            // 交付确实申请了上屏，但没有可落笔的像素：显式的空交付出口（合成段之前的拒绝，不参与就绪判据）。
+            hook.Record(PresentOutcome.EmptyNoClient);
+            return;
+        }
 
         var outcome = EnsureComposite(form, hook, client);
         // 露出区由窗体 Paint 落笔（PresentTo 统一决定贴合成图还是铺页底）；已 composed 的控件各自拷贝对应区域。
@@ -226,14 +328,16 @@ internal static class SurfacePresentHost
         // 后者没有可落笔的像素。其余所有路径（含无 hook）都必须落笔——无 hook 时回退页底，不再静默留黑。
         if (SurfaceWindowBackdropSource.IsCapturing)
         {
+            // 采集重入不是一次上屏申请（屏幕没有被要求改变）：记在采集跳过账（CaptureSkips），
+            // 不进呈现账的任何阶段——把差异塞进 emptyPresents 会让「空交付」失去定义。
             if (Hooks.TryGetValue(form, out var capturing)) Interlocked.Increment(ref capturing.CaptureSkipsCount);
             return;
         }
 
         if (!Hooks.TryGetValue(form, out var hook))
         {
-            // E07：无 hook 也曾直接 return（第三处「不落笔」出口，与「唯一落笔体」的注释相反）。
-            // hook 缺失 = 本窗未接整窗合成，内容归 legacy 自绘；此处仍须以页底承接，否则 AllPaintingInWmPaint 下留纯黑。
+            // 账本缺席（本窗未接整窗合成）：内容归 legacy 自绘，这里仍须以页底承接，
+            // 否则 AllPaintingInWmPaint 下留纯黑。呈现账在本窗口不可读，读方渲染 absent（不是 0）。
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             return;
         }
@@ -299,6 +403,8 @@ internal static class SurfacePresentHost
     /// <para>返回值同时回答两个不同问题：<see cref="CompositeOutcome.Missing"/> 之外 = 有图可贴
     /// （PresentTo 据此选择贴图/铺页底）；<see cref="CompositeOutcome.Composed"/> = 本拍是否**新**合成
     /// （心跳驱动据此决定要不要重绘）。两者由本方法唯一产出，调用方不再用计数前后值旁证。</para>
+    /// <para>账本：本方法的每条出口恰调用一次 <see cref="Hook.Record"/>（<see cref="PresentOutcome"/> 互斥穷尽），
+    /// 因此「申请 = 合成 + 未合成」由这一个出口保证，不靠调用方自觉。</para>
     /// </summary>
     private static CompositeOutcome EnsureComposite(Form form, Hook hook, Size client)
     {
@@ -310,24 +416,33 @@ internal static class SurfacePresentHost
         if (lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost)
         {
             ReportNoHostOnce(form, hook);
-            Interlocked.Increment(ref hook.EmptyPresentsCount);
+            hook.Record(PresentOutcome.EmptyNoHost);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
         }
 
         var snapshot = lookup.Snapshot;
-        if (snapshot is null || !snapshot.HasContent)
+        if (snapshot is null)
         {
-            Interlocked.Increment(ref hook.EmptyPresentsCount);
+            hook.Record(PresentOutcome.EmptyNoSnapshot);
+            SurfaceRefreshHost.ObservePresent(form, composed: false);
+            return CompositeOutcome.Missing;
+        }
+
+        if (!snapshot.HasContent)
+        {
+            hook.Record(PresentOutcome.EmptyNoContent);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
         }
 
         // 同代同尺寸复用：交付与 Paint 会各调一次，不得因此合成两遍。
+        // 复用不是「空交付」（图已在），也不是「本拍合成」：它是账本里独立的一格（未合成·复用）。
         if (hook.Composite is { } cached
             && hook.CompositeGeneration == snapshot.Generation
             && cached.Width == client.Width && cached.Height == client.Height)
         {
+            hook.Record(PresentOutcome.Reused);
             return CompositeOutcome.Reused;
         }
 
@@ -363,9 +478,9 @@ internal static class SurfacePresentHost
 
         hook.Composite = target;
         hook.CompositeGeneration = snapshot.Generation;
-        // 成功合成计数：一次成功合成 = 一帧窗口像素已产出（与控件数无关）。
+        // 成功合成 = 一次申请走到「合成」阶段：账本在这一出口结账（申请/合成/交付三视图同点推进）。
         // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
-        Interlocked.Increment(ref hook.ComposedPresentsCount);
+        hook.Record(PresentOutcome.Composed);
 
         // 单帧单代：本拍所有像素只来自这一份快照（同一窗口不会半新半旧）。
         SurfaceRefreshHost.RecordPaintedGeneration(form, snapshot.Generation);
@@ -895,9 +1010,10 @@ internal static class SurfacePresentHost
         internal long CompositeGeneration { get; set; } = -1;
 
         // —— 本窗口的呈现账（唯一写入者 = 本窗口上屏段；不再用进程静态计数冒充窗口事实）——
-        internal long PresentRequestsCount;
-        internal long ComposedPresentsCount;
-        internal long EmptyPresentsCount;
+        // 账本 = 不可变快照，写入 = 整本替换：读方只会看到「同一时点」的整本账（申请/合成/交付同时推进）。
+        private PresentLedger _ledger = PresentLedger.Zero;
+
+        // 其余出口自己的计数（不属于「申请/合成/交付」三视图，不参与恒等式）。
         internal long CaptureSkipsCount;
         internal long OrderedDrawsCount;
         internal long UnorderedDrawsCount;
@@ -906,14 +1022,24 @@ internal static class SurfacePresentHost
         internal long EvalComposedTileCount;
         internal long EvalFailureCount;
 
+        /// <summary>本窗口账本当前快照（跨线程读；写者唯一 = UI 线程，故整本替换即保证同一时点）。</summary>
+        internal PresentLedger Ledger => Volatile.Read(ref _ledger);
+
         /// <summary>
-        /// 本窗口呈现账的只读快照：每字段各读一次（单调累计，跨字段不保证同一瞬间；
-        /// 但绝不混入别的窗口，也不拼「本拍 vs 上一拍」）。
+        /// 结账（**唯一写点**）：一次上屏尝试恰调用一次，申请/合成/交付三视图同时推进。
+        /// <para>写者唯一（UI 线程），读-改-写无竞争；<see cref="Volatile.Write{T}(ref T, T)"/> 只负责让
+        /// 刷新线程/心跳读到完整快照，而不是半拍组合。</para>
+        /// </summary>
+        /// <param name="outcome">本次尝试的终态（互斥穷尽）。</param>
+        internal void Record(PresentOutcome outcome)
+            => Volatile.Write(ref _ledger, _ledger.Record(outcome, Environment.TickCount64));
+
+        /// <summary>
+        /// 本窗口呈现账的只读快照：账本一次读齐（同一时点），其余计数逐字段各读一次。
+        /// 绝不混入别的窗口，也不拼「本拍 vs 上一拍」。
         /// </summary>
         internal PresentFacts Facts => new(
-            Interlocked.Read(ref PresentRequestsCount),
-            Interlocked.Read(ref ComposedPresentsCount),
-            Interlocked.Read(ref EmptyPresentsCount),
+            Volatile.Read(ref _ledger),
             Interlocked.Read(ref CaptureSkipsCount),
             Interlocked.Read(ref OrderedDrawsCount),
             Interlocked.Read(ref UnorderedDrawsCount),

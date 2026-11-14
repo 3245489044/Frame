@@ -1,20 +1,27 @@
 {
   "version": "1.0",
-  "updated": "2026-11-11",
+  "updated": "2026-11-14",
   "owner": "Operation/FrontEndDriven",
   "gate": "Environment/CentralTest/Tools/Gate/Declarations/Check-LogMessages.ps1 检查10/11",
   "purpose": "日志键与指标字段的单一登记入口。任何线新增 msgId / 指标字段，先在此登记（status=reserved），由 registry owner 统一写入目标词表并翻成 registered；禁止各线自行往同一个 *_log_messages.json 加键。",
   "requiredFields": {
     "msgId": "唯一键名（点分域名，只允许 [A-Za-z0-9_.-]）。三元 msgId 的两个分支各算一个键。",
     "level": "Debug | Info | Warning | Error；必须与词表条目一致（检查10）。",
-    "template": "正文模板，占位符写作 {name}；已发布模板不得增删占位符（Check-SurfaceLogTemplates L2）。",
+    "template": "正文模板，占位符写作 {name}；已发布模板不得增删占位符（Check-SurfaceLogTemplates L2）。模板与词表必须逐字相等（见 consistencyCheck）。缺值一律由 LogAbsent 归一为 absent，禁止 -/空串/n/a/0 冒充「没有值」。",
     "placeholders": "模板占位符集合，必须与调用点载荷字段集双向相等（检查7）。改集合须新开 msgId。",
-    "triggers": "发射点 file.cs:行，或采样条件（如「每 60 拍采 1 拍」「1s 窗口」）。",
+    "fieldContract": "可选：分段计时的父子契约（total/exclusive/derived/nested）。nested 的子段必须在正文里以「父段.子段={子段}」形态出现，且不得同时出现在 exclusive/derived/total——这样按 \\w+Ms= 的机械求和取不到子段，逐项相加在结构上不成立。由 LogMessageLoader 加载期校验，非法即该条失效。",
+    "carried": "可选：模板显式声明「字段恒定随行但故意不渲染」的字段名数组。这是唯一合法的「提供但模板未引用」出口；未声明的多余字段由绑定期按 LogContractViolations.PayloadUnused 判红（禁豁免表）。已渲染字段不得声明为 carried（声明与模板矛盾即该条失效）。",
+    "triggers": "发射点 file.cs:行，或采样条件（如「每 60 拍采 1 拍」「1s 窗口」）。必发类别的键须写明每拍行数上限及声明处（SurfaceLogEmission.EveryBeatBudgets）。",
     "owner": "责任线（模块/主题），用于欠账归属。",
     "status": "reserved（已预留、尚未写入词表）| registered（已写入目标词表）| existing-debt（HEAD 既有未登记，已补登记；必须带 batch 注明来源）。",
     "channel": "msgId（结构化日志）| engine-metric（[engine] 1s 行 key=value 字段）。",
     "file": "registered / msgId 通道必填：目标词表仓库相对路径。",
     "metricNames": "engine-metric 通道必填：[engine] 行里的字段名列表（不得与任何 msgId 同名）。"
+  },
+  "consistencyCheck": {
+    "why": "本清单与词表是同一事实的两处写法：清单给人看（owner/triggers/note），词表给运行期用（level/category/template）。两处都能改 ⇒ 必须能机械对拍，否则清单会退化成第二份过期说明。",
+    "command": "pwsh -NoProfile -Command \"$reg = Get-Content -Raw 'Frame/PowerShellScript/Operation/DSL/Registry/LogMessagesRegistry.json' | ConvertFrom-Json; $cache = @{}; $bad = @(); foreach ($r in $reg.reservations) { if ($r.status -ne 'registered' -or $r.channel -ne 'msgId') { continue }; if (-not $r.file) { $bad += ('no-file:' + $r.msgId); continue }; if (-not $cache.ContainsKey([string]$r.file)) { $cache[[string]$r.file] = Get-Content -Raw ([string]$r.file) | ConvertFrom-Json }; $t = $cache[[string]$r.file].messages.($r.msgId); if ($null -eq $t) { $bad += ('missing-in-vocabulary:' + $r.msgId); continue }; if ([string]$t.template -ne [string]$r.template) { $bad += ('template-diff:' + $r.msgId) }; if ([string]$t.level -ne [string]$r.level) { $bad += ('level-diff:' + $r.msgId) }; $ph = @([regex]::Matches([string]$t.template, '\\{(?<p>[A-Za-z_][A-Za-z0-9_]*)\\}') | ForEach-Object { $_.Groups['p'].Value } | Sort-Object -Unique); if (($ph -join ',') -ne ((@($r.placeholders) | Sort-Object -Unique) -join ',')) { $bad += ('placeholders-diff:' + $r.msgId) } }; if ($bad.Count -eq 0) { 'PASS' } else { $bad; exit 1 }\"",
+    "judgement": "PASS = 每条 registered 清单项在词表里存在，且 level / template（逐字）/ placeholders（集合）三处一致；任一差异打印 diff:<msgId> 并 exit 1。"
   },
   "reservations": [
     {
@@ -288,11 +295,21 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardsPrimaryMs={cardsPrimaryMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
       "placeholders": ["allocKB", "batchMs", "buildFaceMs", "cardLoopMs", "cardsBatched", "cardsCpuMs", "cardsPrimaryMs", "cardsRendered", "fingerprintMs", "frame", "gc0", "gc2", "pageMs", "prepMs", "residualMs", "segmentsSumMs", "tailMs", "window"],
-      "triggers": ["SurfaceFrameComposer.Compose（每帧；segmentsSumMs≥1000 与 generation≤3 必打，其余 1s 窗口采样）"],
+      "fieldContract": {
+        "total": "segmentsSumMs",
+        "exclusive": ["pageMs", "cardLoopMs", "fingerprintMs", "prepMs", "batchMs", "tailMs"],
+        "derived": ["residualMs"],
+        "nested": {
+          "cardsPrimaryMs": "cardLoopMs",
+          "cardsCpuMs": "cardLoopMs",
+          "buildFaceMs": "cardLoopMs"
+        }
+      },
+      "triggers": ["SurfaceFrameComposer.Compose（每帧；类别=首发或过阈必发，见 SurfaceLogEmission.ThresholdBudgets：首 3 条必打 + segmentsSumMs≥1000 逐个必打 + 其余 1s 兜底）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "只回答「composeMs 花在哪一段」；segmentsSumMs=本方法内部各分段之和（计时起点在 Compose 内部），唯一「合成墙钟」是 frame.pipeline.timing 的 composeMs。residualMs=segmentsSumMs−prep−page−cardLoop−batch−fingerprint−tail，卡循环内「非产面」时间 = cardLoopMs−cardsPrimaryMs−cardsCpuMs；cardsPrimaryMs 是 Pick 选中的主后端耗时（backend=cpu 时是 CPU 产面成本，故不叫 Engine）；cardsBatched/batchMs 在批量通道本帧未启用时输出 n/a。gc0/gc2/allocKB 为单帧增量。不改合成结构。"
+      "note": "只回答「composeMs 花在哪一段」；segmentsSumMs=本方法内部各分段之和（计时起点在 Compose 内部），唯一「合成墙钟」是 frame.pipeline.timing 的 composeMs。可加集合 = fieldContract.exclusive ∪ 派生余量 residualMs，之和 = segmentsSumMs；cardsPrimaryMs/cardsCpuMs/buildFaceMs 嵌套在 cardLoopMs 内部，正文里以 cardLoopMs.* 形态出现（按 \\w+Ms= 求和取不到它们），故「逐项相加得到 1.87–1.93 倍帧长」在结构上不再成立。cardsPrimaryMs 是 Pick 选中的主后端耗时（backend=cpu 时是 CPU 产面成本，故不叫 Engine）；cardsBatched/batchMs 在批量通道本帧未启用时输出 absent（缺数据令牌，见 LogAbsent）。gc0/gc2/allocKB 为单帧增量。不改合成结构。"
     },
     {
       "domain": "TOF 帧合成线程归属",
@@ -1621,11 +1638,11 @@
       "owner": "Frame/Share/Frameworks/SurfacePaint（EngineSurfaceBridge）",
       "status": "registered",
       "level": "Info",
-      "template": "[引擎] 段池预算账（形状集合变化时一条）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
+      "template": "[引擎] 段池预算账（必发类别：每拍至多一条，同拍多次形状变化折叠计数）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
       "placeholders": ["budgetMiB", "demandMiB", "evictedEntries", "evictedMiB", "generation", "hardMiB", "shapes"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1077-1086（SurfaceCompatLog.Log，经 SurfaceLogEmission.PoolBudgetKey 窗口聚合、force=true）"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1065-1087（SurfaceCompatLog.Log，经 SurfaceLogEmission.EmitEveryBeat 进入必发类别；每拍上限 1 行，见 SurfaceLogEmission.EveryBeatBudgets）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：低频汇总类账目（形状集合变化才一条），只记「这一刻预算多少、淘汰了多少」，不需要读者行动。SurfacePaint 无独立词表——SurfaceCompatLog.Sink 由宿主注入 FrontEndDrivenLog.Log，同族 engine.* 键（texture.publish/batch/batch.fallback）均在本文件，故不新建杂项文件。"
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：低频汇总类账目，只记「这一刻预算多少、淘汰了多少」，不需要读者行动。原实现以 force=true 绕过限频，实测 36s 落 211 行（占整份日志 52.8%）且 surface.log.suppressed 零命中——限频层对该键完全没起作用。现改为必发类别（EmitEveryBeat，每拍上限 1 行），同拍多次形状变化折叠为计数回填 surface.log.suppressed。SurfacePaint 无独立词表——SurfaceCompatLog.Sink 由宿主注入 FrontEndDrivenLog.Log，同族 engine.* 键（texture.publish/batch/batch.fallback）均在本文件，故不新建杂项文件。"
     },
     {
       "domain": "帧段预建回退",
@@ -1637,7 +1654,7 @@
       "level": "Warning",
       "template": "[引擎] 帧段预建回退逐卡路径（慢路径）— cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
       "placeholders": ["budgetMiB", "cause", "createFailures", "generation", "height", "poolRejections", "width"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1108-1117（LogFrameSectionFallback；cause=create-failed | over-capacity；窗口见 SurfaceLogEmission.FrameSectionFallbackMs）"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1093-1118（LogFrameSectionFallback；cause=create-failed | over-capacity；类别=窗口合并，经 SurfaceLogEmission.EmitCoalesced 进入，窗口见 SurfaceLogEmission.FrameSectionFallbackMs）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Warning：出现即意味着帧段预建没走成、退回逐卡慢路径——create-failed 要查显存/句柄，over-capacity 说明预算不足，读者需要据此行动；与同族 engine.batch.fallback（Warning）同口径。模板占位符 = 发射点实参集合；width/height 以 size={width}x{height} 形态落文本。"
     },

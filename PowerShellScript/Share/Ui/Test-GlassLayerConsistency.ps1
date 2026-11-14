@@ -359,15 +359,18 @@ function Invoke-GlassJudgments {
     if (& $needed 'Contract') {
         $contractText = $Texts['Contract']
         $structuralSlots = @([regex]::Matches($contractText, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
-        $leafBlock = Get-InitializerBlock -Text $contractText -Signature 'public static IReadOnlyList<string> LeafSlots'
-        if ($leafBlock) {
-            $leafSlots = @([regex]::Matches($leafBlock, '"(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
-        }
-        $exceptionBlock = Get-InitializerBlock -Text $contractText -Signature 'public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions'
-        if ($exceptionBlock) {
-            foreach ($m in [regex]::Matches($exceptionBlock, '\["(?<s>[a-z_]+)"\]\s*=\s*"(?<r>[a-z0-9-]+)"')) {
-                $structuralExceptions[$m.Groups['s'].Value] = $m.Groups['r'].Value
+        # 单一真源：叶子槽与结构例外都从 LeafDeclarations 投影取（契约 :227/:247/:258-272），
+        # 不再解析 LeafSlots 初始化块与例外字面量字典（已收成投影，避免把重复造回来）。
+        # 例外判据与契约 AcceptsBackdrop 同构：Rule != AreaBound ⇒ 不承接 backdrop。
+        $leafDeclBlock = Get-InitializerBlock -Text $contractText -Signature 'IReadOnlyList<LeafSlotDeclaration> LeafDeclarations'
+        if ($leafDeclBlock) {
+            foreach ($m in [regex]::Matches($leafDeclBlock, 'new LeafSlotDeclaration\(\s*"(?<s>[a-z_]+)"\s*,\s*LeafBackdropRule\.(?<r>\w+)\s*,\s*"(?<reason>[a-z0-9-]+)"\s*\)')) {
+                $leafSlots += $m.Groups['s'].Value
+                if ($m.Groups['r'].Value -ne 'AreaBound') {
+                    $structuralExceptions[$m.Groups['s'].Value] = $m.Groups['reason'].Value
+                }
             }
+            $leafSlots = @($leafSlots | Sort-Object -Unique)
         }
         if ($structuralSlots.Count -eq 0 -or $leafSlots.Count -eq 0 -or $structuralExceptions.Count -eq 0) {
             $localViolations.Add('[GL0] SurfaceCapabilityContract 的槽词表/例外表未解析出（code: program-unavailable；不可判定）')

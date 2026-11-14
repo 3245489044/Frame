@@ -56,14 +56,12 @@ public static class SurfaceRenderFactsReader
         var source = backdrop ?? host.Backdrop;
         // 准入是选层的第 5 个可达键：与 SurfaceHostFacts.Glass 同一口径（Unsupported ⇒ 扣到未达层）。
         var plan = SurfaceGlassPlan.Negotiate(
-            host.Composition, source, host.Budget, host.DeclaredTier, host.Look, host.Admission);
+            host.Composition, source, host.Budget, host.Declared?.Tier, host.Look, host.Admission);
 
         var degradations = new List<string>(plan.Degradations);
         if (!light.HasFrame && !string.IsNullOrWhiteSpace(light.Reason)) degradations.Add(light.Reason);
-        // 状态 → 码位由声明层唯一映射：只有「不可用」入降级清单；等待态（未请求/进行中）不是降级。
-        // 帧的 Reason 只是状态 token/细节，不得再当码名推进降级清单。
-        var backdropCode = SurfaceSourceStateRules.DegradeCodeOf(source.State);
-        if (backdropCode.Length > 0) degradations.Add(backdropCode);
+        // 背板状态 → 降级码只由计划所有者出（SurfaceGlassPlan.Negotiate）：内容型降级优先、等待态不记码。
+        // 本处只搬运 plan.Degradations；再追加一次即绕过那条判据（同一状态两个结论）。
 
         return new SurfaceRenderFacts(light, source, plan, plan.Ownership, SurfaceRenderFacts.Distinct(degradations));
     }

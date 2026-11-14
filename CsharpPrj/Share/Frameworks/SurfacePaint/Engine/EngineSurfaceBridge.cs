@@ -1062,11 +1062,11 @@ public static partial class EngineSurfaceBridge
                 sources = shape.Sources.ToString(),
             })
             .ToArray();
-        SurfaceLogEmission.Emit(
+        // 必发类别（SurfaceLogEmission.EveryBeatBudgets 逐键声明每拍上限）；
+        // 不再用 force:true 无限放行——形状集合在同一拍内可变化多次，预算账只需每拍一份快照。
+        SurfaceLogEmission.EmitEveryBeat(
             SurfaceLogEmission.PoolBudgetKey,
-            SurfaceLogEmission.PoolBudgetMs,
             null,
-            force: true,
             static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
             {
                 window = "global",
@@ -1089,11 +1089,11 @@ public static partial class EngineSurfaceBridge
     /// <summary>单卡路径帧段预建失败的低频可见化（窗口见 <see cref="SurfaceLogEmission.FrameSectionFallbackMs"/>）。</summary>
     private static void LogFrameSectionFallback(int width, int height, bool createFailed)
     {
-        SurfaceLogEmission.Emit(
+        // 类别=窗口合并：载荷是「窗口内累计/增量」，不是状态变化，故不传任何绕过标志。
+        SurfaceLogEmission.EmitCoalesced(
             SurfaceLogEmission.FrameSectionFallbackKey,
             SurfaceLogEmission.FrameSectionFallbackMs,
             null,
-            force: false,
             static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
             {
                 window = "global",
@@ -1121,12 +1121,11 @@ public static partial class EngineSurfaceBridge
     /// <summary>命名段创建/复用/搬运字节低频汇总（窗口见 <see cref="SurfaceLogEmission.TexturePublishMs"/>）。</summary>
     private static void LogTexturePublish(int width, int height)
     {
-        // 四步编排（判定 → 取折叠数 → 折叠行 → 汇总行）由声明层一次完成。
-        SurfaceLogEmission.Emit(
+        // 四步编排（判定 → 取折叠数 → 折叠行 → 汇总行）由声明层一次完成；类别=窗口合并（载荷为窗口内取差值后的增量）。
+        SurfaceLogEmission.EmitCoalesced(
             SurfaceLogEmission.TexturePublishKey,
             SurfaceLogEmission.TexturePublishMs,
             null,
-            force: false,
             static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
             {
                 window = "global",

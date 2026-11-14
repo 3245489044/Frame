@@ -77,8 +77,15 @@ public enum SurfaceReason
     /// <summary>输入未变，整帧合成被前置闸跳过。</summary>
     ComposeSkipped,
 
-    /// <summary>单卡从引擎后端回退到 CPU 后端。</summary>
+    /// <summary>单卡从引擎后端回退到 CPU 后端（**请求过引擎且失败**）。</summary>
     CardFaceFallback,
+
+    /// <summary>
+    /// 单卡**未请求引擎**（帧内短路）而直接由 CPU 出图。
+    /// <para>与 <see cref="CardFaceFallback"/> 分开：前者是「问了且失败」，后者是「根本没问」；
+    /// 合并会让「引擎失败卡数」不可从降级账反推（原因码复用即事实合并）。</para>
+    /// </summary>
+    CardFaceShortCircuit,
 
     /// <summary>单卡两套后端都没产出可贴面（留空面）。</summary>
     CardFaceMissing,
@@ -307,6 +314,7 @@ public static class SurfaceReasonCode
         SurfaceReason.PageFieldUnavailable => "page-field-unavailable",
         SurfaceReason.ComposeSkipped => "compose-skipped",
         SurfaceReason.CardFaceFallback => "card-face-fallback",
+        SurfaceReason.CardFaceShortCircuit => "card-face-short-circuit",
         SurfaceReason.CardFaceMissing => "card-face-missing",
         SurfaceReason.LayeredBackdropAbsent => "layered-backdrop-absent",
         SurfaceReason.LayeredBackdropHole => "layered-backdrop-hole",

@@ -23,6 +23,7 @@ using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
+using Strategy.SurfaceHosting;
 using SurfacePaint.Contracts;
 using UiBackend;
 // 缺口判定的唯一实现已迁到 Materials；Compat 只留同名转发别名，此处显式取框架实现，避免两处同名歧义。
@@ -266,27 +267,36 @@ public static partial class SkinDecorator
     }
 
     /// <summary>
-    /// 采集窗口级帧输入（**UI 线程**）：控件/材质/视口 → 不可变请求集；组合器随后可在后台执行。
+    /// 采集窗口级帧输入（**UI 线程**）：只取像素，投影自 <see cref="CaptureAttempt"/>（null = 本拍不可成像，原因不在本重载表达）。
     /// <para>不再逐控件抓背景：背景由窗口级事实/后续批次统一提供。</para>
     /// </summary>
     internal static SurfaceFrameInput? CaptureWindow(Form form) => CaptureWindow(form, null);
 
+    /// <summary>同 <see cref="CaptureWindow(Form)"/>（只取像素：<see cref="CaptureAttempt"/> 的机械投影）。</summary>
+    internal static SurfaceFrameInput? CaptureWindow(Form form, SurfaceCardCache? cache)
+        => CaptureAttempt(form, cache).Input;
+
     /// <summary>
-    /// 采集窗口级帧输入（**UI 线程**）：控件/材质/视口 → 不可变请求集；组合器随后可在后台执行。
+    /// 本窗口采集的**唯一状态产出口**：控件/材质/视口 → 不可变请求集，或者一个显式缺席原因。
+    /// <para>三个「不可成像」点各有名字，不再共用一个 null：窗体已释放
+    /// （<see cref="SurfaceCaptureAbsence.WindowDisposed"/>）、视口暂时无效/布局尚未落定
+    /// （<see cref="SurfaceCaptureAbsence.ViewportInvalid"/>）、零可成像卡
+    /// （<see cref="SurfaceCaptureAbsence.CaptureEmpty"/>）。前两者是「本拍还做不了」，后者是「做完了但没有」——
+    /// 下游据此决定能否沿用上一拍输入。</para>
     /// <para>不再逐控件抓背景：背景由窗口级事实/后续批次统一提供。</para>
     /// <para><paramref name="cache"/> 非空 ⇒ 只对脏控件重算几何（PointToScreen/ClientSize 等 Win32 换算），
     /// 其余直接复用缓存；null ⇒ 全量重算（旧行为，测试/无缓存调用）。</para>
     /// </summary>
-    internal static SurfaceFrameInput? CaptureWindow(Form form, SurfaceCardCache? cache)
+    internal static SurfaceCaptureAttempt CaptureAttempt(Form? form, SurfaceCardCache? cache)
     {
         // 帧边界 = 装饰批次的收口点：渲染阶段（Attach→ResolveDeclaredMaterial）累计的判定在这里压成一条汇总，
         // 不再按控件逐条落 Info。即使本次采集随后早退（无窗体/无卡），批次也已收口，不会跨拍累积。
         FlushMaterialSummary();
 
-        if (form is null || form.IsDisposed) return null;
+        if (form is null || form.IsDisposed) return SurfaceCaptureAttempt.Missing(SurfaceCaptureAbsence.WindowDisposed);
 
         var windowViewport = SurfaceAmbient.ViewportOf(form);
-        if (!windowViewport.IsValid) return null;
+        if (!windowViewport.IsValid) return SurfaceCaptureAttempt.Missing(SurfaceCaptureAbsence.ViewportInvalid);
 
         var full = cache is null || cache.IsFull;
         var cards = new List<SurfaceCardGeometry>();
@@ -338,7 +348,7 @@ public static partial class SkinDecorator
         // 精确统计本次真正做 Win32 换算的控件数（判据「每次封送处理的控件数」；全量时 = 全部已挂控件）。
         cache?.NoteComputed(recomputed);
         cache?.Complete(live, cards.Count > 0);
-        if (cards.Count == 0) return null;
+        if (cards.Count == 0) return SurfaceCaptureAttempt.Missing(SurfaceCaptureAbsence.CaptureEmpty);
 
         // 窗口级背景：唯一 producer（节流 + 重入闸 + 内容版本键）；失败为显式 Unavailable，不伪造像素。
         // 采样内容是**页背景 + 非玻璃控件的内容层**（文字/色块）；玻璃卡自身由 IsGlassSurface 排除。
@@ -346,7 +356,7 @@ public static partial class SkinDecorator
         var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
         SurfaceHostFacts.DeclareBackdrop(backdrop);
 
-        return new SurfaceFrameInput(
+        return SurfaceCaptureAttempt.Of(new SurfaceFrameInput(
             SurfaceAmbient.IdOf(form),
             windowViewport,
             // B5-1：光只由 Composer 的 SurfaceLightPointer.Apply 采样一次；采集期不再持有光态。
@@ -356,7 +366,7 @@ public static partial class SkinDecorator
             backdrop)
         {
             Pointer = WinFormsPointerSource.Instance.Read(),
-        };
+        });
     }
 
     /// <summary>一帧绘制：委托 <see cref="SurfacePaintSession"/>；本层只做重入闸、异常隔离与诊断记账。</summary>

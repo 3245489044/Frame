@@ -6,16 +6,52 @@ using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
 
+/// <summary>声明上限的来源（**日志可判**：同名档位不再有两种含义）。</summary>
+public enum SurfaceDeclaredTierSource
+{
+    /// <summary>载体形态声明表的最高档（HTML 载体）。</summary>
+    LookTable = 0,
+
+    /// <summary>用户显式档位优先，未设置取预算可达上限（引擎载体）。</summary>
+    BudgetCeiling = 1,
+}
+
+/// <summary>
+/// 声明上限（**唯一推导入口**）：<see cref="FromLookTable"/> / <see cref="FromBudgetCeiling"/> 是两个显式来源分支。
+/// <para>下游只读本记录并原样落入宿主事实槽；禁在载体侧再推一次「声明档」。</para>
+/// </summary>
+/// <param name="Tier">声明上限（未经任何扣减）。</param>
+/// <param name="Source">来源分支（日志同列输出，可反推用了哪条规则）。</param>
+public readonly record struct SurfaceDeclaredTier(GlassTier Tier, SurfaceDeclaredTierSource Source)
+{
+    /// <summary>分支 A：声明形态表的最高档（未装配 ⇒ T0，不伪造更高档）。</summary>
+    /// <param name="look">形态声明表。</param>
+    public static SurfaceDeclaredTier FromLookTable(SurfaceGlassLookTable? look)
+        => new(look?.HighestTier ?? GlassTier.T0, SurfaceDeclaredTierSource.LookTable);
+
+    /// <summary>分支 B：用户显式档位优先；未设置 ⇒ 预算可达上限。</summary>
+    /// <param name="userTier">用户显式档位（null = 未设置）。</param>
+    /// <param name="budget">已生效的帧预算。</param>
+    public static SurfaceDeclaredTier FromBudgetCeiling(GlassTier? userTier, SurfaceFrameBudget budget)
+        => new(userTier ?? budget.MaxTier, SurfaceDeclaredTierSource.BudgetCeiling);
+
+    /// <summary>日志词（如 <c>T4/look-table</c>）：档位与来源同列，不新增日志字段。</summary>
+    public string Text => Tier + "/" + SourceToken;
+
+    private string SourceToken
+        => Source == SurfaceDeclaredTierSource.LookTable ? "look-table" : "budget-ceiling";
+}
+
 /// <summary>宿主合成事实快照（唯一读取面；由宿主装配期登记）。</summary>
 /// <param name="Composition">合成能力。</param>
 /// <param name="Backdrop">背后内容源。</param>
 /// <param name="Budget">帧预算。</param>
-/// <param name="DeclaredTier">材质声明上限（null = 未声明）。</param>
+/// <param name="Declared">声明上限 + 来源（null = 未声明）。</param>
 public sealed record SurfaceHostFactsSnapshot(
     SurfaceCompositionCapability Composition,
     SurfaceTextureFrame Backdrop,
     SurfaceFrameBudget Budget,
-    GlassTier? DeclaredTier,
+    SurfaceDeclaredTier? Declared,
     SurfaceGlassLookTable Look)
 {
     /// <summary>
@@ -117,19 +153,24 @@ public static class SurfaceHostFacts
         }
     }
 
-    /// <summary>登记材质声明上限（兼容槽；null = 未声明）。</summary>
-    public static void DeclareTier(GlassTier? tier)
-        => DeclareTier(DefaultCarrier, DefaultView, tier);
+    /// <summary>登记声明上限（兼容槽；null = 未声明）。</summary>
+    /// <param name="declared">声明上限 + 来源。</param>
+    public static void DeclareTier(SurfaceDeclaredTier? declared)
+        => DeclareTier(DefaultCarrier, DefaultView, declared);
 
-    /// <summary>登记指定载体/视图的材质声明上限。</summary>
+    /// <summary>
+    /// 登记指定载体/视图的声明上限（装配期一次）。
+    /// <para>**唯一写面**：值必须由 <see cref="SurfaceDeclaredTier"/> 的显式来源分支产生，本方法不推档。
+    /// 读面 = <see cref="Glass(string?, string?)"/>（无覆盖参数：槽内值即选层上界）。</para>
+    /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
-    /// <param name="tier">声明上限（null = 未声明）。</param>
-    public static void DeclareTier(string? carrier, string? view, GlassTier? tier)
+    /// <param name="declared">声明上限 + 来源（null = 未声明）。</param>
+    public static void DeclareTier(string? carrier, string? view, SurfaceDeclaredTier? declared)
     {
         lock (Gate)
         {
-            WritableSlotOf(carrier, view).DeclaredTier = tier;
+            WritableSlotOf(carrier, view).Declared = declared;
         }
     }
 
@@ -174,22 +215,16 @@ public static class SurfaceHostFacts
     /// <summary>默认槽的玻璃选层（兼容入口；内部转发到显式键）。</summary>
     public static SurfaceGlassSpec Glass() => Glass(DefaultCarrier, DefaultView);
 
-    /// <summary>指定载体/视图的玻璃选层（唯一计算入口）。</summary>
+    /// <summary>指定载体/视图的玻璃选层（唯一计算入口；声明上限只从槽内读）。</summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
-    public static SurfaceGlassSpec Glass(string? carrier, string? view) => Glass(carrier, view, null);
-
-    /// <summary>指定载体/视图的玻璃选层（可覆盖声明上限：参数级能力协商后的生效声明值）。</summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="declared">声明上限覆盖（null ⇒ 用槽内声明值）。</param>
-    public static SurfaceGlassSpec Glass(string? carrier, string? view, GlassTier? declared)
+    public static SurfaceGlassSpec Glass(string? carrier, string? view)
     {
         var facts = CurrentFor(carrier, view);
         return SurfaceGlassSpec.Clamp(
             facts.Composition,
             facts.Backdrop.FromTextureFrame(),
-            declared ?? facts.DeclaredTier,
+            facts.Declared?.Tier,
             facts.Budget,
             facts.Look,
             // 契约准入是选层的第 5 个可达键（Unsupported ⇒ 扣到未达层；Emulated ⇒ 计入并记降级）。
@@ -227,11 +262,11 @@ public static class SurfaceHostFacts
         internal SurfaceCompositionCapability Composition = SurfaceCompositionCapability.Unavailable;
         internal SurfaceTextureFrame Backdrop = SurfaceTextureFrame.Unavailable;
         internal SurfaceFrameBudget Budget = SurfaceFrameBudget.Default;
-        internal GlassTier? DeclaredTier;
+        internal SurfaceDeclaredTier? Declared;
         internal SurfaceGlassLookTable Look = SurfaceGlassLookTable.Empty;
         internal SurfaceBackdropAdmission Admission = SurfaceBackdropAdmission.Unknown;
 
         internal SurfaceHostFactsSnapshot Snapshot()
-            => new(Composition, Backdrop, Budget, DeclaredTier, Look) { Admission = Admission };
+            => new(Composition, Backdrop, Budget, Declared, Look) { Admission = Admission };
     }
 }

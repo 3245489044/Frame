@@ -96,7 +96,7 @@ public sealed record SurfaceThemeGlassEvent(
     string? RequestedProfile = null) : SurfaceThemeEvent;
 
 /// <summary>玻璃诊断结论（只携带诊断词，不携带宿主类型；档位与逐项事实均取自选层与兑现表，不另算一份）。</summary>
-/// <param name="DeclaredTier">声明层级（词形，如 <c>T4</c>）。</param>
+/// <param name="DeclaredTier">声明层级 + 来源（词形，如 <c>T4/look-table</c>；来源分支见 <c>SurfaceDeclaredTier.Text</c>）。</param>
 /// <param name="EffectiveTier">生效层级（词形）。</param>
 /// <param name="UnsupportedParams">CSS 路径上被载体**声明为 unsupported** 的光学项（取自兑现表的 <c>Declared</c> ∧ <c>Unsupported</c> 格）。</param>
 /// <param name="ScopeKind">采样契约判别（<c>Enumerable</c> / <c>Unenumerable</c> / <c>Unavailable</c>）。</param>
@@ -106,12 +106,15 @@ public sealed record SurfaceThemeGlassEvent(
 /// <param name="BackdropRules">产物 CSS 里 <c>backdrop-filter</c> 的条数（0 = 像素上不可能有模糊，不读任何协商结论）。</param>
 /// <param name="CapabilitySource">能力来源（<c>carrier</c> / <c>assumed:&lt;源码位置&gt;</c>；取自兑现表的 <c>DeliveryCell.Source/Evidence</c>）。</param>
 /// <param name="EffectiveDeclaredTier">
-/// 声明层级（词形）。协商门删除后与 <paramref name="DeclaredTier"/> 同值：字段保留以维持诊断字段集，不再有独立钳制阶段。
+/// 声明层级（纯档名，如 <c>T4</c>）。协商门删除后与 <paramref name="DeclaredTier"/> 同源，但**不带来源后缀**：
+/// 字段集不变，来源由 <paramref name="DeclaredTier"/> 承载。
 /// <para>选择事实，非像素事实：不得单独作为「已生效」的完成判据（<c>SEP.JudgmentCarrierStructural</c>）。</para>
 /// </param>
 /// <param name="Reason">
-/// 选层 <c>SurfaceGlassSpec.Clamp</c> 的原因码（空 = 未降级；<c>tier-clamped</c> / <c>blur-clamped</c> / <c>tier-unavailable:…</c> 等）。
-/// <para>逐项不可用事实在 <c>SurfaceGlassSpec.FeatureGaps</c>；本列只给单码，不拼串。</para>
+/// 选层 <c>SurfaceGlassSpec.Clamp</c> 的原因（空 = 未降级）。档位钳制时形如
+/// <c>tier-clamped:composition.mode=None/T0+backdrop.kind=PageContent/T0+budget.quality=Balanced/T2-&gt;T0</c>：
+/// 参与 min 的每个键 + 各自上限 + 最终选中者同列给出；预算剪模糊时追加 <c>|blur-clamped:&lt;声明σ&gt;-&gt;&lt;下发σ&gt;</c>。
+/// <para>逐项不可用事实在 <c>SurfaceGlassSpec.FeatureGaps</c>；本列已含完整钳位链，不再另设派生列。</para>
 /// </param>
 public sealed record SurfaceThemeGlassCapability(
     string DeclaredTier,

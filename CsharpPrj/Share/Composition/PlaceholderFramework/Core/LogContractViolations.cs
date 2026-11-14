@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace Common.PlaceholderFramework.Core;
 
-/// <summary>违例种类（**封闭两类**：只由日志绑定的两个事实推出，不设第三类）。</summary>
+/// <summary>违例种类（**封闭三类**：只由日志绑定的三个事实推出，不设第四类）。</summary>
 public enum LogContractViolationKind
 {
     /// <summary>模板缺失：msgId 未登记 ⇒ 该条业务消息零输出（比字段未绑定更严重）。</summary>
@@ -17,6 +17,13 @@ public enum LogContractViolationKind
 
     /// <summary>字段未绑定：模板要求、调用点未提供 ⇒ 该行存在但字段值不可信。</summary>
     PlaceholderUnbound,
+
+    /// <summary>
+    /// 字段未引用：调用点提供、模板未写占位符 ⇒ 该字段在绑定期即被丢弃（调用方以为写进去了）。
+    /// <para>模板若要保留「恒定随行但故意不渲染」的字段，必须在消息定义的 <c>carried</c> 节点逐字段声明；
+    /// 未声明的一律按本类登记，不存在默认放过。</para>
+    /// </summary>
+    PayloadUnused,
 }
 
 /// <summary>一条日志契约违例（键 = 种类 + keyPrefix + msgId + 未绑定集）。</summary>
@@ -58,8 +65,9 @@ public sealed class LogContractViolation
 /// <summary>
 /// 日志契约违例的**唯一登记处**（可失败判据的载体）。
 /// <para>为什么必须有它：未绑定占位符此前只是"渲染成 {x:unbound} + 一条 WARN"，没有任何可判红的出口，
-/// 于是「日志看起来完整、字段全空」可以长期存在（2026-11-14 实证）。本类把两个事实
-/// （模板缺失 / 字段未绑定）登记为**可计数、可断言**的违例，并提供 <see cref="AssertClean"/>：
+/// 于是「日志看起来完整、字段全空」可以长期存在（2026-11-14 实证）；同一时期「调用方给了、模板没写占位符」
+/// 只打一条 INFO，字段静默消失且无人知晓。本类把三个事实
+/// （模板缺失 / 字段未绑定 / 字段未引用）登记为**可计数、可断言**的违例，并提供 <see cref="AssertClean"/>：
 /// 任何门禁/测试调用它即失败，脚本也可按 <see cref="Marker"/> 直接判红。</para>
 /// <para>为什么不存"键名清单"：行内容**只**来自 <see cref="Register"/> 收到的绑定结果
 /// （msgId / 未绑定集 / 未使用集），本类不维护任何手写词表，因此不会与模板文件漂移成第二份清单。</para>

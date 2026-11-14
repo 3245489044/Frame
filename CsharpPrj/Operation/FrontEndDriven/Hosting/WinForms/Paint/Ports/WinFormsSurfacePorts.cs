@@ -269,12 +269,11 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     /// <summary>批量通道不可用的低频可见化（窗口常量与执行体见 <see cref="Share.SurfacePaint.Compat.SurfaceLogEmission"/>）。</summary>
     private static void LogBatchFallback(string reason)
     {
-        // 四步（判定 → 取折叠数 → 折叠行 → 主行）由声明层一次完成；调用点只给落盘方式。
-        Share.SurfacePaint.Compat.SurfaceLogEmission.Emit(
+        // 四步（判定 → 取折叠数 → 折叠行 → 主行）由声明层一次完成；类别=窗口合并（无绕过语义）。
+        Share.SurfacePaint.Compat.SurfaceLogEmission.EmitCoalesced(
             Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
             Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs,
             null,
-            force: false,
             static (source, windowMs, suppressed) => Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                 "surface.log.suppressed", new
                 {

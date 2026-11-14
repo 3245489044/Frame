@@ -344,14 +344,13 @@ public static partial class SurfaceThemeRuntime
             var usedSkin = SurfaceResolver.SkinForProfile(surface, plan.ProfileId);
 
             // HTML 载体自报合成事实（按载体×视图注册）：CSS 只有页内模糊，不再消费 WinForms 协商出的层级。
-            // declared 取声明形态表的最高档（声明上限本身），真实上限仍由 Clamp 取 min 后裁决。
+            // 声明上限只经 SurfaceDeclaredTier 的 look-table 分支推导一次，随后原样落入槽并被选层读取。
             var viewKey = ViewKey();
-            DeclareHtmlFacts(Host.CarrierId, viewKey, plan);
+            var declared = SurfaceDeclaredTier.FromLookTable(plan.GlassLook);
+            DeclareHtmlFacts(Host.CarrierId, viewKey, plan, declared);
 
-            // 声明档原样进入选层：原参数级协商门只钳「声明档」，生效档由 Clamp 的 composition / backdrop 键先行扣位，
-            // 该门对生效档与像素零作用。载体逐项兑现改由兑现表按计算路径记账（SurfaceGlassSpec.DeliveryViews）。
-            var declaredTier = DeclaredTierOf(plan.GlassLook);
-            var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey, declaredTier);
+            // 声明档只从槽内读（槽 = 唯一输入，无覆盖参数）：生效档由 Clamp 的 composition / backdrop / budget 键取 min。
+            var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey);
 
             // 档名双列：plan.ProfileId 是请求名，未知档会被解析器静默回落 default ⇒ 诊断只报生效名等于假绿。
             var effectiveProfile = EffectiveProfileName(surface, plan.ProfileId);
@@ -361,7 +360,8 @@ public static partial class SurfaceThemeRuntime
                 Host.CarrierId, viewKey, plan.ProfileId,
                 new SurfaceLightCoverage(0f, 0f, 1f, 1f), 96, "backdrop-scope-unenumerable");
             var capability = new SurfaceThemeGlassCapability(
-                DeclaredTier: declaredTier.ToString(),
+                // 档位与来源同列（T4/look-table）：读者可反推用的是哪条声明规则，不必比对两套推导。
+                DeclaredTier: declared.Text,
                 EffectiveTier: glassSpec.Tier.ToString(),
                 UnsupportedParams: UnsupportedParamsOf(plan.GlassLook),
                 ScopeKind: scope.Kind.ToString(),
@@ -370,9 +370,9 @@ public static partial class SurfaceThemeRuntime
                 BlurApplied: false,
                 BlurSigmaPx: glassSpec.BlurSigma,
                 CapabilitySource: CapabilitySourceOf(plan.GlassLook),
-                // 协商门已删除 ⇒ 本列与 DeclaredTier 同值（保留字段以维持诊断字段集，不再有独立钳制阶段）；
-                // Reason 是 Clamp 的降级/钳制原因码（空 = 未降级），逐项不可用事实见 glassSpec.FeatureGaps。
-                EffectiveDeclaredTier: declaredTier.ToString(),
+                // 本列只给纯档名（来源后缀在 DeclaredTier）；无独立钳制阶段，字段保留以维持诊断字段集。
+                // Reason 是 Clamp 的降级/钳制文本（含参与 min 的每个键与最终档），逐项不可用事实见 glassSpec.FeatureGaps。
+                EffectiveDeclaredTier: declared.Tier.ToString(),
                 Reason: glassSpec.Reason);
 
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
@@ -576,7 +576,8 @@ public static partial class SurfaceThemeRuntime
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图键。</param>
     /// <param name="plan">已解析计划（声明来源）。</param>
-    private static void DeclareHtmlFacts(string carrier, string view, SurfacePlanBundle plan)
+    /// <param name="declared">声明上限 + 来源（本槽的选层输入，由调用方经唯一推导入口求得）。</param>
+    private static void DeclareHtmlFacts(string carrier, string view, SurfacePlanBundle plan, SurfaceDeclaredTier declared)
     {
         SurfaceHostFacts.DeclareComposition(carrier, view, CompositionOf(plan));
         SurfaceHostFacts.DeclareBackdrop(carrier, view, new SurfaceBackdropFrame(
@@ -589,7 +590,7 @@ public static partial class SurfaceThemeRuntime
             null,
             string.Empty,
             "html-page-content"));
-        SurfaceHostFacts.DeclareTier(carrier, view, DeclaredTierOf(plan.GlassLook));
+        SurfaceHostFacts.DeclareTier(carrier, view, declared);
         SurfaceHostFacts.DeclareGlassLook(carrier, view, plan.GlassLook);
     }
 
@@ -640,11 +641,6 @@ public static partial class SurfaceThemeRuntime
         => plan.Settings.TryGetValue(key, out var value)
             ? value.Trim().ToLowerInvariant()
             : string.Empty;
-
-    /// <summary>声明形态表里的最高档（= 声明上限；未装配 ⇒ T0，避免伪造更高档）。</summary>
-    /// <param name="look">形态声明表。</param>
-    private static GlassTier DeclaredTierOf(SurfaceGlassLookTable? look)
-        => look?.HighestTier ?? GlassTier.T0;
 
     /// <summary>
     /// CSS 路径上被载体**声明为 unsupported** 的光学项（原参数级协商门的 <c>unsupportedParams</c> 清单）。

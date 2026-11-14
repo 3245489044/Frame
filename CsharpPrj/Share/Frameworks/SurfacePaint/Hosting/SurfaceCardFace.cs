@@ -20,6 +20,25 @@ public enum SurfaceBackendKind
 }
 
 /// <summary>
+/// 「本帧是否需要背板」的**唯一判据**（需求轴）。
+/// <para>合成器（分层场裁决）与引擎泵（基底项生成）都只调用本方法：同一函数、同一组条件，
+/// 因此不存在「开关一关两侧结论相反」。逐卡差异只来自 <see cref="SurfaceGlassSpec"/> 本身
+/// （槽裁决会把单卡钳成不透明），不来自条件集。</para>
+/// <para>分层总开关（<c>SurfaceLayerComposite.Enabled</c>）**不在**判据内：它决定「要不要建累加器」，
+/// 不决定「本帧要不要背板像素」（关闭时仍走窗口级背景的玻璃）。把它并进需求会让同一拍出现两条相反结论。</para>
+/// </summary>
+public static class SurfaceBackdropDemandRules
+{
+    /// <summary>需求轴判定（唯一实现）。</summary>
+    /// <param name="glass">本卡/本帧玻璃规格（可为 null ⇒ 不放行）。</param>
+    /// <param name="backend">本帧载体（只有引擎载体消费背板像素）。</param>
+    public static SurfaceBackdropDemand Of(SurfaceGlassSpec? glass, SurfaceBackendKind backend)
+        => backend == SurfaceBackendKind.Engine && glass is { EmitsBackdrop: true }
+            ? SurfaceBackdropDemand.Required
+            : SurfaceBackdropDemand.NotRequired;
+}
+
+/// <summary>
 /// 一张卡片的**完整面**（Base + Dynamic + Chrome + FrameEdge 已在位图内合成）。
 /// <para><see cref="Inherited"/> = 继承父面（不产面）；<see cref="Face"/> 为 null 且非继承 ⇒ 失败。</para>
 /// <para>所有权：<see cref="Owned"/> = true（CPU 自有，由 Store 释放）；false = 借用（引擎帧泵）。</para>

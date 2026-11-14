@@ -36,15 +36,15 @@ public interface ISurfaceFrameModuleSource
 public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 {
     private readonly SurfaceFrameComposer _composer;
-    private readonly Func<SurfaceFrameInput?> _capture;
+    private readonly Func<SurfaceCaptureAttempt> _capture;
     private readonly ISurfaceFrameGatherSource? _viewSource;
     private readonly ISurfaceFrameModuleSource? _moduleSource;
     private readonly ISurfacePointerSource _pointerSource;
-    private readonly Func<SurfaceCaptureAbsence>? _captureAbsence;
     private readonly SurfaceFrameContext _context = new();
     private readonly object _openGate = new();
+    /// <summary>本拍采集输入的**唯一所有者**：清理 / 回写 / 读取三个时机都只在它内部。</summary>
+    private readonly SurfaceCaptureInputLedger _inputs = new();
     private volatile GatherSession? _session;
-    private SurfaceFrameInput? _lastInput;
 
     private string? _lastFingerprint;
     private string? _blockedReason;
@@ -59,20 +59,18 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
-    /// <param name="capture">窗口采集（UI 线程执行）。</param>
+    /// <param name="capture">窗口采集（UI 线程执行）：返回**一次尝试的完整结果**（输入，或一个显式缺席原因）。</param>
     /// <param name="composer">唯一帧生产者。</param>
     /// <param name="viewSource">声明单源端口（null ⇒ 显式回退）。</param>
     /// <param name="moduleSource">宿主侧子模块装配端口（null ⇒ 闭合失败可见）。</param>
     /// <param name="pointerSource">指针来源（null ⇒ 显式不可用）。</param>
-    /// <param name="captureAbsence">本拍采集缺席原因（null ⇒ 按 <see cref="SurfaceCaptureAbsence.NotAttempted"/> 记账）。</param>
     public SurfaceFrameRefreshRenderer(
         string slotKey,
-        Func<SurfaceFrameInput?> capture,
+        Func<SurfaceCaptureAttempt> capture,
         SurfaceFrameComposer composer,
         ISurfaceFrameGatherSource? viewSource = null,
         ISurfaceFrameModuleSource? moduleSource = null,
-        ISurfacePointerSource? pointerSource = null,
-        Func<SurfaceCaptureAbsence>? captureAbsence = null)
+        ISurfacePointerSource? pointerSource = null)
     {
         SlotKey = slotKey;
         _composer = composer;
@@ -82,7 +80,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         _viewSource = viewSource;
         _moduleSource = moduleSource;
         _pointerSource = pointerSource ?? UnavailablePointerSource.Instance;
-        _captureAbsence = captureAbsence;
     }
 
     public string SlotKey { get; }
@@ -211,6 +208,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     public (string Source, long FrameIndex, string Abort, bool? WithinBudget, IReadOnlyList<PhaseReport> Rows)
         ReadPhaseAccount()
         => SurfaceFramePhaseAccount.Read(
+            SlotKey,
             LastComposedThisBeat ? Share.SurfacePaint.Engine.SurfaceEngineFramePump.LastFrameReport : null);
 
     /// <summary>
@@ -218,20 +216,24 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// </summary>
     public int LastComposeThreadId { get; private set; }
 
-    /// <summary>最近一拍实测的采集封送等待（毫秒）：供诊断读出（<c>_captureWaitMicros</c> 已被 gather 消费清零）。</summary>
-    public double LastCaptureWaitMs => Interlocked.Read(ref _lastCaptureWaitMicros) / 1000.0;
+    /// <summary>
+    /// 最近一拍实测的采集**阻塞墙钟**（毫秒）：自投递起到采集入口返回为止，refresh 线程被采集按住的时长。
+    /// <para>成功与放弃两路同义（放弃态也不例外）；它不是「纯排队」——纯排队只有成功态可测，
+    /// 由 <see cref="MarshalResult.WaitMs"/> 承载，两者不同量纲、不得互相替代。</para>
+    /// </summary>
+    public double LastCaptureBlockedMs => Interlocked.Read(ref _lastCaptureBlockedMicros) / 1000.0;
 
-    private long _captureWaitMicros;
-    private long _lastCaptureWaitMicros;
+    private long _captureBlockedMicros;
+    private long _lastCaptureBlockedMicros;
 
     /// <summary>
-    /// 宿主上报**实测**的采集封送等待（<c>_form.Invoke</c> 阻塞时长）。只接受实测值，累计到本拍账上，
-    /// gather 结束后一次性消费（<see cref="Interlocked.Exchange(ref long, long)"/> 清零），避免跨拍串账。
+    /// 宿主上报**实测**的采集阻塞墙钟。只接受实测值，累计到本拍账上，gather 结束后一次性消费
+    /// （<see cref="Interlocked.Exchange(ref long, long)"/> 清零），避免跨拍串账。
     /// </summary>
-    public void ReportCaptureWait(double measuredMs)
+    public void ReportCaptureBlocked(double measuredMs)
     {
         if (measuredMs <= 0) return;
-        Interlocked.Add(ref _captureWaitMicros, (long)Math.Round(measuredMs * 1000.0));
+        Interlocked.Add(ref _captureBlockedMicros, (long)Math.Round(measuredMs * 1000.0));
     }
 
     /// <summary>本拍帧内卡片数。**null = 本拍未完成合成**（0 是合法空集，不得与「未合成」同形）。</summary>
@@ -295,8 +297,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             var point = new SurfaceFramePointContext(
                 _context,
-                CaptureAndRemember(_capture),
-                () => _lastInput,
+                CaptureForGather,
+                _inputs.LastUsable,
                 _pointerSource,
                 host);
 
@@ -347,7 +349,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         try
         {
             _context.Reset();
-            _lastInput = null;
+            // 拍边界：输入账本的**唯一清理时机**（本拍尝试归零；上一拍可用输入不受影响）。
+            _inputs.BeginBeat();
             Interlocked.Increment(ref _renderSerial);
             var timing = SurfaceFrameTiming.Enabled;
             // 每拍复位本拍事实（**与计时开关无关**）：本拍没执行的段必须是 null，不得沿用上一拍的数值。
@@ -386,13 +389,13 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             using var deadlineScope = DeadlineScope.Begin("gather", GatherDeadlineMs, ct);
             var stages = await session.RunAsync(request.Scopes, ct).ConfigureAwait(false);
 
-            // 采集封送等待（宿主实测）：**不计入**本拍预算——按实测毫秒等额追补，只追补已实际发生的等待；
+            // 采集阻塞墙钟（宿主实测）：**不计入**本拍预算——按实测毫秒等额追补，只追补已实际发生的阻塞；
             // DeadlineScope.Extend 自带「只增不减 / 累计 ≤ 初始预算 50% / 过期不复活」三条硬约束。
-            var captureWaitMicros = Interlocked.Exchange(ref _captureWaitMicros, 0);
-            if (captureWaitMicros > 0)
+            var captureBlockedMicros = Interlocked.Exchange(ref _captureBlockedMicros, 0);
+            if (captureBlockedMicros > 0)
             {
-                Interlocked.Exchange(ref _lastCaptureWaitMicros, captureWaitMicros);
-                deadlineScope.Extend((int)Math.Round(captureWaitMicros / 1000.0));
+                Interlocked.Exchange(ref _lastCaptureBlockedMicros, captureBlockedMicros);
+                deadlineScope.Extend((int)Math.Round(captureBlockedMicros / 1000.0));
             }
 
             if (timing) LastGatherMs = SurfaceFrameTiming.ElapsedMs(gatherStarted);
@@ -421,7 +424,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 // 外部取消：继续只会合成一帧没人要的结果；显式归因后早退（不是静默出口）。
                 return DeadlineUnchanged(CanceledReason, deadlineScope.Phase);
             }
-            SurfaceFrameInput? input = null;
             SurfacePlanBundle? plan = null;
             SurfaceDecorBundle? decor = null;
             SurfaceLightFrame? lightFrame = null;
@@ -432,8 +434,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             foreach (var stage in stages)
             {
-                if (stage.Values.TryGetValue("surface-frame-input", out var value) && value is SurfaceFrameInput frameInput)
-                    input = frameInput;
                 if (stage.Values.TryGetValue("surface-plan", out var planValue) && planValue is SurfacePlanBundle planBundle)
                     plan = planBundle;
                 if (stage.Values.TryGetValue("surface-decor", out var decorValue) && decorValue is SurfaceDecorBundle decorBundle)
@@ -463,17 +463,22 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                     viewport = stageViewport;
             }
 
-            input ??= _lastInput;
+            // 本拍输入的唯一读取点：账本按「本拍产出 ⇒ 用它；本拍缺席且该缺席允许沿用 ⇒ 沿用上一拍可用输入；
+            // 其余缺席 ⇒ 显式原因」裁决。清理 / 回写 / 读取三个时机都在 SurfaceCaptureInputLedger 内，
+            // 因此「先清空、再发现拿不到、于是回写成空」这条自证循环在结构上不存在。
+            var beat = _inputs.Resolve();
+            var input = beat.Input;
             if (input is null)
             {
                 // 本拍无采集输入：这是**采集缺席**，不是「窗口不可用」——本方法从未检测过窗口存在性
                 // （HWND/DC/可见性），借用窗口名会把「UI 线程没轮到 / 采不到卡」记成「窗口不存在」。
-                var absence = _captureAbsence?.Invoke() ?? SurfaceCaptureAbsence.NotAttempted;
+                var absence = beat.Absence;
                 var absentCode = CaptureInputAbsentCode + ":" + absence.ToToken();
 
                 // 出口自己留账：九相位、合成、桥、段池整段未执行，泵根本不会结账（FrameReport 不存在）。
                 // 没有这一行，「什么都没做」与「本拍不存在」在账上不可区分（AX.NoSilentOutlet）。
                 SurfaceFramePhaseAccount.NoteAborted(
+                    SlotKey,
                     CaptureInputAbsentCode,
                     "reason=" + absence.ToToken() + ";compose=not-entered");
 
@@ -530,12 +535,12 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                     // Superseded/Dropped/TimedOut/Cancelled（含队列拒绝）= 本拍不出帧，**不是错误**：
                     // 上一帧仍在屏上，沿用未变化语义；升成 Failed 会触发调度层重试风暴。
                     // 但「本拍没合成」本身必须可见：ComposeOnLaneAsync 已经在出口处落
-                    // frame.pipeline.compose.abandoned + 健康分出口账（见 RecordComposeAbandoned）。
+                    // frame.pipeline.compose.abandoned + 健康分出口账（见 AbandonComposition）。
                     // 本拍未合成 ⇒ 「线程/代次/卡数」保持本拍复位后的无值态（逐拍复位在方法首部），
                     // 读侧不会把上一拍的线程/代次当成本拍事实。
                     //
                     // 例外：车道 token 被取消（外层 ct 未取消）是 ComposeOnLaneAsync 里**另一条**出口，
-                    // 它没有 WorkResult 可分账，必须由该出口自己落账（见 RecordComposeCanceled）；
+                    // 它没有 WorkResult 可分账，必须由该出口自己落账（见 AbandonComposition）；
                     // 这里把它投影成 Skipped（显式结论），不得与「正常空转 Unchanged」同形——
                     // 否则失败拍在 timing/health 行上读起来和空闲拍完全一样（AX.NoSilentOutlet）。
                     return composedOnLane.LaneCanceled
@@ -556,7 +561,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             // 相位账由泵在 Compose 内部结账：**合成真的跑过**即算本拍结账（与「有没有产出新内容」无关）。
             // 判据不能用 LastGeneration（它只在新内容成立时赋值，会把「跑了但输入等价」错误读成「没跑」）。
             LastComposedThisBeat = true;
-            SurfaceFramePhaseAccount.NotePumped();
+            SurfaceFramePhaseAccount.NotePumped(SlotKey);
 
             // 「输入等价」的跳过快照不携带任何新像素（HasContent=false，见 SurfaceFrameSnapshot）：
             // 它把本拍归入「未合成」，绝不能进入交付 —— 空帧铺上去会把整窗擦成页底（G9）。
@@ -762,15 +767,15 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 // 外部取消（关窗/让位）照旧上抛；预算导致的取消归入「本拍不出帧」——
                 // 但**不得裸返回**：这是 `:453-463` 注释承诺之外的第三条出口，原先既不落
                 // frame.pipeline.compose.abandoned，也不进健康分账（AX.NoSilentOutlet）。
+                // 三条放弃出口只交事实（票面 + 异常），是否结算、记哪个 outcome、怎么写健康面由 AbandonComposition 决定。
                 if (failure is OperationCanceledException)
                 {
                     ct.ThrowIfCancellationRequested();
-                    handoff.Abandon();
-                    RecordComposeCanceled(lane, result, windowId, failure);
+                    AbandonComposition(handoff, lane, result, windowId, failure);
                     return (null, 0, true);
                 }
 
-                handoff.Abandon();
+                AbandonComposition(handoff, lane, result, windowId, failure);
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             }
 
@@ -778,8 +783,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             {
                 // 取代/丢弃/拒绝/超时/取消：本拍不交付。**晚到产物**由交接对象归还（车道不等工作体，
                 // 原先 `composed?.ReleaseFrames()` 此刻恒为 null ⇒ 整帧位图无人释放）。
-                handoff.Abandon();
-                RecordComposeAbandoned(lane, result, windowId);
+                AbandonComposition(handoff, lane, result, windowId, fault: null);
                 return (null, 0, false);
             }
 
@@ -839,59 +843,40 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     }
 
     /// <summary>
-    /// 「本拍没合成」的唯一可见化出口（**同一条事实只在这里写一次**）：
+    /// 合成票放弃的**唯一判定点与唯一写点**（改前：<c>RecordComposeAbandoned</c> /
+    /// <c>RecordComposeCanceled</c> 两个记录器 + 三处 <see cref="ComposeHandoff.Abandon"/> 各自为政）。
     /// <list type="bullet">
-    /// <item>落 <c>frame.pipeline.compose.abandoned</c>（逐票、与 <c>surface.capture.marshal_timeout</c> 同级），
-    /// 载荷带车道累计 Superseded/Dropped/Rejected —— 这就是 <c>BoundedWorkLane._superseded/_dropped</c> 的消费者。</item>
-    /// <item>把出口分账并入健康快照（<see cref="SurfaceFrameHealth.RecordComposeExit"/>）。</item>
+    /// <item>产物所有权归还（晚到产物由交接对象释放）——只在这里调用 <see cref="ComposeHandoff.Abandon"/>。</item>
+    /// <item>健康面分账（<see cref="SurfaceFrameHealth.RecordComposeExit"/>）。</item>
+    /// <item><c>frame.pipeline.compose.abandoned</c> 行（逐票；车道累计 Superseded/Dropped/Rejected 的唯一消费者）。</item>
     /// </list>
+    /// <para>调用方只交事实：票面（<see cref="WorkResult"/>）、失败异常（可空）、窗口键。
+    /// 「算不算放弃、按哪个 outcome 记账、原因码取谁」全部在这里从事实派生，不接收布尔口径。</para>
+    /// <para><b>异常上抛（非取消）不结算</b>：本拍由调用方的故障通道处理，把它记成车道丢弃会让归因反向，
+    /// 因此这里只归还产物。取消/未成功的票照常结算，原因码**读票面**（不得写死 <c>canceled</c>）：
+    /// 车道生命周期停止（<c>R-LANE-STOPPED</c>）与「被新拍取代」是两件事。</para>
     /// </summary>
-    private void RecordComposeAbandoned(IWorkLane lane, WorkResult result, string windowId)
+    private void AbandonComposition(
+        ComposeHandoff handoff, IWorkLane lane, WorkResult result, string windowId, Exception? fault)
     {
-        var snapshot = lane.Snapshot();
-        SurfaceFrameHealth.RecordComposeExit(result.Outcome, result.QueueMs);
-        Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-            "frame.pipeline.compose.abandoned",
-            new
-            {
-                window = windowId,
-                outcome = result.Outcome.ToString(),
-                reason = result.Reason.ToCode(),
-                generation = result.Generation,
-                queueMs = (int)Math.Round(result.QueueMs),
-                runMs = (int)Math.Round(result.RunMs),
-                superseded = snapshot.Superseded,
-                dropped = snapshot.Dropped,
-                rejected = snapshot.Rejected,
-                error = result.Error ?? string.Empty,
-            });
-    }
+        handoff.Abandon();
 
-    /// <summary>
-    /// 「工作体内抛 <see cref="OperationCanceledException"/> 且外层未取消」的唯一可见化出口。
-    /// <para>这条出口没有「车道未执行」的 <see cref="WorkResult"/>（票已经跑起来），因此不能复用
-    /// <see cref="RecordComposeAbandoned"/> 的分账（那会把取消记成车道丢弃/故障）。这里按
-    /// <see cref="WorkOutcome.Cancelled"/> 显式分账，并落同一条 <c>frame.pipeline.compose.abandoned</c>
-    /// （**不新增同义键**）：outcome=cancelled 表明「本拍没合成」，queueMs/runMs 取该票的实测值。</para>
-    /// <para><b>原因码读票面，不得写死 canceled</b>：本出口的两条来源在结构上可分——车道生命周期停止
-    /// （<c>R-LANE-STOPPED</c>，进程收尾/车道释放）与调用方取消；后者在本路径不可达（票的 CallerToken 恒为
-    /// <see cref="CancellationToken.None"/>），且执行截止（10s）远大于实测时长 ⇒ 不可能走超时。若一律写
-    /// <c>canceled</c>，「收尾掐断」与「被新拍取代」同形，读数者会把收尾期白跑归因到调度判据。</para>
-    /// </summary>
-    private void RecordComposeCanceled(
-        IWorkLane lane, WorkResult result, string windowId, Exception failure)
-    {
+        // 故障（非取消）走调用方通道；此处不制造「放弃」账（否则异常拍会被读成车道丢弃/故障）。
+        if (fault is not null && fault is not OperationCanceledException) return;
+
         var snapshot = lane.Snapshot();
-        // 原因码读票面（不得一律写 canceled）：本路径票的 CallerToken 恒为 None，
-        // 故 Cancelled 只可能来自车道生命周期停止（R-LANE-STOPPED = 进程收尾），与「被取代」是两件事。
+        var canceled = fault is OperationCanceledException;
+        var outcome = canceled ? WorkOutcome.Cancelled : result.Outcome;
+        // 取消路径的票面 Reason 常为 None ⇒ 用 CanceledReason；其余一律读票面的原因码。
         var reasonCode = result.Reason == WorkReasonCode.None ? CanceledReason : result.Reason.ToCode();
-        SurfaceFrameHealth.RecordComposeExit(WorkOutcome.Cancelled, result.QueueMs);
+
+        SurfaceFrameHealth.RecordComposeExit(outcome, result.QueueMs);
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
             "frame.pipeline.compose.abandoned",
             new
             {
                 window = windowId,
-                outcome = WorkOutcome.Cancelled.ToString(),
+                outcome = outcome.ToString(),
                 reason = reasonCode,
                 generation = result.Generation,
                 queueMs = (int)Math.Round(result.QueueMs),
@@ -899,7 +884,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 superseded = snapshot.Superseded,
                 dropped = snapshot.Dropped,
                 rejected = snapshot.Rejected,
-                error = failure.GetType().Name,
+                error = fault?.GetType().Name ?? result.Error ?? string.Empty,
             });
     }
 
@@ -937,13 +922,69 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             reason, SlotKey, Share.SurfacePaint.Engine.SurfaceEngineFramePump.ResubmitInFlight);
     }
 
-    private Func<SurfaceFrameInput?> CaptureAndRemember(Func<SurfaceFrameInput?> capture)
-        => () =>
+    /// <summary>
+    /// 聚拢侧的采集入口（<c>surface-frame-input</c> 的唯一 producer 调用它）：把宿主的本拍尝试**唯一回写**进账本，
+    /// 并把账本裁决后的可用输入交给聚拢管线。
+    /// <para>为什么这里返回的是「裁决后」而不是「本拍产出」：装饰阶段按 <see cref="SurfaceFrameContext.Cards"/> 建角色，
+    /// 沿用上一拍输入时必须把同一份卡片写进 context，否则合成输入与装饰产物来自两拍。</para>
+    /// </summary>
+    private SurfaceFrameInput? CaptureForGather()
+    {
+        _inputs.Offer(_capture());
+        return _inputs.Resolve().Input;
+    }
+
+    /// <summary>
+    /// 拍输入生命周期的**唯一所有者**：本拍尝试、最近一次可用输入，以及「本拍最终能不能给出输入」的裁决都在这里。
+    /// <para>三个时机各一处，读这一个类即可：<see cref="BeginBeat"/>（清理）→ <see cref="Offer"/>（回写本拍尝试）
+    /// → <see cref="Resolve"/>（读取本拍可用输入）。</para>
+    /// <para>为什么必须把「本拍尝试」与「最近一次可用输入」分成两份状态：单拍采集缺席（布局中/封送超时/未尝试）
+    /// 不构成「输入消失」的证据；把本拍失败结果写回去会让上一拍已成立的输入被空值覆盖，
+    /// 于是任何一次单拍缺席都直接 Blocked。</para>
+    /// </summary>
+    private sealed class SurfaceCaptureInputLedger
+    {
+        private SurfaceFrameInput? _lastUsable;
+        private SurfaceCaptureAttempt _attempt = SurfaceCaptureAttempt.None;
+
+        /// <summary>拍边界清理：本拍尝试归零；**不动**上一拍可用输入。</summary>
+        internal void BeginBeat() => _attempt = SurfaceCaptureAttempt.None;
+
+        /// <summary>回写本拍尝试（唯一写入点）。只有**产出**才推进可用输入；缺席不覆盖已成立的输入。</summary>
+        internal void Offer(SurfaceCaptureAttempt attempt)
         {
-            var input = capture();
-            _lastInput = input;
-            return input;
-        };
+            _attempt = attempt;
+            if (attempt.Produced) _lastUsable = attempt.Input;
+        }
+
+        /// <summary>最近一次**产出**的输入（聚拢侧读视口用）。</summary>
+        internal SurfaceFrameInput? LastUsable() => _lastUsable;
+
+        /// <summary>
+        /// 读取本拍可用输入（唯一读取点）。产出 ⇒ 用它；缺席且该缺席允许沿用 ⇒ 沿用上一拍可用输入；
+        /// 其余缺席 ⇒ 显式原因。这里不设默认分支：新增缺席成员会触发穷尽性告警，逼迫逐成员分类。
+        /// </summary>
+        internal (SurfaceFrameInput? Input, SurfaceCaptureAbsence Absence) Resolve()
+        {
+            if (_attempt.Produced) return (_attempt.Input, SurfaceCaptureAbsence.NotAttempted);
+
+            var absence = _attempt.Absence;
+            var reusable = absence switch
+            {
+                // 「本拍还做不了」：上一拍内容仍然有效，沿用不会造出假像素（指纹未变即不交付）。
+                SurfaceCaptureAbsence.NotAttempted => true,
+                SurfaceCaptureAbsence.MarshalTimeout => true,
+                SurfaceCaptureAbsence.ViewportInvalid => true,
+                // 「做完了但没有卡」与「窗口没了」：沿用会把已消失的内容 / 死窗口的输入重新合成进来。
+                SurfaceCaptureAbsence.CaptureEmpty => false,
+                SurfaceCaptureAbsence.WindowDisposed => false,
+            };
+
+            return reusable && _lastUsable is not null
+                ? (_lastUsable, SurfaceCaptureAbsence.NotAttempted)
+                : (null, absence);
+        }
+    }
 
     private static SurfaceLightState? ResolveLight(
         SurfaceLightFrame? frame, SurfaceViewport viewport, SurfacePointerState pointer, SurfaceLightState? fallback)

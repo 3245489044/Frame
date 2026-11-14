@@ -196,7 +196,8 @@ public static class SurfaceEngineFramePump
             notReady = tally.NotReady,
             rejected = tally.Rejected,
             cancelled = tally.Cancelled,
-            lastFrameMs = LastFrameReport?.TotalElapsedMs ?? 0d,
+            // 心跳读**本线程**泵实例的上一拍（本拍尚未结账，读按拍账只会读到 null）。
+            lastFrameMs = _beatPump?.LastReport?.TotalElapsedMs ?? 0d,
         });
     }
 
@@ -212,8 +213,13 @@ public static class SurfaceEngineFramePump
     /// </summary>
     public static long PairRejections => Delivery.Mismatched;
 
-    /// <summary>本线程最近一拍的报告（相位状态/额度/超支事实的唯一读点）。</summary>
-    public static FrameReport? LastFrameReport => _beatPump?.LastReport;
+    /// <summary>
+    /// **本拍**最近一次泵结账的报告（相位状态/额度/超支事实的唯一读点）。
+    /// <para>取自按拍交接账 <see cref="SurfaceFrameBeatAccounts.Current"/>，**不是**本线程的
+    /// <c>_beatPump.LastReport</c>：合成在车道线程、读取在刷新线程，线程静态会让读者恒读到 null，
+    /// 把「泵跑过」写成「泵没跑」。null ⇒ 本拍真的没有结账（跳过拍/CPU 拍/未进入合成）。</para>
+    /// </summary>
+    public static FrameReport? LastFrameReport => SurfaceFrameBeatAccounts.Current.Report;
 
     /// <summary>开关（配置态；off 仅用于对照/排障）。</summary>
     public static bool Enabled { get; set; } = true;
@@ -405,6 +411,8 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>本线程唯一的帧泵：相位表只登记一次，账本每拍新建（<see cref="IFramePump.Start"/> 声明额度）。</summary>
+    /// <remarks>线程亲和是**对的**：这是可复用的执行器，不是事实载体。事实走
+    /// <see cref="SurfaceFrameBeatAccounts"/>（按拍交接，跨线程）。</remarks>
     [ThreadStatic] private static IFramePump? _beatPump;
 
     /// <summary>当前正在推进的一拍（本线程内同步执行，相位体经它取数据）。</summary>
@@ -461,7 +469,9 @@ public static class SurfaceEngineFramePump
                 Profile = HardwareProfile.Unspecified,
                 Phases = BeatQuotas(beat.SubmitCeiling),
             });
-            pump.PumpThrough(FramePhase.Present);
+            // 本拍结账：报告交给**这一拍**的账（按拍交接对象），不再留在本线程静态上。
+            if (pump.PumpThrough(FramePhase.Present) is { } report)
+                SurfaceFrameBeatAccounts.Current.Publish(report);
         }
         finally
         {
@@ -988,9 +998,8 @@ public static class SurfaceEngineFramePump
 
         // 背板判据拆两轴（不再压成 `Available && EmitsBackdrop` 一个 bool）：
         // 需求不成立（档位未放行/载体不声明）与供给不成立（不可用/进行中）必须可分辨，各自落不同的出口码。
-        var backdropDemand = glass is { EmitsBackdrop: true }
-            ? SurfaceBackdropDemand.Required
-            : SurfaceBackdropDemand.NotRequired;
+        // 需求轴判据**唯一实现** = SurfaceBackdropDemandRules.Of（与合成器同一个函数，本处不再自写条件集）。
+        var backdropDemand = SurfaceBackdropDemandRules.Of(glass, SurfaceBackendKind.Engine);
         var backdropProvision = SurfaceBackdropProvision.Evaluate(backdrop, backdropDemand);
 
         // 真玻璃基底：只有真实背景源 + 规格允许出玻璃时才生成（无源不生成，禁以 Fill 冒充）。

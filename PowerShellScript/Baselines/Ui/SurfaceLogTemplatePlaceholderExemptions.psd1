@@ -28,5 +28,16 @@
             Decided = '2026-11-13'
             Basis = '封送超时的「本拍为什么没有输入」必须在日志面可见；blocked 在模板改动前已恒定发出且取值恒为 marshal-timeout，模板缺占位符使该事实不可见。只新增 {blocked}，模板其余文本与字段顺序未变。'
         }
+        @{
+            MsgId = 'EcsEventBus_Dispatch_function_failed'
+            Category = '补全既有发射字段的占位符'
+            AddedPlaceholders = @('opId')
+            RemovedPlaceholders = @()
+            # 编辑期禁跑 git，blame 未取；证据用「HEAD 发射点 + 实测丢弃日志」两处结构事实替代。
+            FieldFirstSeenAt = '早于 2026-11-14（HEAD 发射点已恒定提供，blame 未取）'
+            CodeEvidence = 'Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:471-482 与 :533-545 两处发射点均含 `opId,`（模板此前无占位符）；2026-11-14 18:33 日志实测该 id 报「日志模板未引用调用点参数…丢弃 opId」。'
+            Decided = '2026-11-14'
+            Basis = 'opId 是 Dispatch_start / completed / function_failed 三行的唯一关联键；被静默丢弃后三行只能靠 controlName+functionName 猜。只新增 {opId}，模板其余文本与字段顺序未变。'
+        }
     )
 }

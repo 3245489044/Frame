@@ -23,7 +23,7 @@
       "category": "General"
     },
     "engine.pool.budget": {
-      "template": "[引擎] 段池预算账（形状集合变化时一条）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
+      "template": "[引擎] 段池预算账（必发类别：每拍至多一条，同拍多次形状变化折叠计数）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
       "level": "Info",
       "category": "General"
     },
@@ -824,7 +824,7 @@
       "category": "General"
     },
     "EcsEventBus_Dispatch_function_failed": {
-      "template": "ECS 事件函数执行失败 — controlName={controlName}, eventName={eventName}, functionName={functionName}, outcome={outcome}, budgetMs={budgetMs}, error={error}, hint={hint}",
+      "template": "ECS 事件函数执行失败 — controlName={controlName}, eventName={eventName}, functionName={functionName}, opId={opId}, outcome={outcome}, budgetMs={budgetMs}, error={error}, hint={hint}",
       "level": "Warning",
       "category": "General"
     },
@@ -1099,9 +1099,19 @@
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.compose.segments": {
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardsPrimaryMs={cardsPrimaryMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
+      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
       "level": "Info",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "fieldContract": {
+        "total": "segmentsSumMs",
+        "exclusive": ["pageMs", "cardLoopMs", "fingerprintMs", "prepMs", "batchMs", "tailMs"],
+        "derived": ["residualMs"],
+        "nested": {
+          "cardsPrimaryMs": "cardLoopMs",
+          "cardsCpuMs": "cardLoopMs",
+          "buildFaceMs": "cardLoopMs"
+        }
+      }
     },
     "surface.frame.host_deferred": {
       "template": "[表面] 帧宿主延迟装配 — window={window}, type={type}, name={name}, reason={reason}",

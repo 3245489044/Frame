@@ -1,8 +1,38 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 
 namespace Share.SurfacePaint.Compat;
+
+/// <summary>「必发」类别的一条声明：键 + 每拍行数上限（<see cref="SurfaceLogEmission.EveryBeatBudgets"/> 的元素）。</summary>
+/// <param name="MessageId">受控键（与 <see cref="SurfaceLogEmission.Key"/> 的前缀一致）。</param>
+/// <param name="MaxRowsPerBeat">每拍最多落盘行数；超出部分折叠并回填到 surface.log.suppressed（不丢发生量）。</param>
+public readonly record struct EveryBeatBudget(string MessageId, int MaxRowsPerBeat);
+
+/// <summary>「窗口合并」类别的一条声明：键 + 窗口（<see cref="SurfaceLogEmission.WindowBudgets"/> 的元素）。</summary>
+/// <param name="MessageId">受控键。</param>
+/// <param name="WindowMs">窗口毫秒（窗口内最多 1 行；被折叠的条数回填 surface.log.suppressed）。</param>
+public readonly record struct WindowBudget(string MessageId, int WindowMs);
+
+/// <summary>
+/// 「状态变化必发」类别的一条声明：键 + 兜底窗口 + 首发必发条数
+/// （<see cref="SurfaceLogEmission.StateChangeBudgets"/> 的元素）。
+/// </summary>
+/// <param name="MessageId">受控键。</param>
+/// <param name="WindowMs">状态未变时的兜底窗口（窗口内最多 1 行）。</param>
+/// <param name="FirstN">启动期前 N 次调用无条件必发（0 = 无首发段；启动证据不抽样）。</param>
+public readonly record struct StateChangeBudget(string MessageId, int WindowMs, int FirstN = 0);
+
+/// <summary>
+/// 「首发或过阈必发」类别的一条声明：首发 N 条与越过阈值的样本都不许抽样，其余按窗口合并
+/// （<see cref="SurfaceLogEmission.ThresholdBudgets"/> 的元素）。
+/// </summary>
+/// <param name="MessageId">受控键。</param>
+/// <param name="FirstN">启动期前 N 次调用无条件必发（0 = 无首发段）。</param>
+/// <param name="Threshold">判定阈值；实测值 ≥ 阈值 ⇒ 本条必发（逐个，不折叠）。</param>
+/// <param name="WindowMs">既非首发也非过阈时的兜底窗口。</param>
+public readonly record struct ThresholdBudget(string MessageId, int FirstN, double Threshold, int WindowMs);
 
 /// <summary>
 /// 表面链路限频窗口的**唯一出处**：窗口差异只在此声明，发射点不得再自带毫秒常量。
@@ -32,11 +62,14 @@ public static class SurfaceLogEmission
     /// <summary>单卡路径输出帧段预建失败的受控键（池容量拒绝 / 建段失败，按成因分列）。</summary>
     public const string FrameSectionFallbackKey = "engine.frame-section.fallback";
 
-    /// <summary>段池预算变化（形状集合/卡数/淘汰）的受控键；只在形状集合变化时发一条。</summary>
+    /// <summary>段池预算变化（形状集合/卡数/淘汰）的受控键；属于「必发」类别（见 <see cref="EveryBeatBudgets"/>）。</summary>
     public const string PoolBudgetKey = "engine.pool.budget";
 
     /// <summary>「帧已合成」明细行的受控键（首 3 帧 / 可见化字段变化必发，其余按 <see cref="FrameComposedMs"/> 兜底）。</summary>
     public const string FrameComposedKey = "surface.frame.composed";
+
+    /// <summary>相位账低频出口的受控键（九相位「跑了 / 没跑 + 为什么」）。</summary>
+    public const string PhaseAccountKey = "frame.pipeline.phases";
 
     /// <summary>合成分段计时行的受控键（首 3 帧 / 慢帧必发，其余按 <see cref="FrameSegmentsMs"/> 兜底）。</summary>
     public const string FrameSegmentsKey = "surface.frame.compose.segments";
@@ -68,9 +101,6 @@ public static class SurfaceLogEmission
     /// <summary>单卡路径帧段预建失败窗口（与批量回退同一量级，避免逐卡刷）。</summary>
     public const int FrameSectionFallbackMs = 5000;
 
-    /// <summary>段池预算变化的兜底窗口（正常路径由 force 在形状变化时立即发）。</summary>
-    public const int PoolBudgetMs = 1000;
-
     /// <summary>「帧已合成」的兜底窗口（与原 <c>_lastComposedLogMs</c> 的 1s 一致）。</summary>
     public const int FrameComposedMs = 1000;
 
@@ -89,6 +119,64 @@ public static class SurfaceLogEmission
     /// <summary>表面降级日志的折叠窗口（<see cref="SurfaceDegradationLog"/>）。</summary>
     public const int DegradedMs = 5000;
 
+    /// <summary>「拍」的时长：必发类别的计数窗口（与心跳 1s 同口径）。</summary>
+    public const int BeatMs = 1000;
+
+    /// <summary>相位账的兜底窗口（只有来源/中止变化才必发，其余每秒最多一条）。</summary>
+    public const int PhaseAccountMs = 1000;
+
+    /// <summary>
+    /// **必发类别**的完整枚举（唯一声明处）：这些键不受「窗口合并」支配，但也不是无限放行——
+    /// 每个键声明**每拍行数上限**，超出部分折叠并回填 <c>surface.log.suppressed</c>（不丢发生量）。
+    /// <para>为什么必须有它：此前「必须每次必发」靠调用点传 <c>force: true</c> 实现，
+    /// 于是 <c>engine.pool.budget</c> 在 36s 内落了 211 行（占整份日志 52.8%），而限频层对它完全没起作用。
+    /// 布尔只能表达「绕过」，不能表达「绕过之后的上限」；类别 + 逐键预算才能同时表达两者。</para>
+    /// <para>新增键进入本表 = 一次显式决策；调用 <see cref="EmitEveryBeat"/> 但键不在表内 ⇒ 直接抛
+    /// （禁「先绕过再说」的默认放行）。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<EveryBeatBudget> EveryBeatBudgets = new[]
+    {
+        // 段池预算账：形状集合的变化是「帧内」事件（本日志实测 ~5.9 条/s）；预算账只需要每拍一份快照。
+        new EveryBeatBudget(PoolBudgetKey, MaxRowsPerBeat: 1),
+    };
+
+    /// <summary>
+    /// **窗口合并类别**的完整枚举（唯一声明处）：没有任何「必发」语义，窗口内最多一行。
+    /// <para>窗口值只在此声明，发射点不再自带毫秒常量（见类注释）。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<WindowBudget> WindowBudgets = new[]
+    {
+        new WindowBudget(CaptureWaitKey, CaptureWaitMs),
+        new WindowBudget(ComposeThreadKey, ComposeThreadMs),
+    };
+
+    /// <summary>
+    /// **状态变化必发类别**的完整枚举（唯一声明处）：调用点给一个状态快照，快照变化 ⇒ 必发；
+    /// 未变 ⇒ 按本表声明的兜底窗口放行（≤1 行/窗口）。
+    /// <para>为什么单列一类：这类事实既不能「每拍必发」（同形会刷屏），也不能纯窗口（变化会被压到下一秒），
+    /// 而布尔 <c>force</c> 只能表达「本条绕过」，表达不了「什么算变化 + 未变时的兜底」。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<StateChangeBudget> StateChangeBudgets = new[]
+    {
+        // 每拍证据行：outcome/trigger/交付/合成身份（合成代次）变化才发，空拍同形按 1s 兜底。
+        new StateChangeBudget(FrameTimingKey, FrameTimingMs),
+        // 相位账：来源/中止变化才发，其余 1s 一条。
+        new StateChangeBudget(PhaseAccountKey, PhaseAccountMs),
+        // 合成明细：可见化字段快照变化才发；首 3 帧无条件必发（启动证据不抽样）；其余 1s 兜底。
+        new StateChangeBudget(FrameComposedKey, FrameComposedMs, FrameBurstGenerations),
+    };
+
+    /// <summary>
+    /// **首发或过阈必发类别**的完整枚举（唯一声明处）：这类事实既不是「窗口合并」（过阈样本不许抽样），
+    /// 也不是「状态变化」（统计值每帧都在变，按变化发等于每帧发）。
+    /// <para>调用点只给实测值，阈值/首发条数/兜底窗口全部在此声明。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<ThresholdBudget> ThresholdBudgets = new[]
+    {
+        // 合成分段计时：慢帧（≥1s）逐个必打、首 3 帧必打，其余按 1s 采样。
+        new ThresholdBudget(FrameSegmentsKey, FrameBurstGenerations, SlowFrameMs, FrameSegmentsMs),
+    };
+
     /// <summary>「快照面缺失」报告的受控键（<c>SkinDecorator_skipped</c> 的发射闸）。</summary>
     public const string SkippedReportKey = "SkinDecorator.skipped";
 
@@ -105,13 +193,6 @@ public static class SurfaceLogEmission
     /// <summary>窗口内是否允许发射（固定窗口，转发单一实现）。</summary>
     public static bool ShouldEmit(string messageId, int windowMs, string? subject = null)
         => Common.Diagnostics.LogEmissionGate.ShouldEmit(Key(messageId, subject), windowMs);
-
-    /// <summary>
-    /// 窗口内是否允许发射；<paramref name="force"/>=true ⇒ 本条必发并把窗口起点重置到本次
-    /// （首 N 帧 / 慢帧 / 必见事实），其余帧仍按 <paramref name="windowMs"/> 兜底。
-    /// </summary>
-    public static bool ShouldEmitForced(string messageId, int windowMs, bool force, string? subject = null)
-        => Common.Diagnostics.LogEmissionGate.ShouldEmit(Key(messageId, subject), windowMs, 1, force);
 
     /// <summary>
     /// 变化必发 + 窗口兜底：<paramref name="fingerprint"/> 与上次放行不同 ⇒ 必发；
@@ -132,8 +213,8 @@ public static class SurfaceLogEmission
 
     /// <summary>
     /// 「窗口判定 → 取走折叠数」两步的唯一实现（判定与取走必须成对，且顺序固定）。
-    /// <para><see cref="Emit"/> 与 <see cref="ShouldEmitBurstThenWindow"/> 都经这里，
-    /// 避免同一对步骤在多个入口各写一遍后再慢慢漂移。</para>
+    /// <para><see cref="EmitCoalesced"/>、<see cref="EmitEveryBeat"/> 与 <see cref="ShouldEmitBurstThenWindow"/>
+    /// 都经这里，避免同一对步骤在多个入口各写一遍后再慢慢漂移。</para>
     /// </summary>
     /// <param name="messageId">闸的受控键前缀。</param>
     /// <param name="windowMs">窗口毫秒。</param>
@@ -150,39 +231,222 @@ public static class SurfaceLogEmission
     }
 
     /// <summary>
-    /// 声明式发射（**四步的唯一编排点**）：窗口判定 → 取走折叠数 → 折叠行 → 主行。
-    /// <para>调用点只给「怎么落盘」（两个委托），不再各自拼 <see cref="ShouldEmit"/> + <see cref="ConsumeSuppressed"/>
-    /// 的顺序——顺序写错会让折叠数丢失或重复回填（禁静默省略）。</para>
-    /// <para><paramref name="force"/>=true 表示该事实必须逐条可见（如采集封送超时放弃），但仍会取走折叠数并回填。</para>
+    /// 窗口合并类别的**唯一入口**：本条只表达「按窗口合并」，不表达任何绕过。
+    /// <para>为什么需要独立入口：这类事实（纹理发布 / 段回退汇总）的载荷本身就是「窗口内的增量或累计」
+    /// （<c>Interlocked.Exchange(...,0)</c> 取差值、计数器相减），语义上就属于窗口；此前经
+    /// <c>Emit(..., force: false, ...)</c> 调用，布尔位置既可能是「必发」也可能是「合并」，读者无法从调用点判断。
+    /// 现在窗口必须为正：无窗口 = 不限频，那是必发类别（<see cref="EmitEveryBeat"/> + 每拍上限）的事，不在此处开口子。</para>
     /// </summary>
-    /// <param name="messageId">主行 msgId（同时是闸的受控键前缀）。</param>
-    /// <param name="windowMs">窗口毫秒（≤0 ⇒ 不限频）。</param>
-    /// <param name="subject">主体（窗口/控件键；空 ⇒ 全局桶）。</param>
-    /// <param name="force">true ⇒ 绕过窗口，本条必发。</param>
-    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed），仅在 suppressed &gt; 0 时调用。</param>
-    /// <param name="emitMain">主行落盘（suppressed），本条放行时调用一次。</param>
-    /// <returns>true ⇒ 本次主行已落盘；false ⇒ 被窗口抑制（调用方不得再记账为「已发射」）。</returns>
-    public static bool Emit(
+    /// <param name="messageId">受控键前缀。</param>
+    /// <param name="windowMs">正窗口毫秒；≤0 ⇒ 抛（禁以「合并且不限频」冒充必发）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed）。</param>
+    /// <param name="emitMain">主行落盘（suppressed）。</param>
+    /// <returns>true ⇒ 本次主行已落盘；false ⇒ 被窗口抑制（计入互折数）。</returns>
+    public static bool EmitCoalesced(
         string messageId,
         int windowMs,
         string? subject,
-        bool force,
         Action<string, int, long> emitFold,
         Action<long> emitMain)
     {
+        if (windowMs <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(windowMs), windowMs,
+                $"'{messageId}' 走窗口合并类别却没有正窗口：不限频的键必须归入必发类别并在 EveryBeatBudgets 声明每拍上限。");
+        }
+
         long suppressed;
-        if (force)
-        {
-            suppressed = ConsumeSuppressed(messageId, subject);
-        }
-        else if (!TryConsume(messageId, windowMs, subject, out suppressed))
-        {
-            return false;
-        }
+        if (!TryConsume(messageId, windowMs, subject, out suppressed)) return false;
 
         if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
         emitMain(suppressed);
         return true;
+    }
+
+    /// <summary>
+    /// 必发类别的**唯一入口**：键必须在 <see cref="EveryBeatBudgets"/> 里声明过，逐键每拍最多 N 行。
+    /// <para>与原先「传 <c>force:true</c> 绕过」的区别：布尔只能表达「绕过」，本入口表达「绕过 + 上限」。
+    /// 超限部分不丢：窗口内的抑制条数会随下一条主行回填到折叠行。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="EveryBeatBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed）。</param>
+    /// <param name="emitMain">主行落盘（suppressed）。</param>
+    /// <returns>true ⇒ 本次主行已落盘；false ⇒ 本拍额度已用尽（计入互折数）。</returns>
+    public static bool EmitEveryBeat(
+        string messageId,
+        string? subject,
+        Action<string, int, long> emitFold,
+        Action<long> emitMain)
+    {
+        var cap = EveryBeatCapOf(messageId);
+        if (!Common.Diagnostics.LogEmissionGate.ShouldEmit(Key(messageId, subject), BeatMs, cap))
+        {
+            return false;
+        }
+
+        var suppressed = ConsumeSuppressed(messageId, subject);
+        if (suppressed > 0) emitFold(messageId, BeatMs, suppressed);
+        emitMain(suppressed);
+        return true;
+    }
+
+    /// <summary>
+    /// 取必发类别的每拍上限；未在 <see cref="EveryBeatBudgets"/> 声明 ⇒ 抛（禁默认放行）。
+    /// </summary>
+    private static int EveryBeatCapOf(string messageId)
+    {
+        foreach (var budget in EveryBeatBudgets)
+        {
+            if (string.Equals(budget.MessageId, messageId, StringComparison.Ordinal)) return budget.MaxRowsPerBeat;
+        }
+
+        throw new InvalidOperationException(
+            $"'{messageId}' 未在 SurfaceLogEmission.EveryBeatBudgets 声明每拍行数上限："
+            + "必发类别必须逐键声明（禁以 force:true 绕过限频）。");
+    }
+
+    /// <summary>
+    /// **窗口合并类别**的唯一入口：窗口取自 <see cref="WindowBudgets"/>（调用点不再自带毫秒常量）。
+    /// <para>语义：窗口内最多一行；被折叠的条数取走并回填 <c>surface.log.suppressed</c>（不丢发生量）。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="WindowBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed），仅在 suppressed &gt; 0 时调用。</param>
+    /// <param name="emitMain">主行落盘（suppressed），本条放行时调用一次。</param>
+    /// <returns>true ⇒ 本条主行已落盘。</returns>
+    public static bool EmitWindowed(
+        string messageId,
+        string? subject,
+        Action<string, int, long> emitFold,
+        Action<long> emitMain)
+    {
+        var windowMs = WindowOf(messageId);
+        long suppressed;
+        if (!TryConsume(messageId, windowMs, subject, out suppressed)) return false;
+
+        if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        emitMain(suppressed);
+        return true;
+    }
+
+    /// <summary>
+    /// **状态变化必发类别**的唯一入口：<paramref name="state"/> 与该键上次放行时不同 ⇒ 必发；
+    /// 相同 ⇒ 按 <see cref="StateChangeBudgets"/> 的兜底窗口放行。
+    /// <para>判据边界：调用点只声明「哪些字段构成状态快照」，比较与节流全部在闸内
+    /// （禁在调用点先算 <c>changed</c> 再传布尔）。</para>
+    /// <para>上限：每键每拍一次调用 × 一个快照 ⇒ ≤1 行/拍；跨拍由兜底窗口约束。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="StateChangeBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="state">状态快照（空串是合法状态，不得用 null 表示「未知」）。</param>
+    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed），仅在 suppressed &gt; 0 时调用。</param>
+    /// <param name="emitMain">主行落盘（suppressed），本条放行时调用一次。</param>
+    /// <returns>true ⇒ 本条主行已落盘。</returns>
+    public static bool EmitOnChange(
+        string messageId,
+        string? subject,
+        string state,
+        Action<string, int, long> emitFold,
+        Action<long> emitMain)
+    {
+        if (!ShouldEmitOnChange(messageId, subject, state)) return false;
+
+        var windowMs = StateChangeBudgetOf(messageId).WindowMs;
+        var suppressed = ConsumeSuppressed(messageId, subject);
+        if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        emitMain(suppressed);
+        return true;
+    }
+
+    /// <summary>
+    /// 「状态变化必发」类别的判定式入口（只回答发不发，落盘由调用方决定）：
+    /// 状态快照变化 ⇒ 必发；首 <see cref="StateChangeBudget.FirstN"/> 次 ⇒ 必发；其余按声明的兜底窗口。
+    /// <para>判定与节流全部在闸内：调用点只声明「哪些字段构成状态快照」，
+    /// 不得先算 <c>changed</c> 再传布尔（那会重新引入布尔面）。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="StateChangeBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="state">状态快照（空串是合法状态，不得用 null 表示「未知」）。</param>
+    /// <returns>true ⇒ 本条应落盘。</returns>
+    public static bool ShouldEmitOnChange(string messageId, string? subject, string state)
+    {
+        var budget = StateChangeBudgetOf(messageId);
+        var burst = budget.FirstN > 0
+                    && Common.Diagnostics.LogEmissionGate.ShouldEmit(
+                        Key(messageId + ".burst", subject), int.MaxValue, budget.FirstN);
+
+        return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
+            Key(messageId, subject), state, budget.WindowMs, burst);
+    }
+
+    /// <summary>
+    /// 「首发或过阈必发」类别的判定式入口：<paramref name="value"/> ≥ 声明阈值 ⇒ 必发；
+    /// 首 <see cref="ThresholdBudget.FirstN"/> 次 ⇒ 必发；其余按声明的兜底窗口。
+    /// <para>阈值比较在此完成：调用点只给实测值，不再自算布尔。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="ThresholdBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="value">本次实测值（与声明阈值同量纲）。</param>
+    /// <returns>true ⇒ 本条应落盘。</returns>
+    public static bool ShouldEmitBurstOrThreshold(string messageId, string? subject, double value)
+    {
+        var budget = ThresholdBudgetOf(messageId);
+        var key = Key(messageId, subject);
+
+        if (value >= budget.Threshold)
+        {
+            // 过阈=证据必发，并像 force 一样把兜底窗口锚点重置到本次（避免下一秒再补一条同形）。
+            return Common.Diagnostics.LogEmissionGate.ShouldEmit(key, budget.WindowMs, 1, force: true);
+        }
+
+        var burst = budget.FirstN > 0
+                    && Common.Diagnostics.LogEmissionGate.ShouldEmit(
+                        Key(messageId + ".burst", subject), int.MaxValue, budget.FirstN);
+        if (burst)
+        {
+            return Common.Diagnostics.LogEmissionGate.ShouldEmit(key, budget.WindowMs, 1, force: true);
+        }
+
+        return Common.Diagnostics.LogEmissionGate.ShouldEmit(key, budget.WindowMs);
+    }
+
+    /// <summary>取窗口合并类别的窗口；未声明 ⇒ 抛（禁默认放行）。</summary>
+    private static int WindowOf(string messageId)
+    {
+        foreach (var budget in WindowBudgets)
+        {
+            if (string.Equals(budget.MessageId, messageId, StringComparison.Ordinal)) return budget.WindowMs;
+        }
+
+        throw new InvalidOperationException(
+            $"'{messageId}' 未在 SurfaceLogEmission.WindowBudgets 声明窗口：窗口值必须单源声明。");
+    }
+
+    /// <summary>取状态变化类别的声明；未声明 ⇒ 抛（禁默认放行）。</summary>
+    private static StateChangeBudget StateChangeBudgetOf(string messageId)
+    {
+        foreach (var budget in StateChangeBudgets)
+        {
+            if (string.Equals(budget.MessageId, messageId, StringComparison.Ordinal)) return budget;
+        }
+
+        throw new InvalidOperationException(
+            $"'{messageId}' 未在 SurfaceLogEmission.StateChangeBudgets 声明兜底窗口：变化类别必须逐键声明。");
+    }
+
+    /// <summary>取首发/过阈类别的声明；未声明 ⇒ 抛（禁默认放行）。</summary>
+    private static ThresholdBudget ThresholdBudgetOf(string messageId)
+    {
+        foreach (var budget in ThresholdBudgets)
+        {
+            if (string.Equals(budget.MessageId, messageId, StringComparison.Ordinal)) return budget;
+        }
+
+        throw new InvalidOperationException(
+            $"'{messageId}' 未在 SurfaceLogEmission.ThresholdBudgets 声明阈值/首发条数：该类必须逐键声明。");
     }
 
     /// <summary>

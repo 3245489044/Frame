@@ -175,31 +175,28 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             // 改模板后旧存档里同 msgId 的行不再匹配新模板，判据会静默退化为 UNDETERMINED（或被读成"没发生"）。
             // 需要新增可观测字段时，请**新开一个 msgId**（如 *.summary），不要改已发布的 template。
             var paramDict = StringUtils.ConvertParameters(parameters);
-            // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder）。
-            var binding = LogTemplateBinder.Bind(msgDef.Template, paramDict);
+            // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder），
+            // 缺值一律归一为 LogAbsent.Token（0 是测量值，不归一）。
+            var binding = LogTemplateBinder.Bind(msgDef.Template, paramDict, msgDef.CarriedFields);
             ReportBindingMismatch(msgId, moduleName, keyPrefix, binding);
             var message = CapPayload(msgId, binding.Message);
             LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, message, msgId);
             return true;
         }
 
-        // 「仅多余载荷键」的定位行负缓存（**只用于节流这条 INFO**，不承载违例计数：
-        // 未绑定违例的计数与节流由 LogContractViolations 单点负责，避免出现第二份记账）。
-        private static readonly ConcurrentDictionary<string, byte> _unusedPayloadReported = new();
-
         /// <summary>
         /// 模板占位符 ≠ 调用点参数名时的唯一告警出口（ERR-09）。
-        /// <para>未绑定 = 模板要、载荷没给：该条日志的字段值不可信 ⇒ **契约违例**，首次即打 ERROR 并登记
-        /// （<see cref="LogContractViolations"/>：可计数、可 <c>AssertClean</c>、可按 Marker 脚本判红）；
-        /// 同键后续只累计不再落盘，避免启动期刷屏。</para>
-        /// <para>仅多余载荷键 = 模板没引用、字段静默丢弃：不产生错值 ⇒ 保持 INFO，不登记为违例。</para>
+        /// <para>未绑定 = 模板要、载荷没给：该条日志的字段值不可信 ⇒ 契约违例，首次即打 ERROR 并登记。</para>
+        /// <para>未引用 = 载荷给了、模板没写占位符：字段在**绑定期**即被丢弃（调用方以为写进去了）⇒ 同样是契约违例，
+        /// 不再降级为 INFO。唯一合法例外是模板在消息定义里用 <c>carried</c> 逐字段显式声明
+        /// （「恒定随行但故意不渲染」）；未声明的多余字段一律登记，不存在豁免表。</para>
         /// </summary>
         private static void ReportBindingMismatch(string msgId, string moduleName, string keyPrefix, LogTemplateBinding binding)
         {
             if (!binding.HasMismatch) return;
 
-            var unbound = binding.Unbound.Count == 0 ? "-" : string.Join(",", binding.Unbound);
-            var unused = binding.Unused.Count == 0 ? "-" : string.Join(",", binding.Unused);
+            var unbound = binding.Unbound.Count == 0 ? LogAbsent.Token : string.Join(",", binding.Unbound);
+            var unused = binding.Unused.Count == 0 ? LogAbsent.Token : string.Join(",", binding.Unused);
 
             PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record(
                 "placeholder.log.template_binding_mismatch",
@@ -211,21 +208,32 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     LogContractViolationKind.PlaceholderUnbound, msgId, keyPrefix,
                     binding.Unbound, binding.Unused, GetCallerInfo);
 
-                if (occurrences > 1) return;
-
-                LogRepository.Write("ERROR", "System", moduleName,
-                    $"[{LogContractViolations.Marker}] code=placeholder-unbound msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                    + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
-                    + $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
-                    + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}");
-                return;
+                if (occurrences == 1)
+                {
+                    LogRepository.Write("ERROR", "System", moduleName,
+                        $"[{LogContractViolations.Marker}] code=placeholder-unbound msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                        + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
+                        + $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
+                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}");
+                }
             }
 
-            // 仅多余键：不产生错值，只做一次性定位（不登记违例）。
-            if (!_unusedPayloadReported.TryAdd($"{keyPrefix}|{msgId}|{unused}", 0)) return;
-            LogRepository.Write("INFO", "System", moduleName,
-                $"日志模板未引用调用点参数（字段被静默丢弃，已渲染值不受影响）: msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                + $"提供但模板未引用=[{unused}].{GetCallerInfo()}");
+            if (binding.Unused.Count > 0)
+            {
+                var occurrences = LogContractViolations.Register(
+                    LogContractViolationKind.PayloadUnused, msgId, keyPrefix,
+                    binding.Unbound, binding.Unused, GetCallerInfo);
+
+                if (occurrences == 1)
+                {
+                    LogRepository.Write("ERROR", "System", moduleName,
+                        $"[{LogContractViolations.Marker}] code=payload-unused msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                        + $"提供但模板未引用=[{unused}]. "
+                        + "这些字段在绑定期即被丢弃（正文里不存在）；"
+                        + "要么在模板补占位符，要么在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
+                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}");
+                }
+            }
         }
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)
@@ -327,7 +335,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 catch { }
             }
 
-            var binding = LogTemplateBinder.Bind(msgDef.Template, parameters);
+            var binding = LogTemplateBinder.Bind(msgDef.Template, parameters, msgDef.CarriedFields);
             ReportBindingMismatch(msgId, ModuleName, KeyPrefix, binding);
 
             LogRepository.Write(msgDef.Level, msgDef.Category, ModuleName, binding.Message, msgId);

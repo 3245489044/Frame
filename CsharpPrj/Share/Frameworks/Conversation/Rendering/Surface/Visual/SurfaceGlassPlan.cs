@@ -24,6 +24,8 @@ public sealed record SurfaceGlassPlan(
     /// 生效层级（**包络**：声明 ∩ 可达 ∩ 准入）。不代表各项光学都开着 ——
     /// 内容型降级下它仍是 T0..T4，而 Blur/Refract/Dispersion 已为 0。
     /// 单项光学请读 <see cref="SurfaceGlassSpec.FeatureActive"/> 或 <see cref="SurfaceGlassSpec.OpticsDegrades"/>。
+    /// <para>**窗口级**事实：逐卡按槽契约的覆写发生在合成侧，不回写本记录（合成侧要么另设逐卡出口，要么按聚合规则取最严，
+    /// 不得把本值当作逐卡结论）。</para>
     /// </summary>
     public GlassTier Tier => Spec.Tier;
 
@@ -36,6 +38,8 @@ public sealed record SurfaceGlassPlan(
 
     /// <summary>
     /// 装配计划（声明值版）：玻璃形态从 <paramref name="look"/> 读取；未登记 ⇒ 空表 ⇒ 显式降级。
+    /// <para>**背板降级码的唯一所有者**：本方法把状态折成码并写进 <see cref="Degradations"/>；
+    /// 调用方只搬运该清单，禁按同一状态再补一次码（否则同一状态会有两个结论）。</para>
     /// </summary>
     /// <param name="composition">合成能力。</param>
     /// <param name="backdrop">背后内容源。</param>

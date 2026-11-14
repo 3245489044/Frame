@@ -2,7 +2,6 @@
 
 using System;
 using ECS.Core;
-using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using Modules.Frameworks.LayoutKernel.Geometry;
 using TConfig.ECS.Components;
@@ -145,15 +144,8 @@ public sealed class BasisFeedbackChannel
             SyncComputedSize(entity, physical);
 
         _calibrations++;
-        FrontEndDrivenLog.Log("LayoutProjection_basis_reflow", new
-        {
-            entity = entity.ToString(),
-            target = calibration.Target,
-            ecs = calibration.Ecs.ToString(),
-            projected = calibration.Projected.ToString(),
-            physical = calibration.Physical.ToString(),
-            calibrations = _calibrations
-        });
+        // 单实现：一次校准只有 LayoutProjector.LogBasisDecoupled 一个日志出口（含 scope/control/计数器），
+        // 本通道不再自行发射 basis_reflow（R3：同一事实两个 msgId）。
 
         return true;
     }

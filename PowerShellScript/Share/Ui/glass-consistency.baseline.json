@@ -1,0 +1,20 @@
+{
+  "schema": "glass-consistency-baseline-v1",
+  "measuredAt": "2026-11-14",
+  "ownedBy": "Frame/PowerShellScript/Share/Ui/Test-GlassLayerConsistency.ps1",
+  "assumedCells": {
+    "html/css": 0,
+    "winforms/cpu": 4,
+    "winforms/engine": 4
+  },
+  "computeByDialect": {
+    "css": [ "css" ],
+    "gdi": [ "cpu", "engine" ],
+    "plain": []
+  },
+  "notes": [
+    "assumedCells 是只减不增的棘轮：下降时在本文件同步下调（不新增键）；上升或新增键 ⇒ 门禁判红。",
+    "computeByDialect 让「载体方言 → 实际使用的算路」成为显式数据；出现新方言而未登记 ⇒ 判红（不可判定 ≠ 通过）。",
+    "本文件刻意放在脚本同目录，而不是 Frame/PowerShellScript/Baselines：后者受 GateBaselines/_catalog/GateManifests 在册约束，本门未进 Gate 清单（理由见文档 12-三层一致性门禁.md）。"
+  ]
+}

@@ -792,7 +792,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>
     /// 「本拍没合成」的唯一可见化出口（**同一条事实只在这里写一次**）：
     /// <list type="bullet">
-    /// <item>落 <c>frame.pipeline.compose.abandoned</c>（逐票、与 <c>frame.pipeline.capture.abandoned</c> 同级），
+    /// <item>落 <c>frame.pipeline.compose.abandoned</c>（逐票、与 <c>surface.capture.marshal_timeout</c> 同级），
     /// 载荷带车道累计 Superseded/Dropped/Rejected —— 这就是 <c>BoundedWorkLane._superseded/_dropped</c> 的消费者。</item>
     /// <item>把出口分账并入健康快照（<see cref="SurfaceFrameHealth.RecordComposeExit"/>）。</item>
     /// </list>
@@ -824,11 +824,18 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <see cref="RecordComposeAbandoned"/> 的分账（那会把取消记成车道丢弃/故障）。这里按
     /// <see cref="WorkOutcome.Cancelled"/> 显式分账，并落同一条 <c>frame.pipeline.compose.abandoned</c>
     /// （**不新增同义键**）：outcome=cancelled 表明「本拍没合成」，queueMs/runMs 取该票的实测值。</para>
+    /// <para><b>原因码读票面，不得写死 canceled</b>：本出口的两条来源在结构上可分——车道生命周期停止
+    /// （<c>R-LANE-STOPPED</c>，进程收尾/车道释放）与调用方取消；后者在本路径不可达（票的 CallerToken 恒为
+    /// <see cref="CancellationToken.None"/>），且执行截止（10s）远大于实测时长 ⇒ 不可能走超时。若一律写
+    /// <c>canceled</c>，「收尾掐断」与「被新拍取代」同形，读数者会把收尾期白跑归因到调度判据。</para>
     /// </summary>
     private void RecordComposeCanceled(
         IWorkLane lane, WorkResult result, string windowId, Exception failure)
     {
         var snapshot = lane.Snapshot();
+        // 原因码读票面（不得一律写 canceled）：本路径票的 CallerToken 恒为 None，
+        // 故 Cancelled 只可能来自车道生命周期停止（R-LANE-STOPPED = 进程收尾），与「被取代」是两件事。
+        var reasonCode = result.Reason == WorkReasonCode.None ? CanceledReason : result.Reason.ToCode();
         SurfaceFrameHealth.RecordComposeExit(WorkOutcome.Cancelled, result.QueueMs);
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
             "frame.pipeline.compose.abandoned",
@@ -836,7 +843,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             {
                 window = windowId,
                 outcome = WorkOutcome.Cancelled.ToString(),
-                reason = CanceledReason,
+                reason = reasonCode,
                 generation = result.Generation,
                 queueMs = (int)Math.Round(result.QueueMs),
                 runMs = (int)Math.Round(result.RunMs),

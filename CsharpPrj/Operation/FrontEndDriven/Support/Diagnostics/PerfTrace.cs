@@ -161,8 +161,23 @@ public sealed class TypeTimingAccumulator
     }
 
     /// <summary>
+    /// 「逐类型明细」的详略阈值（毫秒）：本段**合计**耗时达到本值才逐类型出行，否则折成一条合计行。
+    /// <para>取值依据（单一来源，勿与预算常量互相借用）：实测慢段 215/378/507ms、快段 1.3/~60ms，
+    /// 200ms 是这两簇之间的分界；与 <c>GatherDeadlineMs</c>（聚拢预算，语义是「超时即放弃等待」）
+    /// 数值相同属巧合，两者无推导关系——调聚拢预算不得连带改变本日志行为。</para>
+    /// <para>折叠后的行仍是同一模板：<c>type=&lt;all&gt;</c>，count/totalMs/avgMs/maxMs 为该段全类型合计，
+    /// 信息不丢（段总量仍可跨版本 diff），只是不再逐类型展开。</para>
+    /// </summary>
+    internal const int SlowSegmentLogMs = 200;
+
+    /// <summary>折叠行的类型占位（与既有 <c>&lt;other&gt;</c> 溢出桶同词表风格；非控件名，不会与真实类型冲突）。</summary>
+    internal const string AggregateType = "<all>";
+
+    /// <summary>
     /// 发射按类型聚合行（一种类型一行；类型名升序，保证同一输入输出稳定可 diff）。
     /// <para>调用方必须保证本方法只在开关开启时可达。</para>
+    /// <para>详略判据：段合计 ≥ <see cref="SlowSegmentLogMs"/> ⇒ 逐类型展开（值得定位热点）；
+    /// 否则一行 <c>type=&lt;all&gt;</c> 合计（快段的逐类型行只是噪声）。</para>
     /// </summary>
     /// <param name="scope">作用域名。</param>
     /// <param name="call">窗口内第几次调用（1 基；用于区分首轮/次轮）。</param>
@@ -173,6 +188,35 @@ public sealed class TypeTimingAccumulator
             return;
 
         var ticksToMs = 1000.0 / Stopwatch.Frequency;
+
+        long totalTicks = 0;
+        long maxTicks = 0;
+        var totalCount = 0;
+        foreach (var bucket in _buckets.Values)
+        {
+            totalTicks += bucket.TotalTicks;
+            totalCount += bucket.Count;
+            if (bucket.MaxTicks > maxTicks)
+                maxTicks = bucket.MaxTicks;
+        }
+
+        if (totalTicks * ticksToMs < SlowSegmentLogMs)
+        {
+            var aggregateMs = totalTicks * ticksToMs;
+            FrontEndDrivenLog.Log("Layout_timing_by_type", new
+            {
+                scope,
+                call,
+                stage,
+                type = AggregateType,
+                count = totalCount,
+                totalMs = Math.Round(aggregateMs, 1),
+                avgMs = Math.Round(aggregateMs / totalCount, 1),
+                maxMs = Math.Round(maxTicks * ticksToMs, 1),
+            });
+            return;
+        }
+
         foreach (var pair in _buckets)
         {
             var bucket = pair.Value;

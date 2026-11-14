@@ -58,7 +58,7 @@ public enum SurfacePresentModelEvent
     /// <summary>本拍没有合成产出（无快照/无内容），像素由页底色承接。</summary>
     ComposeMissing = 1,
 
-    /// <summary>自挂载起超过就绪时限，期间一次成功合成都没有（未产出 ⇒ 不得接管自绘）。</summary>
+    /// <summary>自**首次合成尝试**起超过就绪时限，期间一次成功合成都没有（未产出 ⇒ 不得接管自绘）。</summary>
     ReadyExpired = 2,
 
     /// <summary>已进入 composed 后，距上次成功合成超过停滞时限（已接管却无产出 ⇒ 必须退回）。</summary>
@@ -97,7 +97,10 @@ public readonly record struct SurfacePresentModelDecision(
 /// </summary>
 public static class SurfacePresentModelMachine
 {
-    /// <summary>就绪时限（毫秒）：挂载后这么久仍无一次成功合成 ⇒ 判定 composed 不可兑现。</summary>
+    /// <summary>就绪时限（毫秒）：**首次合成尝试**后这么久仍无一次成功合成 ⇒ 判定 composed 不可兑现。
+    /// <para>起点不是挂载：挂载后 UI 可能被长任务占住，管线没有任何尝试机会；「没机会」由宿主侧的
+    /// <c>surface-present-never-attempted</c> 独立判据回答，本时限只回答「给了机会仍产不出」。</para>
+    /// </summary>
     public const long ReadyTimeoutMs = 4000;
 
     /// <summary>停滞时限（毫秒）：已进入 composed 后连续这么久无成功合成 ⇒ 退回 legacy。</summary>

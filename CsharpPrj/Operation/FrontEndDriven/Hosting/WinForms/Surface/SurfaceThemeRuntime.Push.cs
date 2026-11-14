@@ -143,6 +143,31 @@ public static partial class SurfaceThemeRuntime
             if (viewer.IsDisposed || !viewer.IsHandleCreated) return;
             if (payloadBytes == 0) return;
 
+            // 合并被后代覆盖的推送：入队时载荷可能已被更新的绑定取代（启动期 UI 忙，BeginInvoke 延迟执行）。
+            // 执行时若当前载荷签名已变，本次旧载荷不落 DOM，改为补推当前载荷——
+            // 旧载荷先落再被覆盖只会产生一次可见闪变（R4：53.668 的 11901B 被 56.298 的 12183B 覆盖）。
+            if (!resample
+                && !string.Equals(signature, ThemeSignature(_lastThemeCss), StringComparison.Ordinal))
+            {
+                _pushedTheme.TryRemove(viewer.InstanceId, out _);
+                // 兜底（不假定「新载荷一定已入队」）：_lastThemeCss 有两个写入点，其中令牌单换档路径
+                // （SurfaceThemeRuntime.cs:245）只推令牌节点、不推整份主题；若此处直接丢弃，页面可能停在更旧样式且无判据。
+                // 因此丢弃旧载荷的同时补推当前载荷；若新载荷确实已在队列，稍后同签名会被 _pushedTheme 短路。
+                var currentPayload = _lastThemeCss;
+                if (currentPayload.Length > 0)
+                {
+                    var currentSignature = ThemeSignature(currentPayload);
+                    if (!string.Equals(currentSignature, signature, StringComparison.Ordinal))
+                    {
+                        PushThemeOneOnUi(
+                            viewer, currentSignature, currentPayload.Length,
+                            BuildThemePushScript(currentPayload), resample: false);
+                    }
+                }
+
+                return;
+            }
+
             if (!resample
                 && _pushedTheme.TryGetValue(viewer.InstanceId, out var pushed)
                 && string.Equals(pushed, signature, StringComparison.Ordinal))

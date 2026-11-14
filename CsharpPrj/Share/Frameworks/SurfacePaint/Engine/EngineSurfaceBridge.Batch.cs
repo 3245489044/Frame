@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using Modules.Hardware.Graphics;
 using Share.SurfacePaint.Compat;
 using SurfacePaint.Contracts;
 
@@ -40,11 +41,8 @@ public static partial class EngineSurfaceBridge
     /// <summary>单批最多卡片数（超出按条目预算拆批，保证每帧 1–3 次调用而非逐卡）。</summary>
     private const int MaxBatchCards = SurfaceFrameContract.MaxBatchCards;
 
-    /// <summary>命名段池上界（items 段与输出帧段各一张表）。</summary>
+    /// <summary>小段池上界（items 段；条目数级，与像素工作集无关）。</summary>
     private const int SectionPoolCapacity = 96;
-
-    /// <summary>输出帧段常驻内存上界：超出即淘汰最久未用（禁让命名段池变成泄漏）。</summary>
-    private const long FrameSectionByteBudget = 32L * 1024 * 1024;
 
     /// <summary>单卡路径的输出帧段槽位（与批量槽位 0..N−1 不重叠，避免两路互相挤段）。</summary>
     private const int SingleFrameSlot = -1;
@@ -67,6 +65,17 @@ public static partial class EngineSurfaceBridge
     private static long _pairReassigned;
     private static long _pairPending;
     private static long _pairDuplicates;
+
+    /// <summary>池预算拒绝而回落到引擎自建段的累计卡数（可见降级；口径见 <see cref="FrameWorkSet"/>）。</summary>
+    private static long _frameSectionFallbacks;
+
+    /// <summary>最近一帧回落到自建段的卡数（按帧聚合的那条日志用它）。</summary>
+    private static long _lastFrameSectionFallbacks;
+
+    private static long _loggedFrameSectionFallbacks;
+
+    /// <summary>累计回落卡数（诊断/验收：稳态期望 0；4K/更多卡时可见）。</summary>
+    public static long FrameSectionFallbacks => Interlocked.Read(ref _frameSectionFallbacks);
 
     /// <summary>按 token 改派到正确卡片的帧数（改前这些帧会被错卡取走）。</summary>
     public static long PairReassigned => Interlocked.Read(ref _pairReassigned);
@@ -176,10 +185,13 @@ public static partial class EngineSurfaceBridge
         () => SurfaceFrameContract.DrawShmPrefix + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
         SectionPoolCapacity);
 
-    /// <summary>输出帧段池（键 = (宽,高,批内槽位)）；有字节预算，装不下就让引擎自建。</summary>
+    /// <summary>
+    /// 输出帧段池（键 = (宽,高,批内槽位)）。条数与字节预算都取自 <see cref="FrameWorkSet"/>（与引擎侧保留表同源）；
+    /// 池装不下时该卡让引擎自建段，并计入按帧聚合的 <c>frame-section-over-capacity</c>（可见降级）。
+    /// </summary>
     private static readonly SharedSectionPool<(int W, int H, int Slot)> _frameSections = new(
         () => SurfaceFrameContract.FrameShmPrefix + "out_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
-        SectionPoolCapacity, FrameSectionByteBudget);
+        FrameWorkSet.RetainedEntriesByCards(MaxBatchCards), FrameWorkSet.PoolBudgetBytes);
 
     private static int ChunkLength(
         IReadOnlyList<EngineSurfaceRequest> requests, int start, int count, string[] reasons, out bool oversized)
@@ -217,6 +229,7 @@ public static partial class EngineSurfaceBridge
     {
         var itemTotal = 0;
         var volumeTotal = 0;
+        var sectionFallbacks = 0;
         for (var i = 0; i < count; i++)
         {
             itemTotal += requests[start + i].Items?.Count ?? 0;
@@ -263,7 +276,9 @@ public static partial class EngineSurfaceBridge
                 if (textureMapping is not null) textureMappings.Add(textureMapping);
 
                 // 输出帧段：按 (w,h,批内槽位) 预建；建不出来就让引擎自建（退回单卡语义）。
-                frameSections[i] = AcquireFrameSection(request.Width, request.Height, i, out var outputShm);
+                frameSections[i] = AcquireFrameSection(
+                    request.Width, request.Height, i, out var outputShm, out var sectionOverCapacity);
+                if (sectionOverCapacity) sectionFallbacks++;
 
                 // 体积带：逐卡一条，回指整批共用的帧序号；写不出来就让该卡显式降级（available:false）。
                 var volumeCount = request.Volumes?.Count ?? 0;
@@ -332,6 +347,13 @@ public static partial class EngineSurfaceBridge
             }
 
             builder.Append("]}");
+
+            // 按帧聚合（一条/帧，带本帧回落卡数），不逐卡写日志；累计值进低频汇总。
+            if (sectionFallbacks > 0)
+            {
+                Interlocked.Add(ref _frameSectionFallbacks, sectionFallbacks);
+                Volatile.Write(ref _lastFrameSectionFallbacks, sectionFallbacks);
+            }
 
             string? response;
             try
@@ -504,9 +526,11 @@ public static partial class EngineSurfaceBridge
         return _itemsSections.TryCreateLeased(length, out _);
     }
 
-    private static SharedSection? AcquireFrameSection(int width, int height, int slot, out string name)
+    private static SharedSection? AcquireFrameSection(
+        int width, int height, int slot, out string name, out bool overCapacity)
     {
         name = string.Empty;
+        overCapacity = false;
         if (!SurfaceFrameContract.IsValidDimension(width) || !SurfaceFrameContract.IsValidDimension(height))
         {
             return null;
@@ -520,9 +544,15 @@ public static partial class EngineSurfaceBridge
         }
 
         // 常驻预算：池内先淘汰最久未用，装不下就让引擎自建（退回单卡语义，不影响正确性）。
+        // 预算拒绝是**可见降级**：调用方按帧聚合成一条 frame-section-over-capacity（带本帧回落卡数），不逐卡刷。
         var length = SurfaceFrameContract.HeaderSize + width * height * UiBackend.SurfacePixelFormat.BytesPerPixel;
-        var created = _frameSections.TryCreateLeased(length, out _);
-        if (created is null) return null;
+        var created = _frameSections.TryCreateLeased(length, out var failure);
+        if (created is null)
+        {
+            overCapacity = string.IsNullOrEmpty(failure);
+            return null;
+        }
+
         name = created.Name;
         return created;
     }
@@ -672,6 +702,7 @@ public static partial class EngineSurfaceBridge
         var pairReassigned = Interlocked.Read(ref _pairReassigned);
         var pairPending = Interlocked.Read(ref _pairPending);
         var pairDuplicates = Interlocked.Read(ref _pairDuplicates);
+        var sectionFallbacks = Interlocked.Read(ref _frameSectionFallbacks);
 
         SurfaceCompatLog.Log("engine.batch", new
         {
@@ -687,6 +718,10 @@ public static partial class EngineSurfaceBridge
             pairReassigned = pairReassigned - Interlocked.Exchange(ref _loggedPairReassigned, pairReassigned),
             pairPending = pairPending - Interlocked.Exchange(ref _loggedPairPending, pairPending),
             pairDuplicates = pairDuplicates - Interlocked.Exchange(ref _loggedPairDuplicates, pairDuplicates),
+            // 池预算溢出（可见降级）：本秒累计 + 最近一帧回落卡数；稳态两者都应为 0。
+            sectionFallbacks = sectionFallbacks - Interlocked.Exchange(ref _loggedFrameSectionFallbacks, sectionFallbacks),
+            lastSectionFallbacks = Volatile.Read(ref _lastFrameSectionFallbacks),
+            namedCeilingMiB = FrameWorkSet.TotalNamedCeilingBytes / (1024 * 1024),
         });
     }
 }

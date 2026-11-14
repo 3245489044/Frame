@@ -28,9 +28,16 @@ namespace FrontEndDriven.Utils
             => WaitBound.Bounded("ui.writeback.marshal", WriteBackMarshalGiveUpMs, UiThreadMarshaler.MarshalWarnAfterMs);
 
         /// <summary>
+        /// UI 线程单次**合法**阻塞上界（毫秒）：2026-11-11 启动日志 <c>UiStallProbe_stall</c> 八次样本的单次峰值
+        /// （370/1041/1675/2969/3661/3950/8141/8340）。超过它按「不合法（卡死）」处理，而不是继续等。
+        /// <para>只此一处定义；结构写入上界与「从未尝试」判据各自按自己的语义组合它，不互相借用整值。</para>
+        /// </summary>
+        public const int MaxLegitUiStallMs = 8_340;
+
+        /// <summary>
         /// 结构写入（<c>Controls.Add</c> / <c>TabPages.Add</c>）的封送放弃上界（毫秒）。
         /// <para>可复算：<c>CeilToSecond(2 × MaxLegitUiStallMs + 2 × CaptureMarshalTimeoutMs)</c>
-        /// = CeilToSecond(2×8340 + 2×500) = <b>18000</b>。</para>
+        /// = CeilToSecond(2×8340 + 2×500) = <b>18000</b>（8141/8340 见 <see cref="MaxLegitUiStallMs"/>）。</para>
         /// <para>① 8340ms = 2026-11-11 启动日志 <c>UiStallProbe_stall</c> 8 次样本的单次峰值
         /// （370/1041/1675/2969/3661/3950/8141/8340）；② 队列窗口取 2 段：同步封送在最大阻塞期间入队，
         /// 须等当前段结束，最坏合法情形是「到达时一段最大阻塞在跑 + 队首还有一段」；

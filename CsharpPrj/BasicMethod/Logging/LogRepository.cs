@@ -112,7 +112,7 @@ namespace Common.Diagnostics
 
         /// <summary>
         /// 汇总行tail说明：仅当折叠键就是 msgId（同模板归并）时追加 —— 提醒"首实例正文 ≠ 全部实例参数"。
-        /// 正文分桶（逐字相同）不需要该提示，故返回 null。
+        /// 缺省键（msgId + 逐字正文）不合并不同参数，不需要该提示，故返回 null。
         /// </summary>
         private static string? CollapseSummarySuffix(string? collapseKey, string? msgId)
             => msgId is not null && ReferenceEquals(collapseKey, msgId)
@@ -173,8 +173,9 @@ namespace Common.Diagnostics
             // 非 Console 模式仍会广播未过滤条目，去重口径必须保持原样。
             if (printable || OutputMode != LogOutputMode.Console)
             {
-                // 去重键必须覆盖被去重维度（level/module/message）：仅用正文会让不同模块同文案被误抑制。
-                var dedupKey = $"{entry.Level}|{entry.Module}|{entry.Message}";
+                // 去重键必须覆盖被去重维度（msgId/level/module/message）：仅用正文会让不同事件同文案被误抑制
+                // ——「打印几次」就不再等于「发生几次」，折叠计数（xN）也随之失去证明力。
+                var dedupKey = $"{msgId}|{entry.Level}|{entry.Module}|{entry.Message}";
                 var nowMs = Environment.TickCount64;
                 suppressed = _writeDedupCache.TryGet(dedupKey, out var lastMs)
                              && (nowMs - lastMs) < 100;
@@ -191,7 +192,8 @@ namespace Common.Diagnostics
             }
 
             // 过滤一次、两处共用：Console 打印与 LogWritten 广播必须同口径（否则终端与控制台内容漂移）。
-            // CollapseKey：显式折叠维度（附加字段，不改正文）。无显式键 ⇒ 传 null ⇒ LogCollapser 走历史正文分桶。
+            // CollapseKey：显式折叠维度（附加字段，不改正文）。无显式键 ⇒ 传 null：LogCollapser 按
+            // **msgId + 正文**分桶（不同 msgId 不混桶；计数口径见 LogCollapser.Write 的 XML 注释）。
             var collapseKey = entry.Extensions.TryGetValue("CollapseKey", out var collapseValue)
                 ? collapseValue as string
                 : null;
@@ -222,7 +224,8 @@ namespace Common.Diagnostics
                 if (printable && !suppressed)
                 {
                     LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
-                        CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level));
+                        CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
+                        msgId: msgId);
                     // Console 模式同样广播：GUI 默认即 Console 模式，不广播则进程内订阅者（UI 终端）永收不到日志。
                     LogWritten?.Invoke(entry);
                 }
@@ -239,7 +242,8 @@ namespace Common.Diagnostics
             if (entry.Level is "ERROR" or "WARNING" or "WARN" && printable && !suppressed)
             {
                 LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
-                    CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level));
+                    CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
+                    msgId: msgId);
             }
 
             Record(entry);

@@ -31,7 +31,6 @@
         'CollabChannel_delivery_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'CollabChannel_publish_failed' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'AgentLog'; Emitters = 1 }
         'Command_Assert_OpenForms' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }
-        'Command_Assert_SkinBinding' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }
         'Command_Assert_SkinPixels' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 3 }
         'Command_Assert_SkinRegion' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 3 }
         'Command_Await_Success' = @{ Origin = 'Debt'; DueWhen = '2026-12-31'; Facade = 'BackEndLog'; Emitters = 1 }

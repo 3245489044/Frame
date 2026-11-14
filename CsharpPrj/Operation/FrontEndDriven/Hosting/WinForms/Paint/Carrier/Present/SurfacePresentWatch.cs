@@ -140,6 +140,11 @@ internal static class SurfacePresentWatch
             Interlocked.Read(ref state._drives));
         var chain = Classify(in facts);
 
+        // ②.前 独立判据：挂载后一直没有首次尝试 ⇒ UI 从未给过管线机会。
+        // 与 ready-timeout 分列：本判据回答「没机会」，ready-timeout 回答「有机会但 4s 无产出」。
+        // 三态由 SurfaceRefreshHost.EvaluatePresentAttempt 统一给出（未尝试 / 尝试中 / 尝试超时），不压成 bool。
+        SurfaceRefreshHost.EvaluatePresentAttempt(form, state.StartedMs);
+
         // ② 独立求值：只在「未生效且从未合成过」时回报。已生效时不回报（静止期无新代次会被读成 stall）；
         // 曾合成过后退回 legacy 时也不回报 —— 就绪超时的前提是「从未产出过一帧」，否则会把
         // stall 退回误标成 ready-timeout（两件事各有各的出口）。
@@ -163,6 +168,8 @@ internal static class SurfacePresentWatch
             composedPresents = facts.ComposedPresents,
             emptyPresents = facts.EmptyPresents,
             composedDeliveries = facts.ComposedDeliveries,
+            // watchDrives：本窗口累计驱动拍数。**0 = 尚未发生任何尝试**（就绪计时未起，属正常初态），
+            // 不是「驱动异常/丢拍」；>0 = 已有尝试，就绪判据由 surface-present-ready-timeout 接管。
             watchDrives = facts.WatchDrives,
             sinceMountMs,
             chain,
@@ -173,9 +180,12 @@ internal static class SurfacePresentWatch
 
         // ④ 长期并存告警（每窗口一次）：申请 ≠ 生效必须有名有姓，不许无声共存。
         // 裁决本身仍是状态机的 surface-present-ready-timeout（本行只补归因与迁移条件，不另立判据）。
+        // 两个钟都要满：挂载满时限 **且** 首次尝试满时限 —— 只满足前者时是「还没等到机会」，
+        // 那是 present-never-attempted 的语义，不是「申请未兑现」。
         if (!composed
             && facts.ComposedPresents == 0
             && sinceMountMs >= SurfacePresentModelMachine.ReadyTimeoutMs
+            && SurfaceRefreshHost.PresentAttemptElapsedMs(form) >= SurfacePresentModelMachine.ReadyTimeoutMs
             && LogEmissionGate.ShouldEmitOnce(state.EmissionScope, "surface.frame.present_unfulfilled"))
         {
             FrontEndDrivenLog.Log("surface.frame.present_unfulfilled", new
@@ -205,7 +215,7 @@ internal static class SurfacePresentWatch
         /// <summary>计时器回调（摘除时解绑）。</summary>
         internal EventHandler? Handler { get; set; }
 
-        /// <summary>挂载时刻（TickCount64；就绪时限从这里算）。</summary>
+        /// <summary>挂载时刻（TickCount64；只作 sinceMountMs 证据，**不**是就绪时限起点）。</summary>
         internal long StartedMs { get; set; }
 
         /// <summary>心跳驱动合成的次数（与交付驱动分开记账）。外层类读写，故 internal（State 本身不外泄）。</summary>

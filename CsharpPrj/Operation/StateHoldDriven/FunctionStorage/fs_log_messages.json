@@ -275,7 +275,12 @@
         "WorkflowLibrary_RegisterAll_completed": {
             "level": "Info",
             "category": "Workflow_Registration",
-            "template": "[WorkflowLibrary] 注册完成: total={total}, errors={errors}, files={files}, bytes={bytes}, fromCache={fromCache}, warnings=\"{warnings}\""
+            "template": "[WorkflowLibrary] 注册完成: total={total}, errors={errors}, files={files}, bytes={bytes}, fromCache={fromCache}, rescanned={rescanned}"
+        },
+        "WorkflowLibrary_StepFunctions_validated": {
+            "level": "Info",
+            "category": "Workflow_Registration",
+            "template": "[WorkflowLibrary] 步骤函数校验完成: scope={scope}, total={total}, warningCount={warningCount}, detail={detail}"
         },
         "WorkflowLibrary_RegisterWorkflow": {
             "level": "Debug",

@@ -14,8 +14,9 @@ namespace Common.Diagnostics
         public int MaxCollapsedLines { get; set; } = 5;
 
         /// <summary>
-        /// 启动期同一键出现次数超过该值（即 &gt;2）时补一条 WARN：启动期同 id 反复出现是「重复装配/重复预热」
-        /// 的症状，不能只当成正常去重静默展示。0 = 关闭该提示。
+        /// 启动期同一键出现次数超过该值（即 &gt;2）时补一条 WARN：只陈述「同键打印 N 次」这一可复算事实，
+        /// 不据此断言「重复装配/重复预热」（键 = msgId + 正文，同键 ≠ 重复装配）。
+        /// 0 = 关闭该提示。
         /// </summary>
         public int StartupDuplicateWarnThreshold { get; set; } = 2;
 
@@ -37,7 +38,7 @@ namespace Common.Diagnostics
 
         /// <summary>
         /// 启动期窗口：默认关闭（仅显式 <see cref="MarkStartupBegin"/> 的宿主开启），期间同键 &gt;2 次补 WARN
-        /// （重复装配/预热可见）。默认关闭 ⇒ 其它长驻宿主的重复杂志不会被误标为「启动期」。
+        /// （只陈述同键打印次数；同键 ≠ 重复装配）。默认关闭 ⇒ 其它长驻宿主的重复杂志不会被误标为「启动期」。
         /// </summary>
         private static volatile bool _startupWindowOpen;
 
@@ -49,8 +50,11 @@ namespace Common.Diagnostics
 
         /// <summary>
         /// 折叠一条已格式化日志。
-        /// <paramref name="collapseKey"/> 非空 ⇒ 按该键分桶（显式折叠维度）；为空 ⇒ 沿用"去掉时间前缀后的整段正文"分桶，
-        /// 与历史行为逐字一致。键只影响分桶，不影响打印正文。
+        /// <paramref name="collapseKey"/> 非空 ⇒ 按该键分桶（显式折叠维度）；为空 ⇒ 按 **msgId + 去时间正文**
+        /// 分桶（msgId 为空时退回只按正文，与历史行为一致）。键只影响分桶，不影响打印正文。
+        /// <para><b>计数口径（唯一定义，别处不得另算一套）</b>：汇总行 <c>(xN)</c> 的 N = 本键的 <see cref="Write"/>
+        /// 次数 = 档案中同键行数 − 标 <c>SuppressedDuplicate=true</c> 的行数（100ms 去重只压打印/广播，档案留痕）。
+        /// </para>
         /// <para><b>折叠是纯显示层</b>：本类只决定"往控制台打几行"，从不通知上层丢弃；调用方（LogRepository）
         /// 仍在折叠前后逐条 <c>Record</c>，档案里每条实例的正文/参数完整保留。</para>
         /// <para><paramref name="summarySuffix"/>：仅在该桶汇总行追加的说明（如"同模板重复仅示首实例"），
@@ -59,8 +63,13 @@ namespace Common.Diagnostics
         /// 汇总行只在 Flush（计时器/进程退出/桶淘汰）时按<b>最终总数</b>打一次，并显式给出"已单列/未展开"的拆分，
         /// 因此不会再出现同一桶既有 (x3) 又有 (x4) 的两条互相矛盾的汇总。</para>
         /// </summary>
+        /// <param name="message">已格式化正文。</param>
+        /// <param name="collapseKey">显式折叠维度（null ⇒ 按 msgId + 正文分桶）。</param>
+        /// <param name="summarySuffix">汇总行尾注（可空）。</param>
+        /// <param name="startupDuplicateWarn">启动期是否补「同键打印 N 次」告警。</param>
+        /// <param name="msgId">消息键（缺省分桶维度的一部分；同键不同正文不合并，不同 msgId 不合并）。</param>
         public static bool Write(string message, string? collapseKey = null, string? summarySuffix = null,
-            bool startupDuplicateWarn = true)
+            bool startupDuplicateWarn = true, string? msgId = null)
         {
             if (!_config.Enabled)
             {
@@ -68,7 +77,11 @@ namespace Common.Diagnostics
                 return true;
             }
 
-            var key = collapseKey ?? NormalizeMessage(message);
+            // 分桶键必须与断言语义一致：缺省键 = msgId + 正文。
+            // 只按正文分桶会把不同 msgId 的同文案（模板缺失回退行）混进同一桶，汇总 (xN) 因而不可复算。
+            var key = collapseKey ?? (msgId is null
+                ? NormalizeMessage(message)
+                : msgId + "|" + NormalizeMessage(message));
 
             lock (_flushLock)
             {
@@ -83,14 +96,17 @@ namespace Common.Diagnostics
                         return true;
                     }
 
-                    // 启动期重复装配症状：同键超过告警阈值时补一条 WARN（每桶仅一次），不再只当正常去重。
+                    // 启动期重复告警：只陈述「同键打印 N 次」（N 的口径见 Write 的 XML 注释），
+                    // 不断言「重复装配」——同键是显示层事实，不是调用次数异常的结论。
                     var warnThreshold = _config.StartupDuplicateWarnThreshold;
                     if (startupDuplicateWarn && _startupWindowOpen && warnThreshold > 0
                         && count == warnThreshold + 1 && !state.Warned)
                     {
                         state.MarkWarned();
                         Console.WriteLine(
-                            $"[WARN] [折叠] 启动期同一日志重复 {count} 次（疑似重复装配/重复预热，非正常去重）: {state.OriginalMessage}");
+                            $"[WARN] [折叠] 启动期同键打印 {count} 次"
+                            + "（N = 未被 100ms 去重压制的同键行数；档案保留全部行，压制行标 SuppressedDuplicate=true）: "
+                            + state.OriginalMessage);
                     }
 
                     // 达到/超过阈值：实例不再逐条打印，由 Flush 的汇总行给出精确总数。

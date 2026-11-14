@@ -42,10 +42,19 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
     private readonly int _width;
     private readonly int _height;
     private readonly int _capacity;
+    private readonly bool _reuseReadBuffer;
+    private byte[]? _readBuffer;
     private int _nextSlot;
     private bool _isDisposed;
 
-    public AsyncReadbackPump(IReadbackBackend<TSource> backend, int capacity, int width, int height)
+    /// <summary>构造回读状态机。</summary>
+    /// <param name="reuseReadBuffer">
+    /// <c>true</c> ⇒ 读取结果复用同一个内部缓冲（省掉每次 <c>new byte[rowBytes × height]</c>）。
+    /// <para><b>契约</b>：复用开启时，<see cref="TryRead"/> 返回的数组**由本对象持有，仅在下一次 <see cref="TryRead"/> 之前有效**；
+    /// 调用方不得保存它、不得跨调用使用（需要长期持有请自行拷贝）。<c>false</c> 时每次返回新数组，语义与旧实现一致。</para>
+    /// </param>
+    public AsyncReadbackPump(
+        IReadbackBackend<TSource> backend, int capacity, int width, int height, bool reuseReadBuffer = false)
     {
         ArgumentNullException.ThrowIfNull(backend);
         if (capacity < 2)
@@ -57,6 +66,7 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
         _capacity = capacity;
         _width = width;
         _height = height;
+        _reuseReadBuffer = reuseReadBuffer;
     }
 
     /// <summary>正在等待读取的帧数。</summary>
@@ -202,7 +212,11 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
                 // 同一判据拒绝（判据只有一处），此处只把它转成可判定的 Invalid。
                 if (rows.DataPointer != IntPtr.Zero && RowsAreUsable(rows.RowPitch, rowBytes))
                 {
-                    var buffer = new byte[rowBytes * _height];
+                    // 复用缓冲时返回值只在下次 TryRead 前有效（契约见构造函数注释）；
+                    // 陈旧帧被丢弃的路径也走同一块缓冲，不再为「读出即丢」付整帧分配。
+                    var buffer = _reuseReadBuffer
+                        ? _readBuffer ??= new byte[rowBytes * _height]
+                        : new byte[rowBytes * _height];
                     RowCopy.Copy(rows.DataPointer, rows.RowPitch, buffer, rowBytes, rowBytes, _height);
                     rgba = buffer;
                     status = ReadbackStatus.Ready;

@@ -99,6 +99,13 @@ public static class SurfaceFrameContract
     public static bool IsValidDimension(int value) => value > 0 && value <= MaxDimension;
 
     /// <summary>
+    /// 视口是否合法（宽高两边的唯一判据）：解析器、设备宿主、预建段都调这里，
+    /// 不再各写一遍 <c>w &lt;= 0 || w &gt; MaxDimension || h …</c>（旧实现有 4 份，改上限要改 4 处）。
+    /// </summary>
+    public static bool IsValidViewport(int width, int height)
+        => IsValidDimension(width) && IsValidDimension(height);
+
+    /// <summary>
     /// 读输出段头并校验：magic / 版本 / 长度 三项任一不符即「无该帧」，返回 false（缺值唯一表示）。
     /// <para><paramref name="capacity"/> ≥ 0 时另判段容量（池化段有上界，外部段传 -1 不判）。</para>
     /// </summary>
@@ -108,6 +115,69 @@ public static class SurfaceFrameContract
         if (header.Magic != FrameMagic || header.Version != Version || header.Length <= 0) return false;
         return capacity < 0 || header.Length <= capacity;
     }
+}
+
+/// <summary>
+/// 引擎帧状态的**对外词表单源**（S3）：原因词、瞬态判据、Refresh 产物词都在这里。
+/// <para>新增一个状态时只改「引擎枚举 + 本表」两处；旧实现是枚举 → Vocab → ToArtifact → 瞬态集合 → Host 字段共 4–5 处，
+/// 任一处漏改就静默降级。</para>
+/// <para>本类型只放字符串与布尔判据，不引用 <c>Strategy.Refresh</c>（Frame 层不得反向依赖上层）。</para>
+/// </summary>
+public static class SurfaceFrameStatusVocabulary
+{
+    /// <summary>未就绪（回读未完成/上一拍未出帧）：节奏问题，下一拍再来。</summary>
+    public const string NotReady = "frame-not-ready";
+
+    /// <summary>回读队列满：节奏问题，但不是「还没画完」。</summary>
+    public const string Backlogged = "readback-backlogged";
+
+    /// <summary>
+    /// 新通道首拍：本拍已提交，但没有「上一拍」可读（首帧尚未完成）。
+    /// <para>与 <see cref="NotReady"/> 的区别是交付账本语义：首拍不构成「同 token 仍在渲染」，
+    /// 不得据此把该键放进在途宽限（否则下一拍不提交，首帧被 500ms 宽限拖住）。</para>
+    /// </summary>
+    public const string Warming = "frame-warming";
+
+    /// <summary>
+    /// 新通道预热**停滞**：本泳道至今没有任何已交付帧，且已超过预热上限。
+    /// <para>失败只在上限被跨过的那一拍记一条（带 warmStallMs）；此后每拍只累加停滞拍数，
+    /// 仍返回本词（瞬态）——不能每拍回一次 <see cref="Failed"/>，否则一次 resize 会打穿失败率判据。</para>
+    /// </summary>
+    public const string WarmingStalled = "frame-warming-stalled";
+
+    /// <summary>本拍被外部取消：未完成，不是失败。</summary>
+    public const string Canceled = "canceled";
+
+    /// <summary>批量响应少卡（配对侧原因码；生产方为批量桥）。</summary>
+    public const string BatchCardMissing = "batch-card-missing";
+
+    /// <summary>设备丢失：瞬时但致命到设备，恢复完成前每帧都是它。</summary>
+    public const string DeviceLost = "device-lost";
+
+    /// <summary>确定性故障：引擎路径停用，交给 CPU。</summary>
+    public const string CpuFallback = "cpu-fallback";
+
+    /// <summary>其余失败的统一兜底词（不是静默兜底：故障码本身由 <c>SurfaceFault</c> 携带）。</summary>
+    public const string Failed = "engine-error";
+
+    /// <summary>Refresh 产物侧的原因词（与原因词一一对应，避免两处各拼一次前缀）。</summary>
+    public const string ArtifactNotReady = "surface-frame:not-ready";
+
+    /// <inheritdoc cref="ArtifactNotReady"/>
+    public const string ArtifactDeferred = "surface-frame:deferred";
+
+    /// <inheritdoc cref="ArtifactNotReady"/>
+    public const string ArtifactCpuFallback = "surface-frame:cpu-fallback";
+
+    /// <inheritdoc cref="ArtifactNotReady"/>
+    public const string ArtifactDeviceLost = "surface-frame:device-lost";
+
+    /// <inheritdoc cref="ArtifactNotReady"/>
+    public const string ArtifactFailed = "surface-frame:failed";
+
+    /// <summary>瞬态原因集合（**唯一判据**）：只有这些码表示「下一拍再来」，其余按真实故障处置。</summary>
+    public static bool IsTransient(string? reason)
+        => reason is NotReady or Backlogged or Canceled or Warming or WarmingStalled;
 }
 
 /// <summary>

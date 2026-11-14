@@ -44,9 +44,9 @@ public readonly record struct KeyedQueueStats(
 /// 登记时先写「有唤醒请求」再读 drain 状态：drain 在跑则交由它的退出点必达补发；drain 不在跑则由登记方自己投递。
 /// 退出点先清 drain 标志、再原子判定「仍有存量 ∧ 有唤醒请求」，两者同时成立时发且仅发一次唤醒。
 /// 因此「执行期入队」的请求不会滞留，也不会因为重入守卫被静默吞掉（见 <see cref="ReentrantDrains"/>）。</para>
-/// <para><b>构造契约</b>：本类型**不保证无唤醒出口时的活性**——「有队列但没有唤醒出口」不是可用的第三态，
-/// 生产装配必须给 <c>wakeup</c>。该约定不是建议：缺失出口时退出点的必达唤醒无从兑现，只会以
-/// <see cref="KeyedQueueStats.StrandedWakeups"/> 递增的方式暴露装配缺口（恒 0 才说明接通）。</para>
+/// <para><b>构造契约</b>：本类型不保证无唤醒出口时的活性，因此 <c>wakeup</c> 是**必填**参数——「有队列但没有唤醒出口」
+/// 在构造那一刻就抛 <see cref="ArgumentNullException"/>，不是靠注释声明、也不是靠计数器事后发现。
+/// <see cref="KeyedQueueStats.StrandedWakeups"/> 只保留作「理论上不可达的出口缺失」证据（恒 0）。</para>
 /// <para><b>同步算子清单</b>（无裸读裸写）：<c>_draining</c> 由 <c>Interlocked.Exchange</c> 置位、<c>Volatile.Read</c> 读取；
 /// <c>_wakePending</c> 由 <c>Interlocked.Exchange</c> 置位与消费（读写本身就是屏障，因此「先写 flag 后读 draining」在两侧都成立）。</para>
 /// </summary>
@@ -57,7 +57,8 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
 {
     private readonly ConcurrentDictionary<TKey, Item> _latest;
 
-    /// <summary>唤醒出口（把「有工作待排空」投递到消费者的串行通道；null ⇒ 无出口，退出点计入 Stranded）。</summary>
+    /// <summary>唤醒出口（把「有工作待排空」投递到消费者的串行通道）。构造已强制非空；
+    /// 声明为可空只为保留「理论不可达」的出口缺失分支（命中即计入 <see cref="KeyedQueueStats.StrandedWakeups"/>）。</summary>
     private readonly Action? _wakeup;
 
     private long _nextVersion;
@@ -80,10 +81,11 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     private sealed record Item(long Version, TEntry Entry);
 
     /// <param name="keyComparer">键比较器（null = 默认）。</param>
-    /// <param name="wakeup">唤醒出口：队列判定「有工作但当前无 drain 在跑」时调用一次（通常是「投递一次 drain」）。
-    /// null 只适用于调用方同步排空的场景；此情形下退出点的必达唤醒无法兑现，会计入 <see cref="KeyedQueueStats.StrandedWakeups"/>。</param>
-    public VersionedKeyedQueue(IEqualityComparer<TKey>? keyComparer = null, Action? wakeup = null)
+    /// <param name="wakeup">唤醒出口（**必填**）：队列判定「有工作但当前无 drain 在跑」时调用一次（通常是「投递一次 drain」）。
+    /// null 在构造处即抛 <see cref="ArgumentNullException"/>——没有出口就不存在活性保证，不允许被装配出来。</param>
+    public VersionedKeyedQueue(IEqualityComparer<TKey>? keyComparer, Action wakeup)
     {
+        ArgumentNullException.ThrowIfNull(wakeup);
         _latest = keyComparer == null
             ? new ConcurrentDictionary<TKey, Item>()
             : new ConcurrentDictionary<TKey, Item>(keyComparer);
@@ -217,10 +219,14 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
 
     /// <summary>
     /// 单消费者排空（drain 骨架唯一实现）：对每个仍有最新条目的键仅执行最新版本（过期丢弃），执行后出队。
-    /// <paramref name="execute"/> 返回 false 表示「终止本 pass 的剩余遍历」（供重排风暴护栏等使用）；返回 true 继续遍历。
+    /// <para><b>execute 的 false 是「本 pass 到此为止」，不是「剩余条目可以搁置」</b>：若 false 之后本快照仍有未遍历项，
+    /// 视为调用方违约并抛 <see cref="InvalidOperationException"/>（固定前缀 <c>[VersionedKeyedQueue] execute=false</c>）。
+    /// 队列不替调用方兜底重投——「暂时处理不了」的正确表达是返回 true 并自行重新登记（内核的帧顺延、
+    /// 渲染队列的下一帧都是这么做的）；兜底重投会把「没处理完」变成惯性重试，掩盖调用方缺陷。</para>
+    /// <para>false 只在「本快照恰好遍历完」时合法（等价于完成）；执行期新登记的项不在快照内，由退出点唤醒，不计违约。</para>
     /// <para>执行期重入不再静默返回：本次调用只登记唤醒请求，由正在跑的 drain 在退出点必达补发一次唤醒。</para>
     /// </summary>
-    /// <param name="execute">最新版本条目执行委托 (key, entry, version) → 是否继续遍历（false=break）。含结果契约（TCS）的消费方在此完成回调。</param>
+    /// <param name="execute">最新版本条目执行委托 (key, entry, version) → 是否继续遍历（false=结束本 pass）。含结果契约（TCS）的消费方在此完成回调。</param>
     /// <param name="onStale">过期条目丢弃回调（期间被更新的旧版本；无结果契约场景可为 null）。</param>
     /// <param name="maxPasses">单次 drain 最大迭代轮数（预算护栏，防御 execute 反复注册造成的无限循环；默认无上限）。</param>
     public async Task DrainAllAsync(
@@ -240,13 +246,18 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
             return;
         }
 
+        // 违约时禁止补发唤醒：否则「消费者拒绝处理 → 队列再叫一次 → 再拒绝」会变成无限重投。
+        bool contractViolated = false;
         try
         {
             int pass = 0;
             while (_latest.Count > 0 && pass++ < maxPasses)
             {
-                foreach (var (key, entry, version) in Snapshot())
+                var snapshot = Snapshot();
+                for (var index = 0; index < snapshot.Count; index++)
                 {
+                    var (key, entry, version) = snapshot[index];
+
                     // 版本去重：仅当仍是最新版本才执行（期间被更新则本次跳过，由新版本负责）
                     if (!TryConsumeIfLatest(key, version, out var current))
                     {
@@ -256,7 +267,21 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
                     }
 
                     if (!await execute(key, current, version).ConfigureAwait(true))
-                        break; // 调用方请求终止本 pass 剩余遍历
+                    {
+                        // false = 「本 pass 到此为止」。合法只有一种：本快照已无未遍历项（等价于完成）。
+                        // 还有未遍历项 ⇒ 已有工作被留在队列里且没有任何一方会再叫醒它 = 违约（开发期直接炸）。
+                        // 执行期新登记的项不在本快照内，由退出点补发唤醒，不构成违约。
+                        var unvisited = snapshot.Count - (index + 1);
+                        if (unvisited > 0)
+                        {
+                            contractViolated = true;
+                            throw new InvalidOperationException(
+                                $"[VersionedKeyedQueue] execute=false 时本 pass 仍有未遍历项（unvisited={unvisited}）："
+                                + "false 只表示结束本 pass；「暂时处理不了」请返回 true 并自行重新登记");
+                        }
+
+                        break;
+                    }
                 }
             }
         }
@@ -267,7 +292,8 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
             // 屏障：Interlocked.Exchange(_draining, 0) 全屏障写 ⇒ 其后的 Count/Exchange 不会上浮到开门之前。
             Interlocked.Exchange(ref _draining, 0);
             Interlocked.Increment(ref _drainRounds);
-            DeliverResidualWakeup();
+            if (!contractViolated)
+                DeliverResidualWakeup();
         }
     }
 

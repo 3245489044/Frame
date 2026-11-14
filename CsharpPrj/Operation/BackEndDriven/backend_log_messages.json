@@ -143,6 +143,16 @@
       "category": "BackEndDriven_Execution",
       "template": "[Command] 容器断言通过: hostName={hostName}, actual={actual}, expected={expected}"
     },
+    "Command_Assert_SkinBinding": {
+      "level": "Info",
+      "category": "BackEndDriven_Execution",
+      "template": "[Command] skin-binding 断言通过: conditions={conditions}, state={state}"
+    },
+    "Command_Assert_SkinChannel": {
+      "level": "Info",
+      "category": "BackEndDriven_Execution",
+      "template": "[Command] skin-channel 断言通过: controlName={controlName}, verdict={verdict}, evidence={evidence}"
+    },
     "Command_Assertion_Diagnosis": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",

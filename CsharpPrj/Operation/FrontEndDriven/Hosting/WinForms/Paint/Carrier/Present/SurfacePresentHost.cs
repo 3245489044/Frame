@@ -272,6 +272,10 @@ internal static class SurfacePresentHost
     /// </summary>
     private static CompositeOutcome EnsureComposite(Form form, Hook hook, Size client)
     {
+        // 就绪计时起点 = **首次合成尝试**（含下方「无宿主/无快照」的早退：尝试过就算有机会）。
+        // 不以挂载为起点：挂载后 UI 被长任务占住时管线没有任何机会，那段阻塞不能算成「申请未兑现」。
+        SurfaceRefreshHost.MarkPresentAttempt(form);
+
         var lookup = SurfaceRefreshHost.LookupSnapshot(form);
         if (lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost)
         {
@@ -438,11 +442,16 @@ internal static class SurfacePresentHost
             return;
         }
 
-        var grid = new SurfaceEvalTileGrid(table, scale);
-        if (grid.PixelWidth != client.Width || grid.PixelHeight != client.Height)
+        // 像素视口取客户区实测（客户区是像素权威）；体积表只保存整数 DIP，由 DIP 反推像素会在
+        // 分数缩放下产生 1px 往返误差（837 DIP×1.5=1255.5 ⇒ 1256 vs 客户区 1255）。
+        // 因此一致性判据比**同一单位**：两侧都换算到 DIP 再严格相等；像素尺寸仍用实测值落笔。
+        var clientWidthDip = SurfaceLocMath.PixelsToDipsRound(client.Width, form.DeviceDpi);
+        var clientHeightDip = SurfaceLocMath.PixelsToDipsRound(client.Height, form.DeviceDpi);
+        var grid = new SurfaceEvalTileGrid(table, scale, client.Width, client.Height);
+        if (grid.ViewportWidthDip != clientWidthDip || grid.ViewportHeightDip != clientHeightDip)
         {
             ReportEvalBlocked(hook, "surface-eval-viewport-mismatch",
-                $"体积表视口 {grid.PixelWidth}×{grid.PixelHeight}px 与客户区 {client.Width}×{client.Height}px 不一致：求值未执行");
+                $"体积表视口 {grid.ViewportWidthDip}×{grid.ViewportHeightDip} DIP 与客户区 {clientWidthDip}×{clientHeightDip} DIP（{client.Width}×{client.Height}px）不一致：求值未执行");
             hook.EvalRequestedGeneration = generation;
             hook.EvalRequestedTier = tier;
             hook.EvalRequestedViewport = client;

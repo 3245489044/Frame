@@ -33,12 +33,25 @@ public readonly record struct SurfaceEvalPixelRect(int X, int Y, int Width, int 
 /// </summary>
 public readonly struct SurfaceEvalTileGrid
 {
-    /// <summary>按体积表与 DPI 缩放建网格（tile 划分与表内索引同源）。</summary>
+    /// <summary>按体积表、DPI 缩放与**实测像素视口**建网格（tile 划分与表内索引同源）。</summary>
     /// <param name="table">体积表（必须已构建）。</param>
     /// <param name="dpiScale">像素 / DIP（≤0 或非有限 ⇒ 1）。</param>
-    public SurfaceEvalTileGrid(SurfaceVolumeTable table, float dpiScale)
+    /// <param name="viewportPixelWidth">实测视口宽（像素，必须 &gt;0）。</param>
+    /// <param name="viewportPixelHeight">实测视口高（像素，必须 &gt;0）。</param>
+    /// <remarks>
+    /// 像素尺寸**只接受调用方实测**（客户区像素）：体积表只保存整数 DIP，由 DIP 反推像素会在分数缩放下
+    /// 产生 1px 往返误差（837 DIP × 1.5 = 1255.5 ⇒ 1256，而客户区实测 1255）。该误差是**单位量化**，
+    /// 与「视口真的不一致」是两件事；若本层再用回退反推，就等于给下一次「整屏求值静默不执行」留入口，
+    /// 因此**不提供**无像素信息的构造方式（编译期只剩一条路：调用方必须拿实测像素）。
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">像素视口未实测（≤0）。</exception>
+    public SurfaceEvalTileGrid(
+        SurfaceVolumeTable table, float dpiScale, int viewportPixelWidth, int viewportPixelHeight)
     {
         ArgumentNullException.ThrowIfNull(table);
+        if (viewportPixelWidth <= 0 || viewportPixelHeight <= 0)
+            throw new ArgumentOutOfRangeException(nameof(viewportPixelWidth),
+                $"实测像素视口必须为正（收到 {viewportPixelWidth}×{viewportPixelHeight}）：不接受 DIP×scale 反推。");
         if (table.TilesX <= 0 || table.TilesY <= 0 || table.ViewportWidthDip <= 0 || table.ViewportHeightDip <= 0)
             throw new ArgumentException("体积表的 tile 划分或视口未初始化", nameof(table));
 
@@ -47,8 +60,8 @@ public readonly struct SurfaceEvalTileGrid
         ViewportWidthDip = table.ViewportWidthDip;
         ViewportHeightDip = table.ViewportHeightDip;
         DpiScale = dpiScale > 0f && float.IsFinite(dpiScale) ? dpiScale : 1f;
-        PixelWidth = Math.Max(1, (int)MathF.Round(ViewportWidthDip * DpiScale));
-        PixelHeight = Math.Max(1, (int)MathF.Round(ViewportHeightDip * DpiScale));
+        PixelWidth = viewportPixelWidth;
+        PixelHeight = viewportPixelHeight;
     }
 
     /// <summary>tile 列数（= 体积表 TilesX）。</summary>
@@ -69,10 +82,10 @@ public readonly struct SurfaceEvalTileGrid
     /// <summary>像素 / DIP。</summary>
     public float DpiScale { get; }
 
-    /// <summary>整屏像素宽。</summary>
+    /// <summary>整屏像素宽（构造时由调用方实测给出，本层不反推）。</summary>
     public int PixelWidth { get; }
 
-    /// <summary>整屏像素高。</summary>
+    /// <summary>整屏像素高（构造时由调用方实测给出，本层不反推）。</summary>
     public int PixelHeight { get; }
 
     /// <summary>整屏像素数（回读/求值成本的唯一分母）。</summary>

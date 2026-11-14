@@ -4,6 +4,7 @@
 global using Modules.Hardware.Ipc;
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO.MemoryMappedFiles;
@@ -371,7 +372,9 @@ public static partial class EngineSurfaceBridge
         // 头 88 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
         // 小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
         var size = 88 + items.Count * 60 + 4 + volumeCount * 48;
-        Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : new byte[size];
+        // 大帧租用 ArrayPool，不再每次都分配（P3 的可消部分：稳态零分配；键的内容与量化完全不变）。
+        byte[]? rented = null;
+        Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : (rented = ArrayPool<byte>.Shared.Rent(size));
         var offset = 0;
 
         WriteInt(buffer, ref offset, request.Width);
@@ -438,7 +441,9 @@ public static partial class EngineSurfaceBridge
             }
         }
 
-        return SurfaceFrameContract.Fingerprint(buffer.Slice(0, offset));
+        var token = SurfaceFrameContract.Fingerprint(buffer.Slice(0, offset));
+        if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
+        return token;
     }
 
     /// <summary>

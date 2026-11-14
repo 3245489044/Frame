@@ -374,6 +374,17 @@ public sealed class FrameDeliveryLedger
     }
 
     /// <summary>
+    /// 首拍未完成（已提交、首帧尚未完成）：记一次未完成，但**不登记在途**、不动连续计数。
+    /// <para>它不是「同 token 仍在渲染」：下一拍必须允许立刻提交，否则首帧会被
+    /// <see cref="FrameDeliveryOptions.InFlightGraceMs"/>（500ms）拖住。</para>
+    /// </summary>
+    public void NotePending(string token, string lane, string? reason = null)
+    {
+        Interlocked.Increment(ref _notReady);
+        Record(token, lane, FrameDeliveryOutcome.NotReady, reason, canceled: false);
+    }
+
+    /// <summary>
     /// 错帧（帧属于别的请求）：与未就绪同属「本拍未完成」，但单独计数（可见化，不静默吞帧）。
     /// </summary>
     public void NoteMismatch(string inFlightKey, string token, string lane)

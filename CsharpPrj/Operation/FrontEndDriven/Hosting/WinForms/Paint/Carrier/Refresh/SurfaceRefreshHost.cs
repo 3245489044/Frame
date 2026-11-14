@@ -12,6 +12,7 @@ using ContractFramework.Observability;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ControlRender.Layout;
+using FrontEndDriven.Utils;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
@@ -78,7 +79,11 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private int _presentModel;
 
-    /// <summary>呈现模型首次评估起点（挂载时刻；就绪时限从这里算）。</summary>
+    /// <summary>
+    /// 就绪计时起点 = **首次合成尝试**时刻（0 = 尚未尝试）。
+    /// <para>不以挂载为起点：挂载后 UI 线程可能被更长任务占住（实测 OnLoad 3807ms），期间管线没有任何
+    /// 「尝试」的机会，把这段阻塞算进就绪窗口等于把「没机会」判成「不可兑现」。</para>
+    /// </summary>
     private long _presentModelEpochMs;
 
     /// <summary>最近一次成功合成时刻（0 = 从未成功）。</summary>
@@ -86,6 +91,9 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
     private int _readyTimeoutReported;
+
+    /// <summary>「从未尝试」事实是否已上报（每窗口一次；与 ready-timeout 分列）。</summary>
+    private int _neverAttemptedReported;
 
     /// <summary>退回 legacy 的次数（诊断：稳态 0；非 0 即「composed 曾接管却兑现不了像素」）。</summary>
     private static long _presentModelFallbacks;
@@ -883,6 +891,81 @@ internal sealed class SurfaceRefreshHost
         host.ObservePresentCore(composed);
     }
 
+    /// <summary>
+    /// 记录「首次合成尝试」时刻（就绪计时起点；UI 线程，只有第一次生效）。
+    /// <para>尝试 = 进入 <c>EnsureComposite</c>（含「无宿主/无快照」的早退），不是「开始挂载」：
+    /// 只有管线真的被给过机会，才能用「4s 仍无产出」判定 composed 不可兑现。</para>
+    /// </summary>
+    internal static void MarkPresentAttempt(Form? form)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (host._presentModelEpochMs == 0) host._presentModelEpochMs = Environment.TickCount64;
+    }
+
+    /// <summary>就绪窗口已流逝毫秒（0 = 尚未发生首次合成尝试 ⇒ 本判据不适用，不是「刚超时」）。</summary>
+    internal static long PresentAttemptElapsedMs(Form? form)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return 0;
+        var epoch = host._presentModelEpochMs;
+        return epoch == 0 ? 0 : Environment.TickCount64 - epoch;
+    }
+
+    /// <summary>呈现尝试相位（**三态**：「未尝试」与「尝试未成功」不是同一事实，不压成 bool）。</summary>
+    internal enum PresentAttemptPhase
+    {
+        /// <summary>挂载未到上界、尚无首次尝试（管线还没等到机会）。</summary>
+        NotAttempted = 0,
+
+        /// <summary>已有首次尝试（就绪计时已起，由 ready-timeout 判据接管）。</summary>
+        Attempting = 1,
+
+        /// <summary>超过上界仍无首次尝试：UI 线程从未给过管线机会（与「尝试后无产出」分列）。</summary>
+        AttemptExpired = 2,
+    }
+
+    /// <summary>
+    /// 挂载 → 首次合成尝试的上界（毫秒）：超过它仍「未尝试」即独立判据。
+    /// <para>取值 = <c>2 × UiThreadHelper.MaxLegitUiStallMs</c> = 16680（不是手写拍脑袋数）：
+    /// 驱动拍 1000ms，一次合法 UI 阻塞期间 tick 无法运行；最坏合法情形是「到达时一段最大阻塞在跑 +
+    /// 队首还有一段」，故取 2 段（与结构写入上界「队列窗口取 2 段」同一推导）。</para>
+    /// <para><b>刻意不借用</b> <see cref="UiThreadHelper.StructureWriteMarshalGiveUpMs"/>(18000)：后者回答
+    /// 「结构写入何时放弃」，量纲是封送等待；本判据回答「多久没拿到执行机会」，量纲是驱动节拍。两者语义无关，
+    /// 若共用整值，将来调小 marshal give-up（例如 4000）会把本判据一起拖成 9000——判据含义被静默改写而无人察觉。</para>
+    /// <para>为什么必须有这条：换锚点后 ready-timeout 只回答「尝试过 4s 无产出」；若首次尝试永远不发生，
+    /// 就绪判据永不成立 —— 那是把误报换成了盲区。本判据把「拿不到机会」显式化，两者互不替代。</para>
+    /// </summary>
+    internal const int NeverAttemptedTimeoutMs = 2 * UiThreadHelper.MaxLegitUiStallMs;
+
+    /// <summary>
+    /// 求值「挂载后是否已尝试」三态，并在**超过上界仍无尝试**时发布一次独立判据事实。
+    /// <para>只对「可见 + 申请 composed」的窗口成立：隐藏窗口不尝试是合法静止，不是失活。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="mountedMs">挂载时刻（<c>TickCount64</c>）。</param>
+    /// <returns>本拍相位（判据与证据共用同一判定，不各算一套）。</returns>
+    internal static PresentAttemptPhase EvaluatePresentAttempt(Form? form, long mountedMs)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return PresentAttemptPhase.Attempting;
+        if (host._presentModelEpochMs != 0) return PresentAttemptPhase.Attempting;
+        if (!form.Visible) return PresentAttemptPhase.NotAttempted;
+
+        var elapsed = Environment.TickCount64 - mountedMs;
+        if (elapsed < NeverAttemptedTimeoutMs) return PresentAttemptPhase.NotAttempted;
+
+        if (System.Threading.Interlocked.Exchange(ref host._neverAttemptedReported, 1) == 0)
+        {
+            JudgmentHub.Publish(JudgmentFact.Fail(
+                "surface",
+                "present-attempt",
+                "surface-present-never-attempted",
+                $"挂载后 {elapsed}ms 仍无任何整窗合成尝试（上界 {NeverAttemptedTimeoutMs}ms）：UI 线程从未给过管线机会"
+                + "（与 surface-present-ready-timeout 的「尝试后 4s 无产出」是两个事实，互不替代）",
+                JudgmentCounts.Of(("sinceMountMs", (int)elapsed), ("timeoutMs", NeverAttemptedTimeoutMs))));
+        }
+
+        return PresentAttemptPhase.AttemptExpired;
+    }
+
     private void ObservePresentCore(bool composed)
     {
         var now = Environment.TickCount64;
@@ -895,7 +978,9 @@ internal sealed class SurfaceRefreshHost
                 ? (now - _lastComposeMs >= SurfacePresentModelMachine.StallTimeoutMs
                     ? SurfacePresentModelEvent.Stalled
                     : SurfacePresentModelEvent.ComposeMissing)
-                : (now - _presentModelEpochMs >= SurfacePresentModelMachine.ReadyTimeoutMs
+                // 未尝试过 ⇒ 只有「缺一帧」，没有「就绪超时」：判据只在被给过机会后成立。
+                : (_presentModelEpochMs != 0
+                   && now - _presentModelEpochMs >= SurfacePresentModelMachine.ReadyTimeoutMs
                     ? SurfacePresentModelEvent.ReadyExpired
                     : SurfacePresentModelEvent.ComposeMissing);
 
@@ -929,7 +1014,8 @@ internal sealed class SurfaceRefreshHost
                 when decision.Code == SurfacePresentModelMachine.CodeReadyTimeout
                      && System.Threading.Interlocked.Exchange(ref _readyTimeoutReported, 1) == 0:
                 // 从未产出过：申请作废（不接管自绘），但把事实留成可检索证据。
-                ReportPresentModel(current, decision);
+                // **不写迁移日志**：Transition=None ⇒ from==to，"迁移事实"会自我否定；
+                // 超时的证据由本裁决 + `surface.frame.present_unfulfilled`（归因/迁移条件）承载。
                 JudgmentHub.Publish(JudgmentFact.Fail(
                     "surface",
                     "present-model",
@@ -1087,7 +1173,8 @@ internal sealed class SurfaceRefreshHost
         {
             // 整窗合成**申请**：挂上屏段（它是「空上屏铺页底」的唯一责任方），但**不接管自绘**。
             // 控件保持各画各的，直到上屏段真的合成并上屏过一帧（§ 呈现模型状态机）。
-            _presentModelEpochMs = Environment.TickCount64;
+            // 就绪计时**不在这里**起算：起点是首次 EnsureComposite（MarkPresentAttempt），
+            // 否则挂载后 UI 被长任务占住的那段（实测 3807ms）会被算成「申请未兑现」。
             SurfacePresentHost.Attach(_form);
         }
         // 指针是事件驱动成员：输入源（应用消息过滤器）变化后发布到 registry，
@@ -1706,8 +1793,8 @@ internal sealed class SurfaceRefreshHost
     /// <summary>
     /// 采集封送等待证据行（msgId <c>frame.pipeline.capture.wait</c>）：窗口最多一条，只记**本拍**事实。
     /// <para>本拍成功封送 ⇒ 本键（等待 = 本拍从发起 Invoke 到 UI 线程开始执行的时长，不含采集执行）；
-    /// 本拍超时放弃 ⇒ <c>frame.pipeline.capture.abandoned</c>（与 <c>surface.capture.marshal_timeout</c> 同一拍）。
-    /// 两条键按拍互斥，因此同一秒内不会出现「等待 23ms」与「超时 500ms」并存的自相矛盾证据。</para>
+    /// 本拍超时放弃 ⇒ 超时行已由采集点 <c>surface.capture.marshal_timeout</c> 逐拍发出（含 waitMs/streak），
+    /// 这里只保留按拍互斥（不再另发 <c>frame.pipeline.capture.abandoned</c>，同一事实只有这一个出口）。</para>
     /// </summary>
     /// <param name="rendered">本拍是否真的走过渲染（未走过 ⇒ 代次是上一拍的，不得冒充本拍）。</param>
     private void EmitCaptureWaitEvidence(bool rendered)
@@ -1727,13 +1814,8 @@ internal sealed class SurfaceRefreshHost
             {
                 if (timeout)
                 {
-                    FrontEndDrivenLog.Log("frame.pipeline.capture.abandoned", new
-                    {
-                        window = _windowId,
-                        waitMs = Math.Round(_tickCaptureWaitMs, 2),
-                        timeoutMs = CaptureMarshalTimeoutMs,
-                        streak = _captureTimeoutStreak,
-                    });
+                    // 超时事实已在 CaptureInput 的 surface.capture.marshal_timeout 落账；
+                    // 本分支只保证「超时拍不出成功等待行」，不重复记账。
                     return;
                 }
 
@@ -1882,6 +1964,11 @@ internal sealed class SurfaceRefreshHost
                 CaptureMarshalBound,
                 reason => SurfaceFrameHealth.RecordBlocked(reason));
 
+            // 封送等待**两个出口都入账**：放弃只表示「本拍无输入」，不表示「没有等待」。
+            // 只在成功出口上报会把 500ms 等待记成聚拢工作，使 gatherOverrunMs 把等待冒充成超界
+            // （E2 实证：waitMs=502.8 ⇒ gatherOverrunMs=598.79）。
+            _renderer.ReportCaptureWait(marshal.WaitMs);
+
             if (marshal.Kind == MarshalOutcomeKind.Abandoned)
             {
                 System.Threading.Interlocked.Increment(ref _captureTimeouts);
@@ -1890,18 +1977,22 @@ internal sealed class SurfaceRefreshHost
                 _tickCaptureWaitMs = marshal.WaitMs;
                 // 状态机必须反映「本拍为什么没有输入」：只记计数不置 Blocked，外部只能从日志数超时，
                 // 健康读数还是 lastBlockedReason=null（2026-11-12 日志 L81/L93 → L158 实证）。
+                // 唯一出口：本行即超时拍的全部事实（waitMs/timeoutMs/dirty/full/streak 同源），
+                // 帧管线侧不再另发一条 abandoned（同一拍同一事实，两个 msgId 会被按 msgId 计数成 2 倍）。
+                var streak = ++_captureTimeoutStreak;
                 FrontEndDrivenLog.Log("surface.capture.marshal_timeout", new
                 {
                     window = _windowId,
+                    waitMs = Math.Round(marshal.WaitMs, 2),
                     timeoutMs = CaptureMarshalTimeoutMs,
                     dirty,
                     full,
                     blocked = "marshal-timeout",
+                    streak,
                 });
 
                 // B5：单拍有界不等于整体有界。连续 N 拍都取不到输入 ⇒ 帧源判定失活并发裁决，
                 // 否则「每拍安静地失败一次」永远不会升级为可入账的结论（70s 不产帧场景）。
-                var streak = ++_captureTimeoutStreak;
                 if (streak >= CaptureTimeoutStreakLimit
                     && System.Threading.Interlocked.Exchange(ref _frameSourceInactiveReported, 1) == 0)
                 {
@@ -1931,7 +2022,7 @@ internal sealed class SurfaceRefreshHost
         var waitMs = Environment.TickCount64 - waitStartedTick;
 
         // 上报实测等待：渲染器据此等额追补帧预算（等待不计入 200ms），并单独成窗口证据行。
-        _renderer.ReportCaptureWait(captureWaitMs);
+        // 封送分支已在达成/放弃两个出口统一入账（见上），此处只处理未封送（同线程直采，等待 = 0）。
         _tickCaptureWaitMs = marshaled ? captureWaitMs : 0;
         _tickCaptureExecMs = captureExecMs;
         _tickCaptureOutcome = marshaled ? CaptureOutcomeCompleted : CaptureOutcomeDirect;

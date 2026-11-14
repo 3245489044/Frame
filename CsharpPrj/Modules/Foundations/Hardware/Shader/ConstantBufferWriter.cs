@@ -22,6 +22,18 @@ public sealed class ConstantBufferWriter
 
     public ConstantBufferLayout Layout { get; }
 
+    /// <summary>
+    /// 复用同一布局的写入器：清空「已写」位，保留底层字节缓冲（随后每个字段都会被重写）。
+    /// <para>用途：逐项写同一张 b0 的热路径（每项原本 new 写入器 + 字节缓冲 + bool[]）。
+    /// 复用后 <see cref="Build"/> 的「漏写即抛」语义不变——每次仍要求写全所有字段。</para>
+    /// <para>返回的 <see cref="ConstantBufferData"/> 是同一块缓冲：绑定方必须同步拷贝/上传，不得跨项保存。</para>
+    /// </summary>
+    public ConstantBufferWriter Reset()
+    {
+        Array.Clear(_written, 0, _written.Length);
+        return this;
+    }
+
     public ConstantBufferWriter Set(FloatField field, float value)
     {
         Mark(field);

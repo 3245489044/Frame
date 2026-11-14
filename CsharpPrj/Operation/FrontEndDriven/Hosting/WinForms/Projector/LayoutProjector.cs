@@ -86,6 +86,13 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     internal long BasisDecoupledCount { get; private set; }
 
     /// <summary>
+    /// 叶控件原生高度回流累计次数（ComboBox/DateTimePicker/UpDownBase 的固定原生高，设计行为）。
+    /// <para>逐条日志已降 Debug（默认不可见），本计数由 Info 级 <c>LayoutProjection_summary</c> 低频带出：
+    /// 数量从 9 退化到 90 时，默认日志里的汇总行必须看得见。</para>
+    /// </summary>
+    internal long BasisLeafCalibrations { get; private set; }
+
+    /// <summary>
     /// 声明比例超出物理可表达域、被 <see cref="SplitterMath.ResolveDistance"/> 夹取的结算次数。
     /// 0 = 所有配置比例均物理可表达；&gt;0 表示配置声明了写不进 SplitterDistance 的边界比例（夹取仍是收敛的正确目标）。
     /// </summary>
@@ -153,7 +160,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // 全量请求但无候选 scope：与「零产出投影」同口径落一条闸窗汇总（判据可复算：targets=0 ∧ splitters=0）。
             if (LogEmissionGate.ShouldEmit("fde:LayoutProjection_zero_yield|(all)", 60000))
                 EmitProjectionSummary("(all)", call: 0, passes: 0, targetCount: 0, splitterCount: 0,
-                    totalChanged: 0, changedLastPass: 0, converged: true, diag: false);
+                    totalChanged: 0, changedLastPass: 0, converged: true, diag: false,
+                    basisLeafCalibrations: BasisLeafCalibrations);
 
             LastProjectionStats = LayoutProjectionStats.Empty;
             _needsReflowAfterProjection = false;
@@ -211,7 +219,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     /// </summary>
     private static void EmitProjectionSummary(
         string scope, int call, int passes, int targetCount, int splitterCount,
-        int totalChanged, int changedLastPass, bool converged, bool diag)
+        int totalChanged, int changedLastPass, bool converged, bool diag,
+        long basisLeafCalibrations)
     {
         FrontEndDrivenLog.Log("LayoutProjection_summary", new
         {
@@ -224,6 +233,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             changedLastPass,
             converged,
             diag,
+            basisLeafCalibrations,
         });
     }
 
@@ -284,7 +294,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             bool zeroYield = converged && totalChanged == 0 && call > 1;
             if (!zeroYield || LogEmissionGate.ShouldEmit($"fde:LayoutProjection_zero_yield|{scope}", 60000))
             {
-                EmitProjectionSummary(scope, call, passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged, diag);
+                EmitProjectionSummary(scope, call, passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged, diag, BasisLeafCalibrations);
             }
 
             if (!converged && LogEmissionGate.ShouldEmit($"fde:LayoutConvergenceProjection_violated|{scope}", 5000))
@@ -716,14 +726,22 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     /// <summary>判定四字段元组（call/pass/skipped/marker）：用于识别「同一状态被重复发射」。</summary>
     private readonly record struct DecisionStamp(int Call, int Pass, bool Skipped, string Marker);
 
-    /// <summary>基准脱钩记录（同一签名只落一条）：ECS 不变而物理尺寸不符是缺陷事实，必须可数可查。</summary>
+    /// <summary>
+    /// 基准校准记录（同一签名只落一条）：ECS 不变而物理尺寸不符，校准动作必须可数可查。
+    /// <para>叶控件（ComboBox/DateTimePicker/UpDownBase 原生固定高度回流）是<b>设计行为</b>，
+    /// 降为 Debug，避免每次启动固定 9 条 Warning 淹没真正的异常校准；host/container 仍是 Warning。
+    /// 一次校准只落这一行（原 LayoutProjection_basis_reflow 已并入，不再由通道侧二次发射）。</para>
+    /// </summary>
     private void LogBasisDecoupled(string scope, Control control, in BasisCalibration calibration)
     {
-        var key = $"fde:LayoutProjection_basis_decoupled|{scope}|{DisplayName(control)}";
+        var isLeaf = calibration.Target == BasisFeedbackChannel.LeafTarget;
+        if (isLeaf) BasisLeafCalibrations++;
+        var msgId = isLeaf ? "LayoutProjection_basis_reflow_leaf" : "LayoutProjection_basis_decoupled";
+        var key = $"fde:{msgId}|{scope}|{DisplayName(control)}";
         if (!LogEmissionGate.ShouldEmit(key, 60000))
             return;
 
-        FrontEndDrivenLog.Log("LayoutProjection_basis_decoupled", new
+        FrontEndDrivenLog.Log(msgId, new
         {
             scope,
             control = DisplayName(control),

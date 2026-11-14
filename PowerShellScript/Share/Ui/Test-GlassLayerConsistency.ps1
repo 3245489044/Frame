@@ -107,12 +107,24 @@ function Get-CodeBlockAfter {
     return Get-BalancedBlock -Text $Text -BraceStart $brace
 }
 
+# 属性式声明：`X { get; } = new[] { ... }` —— 先跳过访问器块，再取初始化块
+function Get-InitializerBlock {
+    param([string]$Text, [string]$Signature)
+    $idx = $Text.IndexOf($Signature, [StringComparison]::Ordinal)
+    if ($idx -lt 0) { return $null }
+    $eq = $Text.IndexOf('=', $idx)
+    if ($eq -lt 0) { return $null }
+    $brace = $Text.IndexOf('{', $eq)
+    if ($brace -lt 0) { return $null }
+    return Get-BalancedBlock -Text $Text -BraceStart $brace
+}
+
 function ConvertTo-OrderedStringMap {
     param($Node)
     $map = [ordered]@{}
-    if ($null -eq $Node) { return $map }
+    if ($null -eq $Node) { return , $map }
     foreach ($prop in $Node.PSObject.Properties) { $map[[string]$prop.Name] = [string]$prop.Value }
-    return $map
+    return , $map
 }
 
 function Test-MapEqual {
@@ -172,7 +184,7 @@ function Read-UharRecords {
     }
 
     if ($null -ne $current) { $records.Add($current) }
-    return $records
+    return , $records
 }
 
 function Get-MapValue {
@@ -231,7 +243,8 @@ foreach ($key in @($inputs.Keys)) {
 }
 
 foreach ($message in $readErrors) {
-    Add-GateViolation -Id 'GL0' -Message "$message（code: program-unavailable；不可判定 ≠ 通过）" -Violations $violations
+    # GL0 由 Invoke-GlassJudgments 统一登记（此处只用于提示装载面）
+    Write-Host "输入装载失败：$message" -ForegroundColor Yellow
 }
 
 # ============================================================================
@@ -346,11 +359,11 @@ function Invoke-GlassJudgments {
     if (& $needed 'Contract') {
         $contractText = $Texts['Contract']
         $structuralSlots = @([regex]::Matches($contractText, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
-        $leafBlock = Get-CodeBlockAfter -Text $contractText -Signature 'public static IReadOnlyList<string> LeafSlots'
+        $leafBlock = Get-InitializerBlock -Text $contractText -Signature 'public static IReadOnlyList<string> LeafSlots'
         if ($leafBlock) {
             $leafSlots = @([regex]::Matches($leafBlock, '"(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
         }
-        $exceptionBlock = Get-CodeBlockAfter -Text $contractText -Signature 'public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions'
+        $exceptionBlock = Get-InitializerBlock -Text $contractText -Signature 'public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions'
         if ($exceptionBlock) {
             foreach ($m in [regex]::Matches($exceptionBlock, '\["(?<s>[a-z_]+)"\]\s*=\s*"(?<r>[a-z0-9-]+)"')) {
                 $structuralExceptions[$m.Groups['s'].Value] = $m.Groups['r'].Value
@@ -359,6 +372,7 @@ function Invoke-GlassJudgments {
         if ($structuralSlots.Count -eq 0 -or $leafSlots.Count -eq 0 -or $structuralExceptions.Count -eq 0) {
             $localViolations.Add('[GL0] SurfaceCapabilityContract 的槽词表/例外表未解析出（code: program-unavailable；不可判定）')
         }
+        $lines.Add(("[GL1] 词表解析：结构槽={0} 叶子槽={1} 结构例外={2}" -f $structuralSlots.Count, $leafSlots.Count, $structuralExceptions.Count))
     }
 
     # ---------------- 光学项词表（特征序 + 机器词） ----------------
@@ -366,7 +380,7 @@ function Invoke-GlassJudgments {
     $featureToken = New-OrdinalMap
     if (& $needed 'Spec') {
         $specText = $Texts['Spec']
-        $orderedBlock = Get-CodeBlockAfter -Text $specText -Signature 'public static readonly SurfaceGlassFeature[] Ordered'
+        $orderedBlock = Get-InitializerBlock -Text $specText -Signature 'public static readonly SurfaceGlassFeature[] Ordered'
         if ($orderedBlock) {
             $featureOrder = @([regex]::Matches($orderedBlock, 'SurfaceGlassFeature\.(?<f>\w+)') | ForEach-Object { $_.Groups['f'].Value })
         }
@@ -379,6 +393,21 @@ function Invoke-GlassJudgments {
         }
         if ($featureOrder.Count -eq 0 -or $featureToken.Count -lt $featureOrder.Count) {
             $localViolations.Add('[GL0] SurfaceGlassFeature 词表未解析出（code: program-unavailable；不可判定）')
+        }
+
+        # 兑现视图必须与档位钳制同点产出（同一 Clamp 构造点），且单写者
+        if ($specText -notmatch 'DeliveryViews\s*=\s*DeliveryViewsOf\(table,\s*tier\)') {
+            $localViolations.Add('[GL2] SurfaceGlassSpec 的 Clamp 构造点未产出 DeliveryViews（档位与兑现分叉）')
+        }
+        $viewCtorCount = @([regex]::Matches($specText, 'new SurfaceGlassDeliveryView\(')).Count
+        if ($viewCtorCount -ne 1) {
+            $localViolations.Add("[GL2] SurfaceGlassDeliveryView 构造点 $viewCtorCount 处（单写者应恰为 1 处）")
+        }
+        $viewsOfBlock = Get-CodeBlockAfter -Text $specText -Signature 'private static IReadOnlyList<SurfaceGlassDeliveryView> DeliveryViewsOf'
+        $viewsUseComputes = $viewsOfBlock -and ($viewsOfBlock -match 'SurfaceGlassDeliveryTable\.Computes')
+        $viewsReadTable = ($specText -match '\.CellOf\(')
+        if (-not $viewsUseComputes -or -not $viewsReadTable) {
+            $localViolations.Add('[GL2] DeliveryViewsOf 未按 SurfaceGlassDeliveryTable.Computes 逐路径读兑现表（第二真值/漏路径）')
         }
     }
 
@@ -394,6 +423,24 @@ function Invoke-GlassJudgments {
                 $compute = $m.Groups['c'].Value
                 $items = @([regex]::Matches($m.Groups['items'].Value, '"(?<s>[^"]*)"') | ForEach-Object { $_.Groups['s'].Value })
                 $prefixes[$compute] = $items
+            }
+
+            # `_ =>` 兜底臂 = 枚举里唯一没被显式列出的成员（禁按名字猜）
+            $defaultArm = [regex]::Match($prefixBlock, '_\s*=>\s*new\[\]\s*\{(?<items>[^}]*)\}')
+            if ($defaultArm.Success -and $prefixes.Count -gt 0) {
+                $enumBlock = Get-CodeBlockAfter -Text $lookText -Signature 'public enum SurfaceGlassCompute'
+                $memberNames = @()
+                if ($enumBlock) {
+                    $memberNames = @([regex]::Matches($enumBlock, '(?m)^\s*(?<n>[A-Za-z_]\w*)\s*=') | ForEach-Object { $_.Groups['n'].Value })
+                }
+                $unlisted = @($memberNames | Where-Object { -not $prefixes.Contains($_) })
+                if ($unlisted.Count -eq 1) {
+                    $items = @([regex]::Matches($defaultArm.Groups['items'].Value, '"(?<s>[^"]*)"') | ForEach-Object { $_.Groups['s'].Value })
+                    $prefixes[$unlisted[0]] = $items
+                }
+                else {
+                    $localViolations.Add('[GL2] PrefixesOf 的 `_ =>` 兜底臂无法唯一归到 SurfaceGlassCompute 成员（枚举未解析或候选不唯一）')
+                }
             }
         }
 
@@ -425,6 +472,14 @@ function Invoke-GlassJudgments {
         if ($prefixes.Count -lt 3 -or $assumedEvidence.Count -lt 4 -or $assumedState.Count -lt 5) {
             $localViolations.Add('[GL2] 兑现表兜底常量未从 SurfaceGlassLookTable.cs 解析出（code: program-unavailable；不可判定，禁按缺省补齐）')
         }
+
+        # FromCaps 必须铺满 3 算路 × 4 项（否则 CellOf 的「未登记格」兜底会被真实触发）
+        $fromCapsBlock = Get-CodeBlockAfter -Text $lookText -Signature 'public static SurfaceGlassDeliveryTable FromCaps'
+        if (-not $fromCapsBlock -or $fromCapsBlock -notmatch 'foreach\s*\(\s*var compute in Computes\s*\)' -or $fromCapsBlock -notmatch 'SurfaceGlassFeatureText\.Ordered') {
+            $localViolations.Add('[GL2] FromCaps 未遍历 Computes × SurfaceGlassFeatureText.Ordered（兑现表不完整）')
+        }
+        $lines.Add(("[GL2] 兑现常量解析：prefixes={0} evidence={1} state={2} features={3} tokens={4}" -f `
+            $prefixes.Count, $assumedEvidence.Count, $assumedState.Count, $featureOrder.Count, $featureToken.Count))
     }
 
     # ---------------- 产物模型 ----------------
@@ -476,7 +531,7 @@ function Invoke-GlassJudgments {
             if ($word.Length -eq 0) { continue }
             if ($known -contains $word) { [void]$set.Add($word) }
         }
-        return $set
+        return , $set
     }
 
     $capacity = New-OrdinalMap
@@ -508,10 +563,13 @@ function Invoke-GlassJudgments {
 
     if ($declaredProfiles.Count -gt 0 -and $structuralSlots.Count -gt 0) {
         & $detail ("[GL1] 容量含 backdrop 的结构槽（声明投影）：{0}" -f ($(if ($capacityBackdrop.Count -gt 0) { $capacityBackdrop -join ',' } else { '(none)' })))
-        & $detail ('[GL1] 白名单 L-struct（结构例外，永远不算「意图落空」）：' + (($structuralExceptions.Keys | ForEach-Object { "$_=$($structuralExceptions[$_])" }) -join ' | '))
+        & $detail ('[GL1] 白名单 L-struct（结构例外，永远不算「意图落空」）：' + (($structuralExceptions.Keys | Sort-Object | ForEach-Object { "$_=$($structuralExceptions[$_])" }) -join ' | '))
     }
 
     # ---------------- GL1 意图 ↔ 容量 ----------------
+    if (-not $Texts.ContainsKey('Contract') -or $structuralSlots.Count -eq 0) {
+        $localViolations.Add('[GL1] 槽词表不可用，意图↔容量不可判定（不可判定 ≠ 通过）')
+    }
     $activeProfile = [string](Get-MapValue -Map $settings -Key 'active_profile')
     if ($activeProfile.Length -eq 0) {
         $localViolations.Add('[GL1] 声明缺 active_profile（code: contract-slot-not-glass；意图无法定档）')
@@ -716,6 +774,7 @@ function Invoke-GlassJudgments {
                 $computeWord = $compute.ToLowerInvariant()
                 $row = New-Object System.Collections.Generic.List[string]
                 $used = $usedComputes -contains $computeWord
+                $assumedInRow = 0
                 foreach ($feature in $featureOrder) {
                     $token = $featureToken[$feature]
                     $cell = Get-CellFromCaps -Caps $carrier.Caps -Compute $compute -FeatureToken $token
@@ -749,6 +808,7 @@ function Invoke-GlassJudgments {
 
                     if ($cell.Source -eq 'Declared') { $declaredTotal++ } else { $assumedTotal++ }
                     if ($cell.State -eq 'Unsupported') { $unsupportedTotal++ }
+                    if ($used -and $cell.Source -eq 'Assumed') { $assumedInRow++ }
 
                     $mark = ''
                     if ($used) { $mark = '*' } else { $mark = ' ' }
@@ -756,8 +816,6 @@ function Invoke-GlassJudgments {
                     $row.Add(("{0}{1}({2})={3}" -f $mark, $token, $short, $(if ($cell.Source -eq 'Declared') { $cell.Evidence } else { 'assumed' })))
                 }
                 if ($used) {
-                    $assumedInRow = 0
-                    foreach ($item in $row) { if ($item -match '=assumed\)') { $assumedInRow++ } }
                     $state.AssumedCounts["$carrierName/$computeWord"] = $assumedInRow
                 }
                 & $detail ("[GL2] {0,-9} {1,-6} {2}" -f $carrierName, $computeWord, ($row -join ' '))
@@ -822,7 +880,7 @@ function Invoke-GlassJudgments {
         $baselines = @{}
         foreach ($k in @($assumedCeiling.Keys)) { $baselines[$k] = [int]$assumedCeiling[$k] }
 
-        $ratchet = Test-BaselineNoIncrease -Counts $counts -Baselines $baselines -Label 'GL3'
+        $ratchet = Test-BaselineNoIncrease -Counts $counts -Baselines $baselines -Label '[GL3]'
         foreach ($v in @($ratchet)) { $localViolations.Add($v) }
 
         $parts = New-Object System.Collections.Generic.List[string]
@@ -832,6 +890,14 @@ function Invoke-GlassJudgments {
             $actual["assumed.$k"] = $counts[$k]
         }
         & $detail ("[GL3] assumed 格数（只减不增）：{0}" -f ($parts -join '｜'))
+    }
+    else {
+        if (-not $Texts.ContainsKey('Baseline') -or $assumedCeiling.Count -eq 0) {
+            $localViolations.Add('[GL3] 基线不可用，assumed 只减不增不可判定（code: program-unavailable；不可判定 ≠ 通过）')
+        }
+        if ($state.AssumedCounts.Count -eq 0) {
+            $localViolations.Add('[GL3] 三数未产出（无已登记算路），不可判定 ≠ 通过')
+        }
     }
 
     # ---------------- GL4 声明 ↔ 产物 ----------------
@@ -903,7 +969,12 @@ function Invoke-GlassJudgments {
             if ([string]$nodeMaterial.decor -ne $declared.Decor) { $diffs.Add("materials.$name.decor 声明='$($declared.Decor)' 产物='$($nodeMaterial.decor)'") }
             if ([string]$nodeMaterial.fallback -ne $declared.Fallback) { $diffs.Add("materials.$name.fallback 声明='$($declared.Fallback)' 产物='$($nodeMaterial.fallback)'") }
             if ([string]$nodeMaterial.overlap -ne $declared.Overlap) { $diffs.Add("materials.$name.overlap 声明='$($declared.Overlap)' 产物='$($nodeMaterial.overlap)'") }
-            $declaredFlag = [bool]$nodeMaterial.decor_declared
+            $declaredFlag = if ($nodeMaterial.PSObject.Properties.Name.Contains('decor_declared')) {
+                [bool]$nodeMaterial.decor_declared
+            }
+            else {
+                ([string]$nodeMaterial.decor).Length -gt 0
+            }
             if ($declared.DecorKey -ne $declaredFlag) { $diffs.Add("materials.$name.decor_declared 声明有 decor 键=$($declared.DecorKey) 产物=$declaredFlag") }
             Test-MapEqual -Left $declared.Layers -Right (ConvertTo-OrderedStringMap -Node $nodeMaterial.layers) -Label "materials.$name.layers" -Diffs $diffs
         }
@@ -1093,10 +1164,10 @@ function Invoke-NegativeControl {
         [IO.File]::WriteAllText($declMut, $mutated)
         $cases.Add([pscustomobject]@{ Id = 'GL1'; Declaration = $declMut })
 
-        # GL2：兑现表兜底证据改为空串 ⇒ 缺来源
+        # GL2：把兑现兜底证据指向不存在的源码位置 ⇒ 来源不可核对
         $lookMut = Join-Path $tempRoot 'SurfaceGlassLookTable.cs'
         $lookText = [IO.File]::ReadAllText($inputs.LookTable)
-        $mutated = [regex]::Replace($lookText, '"assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/SurfacePaintEngine\.cs:320-345"', '""')
+        $mutated = [regex]::Replace($lookText, '"assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/SurfacePaintEngine\.cs:320-345"', '"assumed:Frame/NoSuch/GlassEvidence.cs:1-2"')
         if ($mutated -eq $lookText) { throw 'GL2 负向样本构造失败（未命中 CPU 非 blur 证据）' }
         [IO.File]::WriteAllText($lookMut, $mutated)
         $cases.Add([pscustomobject]@{ Id = 'GL2'; LookTable = $lookMut })
@@ -1153,7 +1224,7 @@ function Invoke-NegativeControl {
             }
 
             $result = Invoke-GlassJudgments -Texts $probeTexts -Paths $probe -ReadErrors $probeErrors -RepoRoot $RepoRoot -Quiet:$true
-            $hit = @($result.Violations | Where-Object { $_ -like "[$($case.Id)]*" })
+            $hit = @($result.Violations | Where-Object { $_.StartsWith("[$($case.Id)]", [StringComparison]::Ordinal) })
             if ($hit.Count -gt 0) {
                 $results.Add("  NC $($case.Id)：PASS（判红 $($hit.Count) 条，样本 '$($hit[0])'）")
             }

@@ -366,10 +366,12 @@ public static class VoxelMesher
     /// 面剔除唯一判定（与 MC 口径一致）：
     /// 自身空气/未知 → 不渲染；邻居不透明 → 被遮挡；
     /// 不透明/切图 → 渲染；半透明/液体 → 仅同 ID 邻居剔内面。
-    /// <para>分类已由调用方预计算为 <c>cullClass</c>，此处只做字节比较与 id 等值比较。</para>
+    /// <para>分类由调用方预计算为 <c>cullClass</c>（<c>(byte)VoxelRenderClass</c>），此处只做字节比较与 id 等值比较。</para>
+    /// <para>公开给契约/诊断复用：任何需要「这条面是否可见」的判据都必须调本函数，
+    /// 不得另写平行实现——副本会让门禁只证明副本与副本自洽。</para>
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool FaceVisible(byte selfClass, ushort selfId, byte nbrClass, ushort nbrId)
+    public static bool FaceVisible(byte selfClass, ushort selfId, byte nbrClass, ushort nbrId)
     {
         if (selfId == 0) return false;
         if (selfClass == (byte)VoxelRenderClass.Air) return false;

@@ -158,9 +158,9 @@
       "level": "Info",
       "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
       "placeholders": ["captureExecMs", "captureMarshals", "captureWaitMs", "frame", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（成功封送的拍，1 秒窗口最多 1 条；超时拍走 frame.pipeline.capture.abandoned，两键按拍互斥）"],
+      "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（成功封送的拍，1 秒窗口最多 1 条；超时拍走 surface.capture.marshal_timeout，两键按拍互斥）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。2026-11-13：本键只报本拍成功值（不再读 renderer.LastCaptureWaitMs 复读上一拍），超时拍另开 abandoned 键，消除同一秒内「23ms 等待」与「500ms 超时」并存。"
+      "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。2026-11-13：本键只报本拍成功值（不再读 renderer.LastCaptureWaitMs 复读上一拍），超时拍走 surface.capture.marshal_timeout，消除同一秒内「23ms 等待」与「500ms 超时」并存。"
     },
     {
       "domain": "帧宿主就绪",
@@ -186,7 +186,7 @@
       "placeholders": ["emptyPresents", "fromModel", "reason", "toModel", "window"],
       "triggers": ["SurfaceRefreshHost.ReportPresentModel（每次模型迁移 1 条，不逐帧刷；Payload 见 SurfaceRefreshHost.cs:897-905）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "fromModel/toModel 取值域 composed | legacy；reason 取值域 compose-succeeded | compose-missing | ready-timeout | stall-timeout（SurfacePresentModelDecision.Code）；emptyPresents = 空呈现累计（SurfacePresentHost.EmptyPresents），用于区分「迁移了但没有一帧可呈现」。"
+      "note": "fromModel/toModel 取值域 composed | legacy；reason 取值域 compose-succeeded | stall-timeout（SurfacePresentModelDecision.Code）。2026-11-14 收口：**只在真实迁移（Transition≠None）时发射**——原 Transition=None + ready-timeout 分支也调本行，产生 fromModel==toModel 的「没有迁移的迁移日志」；该分支已删除，超时证据由 surface-present-ready-timeout 裁决 + surface.frame.present_unfulfilled 承载。emptyPresents = 空呈现累计（SurfacePresentHost.EmptyPresents），用于区分「迁移了但没有一帧可呈现」。"
     },
     {
       "domain": "呈现心跳与申请兑现",
@@ -241,17 +241,18 @@
       "note": "reason 取值域 backdrop-uniform | eval-failed。两者都不抛到 Paint：像素保持已烘面（kept=baked / baked+evaluated），保证「谁都不画」的真空不出现。"
     },
     {
-      "domain": "采集封送放弃",
+      "domain": "采集封送放弃（已并入 surface.capture.marshal_timeout）",
+      "batch": "2026-11-14 重复/冗余收口",
       "channel": "msgId",
       "msgId": "frame.pipeline.capture.abandoned",
       "owner": "Operation/FrontEndDriven",
-      "status": "registered",
+      "status": "removed",
       "level": "Info",
       "template": "[帧管线] 采集封送放弃 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, streak={streak}",
       "placeholders": ["streak", "timeoutMs", "waitMs", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（超时拍逐拍 1 条，不受窗口抑制；与 surface.capture.marshal_timeout 同一拍、同一 timeoutMs）"],
+      "triggers": ["（无发射点）原 SurfaceRefreshHost.EmitCaptureWaitEvidence 超时拍"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "与 frame.pipeline.capture.wait 按拍互斥：成功拍只出 wait，放弃拍只出 abandoned。waitMs = 本拍实际等到的时长（≈timeoutMs），streak = 本窗口连续超时拍数。"
+      "note": "2026-11-14 去重：与 surface.capture.marshal_timeout 同一拍同一事实（R2），waitMs/streak 已迁入后者，本 msgId 删除；按 msgId 计超时次数不再得 2 倍。"
     },
     {
       "domain": "合成未执行（车道出口）",
@@ -262,7 +263,7 @@
       "level": "Info",
       "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
       "placeholders": ["dropped", "error", "generation", "outcome", "queueMs", "reason", "rejected", "runMs", "superseded", "window"],
-      "triggers": ["SurfaceFrameRefreshRenderer.RecordComposeAbandoned（Compose 车道每张未执行的票逐票 1 条，不受窗口抑制，与 frame.pipeline.capture.abandoned 同级可见）"],
+      "triggers": ["SurfaceFrameRefreshRenderer.RecordComposeAbandoned（Compose 车道每张未执行的票逐票 1 条，不受窗口抑制，与 surface.capture.marshal_timeout 同级可见）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "消灭「合成没发生却什么都不留」的静默出口：outcome 取 WorkOutcome（Superseded/Dropped/Rejected/Cancelled/TimedOut/Faulted），reason 取 WorkReasonCode.ToCode() 稳定文本，queueMs/runMs 为该票在车道里的排队与执行耗时；superseded/dropped/rejected 是车道累计读数（IWorkLane.Snapshot()，BoundedWorkLane 的 _superseded/_dropped 由此首次获得消费者）；error 写明具体判据（例如「陈旧票排队超新鲜期」与「队列满」都记 Dropped，靠本字段区分）。逐票不折叠：折叠会把「同一拍被反复顶掉」的数量藏起来，而这正是需要看见的量。"
     },
@@ -443,11 +444,11 @@
       "owner": "Operation/FrontEndDriven（LayoutProjector）",
       "status": "registered",
       "level": "Info",
-      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}",
-      "placeholders": ["call", "changedLastPass", "converged", "diag", "passes", "scope", "splitters", "targets", "totalChanged"],
+      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}, basisLeafCalibrations={basisLeafCalibrations}",
+      "placeholders": ["basisLeafCalibrations", "call", "changedLastPass", "converged", "diag", "passes", "scope", "splitters", "targets", "totalChanged"],
       "triggers": ["LayoutProjector.ProjectScope 收敛循环结束（每次投影一条）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "判据可复算：passes/targets/totalChanged/changedLastPass 直接取 LastProjectionStats；逐控件 LayoutFirstShow_project 降 Debug 后只在 diag 前两次投影首 pass 输出。"
+      "note": "判据可复算：passes/targets/totalChanged/changedLastPass 直接取 LastProjectionStats；逐控件 LayoutFirstShow_project 降 Debug 后只在 diag 前两次投影首 pass 输出。2026-11-14 增 basisLeafCalibrations（N4）：叶控件回流逐条已降 Debug，本 Info 汇总行低频带出累计数，数量退化时默认级别仍可见。"
     },
     {
       "domain": "布局投影 0 产出取证",
@@ -485,11 +486,11 @@
       "owner": "Operation/FrontEndDriven（SurfaceRefreshHost）",
       "status": "registered",
       "level": "Warning",
-      "template": "[表面] 帧采集封送超时 — window={window}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}",
-      "placeholders": ["blocked", "dirty", "full", "timeoutMs", "window"],
-      "triggers": ["SurfaceRefreshHost.CaptureInput 封送等待超时"],
+      "template": "[表面] 帧采集封送超时 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, streak={streak}",
+      "placeholders": ["blocked", "dirty", "full", "streak", "timeoutMs", "waitMs", "window"],
+      "triggers": ["SurfaceRefreshHost.CaptureInput 封送等待超时（唯一出口；原 frame.pipeline.capture.abandoned 已并入）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "首帧 UI 阻塞的可见化信号（与 UiStallProbe 同源事实），保留 Warning。2026-11-13 补 {blocked}：发射点早已携带 blocked=\"marshal-timeout\"，模板缺占位符导致「本拍为什么没有输入」不可见；按调度裁决直接补齐（与 L2「已发布模板占位符不可变」相抵，需批次放行）。"
+      "note": "首帧 UI 阻塞的可见化信号（与 UiStallProbe 同源事实），保留 Warning。2026-11-14 去重（R2）：waitMs/streak 从 frame.pipeline.capture.abandoned 迁入，同一拍同一事实只此一行；按 msgId 计超时次数不再得 2 倍。"
     },
     {
       "domain": "UI 封送慢",
@@ -1484,6 +1485,90 @@
       "triggers": ["EngineCompositionLifecycle.DisposeIf catch（每个失败资源一行；当前出口为 BCL 固定前缀行 [engine.shutdown.dispose_failed]）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "key = EngineStateKeys 的 FullKey，error = \"ExceptionType: Message\"（已压平为单行）。释放继续（进程退出语义），本键只记录失败；status 保持 reserved（有槽位、无结构化出口），升级条件：引擎接入日志门面后只改 DisposeIf catch 一处并转 active。"
+    },
+    {
+      "domain": "叶控件原生高度回流（设计行为）",
+      "batch": "2026-11-14 重复/冗余收口",
+      "channel": "msgId",
+      "msgId": "LayoutProjection_basis_reflow_leaf",
+      "owner": "Operation/FrontEndDriven（LayoutProjector）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[布局] 叶控件原生高度回流（设计行为，非脱钩） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
+      "placeholders": ["calibrated", "control", "decoupled", "ecs", "physical", "projected", "scope", "target"],
+      "triggers": ["LayoutProjector.LogBasisDecoupled（target=leaf：ComboBox/DateTimePicker/UpDownBase 固定原生高回流；同签名 60s 一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "2026-11-14 拆出（R3+N4）：一次校准只落一行——原 LayoutProjection_basis_reflow 与本行合并为这一条；叶控件回流是预期设计，降 Debug；host/container 仍走 LayoutProjection_basis_decoupled（Warning）。"
+    },
+    {
+      "domain": "分割面板比例按内容最小宽校正",
+      "batch": "2026-11-14 重复/冗余收口",
+      "channel": "msgId",
+      "msgId": "Layout_Splitter_ContentFitClamped",
+      "owner": "Operation/FrontEndDriven（LayoutSystem）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
+      "placeholders": ["afterRatio", "bar", "beforeRatio", "deficitPx", "firstMinContentPx", "secondMinContentPx", "splitter", "splitterPx", "verdictBefore"],
+      "triggers": ["LayoutSystem.TryCorrectSplitterRatio（亏空可消除且比例确实被改写；同 splitter 60s 一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "2026-11-14 新增（N1）：SplitterContentFit 结论的唯一后果——把 SplitterRatioComponent 夹进「两侧内容最小宽都装得下」的可行域并重判；物理不可满足时不写比例，仍由 Layout_Splitter_ContentUnderflow（Warning）记账。"
+    },
+    {
+      "domain": "布局收敛未稳定",
+      "batch": "2026-11-14 错误类判据收口（#13 模板漂移）",
+      "channel": "msgId",
+      "msgId": "Layout_Pending_Unsettled",
+      "owner": "Operation/FrontEndDriven（LayoutSystem）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[布局] 收敛轮次耗尽仍有未稳定实体（保留旧投影，代价：本帧不追平）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
+      "placeholders": ["entities", "passes", "remaining", "scope"],
+      "triggers": ["Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:325（FrontEndDrivenLog.Log；同 scope 60s 一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（未登记时按 WARN+原始 JSON 回退）。本批补模板，不改发射条件；placeholders 与调用点载荷 {scope, remaining, passes, entities} 双向相等。"
+    },
+    {
+      "domain": "皮肤绑定断言通过",
+      "batch": "2026-11-14 错误类判据收口（#13 模板漂移）",
+      "channel": "msgId",
+      "msgId": "Command_Assert_SkinBinding",
+      "owner": "Operation/BackEndDriven（UiCommandSystems）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[Command] skin-binding 断言通过: conditions={conditions}, state={state}",
+      "placeholders": ["conditions", "state"],
+      "triggers": ["Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs:342（BackEndLog.Log；仅成功路径）"],
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/backend_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（SurfaceLogTemplates.psd1 LegacyUnregistered 记为 Debt）。本批补模板并同步移除该 Debt 条目——两者同一批落地，不留「基线已销账、登记未加」的中间态。失配走 Command_Assertion_Diagnosis/SetFailure，不在此行。"
+    },
+    {
+      "domain": "皮肤通道断言通过",
+      "batch": "2026-11-14 错误类判据收口（#13 模板漂移）",
+      "channel": "msgId",
+      "msgId": "Command_Assert_SkinChannel",
+      "owner": "Operation/BackEndDriven（UiCommandSystems）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[Command] skin-channel 断言通过: controlName={controlName}, verdict={verdict}, evidence={evidence}",
+      "placeholders": ["controlName", "evidence", "verdict"],
+      "triggers": ["Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs:375（BackEndLog.Log；仅成功路径）"],
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/backend_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键。本批补模板，不改发射条件；placeholders 与调用点载荷 {controlName, verdict, evidence} 双向相等。"
+    },
+    {
+      "domain": "工作流步骤函数校验",
+      "batch": "2026-11-14 错误类判据收口（#14 相位）",
+      "channel": "msgId",
+      "msgId": "WorkflowLibrary_StepFunctions_validated",
+      "owner": "Projects/FileDriven/FileDriven.Business（WorkflowLibrary）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[WorkflowLibrary] 步骤函数校验完成: scope={scope}, total={total}, warningCount={warningCount}, detail={detail}",
+      "placeholders": ["detail", "scope", "total", "warningCount"],
+      "triggers": ["WorkflowLibrary.RegisterAllWorkflowsToHub（PostInit，全部函数库注册后；scope=batch）", "WorkflowLibrary.RegisterWorkflow（单条注册；scope=single）"],
+      "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
+      "note": "2026-11-14 新增：步骤函数校验从 RegisterAll（函数库反射注册期，按 manifest 顺序、注册表未齐）移到 PostInit。三问可答：total=校验的工作流定义数，warningCount=告警数，detail=告警明细（工作流:函数）。原 WorkflowLibrary_RegisterAll_completed 的 warnings 字段同批移除，单条 RegisterWorkflow 路径的告警由本键承载，不留静默出口。"
     }
   ]
 }

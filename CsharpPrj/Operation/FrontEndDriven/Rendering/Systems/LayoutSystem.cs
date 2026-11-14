@@ -6,6 +6,7 @@ using System.Linq;
 using Common.Diagnostics;
 using ECS.Bridge;
 using ECS.Core;
+using FrameworkAbstractions.ComponentRegistry;
 using TConfig.ECS.Components;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven;
@@ -618,6 +619,24 @@ public class LayoutSystem
     /// <summary>内容最小宽不足的判定次数（去重后；0 = 所有可判定分割面板均装得下内容）。</summary>
     internal int SplitterContentUnderflowCount { get; private set; }
 
+    /// <summary>按内容最小宽夹取分割比例的累计次数（结论 → 比例写回的消费计数；不可满足不计数）。</summary>
+    internal int SplitterContentFitClampCount { get; private set; }
+
+    /// <summary>每实体校正尝试上限（严格减亏才算进展；达上限即停并落显式事实）。</summary>
+    private const int SplitterClampMaxAttemptsPerEntity = 3;
+
+    /// <summary>每 scope 校正次数上限（防整数像素边界上「每趟进步 0px」的原地打转）。</summary>
+    private const int SplitterClampMaxPerScope = 16;
+
+    /// <summary>上次校正的目标比例与亏空（用于「下一趟是否严格减少」的进展判定）。</summary>
+    private readonly record struct SplitterClampAttempt(
+        int SplitterPx, int FirstMin, int SecondMin, int Deficit, int Attempts, double Ratio);
+
+    private readonly Dictionary<Entity, SplitterClampAttempt> _splitterClampAttempts = new();
+
+    private readonly Dictionary<string, int> _splitterClampTotalsByScope =
+        new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>测试缝：最近一次行带结算采用的父宽（须来自父实体已结算几何，或布局同一基准解析）。</summary>
     internal int LastBandParentWidth { get; private set; }
 
@@ -841,6 +860,7 @@ public class LayoutSystem
         if (candidates.Count == 0)
             return;
 
+        bool ratioCorrected = false;
         foreach (var entity in candidates)
         {
             if (!_entityManager.HasComponent<SplitterRatioComponent>(entity))
@@ -854,8 +874,155 @@ public class LayoutSystem
                 continue;
 
             LastSplitterFit = fit;
+            if (TryCorrectSplitterRatio(entity, dpi, scope, in fit, out var corrected))
+            {
+                fit = corrected;
+                LastSplitterFit = fit;
+                ratioCorrected = true;
+            }
+
             StoreSplitterFit(entity, in fit);
         }
+
+        // 比例已在本趟收敛之后改写：补排一轮让子面板按新比例结算（下一趟 fit=fits 即不再请求，最多多一轮）。
+        if (ratioCorrected && !string.IsNullOrEmpty(scope))
+            AppServiceProvider.Resolve<LayoutSubsystem>()?.RequestReflow(scope);
+    }
+
+    /// <summary>
+    /// 把「内容装不下」的结论变成后果：亏空可消除时夹取 <see cref="SplitterRatioComponent"/>（唯一消费点）并重判，
+    /// 使当前比例落进「两侧内容最小宽都装得下」的可行域。
+    /// <para>物理不可满足（两侧最小宽之和 &gt; 可用宽）时不写比例，保留原比例与亏空行——夹取不能掩盖不可满足。</para>
+    /// </summary>
+    private bool TryCorrectSplitterRatio(
+        Entity entity, int dpi, string scope, in SplitterContentFit fit, out SplitterContentFit corrected)
+    {
+        corrected = fit;
+        if (!fit.Determined || fit.Fits)
+        {
+            _splitterClampAttempts.Remove(entity);
+            return false;
+        }
+
+        var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+
+        // 进展判定：同一几何/最小宽/比例下，上一次校正后亏空必须严格减少；否则停手并落显式事实，
+        // 不拿「再排一次」当兜底（整数像素边界上 22/dim 可能取整后原地不动）。
+        int priorAttempts = 0;
+        if (_splitterClampAttempts.TryGetValue(entity, out var prev)
+            && prev.SplitterPx == fit.SplitterPx
+            && prev.FirstMin == fit.FirstMinContentPx
+            && prev.SecondMin == fit.SecondMinContentPx
+            && Math.Abs(prev.Ratio - fit.Ratio) < 1e-9)
+        {
+            if (fit.DeficitPx >= prev.Deficit)
+            {
+                _splitterClampAttempts.Remove(entity);
+                LogSplitterClampNoProgress(entity, scopeKey, prev, fit, "no-strict-decrease");
+                return false;
+            }
+
+            if (prev.Attempts >= SplitterClampMaxAttemptsPerEntity)
+            {
+                _splitterClampAttempts.Remove(entity);
+                LogSplitterClampNoProgress(entity, scopeKey, prev, fit, "attempt-cap");
+                return false;
+            }
+
+            priorAttempts = prev.Attempts;
+        }
+        else
+        {
+            // 输入面变了（尺寸 / 最小宽 / 用户拖拽）⇒ 旧尝试不再代表同一问题。
+            _splitterClampAttempts.Remove(entity);
+        }
+
+        var correctedInScope = _splitterClampTotalsByScope.GetValueOrDefault(scopeKey);
+        if (correctedInScope >= SplitterClampMaxPerScope)
+        {
+            if (LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentFitClampNoProgress|{scopeKey}|scope-cap", 60000))
+            {
+                FrontEndDrivenLog.Log("Layout_Splitter_ContentFitClampNoProgress", new
+                {
+                    scope = scopeKey,
+                    splitter = ControlNameOf(entity),
+                    reason = "scope-cap",
+                    cap = SplitterClampMaxPerScope,
+                    corrections = correctedInScope,
+                    deficitPx = fit.DeficitPx,
+                    attempts = priorAttempts,
+                    epoch = _layoutEpoch,
+                });
+            }
+
+            return false;
+        }
+
+        if (!SplitterContentFitPolicy.TryFitRatio(
+                fit.SplitterPx, fit.BarPx, fit.Ratio,
+                fit.FirstMinContentPx, fit.SecondMinContentPx, out var fitted))
+            return false;
+
+        if (Math.Abs(fitted - fit.Ratio) < 1e-9)
+            return false;
+
+        _entityManager.AddOrSetComponentIfChanged(entity, new SplitterRatioComponent { Ratio = fitted });
+        if (!SplitterContentFitProbe.TryEvaluate(_entityManager, _candidates, entity, dpi, out var refit))
+            return false;
+
+        corrected = refit;
+        SplitterContentFitClampCount++;
+        _splitterClampTotalsByScope[scopeKey] = correctedInScope + 1;
+
+        int attempts = priorAttempts + 1;
+        if (corrected.Fits)
+            _splitterClampAttempts.Remove(entity);
+        else
+            _splitterClampAttempts[entity] = new SplitterClampAttempt(
+                fit.SplitterPx, fit.FirstMinContentPx, fit.SecondMinContentPx,
+                corrected.DeficitPx, attempts, fitted);
+
+        // 低频记账：只记「确实改写了比例」的事实，同一 splitter 60s 一条；亏空不可满足的仍走 Underflow 行。
+        if (!LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentFitClamped|{ControlNameOf(entity)}", 60000))
+            return true;
+
+        FrontEndDrivenLog.Log("Layout_Splitter_ContentFitClamped", new
+        {
+            splitter = ControlNameOf(entity),
+            beforeRatio = Math.Round(fit.Ratio, 4),
+            afterRatio = Math.Round(fitted, 4),
+            deficitPx = fit.DeficitPx,
+            deficitAfter = corrected.DeficitPx,
+            attempts,
+            verdictBefore = fit.Verdict,
+            splitterPx = fit.SplitterPx,
+            bar = fit.BarPx,
+            firstMinContentPx = fit.FirstMinContentPx,
+            secondMinContentPx = fit.SecondMinContentPx,
+        });
+
+        return true;
+    }
+
+    /// <summary>校正无进展的显式事实（不允许用重排次数掩盖「一步没动」）。</summary>
+    private void LogSplitterClampNoProgress(
+        Entity entity, string scopeKey, in SplitterClampAttempt prev, in SplitterContentFit fit, string reason)
+    {
+        if (!LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentFitClampNoProgress|{ControlNameOf(entity)}", 60000))
+            return;
+
+        FrontEndDrivenLog.Log("Layout_Splitter_ContentFitClampNoProgress", new
+        {
+            scope = scopeKey,
+            splitter = ControlNameOf(entity),
+            reason,
+            beforeRatio = Math.Round(prev.Ratio, 4),
+            afterRatio = Math.Round(fit.Ratio, 4),
+            deficitPx = fit.DeficitPx,
+            previousDeficitPx = prev.Deficit,
+            attempts = prev.Attempts,
+            epoch = _layoutEpoch,
+        });
     }
 
     /// <summary>落结论组件（值未变零写入）+ 亏空去重上报；亏空消失即清理去重记录。</summary>

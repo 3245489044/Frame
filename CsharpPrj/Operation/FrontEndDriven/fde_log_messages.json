@@ -1078,11 +1078,6 @@
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
-    "frame.pipeline.capture.abandoned": {
-      "template": "[帧管线] 采集封送放弃 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, streak={streak}",
-      "level": "Info",
-      "category": "FrontEndDriven.Perf"
-    },
     "frame.pipeline.compose.abandoned": {
       "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
       "level": "Info",
@@ -1353,9 +1348,9 @@
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
     },
-    "LayoutProjection_basis_reflow": {
-      "template": "[布局] 物理基准回流：以控件真实尺寸校准 ECS 基准（只回流尺寸） — entity={entity}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, calibrations={calibrations}",
-      "level": "Info",
+    "LayoutProjection_basis_reflow_leaf": {
+      "template": "[布局] 叶控件原生高度回流（设计行为，非脱钩） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
+      "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
     "LayoutSubsystem_basis_feedback_rescheduled": {
@@ -1369,13 +1364,28 @@
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
     },
+    "Layout_Splitter_ContentFitClamped": {
+      "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, deficitAfter={deficitAfter}, attempts={attempts}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
+      "level": "Info",
+      "category": "FrontEndDriven.Layout"
+    },
+    "Layout_Splitter_ContentFitClampNoProgress": {
+      "template": "[布局] 分割面板比例校正无进展（停止校正，保留亏空） — scope={scope}, splitter={splitter}, reason={reason}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, previousDeficitPx={previousDeficitPx}, attempts={attempts}, epoch={epoch}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Layout"
+    },
     "RenderRequestQueue_deferred_to_next_frame": {
       "template": "[重渲染] 执行期新请求已排到下一帧（正常帧边界，非异常）— pendingScopes={pendingScopes}, suppressed={suppressed}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage"
     },
+    "Layout_Pending_Unsettled": {
+      "template": "[布局] 收敛轮次耗尽仍有未稳定实体（保留旧投影，代价：本帧不追平）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Layout"
+    },
     "LayoutProjection_summary": {
-      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}",
+      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}, basisLeafCalibrations={basisLeafCalibrations}",
       "level": "Info",
       "category": "FrontEndDriven.Layout"
     },
@@ -1390,7 +1400,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "surface.capture.marshal_timeout": {
-      "template": "[表面] 帧采集封送超时 — window={window}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}",
+      "template": "[表面] 帧采集封送超时 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, streak={streak}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },

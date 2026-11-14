@@ -116,4 +116,30 @@ public static class SplitterContentFitPolicy
             deficit,
             verdict);
     }
+
+    /// <summary>
+    /// 求「两侧内容最小宽都装得下」的最近合法比例（把结论变成后果的唯一算法）。
+    /// <para>返回 false = 物理不可满足（firstMin + secondMin &gt; 可用宽）或尺寸非法，此时 <paramref name="fitted"/> 原样返回，
+    /// 调用方不得用夹取掩盖不可满足；调用方应与当前比例比较后再决定是否写回。</para>
+    /// <para>可行域 lo=firstMin/dimension、hi=(available−secondMin)/dimension；dist=round(ratio×dimension)，
+    /// 边界值经 round 仍恰好等于所需像素，不会因取整再触发一次亏空。</para>
+    /// </summary>
+    public static bool TryFitRatio(
+        int splitterPx, int barPx, double ratio,
+        int firstMinContentPx, int secondMinContentPx, out double fitted)
+    {
+        fitted = ratio;
+
+        int dimension = splitterPx;
+        int available = dimension - Math.Max(0, barPx);
+        int firstMin = Math.Max(0, firstMinContentPx);
+        int secondMin = Math.Max(0, secondMinContentPx);
+        if (dimension <= 0 || available <= 0 || firstMin + secondMin > available)
+            return false;
+
+        double lo = (double)firstMin / dimension;
+        double hi = (double)(available - secondMin) / dimension;
+        fitted = Math.Min(Math.Max(ratio, lo), hi);
+        return true;
+    }
 }

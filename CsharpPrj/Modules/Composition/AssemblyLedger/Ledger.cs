@@ -45,8 +45,8 @@ public static class AssemblyPlanRunner
 /// 装配账本：按登记顺序执行步骤，显式 <c>IsFatal</c>、跳过必须带原因、首个致命失败即停并点名。
 /// <para>顺序 100% 来自登记序，本类不排序、不推导依赖。执行循环不在本类：步骤登记后被投影为块，
 /// 唯一循环是 <see cref="BlockPipeline"/>；本类只保留「诊断 → 账本报告」的投影。</para>
-/// <para>取消语义：任一步抛 <see cref="OperationCanceledException"/> 记 Aborted 并停止，
-/// 报告 <see cref="AssemblyReport.Cancelled"/>=true；调用方据此走取消收口。</para>
+/// <para>取消语义：步骤抛 <see cref="OperationCanceledException"/> 且本块 token 已取消 → 记 Aborted 并停止，
+/// 报告 <see cref="AssemblyReport.Cancelled"/>=true；token 未取消的 OCE 记失败（带来源），不冒充取消。</para>
 /// </summary>
 public abstract class AssemblyLedgerBase : IAssemblyStepSink
 {
@@ -197,6 +197,33 @@ public abstract class AssemblyLedgerBase : IAssemblyStepSink
 
         public string Description => $"startup step {_entry.Name}";
 
+        /// <summary>
+        /// 非本运行取消的 OCE：带出来源、内层链与首个堆栈帧，便于定位是哪个库/嵌套任务取消了。
+        /// <para>这条文本进失败行（不吞），与「本运行已取消 → Aborted」是两种不同的事实。</para>
+        /// </summary>
+        private static string DescribeForeignCancellation(OperationCanceledException ex)
+        {
+            var source = string.IsNullOrEmpty(ex.Source) ? "unknown" : ex.Source;
+            var inner = ex.InnerException is { } nested
+                ? $" inner={nested.GetType().Name}: {OneLineText(nested.Message)}"
+                : string.Empty;
+            return $"OperationCanceledException 但本运行 token 未取消（source={source}{inner}，"
+                   + $"位置={FirstFrame(ex)}）：{OneLineText(ex.Message)}";
+        }
+
+        private static string FirstFrame(Exception ex)
+        {
+            var stack = ex.StackTrace;
+            if (string.IsNullOrEmpty(stack))
+                return "无堆栈";
+
+            var lineBreak = stack.IndexOf('\n');
+            return (lineBreak < 0 ? stack : stack[..lineBreak]).Trim();
+        }
+
+        private static string OneLineText(string? text)
+            => string.IsNullOrEmpty(text) ? string.Empty : text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+
         /// <summary>只声明致命性：重试/超时/收敛一律保持默认（装配步骤不做内核级重跑）。</summary>
         public BlockPolicy Policy => new() { IsFatal = _entry.IsFatal };
 
@@ -218,8 +245,14 @@ public abstract class AssemblyLedgerBase : IAssemblyStepSink
                 await _entry.Execute(cancellationToken).ConfigureAwait(true);
                 return BlockResult.Ok();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                // 折叠判据看**本块 token 事实**，不看异常类型：只有本次运行真被取消才是 Abort。
+                // 内层 OCE（库自带 CTS 超时、嵌套 Task 取消）与本次运行无关，若也折成 Abort，
+                // 阶段死在中间却记成「已取消/正常收尾」——「取消」这个词就在账上失去意义。这种情况记失败并带来源。
+                if (!cancellationToken.IsCancellationRequested)
+                    return BlockResult.Fail(DescribeForeignCancellation(ex), ex);
+
                 // 取消不是业务失败：记 Aborted 并停止，报告 cancelled=true（调用方走取消收口）。
                 return BlockResult.Abort(AbortReason);
             }

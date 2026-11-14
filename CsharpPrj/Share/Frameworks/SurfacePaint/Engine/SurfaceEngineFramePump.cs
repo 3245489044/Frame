@@ -761,6 +761,16 @@ public static class SurfaceEngineFramePump
 
         var cacheKey = CacheKey(job.Domain, job.Token);
         var budgetKey = beat.BudgetKeyOf(index);
+
+        // 首拍 Warming：本拍已提交、首帧未完成。只记「未完成」，不登记在途——它不代表
+        // 「同 token 仍在渲染」，下一拍要允许立刻提交，否则首帧被 500ms 在途宽限拖住。
+        if (failure is SurfaceFramePairing.WarmingReason or SurfaceFramePairing.WarmingStalledReason)
+        {
+            Delivery.NotePending(job.Token, BeatLane, failure);
+            beat.Log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
+            return;
+        }
+
         if (IsTransient(failure))
         {
             var escalation = Delivery.NoteNotReady(cacheKey, budgetKey, job.Token, BeatLane, failure);

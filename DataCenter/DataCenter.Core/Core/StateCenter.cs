@@ -192,7 +192,22 @@ namespace Operation.StateBlock.Core
         /// <para>本方法<b>承诺不抛</b>：进程退出语义下释放失败仅跳过（资源由进程退出回收），
         /// 但失败/跳过逐条落一行可见输出（固定前缀 <c>[statecenter.shutdown_failed]</c>），不再有静默跳过。</para>
         /// </summary>
-        public void Shutdown()
+        public void Shutdown() => Shutdown(null);
+
+        private int _shutdownFailureCount;
+        private int _shutdownTimeoutCount;
+
+        /// <summary>关停期失败段数（内层账对外的读出口：与外层停机账同一本账，0 = 全部释放成功）。</summary>
+        public int ShutdownFailureCount => Volatile.Read(ref _shutdownFailureCount);
+
+        /// <summary>关停期有界等待超时段数（&gt; 0 表示有段落在上限内没结束、已放行后续释放）。</summary>
+        public int ShutdownTimeoutCount => Volatile.Read(ref _shutdownTimeoutCount);
+
+        /// <param name="actorStopTimeout">
+        /// Actor 关闭的有界等待（P3）：null = 保持既有无限等待；有值时超时记一条
+        /// <c>[statecenter.shutdown_timeout]</c> 并继续（不静默放行）。等待期间本方法不持任何锁。
+        /// </param>
+        public void Shutdown(TimeSpan? actorStopTimeout)
         {
             if (_disposed) return;
             _disposed = true;
@@ -218,35 +233,45 @@ namespace Operation.StateBlock.Core
                 }
             }
 
-            // ② Actor 资源释放（Shutdown 未关闭 Actor 属原实现遗漏）
+            // ② Actor 资源释放（Shutdown 未关闭 Actor 属原实现遗漏）。
+            //    P3：可给一个有界等待；超时记事实并放行后续释放，不再无限阻塞 UI 线程。
             try
             {
-                _orchestrator.ShutdownAllActorsAsync().GetAwaiter().GetResult();
+                var stop = _orchestrator.ShutdownAllActorsAsync();
+                if (actorStopTimeout is { } timeout && !stop.Wait(timeout))
+                {
+                    RecordShutdownTimeout("actors", timeout);
+                    // 放行不等于假装成功：超时后若最终失败，仍进同一本账。
+                    _ = stop.ContinueWith(
+                        static (task, state) => ((StateCenter)state!).RecordShutdownFailure(
+                            "actors",
+                            "超时后仍未结束：" + OneLine(task.Exception?.GetBaseException().Message ?? "unknown")),
+                        this,
+                        TaskContinuationOptions.OnlyOnFaulted);
+                }
+                else
+                {
+                    stop.GetAwaiter().GetResult();
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                // 同上
+                RecordShutdownFailure("actors", ex.Message);
             }
 
             // ③ 订阅面与存储视图解绑（F-49）：hub 与各 StateStore 对 cell 的变更订阅必须解绑，
             //    否则停机后 cell 仍持有 handler（写路径继续回调已停机中心）。
-            try
+            //    逐项隔离：一项失败不跳过其余，也不空吞（失败进同一本账）。
+            TryDispose("subscriptions.global-store", _globalStore.Dispose);
+            foreach (var entry in _scopeStores.ToArray())
             {
-                _globalStore.Dispose();
-                foreach (var store in _scopeStores.Values)
-                {
-                    if (store is StateStore stateStore)
-                        stateStore.Dispose();
-                }
-                _scopeStores.Clear();
-                _rootView?.Dispose();
-                _rootView = null;
-                _hub.Dispose();
+                if (entry.Value is StateStore stateStore)
+                    TryDispose($"subscriptions.scope-store[{entry.Key}]", stateStore.Dispose);
             }
-            catch
-            {
-                // 同上
-            }
+            _scopeStores.Clear();
+            TryDispose("subscriptions.root-view", () => _rootView?.Dispose());
+            _rootView = null;
+            TryDispose("subscriptions.hub", _hub.Dispose);
         }
 
         // ── IStateManager（scope 分区） ──
@@ -284,12 +309,35 @@ namespace Operation.StateBlock.Core
         public void Dispose() => Shutdown();
 
         /// <summary>关停期失败/跳过的唯一可见出口：固定前缀 + 单行 key=value（前缀即登记键）。</summary>
-        private static void RecordShutdownFailure(string stage, string error)
+        private void RecordShutdownFailure(string stage, string error)
         {
+            Interlocked.Increment(ref _shutdownFailureCount);
             // 本层不引日志框架（R-DC2/G2：不引语言栈与宿主设施），用 BCL 可见行承接「不静默」。
             // 升级条件：Core 获得结构化日志出口后，只改这一处（换成出口调用），并把这个 reserved 键转 active。
             Console.Error.WriteLine(
                 $"[statecenter.shutdown_failed] stage={stage} error=\"{OneLine(error)}\"");
+        }
+
+        /// <summary>有界等待超时（P3）：与失败分开记，明确「没结束但已放行」，不混进异常口径。</summary>
+        private void RecordShutdownTimeout(string stage, TimeSpan timeout)
+        {
+            Interlocked.Increment(ref _shutdownTimeoutCount);
+            Console.Error.WriteLine(
+                $"[statecenter.shutdown_timeout] stage={stage} timeoutMs={(long)timeout.TotalMilliseconds}"
+                + " error=\"有界等待未结束，已放行后续释放\"");
+        }
+
+        /// <summary>逐项隔离的释放：单项失败登记进同一本账，不影响其余项、不空吞。</summary>
+        private void TryDispose(string stage, Action dispose)
+        {
+            try
+            {
+                dispose();
+            }
+            catch (Exception ex)
+            {
+                RecordShutdownFailure(stage, ex.Message);
+            }
         }
 
         /// <summary>受控单行：异常消息可能带换行，落日志前压平，保证一行一条、可 grep。</summary>

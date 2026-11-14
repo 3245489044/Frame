@@ -18,8 +18,17 @@ public static class DeclarationExemptions
 
     private static readonly Lazy<IReadOnlySet<string>> Cached = new(LoadCore, isThreadSafe: true);
 
+    private static readonly Lazy<int> CachedOrphanImplMax = new(LoadOrphanImplMax, isThreadSafe: true);
+
     /// <summary>全部豁免 implId（只读）。</summary>
     public static IReadOnlySet<string> All => Cached.Value;
+
+    /// <summary>
+    /// 孤儿实现数棘轮上限（只许降不许升）。
+    /// <para>fail-closed：豁免册缺失 / <c>ratchet</c> 缺失 / <c>orphanImplMax</c> 缺失或非整数 ⇒ 直接抛错。
+    /// 不允许用「删掉一行 JSON」把棘轮永久关掉（那会退化成「机制存在但可被配置静默关闭」）。</para>
+    /// </summary>
+    public static int OrphanImplMax => CachedOrphanImplMax.Value;
 
     /// <summary>该实现是否被豁免。</summary>
     public static bool Contains(string? implId)
@@ -59,6 +68,46 @@ public static class DeclarationExemptions
         catch (IOException) { }
 
         return result;
+    }
+
+    private static int LoadOrphanImplMax()
+    {
+        var path = ResolvePath();
+        if (path is null)
+        {
+            throw new InvalidOperationException(
+                "decl.orphan-impl-ratchet-baseline-missing: 未找到豁免册 " + RelativePath + "（棘轮基线不可缺省）。");
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            throw new InvalidOperationException(
+                "decl.orphan-impl-ratchet-baseline-invalid: 豁免册不可解析 — " + ex.Message, ex);
+        }
+
+        using (doc)
+        {
+            if (!doc.RootElement.TryGetProperty("ratchet", out var ratchet)
+                || ratchet.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException(
+                    "decl.orphan-impl-ratchet-baseline-invalid: 缺 ratchet 对象（禁止用删配置关闭棘轮）。");
+            }
+
+            if (!ratchet.TryGetProperty("orphanImplMax", out var max) || !max.TryGetInt32(out var value)
+                || value < 0)
+            {
+                throw new InvalidOperationException(
+                    "decl.orphan-impl-ratchet-baseline-invalid: 缺 ratchet.orphanImplMax、不是整数或为负。");
+            }
+
+            return value;
+        }
     }
 
     private static string? ResolvePath()

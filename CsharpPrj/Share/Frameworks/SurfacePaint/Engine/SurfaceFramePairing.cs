@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using MathematicalAlgorithms.Surface;
 
 namespace Share.SurfacePaint.Engine;
 
@@ -24,30 +25,37 @@ namespace Share.SurfacePaint.Engine;
 internal static class SurfaceFramePairing
 {
     /// <summary>没配到本卡请求帧时的原因码（瞬态：下一拍会再来；与批量路径同一口径）。</summary>
-    internal const string NotReadyReason = "frame-not-ready";
+    internal const string NotReadyReason = SurfaceFrameStatusVocabulary.NotReady;
 
     /// <summary>回读队列满（本拍既未提交也未读取）：同属瞬态节奏问题，与未就绪一起构成瞬态集合。</summary>
-    internal const string BackloggedReason = "readback-backlogged";
+    internal const string BackloggedReason = SurfaceFrameStatusVocabulary.Backlogged;
 
     /// <summary>
     /// 本拍被外部取消（端口以 <see cref="OperationCanceledException"/> 表达）：未完成，不是失败。
     /// <para>与 <see cref="NotReadyReason"/> 同为「下一拍再来」，但取消在交付账本里单独留账
     /// （<c>canceled:&lt;相位&gt;</c>），不进故障分子。</para>
     /// </summary>
-    internal const string CancelledReason = "canceled";
+    internal const string CancelledReason = SurfaceFrameStatusVocabulary.Canceled;
+
+    /// <summary>新通道首拍（已提交、无上一拍可读）：节奏类，但**不**进在途宽限（见契约表说明）。</summary>
+    internal const string WarmingReason = SurfaceFrameStatusVocabulary.Warming;
+
+    /// <summary>预热停滞（超过上限、仍无任何已交付帧）：瞬态；失败只记一次，之后只累加拍数。</summary>
+    internal const string WarmingStalledReason = SurfaceFrameStatusVocabulary.WarmingStalled;
 
     /// <summary>
     /// 「响应少卡」的原因码：生产方是批量桥 <c>EngineSurfaceBridge.ParseBatchResponse</c>（该文件本批被另一条线独占，仍写字面量）。
     /// 本表是它在配对侧的唯一读点；生产方改引用本常量后，全仓应只剩这一处声明。
     /// </summary>
-    internal const string BatchCardMissingReason = "batch-card-missing";
+    internal const string BatchCardMissingReason = SurfaceFrameStatusVocabulary.BatchCardMissing;
 
     /// <summary>
     /// 瞬态原因集合（唯一判据）：只有这些码表示「下一拍再来」，其余一律按真实故障处置。
-    /// <para>引擎侧词表唯一真源是 <c>SurfaceFrameVocab</c>；本表是它在框架侧的唯一读点，禁在调用方另写字符串判等。</para>
+    /// <para>判据本身在契约层 <see cref="SurfaceFrameStatusVocabulary.IsTransient"/>（S3 单源）；
+    /// 本方法只是它在框架侧的读点，禁在调用方另写字符串判等。</para>
     /// </summary>
     internal static bool IsTransient(string reason)
-        => reason is NotReadyReason or BackloggedReason or CancelledReason;
+        => SurfaceFrameStatusVocabulary.IsTransient(reason);
 
     /// <summary>
     /// 这一帧能否交给请求 token 为 <paramref name="requestedToken"/> 的卡。

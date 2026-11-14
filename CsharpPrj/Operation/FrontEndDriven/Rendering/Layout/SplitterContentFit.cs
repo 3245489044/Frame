@@ -111,6 +111,13 @@ public static class SplitterContentFitPolicy
             fit.DeficitPx,
             fit.Verdict);
     }
+
+    /// <summary>内容最小宽可行比例的夹取（内核算法单源；本方法只转发，不另写一套）。</summary>
+    public static bool TryFitRatio(
+        int splitterPx, int barPx, double ratio,
+        int firstMinContentPx, int secondMinContentPx, out double fitted)
+        => KernelSplitterContentFitPolicy.TryFitRatio(
+            splitterPx, barPx, ratio, firstMinContentPx, secondMinContentPx, out fitted);
 }
 
 /// <summary>

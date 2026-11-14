@@ -1054,7 +1054,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.backdrop.layer.summary": {
-      "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
+      "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, degradedFolded={degradedFolded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1095,7 +1095,7 @@
     },
     "surface.log.suppressed": {
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
-      "level": "Debug",
+      "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.compose.segments": {

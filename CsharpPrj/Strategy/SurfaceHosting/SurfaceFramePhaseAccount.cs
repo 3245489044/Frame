@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using Modules.Hardware.Scheduling;
+using Share.SurfacePaint.Engine;
 
 namespace Strategy.SurfaceHosting;
 
@@ -14,8 +15,10 @@ namespace Strategy.SurfaceHosting;
 /// 本类把「未执行」也按同一 schema 结账，出口因此自证。</para>
 /// <para>不新增报告对象：行类型复用 <see cref="PhaseReport"/> / <see cref="FramePhaseStatus"/>，
 /// 也不复制 <see cref="FrameReport"/>（泵跑过时直接投影其 <see cref="FrameReport.Phases"/>）。</para>
-/// <para>唯一写点 = 中止出口 <see cref="NoteAborted"/> / 成功出口 <see cref="NotePumped"/>；
-/// 唯一读点 = <see cref="Read"/>（低频出口）。</para>
+/// <para><b>三处出口同一笔账</b>：泵结账、合成中止都写进按拍交接账（<see cref="SurfaceFrameBeatAccounts"/>），
+/// 本类只做投影：本拍被中止 ⇒ <see cref="SourceAborted"/> + 中止码（含开销量）；
+/// 本拍结过账 ⇒ <see cref="SourcePump"/> + **本拍聚合**（一次合成的多次引擎往返求和，不是最后一张卡）；
+/// 两者都没有 ⇒ 再看 <see cref="Aborts"/> 的入口中止登记（合成根本没进入）⇒ 仍无 ⇒ <see cref="SourceNone"/>。</para>
 /// <para><b>泵报告的所有权 = 这一拍</b>：报告不是本类的状态，而是由调用方按拍传入
 /// （<c>SurfaceEngineFramePump.LastFrameReport</c> 投影自按拍交接账 <c>SurfaceFrameBeatAccounts.Current</c>）。
 /// 合成在车道线程结账、本类在刷新线程读取，因此**不得**改成线程静态字段——那会让读者恒读到 null，
@@ -105,8 +108,34 @@ public static class SurfaceFramePhaseAccount
     public static (string Source, long FrameIndex, string Abort, bool? WithinBudget, IReadOnlyList<PhaseReport> Rows)
         Read(string windowKey, FrameReport? report)
     {
+        // 本拍的账（按拍交接，不是线程静态）：合成在中止出口登记一次，这里从同一笔账投影
+        // ——「放弃」因此不再在 timing/health/phases 三处各写一套（此前放弃拍不入账，
+        // phases 读成 not-accounted、而紧挨着的 abandoned 行写着真实开销量，自相矛盾）。
+        var beat = SurfaceFrameBeatAccounts.Current;
+        var abandoned = beat.ConsumeAbandon();
+        var snapshot = beat.Capture();
+
+        if (abandoned is { } abandon)
+        {
+            var abort = string.IsNullOrEmpty(abandon.Detail)
+                ? abandon.Code
+                : abandon.Code + "(" + abandon.Detail + ")";
+
+            // 已跑过若干子拍才被中止：行是真实测量（部分完成），来源仍如实写成 aborted。
+            // 一行都没跑：九行 NotRun + 中止码，快速判据留 null（不冒充「在预算内」）。
+            return snapshot.SubBeats > 0
+                ? (SourceAborted, snapshot.FrameIndex, abort, snapshot.WithinBudget, snapshot.Rows)
+                : (SourceAborted, -1, abort, null, NotRun(UpstreamPrefix + abort));
+        }
+
         if (report is not null && report.Phases.Count > 0)
-            return (SourcePump, report.FrameIndex, "-", report.WithinBudget, report.Phases);
+        {
+            // 一次合成会多次往返引擎（逐卡 / 整批）：投影**本拍聚合**，不是「最后一张卡那一拍」。
+            // 单子拍时快照与报告逐行一致，因此不必分叉。
+            return snapshot.SubBeats > 0
+                ? (SourcePump, snapshot.FrameIndex, "-", snapshot.WithinBudget, snapshot.Rows)
+                : (SourcePump, report.FrameIndex, "-", report.WithinBudget, report.Phases);
+        }
 
         string? registered = null;
         string? detail = null;
@@ -121,10 +150,16 @@ public static class SurfaceFramePhaseAccount
 
         var code = registered ?? NotAccountedReason;
         var reason = UpstreamPrefix + (string.IsNullOrEmpty(detail) ? code : code + "(" + detail + ")");
+        var source = registered is null ? SourceNone : SourceAborted;
+        return (source, -1, string.IsNullOrEmpty(detail) ? code : code + "(" + detail + ")", null, NotRun(reason));
+    }
+
+    /// <summary>九行「未执行」：未执行 ≠ 超界，额度/条目/耗时都留 0，<c>Over</c> 因此恒 false（不制造「超支」假事实）。</summary>
+    private static PhaseReport[] NotRun(string reason)
+    {
         var rows = new PhaseReport[PhaseOrder.Length];
         for (var i = 0; i < rows.Length; i++)
         {
-            // 未执行 ≠ 超界：额度/条目/耗时都留 0，Over 因此恒 false（不制造「超支」假事实）。
             rows[i] = new PhaseReport(
                 Phase: PhaseOrder[i],
                 Items: 0,
@@ -136,7 +171,6 @@ public static class SurfaceFramePhaseAccount
                 DegradeReason: reason);
         }
 
-        var source = registered is null ? SourceNone : SourceAborted;
-        return (source, -1, string.IsNullOrEmpty(detail) ? code : code + "(" + detail + ")", null, rows);
+        return rows;
     }
 }

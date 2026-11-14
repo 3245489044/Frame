@@ -280,12 +280,12 @@
       "msgId": "surface.log.suppressed",
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
-      "level": "Debug",
+      "level": "Info",
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
       "placeholders": ["source", "suppressed", "window", "windowMs"],
-      "triggers": ["各限频发射点在窗口放行且折叠数 > 0 时随明细回填（执行体 = Common.Diagnostics.LogEmissionGate，窗口常量 = Share.SurfacePaint.Compat.SurfaceLogEmission）"],
+      "triggers": ["各限频发射点在窗口放行且折叠数 > 0 时随明细回填（执行体 = Common.Diagnostics.LogEmissionGate，窗口常量 = Share.SurfacePaint.Compat.SurfaceLogEmission）", "显示层折叠：LogCollapser 实际丢弃条数由 SurfaceRefreshHost 每拍取走并回填（source=surface.log.collapser）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "限频统一后的抑制量可见化：source 为受控键（engine.batch.fallback / engine.texture.publish / frame.pipeline.capture.wait / frame.pipeline.compose.thread / surface.pointer.coalesce），suppressed = 上次回填以来被折叠的条数。空拍的折叠数仍走 frame.pipeline.timing 的 emptySuppressed 字段。"
+      "note": "压制量的唯一出口（Info ⇒ 默认可见）：source 为受控键（engine.batch.fallback / engine.texture.publish / frame.pipeline.capture.wait / frame.pipeline.compose.thread / surface.pointer.coalesce / surface.log.collapser），suppressed = 上次回填以来被折叠的条数。source=surface.log.collapser 的数字与 LogCollapser 实际从控制台丢弃的条数是同一笔账（同一递增点）。空拍的折叠数仍走 frame.pipeline.timing 的 emptySuppressed 字段。"
     },
     {
       "domain": "合成分段耗时",

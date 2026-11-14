@@ -94,7 +94,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 var callerInfo = GetCallerInfo();
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.loader_not_initialized", new { keyPrefix, moduleName, msgId });
                 LogRepository.Write("WARN", "System", moduleName,
-                    $"日志加载器未初始化: keyPrefix='{keyPrefix}'. 请确保 framework.config.json 的 logging.modules 中已配置此 keyPrefix 和对应的 JSON 路径.{callerInfo}");
+                    $"日志加载器未初始化: keyPrefix='{keyPrefix}'. 请确保 framework.config.json 的 logging.modules 中已配置此 keyPrefix 和对应的 JSON 路径.{callerInfo}",
+                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|loader-not-initialized|{keyPrefix}");
                 msgDef = null;
                 return false;
             }
@@ -117,7 +118,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
                     + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
                     + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
-                    + GetCallerInfo());
+                    + GetCallerInfo(),
+                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}|{msgId}");
                 return false;
             }
             return true;
@@ -214,7 +216,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                         $"[{LogContractViolations.Marker}] code=placeholder-unbound msgId='{msgId}', keyPrefix='{keyPrefix}', "
                         + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
                         + $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
-                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}");
+                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
+                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|placeholder-unbound|{keyPrefix}|{msgId}");
                 }
             }
 
@@ -231,7 +234,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                         + $"提供但模板未引用=[{unused}]. "
                         + "这些字段在绑定期即被丢弃（正文里不存在）；"
                         + "要么在模板补占位符，要么在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
-                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}");
+                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
+                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|payload-unused|{keyPrefix}|{msgId}");
                 }
             }
         }

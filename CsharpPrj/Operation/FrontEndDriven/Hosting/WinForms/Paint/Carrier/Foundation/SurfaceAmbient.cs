@@ -39,7 +39,7 @@ internal static class SurfaceAmbient
     /// <summary>宿主背景（页面场切片）。B4 后仅测试/诊断调用；生产像素来自快照。</summary>
     internal static void PaintHostSurface(Control control, Graphics graphics)
         => SurfaceAmbientScene.PaintHostSurface(
-            ViewportOf(control), IdOf(control), graphics, WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance, WinFormsSurfacePorts.Log);
+            ViewportOf(control), IdOf(control), graphics, WinFormsSurfacePorts.Engine ?? SurfaceEnginePort.Instance, WinFormsSurfacePorts.Log);
 
     /// <summary>卡片 chrome。B4 后仅测试/诊断调用；生产像素来自快照。</summary>
     internal static void PaintPanelChrome(Control control, Graphics graphics, Rectangle bounds, ResolvedMaterial material)

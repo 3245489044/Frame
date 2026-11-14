@@ -267,6 +267,17 @@ public static partial class SkinDecorator
     }
 
     /// <summary>
+    /// 窗体「不可采集」判据的**唯一实现**：<see cref="SurfaceCaptureAbsence.WindowDisposed"/> 只从这里产出。
+    /// <para>为什么收敛成一个方法：宿主在发起封送前也要问同一个问题（否则会对已释放窗体 <c>BeginInvoke</c>）——
+    /// 两处各写一份 <c>IsDisposed || Disposing</c> 会让「什么算不可采集」出现两个真相，
+    /// 一处补了新条件另一处不知道，而两处注释又会各自声称「唯一」。</para>
+    /// </summary>
+    /// <param name="form">窗口根（调用方保证非 null）。</param>
+    /// <returns>已释放/正在释放 ⇒ <see cref="SurfaceCaptureAbsence.WindowDisposed"/>；可采集 ⇒ null。</returns>
+    internal static SurfaceCaptureAbsence? WindowAbsenceOf(Form form)
+        => form.IsDisposed || form.Disposing ? SurfaceCaptureAbsence.WindowDisposed : null;
+
+    /// <summary>
     /// 采集窗口级帧输入（**UI 线程**）：只取像素，投影自 <see cref="CaptureAttempt"/>（null = 本拍不可成像，原因不在本重载表达）。
     /// <para>不再逐控件抓背景：背景由窗口级事实/后续批次统一提供。</para>
     /// </summary>
@@ -279,21 +290,24 @@ public static partial class SkinDecorator
     /// <summary>
     /// 本窗口采集的**唯一状态产出口**：控件/材质/视口 → 不可变请求集，或者一个显式缺席原因。
     /// <para>三个「不可成像」点各有名字，不再共用一个 null：窗体已释放
-    /// （<see cref="SurfaceCaptureAbsence.WindowDisposed"/>）、视口暂时无效/布局尚未落定
-    /// （<see cref="SurfaceCaptureAbsence.ViewportInvalid"/>）、零可成像卡
+    /// （<see cref="SurfaceCaptureAbsence.WindowDisposed"/>，判据唯一实现在 <see cref="WindowAbsenceOf"/>）、
+    /// 视口暂时无效/布局尚未落定（<see cref="SurfaceCaptureAbsence.ViewportInvalid"/>）、零可成像卡
     /// （<see cref="SurfaceCaptureAbsence.CaptureEmpty"/>）。前两者是「本拍还做不了」，后者是「做完了但没有」——
     /// 下游据此决定能否沿用上一拍输入。</para>
     /// <para>不再逐控件抓背景：背景由窗口级事实/后续批次统一提供。</para>
     /// <para><paramref name="cache"/> 非空 ⇒ 只对脏控件重算几何（PointToScreen/ClientSize 等 Win32 换算），
     /// 其余直接复用缓存；null ⇒ 全量重算（旧行为，测试/无缓存调用）。</para>
     /// </summary>
-    internal static SurfaceCaptureAttempt CaptureAttempt(Form? form, SurfaceCardCache? cache)
+    internal static SurfaceCaptureAttempt CaptureAttempt(Form form, SurfaceCardCache? cache)
     {
         // 帧边界 = 装饰批次的收口点：渲染阶段（Attach→ResolveDeclaredMaterial）累计的判定在这里压成一条汇总，
         // 不再按控件逐条落 Info。即使本次采集随后早退（无窗体/无卡），批次也已收口，不会跨拍累积。
         FlushMaterialSummary();
 
-        if (form is null || form.IsDisposed) return SurfaceCaptureAttempt.Missing(SurfaceCaptureAbsence.WindowDisposed);
+        if (WindowAbsenceOf(form) is { } windowAbsence)
+        {
+            return SurfaceCaptureAttempt.Missing(windowAbsence);
+        }
 
         var windowViewport = SurfaceAmbient.ViewportOf(form);
         if (!windowViewport.IsValid) return SurfaceCaptureAttempt.Missing(SurfaceCaptureAbsence.ViewportInvalid);

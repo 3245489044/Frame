@@ -1,8 +1,10 @@
 #nullable enable
 
 using System;
-using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using System.Collections.Generic;
+using System.Text.Json;
 using System.Windows.Forms;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.Registry;
@@ -26,7 +28,7 @@ internal static class WinFormsSurfacePorts
     /// <summary>装配期唯一接线点（幂等）：引擎/日志端口 + 兼容层日志与字体缺省。</summary>
     internal static void Configure()
     {
-        Engine = WinFormsSurfaceEnginePort.Instance;
+        Engine = SurfaceEnginePort.Instance;
         Log = WinFormsSurfaceLog.Instance;
         Share.SurfacePaint.Ambient.SurfaceAmbientLog.Log = Log;
         // 兼容层（Share.SurfacePaint.Compat）日志/字体缺省的唯一注入点：
@@ -39,40 +41,75 @@ internal static class WinFormsSurfacePorts
 }
 
 /// <summary>
-/// 引擎帧端口实现：把 <c>Engine_SurfaceFrame</c> 注册函数适配为 <see cref="ISurfaceEnginePort"/>。
-/// <para>跨 ALC 类型/序列化异常收敛为 false + 原因（禁抛回绘制线程）。</para>
+/// 引擎表面端口的**唯一**实现：把引擎侧注册函数适配为 <see cref="ISurfaceEnginePort"/>。
+/// <para>
+/// 边界形态（"绕不过去"）：跨边界句柄只存在于 <see cref="EngineChannel"/>——一个 **private nested** 类型，
+/// 由本类的私有静态字段持有；四个引擎键是本类的 <c>private const</c>。因此：
+/// ① 其它类型拿不到 <see cref="EngineChannel"/>（类型不可达）；② 其它类型没有键名（无法另开入口）；
+/// ③ 本类是 <c>internal sealed</c>（程序集外不可达）；④ 新增能力必须改接口，不能在调用点旁路。
+/// </para>
+/// <para>
+/// 可用性只有一本账：引擎自报是唯一真源，端口**不缓存、不闸门、不判退避**；
+/// 端口只登记自己的传输故障（异常/空响应/解析失败）。
+/// </para>
 /// </summary>
-internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
+internal sealed class SurfaceEnginePort : ISurfaceEnginePort
 {
     /// <summary>单例（注册表寻址无状态）。</summary>
-    internal static readonly WinFormsSurfaceEnginePort Instance = new();
+    internal static readonly SurfaceEnginePort Instance = new();
 
     /// <summary>就绪态复检窗口（毫秒）：注册表可能在装配后变化，但不得每帧寻址。</summary>
     private const int StatusRefreshMs = 5000;
 
-    /// <summary>不可用闸门上限（毫秒）：超过就不再用「上次自报」挡住真实帧。</summary>
-    private const int MaxGateMs = 60000;
+    // 引擎键的唯一出现点：其它类型不持有这些字符串，也就无法绕过本端口另开入口。
+    private const string FrameKey = "Engine_SurfaceFrame";
+    private const string BatchKey = "Engine_SurfaceFrameBatch";
+    private const string LightKey = "Engine_SampleSurfaceLight";
+    private const string StatsKey = "Engine_SurfaceFrameStats";
+    private const string ResetKey = "Engine_SurfaceFrameReset";
+    private const string VolumeIdentityKey = "Engine_SurfaceVolumeIdentity";
 
-    /// <summary>已注册未验证的原因码标签（Ready 但尚未取得引擎自报或真实帧成功）。</summary>
-    internal const string UnverifiedReason = "engine-unverified";
+    private static readonly object Gate = new();
 
-    private static readonly object StatusGate = new();
-    private static Func<string, string>? _port;
-    private static Func<string, string>? _batchPort;
+    /// <summary>跨边界句柄的唯一持有者（private nested ⇒ 其它类型不可达）。</summary>
+    private static EngineChannel? _channel;
 
-    /// <summary>最近一次引擎自报（引擎 <c>SurfaceRenderHealth</c> 的线格式投影，唯一可用性真源）。</summary>
-    private static EngineSelfReport? _report;
-
-    /// <summary>已验证可用：一次**真实帧**成功，或引擎自报 <c>usable=true</c>（探针通过不算）。</summary>
-    private static bool _verified;
-
-    /// <summary>真实帧调用闸门：在上次自报不可用/无自报后的重试时刻之前不再跨边界。</summary>
-    private static long _gateUntilMs;
-
-    /// <summary>无自报的失败（端口异常/空响应/解析失败）原因码。</summary>
+    /// <summary>端口自己的传输故障（异常/空响应/解析失败）；成功或引擎有自报即清空。</summary>
     private static string _transportFault = string.Empty;
 
     private static long _checkedAt = long.MinValue / 2;
+
+    /// <summary>一次解析出的引擎函数集（构造后只读）。</summary>
+    private sealed class EngineChannel
+    {
+        internal EngineChannel(
+            Func<string, string> frame,
+            Func<string, string>? batch,
+            Func<int, int, int, int, string, string>? light,
+            Func<string>? stats,
+            Func<string>? reset,
+            Func<string, string>? volumeIdentity)
+        {
+            Frame = frame;
+            Batch = batch;
+            Light = light;
+            Stats = stats;
+            Reset = reset;
+            VolumeIdentity = volumeIdentity;
+        }
+
+        internal Func<string, string> Frame { get; }
+
+        internal Func<string, string>? Batch { get; }
+
+        internal Func<int, int, int, int, string, string>? Light { get; }
+
+        internal Func<string>? Stats { get; }
+
+        internal Func<string>? Reset { get; }
+
+        internal Func<string, string>? VolumeIdentity { get; }
+    }
 
     /// <inheritdoc />
     public PortStatus Status
@@ -80,75 +117,79 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
         get
         {
             EnsureResolved();
-            return BuildStatus(Environment.TickCount64);
+            return BuildStatus();
         }
     }
 
+    /// <inheritdoc />
+    public SurfacePortOwnership Ownership => SurfacePortOwnership.Surface;
+
     /// <summary>
-    /// 三态判据：未注册 / 已注册未验证 / 已验证可用；不可用（引擎自报）另给
-    /// <c>engine-&lt;state&gt;:&lt;kind&gt;@&lt;stage&gt;</c>，不再统一退化成一个 engine-error。
-    /// <para>
-    /// 「已注册未验证」只能是 <see cref="PortReadiness.Ready"/> 带未验证标签：验证本身必须来自一次真实帧，
-    /// 若把它当 NotReady 拒调，就永远拿不到验证（与"探针绿但真实帧失败"是同一格陷阱的两面）。
-    /// </para>
+    /// 只回答"这条边界通不通"：未注册 / 有传输故障 / 可调用。
+    /// <para>引擎自报 <c>usable=false</c> 不在这里变成 NotReady——那是引擎的事实，由每次调用带回；
+    /// 端口再判一次就等于第二本账（旧实现还能把引擎关最长 60s）。</para>
     /// </summary>
-    private static PortStatus BuildStatus(long now)
+    private static PortStatus BuildStatus()
     {
-        if (_port is null)
+        if (_channel is null)
         {
             return PortStatus.Missing(PortKind.Engine, SurfaceReasonCode.Of(SurfaceReason.PortMissing));
         }
 
-        if (now < System.Threading.Volatile.Read(ref _gateUntilMs))
-        {
-            var blocked = _report is { Usable: false } observed ? observed.Code : _transportFault;
-            if (!string.IsNullOrEmpty(blocked))
-            {
-                return PortStatus.NotReady(PortKind.Engine, blocked);
-            }
-        }
-
-        return _verified
+        return string.IsNullOrEmpty(_transportFault)
             ? PortStatus.Ready(PortKind.Engine)
-            : new PortStatus(PortKind.Engine, PortReadiness.Ready, UnverifiedReason);
+            : PortStatus.NotReady(PortKind.Engine, _transportFault);
     }
 
-    /// <summary>把一次真实帧的自报并入判据（框架不另计健康，只记最近自报与调用闸门）。</summary>
+    /// <summary>只登记传输故障：有自报（成功或失败都是引擎答过）⇒ 边界是通的。</summary>
     private static void Observe(EngineSelfReport? report, bool succeeded, string reason)
     {
-        lock (StatusGate)
+        lock (Gate)
         {
-            var now = Environment.TickCount64;
-            if (report is { } observed)
-            {
-                _report = observed;
-                _transportFault = string.Empty;
-                if (succeeded || observed.Usable)
-                {
-                    _verified = true;
-                    System.Threading.Volatile.Write(ref _gateUntilMs, 0);
-                    return;
-                }
+            _transportFault = succeeded || report is not null
+                ? string.Empty
+                : string.IsNullOrEmpty(reason)
+                    ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
+                    : reason;
+        }
+    }
 
-                _verified = false;
-                // 退避由引擎自管：取它建议的 nextRetryMs，且不小于复检窗口，避免逐帧撞同一故障。
-                var delay = Math.Clamp(Math.Max(observed.NextRetryMs, StatusRefreshMs), StatusRefreshMs, MaxGateMs);
-                System.Threading.Volatile.Write(ref _gateUntilMs, now + delay);
-                return;
-            }
+    /// <inheritdoc />
+    public bool TryNegotiate(in SurfaceFrameFormat requested, out SurfaceFrameFormat granted, out string reason)
+    {
+        granted = requested.Normalized();
+        if (!requested.IsValid)
+        {
+            reason = "frame-size-invalid";
+            return false;
+        }
 
-            if (succeeded)
-            {
-                _verified = true;
-                return;
-            }
+        reason = string.Empty;
+        return true;
+    }
 
-            // 没拿到自报（端口异常/空响应/解析失败）：不冒充可用，按复检窗口闸门。
-            _verified = false;
-            _transportFault = string.IsNullOrEmpty(reason)
-                ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
-                : reason;
-            System.Threading.Volatile.Write(ref _gateUntilMs, now + StatusRefreshMs);
+    /// <inheritdoc />
+    public bool TryDescribeDevice(out SurfaceDeviceLease lease, out string reason)
+    {
+        lease = default;
+        reason = string.Empty;
+        EnsureResolved();
+
+        var stats = _channel?.Stats;
+        if (stats is null)
+        {
+            reason = "device-stats-missing";
+            return false;
+        }
+
+        try
+        {
+            return TryReadDevice(stats(), out lease, out reason);
+        }
+        catch (Exception ex)
+        {
+            reason = "device-stats-exception:" + ex.GetType().Name;
+            return false;
         }
     }
 
@@ -156,8 +197,15 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     public bool TryRender(EngineSurfaceRequest request, out EngineSurfaceFrame? frame, out string reason)
     {
         frame = null;
+        if (!TryNegotiate(new SurfaceFrameFormat(request.Width, request.Height, request.Dpi),
+                out var granted, out reason))
+        {
+            return false;
+        }
+
         var status = Status;
-        if (!status.IsReady || _port is null)
+        var channel = _channel;
+        if (!status.IsReady || channel is null)
         {
             reason = string.IsNullOrEmpty(status.Reason)
                 ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
@@ -165,16 +213,19 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
             return false;
         }
 
+        // 协商结果就是跨边界请求的唯一 DPI 表示（无效 DPI 已归一，与引擎侧同值）。
+        var normalized = request.Dpi == granted.Dpi ? request : request with { Dpi = granted.Dpi };
         try
         {
-            frame = EngineSurfaceBridge.TryRender(_port, request, out reason, out var report, out var invoked);
-            // 端口健康只由「真正发起的跨边界调用」驱动：本地校验失败（条目/体积超限）不得闸死整进程。
+            frame = EngineSurfaceBridge.TryRender(
+                channel.Frame, normalized, out reason, out var report, out var invoked);
+            // 端口健康只由「真正发起的跨边界调用」驱动：本地校验失败（条目/体积超限）不得改写端口状态。
             if (invoked) Observe(report, frame is not null, reason);
             return frame is not null;
         }
         catch (OperationCanceledException)
         {
-            // 取消是宿主意图，不是传输故障：原样上抛（帧泵按「未完成」记账，不触发闸门）。
+            // 取消是宿主意图，不是传输故障：原样上抛（帧泵按「未完成」记账，不触发动网关）。
             throw;
         }
         catch (Exception ex)
@@ -186,15 +237,16 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     }
 
     /// <summary>
-    /// 批量渲染：优先走 <c>Engine_SurfaceFrameBatch</c>（一次调用多卡）；
-    /// 批量函数未注册 ⇒ **自动回落**逐卡 <see cref="TryRender"/>（行为与批量路径未引入时一致）。
+    /// 批量渲染：优先走批量通道（一次调用多卡）；批量函数未注册或任一卡需要格式归一
+    /// ⇒ 回落逐卡（逐卡走同一协商，保证两条通道对同一请求结论一致）。
     /// </summary>
     public void TryRenderMany(
-        System.Collections.Generic.IReadOnlyList<EngineSurfaceRequest> requests,
+        IReadOnlyList<EngineSurfaceRequest> requests,
         EngineSurfaceFrame?[] frames, string[] reasons)
     {
         var status = Status;
-        if (!status.IsReady || _port is null)
+        var channel = _channel;
+        if (!status.IsReady || channel is null)
         {
             var missing = string.IsNullOrEmpty(status.Reason)
                 ? SurfaceReasonCode.Of(SurfaceReason.PortNotReady)
@@ -203,12 +255,25 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
             return;
         }
 
-        if (_batchPort is not null)
+        // 格式协商是跨边界前的唯一裁决：只要有一张需要归一/非法，整批退回逐卡（逐卡各自归因）。
+        for (var i = 0; i < requests.Count; i++)
+        {
+            var request = requests[i];
+            if (!TryNegotiate(new SurfaceFrameFormat(request.Width, request.Height, request.Dpi),
+                    out var granted, out _)
+                || granted.Dpi != request.Dpi)
+            {
+                FallbackPerRequest(requests, frames, reasons, "frame-format-normalized");
+                return;
+            }
+        }
+
+        if (channel.Batch is not null)
         {
             try
             {
                 var results = EngineSurfaceBridge.TryRenderMany(
-                    _batchPort, requests, out var batchReasons, out var report, out var invoked);
+                    channel.Batch, requests, out var batchReasons, out var report, out var invoked);
                 var anyFrame = false;
                 var firstFailure = string.Empty;
                 for (var i = 0; i < requests.Count; i++)
@@ -248,7 +313,7 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
     /// <c>singleReason</c> 写进回执，于是「为什么没有帧」会退化成一个空串。</para>
     /// </summary>
     private void FallbackPerRequest(
-        System.Collections.Generic.IReadOnlyList<EngineSurfaceRequest> requests,
+        IReadOnlyList<EngineSurfaceRequest> requests,
         EngineSurfaceFrame?[] frames, string[] reasons, string fallbackReason)
     {
         for (var i = 0; i < requests.Count; i++)
@@ -285,46 +350,180 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
             _ => Share.SurfacePaint.Compat.SurfaceCompatLog.Log("engine.batch.fallback", new { reason }));
     }
 
+    /// <inheritdoc />
+    public bool TrySampleLight(
+        in SurfaceLightSampleRequest request, out SurfaceLightFrame? frame, out string reason)
+    {
+        frame = null;
+        reason = string.Empty;
+        EnsureResolved();
+
+        var sample = _channel?.Light;
+        if (sample is null)
+        {
+            // 与像素路径同码：宿主未加载引擎（函数未注册/签名不符）。
+            reason = "port-missing";
+            return false;
+        }
+
+        if (request.Width <= 0 || request.Height <= 0)
+        {
+            reason = "light-coverage-invalid";
+            return false;
+        }
+
+        try
+        {
+            var raw = sample(request.X, request.Y, request.Width, request.Height, request.Look.ToJson());
+            frame = SurfaceLightFrameCodec.Parse(raw);
+            if (frame is null)
+            {
+                // 引擎明示不可用（diag）或格式不符：保留原始片段供解析失败定位。
+                reason = "port-parse-null:" + Clip(raw, 160);
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            reason = "port-exception:" + ex.GetType().Name + ":" + ex.Message;
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TryRecover(string reason, out string detail)
+    {
+        detail = string.Empty;
+        EnsureResolved();
+
+        var reset = _channel?.Reset;
+        if (reset is null)
+        {
+            detail = "recovery-port-missing";
+            return false;
+        }
+
+        try
+        {
+            detail = reset() ?? string.Empty;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            detail = "recovery-exception:" + ex.GetType().Name;
+            return false;
+        }
+    }
+
     /// <summary>解析端口一次（5s 复检）；缺失 ⇒ <see cref="PortReadiness.Missing"/>，不冒充可调用。</summary>
     private static void EnsureResolved()
     {
         var now = Environment.TickCount64;
         if (now - System.Threading.Volatile.Read(ref _checkedAt) < StatusRefreshMs) return;
-        lock (StatusGate)
+        lock (Gate)
         {
             if (now - _checkedAt < StatusRefreshMs) return;
-            var resolved = TryPort(out var port) ? port : null;
-            if (!ReferenceEquals(resolved, _port))
+            var resolved = TryResolveChannel();
+            // 端口换代（重新装配）：上一代的传输故障不得继承。
+            if (!ReferenceEquals(resolved?.Frame, _channel?.Frame))
             {
-                // 端口换代（重新装配）：上一代的自报与验证不得继承，必须由新引擎的真实帧重新取得。
-                _report = null;
-                _verified = false;
                 _transportFault = string.Empty;
-                System.Threading.Volatile.Write(ref _gateUntilMs, 0);
             }
 
-            _port = resolved;
-            _batchPort = _port is null ? null : TryPortByKey("Engine_SurfaceFrameBatch");
+            _channel = resolved;
             System.Threading.Volatile.Write(ref _checkedAt, now);
         }
     }
 
-    /// <summary>引擎帧端口的具名入口（默认键）；解析本体只有 <see cref="TryPortByKey"/> 一处。</summary>
-    private static bool TryPort(out Func<string, string>? port)
+    /// <summary>一次解析全部引擎函数（键名只在本类出现）。</summary>
+    private static EngineChannel? TryResolveChannel()
     {
-        port = TryPortByKey("Engine_SurfaceFrame");
-        return port is not null;
+        var frame = Resolve<Func<string, string>>(FrameKey);
+        if (frame is null) return null;
+
+        return new EngineChannel(
+            frame,
+            Resolve<Func<string, string>>(BatchKey),
+            Resolve<Func<int, int, int, int, string, string>>(LightKey),
+            Resolve<Func<string>>(StatsKey),
+            Resolve<Func<string>>(ResetKey),
+            Resolve<Func<string, string>>(VolumeIdentityKey));
     }
 
-    private static Func<string, string>? TryPortByKey(string key)
+    /// <summary>按签名取引擎函数（签名不符 = 未注册，不靠异常表达）。</summary>
+    private static T? Resolve<T>(string key) where T : Delegate
     {
         if (RegistryCoordinator.Registry is not ITrConfigRegistry registry) return null;
-        return registry.TryGetDelegate(key, out var function) ? function as Func<string, string> : null;
+        return registry.TryGetDelegate(key, out var function) ? function as T : null;
     }
 
     /// <summary>组合根身份端口（启动期一次；缺省 = 引擎未提供身份，不视为失败）。</summary>
     internal static Func<string, string>? TryVolumeIdentityPort()
-        => TryPortByKey("Engine_SurfaceVolumeIdentity");
+    {
+        EnsureResolved();
+        return _channel?.VolumeIdentity;
+    }
+
+    /// <summary>统计响应 → 设备租约（设备块缺失/全空 = 尚未创建设备，不是引擎不可用）。</summary>
+    private static bool TryReadDevice(string? json, out SurfaceDeviceLease lease, out string reason)
+    {
+        lease = default;
+        reason = string.Empty;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            reason = "device-stats-empty";
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var generation = root.TryGetProperty("deviceRebuilds", out var rebuilds)
+                             && rebuilds.TryGetInt32(out var parsed)
+                ? parsed
+                : 0;
+
+            if (!root.TryGetProperty("device", out var device) || device.ValueKind != JsonValueKind.Object)
+            {
+                reason = "device-not-created";
+                return false;
+            }
+
+            lease = new SurfaceDeviceLease(
+                ReadString(device, "driver"),
+                ReadString(device, "adapter"),
+                ReadString(device, "featureLevel"),
+                device.TryGetProperty("warpFallback", out var warp) && warp.ValueKind == JsonValueKind.True,
+                generation);
+            if (!lease.HasDevice)
+            {
+                reason = "device-not-created";
+                return false;
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            reason = "device-stats-unreadable";
+            return false;
+        }
+    }
+
+    private static string ReadString(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? string.Empty
+            : string.Empty;
+
+    /// <summary>诊断用：截断引擎快照，避免一次性日志被整帧 cells 撑爆。</summary>
+    private static string Clip(string? value, int limit)
+    {
+        if (value is null) return "<null>";
+        return value.Length <= limit ? value : value.Substring(0, limit) + "...";
+    }
 }
 
 /// <summary>日志端口实现：转发到本工程 ModuleLog 门面。</summary>
@@ -366,7 +565,7 @@ internal static class SurfaceFramePump
         return SurfaceEngineFramePump.TryFrame(
             SurfaceAmbient.ViewportOf(control), material, light, quality,
             SurfaceAmbient.IdOf(form),
-            WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance, backdrop, glass,
+            WinFormsSurfacePorts.Engine ?? SurfaceEnginePort.Instance, backdrop, glass,
             WinFormsSurfacePorts.Log);
     }
 
@@ -375,7 +574,7 @@ internal static class SurfaceFramePump
         string contentToken, SurfaceLightState? light, string quality, string domain)
         => SurfaceEngineFramePump.TryFrameRaw(
             SurfaceAmbient.ViewportOf(control), items, contentToken, light, quality,
-            WinFormsSurfacePorts.Engine ?? WinFormsSurfaceEnginePort.Instance, domain,
+            WinFormsSurfacePorts.Engine ?? SurfaceEnginePort.Instance, domain,
             null, WinFormsSurfacePorts.Log);
 }
 

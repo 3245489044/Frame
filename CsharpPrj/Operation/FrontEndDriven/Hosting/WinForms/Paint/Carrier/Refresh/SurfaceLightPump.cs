@@ -3,18 +3,18 @@
 using System;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Ports;
 using MathematicalAlgorithms.Surface;
-using Share.Registry;
 using Share.Conversation.Rendering.Surface;
-using TConfig;
+using Share.SurfacePaint.Hosting;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 
 /// <summary>
-/// 光场通道泵（**进程内唯一生产者**）：低频调用 <c>Engine_SampleSurfaceLight</c>，
+/// 光场通道泵（**进程内唯一生产者**）：低频经引擎表面端口采样光场，
 /// 解析后整帧发布到 <see cref="SurfaceLightRegistry"/>；两个载体只读同一份结果。
-/// <para>没有引擎函数（宿主未加载引擎）⇒ 发布 null，载体保持声明值；不伪造动态光。</para>
+/// <para>没有引擎端口（宿主未加载引擎）⇒ 发布 null，载体保持声明值；不伪造动态光。</para>
 /// <para>锚点生命周期：泵是进程级单例，锚点只提供 DPI 与「UI 是否还活着」两个事实。
 /// 因此锚点窗口销毁后 <see cref="EnsureStarted"/> 允许换锚（重绑），且换锚**不重启**节拍；
 /// 锚点缺失期间只记原因、保留上一帧，绝不向全进程发布 null——那是把一个窗口的死亡放大成所有窗口的光场故障。</para>
@@ -186,18 +186,10 @@ internal static class SurfaceLightPump
                 return;
             }
 
-            if (RegistryCoordinator.Registry is not ITrConfigRegistry registry)
+            if (WinFormsSurfacePorts.Engine is not { } port)
             {
-                SetReason("registry-missing", "RegistryCoordinator.Registry 不是配置注册表");
-                DegradeIfIdle();
-                return;
-            }
-
-            if (!registry.TryGetDelegate("Engine_SampleSurfaceLight", out var function)
-                || function is not Func<int, int, int, int, string, string> sample)
-            {
-                // 原因码 port-missing：引擎函数未注册（宿主未加载引擎）⇒ 明确判定，而不是静默 null。
-                SetReason("port-missing", "Engine_SampleSurfaceLight 未注册或签名不符");
+                // 原因码 port-missing：引擎表面端口未装配（宿主未加载引擎）⇒ 明确判定，而不是静默 null。
+                SetReason("port-missing", "引擎表面端口未装配");
                 DegradeIfIdle();
                 return;
             }
@@ -209,15 +201,20 @@ internal static class SurfaceLightPump
                 (int)Math.Round(coverage.X), (int)Math.Round(coverage.Y),
                 Math.Max(1, (int)Math.Round(coverage.Width)), Math.Max(1, (int)Math.Round(coverage.Height)));
 
-            var raw = sample(rect.X, rect.Y, rect.Width, rect.Height, _look.ToJson());
-            var frame = SurfaceLightFrameCodec.Parse(raw);
-            if (frame is null)
+            var request = new SurfaceLightSampleRequest(
+                rect.X, rect.Y, rect.Width, rect.Height, _look);
+            if (!port.TrySampleLight(in request, out var frame, out var sampleReason) || frame is null)
             {
-                // 原因码 port-parse-null：端口已注册且被调用，但快照被引擎明示不可用（diag）或格式不符。
-                // 与端口异常同一退化节奏：先保留上一帧，连续失败达阈值才发布 null（避免单次抖动闪断光源）。
-                SetReason("port-parse-null", Clip(raw, 160));
-                SkinDiagnostics.RecordLightDegraded(
-                    SkinDiagnostics.LightDegradedStages.Pump, "port-parse-null", Clip(raw, 160));
+                // 光场与像素走同一引擎端口：失败码前缀由端口给出（port-missing / port-parse-null /
+                // port-exception / light-coverage-invalid），本泵只做降级节奏与可见化。
+                var (code, detail) = ClassifySampleFailure(sampleReason);
+                SetReason(code, detail);
+                if (!string.Equals(code, "port-missing", StringComparison.Ordinal))
+                {
+                    SkinDiagnostics.RecordLightDegraded(
+                        SkinDiagnostics.LightDegradedStages.Pump, code, Clip(detail, 160));
+                }
+
                 DegradeIfIdle();
                 return;
             }
@@ -253,6 +250,15 @@ internal static class SurfaceLightPump
 
     /// <summary>测试/诊断用：手工推进一拍（与 Timer.Tick 同一路径）。</summary>
     internal static void PullOnce() => Pull();
+
+    /// <summary>端口失败码 → (原因码, 明细)：前缀即原因码，其余为可定位明细。</summary>
+    private static (string Code, string Detail) ClassifySampleFailure(string reason)
+    {
+        if (string.IsNullOrEmpty(reason)) return ("port-parse-null", reason ?? string.Empty);
+        var separator = reason.IndexOf(':');
+        if (separator <= 0) return (reason, reason);
+        return (reason.Substring(0, separator), reason.Substring(separator + 1));
+    }
 
     /// <summary>记录最近判定原因；仅原因变化时写一条日志，避免 1s 节拍刷屏。</summary>
     private static void SetReason(string reason, string detail)

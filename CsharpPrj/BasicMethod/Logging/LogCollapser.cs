@@ -26,7 +26,7 @@ namespace Common.Diagnostics
 
     public static class LogCollapser
     {
-        /// <summary>折叠桶上限（有界）：键只来自 msgId 或正文前缀，长跑进程不得单调增长。</summary>
+        /// <summary>折叠桶上限（有界）：键只来自显式维度 / msgId / 模块名 + 原始正文，长跑进程不得单调增长。</summary>
         public const int MaxStates = 512;
 
         private static readonly ConcurrentDictionary<string, CollapseState> _states = new();
@@ -51,8 +51,10 @@ namespace Common.Diagnostics
 
         /// <summary>
         /// 折叠一条已格式化日志。
-        /// <paramref name="collapseKey"/> 非空 ⇒ 按该键分桶（显式折叠维度）；为空 ⇒ 按 **msgId + 去时间正文**
-        /// 分桶（msgId 为空时退回只按正文，与历史行为一致）。键只影响分桶，不影响打印正文。
+        /// <paramref name="collapseKey"/> 非空 ⇒ 按该键分桶（显式折叠维度）；为空 ⇒ 按 <c>msgId + 原始正文</c> 分桶，
+        /// msgId 为空时退回 <c>module + 原始正文</c>。键只影响分桶，不影响打印正文。
+        /// <para><b>桶键不得从格式化行尾部截取</b>：正文自带的调用点尾（<c>[程序集] in 文件:行</c>）会让同一调用点的
+        /// 所有行共用一个桶，(xN) 于是既不属于某个 msgId 也不属于某个 code（F-02）。</para>
         /// <para><b>计数口径（唯一定义，别处不得另算一套）</b>：汇总行 <c>(xN)</c> 的 N = 本键的 <see cref="Write"/>
         /// 次数，且恒等式 <c>N = 已单列 + 未展开</c> 由状态机直接给出（不是事后差额）。被抑制实例由调用方
         /// 传入档案主键 <c>seq</c>，汇总行输出 <c>压制 Seq=…</c>，按该主键可在
@@ -72,8 +74,11 @@ namespace Common.Diagnostics
         /// <param name="startupDuplicateWarn">启动期是否补「同键打印 N 次」告警（只在 Flush 打一次，数字取最终计数）。</param>
         /// <param name="msgId">消息键（缺省分桶维度的一部分；同键不同正文不合并，不同 msgId 不合并）。</param>
         /// <param name="seq">该实例在档案里的主键（<see cref="LogRepository"/> 分配）；被折叠抑制的实例按此可逐条查回。</param>
+        /// <param name="module">模块名（无 msgId 时的归因主体；与 <paramref name="body"/> 一起构成稳定桶键）。</param>
+        /// <param name="body">**原始正文**（不含时间/级别/模块前缀）。桶键只由「身份 + 原始正文」推出，绝不从格式化行尾部截取。</param>
         public static bool Write(string message, string? collapseKey = null, string? summarySuffix = null,
-            bool startupDuplicateWarn = true, string? msgId = null, long? seq = null)
+            bool startupDuplicateWarn = true, string? msgId = null, long? seq = null,
+            string? module = null, string? body = null)
         {
             if (!_config.Enabled)
             {
@@ -81,11 +86,10 @@ namespace Common.Diagnostics
                 return true;
             }
 
-            // 分桶键必须与断言语义一致：缺省键 = msgId + 正文。
-            // 只按正文分桶会把不同 msgId 的同文案（模板缺失回退行）混进同一桶，汇总 (xN) 因而不可复算。
-            var key = collapseKey ?? (msgId is null
-                ? NormalizeMessage(message)
-                : msgId + "|" + NormalizeMessage(message));
+            // 分桶键 = 显式键 ∨（消息身份 + 原始正文）。身份缺失时退回模块名：桶仍然可归因。
+            // 旧实现从**格式化行尾部**取 "] " 之后的文本当键——正文若自带调用点尾（`[程序集] in 文件:行`），
+            // 该调用点的所有行会共用一个桶，(xN) 既不是某个 msgId 的次数也不是某个 code 的次数（F-02）。
+            var key = collapseKey ?? BuildBucketKey(msgId, module, body ?? message);
 
             lock (_flushLock)
             {
@@ -181,6 +185,7 @@ namespace Common.Diagnostics
             {
                 _states.Clear();
                 Interlocked.Exchange(ref _stateCount, 0);
+                Interlocked.Exchange(ref _suppressedTotal, 0);
                 _flushTimer?.Dispose();
                 _flushTimer = null;
                 _timerStarted = false;
@@ -204,15 +209,23 @@ namespace Common.Diagnostics
 
         public static int ActiveCount => _states.Count;
 
-        private static string NormalizeMessage(string message)
-        {
-            var idx = message.LastIndexOf("] ");
-            if (idx >= 0 && idx < message.Length - 2)
-            {
-                return message[(idx + 2)..].Trim();
-            }
-            return message.Trim();
-        }
+        /// <summary>
+        /// 累计被折叠（未展开到控制台）的条数。**唯一写者** = <see cref="CollapseState.MarkSuppressed"/>，
+        /// 因此与 Flush 汇总行的「未展开 N 条」是同一笔账（不另算一套）。
+        /// </summary>
+        private static long _suppressedTotal;
+
+        /// <summary>
+        /// 取走并清零累计折叠条数（唯一出口用）。取数方按自己的节律发布，发布的数字恒等于本类实际丢弃的条数。
+        /// </summary>
+        public static long ConsumeSuppressed() => Interlocked.Exchange(ref _suppressedTotal, 0);
+
+        /// <summary>
+        /// 桶键 = 显式身份 + 原始正文；身份缺省时用模块名（禁从格式化行尾部截取）。
+        /// <para>同一的事实身份 + 同一正文 ⇒ 同一桶（可复算）；身份或正文不同 ⇒ 不同桶（不混计）。</para>
+        /// </summary>
+        private static string BuildBucketKey(string? msgId, string? module, string body)
+            => (msgId ?? ("module:" + (module ?? string.Empty))) + "|" + body;
 
         private static void EnsureTimerStarted()
         {
@@ -273,6 +286,9 @@ namespace Common.Diagnostics
             /// <summary>记一条被折叠抑制的实例（其档案主键用于汇总行的可查引用）。</summary>
             public void MarkSuppressed(long? seq)
             {
+                // 折叠账的唯一递增点：与该桶的 Count - Printed 恒等，也与汇总行的「未展开 N 条」同源。
+                Interlocked.Increment(ref _suppressedTotal);
+
                 if (seq is not { } value)
                 {
                     _suppressedWithoutSeq++;

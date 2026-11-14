@@ -460,8 +460,12 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 失败原因合成（**唯一实现**，单卡与批量共用）：分类码 + 明细都保留。
+    /// 失败原因合成（**唯一实现**，单卡与批量共用）：分类码 + 明细都保留，以
+    /// <see cref="SurfaceFrameReasonLine.SegmentSeparator"/> 分段（线格式语法的唯一生产者，解析见
+    /// <see cref="SurfaceFrameReasonLine"/>）。
     /// <para>只留分类码会把真实异常吞掉（根因不可见）；重复的 degraded/reason 不重复拼接。</para>
+    /// <para><b>读侧必须按段判定，不得对整串做等值/前缀匹配</b>：<c>frame-not-ready|frame-warming</c>
+    /// 的分类码与明细段都是节奏词，整串等值会把 warming 吞成「拒绝」（E1）。</para>
     /// </summary>
     private static string ComposeFailureReason(string? degraded, string? responseReason)
         => string.IsNullOrEmpty(degraded)
@@ -1370,4 +1374,59 @@ public static partial class EngineSurfaceBridge
 
         return builder.ToString();
     }
+}
+
+/// <summary>
+/// 引擎失败原因串的**线格式语法与唯一解析点**：<c>分类码[|明细]…</c>（生产方 = <c>EngineSurfaceBridge.ComposeFailureReason</c>）。
+/// <para><b>为什么必须有它</b>：桥把「状态分类」与「更具体的节奏/故障明细」拼成复合串
+/// （<c>frame-not-ready|frame-warming</c>）。此前读侧一律对**整串**做等值比较，
+/// 于是 <c>IsTransient("frame-not-ready|frame-warming")</c> 为 false：warming 被吞掉、整条记成拒绝，
+/// 帧内短路永不触发、同批卡逐张打引擎（E1）。</para>
+/// <para><b>判据口径（按段解析，不是给某个词加特例）</b>：只要**任一段**是瞬态词，本帧就是瞬态。
+/// 顺序无关——分类码恒在第一段、明细在后，判据不依赖拼接顺序。
+/// 「瞬态词集合」仍是契约层 <see cref="SurfaceFrameStatusVocabulary.IsTransient"/> 的单一事实源，
+/// 本类只是把该判据**逐段**应用，不另立第二张表。</para>
+/// <para>取消同理：<see cref="IsCanceled"/> 按段判定，避免 <c>…|canceled</c> 这类形态再次被整串等值漏掉。</para>
+/// </summary>
+public static class SurfaceFrameReasonLine
+{
+    /// <summary>分段符（桥的拼接点与读侧的唯一约定）。</summary>
+    public const char SegmentSeparator = '|';
+
+    /// <summary>任一段是瞬态词 ⇒ 本帧是节奏问题（下一拍再来），不是故障。</summary>
+    public static bool IsTransient(string? reason)
+    {
+        if (string.IsNullOrEmpty(reason)) return false;
+        var start = 0;
+        while (true)
+        {
+            var at = reason.IndexOf(SegmentSeparator, start);
+            var end = at < 0 ? reason.Length : at;
+            if (SurfaceFrameStatusVocabulary.IsTransient(reason.Substring(start, end - start))) return true;
+            if (at < 0) return false;
+            start = at + 1;
+        }
+    }
+
+    /// <summary>任一段等于 <paramref name="code"/>（受控词比较；大小写敏感，词表本身小写）。</summary>
+    public static bool Matches(string? reason, string code)
+    {
+        if (string.IsNullOrEmpty(reason) || string.IsNullOrEmpty(code)) return false;
+        var start = 0;
+        while (true)
+        {
+            var at = reason.IndexOf(SegmentSeparator, start);
+            var end = at < 0 ? reason.Length : at;
+            if (end - start == code.Length && reason.AsSpan(start, end - start).SequenceEqual(code))
+            {
+                return true;
+            }
+
+            if (at < 0) return false;
+            start = at + 1;
+        }
+    }
+
+    /// <summary>是否被外部取消（按段判定；取消同属瞬态，但不得触发 CPU 回退）。</summary>
+    public static bool IsCanceled(string? reason) => Matches(reason, SurfaceFrameStatusVocabulary.Canceled);
 }

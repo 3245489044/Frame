@@ -121,6 +121,9 @@
         FILEDRIVEN_BATCH_NAME               = 'UI 启动测试'
         FILEDRIVEN_BATCH_SOURCE             = 'UI启动.bat'
         FILEDRIVEN_BATCH_DESC               = '从 UI启动.bat 启动的 GUI 模式运行'
+        # S3 判定行（执行体在判定后覆盖本值；静态空串只作契约占位）：
+        # 应用侧日志窗口只收本进程日志，交互入口又不 tee 子进程输出，故判定行必须经此通道进入应用日志。
+        FILEDRIVEN_LAUNCH_DECISION          = ''
     }
 
     Window = @{

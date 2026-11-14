@@ -1,7 +1,7 @@
 #nullable enable
 
 using System.Drawing;
-using System.Runtime.CompilerServices;
+using System.Threading;
 using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.Abstractions;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -87,15 +87,25 @@ internal sealed class WinFormsSurfaceInstallTarget : ISurfaceInstallTarget
 }
 
 /// <summary>
-/// 外观端口的组合根登记（程序集级一次）：Share 侧只认端口，本程序集负责给出实现。
-/// <para>为什么在模块初始化：切档/装配的首次调用可能发生在任何宿主步骤之前，登记必须先于它；
-/// 处理器只做两次静态引用赋值与端口宿主自接线（幂等、不抛，不产生 CLR 级初始化故障）。</para>
+/// 外观端口的组合根接线（**宿主装配期显式调用**，不再用程序集级 <c>[ModuleInitializer]</c>）。
+/// <para>
+/// 为什么必须是显式调用：端口定位是"绕不过去、顺序可控"的边界；模块初始化器会在任何引用本程序集的
+/// 进程里、在任何宿主步骤之前自动执行，加载顺序不可控，且与端口的显式接线语义自相矛盾。
+/// </para>
+/// <para>
+/// 调用契约：宿主组合根在**任何**外观装配/切档之前调用一次（幂等、不抛）。
+/// 当前调用点：<c>FileDriven.Execution.FrameworkInitializer.Initialize</c> 顶部。
+/// </para>
 /// </summary>
-internal static class WinFormsSurfaceAppearancePorts
+public static class WinFormsSurfaceAppearancePorts
 {
-    [ModuleInitializer]
-    internal static void Register()
+    private static int _registered;
+
+    /// <summary>把本程序集的外观实现登记到 Share 侧端口（幂等）。</summary>
+    public static void Register()
     {
+        if (Interlocked.Exchange(ref _registered, 1) != 0) return;
+
         SurfaceAppearancePorts.Preferences = WinFormsSurfacePreferenceStore.Instance;
         SurfaceAppearancePorts.InstallTarget = WinFormsSurfaceInstallTarget.Instance;
         // 兼容层日志/字体缺省的唯一注入点仍是端口宿主静态构造；装配器不再兼任组合根（R8）。

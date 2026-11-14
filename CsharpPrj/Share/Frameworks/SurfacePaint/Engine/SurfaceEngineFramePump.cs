@@ -704,7 +704,8 @@ public static class SurfaceEngineFramePump
             var pairReason = beat.ReasonAt(k);
 
             // 取消 = 未完成，不是失败：单独留账，且不触发 CPU 回退（由上层的原因判定保证）。
-            if (SurfaceFramePairing.IsCancelled(pairReason))
+            // 与瞬态同理按段判定：端口/桥返回的原因可能是复合串。
+            if (SurfaceFrameReasonLine.IsCanceled(pairReason))
             {
                 Delivery.NoteCancelled(
                     CacheKey(job.Domain, job.Token), job.Token, BeatLane, FramePhase.Submit.ToString());
@@ -754,8 +755,8 @@ public static class SurfaceEngineFramePump
         }
     }
 
-    /// <summary>节奏类原因（未就绪/积压/取消）：进交付账本，不再无条件 Retry。判据单源见 <see cref="SurfaceFramePairing.IsTransient"/>。</summary>
-    private static bool IsTransient(string reason) => SurfaceFramePairing.IsTransient(reason);
+    /// <summary>节奏类原因（未就绪/积压/取消）：进交付账本，不再无条件 Retry。判据单源见 <see cref="SurfaceFrameReasonLine.IsTransient"/>。</summary>
+    private static bool IsTransient(string reason) => SurfaceFrameReasonLine.IsTransient(reason);
 
     /// <summary>按卡归因失败：节奏类进交付账本（软/硬限决定措辞与冷却），其余记一条降级（不进冷却，与旧路径一致）。</summary>
     private static void NoteCardFailure(Beat beat, int index, SurfaceFrameJob job, string failure)
@@ -769,7 +770,9 @@ public static class SurfaceEngineFramePump
 
         // 首拍 Warming：本拍已提交、首帧未完成。只记「未完成」，不登记在途——它不代表
         // 「同 token 仍在渲染」，下一拍要允许立刻提交，否则首帧被 500ms 在途宽限拖住。
-        if (failure is SurfaceFramePairing.WarmingReason or SurfaceFramePairing.WarmingStalledReason)
+        // 判据按**段**：桥产出的是 `frame-not-ready|frame-warming` 这类复合码，整串等值会把 warming 吞成拒绝（E1）。
+        if (SurfaceFrameReasonLine.Matches(failure, SurfaceFramePairing.WarmingReason)
+            || SurfaceFrameReasonLine.Matches(failure, SurfaceFramePairing.WarmingStalledReason))
         {
             Delivery.NotePending(job.Token, BeatLane, failure);
             beat.Log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });

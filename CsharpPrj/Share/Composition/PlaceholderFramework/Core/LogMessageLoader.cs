@@ -260,7 +260,7 @@ namespace Common.PlaceholderFramework.Core
 
             foreach (var name in nested.Values)
             {
-                if (exclusive.Contains(name, StringComparer.Ordinal))
+                if (!exclusive.Contains(name, StringComparer.Ordinal))
                     return $"父段 '{name}' 不在互斥段里（父段必须自己占一个可加位置）";
             }
 

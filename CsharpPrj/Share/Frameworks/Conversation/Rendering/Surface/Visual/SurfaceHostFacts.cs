@@ -9,37 +9,66 @@ namespace Share.Conversation.Rendering.Surface;
 /// <summary>声明上限的来源（**日志可判**：同名档位不再有两种含义）。</summary>
 public enum SurfaceDeclaredTierSource
 {
-    /// <summary>载体形态声明表的最高档（HTML 载体）。</summary>
+    /// <summary>载体形态声明表的最高档（<c>appearance</c> 的 <c>glass_*</c> t0..t4）。</summary>
     LookTable = 0,
 
-    /// <summary>用户显式档位优先，未设置取预算可达上限（引擎载体）。</summary>
-    BudgetCeiling = 1,
+    /// <summary>用户显式档位（设置面覆盖声明表）。</summary>
+    UserTier = 1,
 }
 
 /// <summary>
-/// 声明上限（**唯一推导入口**）：<see cref="FromLookTable"/> / <see cref="FromBudgetCeiling"/> 是两个显式来源分支。
-/// <para>下游只读本记录并原样落入宿主事实槽；禁在载体侧再推一次「声明档」。</para>
+/// 声明上限（**唯一推导入口**）：<see cref="FromLookTable"/> / <see cref="FromUserTier"/> 是两个声明来源分支。
+/// <para><b>「未声明」是一个显式状态</b>：<see cref="Tier"/> 为 <c>null</c> 表示没有任何人声明档位。
+/// 它既不是 <c>T0</c>，也不是「碰巧等于某档」——调用方必须先读 <see cref="IsDeclared"/>，
+/// 未声明时不得把任何推算值当声明传给选层（见 <see cref="SurfaceGlassSpec.Clamp"/> 的 <c>declared=null</c> 分支）。</para>
+/// <para>预算可达上限不是声明：它是选层的 <c>budget.quality</c> 键，已由 <see cref="SurfaceGlassSpec.Clamp"/> 单独取 min，
+/// 不得再以「声明档」的名义进入档位 reason 链。</para>
 /// </summary>
-/// <param name="Tier">声明上限（未经任何扣减）。</param>
-/// <param name="Source">来源分支（日志同列输出，可反推用了哪条规则）。</param>
-public readonly record struct SurfaceDeclaredTier(GlassTier Tier, SurfaceDeclaredTierSource Source)
+public readonly record struct SurfaceDeclaredTier
 {
-    /// <summary>分支 A：声明形态表的最高档（未装配 ⇒ T0，不伪造更高档）。</summary>
+    private SurfaceDeclaredTier(GlassTier? tier, SurfaceDeclaredTierSource source)
+    {
+        Tier = tier;
+        Source = source;
+    }
+
+    /// <summary>声明上限（未经任何扣减）；<c>null</c> = 未声明（不是 T0）。</summary>
+    public GlassTier? Tier { get; }
+
+    /// <summary>声明来源（日志同列输出，可反推用了哪条规则）。</summary>
+    public SurfaceDeclaredTierSource Source { get; }
+
+    /// <summary>是否真的有人声明了档位（区分「声明了 T0」与「没人声明」的唯一判据）。</summary>
+    public bool IsDeclared => Tier.HasValue;
+
+    /// <summary>分支 A：形态声明表的最高档；表未声明 ⇒ <see cref="Tier"/> 为 <c>null</c>（不伪造 T0）。</summary>
     /// <param name="look">形态声明表。</param>
     public static SurfaceDeclaredTier FromLookTable(SurfaceGlassLookTable? look)
-        => new(look?.HighestTier ?? GlassTier.T0, SurfaceDeclaredTierSource.LookTable);
+        => new(look?.HighestTier, SurfaceDeclaredTierSource.LookTable);
 
-    /// <summary>分支 B：用户显式档位优先；未设置 ⇒ 预算可达上限。</summary>
-    /// <param name="userTier">用户显式档位（null = 未设置）。</param>
-    /// <param name="budget">已生效的帧预算。</param>
-    public static SurfaceDeclaredTier FromBudgetCeiling(GlassTier? userTier, SurfaceFrameBudget budget)
-        => new(userTier ?? budget.MaxTier, SurfaceDeclaredTierSource.BudgetCeiling);
+    /// <summary>分支 B：用户显式档位。</summary>
+    /// <param name="tier">用户显式档位。</param>
+    public static SurfaceDeclaredTier FromUserTier(GlassTier tier)
+        => new(tier, SurfaceDeclaredTierSource.UserTier);
 
-    /// <summary>日志词（如 <c>T4/look-table</c>）：档位与来源同列，不新增日志字段。</summary>
-    public string Text => Tier + "/" + SourceToken;
+    /// <summary>
+    /// 载体装配的**唯一推导入口**：用户显式档位优先，否则取形态声明表（两者皆无 ⇒ 未声明）。
+    /// <para>HTML 载体传 <paramref name="userTier"/>=<c>null</c>（无设置面）；WinForms 传生效档覆盖。
+    /// 禁在载体侧各自推导「声明档」，否则同一张表会推出两个结论。</para>
+    /// </summary>
+    /// <param name="userTier">用户显式档位（<c>null</c> = 未设置）。</param>
+    /// <param name="look">形态声明表。</param>
+    public static SurfaceDeclaredTier ForCarrier(GlassTier? userTier, SurfaceGlassLookTable? look)
+        => userTier is { } tier ? FromUserTier(tier) : FromLookTable(look);
+
+    /// <summary>日志词：声明 ⇒ <c>T4/look-table</c>；未声明 ⇒ <c>undeclared/look-table</c>（不写成 <c>-</c> / <c>0</c> / <c>T0</c>）。</summary>
+    public string Text => TierText + "/" + SourceToken;
+
+    /// <summary>纯档名（诊断双列用）：声明 ⇒ <c>T4</c>；未声明 ⇒ <c>undeclared</c>。</summary>
+    public string TierText => Tier is { } tier ? tier.ToString() : "undeclared";
 
     private string SourceToken
-        => Source == SurfaceDeclaredTierSource.LookTable ? "look-table" : "budget-ceiling";
+        => Source == SurfaceDeclaredTierSource.LookTable ? "look-table" : "user-tier";
 }
 
 /// <summary>宿主合成事实快照（唯一读取面；由宿主装配期登记）。</summary>
@@ -59,6 +88,13 @@ public sealed record SurfaceHostFactsSnapshot(
     /// <para>WinForms 侧从此显式携带「supported / emulated / unsupported」，选层不再各自默认 <c>Unknown</c>。</para>
     /// </summary>
     public SurfaceBackdropAdmission Admission { get; init; }
+
+    /// <summary>
+    /// <see cref="Budget"/> 是否由宿主**真的声明**。
+    /// <para><c>false</c> = 槽内预算只是推算缺省（未声明），选层不得据此生成 <c>budget.quality</c> 判据键；
+    /// 需要预算的像素/引擎消费方仍可读 <see cref="Budget"/>，但日志里不得把它渲染成声明。</para>
+    /// </summary>
+    public bool BudgetDeclared { get; init; }
 }
 
 /// <summary>
@@ -141,15 +177,22 @@ public static class SurfaceHostFacts
     public static void DeclareBudget(SurfaceFrameBudget? budget)
         => DeclareBudget(DefaultCarrier, DefaultView, budget);
 
-    /// <summary>登记指定载体/视图的帧预算。</summary>
+    /// <summary>
+    /// 登记指定载体/视图的帧预算（**唯一声明口**）。
+    /// <para><paramref name="budget"/> 为 <c>null</c> ⇒ 本槽**没有预算声明**：槽仍保留一个进程内缺省值供
+    /// 非选层消费方读取，但该值被标记为「推算」，<see cref="Glass(string?, string?)"/> 不会把它当判据键传给
+    /// <see cref="SurfaceGlassSpec.Clamp"/>（否则日志 reason 链会把缺省值渲染成「有人声明了 Balanced/T2」）。</para>
+    /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
-    /// <param name="budget">帧预算（null ⇒ 缺省预算）。</param>
+    /// <param name="budget">帧预算（null ⇒ 未声明）。</param>
     public static void DeclareBudget(string? carrier, string? view, SurfaceFrameBudget? budget)
     {
         lock (Gate)
         {
-            WritableSlotOf(carrier, view).Budget = budget ?? SurfaceFrameBudget.Default;
+            var slot = WritableSlotOf(carrier, view);
+            slot.Budget = budget ?? SurfaceFrameBudget.Default;
+            slot.BudgetDeclared = budget is not null;
         }
     }
 
@@ -160,8 +203,8 @@ public static class SurfaceHostFacts
 
     /// <summary>
     /// 登记指定载体/视图的声明上限（装配期一次）。
-    /// <para>**唯一写面**：值必须由 <see cref="SurfaceDeclaredTier"/> 的显式来源分支产生，本方法不推档。
-    /// 读面 = <see cref="Glass(string?, string?)"/>（无覆盖参数：槽内值即选层上界）。</para>
+    /// <para>**唯一写面**：值必须由 <see cref="SurfaceDeclaredTier"/> 的声明分支产生，本方法不推档、不兜底。
+    /// 读面 = <see cref="Glass(string?, string?)"/>（无覆盖参数：槽内值即选层上界；未声明则不传）。</para>
     /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
@@ -215,7 +258,12 @@ public static class SurfaceHostFacts
     /// <summary>默认槽的玻璃选层（兼容入口；内部转发到显式键）。</summary>
     public static SurfaceGlassSpec Glass() => Glass(DefaultCarrier, DefaultView);
 
-    /// <summary>指定载体/视图的玻璃选层（唯一计算入口；声明上限只从槽内读）。</summary>
+    /// <summary>
+    /// 指定载体/视图的玻璃选层（唯一计算入口；声明上限只从槽内读）。
+    /// <para><b>未声明不冒充</b>：槽内声明档只在 <see cref="SurfaceDeclaredTier.IsDeclared"/> 为真时传给
+    /// <see cref="SurfaceGlassSpec.Clamp"/>（否则传 <c>null</c> ⇒ <c>glass-undeclared</c>，而不是「碰巧 T0」）；
+    /// 预算同理，未声明的缺省值不得作为 <c>budget.quality</c> 判据键进入 reason 链。</para>
+    /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
     public static SurfaceGlassSpec Glass(string? carrier, string? view)
@@ -224,8 +272,8 @@ public static class SurfaceHostFacts
         return SurfaceGlassSpec.Clamp(
             facts.Composition,
             facts.Backdrop.FromTextureFrame(),
-            facts.Declared?.Tier,
-            facts.Budget,
+            facts.Declared is { IsDeclared: true } declared ? declared.Tier : null,
+            facts.BudgetDeclared ? facts.Budget : null,
             facts.Look,
             // 契约准入是选层的第 5 个可达键（Unsupported ⇒ 扣到未达层；Emulated ⇒ 计入并记降级）。
             facts.Admission);
@@ -262,11 +310,17 @@ public static class SurfaceHostFacts
         internal SurfaceCompositionCapability Composition = SurfaceCompositionCapability.Unavailable;
         internal SurfaceTextureFrame Backdrop = SurfaceTextureFrame.Unavailable;
         internal SurfaceFrameBudget Budget = SurfaceFrameBudget.Default;
+        /// <summary>预算是否由宿主声明（false = 槽内 Default 只是推算，不参与选层判据）。</summary>
+        internal bool BudgetDeclared;
         internal SurfaceDeclaredTier? Declared;
         internal SurfaceGlassLookTable Look = SurfaceGlassLookTable.Empty;
         internal SurfaceBackdropAdmission Admission = SurfaceBackdropAdmission.Unknown;
 
         internal SurfaceHostFactsSnapshot Snapshot()
-            => new(Composition, Backdrop, Budget, Declared, Look) { Admission = Admission };
+            => new(Composition, Backdrop, Budget, Declared, Look)
+            {
+                Admission = Admission,
+                BudgetDeclared = BudgetDeclared,
+            };
     }
 }

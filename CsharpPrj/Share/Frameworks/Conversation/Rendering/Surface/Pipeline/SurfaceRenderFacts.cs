@@ -55,8 +55,14 @@ public static class SurfaceRenderFactsReader
         var light = SurfaceLightReader.Read();
         var source = backdrop ?? host.Backdrop;
         // 准入是选层的第 5 个可达键：与 SurfaceHostFacts.Glass 同一口径（Unsupported ⇒ 扣到未达层）。
+        // 声明档只在真的有人声明时传入（未声明 ⇒ null ⇒ glass-undeclared，不落成「碰巧 T0」）。
         var plan = SurfaceGlassPlan.Negotiate(
-            host.Composition, source, host.Budget, host.Declared?.Tier, host.Look, host.Admission);
+            host.Composition,
+            source,
+            host.BudgetDeclared ? host.Budget : null,
+            host.Declared is { IsDeclared: true } declared ? declared.Tier : null,
+            host.Look,
+            host.Admission);
 
         var degradations = new List<string>(plan.Degradations);
         if (!light.HasFrame && !string.IsNullOrWhiteSpace(light.Reason)) degradations.Add(light.Reason);

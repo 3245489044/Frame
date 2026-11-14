@@ -301,7 +301,14 @@ if ($options.ForceBuild) { $decision = 'Build'; $reason = 'forced' }
 if ($options.NoBuild) { $decision = 'Skip'; $reason = 'no-build' }
 $sw.Stop()
 
-Write-LaunchTrace 'STEP' ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $decision, $reason, [int]$sw.Elapsed.TotalMilliseconds)
+# 判定行的**单一格式化点**：trace 文件、控制台、子进程日志（经 FILEDRIVEN_LAUNCH_DECISION）三处同字。
+$decisionLine = ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $decision, $reason, [int]$sw.Elapsed.TotalMilliseconds)
+Write-LaunchTrace 'STEP' $decisionLine
+# 交互入口不 tee 子进程输出（控制台句柄独占），trace 文件因此不与应用日志合并；
+# 决策行必须同时进控制台，否则「本次为什么构建/跳过」在交互日志里不可见。
+Write-LaunchConsole ("  " + $decisionLine) 'DarkGray'
+# 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见 FileDriven LoggingInitializer）。
+$env:FILEDRIVEN_LAUNCH_DECISION = $decisionLine
 if ($null -ne $gateJson) {
     Write-LaunchTrace 'EVIDENCE' ('[S3] gate=' + ($gateJson | ConvertTo-Json -Depth 6 -Compress))
     foreach ($p in @($gateJson.repos.PSObject.Properties)) {

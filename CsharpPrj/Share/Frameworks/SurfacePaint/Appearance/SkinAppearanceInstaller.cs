@@ -105,8 +105,9 @@ public static class SkinAppearanceInstaller
         // 预算 = 生效质量档的唯一映射（minimal/balanced/full ⇒ T0/T2/T4）。
         var budget = SurfaceFrameBudget.FromQuality(SurfaceFrameBudget.ParseQuality(engineQuality));
         SurfaceHostFacts.DeclareBudget(budget);
-        // 声明上限：唯一推导入口的 budget-ceiling 分支（用户显式选择优先；未设置 ⇒ 预算可达上限）。
-        SurfaceHostFacts.DeclareTier(SurfaceDeclaredTier.FromBudgetCeiling(quality.Tier, budget));
+        // 声明上限：唯一推导入口（用户显式档优先，否则形态声明表最高档；两者皆无 ⇒ 未声明）。
+        // 预算可达上限**不是声明**：它只作 Clamp 的 budget.quality 键参与 min，不得冒充 declared.tier。
+        SurfaceHostFacts.DeclareTier(SurfaceDeclaredTier.ForCarrier(quality.Tier, bundle.GlassLook));
         // 玻璃形态：声明表唯一值源（tier 参数/染色），选层不再按 tier 硬编码。
         SurfaceHostFacts.DeclareGlassLook(bundle.GlassLook);
         SurfaceEngineFramePump.Enabled = engineEnabled;

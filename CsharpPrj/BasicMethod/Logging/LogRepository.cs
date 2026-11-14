@@ -88,6 +88,8 @@ namespace Common.Diagnostics
             "SurfaceThemeBinding_glass_injected",
             "SurfaceThemeBinding_bound",
             "surface.light.pump_published",
+            // 折叠账本身：它就是「压了多少」的唯一出口；再被折叠会让账目自我吞掉（读到的 suppressed 含它自己）。
+            "surface.log.suppressed",
         };
 
         /// <summary>无 msgId 的判据行按正文标记兜底保护（引擎启动阶段标记）。</summary>
@@ -120,6 +122,15 @@ namespace Common.Diagnostics
                 : null;
 
         public static void Write(string level, string category, string module, string message, string? msgId = null)
+            => Write(level, category, module, message, msgId, null);
+
+        /// <summary>
+        /// 带**显式折叠维度**的发射：无 msgId 的系统级行（契约违例等）按稳定标识分桶，
+        /// 不再让折叠器从正文尾部截取桶名（F-02）。
+        /// </summary>
+        /// <param name="collapseKey">稳定可归因的桶键（null ⇒ 按 msgId + 原始正文分桶）。</param>
+        public static void Write(string level, string category, string module, string message, string? msgId,
+            string? collapseKey)
         {
             LogCategory parsedCategory;
             if (!Enum.TryParse<LogCategory>(category, ignoreCase: true, out parsedCategory))
@@ -143,6 +154,11 @@ namespace Common.Diagnostics
             {
                 // 只作折叠/判据识别的附加维度，不参与正文渲染。
                 entry.Extensions["MsgId"] = msgId;
+            }
+            if (!string.IsNullOrEmpty(collapseKey))
+            {
+                // 显式折叠维度优先于缺省分桶（Write(LogEntry) 只在未设置时才推导缺省键）。
+                entry.Extensions["CollapseKey"] = collapseKey;
             }
             Write(entry);
         }
@@ -232,7 +248,7 @@ namespace Common.Diagnostics
                 {
                     LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
                         CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
-                        msgId: msgId, seq: entry.SequenceNumber);
+                        msgId: msgId, seq: entry.SequenceNumber, module: entry.Module, body: entry.Message);
                     // Console 模式同样广播：GUI 默认即 Console 模式，不广播则进程内订阅者（UI 终端）永收不到日志。
                     LogWritten?.Invoke(entry);
                 }
@@ -250,7 +266,7 @@ namespace Common.Diagnostics
             {
                 LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
                     CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
-                    msgId: msgId, seq: entry.SequenceNumber);
+                    msgId: msgId, seq: entry.SequenceNumber, module: entry.Module, body: entry.Message);
             }
 
             Record(entry);

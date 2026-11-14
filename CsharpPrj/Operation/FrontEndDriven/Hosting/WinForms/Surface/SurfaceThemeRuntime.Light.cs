@@ -129,20 +129,15 @@ public static partial class SurfaceThemeRuntime
             screen.X * scale, screen.Y * scale, screen.Width * scale, screen.Height * scale);
     }
 
-    /// <summary>光场端口注册状态（一次性降级诊断的事实面：区分「引擎未注册」与「已注册未出帧」）。</summary>
+    /// <summary>光场端口状态（一次性降级诊断的事实面：区分「引擎未注册」与「已注册未出帧」）。</summary>
     private static string DescribeLightPort()
     {
-        try
-        {
-            var registry = Share.Registry.RegistryCoordinator.Registry;
-            var registered = registry.TryGetDelegate("Engine_SampleSurfaceLight", out var function);
-            return $"engineRegistered={registered}, delegateType={function?.GetType().Name ?? "-"}"
-                + $", registryInitialized={Share.Registry.RegistryCoordinator.IsInitialized}";
-        }
-        catch (Exception ex)
-        {
-            return "registry-error:" + ex.GetType().Name;
-        }
+        var port = FrontEndDriven.WinForms.Paint.Ports.WinFormsSurfacePorts.Engine;
+        if (port is null) return "engineRegistered=False, port=absent";
+
+        var status = port.Status;
+        return $"engineRegistered={status.Readiness != PortReadiness.Missing}, readiness={status.Readiness}"
+            + $", reason={(string.IsNullOrEmpty(status.Reason) ? "-" : status.Reason)}";
     }
 
     /// <summary>

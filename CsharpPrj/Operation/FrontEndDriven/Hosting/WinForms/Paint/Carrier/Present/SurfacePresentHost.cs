@@ -348,7 +348,14 @@ internal static class SurfacePresentHost
         }
 
         // 上屏：整窗一次贴图（窗体露出区的唯一落笔点；子控件区由各自拷贝合成图）。
-        graphics.DrawImageUnscaled(hook.Composite!, 0, 0);
+        // 剪裁与失败分类只有一份（ISurfacePresenter）：这里只决定"贴整窗"。
+        if (!SurfaceCompositePresenter.Instance.TryPresentWindow(
+                graphics, hook.Composite!, client, out var presentReason))
+        {
+            // 贴图失败仍必须有不透明像素：退回页底（与"无合成"同一出口，绝不留黑）。
+            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            ReportPresentFailedOnce(hook, "window", presentReason);
+        }
     }
 
     /// <summary>
@@ -385,13 +392,16 @@ internal static class SurfacePresentHost
             return false;
         }
 
-        var source = Rectangle.Intersect(
-            new Rectangle(origin, control.ClientSize),
-            new Rectangle(0, 0, composite.Width, composite.Height));
-        if (source.Width <= 0 || source.Height <= 0) return false;
+        var source = new Rectangle(origin, control.ClientSize);
 
-        var destination = new Rectangle(source.X - origin.X, source.Y - origin.Y, source.Width, source.Height);
-        graphics.DrawImage(composite, destination, source, GraphicsUnit.Pixel);
+        // 控件块贴图：剪裁（源裁到复合图、目标裁到客户区）与失败分类只在呈现端口一处。
+        // 返回 false（越界/贴图异常）⇒ 调用方回退 legacy 自绘，与本方法修前的失败语义一致。
+        if (!SurfaceCompositePresenter.Instance.TryPresentRegion(
+                graphics, composite, source, control.ClientRectangle, control.ClientSize, out _))
+        {
+            return false;
+        }
+
         Interlocked.Increment(ref hook.CardBlitsCount);
         return true;
     }
@@ -513,6 +523,18 @@ internal static class SurfacePresentHost
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-host", "surface-present-no-host",
             "整窗上屏已挂载，但该窗口没有 SurfaceRefreshHost（未 EnsureFor 或已释放）：本窗口不会产出任何帧"));
+    }
+
+    /// <summary>
+    /// 呈现端口贴图失败（每窗口一次）：失败码由 <see cref="ISurfacePresenter"/> 统一给出，
+    /// 本方法只负责可见化，不再各调用点各写一个失败出口。
+    /// </summary>
+    private static void ReportPresentFailedOnce(Hook hook, string stage, string reason)
+    {
+        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-present-failed")) return;
+        JudgmentHub.Publish(JudgmentFact.Fail(
+            "surface", "present-blit", "surface-present-failed",
+            $"上屏贴图失败（{stage}）：{reason}；像素保持上一张已知正确的结果"));
     }
 
     /// <summary>
@@ -917,11 +939,15 @@ internal static class SurfacePresentHost
     private static void BlendOverlay(Hook hook, Bitmap target)
     {
         if (hook.EvalOverlay is not { } overlay) return;
-        if (overlay.Width != target.Width || overlay.Height != target.Height) return;
 
         using var overlayGraphics = Graphics.FromImage(target);
         overlayGraphics.CompositingMode = CompositingMode.SourceOver;
-        overlayGraphics.DrawImageUnscaled(overlay, 0, 0);
+        // 尺寸是否一致由呈现端口裁决（唯一一份）；不一致 ⇒ 保留已烘面并落一次可见事实。
+        if (!SurfaceCompositePresenter.Instance.TryPresentOverlay(
+                overlayGraphics, overlay, target.Size, out var reason))
+        {
+            ReportPresentFailedOnce(hook, "overlay", reason);
+        }
     }
 
     private static void LogEvalFailed(string windowId, long generation, string detail)

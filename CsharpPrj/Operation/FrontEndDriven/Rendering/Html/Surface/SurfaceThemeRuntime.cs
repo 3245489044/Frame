@@ -344,12 +344,14 @@ public static partial class SurfaceThemeRuntime
             var usedSkin = SurfaceResolver.SkinForProfile(surface, plan.ProfileId);
 
             // HTML 载体自报合成事实（按载体×视图注册）：CSS 只有页内模糊，不再消费 WinForms 协商出的层级。
-            // 声明上限只经 SurfaceDeclaredTier 的 look-table 分支推导一次，随后原样落入槽并被选层读取。
+            // 声明上限只经唯一推导入口求一次（无用户档位，取形态声明表最高档；表未声明 ⇒ 未声明态，
+            // 不回落成 T0），随后原样落入槽并被选层读取。
             var viewKey = ViewKey();
-            var declared = SurfaceDeclaredTier.FromLookTable(plan.GlassLook);
+            var declared = SurfaceDeclaredTier.ForCarrier(userTier: null, plan.GlassLook);
             DeclareHtmlFacts(Host.CarrierId, viewKey, plan, declared);
 
-            // 声明档只从槽内读（槽 = 唯一输入，无覆盖参数）：生效档由 Clamp 的 composition / backdrop / budget 键取 min。
+            // 声明档只从槽内读（槽 = 唯一输入，无覆盖参数）：生效档由 Clamp 的 composition / backdrop / carrier 键取 min。
+            // 本载体未声明帧预算 ⇒ budget.quality 不构成判据键，reason 链里不出现它（不把缺省值渲染成声明）。
             var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey);
 
             // 档名双列：plan.ProfileId 是请求名，未知档会被解析器静默回落 default ⇒ 诊断只报生效名等于假绿。
@@ -360,7 +362,7 @@ public static partial class SurfaceThemeRuntime
                 Host.CarrierId, viewKey, plan.ProfileId,
                 new SurfaceLightCoverage(0f, 0f, 1f, 1f), 96, "backdrop-scope-unenumerable");
             var capability = new SurfaceThemeGlassCapability(
-                // 档位与来源同列（T4/look-table）：读者可反推用的是哪条声明规则，不必比对两套推导。
+                // 档位与来源同列（T4/look-table；未声明 ⇒ undeclared/look-table）：读者可反推用的是哪条声明规则。
                 DeclaredTier: declared.Text,
                 EffectiveTier: glassSpec.Tier.ToString(),
                 UnsupportedParams: UnsupportedParamsOf(plan.GlassLook),
@@ -370,9 +372,10 @@ public static partial class SurfaceThemeRuntime
                 BlurApplied: false,
                 BlurSigmaPx: glassSpec.BlurSigma,
                 CapabilitySource: CapabilitySourceOf(plan.GlassLook),
-                // 本列只给纯档名（来源后缀在 DeclaredTier）；无独立钳制阶段，字段保留以维持诊断字段集。
-                // Reason 是 Clamp 的降级/钳制文本（含参与 min 的每个键与最终档），逐项不可用事实见 glassSpec.FeatureGaps。
-                EffectiveDeclaredTier: declared.Tier.ToString(),
+                // 本列只给纯档名（来源后缀在 DeclaredTier；未声明 ⇒ undeclared，不写 - / 0）；无独立钳制阶段，
+                // 字段保留以维持诊断字段集。Reason 是 Clamp 的降级/钳制文本（含参与 min 的每个键与最终档），
+                // 逐项不可用事实见 glassSpec.FeatureGaps。
+                EffectiveDeclaredTier: declared.TierText,
                 Reason: glassSpec.Reason);
 
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。

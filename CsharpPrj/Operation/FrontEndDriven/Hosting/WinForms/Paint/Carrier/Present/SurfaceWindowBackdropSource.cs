@@ -160,6 +160,26 @@ internal static class SurfaceWindowBackdropSource
     }
 
     /// <summary>
+    /// 当前**内容层事实**（只读投影；不做任何采集推进）。
+    /// <para>为什么复用拍必须读这里：背板事实的唯一 producer 是本类，复用拍不驱动采集，
+    /// 但「沿用」仍要交付源此刻的事实——从输入里的旧引用拷贝会让复用拍与源的版本脱钩。</para>
+    /// <para>未捕获过 ⇒ <see cref="SurfaceTextureFrame.Unavailable"/>（显式不可用，不是 null、不是 0）。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static SurfaceTextureFrame Current(Form? form)
+    {
+        if (form is null || !States.TryGetValue(form, out var state))
+        {
+            return SurfaceTextureFrame.Unavailable;
+        }
+
+        lock (state.Sync)
+        {
+            return state.Content.Frame ?? state.Content.Failure ?? SurfaceTextureFrame.Unavailable;
+        }
+    }
+
+    /// <summary>
     /// 采集帧的坐标契约（**唯一实现**）。
     /// <para>
     /// <b>口径</b>：<c>OriginX/Y</c> 与 <c>Coverage</c> 一律<b>屏幕 DIP</b>；位图（<c>Content</c>）保持

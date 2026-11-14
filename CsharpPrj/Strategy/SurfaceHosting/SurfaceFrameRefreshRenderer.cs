@@ -935,6 +935,13 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     }
 
     /// <summary>
+    /// 最近一次**产出**的帧输入（**只读投影**；唯一持有者是本渲染器的输入账本 SurfaceCaptureInputLedger）。
+    /// <para>宿主用它判断「本拍能否零封送复用」：不得在宿主里另存一份「上一次采集结果」——
+    /// 两份 last-usable 的失效互不可见（一处推进、另一处不知道），「上一次可用输入」就会有两个真相。</para>
+    /// </summary>
+    public SurfaceFrameInput? LastUsableInput => _inputs.LastUsable();
+
+    /// <summary>
     /// 拍输入生命周期的**唯一所有者**：本拍尝试、最近一次可用输入，以及「本拍最终能不能给出输入」的裁决都在这里。
     /// <para>三个时机各一处，读这一个类即可：<see cref="BeginBeat"/>（清理）→ <see cref="Offer"/>（回写本拍尝试）
     /// → <see cref="Resolve"/>（读取本拍可用输入）。</para>
@@ -957,33 +964,47 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (attempt.Produced) _lastUsable = attempt.Input;
         }
 
-        /// <summary>最近一次**产出**的输入（聚拢侧读视口用）。</summary>
+        /// <summary>
+        /// 最近一次**产出**的输入（只读投影：聚拢侧读视口用；宿主的零封送复用读 <see cref="LastUsableInput"/>）。
+        /// <para>这是「上一次可用输入」的**唯一持有者**——宿主不得另存一份（两份的推进/失效互不可见）。</para>
+        /// </summary>
         internal SurfaceFrameInput? LastUsable() => _lastUsable;
 
         /// <summary>
         /// 读取本拍可用输入（唯一读取点）。产出 ⇒ 用它；缺席且该缺席允许沿用 ⇒ 沿用上一拍可用输入；
-        /// 其余缺席 ⇒ 显式原因。这里不设默认分支：新增缺席成员会触发穷尽性告警，逼迫逐成员分类。
+        /// 其余缺席 ⇒ 显式原因。每个缺席成员都必须逐条归类，不允许折叠成同一个答案。
         /// </summary>
         internal (SurfaceFrameInput? Input, SurfaceCaptureAbsence Absence) Resolve()
         {
+            // 产出（新建采集与「沿用」同属产出：Reused 只改来源标记，不改 Produced）⇒ 直接给输入。
+            // 「沿用」不是缺席，因此不进入下面的缺席分类——它没有、也不应该有缺席分支。
             if (_attempt.Produced) return (_attempt.Input, SurfaceCaptureAbsence.NotAttempted);
 
             var absence = _attempt.Absence;
-            var reusable = absence switch
-            {
-                // 「本拍还做不了」：上一拍内容仍然有效，沿用不会造出假像素（指纹未变即不交付）。
-                SurfaceCaptureAbsence.NotAttempted => true,
-                SurfaceCaptureAbsence.MarshalTimeout => true,
-                SurfaceCaptureAbsence.ViewportInvalid => true,
-                // 「做完了但没有卡」与「窗口没了」：沿用会把已消失的内容 / 死窗口的输入重新合成进来。
-                SurfaceCaptureAbsence.CaptureEmpty => false,
-                SurfaceCaptureAbsence.WindowDisposed => false,
-            };
+            var reusable = CanReuse(absence);
 
             return reusable && _lastUsable is not null
                 ? (_lastUsable, SurfaceCaptureAbsence.NotAttempted)
                 : (null, absence);
         }
+
+        /// <summary>
+        /// 缺席 → 「能否沿用上一拍可用输入」的**唯一映射**（逐成员归类，不得折叠成同一个答案）。
+        /// <para>用 switch <b>表达式</b>而不是 switch 语句：表达式按**具名成员全覆盖**判定——
+        /// 新增具名缺席成员 ⇒ CS8509 在编译期响；未命名值（如 <c>(SurfaceCaptureAbsence)99</c>）
+        /// 不在具名集合内，运行期由编译器生成的 SwitchExpressionException 抛出，不静默归进任何一类。
+        /// 因此这里**不需要也没有** discard 臂（<c>_ =&gt;</c> 会把 CS8509 的编译期守卫一起关掉）。</para>
+        /// </summary>
+        private static bool CanReuse(SurfaceCaptureAbsence absence) => absence switch
+        {
+            // 「本拍还做不了」：上一拍内容仍然有效，沿用不会造出假像素（指纹未变即不交付）。
+            SurfaceCaptureAbsence.NotAttempted => true,
+            SurfaceCaptureAbsence.MarshalTimeout => true,
+            SurfaceCaptureAbsence.ViewportInvalid => true,
+            // 「做完了但没有卡」与「窗口没了」：沿用会把已消失的内容 / 死窗口的输入重新合成进来。
+            SurfaceCaptureAbsence.CaptureEmpty => false,
+            SurfaceCaptureAbsence.WindowDisposed => false,
+        };
     }
 
     private static SurfaceLightState? ResolveLight(

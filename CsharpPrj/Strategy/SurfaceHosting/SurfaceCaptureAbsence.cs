@@ -69,21 +69,32 @@ public static class SurfaceCaptureAbsenceTokens
 /// <para>为什么把两者绑成一个值：输入与缺席由同一个采集入口在同一次调用里同时决定。拆成
 /// 「返回 null」＋「另调一个原因回调」会让同一个事实有两份状态，调用方永远无法证明两份一致，
 /// 而「拿不到就回写成空」的循环正是从这种拆分里长出来的。</para>
+/// <para><b>沿用不是缺席</b>：<see cref="IsReused"/> 是**产出**的一种来源（本拍没发起采集、沿用上一拍可用输入），
+/// 它与 <see cref="SurfaceCaptureAbsence"/> 的成员集合正交——把「沿用」塞进缺席枚举会让
+/// 「有输入」与「没输入」共用同一个字段，判据再次不可聚合。</para>
 /// <para><c>default</c> = <see cref="SurfaceCaptureAttempt.None"/>（本拍未尝试），因此默认值本身是合法状态。</para>
 /// </summary>
 public readonly record struct SurfaceCaptureAttempt
 {
     private readonly SurfaceFrameInput? _input;
     private readonly SurfaceCaptureAbsence _absence;
+    private readonly bool _reused;
 
-    private SurfaceCaptureAttempt(SurfaceFrameInput? input, SurfaceCaptureAbsence absence)
+    private SurfaceCaptureAttempt(SurfaceFrameInput? input, SurfaceCaptureAbsence absence, bool reused)
     {
         _input = input;
         _absence = absence;
+        _reused = reused;
     }
 
     /// <summary>本拍是否拿到了输入。</summary>
     public bool Produced => _input is not null;
+
+    /// <summary>
+    /// 本拍输入是否来自**沿用**（未发起采集，用上一拍可用输入）。
+    /// <para>只有 <see cref="Produced"/> 为真时才有意义：缺席拍既不是新采集，也不是沿用。</para>
+    /// </summary>
+    public bool IsReused => _reused && _input is not null;
 
     /// <summary>本拍输入（未产出 ⇒ null，原因看 <see cref="Absence"/>）。</summary>
     public SurfaceFrameInput? Input => _input;
@@ -94,12 +105,15 @@ public readonly record struct SurfaceCaptureAttempt
     /// </summary>
     public SurfaceCaptureAbsence Absence => _absence;
 
-    /// <summary>产出输入。</summary>
-    public static SurfaceCaptureAttempt Of(SurfaceFrameInput input) => new(input, SurfaceCaptureAbsence.NotAttempted);
+    /// <summary>产出输入（本拍真的执行了采集）。</summary>
+    public static SurfaceCaptureAttempt Of(SurfaceFrameInput input) => new(input, SurfaceCaptureAbsence.NotAttempted, false);
+
+    /// <summary>沿用上一拍可用输入（本拍**没有**发起采集；不是缺席）。</summary>
+    public static SurfaceCaptureAttempt Reused(SurfaceFrameInput input) => new(input, SurfaceCaptureAbsence.NotAttempted, true);
 
     /// <summary>显式缺席。</summary>
-    public static SurfaceCaptureAttempt Missing(SurfaceCaptureAbsence absence) => new(null, absence);
+    public static SurfaceCaptureAttempt Missing(SurfaceCaptureAbsence absence) => new(null, absence, false);
 
     /// <summary>本拍未发起采集（默认值）。</summary>
-    public static readonly SurfaceCaptureAttempt None = new(null, SurfaceCaptureAbsence.NotAttempted);
+    public static readonly SurfaceCaptureAttempt None = new(null, SurfaceCaptureAbsence.NotAttempted, false);
 }

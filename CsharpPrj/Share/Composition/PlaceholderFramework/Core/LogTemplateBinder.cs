@@ -1,3 +1,6 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Common.PlaceholderFramework.Core
@@ -42,8 +45,9 @@ namespace Common.PlaceholderFramework.Core
     /// 但值本身自证「未绑定」，不再与真实取值混淆。载荷多出的键单独返回（调用方按契约违例登记）。
     /// </para>
     /// <para>
-    /// 缺值归一：所有入参值经 <see cref="LogAbsent.Coerce"/> 后落盘，<c>absent</c> 是唯一缺失写法；
-    /// <c>0</c> 是测量值，永不归一。
+    /// 缺值归一：所有入参值经 <see cref="LogAbsent"/> 判定后落盘，<c>absent</c> 是唯一缺失写法；
+    /// <c>0</c> 是测量值，永不归一。归一**递归进入嵌套 JSON**（对象/数组的叶子），
+    /// 嵌套载荷不再以 <c>-</c>/空串绕过顶层令牌（F-03）。
     /// </para>
     /// </summary>
     public static class LogTemplateBinder
@@ -54,6 +58,18 @@ namespace Common.PlaceholderFramework.Core
         // 与既有 StringUtils.FormatTemplate 同口径：只识别 \w+ 形态占位符（含数字/下划线）。
         private static readonly Regex PlaceholderRx =
             new(@"\{(\w+)\}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        /// <summary>嵌套 JSON 的重写用序列化选项（与 <c>StringUtils.ConvertParameters</c> 同编码器，中文不转义）。</summary>
+        private static readonly JsonSerializerOptions NestedJsonOptions = new()
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+
+        /// <summary>
+        /// 嵌套载荷里出现「历史缺值写法」的廉价预检标记：一个都不含 ⇒ 不解析、不改写（热路径零成本）。
+        /// <para>标记只用于**跳过**，判定权威仍是 <see cref="LogAbsent.IsAbsent"/>（不另立一套缺值口径）。</para>
+        /// </summary>
+        private static readonly string[] NestedAbsenceMarkers = { "\"-\"", "\"\"", "\"n/a\"", "\"nil\"", "null" };
 
         public static LogTemplateBinding Bind(string? template, IReadOnlyDictionary<string, string>? parameters)
             => Bind(template, parameters, null);
@@ -80,7 +96,7 @@ namespace Common.PlaceholderFramework.Core
                 if (parameters != null && parameters.TryGetValue(key, out var value) && value != null)
                 {
                     used?.Add(key);
-                    return LogAbsent.Coerce(value);
+                    return CoerceValue(value);
                 }
 
                 if (!unbound.Contains(key)) unbound.Add(key);
@@ -99,6 +115,90 @@ namespace Common.PlaceholderFramework.Core
             }
             unused.Sort(StringComparer.Ordinal);
             return new LogTemplateBinding(message, unbound, unused);
+        }
+
+        /// <summary>
+        /// 落盘值的唯一归一入口：先递归归一整段嵌套 JSON，再由 <see cref="LogAbsent.Coerce"/> 裁定最终写法。
+        /// 顶层与**嵌套叶子**都走这里，嵌套不绕过——否则同一份缺值会以 <c>-</c>（JSON 内）与
+        /// <c>absent</c>（顶层）两种写法并存（F-03）。
+        /// </summary>
+        private static string CoerceValue(string value) => LogAbsent.Coerce(NormalizeNested(value));
+
+        /// <summary>
+        /// 载荷里以 JSON 对象/数组形态出现的值：递归把叶子缺值写法归一为 <see cref="LogAbsent.Token"/>。
+        /// <para>非 JSON 文本（含以 <c>[</c> 开头的普通文本）原样返回；JSON 解析失败也原样返回，不吞载荷。</para>
+        /// </summary>
+        private static string NormalizeNested(string value)
+        {
+            var head = value.AsSpan().TrimStart();
+            if (head.Length == 0 || (head[0] != '{' && head[0] != '[')) return value;
+
+            var mayContainAbsence = false;
+            foreach (var marker in NestedAbsenceMarkers)
+            {
+                if (!value.Contains(marker, StringComparison.Ordinal)) continue;
+                mayContainAbsence = true;
+                break;
+            }
+            if (!mayContainAbsence) return value;
+
+            JsonNode? node;
+            try
+            {
+                node = JsonNode.Parse(value);
+            }
+            catch (JsonException)
+            {
+                return value;
+            }
+
+            if (node is null) return LogAbsent.Token;
+            NormalizeNode(node);
+            return node.ToJsonString(NestedJsonOptions);
+        }
+
+        private static void NormalizeNode(JsonNode node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    foreach (var key in obj.Select(pair => pair.Key).ToArray())
+                    {
+                        var child = obj[key];
+                        if (child is null)
+                        {
+                            obj[key] = LogAbsent.Token;
+                        }
+                        else if (child is JsonValue scalar && scalar.TryGetValue<string>(out var text))
+                        {
+                            obj[key] = CoerceValue(text);
+                        }
+                        else
+                        {
+                            NormalizeNode(child);
+                        }
+                    }
+                    break;
+
+                case JsonArray array:
+                    for (var i = 0; i < array.Count; i++)
+                    {
+                        var child = array[i];
+                        if (child is null)
+                        {
+                            array[i] = LogAbsent.Token;
+                        }
+                        else if (child is JsonValue scalar && scalar.TryGetValue<string>(out var text))
+                        {
+                            array[i] = CoerceValue(text);
+                        }
+                        else
+                        {
+                            NormalizeNode(child);
+                        }
+                    }
+                    break;
+            }
         }
     }
 }

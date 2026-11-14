@@ -175,9 +175,19 @@ public static class SurfaceFrameStatusVocabulary
     /// <inheritdoc cref="ArtifactNotReady"/>
     public const string ArtifactFailed = "surface-frame:failed";
 
+    /// <summary>
+    /// 本拍因交付账本处于冷却期而未提交：节奏问题，下一拍自然重试。
+    /// <para>**不是降级**：冷却只抑制「对同一目标的重新提交」，不代表这一帧画坏了；
+    /// 以前借用瞬态降级码，导致冷却拍被计成降级并触发 CPU 回退。</para>
+    /// </summary>
+    public const string Cooldown = "cooldown";
+
+    /// <summary>瞬态失败经软限升级为降级时的原因前缀（形如 <c>degrade-escalation:frame-not-ready</c>）。</summary>
+    public const string DegradeEscalation = "degrade-escalation";
+
     /// <summary>瞬态原因集合（**唯一判据**）：只有这些码表示「下一拍再来」，其余按真实故障处置。</summary>
     public static bool IsTransient(string? reason)
-        => reason is NotReady or Backlogged or Canceled or Warming or WarmingStalled;
+        => reason is NotReady or Backlogged or Canceled or Warming or WarmingStalled or Cooldown;
 }
 
 /// <summary>

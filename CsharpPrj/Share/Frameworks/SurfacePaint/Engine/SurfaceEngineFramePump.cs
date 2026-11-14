@@ -63,12 +63,13 @@ public static class SurfaceEngineFramePump
 
     /// <summary>
     /// B1：每拍每个「尺寸槽」允许提交的卡数 = 该槽回读 FIFO 的深度。
-    /// <para><b>数值所有权</b>：本常量是渲染侧**唯一**字面量；泵内一切额度（<c>FrameDeliveryOptions.SlotItemsPerBeat</c>、
-    /// <c>FramePhaseQuota.Count(Submit, ...)</c>、<c>Beat.SubmitCeiling</c>）都引用它，不得另写字面量。
-    /// X-3 落地后此处移交后端端口只读上报（<c>ISurfaceEnginePort.CapacityOf(w,h,dpi)</c>），常量降级为端口缺失时的兜底。</para>
-    /// <para><b>已知跨层硬编码（不是单源）</b>：真正的深度只有设备侧知道，现于
-    /// <c>SurfaceFrameDeviceHost.cs:280</c>（<c>SlotReadbackCapacity = 2</c>）与本处各有一处字面量，
-    /// 修改时必须同时改两处且无机制保证 —— 这正是 X-3 要消除的漂移点。</para>
+    /// <para><b>数值所有权（如实）</b>：本常量只是**泵内**额度的来源（<c>FrameDeliveryOptions.SlotItemsPerBeat</c>、
+    /// <c>FramePhaseQuota.Count(Submit, ...)</c>、<c>Beat.SubmitCeiling</c> 都引用它）；它**不是**全仓唯一字面量。
+    /// 同一数值现有三个声明点，彼此无机制保证同步：本常量、<c>FrameDeliveryOptions.SlotItemsPerBeat</c> 的默认值
+    /// （<c>Modules\Foundations\Hardware\Graphics\FrameDeliveryLedger.cs</c>）、设备侧的
+    /// <c>SurfaceFrameDeviceHost.SlotReadbackCapacity</c>（<c>Projects\Plug\Engine\GameEditor.Surface</c>）。</para>
+    /// <para>真正的深度只有设备侧知道：待后端端口只读上报（<c>ISurfaceEnginePort.CapacityOf(w,h,dpi)</c>）落地后，
+    /// 三处都改为读端口，本常量随之删除。</para>
     /// </summary>
     private const int SubmitItemsPerSlot = 2;
 
@@ -85,31 +86,15 @@ public static class SurfaceEngineFramePump
     public static int ResubmitInFlight => Delivery.ActiveInFlightCount;
 
     /// <summary>
-    /// 降级行落盘（**唯一降频实现**）：同 (reason, content) 5s 窗口内只落一条，其余折叠计数。
-    /// <para>发射策略单源 = <see cref="SurfaceDegradationLog"/>；帧泵与刷新渲染器共用同一闸。</para>
+    /// 降级行落盘（**薄包装**）：限频/折叠/落盘体全在 <see cref="SurfaceDegradationLog.Write(ISurfaceEventLog?, string, string, int?)"/>，
+    /// 本方法只补帧泵特有的在途字段（<see cref="ResubmitInFlight"/>）。
+    /// <para>此处**不是**「唯一降频实现」：唯一实现在 <see cref="SurfaceDegradationLog"/>。</para>
     /// </summary>
     /// <param name="log">事件日志（可空）。</param>
     /// <param name="reason">降级原因码。</param>
     /// <param name="contentToken">内容/主体（窗口、宿主 id 等）。</param>
     internal static void LogDegraded(ISurfaceEventLog? log, string reason, string contentToken)
-    {
-        var verdict = SurfaceDegradationLog.Observe(reason, contentToken);
-        if (!verdict.Emit) return;
-
-        if (verdict.First)
-        {
-            log?.Write("surface.frame.degraded", new { reason, content = contentToken, resubmitInFlight = ResubmitInFlight });
-            return;
-        }
-
-        log?.Write("surface.frame.degraded.repeat", new
-        {
-            reason,
-            content = contentToken,
-            count = verdict.Folded + 1,
-            resubmitInFlight = ResubmitInFlight,
-        });
-    }
+        => SurfaceDegradationLog.Write(log, reason, contentToken, ResubmitInFlight);
 
     /// <summary>
     /// 背板基底项缺失的出口码：**按缺口所在的那一态选码**，不把「未请求 / 进行中 / 不可用 / 有不放行」压成一句。
@@ -529,14 +514,9 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>
-    /// Derive：本拍每张卡的处置前置（冷却 → 缓存 → 在途），并把可提交的卡收进候选。
-    /// <para><b>当前实现顺序是「冷却 → 缓存 → 在途」</b>：冷却期内即使该键已有可交付的缓存帧，也会被压住。</para>
-    /// <para><b>原注释描述的是「缓存优先于退避」</b>（「退避只抑制新请求，不得把已缓存的可用帧也一起挡掉」），
-    /// 与同一段旧代码的实际顺序相反；该说法**未被采纳**，原因是本次重构只搬行为、不改判据，
-    /// 而两种顺序都自洽、缺现场数据判定，故不在此处单方面改语义（原始版本位置已不可考，无从判断哪一版是先写的）。</para>
-    /// <para><b>判断倾向（供后续修，勿当风格差异）</b>：缓存命中意味着这一帧**已可交付**，冷却的本意是防止对同一目标
-    /// **反复重新提交**。按此分工，命中缓存应当先走，冷却只该挡重新提交。若维持现序，被压住的是「本来就能交付的帧」，
-    /// 属错误逻辑。待修项与症状见交付文档 §7.1。</para>
+    /// Derive：本拍每张卡的处置前置（缓存 → 冷却 → 在途），并把可提交的卡收进候选。
+    /// <para><b>实现顺序就是缓存优先</b>：缓存命中意味着这一帧已可交付；冷却的本意只是抑制「对同一目标反复重新提交」，
+    /// 不得把本来就能交付的缓存帧一并压住（否则冷却期内屏上是旧帧）。</para>
     /// </summary>
     private static void DerivePhase(in FramePhaseBudget budget, FramePhaseAccount account)
     {
@@ -558,8 +538,9 @@ public static class SurfaceEngineFramePump
 
             if (Delivery.InCooldown(budgetKey))
             {
-                beat.Reasons[i] = "transient-degraded";
-                LastReason = "transient-degraded";
+                // 冷却 ≠ 降级：本拍不提交、下一拍自然重试；用专用节奏码，禁止借用降级码。
+                beat.Reasons[i] = SurfaceFrameStatusVocabulary.Cooldown;
+                LastReason = SurfaceFrameStatusVocabulary.Cooldown;
                 continue;
             }
 
@@ -794,7 +775,8 @@ public static class SurfaceEngineFramePump
                     beat.Log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
                     return;
                 case FrameDeliveryEscalation.Degrade:
-                    beat.Reasons[index] = "transient-degraded:" + failure;
+                    // 「软限升级」是降级事实，与「瞬态」是两回事：前缀取自词表，不再复用瞬态码字面量。
+                    beat.Reasons[index] = SurfaceFrameStatusVocabulary.DegradeEscalation + ":" + failure;
                     LogDegraded(beat.Log, beat.Reasons[index], job.ContentToken);
                     return;
                 default:

@@ -4,7 +4,6 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using FrontEndDriven.Finder;
 using FrontEndDriven.Shared.Utils;
@@ -63,12 +62,6 @@ namespace FrontEndDriven.Utils
             return UiDispatcherCore.DispatchIfNeeded(control, action, StructureWriteMarshalBound);
         }
 
-        /// <summary>在 UI 线程同步执行并返回结果（任一线程，上界 = <see cref="WriteBackMarshalBound"/>）。</summary>
-        public static T ExecuteOnUiThread<T>(Control control, Func<T> func)
-        {
-            return DispatchIfNeeded(control, func);
-        }
-
         public static TResult DispatchIfNeeded<TResult>(object target, Func<TResult> func)
         {
             if (func == null)
@@ -96,18 +89,6 @@ namespace FrontEndDriven.Utils
                 throw new ArgumentNullException(nameof(action));
 
             return UiDispatcherCore.DispatchIfNeeded(target as Control, action, bound, cancellationToken);
-        }
-
-        /// <summary>
-        /// 异步在 UI 线程执行并返回结果（源兼容重载，全仓内部读点 = 0）：实现改走同一有界执行体，
-        /// 不再是「无限 await」——上界 = <see cref="UiDispatcherCore.DefaultMarshalBound"/>，放弃 ⇒ <see cref="TimeoutException"/>。
-        /// </summary>
-        public static Task<TResult> DispatchIfNeededAsync<TResult>(object target, Func<TResult> func)
-        {
-            if (func == null)
-                throw new ArgumentNullException(nameof(func));
-
-            return UiDispatcherCore.DispatchIfNeededAsync(target as Control, func);
         }
 
         /// <summary>

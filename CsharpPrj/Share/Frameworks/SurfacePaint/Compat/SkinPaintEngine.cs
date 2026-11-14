@@ -96,9 +96,4 @@ public static class SkinPaintEngine
         PaintScope.Dynamic => SurfacePaintScope.Dynamic,
         _ => SurfacePaintScope.All,
     };
-
-    /// <summary>材质底色（兼容保留；属性通道请走 WinFormsPropertyProjector）。</summary>
-    [Obsolete("属性通道统一经 WinFormsPropertyProjector（不透明化）；本方法仅为二进制兼容保留")]
-    public static bool TryGetBaseColor(ResolvedMaterial? material, out Color color)
-        => SurfacePaintEngine.TryGetBaseColor(material, out color);
 }

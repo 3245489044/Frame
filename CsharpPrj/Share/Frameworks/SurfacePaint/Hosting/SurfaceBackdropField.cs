@@ -136,7 +136,7 @@ public sealed class SurfaceBackdropField : IBackdropField, IBackdropFieldWriter
         try
         {
             canvas = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppPArgb);
-            Interlocked.Increment(ref _wholeWindowAllocations);
+            NoteWholeWindowAllocation();
             using (var graphics = Graphics.FromImage(canvas))
             {
                 // 先铺不透明黑再叠背景：裁片任何位置都不得留透明（玻璃 Clamp 采样会吸入黑/错误色）。
@@ -310,7 +310,7 @@ public sealed class SurfaceBackdropField : IBackdropField, IBackdropFieldWriter
         }
 
         view = new SurfaceBackdropView(_canvas, rect);
-        Interlocked.Increment(ref _viewEvaluations);
+        NoteViewEvaluation();
         return true;
     }
 

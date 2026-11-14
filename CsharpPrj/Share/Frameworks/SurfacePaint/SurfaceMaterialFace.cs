@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Collections.Generic;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Materials;
 using UiBackend;
@@ -35,15 +36,22 @@ public static class SurfaceMaterialFace
     /// <summary>材质声明的描边（末条可见宽度优先，其次末条带色描边；都没有 ⇒ null）。</summary>
     /// <param name="material">已解析材质（null ⇒ null）。</param>
     public static BorderStroke? DeclaredStroke(ResolvedMaterial? material)
-    {
-        if (material is null) return null;
+        => material is null ? null : LastVisibleStroke(BorderSpecProjection.From(material).Strokes);
 
-        var strokes = BorderSpecProjection.From(material).Strokes;
+    /// <summary>
+    /// 一组描边里「实际画哪条」的**唯一选择规则**：末条可见宽度优先，其次末条。
+    /// <para>绘制通道（引擎的 stroke 层）与属性通道（<see cref="DeclaredStroke"/>）都必须经这里，
+    /// 否则「末条 / 可见宽度」一改就只改到一边，同一材质会在两条通道上给出不同描边。</para>
+    /// </summary>
+    /// <param name="strokes">描边序列（可空/空 ⇒ null）。</param>
+    public static BorderStroke? LastVisibleStroke(IReadOnlyList<BorderStroke>? strokes)
+    {
+        if (strokes is null || strokes.Count == 0) return null;
         for (var index = strokes.Count - 1; index >= 0; index--)
         {
             if (strokes[index].HasVisibleWidth) return strokes[index];
         }
 
-        return strokes.Count > 0 ? strokes[^1] : null;
+        return strokes[^1];
     }
 }

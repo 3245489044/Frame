@@ -1038,9 +1038,9 @@
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle"
     },
-    "surface.capture.marshal": {
-      "template": "[表面] 采集封送 — window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, waitMs={waitMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}",
-      "level": "Debug",
+    "frame.pipeline.phases": {
+      "template": "[帧管线] 相位账 — window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
+      "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
     "surface.backdrop.sample": {
@@ -1399,6 +1399,11 @@
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
     },
+    "surface.capture.marshal_timeout.queue": {
+      "template": "[表面] 帧采集封送超时（纯排队口径）— window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, workStarted={workStarted}, streak={streak}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
     "LayoutProjection_summary": {
       "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}, basisLeafCalibrations={basisLeafCalibrations}",
       "level": "Info",
@@ -1414,10 +1419,10 @@
       "level": "Debug",
       "category": "FrontEndDriven.Layout"
     },
-    "surface.capture.marshal_timeout": {
-      "template": "[表面] 帧采集封送超时 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, streak={streak}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+    "surface.capture.marshal.timing": {
+      "template": "[表面] 采集封送（排队/执行/往返分账）— window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, queueMs={queueMs}, execMs={execMs}, roundTripMs={roundTripMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}, cardBlits={cardBlits}, captureSkips={captureSkips}, evalRuns={evalRuns}, evalTiles={evalTiles}, evalFailures={evalFailures}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf"
     },
     "surface.capture.source_inactive": {
       "template": "[表面] 帧源判定失活（连续采集封送超时） — window={window}, streak={streak}, timeoutMs={timeoutMs}, timeouts={timeouts}",

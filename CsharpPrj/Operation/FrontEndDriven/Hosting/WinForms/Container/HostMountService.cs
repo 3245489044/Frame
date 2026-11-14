@@ -29,8 +29,24 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
     private readonly ControlPool _controlPool;
     private readonly IControlAdapter? _adapter;
 
-    // 待挂队列：root 控件尚未入池时挂起，渲染管线（RenderMountStage）在 Apply 后自愈补挂。
-    private readonly ConcurrentDictionary<string, Entity> _pendingAttach = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// 待挂项：<see cref="RootEntity"/> = null 表示「登记时实体未知」（只能按 root:{scope} 名解析），
+    /// 与「实体 Id=0」在类型上可区分（nullable 而非 default 实体，不把未知伪装成合法值）；
+    /// <see cref="UnresolvedAttempts"/> 记录以未知形态进入补挂的次数，供诊断/断言复算。
+    /// </summary>
+    private sealed class PendingAttachment
+    {
+        public PendingAttachment(Entity? rootEntity) => RootEntity = rootEntity;
+
+        public Entity? RootEntity { get; }
+
+        public int UnresolvedAttempts;
+
+        public bool EntityKnown => RootEntity is { IsValid: true };
+    }
+
+    // 待挂队列：root 控件尚未入池时挂起，渲染管线（RenderMountStage）在后续挂载拍补挂。
+    private readonly ConcurrentDictionary<string, PendingAttachment> _pendingAttach = new(StringComparer.OrdinalIgnoreCase);
 
     public HostMountService(ContainerRegistry registry, ControlPool controlPool, IControlAdapter? adapter = null)
     {
@@ -62,9 +78,9 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
     /// <summary>单实体失效：待挂队列若持有该实体（root）则移除，杜绝补挂已销毁实体。</summary>
     public void OnEntityInvalidated(Entity entity)
     {
-        foreach (var (scope, rootEntity) in _pendingAttach.ToArray())
+        foreach (var (scope, pending) in _pendingAttach.ToArray())
         {
-            if (rootEntity == entity)
+            if (pending.EntityKnown && pending.RootEntity!.Value == entity)
                 _pendingAttach.TryRemove(scope, out _);
         }
     }
@@ -134,11 +150,11 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
         if (rootControl == null)
         {
             // C1：root 控件不可解析 = root 未挂 Form 的前兆，显式日志供诊断（不再静默断链）。
-            // 自愈：进入待挂队列，由渲染管线在 Apply 完成后 TryAttachPending 补挂，解耦挂载时相与创建时相。
-            if (rootEntity is { IsValid: true })
-            {
-                _pendingAttach[scopeOrHostKey] = rootEntity.Value;
-            }
+            // 自愈：进入待挂队列，由渲染管线在后续挂载拍补挂，解耦挂载时相与创建时相。
+            // 登记点无条件存在（实体未知时记 null，与「实体 Id=0」在类型上可区分），
+            // 使 TryAttachPending 的补挂面与生产路径一致，而不是只在空队列上打转。
+            _pendingAttach[scopeOrHostKey] = new PendingAttachment(
+                rootEntity is { IsValid: true } ? rootEntity.Value : (Entity?)null);
             FrontEndDrivenLog.Log("HostMountService_RootControlNotFound",
                 new { scope = scopeOrHostKey, rootEntity = rootEntity?.ToString() ?? "<by-name>", pending = true });
             return;
@@ -301,22 +317,38 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
     /// <summary>
     /// 自愈补挂：遍历待挂队列，根控件已入池的作用域立即物理挂载并出队。
     /// 由渲染管线（RenderMountStage）在每次 Apply 完成后调用，解除「挂载时相 vs 创建时相」耦合。
+    /// 项分两种形态：实体已知（按实体或 root:{scope} 名解析）与实体未知（只能按名解析，先判已挂再补挂），
+    /// 未知形态的每次尝试都记入该项的 <see cref="PendingAttachment.UnresolvedAttempts"/>，不再靠注释区分。
     /// </summary>
     public void TryAttachPending()
     {
         if (_pendingAttach.IsEmpty) return;
 
         // 快照遍历，避免迭代中修改字典
-        foreach (var (scope, rootEntity) in _pendingAttach.ToArray())
+        foreach (var (scope, pending) in _pendingAttach.ToArray())
         {
-            // E-05③：判据必须是「本次 root 已挂到宿主」（rootControl.Parent == host），
-            // 不能用「宿主已有任意子控件」——宿主可能早已挂了无关控件，会导致新 root 出队却永不挂载。
-            if (IsRootAttachedToHost(scope, rootEntity))
+            if (!pending.EntityKnown)
             {
-                _pendingAttach.TryRemove(scope, out _);
-                continue;
+                pending.UnresolvedAttempts++;
+                // 未知形态先判「是否已按 root:{scope} 挂上」：已挂即出队，避免每拍重复补挂。
+                if (IsRootAttachedToHost(scope, null))
+                {
+                    _pendingAttach.TryRemove(scope, out _);
+                    continue;
+                }
             }
-            AttachRootToHost(scope, rootEntity);
+            else
+            {
+                // E-05③：判据必须是「本次 root 已挂到宿主」（rootControl.Parent == host），
+                // 不能用「宿主已有任意子控件」——宿主可能早已挂了无关控件，会导致新 root 出队却永不挂载。
+                if (IsRootAttachedToHost(scope, pending.RootEntity))
+                {
+                    _pendingAttach.TryRemove(scope, out _);
+                    continue;
+                }
+            }
+
+            AttachRootToHost(scope, pending.RootEntity);
         }
     }
 
@@ -324,8 +356,9 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
     private IControlAdapter? ResolveAdapter()
         => _adapter ?? AppServiceProvider.Resolve<IControlAdapter>();
 
-    /// <summary>待挂 root 是否已物理挂到其宿主（Parent 一致性判据，替代宿主任意子控件计数）。</summary>
-    private bool IsRootAttachedToHost(string scopeOrHostKey, Entity rootEntity)
+    /// <summary>待挂 root 是否已物理挂到其宿主（Parent 一致性判据，替代宿主任意子控件计数）；
+    /// <paramref name="rootEntity"/> = null 表示实体未知，只按 root:{scope} 名解析。</summary>
+    private bool IsRootAttachedToHost(string scopeOrHostKey, Entity? rootEntity)
     {
         var host = ResolveHost(scopeOrHostKey);
         if (host == null) return false;

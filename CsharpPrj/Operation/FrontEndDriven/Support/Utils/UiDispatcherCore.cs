@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -20,27 +19,6 @@ namespace FrontEndDriven.Shared.Utils;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class UiDispatcherCore
 {
-    /// <summary>
-    /// 已发布告警节拍常量（PublicApiAdditive 冻结值，内部已零读）：实际节拍唯一写者 = <see cref="UiThreadMarshaler.MarshalWarnAfterMs"/>，
-    /// 保留仅为不删/不改已发布签名；新调用点不得据此另立预算。
-    /// </summary>
-    public const int SyncDispatchWarnAfterMs = 5000;
-
-    /// <summary>源兼容重载的默认上界：直接复用封送器的单一声明（<c>ui.marshal</c>），无界不再是任何默认路径。</summary>
-    public static WaitBound DefaultMarshalBound => UiThreadMarshaler.MarshalBound;
-
-    /// <summary>
-    /// 在目标控件所属 UI 线程同步执行委托并返回结果（源兼容重载，全仓内部读点 = 0）：
-    /// 上界 = <see cref="DefaultMarshalBound"/>（不再无界），放弃 ⇒ 抛 <see cref="TimeoutException"/>。
-    /// </summary>
-    public static TResult DispatchIfNeeded<TResult>(Control? target, Func<TResult> func)
-    {
-        if (func == null) throw new ArgumentNullException(nameof(func));
-        var result = DispatchIfNeeded(target, func, DefaultMarshalBound, default);
-        RethrowIfNotCompleted(result);
-        return result.Value!;
-    }
-
     /// <summary>
     /// 同步封送（唯一执行体）：返回 <see cref="TimeoutResult{TResult}"/>，
     /// 到 <see cref="WaitBound.GiveUpAfterMs"/> 返回 <see cref="TimeoutOutcome.Abandoned"/>——<b>不抛超时</b>。
@@ -120,61 +98,8 @@ public static class UiDispatcherCore
         return DispatchIfNeeded(target, () => { action(); return true; }, bound, cancellationToken);
     }
 
-    /// <summary>
-    /// 同步封送（无返回值，源兼容重载，全仓内部读点 = 0）：上界 = <see cref="DefaultMarshalBound"/>，
-    /// 放弃 ⇒ 抛 <see cref="TimeoutException"/>（不把放弃静默当成功）。
-    /// </summary>
-    public static void DispatchIfNeeded(Control? target, Action action)
-    {
-        if (action == null) throw new ArgumentNullException(nameof(action));
-        RethrowIfNotCompleted(DispatchIfNeeded(target, () => { action(); return true; }, DefaultMarshalBound, default));
-    }
-
-    /// <summary>
-    /// 异步封送（源兼容重载，全仓内部读点 = 0）：不阻塞调用线程，但有界等待同一 <see cref="DefaultMarshalBound"/>，
-    /// 放弃 ⇒ <see cref="TimeoutException"/>（原「无限 await」通道已收）。
-    /// </summary>
-    public static async Task<TResult> DispatchIfNeededAsync<TResult>(Control? target, Func<TResult> func)
-    {
-        if (func == null) throw new ArgumentNullException(nameof(func));
-
-        if (target == null || IsOnTargetThread(target))
-            return func();
-
-        var bound = DefaultMarshalBound;
-        var tcs = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        EventHandler onDisposed = (_, _) => tcs.TrySetException(HostClosed(target));
-        target.Disposed += onDisposed;
-        try
-        {
-            target.BeginInvoke(new Action(() =>
-            {
-                try { tcs.TrySetResult(func()); }
-                catch (Exception ex) { tcs.TrySetException(ex); }
-            }));
-
-            var result = await BoundedWait.AwaitAsync(tcs.Task, bound, default,
-                (waitBound, elapsed) => WarnSlowDispatch(target, false, waitBound, elapsed)).ConfigureAwait(false);
-            RethrowIfNotCompleted(result);
-            return result.Value!;
-        }
-        finally
-        {
-            target.Disposed -= onDisposed;
-        }
-    }
-
     private static ObjectDisposedException HostClosed(Control target)
         => new(target.GetType().Name, "宿主控件已释放，封送无法完成（不再以墙钟超时伪造失败）。");
-
-    /// <summary>非 Completed 即按原异常形态回抛（源兼容重载的返回值契约：失败/放弃仍抛）。</summary>
-    private static void RethrowIfNotCompleted<TResult>(in TimeoutResult<TResult> result)
-    {
-        if (result.Outcome == TimeoutOutcome.Completed) return;
-        if (result.Outcome == TimeoutOutcome.Cancelled)
-            throw new OperationCanceledException("[ui.dispatch] 封送被取消（源兼容重载无调用方令牌）");
-        ExceptionDispatchInfo.Capture(result.Error ?? new TimeoutException("[ui.dispatch] 封送未完成")).Throw();
-    }
 
     /// <summary>
     /// 封送等待可见化：同一判据键区分「仍在等」与「已放弃」，并带 bound 与实测耗时。

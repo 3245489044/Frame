@@ -59,6 +59,13 @@ public sealed record SurfacePaintReport(
     public IReadOnlyList<SurfaceGlassOpticsDegrade> GlassDegradations { get; init; } =
         Array.Empty<SurfaceGlassOpticsDegrade>();
 
+    /// <summary>
+    /// 本帧**跳过层**的身份（<c>图元:角色</c>，按落笔顺序；不含 failed / degraded / unresolved-value）。
+    /// <para>与 <see cref="Skipped"/> 计数同源：该计数是长度判据，本清单是逐项身份。
+    /// 消费者要「跳过了什么」时读这里，**不得**用 <see cref="Details"/> 全量投影顶替。</para>
+    /// </summary>
+    public IReadOnlyList<string> SkippedLayers { get; init; } = Array.Empty<string>();
+
     /// <summary>至少一层完整落笔（降级只算有像素，不算画对）。</summary>
     public bool Painted => Ok > 0;
 
@@ -95,7 +102,24 @@ public sealed record SurfacePaintReport(
         {
             // 同一卡的两段绘制共用同一份选层结论：按记录等值去重，避免同一项记两次。
             GlassDegradations = UnionGlass(GlassDegradations, other.GlassDegradations),
+            // 跳过层身份同样按并集（静态段 + 动态段各自只画自己的层，不会重复）。
+            SkippedLayers = UnionSkipped(SkippedLayers, other.SkippedLayers),
         };
+    }
+
+    private static IReadOnlyList<string> UnionSkipped(
+        IReadOnlyList<string> left, IReadOnlyList<string> right)
+    {
+        if (right.Count == 0) return left;
+        if (left.Count == 0) return right;
+
+        var merged = new List<string>(left);
+        foreach (var item in right)
+        {
+            if (!merged.Contains(item)) merged.Add(item);
+        }
+
+        return merged;
     }
 
     private static IReadOnlyList<SurfaceGlassOpticsDegrade> UnionGlass(

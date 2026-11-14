@@ -109,6 +109,7 @@ public static class SurfacePaintEngine
         }
 
         var details = new List<string>();
+        var skippedLayerIds = new List<string>();
         var ok = 0;
         var degraded = 0;
         var skippedLayers = 0;
@@ -160,7 +161,10 @@ public static class SurfacePaintEngine
                     default:
                         skippedLayers++;
                         // 未落笔必须同时给「层身份 + 具体原因」：身份供断言按图元定位，原因供人看。
-                        details.Add(spec.Primitive + ":" + spec.Role);
+                        // 身份另存结构化清单（SkippedLayers），不靠从明细文本反解。
+                        var skippedId = spec.Primitive + ":" + spec.Role;
+                        skippedLayerIds.Add(skippedId);
+                        details.Add(skippedId);
                         break;
                 }
             }
@@ -176,6 +180,7 @@ public static class SurfacePaintEngine
             // 「怎么画的」（层行如 backdrop:emulated）与「为什么」（光学项降级键）分开存，但同属本帧报告：
             // 现场看到近似落笔时，同一份对象里就能读到 backdrop.content=Flat/Empty，不必靠猜或跨面拼接。
             GlassDegradations = glass?.OpticsDegrades ?? Array.Empty<SurfaceGlassOpticsDegrade>(),
+            SkippedLayers = skippedLayerIds.ToArray(),
         };
     }
 
@@ -197,15 +202,9 @@ public static class SurfacePaintEngine
             }
 
             if (fatal || spec.Border.Strokes.Count == 0) return false;
-            // 描边取值与属性通道/边框宿主同口径：末条「可见宽度」描边（不是盲取最后一条）。
-            var strokes = spec.Border.Strokes;
-            var stroke = strokes[strokes.Count - 1];
-            for (var index = strokes.Count - 1; index >= 0; index--)
-            {
-                if (!strokes[index].HasVisibleWidth) continue;
-                stroke = strokes[index];
-                break;
-            }
+            // 描边取值与属性通道/边框宿主同口径：唯一的「末条可见宽度」规则（SurfaceMaterialFace.LastVisibleStroke）。
+            var stroke = SurfaceMaterialFace.LastVisibleStroke(spec.Border.Strokes);
+            if (stroke is null) return false;
 
             SurfaceBorderPainter.DrawStroke(graphics, bounds, stroke, graphics.DpiX);
             return true;
@@ -966,31 +965,5 @@ public static class SurfacePaintEngine
         var radius = spec.CornerRadius(materialRadius);
         if (radius <= 0) return 0f;
         return radius; // DIP；设备像素上限统一由 SkinGeometry 在换算后收敛（不在 DIP/px 混算）
-    }
-
-    /// <summary>
-    /// 材质底色（首个 fill/gradient 层的首个色）——**兼容保留**；属性通道请走
-    /// <c>WinFormsPropertyProjector</c>（会做不透明化，避免 Control.BackColor 拒绝 alpha）。
-    /// </summary>
-    /// <param name="material">已解析材质。</param>
-    /// <param name="color">首个可用底色（可能含 alpha）。</param>
-    [Obsolete("属性通道统一经 WinFormsPropertyProjector（不透明化）；本方法仅为二进制兼容保留")]
-    public static bool TryGetBaseColor(ResolvedMaterial? material, out Color color)
-    {
-        color = Color.Empty;
-        if (material is null) return false;
-
-        foreach (var layerSpec in ResolvedLayerSpecProjection.Parse(material.Layers).Specs)
-        {
-            if (layerSpec.Kind is not (LayerPrimitive.Fill or LayerPrimitive.Gradient) || !layerSpec.HasColor) continue;
-            var candidate = Color.FromArgb(layerSpec.ColorArgb);
-            if (candidate.A > 0)
-            {
-                color = candidate;
-                return true;
-            }
-        }
-
-        return false;
     }
 }

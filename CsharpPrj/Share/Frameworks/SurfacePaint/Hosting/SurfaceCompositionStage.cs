@@ -118,6 +118,12 @@ public static class SurfacePresentModelMachine
     /// <summary>停滞超时（已接管却无产出）。</summary>
     public const string CodeStallTimeout = "stall-timeout";
 
+    /// <summary>已 composed 后收到「就绪超时」：该事件在已接管态没有语义（就绪早在进入时已通过）。</summary>
+    public const string CodeReadyExpiredWhileComposed = "ready-expired-while-composed";
+
+    /// <summary>legacy 态收到「停滞」：尚未接管，不存在「停滞」这件事（不是未知事件，是事件在此态不适用）。</summary>
+    public const string CodeStalledWhileLegacy = "stalled-while-legacy";
+
     private const string CodeUnknownEvent = "unknown-event";
 
     /// <summary>
@@ -143,9 +149,15 @@ public static class SurfacePresentModelMachine
             (SurfacePresentModel.Legacy, SurfacePresentModelEvent.ReadyExpired) => new SurfacePresentModelDecision(
                 SurfacePresentModel.Legacy, SurfacePresentModelTransition.None, CodeReadyTimeout),
 
-            // 已 composed 时的就绪超时没有语义（就绪早已通过）。
+            // 已 composed 时的就绪超时没有语义（就绪早已通过）；原因码必须说这件事，
+            // 不得借用 compose-missing（那是「本拍没有合成产出」，与就绪时限无关）。
             (SurfacePresentModel.Composed, SurfacePresentModelEvent.ReadyExpired) => new SurfacePresentModelDecision(
-                SurfacePresentModel.Composed, SurfacePresentModelTransition.None, CodeComposeMissing),
+                SurfacePresentModel.Composed, SurfacePresentModelTransition.None, CodeReadyExpiredWhileComposed),
+
+            // legacy 态收到停滞：尚未接管，没有可退出的 composed 态；事件本身是已知的，
+            // 不能落进 unknown-event（那会让一个已知事件看起来像协议错）。
+            (SurfacePresentModel.Legacy, SurfacePresentModelEvent.Stalled) => new SurfacePresentModelDecision(
+                SurfacePresentModel.Legacy, SurfacePresentModelTransition.None, CodeStalledWhileLegacy),
 
             // 缺一帧：保持当前态；legacy 下由页底色承接，composed 下同样由页底色承接（不是黑）。
             (_, SurfacePresentModelEvent.ComposeMissing) => new SurfacePresentModelDecision(

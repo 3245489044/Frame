@@ -180,13 +180,15 @@ public sealed class EcsGate : IDisposable
         // 置位后归属门在整个事务期间都视为「仍由他人接管」，提交或回滚后才清位。
         using var replacement = ScopeReplacementLedger.Begin(op.Scope);
 
-        // 保持「先销毁→再 Load」时序不变量
-        await DestroyScopeAsync(op.Scope).ConfigureAwait(false);
-
         // M2·D3 修复（渲染事务化）：Load→Creation→Render 原子 + 异常补偿。
+        // E05：事务必须先于唯一的破坏性步骤（销毁旧 scope）开始——否则回滚覆盖面里没有「旧内容已被销毁」
+        // 这一既成事实，回滚成功也只能清残留、不能把「破坏发生在事务外」解释成事务语义完整。
         // using 作用域内执行事务体；异常路径 → RenderTransaction.Dispose → Rollback（DestroyScopeEntities 清残留，
         // 绝不 Dispose composition）；状态机 Failed 由 ScopeLifecycleStateMachine 捕获 renderDelegate 异常自动落定（E1）。
         using var transaction = new RenderTransaction(op.Scope, _composition, _compositionLifecycle);
+
+        // 保持「先销毁→再 Load」时序不变量（破坏性步骤已落在事务作用域内）
+        await DestroyScopeAsync(op.Scope).ConfigureAwait(false);
 
         // F4.1（fail-stop）：渲染段异常 → 快照落 HasError（作用域 Failed 由 StateMachine 捕获落定），
         // 避免异常被吞后下游仍以为渲染成功；rethrow 交 RenderTransaction 补偿回滚。

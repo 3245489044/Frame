@@ -41,8 +41,6 @@ public sealed class WinFormsOutputPort
     public bool IsFirstApply => _isFirstApplySnapshot;
     private bool _isFirstApplySnapshot = true;
 
-    public int LastAppliedNodeCount { get; private set; }
-
     private readonly Dictionary<object, Action> _splitterUnsubscribeActions = new();
 
     /// <summary>真实鼠标拖拽标记（SplitterMoving 只由鼠标移动触发；程序化 SetSplitterDistance 不会触发）。</summary>
@@ -89,8 +87,6 @@ public sealed class WinFormsOutputPort
         {
             _suppressProjectionEvents = false;
         }
-
-        LastAppliedNodeCount = snapshot.Controls.Count;
 
         // S3：ECS_MISMATCH 审计已移至挂载后（RenderStageRunner 在管线含挂载+ECS 重排后调用 RunMismatchAudit）。
         // 布局真源在挂载后（ReflowNow 重算 + 投影）才收敛；在 ApplySnapshot 内审计将先于物理 Bounds 写入而误报。

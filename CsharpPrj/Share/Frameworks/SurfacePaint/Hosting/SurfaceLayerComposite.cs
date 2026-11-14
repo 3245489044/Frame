@@ -193,15 +193,12 @@ public sealed class SurfaceLayerComposite : IDisposable
         var requested = (FieldMode)Volatile.Read(ref _fieldMode);
         if (reusableField is not null && requested == FieldMode.Cache)
         {
-            var size = reusableField.Size;
-            if (size.Width == source.Width && size.Height == source.Height)
-            {
-                return new SurfaceLayerComposite(
-                    reusableField, null, FieldMode.Cache, viewport, frame.Version, ownsField: false);
-            }
-
-            reason = "field-size-mismatch";
-            return null;
+            // 尺寸前提由场的持有方保证：组合器在复用前用 TryResetBackdropField 判过尺寸，
+            // 不符就 Dispose 重建，只有同尺寸的场才会传到本处。
+            // 本处不再做第二次判定——同一判据两处执行时，这里的 field-size-mismatch 在唯一调用路径上
+            // 永远不可达，只会让人误以为这里也在兜底。
+            return new SurfaceLayerComposite(
+                reusableField, null, FieldMode.Cache, viewport, frame.Version, ownsField: false);
         }
 
         var effective = requested;

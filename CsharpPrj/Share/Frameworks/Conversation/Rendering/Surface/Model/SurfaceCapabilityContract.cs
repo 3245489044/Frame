@@ -196,64 +196,76 @@ public sealed class SurfaceCapabilityContract
         new SurfaceStructuralSlot("region_surface", StructuralCeiling),
     };
 
+    /// <summary>叶子槽的 backdrop 结构判定（**唯一判据**，逐槽显式声明；不由「是不是叶子」推断）。</summary>
+    private enum LeafBackdropRule
+    {
+        /// <summary>该叶子有可承载 backdrop 的面：**不是**结构例外（声明写 backdrop 不判红）。
+        /// <para>注意：不作例外 ≠ 能判玻璃——玻璃归属仍只由 <see cref="StructuralSlots"/> 的容量投影决定；
+        /// 要让一个叶子真正成为玻璃面，须把它移入结构槽表，本枚举不承担那件事。</para></summary>
+        AreaBound,
+
+        /// <summary>该叶子没有承接位（stroke-only / 无独立面 / 与宿主同面）：结构例外，禁写 backdrop。</summary>
+        NoBackdropArea,
+    }
+
+    /// <summary>叶子槽声明：槽名 + 结构判定 + 理由（理由必填，禁止静默默认）。</summary>
+    /// <param name="Slot">语义槽。</param>
+    /// <param name="Rule">backdrop 结构判定（显式选择）。</param>
+    /// <param name="Reason">判定理由（可读、可复核）。</param>
+    private readonly record struct LeafSlotDeclaration(string Slot, LeafBackdropRule Rule, string Reason)
+    {
+        /// <summary>是否承接 backdrop（结构例外 ⇔ false）。</summary>
+        internal bool AcceptsBackdrop => Rule == LeafBackdropRule.AreaBound;
+    }
+
+    /// <summary>
+    /// 叶子槽的唯一声明表（槽名、判定、理由各一处）。
+    /// <para>新增叶子：必须在此加一条并**显式**选 <see cref="LeafBackdropRule"/>；
+    /// 想要一个能作背板的叶子就选 <see cref="LeafBackdropRule.AreaBound"/>，它不会再被当成例外。</para>
+    /// <para>声明顺序 = <see cref="LeafSlots"/> 的对外顺序；本字段须在 <see cref="LeafSlots"/> 之前初始化（静态字段按文本序执行）。</para>
+    /// </summary>
+    private static readonly IReadOnlyList<LeafSlotDeclaration> LeafDeclarations = new[]
+    {
+        new LeafSlotDeclaration("bubble_surface", LeafBackdropRule.NoBackdropArea, "leaf-part-face-shares-host-session"),
+        new LeafSlotDeclaration("bubble_stroke", LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
+        new LeafSlotDeclaration("panel_stroke", LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
+        new LeafSlotDeclaration("overlay_surface", LeafBackdropRule.NoBackdropArea, "leaf-overlay-samples-host-self"),
+        new LeafSlotDeclaration("row_surface", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
+        new LeafSlotDeclaration("row_hover", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
+        new LeafSlotDeclaration("control_face", LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
+    };
+
     /// <summary>
     /// 叶子槽（**不在结构槽表**：没有区域主容器的承接位）。与 <see cref="StructuralSlots"/> 合起来是本契约认得的全部槽名。
     /// <para>profile 的 <c>materials</c> 只能出现这两张表的并集：新增/改名槽必须同时改这里，否则
     /// <c>contract-slot-vocabulary-drift</c> 判红（槽位清单不再各写各的）。</para>
-    /// <para><b>本表是叶子槽名集合的唯一来源</b>：<see cref="BackdropStructuralExceptions"/> 由它投影得到，
-    /// 不再维护第二份手写的键集（同集合两处手写时，新增叶子只改一处会让「例外」与「词表」给出相反结论）。</para>
+    /// <para><b>「是叶子」≠「不能作背板」</b>：本表只回答「槽名认不认得」；
+    /// 是否结构例外由 <see cref="LeafDeclarations"/> 的 <see cref="LeafBackdropRule"/> 决定
+    /// （<see cref="BackdropStructuralExceptions"/> 由它投影）。新增叶子必须显式选一个规则并给理由——
+    /// 不存在「默认按叶子当例外」的路径。</para>
     /// </summary>
-    public static IReadOnlyList<string> LeafSlots { get; } = new[]
-    {
-        "bubble_surface",
-        "bubble_stroke",
-        "panel_stroke",
-        "overlay_surface",
-        "row_surface",
-        "row_hover",
-        "control_face",
-    };
+    public static IReadOnlyList<string> LeafSlots { get; } = LeafDeclarations.Select(item => item.Slot).ToArray();
 
     /// <summary>
-    /// 叶子槽的 backdrop 例外**理由**（只存理由，不存槽名）：槽名集合的唯一来源是 <see cref="LeafSlots"/>。
-    /// <para>未在此表给出专属理由的叶子落到 <see cref="LeafBackdropDefaultReason"/> ——
-    /// 漏登记只会丢掉「可读理由」，不会让该槽静默变成可承接 backdrop（仍是保守的例外）。</para>
-    /// </summary>
-    private static readonly IReadOnlyDictionary<string, string> LeafBackdropReasons =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["row_surface"] = "leaf-row-no-draw-surface",
-            ["row_hover"] = "leaf-row-no-draw-surface",
-            ["control_face"] = "leaf-property-face-no-session",
-            ["bubble_surface"] = "leaf-part-face-shares-host-session",
-            ["bubble_stroke"] = "leaf-stroke-no-area",
-            ["panel_stroke"] = "leaf-stroke-no-area",
-            ["overlay_surface"] = "leaf-overlay-samples-host-self",
-        };
-
-    /// <summary>叶子槽未给出专属理由时的缺省理由（保守：仍不承接 backdrop）。</summary>
-    private const string LeafBackdropDefaultReason = "leaf-no-area";
-
-    /// <summary>
-    /// 背板结构例外表（**唯一例外**）：这些槽没有区域主容器的承接位（叶子槽），结构上不承接 <c>backdrop</c>。
+    /// 背板结构例外表（**唯一例外**）：这些槽没有区域主容器的承接位，结构上不承接 <c>backdrop</c>。
     /// <para>
     /// 例外必须带理由，且**不允许**用「容量投影算成 0」隐式表达：声明若仍给例外槽写 <c>backdrop</c>，
     /// <see cref="Evaluate"/> 直接判红 <c>contract-backdrop-structural-exception</c>（含槽/档/材质/理由）。
     /// </para>
-    /// <para>本表 = <see cref="LeafSlots"/> 的投影（键集不再第二处手写）：新增叶子只改 <see cref="LeafSlots"/>。</para>
+    /// <para>本表 = <see cref="LeafDeclarations"/> 中 <see cref="LeafBackdropRule.NoBackdropArea"/> 的投影：
+    /// 判据是「有没有承接位」，不是「是不是叶子」（<see cref="LeafBackdropRule.AreaBound"/> 的叶子不进本表）。</para>
     /// </summary>
     public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions { get; } =
         BuildBackdropStructuralExceptions();
 
-    /// <summary>由叶子槽集合投影出例外表（键 = <see cref="LeafSlots"/>，值 = 专属/缺省理由）。</summary>
+    /// <summary>由叶子声明投影出例外表（只收显式判为 <see cref="LeafBackdropRule.NoBackdropArea"/> 的槽）。</summary>
     private static IReadOnlyDictionary<string, string> BuildBackdropStructuralExceptions()
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var slot in LeafSlots)
+        foreach (var declaration in LeafDeclarations)
         {
-            map[slot] = LeafBackdropReasons.TryGetValue(slot, out var reason)
-                ? reason
-                : LeafBackdropDefaultReason;
+            if (declaration.AcceptsBackdrop) continue;
+            map[declaration.Slot] = declaration.Reason;
         }
 
         return map;

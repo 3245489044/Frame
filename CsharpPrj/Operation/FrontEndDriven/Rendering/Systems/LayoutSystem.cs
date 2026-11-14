@@ -613,15 +613,6 @@ public class LayoutSystem
         return scans;
     }
 
-    /// <summary>测试缝：最近一次分割面板内容最小宽校验结论（含数值与 verdict）。</summary>
-    internal SplitterContentFit? LastSplitterFit { get; private set; }
-
-    /// <summary>内容最小宽不足的判定次数（去重后；0 = 所有可判定分割面板均装得下内容）。</summary>
-    internal int SplitterContentUnderflowCount { get; private set; }
-
-    /// <summary>按内容最小宽夹取分割比例的累计次数（结论 → 比例写回的消费计数；不可满足不计数）。</summary>
-    internal int SplitterContentFitClampCount { get; private set; }
-
     /// <summary>每实体校正尝试上限（严格减亏才算进展；达上限即停并落显式事实）。</summary>
     private const int SplitterClampMaxAttemptsPerEntity = 3;
 
@@ -836,8 +827,9 @@ public class LayoutSystem
 
     /// <summary>
     /// 分割面板内容最小宽校验（任意分割容器复用）：几何已收敛的 splitcontainer 逐个体判定
-    /// 「按当前比例切出的两个面板是否装得下各自内容的最小宽」，结论与数值写入
-    /// <see cref="SplitterContentFitComponent"/>（ECS 真源），装不下时落一条带数值的上报。
+    /// 「按当前比例切出的两个面板是否装得下各自内容的最小宽」，装不下时落一条带数值的上报。
+    /// D1：结论不再写 ECS 组件——<c>SplitterContentFitComponent</c> 全仓零读（唯一写点就是这里），
+    /// 三份同形状表示（本方法值对象 / ECS 组件 / Kernel 值对象）收敛掉零消费那份。
     /// </summary>
     private void ValidateSplitterContentFit(string scope, IReadOnlyList<Entity>? entities)
     {
@@ -873,15 +865,13 @@ public class LayoutSystem
             if (!SplitterContentFitProbe.TryEvaluate(_entityManager, _candidates, entity, dpi, out var fit))
                 continue;
 
-            LastSplitterFit = fit;
             if (TryCorrectSplitterRatio(entity, dpi, scope, in fit, out var corrected))
             {
                 fit = corrected;
-                LastSplitterFit = fit;
                 ratioCorrected = true;
             }
 
-            StoreSplitterFit(entity, in fit);
+            ReportSplitterFit(entity, in fit);
         }
 
         // 比例已在本趟收敛之后改写：补排一轮让子面板按新比例结算（下一趟 fit=fits 即不再请求，最多多一轮）。
@@ -974,7 +964,6 @@ public class LayoutSystem
             return false;
 
         corrected = refit;
-        SplitterContentFitClampCount++;
         _splitterClampTotalsByScope[scopeKey] = correctedInScope + 1;
 
         int attempts = priorAttempts + 1;
@@ -1029,24 +1018,9 @@ public class LayoutSystem
         });
     }
 
-    /// <summary>落结论组件（值未变零写入）+ 亏空去重上报；亏空消失即清理去重记录。</summary>
-    private void StoreSplitterFit(Entity entity, in SplitterContentFit fit)
+    /// <summary>亏空去重上报；亏空消失即不再上报（去重记录由 LogEmissionGate 时间窗自理）。</summary>
+    private void ReportSplitterFit(Entity entity, in SplitterContentFit fit)
     {
-        _entityManager.AddOrSetComponentIfChanged(entity, new SplitterContentFitComponent
-        {
-            Determined = fit.Determined,
-            Fits = fit.Fits,
-            SplitterPx = fit.SplitterPx,
-            BarPx = fit.BarPx,
-            Ratio = fit.Ratio,
-            FirstPanelPx = fit.FirstPanelPx,
-            SecondPanelPx = fit.SecondPanelPx,
-            FirstMinContentPx = fit.FirstMinContentPx,
-            SecondMinContentPx = fit.SecondMinContentPx,
-            DeficitPx = fit.DeficitPx,
-            Verdict = fit.Verdict
-        });
-
         if (!fit.Determined || fit.Fits)
         {
             return;
@@ -1056,8 +1030,6 @@ public class LayoutSystem
         // 不含 verdict/数值/时间戳；同一 splitter 60s 内最多一条，欠账消失不再需要逐条清理去重记录。
         if (!LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentUnderflow|{ControlNameOf(entity)}", 60000))
             return;
-
-        SplitterContentUnderflowCount++;
 
         FrontEndDrivenLog.Log("Layout_Splitter_ContentUnderflow", new
         {

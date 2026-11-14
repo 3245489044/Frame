@@ -18,6 +18,9 @@ namespace Share.SurfacePaint.Hosting;
 /// </summary>
 public static class SurfaceFrameEdgePainter
 {
+    /// <summary>「无描边来源」的稳定原因码（调用方据此区分「材质缺口（面仍可用）」与「绘制失败」）。</summary>
+    public const string MissingStrokeSourceReason = "stroke-source-missing";
+
     /// <summary>
     /// 取可用于边框宿主的描边（宿主材质优先，其次全局玻璃材质，最后档内声明的结构边；都没有 ⇒ null）。
     /// <para>null 表示「无描边来源」，调用方必须记账（禁静默变成一个没有边的宿主）。</para>
@@ -89,7 +92,7 @@ public static class SurfaceFrameEdgePainter
         var stroke = EdgeStrokeFor(material);
         if (stroke is null)
         {
-            reason = "stroke-source-missing";
+            reason = MissingStrokeSourceReason;
             return false;
         }
 

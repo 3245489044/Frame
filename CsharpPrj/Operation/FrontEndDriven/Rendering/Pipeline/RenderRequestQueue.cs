@@ -114,17 +114,18 @@ public sealed class RenderRequestQueue
     private readonly VersionedKeyedQueue<string, PendingEntry> _latest;
 
     private readonly Func<string, string?, Task<RenderOutcome>> _fullLoadRenderer;
-    private readonly Func<string, Task<object?>> _incrementalRenderer;
+    private readonly Func<string, Task<RenderRunResult>> _incrementalRenderer;
     private readonly Func<IUIDispatcher?> _dispatcherResolver;
 
     /// <param name="dispatcherResolver">UI 线程调度器解析（composition 装配期 dispatcher 未注册，延迟到消费期解析；null → 退化同步 Drain）。</param>
     /// <param name="fullLoad">FullLoad 渲染委托（scope, configPath）→ 渲染结果（StateCenter.Scopes.LoadAsync 事务；失败含原因）。</param>
     /// <param name="incremental">IncrementalRender 渲染委托（scope）→ 渲染结果（ExecuteRenderStageAsync）。
+    /// 结果类型就是判据载体（<see cref="RenderRunResult"/>），不得退化成 <c>object?</c> 再以「非空即成功」兜底。
     /// 必须是异步委托：消费发生在 UI 线程，同步等待会与消息泵自锁，见 <see cref="DrainAsync"/>。</param>
     public RenderRequestQueue(
         Func<IUIDispatcher?> dispatcherResolver,
         Func<string, string?, Task<RenderOutcome>> fullLoad,
-        Func<string, Task<object?>> incremental)
+        Func<string, Task<RenderRunResult>> incremental)
     {
         _dispatcherResolver = dispatcherResolver ?? throw new ArgumentNullException(nameof(dispatcherResolver));
         _fullLoadRenderer = fullLoad ?? throw new ArgumentNullException(nameof(fullLoad));
@@ -310,22 +311,14 @@ public sealed class RenderRequestQueue
     /// </summary>
     private async Task<RenderOutcome> RunIncrementalAsync(string scope, RenderRequest request)
     {
-        var result = await _incrementalRenderer(scope).ConfigureAwait(true);
+        var run = await _incrementalRenderer(scope).ConfigureAwait(true);
         FrontEndDrivenLog.Log("RenderRequestQueue_incremental_done",
-            new { scope, reason = request.Reason, result = result?.ToString() });
+            new { scope, reason = request.Reason, result = run });
 
-        // A1：增量路径曾以 result != null 判成功，而委托返回的 RenderRunResult 永不为 null ⇒ 恒判成功。
-        // 统一到真实结果判据：RenderRunResult.Succeeded（与 FullLoad 路径同一语义）。
-        if (result is RenderRunResult run)
-        {
-            return run.Succeeded
-                ? RenderOutcome.Ok()
-                : RenderOutcome.Fail(
-                    $"增量渲染未成功：collected={run.CollectedCount}, applied={run.AppliedCount}, mounted={run.MountedCount}, " +
-                    $"orphan={run.OrphanCount}, controlsSkipped={run.ControlsSkippedCount}, hostChild={run.HostActualChildCount}" +
-                    (run.HasError ? ", hasError=true" : string.Empty));
-        }
-
-        return result != null ? RenderOutcome.Ok() : RenderOutcome.Fail("增量渲染未返回结果");
+        // A1/E03：增量的成败只认 RenderRunResult.Succeeded，原因取结果契约的 FailureReason（与 FullLoad 同一语义）。
+        // 不存在「非 RenderRunResult 但非 null ⇒ 成功」的退化路径——委托签名已钉死结果类型。
+        return run.Succeeded
+            ? RenderOutcome.Ok()
+            : RenderOutcome.Fail("增量渲染未成功：" + (run.FailureReason ?? "结果契约未给出原因"));
     }
 }

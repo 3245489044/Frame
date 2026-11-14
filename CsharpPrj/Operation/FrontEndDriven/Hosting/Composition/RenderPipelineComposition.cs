@@ -132,15 +132,12 @@ public sealed class RenderPipelineComposition : IDisposable
     }
 
 
-    public RenderRunResult Execute(
-        UIConfiguration config,
-        string scope = "MainLayout")
-        => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(config, scope), $"RenderPipelineComposition.Execute({scope})");
-
     /// <summary>Load/Creation 区间异步入口（启动链路专用：UI 线程不再同步等 Task）。</summary>
+    /// <param name="config">UI 配置。</param>
+    /// <param name="scope">作用域；缺省 = <see cref="RenderScope.All"/>（全量），不再以 "MainLayout" 具名值充当全量。</param>
     public async Task<RenderRunResult> ExecuteAsync(
         UIConfiguration config,
-        string scope = "MainLayout")
+        string scope = RenderScope.All)
     {
         ThrowIfDisposed();
 
@@ -150,7 +147,7 @@ public sealed class RenderPipelineComposition : IDisposable
         // C5：rootContainer 参数已删除（仅 BuildResult 日志用，渲染管线无任何 Stage 消费；宿主寻址统一经 HostMountService）
         var result = await _renderStageRunner.ExecuteCoreAsync(config, scope).ConfigureAwait(true);
 
-        // Execute 仅执行 Load/Creation 区间（RenderExecuted=false，不渲染）；
+        // 本入口仅执行 Load/Creation 区间（RenderExecuted=false，不渲染）；
         // 渲染计数由后续 ExecuteRenderStage 实际产出，此处不计入避免误导（collected=0 是"区间未运行"而非"结果为空"）。
         ApplyRunResult(result);
 

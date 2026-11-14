@@ -20,7 +20,7 @@ namespace FrontEndDriven.State.Projection;
 /// 作用域生命周期 Provider：组合 ScopeLifecycleStateMachine（状态转移，Operation 层纯逻辑）
 /// + FrontEndDriven 渲染段（原 EcsGate.DoLoadAndRender 收敛于此）。
 /// LoadAsync 协议：幂等短路（R6）→ Loading → 渲染委托（宿主解析→配置加载→UI 线程 EcsGate 原子渲染）
-/// → RootAttached 置 MarkMounted（R5 唯一写入点）→ Loaded/Failed。
+/// → RootAttached 置 MarkMounted（R5 唯一写入点）→ Loaded/Failed；afterLoad 失败时回滚该挂载标记再落 Failed。
 /// </summary>
 public sealed class ScopeLifecycleAdapter : IScopeLifecycle
 {
@@ -190,6 +190,9 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
                 var hook = await BoundedWait.AwaitAsync(CompletedTrue(hookWork), bound, cancellationToken).ConfigureAwait(false);
                 if (!hook.IsSuccess)
                 {
+                    // E01：挂载态必须先回滚再落 Failed——afterLoad 失败时控件树虽已挂，但本 scope 不是「可用已挂载」，
+                    // 保留 MarkMounted(true) 会让容器状态与本次 LoadAsync 的结论相反（Failed + Mounted）。
+                    _containers.MarkMounted(scope, mounted: false);
                     return Reject(scope, configPath,
                         hook.Outcome == TimeoutOutcome.Abandoned ? "afterLoad-timeout" : "afterLoad-" + hook.Outcome,
                         hook.Outcome == TimeoutOutcome.Abandoned
@@ -219,18 +222,13 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
                 mountVisible = succeeded
             });
 
+        // E02：失败原因由结果契约给出（每个合取项一条），本层不再用三元表达式反推、也不把其余失败压成一句。
         return new ScopeLoadResult(
             scope,
             succeeded,
             0,
             result.HostActualChildCount,
-            succeeded
-                ? null
-                : !rootAttached
-                    ? "root 未挂上宿主（RootAttached=false）"
-                    : !contentMounted
-                        ? "内容层控件物理未挂载（ContentMounted=0，疑似配置误嵌套）"
-                        : "渲染未成功");
+            succeeded ? null : result.FailureReason ?? "渲染未成功（结果契约未给出原因）");
     }
 
     /// <summary>渲染段拒绝出口（单一实现）：失败原因必须可见——早退分支此前无任何日志，

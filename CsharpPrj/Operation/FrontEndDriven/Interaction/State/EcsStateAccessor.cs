@@ -53,6 +53,14 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
     /// <summary>写入结果（内部判据形态）：成功仅一种，未投影/放弃/失败分列——不得压平为 bool false。</summary>
     private enum WriteOutcome { Landed, Skipped, Abandoned, Failed }
 
+    /// <summary>
+    /// 读取用途（E09）：把原本的布尔旗标 <c>ecsFirst</c> 升级为显式契约，权威归属在此声明。
+    /// <para><see cref="Committed"/> = 权威读：ECS 已提交状态优先，服务命令 / 脚本 / 断言 / 追加写的基值之外的一切跨拍读。</para>
+    /// <para><see cref="Live"/> = 事件瞬间读：物理控件当前值优先，只服务用户触发事件的分发参数（如下拉框已选但 ECS 未回灌）。</para>
+    /// 两者可合法分歧（一个是声明真源、一个是物理事实），正因为如此，用途必须由调用方显式选择，不能靠读方法名猜。
+    /// </summary>
+    private enum ValueReadPurpose { Committed, Live }
+
     public EcsStateAccessor(
         EntityManager entityManager,
         ControlPool controlPool,
@@ -65,6 +73,10 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
         _entityQuery = entityQuery ?? throw new ArgumentNullException(nameof(entityQuery));
     }
 
+    /// <summary>
+    /// 控件值**权威读**（E09 声明的唯一权威出口）：ECS 状态（ControlValueComponent）→ 物理契约读 → ControlInfo 兜底。
+    /// 命令 / 脚本 / 断言 / 结果契约一律用本方法；<see cref="GetLiveValue"/> 只服务事件触发瞬间，不得作为判定依据。
+    /// </summary>
     public string? GetValue(string controlName)
     {
         if (string.IsNullOrWhiteSpace(controlName)) return null;
@@ -73,14 +85,15 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
         if (!entity.IsValid) return null;
 
         // 真源优先：ECS 状态（ControlValueComponent）→ 物理契约读 → ControlInfo 兜底
-        return ReadValue(entity, ecsFirst: true);
+        return ReadValue(entity, ValueReadPurpose.Committed);
     }
 
     /// <summary>
     /// 交互实时值读（事件分发参数真值读）：DOM 承载控件（htmlviewer）取活文档文本 → 物理控件当前真值（值语义契约）
     /// → ECS 状态 → ControlInfoComponent.Text。
-    /// 与 <see cref="GetValue"/>（ECS 真源优先）语义互补：本方法服务用户触发事件时的"当前 UI 状态"，
+    /// 与 <see cref="GetValue"/>（ECS 真源优先、权威读）语义互补：本方法服务用户触发事件时的"当前 UI 状态"，
     /// 避免空值/过期 ECS 状态遮蔽物理选择（如下拉框已选但 ECS 未回灌/为空的场景）。
+    /// 不是权威读：不得用于断言/命令结果/跨拍判定。
     /// </summary>
     public string? GetLiveValue(string controlName)
     {
@@ -90,7 +103,7 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
         if (!entity.IsValid) return null;
 
         // 物理真值优先：物理契约读 → ECS 状态兜底 → ControlInfo 兜底
-        return ReadValue(entity, ecsFirst: false);
+        return ReadValue(entity, ValueReadPurpose.Live);
     }
 
     /// <summary>
@@ -118,12 +131,14 @@ public sealed class EcsStateAccessor : IEcsStateAccessor
 
     /// <summary>
     /// 公共读链（GetValue/GetLiveValue 近复制收敛）：DOM 承载控件活文档前置 → 三段式回退（ECS 状态 / 物理契约读 / ControlInfo.Text），
-    /// 由 <paramref name="ecsFirst"/> 决定 ECS 与物理的优先级顺序：
-    /// ecsFirst=true（真源读，GetValue）ECS 优先；ecsFirst=false（实时真值读，GetLiveValue）物理优先。
+    /// 由 <paramref name="purpose"/> 决定优先级顺序：
+    /// Committed（权威读，GetValue）ECS 优先；Live（事件瞬间读，GetLiveValue）物理优先。
     /// 尾部均为 ControlInfo.Text 兜底。兜底/异常处理单点维护，消除两条链各自复制。
     /// </summary>
-    private string? ReadValue(Entity entity, bool ecsFirst)
+    private string? ReadValue(Entity entity, ValueReadPurpose purpose)
     {
+        var ecsFirst = purpose == ValueReadPurpose.Committed;
+
         // DOM 承载控件（htmlviewer）：页面内容由区域写回（region-*）直接落 DOM，ECS 值只是「最近一次整页写」的快照；
         // 读数以活文档 textContent 为权威（与 HTML 桥 get 同源），否则 get/assert 会读到挂载期陈旧值（假红/假绿）。
         if (TryReadDocumentText(entity) is { } liveDocumentText) return liveDocumentText;

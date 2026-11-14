@@ -21,9 +21,6 @@ namespace Share.SurfacePaint.Cpu;
 /// </summary>
 public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 {
-    /// <summary>最近一次单卡合成的绘制报告（诊断/像素断言：引擎关闭时 specular 仍应落笔）。</summary>
-    public static SurfacePaintReport LastReport { get; private set; } = SurfacePaintReport.Empty;
-
     /// <summary>裁片缓存条目上限（每条约一张卡面尺寸位图；按版本/源裁剪，超限整体清空）。</summary>
     private const int CropCacheCapacity = 64;
 
@@ -68,10 +65,12 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                 enginePort: null, log: null, new SurfaceFrameLightContext(light, facts, 0));
             return bitmap;
         }
-        catch (Exception)
+        catch
         {
+            // 异常不得吞成「正常空态」：释放后原样上抛，由组合器把异常类型记进帧级降级账
+            // （null 只表示「本后端按前置条件不产页场」，两种事实不得共用一个返回值）。
             bitmap.Dispose();
-            return null;
+            throw;
         }
     }
 
@@ -121,13 +120,13 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             var glass = glassSpec?.ForDelivery(SurfaceGlassCompute.Cpu);
 
             // Base + Dynamic（含 specular 高光）。
-            // 缺项事实（DeliveryView.Missing）不在此记账：本后端的静态报告全仓无读取方，
-            // 唯一可见出口是合成侧的帧级降级账。
-            LastReport = SurfacePaintEngine.Paint(
+            // 绘制报告不在此保存（本后端没有报告读点）：缺项事实的唯一可见出口是合成侧的帧级降级账
+            // 与槽级缺口账本（<see cref="RecordSlotGap"/>）。
+            SurfacePaintEngine.Paint(
                 graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All,
                 glass: glass);
 
-            // 「解析到了但不合规」必须在同一份绘制报告里可见（先画完再合并，避免被 Paint 的返回值覆盖）。
+            // 「解析到了但不合规」必须可见（先画完再入账，避免入账顺序影响绘制）。
             if (binding.Gap is not null)
             {
                 RecordSlotGap(binding, card.Key);
@@ -155,9 +154,15 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             {
                 if (!SurfaceFrameEdgePainter.TryDraw(
                         graphics, bounds, SurfaceEdgeMode.FrameHost, material, cardViewport.Dpi, out var edgeReason)
-                    && !string.IsNullOrEmpty(edgeReason))
+                    && !string.Equals(
+                        edgeReason, SurfaceFrameEdgePainter.MissingStrokeSourceReason, StringComparison.Ordinal))
                 {
-                    reason = SurfaceReasonCode.FrameEdge(edgeReason);
+                    // 描边来源缺失是材质缺口：下面 AuditEdge 会把它记进缺口账本，面本身仍可用（不丢整张脸）。
+                    // 其余原因（声明模式与渲染阶段自相矛盾 / 边界为空）是失败：成功返回值上没有任何 reason 读点，
+                    // 若继续 return true 这条失败就整条丢失 ⇒ 显式返回 false + 原因。
+                    reason = SurfaceReasonCode.FrameEdge(edgeReason ?? "unknown");
+                    bitmap.Dispose();
+                    return false;
                 }
 
                 // 「槽存在但材质无边源」是结构事实：按材质审计入账，不信绘制侧的原因串。
@@ -184,25 +189,13 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
     }
 
     /// <summary>
-    /// 槽级缺口入账（**唯一实现**）：既有降级账本（<see cref="Share.SurfacePaint.Compat.SkinDiagnostics.Gaps"/>）
-    /// + 本次绘制报告各记一次。
-    /// <para>账本供门禁读「按理由」的计数（与 <c>SurfaceGapKind</c> 同一通道、同一受控码）；报告供宿主日志看到
-    /// 「这张卡为什么不够好」。两者都不改材质选择，只让缺口可数、可定位。</para>
+    /// 槽级缺口入账（**唯一实现**）：只进既有降级账本（<see cref="Share.SurfacePaint.Compat.SkinDiagnostics.Gaps"/>）。
+    /// <para>账本供门禁读「按理由」的计数（与 <c>SurfaceGapKind</c> 同一通道、同一受控码），让「这张卡为什么不够好」
+    /// 可数、可定位；不改材质选择。</para>
     /// </summary>
     private static void RecordSlotGap(in SurfaceSlotBinding binding, string subject)
     {
         binding.Announce(subject);
-        if (binding.Gap is not { } gap || !SurfaceMaterialGap.IsGap(gap)) return;
-
-        LastReport = LastReport.Merge(new SurfacePaintReport(
-            0, 0, 0, 0, 0,
-            SurfaceDegradationSet.From(new[]
-            {
-                SurfaceDegradation.Create(
-                    SurfaceReason.PlanMaterialDegraded, SurfaceDegradationStage.Cpu,
-                    SurfaceDegradationScope.Face, subject,
-                    SurfaceMaterialGap.Code(gap) + ":" + (binding.Slot.Length == 0 ? "-" : binding.Slot)),
-            })));
     }
 
     /// <summary>

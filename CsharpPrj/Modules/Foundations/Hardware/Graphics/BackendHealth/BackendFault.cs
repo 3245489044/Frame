@@ -189,6 +189,29 @@ public static class BackendFaults
     private const uint NotImplemented = 0x80004001;
     private const uint OutOfMemory = 0x8007000E;
 
+    // legacy D3D9 口径：旧封装/兼容层会把同一类「设备级丢失」以这些码冒出来。
+    // 引擎线与 Surface 线必须同判；只在引擎线认它们，会让同一错误码在两条渲染线上得到相反处置。
+    private const uint D3DErrDeviceLost = 0x88760868;
+    private const uint D3DErrDeviceNotReset = 0x88760869;
+    private const uint D3DErrDeviceRemoved = 0x88760870;
+    private const uint D3DErrDriverInternalError = 0x88760874;
+
+    /// <summary>
+    /// 设备级 HRESULT 判定（**唯一实现**）：引擎线 <c>DeviceRecoveryPolicy.IsDeviceLevel</c> 直接委托本方法，
+    /// 两条渲染线不再各持一张白名单。
+    /// </summary>
+    public static bool IsDeviceLevel(int hResult) => DeviceLevelKind(unchecked((uint)hResult)) is not null;
+
+    /// <summary>设备级 HRESULT → 故障种类；不在设备级集合内返回 null（判定与分类同一张表）。</summary>
+    private static BackendFaultKind? DeviceLevelKind(uint hr) => hr switch
+    {
+        DeviceRemoved or D3DErrDeviceRemoved => BackendFaultKind.DeviceRemoved,
+        DeviceReset or D3DErrDeviceLost or D3DErrDeviceNotReset => BackendFaultKind.DeviceReset,
+        DeviceHung => BackendFaultKind.DeviceHung,
+        DriverInternal or D3DErrDriverInternalError => BackendFaultKind.DriverInternal,
+        _ => null,
+    };
+
     public static BackendFault Of(
         BackendFaultKind kind, BackendFaultStage stage, BackendFaultScope scope,
         BackendRetryClass retryClass, bool fatalToDevice, string detail)
@@ -215,21 +238,10 @@ public static class BackendFaults
         BackendFault Build(BackendFaultKind kind, BackendFaultStage at, BackendFaultScope target, BackendRetryClass retry, bool fatal)
             => new(kind, at, target, retry, fatal, site, exception.HResult, exceptionType, message);
 
-        switch (hr)
-        {
-            case DeviceRemoved:
-                return Build(BackendFaultKind.DeviceRemoved, BackendFaultStage.Device,
-                    BackendFaultScope.Device, BackendRetryClass.Transient, true);
-            case DeviceReset:
-                return Build(BackendFaultKind.DeviceReset, BackendFaultStage.Device,
-                    BackendFaultScope.Device, BackendRetryClass.Transient, true);
-            case DeviceHung:
-                return Build(BackendFaultKind.DeviceHung, BackendFaultStage.Device,
-                    BackendFaultScope.Device, BackendRetryClass.Transient, true);
-            case DriverInternal:
-                return Build(BackendFaultKind.DriverInternal, BackendFaultStage.Device,
-                    BackendFaultScope.Device, BackendRetryClass.Transient, true);
-        }
+        // 设备级优先于站点语义：DXGI 四码与 legacy D3D9 四码同一张表（DeviceLevelKind）。
+        if (DeviceLevelKind(hr) is { } deviceKind)
+            return Build(deviceKind, BackendFaultStage.Device, BackendFaultScope.Device,
+                BackendRetryClass.Transient, true);
 
         // 设备级之外：只有"明确表示输入非法/不支持"的返回码才是确定性。
         var retryClass = declaredRetryClass;

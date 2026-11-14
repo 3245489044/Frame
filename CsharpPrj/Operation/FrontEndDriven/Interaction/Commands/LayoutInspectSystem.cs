@@ -77,11 +77,10 @@ public class LayoutInspectSystem : CommandSystemBase
         sb.AppendLine("--- 控件位置列表（ECS ComputedLayout / 物理校验） ---");
 
         int count = 0;
-        foreach (var e in world.GetEntities<ControlTypeComponent>())
+        // D8：控件实体过滤走 EntityQueryService.QueryControls（唯一实现：排除 SplitterPanel + scope 口径统一），
+        // 不再在此手写第二份 GetEntities<ControlTypeComponent> + HasComponent<SplitterPanelComponent>。
+        foreach (var e in queryService.QueryControls())
         {
-            if (world.HasComponent<SplitterPanelComponent>(e))
-                continue;
-
             if (!world.TryGetComponent<ComputedLayoutComponent>(e, out var computed))
                 continue;
 

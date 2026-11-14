@@ -90,7 +90,10 @@ public interface ISurfaceRenderBackend
     /// <summary>就绪态（未 Ready 不得调用）。</summary>
     PortStatus Status { get; }
 
-    /// <summary>产整窗页面场（失败 ⇒ null，Composer 判 Blocked）。</summary>
+    /// <summary>
+    /// 产整窗页面场（前置条件不满足 ⇒ null；落笔抛异常 ⇒ 释放后上抛，调用方必须记账）。
+    /// <para>null 与「抛异常」是两件事实：前者是「本后端不产页场」，后者是「产页场失败」，不得压成同一个空态。</para>
+    /// </summary>
     Bitmap? RenderPageField(
         SurfaceDecorBundle decor,
         SurfaceViewport viewport,

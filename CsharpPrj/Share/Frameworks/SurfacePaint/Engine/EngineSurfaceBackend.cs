@@ -57,10 +57,12 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
                 _port, _log, new SurfaceFrameLightContext(light, facts, 0));
             return bitmap;
         }
-        catch (Exception)
+        catch
         {
+            // 异常不得吞成「正常空态」：释放后原样上抛，由组合器把异常类型记进帧级降级账
+            // （null 只表示「端口未就绪 / 视口非法 ⇒ 本后端不产页场」，两种事实不得共用一个返回值）。
             bitmap.Dispose();
-            return null;
+            throw;
         }
     }
 

@@ -212,13 +212,18 @@ public static class SkinDiagnostics
             + "|" + string.Join(",", SkipLinesOf(report));
         // 去重域 = 载体 + 材质：同一材质在不同载体上各自成条，不互相覆盖。
         var key = hostText + "@" + materialId;
-        if (_lastPaintSummary.TryGetValue(key, out var previous)
-            && string.Equals(previous, summary, StringComparison.Ordinal))
+        // 与 RecordFrame 同一并发契约：本类共享状态一律经 Gate（静态 Dictionary 无锁读改写会丢条目/损坏结构）。
+        lock (Gate)
         {
-            return;
+            if (_lastPaintSummary.TryGetValue(key, out var previous)
+                && string.Equals(previous, summary, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastPaintSummary[key] = summary;
         }
 
-        _lastPaintSummary[key] = summary;
         SurfaceCompatLog.Log("SkinDecorator_paint_count", new
         {
             host = hostText,
@@ -232,14 +237,14 @@ public static class SkinDiagnostics
     }
 
     /// <summary>
-    /// 报告明细 → 旧文本行（P4 把 <c>Details</c> 改为结构化 <see cref="SurfaceDegradationSet"/> 后的**唯一**兼容读法）。
-    /// <para>只在这里把结构转回文本：文本形状与旧实现一致（<c>码:主体:细节</c> 由单条降级的 <c>Render</c> 单源渲染），
-    /// <c>LastSkipped</c> 的类型收口留给 P4（本批不改快照字段类型）。</para>
+    /// 报告里的**跳过层身份**（图元:角色；由 <see cref="SurfacePaintReport.SkippedLayers"/> 单源产出）。
+    /// <para>不再用 <c>Details</c> 全量投影顶替：那份明细同时含 failed / degraded / unresolved-value，
+    /// 按字段名当日志读的人会把失败项当跳过项。</para>
     /// </summary>
     private static string[] SkipLinesOf(SurfacePaintReport report)
-        => report.Details.Count == 0
+        => report.SkippedLayers.Count == 0
             ? Array.Empty<string>()
-            : report.Details.Select(item => item.Render()).ToArray();
+            : report.SkippedLayers.ToArray();
 
     private static readonly Dictionary<string, string> _lastPaintSummary = new(StringComparer.Ordinal);
 

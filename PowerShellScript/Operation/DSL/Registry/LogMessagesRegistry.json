@@ -199,7 +199,7 @@
       "placeholders": ["chain", "composedDeliveries", "composedPresents", "counterScope", "drove", "emptyPresents", "intent", "model", "presentRequests", "sinceMountMs", "watchDrives", "window"],
       "triggers": ["SurfacePresentWatch.Tick（1s 心跳；不依赖采集成功，见 SurfacePresentWatch.cs）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "四个呈现计数（presentRequests/composedPresents/emptyPresents/composedDeliveries）每拍都有，取代只在采集成功行里可见的旧口径；chain 取值域 composed | no-drive | drive-no-content | delivery-not-requested | request-no-content | request-no-outcome（SurfacePresentWatch.ChainCode，链断点归因）；counterScope=process 表示计数为进程级累计，逐拍差分才是本拍增量。"
+      "note": "四个呈现计数（presentRequests/composedPresents/emptyPresents/composedDeliveries）每拍都有，取代只在采集成功行里可见的旧口径；有账本时为数值，账本缺席时为 absent（不得渲染成 0，absent 与 0 是两个不同事实）；chain 取值域 composed | no-drive | drive-no-content | delivery-not-requested | request-no-content | request-no-outcome（SurfacePresentWatch.ChainCode，链断点归因）；另有 ledger-detached 不属内容状态：它表示本窗口呈现账本已摘除（未挂载/Detach），该拍无呈现事实、三个计数为 absent 且不参与就绪判定（2026-11-14 增）；counterScope=process 表示计数为进程级累计，逐拍差分才是本拍增量。"
     },
     {
       "domain": "呈现心跳与申请兑现",
@@ -480,17 +480,47 @@
     },
     {
       "domain": "帧采集封送超时",
-      "batch": "2026-11-12 日志收拢",
+      "batch": "2026-11-14 玻璃失效三面审计-日志账",
       "channel": "msgId",
-      "msgId": "surface.capture.marshal_timeout",
+      "msgId": "surface.capture.marshal_timeout.queue",
       "owner": "Operation/FrontEndDriven（SurfaceRefreshHost）",
       "status": "registered",
       "level": "Warning",
-      "template": "[表面] 帧采集封送超时 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, streak={streak}",
-      "placeholders": ["blocked", "dirty", "full", "streak", "timeoutMs", "waitMs", "window"],
+      "template": "[表面] 帧采集封送超时（纯排队口径）— window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, workStarted={workStarted}, streak={streak}",
+      "placeholders": ["blocked", "dirty", "full", "queueMs", "streak", "timeoutMs", "window", "workStarted"],
       "triggers": ["SurfaceRefreshHost.CaptureInput 封送等待超时（唯一出口；原 frame.pipeline.capture.abandoned 已并入）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "首帧 UI 阻塞的可见化信号（与 UiStallProbe 同源事实），保留 Warning。2026-11-14 去重（R2）：waitMs/streak 从 frame.pipeline.capture.abandoned 迁入，同一拍同一事实只此一行；按 msgId 计超时次数不再得 2 倍。"
+      "note": "waitMs 在本批由「整段往返（含 ~15.6ms 粒度）」改为「纯排队（投递 → UI 线程开始执行）」，整段往返另挂 roundTripMs（见 surface.capture.marshal.timing）。同一键名两种量纲会让历史行与新行静默不可比 ⇒ 按 L2 冻结判据（HandlersService.cs:173-176）不原地改占位符，改由本键承载。workStarted：false ⇒ 放弃瞬间委托尚未开始执行，true ⇒ 已开跑但未跑完；不得由它反推「超时全为排队」。旧键 surface.capture.marshal_timeout 已删除并合并进本键（避免同一事实长期两键并存、且不给孤儿棘轮加数）；历史行判读口径：其 waitMs 为整段往返、无 workStarted、streak 同义。",
+      "supersedes": "surface.capture.marshal_timeout"
+    },
+    {
+      "domain": "帧采集封送（分账）",
+      "batch": "2026-11-14 玻璃失效三面审计-日志账",
+      "channel": "msgId",
+      "msgId": "surface.capture.marshal.timing",
+      "owner": "Operation/FrontEndDriven（SurfaceRefreshHost）",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[表面] 采集封送（排队/执行/往返分账）— window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, queueMs={queueMs}, execMs={execMs}, roundTripMs={roundTripMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}, cardBlits={cardBlits}, captureSkips={captureSkips}, evalRuns={evalRuns}, evalTiles={evalTiles}, evalFailures={evalFailures}",
+      "placeholders": ["cardBlits", "cards", "captureSkips", "computed", "dirty", "evalFailures", "evalRuns", "evalTiles", "execMs", "kind", "marshaled", "mixedGenerationFrames", "orderMismatchFrames", "orderedDraws", "paintedGenerations", "paintedOverlapPairs", "queueMs", "roundTripMs", "unorderedDraws", "window"],
+      "triggers": ["SurfaceRefreshHost.CaptureInput 采集成功后逐拍一条（排队/执行/往返三段时间分账）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "量纲三分账、禁止互相替代：queueMs=纯排队（投递 → UI 线程开始执行；未封送 ⇒ 0）、execMs=采集体自身耗时（未封送 ⇒ 0）、roundTripMs=整段往返（只作对照）。**三者不是同一把尺子**：queueMs/execMs 由封送协议用 System.Diagnostics.Stopwatch.GetTimestamp() 计时（SurfaceFrameRefreshRenderer.cs:1039 Timestamp()，差值 ×1000/Frequency，亚毫秒精度，起点=本次投递 / 开始执行）；roundTripMs 由宿侧 Environment.TickCount64 相减得到（SurfaceRefreshHost.cs:2124），Windows 下分辨率约 15.6ms，起点=进入 CaptureInput。判据（可去代码核对）：roundTripMs − queueMs − execMs 同时跨两套时钟、两种粒度、两个起点，其差值没有物理含义——负值、零、十几毫秒都可能出现，且看起来完全正常；因此禁止相减、禁止把任一项当另一项的残差、禁止用三者反推「投递开销」。取代 surface.capture.marshal：后者 waitMs 为旧「整段往返」口径，且模板缺 cardBlits/captureSkips/evalRuns/evalTiles/evalFailures 五个**恒定随行发出**的字段（模板不完整缺陷），本键一并补齐。",
+      "supersedes": "surface.capture.marshal"
+    },
+    {
+      "domain": "帧管线相位账",
+      "batch": "2026-11-14 玻璃失效三面审计-日志账",
+      "channel": "msgId",
+      "msgId": "frame.pipeline.phases",
+      "owner": "Operation/FrontEndDriven（SurfaceRefreshHost）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[帧管线] 相位账 — window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
+      "placeholders": ["abort", "frame", "phases", "phaseOverruns", "source", "window", "withinBudget"],
+      "triggers": ["SurfaceRefreshHost.EmitPhaseAccount（1s 窗口聚合；source 或 abort 变化必发）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "phases 恒 9 项，形如「相位=状态:明细」，项间分隔为半角逗号**不带空格**、键值分隔取首个等号；状态 ran 的明细是毫秒，其余是受控原因。字段分隔是「, 」（逗号+空格），与项间「,」不冲突：已用 Check-SurfaceRenderChain 的模板→行匹配器实测（literal 片段按序 + .*?）整行命中。抽取必须带原文锚点——可用：`phases=(.*?), phaseOverruns=`（实测拿到全部 9 项）；不可用：`phases=([^,]*)`（实测只拿到首项 Input=ran:0.31，其余被静默截断）。source=pump|aborted|none；abort 无值记 -；frame 无值记 -；withinBudget 三态 true|false|-。残留风险：若某相位 DegradeReason 含「, 」会顶掉字段边界，故原因串必须保持 token 形态。"
     },
     {
       "domain": "UI 封送慢",

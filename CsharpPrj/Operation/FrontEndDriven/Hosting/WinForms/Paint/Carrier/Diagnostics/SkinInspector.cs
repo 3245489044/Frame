@@ -153,6 +153,9 @@ public sealed class SkinInspector : ISkinInspector
                     $" 材质未落像素（maxDelta={max:0.0} < {criteria.MinDelta:0.0}；疑似 token 未换值或开关关闭）"
                     + (unresolved.Length > 0 ? " " + unresolved : string.Empty)
                     + " " + report.Detail(),
+                // 不可判定不得借用「超上界」的文案：maxDelta 不是有限数时，说它「大于上界」是假话。
+                SurfacePixelVerdictBranch.Undeterminable =>
+                    $" 像素判据不可判定（maxDelta={max} 非有限数；样本或探针产出坏值） " + report.Detail(),
                 _ => $" 偏移超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
                      + report.Detail(),
             };
@@ -249,6 +252,9 @@ public sealed class SkinInspector : ISkinInspector
                 SurfacePixelVerdictBranch.BelowMinimum =>
                     $" 区域像素变化不足（maxDelta={max:0.0} < {criteria.MinDelta:0.0}；页面级光照未落像素或被排除区吃光） "
                     + report.Detail(),
+                // 同上：坏输入必须有自己的文案，不得落进「超上界」。
+                SurfacePixelVerdictBranch.Undeterminable =>
+                    $" 像素判据不可判定（maxDelta={max} 非有限数；样本或探针产出坏值） " + report.Detail(),
                 _ => $" 区域像素变化超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
                      + report.Detail(),
             };
@@ -464,11 +470,13 @@ public sealed class SkinInspector : ISkinInspector
         var verdict = JudgePixels(criteria, max);
         if (!verdict.Passed)
         {
-            evidence += verdict.Branch == SurfacePixelVerdictBranch.BaselineExceeded
-                ? $" 相对快照变化超上界（maxDelta={max:0.0} > {verdict.UpperBound:0.0}）"
-                : verdict.Branch == SurfacePixelVerdictBranch.BelowMinimum
-                    ? $" 相对快照变化不足（maxDelta={max:0.0} < {verdict.LowerBound:0.0}）"
-                    : $" 相对快照变化超上界（maxDelta={max:0.0} > {verdict.UpperBound:0.0}）";
+            evidence += verdict.Branch == SurfacePixelVerdictBranch.Undeterminable
+                ? $" 像素判据不可判定（maxDelta={max} 非有限数；样本或探针产出坏值）"
+                : verdict.Branch == SurfacePixelVerdictBranch.BaselineExceeded
+                    ? $" 相对快照变化超上界（maxDelta={max:0.0} > {verdict.UpperBound:0.0}）"
+                    : verdict.Branch == SurfacePixelVerdictBranch.BelowMinimum
+                        ? $" 相对快照变化不足（maxDelta={max:0.0} < {verdict.LowerBound:0.0}）"
+                        : $" 相对快照变化超上界（maxDelta={max:0.0} > {verdict.UpperBound:0.0}）";
             return false;
         }
 

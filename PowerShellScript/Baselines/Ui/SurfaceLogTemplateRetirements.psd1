@@ -104,6 +104,16 @@
             Reason = '「布局二次渲染消除」线把「RenderingAffinity=None」与「空 scope 未解析」两类事实拆开后，原共用出口不再发射：None 走 FunctionExecutedRender_declined（Debug），空 scope 由同一条 declined 的 reason 承载。保留模板只会让每个启动多 1 个孤儿，故删除并在此登记，登记清单改 status=reserved 留墓碑。'
             Evidence = '全仓 *.cs 零出现：`Get-ChildItem -Recurse -Include *.cs | Select-String -SimpleMatch ''"FunctionExecutedRender_scope_unresolved"''` → 0 命中（唯一命中是 Docs 下的分析文档）；现行发射点 FunctionExecutedRenderBridge.cs:155 `Log("FunctionExecutedRender_declined", …)`。'
         }
+        @{
+            MsgId = 'surface.capture.marshal'
+            Reason = '本批把「采集封送」按量纲分账：waitMs（旧口径=整段往返）改为 queueMs，并新增 execMs/roundTripMs 与五个恒定随行字段。同名同键会让新旧行静默不可比，故由 surface.capture.marshal.timing 承载；旧键删除，避免同一事实长期两键并存并给孤儿棘轮加数。'
+            Evidence = '现行发射点 SurfaceRefreshHost.cs:2156 `Log("surface.capture.marshal.timing", …)`，WaitBound 标签同步改于 :172；全仓 *.cs 带右引号检索 "surface.capture.marshal" → 0 命中（剩余命中均为 .timing / ._timeout 前缀）。'
+        }
+        @{
+            MsgId = 'surface.capture.marshal_timeout'
+            Reason = '超时行的 waitMs 由「整段往返」改为「纯排队」并新增 workStarted，占位符与量纲同时变；按 L2 冻结判据（HandlersService.cs:173-176）不原地增补，改由 surface.capture.marshal_timeout.queue 承载，旧键删除并合并（历史行判读口径写在新键 registry note）。'
+            Evidence = '现行发射点 SurfaceRefreshHost.cs:2079 `Log("surface.capture.marshal_timeout.queue", …)`；全仓 *.cs 带右引号检索 "surface.capture.marshal_timeout" → 0 命中。'
+        }
     )
 
     RetiredPlaceholders = @(

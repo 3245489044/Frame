@@ -192,9 +192,9 @@ public static class PipelineCompositionFactory
                     : RenderOutcome.Fail(result.Error ?? "LoadAsync 未成功（未提供原因）");
             },
             // 异步增量入口：消费在 UI 线程，必须 await（不得同步等待）——见 RenderRequestQueue.DrainAsync。
-            incremental: async scope => (object?)await composition
-                .ExecuteRenderStageAsync(string.IsNullOrEmpty(scope) ? null : scope)
-                .ConfigureAwait(true));
+            // 结果类型保持 RenderRunResult（判据载体），不再装箱成 object? 交给「非空即成功」兜底。
+            incremental: scope => composition
+                .ExecuteRenderStageAsync(string.IsNullOrEmpty(scope) ? null : scope));
         AppServiceProvider.Register<RenderRequestQueue>(renderRequestQueue);
 
         // Phase 1·反应式布局子系统：宿主容器尺寸变化 → 布局重算 + 仅 Bounds 差异投影（独立于内容管线）。

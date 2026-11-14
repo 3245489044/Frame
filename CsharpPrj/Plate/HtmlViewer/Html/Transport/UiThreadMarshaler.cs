@@ -21,7 +21,7 @@ namespace UiBackend.Html;
 /// </summary>
 public sealed class UiThreadMarshaler
 {
-    /// <summary>封送告警节拍（毫秒，唯一活写者）：只告警不截断；<c>UiDispatcherCore.SyncDispatchWarnAfterMs</c> 仅为已发布冻结值。</summary>
+    /// <summary>封送告警节拍（毫秒，唯一写者）：只告警不截断。</summary>
     public const int MarshalWarnAfterMs = 5_000;
 
     /// <summary>放弃上界（毫秒，唯一来源）：10s 覆盖实测最长合法 UI 阻塞（8141ms），Host 提示更大时按 <see cref="BudgetHintMs"/> 上抬。</summary>

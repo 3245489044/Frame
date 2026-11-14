@@ -131,6 +131,25 @@ public static class SurfaceLogEmission
         => ConsumeSuppressed(PointerCoalesceKey, subject);
 
     /// <summary>
+    /// 「窗口判定 → 取走折叠数」两步的唯一实现（判定与取走必须成对，且顺序固定）。
+    /// <para><see cref="Emit"/> 与 <see cref="ShouldEmitBurstThenWindow"/> 都经这里，
+    /// 避免同一对步骤在多个入口各写一遍后再慢慢漂移。</para>
+    /// </summary>
+    /// <param name="messageId">闸的受控键前缀。</param>
+    /// <param name="windowMs">窗口毫秒。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="suppressed">本条放行时被抑制的累计条数；未放行 ⇒ 0。</param>
+    /// <returns>true ⇒ 本条放行。</returns>
+    private static bool TryConsume(string messageId, int windowMs, string? subject, out long suppressed)
+    {
+        suppressed = 0;
+        if (!ShouldEmit(messageId, windowMs, subject)) return false;
+
+        suppressed = ConsumeSuppressed(messageId, subject);
+        return true;
+    }
+
+    /// <summary>
     /// 声明式发射（**四步的唯一编排点**）：窗口判定 → 取走折叠数 → 折叠行 → 主行。
     /// <para>调用点只给「怎么落盘」（两个委托），不再各自拼 <see cref="ShouldEmit"/> + <see cref="ConsumeSuppressed"/>
     /// 的顺序——顺序写错会让折叠数丢失或重复回填（禁静默省略）。</para>
@@ -151,9 +170,16 @@ public static class SurfaceLogEmission
         Action<string, int, long> emitFold,
         Action<long> emitMain)
     {
-        if (!force && !ShouldEmit(messageId, windowMs, subject)) return false;
+        long suppressed;
+        if (force)
+        {
+            suppressed = ConsumeSuppressed(messageId, subject);
+        }
+        else if (!TryConsume(messageId, windowMs, subject, out suppressed))
+        {
+            return false;
+        }
 
-        var suppressed = ConsumeSuppressed(messageId, subject);
         if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
         emitMain(suppressed);
         return true;
@@ -176,9 +202,7 @@ public static class SurfaceLogEmission
         suppressed = 0;
         if (burstCount <= 0)
         {
-            if (!ShouldEmit(messageId, windowMs, subject)) return false;
-            suppressed = ConsumeSuppressed(messageId, subject);
-            return true;
+            return TryConsume(messageId, windowMs, subject, out suppressed);
         }
 
         var burstKey = Key(messageId + ".burst", subject);

@@ -185,6 +185,7 @@
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
     "Share.SurfaceVolume": "Share\\Frameworks\\SurfaceVolume\\Share.SurfaceVolume.csproj",
+    "Share.RefreshBeat": "Share\\Frameworks\\RefreshBeat\\Share.RefreshBeat.csproj",
 
     "Diagnostics": "Share\\Frameworks\\Diagnostics\\Diagnostics.csproj",
     "GraphFramework": "Share\\Frameworks\\GraphFramework\\GraphFramework.csproj",

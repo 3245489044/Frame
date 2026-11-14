@@ -93,6 +93,15 @@ public sealed class RenderContext : IPipelineContext
     /// </summary>
     public bool LayoutApplied { get; set; }
 
+    /// <summary>
+    /// 可见性契约结论（E04）：本拍「应可见却不可见」的违规数（0 = 无违规或断言未执行）。
+    /// 由 <see cref="RenderVisibilityCheckStage"/> 回填，再经 BuildResult 进入结果契约——违规不再只进日志。
+    /// </summary>
+    public int VisibilityViolatedCount { get; set; }
+
+    /// <summary>可见性违规中结构类（父链非法/几何永久越界，重渲染不可修）的数量。</summary>
+    public int VisibilityStructuralViolatedCount { get; set; }
+
     // ── 区间控制（ExecuteCore=全量；ExecuteCreationStage=创建；ExecuteRenderStage=渲染） ──
     public bool PartLoad { get; set; }
 
@@ -140,6 +149,8 @@ public sealed class RenderContext : IPipelineContext
         HostActualChildCount = null;
         RootAttached = null;
         LayoutApplied = false;
+        VisibilityViolatedCount = 0;
+        VisibilityStructuralViolatedCount = 0;
     }
 }
 
@@ -196,19 +207,54 @@ public sealed record RenderRunResult
     public bool RootAttached { get; init; }
 
     /// <summary>
+    /// 可见性契约违规数（E04）：本拍「应可见却不可见」的控件数（含语义隐藏类检查通过者不计）。
+    /// 是结果契约的一部分，不再只存在于日志里。
+    /// </summary>
+    public int VisibilityViolatedCount { get; init; }
+
+    /// <summary>
+    /// 可见性违规中的结构类数量（父链非法/几何永久越界）：重渲染永不可修，属配置缺陷信号。
+    /// 是否影响 <see cref="Succeeded"/> 由 surfacestruct 结构强制开关裁决（默认 shadow 只红不拦）。
+    /// </summary>
+    public int VisibilityStructuralViolatedCount { get; init; }
+
+    /// <summary>
+    /// 失败原因载体（E02）：<see cref="Succeeded"/> 的每个合取项各给一条可判读原因，
+    /// 由产出一方写入、消费方直接读取——ScopeLifecycleAdapter / RenderRequestQueue 不再各自反推文案。
+    /// 空列表 ⇔ 成功；每条对应一个具体维度，不得再压成「渲染未成功」一句。
+    /// </summary>
+    public IReadOnlyList<string> Failures
+    {
+        get
+        {
+            var failures = new List<string>();
+            if (!RenderExecuted) failures.Add("渲染区间未执行（RenderExecuted=false）");
+            if (HasError) failures.Add("渲染期异常（HasError=true）");
+            if (CollectedCount <= 0) failures.Add("空收集（CollectedCount=0）");
+            if (OrphanCount > 0) failures.Add($"关系挂载跳过 {OrphanCount} 项（孤儿控件）");
+            if (ControlsSkippedCount > 0) failures.Add($"控件级跳过 {ControlsSkippedCount} 项");
+            if (RenderScope.IsNamed(Scope))
+            {
+                if (!RootAttached) failures.Add("root 未挂上宿主（RootAttached=false）");
+                if (MountedCount <= 0) failures.Add("内容层控件物理未挂载（MountedCount=0，疑似配置误嵌套）");
+            }
+
+            return failures;
+        }
+    }
+
+    /// <summary>失败原因单行文本（成功为 null），唯一派生自 <see cref="Failures"/>。</summary>
+    public string? FailureReason => Failures.Count == 0 ? null : string.Join("；", Failures);
+
+    /// <summary>
     /// 唯一「渲染成功」判据（E9）：渲染区间实际执行、快照非空（CollectedCount&gt;0）、无异常、无关系/控件跳过，
     /// 且具名作用域下 root 与内容层均物理挂载可见。
     /// ScopeLifecycleAdapter / EcsGate 不再各自复算，统一投影本属性。
     /// false ≠ 抛异常，而是「渲染执行了但结果不可信/UI 不可见」——消除「日志全绿但 UI 空」的假阳性。
     /// 空收集（CollectedCount=0）必须判失败：0 个控件不可能构成一次成功渲染。
+    /// 单源形态：成功 ⇔ 无失败原因（判据与原因同源，不再两套）。
     /// </summary>
-    public bool Succeeded =>
-        RenderExecuted
-        && !HasError
-        && CollectedCount > 0
-        && OrphanCount == 0
-        && ControlsSkippedCount == 0
-        && (string.IsNullOrWhiteSpace(Scope) || (RootAttached && MountedCount > 0));
+    public bool Succeeded => Failures.Count == 0;
 
     /// <summary>
     /// 渲染异常标记（F4.1·fail-stop）：渲染期间抛异常时 EcsGate 落 HasError=true 快照
@@ -724,6 +770,10 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
         }
 
         _lastViolationIds[scopeKey] = currentViolationIds;
+
+        // E04：可见性结论进入结果契约（此前只有日志，Succeeded/事务提交对它不敏感）。
+        ctx.VisibilityViolatedCount = violated;
+        ctx.VisibilityStructuralViolatedCount = structuralViolated;
 
         if (violated > 0)
         {

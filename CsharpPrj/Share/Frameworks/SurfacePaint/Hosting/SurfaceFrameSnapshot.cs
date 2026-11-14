@@ -10,6 +10,23 @@ using UiBackend;
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
+/// 本拍快照的产出性质（区分「有像素」「输入等价跳过」「被阻断」三件不同的事）。
+/// <para>以前三者都只能从 <see cref="SurfaceFrameSnapshot.HasContent"/>=false 推出，下游于是把
+/// 「没变化」与「失败」当成同一件事；两者后续处置不同（跳过 ⇒ 保持上一帧；阻断 ⇒ 另行归因），必须分开。</para>
+/// </summary>
+public enum SurfaceFrameDisposition
+{
+    /// <summary>本拍产出了可消费像素。</summary>
+    Pixels = 0,
+
+    /// <summary>输入与上一拍等价，前置闸跳过（没有新像素，也没有失败）。</summary>
+    Unchanged = 1,
+
+    /// <summary>后端/模块失败导致的阻断帧（不贴旧帧）。</summary>
+    Blocked = 2,
+}
+
+/// <summary>
 /// 窗口级不可变帧快照（<c>IRefreshRenderer</c> 的唯一产物；UI 只读）。
 /// <para>承载「一窗口一帧」：页面场 + 各卡片完整面 + 光 + 渲染事实 + 指针 + 降级清单。</para>
 /// <para>生命周期：由帧生产者持有；旧代由 Store 释放（自有位图），消费者不得 Dispose。</para>
@@ -61,6 +78,9 @@ public sealed record SurfaceFrameSnapshot(
     /// <summary>结构化诊断（与 <see cref="Degradations"/> 同源；供帧证据读取）。</summary>
     public IReadOnlyList<SurfaceDegradation> Diagnostics => Degradations;
 
+    /// <summary>本拍产出性质（跳过 / 阻断 / 有像素；默认 = 有像素）。</summary>
+    public SurfaceFrameDisposition Disposition { get; init; } = SurfaceFrameDisposition.Pixels;
+
     /// <summary>空帧（未生产/未就绪；消费者应保持上一帧或走 CPU 路径）。</summary>
     public static readonly SurfaceFrameSnapshot Empty = new(
         string.Empty,
@@ -72,9 +92,15 @@ public sealed record SurfaceFrameSnapshot(
         new Dictionary<string, SurfaceCardFace>(StringComparer.Ordinal),
         SurfaceDegradationSet.Empty,
         "empty",
-        0);
+        0)
+    {
+        Disposition = SurfaceFrameDisposition.Unchanged,
+    };
 
-    /// <summary>是否有可消费内容。</summary>
+    /// <summary>
+    /// 是否持有可消费像素。
+    /// <para>**不得**据此推断「输入等价」：阻断帧同样为 false，二者用 <see cref="Disposition"/> 区分。</para>
+    /// </summary>
     public bool HasContent => PageField is not null || Cards.Count > 0;
 
     /// <summary>阻塞帧（后端失败，不贴旧帧）。</summary>
@@ -95,6 +121,7 @@ public sealed record SurfaceFrameSnapshot(
             Degradations = set,
             FrameDegradations = set,
             Fingerprint = "blocked:" + reason,
+            Disposition = SurfaceFrameDisposition.Blocked,
         };
     }
 

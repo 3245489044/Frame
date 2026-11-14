@@ -211,7 +211,7 @@ public static partial class SkinDecorator
     /// <para><b>这不是阈值，是对一条可反驳前提的引用</b>：「L2SolidFace 的定义就是 alpha 已被预合成成 A=255，
     /// 从 L2 起该面不可能通透」（<see cref="SurfaceFallbackStep.L2SolidFace"/> 的枚举注释）。</para>
     /// <para>前提的生产者（全链可追）：
-    /// ① <c>SurfaceResolver.ResolveMaterial</c> 在 <c>SurfaceResolver.cs:485-488</c> 把该通道 fill/gradient 的 alpha 能力
+    /// ① <c>SurfaceResolver.ResolveMaterial</c> 在 <c>SurfaceResolver.cs:484-488</c> 把该通道 fill/gradient 的 alpha 能力
     /// 读成 <c>faceAcceptsAlpha</c>（属性通道声明 <c>property_fill=supported-opaque</c> ⇒ false）；
     /// ② <c>SurfaceTransparencyPolicy.Negotiate</c>（<c>SurfaceTransparencyPolicy.cs:97-102</c>）据此给 <c>PrecompositeOpaque</c>；
     /// ③ <c>SurfaceTransparencyPolicy.Decide</c>（<c>:123-126</c>）把 <c>PrecompositeOpaque</c> 落成

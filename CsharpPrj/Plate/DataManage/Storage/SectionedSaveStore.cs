@@ -48,6 +48,108 @@ public sealed class SectionSaveFile
     public byte[]? GetSection(long key) => Sections.TryGetValue(key, out var payload) ? payload : null;
 }
 
+/// <summary>一次落盘屏障实际覆盖的字节面（文件数 + 字节数）：耐久口径是结果的一部分，必须显式可入账。</summary>
+public readonly record struct DurabilityBarrier(int Files, long Bytes);
+
+/// <summary>
+/// 「写 → 落盘 → 可见」的唯一实现：暂存（只写 <c>.tmp</c>，目标不动、不落盘）→ 屏障（对本次写入的每一个
+/// <c>.tmp</c> 做一次 fsync）→ 发布（原子替换目标）。
+/// <para>屏障覆盖<b>本次写集里的全部字节</b>，而不是只覆盖「最后一个文件」；因此「整档已落盘」这一声明
+/// 与「哪些字节真的过了 fsync」是同一个事实（<see cref="Flush"/> 返回 <see cref="DurabilityBarrier"/>）。</para>
+/// <para>提交一律走 <see cref="File.Replace"/>（旧档移到 <c>.bak</c>）或 <c>File.Move(overwrite)</c>
+/// ⇒ MoveFileEx(REPLACE_EXISTING)，不做 delete + move。</para>
+/// <para>边界（不夸大）：只保证文件内容落盘；目录项本身在 Windows 上无法 fsync，替换的元数据原子性由 MoveFileEx 提供。</para>
+/// </summary>
+public sealed class AtomicFileSet
+{
+    private readonly List<(string Path, long Bytes)> _staged = new();
+    private int _flushed;
+
+    /// <summary>暂存路径（与目标同目录，保证替换不跨卷）。</summary>
+    public static string StagedPathFor(string path) => path + ".tmp";
+
+    /// <summary>本次写集已暂存的文件数（含已过屏障的）。</summary>
+    public int StagedFiles => _staged.Count;
+
+    /// <summary>只写 <c>.tmp</c>：不改目标、不落盘。</summary>
+    public void Stage(string path, ReadOnlySpan<byte> bytes)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        using (var stream = new FileStream(
+                   StagedPathFor(path), FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            stream.Write(bytes);
+        }
+
+        _staged.Add((path, bytes.Length));
+    }
+
+    /// <summary>只写 <c>.tmp</c>（流式写入大载荷，避免先把整份内容拼成数组）。</summary>
+    public void Stage(string path, Action<Stream> write)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(write);
+
+        long bytes;
+        using (var stream = new FileStream(
+                   StagedPathFor(path), FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            write(stream);
+            bytes = stream.Length;
+        }
+
+        _staged.Add((path, bytes));
+    }
+
+    /// <summary>对本次尚未过屏障的每一个暂存文件做 fsync；返回屏障覆盖的文件数与字节数。</summary>
+    public DurabilityBarrier Flush()
+    {
+        int files = 0;
+        long bytes = 0;
+        for (; _flushed < _staged.Count; _flushed++)
+        {
+            var (path, length) = _staged[_flushed];
+            using var stream = new FileStream(
+                StagedPathFor(path), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            stream.Flush(flushToDisk: true);
+            files++;
+            bytes += length;
+        }
+
+        return new DurabilityBarrier(files, bytes);
+    }
+
+    /// <summary>把已暂存文件原子替换到目标；<paramref name="keepBackup"/> 时旧档作为 <c>.bak</c> 保留。</summary>
+    public void Publish(string path, bool keepBackup)
+    {
+        string staged = StagedPathFor(path);
+        if (keepBackup && File.Exists(path))
+        {
+            try
+            {
+                File.Replace(staged, path, path + ".bak", ignoreMetadataErrors: true);
+                return;
+            }
+            catch
+            {
+                // File.Replace 在部分文件系统/已存在 .bak 的边界上会失败，退化为覆盖移动。
+            }
+        }
+
+        File.Move(staged, path, overwrite: true);
+    }
+
+    /// <summary>单文件「写 → 落盘 → 可见」（屏障只覆盖这一个文件）。</summary>
+    public static void WriteFile(string path, ReadOnlySpan<byte> bytes, bool keepBackup)
+    {
+        var set = new AtomicFileSet();
+        set.Stage(path, bytes);
+        set.Flush();
+        set.Publish(path, keepBackup);
+    }
+}
+
 /// <summary>存档结构/校验失败：带路径与具体原因，避免把损坏存档静默当成空世界。</summary>
 public sealed class SectionStoreException : Exception
 {
@@ -65,6 +167,9 @@ public sealed class SectionStoreException : Exception
 /// <summary>
 /// 版本化分区存档：头版本 + 段级迁移 + SHA-256 校验 + 原子写（temp → replace，保留 .bak）。
 /// <para>与体素/游戏语义无关：键和段载荷完全由调用方解释。</para>
+/// <para>写路径不自己实现耐久：走 <see cref="AtomicFileSet"/>（与整档/增量写共用的唯一「写 → 落盘 → 可见」协议）。
+/// 本类的写集就是这一个数据文件，因此「写完是否耐久」的答案是「返回前该文件内容已过屏障」——
+/// 与整档写（整份写集过屏障）是同一套协议、不同写集，不是两套实现。</para>
 /// </summary>
 public sealed class SectionedSaveStore
 {
@@ -113,12 +218,12 @@ public sealed class SectionedSaveStore
         string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-        string temp = path + ".tmp";
+        var staged = new AtomicFileSet();
         try
         {
-            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: false))
+            staged.Stage(path, stream =>
             {
+                using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
                 WriteHeader(writer, finalHeader, checksum);
                 foreach (var record in records)
                 {
@@ -127,14 +232,15 @@ public sealed class SectionedSaveStore
                     writer.Write(record.Payload);
                 }
                 writer.Flush();
-                stream.Flush(flushToDisk: true);
-            }
+            });
 
-            ReplaceAtomically(temp, path);
+            // 「写完是否耐久」只有一个答案：本次写集全部过屏障之后，目标才允许可见。
+            staged.Flush();
+            staged.Publish(path, keepBackup: true);
         }
         catch (Exception ex) when (ex is not SectionStoreException)
         {
-            TryDelete(temp);
+            TryDelete(AtomicFileSet.StagedPathFor(path));
             throw new SectionStoreException(path, $"写入失败：{ex.Message}", ex);
         }
     }
@@ -300,19 +406,6 @@ public sealed class SectionedSaveStore
         writer.Write(tagBytes.Length);
         writer.Write(checksum);
         writer.Write(tagBytes);
-    }
-
-    private static void ReplaceAtomically(string temp, string target)
-    {
-        string backup = target + ".bak";
-        if (File.Exists(target))
-        {
-            File.Replace(temp, target, backup, ignoreMetadataErrors: true);
-        }
-        else
-        {
-            File.Move(temp, target);
-        }
     }
 
     private static void TryDelete(string path)

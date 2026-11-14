@@ -33,15 +33,21 @@ public sealed class EntityQueryService
     public EntityManager EntityManager { get; }
 
     /// <summary>
-    /// scope 过滤判定（D5 收敛）：三处查询共用的「scope 非空时须匹配 ScopeComponent」过滤块。
-    /// scope 为 null/空串时不过滤（返回 true）；否则须存在 ScopeComponent 且 Scope 相等。
+    /// scope 过滤判定（D5/D8 收敛）：**唯一实现**。scope 为 null/空串时不过滤（返回 true）；
+    /// 否则须存在 ScopeComponent 且 Scope 忽略大小写相等。
+    /// 不持有本服务实例的调用方（LayoutConvergenceReport 等）也经此静态入口，禁止再手写第二份比较——
+    /// 旧实现里一处忽略大小写、一处敏感，同一 scope 能得出两种归属。
     /// </summary>
-    private bool IsInScope(Entity entity, string? scope)
+    public static bool IsInScope(EntityManager entityManager, Entity entity, string? scope)
     {
+        if (entityManager is null) throw new ArgumentNullException(nameof(entityManager));
         if (string.IsNullOrEmpty(scope)) return true;
-        return _entityManager.TryGetComponent<ScopeComponent>(entity, out var sc)
+        return entityManager.TryGetComponent<ScopeComponent>(entity, out var sc)
             && string.Equals(sc.Scope, scope, StringComparison.OrdinalIgnoreCase);
     }
+
+    private bool IsInScope(Entity entity, string? scope)
+        => IsInScope(_entityManager, entity, scope);
 
     /// <summary>按名查实体（可选 scope 过滤）；返回 null 表示未找到。</summary>
     public Entity? FindByName(string name, string? scope = null)

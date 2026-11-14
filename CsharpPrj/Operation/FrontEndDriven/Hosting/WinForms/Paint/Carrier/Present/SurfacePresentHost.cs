@@ -222,14 +222,21 @@ internal static class SurfacePresentHost
         if (client.Width <= 0 || client.Height <= 0) return;
 
         // 窗口级背板采集会以 WM_PRINT 重入；此时留空（父级背景即「背后」），防递归。
-        // 这一条是**唯一**允许不落笔的出口：它不面向屏幕（采集读的是「背后」，铺页底会污染背板）。
+        // 与上面的零尺寸提前返回一起，是仅有的两条不落笔出口：前者不面向屏幕（铺页底会污染采集背板），
+        // 后者没有可落笔的像素。其余所有路径（含无 hook）都必须落笔——无 hook 时回退页底，不再静默留黑。
         if (SurfaceWindowBackdropSource.IsCapturing)
         {
             if (Hooks.TryGetValue(form, out var capturing)) Interlocked.Increment(ref capturing.CaptureSkipsCount);
             return;
         }
 
-        if (!Hooks.TryGetValue(form, out var hook)) return;
+        if (!Hooks.TryGetValue(form, out var hook))
+        {
+            // E07：无 hook 也曾直接 return（第三处「不落笔」出口，与「唯一落笔体」的注释相反）。
+            // hook 缺失 = 本窗未接整窗合成，内容归 legacy 自绘；此处仍须以页底承接，否则 AllPaintingInWmPaint 下留纯黑。
+            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            return;
+        }
         if (EnsureComposite(form, hook, client) == CompositeOutcome.Missing)
         {
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);

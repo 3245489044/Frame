@@ -7,6 +7,7 @@ using System.Windows.Forms;
 using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Protocol;
+using FrontEndDriven.Validation;
 using Modules.LayoutAnalysis.UIInspector;
 
 namespace FrontEndDriven.Shared.Utils;
@@ -114,10 +115,19 @@ public static class PropertyApplier
         if (adapter == null) throw new ArgumentNullException(nameof(adapter));
 
         // S3·布局应用类型感知：SetBounds 前按控件类型适配，保证「同一布局意图 → 同一物理结果」（StateSnapshot 确定性）。
-        // TextBoxBase：AutoSize=true 会把 SetBounds 高度回缩为单行高（outputTextBox 412x21、node3DStatus 32px 根因），
-        // 应用前强制关闭，布局高度统一由 ECS 驱动——适配只存在于内核，投影路径不再各自为政。
-        if (control is TextBoxBase textBoxBase)
-            textBoxBase.AutoSize = false;
+        // D3：适配判据不再在本方法手写第二份——统一读 ControlSizeCapability 能力表（含 multiline 例外），
+        // 使「声明期校验说会被忽略」与「写入期实际怎么适配」同源，不再一份表一份 if。
+        var sizeRule = ControlSizeCapability.Resolve(
+            control.GetType().Name,
+            control is TextBoxBase { Multiline: true });
+        switch (sizeRule.Adaptation)
+        {
+            case SizeAdaptation.LayoutKernelAutoSizeOff when control is TextBoxBase textBoxBase:
+                // TextBoxBase：AutoSize=true 会把 SetBounds 高度回缩为单行高（outputTextBox 412x21、node3DStatus 32px 根因），
+                // 应用前强制关闭，布局高度统一由 ECS 驱动——适配只存在于内核，投影路径不再各自为政。
+                textBoxBase.AutoSize = false;
+                break;
+        }
 
         adapter.SetBounds(control, left, top, width, height);
     }

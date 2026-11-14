@@ -40,6 +40,8 @@
     <ProjectReference Include="$(Proj_Share_PortContext)" />
     <!-- ★ 屏幕空间体积表模型（Share.SurfaceVolume）：DIP 体积字段 / tile 16×16 索引 / z 事件表 / 可见性归属纯函数；零依赖（厚度场公式经端口注入，真源在内核） -->
     <ProjectReference Include="$(Proj_Share_SurfaceVolume)" />
+    <!-- ★ 刷新拍准入内核（Share.RefreshBeat）：单拍闸/有界封送/拍记录/拍阶段账；只依赖 Modules.Threading 与 BCL，零 WinForms/零表面域 -->
+    <ProjectReference Include="$(Proj_Share_RefreshBeat)" />
     <!-- ★ HierarchySupport 叶工程已整项目并入 Strategy\Observability（命名空间 Share.HierarchySupport 保留，源文件随迁）；本聚合不再承载该子项 -->
     <ProjectReference Include="$(Proj_Diagnostics)" />
     <ProjectReference Include="$(Proj_FrameworkAbstractions)" />

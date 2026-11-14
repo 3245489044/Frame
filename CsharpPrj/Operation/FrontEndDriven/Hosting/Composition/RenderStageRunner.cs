@@ -248,8 +248,11 @@ public sealed class RenderStageRunner
 
         // E-07②：AppliedCount 必须是「真实应用数」而非快照控件数（后者恒等于 CollectedCount ⇒ 比例恒 1.0）。
         // 跳过（解析/创建失败/已释放）未应用，须从应用数中扣除，使 AppliedRatio 反映真实覆盖率。
-        var appliedCount = renderExecuted
-            ? Math.Max(0, (_outputPort.LastAppliedNodeCount) - (apply?.ControlsSkipped ?? 0))
+        // E12：基数取**本次**渲染上下文（ctx.Snapshot），不再读输出端单例字段——
+        // 那个字段会被并发的另一 scope 的 ApplySnapshot 覆写，把 A 作用域的结果写成 B 的快照规模。
+        // 无 ApplyResult（Apply 段未执行/抛错）⇒ 应用数按 0：不得用收集数冒充「已应用」。
+        var appliedCount = renderExecuted && apply is not null
+            ? Math.Max(0, collectedCount - apply.ControlsSkipped)
             : 0;
 
         // R5：宿主真实子控件数——由 RenderMountStage 在物理挂载完成后回填的唯一真值（GetDirectChildCount 同口径）；
@@ -285,7 +288,10 @@ public sealed class RenderStageRunner
             SkipReasons = apply?.SkipReasons,
             HostActualChildCount = hostActualChildCount,
             // 未回填（非状态管理场景跳过挂载阶段）按未挂载处理：成功判据不得因缺证据而放行。
-            RootAttached = ctx.RootAttached ?? false
+            RootAttached = ctx.RootAttached ?? false,
+            // E04：可见性契约结论进入结果契约（此前只落日志，结果/提交对「应可见却不可见」不敏感）。
+            VisibilityViolatedCount = ctx.VisibilityViolatedCount,
+            VisibilityStructuralViolatedCount = ctx.VisibilityStructuralViolatedCount
         };
     }
 }

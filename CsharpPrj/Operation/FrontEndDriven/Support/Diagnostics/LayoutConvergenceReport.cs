@@ -7,6 +7,7 @@ using System.Linq;
 using ContractFramework.Diagnostics;
 using ECS.Core;
 using ECS.Components;
+using FrontEndDriven.ControlLookup;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using TConfig.ECS.Components;
@@ -65,13 +66,10 @@ public static class LayoutConvergenceReport
             if (entityManager.HasComponent<SplitterPanelComponent>(entity))
                 continue;
 
-            // scope 过滤（scope 非空时仅报告该作用域）
-            if (!string.IsNullOrEmpty(scope)
-                && (!entityManager.TryGetComponent<ScopeComponent>(entity, out var scopeComp)
-                    || scopeComp.Scope != scope))
-            {
+            // scope 过滤（D8）：口径唯一实现在 EntityQueryService.IsInScope（忽略大小写），
+            // 本处不再手写大小写敏感比较——否则同一 scope 在报告与查询面得到两种归属。
+            if (!EntityQueryService.IsInScope(entityManager, entity, scope))
                 continue;
-            }
 
             var name = entityManager.TryGetComponent<ControlInfoComponent>(entity, out var info)
                 ? info.Name

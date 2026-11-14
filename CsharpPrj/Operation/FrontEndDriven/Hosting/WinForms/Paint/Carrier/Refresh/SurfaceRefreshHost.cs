@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using ContractFramework.Observability;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
@@ -169,7 +170,7 @@ internal sealed class SurfaceRefreshHost
     /// <see cref="TimeoutResult{T}"/> 的 <see cref="TimeoutOutcome.Abandoned"/>，与其它封送点同一出口。</para>
     /// </summary>
     private static readonly WaitBound CaptureMarshalBound =
-        WaitBound.Bounded("surface.capture.marshal", CaptureMarshalTimeoutMs);
+        WaitBound.Bounded("surface.capture.marshal.timing", CaptureMarshalTimeoutMs);
 
     /// <summary>连续采集超时判「帧源失活」的拍数（L3 参数；单拍有界 ≠ 整体有界）。</summary>
     private const int CaptureTimeoutStreakLimit = 3;
@@ -538,19 +539,8 @@ internal sealed class SurfaceRefreshHost
         }
 
         // 重试次数上限：宿主长期不可解析时终态放弃并上报，而不是每帧空闲都登记一次（无界重试 = 另一种静默）。
-        if (++attempts[0] > MaxDeferredAttempts)
-        {
-            var target = $"{control.GetType().Name}:{control.Name}";
-            ResolveDeferred(control);
-            Volatile.Write(ref _lastEnsureReason, "exhausted:" + reason);
-            FrontEndDrivenLog.Log("SurfaceRefresh_defer_exhausted", new
-            {
-                target,
-                attempts = attempts[0],
-                reason,
-            });
-            return;
-        }
+        // E08：计数与耗尽判定收敛到 RecordDeferredAttempt，事件/BeginInvoke/OnIdle 三条补投路径共用同一上限。
+        if (!RecordDeferredAttempt(control, attempts, reason)) return;
 
         Volatile.Write(ref _lastEnsureReason, "deferred:" + reason);
 
@@ -562,16 +552,39 @@ internal sealed class SurfaceRefreshHost
         }
 
         // 已在句柄所属线程之外：投递一次到 UI 线程重试（UI 线程尚无消息循环时会抛，交由控件事件兜底）。
-        if (control.IsHandleCreated)
+        if (control.IsHandleCreated && !control.IsDisposed)
         {
             try
             {
                 control.BeginInvoke((Action)(() => EnsureFor(control)));
             }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
             {
+                // E08：不再空 catch。投递失败（消息循环不在/句柄竞态销毁）必须留下可核对的失败记录，
+                // 否则「交由控件事件兜底」只是注释里的说法。
+                RecordEnsureFailure("begininvoke-failed:" + ex.GetType().Name, control.FindForm(), ex);
             }
         }
+    }
+
+    /// <summary>
+    /// 延迟重试计数与上限判定的**唯一入口**（E08）：Defer（登记即首试）、OnIdle（空闲补投）共用，
+    /// 不存在绕过 <see cref="MaxDeferredAttempts"/> 的旁路。
+    /// </summary>
+    /// <returns>true = 仍可继续重试；false = 已耗尽并已出队（终态放弃，已落日志）。</returns>
+    private static bool RecordDeferredAttempt(Control control, int[] attempts, string reason)
+    {
+        if (++attempts[0] <= MaxDeferredAttempts) return true;
+
+        ResolveDeferred(control);
+        Volatile.Write(ref _lastEnsureReason, "exhausted:" + reason);
+        FrontEndDrivenLog.Log("SurfaceRefresh_defer_exhausted", new
+        {
+            target = $"{control.GetType().Name}:{control.Name}",
+            attempts = attempts[0],
+            reason,
+        });
+        return false;
     }
 
     private static void OnDeferredControlChanged(object? sender, EventArgs e)
@@ -637,8 +650,18 @@ internal sealed class SurfaceRefreshHost
         var remaining = false;
         foreach (var control in snapshot)
         {
-            if (control.IsDisposed || TryEnsureFor(control, out _)) ResolveDeferred(control);
-            else remaining = true;
+            if (control.IsDisposed || TryEnsureFor(control, out var reason))
+            {
+                ResolveDeferred(control);
+                continue;
+            }
+
+            // E08：空闲补投同样计入重试上限（旧实现直接 TryEnsureFor 后继续留在队列里，等价于无界重试，
+            // 让 Defer 里的上限形同虚设）。已耗尽则由 RecordDeferredAttempt 出队并落日志。
+            if (!Deferred.TryGetValue(control, out var attempts))
+                continue; // 事件路径已出队（注册表与弱引用队列存在短窗竞态），无可计数项
+            if (!RecordDeferredAttempt(control, attempts, reason)) continue;
+            remaining = true;
         }
         if (!remaining) UnhookIdle();
     }
@@ -967,7 +990,32 @@ internal sealed class SurfaceRefreshHost
     /// <returns>本拍相位（判据与证据共用同一判定，不各算一套）。</returns>
     internal static PresentAttemptPhase EvaluatePresentAttempt(Form? form, long mountedMs)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return PresentAttemptPhase.Attempting;
+        if (form is null) return PresentAttemptPhase.NotAttempted;
+
+        if (!Hosts.TryGetValue(form, out var host))
+        {
+            // E10：无宿主账本 ≠「尝试中」。旧实现把「账本缺失」并进 Attempting，等于永不判定「从未尝试」、
+            // 也永不告警——结论与事实相反。账本缺失是「未尝试」的最强形态：EnsureFor 从未执行过（或宿主已释放）。
+            if (!form.Visible) return PresentAttemptPhase.NotAttempted;
+
+            var noLedgerElapsed = Environment.TickCount64 - mountedMs;
+            if (noLedgerElapsed < NeverAttemptedTimeoutMs) return PresentAttemptPhase.NotAttempted;
+
+            if (LogEmissionGate.ShouldEmitOnce(
+                    "window:" + SurfaceAmbient.IdOf(form), "surface-present-never-attempted-noledger"))
+            {
+                JudgmentHub.Publish(JudgmentFact.Fail(
+                    "surface",
+                    "present-attempt",
+                    "surface-present-never-attempted",
+                    $"挂载后 {noLedgerElapsed}ms 仍无宿主账本与整窗合成尝试（上界 {NeverAttemptedTimeoutMs}ms）："
+                    + "该窗口从未执行过 EnsureFor（或宿主已释放），与「尝试后 4s 无产出」是两个事实",
+                    JudgmentCounts.Of(("sinceMountMs", (int)noLedgerElapsed), ("timeoutMs", NeverAttemptedTimeoutMs))));
+            }
+
+            return PresentAttemptPhase.AttemptExpired;
+        }
+
         if (host._presentModelEpochMs != 0) return PresentAttemptPhase.Attempting;
         if (!form.Visible) return PresentAttemptPhase.NotAttempted;
 
@@ -1841,9 +1889,12 @@ internal sealed class SurfaceRefreshHost
         _lastPhaseSource = source;
         _lastPhaseAbort = abort;
 
-        var phases = string.Join(",", rows.Select(row => row.Status == FramePhaseStatus.Ran
-            ? row.Phase + "=ran:" + Math.Round(row.ElapsedMs, 2)
-            : row.Phase + "=" + row.Status + ":" + (row.DegradeReason ?? "-")));
+        // 九行压成一条：相位=状态:明细（状态小写；ran 的明细是毫秒，其余是受控原因）。
+        var phases = string.Join(",", rows.Select(row =>
+            row.Phase + "=" + row.Status.ToString().ToLowerInvariant() + ":"
+            + (row.Status == FramePhaseStatus.Ran
+                ? Math.Round(row.ElapsedMs, 2).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : row.DegradeReason ?? "-")));
         var overruns = rows.Count(row => row.Over);
 
         SurfaceLogEmission.Emit(
@@ -2073,10 +2124,11 @@ internal sealed class SurfaceRefreshHost
                 // 唯一出口：本行即超时拍的全部事实（waitMs/timeoutMs/dirty/full/streak 同源），
                 // 帧管线侧不再另发一条 abandoned（同一拍同一事实，两个 msgId 会被按 msgId 计数成 2 倍）。
                 var streak = ++_captureTimeoutStreak;
-                FrontEndDrivenLog.Log("surface.capture.marshal_timeout", new
+                FrontEndDrivenLog.Log("surface.capture.marshal_timeout.queue", new
                 {
                     window = _windowId,
-                    waitMs = Math.Round(marshal.WaitMs, 2),
+                    // 纯排队口径（投递 → UI 线程开始执行）。旧键 waitMs 曾含整段往返，同键两种量纲不可比 ⇒ 换键名。
+                    queueMs = Math.Round(marshal.WaitMs, 2),
                     timeoutMs = CaptureMarshalTimeoutMs,
                     dirty,
                     full,
@@ -2147,9 +2199,9 @@ internal sealed class SurfaceRefreshHost
         // 本窗口呈现账一次读齐（不逐字段读静态量：那会把别的窗口算进来，也会读到不同拍的组合）。
         var present = SurfacePresentHost.FactsOf(_form);
 
-        // 语义边界：surface.capture.marshal 只讲「采集与封送」（窗口/方式/增量规模/等待）；
+        // 语义边界：surface.capture.marshal.timing 只讲「采集与封送」（窗口/方式/增量规模/排队-执行-往返三段时间）；
         // 背板来源与陈旧度是另一条语义（背面层），由紧随其后的 surface.backdrop.sample 承载。
-        FrontEndDrivenLog.Log("surface.capture.marshal", new
+        FrontEndDrivenLog.Log("surface.capture.marshal.timing", new
         {
             window = _windowId,
             kind = full ? "full" : "delta",
@@ -2159,10 +2211,11 @@ internal sealed class SurfaceRefreshHost
             // 采集侧卡数：与健康行同源（_tickCapturedCards）；无采集 ⇒ 占位词，不冒充「0 张卡」。
             cards = Measurement(_tickCapturedCards),
             // 量纲分账（同一行三个数不得互相替代）：
-            //   waitMs      = 纯排队（投递 → UI 线程开始执行），未封送 ⇒ 0；
-            //   execMs      = 采集体自身耗时，未封送 ⇒ 0（计时口径与 waitMs 不同源，禁止相减得到对方）；
+            //   queueMs     = 纯排队（投递 → UI 线程开始执行），未封送 ⇒ 0；
+            //   execMs      = 采集体自身耗时，未封送 ⇒ 0（计时口径与 queueMs 不同源，禁止相减得到对方）；
             //   roundTripMs = 整段往返，含投递开销与 TickCount64 的 ~15.6ms 粒度，只作对照。
-            waitMs = marshaled ? Math.Round(captureWaitMs, 2) : 0d,
+            // 键名为什么不是 waitMs：旧键 waitMs 在历史行里是「整段往返」量纲，同名同键会让新旧行静默不可比。
+            queueMs = marshaled ? Math.Round(captureWaitMs, 2) : 0d,
             execMs = marshaled ? Math.Round(captureExecMs, 2) : 0d,
             roundTripMs,
             // 单帧单代（判据 C）：本 Paint 周期绑定的快照代次数；>1 即同屏混代。

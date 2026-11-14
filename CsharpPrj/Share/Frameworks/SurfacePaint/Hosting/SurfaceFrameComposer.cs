@@ -457,15 +457,26 @@ public sealed class SurfaceFrameComposer
             // 页场光态剥离指针成员：页场从不落指针光斑（窗口级 PointerRadiusDips 恒 0 ⇒ 着色器 PointerFalloff 恒 0），
             // 但引擎请求 token 含 P{PointerToken} ⇒ 不剥离则指针每动一次页场缓存必 miss（整窗重渲）。
             // 剥离后像素逐位不变、页场可跨指针移动复用（这是「前置闸不得因页场整体禁用」的前提）。
-            pageField = backend.RenderPageField(
-                gather.Decor, input.Viewport, SurfacePointerComposeSample.WithoutPointer(gather.Light),
-                facts, gather.Budget);
+            // 异常必须落账：后端已不再把异常吞成 null，这里的 catch 是页场失败的**唯一出口**
+            // （否则「页场画崩了」会以「页场没开/不可用」的同一句降级出现在日志里）。
+            var pageReason = string.Empty;
+            try
+            {
+                pageField = backend.RenderPageField(
+                    gather.Decor, input.Viewport, SurfacePointerComposeSample.WithoutPointer(gather.Light),
+                    facts, gather.Budget);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                pageReason = "page-field-exception:" + ex.GetType().Name;
+            }
+
             pageFieldMs = composeClock.Elapsed.TotalMilliseconds - pageStarted;
             if (pageField is null)
             {
                 degradations.Add(SurfaceDegradation.Create(
                     SurfaceReason.PageFieldUnavailable, SurfaceDegradationStage.Compose,
-                    SurfaceDegradationScope.Window));
+                    SurfaceDegradationScope.Window, detail: pageReason));
             }
 
             MergeEngineDegradations(degradations);
@@ -650,6 +661,7 @@ public sealed class SurfaceFrameComposer
 
                         // readback 未就绪的连续证据：只有瞬态原因（frame-not-ready / readback-backlogged）才计数；
                         // 其他失败（端口异常 / 材质缺失 / 设备丢失）既不算证据，也必须把连续计数打断。
+                        // 计数器本身在 SettleCardFace 里做（与批量同源），这里只维护「本帧余下卡」用的 streak。
                         if (rendered && face is not null)
                         {
                             engineNotReadyStreak = 0;
@@ -657,69 +669,30 @@ public sealed class SurfaceFrameComposer
                         else if (SurfaceFramePairing.IsTransient(reason))
                         {
                             engineNotReadyStreak++;
-                            Interlocked.Increment(ref _engineReadbackNotReadyBeats);
                         }
                         else
                         {
                             engineNotReadyStreak = 0;
                         }
 
-                        // 单卡失败只降级该卡：先用 CPU 后端重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-                        // 取消不是失败：保持上一帧/空面，不回落 CPU（04 §4.1 的语义）。
-                        if ((!rendered || face is null)
-                            && backend.Kind != SurfaceBackendKind.Cpu
-                            && !SurfaceFramePairing.IsCancelled(reason))
-                        {
-                            var cpu = _backends[SurfaceBackendKind.Cpu];
-                            // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
-                            // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景。单卡/批量共用同一构造（唯一实现）。
-                            var cpuRequest = CpuFallbackRequest(request, input.Backdrop);
-                            var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
-                            var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
-                            cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
-                            if (cpuRendered && cpuFace is not null)
-                            {
-                                face = cpuFace;
-                                rendered = true;
-                                renderedKind = SurfaceBackendKind.Cpu;
-                                // 回退可能把裁片换成窗口级背景：指纹必须记**实际**用的那份。
-                                usedBackdrop = cpuRequest.Backdrop;
-                                cardFaceFallbacks++;
-                                Interlocked.Increment(ref _fallbackTotal);
-                                // 这里的 reason 不再是只写字段：帧内短路用同一份 reason 走 SurfaceFramePairing.IsTransient
-                                // 做连续判定，并计入 EngineReadbackNotReadyBeats。
-                                // 短路卡没有发生引擎调用，单独标注，避免与「调用过且未就绪」混读。
-                                degradations.Add(SurfaceDegradation.Create(
-                                    SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
-                                    SurfaceDegradationScope.Card, subject: card.Key,
-                                    detail: engineShortCircuited
-                                        ? "in-frame-short-circuit:" + engineNotReadyStreak.ToString(CultureInfo.InvariantCulture)
-                                        : reason));
-                            }
-                            else
-                            {
-                                reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
-                            }
-                        }
+                        // 回退/归因骨架单源（与批量共用）：短路卡没有发生引擎调用，单独标注。
+                        var settled = SettleCardFace(
+                            request, face, rendered, reason, renderedKind, input.Backdrop,
+                            engineShortCircuited
+                                ? "in-frame-short-circuit:" + engineNotReadyStreak.ToString(CultureInfo.InvariantCulture)
+                                : null,
+                            degradations, cardFacts.Glass.Spec, card.Key,
+                            ref cardFaceFallbacks, ref cardsCpuMs, composeClock);
+                        face = settled.Face;
+                        rendered = settled.Rendered;
+                        renderedKind = settled.Kind;
+                        usedBackdrop = settled.UsedBackdrop;
                     }
                     finally
                     {
                         // 后端同步读取裁片（Bitmap → RGBA → shm）后才可释放。
                         lease?.Dispose();
                         MergeEngineDegradations(degradations);
-                    }
-
-                    // CPU 算路的光学缺项入既有帧级账（唯一可见出口；不新增账本）。
-                    RecordCpuOptics(degradations, rendered, renderedKind, cardFacts.Glass.Spec, card.Key);
-
-                    if (!rendered || face is null)
-                    {
-                        degradations.Add(SurfaceDegradation.Create(
-                            SurfaceReason.CardFaceMissing,
-                            renderedKind == SurfaceBackendKind.Cpu
-                                ? SurfaceDegradationStage.Cpu
-                                : SurfaceDegradationStage.Engine,
-                            SurfaceDegradationScope.Card, subject: card.Key, detail: reason));
                     }
 
                     var faceStarted = composeClock.Elapsed.TotalMilliseconds;
@@ -1149,6 +1122,8 @@ public sealed class SurfaceFrameComposer
             QualityProfile = evidence.Quality,
             EngineReady = evidence.EngineReady,
             FaceSources = _lastFaceSources,
+            // 显式标注「本拍是输入等价跳过」，不靠 HasContent=false 反推（阻断帧也是 false）。
+            Disposition = SurfaceFrameDisposition.Unchanged,
         };
         return true;
     }
@@ -1398,58 +1373,16 @@ public sealed class SurfaceFrameComposer
                 var reason = reasons[i] ?? string.Empty;
                 var rendered = face is not null;
                 var renderedKind = backend.Kind;
-                // 批量入口一次提交、逐卡归因：每张卡的一次尝试都算一条「readback 未就绪」证据。
-                // 批量本身没有帧内逐卡短路（卡间无二阶段重试），所以这里只计数、不改控制流。
-                if (!rendered && SurfaceFramePairing.IsTransient(reason))
-                {
-                    Interlocked.Increment(ref _engineReadbackNotReadyBeats);
-                }
-
-                // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-                var usedBackdrop = item.Request.Backdrop;
-                if (!rendered
-                    && backend.Kind != SurfaceBackendKind.Cpu
-                    && !SurfaceFramePairing.IsCancelled(reason))
-                {
-                    var cpu = _backends[SurfaceBackendKind.Cpu];
-                    var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
-                    var cpuRequest = CpuFallbackRequest(item.Request, windowBackdrop);
-                    var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
-                    // CPU 回退耗时与单卡分支同口径累加：批量帧的返工成本必须能直接读出。
-                    cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
-                    if (cpuRendered && cpuFace is not null)
-                    {
-                        face = cpuFace;
-                        rendered = true;
-                        renderedKind = SurfaceBackendKind.Cpu;
-                        usedBackdrop = cpuRequest.Backdrop;
-                        cardFaceFallbacks++;
-                        Interlocked.Increment(ref _fallbackTotal);
-                        degradations.Add(SurfaceDegradation.Create(
-                            SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
-                            SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
-                    }
-                    else
-                    {
-                        reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
-                    }
-                }
-
-                // CPU 算路的光学缺项入既有帧级账（唯一可见出口；不新增账本）。
-                RecordCpuOptics(
-                    degradations, rendered, renderedKind,
-                    item.Request.Facts?.Glass.Spec, item.Card.Key);
-
-                if (!rendered || face is null)
-                {
-                    // 必须能定位到「第几张卡、什么原因」。
-                    degradations.Add(SurfaceDegradation.Create(
-                        SurfaceReason.CardFaceMissing,
-                        renderedKind == SurfaceBackendKind.Cpu
-                            ? SurfaceDegradationStage.Cpu
-                            : SurfaceDegradationStage.Engine,
-                        SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
-                }
+                // 归因骨架单源（与单卡共用）：批量没有帧内逐卡短路，故 fallbackDetail 恒为空。
+                // 瞬态计数、CPU 回退、光学缺项、空面记账都在 SettleCardFace 里，两条路径不再各写一份。
+                var settled = SettleCardFace(
+                    item.Request, face, rendered, reason, renderedKind, windowBackdrop, null,
+                    degradations, item.Request.Facts?.Glass.Spec ?? glass, item.Card.Key,
+                    ref cardFaceFallbacks, ref cardsCpuMs, composeClock);
+                face = settled.Face;
+                rendered = settled.Rendered;
+                renderedKind = settled.Kind;
+                var usedBackdrop = settled.UsedBackdrop;
 
                 faces[item.Card.Key] = BuildCardFace(
                     item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind, viewport,
@@ -1488,6 +1421,90 @@ public sealed class SurfaceFrameComposer
         var engine = EngineSurfaceBridge.TakeDegradations();
         if (engine.Count == 0) return;
         foreach (var item in engine) target.Add(item);
+    }
+
+    /// <summary>一次「主后端结果 → CPU 回退 → 归因记账」的结算（单卡与批量共用同一形态）。</summary>
+    /// <param name="Face">最终可用的卡面（失败 ⇒ null）。</param>
+    /// <param name="Rendered">最终是否有像素。</param>
+    /// <param name="Kind">最终出像素的后端。</param>
+    /// <param name="UsedBackdrop">最终实际参与绘制的背景（回退可能换成窗口级）。</param>
+    private readonly record struct CardSettlement(
+        Bitmap? Face, bool Rendered, SurfaceBackendKind Kind, SurfaceTextureFrame? UsedBackdrop);
+
+    /// <summary>
+    /// 单卡与批量共用的**唯一归因骨架**：瞬态计数 → CPU 回退（回退账 + 回退耗时）→ 光学缺项 → 空面记账。
+    /// <para>此前两条分支各写一份同骨架代码，单卡有「帧内短路」、批量没有，口径靠人肉同步（越改越散）。
+    /// 现在两处只保留真正不同的输入：<paramref name="fallbackDetail"/>（短路卡标注）与调用方的连续计数更新。</para>
+    /// </summary>
+    /// <param name="request">主后端请求（回退时按它构造 CPU 请求）。</param>
+    /// <param name="face">主后端产出的卡面（失败 ⇒ null）。</param>
+    /// <param name="rendered">主后端是否成功。</param>
+    /// <param name="reason">主后端原因码。</param>
+    /// <param name="kind">主后端类型（Cpu ⇒ 不再回退）。</param>
+    /// <param name="windowBackdrop">窗口级背景（分层视图等不可采样载荷的回退口径）。</param>
+    /// <param name="fallbackDetail">回退降级的 detail 覆盖（null ⇒ 用主后端 reason）。</param>
+    /// <param name="degradations">本帧降级账。</param>
+    /// <param name="glassSpec">本卡玻璃规格（光学缺项判据）。</param>
+    /// <param name="cardKey">卡主体键。</param>
+    /// <param name="cardFaceFallbacks">CPU 回退卡数（累加）。</param>
+    /// <param name="cardsCpuMs">CPU 回退耗时（累加）。</param>
+    /// <param name="composeClock">合成分段计时。</param>
+    private CardSettlement SettleCardFace(
+        SurfaceBackendRequest request, Bitmap? face, bool rendered, string reason,
+        SurfaceBackendKind kind, SurfaceTextureFrame? windowBackdrop, string? fallbackDetail,
+        List<SurfaceDegradation> degradations, SurfaceGlassSpec? glassSpec, string cardKey,
+        ref int cardFaceFallbacks, ref double cardsCpuMs, Stopwatch composeClock)
+    {
+        var transient = (!rendered || face is null) && SurfaceFramePairing.IsTransient(reason);
+        if (transient) Interlocked.Increment(ref _engineReadbackNotReadyBeats);
+
+        var usedBackdrop = request.Backdrop;
+        // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
+        // 取消不是失败：保持上一帧/空面，不回落 CPU（04 §4.1 的语义）。
+        if ((!rendered || face is null)
+            && kind != SurfaceBackendKind.Cpu
+            && !SurfaceFramePairing.IsCancelled(reason))
+        {
+            var cpu = _backends[SurfaceBackendKind.Cpu];
+            // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
+            // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景。单卡/批量共用同一构造（唯一实现）。
+            var cpuRequest = CpuFallbackRequest(request, windowBackdrop);
+            var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
+            var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
+            cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
+            if (cpuRendered && cpuFace is not null)
+            {
+                face = cpuFace;
+                rendered = true;
+                kind = SurfaceBackendKind.Cpu;
+                // 回退可能把裁片换成窗口级背景：指纹必须记**实际**用的那份。
+                usedBackdrop = cpuRequest.Backdrop;
+                cardFaceFallbacks++;
+                Interlocked.Increment(ref _fallbackTotal);
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
+                    SurfaceDegradationScope.Card, subject: cardKey,
+                    detail: fallbackDetail ?? reason));
+            }
+            else
+            {
+                reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
+            }
+        }
+
+        // CPU 算路的光学缺项入既有帧级账（唯一可见出口；不新增账本）。
+        RecordCpuOptics(degradations, rendered, kind, glassSpec, cardKey);
+
+        if (!rendered || face is null)
+        {
+            // 必须能定位到「哪张卡、什么原因」。
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.CardFaceMissing,
+                kind == SurfaceBackendKind.Cpu ? SurfaceDegradationStage.Cpu : SurfaceDegradationStage.Engine,
+                SurfaceDegradationScope.Card, subject: cardKey, detail: reason));
+        }
+
+        return new CardSettlement(face, rendered, kind, usedBackdrop);
     }
 
     /// <summary>

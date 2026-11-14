@@ -74,6 +74,26 @@ public static partial class EngineSurfaceBridge
 
     private static long _loggedFrameSectionFallbacks;
 
+    /// <summary>最近一批的形状（单帧最大字节 / 卡数 / 池需求）：供低频汇总报需求与硬顶。</summary>
+    private static long _lastBatchFrameBytes;
+    private static long _lastBatchCards;
+    private static long _lastPoolDemandBytes;
+
+    /// <summary>回落成因 1：**池容量拒绝**（预算装不下，failure 为空）。修法是扩池或降卡数。</summary>
+    private static long _frameSectionPoolRejections;
+
+    /// <summary>回落成因 2：**建段失败**（failure 非空：系统资源/权限等）。修法是查创建错误，不是扩池。</summary>
+    private static long _frameSectionCreateFailures;
+
+    private static long _loggedFrameSectionPoolRejections;
+    private static long _loggedFrameSectionCreateFailures;
+
+    /// <summary>池容量拒绝的累计卡数（与 <see cref="FrameSectionFallbacks"/> 分开，两者修法相反）。</summary>
+    public static long FrameSectionPoolRejections => Interlocked.Read(ref _frameSectionPoolRejections);
+
+    /// <summary>建段失败的累计卡数（非容量问题）。</summary>
+    public static long FrameSectionCreateFailures => Interlocked.Read(ref _frameSectionCreateFailures);
+
     /// <summary>累计回落卡数（诊断/验收：稳态期望 0；4K/更多卡时可见）。</summary>
     public static long FrameSectionFallbacks => Interlocked.Read(ref _frameSectionFallbacks);
 
@@ -191,7 +211,7 @@ public static partial class EngineSurfaceBridge
     /// </summary>
     private static readonly SharedSectionPool<(int W, int H, int Slot)> _frameSections = new(
         () => SurfaceFrameContract.FrameShmPrefix + "out_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
-        FrameWorkSet.RetainedEntriesByCards(MaxBatchCards), FrameWorkSet.PoolBudgetBytes);
+        FrameWorkSet.RetainedEntriesByCards(MaxBatchCards), FrameWorkSet.PoolHardCeilingBytes);
 
     private static int ChunkLength(
         IReadOnlyList<EngineSurfaceRequest> requests, int start, int count, string[] reasons, out bool oversized)
@@ -230,10 +250,27 @@ public static partial class EngineSurfaceBridge
         var itemTotal = 0;
         var volumeTotal = 0;
         var sectionFallbacks = 0;
+        var sectionPoolRejections = 0;
+        var sectionCreateFailures = 0;
+        var maxFrameBytes = 0L;
         for (var i = 0; i < count; i++)
         {
             itemTotal += requests[start + i].Items?.Count ?? 0;
             volumeTotal += requests[start + i].Volumes?.Count ?? 0;
+            maxFrameBytes = Math.Max(maxFrameBytes, FrameWorkSet.FrameBytes(
+                requests[start + i].Width, requests[start + i].Height, SurfaceFrameContract.HeaderSize));
+        }
+
+        // 生效预算 = min(形状需求, 硬顶)。需求本身不能当上限：那样池永远不拒、回落计数恒 0。
+        // 4K 15 卡：min(474.6, 935.75) = 474.6 ⇒ 全部走池、每帧 0 次 CreateNew；
+        // 4K 32 卡：需求 1012.5 > 935.75 ⇒ 硬顶生效（装 29 段），约 3 卡回落并计数。
+        if (count > 0)
+        {
+            var demand = FrameWorkSet.PoolDemandBytes(count, maxFrameBytes);
+            _frameSections.ByteBudget = Math.Min(demand, FrameWorkSet.PoolHardCeilingBytes);
+            Volatile.Write(ref _lastPoolDemandBytes, demand);
+            Volatile.Write(ref _lastBatchFrameBytes, maxFrameBytes);
+            Volatile.Write(ref _lastBatchCards, count);
         }
 
         var frameSequence = NextFrameSequence();
@@ -277,8 +314,10 @@ public static partial class EngineSurfaceBridge
 
                 // 输出帧段：按 (w,h,批内槽位) 预建；建不出来就让引擎自建（退回单卡语义）。
                 frameSections[i] = AcquireFrameSection(
-                    request.Width, request.Height, i, out var outputShm, out var sectionOverCapacity);
-                if (sectionOverCapacity) sectionFallbacks++;
+                    request.Width, request.Height, i, out var outputShm,
+                    out var sectionOverCapacity, out var sectionCreateFailed);
+                if (sectionOverCapacity) { sectionFallbacks++; sectionPoolRejections++; }
+                if (sectionCreateFailed) { sectionFallbacks++; sectionCreateFailures++; }
 
                 // 体积带：逐卡一条，回指整批共用的帧序号；写不出来就让该卡显式降级（available:false）。
                 var volumeCount = request.Volumes?.Count ?? 0;
@@ -354,6 +393,8 @@ public static partial class EngineSurfaceBridge
                 Interlocked.Add(ref _frameSectionFallbacks, sectionFallbacks);
                 Volatile.Write(ref _lastFrameSectionFallbacks, sectionFallbacks);
             }
+            if (sectionPoolRejections > 0) Interlocked.Add(ref _frameSectionPoolRejections, sectionPoolRejections);
+            if (sectionCreateFailures > 0) Interlocked.Add(ref _frameSectionCreateFailures, sectionCreateFailures);
 
             string? response;
             try
@@ -527,10 +568,11 @@ public static partial class EngineSurfaceBridge
     }
 
     private static SharedSection? AcquireFrameSection(
-        int width, int height, int slot, out string name, out bool overCapacity)
+        int width, int height, int slot, out string name, out bool overCapacity, out bool createFailed)
     {
         name = string.Empty;
         overCapacity = false;
+        createFailed = false;
         if (!SurfaceFrameContract.IsValidDimension(width) || !SurfaceFrameContract.IsValidDimension(height))
         {
             return null;
@@ -549,7 +591,9 @@ public static partial class EngineSurfaceBridge
         var created = _frameSections.TryCreateLeased(length, out var failure);
         if (created is null)
         {
+            // 成因必须分开记账：容量拒绝（failure 空）该扩池/降卡数；建段失败（failure 非空）该查创建错误。
             overCapacity = string.IsNullOrEmpty(failure);
+            createFailed = !overCapacity;
             return null;
         }
 
@@ -703,6 +747,8 @@ public static partial class EngineSurfaceBridge
         var pairPending = Interlocked.Read(ref _pairPending);
         var pairDuplicates = Interlocked.Read(ref _pairDuplicates);
         var sectionFallbacks = Interlocked.Read(ref _frameSectionFallbacks);
+        var sectionPoolRejections = Interlocked.Read(ref _frameSectionPoolRejections);
+        var sectionCreateFailures = Interlocked.Read(ref _frameSectionCreateFailures);
 
         SurfaceCompatLog.Log("engine.batch", new
         {
@@ -721,7 +767,19 @@ public static partial class EngineSurfaceBridge
             // 池预算溢出（可见降级）：本秒累计 + 最近一帧回落卡数；稳态两者都应为 0。
             sectionFallbacks = sectionFallbacks - Interlocked.Exchange(ref _loggedFrameSectionFallbacks, sectionFallbacks),
             lastSectionFallbacks = Volatile.Read(ref _lastFrameSectionFallbacks),
-            namedCeilingMiB = FrameWorkSet.TotalNamedCeilingBytes / (1024 * 1024),
+            // 回落按成因拆开：池容量拒绝 vs 建段失败（修法相反，不能混在 sectionFallbacks 里）。
+            sectionPoolRejections = sectionPoolRejections - Interlocked.Exchange(ref _loggedFrameSectionPoolRejections, sectionPoolRejections),
+            sectionCreateFailures = sectionCreateFailures - Interlocked.Exchange(ref _loggedFrameSectionCreateFailures, sectionCreateFailures),
+            // 需求 vs 硬顶 vs 实际占用：4K 15 卡应读到 demand≈474.6、budget≈474.6、used≈474.6；
+            // 4K 32 卡应读到 demand≈1012.5、budget≈935.75，且 sectionPoolRejections 增长。
+            poolDemandMiB = Volatile.Read(ref _lastPoolDemandBytes) / (1024 * 1024),
+            poolBudgetMiB = Math.Min(
+                Volatile.Read(ref _lastPoolDemandBytes), FrameWorkSet.PoolHardCeilingBytes) / (1024 * 1024),
+            poolHardCeilingMiB = FrameWorkSet.PoolHardCeilingBytes / (1024 * 1024),
+            poolUsedMiB = _frameSections.ResidentBytes / (1024 * 1024),
+            namedDemandMiB = FrameWorkSet.NamedDemandBytes(
+                Volatile.Read(ref _lastBatchFrameBytes), (int)Volatile.Read(ref _lastBatchCards)) / (1024 * 1024),
+            namedHardCeilingMiB = FrameWorkSet.NamedHardCeilingBytes / (1024 * 1024),
         });
     }
 }

@@ -55,19 +55,20 @@ public sealed class SharedSectionPool<TKey>
     private readonly Dictionary<TKey, SharedSection> _sections = new();
     private readonly Func<string> _newName;
     private readonly int _capacity;
-    private readonly long _byteBudget;
+    /// <summary>常驻字节上界；<c>null</c> = 不按字节限制，<c>0</c> = 零预算（任何段都建不出来）。</summary>
+    private long? _byteBudget;
     private long _residentBytes;
     private long _created;
     private long _reused;
 
     /// <param name="newName">段名工厂（前缀 + 进程 + 序号由调用方决定，保证与本进程一次性段不撞名）。</param>
     /// <param name="capacity">常驻条数上界。</param>
-    /// <param name="byteBudget">常驻字节上界；<c>0</c> = 不按字节限制。</param>
-    public SharedSectionPool(Func<string> newName, int capacity, long byteBudget = 0)
+    /// <param name="byteBudget">常驻字节上界；<c>null</c> = 不按字节限制，<c>0</c> = 零预算。</param>
+    public SharedSectionPool(Func<string> newName, int capacity, long? byteBudget = null)
     {
         _newName = newName ?? throw new ArgumentNullException(nameof(newName));
         if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity), "段池容量必须为正");
-        if (byteBudget < 0) throw new ArgumentOutOfRangeException(nameof(byteBudget), "字节预算不能为负");
+        if (byteBudget is < 0) throw new ArgumentOutOfRangeException(nameof(byteBudget), "字节预算不能为负");
         _capacity = capacity;
         _byteBudget = byteBudget;
     }
@@ -79,6 +80,17 @@ public sealed class SharedSectionPool<TKey>
         {
             lock (_gate) return _sections.Count;
         }
+    }
+
+    /// <summary>
+    /// 常驻字节上界：<c>null</c> = 不按字节限制，<c>0</c> = 零预算。
+    /// <para>0 与 null 是两件事（0 不是「不限」）：调用方按 min(形状需求, 硬顶) 设置具体值；
+    /// 形状需求本身不能当上限，否则判据永远不触发。</para>
+    /// </summary>
+    public long? ByteBudget
+    {
+        get { lock (_gate) return _byteBudget; }
+        set { lock (_gate) _byteBudget = value is < 0 ? 0 : value; }
     }
 
     /// <summary>常驻字节总量（含占用中的段）。</summary>
@@ -123,13 +135,13 @@ public sealed class SharedSectionPool<TKey>
     {
         lock (_gate)
         {
-            if (_byteBudget > 0)
+            if (_byteBudget is { } byteBudget)
             {
-                while (_residentBytes + length > _byteBudget && TryEvictLocked())
+                while (_residentBytes + length > byteBudget && TryEvictLocked())
                 {
                 }
 
-                if (_residentBytes + length > _byteBudget)
+                if (_residentBytes + length > byteBudget)
                 {
                     failure = string.Empty;
                     return null;
@@ -253,7 +265,7 @@ public sealed class SharedSectionPool<TKey>
         return false;
     }
 
-    private bool OverBudgetLocked() => _byteBudget > 0 && _residentBytes > _byteBudget;
+    private bool OverBudgetLocked() => _byteBudget is { } byteBudget && _residentBytes > byteBudget;
 
     private SharedSection? CreateLocked(int length, out string failure)
     {

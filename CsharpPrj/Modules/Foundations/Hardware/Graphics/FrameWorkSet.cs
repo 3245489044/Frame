@@ -8,34 +8,39 @@ namespace Modules.Hardware.Graphics;
 ///
 /// <para><b>三个数分列（2560×1440 RGBA8 单段 = 14.0625 MiB）</b></para>
 /// <list type="bullet">
-/// <item><b>池上限</b> <see cref="PoolBudgetBytes"/> = 225 MiB = 16 段。依据：生产形状「15 卡 @2560×1440」
-/// 一整帧工作集 15×14.0625 = 210.9375 MiB，向上取整到 16 段。稳态下 15 段全部命中池，不再逐卡 CreateNew。</item>
+/// <item><b>池的需求按形状算，上限与形状无关</b>：需求 <see cref="PoolDemandBytes"/> = 单帧字节 × 卡数
+/// （1440p 15 卡 = 210.9 MiB；4K 15 卡 = 474.6 MiB）；生效预算 = min(需求, <see cref="PoolHardCeilingBytes"/>)。
+/// 需求本身不能当上限，否则池永远不拒、回落计数恒 0；硬顶 1 GiB 才允许触发回落。</item>
 /// <item><b>保留上限</b> = 两个上界取 min：陈旧度 <see cref="RetainedFramesByStaleness"/> = 4 拍
 /// （新鲜度约束，小窗口不会读到更旧的帧），字节 <see cref="RetentionBudgetBytes"/> = 56.25 MiB
-/// （内存约束；4K 单帧 31.64 MiB ⇒ 只剩 1 拍）。有效深度由 <see cref="EffectiveRetentionDepth"/> 给出并进心跳。</item>
-/// <item><b>总命名段上限</b> <see cref="TotalNamedCeilingBytes"/> = 288 MiB = 池 225 + 保留 56.25，向上取整。</item>
+/// （内存约束；4K 单帧 31.64 MiB ⇒ 有效深度 1 拍，只影响单卡路径的回读深度，不影响批量池的出图路径）。
+/// 有效深度由 <see cref="EffectiveRetentionDepth"/> 给出并进心跳。</item>
+/// <item><b>总命名段</b>：需求 <see cref="NamedDemandBytes"/> = 单帧字节 × 卡数 + 单帧字节 × 有效保留深度；
+/// 硬顶 <see cref="NamedHardCeilingBytes"/> = 1 GiB（与形状无关）。旧 288 MiB 是「225 + 56.25」按 1440p 定的，
+/// 只能当 1440p 的算例，不能当全局硬上限。</item>
 /// </list>
 ///
-/// <para><b>288 MiB 是池/保留的上限，不是进程内存上限</b>（旧注释若把它当内存上限读就错了）。
-/// 预算不足时该卡回落到引擎自建段出图——自建段仍占内存，只是不占池。真实峰值公式：</para>
+/// <para><b>上限是命名段的工作集口径，不是进程内存上限</b>。预算不足时该卡回落到引擎自建段出图——
+/// 自建段仍占内存，只是不占池。真实峰值公式：</para>
 /// <code>
 /// 真实峰值 ≈ 池上限 + 保留上限 + 回落卡数 × 单帧字节 + 背景预算(32 MiB) + 小段(items/体积)
 /// </code>
-/// <para>最坏情况（4K 3840×2160，单段 31.640625 MiB，15 卡）：池只装得下 7 段 ⇒ 8 卡回落，
-/// 8×31.64 = 253.1 MiB 同帧共存（帧在批末统一被读，不能在卡间回收）：
-/// 225 + 56.25 + 253.1 + 32 ≈ <b>566.4 MiB</b> 命名段。托管瞬态另计（桥逐卡 new byte[] 15×31.64 ≈ 474.6 MiB），
-/// 这一项本轮不动。稳态（1440p 15 卡）则是 210.9 + 0 + 32 ≈ 243 MiB。</para>
+/// <para>1440p 15 卡：210.9 + 56.25 + 0 + 32 ≈ 299 MiB。4K 15 卡：474.6 + 33.2 + 0 + 32 ≈ 540 MiB
+/// （min(需求 474.6, 池硬顶 935.75) = 需求，回落为 0）。4K 32 卡：需求 1012.5 &gt; 池硬顶 935.75 ⇒
+/// 池装 29 段、约 3 卡回落（这是硬顶真正生效的场景）。托管瞬态另计（桥逐卡 new byte[] 15×31.64 ≈ 474.6 MiB），本轮不动。</para>
 ///
-/// <para><b>上限是可调声明，不随场景漂移</b>：卡数与尺寸**不参与**上限计算；换机器/换生产形状时只改
-/// <see cref="PoolBudgetBytes"/> 一处，并同步注释里的依据（当前 = 15 卡@1440p 一整帧工作集取整 16 段）。</para>
+/// <para><b>预算是 min(形状需求, 硬顶)</b>：批开始时桥把 <c>min(<see cref="PoolDemandBytes"/>,
+/// <see cref="PoolHardCeilingBytes"/>)</c> 设置到池上。只有硬顶能触发回落（该卡自建段、计入
+/// <c>sectionPoolRejections</c>），不静默、不抛异常中断出帧；需求本身不会拒，所以它不能当上限。</para>
 ///
 /// <para><b>溢出是可见降级，不是静默截断</b>：池因预算拒绝租段时，该卡按既有路径自建段出图，
 /// 由调用方按帧聚合成一条 <c>frame-section-over-capacity</c>（带本帧回落卡数），不逐卡刷日志。</para>
 ///
-/// <para><b>保留代数的边界（已知取舍，非缺陷）</b>：4K 下单帧 31.64 MiB，保留上限 56.25 MiB 只兜得住 1 代
-/// （1440p 是 4 代）。单卡路径（无调用方预建 OutputShm）在 4K 下若前端漏读一拍，被保留的那一代可能在下次读取前
-/// 被淘汰；表现为该卡本拍「段不存在」⇒ 报未就绪并在下一拍重画，**不会读到旧段/别人的像素**。
-/// 批量路径始终由调用方预建段，不经过保留表。若将来 4K 单卡路径的漏读重画成为常态，应提高本上限并重算总上限，
+/// <para><b>保留代数只约束单卡路径的回读深度</b>：4K 下单帧 31.64 MiB，保留上限 56.25 MiB 只兜得住 1 代
+/// （1440p 是 4 代）。它限制的是「前端最多能回溯几拍」，不是「段要新建几次」——批量路径的段由池按
+/// 形状推导预算常驻复用（4K 15 卡 15 段全部命中，不逐帧重建）；自建段只在池拒绝时出现，已计入
+/// <c>sectionPoolRejections</c>，并由宿主 <c>selfBuiltFrames</c> 报出每帧真实建段次数。
+/// 若 4K 单卡路径的漏读重画成为常态，应提高本上限并重算 <see cref="TotalNamedCeiling"/>，
 /// 而不是把 1 代悄悄当成 4 代。</para>
 /// </summary>
 public static class FrameWorkSet
@@ -43,14 +48,38 @@ public static class FrameWorkSet
     /// <summary>每像素字节数（RGBA8；不反向依赖 UI 层）。</summary>
     public const int BytesPerPixel = 4;
 
-    /// <summary>池上限：225 MiB = 16 段 @2560×1440（依据见类型注释）。换生产形状时只改这里。</summary>
-    public const long PoolBudgetBytes = 225L * 1024 * 1024;
+    /// <summary>
+    /// 池的**形状需求**（不是上限）：单帧字节 × 批内卡数（1440p 15 卡 = 210.9 MiB；4K 15 卡 = 474.6 MiB）。
+    /// <para>需求由形状算出来，**不能当上限用**——那样池永远不会拒，<c>sectionPoolRejections</c> 成为恒 0 的
+    /// 构造性事实。真正生效的是 <c>min(需求, <see cref="PoolHardCeilingBytes"/>）</c>。</para>
+    /// </summary>
+    public static long PoolDemandBytes(int cards, long frameBytes)
+        => Math.Max(0, frameBytes) * Math.Max(1, cards);
 
     /// <summary>发布段保留上限：56.25 MiB = 4 段 @2560×1440（沿用现有 EntryLimit=4 的可观测容量）。</summary>
     public const long RetentionBudgetBytes = 56L * 1024 * 1024 + 256L * 1024;
 
-    /// <summary>池 + 保留的总命名段上限：288 MiB（向上取整；不含回落自建段与背景预算）。</summary>
-    public const long TotalNamedCeilingBytes = 288L * 1024 * 1024;
+    /// <summary>背景（模糊/纹理）预算：32 MiB（原注释口径，未变）。</summary>
+    public const long BackdropBudgetBytes = 32L * 1024 * 1024;
+
+    /// <summary>
+    /// **与形状无关的命名段总硬顶：1 GiB。**
+    /// <para>依据：单批卡数上限 32（<c>SurfaceFrameContract.MaxBatchCards</c>）× 4K 单帧 31.64 MiB ≈ 1012.5 MiB，
+    /// 即「最大批 × 最大单边」的几何上界，向上取整到 1 GiB；约为 4 GiB 显存/共享段的 25%，
+    /// 也是 64 位进程页文件可承受的常驻工作集。它才是允许触发回落的那条线。</para>
+    /// </summary>
+    public const long NamedHardCeilingBytes = 1L * 1024 * 1024 * 1024;
+
+    /// <summary>池的硬顶 = 总硬顶 − 保留预算 − 背景预算 = 1024 − 56.25 − 32 = 935.75 MiB。</summary>
+    public const long PoolHardCeilingBytes = NamedHardCeilingBytes - RetentionBudgetBytes - BackdropBudgetBytes;
+
+    /// <summary>
+    /// 命名段的**形状需求** = 单帧字节 × 卡数 + 单帧字节 × 有效保留深度（4K 15 卡 ≈ 507.8 MiB）。
+    /// <para>需求超过 <see cref="NamedHardCeilingBytes"/> 时按降级处理（回落 + 计数），不静默放行。</para>
+    /// </summary>
+    public static long NamedDemandBytes(long frameBytes, int cards)
+        => PoolDemandBytes(cards, frameBytes)
+           + Math.Max(0, frameBytes) * EffectiveRetentionDepth(frameBytes);
 
     /// <summary>单段字节数（像素 + 头；头大小由调用方给出，缺省 0 表示只算像素）。</summary>
     public static long FrameBytes(int width, int height, int headerBytes = 0)
@@ -71,7 +100,7 @@ public static class FrameWorkSet
     /// （<c>ParseBatchResponse</c> 逐卡把段读成数组后才 <c>Return</c>），所以「上一拍的段还在被读」不会与下一拍租用重叠。
     /// 若将来把像素读取移出桥调用（跨拍异步交付），这条前提失效，必须重新引入第二代并改这里。</para>
     /// <para>与 <see cref="RetainedFramesByStaleness"/> 是两个不同的量：这里数「一帧有多少段要同时驻留」，
-    /// 那里数「一条泳道能回溯几拍」。字节仍由 <see cref="PoolBudgetBytes"/> 封顶（取小者生效）。</para>
+    /// 那里数「一条泳道能回溯几拍」。字节由 min(形状需求, <see cref="PoolHardCeilingBytes"/>) 封顶。</para>
     /// </summary>
     public static int RetainedEntriesByCards(int cards) => Math.Max(1, cards);
 

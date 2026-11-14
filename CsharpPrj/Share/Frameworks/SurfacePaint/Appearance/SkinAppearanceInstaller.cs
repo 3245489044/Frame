@@ -189,8 +189,16 @@ public static class SkinAppearanceInstaller
         // 一次整份快照发布，代次只 +1；「哪些字段必须一起换」由类型固定，不再靠调用方纪律。
         // 绘制容器目录必须发布：只发属性通道会让 owner-draw 查找恒 miss（catalogEntries=0 直到别的插件写入）。
         // 载荷先构造后发布：构造期抛异常 ⇒ 目录与底色保持上一次装配结果，不产生半发布状态。
+        // 属性通道磨砂（声明单源）：只读本档 values.property_frost；缺省/未知 ⇒ 关（零回归）。
+        var propertyFrost = program.Profiles.TryGetValue(profile, out var profileDeclaration)
+                            && profileDeclaration.Values is { } profileValues
+                            && profileValues.TryGetValue("property_frost", out var frostText)
+                            && (string.Equals(frostText, "on", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(frostText, "true", StringComparison.OrdinalIgnoreCase)
+                                || frostText == "1");
         var publication = new SurfaceMaterialPublication(
-            byKey, byKeyProperty, familyDraw, familyProperty, global, globalProperty, pageBackground);
+            byKey, byKeyProperty, familyDraw, familyProperty, global, globalProperty, pageBackground,
+            propertyFrost);
         SurfaceMaterialCatalog.Publish(publication);
         // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
         var enabled = SkinMaterialCatalog.HasPublishedSurfaces;

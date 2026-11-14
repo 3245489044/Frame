@@ -157,9 +157,10 @@ public static class SurfaceControlFamilyRegistry
         foreach (var key in new[] { "button", "checkbox" })
         {
             // C1：自绘外壳族（只画背景/边框，内容仍由原生控件绘制；不接管编辑区/弹出列表）。
+            // 真玻璃叶子：像素面 = 帧计划的 card face（背景图由宿主贴到控件，原生文字仍由控件绘制）。
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.CustomPaint, SurfaceSlotNames.ControlFace, true,
-                SurfaceBackdropMode.None, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
+                key, SurfaceStrategy.CustomPaint, SurfaceSlotNames.ControlSurface, true,
+                SurfaceBackdropMode.Host, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.AccentTint, SurfaceContentKind.Glyph, SurfaceFallbackStep.L2SolidFace);
         }

@@ -4,8 +4,11 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.FramePlan;
+using Share.SurfacePaint.FramePlan.Rasterizers.Gdi;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
@@ -111,20 +114,52 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                 request.Backdrop, geometry, cardViewport,
                 SurfaceFaceGeometry.ComputeBlurMarginPx(
                     material, request.Viewport.Scale, request.Facts?.Glass.Spec.BlurSigma), out backdropCrop);
+            // 模糊落笔只取裁片中心内区（与 legacy BackdropInnerSource 同一口径）；裁片外圈只作卷积余量。
+            RectangleF? backdropSource = null;
+            if (backdrop is not null)
+            {
+                var inner = SurfaceFaceGeometry.BackdropInnerSource(backdrop.Size, geometry.CardPx);
+                backdropSource = new RectangleF(inner.X, inner.Y, inner.Width, inner.Height);
+            }
+            else if (request.Backdrop is { Available: true, Content: Image windowImage }
+                     && windowImage.Width > 0 && windowImage.Height > 0)
+            {
+                // 裁片失败（越界/无交集）但窗口级来源可用：直接以窗口图为源，按源矩形取样。
+                var requested = SurfaceFaceGeometry.BackdropRequestPixels(geometry, windowImage.Size, request.Backdrop);
+                var clipped = Rectangle.Intersect(requested, new Rectangle(Point.Empty, windowImage.Size));
+                if (clipped.Width > 0 && clipped.Height > 0)
+                {
+                    backdrop = windowImage;
+                    backdropSource = new RectangleF(clipped.X, clipped.Y, clipped.Width, clipped.Height);
+                }
+            }
+
             var lightContext = new SurfaceFrameLightContext(request.Light, request.Facts, 0);
             var plan = request.Decor.Plan;
 
-            // 无引擎（engine-not-started）时玻璃由本后端兑现：逐项真值读兑现表的 cpu 行，
-            // 本后端不再自行判「哪项兑现不了」（那是同一事实的第二份判定）。
-            var glassSpec = request.Facts?.Glass.Spec;
-            var glass = glassSpec?.ForDelivery(SurfaceGlassCompute.Cpu);
-
-            // Base + Dynamic（含 specular 高光）。
-            // 绘制报告不在此保存（本后端没有报告读点）：缺项事实的唯一可见出口是合成侧的帧级降级账
-            // 与槽级缺口账本（<see cref="RecordSlotGap"/>）。
-            SurfacePaintEngine.Paint(
-                graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All,
-                glass: glass);
+            // F3-2：材质绘制由帧计划执行器兑现（「画什么」的唯一计算点 = L2 计划）。
+            // CPU 能力自报：能采样背板 ⇔ **来源可采样**（与计划 BackdropKey 同一事实）；
+            // 不再用「裁片是否建成」判能力——裁片失败但窗口图可用时仍应保留 Blur。
+            var capability = SurfaceOpCapability.Of(backdrop is not null, supportsOwnerDraw: true);
+            var framePlan = SurfaceFramePlanner.Build(
+                SurfaceFramePlanRequestFactory.FromCard(request, capability));
+            if (framePlan.Faces.Count > 0)
+            {
+                var raster = new GdiFrameRasterizer().Rasterize(
+                    new GdiFrameTarget(graphics, bounds, backdrop, request.Viewport.Scale)
+                    {
+                        SourceRect = backdropSource,
+                    },
+                    framePlan.Faces[0]);
+                // 一步都没落笔却有丢弃 ⇒ 显式失败（禁把「执行器兑现不了」当成功）；有落笔时的丢弃由计划问题面承接。
+                if (raster.PaintedSteps == 0 && raster.DroppedSteps > 0)
+                {
+                    reason = SurfaceReasonCode.CpuRenderFailed(
+                        "plan-op-unmapped:" + (raster.Issues.Count > 0 ? raster.Issues[0] : "unknown"));
+                    bitmap.Dispose();
+                    return false;
+                }
+            }
 
             // 「解析到了但不合规」必须可见（先画完再入账，避免入账顺序影响绘制）。
             if (binding.Gap is not null)

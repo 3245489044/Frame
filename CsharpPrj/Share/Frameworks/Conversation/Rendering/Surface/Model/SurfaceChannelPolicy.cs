@@ -28,8 +28,10 @@ public static class SurfaceChannelPolicy
     public static SurfaceChannelKind ChannelOf(SurfaceControlFamilySpec? family)
         => family?.Strategy switch
         {
-            SurfaceStrategy.OwnerDrawContainer or SurfaceStrategy.InheritParent => SurfaceChannelKind.OwnerDraw,
-            SurfaceStrategy.PropertyFace or SurfaceStrategy.CustomPaint => SurfaceChannelKind.Property,
+            // CustomPaint = 原生控件的外壳由宿主自绘（有独立绘制面与会话），不是属性投影。
+            SurfaceStrategy.OwnerDrawContainer or SurfaceStrategy.InheritParent or SurfaceStrategy.CustomPaint
+                => SurfaceChannelKind.OwnerDraw,
+            SurfaceStrategy.PropertyFace => SurfaceChannelKind.Property,
             _ => SurfaceChannelKind.Unsupported,
         };
 }

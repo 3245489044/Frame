@@ -6,7 +6,9 @@ using System.Globalization;
 using System.Linq;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.FramePlan;
 using UiBackend;
 using UiBackend.Css;
 
@@ -228,80 +230,33 @@ public static class CssSurfaceProjector
 
         string backgroundColor = string.Empty;
         string? backdropFilter = null;
-        // 面基底只认**最底层**（层栈按 z 升序声明）：后续叠加 fill（veil 等）是独立背景层，不得覆盖基色。
-        var faceBaseAssigned = false;
 
         // 强类型层模型（与 WinForms 载体同一份解析）：本文件不再直接读层参数袋。
         var parsed = ResolvedLayerSpecProjection.Parse(material.Layers);
+
+        // F4：Fill / Gradient / Backdrop 由帧计划执行器投影（层语义单源）；Texture/Decal/Stroke/高光仍由本载体段投影。
+        var layerPlan = SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromMaterial(
+            material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true)));
+        if (layerPlan.Faces.Count > 0)
+        {
+            var projection = CssFrameRasterizer.Project(layerPlan.Faces[0], glass);
+            backgroundColor = projection.BackgroundColor;
+            backgrounds.AddRange(projection.Backgrounds);
+            backgroundAttachments.AddRange(projection.Attachments);
+            backdropFilter = projection.BackdropFilter;
+            foreach (var (kind, detail) in projection.Skipped) SkipLayer(skipped, kind, detail);
+        }
+
         foreach (var layerSpec in parsed.Specs)
         {
             switch (layerSpec.Kind)
             {
                 case LayerPrimitive.Fill:
-                {
-                    if (!layerSpec.HasColor) break;
-                    var fillColor = SurfaceColor.ToCssHexCompact(layerSpec.ColorArgb);
-                    if (!faceBaseAssigned)
-                    {
-                        backgroundColor = fillColor;
-                        faceBaseAssigned = true;
-                        break;
-                    }
-
-                    // 分层同源：叠加 fill 与 GDI+ 一样是「画在基底之上的一层」，不是替换基底色。
-                    backgrounds.Add(CssFunction.Call("linear-gradient", fillColor, fillColor));
-                    backgroundAttachments.Add("scroll");
-                    break;
-                }
-
                 case LayerPrimitive.Gradient:
-                    if (layerSpec.Gradient.Stops.Count == 0)
-                    {
-                        SkipLayer(skipped, "gradient", layerSpec.Role);
-                        break;
-                    }
-
-                    backgrounds.Add(CssFunction.Call(
-                        "linear-gradient",
-                        $"{CssValue.Deg(layerSpec.Angle)}deg",
-                        GradientStopsCss(layerSpec.Gradient)));
-                    backgroundAttachments.Add("scroll");
-                    if (!faceBaseAssigned)
-                    {
-                        // 渐变面也给出同源基底色（= 首色标），veil 不会趁机变成 background-color。
-                        backgroundColor = SurfaceColor.ToCssHexCompact(layerSpec.Gradient.Stops[0].Argb);
-                        faceBaseAssigned = true;
-                    }
-
-                    break;
-
                 case LayerPrimitive.Backdrop:
-                {
-                    // 模糊半径的唯一真值 = 选层结论 SurfaceGlassSpec.BlurSigma（← glass_blur_sigma 令牌，且已过预算钳制）。
-                    // 选层判死时不得回落到层字面量：否则 blurApplied=false 与 blur(18px) 同时成立（诊断与像素反相关）。
-                    // 明细带材质/层角色/选层原因，同串去重后仍可归因到具体层。
-                    var detail = string.Concat(
-                        material.FallbackUsed ?? material.MaterialId, "/",
-                        layerSpec.Role.Length == 0 ? "backdrop" : layerSpec.Role, "/",
-                        glass is null
-                            ? "no-selection"
-                            : glass.Tier.ToString() + ":" + (glass.Reason.Length == 0 ? "-" : glass.Reason), "/",
-                        CssValue.Px(layerSpec.Blur));
-
-                    // 判据 = EmitsBackdrop（档位 ∧ 兑现），不是 SupportsBlur：背板内容为空/平坦时光学项被摘除
-                    // （BlurSigma=0），玻璃仍可画（只剩染色/润边），不能整层跳过。
-                    if (glass is { EmitsBackdrop: false })
-                    {
-                        SkipLayer(skipped, "backdrop-glass-unsupported", detail);
-                        break;
-                    }
-
-                    // 层里的 blur 参数只在宿主未登记选层事实（纯 HTML 预览）时兜底，不构成第二真值。
-                    var blurSigma = glass is { } glassSpec ? glassSpec.BlurSigma : layerSpec.Blur;
-                    if (blurSigma > 0f) backdropFilter = CssFunction.Call("blur", CssValue.Px(blurSigma));
-                    else SkipLayer(skipped, "backdrop-optics-degraded", detail);
+                    // F4：已由 CssFrameRasterizer（帧计划）投影，此处不再重复（禁第二份层语义）。
                     break;
-                }
+
 
                 case LayerPrimitive.Stroke:
                     // 几何/颜色统一在循环后由 BorderSpec 输出（这里只标记已投影）。
@@ -679,7 +634,7 @@ public static class CssSurfaceProjector
     }
 
     /// <summary>渐变 stop → CSS（未声明位置则不带百分比，保持既有输出形态）。</summary>
-    private static string GradientStopsCss(GradientSpec gradient)
+    internal static string GradientStopsCss(GradientSpec gradient)
     {
         var parts = new List<string>(gradient.Stops.Count);
         foreach (var stop in gradient.Stops)
@@ -697,5 +652,5 @@ public static class CssSurfaceProjector
         return CssValueList.Join(parts);
     }
 
-    private static KeyValuePair<string, string> Pair(string property, string value) => new(property, value);
+    internal static KeyValuePair<string, string> Pair(string property, string value) => new(property, value);
 }

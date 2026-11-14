@@ -196,6 +196,45 @@ public sealed class SurfaceCapabilityContract
         new SurfaceStructuralSlot("region_surface", StructuralCeiling),
     };
 
+    /// <summary>
+    /// 可玻璃叶子槽（**结构事实**：有独立绘制面 + 自有会话；不是区域主容器）。
+    /// <para>与 <see cref="StructuralSlots"/> 一起参与容量投影与玻璃裁决；<c>control_face</c> 仍留在
+    /// <see cref="LeafDeclarations"/> 的 NoBackdropArea（属性通道永不作玻璃）。</para>
+    /// </summary>
+    private static readonly IReadOnlyList<SurfaceStructuralSlot> GlassLeafSlots = new[]
+    {
+        new SurfaceStructuralSlot("control_surface", StructuralCeiling),
+    };
+
+    /// <summary>
+    /// 参与容量投影/玻璃裁决的槽：结构槽 + **声明面实际映射过**的可玻璃叶子槽。
+    /// <para>按 program 过滤是必要的：旧夹具/旧声明没有 <c>control_surface</c> 映射时不得凭空多出一个
+    /// <c>contract-slot-unmapped</c> 违例（零回归），只有新档声明该槽才进入裁决。</para>
+    /// </summary>
+    /// <param name="program">表面程序（决定哪些可玻璃叶子槽被声明）。</param>
+    private static IReadOnlyList<SurfaceStructuralSlot> ProjectedSlotsOf(SurfaceProgramDeclaration program)
+    {
+        var all = new List<SurfaceStructuralSlot>(StructuralSlots.Count + GlassLeafSlots.Count);
+        all.AddRange(StructuralSlots);
+        foreach (var leaf in GlassLeafSlots)
+        {
+            if (!IsMappedInAnyProfile(program, leaf.Slot)) continue;
+            all.Add(leaf);
+        }
+
+        return all;
+    }
+
+    private static bool IsMappedInAnyProfile(SurfaceProgramDeclaration program, string slot)
+    {
+        foreach (var profile in program.Profiles.Values)
+        {
+            if (profile.Materials.ContainsKey(slot)) return true;
+        }
+
+        return false;
+    }
+
     /// <summary>叶子槽的 backdrop 结构判定（**唯一判据**，逐槽显式声明；不由「是不是叶子」推断）。</summary>
     private enum LeafBackdropRule
     {
@@ -206,6 +245,9 @@ public sealed class SurfaceCapabilityContract
 
         /// <summary>该叶子没有承接位（stroke-only / 无独立面 / 与宿主同面）：结构例外，禁写 backdrop。</summary>
         NoBackdropArea,
+
+        /// <summary>该叶子有自有绘制面与会话：参与玻璃裁决（等同结构槽的承接位）。</summary>
+        GlassLeaf,
     }
 
     /// <summary>叶子槽声明：槽名 + 结构判定 + 理由（理由必填，禁止静默默认）。</summary>
@@ -215,7 +257,7 @@ public sealed class SurfaceCapabilityContract
     private readonly record struct LeafSlotDeclaration(string Slot, LeafBackdropRule Rule, string Reason)
     {
         /// <summary>是否承接 backdrop（结构例外 ⇔ false）。</summary>
-        internal bool AcceptsBackdrop => Rule == LeafBackdropRule.AreaBound;
+        internal bool AcceptsBackdrop => Rule != LeafBackdropRule.NoBackdropArea;
     }
 
     /// <summary>
@@ -233,6 +275,7 @@ public sealed class SurfaceCapabilityContract
         new LeafSlotDeclaration("row_surface", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
         new LeafSlotDeclaration("row_hover", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
         new LeafSlotDeclaration("control_face", LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
+        new LeafSlotDeclaration("control_surface", LeafBackdropRule.GlassLeaf, "leaf-owner-draw-glass-face"),
     };
 
     /// <summary>
@@ -573,7 +616,8 @@ public sealed class SurfaceCapabilityContract
     private static IReadOnlyList<SurfaceStructuralSlot> ProjectCapacities(
         SurfaceProgramDeclaration program, List<SurfaceIssue> violations)
     {
-        var projected = new SurfaceDecoration[StructuralSlots.Count];
+        var allSlots = ProjectedSlotsOf(program);
+        var projected = new SurfaceDecoration[allSlots.Count];
         foreach (var declaredProfile in program.Profiles.Keys)
         {
             var profile = program.EffectiveProfile(declaredProfile);
@@ -597,16 +641,16 @@ public sealed class SurfaceCapabilityContract
                     declared &= ~SurfaceDecoration.Backdrop;
                 }
 
-                var index = IndexOfStructuralSlot(pair.Key);
+                var index = IndexOfStructuralSlot(allSlots, pair.Key);
                 if (index >= 0) projected[index] |= declared;
             }
         }
 
-        var slots = new SurfaceStructuralSlot[StructuralSlots.Count];
+        var slots = new SurfaceStructuralSlot[allSlots.Count];
         for (var i = 0; i < slots.Length; i++)
         {
             slots[i] = new SurfaceStructuralSlot(
-                StructuralSlots[i].Slot, projected[i] & StructuralSlots[i].Capacity);
+                allSlots[i].Slot, projected[i] & allSlots[i].Capacity);
         }
 
         return slots;
@@ -614,11 +658,11 @@ public sealed class SurfaceCapabilityContract
 
     /// <summary>结构槽在词表中的下标（叶子槽/词表外槽 ⇒ -1：没有区域主容器承接位）。</summary>
     /// <param name="slot">语义槽。</param>
-    private static int IndexOfStructuralSlot(string slot)
+    private static int IndexOfStructuralSlot(IReadOnlyList<SurfaceStructuralSlot> allSlots, string slot)
     {
-        for (var i = 0; i < StructuralSlots.Count; i++)
+        for (var i = 0; i < allSlots.Count; i++)
         {
-            if (string.Equals(StructuralSlots[i].Slot, slot, StringComparison.Ordinal)) return i;
+            if (string.Equals(allSlots[i].Slot, slot, StringComparison.Ordinal)) return i;
         }
 
         return -1;

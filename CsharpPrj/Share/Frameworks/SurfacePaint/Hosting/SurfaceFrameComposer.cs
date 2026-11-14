@@ -673,6 +673,27 @@ public sealed class SurfaceFrameComposer
                         card, entry, gather.Plan, cardLight, cardFacts, input.Viewport, gather.Budget,
                         lease?.Frame ?? input.Backdrop, input.WindowId);
 
+                    // F3-1 计划接管裁决（第一段：可证不可产面）：仅当「无材质 / 层栈为空」才建计划。
+                    // 这两类旧路径同样写不出像素（后端 false 或空层栈），故跳过后端像素等价；其余情况仍走旧路径，
+                    // 避免热路径每卡两次计划构建。计划构建失败 ⇒ TryPlanFace=null ⇒ 不改像素。
+                    if ((material is null || material.Layers.Count == 0)
+                        && SurfaceFramePlanShadow.TryPlanFace(request, gather.Composition) is { Steps.Count: 0 } plannedFace)
+                    {
+                        var plannedReason = "plan-no-steps:" + plannedFace.Reason;
+                        degradations.Add(SurfaceDegradation.Create(
+                            SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
+                            SurfaceDegradationScope.Card, subject: card.Key, detail: plannedReason));
+                        SurfaceFramePlanShadow.Record(
+                            request, gather.Composition, false, SurfaceBackendKind.Cpu, plannedReason);
+                        var plannedCardFace = BuildCardFace(
+                            card, entry, cardLight, material, null, SurfaceBackendKind.Cpu, input.Viewport,
+                            pointerTouched: false, request.Backdrop, layered, cardFacts.Glass.Spec,
+                            out var plannedInputs);
+                        faces[card.Key] = plannedCardFace;
+                        pixelInputs.Add(plannedInputs);
+                        continue;
+                    }
+
                     // 整窗表候选：与旁带同源装配（同一 Collect、同一「声明 → 体积」口径）。
                     // FaceId 由本处按卡赋稠密号；旁带不承载该字段（旁带内用 ItemIndex），两边不是同一个号。
                     if (volumeUnion is not null)
@@ -742,7 +763,7 @@ public sealed class SurfaceFrameComposer
                             engineAsked: !engineShortCircuited && renderedKind == SurfaceBackendKind.Engine,
                             notReadyStreak: engineNotReadyStreak,
                             degradations, cardFacts.Glass.Spec, card.Key,
-                            ref cardFaceFallbacks, ref cardsCpuMs, composeClock);
+                            ref cardFaceFallbacks, ref cardsCpuMs, composeClock, gather.Composition);
                         face = settled.Face;
                         rendered = settled.Rendered;
                         renderedKind = settled.Kind;
@@ -849,7 +870,7 @@ public sealed class SurfaceFrameComposer
                 FlushBatch(
                     pendingBatch, backend, faces, degradations, input.Viewport, ct, ref cardFaceFallbacks,
                     pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsCpuMs, ref cardsRendered,
-                    ref shortCircuitedCards, facts.Glass.Spec, input.Backdrop);
+                    ref shortCircuitedCards, facts.Glass.Spec, input.Backdrop, gather.Composition);
                 composeStage = "card-loop";
                 batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
             }
@@ -1428,7 +1449,8 @@ public sealed class SurfaceFrameComposer
         List<SurfacePixelInputs> pixelInputs, Stopwatch composeClock,
         ref double cardsPrimaryMs, ref double cardsCpuMs, ref int cardsRendered,
         ref int shortCircuitedCards,
-        SurfaceGlassSpec? glass, SurfaceTextureFrame? windowBackdrop)
+        SurfaceGlassSpec? glass, SurfaceTextureFrame? windowBackdrop,
+        SurfaceCompositionCapability composition)
     {
         var count = pending.Count;
         // 帧内短路在批量通道的等价物 = **探针批**：整批一次跨边界调用不可拆分，无法在批内逐卡止损，
@@ -1497,7 +1519,7 @@ public sealed class SurfaceFrameComposer
                     item.Request, face, rendered, reason, renderedKind, windowBackdrop,
                     engineAsked: engineAsked, notReadyStreak: _batchEngineNotReadyStreak,
                     degradations, item.Request.Facts?.Glass.Spec ?? glass, item.Card.Key,
-                    ref cardFaceFallbacks, ref cardsCpuMs, composeClock);
+                    ref cardFaceFallbacks, ref cardsCpuMs, composeClock, composition);
                 face = settled.Face;
                 rendered = settled.Rendered;
                 renderedKind = settled.Kind;
@@ -1581,7 +1603,8 @@ public sealed class SurfaceFrameComposer
         SurfaceBackendRequest request, Bitmap? face, bool rendered, string reason,
         SurfaceBackendKind kind, SurfaceTextureFrame? windowBackdrop, bool engineAsked, int notReadyStreak,
         List<SurfaceDegradation> degradations, SurfaceGlassSpec? glassSpec, string cardKey,
-        ref int cardFaceFallbacks, ref double cardsCpuMs, Stopwatch composeClock)
+        ref int cardFaceFallbacks, ref double cardsCpuMs, Stopwatch composeClock,
+        SurfaceCompositionCapability composition)
     {
         // 「请求过引擎」是瞬态尝试计数的前提：短路卡没问过引擎，它的原因码不是引擎返回值。
         // 按段解析（不是整串等值）：桥的复合码是 `分类码|明细`，warming 在明细段里。
@@ -1641,8 +1664,8 @@ public sealed class SurfaceFrameComposer
                 SurfaceDegradationScope.Card, subject: cardKey, detail: reason));
         }
 
-        // F0 影子：逐卡冻结现状结论（成功/失败同记；关闭开关时零行为变化）。
-        SurfaceFramePlanShadow.Record(request, rendered, kind, reason);
+        // F0/F2 影子：逐卡冻结现状结论 + 真实帧计划（成功/失败同记；关闭开关时零行为变化）。
+        SurfaceFramePlanShadow.Record(request, composition, rendered, kind, reason);
 
         return new CardSettlement(face, rendered, kind, usedBackdrop);
     }

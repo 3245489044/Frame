@@ -3,8 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
 using SurfacePaint.Contracts;
@@ -20,6 +22,10 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 {
     private readonly ISurfaceEnginePort _port;
     private readonly ISurfaceEventLog _log;
+
+    /// <summary>引擎载体能力（可采样背板、可自绘）：与 CPU 同一协商原语，不各写一套能力表。</summary>
+    private static readonly SurfaceOpCapability EngineCapability =
+        SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true);
 
     /// <summary>构造后端。</summary>
     /// <param name="port">引擎端口（只读就绪态）。</param>
@@ -140,6 +146,16 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
         // 「解析到了但不合规」（plan 缺槽兜底 / 面等于页色 / 无边源）同样入账：引擎侧没有绘制报告可挂，只进既有降级账本。
         binding.Announce(request.Card.Key);
+
+        // F5：与 CPU 共用同一份计划裁决——无步骤面不发起跨边界调用（本面本就不产像素）。
+        // 计划构建异常不得改变引擎行为：此处只读，异常由上层 catch 转成 engine 失败原因。
+        var planned = SurfaceFramePlanner.Build(
+            SurfaceFramePlanRequestFactory.FromCard(request, EngineCapability)).Faces;
+        if (planned.Count > 0 && planned[0].Steps.Count == 0)
+        {
+            reason = "plan-no-steps:" + planned[0].Reason;
+            return false;
+        }
 
         return true;
     }

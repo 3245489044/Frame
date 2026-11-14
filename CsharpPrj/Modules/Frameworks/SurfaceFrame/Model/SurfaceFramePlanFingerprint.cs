@@ -90,8 +90,10 @@ public static class SurfaceFramePlanFingerprint
                 .Append(Optional(NumberOrNull(p.BlurSigmaDip))).Append('|')
                 .Append(Optional(NumberOrNull(p.OffsetXDip))).Append('|')
                 .Append(Optional(NumberOrNull(p.OffsetYDip))).Append('|')
-                .Append(Optional(NumberOrNull(p.SpreadDip))).Append('|')
-                .Append(Optional(NumberOrNull(p.Strength))).Append('|')
+                .Append(Optional(p.SpreadDip is { } spread ? Number(spread) : null)).Append('|')
+                .Append(Optional(p.Strength is { } strength ? Number(strength) : null)).Append('|')
+                .Append(p.AngleDeg is { } angle ? Number(angle) : "-").Append('|')
+                .Append(Text(p.Mode)).Append('|').Append(Text(p.AssetKey)).Append('|').Append(Text(p.Sides)).Append('|')
                 .Append(Gradient(p.Gradient)).Append('\n');
         }
     }

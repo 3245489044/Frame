@@ -1,0 +1,352 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using Modules.Frameworks.SurfaceFrame;
+using Share.SurfacePaint.Raster;
+
+namespace Share.SurfacePaint.FramePlan.Rasterizers.Gdi;
+
+/// <summary>
+/// GDI 执行器目标（载体细节）：像素坐标面矩形 + 背板快照 + DIP→px 比例。
+/// <para>坐标一律是目标位图像素；计划里的 DIP 值由执行器按 <see cref="Scale"/> 换算（唯一换算点）。</para>
+/// </summary>
+/// <param name="Graphics">目标画布（调用方负责生命周期）。</param>
+/// <param name="BoundsPx">面内容矩形（位图像素）。</param>
+/// <param name="Backdrop">背板快照（可空；Blur/Image 的唯一来源）。</param>
+/// <param name="Scale">DIP→px 比例（96 DPI = 1）。</param>
+/// <param name="SourceRect">背板取样矩形（像素；null ⇒ 整图映射到 bounds）。</param>
+public sealed record GdiFrameTarget(
+    Graphics Graphics, RectangleF BoundsPx, Image? Backdrop, float Scale,
+    RectangleF? SourceRect = null);
+
+/// <summary>
+/// GDI 执行器（**唯一允许在本路径使用 System.Drawing 的新执行器**）：step → GDI+ 原语。
+/// <para>本类不判材质/档位/能力；未映射算子回传问题码（禁静默丢步）。</para>
+/// </summary>
+public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
+{
+    /// <inheritdoc />
+    public SurfaceFrameRasterResult Rasterize(GdiFrameTarget target, SurfaceFaceDrawPlan face)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(face);
+        if (target.Graphics is null || face.Steps.Count == 0) return SurfaceFrameRasterResult.Empty;
+
+        var issues = new List<string>();
+        var painted = 0;
+        var smoothing = target.Graphics.SmoothingMode;
+        target.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        try
+        {
+            for (var i = 0; i < face.Steps.Count; i++)
+            {
+                if (Paint(target, face, face.Steps[i], issues)) painted++;
+            }
+        }
+        finally
+        {
+            target.Graphics.SmoothingMode = smoothing;
+        }
+
+        return SurfaceFrameRasterResult.Of(painted, face.Steps.Count - painted, issues);
+    }
+
+    private static bool Paint(
+        GdiFrameTarget target, SurfaceFaceDrawPlan face, SurfaceDrawStep step, List<string> issues)
+    {
+        var bounds = target.BoundsPx;
+        var radius = face.RadiusDip * target.Scale;
+        var p = step.Params;
+
+        switch (step.Op)
+        {
+            case SurfaceDrawOp.Fill:
+                using (var path = RoundedPath(bounds, radius))
+                using (var brush = FillBrush(bounds, p))
+                {
+                    if (brush is null) { issues.Add("op-unmapped:Fill:no-color"); return false; }
+                    target.Graphics.FillPath(brush, path);
+                }
+                return true;
+
+            case SurfaceDrawOp.Stroke:
+            {
+                if (!TryColor(p, step.Opacity, out var color)) { issues.Add("op-unmapped:Stroke:no-color"); return false; }
+                var width = Math.Max(1f, (p.WidthDip ?? 1f) * target.Scale);
+                using var pen = new Pen(color, width) { LineJoin = LineJoin.Round };
+                using var path = RoundedPath(Deflate(bounds, width / 2f), Math.Max(0f, radius - width / 2f));
+                target.Graphics.DrawPath(pen, path);
+                return true;
+            }
+
+            case SurfaceDrawOp.InnerShadow:
+            {
+                if (!TryColor(p, step.Opacity, out var color)) { issues.Add("op-unmapped:InnerShadow:no-color"); return false; }
+                var width = Math.Max(1f, (p.WidthDip ?? 1f) * target.Scale);
+                using var path = RoundedPath(bounds, radius);
+                var clip = target.Graphics.Save();
+                try
+                {
+                    target.Graphics.SetClip(path);
+                    using var pen = new Pen(color, width) { LineJoin = LineJoin.Round };
+                    using var inner = RoundedPath(Deflate(bounds, width / 2f), Math.Max(0f, radius - width / 2f));
+                    target.Graphics.DrawPath(pen, inner);
+                }
+                finally
+                {
+                    target.Graphics.Restore(clip);
+                }
+                return true;
+            }
+
+            case SurfaceDrawOp.OuterShadow:
+            {
+                if (!TryColor(p, step.Opacity, out var color)) { issues.Add("op-unmapped:OuterShadow:no-color"); return false; }
+                var spread = (p.SpreadDip ?? 0f) * target.Scale;
+                var shadow = new RectangleF(
+                    bounds.X + (p.OffsetXDip ?? 0f) * target.Scale - spread,
+                    bounds.Y + (p.OffsetYDip ?? 0f) * target.Scale - spread,
+                    bounds.Width + spread * 2f, bounds.Height + spread * 2f);
+                using var path = RoundedPath(shadow, Math.Max(0f, radius + spread));
+                using var brush = new SolidBrush(color);
+                target.Graphics.FillPath(brush, path);
+                return true;
+            }
+
+            case SurfaceDrawOp.Tint:
+            {
+                if (string.Equals(p.Mode, "spot", StringComparison.Ordinal))
+                {
+                    return PaintSpot(target, step, bounds, radius);
+                }
+
+                if (string.Equals(p.Mode, "inner", StringComparison.Ordinal))
+                {
+                    if (!TryColor(p, step.Opacity, out var ringColor))
+                    {
+                        issues.Add("op-unmapped:Tint:no-color");
+                        return false;
+                    }
+
+                    var ringWidth = Math.Max(1f, (p.WidthDip ?? 1f) * target.Scale);
+                    using var ringPath = RoundedPath(Deflate(bounds, ringWidth), Math.Max(0f, radius - ringWidth));
+                    using var pen = new Pen(ringColor, ringWidth) { LineJoin = LineJoin.Round };
+                    target.Graphics.DrawPath(pen, ringPath);
+                    return true;
+                }
+
+                // band / edge：按 AngleDeg 的受光方向渐变（不再整面平涂）。specular 的受光角由计划携带。
+                if (string.Equals(p.Mode, "band", StringComparison.Ordinal)
+                    || string.Equals(p.Mode, "edge", StringComparison.Ordinal)
+                    || string.Equals(p.Mode, "spectral", StringComparison.Ordinal))
+                {
+                    return PaintBand(target, step, bounds, radius, issues);
+                }
+
+                if (!TryColor(p, step.Opacity, out var color)) { issues.Add("op-unmapped:Tint:no-color"); return false; }
+                using var path = RoundedPath(bounds, radius);
+                using var brush = new SolidBrush(color);
+                target.Graphics.FillPath(brush, path);
+                return true;
+            }
+
+            case SurfaceDrawOp.Overlay:
+            {
+                if (!TryColor(p, step.Opacity, out var color)) { issues.Add("op-unmapped:Overlay:no-color"); return false; }
+                using var brush = new SolidBrush(color);
+                target.Graphics.FillRectangle(brush, bounds);
+                return true;
+            }
+
+            case SurfaceDrawOp.Blur:
+                return PaintBlurred(target, step, bounds, radius, issues);
+
+            case SurfaceDrawOp.Image:
+                return PaintImage(target, step, bounds, radius, issues);
+
+            default:
+                issues.Add("op-unmapped:" + SurfaceDrawOpVocabulary.CanonicalName(step.Op));
+                return false;
+        }
+    }
+
+    private static bool PaintBlurred(
+        GdiFrameTarget target, SurfaceDrawStep step, RectangleF bounds, float radius, List<string> issues)
+    {
+        if (target.Backdrop is not { } source)
+        {
+            issues.Add("op-unmapped:Blur:no-backdrop");
+            return false;
+        }
+
+        var sigma = Math.Max(0f, (step.Params.BlurSigmaDip ?? 0f) * target.Scale);
+        using var blurred = SurfaceRaster.Blur(source, (int)Math.Round(sigma));
+        using var path = RoundedPath(bounds, radius);
+        var sourceRect = target.SourceRect ?? new RectangleF(0f, 0f, source.Width, source.Height);
+        var state = target.Graphics.Save();
+        try
+        {
+            target.Graphics.SetClip(path);
+            target.Graphics.DrawImage(blurred, bounds, sourceRect, GraphicsUnit.Pixel);
+        }
+        finally
+        {
+            target.Graphics.Restore(state);
+        }
+
+        return true;
+    }
+
+    /// <summary>受光带：按计划携带的受光角做线性渐变（非整面平涂；执行器不判材质/档位）。</summary>
+    private static bool PaintBand(
+        GdiFrameTarget target, SurfaceDrawStep step, RectangleF bounds, float radius, List<string> issues)
+    {
+        if (!TryColor(step.Params, step.Opacity, out var color))
+        {
+            issues.Add("op-unmapped:Tint:no-color");
+            return false;
+        }
+
+        using var path = RoundedPath(bounds, radius);
+        using var brush = new LinearGradientBrush(bounds, color, Color.Transparent, step.Params.AngleDeg ?? 90f);
+        var state = target.Graphics.Save();
+        try
+        {
+            target.Graphics.SetClip(path);
+            target.Graphics.FillRectangle(brush, bounds);
+        }
+        finally
+        {
+            target.Graphics.Restore(state);
+        }
+
+        return true;
+    }
+
+    private static bool PaintImage(
+        GdiFrameTarget target, SurfaceDrawStep step, RectangleF bounds, float radius, List<string> issues)
+    {
+        if (target.Backdrop is not { } source)
+        {
+            issues.Add("op-unmapped:Image:no-source");
+            return false;
+        }
+
+        using var path = RoundedPath(bounds, radius);
+        var sourceRect = target.SourceRect ?? new RectangleF(0f, 0f, source.Width, source.Height);
+        var state = target.Graphics.Save();
+        try
+        {
+            target.Graphics.SetClip(path);
+            target.Graphics.DrawImage(source, bounds, sourceRect, GraphicsUnit.Pixel);
+        }
+        finally
+        {
+            target.Graphics.Restore(state);
+        }
+
+        return true;
+    }
+
+    private static Brush? FillBrush(RectangleF bounds, SurfaceDrawParams p)
+    {
+        var stops = p.Gradient;
+        if (stops is { Count: >= 2 })
+        {
+            var ordered = new List<SurfaceGradientStop>(stops);
+            ordered.Sort(static (a, b) => a.Offset.CompareTo(b.Offset));
+
+            var brush = new LinearGradientBrush(
+                bounds, Color.Transparent, Color.Transparent, p.AngleDeg ?? 90f);
+            var blend = new ColorBlend(ordered.Count);
+            var colors = new Color[ordered.Count];
+            var positions = new float[ordered.Count];
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                colors[i] = Color.FromArgb(ordered[i].Argb);
+                positions[i] = Clamp01(ordered[i].Offset);
+            }
+
+            if (positions[0] > 0f) positions[0] = 0f;
+            if (positions[^1] < 1f) positions[^1] = 1f;
+            blend.Colors = colors;
+            blend.Positions = positions;
+            brush.InterpolationColors = blend;
+            return brush;
+        }
+
+        return p.ColorArgb is { } argb ? new SolidBrush(Color.FromArgb(argb)) : null;
+    }
+
+    private static bool TryColor(in SurfaceDrawParams p, float opacity, out Color color)
+    {
+        color = Color.Empty;
+        if (p.ColorArgb is not { } argb) return false;
+
+        var source = Color.FromArgb(argb);
+        var alpha = (int)Math.Round(source.A * Clamp01(opacity));
+        color = Color.FromArgb(alpha, source.R, source.G, source.B);
+        return true;
+    }
+
+    private static bool PaintSpot(
+        GdiFrameTarget target, SurfaceDrawStep step, RectangleF bounds, float radius)
+    {
+        if (!TryColor(step.Params, step.Opacity, out var color)) return false;
+
+        var diameter = Math.Max(1f, Math.Min(bounds.Width, bounds.Height) * (step.Params.RadiusDip ?? 0.55f) * 2f);
+        // 光斑中心按受光角偏移（不再恒在几何中心）：同一材质在两个光态下得到不同分布。
+        var radians = (step.Params.AngleDeg ?? 0f) * Math.PI / 180d;
+        var offset = Math.Min(bounds.Width, bounds.Height) * 0.25f;
+        var centerX = bounds.X + bounds.Width / 2f + (float)Math.Cos(radians) * offset;
+        var centerY = bounds.Y + bounds.Height / 2f - (float)Math.Sin(radians) * offset;
+        var path = new GraphicsPath();
+        try
+        {
+            path.AddEllipse(centerX - diameter / 2f, centerY - diameter / 2f, diameter, diameter);
+            if (path.PointCount <= 0) return false;
+
+            var surround = new Color[path.PointCount];
+            for (var i = 0; i < surround.Length; i++) surround[i] = Color.Transparent;
+            using var brush = new PathGradientBrush(path)
+            {
+                CenterColor = color,
+                SurroundColors = surround,
+                FocusScales = new PointF(0.5f, 0.5f),
+            };
+            target.Graphics.FillPath(brush, path);
+            return true;
+        }
+        finally
+        {
+            path.Dispose();
+        }
+    }
+
+    private static GraphicsPath RoundedPath(RectangleF bounds, float radius)
+    {
+        var path = new GraphicsPath();
+        if (radius <= 0f || bounds.Width <= 0f || bounds.Height <= 0f)
+        {
+            path.AddRectangle(bounds);
+            return path;
+        }
+
+        var diameter = Math.Min(radius * 2f, Math.Min(bounds.Width, bounds.Height));
+        path.AddArc(bounds.X, bounds.Y, diameter, diameter, 180f, 90f);
+        path.AddArc(bounds.Right - diameter, bounds.Y, diameter, diameter, 270f, 90f);
+        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0f, 90f);
+        path.AddArc(bounds.X, bounds.Bottom - diameter, diameter, diameter, 90f, 90f);
+        path.CloseFigure();
+        return path;
+    }
+
+    private static RectangleF Deflate(RectangleF bounds, float amount)
+        => new(bounds.X + amount, bounds.Y + amount,
+            Math.Max(0f, bounds.Width - amount * 2f), Math.Max(0f, bounds.Height - amount * 2f));
+
+    private static float Clamp01(float value) => value < 0f ? 0f : value > 1f ? 1f : value;
+}

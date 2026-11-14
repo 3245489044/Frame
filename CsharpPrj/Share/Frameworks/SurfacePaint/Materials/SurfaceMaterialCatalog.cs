@@ -51,6 +51,7 @@ public static class SurfaceMaterialCatalog
         SetGlobal(publication.Global);
         SetGlobalProperty(publication.GlobalProperty);
         SetPageBackground(publication.PageBackground);
+        SetPropertyFrost(publication.PropertyFrost);
         BumpRevision();
     }
 
@@ -59,7 +60,8 @@ public static class SurfaceMaterialCatalog
     /// 这样「只换一个面、其余保留」也不需要逐面 <c>Set*</c>。
     /// </summary>
     public static SurfaceMaterialPublication Current => new(
-        _byKey, _byKeyProperty, _familyDraw, _familyProperty, Global, GlobalProperty, PageBackground);
+        _byKey, _byKeyProperty, _familyDraw, _familyProperty, Global, GlobalProperty, PageBackground,
+        PropertyFrost);
 
     /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="byKey">容器键 → 槽 → 材质（draw 通道）。</param>
@@ -101,6 +103,14 @@ public static class SurfaceMaterialCatalog
     /// <summary>发布单个面（仅 <see cref="Publish"/> 使用；不 bump 代次）。</summary>
     /// <param name="color">页面底色（null ⇒ 清除）。</param>
     private static void SetPageBackground(Color? color) => PageBackground = color;
+
+    /// <summary>
+    /// 属性通道磨砂开关（声明 <c>property_frost</c> 的唯一发布面）：
+    /// 开 ⇒ 属性面底色用窗口背板采样色；关 ⇒ 只用页面/父链底色（零回归）。
+    /// </summary>
+    public static bool PropertyFrost { get; private set; }
+
+    private static void SetPropertyFrost(bool enabled) => PropertyFrost = enabled;
 
     /// <summary>全局回退材质（绘制通道；null ⇒ 无回退，保持纯属性着色）。</summary>
     public static ResolvedMaterial? Global { get; private set; }

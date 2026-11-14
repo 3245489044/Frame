@@ -20,6 +20,7 @@ namespace Share.SurfacePaint.Materials;
 /// <param name="Global">绘制通道全局回退材质。</param>
 /// <param name="GlobalProperty">属性通道全局回退材质。</param>
 /// <param name="PageBackground">页面底色（未上色背后的唯一兜底）。</param>
+/// <param name="PropertyFrost">属性通道是否把窗口背板采样色作为磨砂底（声明 <c>property_frost</c>）。</param>
 public sealed record SurfaceMaterialPublication(
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? Containers,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>>? PropertyContainers,
@@ -27,7 +28,8 @@ public sealed record SurfaceMaterialPublication(
     IReadOnlyDictionary<string, ResolvedMaterial>? FamilyProperty,
     ResolvedMaterial? Global,
     ResolvedMaterial? GlobalProperty,
-    Color? PageBackground)
+    Color? PageBackground,
+    bool PropertyFrost = false)
 {
     /// <summary>空发布（清空全部面；<see cref="SurfaceMaterialCatalog.Clear"/> 的唯一实现）。</summary>
     public static SurfaceMaterialPublication Empty { get; } =

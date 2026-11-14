@@ -5,9 +5,12 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
+using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
+using Share.SurfacePaint.FramePlan;
 using SurfacePaint.Contracts;
+using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
 
@@ -26,6 +29,7 @@ public static class SurfaceFramePlanShadow
     private static readonly Lazy<string?> Directory = new(ResolveDirectory, LazyThreadSafetyMode.ExecutionAndPublication);
     private static long _records;
     private static long _writeFailures;
+    private static long _planFailures;
 
     /// <summary>影子是否启用。</summary>
     public static bool Enabled => Directory.Value is not null;
@@ -36,17 +40,24 @@ public static class SurfaceFramePlanShadow
     /// <summary>写盘失败次数（进程级累计；只作可见化，不改变合成）。</summary>
     public static long WriteFailures => Interlocked.Read(ref _writeFailures);
 
-    /// <summary>记录一张已产面（成功或失败）的卡。</summary>
+    /// <summary>计划构建失败次数（进程级累计；影子是旁证，构建失败只可见化，不改变合成）。</summary>
+    public static long PlanFailures => Interlocked.Read(ref _planFailures);
+
+    /// <summary>记录一张已产面（成功或失败）的卡：写入真实帧计划结论（steps/stepCount/reason/fingerprint）。</summary>
     /// <param name="request">本卡后端请求（含槽/计划/窗口）。</param>
+    /// <param name="composition">宿主合成能力（能力协商的唯一输入）。</param>
     /// <param name="rendered">最终是否出像素。</param>
     /// <param name="kind">最终出像素的后端。</param>
     /// <param name="reason">失败原因（成功 ⇒ 空串）。</param>
-    public static void Record(SurfaceBackendRequest request, bool rendered, SurfaceBackendKind kind, string reason)
+    public static void Record(
+        SurfaceBackendRequest request, SurfaceCompositionCapability composition,
+        bool rendered, SurfaceBackendKind kind, string reason)
     {
         if (!Enabled) return;
 
         var slot = request.Decor.MaterialSlot;
         var resolution = request.Plan.FaceResolutions.Of(slot);
+        var plan = TryBuild(request, composition, out var facePlan, out var planFailure);
         Write(new
         {
             window = request.WindowId,
@@ -57,12 +68,20 @@ public static class SurfaceFramePlanShadow
             materialId = resolution?.Plan.MaterialId ?? string.Empty,
             tier = resolution?.Plan.Tier.TierId ?? string.Empty,
             tierState = resolution?.Plan.TierState.ToString() ?? string.Empty,
-            planReason = resolution?.Reason ?? string.Empty,
+            planReason = facePlan?.Reason ?? resolution?.Reason ?? string.Empty,
             rendered,
             backend = kind.ToString(),
             reason,
             inherited = false,
-            stepCount = 0,
+            stepCount = facePlan?.Steps.Count ?? 0,
+            steps = StepsOf(facePlan),
+            fingerprint = plan?.Fingerprint ?? string.Empty,
+            planIssues = plan?.Issues.Count ?? 0,
+            planFailure = planFailure ?? string.Empty,
+            // 背板事实（B0）：影子必须能区分「无来源」与「来源不可采样」，否则 E5 无法归因。
+            backdropAvailable = request.Backdrop is { Available: true },
+            backdropKind = request.Backdrop?.Kind.ToString() ?? "none",
+            backdropReason = request.Backdrop?.Reason ?? string.Empty,
         });
     }
 
@@ -93,7 +112,60 @@ public static class SurfaceFramePlanShadow
             reason = "face-inherited",
             inherited = true,
             stepCount = 0,
+            steps = Array.Empty<string>(),
+            fingerprint = string.Empty,
+            planIssues = 0,
+            planFailure = string.Empty,
         });
+    }
+
+    /// <summary>
+    /// 构建本卡计划并取首面（**F3-1 裁决读点**）：失败 ⇒ null（调用方必须保持旧路径，像素不变）。
+    /// </summary>
+    /// <param name="request">本卡后端请求。</param>
+    /// <param name="composition">宿主合成能力。</param>
+    public static SurfaceFaceDrawPlan? TryPlanFace(
+        SurfaceBackendRequest request, SurfaceCompositionCapability composition)
+    {
+        var plan = TryBuild(request, composition, out var facePlan, out _);
+        return plan is null ? null : facePlan;
+    }
+
+    /// <summary>构建本卡计划（异常隔离：影子是旁证，失败只计数并落可见字段）。</summary>
+    private static SurfaceFramePlan? TryBuild(
+        SurfaceBackendRequest request, SurfaceCompositionCapability composition,
+        out SurfaceFaceDrawPlan? facePlan, out string? failure)
+    {
+        facePlan = null;
+        failure = null;
+        try
+        {
+            var planRequest = SurfaceFramePlanRequestFactory.FromCard(request, composition);
+            var plan = SurfaceFramePlanner.Build(planRequest);
+            facePlan = plan.Faces.Count > 0 ? plan.Faces[0] : null;
+            return plan;
+        }
+        catch (Exception exception)
+        {
+            Interlocked.Increment(ref _planFailures);
+            failure = exception.GetType().Name;
+            return null;
+        }
+    }
+
+    /// <summary>步骤投影（诊断用：算子 + 层标识；不参与任何判定）。</summary>
+    private static string[] StepsOf(SurfaceFaceDrawPlan? facePlan)
+    {
+        if (facePlan is null || facePlan.Steps.Count == 0) return Array.Empty<string>();
+
+        var steps = new string[facePlan.Steps.Count];
+        for (var i = 0; i < steps.Length; i++)
+        {
+            steps[i] = SurfaceDrawOpVocabulary.CanonicalName(facePlan.Steps[i].Op)
+                + ":" + facePlan.Steps[i].LayerId;
+        }
+
+        return steps;
     }
 
     /// <summary>统计入口（诊断/测试读点；不参与任何绘制判定）。</summary>

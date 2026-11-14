@@ -101,7 +101,9 @@ public static class SurfaceHostCompositor
     {
         face = default!;
         // 填充取值单源 = SurfaceMaterialFace（与页底色/属性通道同一口径：fill|gradient、A>0 叠底）。
-        if (!SurfaceMaterialFace.TryGetOpaqueFill(material, OpaqueBehind(control), out var argb)) return false;
+        // L1 磨砂：属性通道控件用背板低通采样色当基底（emulated；不可用 ⇒ 保留原父链底色）。
+        var behind = SurfaceFrostedFace.TryBehind(control, out var frosted) ? frosted : OpaqueBehind(control);
+        if (!SurfaceMaterialFace.TryGetOpaqueFill(material, behind, out var argb)) return false;
 
         face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control));
         return true;

@@ -44,6 +44,9 @@
     <!-- 体积表/整屏求值模型（Share.SurfaceVolume，L3，BCL-only）：整窗呈现的四道闸模式只从该工程的组合根取，
          本工程只做「读模式 → 选路径」，不持有第二处开关。 -->
     <ProjectReference Include="$(Proj_Share_SurfaceVolume)" />
+    <!-- 通用帧基座（Modules\Frameworks\SurfaceFrame，L1，BCL-only）：帧计划契约/算子词表/规划器。
+         本工程只提供「载体事实 → 计划输入」的工厂，执行器留在载体侧。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
     <!-- 2026-11-08 合并：原 Share.SurfaceRaster 工程已并入本工程 Raster/ 子目录（命名空间 Share.SurfacePaint.Raster），
          减少表面专用工程数量；光栅原语仍是载体无关纯函数。 -->
 

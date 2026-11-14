@@ -56,4 +56,7 @@ public static class SkinMaterialCatalog
 
     /// <summary>进程内是否已发布任何可绘制/可属性化的表面（启用判据单源）。</summary>
     public static bool HasPublishedSurfaces => SurfaceMaterialCatalog.HasPublishedSurfaces;
+
+    /// <summary>属性通道磨砂开关（声明 property_frost 的唯一发布面）。</summary>
+    public static bool PropertyFrost => SurfaceMaterialCatalog.PropertyFrost;
 }

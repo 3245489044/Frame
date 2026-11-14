@@ -222,33 +222,47 @@ public static partial class SkinDecorator
         if (state.Handler is null)
         {
             var target = control;
-            state.Handler = (_, e) =>
+            if (customShell)
             {
-                // PaintFree = 整窗合成已接管像素：控件不再是像素生产者，只把合成图里属于自己的那块拷上来。
-                // 子控件是独立 HWND，窗体的贴图压不到它们之上——不走这一步，接管后这些区域会停在旧像素（或纯黑）。
-                // 合成图缺失/停滞时返回 false 并回报状态机，本拍立即回退自绘（不存在「谁都不画」的真空）。
-                if (state.PaintFree && SurfacePresentHost.TryPaintComposed(target, e.Graphics)) return;
-                if (state.PaintFree)
+                // 叶子自绘外壳：原生控件在文字/勾选之前绘制 BackgroundImage。
+                // 不在 Paint 事件里落笔（那会盖掉控件自己画的文字，见上方 C1 注释）。
+                state.Handler = (_, _) =>
                 {
-                    // 真正回退自绘，而不是「return 不落笔」：旧实现在此直接 return，控件停在旧像素或纯黑，
-                    // 与上一行注释承诺相反，属失败路径黑洞。回退只作用于本拍，不切模型——
-                    // composed/self-draw 的迁移仍由 SurfaceRefreshHost 状态机裁决（避免逐帧模型翻转）。
-                    ReportComposedPaintFallback(target);
-                    // 不落空：先铺控件底色作为确定的下界，再由绘制通道覆盖（通道异常/采集重入时仍有非空像素）。
-                    e.Graphics.Clear(target.BackColor);
+                    SurfaceLeafFace.Apply(target);
+                };
+            }
+            else
+            {
+                state.Handler = (_, e) =>
+                {
+                    // PaintFree = 整窗合成已接管像素：控件不再是像素生产者，只把合成图里属于自己的那块拷上来。
+                    // 子控件是独立 HWND，窗体的贴图压不到它们之上——不走这一步，接管后这些区域会停在旧像素（或纯黑）。
+                    // 合成图缺失/停滞时返回 false 并回报状态机，本拍立即回退自绘（不存在「谁都不画」的真空）。
+                    if (state.PaintFree && SurfacePresentHost.TryPaintComposed(target, e.Graphics)) return;
+                    if (state.PaintFree)
+                    {
+                        // 真正回退自绘，而不是「return 不落笔」：旧实现在此直接 return，控件停在旧像素或纯黑，
+                        // 与上一行注释承诺相反，属失败路径黑洞。回退只作用于本拍，不切模型——
+                        // composed/self-draw 的迁移仍由 SurfaceRefreshHost 状态机裁决（避免逐帧模型翻转）。
+                        ReportComposedPaintFallback(target);
+                        // 不落空：先铺控件底色作为确定的下界，再由绘制通道覆盖（通道异常/采集重入时仍有非空像素）。
+                        e.Graphics.Clear(target.BackColor);
+                        PaintControl(target, state, e);
+                        return;
+                    }
                     PaintControl(target, state, e);
-                    return;
-                }
-                PaintControl(target, state, e);
-            };
+                };
+            }
+
             control.Paint += state.Handler;
             control.Disposed += (_, _) => Detach(target);
             SkinDiagnostics.RecordAttach(true);
         }
 
         // 整窗合成**已接管**（生效模型 = composed）：控件退化为命中区域——不自绘、不挂外阴影带。
+        // 叶子外壳例外：它必须继续自绘背景（合成图会把文字也拷进来，导致双画）。
         // 判据是生效模型而不是构造期申请：申请了但还没成功合成过一帧时，控件必须继续自绘。
-        if (SurfaceRefreshHost.ComposedWindow(control.FindForm()))
+        if (!customShell && SurfaceRefreshHost.ComposedWindow(control.FindForm()))
         {
             EnterPaintFree(control, state);
             WatchGeometry(control);
@@ -330,6 +344,7 @@ public static partial class SkinDecorator
         if (!States.TryGetValue(control, out var state)) return;
         if (state.Handler is not null) control.Paint -= state.Handler;
         state.Handler = null;
+        SurfaceLeafFace.Reset(control);
         if (state.PaintFree)
         {
             // 归还平台绘制：离开合成路径后控件必须能自己画出内容（否则留白）。
@@ -612,10 +627,12 @@ public static partial class SkinDecorator
                 button.FlatStyle = FlatStyle.Flat;
                 button.UseVisualStyleBackColor = false;
                 button.FlatAppearance.BorderSize = 0;
+                button.BackgroundImageLayout = ImageLayout.Stretch;
                 break;
             case CheckBox checkBox:
                 checkBox.FlatStyle = FlatStyle.Flat;
                 checkBox.UseVisualStyleBackColor = false;
+                checkBox.BackgroundImageLayout = ImageLayout.Stretch;
                 break;
         }
     }

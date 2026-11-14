@@ -395,12 +395,12 @@ public sealed record SurfaceGlassSpec(
         {
             // 扣到未达层的键决定原因码：载体不兑现 ≠ 合成/背景源达不到，两类事实不得共用一个词。
             var blocked = reach.LimiterOf(declaredTier);
-            var reason = blocked?.Key == "carrier.backdrop"
+            var blockedReason = blocked?.Key == "carrier.backdrop"
                 ? "carrier-unmet:backdrop"
                 : "tier-unavailable:" + Value(composition.Reason) + "/" + Value(source.Reason);
             return Opaque with
             {
-                Reason = reason,
+                Reason = blockedReason,
                 Optics = table.Optics,
                 Reach = reach,
                 Resolution = Resolve(declaredTier, reach, tier),

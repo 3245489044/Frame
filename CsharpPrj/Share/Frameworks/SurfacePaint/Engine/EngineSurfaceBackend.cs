@@ -84,12 +84,12 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             request.Backdrop, request.Facts?.Glass.Spec, _log, request.Budget, Role(request));
         job = SurfaceEngineVolumes.Attach(job, request, material);
 
-        var frame = job is null ? null : SurfaceEngineFramePump.TryFrameJob(job, _port, _log);
+        string jobReason = string.Empty;
+        var frame = job is null ? null : SurfaceEngineFramePump.TryFrameJob(job, _port, _log, out jobReason);
         if (frame is null)
         {
-            reason = string.IsNullOrEmpty(SurfaceEngineFramePump.LastReason)
-                ? "engine-frame-missing"
-                : SurfaceEngineFramePump.LastReason;
+            // 逐卡原因必须随本次调用带回：进程级静态 LastReason 会被并发窗口/别的卡覆盖。
+            reason = string.IsNullOrEmpty(jobReason) ? "engine-frame-missing" : jobReason;
             return false;
         }
 

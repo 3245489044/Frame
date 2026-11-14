@@ -178,6 +178,12 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private const int EngineReadbackNotReadyShortCircuit = 2;
 
+    /// <summary>
+    /// 本进程累计 CPU 回退卡数（门键的换源代理）：帧级预检拿不到逐卡 renderedKind，
+    /// 用该累计值入键 ⇒ 任何一次「引擎↔CPU」换源都会使等价键失配，强制重新合成（宁可多算，不可复用错源像素）。
+    /// </summary>
+    private static long _fallbackTotal;
+
     // ---- 分层开关的滞回参数（实例级，逐合成器独立；不是进程级计数）----
 
     /// <summary>
@@ -532,7 +538,7 @@ public sealed class SurfaceFrameComposer
                         // 继承卡也要进整帧指纹：遮挡关系改变像素，但无材质/光/裁片。
                         pixelInputs.Add(FaceFingerprint(
                             card, entry, null, null, false,
-                            inheritedBounds, input.Backdrop, layered));
+                            inheritedBounds, input.Backdrop, layered, null, "inherit"));
                         // 像素来自父卡已烘面：登记为受保护区域，求值端据此拒绝与它相交的 D≥2 tile。
                         volumeProtected?.Add(new SurfaceVolumeProtectedRegion
                         {
@@ -649,14 +655,15 @@ public sealed class SurfaceFrameComposer
                         }
 
                         // 单卡失败只降级该卡：先用 CPU 后端重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-                        if ((!rendered || face is null) && backend.Kind != SurfaceBackendKind.Cpu)
+                        // 取消不是失败：保持上一帧/空面，不回落 CPU（04 §4.1 的语义）。
+                        if ((!rendered || face is null)
+                            && backend.Kind != SurfaceBackendKind.Cpu
+                            && !SurfaceFramePairing.IsCancelled(reason))
                         {
                             var cpu = _backends[SurfaceBackendKind.Cpu];
                             // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
-                            // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景（几何上仍按 Origin 对齐，不再整窗拉伸）。
-                            var cpuRequest = request.Backdrop?.Content is Image
-                                ? request
-                                : request with { Backdrop = input.Backdrop };
+                            // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景。单卡/批量共用同一构造（唯一实现）。
+                            var cpuRequest = CpuFallbackRequest(request, input.Backdrop);
                             var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
                             var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
                             cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
@@ -668,6 +675,7 @@ public sealed class SurfaceFrameComposer
                                 // 回退可能把裁片换成窗口级背景：指纹必须记**实际**用的那份。
                                 usedBackdrop = cpuRequest.Backdrop;
                                 cardFaceFallbacks++;
+                                Interlocked.Increment(ref _fallbackTotal);
                                 // 这里的 reason 不再是只写字段：帧内短路用同一份 reason 走 SurfaceFramePairing.IsTransient
                                 // 做连续判定，并计入 EngineReadbackNotReadyBeats。
                                 // 短路卡没有发生引擎调用，单独标注，避免与「调用过且未就绪」混读。
@@ -704,7 +712,7 @@ public sealed class SurfaceFrameComposer
                     var faceStarted = composeClock.Elapsed.TotalMilliseconds;
                     var cardFace = BuildCardFace(
                         card, entry, cardLight, material, face, renderedKind, input.Viewport, pointerTouched,
-                        usedBackdrop, layered, out var cardInputs);
+                        usedBackdrop, layered, cardFacts.Glass.Spec, out var cardInputs);
                     buildFaceMs += composeClock.Elapsed.TotalMilliseconds - faceStarted;
                     faces[card.Key] = cardFace;
                     pixelInputs.Add(cardInputs);
@@ -771,7 +779,7 @@ public sealed class SurfaceFrameComposer
                         faces[card.Key] = BuildCardFace(
                             card, entry, null, null, null, backend.Kind, input.Viewport,
                             PointerTouchesCard(card, null, gather, input.Viewport), input.Backdrop, layered,
-                            out var failedInputs);
+                            facts.Glass.Spec, out var failedInputs);
                         pixelInputs.Add(failedInputs);
                     }
                 }
@@ -785,7 +793,8 @@ public sealed class SurfaceFrameComposer
                 cardsBatched = pendingBatch.Count;
                 FlushBatch(
                     pendingBatch, backend, faces, degradations, input.Viewport, ct, ref cardFaceFallbacks,
-                    pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsCpuMs, ref cardsRendered);
+                    pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsCpuMs, ref cardsRendered,
+                    facts.Glass.Spec, input.Backdrop);
                 batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
             }
 
@@ -1170,12 +1179,8 @@ public sealed class SurfaceFrameComposer
             // 区分度由 StaticCacheToken（Angle/Specular/Shadow/LightSignature）+ ProfileId/Quality/预算/事实保证，
             // 且 TrySkipUnchanged 已拒绝「光态与注册表不同源」的帧（窗口光签名必须等于 StableSignature）。
             // 帧证据口径（与 composed 行一致）+ 渲染口径（facts 可能由 backdrop 现算）都进键。
-            medium.Text((gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported).ToString());
-            medium.Text(gather.Facts?.Glass.Spec.Reason ?? "facts-missing");
-            medium.Bool(gather.Facts?.Glass.Spec.SupportsBlur ?? false);
-            medium.Text(facts.Glass.Spec.Tier.ToString());
-            medium.Text(facts.Glass.Spec.Reason);
-            medium.Bool(facts.Glass.Spec.SupportsBlur);
+            medium.Text(SurfacePixelInputs.GlassTokenOf(facts.Glass.Spec));
+            medium.Int(unchecked((int)Interlocked.Read(ref _fallbackTotal)));
             medium.Bool(engineReady);
             medium.Bool(layeredCandidate);
             // 页场装饰是否启用：开启/关闭都会改变输出像素（页场位图有无），必须作为介质参数入键；
@@ -1202,7 +1207,8 @@ public sealed class SurfaceFrameComposer
                 cards.Text(FaceFingerprint(
                     card, entry, cardLight, material,
                     pointerTouched: false,
-                    FaceBoundsDipOf(card, material, input.Viewport), input.Backdrop, false).Token());
+                    FaceBoundsDipOf(card, material, input.Viewport), input.Backdrop, false,
+                    facts.Glass.Spec, "pending").Token());
             }
 
             return new ComposeGateKeys(medium.ToString(), cards.ToString());
@@ -1215,6 +1221,13 @@ public sealed class SurfaceFrameComposer
     }
 
     private static string Fmt(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// CPU 回退请求（**唯一构造点**，单卡与批量共用）：载荷是位图就能直接采样，裁片/只读视图 ⇒ 退回窗口级背景。
+    /// </summary>
+    private static SurfaceBackendRequest CpuFallbackRequest(
+        in SurfaceBackendRequest request, SurfaceTextureFrame? windowBackdrop)
+        => request.Backdrop?.Content is Image ? request : request with { Backdrop = windowBackdrop };
 
     /// <summary>批量通道的挂起卡（渲染上下文；仅无分层帧使用，裁片恒为 null）。</summary>
     private readonly record struct PendingCard(
@@ -1233,11 +1246,12 @@ public sealed class SurfaceFrameComposer
         SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? cardLight,
         ResolvedMaterial? material, Bitmap? face, SurfaceBackendKind renderedKind,
         SurfaceViewport viewport, bool pointerTouched, SurfaceTextureFrame? backdrop, bool layered,
-        out SurfacePixelInputs inputs)
+        SurfaceGlassSpec? glass, out SurfacePixelInputs inputs)
     {
         var faceBoundsDip = FaceBoundsDipOf(card, material, viewport);
         inputs = FaceFingerprint(
-            card, entry, cardLight, material, pointerTouched, faceBoundsDip, backdrop, layered);
+            card, entry, cardLight, material, pointerTouched, faceBoundsDip, backdrop, layered,
+            glass, renderedKind.ToString());
         return new(
             card.Key,
             card.BoundsDip,
@@ -1266,7 +1280,8 @@ public sealed class SurfaceFrameComposer
     {
         if (!SurfaceComposeNecessityCriterion.IsPointerActive(gather.Pointer, gather.Light)) return false;
 
-        var emitters = gather.Light!.Emitters;
+        if (gather.Light is not { } lightState) return false;
+        var emitters = lightState.Emitters;
         var face = FaceBoundsDipOf(card, material, viewport);
         for (var i = 0; i < emitters.Count; i++)
         {
@@ -1329,7 +1344,8 @@ public sealed class SurfaceFrameComposer
         Dictionary<string, SurfaceCardFace> faces, List<SurfaceDegradation> degradations,
         SurfaceViewport viewport, CancellationToken ct, ref int cardFaceFallbacks,
         List<SurfacePixelInputs> pixelInputs, Stopwatch composeClock,
-        ref double cardsPrimaryMs, ref double cardsCpuMs, ref int cardsRendered)
+        ref double cardsPrimaryMs, ref double cardsCpuMs, ref int cardsRendered,
+        SurfaceGlassSpec? glass, SurfaceTextureFrame? windowBackdrop)
     {
         var count = pending.Count;
         var requests = new SurfaceBackendRequest[count];
@@ -1377,11 +1393,15 @@ public sealed class SurfaceFrameComposer
                 }
 
                 // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-                if (!rendered && backend.Kind != SurfaceBackendKind.Cpu)
+                var usedBackdrop = item.Request.Backdrop;
+                if (!rendered
+                    && backend.Kind != SurfaceBackendKind.Cpu
+                    && !SurfaceFramePairing.IsCancelled(reason))
                 {
                     var cpu = _backends[SurfaceBackendKind.Cpu];
                     var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
-                    var cpuRendered = cpu.TryRender(item.Request, out var cpuFace, out var cpuReason);
+                    var cpuRequest = CpuFallbackRequest(item.Request, windowBackdrop);
+                    var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
                     // CPU 回退耗时与单卡分支同口径累加：批量帧的返工成本必须能直接读出。
                     cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
                     if (cpuRendered && cpuFace is not null)
@@ -1389,7 +1409,9 @@ public sealed class SurfaceFrameComposer
                         face = cpuFace;
                         rendered = true;
                         renderedKind = SurfaceBackendKind.Cpu;
+                        usedBackdrop = cpuRequest.Backdrop;
                         cardFaceFallbacks++;
+                        Interlocked.Increment(ref _fallbackTotal);
                         degradations.Add(SurfaceDegradation.Create(
                             SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
                             SurfaceDegradationScope.Card, subject: item.Card.Key, detail: reason));
@@ -1413,7 +1435,8 @@ public sealed class SurfaceFrameComposer
 
                 faces[item.Card.Key] = BuildCardFace(
                     item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind, viewport,
-                    item.PointerTouched, item.Request.Backdrop, false, out var cardInputs);
+                    item.PointerTouched, usedBackdrop, false,
+                    item.Request.Facts?.Glass.Spec ?? glass, out var cardInputs);
                 pixelInputs.Add(cardInputs);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1427,7 +1450,8 @@ public sealed class SurfaceFrameComposer
                 {
                     faces[item.Card.Key] = BuildCardFace(
                         item.Card, item.Entry, item.CardLight, item.Material, null, backend.Kind, viewport,
-                        item.PointerTouched, item.Request.Backdrop, false, out var failedInputs);
+                        item.PointerTouched, item.Request.Backdrop, false,
+                        item.Request.Facts?.Glass.Spec ?? glass, out var failedInputs);
                     pixelInputs.Add(failedInputs);
                 }
             }
@@ -1502,9 +1526,12 @@ public sealed class SurfaceFrameComposer
 
         if (input.Backdrop is not { Available: true })
         {
+            // 空/平坦背板 + 内容型光学降级：玻璃仍在（只摘依赖背板的光学项），不得报成「玻璃消失」。
+            var degraded = facts.Glass.Spec.OpticsDegrades.Count > 0;
             degradations.Add(SurfaceDegradation.Create(
-                SurfaceReason.LayeredBackdropAbsent, SurfaceDegradationStage.Layer,
-                SurfaceDegradationScope.Window));
+                degraded ? SurfaceReason.LayeredBackdropDegraded : SurfaceReason.LayeredBackdropAbsent,
+                SurfaceDegradationStage.Layer, SurfaceDegradationScope.Window,
+                detail: degraded ? "backdrop.content-degraded" : null));
             return null;
         }
 
@@ -1658,6 +1685,7 @@ public sealed class SurfaceFrameComposer
 
         engineMissing = composition.Mode == SurfaceCompositionMode.EngineComposition;
         if (engineMissing
+            && SurfaceEngineFramePump.Enabled
             && budget.Quality != SurfaceFrameQuality.Minimal
             && _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
             && engine.Status.IsReady)
@@ -1719,8 +1747,10 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private static SurfacePixelInputs FaceFingerprint(
         SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? light, ResolvedMaterial? material,
-        bool pointerTouched, RectangleF faceBoundsDip, SurfaceTextureFrame? backdrop, bool layered)
-        => SurfacePixelInputs.Card(card, entry, faceBoundsDip, light, material, pointerTouched, backdrop, layered);
+        bool pointerTouched, RectangleF faceBoundsDip, SurfaceTextureFrame? backdrop, bool layered,
+        SurfaceGlassSpec? glass = null, string renderedKind = "unknown")
+        => SurfacePixelInputs.Card(
+            card, entry, faceBoundsDip, light, material, pointerTouched, backdrop, layered, glass, renderedKind);
 
     /// <summary>
     /// 整帧指纹：帧级事实 + 逐卡像素输入，**委托** <see cref="SurfacePixelInputs.Frame"/>（唯一字段列表）。

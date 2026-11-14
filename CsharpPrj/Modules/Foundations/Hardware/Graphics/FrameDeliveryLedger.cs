@@ -106,6 +106,9 @@ public sealed class FrameDeliveryLedger
     private readonly int _slotItemsPerBeat;
     private readonly int _recentCapacity;
 
+    /// <summary>连续计数表的回收上界（超过才做一次清扫；常态不产生额外扫描）。</summary>
+    private const int StreakCapacity = 1024;
+
     private long _beat;
     private long _sequence;
     private long _generation;
@@ -115,6 +118,7 @@ public sealed class FrameDeliveryLedger
     private long _cancelled;
     private long _mismatched;
     private long _slotThrottled;
+    private long _emptyTokenClaims;
 
     /// <summary>构造账本。</summary>
     /// <param name="options">准入声明（数值由宿主给）。</param>
@@ -167,6 +171,15 @@ public sealed class FrameDeliveryLedger
 
     /// <summary>因尺寸槽额度未获准的次数。</summary>
     public long SlotThrottled => Interlocked.Read(ref _slotThrottled);
+
+    /// <summary>
+    /// 「引擎未回填 frame token」而按兼容语义放行的次数（诊断可见化）。
+    /// <para>判据本身保持既有的宽松语义（空 token 视为同一请求），但该路径必须可数，否则错帧缺口在日志里完全不可见。</para>
+    /// </summary>
+    public long EmptyTokenClaims => Interlocked.Read(ref _emptyTokenClaims);
+
+    /// <summary>记一次空 token 放行（由交付判据的调用方在 frame token 为空时调用）。</summary>
+    public void NoteEmptyTokenClaim() => Interlocked.Increment(ref _emptyTokenClaims);
 
     /// <summary>在途登记键数（含已过宽限未清理的）。</summary>
     public int InFlightCount => _inFlight.Count;
@@ -307,7 +320,8 @@ public sealed class FrameDeliveryLedger
             if (allowed > 0)
             {
                 state.Used += allowed;
-                state.Cursor = (startOrdinal + _slotItemsPerBeat) % candidateCount;
+                // 游标按**实际获准数**前进：按满额度推进会跳过本拍未获额度的候选。
+                state.Cursor = (startOrdinal + allowed) % candidateCount;
             }
 
             // 未获准的候选数（可见化：槽额度是否真的在挡人）。

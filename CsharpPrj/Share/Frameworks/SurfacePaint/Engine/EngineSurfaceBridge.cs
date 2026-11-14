@@ -458,7 +458,7 @@ public static partial class EngineSurfaceBridge
     /// 帧对象构造（**唯一实现**，单卡与批量共用）：字段集合只此一处，禁在第二个响应解析里再写一遍。
     /// </summary>
     private static EngineSurfaceFrame ComposeFrame(
-        JsonElement card, EngineSurfaceRequest request, byte[] rgba, IReadOnlyList<string> degradations)
+        JsonElement card, EngineSurfaceRequest request, byte[] rgba, SurfaceDegradationSet degradations)
         => new(
             GetInt(card, "width", request.Width),
             GetInt(card, "height", request.Height),

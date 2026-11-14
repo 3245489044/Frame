@@ -620,11 +620,11 @@ internal static class SurfacePresentHost
         {
             form.BeginInvoke((Action)(() => ApplyScreenEvalProduct(form, hook, product)));
         }
-        catch (InvalidOperationException)
+        catch (ObjectDisposedException)
         {
             product.Dispose();
         }
-        catch (ObjectDisposedException)
+        catch (InvalidOperationException)
         {
             product.Dispose();
         }
@@ -637,12 +637,12 @@ internal static class SurfacePresentHost
         {
             form.BeginInvoke((Action)(() => AbandonScreenEval(hook, generation, reason)));
         }
+        catch (ObjectDisposedException)
+        {
+        }
         catch (InvalidOperationException)
         {
             // 窗口已销毁：没有账本可复位，事实随窗口消失。
-        }
-        catch (ObjectDisposedException)
-        {
         }
     }
 

@@ -388,8 +388,20 @@ public static class SurfaceEngineFramePump
     /// <summary>渲染作业：缓存 → 准入 → 端口 → 位图 → 落位（单卡与批量共用同一条九相位推进）。</summary>
     internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
+        => TryFrameJob(job, port, log, out _);
+
+    /// <summary>
+    /// 渲染作业，并带出本卡原因（**逐卡归因**）：多窗口/多线程并发时不得回读进程级静态 <c>LastReason</c>。
+    /// </summary>
+    /// <param name="job">渲染作业。</param>
+    /// <param name="port">引擎端口。</param>
+    /// <param name="log">事件日志。</param>
+    /// <param name="reason">本卡失败原因（成功 ⇒ 空串）。</param>
+    internal static Bitmap? TryFrameJob(
+        SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log, out string reason)
     {
-        var results = RunBeat(new SurfaceFrameJob?[] { job }, port, log, out _);
+        var results = RunBeat(new SurfaceFrameJob?[] { job }, port, log, out var reasons);
+        reason = reasons.Length > 0 ? reasons[0] ?? string.Empty : string.Empty;
         return results[0];
     }
 
@@ -520,18 +532,20 @@ public static class SurfaceEngineFramePump
             if (beat.Jobs[i] is not { } job) continue;
 
             var budgetKey = BudgetKey(job);
-            if (Delivery.InCooldown(budgetKey))
-            {
-                beat.Reasons[i] = "transient-degraded";
-                LastReason = "transient-degraded";
-                continue;
-            }
-
+            // 缓存优先：命中意味着这一帧已可交付；冷却的本意是抑制「对同一目标反复重新提交」，
+            // 不得把本来就能交付的缓存帧一起压住（否则 2s 冷却期内屏上是旧帧）。
             var cacheKey = CacheKey(job.Domain, job.Token);
             if (Frames.TryGet(cacheKey, out var cached))
             {
                 Delivery.ClearBackoff(cacheKey, budgetKey);
                 beat.Results[i] = cached;
+                continue;
+            }
+
+            if (Delivery.InCooldown(budgetKey))
+            {
+                beat.Reasons[i] = "transient-degraded";
+                LastReason = "transient-degraded";
                 continue;
             }
 
@@ -589,7 +603,7 @@ public static class SurfaceEngineFramePump
             beat.Requests.Add(job.Request);
         }
 
-        account.Add(BudgetChannel.EncodeDraw, beat.Requests.Count);
+        // 不在 Encode 记绘制单元数：本相尚未跨边界，且可能被 Submit 截断（记 admitted 会高报）。
     }
 
     /// <summary>
@@ -617,6 +631,8 @@ public static class SurfaceEngineFramePump
         if (allowed == 0) return;
 
         Interlocked.Add(ref _renderRequests, allowed);
+        // 实际提交单位是「获批的卡数」：Encode 记的是 admitted（可能被截断），Submit 才是真正跨边界的量。
+        account.Add(BudgetChannel.EncodeDraw, allowed);
 
         if (beat.IsSingle)
         {
@@ -639,11 +655,8 @@ public static class SurfaceEngineFramePump
         try
         {
             beat.Port.TryRenderMany(beat.Requests, frames, batchReasons);
-            var tokens = new string[allowed];
-            for (var k = 0; k < allowed; k++) tokens[k] = beat.Jobs[beat.Admitted[k]]!.Token;
-
-            // 与单卡同一配对契约：按 token 认领，认领不到 ⇒ frame-not-ready（绝不把别人的帧塞给当前卡）。
-            SurfaceFramePairing.PairBatch(tokens, frames, batchReasons, 0, allowed);
+            // 配对由**响应解析者**（批量桥）完成：泵再配一次等于同一判据执行两遍，
+            // 且泵内结果被直接丢弃（若配对将来带计数/去重账，会双计）。
         }
         catch (OperationCanceledException)
         {
@@ -685,6 +698,16 @@ public static class SurfaceEngineFramePump
             var frame = beat.FrameAt(k);
             var pairReason = beat.ReasonAt(k);
 
+            // 取消 = 未完成，不是失败：单独留账，且不触发 CPU 回退（由上层的原因判定保证）。
+            if (SurfaceFramePairing.IsCancelled(pairReason))
+            {
+                Delivery.NoteCancelled(
+                    CacheKey(job.Domain, job.Token), job.Token, BeatLane, FramePhase.Submit.ToString());
+                beat.Reasons[index] = SurfaceFramePairing.CancelledReason;
+                LastReason = SurfaceFramePairing.CancelledReason;
+                continue;
+            }
+
             if (frame is null || !frame.HasPixels)
             {
                 var failure = frame is null
@@ -719,6 +742,8 @@ public static class SurfaceEngineFramePump
                 continue;
             }
 
+            // 引擎未回填帧 token ⇒ 兼容语义放行；该路径必须可数（否则错帧缺口在诊断里不可见）。
+            if (string.IsNullOrEmpty(frame.FrameToken)) Delivery.NoteEmptyTokenClaim();
             Delivery.NoteDelivered(cacheKey, budgetKey, job.Token, BeatLane);
             beat.Results[index] = bitmap;
         }
@@ -988,7 +1013,19 @@ public static class SurfaceEngineFramePump
         foreach (var spec in ordered)
         {
             // 材质自身的 backdrop 层由上面唯一一条基底项替代（避免双画/双采样）。
-            if (hasBackdropItem && spec.Kind == LayerPrimitive.Backdrop) continue;
+            // 没有基底项时**不得**降级成一条采样型 Backdrop 项：它的 Param0..3 是角度/宽度/模糊/强度，
+            // 与基底项的「模糊/折射/色散/菲涅耳」参数语义不同，会让着色器画出「错误的玻璃」。
+            if (spec.Kind == LayerPrimitive.Backdrop)
+            {
+                if (!hasBackdropItem)
+                {
+                    LogDegraded(
+                        log, "backdrop-layer-without-glass",
+                        subject + "|" + spec.Primitive);
+                }
+
+                continue;
+            }
             // engine 列的临时补表（appearance.ushar 无 engine 载体记录）：不支持 ⇒ 不落笔 + 留痕。
             var placement = SurfaceEnginePrimitiveMap.Resolve(spec.Kind);
             if (placement.DrawKind is not { } kind)

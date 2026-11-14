@@ -431,7 +431,7 @@ internal static class SurfaceWindowBackdropSource
             return SliceOutcome.Invalidated;
         }
 
-        if (size.Width != pass.Width || size.Height != pass.Height || origin != pass.OriginPx)
+        if (size.Width != pass.Size.Width || size.Height != pass.Size.Height || origin != pass.OriginPx)
         {
             return SliceOutcome.Invalidated;
         }

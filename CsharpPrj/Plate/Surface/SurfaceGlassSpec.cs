@@ -124,11 +124,11 @@ public sealed record SurfaceGlassOpticsDegrade(
 
 /// <summary>
 /// 某计算路径在本次选层下的**兑现视图**：这一档声明了哪几项、这条路径真的兑现哪几项。
-/// <para>名字是机器可读的 <c>T&lt;tier&gt;/optics=&lt;a+b+c&gt;</c>（固定序 blur→refract→dispersion，空集写 <c>none</c>）；
-/// 同一完整名 ⇔ 同一光学项集合（名字里就是集合本身，天然可对拍）。</para>
+/// <para>名字是机器可读的 <c>T&lt;tier&gt;/&lt;compute&gt;/optics=&lt;a+b+c&gt;</c>（固定序 blur→refract→dispersion，空集写 <c>none</c>）；
+/// 同一完整名 ⇔ 同一算路 + 同一光学项集合（名字里就是这两件事本身，天然可对拍）。</para>
 /// </summary>
 /// <param name="Compute">计算路径。</param>
-/// <param name="Name">完整名（可 grep / 可排序；不含空格与自然语言）。</param>
+/// <param name="Name">完整名（如 <c>T2/cpu/optics=blur</c>；可 grep / 可排序；不含空格与自然语言）。</param>
 /// <param name="Delivered">已兑现的档位项（依赖背板的三项；按固定序）。</param>
 /// <param name="Missing">未兑现的档位项（依赖背板的三项；按固定序）。</param>
 /// <param name="Degraded">本次实际摘除的项（档位项 + 叠加项；只描述事实，不生成词表条目）。</param>
@@ -618,13 +618,19 @@ public sealed record SurfaceGlassSpec(
             degraded.Add(feature);
         }
 
-        return new SurfaceGlassDeliveryView(compute, OpticsName(tier, delivered), delivered, missing, degraded);
+        return new SurfaceGlassDeliveryView(compute, OpticsName(compute, tier, delivered), delivered, missing, degraded);
     }
 
-    /// <summary>机器可读完整名：<c>T&lt;tier&gt;/optics=&lt;a+b+c&gt;</c>（固定序，空集 <c>none</c>）。</summary>
-    private static string OpticsName(GlassTier tier, IReadOnlyList<SurfaceGlassFeature> delivered)
+    /// <summary>
+    /// 机器可读完整名：<c>T&lt;tier&gt;/&lt;compute&gt;/optics=&lt;a+b+c&gt;</c>（固定序，空集 <c>none</c>）。
+    /// <para>算路段是名字的一部分：两条算路同档同集合时像素仍可能不同（GDI 走降采样盒近似、引擎走高斯 σ），
+    /// 不写算路就会让「同完整名」被读成「同像素」。</para>
+    /// </summary>
+    private static string OpticsName(
+        SurfaceGlassCompute compute, GlassTier tier, IReadOnlyList<SurfaceGlassFeature> delivered)
     {
-        var name = "T" + ((int)tier).ToString(System.Globalization.CultureInfo.InvariantCulture) + "/optics=";
+        var name = "T" + ((int)tier).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                   + "/" + ComputeToken(compute) + "/optics=";
         if (delivered.Count == 0) return name + "none";
         for (var i = 0; i < delivered.Count; i++)
         {
@@ -634,6 +640,15 @@ public sealed record SurfaceGlassSpec(
 
         return name;
     }
+
+    /// <summary>算路段的机器词（与 <c>carrier.compute</c> 的受控值同词：cpu / engine / css）。</summary>
+    private static string ComputeToken(SurfaceGlassCompute compute) => compute switch
+    {
+        SurfaceGlassCompute.Cpu => "cpu",
+        SurfaceGlassCompute.Engine => "engine",
+        SurfaceGlassCompute.Css => "css",
+        _ => throw new ArgumentOutOfRangeException(nameof(compute), compute, null),
+    };
 
     /// <summary>把一次 min 结果摊成结构化记录（声明一步 + 每个可达键一步 + 至多一个降级步）。**禁止在别处再组成第二份结论**。</summary>
     private static SurfaceGlassResolution Resolve(

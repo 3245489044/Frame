@@ -14,8 +14,10 @@
          例外：Plate.Surface（net10.0 零依赖，引不到 net10.0-windows 的 Contracts），只做 C3 词法校验
       C3 发射 ⊆ 词表：发射面内 Reason=/reason=/state= 的码字面量，其前缀必须已登记
       C4 词表 ⊆ 发射：每条登记码至少有一个发射点（格式化器调用 / SurfaceReason.<Member> / 引号字面量）；
-         零发射 = 冗余（UNUSED-1），判红
-      C5 已合并拼写不得复发：contract-carrier-unmet / "pagefield=" / "tier-clamped:" 直接拼接
+         零发射 = 冗余（UNUSED-1），判红（不再有白名单）
+      C5 已合并拼写不得复发：contract-carrier-unmet / contract-carrier-emulated / "pagefield=" / "tier-clamped:" 直接拼接
+      C6 ModuleRule 隔离面的同码镜像：零 ProjectReference 的工程（引不到 Contracts）只能与词表同拼写，
+         其字面量必须等于词表码（词法校验，不建立类型依赖）
 
     退出码：0 = 全绿；1 = 有违规；脚本自身异常 = 非 0（不得当作通过）。
 
@@ -60,20 +62,9 @@ foreach ($path in @($vocabulary, $registryJson) + ($emitterFiles | ForEach-Objec
 $violations = New-Object System.Collections.Generic.List[string]
 $debt = New-Object System.Collections.Generic.List[string]
 
-# C4 的改前既有冗余（改前登记、全仓零发射；删它们要动 PublicApi 基线，非本批文件面）。
-# 只许删不许加：某条一旦有发射，脚本会提示从本表移除。
-$debtUnused = @(
-    'scope-version-mismatch'
-    'window-background-reentrant'
-    'role-undetermined'
-    'window-capture-failed'
-    'pointer-missing'
-    'frame-double-produced'
-    'window-capture-unavailable'
-    'window-background-failed'
-    'capture-reentrant'
-    'plan-missing'
-)
+# C4 的改前既有冗余白名单：本批已清零（10 条零发射码已从词表删除）。
+# 只许减不许增：新增零发射码永远直接判红，不得加回本表。
+$debtUnused = @()
 $debtSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 $vocabularyText = [IO.File]::ReadAllText($vocabulary)
 
@@ -195,6 +186,9 @@ if ($AllowDebt) {
 if ([regex]::IsMatch($allEmitterText, '"contract-carrier-unmet"')) {
     $violations.Add('[C5] contract-carrier-unmet 复发（已合并为 carrier-unmet:<capability>）')
 }
+if ([regex]::IsMatch($allEmitterText, '"contract-carrier-emulated"')) {
+    $violations.Add('[C5] contract-carrier-emulated 复发（已合并为 carrier-unmet:<capability>，观察点由 Violations/Degradations 区分）')
+}
 if ([regex]::IsMatch($allEmitterText, '"pagefield\s*=')) {
     $violations.Add('[C5] "pagefield=" 直接拼接复发（改走 SurfaceReasonCode.PageFieldKey/PageFieldText）')
 }
@@ -202,6 +196,33 @@ foreach ($relative in $emitterText.Keys) {
     if ($relative -eq $plateExempt) { continue }
     if ([regex]::IsMatch($emitterText[$relative], '"tier-clamped\s*:')) {
         $violations.Add("[C5] $relative 出现 `"tier-clamped:`" 直接拼接（改走 SurfaceReasonCode.TierClamped）")
+    }
+}
+
+# ---- C6 ModuleRule 隔离面的同码镜像（词法校验，不建立类型依赖） ----
+# CapabilityResolution 的 ModuleRule = 零 ProjectReference（引不到 net10.0-windows 的 Contracts），
+# 该工程里的同码字面量只能靠拼写一致；两处一旦漂移，这里判红（与 Plate 的 C3 例外同一处置口径）。
+$isolatedMirrors = @(
+    @{
+        File   = 'Frame\CsharpPrj\Modules\Frameworks\CapabilityResolution\SurfaceTransparencyPolicy.cs'
+        Const  = 'ReasonFaceUnsupported'
+        Member = 'FaceUnsupported'
+    }
+)
+foreach ($mirror in $isolatedMirrors) {
+    $path = Join-Path $Root $mirror.File
+    if (-not (Test-Path -LiteralPath $path)) { throw "判据标的缺失：$path（判据不可判）" }
+    $mirrorText = [IO.File]::ReadAllText($path)
+    $found = [regex]::Match(
+        $mirrorText, 'const\s+string\s+' + [regex]::Escape($mirror.Const) + '\s*=\s*"(?<code>[^"]*)"')
+    if (-not $found.Success) {
+        $violations.Add("[C6] $($mirror.File) 找不到 $($mirror.Const) 的字面量定义（判据不可判）")
+        continue
+    }
+    $expected = $memberCode[$mirror.Member]
+    $actual = $found.Groups['code'].Value
+    if ($actual -ne $expected) {
+        $violations.Add("[C6] $($mirror.File) $($mirror.Const)='$actual' ≠ 词表 $($mirror.Member)='$expected'（同码两处漂移）")
     }
 }
 

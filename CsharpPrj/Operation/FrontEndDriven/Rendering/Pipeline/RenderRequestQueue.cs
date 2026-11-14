@@ -109,7 +109,9 @@ public sealed class RenderRequestQueue
     }
 
     // scope+version 去重存储收敛到通用 VersionedKeyedQueue（latest-wins）；同 scope 合并经 TryMergeOrRegister（原子）。
-    private readonly VersionedKeyedQueue<string, PendingEntry> _latest = new(StringComparer.OrdinalIgnoreCase);
+    // 唤醒出口 = ScheduleDrain：执行期入队（visibility-self-heal 等）的唤醒由队列退出点必达补发，
+    // 不再依赖每个调用点在 maxPasses 用尽后自己补一次 Post（ERR-01）。
+    private readonly VersionedKeyedQueue<string, PendingEntry> _latest;
 
     private readonly Func<string, string?, Task<RenderOutcome>> _fullLoadRenderer;
     private readonly Func<string, Task<object?>> _incrementalRenderer;
@@ -127,6 +129,7 @@ public sealed class RenderRequestQueue
         _dispatcherResolver = dispatcherResolver ?? throw new ArgumentNullException(nameof(dispatcherResolver));
         _fullLoadRenderer = fullLoad ?? throw new ArgumentNullException(nameof(fullLoad));
         _incrementalRenderer = incremental ?? throw new ArgumentNullException(nameof(incremental));
+        _latest = new VersionedKeyedQueue<string, PendingEntry>(StringComparer.OrdinalIgnoreCase, ScheduleDrain);
     }
 
     public int PendingScopeCount => _latest.Count;
@@ -210,12 +213,13 @@ public sealed class RenderRequestQueue
                 new { scope = RenderScope.Label(live.Request.Scope), scopeAll = live.Request.ScopeAll, kind = live.Request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
         }
 
-        ScheduleDrain();
+        // 唤醒由队列统一兑现（登记信号 / drain 退出点），此处不再另投一次 Post——否则「执行期入队」又多一条旁路。
         return tcs.Task;
     }
 
-    /// <summary>调度单消费者：经 UI 线程回投（Post），由消息泵串行执行（async Drain 循环吞掉执行期新请求）。
-    /// 调度器缺失（测试/装配期）⇒ 显式失败全部待执行请求（不跨线程执行、不静默滞留）。</summary>
+    /// <summary>调度单消费者：经 UI 线程回投（Post），由消息泵串行执行。
+    /// <para>本方法是队列的唯一唤醒出口（登记时无 drain 在跑、或 drain 退出点仍有执行期入队时由队列调用）。
+    /// 调度器缺失（测试/装配期）⇒ 显式失败全部待执行请求（不跨线程执行、不静默滞留）。</para></summary>
     private void ScheduleDrain()
     {
         var dispatcher = _dispatcherResolver();
@@ -283,13 +287,13 @@ public sealed class RenderRequestQueue
                 return true; // 渲染队列无 break 语义，恒继续遍历
             },
             onStale: (scope, entry) => Complete(entry, RenderOutcome.Fail("superseded：被同 scope 新版本请求取代")),
-            // 帧边界：一次 Post = 一帧，只做一轮遍历。执行期新登记的请求已由 EnqueueCore 各自 Post 到下一帧，
-            // 不再在同一次 drain 里反复消化（原 32 轮上限既无来源，也让单帧长期占住 UI 线程）。
+            // 帧边界：一次 Post = 一帧，只做一轮遍历。执行期新登记的请求不再由入队方各自补投，
+            // 而是由队列退出点判定「仍有存量」后必达补发一次唤醒（排到下一帧），不再有「漏 Post 即永久滞留」的窗口。
             maxPasses: 1);
 
         if (_latest.Count > 0)
         {
-            // 执行期新请求已被各自 Post 排到下一帧（帧边界）：这是**设计正常路径**，不是异常。
+            // 执行期新请求已由队列退出点补发唤醒排到下一帧（帧边界）：这是**设计正常路径**，不是异常。
             // 收敛为窗口内一条汇总（含被折叠条数），避免每帧两行噪音（原每帧 Info + 未登记模板 UNKNOWN）。
             const string deferredGateKey = "fde:RenderRequestQueue_deferred";
             if (LogEmissionGate.ShouldEmit(deferredGateKey, 5000))

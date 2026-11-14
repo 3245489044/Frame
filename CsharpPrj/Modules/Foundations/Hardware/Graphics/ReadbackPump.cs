@@ -18,6 +18,25 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
 {
     private readonly record struct PendingFrame(int Slot, long SubmittedTimestamp, long SubmittedTicks);
 
+    /// <summary>
+    /// Map 成功后对 staging 槽位的租约：取得即拥有，Dispose 归还（<see cref="IReadbackBackend{TSource}.Unmap"/>）。
+    /// <para>归还写成作用域对象而不是在每个 return 前手写一次：成功、行视图不可用、拷贝抛异常
+    /// 三条路径都经过同一处归还，漏归还不再是「某分支忘了写」而是「不写作用域就不成立」。</para>
+    /// </summary>
+    private readonly struct MappedSlot : IDisposable
+    {
+        private readonly IReadbackBackend<TSource> _backend;
+        private readonly int _slot;
+
+        public MappedSlot(IReadbackBackend<TSource> backend, int slot)
+        {
+            _backend = backend;
+            _slot = slot;
+        }
+
+        public void Dispose() => _backend.Unmap(_slot);
+    }
+
     private readonly IReadbackBackend<TSource> _backend;
     private readonly Queue<PendingFrame> _pending = new();
     private readonly int _width;
@@ -174,29 +193,28 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
                 return outcome.DeviceLost ? ReadbackStatus.DeviceLost : ReadbackStatus.Invalid;
             }
 
-            try
+            // 取得即拥有：Map 成功后的归还由作用域负责，下列所有出口都走同一处 Unmap。
+            var status = ReadbackStatus.Invalid;
+            using (new MappedSlot(_backend, frame.Slot))
             {
                 var rowBytes = _width * 4;
                 // Map 成功 ≠ 子资源可用：空指针读裸指针即原生 AV；行距不足由 RowCopy 的
-                // 同一判据拒绝（判据只有一处），此处只把它转成可判定的 Invalid 并出队。
-                if (rows.DataPointer == IntPtr.Zero || !RowsAreUsable(rows.RowPitch, rowBytes))
+                // 同一判据拒绝（判据只有一处），此处只把它转成可判定的 Invalid。
+                if (rows.DataPointer != IntPtr.Zero && RowsAreUsable(rows.RowPitch, rowBytes))
                 {
-                    _pending.Dequeue(); // 丢弃不可用帧，避免队列被永久卡住。
-                    LastReadSpinMs = SinceEntryMs();
-                    return ReadbackStatus.Invalid;
+                    var buffer = new byte[rowBytes * _height];
+                    RowCopy.Copy(rows.DataPointer, rows.RowPitch, buffer, rowBytes, rowBytes, _height);
+                    rgba = buffer;
+                    status = ReadbackStatus.Ready;
                 }
-
-                var buffer = new byte[rowBytes * _height];
-                RowCopy.Copy(rows.DataPointer, rows.RowPitch, buffer, rowBytes, rowBytes, _height);
-                rgba = buffer;
-            }
-            finally
-            {
-                _backend.Unmap(frame.Slot);
             }
 
+            // 出队与判据在归还之后：槽位先回到「可再次 Map」，帧才离开待读队列。
             _pending.Dequeue();
             LastReadSpinMs = SinceEntryMs();
+            if (status != ReadbackStatus.Ready)
+                return status; // 丢弃不可用帧，避免队列被永久卡住。
+
             LastAvailableDelayMs =
                 (Stopwatch.GetTimestamp() - frame.SubmittedTicks) * 1000.0 / Stopwatch.Frequency;
             submittedTimestamp = frame.SubmittedTimestamp;

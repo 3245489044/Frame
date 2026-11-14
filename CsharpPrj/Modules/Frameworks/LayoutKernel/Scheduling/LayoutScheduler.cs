@@ -36,7 +36,7 @@ public sealed class LayoutScheduler
     private readonly LayoutSchedulerOptions _options;
     private readonly ILayoutClock _clock;
     private readonly ILayoutTrace? _trace;
-    private readonly VersionedKeyedQueue<string, string> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly VersionedKeyedQueue<string, string> _pending;
 
     // work 失败按 scope 独立计费（与"滞留帧预算"分离，不能混用）：
     // 连续失败 ≤ DrainBudget → 重新入队重试；超限 → 终态隔离并通知收敛机，坏 scope 不空转也不永久停更。
@@ -103,6 +103,8 @@ public sealed class LayoutScheduler
         _dispatcherResolver = dispatcherResolver ?? throw new ArgumentNullException(nameof(dispatcherResolver));
         _work = work ?? throw new ArgumentNullException(nameof(work));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        // 唤醒出口 = ScheduleDrain：执行期入队的唤醒由队列退出点必达补发，不再依赖每处调用点自己 Post。
+        _pending = new VersionedKeyedQueue<string, string>(StringComparer.OrdinalIgnoreCase, ScheduleDrain);
         _shouldRetry = shouldRetry;
         _onBudgetExhausted = onBudgetExhausted;
         _clock = clock ?? SystemClock.Instance;
@@ -137,9 +139,13 @@ public sealed class LayoutScheduler
         }
 
         _pending.Register(scope, scope);
-        ScheduleDrain();
+        // 唤醒由队列的登记信号/退出点统一兑现（禁在此处另投一次，否则「执行期入队」又多一条旁路）。
     }
 
+    /// <summary>
+    /// 排空唤醒出口（队列登记时无 drain 在跑、或 drain 退出点仍有执行期入队时调用）。
+    /// <para>dispatcher 缺失 ⇒ 同步排空；执行期重入 ⇒ 置 <see cref="_rerunRequested"/> 交给外层循环，避免递归加深栈。</para>
+    /// </summary>
     private void ScheduleDrain()
     {
         var dispatcher = _dispatcherResolver();

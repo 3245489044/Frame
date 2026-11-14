@@ -304,15 +304,22 @@ public sealed class WinFormApplier
         // E2·属性通道单一写者：材质投影器已接管该控件 BackColor 时，声明属性不得再写（禁顺序依赖；
         // 剥离发生在归一化产物上，故回写基线同一份，不会造成「未应用属性进入基线」）。
         // C 类收编：玻璃/非 DirectColor 族由材质通道负责底色，旧样式 BackColor 不得再写（禁第二写者）。
-        if (SkinDecorator.IsPropertyChannelOwned(control)
-            || (SurfaceStyleBridge.SuppressStyleBackColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
+        var propertyOwned = SkinDecorator.IsPropertyChannelOwned(control);
+        var stripBackColor = propertyOwned
+            || (SurfaceStyleBridge.SuppressStyleBackColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null);
+        if (stripBackColor)
             normalized.Remove(UIProtocol.Prop_BackColor);
 
         // U1·前景色同源：材质通道已裁决对比色时，声明的 ForeColor（如 styles.json 的白字）
         // 不得再写，否则会在材质面上覆盖成不可见文字（P-A 根因）。
-        if (SkinDecorator.IsPropertyChannelOwned(control)
-            || (SurfaceStyleBridge.SuppressStyleForeColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null))
+        var stripForeColor = propertyOwned
+            || (SurfaceStyleBridge.SuppressStyleForeColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null);
+        if (stripForeColor)
             normalized.Remove(UIProtocol.Prop_ForeColor);
+
+        // 剥离声明色不得静默：接管期间逐次累计，解除接管时随解除事实一并落出（见 SkinDecorator.ReleasePropertyOwnership）。
+        if (propertyOwned)
+            SkinDecorator.NoteDeclaredColorsStripped(control, stripBackColor, stripForeColor);
 
         // R3·布局真源收敛（SingleImplementation）：ECS 布局托管实体（proportional / 定点 / dock·anchor 原生意图）
         // 的像素 Bounds 不再由内容 Apply 写入——物理 Bounds 唯一由 LayoutProjector（纯 ECS 父原点）在挂载后投影。

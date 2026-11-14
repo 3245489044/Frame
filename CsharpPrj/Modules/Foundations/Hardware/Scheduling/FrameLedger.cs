@@ -40,6 +40,9 @@ public sealed class FrameLedger
         public bool Declared;
         public int UsedItems;
         public double UsedMs;
+
+        /// <summary>所在相位被取消：用量是部分量，不作超界判据。</summary>
+        public bool Incomplete;
     }
 
     private readonly HardwareProfile _profile;
@@ -102,7 +105,11 @@ public sealed class FrameLedger
         return itemsOk && msOk;
     }
 
-    /// <summary>记账；额度未声明时按"未声明"入账（不抛、不吞，由报告显式暴露）。</summary>
+    /// <summary>
+    /// 记账；额度未声明时按"未声明"入账（不抛、不吞，由报告显式暴露）。
+    /// <para>耗时只记到通道（通道时间维度的唯一写者）；相位耗时由 <see cref="BeginPhase"/> 计时单写，
+    /// 同一毫秒数不会在两处各写一遍。</para>
+    /// </summary>
     public void Consume(FramePhase phase, BudgetChannel channel, int items, double elapsedMs)
     {
         if (items < 0)
@@ -114,9 +121,7 @@ public sealed class FrameLedger
         entry.UsedItems += items;
         entry.UsedMs += elapsedMs;
 
-        int phaseIndex = (int)phase;
-        _phaseItems[phaseIndex] += items;
-        _phaseMs[phaseIndex] += elapsedMs;
+        _phaseItems[(int)phase] += items;
     }
 
     /// <summary>相位计时作用域：Dispose 时按单调时钟把耗时记入该相位。</summary>
@@ -127,7 +132,7 @@ public sealed class FrameLedger
         return new PhaseScope(this, phase);
     }
 
-    /// <summary>相位计时只累加到相位汇总，不虚构通道账目（避免把耗时记到无关通道）。</summary>
+    /// <summary>相位计时只累加到相位汇总（相位耗时的唯一写者）；通道耗时由 <see cref="Consume"/> 显式落账。</summary>
     internal void EndPhase(FramePhase phase, double elapsedMs)
         => _phaseMs[(int)phase] += elapsedMs;
 
@@ -152,12 +157,12 @@ public sealed class FrameLedger
     /// <summary>某相位已记账的条目数。</summary>
     public int PhaseItems(FramePhase phase) => _phaseItems[(int)phase];
 
-    /// <summary>某相位已记账的毫秒数（含 <see cref="BeginPhase"/> 计时与通道记账带入的耗时）。</summary>
+    /// <summary>某相位已记账的毫秒数（<see cref="BeginPhase"/> 计时的唯一落点）。</summary>
     public double PhaseElapsedMs(FramePhase phase) => _phaseMs[(int)phase];
 
     /// <summary>
     /// 声明某相位在本帧的额度（毫秒/条目/车道标签）。同一相位只允许声明一次；
-    /// 声明的主通道同时按条目额度登记，供 <see cref="TryReserve"/> 与报告使用。
+    /// 声明的主通道同时按条目与毫秒额度登记，供 <see cref="TryReserve"/>、超界判定与报告使用。
     /// </summary>
     public void DeclarePhase(in FramePhaseQuota quota)
     {
@@ -176,8 +181,22 @@ public sealed class FrameLedger
         _phaseQuotaDeclared[index] = true;
         _phaseStatus[index] = FramePhaseStatus.NotRun;
 
+        // 主通道同时登记条目与毫秒两套额度：时间额度不再在声明处被丢弃。
         if (quota.Channel is { } channel)
-            Declare(new PhaseQuota(quota.Phase, channel, quota.Items, 0d));
+            Declare(new PhaseQuota(quota.Phase, channel, quota.Items, quota.Milliseconds));
+    }
+
+    /// <summary>
+    /// 把某相位已记账的全部通道标为「未完成」（相位体被取消）。
+    /// <para>取消不是超界：部分耗时/条目保留为事实，但不再进超界分子。</para>
+    /// </summary>
+    internal void MarkPhaseIncomplete(FramePhase phase)
+    {
+        for (int i = 0; i < _order.Count; i++)
+        {
+            if (_order[i].Phase == phase)
+                _order[i].Incomplete = true;
+        }
     }
 
     /// <summary>登记相位在本帧的执行状态（Ran / Skipped / Fused）；原因随报告露出。</summary>
@@ -208,7 +227,8 @@ public sealed class FrameLedger
                 entry.QuotaItems,
                 entry.UsedMs,
                 entry.QuotaMs,
-                entry.Declared);
+                entry.Declared,
+                !entry.Incomplete);
         }
 
         var phases = new PhaseReport[_phaseMs.Length];

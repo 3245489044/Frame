@@ -9,12 +9,46 @@ using System.Threading.Tasks;
 namespace Modules.Foundations.Collections.Keyed;
 
 /// <summary>
+/// 队列计数快照（可复算判据：<c>Enqueued = Consumed + Stale + Removed + Superseded + Count</c>）。
+/// <para><see cref="StrandedWakeups"/> 恒 0 = 「执行期入队必被唤醒」的结构性判据：
+/// 它只在「退出点仍有存量、且登记过唤醒请求，却没有可用唤醒出口」时递增。</para>
+/// </summary>
+/// <param name="Enqueued">登记次数（新键 + 覆盖已有键，含 merge 新建）。</param>
+/// <param name="Consumed">被 <see cref="VersionedKeyedQueue{TKey,TEntry}.TryConsumeIfLatest"/> 取走并执行的条目数。</param>
+/// <param name="Stale">遍历时判定为过期版本而丢弃的次数（条目本身留给更新版本）。</param>
+/// <param name="Removed">经 <see cref="VersionedKeyedQueue{TKey,TEntry}.TryRemove"/> 显式摘除的条目数。</param>
+/// <param name="Superseded">被同键新版本覆盖掉的登记数（latest-wins 的覆盖事实）。</param>
+/// <param name="DrainRounds">完成的顶层 drain 轮数（重入不计入）。</param>
+/// <param name="ReentrantDrains">执行期重入 drain 的次数（旧实现这类调用被静默丢弃）。</param>
+/// <param name="ResidualWakeups">退出点因「存量 + 唤醒请求」而补发的唤醒次数。</param>
+/// <param name="StrandedWakeups">退出点本应唤醒但无唤醒出口的次数（装配缺口，恒 0 才算接通）。</param>
+public readonly record struct KeyedQueueStats(
+    long Enqueued,
+    long Consumed,
+    long Stale,
+    long Removed,
+    long Superseded,
+    long DrainRounds,
+    long ReentrantDrains,
+    long ResidualWakeups,
+    long StrandedWakeups);
+
+/// <summary>
 /// 版本化键去重队列（L1 单源）：以键为单位的 latest-wins 队列。
 /// <para>同键重复注册仅保留最新版本（旧版本在消费时经 <see cref="TryConsumeIfLatest"/> 判定为过期而丢弃），
 /// 供串行单消费者取快照遍历执行最新版本。</para>
 /// <para>锁语义：注册/合并/读取/移除/版本校验共用 <c>_gate</c>。无锁版的「先读版本再无条件移除」
 /// 在并发下会把期间新注册的版本一并移除（丢失最新请求），故本件只保留加锁形态；单线程调用序列下
 /// 锁不改变任何一步的语句与结果。</para>
+/// <para>唤醒协议（执行期入队必达）：单消费者排空的活性不靠调用方各自补投，而由本件在退出点统一兑现——
+/// 登记时先写「有唤醒请求」再读 drain 状态：drain 在跑则交由它的退出点必达补发；drain 不在跑则由登记方自己投递。
+/// 退出点先清 drain 标志、再原子判定「仍有存量 ∧ 有唤醒请求」，两者同时成立时发且仅发一次唤醒。
+/// 因此「执行期入队」的请求不会滞留，也不会因为重入守卫被静默吞掉（见 <see cref="ReentrantDrains"/>）。</para>
+/// <para><b>构造契约</b>：本类型**不保证无唤醒出口时的活性**——「有队列但没有唤醒出口」不是可用的第三态，
+/// 生产装配必须给 <c>wakeup</c>。该约定不是建议：缺失出口时退出点的必达唤醒无从兑现，只会以
+/// <see cref="KeyedQueueStats.StrandedWakeups"/> 递增的方式暴露装配缺口（恒 0 才说明接通）。</para>
+/// <para><b>同步算子清单</b>（无裸读裸写）：<c>_draining</c> 由 <c>Interlocked.Exchange</c> 置位、<c>Volatile.Read</c> 读取；
+/// <c>_wakePending</c> 由 <c>Interlocked.Exchange</c> 置位与消费（读写本身就是屏障，因此「先写 flag 后读 draining」在两侧都成立）。</para>
 /// </summary>
 /// <typeparam name="TKey">键类型。</typeparam>
 /// <typeparam name="TEntry">条目类型。</typeparam>
@@ -22,32 +56,69 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     where TKey : notnull
 {
     private readonly ConcurrentDictionary<TKey, Item> _latest;
+
+    /// <summary>唤醒出口（把「有工作待排空」投递到消费者的串行通道；null ⇒ 无出口，退出点计入 Stranded）。</summary>
+    private readonly Action? _wakeup;
+
     private long _nextVersion;
     private int _draining;
+    private int _wakePending;
+
+    private long _enqueued;
+    private long _consumed;
+    private long _stale;
+    private long _removed;
+    private long _superseded;
+    private long _drainRounds;
+    private long _reentrantDrains;
+    private long _residualWakeups;
+    private long _strandedWakeups;
 
     /// <summary>「注册/合并」与「消费/移除」的互斥点：合并必须在键仍在队列内的瞬间完成，不能与消费交错。</summary>
     private readonly object _gate = new();
 
     private sealed record Item(long Version, TEntry Entry);
 
-    public VersionedKeyedQueue(IEqualityComparer<TKey>? keyComparer = null)
+    /// <param name="keyComparer">键比较器（null = 默认）。</param>
+    /// <param name="wakeup">唤醒出口：队列判定「有工作但当前无 drain 在跑」时调用一次（通常是「投递一次 drain」）。
+    /// null 只适用于调用方同步排空的场景；此情形下退出点的必达唤醒无法兑现，会计入 <see cref="KeyedQueueStats.StrandedWakeups"/>。</param>
+    public VersionedKeyedQueue(IEqualityComparer<TKey>? keyComparer = null, Action? wakeup = null)
     {
         _latest = keyComparer == null
             ? new ConcurrentDictionary<TKey, Item>()
             : new ConcurrentDictionary<TKey, Item>(keyComparer);
+        _wakeup = wakeup;
     }
 
     public int Count => _latest.Count;
 
+    /// <summary>计数快照（可复算判据载体）。</summary>
+    public KeyedQueueStats Stats => new(
+        Interlocked.Read(ref _enqueued),
+        Interlocked.Read(ref _consumed),
+        Interlocked.Read(ref _stale),
+        Interlocked.Read(ref _removed),
+        Interlocked.Read(ref _superseded),
+        Interlocked.Read(ref _drainRounds),
+        Interlocked.Read(ref _reentrantDrains),
+        Interlocked.Read(ref _residualWakeups),
+        Interlocked.Read(ref _strandedWakeups));
+
     /// <summary>注册新版本（latest-wins），返回分配的单调版本号。</summary>
     public long Register(TKey key, TEntry entry)
     {
+        long version;
         lock (_gate)
         {
-            var version = Interlocked.Increment(ref _nextVersion);
+            version = Interlocked.Increment(ref _nextVersion);
+            if (_latest.TryGetValue(key, out _))
+                Interlocked.Increment(ref _superseded);
+            Interlocked.Increment(ref _enqueued);
             _latest[key] = new Item(version, entry);
-            return version;
         }
+
+        SignalWork();
+        return version;
     }
 
     /// <summary>
@@ -61,20 +132,28 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     {
         if (merge == null) throw new ArgumentNullException(nameof(merge));
 
+        bool merged;
         lock (_gate)
         {
             if (_latest.TryGetValue(key, out var item))
             {
                 live = merge(item.Entry, incoming);
                 _latest[key] = item with { Entry = live };
-                return true;
+                merged = true;
             }
-
-            var version = Interlocked.Increment(ref _nextVersion);
-            _latest[key] = new Item(version, incoming);
-            live = incoming;
-            return false;
+            else
+            {
+                var version = Interlocked.Increment(ref _nextVersion);
+                Interlocked.Increment(ref _enqueued);
+                _latest[key] = new Item(version, incoming);
+                live = incoming;
+                merged = false;
+            }
         }
+
+        // 合并进来的请求同样需要唤醒：条目可能正停在「未消费」而当前无人排空。
+        SignalWork();
+        return merged;
     }
 
     /// <summary>当前全部条目快照（含各自版本号），供单消费者遍历。</summary>
@@ -107,7 +186,11 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     {
         lock (_gate)
         {
-            return _latest.TryRemove(key, out _);
+            if (!_latest.TryRemove(key, out _))
+                return false;
+
+            Interlocked.Increment(ref _removed);
+            return true;
         }
     }
 
@@ -122,6 +205,7 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
             if (_latest.TryGetValue(key, out var item) && item.Version == snapshotVersion)
             {
                 _latest.TryRemove(key, out _);
+                Interlocked.Increment(ref _consumed);
                 entry = item.Entry;
                 return true;
             }
@@ -134,6 +218,7 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     /// <summary>
     /// 单消费者排空（drain 骨架唯一实现）：对每个仍有最新条目的键仅执行最新版本（过期丢弃），执行后出队。
     /// <paramref name="execute"/> 返回 false 表示「终止本 pass 的剩余遍历」（供重排风暴护栏等使用）；返回 true 继续遍历。
+    /// <para>执行期重入不再静默返回：本次调用只登记唤醒请求，由正在跑的 drain 在退出点必达补发一次唤醒。</para>
     /// </summary>
     /// <param name="execute">最新版本条目执行委托 (key, entry, version) → 是否继续遍历（false=break）。含结果契约（TCS）的消费方在此完成回调。</param>
     /// <param name="onStale">过期条目丢弃回调（期间被更新的旧版本；无结果契约场景可为 null）。</param>
@@ -147,7 +232,13 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
         if (maxPasses <= 0) maxPasses = 1;
 
         if (Interlocked.Exchange(ref _draining, 1) == 1)
+        {
+            // 执行期重入 = 「还有一份工作要排」：唤醒登记到外层 drain 的退出点，不静默丢弃。
+            // 屏障：Interlocked.Exchange(_wakePending) 全屏障写。
+            Interlocked.Exchange(ref _wakePending, 1);
+            Interlocked.Increment(ref _reentrantDrains);
             return;
+        }
 
         try
         {
@@ -159,6 +250,7 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
                     // 版本去重：仅当仍是最新版本才执行（期间被更新则本次跳过，由新版本负责）
                     if (!TryConsumeIfLatest(key, version, out var current))
                     {
+                        Interlocked.Increment(ref _stale);
                         onStale?.Invoke(key, entry);
                         continue;
                     }
@@ -170,7 +262,61 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
         }
         finally
         {
+            // 顺序即协议：先开 drain 门，再判定唤醒请求——登记方「先写 wakePending 再读 _draining」，
+            // 因此任何执行期登记要么被本次排空消费，要么被这里看见并补发唤醒。
+            // 屏障：Interlocked.Exchange(_draining, 0) 全屏障写 ⇒ 其后的 Count/Exchange 不会上浮到开门之前。
             Interlocked.Exchange(ref _draining, 0);
+            Interlocked.Increment(ref _drainRounds);
+            DeliverResidualWakeup();
         }
+    }
+
+    /// <summary>
+    /// 退出点必达唤醒：仍有存量且存在执行期唤醒请求 ⇒ 发且仅发一次。
+    /// <para>存量只可能来自「drain 期间的登记」（单 pass 遍历会消费掉快照内全部条目），因此这条路径即
+    /// 「执行期入队不滞留」的兑现点；无唤醒出口时计入 <see cref="KeyedQueueStats.StrandedWakeups"/>，禁静默。</para>
+    /// </summary>
+    private void DeliverResidualWakeup()
+    {
+        // 屏障：Count 走 ConcurrentDictionary 内部锁（acquire），与登记侧「先插入条目后置 flag」构成发放顺序。
+        if (_latest.Count == 0)
+            return;
+
+        // 屏障：Interlocked.Exchange(_wakePending, 0) 全屏障读改写；读到 1 即「drain 期间确有登记」。
+        if (Interlocked.Exchange(ref _wakePending, 0) == 0)
+            return;
+
+        if (_wakeup is null)
+        {
+            Interlocked.Increment(ref _strandedWakeups);
+            return;
+        }
+
+        Interlocked.Increment(ref _residualWakeups);
+        _wakeup();
+    }
+
+    /// <summary>
+    /// 登记工作并保证唤醒：写入唤醒请求必须早于读取 drain 状态（否则会落在「退出点已判定、尚未置位」的窗口里被漏掉）。
+    /// </summary>
+    private void SignalWork()
+    {
+        // 屏障：全屏障写先落地，随后的 Volatile.Read 不会被重排到它之前。
+        Interlocked.Exchange(ref _wakePending, 1);
+
+        // 屏障：Volatile.Read 只保证不重排与不缓存；判定本身的正确性依赖上面那次全屏障写。
+        if (Volatile.Read(ref _draining) != 0)
+            return; // 正在跑的 drain 的退出点负责必达补发
+
+        if (_wakeup is null)
+        {
+            Interlocked.Increment(ref _strandedWakeups);
+            return;
+        }
+
+        // 无 drain 在跑：由本次登记自己投递（多投的那一次只会做空排空）。
+        // 屏障：全屏障写清 flag；此后到达的登记方读到 _draining==0 会自己投递，不会依赖本次清掉的 flag。
+        Interlocked.Exchange(ref _wakePending, 0);
+        _wakeup();
     }
 }

@@ -125,6 +125,10 @@ public sealed class LayoutReflowLoop
             return false;
         }
 
+        // 先声明「本拍尚未收敛」：此后无论正常收敛、预算用尽仍未收敛、还是投影抛异常，
+        // 都不会留下上一拍的「已最新」旧事实（ERR-05：禁同拍既报失败又报成功）。
+        _convergence.SetState(scope, LayoutConvergenceState.Unconverged);
+
         // 诊断：记录基准决议前后的宿主几何（区分「基准没更新」与「更新了但重排用旧值」）。
         GeometrySnapshot? basisBeforeResolve = TryReadHostGeometry(scope);
         _reflow.ResolveBasis(scope);
@@ -144,6 +148,7 @@ public sealed class LayoutReflowLoop
         int rounds = 0;
         bool basisFeedback = false;
         bool geometryMoved = false;
+        bool settled = false;
         GeometrySnapshot? committed = basisUsed;
         bool suspended = _isHostAlive(scope);
 
@@ -178,7 +183,10 @@ public sealed class LayoutReflowLoop
                     committed = geometryMoved ? roundBasis : settledRound;
 
                     if (!basisFeedback && !geometryMoved)
+                    {
+                        settled = true;
                         break;
+                    }
 
                     if (rounds + 1 >= LayoutConvergencePolicy.MaxReflowRounds)
                     {
@@ -261,11 +269,16 @@ public sealed class LayoutReflowLoop
             ("executed", "ran"),
             ("updated", updated));
 
-        _convergence.SetState(scope, LayoutConvergenceState.Converged);
-        if (updated == 0)
-            LayoutTraceUtil.Log(_trace, "runtime.reflow_converged", ("scope", scope));
-        else
-            LayoutTraceUtil.Log(_trace, "runtime.reflow_done", ("scope", scope), ("updated", updated));
+        // 「已最新」只在本轮真的收敛时置位：预算用尽仍有未消费的回流/漂移 ⇒ 状态保持 Unconverged，
+        // 与同拍落盘的 runtime.reflow_unconverged 一致（ERR-05：禁同拍既报失败又报成功）。
+        if (settled)
+        {
+            _convergence.SetState(scope, LayoutConvergenceState.Converged);
+            if (updated == 0)
+                LayoutTraceUtil.Log(_trace, "runtime.reflow_converged", ("scope", scope));
+            else
+                LayoutTraceUtil.Log(_trace, "runtime.reflow_done", ("scope", scope), ("updated", updated));
+        }
 
         // 可数进展判据：缓存推进 / 基准回流 / 宿主几何漂移 —— 三者之一才算「前进了一步」。
         return cacheAdvanced || geometryMoved || basisFeedback;

@@ -45,9 +45,6 @@ public enum SurfaceReason
     /// <summary>背后快照不可用。</summary>
     BackdropUnavailable,
 
-    /// <summary>窗口快照采集失败。</summary>
-    WindowCaptureUnavailable,
-
     /// <summary>窗口帧视图声明不可用。</summary>
     FrameViewUnavailable,
 
@@ -57,20 +54,8 @@ public enum SurfaceReason
     /// <summary>装饰声明缺失。</summary>
     DecorUndeclared,
 
-    /// <summary>surface-plan 为空或缺少载体条目。</summary>
-    PlanMissing,
-
-    /// <summary>结构角色无法确定（parent 链断裂）。</summary>
-    RoleUndetermined,
-
-    /// <summary>指针端口未就绪（光退化为「只有太阳项」，不伪造坐标）。</summary>
-    PointerMissing,
-
     /// <summary>CPU/Engine 后端都不可用（该卡不产面，不贴旧帧）。</summary>
     BackendMissing,
-
-    /// <summary>同帧同卡面被生产两次（双路径复发）。</summary>
-    FrameDoubleProduced,
 
     /// <summary>阴影无法按 blur 绘制（不画，禁回退成硬边）。</summary>
     ShadowDegraded,
@@ -150,18 +135,6 @@ public enum SurfaceReason
     /// <summary>阶段无归属（无人负责该阶段）。</summary>
     StageOrphan,
 
-    /// <summary>窗口快照采集失败（带异常类型）。</summary>
-    WindowCaptureFailed,
-
-    /// <summary>窗口背景采集失败（带异常类型）。</summary>
-    WindowBackgroundFailed,
-
-    /// <summary>窗口快照采集重入被拒。</summary>
-    CaptureReentrant,
-
-    /// <summary>窗口背景采集重入被拒。</summary>
-    WindowBackgroundReentrant,
-
     // ---- 计划/解析层 ----
 
     /// <summary>层名未声明。</summary>
@@ -187,17 +160,11 @@ public enum SurfaceReason
 
     // ---- 载体能力 / 背景采样契约（参数级） ----
 
-    /// <summary>载体不支持声明的参数（逐项记账；声明层级已按能力矩阵重新协商）。</summary>
-    ParamUnsupported,
-
     /// <summary>背景采样契约缺失（无采样集合/裁剪/版本/冻结时刻）。</summary>
     BackdropScopeUndeclared,
 
     /// <summary>背景采样集含自身（自反馈）。</summary>
     BackdropScopeSelfFeedback,
-
-    /// <summary>采样契约版本与背景内容版本不一致。</summary>
-    BackdropScopeVersionMismatch,
 
     /// <summary>载体无法枚举采样集合（CSS 层叠上下文），显式降级。</summary>
     BackdropScopeUnenumerable,
@@ -321,15 +288,10 @@ public static class SurfaceReasonCode
         SurfaceReason.PixelsUnreadable => "pixels-unreadable",
         SurfaceReason.EngineFrameMissing => "engine-frame-missing",
         SurfaceReason.BackdropUnavailable => "backdrop-unavailable",
-        SurfaceReason.WindowCaptureUnavailable => "window-capture-unavailable",
         SurfaceReason.FrameViewUnavailable => "surface-frame-view-unavailable",
         SurfaceReason.FrameRefreshFailed => "surface-refresh-failed",
         SurfaceReason.DecorUndeclared => "decor-undeclared",
-        SurfaceReason.PlanMissing => "plan-missing",
-        SurfaceReason.RoleUndetermined => "role-undetermined",
-        SurfaceReason.PointerMissing => "pointer-missing",
         SurfaceReason.BackendMissing => "backend-missing",
-        SurfaceReason.FrameDoubleProduced => "frame-double-produced",
         SurfaceReason.ShadowDegraded => "shadow-degraded",
         SurfaceReason.PageFieldUnavailable => "page-field-unavailable",
         SurfaceReason.ComposeSkipped => "compose-skipped",
@@ -352,10 +314,6 @@ public static class SurfaceReasonCode
         SurfaceReason.LightSourceFailed => "light-source-failed",
         SurfaceReason.LightUnavailable => "light-unavailable",
         SurfaceReason.StageOrphan => "stage-orphan",
-        SurfaceReason.WindowCaptureFailed => "window-capture-failed",
-        SurfaceReason.WindowBackgroundFailed => "window-background-failed",
-        SurfaceReason.CaptureReentrant => "capture-reentrant",
-        SurfaceReason.WindowBackgroundReentrant => "window-background-reentrant",
         SurfaceReason.PlanLayerUnknown => "layer-unknown",
         SurfaceReason.PlanUnsupported => "unsupported",
         SurfaceReason.PlanEmulated => "emulated",
@@ -363,10 +321,8 @@ public static class SurfaceReasonCode
         SurfaceReason.PlanCarrierUndeclared => "carrier-undeclared",
         SurfaceReason.PlanValueOutOfDomain => "value-out-of-domain",
         SurfaceReason.PlanProgramUnavailable => "program-unavailable",
-        SurfaceReason.ParamUnsupported => "param-unsupported",
         SurfaceReason.BackdropScopeUndeclared => "backdrop-scope-undeclared",
         SurfaceReason.BackdropScopeSelfFeedback => "backdrop-scope-self-feedback",
-        SurfaceReason.BackdropScopeVersionMismatch => "scope-version-mismatch",
         SurfaceReason.BackdropScopeUnenumerable => "backdrop-scope-unenumerable",
         SurfaceReason.CarrierVisualDivergence => "carrier-visual-divergence",
         SurfaceReason.SlotNotGlass => "contract-slot-not-glass",
@@ -509,7 +465,8 @@ public static class SurfaceReasonCode
         new Dictionary<SurfaceOpticsDegradeKey, string[]>
         {
             [SurfaceOpticsDegradeKey.BackdropContent] = new[] { "Empty", "Flat" },
-            [SurfaceOpticsDegradeKey.CarrierCompute] = new[] { "cpu" },
+            // 值域与 Plate 的 SurfaceGlassCompute 同词：每个兑现视图都可能有一项被摘。
+            [SurfaceOpticsDegradeKey.CarrierCompute] = new[] { "cpu", "engine", "css" },
         };
 
     private static string ParameterizedCode(SurfaceReason reason, string subject)
@@ -639,7 +596,7 @@ public enum SurfaceOpticsDegradeKey
     /// <summary><c>backdrop.content</c>：背板内容为空/平坦，依赖像素的光学项被摘（值域 <c>Empty|Flat</c>）。</summary>
     BackdropContent = 0,
 
-    /// <summary><c>carrier.compute</c>：载体算力兑现不了该项（值域 <c>cpu</c>）。</summary>
+    /// <summary><c>carrier.compute</c>：载体算力兑现不了该项（值域 <c>cpu|engine|css</c>，与兑现视图的计算路径同词）。</summary>
     CarrierCompute = 1,
 }
 

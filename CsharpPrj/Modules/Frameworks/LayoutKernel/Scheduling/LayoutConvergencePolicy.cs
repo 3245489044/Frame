@@ -2,11 +2,20 @@
 
 namespace Modules.Frameworks.LayoutKernel.Scheduling;
 
-/// <summary>布局收敛状态（确定性收敛状态机四态）。</summary>
+/// <summary>布局收敛状态（确定性收敛状态机四态 + 未收敛态）。</summary>
 public enum LayoutConvergenceState
 {
     /// <summary>本轮投影无实际变更，已收敛（不再入队）。</summary>
     Converged,
+
+    /// <summary>
+    /// 本拍已执行重算与投影，但重排预算（<see cref="LayoutConvergencePolicy.MaxReflowRounds"/>）用尽时仍有
+    /// 基准回流 / 宿主几何漂移未消费：**「已最新」不成立**，下一拍必须继续重排。
+    /// <para>与 <see cref="Retrying"/> 的差别：<c>Retrying</c> = 宿主/基准暂未就绪，按退避窗口再试一次（消耗退避预算）；
+    /// <c>Unconverged</c> = 已跑完重算与投影、只是几何还在动（不消耗也不复位退避预算，且不参与
+    /// <see cref="LayoutConvergenceMachine.ShouldRetry"/> 的「可重试」判定）。两者不是同一事实的两种写法。</para>
+    /// </summary>
+    Unconverged,
 
     /// <summary>瞬态未就绪（宿主已挂载但基准/root 暂未就位）——有限递增退避重试。</summary>
     Retrying,

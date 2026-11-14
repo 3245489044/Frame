@@ -118,26 +118,14 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             // 无引擎（engine-not-started）时玻璃由本后端兑现：逐项真值读兑现表的 cpu 行，
             // 本后端不再自行判「哪项兑现不了」（那是同一事实的第二份判定）。
             var glassSpec = request.Facts?.Glass.Spec;
-            var delivery = glassSpec?.DeliveryOf(SurfaceGlassCompute.Cpu);
             var glass = glassSpec?.ForDelivery(SurfaceGlassCompute.Cpu);
 
             // Base + Dynamic（含 specular 高光）。
+            // 缺项事实（DeliveryView.Missing）不在此记账：本后端的静态报告全仓无读取方，
+            // 唯一可见出口是合成侧的帧级降级账。
             LastReport = SurfacePaintEngine.Paint(
                 graphics, bounds, material, backdrop, request.Light, SurfacePaintScope.All,
                 glass: glass);
-
-            if (delivery is { Missing.Count: > 0 })
-            {
-                // 机器可读完整名（如 T2/optics=blur）：同完整名 ⇔ 同光学项集合，可直接 grep/对拍。
-                LastReport = LastReport.Merge(new SurfacePaintReport(
-                    0, 0, 0, 0, 0,
-                    SurfaceDegradationSet.From(new[]
-                    {
-                        SurfaceDegradation.Create(
-                            SurfaceReason.CarrierVisualDivergence, SurfaceDegradationStage.Cpu,
-                            SurfaceDegradationScope.Face, card.Key, delivery.Name),
-                    })));
-            }
 
             // 「解析到了但不合规」必须在同一份绘制报告里可见（先画完再合并，避免被 Paint 的返回值覆盖）。
             if (binding.Gap is not null)

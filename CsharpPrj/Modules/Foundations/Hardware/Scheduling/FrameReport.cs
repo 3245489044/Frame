@@ -16,9 +16,16 @@ public enum FramePhaseStatus
 
     /// <summary>并入其他相位执行（例如上传并入编码）；原因见 <see cref="PhaseReport.DegradeReason"/>。</summary>
     Fused,
+
+    /// <summary>相位体被取消：本拍<b>未完成</b>（不是超界、也不是失败）；耗时/条目只是部分量。</summary>
+    Cancelled,
 }
 
-/// <summary>单个通道在一帧内的账目（条目数与毫秒数各一套额度）。</summary>
+/// <summary>
+/// 单个通道在一帧内的账目（条目数与毫秒数各一套额度）。
+/// <para><see cref="Completed"/> 是判据的一部分：未完成（相位被取消）时两套用量都是部分值，
+/// 不参与超界判定——「没跑完」与「跑超了」是两件不同的事实。</para>
+/// </summary>
 public readonly record struct ChannelReport(
     FramePhase Phase,
     BudgetChannel Channel,
@@ -26,11 +33,12 @@ public readonly record struct ChannelReport(
     int QuotaItems,
     double UsedMs,
     double QuotaMs,
-    bool QuotaDeclared)
+    bool QuotaDeclared,
+    bool Completed)
 {
-    public bool ItemsOver => QuotaDeclared && QuotaItems > 0 && UsedItems > QuotaItems;
+    public bool ItemsOver => QuotaDeclared && Completed && QuotaItems > 0 && UsedItems > QuotaItems;
 
-    public bool TimeOver => QuotaDeclared && QuotaMs > 0d && UsedMs > QuotaMs;
+    public bool TimeOver => QuotaDeclared && Completed && QuotaMs > 0d && UsedMs > QuotaMs;
 
     public bool Over => ItemsOver || TimeOver;
 }
@@ -50,11 +58,14 @@ public readonly record struct PhaseReport(
     FramePhaseStatus Status,
     string? DegradeReason)
 {
-    /// <summary>毫秒超支（额度未声明时为 false）。</summary>
-    public bool TimeOver => QuotaMs > 0d && ElapsedMs > QuotaMs;
+    /// <summary>本相位是否执行完成（取消 = 未完成；未完成只留部分量，不作超界判据）。</summary>
+    public bool Completed => Status != FramePhaseStatus.Cancelled;
 
-    /// <summary>条目超支（额度未声明时为 false）。</summary>
-    public bool ItemsOver => QuotaItems > 0 && Items > QuotaItems;
+    /// <summary>毫秒超支（额度未声明或未完成时为 false）。</summary>
+    public bool TimeOver => Completed && QuotaMs > 0d && ElapsedMs > QuotaMs;
+
+    /// <summary>条目超支（额度未声明或未完成时为 false）。</summary>
+    public bool ItemsOver => Completed && QuotaItems > 0 && Items > QuotaItems;
 
     /// <summary>任一维度超支。</summary>
     public bool Over => TimeOver || ItemsOver;

@@ -95,23 +95,23 @@ public sealed record SurfaceThemeGlassEvent(
     IReadOnlyList<string>? SkippedLayers = null,
     string? RequestedProfile = null) : SurfaceThemeEvent;
 
-/// <summary>参数级能力协商结果（只携带诊断词，不携带宿主类型）。</summary>
+/// <summary>玻璃诊断结论（只携带诊断词，不携带宿主类型；档位与逐项事实均取自选层与兑现表，不另算一份）。</summary>
 /// <param name="DeclaredTier">声明层级（词形，如 <c>T4</c>）。</param>
 /// <param name="EffectiveTier">生效层级（词形）。</param>
-/// <param name="UnsupportedParams">载体不支持的参数名。</param>
+/// <param name="UnsupportedParams">CSS 路径上被载体**声明为 unsupported** 的光学项（取自兑现表的 <c>Declared</c> ∧ <c>Unsupported</c> 格）。</param>
 /// <param name="ScopeKind">采样契约判别（<c>Enumerable</c> / <c>Unenumerable</c> / <c>Unavailable</c>）。</param>
 /// <param name="ScopeReason">采样契约降级原因码（空 = 正常）。</param>
 /// <param name="BlurApplied">本帧是否真的产出了模糊（产物派生：选层可模糊且产物里确有 backdrop-filter 规则）。</param>
 /// <param name="BlurSigmaPx">选层结论的模糊半径（必须与产物里的 <c>blur(Npx)</c> 逐字相等，否则即「第二真值」）。</param>
 /// <param name="BackdropRules">产物 CSS 里 <c>backdrop-filter</c> 的条数（0 = 像素上不可能有模糊，不读任何协商结论）。</param>
-/// <param name="CapabilitySource">能力来源（<c>carrier</c> / <c>builtin</c> / <c>builtin-channel-missing:&lt;channel&gt;</c>；缺键不得冒充「不支持」）。</param>
+/// <param name="CapabilitySource">能力来源（<c>carrier</c> / <c>assumed:&lt;源码位置&gt;</c>；取自兑现表的 <c>DeliveryCell.Source/Evidence</c>）。</param>
 /// <param name="EffectiveDeclaredTier">
-/// 能力门（参数级协商）钳制**后**的声明层级（词形；与 <paramref name="DeclaredTier"/> 并列即「协商前 → 协商后」可对照）。
+/// 声明层级（词形）。协商门删除后与 <paramref name="DeclaredTier"/> 同值：字段保留以维持诊断字段集，不再有独立钳制阶段。
 /// <para>选择事实，非像素事实：不得单独作为「已生效」的完成判据（<c>SEP.JudgmentCarrierStructural</c>）。</para>
 /// </param>
 /// <param name="Reason">
 /// 选层 <c>SurfaceGlassSpec.Clamp</c> 的原因码（空 = 未降级；<c>tier-clamped</c> / <c>blur-clamped</c> / <c>tier-unavailable:…</c> 等）。
-/// <para>与 <paramref name="EffectiveDeclaredTier"/> 合读即「T4 → T1（能力门：UnsupportedParams）→ T?（Clamp：Reason）」。选择事实，非像素事实。</para>
+/// <para>逐项不可用事实在 <c>SurfaceGlassSpec.FeatureGaps</c>；本列只给单码，不拼串。</para>
 /// </param>
 public sealed record SurfaceThemeGlassCapability(
     string DeclaredTier,

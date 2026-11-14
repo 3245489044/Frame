@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace Modules.Hardware.Scheduling;
 
@@ -12,6 +13,9 @@ namespace Modules.Hardware.Scheduling;
 /// <para><b>降级</b>：超支不静默继续——额度耗尽的相位记为 Skipped，<see cref="IFrameDegradePolicy"/>
 /// 判定成立时本帧后续 <see cref="FramePhaseQuota.Optional"/> 相位一并跳过；所有事实进
 /// <see cref="FrameReport"/>，不跨帧结转。</para>
+/// <para><b>取消</b>：相位体抛 <see cref="OperationCanceledException"/> 记为
+/// <see cref="FramePhaseStatus.Cancelled"/>（未完成），耗时/条目保留为部分量且不进超界分子；
+/// 异常原样上抛，基座不吞取消。</para>
 /// </summary>
 public sealed class FramePump : IFramePump
 {
@@ -171,13 +175,42 @@ public sealed class FramePump : IFramePump
 
         _account.Reset();
         var budget = new FramePhaseBudget(phase, itemsAllowed, msRemaining);
+        ExceptionDispatchInfo? cancellation = null;
         using (ledger.BeginPhase(phase))
-            handler(in budget, _account);
+        {
+            try
+            {
+                handler(in budget, _account);
+            }
+            catch (OperationCanceledException ex)
+            {
+                // 取消 = 未完成：先按事实落账，再原样上抛（不在基座层吞掉取消）。
+                cancellation = ExceptionDispatchInfo.Capture(ex);
+            }
+        }
 
+        // 真实耗时：本相位的实测毫秒只记到它声明的主通道（时间额度的落点）；
+        // 其余通道只声明了条目额度，摊耗时过去等于虚构账目。
+        var phaseMs = ledger.PhaseElapsedMs(phase);
+        var primary = quota.Channel;
+        var primaryRecorded = false;
         for (int i = 0; i < _account.Count; i++)
         {
             var entry = _account[i];
-            ledger.Consume(phase, entry.Channel, entry.Items, 0d);
+            var isPrimary = primary is { } declared && entry.Channel == declared;
+            primaryRecorded |= isPrimary;
+            ledger.Consume(phase, entry.Channel, entry.Items, isPrimary ? phaseMs : 0d);
+        }
+
+        // 主通道本拍没记条目也要落时间账：否则声明的时间额度又会退回「恒 0、恒不超」。
+        if (primary is { } primaryChannel && !primaryRecorded)
+            ledger.Consume(phase, primaryChannel, 0, phaseMs);
+
+        if (cancellation is not null)
+        {
+            ledger.MarkPhaseIncomplete(phase);
+            ledger.NotePhase(phase, FramePhaseStatus.Cancelled, "cancelled");
+            cancellation.Throw();
         }
 
         ledger.NotePhase(phase, FramePhaseStatus.Ran, null);

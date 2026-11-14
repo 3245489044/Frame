@@ -348,22 +348,10 @@ public static partial class SurfaceThemeRuntime
             var viewKey = ViewKey();
             DeclareHtmlFacts(Host.CarrierId, viewKey, plan);
 
-            // 参数级能力协商：只把「声明值」钳到载体能兑现的上限；最终层级仍由 SurfaceGlassSpec.Clamp 单点裁决。
-            var capabilities = surface is null ? null : SurfaceResolver.Prepare(surface).Capabilities;
-            // 键文法裁决：矩阵的键是「通道_图元」，声明必须写 `css_blur` 这类通道前缀键才会产出一个 css 通道。
-            // 通道缺失（旧声明只写裸键）⇒ 显式退回协商门的内置表并把来源记进诊断，不静默压成不支持。
-            var capabilitySource = capabilities is not null && capabilities.HasCarrier(Host.CarrierId)
-                ? capabilities.Channels(Host.CarrierId)
-                    .Contains(SurfaceGlassCapabilityGate.ChannelCss, StringComparer.Ordinal)
-                        ? "carrier"
-                        : "builtin-channel-missing:" + SurfaceGlassCapabilityGate.ChannelCss
-                : "builtin";
-
-            var negotiation = SurfaceGlassCapabilityGate.Negotiate(
-                string.Equals(capabilitySource, "carrier", StringComparison.Ordinal) ? capabilities : null,
-                Host.CarrierId, SurfaceGlassCapabilityGate.ChannelCss,
-                DeclaredTierOf(plan.GlassLook));
-            var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey, negotiation.EffectiveDeclaredTier);
+            // 声明档原样进入选层：原参数级协商门只钳「声明档」，生效档由 Clamp 的 composition / backdrop 键先行扣位，
+            // 该门对生效档与像素零作用。载体逐项兑现改由兑现表按计算路径记账（SurfaceGlassSpec.DeliveryViews）。
+            var declaredTier = DeclaredTierOf(plan.GlassLook);
+            var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey, declaredTier);
 
             // 档名双列：plan.ProfileId 是请求名，未知档会被解析器静默回落 default ⇒ 诊断只报生效名等于假绿。
             var effectiveProfile = EffectiveProfileName(surface, plan.ProfileId);
@@ -373,18 +361,18 @@ public static partial class SurfaceThemeRuntime
                 Host.CarrierId, viewKey, plan.ProfileId,
                 new SurfaceLightCoverage(0f, 0f, 1f, 1f), 96, "backdrop-scope-unenumerable");
             var capability = new SurfaceThemeGlassCapability(
-                DeclaredTier: negotiation.DeclaredTier.ToString(),
+                DeclaredTier: declaredTier.ToString(),
                 EffectiveTier: glassSpec.Tier.ToString(),
-                UnsupportedParams: negotiation.UnsupportedParams,
+                UnsupportedParams: UnsupportedParamsOf(plan.GlassLook),
                 ScopeKind: scope.Kind.ToString(),
                 ScopeReason: scope.Reason,
                 // 未投影前不得声称「已模糊」：BlurApplied 在产物投影后按 backdrop 规则数派生。
                 BlurApplied: false,
                 BlurSigmaPx: glassSpec.BlurSigma,
-                CapabilitySource: capabilitySource,
-                // 档位降级三段并列可读：DeclaredTier（声明）→ EffectiveDeclaredTier（能力门钳制）→ EffectiveTier（Clamp 选层）；
-                // Reason 是 Clamp 的降级/钳制原因码（空 = 未降级），不再让协商后钳到的档位与原因只活在局部变量里。
-                EffectiveDeclaredTier: negotiation.EffectiveDeclaredTier.ToString(),
+                CapabilitySource: CapabilitySourceOf(plan.GlassLook),
+                // 协商门已删除 ⇒ 本列与 DeclaredTier 同值（保留字段以维持诊断字段集，不再有独立钳制阶段）；
+                // Reason 是 Clamp 的降级/钳制原因码（空 = 未降级），逐项不可用事实见 glassSpec.FeatureGaps。
+                EffectiveDeclaredTier: declaredTier.ToString(),
                 Reason: glassSpec.Reason);
 
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
@@ -657,6 +645,43 @@ public static partial class SurfaceThemeRuntime
     /// <param name="look">形态声明表。</param>
     private static GlassTier DeclaredTierOf(SurfaceGlassLookTable? look)
         => look?.HighestTier ?? GlassTier.T0;
+
+    /// <summary>
+    /// CSS 路径上被载体**声明为 unsupported** 的光学项（原参数级协商门的 <c>unsupportedParams</c> 清单）。
+    /// <para>来源 = 兑现表逐格事实（<see cref="SurfaceGlassDeliverySource.Declared"/> ∧
+    /// <see cref="SurfaceGlassDeliveryState.Unsupported"/>）；兜底格不计入 —— 那是「没声明」，不是「声明了不支持」。</para>
+    /// </summary>
+    /// <param name="look">形态声明表（含兑现表）。</param>
+    private static IReadOnlyList<string> UnsupportedParamsOf(SurfaceGlassLookTable? look)
+    {
+        if (look is null || !look.Delivery.IsDeclared) return Array.Empty<string>();
+
+        var tokens = new List<string>(4);
+        foreach (var feature in Enum.GetValues<SurfaceGlassFeature>())
+        {
+            var cell = look.Delivery.CellOf(SurfaceGlassCompute.Css, feature);
+            if (cell.Source == SurfaceGlassDeliverySource.Declared
+                && cell.State == SurfaceGlassDeliveryState.Unsupported)
+            {
+                tokens.Add(feature.ToString().ToLowerInvariant());
+            }
+        }
+
+        return tokens;
+    }
+
+    /// <summary>
+    /// 能力来源（原协商门的 <c>capabilitySource</c>）：<c>carrier</c> = 兑现表逐格取自载体声明；
+    /// 否则给出兜底证据串（<c>assumed:&lt;源码位置&gt;</c>），不静默声称「载体声明」。
+    /// </summary>
+    /// <param name="look">形态声明表（含兑现表）。</param>
+    private static string CapabilitySourceOf(SurfaceGlassLookTable? look)
+    {
+        if (look is null || !look.Delivery.IsDeclared) return "assumed:delivery-table-undeclared";
+
+        var cell = look.Delivery.CellOf(SurfaceGlassCompute.Css, SurfaceGlassFeature.Blur);
+        return cell.Source == SurfaceGlassDeliverySource.Declared ? "carrier" : cell.Evidence;
+    }
 
     /// <summary>推送文本中材质选择器出现次数 —— 载荷侧判据（0 = 推下去就是空的）。</summary>
     private static int CountSelectors(string css, string marker)

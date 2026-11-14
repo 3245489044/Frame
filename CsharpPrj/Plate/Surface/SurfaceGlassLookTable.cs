@@ -223,9 +223,9 @@ public sealed class SurfaceGlassDeliveryTable
             // 引擎帧泵把四项全部写进绘制项（Params.x..z + Fresnel）。
             SurfaceGlassCompute.Engine =>
                 "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs:983-1010",
-            // CSS 通道：该载体已声明 css_* 四键，兜底不可达；若真缺键，沿用既有内置表的判定并标明出处。
+            // CSS 通道：该载体已声明 css_* 四键，兜底不可达；若真缺键，以 CSS 投影的唯一产出点为准（backdrop-filter 只写 blur）。
             SurfaceGlassCompute.Css =>
-                "assumed:Frame/CsharpPrj/Share/Frameworks/Conversation/Rendering/Surface/Resolution/SurfaceGlassCapabilityGate.cs:167-181",
+                "assumed:Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Html/Surface/CssSurfaceProjector.cs:291-302",
             // GDI：只有 SurfaceRaster.Blur 一个真算点；CPU 落笔只读 emits/blur，折射/色散/菲涅尔无通道。
             _ => feature == SurfaceGlassFeature.Blur
                 ? "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Raster/SurfaceRaster.cs:74-112"

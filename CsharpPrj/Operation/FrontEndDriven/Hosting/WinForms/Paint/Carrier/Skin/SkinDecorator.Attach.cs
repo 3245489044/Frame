@@ -128,27 +128,41 @@ public static partial class SkinDecorator
                 propertyFaceMaterial = propertyMaterial;
             }
 
-            var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
+            // 先卸旧装配（含属性通道接管解除），再投影：Apply 成功才重新接管，失败即保持「未接管」。
             Detach(control);
+            var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
             if (!themed)
             {
-                FrontEndDrivenLog.Log("SkinDecorator_unsupported", new
+                // 失败可见但每控件只落一次：不置「已最新」意味着下一拍会重试，不能每拍刷一行。
+                if (PropertyThemeFailureLogged.TryMark(control))
                 {
-                    type = control.GetType().Name,
-                    material = propertyMaterial?.MaterialId,
-                    channel = WinFormsPropertyProjector.ChannelId,
-                });
+                    FrontEndDrivenLog.Log("SkinDecorator_unsupported", new
+                    {
+                        type = control.GetType().Name,
+                        material = propertyMaterial?.MaterialId,
+                        channel = WinFormsPropertyProjector.ChannelId,
+                    });
+                }
+            }
+            else
+            {
+                // 恢复后重新武装：下一次失败必须重新可见。
+                PropertyThemeFailureLogged.Forget(control);
             }
 
             // 属性面不是「一律实心」：按属性通道契约的逐槽裁决 + 解析器逐层问题给出本控件的玻璃归属。
             // 不建会话是**结构结论**而非通道早退：原生控件的客户区由控件类自绘（无独立绘制面、尺寸由布局器后置决定），
             // Control.BackColor 也不承载 alpha ⇒ backdrop 层无处可挂，只能做「声明染色预合成到父链不透明底」的近似。
             LogPropertyFace(control, family, propertyFaceMaterial, PropertyFaceOf(control, family, propertyFaceMaterial), themed);
-            StampAttached(control, key);
+            // 「已最新」只在投影真的落地时置位：失败不盖章 ⇒ 键不变也会在下一拍重试（ERR-03）。
+            if (themed)
+                StampAttached(control, key);
             return;
         }
 
         // B4：owner-draw 容器不再要求绘制材质（像素由快照提供）；声明材质可为空。
+        // 换族到 owner-draw：属性通道接管必须在此归还（属性面不再由投影器着色），否则声明色仍被永久剥离（ERR-02）。
+        ReleasePropertyOwnership(control);
         var state = States.GetValue(control, static _ => new SkinState());
         state.Descriptor = descriptor;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
@@ -265,10 +279,22 @@ public static partial class SkinDecorator
     /// <summary>关闭 owner-draw 并卸除全部已挂绘制（开关关闭 ⇒ 回到纯属性着色，零残留）。</summary>
     public static void Disable()
     {
+        var wasEnabled = Enabled;
         Enabled = false;
         SurfaceAmbient.Reset();
         // 关肤后属性通道归还声明侧：清空接管标记，否则声明颜色会被永久剥离（E2 豁免失效）。
         PropertyOwned.Clear();
+        if (wasEnabled)
+        {
+            // 宿主销毁是一次批量解除：CWT 无法枚举，故落一条聚合事实（逐控件明细由各自的 Detach 承担）。
+            JudgmentHub.Publish(JudgmentFact.Pass(
+                "skin.channel",
+                "skin.host",
+                null,
+                "宿主销毁：属性通道接管标记整体归还（声明 BackColor/ForeColor 交还声明侧）"));
+        }
+
+        PropertyOwnershipProbes = new ConditionalWeakTable<Control, PropertyOwnershipProbe>();
         // 接管标记被清 ⇒ 已装配事实不再成立：幂等键必须一并作废，否则重新开肤时「键相同」会让属性面停在未着色态。
         Attached.Clear();
         // 先快照：Detach 会从 States 中移除条目，直接枚举会破坏表。
@@ -280,7 +306,14 @@ public static partial class SkinDecorator
     /// <summary>卸除绘制（控件复用/材质消失/开关关闭；幂等）。</summary>
     public static void Detach(Control? control)
     {
-        if (control is null || !States.TryGetValue(control, out var state)) return;
+        if (control is null) return;
+
+        // 接管/解除必须成对：Detach 是所有销毁路径的共同落点（材质消失、换族、释放、宿主销毁），
+        // 只清绘制而留标记会让 WinFormApplier 继续按「属性通道已接管」剥离声明色（ERR-02）。
+        // 注意顺序：本行必须在 States 早退之前——纯属性通道的控件不在 States 里。
+        ReleasePropertyOwnership(control);
+
+        if (!States.TryGetValue(control, out var state)) return;
         if (state.Handler is not null) control.Paint -= state.Handler;
         state.Handler = null;
         if (state.PaintFree)
@@ -296,6 +329,56 @@ public static partial class SkinDecorator
         States.Remove(control);
         Attached.Remove(control);
         SkinDiagnostics.RecordAttach(false);
+    }
+
+    /// <summary>属性通道投影失败的「每控件一条」可见化（恢复成功后重新武装，下一次失败仍可见）。</summary>
+    private static readonly PerControlOnce<Control> PropertyThemeFailureLogged = new();
+
+    /// <summary>属性通道接管期间的声明色剥离计数（弱点键：随控件回收）。</summary>
+    private static ConditionalWeakTable<Control, PropertyOwnershipProbe> PropertyOwnershipProbes = new();
+
+    /// <summary>单控件在接管期间被剥离的声明色次数（释放解除时随事实落出）。</summary>
+    private sealed class PropertyOwnershipProbe
+    {
+        internal int BackColorStrips;
+        internal int ForeColorStrips;
+    }
+
+    /// <summary>
+    /// 记一次「声明色因属性通道接管而被剥离」（由 <c>WinFormApplier.Normalize</c> 调用；只计数不落日志）。
+    /// <para>剥离每帧都可能发生，逐次落盘会把日志淹掉；故在解除接管时以聚合计数一次性可见——
+    /// 「声明色确实被剥离过 N 次」成为可查痕迹，而不是静默行为。</para>
+    /// </summary>
+    /// <param name="control">被剥离声明的控件。</param>
+    /// <param name="backColor">本次是否剥离了声明 BackColor。</param>
+    /// <param name="foreColor">本次是否剥离了声明 ForeColor。</param>
+    internal static void NoteDeclaredColorsStripped(Control control, bool backColor, bool foreColor)
+    {
+        if (!backColor && !foreColor) return;
+        var probe = PropertyOwnershipProbes.GetValue(control, static _ => new PropertyOwnershipProbe());
+        if (backColor) probe.BackColorStrips++;
+        if (foreColor) probe.ForeColorStrips++;
+    }
+
+    /// <summary>
+    /// 解除属性通道接管（幂等）：标记存在才落一条可查事实，并一并报出接管期间被剥离的声明色次数。
+    /// <para>幂等性判据：第二次调用时 <c>PropertyOwned.Remove</c> 返回 false ⇒ 不再落第二条事实。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    private static void ReleasePropertyOwnership(Control control)
+    {
+        if (!PropertyOwned.Remove(control)) return;
+
+        PropertyOwnershipProbes.TryGetValue(control, out var probe);
+        PropertyOwnershipProbes.Remove(control);
+        JudgmentHub.Publish(JudgmentFact.Pass(
+            "skin.channel",
+            SubjectOf(control),
+            JudgmentCounts.Of(
+                ("strippedBackColor", probe?.BackColorStrips ?? 0),
+                ("strippedForeColor", probe?.ForeColorStrips ?? 0)),
+            $"属性通道接管解除：声明 BackColor/ForeColor 交还声明侧 — type={control.GetType().Name}, "
+            + $"form={control.FindForm()?.Name ?? "<null>"}"));
     }
 
     /// <summary>

@@ -700,6 +700,9 @@ public sealed class SurfaceFrameComposer
                         MergeEngineDegradations(degradations);
                     }
 
+                    // CPU 算路的光学缺项入既有帧级账（唯一可见出口；不新增账本）。
+                    RecordCpuOptics(degradations, rendered, renderedKind, cardFacts.Glass.Spec, card.Key);
+
                     if (!rendered || face is null)
                     {
                         degradations.Add(SurfaceDegradation.Create(
@@ -1423,6 +1426,11 @@ public sealed class SurfaceFrameComposer
                     }
                 }
 
+                // CPU 算路的光学缺项入既有帧级账（唯一可见出口；不新增账本）。
+                RecordCpuOptics(
+                    degradations, rendered, renderedKind,
+                    item.Request.Facts?.Glass.Spec, item.Card.Key);
+
                 if (!rendered || face is null)
                 {
                     // 必须能定位到「第几张卡、什么原因」。
@@ -1471,6 +1479,21 @@ public sealed class SurfaceFrameComposer
         var engine = EngineSurfaceBridge.TakeDegradations();
         if (engine.Count == 0) return;
         foreach (var item in engine) target.Add(item);
+    }
+
+    /// <summary>
+    /// CPU 算路缺项入**既有**帧级降级账：只在本卡真的由 CPU 出像素、且该算路缺项时记一条（detail = 含算路的完整名）。
+    /// <para>这是 <see cref="SurfaceGlassDeliveryView.Missing"/> 的唯一上层出口——不再写进无人读的 CPU 静态报告。</para>
+    /// </summary>
+    private static void RecordCpuOptics(
+        List<SurfaceDegradation> degradations, bool rendered, SurfaceBackendKind kind,
+        SurfaceGlassSpec? spec, string cardKey)
+    {
+        if (!rendered || kind != SurfaceBackendKind.Cpu) return;
+        if (spec?.DeliveryOf(SurfaceGlassCompute.Cpu) is not { Missing.Count: > 0 } view) return;
+        degradations.Add(SurfaceDegradation.Create(
+            SurfaceReason.CarrierVisualDivergence, SurfaceDegradationStage.Cpu,
+            SurfaceDegradationScope.Face, subject: cardKey, detail: view.Name));
     }
 
     /// <summary>层序真值：装饰条目父链深度优先，采集期 <c>DepthHint</c> 兜底（两者一致时无差异）。</summary>

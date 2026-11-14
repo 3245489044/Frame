@@ -131,47 +131,6 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
             CallerToken = callerToken
         };
 
-        if (!string.IsNullOrEmpty(ticket.CoalesceKey))
-        {
-            WorkItem? replaced = null;
-            lock (_sync)
-            {
-                if (_latest.TryGetValue(ticket.CoalesceKey!, out var latest))
-                {
-                    if (ticket.Generation < latest)
-                        return Rejected(ticket, WorkReasonCode.GenerationRegression, "同键代际回退被拒绝（INV-10）");
-
-                    if (ticket.Generation == latest)
-                        return Rejected(ticket, WorkReasonCode.Duplicate, "同键同代际重复（零增益重复）");
-                }
-
-                _latest[ticket.CoalesceKey!] = ticket.Generation;
-
-                // 取代面**只有队列**：执行中的票在 worker 的 lock 内已移出 _queue（见 WorkerLoop），
-                // 所以这里任何一次命中的都是「尚未开始的排队票」。若把执行中的票也纳入取代面，
-                // 正在算的结果会被丢弃而调用方只看得到 Superseded —— 这正是「票永远被顶掉」的形态。
-                for (var node = _queue.First; node is not null; node = node.Next)
-                {
-                    if (!string.Equals(node.Value.Ticket.CoalesceKey, ticket.CoalesceKey, StringComparison.Ordinal))
-                        continue;
-
-                    replaced = node.Value;
-                    _queue.Remove(node);
-                    Interlocked.Decrement(ref _queued);
-                    break;
-                }
-            }
-
-            if (replaced is not null)
-            {
-                Interlocked.Increment(ref _superseded);
-                replaced.Completion.TrySetResult(new WorkResult(
-                    WorkOutcome.Superseded, replaced.Ticket.Generation, WorkReasonCode.Duplicate,
-                    "被同键更新代际取代", 0, 0, Environment.CurrentManagedThreadId));
-                ReleaseSpace();
-            }
-        }
-
         Start();
 
         if (!TryEnqueue(item, in ticket, callerToken, out var immediate))
@@ -203,12 +162,19 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         }
     }
 
+    /// <summary>
+    /// 入队（同键代际判定 + 排队票取代 + 放置）。
+    /// <para>代际账只在「新票确实进入队列」的同一临界区内推进：入队失败（容量满 / 等待超时 /
+    /// 已释放 / 调用方取消）时代际账与队列都不变——旧票仍然有效、同代际可重试，
+    /// 不存在「旧票已取代 + 新票未执行」的中间态。</para>
+    /// </summary>
     private bool TryEnqueue(WorkItem item, in WorkTicket ticket, CancellationToken callerToken, out WorkResult immediate)
     {
         immediate = default;
 
         while (true)
         {
+            WorkItem? superseded = null;
             WorkItem? evicted = null;
             var placed = false;
             var full = false;
@@ -222,10 +188,19 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                     return false;
                 }
 
+                // 代际判定先行但只读：拒绝路径不改变账本，旧票不受影响。
+                if (!TryAdmitGenerationLocked(in ticket, out immediate))
+                    return false;
+
+                // 取代面**只有队列**：执行中的票在 worker 的 lock 内已移出 _queue（见 WorkerLoop），
+                // 所以这里任何一次命中的都是「尚未开始的排队票」。若把执行中的票也纳入取代面，
+                // 正在算的结果会被丢弃而调用方只看得到 Superseded —— 这正是「票永远被顶掉」的形态。
+                // 取走与放置同临界区：一旦取走，本票必定放得下（容量减一），无中间态。
+                superseded = TakeQueuedKeyLocked(ticket.CoalesceKey);
+
                 if (_queue.Count < _options.QueueCapacity)
                 {
-                    _queue.AddLast(item);
-                    Interlocked.Increment(ref _queued);
+                    PlaceLocked(item, in ticket);
                     placed = true;
                 }
                 else
@@ -234,7 +209,12 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                 }
             }
 
-            if (placed) return true;
+            if (placed)
+            {
+                CompleteSuperseded(superseded);
+                return true;
+            }
+
             if (!full) continue;
 
             switch (_options.DropPolicy)
@@ -256,8 +236,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
                         if (_queue.Count < _options.QueueCapacity)
                         {
-                            _queue.AddLast(item);
-                            Interlocked.Increment(ref _queued);
+                            PlaceLocked(item, in ticket);
                             placed = true;
                         }
                     }
@@ -299,6 +278,69 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                     break;
             }
         }
+    }
+
+    /// <summary>同键代际判定（只读，不推进账本）；拒绝时把结果写入 <paramref name="immediate"/>。</summary>
+    private bool TryAdmitGenerationLocked(in WorkTicket ticket, out WorkResult immediate)
+    {
+        immediate = default;
+        if (string.IsNullOrEmpty(ticket.CoalesceKey)) return true;
+        if (!_latest.TryGetValue(ticket.CoalesceKey!, out var latest)) return true;
+
+        if (ticket.Generation < latest)
+        {
+            immediate = BuildRejection(in ticket, WorkReasonCode.GenerationRegression, "同键代际回退被拒绝（INV-10）");
+            return false;
+        }
+
+        if (ticket.Generation == latest)
+        {
+            immediate = BuildRejection(in ticket, WorkReasonCode.Duplicate, "同键同代际重复（零增益重复）");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>取走队列里第一张同键待执行票（若有）；执行中的票不在队列内，故天然不在取代面。</summary>
+    private WorkItem? TakeQueuedKeyLocked(string? coalesceKey)
+    {
+        if (string.IsNullOrEmpty(coalesceKey)) return null;
+
+        for (var node = _queue.First; node is not null; node = node.Next)
+        {
+            if (!string.Equals(node.Value.Ticket.CoalesceKey, coalesceKey, StringComparison.Ordinal)) continue;
+
+            _queue.Remove(node);
+            Interlocked.Decrement(ref _queued);
+            return node.Value;
+        }
+
+        return null;
+    }
+
+    /// <summary>放置新票并推进同键代际账（与入队同一临界区，故「已接纳」与「已记账」不可分离）。</summary>
+    private void PlaceLocked(WorkItem item, in WorkTicket ticket)
+    {
+        _queue.AddLast(item);
+        Interlocked.Increment(ref _queued);
+
+        if (string.IsNullOrEmpty(ticket.CoalesceKey)) return;
+
+        // 只进不退（INV-10）：DropOldest 的重试窗口内别的生产者可能已把同键代际推得更高。
+        if (!_latest.TryGetValue(ticket.CoalesceKey!, out var latest) || ticket.Generation > latest)
+            _latest[ticket.CoalesceKey!] = ticket.Generation;
+    }
+
+    private void CompleteSuperseded(WorkItem? superseded)
+    {
+        if (superseded is null) return;
+
+        Interlocked.Increment(ref _superseded);
+        superseded.Completion.TrySetResult(new WorkResult(
+            WorkOutcome.Superseded, superseded.Ticket.Generation, WorkReasonCode.Duplicate,
+            "被同键更新代际取代", 0, 0, Environment.CurrentManagedThreadId));
+        ReleaseSpace();
     }
 
     private void WorkerLoop()
@@ -654,11 +696,13 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     }
 
     private ValueTask<WorkResult> Rejected(in WorkTicket ticket, WorkReasonCode reason, string message)
+        => new(Task.FromResult(BuildRejection(in ticket, reason, message)));
+
+    private WorkResult BuildRejection(in WorkTicket ticket, WorkReasonCode reason, string message)
     {
         Interlocked.Increment(ref _rejected);
         RecordError($"{reason.ToCode()}: {message}");
-        return new ValueTask<WorkResult>(Task.FromResult(
-            WorkResult.Rejected(ticket.Generation, reason, $"{reason.ToCode()}: {message}", Environment.CurrentManagedThreadId)));
+        return WorkResult.Rejected(ticket.Generation, reason, $"{reason.ToCode()}: {message}", Environment.CurrentManagedThreadId);
     }
 
     private void ReleaseSpace()

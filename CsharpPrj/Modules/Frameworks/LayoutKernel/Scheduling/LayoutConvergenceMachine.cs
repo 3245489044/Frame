@@ -32,6 +32,8 @@ public sealed class LayoutConvergenceMachine
     /// <summary>
     /// 置 scope 收敛状态（幂等）。Converged/Blocked 视作「本轮事件结束」——复位退避计数，
     /// 使下一次独立未就绪事件拥有完整预算（避免历史失败污染后续瞬态）。
+    /// <para><see cref="LayoutConvergenceState.Unconverged"/> 不在此列：它只表示「本拍没收敛、下一拍继续」，
+    /// 既不消耗也不复位退避预算，与宿主未就绪的退避账互不干扰。</para>
     /// </summary>
     public void SetState(string scope, LayoutConvergenceState state)
     {
@@ -86,6 +88,9 @@ public sealed class LayoutConvergenceMachine
     /// <summary>
     /// 预算耗尽重排判定（调度器注入）：仅 Retrying 可重试；
     /// 未跟踪 scope 视为可重试（默认 true），避免预算耗尽后 scope 静默滞留。
+    /// <para><see cref="LayoutConvergenceState.Unconverged"/> 显式返回 false：它的继续重排由
+    /// <c>LayoutReflowLoop.Run</c> 的返回值（有进展）驱动，不靠「可重试」这个开关；把它当 Retrying 会让
+    /// 「本拍没收敛」与「宿主未就绪」两个事实在同一个判据口被压成一个。</para>
     /// </summary>
     public bool ShouldRetry(string scope)
         => !_tracks.TryGetValue(scope, out var track) || track.State == LayoutConvergenceState.Retrying;

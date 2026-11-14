@@ -18,7 +18,7 @@ public readonly record struct SurfacePointerState(float X, float Y, bool Inside,
 
 /// <summary>
 /// 指针来源端口（载体实现；进程内只允许 1 个活动源）。
-/// <para>未 Ready ⇒ 光退化为「只有太阳项」并落 <c>pointer-missing</c>；禁返回 null 冒充有值。</para>
+/// <para>未 Ready ⇒ 光退化为「只有太阳项」；禁返回 null 冒充有值。</para>
 /// </summary>
 public interface ISurfacePointerSource
 {

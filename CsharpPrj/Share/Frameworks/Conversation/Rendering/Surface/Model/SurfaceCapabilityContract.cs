@@ -61,7 +61,7 @@ public sealed record SurfaceStructuralSlot(string Slot, SurfaceDecoration Capaci
 /// ② 被消费的能力必须真的被声明——材质层栈含 spectral 层却没写 <c>ring</c>，即违例。
 /// ③ **载体必须真能兑现**——<c>requires</c> 的每一位要按「载体 × 通道 × 图元」查 caps；
 ///    判据只有一条（<see cref="SurfaceGlassAdmissionRules.AdmitsGlass"/>）：<c>supported</c>/<c>emulated</c> 兑现（后者记降级），
-///    其余 ⇒ <c>contract-carrier-unmet</c> 并进入 <see cref="Unmet"/>（<see cref="EffectiveRequires"/> 降档）。
+///    其余 ⇒ <c>carrier-unmet:&lt;capability&gt;</c> 并进入 <see cref="Unmet"/>（<see cref="EffectiveRequires"/> 降档）。
 /// </para>
 /// <para>
 /// 另：结构槽材质必须显式写 <c>decor</c>（<c>decor=""</c> 合法 = 本面不承接装饰；根本不写 ⇒ 红）。
@@ -449,8 +449,9 @@ public sealed class SurfaceCapabilityContract
                     if (admission == SurfaceBackdropAdmission.Emulated)
                     {
                         // 近似是已声明事实，不算违例；但必须可读（否则「emulated 当 supported 用」又成为静默事实）。
+                        // 与不兑现同码：同一事实（载体没按要求兑现该位），差别只在观察点（本清单 vs Violations）与 actual。
                         degradations.Add(new SurfaceIssue(
-                            "contract-carrier-emulated",
+                            SurfaceReasonCode.CarrierUnmet(word),
                             slot.Slot + ":" + word + ":" + carrierId + "/" + effectiveChannel
                             + ":required=supported|emulated" + ":actual=" + StateWord(state)));
                     }

@@ -16,7 +16,14 @@ public sealed record SurfaceHostFactsSnapshot(
     SurfaceTextureFrame Backdrop,
     SurfaceFrameBudget Budget,
     GlassTier? DeclaredTier,
-    SurfaceGlassLookTable Look);
+    SurfaceGlassLookTable Look)
+{
+    /// <summary>
+    /// 本载体对本通道 <c>backdrop</c> 的准入等级（契约 <c>SurfaceCapabilityContract.BackdropAdmission</c> 的原样投影）。
+    /// <para>WinForms 侧从此显式携带「supported / emulated / unsupported」，选层不再各自默认 <c>Unknown</c>。</para>
+    /// </summary>
+    public SurfaceBackdropAdmission Admission { get; init; }
+}
 
 /// <summary>
 /// 宿主合成事实（**唯一存储**）：按「载体 × 视图」注册，装配入口写入，载体/Gather 只读。
@@ -142,6 +149,28 @@ public static class SurfaceHostFacts
         }
     }
 
+    /// <summary>登记能力契约结论（兼容槽；装配期一次）。</summary>
+    public static void DeclareContract(SurfaceCapabilityContract? contract)
+        => DeclareContract(DefaultCarrier, DefaultView, contract);
+
+    /// <summary>
+    /// 登记指定载体/视图的契约准入结论（装配期一次）。
+    /// <para>**唯一写入面**：只把契约已算好的 <see cref="SurfaceCapabilityContract.BackdropAdmission"/> 原样落进槽，
+    /// 本方法不重算、不改写；选层（<see cref="Glass(string?, string?, GlassTier?)"/>）只读该结论，禁各自再解释 <c>emulated</c>。
+    /// 逐槽裁决（<see cref="SurfaceCapabilityContract.SlotVerdicts"/>）仍由合成侧直接读同一份契约产物，不在此存第二份副本。</para>
+    /// </summary>
+    /// <param name="carrier">载体 id。</param>
+    /// <param name="view">视图/窗口键。</param>
+    /// <param name="contract">契约求值结果（null ⇒ 回到「未判定」= Unknown，不据此否决）。</param>
+    public static void DeclareContract(string? carrier, string? view, SurfaceCapabilityContract? contract)
+    {
+        lock (Gate)
+        {
+            WritableSlotOf(carrier, view).Admission =
+                contract?.BackdropAdmission ?? SurfaceBackdropAdmission.Unknown;
+        }
+    }
+
     /// <summary>默认槽的玻璃选层（兼容入口；内部转发到显式键）。</summary>
     public static SurfaceGlassSpec Glass() => Glass(DefaultCarrier, DefaultView);
 
@@ -162,7 +191,9 @@ public static class SurfaceHostFacts
             facts.Backdrop.FromTextureFrame(),
             declared ?? facts.DeclaredTier,
             facts.Budget,
-            facts.Look);
+            facts.Look,
+            // 契约准入是选层的第 5 个可达键（Unsupported ⇒ 扣到未达层；Emulated ⇒ 计入并记降级）。
+            facts.Admission);
     }
 
     /// <summary>清空全部载体事实（测试/重装配；E-21）。</summary>
@@ -198,8 +229,9 @@ public static class SurfaceHostFacts
         internal SurfaceFrameBudget Budget = SurfaceFrameBudget.Default;
         internal GlassTier? DeclaredTier;
         internal SurfaceGlassLookTable Look = SurfaceGlassLookTable.Empty;
+        internal SurfaceBackdropAdmission Admission = SurfaceBackdropAdmission.Unknown;
 
         internal SurfaceHostFactsSnapshot Snapshot()
-            => new(Composition, Backdrop, Budget, DeclaredTier, Look);
+            => new(Composition, Backdrop, Budget, DeclaredTier, Look) { Admission = Admission };
     }
 }

@@ -4,7 +4,8 @@ namespace Modules.Threading.Orchestration;
 
 /// <summary>
 /// 有界工作车道：固定 worker + 有界队列 + 合并/代际 + 预算 + 观测。
-/// <para>复用边界：预算判定对齐 <see cref="DeadlineScope"/>；worker 线程模型对齐
+/// <para>复用边界：**执行中断只有一处**——按 <see cref="WorkTicket.ExecutionDeadline"/> 对 linked 令牌
+/// <c>CancelAfter</c>，工作体按令牌自行退出，车道侧不再另立时间判据；worker 线程模型对齐
 /// <see cref="SingleWriterActor{TResource}"/>（专用后台线程，工作体以同步执行为主）；
 /// 不新建线程池、不接管消息泵。</para>
 /// <para><b>合并语义（同 <see cref="WorkTicket.CoalesceKey"/>）——执行中的票不受后续票影响</b>：</para>
@@ -51,6 +52,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     private long _superseded;
     private long _dropped;
     private long _rejected;
+    private long _cancelled;
     private double _maxQueueMs;
     private string? _lastError;
     private long _lastErrorUtcTicks;
@@ -281,7 +283,8 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                     }
                     catch (OperationCanceledException ex)
                     {
-                        Interlocked.Increment(ref _rejected);
+                        // 调用方取消：留账为 Cancelled，不算拒绝（未入队不是容量/准入决定）。
+                        Interlocked.Increment(ref _cancelled);
                         immediate = new WorkResult(WorkOutcome.Cancelled, ticket.Generation, WorkReasonCode.LaneStopped, ex.Message, 0, 0, Environment.CurrentManagedThreadId);
                         return false;
                     }
@@ -385,7 +388,9 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, item.CallerToken);
         if (executionMs > 0) linked.CancelAfter(executionMs);
-        using var deadline = DeadlineScope.Begin($"lane:{_lane}", executionMs, linked.Token);
+        // 「能中断」只有这一处：定时器把 linked 令牌取消，工作体按令牌自行退出；
+        // 本方法不再另开 DeadlineScope 做第二个时间判据（同数值不同源、同拍两次判定），
+        // 归类只读唯一中断：linked 被取消且非车道停止/调用方取消 ⇒ TimedOut。
 
         var started = Stopwatch.GetTimestamp();
         var outcome = WorkOutcome.Completed;
@@ -423,7 +428,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                 else
                 {
                     outcome = WorkOutcome.TimedOut;
-                    error = deadline.Expired ? $"执行预算耗尽（{deadline.Phase}）" : "执行预算耗尽";
+                    error = $"执行预算耗尽（lane:{_lane}，{executionMs}ms）";
                 }
 
                 Observe(task);
@@ -460,9 +465,13 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
             RecordRun(runMs, queueMs);
 
             if (outcome == WorkOutcome.Completed) Interlocked.Increment(ref _completed);
+            else if (outcome == WorkOutcome.Cancelled) Interlocked.Increment(ref _cancelled);
             else Interlocked.Increment(ref _rejected);
 
-            if (outcome != WorkOutcome.Completed) RecordError(error ?? outcome.ToString());
+            // 取消是外部意图（车道停止 / 调用方取消），不是判据判错：只留账（计数 + trace + WorkResult），
+            // 不改写 LastError —— 否则「取消」会冒充最近一次真错误，污染故障面读数。
+            if (outcome != WorkOutcome.Completed && outcome != WorkOutcome.Cancelled)
+                RecordError(error ?? outcome.ToString());
 
             EmitTrace(item, outcome, reason, error, queueMs, runMs, threadId);
             item.Completion.TrySetResult(new WorkResult(outcome, item.Ticket.Generation, reason, error, queueMs, runMs, threadId));
@@ -560,6 +569,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
             Interlocked.Read(ref _superseded),
             Interlocked.Read(ref _dropped),
             Interlocked.Read(ref _rejected),
+            Interlocked.Read(ref _cancelled),
             maxQueue,
             p95,
             0,
@@ -632,6 +642,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
         foreach (var item in pending)
         {
+            Interlocked.Increment(ref _cancelled);
             item.Completion.TrySetResult(new WorkResult(
                 WorkOutcome.Cancelled, item.Ticket.Generation, WorkReasonCode.LaneStopped,
                 "车道已释放", 0, 0, Environment.CurrentManagedThreadId));

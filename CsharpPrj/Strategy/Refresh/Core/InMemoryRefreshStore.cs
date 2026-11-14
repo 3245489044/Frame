@@ -171,7 +171,9 @@ namespace Strategy.Refresh.Core
                 state.LastAttemptAt = at;
                 state.LastOutcome = outcome;
                 // 非失败结论即视为本槽已恢复：失败身份只在失败拍成立，禁止跨结论残留。
-                if (outcome != RefreshOutcome.Failed) state.LastFailure = null;
+                // 取消（未完成）例外：外部取消既不证明恢复、也不构成失败，失败身份保持到下一次真实结论。
+                if (outcome != RefreshOutcome.Failed && outcome != RefreshOutcome.Cancelled)
+                    state.LastFailure = null;
                 // LastFingerprint 与 Baseline 的推进只属于 Commit（单一写入点、单锁原子）。
 
                 var progressed = !string.IsNullOrWhiteSpace(progressToken)
@@ -186,6 +188,10 @@ namespace Strategy.Refresh.Core
                     if (outcome == RefreshOutcome.Changed) state.LastChangedAt = at;
                     return;
                 }
+
+                // 未完成（外部取消）：留账（LastAttemptAt / LastOutcome / 版本水位）后返回，
+                // 不计「无进展」也不计失败——把取消塞进任一统计都会让该指标偏离它声称度量的事实。
+                if (outcome == RefreshOutcome.Cancelled) return;
 
                 state.ConsecutiveNoChange += 1;
                 if (outcome == RefreshOutcome.Failed)

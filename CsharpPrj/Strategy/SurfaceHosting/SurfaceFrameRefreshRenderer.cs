@@ -51,9 +51,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>连续「迟到但已交付」的拍数（方案 A 的落后刻度；丢弃或按时交付都会归零）。</summary>
     private int _lateStreak;
 
-    /// <summary>本拍是否要跳过合成（上一拍迟到交付后置位，见 <see cref="MaxLateDeliveries"/>）。</summary>
-    private bool _skipNextCompose;
-
     private long _lateDelivered;
     private long _lateDroppedByCap;
 
@@ -127,7 +124,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>
     /// 迟到交付的落后上限（单位：拍）。**依据**：拍长 = <c>tickMs=1000</c>（实测 `surface.frame.host_ready`），
     /// 3 拍 ≈ 3s，与本日志实测单帧下界 3.28s 同量级 —— 允许屏幕内容落后约「一帧的时长」；
-    /// 再大就等于用旧内容长期占屏、且每次迟到还要多跳一拍，观感与内存都不划算。
+    /// 再大就等于用旧内容长期占屏，观感与内存都不划算。
     /// 到达上限后丢弃该帧并清零刻度，使落后不会无限累积（丢弃一帧即重新对齐）。
     /// </summary>
     internal const int MaxLateDeliveries = 3;
@@ -458,12 +455,10 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 composition ?? SurfaceCompositionCapability.Unavailable,
                 viewport);
 
-            // 方案 A：上一拍迟到交付后，本拍**不发起新合成**（聚拢照常，脏源不丢），把 CPU 让给刚交付的帧落地。
-            if (_skipNextCompose)
-            {
-                _skipNextCompose = false;
-                return RefreshArtifact.Unchanged(_lastFingerprint ?? "late-delivered", "0");
-            }
+            // 迟到交付后的「让一拍」不再由渲染器私自决定：本拍照常把聚拢结果送进合成器，
+            // 由唯一判据 SurfaceComposeNecessityCriterion（经 SurfaceFrameComposer.TrySkipUnchanged）裁决——
+            // 判据说必须合成 ⇒ 当拍合成（脏源不丢）；说输入等价 ⇒ 合成器返回等价跳过快照、指纹等于上一完整合成，
+            // 本拍因此不交付新像素（等价于延一拍），而「等价」由判据给出，不是这一行擅自丢弃聚拢结果。
 
             var composeStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
             failStage = SurfaceDegradationStage.Compose;
@@ -485,7 +480,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             SurfaceFrameSnapshot snapshot;
             if (composeLane is { IsInline: false } lane)
             {
-                var composedOnLane = await ComposeOnLaneAsync(lane, input, gather, ct).ConfigureAwait(false);
+                var composedOnLane = await ComposeOnLaneAsync(lane, input, gather, composeDeadline, ct).ConfigureAwait(false);
                 if (composedOnLane.Snapshot is null)
                 {
                     // Superseded/Dropped/TimedOut/Cancelled（含队列拒绝）= 本拍不出帧，**不是错误**：
@@ -512,8 +507,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 // 就地合成：合成线程 = 调用方线程（该值用于与 UI 线程对照，说明「车道确实被绕过」）。
                 composeThreadId = Environment.CurrentManagedThreadId;
                 snapshot = _composer.Compose(input, gather, ct);
-                SurfaceFrameHealth.RecordComposed();
             }
+
+            // 「输入等价」的跳过快照不携带任何新像素（HasContent=false，见 SurfaceFrameSnapshot）：
+            // 它把本拍归入「未合成」，绝不能进入交付 —— 空帧铺上去会把整窗擦成页底（G9）。
+            // 交付资格的唯一判据 = 有内容，与「本拍是否新合成」同源，不再靠指纹偶然相等兜住。
+            if (!snapshot.HasContent)
+            {
+                return RefreshArtifact.Unchanged(_lastFingerprint ?? snapshot.Fingerprint, "0");
+            }
+
             // 身份事实（线程 / 代次 / 卡数）与计时刻度**分账**：前两者不是耗时，计时关闭时也必须发布，
             // 否则 compose.thread 这类身份证据会随计时开关一起消失（把「关掉计时」变成「关掉观测」）。
             // 逐拍复位保证读侧看到的永远是本拍值（不会取到上一拍的线程/代次）。
@@ -529,7 +532,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
             // 方案 A（超预算不再一律丢弃）：判据改为**合成相位**预算（聚拢超界已在上面单独掐断并归因 :gather）。
             // ① 迟到帧**仍要过指纹判定** —— 与上一帧相同就没有新内容可交付，按未变化处理；
-            // ② 有差异且未到落后上限 ⇒ 交付这一帧（它比屏上那帧新），并让下一拍跳过合成；
+            // ② 有差异且未到落后上限 ⇒ 交付这一帧（它比屏上那帧新）；下一拍是否合成仍由唯一判据裁决，
+            //    渲染器不再持有「让一拍」开关（那会绕过判据并丢弃当拍聚拢结果）。
             // ③ 到上限 / 外部取消 ⇒ 仍然丢弃（避免无限落后、避免关窗时交付旧帧）。
             // 同一事实一次取值：Expired / Canceled 在三个出口（迟到通道/落后上限/未变化）分别重读，
             // 会得到不同瞬间的判定（判据、早退、归因码各说各话）。本拍只问一次。
@@ -552,7 +556,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
                     _lateStreak++;
                     Interlocked.Increment(ref _lateDelivered);
-                    _skipNextCompose = true;
                     // 落到下面的出帧路径：迟到帧照常 Emit。
                 }
                 else
@@ -650,12 +653,21 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <para><b>同窗口串行提交</b>：上一张票未落地前不投新票 —— 新 beat 在闸上**合并等待**，
     /// 而不是发一张新票把在算的票顶成 Superseded。这样「票永远被下一拍顶掉」在结构上不可发生
     /// （配合车道「执行中的票不在取代扫描面」）。</para>
+    /// <para><b>闸等待有界</b>：上界 = 本拍合成预算的剩余（<see cref="DeadlineScope.Remaining"/>，单一预算源），
+    /// 不新建定时器/取消源。等不到 ⇒ 本拍显式归因为「未出帧」（健康分账 + 降级行），不无界按住刷新线程。</para>
     /// <para><c>LastComposeThreadId</c> 必须在此工作体内取：调用方线程 id 无法证明合成线程。</para>
     /// </summary>
     private async Task<(SurfaceFrameSnapshot? Snapshot, int ComposeThreadId, bool LaneCanceled)> ComposeOnLaneAsync(
-        IWorkLane lane, SurfaceFrameInput input, SurfaceGatherFrame gather, CancellationToken ct)
+        IWorkLane lane, SurfaceFrameInput input, SurfaceGatherFrame gather, DeadlineScope composeBudget, CancellationToken ct)
     {
-        await _composeSubmitGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await _composeSubmitGate.WaitAsync(composeBudget.Remaining, ct).ConfigureAwait(false))
+        {
+            // 闸等待超界 = 「本拍没有提交」：与合成相位超预算同一出口（同一事实：合成预算耗尽，本拍无帧）。
+            SurfaceFrameHealth.RecordComposeExit(WorkOutcome.TimedOut, 0);
+            WriteDeadlineReason(DeadlineExceededReason, composeBudget.Phase);
+            return (null, 0, false);
+        }
+
         try
         {
             var windowId = input.WindowId;
@@ -672,7 +684,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 AllowDrop: true,
                 CorrelationId: SlotKey);
 
-            SurfaceFrameSnapshot? composed = null;
+            // 产物交接：车道判 TimedOut 时**不等**工作体，产物可能晚到 ⇒ 由本对象唯一决定谁负责 ReleaseFrames。
+            var handoff = new ComposeHandoff();
             Exception? fault = null;
             var composeThreadId = 0;
 
@@ -682,9 +695,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 composeThreadId = Environment.CurrentManagedThreadId;
                 try
                 {
-                    composed = _composer.Compose(input, gather, laneToken);
-                    // 记录点在工作体里：调用方即便已被取代/取消，「合成确实发生过」也不会被抹掉。
-                    SurfaceFrameHealth.RecordComposed();
+                    var produced = _composer.Compose(input, gather, laneToken);
+                    // 交接点：返回 false ⇒ 调用方已放弃，本工作体是唯一所有者，必须立即归还。
+                    if (!handoff.Publish(produced)) produced.ReleaseFrames();
                 }
                 catch (Exception ex)
                 {
@@ -703,25 +716,76 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 if (failure is OperationCanceledException)
                 {
                     ct.ThrowIfCancellationRequested();
+                    handoff.Abandon();
                     RecordComposeCanceled(lane, result, windowId, failure);
                     return (null, 0, true);
                 }
 
+                handoff.Abandon();
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             }
 
             if (!result.Succeeded)
             {
-                composed?.ReleaseFrames();
+                // 取代/丢弃/拒绝/超时/取消：本拍不交付。**晚到产物**由交接对象归还（车道不等工作体，
+                // 原先 `composed?.ReleaseFrames()` 此刻恒为 null ⇒ 整帧位图无人释放）。
+                handoff.Abandon();
                 RecordComposeAbandoned(lane, result, windowId);
                 return (null, 0, false);
             }
 
-            return (composed, composeThreadId, false);
+            return (handoff.Claim(), composeThreadId, false);
         }
         finally
         {
             _composeSubmitGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 合成票的产物交接（**唯一所有权转移点**）：车道判 <c>TimedOut</c>/<c>Cancelled</c> 时不等工作体，
+    /// 工作体可能在调用方返回之后才产出快照；没有这个二值事实就没人知道该由谁 <c>ReleaseFrames</c>。
+    /// <para>语义：<see cref="Publish"/> 返回 false ⇒ 调用方已放弃，发布者必须自行释放；
+    /// <see cref="Claim"/> 取走成功产物；<see cref="Abandon"/> 放弃并把已发布/未来发布的产物全部释放。</para>
+    /// </summary>
+    private sealed class ComposeHandoff
+    {
+        private readonly object _gate = new();
+        private SurfaceFrameSnapshot? _pending;
+        private bool _abandoned;
+
+        public bool Publish(SurfaceFrameSnapshot snapshot)
+        {
+            lock (_gate)
+            {
+                if (_abandoned) return false;
+                _pending = snapshot;
+                return true;
+            }
+        }
+
+        public SurfaceFrameSnapshot? Claim()
+        {
+            lock (_gate)
+            {
+                _abandoned = true;
+                var taken = _pending;
+                _pending = null;
+                return taken;
+            }
+        }
+
+        public void Abandon()
+        {
+            SurfaceFrameSnapshot? orphan;
+            lock (_gate)
+            {
+                _abandoned = true;
+                orphan = _pending;
+                _pending = null;
+            }
+
+            orphan?.ReleaseFrames();
         }
     }
 
@@ -801,11 +865,20 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         // 归因码由**调用点**给出（它已在本拍一次性取过 Canceled/Expired），本方法只做拼装+记账，
         // 不再回头读 deadline 的状态——那是同一事实在第二个瞬间的第二次判定。
         var reason = reasonCode + ":" + (string.IsNullOrEmpty(phase) ? UnknownTokens.Narrow : phase);
-        // 降级发射单源：与帧泵共用 5s 折叠 + .repeat 计次，禁止此处再写一份逐拍不折叠的同义行。
-        // resubmitInFlight：同一在途闸的当前阻塞键数（0 ⇒ 闸已收敛，本次失败是新问题而非积压）。
+        WriteDeadlineReason(reasonCode, phase);
+        return RefreshArtifact.Unchanged(_lastFingerprint ?? reason, "0");
+    }
+
+    /// <summary>
+    /// 「本拍没有出帧」的降级行**唯一实现**（含提交闸等待超界等非车道出口）。
+    /// <para>降级发射单源：与帧泵共用 5s 折叠 + <c>.repeat</c> 计次，禁止各处再写一份逐拍不折叠的同义行。</para>
+    /// <para><c>resubmitInFlight</c>：同一在途闸的当前阻塞键数（0 ⇒ 闸已收敛，本次失败是新问题而非积压）。</para>
+    /// </summary>
+    private void WriteDeadlineReason(string reasonCode, string phase)
+    {
+        var reason = reasonCode + ":" + (string.IsNullOrEmpty(phase) ? UnknownTokens.Narrow : phase);
         Share.SurfacePaint.Compat.SurfaceDegradationLog.Write(
             reason, SlotKey, Share.SurfacePaint.Engine.SurfaceEngineFramePump.ResubmitInFlight);
-        return RefreshArtifact.Unchanged(_lastFingerprint ?? reason, "0");
     }
 
     private Func<SurfaceFrameInput?> CaptureAndRemember(Func<SurfaceFrameInput?> capture)

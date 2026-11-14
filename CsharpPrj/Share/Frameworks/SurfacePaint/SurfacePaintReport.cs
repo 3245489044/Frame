@@ -50,6 +50,14 @@ public sealed record SurfacePaintReport(
     /// <summary>空报告（未挂载/无层）。</summary>
     public static readonly SurfacePaintReport Empty = new(0, 0, 0, 0, 0, SurfaceDegradationSet.Empty);
 
+    /// <summary>
+    /// 本帧玻璃光学项的降级键清单（结构化；内容为空/平坦时被摘的 Blur/Refract/Dispersion）。
+    /// <para>与层行 <c>backdrop:emulated</c> **同属这一份报告**：前者回答「怎么画的」，本属性回答「为什么」，
+    /// 两件事实分开存、不拼成字符串。空 = 无降级。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceGlassOpticsDegrade> GlassDegradations { get; init; } =
+        Array.Empty<SurfaceGlassOpticsDegrade>();
+
     /// <summary>至少一层完整落笔（降级只算有像素，不算画对）。</summary>
     public bool Painted => Ok > 0;
 

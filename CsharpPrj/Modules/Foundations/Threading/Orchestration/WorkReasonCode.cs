@@ -13,6 +13,10 @@ public enum WorkReasonCode
     AffinityMismatch,
     CoalesceNotDroppable,
     DeadlineMissing,
+
+    /// <summary>必交档（<see cref="WorkCost.MustDeliver"/>）声明了执行截止：自相矛盾（截止的唯一用途是超界取消）。</summary>
+    DeadlineForbidden,
+
     GenerationRegression,
     Duplicate,
     QueueFull,
@@ -40,6 +44,7 @@ public static class WorkReasonCodeExtensions
         WorkReasonCode.AffinityMismatch => "R-AFFINITY-MISMATCH",
         WorkReasonCode.CoalesceNotDroppable => "R-COALESCE-NOT-DROPPABLE",
         WorkReasonCode.DeadlineMissing => "R-DEADLINE-MISSING",
+        WorkReasonCode.DeadlineForbidden => "R-DEADLINE-FORBIDDEN",
         WorkReasonCode.GenerationRegression => "R-GENERATION-REGRESSION",
         WorkReasonCode.Duplicate => "R-DUPLICATE",
         WorkReasonCode.QueueFull => "R-QUEUE-FULL",

@@ -88,6 +88,79 @@ public static class SurfaceFrameContract
 
         return builder.Length == 0 ? "empty" : builder.ToString();
     }
+
+    /// <summary>
+    /// 缺值判据单点：文本字段（空串）与段引用（<see cref="SurfaceFrameBand.None"/>）共用同一口径，
+    /// 禁各写一套 emptiness 判断。
+    /// </summary>
+    internal static bool IsBlank(string? text) => string.IsNullOrEmpty(text);
+
+    /// <summary>单边像素是否在契约上限内（尺寸判据的唯一比较点）。</summary>
+    public static bool IsValidDimension(int value) => value > 0 && value <= MaxDimension;
+
+    /// <summary>
+    /// 读输出段头并校验：magic / 版本 / 长度 三项任一不符即「无该帧」，返回 false（缺值唯一表示）。
+    /// <para><paramref name="capacity"/> ≥ 0 时另判段容量（池化段有上界，外部段传 -1 不判）。</para>
+    /// </summary>
+    public static bool TryReadFrameHeader(in SurfaceFrameHeader header, int capacity, out int length)
+    {
+        length = header.Length;
+        if (header.Magic != FrameMagic || header.Version != Version || header.Length <= 0) return false;
+        return capacity < 0 || header.Length <= capacity;
+    }
+}
+
+/// <summary>
+/// 一帧的共享段引用：<see cref="None"/> 是唯一的「本帧无该段」表示（禁再用空串/0/布尔三态并存）。
+/// </summary>
+public readonly struct SurfaceFrameBand
+{
+    private readonly string? _name;
+
+    private SurfaceFrameBand(string name) => _name = name;
+
+    /// <summary>无该段。</summary>
+    public static SurfaceFrameBand None => default;
+
+    /// <summary>段名（无该段 ⇒ 空串）。</summary>
+    public string Name => _name ?? string.Empty;
+
+    /// <summary>是否有该段。</summary>
+    public bool Present => !SurfaceFrameContract.IsBlank(_name);
+
+    /// <summary>由段名构造；空名 ⇒ <see cref="None"/>。</summary>
+    public static SurfaceFrameBand Of(string? name)
+        => SurfaceFrameContract.IsBlank(name) ? default : new SurfaceFrameBand(name!);
+}
+
+/// <summary>
+/// 背板命名段的身份（= 段缓存键，也是线格式里同一组事实的唯一命名）：版本 + 内容尺寸 + 裁片原点。
+/// </summary>
+public readonly record struct SurfaceBackdropKey(long Version, int WidthPx, int HeightPx, int CropXPx, int CropYPx);
+
+/// <summary>
+/// 帧信封（Frame→Engine 的**唯一**帧结构）：视口、令牌、条目区间与各段引用。
+/// <para>缺值只有一种表示：字符串 = <see cref="string.Empty"/>，段 = <see cref="SurfaceFrameBand.None"/>，倍率 = 0。</para>
+/// </summary>
+public readonly record struct SurfaceFrameEnvelope(
+    string FrameToken,
+    string LightToken,
+    string Quality,
+    int Width,
+    int Height,
+    int Dpi,
+    int ItemOffset,
+    int ItemCount,
+    SurfaceFrameBand Items,
+    SurfaceFrameBand Output,
+    float GlassBlurSigmaDip)
+{
+    /// <summary>视口是否合法（尺寸判据单点 = <see cref="SurfaceFrameContract.IsValidDimension"/>）。</summary>
+    public bool HasViewport
+        => SurfaceFrameContract.IsValidDimension(Width) && SurfaceFrameContract.IsValidDimension(Height);
+
+    /// <summary>本帧是否带玻璃模糊声明（0 = 无玻璃）。</summary>
+    public bool HasGlassBlur => GlassBlurSigmaDip > 0f;
 }
 
 /// <summary>绘制项共享内存头部（64 字节）。</summary>

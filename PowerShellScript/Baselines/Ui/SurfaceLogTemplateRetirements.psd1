@@ -94,6 +94,11 @@
             Reason = '该键只作为 SurfaceReason 的读侧别名存在，从未作为日志 id 发射（唯一出现处是原因映射表）。'
             Evidence = 'SurfaceReason.cs:306 `Add(map, "surface.decor.undeclared", SurfaceReason.DecorUndeclared)`；无 .Log/.Trace 发射点。'
         }
+        @{
+            MsgId = 'SkinDecorator_backdrop_snapshot_failed'
+            Reason = '唯一发射点已随 WinFormsBackdropSource.cs 删除（背板采集重写为 SurfaceWindowBackdropSource + SurfaceBackdropCodes 受控码），全仓零发射。'
+            Evidence = '检索范围 = D:\Project\Main\Frame\CsharpPrj 下全部 *.cs（排除 obj/bin/BuildOutput），命令 `Get-ChildItem -Recurse -Include *.cs | Select-String -SimpleMatch ''"SkinDecorator_backdrop_snapshot_failed"''` → 0 命中；原登记 trigger `Paint/WinFormsBackdropSource.cs:35` 连路径都缺 `Ports/` 段（该文件实际在 `Paint/Ports/`），说明该 trigger 从未被路径可达性校验过。'
+        }
     )
 
     RetiredPlaceholders = @(

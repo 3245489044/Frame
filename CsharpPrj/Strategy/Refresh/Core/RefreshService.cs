@@ -148,6 +148,8 @@ namespace Strategy.Refresh.Core
         /// <summary>
         /// 执行一次完整刷新周期：渲染产物 → 版本/指纹裁决 → 单飞交付 → 推进/记录反馈状态。
         /// <para>异常 / 空指纹 / 渲染失败一律收敛为 <see cref="RefreshOutcome.Failed"/>，不向调用方抛出。</para>
+        /// <para>唯一例外是<b>外部取消</b>：<c>ct</c> 已取消时收敛为 <see cref="RefreshOutcome.Cancelled"/>
+        /// （未完成）——留账、不计失败身份、不清失败账、不抛。取消是外部意图，不是判据判错。</para>
         /// </summary>
         public async Task<RefreshCycleResult> ExecuteAsync(
             RefreshRequest request,
@@ -216,6 +218,18 @@ namespace Strategy.Refresh.Core
             {
                 artifact = await Registry.Renderer(slot).RenderAsync(request, ct).ConfigureAwait(false);
             }
+            catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+            {
+                // 外部取消：不是判据判错。记「未完成」并留账（版本 + 结论 + 原因），
+                // 不计失败身份（RecordFailure 不调）、不清失败账、不抛。
+                _store.RecordOutcome(slot, version, RefreshOutcome.Cancelled, string.Empty, null, _options.UtcNow());
+                _diagnostics?.Invoke("刷新轨迹", new
+                {
+                    slot, trigger = trigger.ToString(), reason = "canceled",
+                });
+                return Result(slot, version, trigger, RefreshOutcome.Cancelled, AcceptDecision.Apply,
+                    false, false, false, string.Empty, started, null, ex, null);
+            }
             catch (Exception ex)
             {
                 var failure = ReportException(slot, trigger, "render-threw", ex);
@@ -281,6 +295,17 @@ namespace Strategy.Refresh.Core
                     fingerprint,
                     () => artifact.Payload!,
                     ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+            {
+                // 交付阶段的外部取消：同样记「未完成」，不记失败身份、不清失败账。
+                _store.RecordOutcome(slot, version, RefreshOutcome.Cancelled, fingerprint, artifact.ProgressToken, _options.UtcNow());
+                _diagnostics?.Invoke("刷新轨迹", new
+                {
+                    slot, trigger = trigger.ToString(), reason = "canceled",
+                });
+                return Result(slot, version, trigger, RefreshOutcome.Cancelled, AcceptDecision.Apply,
+                    false, false, false, fingerprint, started, artifact.Payload, ex, null);
             }
             catch (Exception ex)
             {

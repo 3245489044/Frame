@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading;
 using ContractFramework.Observability;
 using Modules.Threading.Orchestration;
+using Share.SurfacePaint.Hosting;
 using Strategy.Refresh.Model;
 
 namespace Strategy.SurfaceHosting;
@@ -15,12 +16,14 @@ namespace Strategy.SurfaceHosting;
 /// <para><b>健康事实的唯一读出面</b>：<see cref="Snapshot"/> 是本工程与载体共用的**唯一**快照入口；
 /// 载体侧的明细计数（采集/交付/指针）经 <see cref="RegisterDetail"/> 注册一次后并入同一快照，
 /// 不再各自另立 <c>Snapshot()</c>（<c>DimensionReductionGate</c> |L|=1）。</para>
+/// <para><b>「合成发生过几次」只此一账</b>：本类不持有自己的合成计数，只投影
+/// <see cref="SurfaceFrameComposer.ComposeCalls"/>（生产者侧写入，skip 拍不计）与
+/// <see cref="SurfaceFrameComposer.ComposeSkips"/>；两数同源，不会再出现「健康面说合成了、合成器说没合成」。</para>
 /// <para>crit:micro —— 快照里的计数全是 micro 统计，不得充当「渲染正确/帧可用」的放行依据
 /// （<c>AX.MacroMicroSeparation</c>）；像素正确性只能由探针/金样判定。</para>
 /// </summary>
 public static class SurfaceFrameHealth
 {
-    private static long _composedFrames;
     private static string? _sessionView;
     private static string? _lastBlockedReason;
     private static Func<IReadOnlyDictionary<string, object?>>? _detail;
@@ -39,8 +42,11 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
-    /// <summary>累计合成帧数（每拍成功调用合成器即 +1，含内容未变化的拍）。crit:micro</summary>
-    public static long ComposedFrames => Interlocked.Read(ref _composedFrames);
+    /// <summary>累计合成帧数（**投影**：<see cref="SurfaceFrameComposer.ComposeCalls"/>；内容等价被跳过的拍不计）。crit:micro</summary>
+    public static long ComposedFrames => SurfaceFrameComposer.ComposeCalls;
+
+    /// <summary>累计「输入等价、未产像素」的跳过拍数（**投影**：<see cref="SurfaceFrameComposer.ComposeSkips"/>）。crit:micro</summary>
+    public static long ComposeSkips => SurfaceFrameComposer.ComposeSkips;
 
     /// <summary>
     /// 最近一次未合成出口的排队耗时（毫秒）。**null = 尚无未合成出口**（不是 0 ms）。
@@ -92,7 +98,7 @@ public static class SurfaceFrameHealth
             case WorkOutcome.Cancelled: Interlocked.Increment(ref _composeCanceled); break;
             case WorkOutcome.TimedOut: Interlocked.Increment(ref _composeTimedOut); break;
             case WorkOutcome.Faulted: Interlocked.Increment(ref _composeFaulted); break;
-            default: return; // Completed 归 RecordComposed，不在此账
+            default: return; // Completed 归 SurfaceFrameComposer.ComposeCalls，不在此账
         }
 
         Interlocked.Exchange(ref _composeQueueMicros, (long)Math.Round(Math.Max(0d, queueMs) * 1000.0));
@@ -103,13 +109,6 @@ public static class SurfaceFrameHealth
 
     /// <summary>最近一次不可用原因（会话打开后清空）。</summary>
     public static string? LastBlockedReason => Volatile.Read(ref _lastBlockedReason);
-
-    /// <summary>
-    /// 记一次「合成器确实成功返回」（**写入点在合成工作体内**，不是调用方等待处）。
-    /// <para>写在调用方会让「合成已完成但调用方已被取代/取消」的拍不计入，使本数在车道抖动时永远读 0；
-    /// 写在合成体内 ⇒ 本数是「合成本身发生过」的结构事实，与票是否被交付解耦。</para>
-    /// </summary>
-    internal static void RecordComposed() => Interlocked.Increment(ref _composedFrames);
 
     internal static void RecordSessionOpen(string view)
     {
@@ -149,6 +148,8 @@ public static class SurfaceFrameHealth
         var snapshot = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["composedFrames"] = ComposedFrames,
+            // 跳过拍与合成拍同账本两列投影：合计 = 本窗口被判定「无需重合成」的拍数，不再是第二本「新合成」账。
+            ["composeSkips"] = ComposeSkips,
             // 「未打开/无阻塞」也是「无值」，与其它缺值同一占位词（不再让 null 直出到日志里，
             // 那会与「字段解析失败」「序列化漏字段」同形）。
             ["sessionView"] = SessionView ?? UnknownTokens.Dash,

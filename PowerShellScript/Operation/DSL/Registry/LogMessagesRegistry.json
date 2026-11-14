@@ -320,9 +320,9 @@
       "msgId": "FunctionExecutedRender_scope_unresolved",
       "owner": "Operation/FrontEndDriven（重渲染 scope）",
       "status": "registered",
-      "level": "Info",
-      "template": "[重渲染] 触发 scope 未解析（空 scope 不再无因全量）— scope={scope}, reason={reason}, source={source}",
-      "placeholders": ["reason", "scope", "source"],
+      "level": "Debug",
+      "template": "[重渲染] 函数声明不触发重渲染（RenderingAffinity=None，设计内非缺参）— scope={scope}, reason={reason}, source={source}, affinity={affinity}",
+      "placeholders": ["affinity", "reason", "scope", "source"],
       "triggers": ["FunctionExecutedRenderBridge 重渲染触发点（scope 为空时）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "由对应线直接写入 fde 词表，本次由 registry owner 补登记（模板以词表为准）。"
@@ -1075,21 +1075,7 @@
       "level": "Warning",
       "template": "[外观] 契约违例（安装继续，违例可见）— profile={profile}, carrier={carrier}, requires={requires}, violations={violations}",
       "placeholders": ["carrier", "profile", "requires", "violations"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SkinAppearanceInstaller.cs:126"],
-      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
-    },
-    {
-      "domain": "装饰器",
-      "batch": "HEAD 既有（2026-11-13 诊断装配与日志模板批次补登记）",
-      "channel": "msgId",
-      "msgId": "SkinDecorator_backdrop_snapshot_failed",
-      "owner": "Operation/FrontEndDriven",
-      "status": "existing-debt",
-      "level": "Warning",
-      "template": "[装饰器] 背景快照失败（本拍降级）— message={message}",
-      "placeholders": ["message"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsBackdropSource.cs:35"],
+      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:132"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1103,7 +1089,7 @@
       "level": "Warning",
       "template": "[装饰器] 双缓冲不可用（回退默认绘制）— type={type}, reason={reason}",
       "placeholders": ["reason", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/WinFormsSurfaceHost.cs:37"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Ports/WinFormsSurfaceHost.cs:39"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1145,7 +1131,7 @@
       "level": "Info",
       "template": "[外观切换] 已提交档失效，回落声明缺省 — committed={committed}, applied={applied}, carrier={carrier}",
       "placeholders": ["applied", "carrier", "committed"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs:149"],
+      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:148"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1159,7 +1145,7 @@
       "level": "Error",
       "template": "[外观切换] 无可用声明档（切换失败）— requested={requested}, carrier={carrier}, active={active}",
       "placeholders": ["active", "carrier", "requested"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs:138"],
+      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:137"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1173,7 +1159,7 @@
       "level": "Warning",
       "template": "[外观切换] 指定档未声明（不回落，返回失败）— profile={profile}, carrier={carrier}, source={source}, declared={declared}",
       "placeholders": ["carrier", "declared", "profile", "source"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceAppearanceSwitch.cs:123"],
+      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:122"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1187,7 +1173,7 @@
       "level": "Warning",
       "template": "[表面描述] 描述符源未绑定 — type={type}, name={name}, reason={reason}",
       "placeholders": ["name", "reason", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/SurfaceDescriptorSource.cs:30"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SurfaceDescriptorSource.cs:30"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1201,7 +1187,7 @@
       "level": "Debug",
       "template": "[UI] 活动时钟启动 — source={source}, intervalMs={intervalMs}, uiThread={uiThread}, messageLoop={messageLoop}",
       "placeholders": ["intervalMs", "messageLoop", "source", "uiThread"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs:93"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:93"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1215,7 +1201,7 @@
       "level": "Debug",
       "template": "[UI] 活动时钟停止 — source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}",
       "placeholders": ["elapsedMs", "reason", "source", "ticks"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs:127"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:127"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1229,7 +1215,7 @@
       "level": "Warning",
       "template": "[UI] 活动时钟节拍异常（此后不再重绘）— tick={tick}, error={error}",
       "placeholders": ["error", "tick"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CarrierActivityClock.cs:199"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:199"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1243,7 +1229,7 @@
       "level": "Debug",
       "template": "[UI拖拽] 开始 — card={card}, hit={hit}, x={x}, y={y}, width={width}, height={height}, capture={capture}",
       "placeholders": ["capture", "card", "height", "hit", "width", "x", "y"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs:140"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:143"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1257,7 +1243,7 @@
       "level": "Debug",
       "template": "[UI拖拽] 取消 — card={card}, reason={reason}",
       "placeholders": ["card", "reason"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs:210"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:213"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1271,7 +1257,7 @@
       "level": "Debug",
       "template": "[UI拖拽] 结束 — card={card}, x={x}, y={y}, vx={vx}, vy={vy}, samples={samples}, cancelled={cancelled}",
       "placeholders": ["cancelled", "card", "samples", "vx", "vy", "x", "y"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/CardDragSession.cs:183"],
+      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:186"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },

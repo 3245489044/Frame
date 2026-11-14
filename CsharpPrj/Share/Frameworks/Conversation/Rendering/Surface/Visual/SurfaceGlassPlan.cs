@@ -20,7 +20,11 @@ public sealed record SurfaceGlassPlan(
     IReadOnlyList<string> Degradations,
     string Reason)
 {
-    /// <summary>生效层级。</summary>
+    /// <summary>
+    /// 生效层级（**包络**：声明 ∩ 可达 ∩ 准入）。不代表各项光学都开着 ——
+    /// 内容型降级下它仍是 T0..T4，而 Blur/Refract/Dispersion 已为 0。
+    /// 单项光学请读 <see cref="SurfaceGlassSpec.FeatureActive"/> 或 <see cref="SurfaceGlassSpec.OpticsDegrades"/>。
+    /// </summary>
     public GlassTier Tier => Spec.Tier;
 
     /// <summary>未达层时的降级形态。</summary>
@@ -49,7 +53,9 @@ public sealed record SurfaceGlassPlan(
         var ownership = SurfaceStageOwnership.Resolve(spec.Tier, composition?.Mode ?? SurfaceCompositionMode.None);
         var degradations = new List<string>();
         if (!string.IsNullOrWhiteSpace(spec.Reason)) degradations.Add(spec.Reason!);
-        if (backdrop is null || !backdrop.Available)
+        // 内容为空/平坦：玻璃仍在，只是摘了依赖背板的光学项。原因码已由 spec.Reason 给出（逐项事实在
+        // Spec.OpticsDegrades），此处**不再**记成「背板不可用」——那会与「玻璃消失」混淆。
+        if (spec.OpticsDegrades.Count == 0 && (backdrop is null || !backdrop.Available))
         {
             degradations.Add(string.IsNullOrWhiteSpace(backdrop?.Reason) ? "backdrop-unavailable" : backdrop!.Reason);
         }

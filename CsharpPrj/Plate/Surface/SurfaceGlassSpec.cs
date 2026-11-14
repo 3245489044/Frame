@@ -48,6 +48,21 @@ public enum SurfaceGlassFeature
     Fresnel = 3,
 }
 
+/// <summary>
+/// 形态参数对背板像素的依赖（**唯一分类点**）：依赖项在内容为空/平坦时被摘除，其余项不依赖背板。
+/// <para>依赖 = 需要「背后像素」才产生可观测结果；染色（<see cref="SurfaceGlassSpec.TintArgb"/>）与
+/// 润边（<see cref="SurfaceGlassFeature.Fresnel"/>）不依赖背板，内阴影在层声明面（不在本规格）。</para>
+/// </summary>
+public static class SurfaceGlassOpticsDependency
+{
+    /// <summary>该形态参数是否依赖背板像素（模糊 / 折射 / 色散）。</summary>
+    /// <param name="feature">形态参数。</param>
+    public static bool DependsOnBackdrop(this SurfaceGlassFeature feature)
+        => feature is SurfaceGlassFeature.Blur
+            or SurfaceGlassFeature.Refract
+            or SurfaceGlassFeature.Dispersion;
+}
+
 /// <summary>参与选层钳制的单个键（键名 / 实际取值 / 该取值可达的档上限）。</summary>
 /// <param name="Key">键（如 <c>budget.quality</c> / <c>backdrop.kind</c> / <c>composition.mode</c> / <c>declared.tier</c>）。</param>
 /// <param name="Actual">实际取值（枚举词 / 档名）。</param>
@@ -56,7 +71,7 @@ public sealed record SurfaceGlassTierLimit(string Key, string Actual, GlassTier 
 
 /// <summary>
 /// 选层的**可达性事实**：档不是「夹死就恒 0」，而是逐键可复算。
-/// <para><see cref="MaxReachable"/> 只由宿主侧三键（合成 / 背景源 / 预算）取最小；声明上限单独列在 <see cref="Limits"/> 里。</para>
+/// <para><see cref="MaxReachable"/> 只由宿主侧键（合成 / 背景源 / 预算 / 载体兑现）取最小；声明上限单独列在 <see cref="Limits"/> 里。</para>
 /// </summary>
 /// <param name="MaxReachable">宿主当前可达的最高档（声明不参与）。</param>
 /// <param name="Limits">全部参与钳制的键（含声明上限）。</param>
@@ -92,6 +107,21 @@ public sealed record SurfaceGlassFeatureGap(
     string LimiterKey,
     string LimiterActual);
 
+/// <summary>
+/// 光学项的**内容型降级**（档位不变，只摘掉依赖背板像素的参数）。
+/// <para>与 <see cref="SurfaceGlassFeatureGap"/> 是两类事实：Gap = 该档根本到不了该参数的门槛；
+/// 本记录 = 档位够、但背板内容为空/平坦，参数被主动摘除。二者不得合并成同一个清单。</para>
+/// </summary>
+/// <param name="Feature">被摘的光学项。</param>
+/// <param name="Key">判定键（固定 <c>backdrop.content</c>）。</param>
+/// <param name="Actual">实际取值（<c>Empty</c> / <c>Flat</c>）。</param>
+/// <param name="Reason">原因码（<c>glass-optics-degraded:&lt;Key&gt;=&lt;Actual&gt;</c>；逐项同码）。</param>
+public sealed record SurfaceGlassOpticsDegrade(
+    SurfaceGlassFeature Feature,
+    string Key,
+    string Actual,
+    string Reason);
+
 /// <summary>未达层时的显式降级形态。</summary>
 public enum SurfaceGlassFallback
 {
@@ -106,7 +136,87 @@ public enum SurfaceGlassFallback
 }
 
 /// <summary>
-/// 玻璃规格（**选层结论**）：层级由「合成能力 ∩ 背景源 ∩ 预算 ∩ 声明上限」取最小。
+/// 载体对 <c>backdrop</c> 图元的兑现等级（玻璃准入的唯一判据输入）。
+/// <para>来源单点：能力矩阵三态经 <c>SurfaceCapabilityContract.AdmissionOf</c> 映射一次；
+/// 别处读到的是本等级或它派生出的结论，禁止再把 <c>emulated</c> 各自解释一遍。</para>
+/// </summary>
+public enum SurfaceBackdropAdmission
+{
+    /// <summary>未判定（载体/通道未声明）；与「不支持」是两个事实。</summary>
+    Unknown = 0,
+
+    /// <summary>该载体做不到真 backdrop（本槽在该载体上不是玻璃）。</summary>
+    Unsupported = 1,
+
+    /// <summary>近似兑现（如玻璃色拌进底色）：计入玻璃，但必须记降级。</summary>
+    Emulated = 2,
+
+    /// <summary>原生兑现。</summary>
+    Supported = 3,
+}
+
+/// <summary>
+/// 兑现判据（**唯一**）：<see cref="SurfaceBackdropAdmission.Emulated"/> 计入，<see cref="SurfaceBackdropAdmission.Unsupported"/> 不计入，
+/// <see cref="SurfaceBackdropAdmission.Unknown"/> 不据此否决（未判定由档位链的其他键裁决，不静默当作不支持）。
+/// <para>契约逐槽裁决（<c>SurfaceCapabilityContract.Words</c>）与合成放行（<see cref="SurfaceGlassSpec.EmitsBackdrop"/>）共用本判据。</para>
+/// </summary>
+public static class SurfaceGlassAdmissionRules
+{
+    /// <summary>该兑现等级是否被接受（<c>emulated</c> 计入，但调用方必须记降级）。</summary>
+    /// <param name="admission">兑现等级。</param>
+    public static bool Admits(this SurfaceBackdropAdmission admission)
+        => admission is SurfaceBackdropAdmission.Supported or SurfaceBackdropAdmission.Emulated;
+}
+
+/// <summary>档位解析的一步（结构化可读：哪个阶段、哪个键、实际值、该键给出的上限）。</summary>
+/// <param name="Stage">阶段：<c>declared</c>（声明）/ <c>reach</c>（载体可达）/ <c>degrade</c>（光学项降级，不扣档）。</param>
+/// <param name="Key">参与判定的键（如 <c>composition.mode</c> / <c>carrier.backdrop</c> / <c>backdrop.content</c> / <c>declared.tier</c>）。</param>
+/// <param name="Actual">该键的实际取值（枚举词 / 档名）。</param>
+/// <param name="MaxTier">该键允许的最高档（不构成扣减时 = 声明档）。</param>
+public sealed record SurfaceGlassTierStep(string Stage, string Key, string Actual, GlassTier MaxTier);
+
+/// <summary>
+/// 档位解析（**唯一求值，单向派生**）：声明档 → 载体可达档 → 有效档。
+/// <para>每次选层只算一次；下游（契约 / 合成 / 主题运行期 / 日志）读本记录，禁止各自再推一遍档位。</para>
+/// </summary>
+/// <param name="DeclaredTier">声明档（材质声明上限，未经任何扣减）。</param>
+/// <param name="ReachableTier">载体可达档（合成 /（内容层有像素时的）背景源 / 预算 / 载体兑现取最小；声明不参与）。</param>
+/// <param name="EffectiveTier">有效档（= min(声明, 可达)）。</param>
+/// <param name="Steps">逐步事实（声明一步 + 每个可达键一步 + 至多一个 <c>degrade</c> 步；时间序 = 判定序）。</param>
+public sealed record SurfaceGlassResolution(
+    GlassTier DeclaredTier,
+    GlassTier ReachableTier,
+    GlassTier EffectiveTier,
+    IReadOnlyList<SurfaceGlassTierStep> Steps)
+{
+    /// <summary>
+    /// 光学项降级（**唯一账本**）：档位不变，逐项记录「少了哪一项、因为什么」。
+    /// <para>空 = 无降级。单码 <c>Reason</c> 只取本账本的首项原因码，**不拼串**（多因歧义字符串不可复算）。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceGlassOpticsDegrade> Degradations { get; init; } =
+        Array.Empty<SurfaceGlassOpticsDegrade>();
+
+    /// <summary>本次是否有光学项被摘除。</summary>
+    public bool OpticsDegraded => Degradations.Count > 0;
+
+    /// <summary>把声明档扣下来的第一个键（未扣减 ⇒ <c>null</c>）。</summary>
+    public SurfaceGlassTierStep? Limiter
+    {
+        get
+        {
+            foreach (var step in Steps)
+            {
+                if (step.Stage == "reach" && step.MaxTier < DeclaredTier) return step;
+            }
+
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// 玻璃规格（**选层结论**）：层级由「合成能力 ∩ 预算 ∩ 载体兑现 ∩ 声明上限」取最小（背景源只在内容层有像素时参与）；
+/// 内容为空/平坦时档位不降，改由 <see cref="OpticsDegrades"/> 摘掉依赖背板的光学项。
 /// <para>参数只描述形态上限，光由 <see cref="SurfaceLightFrame"/> 唯一提供。</para>
 /// </summary>
 /// <param name="Tier">生效层。</param>
@@ -132,8 +242,12 @@ public sealed record SurfaceGlassSpec(
         GlassTier.Unsupported, 0f, 0f, 0f, 0f, unchecked((int)0xFF000000),
         SurfaceGlassFallback.Opaque, "glass-unsupported");
 
-    /// <summary>是否有真模糊（≥T0 且半径 &gt; 0）。</summary>
-    public bool SupportsBlur => Tier >= GlassTier.T0 && BlurSigma > 0f;
+    /// <summary>
+    /// 本规格是否真的做背景模糊（有效 σ &gt; 0 且未被内容型降级摘除）。
+    /// <para><see cref="Tier"/> 只是「声明 ∩ 可达 ∩ 准入」的**包络**，不代表各项光学都开着：
+    /// 单项光学只能按有效值或本属性/<see cref="FeatureActive"/> 判断，**禁止用 <see cref="Tier"/> 比较**。</para>
+    /// </summary>
+    public bool SupportsBlur => BlurSigma > 0f && !Degraded(OpticsDegrades, SurfaceGlassFeature.Blur);
 
     /// <summary>
     /// 体积光学声明值（τ/吸收色/Ior/随深度模糊/板厚；未声明字段为 <c>null</c>）。
@@ -155,7 +269,19 @@ public sealed record SurfaceGlassSpec(
     /// </summary>
     public IReadOnlyList<SurfaceGlassFeatureGap> FeatureGaps { get; init; } = Array.Empty<SurfaceGlassFeatureGap>();
 
-    /// <summary>该形态参数在本档是否真的生效（根档未达 ⇒ false；被档位卡住 ⇒ false）。</summary>
+    /// <summary>
+    /// 光学项的内容型降级清单（背板内容为空/平坦时摘除的项；档位不变）。
+    /// <para>与 <see cref="FeatureGaps"/> 分开：这里没有「档位不够」，只有「本档够但背板没有像素」。
+    /// 降级项的发出值已被置 0（见 <see cref="Clamp"/>），本清单用于记账与「少了哪一项」的可读性。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceGlassOpticsDegrade> OpticsDegrades { get; init; } =
+        Array.Empty<SurfaceGlassOpticsDegrade>();
+
+    /// <summary>
+    /// 该形态参数在本规格里是否真的生效（根档未达 ⇒ false；被档位卡住 ⇒ false；被内容型降级摘除 ⇒ false）。
+    /// <para>这是**单项光学门控的唯一入口**：下游不得用 <see cref="Tier"/> 比较推断某一项是否开着 ——
+    /// 降级态下 <see cref="Tier"/> 仍可能是 T0..T4，而 Blur/Refract/Dispersion 的有效值已是 0。</para>
+    /// </summary>
     /// <param name="feature">形态参数。</param>
     public bool FeatureActive(SurfaceGlassFeature feature)
     {
@@ -165,8 +291,31 @@ public sealed record SurfaceGlassSpec(
             if (gap.Feature == feature) return false;
         }
 
+        foreach (var degrade in OpticsDegrades)
+        {
+            if (degrade.Feature == feature) return false;
+        }
+
         return true;
     }
+
+    /// <summary>
+    /// 载体对 backdrop 的兑现等级（选层输入之一：<see cref="SurfaceBackdropAdmission.Unsupported"/> 会把有效档扣到未达层）。
+    /// <para><see cref="SurfaceBackdropAdmission.Unknown"/> = 未判定，不据此否决（档位链的其他键仍生效）。</para>
+    /// </summary>
+    public SurfaceBackdropAdmission Admission { get; init; }
+
+    /// <summary>档位解析记录（声明档 → 可达档 → 有效档 + 逐步扣减键）；<c>null</c> = 未走到解析（未声明/未装配）。</summary>
+    public SurfaceGlassResolution? Resolution { get; init; }
+
+    /// <summary>
+    /// **唯一放行判据（合成侧）**：本规格下是否允许产出 <c>backdrop</c> 像素。
+    /// <para>契约逐槽裁决与本谓词同源（<see cref="SurfaceGlassAdmissionRules.Admits"/>），
+    /// 合成侧不再自判「Tier≥T0 ∧ 载体算不算」——那会让同一事实出现两个相反结论。</para>
+    /// </summary>
+    public bool EmitsBackdrop
+        => Tier >= GlassTier.T0
+           && (Admission == SurfaceBackdropAdmission.Unknown || Admission.Admits());
 
     /// <summary>
     /// 兼容重载（**仅基础契约测试/历史调用**）：生产装配必须走 5 参版本 + 声明表。
@@ -198,76 +347,113 @@ public sealed record SurfaceGlassSpec(
         unchecked((int)0xFFDCEBFF));
 
     /// <summary>
-    /// 选层（唯一入口）：tier = min(声明, 合成上限, 背景源上限, 预算上限)；低于 T0 ⇒ 显式降级。
+    /// 选层（唯一入口，**单次求值 + 单向派生**）：声明档 → 载体可达档 → 有效档，随后按背板内容事实做**光学项降级**。
     /// <para>形态参数必须由声明表给出；未登记形态表的载体走 <see cref="SurfaceGlassLookTable.Empty"/>，
     /// 结果是显式 <c>glass-look-undeclared</c> 降级，而不是一张「碰巧同值」的内置表。</para>
+    /// <para>背板内容为空/平坦时，玻璃**不摘整块**：有效档照常由合成 / 预算 / 载体兑现 / 声明决定，
+    /// 只摘掉依赖背板像素的光学项（<see cref="SurfaceGlassOpticsDependency.DependsOnBackdrop"/>），
+    /// 并把这些项记入 <see cref="SurfaceGlassSpec.OpticsDegrades"/>（<c>backdrop.content</c> 一步）。
+    /// 内容事实缺失（<see cref="SurfaceBackdropContent.Unknown"/>）不据此降级，仍由其它键 fail-closed。</para>
     /// </summary>
     /// <param name="composition">宿主合成能力。</param>
     /// <param name="backdrop">背后内容源。</param>
     /// <param name="declared">材质声明的层级上限（<c>null</c> = 未声明，与「不可用」区分）。</param>
     /// <param name="budget">帧预算（可空 ⇒ 不参与钳制）。</param>
     /// <param name="look">玻璃形态声明表（<c>null</c> ⇒ 未装配，显式降级）。</param>
+    /// <param name="admission">载体对 backdrop 的兑现等级（缺省 <see cref="SurfaceBackdropAdmission.Unknown"/> = 未判定，不据此否决）。</param>
     public static SurfaceGlassSpec Clamp(
         SurfaceCompositionCapability? composition,
         SurfaceBackdropFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
-        SurfaceGlassLookTable? look)
+        SurfaceGlassLookTable? look,
+        SurfaceBackdropAdmission admission = SurfaceBackdropAdmission.Unknown)
     {
         var table = look ?? SurfaceGlassLookTable.Empty;
         if (composition is null)
         {
-            return Opaque with { Reason = "composition-missing", Optics = table.Optics };
+            return Opaque with { Reason = "composition-missing", Optics = table.Optics, Admission = admission };
         }
 
         if (declared is null)
         {
             // Unknown ≠ NotApplicable：材质未声明层级不得用 T0 兜底（E-12）。
-            return Opaque with { Reason = "glass-undeclared", Optics = table.Optics };
+            return Opaque with { Reason = "glass-undeclared", Optics = table.Optics, Admission = admission };
         }
 
         var source = backdrop ?? SurfaceBackdropFrame.Unavailable;
-        var reach = ReachOf(composition, source, budget, declared.Value);
+        // 内容层事实只有判定点能给（SurfaceBackdropFrame.ContentState / SurfaceTextureFrame.ContentState），
+        // 没有默认构造路径：Unknown = 未判定，不降级，仍走 backdrop.kind 的 fail-closed。
+        var content = source.ContentState;
+        var contentAbsent = content.IsAbsent();
+        var reach = ReachOf(composition, source, budget, declared.Value, admission, contentAbsent);
         var limit = reach.MaxReachable;
 
         var declaredTier = declared.Value;
         var tier = declaredTier < limit ? declaredTier : limit;
         if (tier < GlassTier.T0)
         {
+            // 扣到未达层的键决定原因码：载体不兑现 ≠ 合成/背景源达不到，两类事实不得共用一个词。
+            var blocked = reach.LimiterOf(declaredTier);
+            var reason = blocked?.Key == "carrier.backdrop"
+                ? "carrier-unmet:backdrop"
+                : "tier-unavailable:" + Value(composition.Reason) + "/" + Value(source.Reason);
             return Opaque with
             {
-                Reason = "tier-unavailable:" + Value(composition.Reason) + "/" + Value(source.Reason),
+                Reason = reason,
                 Optics = table.Optics,
                 Reach = reach,
+                Resolution = Resolve(declaredTier, reach, tier),
+                Admission = admission,
             };
         }
 
-        if (!table.TryGet(tier, out var layer))
+        if (!table.TryGet(tier, out _))
         {
             return Opaque with
             {
                 Reason = "glass-look-undeclared:" + tier,
                 Optics = table.Optics,
                 Reach = reach,
+                Resolution = Resolve(declaredTier, reach, tier),
+                Admission = admission,
             };
         }
 
-        var reason = tier < declaredTier ? "tier-clamped" : string.Empty;
+        // 内容型降级：档位不变，只摘掉依赖背板像素、且本档声明值确实非零的项（0 的项不能声称「被摘」）。
+        var degradations = DegradesOf(table, tier, content);
+        var resolution = Resolve(declaredTier, reach, tier, degradations);
+
+        // Reason 是单码字段：只取优先级最高的一条，**不拼串**（降级 > 模糊预算钳制 > 档位钳制）；
+        // 逐项事实在 Degradations 里，档差可用 Tier≠Declared 复算。
+        var reason = resolution.OpticsDegraded
+            ? degradations[0].Reason
+            : tier < declaredTier
+                ? "tier-clamped:" + (resolution.Limiter is { } clamping ? clamping.Key + "=" + clamping.Actual : "declared.tier")
+                : string.Empty;
+
+        var blurSigma = Degraded(degradations, SurfaceGlassFeature.Blur)
+            ? 0f
+            : table.DeclaredValue(tier, SurfaceGlassFeature.Blur);
         // 预算的模糊上限是 BlurSigma 的唯一钳制点：着色器按本值算模糊占比，超限必须在此降级而不是交给下游。
-        var blurSigma = layer.BlurSigma;
+        // 内容型降级下 blurSigma 恒为 0，本分支不可达（两者的优先级不靠字符串拼接表达）。
         if (budget is { MaxBlurSigma: > 0f } && blurSigma > budget.MaxBlurSigma)
         {
             blurSigma = budget.MaxBlurSigma;
-            // Reason 是单码字段（词表闭集）：两者同时命中时取更具体的 blur-clamped，层差可由 Tier≠Declared 推出。
             reason = "blur-clamped";
         }
 
         return new SurfaceGlassSpec(
             tier,
             blurSigma,
-            layer.RefractStrength,
-            layer.Dispersion,
-            layer.FresnelStrength,
+            Degraded(degradations, SurfaceGlassFeature.Refract)
+                ? 0f
+                : table.DeclaredValue(tier, SurfaceGlassFeature.Refract),
+            Degraded(degradations, SurfaceGlassFeature.Dispersion)
+                ? 0f
+                : table.DeclaredValue(tier, SurfaceGlassFeature.Dispersion),
+            // 润边不依赖背板像素：内容型降级不摘它（内阴影在层声明面，本规格不参与）。
+            table.DeclaredValue(tier, SurfaceGlassFeature.Fresnel),
             table.TintArgb,
             SurfaceGlassFallback.Opaque,
             reason)
@@ -275,26 +461,105 @@ public sealed record SurfaceGlassSpec(
             // 体积光学随选层结论下发（声明值原样；未声明字段保持 null）。
             Optics = table.Optics,
             Reach = reach,
+            Resolution = resolution,
+            Admission = admission,
             // 档位达不到的参数在这里显式标「不可用」，而不是留一个读出来恒 0 的活开关。
             FeatureGaps = GapsOf(table, tier, reach),
+            OpticsDegrades = degradations,
         };
     }
 
-    /// <summary>逐键求可达上限（宿主三键取最小；声明上限单列）。**唯一的 min 计算点**。</summary>
+    /// <summary>内容型降级的判定键（与其它扣减键同形：<c>&lt;域&gt;.&lt;事实&gt;</c>）。</summary>
+    private const string ContentKey = "backdrop.content";
+
+    /// <summary>内容型降级的原因码前缀（后缀 = <c>&lt;Key&gt;=&lt;Actual&gt;</c>，逐项同码）。</summary>
+    private const string DegradeReason = "glass-optics-degraded:";
+
+    /// <summary>内容为空/平坦时该摘的光学项（依赖背板 ∧ 本档声明值 &gt; 0）。</summary>
+    private static IReadOnlyList<SurfaceGlassOpticsDegrade> DegradesOf(
+        SurfaceGlassLookTable table, GlassTier tier, SurfaceBackdropContent content)
+    {
+        if (!content.IsAbsent()) return Array.Empty<SurfaceGlassOpticsDegrade>();
+
+        var actual = content.ToString();
+        var reason = DegradeReason + ContentKey + "=" + actual;
+        var list = new List<SurfaceGlassOpticsDegrade>(3);
+        foreach (var feature in Features)
+        {
+            if (!feature.DependsOnBackdrop()) continue;
+            if (table.DeclaredValue(tier, feature) <= 0f) continue;
+            list.Add(new SurfaceGlassOpticsDegrade(feature, ContentKey, actual, reason));
+        }
+
+        return list;
+    }
+
+    private static bool Degraded(IReadOnlyList<SurfaceGlassOpticsDegrade> degradations, SurfaceGlassFeature feature)
+    {
+        foreach (var degrade in degradations)
+        {
+            if (degrade.Feature == feature) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>把一次 min 结果摊成结构化记录（声明一步 + 每个可达键一步 + 至多一个降级步）。**禁止在别处再组成第二份结论**。</summary>
+    private static SurfaceGlassResolution Resolve(
+        GlassTier declared,
+        SurfaceGlassReach reach,
+        GlassTier effective,
+        IReadOnlyList<SurfaceGlassOpticsDegrade>? degradations = null)
+    {
+        var steps = new List<SurfaceGlassTierStep>(reach.Limits.Count + 1);
+        steps.Add(new SurfaceGlassTierStep("declared", "declared.tier", declared.ToString(), declared));
+        foreach (var limit in reach.Limits)
+        {
+            if (limit.Key == "declared.tier") continue;
+            steps.Add(new SurfaceGlassTierStep("reach", limit.Key, limit.Actual, limit.MaxTier));
+        }
+
+        var ledger = degradations ?? Array.Empty<SurfaceGlassOpticsDegrade>();
+        if (ledger.Count > 0)
+        {
+            // 降级不扣档：MaxTier 保持声明档（与「不构成扣减时 = 声明档」同一条读法）。
+            steps.Add(new SurfaceGlassTierStep("degrade", ContentKey, ledger[0].Actual, declared));
+        }
+
+        return new SurfaceGlassResolution(declared, reach.MaxReachable, effective, steps)
+        {
+            Degradations = ledger,
+        };
+    }
+
+    /// <summary>逐键求可达上限（宿主键取最小；声明上限单列）。**唯一的 min 计算点**。</summary>
     private static SurfaceGlassReach ReachOf(
         SurfaceCompositionCapability composition,
         SurfaceBackdropFrame source,
         SurfaceFrameBudget? budget,
-        GlassTier declared)
+        GlassTier declared,
+        SurfaceBackdropAdmission admission,
+        bool contentAbsent)
     {
-        var limits = new List<SurfaceGlassTierLimit>(4)
+        var limits = new List<SurfaceGlassTierLimit>(5)
         {
             new("composition.mode", composition.Mode.ToString(), composition.MaxTier),
-            new("backdrop.kind", source.Kind.ToString(), source.MaxTier),
         };
+        // 背景源只约束「依赖背板像素的光学项」：内容为空/平坦时这些项整体摘除（见 DegradesOf），
+        // 该键退出可达链 —— 否则「没有内容」会再次把整块玻璃扣成未达层（即旧的「消失」）。
+        if (!contentAbsent) limits.Add(new("backdrop.kind", source.Kind.ToString(), source.MaxTier));
         if (budget is not null) limits.Add(new("budget.quality", budget.Quality.ToString(), budget.MaxTier));
 
-        // 宿主可达 = 合成 / 背景源 / 预算三键取最小；声明上限随后追加，但不参与本 min（它是另一类事实）。
+        // 载体兑现也进同一条 min 链（唯一判据）：不兑现 ⇒ 扣到未达层；兑现/未判定 ⇒ 不构成上限。
+        if (admission != SurfaceBackdropAdmission.Unknown)
+        {
+            limits.Add(new SurfaceGlassTierLimit(
+                "carrier.backdrop",
+                admission.ToString(),
+                admission.Admits() ? declared : GlassTier.Unsupported));
+        }
+
+        // 宿主可达 = 合成 /（内容层有像素时的）背景源 / 预算 / 载体兑现取最小；声明上限随后追加，但不参与本 min（它是另一类事实）。
         var max = limits[0].MaxTier;
         for (var i = 1; i < limits.Count; i++)
         {

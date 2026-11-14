@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -9,7 +8,8 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
-using Modules.Concurrency;
+using Modules.Hardware.Graphics;
+using Modules.Hardware.Scheduling;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Geometry;
@@ -35,8 +35,41 @@ public sealed record SurfaceFrameJob(
 /// </summary>
 public static class SurfaceEngineFramePump
 {
-    private static readonly object Gate = new();
-    private static readonly Dictionary<string, Bitmap> Cache = new(StringComparer.Ordinal);
+    /// <summary>
+    /// 帧保留的**唯一实例**（容量 + 淘汰 + 代际延迟释放）：字节预算 96 MB、条目上限 24、
+    /// 退役区 32 MB、退役下限 2 项（保证至少跨一次淘汰周期，避免淘汰即释放）。
+    /// </summary>
+    private static readonly FrameRetention<string, Bitmap> Frames = new(
+        new FrameRetentionOptions(96L * 1024 * 1024, 24, 32L * 1024 * 1024, RetiredFloor: 2),
+        static bitmap => (long)bitmap.Width * bitmap.Height * 4);
+
+    /// <summary>
+    /// 交付账本的**唯一实例**：token 归属、在途宽限（500 ms）、冷却（2000 ms）、节奏软/硬限（3/8）、
+    /// 尺寸槽窗口（1000 ms）与每槽每拍额度（<see cref="SubmitItemsPerSlot"/>）。
+    /// </summary>
+    private static readonly FrameDeliveryLedger Delivery = new(
+        new FrameDeliveryOptions(
+            InFlightGraceMs: 500,
+            CooldownMs: 2000,
+            SoftLimit: 3,
+            HardLimit: 8,
+            SlotWindowMs: 1000,
+            SlotItemsPerBeat: SubmitItemsPerSlot,
+            RecentCapacity: 64));
+
+    /// <summary>本拍推进的车道标签（只是标签；相位体仍在调用线程同步执行）。</summary>
+    private const string BeatLane = "EngineIo";
+
+    /// <summary>
+    /// B1：每拍每个「尺寸槽」允许提交的卡数 = 该槽回读 FIFO 的深度。
+    /// <para><b>数值所有权</b>：本常量是渲染侧**唯一**字面量；泵内一切额度（<c>FrameDeliveryOptions.SlotItemsPerBeat</c>、
+    /// <c>FramePhaseQuota.Count(Submit, ...)</c>、<c>Beat.SubmitCeiling</c>）都引用它，不得另写字面量。
+    /// X-3 落地后此处移交后端端口只读上报（<c>ISurfaceEnginePort.CapacityOf(w,h,dpi)</c>），常量降级为端口缺失时的兜底。</para>
+    /// <para><b>已知跨层硬编码（不是单源）</b>：真正的深度只有设备侧知道，现于
+    /// <c>SurfaceFrameDeviceHost.cs:280</c>（<c>SlotReadbackCapacity = 2</c>）与本处各有一处字面量，
+    /// 修改时必须同时改两处且无机制保证 —— 这正是 X-3 要消除的漂移点。</para>
+    /// </summary>
+    private const int SubmitItemsPerSlot = 2;
 
     /// <summary>实际落盘的降级行数（削减验收用）；与刷新渲染器共用同一发射闸。</summary>
     public static long DegradedLinesEmitted => SurfaceDegradationLog.EmittedLines;
@@ -48,7 +81,7 @@ public static class SurfaceEngineFramePump
     /// 仍在宽限期内、会阻塞同键重提交的在途键数（降级行的可观测字段）：
     /// 0 ⇒ 在途闸已收敛（下一拍失败是新一轮而非积压未清）；&gt;0 ⇒ 上一次「帧未就绪」仍未被成功帧清除。
     /// </summary>
-    public static int ResubmitInFlight => Inflight.ActiveCount;
+    public static int ResubmitInFlight => Delivery.ActiveInFlightCount;
 
     /// <summary>
     /// 降级行落盘（**唯一降频实现**）：同 (reason, content) 5s 窗口内只落一条，其余折叠计数。
@@ -77,151 +110,62 @@ public static class SurfaceEngineFramePump
         });
     }
 
-    /// <summary>缓存 LRU 序（尾=最近使用；容量上限内只淘汰最旧一项，不再整表清空）。</summary>
-    private static readonly LinkedList<string> CacheOrder = new();
-
-    /// <summary>瞬态降级冷却（key → 到期 TickCount64）：降级后 2s 内不再发起端口调用。</summary>
-    private static readonly ConcurrentDictionary<string, long> DegradeUntil = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// 在途闸（通用重试策略，实现在 Modules.Concurrency）：键 = 域|请求 token。
-    /// <para>引擎回 `frame-not-ready` = 上一份同 token 请求仍在画；宽限期内不占尺寸额度、不再提交
-    /// （重提交只会把「未就绪」叠成「永不就绪」），超过宽限才放一次跨拍重试。</para>
-    /// </summary>
-    private static readonly InflightGate Inflight = new(500);
-
-    /// <summary>瞬态预算（按内容键；成功一次即清零）。</summary>
-    private static readonly ConcurrentDictionary<string, TransientBudget> TransientBudgets = new(StringComparer.Ordinal);
-
-    private const int DegradeCooldownMs = 2000;
-
-    private const int TransientSoftLimit = 3;
-    private const int TransientHardLimit = 8;
-
-    /// <summary>
-    /// B1：每拍每个「尺寸槽」允许提交的卡数。设备侧同一 (W,H,Dpi) 共用一条回读 FIFO、容量 2
-    /// （SurfaceFrameDeviceHost.SlotReadbackCapacity），一拍内 15 张同尺寸卡全提交必然满态。
-    /// 这里按槽限流并轮转，保证每张卡在有限拍内至少成功一次（成功即入缓存，环才可能断开）。
-    /// </summary>
-    private const int SlotPacePerBeat = 2;
-
-    /// <summary>B1：按尺寸槽轮转的提交游标（key → 本拍起点序号）。</summary>
-    private static readonly ConcurrentDictionary<string, int> SlotCursor = new(StringComparer.Ordinal);
-
-    /// <summary>B1：单卡路径的按槽配额窗口（key → 窗口起点 + 已提交数）；与批量路径同一额度口径。</summary>
-    private static readonly ConcurrentDictionary<string, (long Start, int Count)> SlotWindow = new(StringComparer.Ordinal);
-
-    private const int SlotWindowMs = 1000;
-
-    /// <summary>
-    /// 取本拍该尺寸槽的一个提交额度（每槽每 <see cref="SlotWindowMs"/> 最多 <see cref="SlotPacePerBeat"/> 个）。
-    /// 设备侧同尺寸共用一条容量 2 的回读 FIFO，超过额度的提交只会换来满态/未就绪。
-    /// </summary>
-    private static bool TryTakeSlotBudget(SurfaceFrameJob job)
-    {
-        var key = SlotPaceKey(job);
-        var now = Environment.TickCount64;
-        while (true)
-        {
-            if (!SlotWindow.TryGetValue(key, out var state) || now - state.Start >= SlotWindowMs)
-            {
-                if (!SlotWindow.TryGetValue(key, out state))
-                {
-                    if (SlotWindow.TryAdd(key, (now, 1))) return true;
-                    continue;
-                }
-
-                if (SlotWindow.TryUpdate(key, (now, 1), state)) return true;
-                continue;
-            }
-
-            if (state.Count >= SlotPacePerBeat) return false;
-            if (SlotWindow.TryUpdate(key, (state.Start, state.Count + 1), state)) return true;
-        }
-    }
-
     private static string SlotPaceKey(SurfaceFrameJob job)
         => CacheKey(job.Domain, job.Request.Width + "x" + job.Request.Height + "@" + job.Request.Dpi);
 
     private static string CacheKey(string domain, string token)
         => string.IsNullOrEmpty(domain) ? token : domain + "|" + token;
 
-    private static TransientBudget BudgetFor(SurfaceFrameJob job)
-        => TransientBudgets.GetOrAdd(
-            BudgetKey(job),
-            static _ => new TransientBudget("readback", TransientSoftLimit, TransientHardLimit));
-
-    /// <summary>
-    /// 瞬态预算/降级冷却键：域 | 角色 | 内容。
-    /// <para>角色必须参与：面板壳与卡片可能共用同一材质 id（如 <c>panel_surface</c> → <c>panel_card_ref</c>），
-    /// 只按内容键会让壳的一次失败把卡的额度一起冷却掉。</para>
-    /// </summary>
+    /// <summary>节奏键：域 | 角色 | 内容。</summary>
+    /// <remarks>角色必须参与：面板壳与卡片可能共用同一材质 id（如 <c>panel_surface</c> → <c>panel_card_ref</c>），
+    /// 只按内容键会让壳的一次失败把卡的额度一起冷却掉。</remarks>
     private static string BudgetKey(SurfaceFrameJob job)
         => CacheKey(
             job.Domain,
             (string.IsNullOrEmpty(job.Role) ? "-" : job.Role) + "|" +
             (string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken));
 
-    /// <summary>测试/排障：清空瞬态预算、降级冷却与在途闸（不触碰帧缓存）。</summary>
-    public static void ResetTransientBudgets()
-    {
-        TransientBudgets.Clear();
-        DegradeUntil.Clear();
-        Inflight.ClearAll();
-    }
+    /// <summary>测试/排障：清空交付账本的运行态（在途/冷却/连续计数/槽窗口），不触碰帧保留。</summary>
+    public static void ResetTransientBudgets() => Delivery.Reset();
 
-    /// <summary>当前受预算跟踪的内容键数（诊断）。</summary>
-    public static int TransientBudgetCount => TransientBudgets.Count;
+    /// <summary>当前受节奏跟踪的内容键数（诊断；投影自交付账本）。</summary>
+    public static int TransientBudgetCount => Delivery.TrackedKeyCount;
 
-    /// <summary>当前在途（已回未就绪、等跨拍重试）的请求数（诊断）。</summary>
-    public static int PendingRenderCount => Inflight.Count;
-
-    /// <summary>缓存容量上限（条数兜底；主约束见 <see cref="CacheByteLimit"/>）。</summary>
-    private const int CacheCapacity = 24;
+    /// <summary>当前在途（已记未就绪、等跨拍重试）的键数（诊断；投影自交付账本）。</summary>
+    public static int PendingRenderCount => Delivery.InFlightCount;
 
     /// <summary>
-    /// 活体帧缓存字节预算（默认 96 MB）。
+    /// 活体帧保留的字节预算（默认 96 MB；投影自 <see cref="FrameRetention{TKey,TValue}"/>，写入即改保留表）。
     /// <para>条数上限单独存在时会放大内存：24 张 1600×1000（6.1 MB/张）≈ 147 MB，
     /// 叠加退役区（再 24 张）≈ 294 MB。字节预算把「张数」换成「面积」，大卡先被淘汰、小卡可多留。</para>
     /// <para>可写：仅测试/对照用（设为 <see cref="long.MaxValue"/> 复原旧的纯条数口径）。</para>
     /// </summary>
-    public static long CacheByteLimit { get; set; } = 96L * 1024 * 1024;
+    public static long CacheByteLimit
+    {
+        get => Frames.ByteBudget;
+        set => Frames.ByteBudget = value;
+    }
 
-    /// <summary>
-    /// 退役区字节预算（默认 32 MB）：已淘汰但可能仍被上一帧绘制引用的位图延迟释放，
-    /// 但合计超限即按 FIFO 释放（始终保留最新 2 项，保证至少跨一次淘汰周期）。
-    /// </summary>
-    private const long RetiredByteBudget = 32L * 1024 * 1024;
-
-    /// <summary>已退役但可能仍被上一帧绘制引用的位图（延迟一代释放，避免绘制中 Dispose）。</summary>
-    private static readonly List<Bitmap> Retired = new();
-
+    /// <summary>跨拍累计：实际向引擎端口发起的渲染次数（单拍事实在 <see cref="FrameReport"/>，此项只做累计）。</summary>
     private static int _renderRequests;
-    private static int _cacheHits;
-    private static long _pairRejections;
-    private static long _cacheBytes;
-    private static long _retiredBytes;
-    private static long _cacheEvictions;
-    private static long _cacheRejections;
-    private static long _peakCacheBytes;
 
     /// <summary>活体缓存合计字节（诊断/验收：字节预算生效后应稳定在 <see cref="CacheByteLimit"/> 附近）。</summary>
-    public static long CacheBytes { get { lock (Gate) return _cacheBytes; } }
+    public static long CacheBytes => Frames.Bytes;
 
     /// <summary>退役区合计字节（延迟释放窗口内的常驻量）。</summary>
-    public static long RetiredBytes { get { lock (Gate) return _retiredBytes; } }
+    public static long RetiredBytes => Frames.RetiredBytes;
 
     /// <summary>活体缓存条数。</summary>
-    public static int CacheCount { get { lock (Gate) return Cache.Count; } }
+    public static int CacheCount => Frames.Count;
 
     /// <summary>因字节/条数预算被淘汰的帧数（累计）。</summary>
-    public static long CacheEvictions => Interlocked.Read(ref _cacheEvictions);
+    public static long CacheEvictions => Frames.Evictions;
 
     /// <summary>单张就超过字节预算、独占缓存的次数（累计；旧条目已全部让位）。</summary>
-    public static long CacheRejections => Interlocked.Read(ref _cacheRejections);
+    public static long CacheRejections => Frames.Rejections;
 
     /// <summary>活体缓存字节峰值（累计，<see cref="ClearCache"/> 重置）。</summary>
-    public static long PeakCacheBytes => Interlocked.Read(ref _peakCacheBytes);
+    public static long PeakCacheBytes => Frames.PeakBytes;
 
     /// <summary>缓存账心跳周期（毫秒）。</summary>
     private const int CacheBeatIntervalMs = 5000;
@@ -242,10 +186,11 @@ public static class SurfaceEngineFramePump
         var now = Environment.TickCount64;
         if (now - Interlocked.Read(ref _lastCacheBeatMs) < CacheBeatIntervalMs) return;
         Interlocked.Exchange(ref _lastCacheBeatMs, now);
+        var tally = Delivery.Tally;
         log.Write("surface.frame.cache", new
         {
             requests,
-            hits = Volatile.Read(ref _cacheHits),
+            hits = CacheHits,
             count = CacheCount,
             bytes = CacheBytes,
             retiredBytes = RetiredBytes,
@@ -253,23 +198,28 @@ public static class SurfaceEngineFramePump
             rejections = CacheRejections,
             peakBytes = PeakCacheBytes,
             pairRejections = PairRejections,
+            delivered = tally.Delivered,
+            notReady = tally.NotReady,
+            rejected = tally.Rejected,
+            cancelled = tally.Cancelled,
+            lastFrameMs = LastFrameReport?.TotalElapsedMs ?? 0d,
         });
     }
-
-    /// <summary>一张 32bpp 位图的常驻字节（32bppPArgb、按宽×高×4）。</summary>
-    private static long BytesOf(Bitmap bitmap) => (long)bitmap.Width * bitmap.Height * 4;
 
     /// <summary>实际向引擎端口发起的渲染次数（诊断/断言用）。</summary>
     public static int RenderRequests => Volatile.Read(ref _renderRequests);
 
-    /// <summary>帧缓存命中次数（诊断/断言用）。</summary>
-    public static int CacheHits => Volatile.Read(ref _cacheHits);
+    /// <summary>帧缓存命中次数（诊断/断言用；投影自帧保留表）。</summary>
+    public static int CacheHits => unchecked((int)Frames.Hits);
 
     /// <summary>
-    /// 单卡路径因「回读帧不属于本卡请求」而拒绝交付的次数（宁可不给；诊断/断言用）。
+    /// 因「回读帧不属于本卡请求」而拒绝交付的次数（宁可不给；诊断/断言用；投影自交付账本）。
     /// <para>这些帧已按它们自己的 token 落缓存，不会丢像素；只是不当成交给当前卡。</para>
     /// </summary>
-    public static long PairRejections => Interlocked.Read(ref _pairRejections);
+    public static long PairRejections => Delivery.Mismatched;
+
+    /// <summary>本线程最近一拍的报告（相位状态/额度/超支事实的唯一读点）。</summary>
+    public static FrameReport? LastFrameReport => _beatPump?.LastReport;
 
     /// <summary>开关（配置态；off 仅用于对照/排障）。</summary>
     public static bool Enabled { get; set; } = true;
@@ -440,129 +390,451 @@ public static class SurfaceEngineFramePump
         return new SurfaceFrameJob(request, token, contentToken, domain, role);
     }
 
-    /// <summary>渲染作业：缓存 → 退避 → 端口 → 位图 → 缓存落位（单卡路径的唯一实现）。</summary>
+    /// <summary>渲染作业：缓存 → 准入 → 端口 → 位图 → 落位（单卡与批量共用同一条九相位推进）。</summary>
     internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
     {
-        ReportCacheHeartbeat(log);
-        if (port is null)
-        {
-            LastReason = "port-missing";
-            return null;
-        }
-
-        var token = job.Token;
-        var contentToken = job.ContentToken;
-        var cacheKey = CacheKey(job.Domain, token);
-        var budgetKey = BudgetKey(job);
-
-        // 降级冷却期内不再跨边界（一次降级换 2s 静默，避免每拍重试）。
-        if (DegradeUntil.TryGetValue(budgetKey, out var until) && Environment.TickCount64 < until)
-        {
-            LastReason = "transient-degraded";
-            return null;
-        }
-
-        // 缓存优先于退避：退避只抑制「新请求」，不得把已缓存的可用帧也一起挡掉。
-        lock (Gate)
-        {
-            if (Cache.TryGetValue(cacheKey, out var cached))
-            {
-                Interlocked.Increment(ref _cacheHits);
-                Touch(cacheKey);
-                BudgetFor(job).Reset();
-                DegradeUntil.TryRemove(budgetKey, out _);
-                Inflight.Clear(cacheKey);
-                return cached;
-            }
-        }
-
-        // 在途闸（T4）：引擎回「未就绪」= 上一份同 token 请求仍在画。宽限期内**不占尺寸额度、不重提交**，
-        // 直接交回缓存/载体回退；超过宽限才放一次跨拍重试。否则每拍重提交会让回读永远等不到「画完」。
-        if (Inflight.Blocks(cacheKey))
-        {
-            LastReason = SurfaceFramePairing.NotReadyReason;
-            return null;
-        }
-
-        // 可用性/退避不在这里判断：唯一真源是引擎自报的 usable/nextRetryMs（端口按它闸门）。
-
-        // B1：单卡路径也按尺寸槽限流（与批量路径同额度），否则逐卡合成时同尺寸 15 张仍会一拍全提交。
-        if (!TryTakeSlotBudget(job))
-        {
-            LastReason = "slot-paced";
-            return null;
-        }
-
-        Interlocked.Increment(ref _renderRequests);
-        if (!port.TryRender(job.Request, out var frame, out var reason) || frame is null || !frame.HasPixels)
-        {
-            var failure = frame is null
-                ? reason
-                : (string.IsNullOrEmpty(frame.Reason) ? "no-pixels" : frame.Reason);
-            LastReason = string.IsNullOrEmpty(failure) ? "engine-frame-missing" : failure;
-            if (IsTransient(LastReason))
-            {
-                // 在途记账（T4）：未就绪/积压不是「失败」，是「上一份同 token 请求还没画完」。
-                // 记下时刻后，宽限期内后续调用在占额度之前就被挡回（见上方在途闸），
-                // 只保留宽限之后的跨拍重试。
-                Inflight.Mark(cacheKey);
-                // 节奏问题有额度：Retry 记账继续；Degrade 一次性降级 + 冷却；Fail 按失败处置。
-                var verdict = BudgetFor(job).Observe(LastReason);
-                switch (verdict)
-                {
-                    case TransientVerdict.Retry:
-                        log?.Write("surface.frame.pending", new { reason = LastReason, content = contentToken });
-                        return null;
-                    case TransientVerdict.Degrade:
-                        DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
-                        LogDegraded(log, "transient-degraded:" + LastReason, contentToken);
-                        return null;
-                    default:
-                        // B1：与批量路径同口径——硬失败也必须进冷却，否则「每拍重做全尺寸渲染」无出口。
-                        DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
-                        LogDegraded(log, LastReason, contentToken);
-                        return null;
-                }
-            }
-
-            LogDegraded(log, LastReason, contentToken);
-            return null;
-        }
-
-        BudgetFor(job).Reset();
-        DegradeUntil.TryRemove(budgetKey, out _);
-        Inflight.Clear(cacheKey);
-        var bitmap = StoreFrame(
-            frame, token, contentToken, log, job.Domain, out var actualToken, out var storeReason);
-        if (bitmap is null)
-        {
-            LastReason = string.IsNullOrEmpty(storeReason) ? "bitmap-conversion-failed" : storeReason;
-            return null;
-        }
-
-        // 统一配对契约（SurfaceFramePairing）：帧已按**实际 token** 落缓存（下一次同 token 请求可直接命中），
-        // 但只有与本次请求同期的帧才能交给这张卡。异步 FIFO 下这一帧可能属于上一拍/上一尺寸/别的控件的请求 ——
-        // 宁可不给（not-ready + 回退载体绘制），不要给错（错帧会把别的控件像素贴到本卡并被错误复用）。
-        if (!SurfaceFramePairing.Claims(token, frame))
-        {
-            Interlocked.Increment(ref _pairRejections);
-            LastReason = SurfaceFramePairing.NotReadyReason;
-            // 收到的帧属于更早的请求 ⇒ 本次请求仍在途：记在途闸，宽限期内不重提交（与未就绪同口径）。
-            Inflight.Mark(cacheKey);
-            log?.Write("surface.frame.pending", new
-            {
-                reason = SurfaceFramePairing.NotReadyReason,
-                content = contentToken,
-            });
-            return null;
-        }
-
-        return bitmap;
+        var results = RunBeat(new SurfaceFrameJob?[] { job }, port, log, out _);
+        return results[0];
     }
 
-    /// <summary>节奏类原因（未就绪/积压）：进入瞬态预算，不再无条件 Retry。判据单源见 <see cref="SurfaceFramePairing.IsTransient"/>。</summary>
+    /// <summary>本线程唯一的帧泵：相位表只登记一次，账本每拍新建（<see cref="IFramePump.Start"/> 声明额度）。</summary>
+    [ThreadStatic] private static IFramePump? _beatPump;
+
+    /// <summary>当前正在推进的一拍（本线程内同步执行，相位体经它取数据）。</summary>
+    [ThreadStatic] private static Beat? _activeBeat;
+
+    /// <summary>
+    /// 一拍（一帧）推进：单卡与批量共用同一相位表，单卡 = 只有一张候选。
+    /// <para>相位事实一律进 <see cref="FrameReport"/>；跨拍只保留请求累计量。</para>
+    /// </summary>
+    private static Bitmap?[] RunBeat(
+        IReadOnlyList<SurfaceFrameJob?> jobs, ISurfaceEnginePort port, ISurfaceEventLog? log, out string[] reasons)
+    {
+        var count = jobs?.Count ?? 0;
+        var results = new Bitmap?[count];
+        reasons = new string[count];
+        if (count == 0) return results;
+
+        if (port is null)
+        {
+            for (var i = 0; i < count; i++) reasons[i] = "port-missing";
+            LastReason = "port-missing";
+            return results;
+        }
+
+        var beat = new Beat(jobs!, count, port, log, results, reasons);
+        var pump = BeatPump();
+        _activeBeat = beat;
+        try
+        {
+            pump.Start(new FramePumpOptions
+            {
+                Profile = HardwareProfile.Unspecified,
+                Phases = BeatQuotas(beat.SubmitCeiling),
+            });
+            pump.PumpThrough(FramePhase.Present);
+        }
+        finally
+        {
+            _activeBeat = null;
+        }
+
+        return results;
+    }
+
+    private static IFramePump BeatPump()
+    {
+        if (_beatPump is not null) return _beatPump;
+
+        IFramePump pump = new FramePump();
+        pump.SetPhase(FramePhase.Input, InputPhase);
+        pump.SetPhase(FramePhase.Derive, DerivePhase);
+        pump.SetPhase(FramePhase.PlanVisibility, PlanVisibilityPhase);
+        pump.SetPhase(FramePhase.Encode, EncodePhase);
+        pump.SetPhase(FramePhase.Submit, SubmitPhase);
+        pump.SetPhase(FramePhase.Present, PresentPhase);
+        return _beatPump = pump;
+    }
+
+    /// <summary>
+    /// 九相位额度表（下标 = 相位，缺一即启动失败）。
+    /// <para>Simulate / Materialize / Upload 不登记相位体：本泵既不模拟、也不建 GPU 资源、也不做后台上传，
+    /// 这三相在报告里显式为 <see cref="FramePhaseStatus.Fused"/>（"handler:not-registered"）——
+    /// 说明它们是「本链路不做」，不是「漏接线」。</para>
+    /// <para>Submit 的条目额度 = 本拍尺寸槽数 × 每槽额度（上限与实际准入同源：<see cref="SubmitItemsPerSlot"/>）。</para>
+    /// </summary>
+    private static FramePhaseQuota[] BeatQuotas(int submitItems) => new[]
+    {
+        FramePhaseQuota.Measure(FramePhase.Input, BeatLane),
+        FramePhaseQuota.Measure(FramePhase.Simulate, BeatLane),
+        FramePhaseQuota.Measure(FramePhase.Derive, BeatLane),
+        FramePhaseQuota.Measure(FramePhase.PlanVisibility, BeatLane),
+        FramePhaseQuota.Measure(FramePhase.Materialize, BeatLane),
+        FramePhaseQuota.Count(FramePhase.Encode, BudgetChannel.EncodeDraw, 0, BeatLane),
+        FramePhaseQuota.Measure(FramePhase.Upload, BeatLane),
+        FramePhaseQuota.Count(FramePhase.Submit, BudgetChannel.EncodeDraw, submitItems, BeatLane),
+        FramePhaseQuota.Measure(FramePhase.Present, BeatLane),
+    };
+
+    /// <summary>Input：本拍起点（缓存账心跳 + 交付账本拍号前进）。</summary>
+    private static void InputPhase(in FramePhaseBudget budget, FramePhaseAccount account)
+    {
+        var beat = _activeBeat!;
+        ReportCacheHeartbeat(beat.Log);
+        Delivery.BeginBeat();
+    }
+
+    /// <summary>
+    /// Derive：本拍每张卡的处置前置（冷却 → 缓存 → 在途），并把可提交的卡收进候选。
+    /// <para>顺序与旧路径逐项一致：冷却先于缓存（见交付文档的待裁决项），缓存先于在途。</para>
+    /// </summary>
+    private static void DerivePhase(in FramePhaseBudget budget, FramePhaseAccount account)
+    {
+        var beat = _activeBeat!;
+        for (var i = 0; i < beat.Count; i++)
+        {
+            if (beat.Jobs[i] is not { } job) continue;
+
+            var budgetKey = BudgetKey(job);
+            if (Delivery.InCooldown(budgetKey))
+            {
+                beat.Reasons[i] = "transient-degraded";
+                LastReason = "transient-degraded";
+                continue;
+            }
+
+            var cacheKey = CacheKey(job.Domain, job.Token);
+            if (Frames.TryGet(cacheKey, out var cached))
+            {
+                Delivery.ClearBackoff(cacheKey, budgetKey);
+                beat.Results[i] = cached;
+                continue;
+            }
+
+            // 在途（T4）：引擎回「未就绪」= 上一份同 token 请求仍在画。宽限期内不占尺寸额度、不重提交，
+            // 否则每拍重提交会让回读永远等不到「画完」。
+            if (Delivery.InFlightBlocks(cacheKey))
+            {
+                beat.Reasons[i] = SurfaceFramePairing.NotReadyReason;
+                LastReason = SurfaceFramePairing.NotReadyReason;
+                continue;
+            }
+
+            beat.AddCandidate(i, job, budgetKey);
+        }
+    }
+
+    /// <summary>
+    /// PlanVisibility：按尺寸槽取本拍额度（<see cref="FrameDeliveryLedger.ReserveSlots"/> 是唯一写点），
+    /// 未获额度的卡本拍不跨边界，下一拍按游标优先。
+    /// </summary>
+    private static void PlanVisibilityPhase(in FramePhaseBudget budget, FramePhaseAccount account)
+    {
+        var beat = _activeBeat!;
+        foreach (var slot in beat.Slots)
+        {
+            var groupSize = beat.GroupSize(slot.Key);
+            var allowed = Delivery.ReserveSlots(slot.Key, groupSize, out var start);
+
+            var ordinal = 0;
+            foreach (var index in slot.Value)
+            {
+                var offset = ((ordinal - start) % groupSize + groupSize) % groupSize;
+                if (offset < allowed)
+                {
+                    beat.Admit(index);
+                }
+                else
+                {
+                    beat.Reasons[index] = "slot-paced";
+                    LastReason = "slot-paced";
+                }
+
+                ordinal++;
+            }
+        }
+    }
+
+    /// <summary>Encode：把获准的卡编成一次请求列表（绘制单元数记到 EncodeDraw 通道）。</summary>
+    private static void EncodePhase(in FramePhaseBudget budget, FramePhaseAccount account)
+    {
+        var beat = _activeBeat!;
+        for (var k = 0; k < beat.Admitted.Count; k++)
+        {
+            var job = beat.Jobs[beat.Admitted[k]]!;
+            beat.Requests.Add(job.Request);
+        }
+
+        account.Add(BudgetChannel.EncodeDraw, beat.Requests.Count);
+    }
+
+    /// <summary>
+    /// Submit：跨边界（单卡 = 单请求端口，批量 = 一次批量端口）+ 按 token 认领。
+    /// <para>取消按 <see cref="OperationCanceledException"/> 识别：本拍记为未完成，不上抛、不记失败。</para>
+    /// </summary>
+    private static void SubmitPhase(in FramePhaseBudget budget, FramePhaseAccount account)
+    {
+        var beat = _activeBeat!;
+        if (beat.Requests.Count == 0) return;
+
+        var allowed = budget.ItemsAllowed is { } cap ? Math.Min(cap, beat.Requests.Count) : beat.Requests.Count;
+        if (allowed < beat.Requests.Count)
+        {
+            // 额度耗尽：余下的卡本拍不跨边界（显式原因，不静默丢）。
+            for (var k = allowed; k < beat.Admitted.Count; k++)
+            {
+                beat.Reasons[beat.Admitted[k]] = "quota:items";
+                LastReason = "quota:items";
+            }
+
+            beat.TruncateAdmitted(allowed);
+        }
+
+        if (allowed == 0) return;
+
+        Interlocked.Add(ref _renderRequests, allowed);
+
+        if (beat.IsSingle)
+        {
+            try
+            {
+                beat.Port.TryRender(beat.Requests[0], out var frame, out var reason);
+                beat.Frames = new EngineSurfaceFrame?[] { frame };
+                beat.BatchReasons = new[] { reason ?? string.Empty };
+            }
+            catch (OperationCanceledException)
+            {
+                beat.CancelledInSubmit = true;
+            }
+
+            return;
+        }
+
+        var frames = new EngineSurfaceFrame?[allowed];
+        var batchReasons = new string[allowed];
+        try
+        {
+            beat.Port.TryRenderMany(beat.Requests, frames, batchReasons);
+            var tokens = new string[allowed];
+            for (var k = 0; k < allowed; k++) tokens[k] = beat.Jobs[beat.Admitted[k]]!.Token;
+
+            // 与单卡同一配对契约：按 token 认领，认领不到 ⇒ frame-not-ready（绝不把别人的帧塞给当前卡）。
+            SurfaceFramePairing.PairBatch(tokens, frames, batchReasons, 0, allowed);
+        }
+        catch (OperationCanceledException)
+        {
+            beat.CancelledInSubmit = true;
+        }
+
+        beat.Frames = frames;
+        beat.BatchReasons = batchReasons;
+    }
+
+    /// <summary>
+    /// Present：帧 → 位图 → 保留表落位 → 交付账本判定。
+    /// <para>帧先按**实际 token** 落位（下一次同 token 可直接命中），再判定能否交给当前卡：
+    /// 异步 FIFO 下这一帧可能属于上一拍/上一尺寸/别的控件，宁可不给，不要给错。</para>
+    /// </summary>
+    private static void PresentPhase(in FramePhaseBudget budget, FramePhaseAccount account)
+    {
+        var beat = _activeBeat!;
+
+        if (beat.CancelledInSubmit)
+        {
+            for (var k = 0; k < beat.Admitted.Count; k++)
+            {
+                var index = beat.Admitted[k];
+                var job = beat.Jobs[index]!;
+                Delivery.NoteCancelled(
+                    CacheKey(job.Domain, job.Token), job.Token, BeatLane, FramePhase.Submit.ToString());
+                beat.Reasons[index] = SurfaceFramePairing.CancelledReason;
+                LastReason = SurfaceFramePairing.CancelledReason;
+            }
+
+            return;
+        }
+
+        for (var k = 0; k < beat.Admitted.Count; k++)
+        {
+            var index = beat.Admitted[k];
+            var job = beat.Jobs[index]!;
+            var frame = beat.FrameAt(k);
+            var pairReason = beat.ReasonAt(k);
+
+            if (frame is null || !frame.HasPixels)
+            {
+                var failure = frame is null
+                    ? pairReason
+                    : (string.IsNullOrEmpty(frame.Reason) ? "no-pixels" : frame.Reason);
+                NoteCardFailure(beat, index, job, failure);
+                continue;
+            }
+
+            var bitmap = StoreFrame(
+                frame, job.Token, job.ContentToken, beat.Log, job.Domain, out _, out var storeReason);
+            if (bitmap is null)
+            {
+                // 按卡归因：原因由本次调用经 out 带回，不读静态 LastReason
+                //（多卡/多窗口并发时，别的卡刚写的原因会被记到这张卡上）。
+                beat.Reasons[index] = string.IsNullOrEmpty(storeReason) ? "bitmap-conversion-failed" : storeReason;
+                continue;
+            }
+
+            var cacheKey = CacheKey(job.Domain, job.Token);
+            var budgetKey = beat.BudgetKeyOf(index);
+            if (!SurfaceFramePairing.Claims(job.Token, frame))
+            {
+                Delivery.NoteMismatch(cacheKey, job.Token, BeatLane);
+                beat.Reasons[index] = SurfaceFramePairing.NotReadyReason;
+                LastReason = SurfaceFramePairing.NotReadyReason;
+                beat.Log?.Write("surface.frame.pending", new
+                {
+                    reason = SurfaceFramePairing.NotReadyReason,
+                    content = job.ContentToken,
+                });
+                continue;
+            }
+
+            Delivery.NoteDelivered(cacheKey, budgetKey, job.Token, BeatLane);
+            beat.Results[index] = bitmap;
+        }
+    }
+
+    /// <summary>节奏类原因（未就绪/积压/取消）：进交付账本，不再无条件 Retry。判据单源见 <see cref="SurfaceFramePairing.IsTransient"/>。</summary>
     private static bool IsTransient(string reason) => SurfaceFramePairing.IsTransient(reason);
+
+    /// <summary>按卡归因失败：节奏类进交付账本（软/硬限决定措辞与冷却），其余记一条降级（不进冷却，与旧路径一致）。</summary>
+    private static void NoteCardFailure(Beat beat, int index, SurfaceFrameJob job, string failure)
+    {
+        failure = string.IsNullOrEmpty(failure) ? "engine-frame-missing" : failure;
+        beat.Reasons[index] = failure;
+        LastReason = failure;
+
+        var cacheKey = CacheKey(job.Domain, job.Token);
+        var budgetKey = beat.BudgetKeyOf(index);
+        if (IsTransient(failure))
+        {
+            var escalation = Delivery.NoteNotReady(cacheKey, budgetKey, job.Token, BeatLane, failure);
+            switch (escalation)
+            {
+                case FrameDeliveryEscalation.Retry:
+                    beat.Log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
+                    return;
+                case FrameDeliveryEscalation.Degrade:
+                    beat.Reasons[index] = "transient-degraded:" + failure;
+                    LogDegraded(beat.Log, beat.Reasons[index], job.ContentToken);
+                    return;
+                default:
+                    LogDegraded(beat.Log, failure, job.ContentToken);
+                    return;
+            }
+        }
+
+        Delivery.NoteRejected(job.Token, BeatLane, failure);
+        LogDegraded(beat.Log, failure, job.ContentToken);
+    }
+
+    /// <summary>本拍的一帧状态（单卡与批量同构；只活在一次 <see cref="RunBeat"/> 内）。</summary>
+    private sealed class Beat
+    {
+        private readonly Dictionary<string, int> _groups = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<int>> _slots = new(StringComparer.Ordinal);
+        private readonly List<string> _budgetKeys = new();
+
+        public Beat(
+            IReadOnlyList<SurfaceFrameJob?> jobs, int count, ISurfaceEnginePort port,
+            ISurfaceEventLog? log, Bitmap?[] results, string[] reasons)
+        {
+            Jobs = jobs;
+            Count = count;
+            Port = port;
+            Log = log;
+            Results = results;
+            Reasons = reasons;
+            _budgetKeys.Capacity = count;
+
+            // B1 预扫：按尺寸槽统计本拍卡数（缓存命中也计入组大小，与旧实现一致），供轮转取起点使用；
+            // 缓存命中不占额度。逐卡节奏键一并预算，避免相位体里重复拼串。
+            var slotCount = 0;
+            for (var i = 0; i < count; i++)
+            {
+                if (jobs[i] is not { } job)
+                {
+                    _budgetKeys.Add(string.Empty);
+                    continue;
+                }
+
+                _budgetKeys.Add(BudgetKey(job));
+                var slotKey = SlotPaceKey(job);
+                _groups[slotKey] = (_groups.TryGetValue(slotKey, out var seen) ? seen : 0) + 1;
+                if (_groups[slotKey] == 1) slotCount++;
+            }
+
+            SubmitCeiling = Math.Max(1, SubmitItemsPerSlot * Math.Max(1, slotCount));
+        }
+
+        public IReadOnlyList<SurfaceFrameJob?> Jobs { get; }
+
+        public int Count { get; }
+
+        public ISurfaceEnginePort Port { get; }
+
+        public ISurfaceEventLog? Log { get; }
+
+        public Bitmap?[] Results { get; }
+
+        public string[] Reasons { get; }
+
+        /// <summary>本拍提交条目额度的上限（= 尺寸槽数 × 每槽额度）。</summary>
+        public int SubmitCeiling { get; }
+
+        public bool IsSingle => Count == 1;
+
+        public IReadOnlyDictionary<string, List<int>> Slots => _slots;
+
+        public List<int> Admitted { get; } = new();
+
+        public List<EngineSurfaceRequest> Requests { get; } = new();
+
+        public EngineSurfaceFrame?[] Frames { get; set; } = Array.Empty<EngineSurfaceFrame?>();
+
+        public string[] BatchReasons { get; set; } = Array.Empty<string>();
+
+        public bool CancelledInSubmit { get; set; }
+
+        /// <summary>本拍第 <paramref name="index"/> 张的帧（Submit 未执行时为空 ⇒ 按缺帧归因，不越界）。</summary>
+        public EngineSurfaceFrame? FrameAt(int index) => index < Frames.Length ? Frames[index] : null;
+
+        /// <summary>本拍第 <paramref name="index"/> 张的端口原因码。</summary>
+        public string ReasonAt(int index) => index < BatchReasons.Length ? BatchReasons[index] : string.Empty;
+
+        public int GroupSize(string slotKey) => _groups.TryGetValue(slotKey, out var size) ? Math.Max(1, size) : 1;
+
+        public string BudgetKeyOf(int index) => _budgetKeys[index];
+
+        public void AddCandidate(int index, SurfaceFrameJob job, string budgetKey)
+        {
+            var slotKey = SlotPaceKey(job);
+            if (!_slots.TryGetValue(slotKey, out var list))
+            {
+                list = new List<int>();
+                _slots[slotKey] = list;
+            }
+
+            list.Add(index);
+            _budgetKeys[index] = budgetKey;
+        }
+
+        public void Admit(int index) => Admitted.Add(index);
+
+        public void TruncateAdmitted(int allowed)
+        {
+            if (Admitted.Count <= allowed) return;
+            Admitted.RemoveRange(allowed, Admitted.Count - allowed);
+            Requests.RemoveRange(allowed, Requests.Count - allowed);
+        }
+    }
 
     /// <summary>
     /// 批量取帧：缓存命中照旧即时返回；未命中合并成**一次**端口批量调用（失败按卡归因）。
@@ -577,165 +849,7 @@ public static class SurfaceEngineFramePump
     public static Bitmap?[] TryFrameMany(
         IReadOnlyList<SurfaceFrameJob?> jobs, ISurfaceEnginePort port, ISurfaceEventLog? log,
         out string[] reasons)
-    {
-        var count = jobs?.Count ?? 0;
-        var results = new Bitmap?[count];
-        reasons = new string[count];
-        if (count == 0) return results;
-        ReportCacheHeartbeat(log);
-        if (port is null)
-        {
-            for (var i = 0; i < count; i++) reasons[i] = "port-missing";
-            LastReason = "port-missing";
-            return results;
-        }
-
-        var pending = new List<(int Index, SurfaceFrameJob Job)>(count);
-        var requests = new List<EngineSurfaceRequest>(count);
-
-        // B1 预扫：按尺寸槽统计本批卡数，供轮转限流使用（缓存命中不占额度）。
-        var slotCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < count; i++)
-        {
-            if (jobs![i] is not { } probe) continue;
-            var paceKey = SlotPaceKey(probe);
-            slotCounts[paceKey] = (slotCounts.TryGetValue(paceKey, out var seen) ? seen : 0) + 1;
-        }
-
-        var slotSeen = new Dictionary<string, int>(StringComparer.Ordinal);
-        var slotTaken = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < count; i++)
-        {
-            var job = jobs![i];
-            if (job is null) continue;
-
-            var budgetKey = BudgetKey(job);
-            if (DegradeUntil.TryGetValue(budgetKey, out var until) && Environment.TickCount64 < until)
-            {
-                reasons[i] = "transient-degraded";
-                continue;
-            }
-
-            var cacheKey = CacheKey(job.Domain, job.Token);
-            lock (Gate)
-            {
-                if (Cache.TryGetValue(cacheKey, out var cached))
-                {
-                    Interlocked.Increment(ref _cacheHits);
-                    Touch(cacheKey);
-                    BudgetFor(job).Reset();
-                    DegradeUntil.TryRemove(budgetKey, out _);
-                    Inflight.Clear(cacheKey);
-                    results[i] = cached;
-                    continue;
-                }
-            }
-
-            // 在途闸（T4，与单卡同口径）：未就绪的 token 在宽限期内不再占额度重提交。
-            if (Inflight.Blocks(cacheKey))
-            {
-                reasons[i] = SurfaceFramePairing.NotReadyReason;
-                continue;
-            }
-
-            // B1 限流：同一尺寸槽一拍最多提交 SlotPacePerBeat 张，按游标轮转；
-            // 未获额度的卡本拍不跨边界（返回 null 由调用方走回退载体），下一拍优先。
-            var paceKey = SlotPaceKey(job);
-            var group = slotCounts.TryGetValue(paceKey, out var groupSize) ? groupSize : 1;
-            var cursor = SlotCursor.TryGetValue(paceKey, out var cursorRaw) && group > 0 ? cursorRaw % group : 0;
-            var ordinal = slotSeen.TryGetValue(paceKey, out var ordinalRaw) ? ordinalRaw : 0;
-            slotSeen[paceKey] = ordinal + 1;
-            if (group > 0 && (ordinal - cursor + group) % group >= SlotPacePerBeat
-                || !TryTakeSlotBudget(job))
-            {
-                reasons[i] = "slot-paced";
-                continue;
-            }
-
-            slotTaken[paceKey] = (slotTaken.TryGetValue(paceKey, out var taken) ? taken : 0) + 1;
-            pending.Add((i, job));
-            requests.Add(job.Request);
-        }
-
-        // 游标推进：下一拍从下一组卡开始，避免固定顺序让后面的卡永远轮不到。
-        foreach (var pair in slotTaken)
-        {
-            var groupSize = slotCounts.TryGetValue(pair.Key, out var size) ? size : 1;
-            if (groupSize <= 0) continue;
-            var next = (SlotCursor.TryGetValue(pair.Key, out var current) ? current : 0) + SlotPacePerBeat;
-            SlotCursor[pair.Key] = next % groupSize;
-        }
-
-        if (pending.Count == 0) return results;
-
-        Interlocked.Add(ref _renderRequests, pending.Count);
-        var frames = new EngineSurfaceFrame?[pending.Count];
-        var batchReasons = new string[pending.Count];
-        port.TryRenderMany(requests, frames, batchReasons);
-
-        // 与单卡同一配对契约：按 token 认领，认领不到 ⇒ frame-not-ready（绝不把别人的帧塞给当前卡）。
-        var tokens = new string[pending.Count];
-        for (var k = 0; k < pending.Count; k++) tokens[k] = pending[k].Job.Token;
-        SurfaceFramePairing.PairBatch(tokens, frames, batchReasons, 0, pending.Count);
-
-        for (var k = 0; k < pending.Count; k++)
-        {
-            var (index, job) = pending[k];
-            var frame = frames[k];
-            if (frame is null || !frame.HasPixels)
-            {
-                var failure = frame is null
-                    ? batchReasons[k]
-                    : (string.IsNullOrEmpty(frame.Reason) ? "no-pixels" : frame.Reason);
-                failure = string.IsNullOrEmpty(failure) ? "engine-frame-missing" : failure;
-                reasons[index] = failure;
-                LastReason = failure;
-                if (IsTransient(failure))
-                {
-                    // 在途记账（T4，与单卡同口径）：未就绪/积压 = 上一份同 token 请求还在画。
-                    Inflight.Mark(CacheKey(job.Domain, job.Token));
-                    var verdict = BudgetFor(job).Observe(failure);
-                    var budgetKey = BudgetKey(job);
-                    switch (verdict)
-                    {
-                        case TransientVerdict.Retry:
-                            log?.Write("surface.frame.pending", new { reason = failure, content = job.ContentToken });
-                            break;
-                        case TransientVerdict.Degrade:
-                            DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
-                            reasons[index] = "transient-degraded:" + failure;
-                            LogDegraded(log, reasons[index], job.ContentToken);
-                            break;
-                        default:
-                            // B1：硬失败也进冷却。旧行为只记一条降级就返回，下一拍立刻重新提交全尺寸渲染，
-                            // 「成功才入缓存 ⇒ 永不命中 ⇒ 每拍重做」这个环因此没有出口（见 02-渲染效率与调用链 §0）。
-                            DegradeUntil[budgetKey] = Environment.TickCount64 + DegradeCooldownMs;
-                            LogDegraded(log, failure, job.ContentToken);
-                            break;
-                    }
-
-                    continue;
-                }
-
-                LogDegraded(log, failure, job.ContentToken);
-                continue;
-            }
-
-            BudgetFor(job).Reset();
-            DegradeUntil.TryRemove(BudgetKey(job), out _);
-            Inflight.Clear(CacheKey(job.Domain, job.Token));
-            results[index] = StoreFrame(
-                frame, job.Token, job.ContentToken, log, job.Domain, out _, out var storeReason);
-            if (results[index] is null)
-            {
-                // 按卡归因：原因由本次调用经 out 带回，不读静态 LastReason
-                //（多卡/多窗口并发时，别的卡刚写的原因会被记到这张卡上）。
-                reasons[index] = string.IsNullOrEmpty(storeReason) ? "bitmap-conversion-failed" : storeReason;
-            }
-        }
-
-        return results;
-    }
+        => RunBeat(jobs, port, log, out reasons);
 
     /// <summary>帧 → 位图 → 缓存落位（引擎回读是异步 FIFO，缓存键用实际帧 token；键含窗口域）。</summary>
     /// <param name="actualToken">这一帧真正的内容 token（引擎回填值；未回填则沿用请求 token）。</param>
@@ -759,99 +873,16 @@ public static class SurfaceEngineFramePump
         // 引擎回读是异步 FIFO：返回帧的 token 可能对应上一拍请求。
         // 缓存键必须用**实际帧 token**，否则旧像素会被贴上新 token 永久复用（D2）。
         actualToken = string.IsNullOrEmpty(frame.FrameToken) ? token : frame.FrameToken;
-        var cacheKey = CacheKey(domain, actualToken);
-        var bytes = BytesOf(bitmap);
-        lock (Gate)
-        {
-            // 同一 token 可能已被并发帧写入：以首个命中为准，后者释放自己的副本（缓存所有权唯一）。
-            if (Cache.TryGetValue(cacheKey, out var existing))
-            {
-                bitmap.Dispose();
-                Interlocked.Increment(ref _cacheHits);
-                Touch(cacheKey);
-                return existing;
-            }
 
-            // 字节预算优先、条数兜底：按 LRU 从最旧开始淘汰，直到「本条装得下」。
-            // 淘汰顺序 = 最近最少使用（与旧实现一致），只是触发条件从「满 24 张」提前/推迟到「满 96 MB 或 24 张」。
-            var oversized = bytes > CacheByteLimit;
-            if (oversized && Cache.Count > 0)
-            {
-                // 单张就超预算：全部让位，让它独占（否则大卡永远进不了缓存，每帧重渲，比多占内存更贵）。
-                Interlocked.Increment(ref _cacheRejections);
-            }
-
-            while (CacheOrder.First is { } oldest
-                   && (oversized || Cache.Count >= CacheCapacity
-                       || (Cache.Count > 0 && _cacheBytes + bytes > CacheByteLimit)))
-            {
-                CacheOrder.RemoveFirst();
-                if (!Cache.Remove(oldest.Value, out var evicted)) continue;
-                var evictedBytes = BytesOf(evicted);
-                _cacheBytes -= evictedBytes;
-                _retiredBytes += evictedBytes;
-                Retired.Add(evicted);
-                Interlocked.Increment(ref _cacheEvictions);
-            }
-
-            // 退役区：延迟一代释放（避免绘制中 Dispose），但仍受字节约束。
-            // 始终保留最新 2 项 ≈ 一次淘汰周期，防止「刚淘汰就被上一帧绘制引用」。
-            while (Retired.Count > 2 && _retiredBytes > RetiredByteBudget)
-            {
-                _retiredBytes -= BytesOf(Retired[0]);
-                Retired[0].Dispose();
-                Retired.RemoveAt(0);
-            }
-
-            Cache[cacheKey] = bitmap;
-            CacheOrder.AddLast(cacheKey);
-            _cacheBytes += bytes;
-            var peak = Interlocked.Read(ref _peakCacheBytes);
-            if (_cacheBytes > peak) Interlocked.Exchange(ref _peakCacheBytes, _cacheBytes);
-        }
-
+        // 容量、淘汰顺序与退役延迟释放全部交给保留表（唯一写者）：
+        // 同键已存在 ⇒ 以首份为准并释放本副本；单张超预算 ⇒ 其余让位让它独占。
+        var resident = Frames.Add(CacheKey(domain, actualToken), bitmap);
         LastReason = string.Empty;
-        return bitmap;
-    }
-
-
-
-    /// <summary>把命中项移到 LRU 尾部（调用方持 <see cref="Gate"/>）。</summary>
-    private static void Touch(string token)
-    {
-        var node = CacheOrder.Find(token);
-        if (node is null)
-        {
-            CacheOrder.AddLast(token);
-            return;
-        }
-
-        if (!ReferenceEquals(node, CacheOrder.Last))
-        {
-            CacheOrder.Remove(node);
-            CacheOrder.AddLast(node);
-        }
+        return resident;
     }
 
     /// <summary>清空帧缓存（换肤/测试）。延迟一代释放：本代转入退役区，下次清空时才 Dispose。</summary>
-    public static void ClearCache()
-    {
-        lock (Gate)
-        {
-            foreach (var stale in Retired) stale.Dispose();
-            Retired.Clear();
-            _retiredBytes = 0;
-            foreach (var value in Cache.Values)
-            {
-                Retired.Add(value);
-                _retiredBytes += BytesOf(value);
-            }
-            Cache.Clear();
-            CacheOrder.Clear();
-            _cacheBytes = 0;
-            Interlocked.Exchange(ref _peakCacheBytes, 0);
-        }
-    }
+    public static void ClearCache() => Frames.Clear();
 
     private static SurfaceFrameLightData ToLight(SurfaceLightState? light)
     {
@@ -898,8 +929,9 @@ public static class SurfaceEngineFramePump
         var items = new List<SurfaceDrawItem>(ordered.Count + 1);
         var hasBackdropItem = false;
 
-        // 真玻璃基底：只有真实背景源 + 可达玻璃层时才生成（无源不生成，禁以 Fill 冒充）。
-        if (backdrop is { Available: true } && glass is { Tier: >= GlassTier.T0 })
+        // 真玻璃基底：只有真实背景源 + 规格允许出玻璃时才生成（无源不生成，禁以 Fill 冒充）。
+        // 「算不算玻璃」不再在本处二次判定：读选层规格的唯一放行结论（档位 ∧ 载体兑现，同源于契约判据）。
+        if (backdrop is { Available: true } && glass is { EmitsBackdrop: true })
         {
             var radius = Math.Max(0f, specs.MaterialRadius) * scale;
 

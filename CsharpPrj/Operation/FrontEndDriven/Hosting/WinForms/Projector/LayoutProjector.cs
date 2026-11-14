@@ -124,14 +124,110 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
     /// <summary>
     /// 对 scope 内比例/分割实体做 bounds-only 差异投影，返回实际变更实体数。
+    /// <para>
+    /// 全量（空 scope）不是「零投影」：唯一展开点为 <see cref="ProjectAllScopes"/>（逐 scope 投影后求和）。
+    /// 旧实现此处直接 <c>return 0</c>——队列层把空串当全量、投影层当无目标，整条全量兜底在没有任何日志的情况下失效。
+    /// </para>
     /// R2·收敛循环：单次重排内部迭代至无变化——父先子后投影后，子 ToParentRelative 换算基准（父当前物理位置）
     /// 在下一遍已被校正，故首遍读取的旧父位置在后续遍被修正，彻底消除「第一次拉伸错、第二次才正常」的首遍收敛缺陷。
     /// </summary>
     public int ProjectScope(string scope)
     {
-        if (string.IsNullOrWhiteSpace(scope))
-            return 0;
+        if (!string.IsNullOrWhiteSpace(scope))
+            return ProjectScopeCore(scope);
 
+        return ProjectAllScopes();
+    }
+
+    /// <summary>
+    /// 全量投影的唯一展开点：对每个「有候选实体」的 scope 各跑一次 <see cref="ProjectScopeCore"/>。
+    /// 度量按 scope 求和（passes 取最大、converged 取合取、基准回流取析取），使全量渲染与逐 scope 渲染产出同一物理结果。
+    /// </summary>
+    private int ProjectAllScopes()
+    {
+        var scopes = ScopesWithCandidates();
+
+        if (scopes.Count == 0)
+        {
+            // 全量请求但无候选 scope：与「零产出投影」同口径落一条闸窗汇总（判据可复算：targets=0 ∧ splitters=0）。
+            if (LogEmissionGate.ShouldEmit("fde:LayoutProjection_zero_yield|(all)", 60000))
+                EmitProjectionSummary("(all)", call: 0, passes: 0, targetCount: 0, splitterCount: 0,
+                    totalChanged: 0, changedLastPass: 0, converged: true, diag: false);
+
+            LastProjectionStats = LayoutProjectionStats.Empty;
+            _needsReflowAfterProjection = false;
+            return 0;
+        }
+
+        int totalChanged = 0;
+        int passes = 0;
+        int targetCount = 0;
+        int splitterCount = 0;
+        int changedLastPass = 0;
+        bool converged = true;
+        bool needsReflow = false;
+
+        foreach (var scope in scopes)
+        {
+            totalChanged += ProjectScopeCore(scope);
+
+            var stats = LastProjectionStats;
+            targetCount += stats.Targets;
+            splitterCount += stats.Splitters;
+            passes = Math.Max(passes, stats.Passes);
+            changedLastPass = stats.ChangedLastPass;
+            converged &= stats.Converged;
+            needsReflow |= _needsReflowAfterProjection;
+        }
+
+        LastProjectionStats = new LayoutProjectionStats(passes, targetCount, splitterCount, totalChanged, changedLastPass, converged);
+        _needsReflowAfterProjection = needsReflow;
+        return totalChanged;
+    }
+
+    /// <summary>有候选实体的 scope 全集（自候选索引反推，不另建一份 scope 注册表）。</summary>
+    private List<string> ScopesWithCandidates()
+    {
+        var scopes = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entity in _index.AllCandidates)
+        {
+            if (!_entityManager.TryGetComponent<ScopeComponent>(entity, out var scopeComponent))
+                continue;
+            if (string.IsNullOrWhiteSpace(scopeComponent.Scope))
+                continue;
+
+            if (seen.Add(scopeComponent.Scope))
+                scopes.Add(scopeComponent.Scope);
+        }
+
+        return scopes;
+    }
+
+    /// <summary>
+    /// 投影汇总的唯一发射口（首条 / 有产出 / 零产出闸窗三条路径共用同一字段集与同一模板）。
+    /// </summary>
+    private static void EmitProjectionSummary(
+        string scope, int call, int passes, int targetCount, int splitterCount,
+        int totalChanged, int changedLastPass, bool converged, bool diag)
+    {
+        FrontEndDrivenLog.Log("LayoutProjection_summary", new
+        {
+            scope,
+            call,
+            passes,
+            targets = targetCount,
+            splitters = splitterCount,
+            totalChanged,
+            changedLastPass,
+            converged,
+            diag,
+        });
+    }
+
+    private int ProjectScopeCore(string scope)
+    {
         _needsReflowAfterProjection = false;
 
         // scope root 基准物理读回：root 控件不经实体→控件映射（Dock=Fill / 原生布局在投影之外改尺寸），
@@ -159,8 +255,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             bool trace = diag && PerfTrace.DecisionTraceEnabled;
             _diagRowBudget = diag ? DiagnosticRowBudgetPerCall : 0;
 
-            // 逐控件耗时按类型聚合：只在开关开启时分配累加器；关闭态不取时间戳、不构造类型名。
-            var typeTiming = PerfTrace.TimingEnabled ? new TypeTimingAccumulator() : null;
+            // 逐控件耗时按类型聚合：诊断窗口（diag=call<=2）判定前移到分配之前——关闭态零开销。
+            // 旧实现只判全局开关：窗口外仍逐控件取时间戳、写类型字典，随后在 Emit 处整份丢弃。
+            var typeTiming = diag && PerfTrace.TimingEnabled ? new TypeTimingAccumulator() : null;
 
             // 收敛判据：本趟零产出即收敛；到上限仍有产出 = 未收敛（显式上报，不留给下一次投影）。
             for (; passes < LayoutConvergencePolicy.MaxProjectionPasses; passes++)
@@ -180,24 +277,13 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             // 取证聚合（单一事实来源）：一次投影只落一条汇总，替代「逐控件 × 逐 pass」的明细刷屏。
             // 判据可复算：passes/targets/totalChanged/changedLastPass 即 LastProjectionStats 原值。
-            // R2：同 scope 的「第二条零产出汇总」不再产出——两轮 Reflow 的第 2 轮恒为 totalChanged=0 的空转，
-            // 该事实已由 LayoutSubsystem_zero_yield_projection（Debug）承载；再落一条 Info 只会让投影条数虚增一倍。
-            // 汇总字段与消费端契约不变（首条 / 有产出条仍照常输出）。
-            bool repeatedNoopSummary = converged && totalChanged == 0 && call > 1;
-            if (!repeatedNoopSummary)
+            // R2：零产出投影（call>1）曾被整条跳过——既不计数、也没有可读条数，「声明了重绘但没画」无法判定。
+            // 现按 scope 60s 闸窗汇总一条（与 Layout_Pending_Unsettled 同口径），判据可复算：totalChanged=0 ∧ converged ∧ call>1；
+            // 窗口内被抑制的次数由闸本身承担，不再另存计数（避免第二表示）。
+            bool zeroYield = converged && totalChanged == 0 && call > 1;
+            if (!zeroYield || LogEmissionGate.ShouldEmit($"fde:LayoutProjection_zero_yield|{scope}", 60000))
             {
-                FrontEndDrivenLog.Log("LayoutProjection_summary", new
-                {
-                    scope,
-                    call,
-                    passes,
-                    targets = targets.Count,
-                    splitters = splitters.Count,
-                    totalChanged,
-                    changedLastPass,
-                    converged,
-                    diag,
-                });
+                EmitProjectionSummary(scope, call, passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged, diag);
             }
 
             if (!converged && LogEmissionGate.ShouldEmit($"fde:LayoutConvergenceProjection_violated|{scope}", 5000))
@@ -216,7 +302,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // 按控件类型聚合的耗时（一次投影每种类型一行；仅前两次调用窗口，量有界）：
             // stage=project 覆盖「判定 + ApplyBounds + splitter distance 写入」，用于回答控件类型分布，
             // 不再用逐控件判定行（那是决策取证，不是计时器）反推创建成本。
-            if (typeTiming != null && diag)
+            if (typeTiming != null)
                 typeTiming.Emit(scope, call, "project");
 
             return totalChanged;

@@ -16,6 +16,7 @@ public sealed class UiWorkLane : IWorkLane
     private int _running;
     private long _completed;
     private long _rejected;
+    private long _cancelled;
     private int _uiOverBudget;
     private string? _lastError;
     private long _lastErrorUtcTicks;
@@ -97,6 +98,11 @@ public sealed class UiWorkLane : IWorkLane
             {
                 Interlocked.Increment(ref _completed);
             }
+            else if (outcome == WorkOutcome.Cancelled)
+            {
+                // 取消是外部意图，不是错误：留账但不进拒绝数、不改写 LastError。
+                Interlocked.Increment(ref _cancelled);
+            }
             else
             {
                 Interlocked.Increment(ref _rejected);
@@ -136,8 +142,7 @@ public sealed class UiWorkLane : IWorkLane
             0,
             0,
             Interlocked.Read(ref _rejected),
-            0,
-            0,
+            Interlocked.Read(ref _cancelled),
             Volatile.Read(ref _uiOverBudget),
             _lastError,
             ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero));

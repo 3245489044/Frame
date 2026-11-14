@@ -38,8 +38,11 @@ public sealed record RenderRequest
 
     public string Reason { get; init; } = "request";
 
-    /// <summary>空 scope 显式归一标记（true = 全量；不再让空串在两义之间静默滑移）。</summary>
-    public bool ScopeAll { get; init; }
+    /// <summary>
+    /// 全量标记（true = 本次请求渲染全部 scope）：**派生**自 <see cref="Scope"/> 的唯一表示（见 <see cref="RenderScope"/>），
+    /// 不另存布尔。旧实现把它存成独立 init 字段，只写不读，等于第二表示。
+    /// </summary>
+    public bool ScopeAll => RenderScope.IsAll(Scope);
 
     public long Version { get; init; }
 }
@@ -135,8 +138,8 @@ public sealed class RenderRequestQueue
 
         var outcome = await EnqueueCore(new RenderRequest
         {
-            Scope = scope ?? string.Empty,
-            ScopeAll = string.IsNullOrWhiteSpace(scope),
+            // 唯一全量表示：空白 scope 一律归一为 RenderScope.All（否则 " " 会被下游当具名 scope 寻址）。
+            Scope = RenderScope.IsAll(scope) ? RenderScope.All : scope,
             Kind = RenderRequestKind.IncrementalRender,
             Reason = reason
         }).ConfigureAwait(false);
@@ -151,8 +154,7 @@ public sealed class RenderRequestQueue
 
         return EnqueueCore(new RenderRequest
         {
-            Scope = scope ?? string.Empty,
-            ScopeAll = string.IsNullOrWhiteSpace(scope),
+            Scope = RenderScope.IsAll(scope) ? RenderScope.All : scope,
             Kind = RenderRequestKind.FullLoad,
             ConfigPath = configPath,
             Reason = reason
@@ -204,7 +206,7 @@ public sealed class RenderRequestQueue
         if (!merged || !duplicateReason)
         {
             FrontEndDrivenLog.Log("RenderRequestQueue_Enqueue",
-                new { scope = live.Request.Scope, scopeAll = live.Request.ScopeAll, kind = live.Request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
+                new { scope = RenderScope.Label(live.Request.Scope), scopeAll = live.Request.ScopeAll, kind = live.Request.Kind.ToString(), reason = request.Reason, pendingScopes = _latest.Count });
         }
 
         ScheduleDrain();

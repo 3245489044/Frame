@@ -288,7 +288,9 @@ public static class CssSurfaceProjector
                             : glass.Tier.ToString() + ":" + (glass.Reason.Length == 0 ? "-" : glass.Reason), "/",
                         CssValue.Px(layerSpec.Blur));
 
-                    if (glass is { SupportsBlur: false })
+                    // 判据 = EmitsBackdrop（档位 ∧ 兑现），不是 SupportsBlur：背板内容为空/平坦时光学项被摘除
+                    // （BlurSigma=0），玻璃仍可画（只剩染色/润边），不能整层跳过。
+                    if (glass is { EmitsBackdrop: false })
                     {
                         SkipLayer(skipped, "backdrop-glass-unsupported", detail);
                         break;
@@ -297,7 +299,7 @@ public static class CssSurfaceProjector
                     // 层里的 blur 参数只在宿主未登记选层事实（纯 HTML 预览）时兜底，不构成第二真值。
                     var blurSigma = glass is { } glassSpec ? glassSpec.BlurSigma : layerSpec.Blur;
                     if (blurSigma > 0f) backdropFilter = CssFunction.Call("blur", CssValue.Px(blurSigma));
-                    else SkipLayer(skipped, "backdrop-glass-unsupported", detail);
+                    else SkipLayer(skipped, "backdrop-optics-degraded", detail);
                     break;
                 }
 

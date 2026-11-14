@@ -14,6 +14,7 @@ public sealed class InlineWorkLane : IWorkLane
 
     private long _completed;
     private long _rejected;
+    private long _cancelled;
 
     public InlineWorkLane(ThreadLane lane, IWorkTraceSink? traceSink = null, int uiThreadId = 0)
     {
@@ -51,6 +52,7 @@ public sealed class InlineWorkLane : IWorkLane
 
         var runMs = ElapsedMs(started);
         if (outcome == WorkOutcome.Completed) Interlocked.Increment(ref _completed);
+        else if (outcome == WorkOutcome.Cancelled) Interlocked.Increment(ref _cancelled); // 取消留账，不算拒绝
         else Interlocked.Increment(ref _rejected);
 
         _traceSink?.Write(new WorkTraceEntry(
@@ -70,7 +72,7 @@ public sealed class InlineWorkLane : IWorkLane
 
     public LaneSnapshot Snapshot()
         => new(Lane.ToString(), 0, 0, Interlocked.Read(ref _completed), 0, 0, Interlocked.Read(ref _rejected),
-            0, 0, 0, null, null);
+            Interlocked.Read(ref _cancelled), 0, 0, 0, null, null);
 
     private static double ElapsedMs(long started)
         => (Stopwatch.GetTimestamp() - started) * 1000d / Stopwatch.Frequency;

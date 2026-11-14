@@ -29,8 +29,8 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
     /// <summary>
     /// 按帧复用的卡背景裁片：键含「源图身份 + 背景帧版本 + 取样矩形（含模糊外扩）+ 裁片尺寸/DPI」。
-    /// <para>作用：同帧同卡重绘（指针/光照变化）不再每帧 new 一张卡面位图、不再让上层模糊缓存失配
-    /// （裁片引用稳定 ⇒ <c>SurfaceBlurCache</c> 才能命中）。</para>
+    /// <para>作用：同帧同卡重绘（指针/光照变化）不再每帧 new 一张卡面位图
+    /// （裁片引用稳定 ⇒ 同帧同卡不再重复分配裁片位图）。</para>
     /// </summary>
     private readonly Dictionary<BackdropCropKey, Bitmap> _crops = new();
     private readonly object _cropSync = new();

@@ -244,8 +244,9 @@ public class LayoutSystem
         var basisBlocked = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
 
-        // 本次结算的逐类型耗时样本（关闭态为 null ⇒ 回调内不做任何计时）。
-        var computeTiming = _computeTiming;
+        // 本次结算的逐类型耗时样本：发射窗口（每个 scope 前两次结算）在采样前判定——
+        // 窗口外返回 null ⇒ 回调内不取时间戳、不写类型字典（旧实现窗口外照常计时后整份丢弃）。
+        var computeTiming = BeginComputeTiming(scope);
         computeTiming?.Reset();
 
         // 结算趟循环（零产出即收敛 / 趟数上限单源）在内核；本侧只提供重算、单节点结算、旧基准补偿三个回调。
@@ -916,18 +917,31 @@ public class LayoutSystem
         });
     }
 
-    /// <summary>按控件类型聚合的结算耗时发射（每种类型一行；每个 scope 仅前 <see cref="ComputeTimingRunsPerScope"/> 次结算）。</summary>
+    /// <summary>
+    /// 结算计时的发射窗口在采样前判定：每个 scope 仅前 <see cref="ComputeTimingRunsPerScope"/> 次**有样本**的结算采样。
+    /// 窗口外（或全局计时关闭）返回 null —— 调用方据此不分配样本、不取时间戳，做到关闭态零开销。
+    /// 窗口只由非空样本推进（记账在 <see cref="EmitComputeTiming"/>），空转结算不占用窗口。
+    /// </summary>
+    private TypeTimingAccumulator? BeginComputeTiming(string scope)
+    {
+        if (_computeTiming == null)
+            return null;
+
+        var key = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        var nextRun = (_computeTimingRuns.TryGetValue(key, out var previous) ? previous : 0) + 1;
+
+        return nextRun <= ComputeTimingRunsPerScope ? _computeTiming : null;
+    }
+
+    /// <summary>按控件类型聚合的结算耗时发射（每种类型一行；窗口计数在此推进，空样本不占窗口）。</summary>
     private void EmitComputeTiming(string scope, TypeTimingAccumulator? computeTiming)
     {
         if (computeTiming == null || computeTiming.IsEmpty)
             return;
 
         var key = string.IsNullOrEmpty(scope) ? "(all)" : scope;
-        var run = _computeTimingRuns.TryGetValue(key, out var previous) ? previous + 1 : 1;
+        var run = (_computeTimingRuns.TryGetValue(key, out var previous) ? previous : 0) + 1;
         _computeTimingRuns[key] = run;
-
-        if (run > ComputeTimingRunsPerScope)
-            return;
 
         computeTiming.Emit(key, run, "compute");
     }

@@ -350,8 +350,8 @@ public static partial class SurfaceThemeRuntime
 
             // 参数级能力协商：只把「声明值」钳到载体能兑现的上限；最终层级仍由 SurfaceGlassSpec.Clamp 单点裁决。
             var capabilities = surface is null ? null : SurfaceResolver.Prepare(surface).Capabilities;
-            // 键文法裁决：载体声明的是裸键（矩阵只产出 draw 通道），按 css_* 查必然落到「未声明」。
-            // 「未声明」≠「不支持」：通道缺失时显式退回协商门的内置表，并把来源记进诊断（不静默压成不支持）。
+            // 键文法裁决：矩阵的键是「通道_图元」，声明必须写 `css_blur` 这类通道前缀键才会产出一个 css 通道。
+            // 通道缺失（旧声明只写裸键）⇒ 显式退回协商门的内置表并把来源记进诊断，不静默压成不支持。
             var capabilitySource = capabilities is not null && capabilities.HasCarrier(Host.CarrierId)
                 ? capabilities.Channels(Host.CarrierId)
                     .Contains(SurfaceGlassCapabilityGate.ChannelCss, StringComparer.Ordinal)
@@ -580,23 +580,19 @@ public static partial class SurfaceThemeRuntime
             : Host.PrimaryViewerName;
 
     /// <summary>
-    /// HTML 载体自报合成事实（唯一写入点）：合成通道 = 无合成器、只允许载体自绘 ⇒ 可达 T0（页内真模糊）；
-    /// 背景源 = 页内内容。声明上限取形态表最高档，让 <see cref="SurfaceGlassSpec.Clamp"/> 产生 tier-clamped 事实。
+    /// HTML 载体自报合成事实（唯一写入点）：合成通道 / 背景源**都从声明读**（不再写死常数）。
+    /// <para>声明键：<c>carrier_html_composition</c>（none/dwm/layered/dcomp/engine）与 <c>carrier_html_backdrop</c>
+    /// （page-content/screen-capture/engine-texture/engine-scene）。缺键 ⇒ 显式 <c>html-*-undeclared</c> 原因码，
+    /// 不静默兜底成「碰巧可用」；可达上限仍由 <see cref="SurfaceGlassSpec.Clamp"/> 单点 min 推导。</para>
     /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图键。</param>
-    /// <param name="plan">已解析计划（形态表来源）。</param>
+    /// <param name="plan">已解析计划（声明来源）。</param>
     private static void DeclareHtmlFacts(string carrier, string view, SurfacePlanBundle plan)
     {
-        SurfaceHostFacts.DeclareComposition(carrier, view, new SurfaceCompositionCapability(
-            SurfaceCompositionMode.None,
-            SurfaceAlphaMode.Ignore,
-            SupportsOwnerDraw: true,
-            SupportsGpuComposition: false,
-            SupportsDesktopBackdrop: false,
-            "html-css-backdrop-filter"));
+        SurfaceHostFacts.DeclareComposition(carrier, view, CompositionOf(plan));
         SurfaceHostFacts.DeclareBackdrop(carrier, view, new SurfaceBackdropFrame(
-            SurfaceBackdropKind.PageContent,
+            BackdropKindOf(plan),
             new SurfaceLightCoverage(0f, 0f, 1f, 1f),
             96,
             0f,
@@ -609,18 +605,58 @@ public static partial class SurfaceThemeRuntime
         SurfaceHostFacts.DeclareGlassLook(carrier, view, plan.GlassLook);
     }
 
-    /// <summary>声明形态表里的最高档（= 声明上限；空表 ⇒ T0，避免伪造更高档）。</summary>
+    /// <summary>载体合成能力的声明键（唯一来源 = appearance.ushar 的 <c>surface_setting</c> 记录）。</summary>
+    private const string SettingHtmlComposition = "carrier_html_composition";
+
+    /// <summary>载体背景源种类的声明键（同上）。</summary>
+    private const string SettingHtmlBackdrop = "carrier_html_backdrop";
+
+    /// <summary>
+    /// 声明词 → 合成能力（**唯一映射表**）：词表与 <see cref="SurfaceCompositionMode"/> 逐项对应；
+    /// 未声明/未知词 ⇒ <see cref="SurfaceCompositionCapability.Unavailable"/>（原因码可见，不回落成「碰巧 T0」）。
+    /// </summary>
+    /// <param name="plan">已解析计划（<c>settings</c> 来源）。</param>
+    private static SurfaceCompositionCapability CompositionOf(SurfacePlanBundle plan)
+        => SettingWord(plan, SettingHtmlComposition) switch
+        {
+            "none" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.None, SurfaceAlphaMode.Ignore, true, false, false, "html-css-backdrop-filter"),
+            "dwm" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.WholeWindowDwm, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
+            "layered" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.LayeredWindow, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
+            "dcomp" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.DirectComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
+            "engine" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.EngineComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
+            _ => SurfaceCompositionCapability.Unavailable with { Reason = "html-composition-undeclared" },
+        };
+
+    /// <summary>声明词 → 背景源种类（**唯一映射表**；未声明/未知词 ⇒ <see cref="SurfaceBackdropKind.None"/> = 显式无源）。</summary>
+    /// <param name="plan">已解析计划（<c>settings</c> 来源）。</param>
+    private static SurfaceBackdropKind BackdropKindOf(SurfacePlanBundle plan)
+        => SettingWord(plan, SettingHtmlBackdrop) switch
+        {
+            "page-content" => SurfaceBackdropKind.PageContent,
+            "parent-snapshot" => SurfaceBackdropKind.ParentSnapshot,
+            "screen-capture" => SurfaceBackdropKind.ScreenCapture,
+            "engine-texture" => SurfaceBackdropKind.EngineTexture,
+            "engine-scene" => SurfaceBackdropKind.EngineScene,
+            _ => SurfaceBackdropKind.None,
+        };
+
+    /// <summary>读声明设置词（小写去空白；缺失 ⇒ 空串，由调用方显式判「未声明」）。</summary>
+    /// <param name="plan">已解析计划。</param>
+    /// <param name="key">设置键。</param>
+    private static string SettingWord(SurfacePlanBundle plan, string key)
+        => plan.Settings.TryGetValue(key, out var value)
+            ? value.Trim().ToLowerInvariant()
+            : string.Empty;
+
+    /// <summary>声明形态表里的最高档（= 声明上限；未装配 ⇒ T0，避免伪造更高档）。</summary>
     /// <param name="look">形态声明表。</param>
     private static GlassTier DeclaredTierOf(SurfaceGlassLookTable? look)
-    {
-        if (look is null) return GlassTier.T0;
-        for (var i = (int)GlassTier.T4; i >= (int)GlassTier.T0; i--)
-        {
-            if (look.TryGet((GlassTier)i, out _)) return (GlassTier)i;
-        }
-
-        return GlassTier.T0;
-    }
+        => look?.HighestTier ?? GlassTier.T0;
 
     /// <summary>推送文本中材质选择器出现次数 —— 载荷侧判据（0 = 推下去就是空的）。</summary>
     private static int CountSelectors(string css, string marker)
@@ -688,31 +724,27 @@ public static partial class SurfaceThemeRuntime
         PushAnchorToRenderedPages();
     }
 
-    /// <summary>玻璃判据事实面（诊断用）：材质定义数 / 层栈里真有的 backdrop 层数 / decor 声明了 backdrop 的材质数。</summary>
+    /// <summary>玻璃判据事实面（诊断用）：材质定义数 / 契约判为玻璃的槽数 / decor 声明了 backdrop 的槽数。</summary>
     private readonly record struct GlassFacts(int DeclaredMaterials, int BackdropLayers, int DeclaredBackdrop);
 
     /// <summary>
-    /// 玻璃模式判据：只认 <see cref="SurfaceCapabilityContract.HasBackdropLayer"/> 的层栈事实，
-    /// 不看档名、不看 decor 字符串；「声明了 backdrop 但层栈没有」单独计数，作为跳过原因的可归因事实。
+    /// 玻璃模式判据：**读契约的逐槽判定表**（<see cref="SurfaceCapabilityContract.SlotVerdicts"/>），
+    /// 不再在本处按 decor/层栈重算一遍（同一载体同一槽位只许算一次）。
+    /// <para><c>BackdropLayers</c> = 被契约判为 <see cref="SurfaceGlassVerdict.Glass"/> 的槽数（声明 + 层栈 + 载体兑现都成立），
+    /// 因此「契约说不是玻璃」和「合成不出玻璃」不会各说各话。</para>
     /// </summary>
+    /// <param name="plan">已解析计划。</param>
     private static GlassFacts InspectGlass(SurfacePlanBundle plan)
     {
-        var materials = 0;
-        var backdropLayers = 0;
+        var verdicts = plan.Contract.SlotVerdicts;
         var declaredBackdrop = 0;
-        foreach (var surface in plan.Views.Values)
+        var glassSlots = 0;
+        foreach (var verdict in verdicts)
         {
-            foreach (var container in surface.Containers)
-            {
-                foreach (var material in container.Materials.Values)
-                {
-                    materials++;
-                    if (SurfaceCapabilityContract.HasBackdropLayer(material)) backdropLayers++;
-                    if ((material.Decoration & SurfaceDecoration.Backdrop) != 0) declaredBackdrop++;
-                }
-            }
+            if (verdict.DeclaresBackdrop) declaredBackdrop++;
+            if (verdict.Verdict == SurfaceGlassVerdict.Glass) glassSlots++;
         }
 
-        return new GlassFacts(materials, backdropLayers, declaredBackdrop);
+        return new GlassFacts(verdicts.Count, glassSlots, declaredBackdrop);
     }
 }

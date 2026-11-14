@@ -1,20 +1,19 @@
 #nullable enable
 
 using System;
-using System.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
 using MathematicalAlgorithms.Surface;
+using Modules.Threading;
+using Modules.Threading.Orchestration;
 using Share.SurfacePaint.Hosting;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfaceVolume;
@@ -124,6 +123,10 @@ internal static class SurfacePresentHost
         SurfacePresentWatch.Stop(form);
         hook.Dispose();
         Hooks.Remove(form);
+
+        // 合并键的生命期跟着窗口：不清记账会让车道按「已销毁窗口的键」记代际，
+        // 而同 id 的新窗口从 1 起算就会被判「代际回退」（INV-10）而永远投不进去。
+        ForgetEvalKey(hook.WindowId);
     }
 
     /// <summary>窗体当前是否挂着整窗上屏。</summary>
@@ -297,22 +300,30 @@ internal static class SurfacePresentHost
         // 排序真源是快照的 OrderedKeys（Depth → 面积↓ → Key，由 Composer 唯一产出）。
         var order = SurfacePresentOrder.Of(snapshot, SkinDecorator.ComposedCardsByKey(form));
 
-        var target = SurfaceWindowComposition.Rent(client);
+        // 渲染目标按**窗口**归属：本窗口账本持有这张位图，尺寸变化才换新（旧图随所有权交还释放）。
+        // 判据：两个同尺寸窗口各自 Rent，得到的必是两个不同实例（Rent 只做新建，没有共享存储）。
+        var target = hook.Composite;
+        if (target is null || target.Width != client.Width || target.Height != client.Height)
+        {
+            SurfaceWindowComposition.Return(hook.Composite);
+            target = SurfaceWindowComposition.Rent(client);
+            hook.Composite = target;
+        }
+
         SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
         Interlocked.Add(ref hook.OrderedDrawsCount, order.Ordered);
         Interlocked.Add(ref hook.UnorderedDrawsCount, order.Unordered);
 
-        // ④ 整屏求值：唯一决策源是组合根。默认 D=0 ⇒ 本段不执行，像素与 legacy 逐像素一致。
+        // ④ 整屏求值：产出在**求值车道**上完成，消费回 UI 线程（见 RequestScreenEval）。
+        //    本拍只做两件便宜事，且顺序不可交换：
+        //    ① 先投递（幂等键变了就作废旧叠加层，并拷走**纯已烘面**做求值输入——缝测量的邻边必须来自已烘像素）；
+        //    ② 再混合「仍然有效」的叠加层（键没变 = 同代同视口，压上去；键变了 = 上一步已作废，这里自然为空）。
+        //    投递后立即返回 ⇒ 本方法不再包含秒级同步求值（旧实现 UI 阻塞 10s 的结构缺口在此收口）。
         var evalTier = SurfaceCompositionRoot.Mode.ScreenEvalTier;
         if (evalTier != SurfaceEvalDepthTier.PageField)
         {
-            RunScreenEval(form, hook, client, snapshot, target, evalTier);
-            if (hook.EvalOverlay is { } overlay && overlay.Width == target.Width && overlay.Height == target.Height)
-            {
-                using var overlayGraphics = Graphics.FromImage(target);
-                overlayGraphics.CompositingMode = CompositingMode.SourceOver;
-                overlayGraphics.DrawImageUnscaled(overlay, 0, 0);
-            }
+            RequestScreenEval(form, hook, client, snapshot, target, evalTier);
+            BlendOverlay(hook, target);
         }
 
         hook.Composite = target;
@@ -356,14 +367,17 @@ internal static class SurfacePresentHost
     }
 
     /// <summary>
-    /// 整屏求值（组合根第④道闸）：D≤1 零写，只有 D≥2 覆写到叠加层。
-    /// <para>结果按**体积内容代次**缓存：同代同视口 ⇒ 求值是 (体积表, 光参数, 页场, 网格) 的纯函数，
-    /// 逐帧重算不会产出新像素，只会把秒级开销搬到每一帧（这也是旧实现从未执行到的原因之一）。</para>
-    /// <para>背景口径：页场底图（<see cref="SurfaceEvalBackdropSource.PageFieldOnly"/>）。页场缺失时退到
-    /// 「页底纯色」并记一条降级事实——它是一个确定的、可观测的结果，绝不把 null 交给端口（那会被拒绝）。</para>
-    /// <para>任何异常都在这里收敛为「保留已烘面 + 事实」，不抛到 Paint（抛出去会连整帧上屏一起丢掉）。</para>
+    /// 整屏求值的**投递口**（UI 线程；只做便宜决策与输入拷贝，不做像素求值）。
+    /// <para>线程归属（本线的结构判据）：
+    /// **UI 线程**负责「要不要算、算什么代次、输入副本从哪来」；**求值车道**负责「算出叠加层像素」；
+    /// 产物经 <see cref="ApplyScreenEvalProduct"/> 回到 UI 线程安装。三者之间只传
+    /// <see cref="SurfaceEvalJob"/>（只读输入）与 <see cref="SurfaceEvalProduct"/>（一次性交付）两个对象。</para>
+    /// <para>幂等键 =（内容代次, 档位, 客户区尺寸, 像素/DIP 比）：同键已投递/已交付就不再投递——
+    /// 求值是 (体积表, 光参数, 页场, 网格) 的纯函数，重算不产新像素，只会把秒级开销搬回来。</para>
+    /// <para>输入必须是**副本**：已烘整窗图会被同代复用覆盖，页场会随帧代次回收；
+    /// 求值线程直接读它们就是快照释放后再用。</para>
     /// </summary>
-    private static void RunScreenEval(
+    private static void RequestScreenEval(
         Form form, Hook hook, Size client, SurfaceFrameSnapshot snapshot, Bitmap baked, SurfaceEvalDepthTier tier)
     {
         var ports = SurfaceCompositionRoot.Ports;
@@ -379,75 +393,65 @@ internal static class SurfacePresentHost
         var generation = source.Generation;
         if (generation == 0) return;
 
-        if (hook.EvalGeneration != generation)
+        // 像素/DIP 只在这里取一次（唯一换算点 SurfaceLocMath）：它决定网格尺寸，所以也是幂等键的一部分。
+        var scale = SurfaceLocMath.PixelsPerDip(form.DeviceDpi);
+        if (hook.EvalRequestedGeneration == generation
+            && hook.EvalRequestedTier == tier
+            && hook.EvalRequestedViewport == client
+            && hook.EvalRequestedScale.Equals(scale))
         {
-            // 取表/参数本身可能因「代次在两次读取之间被推进」而抛（单发布者在刷新线程）：
-            // 这里必须收成降级事实，绝不能让异常冒出 BeginInvoke（那会掀掉整帧上屏）。
-            try
-            {
-                hook.EvalTable = source.TableOf(generation);
-                hook.EvalParameters = source.ParametersOf(generation);
-                hook.PlanGeneration = -1;
-                hook.EvalGeneration = generation;
-            }
-            catch (Exception ex)
-            {
-                DropOverlay(hook);
-                Interlocked.Increment(ref hook.EvalFailureCount);
-                FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.eval.degraded", new
-                {
-                    window = Glyph(form),
-                    generation,
-                    reason = "eval-failed",
-                    detail = ex.GetType().Name + ":" + ex.Message,
-                    kept = "baked",
-                });
-                return;
-            }
-        }
-
-        // null = 本代**明确放弃**体积路径（不是空表）：直接走既有整窗合成，不得当 D=0 把卡面抹掉。
-        var table = hook.EvalTable;
-        if (table is null)
-        {
-            DropOverlay(hook);
             return;
         }
 
-        var grid = new SurfaceEvalTileGrid(table, SurfaceLocMath.PixelsPerDip(form.DeviceDpi));
+        // 走到这里 ⇒ 内容代次/档位/视口/像素比至少一项变了，上一代叠加层立即作废：
+        // 把旧代玻璃像素压到新已烘面上就是「旧玻璃贴新卡」（错缝）。呈现顺序因此是
+        // 「先贴已烘面，求值完成后覆写」——这正是审计要求的顺序。
+        DropOverlay(hook);
+
+        // 取表/参数本身可能因「代次在两次读取之间被推进」而抛（单发布者在刷新线程）：
+        // 这里必须收成降级事实，绝不能让异常冒出 BeginInvoke（那会掀掉整帧上屏）。
+        SurfaceVolumeTable? table;
+        SurfaceEvalParameters parameters;
+        try
+        {
+            table = source.TableOf(generation);
+            parameters = source.ParametersOf(generation);
+        }
+        catch (Exception ex)
+        {
+            hook.EvalRequestedGeneration = generation;
+            hook.EvalRequestedTier = tier;
+            hook.EvalRequestedViewport = client;
+            hook.EvalRequestedScale = scale;
+            Interlocked.Increment(ref hook.EvalFailureCount);
+            LogEvalFailed(hook.WindowId, generation, ex.GetType().Name + ":" + ex.Message);
+            return;
+        }
+
+        // null = 本代**明确放弃**体积路径（不是空表）：直接走既有整窗合成，不得当 D=0 把卡面抹掉。
+        if (table is null)
+        {
+            hook.EvalRequestedGeneration = generation;
+            hook.EvalRequestedTier = tier;
+            hook.EvalRequestedViewport = client;
+            hook.EvalRequestedScale = scale;
+            return;
+        }
+
+        var grid = new SurfaceEvalTileGrid(table, scale);
         if (grid.PixelWidth != client.Width || grid.PixelHeight != client.Height)
         {
             ReportEvalBlocked(hook, "surface-eval-viewport-mismatch",
                 $"体积表视口 {grid.PixelWidth}×{grid.PixelHeight}px 与客户区 {client.Width}×{client.Height}px 不一致：求值未执行");
-            DropOverlay(hook);
-            return;
-        }
-
-        if (tier == SurfaceEvalDepthTier.BakedFaces)
-        {
-            // 本档不求值：清掉可能残留的上一代叠加层，避免把旧代玻璃像素贴到新帧上。
-            DropOverlay(hook);
-            // 同代复用：规划清单只随内容代次变化，代次没变就不重算（规划是 tile×体积 的开销）。
-            if (hook.PlanGeneration == generation) return;
-
-            // D≤1 上限：清单只要出现 D≥2 tile，就是「档位说不能算、几何说必须算」——立即失败，禁静默按 D≤1 出图。
-            SurfaceVolumeEvalPlanner.Build(grid, table, hook.Plan);
-            hook.PlanGeneration = generation;
-            for (var i = 0; i < hook.Plan.Count; i++)
-            {
-                var entry = hook.Plan[i];
-                if (entry.Tier != SurfaceEvalDepthTier.Composite) continue;
-
-                ReportEvalBlocked(hook, "surface-eval-tier-overflow",
-                    $"档位上限定为 D≤1，但 tile {entry.TileIndex}（{entry.Reason}，深度上界 {entry.DepthUpperBound}）必须走 D≥2");
-                return;
-            }
-
+            hook.EvalRequestedGeneration = generation;
+            hook.EvalRequestedTier = tier;
+            hook.EvalRequestedViewport = client;
+            hook.EvalRequestedScale = scale;
             return;
         }
 
         var compositor = ports.Compositor;
-        if (compositor is null)
+        if (tier != SurfaceEvalDepthTier.BakedFaces && compositor is null)
         {
             // Configure 期已强校验；此处只兜「端口被换掉」的装配漂移。
             ReportEvalBlocked(hook, "surface-eval-no-compositor",
@@ -455,84 +459,345 @@ internal static class SurfacePresentHost
             return;
         }
 
-        // 同代且同视口：叠加层已由上一拍算过，直接复用。
-        if (hook.EvalOverlay is { } existing
-            && hook.EvalOverlayGeneration == generation
-            && existing.Width == client.Width && existing.Height == client.Height)
-        {
-            return;
-        }
-
-        hook.Evaluator ??= new SurfaceVolumeScreenEvaluator(compositor);
-        hook.EvalOverlay?.Dispose();
-        hook.EvalOverlay = new Bitmap(client.Width, client.Height, PixelFormat.Format32bppPArgb);
-        hook.EvalOverlayGeneration = generation;
-        using (var clear = Graphics.FromImage(hook.EvalOverlay))
-        {
-            clear.CompositingMode = CompositingMode.SourceCopy;
-            clear.Clear(Color.Transparent);
-        }
-
-        var scale = SurfaceLocMath.PixelsPerDip(form.DeviceDpi);
-        var evalStarted = Stopwatch.GetTimestamp();
+        SurfaceEvalJob job;
         try
         {
-            using var overlayGraphics = Graphics.FromImage(hook.EvalOverlay);
-            overlayGraphics.CompositingMode = CompositingMode.SourceCopy;
-            using var surface = new BakedEvalSurface(overlayGraphics, hook.EvalOverlay, baked, grid);
+            var needsComposite = tier != SurfaceEvalDepthTier.BakedFaces;
 
-            // 保护集与体积表必须**同一次代次**：用本拍读到的同一个 generation，绝不重读 FrameSource.Generation。
-            var protectedRegions = source.ProtectedRegionsOf(generation);
-            using var backdrop = new PageFieldEvalBackdrop(snapshot.PageField, form.BackColor, scale);
-            if (!backdrop.HasPageField)
+            // 输入副本：所有权在本行之后转交作业（车道结束时由提交方释放）。
+            var bakedCopy = needsComposite ? new Bitmap(baked) : null;
+            Bitmap? pageFieldCopy = null;
+            PageFieldEvalBackdrop? backdrop = null;
+            try
             {
-                ReportEvalDegraded(hook, generation, "backdrop-uniform",
-                    "本拍页场缺失：背景退到页底纯色（确定性降级），求值照常执行，玻璃仍由虚拟矩阵产出");
+                if (needsComposite && snapshot.PageField is { Width: > 0, Height: > 0 } pageField)
+                {
+                    pageFieldCopy = new Bitmap(pageField);
+                    backdrop = new PageFieldEvalBackdrop(pageFieldCopy, form.BackColor, scale);
+                }
+
+                // 保护集与体积表必须**同一次代次**：用本次读到的同一个 generation，绝不重读 FrameSource.Generation。
+                // 发布方只在该代次调用期借用 span，所以这里必须复制成独立数组再跨线程。
+                job = new SurfaceEvalJob(
+                    hook.WindowId,
+                    generation,
+                    tier,
+                    table,
+                    in parameters,
+                    in grid,
+                    bakedCopy,
+                    pageFieldCopy,
+                    backdrop,
+                    needsComposite ? compositor : null,
+                    source.ProtectedRegionsOf(generation).ToArray());
             }
-
-            var ledger = hook.Evaluator.Evaluate(
-                grid, table, surface, backdrop, hook.EvalParameters, protectedRegions, tier);
-
-            Interlocked.Increment(ref hook.EvalRunCount);
-            Interlocked.Add(ref hook.EvalComposedTileCount, ledger.ComposedTiles);
-            FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.frame.screen_eval", new
+            catch
             {
-                window = Glyph(form),
-                generation,
-                tier = tier.ToString().ToLowerInvariant(),
-                tiles = ledger.TileCount,
-                composed = ledger.ComposedTiles,
-                kept = ledger.KeptComposedTiles,
-                skipped = ledger.SkippedTiles,
-                protectedTiles = ledger.ProtectedTiles,
-                backdrop = backdrop.HasPageField ? "page-field" : "page-base",
-                seamLevel = ledger.Seam.MaxLevel,
-                elapsedMs = Math.Round(
-                    (Stopwatch.GetTimestamp() - evalStarted) * 1000.0 / Stopwatch.Frequency, 2),
-            });
+                backdrop?.Dispose();
+                pageFieldCopy?.Dispose();
+                bakedCopy?.Dispose();
+                throw;
+            }
         }
         catch (Exception ex)
         {
-            // 求值失败 ≠ 整帧失败：清空叠加层（避免半张旧像素）并保留已烘面像素。
-            DropOverlay(hook);
+            hook.EvalRequestedGeneration = generation;
+            hook.EvalRequestedTier = tier;
+            hook.EvalRequestedViewport = client;
+            hook.EvalRequestedScale = scale;
             Interlocked.Increment(ref hook.EvalFailureCount);
-            FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.eval.degraded", new
+            LogEvalFailed(hook.WindowId, generation, ex.GetType().Name + ":" + ex.Message);
+            return;
+        }
+
+        hook.EvalRequestedGeneration = generation;
+        hook.EvalRequestedTier = tier;
+        hook.EvalRequestedViewport = client;
+        hook.EvalRequestedScale = scale;
+        SubmitEval(form, hook, job);
+    }
+
+    /// <summary>
+    /// 把作业交给求值车道（**唯一投递点**）；没有可用车道 ⇒ 本代不求值（不退回 UI 线程）。
+    /// <para>为什么没有 UI 执行出口：整屏求值是秒级同步工作，一旦允许「没车道就地算」，
+    /// 「谁在哪个线程产出」就失去唯一答案，而旧实现 10s 阻塞正是这条出口造成的。
+    /// 因此求值只有一个线程归属（<see cref="ThreadLane.Background"/>）；车道缺失时保留已烘面 + 可见事实。</para>
+    /// </summary>
+    private static void SubmitEval(Form form, Hook hook, SurfaceEvalJob job)
+    {
+        var lane = ResolveEvalLane();
+        if (lane is null)
+        {
+            job.Dispose();
+            ReportEvalLaneUnavailableOnce(hook);
+            return;
+        }
+
+        _ = RunEvalOnLaneAsync(lane, form, hook, job);
+    }
+
+    /// <summary>
+    /// 求值车道解析（**唯一解析点**：提交与记账清理共用）。
+    /// <para>返回 null = 没有可用后台车道（运行时未装配/已释放/退化为内联）。
+    /// 刻意选后台车道而不是帧合成车道：求值是秒级纯 CPU 工作，压到合成车道会把下一帧合成整段饿死。</para>
+    /// </summary>
+    private static IWorkLane? ResolveEvalLane()
+    {
+        var runtime = ThreadingBridge.Orchestration;
+        if (runtime is null || runtime.IsDisposed) return null;
+
+        var lane = runtime.Lane(ThreadLane.Background);
+        return lane is null || lane.IsInline ? null : lane;
+    }
+
+    /// <summary>窗口销毁时释放合并键记账（车道实现自己保证不取消在飞工作）。</summary>
+    private static void ForgetEvalKey(string windowId)
+    {
+        if (string.IsNullOrEmpty(windowId)) return;
+        ResolveEvalLane()?.ForgetKey(windowId);
+    }
+
+    /// <summary>
+    /// 车道侧：执行生产体并把产物封送回 UI 线程（**唯一封送点** = <see cref="Control.BeginInvoke"/>）。
+    /// <para>票据刻意**不声明执行截止**（<see cref="WorkTicket.ExecutionDeadline"/> = null）：
+    /// 带截止就意味着超界结果被取消/丢弃，而求值的结构要求相反——超过任何预算的产出**仍必须交付**，
+    /// 超界只体现为 <see cref="SurfaceEvalProduct.ElapsedMs"/> 这条事实。因此本票声明的成本档是
+    /// <see cref="WorkCost.MustDeliver"/>（准入表里的正式档位：禁止声明执行预算，车道不为它建定时器），
+    /// 不再借用 Low 的「便宜短活」语义。生产体是同步体，车道不为其做超时等待，也就不会出现「算完了却被判超时丢掉」。</para>
+    /// <para>不设新鲜度丢弃（<see cref="WorkTicket.FreshnessDeadline"/> = null）：过代产物由消费侧按内容代次判定，
+    /// 判定点只有一处（<see cref="ApplyScreenEvalProduct"/>）。<see cref="WorkTicket.AllowDrop"/> 只为满足
+    /// 「带合并键必须可丢」的准入规则——队列满时它确实可能被挤掉，所以未执行必须收成可见事实。</para>
+    /// <para>不抛到消息泵：车道拒绝/取代/停止都要收成可见事实（见 <see cref="AbandonScreenEval"/>）。</para>
+    /// </summary>
+    private static async Task RunEvalOnLaneAsync(IWorkLane lane, Form form, Hook hook, SurfaceEvalJob job)
+    {
+        SurfaceEvalProduct? produced = null;
+        WorkResult result;
+        try
+        {
+            var ticket = new WorkTicket(
+                Id: "surface.eval:" + job.WindowId,
+                Purpose: "surface.frame.screen_eval",
+                Lane: lane.Lane,
+                Affinity: WorkAffinity.Background,
+                Cost: WorkCost.MustDeliver,
+                CoalesceKey: job.WindowId,
+                Generation: Interlocked.Increment(ref hook.EvalTicketGeneration),
+                FreshnessDeadline: null,
+                ExecutionDeadline: null,
+                AllowDrop: true,
+                CorrelationId: job.WindowId);
+
+            result = await lane.RunAsync(ticket, _ =>
             {
-                window = Glyph(form),
-                generation,
-                reason = "eval-failed",
-                detail = ex.GetType().Name + ":" + ex.Message,
-                kept = "baked",
-            });
+                produced = SurfaceEvalProducer.Produce(job);
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            job.Dispose();
+            PostEvalAbandoned(form, hook, job.ContentGeneration, "lane-fault:" + ex.GetType().Name);
+            return;
+        }
+
+        job.Dispose();
+
+        if (produced is null)
+        {
+            // 未执行（被取代/被丢弃/被拒绝/车道停止）⇒ 本代没有答案，必须让下一次驱动可重投。
+            PostEvalAbandoned(form, hook, job.ContentGeneration, result.Outcome.ToString());
+            return;
+        }
+
+        PostEvalProduct(form, hook, produced);
+    }
+
+    /// <summary>把产物封送回 UI 线程安装（句柄已毁 ⇒ 产物就地释放，不泄漏、不贴到别的窗口）。</summary>
+    private static void PostEvalProduct(Form form, Hook hook, SurfaceEvalProduct product)
+    {
+        try
+        {
+            form.BeginInvoke((Action)(() => ApplyScreenEvalProduct(form, hook, product)));
+        }
+        catch (InvalidOperationException)
+        {
+            product.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            product.Dispose();
         }
     }
 
-    /// <summary>丢弃求值叠加层（回到纯已烘面像素；代次置 -1 以便同代可重算）。</summary>
+    /// <summary>把「票未执行」封送回 UI 线程处理（请求标记是 UI 线程的字段，不能从车道线程写）。</summary>
+    private static void PostEvalAbandoned(Form form, Hook hook, long generation, string reason)
+    {
+        try
+        {
+            form.BeginInvoke((Action)(() => AbandonScreenEval(hook, generation, reason)));
+        }
+        catch (InvalidOperationException)
+        {
+            // 窗口已销毁：没有账本可复位，事实随窗口消失。
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// 票未执行的收口（UI 线程）：复位幂等键、强制一次重合成（重合成会把纯已烘面重新交给投递口），
+    /// 并落一条**每窗口一次**的判据事实。
+    /// <para>不复位就等于「本代永远不再求值」——这正是静默放弃，必须显式可见。</para>
+    /// <para>为什么要把 <see cref="Hook.CompositeGeneration"/> 打回 -1：混合是**唯一**写进目标位图的动作，
+    /// 一旦要作废旧叠加层，目标里已经存在的旧玻璃像素只能靠重新合成清掉（复用分支不会再合成）。
+    /// 这与「叠加层只在纯已烘面上混合」是同一条不变量。</para>
+    /// </summary>
+    private static void AbandonScreenEval(Hook hook, long generation, string reason)
+    {
+        if (hook.EvalRequestedGeneration == generation) hook.EvalRequestedGeneration = -1;
+
+        if (!hook.Form.IsDisposed)
+        {
+            hook.CompositeGeneration = -1;
+            hook.Form.Invalidate(invalidateChildren: false);
+        }
+
+        if (hook.EvalLaneAbandoned) return;
+        hook.EvalLaneAbandoned = true;
+        JudgmentHub.Publish(JudgmentFact.Fail(
+            "surface", "present-eval", "surface-eval-lane-abandoned",
+            $"整屏求值票未执行（{reason}）：本代 generation={generation} 没有产出，保留已烘面并强制一次重合成后重投"));
+    }
+
+    /// <summary>
+    /// **消费口**（UI 线程；唯一安装点）：校验归属 → 判过期 → 安装叠加层 → 压到当前已烘面 → 失效整窗。
+    /// <para>归属校验：窗口已摘除或账本已换 ⇒ 产物无处可去，释放掉（绝不贴到别的窗口）。
+    /// 过代校验：产物的内容代次必须仍是本窗口当前请求代次，否则旧玻璃压新帧会出现错缝。</para>
+    /// </summary>
+    private static void ApplyScreenEvalProduct(Form form, Hook hook, SurfaceEvalProduct product)
+    {
+        if (form.IsDisposed || !Hooks.TryGetValue(form, out var current) || !ReferenceEquals(current, hook))
+        {
+            product.Dispose();
+            return;
+        }
+
+        if (product.BlockedCode is { } blockedCode)
+        {
+            var detail = product.BlockedDetail ?? string.Empty;
+            product.Dispose();
+            ReportEvalBlocked(hook, blockedCode, detail);
+            return;
+        }
+
+        // 档位在飞期间被改掉（运行期配置变更）：产物按旧档位解释已是错的，释放掉，让下一次合成按新档位重投。
+        if (product.Tier != SurfaceCompositionRoot.Mode.ScreenEvalTier)
+        {
+            product.Dispose();
+            return;
+        }
+
+        if (product.FailureDetail is { } failure)
+        {
+            product.Dispose();
+            DropOverlay(hook);
+            Interlocked.Increment(ref hook.EvalFailureCount);
+            LogEvalFailed(hook.WindowId, product.ContentGeneration, failure);
+            return;
+        }
+
+        var overlay = product.TakeOverlay();
+        if (overlay is null)
+        {
+            product.Dispose();
+            return;
+        }
+
+        if (hook.EvalRequestedGeneration != product.ContentGeneration)
+        {
+            // 过代产物：像素有效但已不属于当前代次，消费侧显式释放（不贴）。
+            product.Dispose();
+            return;
+        }
+
+        // 所有权转交：叠加层归本窗口账本，product 不再持有它。
+        hook.EvalOverlay?.Dispose();
+        hook.EvalOverlay = overlay;
+        product.Dispose();
+
+        Interlocked.Increment(ref hook.EvalRunCount);
+        Interlocked.Add(ref hook.EvalComposedTileCount, product.Ledger.ComposedTiles);
+
+        if (!product.HasPageField)
+        {
+            ReportEvalDegraded(hook, product.ContentGeneration, "backdrop-uniform",
+                "本拍页场缺失：背景退到页底纯色（确定性降级），求值照常执行，玻璃仍由虚拟矩阵产出");
+        }
+
+        if (hook.Composite is { } target
+            && target.Width == overlay.Width && target.Height == overlay.Height)
+        {
+            BlendOverlay(hook, target);
+            form.Invalidate(invalidateChildren: false);
+            SkinDecorator.InvalidateComposedWindow(form);
+        }
+
+        FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.frame.screen_eval", new
+        {
+            window = product.WindowId,
+            generation = product.ContentGeneration,
+            tier = product.Tier.ToString().ToLowerInvariant(),
+            tiles = product.Ledger.TileCount,
+            composed = product.Ledger.ComposedTiles,
+            kept = product.Ledger.KeptComposedTiles,
+            skipped = product.Ledger.SkippedTiles,
+            protectedTiles = product.Ledger.ProtectedTiles,
+            backdrop = product.HasPageField ? "page-field" : "page-base",
+            seamLevel = product.Ledger.Seam.MaxLevel,
+            elapsedMs = product.ElapsedMs,
+        });
+    }
+
+    /// <summary>把已安装的叠加层压到整窗目标上（**唯一混合点**：SourceOver，透明底只有玻璃 tile 有像素）。</summary>
+    private static void BlendOverlay(Hook hook, Bitmap target)
+    {
+        if (hook.EvalOverlay is not { } overlay) return;
+        if (overlay.Width != target.Width || overlay.Height != target.Height) return;
+
+        using var overlayGraphics = Graphics.FromImage(target);
+        overlayGraphics.CompositingMode = CompositingMode.SourceOver;
+        overlayGraphics.DrawImageUnscaled(overlay, 0, 0);
+    }
+
+    private static void LogEvalFailed(string windowId, long generation, string detail)
+    {
+        FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.eval.degraded", new
+        {
+            window = windowId,
+            generation,
+            reason = "eval-failed",
+            detail,
+            kept = "baked",
+        });
+    }
+
+    /// <summary>丢弃求值叠加层（回到纯已烘面像素）。幂等键由调用方决定是否复位，本方法只处置像素。</summary>
     private static void DropOverlay(Hook hook)
     {
         hook.EvalOverlay?.Dispose();
         hook.EvalOverlay = null;
-        hook.EvalOverlayGeneration = -1;
+    }
+
+    /// <summary>「求值车道不可用」事实（每窗口一次）：本代不求值，像素停在已烘面，不得静默。</summary>
+    private static void ReportEvalLaneUnavailableOnce(Hook hook)
+    {
+        if (hook.EvalLaneUnavailableReported) return;
+        hook.EvalLaneUnavailableReported = true;
+        JudgmentHub.Publish(JudgmentFact.Fail(
+            "surface", "present-eval", "surface-eval-lane-unavailable",
+            "线程编排运行时缺失/已释放/退化为内联：整屏求值没有可用的后台车道，本代不求值（像素保持已烘面）"));
     }
 
     /// <summary>求值接线事实（每窗口一次；失败事实必须可见，不得压平成「没有体积」）。</summary>
@@ -564,240 +829,19 @@ internal static class SurfacePresentHost
     private static string Glyph(Form? form)
         => form is null ? "none" : SurfaceAmbient.IdOf(form);
 
-    /// <summary>
-    /// 已烘面落笔面：把整屏求值编排的落笔口接到**求值叠加层**上。
-    /// <para>叠加层独立于已烘整窗图：同代求值只算一次，之后每帧把叠加层直接压在已烘图上，
-    /// 不会因为「重算已烘图」而让 D≥2 的玻璃像素消失。</para>
-    /// <para>D≤1 是零写（<see cref="KeepComposed"/>）：已烘图已含页场与卡面。</para>
-    /// <para>D≥2 只接受已编码 <see cref="SurfaceEvalPixelFormat.SrgbRgba8"/>：线性 f32 的色彩空间编码
-    /// 属求值端口（<c>PenetrationContract</c> 的唯一解码口径），载体侧不再写第二份。</para>
-    /// <para>缝测量与落笔读的是两块内存：贴边内侧取自 <paramref name="result"/>，相邻已烘像素取自 <c>_baked</c>。</para>
-    /// </summary>
-    private sealed class BakedEvalSurface : ISurfaceEvalSurface, IDisposable
-    {
-        private readonly Graphics _graphics;
-        private readonly Bitmap _baked;
-        private readonly SurfaceEvalTileGrid _grid;
-        private Bitmap? _scratch;
-        private byte[]? _row;
-
-        internal BakedEvalSurface(Graphics graphics, Bitmap overlay, Bitmap baked, in SurfaceEvalTileGrid grid)
-        {
-            _graphics = graphics;
-            _baked = baked;
-            _grid = grid;
-            _ = overlay;
-        }
-
-        /// <summary>本 tile 保留已烘像素（零写；调用只为账本与诊断）。</summary>
-        /// <param name="tileIndex">tile 下标（行主序）。</param>
-        public void KeepComposed(int tileIndex)
-        {
-            // 保留已烘像素：本图已是页场 + 深度序卡面，任何重搬都会抹掉已烘内容。
-        }
-
-        public void BlitComposed(
-            int tileIndex, SurfaceEvalPixelRect pixelBounds, in SurfaceEvalTileResult result)
-        {
-            if (result.Status != SurfaceEvalTileStatus.Composed)
-            {
-                throw new InvalidOperationException(
-                    $"BakedEvalSurface:BlitComposed 收到非 Composed 结果（{result.Status}）");
-            }
-
-            if (result.Format != SurfaceEvalPixelFormat.SrgbRgba8)
-            {
-                throw new NotSupportedException(
-                    "surface-eval:format-unsupported:" + result.Format + "（载体只接受 SrgbRgba8）");
-            }
-
-            if (result.Width != pixelBounds.Width || result.Height != pixelBounds.Height)
-            {
-                throw new InvalidOperationException(
-                    $"surface-eval:size-mismatch:{result.Width}×{result.Height} vs {pixelBounds.Width}×{pixelBounds.Height}");
-            }
-
-            var width = Math.Max(result.Width, _scratch?.Width ?? 0);
-            var height = Math.Max(result.Height, _scratch?.Height ?? 0);
-            if (_scratch is null || _scratch.Width < result.Width || _scratch.Height < result.Height)
-            {
-                _scratch?.Dispose();
-                _scratch = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-            }
-
-            var rowBytes = result.Width * 4;
-            if (_row is null || _row.Length < rowBytes) _row = new byte[rowBytes];
-            var row = _row;
-            var pixels = result.Pixels;
-            var data = _scratch.LockBits(
-                new Rectangle(0, 0, result.Width, result.Height),
-                ImageLockMode.WriteOnly,
-                PixelFormat.Format32bppPArgb);
-            try
-            {
-                for (var y = 0; y < result.Height; y++)
-                {
-                    // SrgbRgba8（R,G,B,A）→ GDI+ 32bpp 内存序（B,G,R,A）：只换通道序，不做色彩空间转换。
-                    var sourceRow = pixels.Span.Slice(y * result.StrideBytes, rowBytes);
-                    for (var x = 0; x < result.Width; x++)
-                    {
-                        var o = x * 4;
-                        row[o] = sourceRow[o + 2];
-                        row[o + 1] = sourceRow[o + 1];
-                        row[o + 2] = sourceRow[o];
-                        row[o + 3] = sourceRow[o + 3];
-                    }
-
-                    Marshal.Copy(row, 0, data.Scan0 + (y * data.Stride), rowBytes);
-                }
-            }
-            finally
-            {
-                _scratch.UnlockBits(data);
-            }
-
-            _graphics.DrawImage(
-                _scratch,
-                new Rectangle(pixelBounds.X, pixelBounds.Y, result.Width, result.Height),
-                new Rectangle(0, 0, result.Width, result.Height),
-                GraphicsUnit.Pixel);
-        }
-
-        /// <summary>
-        /// 缝测量：本 tile **内侧贴边**的一列/行（取自刚写出的 <paramref name="result"/>）对**相邻已烘区贴边**的一列/行
-        /// （取自已烘整窗图，位于本 tile 之外的紧邻像素）。
-        /// <para>返回该边全部像素、R/G/B（α 非全 255 时含 α）的最大级差 0..255。α 两侧都为 255 时不参与。</para>
-        /// <para>任一前提不成立（格式不支持 / 非 Composed / 方位无边 / tile 越界 / 邻带越出位图）⇒ -1：
-        /// 「没测」与「测了没有缝（0）」是两个事实，禁压平。</para>
-        /// </summary>
-        /// <param name="tileIndex">求值 tile 下标（行主序）。</param>
-        /// <param name="result">该 tile 的已合成结果（读取其贴边像素）。</param>
-        /// <param name="direction">须测量的边（相对本 tile）。</param>
-        public int MeasureBoundaryDelta(
-            int tileIndex, in SurfaceEvalTileResult result, SurfaceEvalSeamDirection direction)
-        {
-            if (direction == SurfaceEvalSeamDirection.None) return -1;
-            if (result.Status != SurfaceEvalTileStatus.Composed) return -1;
-            if (result.Format != SurfaceEvalPixelFormat.SrgbRgba8) return -1;
-            if ((uint)tileIndex >= (uint)_grid.TileCount) return -1;
-
-            var bounds = _grid.PixelBoundsOf(tileIndex);
-            if (bounds.Width <= 0 || bounds.Height <= 0) return -1;
-            if (result.Width != bounds.Width || result.Height != bounds.Height) return -1;
-
-            var column = tileIndex % _grid.TilesX;
-            var row = tileIndex / _grid.TilesX;
-            switch (direction)
-            {
-                case SurfaceEvalSeamDirection.Left when column == 0: return -1;
-                case SurfaceEvalSeamDirection.Right when column + 1 >= _grid.TilesX: return -1;
-                case SurfaceEvalSeamDirection.Top when row == 0: return -1;
-                case SurfaceEvalSeamDirection.Bottom when row + 1 >= _grid.TilesY: return -1;
-            }
-
-            // 已烘侧取样带 = 本 tile 之外、紧邻的一列/行（不跨 tile、不越界）。
-            int bandX, bandY, bandW, bandH;
-            switch (direction)
-            {
-                case SurfaceEvalSeamDirection.Left:
-                    bandX = bounds.X - 1;
-                    bandY = bounds.Y;
-                    bandW = 1;
-                    bandH = bounds.Height;
-                    break;
-                case SurfaceEvalSeamDirection.Right:
-                    bandX = bounds.X + bounds.Width;
-                    bandY = bounds.Y;
-                    bandW = 1;
-                    bandH = bounds.Height;
-                    break;
-                case SurfaceEvalSeamDirection.Top:
-                    bandX = bounds.X;
-                    bandY = bounds.Y - 1;
-                    bandW = bounds.Width;
-                    bandH = 1;
-                    break;
-                default:
-                    bandX = bounds.X;
-                    bandY = bounds.Y + bounds.Height;
-                    bandW = bounds.Width;
-                    bandH = 1;
-                    break;
-            }
-
-            if (bandX < 0 || bandY < 0 || bandX + bandW > _baked.Width || bandY + bandH > _baked.Height)
-            {
-                return -1;
-            }
-
-            // 落笔与读取必须同一块内存：先把 GDI+ 已提交的绘制刷到目标位图再读。
-            _graphics.Flush(FlushIntention.Sync);
-
-            var vertical = direction is SurfaceEvalSeamDirection.Left or SurfaceEvalSeamDirection.Right;
-            var length = vertical ? bounds.Height : bounds.Width;
-            var pixels = result.Pixels;
-            var stride = result.StrideBytes;
-            var data = _baked.LockBits(
-                new Rectangle(bandX, bandY, bandW, bandH),
-                ImageLockMode.ReadOnly,
-                PixelFormat.Format32bppPArgb);
-            try
-            {
-                var max = 0;
-                for (var i = 0; i < length; i++)
-                {
-                    // tile 内侧贴边像素（sRGB8 直序 R,G,B,A）。
-                    var tileOffset = direction switch
-                    {
-                        SurfaceEvalSeamDirection.Left => i * stride,
-                        SurfaceEvalSeamDirection.Right => (i * stride) + ((bounds.Width - 1) * 4),
-                        SurfaceEvalSeamDirection.Top => i * 4,
-                        _ => ((bounds.Height - 1) * stride) + (i * 4),
-                    };
-
-                    // 已烘邻边像素（GDI+ 32bpp 内存序 B,G,R,A）。
-                    var bakedPixel = vertical
-                        ? data.Scan0 + (i * data.Stride)
-                        : data.Scan0 + (i * 4);
-
-                    var b = Marshal.ReadByte(bakedPixel, 0);
-                    var g = Marshal.ReadByte(bakedPixel, 1);
-                    var r = Marshal.ReadByte(bakedPixel, 2);
-                    var a = Marshal.ReadByte(bakedPixel, 3);
-
-                    var src = pixels.Span.Slice(tileOffset, 4);
-                    max = Math.Max(max, Math.Abs(src[0] - r));
-                    max = Math.Max(max, Math.Abs(src[1] - g));
-                    max = Math.Max(max, Math.Abs(src[2] - b));
-
-                    // α：两侧都 255 时跳过（不透明区的 α 没有缝可言）。
-                    if (a != 255 || src[3] != 255) max = Math.Max(max, Math.Abs(src[3] - a));
-
-                    if (max >= 255) break;
-                }
-
-                return max;
-            }
-            finally
-            {
-                _baked.UnlockBits(data);
-            }
-        }
-
-        public void Dispose()
-        {
-            // 只释放自建的临时缓冲；目标位图归合成器池（禁止 Dispose）。
-            _scratch?.Dispose();
-            _scratch = null;
-        }
-    }
-
-    /// <summary>每窗口挂载状态与合成/求值缓存（只由 UI 线程读写）。</summary>
+    /// <summary>每窗口挂载状态与合成/求值缓存（**只由 UI 线程读写**；跨线程只经作业/产物交接）。</summary>
     private sealed class Hook : IDisposable
     {
         internal Form Form { get; }
 
-        internal Hook(Form form) => Form = form;
+        /// <summary>窗口标识（挂载时解析一次；后台线程只读这段字符串，绝不触碰控件）。</summary>
+        internal string WindowId { get; }
+
+        internal Hook(Form form)
+        {
+            Form = form;
+            WindowId = SurfaceAmbient.IdOf(form);
+        }
 
         internal PaintEventHandler? Handler { get; set; }
 
@@ -807,7 +851,7 @@ internal static class SurfacePresentHost
         /// <summary>窗体销毁的处理器（摘除时解绑；匿名 lambda 摘不掉，重复挂载即重复订阅）。</summary>
         internal EventHandler? DisposedHandler { get; set; }
 
-        /// <summary>本拍可上屏的整窗合成图（池化缓冲；不要 Dispose）。</summary>
+        /// <summary>本窗口**专属**的整窗合成图（所有权在本账本；尺寸变化或摘除时随 <see cref="SurfaceWindowComposition.Return"/> 释放）。</summary>
         internal Bitmap? Composite { get; set; }
 
         /// <summary><see cref="Composite"/> 对应的快照代次。</summary>
@@ -850,34 +894,36 @@ internal static class SurfacePresentHost
         /// <summary>求值降级事实对应的代次（同代只落一条）。</summary>
         internal long EvalDegradedGeneration { get; set; } = -1;
 
-        /// <summary>整屏求值编排器（端口注入后构造一次；清单缓冲随之复用）。</summary>
-        internal SurfaceVolumeScreenEvaluator? Evaluator { get; set; }
+        /// <summary>「求值车道不可用」事实是否已上报（每窗口一次）。</summary>
+        internal bool EvalLaneUnavailableReported { get; set; }
 
-        /// <summary>D≤1 上限校验用清单（与编排器内部清单分开，互不干扰）。</summary>
-        internal List<SurfaceEvalTilePlan> Plan { get; } = new();
+        /// <summary>「求值票未执行」事实是否已上报（每窗口一次）。</summary>
+        internal bool EvalLaneAbandoned { get; set; }
 
-        /// <summary>已缓存的体积**内容代次**（-1 = 从未取过；代次从 0 起算，0 单独表示尚未发布）。</summary>
-        internal long EvalGeneration { get; set; } = -1;
+        // —— 求值幂等键（UI 线程独占写；同键不重投：求值是内容代次的纯函数）——
+        /// <summary>已投递/已交付的体积**内容代次**（-1 = 从未投递）。</summary>
+        internal long EvalRequestedGeneration { get; set; } = -1;
 
-        /// <summary>该代次的体积表（<c>null</c> = 本代明确放弃体积路径）。</summary>
-        internal SurfaceVolumeTable? EvalTable { get; set; }
+        /// <summary>该代次投递时的档位（档位翻转必须重投，否则永不求值）。</summary>
+        internal SurfaceEvalDepthTier EvalRequestedTier { get; set; } = SurfaceEvalDepthTier.PageField;
 
-        /// <summary>该代次的光学参数（同代同值）。</summary>
-        internal SurfaceEvalParameters EvalParameters { get; set; }
+        /// <summary>该代次投递时的客户区尺寸（视口变化必须重投）。</summary>
+        internal Size EvalRequestedViewport { get; set; }
 
-        /// <summary><see cref="Plan"/> 对应的内容代次（同代不重规划）。</summary>
-        internal long PlanGeneration { get; set; } = -1;
+        /// <summary>该代次投递时的像素/DIP 比（DPI 变化但客户区像素不变时也必须重投）。</summary>
+        internal float EvalRequestedScale { get; set; }
 
-        /// <summary>求值叠加层（透明底；只有 D≥2 覆写的 tile 有像素）。</summary>
+        /// <summary>求值票据代际（同键单调递增，INV-10；只增不复用）。</summary>
+        internal long EvalTicketGeneration;
+
+        /// <summary>求值叠加层（透明底；只有 D≥2 覆写的 tile 有像素）。所有权在本账本。</summary>
         internal Bitmap? EvalOverlay { get; set; }
-
-        /// <summary><see cref="EvalOverlay"/> 对应的内容代次。</summary>
-        internal long EvalOverlayGeneration { get; set; } = -1;
 
         public void Dispose()
         {
             EvalOverlay?.Dispose();
             EvalOverlay = null;
+            SurfaceWindowComposition.Return(Composite);
             Composite = null;
         }
     }

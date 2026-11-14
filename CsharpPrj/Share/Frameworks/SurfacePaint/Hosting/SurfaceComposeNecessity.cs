@@ -1,6 +1,11 @@
 #nullable enable
 
 using System;
+using System.Drawing;
+using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Geometry;
+using SurfacePaint.Contracts;
+using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
 
@@ -98,4 +103,32 @@ public static class SurfaceComposeNecessityCriterion
         var dy = y1 - y0;
         return MathF.Sqrt(dx * dx + dy * dy);
     }
+
+    /// <summary>
+    /// 指针是否处于「可能命中卡面」的状态（唯一实现）：未进窗 / 权重为 0 / 无指针发射体，三者任一 ⇒ 不可能命中。
+    /// <para>合成侧（指纹与命中集令牌）与载体侧（脏区统计）都必须走这一处：三条件各写一遍就会出现
+    /// 「一侧认为没指针、另一侧仍在算命中」的分叉。</para>
+    /// </summary>
+    public static bool IsPointerActive(SurfacePointerState pointer, SurfaceLightState? light)
+        => pointer.Inside
+           && light is { PointerWeight: > 0f, Emitters.Count: > 0 };
+
+    /// <summary>
+    /// 面矩形（宿主客户区 DIP）→ 屏幕 DIP 的**唯一换算点**。
+    /// <para>必须唯一：发射体坐标是屏幕 DIP（<c>BuildPointerEmitter</c> 用 origin + client），面矩形是宿主客户区 DIP；
+    /// 调用方各加一次宿主原点时，窗口不在 (0,0) 就会整体偏移一个原点，命中集全错。</para>
+    /// </summary>
+    public static RectangleF FaceBoundsOnScreen(RectangleF faceBoundsDip, SurfaceViewport viewport)
+        => new(
+            faceBoundsDip.X + (float)viewport.HostOriginXDip,
+            faceBoundsDip.Y + (float)viewport.HostOriginYDip,
+            faceBoundsDip.Width,
+            faceBoundsDip.Height);
+
+    /// <summary>
+    /// 指针是否命中该卡面（**唯一实现**：原点换算 → <see cref="SurfacePointerInfluence.Touches(RectangleF, in SurfaceLightEmitter)"/>）。
+    /// <para>入参必须是**面矩形**（卡矩形 + 材质 pad）：光斑落在 pad 上同样改像素，用控件矩形会漏判。</para>
+    /// </summary>
+    public static bool TouchesFace(RectangleF faceBoundsDip, SurfaceViewport viewport, in SurfaceLightEmitter emitter)
+        => SurfacePointerInfluence.Touches(FaceBoundsOnScreen(faceBoundsDip, viewport), in emitter);
 }

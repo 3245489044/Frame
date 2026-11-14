@@ -2,7 +2,9 @@ namespace Modules.Threading.Orchestration;
 
 /// <summary>
 /// 工作项准入（纯函数，判据载体 = 票据字段结构事实，不读执行者叙述）：
-/// 七条规则表驱动，结果为「放行 / 拒绝 + 原因码」。
+/// 八条规则表驱动，结果为「放行 / 拒绝 + 原因码」。
+/// <para>成本档唯一准入判定都在这里：UI 车道只收最低档（有序判据）；<see cref="WorkCost.High"/>
+/// 必须带执行预算；<see cref="WorkCost.MustDeliver"/> 不得带执行预算。调用点不得另打补丁。</para>
 /// </summary>
 public static class WorkTicketAdmission
 {
@@ -19,7 +21,8 @@ public static class WorkTicketAdmission
 
         if (ticket.Lane == ThreadLane.Ui)
         {
-            if (ticket.Cost == WorkCost.High)
+            // 有序判据：UI 车道只收最低档。写成 > Low 而不是 == High，第三档才不会漏判。
+            if (ticket.Cost > WorkCost.Low)
                 return AdmissionDecision.Reject(WorkReasonCode.UiCostHigh);
 
             var declared = ticket.ExecutionDeadline?.TotalMilliseconds;
@@ -35,6 +38,10 @@ public static class WorkTicketAdmission
 
         if (ticket.Cost == WorkCost.High && ticket.ExecutionDeadline is null)
             return AdmissionDecision.Reject(WorkReasonCode.DeadlineMissing);
+
+        // 必交档的定义就是「不可被超界取消」：声明执行截止与档位自相矛盾（截止的唯一用途是超界取消）。
+        if (ticket.Cost == WorkCost.MustDeliver && ticket.ExecutionDeadline is not null)
+            return AdmissionDecision.Reject(WorkReasonCode.DeadlineForbidden);
 
         return AdmissionDecision.Allow();
     }

@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -158,8 +157,6 @@ public sealed class SurfaceFrameComposer
     /// <summary>上一次完整合成的等价键/指纹/证据（仅前置闸开启时维护；刷新路径按窗口串行，无并发写）。</summary>
     private ComposeGateKeys? _lastComposeGateKey;
     private string? _lastComposeFingerprint;
-    private int _lastComposedCards;
-    private long _lastSkipLogMs;
 
     /// <summary>上一次完整合成实际使用的指针样本（判据「位移阈值」的比较基准；被跳过时不更新）。</summary>
     private SurfacePointerState _lastComposedPointer;
@@ -572,8 +569,25 @@ public sealed class SurfaceFrameComposer
                         layerVersion = layerVersionOfCard;
                     }
 
+                    // 契约说本槽在该载体上不是玻璃 ⇒ 本卡改用不透明规格；放行判据仍只有 EmitsBackdrop 一处
+                    // （Opaque ⇒ Tier=Unsupported ⇒ 不产背板层），本处不新增第二条判据。
+                    var cardFacts = facts;
+                    if (!SlotAdmitsGlass(gather.Plan.Contract, entry.MaterialSlot))
+                    {
+                        cardFacts = facts with
+                        {
+                            Glass = facts.Glass with
+                            {
+                                Spec = SurfaceGlassSpec.Opaque with
+                                {
+                                    Reason = "contract-slot-not-glass:" + entry.MaterialSlot,
+                                },
+                            },
+                        };
+                    }
+
                     var request = new SurfaceBackendRequest(
-                        card, entry, gather.Plan, cardLight, facts, input.Viewport, gather.Budget,
+                        card, entry, gather.Plan, cardLight, cardFacts, input.Viewport, gather.Budget,
                         lease?.Frame ?? input.Backdrop, input.WindowId);
 
                     // 整窗表候选：与旁带同源装配（同一 Collect、同一「声明 → 体积」口径）。
@@ -997,7 +1011,6 @@ public sealed class SurfaceFrameComposer
         if (ComposeSkipEnabled)
         {
             _lastComposeFingerprint = snapshot.Fingerprint;
-            _lastComposedCards = faces.Count;
             // 判据的比较基准必须取**本帧实际使用**的指针样本（合成入口对齐后的），不是聚拢样本。
             _lastComposedPointer = gather.Pointer;
             _lastComposedHitToken = PointerHitToken(input, gather);
@@ -1083,9 +1096,10 @@ public sealed class SurfaceFrameComposer
             return false;
         }
 
-        var generation = Interlocked.Increment(ref _generation);
+        // 代次是「本帧是新帧」的唯一判据 ⇒ 跳过拍**不前进**代次：跳过没有产出任何新像素，
+        // 若在此自增，本拍就会在「代次/新帧」上冒充一次合成（与 ComposeCalls 相反的第三本账）。
+        var generation = Interlocked.Read(ref _generation);
         Interlocked.Increment(ref _composeSkips);
-        WriteSkipDiagnostic(input.WindowId, generation);
 
         // 指纹/来源事实沿用上一次完整合成 ⇒ 渲染方按 Unchanged 丢弃，不会交付空帧；本快照不持有任何位图。
         snapshot = SurfaceFrameSnapshot.Empty with
@@ -1196,34 +1210,6 @@ public sealed class SurfaceFrameComposer
         }
     }
 
-    /// <summary>
-    /// 低频（≥5s）记录跳过原因键，回答「这一帧为什么没渲染」。
-    /// <para>写 AppData 旁路日志：surface.* 模板文件由其他线持有，新增 id 会破模板门禁。</para>
-    /// </summary>
-    private void WriteSkipDiagnostic(string window, long generation)
-    {
-        var nowMs = Environment.TickCount64;
-        if (nowMs - _lastSkipLogMs < 5000) return;
-        _lastSkipLogMs = nowMs;
-        try
-        {
-            var directory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "GameEditor",
-                "SurfaceCompose");
-            Directory.CreateDirectory(directory);
-            File.AppendAllText(
-                Path.Combine(directory, "skip.log"),
-                $"{DateTime.Now:O} window={window} generation={generation} skipped={ComposeSkips} "
-                + $"cards={_lastComposedCards} keys=medium,cards,pointer,viewport,facts,budget"
-                + Environment.NewLine);
-        }
-        catch
-        {
-            // 诊断落盘失败不得反噬合成路径。
-        }
-    }
-
     private static string Fmt(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
 
     /// <summary>批量通道的挂起卡（渲染上下文；仅无分层帧使用，裁片恒为 null）。</summary>
@@ -1265,7 +1251,7 @@ public sealed class SurfaceFrameComposer
     }
 
     /// <summary>
-    /// 该卡外观是否含指针成员（**唯一判定点**：只调用 <see cref="SurfacePointerInfluence.Touches"/>）。
+    /// 该卡外观是否含指针成员（**唯一判定点**：可见性守卫 + <see cref="SurfaceComposeNecessityCriterion.TouchesFace"/>）。
     /// <para>命中 ⇒ 指纹用动态令牌（指针位置变化必然重绘）；未命中 ⇒ 静态令牌（指针在别处移动不得使该卡失效）。</para>
     /// <para>逐个 pointer 发射体判定，与 <c>PointerToken</c> 取到的成员集合严格一致：
     /// 「判定用哪些、键就带哪些」。无 pointer 成员 ⇒ 不命中（此时键里也是 no-pointer）。
@@ -1274,28 +1260,14 @@ public sealed class SurfaceFrameComposer
     private static bool PointerTouchesCard(
         SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceGatherFrame gather, SurfaceViewport viewport)
     {
-        if (!gather.Pointer.Inside || gather.Light is not { } light) return false;
-        // 只看权重：半径必须取**发射体自身**的 RadiusDips。窗口级 PointerRadiusDips 在
-        // SurfaceLightPointer.Apply 里从不赋值（恒 0），用它做前置判定会让命中判定恒假。
-        if (light.PointerWeight <= 0f) return false;
+        if (!SurfaceComposeNecessityCriterion.IsPointerActive(gather.Pointer, gather.Light)) return false;
 
-        var emitters = light.Emitters;
-        if (emitters is not { Count: > 0 }) return false;
-
+        var emitters = gather.Light!.Emitters;
         var face = FaceBoundsDipOf(card, material, viewport);
-        // 坐标口径：发射体是**屏幕** DIP（BuildPointerEmitter 用 origin + client），
-        // 而卡片矩形是**宿主客户区** DIP ⇒ 命中判定前必须加宿主原点。
-        // 宿主侧的 CountPointerHitCards 也是这么做的（TryBuildFaceBoundsOnScreen）；
-        // 少了这一步会让命中集整体偏移一个窗口原点（窗口不在 (0,0) 时全部判错）。
-        var originX = (float)viewport.HostOriginXDip;
-        var originY = (float)viewport.HostOriginYDip;
-        var faceOnScreen = new RectangleF(
-            face.X + originX, face.Y + originY, face.Width, face.Height);
         for (var i = 0; i < emitters.Count; i++)
         {
             var emitter = emitters[i];
-            if (emitter.Kind != SurfaceLightEmitterKind.Pointer) continue;
-            if (SurfacePointerInfluence.Touches(faceOnScreen, in emitter)) return true;
+            if (SurfaceComposeNecessityCriterion.TouchesFace(face, viewport, in emitter)) return true;
         }
 
         return false;
@@ -1308,8 +1280,7 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private static string PointerHitToken(SurfaceFrameInput input, SurfaceGatherFrame gather)
     {
-        if (!gather.Pointer.Inside || gather.Light is not { } light || light.PointerWeight <= 0f) return "-";
-        if (light.Emitters is not { Count: > 0 }) return "-";
+        if (!SurfaceComposeNecessityCriterion.IsPointerActive(gather.Pointer, gather.Light)) return "-";
 
         StringBuilder? hit = null;
         var cards = input.Cards;
@@ -1484,10 +1455,29 @@ public sealed class SurfaceFrameComposer
     private SurfaceBackdropField? _backdropField;
 
     /// <summary>
+    /// 契约逐槽放行（**唯一读取面**）：该槽在契约里被判 <see cref="SurfaceGlassVerdict.Glass"/> 才算可出玻璃。
+    /// <para>空裁决表 / 表内无该槽 ⇒ 未判定，不据此否决（与 <c>SurfaceBackdropAdmission.Unknown</c> 同一口径：
+    /// 「没判」不等于「不可用」）。本方法不重算 decor/层栈/载体，只读 <c>SurfaceCapabilityContract</c> 的结论。</para>
+    /// </summary>
+    /// <param name="contract">契约求值结果（<c>SurfacePlanBundle.Contract</c>）。</param>
+    /// <param name="slot">本卡的材质槽。</param>
+    private static bool SlotAdmitsGlass(SurfaceCapabilityContract? contract, string slot)
+    {
+        if (contract is null) return true;
+        foreach (var verdict in contract.SlotVerdicts)
+        {
+            if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
+            return verdict.Verdict == SurfaceGlassVerdict.Glass;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// 按需创建分层累加器；返回 null 的条件（按判定顺序）：
     /// <list type="number">
     /// <item><c>_layeredDisabledByFallback == true</c>（上一帧 <c>cardFaceFallbacks == renderableCards &gt; 0</c>，全卡 CPU 回退）；</item>
-    /// <item><c>SurfaceLayerComposite.Enabled == false</c> 或 <c>facts.Glass.Tier &lt; GlassTier.T0</c>；</item>
+    /// <item><c>SurfaceLayerComposite.Enabled == false</c> 或 <c>!facts.Glass.Spec.EmitsBackdrop</c>；</item>
     /// <item><c>backendKind != SurfaceBackendKind.Engine</c>（CPU 载体没有可裁片的累加器载荷）；</item>
     /// <item><c>input.Backdrop is not { Available: true }</c>（记账 <see cref="SurfaceReason.LayeredBackdropAbsent"/>）；</item>
     /// <item>背景场复位/建场失败，或建场返回 null 或抛异常（记账 `LayeredBackdropDegraded` / `LayeredBackdropException`）。</item>
@@ -1500,7 +1490,7 @@ public sealed class SurfaceFrameComposer
         // 上一帧全卡 CPU 回退 ⇒ 本帧起关闭分层；引擎恢复（一帧零回退）后由合成循环末解除。
         if (_layeredDisabledByFallback) return null;
 
-        if (!SurfaceLayerComposite.Enabled || facts.Glass.Tier < GlassTier.T0) return null;
+        if (!SurfaceLayerComposite.Enabled || !facts.Glass.Spec.EmitsBackdrop) return null;
 
         // 分层累加器是引擎路径的从属能力：裁片默认以只读视图（ParentSnapshot）发布，CPU 载体只消费位图载荷。
         // 几何口径两侧已一致（都按 Origin 取卡矩形，见 SurfaceFaceGeometry.BackdropRequestPixels），差异只剩载荷类型。

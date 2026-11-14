@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ContractFramework.Runtime;
 using ECS.Core;
 using ECS.Bridge;
 using FrameworkAbstractions.ComponentRegistry;
@@ -30,6 +31,27 @@ using TConfig.ECS.Components;
 namespace FrontEndDriven.Pipeline;
 
 /// <summary>
+/// 渲染作用域的唯一表示：<see cref="All"/>（空串）= 全量，其余 = 具名 scope。
+/// <para>
+/// 空串此前在两层各有一义——队列层当「全量」、管线层当默认 "MainLayout"——使全量兜底退化为只渲染主布局，
+/// 且渲染请求另存一个 <c>ScopeAll</c> 布尔（第二表示、只记不读）。本类收敛为单值 + 单谓词：
+/// 任何「是不是全量」的判断必须经 <see cref="IsAll"/>，不得再以具名默认值兜底。
+/// </para>
+/// </summary>
+public static class RenderScope
+{
+    /// <summary>全量（唯一字面量）：必须经 <see cref="IsAll"/> 判定后走全量展开，不得直接当 scope 寻址。</summary>
+    public const string All = "";
+
+    public static bool IsAll(string? scope) => string.IsNullOrWhiteSpace(scope);
+
+    public static bool IsNamed(string? scope) => !IsAll(scope);
+
+    /// <summary>日志口径：全量记为 "(all)"，避免空字段与「未赋值」不可区分。</summary>
+    public static string Label(string? scope) => IsAll(scope) ? "(all)" : scope!;
+}
+
+/// <summary>
 /// 渲染管线共享上下文（stage 间传递 + IPipelineContext 组合转发）。
 /// IPipelineContext 由内嵌 PipelineContext 承载（组合转发），业务强类型输入字段独立承载三聚拢点输入。
 /// 输出收敛为 RenderRunResult 单一回传对象（RD4：消除 ReportCollectedCount/ReportExecuted 双回调碎片化）。
@@ -39,7 +61,11 @@ public sealed class RenderContext : IPipelineContext
     // ── 输入字段（RenderStageRunner 执行输入） ──
     public UIConfiguration? Config { get; set; }
 
-    public string Scope { get; set; } = "MainLayout";
+    /// <summary>
+    /// 渲染作用域（唯一表示见 <see cref="RenderScope"/>）。默认 = 全量：无参 ExecuteRenderStage 的语义本就是全量渲染，
+    /// 旧默认 "MainLayout" 会让空 scope 请求静默退化为只渲染主布局（全量兜底失效的成因）。
+    /// </summary>
+    public string Scope { get; set; } = RenderScope.All;
 
     public Entity RootEntity { get; set; }
 
@@ -101,7 +127,7 @@ public sealed class RenderContext : IPipelineContext
         Snapshot = null;
         ApplyResult = null;
         RootEntity = default;
-        Scope = "MainLayout";
+        Scope = RenderScope.All;
         PartLoad = false;
         PartCreation = false;
         PartRender = false;
@@ -116,7 +142,8 @@ public sealed class RenderContext : IPipelineContext
 /// </summary>
 public sealed record RenderRunResult
 {
-    public string Scope { get; init; } = "MainLayout";
+    /// <summary>渲染作用域（唯一表示见 <see cref="RenderScope"/>；默认全量，与 <see cref="RenderContext.Scope"/> 同口径）。</summary>
+    public string Scope { get; init; } = RenderScope.All;
 
     public Entity RootEntity { get; init; }
 
@@ -151,7 +178,7 @@ public sealed record RenderRunResult
 
     /// <summary>
     /// 宿主真实收到子控件数（宿主物理挂载判据）。显式宿主（RootContainer != null）时 = 宿主 Controls.Count；
-    /// 无宿主（MainLayout 全量）时为 0。
+    /// 无宿主（全量且无可展开 scope）时为 0。
     /// 「渲染执行 ≠ 挂载可见」由本字段暴露宿主空——S1 堵 D4 假绿（详见宿主物理挂载断链修复）。
     /// </summary>
     public int HostActualChildCount { get; init; }
@@ -262,13 +289,14 @@ public sealed class RenderCollectStage : PipelineStageBase<RenderContext>
         var snapshot = _collector.CollectSnapshot(ctx.Scope);
         ctx.Snapshot = snapshot;
 
+        // 日志口径统一走 RenderScope.Label：全量渲染不再打印空 scope（与「未赋值」不可区分）。
         FrontEndDrivenLog.Log("CsgCollectSnapshot_summary",
-            new { scope = ctx.Scope, controlCount = snapshot.Controls.Count, relationCount = snapshot.Relations.Count });
+            new { scope = RenderScope.Label(ctx.Scope), controlCount = snapshot.Controls.Count, relationCount = snapshot.Relations.Count });
 
         if (snapshot.Controls.Count == 0)
         {
             FrontEndDrivenLog.Log("RenderCollectStage_zero_count_degraded",
-                new { scope = ctx.Scope, note = "collectedCount=0：渲染结果为空，RenderRunResult.Succeeded 将判 false（不再全绿）" });
+                new { scope = RenderScope.Label(ctx.Scope), note = "collectedCount=0：渲染结果为空，RenderRunResult.Succeeded 将判 false（不再全绿）" });
         }
 
         return Task.CompletedTask;
@@ -332,18 +360,29 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
         if (hostMount == null)
             return Task.CompletedTask; // 宿主服务未装配（非状态管理场景），跳过挂载阶段
 
+        // 全量（RenderScope.All）的唯一展开点：枚举「已注册宿主」的 scope，逐 scope 复用同一条
+        // 「取样 → 挂载 → 补挂 → 注册 → 重排 → 取证」序列（具名 scope 只含自身，逐值不变）。
+        // 空 scope 不得再退化为 MainLayout——那正是「全量兜底只渲染主布局、且全链无日志」的成因。
+        var scopes = ResolveRenderScopes(ctx.Scope, hostMount, out bool universeMissing);
+        if (universeMissing)
+        {
+            // 全量请求却没有任何可寻址宿主：兜底出口不得静默变成零渲染（无落笔必须可判定）。
+            JudgmentHub.Publish(JudgmentFact.Fail(
+                "render", "scope-all", "render-scope-all-no-host",
+                "全量渲染请求（空 scope）未解析到任何已注册宿主的 scope：本次兜底不产生布局重排"));
+        }
+
         // 仅凭 scope 驱动：AttachRootToHost 内部经 Registry 解析宿主（无宿主绑定则安全返回）、
         // 经 ControlPool 按 root:{scope} 解析根控件并物理挂载到宿主。
-        // 「本次渲染开始时 root 是否已挂」先取样：布局结算的唯一因果是「root 新挂上宿主」，
-        // 不是「每次渲染」。增量重放（function-executed / visibility-self-heal）时 root 早已挂好，
-        // 结算必然 0 产出——日志 44.058 的第二次结算即此形态（不新建、不换 root，整趟重排纯空转）。
-        bool rootAlreadyAttached = !string.IsNullOrWhiteSpace(ctx.Scope)
-                                   && hostMount.IsRootAttached(ctx.Scope);
+        // 「本次渲染开始时 root 是否已挂」先取样（全部 scope，先于任何挂载/补挂）：布局结算的唯一因果是
+        // 「root 新挂上宿主」，不是「每次渲染」。增量重放（function-executed / visibility-self-heal）时
+        // root 早已挂好，结算必然 0 产出——日志 44.058 的第二次结算即此形态。
+        var rootAlreadyAttached = new bool[scopes.Count];
+        for (int i = 0; i < scopes.Count; i++)
+            rootAlreadyAttached[i] = hostMount.IsRootAttached(scopes[i]);
 
-        if (!string.IsNullOrWhiteSpace(ctx.Scope))
-        {
-            hostMount.AttachRootToHost(ctx.Scope);
-        }
+        foreach (var scope in scopes)
+            hostMount.AttachRootToHost(scope);
 
         // 自愈：补挂此前因根控件尚未入池而排队的作用域。
         hostMount.TryAttachPending();
@@ -351,41 +390,88 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
         // Phase 1·反应式布局子系统：挂载后注册宿主 Resize 源——宿主容器拉伸 → 独立布局重算 + 差异投影。
         // 惰性解析 LayoutSubsystem（composition 装配后注册）；宿主为 Form 时 RegisterScope 内部跳过订阅。
         var layoutSubsystem = AppServiceProvider.Resolve<LayoutSubsystem>();
-        var host = hostMount.ResolveHost(ctx.Scope);
-        if (host != null)
+
+        int hostChildTotal = 0;
+        // 全量是显式「重做一遍」请求，不是增量重放：已挂 root 的 scope 也必须结算，
+        // 否则「声明了重绘但没画」在全量路径上依旧成立（挂载态下 rootAlreadyAttached 恒真 ⇒ 零重排）。
+        bool fullRender = RenderScope.IsAll(ctx.Scope);
+        for (int i = 0; i < scopes.Count; i++)
         {
-            layoutSubsystem?.RegisterScope(ctx.Scope, host);
+            var scope = scopes[i];
+
+            var host = hostMount.ResolveHost(scope);
+            if (host != null)
+            {
+                layoutSubsystem?.RegisterScope(scope, host);
+            }
+
+            // R3·首渲挂载后同步 ECS 布局重排（ResolveBasis → RecalculateScope → Project）：
+            // root 已挂宿主、宿主真实客户区就绪 → 由 ECS 布局真源写入正确 Bounds。
+            // 首次加载即走与宿主 Resize 相同的权威路径，消除「内容 Apply 先于挂载用物理父链换算→多重偏移」缺陷。
+            // TabPage 基准由 ContainerBasisResolver 在 ReflowNow 内同步推导（父区扣 inset），无需预先捕获几何缓存。
+            // 只在「本次渲染确实新挂了 root」时结算：同一 scope 的后续增量重放不产生新的布局输入，
+            // 再结算一次只会得到 updated=0（日志 44.060 实测）并额外付出整趟目标遍历。
+            // 例外：全量兜底（fullRender）必须逐 scope 结算——它的语义就是「重做一遍」，空转代价由零产出汇总可见。
+            bool layoutSettled = layoutSubsystem != null && (fullRender || !rootAlreadyAttached[i]);
+            if (layoutSettled)
+            {
+                layoutSubsystem!.ReflowNow(scope);
+            }
+
+            // 首显回归取证 D1（一次性，Info 级）：证明首轮唯一入口是否真的发生，以及入口时宿主几何是多少。
+            FrontEndDrivenLog.Log("LayoutFirstShow_mount", new
+            {
+                scope = RenderScope.Label(scope),
+                partRender = ctx.PartRender,
+                host = host == null ? "<null>" : (string.IsNullOrEmpty(host.Name) ? "<unnamed>" : host.Name),
+                hostClient = host == null ? "null" : $"{host.ClientSize.Width}x{host.ClientSize.Height}",
+                layoutSubsystem = layoutSubsystem == null ? "null" : "ok",
+                reflowNowInvoked = layoutSettled,
+                rootAlreadyAttached = rootAlreadyAttached[i],
+            });
+
+            // R5：宿主物理挂载完成后回填真实子控件数（唯一真值），替代 BuildResult 挂载前预计算（恒为 0）
+            // 与 EcsGate 挂载后二次覆盖的双算。全量时逐 scope 求和（无宿主贡献 0）。
+            hostChildTotal += hostMount.GetDirectChildCount(scope);
         }
 
-        // R3·首渲挂载后同步 ECS 布局重排（ResolveBasis → RecalculateScope → Project）：
-        // root 已挂宿主、宿主真实客户区就绪 → 由 ECS 布局真源写入正确 Bounds。
-        // 首次加载即走与宿主 Resize 相同的权威路径，消除「内容 Apply 先于挂载用物理父链换算→多重偏移」缺陷。
-        // TabPage 基准由 ContainerBasisResolver 在 ReflowNow 内同步推导（父区扣 inset），无需预先捕获几何缓存。
-        // 只在「本次渲染确实新挂了 root」时结算：同一 scope 的后续增量重放不产生新的布局输入，
-        // 再结算一次只会得到 updated=0（日志 44.060 实测）并额外付出整趟目标遍历。
-        bool layoutSettled = layoutSubsystem != null && !rootAlreadyAttached;
-        if (layoutSettled)
-        {
-            layoutSubsystem!.ReflowNow(ctx.Scope);
-        }
-
-        // 首显回归取证 D1（一次性，Info 级）：证明首轮唯一入口是否真的发生，以及入口时宿主几何是多少。
-        FrontEndDrivenLog.Log("LayoutFirstShow_mount", new
-        {
-            scope = ctx.Scope,
-            partRender = ctx.PartRender,
-            host = host == null ? "<null>" : (string.IsNullOrEmpty(host.Name) ? "<unnamed>" : host.Name),
-            hostClient = host == null ? "null" : $"{host.ClientSize.Width}x{host.ClientSize.Height}",
-            layoutSubsystem = layoutSubsystem == null ? "null" : "ok",
-            reflowNowInvoked = layoutSettled,
-            rootAlreadyAttached,
-        });
-
-        // R5：宿主物理挂载完成后回填真实子控件数（唯一真值），替代 BuildResult 挂载前预计算（恒为 0）
-        // 与 EcsGate 挂载后二次覆盖的双算。无宿主时为 0。
-        ctx.HostActualChildCount = hostMount.GetDirectChildCount(ctx.Scope);
+        ctx.HostActualChildCount = hostChildTotal;
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 解析本次渲染要处理的作用域：具名 scope 只含自身；全量（<see cref="RenderScope.All"/>）展开为
+    /// 所有「在 <see cref="ContainerRegistry"/> 注册且能解析到宿主」的 scope。
+    /// 全量而无宿主可展开时置 <paramref name="universeMissing"/>，由调用方显式落笔（不得静默零渲染）。
+    /// </summary>
+    private static List<string> ResolveRenderScopes(string requestedScope, HostMountService hostMount, out bool universeMissing)
+    {
+        if (RenderScope.IsNamed(requestedScope))
+        {
+            universeMissing = false;
+            return new List<string>(1) { requestedScope };
+        }
+
+        var scopes = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var registry = AppServiceProvider.Resolve<ContainerRegistry>();
+        if (registry != null)
+        {
+            foreach (var handle in registry.GetAll())
+            {
+                var scope = handle.Id.ScopeId;
+                if (RenderScope.IsAll(scope) || !seen.Add(scope))
+                    continue;
+                if (hostMount.ResolveHost(scope) == null)
+                    continue;
+
+                scopes.Add(scope);
+            }
+        }
+
+        universeMissing = scopes.Count == 0;
+        return scopes;
     }
 }
 
@@ -457,8 +543,17 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
         }
 
         var hostMount = AppServiceProvider.Resolve<HostMountService>();
-        if (hostMount == null || string.IsNullOrWhiteSpace(ctx.Scope))
-            return Task.CompletedTask; // 无宿主服务或非 scope 渲染：跳过（MainLayout 字面宿主等场景）
+        if (hostMount == null)
+            return Task.CompletedTask; // 无宿主服务：跳过（非状态管理场景）
+
+        // 全量渲染的可见性断言按 scope 分账（逐 scope 的断言由该 scope 的具名渲染承担）。
+        // 此处显式落一条 Debug：旧实现与「无宿主」共用一个静默 return，使全量兜底看不见自己没做断言。
+        if (RenderScope.IsAll(ctx.Scope))
+        {
+            FrontEndDrivenLog.Log("RenderVisibilityCheckStage_skipped_not_applied",
+                new { scope = RenderScope.Label(ctx.Scope), reason = "scope-all：全量渲染不在此阶段断言，逐 scope 由具名渲染承担" });
+            return Task.CompletedTask;
+        }
 
         var host = hostMount.ResolveHost(ctx.Scope);
         if (host == null)

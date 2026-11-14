@@ -228,14 +228,21 @@ public static partial class EngineSurfaceBridge
                 }
             }
 
-            textureMapping = WriteTextureIfAny(request, out var textureShm, out var textureWidth, out var textureHeight);
+            textureMapping = WriteTextureIfAny(
+                request, out var textureShm, out var textureWidth, out var textureHeight, out var backdropPublish);
 
             // 输出帧段：预建后引擎直接写进来，省掉引擎侧每帧一次发布段 CreateNew。
             frameSection = AcquireFrameSection(
                 request.Width, request.Height, SingleFrameSlot, out var outputShm);
+            var envelope = new SurfaceFrameEnvelope(
+                token, request.LightToken, request.Quality,
+                request.Width, request.Height, request.Dpi,
+                0, items.Count,
+                SurfaceFrameBand.Of(itemsShm), SurfaceFrameBand.Of(outputShm),
+                request.GlassBlurSigmaDip);
             var json = BuildRequest(
-                request, token, itemsShm, items.Count, textureShm, textureWidth, textureHeight, outputShm,
-                volumeShm, volumeCount, frameSequence, volumeBandToken);
+                envelope, request, textureShm, textureWidth, textureHeight,
+                volumeShm, volumeCount, frameSequence, volumeBandToken, backdropPublish);
             string? response;
             try
             {
@@ -280,8 +287,9 @@ public static partial class EngineSurfaceBridge
                        && string.Equals(pixelsShm, frameSection.Name, StringComparison.Ordinal)
                 ? ReadPixelsFromSection(frameSection)
                 : ReadPixels(pixelsShm);
-            if (rgba is null || rgba.Length == 0)
+            if (rgba is null)
             {
+                // 读侧缺值只有一个表示：null（长度 0 已由契约头校验判死，不再做第二道判据）。
                 reason = SurfaceReasonCode.Of(SurfaceReason.PixelsUnreadable);
                 return null;
             }
@@ -436,40 +444,57 @@ public static partial class EngineSurfaceBridge
     }
 
     private static string BuildRequest(
-        EngineSurfaceRequest request, string token, string itemsShm, int itemCount,
-        string textureShm, int textureWidth, int textureHeight, string outputShm,
-        string volumeShm, int volumeCount, ulong frameSequence, ulong volumeBandToken)
+        in SurfaceFrameEnvelope envelope, EngineSurfaceRequest request,
+        string textureShm, int textureWidth, int textureHeight,
+        string volumeShm, int volumeCount, ulong frameSequence, ulong volumeBandToken,
+        SurfaceBackdropPublishReason backdropPublish)
     {
-        var light = request.Light;
         var builder = new StringBuilder(512);
-        builder.Append("{\"v\":2");
-        builder.Append(",\"width\":").Append(request.Width);
-        builder.Append(",\"height\":").Append(request.Height);
-        builder.Append(",\"dpi\":").Append(request.Dpi);
-        builder.Append(",\"frameToken\":\"").Append(Escape(token)).Append('"');
-        builder.Append(",\"lightToken\":\"").Append(Escape(request.LightToken)).Append('"');
-        builder.Append(",\"quality\":\"").Append(Escape(request.Quality)).Append('"');
-        builder.Append(",\"itemsShm\":\"").Append(Escape(itemsShm)).Append('"');
-        builder.Append(",\"itemCount\":").Append(itemCount);
-        if (!string.IsNullOrEmpty(outputShm))
-        {
-            // 预建输出段（与批量入口同一协议字段）：省掉引擎侧每帧一次发布段新建。
-            builder.Append(",\"outShm\":\"").Append(Escape(outputShm)).Append('"');
-        }
-
-        AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
+        builder.Append("{\"v\":").Append(SurfaceFrameContract.Version).Append(',');
+        AppendCardEnvelope(builder, envelope);
+        AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight, backdropPublish);
         AppendVolumeBandField(builder, volumeShm, volumeCount, frameSequence, volumeBandToken, string.Empty);
         AppendBudgetField(builder, request.Budget);
-        // 玻璃声明 σ 与预算分开：预算是上限，声明是幅度；引擎按 min(两者) 烘焙，不另立参考常量。
-        if (request.GlassBlurSigmaDip > 0f)
-        {
-            builder.Append(",\"glassBlurSigma\":")
-                .Append(request.GlassBlurSigmaDip.ToString("F2", CultureInfo.InvariantCulture));
-        }
-
-        AppendLightField(builder, light);
+        AppendLightField(builder, request.Light);
         builder.Append('}');
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// 一帧信封的**唯一序列化点**（单卡与批量卡共用）：字段集合只此一处，禁在第二个编排里再写一遍。
+    /// <para><paramref name="batchCard"/> 只声明批量卡多出的 <c>itemsOffset</c>（单卡由约定隐含 0）；
+    /// 其余字段两条路径同集合，包括 <c>glassBlurSigma</c>（两边同一解析器按名取值）。</para>
+    /// </summary>
+    private static void AppendCardEnvelope(
+        StringBuilder builder, in SurfaceFrameEnvelope envelope, bool batchCard = false)
+    {
+        builder.Append("\"width\":").Append(envelope.Width);
+        builder.Append(",\"height\":").Append(envelope.Height);
+        builder.Append(",\"dpi\":").Append(envelope.Dpi);
+        builder.Append(",\"frameToken\":\"").Append(Escape(envelope.FrameToken)).Append('"');
+        builder.Append(",\"lightToken\":\"").Append(Escape(envelope.LightToken)).Append('"');
+        builder.Append(",\"quality\":\"").Append(Escape(envelope.Quality)).Append('"');
+        builder.Append(",\"itemsShm\":\"").Append(Escape(envelope.Items.Name)).Append('"');
+        if (batchCard)
+        {
+            builder.Append(",\"itemsOffset\":").Append(envelope.ItemOffset);
+        }
+
+        builder.Append(",\"itemCount\":").Append(envelope.ItemCount);
+        if (envelope.Output.Present)
+        {
+            // 预建输出段（与批量入口同一协议字段）：省掉引擎侧每帧一次发布段新建。
+            builder.Append(",\"outShm\":\"").Append(Escape(envelope.Output.Name)).Append('"');
+        }
+
+        // 玻璃声明 σ 与预算分开：预算是上限，声明是幅度；引擎按 min(两者) 烘焙，不另立参考常量。
+        // 批量卡与单卡同一解析器（SurfaceFrameBatchRequest:66 → SurfaceFrameRequestJson:175 按名取该字段）：
+        // 此前批量缺此字段 ⇒ 引擎读到 0（批量路径画不出玻璃模糊），补齐即可见行为变化。
+        if (envelope.HasGlassBlur)
+        {
+            builder.Append(",\"glassBlurSigma\":")
+                .Append(envelope.GlassBlurSigmaDip.ToString("F2", CultureInfo.InvariantCulture));
+        }
     }
 
     /// <summary>
@@ -486,10 +511,15 @@ public static partial class EngineSurfaceBridge
             .Append('}');
     }
 
-    /// <summary>背景段（单卡与批量共用同一序列化，禁两处漂移）。</summary>
+    /// <summary>
+    /// 背景段（单卡与批量共用同一序列化，禁两处漂移）。
+    /// <para>可用：原有 shm/尺寸/原点字段不变。不可用：**必须写清是哪一段、哪条原因码、哪些结构事实**
+    /// —— 旧实现把所有不可用折叠成常量 <c>backdrop-unavailable</c>，引擎侧无法回答「为什么」。</para>
+    /// </summary>
     private static void AppendBackdropField(
         StringBuilder builder, EngineSurfaceRequest request,
-        string textureShm, int textureWidth, int textureHeight)
+        string textureShm, int textureWidth, int textureHeight,
+        SurfaceBackdropPublishReason publishReason)
     {
         if (request.Backdrop is { Available: true } backdrop && !string.IsNullOrEmpty(textureShm))
         {
@@ -507,11 +537,83 @@ public static partial class EngineSurfaceBridge
             builder.Append(",\"originX\":").Append(backdrop.OriginX.ToString("F2", CultureInfo.InvariantCulture));
             builder.Append(",\"originY\":").Append(backdrop.OriginY.ToString("F2", CultureInfo.InvariantCulture));
             builder.Append('}');
+            return;
+        }
+
+        AppendUnavailableBackdrop(builder, request.Backdrop, textureWidth, textureHeight, publishReason);
+    }
+
+    /// <summary>
+    /// 不可用背景段：<c>stage + reason（受控码）+ reasonKind（枚举名）+ facts（结构事实）</c>。
+    /// <para>发布段失败优先于采集段原因：帧可用但没写进 shm 时，采集本身是成功的。</para>
+    /// </summary>
+    private static void AppendUnavailableBackdrop(
+        StringBuilder builder, UiBackend.SurfaceTextureFrame? backdrop,
+        int textureWidth, int textureHeight, SurfaceBackdropPublishReason publishReason)
+    {
+        // 帧声明可用却没有段名 ⇒ 发布段没有报因（返回 null 且没写原因）：归为载荷不可用。
+        var publish = publishReason != SurfaceBackdropPublishReason.None
+                      || backdrop is { Available: true };
+        if (publish)
+        {
+            var code = SurfaceBackdropCodes.OfPublish(
+                publishReason == SurfaceBackdropPublishReason.None
+                    ? SurfaceBackdropPublishReason.PayloadUnavailable
+                    : publishReason);
+            var kind = (publishReason == SurfaceBackdropPublishReason.None
+                ? SurfaceBackdropPublishReason.PayloadUnavailable
+                : publishReason).ToString();
+            var payload = backdrop?.Content switch
+            {
+                SurfaceBackdropView => "view",
+                System.Drawing.Bitmap => "bitmap",
+                string => "shm",
+                null => "none",
+                _ => "unknown",
+            };
+            builder.Append(",\"backdrop\":{\"available\":false,\"stage\":\"publish\",\"reason\":\"")
+                .Append(Escape(code)).Append("\",\"reasonKind\":\"").Append(Escape(kind))
+                .Append("\",\"facts\":{\"width\":").Append(textureWidth)
+                .Append(",\"height\":").Append(textureHeight)
+                .Append(",\"payload\":\"").Append(Escape(payload)).Append("\"}}");
+            return;
+        }
+
+        var detail = backdrop?.Detail;
+        string reasonCode;
+        string reasonKind;
+        if (SurfaceBackdropCodes.TryParseToken(detail, out _, out var captureReason))
+        {
+            reasonCode = SurfaceBackdropCodes.Of(captureReason);
+            reasonKind = captureReason.ToString();
         }
         else
         {
-            builder.Append(",\"backdrop\":{\"available\":false,\"reason\":\"backdrop-unavailable\"}");
+            // 未入词表：保留原文（唯一来源是帧自身），但显式标注 unspecified，避免再次折叠成常量。
+            reasonCode = string.IsNullOrEmpty(backdrop?.Reason)
+                ? SurfaceBackdropCodes.Unspecified
+                : backdrop!.Reason;
+            reasonKind = "Unspecified";
         }
+
+        SurfaceBackdropFacts.TryParse(detail, out var facts);
+        builder.Append(",\"backdrop\":{\"available\":false,\"stage\":\"capture\",\"reason\":\"")
+            .Append(Escape(reasonCode)).Append("\",\"reasonKind\":\"").Append(Escape(reasonKind))
+            .Append("\",\"facts\":{\"controls\":").Append(facts.Controls)
+            .Append(",\"excluded\":").Append(facts.Excluded)
+            .Append(",\"occluded\":").Append(facts.Occluded)
+            .Append(",\"skipped\":").Append(facts.Skipped)
+            .Append(",\"vanished\":").Append(facts.Vanished)
+            .Append(",\"failed\":").Append(facts.Failed)
+            .Append(",\"samples\":").Append(facts.Samples)
+            .Append(",\"differing\":").Append(facts.Differing)
+            .Append(",\"passes\":").Append(facts.Passes);
+        if (facts.FirstFailure.Length > 0)
+        {
+            builder.Append(",\"first\":\"").Append(Escape(facts.FirstFailure)).Append('"');
+        }
+
+        builder.Append("}}");
     }
 
     /// <summary>整帧光段（单卡与批量共用同一序列化）。</summary>
@@ -586,27 +688,21 @@ public static partial class EngineSurfaceBridge
     /// <summary>背景段常驻字节预算：超出即按最久未用淘汰（禁让缓存随裁片尺寸膨胀）。</summary>
     private const long BackdropCacheByteBudget = 32L * 1024 * 1024;
 
-    private sealed class BackdropSection
-    {
-        public string Name = string.Empty;
-        public MemoryMappedFile? Mapping;
-        public long LastUseMs;
-        public int Length;
-    }
-
     /// <summary>像素缓冲池的桶上界（有界：不随窗口尺寸/裁片集合增长）。</summary>
     private const int BackdropBufferLimit = 8;
 
     private static readonly object _backdropCacheGate = new();
-    private static readonly Dictionary<(long Version, int Width, int Height, int X, int Y), BackdropSection>
-        _backdropSections = new();
+    /// <summary>
+    /// 已发布背景段池：与 items / 输出帧 / 体积段同一套 <see cref="SharedSection"/> + <see cref="TryEvict"/> 纪律，
+    /// 键 = <see cref="SurfaceBackdropKey"/>（版本 + 内容尺寸 + 裁片原点的唯一命名），不再留第二份池实现。
+    /// </summary>
+    private static readonly Dictionary<SurfaceBackdropKey, SharedSection> _backdropSections = new();
     /// <summary>
     /// 像素缓冲池：键 = 桶字节数（面积向上取 2 的幂 × 4B），不是精确 <c>(w,h)</c>。
     /// <para>键取精确尺寸时，一帧 17 张卡的裁片尺寸各异 ⇒ 组数超界就整池清零 ⇒ 帧内命中率≈0，
     /// 每卡都新分配一块（<c>allocKB</c> / <c>gc2</c> 的直接来源）。按面积分桶后，面积相近的裁片共用同一块缓冲。</para>
     /// </summary>
     private static readonly Dictionary<int, byte[]> _backdropBuffers = new();
-    private static long _backdropBytes;
 
     // 低频汇总（修前/修后同一计数器对比）；窗口与执行体见 SurfaceLogEmission。
     private static long _publishedSections;
@@ -655,11 +751,13 @@ public static partial class EngineSurfaceBridge
     /// <para>返回值仅表示「一次性命名段」（调用方 using 释放）；缓存持有的映射返回 null。</para>
     /// </summary>
     private static MemoryMappedFile? WriteTextureIfAny(
-        EngineSurfaceRequest request, out string name, out int width, out int height)
+        EngineSurfaceRequest request, out string name, out int width, out int height,
+        out SurfaceBackdropPublishReason publishReason)
     {
         name = string.Empty;
         width = 0;
         height = 0;
+        publishReason = SurfaceBackdropPublishReason.None;
         if (request.Backdrop is not { Available: true } backdrop) return null;
         if (backdrop.Content is string existing)
         {
@@ -676,11 +774,16 @@ public static partial class EngineSurfaceBridge
             var viewHeight = backdropView.Height;
             width = viewWidth;
             height = viewHeight;
-            if (!IsTextureSizeValid(viewWidth, viewHeight)) return null;
+            if (!IsTextureSizeValid(viewWidth, viewHeight))
+            {
+                publishReason = SurfaceBackdropPublishReason.SizeInvalid;
+                return null;
+            }
+
             // 裁片键取视图在场坐标里的矩形：同版本不同裁片必须分键，否则会拿别的卡裁片喂本卡。
             var bounds = backdropView.SourceBounds;
-            return PublishBackdrop(backdrop.Version, viewWidth, viewHeight, bounds.X, bounds.Y,
-                rgba => backdropView.CopyToRgba(rgba), out name);
+            var key = new SurfaceBackdropKey(backdrop.Version, viewWidth, viewHeight, bounds.X, bounds.Y);
+            return PublishBackdrop(key, rgba => backdropView.CopyToRgba(rgba), out name, out publishReason);
         }
 
         if (backdrop.Content is System.Drawing.Bitmap bitmap)
@@ -689,12 +792,19 @@ public static partial class EngineSurfaceBridge
             var bitmapHeight = bitmap.Height;
             width = bitmapWidth;
             height = bitmapHeight;
-            if (!IsTextureSizeValid(bitmapWidth, bitmapHeight)) return null;
+            if (!IsTextureSizeValid(bitmapWidth, bitmapHeight))
+            {
+                publishReason = SurfaceBackdropPublishReason.SizeInvalid;
+                return null;
+            }
+
             // 整张位图（旧裁片）没有裁片键：原点恒 0，同版本同尺寸即同一份内容。
-            return PublishBackdrop(backdrop.Version, bitmapWidth, bitmapHeight, 0, 0,
-                rgba => ReadBitmapRgba(bitmap, bitmapWidth, bitmapHeight, rgba), out name);
+            var key = new SurfaceBackdropKey(backdrop.Version, bitmapWidth, bitmapHeight, 0, 0);
+            return PublishBackdrop(key, rgba => ReadBitmapRgba(bitmap, bitmapWidth, bitmapHeight, rgba), out name, out publishReason);
         }
 
+        // 帧说可用，但载荷既不是位图/视图，也不是已发布的段名：这是发布段缺陷，必须报因。
+        publishReason = SurfaceBackdropPublishReason.PayloadUnavailable;
         return null;
     }
 
@@ -713,11 +823,24 @@ public static partial class EngineSurfaceBridge
     /// </para>
     /// </summary>
     private static MemoryMappedFile? PublishBackdrop(
-        long version, int width, int height, int cropX, int cropY, Action<byte[]> fill, out string name)
+        in SurfaceBackdropKey key, Action<byte[]> fill, out string name,
+        out SurfaceBackdropPublishReason reason)
     {
         name = string.Empty;
-        var key = (Version: version, Width: width, Height: height, X: cropX, Y: cropY);
-        var length = checked(width * height * UiBackend.SurfacePixelFormat.BytesPerPixel);
+        reason = SurfaceBackdropPublishReason.None;
+        var version = key.Version;
+        var width = key.WidthPx;
+        var height = key.HeightPx;
+        int length;
+        try
+        {
+            length = checked(width * height * UiBackend.SurfacePixelFormat.BytesPerPixel);
+        }
+        catch (OverflowException)
+        {
+            reason = SurfaceBackdropPublishReason.SizeInvalid;
+            return null;
+        }
 
         lock (_backdropCacheGate)
         {
@@ -758,10 +881,12 @@ public static partial class EngineSurfaceBridge
             }
             catch
             {
+                // 像素搬运失败（位图/视图 → RGBA）：与「命名段没建起来」分开归因。
+                reason = SurfaceBackdropPublishReason.CopyFailed;
                 return null;
             }
 
-            var section = new BackdropSection
+            var section = new SharedSection
             {
                 Name = SurfaceFrameContract.TextureShmPrefix + Environment.ProcessId + "_"
                        + Interlocked.Increment(ref _sequence),
@@ -778,6 +903,7 @@ public static partial class EngineSurfaceBridge
             catch
             {
                 section.Mapping?.Dispose();
+                reason = SurfaceBackdropPublishReason.WriteFailed;
                 return null;
             }
 
@@ -787,14 +913,15 @@ public static partial class EngineSurfaceBridge
             Interlocked.Add(ref _totalBackdropBytes, length);
 
             // 有界：腾不出槽位（容量+字节预算都满足不了）⇒ 本次用一次性映射（调用方释放）。
+            // 淘汰与 items/输出帧同一实现（TryEvict：最久未用优先），不另写第二份。
             while (_backdropSections.Count >= BackdropCacheCapacity
-                   || _backdropBytes + length > BackdropCacheByteBudget)
+                   || ResidentBackdropBytes() + length > BackdropCacheByteBudget)
             {
-                if (!TryEvictBackdrop()) break;
+                if (!TryEvict(_backdropSections)) break;
             }
 
             if (_backdropSections.Count >= BackdropCacheCapacity
-                || _backdropBytes + length > BackdropCacheByteBudget)
+                || ResidentBackdropBytes() + length > BackdropCacheByteBudget)
             {
                 name = section.Name;
                 var oneShot = section.Mapping;
@@ -806,35 +933,21 @@ public static partial class EngineSurfaceBridge
             if (_backdropSections.Remove(key, out var stale))
             {
                 stale.Mapping?.Dispose();
-                _backdropBytes -= stale.Length;
             }
 
             _backdropSections[key] = section;
-            _backdropBytes += length;
             name = section.Name;
             LogTexturePublish(width, height);
             return null;
         }
     }
 
-    /// <summary>淘汰最久未用的条目（LRU）；没有可淘汰的 ⇒ false。</summary>
-    private static bool TryEvictBackdrop()
+    /// <summary>常驻背景段字节总量：条数受 <see cref="BackdropCacheCapacity"/> 约束，按池求和即可（不再维护增量账）。</summary>
+    private static long ResidentBackdropBytes()
     {
-        (long Version, int Width, int Height, int X, int Y) oldestKey = default;
-        var oldestUse = long.MaxValue;
-        var found = false;
-        foreach (var pair in _backdropSections)
-        {
-            if (pair.Value.LastUseMs >= oldestUse) continue;
-            oldestUse = pair.Value.LastUseMs;
-            oldestKey = pair.Key;
-            found = true;
-        }
-
-        if (!found || !_backdropSections.Remove(oldestKey, out var oldest)) return false;
-        oldest.Mapping?.Dispose();
-        _backdropBytes -= oldest.Length;
-        return true;
+        long total = 0;
+        foreach (var pair in _backdropSections) total += pair.Value.Length;
+        return total;
     }
 
     /// <summary>
@@ -908,8 +1021,7 @@ public static partial class EngineSurfaceBridge
     }
 
     private static bool IsTextureSizeValid(int width, int height)
-        => width > 0 && height > 0
-           && width <= SurfaceFrameContract.MaxDimension && height <= SurfaceFrameContract.MaxDimension;
+        => SurfaceFrameContract.IsValidDimension(width) && SurfaceFrameContract.IsValidDimension(height);
 
     /// <summary>把位图整张读成 RGBA（BGRA → RGBA，直通），写入调用方提供的池化缓冲。</summary>
     private static void ReadBitmapRgba(System.Drawing.Bitmap bitmap, int width, int height, byte[] rgba)
@@ -945,14 +1057,12 @@ public static partial class EngineSurfaceBridge
         using var mapping = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.Read);
         using var view = mapping.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
         view.Read(0, out SurfaceFrameHeader header);
-        if (header.Magic != SurfaceFrameContract.FrameMagic
-            || header.Version != SurfaceFrameContract.Version
-            || header.Length <= 0)
+        if (!SurfaceFrameContract.TryReadFrameHeader(header, -1, out var length))
         {
             return null;
         }
 
-        var pixels = new byte[header.Length];
+        var pixels = new byte[length];
         view.ReadArray(SurfaceFrameContract.HeaderSize, pixels, 0, pixels.Length);
         return pixels;
     }

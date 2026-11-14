@@ -1168,8 +1168,16 @@ internal sealed class SurfaceRefreshHost
     private void PublishPointer()
     {
         if (_service is null || _form.IsDisposed || !_form.IsHandleCreated) return;
-        PublishPointer(WinFormsPointerSource.Instance.Read());
+        PublishPointer(ReadPointerSample());
     }
+
+    /// <summary>
+    /// 指针样本的**唯一读取实现**（载体侧）。
+    /// <para>四个读取点（事件发布 / 采集复用 / 交付种子 / 合成取样）都必须是同一次读取语义：
+    /// 「读当前值」不等于「取样时刻」，帧像素的取样时刻由 <c>SurfacePointerComposeSample.Align</c> 在合成入口单点决定；
+    /// 这里只保证读取实现唯一，避免各点各自 <c>.Read()</c> 后口径分叉。</para>
+    /// </summary>
+    private static SurfacePointerState ReadPointerSample() => WinFormsPointerSource.Instance.Read();
 
     /// <summary>把一份指针状态发布为光源成员，并踢一拍（事件驱动，无第二定时器）。</summary>
     private void PublishPointer(SurfacePointerState pointer)
@@ -1264,9 +1272,10 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>
     /// 指针光斑在本帧几何下命中的卡数（0 = 不影响任何卡面像素；-1 = 无几何证据，按整帧处理）。
-    /// <para>判定点 = <see cref="SurfacePointerInfluence.Touches(RectangleF, in SurfaceLightEmitter)"/>（唯一实现：
-    /// 最近点距离与半径安全系数只在该文件），入参必须是**面矩形** <see cref="SurfaceCardFace.FaceBoundsDip"/>
-    /// （卡矩形 + 材质 pad）：光斑落在 pad 上同样改像素，用控件矩形会漏判。</para>
+    /// <para>判定点 = <see cref="SurfaceComposeNecessityCriterion.TouchesFace"/>（与合成侧
+    /// <c>PointerTouchesCard</c> **同一实现**：原点换算 + <see cref="SurfacePointerInfluence.Touches"/>）；
+    /// 入参必须是**面矩形** <see cref="SurfaceCardFace.FaceBoundsDip"/>（卡矩形 + 材质 pad）：光斑落在 pad 上
+    /// 同样改像素，用控件矩形会漏判。</para>
     /// <para><paramref name="dirtyCards"/> = 其中**真正需要重画**的非继承卡数：继承卡复用父面，父面命中即可，自身不产面。</para>
     /// </summary>
     private int CountPointerHitCards(in SurfaceLightEmitter emitter, out int dirtyCards)
@@ -1275,35 +1284,20 @@ internal sealed class SurfaceRefreshHost
         var snapshot = _store.Read(_windowId);
         if (snapshot is null || snapshot.Cards.Count == 0) return PointerGeometryUnknown;
 
-        var originX = (float)snapshot.Viewport.HostOriginXDip;
-        var originY = (float)snapshot.Viewport.HostOriginYDip;
         var hits = 0;
         var dirty = 0;
         foreach (var card in snapshot.Cards.Values)
         {
-            if (!TryBuildFaceBoundsOnScreen(card, originX, originY, out var faceOnScreen)) continue;
-            if (!SurfacePointerInfluence.Touches(faceOnScreen, in emitter)) continue;
+            var face = card.FaceBoundsDip;
+            // 面矩形缺失/零尺寸 ⇒ 无几何证据，不参与判定（与合成侧 FaceBoundsDipOf 的退化处理同源）。
+            if (face.Width <= 0f || face.Height <= 0f) continue;
+            if (!SurfaceComposeNecessityCriterion.TouchesFace(face, snapshot.Viewport, in emitter)) continue;
             hits++;
             if (!card.Inherited) dirty++; // 继承卡复用父面，父面命中即可。
         }
 
         dirtyCards = dirty;
         return hits;
-    }
-
-    /// <summary>卡面矩形换算到屏幕 DIP（宿主客户区 DIP + 宿主原点）；面矩形缺失/零尺寸 ⇒ false（不参与判定）。</summary>
-    private static bool TryBuildFaceBoundsOnScreen(
-        SurfaceCardFace card, float originX, float originY, out RectangleF faceOnScreen)
-    {
-        var face = card.FaceBoundsDip;
-        if (face.Width <= 0f || face.Height <= 0f)
-        {
-            faceOnScreen = default;
-            return false;
-        }
-
-        faceOnScreen = new RectangleF(originX + face.X, originY + face.Y, face.Width, face.Height);
-        return true;
     }
 
     /// <summary>单飞踢拍合并器（唯一账本）：请求/已服务/在飞不变量在 <see cref="SingleFlightPump"/>。</summary>
@@ -1675,7 +1669,7 @@ internal sealed class SurfaceRefreshHost
             ? (object)Math.Round(delivered, 2)
             : UnknownTokens.Dash;
 
-    /// <summary>契约结论 → 受控码（5 个 Outcome 各有独立码，不再把 4 个压成同一个标签）。</summary>
+    /// <summary>契约结论 → 受控码（每个 Outcome 各有独立码，不再把多个压成同一个标签）。</summary>
     private static string OutcomeCode(RefreshOutcome outcome) => outcome switch
     {
         RefreshOutcome.Changed => "changed",
@@ -1683,6 +1677,7 @@ internal sealed class SurfaceRefreshHost
         RefreshOutcome.Skipped => "skipped",
         RefreshOutcome.Failed => "failed",
         RefreshOutcome.Blocked => "blocked",
+        RefreshOutcome.Cancelled => "canceled",
         _ => UnknownTokens.Narrow,
     };
 
@@ -1858,7 +1853,7 @@ internal sealed class SurfaceRefreshHost
             _tickCaptureOutcome = CaptureOutcomeReuse;
             // 复用帧的卡数同样是本拍事实（复用不是「没有采集」，健康行不得读成 0）。
             _tickCapturedCards = reusable.Cards.Count;
-            return reusable with { Pointer = WinFormsPointerSource.Instance.Read() };
+            return reusable with { Pointer = ReadPointerSample() };
         }
 
         var dirty = _cards.DirtyCount;

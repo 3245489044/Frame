@@ -1,16 +1,30 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using Share.SurfacePaint.Diagnostics;
 
 namespace Share.SurfacePaint.Compat;
 
 /// <summary>单层成本（累计耗时 + 采样次数）。</summary>
+/// <param name="AvgMs">该图元平均耗时（毫秒）。</param>
+/// <param name="Count">采样次数。</param>
 public readonly record struct SkinLayerCost(double AvgMs, long Count);
 
-/// <summary>单次采样快照（宿主兼容视图；实现单源 = <see cref="SurfaceRenderProfile"/>）。</summary>
+/// <summary>单次采样快照（纯数据；断言/报告只读本结构）。</summary>
+/// <param name="Paints">绘制次数。</param>
+/// <param name="Hits">缓存命中次数（只贴位图）。</param>
+/// <param name="Misses">缓存失效次数（重建位图）。</param>
+/// <param name="Failures">绘制失败次数。</param>
+/// <param name="HitRate">命中率（Hits/Paints）。</param>
+/// <param name="AvgPaintMs">单次绘制（含命中/失效）平均耗时。</param>
+/// <param name="AvgMissMs">单次缓存失效平均耗时（含快照+重建+贴图）。</param>
+/// <param name="AvgRenderMs">单次位图重建平均耗时（Render，含快照）。</param>
+/// <param name="AvgSnapshotMs">单次父级快照平均耗时。</param>
+/// <param name="AvgBlurMs">单次快照模糊平均耗时。</param>
+/// <param name="Layers">按图元的层成本。</param>
 public sealed record SkinRenderProfileSnapshot(
     long Paints,
     long Hits,
@@ -29,7 +43,7 @@ public sealed record SkinRenderProfileSnapshot(
     {
         var layers = Layers.Count == 0
             ? "-"
-            : string.Join(",", Layers.OrderBy(pair => pair.Key, System.StringComparer.Ordinal)
+            : string.Join(",", Layers.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => string.Format(CultureInfo.InvariantCulture, "{0}={1:0.00}ms/{2}",
                     pair.Key, pair.Value.AvgMs, pair.Value.Count)));
         return string.Format(CultureInfo.InvariantCulture,
@@ -38,59 +52,153 @@ public sealed record SkinRenderProfileSnapshot(
     }
 }
 
-/// <summary>绘制成本采样（宿主兼容门面）：实现单源 = <see cref="SurfaceRenderProfile"/>。</summary>
+/// <summary>
+/// 绘制成本采样（宿主兼容面，**唯一实现**）：把「快照 / 模糊 / 各图层 / 命中率」拆成可复算的数字。
+/// <para>关闭时每处仅一次 volatile 读 + 分支，不产生 Stopwatch 调用；开启后才计时与累加。</para>
+/// <para>读取面唯一 = <see cref="Snapshot"/>（宿主断言/报告）；写者 = 采样钩子 <c>SurfacePaintTelemetry</c> 的接线方。</para>
+/// </summary>
 public static class SkinRenderProfile
 {
-    /// <summary>采样开关（关闭即清空累计）。</summary>
+    private static volatile bool _enabled;
+
+    /// <summary>采样开关（关闭即清空累计，避免把诊断数据混进下一次测量）。</summary>
     public static bool Enabled
     {
-        get => SurfaceRenderProfile.Enabled;
-        set => SurfaceRenderProfile.Enabled = value;
+        get => _enabled;
+        set
+        {
+            if (!value) Reset();
+            _enabled = value;
+        }
     }
 
-    /// <summary>清空累计。</summary>
-    public static void Reset() => SurfaceRenderProfile.Reset();
+    private static readonly object Gate = new();
+    private static long _paints;
+    private static long _hits;
+    private static long _misses;
+    private static long _failures;
+    private static long _paintTicks;
+    private static long _missTicks;
+    private static long _renderTicks;
+    private static long _renderCount;
+    private static long _snapshotTicks;
+    private static long _snapshotCount;
+    private static long _blurTicks;
+    private static long _blurCount;
+    private static readonly Dictionary<string, (long Ticks, long Count)> LayerTotals = new(StringComparer.Ordinal);
 
-    /// <summary>当前累计快照（映射为宿主视图类型）。</summary>
+    /// <summary>清空累计（测量开始/结束）。</summary>
+    public static void Reset()
+    {
+        lock (Gate)
+        {
+            _paints = _hits = _misses = _failures = 0;
+            _paintTicks = _missTicks = _renderTicks = _renderCount = 0;
+            _snapshotTicks = _snapshotCount = _blurTicks = _blurCount = 0;
+            LayerTotals.Clear();
+        }
+    }
+
+    /// <summary>当前累计快照（不可变；读不阻塞绘制）。</summary>
     public static SkinRenderProfileSnapshot Snapshot()
     {
-        var snapshot = SurfaceRenderProfile.Snapshot();
-        var layers = snapshot.Layers.ToDictionary(
-            pair => pair.Key,
-            pair => new SkinLayerCost(pair.Value.AvgMs, pair.Value.Count),
-            System.StringComparer.Ordinal);
-        return new SkinRenderProfileSnapshot(
-            snapshot.Paints,
-            snapshot.Hits,
-            snapshot.Misses,
-            snapshot.Failures,
-            snapshot.HitRate,
-            snapshot.AvgPaintMs,
-            snapshot.AvgMissMs,
-            snapshot.AvgRenderMs,
-            snapshot.AvgSnapshotMs,
-            snapshot.AvgBlurMs,
-            layers);
+        lock (Gate)
+        {
+            var layers = LayerTotals.ToDictionary(
+                pair => pair.Key,
+                pair => new SkinLayerCost(Ms(pair.Value.Ticks, pair.Value.Count), pair.Value.Count),
+                StringComparer.Ordinal);
+            return new SkinRenderProfileSnapshot(
+                _paints,
+                _hits,
+                _misses,
+                _failures,
+                _paints == 0 ? 0 : _hits * 100.0 / _paints,
+                Ms(_paintTicks, _paints),
+                Ms(_missTicks, _misses),
+                Ms(_renderTicks, _renderCount),
+                Ms(_snapshotTicks, _snapshotCount),
+                Ms(_blurTicks, _blurCount),
+                layers);
+        }
     }
 
-    /// <summary>开始一次采样。</summary>
-    public static long Begin() => SurfaceRenderProfile.Begin();
+    /// <summary>计时起点（关闭 ⇒ 0，调用方跳过计时分支）。</summary>
+    public static long Begin() => _enabled ? Stopwatch.GetTimestamp() : 0;
 
-    /// <summary>记录一次绘制。</summary>
-    public static void RecordPaint(long begin, bool hit) => SurfaceRenderProfile.RecordPaint(begin, hit);
+    /// <summary>记录一次绘制（命中/失效）。</summary>
+    public static void RecordPaint(long begin, bool hit)
+    {
+        if (begin == 0) return;
+        var ticks = Stopwatch.GetTimestamp() - begin;
+        lock (Gate)
+        {
+            _paints++;
+            _paintTicks += ticks;
+            if (hit) _hits++;
+            else
+            {
+                _misses++;
+                _missTicks += ticks;
+            }
+        }
+    }
 
-    /// <summary>记录失败。</summary>
-    public static void RecordFailure() => SurfaceRenderProfile.RecordFailure();
+    /// <summary>记录一次绘制失败（异常隔离路径）。</summary>
+    public static void RecordFailure()
+    {
+        if (!_enabled) return;
+        lock (Gate) _failures++;
+    }
 
-    /// <summary>记录渲染耗时。</summary>
-    public static void RecordRender(long begin) => SurfaceRenderProfile.RecordRender(begin);
+    /// <summary>记录一次位图重建（Render，含快照与全部静态层）。</summary>
+    public static void RecordRender(long begin)
+    {
+        if (begin == 0) return;
+        var ticks = Stopwatch.GetTimestamp() - begin;
+        lock (Gate)
+        {
+            _renderCount++;
+            _renderTicks += ticks;
+        }
+    }
 
-    /// <summary>记录快照耗时。</summary>
-    public static void RecordSnapshot(long begin) => SurfaceRenderProfile.RecordSnapshot(begin);
+    /// <summary>记录一次父级快照。</summary>
+    public static void RecordSnapshot(long begin)
+    {
+        if (begin == 0) return;
+        var ticks = Stopwatch.GetTimestamp() - begin;
+        lock (Gate)
+        {
+            _snapshotCount++;
+            _snapshotTicks += ticks;
+        }
+    }
 
-    /// <summary>记录模糊耗时。</summary>
-    public static void RecordBlur(long begin) => SurfaceRenderProfile.RecordBlur(begin);
+    /// <summary>记录一次快照模糊（降采样 + 升采样）。</summary>
+    public static void RecordBlur(long begin)
+    {
+        if (begin == 0) return;
+        var ticks = Stopwatch.GetTimestamp() - begin;
+        lock (Gate)
+        {
+            _blurCount++;
+            _blurTicks += ticks;
+        }
+    }
 
-    /// <summary>记录单层耗时。</summary>
-    public static void RecordLayer(string primitive, long begin) => SurfaceRenderProfile.RecordLayer(primitive, begin);
+    /// <summary>记录一个图元的绘制耗时。</summary>
+    public static void RecordLayer(string primitive, long begin)
+    {
+        if (begin == 0) return;
+        var ticks = Stopwatch.GetTimestamp() - begin;
+        lock (Gate)
+        {
+            var current = LayerTotals.TryGetValue(primitive, out var value) ? value : (Ticks: 0L, Count: 0L);
+            LayerTotals[primitive] = (current.Ticks + ticks, current.Count + 1);
+        }
+    }
+
+    private static double Ms(long ticks, long count)
+        => count == 0 || Stopwatch.Frequency == 0 ? 0 : ticks * 1000.0 / Stopwatch.Frequency / count;
 }

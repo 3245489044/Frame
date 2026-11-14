@@ -30,18 +30,26 @@ internal static class SurfaceFramePairing
     internal const string BackloggedReason = "readback-backlogged";
 
     /// <summary>
+    /// 本拍被外部取消（端口以 <see cref="OperationCanceledException"/> 表达）：未完成，不是失败。
+    /// <para>与 <see cref="NotReadyReason"/> 同为「下一拍再来」，但取消在交付账本里单独留账
+    /// （<c>canceled:&lt;相位&gt;</c>），不进故障分子。</para>
+    /// </summary>
+    internal const string CancelledReason = "canceled";
+
+    /// <summary>
     /// 瞬态原因集合（唯一判据）：只有这些码表示「下一拍再来」，其余一律按真实故障处置。
     /// <para>引擎侧词表唯一真源是 <c>SurfaceFrameVocab</c>；本表是它在框架侧的唯一读点，禁在调用方另写字符串判等。</para>
     /// </summary>
     internal static bool IsTransient(string reason)
-        => reason is NotReadyReason or BackloggedReason;
+        => reason is NotReadyReason or BackloggedReason or CancelledReason;
 
     /// <summary>
-    /// 这一帧能否交给请求 token 为 <paramref name="requestedToken"/> 的卡（契约的唯一判定实现）。
+    /// 这一帧能否交给请求 token 为 <paramref name="requestedToken"/> 的卡。
+    /// <para>判定实现已下沉到 Frame 侧 <see cref="Modules.Hardware.Graphics.FrameDeliveryLedger.Claims"/>：
+    /// 交付判据与交付账本（在途/冷却/留账）必须同源，本方法只做类型适配，不再保第二份字符串比较。</para>
     /// </summary>
     internal static bool Claims(string requestedToken, EngineSurfaceFrame frame)
-        => string.IsNullOrEmpty(frame.FrameToken)
-           || string.Equals(frame.FrameToken, requestedToken, StringComparison.Ordinal);
+        => Modules.Hardware.Graphics.FrameDeliveryLedger.Claims(requestedToken, frame.FrameToken);
 
     /// <summary>
     /// 批量配对：按 token 就地改写 <paramref name="frames"/>（与 <paramref name="tokens"/> 同序），并回填瞬态原因码。

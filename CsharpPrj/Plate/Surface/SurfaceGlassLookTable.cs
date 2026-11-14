@@ -231,6 +231,15 @@ public sealed class SurfaceGlassLookTable
         return null;
     }
 
+    /// <summary>
+    /// 某档某形态参数的声明值（未声明该档 ⇒ 0）。**唯一取值口**：档位升效面与「内容型降级」都从这里读，
+    /// 别处不得再写一份「按 feature 取字段」的 switch。
+    /// </summary>
+    /// <param name="tier">玻璃层。</param>
+    /// <param name="feature">形态参数。</param>
+    public float DeclaredValue(GlassTier tier, SurfaceGlassFeature feature)
+        => _layers.TryGetValue(tier, out var layer) ? ValueOf(layer, feature) : 0f;
+
     private static float ValueOf(in SurfaceGlassLayer layer, SurfaceGlassFeature feature) => feature switch
     {
         SurfaceGlassFeature.Blur => layer.BlurSigma,
@@ -239,4 +248,21 @@ public sealed class SurfaceGlassLookTable
         SurfaceGlassFeature.Fresnel => layer.FresnelStrength,
         _ => 0f,
     };
+
+    /// <summary>
+    /// 声明档（**唯一来源**）：声明表里能给出的最高档；未装配声明 ⇒ <c>null</c>（未声明，不是 T4）。
+    /// <para>各载体别再自己抄一遍「取最高已声明档」的循环，否则同一张表会推出两个声明档。</para>
+    /// </summary>
+    public GlassTier? HighestTier
+    {
+        get
+        {
+            for (var i = (int)GlassTier.T4; i >= (int)GlassTier.T0; i--)
+            {
+                if (_layers.ContainsKey((GlassTier)i)) return (GlassTier)i;
+            }
+
+            return null;
+        }
+    }
 }

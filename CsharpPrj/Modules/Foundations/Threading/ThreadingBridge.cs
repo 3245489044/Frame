@@ -123,7 +123,8 @@ namespace Modules.Threading
                 {
                     summary += $"\n  Lane {lane.Key}: queued={lane.Value.Queued} running={lane.Value.Running}" +
                                $" completed={lane.Value.Completed} superseded={lane.Value.Superseded}" +
-                               $" dropped={lane.Value.Dropped} rejected={lane.Value.Rejected}";
+                               $" dropped={lane.Value.Dropped} rejected={lane.Value.Rejected}" +
+                               $" cancelled={lane.Value.Cancelled}";
                 }
             }
 

@@ -118,6 +118,9 @@ public static class SkinAppearanceInstaller
         // 与 ambient/quality 开关解耦：声明不满足即红——不再用 ambient.HasScene 门控（那会让静音档静默合法）。
         var contract = bundle.Contract;
         SkinDiagnostics.RecordContract(contract);
+        // 契约准入进宿主事实：让 WinForms 的选层带上「本载体 backdrop 是 supported / emulated / unsupported」，
+        // 不再默认 Unknown（那会让 Unsupported 也照出玻璃，与契约结论相反）。
+        SurfaceHostFacts.DeclareContract(contract);
         var contractViolations = contract.Violations
             .Select(issue => issue.Code + ":" + issue.Detail)
             .ToArray();
@@ -134,6 +137,34 @@ public static class SkinAppearanceInstaller
                 violations = contractViolations,
             });
         }
+
+        // 安装期裁决汇总（一条事实）：让「这个载体为什么没玻璃」在启动期可读，不必等运行时从帧行反推。
+        // 不复用 SkinAppearance_Install：该模板占位符集封闭，多出的字段不会被打印（静默丢弃），故走独立 id
+        // （未注册时按既有降级路径落 DEBUG 原始载荷，payload 全量可见）。
+        var glassSlots = contract.SlotVerdicts
+            .Where(verdict => verdict.Verdict == SurfaceGlassVerdict.Glass)
+            .Select(verdict => verdict.Slot)
+            .OrderBy(slot => slot, StringComparer.Ordinal)
+            .ToArray();
+        SurfaceCompatLog.Log("SkinAppearance_ContractVerdict", new
+        {
+            profile,
+            carrier = carrierId,
+            channel = contract.Channel,
+            backdropAdmission = contract.BackdropAdmission.ToString(),
+            admitsGlass = contract.AdmitsGlassBackdrop,
+            requires = contract.Requires.ToString(),
+            effectiveRequires = contract.EffectiveRequires.ToString(),
+            unmet = contract.Unmet.ToString(),
+            slots = contract.SlotVerdicts.Count,
+            glassSlots = glassSlots.Length,
+            glassSlotNames = string.Join(",", glassSlots),
+            carrierUnmet = contract.SlotVerdicts.Count(
+                verdict => verdict.Verdict == SurfaceGlassVerdict.CarrierUnmet),
+            degradations = contract.Degradations
+                .Select(issue => issue.Code + ":" + issue.Detail)
+                .ToArray(),
+        });
         var global = SelectGlobal(byKey, SurfaceSlotNames.PanelSurface);
         // 属性通道全局回退：优先声明档的 row_surface（实心 muted 材质），缺失才回落面板槽（零回归）。
         var globalProperty = SurfaceResolver.ResolveProfileSlot(

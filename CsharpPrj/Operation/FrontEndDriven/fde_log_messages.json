@@ -1604,11 +1604,6 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
-    "SkinDecorator_backdrop_snapshot_failed": {
-      "template": "[装饰器] 背景快照失败（本拍降级）— message={message}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
     "SkinDecorator_doublebuffer_unavailable": {
       "template": "[装饰器] 双缓冲不可用（回退默认绘制）— type={type}, reason={reason}",
       "level": "Warning",

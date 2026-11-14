@@ -29,7 +29,7 @@ namespace Share.SurfacePaint.Ambient;
 /// <para>主题唯一：颜色与几何来自 Profile 的 <c>page_gradient_*</c>/<c>ambient_*</c> 令牌，
 /// 浅档为主档、深档为备档，代码端零颜色分支。</para>
 /// <para>性能边界：页面场位图只在「尺寸 / 档位 / 光签名」变化时重建；每帧成本 = 一次位图搬运
-/// （宿主）+ 命中缓存时每卡一次贴图（chrome）。成本计入 <see cref="SurfaceRenderProfile"/> 的
+/// （宿主）+ 命中缓存时每卡一次贴图（chrome）。成本计入 <see cref="SkinRenderProfile"/> 的
 /// <c>decor:*</c> 图元项。</para>
 /// </summary>
 public static class SurfaceAmbientScene
@@ -145,7 +145,7 @@ public static class SurfaceAmbientScene
         source.Intersect(world);
 
         var destination = new Rectangle(source.X - offset.X, source.Y - offset.Y, source.Width, source.Height);
-        var begin = SurfaceRenderProfile.Begin();
+        var begin = SkinRenderProfile.Begin();
         var previous = graphics.CompositingMode;
         var previousInterpolation = graphics.InterpolationMode;
         var previousOffset = graphics.PixelOffsetMode;
@@ -161,7 +161,7 @@ public static class SurfaceAmbientScene
             graphics.CompositingMode = previous;
             graphics.InterpolationMode = previousInterpolation;
             graphics.PixelOffsetMode = previousOffset;
-            SurfaceRenderProfile.RecordLayer("decor:host", begin);
+            SkinRenderProfile.RecordLayer("decor:host", begin);
         }
     }
 
@@ -177,9 +177,9 @@ public static class SurfaceAmbientScene
         // chrome 恒由载体绘制：引擎帧只接管 Base/Dynamic（阶段所有权），此处不得再整帧贴图（否则重复绘制）。
         var chrome = EnsureChrome(hostId, viewport, bounds, material, context);
         if (chrome is null) return;
-        var begin = SurfaceRenderProfile.Begin();
+        var begin = SkinRenderProfile.Begin();
         graphics.DrawImageUnscaled(chrome.Image, bounds.X, bounds.Y);
-        SurfaceRenderProfile.RecordLayer("decor:chrome", begin);
+        SkinRenderProfile.RecordLayer("decor:chrome", begin);
     }
 
     private static SceneSnapshot? EnsureScene(
@@ -204,7 +204,7 @@ public static class SurfaceAmbientScene
                 return existing;
             }
 
-            var begin = SurfaceRenderProfile.Begin();
+            var begin = SkinRenderProfile.Begin();
             // 页面场是全不透明像素：PArgb 让宿主贴图走 SourceCopy 快路径（与目标位图同格式，免逐像素转换）。
             var image = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var graphics = Graphics.FromImage(image))
@@ -217,7 +217,7 @@ public static class SurfaceAmbientScene
             // 原因见 PaintRibbons 注释；另外 LockBits 要求位图上没有存活的 Graphics，故放在 using 之后。
             PaintRibbons(image, size.Width, size.Height, dpi / 96f, state);
 
-            SurfaceRenderProfile.RecordLayer("decor:scene", begin);
+            SkinRenderProfile.RecordLayer("decor:scene", begin);
             SceneBuildCount++;
 
             DisposeScene();

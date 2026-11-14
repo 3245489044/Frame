@@ -2,11 +2,16 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using Share.SurfacePaint.Geometry;
 using Share.SurfaceVolume;
+using Share.SurfaceVolume.Assembly;
+using Share.SurfaceVolume.Eval;
+using Share.SurfaceVolume.Model;
 
 namespace Share.SurfacePaint.Hosting;
 
@@ -183,19 +188,23 @@ public readonly record struct SurfaceComposedCard(
 /// 整窗合成器（**窗口像素唯一生产点**）：页场一次、每卡面一次、外阴影带一次，按深度序落一张位图。
 /// <para>顺序真源 = <see cref="SurfaceFrameSnapshot.OrderedKeys"/>（由 Composer 输出），
 /// 本类不自算排序、不读载体 z-order。</para>
+/// <para><b>渲染目标归属</b>：目标位图归**窗口**（由调用方的窗口账本持有），本类不持有任何进程级缓冲、
+/// 不按尺寸分桶、不做跨窗口复用。判据：同一尺寸的两个窗口各调一次 <see cref="Rent"/> 必得两个不同实例——
+/// 因为这里只做「新建」，没有任何能被两个窗口同时取到的存储。</para>
 /// </summary>
 public static class SurfaceWindowComposition
 {
-    private static readonly object Gate = new();
-    private static readonly Dictionary<(int Width, int Height), Bitmap> Targets = new();
-
-    private static long _composes;
     private static long _facesDrawn;
     private static long _cardsSkipped;
     private static long _poolMisses;
 
-    /// <summary>整窗合成次数（判据：每次上屏恰一次合成）。</summary>
-    public static long ComposeCount => System.Threading.Interlocked.Read(ref _composes);
+    /// <summary>
+    /// 整窗合成次数（**投影**，不是第二本账）：唯一写者是 <see cref="SurfaceFrameComposer.ComposeCalls"/>
+    /// （进程级「完整合成发起次数」，等价跳过不计）。
+    /// <para>投影前本处自增一次（第 4 本「本次是否新合成」账），与健康快照的 <c>composedFrames</c> 差在 skip 拍数；
+    /// 同作用域（两侧都是 <c>static</c> 进程级计数）才能投影，per-window 的呈现计数仍归窗口账本。</para>
+    /// </summary>
+    public static long ComposeCount => SurfaceFrameComposer.ComposeCalls;
 
     /// <summary>累计落笔的卡面数（判据：不随控件重绘次数增长）。</summary>
     public static long FacesDrawn => System.Threading.Interlocked.Read(ref _facesDrawn);
@@ -203,15 +212,15 @@ public static class SurfaceWindowComposition
     /// <summary>因面缺失/尺寸不匹配跳过的卡数（不伪造像素）。</summary>
     public static long CardsSkipped => System.Threading.Interlocked.Read(ref _cardsSkipped);
 
-    /// <summary>目标缓冲未命中池的次数（稳态应为 0）。</summary>
+    /// <summary>目标位图分配次数（每次 <see cref="Rent"/> 恰 +1；不再有「池未命中」这一层语义）。</summary>
     public static long PoolMisses => System.Threading.Interlocked.Read(ref _poolMisses);
 
     /// <summary>
-    /// 把一帧合成到整窗目标（复用池化缓冲）：页底 → 页场 → 深度序卡面，各落一次。
+    /// 把一帧合成到整窗目标（目标由调用方持有）：页底 → 页场 → 深度序卡面，各落一次。
     /// </summary>
     /// <param name="snapshot">窗口帧快照。</param>
     /// <param name="cards">载体侧合成输入（键与快照一致；可缺 = 该卡跳过）。</param>
-    /// <param name="target">整窗目标（由 <see cref="Rent"/> 取得，绘制后归还 <see cref="Return"/>）。</param>
+    /// <param name="target">整窗目标（由 <see cref="Rent"/> 取得、归该窗口持有，释放走 <see cref="Return"/>）。</param>
     /// <param name="pageBase">页面底色（载体解析的不透明值，与 legacy 窗体底色同源）。
     /// 页场是**叠加层**（后端以透明初值开始画）；未覆盖处必须由底色承接，否则透明像素经
     /// <c>DrawImage</c> 上屏时 alpha 被丢弃、RGB=0 呈现为纯黑。</param>
@@ -223,8 +232,6 @@ public static class SurfaceWindowComposition
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(cards);
         ArgumentNullException.ThrowIfNull(target);
-
-        System.Threading.Interlocked.Increment(ref _composes);
 
         using var graphics = Graphics.FromImage(target);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -309,37 +316,537 @@ public static class SurfaceWindowComposition
         }
     }
 
-    /// <summary>取得整窗目标（按尺寸分桶复用；稳态零分配）。</summary>
+    /// <summary>
+    /// 取得**本窗口专属**的整窗目标（每次调用都是新实例，不共享）。
+    /// <para>归属规则：调用方（窗口账本）持有所有权，尺寸变化或窗口释放时走 <see cref="Return"/>；
+    /// 本方法既无池也无尺寸桶，因此「两个同尺寸窗口拿到同一实例」在结构上不可能发生。</para>
+    /// </summary>
     /// <param name="size">整窗客户区像素尺寸。</param>
     public static Bitmap Rent(Size size)
     {
         if (size.Width <= 0 || size.Height <= 0) size = new Size(1, 1);
-        lock (Gate)
-        {
-            if (Targets.TryGetValue((size.Width, size.Height), out var cached)) return cached;
-
-            System.Threading.Interlocked.Increment(ref _poolMisses);
-            var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
-            Targets[(size.Width, size.Height)] = bitmap;
-            return bitmap;
-        }
+        System.Threading.Interlocked.Increment(ref _poolMisses);
+        return new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
     }
 
-    /// <summary>归还目标（池化缓冲不在此释放；生命周期跟随进程，尺寸桶有界）。</summary>
-    /// <param name="bitmap">由 <see cref="Rent"/> 取得的缓冲。</param>
+    /// <summary>释放目标（所有权交还：由持有该目标的窗口调用，释放后不得再上屏）。</summary>
+    /// <param name="bitmap">由 <see cref="Rent"/> 取得且仍由调用方持有的缓冲。</param>
     public static void Return(Bitmap? bitmap)
     {
-        // 复用模型：缓冲区常驻池，归还为语义占位（禁止调用方 Dispose 池内缓冲）。
-        _ = bitmap;
+        bitmap?.Dispose();
     }
 
-    /// <summary>清空池（卸载/测试）。</summary>
+    /// <summary>复位落笔计数（卸载/测试）。目标已按窗口归属，本类不再持有可清空的缓冲；
+    /// <see cref="ComposeCount"/> 是投影，随唯一账本（无复位入口）走，本方法不参与。</summary>
     public static void Clear()
     {
-        lock (Gate)
+        System.Threading.Interlocked.Exchange(ref _facesDrawn, 0);
+        System.Threading.Interlocked.Exchange(ref _cardsSkipped, 0);
+        System.Threading.Interlocked.Exchange(ref _poolMisses, 0);
+    }
+}
+
+/// <summary>
+/// 整屏求值作业（**跨线程唯一输入物**，归属显式）：由**消费线程**（UI）创建并交付，
+/// 此后只由**求值线程**读取，生产结束由提交方 <see cref="Dispose"/>。
+/// <para>为什么必须带副本：已烘整窗图与页场都会被载体复用/释放（同代复用、帧代次回收），
+/// 求值线程直接读它们就是「快照释放后再用」。副本是唯一的跨线程像素输入。</para>
+/// <para>本类型只持有一段窗口标识字符串，不持 <c>Form</c>/<c>Control</c>：后台线程不得触碰控件。</para>
+/// <para>本类型不设执行截止（见调用方票据）：求值一旦开始就必须把结果交付出去，
+/// 超界只体现为 <see cref="SurfaceEvalProduct.ElapsedMs"/> 这条事实，不体现为丢弃。</para>
+/// </summary>
+public sealed class SurfaceEvalJob : IDisposable
+{
+    private readonly Bitmap? _pageFieldCopy;
+    private readonly ISurfaceEvalBackdrop? _backdrop;
+    private bool _disposed;
+
+    /// <summary>构造一份求值作业（位图副本与背景口的生命期随本对象）。</summary>
+    /// <param name="windowId">窗口标识（已由 UI 线程解析成字符串）。</param>
+    /// <param name="contentGeneration">体积**内容代次**（不是快照逐帧代次）。</param>
+    /// <param name="tier">本代档位（<see cref="SurfaceEvalDepthTier.BakedFaces"/> ⇒ 只做 D≤1 上限校验）。</param>
+    /// <param name="table">该代次体积表。</param>
+    /// <param name="parameters">该代次光学参数。</param>
+    /// <param name="grid">视口 tile 网格（已与客户区尺寸校验一致）。</param>
+    /// <param name="bakedCopy">已烘整窗图的**私有副本**（D≥2 才需要）。</param>
+    /// <param name="pageFieldCopy">页场底图的**私有副本**（无页场为 null）。</param>
+    /// <param name="backdrop">背景采样口（由页场副本构造；无页场为 null）。</param>
+    /// <param name="compositor">求值端口（D≥2 才需要）。</param>
+    /// <param name="protectedRegions">继承面保护矩形（已从借用的 span 复制为独立数组）。</param>
+    public SurfaceEvalJob(
+        string windowId,
+        long contentGeneration,
+        SurfaceEvalDepthTier tier,
+        SurfaceVolumeTable table,
+        in SurfaceEvalParameters parameters,
+        in SurfaceEvalTileGrid grid,
+        Bitmap? bakedCopy,
+        Bitmap? pageFieldCopy,
+        ISurfaceEvalBackdrop? backdrop,
+        ISurfaceVolumeCompositor? compositor,
+        SurfaceVolumeProtectedRegion[] protectedRegions)
+    {
+        ArgumentNullException.ThrowIfNull(windowId);
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(protectedRegions);
+
+        WindowId = windowId;
+        ContentGeneration = contentGeneration;
+        Tier = tier;
+        Table = table;
+        Parameters = parameters;
+        Grid = grid;
+        BakedCopy = bakedCopy;
+        _pageFieldCopy = pageFieldCopy;
+        _backdrop = backdrop;
+        Compositor = compositor;
+        ProtectedRegions = protectedRegions;
+    }
+
+    /// <summary>窗口标识（日志与事实用；不是控件引用）。</summary>
+    public string WindowId { get; }
+
+    /// <summary>体积内容代次。</summary>
+    public long ContentGeneration { get; }
+
+    /// <summary>本代档位。</summary>
+    public SurfaceEvalDepthTier Tier { get; }
+
+    /// <summary>该代次体积表。</summary>
+    public SurfaceVolumeTable Table { get; }
+
+    /// <summary>该代次光学参数。</summary>
+    public SurfaceEvalParameters Parameters { get; }
+
+    /// <summary>视口 tile 网格。</summary>
+    public SurfaceEvalTileGrid Grid { get; }
+
+    /// <summary>已烘整窗图私有副本（D=1 档为 null）。</summary>
+    public Bitmap? BakedCopy { get; }
+
+    /// <summary>求值端口（D=1 档为 null）。</summary>
+    public ISurfaceVolumeCompositor? Compositor { get; }
+
+    /// <summary>继承面保护矩形（独立数组，不再借用发布方的 span）。</summary>
+    public SurfaceVolumeProtectedRegion[] ProtectedRegions { get; }
+
+    /// <summary>背景采样口（页场私有副本之上；来源恒为 <see cref="SurfaceEvalBackdropSource.PageFieldOnly"/>）。</summary>
+    public ISurfaceEvalBackdrop? Backdrop => _backdrop;
+
+    /// <summary>页场是否真实存在（false ⇒ 背景退到页底纯色，确定性降级）。</summary>
+    public bool HasPageField => _pageFieldCopy is { Width: > 0, Height: > 0 };
+
+    /// <summary>释放作业持有的全部像素副本与背景口。</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        (_backdrop as IDisposable)?.Dispose();
+        BakedCopy?.Dispose();
+        _pageFieldCopy?.Dispose();
+    }
+}
+
+/// <summary>
+/// 一次整屏求值的产物（**跨线程唯一交付物**）：由求值线程产出、由消费线程一次性接收。
+/// <para>像素所有权是显式的：<see cref="TakeOverlay"/> 取出后本对象不再负责释放；
+/// 未取出则 <see cref="Dispose"/> 释放。<see cref="Produced"/> 为 false 表示本代无叠加层
+/// （已烘面即最终像素：D≤1、或失败、或档位越界）。</para>
+/// </summary>
+public sealed class SurfaceEvalProduct : IDisposable
+{
+    private Bitmap? _overlay;
+
+    private SurfaceEvalProduct(
+        SurfaceEvalJob job,
+        Bitmap? overlay,
+        SurfaceEvalFrameLedger ledger,
+        double elapsedMs,
+        string? failureDetail,
+        string? blockedCode,
+        string? blockedDetail)
+    {
+        WindowId = job.WindowId;
+        ContentGeneration = job.ContentGeneration;
+        Tier = job.Tier;
+        HasPageField = job.HasPageField;
+        Ledger = ledger;
+        ElapsedMs = elapsedMs;
+        FailureDetail = failureDetail;
+        BlockedCode = blockedCode;
+        BlockedDetail = blockedDetail;
+        _overlay = overlay;
+    }
+
+    /// <summary>窗口标识。</summary>
+    public string WindowId { get; }
+
+    /// <summary>产物对应的体积内容代次（消费侧据此判过期）。</summary>
+    public long ContentGeneration { get; }
+
+    /// <summary>产出档位。</summary>
+    public SurfaceEvalDepthTier Tier { get; }
+
+    /// <summary>背景是否来自真实页场（false ⇒ 页底纯色降级）。</summary>
+    public bool HasPageField { get; }
+
+    /// <summary>本次求值账（未产出时为 default）。</summary>
+    public SurfaceEvalFrameLedger Ledger { get; }
+
+    /// <summary>生产耗时（毫秒，含本线程全部求值时间）。</summary>
+    public double ElapsedMs { get; }
+
+    /// <summary>生产失败原因（非 null ⇒ 无叠加层，保留已烘面）。</summary>
+    public string? FailureDetail { get; }
+
+    /// <summary>档位/几何判定拒绝码（非 null ⇒ 无叠加层；由消费侧发事实）。</summary>
+    public string? BlockedCode { get; }
+
+    /// <summary>拒绝说明。</summary>
+    public string? BlockedDetail { get; }
+
+    /// <summary>是否产出了叠加层。</summary>
+    public bool Produced => _overlay is not null;
+
+    /// <summary>取出叠加层所有权（之后由调用方释放）。</summary>
+    public Bitmap? TakeOverlay()
+    {
+        var overlay = _overlay;
+        _overlay = null;
+        return overlay;
+    }
+
+    /// <summary>释放尚未取出的叠加层。</summary>
+    public void Dispose()
+    {
+        _overlay?.Dispose();
+        _overlay = null;
+    }
+
+    internal static SurfaceEvalProduct WithOverlay(
+        SurfaceEvalJob job, Bitmap overlay, in SurfaceEvalFrameLedger ledger, double elapsedMs)
+        => new(job, overlay, ledger, elapsedMs, null, null, null);
+
+    internal static SurfaceEvalProduct NoOutput(SurfaceEvalJob job, double elapsedMs)
+        => new(job, null, default, elapsedMs, null, null, null);
+
+    internal static SurfaceEvalProduct Blocked(
+        SurfaceEvalJob job, string code, string detail, double elapsedMs)
+        => new(job, null, default, elapsedMs, null, code, detail);
+
+    internal static SurfaceEvalProduct Failed(SurfaceEvalJob job, string detail, double elapsedMs)
+        => new(job, null, default, elapsedMs, detail, null, null);
+}
+
+/// <summary>
+/// 整屏求值的**生产体**（纯计算：不碰 UI、不碰车道、不读写窗口账本）。
+/// <para>线程归属：只在**求值线程**执行（唯一的执行归属；没有车道就没有求值，不存在 UI 执行出口）；
+/// 同一作业只执行一次，因此本类的全部可变态（编排器清单、临时缓冲）都是作业局部，不需要任何锁。</para>
+/// <para>异常口径：生产体不向车道抛。任何异常收敛为带 <see cref="SurfaceEvalProduct.FailureDetail"/>
+/// 的产物 —— 调用方据此保留已烘面并发一条降级事实，而不是让整帧上屏一起丢掉。</para>
+/// </summary>
+public static class SurfaceEvalProducer
+{
+    /// <summary>生产一份求值产物。</summary>
+    /// <param name="job">求值作业（调用方持有，生产结束后由其释放）。</param>
+    public static SurfaceEvalProduct Produce(SurfaceEvalJob job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        var started = Stopwatch.GetTimestamp();
+
+        if (job.Tier == SurfaceEvalDepthTier.BakedFaces) return ProducePlanCheck(job, started);
+
+        if (job.BakedCopy is not { } baked) return SurfaceEvalProduct.Failed(job, "eval-input-missing:baked", ElapsedMs(started));
+        if (job.Compositor is not { } compositor) return SurfaceEvalProduct.Failed(job, "eval-port-missing:compositor", ElapsedMs(started));
+
+        Bitmap? overlay = null;
+        try
         {
-            foreach (var bitmap in Targets.Values) bitmap.Dispose();
-            Targets.Clear();
+            overlay = new Bitmap(job.Grid.PixelWidth, job.Grid.PixelHeight, PixelFormat.Format32bppPArgb);
+            using (var clear = Graphics.FromImage(overlay))
+            {
+                clear.CompositingMode = CompositingMode.SourceCopy;
+                clear.Clear(Color.Transparent);
+            }
+
+            using var graphics = Graphics.FromImage(overlay);
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            using var surface = new BakedEvalSurface(graphics, baked, job.Grid);
+
+            // 编排器按作业新建：它持有可变清单（规划行、保留位图），共享即跨线程共享。
+            var evaluator = new SurfaceVolumeScreenEvaluator(compositor);
+            var ledger = evaluator.Evaluate(
+                job.Grid, job.Table, surface, job.Backdrop, job.Parameters, job.ProtectedRegions, job.Tier);
+
+            return SurfaceEvalProduct.WithOverlay(job, overlay, ledger, ElapsedMs(started));
         }
+        catch (Exception ex)
+        {
+            overlay?.Dispose();
+            return SurfaceEvalProduct.Failed(job, ex.GetType().Name + ":" + ex.Message, ElapsedMs(started));
+        }
+    }
+
+    /// <summary>
+    /// D≤1 档：不求值，只做上限校验（清单出现 D≥2 tile 即「档位说不能算、几何说必须算」）。
+    /// <para>规划是 tile×体积 的开销，所以它也必须离开 UI 线程。</para>
+    /// </summary>
+    private static SurfaceEvalProduct ProducePlanCheck(SurfaceEvalJob job, long started)
+    {
+        try
+        {
+            var plan = new List<SurfaceEvalTilePlan>();
+            SurfaceVolumeEvalPlanner.Build(job.Grid, job.Table, plan);
+            for (var i = 0; i < plan.Count; i++)
+            {
+                var entry = plan[i];
+                if (entry.Tier != SurfaceEvalDepthTier.Composite) continue;
+
+                return SurfaceEvalProduct.Blocked(
+                    job,
+                    "surface-eval-tier-overflow",
+                    $"档位上限定为 D≤1，但 tile {entry.TileIndex}（{entry.Reason}，深度上界 {entry.DepthUpperBound}）必须走 D≥2",
+                    ElapsedMs(started));
+            }
+
+            return SurfaceEvalProduct.NoOutput(job, ElapsedMs(started));
+        }
+        catch (Exception ex)
+        {
+            return SurfaceEvalProduct.Failed(job, ex.GetType().Name + ":" + ex.Message, ElapsedMs(started));
+        }
+    }
+
+    private static double ElapsedMs(long started)
+        => Math.Round((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency, 2);
+}
+
+/// <summary>
+/// 已烘面落笔面：把整屏求值编排的落笔口接到**求值叠加层**上。
+/// <para>叠加层独立于已烘整窗图：同代求值只算一次，之后每帧把叠加层直接压在已烘图上，
+/// 不会因为「重算已烘图」而让 D≥2 的玻璃像素消失。</para>
+/// <para>D≤1 是零写（<see cref="KeepComposed"/>）：已烘图已含页场与卡面。</para>
+/// <para>D≥2 只接受已编码 <see cref="SurfaceEvalPixelFormat.SrgbRgba8"/>：线性 f32 的色彩空间编码
+/// 属求值端口（<c>PenetrationContract</c> 的唯一解码口径），载体侧不再写第二份。</para>
+/// <para>缝测量与落笔读的是两块内存：贴边内侧取自 <paramref name="result"/>，相邻已烘像素取自
+/// <c>_baked</c>（作业私有副本，不再是窗口目标）。</para>
+/// <para>线程归属：实例只在生产体内创建与使用，绑定单一线程；<c>_baked</c> 的所有权属于
+/// <see cref="SurfaceEvalJob"/>，本类只读不释放。</para>
+/// </summary>
+internal sealed class BakedEvalSurface : ISurfaceEvalSurface, IDisposable
+{
+    private readonly Graphics _graphics;
+    private readonly Bitmap _baked;
+    private readonly SurfaceEvalTileGrid _grid;
+    private Bitmap? _scratch;
+    private byte[]? _row;
+
+    internal BakedEvalSurface(Graphics graphics, Bitmap baked, in SurfaceEvalTileGrid grid)
+    {
+        _graphics = graphics;
+        _baked = baked;
+        _grid = grid;
+    }
+
+    /// <summary>本 tile 保留已烘像素（零写；调用只为账本与诊断）。</summary>
+    /// <param name="tileIndex">tile 下标（行主序）。</param>
+    public void KeepComposed(int tileIndex)
+    {
+        // 保留已烘像素：本图已是页场 + 深度序卡面，任何重搬都会抹掉已烘内容。
+    }
+
+    public void BlitComposed(
+        int tileIndex, SurfaceEvalPixelRect pixelBounds, in SurfaceEvalTileResult result)
+    {
+        if (result.Status != SurfaceEvalTileStatus.Composed)
+        {
+            throw new InvalidOperationException(
+                $"BakedEvalSurface:BlitComposed 收到非 Composed 结果（{result.Status}）");
+        }
+
+        if (result.Format != SurfaceEvalPixelFormat.SrgbRgba8)
+        {
+            throw new NotSupportedException(
+                "surface-eval:format-unsupported:" + result.Format + "（载体只接受 SrgbRgba8）");
+        }
+
+        if (result.Width != pixelBounds.Width || result.Height != pixelBounds.Height)
+        {
+            throw new InvalidOperationException(
+                $"surface-eval:size-mismatch:{result.Width}×{result.Height} vs {pixelBounds.Width}×{pixelBounds.Height}");
+        }
+
+        var width = Math.Max(result.Width, _scratch?.Width ?? 0);
+        var height = Math.Max(result.Height, _scratch?.Height ?? 0);
+        if (_scratch is null || _scratch.Width < result.Width || _scratch.Height < result.Height)
+        {
+            _scratch?.Dispose();
+            _scratch = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+        }
+
+        var rowBytes = result.Width * 4;
+        if (_row is null || _row.Length < rowBytes) _row = new byte[rowBytes];
+        var row = _row;
+        var pixels = result.Pixels;
+        var data = _scratch.LockBits(
+            new Rectangle(0, 0, result.Width, result.Height),
+            ImageLockMode.WriteOnly,
+            PixelFormat.Format32bppPArgb);
+        try
+        {
+            for (var y = 0; y < result.Height; y++)
+            {
+                // SrgbRgba8（R,G,B,A）→ GDI+ 32bpp 内存序（B,G,R,A）：只换通道序，不做色彩空间转换。
+                var sourceRow = pixels.Span.Slice(y * result.StrideBytes, rowBytes);
+                for (var x = 0; x < result.Width; x++)
+                {
+                    var o = x * 4;
+                    row[o] = sourceRow[o + 2];
+                    row[o + 1] = sourceRow[o + 1];
+                    row[o + 2] = sourceRow[o];
+                    row[o + 3] = sourceRow[o + 3];
+                }
+
+                Marshal.Copy(row, 0, data.Scan0 + (y * data.Stride), rowBytes);
+            }
+        }
+        finally
+        {
+            _scratch.UnlockBits(data);
+        }
+
+        _graphics.DrawImage(
+            _scratch,
+            new Rectangle(pixelBounds.X, pixelBounds.Y, result.Width, result.Height),
+            new Rectangle(0, 0, result.Width, result.Height),
+            GraphicsUnit.Pixel);
+    }
+
+    /// <summary>
+    /// 缝测量：本 tile **内侧贴边**的一列/行（取自刚写出的 <paramref name="result"/>）对**相邻已烘区贴边**的一列/行
+    /// （取自已烘整窗图，位于本 tile 之外的紧邻像素）。
+    /// <para>返回该边全部像素、R/G/B（α 非全 255 时含 α）的最大级差 0..255。α 两侧都为 255 时不参与。</para>
+    /// <para>任一前提不成立（格式不支持 / 非 Composed / 方位无边 / tile 越界 / 邻带越出位图）⇒ -1：
+    /// 「没测」与「测了没有缝（0）」是两个事实，禁压平。</para>
+    /// </summary>
+    /// <param name="tileIndex">求值 tile 下标（行主序）。</param>
+    /// <param name="result">该 tile 的已合成结果（读取其贴边像素）。</param>
+    /// <param name="direction">须测量的边（相对本 tile）。</param>
+    public int MeasureBoundaryDelta(
+        int tileIndex, in SurfaceEvalTileResult result, SurfaceEvalSeamDirection direction)
+    {
+        if (direction == SurfaceEvalSeamDirection.None) return -1;
+        if (result.Status != SurfaceEvalTileStatus.Composed) return -1;
+        if (result.Format != SurfaceEvalPixelFormat.SrgbRgba8) return -1;
+        if ((uint)tileIndex >= (uint)_grid.TileCount) return -1;
+
+        var bounds = _grid.PixelBoundsOf(tileIndex);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return -1;
+        if (result.Width != bounds.Width || result.Height != bounds.Height) return -1;
+
+        var column = tileIndex % _grid.TilesX;
+        var row = tileIndex / _grid.TilesX;
+        switch (direction)
+        {
+            case SurfaceEvalSeamDirection.Left when column == 0: return -1;
+            case SurfaceEvalSeamDirection.Right when column + 1 >= _grid.TilesX: return -1;
+            case SurfaceEvalSeamDirection.Top when row == 0: return -1;
+            case SurfaceEvalSeamDirection.Bottom when row + 1 >= _grid.TilesY: return -1;
+        }
+
+        // 已烘侧取样带 = 本 tile 之外、紧邻的一列/行（不跨 tile、不越界）。
+        int bandX, bandY, bandW, bandH;
+        switch (direction)
+        {
+            case SurfaceEvalSeamDirection.Left:
+                bandX = bounds.X - 1;
+                bandY = bounds.Y;
+                bandW = 1;
+                bandH = bounds.Height;
+                break;
+            case SurfaceEvalSeamDirection.Right:
+                bandX = bounds.X + bounds.Width;
+                bandY = bounds.Y;
+                bandW = 1;
+                bandH = bounds.Height;
+                break;
+            case SurfaceEvalSeamDirection.Top:
+                bandX = bounds.X;
+                bandY = bounds.Y - 1;
+                bandW = bounds.Width;
+                bandH = 1;
+                break;
+            default:
+                bandX = bounds.X;
+                bandY = bounds.Y + bounds.Height;
+                bandW = bounds.Width;
+                bandH = 1;
+                break;
+        }
+
+        if (bandX < 0 || bandY < 0 || bandX + bandW > _baked.Width || bandY + bandH > _baked.Height)
+        {
+            return -1;
+        }
+
+        // 落笔与读取必须同一块内存：先把 GDI+ 已提交的绘制刷到目标位图再读。
+        _graphics.Flush(FlushIntention.Sync);
+
+        var vertical = direction is SurfaceEvalSeamDirection.Left or SurfaceEvalSeamDirection.Right;
+        var length = vertical ? bounds.Height : bounds.Width;
+        var pixels = result.Pixels;
+        var stride = result.StrideBytes;
+        var data = _baked.LockBits(
+            new Rectangle(bandX, bandY, bandW, bandH),
+            ImageLockMode.ReadOnly,
+            PixelFormat.Format32bppPArgb);
+        try
+        {
+            var max = 0;
+            for (var i = 0; i < length; i++)
+            {
+                // tile 内侧贴边像素（sRGB8 直序 R,G,B,A）。
+                var tileOffset = direction switch
+                {
+                    SurfaceEvalSeamDirection.Left => i * stride,
+                    SurfaceEvalSeamDirection.Right => (i * stride) + ((bounds.Width - 1) * 4),
+                    SurfaceEvalSeamDirection.Top => i * 4,
+                    _ => ((bounds.Height - 1) * stride) + (i * 4),
+                };
+
+                // 已烘邻边像素（GDI+ 32bpp 内存序 B,G,R,A）。
+                var bakedPixel = vertical
+                    ? data.Scan0 + (i * data.Stride)
+                    : data.Scan0 + (i * 4);
+
+                var b = Marshal.ReadByte(bakedPixel, 0);
+                var g = Marshal.ReadByte(bakedPixel, 1);
+                var r = Marshal.ReadByte(bakedPixel, 2);
+                var a = Marshal.ReadByte(bakedPixel, 3);
+
+                var src = pixels.Span.Slice(tileOffset, 4);
+                max = Math.Max(max, Math.Abs(src[0] - r));
+                max = Math.Max(max, Math.Abs(src[1] - g));
+                max = Math.Max(max, Math.Abs(src[2] - b));
+
+                // α：两侧都 255 时跳过（不透明区的 α 没有缝可言）。
+                if (a != 255 || src[3] != 255) max = Math.Max(max, Math.Abs(src[3] - a));
+
+                if (max >= 255) break;
+            }
+
+            return max;
+        }
+        finally
+        {
+            _baked.UnlockBits(data);
+        }
+    }
+
+    public void Dispose()
+    {
+        // 只释放自建的临时缓冲；已烘副本归作业（Job）持有，禁止在此 Dispose。
+        _scratch?.Dispose();
+        _scratch = null;
     }
 }

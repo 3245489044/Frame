@@ -7,6 +7,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
@@ -190,7 +191,17 @@ public static partial class SkinDecorator
                 // 子控件是独立 HWND，窗体的贴图压不到它们之上——不走这一步，接管后这些区域会停在旧像素（或纯黑）。
                 // 合成图缺失/停滞时返回 false 并回报状态机，本拍立即回退自绘（不存在「谁都不画」的真空）。
                 if (state.PaintFree && SurfacePresentHost.TryPaintComposed(target, e.Graphics)) return;
-                if (state.PaintFree) return;
+                if (state.PaintFree)
+                {
+                    // 真正回退自绘，而不是「return 不落笔」：旧实现在此直接 return，控件停在旧像素或纯黑，
+                    // 与上一行注释承诺相反，属失败路径黑洞。回退只作用于本拍，不切模型——
+                    // composed/self-draw 的迁移仍由 SurfaceRefreshHost 状态机裁决（避免逐帧模型翻转）。
+                    ReportComposedPaintFallback(target);
+                    // 不落空：先铺控件底色作为确定的下界，再由绘制通道覆盖（通道异常/采集重入时仍有非空像素）。
+                    e.Graphics.Clear(target.BackColor);
+                    PaintControl(target, state, e);
+                    return;
+                }
                 PaintControl(target, state, e);
             };
             control.Paint += state.Handler;
@@ -221,6 +232,26 @@ public static partial class SkinDecorator
         control.Invalidate();
     }
 
+    /// <summary>
+    /// 合成落笔失败的回退事实（每个「窗口 + 控件」5s 一条）：回退本身必须可观测，
+    /// 否则「合成失败 ⇒ 本拍回退自绘」与「合成成功」在日志上无法区分（窗口内重复由闸聚合，不另存计数）。
+    /// 通道沿用既有判据事实（<see cref="JudgmentHub"/>），不新增日志模板。
+    /// </summary>
+    private static void ReportComposedPaintFallback(Control control)
+    {
+        var form = control.FindForm();
+        var key = $"fde:SkinDecorator_composed_paint_fallback|{form?.Name}|{control.Name}";
+        if (!LogEmissionGate.ShouldEmit(key, 5000))
+            return;
+
+        JudgmentHub.Publish(JudgmentFact.Fail(
+            "surface",
+            "present-composed",
+            "surface-present-composed-paint-fallback",
+            $"PaintFree 控件无法从整窗合成图落笔（合成缺失/区域越界/坐标异常），本拍回退自绘 — "
+            + $"control={DiagnosticLabel.Or(control.Name, DiagnosticLabel.Unnamed)}, form={form?.Name ?? "<null>"}, "
+            + $"suppressed={LogEmissionGate.ConsumeSuppressed(key)}"));
+    }
 
     /// <summary>关闭 owner-draw 并卸除全部已挂绘制（开关关闭 ⇒ 回到纯属性着色，零残留）。</summary>
     public static void Disable()

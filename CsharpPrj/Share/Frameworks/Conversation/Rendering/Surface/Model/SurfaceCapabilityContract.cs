@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Modules.CapabilityResolution;
+using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -22,7 +23,7 @@ public enum SurfaceGlassVerdict
     /// <summary>层栈有 <c>backdrop</c> 但 <c>decor</c> 没写：被消费的能力未声明（红）。</summary>
     Undeclared = 3,
 
-    /// <summary>声明与实现齐备，但该载体在声明通道上做不到真 backdrop（emulated/unsupported）⇒ 本槽在该载体上不是玻璃。</summary>
+    /// <summary>声明与实现齐备，但该载体/该结构槽做不到真 backdrop（不兑现，或槽不承接）⇒ 本槽在该载体上不是玻璃。</summary>
     CarrierUnmet = 4,
 }
 
@@ -54,8 +55,8 @@ public sealed record SurfaceStructuralSlot(string Slot, SurfaceDecoration Capaci
 ///    且该槽材质显式声明了该位；<c>ring</c> 还要求层栈里真有 <c>specular(mode=spectral)</c> 层。
 /// ② 被消费的能力必须真的被声明——材质层栈含 spectral 层却没写 <c>ring</c>，即违例。
 /// ③ **载体必须真能兑现**——<c>requires</c> 的每一位要按「载体 × 通道 × 图元」查 caps；
-///    做不到 ⇒ <c>contract-carrier-unmet</c> 并进入 <see cref="Unmet"/>（<see cref="EffectiveRequires"/> 降档）；
-///    只是近似（emulated 且该位允许）⇒ 记 <see cref="Degradations"/>，不判违例。
+///    判据只有一条（<see cref="SurfaceGlassAdmissionRules.AdmitsGlass"/>）：<c>supported</c>/<c>emulated</c> 兑现（后者记降级），
+///    其余 ⇒ <c>contract-carrier-unmet</c> 并进入 <see cref="Unmet"/>（<see cref="EffectiveRequires"/> 降档）。
 /// </para>
 /// <para>
 /// 另：结构槽材质必须显式写 <c>decor</c>（<c>decor=""</c> 合法 = 本面不承接装饰；根本不写 ⇒ 红）。
@@ -72,6 +73,7 @@ public sealed class SurfaceCapabilityContract
         SurfaceDecoration.None,
         string.Empty,
         string.Empty,
+        SurfaceBackdropAdmission.Unknown,
         Array.Empty<SurfaceStructuralSlot>(),
         Array.Empty<SurfaceIssue>(),
         Array.Empty<SurfaceIssue>(),
@@ -83,6 +85,7 @@ public sealed class SurfaceCapabilityContract
         SurfaceDecoration unmet,
         string carrier,
         string channel,
+        SurfaceBackdropAdmission backdropAdmission,
         IReadOnlyList<SurfaceStructuralSlot> slots,
         IReadOnlyList<SurfaceIssue> violations,
         IReadOnlyList<SurfaceIssue> degradations,
@@ -93,6 +96,7 @@ public sealed class SurfaceCapabilityContract
         Unmet = unmet;
         Carrier = carrier;
         Channel = channel;
+        BackdropAdmission = backdropAdmission;
         Slots = slots;
         Violations = violations;
         Degradations = degradations;
@@ -125,6 +129,32 @@ public sealed class SurfaceCapabilityContract
 
     /// <summary>逐槽玻璃判定（「哪些区域可以是玻璃」的唯一判定表）。</summary>
     public IReadOnlyList<SurfaceSlotVerdict> SlotVerdicts { get; }
+
+    /// <summary>
+    /// 本载体在本通道上对 <c>backdrop</c> 的兑现等级（**唯一判据结果**：能力三态→准入等级的映射只在本类做一次）。
+    /// <para>下游（选层 / 合成 / 主题运行期）读本值，禁止再自行解释 <c>emulated</c>。</para>
+    /// </summary>
+    public SurfaceBackdropAdmission BackdropAdmission { get; }
+
+    /// <summary>本载体在本通道上是否算「能出玻璃」（<see cref="SurfaceGlassAdmissionRules.Admits"/> 的读取面）。</summary>
+    public bool AdmitsGlassBackdrop => BackdropAdmission.Admits();
+
+    /// <summary>
+    /// 能力三态 → 玻璃准入等级（**唯一映射点**）。
+    /// <para>未声明载体/通道（<paramref name="known"/> = false）⇒ <see cref="SurfaceBackdropAdmission.Unknown"/>，不当作不支持。</para>
+    /// </summary>
+    /// <param name="state">能力三态。</param>
+    /// <param name="known">该「载体 × 通道」是否已声明（可判定）。</param>
+    public static SurfaceBackdropAdmission AdmissionOf(CapabilityState state, bool known)
+    {
+        if (!known) return SurfaceBackdropAdmission.Unknown;
+        return state switch
+        {
+            CapabilityState.Supported => SurfaceBackdropAdmission.Supported,
+            CapabilityState.Emulated => SurfaceBackdropAdmission.Emulated,
+            _ => SurfaceBackdropAdmission.Unsupported,
+        };
+    }
 
     /// <summary>档级能力下界（已按 extends 链合并）。</summary>
     public SurfaceDecoration Requires { get; }
@@ -188,18 +218,19 @@ public sealed class SurfaceCapabilityContract
 
     /// <summary>
     /// 能力位 ↔ 词 ↔ 载体图元（与 <see cref="SurfaceDecorPlan.Parse"/> 同一词表，不新造词）。
-    /// <para><c>RequiresExact</c> = 该位必须 <c>supported</c> 才算兑现；<c>false</c> = <c>emulated</c> 可接受但必须记降级。</para>
+    /// <para>该位是否兑现的判据只有一条：<see cref="SurfaceGlassAdmissionRules.AdmitsGlass"/>（emulated 计入，记降级）。
+    /// 旧表在这里放了 per-位 <c>RequiresExact</c>，让 <c>backdrop</c> 与合成侧对同一个 <c>emulated</c> 得出相反结论（E1）。</para>
     /// <para>**这是 requires 位 → 载体 caps 键的唯一翻译表**：别处再写一份映射即第二真值。</para>
     /// </summary>
-    private static readonly (SurfaceDecoration Bit, string Word, string Primitive, bool RequiresExact)[] Words =
+    private static readonly (SurfaceDecoration Bit, string Word, string Primitive)[] Words =
     {
-        (SurfaceDecoration.PageField, "pagefield", "gradient", false),
-        (SurfaceDecoration.Chrome, "chrome", "shadow", false),
-        (SurfaceDecoration.Ring, "ring", "specular", false),
-        (SurfaceDecoration.EdgeBand, "edgeband", "stroke", false),
-        (SurfaceDecoration.Texture, "texture", "texture", false),
-        // backdrop 是**玻璃体积**的唯一承诺：emulated = 「玻璃色拌进底色」的纯色，不是玻璃（04 §4.1）。
-        (SurfaceDecoration.Backdrop, "backdrop", "backdrop", true),
+        (SurfaceDecoration.PageField, "pagefield", "gradient"),
+        (SurfaceDecoration.Chrome, "chrome", "shadow"),
+        (SurfaceDecoration.Ring, "ring", "specular"),
+        (SurfaceDecoration.EdgeBand, "edgeband", "stroke"),
+        (SurfaceDecoration.Texture, "texture", "texture"),
+        // backdrop 是玻璃体积的承诺：兑现判据同一条判据——emulated（玻璃色拌进底色）算「能出玻璃」但必须记降级。
+        (SurfaceDecoration.Backdrop, "backdrop", "backdrop"),
     };
 
     /// <summary>
@@ -233,6 +264,7 @@ public sealed class SurfaceCapabilityContract
                 SurfaceDecoration.None,
                 carrierId ?? string.Empty,
                 effectiveChannel,
+                SurfaceBackdropAdmission.Unknown,
                 Array.Empty<SurfaceStructuralSlot>(),
                 new[] { new SurfaceIssue("contract-profile-unknown", profileName) },
                 Array.Empty<SurfaceIssue>(),
@@ -278,7 +310,7 @@ public sealed class SurfaceCapabilityContract
         var capacity = SurfaceDecoration.None;
         foreach (var slot in StructuralSlots) capacity |= slot.Capacity;
         var unroutable = requires & ~capacity;
-        foreach (var (bit, word, _, _) in Words)
+        foreach (var (bit, word, _) in Words)
         {
             if ((unroutable & bit) != 0)
             {
@@ -305,7 +337,7 @@ public sealed class SurfaceCapabilityContract
 
             var demanded = slot.Capacity & requires;
             var declared = material.Decoration;
-            foreach (var (bit, word, _, _) in Words)
+            foreach (var (bit, word, _) in Words)
             {
                 if ((demanded & bit) != 0 && (declared & bit) == 0)
                 {
@@ -345,32 +377,41 @@ public sealed class SurfaceCapabilityContract
         }
 
         // 载体对照（**新增的第二向断言**）：requires 的每一位都要在该载体的 caps 里兑现。
-        // 只查「结构槽承接 ⇒ 材质声明」会自证可用：winforms 的 backdrop caps 明明是 emulated，
-        // 而声明侧全部齐备 ⇒ 旧实现判绿（04 §4.3 第 2 条）。这里把「要求什么 / 实际什么 / 哪个键」写死进违例明细。
+        // 只查「结构槽承接 ⇒ 材质声明」会自证可用（04 §4.3 第 2 条）。这里把「要求什么 / 实际什么 / 哪个键」写死进违例明细。
         var unmet = SurfaceDecoration.None;
         var backdropCarrierState = CarrierState(context.Capabilities, carrierId, effectiveChannel, "backdrop", out var backdropCarrierKnown);
+        // 三态 → 准入等级只在这里算一次；下面的逐槽裁决与下游（选层/合成）都读这个结论，不再各自解释 emulated。
+        var backdropAdmission = AdmissionOf(backdropCarrierState, backdropCarrierKnown);
         foreach (var slot in StructuralSlots)
         {
             var demanded = slot.Capacity & requires;
             if (demanded == SurfaceDecoration.None) continue;
 
-            foreach (var (bit, word, primitive, requiresExact) in Words)
+            foreach (var (bit, word, primitive) in Words)
             {
                 if ((demanded & bit) == 0) continue;
                 var state = CarrierState(context.Capabilities, carrierId, effectiveChannel, primitive, out var known);
-                if (!known || state == CapabilityState.Supported) continue;
-
-                var detail = slot.Slot + ":" + word + ":" + carrierId + "/" + effectiveChannel
-                             + ":required=" + (requiresExact ? "supported" : "supported|emulated")
-                             + ":actual=" + StateWord(state);
-                if (state == CapabilityState.Emulated && !requiresExact)
+                var admission = AdmissionOf(state, known);
+                if (admission.Admits())
                 {
-                    // 近似是已声明事实，不算违例；但必须可读（否则「emulated 当 supported 用」又成为静默事实）。
-                    degradations.Add(new SurfaceIssue("contract-carrier-emulated", detail));
+                    if (admission == SurfaceBackdropAdmission.Emulated)
+                    {
+                        // 近似是已声明事实，不算违例；但必须可读（否则「emulated 当 supported 用」又成为静默事实）。
+                        degradations.Add(new SurfaceIssue(
+                            "contract-carrier-emulated",
+                            slot.Slot + ":" + word + ":" + carrierId + "/" + effectiveChannel
+                            + ":required=supported|emulated" + ":actual=" + StateWord(state)));
+                    }
+
                     continue;
                 }
 
-                violations.Add(new SurfaceIssue("contract-carrier-unmet", detail));
+                if (admission == SurfaceBackdropAdmission.Unknown) continue;
+
+                violations.Add(new SurfaceIssue(
+                    "contract-carrier-unmet",
+                    slot.Slot + ":" + word + ":" + carrierId + "/" + effectiveChannel
+                    + ":required=supported|emulated" + ":actual=" + StateWord(state)));
                 unmet |= bit;
             }
         }
@@ -389,20 +430,21 @@ public sealed class SurfaceCapabilityContract
 
             var declares = (material.Decoration & SurfaceDecoration.Backdrop) != 0;
             var delivers = HasBackdropLayer(material);
-            var carrierOk = backdropCarrierState == CapabilityState.Supported;
+            // 结构槽不承接 backdrop（叶子槽/区域槽）时，声明+层栈齐备也不是玻璃面——旧实现漏了这一维（E2）。
+            var carrierOk = structural.Contains(slotName) && backdropAdmission.Admits();
             var verdict = (declares, delivers) switch
             {
                 (false, false) => SurfaceGlassVerdict.NonGlass,
                 (true, false) => SurfaceGlassVerdict.NotDelivered,
                 (false, true) => SurfaceGlassVerdict.Undeclared,
-                _ => carrierOk && backdropCarrierKnown ? SurfaceGlassVerdict.Glass : SurfaceGlassVerdict.CarrierUnmet,
+                _ => carrierOk ? SurfaceGlassVerdict.Glass : SurfaceGlassVerdict.CarrierUnmet,
             };
             verdicts.Add(new SurfaceSlotVerdict(
                 slotName, material.MaterialId, structural.Contains(slotName), declares, delivers, verdict));
         }
 
         return new SurfaceCapabilityContract(
-            profileName, requires, unmet, carrierId ?? string.Empty, effectiveChannel,
+            profileName, requires, unmet, carrierId ?? string.Empty, effectiveChannel, backdropAdmission,
             StructuralSlots, violations, degradations, verdicts);
     }
 

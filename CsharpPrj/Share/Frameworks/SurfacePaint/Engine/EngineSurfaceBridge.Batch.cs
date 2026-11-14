@@ -256,7 +256,8 @@ public static partial class EngineSurfaceBridge
                 tokens[i] = token;
 
                 // 背景段：按 (version,w,h) 复用（命中 ⇒ 只回名字，不新建、不换色）。
-                var textureMapping = WriteTextureIfAny(request, out var textureShm, out var textureWidth, out var textureHeight);
+                var textureMapping = WriteTextureIfAny(request, out var textureShm, out var textureWidth, out var textureHeight,
+                    out var backdropPublish);
                 if (textureMapping is not null) textureMappings.Add(textureMapping);
 
                 // 输出帧段：按 (w,h,批内槽位) 预建；建不出来就让引擎自建（退回单卡语义）。
@@ -310,22 +311,17 @@ public static partial class EngineSurfaceBridge
                     }
                 }
 
+                var envelope = new SurfaceFrameEnvelope(
+                    token, request.LightToken, request.Quality,
+                    request.Width, request.Height, request.Dpi,
+                    ItemOffsetOf(requests, start, i), items.Count,
+                    SurfaceFrameBand.Of(itemsShm), SurfaceFrameBand.Of(outputShm),
+                    request.GlassBlurSigmaDip);
                 if (i > 0) builder.Append(',');
-                builder.Append("{\"width\":").Append(request.Width);
-                builder.Append(",\"height\":").Append(request.Height);
-                builder.Append(",\"dpi\":").Append(request.Dpi);
-                builder.Append(",\"frameToken\":\"").Append(Escape(token)).Append('"');
-                builder.Append(",\"lightToken\":\"").Append(Escape(request.LightToken)).Append('"');
-                builder.Append(",\"quality\":\"").Append(Escape(request.Quality)).Append('"');
-                builder.Append(",\"itemsShm\":\"").Append(Escape(itemsShm)).Append('"');
-                builder.Append(",\"itemsOffset\":").Append(ItemOffsetOf(requests, start, i));
-                builder.Append(",\"itemCount\":").Append(items.Count);
-                if (!string.IsNullOrEmpty(outputShm))
-                {
-                    builder.Append(",\"outShm\":\"").Append(Escape(outputShm)).Append('"');
-                }
+                builder.Append('{');
+                AppendCardEnvelope(builder, envelope, batchCard: true);
 
-                AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight);
+                AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight, backdropPublish);
                 AppendVolumeBandField(
                     builder, volumeShm, volumeCount, frameSequence, volumeBandToken, volumeUnavailable);
                 AppendLightField(builder, request.Light);
@@ -489,7 +485,7 @@ public static partial class EngineSurfaceBridge
             rgba = ReadPixels(pixelsShm);
         }
 
-        if (rgba is null || rgba.Length == 0)
+        if (rgba is null)
         {
             reasons[index] = SurfaceReasonCode.Of(SurfaceReason.PixelsUnreadable);
             Interlocked.Increment(ref _batchCardFailures);
@@ -534,8 +530,7 @@ public static partial class EngineSurfaceBridge
     private static SharedSection? AcquireFrameSection(int width, int height, int slot, out string name)
     {
         name = string.Empty;
-        if (width <= 0 || height <= 0
-            || width > SurfaceFrameContract.MaxDimension || height > SurfaceFrameContract.MaxDimension)
+        if (!SurfaceFrameContract.IsValidDimension(width) || !SurfaceFrameContract.IsValidDimension(height))
         {
             return null;
         }
@@ -764,15 +759,13 @@ public static partial class EngineSurfaceBridge
         {
             using var view = section.Mapping.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
             view.Read(0, out SurfaceFrameHeader header);
-            if (header.Magic != SurfaceFrameContract.FrameMagic
-                || header.Version != SurfaceFrameContract.Version
-                || header.Length <= 0
-                || header.Length > section.Length)
+            // 池化段有上界 ⇒ 容量判据随读路径保留（外部段无容量事实，走 -1 不判）。
+            if (!SurfaceFrameContract.TryReadFrameHeader(header, section.Length, out var length))
             {
                 return null;
             }
 
-            var pixels = new byte[header.Length];
+            var pixels = new byte[length];
             view.ReadArray(SurfaceFrameContract.HeaderSize, pixels, 0, pixels.Length);
             return pixels;
         }

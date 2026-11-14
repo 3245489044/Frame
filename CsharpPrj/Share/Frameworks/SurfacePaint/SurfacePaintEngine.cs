@@ -314,9 +314,11 @@ public static class SurfacePaintEngine
             case LayerPrimitive.Backdrop:
             {
                 if (!valid) return false;
-                // 选层判死（宿主不支持模糊）⇒ 与 CSS 同语义：整层不落笔并记账，**不得**回落到层字面量
+                // 选层判死（玻璃不可画）⇒ 与 CSS 同语义：整层不落笔并记账，**不得**回落到层字面量
                 // （那会让「声明不支持的载体」悄悄拿到一张模糊底）。
-                if (glass is { SupportsBlur: false })
+                // 判据用 EmitsBackdrop（档位 ∧ 兑现），不用 SupportsBlur：背板内容为空/平坦时光学项被摘除
+                // （BlurSigma=0），此时玻璃仍可画——只剩染色/润边，不能整层跳过（那会再次变成「玻璃消失」）。
+                if (glass is { EmitsBackdrop: false })
                 {
                     skipped.Add("backdrop-glass-unsupported");
                     degraded = true;
@@ -347,11 +349,10 @@ public static class SurfacePaintEngine
                     {
                         if (path is not null) graphics.SetClip(path);
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
-                        var blurred = SurfaceBlurCache.Acquire(
-                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, graphics.DpiX / 96f),
-                            out var blurComputed);
-                        // 共享对象归缓存所有：既不能 using，也不能 Dispose。
-                        if (blurComputed) SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
+                        // 模糊结果归本层所有：每次落笔算一次、就地释放（不再留跨帧的第二份模糊缓存）。
+                        using var blurred = SurfaceRaster.Blur(
+                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, graphics.DpiX / 96f));
+                        SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
                         // 裁片 = 卡 ⊕ 模糊外扩（02 §3.6）：核在卡边不被 clamp，故只取中心卡区落回 bounds。
                         graphics.DrawImage(
                             blurred, bounds, SurfaceFaceGeometry.BackdropInnerSource(blurred.Size, bounds.Size),

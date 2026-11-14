@@ -1,6 +1,56 @@
 #nullable enable
 
+using System;
+
 namespace UiBackend;
+
+/// <summary>
+/// 背板内容层的像素事实（与「有没有来源」分开：来源可用也可能内容为空/平坦）。
+/// <para>它只决定「依赖背板像素的光学项能否兑现」，不决定「玻璃是否可画」——后者是准入判据（档位 ∧ 兑现）。</para>
+/// </summary>
+public enum SurfaceBackdropContent
+{
+    /// <summary>未判定（旧载体未上报/来源从未采集）；不据此降级，也不冒充有内容。</summary>
+    Unknown = 0,
+
+    /// <summary>内容层与页底存在像素差分（模糊/折射/色散可兑现）。</summary>
+    Present = 1,
+
+    /// <summary>内容层为空（零控件落成）。</summary>
+    Empty = 2,
+
+    /// <summary>内容层与页底零像素差分（平坦；<c>blur(flat)=flat</c>）。</summary>
+    Flat = 3,
+}
+
+/// <summary>
+/// 内容层事实的**唯一判定点**（受控原因码 → 内容状态）。
+/// <para>Plate 不引用 <c>SurfacePaint.Contracts</c>（依赖方向相反），故按受控码字面量桥接；
+/// 由采集侧直接写入结构化字段后本桥可删（见交付文档「跨范围申请」）。</para>
+/// </summary>
+public static class SurfaceBackdropContentRules
+{
+    /// <summary>内容层为空的受控原因码（与采集侧 <c>window-content-empty</c> 同值）。</summary>
+    public const string TokenEmpty = "window-content-empty";
+
+    /// <summary>内容层平坦的受控原因码（与采集侧 <c>window-content-flat</c> 同值）。</summary>
+    public const string TokenFlat = "window-content-flat";
+
+    /// <summary>判定内容层状态（原因码优先：即使帧声明了来源，平坦/空内容也按内容事实计）。</summary>
+    /// <param name="kind">来源种类。</param>
+    /// <param name="reason">不可用原因码（成功帧为空）。</param>
+    public static SurfaceBackdropContent Of(SurfaceTextureKind kind, string? reason)
+    {
+        if (string.Equals(reason, TokenFlat, StringComparison.Ordinal)) return SurfaceBackdropContent.Flat;
+        if (string.Equals(reason, TokenEmpty, StringComparison.Ordinal)) return SurfaceBackdropContent.Empty;
+        return kind == SurfaceTextureKind.None ? SurfaceBackdropContent.Unknown : SurfaceBackdropContent.Present;
+    }
+
+    /// <summary>内容层是否为空或平坦（= 依赖背板像素的光学项必须摘除）。</summary>
+    /// <param name="content">内容层状态。</param>
+    public static bool IsAbsent(this SurfaceBackdropContent content)
+        => content is SurfaceBackdropContent.Empty or SurfaceBackdropContent.Flat;
+}
 
 /// <summary>玻璃背后内容源的统一数据形态（跨宿主/泵/引擎/诊断，只有一个类型）。</summary>
 public enum SurfaceTextureKind
@@ -61,6 +111,14 @@ public sealed record SurfaceTextureFrame(
 {
     /// <summary>是否有真实内容源。</summary>
     public bool Available => Kind != SurfaceTextureKind.None;
+
+    /// <summary>
+    /// 内容层的像素事实（判定见 <see cref="SurfaceBackdropContentRules.Of"/>）。
+    /// <para>与 <see cref="Available"/> 是两个事实：<c>Available=false</c> 只说明没有载荷，
+    /// 内容为空/平坦（<see cref="SurfaceBackdropContent.Empty"/> / <see cref="SurfaceBackdropContent.Flat"/>）
+    /// 时玻璃仍可画，只摘掉依赖背板像素的光学项。</para>
+    /// </summary>
+    public SurfaceBackdropContent ContentState => SurfaceBackdropContentRules.Of(Kind, Reason);
 
     /// <summary>显式不可用（无背景纹理/无捕获许可）。</summary>
     public static readonly SurfaceTextureFrame Unavailable = new(

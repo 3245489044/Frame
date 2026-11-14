@@ -261,14 +261,17 @@ public static partial class EngineSurfaceBridge
                 requests[start + i].Width, requests[start + i].Height, SurfaceFrameContract.HeaderSize));
         }
 
-        // 生效预算 = min(形状需求, 硬顶)。需求本身不能当上限：那样池永远不拒、回落计数恒 0。
-        // 4K 15 卡：min(474.6, 935.75) = 474.6 ⇒ 全部走池、每帧 0 次 CreateNew；
-        // 4K 32 卡：需求 1012.5 > 935.75 ⇒ 硬顶生效（装 29 段），约 3 卡回落并计数。
+        // 预算不是「写进去的值」，而是「登记形状集合后派生出来的值」：
+        // 同一形状取 max(cards)（被拒的单卡已含在批内卡数里，不双算），Σ 形状字节×卡数 再与硬顶取 min。
+        // 4K 15 卡（7 批量 + 8 单卡）：登记 (33,177,664, 15) ⇒ 需求 474.6 MiB ≤ 硬顶 935.75 ⇒ 预算 474.6。
         if (count > 0)
         {
-            var demand = FrameWorkSet.PoolDemandBytes(count, maxFrameBytes);
-            _frameSections.ByteBudget = Math.Min(demand, FrameWorkSet.PoolHardCeilingBytes);
-            Volatile.Write(ref _lastPoolDemandBytes, demand);
+            var change = _frameSections.RegisterShape(
+                maxFrameBytes, count, FrameWorkSet.PoolHardCeilingBytes,
+                SectionRegistrationSource.Batch,
+                Environment.TickCount64);
+            if (change.Changed) LogPoolBudget(change);
+            Volatile.Write(ref _lastPoolDemandBytes, change.DemandBytes);
             Volatile.Write(ref _lastBatchFrameBytes, maxFrameBytes);
             Volatile.Write(ref _lastBatchCards, count);
         }
@@ -314,7 +317,7 @@ public static partial class EngineSurfaceBridge
 
                 // 输出帧段：按 (w,h,批内槽位) 预建；建不出来就让引擎自建（退回单卡语义）。
                 frameSections[i] = AcquireFrameSection(
-                    request.Width, request.Height, i, out var outputShm,
+                    request.Width, request.Height, i, SectionRegistrationSource.Batch, out var outputShm,
                     out var sectionOverCapacity, out var sectionCreateFailed);
                 if (sectionOverCapacity) { sectionFallbacks++; sectionPoolRejections++; }
                 if (sectionCreateFailed) { sectionFallbacks++; sectionCreateFailures++; }
@@ -568,7 +571,8 @@ public static partial class EngineSurfaceBridge
     }
 
     private static SharedSection? AcquireFrameSection(
-        int width, int height, int slot, out string name, out bool overCapacity, out bool createFailed)
+        int width, int height, int slot, SectionRegistrationSource source,
+        out string name, out bool overCapacity, out bool createFailed)
     {
         name = string.Empty;
         overCapacity = false;
@@ -577,6 +581,12 @@ public static partial class EngineSurfaceBridge
         {
             return null;
         }
+
+        // 每个实际出现的形状都登记一次（同形状取 max(cards)；批内混合尺寸时小形状也不会被误淘汰）。
+        var shapeBytes = FrameWorkSet.FrameBytes(width, height, SurfaceFrameContract.HeaderSize);
+        var shapeChange = _frameSections.RegisterShape(
+            shapeBytes, 1, FrameWorkSet.PoolHardCeilingBytes, source, Environment.TickCount64);
+        if (shapeChange.Changed) LogPoolBudget(shapeChange);
 
         var key = (width, height, slot);
         if (_frameSections.TryRent(key, out var pooled))
@@ -588,7 +598,8 @@ public static partial class EngineSurfaceBridge
         // 常驻预算：池内先淘汰最久未用，装不下就让引擎自建（退回单卡语义，不影响正确性）。
         // 预算拒绝是**可见降级**：调用方按帧聚合成一条 frame-section-over-capacity（带本帧回落卡数），不逐卡刷。
         var length = SurfaceFrameContract.HeaderSize + width * height * UiBackend.SurfacePixelFormat.BytesPerPixel;
-        var created = _frameSections.TryCreateLeased(length, out var failure);
+        // 给新段打形状：形状退出登记集合后，池在归还/取用时会释放它，不再长期常驻。
+        var created = _frameSections.TryCreateLeased(length, length, out var failure);
         if (created is null)
         {
             // 成因必须分开记账：容量拒绝（failure 空）该扩池/降卡数；建段失败（failure 非空）该查创建错误。
@@ -773,8 +784,8 @@ public static partial class EngineSurfaceBridge
             // 需求 vs 硬顶 vs 实际占用：4K 15 卡应读到 demand≈474.6、budget≈474.6、used≈474.6；
             // 4K 32 卡应读到 demand≈1012.5、budget≈935.75，且 sectionPoolRejections 增长。
             poolDemandMiB = Volatile.Read(ref _lastPoolDemandBytes) / (1024 * 1024),
-            poolBudgetMiB = Math.Min(
-                Volatile.Read(ref _lastPoolDemandBytes), FrameWorkSet.PoolHardCeilingBytes) / (1024 * 1024),
+            poolBudgetMiB = (_frameSections.ByteBudget ?? 0) / (1024 * 1024),
+            poolGeneration = _frameSections.Generation,
             poolHardCeilingMiB = FrameWorkSet.PoolHardCeilingBytes / (1024 * 1024),
             poolUsedMiB = _frameSections.ResidentBytes / (1024 * 1024),
             namedDemandMiB = FrameWorkSet.NamedDemandBytes(

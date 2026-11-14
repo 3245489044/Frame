@@ -55,6 +55,13 @@ internal static class SurfacePresentWatch
 
         /// <summary>请求进了 RequestPresent 但未到 EnsureComposite 出口（客户区为 0 等早退）。</summary>
         internal const string RequestNoOutcome = "request-no-outcome";
+
+        /// <summary>
+        /// 本窗口**已无呈现账本**（未挂载或已 Detach 摘除）：本拍没有任何可判定的呈现事实。
+        /// <para>与 <see cref="NoDrive"/> 的区别：后者是「账本在、没人驱动」，本码是「账本不在」——
+        /// 两者不可合并，否则摘除后的读数会被当成「从未驱动」（2026-11-14 实证）。</para>
+        /// </summary>
+        internal const string LedgerDetached = "ledger-detached";
     }
 
     private static readonly Dictionary<Form, State> Watches = new();
@@ -132,13 +139,23 @@ internal static class SurfacePresentWatch
         // 采样在驱动之前：本行报「本拍开始时」的事实，逐拍差分即可复算增量。
         // 三项呈现计数与交付数都按**本窗口**读（进程累计按窗口发布会把别的窗口算进来）。
         var present = SurfacePresentHost.FactsOf(form);
-        var facts = new Facts(
-            present.PresentRequests,
-            present.ComposedPresents,
-            present.EmptyPresents,
-            SurfaceRefreshHost.ComposedDeliveryCountOf(form),
-            Interlocked.Read(ref state._drives));
-        var chain = Classify(in facts);
+
+        // 账本缺席（未挂载/已摘除）⇒ 本拍没有呈现事实：走独立出口 ledger-detached，
+        // 三个计数在日志里渲染为 absent（**不是 0**），且不参与任何就绪判定。
+        var hasLedger = false;
+        var facts = new Facts(0, 0, 0, SurfaceRefreshHost.ComposedDeliveryCountOf(form), Interlocked.Read(ref state._drives));
+        if (present is { } ledger)
+        {
+            hasLedger = true;
+            facts = new Facts(
+                ledger.PresentRequests,
+                ledger.ComposedPresents,
+                ledger.EmptyPresents,
+                SurfaceRefreshHost.ComposedDeliveryCountOf(form),
+                Interlocked.Read(ref state._drives));
+        }
+
+        var chain = hasLedger ? Classify(in facts) : ChainCode.LedgerDetached;
 
         // ②.前 独立判据：挂载后一直没有首次尝试 ⇒ UI 从未给过管线机会。
         // 与 ready-timeout 分列：本判据回答「没机会」，ready-timeout 回答「有机会但 4s 无产出」。
@@ -148,7 +165,7 @@ internal static class SurfacePresentWatch
         // ② 独立求值：只在「未生效且从未合成过」时回报。已生效时不回报（静止期无新代次会被读成 stall）；
         // 曾合成过后退回 legacy 时也不回报 —— 就绪超时的前提是「从未产出过一帧」，否则会把
         // stall 退回误标成 ready-timeout（两件事各有各的出口）。
-        if (!composed && facts.ComposedPresents == 0) SurfaceRefreshHost.ObservePresent(form, composed: false);
+        if (hasLedger && !composed && facts.ComposedPresents == 0) SurfaceRefreshHost.ObservePresent(form, composed: false);
 
         // ③ 独立驱动：窗口可见且未生效 ⇒ 尝试一次合成；空内容只记账，不整窗失效。
         var drove = false;
@@ -164,9 +181,9 @@ internal static class SurfacePresentWatch
             window = SurfaceAmbient.IdOf(form),
             intent = "composed",
             model = composed ? "composed" : "legacy",
-            presentRequests = facts.PresentRequests,
-            composedPresents = facts.ComposedPresents,
-            emptyPresents = facts.EmptyPresents,
+            presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
+            composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
+            emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
             composedDeliveries = facts.ComposedDeliveries,
             // watchDrives：本窗口累计驱动拍数。**0 = 尚未发生任何尝试**（就绪计时未起，属正常初态），
             // 不是「驱动异常/丢拍」；>0 = 已有尝试，就绪判据由 surface-present-ready-timeout 接管。
@@ -182,7 +199,8 @@ internal static class SurfacePresentWatch
         // 裁决本身仍是状态机的 surface-present-ready-timeout（本行只补归因与迁移条件，不另立判据）。
         // 两个钟都要满：挂载满时限 **且** 首次尝试满时限 —— 只满足前者时是「还没等到机会」，
         // 那是 present-never-attempted 的语义，不是「申请未兑现」。
-        if (!composed
+        if (hasLedger
+            && !composed
             && facts.ComposedPresents == 0
             && sinceMountMs >= SurfacePresentModelMachine.ReadyTimeoutMs
             && SurfaceRefreshHost.PresentAttemptElapsedMs(form) >= SurfacePresentModelMachine.ReadyTimeoutMs
@@ -195,9 +213,9 @@ internal static class SurfacePresentWatch
                 model = "legacy",
                 sinceMountMs,
                 chain,
-                presentRequests = facts.PresentRequests,
-                composedPresents = facts.ComposedPresents,
-                emptyPresents = facts.EmptyPresents,
+                presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
+                composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
+                emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
                 composedDeliveries = facts.ComposedDeliveries,
                 watchDrives = facts.WatchDrives,
                 verdict = "surface-present-ready-timeout",

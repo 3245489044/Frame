@@ -57,9 +57,15 @@ public sealed record SurfaceGlassPlan(
         if (!string.IsNullOrWhiteSpace(spec.Reason)) degradations.Add(spec.Reason!);
         // 内容为空/平坦：玻璃仍在，只是摘了依赖背板的光学项。原因码已由 spec.Reason 给出（逐项事实在
         // Spec.OpticsDegrades），此处**不再**记成「背板不可用」——那会与「玻璃消失」混淆。
-        if (spec.OpticsDegrades.Count == 0 && (backdrop is null || !backdrop.Available))
+        // 来源可按状态映射（**唯一映射** = 声明层 SurfaceSourceStateRules.DegradeCodeOf）：
+        // 只有 Unavailable 记已登记码；InProgress / NotRequested 不是降级（旧实现按「有没有源」判，
+        // 把「进行中」误读成「不可用」）。
+        if (spec.OpticsDegrades.Count == 0)
         {
-            degradations.Add(string.IsNullOrWhiteSpace(backdrop?.Reason) ? "backdrop-unavailable" : backdrop!.Reason);
+            var code = backdrop is null
+                ? SurfaceSourceStateRules.TokenUnavailable          // null 不等于某个状态，仍记不可用
+                : SurfaceSourceStateRules.DegradeCodeOf(backdrop.State);
+            if (code.Length > 0) degradations.Add(code);
         }
 
         foreach (var stage in Enum.GetValues<SurfacePaintStage>())

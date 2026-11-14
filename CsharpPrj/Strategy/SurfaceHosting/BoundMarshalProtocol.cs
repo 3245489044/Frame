@@ -19,9 +19,23 @@ public enum MarshalOutcomeKind
 
 /// <summary>一次有界封送的实测事实（等待 = 投递到 UI 线程开始执行；执行 = 采集体自身耗时）。</summary>
 /// <param name="Kind">结果形态。</param>
-/// <param name="WaitMs">纯等待毫秒（不含采集执行）。</param>
-/// <param name="ExecMs">采集执行毫秒（放弃 ⇒ 0，因为本拍没有执行）。</param>
-public readonly record struct MarshalResult(MarshalOutcomeKind Kind, double WaitMs, double ExecMs);
+/// <param name="WaitMs">
+/// 成功 ⇒ **纯排队**毫秒（投递 → UI 线程开始执行，不含采集执行）。
+/// <para>放弃 ⇒ 上界**截断值**：本上界覆盖「排队 + 执行」两段（<see cref="BoundedWait"/> 等的是
+/// 采集体跑完之后才完成的信号），所以此数只能读成「≥上界」，不得读成「排队等了这么久」。</para>
+/// </param>
+/// <param name="ExecMs">采集执行毫秒（放弃 ⇒ 0：本拍没有量到执行段，不代表没有执行）。</param>
+/// <param name="WorkStarted">
+/// 放弃拍专用事实：放弃瞬间 UI 线程**是否已经进入**采集体（标志在采集体入口落笔）。
+/// <para><c>false</c> ⇒ 委托尚未开始执行（可确定的只有这一条：本拍采集体没有开跑）；
+/// 排队耗时就是 <see cref="WaitMs"/>，其余等待（线程池饥饿、调度抖动等）**未被区分**，不得由本标志归因。</para>
+/// <para><c>true</c> ⇒ 采集体已开跑但未跑完，上界被排队与执行共同消耗（迟到结果按协议丢弃）。</para>
+/// </param>
+public readonly record struct MarshalResult(
+    MarshalOutcomeKind Kind,
+    double WaitMs,
+    double ExecMs,
+    bool WorkStarted = false);
 
 /// <summary>
 /// 有界采集封送的**协议实现**（载体无关）：投递 → 有界等待 → 超时置放弃 → 迟到结果丢弃 → 完成续延回收。
@@ -32,6 +46,10 @@ public readonly record struct MarshalResult(MarshalOutcomeKind Kind, double Wait
 /// <paramref name="release"/>（回收句柄）。窗口/控件类型一律不出现在本工程。</para>
 /// <para>放弃时被投递的工作可能稍后仍被执行：本类用放弃标志让**迟到结果不写回**，并在完成续延里回收句柄
 /// （不阻塞、不占线程——冻结期内不排队任何工作）。</para>
+/// <para>**量纲纪律**：上界是一条预算，不是一段计时。它同时覆盖「排队等 UI 线程」与「采集体执行」，
+/// 因此从 <see cref="MarshalOutcomeKind.Abandoned"/> 不能推出「UI 线程没进入采集」——只能推出
+/// 「排队 + 执行之和超过了上界」。两段的区分由 <see cref="MarshalResult.WorkStarted"/> 承担：
+/// 该标志在采集体入口落笔，放弃时读取，是唯一可测的区分事实。</para>
 /// </summary>
 public static class BoundMarshalProtocol
 {
@@ -59,6 +77,7 @@ public static class BoundMarshalProtocol
         var waitMs = 0.0;
         var execMs = 0.0;
         var abandoned = 0;
+        var workStarted = 0;
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var handle = post(() =>
@@ -68,6 +87,8 @@ public static class BoundMarshalProtocol
                 // 已超时放弃 ⇒ 迟到结果丢弃：不执行采集体，也不改写任何宿主状态。
                 if (Volatile.Read(ref abandoned) != 0) return;
                 waitMs = SurfaceFrameTiming.ElapsedMs(started);
+                // 量纲分界点：此标志之上 = 排队，之下 = 执行（放弃时读它区分两段）。
+                Volatile.Write(ref workStarted, 1);
                 var execStarted = SurfaceFrameTiming.Timestamp();
                 work();
                 execMs = SurfaceFrameTiming.ElapsedMs(execStarted);
@@ -104,7 +125,11 @@ public static class BoundMarshalProtocol
                 TaskContinuationOptions.None,
                 TaskScheduler.Default);
 
-            return new MarshalResult(MarshalOutcomeKind.Abandoned, SurfaceFrameTiming.ElapsedMs(started), 0);
+            return new MarshalResult(
+                MarshalOutcomeKind.Abandoned,
+                SurfaceFrameTiming.ElapsedMs(started),
+                0,
+                WorkStarted: Volatile.Read(ref workStarted) != 0);
         }
 
         release(handle);

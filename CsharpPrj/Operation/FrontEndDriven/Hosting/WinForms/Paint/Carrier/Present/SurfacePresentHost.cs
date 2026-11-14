@@ -61,11 +61,15 @@ internal static class SurfacePresentHost
 
     /// <summary>
     /// 该窗口的呈现账（**唯一账本**：每个事实只由本窗口的上屏段写入）。
-    /// <para>未挂载 ⇒ 全 0：调用方按窗口取增量，缺失即无事实（不拿别的窗口补）。</para>
+    /// <para>返回 <c>null</c> = 本窗口**当前没有账本**（未挂载，或已 Detach 摘除）。这与「账本存在但计数为 0」
+    /// 是两个不同事实，调用方**必须各自分支**，不得用 <c>?? default</c> / <c>GetValueOrDefault()</c>
+    /// 把缺失压回 0（那会把「窗口已摘除」渲染成测量值，2026-11-14 实证：emptyPresents 4 → 0）。</para>
+    /// <para>计数只由本窗口账本 <see cref="Interlocked.Increment(ref long)"/> 单调递增，不存在第二写者；
+    /// 读数只反映该账本生命周期内的事实，账本摘除后不再有任何读数（只有"无账本"这一状态）。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
-    internal static PresentFacts FactsOf(Form? form)
-        => form is not null && Hooks.TryGetValue(form, out var hook) ? hook.Facts : default;
+    internal static PresentFacts? FactsOf(Form? form)
+        => form is not null && Hooks.TryGetValue(form, out var hook) ? hook.Facts : null;
 
     /// <summary>
     /// 一个窗口的呈现计数集合。
@@ -83,6 +87,25 @@ internal static class SurfacePresentHost
         long EvalRuns,
         long EvalTiles,
         long EvalFailures);
+
+    /// <summary>
+    /// 呈现计数的**唯一文本投影**：有账本 ⇒ 数值；无账本 ⇒ <see cref="Absent"/>。
+    /// <para>为什么必须单源：`absent` 与 `0` 是语义不同的两个值，只能有一处决定这枚令牌；
+    /// 否则四个消费点各发明写法（"n/a"、"-"、0），又回到「默认值冒充测量值」。</para>
+    /// <para>消费点仍须**各自分支**产出自己的事实（如心跳行同时改 <c>chain</c>），本类只负责令牌。</para>
+    /// </summary>
+    internal static class PresentCounterText
+    {
+        /// <summary>无账本令牌（可 grep；不得与数值 0 混同）。</summary>
+        internal const string Absent = "absent";
+
+        /// <summary>有账本的数值文本。</summary>
+        internal static string Of(long value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>按选择器取字段：无账本时返回 <see cref="Absent"/>，不做任何缺省回填。</summary>
+        internal static string Of(PresentFacts? facts, Func<PresentFacts, long> pick)
+            => facts is { } f ? Of(pick(f)) : Absent;
+    }
 
     /// <summary>挂载整窗上屏（同一窗体幂等）。</summary>
     /// <param name="form">窗口根。</param>

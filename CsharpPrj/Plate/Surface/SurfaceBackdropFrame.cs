@@ -48,15 +48,17 @@ public sealed record SurfaceBackdropFrame(
     string Reason = "",
     string Detail = "")
 {
-    /// <summary>是否有真实内容源。</summary>
-    public bool Available => Kind != SurfaceBackdropKind.None;
+    /// <summary>来源的显式状态（转调唯一推导点；等待态不得当不可用）。</summary>
+    public SurfaceSourceState State => SurfaceSourceStateRules.Of(TextureKind, Reason);
+
+    /// <summary>是否有真实内容源（= 状态可用；等待态不是可用）。</summary>
+    public bool Available => State == SurfaceSourceState.Available;
 
     /// <summary>
     /// 内容层的像素事实（转调 <see cref="SurfaceBackdropContentRules.Of"/>：判定只有一份）。
     /// <para>与 <see cref="Available"/> 分离：没有载荷 ≠ 玻璃不可画，空/平坦只摘依赖背板的光学项。</para>
     /// </summary>
-    public SurfaceBackdropContent ContentState =>
-        SurfaceBackdropContentRules.Of(SurfaceTextureFrameAdapter.ToTextureKind(Kind), Reason);
+    public SurfaceBackdropContent ContentState => SurfaceBackdropContentRules.Of(State, Reason);
 
     /// <summary>显式不可用（无背景纹理/无捕获许可）。</summary>
     public static readonly SurfaceBackdropFrame Unavailable = new(
@@ -67,8 +69,13 @@ public sealed record SurfaceBackdropFrame(
         0f,
         0L,
         null,
-        "backdrop-unavailable");
+        SurfaceSourceStateRules.TokenUnavailable);
 
-    /// <summary>该来源可达的玻璃上限（转调 <see cref="SurfaceTextureFrame.MaxTierOf"/>：档位映射只有一份）。</summary>
-    public GlassTier MaxTier => SurfaceTextureFrame.MaxTierOf(SurfaceTextureFrameAdapter.ToTextureKind(Kind));
+    /// <summary>
+    /// 该来源可达的玻璃上限（转调状态规则：只有「不可用」得到未达层，等待态 = 未判定）。
+    /// </summary>
+    public GlassTier? MaxTier => SurfaceSourceStateRules.MaxTierOf(State, TextureKind);
+
+    /// <summary>旧种类 → 新种类（唯一映射面在 <see cref="SurfaceTextureFrameAdapter.ToTextureKind"/>）。</summary>
+    private SurfaceTextureKind TextureKind => SurfaceTextureFrameAdapter.ToTextureKind(Kind);
 }

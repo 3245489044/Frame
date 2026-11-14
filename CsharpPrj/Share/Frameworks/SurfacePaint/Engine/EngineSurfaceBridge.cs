@@ -8,11 +8,13 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO.MemoryMappedFiles;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using Modules.Hardware.Graphics;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
@@ -268,8 +270,19 @@ public static partial class EngineSurfaceBridge
                 request, out var textureShm, out var textureWidth, out var textureHeight, out var backdropPublish);
 
             // 输出帧段：预建后引擎直接写进来，省掉引擎侧每帧一次发布段 CreateNew。
+            // 形状登记在 AcquireFrameSection 内统一完成（单卡与批量同一入口，只登记、不写预算）。
             frameSection = AcquireFrameSection(
-                request.Width, request.Height, SingleFrameSlot, out var outputShm);
+                request.Width, request.Height, SingleFrameSlot, SectionRegistrationSource.SingleCard,
+                out var outputShm, out var sectionOverCapacity, out var sectionCreateFailed);
+
+            // 预建失败是可见降级（引擎会自建段，正确性不受影响）：按成因计数 + 限频一条。
+            // 两个 out 必须真的接进账目——传 out _ 等于「新增判据但调用方不看」。
+            if (sectionOverCapacity || sectionCreateFailed)
+            {
+                if (sectionOverCapacity) Interlocked.Increment(ref _singleCardSectionPoolRejections);
+                else Interlocked.Increment(ref _singleCardSectionCreateFailures);
+                LogFrameSectionFallback(request.Width, request.Height, sectionCreateFailed);
+            }
             var envelope = new SurfaceFrameEnvelope(
                 token, request.LightToken, request.Quality,
                 request.Width, request.Height, request.Dpi,
@@ -1015,6 +1028,94 @@ public static partial class EngineSurfaceBridge
 
         var bucketLength = bucketPixels * UiBackend.SurfacePixelFormat.BytesPerPixel;
         return bucketLength > int.MaxValue ? length : (int)bucketLength;
+    }
+
+    /// <summary>单卡路径：池容量拒绝（回落引擎自建段）的累计次数。</summary>
+    private static long _singleCardSectionPoolRejections;
+
+    /// <summary>单卡路径：建段失败（非容量问题）的累计次数。</summary>
+    private static long _singleCardSectionCreateFailures;
+
+    private static long _loggedSingleCardPoolRejections;
+    private static long _loggedSingleCardCreateFailures;
+
+    /// <summary>单卡路径池容量拒绝累计（与建段失败分开：两者修法相反）。</summary>
+    public static long SingleCardSectionPoolRejections =>
+        Interlocked.Read(ref _singleCardSectionPoolRejections);
+
+    /// <summary>单卡路径建段失败累计（非容量问题）。</summary>
+    public static long SingleCardSectionCreateFailures =>
+        Interlocked.Read(ref _singleCardSectionCreateFailures);
+
+    /// <summary>
+    /// 形状集合变化时的唯一预算账：这一刻预算多少、由哪些形状/卡数/来源推出、淘汰了多少旧段。
+    /// 预算本身是派生量（<see cref="SharedSectionPool{TKey}.ByteBudget"/> 只读），所以这条账可复算。
+    /// </summary>
+    private static void LogPoolBudget(ShapeBudgetChange change)
+    {
+        var shapes = _frameSections.ShapeSnapshot()
+            .Select(shape => new
+            {
+                frameMiB = shape.ShapeBytes / (1024.0 * 1024.0),
+                cards = shape.Cards,
+                // 来源按集合报（batch / single-card / batch+single-card），不硬塞成单值枚举。
+                sources = shape.Sources.ToString(),
+            })
+            .ToArray();
+        SurfaceLogEmission.Emit(
+            SurfaceLogEmission.PoolBudgetKey,
+            SurfaceLogEmission.PoolBudgetMs,
+            null,
+            force: true,
+            static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
+            {
+                window = "global",
+                source,
+                windowMs,
+                suppressed,
+            }),
+            _ => SurfaceCompatLog.Log("engine.pool.budget", new
+            {
+                generation = change.Generation,
+                demandMiB = change.DemandBytes / (1024 * 1024),
+                budgetMiB = change.BudgetBytes / (1024 * 1024),
+                hardMiB = FrameWorkSet.PoolHardCeilingBytes / (1024 * 1024),
+                evictedEntries = change.EvictedEntries,
+                evictedMiB = change.EvictedBytes / (1024 * 1024),
+                shapes,
+            }));
+    }
+
+    /// <summary>单卡路径帧段预建失败的低频可见化（窗口见 <see cref="SurfaceLogEmission.FrameSectionFallbackMs"/>）。</summary>
+    private static void LogFrameSectionFallback(int width, int height, bool createFailed)
+    {
+        SurfaceLogEmission.Emit(
+            SurfaceLogEmission.FrameSectionFallbackKey,
+            SurfaceLogEmission.FrameSectionFallbackMs,
+            null,
+            force: false,
+            static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
+            {
+                window = "global",
+                source,
+                windowMs,
+                suppressed,
+            }),
+            _ =>
+            {
+                var poolRejections = Interlocked.Read(ref _singleCardSectionPoolRejections);
+                var createFailures = Interlocked.Read(ref _singleCardSectionCreateFailures);
+                SurfaceCompatLog.Log("engine.frame-section.fallback", new
+                {
+                    cause = createFailed ? "create-failed" : "over-capacity",
+                    poolRejections = poolRejections - Interlocked.Exchange(ref _loggedSingleCardPoolRejections, poolRejections),
+                    createFailures = createFailures - Interlocked.Exchange(ref _loggedSingleCardCreateFailures, createFailures),
+                    width,
+                    height,
+                    budgetMiB = (_frameSections.ByteBudget ?? 0) / (1024 * 1024),
+                    generation = _frameSections.Generation,
+                });
+            });
     }
 
     /// <summary>命名段创建/复用/搬运字节低频汇总（窗口见 <see cref="SurfaceLogEmission.TexturePublishMs"/>）。</summary>

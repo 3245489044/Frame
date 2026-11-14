@@ -97,8 +97,6 @@ public sealed class SurfaceFrameComposer
     // 只在「上一次完整合成已产出的同口径廉价键」完全一致时跳过；任一量判不了 ⇒ 照旧算。
     private static readonly bool ComposeSkipEnabled = ReadComposeSkipSwitch();
 
-    private static long _composeCalls;
-    private static long _composeSkips;
     private static long _composeForcedByMedium;
     private static long _composeForcedByCards;
     private static long _composeForcedByPointerCrossing;
@@ -118,11 +116,17 @@ public sealed class SurfaceFrameComposer
     /// <summary>本进程经批量通道提交的卡片数。</summary>
     public static long BatchBatchCards => Interlocked.Read(ref _batchBatchCards);
 
-    /// <summary>本进程实际执行完整合成的次数（被前置闸跳过的帧不计）。</summary>
-    public static long ComposeCalls => Interlocked.Read(ref _composeCalls);
+    /// <summary>本进程实际执行完整合成的次数（被前置闸跳过的帧不计；账本见 <see cref="SurfaceComposeLedger"/>）。</summary>
+    public static long ComposeCalls => SurfaceComposeLedger.Composed;
 
     /// <summary>本进程被前置闸判定「输入未变」而跳过的合成次数。</summary>
-    public static long ComposeSkips => Interlocked.Read(ref _composeSkips);
+    public static long ComposeSkips => SurfaceComposeLedger.Skipped;
+
+    /// <summary>本进程进入合成入口的次数（= <see cref="ComposeCalls"/> + <see cref="ComposeSkips"/> + <see cref="ComposeAborted"/>）。</summary>
+    public static long ComposeEntries => SurfaceComposeLedger.Entries;
+
+    /// <summary>进入入口但未到任何记账点即退出的次数（异常/提前返回）：与「一次没被调用」据此可判。</summary>
+    public static long ComposeAborted => SurfaceComposeLedger.Aborted;
 
     // ---- 前置闸的强制合成分因（只增；判据唯一实现 = SurfaceComposeNecessityCriterion）----
     /// <summary>因「介质参数变了」而必须重合成的次数（进程级累计）。</summary>
@@ -359,6 +363,10 @@ public sealed class SurfaceFrameComposer
     public SurfaceFrameSnapshot Compose(
         SurfaceFrameInput input, SurfaceGatherFrame gather, CancellationToken ct = default)
     {
+        // 记账点覆盖全部出口：入口计数在第一句，正常/提前/异常三条出口由票据 Dispose 兜底
+        // （不变式 Entries == Composed + Skipped + Aborted，见 SurfaceComposeLedger）。
+        using var ticket = SurfaceComposeLedger.Enter();
+
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(gather);
 
@@ -371,10 +379,11 @@ public sealed class SurfaceFrameComposer
         // 不再付 Compose 的渲染/合成成本。判不了（页场/光态不同源/键构造失败）⇒ 落到下方照旧算。
         if (TrySkipUnchanged(input, gather, out var skipped))
         {
+            ticket.Skipped();
             return skipped;
         }
 
-        Interlocked.Increment(ref _composeCalls);
+        ticket.Composed();
 
         // 分段计时（只诊断，不改合成结构）：回答「composeMs 到底花在哪一段」。
         var composeClock = Stopwatch.StartNew();
@@ -1116,7 +1125,7 @@ public sealed class SurfaceFrameComposer
         // 代次是「本帧是新帧」的唯一判据 ⇒ 跳过拍**不前进**代次：跳过没有产出任何新像素，
         // 若在此自增，本拍就会在「代次/新帧」上冒充一次合成（与 ComposeCalls 相反的第三本账）。
         var generation = Interlocked.Read(ref _generation);
-        Interlocked.Increment(ref _composeSkips);
+        // 本拍跳过由入口票据记账（SurfaceComposeLedger.Skipped）——此处不再自增，避免第二本账。
 
         // 指纹/来源事实沿用上一次完整合成 ⇒ 渲染方按 Unchanged 丢弃，不会交付空帧；本快照不持有任何位图。
         snapshot = SurfaceFrameSnapshot.Empty with
@@ -1536,38 +1545,52 @@ public sealed class SurfaceFrameComposer
     };
 
     /// <summary>
-    /// 按需创建分层累加器；返回 null 的条件（按判定顺序）：
+    /// 按需创建分层累加器。**判据分两轴，且供给先于需求判定**：
     /// <list type="number">
-    /// <item><c>_layeredDisabledByFallback == true</c>（上一帧 <c>cardFaceFallbacks == renderableCards &gt; 0</c>，全卡 CPU 回退）；</item>
-    /// <item><c>SurfaceLayerComposite.Enabled == false</c> 或 <c>!facts.Glass.Spec.EmitsBackdrop</c>；</item>
-    /// <item><c>backendKind != SurfaceBackendKind.Engine</c>（CPU 载体没有可裁片的累加器载荷）；</item>
-    /// <item><c>input.Backdrop is not { Available: true }</c>（记账 <see cref="SurfaceReason.LayeredBackdropAbsent"/>）；</item>
-    /// <item>背景场复位/建场失败，或建场返回 null 或抛异常（记账 `LayeredBackdropDegraded` / `LayeredBackdropException`）。</item>
+    /// <item>供给轴（<see cref="SurfaceBackdropProvision.Evaluate"/>，无条件先读）：可用 / 进行中（第三态）/ 不可用。
+    /// 只要供给被扣留就记账（码按供给态选，detail 带两轴），**与本帧是否需要背板无关** ——
+    /// 因此不存在「因为不发射背板所以不检查背板」的短路，根因不会被自身后果遮蔽。</item>
+    /// <item>需求轴（<see cref="SurfaceBackdropDemand"/>）：分层开关 ∧ 档位放行（<c>EmitsBackdrop</c>）∧ 引擎载体。</item>
+    /// <item>滞回关闭（<c>_layeredDisabledByFallback</c>）与建场失败各自记账（<c>LayeredBackdropDegraded</c> / <c>LayeredBackdropException</c>）。</item>
     /// </list>
     /// </summary>
     private SurfaceLayerComposite? CreateComposite(
         SurfaceFrameInput input, SurfaceRenderFacts facts, SurfaceBackendKind backendKind,
         List<SurfaceDegradation> degradations)
     {
+        var demand = SurfaceLayerComposite.Enabled
+                     && facts.Glass.Spec.EmitsBackdrop
+                     && backendKind == SurfaceBackendKind.Engine
+            ? SurfaceBackdropDemand.Required
+            : SurfaceBackdropDemand.NotRequired;
+
+        // 供给判定先行：即使本帧 NotRequired 也照读（判据不短路），两轴各自留痕（同一 Describe() 对账）。
+        // 记账口径：进行中/不可用**无条件**记（它们正是会被自身后果遮蔽的根因）；
+        // 「未请求」只在**本帧需要背板**时记（不需要 + 未请求 = 非玻璃窗口的常态，属静态属性、不是逐帧事件）。
+        var provision = SurfaceBackdropProvision.Evaluate(input.Backdrop, demand);
+        if (provision.Withheld && (provision.Needed || provision.State != SurfaceSourceState.NotRequested))
+        {
+            // 四态各有其码，**互不合并**：把「进行中 / 未请求」并进「不可用」，就是把「还没采到」「没人要」
+            // 记成「没有能力」—— 这正是根因被自身后果遮蔽的机制。
+            // 等待两态用状态码（BackdropPending / BackdropNotRequested），层次由 Stage/Scope 表达，
+            // 不再另立「Layered*」同义码（同一状态两个名字 = 读者拿不到额外信息）。
+            var degraded = provision.State == SurfaceSourceState.Unavailable
+                           && facts.Glass.Spec.OpticsDegrades.Count > 0;
+            var code = provision.State switch
+            {
+                SurfaceSourceState.InProgress => SurfaceReason.BackdropPending,
+                SurfaceSourceState.NotRequested => SurfaceReason.BackdropNotRequested,
+                _ => degraded ? SurfaceReason.LayeredBackdropDegraded : SurfaceReason.LayeredBackdropAbsent,
+            };
+            degradations.Add(SurfaceDegradation.Create(
+                code, SurfaceDegradationStage.Layer, SurfaceDegradationScope.Window,
+                detail: provision.Describe()));
+        }
+
         // 上一帧全卡 CPU 回退 ⇒ 本帧起关闭分层；引擎恢复（一帧零回退）后由合成循环末解除。
         if (_layeredDisabledByFallback) return null;
 
-        if (!SurfaceLayerComposite.Enabled || !facts.Glass.Spec.EmitsBackdrop) return null;
-
-        // 分层累加器是引擎路径的从属能力：裁片默认以只读视图（ParentSnapshot）发布，CPU 载体只消费位图载荷。
-        // 几何口径两侧已一致（都按 Origin 取卡矩形，见 SurfaceFaceGeometry.BackdropRequestPixels），差异只剩载荷类型。
-        if (backendKind != SurfaceBackendKind.Engine) return null;
-
-        if (input.Backdrop is not { Available: true })
-        {
-            // 空/平坦背板 + 内容型光学降级：玻璃仍在（只摘依赖背板的光学项），不得报成「玻璃消失」。
-            var degraded = facts.Glass.Spec.OpticsDegrades.Count > 0;
-            degradations.Add(SurfaceDegradation.Create(
-                degraded ? SurfaceReason.LayeredBackdropDegraded : SurfaceReason.LayeredBackdropAbsent,
-                SurfaceDegradationStage.Layer, SurfaceDegradationScope.Window,
-                detail: degraded ? "backdrop.content-degraded" : null));
-            return null;
-        }
+        if (!provision.Admits || input.Backdrop is not { } backdrop) return null;
 
         try
         {
@@ -1581,7 +1604,7 @@ public sealed class SurfaceFrameComposer
 
             // 复用场先复位到「底图」：背景版本未变 ⇒ 只复原上一帧写过的卡矩形（增量），
             // 版本/尺寸变化 ⇒ 重建底图（整窗口径，但只在背景换帧时付一次）。
-            if (cacheMode && !TryResetBackdropField(input.Backdrop, out var fieldReason))
+            if (cacheMode && !TryResetBackdropField(backdrop, out var fieldReason))
             {
                 degradations.Add(SurfaceDegradation.Create(
                     SurfaceReason.LayeredBackdropDegraded, SurfaceDegradationStage.Layer,
@@ -1590,7 +1613,7 @@ public sealed class SurfaceFrameComposer
             }
 
             var composite = SurfaceLayerComposite.Create(
-                input.Backdrop, input.Viewport, cacheMode ? _backdropField : null, out var reason);
+                backdrop, input.Viewport, cacheMode ? _backdropField : null, out var reason);
             if (composite is null)
             {
                 degradations.Add(SurfaceDegradation.Create(

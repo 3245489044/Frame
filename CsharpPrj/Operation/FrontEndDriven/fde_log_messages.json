@@ -22,6 +22,16 @@
       "level": "Warning",
       "category": "General"
     },
+    "engine.pool.budget": {
+      "template": "[引擎] 段池预算账（形状集合变化时一条）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
+      "level": "Info",
+      "category": "General"
+    },
+    "engine.frame-section.fallback": {
+      "template": "[引擎] 帧段预建回退逐卡路径（慢路径）— cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
+      "level": "Warning",
+      "category": "General"
+    },
     "card.flight.begin": {
       "template": "[飞行] 开始 — card={card}, face={face}, bounds={bounds}, dpi={dpi}, generation={generation}, bound={bound}",
       "level": "Debug",
@@ -1108,6 +1118,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.frame.port": {
+      "template": "[表面] 帧端口状态切换 — state={state}, requests={requests}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.frame.present_tick": {
       "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
       "level": "Info",
@@ -1308,15 +1323,15 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "SkinDecorator_property_face": {
+      "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "EcsStateAccessor_GetLiveValue_contract_failed": {
       "template": "[交互] 控件值读取契约失败 — controlName={controlName}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Interaction"
-    },
-    "FunctionExecutedRender_scope_unresolved": {
-      "template": "[重渲染] 函数声明不触发重渲染（RenderingAffinity=None，设计内非缺参）— scope={scope}, reason={reason}, source={source}, affinity={affinity}",
-      "level": "Debug",
-      "category": "FrontEndDriven.Perf"
     },
     "FunctionExecutedRender_declined": {
       "template": "[重渲染] 按渲染亲和度声明拒绝重渲染（入队前拒绝，非空 scope 不再隐式重绘）— scope={scope}, function={function}, affinity={affinity}, reason={reason}, source={source}",
@@ -1380,7 +1395,7 @@
       "category": "FrontEndDriven.RenderStage"
     },
     "Layout_Pending_Unsettled": {
-      "template": "[布局] 收敛轮次耗尽仍有未稳定实体（保留旧投影，代价：本帧不追平）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
+      "template": "[布局] 本趟结算零产出但仍有未稳定实体（收敛判据已追平，代价：本帧不追平；真正的轮次耗尽走 LayoutConvergenceCycle_violated）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
     },
@@ -1612,6 +1627,11 @@
     "SkinAppearance_ContractViolation": {
       "template": "[外观] 契约违例（安装继续，违例可见）— profile={profile}, carrier={carrier}, requires={requires}, violations={violations}",
       "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinAppearance_ContractVerdict": {
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, degradations={degradations}",
+      "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_doublebuffer_unavailable": {

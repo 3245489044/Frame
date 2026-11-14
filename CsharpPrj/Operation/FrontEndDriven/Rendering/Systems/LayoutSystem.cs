@@ -905,15 +905,17 @@ public class LayoutSystem
         }
 
         var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        var correctedInScope = _splitterClampTotalsByScope.GetValueOrDefault(scopeKey);
 
         // 进展判定：同一几何/最小宽/比例下，上一次校正后亏空必须严格减少；否则停手并落显式事实，
         // 不拿「再排一次」当兜底（整数像素边界上 22/dim 可能取整后原地不动）。
-        int priorAttempts = 0;
-        if (_splitterClampAttempts.TryGetValue(entity, out var prev)
+        var hasPrev = _splitterClampAttempts.TryGetValue(entity, out var prev)
             && prev.SplitterPx == fit.SplitterPx
             && prev.FirstMin == fit.FirstMinContentPx
             && prev.SecondMin == fit.SecondMinContentPx
-            && Math.Abs(prev.Ratio - fit.Ratio) < 1e-9)
+            && Math.Abs(prev.Ratio - fit.Ratio) < 1e-9;
+        int priorAttempts = 0;
+        if (hasPrev)
         {
             if (fit.DeficitPx >= prev.Deficit)
             {
@@ -937,19 +939,20 @@ public class LayoutSystem
             _splitterClampAttempts.Remove(entity);
         }
 
-        var correctedInScope = _splitterClampTotalsByScope.GetValueOrDefault(scopeKey);
         if (correctedInScope >= SplitterClampMaxPerScope)
         {
             if (LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentFitClampNoProgress|{scopeKey}|scope-cap", 60000))
             {
+                // 与 LogSplitterClampNoProgress 同一字段集（已发布模板不可变：上限值由 reason 表达，不新增占位符）。
                 FrontEndDrivenLog.Log("Layout_Splitter_ContentFitClampNoProgress", new
                 {
                     scope = scopeKey,
                     splitter = ControlNameOf(entity),
                     reason = "scope-cap",
-                    cap = SplitterClampMaxPerScope,
-                    corrections = correctedInScope,
+                    beforeRatio = Math.Round(fit.Ratio, 4),
+                    afterRatio = Math.Round(fit.Ratio, 4),
                     deficitPx = fit.DeficitPx,
+                    previousDeficitPx = hasPrev ? prev.Deficit : fit.DeficitPx,
                     attempts = priorAttempts,
                     epoch = _layoutEpoch,
                 });
@@ -1006,7 +1009,8 @@ public class LayoutSystem
 
     /// <summary>校正无进展的显式事实（不允许用重排次数掩盖「一步没动」）。</summary>
     private void LogSplitterClampNoProgress(
-        Entity entity, string scopeKey, in SplitterClampAttempt prev, in SplitterContentFit fit, string reason)
+        Entity entity, string scopeKey, in SplitterClampAttempt prev, in SplitterContentFit fit,
+        string reason)
     {
         if (!LogEmissionGate.ShouldEmit($"fde:Layout_Splitter_ContentFitClampNoProgress|{ControlNameOf(entity)}", 60000))
             return;

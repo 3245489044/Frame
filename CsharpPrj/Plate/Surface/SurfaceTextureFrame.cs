@@ -24,7 +24,87 @@ public enum SurfaceBackdropContent
 }
 
 /// <summary>
-/// 内容层事实的**唯一判定点**（受控原因码 → 内容状态）。
+/// 背景源的**显式封闭状态**（与「来源种类」分离：状态说明能不能等，种类说明等到什么）。
+/// <para>只有 <see cref="Unavailable"/> 是降档依据；<see cref="NotRequested"/> / <see cref="InProgress"/>
+/// 是等待态，不得据此扣档，也不得据此冒充已有像素。</para>
+/// </summary>
+public enum SurfaceSourceState
+{
+    /// <summary>不可用（无来源 / 无捕获许可 / 显式失败）。缺省值 = fail-closed。</summary>
+    Unavailable = 0,
+
+    /// <summary>未请求（宿主从未声明要背板）。可等待，不扣档。</summary>
+    NotRequested = 1,
+
+    /// <summary>进行中（采集/合成尚未产出）。可等待，不扣档。</summary>
+    InProgress = 2,
+
+    /// <summary>可用（有真实内容源）。</summary>
+    Available = 3,
+}
+
+/// <summary>
+/// 来源状态的**唯一判定点**（状态推导与档位上限都只在这里）。
+/// <para>别处不得再对 <see cref="SurfaceTextureKind.None"/> 分支推断「有没有来源」或「可不可等」——
+/// 那正是「采集进行中」与「来源不可用」被同一个 <c>Kind=None</c> 混淆的成因。</para>
+/// </summary>
+public static class SurfaceSourceStateRules
+{
+    /// <summary>「进行中」的受控原因码（采集侧声明可等待时使用；与「不可用」区分）。</summary>
+    public const string TokenPending = "source-pending";
+
+    /// <summary>「未请求」的受控原因码（宿主从未声明要背板时使用）。</summary>
+    public const string TokenNotRequested = "source-not-requested";
+
+    /// <summary>「不可用」的受控原因码（与既有 <c>backdrop-unavailable</c> 同值）。</summary>
+    public const string TokenUnavailable = "backdrop-unavailable";
+
+    /// <summary>
+    /// 判定来源状态（**唯一推导**）：有载荷即可用；无载荷只按受控原因码区分等待态与不可用，
+    /// 未标识的一律按不可用（fail-closed，不以「没信息」冒充「可以等」）。
+    /// </summary>
+    /// <param name="kind">来源种类。</param>
+    /// <param name="reason">来源原因码（成功帧为空）。</param>
+    public static SurfaceSourceState Of(SurfaceTextureKind kind, string? reason)
+    {
+        if (kind != SurfaceTextureKind.None) return SurfaceSourceState.Available;
+        if (string.Equals(reason, TokenPending, StringComparison.Ordinal)) return SurfaceSourceState.InProgress;
+        if (string.Equals(reason, TokenNotRequested, StringComparison.Ordinal)) return SurfaceSourceState.NotRequested;
+        return SurfaceSourceState.Unavailable;
+    }
+
+    /// <summary>是否等待态（未请求 / 进行中）：等待态不得作为降档依据。</summary>
+    /// <param name="state">来源状态。</param>
+    public static bool IsWaitable(this SurfaceSourceState state)
+        => state is SurfaceSourceState.NotRequested or SurfaceSourceState.InProgress;
+
+    /// <summary>
+    /// 状态 → 降级码（**唯一映射**）：只有「不可用」给出已登记码 <see cref="TokenUnavailable"/>；
+    /// 等待态与可用态返回空串——**等待不是降级**，不得让降级清单在正常等待时长出条目。
+    /// <para>调用方按返回值是否为空决定是否入降级清单；禁再把帧的 <c>Reason</c> 当码名推进去
+    /// （<c>Reason</c> 只做不可用时的细节/状态 token，不是码位）。</para>
+    /// </summary>
+    /// <param name="state">来源状态。</param>
+    public static string DegradeCodeOf(SurfaceSourceState state)
+        => state == SurfaceSourceState.Unavailable ? TokenUnavailable : string.Empty;
+
+    /// <summary>
+    /// 状态 × 种类 → 玻璃档上限；<c>null</c> = 未判定（等待态），不参与扣档。
+    /// <para>只有 <see cref="SurfaceSourceState.Unavailable"/> 得到 <see cref="GlassTier.Unsupported"/>；
+    /// 种类 → 档仍只有 <see cref="SurfaceTextureFrame.MaxTierOf"/> 一份映射。</para>
+    /// </summary>
+    /// <param name="state">来源状态。</param>
+    /// <param name="kind">来源种类。</param>
+    public static GlassTier? MaxTierOf(SurfaceSourceState state, SurfaceTextureKind kind) => state switch
+    {
+        SurfaceSourceState.Available => SurfaceTextureFrame.MaxTierOf(kind),
+        SurfaceSourceState.Unavailable => GlassTier.Unsupported,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// 内容层事实的**唯一判定点**（来源状态 + 受控原因码 → 内容状态）。
 /// <para>Plate 不引用 <c>SurfacePaint.Contracts</c>（依赖方向相反），故按受控码字面量桥接；
 /// 由采集侧直接写入结构化字段后本桥可删（见交付文档「跨范围申请」）。</para>
 /// </summary>
@@ -37,13 +117,13 @@ public static class SurfaceBackdropContentRules
     public const string TokenFlat = "window-content-flat";
 
     /// <summary>判定内容层状态（原因码优先：即使帧声明了来源，平坦/空内容也按内容事实计）。</summary>
-    /// <param name="kind">来源种类。</param>
-    /// <param name="reason">不可用原因码（成功帧为空）。</param>
-    public static SurfaceBackdropContent Of(SurfaceTextureKind kind, string? reason)
+    /// <param name="state">来源状态（不再由种类推断「有没有来源」）。</param>
+    /// <param name="reason">来源原因码（成功帧为空）。</param>
+    public static SurfaceBackdropContent Of(SurfaceSourceState state, string? reason)
     {
         if (string.Equals(reason, TokenFlat, StringComparison.Ordinal)) return SurfaceBackdropContent.Flat;
         if (string.Equals(reason, TokenEmpty, StringComparison.Ordinal)) return SurfaceBackdropContent.Empty;
-        return kind == SurfaceTextureKind.None ? SurfaceBackdropContent.Unknown : SurfaceBackdropContent.Present;
+        return state == SurfaceSourceState.Available ? SurfaceBackdropContent.Present : SurfaceBackdropContent.Unknown;
     }
 
     /// <summary>内容层是否为空或平坦（= 依赖背板像素的光学项必须摘除）。</summary>
@@ -109,8 +189,14 @@ public sealed record SurfaceTextureFrame(
     string Reason = "",
     string Detail = "")
 {
-    /// <summary>是否有真实内容源。</summary>
-    public bool Available => Kind != SurfaceTextureKind.None;
+    /// <summary>来源的显式状态（推导只有一份：<see cref="SurfaceSourceStateRules.Of"/>）。</summary>
+    public SurfaceSourceState State => SurfaceSourceStateRules.Of(Kind, Reason);
+
+    /// <summary>是否有真实内容源（= 状态可用；等待态不是可用）。</summary>
+    public bool Available => State == SurfaceSourceState.Available;
+
+    /// <summary>是否等待态（未请求 / 进行中）：调用方必须等待，不得据此降级或冒充有像素。</summary>
+    public bool Awaiting => State.IsWaitable();
 
     /// <summary>
     /// 内容层的像素事实（判定见 <see cref="SurfaceBackdropContentRules.Of"/>）。
@@ -118,7 +204,7 @@ public sealed record SurfaceTextureFrame(
     /// 内容为空/平坦（<see cref="SurfaceBackdropContent.Empty"/> / <see cref="SurfaceBackdropContent.Flat"/>）
     /// 时玻璃仍可画，只摘掉依赖背板像素的光学项。</para>
     /// </summary>
-    public SurfaceBackdropContent ContentState => SurfaceBackdropContentRules.Of(Kind, Reason);
+    public SurfaceBackdropContent ContentState => SurfaceBackdropContentRules.Of(State, Reason);
 
     /// <summary>显式不可用（无背景纹理/无捕获许可）。</summary>
     public static readonly SurfaceTextureFrame Unavailable = new(
@@ -130,10 +216,37 @@ public sealed record SurfaceTextureFrame(
         0L,
         null,
         string.Empty,
-        "backdrop-unavailable");
+        SurfaceSourceStateRules.TokenUnavailable);
 
-    /// <summary>该来源可达的玻璃上限。</summary>
-    public GlassTier MaxTier => MaxTierOf(Kind);
+    /// <summary>采集进行中（可等待；**不得**据此扣档，也不得冒充有像素）。</summary>
+    public static readonly SurfaceTextureFrame Pending = new(
+        SurfaceTextureKind.None,
+        new SurfaceLightCoverage(0f, 0f, 1f, 1f),
+        96,
+        0f,
+        0f,
+        0L,
+        null,
+        string.Empty,
+        SurfaceSourceStateRules.TokenPending);
+
+    /// <summary>宿主未请求背板（可等待；不扣档，但也不得产出 backdrop 像素）。</summary>
+    public static readonly SurfaceTextureFrame NotRequested = new(
+        SurfaceTextureKind.None,
+        new SurfaceLightCoverage(0f, 0f, 1f, 1f),
+        96,
+        0f,
+        0f,
+        0L,
+        null,
+        string.Empty,
+        SurfaceSourceStateRules.TokenNotRequested);
+
+    /// <summary>
+    /// 该来源可达的玻璃上限；<c>null</c> = 未判定（等待态），不参与扣档。
+    /// <para>只有「不可用」得到 <see cref="GlassTier.Unsupported"/>；「进行中」不得被读成不可达。</para>
+    /// </summary>
+    public GlassTier? MaxTier => SurfaceSourceStateRules.MaxTierOf(State, Kind);
 
     /// <summary>
     /// 背景源种类 → 玻璃档上限（**唯一映射表**：<see cref="SurfaceBackdropFrame.MaxTier"/> 也转调本方法）。

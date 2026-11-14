@@ -111,6 +111,20 @@ public static class SurfaceEngineFramePump
         });
     }
 
+    /// <summary>
+    /// 背板基底项缺失的出口码：**按缺口所在的那一态选码**，不把「未请求 / 进行中 / 不可用 / 有不放行」压成一句。
+    /// <para>四态与两轴各自可分辨，读日志的人不必再从「backdrop-layer-without-glass」反推根因。</para>
+    /// </summary>
+    /// <param name="provision">背板裁决值。</param>
+    private static string BackdropAbsenceCode(in SurfaceBackdropProvision provision) => provision.State switch
+    {
+        SurfaceSourceState.InProgress => SurfaceReasonCode.Of(SurfaceReason.BackdropPending),
+        SurfaceSourceState.NotRequested => SurfaceReasonCode.Of(SurfaceReason.BackdropNotRequested),
+        SurfaceSourceState.Unavailable => SurfaceReasonCode.Of(SurfaceReason.BackdropUnavailable),
+        // 背板可用但档位未放行（需求侧缺口）：沿用既有码，语义未变。
+        _ => "backdrop-layer-without-glass",
+    };
+
     private static string SlotPaceKey(SurfaceFrameJob job)
         => CacheKey(job.Domain, job.Request.Width + "x" + job.Request.Height + "@" + job.Request.Dpi);
 
@@ -990,16 +1004,23 @@ public static class SurfaceEngineFramePump
         var items = new List<SurfaceDrawItem>(ordered.Count + 1);
         var hasBackdropItem = false;
 
+        // 背板判据拆两轴（不再压成 `Available && EmitsBackdrop` 一个 bool）：
+        // 需求不成立（档位未放行/载体不声明）与供给不成立（不可用/进行中）必须可分辨，各自落不同的出口码。
+        var backdropDemand = glass is { EmitsBackdrop: true }
+            ? SurfaceBackdropDemand.Required
+            : SurfaceBackdropDemand.NotRequired;
+        var backdropProvision = SurfaceBackdropProvision.Evaluate(backdrop, backdropDemand);
+
         // 真玻璃基底：只有真实背景源 + 规格允许出玻璃时才生成（无源不生成，禁以 Fill 冒充）。
         // 「算不算玻璃」不再在本处二次判定：读选层规格的唯一放行结论（档位 ∧ 载体兑现，同源于契约判据）。
-        if (backdrop is { Available: true } && glass is { EmitsBackdrop: true })
+        if (backdropProvision.Admits && glass is { } glassSpec)
         {
             var radius = Math.Max(0f, specs.MaterialRadius) * scale;
 
             // 介质光学进像素：厚度 × 消光 → T = exp(−σ·d)，由 Flags 位 3 + 高字节 8 位定点带给着色器。
             // 这是「声明厚度真的产像素」的唯一通道（此前 medium 恒为 null ⇒ 着色器一直走 0.78 常数混合）。
             var thicknessDip = DeclaredThicknessDip(specs);
-            var tau = glass.Optics.TransmittancePerDepthUnit;
+            var tau = glassSpec.Optics.TransmittancePerDepthUnit;
             var mediumDeclared = thicknessDip > 0f && tau.HasValue;
             var transmission = mediumDeclared
                 ? SurfaceGlassCompositionMath.TransmissionOf(
@@ -1007,17 +1028,17 @@ public static class SurfaceEngineFramePump
                 : 1f;
 
             // glass_ior 折算进已有的无量纲折射强度槽位（不新增 b0 字段）；1.5 = 参考值 ⇒ 比值 1.0，旧观感不变。
-            var refract = glass.RefractStrength;
-            if (glass.Optics.Ior is { } ior)
+            var refract = glassSpec.RefractStrength;
+            if (glassSpec.Optics.Ior is { } ior)
                 refract *= SurfaceGlassCompositionMath.IorDeviationRatio(ior);
 
             items.Add(new SurfaceDrawItem(
                 bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                radius, unchecked((uint)glass.TintArgb), 1f, 0f,
+                radius, unchecked((uint)glassSpec.TintArgb), 1f, 0f,
                 SurfaceDrawKind.Backdrop,
                 unchecked((ushort)SurfaceGlassCompositionMath.PackTransmission(
                     SurfaceDrawFlags.Decor, mediumDeclared, transmission)),
-                glass.BlurSigma, refract, glass.Dispersion, glass.FresnelStrength,
+                glassSpec.BlurSigma, refract, glassSpec.Dispersion, glassSpec.FresnelStrength,
                 textureId: 1));
             hasBackdropItem = true;
         }
@@ -1032,8 +1053,8 @@ public static class SurfaceEngineFramePump
                 if (!hasBackdropItem)
                 {
                     LogDegraded(
-                        log, "backdrop-layer-without-glass",
-                        subject + "|" + spec.Primitive);
+                        log, BackdropAbsenceCode(backdropProvision),
+                        subject + "|" + spec.Primitive + "|" + backdropProvision.Describe());
                 }
 
                 continue;

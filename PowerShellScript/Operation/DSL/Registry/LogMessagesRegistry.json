@@ -246,13 +246,13 @@
       "channel": "msgId",
       "msgId": "frame.pipeline.capture.abandoned",
       "owner": "Operation/FrontEndDriven",
-      "status": "removed",
+      "status": "reserved",
       "level": "Info",
       "template": "[帧管线] 采集封送放弃 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, streak={streak}",
       "placeholders": ["streak", "timeoutMs", "waitMs", "window"],
-      "triggers": ["（无发射点）原 SurfaceRefreshHost.EmitCaptureWaitEvidence 超时拍"],
+      "triggers": ["（无发射点：2026-11-14 已并入 surface.capture.marshal_timeout，槽位保留为墓碑）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "2026-11-14 去重：与 surface.capture.marshal_timeout 同一拍同一事实（R2），waitMs/streak 已迁入后者，本 msgId 删除；按 msgId 计超时次数不再得 2 倍。"
+      "note": "2026-11-14 去重（R2）：与 surface.capture.marshal_timeout 同一拍同一事实，waitMs/streak 已迁入后者，本 msgId 已从词表删除、无发射点；status=reserved 表示「槽位保留但未启用」（check10 只允许 reserved/registered/existing-debt，不支持 removed），保留墓碑防再次被误加回。若需复活须走统一登记并改回 registered。"
     },
     {
       "domain": "合成未执行（车道出口）",
@@ -320,13 +320,13 @@
       "channel": "msgId",
       "msgId": "FunctionExecutedRender_scope_unresolved",
       "owner": "Operation/FrontEndDriven（重渲染 scope）",
-      "status": "registered",
+      "status": "reserved",
       "level": "Debug",
       "template": "[重渲染] 函数声明不触发重渲染（RenderingAffinity=None，设计内非缺参）— scope={scope}, reason={reason}, source={source}, affinity={affinity}",
       "placeholders": ["affinity", "reason", "scope", "source"],
-      "triggers": ["FunctionExecutedRenderBridge 重渲染触发点（scope 为空时）"],
+      "triggers": ["（无发射点：2026-11-14 由「布局二次渲染消除」线删除，槽位保留为墓碑）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "由对应线直接写入 fde 词表，本次由 registry owner 补登记（模板以词表为准）。"
+      "note": "墓碑（status=reserved=槽位保留但未启用，check10 不支持 removed）：原用途=重渲染触发点 scope 为空时显式暴露 R-SCOPE-UNRESOLVED；「布局二次渲染消除」线把 None 与空 scope 两类事实拆成 FunctionExecutedRender_declined（Debug）后本键零发射点，已从 fde 词表删除并登记退役（SurfaceLogTemplateRetirements.psd1）。若要恢复：须先接发射点，再走统一登记改回 registered，不得直接往词表加键。"
     },
     {
       "domain": "装饰器材质待定",
@@ -416,12 +416,12 @@
       "msgId": "SurfaceThemeBinding_resampled",
       "owner": "Projects/Plug/Agent（Agent.Ui SurfaceThemeBinding）",
       "status": "registered",
-      "level": "Debug",
+      "level": "Info",
       "template": "[表面] 主题重采样完成 — applicable={applicable}, materialRules={materialRules}, materialRuleHits={materialRuleHits}, materialSample={materialSample}",
       "placeholders": ["applicable", "materialRuleHits", "materialRules", "materialSample"],
       "triggers": ["SurfaceThemeBinding.PushThemeOneOnUi（resample=true 且推送成功后的装后重采样）"],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
-      "note": "三态设计（勿把 null 当缺失）：① 不适用页 applicable=false，materialRules/materialRuleHits=null、materialSample='n/a'，不进命中率分母；② 适用且 0 命中 applicable=true、materialRuleHits=0，进分母；③ 缺字段（readback 未带）= 未知，同样不进分母。门禁只比调用点字段名，赋 null 仍算「已提供」，不存在「必须为非空数字」的校验，无需放宽。"
+      "note": "三态设计（勿把 null 当缺失）：① 不适用页 applicable=false，materialRules/materialRuleHits=null、materialSample='n/a'，不进命中率分母；② 适用且 0 命中 applicable=true、materialRuleHits=0，进分母；③ 缺字段（readback 未带）= 未知，同样不进分母。门禁只比调用点字段名，赋 null 仍算「已提供」，不存在「必须为非空数字」的校验，无需放宽。2026-11-14：level 由 Debug 升 Info，作为 B1 门禁默认级别可见的生效证据（词表同步）；降级前须先改 B1 marker。"
     },
     {
       "domain": "主题重采样错过",
@@ -1508,11 +1508,24 @@
       "owner": "Operation/FrontEndDriven（LayoutSystem）",
       "status": "registered",
       "level": "Info",
-      "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
-      "placeholders": ["afterRatio", "bar", "beforeRatio", "deficitPx", "firstMinContentPx", "secondMinContentPx", "splitter", "splitterPx", "verdictBefore"],
+      "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, deficitAfter={deficitAfter}, attempts={attempts}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
+      "placeholders": ["afterRatio", "attempts", "bar", "beforeRatio", "deficitAfter", "deficitPx", "firstMinContentPx", "secondMinContentPx", "splitter", "splitterPx", "verdictBefore"],
       "triggers": ["LayoutSystem.TryCorrectSplitterRatio（亏空可消除且比例确实被改写；同 splitter 60s 一条）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "2026-11-14 新增（N1）：SplitterContentFit 结论的唯一后果——把 SplitterRatioComponent 夹进「两侧内容最小宽都装得下」的可行域并重判；物理不可满足时不写比例，仍由 Layout_Splitter_ContentUnderflow（Warning）记账。"
+      "note": "2026-11-14 新增（N1）：SplitterContentFit 结论的唯一后果——把 SplitterRatioComponent 夹进「两侧内容最小宽都装得下」的可行域并重判；物理不可满足时不写比例，仍由 Layout_Splitter_ContentUnderflow（Warning）记账。本键为本批新开、尚无历史日志，占位符随发射点补齐 deficitAfter/attempts 不触发「已发布模板不可变」（与词表逐字一致）。"
+    },
+    {
+      "domain": "分割面板比例校正无进展",
+      "channel": "msgId",
+      "msgId": "Layout_Splitter_ContentFitClampNoProgress",
+      "owner": "Operation/FrontEndDriven（LayoutSystem）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[布局] 分割面板比例校正无进展（停止校正，保留亏空） — scope={scope}, splitter={splitter}, reason={reason}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, previousDeficitPx={previousDeficitPx}, attempts={attempts}, epoch={epoch}",
+      "placeholders": ["afterRatio", "attempts", "beforeRatio", "deficitPx", "epoch", "previousDeficitPx", "reason", "scope", "splitter"],
+      "triggers": ["LayoutSystem.TryCorrectSplitterRatio / LogSplitterClampNoProgress（reason=no-strict-decrease / attempt-cap / scope-cap；同 splitter 或同 scope+cap 60s 一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "2026-11-14 新增（N1 收敛判据）：校正必须让亏空严格下降，否则停在原地并落「无进展」显式事实；每实体最多 3 趟、每 scope 最多 16 次。reason 三态（no-strict-decrease / attempt-cap / scope-cap）共用同一字段集；上限值（实体 3 / scope 16）是代码常量、由 reason 表达，不新增占位符（避免改已发布模板）。scope-cap 分支未写比例，故 beforeRatio=afterRatio。"
     },
     {
       "domain": "布局收敛未稳定",
@@ -1569,6 +1582,76 @@
       "triggers": ["WorkflowLibrary.RegisterAllWorkflowsToHub（PostInit，全部函数库注册后；scope=batch）", "WorkflowLibrary.RegisterWorkflow（单条注册；scope=single）"],
       "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
       "note": "2026-11-14 新增：步骤函数校验从 RegisterAll（函数库反射注册期，按 manifest 顺序、注册表未齐）移到 PostInit。三问可答：total=校验的工作流定义数，warningCount=告警数，detail=告警明细（工作流:函数）。原 WorkflowLibrary_RegisterAll_completed 的 warnings 字段同批移除，单条 RegisterWorkflow 路径的告警由本键承载，不留静默出口。"
+    },
+    {
+      "domain": "段池预算账",
+      "batch": "2026-11-14 日志登记面收口（孤儿棘轮销账）",
+      "channel": "msgId",
+      "msgId": "engine.pool.budget",
+      "owner": "Frame/Share/Frameworks/SurfacePaint（EngineSurfaceBridge）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[引擎] 段池预算账（形状集合变化时一条）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
+      "placeholders": ["budgetMiB", "demandMiB", "evictedEntries", "evictedMiB", "generation", "hardMiB", "shapes"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1077-1086（SurfaceCompatLog.Log，经 SurfaceLogEmission.PoolBudgetKey 窗口聚合、force=true）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：低频汇总类账目（形状集合变化才一条），只记「这一刻预算多少、淘汰了多少」，不需要读者行动。SurfacePaint 无独立词表——SurfaceCompatLog.Sink 由宿主注入 FrontEndDrivenLog.Log，同族 engine.* 键（texture.publish/batch/batch.fallback）均在本文件，故不新建杂项文件。"
+    },
+    {
+      "domain": "帧段预建回退",
+      "batch": "2026-11-14 日志登记面收口（孤儿棘轮销账）",
+      "channel": "msgId",
+      "msgId": "engine.frame-section.fallback",
+      "owner": "Frame/Share/Frameworks/SurfacePaint（EngineSurfaceBridge）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[引擎] 帧段预建回退逐卡路径（慢路径）— cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
+      "placeholders": ["budgetMiB", "cause", "createFailures", "generation", "height", "poolRejections", "width"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1108-1117（LogFrameSectionFallback；cause=create-failed | over-capacity；窗口见 SurfaceLogEmission.FrameSectionFallbackMs）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Warning：出现即意味着帧段预建没走成、退回逐卡慢路径——create-failed 要查显存/句柄，over-capacity 说明预算不足，读者需要据此行动；与同族 engine.batch.fallback（Warning）同口径。模板占位符 = 发射点实参集合；width/height 以 size={width}x{height} 形态落文本。"
+    },
+    {
+      "domain": "帧端口状态切换",
+      "batch": "2026-11-14 日志登记面收口（孤儿棘轮销账）",
+      "channel": "msgId",
+      "msgId": "surface.frame.port",
+      "owner": "Frame/Share/Frameworks/SurfacePaint（SurfaceEngineFramePump）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 帧端口状态切换 — state={state}, requests={requests}",
+      "placeholders": ["requests", "state"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs:426-430（log?.Write；仅在端口 missing/resumed 状态翻转时一条）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：状态翻转的低频记录（state=missing | resumed + 累计渲染请求数），只记状态不需行动；同族 surface.frame.* 键均 Info/FrontEndDriven.Skin。"
+    },
+    {
+      "domain": "外观契约裁决快照",
+      "batch": "2026-11-14 日志登记面收口（孤儿棘轮销账）",
+      "channel": "msgId",
+      "msgId": "SkinAppearance_ContractVerdict",
+      "owner": "Frame/Share/Frameworks/SurfacePaint/Appearance（SkinAppearanceInstaller）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, degradations={degradations}",
+      "placeholders": ["admitsGlass", "backdropAdmission", "carrier", "carrierUnmet", "channel", "degradations", "effectiveRequires", "glassSlotNames", "glassSlots", "profile", "requires", "slots", "unmet"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:155-173（SurfaceCompatLog.Log；每个外观档安装期一次）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：这是每档一次的裁决快照（13 字段同源），用于判读「玻璃为何没生效」；需要行动的违例已由同族 SkinAppearance_ContractViolation（Warning）单独出口，本键不重复升级。"
+    },
+    {
+      "domain": "属性面归属结论",
+      "batch": "2026-11-14 日志登记面收口（孤儿棘轮销账）",
+      "channel": "msgId",
+      "msgId": "SkinDecorator_property_face",
+      "owner": "Operation/FrontEndDriven（SkinDecorator.Judge）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
+      "placeholders": ["admission", "control", "family", "glassIntent", "limits", "material", "reason", "slot", "step", "type", "verdict"],
+      "triggers": ["Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SkinDecorator.Judge.cs:211-224（LogPropertyFace；按 槽|裁决|准入|落笔 内容去重，换档/换材质才重新提示）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：逐控件属性面归属（含 themed=false 时 reason 变为 FaceUnsupported），是状态归属而非异常；可行动的降级由 SkinDecorator_face_degraded / SkinDecorator_unsupported（均 Warning）承载，本键不重复升级。"
     }
   ]
 }

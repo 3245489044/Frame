@@ -197,28 +197,11 @@ public sealed class SurfaceCapabilityContract
     };
 
     /// <summary>
-    /// 背板结构例外表（**唯一例外**）：这些槽没有区域主容器的承接位（叶子槽），结构上不承接 <c>backdrop</c>。
-    /// <para>
-    /// 例外必须带理由，且**不允许**用「容量投影算成 0」隐式表达：声明若仍给例外槽写 <c>backdrop</c>，
-    /// <see cref="Evaluate"/> 直接判红 <c>contract-backdrop-structural-exception</c>（含槽/档/材质/理由）。
-    /// </para>
-    /// </summary>
-    public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions { get; } =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["row_surface"] = "leaf-row-no-draw-surface",
-            ["row_hover"] = "leaf-row-no-draw-surface",
-            ["control_face"] = "leaf-property-face-no-session",
-            ["bubble_surface"] = "leaf-part-face-shares-host-session",
-            ["bubble_stroke"] = "leaf-stroke-no-area",
-            ["panel_stroke"] = "leaf-stroke-no-area",
-            ["overlay_surface"] = "leaf-overlay-samples-host-self",
-        };
-
-    /// <summary>
     /// 叶子槽（**不在结构槽表**：没有区域主容器的承接位）。与 <see cref="StructuralSlots"/> 合起来是本契约认得的全部槽名。
     /// <para>profile 的 <c>materials</c> 只能出现这两张表的并集：新增/改名槽必须同时改这里，否则
     /// <c>contract-slot-vocabulary-drift</c> 判红（槽位清单不再各写各的）。</para>
+    /// <para><b>本表是叶子槽名集合的唯一来源</b>：<see cref="BackdropStructuralExceptions"/> 由它投影得到，
+    /// 不再维护第二份手写的键集（同集合两处手写时，新增叶子只改一处会让「例外」与「词表」给出相反结论）。</para>
     /// </summary>
     public static IReadOnlyList<string> LeafSlots { get; } = new[]
     {
@@ -230,6 +213,51 @@ public sealed class SurfaceCapabilityContract
         "row_hover",
         "control_face",
     };
+
+    /// <summary>
+    /// 叶子槽的 backdrop 例外**理由**（只存理由，不存槽名）：槽名集合的唯一来源是 <see cref="LeafSlots"/>。
+    /// <para>未在此表给出专属理由的叶子落到 <see cref="LeafBackdropDefaultReason"/> ——
+    /// 漏登记只会丢掉「可读理由」，不会让该槽静默变成可承接 backdrop（仍是保守的例外）。</para>
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> LeafBackdropReasons =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["row_surface"] = "leaf-row-no-draw-surface",
+            ["row_hover"] = "leaf-row-no-draw-surface",
+            ["control_face"] = "leaf-property-face-no-session",
+            ["bubble_surface"] = "leaf-part-face-shares-host-session",
+            ["bubble_stroke"] = "leaf-stroke-no-area",
+            ["panel_stroke"] = "leaf-stroke-no-area",
+            ["overlay_surface"] = "leaf-overlay-samples-host-self",
+        };
+
+    /// <summary>叶子槽未给出专属理由时的缺省理由（保守：仍不承接 backdrop）。</summary>
+    private const string LeafBackdropDefaultReason = "leaf-no-area";
+
+    /// <summary>
+    /// 背板结构例外表（**唯一例外**）：这些槽没有区域主容器的承接位（叶子槽），结构上不承接 <c>backdrop</c>。
+    /// <para>
+    /// 例外必须带理由，且**不允许**用「容量投影算成 0」隐式表达：声明若仍给例外槽写 <c>backdrop</c>，
+    /// <see cref="Evaluate"/> 直接判红 <c>contract-backdrop-structural-exception</c>（含槽/档/材质/理由）。
+    /// </para>
+    /// <para>本表 = <see cref="LeafSlots"/> 的投影（键集不再第二处手写）：新增叶子只改 <see cref="LeafSlots"/>。</para>
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions { get; } =
+        BuildBackdropStructuralExceptions();
+
+    /// <summary>由叶子槽集合投影出例外表（键 = <see cref="LeafSlots"/>，值 = 专属/缺省理由）。</summary>
+    private static IReadOnlyDictionary<string, string> BuildBackdropStructuralExceptions()
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var slot in LeafSlots)
+        {
+            map[slot] = LeafBackdropReasons.TryGetValue(slot, out var reason)
+                ? reason
+                : LeafBackdropDefaultReason;
+        }
+
+        return map;
+    }
 
     /// <summary>槽名是否属于本契约词表（结构槽 ∪ 叶子槽）。</summary>
     /// <param name="slot">语义槽。</param>
@@ -474,7 +502,9 @@ public sealed class SurfaceCapabilityContract
         var structural = new HashSet<string>(StringComparer.Ordinal);
         foreach (var slot in slots)
         {
-            if ((slot.Capacity & SurfaceDecoration.Backdrop) != 0) structural.Add(slot.Slot);
+            // 与 IntentOf 读**同一个**投影（<see cref="ProjectedAcceptsBackdrop"/>）：
+            // 禁在此再内联一次「Capacity 含 backdrop」的判定，否则投影改口径时这里会静默滞后。
+            if (ProjectedAcceptsBackdrop(slots, slot.Slot)) structural.Add(slot.Slot);
         }
 
         foreach (var slotName in profile.Materials.Keys.OrderBy(key => key, StringComparer.Ordinal))
@@ -547,8 +577,9 @@ public sealed class SurfaceCapabilityContract
                     if ((declared & SurfaceDecoration.Backdrop) != 0)
                     {
                         violations.Add(new SurfaceIssue(
-                            SurfaceReasonCode.BackdropStructuralException(
-                                pair.Key, declaredProfile, material.Name, reason)));
+                            new ContractFramework.Diagnostics.OutletRecord(
+                                SurfaceReasonCode.BackdropStructuralException(
+                                    pair.Key, declaredProfile, material.Name, reason))));
                     }
 
                     declared &= ~SurfaceDecoration.Backdrop;

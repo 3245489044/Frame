@@ -87,12 +87,21 @@ public static partial class SkinDecorator
         // 需要绘制材质 = owner-draw 通道，或自绘外壳族（族 draw 材质同时充当属性面底色）。
         // 纯属性通道不解析、不产生 binding、不记缺口（属性面由投影器着色，与绘制材质无关）。
         var needsDrawMaterial = channel == SurfaceChannelKind.OwnerDraw || customShell;
-        var material = ResolveDeclaredMaterial(control, descriptor, family, needsDrawMaterial);
+        var material = ResolveDeclaredMaterial(control, descriptor, family, channel, needsDrawMaterial);
+
+        // 未登记族：不在任何换肤通道（永不换肤）。必须与 Judge / 材质台账读**同一个**通道事实：
+        // 旧实现在这里把「非 owner-draw」一律当属性通道，于是 Unsupported 控件被投影器着色，
+        // 而判据同一控件却报 skin.unsupported-control（三处互斥）。
+        if (channel == SurfaceChannelKind.Unsupported)
+        {
+            Detach(control);
+            return;
+        }
 
         // 文本/内容控件禁止不透明 owner-draw：Button/Label 在自身 OnPaint 末尾才触发 Paint 事件，
         // 在事件里铺不透明面会把控件自己画的文字盖掉（实测按钮文字消失）。
         // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
-        if (channel != SurfaceChannelKind.OwnerDraw)
+        if (channel == SurfaceChannelKind.Property)
         {
             if (customShell) PrepareCustomShell(control);
             int? tint = null;
@@ -128,6 +137,10 @@ public static partial class SkinDecorator
                 propertyFaceMaterial = propertyMaterial;
             }
 
+            // 玻璃归属在**落笔之前**定稿：能否兑现玻璃只由该材质的可透档位决定（fail-closed），与写没写成功无关。
+            // 落笔失败只影响 themed，不得改写归属结论；断言读同一份事实（见 Judge）。
+            var face = PropertyFaceOf(control, family, propertyFaceMaterial);
+
             // 先卸旧装配（含属性通道接管解除），再投影：Apply 成功才重新接管，失败即保持「未接管」。
             Detach(control);
             var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
@@ -150,10 +163,11 @@ public static partial class SkinDecorator
                 PropertyThemeFailureLogged.Forget(control);
             }
 
-            // 属性面不是「一律实心」：按属性通道契约的逐槽裁决 + 解析器逐层问题给出本控件的玻璃归属。
+            // 属性面不是「一律实心」：按属性通道契约的逐槽裁决 + 解析器档位给出本控件的玻璃归属。
             // 不建会话是**结构结论**而非通道早退：原生控件的客户区由控件类自绘（无独立绘制面、尺寸由布局器后置决定），
-            // Control.BackColor 也不承载 alpha ⇒ backdrop 层无处可挂，只能做「声明染色预合成到父链不透明底」的近似。
-            LogPropertyFace(control, family, propertyFaceMaterial, PropertyFaceOf(control, family, propertyFaceMaterial), themed);
+            // Control.BackColor 也不承载 alpha ⇒ backdrop 层无处可挂；该限制必须显式记账，不能以「emulated」冒充已兑现。
+            RecordPropertyFace(control, face, themed);
+            LogPropertyFace(control, family, propertyFaceMaterial, face, themed);
             // 「已最新」只在投影真的落地时置位：失败不盖章 ⇒ 键不变也会在下一拍重试（ERR-03）。
             if (themed)
                 StampAttached(control, key);
@@ -367,6 +381,8 @@ public static partial class SkinDecorator
     /// <param name="control">目标控件。</param>
     private static void ReleasePropertyOwnership(Control control)
     {
+        // 属性面事实随接管一起作废：否则换通道/卸除后断言仍读到上一次的归属结论（陈旧事实）。
+        ClearPropertyFace(control);
         if (!PropertyOwned.Remove(control)) return;
 
         PropertyOwnershipProbes.TryGetValue(control, out var probe);

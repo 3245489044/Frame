@@ -99,6 +99,11 @@
             Reason = '唯一发射点已随 WinFormsBackdropSource.cs 删除（背板采集重写为 SurfaceWindowBackdropSource + SurfaceBackdropCodes 受控码），全仓零发射。'
             Evidence = '检索范围 = D:\Project\Main\Frame\CsharpPrj 下全部 *.cs（排除 obj/bin/BuildOutput），命令 `Get-ChildItem -Recurse -Include *.cs | Select-String -SimpleMatch ''"SkinDecorator_backdrop_snapshot_failed"''` → 0 命中；原登记 trigger `Paint/WinFormsBackdropSource.cs:35` 连路径都缺 `Ports/` 段（该文件实际在 `Paint/Ports/`），说明该 trigger 从未被路径可达性校验过。'
         }
+        @{
+            MsgId = 'FunctionExecutedRender_scope_unresolved'
+            Reason = '「布局二次渲染消除」线把「RenderingAffinity=None」与「空 scope 未解析」两类事实拆开后，原共用出口不再发射：None 走 FunctionExecutedRender_declined（Debug），空 scope 由同一条 declined 的 reason 承载。保留模板只会让每个启动多 1 个孤儿，故删除并在此登记，登记清单改 status=reserved 留墓碑。'
+            Evidence = '全仓 *.cs 零出现：`Get-ChildItem -Recurse -Include *.cs | Select-String -SimpleMatch ''"FunctionExecutedRender_scope_unresolved"''` → 0 命中（唯一命中是 Docs 下的分析文档）；现行发射点 FunctionExecutedRenderBridge.cs:155 `Log("FunctionExecutedRender_declined", …)`。'
+        }
     )
 
     RetiredPlaceholders = @(

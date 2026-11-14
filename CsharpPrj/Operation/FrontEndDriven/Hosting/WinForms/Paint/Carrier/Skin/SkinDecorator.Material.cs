@@ -54,6 +54,15 @@ public static partial class SkinDecorator
         return SurfaceChannelPolicy.ChannelOf(family);
     }
 
+    /// <summary>通道 → 对外词（**唯一翻译点**）：台账/明细载荷都读它，禁在别处手写 <c>"property"</c>。</summary>
+    /// <param name="channel">换肤通道。</param>
+    private static string ChannelWord(SurfaceChannelKind channel) => channel switch
+    {
+        SurfaceChannelKind.OwnerDraw => "owner-draw",
+        SurfaceChannelKind.Property => "property",
+        _ => "unsupported",
+    };
+
     /// <summary>是否属于 owner-draw 白名单（**兼容别名**：委托 <see cref="ResolveChannel"/>，不构成第二套判据）。</summary>
     /// <param name="control">目标控件。</param>
     public static bool IsOwnerDrawSupported(Control? control)
@@ -74,16 +83,24 @@ public static partial class SkinDecorator
     /// 声明材质：**一次 <see cref="SurfaceMaterialResolver.Resolve"/> 调用**得到闭合三态（不再手工三级 if）。
     /// <para>段序与键规则全在框架：声明 → 族槽 → 目录 → 全局 → Pending/Unresolved；宿主只负责把
     /// 「各级是否命中 + 命中到什么」查成结构事实（<see cref="SurfaceMaterialQuery"/>）。</para>
-    /// <para>通道分流在调用前完成：<paramref name="needsDrawMaterial"/> 为 false（纯属性通道）时
+    /// <para>通道分流在调用前完成：<paramref name="needsDrawMaterial"/> 为 false（属性通道 / 未登记族）时
     /// 不进 Resolver、不产生 binding、不记缺口；逐控件行只留 Debug，Info 面由一次遍历一条汇总承担。</para>
     /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="descriptor">描述符。</param>
+    /// <param name="family">族声明（可空 = 未登记族）。</param>
+    /// <param name="channel">该控件的通道（<see cref="ResolveChannel"/> 的同一事实；台账与日志都读它）。</param>
+    /// <param name="needsDrawMaterial">是否需要绘制材质（owner-draw 或自绘外壳族）。</param>
     private static ResolvedMaterial? ResolveDeclaredMaterial(
-        Control control, ISurfaceDescriptor descriptor, SurfaceControlFamilySpec? family, bool needsDrawMaterial)
+        Control control, ISurfaceDescriptor descriptor, SurfaceControlFamilySpec? family,
+        SurfaceChannelKind channel, bool needsDrawMaterial)
     {
         var controlType = control.GetType().Name;
         if (!needsDrawMaterial)
         {
-            // 属性通道不需要绘制材质：这不是缺口，也不占 MaterialMissLogged 的「每控件一条」去重位。
+            // 不需要绘制材质：这不是缺口，也不占 MaterialMissLogged 的「每控件一条」去重位。
+            // 通道必须是**实读**的（属性通道 / 未登记族），不得在日志里一律写 property——
+            // 否则「台账说属性通道、Attach 却已经不给它着色、判据说永不换肤」三处再次互斥。
             MaterialMissLogged.Forget(control);
             MaterialBatch.Note(controlType, MaterialDecisionKind.NotApplicable);
             if (MaterialNotApplicableLogged.TryMark(control))
@@ -94,7 +111,7 @@ public static partial class SkinDecorator
                     descriptorType = descriptor.Type,
                     id = descriptor.Id,
                     name = descriptor.Name,
-                    channel = "property",
+                    channel = ChannelWord(channel),
                 });
             }
 
@@ -233,7 +250,7 @@ public static partial class SkinDecorator
         /// <summary>需要绘制材质且解析为 Bound。</summary>
         Applicable,
 
-        /// <summary>属性通道：不需要绘制材质（非缺口）。</summary>
+        /// <summary>不需要绘制材质（属性通道；或族未登记 ⇒ 同样不需要，但「永不换肤」的健康判据见 Judge）。</summary>
         NotApplicable,
 
         /// <summary>目录未就绪（Pending，不是缺口）。</summary>
@@ -291,8 +308,6 @@ public static partial class SkinDecorator
 
             ByMaterial.TryGetValue(id, out var count);
             ByMaterial[id] = count + 1;
-            if (!BackdropMaterials.Add(id)) return;
-
             var layers = 0;
             var stack = material.Layers;
             for (var i = 0; i < stack.Count; i++)
@@ -300,6 +315,11 @@ public static partial class SkinDecorator
                 if (string.Equals(stack[i].Primitive, "backdrop", StringComparison.OrdinalIgnoreCase)) layers++;
             }
 
+            // 注释与代码必须同义：只有层栈里**真的含** backdrop 的材质才进这个集合。
+            // 旧实现先 Add 再数层，于是「本批材质数」冒充「带 backdrop 的材质数」，
+            // 判据「区域层 0 层 / 只有卡面那层有」不可复算（3 个材质、1 层 backdrop 也能同时成立）。
+            if (layers == 0) return;
+            if (!BackdropMaterials.Add(id)) return;
             BackdropLayers += layers;
         }
 

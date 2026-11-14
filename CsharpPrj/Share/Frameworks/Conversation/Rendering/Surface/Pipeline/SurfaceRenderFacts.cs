@@ -60,7 +60,10 @@ public static class SurfaceRenderFactsReader
 
         var degradations = new List<string>(plan.Degradations);
         if (!light.HasFrame && !string.IsNullOrWhiteSpace(light.Reason)) degradations.Add(light.Reason);
-        if (!source.Available) degradations.Add(string.IsNullOrWhiteSpace(source.Reason) ? "backdrop-unavailable" : source.Reason);
+        // 状态 → 码位由声明层唯一映射：只有「不可用」入降级清单；等待态（未请求/进行中）不是降级。
+        // 帧的 Reason 只是状态 token/细节，不得再当码名推进降级清单。
+        var backdropCode = SurfaceSourceStateRules.DegradeCodeOf(source.State);
+        if (backdropCode.Length > 0) degradations.Add(backdropCode);
 
         return new SurfaceRenderFacts(light, source, plan, plan.Ownership, SurfaceRenderFacts.Distinct(degradations));
     }

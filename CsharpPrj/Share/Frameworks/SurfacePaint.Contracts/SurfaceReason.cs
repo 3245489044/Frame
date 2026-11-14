@@ -45,6 +45,15 @@ public enum SurfaceReason
     /// <summary>背后快照不可用。</summary>
     BackdropUnavailable,
 
+    /// <summary>
+    /// 背板只有占位帧（采集进行中/重入）：既不是可用背板，也不是来源不可用，是**第三态**。
+    /// <para>与 <see cref="BackdropUnavailable"/> 分开：把它并进「不可用」会让根因被记为缺能力。</para>
+    /// </summary>
+    BackdropPending,
+
+    /// <summary>宿主/合成侧从未请求背板（可等待态，不扣档，但也不得产出背板像素）。</summary>
+    BackdropNotRequested,
+
     /// <summary>窗口帧视图声明不可用。</summary>
     FrameViewUnavailable,
 
@@ -288,6 +297,8 @@ public static class SurfaceReasonCode
         SurfaceReason.PixelsUnreadable => "pixels-unreadable",
         SurfaceReason.EngineFrameMissing => "engine-frame-missing",
         SurfaceReason.BackdropUnavailable => "backdrop-unavailable",
+        SurfaceReason.BackdropPending => "backdrop-pending",
+        SurfaceReason.BackdropNotRequested => "backdrop-not-requested",
         SurfaceReason.FrameViewUnavailable => "surface-frame-view-unavailable",
         SurfaceReason.FrameRefreshFailed => "surface-refresh-failed",
         SurfaceReason.DecorUndeclared => "decor-undeclared",

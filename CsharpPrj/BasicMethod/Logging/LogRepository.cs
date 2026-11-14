@@ -191,6 +191,13 @@ namespace Common.Diagnostics
                 }
             }
 
+            // 折叠账的唯一主键：在打印/折叠之前分配（Record 复用，不二次分配），
+            // 这样汇总行的「未展开 S 条」可以按 Seq 在档案里逐条查回，折叠账与档案才满足可复算等式。
+            if (entry.SequenceNumber == 0)
+            {
+                entry.SequenceNumber = Interlocked.Increment(ref _nextSequence);
+            }
+
             // 过滤一次、两处共用：Console 打印与 LogWritten 广播必须同口径（否则终端与控制台内容漂移）。
             // CollapseKey：显式折叠维度（附加字段，不改正文）。无显式键 ⇒ 传 null：LogCollapser 按
             // **msgId + 正文**分桶（不同 msgId 不混桶；计数口径见 LogCollapser.Write 的 XML 注释）。
@@ -225,7 +232,7 @@ namespace Common.Diagnostics
                 {
                     LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
                         CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
-                        msgId: msgId);
+                        msgId: msgId, seq: entry.SequenceNumber);
                     // Console 模式同样广播：GUI 默认即 Console 模式，不广播则进程内订阅者（UI 终端）永收不到日志。
                     LogWritten?.Invoke(entry);
                 }
@@ -243,7 +250,7 @@ namespace Common.Diagnostics
             {
                 LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
                     CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
-                    msgId: msgId);
+                    msgId: msgId, seq: entry.SequenceNumber);
             }
 
             Record(entry);
@@ -258,7 +265,11 @@ namespace Common.Diagnostics
         private static void Record(LogEntry entry)
         {
             Interlocked.Increment(ref _recordedCount);
-            entry.SequenceNumber = Interlocked.Increment(ref _nextSequence);
+            // Seq 已在打印前分配（折叠账按它引用压制实例）；此处只在未分配时补，保持单写者（Interlocked 递增）。
+            if (entry.SequenceNumber == 0)
+            {
+                entry.SequenceNumber = Interlocked.Increment(ref _nextSequence);
+            }
 
             _logs.Enqueue(entry);
 

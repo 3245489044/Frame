@@ -742,7 +742,7 @@ internal static class SurfaceWindowBackdropSource
                 PageDiffering = pass.Counts.PageDiffering,
             };
 
-        if (frame is null) return Build(facts);
+        if (frame is null) return BuildPending(facts);
 
         return frame with
         {
@@ -842,6 +842,20 @@ internal static class SurfaceWindowBackdropSource
             SurfaceTextureKind.None,
             new SurfaceLightCoverage(0f, 0f, 1f, 1f),
             96, 0f, 0f, 0L, null, string.Empty, facts.Token, facts.Format());
+
+    /// <summary>
+    /// 采集**进行中**的帧：种类仍是 None（没有像素），但原因码必须是等待 token
+    /// （<see cref="SurfaceSourceStateRules.TokenPending"/>），否则会被推导成「不可用」并据此扣档
+    /// ——「还没采到」与「采不到」是两件事，前者只能等。
+    /// <para>只用于确实在途的出口；pass 作废/过期仍走 <see cref="BuildUnavailable"/>（fail-closed，不猜成待）。</para>
+    /// </summary>
+    private static SurfaceTextureFrame BuildPending(SurfaceBackdropFacts facts)
+        => new(
+            SurfaceTextureKind.None,
+            new SurfaceLightCoverage(0f, 0f, 1f, 1f),
+            96, 0f, 0f, 0L, null, string.Empty,
+            SurfaceSourceStateRules.TokenPending,
+            facts.Format());
 
     /// <summary>退休一帧：超出保留代数才实际释放（窗口未重采时不会释放仍在借用的帧）。</summary>
     private static void Retire(CaptureState state, SurfaceTextureFrame frame)

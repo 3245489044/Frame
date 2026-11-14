@@ -29,6 +29,12 @@ public static class SurfaceLogEmission
     /// <summary>背景纹理发布汇总的受控键。</summary>
     public const string TexturePublishKey = "engine.texture.publish";
 
+    /// <summary>单卡路径输出帧段预建失败的受控键（池容量拒绝 / 建段失败，按成因分列）。</summary>
+    public const string FrameSectionFallbackKey = "engine.frame-section.fallback";
+
+    /// <summary>段池预算变化（形状集合/卡数/淘汰）的受控键；只在形状集合变化时发一条。</summary>
+    public const string PoolBudgetKey = "engine.pool.budget";
+
     /// <summary>「帧已合成」明细行的受控键（首 3 帧 / 可见化字段变化必发，其余按 <see cref="FrameComposedMs"/> 兜底）。</summary>
     public const string FrameComposedKey = "surface.frame.composed";
 
@@ -58,6 +64,12 @@ public static class SurfaceLogEmission
 
     /// <summary>背景纹理发布汇总窗口。</summary>
     public const int TexturePublishMs = 1000;
+
+    /// <summary>单卡路径帧段预建失败窗口（与批量回退同一量级，避免逐卡刷）。</summary>
+    public const int FrameSectionFallbackMs = 5000;
+
+    /// <summary>段池预算变化的兜底窗口（正常路径由 force 在形状变化时立即发）。</summary>
+    public const int PoolBudgetMs = 1000;
 
     /// <summary>「帧已合成」的兜底窗口（与原 <c>_lastComposedLogMs</c> 的 1s 一致）。</summary>
     public const int FrameComposedMs = 1000;

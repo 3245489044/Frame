@@ -1,10 +1,12 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using ContractFramework.Observability;
 using Modules.Gather;
+using Modules.Hardware.Scheduling;
 using Modules.Threading;
 using Modules.Threading.Orchestration;
 using Share.Conversation.Rendering.Surface;
@@ -38,6 +40,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private readonly ISurfaceFrameGatherSource? _viewSource;
     private readonly ISurfaceFrameModuleSource? _moduleSource;
     private readonly ISurfacePointerSource _pointerSource;
+    private readonly Func<SurfaceCaptureAbsence>? _captureAbsence;
     private readonly SurfaceFrameContext _context = new();
     private readonly object _openGate = new();
     private volatile GatherSession? _session;
@@ -61,13 +64,15 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <param name="viewSource">声明单源端口（null ⇒ 显式回退）。</param>
     /// <param name="moduleSource">宿主侧子模块装配端口（null ⇒ 闭合失败可见）。</param>
     /// <param name="pointerSource">指针来源（null ⇒ 显式不可用）。</param>
+    /// <param name="captureAbsence">本拍采集缺席原因（null ⇒ 按 <see cref="SurfaceCaptureAbsence.NotAttempted"/> 记账）。</param>
     public SurfaceFrameRefreshRenderer(
         string slotKey,
         Func<SurfaceFrameInput?> capture,
         SurfaceFrameComposer composer,
         ISurfaceFrameGatherSource? viewSource = null,
         ISurfaceFrameModuleSource? moduleSource = null,
-        ISurfacePointerSource? pointerSource = null)
+        ISurfacePointerSource? pointerSource = null,
+        Func<SurfaceCaptureAbsence>? captureAbsence = null)
     {
         SlotKey = slotKey;
         _composer = composer;
@@ -77,6 +82,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         _viewSource = viewSource;
         _moduleSource = moduleSource;
         _pointerSource = pointerSource ?? UnavailablePointerSource.Instance;
+        _captureAbsence = captureAbsence;
     }
 
     public string SlotKey { get; }
@@ -117,6 +123,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>超预算码（**唯一定义处**；归因表按码分列，见 <see cref="DeadlineUnchanged"/>）。</summary>
     internal const string DeadlineExceededReason = "deadline-exceeded";
+
+    /// <summary>
+    /// 「本拍无采集输入」的判据码（**唯一定义处**）。
+    /// <para>命名纪律：这是采集缺席，不是窗口不可用。窗口是否存在的判据在本工程**不存在**
+    /// （没有一处检测 HWND/DC/可见性），因此不得再借用 <c>surface-window-unavailable</c>
+    /// 这个名字——借用会让「UI 线程没轮到」冒充「窗口不存在」。</para>
+    /// <para>后缀只能是 <see cref="SurfaceCaptureAbsence"/> 成员的机械 token（见
+    /// <see cref="SurfaceCaptureAbsenceTokens.ToToken"/>），调用方无法拼出第三种写法。</para>
+    /// </summary>
+    internal const string CaptureInputAbsentCode = "surface-capture-input-absent";
 
     /// <summary>外部取消码（**唯一定义处**）：不构成帧源缺失证据，不得计入降级分子。</summary>
     internal const string CanceledReason = "canceled";
@@ -180,6 +196,22 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>本拍快照代次。**null = 本拍未完成合成**（代次从 1 起，0 不作哨兵）。</summary>
     public long? LastGeneration { get; private set; }
+
+    /// <summary>
+    /// 本拍是否真的完成了合成。**替代「LastGeneration 有值」当本拍判据**：代次是「最近一拍的」，不清空，
+    /// 用它判「本拍跑过」会把上一拍的账冒充本拍。
+    /// </summary>
+    public bool LastComposedThisBeat { get; private set; }
+
+    /// <summary>
+    /// 本拍相位账（低频出口的**唯一取数口**）：九相位「跑了 / 没跑 + 为什么」。
+    /// <para>只有本拍真的合成过才投影泵的报告——否则取到的是上一拍的账，会把「本拍没跑」读成「本拍跑了」。
+    /// 未合成时投影中止登记（九行 <see cref="FramePhaseStatus.NotRun"/> + 原因），两种来源同一 schema。</para>
+    /// </summary>
+    public (string Source, long FrameIndex, string Abort, bool? WithinBudget, IReadOnlyList<PhaseReport> Rows)
+        ReadPhaseAccount()
+        => SurfaceFramePhaseAccount.Read(
+            LastComposedThisBeat ? Share.SurfacePaint.Engine.SurfaceEngineFramePump.LastFrameReport : null);
 
     /// <summary>
     /// 本拍合成所在的托管线程 id（**在工作体内部取**）。与 <c>UiThreadId</c> 对照即「合成是否已离开 UI 线程」的结构事实。
@@ -328,6 +360,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             LastGeneration = null;
             LastCards = null;
             LastComposeThreadId = 0;
+            LastComposedThisBeat = false;
             var session = _session ?? TryOpenSession();
             if (session is null)
             {
@@ -433,10 +466,21 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             input ??= _lastInput;
             if (input is null)
             {
+                // 本拍无采集输入：这是**采集缺席**，不是「窗口不可用」——本方法从未检测过窗口存在性
+                // （HWND/DC/可见性），借用窗口名会把「UI 线程没轮到 / 采不到卡」记成「窗口不存在」。
+                var absence = _captureAbsence?.Invoke() ?? SurfaceCaptureAbsence.NotAttempted;
+                var absentCode = CaptureInputAbsentCode + ":" + absence.ToToken();
+
+                // 出口自己留账：九相位、合成、桥、段池整段未执行，泵根本不会结账（FrameReport 不存在）。
+                // 没有这一行，「什么都没做」与「本拍不存在」在账上不可区分（AX.NoSilentOutlet）。
+                SurfaceFramePhaseAccount.NoteAborted(
+                    CaptureInputAbsentCode,
+                    "reason=" + absence.ToToken() + ";compose=not-entered");
+
                 return new RefreshArtifact(
                     Payload: null,
                     Outcome: RefreshOutcome.Blocked,
-                    Fingerprint: "surface-window-unavailable");
+                    Fingerprint: absentCode);
             }
 
             if (!viewport.IsValid) viewport = input.Viewport;
@@ -508,6 +552,11 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 composeThreadId = Environment.CurrentManagedThreadId;
                 snapshot = _composer.Compose(input, gather, ct);
             }
+
+            // 相位账由泵在 Compose 内部结账：**合成真的跑过**即算本拍结账（与「有没有产出新内容」无关）。
+            // 判据不能用 LastGeneration（它只在新内容成立时赋值，会把「跑了但输入等价」错误读成「没跑」）。
+            LastComposedThisBeat = true;
+            SurfaceFramePhaseAccount.NotePumped();
 
             // 「输入等价」的跳过快照不携带任何新像素（HasContent=false，见 SurfaceFrameSnapshot）：
             // 它把本拍归入「未合成」，绝不能进入交付 —— 空帧铺上去会把整窗擦成页底（G9）。

@@ -63,7 +63,8 @@ public sealed class McpBridgeClient : IMcpToolClient
         var located = McpBridgeLocator.ResolveScriptPath();
         if (located is null)
             throw new FileNotFoundException(
-                $"未定位到 MCPBridge 入口脚本（仓库相对 {McpBridgeLocator.BridgeScriptRelativePath}）。请先构建 MCPBridge 项目。",
+                $"未定位到 MCPBridge 入口脚本：已按候选根逐一上溯查找 [{McpBridgeLocator.DescribeCandidates()}]，均不存在。"
+                + "产物确实存在却报此错 ⇒ 定位根前缀与本仓布局不一致；确实不存在才需构建 MCPBridge 项目。",
                 McpBridgeLocator.BridgeScriptRelativePath);
         return located;
     }

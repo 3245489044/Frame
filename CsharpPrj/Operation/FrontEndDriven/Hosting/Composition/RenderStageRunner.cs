@@ -267,7 +267,7 @@ public sealed class RenderStageRunner
                 : "RenderStageRunner_ActualHostChildCount";
 
             FrontEndDrivenLog.Log(msgId,
-                new { scope = ctx.Scope, childCount = hostActualChildCount });
+                new { scope = ctx.Scope, childCount = hostActualChildCount, rootAttached = ctx.RootAttached });
         }
 
         return new RenderRunResult
@@ -283,7 +283,9 @@ public sealed class RenderStageRunner
             OrphanCount = apply?.RelationsSkipped ?? 0,
             ControlsSkippedCount = apply?.ControlsSkipped ?? 0,
             SkipReasons = apply?.SkipReasons,
-            HostActualChildCount = hostActualChildCount
+            HostActualChildCount = hostActualChildCount,
+            // 未回填（非状态管理场景跳过挂载阶段）按未挂载处理：成功判据不得因缺证据而放行。
+            RootAttached = ctx.RootAttached ?? false
         };
     }
 }

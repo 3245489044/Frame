@@ -143,6 +143,8 @@ public sealed class UiWorkLane : IWorkLane
             0,
             Interlocked.Read(ref _rejected),
             Interlocked.Read(ref _cancelled),
+            0,
+            0,
             Volatile.Read(ref _uiOverBudget),
             _lastError,
             ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero));

@@ -13,7 +13,17 @@ public static class ColorScience
     /// <summary>装饰色彩度上限（C*）：丝带/细边只承载色相，不承载彩度。</summary>
     public const float DecorChroma = 3f;
 
-    /// <summary>sRGB 8bit 通道 → 线性亮度分量（D65 相对亮度公式的输入）。</summary>
+    /// <summary>sRGB 8bit 通道 → 线性分量（**float 口径**：逐像素解码的唯一实现，与内核 <c>LinearColor.SrgbToLinear</c> 同式）。</summary>
+    public static float SrgbToLinear(int channel)
+    {
+        var value = Math.Clamp(channel, 0, 255) / 255f;
+        return value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
+    }
+
+    /// <summary>256 项解码表（= <see cref="SrgbToLinear"/> 的缓存）：逐像素批量路径的唯一取值来源。</summary>
+    public static ReadOnlySpan<float> SrgbToLinearTable => SrgbToLinearTableSource;
+
+    /// <summary>sRGB 8bit 通道 → 线性亮度分量（**double 口径**：Lab/连续值数学用；比 float 口径差 ≤1 ULP）。</summary>
     public static double LinearChannel(int channel)
     {
         var value = Math.Clamp(channel, 0, 255) / 255.0;
@@ -100,5 +110,14 @@ public static class ColorScience
         }
 
         return (Math.Clamp(best.R, 0, 255), Math.Clamp(best.G, 0, 255), Math.Clamp(best.B, 0, 255));
+    }
+
+    private static readonly float[] SrgbToLinearTableSource = BuildSrgbToLinearTable();
+
+    private static float[] BuildSrgbToLinearTable()
+    {
+        var table = new float[256];
+        for (var i = 0; i < table.Length; i++) table[i] = SrgbToLinear(i);
+        return table;
     }
 }

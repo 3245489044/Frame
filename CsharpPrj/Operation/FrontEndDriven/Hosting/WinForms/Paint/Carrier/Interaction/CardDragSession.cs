@@ -23,33 +23,13 @@ internal enum CardDragState
     Dragging,
 }
 
-/// <summary>拖拽开始（<c>OnDragBegin(cardId, pointer)</c>）。</summary>
-/// <param name="CardId">命中的卡键（帧快照 <c>SurfaceCardFace.Key</c>，与 <c>SurfaceAmbient.IdOf</c> 同源）。</param>
-/// <param name="Pointer">按下时刻指针（窗口客户区 DIP）。</param>
-/// <param name="StartBounds">起始矩形（窗口客户区 DIP）。</param>
-internal readonly record struct CardDragBegin(string CardId, SurfacePointerState Pointer, RectangleF StartBounds);
-
-/// <summary>拖拽推进（<c>OnDragMove(pointer)</c>；附加目标矩形与相对按下的位移）。</summary>
-internal readonly record struct CardDragMove(SurfacePointerState Pointer, RectangleF Bounds, float DeltaX, float DeltaY);
-
-/// <summary>拖拽结束（<c>OnDragEnd(pointerVelocity)</c>；速度单位 px/s）。</summary>
-/// <param name="CardId">卡键。</param>
-/// <param name="Pointer">抬起时刻指针。</param>
-/// <param name="Velocity">最近窗口速度估计（px/s；96 DPI 下 1 DIP = 1 px）。</param>
-/// <param name="Cancelled">是否因失焦/捕获被夺走/窗口销毁而强制结束。</param>
-/// <param name="CancelReason">取消原因码（正常结束为 null）。</param>
-internal readonly record struct CardDragEnd(
-    string CardId,
-    SurfacePointerState Pointer,
-    PointF Velocity,
-    bool Cancelled,
-    string? CancelReason);
-
 /// <summary>
 /// 载体级拖拽会话（**只做输入与时间**：不渲染、不写布局、不请求整帧 Compose）。
 /// <para>生命周期：<see cref="PointerPressed"/> → 多次 <see cref="PointerMoved"/> → <see cref="PointerReleased"/> | <see cref="Cancel"/>。</para>
 /// <para>速度估计：最近 <see cref="SampleCapacity"/> 帧、且不超过 <see cref="VelocityWindowMs"/> 的样本，
 /// 用「窗口首末位移 ÷ 实际时间」求平均速度（等价于逐帧速度按 dt 加权平均），**不用单帧差分**。</para>
+/// <para>出口形态：状态经 <see cref="State"/>/<see cref="CardId"/>/<see cref="TargetBounds"/> 读，生命周期经诊断计数与日志记账。
+/// 不另设 Action 事件——同一手势的第二出口（零订阅）已删除；Physics2D 的 BeginDrag/UpdateDrag/EndDrag 三元同样零引用，属 Modules 面待删项。</para>
 /// </summary>
 internal sealed class CardDragSession
 {
@@ -78,7 +58,6 @@ internal sealed class CardDragSession
     private RectangleF _cardBounds;
     private RectangleF _targetBounds;
     private SurfacePointerState _startPointer;
-    private SurfacePointerState _lastPointer;
     private int _sampleCount;
     private int _sampleNext;
 
@@ -108,17 +87,8 @@ internal sealed class CardDragSession
     /// <summary>取消次数（诊断）。</summary>
     internal long CancelCount => _cancelCount;
 
-    /// <summary>拖拽开始（按下并命中时立即触发）。</summary>
-    internal event Action<CardDragBegin>? DragBegin;
-
-    /// <summary>拖拽推进（每次指针移动；不含节流）。</summary>
-    internal event Action<CardDragMove>? DragMove;
-
-    /// <summary>拖拽结束（正常抬起或强制取消）。</summary>
-    internal event Action<CardDragEnd>? DragEnd;
-
     /// <summary>
-    /// 按下：命中测试 → 建会话 → 起活动期时钟 → 触发 <see cref="DragBegin"/>。
+    /// 按下：命中测试 → 建会话 → 起活动期时钟。
     /// </summary>
     /// <returns>需要 SetCapture 的控件；null = 未命中（不建会话、不夺捕获）。</returns>
     internal Control? PointerPressed(Form form, SurfacePointerState pointer, Point clientPixel)
@@ -133,7 +103,6 @@ internal sealed class CardDragSession
         _cardBounds = hit.Bounds;
         _targetBounds = hit.Bounds;
         _startPointer = pointer;
-        _lastPointer = pointer;
         ResetSamples();
         Record(pointer);
 
@@ -151,24 +120,21 @@ internal sealed class CardDragSession
             capture = hit.Capture is null ? "form" : hit.Capture.GetType().Name,
         });
 
-        DragBegin?.Invoke(new CardDragBegin(_cardId, pointer, _cardBounds));
         return hit.Capture ?? form;
     }
 
-    /// <summary>移动：更新目标矩形并触发 <see cref="DragMove"/>（不触发任何重绘/布局）。</summary>
+    /// <summary>移动：更新目标矩形（不触发任何重绘/布局）。</summary>
     internal void PointerMoved(SurfacePointerState pointer)
     {
         if (_state != CardDragState.Dragging) return;
 
-        _lastPointer = pointer;
         Record(pointer);
         var dx = pointer.X - _startPointer.X;
         var dy = pointer.Y - _startPointer.Y;
         _targetBounds = new RectangleF(_cardBounds.X + dx, _cardBounds.Y + dy, _cardBounds.Width, _cardBounds.Height);
-        DragMove?.Invoke(new CardDragMove(pointer, _targetBounds, dx, dy));
     }
 
-    /// <summary>抬起：用最近窗口速度估计收尾，释放活动期时钟，触发 <see cref="DragEnd"/>。</summary>
+    /// <summary>抬起：用最近窗口速度估计收尾，释放活动期时钟。</summary>
     /// <returns>true = 之前存在活动会话（调用方应 ReleaseCapture）。</returns>
     internal bool PointerReleased(SurfacePointerState pointer)
     {
@@ -193,26 +159,22 @@ internal sealed class CardDragSession
             samples,
             cancelled = false,
         });
-
-        DragEnd?.Invoke(new CardDragEnd(cardId, pointer, velocity, false, null));
         return true;
     }
 
-    /// <summary>强制结束（失焦/捕获被夺走/窗口销毁）：速度归零并标记取消，保证不留下卡住的会话。</summary>
+    /// <summary>强制结束（失焦/捕获被夺走/窗口销毁）：结束会话并计数，保证不留下卡住的会话。</summary>
     /// <returns>true = 之前存在活动会话。</returns>
     internal bool Cancel(string reason)
     {
         if (_state != CardDragState.Dragging) return false;
 
         var cardId = _cardId;
-        var pointer = _lastPointer;
         _state = CardDragState.Idle;
         _cancelCount++;
         CarrierActivityClock.Release(ClockSource);
 
         FrontEndDrivenLog.Log("ui.drag.cancel", new { card = cardId, reason });
 
-        DragEnd?.Invoke(new CardDragEnd(cardId, pointer, PointF.Empty, true, reason));
         return true;
     }
 

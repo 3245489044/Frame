@@ -92,17 +92,12 @@ public static class SurfaceAmbientMath
             $"A{angle}:X{light.ShadowX:F1}:Y{light.ShadowY:F1}:P{light.Phase:F1}:S{spotX}:T{spotY}");
     }
 
-    /// <summary>sRGB 通道 → 线性亮度分量。</summary>
-    public static double LinearChannel(int channel)
-    {
-        var value = Math.Clamp(channel, 0, 255) / 255.0;
-        return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
-    }
-
     /// <summary>sRGB → L*（D65）。</summary>
     public static double Lstar(int red, int green, int blue)
     {
-        var luminance = 0.2126 * LinearChannel(red) + 0.7152 * LinearChannel(green) + 0.0722 * LinearChannel(blue);
+        var luminance = 0.2126 * Color.ColorScience.LinearChannel(red)
+            + 0.7152 * Color.ColorScience.LinearChannel(green)
+            + 0.0722 * Color.ColorScience.LinearChannel(blue);
         return luminance <= 0.008856 ? 903.3 * luminance : 116.0 * Math.Cbrt(luminance) - 16.0;
     }
 
@@ -172,7 +167,9 @@ public static class SurfaceAmbientMath
         var r = (int)Math.Round(red);
         var g = (int)Math.Round(green);
         var b = (int)Math.Round(blue);
-        LabAB(LinearChannel(r), LinearChannel(g), LinearChannel(b), out var a, out var bOut);
+        LabAB(Color.ColorScience.LinearChannel(r),
+            Color.ColorScience.LinearChannel(g),
+            Color.ColorScience.LinearChannel(b), out var a, out var bOut);
         return new LabColor(Lstar(r, g, b), a, bOut);
     }
 

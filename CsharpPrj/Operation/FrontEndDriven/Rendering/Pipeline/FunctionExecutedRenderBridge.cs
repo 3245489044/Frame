@@ -269,7 +269,7 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                 {
                     // 走到这里必然已由 FunctionRerenderCriterion 放行（= ReRenderScope），
                     // 空 scope 是「事件未带作用域」而不是「该函数不需要渲染」⇒ 进入补偿三级。
-                    // ①重判：已注册补偿器 → 同 source 最近成功 scope（窗内）。
+                    // ①重判：同 source 最近成功 scope（窗内）。
                     var resolution = RenderScopeCompensation.Instance.Resolve(key, source);
                     if (resolution.Resolved)
                     {

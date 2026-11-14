@@ -1789,8 +1789,8 @@ internal sealed class SurfaceRefreshHost
     /// + 指针命中集（#skip / #hits=n / #full）+ 结论受控码；压进一个占位符，避免为诊断再加字段。
     /// <para>车道不再读环境值 <c>RefreshCycleContext.Trigger</c>：那会把「调度器这次怎么调的」与「本拍结论」
     /// 分成两个真相源；<paramref name="trigger"/> 来自本拍返回值，与 <c>frame.pipeline.health.trigger</c> 同源。</para>
-    /// <para>结论码覆盖全部 5 个 <see cref="RefreshOutcome"/>（changed/unchanged/skipped/failed/blocked），
-    /// 不再只把 <c>Failed</c> 加个后缀、其余 4 个同形。</para>
+    /// <para>结论码覆盖全部 6 个 <see cref="RefreshOutcome"/>（changed/unchanged/skipped/failed/blocked/canceled），
+    /// 不再只把 <c>Failed</c> 加个后缀、其余同形。</para>
     /// </summary>
     private string DescribeTrigger(RefreshTrigger trigger, RefreshOutcome outcome)
     {

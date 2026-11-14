@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using UiBackend;
 
 namespace Share.SurfacePaint;
 
@@ -90,7 +91,26 @@ public sealed record SurfacePaintReport(
             Degraded + other.Degraded,
             Skipped + other.Skipped,
             Failed + other.Failed,
-            Details.Merge(other.Details));
+            Details.Merge(other.Details))
+        {
+            // 同一卡的两段绘制共用同一份选层结论：按记录等值去重，避免同一项记两次。
+            GlassDegradations = UnionGlass(GlassDegradations, other.GlassDegradations),
+        };
+    }
+
+    private static IReadOnlyList<SurfaceGlassOpticsDegrade> UnionGlass(
+        IReadOnlyList<SurfaceGlassOpticsDegrade> left, IReadOnlyList<SurfaceGlassOpticsDegrade> right)
+    {
+        if (right.Count == 0) return left;
+        if (left.Count == 0) return right;
+
+        var merged = new List<SurfaceGlassOpticsDegrade>(left);
+        foreach (var item in right)
+        {
+            if (!merged.Contains(item)) merged.Add(item);
+        }
+
+        return merged;
     }
 
     /// <summary>单行证据。</summary>

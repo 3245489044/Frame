@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Modules.Foundations.Collections.Keyed;
 using Modules.Frameworks.LayoutKernel.Abstractions;
 using Modules.Regulation;
 
@@ -35,7 +36,7 @@ public sealed class LayoutScheduler
     private readonly LayoutSchedulerOptions _options;
     private readonly ILayoutClock _clock;
     private readonly ILayoutTrace? _trace;
-    private readonly LayoutWorkQueue<string, string> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly VersionedKeyedQueue<string, string> _pending = new(StringComparer.OrdinalIgnoreCase);
 
     // work 失败按 scope 独立计费（与"滞留帧预算"分离，不能混用）：
     // 连续失败 ≤ DrainBudget → 重新入队重试；超限 → 终态隔离并通知收敛机，坏 scope 不空转也不永久停更。

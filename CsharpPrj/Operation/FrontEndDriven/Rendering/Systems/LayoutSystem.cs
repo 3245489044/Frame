@@ -861,34 +861,20 @@ public class LayoutSystem
     /// <summary>落结论组件（值未变零写入）+ 亏空去重上报；亏空消失即清理去重记录。</summary>
     private void StoreSplitterFit(Entity entity, in SplitterContentFit fit)
     {
-        if (!_entityManager.TryGetComponent<SplitterContentFitComponent>(entity, out var existing)
-            || existing.Determined != fit.Determined
-            || existing.Fits != fit.Fits
-            || existing.SplitterPx != fit.SplitterPx
-            || existing.BarPx != fit.BarPx
-            || existing.Ratio != fit.Ratio
-            || existing.FirstPanelPx != fit.FirstPanelPx
-            || existing.SecondPanelPx != fit.SecondPanelPx
-            || existing.FirstMinContentPx != fit.FirstMinContentPx
-            || existing.SecondMinContentPx != fit.SecondMinContentPx
-            || existing.DeficitPx != fit.DeficitPx
-            || !string.Equals(existing.Verdict, fit.Verdict, StringComparison.Ordinal))
+        _entityManager.AddOrSetComponentIfChanged(entity, new SplitterContentFitComponent
         {
-            _entityManager.AddOrSetComponent(entity, new SplitterContentFitComponent
-            {
-                Determined = fit.Determined,
-                Fits = fit.Fits,
-                SplitterPx = fit.SplitterPx,
-                BarPx = fit.BarPx,
-                Ratio = fit.Ratio,
-                FirstPanelPx = fit.FirstPanelPx,
-                SecondPanelPx = fit.SecondPanelPx,
-                FirstMinContentPx = fit.FirstMinContentPx,
-                SecondMinContentPx = fit.SecondMinContentPx,
-                DeficitPx = fit.DeficitPx,
-                Verdict = fit.Verdict
-            });
-        }
+            Determined = fit.Determined,
+            Fits = fit.Fits,
+            SplitterPx = fit.SplitterPx,
+            BarPx = fit.BarPx,
+            Ratio = fit.Ratio,
+            FirstPanelPx = fit.FirstPanelPx,
+            SecondPanelPx = fit.SecondPanelPx,
+            FirstMinContentPx = fit.FirstMinContentPx,
+            SecondMinContentPx = fit.SecondMinContentPx,
+            DeficitPx = fit.DeficitPx,
+            Verdict = fit.Verdict
+        });
 
         if (!fit.Determined || fit.Fits)
         {
@@ -963,22 +949,7 @@ public class LayoutSystem
     /// <summary>写分配记录（值未变化则零写入，保证重复重排幂等）；返回是否发生实际刷新。</summary>
     private bool StoreAllocation(ProportionalLayoutPolicy.Result allocation, int parentWidth, int parentHeight)
     {
-        if (_entityManager.TryGetComponent<LayoutAllocationComponent>(allocation.Entity, out var existing)
-            && existing.Left == allocation.Left
-            && existing.Top == allocation.Top
-            && existing.Width == allocation.Width
-            && existing.Height == allocation.Height
-            && existing.ParentWidth == parentWidth
-            && existing.ParentHeight == parentHeight
-            && existing.NominalWidth == allocation.NominalWidth
-            && existing.MinWidthPx == allocation.MinWidthPx
-            && existing.OverflowPx == allocation.OverflowPx
-            && string.Equals(existing.Effective, allocation.Effective, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        _entityManager.AddOrSetComponent(allocation.Entity, new LayoutAllocationComponent
+        if (!_entityManager.AddOrSetComponentIfChanged(allocation.Entity, new LayoutAllocationComponent
         {
             Left = allocation.Left,
             Top = allocation.Top,
@@ -990,7 +961,10 @@ public class LayoutSystem
             MinWidthPx = allocation.MinWidthPx,
             Effective = allocation.Effective,
             OverflowPx = allocation.OverflowPx
-        });
+        }))
+        {
+            return false;
+        }
 
         // 成员自身亏空（分配宽 < 自身最小宽）才是「最小宽度溢出」；行带级亏空由 LogBandOverflow 汇总上报，
         // 不在此逐实体重复（同一带亏空 ≠ 每个成员都溢出）。

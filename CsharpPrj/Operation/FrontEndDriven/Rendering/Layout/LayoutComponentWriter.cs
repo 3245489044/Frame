@@ -126,21 +126,9 @@ internal static class LayoutComponentWriter
         bottom += padding.Bottom + decoration;
     }
 
-    /// <summary>ComputedLayout 唯一写入点（布局结算真源；尺寸回流同点写入）。</summary>
+    /// <summary>ComputedLayout 唯一写入点（布局结算真源；尺寸回流同点写入）；值未变零写入。</summary>
     internal static bool WriteComputed(EntityManager entityManager, Entity entity, in ComputedLayoutComponent value)
-    {
-        if (entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var current)
-            && current.Left == value.Left && current.Top == value.Top
-            && current.Width == value.Width && current.Height == value.Height
-            && current.ParentWidth == value.ParentWidth && current.ParentHeight == value.ParentHeight
-            && current.Generation == value.Generation)
-        {
-            return false;
-        }
-
-        entityManager.AddOrSetComponent(entity, value);
-        return true;
-    }
+        => entityManager.AddOrSetComponentIfChanged(entity, in value);
 
     /// <summary>ContainerSize 唯一写入点：入参为外框，内框/内容框在此一次算全。</summary>
     internal static bool WriteContainer(EntityManager entityManager, Entity entity, int left, int top, int width, int height)
@@ -166,46 +154,14 @@ internal static class LayoutComponentWriter
             ContentHeight = Math.Max(0, height - contentTop - contentBottom)
         };
 
-        if (entityManager.TryGetComponent<ContainerSizeComponent>(entity, out var current)
-            && current.Left == value.Left && current.Top == value.Top
-            && current.Width == value.Width && current.Height == value.Height
-            && current.ClientLeft == value.ClientLeft && current.ClientTop == value.ClientTop
-            && current.ClientWidth == value.ClientWidth && current.ClientHeight == value.ClientHeight
-            && current.ContentLeft == value.ContentLeft && current.ContentTop == value.ContentTop
-            && current.ContentWidth == value.ContentWidth && current.ContentHeight == value.ContentHeight)
-        {
-            return false;
-        }
-
-        entityManager.AddOrSetComponent(entity, value);
-        return true;
+        return entityManager.AddOrSetComponentIfChanged(entity, in value);
     }
 
-    /// <summary>HostBasis 唯一写入点（scope 布局基准）。</summary>
+    /// <summary>HostBasis 唯一写入点（scope 布局基准）；值未变零写入。</summary>
     internal static bool WriteHostBasis(EntityManager entityManager, Entity entity, in HostBasisComponent value)
-    {
-        if (entityManager.TryGetComponent<HostBasisComponent>(entity, out var current)
-            && current.Left == value.Left && current.Top == value.Top
-            && current.Width == value.Width && current.Height == value.Height
-            && string.Equals(current.BasisSource, value.BasisSource, StringComparison.Ordinal))
-        {
-            return false;
-        }
+        => entityManager.AddOrSetComponentIfChanged(entity, in value);
 
-        entityManager.AddOrSetComponent(entity, value);
-        return true;
-    }
-
-    /// <summary>叶控件固有高度唯一写入点（物理外框回灌；只回流高度）。</summary>
+    /// <summary>叶控件固有高度唯一写入点（物理外框回灌；只回流高度）；值未变零写入。</summary>
     internal static bool WriteIntrinsicHeight(EntityManager entityManager, Entity entity, int heightPx)
-    {
-        if (entityManager.TryGetComponent<LayoutIntrinsicHeightComponent>(entity, out var current)
-            && current.HeightPx == heightPx)
-        {
-            return false;
-        }
-
-        entityManager.AddOrSetComponent(entity, new LayoutIntrinsicHeightComponent { HeightPx = heightPx });
-        return true;
-    }
+        => entityManager.AddOrSetComponentIfChanged(entity, new LayoutIntrinsicHeightComponent { HeightPx = heightPx });
 }

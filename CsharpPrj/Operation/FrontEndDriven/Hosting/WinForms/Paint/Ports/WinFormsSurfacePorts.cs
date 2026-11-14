@@ -167,9 +167,15 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
 
         try
         {
-            frame = EngineSurfaceBridge.TryRender(_port, request, out reason, out var report);
-            Observe(report, frame is not null, reason);
+            frame = EngineSurfaceBridge.TryRender(_port, request, out reason, out var report, out var invoked);
+            // 端口健康只由「真正发起的跨边界调用」驱动：本地校验失败（条目/体积超限）不得闸死整进程。
+            if (invoked) Observe(report, frame is not null, reason);
             return frame is not null;
+        }
+        catch (OperationCanceledException)
+        {
+            // 取消是宿主意图，不是传输故障：原样上抛（帧泵按「未完成」记账，不触发闸门）。
+            throw;
         }
         catch (Exception ex)
         {
@@ -202,7 +208,7 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
             try
             {
                 var results = EngineSurfaceBridge.TryRenderMany(
-                    _batchPort, requests, out var batchReasons, out var report);
+                    _batchPort, requests, out var batchReasons, out var report, out var invoked);
                 var anyFrame = false;
                 var firstFailure = string.Empty;
                 for (var i = 0; i < requests.Count; i++)
@@ -213,8 +219,13 @@ internal sealed class WinFormsSurfaceEnginePort : ISurfaceEnginePort
                     else if (firstFailure.Length == 0) firstFailure = batchReasons[i];
                 }
 
-                Observe(report, anyFrame, firstFailure);
+                if (invoked) Observe(report, anyFrame, firstFailure);
                 return;
+            }
+            catch (OperationCanceledException)
+            {
+                // 取消不回落逐卡重试：整批保持「未完成」，由帧泵记账。
+                throw;
             }
             catch (Exception ex)
             {

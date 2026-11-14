@@ -91,39 +91,114 @@ public static partial class SkinDecorator
         internal AttachKey Key;
     }
 
+    /// <summary>SkinRefs 单条（槽键 + 材质 id）；序列相等按声明顺序比较（顺序抖动只会多挂一次，不会漏挂）。</summary>
+    private readonly record struct SkinRefKey(string Key, string? MaterialId);
+
     /// <summary>
     /// 重挂幂等键（**唯一判据**）：输入 = 所有会改变绘制结果的可变状态。
-    /// <para><see cref="ReadinessKey"/> 承载「清册代次 + 控件 DPI + 描述符材质输入签名 + 边缘归类 + 绘制通道」；
-    /// <see cref="DeclaredMaterial"/> 承载「描述符携带的材质值」（同 id 换内容 / 换档必须重挂）。</para>
+    /// <para>字段结构化而非拼接串——字段值含分隔符时拼接键会静默碰撞（如 Type 带 <c>|edge=</c> 片段）。</para>
+    /// <para><see cref="DeclaredMaterial"/> 承载「描述符携带的材质值」（同 id 换内容 / 换档必须重挂）。</para>
     /// <para>刻意**不含** <c>FingerprintOf(material)</c>：那是逐层排序拼串，若放进闸门，整页静止控件每趟都要重算
     /// （W4 已治的放大点会回退）。材质内容变化由「清册代次（每次发布必增）+ 描述符材质值」覆盖。</para>
     /// </summary>
-    private readonly record struct AttachKey(ReadinessKey Readiness, ResolvedMaterial? DeclaredMaterial);
+    private readonly struct AttachKey : IEquatable<AttachKey>
+    {
+        private readonly SkinRefKey[] _skinRefs;
+
+        internal AttachKey(
+            string? type,
+            string? id,
+            string? name,
+            SkinRefKey[] skinRefs,
+            SurfaceEdgeMode edgeMode,
+            SurfaceChannelKind channel,
+            string? backColor,
+            long catalogRevision,
+            int deviceDpi,
+            ResolvedMaterial? declaredMaterial)
+        {
+            Type = type;
+            Id = id;
+            Name = name;
+            _skinRefs = skinRefs;
+            EdgeMode = edgeMode;
+            Channel = channel;
+            BackColor = backColor;
+            CatalogRevision = catalogRevision;
+            DeviceDpi = deviceDpi;
+            DeclaredMaterial = declaredMaterial;
+        }
+
+        internal string? Type { get; }
+
+        internal string? Id { get; }
+
+        internal string? Name { get; }
+
+        internal SurfaceEdgeMode EdgeMode { get; }
+
+        internal SurfaceChannelKind Channel { get; }
+
+        internal string? BackColor { get; }
+
+        internal long CatalogRevision { get; }
+
+        internal int DeviceDpi { get; }
+
+        internal ResolvedMaterial? DeclaredMaterial { get; }
+
+        public bool Equals(AttachKey other)
+        {
+            if (!string.Equals(Type, other.Type, StringComparison.Ordinal)
+                || !string.Equals(Id, other.Id, StringComparison.Ordinal)
+                || !string.Equals(Name, other.Name, StringComparison.Ordinal)
+                || !string.Equals(BackColor, other.BackColor, StringComparison.Ordinal)
+                || EdgeMode != other.EdgeMode
+                || Channel != other.Channel
+                || CatalogRevision != other.CatalogRevision
+                || DeviceDpi != other.DeviceDpi
+                || !EqualityComparer<ResolvedMaterial?>.Default.Equals(DeclaredMaterial, other.DeclaredMaterial))
+            {
+                return false;
+            }
+
+            var left = _skinRefs ?? Array.Empty<SkinRefKey>();
+            var right = other._skinRefs ?? Array.Empty<SkinRefKey>();
+            if (left.Length != right.Length) return false;
+            for (var i = 0; i < left.Length; i++)
+            {
+                if (!left[i].Equals(right[i])) return false;
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is AttachKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(Type);
+            hash.Add(Id);
+            hash.Add(Name);
+            hash.Add(BackColor);
+            hash.Add(EdgeMode);
+            hash.Add(Channel);
+            hash.Add(CatalogRevision);
+            hash.Add(DeviceDpi);
+            hash.Add(DeclaredMaterial);
+            foreach (var item in _skinRefs ?? Array.Empty<SkinRefKey>())
+            {
+                hash.Add(item.Key);
+                hash.Add(item.MaterialId);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
 
     private static void StampAttached(Control control, in AttachKey key)
         => Attached.AddOrUpdate(control, new AttachStamp { Key = key });
-
-    /// <summary>
-    /// 描述符的材质输入签名（廉价值语义）：类型 + 标识 + 各 SkinRefs 键与材质 id。
-    /// <para>材质解析的输入 = 类型（族回查）+ Id/Name（属性槽与容器键回查）+ SkinRefs；任一变化都可能换材质，
-    /// 故全部并入签名。清册内容本身不进签名（由 <see cref="SkinMaterialCatalog.Revision"/> 覆盖）。</para>
-    /// <para>用途是补上「配置里换了 skin 引用、但投影到 WinForms 的属性值没变」这一洞：属性差异门看不到它。</para>
-    /// <para>顺序不排序：顺序抖动只会多挂一次（正确但慢），不会漏挂。</para>
-    /// </summary>
-    private static string SkinSignature(ISurfaceDescriptor? descriptor)
-    {
-        if (descriptor is null) return string.Empty;
-        var builder = new System.Text.StringBuilder(descriptor.Type, 48)
-            .Append('|').Append(descriptor.Id)
-            .Append('|').Append(descriptor.Name);
-        if (descriptor.SkinRefs is not { Count: > 0 } refs) return builder.ToString();
-        foreach (var pair in refs)
-        {
-            builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value?.MaterialId ?? "<none>");
-        }
-
-        return builder.ToString();
-    }
 
     /// <summary>
     /// 重挂幂等键的**唯一构造点**（<see cref="NeedsAttach"/> 与 <see cref="Attach"/> 共用，禁止第二份判据）。
@@ -134,15 +209,34 @@ public static partial class SkinDecorator
     /// <param name="edgeMode">族声明的边缘归类（档位变化会改绘制结果）。</param>
     private static AttachKey KeyOf(
         Control control, ISurfaceDescriptor? descriptor, SurfaceChannelKind channel, SurfaceEdgeMode edgeMode)
-        => new(
-            new ReadinessKey(
-                SkinSignature(descriptor)
-                + "|edge=" + edgeMode
-                + "|ch=" + channel
-                + "|back=" + (descriptor?.BackColor ?? string.Empty),
-                SkinMaterialCatalog.Revision,
-                "dpi=" + control.DeviceDpi),
-            descriptor?.SkinRefs is { Count: > 0 } refs ? SelectMaterial(refs) : null);
+    {
+        var refs = descriptor?.SkinRefs;
+        var skinRefs = Array.Empty<SkinRefKey>();
+        ResolvedMaterial? declaredMaterial = null;
+        if (refs is { Count: > 0 })
+        {
+            skinRefs = new SkinRefKey[refs.Count];
+            var index = 0;
+            foreach (var pair in refs)
+            {
+                skinRefs[index++] = new SkinRefKey(pair.Key, pair.Value?.MaterialId);
+            }
+
+            declaredMaterial = SelectMaterial(refs);
+        }
+
+        return new AttachKey(
+            descriptor?.Type,
+            descriptor?.Id,
+            descriptor?.Name,
+            skinRefs,
+            edgeMode,
+            channel,
+            descriptor?.BackColor,
+            SkinMaterialCatalog.Revision,
+            control.DeviceDpi,
+            declaredMaterial);
+    }
 
     /// <summary>该控件是否已处于这把键对应的装配态（闸门与 Attach 早退共用；禁第二份判据）。</summary>
     /// <param name="control">目标控件。</param>

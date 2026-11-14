@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Common.Diagnostics;
 using FrontEndDriven.Diagnostics;
 using FrameworkAbstractions.Framework;
+using Modules.Foundations.Collections.Keyed;
 using TConfig.Abstractions;
 
 namespace FrontEndDriven.Pipeline;

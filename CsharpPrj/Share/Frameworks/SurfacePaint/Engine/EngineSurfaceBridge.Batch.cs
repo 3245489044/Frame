@@ -3,9 +3,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO.MemoryMappedFiles;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -54,10 +52,6 @@ public static partial class EngineSurfaceBridge
     private static long _batchCalls;
     private static long _batchCards;
     private static long _batchCardFailures;
-    private static long _itemsSectionsCreated;
-    private static long _itemsSectionsReused;
-    private static long _frameSectionsCreated;
-    private static long _frameSectionsReused;
     private static long _lastBatchLogMs;
     private static long _loggedBatchCalls;
     private static long _loggedBatchCards;
@@ -90,16 +84,16 @@ public static partial class EngineSurfaceBridge
     public static long BatchCardFailures => Interlocked.Read(ref _batchCardFailures);
 
     /// <summary>items 命名段新建次数（稳态期望 0）。</summary>
-    public static long ItemsSectionsCreated => Interlocked.Read(ref _itemsSectionsCreated);
+    public static long ItemsSectionsCreated => _itemsSections.Created;
 
     /// <summary>items 命名段复用次数。</summary>
-    public static long ItemsSectionsReused => Interlocked.Read(ref _itemsSectionsReused);
+    public static long ItemsSectionsReused => _itemsSections.Reused;
 
     /// <summary>输出帧命名段新建次数（稳态期望 0）。</summary>
-    public static long FrameSectionsCreated => Interlocked.Read(ref _frameSectionsCreated);
+    public static long FrameSectionsCreated => _frameSections.Created;
 
     /// <summary>输出帧命名段复用次数。</summary>
-    public static long FrameSectionsReused => Interlocked.Read(ref _frameSectionsReused);
+    public static long FrameSectionsReused => _frameSections.Reused;
 
     /// <summary>
     /// 批量渲染：返回与 <paramref name="requests"/> 同序的帧（失败位为 null），并逐卡给出原因。
@@ -119,7 +113,17 @@ public static partial class EngineSurfaceBridge
     public static EngineSurfaceFrame?[] TryRenderMany(
         Func<string, string>? port, IReadOnlyList<EngineSurfaceRequest> requests, out string[] reasons,
         out EngineSelfReport? report)
+        => TryRenderMany(port, requests, out reasons, out report, out _);
+
+    /// <summary>
+    /// 批量渲染，并带出「是否真正发起了跨边界调用」（端口健康判据的唯一输入）。
+    /// <para>整批都因本地校验（条目超限）未跨边界时 <paramref name="invoked"/> = false，调用方不得据此改端口健康。</para>
+    /// </summary>
+    public static EngineSurfaceFrame?[] TryRenderMany(
+        Func<string, string>? port, IReadOnlyList<EngineSurfaceRequest> requests, out string[] reasons,
+        out EngineSelfReport? report, out bool invoked)
     {
+        invoked = false;
         var count = requests?.Count ?? 0;
         var frames = new EngineSurfaceFrame?[count];
         reasons = new string[count];
@@ -149,7 +153,7 @@ public static partial class EngineSurfaceBridge
                 continue;
             }
 
-            RenderChunk(port, requests!, start, chunk, frames, reasons, reports);
+            RenderChunk(port, requests!, start, chunk, frames, reasons, reports, ref invoked);
             start += chunk;
         }
 
@@ -164,20 +168,18 @@ public static partial class EngineSurfaceBridge
         return frames;
     }
 
-    /// <summary>一个命名段（items 或输出帧）；<see cref="InUse"/> 保证同一段不会被两批同时写。</summary>
-    private sealed class SharedSection
-    {
-        internal string Name = string.Empty;
-        internal MemoryMappedFile? Mapping;
-        internal int Length;
-        internal bool InUse;
-        internal long LastUseMs;
-    }
+    /// <summary>
+    /// items 段池（键 = 条目总数）：条目数不变即命中，稳态零 CreateNew。
+    /// <para>段名沿用 DrawShmPrefix + 进程 + 序号，与本文件的一次性段共用序号源，不会撞名。</para>
+    /// </summary>
+    private static readonly SharedSectionPool<int> _itemsSections = new(
+        () => SurfaceFrameContract.DrawShmPrefix + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
+        SectionPoolCapacity);
 
-    private static readonly object _sectionGate = new();
-    private static readonly Dictionary<int, SharedSection> _itemsSections = new();
-    private static readonly Dictionary<(int W, int H, int Slot), SharedSection> _frameSections = new();
-    private static long _frameSectionBytes;
+    /// <summary>输出帧段池（键 = (宽,高,批内槽位)）；有字节预算，装不下就让引擎自建。</summary>
+    private static readonly SharedSectionPool<(int W, int H, int Slot)> _frameSections = new(
+        () => SurfaceFrameContract.FrameShmPrefix + "out_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
+        SectionPoolCapacity, FrameSectionByteBudget);
 
     private static int ChunkLength(
         IReadOnlyList<EngineSurfaceRequest> requests, int start, int count, string[] reasons, out bool oversized)
@@ -211,7 +213,7 @@ public static partial class EngineSurfaceBridge
     private static void RenderChunk(
         Func<string, string> port, IReadOnlyList<EngineSurfaceRequest> requests,
         int start, int count, EngineSurfaceFrame?[] frames, string[] reasons,
-        EngineSelfReport?[] reports)
+        EngineSelfReport?[] reports, ref bool invoked)
     {
         var itemTotal = 0;
         var volumeTotal = 0;
@@ -282,7 +284,7 @@ public static partial class EngineSurfaceBridge
                     {
                         if (volumeSections[i] is not null)
                         {
-                            ReleaseSection(_volumeSections, volumeCount, volumeSections[i]!);
+                            _volumeSections.Return(volumeCount, volumeSections[i]!);
                             volumeSections[i] = null;
                         }
 
@@ -324,6 +326,7 @@ public static partial class EngineSurfaceBridge
                 AppendBackdropField(builder, request, textureShm, textureWidth, textureHeight, backdropPublish);
                 AppendVolumeBandField(
                     builder, volumeShm, volumeCount, frameSequence, volumeBandToken, volumeUnavailable);
+                AppendBudgetField(builder, request.Budget);
                 AppendLightField(builder, request.Light);
                 builder.Append('}');
             }
@@ -333,7 +336,13 @@ public static partial class EngineSurfaceBridge
             string? response;
             try
             {
+                invoked = true;
                 response = port(builder.ToString());
+            }
+            catch (OperationCanceledException)
+            {
+                // 取消不是传输故障：原样上抛（帧泵按「未完成」记账）。
+                throw;
             }
             catch (Exception ex)
             {
@@ -345,7 +354,7 @@ public static partial class EngineSurfaceBridge
 
             ParseBatchResponse(response, requests, start, count, frameSections, tokens, frames, reasons, reports);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // 此处只剩批级失败（items 段写入 / 协议整体不可解析等），逐卡异常已在 ParseBatchResponse 内就地归因。
             var reason = SurfaceReasonCode.Of(SurfaceReason.ResponseParseError) + ":" + ex.GetType().Name;
@@ -361,22 +370,21 @@ public static partial class EngineSurfaceBridge
         }
         finally
         {
-            if (itemsSection is not null) ReleaseSection(_itemsSections, itemTotal, itemsSection);
+            if (itemsSection is not null) _itemsSections.Return(itemTotal, itemsSection);
             for (var i = 0; i < count; i++)
             {
                 var section = frameSections[i];
                 if (section is not null)
                 {
-                    ReleaseSection(
-                        _frameSections, (requests[start + i].Width, requests[start + i].Height, i), section,
-                        framePool: true);
+                    _frameSections.Return(
+                        (requests[start + i].Width, requests[start + i].Height, i), section);
                 }
 
                 var volumeSection = volumeSections[i];
                 if (volumeSection is not null)
                 {
-                    ReleaseSection(
-                        _volumeSections, requests[start + i].Volumes?.Count ?? 0, volumeSection);
+                    _volumeSections.Return(
+                        requests[start + i].Volumes?.Count ?? 0, volumeSection);
                 }
             }
 
@@ -437,7 +445,7 @@ public static partial class EngineSurfaceBridge
         // 响应少卡：缺的那几张显式记账（不整批失败，也不静默当成功）。
         for (; index < count; index++)
         {
-            reasons[start + index] = "batch-card-missing";
+            reasons[start + index] = SurfaceFramePairing.BatchCardMissingReason;
             Interlocked.Increment(ref _batchCardFailures);
         }
 
@@ -463,13 +471,7 @@ public static partial class EngineSurfaceBridge
         if (!ok || !string.IsNullOrEmpty(degraded) || string.IsNullOrEmpty(pixelsShm))
         {
             // 与单卡同一归因口径：分类码 + 明细都保留。
-            reasons[index] = string.IsNullOrEmpty(degraded)
-                ? (string.IsNullOrEmpty(responseReason)
-                    ? SurfaceReasonCode.Of(SurfaceReason.NoPixels)
-                    : responseReason)
-                : (string.IsNullOrEmpty(responseReason) || responseReason == degraded
-                    ? degraded
-                    : degraded + "|" + responseReason);
+            reasons[index] = ComposeFailureReason(degraded, responseReason);
             Interlocked.Increment(ref _batchCardFailures);
             return;
         }
@@ -492,39 +494,14 @@ public static partial class EngineSurfaceBridge
             return;
         }
 
-        frames[index] = new EngineSurfaceFrame(
-            GetInt(card, "width", request.Width),
-            GetInt(card, "height", request.Height),
-            GetInt(card, "stride", request.Width * 4),
-            rgba,
-            GetString(card, "frameToken"),
-            GetString(card, "lightToken"),
-            GetFloat(card, "gpuMs"),
-            GetFloat(card, "readbackMs"),
-            string.Empty)
-        {
-            Degradations = degradations,
-        };
+        frames[index] = ComposeFrame(card, request, rgba, degradations);
     }
 
     private static SharedSection? AcquireItemsSection(int itemCount)
     {
-        lock (_sectionGate)
-        {
-            if (_itemsSections.TryGetValue(itemCount, out var pooled) && !pooled.InUse)
-            {
-                pooled.InUse = true;
-                pooled.LastUseMs = Environment.TickCount64;
-                Interlocked.Increment(ref _itemsSectionsReused);
-                return pooled;
-            }
-        }
-
+        if (_itemsSections.TryRent(itemCount, out var pooled)) return pooled;
         var length = SurfaceFrameContract.HeaderSize + itemCount * SurfaceFrameContract.ItemSize;
-        var section = CreateSection(SurfaceFrameContract.DrawShmPrefix, length, out var created);
-        if (section is null) return null;
-        if (created) Interlocked.Increment(ref _itemsSectionsCreated);
-        return section;
+        return _itemsSections.TryCreateLeased(length, out _);
     }
 
     private static SharedSection? AcquireFrameSection(int width, int height, int slot, out string name)
@@ -536,116 +513,18 @@ public static partial class EngineSurfaceBridge
         }
 
         var key = (width, height, slot);
+        if (_frameSections.TryRent(key, out var pooled))
+        {
+            name = pooled!.Name;
+            return pooled;
+        }
+
+        // 常驻预算：池内先淘汰最久未用，装不下就让引擎自建（退回单卡语义，不影响正确性）。
         var length = SurfaceFrameContract.HeaderSize + width * height * UiBackend.SurfacePixelFormat.BytesPerPixel;
-        lock (_sectionGate)
-        {
-            if (_frameSections.TryGetValue(key, out var pooled) && !pooled.InUse)
-            {
-                pooled.InUse = true;
-                pooled.LastUseMs = Environment.TickCount64;
-                Interlocked.Increment(ref _frameSectionsReused);
-                name = pooled.Name;
-                return pooled;
-            }
-
-            // 常驻预算：先淘汰最久未用，装不下就让引擎自建（退回单卡语义，不影响正确性）。
-            while (_frameSectionBytes + length > FrameSectionByteBudget
-                   && TryEvict(_frameSections, framePool: true))
-            {
-            }
-
-            if (_frameSectionBytes + length > FrameSectionByteBudget) return null;
-
-            var createdSection = CreateSection(SurfaceFrameContract.FrameShmPrefix + "out_", length, out var created);
-            if (createdSection is null) return null;
-            if (created) Interlocked.Increment(ref _frameSectionsCreated);
-            _frameSectionBytes += length;
-            name = createdSection.Name;
-            return createdSection;
-        }
-    }
-
-    private static SharedSection? CreateSection(string prefix, int length, out bool created)
-        => CreateSection(prefix, length, out created, out _);
-
-    private static SharedSection? CreateSection(string prefix, int length, out bool created, out string error)
-    {
-        created = false;
-        error = string.Empty;
-        try
-        {
-            var name = prefix + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence);
-            var section = new SharedSection
-            {
-                Name = name,
-                Mapping = MemoryMappedFile.CreateNew(name, length),
-                Length = length,
-                InUse = true,
-                LastUseMs = Environment.TickCount64,
-            };
-            created = true;
-            return section;
-        }
-        catch (Exception ex)
-        {
-            // 不吞错误：段创建失败要把类型与 Win32 码带出去，供调用方分类（不许退化成一句不可写）。
-            error = ex.GetType().Name + ":hr=0x"
-                    + ex.HResult.ToString("X8", System.Globalization.CultureInfo.InvariantCulture)
-                    + ":win32=0x" + Marshal.GetLastWin32Error().ToString("X8", System.Globalization.CultureInfo.InvariantCulture)
-                    + ":" + ex.Message;
-            return null;
-        }
-    }
-
-    private static void ReleaseSection<TKey>(
-        Dictionary<TKey, SharedSection> pool, TKey key, SharedSection section, bool framePool = false)
-        where TKey : notnull
-    {
-        lock (_sectionGate)
-        {
-            section.InUse = false;
-            section.LastUseMs = Environment.TickCount64;
-
-            if (pool.TryGetValue(key, out var existing) && !ReferenceEquals(existing, section))
-            {
-                // 同键已有常驻段（并发批次造成）：本段是一次性的，直接释放。
-                section.Mapping?.Dispose();
-                section.Mapping = null;
-                if (framePool) _frameSectionBytes -= section.Length;
-                return;
-            }
-
-            if (!pool.ContainsKey(key) && pool.Count >= SectionPoolCapacity && !TryEvict(pool, framePool))
-            {
-                section.Mapping?.Dispose();
-                section.Mapping = null;
-                if (framePool) _frameSectionBytes -= section.Length;
-                return;
-            }
-
-            pool[key] = section;
-        }
-    }
-
-    private static bool TryEvict<TKey>(Dictionary<TKey, SharedSection> pool, bool framePool = false)
-        where TKey : notnull
-    {
-        var oldestKey = default(TKey);
-        var oldestUse = long.MaxValue;
-        var found = false;
-        foreach (var pair in pool)
-        {
-            if (pair.Value.InUse || pair.Value.LastUseMs >= oldestUse) continue;
-            oldestUse = pair.Value.LastUseMs;
-            oldestKey = pair.Key;
-            found = true;
-        }
-
-        if (!found || oldestKey is null) return false;
-        if (!pool.Remove(oldestKey, out var evicted)) return false;
-        evicted.Mapping?.Dispose();
-        if (framePool) _frameSectionBytes -= evicted.Length;
-        return true;
+        var created = _frameSections.TryCreateLeased(length, out _);
+        if (created is null) return null;
+        name = created.Name;
+        return created;
     }
 
     private static bool TryWriteItems(
@@ -786,10 +665,10 @@ public static partial class EngineSurfaceBridge
         var calls = Interlocked.Read(ref _batchCalls);
         var totalCards = Interlocked.Read(ref _batchCards);
         var failures = Interlocked.Read(ref _batchCardFailures);
-        var itemsCreated = Interlocked.Read(ref _itemsSectionsCreated);
-        var itemsReused = Interlocked.Read(ref _itemsSectionsReused);
-        var frameCreated = Interlocked.Read(ref _frameSectionsCreated);
-        var frameReused = Interlocked.Read(ref _frameSectionsReused);
+        var itemsCreated = _itemsSections.Created;
+        var itemsReused = _itemsSections.Reused;
+        var frameCreated = _frameSections.Created;
+        var frameReused = _frameSections.Reused;
         var pairReassigned = Interlocked.Read(ref _pairReassigned);
         var pairPending = Interlocked.Read(ref _pairPending);
         var pairDuplicates = Interlocked.Read(ref _pairDuplicates);

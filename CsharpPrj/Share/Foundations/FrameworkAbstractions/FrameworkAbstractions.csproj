@@ -25,6 +25,8 @@
     <ProjectReference Include="$(Proj_TConfig)" />
     <!-- DiagnosticContext 诊断上下文 -->
     <ProjectReference Include="$(Proj_DiagnosticContext)" />
+    <!-- 版本化键去重队列唯一实现（L1 Keyed）：Share 侧不再保有第二份实现。 -->
+    <ProjectReference Include="$(Proj_Keyed)" />
   </ItemGroup>
 
   <ItemGroup>

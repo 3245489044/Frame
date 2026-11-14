@@ -40,37 +40,10 @@ internal static class SurfaceVolumeBandCodes
 
 public static partial class EngineSurfaceBridge
 {
-    /// <summary>体积带命名段池（按条数；与 items / 输出帧段同一套 InUse + LRU 纪律）。</summary>
-    private static readonly Dictionary<int, SharedSection> _volumeSections = new();
-
     /// <summary>帧序号：items 头 <c>TokenA</c> 与本帧体积带 <c>FrameSequence</c> 必须同值（一致性判据）。</summary>
     private static long _frameSequence;
 
     private static ulong NextFrameSequence() => (ulong)Interlocked.Increment(ref _frameSequence);
-
-    private static SharedSection? AcquireVolumeSection(int volumeCount, out string error)
-    {
-        error = string.Empty;
-        lock (_sectionGate)
-        {
-            if (_volumeSections.TryGetValue(volumeCount, out var pooled) && !pooled.InUse)
-            {
-                pooled.InUse = true;
-                pooled.LastUseMs = Environment.TickCount64;
-                return pooled;
-            }
-        }
-
-        var length = SurfaceVolumeBandContract.HeaderSize
-                     + volumeCount * SurfaceVolumeBandContract.VolumeSize;
-        var section = CreateSection(SurfaceVolumeBandContract.ShmPrefix + "in_", length, out _, out var failure);
-        if (section is null)
-        {
-            error = SurfaceVolumeBandCodes.Section + ":" + failure;
-        }
-
-        return section;
-    }
 
     /// <summary>
     /// 写体积带：头（未提交）→ 载荷 → 头（提交 + token）。任一步失败 ⇒ false 并给出**分类码 + 实际错误**，

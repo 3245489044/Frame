@@ -104,6 +104,12 @@ public readonly record struct SurfacePixelInputs
     /// <summary>本卡产面时是否走了分层裁片。</summary>
     public bool CardLayered { get; init; }
 
+    /// <summary>本卡选层结论的指纹（档位/光学有效值/准入/降级项；玻璃参数变化必须换像素）。</summary>
+    public string GlassToken { get; init; }
+
+    /// <summary>本卡实际产面来源（Engine/Cpu/Inherit；换源即换像素，不得复用旧裁片）。</summary>
+    public string RenderedKind { get; init; }
+
     /// <summary>本输入是否代表整帧（由 <see cref="Frame"/> 置位；决定 <see cref="Materialize"/> 写哪一段）。</summary>
     public bool IsFrame { get; init; }
 
@@ -118,6 +124,8 @@ public readonly record struct SurfacePixelInputs
     /// <param name="pointerTouched">指针是否命中本卡。</param>
     /// <param name="backdrop">本卡实际采样的 backdrop（无 ⇒ 不可用）。</param>
     /// <param name="layered">本卡是否走分层裁片。</param>
+    /// <param name="glass">本卡选层结论（玻璃参数与来源都进指纹）。</param>
+    /// <param name="renderedKind">本卡实际产面来源（Engine/Cpu/Inherit/unknown）。</param>
     public static SurfacePixelInputs Card(
         SurfaceCardGeometry card,
         SurfaceDecorEntry entry,
@@ -126,7 +134,9 @@ public readonly record struct SurfacePixelInputs
         ResolvedMaterial? material,
         bool pointerTouched,
         SurfaceTextureFrame? backdrop,
-        bool layered)
+        bool layered,
+        SurfaceGlassSpec? glass = null,
+        string renderedKind = "unknown")
         => new()
         {
             Key = card.Key,
@@ -143,8 +153,40 @@ public readonly record struct SurfacePixelInputs
             PointerTouched = pointerTouched,
             CardBackdropToken = BackdropTokenOf(backdrop),
             CardLayered = layered,
+            GlassToken = GlassTokenOf(glass),
+            RenderedKind = string.IsNullOrEmpty(renderedKind) ? "unknown" : renderedKind,
             IsFrame = false,
         };
+
+    /// <summary>
+    /// 玻璃选层结论的**唯一指纹载荷**（门键与逐卡指纹共用）。
+    /// <para>只取影响像素的字段：档位/光学有效值/染色/准入/内容型降级项；`Reason` 进键以免「同值不同因」假命中。</para>
+    /// </summary>
+    /// <param name="spec">选层结论（null ⇒ 无玻璃）。</param>
+    public static string GlassTokenOf(SurfaceGlassSpec? spec)
+    {
+        if (spec is null) return "no-glass";
+
+        var writer = new InputTokenWriter(192);
+        writer.Text(spec.Tier.ToString())
+            .Text(spec.Reason ?? "-")
+            .Bool(spec.EmitsBackdrop)
+            .Bool(spec.SupportsBlur)
+            .Text(spec.Admission.ToString())
+            .Text(spec.Fallback.ToString())
+            .Double(spec.BlurSigma)
+            .Double(spec.RefractStrength)
+            .Double(spec.Dispersion)
+            .Double(spec.FresnelStrength)
+            .Int(spec.TintArgb)
+            .Int(spec.OpticsDegrades.Count);
+        foreach (var degrade in spec.OpticsDegrades)
+        {
+            writer.Text(degrade.Key).Text(degrade.Actual);
+        }
+
+        return writer.ToString();
+    }
 
     /// <summary>
     /// 整帧像素输入（**唯一构造入口**）：帧级事实 + 逐卡输入。
@@ -256,6 +298,8 @@ public readonly record struct SurfacePixelInputs
             .Text(card.LightToken)
             .Bool(card.PointerTouched)
             .Text(card.CardBackdropToken)
-            .Bool(card.CardLayered);
+            .Bool(card.CardLayered)
+            .Text(card.GlassToken)
+            .Text(card.RenderedKind);
     }
 }

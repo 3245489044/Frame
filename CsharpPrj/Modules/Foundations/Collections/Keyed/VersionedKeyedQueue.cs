@@ -6,12 +6,15 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace FrameworkAbstractions.Framework;
+namespace Modules.Foundations.Collections.Keyed;
 
 /// <summary>
-/// 版本化键去重队列（通用框架）：以键为单位的 latest-wins 队列。
-/// 同键重复注册仅保留最新版本（旧版本在消费时经 <see cref="TryConsumeIfLatest"/> 判定为过期而丢弃），
-/// 供串行单消费者取快照遍历执行最新版本。收敛 RenderRequestQueue 的 scope+version 去重存储。
+/// 版本化键去重队列（L1 单源）：以键为单位的 latest-wins 队列。
+/// <para>同键重复注册仅保留最新版本（旧版本在消费时经 <see cref="TryConsumeIfLatest"/> 判定为过期而丢弃），
+/// 供串行单消费者取快照遍历执行最新版本。</para>
+/// <para>锁语义：注册/合并/读取/移除/版本校验共用 <c>_gate</c>。无锁版的「先读版本再无条件移除」
+/// 在并发下会把期间新注册的版本一并移除（丢失最新请求），故本件只保留加锁形态；单线程调用序列下
+/// 锁不改变任何一步的语句与结果。</para>
 /// </summary>
 /// <typeparam name="TKey">键类型。</typeparam>
 /// <typeparam name="TEntry">条目类型。</typeparam>
@@ -129,11 +132,8 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
     }
 
     /// <summary>
-    /// 单消费者排空（通用 drain 辅助）：对每个仍有最新条目的键仅执行最新版本（过期丢弃），执行后出队。
-    /// 收敛 RenderRequestQueue / LayoutScheduler 各自手写的 drain 循环（_draining 重入守卫 + 快照遍历
-    /// + TryConsumeIfLatest 版本去重 + try/finally 复位 + while 吞执行期新请求）。
-    /// <paramref name="execute"/> 返回 false 表示「终止本 pass 的剩余遍历」（与原实现的 <c>break</c> 语义逐行一致，
-    /// 供重排风暴护栏等使用）；返回 true 继续遍历。同步消费方把 work 包成 <c>Task.FromResult(bool)</c> 返回即可。
+    /// 单消费者排空（drain 骨架唯一实现）：对每个仍有最新条目的键仅执行最新版本（过期丢弃），执行后出队。
+    /// <paramref name="execute"/> 返回 false 表示「终止本 pass 的剩余遍历」（供重排风暴护栏等使用）；返回 true 继续遍历。
     /// </summary>
     /// <param name="execute">最新版本条目执行委托 (key, entry, version) → 是否继续遍历（false=break）。含结果契约（TCS）的消费方在此完成回调。</param>
     /// <param name="onStale">过期条目丢弃回调（期间被更新的旧版本；无结果契约场景可为 null）。</param>
@@ -164,7 +164,7 @@ public sealed class VersionedKeyedQueue<TKey, TEntry>
                     }
 
                     if (!await execute(key, current, version).ConfigureAwait(true))
-                        break; // 调用方请求终止本 pass 剩余遍历（与原 `break` 语义一致）
+                        break; // 调用方请求终止本 pass 剩余遍历
                 }
             }
         }

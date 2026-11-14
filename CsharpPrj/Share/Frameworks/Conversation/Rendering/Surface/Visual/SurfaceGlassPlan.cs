@@ -42,14 +42,16 @@ public sealed record SurfaceGlassPlan(
     /// <param name="budget">帧预算。</param>
     /// <param name="declared">声明层级上限。</param>
     /// <param name="look">玻璃形态声明表。</param>
+    /// <param name="admission">载体对 backdrop 的兑现等级（缺省 <see cref="SurfaceBackdropAdmission.Unknown"/> = 未判定）。</param>
     public static SurfaceGlassPlan Negotiate(
         SurfaceCompositionCapability? composition,
         SurfaceTextureFrame? backdrop,
         SurfaceFrameBudget? budget,
         GlassTier? declared,
-        SurfaceGlassLookTable? look)
+        SurfaceGlassLookTable? look,
+        SurfaceBackdropAdmission admission = SurfaceBackdropAdmission.Unknown)
     {
-        var spec = SurfaceGlassSpec.Clamp(composition, backdrop.FromTextureFrame(), declared, budget, look);
+        var spec = SurfaceGlassSpec.Clamp(composition, backdrop.FromTextureFrame(), declared, budget, look, admission);
         var ownership = SurfaceStageOwnership.Resolve(spec.Tier, composition?.Mode ?? SurfaceCompositionMode.None);
         var degradations = new List<string>();
         if (!string.IsNullOrWhiteSpace(spec.Reason)) degradations.Add(spec.Reason!);

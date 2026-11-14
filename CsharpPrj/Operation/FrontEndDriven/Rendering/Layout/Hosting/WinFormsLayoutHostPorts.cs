@@ -98,14 +98,7 @@ internal sealed class WinFormsLayoutHostPorts : IHostMetrics, ILayoutSignalSourc
         if (HostBasisSystem.TryBuildGeometrySnapshot(host) is not { IsValid: true } built)
             return false;
 
-        snapshot = new KernelGeometrySnapshot
-        {
-            Width = built.Width,
-            Height = built.Height,
-            OriginX = built.OriginX,
-            OriginY = built.OriginY,
-            DeviceDpi = built.DeviceDpi,
-        };
+        snapshot = built;
         return true;
     }
 

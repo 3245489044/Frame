@@ -71,8 +71,6 @@ public sealed class CsgEntryPoint
         public int BorderWidth { get; init; }
         public string? BorderColor { get; init; }
 
-        public int SplitterDistance { get; init; }
-
         public int? SelectedIndex { get; init; }
 
         public List<string>? Items { get; init; }
@@ -234,7 +232,8 @@ public sealed class CsgEntryPoint
             BorderWidth = hasStyle ? style.BorderWidth : 0,
             BorderColor = hasStyle && !string.IsNullOrWhiteSpace(style.BorderColor) ? style.BorderColor : null,
 
-            SplitterDistance = CalculateSplitterDistance(entity),
+            // SplitterDistance 不进 ControlData：该属性唯一权威 = LayoutProjector + SplitterMath（挂载后按比例投影），
+            // 收集侧再算一份就是在物理未就绪时留下第二个候选值。
 
             SelectedIndex = _entityManager.TryGetComponent<TabContainerComponent>(entity, out var tabContainer)
                 ? tabContainer.SelectedIndex
@@ -257,46 +256,112 @@ public sealed class CsgEntryPoint
     }
 
 
+    /// <summary>
+    /// 两种产物（CSG 节点属性 / 控件描述符）共用的字段投影：缺省口径只在此结算一次，两侧只做形态转换。
+    /// 禁在两侧各自兜底——此前字体族默认值只在 CSG 侧、SplitterDistance 只在 CSG 侧被剥离，同一份 ControlData 给出两个答案。
+    /// </summary>
+    private sealed record ProjectedFields
+    {
+        public string Id { get; init; } = string.Empty;
+        public string EntityIdStr { get; init; } = string.Empty;
+        public string Type { get; init; } = string.Empty;
+
+        /// <summary>名称缺省 = Id（描述符字段非空）；CSG 侧按可选键语义由 <see cref="HasName"/> 决定是否写键。</summary>
+        public string Name { get; init; } = string.Empty;
+        public bool HasName { get; init; }
+
+        public string Text { get; init; } = string.Empty;
+        public bool Enabled { get; init; }
+        public bool Visible { get; init; }
+
+        public bool HasLayout { get; init; }
+        public int Left { get; init; }
+        public int Top { get; init; }
+        public int Width { get; init; }
+        public int Height { get; init; }
+
+        public bool HasStyle { get; init; }
+
+        /// <summary>字体族缺省 = 声明默认字体族（「缺字体族」是缺值，不是「未声明」）。</summary>
+        public string FontFamily { get; init; } = string.Empty;
+        public float FontSize { get; init; }
+        public bool FontBold { get; init; }
+        public bool FontItalic { get; init; }
+        public bool FontUnderline { get; init; }
+        public string? ForeColor { get; init; }
+        public string? BackColor { get; init; }
+        public int BorderWidth { get; init; }
+        public string? BorderColor { get; init; }
+    }
+
+    private static ProjectedFields Project(ControlData data) => new()
+    {
+        Id = data.Id,
+        EntityIdStr = data.EntityIdStr,
+        Type = data.Type,
+        Name = data.Name ?? data.Id,
+        HasName = data.Name != null,
+        Text = data.Text,
+        Enabled = data.Enabled,
+        Visible = data.Visible,
+        HasLayout = data.HasLayout,
+        Left = data.Left,
+        Top = data.Top,
+        Width = data.Width,
+        Height = data.Height,
+        HasStyle = data.HasStyle,
+        FontFamily = data.FontFamily ?? FrontEndDriven.FrontEndDrivenConstants.DefaultFontFamily,
+        FontSize = data.FontSize,
+        FontBold = data.FontBold,
+        FontItalic = data.FontItalic,
+        FontUnderline = data.FontUnderline,
+        ForeColor = data.ForeColor,
+        BackColor = data.BackColor,
+        BorderWidth = data.BorderWidth,
+        BorderColor = data.BorderColor
+    };
+
     private static Dictionary<string, object?> ToCanonicalProps(ControlData data)
     {
+        var fields = Project(data);
         var props = new Dictionary<string, object?>
         {
-            [UIProtocol.Prop_ControlType] = data.Type,
-            [UIProtocol.Meta_EntityId] = data.EntityIdStr,
-            [UIProtocol.Prop_Text] = data.Text,
-            [UIProtocol.Prop_Enabled] = data.Enabled,
-            [UIProtocol.Prop_Visible] = data.Visible
+            [UIProtocol.Prop_ControlType] = fields.Type,
+            [UIProtocol.Meta_EntityId] = fields.EntityIdStr,
+            [UIProtocol.Prop_Text] = fields.Text,
+            [UIProtocol.Prop_Enabled] = fields.Enabled,
+            [UIProtocol.Prop_Visible] = fields.Visible
         };
 
-        if (data.Name != null)
-            props[UIProtocol.Prop_Name] = data.Name;
+        if (fields.HasName)
+            props[UIProtocol.Prop_Name] = fields.Name;
 
-        if (data.HasLayout)
+        if (fields.HasLayout)
         {
-            props[UIProtocol.Prop_Left] = data.Left;
-            props[UIProtocol.Prop_Top] = data.Top;
-            props[UIProtocol.Prop_Width] = data.Width;
-            props[UIProtocol.Prop_Height] = data.Height;
+            props[UIProtocol.Prop_Left] = fields.Left;
+            props[UIProtocol.Prop_Top] = fields.Top;
+            props[UIProtocol.Prop_Width] = fields.Width;
+            props[UIProtocol.Prop_Height] = fields.Height;
         }
 
-        if (data.HasStyle)
+        if (fields.HasStyle)
         {
-            props[UIProtocol.Prop_FontFamily] = data.FontFamily ?? FrontEndDriven.FrontEndDrivenConstants.DefaultFontFamily;
-            props[UIProtocol.Prop_FontSize] = data.FontSize;
-            props[UIProtocol.Prop_FontBold] = data.FontBold;
-            props[UIProtocol.Prop_FontItalic] = data.FontItalic;
-            props[UIProtocol.Prop_FontUnderline] = data.FontUnderline;
-            if (data.ForeColor != null)
-                props[UIProtocol.Prop_ForeColor] = data.ForeColor;
-            if (data.BackColor != null)
-                props[UIProtocol.Prop_BackColor] = data.BackColor;
-            props[UIProtocol.Prop_BorderWidth] = data.BorderWidth;
-            if (data.BorderColor != null)
-                props[UIProtocol.Prop_BorderColor] = data.BorderColor;
+            props[UIProtocol.Prop_FontFamily] = fields.FontFamily;
+            props[UIProtocol.Prop_FontSize] = fields.FontSize;
+            props[UIProtocol.Prop_FontBold] = fields.FontBold;
+            props[UIProtocol.Prop_FontItalic] = fields.FontItalic;
+            props[UIProtocol.Prop_FontUnderline] = fields.FontUnderline;
+            if (fields.ForeColor != null)
+                props[UIProtocol.Prop_ForeColor] = fields.ForeColor;
+            if (fields.BackColor != null)
+                props[UIProtocol.Prop_BackColor] = fields.BackColor;
+            props[UIProtocol.Prop_BorderWidth] = fields.BorderWidth;
+            if (fields.BorderColor != null)
+                props[UIProtocol.Prop_BorderColor] = fields.BorderColor;
         }
 
-        // SplitterDistance 不进入 CSG 节点属性：该属性唯一权威 = LayoutProjector + SplitterMath（挂载后按比例投影；
-        // WinFormApplier 对含 SplitterRatioComponent 的控件同样剥离该键），此处写第二份只会在物理未就绪时留下不一致候选值。
+        // SplitterDistance 不进入任何产物（CSG 节点属性与控件描述符同口径）：该属性唯一权威 = LayoutProjector + SplitterMath
+        // （挂载后按比例投影；WinFormApplier 对含 SplitterRatioComponent 的控件同样剥离该键），收集侧写第二份只会在物理未就绪时留下不一致候选值。
 
         if (data.EventBindings is { Count: > 0 })
         {
@@ -312,38 +377,39 @@ public sealed class CsgEntryPoint
 
     private static ControlDescriptor ToControlDescriptor(ControlData data)
     {
+        var fields = Project(data);
         var desc = new ControlDescriptor
         {
-            Id = data.Id,
-            Name = data.Name ?? data.Id,
-            Type = data.Type,
-            Text = data.Text,
-            Enabled = data.Enabled,
-            Visible = data.Visible
+            Id = fields.Id,
+            Name = fields.Name,
+            Type = fields.Type,
+            Text = fields.Text,
+            Enabled = fields.Enabled,
+            Visible = fields.Visible
         };
 
-        if (data.HasLayout)
+        if (fields.HasLayout)
         {
-            desc.Left = data.Left;
-            desc.Top = data.Top;
-            desc.Width = data.Width;
-            desc.Height = data.Height;
+            desc.Left = fields.Left;
+            desc.Top = fields.Top;
+            desc.Width = fields.Width;
+            desc.Height = fields.Height;
         }
 
-        if (data.HasStyle)
+        if (fields.HasStyle)
         {
-            desc.FontFamily = data.FontFamily;
-            desc.FontSize = data.FontSize;
-            desc.FontBold = data.FontBold;
-            desc.FontItalic = data.FontItalic;
-            desc.FontUnderline = data.FontUnderline;
-            desc.ForeColor = data.ForeColor;
-            desc.BackColor = data.BackColor;
-            desc.BorderWidth = data.BorderWidth;
-            desc.BorderColor = data.BorderColor;
+            desc.FontFamily = fields.FontFamily;
+            desc.FontSize = fields.FontSize;
+            desc.FontBold = fields.FontBold;
+            desc.FontItalic = fields.FontItalic;
+            desc.FontUnderline = fields.FontUnderline;
+            desc.ForeColor = fields.ForeColor;
+            desc.BackColor = fields.BackColor;
+            desc.BorderWidth = fields.BorderWidth;
+            desc.BorderColor = fields.BorderColor;
         }
 
-        desc.SplitterDistance = data.SplitterDistance;
+        // SplitterDistance 与 CSG 侧同口径：不写（唯一权威 = LayoutProjector + SplitterMath，见 ToCanonicalProps 处说明）。
 
         desc.SelectedIndex = data.SelectedIndex;
 
@@ -392,48 +458,6 @@ public sealed class CsgEntryPoint
                 latest = r;
         }
         return latest;
-    }
-
-    private int CalculateSplitterDistance(Entity entity)
-    {
-        if (_entityManager.TryGetComponent<SplitterRatioComponent>(entity, out var ratio)
-            && _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var compLayout))
-        {
-            // E1 收敛：方向感知基准（SplitterMath 单一权威），与 LayoutProjector 反应式布局一致，
-            // 消除残留 Math.Max 对横向分割（比高还宽）取错基准维度的漂移。
-            return SplitterMath.Distance(ratio.Ratio, ResolveOrientation(entity), compLayout.Width, compLayout.Height);
-        }
-        return 0;
-    }
-
-    /// <summary>
-    /// 解析 SplitContainer 实体方向（E1）：物理方向优先，取不到物理控件时回退该 splitter 的配置声明。
-    /// 回退规则唯一真源 = SplitterMath.ResolveOrientation（与 SplitterLayoutSolver 同一处），
-    /// 不再在此恒定回退 Vertical（否则与「配置声明 Horizontal」的布局结算分叉）。
-    /// </summary>
-    private Orientation ResolveOrientation(Entity entity)
-        => SplitterMath.ResolveOrientation(ResolvePhysicalOrientation(entity), ResolveConfiguredOrientation(entity));
-
-    private static Orientation? ResolvePhysicalOrientation(Entity entity)
-    {
-        var pool = FrameworkAbstractions.ComponentRegistry.AppServiceProvider.Resolve<ControlPool>();
-        return pool?.GetControl(entity) is SplitContainer sc && !sc.IsDisposed
-            ? sc.Orientation
-            : null;
-    }
-
-    /// <summary>配置声明方向：取该 splitter 下属面板实体的 <see cref="SplitterPanelComponent.Orientation"/>。</summary>
-    private string? ResolveConfiguredOrientation(Entity splitterEntity)
-    {
-        foreach (var panelEntity in _entityManager.GetEntities<SplitterPanelComponent>())
-        {
-            if (_entityManager.TryGetComponent<ParentEntityComponent>(panelEntity, out var parent)
-                && parent.ParentEntity == splitterEntity)
-            {
-                return _entityManager.GetComponent<SplitterPanelComponent>(panelEntity).Orientation;
-            }
-        }
-        return null;
     }
 
     private ChildRelation? BuildChildRelation(Entity entity)

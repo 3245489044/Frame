@@ -2,7 +2,9 @@
 
 using System;
 using System.Collections.Generic;
+using ContractFramework.Diagnostics;
 using Modules.CapabilityResolution;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -10,16 +12,55 @@ namespace Share.Conversation.Rendering.Surface;
 /// <summary>参数级能力协商结果（声明值 → 生效声明值 + 不支持参数清单）。</summary>
 /// <param name="DeclaredTier">声明层级（材料声明上限）。</param>
 /// <param name="EffectiveDeclaredTier">按能力矩阵钳制后的声明值（供 <see cref="SurfaceGlassSpec.Clamp"/> 使用）。</param>
-/// <param name="UnsupportedParams">载体不支持的参数名（逐项记账 <c>param-unsupported</c>）。</param>
-/// <param name="Issues">协商问题（码 + 细节；调用方必须入账，禁丢弃）。</param>
+/// <param name="Ledger">协商记录（记录壳容器，只 Add；不支持参数与协商问题都由它投影出来）。</param>
 public sealed record SurfaceGlassNegotiation(
     GlassTier DeclaredTier,
     GlassTier EffectiveDeclaredTier,
-    IReadOnlyList<string> UnsupportedParams,
-    IReadOnlyList<SurfaceIssue> Issues)
+    OutletLedger Ledger)
 {
+    /// <summary>参数不支持码（唯一拼写；投影与登记同取本常量）。</summary>
+    public const string ParamUnsupportedCode = "param-unsupported";
+
+    /// <summary>载体不支持的参数名（逐项记账 <c>param-unsupported</c>；首现序）。</summary>
+    public IReadOnlyList<string> UnsupportedParams
+    {
+        get
+        {
+            var records = Ledger.Records;
+            var unsupported = new List<string>(records.Count);
+            foreach (var record in records)
+            {
+                if (record.Code == ParamUnsupportedCode) unsupported.Add(record.Subject);
+            }
+
+            return unsupported;
+        }
+    }
+
+    /// <summary>协商问题（码 + 细节；调用方必须入账，禁丢弃）。</summary>
+    public IReadOnlyList<SurfaceIssue> Issues
+    {
+        get
+        {
+            var records = Ledger.Records;
+            var issues = new SurfaceIssue[records.Count];
+            for (var i = 0; i < records.Count; i++) issues[i] = new SurfaceIssue(records[i]);
+            return issues;
+        }
+    }
+
     /// <summary>是否发生了参数级降级。</summary>
-    public bool Degraded => EffectiveDeclaredTier < DeclaredTier || UnsupportedParams.Count > 0;
+    public bool Degraded => EffectiveDeclaredTier < DeclaredTier || HasUnsupportedParam();
+
+    private bool HasUnsupportedParam()
+    {
+        foreach (var record in Ledger.Records)
+        {
+            if (record.Code == ParamUnsupportedCode) return true;
+        }
+
+        return false;
+    }
 }
 
 /// <summary>
@@ -55,6 +96,12 @@ public static class SurfaceGlassCapabilityGate
     /// <summary>背景采样作用域参数（CSS 不可枚举）。</summary>
     public const string ParamBackdropScope = "backdrop-scope";
 
+    /// <summary>协商发生的阶段（= SurfaceDegradationStage.Declare 的词面；Conversation 引不到 Share.SurfacePaint）。</summary>
+    private const string StageDeclare = "Declare";
+
+    /// <summary>协商的影响范围（= SurfaceDegradationScope.Face 的词面）。</summary>
+    private const string ScopeFace = "Face";
+
     /// <summary>
     /// 参数 → 该参数开始生效的最低玻璃层级（与声明形态表同口径；<c>null</c> = 只记账、不降档，属叠加项）。
     /// </summary>
@@ -77,19 +124,19 @@ public static class SurfaceGlassCapabilityGate
     public static SurfaceGlassNegotiation Negotiate(
         CapabilityMatrix? capabilities, string? carrier, string? channel, GlassTier declared)
     {
-        var unsupported = new List<string>();
-        var issues = new List<SurfaceIssue>();
+        var ledger = new OutletLedger();
         var effective = declared;
         foreach (var (param, floor) in TierParams)
         {
             if (StateOf(capabilities, carrier, channel, param) != CapabilityState.Unsupported) continue;
 
-            unsupported.Add(param);
-            issues.Add(new SurfaceIssue("param-unsupported", param));
+            ledger.Add(
+                SurfaceGlassNegotiation.ParamUnsupportedCode, StageDeclare, ScopeFace, param,
+                detail: null, action: OutletAction.Degrade.ToString());
             if (floor is { } value && effective >= value) effective = (GlassTier)((int)value - 1);
         }
 
-        return new SurfaceGlassNegotiation(declared, effective, unsupported, issues);
+        return new SurfaceGlassNegotiation(declared, effective, ledger);
     }
 
     /// <summary>查询某载体某通道对某参数的能力三态（声明优先；未声明 ⇒ 内置表）。</summary>

@@ -29,6 +29,8 @@
   <ItemGroup>
     <!-- 复用收敛控制律（帧内执行上限 + 跨帧滞留判定）；不复制公式。 -->
     <ProjectReference Include="$(Proj_Regulation)" />
+    <!-- 版本化键去重队列唯一实现（L1 Keyed）：调度器不再持有本地复制品。 -->
+    <ProjectReference Include="$(Proj_Keyed)" />
   </ItemGroup>
 
 </Project>

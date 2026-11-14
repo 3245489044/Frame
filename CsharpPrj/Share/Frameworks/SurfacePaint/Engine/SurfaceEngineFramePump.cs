@@ -14,6 +14,7 @@ using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.SurfacePaint.Engine;
@@ -167,13 +168,9 @@ public static class SurfaceEngineFramePump
     /// <summary>活体缓存字节峰值（累计，<see cref="ClearCache"/> 重置）。</summary>
     public static long PeakCacheBytes => Frames.PeakBytes;
 
-    /// <summary>缓存账心跳周期（毫秒）。</summary>
-    private const int CacheBeatIntervalMs = 5000;
-
-    private static long _lastCacheBeatMs;
-
     /// <summary>
-    /// 缓存账心跳（上述计数的唯一读点）：最多每 5 s 落一行，字节预算是否生效可直接从日志复算。
+    /// 缓存账心跳（上述计数的唯一读点）：最多每 <see cref="SurfaceLogEmission.CacheBeatMs"/> 落一行，
+    /// 字节预算是否生效可直接从日志复算。窗口与判定唯一实现 = 发射闸（本处不再自持时间戳字段）。
     /// <para>没有这一行时，<see cref="CacheBytes"/> 等只是「写给自己看」的静态属性。</para>
     /// </summary>
     private static void ReportCacheHeartbeat(ISurfaceEventLog? log)
@@ -183,9 +180,7 @@ public static class SurfaceEngineFramePump
         // 首次真实渲染之后恢复按周期上报，缓存账仍可从日志复算。
         var requests = Volatile.Read(ref _renderRequests);
         if (requests == 0) return;
-        var now = Environment.TickCount64;
-        if (now - Interlocked.Read(ref _lastCacheBeatMs) < CacheBeatIntervalMs) return;
-        Interlocked.Exchange(ref _lastCacheBeatMs, now);
+        if (!SurfaceLogEmission.ShouldEmit(SurfaceLogEmission.CacheBeatKey, SurfaceLogEmission.CacheBeatMs)) return;
         var tally = Delivery.Tally;
         log.Write("surface.frame.cache", new
         {
@@ -275,7 +270,7 @@ public static class SurfaceEngineFramePump
             : viewport.Bounds;
 
         return PrepareRaw(
-            renderViewport, BuildItems(material, content, scale, light, backdrop, glass),
+            renderViewport, BuildItems(material, content, scale, light, backdrop, glass, log, "material:" + material.MaterialId),
             "material:" + material.MaterialId, light, quality, backdrop, log, domain, budget, role);
     }
 
@@ -404,6 +399,25 @@ public static class SurfaceEngineFramePump
     /// <summary>当前正在推进的一拍（本线程内同步执行，相位体经它取数据）。</summary>
     [ThreadStatic] private static Beat? _activeBeat;
 
+    /// <summary>端口缺失状态位（0 = 有端口，1 = 缺失）：只用于状态迁移判定。</summary>
+    private static int _portMissing;
+
+    /// <summary>
+    /// 端口可用性只按**状态迁移**发证据：进入 `port-missing` 发一条、恢复发一条，中间不重复。
+    /// <para>长跑不刷屏；出问题时日志能直接回答「这条链是不是从某一刻起一直没有端口」。</para>
+    /// </summary>
+    private static void NotePortState(bool missing, ISurfaceEventLog? log)
+    {
+        var previous = Interlocked.Exchange(ref _portMissing, missing ? 1 : 0);
+        if ((previous == 1) == missing) return;
+
+        log?.Write("surface.frame.port", new
+        {
+            state = missing ? "missing" : "resumed",
+            requests = Volatile.Read(ref _renderRequests),
+        });
+    }
+
     /// <summary>
     /// 一拍（一帧）推进：单卡与批量共用同一相位表，单卡 = 只有一张候选。
     /// <para>相位事实一律进 <see cref="FrameReport"/>；跨拍只保留请求累计量。</para>
@@ -418,10 +432,13 @@ public static class SurfaceEngineFramePump
 
         if (port is null)
         {
+            NotePortState(missing: true, log);
             for (var i = 0; i < count; i++) reasons[i] = "port-missing";
             LastReason = "port-missing";
             return results;
         }
+
+        NotePortState(missing: false, log);
 
         var beat = new Beat(jobs!, count, port, log, results, reasons);
         var pump = BeatPump();
@@ -487,7 +504,13 @@ public static class SurfaceEngineFramePump
 
     /// <summary>
     /// Derive：本拍每张卡的处置前置（冷却 → 缓存 → 在途），并把可提交的卡收进候选。
-    /// <para>顺序与旧路径逐项一致：冷却先于缓存（见交付文档的待裁决项），缓存先于在途。</para>
+    /// <para><b>当前实现顺序是「冷却 → 缓存 → 在途」</b>：冷却期内即使该键已有可交付的缓存帧，也会被压住。</para>
+    /// <para><b>原注释描述的是「缓存优先于退避」</b>（「退避只抑制新请求，不得把已缓存的可用帧也一起挡掉」），
+    /// 与同一段旧代码的实际顺序相反；该说法**未被采纳**，原因是本次重构只搬行为、不改判据，
+    /// 而两种顺序都自洽、缺现场数据判定，故不在此处单方面改语义（原始版本位置已不可考，无从判断哪一版是先写的）。</para>
+    /// <para><b>判断倾向（供后续修，勿当风格差异）</b>：缓存命中意味着这一帧**已可交付**，冷却的本意是防止对同一目标
+    /// **反复重新提交**。按此分工，命中缓存应当先走，冷却只该挡重新提交。若维持现序，被压住的是「本来就能交付的帧」，
+    /// 属错误逻辑。待修项与症状见交付文档 §7.1。</para>
     /// </summary>
     private static void DerivePhase(in FramePhaseBudget budget, FramePhaseAccount account)
     {
@@ -922,7 +945,8 @@ public static class SurfaceEngineFramePump
 
     private static IReadOnlyList<SurfaceDrawItem> BuildItems(
         ResolvedMaterial material, Rectangle bounds, float scale, SurfaceLightState? light,
-        SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null)
+        SurfaceTextureFrame? backdrop = null, SurfaceGlassSpec? glass = null,
+        ISurfaceEventLog? log = null, string subject = "")
     {
         var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers);
         var ordered = SurfacePaintPlan.Order(specs.Specs, includeStatic: true, includeDynamic: true);
@@ -965,20 +989,13 @@ public static class SurfaceEngineFramePump
         {
             // 材质自身的 backdrop 层由上面唯一一条基底项替代（避免双画/双采样）。
             if (hasBackdropItem && spec.Kind == LayerPrimitive.Backdrop) continue;
-            var kind = spec.Kind switch
+            // engine 列的临时补表（appearance.ushar 无 engine 载体记录）：不支持 ⇒ 不落笔 + 留痕。
+            var placement = SurfaceEnginePrimitiveMap.Resolve(spec.Kind);
+            if (placement.DrawKind is not { } kind)
             {
-                LayerPrimitive.Fill => SurfaceDrawKind.Fill,
-                LayerPrimitive.Gradient => SurfaceDrawKind.Gradient,
-                LayerPrimitive.Stroke => SurfaceDrawKind.Edge,
-                LayerPrimitive.Shadow => SurfaceDrawKind.Shadow,
-                LayerPrimitive.InnerShadow => SurfaceDrawKind.Edge,
-                LayerPrimitive.Backdrop => SurfaceDrawKind.Backdrop,
-                LayerPrimitive.Specular => SurfaceDrawKind.Spot,
-                LayerPrimitive.Texture => SurfaceDrawKind.Texture,
-                LayerPrimitive.Decal => SurfaceDrawKind.Texture,
-                LayerPrimitive.Noise => SurfaceDrawKind.Noise,
-                _ => SurfaceDrawKind.Fill,
-            };
+                LogDegraded(log, SurfaceReasonCode.Of(SurfaceReason.PlanUnsupported), subject + "|" + spec.Primitive);
+                continue;
+            }
 
             // 无光 ⇒ 不生成 specular 项（不得用零强度伪造高光；高光必须来自 Engine 光帧）。
             if (kind == SurfaceDrawKind.Spot && light is not { HasValue: true })

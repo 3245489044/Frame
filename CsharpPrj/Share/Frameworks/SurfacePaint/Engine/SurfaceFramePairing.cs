@@ -37,6 +37,12 @@ internal static class SurfaceFramePairing
     internal const string CancelledReason = "canceled";
 
     /// <summary>
+    /// 「响应少卡」的原因码：生产方是批量桥 <c>EngineSurfaceBridge.ParseBatchResponse</c>（该文件本批被另一条线独占，仍写字面量）。
+    /// 本表是它在配对侧的唯一读点；生产方改引用本常量后，全仓应只剩这一处声明。
+    /// </summary>
+    internal const string BatchCardMissingReason = "batch-card-missing";
+
+    /// <summary>
     /// 瞬态原因集合（唯一判据）：只有这些码表示「下一拍再来」，其余一律按真实故障处置。
     /// <para>引擎侧词表唯一真源是 <c>SurfaceFrameVocab</c>；本表是它在框架侧的唯一读点，禁在调用方另写字符串判等。</para>
     /// </summary>
@@ -94,36 +100,46 @@ internal static class SurfaceFramePairing
             return default;
         }
 
+        // 补帧与「记待认领」是同一次判定：一轮扫完，能认领的认领，认领不到的当场记待认领。
+        // 两件事分两轮写会把「帧是否为空 + 原因是否可补」这条判据抄成两份（任一处改动即静默丢帧）。
         var filledFromFailure = 0;
+        var pending = 0;
         for (var i = 0; i < count; i++)
         {
             if (frames[start + i] is not null || !IsFillable(reasons[start + i])) continue;
 
             var hadFailure = !string.IsNullOrEmpty(reasons[start + i]);
-            if (!quarantined.Remove(tokens[i], out var matched)) continue;
+            if (quarantined.Remove(tokens[i], out var matched))
+            {
+                frames[start + i] = matched;
+                reasons[start + i] = string.Empty;
+                if (hadFailure) filledFromFailure++;
+                continue;
+            }
 
-            frames[start + i] = matched;
-            reasons[start + i] = string.Empty;
-            if (hadFailure) filledFromFailure++;
-        }
-
-        var pending = 0;
-        for (var i = 0; i < count; i++)
-        {
-            if (frames[start + i] is not null || !IsFillable(reasons[start + i])) continue;
             // 引擎已报瞬态未就绪 ⇒ 保持原码；否则补成同一个瞬态码（不回退成“失败”）。
-            if (string.IsNullOrEmpty(reasons[start + i])) reasons[start + i] = NotReadyReason;
+            if (!hadFailure) reasons[start + i] = NotReadyReason;
             pending++;
         }
 
         return new SurfaceFramePairingResult(reassigned, duplicates, filledFromFailure, pending);
     }
 
-    /// <summary>可以被「按 token 补帧」覆盖的原因：只限瞬态未就绪/响应少卡，真实故障不动。</summary>
+    /// <summary>
+    /// 是否被外部取消（未完成，不是失败）。
+    /// <para>与 <see cref="IsTransient"/> 分开：取消同属「下一拍再来」，但**不得**触发 CPU 回退，也不得被配额补帧。</para>
+    /// </summary>
+    internal static bool IsCancelled(string reason)
+        => string.Equals(reason, CancelledReason, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 可以被「按 token 补帧」覆盖的原因：瞬态未就绪/积压/响应少卡（取消除外）。
+    /// <para>复用 <see cref="IsTransient"/>：此前逐条列字面量，`readback-backlogged` 漏在集合外，错位帧无法认领。</para>
+    /// </summary>
     private static bool IsFillable(string reason)
         => string.IsNullOrEmpty(reason)
-           || string.Equals(reason, NotReadyReason, StringComparison.Ordinal)
-           || string.Equals(reason, "batch-card-missing", StringComparison.Ordinal);
+           || string.Equals(reason, BatchCardMissingReason, StringComparison.Ordinal)
+           || (IsTransient(reason) && !IsCancelled(reason));
 }
 
 /// <summary>批量配对结果（每一项都是可数判据）。</summary>

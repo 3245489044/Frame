@@ -19,6 +19,7 @@ using Share.SurfaceVolume.Assembly;
 using Share.SurfaceVolume.Eval;
 using VolumeModel = Share.SurfaceVolume.Model.SurfaceVolume;
 using Share.SurfacePaint.Geometry;
+using Share.SurfacePaint.Compat;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -35,17 +36,12 @@ public sealed class SurfaceFrameComposer
     private readonly ISurfaceEventLog _log;
     private long _generation;
 
-    /// <summary>上一帧合成的可见化字段签名（用于"字段变化必打"，其余按 1s 采样）。</summary>
+    /// <summary>
+    /// 上一帧合成的可见化字段签名（**证据域**：<see cref="TrySkipUnchanged"/> 据它还原跳过拍的
+    /// ambient/quality/engineReady；变化比较用于「字段变化必发」，节流状态本身在发射闸里）。
+    /// </summary>
     private (string Quality, string Glass, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, int DegradationKinds)?
         _lastComposedSignature;
-
-    private long _lastComposedLogMs;
-
-    /// <summary>上一帧分段计时行的 1s 窗口闸（慢帧不受限）。</summary>
-    private long _lastSegmentsLogMs;
-
-    /// <summary>上一帧背板汇总签名（变化才输出；无变化的帧不再每帧补一条同值 summary）。</summary>
-    private (long Version, int Cards, int Emitted, int Folded, int Lower)? _lastBackdropSummary;
 
     private static long _layerLinesEmitted;
     private static long _layerLinesFolded;
@@ -894,15 +890,16 @@ public sealed class SurfaceFrameComposer
         if (layered)
         {
             // 变化才输出：同版本/同计数/同下层的帧不再每帧补一条同值 summary。
-            var summarySignature = (
-                Version: layerVersion,
-                Cards: ordered.Count,
-                Emitted: layerEmitted,
-                Folded: layerFolded,
-                Lower: lowerKeys.Count);
-            if (_lastBackdropSummary is null || !_lastBackdropSummary.Value.Equals(summarySignature))
+            // 判定唯一实现 = 发射闸的「变化必发」（windowMs=0 ⇒ 无窗口兜底）；本处只给指纹，不再自持签名字段。
+            var summarySignature = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{layerVersion}|{ordered.Count}|{layerEmitted}|{layerFolded}|{lowerKeys.Count}");
+            if (SurfaceLogEmission.ShouldEmitChanged(
+                    SurfaceLogEmission.BackdropSummaryKey,
+                    input.WindowId,
+                    summarySignature,
+                    windowMs: 0))
             {
-                _lastBackdropSummary = summarySignature;
                 _log.Write("surface.backdrop.layer.summary", new
                 {
                     window = input.WindowId,
@@ -930,12 +927,16 @@ public sealed class SurfaceFrameComposer
                                  Ambient: snapshot.AmbientEnabled,
                                  Degradations: snapshot.Degradations.Count,
                                  DegradationKinds: frameDegradations.CountByKind.Count);
-        var nowComposedMs = Environment.TickCount64;
-        var mustLogComposed = generation <= 3 || !Nullable.Equals(_lastComposedSignature, composedSignature);
-        if (mustLogComposed || nowComposedMs - _lastComposedLogMs >= 1000)
+        var mustLogComposed = generation <= SurfaceLogEmission.FrameBurstGenerations
+                              || !Nullable.Equals(_lastComposedSignature, composedSignature);
+        // 窗口兜底（1s）与「必发即重置锚点」唯一实现 = 发射闸；本处只给 force（首 3 帧 / 字段变化）。
+        if (SurfaceLogEmission.ShouldEmitForced(
+                SurfaceLogEmission.FrameComposedKey,
+                SurfaceLogEmission.FrameComposedMs,
+                mustLogComposed,
+                snapshot.WindowId))
         {
             _lastComposedSignature = composedSignature;
-            _lastComposedLogMs = nowComposedMs;
             Interlocked.Increment(ref _composedLinesEmitted);
             _log.Write("surface.frame.composed", new
             {
@@ -978,9 +979,12 @@ public sealed class SurfaceFrameComposer
         // 「未启用」输出 n/a（字符串），「已启用」保留数值类型与格式：两者在模板里同一占位符。
         object cardsBatchedField = batchEngaged ? cardsBatched : "n/a";
         object batchMsField = batchEngaged ? Math.Round(batchMs, 2) : "n/a";
-        if (generation <= 3 || segmentsMs >= 1000 || Environment.TickCount64 - _lastSegmentsLogMs >= 1000)
+        if (SurfaceLogEmission.ShouldEmitForced(
+                SurfaceLogEmission.FrameSegmentsKey,
+                SurfaceLogEmission.FrameSegmentsMs,
+                generation <= SurfaceLogEmission.FrameBurstGenerations || segmentsMs >= SurfaceLogEmission.SlowFrameMs,
+                input.WindowId))
         {
-            _lastSegmentsLogMs = Environment.TickCount64;
             _log.Write("surface.frame.compose.segments", new
             {
                 window = input.WindowId,

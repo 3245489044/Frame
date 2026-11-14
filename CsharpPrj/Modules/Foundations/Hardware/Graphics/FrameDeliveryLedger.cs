@@ -230,15 +230,54 @@ public sealed class FrameDeliveryLedger
            || string.Equals(frameToken, requestedToken, StringComparison.Ordinal);
 
     /// <summary>开启新的一拍（拍号前进）。</summary>
-    public void BeginBeat() => Interlocked.Increment(ref _beat);
+    public void BeginBeat()
+    {
+        Prune();
+        Interlocked.Increment(ref _beat);
+    }
 
-    /// <summary>该键是否处于冷却期（true ⇒ 本拍不得提交）。</summary>
+    /// <summary>
+    /// 过期键回收（**有界**）：在途超过宽限、冷却到期即移除；连续计数表超过上界时清理「既不在途也不冷却」的键。
+    /// <para>此前两个判据只读不移除，失败过的内容键会永久留在账本里（长跑 + 多窗口 = 无界增长）。</para>
+    /// </summary>
+    public void Prune()
+    {
+        var now = Environment.TickCount64;
+        foreach (var pair in _cooldown)
+        {
+            if (now >= pair.Value) _cooldown.TryRemove(pair.Key, out _);
+        }
+
+        foreach (var pair in _inFlight)
+        {
+            if (now - pair.Value >= _graceMs) _inFlight.TryRemove(pair.Key, out _);
+        }
+
+        if (_streak.Count <= StreakCapacity) return;
+        foreach (var key in _streak.Keys)
+        {
+            if (_cooldown.ContainsKey(key) || _inFlight.ContainsKey(key)) continue;
+            _streak.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>该键是否处于冷却期（true ⇒ 本拍不得提交）。过期即回收，避免键只增不删。</summary>
     public bool InCooldown(string key)
-        => _cooldown.TryGetValue(key, out var until) && Environment.TickCount64 < until;
+    {
+        if (!_cooldown.TryGetValue(key, out var until)) return false;
+        if (Environment.TickCount64 < until) return true;
+        _cooldown.TryRemove(key, out _);
+        return false;
+    }
 
-    /// <summary>该键是否仍在在途宽限期内（true ⇒ 本拍不得重提交）。</summary>
+    /// <summary>该键是否仍在在途宽限期内（true ⇒ 本拍不得重提交）。过期即回收。</summary>
     public bool InFlightBlocks(string key)
-        => _inFlight.TryGetValue(key, out var since) && Environment.TickCount64 - since < _graceMs;
+    {
+        if (!_inFlight.TryGetValue(key, out var since)) return false;
+        if (Environment.TickCount64 - since < _graceMs) return true;
+        _inFlight.TryRemove(key, out _);
+        return false;
+    }
 
     /// <summary>
     /// 尺寸槽准入（唯一写点）：在窗口内按 <see cref="FrameDeliveryOptions.SlotItemsPerBeat"/> 给额度，

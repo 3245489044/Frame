@@ -208,7 +208,7 @@ public sealed class EcsGate : IDisposable
             var result = await _composition.ExecuteRenderStageAsync(op.Scope).ConfigureAwait(true);
 
             // M6·MarkMounted 单写：挂载状态写入从本处移除——ScopeLifecycleAdapter.RenderAsync ⑥ 为唯一权威点
-            // （宿主注入成功处，经 StateCenter 状态层落定）。本处仅回传 HostActualChildCount 供状态层判定。
+            // （宿主注入成功处，经 StateCenter 状态层落定）。本处仅回传 RootAttached / HostActualChildCount 供状态层判定与诊断。
 
             // E7：落定本次渲染结果快照（GetLastRenderStats 读此，语义=最近一次渲染区间的真实结果）
             _lastRenderResult = result;

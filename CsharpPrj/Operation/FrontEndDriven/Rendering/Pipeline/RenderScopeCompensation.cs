@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 
 namespace FrontEndDriven.Initial.RenderPipeline;
 
@@ -13,9 +12,6 @@ public enum RenderScopeCompensationKind
 {
     /// <summary>事件自带 scope，无需补偿。</summary>
     None,
-
-    /// <summary>已注册补偿器给出的候选 scope。</summary>
-    Compensator,
 
     /// <summary>同一 source 最近一次成功渲染的 scope（时间窗内，唯一候选）。</summary>
     RecentSourceScope,
@@ -32,20 +28,13 @@ public readonly record struct RenderScopeResolution(
     string? Source);
 
 /// <summary>
-/// 可插拔补偿器：返回非空 scope 表示补偿成功；返回 null/空白表示本轮不可补偿。
-/// <para>契约：禁止返回空串冒充成功（空串=全量，会把「未解析」再次变成「无因全量」）。</para>
-/// </summary>
-public interface IRenderScopeCompensator
-{
-    string? TryCompensate(string? source);
-}
-
-/// <summary>
 /// 「scope 失效 → 补偿重判」的通用回路（唯一实现，供所有重渲染触发点复用）。
 /// <para>背景：<c>FunctionExecuted</c> 事件的 scope 曾长期为空（绑定层算出的 scope 未下发），
-/// 旧实现在空 scope 上<b>只记账并抑制</b>，于是「参数已保存 → 不重绘 → 像素恒不变」。
-/// 本回路把空 scope 拆成三种结局：①有人能给出候选 scope ⇒ 按候选重渲染；
+/// 旧实现在空 scope 上<b>只记账并抑制</b>，于是「参数已保存 → 不重绘 → 像素恒不变」。</para>
+/// <para>本回路把空 scope 拆成三种结局：①同 source 最近成功 scope 可复用 ⇒ 按候选重渲染；
 /// ②无人能给出 ⇒ 有界全量兜底一次（显式归因）；③连兜底额度都用尽 ⇒ 显式失败上报。</para>
+/// <para>历史上曾有可插拔补偿器扩展点（<c>IRenderScopeCompensator</c> + <c>Register</c>），
+/// 但全仓从未有实现或注册调用，分支永不可达，已删除（详见 2026-11-14 通用框架落地实施文档）。</para>
 /// <para>线程：全部字段并发安全；<see cref="Resolve"/> 在 UI 排空回调内调用。</para>
 /// </summary>
 public sealed class RenderScopeCompensation
@@ -61,9 +50,6 @@ public sealed class RenderScopeCompensation
 
     private readonly ConcurrentDictionary<string, long> _fullFallbackLastTick =
         new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly List<IRenderScopeCompensator> _compensators = new();
-    private readonly object _compensatorLock = new();
 
     private readonly TimeSpan _recentWindow;
     private readonly TimeSpan _fullFallbackWindow;
@@ -82,13 +68,6 @@ public sealed class RenderScopeCompensation
     /// <summary>进程级唯一实例（重渲染触发点共用同一份记忆与额度）。</summary>
     public static RenderScopeCompensation Instance { get; } = new();
 
-    /// <summary>注册额外补偿器（后注册优先）。业务侧只在确知映射时注册，不在调用点写 if。</summary>
-    public void Register(IRenderScopeCompensator compensator)
-    {
-        if (compensator is null) throw new ArgumentNullException(nameof(compensator));
-        lock (_compensatorLock) _compensators.Add(compensator);
-    }
-
     /// <summary>
     /// 记录一次「已按某 scope 成功入队」：作为后续同 source 空 scope 的候选来源。
     /// <para>只在 scope 非空时记录；空 scope 会污染候选，必须拒绝。</para>
@@ -100,7 +79,7 @@ public sealed class RenderScopeCompensation
     }
 
     /// <summary>
-    /// scope 重判：事件 scope → 已注册补偿器 → 同 source 最近 scope（窗内）。
+    /// scope 重判：事件 scope → 同 source 最近 scope（窗内）。
     /// 全部失败返回 <see cref="RenderScopeResolution.Resolved"/>=false，由调用方显式上报。
     /// </summary>
     public RenderScopeResolution Resolve(string? eventScope, string? source)
@@ -110,15 +89,6 @@ public sealed class RenderScopeCompensation
 
         if (string.IsNullOrWhiteSpace(source))
             return new RenderScopeResolution(false, string.Empty, RenderScopeCompensationKind.None, source);
-
-        IRenderScopeCompensator[] snapshot;
-        lock (_compensatorLock) snapshot = _compensators.ToArray();
-        for (var i = snapshot.Length - 1; i >= 0; i--)
-        {
-            var candidate = snapshot[i].TryCompensate(source);
-            if (!string.IsNullOrWhiteSpace(candidate))
-                return new RenderScopeResolution(true, candidate!, RenderScopeCompensationKind.Compensator, source);
-        }
 
         if (_recentBySource.TryGetValue(source!, out var recent) &&
             Environment.TickCount64 - recent.Tick <= (long)_recentWindow.TotalMilliseconds)
@@ -153,7 +123,6 @@ public sealed class RenderScopeCompensation
     {
         _recentBySource.Clear();
         _fullFallbackLastTick.Clear();
-        lock (_compensatorLock) _compensators.Clear();
     }
 
     private readonly record struct RecentScope(string Scope, long Tick);

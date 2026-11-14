@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -90,6 +91,7 @@ internal static class SurfacePresentWatch
 
         state.Handler = null;
         state.Timer = null;
+        LogEmissionGate.ReleaseScope(state.EmissionScope);
     }
 
     /// <summary>一次判定的输入事实（进程级累计计数 + 本窗口心跳驱动数）。</summary>
@@ -174,7 +176,7 @@ internal static class SurfacePresentWatch
         if (!composed
             && facts.ComposedPresents == 0
             && sinceMountMs >= SurfacePresentModelMachine.ReadyTimeoutMs
-            && Interlocked.Exchange(ref state._unfulfilledReported, 1) == 0)
+            && LogEmissionGate.ShouldEmitOnce(state.EmissionScope, "surface.frame.present_unfulfilled"))
         {
             FrontEndDrivenLog.Log("surface.frame.present_unfulfilled", new
             {
@@ -209,7 +211,12 @@ internal static class SurfacePresentWatch
         /// <summary>心跳驱动合成的次数（与交付驱动分开记账）。外层类读写，故 internal（State 本身不外泄）。</summary>
         internal long _drives;
 
-        /// <summary>「申请未兑现」告警是否已发（每窗口一次）。外层类读写，故 internal（State 本身不外泄）。</summary>
-        internal int _unfulfilledReported;
+        /// <summary>
+        /// 本挂载实例的发射作用域（「每窗口一次」告警的一次性状态寄存在发射闸里；
+        /// Stop 即回收 ⇒ 重新挂载是一条新的心跳生命周期，与旧标志「新 State 即新标志」等价）。
+        /// </summary>
+        internal string EmissionScope { get; } = "present-watch|" + Interlocked.Increment(ref _scopeSequence);
+
+        private static long _scopeSequence;
     }
 }

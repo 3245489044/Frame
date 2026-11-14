@@ -53,6 +53,8 @@
     <!-- 表面模型契约（Modules\Frameworks\SurfaceModel，BCL-only）：图元/原因码/光照观感/阶段归属/字段/选择端口；
          命名空间保持 Share.Conversation.Rendering.Surface[.Selection]，迁移只换程序集不换调用点。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceModel)" />
+    <!-- 通用契约内核（BCL-only，layer=1）：降级/问题记录壳（OutletRecord/OutletLedger）单源，L3→L1 下行。 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
     <!-- 声明编译骨架（Parse→ValidateCross→指纹 单实现）（N-08）。 -->
     <ProjectReference Include="$(Proj_ValidationFramework)" />
   </ItemGroup>

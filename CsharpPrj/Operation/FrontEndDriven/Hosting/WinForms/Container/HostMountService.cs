@@ -350,7 +350,10 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
         return rootControl != null && ReferenceEquals(rootControl.Parent, host);
     }
 
-    /// <summary>③ 宿主真实子控件数（scope 或 hostKey 均可；无宿主返回 0）。</summary>
+    /// <summary>
+    /// ③ 宿主真实子控件数（scope 或 hostKey 均可；无宿主返回 0）。
+    /// 仅作诊断投影，**不是挂载成功判据**：宿主可能先挂了骨架或旧 root 残留，计数 &gt; 0 成立时本次 root 的 Parent 仍不是宿主。
+    /// </summary>
     public int GetDirectChildCount(string scopeOrHostKey)
         => ResolveHost(scopeOrHostKey)?.Controls.Count ?? 0;
 

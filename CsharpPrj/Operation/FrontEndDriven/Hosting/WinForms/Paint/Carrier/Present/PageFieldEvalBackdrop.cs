@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using MathematicalAlgorithms.Color;
 using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
 
@@ -18,14 +19,12 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// <para>模糊口径：<see cref="Sample"/> 的 <c>blurRadiusPx</c> 由内核按深度给出。本实现预建一条降采样金字塔
 /// （1/1、1/2、1/4…），按核宽选层并双线性取样——等价于「先模糊再采样」，逐像素 O(1)，
 /// 且同位置同核宽恒同值（幂等），不随调用顺序变化。</para>
-/// <para>色彩空间：页场位图是 sRGB8，内核要线性光。解码用 IEC 61966-2-1 的同一式（与内核
-/// <c>LinearColor</c> 解码一致），只是本层的**边界解码**：页场只在这里跨一次边界，不存在第二份浮点口径。</para>
+/// <para>色彩空间：页场位图是 sRGB8，内核要线性光。解码用 <see cref="ColorScience.SrgbToLinearTable"/>
+/// （公式单源在 <see cref="ColorScience"/>），本层只做跨边界取表。</para>
 /// </summary>
 internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
 {
     private const int MaxLevels = 5;
-
-    private static readonly float[] SrgbToLinear = BuildSrgbToLinear();
 
     private readonly Level?[] _levels = new Level?[MaxLevels];
     private readonly float _scale;
@@ -45,7 +44,9 @@ internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
         _pageField = pageField;
         _scale = scale;
         _fallback = new SurfaceVolumeTint(
-            SrgbToLinear[pageBase.R], SrgbToLinear[pageBase.G], SrgbToLinear[pageBase.B]);
+            ColorScience.SrgbToLinearTable[pageBase.R],
+            ColorScience.SrgbToLinearTable[pageBase.G],
+            ColorScience.SrgbToLinearTable[pageBase.B]);
     }
 
     /// <summary>是否有真实页场（false ⇒ 纯色降级）。</summary>
@@ -137,6 +138,7 @@ internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
         var width = bitmap.Width;
         var height = bitmap.Height;
         var pixels = new SurfaceVolumeTint[width * height];
+        var linear = ColorScience.SrgbToLinearTable;
         var data = bitmap.LockBits(
             new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
         try
@@ -167,8 +169,7 @@ internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
                         r = (byte)Math.Min(255, (r * 255 + (a / 2)) / a);
                     }
 
-                    pixels[offset + x] = new SurfaceVolumeTint(
-                        SrgbToLinear[r], SrgbToLinear[g], SrgbToLinear[b]);
+                    pixels[offset + x] = new SurfaceVolumeTint(linear[r], linear[g], linear[b]);
                 }
             }
         }
@@ -178,18 +179,6 @@ internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
         }
 
         return pixels;
-    }
-
-    private static float[] BuildSrgbToLinear()
-    {
-        var table = new float[256];
-        for (var i = 0; i < 256; i++)
-        {
-            var c = i / 255f;
-            table[i] = c <= 0.04045f ? c / 12.92f : (float)Math.Pow((c + 0.055) / 1.055, 2.4);
-        }
-
-        return table;
     }
 
     public void Dispose()

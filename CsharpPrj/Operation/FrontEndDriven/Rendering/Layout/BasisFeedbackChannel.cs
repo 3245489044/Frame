@@ -4,6 +4,7 @@ using System;
 using ECS.Core;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
+using Modules.Frameworks.LayoutKernel.Geometry;
 using TConfig.ECS.Components;
 
 namespace FrontEndDriven.ControlRender.Layout;
@@ -181,23 +182,12 @@ public sealed class BasisFeedbackChannel
 
     /// <summary>root 的子实体按 ContainerSize 解析可达成区，故回流时必须同步（否则子实体仍读旧尺寸）。</summary>
     private void SyncRootContainerSize(Entity entity, int left, int top, in ProjectionStamp physical)
-    {
-        if (_entityManager.TryGetComponent<ContainerSizeComponent>(entity, out var current)
-            && current.Width == physical.Width && current.Height == physical.Height)
-        {
-            return;
-        }
-
-        LayoutComponentWriter.WriteContainer(_entityManager, entity, left, top, physical.Width, physical.Height);
-    }
+        => LayoutComponentWriter.WriteContainer(_entityManager, entity, left, top, physical.Width, physical.Height);
 
     /// <summary>只改尺寸：位置（Left/Top）是布局意图的产物，不属于本通道的信任范围。</summary>
     private void SyncComputedSize(Entity entity, in ProjectionStamp physical)
     {
         if (!_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var layout))
-            return;
-
-        if (layout.Width == physical.Width && layout.Height == physical.Height)
             return;
 
         LayoutComponentWriter.WriteComputed(_entityManager, entity, new ComputedLayoutComponent
@@ -216,9 +206,6 @@ public sealed class BasisFeedbackChannel
     private void SyncComputedHeight(Entity entity, in ProjectionStamp physical)
     {
         if (!_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var layout))
-            return;
-
-        if (layout.Height == physical.Height)
             return;
 
         LayoutComponentWriter.WriteComputed(_entityManager, entity, new ComputedLayoutComponent

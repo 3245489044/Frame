@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using ContractFramework.Diagnostics;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 
@@ -201,7 +202,7 @@ public sealed class SurfaceDegradationSet : IReadOnlyList<SurfaceDegradation>
         if (item.Kind == SurfaceReason.Unspecified) return item.Detail;
         return item.Detail.Length == 0
             ? item.Code.Text
-            : item.Code.Text + SurfaceReasonCode.Separator + item.Detail;
+            : item.Code.Text + OutletRecord.Separator + item.Detail;
     }
 
     private static string Value(string text) => text.Length == 0 ? "-" : text;

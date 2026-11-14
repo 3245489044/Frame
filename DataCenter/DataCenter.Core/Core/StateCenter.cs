@@ -187,9 +187,10 @@ namespace Operation.StateBlock.Core
 
         /// <summary>
         /// 进程退出唯一释放点：Composition.AppShutdown() → Actor 关闭 → 订阅面/存储视图解绑。
-        /// 纪律（F-40）：三段<b>各自隔离</b> —— 任一阶段失败不得阻断后续阶段（原实现中
-        /// Composition 段未包裹：抛错即跳过 hub 与 scope 分区释放，且 <c>_disposed</c> 已置位 ⇒ 永久泄漏）。
-        /// 本方法<b>承诺不抛</b>：进程退出语义下释放失败仅跳过（资源由进程退出回收）。
+        /// <para>纪律（F-40）：三段<b>各自隔离</b> —— 任一阶段失败不得阻断后续阶段（原实现中
+        /// Composition 段未包裹：抛错即跳过 hub 与 scope 分区释放，且 <c>_disposed</c> 已置位 ⇒ 永久泄漏）。</para>
+        /// <para>本方法<b>承诺不抛</b>：进程退出语义下释放失败仅跳过（资源由进程退出回收），
+        /// 但失败/跳过逐条落一行可见输出（固定前缀 <c>[statecenter.shutdown_failed]</c>），不再有静默跳过。</para>
         /// </summary>
         public void Shutdown()
         {
@@ -197,13 +198,24 @@ namespace Operation.StateBlock.Core
             _disposed = true;
 
             // ① 组合生命周期（唯一释放点：内部调用 Composition.AppShutdown()）
-            try
+            //    未注册不是「无需释放」而是装配顺序错误：与 Composition getter 同判据，落一行可见输出。
+            var composition = _compositionLifecycle;
+            if (composition is null)
             {
-                _compositionLifecycle?.AppShutdown();
+                RecordShutdownFailure(
+                    "composition",
+                    "生命周期 Provider 未注册：ICompositionLifecycle（StateCenter 装配顺序错误，请在 StateCenterFactory 注册）");
             }
-            catch
+            else
             {
-                // 承诺不抛：释放失败仅跳过（不阻断后续阶段）
+                try
+                {
+                    composition.AppShutdown();
+                }
+                catch (Exception ex)
+                {
+                    RecordShutdownFailure("composition", ex.Message);
+                }
             }
 
             // ② Actor 资源释放（Shutdown 未关闭 Actor 属原实现遗漏）
@@ -270,6 +282,18 @@ namespace Operation.StateBlock.Core
         // ── IDisposable ──
 
         public void Dispose() => Shutdown();
+
+        /// <summary>关停期失败/跳过的唯一可见出口：固定前缀 + 单行 key=value（前缀即登记键）。</summary>
+        private static void RecordShutdownFailure(string stage, string error)
+        {
+            // 本层不引日志框架（R-DC2/G2：不引语言栈与宿主设施），用 BCL 可见行承接「不静默」。
+            // 升级条件：Core 获得结构化日志出口后，只改这一处（换成出口调用），并把这个 reserved 键转 active。
+            Console.Error.WriteLine(
+                $"[statecenter.shutdown_failed] stage={stage} error=\"{OneLine(error)}\"");
+        }
+
+        /// <summary>受控单行：异常消息可能带换行，落日志前压平，保证一行一条、可 grep。</summary>
+        private static string OneLine(string text) => (text ?? string.Empty).ReplaceLineEndings(" ");
 
         private void ThrowIfDisposed()
         {

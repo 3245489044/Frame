@@ -39,7 +39,7 @@ public static partial class SkinDecorator
 {
     /// <summary>
     /// 重挂判据（**与 <see cref="Attach"/> 共用同一把键、不解析材质指纹**）。
-    /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。此处只比两个整数 + 一个短串 + 两个枚举，
+    /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。此处只做结构化键比较（描述符标识 + SkinRefs 序列 + 两个枚举 + 代次/DPI），
     /// 不做材质解析与 <c>FingerprintOf</c>（对整页静止控件逐帧重算是「1 事件 → 整 scope 全量扫描」的主放大点）。</para>
     /// </summary>
     internal static bool NeedsAttach(Control? control, ISurfaceDescriptor? descriptor)

@@ -81,6 +81,12 @@ public sealed class RenderContext : IPipelineContext
     public int? HostActualChildCount { get; set; }
 
     /// <summary>
+    /// root 是否物理挂在宿主上（由 RenderMountStage 在挂载后用 <see cref="HostMountService.IsRootAttached"/> 回填）。
+    /// null=未回填。与 <see cref="HostActualChildCount"/> 的区别见后者注释：计数是诊断，本字段才是判据。
+    /// </summary>
+    public bool? RootAttached { get; set; }
+
+    /// <summary>
     /// S1·布局应用时相信号（单一权威）：RenderApplyStage 成功执行 ApplySnapshot 后置位。
     /// 可见性检查（RenderVisibilityCheckStage）gate 于此信号——布局未应用前不做 inHost/尺寸断言，
     /// 消除「布局未就位 → inHost=false」假阴性（StateSnapshot：可见性检查读取的物理状态在确定时相）。
@@ -132,6 +138,7 @@ public sealed class RenderContext : IPipelineContext
         PartCreation = false;
         PartRender = false;
         HostActualChildCount = null;
+        RootAttached = null;
         LayoutApplied = false;
     }
 }
@@ -177,11 +184,16 @@ public sealed record RenderRunResult
     public IReadOnlyList<string>? SkipReasons { get; init; }
 
     /// <summary>
-    /// 宿主真实收到子控件数（宿主物理挂载判据）。显式宿主（RootContainer != null）时 = 宿主 Controls.Count；
+    /// 宿主真实收到子控件数（诊断投影，**不参与成功判据**）。显式宿主（RootContainer != null）时 = 宿主 Controls.Count；
     /// 无宿主（全量且无可展开 scope）时为 0。
-    /// 「渲染执行 ≠ 挂载可见」由本字段暴露宿主空——S1 堵 D4 假绿（详见宿主物理挂载断链修复）。
     /// </summary>
     public int HostActualChildCount { get; init; }
+
+    /// <summary>
+    /// root 控件是否物理挂在宿主上（<c>rootControl.Parent == host</c> 身份判据，由 <c>HostMountService.IsRootAttached</c> 给出）。
+    /// 成功判据只认本字段：子控件数 &gt; 0 不等于本次 root 已挂（宿主可能先挂了骨架或旧 root 残留）。
+    /// </summary>
+    public bool RootAttached { get; init; }
 
     /// <summary>
     /// 唯一「渲染成功」判据（E9）：渲染区间实际执行、快照非空（CollectedCount&gt;0）、无异常、无关系/控件跳过，
@@ -196,7 +208,7 @@ public sealed record RenderRunResult
         && CollectedCount > 0
         && OrphanCount == 0
         && ControlsSkippedCount == 0
-        && (string.IsNullOrWhiteSpace(Scope) || (HostActualChildCount > 0 && MountedCount > 0));
+        && (string.IsNullOrWhiteSpace(Scope) || (RootAttached && MountedCount > 0));
 
     /// <summary>
     /// 渲染异常标记（F4.1·fail-stop）：渲染期间抛异常时 EcsGate 落 HasError=true 快照
@@ -392,6 +404,8 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
         var layoutSubsystem = AppServiceProvider.Resolve<LayoutSubsystem>();
 
         int hostChildTotal = 0;
+        // 挂载判据：逐 scope 判定「本次 root 的 Parent == 宿主」（身份判据），与子控件计数无关。
+        bool rootAttachedAll = true;
         // 全量是显式「重做一遍」请求，不是增量重放：已挂 root 的 scope 也必须结算，
         // 否则「声明了重绘但没画」在全量路径上依旧成立（挂载态下 rootAlreadyAttached 恒真 ⇒ 零重排）。
         bool fullRender = RenderScope.IsAll(ctx.Scope);
@@ -433,9 +447,11 @@ public sealed class RenderMountStage : PipelineStageBase<RenderContext>
             // R5：宿主物理挂载完成后回填真实子控件数（唯一真值），替代 BuildResult 挂载前预计算（恒为 0）
             // 与 EcsGate 挂载后二次覆盖的双算。全量时逐 scope 求和（无宿主贡献 0）。
             hostChildTotal += hostMount.GetDirectChildCount(scope);
+            rootAttachedAll &= hostMount.IsRootAttached(scope);
         }
 
         ctx.HostActualChildCount = hostChildTotal;
+        ctx.RootAttached = rootAttachedAll;
 
         return Task.CompletedTask;
     }

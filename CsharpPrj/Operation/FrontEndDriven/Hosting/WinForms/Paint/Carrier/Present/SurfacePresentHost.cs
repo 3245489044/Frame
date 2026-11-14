@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Common.Diagnostics;
 using ContractFramework.Runtime;
 using MathematicalAlgorithms.Surface;
 using Modules.Threading;
@@ -359,8 +360,7 @@ internal static class SurfacePresentHost
     /// </summary>
     private static void ReportNoHostOnce(Form form, Hook hook)
     {
-        if (hook.NoHostReported) return;
-        hook.NoHostReported = true;
+        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-present-no-host")) return;
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-host", "surface-present-no-host",
             "整窗上屏已挂载，但该窗口没有 SurfaceRefreshHost（未 EnsureFor 或已释放）：本窗口不会产出任何帧"));
@@ -664,8 +664,7 @@ internal static class SurfacePresentHost
             hook.Form.Invalidate(invalidateChildren: false);
         }
 
-        if (hook.EvalLaneAbandoned) return;
-        hook.EvalLaneAbandoned = true;
+        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-eval-lane-abandoned")) return;
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-eval", "surface-eval-lane-abandoned",
             $"整屏求值票未执行（{reason}）：本代 generation={generation} 没有产出，保留已烘面并强制一次重合成后重投"));
@@ -793,8 +792,7 @@ internal static class SurfacePresentHost
     /// <summary>「求值车道不可用」事实（每窗口一次）：本代不求值，像素停在已烘面，不得静默。</summary>
     private static void ReportEvalLaneUnavailableOnce(Hook hook)
     {
-        if (hook.EvalLaneUnavailableReported) return;
-        hook.EvalLaneUnavailableReported = true;
+        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-eval-lane-unavailable")) return;
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-eval", "surface-eval-lane-unavailable",
             "线程编排运行时缺失/已释放/退化为内联：整屏求值没有可用的后台车道，本代不求值（像素保持已烘面）"));
@@ -806,8 +804,8 @@ internal static class SurfacePresentHost
     /// <param name="message">事实说明。</param>
     private static void ReportEvalBlocked(Hook hook, string code, string message)
     {
-        if (hook.EvalReported) return;
-        hook.EvalReported = true;
+        // 口径与原单标志一致：同一窗口只放出第一条接线事实（不同 code 也不重复刷），故键取固定事实码。
+        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-eval-blocked")) return;
         JudgmentHub.Publish(JudgmentFact.Fail("surface", "present-eval", code, message));
     }
 
@@ -885,20 +883,16 @@ internal static class SurfacePresentHost
             Interlocked.Read(ref EvalComposedTileCount),
             Interlocked.Read(ref EvalFailureCount));
 
-        /// <summary>NoHost 事实是否已上报（每窗口一次）。</summary>
-        internal bool NoHostReported { get; set; }
+        /// <summary>
+        /// 本挂载实例的发射作用域（「每窗口一次」事实的唯一一次性状态寄存在发射闸里；
+        /// 一挂载一作用域，摘除即回收 ⇒ 重新挂载可再报一次，与旧布尔标志「新实例即新标志」等价）。
+        /// </summary>
+        internal string EmissionScope { get; } = "present-host|" + Interlocked.Increment(ref _scopeSequence);
 
-        /// <summary>求值接线事实是否已上报（每窗口一次；接线缺失不逐帧刷）。</summary>
-        internal bool EvalReported { get; set; }
+        private static long _scopeSequence;
 
         /// <summary>求值降级事实对应的代次（同代只落一条）。</summary>
         internal long EvalDegradedGeneration { get; set; } = -1;
-
-        /// <summary>「求值车道不可用」事实是否已上报（每窗口一次）。</summary>
-        internal bool EvalLaneUnavailableReported { get; set; }
-
-        /// <summary>「求值票未执行」事实是否已上报（每窗口一次）。</summary>
-        internal bool EvalLaneAbandoned { get; set; }
 
         // —— 求值幂等键（UI 线程独占写；同键不重投：求值是内容代次的纯函数）——
         /// <summary>已投递/已交付的体积**内容代次**（-1 = 从未投递）。</summary>
@@ -921,6 +915,7 @@ internal static class SurfacePresentHost
 
         public void Dispose()
         {
+            LogEmissionGate.ReleaseScope(EmissionScope);
             EvalOverlay?.Dispose();
             EvalOverlay = null;
             SurfaceWindowComposition.Return(Composite);

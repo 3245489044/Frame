@@ -1456,6 +1456,34 @@
       "triggers": ["UiStallProbe.ReportPendingExpired（限频窗口放行时，与 UiStallProbe_pending_expired 同一事件双行）"],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "已发布模板不得增删占位符，故相位走新 msgId；phase 含义同 UiStallProbe_stall_phase。"
+    },
+    {
+      "domain": "状态中心关停段失败/跳过",
+      "batch": "2026-11-14 通用框架落地（10-装配执行器归一与释放可观测）",
+      "channel": "msgId",
+      "msgId": "statecenter.shutdown_failed",
+      "owner": "Frame/DataCenter（StateCenter.Shutdown；10-装配执行器归一与释放可观测）",
+      "status": "reserved",
+      "level": "Debug",
+      "template": "[状态中心] 关停段失败/跳过 — stage={stage}, error={error}",
+      "placeholders": ["error", "stage"],
+      "triggers": ["StateCenter.Shutdown（组合生命周期未注册 / AppShutdown 抛错；当前出口为 StateCenter.RecordShutdownFailure 的 BCL 固定前缀行 [statecenter.shutdown_failed]）"],
+      "file": "Frame/CsharpPrj/Operation/StateHoldDriven/stateblock_log_messages.json",
+      "note": "stage 取值域 composition（其余两段仍各自隔离，未纳入本键）。代码输出为受控单行 key=value，前缀与键一致；status 保持 reserved（有槽位、无结构化出口），升级条件：Core 获得结构化日志出口后只改 RecordShutdownFailure 一处并转 active。DataCenter.Core 现无日志通道（R-DC2/G2 禁引语言栈与宿主设施），不从 PlaceholderFramework 引 ModuleLog。"
+    },
+    {
+      "domain": "引擎组合资源释放失败",
+      "batch": "2026-11-14 通用框架落地（10-装配执行器归一与释放可观测）",
+      "channel": "msgId",
+      "msgId": "engine.shutdown.dispose_failed",
+      "owner": "Projects/Plug/Engine（EngineCompositionLifecycle；10-装配执行器归一与释放可观测）",
+      "status": "reserved",
+      "level": "Debug",
+      "template": "[引擎] 组合资源释放失败 — key={key}, error={error}",
+      "placeholders": ["error", "key"],
+      "triggers": ["EngineCompositionLifecycle.DisposeIf catch（每个失败资源一行；当前出口为 BCL 固定前缀行 [engine.shutdown.dispose_failed]）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "key = EngineStateKeys 的 FullKey，error = \"ExceptionType: Message\"（已压平为单行）。释放继续（进程退出语义），本键只记录失败；status 保持 reserved（有槽位、无结构化出口），升级条件：引擎接入日志门面后只改 DisposeIf catch 一处并转 active。"
     }
   ]
 }

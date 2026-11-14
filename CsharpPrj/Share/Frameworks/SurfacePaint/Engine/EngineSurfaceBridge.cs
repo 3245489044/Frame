@@ -1,5 +1,8 @@
 #nullable enable
 
+// 段池类型在 Modules：分区文件（.Batch/.Volumes）共用，避免各文件重复加 using。
+global using Modules.Hardware.Ipc;
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -106,6 +109,22 @@ public static partial class EngineSurfaceBridge
 {
     private static int _sequence;
 
+    /// <summary>体积带段池（键 = 条数）：与 items / 输出帧同一实现，无字节预算。</summary>
+    private static readonly SharedSectionPool<int> _volumeSections = new(
+        () => SurfaceVolumeBandContract.ShmPrefix + "in_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
+        SectionPoolCapacity);
+
+    /// <summary>取体积带段：命中即租用，未命中按条数新建（失败带分类明细，调用方显式降级）。</summary>
+    private static SharedSection? AcquireVolumeSection(int volumeCount, out string error)
+    {
+        error = string.Empty;
+        if (_volumeSections.TryRent(volumeCount, out var pooled)) return pooled;
+        var length = SurfaceVolumeBandContract.HeaderSize + volumeCount * SurfaceVolumeBandContract.VolumeSize;
+        var section = _volumeSections.TryCreateLeased(length, out var failure);
+        if (section is null) error = SurfaceVolumeBandCodes.Section + ":" + failure;
+        return section;
+    }
+
     static EngineSurfaceBridge()
     {
         SurfaceFrameContract.Validate();
@@ -128,7 +147,23 @@ public static partial class EngineSurfaceBridge
     public static EngineSurfaceFrame? TryRender(
         Func<string, string>? port, EngineSurfaceRequest request, out string reason,
         out EngineSelfReport? report)
+        => TryRender(port, request, out reason, out report, out _);
+
+    /// <summary>
+    /// 渲染一帧，并带出「是否真正发起了跨边界调用」（端口健康判据的唯一输入）。
+    /// <para>本地校验（条目/体积超限、段创建失败）不产生跨边界调用 ⇒ <paramref name="invoked"/> = false，
+    /// 调用方不得据此改写端口健康（否则一张超限卡会把整进程闸死 5s）。</para>
+    /// </summary>
+    /// <param name="port">跨 ALC 端口。</param>
+    /// <param name="request">一卡请求。</param>
+    /// <param name="reason">失败原因（分类码 + 明细）。</param>
+    /// <param name="report">引擎自报可用性（<c>engine</c> 段；无该段 ⇒ null）。</param>
+    /// <param name="invoked">是否真正调用了端口函数（本地校验失败 ⇒ false）。</param>
+    public static EngineSurfaceFrame? TryRender(
+        Func<string, string>? port, EngineSurfaceRequest request, out string reason,
+        out EngineSelfReport? report, out bool invoked)
     {
+        invoked = false;
         reason = string.Empty;
         report = null;
         if (port is null)
@@ -183,7 +218,7 @@ public static partial class EngineSurfaceBridge
                     // 池化段不可用（池满/尺寸不符/创建失败）⇒ 退回一次性段，正确性不受影响。
                     if (itemsSection is not null)
                     {
-                        ReleaseSection(_itemsSections, items.Count, itemsSection);
+                        _itemsSections.Return(items.Count, itemsSection);
                         itemsSection = null;
                     }
 
@@ -204,7 +239,7 @@ public static partial class EngineSurfaceBridge
                 {
                     if (volumeSection is not null)
                     {
-                        ReleaseSection(_volumeSections, volumeCount, volumeSection);
+                        _volumeSections.Return(volumeCount, volumeSection);
                         volumeSection = null;
                     }
 
@@ -246,7 +281,13 @@ public static partial class EngineSurfaceBridge
             string? response;
             try
             {
+                invoked = true;
                 response = port(json);
+            }
+            catch (OperationCanceledException)
+            {
+                // 取消不是传输故障：原样上抛，由帧泵按「未完成」记账（不得在这里吞成字符串）。
+                throw;
             }
             catch (Exception ex)
             {
@@ -273,13 +314,7 @@ public static partial class EngineSurfaceBridge
             {
                 // degraded 是分类码（engine-error / device-lost …），reason 是明细（异常类型/消息）。
                 // 两者都要保留：只留分类码会把真实异常吞掉，导致根因不可见。
-                reason = string.IsNullOrEmpty(degraded)
-                    ? (string.IsNullOrEmpty(responseReason)
-                        ? SurfaceReasonCode.Of(SurfaceReason.NoPixels)
-                        : responseReason)
-                    : (string.IsNullOrEmpty(responseReason) || responseReason == degraded
-                        ? degraded
-                        : degraded + "|" + responseReason);
+                reason = ComposeFailureReason(degraded, responseReason);
                 return null;
             }
 
@@ -294,21 +329,9 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
-            return new EngineSurfaceFrame(
-                GetInt(root, "width", request.Width),
-                GetInt(root, "height", request.Height),
-                GetInt(root, "stride", request.Width * 4),
-                rgba,
-                GetString(root, "frameToken"),
-                GetString(root, "lightToken"),
-                GetFloat(root, "gpuMs"),
-                GetFloat(root, "readbackMs"),
-                string.Empty)
-            {
-                Degradations = degradations,
-            };
+            return ComposeFrame(root, request, rgba, degradations);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             reason = SurfaceReasonCode.Of(SurfaceReason.ResponseParseError) + ":" + ex.GetType().Name;
             return null;
@@ -316,17 +339,15 @@ public static partial class EngineSurfaceBridge
         finally
         {
             // 段必须活到端口调用返回（引擎按名字打开）；一次性的（池不可用）在这里释放。
-            if (itemsSection is not null) ReleaseSection(_itemsSections, items.Count, itemsSection);
+            if (itemsSection is not null) _itemsSections.Return(items.Count, itemsSection);
             if (volumeSection is not null)
             {
-                ReleaseSection(_volumeSections, volumeCount, volumeSection);
+                _volumeSections.Return(volumeCount, volumeSection);
             }
 
             if (frameSection is not null)
             {
-                ReleaseSection(
-                    _frameSections, (request.Width, request.Height, SingleFrameSlot), frameSection,
-                    framePool: true);
+                _frameSections.Return((request.Width, request.Height, SingleFrameSlot), frameSection);
             }
 
             oneShotItems?.Dispose();
@@ -347,9 +368,9 @@ public static partial class EngineSurfaceBridge
     {
         var volumes = request.Volumes;
         var volumeCount = volumes?.Count ?? 0;
-        // 头 68 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
+        // 头 88 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
         // 小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
-        var size = 68 + items.Count * 60 + 4 + volumeCount * 48;
+        var size = 88 + items.Count * 60 + 4 + volumeCount * 48;
         Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : new byte[size];
         var offset = 0;
 
@@ -367,6 +388,15 @@ public static partial class EngineSurfaceBridge
         WriteInt(buffer, ref offset, Quantize(request.Backdrop?.OriginX ?? 0f, 10f));
         WriteInt(buffer, ref offset, Quantize(request.Backdrop?.OriginY ?? 0f, 10f));
         WriteInt(buffer, ref offset, items.Count);
+
+        // 预算进键：同一 items 换预算（MaxPixels/MaxBlurSigma/IntervalMs/MaxReadbackLatencyMs）
+        // 会得到不同模糊配方，不写进键 ⇒ 复用按旧预算烘焙的像素。present 位区分「无预算」与「全 0」。
+        var budget = request.Budget;
+        WriteInt(buffer, ref offset, budget is null ? 0 : 1);
+        WriteInt(buffer, ref offset, budget?.MaxPixels ?? 0);
+        WriteInt(buffer, ref offset, Quantize(budget?.MaxBlurSigma ?? 0f, 1000f));
+        WriteInt(buffer, ref offset, budget?.IntervalMs ?? 0);
+        WriteInt(buffer, ref offset, budget?.MaxReadbackLatencyMs ?? 0);
 
         foreach (var item in items)
         {
@@ -410,6 +440,38 @@ public static partial class EngineSurfaceBridge
 
         return SurfaceFrameContract.Fingerprint(buffer.Slice(0, offset));
     }
+
+    /// <summary>
+    /// 失败原因合成（**唯一实现**，单卡与批量共用）：分类码 + 明细都保留。
+    /// <para>只留分类码会把真实异常吞掉（根因不可见）；重复的 degraded/reason 不重复拼接。</para>
+    /// </summary>
+    private static string ComposeFailureReason(string? degraded, string? responseReason)
+        => string.IsNullOrEmpty(degraded)
+            ? (string.IsNullOrEmpty(responseReason)
+                ? SurfaceReasonCode.Of(SurfaceReason.NoPixels)
+                : responseReason)
+            : (string.IsNullOrEmpty(responseReason) || responseReason == degraded
+                ? degraded
+                : degraded + "|" + responseReason);
+
+    /// <summary>
+    /// 帧对象构造（**唯一实现**，单卡与批量共用）：字段集合只此一处，禁在第二个响应解析里再写一遍。
+    /// </summary>
+    private static EngineSurfaceFrame ComposeFrame(
+        JsonElement card, EngineSurfaceRequest request, byte[] rgba, IReadOnlyList<string> degradations)
+        => new(
+            GetInt(card, "width", request.Width),
+            GetInt(card, "height", request.Height),
+            GetInt(card, "stride", request.Width * 4),
+            rgba,
+            GetString(card, "frameToken"),
+            GetString(card, "lightToken"),
+            GetFloat(card, "gpuMs"),
+            GetFloat(card, "readbackMs"),
+            string.Empty)
+        {
+            Degradations = degradations,
+        };
 
     private const ulong FnvOffset = 14695981039346656037UL;
 
@@ -691,12 +753,13 @@ public static partial class EngineSurfaceBridge
     /// <summary>像素缓冲池的桶上界（有界：不随窗口尺寸/裁片集合增长）。</summary>
     private const int BackdropBufferLimit = 8;
 
-    private static readonly object _backdropCacheGate = new();
     /// <summary>
-    /// 已发布背景段池：与 items / 输出帧 / 体积段同一套 <see cref="SharedSection"/> + <see cref="TryEvict"/> 纪律，
-    /// 键 = <see cref="SurfaceBackdropKey"/>（版本 + 内容尺寸 + 裁片原点的唯一命名），不再留第二份池实现。
+    /// 已发布背景段池：与 items / 输出帧 / 体积段同一实现（<see cref="SharedSectionPool{TKey}"/>），
+    /// 键 = <see cref="SurfaceBackdropKey"/>（版本 + 内容尺寸 + 裁片原点的唯一命名）。
     /// </summary>
-    private static readonly Dictionary<SurfaceBackdropKey, SharedSection> _backdropSections = new();
+    private static readonly SharedSectionPool<SurfaceBackdropKey> _backdropSections = new(
+        () => SurfaceFrameContract.TextureShmPrefix + Environment.ProcessId + "_" + Interlocked.Increment(ref _sequence),
+        BackdropCacheCapacity, BackdropCacheByteBudget);
     /// <summary>
     /// 像素缓冲池：键 = 桶字节数（面积向上取 2 的幂 × 4B），不是精确 <c>(w,h)</c>。
     /// <para>键取精确尺寸时，一帧 17 张卡的裁片尺寸各异 ⇒ 组数超界就整池清零 ⇒ 帧内命中率≈0，
@@ -730,13 +793,7 @@ public static partial class EngineSurfaceBridge
     public static long BackdropCropMisses => Interlocked.Read(ref _totalCropMisses);
 
     /// <summary>当前常驻背景段条数（验收口径：受 <see cref="BackdropCacheCapacity"/> 约束，不随帧数增长）。</summary>
-    public static int BackdropCacheCount
-    {
-        get
-        {
-            lock (_backdropCacheGate) return _backdropSections.Count;
-        }
-    }
+    public static int BackdropCacheCount => _backdropSections.Count;
 
     /// <summary>
     /// 把背景载荷写入共享内存（RGBA 直通）；无位图/已有 shm 名 ⇒ 不新建。
@@ -842,112 +899,77 @@ public static partial class EngineSurfaceBridge
             return null;
         }
 
-        lock (_backdropCacheGate)
+        if (_backdropSections.TryGet(key, out var cached))
         {
-            var now = Environment.TickCount64;
-            if (_backdropSections.TryGetValue(key, out var cached) && cached.Mapping is not null)
-            {
-                cached.LastUseMs = now;
-                name = cached.Name;
-                Interlocked.Increment(ref _reusedSections);
-                LogTexturePublish(width, height);
-                return null;
-            }
-
-            // 未命中先定性：同版本还有别的条目 ⇒ 是裁片键不同；一个同版本条目都没有 ⇒ 版本变了。
-            var sameVersion = false;
-            foreach (var pair in _backdropSections)
-            {
-                if (pair.Key.Version != version) continue;
-                sameVersion = true;
-                break;
-            }
-
-            if (sameVersion)
-            {
-                Interlocked.Increment(ref _cropMisses);
-                Interlocked.Increment(ref _totalCropMisses);
-            }
-            else
-            {
-                Interlocked.Increment(ref _versionMisses);
-                Interlocked.Increment(ref _totalVersionMisses);
-            }
-
-            var rgba = RentBackdropBuffer(length);
-            try
-            {
-                fill(rgba);
-            }
-            catch
-            {
-                // 像素搬运失败（位图/视图 → RGBA）：与「命名段没建起来」分开归因。
-                reason = SurfaceBackdropPublishReason.CopyFailed;
-                return null;
-            }
-
-            var section = new SharedSection
-            {
-                Name = SurfaceFrameContract.TextureShmPrefix + Environment.ProcessId + "_"
-                       + Interlocked.Increment(ref _sequence),
-                LastUseMs = now,
-                Length = length,
-            };
-
-            try
-            {
-                section.Mapping = MemoryMappedFile.CreateNew(section.Name, length);
-                using var view = section.Mapping.CreateViewAccessor(0, length, MemoryMappedFileAccess.Write);
-                view.WriteArray(0, rgba, 0, length);
-            }
-            catch
-            {
-                section.Mapping?.Dispose();
-                reason = SurfaceBackdropPublishReason.WriteFailed;
-                return null;
-            }
-
-            Interlocked.Increment(ref _publishedSections);
-            Interlocked.Add(ref _copiedBytes, length);
-            Interlocked.Increment(ref _totalBackdropCreated);
-            Interlocked.Add(ref _totalBackdropBytes, length);
-
-            // 有界：腾不出槽位（容量+字节预算都满足不了）⇒ 本次用一次性映射（调用方释放）。
-            // 淘汰与 items/输出帧同一实现（TryEvict：最久未用优先），不另写第二份。
-            while (_backdropSections.Count >= BackdropCacheCapacity
-                   || ResidentBackdropBytes() + length > BackdropCacheByteBudget)
-            {
-                if (!TryEvict(_backdropSections)) break;
-            }
-
-            if (_backdropSections.Count >= BackdropCacheCapacity
-                || ResidentBackdropBytes() + length > BackdropCacheByteBudget)
-            {
-                name = section.Name;
-                var oneShot = section.Mapping;
-                section.Mapping = null;
-                LogTexturePublish(width, height);
-                return oneShot;
-            }
-
-            if (_backdropSections.Remove(key, out var stale))
-            {
-                stale.Mapping?.Dispose();
-            }
-
-            _backdropSections[key] = section;
-            name = section.Name;
+            name = cached!.Name;
+            Interlocked.Increment(ref _reusedSections);
             LogTexturePublish(width, height);
             return null;
         }
-    }
 
-    /// <summary>常驻背景段字节总量：条数受 <see cref="BackdropCacheCapacity"/> 约束，按池求和即可（不再维护增量账）。</summary>
-    private static long ResidentBackdropBytes()
-    {
-        long total = 0;
-        foreach (var pair in _backdropSections) total += pair.Value.Length;
-        return total;
+        // 未命中先定性：同版本还有别的条目 ⇒ 是裁片键不同；一个同版本条目都没有 ⇒ 版本变了。
+        if (_backdropSections.AnyKey(candidate => candidate.Version == version))
+        {
+            Interlocked.Increment(ref _cropMisses);
+            Interlocked.Increment(ref _totalCropMisses);
+        }
+        else
+        {
+            Interlocked.Increment(ref _versionMisses);
+            Interlocked.Increment(ref _totalVersionMisses);
+        }
+
+        var rgba = RentBackdropBuffer(length);
+        try
+        {
+            fill(rgba);
+        }
+        catch
+        {
+            // 像素搬运失败（位图/视图 → RGBA）：与「命名段没建起来」分开归因。
+            reason = SurfaceBackdropPublishReason.CopyFailed;
+            return null;
+        }
+
+        // 建段即计入常驻字节；收编失败（装不下）由池扣账并转为一次性段。
+        var section = _backdropSections.CreateDetached(length, out _);
+        if (section is null)
+        {
+            reason = SurfaceBackdropPublishReason.WriteFailed;
+            return null;
+        }
+
+        try
+        {
+            using var view = section.Mapping!.CreateViewAccessor(0, length, MemoryMappedFileAccess.Write);
+            view.WriteArray(0, rgba, 0, length);
+        }
+        catch
+        {
+            // 半成品段：先扣账再释放映射，不留「已计费但不在池内」的孤儿。
+            _backdropSections.Abandon(section);
+            section.DisposeMapping();
+            reason = SurfaceBackdropPublishReason.WriteFailed;
+            return null;
+        }
+
+        Interlocked.Increment(ref _publishedSections);
+        Interlocked.Add(ref _copiedBytes, length);
+        Interlocked.Increment(ref _totalBackdropCreated);
+        Interlocked.Add(ref _totalBackdropBytes, length);
+
+        name = section.Name;
+        if (_backdropSections.TryAdmit(key, section))
+        {
+            LogTexturePublish(width, height);
+            return null;
+        }
+
+        // 腾不出槽位（容量+字节预算都满足不了）⇒ 本次用一次性映射（调用方释放）。
+        var oneShot = section.Mapping;
+        section.Mapping = null;
+        LogTexturePublish(width, height);
+        return oneShot;
     }
 
     /// <summary>

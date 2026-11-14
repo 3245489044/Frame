@@ -15,8 +15,10 @@ namespace FrontEndDriven.HtmlHosting;
 /// </summary>
 public static class HtmlUiHost
 {
-    /// <summary>默认宿主槽实例（进程级单例；单一 HTML 宿主插件的既有接线点）。</summary>
-    public static HtmlUiHostSlot Default { get; } = new();
+    /// <summary>
+    /// 默认宿主槽实例（进程级单例；唯一构造点 = <see cref="HtmlUiHostRegistry"/> 的默认 key 槽）。
+    /// </summary>
+    public static HtmlUiHostSlot Default => HtmlUiHostRegistry.Default;
 
     /// <summary>当前装配的 HTML 后端运行时；未装配为 null。</summary>
     public static HtmlBackendRuntime? HtmlUi => Default.HtmlUi;

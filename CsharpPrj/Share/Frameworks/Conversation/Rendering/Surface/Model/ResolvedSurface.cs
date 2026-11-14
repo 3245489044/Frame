@@ -2,14 +2,42 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using ContractFramework.Diagnostics;
 using Modules.CapabilityResolution;
 
 namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>解析期可见问题（缺失/降级/不支持；禁静默）。</summary>
-/// <param name="Code">受控码（material-unknown / mapping-missing / unsupported / emulated / cap-undeclared）。</param>
-/// <param name="Detail">定位（容器/槽/图元/层）。</param>
-public sealed record SurfaceIssue(string Code, string Detail);
+/// <remarks>形状单源 = <see cref="OutletRecord"/>（六维记录壳）；本类型只做两维（码 + 定位）的投影。</remarks>
+public sealed record SurfaceIssue
+{
+    /// <summary>由码 + 定位构造（阶段/范围/动作 = 未标注）。</summary>
+    /// <param name="code">受控码（material-unknown / mapping-missing / unsupported / emulated / cap-undeclared）。</param>
+    /// <param name="detail">定位（容器/槽/图元/层）。</param>
+    public SurfaceIssue(string code, string detail) : this(new OutletRecord(code, detail: detail)) { }
+
+    /// <summary>由记录壳构造（协商等已带阶段/范围/动作的场合）。</summary>
+    /// <param name="outlet">记录壳。</param>
+    public SurfaceIssue(OutletRecord outlet) => Outlet = outlet;
+
+    /// <summary>记录壳。</summary>
+    public OutletRecord Outlet { get; }
+
+    /// <summary>受控码。</summary>
+    public string Code => Outlet.Code;
+
+    /// <summary>定位（容器/槽/图元/层）。</summary>
+    public string Detail => Outlet.Detail;
+
+    /// <summary>发生阶段（空 = 未标注）。</summary>
+    public string Stage => Outlet.Stage;
+
+    /// <summary>影响范围（空 = 未标注）。</summary>
+    public string Scope => Outlet.Scope;
+
+    /// <summary>动作（空 = 未标注）。</summary>
+    public string Action => Outlet.Action;
+}
 
 /// <summary>已解析的一层（参数中的 token 已换值）。</summary>
 /// <param name="Role">层角色（base/edge/shadow/blur/body/sheen…）。</param>

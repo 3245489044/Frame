@@ -20,7 +20,7 @@ namespace FrontEndDriven.State.Projection;
 /// 作用域生命周期 Provider：组合 ScopeLifecycleStateMachine（状态转移，Operation 层纯逻辑）
 /// + FrontEndDriven 渲染段（原 EcsGate.DoLoadAndRender 收敛于此）。
 /// LoadAsync 协议：幂等短路（R6）→ Loading → 渲染委托（宿主解析→配置加载→UI 线程 EcsGate 原子渲染）
-/// → HostActualChildCount&gt;0 置 MarkMounted（R5 唯一写入点）→ Loaded/Failed。
+/// → RootAttached 置 MarkMounted（R5 唯一写入点）→ Loaded/Failed。
 /// </summary>
 public sealed class ScopeLifecycleAdapter : IScopeLifecycle
 {
@@ -163,7 +163,7 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
 
         // ⑥ E9 单一判据：成败只认 RenderRunResult.Succeeded（已内含 root 入宿主 + 内容层物理挂载 + 空收集判定）。
         // rootAttached/contentMounted 仅作诊断投影，不再参与此处二次判定。
-        var rootAttached = result.HostActualChildCount > 0;
+        var rootAttached = result.RootAttached;
         var contentMounted = result.MountedCount > 0;
         var succeeded = result.Succeeded;
         if (succeeded)
@@ -227,7 +227,7 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
             succeeded
                 ? null
                 : !rootAttached
-                    ? "宿主空（HostActualChildCount=0）"
+                    ? "root 未挂上宿主（RootAttached=false）"
                     : !contentMounted
                         ? "内容层控件物理未挂载（ContentMounted=0，疑似配置误嵌套）"
                         : "渲染未成功");

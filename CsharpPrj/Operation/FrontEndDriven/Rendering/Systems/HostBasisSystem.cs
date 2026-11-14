@@ -12,6 +12,7 @@ using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using Modules.Frameworks.LayoutKernel.Abstractions;
 using Modules.LayoutAnalysis.UIInspector;
+using GeometrySnapshot = Modules.Frameworks.LayoutKernel.Geometry.GeometrySnapshot;
 
 namespace FrontEndDriven.ECS.Systems;
 

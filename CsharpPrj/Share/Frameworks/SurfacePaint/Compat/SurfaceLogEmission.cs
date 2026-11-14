@@ -29,6 +29,18 @@ public static class SurfaceLogEmission
     /// <summary>背景纹理发布汇总的受控键。</summary>
     public const string TexturePublishKey = "engine.texture.publish";
 
+    /// <summary>「帧已合成」明细行的受控键（首 3 帧 / 可见化字段变化必发，其余按 <see cref="FrameComposedMs"/> 兜底）。</summary>
+    public const string FrameComposedKey = "surface.frame.composed";
+
+    /// <summary>合成分段计时行的受控键（首 3 帧 / 慢帧必发，其余按 <see cref="FrameSegmentsMs"/> 兜底）。</summary>
+    public const string FrameSegmentsKey = "surface.frame.compose.segments";
+
+    /// <summary>背板分层汇总行的受控键（签名变化才发；无窗口兜底）。</summary>
+    public const string BackdropSummaryKey = "surface.backdrop.layer.summary";
+
+    /// <summary>缓存账心跳的受控键（进程级心跳，不按窗口分桶）。</summary>
+    public const string CacheBeatKey = "surface.frame.cache";
+
     /// <summary>指针成员合并窗口：同一窗口内多次移动只发布一次（原 <c>_lastPointerDirtyMs</c> 的 16ms）。</summary>
     public const int PointerCoalesceMs = 16;
 
@@ -46,6 +58,21 @@ public static class SurfaceLogEmission
 
     /// <summary>背景纹理发布汇总窗口。</summary>
     public const int TexturePublishMs = 1000;
+
+    /// <summary>「帧已合成」的兜底窗口（与原 <c>_lastComposedLogMs</c> 的 1s 一致）。</summary>
+    public const int FrameComposedMs = 1000;
+
+    /// <summary>合成分段计时行的兜底窗口（与原 <c>_lastSegmentsLogMs</c> 的 1s 一致）。</summary>
+    public const int FrameSegmentsMs = 1000;
+
+    /// <summary>缓存账心跳窗口（与原 <c>CacheBeatIntervalMs</c> 的 5s 一致）。</summary>
+    public const int CacheBeatMs = 5000;
+
+    /// <summary>启动期必打的前若干代（原各点手写的 <c>generation &lt;= 3</c>；启动证据不抽样）。</summary>
+    public const int FrameBurstGenerations = 3;
+
+    /// <summary>慢帧判据（合成分段耗时 ≥ 1s 必打；慢帧不抽样）。</summary>
+    public const int SlowFrameMs = 1000;
 
     /// <summary>表面降级日志的折叠窗口（<see cref="SurfaceDegradationLog"/>）。</summary>
     public const int DegradedMs = 5000;
@@ -66,6 +93,21 @@ public static class SurfaceLogEmission
     /// <summary>窗口内是否允许发射（固定窗口，转发单一实现）。</summary>
     public static bool ShouldEmit(string messageId, int windowMs, string? subject = null)
         => Common.Diagnostics.LogEmissionGate.ShouldEmit(Key(messageId, subject), windowMs);
+
+    /// <summary>
+    /// 窗口内是否允许发射；<paramref name="force"/>=true ⇒ 本条必发并把窗口起点重置到本次
+    /// （首 N 帧 / 慢帧 / 必见事实），其余帧仍按 <paramref name="windowMs"/> 兜底。
+    /// </summary>
+    public static bool ShouldEmitForced(string messageId, int windowMs, bool force, string? subject = null)
+        => Common.Diagnostics.LogEmissionGate.ShouldEmit(Key(messageId, subject), windowMs, 1, force);
+
+    /// <summary>
+    /// 变化必发 + 窗口兜底：<paramref name="fingerprint"/> 与上次放行不同 ⇒ 必发；
+    /// 相同 ⇒ 按 <paramref name="windowMs"/> 兜底（≤0 ⇒ 纯「变化才发」）。
+    /// </summary>
+    public static bool ShouldEmitChanged(
+        string messageId, string? subject, string? fingerprint, int windowMs, bool force = false)
+        => Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(Key(messageId, subject), fingerprint, windowMs, force);
 
     /// <summary>取走并清零该键窗口内被折叠的条数（用于「首见一条 + 折叠 N 条」）。</summary>
     public static long ConsumeSuppressed(string messageId, string? subject = null)

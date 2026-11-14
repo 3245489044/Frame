@@ -10,6 +10,7 @@ using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Shared.Utils;
+using Modules.Frameworks.LayoutKernel.Geometry;
 using Modules.Frameworks.LayoutKernel.Scheduling;
 using TConfig.ECS.Components;
 
@@ -370,13 +371,13 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             // 唯一判据（ProjectionGuard）：ECS 版本（目标 + 已投影标记）与物理 Bounds 快照共同参与。
             // ① 一致 → 跳过；② ECS 变了 → 重投影；③ ECS 没变但物理尺寸脱钩 → 先基准回流再投影（可数、可记录）。
             bool hasMarker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var marker);
-            var markerStamp = hasMarker ? ProjectionStamp.From(marker) : default;
-            var physicalStamp = ProjectionStamp.From(control);
+            var markerStamp = hasMarker ? ProjectionStampAdapter.From(marker) : default;
+            var physicalStamp = ProjectionStampAdapter.From(control);
             var verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, physicalStamp);
 
             if (verdict.RequiresBasisCalibration)
             {
-                if (_basisFeedback.TryCalibrate(entity, ProjectionStamp.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                if (_basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
                 {
                     BasisDecoupledCount++;
                     _needsReflowAfterProjection = true;
@@ -393,7 +394,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
                     // 判据换用新物理快照重判，取证行必须与判据同源：
                     // 旧实现就地重判却仍把校准前的 physicalStamp 写进取证行（physical 与 decision 不同源）。
-                    physicalStamp = ProjectionStamp.From(control);
+                    physicalStamp = ProjectionStampAdapter.From(control);
                     verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, physicalStamp);
                 }
             }
@@ -465,8 +466,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             int physicalHeight = _adapter.GetHeight(sc);
 
             bool hasMarker = _entityManager.TryGetComponent<ProjectedLayoutComponent>(entity, out var marker);
-            var markerStamp = hasMarker ? ProjectionStamp.From(marker) : default;
-            var physicalStamp = ProjectionStamp.From(sc);
+            var markerStamp = hasMarker ? ProjectionStampAdapter.From(marker) : default;
+            var physicalStamp = ProjectionStampAdapter.From(sc);
             var (originX, originY) = ResolveParentOrigin(entity);
             int relX = cl.Left - originX;
             int relY = cl.Top - originY;
@@ -474,7 +475,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             if (verdict.RequiresBasisCalibration)
             {
-                if (_basisFeedback.TryCalibrate(entity, ProjectionStamp.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                if (_basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
                 {
                     BasisDecoupledCount++;
                     _needsReflowAfterProjection = true;
@@ -490,7 +491,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
                     physicalWidth = _adapter.GetWidth(sc);
                     physicalHeight = _adapter.GetHeight(sc);
-                    verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, ProjectionStamp.From(sc));
+                    verdict = EvaluateVerdict(hasMarker, cl, relX, relY, markerStamp, ProjectionStampAdapter.From(sc));
                 }
             }
 
@@ -625,7 +626,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     private static ProjectionVerdict EvaluateVerdict(
         bool hasMarker, in ComputedLayoutComponent layout, int relX, int relY,
         in ProjectionStamp marker, in ProjectionStamp physical)
-        => ProjectionGuard.Evaluate(hasMarker, ProjectionStamp.From(layout, relX, relY), marker, physical);
+        => ProjectionGuard.Evaluate(hasMarker, ProjectionStampAdapter.From(layout, relX, relY), marker, physical);
 
     /// <summary>
     /// 逐控件判定四字段单源取证（默认开，<c>FILEDRIVEN_PERF_TRACE=0</c> 关闭）。

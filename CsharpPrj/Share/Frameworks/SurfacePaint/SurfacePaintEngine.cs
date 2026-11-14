@@ -171,7 +171,12 @@ public static class SurfacePaintEngine
         }
 
         return new SurfacePaintReport(total, ok, degraded, skippedLayers, failed,
-            SurfaceDegradationSet.FromLegacyLines(details, SurfaceDegradationStage.Cpu, SurfaceDegradationScope.Layer));
+            SurfaceDegradationSet.FromLegacyLines(details, SurfaceDegradationStage.Cpu, SurfaceDegradationScope.Layer))
+        {
+            // 「怎么画的」（层行如 backdrop:emulated）与「为什么」（光学项降级键）分开存，但同属本帧报告：
+            // 现场看到近似落笔时，同一份对象里就能读到 backdrop.content=Flat/Empty，不必靠猜或跨面拼接。
+            GlassDegradations = glass?.OpticsDegrades ?? Array.Empty<SurfaceGlassOpticsDegrade>(),
+        };
     }
 
     private static bool PaintLayer(

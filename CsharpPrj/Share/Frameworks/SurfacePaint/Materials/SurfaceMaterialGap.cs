@@ -46,6 +46,9 @@ public enum SurfaceGapKind
 
     /// <summary>解析到的面就是页底色（回退到页色 ⇒ 该控件没有任何可辨的面）。</summary>
     PagePlaneFace = 10,
+
+    /// <summary>材质解析到了，但逐面结论说该面不可兑现（档位未解析/算子缺失且无回退）。</summary>
+    TierUnavailable = 11,
 }
 
 /// <summary>材质缺口分类器（纯函数；判据载体 = 计数与键命中结果等结构事实）。</summary>
@@ -67,7 +70,8 @@ public static class SurfaceMaterialGap
         "plan-slot-absent",
         "slot-material-absent",
         "edge-source-missing",
-        "page-plane-face");
+        "page-plane-face",
+        "tier-unavailable");
 
     /// <summary>分类：按「声明 → 族槽 → 目录 → 通道」的固定段序求值，首命中即返回。</summary>
     /// <param name="declaredHit">声明面是否命中。</param>
@@ -110,6 +114,7 @@ public static class SurfaceMaterialGap
         SurfaceGapKind.SlotMaterialAbsent => "slot-material-absent",
         SurfaceGapKind.EdgeSourceMissing => "edge-source-missing",
         SurfaceGapKind.PagePlaneFace => "page-plane-face",
+        SurfaceGapKind.TierUnavailable => "tier-unavailable",
         _ => string.Empty,
     });
 

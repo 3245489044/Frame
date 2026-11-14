@@ -99,6 +99,8 @@
     "Modules.Frameworks.FunctionFieldKernel": "Modules\\Frameworks\\FunctionFieldKernel\\Modules.Frameworks.FunctionFieldKernel.csproj",
     "Modules.Frameworks.Signal": "Modules\\Frameworks\\Signal\\Modules.Frameworks.Signal.csproj",
     "Modules.Frameworks.SurfaceModel": "Modules\\Frameworks\\SurfaceModel\\Modules.Frameworks.SurfaceModel.csproj",
+    "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
+
     "Modules.Frameworks.Physics2D": "Modules\\Frameworks\\Physics2D\\Modules.Frameworks.Physics2D.csproj",
     "Modules.Frameworks.LayoutKernel": "Modules\\Frameworks\\LayoutKernel\\Modules.Frameworks.LayoutKernel.csproj",
     "Node": "Modules\\Data\\Node\\Modules.Node.csproj",

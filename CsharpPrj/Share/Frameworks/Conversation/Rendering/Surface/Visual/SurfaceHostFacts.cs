@@ -21,8 +21,8 @@ public enum SurfaceDeclaredTierSource
 /// 声明上限（**唯一推导入口**）：<see cref="FromLookTable"/> / <see cref="FromUserTier"/> 是两个声明来源分支。
 /// <para><b>「未声明」是一个显式状态</b>：<see cref="Tier"/> 为 <c>null</c> 表示没有任何人声明档位。
 /// 它既不是 <c>T0</c>，也不是「碰巧等于某档」——调用方必须先读 <see cref="IsDeclared"/>，
-/// 未声明时不得把任何推算值当声明传给选层（见 <see cref="SurfaceGlassSpec.Clamp"/> 的 <c>declared=null</c> 分支）。</para>
-/// <para>预算可达上限不是声明：它是选层的 <c>budget.quality</c> 键，已由 <see cref="SurfaceGlassSpec.Clamp"/> 单独取 min，
+/// 未声明时不得把任何推算值当声明传给选层（见 <see cref="SurfaceGlassSpec.Describe"/> 的 <c>declared=null</c> 分支）。</para>
+/// <para>预算可达上限不是声明：它是选层的 <c>budget.quality</c> 键，已由 <see cref="SurfaceGlassSpec.Describe"/> 单独取 min，
 /// 不得再以「声明档」的名义进入档位 reason 链。</para>
 /// </summary>
 public readonly record struct SurfaceDeclaredTier
@@ -182,7 +182,7 @@ public static class SurfaceHostFacts
     /// 登记指定载体/视图的帧预算（**唯一声明口**）。
     /// <para><paramref name="budget"/> 为 <c>null</c> ⇒ 本槽**没有预算声明**：槽仍保留一个进程内缺省值供
     /// 非选层消费方读取，但该值被标记为「推算」，<see cref="Glass(string?, string?)"/> 不会把它当判据键传给
-    /// <see cref="SurfaceGlassSpec.Clamp"/>（否则日志 reason 链会把缺省值渲染成「有人声明了 Balanced/T2」）。</para>
+    /// <see cref="SurfaceGlassSpec.Describe"/>（否则日志 reason 链会把缺省值渲染成「有人声明了 Balanced/T2」）。</para>
     /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
@@ -262,7 +262,7 @@ public static class SurfaceHostFacts
     /// <summary>
     /// 指定载体/视图的玻璃选层（唯一计算入口；声明上限只从槽内读）。
     /// <para><b>未声明不冒充</b>：槽内声明档只在 <see cref="SurfaceDeclaredTier.IsDeclared"/> 为真时传给
-    /// <see cref="SurfaceGlassSpec.Clamp"/>（否则传 <c>null</c> ⇒ <c>glass-undeclared</c>，而不是「碰巧 T0」）；
+    /// <see cref="SurfaceGlassSpec.Describe"/>（否则传 <c>null</c> ⇒ <c>glass-undeclared</c>，而不是「碰巧 T0」）；
     /// 预算同理，未声明的缺省值不得作为 <c>budget.quality</c> 判据键进入 reason 链。</para>
     /// </summary>
     /// <param name="carrier">载体 id。</param>

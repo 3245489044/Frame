@@ -566,7 +566,7 @@ public static partial class SurfaceThemeRuntime
     /// HTML 载体自报合成事实（唯一写入点）：合成通道 / 背景源**都从声明读**（不再写死常数）。
     /// <para>声明键：<c>carrier_html_composition</c>（none/dwm/layered/dcomp/engine）与 <c>carrier_html_backdrop</c>
     /// （page-content/screen-capture/engine-texture/engine-scene）。缺键 ⇒ 显式 <c>html-*-undeclared</c> 原因码，
-    /// 不静默兜底成「碰巧可用」；可达上限仍由 <see cref="SurfaceGlassSpec.Clamp"/> 单点 min 推导。</para>
+    /// 不静默兜底成「碰巧可用」；可达上限仍由 <see cref="SurfaceGlassSpec.Describe"/> 单点 min 推导。</para>
     /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图键。</param>

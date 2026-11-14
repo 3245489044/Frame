@@ -7,9 +7,10 @@ using UiBackend;
 namespace Share.Conversation.Rendering.Surface.Contract;
 
 /// <summary>
-/// 契约裁决（**唯一选层入口**）：全部载体只经此调用 <see cref="SurfaceGlassSpec.Clamp"/>。
-/// <para>存在意义：此前 <c>SurfaceHostFacts.Glass</c> 与 <c>SurfaceGlassPlan.Negotiate</c> 各调一次 <c>Clamp</c>，
-/// 同一事实两个调用点 ⇒ 参数漂移无人发现。收敛后 <c>Clamp</c> 调用点 = 1。</para>
+/// 契约裁决（**唯一选层入口**）：全部载体只经此调用 <see cref="SurfaceGlassSpec.Describe"/>。
+/// <para>存在意义：此前 <c>SurfaceHostFacts.Glass</c> 与 <c>SurfaceGlassPlan.Negotiate</c> 各调一次选层，
+/// 同一事实两个调用点 ⇒ 参数漂移无人发现。收敛后选层调用点 = 1；逐面结论另走
+/// <see cref="SurfaceFaceResolutionTable.Build"/>（与窗口级共用 <see cref="SurfaceGlassSpec.TierOf"/> 判定段）。</para>
 /// </summary>
 public static class SurfaceContractResolver
 {
@@ -27,7 +28,7 @@ public static class SurfaceContractResolver
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,
         SurfaceBackdropAdmission admission = SurfaceBackdropAdmission.Unknown)
-        => SurfaceGlassSpec.Clamp(composition, backdrop, declared, budget, look, admission);
+        => SurfaceGlassSpec.Describe(composition, backdrop, declared, budget, look, admission);
 
     /// <summary>宿主事实快照 → 裁决产物（唯一映射）。</summary>
     /// <param name="facts">宿主事实快照。</param>
@@ -102,53 +103,8 @@ public static class SurfaceContractResolver
             trace);
     }
 
-    /// <summary>
-    /// 宿主事实 → 材质计划（**唯一换算入口**：声明表 + 面 + 载体 + 预算）。
-    /// <para>档位结论由解释器单点给出（<see cref="SurfaceTierState"/> 三态可区分），载体只读计划，
-    /// 不再各自算一遍档位/算子。</para>
-    /// </summary>
-    /// <param name="table">材质表（声明派生）。</param>
-    /// <param name="facts">宿主事实快照。</param>
-    /// <param name="materialId">材质 id（查表键，不参与判定）。</param>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="channel">通道 id（draw / property / css）。</param>
-    /// <param name="faceKey">面键（槽）。</param>
-    public static SurfaceMaterialPlan ResolveMaterial(
-        SurfaceMaterialTable table,
-        in SurfaceHostFactsSnapshot facts,
-        string materialId,
-        string carrier,
-        string channel,
-        string faceKey)
-    {
-        ArgumentNullException.ThrowIfNull(table);
-        var declared = facts.Declared is { IsDeclared: true } tier ? TierIdOf(tier.Tier) : null;
-        var reachable = facts.Composition is null ? null : TierIdOf(facts.Composition.MaxTier);
-        var budgetTier = facts.BudgetDeclared && facts.Budget is not null ? TierIdOf(facts.Budget.MaxTier) : null;
-
-        var face = new SurfaceFaceFacts(faceKey ?? string.Empty, materialId ?? string.Empty, declared, reachable, budgetTier);
-        var budget = budgetTier is null ? (SurfaceMaterialBudget?)null : new SurfaceMaterialBudget(budgetTier);
-        return SurfaceMaterialInterpreter.Resolve(
-            table, face, new SurfaceCarrierFacts(carrier ?? string.Empty, channel ?? "draw"), budget);
-    }
-
-    /// <summary>
-    /// 计划包 → 某槽的材质计划（**绑定面已闭合**：槽 → 材质 id 由计划包解析给出）。
-    /// <para>计划包未覆盖该槽（未装配/未解析）⇒ 显式 null；**不伪造** <c>material-unknown</c> 计划。</para>
-    /// </summary>
-    /// <param name="bundle">表面计划包（含 `MaterialPlans` 与槽→材质 id 绑定）。</param>
-    /// <param name="slot">材质槽。</param>
-    public static SurfaceMaterialPlan? ResolveMaterial(SurfacePlanBundle bundle, string slot)
-    {
-        ArgumentNullException.ThrowIfNull(bundle);
-        return bundle.MaterialPlans.TryGetValue(slot ?? string.Empty, out var planned) ? planned : null;
-    }
-
-    /// <summary>枚举档 → 档 id（未达层 ⇒ null，禁把 Unsupported 当 t0）。</summary>
-    private static string? TierIdOf(GlassTier? tier)
-        => tier is { } value && SurfaceTierCompat.OrderOf(value) >= 0
-            ? "t" + SurfaceTierCompat.OrderOf(value).ToString(System.Globalization.CultureInfo.InvariantCulture)
-            : null;
+    // 旧「宿主事实 → 材质计划」两个重载已删除（零生产消费者 + 与聚拢点同事实）：
+    // 唯一换算 = SurfaceTierReach.IdsOf，唯一构建 = SurfaceFaceResolutionTable.Build，唯一读取 = FaceResolutions.Of。
 
     /// <summary>裁决产物 → 面计划（唯一投影；互斥组合由 <see cref="SurfaceFacePlan.Create"/> 拒绝）。</summary>
     /// <param name="slot">槽名。</param>

@@ -94,6 +94,9 @@
     <ProjectReference Include="$(Proj_Modules_Frameworks_Messaging)" />
     <!-- 表面模型契约（Modules\Frameworks\SurfaceModel，BCL-only，命名空间 Share.Conversation.Rendering.Surface 兼容既有消费端） -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceModel)" />
+    <!-- 通用帧基座（Modules\Frameworks\SurfaceFrame，BCL-only）：帧计划契约 / 算子词表 / 指纹；
+         载体执行器留在各载体侧（GDI=Share.SurfacePaint、CSS=Operation Html、引擎=Engine 段）。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
     <!-- 分级通用框架（Modules\Frameworks\Leveling，L2、BCL-only、零 ProjectReference）：
          级别声明（目录/glob → core/semi-core/other）/ 静态越级检测 / 运行期唯一守卫；未定级即报错 -->
     <ProjectReference Include="$(Proj_Leveling)" />
@@ -147,6 +150,7 @@
     <Compile Remove="Frameworks\Signal\**\*.cs" />
     <Compile Remove="Frameworks\Messaging\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceModel\**\*.cs" />
+    <Compile Remove="Frameworks\SurfaceFrame\**\*.cs" />
     <Compile Remove="Frameworks\Leveling\**\*.cs" />
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />
     <Compile Remove="Frameworks\Physics2D\**\*.cs" />

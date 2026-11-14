@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.SurfaceFrame - 通用帧基座</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>载体无关的「一块面画什么」：绘制算子词表、帧计划纯数据契约（页场 + 逐面 DrawStep + 原因）、规范序指纹与能力降级输入。零 System.Drawing / WinForms / CSS / 引擎类型；GDI / CSS / 引擎执行器留在各载体侧。</ModuleRule_Description>
+    <ModuleRule_Keywords>表面;帧计划;绘制算子;DrawStep;指纹;通用帧</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零载体：矩形/尺寸用本模块值类型 SurfaceDipRect / SurfaceDipSize；载体适配在消费方" />
+    <ModuleRule_Rule Include="词表单源：绘制算子只允许 SurfaceDrawOp，序只允许 SurfaceDrawOpVocabulary.Ordered" />
+    <ModuleRule_Rule Include="INV-1：面/页场计划必须「要么给 step，要么给原因」，唯一构造入口 Create 强制" />
+    <ModuleRule_Rule Include="指纹单源：SurfaceFramePlan.Fingerprint 只由 SurfaceFramePlanFingerprint 计算（规范序 + InvariantCulture）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.SurfaceFrame</RootNamespace>
+    <AssemblyName>Modules.Frameworks.SurfaceFrame</AssemblyName>
+    <Description>通用帧基座 — 帧计划契约 / 算子词表 / 指纹（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

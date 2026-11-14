@@ -3394,5 +3394,21 @@
         Form   = 'SingleSource'
         Note   = '材质通用化：通用层存在 / 声明键齐全 / 核 σ 单源 / 无材质名分支'
     }
+    FramePlanCompleteness = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '通用帧计划：INV-1 要么画要么给原因（唯一构造入口）/ INV-2 算子词表单源 / 模块零载体'
+    }
+    FrameCarrierLeak = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Boundary'
+        Form   = 'Boundary'
+        Tier   = 'fast'
+        Note   = '载体泄漏：模块零 System.Drawing/WinForms/UiBackend/Html；新执行路径仅 Gdi；存量目录按基线棘轮'
+    }
 }
 

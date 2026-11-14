@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 
@@ -149,13 +150,17 @@ public static class SurfaceSlotMaterials
                 null, "slot=empty");
         }
 
-        var inPlan = plan?.FindMaterial(name);
+        var resolution = plan?.FaceResolutions.Of(name);
+        var inPlan = resolution?.Source;
         if (inPlan is not null)
         {
+            // 「能画」与「画对」分开记：材质可达但该面的档位**不可达** ⇒ 进缺口账（不改绘制结论）。
+            // 判据 = 解释器的稳定码 `tier-unavailable:<档>`；`tier-undeclared` / 材质未登记都不算缺口。
+            var tierGap = HasTierUnavailable(resolution) ? SurfaceGapKind.TierUnavailable : (SurfaceGapKind?)null;
             return new SurfaceSlotBinding(
                 name, SurfaceSlotState.Resolved, inPlan, SurfaceMaterialSource.Catalog,
-                IsPagePlane(inPlan) ? SurfaceGapKind.PagePlaneFace : null,
-                "slot=" + name + ";source=catalog");
+                IsPagePlane(inPlan) ? SurfaceGapKind.PagePlaneFace : tierGap,
+                "slot=" + name + ";source=catalog" + (tierGap is null ? string.Empty : ";plan=" + resolution!.Reason));
         }
 
         // 槽级兜底：plan 没有容器承载该槽，但档里对该槽声明了族材质 ⇒ 用声明的材质，而不是全局回退。
@@ -191,6 +196,19 @@ public static class SurfaceSlotMaterials
         => SurfaceFrameEdgePainter.EdgeStrokeFor(material) is null
             ? SurfaceGapKind.EdgeSourceMissing
             : null;
+
+    /// <summary>该面是否因档位不可达而不可兑现（判据 = 解释器稳定码前缀；材质未登记/未声明档都不算）。</summary>
+    /// <param name="resolution">逐面结论（可空）。</param>
+    private static bool HasTierUnavailable(SurfaceFaceResolution? resolution)
+    {
+        if (resolution is not { } res) return false;
+        foreach (var code in res.Plan.Degradations)
+        {
+            if (code.StartsWith("tier-unavailable:", StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// 该材质的面是否等于页底色（= 控件在页面上没有任何可辨的面）。

@@ -79,12 +79,11 @@ public sealed record SurfacePlanBundle(
         new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>
-    /// 面 → 材质计划（解释器产物，按槽去重保序）。
-    /// <para>**绑定面**：槽 → <see cref="ResolvedMaterial.MaterialId"/> 已由本包解析，解释器只做
-    /// 「材质 × 载体通道 × 档位事实 → 计划」，因此消费方无需再自己找材质 id。</para>
+    /// 逐面结论表（**唯一构建点 = <see cref="SurfaceFaceResolutionTable.Build"/>**；按槽读取）。
+    /// <para>取代旧的「面 → 材质计划」字典：结论里同时带落笔材质、解释器计划与原因，消费方不再自己
+    /// <c>FindMaterial</c> 后自判能不能画。</para>
     /// </summary>
-    public IReadOnlyDictionary<string, SurfaceMaterialPlan> MaterialPlans { get; init; } =
-        new Dictionary<string, SurfaceMaterialPlan>(StringComparer.Ordinal);
+    public SurfaceFaceResolutionTable FaceResolutions { get; init; } = SurfaceFaceResolutionTable.Empty;
 
     /// <summary>
     /// 能力契约（档级 <c>requires</c> ⊕ 结构槽 ⊕ 实际材质）：<see cref="SurfaceCapabilityContract.Violations"/>
@@ -120,20 +119,38 @@ public sealed record SurfacePlanBundle(
     /// <summary>是否来自可用声明。</summary>
     public bool IsDeclared => Views.Count > 0;
 
-    /// <summary>按槽取材质（跨视图首个命中 → 计划级槽表；未命中 ⇒ null）。</summary>
+    /// <summary>按槽取材质（**投影**：一律经逐面结论表；表未构建 ⇒ null，不退回第二套枚举）。</summary>
     /// <param name="slot">材质槽。</param>
-    public ResolvedMaterial? FindMaterial(string slot)
+    public ResolvedMaterial? FindMaterial(string slot) => FaceResolutions.Of(slot)?.Source;
+
+    /// <summary>
+    /// 槽枚举（**唯一顺序**）：视图容器槽按视图序优先，计划级槽表随后。
+    /// <para>构建点（<see cref="SurfaceFaceResolutionTable.Build"/>）与读取点（<see cref="FindMaterial"/>）
+    /// 共用本顺序，禁各自再写一遍「容器优先、计划兜底」。</para>
+    /// </summary>
+    /// <param name="views">视图 → 解析结果。</param>
+    /// <param name="planMaterials">计划级槽表（可空）。</param>
+    public static IEnumerable<SurfaceSlotSource> EnumerateSlots(
+        IReadOnlyDictionary<string, ResolvedSurface> views,
+        IReadOnlyDictionary<string, ResolvedMaterial>? planMaterials)
     {
-        if (string.IsNullOrEmpty(slot)) return null;
-        foreach (var view in Views.Values)
+        ArgumentNullException.ThrowIfNull(views);
+        foreach (var pair in views)
         {
-            foreach (var container in view.Containers)
+            foreach (var container in pair.Value.Containers)
             {
-                if (container.Materials.TryGetValue(slot, out var material)) return material;
+                foreach (var material in container.Materials)
+                {
+                    yield return new SurfaceSlotSource(pair.Key, material.Key, material.Value);
+                }
             }
         }
 
-        return PlanMaterials.TryGetValue(slot, out var planned) ? planned : null;
+        if (planMaterials is null) yield break;
+        foreach (var pair in planMaterials)
+        {
+            yield return new SurfaceSlotSource(string.Empty, pair.Key, pair.Value);
+        }
     }
 
     /// <summary>按槽取容器角色/层级（未命中 ⇒ null）。</summary>

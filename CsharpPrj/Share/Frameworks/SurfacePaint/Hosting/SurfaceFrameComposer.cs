@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using ContractFramework.Tokens;
 using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Contract;
 using MathematicalAlgorithms.Surface;
 using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Cpu;
@@ -594,6 +595,8 @@ public sealed class SurfaceFrameComposer
                     if (entry.Inherits)
                     {
                         faces[card.Key] = SurfaceCardFace.Inherit(card, entry);
+                        // F0 影子：继承卡不产面，但仍须在账上可见（不参与绘制/缓存判定）。
+                        SurfaceFramePlanShadow.RecordInherited(gather.Plan, card, entry, input.WindowId);
                         var inheritedBounds = FaceBoundsDipOf(card, null, input.Viewport);
                         // 继承卡也要进整帧指纹：遮挡关系改变像素，但无材质/光/裁片。
                         pixelInputs.Add(FaceFingerprint(
@@ -617,7 +620,8 @@ public sealed class SurfaceFrameComposer
                     // 光按卡片矩形**回采样**（锚点是屏幕固定 DIP）：窗口级光态已在窗口中心塌缩成单点，
                     // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
                     var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                    var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+                    // 逐面结论唯一读取面（不再 FindMaterial 后自判）：材质来自聚拢点，档位/降级同源。
+                    var material = gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
 
                     // 渲染前裁「下层已叠入」的区域作本卡 backdrop；任何失败 ⇒ 退回窗口级背景（现状行为）。
                     var lease = CropLayered(composite, card, material, input, degradations, out var cropDegraded);
@@ -1281,7 +1285,7 @@ public sealed class SurfaceFrameComposer
                 }
 
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+                var material = gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
                 cards.Text(FaceFingerprint(
                     card, entry, cardLight, material,
                     pointerTouched: false,
@@ -1386,7 +1390,7 @@ public sealed class SurfaceFrameComposer
             var card = cards[i];
             var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
             if (entry.Inherits) continue; // 继承卡不产面，指针不改它的像素
-            var material = gather.Plan.FindMaterial(entry.MaterialSlot);
+            var material = gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
             if (!PointerTouchesCard(card, material, gather, input.Viewport)) continue;
             hit ??= new StringBuilder();
             if (hit.Length > 0) hit.Append(',');
@@ -1636,6 +1640,9 @@ public sealed class SurfaceFrameComposer
                 kind == SurfaceBackendKind.Cpu ? SurfaceDegradationStage.Cpu : SurfaceDegradationStage.Engine,
                 SurfaceDegradationScope.Card, subject: cardKey, detail: reason));
         }
+
+        // F0 影子：逐卡冻结现状结论（成功/失败同记；关闭开关时零行为变化）。
+        SurfaceFramePlanShadow.Record(request, rendered, kind, reason);
 
         return new CardSettlement(face, rendered, kind, usedBackdrop);
     }

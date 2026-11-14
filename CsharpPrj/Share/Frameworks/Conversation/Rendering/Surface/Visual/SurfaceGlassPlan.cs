@@ -9,7 +9,7 @@ namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>
 /// 玻璃计划（**装配与降级账本**）：选层结论 + 阶段所有权 + 降级原因。
-/// <para>选层仍由 <see cref="SurfaceGlassSpec.Clamp"/> 单一裁决；本类不复制选层算法。</para>
+/// <para>选层仍由 <see cref="SurfaceGlassSpec.Describe"/> 单一裁决；本类不复制选层算法。</para>
 /// </summary>
 /// <param name="Spec">选层结论（tier/参数/fallback/reason）。</param>
 /// <param name="Ownership">阶段所有权（Engine 只接管它拥有的阶段）。</param>

@@ -17,10 +17,10 @@ public enum SurfaceFrameQuality
 
 /// <summary>
 /// 帧预算（**质量档 → 能力上限**的唯一映射）：四个上限各自有唯一消费点与降级行为。
-/// <para>缺省 = <see cref="Default"/>（balanced）；预算不足时选层降级由 <see cref="SurfaceGlassSpec.Clamp"/> 单一裁决。</para>
+/// <para>缺省 = <see cref="Default"/>（balanced）；预算不足时选层降级由 <see cref="SurfaceGlassSpec.Describe"/> 单一裁决。</para>
 /// <para>消费点（缺一即「声明了没人读」）：</para>
 /// <list type="bullet">
-/// <item><see cref="MaxBlurSigma"/> → 选层钳制（<see cref="SurfaceGlassSpec.Clamp"/>）与引擎模糊配方（<c>SurfaceBlurRecipe.From</c>）。</item>
+/// <item><see cref="MaxBlurSigma"/> → 选层钳制（<see cref="SurfaceGlassSpec.Describe"/>）与引擎模糊配方（<c>SurfaceBlurRecipe.From</c>）。</item>
 /// <item><see cref="MaxPixels"/> → 引擎模糊配方（超限抬高降采样倍率、减少 tap）。</item>
 /// <item><see cref="IntervalMs"/> → 模糊重算最小间隔（版本未变/间隔未到的重算被跳过）。</item>
 /// <item><see cref="MaxReadbackLatencyMs"/> → 回读超限降档（配方降一档，GPU/CPU 同时下降）。</item>

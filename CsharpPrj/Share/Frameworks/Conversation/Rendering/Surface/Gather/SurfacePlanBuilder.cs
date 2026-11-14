@@ -30,20 +30,20 @@ public static class SurfacePlanBuilder
     /// <param name="selection">选择快照（含档与覆盖）。</param>
     /// <param name="propertyChannel">属性写面通道（可空 ⇒ 不解析属性视图）。</param>
     /// <param name="profileOverride">强制档（装配期用将要生效的档，而不是选择源里的旧档）。</param>
-    /// <param name="declaredTier">声明档 id（材质计划用；null = 未声明 ⇒ 计划显式标 <c>tier-undeclared</c>）。</param>
-    /// <param name="reachableTier">宿主可达档 id（材质计划用；null = 未判定）。</param>
-    /// <param name="budgetTier">预算档 id（材质计划用；null = 未声明）。</param>
-    /// <param name="channel">材质计划所用通道（draw / property / css）。</param>
+    /// <param name="channel">逐面结论所用通道（draw / property / css）。</param>
+    /// <param name="facts">
+    /// 宿主事实快照（null ⇒ 按视图读 <see cref="SurfaceHostFacts.CurrentFor"/>）。
+    /// <para>档位三键的唯一来源：调用方不再各自传 <c>declaredTier</c>/<c>reachableTier</c>/<c>budgetTier</c>
+    /// （旧形态三个调用点全不传 ⇒ 全部落 <c>tier-undeclared</c>，与窗口级选层结论必然不一致）。</para>
+    /// </param>
     public static SurfacePlanBundle Build(
         SurfaceProgram program,
         string carrier,
         SurfaceSelection selection,
         string? propertyChannel = null,
         string? profileOverride = null,
-        string? declaredTier = null,
-        string? reachableTier = null,
-        string? budgetTier = null,
-        string channel = "draw")
+        string channel = "draw",
+        SurfaceHostFactsSnapshot? facts = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(selection);
@@ -110,28 +110,15 @@ public static class SurfacePlanBuilder
             }
         }
 
-        // 面 → 材质计划（**唯一换算**）：槽→材质 id 绑定已由上面的解析给出，本段只调解释器，
-        // 消费方（四载体）读本表，不再各自算档位/算子。
-        var materialPlans = new Dictionary<string, SurfaceMaterialPlan>(StringComparer.Ordinal);
+        // 逐面结论（**唯一构建点**）：槽枚举 → 宿主事实三键 → 解释器；消费方（四载体）读本表，
+        // 不再各自算档位/算子，也不再自己 FindMaterial 后自判「能不能画」。
         var materialTable = SurfaceMaterialTable.From(program.Declaration);
-        foreach (var view in views.Values)
-        {
-            foreach (var container in view.Containers)
-            {
-                foreach (var pair in container.Materials) AddPlan(pair.Key, pair.Value);
-            }
-        }
-
-        foreach (var pair in planMaterials) AddPlan(pair.Key, pair.Value);
-
-        void AddPlan(string slot, ResolvedMaterial material)
-        {
-            if (materialPlans.ContainsKey(slot) || string.IsNullOrEmpty(material.MaterialId)) return;
-            materialPlans[slot] = SurfaceMaterialInterpreter.Resolve(
-                materialTable,
-                new SurfaceFaceFacts(slot, material.MaterialId, declaredTier, reachableTier, budgetTier),
-                new SurfaceCarrierFacts(effectiveCarrier, channel));
-        }
+        var faceResolutions = SurfaceFaceResolutionTable.Build(
+            SurfacePlanBundle.EnumerateSlots(views, planMaterials),
+            materialTable,
+            effectiveCarrier,
+            channel,
+            facts);
 
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
@@ -139,7 +126,7 @@ public static class SurfacePlanBuilder
             DeclaredTokens = declared,
             TokenSources = sources,
             PlanMaterials = planMaterials,
-            MaterialPlans = materialPlans,
+            FaceResolutions = faceResolutions,
             Settings = program.Declaration.Settings,
             PropertyViews = propertyViews,
             DrawFace = SurfaceResolver.SummarizeFace(context, effectiveCarrier),

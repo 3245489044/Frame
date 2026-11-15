@@ -358,8 +358,7 @@ function Invoke-GlassJudgments {
 
     if (& $needed 'Contract') {
         $contractText = $Texts['Contract']
-        $structuralSlots = @([regex]::Matches($contractText, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
-        # 槽名常量表（SurfaceSlotNames）：契约书写可引用常量，本门必须解析出同一拼写，否则词表会静默少一项。
+        # 槽名常量表（SurfaceSlotNames）：契约书写引用常量，本门必须解析出同一拼写，否则词表会静默少一项。
         $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\Surface\Model\SurfaceSlotNames.cs'
         $slotNames = New-OrdinalMap
         if (Test-Path -LiteralPath $slotNamesPath) {
@@ -367,6 +366,45 @@ function Invoke-GlassJudgments {
             foreach ($m in [regex]::Matches($slotNamesText, 'public const string (?<n>[A-Za-z_]\w*)\s*=\s*"(?<v>[a-z_]+)"')) {
                 $slotNames[$m.Groups['n'].Value] = $m.Groups['v'].Value
             }
+        }
+
+        # 常量解析（唯一实现）：行内出现 SurfaceSlotNames.X ⇒ 经常量表还原拼写；解析不出即 GL0（不可判定 ≠ 通过）。
+        $resolveSlotConstants = {
+            param([string]$Block)
+            $resolved = @()
+            foreach ($declLine in ($Block -split "`n")) {
+                $marker = 'SurfaceSlotNames.'
+                $at = $declLine.IndexOf($marker, [StringComparison]::Ordinal)
+                while ($at -ge 0) {
+                    $tail = $declLine.Substring($at + $marker.Length)
+                    $end = $tail.IndexOfAny([char[]]@(')', ',', ' ', "`t"))
+                    if ($end -lt 0) { $end = $tail.Length }
+                    $constName = $tail.Substring(0, $end)
+                    $slot = [string]$slotNames[$constName]
+                    if ([string]::IsNullOrEmpty($slot)) {
+                        $localViolations.Add("[GL0] 槽名常量解析不出：SurfaceSlotNames.$constName（code: program-unavailable；不可判定）")
+                    }
+                    else {
+                        $resolved += $slot
+                    }
+
+                    $at = $declLine.IndexOf($marker, $at + $marker.Length, [StringComparison]::Ordinal)
+                }
+            }
+
+            return @($resolved)
+        }
+
+        # 结构槽：字面量形式与常量形式都必须解析（两种写法并存期不得让词表缩水）。
+        $structuralBlock = Get-InitializerBlock -Text $contractText -Signature 'IReadOnlyList<SurfaceStructuralSlot> StructuralSlots'
+        if ($structuralBlock) {
+            $structuralSlots = @([regex]::Matches($structuralBlock, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value })
+            $structuralSlots += @(& $resolveSlotConstants $structuralBlock)
+            $structuralSlots = @($structuralSlots | Sort-Object -Unique)
+        }
+        else {
+            $structuralSlots = @([regex]::Matches($contractText, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
+            $localViolations.Add('[GL0] StructuralSlots 初始化块未解析出（code: program-unavailable；不可判定）')
         }
 
         # 单一真源：叶子槽与结构例外都从 LeafDeclarations 投影取（契约 :227/:247/:258-272），
@@ -407,6 +445,27 @@ function Invoke-GlassJudgments {
         }
         if ($structuralSlots.Count -eq 0 -or $leafSlots.Count -eq 0 -or $structuralExceptions.Count -eq 0) {
             $localViolations.Add('[GL0] SurfaceCapabilityContract 的槽词表/例外表未解析出（code: program-unavailable；不可判定）')
+        }
+        elseif (Test-Path -LiteralPath $inputs.Baseline) {
+            # 词表计数棘轮：基线声明期望条数，低于基线即判红（防「常量解析静默少一项」）。
+            # 口径: 解析器改造/契约改名只允许让计数持平或上升；下降 ⇒ 词表缩水。
+            try {
+                $expectedBaseline = (Get-Content -LiteralPath $inputs.Baseline -Raw | ConvertFrom-Json)
+                if ($expectedBaseline.PSObject.Properties.Name -contains 'expectedSlots') {
+                    $expectedSlots = $expectedBaseline.expectedSlots
+                    foreach ($pair in @(
+                            @{ Label = '结构槽'; Actual = $structuralSlots.Count; Expected = [int]$expectedSlots.structural },
+                            @{ Label = '叶子槽'; Actual = $leafSlots.Count; Expected = [int]$expectedSlots.leaf },
+                            @{ Label = '结构例外'; Actual = $structuralExceptions.Count; Expected = [int]$expectedSlots.exceptions })) {
+                        if ($pair.Actual -lt $pair.Expected) {
+                            $localViolations.Add(("[GL1] 词表缩水：{0} 实际={1} 基线={2}（code: contract-slot-vocabulary-drift）" -f $pair.Label, $pair.Actual, $pair.Expected))
+                        }
+                    }
+                }
+            }
+            catch {
+                $localViolations.Add('[GL0] 基线不是合法 JSON（code: program-unavailable）：' + $_.Exception.Message)
+            }
         }
         $lines.Add(("[GL1] 词表解析：结构槽={0} 叶子槽={1} 结构例外={2}" -f $structuralSlots.Count, $leafSlots.Count, $structuralExceptions.Count))
     }

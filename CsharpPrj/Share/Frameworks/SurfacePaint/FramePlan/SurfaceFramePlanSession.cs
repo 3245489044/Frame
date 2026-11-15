@@ -22,14 +22,59 @@ public sealed class SurfaceFramePlanSession
     private readonly object _gate = new();
     private readonly Dictionary<(string Card, SurfaceBackendKind Kind, bool Sampled), SurfaceFramePlan> _plans = new();
     private readonly Dictionary<(string Card, SurfaceBackendKind Kind), SurfaceFramePlan> _latest = new();
+    private readonly Dictionary<(string Card, SurfaceBackendKind Kind), SurfaceBackdropFact> _facts = new();
     private long _builds;
     private long _hits;
+    private long _factPublishes;
+    private long _factReuses;
 
     /// <summary>本帧实际构建次数（同键复用不计）。</summary>
     public long Builds => Interlocked.Read(ref _builds);
 
     /// <summary>本帧命中次数。</summary>
     public long Hits => Interlocked.Read(ref _hits);
+
+    /// <summary>本帧背板事实首次发布次数（同卡同后端重复发布不计）。</summary>
+    public long FactPublishes => Interlocked.Read(ref _factPublishes);
+
+    /// <summary>本帧背板事实重复发布次数（可数：>0 说明调用方在多点重算同一事实）。</summary>
+    public long FactReuses => Interlocked.Read(ref _factReuses);
+
+    /// <summary>
+    /// 发布本卡本后端的背板事实（**帧内单点**）：同键只保留首次发布值，返回已发布的值。
+    /// <para>执行后端在解析像素源之后调用；影子/诊断只读 <see cref="TryFact"/>，不得自行发布。</para>
+    /// </summary>
+    /// <param name="cardKey">卡片键。</param>
+    /// <param name="kind">后端类别。</param>
+    /// <param name="fact">本面背板事实。</param>
+    public SurfaceBackdropFact PublishFact(string cardKey, SurfaceBackendKind kind, SurfaceBackdropFact fact)
+    {
+        var key = (cardKey, kind);
+        lock (_gate)
+        {
+            if (_facts.TryGetValue(key, out var published))
+            {
+                Interlocked.Increment(ref _factReuses);
+                return published;
+            }
+
+            _facts[key] = fact;
+            Interlocked.Increment(ref _factPublishes);
+            return fact;
+        }
+    }
+
+    /// <summary>读取本帧该卡该后端已发布的背板事实（未发布 ⇒ false）。</summary>
+    /// <param name="cardKey">卡片键。</param>
+    /// <param name="kind">后端类别。</param>
+    /// <param name="fact">已发布事实。</param>
+    public bool TryFact(string cardKey, SurfaceBackendKind kind, out SurfaceBackdropFact fact)
+    {
+        lock (_gate)
+        {
+            return _facts.TryGetValue((cardKey, kind), out fact);
+        }
+    }
 
     /// <summary>取本卡计划（能力由宿主合成事实协商；未命中则构建并发布）。</summary>
     /// <param name="request">本卡后端请求。</param>

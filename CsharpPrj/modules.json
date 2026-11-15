@@ -99,6 +99,8 @@
     "Modules.Frameworks.FunctionFieldKernel": "Modules\\Frameworks\\FunctionFieldKernel\\Modules.Frameworks.FunctionFieldKernel.csproj",
     "Modules.Frameworks.Signal": "Modules\\Frameworks\\Signal\\Modules.Frameworks.Signal.csproj",
     "Modules.Frameworks.SurfaceModel": "Modules\\Frameworks\\SurfaceModel\\Modules.Frameworks.SurfaceModel.csproj",
+    "Modules.Frameworks.SurfaceDeclare": "Modules\\Frameworks\\SurfaceDeclare\\Modules.Frameworks.SurfaceDeclare.csproj",
+    "Modules.Frameworks.SurfaceCompose": "Modules\\Frameworks\\SurfaceCompose\\Modules.Frameworks.SurfaceCompose.csproj",
     "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
     "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
 

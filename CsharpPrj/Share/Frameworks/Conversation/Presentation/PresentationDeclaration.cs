@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using Share.Conversation.Rendering.Surface;
 using Plate.JsonMethod.Utilities;
 
 namespace Share.Conversation.Presentation;
@@ -136,7 +137,7 @@ public sealed record PresentationDeclaration(
     string TerminalClass,
     string OperationChannelClass,
     string ProcessChannelClass,
-    IReadOnlyDictionary<ConversationRole, string> RoleFallback)
+    IReadOnlyDictionary<ConversationRole, string> RoleFallback) : IPresentationCatalog
 {
     /// <summary>未知类标识（结构占位；不是领域词）。</summary>
     public const string UnknownId = "unknown";
@@ -277,6 +278,40 @@ public sealed record PresentationDeclaration(
 
     /// <summary>声明是否可用（类清单非空）。</summary>
     public bool IsDeclared => Classes.Count > 0;
+
+    // ── 机制侧中立契约（IPresentationCatalog）：域枚举在此压成词面，机制不持有 ConversationRole ──
+
+    /// <inheritdoc />
+    IReadOnlyCollection<string> IPresentationCatalog.ClassIds => Classes.Keys;
+
+    /// <inheritdoc />
+    string IPresentationCatalog.OperationChannelWord => ConversationChannelWords.Operation;
+
+    /// <inheritdoc />
+    string IPresentationCatalog.ProcessChannelWord => ConversationChannelWords.Process;
+
+    /// <inheritdoc />
+    string? IPresentationCatalog.OperationClass => OperationChannelClass;
+
+    /// <inheritdoc />
+    string? IPresentationCatalog.ProcessClass => ProcessChannelClass;
+
+    /// <inheritdoc />
+    string? IPresentationCatalog.RoleFallbackClassOf(string roleWord)
+        => Enum.TryParse<ConversationRole>(roleWord, ignoreCase: true, out var role)
+           && RoleFallback.TryGetValue(role, out var id)
+            ? id
+            : null;
+
+    /// <inheritdoc />
+    string IPresentationCatalog.SurfaceWordOf(string? classId)
+        => PresentationSurfaces.ToClassId(SurfaceOf(classId));
+
+    /// <inheritdoc />
+    string IPresentationCatalog.CategoryRenderOf(string? categoryId) => RenderOf(categoryId);
+
+    /// <inheritdoc />
+    bool IPresentationCatalog.CategoryRowFold(string? categoryId) => RowFoldOf(categoryId);
 
     /// <summary>
     /// 解析声明 JSON（产品声明面 → 数据）。

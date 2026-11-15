@@ -20,8 +20,8 @@ namespace Share.Conversation.Presentation;
 /// </summary>
 public static class PresentationResolver
 {
-    private const string OperationChannelWord = "operation";
-    private const string ProcessChannelWord = "process";
+    private const string OperationChannelWord = ConversationChannelWords.Operation;
+    private const string ProcessChannelWord = ConversationChannelWords.Process;
 
     /// <summary>呈现身份 + 来源。</summary>
     /// <param name="declaration">呈现声明（产品策略；缺失用 <see cref="PresentationDeclaration.Empty"/>）。</param>
@@ -74,14 +74,8 @@ public static class PresentationResolver
         return Resolve(declaration, item.Role, item.Channel, item.Presentation, item.Terminal);
     }
 
-    private static string ChannelWord(MessageChannel? channel)
-        => channel switch
-        {
-            MessageChannel.Operation => OperationChannelWord,
-            MessageChannel.Process => ProcessChannelWord,
-            // null = 未声明（旧数据/未知）：不冒充 operation/process，走呈现词/角色兜底。
-            _ => "dialogue",
-        };
+    /// <summary>通道 → 词（单源 = <see cref="ConversationChannelWords"/>；null = 未声明，不冒充 operation/process）。</summary>
+    private static string ChannelWord(MessageChannel? channel) => ConversationChannelWords.Of(channel);
 
     private static PresentationOrigin ToOrigin(string origin)
         => origin switch

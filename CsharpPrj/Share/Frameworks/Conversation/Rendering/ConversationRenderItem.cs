@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Share.Conversation;
 using Share.Conversation.Presentation;
+using Share.Conversation.Rendering.Surface;
 
 namespace Share.Conversation.Rendering;
 
@@ -25,7 +26,7 @@ public sealed record ConversationRenderItem(
     bool? Archived = null,
     string? Presentation = null,
     IReadOnlyDictionary<string, string>? Fields = null,
-    string? Kind = null)
+    string? Kind = null) : IFrameRenderItem
 {
     /// <summary>
     /// 生效帧类别（**唯一口径**）：显式 Kind → 字段袋 <c>kind</c> → 旧消息 Stage（迁移兼容）。
@@ -46,6 +47,18 @@ public sealed record ConversationRenderItem(
             return Stage ?? string.Empty;
         }
     }
+
+    /// <summary>机制侧角色词：单源 = <see cref="ConversationRoleWordingMap"/>（禁第二份 role switch）。</summary>
+    string IFrameRenderItem.RoleWord => ConversationRoleWordingMap.Of(Role).Wire;
+
+    /// <summary>机制侧通道词：单源 = <see cref="ConversationChannelWords"/>（null = 未声明）。</summary>
+    string? IFrameRenderItem.ChannelWord => ConversationChannelWords.Of(Channel);
+
+    /// <summary>机制侧 kind：口径 = <see cref="EffectiveKind"/>（显式 Kind → 字段袋 → Stage）。</summary>
+    string IFrameRenderItem.Kind => EffectiveKind;
+
+    /// <summary>机制侧呈现词（= 帧字段 <c>presentation</c>；null = 未声明）。</summary>
+    string? IFrameRenderItem.PresentationWord => Presentation;
 }
 
 

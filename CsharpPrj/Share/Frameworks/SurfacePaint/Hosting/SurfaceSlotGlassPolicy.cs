@@ -23,13 +23,8 @@ public static class SurfaceSlotGlassPolicy
     public static SurfaceGlassVerdict? VerdictOf(SurfaceCapabilityContract? contract, string slot)
     {
         if (contract is null) return null;
-        foreach (var verdict in contract.SlotVerdicts)
-        {
-            if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
-            return verdict.Verdict;
-        }
-
-        return null;
+        // 按键读取（唯一读取面 = 契约的 SlotVerdictMap）；不再线性首命中，避免掩盖同槽两结论。
+        return contract.SlotVerdictMap.TryGetValue(slot, out var verdict) ? verdict : null;
     }
 
     /// <summary>窗口级规格 × 该槽裁决 → 本卡规格（Glass / 未判定 ⇒ 窗口规格原样）。</summary>

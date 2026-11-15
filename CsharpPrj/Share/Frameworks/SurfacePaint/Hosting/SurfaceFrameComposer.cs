@@ -1037,6 +1037,21 @@ public sealed class SurfaceFrameComposer
                 composedState))
         // 放行即更新「证据域」签名（TrySkipUnchanged 据它还原跳过拍的可见化字段）。
         {
+            // 折叠数必须回填（theorems:TH-23）：判定式入口只回答「发不发」，取走折叠数的责任在调用点。
+            // 此前只判不发账，「压了多少」永久悬空。
+            var composedFolded = SurfaceLogEmission.ConsumeSuppressed(
+                SurfaceLogEmission.FrameComposedKey, snapshot.WindowId);
+            if (composedFolded > 0)
+            {
+                _log.Write("surface.log.suppressed", new
+                {
+                    window = snapshot.WindowId,
+                    source = SurfaceLogEmission.FrameComposedKey,
+                    windowMs = SurfaceLogEmission.FrameComposedHeartbeatMs,
+                    suppressed = composedFolded,
+                });
+            }
+
             _lastComposedSignature = composedSignature;
             Interlocked.Increment(ref _composedLinesEmitted);
             _log.Write("surface.frame.composed", new

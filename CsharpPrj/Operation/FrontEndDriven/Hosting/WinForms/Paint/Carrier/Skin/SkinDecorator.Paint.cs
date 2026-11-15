@@ -354,7 +354,7 @@ public static partial class SkinDecorator
             // B6-3：容器键 = 控件声明名（与 surface.ushar 的 key 对齐）；空名 ⇒ 视图根直属。
             var containerKey = string.IsNullOrWhiteSpace(control.Name) ? null : control.Name;
             var card = new SurfaceCardGeometry(
-                SurfaceAmbient.IdOf(control), bounds, "control", containerKey, DepthHint: 0, MaterialSlot: slot);
+                SurfaceAmbient.IdOf(control), bounds, "control", containerKey, DepthHint: DepthOf(form, control), MaterialSlot: slot);
             cards.Add(card);
             cache?.Store(control, card);
         }
@@ -381,6 +381,24 @@ public static partial class SkinDecorator
         {
             Pointer = WinFormsPointerSource.Instance.Read(),
         });
+    }
+
+    /// <summary>
+    /// 父链深度（不含窗体；窗体自身 = 0）：角色派生与层序都要用它，
+    /// 旧值恒为 0 会让「结构容器 vs 内容卡」无法区分。
+    /// </summary>
+    private static int DepthOf(Control form, Control control)
+    {
+        var depth = 0;
+        var guard = 0;
+        for (var parent = control.Parent;
+             parent is not null && !ReferenceEquals(parent, form) && guard++ < 32;
+             parent = parent.Parent)
+        {
+            depth++;
+        }
+
+        return depth;
     }
 
     /// <summary>一帧绘制：委托 <see cref="SurfacePaintSession"/>；本层只做重入闸、异常隔离与诊断记账。</summary>

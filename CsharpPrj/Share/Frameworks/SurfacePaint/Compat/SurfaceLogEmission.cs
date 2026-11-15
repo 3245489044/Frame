@@ -137,6 +137,20 @@ public static class SurfaceLogEmission
     /// <summary>「拍」的时长：必发类别的计数窗口（与心跳 1s 同口径）。</summary>
     public const int BeatMs = 1000;
 
+    /// <summary>
+    /// **拍级总量上限**：同一拍（<see cref="BeatMs"/> 窗口，按主体分账）内经 <c>Emit*</c> 入口落盘的
+    /// **主行总数**不超过本值。
+    /// <para>为什么必须有它：每键的窗口只表达「该键最多 1 行」，Σ(键) 没有上界——6 个键同时活跃时
+    /// 同一拍就是 6 行（本份日志稳态 4–7 行/拍）。键级预算与拍级预算是两个判据，前者管「噪声」，
+    /// 后者管「总量」；缺后者时新增任何一个键都会线性抬高全量。</para>
+    /// <para>超限不丢发生量：被折叠的行计入下一次放行时回填的 <c>surface.log.suppressed</c>
+    /// （source=<see cref="BeatBudgetKey"/>），折叠行本身也受同一上限约束（≤1 行/拍）。</para>
+    /// </summary>
+    public const int BeatRowsPerSecond = 6;
+
+    /// <summary>拍级总量上限的受控键：既是闸键，也是折叠行的 <c>source</c>（同源，禁两套字面量）。</summary>
+    public const string BeatBudgetKey = "surface.beat.budget";
+
     /// <summary>相位账的兜底窗口（只有来源/中止变化才必发，其余每秒最多一条）。</summary>
     public const int PhaseAccountMs = 1000;
 
@@ -267,6 +281,41 @@ public static class SurfaceLogEmission
     public static long ConsumePointerSuppressed(string? subject = null)
         => ConsumeSuppressed(PointerCoalesceKey, subject);
 
+    private static readonly object BeatGate = new();
+    private static readonly Dictionary<string, long> BeatFolded = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 拍级总量判定（**编排**；判定执行体仍是 <see cref="Common.Diagnostics.LogEmissionGate"/>，不新增限频实现）。
+    /// <para>放行 ⇒ <paramref name="foldedRows"/> 为上一拍被本级折叠、尚未回填的行数（由调用方随主行落一条折叠行，
+    /// 对齐 theorems:TH-23：否定结果必须有独立载体）；不放行 ⇒ 本次落盘被折叠并计入下一拍回填。</para>
+    /// </summary>
+    /// <param name="subject">主体（空 ⇒ 全局桶；与键级窗口同主体，避免跨窗口串账）。</param>
+    /// <param name="foldedRows">待回填的折叠行数（放行时有效）。</param>
+    /// <returns>true ⇒ 本拍尚未用尽总量额度。</returns>
+    private static bool TryEnterBeat(string? subject, out long foldedRows)
+    {
+        var key = Key(BeatBudgetKey, subject);
+        if (!Common.Diagnostics.LogEmissionGate.ShouldEmit(key, BeatMs, BeatRowsPerSecond))
+        {
+            lock (BeatGate)
+            {
+                if (BeatFolded.Count >= 256) BeatFolded.Clear();
+                BeatFolded[key] = (BeatFolded.TryGetValue(key, out var pending) ? pending : 0) + 1;
+            }
+
+            foldedRows = 0;
+            return false;
+        }
+
+        lock (BeatGate)
+        {
+            foldedRows = BeatFolded.TryGetValue(key, out var folded) ? folded : 0;
+            if (foldedRows > 0) BeatFolded[key] = 0;
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// 「窗口判定 → 取走折叠数」两步的唯一实现（判定与取走必须成对，且顺序固定）。
     /// <para><see cref="EmitCoalesced"/>、<see cref="EmitEveryBeat"/> 与 <see cref="ShouldEmitBurstThenWindow"/>
@@ -317,6 +366,9 @@ public static class SurfaceLogEmission
         if (!TryConsume(messageId, windowMs, subject, out suppressed)) return false;
 
         if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        // 拍级总量上限：本条已确认「键级」应发，此处只判「本拍还有没有额度」。
+        if (!TryEnterBeat(subject, out var beatFolded)) return false;
+        if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
         emitMain(suppressed);
         return true;
     }
@@ -384,6 +436,8 @@ public static class SurfaceLogEmission
         if (!TryConsume(messageId, windowMs, subject, out suppressed)) return false;
 
         if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        if (!TryEnterBeat(subject, out var beatFolded)) return false;
+        if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
         emitMain(suppressed);
         return true;
     }
@@ -413,6 +467,8 @@ public static class SurfaceLogEmission
         var windowMs = StateChangeBudgetOf(messageId).WindowMs;
         var suppressed = ConsumeSuppressed(messageId, subject);
         if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        if (!TryEnterBeat(subject, out var beatFolded)) return false;
+        if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
         emitMain(suppressed);
         return true;
     }
@@ -482,6 +538,8 @@ public static class SurfaceLogEmission
         var windowMs = ShapeBudgetOf(messageId).HeartbeatMs;
         var suppressed = ConsumeSuppressed(messageId, subject);
         if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        if (!TryEnterBeat(subject, out var beatFolded)) return false;
+        if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
         emitMain(suppressed);
         return true;
     }

@@ -2,6 +2,11 @@
   "schema": "glass-consistency-baseline-v1",
   "measuredAt": "2026-11-14",
   "ownedBy": "Frame/PowerShellScript/Share/Ui/Test-GlassLayerConsistency.ps1",
+  "expectedSlots": {
+    "structural": 6,
+    "leaf": 8,
+    "exceptions": 7
+  },
   "assumedCells": {
     "html/css": 0,
     "winforms/cpu": 4,

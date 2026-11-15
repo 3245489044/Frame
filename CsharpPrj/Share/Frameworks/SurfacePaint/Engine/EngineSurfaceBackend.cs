@@ -150,13 +150,21 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
         // F5：与 CPU 共用同一份计划裁决——无步骤面不发起跨边界调用（本面本就不产像素）。
         // 计划构建异常不得改变引擎行为：此处只读，异常由上层 catch 转成 engine 失败原因。
         // 计划来自帧会话（键含后端与背板事实）；无会话则本地构建。
-        var engineSampled = SurfaceBackdropSampling.IsSampledFor(request.Backdrop, SurfaceBackendKind.Engine);
-        var planned = (request.Plans is { } enginePlans
-                ? enginePlans.Plan(request, SurfaceBackendKind.Engine, engineSampled, EngineCapability)
+        // 背板事实由执行侧发布到会话（同卡同后端只发布一次），影子只读该事实，不再自算第二份。
+        var engineSession = request.Plans;
+        var engineFact = SurfaceBackdropFactResolver.Resolve(
+            SurfaceBackendKind.Engine, request.Backdrop, cpuPixelSourceResolved: false);
+        if (engineSession is not null)
+        {
+            engineFact = engineSession.PublishFact(request.Card.Key, SurfaceBackendKind.Engine, engineFact);
+        }
+
+        var planned = (engineSession is { } enginePlans
+                ? enginePlans.Plan(request, SurfaceBackendKind.Engine, engineFact.Sampled, EngineCapability)
                 : SurfaceFramePlanner.Build(
                     SurfaceFramePlanRequestFactory.FromCard(
                         request, EngineCapability,
-                        SurfaceFramePlanRequestFactory.BackdropFact(request, engineSampled))))
+                        SurfaceFramePlanRequestFactory.BackdropFact(request, engineFact.Sampled))))
             .Faces;
         if (planned.Count > 0 && planned[0].Steps.Count == 0)
         {

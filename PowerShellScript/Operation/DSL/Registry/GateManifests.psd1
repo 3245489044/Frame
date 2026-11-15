@@ -1875,6 +1875,14 @@
         Note   = '渲染产物边界（节点树单一形态）：B1 UiNodeHtml.ToHtml 调用点 = 1（FragmentSerializer）/ B2 渲染链气泡段无「造串→解串」（Parse 仅两处登记边界）/ B3 会话模板无 |raw；负对照 -NegativeControl'
     }
 
+    SurfaceRenderBoundary = @{
+        Domain = 'Process'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '渲染层边界冻结（棘轮）：Rendering 内 `using Share.<非Rendering>` / `SurfacePaint.*` 逐条登记于 Baselines\Process\SurfaceRenderBoundary.psd1；基线外新增边判红，基线内失效边只报可销账；负对照未登记样本必红'
+    }
+
     FrameFactCoverage = @{
         Domain = 'Process'
         Args   = @{ Check = $true; NegativeControl = $true }

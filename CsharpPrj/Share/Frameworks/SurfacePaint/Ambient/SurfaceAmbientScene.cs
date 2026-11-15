@@ -441,31 +441,11 @@ public static class SurfaceAmbientScene
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.Clear(Color.Transparent);
 
-            // 1) 留白环：同一条页面场的切片（位置/渐变/丝带/光点都与宿主背景一致）。
-            if ((decoration & SurfaceDecoration.Chrome) != 0 && gutter > 0)
-            {
-                using var outerPath = SurfaceRaster.RoundedRect(bounds, radius + gutter);
-                using var innerPath = SurfaceRaster.RoundedRect(inner, radius);
-                using var ring = new Region(outerPath);
-                ring.Exclude(innerPath);
-                graphics.SetClip(ring, CombineMode.Replace);
-                var source = new Rectangle(offset.X, offset.Y, bounds.Width, bounds.Height);
-                var world = new Rectangle(0, 0, scene.Width, scene.Height);
-                if (source.IntersectsWith(world))
-                {
-                    source.Intersect(world);
-                    graphics.DrawImage(scene.Image,
-                        new Rectangle(source.X - offset.X, source.Y - offset.Y, source.Width, source.Height),
-                        source, GraphicsUnit.Pixel);
-                }
-
-                graphics.ResetClip();
-            }
-
-            // 2) 外发光（参考峰值 3.59 L* / 扩散 31–36px）：沿内层边缘向内衰减，避免被控件裁剪。
+            // 留白环不再填页场色：不透明切片正好覆盖 [bounds, bounds+gutter] 外圈，会擦掉材质自身的 edge/ring。
+            // 1) 外发光（参考峰值 3.59 L* / 扩散 31–36px）：沿内层边缘向内衰减，避免被控件裁剪。
             if ((decoration & SurfaceDecoration.Chrome) != 0) PaintGlow(graphics, inner, radius, scale, light);
 
-            // 3) 边缘细带（3.6px / 单族色相）：只画在卡片尺度控件上，色相与明度都锁在族内与底色上。
+            // 2) 边缘细带（3.6px / 单族色相）：只画在卡片尺度控件上，色相与明度都锁在族内与底色上。
             //    旧实现另有一条 28px 宽柔带（span 96°）+ 通道错位，是实机“塑料胶囊/一片糊”的主因：
             //    它在小控件上 > 控件短边、直接填满整块；在大卡片上与细带叠成两个独立色相窗口。
             if ((decoration & SurfaceDecoration.EdgeBand) != 0)

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Ambient;
@@ -141,12 +142,21 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             // 能力 = 载体能兑现的算子（CPU 可画 Blur/Tint…）；**来源有无**由背板事实单独给出，
             // 计划阶段据此把 Blur→Tint（不再让执行器「计划说有、运行时丢弃」）。
             // 计划来自帧会话（同卡同后端同背板事实只构建一次）；无会话（外部直调）才本地构建。
-            var framePlan = request.Plans is { } plans
-                ? plans.Plan(request, SurfaceBackendKind.Cpu, backdrop is not null, SurfaceOpCapability.Full)
+            // 背板事实帧内单点：执行后端在解析像素源之后发布，计划与会话共用同一份（同键只发布一次）。
+            var session = request.Plans;
+            var fact = SurfaceBackdropFactResolver.Resolve(
+                SurfaceBackendKind.Cpu, request.Backdrop, cpuPixelSourceResolved: backdrop is not null);
+            if (session is not null)
+            {
+                fact = session.PublishFact(card.Key, SurfaceBackendKind.Cpu, fact);
+            }
+
+            var framePlan = session is { } plans
+                ? plans.Plan(request, SurfaceBackendKind.Cpu, fact.Sampled, SurfaceOpCapability.Full)
                 : SurfaceFramePlanner.Build(
                     SurfaceFramePlanRequestFactory.FromCard(
                         request, SurfaceOpCapability.Full,
-                        SurfaceFramePlanRequestFactory.BackdropFact(request, backdrop is not null)));
+                        SurfaceFramePlanRequestFactory.BackdropFact(request, fact.Sampled)));
             if (framePlan.Faces.Count > 0)
             {
                 var raster = new GdiFrameRasterizer().Rasterize(
@@ -191,7 +201,12 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
             if (plan.Paints(SurfacePaintStage.FrameEdge))
             {
-                if (!SurfaceFrameEdgePainter.TryDraw(
+                // 双描边去重（P3/INV-3）：计划里已声明并兑现描边步 ⇒ 执行器不再补画同一条边。
+                // 补边只剩「材质无描边来源」这一种结构事实，不再是第二条绘制路径。
+                var plannedStroke = framePlan.Faces.Count > 0
+                    && framePlan.Faces[0].Steps.Any(step => step.Op == SurfaceDrawOp.Stroke);
+                if (!plannedStroke
+                    && !SurfaceFrameEdgePainter.TryDraw(
                         graphics, bounds, SurfaceEdgeMode.FrameHost, material, cardViewport.Dpi, out var edgeReason)
                     && !string.Equals(
                         edgeReason, SurfaceFrameEdgePainter.MissingStrokeSourceReason, StringComparison.Ordinal))
@@ -205,6 +220,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                 }
 
                 // 「槽存在但材质无边源」是结构事实：按材质审计入账，不信绘制侧的原因串。
+                // 审计与是否补画解耦：计划已画描边时同样要判「材质缺口」。
                 var edgeGap = SurfaceSlotMaterials.AuditEdge(material);
                 if (edgeGap is not null)
                 {

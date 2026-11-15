@@ -63,7 +63,7 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
         foreach (var card in cards)
         {
             var role = planBundle.DescribeCard(card.ContainerKey, card.MaterialSlot);
-            var roleName = role?.Role ?? "face";
+            var roleName = role?.Role ?? DeriveRole(card.MaterialSlot, card.DepthHint);
             // B6-4：角色 → 声明槽（host/card/nested/leaf）；未声明角色沿用采集槽。
             var slot = planBundle.RoleSlot(roleName);
             if (slot.Length == 0) slot = card.MaterialSlot;
@@ -75,7 +75,7 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
             }
 
             var nested = IsNested(roleName);
-            var tier = nested ? "nested" : role?.Tier ?? "root";
+            var tier = nested ? "nested" : role?.Tier ?? (card.DepthHint > 0 ? "nested" : "root");
             var depth = role?.Depth ?? card.DepthHint;
             var scope = ScopeOf(roleName, material);
             // 嵌套/叶子：不产面（继承父面）——阶段集显式为空的唯一判据。
@@ -96,6 +96,19 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
         }
 
         return new SurfaceDecorBundle(entries);
+    }
+
+    /// <summary>
+    /// 未声明容器的角色派生（采集槽 + 父链深度）：不再一律回落 face，
+    /// 否则每层结构容器都拿到一张完整卡（渐变+边+影+环）。
+    /// </summary>
+    private static string DeriveRole(string slot, int depth)
+    {
+        if (string.Equals(slot, "host_surface", StringComparison.OrdinalIgnoreCase)) return "host";
+        if (string.Equals(slot, "panel_surface", StringComparison.OrdinalIgnoreCase))
+            return depth > 0 ? "region" : "card";
+        if (string.Equals(slot, "nested_surface", StringComparison.OrdinalIgnoreCase)) return "nested";
+        return "face";
     }
 
     private static bool IsNested(string role)

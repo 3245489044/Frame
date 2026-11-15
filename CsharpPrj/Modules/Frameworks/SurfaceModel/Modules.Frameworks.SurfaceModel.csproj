@@ -11,6 +11,7 @@
     <ModuleRule_Rule Include="BCL-only：唯一 ProjectReference 为 BCL-only 的 ContractFramework（占位词单源 UnknownTokens；与 PortContext 同范式），禁止引用 Share / Strategy / Operation / 任何宿主或载体程序集" />
     <ModuleRule_Rule Include="零载体：禁止 System.Windows.Forms / System.Drawing / Html* / SurfaceTextureFrame 等载体类型" />
     <ModuleRule_Rule Include="命名空间固定 Share.Conversation.Rendering.Surface[.Selection]（兼容消费端的全名引用）" />
+    <ModuleRule_Rule Include="零域类型：不出现 ConversationRole / MessageChannel / CacheBand / PresentationDeclaration 等域类型；域侧经 IFrameRenderItem / IPresentationCatalog 词面契约适配" />
     <ModuleRule_Rule Include="未知占位禁持字面量：SurfaceGlyphs 只经 ContractFramework.Observability.UnknownTokens 取词（框架缺省 ⊕ 产品声明）" />
   </ItemGroup>
 

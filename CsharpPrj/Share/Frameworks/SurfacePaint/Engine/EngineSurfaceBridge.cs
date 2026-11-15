@@ -1044,12 +1044,21 @@ public static partial class EngineSurfaceBridge
         Interlocked.Read(ref _singleCardSectionCreateFailures);
 
     /// <summary>
-    /// 形状集合变化时的唯一预算账：这一刻预算多少、由哪些形状/卡数/来源推出、淘汰了多少旧段。
+    /// 形状集合变化时的唯一预算账：这一刻预算多少、由哪些形状/卡数/来源推出、淘汰了多少旧段（形状签名类别）。
     /// 预算本身是派生量（<see cref="SharedSectionPool{TKey}.ByteBudget"/> 只读），所以这条账可复算。
     /// </summary>
     private static void LogPoolBudget(ShapeBudgetChange change)
     {
-        var shapes = _frameSections.ShapeSnapshot()
+        var snapshot = _frameSections.ShapeSnapshot();
+        var hasBatch = false;
+        var hasSingle = false;
+        foreach (var shape in snapshot)
+        {
+            if ((shape.Sources & SectionRegistrationSource.Batch) != 0) hasBatch = true;
+            if ((shape.Sources & SectionRegistrationSource.SingleCard) != 0) hasSingle = true;
+        }
+
+        var shapes = snapshot
             .Select(shape => new
             {
                 frameMiB = shape.ShapeBytes / (1024.0 * 1024.0),
@@ -1058,12 +1067,15 @@ public static partial class EngineSurfaceBridge
                 sources = shape.Sources.ToString(),
             })
             .ToArray();
-        // 形状签名 = 预算三元组 + 各形状的身份（卡数 / 来源集合），**不含代次与淘汰量**：
-        // 预算代次每拍推进、淘汰量每拍波动，它们进签名等于每拍必发；淘汰事实仍由落盘行承载。
-        var budgetShape = (change.DemandBytes / (1024 * 1024))
-                          + "|" + (change.BudgetBytes / (1024 * 1024))
-                          + "|" + (FrameWorkSet.PoolHardCeilingBytes / (1024 * 1024))
-                          + "|" + string.Join(";", shapes.Select(s => s.cards + "/" + s.sources));
+        // 形状签名 = **结构事实**：容量档（是否顶到硬顶）+ 哪条登记路径在位（批量 / 单卡）。
+        // 测量值（demand/budget 整数、形状条目数、代次、淘汰量）一律不进签名——它们每拍都在动，
+        // 进了签名等于每拍必发，闸退化为直通（本份日志 136 行/22s 即该形态）；预算/代次/淘汰量仍由落盘行承载。
+        var budgetShape = (change.BudgetBytes >= FrameWorkSet.PoolHardCeilingBytes ? "at-hard" : "under-hard")
+                          + "|batch=" + (hasBatch ? "1" : "0")
+                          + "|single=" + (hasSingle ? "1" : "0");
+        // 形状集合身份已并入上面的结构签名（不枚举条目、不含量值）：条目数属测量值。
+        //
+        // 已完成：签名不再拼接逐条目 cards/sources。
         // 形状签名类别（SurfaceLogEmission.ShapeBudgets 逐键声明心跳）；不再用「必发」类别每拍一行。
         SurfaceLogEmission.EmitOnShape(
             SurfaceLogEmission.PoolBudgetKey,

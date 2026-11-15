@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.SurfaceCompose - 帧组合与状态</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>组合面机制（载体无关）：渲染项 → 节点树 → 帧计划（FrameComposer/FoldPlanner）、帧字段模式与指纹、键规范化、视觉状态解析、载体投影（CSS/端口）、折叠与片段键、渲染端口。命名空间保持 Share.Conversation.Rendering[.Surface] 以兼容既有消费端类型全名（迁移只换程序集，不改调用点）。</ModuleRule_Description>
+    <ModuleRule_Keywords>帧组合;折叠;渲染计划;视觉状态;投影;指纹</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="禁引 Share / Strategy / Operation：只依赖 SurfaceModel / SurfaceDeclare 与 L1 内核（CapabilityResolution / Node / Plate.Surface / Plate.JsonMethod）" />
+    <ModuleRule_Rule Include="零域枚举：角色/通道/呈现类一律走词面（IFrameRenderItem / IPresentationCatalog），禁止 ConversationRole / PresentationSurface 等域类型" />
+    <ModuleRule_Rule Include="投影端口反转：载体执行留在载体侧（ISurfacePlanProjector），机制不直连 Share.Projection" />
+    <ModuleRule_Rule Include="指纹单源：RenderPlanFingerprint 是帧计划指纹的唯一计算点（规范序 + InvariantCulture）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Share.Conversation.Rendering.Surface</RootNamespace>
+    <AssemblyName>Modules.Frameworks.SurfaceCompose</AssemblyName>
+    <Description>帧组合与状态机制 — 合成 / 折叠 / 状态 / 投影 / 端口（零会话语义）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 表面模型契约（BCL-only）：节点字段/角色/原因码/选择端口。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceModel)" />
+    <!-- 声明与契约机制（本目录同级）：解析结果与面计划是组合的输入。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceDeclare)" />
+    <!-- 通用能力解析内核：帧计划指纹的层/能力三态口径单源。 -->
+    <ProjectReference Include="$(Proj_CapabilityResolution)" />
+    <!-- 通用帧基座（Modules.Node.Frame）：角色/呈现词面与帧身份单源。 -->
+    <ProjectReference Include="$(Proj_Node)" />
+    <!-- 表面色值契约（UiBackend.SurfaceColor）：CSS 投影的色值出口。 -->
+    <ProjectReference Include="$(Proj_Plate_Surface)" />
+    <!-- 平台级 JSON 框架：键规范化回退序的序列化口径单源。 -->
+    <ProjectReference Include="$(Proj_JsonMethod)" />
+  </ItemGroup>
+
+</Project>

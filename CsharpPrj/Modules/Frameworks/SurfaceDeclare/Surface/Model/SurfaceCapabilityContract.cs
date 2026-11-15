@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Modules.CapabilityResolution;
-using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -108,6 +107,15 @@ public sealed class SurfaceCapabilityContract
         Violations = violations;
         Degradations = degradations;
         SlotVerdicts = slotVerdicts;
+
+        // 槽名 → 裁决（**唯一读取面**）：建表时按 Ordinal 去重，消费方不再线性首命中。
+        var verdictMap = new Dictionary<string, SurfaceGlassVerdict>(StringComparer.Ordinal);
+        foreach (var verdict in slotVerdicts)
+        {
+            verdictMap.TryAdd(verdict.Slot, verdict.Verdict);
+        }
+
+        SlotVerdictMap = verdictMap;
     }
 
     /// <summary>被判定的外观档。</summary>
@@ -136,6 +144,12 @@ public sealed class SurfaceCapabilityContract
 
     /// <summary>逐槽玻璃判定（「哪些区域可以是玻璃」的唯一判定表）。</summary>
     public IReadOnlyList<SurfaceSlotVerdict> SlotVerdicts { get; }
+
+    /// <summary>
+    /// 逐槽判定的按键索引（**唯一读取面**）：槽名唯一性由建表处保证，
+    /// 消费方（选层 / 合成 / 诊断）一律按键读取，禁线性首命中（首命中会掩盖重复槽）。
+    /// </summary>
+    public IReadOnlyDictionary<string, SurfaceGlassVerdict> SlotVerdictMap { get; }
 
     /// <summary>
     /// 本载体在本通道上对 <c>backdrop</c> 的兑现等级（**唯一判据结果**：能力三态→准入等级的映射只在本类做一次）。
@@ -188,12 +202,12 @@ public sealed class SurfaceCapabilityContract
     /// </summary>
     public static IReadOnlyList<SurfaceStructuralSlot> StructuralSlots { get; } = new[]
     {
-        new SurfaceStructuralSlot("host_surface", StructuralCeiling),
-        new SurfaceStructuralSlot("panel_surface", StructuralCeiling),
-        new SurfaceStructuralSlot("sidebar_surface", StructuralCeiling),
-        new SurfaceStructuralSlot("composer_surface", StructuralCeiling),
-        new SurfaceStructuralSlot("stream_surface", StructuralCeiling),
-        new SurfaceStructuralSlot("region_surface", StructuralCeiling),
+        new SurfaceStructuralSlot(SurfaceSlotNames.HostSurface, StructuralCeiling),
+        new SurfaceStructuralSlot(SurfaceSlotNames.PanelSurface, StructuralCeiling),
+        new SurfaceStructuralSlot(SurfaceSlotNames.SidebarSurface, StructuralCeiling),
+        new SurfaceStructuralSlot(SurfaceSlotNames.ComposerSurface, StructuralCeiling),
+        new SurfaceStructuralSlot(SurfaceSlotNames.StreamSurface, StructuralCeiling),
+        new SurfaceStructuralSlot(SurfaceSlotNames.RegionSurface, StructuralCeiling),
     };
 
     /// <summary>
@@ -204,14 +218,24 @@ public sealed class SurfaceCapabilityContract
     /// <c>contract-slot-unmapped</c> 违例（零回归），只有新档声明该槽才进入裁决。</para>
     /// </summary>
     /// <param name="program">表面程序（决定哪些可玻璃叶子槽被声明）。</param>
-    private static IReadOnlyList<SurfaceStructuralSlot> ProjectedSlotsOf(SurfaceProgramDeclaration program)
+    /// <param name="degradations">可见化登记（可玻璃叶子槽未被任何档映射时记 <c>contract-slot-unmapped</c>，不静默跳过）。</param>
+    private static IReadOnlyList<SurfaceStructuralSlot> ProjectedSlotsOf(
+        SurfaceProgramDeclaration program, List<SurfaceIssue>? degradations)
     {
         var all = new List<SurfaceStructuralSlot>(StructuralSlots.Count + LeafDeclarations.Count);
         all.AddRange(StructuralSlots);
         foreach (var leaf in LeafDeclarations)
         {
             if (leaf.Rule != LeafBackdropRule.GlassLeaf) continue;
-            if (!IsMappedInAnyProfile(program, leaf.Slot)) continue;
+            if (!IsMappedInAnyProfile(program, leaf.Slot))
+            {
+                // 可玻璃叶子槽没有任何档声明 ⇒ 本档不会裁决它（族表却可能把控件指向该槽）。
+                // 不判红（旧夹具/旧声明零回归），但必须可见：否则「声明了却永远不裁决」是静默事实。
+                degradations?.Add(new SurfaceIssue(
+                    "contract-slot-unmapped", leaf.Slot + ":glass-leaf-not-mapped-in-any-profile"));
+                continue;
+            }
+
             all.Add(new SurfaceStructuralSlot(leaf.Slot, StructuralCeiling));
         }
 
@@ -261,12 +285,12 @@ public sealed class SurfaceCapabilityContract
     /// </summary>
     private static readonly IReadOnlyList<LeafSlotDeclaration> LeafDeclarations = new[]
     {
-        new LeafSlotDeclaration("bubble_surface", LeafBackdropRule.NoBackdropArea, "leaf-part-face-shares-host-session"),
-        new LeafSlotDeclaration("bubble_stroke", LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
-        new LeafSlotDeclaration("panel_stroke", LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
-        new LeafSlotDeclaration("overlay_surface", LeafBackdropRule.NoBackdropArea, "leaf-overlay-samples-host-self"),
+        new LeafSlotDeclaration(SurfaceSlotNames.BubbleSurface, LeafBackdropRule.NoBackdropArea, "leaf-part-face-shares-host-session"),
+        new LeafSlotDeclaration(SurfaceSlotNames.BubbleStroke, LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
+        new LeafSlotDeclaration(SurfaceSlotNames.PanelStroke, LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
+        new LeafSlotDeclaration(SurfaceSlotNames.OverlaySurface, LeafBackdropRule.NoBackdropArea, "leaf-overlay-samples-host-self"),
         new LeafSlotDeclaration(SurfaceSlotNames.RowSurface, LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
-        new LeafSlotDeclaration("row_hover", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
+        new LeafSlotDeclaration(SurfaceSlotNames.RowHover, LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
         new LeafSlotDeclaration(SurfaceSlotNames.ControlFace, LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
         new LeafSlotDeclaration(SurfaceSlotNames.ControlSurface, LeafBackdropRule.GlassLeaf, "leaf-owner-draw-glass-face"),
     };
@@ -416,7 +440,7 @@ public sealed class SurfaceCapabilityContract
 
         // 结构容量 = **声明投影**（唯一来源）：不再在代码里另写一份「这个槽能不能放 backdrop」的名单。
         // 例外表只否掉例外槽的 backdrop 位，且这些槽声明 backdrop 会被判红（不静默归零）。
-        var slots = ProjectCapacities(program, violations);
+        var slots = ProjectCapacities(program, violations, degradations);
 
         // 玻璃意图单源：全局 glass_intent + 档级 values.glass 覆盖 + 例外表。
         // 意图不再读材质 decor（槽不自己投票）；delivers 仍读层栈，属实现事实。
@@ -575,6 +599,12 @@ public sealed class SurfaceCapabilityContract
                 slotName, material.MaterialId, structural.Contains(slotName), declares, delivers, verdict));
         }
 
+        // 槽唯一性断言：判定表按键读取，出现同名两行即「同槽两结论」（禁首命中掩盖）。
+        if (verdicts.Count != new HashSet<string>(verdicts.Select(item => item.Slot), StringComparer.Ordinal).Count)
+        {
+            violations.Add(new SurfaceIssue("contract-slot-verdict-duplicate", profileName));
+        }
+
         return new SurfaceCapabilityContract(
             profileName, requires, unmet, carrierId ?? string.Empty, effectiveChannel, backdropAdmission,
             slots, violations, degradations, verdicts);
@@ -607,9 +637,9 @@ public sealed class SurfaceCapabilityContract
     /// <param name="program">表面程序（声明源）。</param>
     /// <param name="violations">违例登记（例外越界在此追加）。</param>
     private static IReadOnlyList<SurfaceStructuralSlot> ProjectCapacities(
-        SurfaceProgramDeclaration program, List<SurfaceIssue> violations)
+        SurfaceProgramDeclaration program, List<SurfaceIssue> violations, List<SurfaceIssue>? degradations)
     {
-        var allSlots = ProjectedSlotsOf(program);
+        var allSlots = ProjectedSlotsOf(program, degradations);
         var projected = new SurfaceDecoration[allSlots.Count];
         foreach (var declaredProfile in program.Profiles.Keys)
         {

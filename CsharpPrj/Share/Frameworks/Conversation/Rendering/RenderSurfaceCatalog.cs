@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Share.Conversation.ContextBinding;
 using Share.Conversation.Presentation;
+using Share.Conversation.Rendering.Surface;
 
 namespace Share.Conversation.Rendering;
 
@@ -97,11 +98,9 @@ public static class RenderSurfaceCatalog
             return Order;
         }
 
-        var declared = new List<RenderSurface>(Order.Count);
-        var explicitlyDeclared = new HashSet<RenderSurface>();
-        foreach (var spec in regions.Surfaces
-                     .OrderBy(spec => spec.Order)
-                     .ThenBy(spec => spec.Band))
+        // 域侧只把枚举投影成 id 词面；排序判据单源 = SurfaceOrderTable（禁此处复制第二套排序）。
+        var declared = new List<SurfaceOrderSpec>(regions.Surfaces.Count);
+        foreach (var spec in regions.Surfaces)
         {
             if (!Enum.TryParse<RenderSurface>(spec.Id, ignoreCase: true, out var surface)
                 || !Enum.IsDefined(typeof(RenderSurface), surface))
@@ -109,20 +108,25 @@ public static class RenderSurfaceCatalog
                 continue;
             }
 
-            // 显式声明（无论启用/禁用）都记账：禁用的面不得在末尾被结构序补回。
-            explicitlyDeclared.Add(surface);
-            if (!spec.Enabled) continue;
-
-            if (!declared.Contains(surface)) declared.Add(surface);
+            declared.Add(new SurfaceOrderSpec(surface.ToString(), spec.Band, spec.Order, spec.Enabled));
         }
 
-        // 只有「完全未登记」的面才按结构序补在末尾；显式 enabled=false 保持裁剪。
-        foreach (var surface in Order)
+        var structural = new string[Order.Count];
+        var byId = new Dictionary<string, RenderSurface>(Order.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < Order.Count; i++)
         {
-            if (!declared.Contains(surface) && !explicitlyDeclared.Contains(surface)) declared.Add(surface);
+            structural[i] = Order[i].ToString();
+            byId[structural[i]] = Order[i];
         }
 
-        return declared;
+        var orderedIds = SurfaceOrderTable.OrderOf(declared, structural);
+        var result = new List<RenderSurface>(orderedIds.Count);
+        foreach (var id in orderedIds)
+        {
+            if (byId.TryGetValue(id, out var surface)) result.Add(surface);
+        }
+
+        return result;
     }
 }
 

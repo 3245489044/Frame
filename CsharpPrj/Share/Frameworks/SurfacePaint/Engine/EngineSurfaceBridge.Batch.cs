@@ -262,8 +262,10 @@ public static partial class EngineSurfaceBridge
         }
 
         // 预算不是「写进去的值」，而是「登记形状集合后派生出来的值」：
-        // 同一形状取 max(cards)（被拒的单卡已含在批内卡数里，不双算），Σ 形状字节×卡数 再与硬顶取 min。
-        // 4K 15 卡（7 批量 + 8 单卡）：登记 (33,177,664, 15) ⇒ 需求 474.6 MiB ≤ 硬顶 935.75 ⇒ 预算 474.6。
+        // 同一形状取 max(cards)，Σ 形状字节×卡数 再与硬顶取 min。
+        // 批级登记用 count 是**保守上界**（最坏情况：本批每张卡都是最大尺寸）。注意该上界使
+        // demand 恒接近硬顶（实测 demandMiB = 30.088 × 26 = 782），因此它同时决定淘汰节奏；
+        // 调整该口径前必须先读 ResidentBytes 实测，否则会把预算压到常驻以下造成逐帧重建。
         if (count > 0)
         {
             var change = _frameSections.RegisterShape(

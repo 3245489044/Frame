@@ -151,8 +151,12 @@ public static class SurfaceFramePlanShadow
                 return executed;
             }
 
-            // 尚无执行结果（合成前置闸阶段）：与执行器同一组输入构建并发布，后续执行/记账复用。
-            var sampled = SurfaceBackdropSampling.IsSampledFor(request.Backdrop, kind);
+            // 尚无执行结果（合成前置闸阶段）：读本帧已发布的背板事实；未发布才按执行前口径推导。
+            // 影子不得发布事实（发布 = 执行侧单点），否则会把「未执行」的估计固化成执行事实。
+            var sampled = request.Plans is { } factPlans
+                          && factPlans.TryFact(request.Card.Key, kind, out var publishedFact)
+                ? publishedFact.Sampled
+                : SurfaceBackdropFactResolver.ResolvePreExecution(kind, request.Backdrop).Sampled;
             var plan = request.Plans is { } plans
                 ? plans.Plan(request, kind, sampled, composition)
                 : SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromCard(

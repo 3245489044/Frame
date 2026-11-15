@@ -1702,6 +1702,9 @@ internal sealed class SurfaceRefreshHost
         var renderer = _renderer;
         var timing = SurfaceFrameTiming.Enabled;
         var trigger = DescribeTrigger(result.Trigger, result.Outcome);
+        // 闸的形状只吃**结构标签**（脏源类别 + 车道），不吃 #hits/#dirty 计数：
+        // 计数逐拍变，进签名等于每拍必发（本份日志 29 对 timing/health 行即此）。落盘仍用完整 trigger。
+        var triggerKind = DescribeTriggerKind(result.Trigger);
         var outcome = OutcomeCode(result.Outcome);
         var produced = result.Outcome == RefreshOutcome.Changed;
         // 折叠判据由「状态变化必发」类别承担（SurfaceLogEmission.StateChangeBudgets）：状态快照变化 ⇒ 必发，
@@ -1711,17 +1714,14 @@ internal sealed class SurfaceRefreshHost
         // 关掉计时刻度也必须可判）。不再同时用 LastComposeMs 编码同一事实。
         var composeRan = rendered && renderer.LastGeneration.HasValue;
         // 状态快照（**类别判据**，不在调用点比较）：
-        //   合成过 ⇒ 带合成代次，代次每拍推进 ⇒ 「合成过但内容未变」仍逐拍可见（分段证据的全部意义）；
-        //   空拍（未产出/未合成/未交付）三拍同形 ⇒ 由兜底窗口折叠成每秒一条。
+        //   合成过 ⇒ composeRan=1（**不含代次**：代次是测量值，逐拍推进 ⇒ 进快照等于每拍必发）；
+        //   空拍（未产出/未合成/未交付）同形 ⇒ 由兜底窗口折叠成每秒一条。
         var state = string.Join(
             "|",
             outcome,
-            trigger,
+            triggerKind,
             result.Delivered ? "1" : "0",
-            composeRan ? "1" : "0",
-            composeRan
-                ? renderer.LastGeneration!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : "-");
+            composeRan ? "1" : "0");
 
         SurfaceLogEmission.EmitOnChange(
             SurfaceLogEmission.FrameTimingKey,
@@ -2039,6 +2039,23 @@ internal sealed class SurfaceRefreshHost
         }
 
         return source + "@" + trigger + "/" + OutcomeCode(outcome);
+    }
+
+    /// <summary>
+    /// 脏源**结构标签**（不含 <c>#hits=/#dirty=</c> 计数）：只供日志闸的形状签名使用。
+    /// <para>计数是测量值、逐拍变化；进签名等于每拍必发。落盘仍用 <see cref="DescribeTrigger"/>
+    /// 的完整串（诊断需要计数），两者共享同一脏源读取点，不产生第二本账。</para>
+    /// </summary>
+    private string DescribeTriggerKind(RefreshTrigger trigger)
+    {
+        var source = System.Threading.Volatile.Read(ref _dirtyReason) ?? "full";
+        if (string.Equals(source, "pointer", StringComparison.Ordinal))
+        {
+            var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
+            source = hits == PointerGeometryUnknown ? "pointer#full" : hits == 0 ? "pointer#skip" : "pointer#hit";
+        }
+
+        return source + "@" + trigger;
     }
 
     private void Detach()

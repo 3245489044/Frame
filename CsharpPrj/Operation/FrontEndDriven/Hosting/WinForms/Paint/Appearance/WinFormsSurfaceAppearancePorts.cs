@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Threading;
 using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.Abstractions;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using FrontEndDriven.WinForms.Paint.Kernel;
@@ -41,8 +42,17 @@ internal sealed class WinFormsSurfacePreferenceStore : ISurfacePreferenceStore
             values.AmbientEnabled,
             values.RadialAlpha,
             values.EdgeWidth,
-            values.PointerEnabled);
+            values.PointerEnabled)
+        {
+            WallpaperId = values.WallpaperId
+        };
     }
+
+    /// <inheritdoc />
+    public string? WallpaperId() => SurfaceQualitySettings.ReadWallpaper();
+
+    /// <inheritdoc />
+    public void CommitWallpaper(string? id) => SurfaceQualitySettings.WriteWallpaper(id);
 
     /// <inheritdoc />
     public void CommitSelection(string profile, string fingerprint)
@@ -80,7 +90,12 @@ internal sealed class WinFormsSurfaceInstallTarget : ISurfaceInstallTarget
     public void SetEngineLight(SurfaceLightLook look) => SurfaceLightPump.Look = look;
 
     /// <inheritdoc />
-    public void RefreshAttached() => SkinDecorator.RefreshAttached();
+    public void RefreshAttached()
+    {
+        SkinDecorator.RefreshAttached();
+        // 换壁纸/换档后玻璃仍会折射旧背景：内容版本必须前移，下一拍必重采（不等 2s 节流）。
+        SurfaceWindowBackdropSource.NotifyAllContentChanged();
+    }
 
     /// <inheritdoc />
     public void DisableOwnerDraw() => SkinDecorator.Disable();

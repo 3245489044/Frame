@@ -1529,12 +1529,14 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>
     /// 采集封送等待上限（E-13）：UI 线程超过此值仍未开始采集 ⇒ 本拍判超时（无输入 + 计数），
-    /// 刷新线程不再被 UI 线程无限按住。取值 = 单拍正常合成耗时的数倍（实测 51–66ms）。
+    /// 刷新线程不再被 UI 线程无限按住。取值 = 单拍正常合成耗时的数倍。
     /// <para>跨文件复算依赖：<c>Utils\UiThreadHelper.StructureWriteMarshalGiveUpMs</c> 的
-    /// <c>CeilToSecond(2×8340 + 2×本值) = 18000</c>。本常量必须保持**单一可见定义**且值不变，
+    /// <c>CeilToSecond(2×8340 + 2×本值) = 21000</c>（本值 2000）。本常量必须保持**单一可见定义**且值不变，
     /// 否则该判据的 <c>recompute</c> 为空（<c>AX-FRAME.CriterionWellFormedness</c> 降为 ⊥）。</para>
+    /// <para>为什么 2000 而不是 500：500ms 下启动/布局段（实测分段最长 8340ms）必然连续超时，
+    /// 整窗合成因此从不产帧（N1）。2000 仍远小于单段合法阻塞上界，超时语义（有界等待）不变。</para>
     /// </summary>
-    internal const int CaptureMarshalTimeoutMs = 500;
+    internal const int CaptureMarshalTimeoutMs = 2000;
 
     /// <summary>
     /// 事件驱动踢拍：单飞 + 尾随合并（TickAsync 本身不防重入，这里负责）。

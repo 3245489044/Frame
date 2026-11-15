@@ -74,6 +74,27 @@ public enum SurfaceDecorScope
 }
 
 /// <summary>
+/// 边框宿主适用性的**唯一判据**：角色与族声明的边缘归属在这里对上，阶段表与绘制侧都读同一处。
+/// <para>此前 `SurfaceDecorPlan.Resolve` 用 <c>scope == PageHost</c> 决定 FrameEdge 阶段，
+/// 绘制侧再判一次 <c>edgeMode != FrameHost</c>：两条规则各写一份，改一处漏一处就分叉（RED-07）。</para>
+/// </summary>
+public static class SurfaceEdgeChannelRules
+{
+    /// <summary>该角色对应的边缘归属（只有页场宿主进入 FrameHost 通道）。</summary>
+    /// <param name="scope">控件角色。</param>
+    public static SurfaceEdgeMode EdgeModeOf(SurfaceDecorScope scope)
+        => scope == SurfaceDecorScope.PageHost ? SurfaceEdgeMode.FrameHost : SurfaceEdgeMode.Material;
+
+    /// <summary>该角色是否进入 FrameEdge 阶段（= 其边缘归属为 FrameHost）。</summary>
+    /// <param name="scope">控件角色。</param>
+    public static bool UsesFrameEdge(SurfaceDecorScope scope) => EdgeModeOf(scope) == SurfaceEdgeMode.FrameHost;
+
+    /// <summary>该边缘归属是否由边框宿主承接（绘制侧的唯一判据）。</summary>
+    /// <param name="mode">族声明的边缘归属。</param>
+    public static bool UsesFrameEdge(SurfaceEdgeMode mode) => mode == SurfaceEdgeMode.FrameHost;
+}
+
+/// <summary>
 /// 装饰决策的**唯一入口**：由材质声明 + 角色 + 页场可用性算出「这个槽位该画哪些阶段」。
 /// <para>
 /// 缺声明不静默：材质**没写** <c>decor</c> ⇒ <see cref="Missing"/> 非空（与角色/页场无关，卡片/嵌套/叶子一视同仁）。
@@ -142,7 +163,7 @@ public sealed record SurfaceDecorPlan(
                 SurfacePaintStage.Base => true,
                 SurfacePaintStage.Dynamic => true,
                 SurfacePaintStage.Chrome => (declared & SurfaceDecoration.Chrome) != 0,
-                SurfacePaintStage.FrameEdge => scope == SurfaceDecorScope.PageHost,
+                SurfacePaintStage.FrameEdge => SurfaceEdgeChannelRules.UsesFrameEdge(scope),
                 _ => false,
             };
             if (keep) stages.Add(stage);

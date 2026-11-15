@@ -25,7 +25,6 @@ using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Compat;
 using SurfacePaint.Contracts;
 using UiBackend;
-
 namespace Share.SurfacePaint.Hosting;
 
 
@@ -43,7 +42,7 @@ public sealed class SurfaceFrameComposer
     /// 上一帧合成的可见化字段签名（**证据域**：<see cref="TrySkipUnchanged"/> 据它还原跳过拍的
     /// ambient/quality/engineReady；变化比较用于「字段变化必发」，节流状态本身在发射闸里）。
     /// </summary>
-    private (string Quality, string Glass, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
+    private (string Quality, string Glass, string GlassRealized, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
         _lastComposedSignature;
 
     private static long _layerLinesEmitted;
@@ -305,6 +304,8 @@ public sealed class SurfaceFrameComposer
     /// <para>σ 系数取声明 k（1/DIP）、入射正弦 0（屏面正视）、单带（多带预算门未接线）。</para>
     /// <para><b>不复静默</b>：要产体积却拿不到能收体积的帧源 = 配置自相矛盾，必须落一条降级（码
     /// <c>volume-frame-source-missing</c>）；只有 <c>ProduceVolumes=false</c>（并集为 null）才是「本帧不产」。</para>
+    /// <para>σ 系数取声明 k（1/DIP）；入射正弦取<b>声明光方向在屏幕平面的分量</b>（见
+    /// <see cref="SurfaceViewOptics.IncidentSinThetaOf"/>，无光场 ⇒ 0 = 正视）；单带（多带预算门未接线）。</para>
     /// </summary>
     /// <param name="union">整窗体积并集（null = 本帧不产体积，非错误）。</param>
     /// <param name="protectedRegions">继承卡矩形（求值端不得覆写的区域；null = 本帧不产体积）。</param>
@@ -367,7 +368,7 @@ public sealed class SurfaceFrameComposer
         }
 
         var parameters = new SurfaceEvalParameters(
-            0f, facts.Glass.Spec.Optics.BlurPerDepth ?? 0f, 1);
+            SurfaceViewOptics.IncidentSinThetaOf(facts.Light), facts.Glass.Spec.Optics.BlurPerDepth ?? 0f, 1);
         // 空并集也发布：本代「不走体积路径」必须显式落成 null 表（不是沿用上一代）。
         source.Publish(union.ToArray(), widthDip, heightDip, parameters, protectedRegions);
     }
@@ -381,8 +382,10 @@ public sealed class SurfaceFrameComposer
     /// <param name="cardKey">卡键。</param>
     /// <param name="material">已解析材质。</param>
     /// <param name="collected">本卡体积（与并集同一次 Collect 的产物）。</param>
+    /// <param name="ior">本卡声明折射率（<c>glass_ior</c>；未声明 = null；板写不消费，求值侧原样搬运）。</param>
     private static void AddFieldCard(
-        List<SurfaceFieldCard>? sink, SurfaceCardGeometry card, ResolvedMaterial material, in CollectedVolumes collected)
+        List<SurfaceFieldCard>? sink, SurfaceCardGeometry card, ResolvedMaterial material,
+        in CollectedVolumes collected, float? ior)
     {
         if (sink is null || material.VoxelNode.Length == 0) return;
         var volumes = collected.Volumes;
@@ -407,7 +410,7 @@ public sealed class SurfaceFrameComposer
         if (nearDepth == float.MaxValue) return;
         sink.Add(new SurfaceFieldCard(
             card.Key, material.VoxelNode,
-            bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, nearDepth, thickness, faceId));
+            bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, nearDepth, thickness, faceId, ior));
     }
 
     private static long _boardWriteFrames;
@@ -678,6 +681,8 @@ public sealed class SurfaceFrameComposer
         var frameGlassTier = gather.Facts?.Glass.Spec.Tier ?? GlassTier.Unsupported;
         var frameGlassReason = gather.Facts?.Glass.Spec.Reason ?? "facts-missing";
         var frameGlassSourced = false;
+        // 与 frameGlassTier 同一次「最严卡」裁决取得：后续按**实际出像素的后端**算兑现视图（E1）。
+        SurfaceGlassSpec? frameGlassRealizedSpec = null;
         var loopStartedMs = 0d;
         // 整窗体积并集（FaceId = 本帧可产体积卡的稠密下标：同代唯一、与卡一一对应）。
         var volumeUnion = SurfaceCompositionRoot.Mode.ProduceVolumes ? new List<VolumeModel>() : null;
@@ -768,13 +773,23 @@ public sealed class SurfaceFrameComposer
                     // 与同一行的 blur（窗口本可模糊的能力位）自相矛盾。参与集合 = 未判定 ∪ 非 NonGlass。
                     // 原因与档同源：首个参与卡即使与窗口同档也接管原因（窗口级原因描述的是窗口壳，不是任何一张卡），
                     // 之后严格更严才覆盖（同档并列保留首张的原因）。
-                    if (gather.ParticipatesInFrameGlassOf(entry.MaterialSlot)
-                        && (cardFacts.Glass.Spec.Tier < frameGlassTier
-                            || (!frameGlassSourced && cardFacts.Glass.Spec.Tier == frameGlassTier)))
+                    // 同档但**交付更差**（该槽算路少兑现若干光学项）也必须接管：否则兑现视图会按首张卡的
+                    // 全兑现报出 engine/refract，而实际像素来自少兑现的槽（ERR-02）。
+                    if (gather.ParticipatesInFrameGlassOf(entry.MaterialSlot))
                     {
-                        frameGlassTier = cardFacts.Glass.Spec.Tier;
-                        frameGlassReason = cardFacts.Glass.Spec.Reason;
-                        frameGlassSourced = true;
+                        var candidateGlass = cardFacts.Glass.Spec;
+                        var takeGlass = candidateGlass.Tier < frameGlassTier
+                                        || (candidateGlass.Tier == frameGlassTier
+                                            && (!frameGlassSourced
+                                                || DeliveredCountOf(candidateGlass, backend.Kind)
+                                                < DeliveredCountOf(frameGlassRealizedSpec, backend.Kind)));
+                        if (takeGlass)
+                        {
+                            frameGlassTier = candidateGlass.Tier;
+                            frameGlassReason = candidateGlass.Reason;
+                            frameGlassRealizedSpec = candidateGlass;
+                            frameGlassSourced = true;
+                        }
                     }
 
                     var request = new SurfaceBackendRequest(
@@ -808,7 +823,7 @@ public sealed class SurfaceFrameComposer
                     {
                         var collected = SurfaceEngineVolumes.Collect(request, material, volumeFaceId++);
                         volumeUnion.AddRange(collected.Volumes);
-                        AddFieldCard(fieldCards, card, material, collected);
+                        AddFieldCard(fieldCards, card, material, collected, cardFacts.Glass.Spec.Optics.Ior);
                     }
                     // 本卡**实际**采样的 backdrop（引擎用请求里的，CPU 回退可能换成窗口背景）。
                     var usedBackdrop = request.Backdrop;
@@ -1133,9 +1148,15 @@ public sealed class SurfaceFrameComposer
         // 本帧/计划两份清单各取一次结构体：kinds 与 subjects 必须从**同一个实例**投影，不得各算一遍。
         var frameDegradations = snapshot.FrameDegradations;
         var planDegradationSet = snapshot.PlanDegradations;
+        // E1：`glass` 只回答「选层规格」，本字段回答「本帧实际兑现」。同帧有卡回退 CPU 时，
+        // 两者必须能并存而不自相矛盾（T2 + cpu + optics=blur 才是像素真相）。
+        var glassRealized = DescribeRealizedGlass(
+            frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
+            backend.Kind, renderableCards, cardFaceFallbacks, missingFaces);
         var composedSignature = (Quality: snapshot.QualityProfile,
                                  // 与打印字段**同源**：抽样键若仍按窗口档，逐卡降档的帧会被折叠掉，读者永远看不到那一行。
                                  Glass: frameGlassTier.ToString(),
+                                 GlassRealized: glassRealized,
                                  GlassReason: frameGlassReason,
                                  Blur: gather.Facts?.Glass.Spec.SupportsBlur ?? false,
                                  EngineReady: snapshot.EngineReady,
@@ -1149,7 +1170,7 @@ public sealed class SurfaceFrameComposer
                                  HasDegradations: frameDegradations.Count > 0);
         // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 后端 / 环境 / 是否有降级），
         // 不含任何随卡集合或就绪状态抖动的计数（总条数、种类数）：把计数放进签名等于每帧一行。
-        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
+        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassRealized}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
         // 形状比较、首发 3 帧与心跳兜底全部在闸内（SurfaceLogEmission.ShapeBudgets）。
         if (SurfaceLogEmission.ShouldEmitOnShape(
                 SurfaceLogEmission.FrameComposedKey,
@@ -1193,6 +1214,9 @@ public sealed class SurfaceFrameComposer
                 // 能直接看到是哪张卡（哪个槽的裁决）让帧降的档。
                 glass = frameGlassTier.ToString(),
                 glassReason = frameGlassReason,
+                // 声明档之外的**兑现视图**（`T2/cpu/optics=blur` 一类）：与 `glass` 同一行，
+                // 但来源是逐卡实际后端 + 该后端的交付表，禁止再用声明档代表像素能力。
+                glassRealized,
                 // 能力轴，**与 `glass` 不同源**：窗口声明是否支持模糊（不随逐卡钳制改变，B3 判据读的是「窗口本可模糊吗」）。
                 // 因此 `glass=Unsupported, blur=true` 是合法且必须可读的组合：像素没走玻璃，但窗口本可模糊。
                 blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false,
@@ -1811,6 +1835,92 @@ public sealed class SurfaceFrameComposer
         degradations.Add(SurfaceDegradation.Create(
             SurfaceReason.CarrierVisualDivergence, SurfaceDegradationStage.Cpu,
             SurfaceDegradationScope.Face, subject: cardKey, detail: view.Name));
+    }
+
+    /// <summary>
+    /// 本帧**兑现视图**（E1）：`T2/cpu/optics=blur` 一类机器可读名。
+    /// <para>档位取本帧最严卡的选层档；算路取「实际出像素的卡」；光学项取该算路的交付表
+    /// （混合帧取 CPU 与 Engine 的共同兑现项，缺表 ⇒ <c>unknown</c>，不冒充全兑现）。</para>
+    /// <para>分母不再用 `renderableCards − cardFaceFallbacks` 反推：无面卡既不产引擎像素也不产 CPU 像素，
+    /// 把它们算进分母会把「有卡无像素」抬成 engine 兑现（ERR-03）。</para>
+    /// </summary>
+    private static string DescribeRealizedGlass(
+        GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
+        int renderableCards, int cardFaceFallbacks, int missingFaces)
+    {
+        var compute = SurfaceGlassDeliveryView.ComputeNone;
+        var pixelCards = Math.Max(0, renderableCards - missingFaces);
+        if (pixelCards > 0)
+        {
+            if (backendKind == SurfaceBackendKind.Cpu)
+            {
+                compute = SurfaceGlassDeliveryView.ComputeCpu;
+            }
+            else
+            {
+                var cpuFaces = Math.Min(cardFaceFallbacks, pixelCards);
+                var engineFaces = pixelCards - cpuFaces;
+                compute = cpuFaces == 0
+                    ? SurfaceGlassDeliveryView.ComputeEngine
+                    : engineFaces == 0
+                        ? SurfaceGlassDeliveryView.ComputeCpu
+                        : SurfaceGlassDeliveryView.ComputeMixed;
+            }
+        }
+
+        var delivered = DeliveredFeaturesOf(spec, compute);
+        var optics = delivered is null
+            ? SurfaceGlassDeliveryView.OpticsUnknown
+            : SurfaceGlassDeliveryView.OpticsTextOf(delivered);
+        return SurfaceGlassDeliveryView.FormatName(tier, compute, optics);
+    }
+
+    /// <summary>该算路兑现的光学项（缺表/无算路 ⇒ null = 未判定）。</summary>
+    private static IReadOnlyList<SurfaceGlassFeature>? DeliveredFeaturesOf(SurfaceGlassSpec? spec, string compute)
+    {
+        if (spec is null || string.Equals(compute, SurfaceGlassDeliveryView.ComputeNone, StringComparison.Ordinal))
+            return null;
+
+        var cpu = spec.DeliveryOf(SurfaceGlassCompute.Cpu);
+        var engine = spec.DeliveryOf(SurfaceGlassCompute.Engine);
+        return compute switch
+        {
+            SurfaceGlassDeliveryView.ComputeCpu => cpu?.Delivered,
+            SurfaceGlassDeliveryView.ComputeEngine => engine?.Delivered,
+            SurfaceGlassDeliveryView.ComputeMixed => IntersectDelivered(cpu?.Delivered, engine?.Delivered),
+            _ => null,
+        };
+    }
+
+    /// <summary>本卡在其算路上交付的档位项数（同档并列时「交付更差」的判据；缺表 ⇒ 0）。</summary>
+    private static int DeliveredCountOf(SurfaceGlassSpec? spec, SurfaceBackendKind kind)
+    {
+        if (spec is null) return 0;
+        var compute = kind == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
+        return spec.DeliveryOf(compute)?.Delivered.Count ?? 0;
+    }
+
+    private static IReadOnlyList<SurfaceGlassFeature>? IntersectDelivered(
+        IReadOnlyList<SurfaceGlassFeature>? left, IReadOnlyList<SurfaceGlassFeature>? right)
+    {
+        if (left is null || right is null) return null;
+        var list = new List<SurfaceGlassFeature>(left.Count);
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (ContainsFeature(right, left[i])) list.Add(left[i]);
+        }
+
+        return list;
+    }
+
+    private static bool ContainsFeature(IReadOnlyList<SurfaceGlassFeature> features, SurfaceGlassFeature feature)
+    {
+        for (var i = 0; i < features.Count; i++)
+        {
+            if (features[i] == feature) return true;
+        }
+
+        return false;
     }
 
     /// <summary>层序真值：装饰条目父链深度优先，采集期 <c>DepthHint</c> 兜底（两者一致时无差异）。</summary>

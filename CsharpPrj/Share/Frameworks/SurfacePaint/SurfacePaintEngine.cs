@@ -202,8 +202,8 @@ public static class SurfacePaintEngine
             }
 
             if (fatal || spec.Border.Strokes.Count == 0) return false;
-            // 描边取值与属性通道/边框宿主同口径：唯一的「末条可见宽度」规则（SurfaceMaterialFace.LastVisibleStroke）。
-            var stroke = SurfaceMaterialFace.LastVisibleStroke(spec.Border.Strokes);
+            // 描边取值与属性通道/边框宿主同口径：唯一规则 = BorderSpec.PrimaryStroke（Z 最大）。
+            var stroke = spec.Border.PrimaryStroke;
             if (stroke is null) return false;
 
             SurfaceBorderPainter.DrawStroke(graphics, bounds, stroke, graphics.DpiX);

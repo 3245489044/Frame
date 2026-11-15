@@ -40,8 +40,8 @@ public static class SurfaceLightReader
                 return new SurfaceLightRead(null, _lastReason);
             }
 
-            // E-17：超过存活窗口的帧不得继续冒充当前光。
-            if (SurfaceLightRegistry.IsStale(3000))
+            // E-17：超过存活窗口的帧不得继续冒充当前光（窗口值 = 泵发布 null 的同一窗口，E8）。
+            if (SurfaceLightRegistry.IsStale())
             {
                 _lastReason = "light-stale";
                 return new SurfaceLightRead(null, _lastReason);

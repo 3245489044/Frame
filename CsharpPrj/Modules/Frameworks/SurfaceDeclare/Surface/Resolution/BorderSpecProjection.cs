@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -18,20 +19,39 @@ public sealed record BorderSpecProjectionResult(BorderSpec Spec, IReadOnlyList<S
 /// </summary>
 public static class BorderSpecProjection
 {
+    /// <summary>
+    /// 归一化结果缓存（按层栈；层栈不可变 ⇒ 可安全共享）。
+    /// <para>描边取值（属性通道 / 边框宿主）每控件每次应用都会读主描边，逐次重建整个模型（含 Glows/InnerLights/Sheens）
+    /// 只为取一条 stroke 是纯浪费；缓存后同一材质的归一化只做一次。</para>
+    /// </summary>
+    private static readonly ConditionalWeakTable<IReadOnlyList<ResolvedLayer>, BorderSpecProjectionResult> Cached = new();
+
     /// <summary>材质 → 边框模型（不抛；问题由 <see cref="Inspect"/> 返回）。</summary>
     /// <param name="material">已解析材质。</param>
     public static BorderSpec From(ResolvedMaterial material) => Inspect(material).Spec;
+
+    /// <summary>材质 → 边框模型（按层栈缓存；与 <see cref="From"/> 同值，只省去重复归一化）。</summary>
+    /// <param name="material">已解析材质。</param>
+    public static BorderSpec FromCached(ResolvedMaterial material)
+    {
+        ArgumentNullException.ThrowIfNull(material);
+        return Cached.GetValue(material.Layers, InspectLayers).Spec;
+    }
 
     /// <summary>材质 → 边框模型 + 解析期问题。</summary>
     /// <param name="material">已解析材质。</param>
     public static BorderSpecProjectionResult Inspect(ResolvedMaterial material)
     {
         ArgumentNullException.ThrowIfNull(material);
+        return InspectLayers(material.Layers);
+    }
 
-        var inputs = new BorderLayerInput[material.Layers.Count];
-        for (var index = 0; index < material.Layers.Count; index++)
+    private static BorderSpecProjectionResult InspectLayers(IReadOnlyList<ResolvedLayer> layers)
+    {
+        var inputs = new BorderLayerInput[layers.Count];
+        for (var index = 0; index < layers.Count; index++)
         {
-            var layer = material.Layers[index];
+            var layer = layers[index];
             inputs[index] = new BorderLayerInput(layer.Role, layer.Primitive, layer.Z, layer.Params)
             {
                 // 同一次搬运携带全部层事实（边框归一化不读体积列，但不得在适配处悄悄丢掉它们）。
@@ -47,7 +67,7 @@ public static class BorderSpecProjection
         if (spec.Strokes.Count > 0)
         {
             var maxStrokeZ = spec.Strokes.Max(stroke => stroke.Z);
-            foreach (var layer in material.Layers)
+            foreach (var layer in layers)
             {
                 if (layer.Z <= maxStrokeZ || !IsOccluder(layer)) continue;
                 issues.Add(new SurfaceIssue(

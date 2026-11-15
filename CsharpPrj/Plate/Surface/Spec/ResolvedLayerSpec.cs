@@ -130,6 +130,9 @@ public sealed record ResolvedLayerSpec(
     /// <summary>
     /// 体积列 <c>thickness</c>（占据长度；单位 = 声明深度单位）。
     /// <c>null</c> = 未声明；<c>0</c> = 零厚度薄片（不产体积）。缺省静默回落已在本链路移除。
+    /// <para><b>单位约定</b>：本仓 1 声明深度单位 = 1 DIP（<c>appearance.ushar</c> 的中性体积坐标系与该面 DIP 厚度取同值，
+    /// 例：<c>thickness = 18</c> 即 18 DIP）。因此 <c>thickness × glass_blur_per_depth(px/dip)</c> 直接得到 DIP σ，
+    /// <c>DepthRefractionScale</c> 也按 DIP 读它。改本约定必须同时改这两处派生，禁只在一边换算。</para>
     /// </summary>
     public float? Thickness { get; init; }
 
@@ -228,7 +231,7 @@ public sealed record ResolvedLayerSpec(
         {
             case LayerPrimitive.Stroke:
             {
-                var stroke = border.TopStroke;
+                var stroke = border.PrimaryStroke;
                 if (stroke is not null)
                 {
                     colorArgb = stroke.Colors.Top;

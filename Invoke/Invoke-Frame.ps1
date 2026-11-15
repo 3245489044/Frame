@@ -78,6 +78,9 @@ param(
     [string]$TestCsv = '',
     [string]$CaseCsv = '',
     [string]$ChangedCsv = '',
+    [string]$RepoCsv = '',
+    [string]$PathSpecCsv = '',
+    [string]$PatternCsv = '',
     [ValidateSet('fast', 'full')]
     [string]$Tier = 'full',
 
@@ -181,7 +184,10 @@ $csvMap = @(
     @{ Csv = 'ProjectCsv'; Name = 'Project' },
     @{ Csv = 'TestCsv'; Name = 'Test' },
     @{ Csv = 'CaseCsv'; Name = 'Case' },
-    @{ Csv = 'ChangedCsv'; Name = 'Changed' }
+    @{ Csv = 'ChangedCsv'; Name = 'Changed' },
+    @{ Csv = 'RepoCsv'; Name = 'Repo' },
+    @{ Csv = 'PathSpecCsv'; Name = 'PathSpec' },
+    @{ Csv = 'PatternCsv'; Name = 'Pattern' }
 )
 foreach ($m in $csvMap) {
     if ($bound.ContainsKey($m.Csv)) {

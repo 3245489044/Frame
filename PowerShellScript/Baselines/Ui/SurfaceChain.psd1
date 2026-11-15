@@ -14,5 +14,9 @@
     BoardStatsSource           = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
     BoardStatsConsumer         = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
     LegacyBranchCounter        = @{ Value = 2; Origin = 'Derived'; DueWhen = '' }
+    BoardIorPlaceholder        = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
+    HardcodedIncidentSin       = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
+    ViewIncidenceSource        = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
+    EvalCardIorFromDeclaration = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
     LegacyPageFieldBranches    = @{ Value = 1; Origin = 'Derived'; DueWhen = 'composed 生效后降到 0（降级路不得先删）' }
 }

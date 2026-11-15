@@ -37,6 +37,44 @@ public static class SurfaceGlassCompositionMath
     public const float MinBevelPixels = 8f;
 
     /// <summary>
+    /// 深度因子参考厚度（DIP，= 浅档声明厚度）：<c>d = 18</c> 时因子为 1.0，旧观感逐位不变。
+    /// <para>厚度必须进入像素（E3）：折射位移与深度成正比，而不是固定像素常量。</para>
+    /// <para><b>取值依据（可复算）</b>：本常量不是独立真值，而是「<c>appearance.ushar</c> 中浅档介质层
+    /// <c>surface_layer_glass_blur.thickness = 18</c>（DIP，1 声明深度单位 = 1 DIP）」的归一化基准。
+    /// 它只决定「多厚算标准厚度」，不复制声明值参与其他计算；声明若整体改厚，必须同步本常量并重跑像素基线，
+    /// 否则 d=18 的旧观感保证失效（当前二者同值，属**有意对齐**，不是数值巧合）。</para>
+    /// </summary>
+    public const float ReferenceThicknessDip = 18f;
+
+    /// <summary>深度因子下限（防极薄介质把折射压成 0）。</summary>
+    public const float MinDepthRefractionScale = 0.25f;
+
+    /// <summary>深度因子上限（防极厚声明把采样推出背景纹理）。</summary>
+    public const float MaxDepthRefractionScale = 4f;
+
+    /// <summary>
+    /// 厚度 + 随深度模糊系数 → 模糊 σ（唯一公式）：<c>σ = d × k</c>。
+    /// <para>D3：声明里不再需要把同一反解抄第二遍；运行时以 <c>thickness</c> × <c>glass_blur_per_depth</c> 为准。</para>
+    /// <para>单位：两参数同域相乘后直接是 DIP（1 声明深度单位 = 1 DIP，见 <c>ResolvedLayerSpec.Thickness</c>），
+    /// 不得再乘 DPI 或 cm/DIP 换算。</para>
+    /// </summary>
+    /// <param name="thicknessUnits">板厚（声明深度单位，= DIP）。</param>
+    /// <param name="blurPerDepth">随深度模糊系数（σ 单位 / 深度单位，即 px/dip）。</param>
+    public static float BlurSigmaOf(float thicknessUnits, float blurPerDepth)
+        => thicknessUnits > 0f && blurPerDepth > 0f ? thicknessUnits * blurPerDepth : 0f;
+
+    /// <summary>
+    /// 厚度 → 折射位移倍率（唯一实现）：<c>clamp(d / 18, 0.25, 4)</c>；未声明厚度（≤0）⇒ 1（不改变旧行为）。
+    /// </summary>
+    /// <param name="thicknessDip">本卡声明板厚（DIP）。</param>
+    public static float DepthRefractionScale(float thicknessDip)
+    {
+        if (!(thicknessDip > 0f) || !float.IsFinite(thicknessDip)) return 1f;
+        var scale = thicknessDip / ReferenceThicknessDip;
+        return Math.Clamp(scale, MinDepthRefractionScale, MaxDepthRefractionScale);
+    }
+
+    /// <summary>
     /// 绘制项 <c>Flags</c> 的「介质已声明」位（低字节 0..2 仍是 <c>SurfaceDrawFlags</c>；位 3 留空）。
     /// <para>它是**事实位**而不是哨兵：把「无介质」与「T=0 的全挡介质」分开，禁止用 255/0 之类的值域巧合压平。</para>
     /// </summary>

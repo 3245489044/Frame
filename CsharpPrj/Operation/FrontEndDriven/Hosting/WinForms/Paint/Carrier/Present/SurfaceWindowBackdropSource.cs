@@ -137,6 +137,19 @@ internal static class SurfaceWindowBackdropSource
     }
 
     /// <summary>
+    /// 让**所有**窗口的内容版本前移（壁纸/主题切换：玻璃不得继续折射旧背景）。
+    /// <para>与 <see cref="NotifyContentChanged"/> 同一计数器、同一写入语义，仅批量作用于已登记窗口。</para>
+    /// </summary>
+    internal static void NotifyAllContentChanged()
+    {
+        foreach (var pair in States)
+        {
+            if (pair.Key.IsDisposed) continue;
+            Interlocked.Increment(ref pair.Value.ContentVersion);
+        }
+    }
+
+    /// <summary>
     /// 上一次内容层捕获距现在多少毫秒（未捕获过 ⇒ -1，不得填 0）。
     /// </summary>
     /// <param name="form">窗口根。</param>

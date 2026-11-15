@@ -63,7 +63,9 @@ public static class WinFormsPropertyProjector
         var needsForeColor = control.ForeColor.ToArgb() != contrast.ToArgb();
         var framed = control is ButtonBase or ComboBox;
         var stroke = DeclaredStroke(material);
-        if (!needsBackColor && !needsForeColor && !framed) return true;
+        // 描边是否「已落笔」与底色无关：颜色没变也必须重投影描边（E6：旧实现整体跳过）。
+        var strokeStale = stroke is { } declared && !HasStroke(control, declared);
+        if (!needsBackColor && !needsForeColor && !framed && !strokeStale) return true;
 
         if (needsBackColor) control.BackColor = baseColor;
         if (needsForeColor) control.ForeColor = contrast;
@@ -86,8 +88,17 @@ public static class WinFormsPropertyProjector
                 // 最小高度 24 DIP（不再是 32 统一），避免「系统 3D 边 + 白岛」。
                 ApplyButtonSpec(button, material, baseColor, border, contrast);
                 return;
-            case ButtonBase buttonBase when buttonBase.FlatStyle == FlatStyle.Standard:
-                buttonBase.FlatStyle = FlatStyle.Flat;
+            case ButtonBase buttonBase:
+                // 系统自绘风格（FlatStyle.System）的描边由平台画，本通道只改颜色不改风格：
+                // 强制 Flat 会把 CheckBox/RadioButton 的系统外观整体换掉（超出「只改描边色」的契约）。
+                if (buttonBase.FlatStyle == FlatStyle.System)
+                {
+                    LogUnavailable(control, material, stroke);
+                    return;
+                }
+
+                // 已 Flat 的按钮同样要更新描边色（旧实现只在 Standard 分支落笔 ⇒ 主题切换后边框不变）。
+                if (buttonBase.FlatStyle != FlatStyle.Flat) buttonBase.FlatStyle = FlatStyle.Flat;
                 buttonBase.FlatAppearance.BorderColor = border;
                 WinFormsStateChannel.Bind(buttonBase, baseColor.ToArgb(), contrast.ToArgb());
                 return;
@@ -100,9 +111,19 @@ public static class WinFormsPropertyProjector
                 LogUnavailable(control, material, stroke);
                 return;
             default:
+                // Panel/GroupBox/Label/TabPage 等无描边通道：显式记账（禁静默丢弃）。
+                LogUnavailable(control, material, stroke);
                 return;
         }
     }
+
+    /// <summary>该控件当前是否已经把声明描边落到属性面（唯一判据：载体可表达处比较已写值）。</summary>
+    private static bool HasStroke(Control control, Color stroke) => control switch
+    {
+        Button button => button.FlatAppearance.BorderColor.ToArgb() == stroke.ToArgb(),
+        ButtonBase buttonBase => buttonBase.FlatAppearance.BorderColor.ToArgb() == stroke.ToArgb(),
+        _ => false,
+    };
 
     /// <summary>
     /// 文字对齐契约（**唯一实现**）：垂直居中，水平保持控件既有声明（Top*/Bottom* 只改纵向）。
@@ -174,7 +195,7 @@ public static class WinFormsPropertyProjector
         return Math.Max(pixels, SurfaceButtonSpec.BorderSize);
     }
 
-    /// <summary>材质声明的描边色（唯一口径 = <see cref="SurfaceMaterialFace.DeclaredStroke"/>：末条可见描边；无声明 ⇒ null）。</summary>
+    /// <summary>材质声明的描边色（唯一口径 = <see cref="SurfaceMaterialFace.DeclaredStroke"/>：主描边；无声明 ⇒ null）。</summary>
     /// <param name="material">已解析材质。</param>
     public static Color? DeclaredStroke(ResolvedMaterial material)
     {

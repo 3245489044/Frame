@@ -46,7 +46,8 @@ public static class SurfaceFramePlanRequestFactory
         var material = binding.Material;
         var bounds = FaceBoundsDipOf(request.Card, material, viewport);
         var glass = GlassOf(request, capability, backdrop);
-        var layers = LayersOf(material, request.Light, out var layerIssues);
+        var layers = LayersOf(
+            material, request.Light, request.Facts?.Glass.Spec.Optics.BlurPerDepth, out var layerIssues);
         var radius = material is null
             ? 0f
             : ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius;
@@ -82,7 +83,7 @@ public static class SurfaceFramePlanRequestFactory
         ArgumentNullException.ThrowIfNull(material);
         ArgumentNullException.ThrowIfNull(capability);
 
-        var layers = LayersOf(material, null, out var layerIssues);
+        var layers = LayersOf(material, null, null, out var layerIssues);
         var radius = ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius;
         var face = new SurfaceFacePlanInput(
             material.Slot, material.MaterialId, SurfaceDipRect.Empty, SurfaceDipRect.Empty,
@@ -151,7 +152,8 @@ public static class SurfaceFramePlanRequestFactory
 
     /// <summary>材质层 → 强类型层事实（解析结果复用缓存；未知图元记为层问题，禁静默丢）。</summary>
     private static IReadOnlyList<SurfaceLayerPlanInput> LayersOf(
-        ResolvedMaterial? material, SurfaceLightState? light, out IReadOnlyList<string> issues)
+        ResolvedMaterial? material, SurfaceLightState? light, float? blurPerDepth,
+        out IReadOnlyList<string> issues)
     {
         if (material is null)
         {
@@ -165,6 +167,13 @@ public static class SurfaceFramePlanRequestFactory
         for (var i = 0; i < specs.Count; i++)
         {
             var spec = specs[i];
+            if (spec.Kind == LayerPrimitive.Stroke && !spec.HasColor && spec.Width <= 0f)
+            {
+                // 多描边材质里被抑制的非主描边层：不进计划（声明已在 ResolvedLayerSpecProjection 记账）。
+                (layerIssues ??= new List<string>()).Add(spec.Role + ":border-multi-stroke-emulated");
+                continue;
+            }
+
             if (!TryOpOf(spec.Kind, out var op))
             {
                 (layerIssues ??= new List<string>()).Add(spec.Role + ":" + spec.Primitive);
@@ -175,7 +184,7 @@ public static class SurfaceFramePlanRequestFactory
                 op,
                 spec.Role + "#" + i,
                 spec.Z,
-                ParamsOf(spec, light),
+                ParamsOf(spec, light, blurPerDepth),
                 1f));
         }
 
@@ -220,12 +229,13 @@ public static class SurfaceFramePlanRequestFactory
     /// <summary>层参数投影（缺值 ⇒ null，不补默认；执行器据此不再猜）。</summary>
     /// <param name="spec">已解析层事实。</param>
     /// <param name="light">本卡光态（specular 的受光角来源；null ⇒ 用声明角）。</param>
-    private static SurfaceDrawParams ParamsOf(ResolvedLayerSpec spec, SurfaceLightState? light)
+    /// <param name="blurPerDepth">随深度模糊系数（仅 backdrop 层；null ⇒ 用层声明兜底）。</param>
+    private static SurfaceDrawParams ParamsOf(ResolvedLayerSpec spec, SurfaceLightState? light, float? blurPerDepth)
         => new(
             ColorArgb: spec.HasColor ? spec.ColorArgb : null,
             WidthDip: spec.Width > 0f ? spec.Width : null,
             RadiusDip: spec.RadiusDeclared > 0f ? spec.RadiusDeclared : null,
-            BlurSigmaDip: spec.Blur > 0f ? spec.Blur : null,
+            BlurSigmaDip: BlurSigmaDipsOf(spec, blurPerDepth),
             OffsetXDip: spec.OffsetX != 0f ? spec.OffsetX : null,
             OffsetYDip: spec.OffsetY != 0f ? spec.OffsetY : null,
             SpreadDip: spec.Spread != 0f ? spec.Spread : null,
@@ -239,6 +249,22 @@ public static class SurfaceFramePlanRequestFactory
             Mode: spec.Mode,
             AssetKey: spec.Asset.Length > 0 ? spec.Asset : null,
             Sides: spec.Sides);
+
+    /// <summary>
+    /// backdrop 层模糊 σ：厚度 × <c>glass_blur_per_depth</c> 为运行时真值；无厚度/无系数才用层声明值
+    /// （HTML 无几何计划 / 纯 GDI 预览没有令牌，此时层声明是唯一可用输入）。
+    /// </summary>
+    private static float? BlurSigmaDipsOf(ResolvedLayerSpec spec, float? blurPerDepth)
+    {
+        if (spec.Kind == LayerPrimitive.Backdrop
+            && spec.Thickness is { } thickness && thickness > 0f
+            && blurPerDepth is { } perDepth && perDepth > 0f)
+        {
+            return SurfaceGlassCompositionMath.BlurSigmaOf(thickness, perDepth);
+        }
+
+        return spec.Blur > 0f ? spec.Blur : null;
+    }
 
     private static IReadOnlyList<SurfaceGradientStop>? GradientOf(ResolvedLayerSpec spec)
     {

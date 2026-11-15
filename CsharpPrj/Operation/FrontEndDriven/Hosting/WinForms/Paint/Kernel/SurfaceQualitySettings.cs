@@ -32,6 +32,9 @@ internal static class SurfaceQualitySettings
     /// <summary>鼠标光源开关（与 ambient/radial/edge 同一处持久化；未记录 ⇒ 开启）。</summary>
     internal const string KeyPointer = "pointer";
 
+    /// <summary>壁纸选择（id / auto / off；未设置 ⇒ 走 Profile 声明值）。</summary>
+    internal const string KeyWallpaper = "wallpaper";
+
     /// <summary>已持久化的覆盖项（null = 未设置，走声明缺省）。档位不在此列：它是切档请求，不是装配覆盖。</summary>
     internal sealed record Values(
         bool? EngineEnabled,
@@ -40,9 +43,10 @@ internal static class SurfaceQualitySettings
         bool? AmbientEnabled,
         float? RadialAlpha,
         float? EdgeWidth,
-        bool? PointerEnabled)
+        bool? PointerEnabled,
+        string? WallpaperId)
     {
-        internal static readonly Values Empty = new(null, null, null, null, null, null, null);
+        internal static readonly Values Empty = new(null, null, null, null, null, null, null, null);
     }
 
     /// <summary>
@@ -148,7 +152,8 @@ internal static class SurfaceQualitySettings
             AmbientEnabled: ParseBool(Get(KeyAmbient)),
             RadialAlpha: ParseFloat(Get(KeyRadial)),
             EdgeWidth: ParseFloat(Get(KeyEdge)),
-            PointerEnabled: ParseBool(Get(KeyPointer)));
+            PointerEnabled: ParseBool(Get(KeyPointer)),
+            WallpaperId: Get(KeyWallpaper));
     }
 
     /// <summary>按覆盖项改写令牌表（只覆盖已设置的项；其余保持声明值）。</summary>
@@ -171,7 +176,22 @@ internal static class SurfaceQualitySettings
             map["ambient_radial_alpha"] = radial.ToString("R", CultureInfo.InvariantCulture);
         if (values.EdgeWidth is { } edge)
             map["ambient_edge_width"] = edge.ToString("R", CultureInfo.InvariantCulture);
+        if (values.WallpaperId is { } wallpaper) map["page_wallpaper"] = wallpaper;
         return map;
+    }
+
+    /// <summary>读取用户壁纸选择（原样 Trim；未记录 ⇒ null；<c>off</c> 表示显式关闭）。</summary>
+    internal static string? ReadWallpaper()
+        => TryReadParam(KeyWallpaper, out var value) ? value.Trim() : null;
+
+    /// <summary>写用户壁纸选择（null/空 ⇒ 删除该键，回到 Profile 声明值）并立即落盘。</summary>
+    /// <param name="id">壁纸 id / auto / off / null。</param>
+    internal static void WriteWallpaper(string? id)
+    {
+        var store = AppServiceProvider.Resolve<IUiLayoutStateStore>();
+        if (store is null) return;
+        store.SetSurfaceValue(KeyWallpaper, string.IsNullOrWhiteSpace(id) ? null : id!.Trim());
+        store.Flush();
     }
 
     private static bool? ParseBool(string? text)

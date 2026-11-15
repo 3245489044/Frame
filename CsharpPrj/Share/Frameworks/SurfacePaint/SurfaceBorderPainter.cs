@@ -37,6 +37,19 @@ public static class SurfaceBorderPainter
         // 整体平移 -0.5 像素，让外沿落在像素中心之间：四边各覆盖整列/行，宽度*设备倍率精确兑现。
         var outer = SurfaceGeometry.HalfPixelAlign(bounds);
         var ring = BorderGeometry.Ring(outer.Left, outer.Top, outer.Right, outer.Bottom, widths, radii);
+        if (!ring.HasInner)
+        {
+            // E7：内沿退化（宽/高被描边吃满）时旧实现只剩外路径 ⇒ 整块被填成描边色。
+            // 显式收敛到「半尺寸 - 0.5px」，保证仍是一条环；仍退化 ⇒ 不画（不伪造实心色条）。
+            var limit = Math.Max(0f, Math.Min(outer.Width, outer.Height) / 2f - 0.5f);
+            if (limit <= 0f) return;
+            widths = new BorderEdgeSet(
+                Math.Min(widths.Left, limit), Math.Min(widths.Top, limit),
+                Math.Min(widths.Right, limit), Math.Min(widths.Bottom, limit));
+            radii = BorderGeometry.Clamp(radii, outer.Width, outer.Height);
+            ring = BorderGeometry.Ring(outer.Left, outer.Top, outer.Right, outer.Bottom, widths, radii);
+            if (!ring.HasInner) return;
+        }
 
         using var outerPath = SurfaceGeometry.Path(outer, radii);
         using var ringPath = new GraphicsPath(FillMode.Alternate);

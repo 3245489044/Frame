@@ -263,7 +263,7 @@ public static class SurfaceGlassOpticalRules
     /// <summary>折射率（无量纲，≥1）。</summary>
     public const string TokenIor = "glass_ior";
 
-    /// <summary>背景核宽随深度增长系数（px/DIP）。</summary>
+    /// <summary>背景核宽随深度增长系数（px/dip）。</summary>
     public const string TokenBlurPerDepth = "glass_blur_per_depth";
 
     /// <summary>单条光学令牌的值域契约。</summary>
@@ -298,7 +298,8 @@ public static class SurfaceGlassOpticalRules
             Degrade: "越界夹到 [1,3]；1 ⇒ 无折射位移"),
         new Rule(
             TokenBlurPerDepth, "px/dip", 0f, 4f,
-            Consumer: "SurfaceFrameComposer（SurfaceEvalParameters.BlurPerDepth）",
+            Consumer: "SurfaceFrameComposer（SurfaceEvalParameters.BlurPerDepth）"
+                      + " + SurfaceFramePlanRequestFactory.BlurSigmaDipsOf（σ = thickness × k，1 深度单位 = 1 DIP）",
             Degrade: "越界夹到 [0,4]；0 ⇒ 背景不分深度模糊"),
     };
 

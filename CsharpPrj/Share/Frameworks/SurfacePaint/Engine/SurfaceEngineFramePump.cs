@@ -1025,6 +1025,8 @@ public static class SurfaceEngineFramePump
             var refract = glassSpec.RefractStrength;
             if (glassSpec.Optics.Ior is { } ior)
                 refract *= SurfaceGlassCompositionMath.IorDeviationRatio(ior);
+            // 厚度 → 折射位移（E3）：d=18 时因子 1.0（旧观感不变），薄/厚介质才产生可测差异。
+            refract *= SurfaceGlassCompositionMath.DepthRefractionScale(thicknessDip);
 
             items.Add(new SurfaceDrawItem(
                 bounds.X, bounds.Y, bounds.Width, bounds.Height,

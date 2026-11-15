@@ -572,11 +572,20 @@ public static class SurfaceLightRegistry
     /// <summary>最近一次实际发布的单调时钟（ms）；E-17 陈旧判定用。</summary>
     public static long PublishedTick => Interlocked.Read(ref _publishedTick);
 
+    /// <summary>
+    /// 光帧存活窗口（ms）：**读者与泵共用的唯一值**（E8）。
+    /// <para>旧实现读者写死 3000、泵连续 5 拍（5s）才发布 null，3–5s 区间载体已按「无光」回退而光又恢复 ⇒ 高光/锚点来回跳。</para>
+    /// </summary>
+    public const int StaleTtlMs = 3000;
+
     /// <summary>帧是否已陈旧（超过 <paramref name="ttlMs"/> 未发布）。</summary>
     /// <param name="ttlMs">存活时间（ms）。</param>
     public static bool IsStale(int ttlMs)
         => _current is not null
            && Environment.TickCount64 - Interlocked.Read(ref _publishedTick) > ttlMs;
+
+    /// <summary>帧是否已陈旧（统一窗口 = <see cref="StaleTtlMs"/>）。</summary>
+    public static bool IsStale() => IsStale(StaleTtlMs);
 
     /// <summary>
     /// 帧变更通知（低频生产者线程同步触发；消费方异常不得阻断发布）。

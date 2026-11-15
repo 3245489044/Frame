@@ -17,6 +17,11 @@ namespace Share.SurfaceVolume.Model;
 /// 材质厚度/边缘的真值由唯一解析厚度场提供（实现侧会把它夹到 ≥1 DIP 以保证板上区间非退化）。
 /// </param>
 /// <param name="FaceId">本帧卡的稠密面号（同代唯一；层序并列时的末位裁决）。</param>
+/// <param name="Ior">
+/// 声明面给出的折射率（<c>glass_ior</c>；未声明 = <c>null</c>，与「声明为 1.0」是两个事实）。
+/// <b>不是板写参数</b>：板只承载介质身份与层序；该字段供求值侧构造板卡片时原样搬运，
+/// 禁在行内写 <c>1f</c> 占位（占位会让「未声明」在链路上静默变成空气）。
+/// </param>
 public readonly record struct SurfaceFieldCard(
     string CardKey,
     string VoxelNode,
@@ -26,7 +31,8 @@ public readonly record struct SurfaceFieldCard(
     float MaxYDip,
     float NearDepthDip,
     float ThicknessDip,
-    int FaceId);
+    int FaceId,
+    float? Ior);
 
 /// <summary>
 /// 一次写板的统计（板侧事实；失败时为 <see cref="None"/>，禁把失败伪装成 0 格成功）。

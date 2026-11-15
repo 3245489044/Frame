@@ -27,6 +27,9 @@ public readonly record struct SurfaceQualityOverrides(
     float? EdgeWidth,
     bool? PointerEnabled)
 {
+    /// <summary>用户选择的壁纸 id（null ⇒ 未设置，走 Profile 声明值；<c>off</c> ⇒ 显式关闭）。</summary>
+    public string? WallpaperId { get; init; }
+
     /// <summary>无覆盖（全部走声明缺省）。</summary>
     public static readonly SurfaceQualityOverrides Empty = new(null, null, null, null, null, null, null);
 
@@ -41,6 +44,7 @@ public readonly record struct SurfaceQualityOverrides(
             map["ambient_radial_alpha"] = radial.ToString("R", CultureInfo.InvariantCulture);
         if (EdgeWidth is { } edge)
             map["ambient_edge_width"] = edge.ToString("R", CultureInfo.InvariantCulture);
+        if (WallpaperId is { } wallpaper) map["page_wallpaper"] = wallpaper;
         return map;
     }
 }
@@ -64,4 +68,14 @@ public interface ISurfacePreferenceStore
     /// <param name="profile">生效档名。</param>
     /// <param name="fingerprint">选择当时的表面声明指纹（诊断关联）。</param>
     void CommitSelection(string profile, string fingerprint);
+
+    /// <summary>
+    /// 用户选择的壁纸 id（<c>surface.values.wallpaper</c>）：null ⇒ 未设置（走 Profile 声明值）；
+    /// <c>off/none/-/0</c> ⇒ 显式关闭；<c>auto</c> ⇒ 按主题提示选图。
+    /// </summary>
+    string? WallpaperId();
+
+    /// <summary>提交壁纸选择（null/空 ⇒ 清除用户值，回到 Profile 声明值；不触发重装配）。</summary>
+    /// <param name="id">壁纸 id / auto / off / null。</param>
+    void CommitWallpaper(string? id);
 }

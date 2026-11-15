@@ -48,6 +48,10 @@ public static class SurfaceAmbientScene
     private static float _noiseAlpha;
     private static long _stateFrameToken = long.MinValue;
     private static readonly HashSet<string> _fallbackLogged = new(StringComparer.Ordinal);
+
+    /// <summary>壁纸颗粒瓦片（与卡片 chrome 的纹理共用生成器，但各持一份 alpha）。</summary>
+    private static Bitmap? _grain;
+    private static float _grainAlpha;
     private static SurfaceLightState? _state;
     private static Size _stateClient;
     private static Point _stateOrigin;
@@ -80,6 +84,9 @@ public static class SurfaceAmbientScene
             _noise?.Dispose();
             _noise = null;
             _noiseAlpha = 0;
+            _grain?.Dispose();
+            _grain = null;
+            _grainAlpha = 0;
         }
 
         var hosts = new List<string>(Chromes.Keys);
@@ -108,7 +115,7 @@ public static class SurfaceAmbientScene
         if (!Enabled) return;
 
         // 正常路径：页面场也由 Engine 产生（同一虚拟矩阵光）；失败才走下面 CPU 降级。
-        if (SurfaceEngineFramePump.Enabled && enginePort is not null)
+        if (_params.Wallpaper is null && SurfaceEngineFramePump.Enabled && enginePort is not null)
         {
             // 快照上下文 ⇒ 用窗口级唯一光态；无上下文才自行采样（兼容旧宿主/测试）。
             var light = context is null ? ResolveState(viewport, hostId) : context.Light;
@@ -201,12 +208,18 @@ public static class SurfaceAmbientScene
         var size = new Size(viewport.HostWidth, viewport.HostHeight);
         if (size.Width <= 0 || size.Height <= 0) return null;
 
-        // 快照上下文 ⇒ 窗口级唯一光态（不再逐卡采样）；无上下文才采样（兼容旧宿主/测试）。
-        var state = context is null ? ResolveState(viewport, hostId) : context.Light;
+        // 壁纸模式与光框架解耦：缓存键不含 1Hz 光签名，本分支也不采样光态；玻璃/背板仍走原光链。
+        var wallpaper = _params.Wallpaper;
+        var state = wallpaper is null
+            ? (context is null ? ResolveState(viewport, hostId) : context.Light)
+            : null;
         // 装饰层是“静态艺术底”，不跟随 1Hz 光签名抖动：只取量化后的方向/相位（分钟级才换）。
         var generation = context?.Generation ?? 0;
-        var token = string.Create(CultureInfo.InvariantCulture,
-            $"{size.Width}x{size.Height}|{dpi:F0}|{_params.Token}|{LightToken(state)}|g{generation}");
+        var token = wallpaper is null
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"{size.Width}x{size.Height}|{dpi:F0}|{_params.Token}|{LightToken(state)}|g{generation}")
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{size.Width}x{size.Height}|{dpi:F0}|wp:{wallpaper.Identity}|{_params.Token}");
 
         lock (Gate)
         {
@@ -218,15 +231,39 @@ public static class SurfaceAmbientScene
             var begin = SkinRenderProfile.Begin();
             // 页面场是全不透明像素：PArgb 让宿主贴图走 SourceCopy 快路径（与目标位图同格式，免逐像素转换）。
             var image = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            var wallpaperPainted = false;
             using (var graphics = Graphics.FromImage(image))
             {
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                PaintScene(graphics, size.Width, size.Height, dpi / 96f, state);
+                if (wallpaper is null)
+                {
+                    PaintScene(graphics, size.Width, size.Height, dpi / 96f, state);
+                }
+                else
+                {
+                    wallpaperPainted = PaintWallpaper(graphics, size.Width, size.Height, dpi / 96f, viewport, wallpaper);
+                    if (!wallpaperPainted)
+                    {
+                        // 解码失败 ⇒ 可见回退：同一张位图继续走程序化渐变（不交空白页）。
+                        if (_params.GradientFrom is not null && _params.GradientTo is not null)
+                        {
+                            PaintScene(graphics, size.Width, size.Height, dpi / 96f, null);
+                        }
+                        else
+                        {
+                            graphics.Clear(Color.FromArgb(255, 24, 28, 34));
+                        }
+                    }
+                }
             }
 
             // 丝带必须走**像素阶段**：它要读到「刚刚被 GDI+ 画出来的」底色像素，而不是解析模型。
             // 原因见 PaintRibbons 注释；另外 LockBits 要求位图上没有存活的 Graphics，故放在 using 之后。
-            PaintRibbons(image, size.Width, size.Height, dpi / 96f, state);
+            // 壁纸模式不叠丝带：壁纸本身就是背板内容，再叠装饰会把「真实图片」变成合成图。
+            if (wallpaper is null || !wallpaperPainted)
+            {
+                PaintRibbons(image, size.Width, size.Height, dpi / 96f, state);
+            }
 
             SkinRenderProfile.RecordLayer("decor:scene", begin);
             SceneBuildCount++;
@@ -368,6 +405,164 @@ public static class SurfaceAmbientScene
     /// (2) 一块纯色内部的底色还在变（径向光最陡 0.035 L*/px，34px 带宽即 1.2 L*）。
     /// 实测旧块状实现大面板 max|ΔL*|=0.37（≈结构层差的 1.8 倍），这正是“丝带压过层差”的像素证据。</para>
     /// </summary>
+    /// <summary>
+    /// 图片壁纸页场（**静态艺术底**）：只读壁纸像素 + dim/暗角/颗粒，不采样光态（光框架零耦合）。
+    /// <para>世界坐标口径：<see cref="SurfaceWallpaperRuntime.WorldBounds"/>（屏幕 DIP）非空时多窗口共享同一张图的不同切片；
+    /// 为空时退回「本窗口 cover」（单窗口正确）。</para>
+    /// <para>返回 false = 解码失败（调用方回退程序化渐变）；不抛、不写半张图。</para>
+    /// </summary>
+    private static bool PaintWallpaper(
+        Graphics graphics, int width, int height, float scale, SurfaceViewport viewport, SurfaceWallpaperSpec spec)
+    {
+        if (!SurfaceWallpaperDecoder.TryGet(spec, _params.WallpaperBlur, scale, out var image, out var average))
+        {
+            return false;
+        }
+
+        if (_params.WallpaperParallax > 0f)
+        {
+            // 视差需要指针位移，而页场是静态底：本层不实现（P2）。显式记账，不静默当 0。
+            SurfaceAmbientLog.RecordWallpaper(
+                "parallax-unimplemented", spec.Id,
+                _params.WallpaperParallax.ToString("F3", CultureInfo.InvariantCulture));
+        }
+
+        var previousInterpolation = graphics.InterpolationMode;
+        var previousOffset = graphics.PixelOffsetMode;
+        var previousCompositing = graphics.CompositingMode;
+        try
+        {
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            graphics.CompositingMode = CompositingMode.SourceOver;
+
+            var hostX = (float)viewport.HostOriginXDip;
+            var hostY = (float)viewport.HostOriginYDip;
+            var hostW = Math.Max(1f, (float)viewport.HostWidthDip);
+            var hostH = Math.Max(1f, (float)viewport.HostHeightDip);
+
+            switch (_params.WallpaperFit)
+            {
+                case SurfaceWallpaperFit.Stretch:
+                    graphics.DrawImage(image, new RectangleF(0f, 0f, width, height));
+                    break;
+                case SurfaceWallpaperFit.Contain:
+                case SurfaceWallpaperFit.Center:
+                    graphics.Clear(average);
+                    DrawWallpaperContained(
+                        graphics, image, width, height, scale,
+                        _params.WallpaperFit == SurfaceWallpaperFit.Contain);
+                    break;
+                case SurfaceWallpaperFit.Tile:
+                    DrawWallpaperTiled(graphics, image, width, height, scale);
+                    break;
+                default:
+                    DrawWallpaperCover(graphics, image, width, height, scale, hostX, hostY, hostW, hostH);
+                    break;
+            }
+
+            PaintWallpaperOverlays(graphics, width, height, average);
+            return true;
+        }
+        finally
+        {
+            graphics.InterpolationMode = previousInterpolation;
+            graphics.PixelOffsetMode = previousOffset;
+            graphics.CompositingMode = previousCompositing;
+        }
+    }
+
+    /// <summary>cover：世界矩形内等比放大并居中，再换算到本窗口场景像素（多窗口天然连续）。</summary>
+    private static void DrawWallpaperCover(
+        Graphics graphics, Bitmap image, int width, int height, float scale,
+        float hostX, float hostY, float hostW, float hostH)
+    {
+        var bounds = SurfaceWallpaperRuntime.WorldBounds;
+        var worldX = bounds?.X ?? hostX;
+        var worldY = bounds?.Y ?? hostY;
+        var worldW = Math.Max(1f, bounds?.Width ?? hostW);
+        var worldH = Math.Max(1f, bounds?.Height ?? hostH);
+
+        var cover = Math.Max(worldW / image.Width, worldH / image.Height);
+        var drawW = image.Width * cover;
+        var drawH = image.Height * cover;
+        var left = worldX - (drawW - worldW) * 0.5f;
+        var top = worldY - (drawH - worldH) * 0.5f;
+        graphics.DrawImage(
+            image,
+            new RectangleF((left - hostX) * scale, (top - hostY) * scale, drawW * scale, drawH * scale));
+    }
+
+    /// <summary>contain = 缩放到完整可见；center = 原始像素按宿主 DPI 居中（超出裁掉）。</summary>
+    private static void DrawWallpaperContained(
+        Graphics graphics, Bitmap image, int width, int height, float scale, bool contain)
+    {
+        var factor = contain
+            ? Math.Min(width / (float)image.Width, height / (float)image.Height)
+            : scale;
+        var drawW = image.Width * factor;
+        var drawH = image.Height * factor;
+        graphics.DrawImage(
+            image,
+            new RectangleF((width - drawW) * 0.5f, (height - drawH) * 0.5f, drawW, drawH));
+    }
+
+    /// <summary>tile：按宿主 DPI 缩放后平铺整窗。</summary>
+    private static void DrawWallpaperTiled(Graphics graphics, Bitmap image, int width, int height, float scale)
+    {
+        using var brush = new TextureBrush(image, WrapMode.Tile);
+        brush.ResetTransform();
+        brush.ScaleTransform(scale, scale);
+        graphics.FillRectangle(brush, 0, 0, width, height);
+    }
+
+    /// <summary>
+    /// 壁纸叠层：dim（浅图提亮/深图压暗）+ 暗角 + 颗粒。
+    /// <para>方向由图片平均亮度决定（浅图用白 α、深图用黑 α），不读主题分支——同一张图在两档下的观感一致。</para>
+    /// </summary>
+    private static void PaintWallpaperOverlays(Graphics graphics, int width, int height, Color average)
+    {
+        var dim = Math.Clamp(_params.WallpaperDim, 0f, 0.6f);
+        if (dim > 0f)
+        {
+            var bright = average.GetBrightness() >= 0.55f;
+            var alpha = Math.Clamp((int)Math.Round(255f * dim * (bright ? 0.55f : 1f)), 0, 255);
+            if (alpha > 0)
+            {
+                using var dimBrush = new SolidBrush(Color.FromArgb(alpha, bright ? Color.White : Color.Black));
+                graphics.FillRectangle(dimBrush, 0, 0, width, height);
+            }
+
+            var spread = Math.Max(1f, Math.Max(width, height) * 0.75f);
+            using var path = new GraphicsPath();
+            path.AddEllipse(width / 2f - spread, height / 2f - spread, spread * 2f, spread * 2f);
+            if (path.PointCount > 0)
+            {
+                var surround = new Color[path.PointCount];
+                var edge = Color.FromArgb(Math.Clamp((int)Math.Round(255f * dim * 0.45f), 0, 255), Color.Black);
+                for (var i = 0; i < surround.Length; i++) surround[i] = edge;
+                using var vignette = new PathGradientBrush(path)
+                {
+                    CenterColor = Color.FromArgb(0, Color.Black),
+                    SurroundColors = surround,
+                    CenterPoint = new PointF(width / 2f, height / 2f),
+                };
+                graphics.FillRectangle(vignette, 0, 0, width, height);
+            }
+        }
+
+        var grainAlpha = SurfaceAmbientLayoutMath.TextureAlpha(_params.TextureAlpha);
+        if (grainAlpha <= 0) return;
+        if (_grain is null || Math.Abs(_grainAlpha - grainAlpha) > 0.5f)
+        {
+            _grain?.Dispose();
+            _grain = SurfaceRaster.NoiseTile(grainAlpha);
+            _grainAlpha = grainAlpha;
+        }
+
+        using var grain = new TextureBrush(_grain, WrapMode.Tile);
+        graphics.FillRectangle(grain, 0, 0, width, height);
+    }
     private static void PaintRibbons(Bitmap scene, int width, int height, float scale, SurfaceLightState? light)
     {
         if (_params.RibbonAlpha <= 0f || _params.RibbonSpan <= 0f) return;
@@ -837,12 +1032,42 @@ public sealed class SurfaceAmbientTokens
     public float EdgeHueSpan { get; private init; }
     public float WideEdgeWidth { get; private init; }
     internal float TextureAlpha { get; private init; }
+
+    /// <summary>壁纸 id（令牌 <c>page_wallpaper</c>；空 ⇒ 不启用，保持程序化渐变）。</summary>
+    internal string WallpaperId { get; private init; } = string.Empty;
+
+    /// <summary>壁纸铺放方式（令牌 <c>page_wallpaper_fit</c>）。</summary>
+    internal SurfaceWallpaperFit WallpaperFit { get; private init; }
+
+    /// <summary>压暗/提亮强度（令牌 <c>page_wallpaper_dim</c>；0..0.60）。</summary>
+    internal float WallpaperDim { get; private init; }
+
+    /// <summary>预处理模糊 DIP（令牌 <c>page_wallpaper_blur</c>；不是玻璃模糊）。</summary>
+    internal float WallpaperBlur { get; private init; }
+
+    /// <summary>指针视差幅度（令牌 <c>page_wallpaper_parallax</c>；P0 未实现，>0 时显式记账）。</summary>
+    internal float WallpaperParallax { get; private init; }
+
+    /// <summary>已解析的壁纸目录项（装配期回填；null ⇒ 未启用/目录缺项）。</summary>
+    internal SurfaceWallpaperSpec? Wallpaper { get; set; }
     public string Token { get; private init; } = "decor-off";
 
+    /// <summary>令牌 → 铺放方式（未知词 ⇒ cover，不抛）。</summary>
+    private static SurfaceWallpaperFit ParseWallpaperFit(string? text)
+        => text?.Trim().ToLowerInvariant() switch
+        {
+            "contain" => SurfaceWallpaperFit.Contain,
+            "stretch" => SurfaceWallpaperFit.Stretch,
+            "center" => SurfaceWallpaperFit.Center,
+            "tile" => SurfaceWallpaperFit.Tile,
+            _ => SurfaceWallpaperFit.Cover,
+        };
     /// <summary>档位显式开关（<c>ambient_enabled</c>）：0 = 该档关闭装饰层，即使配色齐全也不画。</summary>
     internal bool Enabled { get; private init; } = true;
 
-    public bool HasScene => Enabled && GradientFrom is not null && GradientTo is not null && Gutter > 0 && CornerRadius > 0;
+    public bool HasScene => Enabled
+        && (Wallpaper is not null
+            || (GradientFrom is not null && GradientTo is not null && Gutter > 0 && CornerRadius > 0));
 
     /// <summary>令牌表 → 参数（令牌缺失用缺省值；颜色缺失即关闭）。</summary>
     public static SurfaceAmbientTokens FromTokens(IReadOnlyDictionary<string, string>? tokens)
@@ -891,6 +1116,13 @@ public sealed class SurfaceAmbientTokens
         var edgeHueSpan = Number("ambient_edge_span", 11f);
         var wideEdgeWidth = Number("ambient_wide_edge_width", 28f);
         var textureAlpha = Number("ambient_texture_alpha", 0.06f);
+        // 壁纸：id 为空 ⇒ 不启用（零回归）；fit/dim/blur/parallax 只在这里读一次，字段与缓存键同源。
+        var wallpaperId = tokens.TryGetValue("page_wallpaper", out var wallpaperText) ? wallpaperText.Trim() : string.Empty;
+        var wallpaperFit = ParseWallpaperFit(
+            tokens.TryGetValue("page_wallpaper_fit", out var fitText) ? fitText : null);
+        var wallpaperDim = Math.Clamp(Number("page_wallpaper_dim", 0f), 0f, 0.6f);
+        var wallpaperBlur = Math.Clamp(Number("page_wallpaper_blur", 0f), 0f, 64f);
+        var wallpaperParallax = Math.Clamp(Number("page_wallpaper_parallax", 0f), 0f, 0.05f);
 
         return new SurfaceAmbientTokens
         {
@@ -916,6 +1148,11 @@ public sealed class SurfaceAmbientTokens
             EdgeHueSpan = edgeHueSpan,
             WideEdgeWidth = wideEdgeWidth,
             TextureAlpha = textureAlpha,
+            WallpaperId = wallpaperId,
+            WallpaperFit = wallpaperFit,
+            WallpaperDim = wallpaperDim,
+            WallpaperBlur = wallpaperBlur,
+            WallpaperParallax = wallpaperParallax,
             Token = string.Create(CultureInfo.InvariantCulture,
                 $"{(gradientFrom is { } f ? f.ToArgb().ToString("X8", CultureInfo.InvariantCulture) : "-")}/" +
                 $"{(gradientTo is { } t ? t.ToArgb().ToString("X8", CultureInfo.InvariantCulture) : "-")}/" +
@@ -927,7 +1164,8 @@ public sealed class SurfaceAmbientTokens
                 $"{glowRadius:F1}/{glowAlpha:F2}/" +
                 $"{radialAlpha:F2}/{radialRadius:F1}/" +
                 $"{edgeWidth:F1}/{edgeHueSpan:F0}/" +
-                $"{wideEdgeWidth:F1}/{textureAlpha:F2}"),
+                $"{wideEdgeWidth:F1}/{textureAlpha:F2}/" +
+                $"{wallpaperId}/{wallpaperFit}/{wallpaperDim:F2}/{wallpaperBlur:F1}/{wallpaperParallax:F2}"),
         };
     }
 }

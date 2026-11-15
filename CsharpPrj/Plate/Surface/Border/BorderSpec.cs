@@ -100,8 +100,13 @@ public sealed record BorderSpec(
     public bool IsEmpty =>
         Strokes.Count == 0 && Glows.Count == 0 && InnerLights.Count == 0 && Sheens.Count == 0;
 
-    /// <summary>最上层描边（按 Z 取最大；两载体投影器与遮挡判定唯一读取点）。</summary>
-    public BorderStroke? TopStroke
+    /// <summary>
+    /// 「实际画哪条描边」的**唯一选择规则**：Z 最大（同 Z 取后出现者）。
+    /// <para>引擎 stroke 层、属性通道（<c>SurfaceMaterialFace.DeclaredStroke</c>）、
+    /// CSS 投影、GDI+ 绘制必须全部经此入口，禁各自按「末条可见」再判一次——两套规则会让
+    /// 同一材质在 HTML 与 WinForms 上画出不同边框。</para>
+    /// </summary>
+    public BorderStroke? PrimaryStroke
     {
         get
         {
@@ -114,6 +119,12 @@ public sealed record BorderSpec(
             return best;
         }
     }
+
+    /// <summary>
+    /// 最上层描边（历史名；语义 = <see cref="PrimaryStroke"/>，不另立规则）。
+    /// <para>[dep] 保留一个版本周期供既有调用点迁移；新代码只写 <see cref="PrimaryStroke"/>。</para>
+    /// </summary>
+    public BorderStroke? TopStroke => PrimaryStroke;
 
     /// <summary>
     /// 把材质层归一化为边框模型。非法宽度/颜色会产出 <see cref="BorderIssue"/> 并跳过该元素，

@@ -36,16 +36,16 @@ namespace FrontEndDriven.Utils
         /// <summary>
         /// 结构写入（<c>Controls.Add</c> / <c>TabPages.Add</c>）的封送放弃上界（毫秒）。
         /// <para>可复算：<c>CeilToSecond(2 × MaxLegitUiStallMs + 2 × CaptureMarshalTimeoutMs)</c>
-        /// = CeilToSecond(2×8340 + 2×500) = <b>18000</b>（8141/8340 见 <see cref="MaxLegitUiStallMs"/>）。</para>
+        /// = CeilToSecond(2×8340 + 2×2000) = <b>21000</b>（8141/8340 见 <see cref="MaxLegitUiStallMs"/>）。</para>
         /// <para>① 8340ms = 2026-11-11 启动日志 <c>UiStallProbe_stall</c> 8 次样本的单次峰值
         /// （370/1041/1675/2969/3661/3950/8141/8340）；② 队列窗口取 2 段：同步封送在最大阻塞期间入队，
         /// 须等当前段结束，最坏合法情形是「到达时一段最大阻塞在跑 + 队首还有一段」；
-        /// ③ 执行段取 2×500ms：<c>SurfaceRefreshHost.CaptureMarshalTimeoutMs</c> 是既有「UI 线程遍历整窗控件树」的上界，
+        /// ③ 执行段取 2×2000ms：<c>SurfaceRefreshHost.CaptureMarshalTimeoutMs</c> 是既有「UI 线程遍历整窗控件树」的上界，
         /// 结构写入 = 挂载 + 布局 + 失效，量纲同族且多一步布局。</para>
         /// <para>为什么不复用写回 10s：放弃结构写入 ≠ 没执行（BeginInvoke 已入队，委托可能稍后执行并挂载），
         /// 调用方拿到「失败」时控件树仍可能被改；故结构写入必须是最后放弃的入口，上界严格大于写回上界。</para>
         /// </summary>
-        public const int StructureWriteMarshalGiveUpMs = 18_000;
+        public const int StructureWriteMarshalGiveUpMs = 21_000;
 
         /// <summary>结构写入链统一使用的封送上界。</summary>
         public static WaitBound StructureWriteMarshalBound

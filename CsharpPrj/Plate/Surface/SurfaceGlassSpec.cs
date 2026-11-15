@@ -205,7 +205,70 @@ public sealed record SurfaceGlassDeliveryView(
     string Name,
     IReadOnlyList<SurfaceGlassFeature> Delivered,
     IReadOnlyList<SurfaceGlassFeature> Missing,
-    IReadOnlyList<SurfaceGlassFeature> Degraded);
+    IReadOnlyList<SurfaceGlassFeature> Degraded)
+{
+    /// <summary>算路段：无卡产像素（没有可兑现的算路）。</summary>
+    public const string ComputeNone = "none";
+
+    /// <summary>算路段：CPU 路径。</summary>
+    public const string ComputeCpu = "cpu";
+
+    /// <summary>算路段：引擎路径。</summary>
+    public const string ComputeEngine = "engine";
+
+    /// <summary>算路段：同一帧里两条算路都出了像素（取共同兑现项）。</summary>
+    public const string ComputeMixed = "mixed";
+
+    /// <summary>光学段：该算路的兑现表缺失（未判定 ≠ 全兑现）。</summary>
+    public const string OpticsUnknown = "unknown";
+
+    /// <summary>光学段：空集。</summary>
+    public const string OpticsNone = "none";
+
+    /// <summary>档位段的机器词（<c>T&lt;n&gt;</c>；未达层写 <c>unsupported</c>）。</summary>
+    /// <param name="tier">玻璃档。</param>
+    public static string TierToken(GlassTier tier)
+        => SurfaceTierCompat.IsSupported(tier)
+            ? "T" + ((int)tier).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "unsupported";
+
+    /// <summary>
+    /// 完整名的**唯一格式函数**：<c>&lt;T档&gt;/&lt;算路&gt;/optics=&lt;光学段&gt;</c>。
+    /// <para>合成器（跨卡交集）与本记录（单算路）共用它：否则同一事实会出现两套拼接、格式漂移后才能发现。</para>
+    /// </summary>
+    /// <param name="tier">玻璃档。</param>
+    /// <param name="computeToken">算路段（<see cref="ComputeCpu"/> / <see cref="ComputeEngine"/> / <see cref="ComputeMixed"/> / <see cref="ComputeNone"/>）。</param>
+    /// <param name="opticsToken">光学段（<see cref="OpticsTextOf"/> 或 <see cref="OpticsUnknown"/>）。</param>
+    public static string FormatName(GlassTier tier, string computeToken, string opticsToken)
+        => TierToken(tier) + "/" + computeToken + "/optics=" + opticsToken;
+
+    /// <summary>光学集合的机器词（固定序 blur→refract→dispersion，<c>+</c> 连接；空集 <see cref="OpticsNone"/>）。</summary>
+    /// <param name="delivered">已兑现项。</param>
+    public static string OpticsTextOf(IReadOnlyList<SurfaceGlassFeature> delivered)
+    {
+        if (delivered.Count == 0) return OpticsNone;
+
+        var text = string.Empty;
+        foreach (var feature in SurfaceGlassFeatureText.Ordered)
+        {
+            if (!Contains(delivered, feature)) continue;
+            if (text.Length > 0) text += "+";
+            text += SurfaceGlassFeatureText.TokenOf(feature);
+        }
+
+        return text.Length == 0 ? OpticsNone : text;
+    }
+
+    private static bool Contains(IReadOnlyList<SurfaceGlassFeature> features, SurfaceGlassFeature feature)
+    {
+        for (var i = 0; i < features.Count; i++)
+        {
+            if (features[i] == feature) return true;
+        }
+
+        return false;
+    }
+}
 
 /// <summary>未达层时的显式降级形态。</summary>
 public enum SurfaceGlassFallback
@@ -738,27 +801,11 @@ public sealed record SurfaceGlassSpec(
             degraded.Add(feature);
         }
 
-        return new SurfaceGlassDeliveryView(compute, OpticsName(compute, tier, delivered), delivered, missing, degraded);
-    }
-
-    /// <summary>
-    /// 机器可读完整名：<c>T&lt;tier&gt;/&lt;compute&gt;/optics=&lt;a+b+c&gt;</c>（固定序，空集 <c>none</c>）。
-    /// <para>算路段是名字的一部分：两条算路同档同集合时像素仍可能不同（GDI 走降采样盒近似、引擎走高斯 σ），
-    /// 不写算路就会让「同完整名」被读成「同像素」。</para>
-    /// </summary>
-    private static string OpticsName(
-        SurfaceGlassCompute compute, GlassTier tier, IReadOnlyList<SurfaceGlassFeature> delivered)
-    {
-        var name = "T" + ((int)tier).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                   + "/" + ComputeToken(compute) + "/optics=";
-        if (delivered.Count == 0) return name + "none";
-        for (var i = 0; i < delivered.Count; i++)
-        {
-            if (i > 0) name += "+";
-            name += SurfaceGlassFeatureText.TokenOf(delivered[i]);
-        }
-
-        return name;
+        return new SurfaceGlassDeliveryView(
+            compute,
+            SurfaceGlassDeliveryView.FormatName(
+                tier, ComputeToken(compute), SurfaceGlassDeliveryView.OpticsTextOf(delivered)),
+            delivered, missing, degraded);
     }
 
     /// <summary>算路段的机器词（与 <c>carrier.compute</c> 的受控值同词：cpu / engine / css）。</summary>

@@ -22,7 +22,8 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 internal static class SurfaceLightPump
 {
     private const int IntervalMs = 1000;
-    private const int RetryTicks = 5;
+    // E8：发布 null 的时机必须与读者判 stale 的窗口同源（单一常量），否则 3–5s 会出现「载体已无光、泵仍认为有光」。
+    private const int RetryTicks = SurfaceLightRegistry.StaleTtlMs / IntervalMs;
 
     private static readonly object Gate = new();
     private static System.Windows.Forms.Timer? _timer;

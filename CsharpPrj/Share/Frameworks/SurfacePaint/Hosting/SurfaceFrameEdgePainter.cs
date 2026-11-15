@@ -13,8 +13,7 @@ namespace Share.SurfacePaint.Hosting;
 /// 边框宿主（批次 1.5）：为无法在自身材质上表达描边的控件/结构宿主补一圈 1px 内衬玻璃边。
 /// <para>适用条件 = 族声明的 <see cref="SurfaceEdgeMode.FrameHost"/>。面本身仍由材质决定（如 host_surface=flat），
 /// 边框不改变面，只把「宿主改平后丢掉的那条边」补回来（borderToPanel 归零即此因）。</para>
-/// <para>描边来源不硬编码颜色：①宿主自身材质的 stroke 层 → ②全局玻璃材质的 stroke 层 →
-/// ③档内任一「edge 角色 + stroke 图元」层（浅档全局卡面把 edge 换成了 innerShadow 润边，前两级会同时落空）。</para>
+/// <para>描边来源**只认宿主自身材质**的 stroke 层（E4/E5）：不借用全局玻璃/档内其他材质的颜色与宽度。</para>
 /// </summary>
 public static class SurfaceFrameEdgePainter
 {
@@ -22,42 +21,14 @@ public static class SurfaceFrameEdgePainter
     public const string MissingStrokeSourceReason = "stroke-source-missing";
 
     /// <summary>
-    /// 取可用于边框宿主的描边（宿主材质优先，其次全局玻璃材质，最后档内声明的结构边；都没有 ⇒ null）。
+    /// 取可用于边框宿主的描边（**只认宿主自身材质**；无 ⇒ null）。
+    /// <para>历史三级回退（全局玻璃 → 档内首条 edge stroke）会借用无关材质的颜色/宽度，
+    /// 且让「同一控件在引擎帧/CPU 帧边框不同」；现由材质自身声明 <c>edge</c> 层承载（E4/E5）。</para>
     /// <para>null 表示「无描边来源」，调用方必须记账（禁静默变成一个没有边的宿主）。</para>
     /// </summary>
     /// <param name="material">宿主当前材质（可为 null）。</param>
     public static BorderStroke? EdgeStrokeFor(ResolvedMaterial? material)
-    {
-        var own = LastStrokeOf(material);
-        if (own is not null) return own;
-
-        var global = LastStrokeOf(SurfaceMaterialCatalog.Global);
-        if (global is not null) return global;
-
-        return DeclaredStructuralStroke();
-    }
-
-    /// <summary>
-    /// 第三级回退：按发布顺序取第一个声明了「edge 角色 + stroke 图元」的已解析材质。
-    /// <para>颜色/宽度仍来自该材质声明的层参数，本方法只选来源，不新造值。</para>
-    /// </summary>
-    private static BorderStroke? DeclaredStructuralStroke()
-    {
-        foreach (var bySlot in SurfaceMaterialCatalog.Snapshot.Values)
-        {
-            foreach (var candidate in bySlot.Values)
-            {
-                if (!candidate.Layers.Any(IsEdgeStroke)) continue;
-                if (LastStrokeOf(candidate) is { } stroke) return stroke;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool IsEdgeStroke(ResolvedLayer layer)
-        => string.Equals(layer.Role, "edge", StringComparison.Ordinal)
-           && string.Equals(layer.Primitive, "stroke", StringComparison.Ordinal);
+        => SurfaceMaterialFace.DeclaredStroke(material);
 
     /// <summary>
     /// 在控件客户区内绘制 1px 内衬边框。
@@ -77,7 +48,8 @@ public static class SurfaceFrameEdgePainter
         out string? reason)
     {
         reason = null;
-        if (edgeMode != SurfaceEdgeMode.FrameHost)
+        // 适用性口径与阶段表单源（SurfaceEdgeChannelRules）：本处只复核调用方契约，不另立「哪一族算宿主」的规则。
+        if (!SurfaceEdgeChannelRules.UsesFrameEdge(edgeMode))
         {
             reason = "edge-mode=" + edgeMode;
             return false;
@@ -99,7 +71,4 @@ public static class SurfaceFrameEdgePainter
         SurfaceBorderPainter.DrawStroke(graphics, bounds, stroke, dpi);
         return true;
     }
-
-    private static BorderStroke? LastStrokeOf(ResolvedMaterial? material)
-        => SurfaceMaterialFace.DeclaredStroke(material);
 }

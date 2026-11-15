@@ -61,7 +61,43 @@ public static class ResolvedLayerSpecProjection
             if (spec.RadiusDeclared > materialRadius) materialRadius = spec.RadiusDeclared;
         }
 
+        // 多描边材质只允许**主描边**落笔（D1 单源）：非主描边层保留在表里但清空边框子模型，
+        // 载体拿到的仍是「一层一条」的稳定形状，不会两条 stroke 用同一几何各画一次（半透明描边叠加变深）。
+        var strokeLayers = 0;
+        var primaryStroke = -1;
+        for (var i = 0; i < specs.Length; i++)
+        {
+            if (specs[i].Kind != LayerPrimitive.Stroke) continue;
+            strokeLayers++;
+            if (primaryStroke < 0 || specs[i].Z >= specs[primaryStroke].Z) primaryStroke = i;
+        }
+
+        if (strokeLayers > 1)
+        {
+            for (var i = 0; i < specs.Length; i++)
+            {
+                if (i == primaryStroke || specs[i].Kind != LayerPrimitive.Stroke) continue;
+                specs[i] = specs[i] with
+                {
+                    Width = 0f,
+                    HasColor = false,
+                    Border = BorderSpec.Empty,
+                    Issues = Append(specs[i].Issues, new LayerIssue("border-multi-stroke-emulated", strokeLayers.ToString())),
+                };
+            }
+
+            issues.Add(new SurfaceIssue("border-multi-stroke-emulated", strokeLayers.ToString()));
+        }
+
         return new ResolvedLayerSpecSet(specs, materialRadius, issues);
+    }
+
+    private static IReadOnlyList<LayerIssue> Append(IReadOnlyList<LayerIssue> issues, LayerIssue issue)
+    {
+        var list = new List<LayerIssue>(issues.Count + 1);
+        for (var i = 0; i < issues.Count; i++) list.Add(issues[i]);
+        list.Add(issue);
+        return list;
     }
 
     /// <summary>层最小只读视图（搬运，不做语义解释）。</summary>

@@ -80,8 +80,36 @@ public static class SkinAppearanceInstaller
         // 页面底色也进发布快照：Publish 是七个面的唯一写入口，此处单写会留下「目录已换、底色还是旧档」的半换。
         var pageBackground = ResolvePageColor(program, context, carrierId, bundle.Tokens, target.DefaultPageFillArgb);
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
-        var ambient = SurfaceAmbientTokens.FromTokens(bundle.Tokens);
+        // 壁纸 id：用户覆盖（page_wallpaper 覆盖项）优先，缺省回落 Profile.values.page_wallpaper；二者都空 ⇒ 程序化渐变。
+        var effectiveProfile = program.EffectiveProfile(profile);
+        var ambientTokens = bundle.Tokens;
+        if ((!ambientTokens.TryGetValue("page_wallpaper", out var overriddenWallpaper)
+                || string.IsNullOrWhiteSpace(overriddenWallpaper))
+            && effectiveProfile is not null
+            && effectiveProfile.Values.TryGetValue("page_wallpaper", out var declaredWallpaper)
+            && !string.IsNullOrWhiteSpace(declaredWallpaper))
+        {
+            var merged = new Dictionary<string, string>(ambientTokens, StringComparer.Ordinal)
+            {
+                ["page_wallpaper"] = declaredWallpaper.Trim()
+            };
+            ambientTokens = merged;
+        }
+
+        var ambient = SurfaceAmbientTokens.FromTokens(ambientTokens);
+        var uiSkin = effectiveProfile is not null
+                     && effectiveProfile.Values.TryGetValue("ui_skin", out var skinValue)
+            ? skinValue
+            : null;
+        var wallpaperSpec = SurfaceWallpaperRuntime.Resolve(ambient.WallpaperId, uiSkin);
+        if (ambient.WallpaperId.Length > 0 && wallpaperSpec is null)
+        {
+            SurfaceAmbientLog.RecordWallpaper("missing", ambient.WallpaperId, SurfaceWallpaperCatalog.Directory);
+        }
+
+        ambient.Wallpaper = wallpaperSpec;
         SurfaceAmbientScene.Configure(ambient);
+        SurfaceWallpaperRuntime.Accept(wallpaperSpec);
         // 引擎帧开关/质量档（配置态，非代码分支；缺失 ⇒ 默认 on/balanced）；用户设置优先。
         // 预算/玻璃上限都从这同一份「生效质量档」派生（禁常量默认）。
         var engineEnabled = !bundle.Settings.TryGetValue("surface_engine", out var engineSwitch)

@@ -1067,11 +1067,12 @@ public static partial class EngineSurfaceBridge
                 sources = shape.Sources.ToString(),
             })
             .ToArray();
-        // 形状签名 = **结构事实**：容量档（是否顶到硬顶）+ 哪条登记路径在位（批量 / 单卡）。
+        // 形状签名 = **结构事实**：哪条登记路径在位（批量 / 单卡）。
         // 测量值（demand/budget 整数、形状条目数、代次、淘汰量）一律不进签名——它们每拍都在动，
         // 进了签名等于每拍必发，闸退化为直通（本份日志 136 行/22s 即该形态）；预算/代次/淘汰量仍由落盘行承载。
-        var budgetShape = (change.BudgetBytes >= FrameWorkSet.PoolHardCeilingBytes ? "at-hard" : "under-hard")
-                          + "|batch=" + (hasBatch ? "1" : "0")
+        // 容量档（at-hard）由 demand 派生、demand 逐拍在 30/872/900/939 间跳，进签名等于每跳一行；
+        // 预算/代次/淘汰量仍由落盘行承载。
+        var budgetShape = "batch=" + (hasBatch ? "1" : "0")
                           + "|single=" + (hasSingle ? "1" : "0");
         // 形状集合身份已并入上面的结构签名（不枚举条目、不含量值）：条目数属测量值。
         //
@@ -1081,13 +1082,7 @@ public static partial class EngineSurfaceBridge
             SurfaceLogEmission.PoolBudgetKey,
             null,
             budgetShape,
-            static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
-            {
-                window = "global",
-                source,
-                windowMs,
-                suppressed,
-            }),
+            static (source, _, suppressed) => SurfaceLogEmission.ReportFolded("global", source, suppressed),
             _ => SurfaceCompatLog.Log("engine.pool.budget", new
             {
                 generation = change.Generation,
@@ -1108,13 +1103,7 @@ public static partial class EngineSurfaceBridge
             SurfaceLogEmission.FrameSectionFallbackKey,
             SurfaceLogEmission.FrameSectionFallbackMs,
             null,
-            static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
-            {
-                window = "global",
-                source,
-                windowMs,
-                suppressed,
-            }),
+            static (source, _, suppressed) => SurfaceLogEmission.ReportFolded("global", source, suppressed),
             _ =>
             {
                 var poolRejections = Interlocked.Read(ref _singleCardSectionPoolRejections);

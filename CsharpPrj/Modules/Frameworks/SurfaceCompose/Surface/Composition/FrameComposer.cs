@@ -6,9 +6,125 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Modules.Node.Frame;
-using Share.Conversation.Presentation;
 
 namespace Share.Conversation.Rendering.Surface;
+
+/// <summary>
+/// 帧语义（机制侧注入面）：kind → 角色/徽标 + 分组文案 + 呈现词面目录。
+/// <para>域侧由 <c>FramePolicy</c> 适配；机制只按词面取判据，不持有域枚举与域记录。</para>
+/// </summary>
+/// <param name="Kinds">kind → 角色/徽标（组内分组与徽标；不决定呈现身份）。</param>
+/// <param name="Labels">分组文案。</param>
+/// <param name="Catalog">呈现词面目录（类清单 + 事实映射）。</param>
+public sealed record FrameSemantics(
+    IReadOnlyDictionary<string, FrameRoleSpec> Kinds,
+    FrameGroupLabels Labels,
+    IPresentationCatalog Catalog)
+{
+    private static readonly IReadOnlyDictionary<string, FrameRoleSpec> NoKinds =
+        new Dictionary<string, FrameRoleSpec>(StringComparer.Ordinal);
+
+    /// <summary>无 kind 语义（一切按普通帧）。</summary>
+    /// <param name="catalog">呈现词面目录。</param>
+    public static FrameSemantics Of(IPresentationCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return new FrameSemantics(NoKinds, FrameGroupLabels.Default, catalog);
+    }
+}
+
+/// <summary>呈现身份（词面 + 来源词）的机制裁决（六步短路单源 = <see cref="FramePresentation"/>）。</summary>
+internal static class FrameClassIdentity
+{
+    /// <summary>按渲染项词面解析呈现类与来源词（来源词保持既有可见词形：fact/declared/legacy/unknown 的首字母大写）。</summary>
+    /// <param name="catalog">呈现词面目录。</param>
+    /// <param name="item">渲染项。</param>
+    public static (string ClassId, string Origin) Resolve(IPresentationCatalog catalog, IFrameRenderItem item)
+    {
+        var (classId, origin) = FramePresentation.Resolve(
+            catalog.ClassIds,
+            catalog.TerminalClass,
+            item.ChannelWord,
+            catalog.OperationChannelWord,
+            catalog.OperationClass,
+            catalog.ProcessChannelWord,
+            catalog.ProcessClass,
+            catalog.RoleFallbackClassOf(item.RoleWord),
+            item.PresentationWord,
+            item.Terminal);
+        return (classId, OriginWord(origin));
+    }
+
+    /// <summary>来源结构词 → 既有可见词形（写侧事实 / 声明投影 / 旧数据兜底 / 未知）。</summary>
+    private static string OriginWord(string origin)
+        => origin switch
+        {
+            FramePresentation.OriginFact => "Fact",
+            FramePresentation.OriginDeclared => "Declared",
+            FramePresentation.OriginLegacy => "Legacy",
+            _ => "Unknown",
+        };
+}
+
+/// <summary>
+/// 过程帧计划（机制侧）：把渲染项词面交给 <see cref="FrameSequencer{T}"/> 分组/配对/锚点。
+/// <para>域侧适配器（<c>AttachPlanner</c>）只做词面投影，算法与实现单源仍在本类下游的 <c>Modules.Node.Frame</c>。</para>
+/// </summary>
+public static class FrameItemPlanner
+{
+    /// <summary>顶层分组（含前导折叠集）。</summary>
+    /// <param name="items">渲染项（源序）。</param>
+    /// <param name="semantics">帧语义。</param>
+    public static FrameTopLevelPlan<IFrameRenderItem> Plan(
+        IReadOnlyList<IFrameRenderItem> items, FrameSemantics semantics)
+        => Sequencer(semantics).Plan(items);
+
+    /// <summary>顺序分组（边界开组 / 收束只收本类 / 调用与结果配对）。</summary>
+    /// <param name="attach">附加帧（源序）。</param>
+    /// <param name="semantics">帧语义。</param>
+    public static FrameAttachPlan<IFrameRenderItem> PlanGroups(
+        IReadOnlyList<IFrameRenderItem> attach, FrameSemantics semantics)
+        => Sequencer(semantics).PlanGroups(attach);
+
+    /// <summary>段首分组（与 <see cref="PlanGroups"/> 同一分组实现）。</summary>
+    /// <param name="lead">段首帧（源序）。</param>
+    /// <param name="semantics">帧语义。</param>
+    public static FrameAttachPlan<IFrameRenderItem> PlanLead(
+        IReadOnlyList<IFrameRenderItem> lead, FrameSemantics semantics)
+        => Sequencer(semantics).PlanLead(lead);
+
+    /// <summary>气泡锚点判定（唯一判据 = 声明面的结构面）。</summary>
+    /// <param name="item">渲染项。</param>
+    /// <param name="catalog">呈现词面目录。</param>
+    public static bool IsBubbleAnchor(IFrameRenderItem item, IPresentationCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(catalog);
+        var (classId, _) = FrameClassIdentity.Resolve(catalog, item);
+        return catalog.IsBubbleSurface(classId);
+    }
+
+    private static FrameSequencer<IFrameRenderItem> Sequencer(FrameSemantics semantics)
+    {
+        ArgumentNullException.ThrowIfNull(semantics);
+        var labels = semantics.Labels;
+        return new FrameSequencer<IFrameRenderItem>(
+            semantics.Kinds,
+            new FrameGroupText(labels.Lead, labels.Iteration, labels.Trailer, labels.PostTrailer),
+            static item => new FrameItem(
+                item.Kind,
+                item.Round,
+                item.Text ?? string.Empty,
+                item.PresentationWord,
+                null,
+                item.Terminal),
+            item => IsBubbleAnchor(item, semantics.Catalog),
+            categoryOf: item => semantics.Catalog.CategoryOf(
+                FrameClassIdentity.Resolve(semantics.Catalog, item).ClassId),
+            categoryLabelOf: semantics.Catalog.CategoryLabel,
+            groupingMode: semantics.Catalog.GroupingMode);
+    }
+}
 
 /// <summary>
 /// 帧字段契约（声明 <c>frame-kinds.json</c> 的 <c>fields[]</c> 单向投影）。
@@ -33,11 +149,11 @@ public sealed record FrameFieldContract(string Name, string From, string Applica
 }
 
 /// <summary>合成用声明注入（宿主装配；框架零领域词）。</summary>
-/// <param name="Presentation">呈现声明。</param>
+/// <param name="Presentation">呈现词面目录。</param>
 /// <param name="Fields">字段词表。</param>
 /// <param name="KindFields">kind → 需呈现的字段名（有序）。</param>
 public sealed record FrameComposerOptions(
-    PresentationDeclaration Presentation,
+    IPresentationCatalog Presentation,
     FieldDeclaration Fields,
     IReadOnlyDictionary<string, IReadOnlyList<string>> KindFields)
 {
@@ -54,14 +170,14 @@ public sealed record FrameComposerOptions(
 
     /// <summary>空声明（一切字段 unknown、无气泡面）。</summary>
     public static readonly FrameComposerOptions Empty = new(
-        PresentationDeclaration.Empty,
+        EmptyPresentationCatalog.Instance,
         FieldDeclaration.Empty,
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal));
 }
 
 /// <summary>
 /// 帧合成器（唯一实现）：渲染项 + 声明 → RenderPlan（字段不压平）。
-/// 分组/配对/锚点复用 AttachPlanner；本类只做字段投影。
+/// 分组/配对/锚点经 <see cref="FrameItemPlanner"/>；本类只做字段投影。
 /// </summary>
 public static class FrameComposer
 {
@@ -71,24 +187,21 @@ public static class FrameComposer
     /// <summary>折叠种类：行摘要（首个字段为主，展开见其余字段）。</summary>
     public const string RowFoldKind = "row";
 
-    /// <summary>合成计划（items 源序；policy 可空 ⇒ 扁平）。</summary>
+    /// <summary>合成计划（items 源序；semantics 可空 ⇒ 扁平）。</summary>
     public static RenderPlan Compose(
-        IReadOnlyList<ConversationRenderItem> items,
-        FramePolicy? policy,
+        IReadOnlyList<IFrameRenderItem> items,
+        FrameSemantics? semantics,
         FrameComposerOptions options,
         string viewKey = "")
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(options);
 
-        var effective = policy ?? new FramePolicy(
-            new Dictionary<string, FrameRoleSpec>(StringComparer.Ordinal),
-            FrameGroupLabels.Default,
-            options.Presentation);
+        var effective = semantics ?? FrameSemantics.Of(options.Presentation);
 
-        // 锚点判定与合成必须用**同一份**生效策略：曾用原始 policy（可空）做 Plan，
-        // 却用 effective 做字段合成 ⇒ policy 为空时全部落入 lead，终答恒为 fieldRow（气泡永不成立）。
-        var top = AttachPlanner.Plan(items, effective);
+        // 锚点判定与合成必须用**同一份**生效语义：曾用原始 semantics（可空）做 Plan，
+        // 却用 effective 做字段合成 ⇒ 为空时全部落入 lead，终答恒为 fieldRow（气泡永不成立）。
+        var top = FrameItemPlanner.Plan(items, effective);
         var roots = new List<UiSurfaceNode>();
         var diagnostics = new List<UnknownFieldRecord>();
         // 计数单源：行/合并由同一分组实现产出（禁第二套聚合）。
@@ -97,7 +210,7 @@ public static class FrameComposer
 
         if (top.Lead.Count > 0)
         {
-            var leadPlan = AttachPlanner.PlanLead(top.Lead, effective);
+            var leadPlan = FrameItemPlanner.PlanLead(top.Lead, effective);
             var segmented = leadPlan.Groups.Count > 1
                            || (leadPlan.Groups.Count == 1
                                && !string.Equals(leadPlan.Groups[0].Kind, "lead", StringComparison.Ordinal));
@@ -106,7 +219,7 @@ public static class FrameComposer
             for (var bucket = 0; bucket < leadPlan.Groups.Count; bucket++)
             {
                 var group = leadPlan.Groups[bucket];
-                var spec = CategorySpecOf(group.Kind, options.Presentation);
+                var categoryId = CategoryOfKind(group.Kind, options.Presentation);
                 var leadRows = new List<UiSurfaceNode>(group.Rows.Count);
                 for (var i = 0; i < group.Rows.Count; i++)
                 {
@@ -114,12 +227,11 @@ public static class FrameComposer
                     leadRows.Add(BuildRow(
                         row.Source,
                         segmented ? $"lead:{group.Kind}:{bucket}:{i}" : $"lead:{group.Kind}:{i}",
-                        options, row.ResultText, row.ResultLabel, diagnostics, spec));
+                        options, row.ResultText, row.ResultLabel, diagnostics, categoryId));
                 }
 
                 rowCount += leadRows.Count;
-                if (spec is not null
-                    && string.Equals(spec.Render, PresentationCategorySpec.RenderStream, StringComparison.Ordinal))
+                if (IsStream(categoryId, options.Presentation))
                 {
                     // 流式段（思考）：不建组节点，行直接挂父级（保持源序）。
                     roots.AddRange(leadRows);
@@ -127,7 +239,7 @@ public static class FrameComposer
                 }
 
                 var key = segmented ? $"lead:{group.Kind}:{bucket}" : "lead";
-                roots.Add(BuildGroupNode(key, group.Label, group.Kind, leadRows, group.Rows, options.Presentation));
+                roots.Add(BuildGroupNode(key, group.Label, leadRows, group.Rows, categoryId, options.Presentation));
             }
 
             mergedCount += leadPlan.MergedCount;
@@ -136,26 +248,25 @@ public static class FrameComposer
         var anchorIndex = 0;
         foreach (var entry in top.Entries)
         {
-            var resolved = PresentationResolver.Resolve(options.Presentation, entry.Anchor);
+            var resolved = FrameClassIdentity.Resolve(options.Presentation, entry.Anchor);
             var role = options.Presentation.IsBubbleSurface(resolved.ClassId)
                 ? SurfaceRoleIds.Bubble
                 : SurfaceRoleIds.FieldRow;
 
             var children = new List<UiSurfaceNode>();
-            var attachPlan = AttachPlanner.PlanGroups(entry.Attach, effective);
+            var attachPlan = FrameItemPlanner.PlanGroups(entry.Attach, effective);
             foreach (var group in attachPlan.Groups)
             {
-                var spec = CategorySpecOf(group.Kind, options.Presentation);
+                var categoryId = CategoryOfKind(group.Kind, options.Presentation);
                 var rows = new List<UiSurfaceNode>(group.Rows.Count);
                 for (var i = 0; i < group.Rows.Count; i++)
                 {
                     var row = group.Rows[i];
                     rows.Add(BuildRow(
-                        row.Source, $"{group.Kind}:{i}", options, row.ResultText, row.ResultLabel, diagnostics, spec));
+                        row.Source, $"{group.Kind}:{i}", options, row.ResultText, row.ResultLabel, diagnostics, categoryId));
                 }
 
-                if (spec is not null
-                    && string.Equals(spec.Render, PresentationCategorySpec.RenderStream, StringComparison.Ordinal))
+                if (IsStream(categoryId, options.Presentation))
                 {
                     // 流式段：行直接挂父级（不建组节点，源序不变）。
                     children.AddRange(rows);
@@ -163,7 +274,7 @@ public static class FrameComposer
                 }
 
                 children.Add(BuildGroupNode(
-                    $"group:{group.Kind}", group.Label, group.Kind, rows, group.Rows, options.Presentation));
+                    $"group:{group.Kind}", group.Label, rows, group.Rows, categoryId, options.Presentation));
             }
 
             // 行数 = 组内行；合并数 = 输入帧 - 行（同一实现给出，禁差值倒推）。
@@ -173,7 +284,7 @@ public static class FrameComposer
             roots.Add(new UiSurfaceNode(
                 role,
                 $"anchor:{anchorIndex}",
-                options.Presentation.SurfaceOf(resolved.ClassId),
+                options.Presentation.SurfaceWordOf(resolved.ClassId),
                 resolved.ClassId,
                 BuildFields(entry.Anchor, resolved.Origin, options, null, null, diagnostics),
                 children,
@@ -193,16 +304,16 @@ public static class FrameComposer
     }
 
     private static UiSurfaceNode BuildRow(
-        ConversationRenderItem item,
+        IFrameRenderItem item,
         string key,
         FrameComposerOptions options,
         string? resultText,
         string? resultLabel,
         List<UnknownFieldRecord> diagnostics,
-        PresentationCategorySpec? category)
+        string? categoryId)
     {
-        var resolved = PresentationResolver.Resolve(options.Presentation, item);
-        var rowFold = category?.RowFold == true;
+        var resolved = FrameClassIdentity.Resolve(options.Presentation, item);
+        var rowFold = categoryId is not null && options.Presentation.CategoryRowFold(categoryId);
         var fields = BuildFields(item, resolved.Origin, options, resultText, resultLabel, diagnostics);
         if (rowFold)
         {
@@ -219,7 +330,7 @@ public static class FrameComposer
         return new UiSurfaceNode(
             role,
             $"row:{key}",
-            options.Presentation.SurfaceOf(resolved.ClassId),
+            options.Presentation.SurfaceWordOf(resolved.ClassId),
             resolved.ClassId,
             fields,
             Array.Empty<UiSurfaceNode>(),
@@ -235,22 +346,24 @@ public static class FrameComposer
     private static UiSurfaceNode BuildGroupNode(
         string key,
         string label,
-        string groupKind,
         IReadOnlyList<UiSurfaceNode> children,
-        IReadOnlyList<FrameRowSpec<ConversationRenderItem>> rows,
-        PresentationDeclaration presentation)
+        IReadOnlyList<FrameRowSpec<IFrameRenderItem>> rows,
+        string? categoryId,
+        IPresentationCatalog catalog)
     {
-        var spec = CategorySpecOf(groupKind, presentation);
+        ArgumentNullException.ThrowIfNull(catalog);
         var abnormal = CountAbnormal(rows);
         var span = SpanOf(rows);
-        var categoryId = spec?.Id;
 
         // 折叠态：open ⇒ 展开；open-on-error ⇒ 有异常才展开；其余收起（旧行为不变）。
-        var open = spec is not null && (spec.OpensByDefault || (spec.OpensOnError && abnormal > 0));
+        var open = categoryId is not null
+                   && (catalog.CategoryOpensByDefault(categoryId)
+                       || (catalog.CategoryOpensOnError(categoryId) && abnormal > 0));
 
         // 段横幅：组头收敛为**单个** header 字段（count/span/abnormal 进结构事实，不再各占一行）。
-        var banner = spec is not null
-                     && string.Equals(spec.Render, PresentationCategorySpec.RenderBanner, StringComparison.Ordinal);
+        var banner = categoryId is not null
+                     && string.Equals(
+                         catalog.CategoryRenderOf(categoryId), PresentationWords.RenderBanner, StringComparison.Ordinal);
         var fields = banner
             ? new List<UiField>
             {
@@ -268,9 +381,11 @@ public static class FrameComposer
         return new UiSurfaceNode(
             SurfaceRoleIds.Group,
             key,
-            PresentationSurface.Process,
+            PresentationWords.Process,
             // 分类组走分类类部件（class_group_<id>）；非分类段保留声明缺省组类。
-            categoryId is { Length: > 0 } ? "group-" + categoryId : presentation.GroupClass is { Length: > 0 } declaredGroup ? declaredGroup : "process",
+            categoryId is { Length: > 0 }
+                ? "group-" + categoryId
+                : catalog.GroupClass is { Length: > 0 } declaredGroup ? declaredGroup : "process",
             fields,
             children,
             open ? UiNodeState.Open : UiNodeState.Closed,
@@ -314,7 +429,7 @@ public static class FrameComposer
     private static IReadOnlyList<UiField> Prioritize(IReadOnlyList<UiField> fields, string primary)
     {
         if (fields.Count < 2
-            || string.Equals(primary, PresentationClassSpec.PrimaryFirstField, StringComparison.Ordinal))
+            || string.Equals(primary, PresentationWords.PrimaryFirstField, StringComparison.Ordinal))
         {
             return fields;
         }
@@ -340,24 +455,28 @@ public static class FrameComposer
         return ordered;
     }
 
-    /// <summary>分类声明（非分类段 ⇒ null）。</summary>
-    private static PresentationCategorySpec? CategorySpecOf(
-        string groupKind, PresentationDeclaration presentation)
+    /// <summary>分组段词 → 已声明分类标识（非分类段/未声明 ⇒ null）。</summary>
+    private static string? CategoryOfKind(string groupKind, IPresentationCatalog catalog)
     {
-        var categoryId = CategoryOfKind(groupKind);
-        return categoryId is not null && presentation.Categories.TryGetValue(categoryId, out var spec)
-            ? spec
-            : null;
+        ArgumentNullException.ThrowIfNull(catalog);
+        var categoryId = CategoryOfKindWord(groupKind);
+        return categoryId is not null && catalog.HasCategory(categoryId) ? categoryId : null;
     }
 
     /// <summary>分组段词 → 分类标识（<c>category:&lt;id&gt;</c>；非分类段 ⇒ null）。</summary>
-    private static string? CategoryOfKind(string kind)
+    private static string? CategoryOfKindWord(string kind)
         => kind.StartsWith("category:", StringComparison.Ordinal)
             ? kind.Substring("category:".Length)
             : null;
 
+    /// <summary>是否流式段（不建组节点，行直接挂父级）。</summary>
+    private static bool IsStream(string? categoryId, IPresentationCatalog catalog)
+        => categoryId is not null
+           && string.Equals(
+               catalog.CategoryRenderOf(categoryId), PresentationWords.RenderStream, StringComparison.Ordinal);
+
     /// <summary>组内异常帧数（结构事实判据：帧字段 status/ok；禁文本叙述推断）。</summary>
-    private static int CountAbnormal(IReadOnlyList<FrameRowSpec<ConversationRenderItem>> rows)
+    private static int CountAbnormal(IReadOnlyList<FrameRowSpec<IFrameRenderItem>> rows)
     {
         var count = 0;
         foreach (var row in rows)
@@ -368,7 +487,7 @@ public static class FrameComposer
         return count;
     }
 
-    private static bool IsAbnormal(ConversationRenderItem item)
+    private static bool IsAbnormal(IFrameRenderItem item)
     {
         if (item.Fields is null) return false;
         if (item.Fields.TryGetValue("status", out var status) && !string.IsNullOrEmpty(status))
@@ -382,7 +501,7 @@ public static class FrameComposer
     }
 
     /// <summary>组时间跨度（秒；有效 at 不足两个 ⇒ null，不渲染）。</summary>
-    private static string? SpanOf(IReadOnlyList<FrameRowSpec<ConversationRenderItem>> rows)
+    private static string? SpanOf(IReadOnlyList<FrameRowSpec<IFrameRenderItem>> rows)
     {
         long? min = null;
         long? max = null;
@@ -406,14 +525,13 @@ public static class FrameComposer
 
     /// <summary>分类计数（与段分组同一判据；未注册分类归 unknown，可见不静默）。</summary>
     private static IReadOnlyDictionary<string, int> CountCategories(
-        IReadOnlyList<ConversationRenderItem> items, PresentationDeclaration presentation)
+        IReadOnlyList<IFrameRenderItem> items, IPresentationCatalog catalog)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var item in items)
         {
-            var classId = PresentationResolver.Resolve(
-                presentation, item.Role, item.Channel, item.Presentation, item.Terminal).ClassId;
-            var category = presentation.CategoryOf(classId) ?? "unknown";
+            var classId = FrameClassIdentity.Resolve(catalog, item).ClassId;
+            var category = catalog.CategoryOf(classId) ?? "unknown";
             counts[category] = counts.TryGetValue(category, out var current) ? current + 1 : 1;
         }
 
@@ -421,21 +539,21 @@ public static class FrameComposer
     }
 
     private static IReadOnlyList<UiField> BuildFields(
-        ConversationRenderItem item,
-        PresentationOrigin origin,
+        IFrameRenderItem item,
+        string originWord,
         FrameComposerOptions options,
         string? resultText,
         string? resultLabel,
         List<UnknownFieldRecord> diagnostics)
     {
         var fields = new List<UiField>();
-        var kind = item.EffectiveKind;
+        var kind = item.Kind;
         if (options.FieldContracts.TryGetValue(kind, out var contracts))
         {
             foreach (var contract in contracts)
             {
                 if (!Applies(contract, item)) continue;
-                var field = BuildField(item, kind, contract, origin, options);
+                var field = BuildField(item, kind, contract, originWord, options);
                 if (field.IsNotApplicable) continue;
                 RecordUnknown(diagnostics, kind, field);
                 fields.Add(field);
@@ -447,7 +565,7 @@ public static class FrameComposer
             foreach (var name in declared)
             {
                 var field = BuildField(
-                    item, kind, new FrameFieldContract(name, name, FrameFieldContract.Always), origin, options);
+                    item, kind, new FrameFieldContract(name, name, FrameFieldContract.Always), originWord, options);
                 if (field.IsNotApplicable) continue;
                 RecordUnknown(diagnostics, kind, field);
                 fields.Add(field);
@@ -472,7 +590,7 @@ public static class FrameComposer
 
 
     /// <summary>契约适用条件判定（不满足 ⇒ NotApplicable，不渲染）。</summary>
-    private static bool Applies(FrameFieldContract contract, ConversationRenderItem item)
+    private static bool Applies(FrameFieldContract contract, IFrameRenderItem item)
         => contract.ApplicableWhen switch
         {
             FrameFieldContract.MessagePresent =>
@@ -482,13 +600,13 @@ public static class FrameComposer
         };
 
     private static UiField BuildField(
-        ConversationRenderItem item, string kind, FrameFieldContract contract,
-        PresentationOrigin origin, FrameComposerOptions options)
+        IFrameRenderItem item, string kind, FrameFieldContract contract,
+        string originWord, FrameComposerOptions options)
     {
         var name = contract.Name;
         var from = contract.From;
         var spec = options.Fields.Resolve(name);
-        var value = ValueOf(item, from, origin);
+        var value = ValueOf(item, from, originWord);
         var required = string.Equals(contract.ApplicableWhen, FrameFieldContract.Always, StringComparison.Ordinal);
 
         // 字段口径裁决（D 层唯一判据）：消费方禁再按「值是否存在」自行推断三态。
@@ -554,7 +672,7 @@ public static class FrameComposer
         }
     }
 
-    private static object? ValueOf(ConversationRenderItem item, string name, PresentationOrigin origin)
+    private static object? ValueOf(IFrameRenderItem item, string name, string originWord)
         => name switch
         {
             // 正文来源单源 = 帧字段袋（message 优先、text 兼容），**不回退 shaping summary**：
@@ -563,12 +681,12 @@ public static class FrameComposer
             "message" => FieldOf(item, "message") ?? FieldOf(item, "text"),
             "terminal" => item.Terminal,
             "archived" => item.Archived,
-            "presentation" => item.Presentation,
-            "origin" => origin.ToString(),
+            "presentation" => item.PresentationWord,
+            "origin" => originWord,
             _ => FieldOf(item, name),
         };
 
-    private static object? FieldOf(ConversationRenderItem item, string name)
+    private static object? FieldOf(IFrameRenderItem item, string name)
     {
         if (item.Fields is null || !item.Fields.TryGetValue(name, out var value) || string.IsNullOrEmpty(value))
         {

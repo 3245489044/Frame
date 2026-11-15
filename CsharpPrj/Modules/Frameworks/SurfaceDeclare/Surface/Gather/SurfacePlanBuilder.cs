@@ -282,7 +282,8 @@ public static class SurfacePlanBuilder
     public static IReadOnlyDictionary<string, string> RoleSlotsOf(SurfaceProgramDeclaration declaration)
     {
         var slots = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var role in new[] { "host", "card", "nested", "leaf" })
+        foreach (var role in new[] { SurfaceRolePolicy.Host, SurfaceRolePolicy.Card, SurfaceRolePolicy.Nested,
+                     SurfaceRolePolicy.Leaf, SurfaceRolePolicy.Region, SurfaceRolePolicy.Stream, SurfaceRolePolicy.Overlay })
         {
             if (declaration.Settings.TryGetValue("role_" + role + "_slot", out var slot) && slot.Length > 0)
             {

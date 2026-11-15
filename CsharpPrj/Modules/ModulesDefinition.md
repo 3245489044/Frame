@@ -2,7 +2,7 @@
 
 > 与 `Share\ShareDefinition.md` 同构：先按职责分组，再按模块落工程，模块内按架构角色切子目录。
 > 分组 = 职责分类，不是严格依赖分层；成员以磁盘目录与 `modules.json` 登记为准。
-> 共 28 个一级模块 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 30 个模块工程（不含 `Modules.csproj` 聚合工程）。
+> 共 30 个一级模块 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 32 个模块工程（不含 `Modules.csproj` 聚合工程）。
 
 ## 分组总览
 
@@ -10,7 +10,7 @@
 |---|---:|---|
 | `Foundations` | 7 | 基础内核：计算、并发、契约、治理、存储、线程、诊断基础设施 |
 | `Data` | 6 | 数据与键空间：组件数据、数据流、图、键、解析、节点 |
-| `Frameworks` | 7 | 通用框架：事件、执行、逻辑组合、观测、同步、校验、排布 |
+| `Frameworks` | 18 | 通用框架：能力解析、事件、执行、帧/表面、逻辑组合、观测、同步、校验、排布等 |
 | `Composition` | 5 | 组合与接线：元命令、参数解析、管线、注册表、端口接盒 |
 | `Orchestration` | 3 | 运行期编排：采集、维护、插件宿主 |
 
@@ -48,6 +48,17 @@
 | `Sync` | `Modules\Frameworks\Sync` | 同步协议 v1 契约与三端环路（Authority/Replica/Transport） |
 | `ValidationFramework` | `Modules\Frameworks\ValidationFramework` | 声明式校验引擎、提供器、反馈与验证 |
 | `LayoutKernel` | `Modules\Frameworks\LayoutKernel` | UI 智能排布内核：比例/最小像素/行带回收、分割面板几何、脏块判定、latest-wins 调度与收敛、投影判据 |
+| `CapabilityResolution` | `Modules\Frameworks\CapabilityResolution` | 层 + 能力三态 + fallback + 规范签名（BCL-only） |
+| `Frame` | `Modules\Frameworks\Frame` | 帧 id / 三段账 / 合成必要性判据（BCL-only、零引用） |
+| `FunctionFieldKernel` | `Modules\Frameworks\FunctionFieldKernel` | 函数化场内核（背景场 `IBackdropField` 消费） |
+| `Leveling` | `Modules\Frameworks\Leveling` | 级别声明（core/semi-core/other）/ 静态越级检测 / 运行期唯一守卫 |
+| `Messaging` | `Modules\Frameworks\Messaging` | 消息生命周期迁移表（BCL-only，命名空间 `Share.Messaging` 兼容） |
+| `Physics2D` | `Modules\Frameworks\Physics2D` | 2D 刚体求解器（确定性、零渲染依赖） |
+| `Signal` | `Modules\Frameworks\Signal` | 信号词表/判定/状态机内核（BCL-only，命名空间 `Share.Signal` 兼容） |
+| `SurfaceCompose` | `Modules\Frameworks\SurfaceCompose` | 帧组合与状态：合成/折叠/状态/投影端口/指纹（零域枚举，命名空间 `Share.Conversation.Rendering[.Surface]` 兼容） |
+| `SurfaceDeclare` | `Modules\Frameworks\SurfaceDeclare` | 表面声明与契约：声明解析/素材表/契约/解析结果/视觉事实（零会话语义） |
+| `SurfaceFrame` | `Modules\Frameworks\SurfaceFrame` | 通用帧基座：帧计划契约 / 绘制算子词表 / 指纹（BCL-only、零引用） |
+| `SurfaceModel` | `Modules\Frameworks\SurfaceModel` | 表面模型契约：图元/原因码/光照观感/阶段归属/字段/选择端口（BCL-only） |
 
 ## Composition（组合与接线）
 
@@ -80,7 +91,7 @@
 ## 路径与构建
 
 - 路径单一真源：`Frame\CsharpPrj\modules.json`
-- 生成链：`modules.json` → `Generate-ModulePaths.ps1` → `generated\Directory.Build.props.modules.generated.props`
+- 生成链：`modules.json` → `Generate-ModulePaths.ps1` → `Frame\generated\ModulePaths.generated.props`
 - csproj 引用一律使用 `$(Proj_<项目名>)`，禁止相对路径字面量
 - 聚合工程：`Modules.csproj` 引用全部模块，并用 `Compile Remove="<分组>\<模块>\**\*.cs"` 防止源码重复编译
 - `MainProj.sln` 只登记 6 个根伞工程，模块不直接挂 sln

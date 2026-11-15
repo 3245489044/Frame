@@ -42,8 +42,13 @@ public sealed record SurfaceDecorEntry(
     string MaterialSlot,
     bool MissingDeclaration)
 {
-    /// <summary>是否继承父面（不产面）。</summary>
-    public bool Inherits => !string.Equals(Tier, "root", StringComparison.Ordinal) && Plan.Stages.Count == 0;
+    /// <summary>
+    /// 是否继承父面（不产面）。
+    /// <para>判据单一来源 = <see cref="SurfaceRolePolicy.PaintsFace"/>：结构宿主/嵌套/叶子/流式角色恒不产面；
+    /// 产面角色则要求层级为 root 且阶段集非空（嵌套层级没有阶段 = 继承）。</para>
+    /// </summary>
+    public bool Inherits => !SurfaceRolePolicy.PaintsFace(Role)
+                            || (!string.Equals(Tier, "root", StringComparison.Ordinal) && Plan.Stages.Count == 0);
 
     /// <summary>
     /// 语义仰角（声明期定型）：合成序的**首键**与背景采样带的划分依据。

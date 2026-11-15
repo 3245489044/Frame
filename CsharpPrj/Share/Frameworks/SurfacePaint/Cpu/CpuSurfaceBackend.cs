@@ -183,20 +183,13 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
             if (plan.Paints(SurfacePaintStage.Chrome))
             {
-                // chrome 位图按「卡尺度、原点 0」构建，再整体平移进面的内容矩形。
-                var saved = graphics.Save();
-                try
-                {
-                    graphics.TranslateTransform(bounds.X, bounds.Y);
-                    SurfaceAmbientScene.PaintPanelChrome(
-                        card.Key, cardViewport, graphics,
-                        new Rectangle(0, 0, geometry.CardPx.Width, geometry.CardPx.Height),
-                        material, lightContext);
-                }
-                finally
-                {
-                    graphics.Restore(saved);
-                }
+                // 装饰只落卡外环：传入「面矩形 + 卡矩形（面内坐标）」，装饰不得覆盖卡边界上的材质描边。
+                SurfaceAmbientScene.PaintPanelChrome(
+                    card.Key, cardViewport, graphics,
+                    new Rectangle(0, 0, geometry.FacePx.Width, geometry.FacePx.Height),
+                    new Rectangle(0, 0, geometry.CardPx.Width, geometry.CardPx.Height)
+                        .Inflate(-geometry.PadPx, -geometry.PadPx),
+                    material, lightContext);
             }
 
             if (plan.Paints(SurfacePaintStage.FrameEdge))

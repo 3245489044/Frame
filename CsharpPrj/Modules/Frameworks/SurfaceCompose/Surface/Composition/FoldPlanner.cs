@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using Share.Conversation.Presentation;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -52,7 +51,7 @@ public static class FoldPlanner
                 new(
                     SurfaceRoleIds.Fold,
                     $"fold:round:{round.ToString(CultureInfo.InvariantCulture)}",
-                    PresentationSurface.Process,
+                    PresentationWords.Process,
                     "round",
                     new[] { label },
                     roots,

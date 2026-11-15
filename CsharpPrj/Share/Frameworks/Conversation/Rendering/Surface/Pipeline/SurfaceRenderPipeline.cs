@@ -186,9 +186,17 @@ public sealed class SurfaceRenderPipeline
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(declarations);
-        var plan = FrameComposer.Compose(items, policy, declarations.ComposerOptions, viewKey);
+        var plan = FrameComposer.Compose(items, SemanticsOf(policy, declarations), declarations.ComposerOptions, viewKey);
         return FoldPlanner.Apply(plan, fold, round, latestRound);
     }
+
+    /// <summary>
+    /// 域策略 → 机制语义（唯一适配点）：策略缺省 ⇒ 只带声明目录（零 kind 词、默认分组文案）。
+    /// </summary>
+    private static FrameSemantics SemanticsOf(FramePolicy? policy, SurfaceDeclarations declarations)
+        => policy is null
+            ? FrameSemantics.Of(declarations.Presentation)
+            : new FrameSemantics(policy.Kinds, policy.Labels, policy.Presentation);
 
     /// <summary>渲染：合成 + 投影 + 可见失败记账。</summary>
     /// <param name="carrierId">载体 id。</param>

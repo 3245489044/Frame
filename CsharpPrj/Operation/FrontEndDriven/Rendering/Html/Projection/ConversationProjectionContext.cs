@@ -8,6 +8,7 @@ using Share.Conversation;
 using Share.Conversation.ContextBinding;
 using Share.Conversation.Presentation;
 using Share.Conversation.Rendering;
+using Share.Conversation.Rendering.Surface;
 
 namespace FrontEndDriven.HtmlViewerBridge;
 
@@ -74,7 +75,10 @@ internal sealed class ConversationProjectionContext
 
     /// <summary>操作流判定（**唯一判据 = 声明面**）：Operation 面永不出气泡。</summary>
     public bool IsOperation(ConversationRenderItem item)
-        => Presentation.SurfaceOf(PresentationOf(item).ClassId) == PresentationSurface.Operation;
+        => string.Equals(
+            Presentation.SurfaceWordOf(PresentationOf(item).ClassId),
+            PresentationWords.Operation,
+            StringComparison.Ordinal);
 
     /// <summary>气泡锚点（单源谓词，委托 <see cref="AttachPlanner.IsBubbleAnchor(ConversationRenderItem, PresentationDeclaration)"/>）。</summary>
     public bool IsAnchor(ConversationRenderItem item) => AttachPlanner.IsBubbleAnchor(item, Presentation);

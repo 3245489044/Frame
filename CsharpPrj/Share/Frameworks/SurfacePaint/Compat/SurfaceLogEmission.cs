@@ -53,8 +53,11 @@ public readonly record struct ShapeBudget(string MessageId, int HeartbeatMs, int
 /// </summary>
 public static class SurfaceLogEmission
 {
-    /// <summary>空拍并入窗口的受控键（窗口折叠数由调用方随下一条明细回填）。</summary>
-    public const string FrameTimingKey = "frame.pipeline.timing.empty";
+    /// <summary>
+    /// 帧拍状态判定键，**与主行同键**：折叠账的 <c>source</c> 必须能对上它压的那条主行，
+    /// 否则「压了多少」永远无法与「发了什么」关联。
+    /// </summary>
+    public const string FrameTimingKey = "frame.pipeline.timing";
 
     /// <summary>指针成员合并的受控键（事件驱动合并，不是日志；折叠数随每帧 timing 回填）。</summary>
     public const string PointerCoalesceKey = "surface.pointer.coalesce";
@@ -119,8 +122,11 @@ public static class SurfaceLogEmission
     /// <summary>「帧已合成」的兜底窗口（与原 <c>_lastComposedLogMs</c> 的 1s 一致）。</summary>
     public const int FrameComposedMs = 1000;
 
-    /// <summary>合成分段计时行的兜底窗口（与原 <c>_lastSegmentsLogMs</c> 的 1s 一致）。</summary>
-    public const int FrameSegmentsMs = 1000;
+    /// <summary>
+    /// 合成分段计时行的兜底窗口。必须显著大于实测帧周期，否则「每窗口 1 行」退化为「每帧 1 行」
+    /// （帧周期 ≈ 该窗口时，采样分支对每一帧都成立，闸等于直通）。
+    /// </summary>
+    public const int FrameSegmentsMs = 5000;
 
     /// <summary>缓存账心跳窗口（与原 <c>CacheBeatIntervalMs</c> 的 5s 一致）。</summary>
     public const int CacheBeatMs = 5000;
@@ -146,10 +152,10 @@ public static class SurfaceLogEmission
     /// <para>超限不丢发生量：被折叠的行计入下一次放行时回填的 <c>surface.log.suppressed</c>
     /// （source=<see cref="BeatBudgetKey"/>），折叠行本身也受同一上限约束（≤1 行/拍）。</para>
     /// </summary>
-    public const int BeatRowsPerSecond = 6;
+    private const int BeatRowsPerSecond = 6;
 
     /// <summary>拍级总量上限的受控键：既是闸键，也是折叠行的 <c>source</c>（同源，禁两套字面量）。</summary>
-    public const string BeatBudgetKey = "surface.beat.budget";
+    private const string BeatBudgetKey = "surface.beat.budget";
 
     /// <summary>相位账的兜底窗口（只有来源/中止变化才必发，其余每秒最多一条）。</summary>
     public const int PhaseAccountMs = 1000;
@@ -280,6 +286,65 @@ public static class SurfaceLogEmission
     /// <param name="subject">窗口键（空 ⇒ 全局桶）。</param>
     public static long ConsumePointerSuppressed(string? subject = null)
         => ConsumeSuppressed(PointerCoalesceKey, subject);
+
+    /// <summary>
+    /// 折叠账的汇总窗口：同一 (窗口, source) 在一个窗口内只落一行，<c>suppressed</c> 是该窗口的累计条数。
+    /// <para>为什么折叠账必须汇总：折叠行是「抑制器的自述」。此前每个抑制事件各落一行，
+    /// 于是 `windowMs=16` 的指针合并变成每帧一行；抑制器的输出比被抑制者更密时，
+    /// 压日志的手段本身就是最大的噪声源。汇总后每源每窗口至多一行，且条数不丢。</para>
+    /// </summary>
+    public const int FoldReportMs = 30_000;
+
+    private static readonly object FoldGate = new();
+    private static readonly Dictionary<string, FoldBucket> FoldLedger = new(StringComparer.Ordinal);
+
+    /// <summary>单 (窗口, source) 的折叠账：上次落盘时刻 + 待回填累计量。</summary>
+    private sealed class FoldBucket
+    {
+        public long LastMs;
+        public long Pending;
+    }
+
+    /// <summary>
+    /// 折叠账的唯一落盘点：按 (窗口, source) 汇总，窗口内至多一行。
+    /// <para>调用点只交「本次压了几条」，不再各自拼 <c>surface.log.suppressed</c> 载荷：
+    /// 六个发射点各写一份同形对象 = 同一事实的六个写者。汇总状态集中在此，
+    /// 各发射点只补窗口身份（<paramref name="window"/>）。</para>
+    /// </summary>
+    /// <param name="window">窗口身份（窗体 id 或 <c>global</c>）。</param>
+    /// <param name="source">被折叠的键（= 该主行的 msgId）。</param>
+    /// <param name="suppressed">本次被折叠的条数；≤0 ⇒ 无事实，不记账。</param>
+    public static void ReportFolded(string window, string source, long suppressed)
+    {
+        if (suppressed <= 0) return;
+
+        var now = Environment.TickCount64;
+        var key = window + "|" + source;
+        long emit;
+        lock (FoldGate)
+        {
+            if (!FoldLedger.TryGetValue(key, out var bucket))
+            {
+                bucket = new FoldBucket();
+                FoldLedger[key] = bucket;
+            }
+
+            bucket.Pending += suppressed;
+            if (now - bucket.LastMs < FoldReportMs) return;
+
+            bucket.LastMs = now;
+            emit = bucket.Pending;
+            bucket.Pending = 0;
+        }
+
+        SurfaceCompatLog.Log("surface.log.suppressed", new
+        {
+            window,
+            source,
+            windowMs = FoldReportMs,
+            suppressed = emit,
+        });
+    }
 
     private static readonly object BeatGate = new();
     private static readonly Dictionary<string, long> BeatFolded = new(StringComparer.Ordinal);

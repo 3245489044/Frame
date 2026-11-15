@@ -4,6 +4,7 @@ using System;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
@@ -93,6 +94,18 @@ public static class SurfaceHostCompositor
         public int Argb { get; }
     }
 
+    /// <summary>
+    /// 属性通道的唯一基色来源：本窗合成图局部均值 → 窗口背板低通采样 → 父链不透明底。
+    /// <para>顺序不可交换：合成图已含页场与下层卡面；背板只含内容层；页底色是最后的确定性下界。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    private static int BehindOf(Control control)
+    {
+        if (SurfacePresentHost.TrySampleComposite(control, out var local)) return local;
+        if (SurfaceFrostedFace.TryBehind(control, out var frosted)) return frosted;
+        return OpaqueBehind(control);
+    }
+
     /// <summary>材质 → 不透明合成面（无 fill/gradient ⇒ false）。</summary>
     /// <param name="control">目标控件（提供父链底色）。</param>
     /// <param name="material">已解析材质。</param>
@@ -101,8 +114,8 @@ public static class SurfaceHostCompositor
     {
         face = default!;
         // 填充取值单源 = SurfaceMaterialFace（与页底色/属性通道同一口径：fill|gradient、A>0 叠底）。
-        // L1 磨砂：属性通道控件用背板低通采样色当基底（emulated；不可用 ⇒ 保留原父链底色）。
-        var behind = SurfaceFrostedFace.TryBehind(control, out var frosted) ? frosted : OpaqueBehind(control);
+        // 属性通道不能承载 alpha：基色取「控件背后的真实像素」（合成图/背板），再由材质 fill 叠色。
+        var behind = BehindOf(control);
         if (!SurfaceMaterialFace.TryGetOpaqueFill(material, behind, out var argb)) return false;
 
         face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control));
@@ -131,7 +144,7 @@ public static class SurfaceHostCompositor
     public static int RevisionOf(Control control)
     {
         var box = Revisions.GetValue(control, static _ => new RevisionBox());
-        var behind = OpaqueBehind(control);
+        var behind = BehindOf(control);
         var dpi = control.DeviceDpi;
         var width = control.Width;
         var height = control.Height;

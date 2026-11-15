@@ -44,6 +44,13 @@ public sealed record SurfaceFrameSnapshot(
     long CreatedAtMs)
 {
     /// <summary>
+    /// 逐卡内容裁剪（窗口客户区 DIP；键 = 卡片键）。
+    /// <para>由合成器按「父卡角色 + 几何包含」派生：子面不得覆盖父卡边界。载体只读，不再按控件树另算一套。</para>
+    /// </summary>
+    public IReadOnlyDictionary<string, Rectangle> ClipBounds { get; init; } =
+        new Dictionary<string, Rectangle>(StringComparer.Ordinal);
+
+    /// <summary>
     /// 卡片叠放顺序（深度 → 面积↓ → 键；由 <see cref="SurfaceFrameComposer"/> 输出）。
     /// <para>合成/呈现的**唯一顺序真源**：下游不得自算排序，也不得改用载体 z-order。</para>
     /// </summary>

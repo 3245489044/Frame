@@ -145,9 +145,9 @@ public sealed class SurfacePaintSession : IDisposable
 
         var viewport = _host.Viewport;
 
-        // 页场是唯一由 Composer 生产的窗口级位图：按控件在宿主内的偏移切一片贴到本控件上。
-        // 缺失/尺寸不符 ⇒ 不贴（不伪造），后续卡片面仍照常绘制。
-        if (snapshot?.PageField is { } pageField)
+        // 页场是窗口级唯一产物：由整窗合成落一次。只有「本进程不申请整窗合成」时，
+        // 兼容路径才按控件切片重贴（legacy 回退）；否则重复贴片会盖掉父卡边界与装饰环。
+        if (!SurfaceCompositionOptions.Default.ComposedPresent && snapshot?.PageField is { } pageField)
         {
             var source = new Rectangle(viewport.OffsetX, viewport.OffsetY, bounds.Width, bounds.Height);
             if (source.Width > 0 && source.Height > 0

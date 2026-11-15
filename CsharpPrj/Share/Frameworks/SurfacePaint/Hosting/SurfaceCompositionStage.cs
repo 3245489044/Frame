@@ -284,10 +284,23 @@ public static class SurfaceWindowComposition
             var saved = graphics.Save();
             try
             {
-                if (card.ClipPx is { } clip)
+                Rectangle? clip = card.ClipPx;
+                // 框架层内容裁剪：父卡边界必须存活（不依赖载体控件树）。DIP → 像素按卡比例换算。
+                if (snapshot.ClipBounds.TryGetValue(card.Key, out var clipDip))
                 {
-                    if (clip.Width <= 0 || clip.Height <= 0) continue;
-                    graphics.SetClip(clip, CombineMode.Intersect);
+                    var scale = card.Scale > 0f ? card.Scale : 1f;
+                    var clipPx = new Rectangle(
+                        (int)Math.Round(clipDip.X * scale),
+                        (int)Math.Round(clipDip.Y * scale),
+                        (int)Math.Round(clipDip.Width * scale),
+                        (int)Math.Round(clipDip.Height * scale));
+                    clip = clip is { } carrier ? Rectangle.Intersect(carrier, clipPx) : clipPx;
+                }
+
+                if (clip is { } effective)
+                {
+                    if (effective.Width <= 0 || effective.Height <= 0) continue;
+                    graphics.SetClip(effective, CombineMode.Intersect);
                 }
 
                 // 面位图本身已含 pad 外圈阴影（02 §3.4：band 再画一次 = 2a−a²，band 内沿出现硬跳变）。

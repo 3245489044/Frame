@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Modules.Parsing.Markup;
-using Share.Conversation.Presentation;
 using Share.Conversation.Rendering.Surface;
 using UiBackend;
 using UiBackend.Abstractions;
@@ -95,9 +94,9 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
         {
             attributes["class"] = cls;
         }
-        if (node.Surface != PresentationSurface.Unknown)
+        if (!string.Equals(node.Surface, PresentationWords.Unknown, StringComparison.Ordinal))
         {
-            attributes["data-surface"] = node.Surface.ToString().ToLowerInvariant();
+            attributes["data-surface"] = node.Surface;
         }
         if (node.Category is { Length: > 0 } category)
         {

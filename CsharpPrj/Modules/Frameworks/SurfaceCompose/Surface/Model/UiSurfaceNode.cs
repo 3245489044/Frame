@@ -1,7 +1,6 @@
 #nullable enable
 
 using System.Collections.Generic;
-using Share.Conversation.Presentation;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -11,7 +10,7 @@ namespace Share.Conversation.Rendering.Surface;
 /// </summary>
 /// <param name="Role">角色（<see cref="SurfaceRoleIds"/>）。</param>
 /// <param name="Key">稳定键（差分/折叠单位；禁随机）。</param>
-/// <param name="Surface">复用既有结构面（bubble/process/operation/notice/unknown）。</param>
+/// <param name="Surface">结构面词（复用既有结构面：bubble/process/operation/notice/unknown；词表 = <see cref="PresentationWords"/>）。</param>
 /// <param name="Class">呈现类 id（<c>PresentationDeclaration</c> 的键）。</param>
 /// <param name="Fields">结构化字段（有序）。</param>
 /// <param name="Children">子节点（有序）。</param>
@@ -20,7 +19,7 @@ namespace Share.Conversation.Rendering.Surface;
 public sealed record UiSurfaceNode(
     string Role,
     string Key,
-    PresentationSurface Surface,
+    string Surface,
     string Class,
     IReadOnlyList<UiField> Fields,
     IReadOnlyList<UiSurfaceNode> Children,

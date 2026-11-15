@@ -1707,9 +1707,9 @@ internal sealed class SurfaceRefreshHost
         var triggerKind = DescribeTriggerKind(result.Trigger);
         var outcome = OutcomeCode(result.Outcome);
         var produced = result.Outcome == RefreshOutcome.Changed;
-        // 折叠判据由「状态变化必发」类别承担（SurfaceLogEmission.StateChangeBudgets）：状态快照变化 ⇒ 必发，
-        // 同形 ⇒ 兜底窗口（1s）折叠。合成过但内容未变（Unchanged 且未交付）仍要出行——
-        // 那 2.7s 的合成成本是分段证据的全部意义，不能因为「契约说没事发生」就被折叠掉。
+        // 折叠判据由「状态变化必发」类别承担（SurfaceLogEmission.StateChangeBudgets）：结构快照变化 ⇒ 必发，
+        // 同形 ⇒ 兜底窗口（1s）+ 拍级总量上限折叠。慢帧的分段成本由 compose.segments（过阈必发）承载，
+        // 不再靠「每拍两行」暗示——代次进快照会让 1s 兜底永不生效。
         // 「本拍合成过」的唯一编码是渲染器的 LastGeneration（逐拍复位；合成身份不是耗时，
         // 关掉计时刻度也必须可判）。不再同时用 LastComposeMs 编码同一事实。
         var composeRan = rendered && renderer.LastGeneration.HasValue;
@@ -1872,15 +1872,9 @@ internal sealed class SurfaceRefreshHost
         return delta;
     }
 
-    /// <summary>折叠行（唯一落盘点）：<c>surface.log.suppressed</c> 的字段与模板保持不变，只由闸回填。</summary>
+    /// <summary>折叠行的宿主出口：汇总与落盘由闸单点承担，本方法只补窗口身份。</summary>
     private void LogSuppressed(string source, int windowMs, long suppressed)
-        => FrontEndDrivenLog.Log("surface.log.suppressed", new
-        {
-            window = _windowId,
-            source,
-            windowMs,
-            suppressed,
-        });
+        => SurfaceLogEmission.ReportFolded(_windowId, source, suppressed);
 
     /// <summary>
     /// 显示层折叠账的唯一出口：取走 <see cref="LogCollapser"/> **实际丢弃**的条数（与它的汇总行
@@ -1921,13 +1915,13 @@ internal sealed class SurfaceRefreshHost
                 : row.DegradeReason ?? "-")));
         var overruns = rows.Count(row => row.Over);
 
-        // 形状签名 = 来源 + 中止 + 预算判定 + 九相位状态/原因（Ran 只记 ran，不记毫秒，也不记帧号）：
+        // 形状签名 = 来源 + 中止 + 九相位状态/原因（Ran 只记 ran，不记毫秒，也不记帧号）：
         // 相位耗时逐拍在变，把它放进签名等于每拍一行；耗时本身仍由落盘行的 phases 字段承载（模板不变）。
+        // 预算判定是测量结果（随负载真假交替），不是结构身份：进签名会让 30s 心跳永不生效。
         var phaseShape = string.Join(
             "|",
             source,
             abort,
-            withinBudget is null ? "-" : (withinBudget.Value ? "true" : "false"),
             string.Join(
                 ",",
                 rows.Select(row => row.Phase + "=" + row.Status.ToString().ToLowerInvariant()

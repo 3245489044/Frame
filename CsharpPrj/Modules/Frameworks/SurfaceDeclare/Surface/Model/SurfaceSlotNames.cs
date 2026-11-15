@@ -21,6 +21,12 @@ public static class SurfaceSlotNames
     /// <summary>结构宿主槽（SplitContainer/SplitterPanel；各档映射 flat）。</summary>
     public const string HostSurface = "host_surface";
 
+    /// <summary>嵌套容器槽（不铺底色/不画边/不投影 ⇒ 不产面）。</summary>
+    public const string NestedSurface = "nested_surface";
+
+    /// <summary>叶子/行槽（只保留凹陷底或继承父面）。</summary>
+    public const string LeafSurface = "leaf_surface";
+
     /// <summary>行/兜底实心槽（属性通道全局回退）。</summary>
     public const string RowSurface = "row_surface";
 

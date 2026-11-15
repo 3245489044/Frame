@@ -421,8 +421,9 @@ public sealed class HtmlEventBridge
         if (string.IsNullOrEmpty(result))
         {
             // 同一绑定循环已产出写回计划 ⇒ 空文本是预期伴随产物，不再打“跳过（空产物）”噪声。
+            // 空产物是「未写回」的否定结果，仍须有载体：走已注册的 Debug 级 `.empty` 键，不占用 Info 面。
             if (!planEmitted)
-                Report("EventBridge_writeback", $"目标 {target} → 跳过（skipReason=empty-output）");
+                Report("EventBridge_writeback.empty", $"目标 {target} → 跳过（skipReason=empty-output）");
             return;
         }
         if (_hostWriters.TryGetValue(target, out var writer))

@@ -531,6 +531,10 @@ public sealed class SurfaceFrameComposer
             .ThenBy(card => card.Key, StringComparer.Ordinal)
             .ToList();
 
+        // 逐卡内容裁剪（框架层单点）：父卡有面 ⇒ 子面让出 gutter+圆角，父边界不可能被子面覆盖。
+        // 判据只用结构事实（角色 + 几何包含），不读控件树，也不依赖载体遍历顺序。
+        var clipBounds = ComputeContentClips(ordered, gather, input.Viewport);
+
         // B 路线（分层捕获）：一次 Compose 一个累加器；无玻璃档/关开关/无背景/非引擎后端 ⇒ 不建（零成本）。
         var composite = CreateComposite(input, facts, backend.Kind, degradations);
         var layered = composite is not null;
@@ -961,6 +965,7 @@ public sealed class SurfaceFrameComposer
         {
             // 叠放顺序由本处唯一产出：下游（整窗合成/上屏）只按此表落笔，不另算排序、不用载体 z-order。
             OrderedKeys = ordered.Select(item => item.Key).ToArray(),
+            ClipBounds = clipBounds,
             Pointer = gather.Pointer,
             AmbientEnabled = SurfaceAmbientScene.Enabled,
             QualityProfile = gather.Budget.Quality.ToString().ToLowerInvariant(),
@@ -1043,13 +1048,8 @@ public sealed class SurfaceFrameComposer
                 SurfaceLogEmission.FrameComposedKey, snapshot.WindowId);
             if (composedFolded > 0)
             {
-                _log.Write("surface.log.suppressed", new
-                {
-                    window = snapshot.WindowId,
-                    source = SurfaceLogEmission.FrameComposedKey,
-                    windowMs = SurfaceLogEmission.FrameComposedHeartbeatMs,
-                    suppressed = composedFolded,
-                });
+                SurfaceLogEmission.ReportFolded(
+                    snapshot.WindowId, SurfaceLogEmission.FrameComposedKey, composedFolded);
             }
 
             _lastComposedSignature = composedSignature;
@@ -1698,6 +1698,53 @@ public sealed class SurfaceFrameComposer
     }
 
     /// <summary>层序真值：装饰条目父链深度优先，采集期 <c>DepthHint</c> 兜底（两者一致时无差异）。</summary>
+    /// <summary>
+    /// 逐卡内容裁剪的**唯一实现**：父卡（有面角色）按 <c>gutter + 圆角</c> 内缩，子卡不得覆盖该边界。
+    /// <para>祖先判定 = 几何包含 + 严格更小深度（结构事实）；不读控件树，也不依赖载体枚举顺序。</para>
+    /// </summary>
+    /// <param name="ordered">本帧卡片（已按深度/面积排序）。</param>
+    /// <param name="gather">聚拢事实（角色/深度 + 令牌）。</param>
+    /// <param name="viewport">窗口视口（DIP→像素）。</param>
+    private static IReadOnlyDictionary<string, Rectangle> ComputeContentClips(
+        IReadOnlyList<SurfaceCardGeometry> ordered, SurfaceGatherFrame gather, SurfaceViewport viewport)
+    {
+        var clips = new Dictionary<string, Rectangle>(StringComparer.Ordinal);
+        if (ordered.Count < 2) return clips;
+
+        // gutter/圆角与装饰层同一令牌源（SurfaceAmbientTokens）；未开装饰 ⇒ 无内缩需求。
+        var ambient = SurfaceAmbientTokens.FromTokens(gather.Plan.Tokens);
+        var inset = (int)Math.Round((ambient.Gutter + ambient.CornerRadius) * viewport.Scale);
+        if (inset <= 0) return clips;
+
+        foreach (var card in ordered)
+        {
+            var entry = gather.Decor.For(card.Key);
+            if (entry is null) continue;
+
+            SurfaceCardGeometry? parent = null;
+            var parentDepth = -1;
+            foreach (var candidate in ordered)
+            {
+                if (string.Equals(candidate.Key, card.Key, StringComparison.Ordinal)) continue;
+                var other = gather.Decor.For(candidate.Key);
+                if (other is null || other.Depth >= entry.Depth) continue;
+                if (!SurfaceRolePolicy.ReservesContentInset(other.Role)) continue;
+                if (!candidate.BoundsDip.Contains(card.BoundsDip)) continue;
+                if (other.Depth <= parentDepth) continue;
+                parent = candidate;
+                parentDepth = other.Depth;
+            }
+
+            if (parent is null) continue;
+            var content = parent.BoundsDip;
+            content.Inflate(-inset, -inset);
+            if (content.Width <= 0 || content.Height <= 0) continue;
+            clips[card.Key] = content;
+        }
+
+        return clips;
+    }
+
     private static int DepthOf(SurfaceGatherFrame gather, SurfaceCardGeometry card)
         => gather.Decor.For(card.Key)?.Depth ?? card.DepthHint;
 

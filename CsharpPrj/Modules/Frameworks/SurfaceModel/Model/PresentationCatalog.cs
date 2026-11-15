@@ -107,6 +107,15 @@ public interface IPresentationCatalog
 
     /// <summary>段内行是否折叠为摘要行（未声明 ⇒ false）。</summary>
     bool CategoryRowFold(string? categoryId);
+
+    /// <summary>分类是否已声明（未声明 ⇒ false：按非分类段处理）。</summary>
+    bool HasCategory(string? categoryId);
+
+    /// <summary>分类默认展开（未声明 ⇒ false）。</summary>
+    bool CategoryOpensByDefault(string? categoryId);
+
+    /// <summary>分类「有异常才展开」（未声明 ⇒ false）。</summary>
+    bool CategoryOpensOnError(string? categoryId);
 }
 
 /// <summary>空目录（声明不可用）：一切落 unknown，不猜、不成气泡。</summary>
@@ -178,4 +187,13 @@ public sealed class EmptyPresentationCatalog : IPresentationCatalog
 
     /// <inheritdoc />
     public bool CategoryRowFold(string? categoryId) => false;
+
+    /// <inheritdoc />
+    public bool HasCategory(string? categoryId) => false;
+
+    /// <inheritdoc />
+    public bool CategoryOpensByDefault(string? categoryId) => false;
+
+    /// <inheritdoc />
+    public bool CategoryOpensOnError(string? categoryId) => false;
 }

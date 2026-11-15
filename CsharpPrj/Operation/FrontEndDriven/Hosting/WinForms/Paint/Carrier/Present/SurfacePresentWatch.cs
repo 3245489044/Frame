@@ -193,30 +193,20 @@ internal static class SurfacePresentWatch
         var composedDeliveries = SurfacePresentHost.PresentCounterText.Of(deliveriesShown);
         var watchDrivesText = SurfacePresentHost.PresentCounterText.Of(watchDrivesShown);
 
-        // 形状签名 = 分支码 + 计数元组（**不含 sinceMountMs**：挂载时长每秒都在变，进了签名就等于每秒必发）。
+        // 形状签名 = 分支码（呈现形态 / 链路 / 是否驱动）。
         // 判定/心跳/折叠计数全由闸承担（窗口见 SurfaceLogEmission.ShapeBudgets 的 PresentTickHeartbeatMs）。
+        // 计数元组只增不减 ⇒ 忙时每帧都"变化"，进签名等于每帧一行；三计数已由 frame.pipeline.health 承载。
         var shape = string.Join(
             "|",
             composed ? "composed" : "legacy",
             chain,
-            drove ? "1" : "0",
-            presentRequests ?? "-",
-            composedPresents ?? "-",
-            emptyPresents ?? "-",
-            composedDeliveries ?? "-",
-            watchDrivesText ?? "-");
+            drove ? "1" : "0");
 
         SurfaceLogEmission.EmitOnShape(
             SurfaceLogEmission.PresentTickKey,
             window,
             shape,
-            (source, windowMs, suppressed) => FrontEndDrivenLog.Log("surface.log.suppressed", new
-            {
-                window,
-                source,
-                windowMs,
-                suppressed,
-            }),
+            (source, _, suppressed) => SurfaceLogEmission.ReportFolded(window, source, suppressed),
             _ => FrontEndDrivenLog.Log("surface.frame.present_tick", new
             {
                 window,

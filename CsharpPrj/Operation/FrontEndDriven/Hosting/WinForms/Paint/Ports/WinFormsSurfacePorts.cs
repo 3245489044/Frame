@@ -339,14 +339,8 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
             Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackKey,
             Share.SurfacePaint.Compat.SurfaceLogEmission.BatchFallbackMs,
             null,
-            static (source, windowMs, suppressed) => Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                "surface.log.suppressed", new
-                {
-                    window = "global",
-                    source,
-                    windowMs,
-                    suppressed,
-                }),
+            static (source, _, suppressed) => Share.SurfacePaint.Compat.SurfaceLogEmission.ReportFolded(
+                "global", source, suppressed),
             _ => Share.SurfacePaint.Compat.SurfaceCompatLog.Log("engine.batch.fallback", new { reason }));
     }
 

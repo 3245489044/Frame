@@ -48,6 +48,74 @@ internal static class SurfacePresentHost
     // 一个窗口的 Attach/Detach 与另一个窗口的读数并发时，普通 Dictionary 会撕裂/抛集合已修改。
     private static readonly ConditionalWeakTable<Form, Hook> Hooks = new();
 
+    /// <summary>属性通道本地基色的采样缓存（键 = 控件；值随合成代次/矩形/DPI 失效）。</summary>
+    private static readonly ConditionalWeakTable<Control, CompositeSample> CompositeSamples = new();
+
+    /// <summary>
+    /// 取本控件矩形在**当前整窗合成图**上的平均色（属性通道唯一可用的真实局部基色）。
+    /// <para>为什么不用页底色常量：WinForms 属性通道无 alpha，用页色当底会让控件变成「白块/灰块」；
+    /// 合成图已经包含页场与父卡面，采样它才等于「控件背后的像素」。</para>
+    /// <para>只读：不写合成图；仅在 UI 线程调用（属性写入本身就在 UI 线程）。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="argb">不透明平均色。</param>
+    internal static bool TrySampleComposite(Control control, out int argb)
+    {
+        argb = 0;
+        if (control is null || control.IsDisposed || !control.IsHandleCreated) return false;
+        var form = control.FindForm();
+        if (form is null || !Hooks.TryGetValue(form, out var hook)) return false;
+        var composite = hook.Composite;
+        if (composite is null || composite.Width <= 0 || composite.Height <= 0) return false;
+
+        var origin = form.PointToClient(control.PointToScreen(Point.Empty));
+        var rect = Rectangle.Intersect(
+            new Rectangle(origin, control.ClientSize), new Rectangle(Point.Empty, composite.Size));
+        if (rect.Width <= 0 || rect.Height <= 0) return false;
+
+        var cache = CompositeSamples.GetValue(control, static _ => new CompositeSample());
+        var generation = hook.CompositeGeneration;
+        if (cache.Valid && cache.Generation == generation && cache.Rect == rect && cache.Dpi == control.DeviceDpi)
+        {
+            argb = cache.Argb;
+            return true;
+        }
+
+        // 合成图以不透明页底起笔（SourceCopy），因此 A 恒为 255；跨步取样即可，无需逐像素。
+        var stride = Math.Max(1, Math.Min(rect.Width, rect.Height) / 12);
+        long r = 0, g = 0, b = 0, count = 0;
+        for (var y = rect.Top; y < rect.Bottom; y += stride)
+        {
+            for (var x = rect.Left; x < rect.Right; x += stride)
+            {
+                var pixel = composite.GetPixel(x, y);
+                if (pixel.A == 0) continue;
+                r += pixel.R;
+                g += pixel.G;
+                b += pixel.B;
+                count++;
+            }
+        }
+
+        if (count == 0) return false;
+        argb = Color.FromArgb(255, (int)(r / count), (int)(g / count), (int)(b / count)).ToArgb();
+        cache.Valid = true;
+        cache.Generation = generation;
+        cache.Rect = rect;
+        cache.Dpi = control.DeviceDpi;
+        cache.Argb = argb;
+        return true;
+    }
+
+    private sealed class CompositeSample
+    {
+        internal bool Valid;
+        internal long Generation = -1;
+        internal Rectangle Rect;
+        internal int Dpi;
+        internal int Argb;
+    }
+
     /// <summary>
     /// 跨窗口累计的空交付次数（**投影**：逐窗口账本 <see cref="PresentLedger.Empty"/> 求和，不是第二本账）。
     /// <para>逐窗口判据必须用 <see cref="FactsOf"/>：进程累计按窗口发布会把其它窗口的量算进本窗口

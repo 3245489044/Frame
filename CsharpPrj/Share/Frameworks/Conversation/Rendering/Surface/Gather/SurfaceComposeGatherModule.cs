@@ -63,29 +63,46 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
         foreach (var card in cards)
         {
             var role = planBundle.DescribeCard(card.ContainerKey, card.MaterialSlot);
-            var roleName = role?.Role ?? DeriveRole(card.MaterialSlot, card.DepthHint);
-            // B6-4：角色 → 声明槽（host/card/nested/leaf）；未声明角色沿用采集槽。
+            // 角色声明优先；未声明容器由策略表从「槽 + 父链深度」派生（不再在这里写 if-chain）。
+            var roleName = string.IsNullOrWhiteSpace(role?.Role)
+                ? SurfaceRolePolicy.Of(card.MaterialSlot, card.DepthHint)
+                : role!.Role;
+            // B6-4：角色 → 声明槽（host/card/nested/leaf/region/stream/overlay）；未声明角色沿用采集槽。
             var slot = planBundle.RoleSlot(roleName);
             if (slot.Length == 0) slot = card.MaterialSlot;
-            var material = planBundle.FindMaterial(slot) ?? planBundle.FindMaterial(card.MaterialSlot);
+
+            var paintsFace = SurfaceRolePolicy.PaintsFace(roleName);
+            // 不产面角色不得回落到采集槽（那会把结构容器又画成一张完整卡）。
+            var material = planBundle.FindMaterial(slot)
+                           ?? (paintsFace ? planBundle.FindMaterial(card.MaterialSlot) : null);
             if (material is null)
             {
+                if (!paintsFace)
+                {
+                    // 结构/嵌套/叶子角色不消费材质：缺映射不构成「声明缺失」，按继承面显式登记。
+                    entries[card.Key] = new SurfaceDecorEntry(
+                        card.Key, roleName, "nested", card.DepthHint, SurfaceDecorPlan.None, slot, false)
+                    {
+                        Elevation = SurfaceElevationOrder.Of(null, slot, roleName),
+                    };
+                    continue;
+                }
+
                 entries[card.Key] = SurfaceDecorEntry.Missing(card.Key, slot);
                 continue;
             }
 
-            var nested = IsNested(roleName);
-            var tier = nested ? "nested" : role?.Tier ?? (card.DepthHint > 0 ? "nested" : "root");
+            var tier = role?.Tier ?? (card.DepthHint > 0 ? "nested" : "root");
             var depth = role?.Depth ?? card.DepthHint;
             var scope = ScopeOf(roleName, material);
-            // 嵌套/叶子：不产面（继承父面）——阶段集显式为空的唯一判据。
+            // 不产面：阶段集显式为空的唯一判据（继承父面/页场）。
             // 但「缺声明」不因不产面而豁免：没写 decor 的嵌套/叶子同样记账（非空即红）。
-            var decorPlan = nested
-                ? new SurfaceDecorPlan(
+            var decorPlan = paintsFace
+                ? SurfaceDecorPlan.Resolve(material, scope, pageField)
+                : new SurfaceDecorPlan(
                     SurfaceDecoration.None,
                     Array.Empty<SurfacePaintStage>(),
-                    material.DecorDeclared ? string.Empty : "decor-undeclared:" + material.MaterialId)
-                : SurfaceDecorPlan.Resolve(material, scope, pageField);
+                    material.DecorDeclared ? string.Empty : "decor-undeclared:" + material.MaterialId);
             entries[card.Key] = new SurfaceDecorEntry(
                 card.Key, roleName, tier, depth, decorPlan, slot,
                 MissingDeclaration: decorPlan.Missing.Length > 0)
@@ -98,28 +115,10 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
         return new SurfaceDecorBundle(entries);
     }
 
-    /// <summary>
-    /// 未声明容器的角色派生（采集槽 + 父链深度）：不再一律回落 face，
-    /// 否则每层结构容器都拿到一张完整卡（渐变+边+影+环）。
-    /// </summary>
-    private static string DeriveRole(string slot, int depth)
-    {
-        if (string.Equals(slot, "host_surface", StringComparison.OrdinalIgnoreCase)) return "host";
-        if (string.Equals(slot, "panel_surface", StringComparison.OrdinalIgnoreCase))
-            return depth > 0 ? "region" : "card";
-        if (string.Equals(slot, "nested_surface", StringComparison.OrdinalIgnoreCase)) return "nested";
-        return "face";
-    }
-
-    private static bool IsNested(string role)
-        => string.Equals(role, "nested", StringComparison.OrdinalIgnoreCase)
-           || string.Equals(role, "leaf", StringComparison.OrdinalIgnoreCase)
-           || string.Equals(role, "stream", StringComparison.OrdinalIgnoreCase);
-
     private static SurfaceDecorScope ScopeOf(string role, ResolvedMaterial material)
     {
-        if (string.Equals(role, "host", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(role, "region", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(role, SurfaceRolePolicy.Host, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(role, SurfaceRolePolicy.Region, StringComparison.OrdinalIgnoreCase))
         {
             return SurfaceDecorScope.PageHost;
         }

@@ -106,12 +106,13 @@ public sealed record SurfacePlanBundle(
         if (RoleSlots.TryGetValue(role!, out var slot) && slot.Length > 0) return slot;
         return role!.ToLowerInvariant() switch
         {
-            "host" => "host_surface",
-            "card" => "panel_surface",
-            "nested" => "nested_surface",
-            "leaf" => "leaf_surface",
-            "region" => "region_surface",
-            "stream" => "nested_surface",
+            "host" => SurfaceSlotNames.HostSurface,
+            "card" => SurfaceSlotNames.PanelSurface,
+            "nested" => SurfaceSlotNames.NestedSurface,
+            "leaf" => SurfaceSlotNames.LeafSurface,
+            "region" => SurfaceSlotNames.RegionSurface,
+            "stream" => SurfaceSlotNames.StreamSurface,
+            "overlay" => SurfaceSlotNames.OverlaySurface,
             _ => string.Empty,
         };
     }

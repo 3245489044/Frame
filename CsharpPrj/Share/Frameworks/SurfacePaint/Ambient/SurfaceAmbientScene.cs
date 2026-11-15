@@ -166,19 +166,30 @@ public static class SurfaceAmbientScene
     }
 
     /// <summary>
-    /// 卡片 chrome（**卡片唯一消费入口**）：在同一张页面场上裁出留白环，再画外发光、
-    /// 3.6px 细窄彩带、28px 宽柔高光（通道错位）、折射纹理与丝带连续段。
-    /// <para>结果按「控件尺寸/屏幕位置/光签名/档位」缓存；命中时只贴一张位图。</para>
+    /// 卡片 chrome（**卡片唯一消费入口**）：装饰只落在卡矩形之外的外环（pad 区），
+    /// 不再用「留白环」覆盖卡自身边界。
+    /// <para>兼容重载：只给卡矩形（无外环区）⇒ 装饰裁剪在卡矩形内，行为与旧调用方一致。</para>
     /// </summary>
     public static void PaintPanelChrome(
         string hostId, SurfaceViewport viewport, Graphics graphics, Rectangle bounds, ResolvedMaterial material,
         SurfaceFrameLightContext? context = null)
+        => PaintPanelChrome(hostId, viewport, graphics, bounds, bounds, material, context);
+
+    /// <summary>
+    /// 卡片 chrome（**边界唯一**）：<paramref name="outerBounds"/> = 面矩形（卡 + pad），
+    /// <paramref name="cardBounds"/> = 卡矩形（面内坐标）。
+    /// <para>外发光/彩带裁剪到 <c>outer − card</c> 环，卡内只保留材质自身的 fill/edge/ring；</para>
+    /// <para>纹理是卡内材质效果，仍裁剪到卡矩形。</para>
+    /// </summary>
+    public static void PaintPanelChrome(
+        string hostId, SurfaceViewport viewport, Graphics graphics, Rectangle outerBounds, Rectangle cardBounds,
+        ResolvedMaterial material, SurfaceFrameLightContext? context = null)
     {
         // chrome 恒由载体绘制：引擎帧只接管 Base/Dynamic（阶段所有权），此处不得再整帧贴图（否则重复绘制）。
-        var chrome = EnsureChrome(hostId, viewport, bounds, material, context);
+        var chrome = EnsureChrome(hostId, viewport, outerBounds, cardBounds, material, context);
         if (chrome is null) return;
         var begin = SkinRenderProfile.Begin();
-        graphics.DrawImageUnscaled(chrome.Image, bounds.X, bounds.Y);
+        graphics.DrawImageUnscaled(chrome.Image, outerBounds.X, outerBounds.Y);
         SkinRenderProfile.RecordLayer("decor:chrome", begin);
     }
 
@@ -371,18 +382,21 @@ public static class SurfaceAmbientScene
     }
 
     private static ChromeSnapshot? EnsureChrome(
-        string hostId, SurfaceViewport viewport, Rectangle bounds, ResolvedMaterial material,
-        SurfaceFrameLightContext? context = null)
+        string hostId, SurfaceViewport viewport, Rectangle outerBounds, Rectangle cardBounds,
+        ResolvedMaterial material, SurfaceFrameLightContext? context = null)
     {
         var scene = EnsureScene(viewport, hostId, context);
-        if (scene is null || bounds.Width <= 0 || bounds.Height <= 0) return null;
+        if (scene is null || outerBounds.Width <= 0 || outerBounds.Height <= 0
+            || cardBounds.Width <= 0 || cardBounds.Height <= 0) return null;
 
+        // 取样原点仍是卡在窗口中的左上角（面内坐标不参与世界坐标）。
         var offset = new Point(viewport.OffsetX, viewport.OffsetY);
         var dpi = BorderUnits.NormalizeDpi(viewport.Dpi);
         var light = context is null ? ResolveState(viewport, hostId) : context.Light;
         var decoration = material.Decoration;
-        var key = string.Create(CultureInfo.InvariantCulture,
-            $"{bounds.Width}x{bounds.Height}@{offset.X},{offset.Y}|{dpi:F0}|{scene.Token}|{_params.Token}|{(int)decoration}");
+        var key = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{outerBounds.Width}x{outerBounds.Height}+{cardBounds.X},{cardBounds.Y}x{cardBounds.Width}x{cardBounds.Height}@{offset.X},{offset.Y}|{dpi:F0}|{scene.Token}|{_params.Token}|{(int)decoration}");
 
         if (Chromes.TryGetValue(hostId, out var cached)
             && string.Equals(cached.Key, key, StringComparison.Ordinal))
@@ -390,7 +404,7 @@ public static class SurfaceAmbientScene
             return cached;
         }
 
-        var built = BuildChrome(bounds, offset, dpi, key, scene, light, decoration);
+        var built = BuildChrome(outerBounds, cardBounds, offset, dpi, key, scene, light, decoration);
         if (built is null) return null;
 
         if (cached is not null)
@@ -405,10 +419,10 @@ public static class SurfaceAmbientScene
         return built;
     }
 
-    /// <summary>构建卡片 chrome 位图（只在缓存键变化时执行）。</summary>
+    /// <summary>构建卡片 chrome 位图（只在缓存键变化时执行；装饰只落卡外环）。</summary>
     private static ChromeSnapshot? BuildChrome(
-        Rectangle bounds, Point offset, float dpi, string key, SceneSnapshot scene, SurfaceLightState? light,
-        SurfaceDecoration decoration)
+        Rectangle outerBounds, Rectangle cardBounds, Point offset, float dpi, string key,
+        SceneSnapshot scene, SurfaceLightState? light, SurfaceDecoration decoration)
     {
         // 声明里没有任何可画的 chrome 特性 ⇒ 不生成空位图（叶子面本来就不该有装饰）。
         const SurfaceDecoration paintable = SurfaceDecoration.Chrome
@@ -417,12 +431,10 @@ public static class SurfaceAmbientScene
         if ((decoration & paintable) == 0) return null;
 
         var scale = dpi / 96f;
-        // 尺度归一：装饰语法（gutter 环 + 圆角 + 3.6px 细边）是**卡片尺度**的语法。
-        // 旧实现把它套到任意尺寸控件上：28px 宽柔带 > 20px 行高，整行被填成粉色胶囊（实机截图）。
-        // 契约：最小边 < 2×(gutter+圆角) 的控件不消费 chrome，交回普通材质绘制，不做逐控件分支。
-        // 布局算术单源 = Plate.Mathematics。
+        // 尺度归一：装饰语法是**卡片尺度**的语法；最小边不足的控件不消费 chrome（交回材质绘制）。
+        // 布局算术单源 = Plate.Mathematics（这里只借用 gutter/radius 的钳制口径）。
         if (!SurfaceAmbientLayoutMath.TryChrome(
-                bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                cardBounds.X, cardBounds.Y, cardBounds.Width, cardBounds.Height,
                 _params.Gutter, _params.CornerRadius, _params.TextureAlpha, scale, out var chrome))
         {
             return null;
@@ -430,60 +442,77 @@ public static class SurfaceAmbientScene
 
         var gutter = chrome.Gutter;
         var radius = chrome.Radius;
-        var inner = new Rectangle(
-            (int)chrome.InnerX, (int)chrome.InnerY,
-            (int)chrome.InnerWidth, (int)chrome.InnerHeight);
 
         // PArgb：SourceOver 贴图的 GDI+ 快路径（同像素数下比 Argb 快约 2×）。
-        var bitmap = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        var bitmap = new Bitmap(outerBounds.Width, outerBounds.Height,
+            System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         using (var graphics = Graphics.FromImage(bitmap))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.Clear(Color.Transparent);
 
-            // 留白环不再填页场色：不透明切片正好覆盖 [bounds, bounds+gutter] 外圈，会擦掉材质自身的 edge/ring。
-            // 1) 外发光（参考峰值 3.59 L* / 扩散 31–36px）：沿内层边缘向内衰减，避免被控件裁剪。
-            if ((decoration & SurfaceDecoration.Chrome) != 0) PaintGlow(graphics, inner, radius, scale, light);
+            using var ringPath = SurfaceRaster.RoundedRect(outerBounds, radius + gutter);
+            using var cardPath = SurfaceRaster.RoundedRect(cardBounds, radius);
 
-            // 2) 边缘细带（3.6px / 单族色相）：只画在卡片尺度控件上，色相与明度都锁在族内与底色上。
-            //    旧实现另有一条 28px 宽柔带（span 96°）+ 通道错位，是实机“塑料胶囊/一片糊”的主因：
-            //    它在小控件上 > 控件短边、直接填满整块；在大卡片上与细带叠成两个独立色相窗口。
-            if ((decoration & SurfaceDecoration.EdgeBand) != 0)
+            // 1) 卡外环（外发光 + 细边带）：裁剪到 outer − card。
+            //    为什么必须排除卡内：材质自身的 edge/ring 在卡边界上，任何卡内装饰都会把它擦掉/叠成第二条边。
+            if ((decoration & (SurfaceDecoration.Chrome | SurfaceDecoration.EdgeBand)) != 0)
             {
-                using var outerPath = SurfaceRaster.RoundedRect(bounds, radius + gutter);
-                graphics.SetClip(outerPath, CombineMode.Replace);
-                PaintEdgeBand(graphics, inner, radius, scale, light, offset, scene.Width, scene.Height);
+                var saved = graphics.Save();
+                try
+                {
+                    graphics.SetClip(ringPath, CombineMode.Replace);
+                    graphics.SetClip(cardPath, CombineMode.Exclude);
+                    if ((decoration & SurfaceDecoration.Chrome) != 0)
+                        PaintGlow(graphics, cardBounds, radius, scale, light);
+                    if ((decoration & SurfaceDecoration.EdgeBand) != 0)
+                        PaintEdgeBand(graphics, cardBounds, radius, scale, light, offset, scene.Width, scene.Height);
+                }
+                finally
+                {
+                    graphics.Restore(saved);
+                }
             }
 
+            // 2) 折射纹理是**卡内材质效果**（不是边界），仍只画在卡矩形内。
             if ((decoration & SurfaceDecoration.Texture) != 0)
             {
-                using var innerPath = SurfaceRaster.RoundedRect(inner, radius);
-                graphics.SetClip(innerPath, CombineMode.Replace);
-                PaintTexture(graphics, innerPath, scale);
+                graphics.SetClip(cardPath, CombineMode.Replace);
+                PaintTexture(graphics, cardPath, scale);
                 graphics.ResetClip();
             }
         }
 
-        return new ChromeSnapshot(bitmap, key, bounds.Width, bounds.Height);
+        return new ChromeSnapshot(bitmap, key, outerBounds.Width, outerBounds.Height);
     }
 
-    private static void PaintGlow(Graphics graphics, Rectangle inner, float radius, float scale, SurfaceLightState? light)
+    /// <summary>
+    /// 外发光（向外扩散）：每一步在卡矩形外扩一圈、alpha 递减，裁剪由调用方限定在卡外环。
+    /// <para>旧实现沿内层边缘**向内**衰减，视觉上等于在卡内再画一圈边界（「边框森林」的一部分）。</para>
+    /// </summary>
+    private static void PaintGlow(Graphics graphics, Rectangle card, float radius, float scale, SurfaceLightState? light)
     {
         if (_params.ShadowTint is null || _params.GlowAlpha <= 0f) return;
         var tint = _params.ShadowTint.Value;
         var spread = _params.GlowRadius * scale;
+        if (spread <= 0f) return;
         var shadowX = light?.ShadowX ?? SurfaceAmbientLayoutMath.DefaultShadowDirection;
         var shadowY = light?.ShadowY ?? SurfaceAmbientLayoutMath.DefaultShadowDirection;
-        var steps = 6;
+        const int steps = 4;
         for (var i = 0; i < steps; i++)
         {
-            var step = SurfaceAmbientLayoutMath.GlowStep(
-                inner.X, inner.Y, inner.Width, inner.Height, radius,
-                spread, shadowX, shadowY, _params.GlowAlpha, i, steps, scale);
+            var t = (i + 1) / (float)steps;
+            var grow = spread * t;
+            var dx = shadowX * spread * 0.35f * t;
+            var dy = shadowY * spread * 0.35f * t;
             var rect = new RectangleF(
-                step.Rect.X, step.Rect.Y, step.Rect.Width, step.Rect.Height);
-            using var path = SurfaceRaster.RoundedRect(rect, step.Radius);
-            using var pen = new Pen(Color.FromArgb(step.Alpha, tint), step.PenWidth);
+                card.X - grow + dx, card.Y - grow + dy,
+                card.Width + grow * 2f, card.Height + grow * 2f);
+            var alpha = Math.Clamp(
+                (int)Math.Round(_params.GlowAlpha * 255f * (1f - t * 0.75f)), 0, 255);
+            if (alpha <= 0) continue;
+            using var path = SurfaceRaster.RoundedRect(rect, Math.Max(0f, radius + grow));
+            using var pen = new Pen(Color.FromArgb(alpha, tint), Math.Max(1f, spread / steps));
             graphics.DrawPath(pen, path);
         }
     }

@@ -313,6 +313,18 @@ public sealed record PresentationDeclaration(
     /// <inheritdoc />
     bool IPresentationCatalog.CategoryRowFold(string? categoryId) => RowFoldOf(categoryId);
 
+    /// <inheritdoc />
+    bool IPresentationCatalog.HasCategory(string? categoryId)
+        => categoryId is not null && Categories.ContainsKey(categoryId);
+
+    /// <inheritdoc />
+    bool IPresentationCatalog.CategoryOpensByDefault(string? categoryId)
+        => categoryId is not null && Categories.TryGetValue(categoryId, out var spec) && spec.OpensByDefault;
+
+    /// <inheritdoc />
+    bool IPresentationCatalog.CategoryOpensOnError(string? categoryId)
+        => categoryId is not null && Categories.TryGetValue(categoryId, out var spec) && spec.OpensOnError;
+
     /// <summary>
     /// 解析声明 JSON（产品声明面 → 数据）。
     /// 形制：<c>{ "classes": { "&lt;id&gt;": { "surface": "bubble|process|operation|notice", "template": "…", "style": "…" } },

@@ -277,6 +277,14 @@
         Note   = 'UPC D-F3 空因活性：每个 PortContextEmptyCodes 受控码有生产点，且三出口存在 EmptyCode/EmptyReason 透传；负对照丢弃 code 必红'
     }
 
+    TemplateContract = @{
+        Domain = 'Declarations'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '模板参数契约：JsonConfig 实例 template 可解析 / required 参数满足 / functionName 与 events.click 恰一 / ${param} 已声明；负对照缺事件绑定必红；基线 Baselines\Declarations\TemplateContract.psd1'
+    }
+
     PortContextShapeEquality = @{
         Domain = 'Declarations'
         Args   = @{ Check = $true; NegativeControl = $true }

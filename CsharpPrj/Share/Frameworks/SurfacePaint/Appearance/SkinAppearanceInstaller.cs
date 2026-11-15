@@ -153,22 +153,42 @@ public static class SkinAppearanceInstaller
         // 契约准入进宿主事实：让 WinForms 的选层带上「本载体 backdrop 是 supported / emulated / unsupported」，
         // 不再默认 Unknown（那会让 Unsupported 也照出玻璃，与契约结论相反）。
         SurfaceHostFacts.DeclareContract(contract);
-        var contractViolations = contract.Violations
-            .Select(issue => issue.Code + ":" + issue.Detail)
-            .ToArray();
+        // D1（方案 11 §5）：声明期缺陷（A 类）在装配期 fail-fast —— 不再「记日志后继续出兜底像素」。
+        // 分级单源 = SurfaceCapabilityContract.IsDeclarationFault；本处只汇总「契约违例 ∪ 计划降级」，不持第二份码表。
+        var declarationFaults = new List<SurfaceIssue>(contract.DeclarationFaults);
+        foreach (var issue in bundle.Degradations)
+        {
+            if (SurfaceCapabilityContract.IsDeclarationFault(issue.Code) && !declarationFaults.Contains(issue))
+            {
+                declarationFaults.Add(issue);
+            }
+        }
+
         var decorUndeclared = string.Join(",", contract.Violations
             .Where(issue => string.Equals(issue.Code, "decor-undeclared", StringComparison.Ordinal))
             .Select(issue => issue.Detail));
-        if (contractViolations.Length > 0)
+        if (declarationFaults.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "surface.declaration-fault: "
+                + string.Join("; ", declarationFaults.Select(issue => issue.Code + ":" + issue.Detail)));
+        }
+
+
+        // A 类已 fail-fast；剩余只可能是 B 类（能力归属）：D2 前保持可见化，D2 后由矩阵单值承担。
+        if (contract.Violations.Count > 0)
         {
             SurfaceCompatLog.Log("SkinAppearance_ContractViolation", new
             {
                 profile,
                 carrier = carrierId,
                 requires = contract.Requires.ToString(),
-                violations = contractViolations,
+                violations = contract.Violations
+                    .Select(issue => issue.Code + ":" + issue.Detail)
+                    .ToArray(),
             });
         }
+
 
         // 安装期裁决汇总（一条事实）：让「这个载体为什么没玻璃」在启动期可读，不必等运行时从帧行反推。
         // 不复用 SkinAppearance_Install：该模板占位符集封闭，多出的字段不会被打印（静默丢弃），故走独立 id

@@ -28,7 +28,7 @@
         'test-jsonfiles' = @{
             Kind = 'Ps'
             Target = '..\PowerShellScript\Share\Validate\Test-JsonFiles.ps1'
-            Map = @{ Path = 'Path'; Filter = 'Filter'; Exclude = 'Exclude'; Schema = 'Schema'; Quiet = 'Quiet'; IncludeDeprecated = 'IncludeDeprecated' }
+            Map = @{ Path = 'Path'; Filter = 'Filter'; Exclude = 'Exclude'; Schema = 'Schema'; Quiet = 'Quiet'; IncludeDeprecated = 'IncludeDeprecated'; TemplateContract = 'TemplateContract' }
             Always = @('Path')
         }
 

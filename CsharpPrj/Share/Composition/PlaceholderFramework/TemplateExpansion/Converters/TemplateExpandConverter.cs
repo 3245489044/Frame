@@ -49,7 +49,7 @@ public class TemplateExpandConverter : JsonConverterBase
             }
 
             // buildEvents 落地：顶层 functionName/parameters/output → events.bindings（模板按钮与裸 functionName 按钮通用）。
-            if (BuildEventsFromTemplate(control))
+            if (BuildEventsFromTemplate(control, errors))
                 modified = true;
 
             foreach (var key in JsonPipelineHelper.ChildControlKeys)
@@ -173,19 +173,50 @@ public class TemplateExpandConverter : JsonConverterBase
     /// <c>events</c> 时，合成 <c>events.click</c> + <c>bindings.parameters</c>/<c>bindings.output</c>，并清理顶层驱动字段，
     /// 使模板按钮与显式 <c>events.bindings</c> 写法在运行时完全等价（统一经 <c>events.bindings</c> 消费）。
     /// 显式 <c>events</c> 已存在时优先保留，不覆盖（用户显式配置优先）。
+    /// <para>契约（事件绑定恰一）：模板声明 <c>buildEvents</c> 的控件必须满足
+    /// 「<c>functionName</c> 非空」与「<c>events.click</c> 非空」恰一；两者同时出现视为同值双写（歧义），
+    /// 两者皆无视为绑定缺失。模板指令 <c>buildEvents</c> 一律不进入运行时配置。</para>
     /// </summary>
     /// <returns>是否修改了 <paramref name="control"/>（合成事件或清理标记）。</returns>
-    public static bool BuildEventsFromTemplate(JsonObject control)
+    public static bool BuildEventsFromTemplate(JsonObject control, ErrorCollector? errors = null)
     {
         if (control == null) return false;
 
-        // 显式 events 优先：已声明则不再合成，避免覆盖用户显式配置。
-        if (control.ContainsKey("events")) return false;
+        var declaredByTemplate = control.ContainsKey("buildEvents");
+        var hasExplicitEvents = control.ContainsKey("events");
+        var hasClick = hasExplicitEvents && HasClickBinding(control["events"]);
+        var hasFunctionName = TryGetFunctionName(control, out _);
 
-        if (!control.TryGetPropertyValue("functionName", out var fnNode) ||
-            fnNode is not JsonValue fnValue ||
-            !fnValue.TryGetValue<string>(out var functionName) ||
-            string.IsNullOrWhiteSpace(functionName))
+        if (declaredByTemplate)
+        {
+            var name = control["name"]?.ToString() ?? "(unnamed)";
+            if (hasExplicitEvents && hasFunctionName && hasClick)
+            {
+                errors?.Add("TEMPLATE_EVENT_BINDING_AMBIGUOUS",
+                    $"Control '{name}' declares both functionName and events.click; keep exactly one binding face",
+                    ErrorLevel.Error);
+            }
+            else if (!hasExplicitEvents && !hasFunctionName)
+            {
+                errors?.Add("TEMPLATE_EVENT_BINDING_MISSING",
+                    $"Control '{name}' has neither functionName nor events.click (event binding missing)",
+                    ErrorLevel.Error);
+            }
+            else if (hasExplicitEvents && !hasClick && !hasFunctionName)
+            {
+                errors?.Add("TEMPLATE_EVENT_BINDING_MISSING",
+                    $"Control '{name}' declares events without a non-empty click binding and has no functionName",
+                    ErrorLevel.Error);
+            }
+        }
+
+        // 显式 events 优先：已声明则不再合成，避免覆盖用户显式配置；模板指令不进入运行时配置。
+        if (hasExplicitEvents)
+        {
+            return control.Remove("buildEvents");
+        }
+
+        if (!TryGetFunctionName(control, out var functionName))
         {
             // 无 functionName：无事件可合成；仅清理可能残留的 buildEvents 标记。
             return control.Remove("buildEvents");
@@ -217,4 +248,35 @@ public class TemplateExpandConverter : JsonConverterBase
         return true;
     }
 
+    private static bool TryGetFunctionName(JsonObject control, out string functionName)
+    {
+        functionName = string.Empty;
+        if (!control.TryGetPropertyValue("functionName", out var fnNode) ||
+            fnNode is not JsonValue fnValue ||
+            !fnValue.TryGetValue<string>(out var value) ||
+            string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        functionName = value;
+        return true;
+    }
+
+    private static bool HasClickBinding(JsonNode? eventsNode)
+    {
+        if (eventsNode is not JsonObject events ||
+            !events.TryGetPropertyValue("click", out var clickNode) ||
+            clickNode == null)
+        {
+            return false;
+        }
+
+        return clickNode switch
+        {
+            JsonArray array => array.Count > 0,
+            JsonValue value when value.TryGetValue<string>(out var text) => !string.IsNullOrWhiteSpace(text),
+            _ => false,
+        };
+    }
 }

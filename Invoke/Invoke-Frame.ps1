@@ -155,6 +155,7 @@ param(
     [switch]$Regex,
     [switch]$FailOnEmpty,
     [switch]$Quiet,
+    [switch]$TemplateContract,
 
     # ── 调用治理（AX.CallAdmissibility）：票据五要素 + 区分力（缺 ⇒ shadow 记 R1 / enforce 拒绝）──
     [string]$Batch = '',

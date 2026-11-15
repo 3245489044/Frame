@@ -74,7 +74,7 @@
         "name": { "required": true },
         "text": { "required": true },
         "eventName": { "default": "click" },
-        "functionName": { "required": true },
+        "functionName": { "default": "" },
         "inputs": { "default": [] },
         "output": { "default": "" }
       },
@@ -93,7 +93,7 @@
         "name": { "required": true },
         "text": { "required": true },
         "eventName": { "default": "click" },
-        "functionName": { "required": true },
+        "functionName": { "default": "" },
         "inputs": { "default": [] },
         "output": { "default": "" }
       },

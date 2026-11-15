@@ -190,6 +190,63 @@ public sealed class SurfaceCapabilityContract
     /// <summary>契约是否成立。</summary>
     public bool IsSatisfied => Violations.Count == 0;
 
+    /// <summary>
+    /// 声明期缺陷码（A 类；**唯一分类实现**）：这些码代表「声明缺/写错/越域」，只能在解析期判红。
+    /// <para>消费方 = 装配入口的 fail-fast（<see cref="Share.SurfacePaint.Appearance.SkinAppearanceInstaller"/>）；
+    /// 门禁侧清单见 <c>Baselines\Ui\DegradeReasonDisposition.psd1</c>（清册只登记，不产生第二套判定逻辑）。</para>
+    /// </summary>
+    private static readonly HashSet<string> DeclarationFaultCodes = new(StringComparer.Ordinal)
+    {
+        "decor-undeclared",
+        "glass-undeclared",
+        "glass-look-undeclared",
+        "carrier-undeclared",
+        "contract-backdrop-structural-exception",
+        "contract-declared-not-delivered",
+        "contract-consumed-not-declared",
+        "property-contract-missing",
+        "declaration",
+        "slot-unclaimed",
+        "tier-unavailable",
+        "layer-unknown",
+        "value-out-of-domain",
+        "material-missing",
+        "family-unregistered",
+        "backdrop-scope-undeclared",
+        "backdrop-scope-self-feedback",
+        "program-unavailable",
+        "stage-orphan",
+        "volume-frame-source-missing",
+    };
+
+    /// <summary>
+    /// 声明期缺陷（A 类）子集：非空 ⇒ 装配必须失败（不得降级继续出像素）。
+    /// <para>分级只在这里做一次；载体不得再各自维护「哪些码算声明错」。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceIssue> DeclarationFaults
+    {
+        get
+        {
+            var faults = new List<SurfaceIssue>();
+            foreach (var issue in Violations)
+            {
+                if (IsDeclarationFault(issue.Code)) faults.Add(issue);
+            }
+
+            return faults;
+        }
+    }
+
+    /// <summary>
+    /// 码是否属于声明期缺陷（A 类；**唯一分类判据**）。
+    /// <para>用途：装配入口对契约违例与计划降级共用同一分级，禁各自再写一份码表。</para>
+    /// </summary>
+    /// <param name="code">受控码（可空）。</param>
+    public static bool IsDeclarationFault(string? code)
+        => !string.IsNullOrEmpty(code) && DeclarationFaultCodes.Contains(code!);
+
+
+
     /// <summary>结构上限 = 装饰位全集的并（枚举定义处新增一位即自动纳入，无需改表）。</summary>
     private static readonly SurfaceDecoration StructuralCeiling = Ceiling();
 

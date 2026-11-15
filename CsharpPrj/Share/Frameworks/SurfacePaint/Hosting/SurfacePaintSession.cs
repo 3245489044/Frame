@@ -105,10 +105,15 @@ public sealed class SurfacePaintSession : IDisposable
     /// <summary>挂载声明材质（只记账；绘制只读快照）。</summary>
     /// <param name="material">声明材质。</param>
     /// <param name="edgeMode">族声明边缘归属（诊断出口用）。</param>
+    public void Attach(ResolvedMaterial? material, SurfaceEdgeMode edgeMode)
+        => Attach(material, edgeMode, SurfaceRenderOwner.Composer);
+
+    /// <summary>挂载声明材质并裁定像素归属（**签名只增不改**：旧两参签名保留为加法重载）。</summary>
+    /// <param name="material">声明材质。</param>
+    /// <param name="edgeMode">族声明边缘归属（诊断出口用）。</param>
     /// <param name="renderOwner">像素归属（attach 期裁定；INV-1 守卫的唯一输入）。</param>
     public void Attach(
-        ResolvedMaterial? material, SurfaceEdgeMode edgeMode,
-        SurfaceRenderOwner renderOwner = SurfaceRenderOwner.Composer)
+        ResolvedMaterial? material, SurfaceEdgeMode edgeMode, SurfaceRenderOwner renderOwner)
     {
         _material = material;
         _edgeMode = edgeMode;

@@ -10,7 +10,7 @@
             'Frame\CsharpPrj\Plate\HtmlViewer\Abstractions\UiWritePlan.cs',
             'Frame\CsharpPrj\Plate\HtmlViewer\Html\Write\HtmlBackendRuntime.PlanWrite.cs',
             'Frame\CsharpPrj\Plate\HtmlViewer\Html\Write\DomOps.cs',
-            'Frame\CsharpPrj\Plate\HtmlViewer\Html\Assets\HtmlAssetRegistry.cs'
+            'Frame\CsharpPrj\Plate\HtmlViewer\Assets\scripts\reconcile.js'
         )
         Origin = 'Derived'
         DueWhen = ''
@@ -35,12 +35,14 @@
         Value = @(
             @{ File = 'Frame\CsharpPrj\Plate\HtmlViewer\Abstractions\UiWritePlan.cs';
                Must = @('enum UiStreamDirection', 'OldestFirst', 'UiStreamAppend') },
-            @{ File = 'Frame\CsharpPrj\Plate\HtmlViewer\Html\Assets\HtmlAssetRegistry.cs';
+            @{ File = 'Frame\CsharpPrj\Plate\HtmlViewer\Assets\scripts\reconcile.js';
                Must = @('direction', 'oldestFirst') },
-            @{ File = 'Frame\CsharpPrj\Plate\HtmlViewer\Html\Render\HtmlPageRegionLayout.cs';
+            @{ File = 'Frame\CsharpPrj\Plate\Surface\Html\UiViewNames.cs';
                Must = @('StreamSectionPrefix', 'bubbles:') },
-            @{ File = 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\ConversationPageRenderer.cs';
-               Must = @('RenderSections(', 'WrapStreamSection(') }
+            @{ File = 'Frame\CsharpPrj\Operation\FrontEndDriven\Rendering\Html\HtmlStreamRenderer.cs';
+               Must = @('RenderSections(') },
+            @{ File = 'Frame\CsharpPrj\Plate\HtmlViewer\Html\Render\Composition\HtmlShellProjector.cs';
+               Must = @('WrapStreamSection(') }
         )
         Origin = 'Derived'
         DueWhen = ''
@@ -57,6 +59,17 @@
             @{ File = 'Frame\CsharpPrj\Plate\HtmlViewer\Html\Write\HtmlBackendRuntime.PlanWrite.cs';
                Must = @('ApplyFrameBudget', 'OnDropped', 'ReportMetricsIfDue', 'InteractiveFastPath') }
         )
+        Origin = 'Derived'
+        DueWhen = ''
+    }
+
+    # B12：布局单位闭合（声明面「比例父 + 像素子」混用计数，棘轮只降不升）。
+    # 未命中 ⇒ 基线缺节（判据不可判），禁静默跳过。
+    LayoutUnitClosure = @{
+        Value = @{
+            MaxRatioParentFixedChild = 0
+            Declaration = 'Projects\Information\DrivenConfig\JsonConfig\MainLayout.json'
+        }
         Origin = 'Derived'
         DueWhen = ''
     }

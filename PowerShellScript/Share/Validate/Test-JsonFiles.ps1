@@ -18,7 +18,8 @@ param(
     [string]$Exclude = '',
     [string]$Schema = '',
     [switch]$Quiet,
-    [switch]$IncludeDeprecated
+    [switch]$IncludeDeprecated,
+    [switch]$TemplateContract
 )
 
 if (-not $Exclude) {
@@ -89,5 +90,25 @@ foreach ($f in $files) {
 
 Write-Result "INFO" "合计 文件 $($ok + $bad) / 通过 $ok / 失败 $bad"
 
-if ($bad -gt 0) { exit 1 }
+$contractFailed = $false
+if ($TemplateContract) {
+    $gate = Join-Path $PSScriptRoot '..\..\..\..\Environment\CentralTest\Tools\Gate\Declarations\Check-TemplateContract.ps1'
+    $gate = [System.IO.Path]::GetFullPath($gate)
+    if (-not (Test-Path -LiteralPath $gate)) {
+        Write-Result "FAIL" "模板参数契约门不在位：$gate"
+        $contractFailed = $true
+    }
+    else {
+        & pwsh -NoProfile -File $gate -Check -NegativeControl
+        if ($LASTEXITCODE -ne 0) {
+            Write-Result "FAIL" "模板参数契约未通过（详见上方 TemplateContract 违规明细）"
+            $contractFailed = $true
+        }
+        else {
+            Write-Result "OK" "模板参数契约通过"
+        }
+    }
+}
+
+if ($bad -gt 0 -or $contractFailed) { exit 1 }
 exit 0

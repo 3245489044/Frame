@@ -3435,5 +3435,22 @@
         Tier   = 'fast'
         Note   = '载体泄漏：模块零 System.Drawing/WinForms/UiBackend/Html；新执行路径仅 Gdi；存量目录按基线棘轮'
     }
+
+    SurfaceNodeMatrix = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '表面节点矩阵（09 R1/R3）：槽词表每项都有行 + 族槽 ⊆ 行 + 角色策略/角色→槽 switch = 0（-NegativeControl 为离线负对照）'
+    }
+    PixelWriterSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '像素写者唯一（09 R2）：四处写入口都有 owner 守卫 + 会话按 owner 早退 + 叶子两处复核（-NegativeControl 为离线负对照）'
+    }
 }
 

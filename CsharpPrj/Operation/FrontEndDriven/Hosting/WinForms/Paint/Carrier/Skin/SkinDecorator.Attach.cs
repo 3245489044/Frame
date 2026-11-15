@@ -37,6 +37,13 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 /// </summary>
 public static partial class SkinDecorator
 {
+    /// <summary>边归属（**唯一派生**）：矩阵列优先，未登记族保持旧默认（零回归）。</summary>
+    /// <param name="family">控件族声明（可空）。</param>
+    private static SurfaceEdgeMode EdgeModeOf(SurfaceControlFamilySpec? family)
+        => family is null
+            ? SurfaceEdgeMode.Material
+            : SurfaceNodeMatrix.Resolve(family.MaterialSlot, SurfaceNodeMatrix.Root).EdgeMode;
+
     /// <summary>
     /// 重挂判据（**与 <see cref="Attach"/> 共用同一把键、不解析材质指纹**）。
     /// <para>用途：渲染属性阶段把 <see cref="Attach"/> 收进属性差异门。此处只做结构化键比较（描述符标识 + SkinRefs 序列 + 两个枚举 + 代次/DPI），
@@ -50,7 +57,7 @@ public static partial class SkinDecorator
 
         var family = WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
         var channel = SurfaceChannelPolicy.ChannelOf(family);
-        var key = KeyOf(control, descriptor, channel, family?.EdgeMode ?? SurfaceEdgeMode.Material);
+        var key = KeyOf(control, descriptor, channel, EdgeModeOf(family));
         return !IsCurrent(control, key, channel);
     }
 
@@ -76,7 +83,10 @@ public static partial class SkinDecorator
         var customShell = family is { Strategy: SurfaceStrategy.CustomPaint };
         // 声明材质仅用于诊断/属性通道；绘制像素来自窗口帧快照。
         var channel = ResolveChannel(control, descriptor, family);
-        var edgeMode = family?.EdgeMode ?? SurfaceEdgeMode.Material;
+        // 边归属（INV-2）= 矩阵唯一列；族声明只作输入（未登记族保持旧 Material），键与绘制共用本值。
+        var edgeMode = EdgeModeOf(family);
+        // 像素归属（INV-1）= 矩阵裁决（槽 → Composer/Property/Platform），attach 期定稿；绘制期只读。
+        var renderOwner = SurfaceNodeMatrix.RenderOwnerOfSlot(family?.MaterialSlot);
 
         // 重挂唯一判据（key 由 NeedsAttach / Attach 共用，见 AttachKey）：owner-draw 的装配产物是绘制钩子，
         // 键相等 ⇒ 不解析材质、不重挂、不重绘（含整窗合成的「无绘制」路径）。
@@ -179,6 +189,7 @@ public static partial class SkinDecorator
         ReleasePropertyOwnership(control);
         var state = States.GetValue(control, static _ => new SkinState());
         state.Descriptor = descriptor;
+        state.RenderOwner = renderOwner;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
         state.EdgeMode = edgeMode;
         if (state.EdgeMode == SurfaceEdgeMode.FrameHost && (material is null || SurfaceFrameHost.EdgeStrokeFor(material) is null))
@@ -215,7 +226,7 @@ public static partial class SkinDecorator
 
         // C1：自绘外壳族先去平台 3D 边（只影响外观，不接管内容绘制）。
         if (customShell) PrepareCustomShell(control);
-        state.Session.Attach(material, state.EdgeMode);
+        state.Session.Attach(material, state.EdgeMode, state.RenderOwner);
 
         // 绘制回调常驻：进入 composed 只置 PaintFree，回调改走「从整窗合成图拷本控件区域」。
         // 若在进入时摘掉订阅，退回就必须重挂——重挂会叠加 Disposed 订阅且漏挂外阴影带。
@@ -228,6 +239,8 @@ public static partial class SkinDecorator
                 // 不在 Paint 事件里落笔（那会盖掉控件自己画的文字，见上方 C1 注释）。
                 state.Handler = (_, _) =>
                 {
+                    // owner 守卫（INV-1）：只有 Composer 才允许把卡片面贴成背景图。
+                    if (state.RenderOwner != SurfaceRenderOwner.Composer) return;
                     SurfaceLeafFace.Apply(target);
                 };
             }

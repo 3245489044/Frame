@@ -102,10 +102,6 @@ public static class SkinAppearanceInstaller
             ? skinValue
             : null;
         var wallpaperSpec = SurfaceWallpaperRuntime.Resolve(ambient.WallpaperId, uiSkin);
-        if (ambient.WallpaperId.Length > 0 && wallpaperSpec is null)
-        {
-            SurfaceAmbientLog.RecordWallpaper("missing", ambient.WallpaperId, SurfaceWallpaperCatalog.Directory);
-        }
 
         ambient.Wallpaper = wallpaperSpec;
         SurfaceAmbientScene.Configure(ambient);

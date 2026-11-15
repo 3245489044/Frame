@@ -582,9 +582,12 @@ public static class SurfaceResolver
             SurfaceFallbackStepPolicy.HasSolidFace(effectiveLayers),
             resolution.Degraded,
             resolution.FallbackUsed));
-        if (decision.Degraded && decision.Reason.Length > 0 && plan.DeclaresBackdrop)
+        // alpha 被预合成（属性通道 fill=supported-opaque）与「本面是否声明 backdrop」无关：
+        // 不记这一条，属性通道的平涂就没有任何结构事实可读（诊断 07 A3：静默压平）。
+        var alphaOpaqueOnly = string.Equals(
+            decision.Reason, SurfaceTransparencyPolicy.ReasonAlphaOpaqueOnly, StringComparison.Ordinal);
+        if (decision.Reason.Length > 0 && (alphaOpaqueOnly || (decision.Degraded && plan.DeclaresBackdrop)))
         {
-            // 只有「声明了真玻璃（backdrop）」的面被降级才入账：普通实心面不是该策略的对象，避免噪声淹没病因。
             issues.Add(new SurfaceIssue("face-degraded", material.Name + ":" + decision.Reason));
         }
 

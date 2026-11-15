@@ -419,20 +419,42 @@ public static partial class SkinDecorator
         internal string Key = string.Empty;
     }
 
+    /// <summary>解析器是否把该面记为「alpha 被压平」（唯一判据 = 材质 issues 的 face-degraded + alpha-opaque-only）。</summary>
+    private static bool HasAlphaOpaqueFlattening(ResolvedMaterial material)
+    {
+        foreach (var issue in material.Issues)
+        {
+            if (!string.Equals(issue.Code, "face-degraded", StringComparison.Ordinal)) continue;
+            if (issue.Detail.IndexOf(
+                    SurfaceTransparencyPolicy.ReasonAlphaOpaqueOnly, StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// C2 降级可见化（**一次判定、一条日志**）：
-    /// <c>belowMinimum</c> = 越过族契约最低档；<c>glassSimulationLost</c> = 当前档位不再是玻璃仿真。
-    /// <para>两者在 <c>MinimumStep=L2SolidFace</c> 时等价，但契约最低档为其它档时不等价；两个判定位都进去重键。</para>
-    /// <para>去重键 = 族 + 材质 + 档位 + 两个判定位：换档/换材质会重新提示，状态恢复后再次降级也会重新提示。</para>
+    /// <c>belowMinimum</c> = 越过族契约最低档；<c>glassSimulationLost</c> = 当前档位不再是玻璃仿真；
+    /// <c>opaqueFlattened</c> = 属性通道的 alpha 被预合成（L2，诊断 07 A3 的静默平涂）。
+    /// <para>三者在 <c>MinimumStep=L2SolidFace</c> 时并不等价（前两者都假、第三者为真），故三个判定位都进去重键。</para>
+    /// <para>去重键 = 族 + 材质 + 档位 + 三个判定位：换档/换材质会重新提示，状态恢复后再次降级也会重新提示。</para>
     /// </summary>
     private static void LogFaceDegradation(Control control, SurfaceControlFamilySpec family, ResolvedMaterial material)
     {
         var step = material.FallbackStep;
         var belowMinimum = !SurfaceFallbackStepPolicy.MeetsMinimum(step, family.MinimumStep);
         var glassSimulationLost = step > SurfaceFallbackStep.L2SolidFace;
+        // 第三判位（诊断 07 A3）：属性通道的 alpha 被预合成（L2）既不越过族最低档、也不「丢失玻璃仿真」，
+        // 两道旧判位都为假 ⇒ 平涂静默。这里只认解析器给出的结构事实（issues 里的 alpha-opaque-only）。
+        var opaqueFlattened = step == SurfaceFallbackStep.L2SolidFace
+                              && SurfaceChannelPolicy.ChannelOf(family) == SurfaceChannelKind.Property
+                              && HasAlphaOpaqueFlattening(material);
 
         var state = FaceDiagnosticLogged.GetValue(control, static _ => new FaceDiagnosticState());
-        if (!belowMinimum && !glassSimulationLost)
+        if (!belowMinimum && !glassSimulationLost && !opaqueFlattened)
         {
             state.Key = string.Empty;
             return;
@@ -444,7 +466,8 @@ public static partial class SkinDecorator
             material.MaterialId,
             step.ToString(),
             belowMinimum ? "1" : "0",
-            glassSimulationLost ? "1" : "0");
+            glassSimulationLost ? "1" : "0",
+            opaqueFlattened ? "1" : "0");
         if (string.Equals(state.Key, key, StringComparison.Ordinal)) return;
         state.Key = key;
 

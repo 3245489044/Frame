@@ -43,6 +43,14 @@ public static class WinFormsPropertyProjector
         reason = null;
         if (control is null || material is null) { reason = "no-material"; return false; }
 
+        // 像素归属守卫（INV-1）：已裁决为非属性 owner ⇒ 拒绝。
+        // 未裁决（null，未装配/单测直调）保持旧行为，不把「未知」当 Property 放行成第二写者判据。
+        if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Property)
+        {
+            reason = "owner-" + owner.ToString().ToLowerInvariant();
+            return false;
+        }
+
         // 对齐是属性面契约的一部分：即使材质无实心底（透明标签）也必须落，故先于底色判定。
         ApplyTextAlignment(control);
 
@@ -63,8 +71,8 @@ public static class WinFormsPropertyProjector
         var needsForeColor = control.ForeColor.ToArgb() != contrast.ToArgb();
         var framed = control is ButtonBase or ComboBox;
         var stroke = DeclaredStroke(material);
-        // 描边是否「已落笔」与底色无关：颜色没变也必须重投影描边（E6：旧实现整体跳过）。
-        var strokeStale = stroke is { } declared && !HasStroke(control, declared);
+        // 描边是否「已落笔」与底色无关：颜色或宽度没落笔也必须重投影（E6 / 诊断 07 B7）。
+        var strokeStale = stroke is { } declared && !HasStroke(control, material, declared);
         if (!needsBackColor && !needsForeColor && !framed && !strokeStale) return true;
 
         if (needsBackColor) control.BackColor = baseColor;
@@ -75,52 +83,52 @@ public static class WinFormsPropertyProjector
     }
 
     /// <summary>
-    /// 描边落属性面：可表达的组合控件（Button/CheckBox/ComboBox）取声明色；不可表达者显式记降级（禁伪造）。
-    /// <para>只改颜色，不改 <c>BorderSize</c> / 尺寸 / Dock（描边几何不在本批）。</para>
+    /// 属性面能否承载声明描边（**唯一能力判据**）：只有 <see cref="ButtonBase"/> 有可写的
+    /// <c>FlatAppearance.BorderColor/BorderSize</c>；System 风格由平台画边，本通道不改风格。
+    /// <para>矩阵/测试与落笔共用本判据，禁在 <see cref="ApplyStroke"/> 与 <see cref="HasStroke"/> 各判一遍。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    internal static bool CanExpressStroke(Control? control)
+        => control is ButtonBase buttonBase && buttonBase.FlatStyle != FlatStyle.System;
+
+    /// <summary>
+    /// 描边落属性面：可表达者取声明色/宽度；不可表达者显式记降级（禁伪造）。
+    /// <para>只改颜色与宽度，不改尺寸 / Dock（描边几何不在本批）。</para>
     /// </summary>
     private static void ApplyStroke(Control control, ResolvedMaterial material, Color baseColor, Color contrast, Color? stroke)
     {
         var border = stroke ?? ControlPaint.Dark(baseColor, 0.15f);
         switch (control)
         {
-            case Button button:
-                // P1-6·按钮规格统一：描边宽取材质声明（未写 width ⇒ 1 DIP）+ 状态墨色（与 CSS --state-* 同比例），
-                // 最小高度 24 DIP（不再是 32 统一），避免「系统 3D 边 + 白岛」。
-                ApplyButtonSpec(button, material, baseColor, border, contrast);
-                return;
-            case ButtonBase buttonBase:
-                // 系统自绘风格（FlatStyle.System）的描边由平台画，本通道只改颜色不改风格：
-                // 强制 Flat 会把 CheckBox/RadioButton 的系统外观整体换掉（超出「只改描边色」的契约）。
-                if (buttonBase.FlatStyle == FlatStyle.System)
-                {
-                    LogUnavailable(control, material, stroke);
-                    return;
-                }
-
-                // 已 Flat 的按钮同样要更新描边色（旧实现只在 Standard 分支落笔 ⇒ 主题切换后边框不变）。
-                if (buttonBase.FlatStyle != FlatStyle.Flat) buttonBase.FlatStyle = FlatStyle.Flat;
-                buttonBase.FlatAppearance.BorderColor = border;
-                WinFormsStateChannel.Bind(buttonBase, baseColor.ToArgb(), contrast.ToArgb());
-                return;
             case ComboBox combo:
                 // 系统扁平边框不接受颜色；语义保留「可点击面」，不伪造描边。
                 combo.FlatStyle = FlatStyle.Flat;
                 LogUnavailable(control, material, stroke);
                 return;
-            case ListBox:
-                LogUnavailable(control, material, stroke);
+            case Button button when CanExpressStroke(button):
+                // P1-6·按钮规格统一：描边宽取材质声明（未写 width ⇒ 1 DIP）+ 状态墨色（与 CSS --state-* 同比例），
+                // 最小高度 24 DIP（不再是 32 统一），避免「系统 3D 边 + 白岛」。
+                ApplyButtonSpec(button, material, baseColor, border, contrast);
+                return;
+            case ButtonBase buttonBase when CanExpressStroke(buttonBase):
+                // 已 Flat 的按钮同样要更新描边色（旧实现只在 Standard 分支落笔 ⇒ 主题切换后边框不变）。
+                if (buttonBase.FlatStyle != FlatStyle.Flat) buttonBase.FlatStyle = FlatStyle.Flat;
+                buttonBase.FlatAppearance.BorderColor = border;
+                WinFormsStateChannel.Bind(buttonBase, baseColor.ToArgb(), contrast.ToArgb());
                 return;
             default:
-                // Panel/GroupBox/Label/TabPage 等无描边通道：显式记账（禁静默丢弃）。
+                // 系统风格按钮 / ComboBox / ListBox / Panel / GroupBox / Label / TabPage 等无可用描边通道：
+                // 显式记账（禁静默丢弃）。判据同 <see cref="CanExpressStroke"/>。
                 LogUnavailable(control, material, stroke);
                 return;
         }
     }
 
-    /// <summary>该控件当前是否已经把声明描边落到属性面（唯一判据：载体可表达处比较已写值）。</summary>
-    private static bool HasStroke(Control control, Color stroke) => control switch
+    /// <summary>该控件当前是否已经把声明描边落到属性面（判据与落笔同源：能力 + 已写值）。</summary>
+    private static bool HasStroke(Control control, ResolvedMaterial material, Color stroke) => control switch
     {
-        Button button => button.FlatAppearance.BorderColor.ToArgb() == stroke.ToArgb(),
+        Button button => button.FlatAppearance.BorderColor.ToArgb() == stroke.ToArgb()
+                         && button.FlatAppearance.BorderSize == DeclaredBorderSize(button, material),
         ButtonBase buttonBase => buttonBase.FlatAppearance.BorderColor.ToArgb() == stroke.ToArgb(),
         _ => false,
     };
@@ -167,9 +175,10 @@ public static class WinFormsPropertyProjector
         if (button.FlatStyle != FlatStyle.Flat)
         {
             button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderColor = border;
         }
 
+        // 颜色/宽度每次幂等写：旧实现只在「刚切 Flat」时写色 ⇒ 已 Flat 的按钮换肤后边框不变（07 B7）。
+        button.FlatAppearance.BorderColor = border;
         button.FlatAppearance.BorderSize = DeclaredBorderSize(button, material);
         button.Padding = new Padding(SurfaceButtonSpec.PaddingXDip, 0, SurfaceButtonSpec.PaddingXDip, 0);
         button.UseVisualStyleBackColor = false;

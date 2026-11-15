@@ -16,6 +16,7 @@ using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Raster;
 using Share.SurfacePaint.Diagnostics;
 using Share.SurfacePaint.Engine;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
 using UiBackend;
@@ -70,7 +71,9 @@ public static class SurfaceAmbientScene
         lock (Gate)
         {
             _params = parameters;
-            DisposeScene();
+            // 不在此无条件 DisposeScene：解码失败时 EnsureScene 要复用上一张壁纸位图（B4「不白屏」）。
+            // 参数变化由场景 token 判定重建，成功路径会 Dispose 旧场景；仅当新参数完全不可绘制时释放。
+            if (!parameters.HasScene) DisposeScene();
         }
     }
 
@@ -87,6 +90,7 @@ public static class SurfaceAmbientScene
             _grain?.Dispose();
             _grain = null;
             _grainAlpha = 0;
+            SurfaceWallpaperDecoder.Reset();
         }
 
         var hosts = new List<string>(Chromes.Keys);
@@ -193,10 +197,37 @@ public static class SurfaceAmbientScene
         ResolvedMaterial material, SurfaceFrameLightContext? context = null)
     {
         // chrome 恒由载体绘制：引擎帧只接管 Base/Dynamic（阶段所有权），此处不得再整帧贴图（否则重复绘制）。
-        var chrome = EnsureChrome(hostId, viewport, outerBounds, cardBounds, material, context);
+        var ring = outerBounds;
+        var card = cardBounds;
+        var clip = Rectangle.Round(graphics.VisibleClipBounds);
+        // 几何契约（R4）：装不下 ⇒ 四边对称内移，绝不截断（唯一实现 = SurfaceChromeGeometry）。
+        if (!SurfaceChromeClip.TryFit(ring, card, clip, out var fit)) return;
+        if (fit.Inset > 0)
+        {
+            // 目标面装不下外环（父级 Region / 贴图门只留卡矩形）：旧实现会画出右/下被截断的半环。
+            // 现由几何契约改为内移（宽度 = 原 pad，四边对称），并显式记账（07 B6）。
+            SurfaceAmbientLog.RecordCarrierOutOfBounds(
+                "chrome",
+                string.Create(CultureInfo.InvariantCulture,
+                    $"ring={ring.Width}x{ring.Height}+{ring.X},{ring.Y} card={card.Width}x{card.Height}+{card.X},{card.Y} clip={clip.Width}x{clip.Height}+{clip.X},{clip.Y} inset={fit.Inset}"));
+            ring = fit.Ring;
+            card = fit.Card;
+        }
+
+        var chrome = EnsureChrome(hostId, viewport, ring, card, material, context);
         if (chrome is null) return;
+        // 位图尺寸必须与落笔矩形逐像素一致；不一致（缓存/参数漂移）时旧实现会把环整体错位，禁静默。
+        if (chrome.Image.Width != ring.Width || chrome.Image.Height != ring.Height)
+        {
+            SurfaceAmbientLog.RecordCarrierOutOfBounds(
+                "chrome",
+                string.Create(CultureInfo.InvariantCulture,
+                    $"bitmap={chrome.Image.Width}x{chrome.Image.Height} ring={ring.Width}x{ring.Height}"));
+            return;
+        }
+
         var begin = SkinRenderProfile.Begin();
-        graphics.DrawImageUnscaled(chrome.Image, outerBounds.X, outerBounds.Y);
+        graphics.DrawImageUnscaled(chrome.Image, ring.X, ring.Y);
         SkinRenderProfile.RecordLayer("decor:chrome", begin);
     }
 
@@ -226,6 +257,18 @@ public static class SurfaceAmbientScene
             if (_scene is { } existing && string.Equals(existing.Token, token, StringComparison.Ordinal))
             {
                 return existing;
+            }
+
+            // 解码未就绪（切图失败/文件被替换）：保留上一张壁纸场景，不交空白页。
+            // 复用旧位图但换新 token —— 否则每帧都会重算同一 token 并重试解码（逐帧抖动）。
+            if (wallpaper is not null
+                && !SurfaceWallpaperDecoder.TryGet(wallpaper, _params.WallpaperBlur, dpi / 96f, out _, out _)
+                && _scene is { WallpaperId: not null } kept
+                && kept.Width == size.Width
+                && kept.Height == size.Height)
+            {
+                _scene = new SceneSnapshot(kept.Image, token, size.Width, size.Height, kept.WallpaperId);
+                return _scene;
             }
 
             var begin = SkinRenderProfile.Begin();
@@ -269,7 +312,7 @@ public static class SurfaceAmbientScene
             SceneBuildCount++;
 
             DisposeScene();
-            _scene = new SceneSnapshot(image, token, size.Width, size.Height);
+            _scene = new SceneSnapshot(image, token, size.Width, size.Height, wallpaper?.Id);
             return _scene;
         }
     }
@@ -391,21 +434,6 @@ public static class SurfaceAmbientScene
     }
 
     /// <summary>
-    /// 丝带（整层唯一的装饰形态，**替换掉旧的 <c>RibbonBatch</c>**）。
-    /// <para>**单带 + 单族**：旧实现两条带各自 96° 窗口 + 通道错位，叠加后实机测到 115° 连续弧
-    /// 并溢出到绿/橙族外；且面积 = 页面 8.8%，超出 6% 预算。现在只保留一条主带，
-    /// 掩膜是一个连续色场（团块数 1）。</para>
-    /// <para>**色相原点只有一处**：<see cref="FamilyHueBase"/> = 虹彩环声明基色 190°。
-    /// 旧实现把 `IridescencePhase`(0..1) 当**度**用（丝带 0.33→0.33°、光点 0..24°），
-    /// 而边缘带走 190+phase×360=308.8° —— 同层两套色相原点，实机因此量到 346° 与粉色丝带。
-    /// 几何相位仍随光帧变化（形状不僵死），色相族不随 1Hz 光帧漂移。</para>
-    /// <para>**为什么必须是逐像素**：装饰只有 3 C*，明度必须钉在<b>这张位图上已经画好的</b>底色。
-    /// 只要用「解析模型算底色 + 一块纯色盖一片区域」，就被两件事击穿：
-    /// (1) GDI+ 的 45° 渐变是 8bit 抖动渲染，逐像素比解析模型差 ±1 通道 ≈0.18 L*；
-    /// (2) 一块纯色内部的底色还在变（径向光最陡 0.035 L*/px，34px 带宽即 1.2 L*）。
-    /// 实测旧块状实现大面板 max|ΔL*|=0.37（≈结构层差的 1.8 倍），这正是“丝带压过层差”的像素证据。</para>
-    /// </summary>
-    /// <summary>
     /// 图片壁纸页场（**静态艺术底**）：只读壁纸像素 + dim/暗角/颗粒，不采样光态（光框架零耦合）。
     /// <para>世界坐标口径：<see cref="SurfaceWallpaperRuntime.WorldBounds"/>（屏幕 DIP）非空时多窗口共享同一张图的不同切片；
     /// 为空时退回「本窗口 cover」（单窗口正确）。</para>
@@ -522,10 +550,12 @@ public static class SurfaceAmbientScene
     /// </summary>
     private static void PaintWallpaperOverlays(Graphics graphics, int width, int height, Color average)
     {
-        var dim = Math.Clamp(_params.WallpaperDim, 0f, 0.6f);
+        // 自适应压暗（公式单源 = SurfaceWallpaperMetrics.EffectiveDim）：声明值为基 + 有界增量。
+        var luma = SurfaceWallpaperMetrics.Luma(average);
+        var dim = SurfaceWallpaperMetrics.EffectiveDim(_params.WallpaperDim, luma);
         if (dim > 0f)
         {
-            var bright = average.GetBrightness() >= 0.55f;
+            var bright = luma >= 0.55f;
             var alpha = Math.Clamp((int)Math.Round(255f * dim * (bright ? 0.55f : 1f)), 0, 255);
             if (alpha > 0)
             {
@@ -563,6 +593,21 @@ public static class SurfaceAmbientScene
         using var grain = new TextureBrush(_grain, WrapMode.Tile);
         graphics.FillRectangle(grain, 0, 0, width, height);
     }
+    /// <summary>
+    /// 丝带（整层唯一的装饰形态，**替换掉旧的 <c>RibbonBatch</c>**）。
+    /// <para>**单带 + 单族**：旧实现两条带各自 96° 窗口 + 通道错位，叠加后实机测到 115° 连续弧
+    /// 并溢出到绿/橙族外；且面积 = 页面 8.8%，超出 6% 预算。现在只保留一条主带，
+    /// 掩膜是一个连续色场（团块数 1）。</para>
+    /// <para>**色相原点只有一处**：<see cref="FamilyHueBase"/> = 虹彩环声明基色 190°。
+    /// 旧实现把 `IridescencePhase`(0..1) 当**度**用（丝带 0.33→0.33°、光点 0..24°），
+    /// 而边缘带走 190+phase×360=308.8° —— 同层两套色相原点，实机因此量到 346° 与粉色丝带。
+    /// 几何相位仍随光帧变化（形状不僵死），色相族不随 1Hz 光帧漂移。</para>
+    /// <para>**为什么必须是逐像素**：装饰只有 3 C*，明度必须钉在<b>这张位图上已经画好的</b>底色。
+    /// 只要用「解析模型算底色 + 一块纯色盖一片区域」，就被两件事击穿：
+    /// (1) GDI+ 的 45° 渐变是 8bit 抖动渲染，逐像素比解析模型差 ±1 通道 ≈0.18 L*；
+    /// (2) 一块纯色内部的底色还在变（径向光最陡 0.035 L*/px，34px 带宽即 1.2 L*）。
+    /// 实测旧块状实现大面板 max|ΔL*|=0.37（≈结构层差的 1.8 倍），这正是“丝带压过层差”的像素证据。</para>
+    /// </summary>
     private static void PaintRibbons(Bitmap scene, int width, int height, float scale, SurfaceLightState? light)
     {
         if (_params.RibbonAlpha <= 0f || _params.RibbonSpan <= 0f) return;
@@ -591,7 +636,7 @@ public static class SurfaceAmbientScene
         var decoration = material.Decoration;
         var key = string.Create(
             CultureInfo.InvariantCulture,
-            $"{outerBounds.Width}x{outerBounds.Height}+{cardBounds.X},{cardBounds.Y}x{cardBounds.Width}x{cardBounds.Height}@{offset.X},{offset.Y}|{dpi:F0}|{scene.Token}|{_params.Token}|{(int)decoration}");
+            $"{outerBounds.Width}x{outerBounds.Height}+{cardBounds.X},{cardBounds.Y}x{cardBounds.Width}x{cardBounds.Height}@{offset.X},{offset.Y}|{dpi:F0}|{scene.Token}|{_params.Token}|{(_params.Wallpaper is null ? "-" : LightToken(light))}|{(int)decoration}");
 
         if (Chromes.TryGetValue(hostId, out var cached)
             && string.Equals(cached.Key, key, StringComparison.Ordinal))
@@ -972,18 +1017,22 @@ public static class SurfaceAmbientScene
 
     private sealed class SceneSnapshot
     {
-        internal SceneSnapshot(Bitmap image, string token, int width, int height)
+        internal SceneSnapshot(Bitmap image, string token, int width, int height, string? wallpaperId = null)
         {
             Image = image;
             Token = token;
             Width = width;
             Height = height;
+            WallpaperId = wallpaperId;
         }
 
         internal Bitmap Image { get; }
         internal string Token { get; }
         internal int Width { get; }
         internal int Height { get; }
+
+        /// <summary>本场景承载的壁纸 id（null = 程序化渐变）：保留上一张时用于判断「可复用」。</summary>
+        internal string? WallpaperId { get; }
     }
 
     private sealed class ChromeSnapshot
@@ -1005,7 +1054,7 @@ public static class SurfaceAmbientScene
 
 /// <summary>
 /// 装饰层参数（唯一来源 = 表面令牌；浅/深两档各一值）。
-/// <para>缺渐变令牌 ⇒ <see cref="HasScene"/>=false，装饰层整体不接管绘制（零回归）。</para>
+/// <para>壁纸未配置且缺渐变令牌 ⇒ <see cref="HasScene"/>=false，装饰层整体不接管绘制（零回归）。</para>
 /// </summary>
 public sealed class SurfaceAmbientTokens
 {
@@ -1062,12 +1111,16 @@ public sealed class SurfaceAmbientTokens
             "tile" => SurfaceWallpaperFit.Tile,
             _ => SurfaceWallpaperFit.Cover,
         };
+
     /// <summary>档位显式开关（<c>ambient_enabled</c>）：0 = 该档关闭装饰层，即使配色齐全也不画。</summary>
     internal bool Enabled { get; private init; } = true;
 
-    public bool HasScene => Enabled
-        && (Wallpaper is not null
-            || (GradientFrom is not null && GradientTo is not null && Gutter > 0 && CornerRadius > 0));
+    /// <summary>
+    /// 页场是否可用：壁纸是独立背板内容（不受 <c>ambient_enabled</c> 门控——深档装饰关闭时仍要显示壁纸），
+    /// 程序化渐变才受装饰开关约束。
+    /// </summary>
+    public bool HasScene => Wallpaper is not null
+        || (Enabled && GradientFrom is not null && GradientTo is not null && Gutter > 0 && CornerRadius > 0);
 
     /// <summary>令牌表 → 参数（令牌缺失用缺省值；颜色缺失即关闭）。</summary>
     public static SurfaceAmbientTokens FromTokens(IReadOnlyDictionary<string, string>? tokens)

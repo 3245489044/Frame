@@ -293,9 +293,12 @@ public static partial class SkinDecorator
         Control control, SurfaceControlFamilySpec? family, ResolvedMaterial? material,
         in PropertyFaceVerdict face, bool themed)
     {
+        // 去重键含 reason/limits：材质换色/换档但 verdict/step 未变时，旧键会把新事实折叠掉
+        // （诊断 07 A3：alpha-opaque-only 落在 limits，不进键就看不见）。
         var key = string.Join(
             "|", face.Slot, face.Verdict?.ToString() ?? "-", face.Admission.ToString(),
-            face.Step?.ToString() ?? "-", themed ? "1" : "0");
+            face.Step?.ToString() ?? "-", themed ? "1" : "0",
+            face.Reason, string.Join(";", face.Limits));
         if (PropertyFaceLogged.TryGetValue(control, out var last) && string.Equals(last, key, StringComparison.Ordinal))
             return;
 

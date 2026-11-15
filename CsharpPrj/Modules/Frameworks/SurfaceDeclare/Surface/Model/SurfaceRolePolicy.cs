@@ -1,7 +1,5 @@
 #nullable enable
 
-using System;
-
 namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>
@@ -37,50 +35,21 @@ public static class SurfaceRolePolicy
     public const string Face = "face";
 
     /// <summary>
-    /// 槽名 + 父链深度 → 角色（未声明容器的兜底派生）。
-    /// <para>声明了容器角色的（<c>SurfacePlanBundle.DescribeCard</c> 命中）优先，不到这里。</para>
+    /// 槽名 + 父链深度 → 角色（<see cref="SurfaceNodeMatrix"/> 的薄投影）。
+    /// <para>为什么保留签名：调用点（合成期装饰）只需角色名；判定本身已收口到矩阵，
+    /// 本类不再持有第二张槽→角色表（D1/D2 的中间态是「两处各判一次」）。</para>
     /// </summary>
     /// <param name="slot">采集期材质槽（结构事实）。</param>
-    /// <param name="depth">父链深度（不含窗体）。</param>
+    /// <param name="depth">父链深度（不含窗体；仅用于矩阵层级投影）。</param>
     public static string Of(string? slot, int depth)
-    {
-        // 未声明槽（空/空白）= 未知容器：继承父面（不产面），不得回落成完整卡（ANTI-DUPLICATED-IMPLEMENTATION 的层叠主因）。
-        if (string.IsNullOrWhiteSpace(slot)) return Nested;
-        var key = slot!.Trim().ToLowerInvariant();
-        if (string.Equals(key, SurfaceSlotNames.HostSurface, StringComparison.Ordinal)) return Host;
-        if (string.Equals(key, SurfaceSlotNames.NestedSurface, StringComparison.Ordinal)) return Nested;
-        if (string.Equals(key, SurfaceSlotNames.LeafSurface, StringComparison.Ordinal)) return Leaf;
-        if (string.Equals(key, SurfaceSlotNames.StreamSurface, StringComparison.Ordinal)) return Stream;
-        if (string.Equals(key, SurfaceSlotNames.OverlaySurface, StringComparison.Ordinal)) return Overlay;
-        if (string.Equals(key, SurfaceSlotNames.RegionSurface, StringComparison.Ordinal)) return Region;
-        if (string.Equals(key, SurfaceSlotNames.SidebarSurface, StringComparison.Ordinal)
-            || string.Equals(key, SurfaceSlotNames.ComposerSurface, StringComparison.Ordinal))
-            return Region;
-        // 属性面/叶子槽：像素由属性通道或父面承接，不另产整卡（避免每控件一张卡）。
-        if (string.Equals(key, SurfaceSlotNames.ControlFace, StringComparison.Ordinal)
-            || string.Equals(key, SurfaceSlotNames.ControlSurface, StringComparison.Ordinal)
-            || string.Equals(key, SurfaceSlotNames.RowSurface, StringComparison.Ordinal)
-            || string.Equals(key, SurfaceSlotNames.RowHover, StringComparison.Ordinal))
-            return Leaf;
-        if (string.Equals(key, SurfaceSlotNames.PanelSurface, StringComparison.Ordinal))
-            return depth > 0 ? Region : Card;
-        return Face;
-    }
+        => SurfaceNodeMatrix.Resolve(slot, SurfaceNodeMatrix.TierOf(depth)).Role;
 
     /// <summary>
-    /// 本角色是否产面（**面所有权判据**）。
+    /// 本角色是否产面（**面所有权判据**，投影自矩阵）。
     /// <para>host / nested / leaf / stream 恒不产面：它们只是结构或子区域，像素由父面或页场承接。</para>
     /// </summary>
     /// <param name="role">角色名（大小写不敏感）。</param>
-    public static bool PaintsFace(string? role)
-    {
-        if (string.IsNullOrWhiteSpace(role)) return false;
-        var key = role!.Trim().ToLowerInvariant();
-        return !(string.Equals(key, Host, StringComparison.Ordinal)
-                 || string.Equals(key, Nested, StringComparison.Ordinal)
-                 || string.Equals(key, Leaf, StringComparison.Ordinal)
-                 || string.Equals(key, Stream, StringComparison.Ordinal));
-    }
+    public static bool PaintsFace(string? role) => SurfaceNodeMatrix.PaintsFaceOfRole(role);
 
     /// <summary>
     /// 子面是否需要让出祖先进位（父面有边界 ⇒ 子面裁剪到父内容区）。

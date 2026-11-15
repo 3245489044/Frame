@@ -104,17 +104,8 @@ public sealed record SurfacePlanBundle(
     {
         if (string.IsNullOrWhiteSpace(role)) return string.Empty;
         if (RoleSlots.TryGetValue(role!, out var slot) && slot.Length > 0) return slot;
-        return role!.ToLowerInvariant() switch
-        {
-            "host" => SurfaceSlotNames.HostSurface,
-            "card" => SurfaceSlotNames.PanelSurface,
-            "nested" => SurfaceSlotNames.NestedSurface,
-            "leaf" => SurfaceSlotNames.LeafSurface,
-            "region" => SurfaceSlotNames.RegionSurface,
-            "stream" => SurfaceSlotNames.StreamSurface,
-            "overlay" => SurfaceSlotNames.OverlaySurface,
-            _ => string.Empty,
-        };
+        // 内置约定已收口到矩阵（唯一角色→槽表）；未登记角色返回空串，缺表由门禁判红。
+        return SurfaceNodeMatrix.SlotOfRole(role);
     }
 
     /// <summary>是否来自可用声明。</summary>

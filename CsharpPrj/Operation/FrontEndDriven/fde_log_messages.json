@@ -1258,6 +1258,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.wallpaper": {
+      "template": "[表面] 壁纸 — code={code}, id={id}, detail={detail}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "JobRegistry_subscriber_failed": {
       "template": "[任务] 快照通知订阅方异常（已隔离，其余订阅方继续，下一次发布强制重投）— jobId={jobId}, status={status}, delivered={delivered}, failed={failed}, error={error}, message={message}",
       "level": "Warning",

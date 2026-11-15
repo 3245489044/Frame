@@ -10,6 +10,7 @@ using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Shared.Catalog;
 using Share.SurfacePaint.Appearance;
+using Share.SurfacePaint.Ambient;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Kernel;
 using Modules.Registry;
@@ -169,6 +170,33 @@ public static class UiCommandLibrary
         registry.Register("Ui_GraphicsReset",
             (Func<string>)(GraphicsReset),
             "画质设置：清除已保存设置并恢复声明缺省（重新装配）");
+        registry.Register("Ui_WallpaperCatalog",
+            (Func<string>)(WallpaperCatalog),
+            "壁纸：列出 Config/ui/wallpapers 的可用 id（逗号分隔；空目录 ⇒ 空串）");
+        registry.Register("Ui_WallpaperApply",
+            (Func<string, string>)(WallpaperApply),
+            new IParamConfig[]
+            {
+                new ParameterDescriptor { Name = "id", Type = typeof(string) },
+            },
+            "壁纸：按 id 切换（未知 id ⇒ wallpaper-missing，不静默保存）");
+    }
+
+    /// <summary>壁纸目录（空目录 ⇒ 空串：显式空态，不编造条目）。</summary>
+    private static string WallpaperCatalog()
+    {
+        var ids = new List<string>();
+        foreach (var spec in SurfaceWallpaperRuntime.List()) ids.Add(spec.Id);
+        return ids.Count == 0 ? string.Empty : string.Join(",", ids);
+    }
+
+    /// <summary>应用壁纸 id（未知 id 由 <see cref="SurfaceWallpaperRuntime.Apply"/> 拒绝并给出原因码）。</summary>
+    private static string WallpaperApply(string id)
+    {
+        var applied = SurfaceWallpaperRuntime.Apply(id, out var reason);
+        return applied
+            ? $"壁纸已应用：{reason}（id={id}）"
+            : $"壁纸未应用：{reason}（id={id}）";
     }
 
     /// <summary>应用画质设置（切档走唯一入口；档名不存在/未安装/装配失败 ⇒ 明确未应用，不假装生效）。</summary>

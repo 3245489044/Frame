@@ -9,6 +9,7 @@ using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
 using UiBackend;
@@ -31,6 +32,13 @@ internal static class SurfaceLeafFace
     private static long _noSnapshot;
     private static long _noCard;
     private static long _noFace;
+    private static long _compositeFallback;
+
+    /// <summary>
+    /// 「卡面缺失、退回整窗合成切片」的累计次数（R2 的可见降级判据）。
+    /// <para>切片只允许作为「无自有面」的降级路径；该计数持续增长 ⇒ 该叶子永远拿不到 card face。</para>
+    /// </summary>
+    public static long CompositeFallbackCount => Interlocked.Read(ref _compositeFallback);
 
     /// <summary>
     /// 叶子路径计数（进程级累计）：applied / no-snapshot / no-card / no-face。
@@ -46,6 +54,8 @@ internal static class SurfaceLeafFace
     internal static bool Apply(Control control)
     {
         if (control.IsDisposed) return false;
+        // 像素归属守卫（INV-1）：本路径只服务 Composer 归属；未裁决/其他归属一律不写像素。
+        if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Composer) return false;
         var form = control.FindForm();
         if (form is null) return false;
 
@@ -54,8 +64,15 @@ internal static class SurfaceLeafFace
         //    文字由原生控件画在背景之上（合成图不含文字）⇒ 不会双画。
         var cropWidth = Math.Max(1, control.ClientSize.Width);
         var cropHeight = Math.Max(1, control.ClientSize.Height);
-        if (SurfacePresentHost.TryCropComposite(control, out var compositeCrop, out var compositeGeneration))
+        // 本控件自己已有卡面 ⇒ 必须贴自己的面；合成图里属于本控件的那块是**背景**，
+        // 贴上去等于把按钮画成透明（诊断：WinForms 按钮纯透明）。
+        var ownFace = SurfaceRefreshHost.LookupSnapshot(form) is { Snapshot: { } leafSnapshot }
+                      && leafSnapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(control), out var leafCard)
+                      && leafCard.Face is not null;
+        if (!ownFace && SurfacePresentHost.TryCropComposite(control, out var compositeCrop, out var compositeGeneration))
         {
+            // 可见降级（R2）：自有卡面缺失才走合成切片；计数即「叶子拿不到 card face」的判据载体。
+            Interlocked.Increment(ref _compositeFallback);
             var cropCache = Caches.GetValue(control, static _ => new LeafCache());
             if (cropCache.Image is not null
                 && cropCache.FromComposite
@@ -178,6 +195,8 @@ internal static class SurfaceLeafFace
     /// </summary>
     private static void ApplyBackColor(Control control)
     {
+        // 同一归属内写底色：owner 已裁决为 Composer（Apply 的守卫），此处只复核，防未来新增调用点绕过。
+        if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Composer) return;
         if (SurfacePresentHost.TrySampleComposite(control, out var compositeArgb))
         {
             var composite = Color.FromArgb(compositeArgb);

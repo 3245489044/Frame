@@ -71,6 +71,15 @@ public static partial class SkinDecorator
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
 
     /// <summary>
+    /// 该控件的像素归属（attach 期裁定一次；绘制期只读）。
+    /// <para>未装配（无状态）⇒ null：调用方据此区分「未裁决」与「已裁决」，禁把 null 当 Platform。</para>
+    /// </summary>
+    /// <param name="control">目标控件（可空）。</param>
+    internal static SurfaceRenderOwner? RenderOwnerOf(Control? control)
+        => control is not null && States.TryGetValue(control, out var state) ? state.RenderOwner : null;
+
+
+    /// <summary>
     /// 缺面补面请求次数（E-04 可数判据）：代次守卫生效后，同一快照代次内重复 Paint 只会计 1 次；
     /// 该数应与「缺面且出现新代次的次数」一致，而不是与 Paint 次数一致。
     /// </summary>
@@ -283,6 +292,12 @@ public static partial class SkinDecorator
 
         /// <summary>族声明的边缘归类（Material = 材质自带 stroke；FrameHost = 由边框宿主补边）。</summary>
         internal SurfaceEdgeMode EdgeMode { get; set; } = SurfaceEdgeMode.Material;
+
+        /// <summary>
+        /// 像素归属（**attach 期裁定一次**，绘制期只读；INV-1）。
+        /// <para>三个写入口（绘制会话 / 属性投影 / 叶子贴面）各自先读本值，禁在绘制期改写。</para>
+        /// </summary>
+        internal SurfaceRenderOwner RenderOwner { get; set; } = SurfaceRenderOwner.Composer;
 
         internal PaintEventHandler? Handler { get; set; }
 

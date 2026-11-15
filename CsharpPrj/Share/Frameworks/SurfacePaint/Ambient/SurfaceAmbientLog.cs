@@ -16,7 +16,7 @@ public static class SurfaceAmbientLog
 
     /// <summary>壁纸链路事实（唯一出口）：missing / decode-failed / too-large / flat / scan-failed / applied / apply-failed。</summary>
     internal static void RecordWallpaper(string code, string id, string detail)
-        => Log.Write("surface.wallpaper." + code, new { id, detail });
+        => Log.Write("surface.wallpaper", new { code, id, detail });
     internal static void RecordCarrierProjection(string carrier, object? anchor, object? frame, object? point)
         => Log.Write("surface.carrier.projection", new { carrier, anchor, frame, point });
 }

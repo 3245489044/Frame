@@ -35,6 +35,7 @@ public sealed class SurfacePaintSession : IDisposable
     private readonly ISurfaceEventLog _log;
     private ResolvedMaterial? _material;
     private SurfaceEdgeMode _edgeMode = SurfaceEdgeMode.Material;
+    private SurfaceRenderOwner _renderOwner = SurfaceRenderOwner.Composer;
     private long _frame;
     private SurfacePaintReport _lastReport = SurfacePaintReport.Empty;
     private long _missingGeneration = long.MinValue;
@@ -102,10 +103,16 @@ public sealed class SurfacePaintSession : IDisposable
             SurfaceCacheKey.ParamDigest(material.Layers));
 
     /// <summary>挂载声明材质（只记账；绘制只读快照）。</summary>
-    public void Attach(ResolvedMaterial? material, SurfaceEdgeMode edgeMode)
+    /// <param name="material">声明材质。</param>
+    /// <param name="edgeMode">族声明边缘归属（诊断出口用）。</param>
+    /// <param name="renderOwner">像素归属（attach 期裁定；INV-1 守卫的唯一输入）。</param>
+    public void Attach(
+        ResolvedMaterial? material, SurfaceEdgeMode edgeMode,
+        SurfaceRenderOwner renderOwner = SurfaceRenderOwner.Composer)
     {
         _material = material;
         _edgeMode = edgeMode;
+        _renderOwner = renderOwner;
     }
 
     /// <summary>兼容入口（B4 后为 no-op）：输入已固化在快照中。</summary>
@@ -151,6 +158,16 @@ public sealed class SurfacePaintSession : IDisposable
     {
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return new SurfaceFrameResult(_frame, SurfacePaintReport.Empty, false);
+
+        // 像素归属守卫（INV-1）：本会话只允许 Composer 写像素；其余归属交属性投影/平台，禁双重写入。
+        if (_renderOwner != SurfaceRenderOwner.Composer)
+        {
+            var code = "render-owner-" + _renderOwner.ToString().ToLowerInvariant();
+            LastFailure = FailureOutcome.SkipUnit(code, _hostId, "not-pixel-owner");
+            _frame++;
+            _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail(code));
+            return new SurfaceFrameResult(_frame, _lastReport, false);
+        }
 
         var viewport = _host.Viewport;
 

@@ -63,15 +63,16 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
         foreach (var card in cards)
         {
             var role = planBundle.DescribeCard(card.ContainerKey, card.MaterialSlot);
-            // 角色声明优先；未声明容器由策略表从「槽 + 父链深度」派生（不再在这里写 if-chain）。
-            var roleName = string.IsNullOrWhiteSpace(role?.Role)
-                ? SurfaceRolePolicy.Of(card.MaterialSlot, card.DepthHint)
-                : role!.Role;
-            // B6-4：角色 → 声明槽（host/card/nested/leaf/region/stream/overlay）；未声明角色沿用采集槽。
+            // 唯一裁决点 = SurfaceNodeMatrix：槽 + 层级 → 角色/是否产面（本模块不再派生 if-chain）。
+            var tier = role?.Tier ?? SurfaceNodeMatrix.TierOf(card.DepthHint);
+            var decision = SurfaceNodeMatrix.Resolve(card.MaterialSlot, tier);
+            // 声明角色优先；未声明容器按矩阵裁决。
+            var roleName = string.IsNullOrWhiteSpace(role?.Role) ? decision.Role : role!.Role;
+            // B6-4：角色 → 声明槽（矩阵唯一角色表）；未登记角色沿用采集槽并由门禁判红。
             var slot = planBundle.RoleSlot(roleName);
-            if (slot.Length == 0) slot = card.MaterialSlot;
+            if (slot.Length == 0) slot = decision.MaterialSlot;
 
-            var paintsFace = SurfaceRolePolicy.PaintsFace(roleName);
+            var paintsFace = SurfaceNodeMatrix.PaintsFaceOfRole(roleName);
             // 不产面角色不得回落到采集槽（那会把结构容器又画成一张完整卡）。
             var material = planBundle.FindMaterial(slot)
                            ?? (paintsFace ? planBundle.FindMaterial(card.MaterialSlot) : null);
@@ -92,7 +93,6 @@ public sealed class SurfaceComposeGatherModule : IGatherModule
                 continue;
             }
 
-            var tier = role?.Tier ?? (card.DepthHint > 0 ? "nested" : "root");
             var depth = role?.Depth ?? card.DepthHint;
             var scope = ScopeOf(roleName, material);
             // 不产面：阶段集显式为空的唯一判据（继承父面/页场）。

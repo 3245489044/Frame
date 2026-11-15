@@ -21,6 +21,13 @@ public enum SurfaceBackdropContent
 
     /// <summary>内容层与页底零像素差分（平坦；<c>blur(flat)=flat</c>）。页场属于页底，不计入本判定。</summary>
     Flat = 3,
+
+    /// <summary>
+    /// 低频内容态：控件层零差分，但**页场/纹理层有可卷积结构**（<c>PageDiffering &gt; 0</c>）。
+    /// <para>只兑现模糊（blur）；折射/色散需要方向性结构与高频，页场不提供 ⇒ 必须摘除。
+    /// 它**不是**「有内容」：日志与诊断的措辞只能是 <c>lowfreq</c>。</para>
+    /// </summary>
+    LowFrequency = 4,
 }
 
 /// <summary>
@@ -104,29 +111,23 @@ public static class SurfaceSourceStateRules
 }
 
 /// <summary>
-/// 内容层事实的**唯一判定点**（来源状态 + 受控原因码 → 内容状态）。
-/// <para>Plate 不引用 <c>SurfacePaint.Contracts</c>（依赖方向相反），故按受控码字面量桥接；
-/// 由采集侧直接写入结构化字段后本桥可删（见交付文档「跨范围申请」）。</para>
+/// 内容层事实的**词表与派生谓词**（判定点已上移为采集侧结构化字段，见 <see cref="SurfaceTextureFrame.ContentState"/>）。
+/// <para>不再提供「原因码字符串 → 内容态」的桥：同一事实只能由一个写者写入，跨层字面量会让新增内容态漏改一处。</para>
 /// </summary>
 public static class SurfaceBackdropContentRules
 {
-    /// <summary>内容层为空的受控原因码（与采集侧 <c>window-content-empty</c> 同值）。</summary>
-    public const string TokenEmpty = "window-content-empty";
-
-    /// <summary>内容层平坦的受控原因码（与采集侧 <c>window-content-flat</c> 同值）。</summary>
-    public const string TokenFlat = "window-content-flat";
-
-    /// <summary>判定内容层状态（原因码优先：即使帧声明了来源，平坦/空内容也按内容事实计）。</summary>
-    /// <param name="state">来源状态（不再由种类推断「有没有来源」）。</param>
-    /// <param name="reason">来源原因码（成功帧为空）。</param>
-    public static SurfaceBackdropContent Of(SurfaceSourceState state, string? reason)
+    /// <summary>内容态 → 机器词（小写、无空格；用于帧 Detail 与诊断行）。</summary>
+    /// <param name="content">内容层状态。</param>
+    public static string TokenOf(SurfaceBackdropContent content) => content switch
     {
-        if (string.Equals(reason, TokenFlat, StringComparison.Ordinal)) return SurfaceBackdropContent.Flat;
-        if (string.Equals(reason, TokenEmpty, StringComparison.Ordinal)) return SurfaceBackdropContent.Empty;
-        return state == SurfaceSourceState.Available ? SurfaceBackdropContent.Present : SurfaceBackdropContent.Unknown;
-    }
+        SurfaceBackdropContent.Present => "present",
+        SurfaceBackdropContent.Empty => "empty",
+        SurfaceBackdropContent.Flat => "flat",
+        SurfaceBackdropContent.LowFrequency => "lowfreq",
+        _ => "unknown",
+    };
 
-    /// <summary>内容层是否为空或平坦（= 依赖背板像素的光学项必须摘除）。</summary>
+    /// <summary>内容层是否为空或平坦（= 依赖背板像素的光学项必须全部摘除）。</summary>
     /// <param name="content">内容层状态。</param>
     public static bool IsAbsent(this SurfaceBackdropContent content)
         => content is SurfaceBackdropContent.Empty or SurfaceBackdropContent.Flat;
@@ -199,12 +200,12 @@ public sealed record SurfaceTextureFrame(
     public bool Awaiting => State.IsWaitable();
 
     /// <summary>
-    /// 内容层的像素事实（判定见 <see cref="SurfaceBackdropContentRules.Of"/>）。
+    /// 内容层的像素事实（**单写者 = 采集侧**，分类见 <c>SurfaceBackdropContentClassifier</c>）。
     /// <para>与 <see cref="Available"/> 是两个事实：<c>Available=false</c> 只说明没有载荷，
     /// 内容为空/平坦（<see cref="SurfaceBackdropContent.Empty"/> / <see cref="SurfaceBackdropContent.Flat"/>）
-    /// 时玻璃仍可画，只摘掉依赖背板像素的光学项。</para>
+    /// 时玻璃仍可画，只摘掉依赖背板像素的光学项。<see cref="SurfaceBackdropContent.Unknown"/> = 未判定，不据此降级。</para>
     /// </summary>
-    public SurfaceBackdropContent ContentState => SurfaceBackdropContentRules.Of(State, Reason);
+    public SurfaceBackdropContent ContentState { get; init; } = SurfaceBackdropContent.Unknown;
 
     /// <summary>显式不可用（无背景纹理/无捕获许可）。</summary>
     public static readonly SurfaceTextureFrame Unavailable = new(
@@ -279,7 +280,11 @@ public static class SurfaceTextureFrameAdapter
             frame.Handle,
             frame.Handle is string ? "shm" : frame.Handle is null ? string.Empty : "bitmap",
             frame.Reason,
-            frame.Detail);
+            frame.Detail)
+        {
+            // 内容事实按字段转发：适配器不再参与「内容态」的推导（单写者 = 采集侧）。
+            ContentState = frame.ContentState,
+        };
     }
 
     /// <summary>新 → 旧（选层/兼容读取面）。</summary>
@@ -295,7 +300,10 @@ public static class SurfaceTextureFrameAdapter
             frame.Version,
             frame.Content,
             frame.Reason,
-            frame.Detail);
+            frame.Detail)
+        {
+            ContentState = frame.ContentState,
+        };
     }
 
     /// <summary>旧种类 → 新种类（**唯一映射表**，双射：<c>EngineScene</c> 不再折成 <c>EngineTexture</c>）。</summary>

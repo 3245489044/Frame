@@ -282,7 +282,7 @@ public sealed record PresentationDeclaration(
     // ── 机制侧中立契约（IPresentationCatalog）：域枚举在此压成词面，机制不持有 ConversationRole ──
 
     /// <inheritdoc />
-    IReadOnlyCollection<string> IPresentationCatalog.ClassIds => Classes.Keys;
+    IReadOnlyCollection<string> IPresentationCatalog.ClassIds => Classes.Keys.ToArray();
 
     /// <inheritdoc />
     string IPresentationCatalog.OperationChannelWord => ConversationChannelWords.Operation;

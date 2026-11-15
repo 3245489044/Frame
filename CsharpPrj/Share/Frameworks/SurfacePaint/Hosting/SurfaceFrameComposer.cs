@@ -1068,8 +1068,9 @@ public sealed class SurfaceFrameComposer
                 planDegradations = planIssues.Count,
                 // 降级分类基数（kind → 条目数）：只报总数时「多少条与材质相关」无法复算，任何拆分都只能是推算。
                 degradationKinds = frameDegradations.RenderKinds(),
-                // 主体清单（卡 key / 窗口 id）：与 kinds 同一个结构体实例投影，精确码用 ContainsCode 判定。
-                degradationSubjects = frameDegradations.RenderSubjects(),
+                // 主体清单压缩为「count + hash」：集合几乎不变、逐项内联占单行约 79% 字节且无判定力。
+                // 模板占位符 degradationSubjects 不变（L2），只改值的形态；明细由 SurfaceDegradationSet.RenderSubjects 供报告使用。
+                degradationSubjects = frameDegradations.RenderSubjectsDigest(),
                 planDegradationKinds = planDegradationSet.RenderKinds(),
                 // 玻璃选层可见化：帧合成是像素决策点，必须能直接看出**本帧实际**是否被钳到 Opaque。
                 // 取值 = 窗口档与**参与玻璃判定的槽**的实际档取最严（卡循环累计，见 `frameGlassTier`；

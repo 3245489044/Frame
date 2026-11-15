@@ -59,7 +59,7 @@ public static class SurfaceLogEmission
     /// </summary>
     public const string FrameTimingKey = "frame.pipeline.timing";
 
-    /// <summary>指针成员合并的受控键（事件驱动合并，不是日志；折叠数随每帧 timing 回填）。</summary>
+    /// <summary>指针成员合并的受控键（事件驱动合并，不是日志；合并数由独立 Debug 键 surface.pointer.coalesce 承载）。</summary>
     public const string PointerCoalesceKey = "surface.pointer.coalesce";
 
     /// <summary>采集封送等待证据的受控键。</summary>

@@ -44,7 +44,8 @@ public static class SurfaceRolePolicy
     /// <param name="depth">父链深度（不含窗体）。</param>
     public static string Of(string? slot, int depth)
     {
-        if (string.IsNullOrEmpty(slot)) return Face;
+        // 未声明槽（空/空白）= 未知容器：继承父面（不产面），不得回落成完整卡（ANTI-DUPLICATED-IMPLEMENTATION 的层叠主因）。
+        if (string.IsNullOrWhiteSpace(slot)) return Nested;
         var key = slot!.Trim().ToLowerInvariant();
         if (string.Equals(key, SurfaceSlotNames.HostSurface, StringComparison.Ordinal)) return Host;
         if (string.Equals(key, SurfaceSlotNames.NestedSurface, StringComparison.Ordinal)) return Nested;
@@ -55,6 +56,12 @@ public static class SurfaceRolePolicy
         if (string.Equals(key, SurfaceSlotNames.SidebarSurface, StringComparison.Ordinal)
             || string.Equals(key, SurfaceSlotNames.ComposerSurface, StringComparison.Ordinal))
             return Region;
+        // 属性面/叶子槽：像素由属性通道或父面承接，不另产整卡（避免每控件一张卡）。
+        if (string.Equals(key, SurfaceSlotNames.ControlFace, StringComparison.Ordinal)
+            || string.Equals(key, SurfaceSlotNames.ControlSurface, StringComparison.Ordinal)
+            || string.Equals(key, SurfaceSlotNames.RowSurface, StringComparison.Ordinal)
+            || string.Equals(key, SurfaceSlotNames.RowHover, StringComparison.Ordinal))
+            return Leaf;
         if (string.Equals(key, SurfaceSlotNames.PanelSurface, StringComparison.Ordinal))
             return depth > 0 ? Region : Card;
         return Face;

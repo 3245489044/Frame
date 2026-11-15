@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Modules.CapabilityResolution;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;

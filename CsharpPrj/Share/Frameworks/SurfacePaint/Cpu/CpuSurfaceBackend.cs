@@ -184,11 +184,12 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             if (plan.Paints(SurfacePaintStage.Chrome))
             {
                 // 装饰只落卡外环：传入「面矩形 + 卡矩形（面内坐标）」，装饰不得覆盖卡边界上的材质描边。
+                var cardRect = new Rectangle(0, 0, geometry.CardPx.Width, geometry.CardPx.Height);
+                cardRect.Inflate(-geometry.PadPx, -geometry.PadPx);
                 SurfaceAmbientScene.PaintPanelChrome(
                     card.Key, cardViewport, graphics,
                     new Rectangle(0, 0, geometry.FacePx.Width, geometry.FacePx.Height),
-                    new Rectangle(0, 0, geometry.CardPx.Width, geometry.CardPx.Height)
-                        .Inflate(-geometry.PadPx, -geometry.PadPx),
+                    cardRect,
                     material, lightContext);
             }
 

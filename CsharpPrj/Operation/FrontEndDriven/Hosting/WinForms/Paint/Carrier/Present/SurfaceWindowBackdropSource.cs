@@ -12,6 +12,7 @@ using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -177,6 +178,19 @@ internal static class SurfaceWindowBackdropSource
         {
             return state.Content.Frame ?? state.Content.Failure ?? SurfaceTextureFrame.Unavailable;
         }
+    }
+
+    /// <summary>
+    /// 当前**声明页场**位图（只读借用；与上屏合成同一张图）。
+    /// <para>用途：背板内容层不可用（空/平坦）时，属性面磨砂仍可退到页场做低通采样——
+    /// 这是「磨砂页场」而不是「磨砂内容」，不得据此把页场记成 <c>window-content</c>。</para>
+    /// <para>借用期与 <see cref="ResolvePageField"/> 相同：只在下一次刷新前有效，调用方必须同步采样完。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static Bitmap? CurrentPageField(Form? form)
+    {
+        if (form is null || form.IsDisposed) return null;
+        return SurfaceRefreshHost.LookupSnapshot(form).Snapshot?.PageField;
     }
 
     /// <summary>
@@ -588,9 +602,10 @@ internal static class SurfaceWindowBackdropSource
     {
         var after = Sample(pass.Bitmap, pass.SampleStride);
         var differing = CountDifferences(pass.Baseline, after);
-        var (verdict, reason) = VerdictOf(pass.Counts, differing);
+        // 判定与内容态同源：同一张表给出「能不能交付」与「该摘哪些光学项」。
+        var verdict = VerdictOf(pass.Counts, differing);
         var facts = new SurfaceBackdropFacts(
-            SurfaceBackdropCodes.Token(verdict, reason),
+            SurfaceBackdropCodes.Token(verdict.Verdict, verdict.Reason),
             pass.Counts.Painted, pass.Counts.Excluded, pass.Counts.Occluded,
             pass.Counts.Skipped, pass.Counts.Vanished, pass.Counts.Failed,
             pass.Counts.FirstFailure ?? string.Empty,
@@ -603,10 +618,13 @@ internal static class SurfaceWindowBackdropSource
         state.Pass = null;
         if (pass.LastPaintedControl is { } painted) state.LastPaintedControl = painted;
 
-        if (!SurfaceBackdropCodes.IsSuccess(verdict))
+        if (!SurfaceBackdropCodes.IsSuccess(verdict.Verdict))
         {
             pass.Dispose();
-            return StoreFailure(state, pass.Size, pass.Dpi, pass.OriginPx, pass.ContentVersion, now, Build(facts));
+            // 不可交付也要带内容态：Flat/Empty 是「摘光学项」的依据，不是「帧可用」的依据。
+            return StoreFailure(
+                state, pass.Size, pass.Dpi, pass.OriginPx, pass.ContentVersion, now,
+                Build(facts) with { ContentState = verdict.Content });
         }
 
         // 坐标契约：Origin / Coverage 一律屏幕 DIP（位图仍是物理像素，见 FrameGeometry）。
@@ -621,7 +639,11 @@ internal static class SurfaceWindowBackdropSource
             pass.Bitmap,
             "bitmap",
             string.Empty,
-            facts.Format());
+            facts.Format())
+        {
+            // 内容事实单写者：与采集判定同一张表（低频谱 ⇒ 保留 blur，帧仍可交付像素）。
+            ContentState = verdict.Content,
+        };
 
         pass.HandedOff = true;
         lock (state.Sync)
@@ -645,25 +667,12 @@ internal static class SurfaceWindowBackdropSource
     }
 
     /// <summary>
-    /// 成功判据（**唯一实现**）：像素事实优先，结构事实只用于归因。
-    /// <list type="number">
-    /// <item>没有任何控件落成 ⇒ 内容层为空（<see cref="SurfaceCaptureReason.ContentEmpty"/>）；</item>
-    /// <item>有控件落成但零像素差分 ⇒ 平坦（<see cref="SurfaceCaptureReason.ContentFlat"/>），不可用；</item>
-    /// <item>有像素差分且无失败 ⇒ 成立；有失败 ⇒ 部分成立（有空洞，可用但必须可见）。</item>
-    /// </list>
+    /// 成功判据（**转调唯一分类器** <see cref="SurfaceBackdropContentClassifier"/>）：
+    /// 像素事实优先，结构事实只用于归因。分类表见该类文档（含 <c>LowFrequency</c> 行）。
     /// </summary>
-    private static (SurfaceCaptureVerdict Verdict, SurfaceCaptureReason Reason) VerdictOf(in ContentPass counts, int differing)
-    {
-        if (counts.Painted == 0)
-        {
-            return (SurfaceCaptureVerdict.Unavailable,
-                counts.Failed > 0 ? SurfaceCaptureReason.Failed : SurfaceCaptureReason.ContentEmpty);
-        }
-
-        if (differing == 0) return (SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.ContentFlat);
-        if (counts.Failed == 0) return (SurfaceCaptureVerdict.Content, SurfaceCaptureReason.None);
-        return (SurfaceCaptureVerdict.Partial, SurfaceCaptureReason.None);
-    }
+    private static SurfaceContentVerdict VerdictOf(in ContentPass counts, int differing)
+        => SurfaceBackdropContentClassifier.Classify(
+            new SurfaceContentEvidence(counts.Painted, counts.Failed, differing, counts.PageDiffering));
 
     /// <summary>投递续片（每 pass 至多一片在队列里；窗口已释放则放弃）。</summary>
     private static void ScheduleContinuation(Form form, CaptureState state)

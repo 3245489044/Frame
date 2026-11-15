@@ -27,6 +27,17 @@ namespace Strategy.Refresh.Core
         private long _unchangedDeliveries;
 
         /// <summary>
+        /// 高频早退轨迹的汇总窗口：<see cref="RefreshOutcome.Unchanged"/> 类早退（version-same / beat-suppressed）
+        /// 由页面轮询驱动，产生频率与业务无关；逐事件落盘等于用日志描述「什么都没发生」。
+        /// </summary>
+        private const int TrajectoryFoldMs = 300_000;
+
+        private readonly object _trajectoryGate = new();
+
+        /// <summary>按 reason 分账的早退轨迹：(上次放行时刻, 待回填条数)。低频原因不经过此表。</summary>
+        private readonly Dictionary<string, (long LastMs, int Pending)> _trajectoryFold = new(StringComparer.Ordinal);
+
+        /// <summary>
         /// 日志载荷单点：<see cref="long.MinValue"/> 是本模块「尚未交付」的哨兵，落日志须显示 <c>"-"</c>
         /// 而不是 <c>-9223372036854775808</c>（哨兵外泄不可判读）。
         /// </summary>
@@ -168,11 +179,11 @@ namespace Strategy.Refresh.Core
             if (trigger == RefreshTrigger.PagePull && !_beats.TryBegin(slot, request.TraceId))
             {
                 var beatState = _store.GetState(slot);
-                // P0-3：早退必须留轨迹（否则「一次刷新零写回」不可归因）。
-                _diagnostics?.Invoke("刷新轨迹", new
+                // P0-3：早退必须留轨迹（否则「一次刷新零写回」不可归因）；高频原因按 5min 汇总（条数不丢）。
+                ReportFoldedTrajectory("beat-suppressed", suppressed => new
                 {
                     slot, trigger = trigger.ToString(), reason = "beat-suppressed",
-                    version = VersionForLog(beatState.LastDeliveredVersion),
+                    version = VersionForLog(beatState.LastDeliveredVersion), suppressed,
                 });
                 return Result(slot, beatState.LastDeliveredVersion, trigger, RefreshOutcome.Unchanged,
                     AcceptDecision.Skip, false, false, false, beatState.LastFingerprint, started, null, null);
@@ -187,11 +198,11 @@ namespace Strategy.Refresh.Core
                 {
                     _store.RecordOutcome(slot, versionState.LastDeliveredVersion, RefreshOutcome.Unchanged,
                         versionState.LastFingerprint, null, started);
-                    // P0-3：版本相同早退同样留轨迹（reason 受控三值之一）。
-                    _diagnostics?.Invoke("刷新轨迹", new
+                    // P0-3：版本相同早退同样留轨迹（reason 受控三值之一）；高频原因按 5min 汇总。
+                    ReportFoldedTrajectory("version-same", suppressed => new
                     {
                         slot, trigger = trigger.ToString(), reason = "version-same",
-                        version = VersionForLog(versionState.LastDeliveredVersion),
+                        version = VersionForLog(versionState.LastDeliveredVersion), suppressed,
                     });
                     return Result(slot, versionState.LastDeliveredVersion, trigger, RefreshOutcome.Unchanged,
                         AcceptDecision.Skip, false, false, false, versionState.LastFingerprint, started, null, null);
@@ -335,6 +346,37 @@ namespace Strategy.Refresh.Core
             return Result(slot, version, trigger, outcome, arbitration.Decision,
                 arbitration.Delivery.Delivered, arbitration.Delivery.ContentChanged, arbitration.Merged,
                 fingerprint, started, artifact.Payload, arbitration.Delivery.Error, deliveryFailure);
+        }
+
+        /// <summary>
+        /// 高频早退轨迹的汇总出口：首见必发，其后每 <see cref="TrajectoryFoldMs"/> 一行并回填 <c>suppressed</c>。
+        /// <para>TH-23：否定结果必须有独立载体 —— 「版本相同 / 拍重复」不能被压成完全不可见，
+        /// 也不能用日志逐事件描述「什么都没发生」；条数随汇总行带出，发生量不丢。</para>
+        /// </summary>
+        /// <param name="reason">受控 reason（version-same / beat-suppressed）。</param>
+        /// <param name="build">载荷构造；入参 = 距上次放行被折叠的条数（首发为 0）。</param>
+        private void ReportFoldedTrajectory(string reason, Func<long, object?> build)
+        {
+            var diagnostics = _diagnostics;
+            if (diagnostics is null) return;
+
+            long suppressed;
+            lock (_trajectoryGate)
+            {
+                _trajectoryFold.TryGetValue(reason, out var bucket);
+                var now = Environment.TickCount64;
+                var pending = bucket.Pending + 1;
+                if (bucket.LastMs != 0 && now - bucket.LastMs < TrajectoryFoldMs)
+                {
+                    _trajectoryFold[reason] = (bucket.LastMs, pending);
+                    return;
+                }
+
+                suppressed = pending - 1;
+                _trajectoryFold[reason] = (now, 0);
+            }
+
+            diagnostics("刷新轨迹", build(suppressed));
         }
 
         /// <summary>P0-3：失败必留轨迹（含阶段 / 原因码 / 主体 / 重试分类），禁静默早退。</summary>

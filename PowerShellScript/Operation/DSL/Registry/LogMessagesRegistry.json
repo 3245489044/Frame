@@ -140,7 +140,21 @@
       "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "emptySuppressed", "frame", "gatherMs", "lateDeliveredDelta", "lateDroppedDelta", "pointerPublishesDelta", "produced", "trigger", "window"],
       "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleTimingRow（有产出的帧逐帧 1 条；合法空拍（Unchanged 且未交付）按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "判读口径（2026-11-14 帧有效性契约批次后的实际语义）：① produced = 契约字段投影，RefreshCycleResult.Outcome == Changed（本拍有新增内容并交付）；不再由 LastGeneration>0 就地重算。frame = 渲染器快照代次，**未完成合成为占位词 \"-\"（UnknownTokens.Dash）**，不是帧号 0。② composeMs/gatherMs/emitMs/cards = 本拍实测；**未执行该段为 \"-\"（null）**，0 只表示执行过且耗时 0——三态不再由 0 兼任。③ deliverMs = 契约判据 Delivered 为真时才投影实测毫秒，否则 \"-\"；不再用 -1。④ trigger = 宿主脏源 + \"@\" + RefreshCycleResult.Trigger + \"/\" + 5 值结论受控码（changed/unchanged/skipped/failed/blocked），不再读环境值 RefreshCycleContext.Trigger、也不再只给 Failed 加后缀。⑤ pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta = 距上一条已落盘 timing 行的增量（不是累计值）。⑥ composeThreadId 不在本行（独立键 frame.pipeline.compose.thread）。"
+      "note": "判读口径（2026-11-14 帧有效性契约批次后的实际语义）：① produced = 契约字段投影，RefreshCycleResult.Outcome == Changed（本拍有新增内容并交付）；不再由 LastGeneration>0 就地重算。frame = 渲染器快照代次，**未完成合成为占位词 \"-\"（UnknownTokens.Dash）**，不是帧号 0。② composeMs/gatherMs/emitMs/cards = 本拍实测；**未执行该段为 \"-\"（null）**，0 只表示执行过且耗时 0——三态不再由 0 兼任。③ deliverMs = 契约判据 Delivered 为真时才投影实测毫秒，否则 \"-\"；不再用 -1。④ trigger = 宿主脏源 + \"@\" + RefreshCycleResult.Trigger + \"/\" + 5 值结论受控码（changed/unchanged/skipped/failed/blocked），不再读环境值 RefreshCycleContext.Trigger、也不再只给 Failed 加后缀。⑤ pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta = 距上一条已落盘 timing 行的增量（不是累计值）；指针合并丢弃数不在本行，走独立 Debug 键 surface.pointer.coalesce。⑥ composeThreadId 不在本行（独立键 frame.pipeline.compose.thread）。"
+    },
+    {
+      "domain": "指针事件合并计数",
+      "batch": "日志刷屏收口-P1-10",
+      "channel": "msgId",
+      "msgId": "surface.pointer.coalesce",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Debug",
+      "template": "[指针] 事件合并 — window={window}, dropped={dropped}, windowMs={windowMs}",
+      "placeholders": ["dropped", "window", "windowMs"],
+      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence（随 timing 放行判定取走 ConsumePointerSuppressed；16ms 合并窗内被合并的移动事件数，默认 Debug 级别不可见）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "2026-11-15 新增（P1-10）：指针合并数原先作为 surface.log.suppressed 的 source 逐窗落 Info 行（16 行只为描述「没有发布」），语义不属于日志抑制。现移出抑制账，改由本独立 Debug 键承载：默认级别 0 行，排查指针跟手时打开 Debug 可读；TH-23：计数仍有独立载体。"
     },
     {
       "domain": "帧管线每拍结论（健康行）",
@@ -152,7 +166,7 @@
       "level": "Info",
       "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
       "placeholders": ["capturedCards", "composedDeliveries", "composedPresents", "delivered", "durationMs", "emptyPresents", "failure", "fingerprint", "gatherLate", "gatherOverrunMs", "lateGatherBeats", "lateGatherDelivered", "outcome", "presentRequests", "produced", "trigger", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleHealthRow（与 frame.pipeline.timing 共用同一次 SurfaceLogEmission 放行判定：合法空拍按窗口折叠，Skipped/Blocked/Failed 逐拍可见）"],
+      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleHealthRow（与 frame.pipeline.timing 共用同一次 SurfaceLogEmission 放行判定；仅失败/阻塞/迟到聚拢拍落盘，正常拍由 timing 行承载）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "帧有效性契约的单一出口：本行只投影 RefreshCycleResult（outcome/produced/delivered/trigger/durationMs/fingerprint/failure）与本拍实测事实（gatherLate/gatherOverrunMs/lateGatherBeats/lateGatherDelivered）。① outcome = 5 值结论受控码，失败拍与空闲拍不再同形；② gatherLate=true ∧ delivered=true 即「迟到聚拢但已交付」，gatherLate=true ∧ delivered=false 表示迟到聚拢未产出新内容（均非丢弃）；③ composedDeliveries/上屏三计数原先只拼在「采集成功」路径的载荷里，而该模板未声明这些占位符 ⇒ 字段被静默丢弃；现由本行承载，失败拍同样可见；④ capturedCards 暂为字段占位 \"not-wired\"（逐拍采集卡数尚无写者，接线需改采集侧，超出本批「只改发布/投影」范围）；⑤ 无值一律为占位词单源 \"-\"（UnknownTokens.Dash），不使用 -1/0/null/裸 unknown。"
     },
@@ -285,7 +299,7 @@
       "placeholders": ["source", "suppressed", "window", "windowMs"],
       "triggers": ["各限频发射点在窗口放行且折叠数 > 0 时随明细回填（执行体 = Common.Diagnostics.LogEmissionGate，窗口常量 = Share.SurfacePaint.Compat.SurfaceLogEmission）", "显示层折叠：LogCollapser 实际丢弃条数由 SurfaceRefreshHost 每拍取走并回填（source=surface.log.collapser）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "压制量的唯一出口（Info ⇒ 默认可见）：source 为受控键（engine.batch.fallback / engine.texture.publish / frame.pipeline.capture.wait / frame.pipeline.compose.thread / surface.pointer.coalesce / surface.log.collapser），suppressed = 上次回填以来被折叠的条数。source=surface.log.collapser 的数字与 LogCollapser 实际从控制台丢弃的条数是同一笔账（同一递增点）。空拍的折叠数仍走 frame.pipeline.timing 的 emptySuppressed 字段。"
+      "note": "压制量的唯一出口（Info ⇒ 默认可见）：source 为受控键（engine.batch.fallback / engine.texture.publish / frame.pipeline.capture.wait / frame.pipeline.compose.thread / surface.log.collapser），suppressed = 上次回填以来被折叠的条数。source=surface.log.collapser 的数字与 LogCollapser 实际从控制台丢弃的条数是同一笔账（同一递增点）。空拍的折叠数仍走 frame.pipeline.timing 的 emptySuppressed 字段。"
     },
     {
       "domain": "合成分段耗时",

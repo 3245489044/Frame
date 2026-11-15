@@ -111,8 +111,53 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
                     bounds.Y + (p.OffsetYDip ?? 0f) * target.Scale - spread,
                     bounds.Width + spread * 2f, bounds.Height + spread * 2f);
                 using var path = RoundedPath(shadow, Math.Max(0f, radius + spread));
-                using var brush = new SolidBrush(color);
-                target.Graphics.FillPath(brush, path);
+
+                // GDI 外阴影：BlurSigmaDip 必须参与落笔（旧实现只 FillPath ⇒ 大半径影退化成硬边色板）。
+                // 做法 = 掩膜位图（形状 × 模糊，进程内按结构键复用）→ 贴回；只处理影区域，不整窗模糊。
+                var blurPx = Math.Max(0f, (p.BlurSigmaDip ?? 0f) * target.Scale);
+                if (blurPx < 1f)
+                {
+                    using var brush = new SolidBrush(color);
+                    target.Graphics.FillPath(brush, path);
+                    return true;
+                }
+
+                var pad = blurPx * 2f;
+                var region = Rectangle.Intersect(
+                    Rectangle.Ceiling(RectangleF.Inflate(shadow, pad, pad)),
+                    Rectangle.Round(target.Graphics.ClipBounds));
+                if (region.Width <= 0 || region.Height <= 0) return false;
+
+                // 掩膜 = 形状 × 模糊；键只含结构事实（尺寸/圆角/模糊/颜色），同规格阴影复用同一张。
+                var maskKey = new SurfaceMaskCache.SurfaceMaskKey(
+                    region.Width,
+                    region.Height,
+                    (int)Math.Round(Math.Max(0f, radius + spread)),
+                    (int)Math.Round(blurPx),
+                    color.ToArgb());
+                var mask = SurfaceMaskCache.Get(maskKey, () =>
+                {
+                    var layer = new Bitmap(region.Width, region.Height);
+                    try
+                    {
+                        using var layerGraphics = Graphics.FromImage(layer);
+                        layerGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        layerGraphics.TranslateTransform(-region.X, -region.Y);
+                        using var brush = new SolidBrush(color);
+                        layerGraphics.FillPath(brush, path);
+                    }
+                    catch
+                    {
+                        layer.Dispose();
+                        throw;
+                    }
+
+                    var blurred = SurfaceRaster.Blur(layer, (int)Math.Round(blurPx));
+                    layer.Dispose();
+                    return blurred;
+                });
+
+                target.Graphics.DrawImageUnscaled(mask, region.Location);
                 return true;
             }
 

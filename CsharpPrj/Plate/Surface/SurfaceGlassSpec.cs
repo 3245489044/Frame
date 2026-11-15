@@ -63,6 +63,74 @@ public static class SurfaceGlassOpticsDependency
             or SurfaceGlassFeature.Dispersion;
 }
 
+/// <summary>
+/// 「内容态 → 该摘哪些依赖背板像素的光学项」的**唯一策略表**。
+/// <para>为什么需要表：旧实现用一个 <c>IsAbsent</c> 二元判断，新增一态必须改多处；且档位 min 链
+/// 与光学装配读的是同一个谓词却各写一次，容易出现「档位参与、光学不参与」的分叉。</para>
+/// <para>行语义（封闭枚举，逐行可判）：
+/// <list type="bullet">
+/// <item><c>Present / Unknown</c> ⇒ 不摘（Unknown = 未判定，不得据此降级）；</item>
+/// <item><c>LowFrequency</c> ⇒ 只摘折射/色散，保留 blur（页场有可卷积结构，无方向性高频）；</item>
+/// <item><c>Empty / Flat</c> ⇒ 全部摘（背板无像素可用）。</item>
+/// </list></para>
+/// </summary>
+public static class SurfaceGlassOpticsPolicy
+{
+    private static readonly SurfaceGlassFeature[] None = Array.Empty<SurfaceGlassFeature>();
+
+    /// <summary>只摘方向性光学项（折射 / 色散）：模糊仍有输入。</summary>
+    private static readonly SurfaceGlassFeature[] Directional =
+    {
+        SurfaceGlassFeature.Refract,
+        SurfaceGlassFeature.Dispersion,
+    };
+
+    /// <summary>全部依赖背板像素的项（背板无可用像素）。</summary>
+    private static readonly SurfaceGlassFeature[] BackdropDependent =
+    {
+        SurfaceGlassFeature.Blur,
+        SurfaceGlassFeature.Refract,
+        SurfaceGlassFeature.Dispersion,
+    };
+
+    /// <summary>该内容态下被停用的形态参数（空 = 全开）。</summary>
+    /// <param name="content">内容层状态。</param>
+    public static IReadOnlyList<SurfaceGlassFeature> Deactivates(SurfaceBackdropContent content) => content switch
+    {
+        SurfaceBackdropContent.Empty or SurfaceBackdropContent.Flat => BackdropDependent,
+        SurfaceBackdropContent.LowFrequency => Directional,
+        _ => None,
+    };
+
+    /// <summary>
+    /// 该内容态是否仍消费背板像素（= 模糊未被停用）。
+    /// <para>背景源是否参与档位 min 链与本谓词同源：否则「低频谱仍要模糊」与「背景源按空内容扣档」会互相矛盾。</para>
+    /// </summary>
+    /// <param name="content">内容层状态。</param>
+    public static bool UsesBackdropPixels(SurfaceBackdropContent content)
+    {
+        foreach (var feature in Deactivates(content))
+        {
+            if (feature == SurfaceGlassFeature.Blur) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>该形态参数在给定内容态下是否被停用（唯一判定，供降级装配复用）。</summary>
+    /// <param name="content">内容层状态。</param>
+    /// <param name="feature">形态参数。</param>
+    public static bool Deactivates(SurfaceBackdropContent content, SurfaceGlassFeature feature)
+    {
+        foreach (var disabled in Deactivates(content))
+        {
+            if (disabled == feature) return true;
+        }
+
+        return false;
+    }
+}
+
 /// <summary>参与选层钳制的单个键（键名 / 实际取值 / 该取值可达的档上限）。</summary>
 /// <param name="Key">键（如 <c>budget.quality</c> / <c>backdrop.kind</c> / <c>backdrop.state</c> / <c>composition.mode</c> / <c>declared.tier</c>）。</param>
 /// <param name="Actual">实际取值（枚举词 / 档名）。</param>
@@ -310,6 +378,12 @@ public sealed record SurfaceGlassSpec(
         Array.Empty<SurfaceGlassOpticsDegrade>();
 
     /// <summary>
+    /// 本次选层读到的内容层状态（**结构化事实**，与 <see cref="SurfaceGlassOpticsDegrade"/> 的文本码同源）。
+    /// <para>日志/健康行读本字段，不再靠解析 <see cref="Reason"/> 字符串：字符串是给人看的，字段是给判据用的。</para>
+    /// </summary>
+    public SurfaceBackdropContent BackdropContent { get; init; } = SurfaceBackdropContent.Unknown;
+
+    /// <summary>
     /// 逐计算路径的兑现视图（<c>cpu</c> / <c>engine</c> / <c>css</c>）：**同一次选层、同一个档位、按路径分账**。
     /// <para>空 = 未装配兑现表（历史重载）；此时任何路径都不得据此改名或降级。</para>
     /// </summary>
@@ -450,6 +524,7 @@ public sealed record SurfaceGlassSpec(
                 Resolution = outcome.Resolution,
                 Admission = admission,
                 BackdropState = outcome.SourceState,
+                BackdropContent = outcome.Source?.ContentState ?? SurfaceBackdropContent.Unknown,
             };
         }
 
@@ -511,6 +586,8 @@ public sealed record SurfaceGlassSpec(
             OpticsDegrades = degradations,
             // 同一档位按计算路径各出一份兑现视图（档位不变；路径不兑现的项在此显式列出）。
             DeliveryViews = DeliveryViewsOf(table, tier),
+            // 内容态以结构化字段下发：文本码只用于 Reason，判据读本字段。
+            BackdropContent = content,
         };
     }
 
@@ -550,7 +627,8 @@ public sealed record SurfaceGlassSpec(
         var source = backdrop ?? SurfaceBackdropFrame.Unavailable;
         // 来源状态只有一份推导（SurfaceSourceStateRules.Of）：等待态不扣档，只有「不可用」扣到未达层。
         var sourceState = source.State;
-        var contentAbsent = source.ContentState.IsAbsent();
+        // 背景源是否参与 min 链 = 该内容态是否仍消费背板像素（策略表单源；低频谱仍要 blur ⇒ 参与）。
+        var contentAbsent = !SurfaceGlassOpticsPolicy.UsesBackdropPixels(source.ContentState);
         var reach = ReachOf(composition, source, budget, declared.Value, admission, contentAbsent);
         var limit = reach.MaxReachable;
 
@@ -588,11 +666,12 @@ public sealed record SurfaceGlassSpec(
     /// <summary>内容型降级的原因码前缀（后缀 = <c>&lt;Key&gt;=&lt;Actual&gt;</c>，逐项同码）。</summary>
     private const string DegradeReason = "glass-optics-degraded:";
 
-    /// <summary>内容为空/平坦时该摘的光学项（依赖背板 ∧ 本档声明值 &gt; 0）。</summary>
+    /// <summary>本内容态该摘的光学项（策略表 ∩ 依赖背板 ∩ 本档声明值 &gt; 0）。</summary>
     private static IReadOnlyList<SurfaceGlassOpticsDegrade> DegradesOf(
         SurfaceGlassLookTable table, GlassTier tier, SurfaceBackdropContent content)
     {
-        if (!content.IsAbsent()) return Array.Empty<SurfaceGlassOpticsDegrade>();
+        // 摘哪些项只有策略表一处（新增内容态只改表，不在这里加分支）。
+        if (SurfaceGlassOpticsPolicy.Deactivates(content).Count == 0) return Array.Empty<SurfaceGlassOpticsDegrade>();
 
         var actual = content.ToString();
         var reason = DegradeReason + ContentKey + "=" + actual;
@@ -600,6 +679,7 @@ public sealed record SurfaceGlassSpec(
         foreach (var feature in Features)
         {
             if (!feature.DependsOnBackdrop()) continue;
+            if (!SurfaceGlassOpticsPolicy.Deactivates(content, feature)) continue;
             if (table.DeclaredValue(tier, feature) <= 0f) continue;
             list.Add(new SurfaceGlassOpticsDegrade(feature, ContentKey, actual, reason));
         }

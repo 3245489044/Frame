@@ -1073,6 +1073,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },
+    "surface.pointer.coalesce": {
+      "template": "[指针] 事件合并 — window={window}, dropped={dropped}, windowMs={windowMs}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf"
+    },
     "frame.pipeline.health": {
       "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
       "level": "Info",

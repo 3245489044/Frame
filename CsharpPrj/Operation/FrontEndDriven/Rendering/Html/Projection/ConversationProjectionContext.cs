@@ -76,7 +76,7 @@ internal sealed class ConversationProjectionContext
     /// <summary>操作流判定（**唯一判据 = 声明面**）：Operation 面永不出气泡。</summary>
     public bool IsOperation(ConversationRenderItem item)
         => string.Equals(
-            Presentation.SurfaceWordOf(PresentationOf(item).ClassId),
+            ((IPresentationCatalog)Presentation).SurfaceWordOf(PresentationOf(item).ClassId),
             PresentationWords.Operation,
             StringComparison.Ordinal);
 

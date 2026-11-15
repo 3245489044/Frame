@@ -35,6 +35,8 @@
     <ProjectReference Include="$(Proj_Plate_Surface)" />
     <!-- 平台级 JSON 框架（唯一 JSON 出口）：声明解析与词表反序列化。 -->
     <ProjectReference Include="$(Proj_JsonMethod)" />
+    <!-- 表面失败/降级原因码单源（SurfaceReason / SurfaceReasonCode）：契约违例不手写同义字面量。 -->
+    <ProjectReference Include="$(Proj_SurfacePaint_Contracts)" />
   </ItemGroup>
 
 </Project>

@@ -1686,12 +1686,12 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
-    /// 每拍两条证据（同一次限频判定、同一份契约结论）：
+    /// 每拍证据（同一次限频判定、同一份契约结论）：
     /// <list type="bullet">
     /// <item><c>frame.pipeline.timing</c>（分段耗时；模板已发布，占位符不可增删）——
     /// <c>produced</c> / <c>trigger</c> / <c>deliverMs</c> 全部由 <see cref="RefreshCycleResult"/> 投影，禁止就地重算。</item>
-    /// <item><c>frame.pipeline.health</c>（每拍结论）——契约结论 + **失败场景也能看见**的计数
-    /// （合成交付数 / 上屏请求数 / 上屏数 / 空上屏数 / 迟到聚拢事实）。</item>
+    /// <item><c>frame.pipeline.health</c>（每拍结论）——**仅在失败/阻塞/迟到聚拢拍落盘**（正常拍由 timing 行承载），
+    /// 保留失败场景也能看见的计数（合成交付数 / 上屏请求数 / 上屏数 / 空上屏数 / 迟到聚拢事实）。</item>
     /// </list>
     /// <para>「无值」只有一种表达：占位词单源 <see cref="UnknownTokens.Dash"/>（不再用 -1 / 0 / null / 裸 "unknown"）。</para>
     /// <para>折叠判据见「状态变化必发」类别（<see cref="SurfaceLogEmission.StateChangeBudgets"/>）：
@@ -1730,15 +1730,17 @@ internal sealed class SurfaceRefreshHost
             LogSuppressed,
             emptySuppressed =>
             {
-                // 指针合并的折叠量是事件级的：随每帧（或空拍窗口）一条回填，而不是在 16ms 合并点逐条落盘。
-                // 事件合并不是日志，故它的折叠量在此与日志折叠分账（键不同、窗口不同）。
+                // 指针事件合并的计数是事件级的，不是日志抑制：不再落 surface.log.suppressed（那是「抑制器自述」），
+                // 改由独立 Debug 键承载——默认级别下不可见，排查指针跟手时单独打开；TH-23：计数仍有载体。
                 var pointerSuppressed = SurfaceLogEmission.ConsumePointerSuppressed(_windowId);
                 if (pointerSuppressed > 0)
                 {
-                    LogSuppressed(
-                        SurfaceLogEmission.PointerCoalesceKey,
-                        SurfaceLogEmission.PointerCoalesceMs,
-                        pointerSuppressed);
+                    FrontEndDrivenLog.Log("surface.pointer.coalesce", new
+                    {
+                        window = _windowId,
+                        dropped = pointerSuppressed,
+                        windowMs = SurfaceLogEmission.PointerCoalesceMs,
+                    });
                 }
 
                 if (timing)
@@ -1746,9 +1748,21 @@ internal sealed class SurfaceRefreshHost
                     EmitCycleTimingRow(result, renderer, trigger, produced, cycleStarted, emptySuppressed, rendered);
                 }
 
-                EmitCycleHealthRow(result, renderer, outcome, produced, trigger, gatherLate);
+                if (ShouldEmitHealthRow(result, gatherLate))
+                    EmitCycleHealthRow(result, renderer, outcome, produced, trigger, gatherLate);
             });
     }
+
+    /// <summary>
+    /// 健康行只在**结论异常**时落盘：失败/阻塞拍、或本拍迟到聚拢。
+    /// <para>它与 timing 同拍同源且共用一次放行判定；正常拍的分段、触发与结论已由 timing 行承载，
+    /// 逐拍再发一遍同一事实只是第二份字节。模板占位符不可增删（L2：已发布模板占位符集合不可变），
+    /// 故保留同一 msgId，只收缩发射条件；失败原因、迟到计数与上屏账仍在异常拍完整可见。</para>
+    /// </summary>
+    private static bool ShouldEmitHealthRow(RefreshCycleResult result, bool gatherLate)
+        => gatherLate
+           || result.Failure is not null
+           || result.Outcome is RefreshOutcome.Failed or RefreshOutcome.Blocked;
 
     /// <summary>
     /// 分段耗时行（模板已发布：占位符集合不可增删；新增字段一律新开 msgId）。

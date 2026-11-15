@@ -55,10 +55,10 @@ public sealed record SurfaceBackdropFrame(
     public bool Available => State == SurfaceSourceState.Available;
 
     /// <summary>
-    /// 内容层的像素事实（转调 <see cref="SurfaceBackdropContentRules.Of"/>：判定只有一份）。
+    /// 内容层的像素事实（**与 <see cref="SurfaceTextureFrame.ContentState"/> 同一个字段**，由采集侧单写）。
     /// <para>与 <see cref="Available"/> 分离：没有载荷 ≠ 玻璃不可画，空/平坦只摘依赖背板的光学项。</para>
     /// </summary>
-    public SurfaceBackdropContent ContentState => SurfaceBackdropContentRules.Of(State, Reason);
+    public SurfaceBackdropContent ContentState { get; init; } = SurfaceBackdropContent.Unknown;
 
     /// <summary>显式不可用（无背景纹理/无捕获许可）。</summary>
     public static readonly SurfaceBackdropFrame Unavailable = new(

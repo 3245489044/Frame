@@ -226,4 +226,67 @@ public static class SurfaceRaster
         };
         graphics.FillRectangle(brush, 0, 0, width, height);
     }
+
+    /// <summary>
+    /// 区域平均色（**唯一实现**：磨砂基色与合成图基色共用）。
+    /// <para>跨步抽样 + 按 alpha 反预乘：预乘位图（<c>Format32bppPArgb</c>）直接取通道值会偏暗，
+    /// 属性通道最终要 A=255 的不透明基色，必须先还原直通色再平均。</para>
+    /// </summary>
+    /// <param name="image">源位图（不修改、不释放）。</param>
+    /// <param name="rect">取样矩形（像素；会与位图求交）。</param>
+    /// <param name="argb">不透明平均色（失败时不写）。</param>
+    public static bool TryAverageArgb(Bitmap image, Rectangle rect, out int argb)
+    {
+        argb = 0;
+        var area = Rectangle.Intersect(rect, new Rectangle(Point.Empty, image.Size));
+        if (area.Width <= 0 || area.Height <= 0) return false;
+
+        var step = Math.Max(1, Math.Min(area.Width, area.Height) / 16);
+        var premultiplied = image.PixelFormat == PixelFormat.Format32bppPArgb;
+        var data = image.LockBits(
+            area, ImageLockMode.ReadOnly,
+            premultiplied ? PixelFormat.Format32bppPArgb : PixelFormat.Format32bppArgb);
+        try
+        {
+            long red = 0;
+            long green = 0;
+            long blue = 0;
+            long count = 0;
+            var row = new byte[data.Stride];
+            for (var y = 0; y < area.Height; y += step)
+            {
+                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
+                for (var x = 0; x < area.Width; x += step)
+                {
+                    var offset = x * 4;
+                    var alpha = row[offset + 3];
+                    if (alpha == 0) continue;
+
+                    int b = row[offset];
+                    int g = row[offset + 1];
+                    int r = row[offset + 2];
+                    if (premultiplied)
+                    {
+                        // 预乘通道 = 直通色 × alpha / 255：还原直通色（四舍五入）。
+                        b = (b * 255 + alpha / 2) / alpha;
+                        g = (g * 255 + alpha / 2) / alpha;
+                        r = (r * 255 + alpha / 2) / alpha;
+                    }
+
+                    blue += b;
+                    green += g;
+                    red += r;
+                    count++;
+                }
+            }
+
+            if (count == 0) return false;
+            argb = Color.FromArgb(255, (int)(red / count), (int)(green / count), (int)(blue / count)).ToArgb();
+            return true;
+        }
+        finally
+        {
+            image.UnlockBits(data);
+        }
+    }
 }

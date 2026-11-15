@@ -1052,21 +1052,22 @@ public static partial class EngineSurfaceBridge
         var snapshot = _frameSections.ShapeSnapshot();
         var hasBatch = false;
         var hasSingle = false;
+        var shapeEntries = 0;
+        var shapeCards = 0;
+        var shapeMiB = 0.0;
         foreach (var shape in snapshot)
         {
             if ((shape.Sources & SectionRegistrationSource.Batch) != 0) hasBatch = true;
             if ((shape.Sources & SectionRegistrationSource.SingleCard) != 0) hasSingle = true;
+            shapeEntries++;
+            shapeCards += shape.Cards;
+            shapeMiB += shape.ShapeBytes / (1024.0 * 1024.0);
         }
 
-        var shapes = snapshot
-            .Select(shape => new
-            {
-                frameMiB = shape.ShapeBytes / (1024.0 * 1024.0),
-                cards = shape.Cards,
-                // 来源按集合报（batch / single-card / batch+single-card），不硬塞成单值枚举。
-                sources = shape.Sources.ToString(),
-            })
-            .ToArray();
+        var shapes = string.Create(
+            CultureInfo.InvariantCulture,
+            $"entries={shapeEntries},cards={shapeCards},totalMiB={shapeMiB:0.00},"
+            + $"sources={(hasBatch ? (hasSingle ? "batch+single-card" : "batch") : (hasSingle ? "single-card" : "none"))}");
         // 形状签名 = **结构事实**：哪条登记路径在位（批量 / 单卡）。
         // 测量值（demand/budget 整数、形状条目数、代次、淘汰量）一律不进签名——它们每拍都在动，
         // 进了签名等于每拍必发，闸退化为直通（本份日志 136 行/22s 即该形态）；预算/代次/淘汰量仍由落盘行承载。

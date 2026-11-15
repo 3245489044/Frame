@@ -24,7 +24,30 @@ public sealed record SurfaceFace(
     int Argb,
     string SourceMaterial,
     SurfaceFallbackStep Step,
-    int Revision);
+    int Revision)
+{
+    /// <summary>
+    /// 基色来源层（结构化事实：日志/诊断据此区分「合成图 / 真磨砂 / 磨砂页场 / 父链不透明底」）。
+    /// <para>默认 <see cref="SurfaceBehindSource.Opaque"/>：未显式赋值时不得被读成「磨砂生效」。</para>
+    /// </summary>
+    public SurfaceBehindSource Source { get; init; } = SurfaceBehindSource.Opaque;
+}
+
+/// <summary>属性通道基色的来源层（封闭枚举；与磨砂取样链同序）。</summary>
+public enum SurfaceBehindSource
+{
+    /// <summary>父链不透明底 / 页底色（确定性下界）。</summary>
+    Opaque = 0,
+
+    /// <summary>本窗合成图局部均值。</summary>
+    Composite = 1,
+
+    /// <summary>背板内容层（真磨砂）。</summary>
+    Content = 2,
+
+    /// <summary>声明页场（磨砂页场；低频背景，不等于有内容）。</summary>
+    PageField = 3,
+}
 
 /// <summary>
 /// 宿主合成器：属性通道的唯一“底色 → 不透明面”实现。
@@ -95,15 +118,25 @@ public static class SurfaceHostCompositor
     }
 
     /// <summary>
-    /// 属性通道的唯一基色来源：本窗合成图局部均值 → 窗口背板低通采样 → 父链不透明底。
-    /// <para>顺序不可交换：合成图已含页场与下层卡面；背板只含内容层；页底色是最后的确定性下界。</para>
+    /// 属性通道的唯一基色来源：本窗合成图局部均值 → 背板内容层 → 声明页场 → 父链不透明底。
+    /// <para>顺序不可交换：合成图已含页场与下层卡面；背板只含内容层；页场是低频背景；页底色是最后的确定性下界。</para>
     /// </summary>
     /// <param name="control">目标控件。</param>
-    private static int BehindOf(Control control)
+    private static (int Argb, SurfaceBehindSource Source) BehindOf(Control control)
     {
-        if (SurfacePresentHost.TrySampleComposite(control, out var local)) return local;
-        if (SurfaceFrostedFace.TryBehind(control, out var frosted)) return frosted;
-        return OpaqueBehind(control);
+        if (SurfacePresentHost.TrySampleComposite(control, out var local))
+        {
+            return (local, SurfaceBehindSource.Composite);
+        }
+
+        if (SurfaceFrostedFace.TrySample(control, out var frosted))
+        {
+            return (frosted.Argb, frosted.Source == SurfaceFrostedFace.FrostSource.Content
+                ? SurfaceBehindSource.Content
+                : SurfaceBehindSource.PageField);
+        }
+
+        return (OpaqueBehind(control), SurfaceBehindSource.Opaque);
     }
 
     /// <summary>材质 → 不透明合成面（无 fill/gradient ⇒ false）。</summary>
@@ -116,9 +149,12 @@ public static class SurfaceHostCompositor
         // 填充取值单源 = SurfaceMaterialFace（与页底色/属性通道同一口径：fill|gradient、A>0 叠底）。
         // 属性通道不能承载 alpha：基色取「控件背后的真实像素」（合成图/背板），再由材质 fill 叠色。
         var behind = BehindOf(control);
-        if (!SurfaceMaterialFace.TryGetOpaqueFill(material, behind, out var argb)) return false;
+        if (!SurfaceMaterialFace.TryGetOpaqueFill(material, behind.Argb, out var argb)) return false;
 
-        face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control));
+        face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
+        {
+            Source = behind.Source,
+        };
         return true;
     }
 
@@ -144,7 +180,7 @@ public static class SurfaceHostCompositor
     public static int RevisionOf(Control control)
     {
         var box = Revisions.GetValue(control, static _ => new RevisionBox());
-        var behind = BehindOf(control);
+        var behind = BehindOf(control).Argb;
         var dpi = control.DeviceDpi;
         var width = control.Width;
         var height = control.Height;

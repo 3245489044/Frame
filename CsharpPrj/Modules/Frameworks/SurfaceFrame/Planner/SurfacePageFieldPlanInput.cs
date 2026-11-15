@@ -12,10 +12,12 @@ namespace Modules.Frameworks.SurfaceFrame;
 /// <param name="ClearArgb">清屏色（null ⇒ 不清屏）。</param>
 /// <param name="Layers">页场层事实（声明序）。</param>
 /// <param name="UnavailableReason">页场不可产原因（非空 ⇒ 无步骤）。</param>
+/// <param name="BackdropAvailable">页场层声明的背板是否可采样（与逐面同一事实位；关 ⇒ 模糊先降级）。</param>
 public sealed record SurfacePageFieldPlanInput(
     int? ClearArgb,
     IReadOnlyList<SurfaceLayerPlanInput> Layers,
-    string? UnavailableReason = null)
+    string? UnavailableReason = null,
+    bool BackdropAvailable = false)
 {
     /// <summary>页场不产（显式原因）。</summary>
     /// <param name="reason">原因（不得为空）。</param>

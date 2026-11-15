@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Modules.Frameworks.Frame;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 
@@ -18,101 +19,52 @@ namespace Share.SurfacePaint.Hosting;
 /// </summary>
 public static class SurfaceFrameLedger
 {
-    private static long _sequence;
-    private static long _started;
-    private static long _composed;
-    private static long _skipped;
-    private static long _aborted;
-    private static readonly long[] Blocked = new long[Enum.GetValues<SurfaceBlockedKind>().Length];
-    private static readonly long[] StageComposed = new long[Enum.GetValues<SurfacePaintStage>().Length];
+    // 账本实体已上移帧原语内核（Modules.Frameworks.Frame）：本类只做「域枚举 → 下标」映射与快照投影，
+    // 不再持有任何计数器（否则同一事实两个写者，恒等式无法外部复核）。
 
     /// <summary>开一帧（返回帧 id）。</summary>
-    public static SurfaceFrameId Begin()
-    {
-        Interlocked.Increment(ref _started);
-        return new SurfaceFrameId(Interlocked.Increment(ref _sequence));
-    }
+    public static SurfaceFrameId Begin() => new(FrameLedger.Begin().Value);
 
     /// <summary>合成段：完整合成。</summary>
     /// <param name="id">帧 id。</param>
-    public static void ComposeComposed(SurfaceFrameId id)
-    {
-        _ = id;
-        Interlocked.Increment(ref _composed);
-    }
+    public static void ComposeComposed(SurfaceFrameId id) => FrameLedger.Composed(new FrameId(id.Value));
 
     /// <summary>合成段：前置闸跳过（输入未变）。</summary>
     /// <param name="id">帧 id。</param>
-    public static void ComposeSkipped(SurfaceFrameId id)
-    {
-        _ = id;
-        Interlocked.Increment(ref _skipped);
-    }
+    public static void ComposeSkipped(SurfaceFrameId id) => FrameLedger.Skipped(new FrameId(id.Value));
 
     /// <summary>合成段：进入但未到任何记账点即退出（异常 / 提前返回）。</summary>
     /// <param name="id">帧 id。</param>
-    public static void ComposeAborted(SurfaceFrameId id)
-    {
-        _ = id;
-        Interlocked.Increment(ref _aborted);
-    }
+    public static void ComposeAborted(SurfaceFrameId id) => FrameLedger.Aborted(new FrameId(id.Value));
 
-    /// <summary>记一次阻断（采集/呈现侧唯一的类别出口）。</summary>
+    /// <summary>记一次阻断（采集/呈现侧唯一的类别出口；下标 = 本域枚举值）。</summary>
     /// <param name="kind">阻断类别。</param>
-    public static void BlockedBy(SurfaceBlockedKind kind)
-    {
-        var index = (int)kind;
-        if (index >= 0 && index < Blocked.Length) Interlocked.Increment(ref Blocked[index]);
-    }
+    public static void BlockedBy(SurfaceBlockedKind kind) => FrameLedger.BlockedBy((int)kind);
 
     /// <summary>记一次阶段合成（阶段口径与合成账一致）。</summary>
     /// <param name="stage">阶段。</param>
-    public static void ComposedStage(SurfacePaintStage stage)
-    {
-        var index = (int)stage;
-        if (index >= 0 && index < StageComposed.Length) Interlocked.Increment(ref StageComposed[index]);
-    }
+    public static void ComposedStage(SurfacePaintStage stage) => FrameLedger.StageComposed((int)stage);
 
     /// <summary>快照（只读；日志/断言用）。</summary>
     public static SurfaceFrameLedgerFacts Snapshot()
-        => new(
-            Interlocked.Read(ref _started),
-            Interlocked.Read(ref _composed),
-            Interlocked.Read(ref _skipped),
-            Interlocked.Read(ref _aborted),
-            Copy(Blocked));
+    {
+        var facts = FrameLedger.Snapshot();
+        var blocked = new Dictionary<SurfaceBlockedKind, long>();
+        foreach (var kind in Enum.GetValues<SurfaceBlockedKind>())
+        {
+            blocked[kind] = facts.BlockedAt((int)kind);
+        }
+
+        return new SurfaceFrameLedgerFacts(
+            facts.Started, facts.Composed, facts.Skipped, facts.Aborted, blocked);
+    }
 
     /// <summary>恒等式：是否成立（每帧/累计均适用）。</summary>
-    public static bool IdentityHolds
-    {
-        get
-        {
-            var started = Interlocked.Read(ref _started);
-            return started == Interlocked.Read(ref _composed)
-                + Interlocked.Read(ref _skipped)
-                + Interlocked.Read(ref _aborted);
-        }
-    }
+    public static bool IdentityHolds => FrameLedger.IdentityHolds;
 
     /// <summary>某类阻断的累计次数。</summary>
     /// <param name="kind">阻断类别。</param>
-    public static long BlockedCount(SurfaceBlockedKind kind)
-    {
-        var index = (int)kind;
-        return index >= 0 && index < Blocked.Length ? Interlocked.Read(ref Blocked[index]) : 0;
-    }
-
-    private static IReadOnlyDictionary<SurfaceBlockedKind, long> Copy(long[] source)
-    {
-        var map = new Dictionary<SurfaceBlockedKind, long>();
-        foreach (var kind in Enum.GetValues<SurfaceBlockedKind>())
-        {
-            var index = (int)kind;
-            if (index >= 0 && index < source.Length) map[kind] = Interlocked.Read(ref source[index]);
-        }
-
-        return map;
-    }
+    public static long BlockedCount(SurfaceBlockedKind kind) => FrameLedger.BlockedCount((int)kind);
 }
 
 /// <summary>三段账快照。</summary>

@@ -97,6 +97,10 @@
     <!-- 通用帧基座（Modules\Frameworks\SurfaceFrame，BCL-only）：帧计划契约 / 算子词表 / 指纹；
          载体执行器留在各载体侧（GDI=Share.SurfacePaint、CSS=Operation Html、引擎=Engine 段）。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
+    <!-- 帧原语内核（Modules\Frameworks\Frame，BCL-only、零 ProjectReference）：帧 id / 三段账 / 合成必要性判据；
+         载体只经域适配层读账与判据，禁止各自维护第二套帧计数器。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_Frame)" />
+
     <!-- 分级通用框架（Modules\Frameworks\Leveling，L2、BCL-only、零 ProjectReference）：
          级别声明（目录/glob → core/semi-core/other）/ 静态越级检测 / 运行期唯一守卫；未定级即报错 -->
     <ProjectReference Include="$(Proj_Leveling)" />
@@ -151,6 +155,8 @@
     <Compile Remove="Frameworks\Messaging\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceModel\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceFrame\**\*.cs" />
+    <Compile Remove="Frameworks\Frame\**\*.cs" />
+
     <Compile Remove="Frameworks\Leveling\**\*.cs" />
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />
     <Compile Remove="Frameworks\Physics2D\**\*.cs" />

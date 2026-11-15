@@ -20,6 +20,7 @@ using Share.SurfaceVolume.Assembly;
 using Share.SurfaceVolume.Eval;
 using VolumeModel = Share.SurfaceVolume.Model.SurfaceVolume;
 using Share.SurfacePaint.Geometry;
+using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Compat;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -426,6 +427,11 @@ public sealed class SurfaceFrameComposer
         var allocAtStart = GC.GetAllocatedBytesForCurrentThread();
 
         var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
+        // 回填单一来源：本帧事实解析一次，gather 与后续逐卡玻璃规格/快照共用同一实例。
+        // 不回填时兼容入口（Compose(input)）会把逐卡规格读成 Opaque（第二来源 = 空）。
+        gather = gather.WithFacts(facts);
+        // 本帧计划会话（同卡同后端同背板事实只构建一次；执行发布、诊断读取）。
+        var plans = new SurfaceFramePlanSession();
         // 计划级降级只在这里落一次结构化记录：既进整帧清单，也留一份计划段给快照的两段视图。
         // 计划条数直接读 gather.Plan.Degradations.Count（日志字段 planDegradations 的唯一来源），
         // 不再为「计数」额外维护一份 List。
@@ -635,23 +641,12 @@ public sealed class SurfaceFrameComposer
                         layerVersion = layerVersionOfCard;
                     }
 
-                    // 契约说本槽在该载体上不是玻璃 ⇒ 本卡改用不透明规格；放行判据仍只有 EmitsBackdrop 一处
-                    // （Opaque ⇒ Tier=Unsupported ⇒ 不产背板层），本处不新增第二条判据。
-                    var slotVerdict = SlotVerdictOf(gather.Plan.Contract, entry.MaterialSlot);
-                    var cardFacts = facts;
-                    if (slotVerdict is { } rejected && rejected != SurfaceGlassVerdict.Glass)
+                    // 逐面结论的**唯一读取面**：本卡的玻璃规格 = 窗口规格 × 本槽裁决（政策点 =
+                    // SurfaceSlotGlassPolicy，经 gather 暴露）。本处不再自带 verdict→Opaque 的 if。
+                    var cardFacts = facts with
                     {
-                        cardFacts = facts with
-                        {
-                            Glass = facts.Glass with
-                            {
-                                Spec = SurfaceGlassSpec.Opaque with
-                                {
-                                    Reason = ReasonOfVerdict(rejected, entry.MaterialSlot),
-                                },
-                            },
-                        };
-                    }
+                        Glass = facts.Glass with { Spec = gather.GlassSpecOf(entry.MaterialSlot) },
+                    };
 
                     // 逐卡取最严：任一**参与玻璃判定**的卡被钳到 Opaque ⇒ 本帧就报 Opaque，并记下是这类卡让帧降的档
                     //（否则窗口级 T2 会把逐卡覆写盖住，见 `glass=` 的注释）。
@@ -660,7 +655,7 @@ public sealed class SurfaceFrameComposer
                     // 与同一行的 blur（窗口本可模糊的能力位）自相矛盾。参与集合 = 未判定 ∪ 非 NonGlass。
                     // 原因与档同源：首个参与卡即使与窗口同档也接管原因（窗口级原因描述的是窗口壳，不是任何一张卡），
                     // 之后严格更严才覆盖（同档并列保留首张的原因）。
-                    if (ParticipatesInFrameGlass(slotVerdict)
+                    if (gather.ParticipatesInFrameGlassOf(entry.MaterialSlot)
                         && (cardFacts.Glass.Spec.Tier < frameGlassTier
                             || (!frameGlassSourced && cardFacts.Glass.Spec.Tier == frameGlassTier)))
                     {
@@ -671,7 +666,7 @@ public sealed class SurfaceFrameComposer
 
                     var request = new SurfaceBackendRequest(
                         card, entry, gather.Plan, cardLight, cardFacts, input.Viewport, gather.Budget,
-                        lease?.Frame ?? input.Backdrop, input.WindowId);
+                        lease?.Frame ?? input.Backdrop, input.WindowId, plans);
 
                     // F3-1 计划接管裁决（第一段：可证不可产面）：仅当「无材质 / 层栈为空」才建计划。
                     // 这两类旧路径同样写不出像素（后端 false 或空层栈），故跳过后端像素等价；其余情况仍走旧路径，
@@ -1029,12 +1024,14 @@ public sealed class SurfaceFrameComposer
                                  EngineReady: snapshot.EngineReady,
                                  Backend: backend.Kind.ToString().ToLowerInvariant(),
                                  Ambient: snapshot.AmbientEnabled,
+                                 // 证据域仍需总条数（TrySkipUnchanged 据它还原跳过拍），但它**不参与形状签名**。
                                  Degradations: snapshot.Degradations.Count,
                                  DegradationKinds: frameDegradations.CountByKind.Count);
-        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{composedSignature.Degradations}|{composedSignature.DegradationKinds}");
-        // 状态快照 = 可见化字段（与落盘字段同源投影）；快照比较与节流全部在闸内。
-        // 类别=状态变化必发（首 3 帧必发 + 可见化字段变化必发 + 1s 兜底，全在闸内判定）。
-        if (SurfaceLogEmission.ShouldEmitOnChange(
+        // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 后端 / 环境 / 降级种数），
+        // **不含降级总条数**：总条数随卡集合逐帧抖动（38→40→39），把它放进签名会让「变化必发」退化为每帧一行。
+        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{composedSignature.DegradationKinds}");
+        // 形状比较、首发 3 帧与心跳兜底全部在闸内（SurfaceLogEmission.ShapeBudgets）。
+        if (SurfaceLogEmission.ShouldEmitOnShape(
                 SurfaceLogEmission.FrameComposedKey,
                 snapshot.WindowId,
                 composedState))
@@ -1695,24 +1692,6 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private SurfaceBackdropField? _backdropField;
 
-    /// <summary>
-    /// 契约逐槽裁决（**唯一读取面**）：空裁决表 / 表内无该槽 ⇒ <c>null</c> = 未判定，不据此否决
-    /// （与 <c>SurfaceBackdropAdmission.Unknown</c> 同一口径：「没判」不等于「不可用」）。
-    /// <para>本方法不重算 decor/层栈/载体，只读 <c>SurfaceCapabilityContract</c> 的结论。</para>
-    /// </summary>
-    /// <param name="contract">契约求值结果（<c>SurfacePlanBundle.Contract</c>）。</param>
-    /// <param name="slot">本卡的材质槽。</param>
-    private static SurfaceGlassVerdict? SlotVerdictOf(SurfaceCapabilityContract? contract, string slot)
-    {
-        if (contract is null) return null;
-        foreach (var verdict in contract.SlotVerdicts)
-        {
-            if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
-            return verdict.Verdict;
-        }
-
-        return null;
-    }
 
     /// <summary>
     /// 本卡是否已有**卡级**降级（主体 == 本卡 key）。
@@ -1745,26 +1724,6 @@ public sealed class SurfaceFrameComposer
             costMs));
     }
 
-    /// <summary>
-    /// 该槽是否**参与**帧级玻璃聚合（`glass=`/`glassReason=` 的集合边界，唯一判定）。
-    /// <para><see cref="SurfaceGlassVerdict.NonGlass"/> = 本槽显式不是玻璃面（<c>decor</c> 不含 backdrop，
-    /// 或叶子/宿主壳没有承接位）。它是**分类结论**，不是「本帧被降档」的证据；
-    /// 把它算进「取最严」会让整帧永远读成 Unsupported（典型：<c>host_surface</c>），
-    /// 与同一行的 <c>blur=</c>（窗口本可模糊）自相矛盾。</para>
-    /// <para>未判定（契约表里没有该槽）⇒ 参与：按窗口事实计数，不因「没判」被静默排除。</para>
-    /// </summary>
-    private static bool ParticipatesInFrameGlass(SurfaceGlassVerdict? verdict)
-        => verdict is null || verdict != SurfaceGlassVerdict.NonGlass;
-
-    /// <summary>非 <see cref="SurfaceGlassVerdict.Glass"/> 的裁决 → 落地码（按裁决选码，不把四种原因压成一个码）。</summary>
-    private static string ReasonOfVerdict(SurfaceGlassVerdict verdict, string slot) => verdict switch
-    {
-        SurfaceGlassVerdict.NonGlass => SurfaceReasonCode.SlotNotGlass(slot),
-        SurfaceGlassVerdict.CarrierUnmet => SurfaceReasonCode.CarrierUnmet(SurfaceReasonCode.CapabilityBackdrop),
-        SurfaceGlassVerdict.NotDelivered => SurfaceReasonCode.Of(SurfaceReason.DeclaredNotDelivered),
-        SurfaceGlassVerdict.Undeclared => SurfaceReasonCode.Of(SurfaceReason.ConsumedNotDeclared),
-        _ => SurfaceReasonCode.SlotNotGlass(slot),
-    };
 
     /// <summary>
     /// 按需创建分层累加器。**判据分两轴，且供给先于需求判定**：

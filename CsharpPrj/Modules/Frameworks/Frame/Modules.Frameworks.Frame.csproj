@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.Frame - 帧原语内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>以帧为原语的通用内核：帧标识、帧账本（开帧 + 三条出口 + 阻断/阶段分桶 + 恒等式）、合成必要性判据（指针/主体集合/介质）。只认序号与下标，不认任何域枚举与载体类型；域侧（Surface/Document/…）以适配层映射。</ModuleRule_Description>
+    <ModuleRule_Keywords>帧;帧账本;帧标识;合成必要性;活性;原语</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零域类型：不出现 surface/slot/material/glass/backdrop 等领域词；域侧以 (int)枚举下标与适配层映射" />
+    <ModuleRule_Rule Include="账本单写者：Started/Composed/Skipped/Aborted 只由本工程写；域侧只读快照" />
+    <ModuleRule_Rule Include="恒等式：Started == Composed + Skipped + Aborted（累计与每帧均适用），由 IdentityHolds 暴露" />
+    <ModuleRule_Rule Include="必要性单实现：判定顺序固定（指针进出 → 命中集 → 位移阈值 → 主体集合 → 介质），域侧只映射原因枚举" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.Frame</RootNamespace>
+    <AssemblyName>Modules.Frameworks.Frame</AssemblyName>
+    <Description>帧原语内核 — 帧标识 / 三段账 / 合成必要性判据（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

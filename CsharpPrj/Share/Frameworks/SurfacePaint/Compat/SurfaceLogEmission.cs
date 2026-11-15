@@ -35,6 +35,18 @@ public readonly record struct StateChangeBudget(string MessageId, int WindowMs, 
 public readonly record struct ThresholdBudget(string MessageId, int FirstN, double Threshold, int WindowMs);
 
 /// <summary>
+/// 「形状签名」类别的一条声明：键 + 兜底心跳 + 首发必发条数
+/// （<see cref="SurfaceLogEmission.ShapeBudgets"/> 的元素）。
+/// <para>与 <see cref="StateChangeBudget"/> 的区别是**判据输入的语义**：本类要求调用点提交
+/// 只含结构事实的签名（集合成员 / 身份 / 分支码），不得含测量值（毫秒、代次、条数、帧号）；
+/// 未变时不按秒复述，只按 <paramref name="HeartbeatMs"/> 留一条「仍在」的证据。</para>
+/// </summary>
+/// <param name="MessageId">受控键。</param>
+/// <param name="HeartbeatMs">形状未变时的兜底心跳（毫秒；≤0 ⇒ 纯「形状变化才发」，无兜底）。</param>
+/// <param name="FirstN">启动期前 N 次调用无条件必发（0 = 无首发段；启动证据不抽样）。</param>
+public readonly record struct ShapeBudget(string MessageId, int HeartbeatMs, int FirstN = 0);
+
+/// <summary>
 /// 表面链路限频窗口的**唯一出处**：窗口差异只在此声明，发射点不得再自带毫秒常量。
 /// <para>执行体是 <see cref="Common.Diagnostics.LogEmissionGate"/>（限频/去重的单一实现）；
 /// 本类只负责「哪个事实用哪个窗口、键怎么拼」，让窗口值集中可复算、抑制条数可回填。</para>
@@ -62,10 +74,13 @@ public static class SurfaceLogEmission
     /// <summary>单卡路径输出帧段预建失败的受控键（池容量拒绝 / 建段失败，按成因分列）。</summary>
     public const string FrameSectionFallbackKey = "engine.frame-section.fallback";
 
-    /// <summary>段池预算变化（形状集合/卡数/淘汰）的受控键；属于「必发」类别（见 <see cref="EveryBeatBudgets"/>）。</summary>
+    /// <summary>段池预算变化（形状集合/卡数/淘汰）的受控键；属于「形状签名」类别（见 <see cref="ShapeBudgets"/>）。</summary>
     public const string PoolBudgetKey = "engine.pool.budget";
 
-    /// <summary>「帧已合成」明细行的受控键（首 3 帧 / 可见化字段变化必发，其余按 <see cref="FrameComposedMs"/> 兜底）。</summary>
+    /// <summary>呈现心跳（<c>surface.frame.present_tick</c>）的受控键：计数元组/分支码变化才发，其余按心跳兜底。</summary>
+    public const string PresentTickKey = "surface.frame.present_tick";
+
+    /// <summary>「帧已合成」明细行的受控键（首 3 帧 / 可见化结构变化必发，其余按 <see cref="FrameComposedHeartbeatMs"/> 兜底）。</summary>
     public const string FrameComposedKey = "surface.frame.composed";
 
     /// <summary>相位账低频出口的受控键（九相位「跑了 / 没跑 + 为什么」）。</summary>
@@ -126,6 +141,26 @@ public static class SurfaceLogEmission
     public const int PhaseAccountMs = 1000;
 
     /// <summary>
+    /// **形状签名类别**的兜底心跳（毫秒）：形状（结构事实）未变时不逐拍复述，只按本心跳留一条「仍在」的证据。
+    /// <para>为什么是 10–60 s：这类事实（心跳计数元组 / 相位集合 / 线程归属 / 预算形状）变化很慢，
+    /// 1 s 兜底等于每拍一行（本份启动日志 125 行 <c>present_tick</c> 即此）；而完全无兜底会让
+    /// 「未合成 / 没跑相位」失去唯一出口（违反 theorems:TH-23）。</para>
+    /// </summary>
+    public const int PresentTickHeartbeatMs = 60_000;
+
+    /// <summary>「帧已合成」形状未变时的心跳（首 3 帧必发之外）。</summary>
+    public const int FrameComposedHeartbeatMs = 10_000;
+
+    /// <summary>相位账形状未变时的心跳。</summary>
+    public const int PhaseAccountHeartbeatMs = 30_000;
+
+    /// <summary>段池预算形状未变时的心跳。</summary>
+    public const int PoolBudgetHeartbeatMs = 30_000;
+
+    /// <summary>合成线程归属形状未变时的心跳。</summary>
+    public const int ComposeThreadHeartbeatMs = 60_000;
+
+    /// <summary>
     /// **必发类别**的完整枚举（唯一声明处）：这些键不受「窗口合并」支配，但也不是无限放行——
     /// 每个键声明**每拍行数上限**，超出部分折叠并回填 <c>surface.log.suppressed</c>（不丢发生量）。
     /// <para>为什么必须有它：此前「必须每次必发」靠调用点传 <c>force: true</c> 实现，
@@ -134,11 +169,9 @@ public static class SurfaceLogEmission
     /// <para>新增键进入本表 = 一次显式决策；调用 <see cref="EmitEveryBeat"/> 但键不在表内 ⇒ 直接抛
     /// （禁「先绕过再说」的默认放行）。</para>
     /// </summary>
-    public static readonly IReadOnlyList<EveryBeatBudget> EveryBeatBudgets = new[]
-    {
-        // 段池预算账：形状集合的变化是「帧内」事件（本日志实测 ~5.9 条/s）；预算账只需要每拍一份快照。
-        new EveryBeatBudget(PoolBudgetKey, MaxRowsPerBeat: 1),
-    };
+    public static readonly IReadOnlyList<EveryBeatBudget> EveryBeatBudgets = Array.Empty<EveryBeatBudget>();
+    // 当前无成员：段池预算账已迁入 ShapeBudgets（形状集合身份变化才发 + 心跳兜底）。
+    // 空表 = 任何键都不能走 EmitEveryBeat（该入口对未声明的键直接抛），不是默认放行。
 
     /// <summary>
     /// **窗口合并类别**的完整枚举（唯一声明处）：没有任何「必发」语义，窗口内最多一行。
@@ -147,7 +180,8 @@ public static class SurfaceLogEmission
     public static readonly IReadOnlyList<WindowBudget> WindowBudgets = new[]
     {
         new WindowBudget(CaptureWaitKey, CaptureWaitMs),
-        new WindowBudget(ComposeThreadKey, ComposeThreadMs),
+        // 合成线程归属（ComposeThreadKey）已迁入 ShapeBudgets：线程身份是结构事实，
+        // 不是「窗口内累计/增量」；用 1s 窗口表达只会让恒定线程号每秒复述一行。
     };
 
     /// <summary>
@@ -160,10 +194,8 @@ public static class SurfaceLogEmission
     {
         // 每拍证据行：outcome/trigger/交付/合成身份（合成代次）变化才发，空拍同形按 1s 兜底。
         new StateChangeBudget(FrameTimingKey, FrameTimingMs),
-        // 相位账：来源/中止变化才发，其余 1s 一条。
-        new StateChangeBudget(PhaseAccountKey, PhaseAccountMs),
-        // 合成明细：可见化字段快照变化才发；首 3 帧无条件必发（启动证据不抽样）；其余 1s 兜底。
-        new StateChangeBudget(FrameComposedKey, FrameComposedMs, FrameBurstGenerations),
+        // 相位账（PhaseAccountKey）与合成明细（FrameComposedKey）已迁入 ShapeBudgets：
+        // 它们的「状态」是结构集合，不是每拍测量值；1s 兜底会让恒定事实每秒复述一行。
     };
 
     /// <summary>
@@ -175,6 +207,30 @@ public static class SurfaceLogEmission
     {
         // 合成分段计时：慢帧（≥1s）逐个必打、首 3 帧必打，其余按 1s 采样。
         new ThresholdBudget(FrameSegmentsKey, FrameBurstGenerations, SlowFrameMs, FrameSegmentsMs),
+    };
+
+    /// <summary>
+    /// **形状签名类别**的完整枚举（唯一声明处）：调用点提交**只含结构事实**的签名，签名变化 ⇒ 必发；
+    /// 未变 ⇒ 按本表声明的心跳兜底（≤1 行/心跳）。
+    /// <para>为什么必须单列一类：原「状态变化必发」表的兜底窗口是 1 s，而它的调用点又把测量值
+    /// （降级条数、相位毫秒、预算代次）拼进了签名 ⇒ 签名每拍都"变化"，窗口分支永不生效，
+    /// 闸退化为直通（本份启动日志 17/17 帧 `compose.segments` 全被判慢帧、`composed` 全被判变化）。
+    /// 本类把「什么算形状」写进声明，调用点只交出结构，不再交出测量。</para>
+    /// <para>新增键进入本表 = 一次显式决策；调用 <see cref="EmitOnShape"/> 但键不在表内 ⇒ 直接抛
+    /// （禁「先绕过再说」的默认放行）。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<ShapeBudget> ShapeBudgets = new[]
+    {
+        // 呈现心跳：计数元组/分支码是形状，挂载时长（sinceMountMs）不是；形状不变时每分钟留一条。
+        new ShapeBudget(PresentTickKey, PresentTickHeartbeatMs, FrameBurstGenerations),
+        // 帧已合成：可见化结构（档/玻璃/原因/后端/环境/降级种数）变化才发；降级**总条数**抖动不算新事实。
+        new ShapeBudget(FrameComposedKey, FrameComposedHeartbeatMs, FrameBurstGenerations),
+        // 相位账：来源/中止/预算判定/九相位状态变化才发；相位毫秒与帧号逐拍变，不进形状。
+        new ShapeBudget(PhaseAccountKey, PhaseAccountHeartbeatMs, FrameBurstGenerations),
+        // 段池预算：预算三元组与形状集合身份变化才发；代次与淘汰量逐拍变，不进形状。
+        new ShapeBudget(PoolBudgetKey, PoolBudgetHeartbeatMs),
+        // 合成线程归属：线程身份变化才发；稳态恒为同一对线程号。
+        new ShapeBudget(ComposeThreadKey, ComposeThreadHeartbeatMs),
     };
 
     /// <summary>「快照面缺失」报告的受控键（<c>SkinDecorator_skipped</c> 的发射闸）。</summary>
@@ -383,6 +439,54 @@ public static class SurfaceLogEmission
     }
 
     /// <summary>
+    /// **形状签名类别**的判定式入口：<paramref name="shape"/> 与该键上次放行的形状不同 ⇒ 必发；
+    /// 相同 ⇒ 按 <see cref="ShapeBudgets"/> 的心跳放行。
+    /// <para>调用点只提交结构事实（集合成员 / 身份 / 分支码）；毫秒、代次、条数、帧号一律不进签名
+    /// （进了就是把测量值当状态，窗口/心跳分支将永不生效）。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="ShapeBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="shape">形状签名（空串是合法形状，不得用 null 表示「未知」）。</param>
+    /// <returns>true ⇒ 本条应落盘。</returns>
+    public static bool ShouldEmitOnShape(string messageId, string? subject, string shape)
+    {
+        var budget = ShapeBudgetOf(messageId);
+        var burst = budget.FirstN > 0
+                    && Common.Diagnostics.LogEmissionGate.ShouldEmit(
+                        Key(messageId + ".burst", subject), int.MaxValue, budget.FirstN);
+
+        return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
+            Key(messageId, subject), shape, budget.HeartbeatMs, burst);
+    }
+
+    /// <summary>
+    /// **形状签名类别**的唯一入口：判定 → 取走折叠数 → 折叠行 → 主行。
+    /// <para>抑制条数不丢：窗口/心跳内未放行的次数由闸计数，本条放行时经 <paramref name="emitFold"/>
+    /// 回填 <c>surface.log.suppressed</c>（theorems:TH-23：否定结果必须有独立载体）。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="ShapeBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="shape">形状签名（只含结构事实）。</param>
+    /// <param name="emitFold">折叠行落盘（source, heartbeatMs, suppressed），仅在 suppressed &gt; 0 时调用。</param>
+    /// <param name="emitMain">主行落盘（suppressed），本条放行时调用一次。</param>
+    /// <returns>true ⇒ 本条主行已落盘。</returns>
+    public static bool EmitOnShape(
+        string messageId,
+        string? subject,
+        string shape,
+        Action<string, int, long> emitFold,
+        Action<long> emitMain)
+    {
+        if (!ShouldEmitOnShape(messageId, subject, shape)) return false;
+
+        var windowMs = ShapeBudgetOf(messageId).HeartbeatMs;
+        var suppressed = ConsumeSuppressed(messageId, subject);
+        if (suppressed > 0) emitFold(messageId, windowMs, suppressed);
+        emitMain(suppressed);
+        return true;
+    }
+
+    /// <summary>
     /// 「首发或过阈必发」类别的判定式入口：<paramref name="value"/> ≥ 声明阈值 ⇒ 必发；
     /// 首 <see cref="ThresholdBudget.FirstN"/> 次 ⇒ 必发；其余按声明的兜底窗口。
     /// <para>阈值比较在此完成：调用点只给实测值，不再自算布尔。</para>
@@ -435,6 +539,18 @@ public static class SurfaceLogEmission
 
         throw new InvalidOperationException(
             $"'{messageId}' 未在 SurfaceLogEmission.StateChangeBudgets 声明兜底窗口：变化类别必须逐键声明。");
+    }
+
+    /// <summary>取形状签名类别的声明；未声明 ⇒ 抛（禁默认放行）。</summary>
+    private static ShapeBudget ShapeBudgetOf(string messageId)
+    {
+        foreach (var budget in ShapeBudgets)
+        {
+            if (string.Equals(budget.MessageId, messageId, StringComparison.Ordinal)) return budget;
+        }
+
+        throw new InvalidOperationException(
+            $"'{messageId}' 未在 SurfaceLogEmission.ShapeBudgets 声明心跳：形状类别必须逐键声明。");
     }
 
     /// <summary>取首发/过阈类别的声明；未声明 ⇒ 抛（禁默认放行）。</summary>

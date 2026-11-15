@@ -138,11 +138,15 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             var plan = request.Decor.Plan;
 
             // F3-2：材质绘制由帧计划执行器兑现（「画什么」的唯一计算点 = L2 计划）。
-            // CPU 能力自报：能采样背板 ⇔ **来源可采样**（与计划 BackdropKey 同一事实）；
-            // 不再用「裁片是否建成」判能力——裁片失败但窗口图可用时仍应保留 Blur。
-            var capability = SurfaceOpCapability.Of(backdrop is not null, supportsOwnerDraw: true);
-            var framePlan = SurfaceFramePlanner.Build(
-                SurfaceFramePlanRequestFactory.FromCard(request, capability));
+            // 能力 = 载体能兑现的算子（CPU 可画 Blur/Tint…）；**来源有无**由背板事实单独给出，
+            // 计划阶段据此把 Blur→Tint（不再让执行器「计划说有、运行时丢弃」）。
+            // 计划来自帧会话（同卡同后端同背板事实只构建一次）；无会话（外部直调）才本地构建。
+            var framePlan = request.Plans is { } plans
+                ? plans.Plan(request, SurfaceBackendKind.Cpu, backdrop is not null, SurfaceOpCapability.Full)
+                : SurfaceFramePlanner.Build(
+                    SurfaceFramePlanRequestFactory.FromCard(
+                        request, SurfaceOpCapability.Full,
+                        SurfaceFramePlanRequestFactory.BackdropFact(request, backdrop is not null)));
             if (framePlan.Faces.Count > 0)
             {
                 var raster = new GdiFrameRasterizer().Rasterize(

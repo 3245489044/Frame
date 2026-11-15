@@ -145,7 +145,7 @@ public static class SurfaceControlFamilyRegistry
                 SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
         }
 
-        foreach (var key in new[] { "textbox", "listview", "listbox", "combobox", "treeview" })
+        foreach (var key in new[] { "textbox", "richtextbox", "maskedtextbox", "listview", "listbox", "combobox", "treeview" })
         {
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.ControlFace, true,

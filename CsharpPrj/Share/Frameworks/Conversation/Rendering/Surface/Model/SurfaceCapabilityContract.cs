@@ -197,29 +197,22 @@ public sealed class SurfaceCapabilityContract
     };
 
     /// <summary>
-    /// 可玻璃叶子槽（**结构事实**：有独立绘制面 + 自有会话；不是区域主容器）。
-    /// <para>与 <see cref="StructuralSlots"/> 一起参与容量投影与玻璃裁决；<c>control_face</c> 仍留在
-    /// <see cref="LeafDeclarations"/> 的 NoBackdropArea（属性通道永不作玻璃）。</para>
-    /// </summary>
-    private static readonly IReadOnlyList<SurfaceStructuralSlot> GlassLeafSlots = new[]
-    {
-        new SurfaceStructuralSlot("control_surface", StructuralCeiling),
-    };
-
-    /// <summary>
     /// 参与容量投影/玻璃裁决的槽：结构槽 + **声明面实际映射过**的可玻璃叶子槽。
+    /// <para>可玻璃叶子槽 = <see cref="LeafDeclarations"/> 中显式判为 <see cref="LeafBackdropRule.GlassLeaf"/> 的行
+    /// （**唯一登记表**；此前另有一份 <c>GlassLeafSlots</c> 数组，同一槽名要在两处各写一次）。</para>
     /// <para>按 program 过滤是必要的：旧夹具/旧声明没有 <c>control_surface</c> 映射时不得凭空多出一个
     /// <c>contract-slot-unmapped</c> 违例（零回归），只有新档声明该槽才进入裁决。</para>
     /// </summary>
     /// <param name="program">表面程序（决定哪些可玻璃叶子槽被声明）。</param>
     private static IReadOnlyList<SurfaceStructuralSlot> ProjectedSlotsOf(SurfaceProgramDeclaration program)
     {
-        var all = new List<SurfaceStructuralSlot>(StructuralSlots.Count + GlassLeafSlots.Count);
+        var all = new List<SurfaceStructuralSlot>(StructuralSlots.Count + LeafDeclarations.Count);
         all.AddRange(StructuralSlots);
-        foreach (var leaf in GlassLeafSlots)
+        foreach (var leaf in LeafDeclarations)
         {
+            if (leaf.Rule != LeafBackdropRule.GlassLeaf) continue;
             if (!IsMappedInAnyProfile(program, leaf.Slot)) continue;
-            all.Add(leaf);
+            all.Add(new SurfaceStructuralSlot(leaf.Slot, StructuralCeiling));
         }
 
         return all;
@@ -272,10 +265,10 @@ public sealed class SurfaceCapabilityContract
         new LeafSlotDeclaration("bubble_stroke", LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
         new LeafSlotDeclaration("panel_stroke", LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
         new LeafSlotDeclaration("overlay_surface", LeafBackdropRule.NoBackdropArea, "leaf-overlay-samples-host-self"),
-        new LeafSlotDeclaration("row_surface", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
+        new LeafSlotDeclaration(SurfaceSlotNames.RowSurface, LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
         new LeafSlotDeclaration("row_hover", LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
-        new LeafSlotDeclaration("control_face", LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
-        new LeafSlotDeclaration("control_surface", LeafBackdropRule.GlassLeaf, "leaf-owner-draw-glass-face"),
+        new LeafSlotDeclaration(SurfaceSlotNames.ControlFace, LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
+        new LeafSlotDeclaration(SurfaceSlotNames.ControlSurface, LeafBackdropRule.GlassLeaf, "leaf-owner-draw-glass-face"),
     };
 
     /// <summary>

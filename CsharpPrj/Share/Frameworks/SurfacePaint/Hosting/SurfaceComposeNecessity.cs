@@ -2,6 +2,7 @@
 
 using System;
 using System.Drawing;
+using Modules.Frameworks.Frame;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Geometry;
 using SurfacePaint.Contracts;
@@ -62,7 +63,7 @@ public static class SurfaceComposeNecessityCriterion
     /// （同一位置不递增代数），发射体令牌又按 0.1 DIP 量化；0.5 DIP 与去重口径同一量级，
     /// 保证「判据认为动了」与「指针令牌确实变了」不会互相矛盾。</para>
     /// </summary>
-    public const float PointerMoveThresholdDips = 0.5f;
+    public const float PointerMoveThresholdDips = FrameNecessityCriterion.PointerMoveThresholdDips;
 
     /// <summary>
     /// 求本拍是否需要重新合成。
@@ -82,27 +83,30 @@ public static class SurfaceComposeNecessityCriterion
         float pointerMovedDips,
         bool pointerTouchesAnyCard)
     {
-        if (pointerInsideChanged) return new SurfaceComposeNecessity(true, SurfaceComposeCause.PointerCrossing);
-        if (pointerHitSetChanged) return new SurfaceComposeNecessity(true, SurfaceComposeCause.PointerHit);
-        if (pointerMovedDips >= PointerMoveThresholdDips && pointerTouchesAnyCard)
-        {
-            return new SurfaceComposeNecessity(true, SurfaceComposeCause.PointerHit);
-        }
-
-        if (cardSetChanged) return new SurfaceComposeNecessity(true, SurfaceComposeCause.CardSet);
-        if (mediumChanged) return new SurfaceComposeNecessity(true, SurfaceComposeCause.Medium);
-
-        // 指针在空白处移动（不命中任何卡面）且其余输入等价 ⇒ 像素逐位不变，允许跳过。
-        return SurfaceComposeNecessity.NotRequired;
+        // 判定顺序与阈值单源在内核（FrameNecessityCriterion）：本方法只把域枚举映射回来。
+        // 复制一份顺序即两个实现，任一侧改动都会让「为什么合成」的计数归因分叉。
+        var decision = FrameNecessityCriterion.Evaluate(
+            mediumChanged, cardSetChanged, pointerInsideChanged, pointerHitSetChanged,
+            pointerMovedDips, pointerTouchesAnyCard);
+        return decision.MustCompose
+            ? new SurfaceComposeNecessity(true, CauseOf(decision.Cause))
+            : SurfaceComposeNecessity.NotRequired;
     }
+
+    /// <summary>内核原因 → 本域原因（一一对应；<see cref="FrameChangeCause.None"/> 只与 MustCompose=false 同现）。</summary>
+    /// <param name="cause">内核原因。</param>
+    private static SurfaceComposeCause CauseOf(FrameChangeCause cause) => cause switch
+    {
+        FrameChangeCause.PointerCrossing => SurfaceComposeCause.PointerCrossing,
+        FrameChangeCause.PointerHit => SurfaceComposeCause.PointerHit,
+        FrameChangeCause.SubjectSet => SurfaceComposeCause.CardSet,
+        FrameChangeCause.Medium => SurfaceComposeCause.Medium,
+        _ => SurfaceComposeCause.None,
+    };
 
     /// <summary>两点距离（DIP；<paramref name="x0"/>/<paramref name="y0"/> → <paramref name="x1"/>/<paramref name="y1"/>）。</summary>
     public static float Distance(float x0, float y0, float x1, float y1)
-    {
-        var dx = x1 - x0;
-        var dy = y1 - y0;
-        return MathF.Sqrt(dx * dx + dy * dy);
-    }
+        => FrameNecessityCriterion.Distance(x0, y0, x1, y1);
 
     /// <summary>
     /// 指针是否处于「可能命中卡面」的状态（唯一实现）：未进窗 / 权重为 0 / 无指针发射体，三者任一 ⇒ 不可能命中。

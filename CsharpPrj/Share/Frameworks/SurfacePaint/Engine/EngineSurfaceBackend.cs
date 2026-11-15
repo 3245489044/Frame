@@ -23,7 +23,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
     private readonly ISurfaceEnginePort _port;
     private readonly ISurfaceEventLog _log;
 
-    /// <summary>引擎载体能力（可采样背板、可自绘）：与 CPU 同一协商原语，不各写一套能力表。</summary>
+    /// <summary>引擎载体能力（可采样背板、可自绘）：引擎侧采样由跨边界桥负责，能力不随 CPU 裁片事实变化。</summary>
     private static readonly SurfaceOpCapability EngineCapability =
         SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true);
 
@@ -149,8 +149,15 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
         // F5：与 CPU 共用同一份计划裁决——无步骤面不发起跨边界调用（本面本就不产像素）。
         // 计划构建异常不得改变引擎行为：此处只读，异常由上层 catch 转成 engine 失败原因。
-        var planned = SurfaceFramePlanner.Build(
-            SurfaceFramePlanRequestFactory.FromCard(request, EngineCapability)).Faces;
+        // 计划来自帧会话（键含后端与背板事实）；无会话则本地构建。
+        var engineSampled = SurfaceBackdropSampling.IsSampledFor(request.Backdrop, SurfaceBackendKind.Engine);
+        var planned = (request.Plans is { } enginePlans
+                ? enginePlans.Plan(request, SurfaceBackendKind.Engine, engineSampled, EngineCapability)
+                : SurfaceFramePlanner.Build(
+                    SurfaceFramePlanRequestFactory.FromCard(
+                        request, EngineCapability,
+                        SurfaceFramePlanRequestFactory.BackdropFact(request, engineSampled))))
+            .Faces;
         if (planned.Count > 0 && planned[0].Steps.Count == 0)
         {
             reason = "plan-no-steps:" + planned[0].Reason;

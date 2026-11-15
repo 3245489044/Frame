@@ -57,7 +57,7 @@ public static class SurfaceFramePlanShadow
 
         var slot = request.Decor.MaterialSlot;
         var resolution = request.Plan.FaceResolutions.Of(slot);
-        var plan = TryBuild(request, composition, out var facePlan, out var planFailure);
+        var plan = TryBuild(request, composition, kind, out var facePlan, out var planFailure);
         Write(new
         {
             window = request.WindowId,
@@ -124,24 +124,40 @@ public static class SurfaceFramePlanShadow
     /// </summary>
     /// <param name="request">本卡后端请求。</param>
     /// <param name="composition">宿主合成能力。</param>
+    /// <param name="kind">将出像素的后端（决定「可采样」口径；缺省按 CPU）。</param>
     public static SurfaceFaceDrawPlan? TryPlanFace(
-        SurfaceBackendRequest request, SurfaceCompositionCapability composition)
+        SurfaceBackendRequest request, SurfaceCompositionCapability composition,
+        SurfaceBackendKind kind = SurfaceBackendKind.Cpu)
     {
-        var plan = TryBuild(request, composition, out var facePlan, out _);
+        var plan = TryBuild(request, composition, kind, out var facePlan, out _);
         return plan is null ? null : facePlan;
     }
 
     /// <summary>构建本卡计划（异常隔离：影子是旁证，失败只计数并落可见字段）。</summary>
     private static SurfaceFramePlan? TryBuild(
-        SurfaceBackendRequest request, SurfaceCompositionCapability composition,
+        SurfaceBackendRequest request, SurfaceCompositionCapability composition, SurfaceBackendKind kind,
         out SurfaceFaceDrawPlan? facePlan, out string? failure)
     {
         facePlan = null;
         failure = null;
         try
         {
-            var planRequest = SurfaceFramePlanRequestFactory.FromCard(request, composition);
-            var plan = SurfaceFramePlanner.Build(planRequest);
+            // 先读本帧已执行的计划（**执行发布、诊断读取**）：影子不得自算第二份。
+            if (request.Plans is { } session
+                && session.TryLatest(request.Card.Key, kind, out var executed)
+                && executed is not null)
+            {
+                facePlan = executed.Faces.Count > 0 ? executed.Faces[0] : null;
+                return executed;
+            }
+
+            // 尚无执行结果（合成前置闸阶段）：与执行器同一组输入构建并发布，后续执行/记账复用。
+            var sampled = SurfaceBackdropSampling.IsSampledFor(request.Backdrop, kind);
+            var plan = request.Plans is { } plans
+                ? plans.Plan(request, kind, sampled, composition)
+                : SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromCard(
+                    request, SurfaceOpCapability.Full,
+                    SurfaceFramePlanRequestFactory.BackdropFact(request, sampled)));
             facePlan = plan.Faces.Count > 0 ? plan.Faces[0] : null;
             return plan;
         }

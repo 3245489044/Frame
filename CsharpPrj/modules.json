@@ -100,6 +100,7 @@
     "Modules.Frameworks.Signal": "Modules\\Frameworks\\Signal\\Modules.Frameworks.Signal.csproj",
     "Modules.Frameworks.SurfaceModel": "Modules\\Frameworks\\SurfaceModel\\Modules.Frameworks.SurfaceModel.csproj",
     "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
+    "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
 
     "Modules.Frameworks.Physics2D": "Modules\\Frameworks\\Physics2D\\Modules.Frameworks.Physics2D.csproj",
     "Modules.Frameworks.LayoutKernel": "Modules\\Frameworks\\LayoutKernel\\Modules.Frameworks.LayoutKernel.csproj",

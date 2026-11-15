@@ -1921,11 +1921,22 @@ internal sealed class SurfaceRefreshHost
                 : row.DegradeReason ?? "-")));
         var overruns = rows.Count(row => row.Over);
 
-        // 状态快照 = 来源 + 中止（这两个字段变化才算有新事实）；比较与节流由类别入口统一做。
-        SurfaceLogEmission.EmitOnChange(
+        // 形状签名 = 来源 + 中止 + 预算判定 + 九相位状态/原因（Ran 只记 ran，不记毫秒，也不记帧号）：
+        // 相位耗时逐拍在变，把它放进签名等于每拍一行；耗时本身仍由落盘行的 phases 字段承载（模板不变）。
+        var phaseShape = string.Join(
+            "|",
+            source,
+            abort,
+            withinBudget is null ? "-" : (withinBudget.Value ? "true" : "false"),
+            string.Join(
+                ",",
+                rows.Select(row => row.Phase + "=" + row.Status.ToString().ToLowerInvariant()
+                    + ":" + (row.Status == FramePhaseStatus.Ran ? "ran" : row.DegradeReason ?? "-"))));
+
+        SurfaceLogEmission.EmitOnShape(
             SurfaceLogEmission.PhaseAccountKey,
             _windowId,
-            source + "|" + abort,
+            phaseShape,
             LogSuppressed,
             _ => FrontEndDrivenLog.Log("frame.pipeline.phases", new
             {
@@ -1988,9 +1999,10 @@ internal sealed class SurfaceRefreshHost
         var uiThreadId = _uiThreadId;
         var composeThreadId = lastThreadId;
 
-        SurfaceLogEmission.EmitWindowed(
+        SurfaceLogEmission.EmitOnShape(
             SurfaceLogEmission.ComposeThreadKey,
             _windowId,
+            uiThreadId + "|" + composeThreadId,
             LogSuppressed,
             _ => FrontEndDrivenLog.Log("frame.pipeline.compose.thread", new
             {

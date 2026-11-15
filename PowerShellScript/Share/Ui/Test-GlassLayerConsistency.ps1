@@ -359,6 +359,16 @@ function Invoke-GlassJudgments {
     if (& $needed 'Contract') {
         $contractText = $Texts['Contract']
         $structuralSlots = @([regex]::Matches($contractText, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
+        # 槽名常量表（SurfaceSlotNames）：契约书写可引用常量，本门必须解析出同一拼写，否则词表会静默少一项。
+        $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\Surface\Model\SurfaceSlotNames.cs'
+        $slotNames = New-OrdinalMap
+        if (Test-Path -LiteralPath $slotNamesPath) {
+            $slotNamesText = Get-Content -LiteralPath $slotNamesPath -Raw
+            foreach ($m in [regex]::Matches($slotNamesText, 'public const string (?<n>[A-Za-z_]\w*)\s*=\s*"(?<v>[a-z_]+)"')) {
+                $slotNames[$m.Groups['n'].Value] = $m.Groups['v'].Value
+            }
+        }
+
         # 单一真源：叶子槽与结构例外都从 LeafDeclarations 投影取（契约 :227/:247/:258-272），
         # 不再解析 LeafSlots 初始化块与例外字面量字典（已收成投影，避免把重复造回来）。
         # 例外判据与契约 AcceptsBackdrop 同构：Rule != AreaBound ⇒ 不承接 backdrop。
@@ -370,6 +380,29 @@ function Invoke-GlassJudgments {
                     $structuralExceptions[$m.Groups['s'].Value] = $m.Groups['reason'].Value
                 }
             }
+            # 常量形式（new LeafSlotDeclaration(SurfaceSlotNames.X, Rule, "reason")）：逐行取常量名，经槽名常量表解析。
+            foreach ($declLine in ($leafDeclBlock -split "`n")) {
+                $marker = 'SurfaceSlotNames.'
+                $at = $declLine.IndexOf($marker, [StringComparison]::Ordinal)
+                if ($at -lt 0) { continue }
+                $tail = $declLine.Substring($at + $marker.Length)
+                $end = $tail.IndexOfAny([char[]]@(')', ',', ' ', "`t"))
+                if ($end -lt 0) { $end = $tail.Length }
+                $constName = $tail.Substring(0, $end)
+                $slot = [string]$slotNames[$constName]
+                if ([string]::IsNullOrEmpty($slot)) {
+                    $localViolations.Add("[GL0] 槽名常量解析不出：SurfaceSlotNames.$constName（code: program-unavailable；不可判定）")
+                    continue
+                }
+                if ($leafSlots -notcontains $slot) { $leafSlots += $slot }
+                if ($declLine.Contains('LeafBackdropRule.NoBackdropArea')) {
+                    $reasonAt = $declLine.IndexOf('leaf-', [StringComparison]::Ordinal)
+                    if ($reasonAt -ge 0) {
+                        $structuralExceptions[$slot] = ($declLine.Substring($reasonAt) -split '"', 2)[0]
+                    }
+                }
+            }
+
             $leafSlots = @($leafSlots | Sort-Object -Unique)
         }
         if ($structuralSlots.Count -eq 0 -or $leafSlots.Count -eq 0 -or $structuralExceptions.Count -eq 0) {

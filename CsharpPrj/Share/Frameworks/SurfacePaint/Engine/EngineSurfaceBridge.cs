@@ -1058,11 +1058,17 @@ public static partial class EngineSurfaceBridge
                 sources = shape.Sources.ToString(),
             })
             .ToArray();
-        // 必发类别（SurfaceLogEmission.EveryBeatBudgets 逐键声明每拍上限）；
-        // 不再用 force:true 无限放行——形状集合在同一拍内可变化多次，预算账只需每拍一份快照。
-        SurfaceLogEmission.EmitEveryBeat(
+        // 形状签名 = 预算三元组 + 各形状的身份（卡数 / 来源集合），**不含代次与淘汰量**：
+        // 预算代次每拍推进、淘汰量每拍波动，它们进签名等于每拍必发；淘汰事实仍由落盘行承载。
+        var budgetShape = (change.DemandBytes / (1024 * 1024))
+                          + "|" + (change.BudgetBytes / (1024 * 1024))
+                          + "|" + (FrameWorkSet.PoolHardCeilingBytes / (1024 * 1024))
+                          + "|" + string.Join(";", shapes.Select(s => s.cards + "/" + s.sources));
+        // 形状签名类别（SurfaceLogEmission.ShapeBudgets 逐键声明心跳）；不再用「必发」类别每拍一行。
+        SurfaceLogEmission.EmitOnShape(
             SurfaceLogEmission.PoolBudgetKey,
             null,
+            budgetShape,
             static (source, windowMs, suppressed) => SurfaceCompatLog.Log("surface.log.suppressed", new
             {
                 window = "global",

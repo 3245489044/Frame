@@ -8,6 +8,7 @@ using Common.Diagnostics;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
@@ -185,24 +186,55 @@ internal static class SurfacePresentWatch
         long? deliveriesShown = present is null ? null : deliveriesAfter;
         long? watchDrivesShown = present is null ? null : watchDrives;
 
-        FrontEndDrivenLog.Log("surface.frame.present_tick", new
-        {
-            window = SurfaceAmbient.IdOf(form),
-            intent = "composed",
-            model = composed ? "composed" : "legacy",
-            presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
-            composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
-            emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
-            // 帧交付账由刷新宿主持有（本拍位移已用于 chain）；与三计数同一缺省口径：无账本 ⇒ null ⇒ absent。
-            composedDeliveries = SurfacePresentHost.PresentCounterText.Of(deliveriesShown),
-            // watchDrives：驱动之后的值 —— drove=true 的那一拍必须包含本次（旧实现先采样后自增，少记 1）。
-            watchDrives = SurfacePresentHost.PresentCounterText.Of(watchDrivesShown),
-            sinceMountMs,
+        var window = SurfaceAmbient.IdOf(form);
+        var presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests);
+        var composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents);
+        var emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents);
+        var composedDeliveries = SurfacePresentHost.PresentCounterText.Of(deliveriesShown);
+        var watchDrivesText = SurfacePresentHost.PresentCounterText.Of(watchDrivesShown);
+
+        // 形状签名 = 分支码 + 计数元组（**不含 sinceMountMs**：挂载时长每秒都在变，进了签名就等于每秒必发）。
+        // 判定/心跳/折叠计数全由闸承担（窗口见 SurfaceLogEmission.ShapeBudgets 的 PresentTickHeartbeatMs）。
+        var shape = string.Join(
+            "|",
+            composed ? "composed" : "legacy",
             chain,
-            drove,
-            // 计数口径如实标注：本行都是本窗口账（差分即本窗口增量）。
-            counterScope = "window",
-        });
+            drove ? "1" : "0",
+            presentRequests ?? "-",
+            composedPresents ?? "-",
+            emptyPresents ?? "-",
+            composedDeliveries ?? "-",
+            watchDrivesText ?? "-");
+
+        SurfaceLogEmission.EmitOnShape(
+            SurfaceLogEmission.PresentTickKey,
+            window,
+            shape,
+            (source, windowMs, suppressed) => FrontEndDrivenLog.Log("surface.log.suppressed", new
+            {
+                window,
+                source,
+                windowMs,
+                suppressed,
+            }),
+            _ => FrontEndDrivenLog.Log("surface.frame.present_tick", new
+            {
+                window,
+                intent = "composed",
+                model = composed ? "composed" : "legacy",
+                presentRequests,
+                composedPresents,
+                emptyPresents,
+                // 帧交付账由刷新宿主持有（本拍位移已用于 chain）；与三计数同一缺省口径：无账本 ⇒ null ⇒ absent。
+                composedDeliveries,
+                // watchDrives：驱动之后的值 —— drove=true 的那一拍必须包含本次（旧实现先采样后自增，少记 1）。
+                watchDrives = watchDrivesText,
+                sinceMountMs,
+                chain,
+                drove,
+                // 计数口径如实标注：本行都是本窗口账（差分即本窗口增量）。
+                counterScope = "window",
+            }));
 
         // ④ 长期并存告警（每窗口一次）：申请 ≠ 生效必须有名有姓，不许无声共存。
         // 判据只读账本：进了合成段（FirstComposeMs≠0）且一帧未成、且首次尝试已超就绪时限。

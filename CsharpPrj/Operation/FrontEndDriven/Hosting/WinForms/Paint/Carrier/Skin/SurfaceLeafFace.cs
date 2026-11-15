@@ -4,6 +4,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -19,10 +20,25 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 /// <para>为什么不在 Paint 事件里直接画：原生控件在自身 OnPaint 之后才触发 Paint，直接落笔会盖掉文字；
 /// BackgroundImage 由控件在文字之前绘制，是唯一不需要替换控件类型的真像素路径。</para>
 /// <para>单一真源：背景像素只来自帧快照的 card face（不在此重复解析材质/不另算模糊）。</para>
+/// <para><b>判据</b>：是否在跑只看 <see cref="Snapshot"/>（Applied 与 NoCard 的比值），不看「处理器已挂」。</para>
 /// </summary>
 internal static class SurfaceLeafFace
 {
     private static readonly ConditionalWeakTable<Control, LeafCache> Caches = new();
+
+    private static long _applied;
+    private static long _noSnapshot;
+    private static long _noCard;
+    private static long _noFace;
+
+    /// <summary>
+    /// 叶子路径计数（进程级累计）：applied / no-snapshot / no-card / no-face。
+    /// <para>判据（D2/E9）：<c>NoCard</c> 持续增长而 <c>Applied</c> 恒 0 ⇒ Composer 卡表没有该叶子键；
+    /// 只看「处理器已挂」不足以证明路径在跑（否定结果必须有自己的载体）。</para>
+    /// </summary>
+    public static (long Applied, long NoSnapshot, long NoCard, long NoFace) Snapshot()
+        => (Interlocked.Read(ref _applied), Interlocked.Read(ref _noSnapshot),
+            Interlocked.Read(ref _noCard), Interlocked.Read(ref _noFace));
 
     /// <summary>把本控件对应的 card face 贴成背景图（同代同尺寸不重复分配）。</summary>
     /// <param name="control">目标控件（Button/CheckBox）。</param>
@@ -33,9 +49,23 @@ internal static class SurfaceLeafFace
         if (form is null) return false;
 
         var lookup = SurfaceRefreshHost.LookupSnapshot(form);
-        if (lookup.Snapshot is not { } snapshot) return false;
-        if (!snapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(control), out var card) || card.Face is not { } face)
+        if (lookup.Snapshot is not { } snapshot)
+        {
+            Interlocked.Increment(ref _noSnapshot);
             return false;
+        }
+
+        if (!snapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(control), out var card))
+        {
+            Interlocked.Increment(ref _noCard);
+            return false;
+        }
+
+        if (card.Face is not { } face)
+        {
+            Interlocked.Increment(ref _noFace);
+            return false;
+        }
 
         var width = Math.Max(1, control.ClientSize.Width);
         var height = Math.Max(1, control.ClientSize.Height);
@@ -86,6 +116,7 @@ internal static class SurfaceLeafFace
         // BackgroundImage 覆盖整个客户区；BackColor 只作透明边缘的下界（必须是可承载的不透明色）。
         control.BackColor = SkinMaterialCatalog.PageBackground ?? control.BackColor;
         previous?.Dispose();
+        Interlocked.Increment(ref _applied);
         return true;
     }
 

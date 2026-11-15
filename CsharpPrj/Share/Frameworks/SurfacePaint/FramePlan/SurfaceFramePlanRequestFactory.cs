@@ -19,18 +19,22 @@ namespace Share.SurfacePaint.FramePlan;
 /// </summary>
 public static class SurfaceFramePlanRequestFactory
 {
-    /// <summary>单卡请求 → 单面帧计划输入（相位/载体事实全部取自请求）。</summary>
+    /// <summary>单卡请求 → 单面帧计划输入（载体能力由宿主合成事实协商）。</summary>
     /// <param name="request">本卡后端请求（Composer 已按槽裁决填好 Facts）。</param>
     /// <param name="composition">宿主合成能力（只用于能力协商）。</param>
+    /// <param name="backdrop">本面背板事实（是否可采样 + 键；由载体按自己的真实来源给出）。</param>
     public static SurfaceFramePlanRequest FromCard(
-        SurfaceBackendRequest request, SurfaceCompositionCapability composition)
-        => FromCard(request, CapabilityOf(composition));
+        SurfaceBackendRequest request, SurfaceCompositionCapability composition,
+        SurfaceBackdropPlanFact backdrop)
+        => FromCard(request, CapabilityOf(composition), backdrop);
 
-    /// <summary>单卡请求 → 单面帧计划输入（能力集由调用方给出；CPU 后端用它自报能力）。</summary>
+    /// <summary>单卡请求 → 单面帧计划输入（能力集由调用方给出）。</summary>
     /// <param name="request">本卡后端请求。</param>
-    /// <param name="capability">算子能力集（唯一协商结果）。</param>
+    /// <param name="capability">算子能力集（载体能兑现的算子；唯一协商结果）。</param>
+    /// <param name="backdrop">本面背板事实（来源有无与载体能力分离）。</param>
     public static SurfaceFramePlanRequest FromCard(
-        SurfaceBackendRequest request, SurfaceOpCapability capability)
+        SurfaceBackendRequest request, SurfaceOpCapability capability,
+        SurfaceBackdropPlanFact backdrop)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(capability);
@@ -41,7 +45,7 @@ public static class SurfaceFramePlanRequestFactory
         var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot);
         var material = binding.Material;
         var bounds = FaceBoundsDipOf(request.Card, material, viewport);
-        var glass = GlassOf(request, capability);
+        var glass = GlassOf(request, capability, backdrop);
         var layers = LayersOf(material, request.Light, out var layerIssues);
         var radius = material is null
             ? 0f
@@ -100,17 +104,14 @@ public static class SurfaceFramePlanRequestFactory
         return SurfaceOpCapability.Of(supportsBackdrop, composition.SupportsOwnerDraw);
     }
 
-    /// <summary>玻璃事实：档位 + 背板可用性 + 光学项（均来自已解析事实）。</summary>
+    /// <summary>玻璃事实：档位 + 本面背板事实 + 光学项（均来自已解析事实）。</summary>
     private static SurfaceGlassPlanInput GlassOf(
-        SurfaceBackendRequest request, SurfaceOpCapability capability)
+        SurfaceBackendRequest request, SurfaceOpCapability capability, SurfaceBackdropPlanFact backdrop)
     {
         if (request.Facts?.Glass.Spec is not { } spec) return SurfaceGlassPlanInput.Opaque;
 
         var isGlass = spec.Tier != GlassTier.Unsupported;
-        // 可用性判据与后端能力同源：只有「来源可采样」才给 BackdropKey；
-        // 来源存在但载荷不可用（pending/unavailable）不得在计划里冒充可采样。
-        var backdropKey = request.Backdrop is { Available: true } ? "backdrop:" + request.WindowId : string.Empty;
-        if (!isGlass) return new SurfaceGlassPlanInput(false, string.Empty, Array.Empty<SurfaceDrawOp>());
+        if (!isGlass) return SurfaceGlassPlanInput.Opaque;
 
         var optical = new List<SurfaceDrawOp>(2);
         for (var i = 0; i < capability.AvailableOps.Count; i++)
@@ -119,8 +120,16 @@ public static class SurfaceFramePlanRequestFactory
             if (op is SurfaceDrawOp.Blur or SurfaceDrawOp.Tint) optical.Add(op);
         }
 
-        return new SurfaceGlassPlanInput(true, backdropKey, optical);
+        // 背板键只由「本面真的可采样」给出（与载体能力解耦）：能力说不支持背板时，
+        // 计划阶段按 BackdropFallbacks 降级；能力说支持但本面无来源时同样按事实降级。
+        return new SurfaceGlassPlanInput(true, backdrop, optical);
     }
+
+    /// <summary>把「本面是否可采样」包成计划事实（唯一键拼写点）。</summary>
+    /// <param name="request">本卡请求（取窗口 id）。</param>
+    /// <param name="sampled">载体判定的采样结果。</param>
+    public static SurfaceBackdropPlanFact BackdropFact(SurfaceBackendRequest request, bool sampled)
+        => sampled ? SurfaceBackdropPlanFact.SampledWith("backdrop:" + request.WindowId) : SurfaceBackdropPlanFact.None;
 
     /// <summary>面矩形（DIP）：与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算（外扩 pad 按 DIP 记）。</summary>
     private static SurfaceDipRect FaceBoundsDipOf(

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
+using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Geometry;
 using UiBackend;
@@ -17,15 +18,21 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 /// 用**窗口背板的低通采样色**替代页面底色作为合成基色，再由材质 fill 叠色 ⇒ 观感近似磨砂。
 /// <para>单一来源：背板 = <see cref="SurfaceWindowBackdropSource.Current"/> 同一帧；不另采一次窗口。</para>
 /// <para>边界：这是 emulated（文字背后无实时模糊），只在声明 <c>property_frost=on</c> 的档位生效。</para>
+/// <para><b>刷新契约（静态）</b>：底色在 Attach 期采样一次；帧版本只作缓存键，不做「逐帧重投影」。
+/// 要逐帧刷新必须在刷新回调里重投影，而不是让本类自己触发。E7 的结论：<see cref="SurfaceWindowBackdropSource.Current"/>
+/// 是只读投影（只返回已发布的整帧），采集进行中的位图留在 <c>CapturePass</c> 内、不会从这里读到。</para>
 /// </summary>
 internal static class SurfaceFrostedFace
 {
     private static readonly ConditionalWeakTable<Control, FrostCache> Caches = new();
 
-    /// <summary>该控件是否走 L1 磨砂采样（按控件类别，不按材质名）。</summary>
+    /// <summary>
+    /// 该控件是否走 L1 磨砂采样：判据 = 族表给它的材质槽是否为属性面槽
+    /// （**单一分类器** = <see cref="WinFormsControlFamilyMap"/>；本类不再列一遍控件种类，避免两处枚举漂移）。
+    /// </summary>
     /// <param name="control">目标控件。</param>
     internal static bool AppliesTo(Control control)
-        => control is TextBoxBase or ComboBox or ListBox or ListView or TreeView;
+        => WinFormsControlFamilyMap.Resolve(control, null)?.MaterialSlot == SurfaceSlotNames.ControlFace;
 
     /// <summary>取本控件矩形内的背板低通采样色（不可用 ⇒ false，调用方保留原底色）。</summary>
     /// <param name="control">目标控件。</param>

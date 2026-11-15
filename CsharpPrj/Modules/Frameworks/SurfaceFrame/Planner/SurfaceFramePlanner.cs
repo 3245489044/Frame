@@ -22,7 +22,7 @@ public static class SurfaceFramePlanner
         var issues = new List<SurfaceFrameIssue>();
 
         var pageSteps = BuildSteps(
-            request.PageField.Layers, request.Capability, backdropAvailable: true,
+            request.PageField.Layers, request.Capability, request.PageField.BackdropAvailable,
             subject: null, surfaceKey: "page-field", issues, out var pageDrop);
         var pageReason = request.PageField.UnavailableReason is { Length: > 0 } unavailablePage
             ? unavailablePage
@@ -101,11 +101,14 @@ public static class SurfaceFramePlanner
             var layer = ordered[i];
             var op = layer.Op;
 
-            // 背板缺失是事实层的降级前提：模糊先按能力表换手段，换不了才丢弃（禁执行器临时决定）。
-            if (op == SurfaceDrawOp.Blur && !backdropAvailable)
+            // 背板缺失是事实层的降级前提：模糊先按**计划级**回退表换手段（Blur→Tint、Image→Overlay），
+            // 换不了才丢弃（禁执行器临时决定）。回退表属于计划策略，不塞进载体能力集：
+            // 能力只回答「载体能兑现哪些算子」，来源有无由本方法的 backdropAvailable 回答。
+            if ((op is SurfaceDrawOp.Blur or SurfaceDrawOp.Image) && !backdropAvailable)
             {
                 issues.Add(new SurfaceFrameIssue("backdrop-unavailable", surfaceKey + ":" + layer.LayerId, subject));
-                if (!capability.TryFallback(op, out var substituted))
+                if (!BackdropFallbacks.TryGetValue(op, out var substituted)
+                    || !capability.Supports(substituted))
                 {
                     firstDrop ??= "backdrop-unavailable";
                     continue;
@@ -138,6 +141,17 @@ public static class SurfaceFramePlanner
 
         return steps;
     }
+
+    /// <summary>
+    /// 计划级回退表：背板不可采样时，需要背板的算子换手段（与旧 <c>SurfaceOpCapability.NoBackdrop</c> 同表）。
+    /// <para>回退属于「计划策略」，不再由载体能力集携带；能力集只表达载体能兑现哪些算子。</para>
+    /// </summary>
+    private static readonly IReadOnlyDictionary<SurfaceDrawOp, SurfaceDrawOp> BackdropFallbacks =
+        new Dictionary<SurfaceDrawOp, SurfaceDrawOp>
+        {
+            [SurfaceDrawOp.Blur] = SurfaceDrawOp.Tint,
+            [SurfaceDrawOp.Image] = SurfaceDrawOp.Overlay,
+        };
 
     /// <summary>层定序：<c>(Depth, 声明序)</c>；禁按材质名/族分支。</summary>
     /// <param name="layers">层事实。</param>

@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Contract;
+using Share.SurfacePaint.FramePlan;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -87,6 +89,8 @@ public sealed record SurfaceCardFace(
 /// <param name="Viewport">窗口视口。</param>
 /// <param name="Budget">帧预算。</param>
 /// <param name="Backdrop">窗口级背后纹理（可空）。</param>
+/// <param name="WindowId">窗口标识。</param>
+/// <param name="Plans">本帧计划会话（同卡同后端同背板事实只构建一次；null ⇒ 调用方未开帧会话，计划本地构建）。</param>
 public sealed record SurfaceBackendRequest(
     SurfaceCardGeometry Card,
     SurfaceDecorEntry Decor,
@@ -96,7 +100,8 @@ public sealed record SurfaceBackendRequest(
     SurfaceViewport Viewport,
     SurfaceFrameBudget Budget,
     SurfaceTextureFrame? Backdrop = null,
-    string WindowId = "");
+    string WindowId = "",
+    SurfaceFramePlanSession? Plans = null);
 
 /// <summary>
 /// 渲染后端（CPU / Engine 二选一；同一帧不得双跑）。
@@ -168,4 +173,32 @@ public sealed record SurfaceGatherFrame(
         null,
         SurfaceCompositionCapability.Unavailable,
         viewport);
+
+    /// <summary>本槽的契约玻璃裁决（唯一读取面；未判定 ⇒ null）。</summary>
+    /// <param name="slot">材质槽。</param>
+    public SurfaceGlassVerdict? SlotVerdictOf(string slot)
+        => SurfaceSlotGlassPolicy.VerdictOf(Plan.Contract, slot);
+
+    /// <summary>本槽的玻璃规格（窗口规格 × 该槽裁决；唯一政策点）。</summary>
+    /// <param name="slot">材质槽。</param>
+    public SurfaceGlassSpec GlassSpecOf(string slot)
+        => SurfaceSlotGlassPolicy.GlassOf(
+            Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque, SlotVerdictOf(slot), slot);
+
+    /// <summary>
+    /// 回填本帧事实（**唯一回填点**：合成入口解析出 facts 后调用一次）。
+    /// <para>为什么必须回填：窗口玻璃规格的唯一来源是本帧事实；若本帧事实只在局部变量里而 gather 仍为空，
+    /// 逐卡规格会退回 <see cref="SurfaceGlassSpec.Opaque"/>，整帧静默失去玻璃（旧入口即此路径）。</para>
+    /// </summary>
+    /// <param name="facts">本帧渲染事实（不得为 null）。</param>
+    public SurfaceGatherFrame WithFacts(SurfaceRenderFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return this with { Facts = facts };
+    }
+
+    /// <summary>本槽裁决是否参与帧级玻璃聚合。</summary>
+    /// <param name="slot">材质槽。</param>
+    public bool ParticipatesInFrameGlassOf(string slot)
+        => SurfaceSlotGlassPolicy.ParticipatesInFrameGlass(SlotVerdictOf(slot));
 }

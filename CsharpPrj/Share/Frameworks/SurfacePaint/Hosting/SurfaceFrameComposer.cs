@@ -42,7 +42,7 @@ public sealed class SurfaceFrameComposer
     /// 上一帧合成的可见化字段签名（**证据域**：<see cref="TrySkipUnchanged"/> 据它还原跳过拍的
     /// ambient/quality/engineReady；变化比较用于「字段变化必发」，节流状态本身在发射闸里）。
     /// </summary>
-    private (string Quality, string Glass, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, int DegradationKinds)?
+    private (string Quality, string Glass, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
         _lastComposedSignature;
 
     private static long _layerLinesEmitted;
@@ -1031,10 +1031,13 @@ public sealed class SurfaceFrameComposer
                                  Ambient: snapshot.AmbientEnabled,
                                  // 证据域仍需总条数（TrySkipUnchanged 据它还原跳过拍），但它**不参与形状签名**。
                                  Degradations: snapshot.Degradations.Count,
-                                 DegradationKinds: frameDegradations.CountByKind.Count);
-        // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 后端 / 环境 / 降级种数），
-        // **不含降级总条数**：总条数随卡集合逐帧抖动（38→40→39），把它放进签名会让「变化必发」退化为每帧一行。
-        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{composedSignature.DegradationKinds}");
+                                 // 形状只取「有没有降级」：种类数（CountByKind.Count）与总条数一样，随卡集合 /
+                                 // 引擎就绪逐帧在 1↔2 间抖动，进签名会让 10 s 心跳永不生效（实测 14 行 / 127 s）。
+                                 // 种类明细仍由落盘行的 degradationKinds 承载，形状稳定不丢那条证据。
+                                 HasDegradations: frameDegradations.Count > 0);
+        // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 后端 / 环境 / 是否有降级），
+        // 不含任何随卡集合或就绪状态抖动的计数（总条数、种类数）：把计数放进签名等于每帧一行。
+        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
         // 形状比较、首发 3 帧与心跳兜底全部在闸内（SurfaceLogEmission.ShapeBudgets）。
         if (SurfaceLogEmission.ShouldEmitOnShape(
                 SurfaceLogEmission.FrameComposedKey,

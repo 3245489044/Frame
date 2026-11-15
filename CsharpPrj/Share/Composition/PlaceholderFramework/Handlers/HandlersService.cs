@@ -104,7 +104,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 missingDefinition = true;
 
                 // 模板缺失是**契约违例**（该条业务消息零输出，比字段未绑定更严重）：
-                // 先登记（累计计数），再把首次一条打成 ERROR + 稳定判红锚；重复只计数不再刷屏。
+                // 先登记（累计计数），再把首次一条打成 WARN + 稳定判红锚；重复只计数不再刷屏。
+                // 级别 = WARN（2026-11-15 D9）：契约欠账不是运行错误，不得占用 [ERROR] 通道稀释真错误；
+                // 判红锚 = Marker（[log-contract.violation]），grep 口径不变。
                 // 定位行本身仍需负缓存：模板缺失后业务事件不再追加采样行。
                 var occurrences = LogContractViolations.Register(
                     LogContractViolationKind.TemplateMissing, msgId, keyPrefix, null, null, GetCallerInfo);
@@ -114,7 +116,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 var jsonFile = loader.JsonFilePath ?? "(未知)";
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix });
-                LogRepository.Write("ERROR", "System", moduleName,
+                LogRepository.Write("WARN", "System", moduleName,
                     $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
                     + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
                     + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
@@ -188,7 +190,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
         /// <summary>
         /// 模板占位符 ≠ 调用点参数名时的唯一告警出口（ERR-09）。
-        /// <para>未绑定 = 模板要、载荷没给：该条日志的字段值不可信 ⇒ 契约违例，首次即打 ERROR 并登记。</para>
+        /// <para>未绑定 = 模板要、载荷没给：该条日志的字段值不可信 ⇒ 契约违例，首次即打 WARN 并登记。</para>
         /// <para>未引用 = 载荷给了、模板没写占位符：字段在**绑定期**即被丢弃（调用方以为写进去了）⇒ 同样是契约违例，
         /// 不再降级为 INFO。唯一合法例外是模板在消息定义里用 <c>carried</c> 逐字段显式声明
         /// （「恒定随行但故意不渲染」）；未声明的多余字段一律登记，不存在豁免表。</para>
@@ -212,7 +214,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 if (occurrences == 1)
                 {
-                    LogRepository.Write("ERROR", "System", moduleName,
+                    LogRepository.Write("WARN", "System", moduleName,
                         $"[{LogContractViolations.Marker}] code=placeholder-unbound msgId='{msgId}', keyPrefix='{keyPrefix}', "
                         + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
                         + $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
@@ -229,7 +231,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 if (occurrences == 1)
                 {
-                    LogRepository.Write("ERROR", "System", moduleName,
+                    LogRepository.Write("WARN", "System", moduleName,
                         $"[{LogContractViolations.Marker}] code=payload-unused msgId='{msgId}', keyPrefix='{keyPrefix}', "
                         + $"提供但模板未引用=[{unused}]. "
                         + "这些字段在绑定期即被丢弃（正文里不存在）；"

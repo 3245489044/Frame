@@ -12,11 +12,17 @@ public enum ExecutionVerdict
     /// <summary>失败：拿到了结论，但存在断言/命令级失败（部分通过一并保留，不压成 Error）。</summary>
     Fail,
 
-    /// <summary>错误：连可用结论都拿不到（无完成行 / 未完成 / 管线失败 / 超时）。</summary>
+    /// <summary>错误：有证据表明运行管线自身失败（管线级失败 / 预算超时截断）。</summary>
     Error,
 
     /// <summary>跳过：拿到了结论，但没有任何用例被执行。</summary>
     Skip,
+
+    /// <summary>
+    /// 未定性：连可用结论都拿不到，且没有证据指向产品断言失败
+    /// （无完成行 / 中途终止）。与 <see cref="Error"/> 分码：前者「没跑出结论」，后者「跑了但管线错」。
+    /// </summary>
+    Inconclusive,
 }
 
 /// <summary>
@@ -75,14 +81,14 @@ public readonly record struct ExecutionVerdictReport(
     int Errored,
     int Skipped)
 {
-    /// <summary>退出码唯一派生点：0 通过 / 1 失败 / 2 错误 / 3 全部跳过。</summary>
+    /// <summary>退出码唯一派生点：0 通过 / 1 失败 / 2 错误 / 3 全部跳过 / 4 未定性。</summary>
     public int ExitCode => ExecutionVerdictContract.ExitCodeOf(Verdict);
 
     /// <summary>日志与脚本共用的结论 token（与枚举名同名，PS 侧只搬运不二次分类）。</summary>
     public string VerdictToken => Verdict.ToString();
 
-    /// <summary>是否拿到了可用结论（<see cref="ExecutionVerdict.Error"/> 即「拿不到」）。</summary>
-    public bool HasConclusion => Verdict != ExecutionVerdict.Error;
+    /// <summary>是否拿到了可用结论（<see cref="ExecutionVerdict.Error"/> / <see cref="ExecutionVerdict.Inconclusive"/> 即「拿不到」）。</summary>
+    public bool HasConclusion => Verdict is ExecutionVerdict.Pass or ExecutionVerdict.Fail or ExecutionVerdict.Skip;
 }
 
 /// <summary>
@@ -98,14 +104,14 @@ public static class ExecutionVerdictClassifier
 
     private static readonly Rule[] Rules =
     {
-        // 1) 连结果都拿不到：未产出完成行（启动失败 / 管道未连接 / 卡死）
-        new("result-unavailable", ExecutionVerdict.Error, f => !f.ResultAvailable),
-        // 2) 拿到了结果但结论不成立：中途终止（关窗 / 取消）
-        new("incomplete-result", ExecutionVerdict.Error, f => !f.Completed),
-        // 3) 管线级失败：脚本装载 / 解析 / 阶段 / 执行异常
+        // 1) 管线级失败：脚本装载 / 解析 / 阶段 / 执行异常（有证据的「跑了但错」）
         new("pipeline-failed", ExecutionVerdict.Error, f => f.PipelineFailed),
-        // 4) 预算 / 命令超时：结论被截断
+        // 2) 预算 / 命令超时：结论被截断
         new("timeout-incomplete", ExecutionVerdict.Error, f => f.Fault == ExecutionFault.Timeout),
+        // 3) 连结果都拿不到：未产出完成行（启动失败 / 管道未连接 / 卡死）⇒ 未定性
+        new("result-unavailable", ExecutionVerdict.Inconclusive, f => !f.ResultAvailable),
+        // 4) 拿到了结果但结论不成立：中途终止（关窗 / 取消）⇒ 未定性
+        new("incomplete-result", ExecutionVerdict.Inconclusive, f => !f.Completed),
         // 5) 有结论且有失败：断言失败保留为 Fail，部分通过不被整体压成 Error
         new("case-failed", ExecutionVerdict.Fail,
             f => f.Failed > 0
@@ -154,5 +160,8 @@ public static class ExecutionVerdictContract
         ExecutionVerdict.Fail => 1,
         ExecutionVerdict.Error => 2,
         ExecutionVerdict.Skip => 3,
+        ExecutionVerdict.Inconclusive => 4,
+        // 未命名枚举值 = 非法输入（不可由 Classify 产出）：按 Error 处理，禁静默成 0/Pass。
+        _ => 2,
     };
 }

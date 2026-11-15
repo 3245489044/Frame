@@ -410,6 +410,15 @@ public static class SkinDiagnostics
                 if (!_pushFailureReported.Add(instance)) return;
             }
         }
+        else
+        {
+            // 成功即解除「失败每实例一次」的锁：同一实例后续再失败必须重新可见，
+            // 否则一次早期失败会永久吞掉该实例的全部后续失败（判据变成一次性）。
+            lock (Gate)
+            {
+                _pushFailureReported.Remove(instance);
+            }
+        }
 
         SurfaceCompatLog.Log(ok ? "SkinDiagnostics_light_push" : "SkinDiagnostics_light_push_failed", new
         {
@@ -525,9 +534,13 @@ public static class SkinDiagnostics
     public static void RecordCarrierOutOfBounds(string carrier, string? detail)
     {
         if (string.IsNullOrEmpty(detail)) return;
+        // 去重键 = 载体 + 换算明细（origin/rect 在 detail 里），不是载体本身：
+        // 只按载体去重会让「未布局前的错误原点」永久占住该载体唯一名额，之后的真实越界
+        // （或坐标系恢复后再次越界）再也报不出来，读到的永远是那条最早的假事实。
+        var boundsKey = carrier + "|" + detail;
         lock (Gate)
         {
-            if (!_carrierBoundsReported.Add(carrier)) return;
+            if (!_carrierBoundsReported.Add(boundsKey)) return;
         }
 
         SurfaceCompatLog.Log("SkinDiagnostics_carrier_out_of_bounds", new { carrier, detail });

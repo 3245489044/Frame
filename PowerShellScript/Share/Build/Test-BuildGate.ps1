@@ -9,7 +9,14 @@
                    = 已跟踪改动（git diff HEAD --raw 的 blob 哈希）⊕ 构建相关未跟踪文件（git hash-object）
                    判据载体 = 内容哈希，非 mtime
       C 产物态   : 启动链关键产物在位（闭包派生，禁手抄清单）
-    Skip ⇔ A ∧ B ∧ C；任一不符 ⇒ Build；判据不可得 ⇒ Build（fail-closed）。
+      C2 代际态  : 消费仓产物仍与**当前上游烘焙代**同代（判据 = Share\Build\BakeGeneration.psm1）
+                   = 构建账本记录的烘焙代摘要 vs 当前 manifest 摘要（载体 = 两处记录值，非 mtime）
+    Skip ⇔ A ∧ B ∧ C ∧ C2；任一不符 ⇒ Build；判据不可得 ⇒ Build（fail-closed）。
+
+    脏工作树例外（2026-11-05 策略 × 2026-11-15 跨代缺陷裁决 A2）：
+      脏而 C2 同代 ⇒ Skip（照旧）；
+      脏而 C2 跨代 ⇒ **Refuse**（不自动构建，也拒绝启动：fail-closed，禁以混合代运行）。
+      两者都不做 ⇒ 用户必须显式处置（--fast 重建 或 收敛脏改动）。
 
     语义（消除旧实现的两极）：工作区脏既不是「跳过」的理由，也不是「永远重编」的理由 ——
     脏而内容未再变（上次已构建过这份内容）⇒ Skip；脏且内容变了 ⇒ Build。
@@ -19,7 +26,7 @@
           唯一写者 = 本脚本 -UpdateStamp（脏状态照写：账本记录「这份内容已构建过」）。
           由唯一启动入口（Share\Launch\Invoke-Launch.ps1）在构建成功后调用。
 
-    退出码：0 = 需要编译 / 10 = 跳过（新鲜）/ 2 = 前置失败（路径/模块缺失）
+    退出码：0 = 需要编译 / 10 = 跳过（新鲜）/ 12 = 拒绝启动（跨代且脏，fail-closed）/ 2 = 前置失败（路径/模块缺失）
     用法：
       Test-BuildGate.ps1                → 判定（0/10）
       Test-BuildGate.ps1 -Json          → 判定 + 证据（stdout 仅 JSON）
@@ -63,6 +70,14 @@ if (-not (Test-Path -LiteralPath $coreModule)) {
     exit 2
 }
 . $coreModule
+
+# 跨仓代际判据（单一实现；本件只用低成本证据 = 账本摘要 vs manifest 摘要）
+$bakeGenerationModule = Join-Path $PSScriptRoot 'BakeGeneration.psm1'
+if (-not (Test-Path -LiteralPath $bakeGenerationModule)) {
+    Write-Gate ("缺少代际判据模块：{0}" -f $bakeGenerationModule) 'Red'
+    exit 2
+}
+Import-Module $bakeGenerationModule -Force -DisableNameChecking
 
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-ProjectRoot }
 if (-not (Test-Path -LiteralPath $RepoRoot)) {
@@ -282,6 +297,8 @@ if ($UpdateStamp) {
         origin        = $Origin
         builtAt       = (Get-Date).ToString('o')
         repoRoot      = $RepoRoot
+        # 本次构建所处的上游烘焙代（C2 判据的记录侧；载体 = manifest 自述记录的摘要）
+        generation    = Get-BakeGenerationReceipt -RepoRoot $RepoRoot -Configuration $Configuration
         repos         = $evidence
     }
     $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $stampFile -Encoding UTF8
@@ -298,12 +315,32 @@ $reason = ''
 $missing = @(Test-KeyArtifacts)
 $dirtyRepos = @($evidence.Keys | Where-Object { @($evidence[$_].changed).Count -gt 0 })
 
+# 账本只解析一次（判定 + 代际证据共用同一快照）
+$stamp = $null
+if (Test-Path -LiteralPath $stampFile) {
+    try { $stamp = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json }
+    catch { $stamp = $null }
+}
+
+# C2 代际态：消费仓产物是否仍与当前上游烘焙代同代（证据不可得 ⇒ Unrecorded，不据此构建）
+$consumerRows = @(Test-BakeConsumerFreshness -RepoRoot $RepoRoot -Configuration $Configuration -Receipt $stamp)
+$staleConsumers = @($consumerRows | Where-Object { $_.State -eq 'Stale' })
+
 if ($unresolvedAll.Count -gt 0) {
     $reason = 'evidence-unavailable'
+}
+elseif ($staleConsumers.Count -gt 0 -and $dirtyRepos.Count -gt 0) {
+    # A2 裁决：脏 ⇒ 不自动编译（2026-11-05 策略）；跨代 ⇒ 拒绝启动（2026-11-15 裁决，禁混合代运行）
+    $decision = 'Refuse'
+    $reason = 'stale-generation:{0}|worktree-dirty:{1}' -f `
+        (($staleConsumers | ForEach-Object { $_.Name }) -join ','), ($dirtyRepos -join ',')
 }
 elseif ($dirtyRepos.Count -gt 0) {
     $decision = 'Skip'
     $reason = 'worktree-dirty:{0}' -f ($dirtyRepos -join ',')
+}
+elseif ($staleConsumers.Count -gt 0) {
+    $reason = 'upstream-generation-newer:{0}' -f (($staleConsumers | ForEach-Object { $_.Name }) -join ',')
 }
 elseif ($missing.Count -gt 0) {
     $reason = 'artifacts-missing'
@@ -314,10 +351,6 @@ elseif (-not (Test-Path -LiteralPath $stampFile)) {
     $reason = 'adopted'
 }
 else {
-    $stamp = $null
-    try { $stamp = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json }
-    catch { $stamp = $null }
-
     if ($null -eq $stamp -or [string]$stamp.schema -ne $stampSchema) {
         $reason = 'stamp-incompatible'
     }
@@ -348,10 +381,26 @@ if ($Json) {
         reasonCode       = $reason
         configuration    = $Configuration
         artifactsMissing = @($missing)
+        staleConsumers   = @($staleConsumers | ForEach-Object {
+            [ordered]@{ name = $_.Name; root = $_.Root; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
+        })
         repos            = $evidence
         stampFile        = $stampFile
     }
     Write-Output (($result | ConvertTo-Json -Depth 8 -Compress))
+}
+
+if ($decision -eq 'Refuse') {
+    Write-Gate ("decision=Refuse reason={0}" -f $reason) 'Red'
+    Write-Gate '本仓产物与当前上游烘焙产物不同代（跨仓混合代）∧ 工作树有构建相关改动 ⇒ 不自动编译，且拒绝启动。' 'Yellow'
+    foreach ($c in $staleConsumers) {
+        Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason) 'DarkRed'
+    }
+    foreach ($e in @($staleConsumers | ForEach-Object { @($_.Evidence) } | Select-Object -First 6)) {
+        Write-Detail ("             依据：{0}" -f $e)
+    }
+    Write-Gate '处置（二选一）：① UI启动.bat --fast（显式重建本仓产物） ② 收敛/暂存工作树改动后再启动' 'DarkGray'
+    exit 12
 }
 
 if ($decision -eq 'Skip') {
@@ -378,6 +427,12 @@ if ($decision -eq 'Skip') {
 }
 
 Write-Gate ("decision=Build reason={0}" -f $reason) 'Yellow'
+if ($reason -like 'upstream-generation-newer:*') {
+    Write-Gate '上游烘焙产物已换代（Frame 侧重建）而本仓产物仍是旧代 ⇒ 重建本仓产物（否则运行期按旧 AssemblyRef 解析 ⇒ TypeLoadException）。' 'DarkGray'
+    foreach ($c in $staleConsumers) {
+        Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason)
+    }
+}
 if ($missing.Count -gt 0) {
     Write-Gate ("关键产物缺失 {0} 项：" -f $missing.Count) 'Yellow'
     foreach ($path in ($missing | Select-Object -First 8)) { Write-Detail ("             {0}" -f $path) }

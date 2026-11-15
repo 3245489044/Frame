@@ -226,6 +226,53 @@ if (-not $declHash) {
     $violations.Add(("[E4] 声明面指纹不可得：{0} 下无 .json/.ushar 声明（判据无标的 ⇒ 假绿）" -f $configRoot))
 }
 
+# ---- [E9] 跨仓代际：产物 ↔ 上游烘焙代（证据 = 账本摘要 + 契约旁车；判据单源 = BakeGeneration.psm1） ----
+$bakeGenModule = Join-Path (Join-Path $Root 'Frame\PowerShellScript\Share\Build') 'BakeGeneration.psm1'
+if (Test-Path -LiteralPath $bakeGenModule) {
+    Import-Module $bakeGenModule -Force -DisableNameChecking
+    $receiptPath = Join-Path $Root 'BuildOutput\.build-gate\last-built.json'
+    $receipt = $null
+    if (Test-Path -LiteralPath $receiptPath) {
+        try { $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json } catch { $receipt = $null }
+    }
+    foreach ($row in @(Test-BakeConsumerFreshness -RepoRoot $Root -Configuration $Configuration -Receipt $receipt -Consumers 'Agent' -Evidence 'both')) {
+        Write-Host ("  [GENERATION] consumer={0} state={1} reason={2}" -f $row.Name, $row.State, $row.Reason)
+        # Unrecorded = 证据不可得（⊥）；Absent = 未构建（E0/E1 已覆盖）；只有 Stale 是违规。
+        if ($row.State -eq 'Stale') {
+            $violations.Add(("[E9] {0} 产物跨代（{1}）：{2}" -f $row.Name, $row.Reason, (@($row.Evidence) -join ', ')))
+        }
+    }
+} else {
+    $violations.Add(("[E9] 判据不可判：缺少 {0}" -f $bakeGenModule))
+}
+
+# ---- [E10] 四元组输出（source / built / face / declared）：四类事实各自可复算，禁互相冒充 ----
+function Get-MemberSetFingerprint {
+    param([object[]]$Rows, [string]$Prop)
+    if ($null -eq $Rows -or $Rows.Count -eq 0) { return $null }
+    $sb = [System.Text.StringBuilder]::new()
+    foreach ($r in ($Rows | Sort-Object Name)) {
+        $v = $r.$Prop
+        [void]$sb.Append($r.Name).Append('=').Append($(if ($v) { $v } else { '(none)' })).Append("`n")
+    }
+    return Get-Sha256Hex -Bytes ([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))
+}
+$fpBuiltSet = Get-MemberSetFingerprint -Rows @($report) -Prop 'FpBuilt'
+$fpFaceSet = Get-MemberSetFingerprint -Rows @($report) -Prop 'FpFace'
+$sourceHead = '(none)'
+try {
+    if ($null -ne (Get-Command -Name 'git' -ErrorAction SilentlyContinue)) {
+        $headOut = @(& git -C (Join-Path $Root 'Projects\Plug\Agent') rev-parse HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $headOut.Count -gt 0) { $sourceHead = ([string]$headOut[0]).Trim().ToLowerInvariant() }
+    }
+} catch { $sourceHead = '(none)' }
+Write-Host ("  [EFFECTIVE] source={0} built={1} face={2} declared={3}" -f `
+    $sourceHead,
+    $(if ($fpBuiltSet) { $fpBuiltSet } else { '(none)' }),
+    $(if ($fpFaceSet) { $fpFaceSet } else { '(none)' }),
+    $(if ($declHash) { $declHash } else { '(none)' }))
+Write-Host '  说明：source=消费仓源码代(git HEAD) / built=构建产物集指纹 / face=生效面集指纹 / declared=声明面指纹；四者互不冒充。'
+
 # ---- [E5] 声明面 P↔S 对账（视图内容域 / 读路径域 ⊆ 聚拢声明域） ----
 $uiRegionsPath = Join-Path $configRoot 'ui\ui-regions.json'
 $gatherPath   = Join-Path $configRoot 'nodes\node-gather.ushar'

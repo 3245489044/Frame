@@ -10,7 +10,8 @@
     形参只有三件：-Product（契约标识）/ -Entry（入口 id，缺省取契约 DefaultEntry）/ -RawArgs（原样命令行）。
     任何失败都必须留下 trace（Data\Tests\launch\<product>\<ts>.log），可由日志独立复算根因。
 
-    退出码（契约 ExitCodes）：0=ok / 2=precondition / 3=closure / 4=build / 5=busy / 6=smoke
+    退出码（契约 ExitCodes）：0=ok / 2=precondition / 3=closure / 4=build / 5=busy / 6=smoke / 7=stale-generation
+   7 = 构建判定为 Refuse（本仓产物跨代 ∧ 工作树脏 ⇒ 不自动编译且拒绝启动，禁以混合代运行）。
     0 只由 S6 的进程结构事实（ExitCode）产生；命令模式（gate-only/diagnose/build-only）用完成码常量，不产生常量 0。
 #>
 [CmdletBinding()]
@@ -345,6 +346,19 @@ if ($options.GateOnly -or $options.Diagnose) {
     Write-LaunchTrace 'STEP' '[S7] 命令模式：完成（未构建、未启动）'
     Write-LaunchConsole '[launch] 命令模式完成（未构建、未启动）' 'DarkGray'
     exit $commandOkCode
+}
+
+# ---- S3.5 跨仓代际拒绝（Refuse）：不自动编译（脏策略）且拒绝启动（禁混合代运行）----
+if ($decision -eq 'Refuse') {
+    Write-LaunchTrace 'ERROR' ("[S3.5] 跨代拒绝启动：{0}" -f $reason)
+    Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（跨仓混合代），且工作树有构建相关改动。' 'Red'
+    foreach ($s in @($gateJson.staleConsumers)) {
+        if ($null -eq $s) { continue }
+        Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
+    }
+    Write-LaunchConsole '  处置（二选一）：① UI启动.bat --fast（显式重建本仓产物） ② 收敛/暂存工作树改动后再启动' 'Yellow'
+    Write-LaunchConsole '  说明：按策略不自动编译脏工作区，但也不允许用旧代产物启动（会以 TypeLoadException 在运行期炸）。' 'DarkGray'
+    Exit-Launch -Code 7
 }
 
 # ---- S4 构建（按需；唯一构建路径 = Build-Effective）----

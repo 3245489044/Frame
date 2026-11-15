@@ -1417,6 +1417,15 @@
         Expect = 0
         Note   = '模块归属/依赖方向/单一实现/体量守卫（C1–C8）：文件归属唯一 · .psm1 落点 · M5 禁反向依赖 Entry · M4 禁依赖 M5 · Entry 禁 dotnet publish · 同名函数恰一处 · 正/负对照'
     }
+    BakeRefsCoverage = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '烘焙引用覆盖面：具名清单条目棘轮 + 消费方输出携带的 Frame 程序集必须全部在具名清单内（未登记 ⇒ 迁移盲区）+ 扫描面正对照；类型级覆盖待 Roslyn 索引'
+    }
+
+
     BinaryContract = @{
         Domain = 'Build'
         Args   = @{ Check = $true; NegativeControl = $true }

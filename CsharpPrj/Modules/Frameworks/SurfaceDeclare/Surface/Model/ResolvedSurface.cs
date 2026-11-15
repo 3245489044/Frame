@@ -97,6 +97,12 @@ public sealed record ResolvedMaterial(
     /// 两事实不可互相冒充：缺声明时下游必须自己显式选缺省，不许读成「声明过 stack」。
     /// </summary>
     public SurfaceOverlap? Overlap { get; init; }
+
+    /// <summary>
+    /// UI 板介质节点名（声明键 <c>material_&lt;id&gt;_voxel_node</c>）：空 = 未声明。
+    /// <para>只由声明面给出（本类不按材质名猜）；板路径缺该值 ⇒ 显式缺失，不写默认节点。</para>
+    /// </summary>
+    public string VoxelNode { get; init; } = string.Empty;
 }
 
 /// <summary>已解析容器（结构 + 容器级外观）。</summary>

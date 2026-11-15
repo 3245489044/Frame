@@ -82,6 +82,27 @@ internal static class SurfaceFrostedFace
     {
         sample = default;
         if (!SkinMaterialCatalog.PropertyFrost || !AppliesTo(control)) return false;
+        return TrySampleCore(control, out sample);
+    }
+
+    /// <summary>
+    /// 背板采样（**不施加属性通道门控**）：供自绘叶子（Button/CheckBox）取「与自己周围一致」的底色。
+    /// <para>叶子的像素出口 = 烘焙位图 + 不透明 <c>BackColor</c>；原生控件没有逐控件 alpha 通道，
+    /// 用真实背板采样替代固定页底色是该载体能做到的最好近似（否则控件永远是页面底色的色块）。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="argb">不透明采样色。</param>
+    internal static bool TryBehindUngated(Control control, out int argb)
+    {
+        argb = 0;
+        if (!TrySampleCore(control, out var sample)) return false;
+        argb = sample.Argb;
+        return true;
+    }
+
+    private static bool TrySampleCore(Control control, out FrostSample sample)
+    {
+        sample = default;
         if (control.IsDisposed || !control.IsHandleCreated) return false;
         var form = control.FindForm();
         if (form is null) return false;

@@ -596,6 +596,8 @@ public static class SurfaceResolver
                 DecorDeclared = decorDeclared,
                 // 相交行为与装饰同源（生效材质）：未声明 ⇒ null，显式 stack ⇒ Stack，禁把缺省写回。
                 Overlap = OverlapOf(decorSource.Overlap, decorSource.Name, issues),
+                // 板介质节点与装饰同源（生效材质）：声明键缺省 ⇒ 空串（显式缺失，不猜节点）。
+                VoxelNode = VoxelNodeOf(program, resolution.FallbackUsed ?? materialId),
             };
     }
 
@@ -674,6 +676,14 @@ public static class SurfaceResolver
         issues.Add(new SurfaceIssue("overlap-unknown", materialName + ":" + raw));
         return null;
     }
+
+    /// <summary>板介质节点列的唯一读取点（<c>material_&lt;id&gt;_voxel_node</c>；缺键 ⇒ 空串，不猜节点）。</summary>
+    /// <param name="program">声明程序。</param>
+    /// <param name="materialId">生效材质 id（回退时为回退材质）。</param>
+    private static string VoxelNodeOf(SurfaceProgramDeclaration program, string materialId)
+        => program.Settings.TryGetValue("material_" + materialId + "_voxel_node", out var node)
+            ? node.Trim()
+            : string.Empty;
 
     /// <summary>
     /// 通道级面能力摘要（**纯函数**）：只读能力矩阵，不改任何解析结果。

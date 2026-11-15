@@ -48,9 +48,9 @@ internal static class SurfaceEngineVolumes
         var mode = SurfaceCompositionRoot.Mode;
         if (!mode.ProduceVolumes) return job;
 
-        // 旁带不承载 FaceId（EngineSurfaceVolume 只有 ItemIndex）：这里的 0 只是入参占位，不进带、不参与排序/配对。
+        // 旁带不承载 FaceId（EngineSurfaceVolume 只有 ItemIndex）：这里不赋卡号（显式 Unassigned），不进带、不参与排序/配对。
         // 整窗表的 FaceId 由整窗组合点按卡赋稠密号（同一 Collect、不同用途），两边本来就不是同一个号。
-        var collected = Collect(request, material, faceId: 0);
+        var collected = Collect(request, material);
         if (!mode.WriteSideband) return job;
 
         // 前提：含厚层的卡（panel_frost / glass_blur，声明厚度 18 DIP）必然 collected ≥ 1。
@@ -75,10 +75,12 @@ internal static class SurfaceEngineVolumes
 
     /// <summary>
     /// 逐层装配（产体积；未声明 ≠ 0，缺一即不产）。<paramref name="faceId"/> 是本卡在同一代次内的稠密面号，
-    /// 带旁带不需要它（带内无该字段），但整窗表靠它把像素对回卡，必须由整窗组合点赋号。
+    /// 带旁带不需要它（带内无该字段），但整窗表靠它把像素对回卡，必须由整窗组合点赋号；
+    /// 旁带路径用 <see cref="VolumeModel.UnassignedFaceId"/> 显式表示「本路径不赋号」。
     /// </summary>
     internal static CollectedVolumes Collect(
-        SurfaceBackendRequest request, ResolvedMaterial material, int faceId)
+        SurfaceBackendRequest request, ResolvedMaterial material,
+        int faceId = VolumeModel.UnassignedFaceId)
     {
         var layerSet = ResolvedLayerSpecProjection.ParseCached(material.Layers);
         if (layerSet.Specs.Count == 0)

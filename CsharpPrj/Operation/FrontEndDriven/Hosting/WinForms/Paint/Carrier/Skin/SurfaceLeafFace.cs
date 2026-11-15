@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
@@ -47,6 +48,41 @@ internal static class SurfaceLeafFace
         if (control.IsDisposed) return false;
         var form = control.FindForm();
         if (form is null) return false;
+
+        // ① 整窗合成已接管 ⇒ 背景直接贴「合成图里属于本控件的那一块」：
+        //    与其它卡/其它窗口走同一次合成（同页场/同光照/同玻璃档），观感一致。
+        //    文字由原生控件画在背景之上（合成图不含文字）⇒ 不会双画。
+        var cropWidth = Math.Max(1, control.ClientSize.Width);
+        var cropHeight = Math.Max(1, control.ClientSize.Height);
+        if (SurfacePresentHost.TryCropComposite(control, out var compositeCrop, out var compositeGeneration))
+        {
+            var cropCache = Caches.GetValue(control, static _ => new LeafCache());
+            if (cropCache.Image is not null
+                && cropCache.FromComposite
+                && cropCache.CompositeGeneration == compositeGeneration
+                && cropCache.Width == cropWidth
+                && cropCache.Height == cropHeight)
+            {
+                compositeCrop!.Dispose();
+                return true;
+            }
+
+            var previousComposite = cropCache.Image;
+            cropCache.Image = compositeCrop;
+            cropCache.FromComposite = true;
+            cropCache.CompositeGeneration = compositeGeneration;
+            cropCache.Generation = -1;
+            cropCache.FaceHash = 0;
+            cropCache.Width = cropWidth;
+            cropCache.Height = cropHeight;
+
+            control.BackgroundImageLayout = ImageLayout.Stretch;
+            control.BackgroundImage = compositeCrop;
+            ApplyBackColor(control);
+            previousComposite?.Dispose();
+            Interlocked.Increment(ref _applied);
+            return true;
+        }
 
         var lookup = SurfaceRefreshHost.LookupSnapshot(form);
         if (lookup.Snapshot is not { } snapshot)
@@ -106,6 +142,8 @@ internal static class SurfaceLeafFace
 
         var previous = cache.Image;
         cache.Image = image;
+        cache.FromComposite = false;
+        cache.CompositeGeneration = -1;
         cache.Generation = snapshot.Generation;
         cache.FaceHash = faceHash;
         cache.Width = width;
@@ -113,8 +151,7 @@ internal static class SurfaceLeafFace
 
         control.BackgroundImageLayout = ImageLayout.Stretch;
         control.BackgroundImage = image;
-        // BackgroundImage 覆盖整个客户区；BackColor 只作透明边缘的下界（必须是可承载的不透明色）。
-        control.BackColor = SkinMaterialCatalog.PageBackground ?? control.BackColor;
+        ApplyBackColor(control);
         previous?.Dispose();
         Interlocked.Increment(ref _applied);
         return true;
@@ -134,10 +171,41 @@ internal static class SurfaceLeafFace
         Caches.Remove(control);
     }
 
+    /// <summary>
+    /// 叶子底色（透明边缘的下界，必须不透明）。取值优先级 = 合成图采样 → 背板采样 → 页底色。
+    /// <para>为什么不是直接写页底色：页底色会把控件糊成「与周围无关的灰块」；
+    /// 合成图采样是该载体能做到的「与周围一致」的最佳近似（原生控件无逐控件 alpha 通道）。</para>
+    /// </summary>
+    private static void ApplyBackColor(Control control)
+    {
+        if (SurfacePresentHost.TrySampleComposite(control, out var compositeArgb))
+        {
+            var composite = Color.FromArgb(compositeArgb);
+            control.BackColor = Color.FromArgb(255, composite.R, composite.G, composite.B);
+            return;
+        }
+
+        if (SurfaceFrostedFace.TryBehindUngated(control, out var behindArgb))
+        {
+            var behind = Color.FromArgb(behindArgb);
+            control.BackColor = Color.FromArgb(255, behind.R, behind.G, behind.B);
+            return;
+        }
+
+        control.BackColor = SkinMaterialCatalog.PageBackground ?? control.BackColor;
+    }
+
     private sealed class LeafCache
     {
         internal Bitmap? Image;
         internal long Generation = -1;
+
+        /// <summary>本图是否来自整窗合成图裁片（与卡面来源互斥，缓存键不同）。</summary>
+        internal bool FromComposite;
+
+        /// <summary>合成图代次（<see cref="FromComposite"/> = true 时的唯一缓存键）。</summary>
+        internal long CompositeGeneration = -1;
+
         internal int FaceHash;
         internal int Width;
         internal int Height;

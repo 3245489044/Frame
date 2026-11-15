@@ -63,6 +63,12 @@ public enum SurfacePresentModelEvent
 
     /// <summary>已进入 composed 后，距上次成功合成超过停滞时限（已接管却无产出 ⇒ 必须退回）。</summary>
     Stalled = 3,
+
+    /// <summary>
+    /// 回退后的重入迟滞：合成已恢复，但连续成功帧数未达 <see cref="SurfacePresentModelMachine.ReentrySuccessStreak"/>。
+    /// <para>单帧成功不足以重新接管 —— 否则一次 UI 卡顿就会把画面推进「玻璃 → 无玻璃 → 玻璃」的可见抖动。</para>
+    /// </summary>
+    ComposeSucceededPendingReentry = 4,
 }
 
 /// <summary>迁移动作（<see cref="None"/> = 状态不变，只带原因码）。</summary>
@@ -103,8 +109,22 @@ public static class SurfacePresentModelMachine
     /// </summary>
     public const long ReadyTimeoutMs = 4000;
 
-    /// <summary>停滞时限（毫秒）：已进入 composed 后连续这么久无成功合成 ⇒ 退回 legacy。</summary>
-    public const long StallTimeoutMs = 4000;
+    /// <summary>
+    /// 停滞时限（毫秒）：已进入 composed 后连续这么久无成功合成 ⇒ 退回 legacy。
+    /// <para><b>取值约束</b>：必须大于「一次合法 UI 阻塞」的时长，否则每次正常卡顿都会被判成「合成兑现不了」
+    /// ⇒ 画面在玻璃/无玻璃之间反复跳。合法阻塞上界 = <c>2 × MaxLegitUiStallMs(8340) = 16680</c>
+    /// （与 <c>SurfaceRefreshHost.NeverAttemptedTimeoutMs</c> 同一推导：到达时可能有一段最大阻塞在跑，
+    /// 队首还可能再排一段）。原值 4000 小于单段合法阻塞，属**必然误退**。</para>
+    /// </summary>
+    public const long StallTimeoutMs = 16680;
+
+    /// <summary>
+    /// 回退后重新接管所需的最小连续成功帧数（重入迟滞）。
+    /// <para>为什么需要：<see cref="StallTimeoutMs"/> 只能削掉「频繁误退」，但一次真实卡顿后，
+    /// 下一帧成功就让控件重新交出绘制权（玻璃回来）、再卡一次又退回 —— 仍是可见抖动。
+    /// 要求连续两帧成功才重新接管，把「偶发成功」与「稳定恢复」分开。</para>
+    /// </summary>
+    public const int ReentrySuccessStreak = 2;
 
     /// <summary>已成功合成过一帧（进入 composed 的唯一证据码）。</summary>
     public const string CodeComposedEvidence = "compose-succeeded";
@@ -124,6 +144,9 @@ public static class SurfacePresentModelMachine
     /// <summary>legacy 态收到「停滞」：尚未接管，不存在「停滞」这件事（不是未知事件，是事件在此态不适用）。</summary>
     public const string CodeStalledWhileLegacy = "stalled-while-legacy";
 
+    /// <summary>回退后合成已恢复，但连续成功帧数未达重入迟滞阈值（保持 legacy，不算「本拍缺产出」）。</summary>
+    public const string CodeReentryHysteresis = "reentry-hysteresis";
+
     private const string CodeUnknownEvent = "unknown-event";
 
     /// <summary>
@@ -140,6 +163,10 @@ public static class SurfacePresentModelMachine
             (_, SurfacePresentModelEvent.ComposeSucceeded) => current == SurfacePresentModel.Composed
                 ? new SurfacePresentModelDecision(SurfacePresentModel.Composed, SurfacePresentModelTransition.None, CodeComposedEvidence)
                 : new SurfacePresentModelDecision(SurfacePresentModel.Composed, SurfacePresentModelTransition.EnterComposed, CodeComposedEvidence),
+
+            // 回退后合成已恢复，但未达重入迟滞：保持 legacy（控件继续自绘，像素完整），原因码独立。
+            (SurfacePresentModel.Legacy, SurfacePresentModelEvent.ComposeSucceededPendingReentry) => new SurfacePresentModelDecision(
+                SurfacePresentModel.Legacy, SurfacePresentModelTransition.None, CodeReentryHysteresis),
 
             // 已接管却持续无产出：必须退回，控件恢复自绘。
             (SurfacePresentModel.Composed, SurfacePresentModelEvent.Stalled) => new SurfacePresentModelDecision(

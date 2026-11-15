@@ -94,6 +94,13 @@ internal sealed class SurfaceRefreshHost
     /// <summary>最近一次成功合成时刻（0 = 从未成功）。</summary>
     private long _lastComposeMs;
 
+    /// <summary>
+    /// 本窗口连续成功合成帧数（重入迟滞的判据载体）：成功 +1，任何缺产出帧清零。
+    /// <para>回退过 legacy 之后，只有连续 <see cref="SurfacePresentModelMachine.ReentrySuccessStreak"/> 帧成功才重新接管，
+    /// 否则「卡顿 → 退回 → 下一帧成功 → 再接管 → 再卡顿」会产生可见的玻璃闪烁。</para>
+    /// </summary>
+    private int _composeSuccessStreak;
+
     /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
     private int _readyTimeoutReported;
 
@@ -394,6 +401,13 @@ internal sealed class SurfaceRefreshHost
             ["pointerKickCount"] = PointerKickCount,
             // 指针跳过账：publish 增长而 kick 不增长时，本数区分「命中 0 卡按设计跳过」与「踢拍丢了」。
             ["pointerSkipCount"] = PointerSkipCount,
+            // 四计数（C7）之三：板写入的帧数/格数/写后版本（唯一来源 = SurfaceFrameComposer 写入口）。
+            // boardVersion = null ⇒ 本进程从未成功写板（与「版本 0」是两个事实）。
+            ["boardWriteFrames"] = SurfaceFrameComposer.BoardWriteFrames,
+            ["boardWriteCells"] = SurfaceFrameComposer.BoardWriteCells,
+            ["boardVersion"] = SurfaceFrameComposer.BoardVersion,
+            // D8 运行期判据：legacy 页底分支命中数（composed 生效后应停止增长）。
+            ["legacyPageFieldHits"] = SurfacePaintSession.LegacyPageFieldHitCount,
             // 逐字段 claim-scope（与上方键同名同序）：只把声明力写清，不改变任何计数口径。
             ["claimScope"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -413,6 +427,10 @@ internal sealed class SurfaceRefreshHost
                 ["pointerPublishCount"] = "实跑",
                 ["pointerKickCount"] = "实跑",
                 ["pointerSkipCount"] = "实跑",
+                ["boardWriteFrames"] = "实跑",
+                ["boardWriteCells"] = "实跑",
+                ["boardVersion"] = "实跑",
+                ["legacyPageFieldHits"] = "实跑",
             },
         };
 
@@ -1046,10 +1064,26 @@ internal sealed class SurfaceRefreshHost
     {
         var now = Environment.TickCount64;
         var current = (SurfacePresentModel)Volatile.Read(ref _presentModel);
-        if (composed) _lastComposeMs = now;
+        if (composed)
+        {
+            _lastComposeMs = now;
+            _composeSuccessStreak++;
+        }
+        else
+        {
+            _composeSuccessStreak = 0;
+        }
+
+        // 重入迟滞：回退过 legacy 之后，单帧成功不足以重新交出绘制权（连续成功帧数达标才接管）。
+        var reentryPending = composed
+            && current == SurfacePresentModel.Legacy
+            && Volatile.Read(ref _presentModelFallbacks) > 0
+            && _composeSuccessStreak < SurfacePresentModelMachine.ReentrySuccessStreak;
 
         var evt = composed
-            ? SurfacePresentModelEvent.ComposeSucceeded
+            ? (reentryPending
+                ? SurfacePresentModelEvent.ComposeSucceededPendingReentry
+                : SurfacePresentModelEvent.ComposeSucceeded)
             : current == SurfacePresentModel.Composed
                 ? (now - _lastComposeMs >= SurfacePresentModelMachine.StallTimeoutMs
                     ? SurfacePresentModelEvent.Stalled

@@ -1603,6 +1603,20 @@
       "note": "HEAD 既有发射点、词表此前无键（未登记时按 WARN+原始 JSON 回退）。本批补模板，不改发射条件；placeholders 与调用点载荷 {scope, remaining, passes, entities} 双向相等。"
     },
     {
+      "domain": "布局分配记录未采用",
+      "batch": "2026-11-15 UI 渲染缺陷归因（P1 minWidth 进几何）",
+      "channel": "msgId",
+      "msgId": "Layout_Allocation_NotAdopted",
+      "owner": "Operation/FrontEndDriven（LayoutSystem）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[布局] 分配记录与当前父矩形不符（本趟不采用，按当前父矩形重算并套最小宽下界）— scope={scope}, count={count}, sample={sample}",
+      "placeholders": ["count", "sample", "scope"],
+      "triggers": ["Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs（RunPending；每 scope 60s 一条，验证批实测清零）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "新增：把「分配记录按旧父矩形算出、本趟父几何已变」从静默回退变为一条可复算事实（count + 前 5 个实体：allocParent vs basis）。占位符与载荷 {scope, count, sample} 双向相等。"
+    },
+    {
       "domain": "皮肤绑定断言通过",
       "batch": "2026-11-14 错误类判据收口（#13 模板漂移）",
       "channel": "msgId",

@@ -83,6 +83,9 @@ public readonly record struct SurfaceVolume
     /// </summary>
     public int FaceId { get; init; }
 
+    /// <summary>未赋卡号（0）：旁带等非像素路径的**显式缺省**，不是「第 0 张卡」。</summary>
+    public const int UnassignedFaceId = 0;
+
     /// <summary>通行策略（装配期写入，求值层只读）。</summary>
     public SurfaceVolumePolicy Policy { get; init; }
 

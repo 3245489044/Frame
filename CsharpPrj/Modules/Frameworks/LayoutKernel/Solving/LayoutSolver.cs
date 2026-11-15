@@ -86,6 +86,15 @@ public static class LayoutSolver
             boxTop = (int)(c.Top * parent.Height);
             boxWidth = (int)(c.Width * parent.Width);
             boxHeight = (int)(c.Height * parent.Height);
+
+            // 声明的 minWidth 是外框下界：没有可用分配记录时也必须成立，否则「比例是唯一真值」
+            // 会把按钮压到不足一个字符宽而逐字折行（D1–D4 的直接机制）。
+            // 上限取父内容宽：父装不下时不制造越界矩形，亏空由 Layout_MinWidth_Overflow/带宽账承载。
+            if (c.MinWidthDip > 0 && inputs.DeviceDpi > 0)
+            {
+                int minWidthPx = DipScale.ToPixels(c.MinWidthDip, inputs.DeviceDpi);
+                boxWidth = Math.Max(boxWidth, Math.Min(minWidthPx, parent.Width));
+            }
         }
 
         // 叶节点固有高度（固定高控件不服从分配高）：以固有高为外框高，并在声明盒内垂直居中。

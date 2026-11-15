@@ -3390,6 +3390,14 @@
         Form   = 'SingleSource'
         Note   = '材质目录单写入口：Set* 外部调用为 0、每装配根 1 次 Publish、SkinDecorator.Enabled 只由 HasPublishedSurfaces 决定'
     }
+    SurfaceChainSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = 'UI 表面链数=1：写板/端口/求值/Bind 单点，第二 α 出口=0，声明快照唯一，页底降级路只降不升（棘轮+正负对照）'
+    }
     SurfaceContractSingleSource = @{
         Domain = 'Ui'
         Args   = @{ Check = $true }

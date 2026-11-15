@@ -113,6 +113,12 @@ public sealed record SurfacePipelinePorts
     /// <para>载体只读它、不产表；缺它时 <see cref="SurfaceEvalDepthTier.Composite"/> 档不可装配。</para>
     /// </summary>
     public ISurfaceEvalFrameSource? FrameSource { get; init; }
+
+    /// <summary>
+    /// UI 板字段写入口（可空 = 未装配板写入；装配后每帧恰一次批量写）。
+    /// <para>与体积表同源：卡片来自同一帧的同一批卡；板承载介质身份与版本追溯。</para>
+    /// </summary>
+    public ISurfaceFieldPort? Field { get; init; }
 }
 
 /// <summary>
@@ -195,7 +201,8 @@ public static class SurfaceCompositionRoot
         SurfacePipelineMode mode,
         ISurfaceVolumeFieldPort field,
         float depthQuantumDip,
-        ISurfaceVolumeCompositor? compositor = null)
+        ISurfaceVolumeCompositor? compositor = null,
+        ISurfaceFieldPort? fieldWriter = null)
     {
         ArgumentNullException.ThrowIfNull(field);
 
@@ -204,6 +211,7 @@ public static class SurfaceCompositionRoot
         {
             Compositor = compositor,
             FrameSource = source,
+            Field = fieldWriter,
         });
         return source;
     }

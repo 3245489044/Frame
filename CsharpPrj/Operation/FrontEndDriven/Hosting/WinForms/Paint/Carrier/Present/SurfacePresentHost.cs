@@ -117,6 +117,49 @@ internal static class SurfacePresentHost
     }
 
     /// <summary>
+    /// 取「本控件矩形在整窗合成图上的那一块」（**独立副本**，调用方负责 Dispose）。
+    /// <para>用途：自绘叶子（Button/CheckBox）的背景不再另烘一张卡面，而是直接贴整窗合成图的裁片 ——
+    /// 与其它卡/其它窗口走的是**同一次合成**（同一页场、同一光照、同一玻璃档），观感一致。</para>
+    /// <para>为什么不会双画文字：合成图由 <c>SurfaceCardFace.Face</c>（纯材质面）叠出，**不含文字**；
+    /// 文字始终由原生控件在背景之上自己绘制。这与「对控件做 WM_PRINT 捕获」是两件事。</para>
+    /// <para>未挂载 / 无合成图 / 客户区为 0 ⇒ false（调用方回落到自己的卡面，禁伪造）。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="bitmap">裁片（失败为 null）。</param>
+    /// <param name="generation">合成图代次（缓存键；失败为 -1）。</param>
+    internal static bool TryCropComposite(Control control, out Bitmap? bitmap, out long generation)
+    {
+        bitmap = null;
+        generation = -1;
+        if (control is null || control.IsDisposed || !control.IsHandleCreated) return false;
+        var form = control.FindForm();
+        if (form is null || !Hooks.TryGetValue(form, out var hook)) return false;
+        var composite = hook.Composite;
+        if (composite is null || composite.Width <= 0 || composite.Height <= 0) return false;
+
+        var origin = form.PointToClient(control.PointToScreen(Point.Empty));
+        var rect = Rectangle.Intersect(
+            new Rectangle(origin, control.ClientSize), new Rectangle(Point.Empty, composite.Size));
+        if (rect.Width <= 0 || rect.Height <= 0) return false;
+
+        try
+        {
+            var crop = new Bitmap(rect.Width, rect.Height);
+            using var graphics = Graphics.FromImage(crop);
+            graphics.DrawImage(composite, new Rectangle(0, 0, rect.Width, rect.Height), rect, GraphicsUnit.Pixel);
+            bitmap = crop;
+            generation = hook.CompositeGeneration;
+            return true;
+        }
+        catch
+        {
+            bitmap?.Dispose();
+            bitmap = null;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 跨窗口累计的空交付次数（**投影**：逐窗口账本 <see cref="PresentLedger.Empty"/> 求和，不是第二本账）。
     /// <para>逐窗口判据必须用 <see cref="FactsOf"/>：进程累计按窗口发布会把其它窗口的量算进本窗口
     /// （单窗口读数因此不可复算）。</para>

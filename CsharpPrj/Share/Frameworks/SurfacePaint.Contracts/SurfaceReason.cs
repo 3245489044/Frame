@@ -116,6 +116,11 @@ public enum SurfaceReason
     /// </summary>
     InheritedFaceUnderVolume,
 
+    /// <summary>
+    /// UI 板写帧失败（端口未装配 / 材质未声明板节点 / 写入抛异常）：本帧板值不能当作本帧事实。
+    /// <para>不阻断合成（像素仍由既有路径产出），但必须落降级账。</para>
+    /// </summary>
+    FieldWriteFailed,
     // ---- 事实层（玻璃/光/背景/阶段所有权） ----
 
     /// <summary>组合能力不支持任何玻璃层。</summary>
@@ -322,6 +327,7 @@ public static class SurfaceReasonCode
         SurfaceReason.LayeredBackdropException => "layered-backdrop-exception",
         SurfaceReason.VolumeFrameSourceMissing => "volume-frame-source-missing",
         SurfaceReason.InheritedFaceUnderVolume => "inherited-face-under-volume",
+        SurfaceReason.FieldWriteFailed => "field-write-failed",
         SurfaceReason.GlassUnsupported => "glass-unsupported",
         SurfaceReason.GlassUndeclared => "glass-undeclared",
         SurfaceReason.GlassLookUndeclared => "glass-look-undeclared",

@@ -18,6 +18,7 @@ using Share.SurfacePaint.Engine;
 using Share.SurfaceVolume;
 using Share.SurfaceVolume.Assembly;
 using Share.SurfaceVolume.Eval;
+using Share.SurfaceVolume.Model;
 using VolumeModel = Share.SurfaceVolume.Model.SurfaceVolume;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.FramePlan;
@@ -371,6 +372,112 @@ public sealed class SurfaceFrameComposer
         source.Publish(union.ToArray(), widthDip, heightDip, parameters, protectedRegions);
     }
 
+    /// <summary>
+    /// 单卡 → 一条板写入项（一项/卡，不是一项/层）：矩形取该卡全部体积的并集，近端取最小、厚度取最大。
+    /// <para>材质未声明板节点（<see cref="ResolvedMaterial.VoxelNode"/> 为空）⇒ 该卡不写板（显式跳过；
+    /// 节点缺失属声明面配置问题，由声明门负责，不在帧循环里猜默认节点）。</para>
+    /// </summary>
+    /// <param name="sink">本帧写入项（null = 端口未装配）。</param>
+    /// <param name="cardKey">卡键。</param>
+    /// <param name="material">已解析材质。</param>
+    /// <param name="collected">本卡体积（与并集同一次 Collect 的产物）。</param>
+    private static void AddFieldCard(
+        List<SurfaceFieldCard>? sink, SurfaceCardGeometry card, ResolvedMaterial material, in CollectedVolumes collected)
+    {
+        if (sink is null || material.VoxelNode.Length == 0) return;
+        var volumes = collected.Volumes;
+        if (volumes.Length == 0) return;
+
+        // 矩形直接取卡几何（与 SurfaceEngineVolumes.Collect 的输入同源），
+        // 不再从体积 min/max 重算一遍（同一事实两处推导 = 重复逻辑，R6）。
+        var bounds = card.BoundsDip;
+        if (!(bounds.Width > 0f) || !(bounds.Height > 0f)) return;
+
+        var nearDepth = float.MaxValue;
+        var thickness = 0f;
+        var faceId = 0;
+        for (var i = 0; i < volumes.Length; i++)
+        {
+            var volume = volumes[i];
+            if (volume.NearDepthDip < nearDepth) nearDepth = volume.NearDepthDip;
+            if (volume.ThicknessDip > thickness) thickness = volume.ThicknessDip;
+            faceId = volume.FaceId;
+        }
+
+        if (nearDepth == float.MaxValue) return;
+        sink.Add(new SurfaceFieldCard(
+            card.Key, material.VoxelNode,
+            bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, nearDepth, thickness, faceId));
+    }
+
+    private static long _boardWriteFrames;
+    private static long _boardWriteCells;
+    private static long _boardLastBoardVersion = -1;
+
+    /// <summary>成功写板的帧数（累计；健康快照 <c>boardWriteFrames</c> 的唯一来源）。</summary>
+    public static long BoardWriteFrames => System.Threading.Interlocked.Read(ref _boardWriteFrames);
+
+    /// <summary>累计写入的板格数（健康快照 <c>boardWriteCells</c> 的唯一来源）。</summary>
+    public static long BoardWriteCells => System.Threading.Interlocked.Read(ref _boardWriteCells);
+
+    /// <summary>最近一次成功写板后的板版本；<c>null</c> = 本进程从未成功写板（不与 0 混同）。</summary>
+    public static long? BoardVersion
+    {
+        get
+        {
+            var version = System.Threading.Interlocked.Read(ref _boardLastBoardVersion);
+            return version < 0 ? null : version;
+        }
+    }
+
+    /// <summary>
+    /// 卡 → 已解析材质（逐面结论的**唯一读取面**）。
+    /// <para>合成循环 / 合成门键 / 指针命中三处输入集合完全相同（同一 <c>gather</c> + 同一 <c>entry</c>），
+    /// 故三处共用本表达式；若将来某处改用别的输入面，必须先登记 cross-ref，禁在本处加分支。</para>
+    /// </summary>
+    private static ResolvedMaterial? MaterialOf(SurfaceGatherFrame gather, SurfaceDecorEntry entry)
+        => gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
+
+    /// <summary>
+    /// 本帧板写入的唯一调用点：按近端深度定层序后**整批**交端口；失败 ⇒ 落 <see cref="SurfaceReason.FieldWriteFailed"/>。
+    /// <para>不阻断合成：像素仍由既有链产出；但「本帧板值不是本帧事实」必须可见。</para>
+    /// </summary>
+    /// <param name="cards">本帧写入项（null/空 ⇒ 无事可做）。</param>
+    /// <param name="degradations">本帧降级清单（只追加）。</param>
+    private static void WriteFieldCards(List<SurfaceFieldCard>? cards, List<SurfaceDegradation> degradations)
+    {
+        if (cards is null || cards.Count == 0) return;
+        if (SurfaceCompositionRoot.Ports.Field is not { } port) return;
+
+        // 近端（z 小）在前：板沿 +z 采样时先命中前面的卡；同深度按 FaceId 稳定。
+        cards.Sort(static (left, right) =>
+        {
+            var byDepth = left.NearDepthDip.CompareTo(right.NearDepthDip);
+            return byDepth != 0 ? byDepth : left.FaceId.CompareTo(right.FaceId);
+        });
+
+        if (port.TryWriteFrame(cards.ToArray()))
+        {
+            // 四计数之三（boardWrites / boardVersion）：只由唯一写入口的统计推进；
+            // 端口未实现统计接口 ⇒ 这三项保持「未发布」（不补 0，见 NoSilentOutlet）。
+            if (port is ISurfaceFieldStatsSource source)
+            {
+                var stats = source.LastWrite;
+                System.Threading.Interlocked.Increment(ref _boardWriteFrames);
+                System.Threading.Interlocked.Add(ref _boardWriteCells, stats.Cells);
+                System.Threading.Interlocked.Exchange(ref _boardLastBoardVersion, stats.BoardVersion);
+            }
+
+            return;
+        }
+
+        degradations.Add(SurfaceDegradation.Create(
+            SurfaceReason.FieldWriteFailed, SurfaceDegradationStage.Compose,
+            SurfaceDegradationScope.Frame,
+            // CardKey 的消费点（归因）：失败必须能指认是哪张卡起的头，禁只报条数。
+            detail: "field-write-failed:cards=" + cards.Count + ":first=" + cards[0].CardKey));
+    }
+
     /// <summary>组合一帧（可在后台线程执行；不触碰 Control）。</summary>
     /// <param name="input">窗口级输入（由 UI 线程采集）。</param>
     /// <param name="gather">本轮聚拢事实。</param>
@@ -575,6 +682,8 @@ public sealed class SurfaceFrameComposer
         // 整窗体积并集（FaceId = 本帧可产体积卡的稠密下标：同代唯一、与卡一一对应）。
         var volumeUnion = SurfaceCompositionRoot.Mode.ProduceVolumes ? new List<VolumeModel>() : null;
         var volumeFaceId = 0;
+        // 本帧板写入项（与体积并集同源：同一批卡、同一次 Collect；端口未装配 ⇒ 不收集）。
+        var fieldCards = SurfaceCompositionRoot.Ports.Field is null ? null : new List<SurfaceFieldCard>();
         // 受保护区域（继承卡矩形）：继承卡不产体积，D≥2 覆写会把它的已烘面抹掉——必须随代次发布给求值端。
         var volumeProtected = SurfaceCompositionRoot.Mode.ProduceVolumes
             ? new List<SurfaceVolumeProtectedRegion>()
@@ -631,7 +740,7 @@ public sealed class SurfaceFrameComposer
                     // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
                     var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
                     // 逐面结论唯一读取面（不再 FindMaterial 后自判）：材质来自聚拢点，档位/降级同源。
-                    var material = gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
+                    var material = MaterialOf(gather, entry);
 
                     // 渲染前裁「下层已叠入」的区域作本卡 backdrop；任何失败 ⇒ 退回窗口级背景（现状行为）。
                     var lease = CropLayered(composite, card, material, input, degradations, out var cropDegraded);
@@ -697,8 +806,9 @@ public sealed class SurfaceFrameComposer
                     // FaceId 由本处按卡赋稠密号；旁带不承载该字段（旁带内用 ItemIndex），两边不是同一个号。
                     if (volumeUnion is not null)
                     {
-                        volumeUnion.AddRange(
-                            SurfaceEngineVolumes.Collect(request, material, volumeFaceId++).Volumes);
+                        var collected = SurfaceEngineVolumes.Collect(request, material, volumeFaceId++);
+                        volumeUnion.AddRange(collected.Volumes);
+                        AddFieldCard(fieldCards, card, material, collected);
                     }
                     // 本卡**实际**采样的 backdrop（引擎用请求里的，CPU 回退可能换成窗口背景）。
                     var usedBackdrop = request.Backdrop;
@@ -929,6 +1039,8 @@ public sealed class SurfaceFrameComposer
         }
 
         // 整窗体积并集 → 建表并发布（唯一发布点；表内 VolumeId = 全序下标）。
+        // 板写入与表发布同源同拍：先写板（本帧事实），再发布表（求值侧读同一帧）。
+        WriteFieldCards(fieldCards, degradations);
         PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
 
         // 本拍「谁产的像素」的唯一事实：分母 = 真正产面的卡（继承卡不产面）。
@@ -1322,7 +1434,7 @@ public sealed class SurfaceFrameComposer
                 }
 
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                var material = gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
+                var material = MaterialOf(gather, entry);
                 cards.Text(FaceFingerprint(
                     card, entry, cardLight, material,
                     pointerTouched: false,
@@ -1427,7 +1539,7 @@ public sealed class SurfaceFrameComposer
             var card = cards[i];
             var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
             if (entry.Inherits) continue; // 继承卡不产面，指针不改它的像素
-            var material = gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
+            var material = MaterialOf(gather, entry);
             if (!PointerTouchesCard(card, material, gather, input.Viewport)) continue;
             hit ??= new StringBuilder();
             if (hit.Length > 0) hit.Append(',');

@@ -52,6 +52,15 @@ public sealed class SurfacePaintSession : IDisposable
     /// <summary>本会话累计「面比期望**小**」拒贴次数（= 控件放大后旧面太窄，右/下会露底色）。</summary>
     public long StaleFaceSmallerCount { get; private set; }
 
+    private static long _legacyPageFieldHits;
+
+    /// <summary>
+    /// legacy 页底分支（`ComposedPresent=false` 时按控件切片重贴页场）的命中次数。
+    /// <para>这是 D8 的**运行期**判据载体：composed 生效后该值必须停止增长（只降不升）。
+    /// 静态删掉该分支会连降级路一起删（composed 失败时黑屏），故分歧只在运行时判。</para>
+    /// </summary>
+    public static long LegacyPageFieldHitCount => System.Threading.Interlocked.Read(ref _legacyPageFieldHits);
+
     /// <summary>构造会话。</summary>
     /// <param name="hostId">宿主标识（与快照卡片键同源）。</param>
     /// <param name="host">宿主端口。</param>
@@ -154,6 +163,8 @@ public sealed class SurfacePaintSession : IDisposable
                 && source.X >= 0 && source.Y >= 0
                 && source.Right <= pageField.Width && source.Bottom <= pageField.Height)
             {
+                // 运行期计数（D8）：该分支是否还在被走到，只能在这里记，不能用静态命中判断。
+                System.Threading.Interlocked.Increment(ref _legacyPageFieldHits);
                 graphics.DrawImage(pageField, bounds, source, GraphicsUnit.Pixel);
             }
         }

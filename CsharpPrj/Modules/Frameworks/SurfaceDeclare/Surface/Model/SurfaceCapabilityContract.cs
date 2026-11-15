@@ -294,6 +294,10 @@ public sealed class SurfaceCapabilityContract
         new LeafSlotDeclaration(SurfaceSlotNames.RowHover, LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
         new LeafSlotDeclaration(SurfaceSlotNames.ControlFace, LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
         new LeafSlotDeclaration(SurfaceSlotNames.ControlSurface, LeafBackdropRule.GlassLeaf, "leaf-owner-draw-glass-face"),
+        // 角色槽（role_nested_slot / role_leaf_slot 的落点）：各档 materials 已按角色映射，词表必须认得，
+        // 否则 contract-slot-vocabulary-drift 恒红。二者结构上无承接位：继承祖先/属性面，不自建 backdrop。
+        new LeafSlotDeclaration(SurfaceSlotNames.NestedSurface, LeafBackdropRule.NoBackdropArea, "leaf-nested-inherits-ancestor-face"),
+        new LeafSlotDeclaration(SurfaceSlotNames.LeafSurface, LeafBackdropRule.NoBackdropArea, "leaf-property-face-inherits-ancestor"),
     };
 
     /// <summary>

@@ -157,6 +157,11 @@
       "level": "Warn",
       "category": "FrontEndDriven.Layout"
     },
+    "Layout_Allocation_NotAdopted": {
+      "template": "[布局] 分配记录与当前父矩形不符（本趟不采用，按当前父矩形重算并套最小宽下界）— scope={scope}, count={count}, sample={sample}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Layout"
+    },
     "Layout_Band_Overflow": {
       "template": "[布局] 行带溢出（带级汇总，成员明细内附） — parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, memberCount={memberCount}, members={members}",
       "level": "Warn",

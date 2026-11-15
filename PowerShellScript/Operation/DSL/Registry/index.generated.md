@@ -1,4 +1,4 @@
-﻿# 门禁索引（生成产物，禁手改）
+# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
@@ -156,11 +156,12 @@
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
-## Build（5 件）
+## Build（6 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `BakeFramework` | full | 0 | — | — | `Projects\BuildFramework\Bake\Check-BakeFramework.ps1` |
+| `BakeRefsCoverage` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BakeRefsCoverage.ps1` |
 | `BinaryContract` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BinaryContract.ps1` |
 | `BuildFrameworkModules` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildFrameworkModules.ps1` |
 | `BuildTargetMap` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildTargetMap.ps1` |
@@ -376,7 +377,7 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（32 件）
+## Process（33 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -405,6 +406,7 @@
 | `RenderNoStringConcat` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-RenderNoStringConcat.ps1` |
 | `RunConvergence` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-RunConvergence.ps1` |
 | `SpecExempt` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-SpecExempt.ps1` |
+| `SurfaceRenderBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-SurfaceRenderBoundary.ps1` |
 | `TestDoubleParity` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-TestDoubleParity.ps1` |
 | `TextKernelPurity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-TextKernelPurity.ps1` |
 | `UiSingleEntry` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-UiSingleEntry.ps1` |
@@ -437,18 +439,24 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（17 件）
+## Ui（23 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
+| `FrameCarrierLeak` | fast | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FrameCarrierLeak.ps1` |
+| `FramePlanCompleteness` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FramePlanCompleteness.ps1` |
 | `SurfaceCacheLedger` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceCacheLedger.gate.psd1` |
 | `SurfaceCardFaceSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceCardFaceSingle.ps1` |
 | `SurfaceCarrierNeutral` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceCarrierNeutral.gate.psd1` |
+| `SurfaceChainSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceChainSingle.ps1` |
+| `SurfaceContractSingleSource` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceContractSingleSource.ps1` |
 | `SurfaceDeclarationParity` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceDeclarationParity.ps1` |
 | `SurfaceFrameBudget` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceFrameBudget.gate.psd1` |
+| `SurfaceFrameLedger` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceFrameLedger.ps1` |
 | `SurfaceFrameSingleProducer` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceFrameSingleProducer.ps1` |
 | `SurfaceLightSingleSample` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceLightSingleSample.gate.psd1` |
 | `SurfaceLogTemplates` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceLogTemplates.ps1` |
+| `SurfaceMaterialGeneric` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceMaterialGeneric.ps1` |
 | `SurfaceMaterialPublish` | full | 0 | Presentation | SingleSource | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceMaterialPublish.ps1` |
 | `SurfaceNoPerControlTimer` | full | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1` |
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |

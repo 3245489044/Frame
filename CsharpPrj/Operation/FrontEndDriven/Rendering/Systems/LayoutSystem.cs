@@ -71,6 +71,12 @@ public class LayoutSystem
     private long _lastDeferredEpoch = -1;
     private string? _lastDeferredScope;
 
+    /// <summary>本趟「分配记录与当前父矩形不符」的聚合计数（每次 RunPending 归零）。</summary>
+    private int _allocationNotAdopted;
+
+    /// <summary>同上取样（前 5 个实体，用于一条日志内复算）。</summary>
+    private readonly List<string> _allocationNotAdoptedSample = new(5);
+
     /// <summary>待上报的收敛工作集 + 产生它的重算代次（代次用于与投影完成度对齐）。</summary>
     private readonly record struct PendingReport(IReadOnlyList<Entity>? Entities, long Epoch);
 
@@ -245,6 +251,9 @@ public class LayoutSystem
         var basisBlocked = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
 
+        _allocationNotAdopted = 0;
+        _allocationNotAdoptedSample.Clear();
+
         // 本次结算的逐类型耗时样本：发射窗口（每个 scope 前两次结算）在采样前判定——
         // 窗口外返回 null ⇒ 回调内不取时间戳、不写类型字典（旧实现窗口外照常计时后整份丢弃）。
         var computeTiming = BeginComputeTiming(scope);
@@ -305,6 +314,23 @@ public class LayoutSystem
 
         // 分割面板内容最小宽校验：几何已在本趟收敛，按真几何 + 子树声明最小宽给出结论（组件 + 数值）。
         ValidateSplitterContentFit(scope, reportSet);
+
+        // 分配未采用是本趟的显式事实（不是静默回退）：一条日志可复算「谁、旧父矩形 vs 本趟基准」。
+        if (_allocationNotAdopted > 0)
+        {
+            if (LogEmissionGate.ShouldEmit($"fde:Layout_Allocation_NotAdopted|{scope}", 60000))
+            {
+                FrontEndDrivenLog.Log("Layout_Allocation_NotAdopted", new
+                {
+                    scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
+                    count = _allocationNotAdopted,
+                    sample = string.Join(" | ", _allocationNotAdoptedSample),
+                });
+            }
+
+            _allocationNotAdopted = 0;
+            _allocationNotAdoptedSample.Clear();
+        }
 
         if (!outcome.Converged)
         {
@@ -448,6 +474,22 @@ public class LayoutSystem
             inputs = inputs with { DeviceDpi = dpi };
         }
 
+        // 比例分支的 minWidth 下界同样要真 DPI 折算：DPI 未知时保持 0（内核不折算），
+        // 由带句柄的下一趟补齐；不得用 96 兜底冒充真实设备 DPI（契约③同口径）。
+        if (!inputs.Constraints.IsFixedPixels && inputs.Constraints.MinWidthDip > 0 && inputs.DeviceDpi <= 0)
+        {
+            int proportionalDpi = _basis.ResolveDeviceDpi(entity);
+            if (proportionalDpi <= 0
+                && _entityManager.TryGetComponent<ParentEntityComponent>(entity, out var dpiParent)
+                && dpiParent.ParentEntity.IsValid)
+            {
+                proportionalDpi = _basis.ResolveDeviceDpi(dpiParent.ParentEntity);
+            }
+
+            if (proportionalDpi > 0)
+                inputs = inputs with { DeviceDpi = proportionalDpi };
+        }
+
         // 分割面板不入内核单节点分支：方向/栏宽物理真源在 SplitterLayoutSolver（只读宿主）。
         if (IsSplitterPanelEntity(entity))
         {
@@ -465,6 +507,16 @@ public class LayoutSystem
 
         // 单节点矩形结算（比例 / 固定像素 / dock=Fill）：公式与分支顺序的唯一实现在内核 LayoutSolver。
         bool hasAllocation = _entityManager.TryGetComponent<LayoutAllocationComponent>(entity, out var allocation);
+
+        // 分配记录按「上一趟父矩形」算：本趟父几何已变 ⇒ 不得采用（否则以旧几何盖章），
+        // 也不得静默退回纯比例。丢弃本趟记录 → 内核对当前父矩形重算，并在比例分支套 minWidth 下界；
+        // 同趟 reconcile 已按当前父矩形重建分配，成员回流入 pending 后恢复「比例 + 最小像素」双约束。
+        if (hasAllocation && (allocation.ParentWidth != parentWidth || allocation.ParentHeight != parentHeight))
+        {
+            RecordAllocationNotAdopted(entity, allocation, parentWidth, parentHeight);
+            hasAllocation = false;
+        }
+
         var solved = LayoutSolver.Solve(
             inputs,
             hasAllocation,
@@ -505,6 +557,19 @@ public class LayoutSystem
         MarkLayoutApplied(entity);
 
         return true;
+    }
+
+    /// <summary>记「分配记录未被采用」的聚合事实（一条日志五个样本，禁逐实体刷屏）。</summary>
+    private void RecordAllocationNotAdopted(
+        Entity entity, in LayoutAllocationComponent allocation, int parentWidth, int parentHeight)
+    {
+        _allocationNotAdopted++;
+        if (_allocationNotAdoptedSample.Count >= 5)
+            return;
+
+        _allocationNotAdoptedSample.Add(
+            $"{ControlNameOf(entity)}(allocParent={allocation.ParentWidth}x{allocation.ParentHeight}," +
+            $"basis={parentWidth}x{parentHeight},allocWidth={allocation.Width},effective={allocation.Effective})");
     }
 
     private static LayoutAllocation ToKernelAllocation(in LayoutAllocationComponent allocation)
@@ -644,13 +709,50 @@ public class LayoutSystem
     private void ReconcileSiblingGroup(
         Entity parent, List<Entity> siblings, bool parentSettled, long epoch, HashSet<Entity> pending)
     {
-        bool anyMin = false;
-        foreach (var sibling in siblings)
+        // 父几何读数与定位同源（LayoutBasisReader 单一父矩形：父 ComputedLayout 优先，ContainerSize 兜底），
+        // 不再在分配侧维护第二套「父 ComputedLayout − inset」口径——两套口径正是同面板多套父宽的来源。
+        int parentWidth;
+        int parentHeight;
+        if (!_basis.TryGetParentContainerSize(siblings[0], out _, out _, out parentWidth, out parentHeight)
+            || parentWidth <= 0 || parentHeight <= 0)
         {
-            if (_entityManager.GetComponent<ProportionalLayoutComponent>(sibling).MinWidthDip > 0)
+            return;
+        }
+
+        int dpi = 0;
+        foreach (var sibling in siblings)
+            dpi = Math.Max(dpi, _basis.ResolveDeviceDpi(sibling));
+
+        if (dpi <= 0 && _entityManager.TryGetComponent<ParentEntityComponent>(siblings[0], out var parentComp))
+            dpi = _basis.ResolveDeviceDpi(parentComp.ParentEntity);
+
+        if (dpi <= 0)
+            dpi = ProportionalLayoutPolicy.ReferenceDpi;
+
+        // 最小宽下界 = 声明值；未声明时按字形墨迹求得的文本下界。
+        // 进入行带分配的判据：任一成员声明了 minWidth（沿用旧语义），
+        // 或任一成员的「文本下界 > 名义比例宽」（该成员必然逐字折行——D1–D5 的触发条件）。
+        var minWidths = new int[siblings.Count];
+        bool anyMin = false;
+        for (int i = 0; i < siblings.Count; i++)
+        {
+            var prop = _entityManager.GetComponent<ProportionalLayoutComponent>(siblings[i]);
+            int minDip = prop.MinWidthDip;
+            bool declared = minDip > 0;
+            if (!declared)
+                minDip = LayoutTextMinWidth.ResolveDip(_basis.TryGetControl(siblings[i]), dpi);
+
+            minWidths[i] = minDip;
+
+            if (declared)
             {
                 anyMin = true;
-                break;
+            }
+            else if (minDip > 0
+                     && ProportionalLayoutPolicy.ScaleDip(minDip, dpi)
+                        > ProportionalLayoutPolicy.Nominal(prop.Width, parentWidth))
+            {
+                anyMin = true;
             }
         }
 
@@ -667,16 +769,7 @@ public class LayoutSystem
             return;
         }
 
-        // 父几何读数与定位同源（LayoutBasisReader 单一父矩形：父 ComputedLayout 优先，ContainerSize 兜底），
-        // 不再在分配侧维护第二套「父 ComputedLayout − inset」口径——两套口径正是同面板多套父宽的来源。
-        int parentWidth;
-        int parentHeight;
         var parentGeometryCurrent = false;
-        if (!_basis.TryGetParentContainerSize(siblings[0], out _, out _, out parentWidth, out parentHeight)
-            || parentWidth <= 0 || parentHeight <= 0)
-        {
-            return;
-        }
 
         // 代次相等 ⇒ 父几何是本趟 RunPending 的产物；否则是上一轮旧宽（溢出判定只认本趟产物）。
         if (_entityManager.TryGetComponent<ComputedLayoutComponent>(parent, out var parentLayout)
@@ -687,19 +780,10 @@ public class LayoutSystem
 
         LastBandParentWidth = parentWidth;
 
-        int dpi = 0;
-        foreach (var sibling in siblings)
-            dpi = Math.Max(dpi, _basis.ResolveDeviceDpi(sibling));
-
-        if (dpi <= 0 && _entityManager.TryGetComponent<ParentEntityComponent>(siblings[0], out var parentComp))
-            dpi = _basis.ResolveDeviceDpi(parentComp.ParentEntity);
-
-        if (dpi <= 0)
-            dpi = ProportionalLayoutPolicy.ReferenceDpi;
-
         var slots = new List<ProportionalLayoutPolicy.Slot>(siblings.Count);
-        foreach (var sibling in siblings)
+        for (int i = 0; i < siblings.Count; i++)
         {
+            var sibling = siblings[i];
             var prop = _entityManager.GetComponent<ProportionalLayoutComponent>(sibling);
             slots.Add(new ProportionalLayoutPolicy.Slot(
                 sibling,
@@ -707,7 +791,7 @@ public class LayoutSystem
                 prop.Top,
                 prop.Width,
                 prop.Height,
-                prop.MinWidthDip,
+                minWidths[i],
                 prop.MinHeightDip,
                 prop.ShrinkPriority,
                 ResolveGrowWeight(prop)));

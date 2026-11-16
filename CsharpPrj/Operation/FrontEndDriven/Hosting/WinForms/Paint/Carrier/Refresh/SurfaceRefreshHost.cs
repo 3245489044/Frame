@@ -721,9 +721,13 @@ internal sealed class SurfaceRefreshHost
         SurfaceLightPump.EnsureStarted(form);
         WinFormsPointerSource.Ensure(form);
 
-        // 四道闸的唯一写入点：进程首个宿主装配前落默认模式（全关、D=0）。
-        // 引擎侧组合根（GameEditor.Host）若已在更早处 Configure，则不覆盖（ConfigureIfUnset 只写一次）。
-        SurfaceCompositionRoot.ConfigureIfUnset();
+        // 四道闸的唯一写入点：模式由「声明 × 宿主事实」裁决（UiPipelineBootstrap）；
+        // 声明不可用 ⇒ 显式回退 Legacy（ConfigureIfUnset 只写一次，不覆盖更早的显式配置）。
+        if (!UiPipelineBootstrap.TryResolve(out var declaredMode, out _))
+        {
+            declaredMode = null;
+        }
+        SurfaceCompositionRoot.ConfigureIfUnset(declaredMode);
 
         // 组合根身份（启动期一次，不进像素路径）：引擎插件若已配置，必须与本侧读到的是同一份程序集实例。
         // 启动期不得因此中止：守卫不抛（见 SurfaceVolumeIdentityGuard），判定结果只落可见事实（进程内一次），

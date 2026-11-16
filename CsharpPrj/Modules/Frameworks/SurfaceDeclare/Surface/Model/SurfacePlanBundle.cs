@@ -74,9 +74,8 @@ public sealed record SurfacePlanBundle(
     /// <summary>引擎光 look 子集（声明值；空 ⇒ 引擎按覆盖区派生）。</summary>
     public SurfaceLightLook EngineLight { get; init; } = SurfaceLightLook.Empty;
 
-    /// <summary>角色 → 材质槽（声明 <c>role_*_slot</c>；未声明 ⇒ 内置约定）。</summary>
-    public IReadOnlyDictionary<string, string> RoleSlots { get; init; } =
-        new Dictionary<string, string>(StringComparer.Ordinal);
+    /// <summary>角色 → 材质槽（**单源**：声明 <c>role_*_slot</c> → 生成表 → 本字典；解析期可整体覆盖）。</summary>
+    public IReadOnlyDictionary<string, string> RoleSlots { get; init; } = SurfaceSlotsGenerated.RoleSlots;
 
     /// <summary>
     /// 逐面结论表（**唯一构建点 = <see cref="SurfaceFaceResolutionTable.Build"/>**；按槽读取）。
@@ -92,20 +91,15 @@ public sealed record SurfacePlanBundle(
     public SurfaceCapabilityContract Contract { get; init; } = SurfaceCapabilityContract.Empty;
 
     /// <summary>
-    /// 按角色取材质槽（未声明 ⇒ 内置约定；未知角色 ⇒ 原样返回）。
-    /// <para>内置约定必须覆盖**声明里真实出现的全部角色**：旧表漏了 <c>region</c>，于是区域容器的
-    /// 角色槽解析为空、<see cref="DescribeCard"/> 回落到控件族槽（<c>panel_surface</c>）——
-    /// 每个区域各得一张完整卡（渐变 + 1px 边 + 阴影 + 6px 谱环 + 再一次 backdrop 模糊），
-    /// 这就是嵌套套娃的直接来源；而专为消层叠声明的 <c>region_surface → panel_region_ref</c> 永不被派生。
-    /// 这里补上 <c>region</c>，使「区域只保留单层区域底色」在角色路径上真正生效。</para>
+    /// 按角色取材质槽（**唯一入口**：只读本产物的 <see cref="RoleSlots"/>；未登记 ⇒ 空串，缺表由门禁判红）。
+    /// <para>为什么删掉「矩阵兜底」：默认值已由生成表填充，兜底只是同一条链的第二个入口（DUP-3）；
+    /// 两处并存会让「同名角色落不同槽」重新可能。</para>
     /// </summary>
     /// <param name="role">角色（host/card/nested/leaf/region/stream…）。</param>
     public string RoleSlot(string? role)
     {
         if (string.IsNullOrWhiteSpace(role)) return string.Empty;
-        if (RoleSlots.TryGetValue(role!, out var slot) && slot.Length > 0) return slot;
-        // 内置约定已收口到矩阵（唯一角色→槽表）；未登记角色返回空串，缺表由门禁判红。
-        return SurfaceNodeMatrix.SlotOfRole(role);
+        return RoleSlots.TryGetValue(role!, out var slot) ? slot ?? string.Empty : string.Empty;
     }
 
     /// <summary>是否来自可用声明。</summary>

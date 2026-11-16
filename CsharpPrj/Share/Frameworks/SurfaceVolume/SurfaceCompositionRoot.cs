@@ -31,20 +31,8 @@ public sealed record SurfacePipelineMode
     /// <summary>全关（默认）：逐控件自绘、不产体积、不写旁带、D=0。与现状逐像素等价。</summary>
     public static readonly SurfacePipelineMode Legacy = new();
 
-    /// <summary>
-    /// 体积档（<see cref="SurfaceEvalDepthTier.Composite"/>）：产体积 + 写旁带 + composed 呈现，
-    /// 允许调用求值端口——D≤1 零写、只有 D≥2 才覆写。
-    /// <para><b>非 Legacy 档位的唯一构造入口</b>：调用点只引用本工厂，不得各自 <c>new</c>（否则档位来源分叉）。</para>
-    /// <para>不用 <see cref="SurfaceEvalDepthTier.BakedFaces"/>：那是校验档（遇 D≥2 只报事实、不覆写），
-    /// 开它看不到任何体积效果。</para>
-    /// </summary>
-    public static readonly SurfacePipelineMode Volumetric = new()
-    {
-        ProduceVolumes = true,
-        WriteSideband = true,
-        ComposedPresent = true,
-        ScreenEvalTier = SurfaceEvalDepthTier.Composite,
-    };
+    // 非 Legacy 档位**没有预设常量**（RED-2）：唯一构造入口 = Share.SurfacePaint 的 UiPipelineModeFactory.ToSurfaceMode
+    // （声明 × 宿主事实 ⇒ 四道闸）。此处若再加预设，就与工厂的翻译编码同一语义两遍。
 
     /// <summary>
     /// ①体积生产是否启用（False = 体积查询恒空，等价于声明层恒等元）。
@@ -221,10 +209,18 @@ public static class SurfaceCompositionRoot
     /// </summary>
     /// <returns>本次是否真的写入。</returns>
     public static bool ConfigureIfUnset()
+        => ConfigureIfUnset(SurfacePipelineMode.Legacy);
+
+    /// <summary>
+    /// 若尚未配置则写入指定模式（声明驱动的模式由调用方解析后经本方法落账；仍保持「只写一次」）。
+    /// </summary>
+    /// <param name="mode">声明 × 宿主事实裁决出的模式（null ⇒ 视为 Legacy）。</param>
+    /// <returns>本次是否真的写入。</returns>
+    public static bool ConfigureIfUnset(SurfacePipelineMode? mode)
     {
         if (IsConfigured) return false;
 
-        Configure(SurfacePipelineMode.Legacy);
+        Configure(mode ?? SurfacePipelineMode.Legacy);
         return true;
     }
 }

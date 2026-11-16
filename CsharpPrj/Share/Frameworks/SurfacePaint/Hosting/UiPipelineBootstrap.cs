@@ -1,0 +1,87 @@
+#nullable enable
+
+using System;
+using System.IO;
+using Share.SurfaceVolume;
+
+namespace Share.SurfacePaint.Hosting;
+
+/// <summary>
+/// 声明 → 四道闸模式的启动期解析（**唯一实现**；失败返回 false，由调用方走 Legacy 并可见化原因）。
+/// <para>为什么不读环境变量/注册表：模式只能来自「声明 × 宿主事实」；本类只负责找到唯一产物并翻译，
+/// 找不到就是找不到（<c>ui-declaration-not-found</c>），禁凭「可能支持」晋档。</para>
+/// </summary>
+public static class UiPipelineBootstrap
+{
+    /// <summary>产物相对仓库根的路径（与 UiDeclarationLoader 同源）。</summary>
+    public const string GeneratedRelativePath = @"Config\ui\dist\ui.generated.json";
+
+    /// <summary>
+    /// 尝试解析模式：从起点目录上溯寻找唯一产物 → 装载快照 → 构造计划 → 翻译四道闸模式。
+    /// </summary>
+    /// <param name="mode">解析出的模式（失败时 = <see cref="SurfacePipelineMode.Legacy"/>）。</param>
+    /// <param name="reason">失败/降级原因码（成功时为 <c>ok</c>）。</param>
+    /// <param name="startDirectory">上溯起点（缺省 = 程序集目录）。</param>
+    public static bool TryResolve(out SurfacePipelineMode mode, out string reason, string? startDirectory = null)
+        => TryResolve(out mode, out reason, UiHostFacts.Conservative, startDirectory);
+
+    /// <summary>
+    /// 尝试解析模式（宿主事实由调用方注入；<b>生产装配必须走本重载</b>）。
+    /// <para>为什么必须注入：宿主事实决定 <c>presentModel=auto</c> 的裁决结果；用保守常量当生产事实，
+    /// 会让「声明驱动」结构上恒真而实际永不合成（ERR-6）。声明显式 <c>composed</c> 时宿主事实不参与。</para>
+    /// </summary>
+    /// <param name="mode">解析出的模式（失败时 = <see cref="SurfacePipelineMode.Legacy"/>）。</param>
+    /// <param name="reason">失败/降级原因码（成功时为 <c>ok</c>）。</param>
+    /// <param name="host">宿主事实（由宿主装配处给出，禁在此自行推断）。</param>
+    /// <param name="startDirectory">上溯起点（缺省 = 程序集目录）。</param>
+    public static bool TryResolve(
+        out SurfacePipelineMode mode,
+        out string reason,
+        UiHostFacts host,
+        string? startDirectory = null)
+    {
+        mode = SurfacePipelineMode.Legacy;
+        var probe = startDirectory ?? AppContext.BaseDirectory;
+        if (string.IsNullOrWhiteSpace(probe))
+        {
+            reason = "ui-declaration-not-found";
+            return false;
+        }
+
+        var path = FindGenerated(probe);
+        if (path is null)
+        {
+            reason = "ui-declaration-not-found";
+            return false;
+        }
+
+        try
+        {
+            var snapshot = UiDeclarationLoader.Load(path);
+            var plan = UiRenderPlanFactory.Build(snapshot, host);
+            mode = UiPipelineModeFactory.ToSurfaceMode(plan);
+            reason = "ok";
+            return true;
+        }
+        catch (Exception error)
+        {
+            // 失败姿态 = 显式降级 + 可指认原因（异常类型 + 消息前缀），禁静默当成功。
+            reason = "ui-declaration-load-failed:" + error.GetType().Name;
+            mode = SurfacePipelineMode.Legacy;
+            return false;
+        }
+    }
+
+    private static string? FindGenerated(string startDirectory)
+    {
+        var directory = new DirectoryInfo(startDirectory);
+        for (var depth = 0; directory is not null && depth < 12; depth++)
+        {
+            var candidate = Path.Combine(directory.FullName, GeneratedRelativePath);
+            if (File.Exists(candidate)) return candidate;
+            directory = directory.Parent;
+        }
+
+        return null;
+    }
+}

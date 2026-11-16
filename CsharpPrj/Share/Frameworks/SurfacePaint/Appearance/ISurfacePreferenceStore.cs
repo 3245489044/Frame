@@ -30,11 +30,22 @@ public readonly record struct SurfaceQualityOverrides(
     /// <summary>用户选择的壁纸 id（null ⇒ 未设置，走 Profile 声明值；<c>off</c> ⇒ 显式关闭）。</summary>
     public string? WallpaperId { get; init; }
 
+    /// <summary>材质令牌 alpha 设计值（0..255；null ⇒ 跟随声明）。令牌 <c>face_fill</c>。</summary>
+    public int? FaceFillAlpha { get; init; }
+
+    /// <summary>材质令牌 alpha 设计值（0..255；null ⇒ 跟随声明）。令牌 <c>control_fill</c>。</summary>
+    public int? ControlFillAlpha { get; init; }
+
+    /// <summary>材质令牌 alpha 设计值（0..255；null ⇒ 跟随声明）。令牌 <c>card_fill</c>。</summary>
+    public int? CardFillAlpha { get; init; }
+
     /// <summary>无覆盖（全部走声明缺省）。</summary>
     public static readonly SurfaceQualityOverrides Empty = new(null, null, null, null, null, null, null);
 
     /// <summary>
     /// 参与解析的令牌形态（覆盖项的唯一投影）：两载体与缓存键都经选择源读到同一份。
+    /// <para>alpha 覆盖以 <c>&lt;token&gt;_alpha</c> 形式发布，由 <see cref="SurfaceResolver"/> 在令牌解析处
+    /// 换算成 <c>#AARRGGBB</c>（保留声明 RGB；缺声明令牌 ⇒ 跳过，不在无 RGB 的情况下造色）。</para>
     /// </summary>
     public IReadOnlyDictionary<string, string> ToTokenOverrides()
     {
@@ -45,6 +56,9 @@ public readonly record struct SurfaceQualityOverrides(
         if (EdgeWidth is { } edge)
             map["ambient_edge_width"] = edge.ToString("R", CultureInfo.InvariantCulture);
         if (WallpaperId is { } wallpaper) map["page_wallpaper"] = wallpaper;
+        if (FaceFillAlpha is { } faceFillAlpha) map["face_fill_alpha"] = faceFillAlpha.ToString(CultureInfo.InvariantCulture);
+        if (ControlFillAlpha is { } controlFillAlpha) map["control_fill_alpha"] = controlFillAlpha.ToString(CultureInfo.InvariantCulture);
+        if (CardFillAlpha is { } cardFillAlpha) map["card_fill_alpha"] = cardFillAlpha.ToString(CultureInfo.InvariantCulture);
         return map;
     }
 }

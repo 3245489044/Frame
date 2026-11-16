@@ -3406,6 +3406,14 @@
         Form   = 'SingleSource'
         Note   = 'UI 表面链数=1：写板/端口/求值/Bind 单点，第二 α 出口=0，声明快照唯一，页底降级路只降不升（棘轮+正负对照）'
     }
+    UiBundleSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = 'UI 声明单源（14 号方案 M0/M1）：唯一入口 @bundle=1（ui.entry.ushar）+ include 非 optional 缺件=0 + includes≥8 正对照 + 产物 ui.generated.json/ui.baseline.json 逐字节=复算 + 基线指纹=产物指纹 + ui.generated.json 读点≤1'
+    }
     SurfaceContractSingleSource = @{
         Domain = 'Ui'
         Args   = @{ Check = $true }

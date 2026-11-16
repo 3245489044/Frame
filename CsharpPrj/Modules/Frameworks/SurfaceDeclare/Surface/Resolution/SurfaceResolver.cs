@@ -169,6 +169,7 @@ public static class SurfaceResolver
         if (overrides is not null)
         {
             foreach (var pair in overrides) values[pair.Key] = pair.Value;
+            SurfaceTokenAlphaOverrides.Apply(values, overrides);
         }
 
         var issues = new List<SurfaceIssue>();
@@ -410,16 +411,15 @@ public static class SurfaceResolver
     /// </summary>
     private static IEnumerable<string> DerivedSlots(SurfaceContainerSpec container)
     {
-        if (container.IsStream) return new[] { "stream_surface" };
-        return container.Slot switch
-        {
-            "aside" => new[] { "sidebar_surface" },
-            "composer" => new[] { "composer_surface" },
-            "overlay" => new[] { "overlay_surface" },
-            "content" => new[] { "region_surface" },
-            _ => Array.Empty<string>(),
-        };
+        // 单源（M2 尾片）：容器槽 → 材质槽来自声明（生成表 ContainerSlots）；本方法不再持第二张表。
+        var key = container.IsStream ? ContainerSlotStreamKey : (container.Slot ?? string.Empty);
+        return SurfaceSlotsGenerated.ContainerSlots.TryGetValue(key, out var slot) && !string.IsNullOrWhiteSpace(slot)
+            ? new[] { slot }
+            : Array.Empty<string>();
     }
+
+    /// <summary>流式容器的派生槽键（与声明 <c>@containerSlot slot=@stream</c> 同源）。</summary>
+    private const string ContainerSlotStreamKey = "@stream";
 
     /// <summary>
     /// 解析一个槽的材质：**委托通用内核**（层 × 能力 × 通道 × 值域 × fallback）。

@@ -35,6 +35,18 @@ internal static class SurfaceQualitySettings
     /// <summary>壁纸选择（id / auto / off；未设置 ⇒ 走 Profile 声明值）。</summary>
     internal const string KeyWallpaper = "wallpaper";
 
+    /// <summary>
+    /// 材质令牌 alpha 覆盖（设计值；<c>follow</c>/未设置 ⇒ 用声明令牌的原值）。
+    /// <para>载体 = GraphicsSettings.json 的「④ 表面材质设计值」组；值域 0..255。</para>
+    /// </summary>
+    internal const string KeyAlphaFaceFill = "alpha_face_fill";
+
+    /// <summary>按钮底令牌 <c>control_fill</c> 的 alpha 覆盖。</summary>
+    internal const string KeyAlphaControlFill = "alpha_control_fill";
+
+    /// <summary>卡面令牌 <c>card_fill</c> 的 alpha 覆盖。</summary>
+    internal const string KeyAlphaCardFill = "alpha_card_fill";
+
     /// <summary>已持久化的覆盖项（null = 未设置，走声明缺省）。档位不在此列：它是切档请求，不是装配覆盖。</summary>
     internal sealed record Values(
         bool? EngineEnabled,
@@ -44,9 +56,12 @@ internal static class SurfaceQualitySettings
         float? RadialAlpha,
         float? EdgeWidth,
         bool? PointerEnabled,
-        string? WallpaperId)
+        string? WallpaperId,
+        int? FaceFillAlpha = null,
+        int? ControlFillAlpha = null,
+        int? CardFillAlpha = null)
     {
-        internal static readonly Values Empty = new(null, null, null, null, null, null, null, null);
+        internal static readonly Values Empty = new(null, null, null, null, null, null, null, null, null, null, null);
     }
 
     /// <summary>
@@ -153,32 +168,14 @@ internal static class SurfaceQualitySettings
             RadialAlpha: ParseFloat(Get(KeyRadial)),
             EdgeWidth: ParseFloat(Get(KeyEdge)),
             PointerEnabled: ParseBool(Get(KeyPointer)),
-            WallpaperId: Get(KeyWallpaper));
+            WallpaperId: Get(KeyWallpaper),
+            FaceFillAlpha: ParseAlpha255(Get(KeyAlphaFaceFill)),
+            ControlFillAlpha: ParseAlpha255(Get(KeyAlphaControlFill)),
+            CardFillAlpha: ParseAlpha255(Get(KeyAlphaCardFill)));
     }
 
-    /// <summary>按覆盖项改写令牌表（只覆盖已设置的项；其余保持声明值）。</summary>
-    internal static Dictionary<string, string> MergeTokens(
-        IReadOnlyDictionary<string, string> declared, Values values)
-        => Share.SurfacePaint.Materials.SurfaceAmbientTokenMerge.Merge(
-            declared,
-            new Share.SurfacePaint.Materials.SurfaceAmbientOverride(
-                values.AmbientEnabled, values.RadialAlpha, values.EdgeWidth));
-
-    /// <summary>
-    /// 覆盖项的令牌形态（**唯一**发布给选择源的形态）：两载体与缓存键都经
-    /// <c>SurfaceSelectionProvider.Overrides</c> 读到同一份参与解析的覆盖。
-    /// </summary>
-    internal static IReadOnlyDictionary<string, string> OverridesOf(Values values)
-    {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (values.AmbientEnabled is { } ambient) map["ambient_enabled"] = ambient ? "1" : "0";
-        if (values.RadialAlpha is { } radial)
-            map["ambient_radial_alpha"] = radial.ToString("R", CultureInfo.InvariantCulture);
-        if (values.EdgeWidth is { } edge)
-            map["ambient_edge_width"] = edge.ToString("R", CultureInfo.InvariantCulture);
-        if (values.WallpaperId is { } wallpaper) map["page_wallpaper"] = wallpaper;
-        return map;
-    }
+    // 令牌合并的唯一实现 = Share.SurfacePaint.Materials.SurfaceAmbientTokenMerge（此处不再保留第二份；
+    // 设计值 alpha 的唯一换算 = SurfaceTokenAlphaOverrides，在 SurfaceResolver 令牌解析处应用）。
 
     /// <summary>读取用户壁纸选择（原样 Trim；未记录 ⇒ null；<c>off</c> 表示显式关闭）。</summary>
     internal static string? ReadWallpaper()
@@ -204,6 +201,12 @@ internal static class SurfaceQualitySettings
 
     private static float? ParseFloat(string? text)
         => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && float.IsFinite(value)
+            ? value
+            : null;
+
+    /// <summary>alpha 设计值解析（0..255；<c>follow</c>/越界/非数字 ⇒ null = 跟随声明）。</summary>
+    private static int? ParseAlpha255(string? text)
+        => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value is >= 0 and <= 255
             ? value
             : null;
 

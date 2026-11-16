@@ -44,7 +44,10 @@ internal sealed class WinFormsSurfacePreferenceStore : ISurfacePreferenceStore
             values.EdgeWidth,
             values.PointerEnabled)
         {
-            WallpaperId = values.WallpaperId
+            WallpaperId = values.WallpaperId,
+            FaceFillAlpha = values.FaceFillAlpha,
+            ControlFillAlpha = values.ControlFillAlpha,
+            CardFillAlpha = values.CardFillAlpha
         };
     }
 

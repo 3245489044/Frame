@@ -85,7 +85,6 @@ public static class SurfaceNodeMatrix
 
     private static readonly Dictionary<string, SurfaceNodeDecision> ByKey = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, SurfaceNodeDecision> BySlot = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, string> RoleSlots = new(StringComparer.Ordinal);
 
     /// <summary>不产面的角色（结构宿主 / 嵌套 / 叶子 / 流式）：像素由父面或页场承接。</summary>
     private static readonly HashSet<string> NonPaintingRoles = new(StringComparer.Ordinal)
@@ -98,46 +97,30 @@ public static class SurfaceNodeMatrix
 
     static SurfaceNodeMatrix()
     {
-        // 卡片/面板：根 = 完整卡；嵌套 = 只保留单层区域底色（旧 depth>0 ⇒ Region 的显式化）。
-        Add(SurfaceSlotNames.PanelSurface, SurfaceRolePolicy.Card, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer, Root);
-        Add(SurfaceSlotNames.PanelSurface, SurfaceRolePolicy.Region, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer, Nested);
+        // 声明单源（M2）：行来自 SurfaceSlots.g.cs（生成自 Config\ui\ui.entry.ushar 的 @slot 行）。
+        // 旧实现把 17 行硬编码在本文件；现只保留「解析 + 装配」，禁再写第二张表。
+        foreach (var row in SurfaceSlotsGenerated.Rows)
+        {
+            Add(row.Slot, row.Role, ParseEdgeOwner(row.EdgeOwner), ParseRenderOwner(row.RenderOwner), row.Tier);
+        }
 
-        // 区域主容器：单层区域底色（不再承接环/投影/模糊）。
-        Add(SurfaceSlotNames.RegionSurface, SurfaceRolePolicy.Region, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-        Add(SurfaceSlotNames.SidebarSurface, SurfaceRolePolicy.Region, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-        Add(SurfaceSlotNames.ComposerSurface, SurfaceRolePolicy.Region, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-
-        // 结构宿主：不产面；边由边框宿主补（祖先归属）。
-        Add(SurfaceSlotNames.HostSurface, SurfaceRolePolicy.Host, SurfaceEdgeOwner.Ancestor, SurfaceRenderOwner.Composer);
-
-        // 自绘叶子（Button/CheckBox）：必须有自己的面（实体底 + 边 + 内润边）。
-        Add(SurfaceSlotNames.ControlSurface, SurfaceRolePolicy.Face, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-
-        // 属性面/行槽：像素由属性通道承接，不另产整卡；属性通道无法表达描边 ⇒ 显式无边。
-        Add(SurfaceSlotNames.ControlFace, SurfaceRolePolicy.Leaf, SurfaceEdgeOwner.None, SurfaceRenderOwner.Property);
-        Add(SurfaceSlotNames.RowSurface, SurfaceRolePolicy.Leaf, SurfaceEdgeOwner.None, SurfaceRenderOwner.Platform);
-        Add(SurfaceSlotNames.RowHover, SurfaceRolePolicy.Leaf, SurfaceEdgeOwner.None, SurfaceRenderOwner.Platform);
-        Add(SurfaceSlotNames.LeafSurface, SurfaceRolePolicy.Leaf, SurfaceEdgeOwner.None, SurfaceRenderOwner.Property);
-
-        // 嵌套 / 流式容器：继承父面（不产面、不画边、不写像素）。
-        Add(SurfaceSlotNames.NestedSurface, SurfaceRolePolicy.Nested, SurfaceEdgeOwner.None, SurfaceRenderOwner.Platform);
-        Add(SurfaceSlotNames.StreamSurface, SurfaceRolePolicy.Stream, SurfaceEdgeOwner.None, SurfaceRenderOwner.Platform);
-
-        // 覆盖层与叶子面：各自产面（覆盖语义由调用方声明）。
-        Add(SurfaceSlotNames.OverlaySurface, SurfaceRolePolicy.Overlay, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-        Add(SurfaceSlotNames.BubbleSurface, SurfaceRolePolicy.Face, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-        Add(SurfaceSlotNames.BubbleStroke, SurfaceRolePolicy.Face, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-        Add(SurfaceSlotNames.PanelStroke, SurfaceRolePolicy.Face, SurfaceEdgeOwner.Self, SurfaceRenderOwner.Composer);
-
-        // 角色 → 槽（唯一实现；旧实现是 SurfacePlanBundle.RoleSlot 的内置 switch）。
-        RoleSlots[SurfaceRolePolicy.Host] = SurfaceSlotNames.HostSurface;
-        RoleSlots[SurfaceRolePolicy.Card] = SurfaceSlotNames.PanelSurface;
-        RoleSlots[SurfaceRolePolicy.Nested] = SurfaceSlotNames.NestedSurface;
-        RoleSlots[SurfaceRolePolicy.Leaf] = SurfaceSlotNames.LeafSurface;
-        RoleSlots[SurfaceRolePolicy.Region] = SurfaceSlotNames.RegionSurface;
-        RoleSlots[SurfaceRolePolicy.Stream] = SurfaceSlotNames.StreamSurface;
-        RoleSlots[SurfaceRolePolicy.Overlay] = SurfaceSlotNames.OverlaySurface;
+        // 角色 → 槽不在本类持有副本（DUP-3）：唯一链 = 声明 → SurfaceSlots.g.cs → SurfacePlanBundle.RoleSlots。
     }
+
+    private static SurfaceEdgeOwner ParseEdgeOwner(string? value) => (value ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "self" => SurfaceEdgeOwner.Self,
+        "ancestor" => SurfaceEdgeOwner.Ancestor,
+        "platform" => SurfaceEdgeOwner.Platform,
+        _ => SurfaceEdgeOwner.None,
+    };
+
+    private static SurfaceRenderOwner ParseRenderOwner(string? value) => (value ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "composer" => SurfaceRenderOwner.Composer,
+        "property" => SurfaceRenderOwner.Property,
+        _ => SurfaceRenderOwner.Platform,
+    };
 
     /// <summary>层级取值（父链深度 → 矩阵层级键）。深度 0 = 根层，其余 = 嵌套层。</summary>
     /// <param name="depth">父链深度（不含窗体）。</param>
@@ -176,15 +159,6 @@ public static class SurfaceNodeMatrix
         return !NonPaintingRoles.Contains(role!.Trim().ToLowerInvariant());
     }
 
-    /// <summary>角色 → 材质槽（未登记 ⇒ 空串；缺表即由门禁判红，不再静默回落）。</summary>
-    /// <param name="role">角色名。</param>
-    public static string SlotOfRole(string? role)
-    {
-        if (string.IsNullOrWhiteSpace(role)) return string.Empty;
-        var key = role!.Trim().ToLowerInvariant();
-        return RoleSlots.TryGetValue(key, out var slot) ? slot : string.Empty;
-    }
-
     /// <summary>边归属 → 旧载体（族声明的 <see cref="SurfaceEdgeMode"/>）。</summary>
     /// <param name="owner">边归属。</param>
     public static SurfaceEdgeMode EdgeModeOf(SurfaceEdgeOwner owner) => owner switch
@@ -195,24 +169,12 @@ public static class SurfaceNodeMatrix
         _ => SurfaceEdgeMode.Native,
     };
 
-    /// <summary>旧载体 → 边归属（兼容读取方；禁反向写回矩阵）。</summary>
-    /// <param name="mode">族声明边缘归属。</param>
-    public static SurfaceEdgeOwner EdgeOwnerOfMode(SurfaceEdgeMode mode) => mode switch
-    {
-        SurfaceEdgeMode.Material => SurfaceEdgeOwner.Self,
-        SurfaceEdgeMode.FrameHost => SurfaceEdgeOwner.Ancestor,
-        _ => SurfaceEdgeOwner.Platform,
-    };
-
     /// <summary>像素归属（按槽；层级无关行与根层同值）。</summary>
     /// <param name="slot">材质槽。</param>
     public static SurfaceRenderOwner RenderOwnerOfSlot(string? slot) => Resolve(slot).RenderOwner;
 
     /// <summary>槽级行（同槽多层级取根层一行；门禁/用例的枚举面）。</summary>
     public static IReadOnlyCollection<SurfaceNodeDecision> Rows => BySlot.Values;
-
-    /// <summary>全部行（含层级分叉；结构计数用）。</summary>
-    public static IReadOnlyCollection<SurfaceNodeDecision> AllRows => ByKey.Values;
 
     private static void Add(
         string slot, string role, SurfaceEdgeOwner edge, SurfaceRenderOwner render, string? tier = null)

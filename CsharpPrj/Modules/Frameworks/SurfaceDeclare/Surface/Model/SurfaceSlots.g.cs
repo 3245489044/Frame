@@ -23,7 +23,7 @@ public static class SurfaceSlotsGenerated
     public const string GeneratedFrom = "Config/ui/ui.entry.ushar";
 
     /// <summary>声明指纹（= ui.generated.json 的 fingerprint）。</summary>
-    public const string Fingerprint = "55fee49f67895d7ca9cf2ef33f9611b61f31c837736ecd9a5a3c5d914592003e";
+    public const string Fingerprint = "8127d3dede56e95685282ee0610a65cf4a1f4bd6a5a3fc72481676fc43ffc22f";
 
     /// <summary>矩阵行（root/nested 已展开）。</summary>
     public static readonly IReadOnlyList<SurfaceSlotRow> Rows = new SurfaceSlotRow[]
@@ -56,10 +56,10 @@ public static class SurfaceSlotsGenerated
         new SurfaceSlotRow(SurfaceSlotNames.OverlaySurface, "nested", "overlay", "self", "composer"),
         new SurfaceSlotRow(SurfaceSlotNames.BubbleSurface, "root", "face", "self", "composer"),
         new SurfaceSlotRow(SurfaceSlotNames.BubbleSurface, "nested", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "root", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "nested", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "root", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "nested", "face", "self", "composer"),
+        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "root", "leaf", "self", "composer"),
+        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "nested", "leaf", "self", "composer"),
+        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "root", "leaf", "self", "composer"),
+        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "nested", "leaf", "self", "composer"),
     };
 
     /// <summary>角色 → 材质槽（声明 surface_setting_role_*_slot 的直投影）。</summary>

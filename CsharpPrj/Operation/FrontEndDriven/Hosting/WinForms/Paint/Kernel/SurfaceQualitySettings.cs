@@ -13,8 +13,9 @@ using UiBackend;
 namespace FrontEndDriven.WinForms.Paint.Kernel;
 
 /// <summary>
-/// 画质设置（用户态）：与窗体尺寸/分隔比例**同一存储件**（数据根 <c>\UI\ui-layout-state.json</c> 的 <c>panels</c> 段）。
+/// 画质设置（用户态）：与窗体尺寸/分隔比例**同一存储件**（数据根 <c>\UI\ui-layout-state.json</c> 的 <c>surface</c> 节点）。
 /// <para>值是「覆盖项」：缺项 ⇒ 回退表面声明（surface.generated.json）的默认值，不写回配置。</para>
+/// <para>旧 <c>panels[panel/graphics]</c> 兼容读已删除（U-6）：用户态唯一载体 = <c>surface</c> 节点。</para>
 /// </summary>
 internal static class SurfaceQualitySettings
 {
@@ -65,8 +66,8 @@ internal static class SurfaceQualitySettings
     }
 
     /// <summary>
-    /// 单键兼容读（**唯一入口**）：<c>surface</c> 节点优先，旧 <c>panels[Scope]</c> 兜底。
-    /// <para>空白值视为未设置（不遮蔽旧值），与 <see cref="Load"/> 的整表合并同一优先级；禁在调用点各写一份「先 surface 后 panels」短路。</para>
+    /// 单键读（**唯一入口**）：只读 <c>surface.values</c>；空白值视为未设置。
+    /// <para>旧 <c>panels[Scope]</c> 兜底已删除（U-6）：同一事实不再有两个载体。</para>
     /// </summary>
     /// <param name="key">键名。</param>
     /// <param name="value">命中的原值（未裁空白；调用方按需 <c>Trim</c>）。</param>
@@ -85,20 +86,11 @@ internal static class SurfaceQualitySettings
             return true;
         }
 
-        // 升级期兼容：老构建只写过 panels[Scope]。
-        if (store.TryGetPanelValues(Scope, out var legacy)
-            && legacy.TryGetValue(key, out var previous)
-            && !string.IsNullOrWhiteSpace(previous))
-        {
-            value = previous;
-            return true;
-        }
-
         return false;
     }
 
     /// <summary>
-    /// 用户主动切换时要应用的档（草稿优先）：<c>surface.values.profile</c>（兼容读旧 <c>panels.profile</c>）；
+    /// 用户主动切换时要应用的档（草稿优先）：<c>surface.values.profile</c>；
     /// 未改过下拉时回落已提交 <see cref="CommittedProfile"/>。
     /// <para>只由 <see cref="SurfaceAppearanceSwitch"/> 消费；它表达"用户请求的档"，不是"当前档"。</para>
     /// </summary>
@@ -106,8 +98,8 @@ internal static class SurfaceQualitySettings
         => TryReadParam(KeyProfile, out var profile) ? profile.Trim() : CommittedProfile();
 
     /// <summary>
-    /// 已提交的档（启动装配的唯一依据）：优先 <c>surface.profile</c>；
-    /// 旧文件无 <c>surface</c> 节点时，一次性兼容读 <c>panels.profile</c>。
+    /// 已提交的档（启动装配的唯一依据）：只读 <c>surface.selection</c>。
+    /// <para>旧文件无 <c>surface</c> 节点 ⇒ 未提交（回落声明 <c>active_profile</c>），不再读 <c>panels.profile</c>。</para>
     /// </summary>
     internal static string? CommittedProfile()
     {
@@ -115,35 +107,20 @@ internal static class SurfaceQualitySettings
         if (store is null)
             return null;
 
-        if (store.TryGetSurfaceSelection(out var selection) && !string.IsNullOrWhiteSpace(selection.Profile))
-            return selection.Profile.Trim();
-
-        // 升级期兼容：老构建只写过 panels.profile（当时它就是"用户选择"）。
-        return store.TryGetPanelValues(Scope, out var raw)
-               && raw.TryGetValue(KeyProfile, out var value)
-               && !string.IsNullOrWhiteSpace(value)
-            ? value.Trim()
+        return store.TryGetSurfaceSelection(out var selection) && !string.IsNullOrWhiteSpace(selection.Profile)
+            ? selection.Profile.Trim()
             : null;
     }
 
-    /// <summary>读取持久化覆盖项（surface 节点优先，兼容旧 panels；无记录 ⇒ 全 null）。</summary>
+    /// <summary>读取持久化覆盖项（只读 <c>surface.values</c>；无记录 ⇒ 全 null）。</summary>
     internal static Values Load()
     {
         var store = AppServiceProvider.Resolve<IUiLayoutStateStore>();
         if (store is null)
             return Values.Empty;
 
-        // 升级期兼容：老值在 panels[Scope]；surface 覆盖逐键胜出（可只迁移部分键）。
-        // 空白值与 <see cref="TryReadParam"/> 同口径：视为未设置，不遮蔽旧值（两入口对同一键必须给出同一值）。
+        // 旧 panels[Scope] 不再合并（U-6）：同一键只能有一个取值来源；空白值与 TryReadParam 同口径（视为未设置）。
         var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (store.TryGetPanelValues(Scope, out var legacy))
-        {
-            foreach (var pair in legacy)
-            {
-                if (!string.IsNullOrWhiteSpace(pair.Value)) merged[pair.Key] = pair.Value;
-            }
-        }
-
         if (store.TryGetSurfaceValues(out var surface))
         {
             foreach (var pair in surface)

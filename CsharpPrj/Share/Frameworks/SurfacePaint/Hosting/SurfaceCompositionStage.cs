@@ -195,10 +195,11 @@ public static class SurfacePresentModelMachine
 }
 
 /// <summary>
-/// 合成期构造参数（**只是组合根的只读视图，不是开关**）。
+/// 合成期构造参数（**只是 <see cref="UiRenderPlan"/> 的只读投影，不是开关**）。
 /// <para><see cref="ComposedPresent"/> = true 表示该窗口**申请**走整窗合成；实际模型由
 /// <see cref="SurfacePresentModelMachine"/> 依实拍证据迁移（申请 ≠ 接管）。</para>
-/// <para>唯一决策源是 <see cref="SurfaceCompositionRoot"/>：本类型不再读环境变量，也不得被别的线当作第二处开关。</para>
+/// <para>唯一决策源 = <see cref="UiRenderPlanRuntime.Current"/>（声明 × 宿主事实裁决，写入点唯一）；
+/// 本类型不读环境变量，也不得被别的线当作第二处开关。</para>
 /// </summary>
 public sealed record SurfaceCompositionOptions(bool ComposedPresent)
 {
@@ -206,9 +207,9 @@ public sealed record SurfaceCompositionOptions(bool ComposedPresent)
     public static readonly SurfaceCompositionOptions Legacy = new(false);
 
     /// <summary>
-    /// 当前组合根派生值（每次读取都看 <see cref="SurfaceCompositionRoot.Mode"/>，不做进程级缓存）。
+    /// 当前计划派生值（每次读取都看 <see cref="UiRenderPlanRuntime.Current"/>，不做进程级缓存）。
     /// </summary>
-    public static SurfaceCompositionOptions Default => new(SurfaceCompositionRoot.Mode.ComposedPresent);
+    public static SurfaceCompositionOptions Default => new(UiRenderPlanRuntime.Current.IsComposed);
 }
 
 /// <summary>

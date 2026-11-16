@@ -17,6 +17,7 @@ using FrontEndDriven.WinForms.Paint.Ports;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
+using Strategy.SurfaceHosting.Caching;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Geometry;
@@ -284,7 +285,7 @@ public static partial class SkinDecorator
     internal static SurfaceFrameInput? CaptureWindow(Form form) => CaptureWindow(form, null);
 
     /// <summary>同 <see cref="CaptureWindow(Form)"/>（只取像素：<see cref="CaptureAttempt"/> 的机械投影）。</summary>
-    internal static SurfaceFrameInput? CaptureWindow(Form form, SurfaceCardCache? cache)
+    internal static SurfaceFrameInput? CaptureWindow(Form form, IKeyedChangeCache<Control, SurfaceCardGeometry>? cache)
         => CaptureAttempt(form, cache).Input;
 
     /// <summary>
@@ -298,7 +299,7 @@ public static partial class SkinDecorator
     /// <para><paramref name="cache"/> 非空 ⇒ 只对脏控件重算几何（PointToScreen/ClientSize 等 Win32 换算），
     /// 其余直接复用缓存；null ⇒ 全量重算（旧行为，测试/无缓存调用）。</para>
     /// </summary>
-    internal static SurfaceCaptureAttempt CaptureAttempt(Form form, SurfaceCardCache? cache)
+    internal static SurfaceCaptureAttempt CaptureAttempt(Form form, IKeyedChangeCache<Control, SurfaceCardGeometry>? cache)
     {
         // 帧边界 = 装饰批次的收口点：渲染阶段（Attach→ResolveDeclaredMaterial）累计的判定在这里压成一条汇总，
         // 不再按控件逐条落 Info。即使本次采集随后早退（无窗体/无卡），批次也已收口，不会跨拍累积。

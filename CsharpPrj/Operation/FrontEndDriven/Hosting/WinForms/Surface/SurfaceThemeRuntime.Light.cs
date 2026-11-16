@@ -142,8 +142,10 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>
     /// 光帧缺失原因码的统一细分：只有基础码 <c>engine-frame-unavailable</c> 会被拆成
-    /// <c>engine-not-started</c>（会话未进入 Running/Blocked）与 <c>engine-frame-not-published</c>（会话在跑但本窗口没拿到帧）。
+    /// <c>light-engine-not-started</c>（光引擎会话未进入 Running/Blocked）与 <c>light-engine-frame-not-published</c>（会话在跑但本窗口没拿到帧）。
     /// <para>其他原因码（如 <c>light-stale</c>）原样透传；寄存器探测失败时保留基础码 —— 不把探测失败伪造成「没起来」。</para>
+    /// <para>前缀 <c>light-engine-</c> 是归因声明：本通道的「engine」指**光采样引擎会话**，与帧合成行
+    /// <c>engineReady</c>（合成后端可用性）不是同一事实；同前缀并列会让两个相反结论在同一秒互相否定。</para>
     /// </summary>
     private static string ResolveFrameUnavailableReason(string baseReason)
     {
@@ -153,13 +155,13 @@ public static partial class SurfaceThemeRuntime
             var registry = Share.Registry.RegistryCoordinator.Registry;
             if (!registry.TryGetDelegate("Engine_SessionState", out var function) || function is not Func<string> state)
             {
-                return "engine-not-started";
+                return "light-engine-not-started";
             }
 
             var text = state() ?? string.Empty;
             var started = text.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0
                 || text.IndexOf("Blocked", StringComparison.OrdinalIgnoreCase) >= 0;
-            return started ? "engine-frame-not-published" : "engine-not-started";
+            return started ? "light-engine-frame-not-published" : "light-engine-not-started";
         }
         catch (Exception)
         {

@@ -237,7 +237,7 @@ public static partial class SkinDecorator
 
     /// <summary>
     /// 一次装饰遍历的材质判定汇总（P13）：逐控件 28+9 条 Info ⇒ 一条批汇总。
-    /// <para>批次边界 = 帧采集入口（<c>CaptureWindow(Form, SurfaceCardCache?)</c>）与显式重挂遍历
+    /// <para>批次边界 = 帧采集入口（<c>CaptureWindow(Form, IKeyedChangeCache&lt;Control, SurfaceCardGeometry&gt;?)</c>）与显式重挂遍历
     /// （<c>RefreshAttached</c>）。装饰发生在渲染阶段、采集在随后一拍收口，因此二者之间不跨批。</para>
     /// <para>计数口径与逐控件行一致：每个进入 <c>ResolveDeclaredMaterial</c> 的控件记一次，
     /// <c>byType</c> 之和恒等于 <c>total</c>（判据可复算，不靠正文解析）。只在本层的 UI 线程调用点读写。</para>

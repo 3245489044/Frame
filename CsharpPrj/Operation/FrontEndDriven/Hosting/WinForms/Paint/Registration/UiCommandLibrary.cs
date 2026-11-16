@@ -258,7 +258,7 @@ public static class UiCommandLibrary
 
     /// <summary>
     /// 读取 surface 节点单键值（未装配/未缓存 ⇒ 空串，禁静默编造）。
-    /// <para>兼容读只经 <see cref="SurfaceQualitySettings.TryReadParam"/> 一层（surface 优先，旧 panels 兜底），禁在此再写一份短路。</para>
+    /// <para>读口只经 <see cref="SurfaceQualitySettings.TryReadParam"/> 一层（只读 <c>surface.values</c>），禁在此再写一份短路。</para>
     /// </summary>
     private static string SurfaceParamGet(string key)
         => SurfaceQualitySettings.TryReadParam(key, out var value) ? value : string.Empty;

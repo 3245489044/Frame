@@ -160,7 +160,7 @@ public sealed class SurfaceDegradationSet : IReadOnlyList<SurfaceDegradation>
         => _subjects.Length == 0 ? string.Empty : string.Join(",", _subjects);
 
     /// <summary>
-    /// 主体集合摘要（<c>count=N,hash=xxxxxxxxxxxxxxxx</c>）：高频日志行的压缩形态。
+    /// 主体集合摘要（<c>subjects=N,hash=xxxxxxxxxxxxxxxx</c>）：高频日志行的压缩形态。
     /// <para>主体集合几乎不变（29/30/31 抖动），逐项内联占单行约 79% 字节且没有判定力；
     /// 摘要保留「变没变 + 有几项」，明细仍由 <see cref="RenderSubjects"/> 供报告与证据使用。
     /// 摘要算法与 IdentityFramework 的 FNV-1a 64 同式（16 位小写十六进制），跨进程稳定可对拍。</para>
@@ -168,7 +168,9 @@ public sealed class SurfaceDegradationSet : IReadOnlyList<SurfaceDegradation>
     internal string RenderSubjectsDigest()
         => _subjects.Length == 0
             ? string.Empty
-            : "count=" + _subjects.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            // 前缀 subjects= 是口径声明：同一行的 degradations 是条目数，本字段是去重主体数，
+            // 两个数字不得再以同名（count=）并列，否则必被读成「计数不一致」。
+            : "subjects=" + _subjects.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
               + ",hash=" + Fnv1a64Hex(string.Join(",", _subjects));
 
     /// <summary>FNV-1a 64（UTF-8）：仅用于日志摘要，输出稳定且不引入跨工程依赖。</summary>

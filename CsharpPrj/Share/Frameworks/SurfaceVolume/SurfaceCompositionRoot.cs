@@ -21,7 +21,7 @@ namespace Share.SurfaceVolume;
 /// <list type="bullet">
 /// <item><description><see cref="ProduceVolumes"/> → 体积生产方（合成侧装配入口；不属本块）。</description></item>
 /// <item><description><see cref="WriteSideband"/> → 旁带写入方（<c>SurfaceEngineFramePump.WithVolumes</c> 的调用方；不属本块）。</description></item>
-/// <item><description><see cref="ComposedPresent"/> → <c>SurfaceCompositionOptions.Default</c> → <c>SurfaceRefreshHost._composed</c> → 整窗上屏挂载。</description></item>
+/// <item><description><see cref="ComposedPresent"/> → <c>UiRenderPlan.PresentModel</c> → <c>SurfaceRefreshHost</c> / <c>SurfacePaintSession</c> → 整窗上屏挂载。</description></item>
 /// <item><description><see cref="ScreenEvalTier"/> → <c>SurfacePresentHost.Present</c> 的求值分支。</description></item>
 /// </list>
 /// </para>

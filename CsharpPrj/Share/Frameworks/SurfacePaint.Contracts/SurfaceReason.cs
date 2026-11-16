@@ -566,6 +566,10 @@ public static class SurfaceReasonCode
         Add(map, "engine-frame-unavailable", SurfaceReason.LightUnavailable);
         // 细分码（同一「光帧缺失」概念，按引擎会话态拆因）：仍归 LightUnavailable，
         // 避免 composed 行把「引擎没起来」误记成 EngineFrameMissing（自相矛盾：backend=engine, engineReady=true）。
+        // 新拼写带 light- 前缀：本通道的「engine」是光采样引擎，与帧合成 engineReady 不是同一事实；
+        // 旧拼写保留为读侧别名，历史日志仍可判读。
+        Add(map, "light-engine-not-started", SurfaceReason.LightUnavailable);
+        Add(map, "light-engine-frame-not-published", SurfaceReason.LightUnavailable);
         Add(map, "engine-not-started", SurfaceReason.LightUnavailable);
         Add(map, "engine-frame-not-published", SurfaceReason.LightUnavailable);
 

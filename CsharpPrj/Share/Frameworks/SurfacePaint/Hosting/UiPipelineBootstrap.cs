@@ -40,7 +40,26 @@ public static class UiPipelineBootstrap
         UiHostFacts host,
         string? startDirectory = null)
     {
-        mode = SurfacePipelineMode.Legacy;
+        var resolved = TryResolvePlan(out var plan, out reason, host, startDirectory);
+        mode = resolved ? UiPipelineModeFactory.ToSurfaceMode(plan) : SurfacePipelineMode.Legacy;
+        return resolved;
+    }
+
+    /// <summary>
+    /// 解析计划并**发布**（唯一写入点 = 本方法）：计划是呈现模型的唯一事实载体，
+    /// 宿主/会话/心跳只读 <see cref="UiRenderPlanRuntime.Current"/>，不再各自重判。
+    /// </summary>
+    /// <param name="plan">裁决结果（失败时 = <see cref="UiRenderPlan.Empty"/>）。</param>
+    /// <param name="reason">失败/降级原因码（成功时为 <c>ok</c>）。</param>
+    /// <param name="host">宿主事实（由宿主装配处给出，禁在此自行推断）。</param>
+    /// <param name="startDirectory">上溯起点（缺省 = 程序集目录）。</param>
+    public static bool TryResolvePlan(
+        out UiRenderPlan plan,
+        out string reason,
+        UiHostFacts host,
+        string? startDirectory = null)
+    {
+        plan = UiRenderPlan.Empty;
         var probe = startDirectory ?? AppContext.BaseDirectory;
         if (string.IsNullOrWhiteSpace(probe))
         {
@@ -58,8 +77,9 @@ public static class UiPipelineBootstrap
         try
         {
             var snapshot = UiDeclarationLoader.Load(path);
-            var plan = UiRenderPlanFactory.Build(snapshot, host);
-            mode = UiPipelineModeFactory.ToSurfaceMode(plan);
+            var built = UiRenderPlanFactory.Build(snapshot, host);
+            UiRenderPlanRuntime.Publish(built);
+            plan = built;
             reason = "ok";
             return true;
         }
@@ -67,7 +87,7 @@ public static class UiPipelineBootstrap
         {
             // 失败姿态 = 显式降级 + 可指认原因（异常类型 + 消息前缀），禁静默当成功。
             reason = "ui-declaration-load-failed:" + error.GetType().Name;
-            mode = SurfacePipelineMode.Legacy;
+            plan = UiRenderPlan.Empty;
             return false;
         }
     }

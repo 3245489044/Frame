@@ -315,8 +315,8 @@ public static class SkinDiagnostics
     /// <para>同一键只落一条日志（其余命中只累计计数并更新尾因），不同阶段/上下文各自可见。
     /// 锚点推送阶段的原因码由 <c>surface-anchor-unbound</c>（每 viewer 一条）承载，此处不重复；
     /// 原 <c>surface.light.unavailable</c> 的逐秒聚合已并入 <see cref="LightDegradedStages.Paint"/>。</para>
-    /// <para>原因码：<c>engine-frame-unavailable</c>（基础码）/ <c>engine-not-started</c>（引擎会话未进入运行）/
-    /// <c>engine-frame-not-published</c>（引擎在跑但本窗口未发布帧）/ <c>light-stale</c> / <c>port-parse-null</c> /
+    /// <para>原因码：<c>engine-frame-unavailable</c>（基础码）/ <c>light-engine-not-started</c>（光引擎会话未进入运行）/
+    /// <c>light-engine-frame-not-published</c>（会话在跑但本窗口未发布帧）/ <c>light-stale</c> / <c>port-parse-null</c> /
     /// <c>port-exception</c> / <c>viewport-*</c> / <c>pointer-unavailable</c> / <c>surface-light-unavailable</c>。</para>
     /// </summary>
     /// <param name="stage">降级阶段（<see cref="LightDegradedStages"/>）。</param>

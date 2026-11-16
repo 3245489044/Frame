@@ -1065,6 +1065,7 @@
     },
     "surface.frame.composed": {
       "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
+      "carried": ["glassRealized"],
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

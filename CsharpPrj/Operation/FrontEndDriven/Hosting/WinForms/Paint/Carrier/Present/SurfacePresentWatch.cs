@@ -187,6 +187,9 @@ internal static class SurfacePresentWatch
         long? watchDrivesShown = present is null ? null : watchDrives;
 
         var window = SurfaceAmbient.IdOf(form);
+        // 申请值只读唯一渲染计划（SurfaceRefreshHost.CurrentPresentIntentCode 同源）：
+        // 旧实现把 intent 写成字面量 "composed"，legacy 窗口同样打印 ⇒ 日志层面假绿（ERR-11）。
+        var intent = SurfaceRefreshHost.CurrentPresentIntentCode();
         var presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests);
         var composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents);
         var emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents);
@@ -210,7 +213,7 @@ internal static class SurfacePresentWatch
             _ => FrontEndDrivenLog.Log("surface.frame.present_tick", new
             {
                 window,
-                intent = "composed",
+                intent,
                 model = composed ? "composed" : "legacy",
                 presentRequests,
                 composedPresents,
@@ -236,7 +239,7 @@ internal static class SurfacePresentWatch
             FrontEndDrivenLog.Log("surface.frame.present_unfulfilled", new
             {
                 window = SurfaceAmbient.IdOf(form),
-                intent = "composed",
+                intent,
                 model = composed ? "composed" : "legacy",
                 sinceMountMs,
                 chain,

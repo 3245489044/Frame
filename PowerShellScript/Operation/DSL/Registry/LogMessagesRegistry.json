@@ -1492,32 +1492,32 @@
       "note": "index 为实际执行序（同优先级顺序可见），elapsedMs 为该 hook 独立作用域时长；PostInitHooks_completed.elapsedMs 仍是总时，二者可对拍。"
     },
     {
-      "domain": "UI 阻塞相位（连续阻塞）",
-      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "domain": "UI 阻塞（连续阻塞，一次阻塞一行）",
+      "batch": "2026-11-16 日志调用链三面治理（单事实单出口）",
       "channel": "msgId",
-      "msgId": "UiStallProbe_stall_phase",
+      "msgId": "UiStallProbe_block",
       "owner": "Projects/FileDriven（UiStallProbe）",
       "status": "registered",
       "level": "Warning",
-      "template": "[UI阻塞] UI 线程连续阻塞 {blockMs}ms（阈值 {thresholdMs}ms，装配相位 {phase}）",
-      "placeholders": ["blockMs", "phase", "thresholdMs"],
-      "triggers": ["UiStallProbe.Delivered（blockMs > thresholdMs 时，与 UiStallProbe_stall 同一阻塞事件双行）"],
+      "template": "[UI阻塞] UI 线程连续阻塞 {blockMs}ms（阈值 {thresholdMs}ms，装配相位 {phase}，samples={samples}，stalls={stalls}）",
+      "placeholders": ["blockMs", "phase", "samples", "stalls", "thresholdMs"],
+      "triggers": ["UiStallProbe.Delivered（blockMs > thresholdMs 且本阻塞期未由待落地判据落过证据时，5s 窗一次）"],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
-      "note": "已发布模板不得增删占位符，故相位走新 msgId；phase 取自 MainForm._onLoadPhase（start/boot-config/bootstrap/html-compose/theme-templates/produce-compose/agent-readiness）。"
+      "note": "原 UiStallProbe_stall 与 UiStallProbe_stall_phase 合并为新键：相位与计数同行，同一阻塞期只出一行；旧键已从词表退役。"
     },
     {
-      "domain": "UI 阻塞相位（待落地超阈值）",
-      "batch": "2026-11-14 玻璃与性能实施（启动计时契约）",
+      "domain": "UI 阻塞（待落地超阈值，一次阻塞一行）",
+      "batch": "2026-11-16 日志调用链三面治理（单事实单出口）",
       "channel": "msgId",
-      "msgId": "UiStallProbe_pending_expired_phase",
+      "msgId": "UiStallProbe_pending",
       "owner": "Projects/FileDriven（UiStallProbe）",
       "status": "registered",
       "level": "Warning",
-      "template": "[UI阻塞] 待落地心跳超阈值（装配相位）: pendingMs={pendingMs}, thresholdMs={thresholdMs}, phase={phase}, samples={samples}, stalls={stalls}, windowMs={windowMs}",
+      "template": "[UI阻塞] 待落地心跳超阈值（⊥ 未判定失活）: pendingMs={pendingMs}, thresholdMs={thresholdMs}, phase={phase}, samples={samples}, stalls={stalls}, windowMs={windowMs}",
       "placeholders": ["pendingMs", "phase", "samples", "stalls", "thresholdMs", "windowMs"],
-      "triggers": ["UiStallProbe.ReportPendingExpired（限频窗口放行时，与 UiStallProbe_pending_expired 同一事件双行）"],
+      "triggers": ["UiStallProbe.ReportPendingExpired（限频窗口放行时，一次阻塞期一条）"],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
-      "note": "已发布模板不得增删占位符，故相位走新 msgId；phase 含义同 UiStallProbe_stall_phase。"
+      "note": "原 UiStallProbe_pending_expired 与 UiStallProbe_pending_expired_phase 合并为新键：相位与计数同行；旧键已从词表退役。phase 取自 MainForm._onLoadPhase（start/boot-config/bootstrap/html-compose/theme-templates/produce-compose/agent-readiness）。"
     },
     {
       "domain": "状态中心关停段失败/跳过",

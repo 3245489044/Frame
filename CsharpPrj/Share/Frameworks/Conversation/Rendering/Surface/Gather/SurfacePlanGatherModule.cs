@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Card.Contract.Plan;
 using Modules.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
 
@@ -20,6 +21,7 @@ public sealed class SurfacePlanGatherModule : IGatherModule
     private readonly ISurfaceSelectionSource _selection;
     private readonly string _carrier;
     private readonly SurfaceFrameContext _context;
+    private readonly Func<IUiSurfaceDecisionSource?>? _decisions;
 
     /// <summary>构造模块。</summary>
     /// <param name="view">聚拢视图声明。</param>
@@ -27,18 +29,21 @@ public sealed class SurfacePlanGatherModule : IGatherModule
     /// <param name="selection">选择源。</param>
     /// <param name="carrier">载体 id。</param>
     /// <param name="context">帧作用域共享槽（写 Plan）。</param>
+    /// <param name="decisions">写出口决策源提供器（Card 计划；null ⇒ 产物不带决策）。</param>
     public SurfacePlanGatherModule(
         GatherViewSpec view,
         Func<SurfaceProgram?> program,
         ISurfaceSelectionSource selection,
         string carrier,
-        SurfaceFrameContext context)
+        SurfaceFrameContext context,
+        Func<IUiSurfaceDecisionSource?>? decisions = null)
     {
         _view = view ?? throw new ArgumentNullException(nameof(view));
         _program = program ?? throw new ArgumentNullException(nameof(program));
         _selection = selection ?? throw new ArgumentNullException(nameof(selection));
         _carrier = carrier ?? string.Empty;
         _context = context ?? throw new ArgumentNullException(nameof(context));
+        _decisions = decisions;
     }
 
     /// <inheritdoc />
@@ -76,7 +81,7 @@ public sealed class SurfacePlanGatherModule : IGatherModule
             return new SurfacePlanBundle(carrier, string.Empty, EmptyViews(), Array.Empty<SurfaceIssue>());
         }
 
-        return SurfacePlanBuilder.Build(program, carrier, _selection.Select(_view.View, carrier));
+        return SurfacePlanBuilder.Build(program, carrier, _selection.Select(_view.View, carrier), decisions: _decisions);
     }
 
     /// <summary>降级账本切片：与 <c>surface-plan</c> **逐项同源**（同一次构建的同一实例）。</summary>

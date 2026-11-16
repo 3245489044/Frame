@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface.Contract;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -76,6 +77,12 @@ public sealed record SurfacePlanBundle(
 
     /// <summary>角色 → 材质槽（**单源**：声明 <c>role_*_slot</c> → 生成表 → 本字典；解析期可整体覆盖）。</summary>
     public IReadOnlyDictionary<string, string> RoleSlots { get; init; } = SurfaceSlotsGenerated.RoleSlots;
+
+    /// <summary>声明页底色（0xAARRGGBB；null = 未声明，宿主不得伪造）。</summary>
+    public uint? PageColorArgb { get; init; }
+
+    /// <summary>HTML body 姿态（玻璃帧透明 / 非玻璃帧不透明）。</summary>
+    public UiHtmlBodyKind HtmlBody { get; init; } = UiHtmlBodyKind.Opaque;
 
     /// <summary>
     /// 逐面结论表（**唯一构建点 = <see cref="SurfaceFaceResolutionTable.Build"/>**；按槽读取）。

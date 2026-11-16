@@ -197,6 +197,17 @@ internal static class SurfaceLeafFace
     {
         // 同一归属内写底色：owner 已裁决为 Composer（Apply 的守卫），此处只复核，防未来新增调用点绕过。
         if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Composer) return;
+
+        // 写出口决策（唯一读取面）：合成切片拥有像素 ⇒ 本路径不写底色（写不透明色会把透明面涂实）。
+        var decision = SkinDecorator.DecisionOf(control);
+        if (decision is { Alpha: Card.Contract.Plan.UiAlphaHandling.Preserve, Outlet: Card.Contract.Plan.UiWriteOutlet.CompositeSlice })
+        {
+            return;
+        }
+
+        // 逐控件位图面/属性面结构上不接受 alpha：显式记账（每控件同原因只一条），像素仍按不透明落笔。
+        if (decision is not null) SkinDecorator.NoteOpaqueOnly(control, decision);
+
         if (SurfacePresentHost.TrySampleComposite(control, out var compositeArgb))
         {
             var composite = Color.FromArgb(compositeArgb);
@@ -211,7 +222,12 @@ internal static class SurfaceLeafFace
             return;
         }
 
-        control.BackColor = SkinMaterialCatalog.PageBackground ?? control.BackColor;
+        // 页色单源 = Card 计划（与窗口底同源）；未装载计划 ⇒ 保持现值（不读第二份材质目录）。
+        if (FrontEndDriven.WinForms.Paint.Carrier.Planning.CardUiPlanHost.PageColorArgb() is { } pageArgb)
+        {
+            var page = Color.FromArgb(unchecked((int)pageArgb));
+            control.BackColor = Color.FromArgb(255, page.R, page.G, page.B);
+        }
     }
 
     private sealed class LeafCache

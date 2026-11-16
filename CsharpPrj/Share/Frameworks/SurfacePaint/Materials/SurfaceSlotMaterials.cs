@@ -214,8 +214,9 @@ public static class SurfaceSlotMaterials
 
     /// <summary>
     /// 该材质的面是否等于页底色（= 控件在页面上没有任何可辨的面）。
-    /// <para>取值口径与页底色单源：<see cref="UiMaterialFillPolicy.TrySelectFill"/> + 目录
-    /// <see cref="SurfaceMaterialCatalog.PageBackground"/>，禁另写一遍「首个不透明填充」。</para>
+    /// <para>页底色本体单源 = Card 计划 <c>engine.ui.tokens.page_fill</c>；<see cref="SurfaceMaterialCatalog.PageBackground"/>
+    /// 只是它的发布投影（唯一写入口 <see cref="SurfaceMaterialCatalog.Publish"/>）。本类只读投影，
+    /// 禁另写一遍「首个不透明填充」，也禁在此再推导页色。</para>
     /// </summary>
     /// <param name="material">已解析材质（可空）。</param>
     public static bool IsPagePlane(ResolvedMaterial? material)

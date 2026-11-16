@@ -96,6 +96,26 @@ internal static class SurfaceWindowBackdropSource
     /// </summary>
     internal static bool IsCapturing => Volatile.Read(ref _captureDepth) > 0;
 
+    private static readonly HashSet<string> UnsupportedCaptureLogged = new(StringComparer.Ordinal);
+
+    /// <summary>落一条「该控件所属载体不可采集」（每种类型只一条，避免逐控件刷屏）。</summary>
+    /// <param name="control">控件。</param>
+    private static void NoteUnsupportedCapture(Control control)
+    {
+        var type = control.GetType().Name;
+        lock (UnsupportedCaptureLogged)
+        {
+            if (!UnsupportedCaptureLogged.Add(type)) return;
+        }
+
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface-capture-unsupported", new
+        {
+            type,
+            slot = SkinDecorator.SlotOf(control),
+            reason = "unsupported-capture",
+        });
+    }
+
     /// <summary>采集一帧**内容层**（UI 线程；节流 + 切片）。</summary>
     /// <param name="form">窗口根。</param>
     internal static SurfaceTextureFrame CaptureContentLayer(Form form) => Drive(form, out _);
@@ -474,6 +494,15 @@ internal static class SurfaceWindowBackdropSource
             if (visible.Width <= 0 || visible.Height <= 0)
             {
                 pass.Counts.Skipped++;
+                continue;
+            }
+
+            if (SkinDecorator.CaptureAdmissionOf(child) == Card.Contract.Plan.UiCarrierAdmission.Unsupported)
+            {
+                // 载体的结构事实：WM_PRINT 采不到像素（如 WebView2 承载面）。跳过自身落笔但递归子控件；
+                // 该控件不计入「已落内容」，避免把「采不到」算成「采到但平坦」（window-content-flat 的假红）。
+                NoteUnsupportedCapture(child);
+                CollectNodes(pass, form, child, visible, insideGlass);
                 continue;
             }
 

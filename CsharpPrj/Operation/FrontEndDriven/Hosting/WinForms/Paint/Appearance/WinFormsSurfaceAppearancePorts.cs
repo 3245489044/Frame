@@ -83,6 +83,10 @@ internal sealed class WinFormsSurfaceInstallTarget : ISurfaceInstallTarget
     public int DefaultPageFillArgb => SystemColors.Control.ToArgb();
 
     /// <inheritdoc />
+    public Card.Contract.Plan.IUiSurfaceDecisionSource? SurfaceDecisions
+        => FrontEndDriven.WinForms.Paint.Carrier.Planning.UiSurfaceDecisionAccess.Current;
+
+    /// <inheritdoc />
     public bool OwnerDrawEnabled
     {
         get => SkinDecorator.Enabled;

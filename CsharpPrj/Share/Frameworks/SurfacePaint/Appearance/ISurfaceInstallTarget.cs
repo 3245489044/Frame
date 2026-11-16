@@ -1,5 +1,6 @@
 #nullable enable
 
+using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface;
 
 namespace Share.SurfacePaint.Appearance;
@@ -15,6 +16,12 @@ public interface ISurfaceInstallTarget
 
     /// <summary>页面底色兜底值（未声明不透明 fill 时使用；框架不得引用平台色常量）。</summary>
     int DefaultPageFillArgb { get; }
+
+    /// <summary>
+    /// 写出口决策源（Card 计划；null ⇒ 未装载声明，产物不带决策）。
+    /// <para>安装器只把本值转交计划装配点，禁在框架侧重算「透不透」。</para>
+    /// </summary>
+    IUiSurfaceDecisionSource? SurfaceDecisions { get; }
 
     /// <summary>owner-draw 开关（**写者唯一**：安装器经本端口写入）。</summary>
     bool OwnerDrawEnabled { get; set; }

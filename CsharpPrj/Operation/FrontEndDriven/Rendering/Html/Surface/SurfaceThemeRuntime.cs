@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 
 using System;
 using System.Collections.Concurrent;
@@ -509,13 +509,29 @@ public static partial class SurfaceThemeRuntime
                         RequestedProfile: plan.ProfileId));
                 }
 
-                // 页底色单源（方向 = HTML 读窗口侧）：窗口根 BackColor 的唯一真源是
-                // SkinMaterialCatalog.PageBackground（声明 page_fill），HTML 侧不再按 page_gradient_* 另写一份页色。
-                // 玻璃档不写页底色：`--bg` 已无代码写入点（旧 GlassModeCss 常量已删除），
-                // `background:var(--bg)` 未定义即等价于透明；页底单源 = 声明 page_fill + 页场像素。
-                if (glass.BackdropLayers == 0 && PageBackgroundHex() is { Length: > 0 } pageBackground)
+                // 页底色单源（方向 = HTML 读窗口侧）：窗口 BackColor、页面 body 与 --bg 共用同一个值。
+                //
+                // 旧实现对玻璃档「不写页底色」并假设 --bg 无写者；实际 ProjectTokens 每次都会写 --bg
+                // （声明别名 surface_plain = #ffffff），玻璃档因此落到白色——比非玻璃档更不透明。
+                // 规则（封闭两分支，判据来自计划产物，不在此自判玻璃/页色）：
+                //   HtmlBody=Transparent ⇒ --bg 与 body 显式 transparent（禁回落不透明）；
+                //   HtmlBody=Opaque      ⇒ page_fill（未声明 ⇒ 不写，禁伪造）。
+                var planColor = plan.PageColorArgb;
+                var pageBackground = planColor is { } color
+                    ? SurfaceColor.ToCssHexCompact(unchecked((int)color))
+                    : string.Empty;
+                if (plan.HtmlBody == UiHtmlBodyKind.Transparent)
                 {
                     surfaceCss.Append('\n')
+                        .Append(":root{--bg:transparent}")
+                        .Append('\n')
+                        .Append("body{background-image:none;background-color:transparent}");
+                }
+                else if (pageBackground.Length > 0)
+                {
+                    surfaceCss.Append('\n')
+                        .Append(":root{--bg:").Append(pageBackground).Append('}')
+                        .Append('\n')
                         .Append("body{background-image:none;background-color:")
                         .Append(pageBackground)
                         .Append('}');
@@ -537,7 +553,9 @@ public static partial class SurfaceThemeRuntime
                 // 载荷侧判据（与 DOM 回读分开）：推送文本里到底有没有材质类规则。
                 // 0 ⇒「推下去时就是空的」；>0 而回读命中=0 ⇒「推了但 DOM 没落位」。
                 MaterialSelectors: CountSelectors(_lastThemeCss, ".material-"),
-                PageBackground: PageBackgroundHex()));
+                PageBackground: plan.PageColorArgb is { } pageColor
+                    ? SurfaceColor.ToCssHexCompact(unchecked((int)pageColor))
+                    : string.Empty));
 
             // 共享模块只是字典快照，已渲染页面不会自动重载 CSS：绑定完成即对存活页面补推逐载体锚点。
             _lastStableLightRevision = SurfaceLightRegistry.StableRevision;
@@ -554,16 +572,6 @@ public static partial class SurfaceThemeRuntime
                 SurfaceThemeFailureStage.Bind, null, ex.Message));
         }
     }
-
-    /// <summary>
-    /// 窗口侧页底色的十六进制文本；未发布 ⇒ 空串（既有出口约定，不伪造颜色）。
-    /// <para>编码复用 <see cref="SurfaceColor.ToCssHexCompact"/>：不透明 ⇒ <c>#RRGGBB</c>，半透明 ⇒ <c>#RRGGBBAA</c>
-    /// （原实现固定丢 alpha，静默把半透明页底变不透明）。</para>
-    /// </summary>
-    private static string PageBackgroundHex()
-        => SkinMaterialCatalog.PageBackground is { } color
-            ? SurfaceColor.ToCssHexCompact(color.ToArgb())
-            : string.Empty;
 
     /// <summary>
     /// 生效档名（诊断用）：未知档会被 <see cref="SurfaceResolver"/> 静默回落 default，

@@ -202,6 +202,8 @@ public static partial class SkinDecorator
         var state = States.GetValue(control, static _ => new SkinState());
         state.Descriptor = descriptor;
         state.RenderOwner = renderOwner;
+        // 写出口决策的键（唯一单写点）：族声明的材质槽；未登记 ⇒ 空串（决策源返回 null）。
+        state.Slot = family?.MaterialSlot ?? string.Empty;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
         state.EdgeMode = edgeMode;
         if (state.EdgeMode == SurfaceEdgeMode.FrameHost && (material is null || SurfaceFrameHost.EdgeStrokeFor(material) is null))

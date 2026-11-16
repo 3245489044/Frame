@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 
 using System;
 using System.Drawing;
@@ -83,8 +83,9 @@ public static class SurfaceHostCompositor
             : control.BackColor.ToArgb() != Control.DefaultBackColor.ToArgb();
 
     /// <summary>
-    /// 把页面底色落到窗口根（**底色唯一真源** = <see cref="SkinMaterialCatalog.PageBackground"/>）。
-    /// <para>WinForms 的 <see cref="Control.BackColor"/> 对未声明控件沿父链继承，因此只改根窗体即可让
+    /// 把页面底色落到窗口根（**底色唯一真源** = Card 计划的 <c>engine.ui.tokens.page_fill</c>）。
+    /// <para>计划不可用 ⇒ 不写（禁回落到第二份材质目录值）；Q8 搬迁完成后本注释同步删除。
+    /// WinForms 的 <see cref="Control.BackColor"/> 对未声明控件沿父链继承，因此只改根窗体即可让
     /// 「实际像素」与 <see cref="OpaqueBehind"/> 的合成基准同为页底色；否则未上色的面板会画成
     /// <see cref="SystemColors.Control"/>，而玻璃面按页底色预合成，同屏出现两套底色。
     /// 已显式上色的窗体（含测试台）保持声明优先；主题切换时本方法垫的底色会跟随重设。幂等。</para>
@@ -92,9 +93,9 @@ public static class SurfaceHostCompositor
     /// <param name="form">窗口根。</param>
     internal static void EnsurePageBackground(Form form)
     {
-        if (SkinMaterialCatalog.PageBackground is not { } page) return;
-
-        var argb = Color.FromArgb(255, page.R, page.G, page.B).ToArgb();
+        // 页色单源：只读 Card 计划；未装载 ⇒ 不写（不伪造、不回落第二来源）。
+        if (FrontEndDriven.WinForms.Paint.Carrier.Planning.CardUiPlanHost.PageColorArgb() is not { } planColor) return;
+        var argb = unchecked((int)planColor);
         if (IsStyled(form)
             && (!AppliedPageBackgrounds.TryGetValue(form, out var applied) || applied.Argb != form.BackColor.ToArgb()))
         {
@@ -192,7 +193,19 @@ public static class SurfaceHostCompositor
             if (background.A == 255) return background.ToArgb();
         }
 
-        return SkinMaterialCatalog.PageBackground?.ToArgb() ?? SystemColors.Control.ToArgb();
+        // 页色单源：Card 计划（声明 page_fill）→ 根窗体已落下的页色 → 平台兜底（未装配测试宿主）。
+        // 不再读第二份材质目录（Q8 前过渡来源已删除）。
+        if (CardUiPlanHost.PageColorArgb() is { } pageColor) return unchecked((int)pageColor);
+        var form = control.FindForm();
+        if (form is not null && IsStyled(form) && form.BackColor.A == 255) return form.BackColor.ToArgb();
+        // 显式缺值出口（AX.NoSilentOutlet）：未装配宿主 / 未装载计划走到平台色时必须可归因。
+        FrontEndDrivenLog.Log("page-color-unresolved", new
+        {
+            type = control.GetType().Name,
+            control = control.Name,
+            reason = "plan-missing",
+        });
+        return SystemColors.Control.ToArgb();
     }
 
     /// <summary>宿主链底色/DPI 摘要（颜色或 DPI/尺寸变化 ⇒ revision 变；未变化 ⇒ 复用上次值）。</summary>

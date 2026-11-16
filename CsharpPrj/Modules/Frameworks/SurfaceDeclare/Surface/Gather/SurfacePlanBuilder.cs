@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
 using UiBackend;
@@ -36,6 +37,10 @@ public static class SurfacePlanBuilder
     /// <para>档位三键的唯一来源：调用方不再各自传 <c>declaredTier</c>/<c>reachableTier</c>/<c>budgetTier</c>
     /// （旧形态三个调用点全不传 ⇒ 全部落 <c>tier-undeclared</c>，与窗口级选层结论必然不一致）。</para>
     /// </param>
+    /// <param name="decisions">
+    /// 写出口决策源提供器（Card 计划；null 或返回 null ⇒ 不填决策，消费方显式降级为「未裁决」，禁本地重判）。
+    /// <para>为什么是提供器：模块/宿主在装配期构造，声明计划可能晚于此；按构建时取值，避免把 null 冻结成常态。</para>
+    /// </param>
     public static SurfacePlanBundle Build(
         SurfaceProgram program,
         string carrier,
@@ -43,7 +48,8 @@ public static class SurfacePlanBuilder
         string? propertyChannel = null,
         string? profileOverride = null,
         string channel = "draw",
-        SurfaceHostFactsSnapshot? facts = null)
+        SurfaceHostFactsSnapshot? facts = null,
+        Func<IUiSurfaceDecisionSource?>? decisions = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(selection);
@@ -59,6 +65,10 @@ public static class SurfacePlanBuilder
 
         var views = new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal);
         var issues = new List<SurfaceIssue>();
+        // 决策源只取一次（同一帧同一快照）；按通道取出「槽 → 决策」投影供材质解析使用。
+        var decisionSource = decisions?.Invoke();
+        var drawDecisions = DecisionsFor(decisionSource, channel);
+        var propertyDecisions = DecisionsFor(decisionSource, propertyChannel);
         // 每个载体只建一次能力矩阵/层规格；契约求值与视图解析共用同一上下文（禁止第二套解析）。
         var context = SurfaceResolver.Prepare(program.Declaration);
         foreach (var view in program.Views.Keys)
@@ -70,7 +80,8 @@ public static class SurfacePlanBuilder
                 effectiveCarrier,
                 profile,
                 tokens: effective,
-                overrides: selection.Overrides);
+                overrides: selection.Overrides,
+                decisions: drawDecisions);
             views[view] = resolved;
             CollectIssues(view, resolved, issues);
         }
@@ -88,7 +99,8 @@ public static class SurfacePlanBuilder
                     profile,
                     tokens: effective,
                     overrides: selection.Overrides,
-                    channel: propertyChannel);
+                    channel: propertyChannel,
+                    decisions: propertyDecisions);
             }
         }
 
@@ -120,6 +132,17 @@ public static class SurfacePlanBuilder
             channel,
             facts);
 
+        var contract = SurfaceCapabilityContract.Evaluate(
+            program.Declaration, context, effectiveCarrier, profile);
+        var glassFrame = false;
+        foreach (var verdict in contract.SlotVerdicts)
+        {
+            if (verdict.Verdict == UiGlassVerdict.Glass) glassFrame = true;
+        }
+
+        var pageColor = decisionSource?.PageColorArgb;
+        var (resolvedPageColor, htmlBody) = UiPageColorPolicy.Decide(pageColor, glassFrame);
+
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
             Tokens = effective,
@@ -136,10 +159,42 @@ public static class SurfacePlanBuilder
             GlassLook = GlassLookOf(program.Declaration, effectiveCarrier),
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),
-            Contract = SurfaceCapabilityContract.Evaluate(
-                program.Declaration, context, effectiveCarrier, profile),
+            Contract = contract,
+            PageColorArgb = resolvedPageColor,
+            HtmlBody = htmlBody,
         };
     }
+
+    /// <summary>
+    /// 按通道取出「槽 → 写出口决策」投影（**唯一实现**；无决策源或通道不可判定 ⇒ null）。
+    /// <para>材质解析只读本投影；决策本体仍由 Card 计划生产，禁在此再判一次。</para>
+    /// </summary>
+    /// <param name="source">决策源（可空）。</param>
+    /// <param name="channel">写面通道（draw / property；其余通道无逐槽决策）。</param>
+    public static IReadOnlyDictionary<string, UiSurfaceDecision>? DecisionsFor(
+        IUiSurfaceDecisionSource? source, string? channel)
+    {
+        if (source is null) return null;
+        if (ChannelOf(channel) is not { } target) return null;
+
+        var map = new Dictionary<string, UiSurfaceDecision>(StringComparer.Ordinal);
+        foreach (var slot in source.Decisions.Keys)
+        {
+            if (source.DecisionFor(slot, target) is { } decision) map[slot] = decision;
+        }
+
+        return map;
+    }
+
+    /// <summary>写面通道词 → 受控通道（未登记词 ⇒ null：该通道没有逐槽决策）。</summary>
+    /// <param name="channel">通道词（可空 ⇒ 绘制通道）。</param>
+    private static UiPipelineChannel? ChannelOf(string? channel)
+        => (channel ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "property" => UiPipelineChannel.Property,
+            "" or "draw" => UiPipelineChannel.OwnerDraw,
+            _ => null,
+        };
 
     /// <summary>
     /// 叠加用户覆盖（最高优先级）并记录来源。

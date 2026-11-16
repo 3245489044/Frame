@@ -57,7 +57,8 @@ public static class SkinAppearanceInstaller
             carrierId,
             SurfaceSelectionProvider.Current.Select("render-surface", carrierId),
             target.PropertyChannelId,
-            profileOverride: profile);
+            profileOverride: profile,
+            decisions: () => target.SurfaceDecisions);
         // 解析摘要（additive 可观测字段）：属性面为何落 L2 可据此直接判定，不再从层栈/像素反推。
         // propertyFill = 属性通道 fill 能力词（如 supported-opaque）；propertyAlpha = alpha 处理原因码（如 alpha-opaque-only）。
         SurfaceCompatLog.Log("SurfaceResolver_face_summary", new
@@ -78,8 +79,12 @@ public static class SkinAppearanceInstaller
 
         // 能力矩阵/层规格只建一次：档级单槽查询（page/role slot）共用同一上下文。
         var context = SurfaceResolver.Prepare(program);
-        // 页面底色也进发布快照：Publish 是七个面的唯一写入口，此处单写会留下「目录已换、底色还是旧档」的半换。
-        var pageBackground = ResolvePageColor(program, context, carrierId, bundle.Tokens, target.DefaultPageFillArgb);
+        // 页面底色也进发布快照（Publish 是七个面的唯一写入口）。
+        // 单源 = Card 计划页色（engine.ui.tokens.page_fill）；本类不再从材质目录推导第二份页色。
+        // 未装载计划 ⇒ null（消费方显式走平台兜底并记账，禁伪造）。
+        var pageBackground = target.SurfaceDecisions?.PageColorArgb is { } planPageColor
+            ? Color.FromArgb(unchecked((int)planPageColor))
+            : (Color?)null;
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
         // 壁纸 id：用户覆盖（page_wallpaper 覆盖项）优先，缺省回落 Profile.values.page_wallpaper；二者都空 ⇒ 程序化渐变。
         var effectiveProfile = program.EffectiveProfile(profile);
@@ -219,16 +224,19 @@ public static class SkinAppearanceInstaller
                 .ToArray(),
         });
         var global = SelectGlobal(byKey, SurfaceSlotNames.PanelSurface);
+        // 材质解析按通道读同一张 Card 决策表（alpha 唯一裁决点）；无决策源 ⇒ null ⇒ 已登记降级口径。
+        var propertyDecisions = SurfacePlanBuilder.DecisionsFor(target.SurfaceDecisions, target.PropertyChannelId);
+        var drawDecisions = SurfacePlanBuilder.DecisionsFor(target.SurfaceDecisions, "draw");
         // 属性通道全局回退：优先声明档的 row_surface（实心 muted 材质），缺失才回落面板槽（零回归）。
         var globalProperty = SurfaceResolver.ResolveProfileSlot(
                                 program, context, profile, carrierId, SurfaceSlotNames.RowSurface,
-                                target.PropertyChannelId)
+                                target.PropertyChannelId, propertyDecisions)
                             ?? SelectGlobal(byKeyProperty, SurfaceSlotNames.PanelSurface);
         // 族槽目录：槽名来自族声明（不是装配器硬编码），draw / property 各解析一次。
         var familyProperty = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
-                program, context, profile, carrierId, slot, target.PropertyChannelId));
+                program, context, profile, carrierId, slot, target.PropertyChannelId, propertyDecisions));
         var familyDraw = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
-                program, context, profile, carrierId, slot));
+                program, context, profile, carrierId, slot, channel: null, decisions: drawDecisions));
         var controlFace = familyProperty.TryGetValue(SurfaceSlotNames.ControlFace, out var face) ? face : null;
         // 发布面（唯一写入口）：七个面（draw/property 容器目录、draw/property 族槽、draw/property 全局回退、页面底色）
         // 一次整份快照发布，代次只 +1；「哪些字段必须一起换」由类型固定，不再靠调用方纪律。
@@ -369,39 +377,6 @@ public static class SkinAppearanceInstaller
             // htmlLocal 是生效值（配置开关 ∧ 用户总开关）：关闭指针光后页面不注入监听，与 enabled 一致可对账。
             htmlLocal = SurfaceLightPointer.HtmlLocalRead,
         });
-
-    /// <summary>
-    /// 页面底色 = 默认档 <c>panel_surface</c> 槽的首个不透明 fill 层值。
-    /// <para>只用声明推导（禁代码硬编码色值）：默认档 <c>panel_surface → flat → base=page_fill</c>。</para>
-    /// <para>结构固定按 <see cref="SurfaceResolver.DefaultProfile"/>，颜色按当前档位的令牌取值（浅/深各一值）。</para>
-    /// <para>未声明 / 未换值 token / 非不透明 ⇒ null（宿主回落系统底色，零回归）。</para>
-    /// </summary>
-    private static Color? ResolvePageColor(
-        SurfaceProgramDeclaration program,
-        SurfaceResolveContext context,
-        string carrierId,
-        IReadOnlyDictionary<string, string> tokens,
-        int defaultPageFillArgb)
-    {
-        foreach (var view in program.Views.Keys)
-        {
-            var resolved = SurfaceResolver.Resolve(
-                program, context, view, carrierId, SurfaceResolver.DefaultProfile,
-                tokens: tokens);
-            foreach (var container in resolved.Containers)
-            {
-                foreach (var material in container.Materials.Values)
-                {
-                    // 取值口径单源 = SurfaceMaterialFace（fill|gradient、A>0 叠到系统面）：
-                    // 与属性通道/宿主合成器同一判据，避免「有材质却无页底色」回落成系统灰。
-                    if (UiMaterialFillPolicy.TrySelectFill(SurfaceMaterialFace.FillLayersOf(material), out var selected))
-                        return Color.FromArgb(SurfaceColorComposition.Over((int)selected, defaultPageFillArgb));
-                }
-            }
-        }
-
-        return null;
-    }
 
     /// <summary>全局回退材质（唯一实现：<see cref="SurfaceSlotSelection.SelectGlobal"/>）。</summary>
     private static ResolvedMaterial? SelectGlobal(

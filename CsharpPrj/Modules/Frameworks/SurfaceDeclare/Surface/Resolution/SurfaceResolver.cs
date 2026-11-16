@@ -71,7 +71,8 @@ public static class SurfaceResolver
         string? profileId,
         string carrierId,
         string slot,
-        string? channel = null)
+        string? channel = null,
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
@@ -90,7 +91,8 @@ public static class SurfaceResolver
             context.LayerSpecs,
             TokensForProfile(program, profileName),
             string.IsNullOrWhiteSpace(channel) ? CapabilityMatrix.DefaultChannel : channel!,
-            context.AssetIssuesByLayer);
+            context.AssetIssuesByLayer,
+            decisions);
         return material.Layers.Count > 0 ? material : null;
     }
 
@@ -134,8 +136,9 @@ public static class SurfaceResolver
         string? profileId = null,
         IReadOnlyDictionary<string, string>? tokens = null,
         IReadOnlyDictionary<string, string>? overrides = null,
-        string? channel = null)
-        => Resolve(program, Prepare(program), view, carrierId, profileId, tokens, overrides, channel);
+        string? channel = null,
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
+        => Resolve(program, Prepare(program), view, carrierId, profileId, tokens, overrides, channel, decisions);
 
     /// <summary>解析一次视图 × 档 × 载体 × 通道（复用已构建的解析上下文；每视图只建一次矩阵/层规格）。</summary>
     /// <param name="program">表面程序（未装配 ⇒ 返回空容器 + program-unavailable）。</param>
@@ -154,7 +157,8 @@ public static class SurfaceResolver
         string? profileId = null,
         IReadOnlyDictionary<string, string>? tokens = null,
         IReadOnlyDictionary<string, string>? overrides = null,
-        string? channel = null)
+        string? channel = null,
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
@@ -214,7 +218,7 @@ public static class SurfaceResolver
                 continue;
             }
 
-            containers.Add(ResolveContainer(program, container, profile, carrier, values, capabilities, layerSpecs, assetIssuesByLayer, resolvedChannel));
+            containers.Add(ResolveContainer(program, container, profile, carrier, values, capabilities, layerSpecs, assetIssuesByLayer, resolvedChannel, decisions));
         }
 
         return new ResolvedSurface(view!, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel), containers, issues);
@@ -356,7 +360,8 @@ public static class SurfaceResolver
         CapabilityMatrix capabilities,
         IReadOnlyDictionary<string, LayerSpec> layerSpecs,
         IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
-        string channel)
+        string channel,
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions)
     {
         var issues = new List<SurfaceIssue>();
 
@@ -388,7 +393,7 @@ public static class SurfaceResolver
         foreach (var slot in slots)
         {
             materials[slot.Key] = ResolveMaterial(
-                program, carrierId, slot.Key, slot.Value, capabilities, layerSpecs, tokens, channel, assetIssuesByLayer);
+                program, carrierId, slot.Key, slot.Value, capabilities, layerSpecs, tokens, channel, assetIssuesByLayer, decisions);
         }
 
         return new ResolvedContainer(
@@ -447,7 +452,8 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, LayerSpec> layerSpecs,
         IReadOnlyDictionary<string, string> tokens,
         string channel,
-        IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer)
+        IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
     {
         if (materialId.Length == 0)
         {
@@ -489,10 +495,26 @@ public static class SurfaceResolver
             if (!spec.Accepts(CapabilityStates.DomainAlpha)) faceAcceptsAlpha = false;
         }
 
-        var alphaKind = UiAlphaPolicyRules.Decide(faceAvailable, faceAcceptsAlpha);
+        // alpha 的**唯一裁决点** = Card 写出口决策（`UiSurfacePolicy.Decide`，判据 = 出口×合成能力）。
+        // 本层只承载：取到决策就用它的 alpha/原因码；取不到（探针/测试宿主或决策源未覆盖该槽）
+        // 才走已登记降级口径（面能力），且决策源存在而槽缺失必须记账（禁静默第二套规则）。
+        UiAlphaHandling alphaKind;
+        string alphaReason;
+        if (decisions is not null && decisions.TryGetValue(slot, out var slotDecision))
+        {
+            alphaKind = slotDecision.Alpha;
+            alphaReason = slotDecision.Reason;
+        }
+        else
+        {
+            // 已登记降级口径：无决策源（探针/测试宿主）或该槽未进决策表（派生材质键）时按面能力落笔。
+            alphaKind = UiAlphaPolicyRules.Decide(faceAvailable, faceAcceptsAlpha);
+            alphaReason = UiAlphaPolicyRules.ReasonAlphaOpaqueOnly;
+        }
+
         var plan = SurfaceFaceFallbackPolicy.Negotiate(
             AlphaEntryOf(alphaKind),
-            UiAlphaPolicyRules.ReasonAlphaOpaqueOnly,
+            alphaReason,
             carrierCanBackdrop: capabilities.SpecOf(carrierId, channel, BackdropPrimitive).Supported,
             declaresBackdrop);
 
@@ -586,8 +608,7 @@ public static class SurfaceResolver
             resolution.FallbackUsed));
         // alpha 被预合成（属性通道 fill=supported-opaque）与「本面是否声明 backdrop」无关：
         // 不记这一条，属性通道的平涂就没有任何结构事实可读（诊断 07 A3：静默压平）。
-        var alphaOpaqueOnly = string.Equals(
-            decision.Reason, UiAlphaPolicyRules.ReasonAlphaOpaqueOnly, StringComparison.Ordinal);
+        var alphaOpaqueOnly = decision.Alpha == SurfaceAlphaHandling.PrecompositeOpaque;
         if (decision.Reason.Length > 0 && (alphaOpaqueOnly || (decision.Degraded && plan.DeclaresBackdrop)))
         {
             issues.Add(new SurfaceIssue("face-degraded", material.Name + ":" + decision.Reason));

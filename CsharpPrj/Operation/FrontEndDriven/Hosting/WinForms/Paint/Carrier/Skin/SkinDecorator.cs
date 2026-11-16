@@ -78,6 +78,48 @@ public static partial class SkinDecorator
     internal static SurfaceRenderOwner? RenderOwnerOf(Control? control)
         => control is not null && States.TryGetValue(control, out var state) ? state.RenderOwner : null;
 
+    /// <summary>该控件装配期定稿的材质槽（未装配 ⇒ 空串）。</summary>
+    /// <param name="control">目标控件（可空）。</param>
+    internal static string SlotOf(Control? control)
+        => control is not null && States.TryGetValue(control, out var state) ? state.Slot : string.Empty;
+
+    /// <summary>
+    /// 该控件的写出口决策（**唯一读取面**：Card 计划按槽给出；未登记 ⇒ null）。
+    /// <para>绘制/采集/属性三处只读本方法，禁各自再判「透不透 / 能不能采」。</para>
+    /// </summary>
+    /// <param name="control">目标控件（可空）。</param>
+    internal static Card.Contract.Plan.UiSurfaceDecision? DecisionOf(Control? control)
+        => FrontEndDriven.WinForms.Paint.Carrier.Planning.CardUiPlanHost.SurfaceDecisionFor(SlotOf(control));
+
+    /// <summary>载体采集准入（逐槽；未裁决 ⇒ Unknown，不据此否决）。</summary>
+    /// <param name="control">目标控件（可空）。</param>
+    internal static Card.Contract.Plan.UiCarrierAdmission CaptureAdmissionOf(Control? control)
+        => DecisionOf(control)?.Capture ?? Card.Contract.Plan.UiCarrierAdmission.Unknown;
+
+    /// <summary>
+    /// 落一条「该出口只接受不透明」的可见记录（每控件同原因只一条）。
+    /// <para>为什么必须记：Legacy 下按钮仍 A=255 是物理边界，静默压平等于把「不可透」伪装成「没要求透」。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="decision">写出口决策。</param>
+    internal static void NoteOpaqueOnly(Control control, Card.Contract.Plan.UiSurfaceDecision decision)
+    {
+        if (decision.Alpha != Card.Contract.Plan.UiAlphaHandling.PrecompositeOpaque) return;
+        var key = decision.Slot + "|" + decision.Reason;
+        if (OpaqueLogged.TryGetValue(control, out var last) && string.Equals(last, key, StringComparison.Ordinal)) return;
+        OpaqueLogged.AddOrUpdate(control, key);
+        FrontEndDrivenLog.Log("SkinDecorator_alpha_opaque_only", new
+        {
+            type = control.GetType().Name,
+            control = control.Name,
+            slot = decision.Slot,
+            outlet = decision.Outlet.ToString(),
+            composition = decision.Composition.ToString(),
+            reason = decision.Reason,
+        });
+    }
+
+    private static readonly ConditionalWeakTable<Control, string> OpaqueLogged = new();
 
     /// <summary>
     /// 缺面补面请求次数（E-04 可数判据）：代次守卫生效后，同一快照代次内重复 Paint 只会计 1 次；
@@ -298,6 +340,9 @@ public static partial class SkinDecorator
         /// <para>三个写入口（绘制会话 / 属性投影 / 叶子贴面）各自先读本值，禁在绘制期改写。</para>
         /// </summary>
         internal SurfaceRenderOwner RenderOwner { get; set; } = SurfaceRenderOwner.Composer;
+
+        /// <summary>装配期定稿的材质槽（写出口决策的键；未登记 ⇒ 空串）。</summary>
+        internal string Slot { get; set; } = string.Empty;
 
         internal PaintEventHandler? Handler { get; set; }
 

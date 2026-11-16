@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 
 using System;
 using System.Collections.Concurrent;
@@ -41,6 +41,12 @@ internal static class CardUiPlanHost
     internal static UiPlan? TryPlan() => TryRoot()?.Plan;
 
     /// <summary>
+    /// 声明页底色（0xAARRGGBB；null = 未声明或计划不可用）。
+    /// <para>宿主只读计划：禁自行解析 CSS/声明文本（同一事实两处解析 = 两处可分歧）。</para>
+    /// </summary>
+    internal static uint? PageColorArgb() => TryRoot()?.Surface.PageColorArgb;
+
+    /// <summary>
     /// 按像素归属取透明度策略（**唯一运行期读点**：<see cref="UiPlan.AlphaPolicyFor"/>）。
     /// <para>未装载声明 ⇒ 属性面固定不透明（与旧行为逐值相同），不静默晋档。</para>
     /// </summary>
@@ -50,6 +56,17 @@ internal static class CardUiPlanHost
         var plan = TryPlan();
         return plan is null ? UiAlphaPolicy.PropertyOpaque : plan.AlphaPolicyFor(renderOwner);
     }
+
+    /// <summary>
+    /// 本进程唯一的逐槽写出口决策源（Card 计划；未装载声明 ⇒ null，禁伪造）。
+    /// <para>Frame 侧只读本值：禁在宿主再判「透不透 / 用哪个出口」。</para>
+    /// </summary>
+    internal static IUiSurfaceDecisionSource? DecisionSource() => TryRoot()?.Surface;
+
+    /// <summary>按槽取写出口决策（未登记/未装载 ⇒ null，调用方显式处置）。</summary>
+    /// <param name="slot">材质槽。</param>
+    internal static UiSurfaceDecision? SurfaceDecisionFor(string? slot)
+        => string.IsNullOrEmpty(slot) ? null : DecisionSource()?.DecisionFor(slot!);
 
     /// <summary>
     /// 执行「不落笔」指令（surface=none）：计划可用时经 <see cref="IUiExecutionPort.Apply"/> 执行。

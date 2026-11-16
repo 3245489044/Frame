@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Card.Contract.Plan;
 using Modules.CapabilityResolution;
 using Modules.Gather;
 using Share.Conversation.Rendering.Surface;
@@ -24,6 +25,7 @@ public sealed class SurfaceGatherModule : IGatherModule, IGatherRoundAware
     private readonly Func<SurfaceProgram?> _program;
     private readonly ISurfaceSelectionSource _selection;
     private readonly string _carrier;
+    private readonly Func<IUiSurfaceDecisionSource?>? _decisions;
     private GatherRound? _round;
 
     /// <summary>构造聚拢模块。</summary>
@@ -31,16 +33,19 @@ public sealed class SurfaceGatherModule : IGatherModule, IGatherRoundAware
     /// <param name="program">表面程序取值（未装配 ⇒ null）。</param>
     /// <param name="selection">选择源（装配期注入）。</param>
     /// <param name="carrier">载体 id（由产品视图映射）。</param>
+    /// <param name="decisions">写出口决策源提供器（Card 计划；null ⇒ 产物不带决策）。</param>
     public SurfaceGatherModule(
         GatherViewSpec view,
         Func<SurfaceProgram?> program,
         ISurfaceSelectionSource selection,
-        string carrier)
+        string carrier,
+        Func<IUiSurfaceDecisionSource?>? decisions = null)
     {
         _view = view ?? throw new ArgumentNullException(nameof(view));
         _program = program ?? throw new ArgumentNullException(nameof(program));
         _selection = selection ?? throw new ArgumentNullException(nameof(selection));
         _carrier = carrier ?? string.Empty;
+        _decisions = decisions;
     }
 
     /// <inheritdoc />
@@ -106,7 +111,7 @@ public sealed class SurfaceGatherModule : IGatherModule, IGatherRoundAware
         }
 
         var selection = _selection.Select(_view.View, effectiveCarrier);
-        return SurfacePlanBuilder.Build(program, effectiveCarrier, selection);
+        return SurfacePlanBuilder.Build(program, effectiveCarrier, selection, decisions: _decisions);
     }
 
     private static CapabilityMatrix CapabilitiesOf(SurfaceProgram? program)

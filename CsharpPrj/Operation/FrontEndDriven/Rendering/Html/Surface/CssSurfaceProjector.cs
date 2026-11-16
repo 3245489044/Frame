@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -245,6 +245,10 @@ public static class CssSurfaceProjector
             backgroundAttachments.AddRange(projection.Attachments);
             backdropFilter = projection.BackdropFilter;
             foreach (var (kind, detail) in projection.Skipped) SkipLayer(skipped, kind, detail);
+
+            // E8：HTML 载体只投影第一面；其余面必须记账（禁静默截断——无记录的丢弃等于「看不见的失败」）。
+            for (var extraFace = 1; extraFace < layerPlan.Faces.Count; extraFace++)
+                SkipLayer(skipped, "multi-face-truncated", extraFace.ToString(CultureInfo.InvariantCulture));
         }
 
         foreach (var layerSpec in parsed.Specs)

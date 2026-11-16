@@ -120,6 +120,7 @@ function Read-UiEntryManifest {
         IncludeOrder      = 'declared'
         Includes          = @()
         Slots             = @()
+        SurfaceSlots      = @()
         ContainerSlots    = @()
         Pipeline          = [ordered]@{}
         KnownMissing      = @()
@@ -137,6 +138,7 @@ function Read-UiEntryManifest {
     $text = [System.IO.File]::ReadAllText($entryPath)
     $includes = [System.Collections.Generic.List[object]]::new()
     $slotRows = [System.Collections.Generic.List[object]]::new()
+    $surfaceSlotRows = [System.Collections.Generic.List[object]]::new()
     $containerSlotRows = [System.Collections.Generic.List[object]]::new()
     $knownMissing = [System.Collections.Generic.List[object]]::new()
     $pipeline = [ordered]@{}
@@ -191,11 +193,33 @@ function Read-UiEntryManifest {
                 $slotName = if ($args.Contains('slot')) { [string]$args['slot'] } else { '' }
                 if ([string]::IsNullOrWhiteSpace($slotName)) { $errors.Add('[UB8] @slot 缺 slot 键（矩阵行不可判）'); continue }
                 $slotRows.Add([pscustomobject]@{
-                        Slot   = $slotName
-                        Tier   = if ($args.Contains('tier')) { [string]$args['tier'] } else { 'any' }
-                        Role   = if ($args.Contains('role')) { [string]$args['role'] } else { '' }
-                        Edge   = if ($args.Contains('edge')) { [string]$args['edge'] } else { '' }
-                        Render = if ($args.Contains('render')) { [string]$args['render'] } else { '' }
+                        Slot    = $slotName
+                        Tier    = if ($args.Contains('tier')) { [string]$args['tier'] } else { 'any' }
+                        Role    = if ($args.Contains('role')) { [string]$args['role'] } else { '' }
+                        Edge    = if ($args.Contains('edge')) { [string]$args['edge'] } else { '' }
+                        Render  = if ($args.Contains('render')) { [string]$args['render'] } else { '' }
+                        Surface = if ($args.Contains('surface')) { [string]$args['surface'] } else { '' }
+                    })
+            }
+            'surfaceSlot' {
+                # 槽结构事实（唯一来源）：membership / 容量 / backdrop 判定 / 理由；缺键即生成失败。
+                $sSlot = if ($args.Contains('slot')) { [string]$args['slot'] } else { '' }
+                $sCapacity = if ($args.Contains('capacity')) { [string]$args['capacity'] } else { '' }
+                $sBackdrop = if ($args.Contains('backdrop')) { [string]$args['backdrop'] } else { '' }
+                $sReason = if ($args.Contains('reason')) { [string]$args['reason'] } else { '' }
+                if ([string]::IsNullOrWhiteSpace($sSlot) -or [string]::IsNullOrWhiteSpace($sCapacity) -or [string]::IsNullOrWhiteSpace($sBackdrop)) {
+                    $errors.Add('[UB10] @surfaceSlot 缺 slot/capacity/backdrop 键（槽结构事实不可判）')
+                    continue
+                }
+                if ($sBackdrop -notin @('structural', 'glass-leaf', 'no-backdrop')) {
+                    $errors.Add("[UB10] @surfaceSlot backdrop 非法：$sSlot/$sBackdrop（须 structural|glass-leaf|no-backdrop）")
+                    continue
+                }
+                $surfaceSlotRows.Add([pscustomobject]@{
+                        Slot     = $sSlot
+                        Capacity = $sCapacity
+                        Backdrop = $sBackdrop
+                        Reason   = $sReason
                     })
             }
             'containerSlot' {
@@ -228,11 +252,28 @@ function Read-UiEntryManifest {
         if ([string]::IsNullOrWhiteSpace($row.Role) -or [string]::IsNullOrWhiteSpace($row.Edge) -or [string]::IsNullOrWhiteSpace($row.Render)) {
             $errors.Add("[UB8] @slot 行不完整（role/edge/render 须全给）：$($row.Slot)|$($row.Tier)")
         }
+        if ($row.Surface -notin @('surface', 'image', 'property', 'none')) {
+            $errors.Add("[UB8] @slot surface 非法或缺省：$($row.Slot)|$($row.Tier)/'$($row.Surface)'（须 surface|image|property|none）")
+        }
+    }
+
+    if ($surfaceSlotRows.Count -eq 0) { $errors.Add('[UB10] 入口未登记任何 @surfaceSlot 行（槽结构事实无标的）') }
+    $slotNames = @($slotRows | ForEach-Object { [string]$_.Slot } | Sort-Object -Unique)
+    $surfaceNames = @($surfaceSlotRows | ForEach-Object { [string]$_.Slot })
+    foreach ($name in ($surfaceNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })) {
+        $errors.Add("[UB10] @surfaceSlot 槽重复：$name（同一槽只能有一条结构事实）")
+    }
+    foreach ($name in $slotNames) {
+        if ($surfaceNames -notcontains $name) { $errors.Add("[UB10] @slot 槽缺 @surfaceSlot 结构事实：$name") }
+    }
+    foreach ($name in $surfaceNames) {
+        if ($slotNames -notcontains $name) { $errors.Add("[UB10] @surfaceSlot 指向未登记槽：$name") }
     }
 
     $manifest.Bundle = ($bundleCount -eq 1)
     $manifest.Includes = $includes.ToArray()
     $manifest.Slots = $slotRows.ToArray()
+    $manifest.SurfaceSlots = $surfaceSlotRows.ToArray()
     $manifest.ContainerSlots = $containerSlotRows.ToArray()
     $manifest.Pipeline = $pipeline
     $manifest.KnownMissing = $knownMissing.ToArray()
@@ -342,11 +383,11 @@ function New-UiGeneratedArtifact {
     $expandedSlotRows = [System.Collections.Generic.List[object]]::new()
     foreach ($row in $Manifest.Slots) {
         if ([string]$row.Tier -eq 'any') {
-            $expandedSlotRows.Add([ordered]@{ slot = $row.Slot; tier = 'root'; role = $row.Role; edge = $row.Edge; render = $row.Render })
-            $expandedSlotRows.Add([ordered]@{ slot = $row.Slot; tier = 'nested'; role = $row.Role; edge = $row.Edge; render = $row.Render })
+            $expandedSlotRows.Add([ordered]@{ slot = $row.Slot; tier = 'root'; role = $row.Role; edge = $row.Edge; render = $row.Render; surface = $row.Surface })
+            $expandedSlotRows.Add([ordered]@{ slot = $row.Slot; tier = 'nested'; role = $row.Role; edge = $row.Edge; render = $row.Render; surface = $row.Surface })
         }
         else {
-            $expandedSlotRows.Add([ordered]@{ slot = $row.Slot; tier = $row.Tier; role = $row.Role; edge = $row.Edge; render = $row.Render })
+            $expandedSlotRows.Add([ordered]@{ slot = $row.Slot; tier = $row.Tier; role = $row.Role; edge = $row.Edge; render = $row.Render; surface = $row.Surface })
         }
     }
 
@@ -367,6 +408,7 @@ function New-UiGeneratedArtifact {
             slots          = $slotValues
             roleSlotValues = $slotList
             slotRows       = @($expandedSlotRows)
+            surfaceSlots   = @($Manifest.SurfaceSlots)
             tokens    = $facts.Tokens
             materials = $facts.Materials
             profiles  = $facts.Profiles
@@ -377,6 +419,7 @@ function New-UiGeneratedArtifact {
             bytes     = $includeBytes
             slotRows       = @($Manifest.Slots).Count
             slots          = $slotValues.Count
+            surfaceSlots   = @($Manifest.SurfaceSlots).Count
             roleSlotValues = $slotList.Count
             tokens    = $facts.Tokens.Count
             materials = $facts.Materials.Count
@@ -438,13 +481,16 @@ function New-SurfaceSlotsArtifact {
     $lines.Add('namespace Share.Conversation.Rendering.Surface;')
     $lines.Add('')
     $lines.Add('/// <summary>槽矩阵行（声明 @slot 的直投影；tier=any 已展开为 root/nested 两行）。</summary>')
-    $lines.Add('public sealed record SurfaceSlotRow(string Slot, string Tier, string Role, string EdgeOwner, string RenderOwner);')
+    $lines.Add('public sealed record SurfaceSlotRow(string Slot, string Tier, string Role, string EdgeOwner, string RenderOwner, string Surface);')
+    $lines.Add('')
+    $lines.Add('/// <summary>槽结构事实（声明 @surfaceSlot 的直投影：membership / 容量 / backdrop 判定 / 理由）。</summary>')
+    $lines.Add('public sealed record SurfaceSlotDeclaration(string Slot, string Capacity, string Backdrop, string Reason);')
     $lines.Add('')
     $lines.Add('/// <summary>槽矩阵声明产物（唯一来源 = ui.entry.ushar 的 @slot 行）。</summary>')
     $lines.Add('public static class SurfaceSlotsGenerated')
     $lines.Add('{')
     $lines.Add('    /// <summary>产物 schema。</summary>')
-    $lines.Add('    public const string Schema = "surface-slots-v1";')
+    $lines.Add('    public const string Schema = "surface-slots-v2";')
     $lines.Add('')
     $lines.Add('    /// <summary>唯一入口（相对仓库根）。</summary>')
     $lines.Add('    public const string GeneratedFrom = "Config/ui/ui.entry.ushar";')
@@ -459,8 +505,8 @@ function New-SurfaceSlotsArtifact {
     $expanded = [System.Collections.Generic.List[object]]::new()
     foreach ($row in $Manifest.Slots) {
         if ([string]$row.Tier -eq 'any') {
-            $expanded.Add([pscustomobject]@{ Slot = $row.Slot; Tier = 'root'; Role = $row.Role; Edge = $row.Edge; Render = $row.Render })
-            $expanded.Add([pscustomobject]@{ Slot = $row.Slot; Tier = 'nested'; Role = $row.Role; Edge = $row.Edge; Render = $row.Render })
+            $expanded.Add([pscustomobject]@{ Slot = $row.Slot; Tier = 'root'; Role = $row.Role; Edge = $row.Edge; Render = $row.Render; Surface = $row.Surface })
+            $expanded.Add([pscustomobject]@{ Slot = $row.Slot; Tier = 'nested'; Role = $row.Role; Edge = $row.Edge; Render = $row.Render; Surface = $row.Surface })
         }
         else {
             $expanded.Add($row)
@@ -468,9 +514,30 @@ function New-SurfaceSlotsArtifact {
     }
     foreach ($row in $expanded) {
         $slotExpr = & $resolveSlotExpr $row.Slot
-        $lines.Add(('        new SurfaceSlotRow({0}, "{1}", "{2}", "{3}", "{4}"),' -f $slotExpr, $row.Tier, $row.Role, $row.Edge, $row.Render))
+        $lines.Add(('        new SurfaceSlotRow({0}, "{1}", "{2}", "{3}", "{4}", "{5}"),' -f $slotExpr, $row.Tier, $row.Role, $row.Edge, $row.Render, $row.Surface))
     }
 
+    $lines.Add('    };')
+    $lines.Add('')
+    $lines.Add('    /// <summary>槽结构事实（capacity/backdrop/reason 的唯一来源）。</summary>')
+    $lines.Add('    public static readonly IReadOnlyList<SurfaceSlotDeclaration> Declarations = new SurfaceSlotDeclaration[]')
+    $lines.Add('    {')
+    $capacityWords = @('all', 'none', 'backdrop', 'ring', 'chrome', 'edgeband', 'texture', 'pagefield')
+    foreach ($decl in $Manifest.SurfaceSlots) {
+        $declExpr = & $resolveSlotExpr $decl.Slot
+        $capacity = ([string]$decl.Capacity).ToLowerInvariant()
+        if ($capacity -notin @('all', 'none')) {
+            foreach ($word in ($capacity -split '[|,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+                if ($capacityWords -notcontains $word) {
+                    throw ("ui-surface-capacity-word: 槽 '$($decl.Slot)' 的 capacity 词非法 '$word'（须 all|none|backdrop|ring|chrome|edgeband|texture|pagefield）")
+                }
+            }
+        }
+        if ([string]$decl.Backdrop -notin @('structural', 'glass-leaf', 'no-backdrop')) {
+            throw ("ui-surface-backdrop-word: 槽 '$($decl.Slot)' 的 backdrop 非法 '$($decl.Backdrop)'（须 structural|glass-leaf|no-backdrop）")
+        }
+        $lines.Add(('        new SurfaceSlotDeclaration({0}, "{1}", "{2}", "{3}"),' -f $declExpr, $capacity, $decl.Backdrop, $decl.Reason))
+    }
     $lines.Add('    };')
     $lines.Add('')
     $lines.Add('    /// <summary>角色 → 材质槽（声明 surface_setting_role_*_slot 的直投影）。</summary>')

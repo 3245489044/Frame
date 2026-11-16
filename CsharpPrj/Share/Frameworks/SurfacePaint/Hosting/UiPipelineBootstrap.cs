@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using Card.Contract.Ports;
 using Share.SurfaceVolume;
 
 namespace Share.SurfacePaint.Hosting;
@@ -23,7 +24,7 @@ public static class UiPipelineBootstrap
     /// <param name="reason">失败/降级原因码（成功时为 <c>ok</c>）。</param>
     /// <param name="startDirectory">上溯起点（缺省 = 程序集目录）。</param>
     public static bool TryResolve(out SurfacePipelineMode mode, out string reason, string? startDirectory = null)
-        => TryResolve(out mode, out reason, UiHostFacts.Conservative, startDirectory);
+        => TryResolve(out mode, out reason, HostEvidence.Conservative, startDirectory);
 
     /// <summary>
     /// 尝试解析模式（宿主事实由调用方注入；<b>生产装配必须走本重载</b>）。
@@ -37,7 +38,7 @@ public static class UiPipelineBootstrap
     public static bool TryResolve(
         out SurfacePipelineMode mode,
         out string reason,
-        UiHostFacts host,
+        HostEvidence host,
         string? startDirectory = null)
     {
         var resolved = TryResolvePlan(out var plan, out reason, host, startDirectory);
@@ -56,7 +57,7 @@ public static class UiPipelineBootstrap
     public static bool TryResolvePlan(
         out UiRenderPlan plan,
         out string reason,
-        UiHostFacts host,
+        HostEvidence host,
         string? startDirectory = null)
     {
         plan = UiRenderPlan.Empty;

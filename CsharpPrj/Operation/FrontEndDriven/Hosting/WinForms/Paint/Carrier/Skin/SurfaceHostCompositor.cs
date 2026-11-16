@@ -4,6 +4,9 @@ using System;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using Card.Contract.Plan;
+using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Planning;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
@@ -148,7 +151,23 @@ public static class SurfaceHostCompositor
         face = default!;
         // 填充取值单源 = SurfaceMaterialFace（与页底色/属性通道同一口径：fill|gradient、A>0 叠底）。
         // 属性通道不能承载 alpha：基色取「控件背后的真实像素」（合成图/背板），再由材质 fill 叠色。
-        var behind = BehindOf(control);
+        // 透明度策略唯一运行期读点（UiPlan.AlphaPolicyFor）：结构面（Composed）不得再叠不透明底，
+        // Legacy / 属性面（PropertyOpaque）逐值等同旧行为。
+        // 声明产物/程序集缺件 ⇒ 记一条并退回逐值相同的不透明口径（禁静默，也禁把像素路径拖崩）。
+        UiAlphaPolicy policy;
+        try
+        {
+            policy = CardUiPlanHost.AlphaPolicyFor("property");
+        }
+        catch (Exception error)
+        {
+            FrontEndDrivenLog.Log("UiCardPlan_unavailable_at_compositor", new { reason = error.GetType().Name });
+            policy = UiAlphaPolicy.PropertyOpaque;
+        }
+
+        var behind = policy == UiAlphaPolicy.Structural
+            ? (Argb: OpaqueBehind(control), Source: SurfaceBehindSource.Opaque)
+            : BehindOf(control);
         if (!SurfaceMaterialFace.TryGetOpaqueFill(material, behind.Argb, out var argb)) return false;
 
         face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))

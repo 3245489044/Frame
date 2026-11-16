@@ -44,6 +44,18 @@
         "to": "$(CsharpPrjDir)..\\..\\Projects\\Card\\Card.Contract\\Card.Contract.csproj",
         "kind": "layer",
         "reason": "2026-11-16 A6：UI 计划类型（UiPlan/UiPipelinePlan/UiSlotPlan/UiSlotRow/UiPresentModel/UiBackdropSource/UiAlphaPolicy）唯一身份 = Card.Contract.Plan，跨 Agent/Engine/WinForms/HTML 共享；宿主 → Card 单向引用，Card 不得反向引用 Frame。守卫对应属性 LayerBarrier_ExceptionCardContract"
+      },
+      {
+        "from": "FrontEndDriven",
+        "to": "$(CsharpPrjDir)..\\..\\Projects\\Card\\Card.Contract\\Card.Contract.csproj",
+        "kind": "layer",
+        "reason": "2026-11-16 c04-d3：执行端口实现 IUiExecutionPort、读 UiExecutionPlan/UiControlTarget 需 Contract 计划类型；宿主（Operation/L4）→ Card 单向，Card 不反向引用 Frame"
+      },
+      {
+        "from": "FrontEndDriven",
+        "to": "$(CsharpPrjDir)..\\..\\Projects\\Card\\Card.Visual\\Card.Visual.csproj",
+        "kind": "layer",
+        "reason": "2026-11-16 c04-d3：唯一装配点 UiCompositionRoot（声明 × 宿主事实 × 覆盖 ⇒ 计划/表面/执行指令）由宿主调用一次；组合根只依赖 Card.Contract，不构成回边"
       }
     ]
   },

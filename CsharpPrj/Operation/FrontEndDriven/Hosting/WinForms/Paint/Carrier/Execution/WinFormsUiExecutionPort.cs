@@ -1,0 +1,178 @@
+#nullable enable
+
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Card.Contract.Plan;
+using Card.Contract.Ports;
+using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+
+namespace FrontEndDriven.WinForms.Paint.Carrier.Execution;
+
+/// <summary>
+/// WinForms 执行端口（<see cref="IUiExecutionPort"/> 的**唯一** WinForms 实现）。
+/// <para>纪律：只按 <see cref="UiExecutionOp.Channel"/> 落笔；不读呈现模型分支、不对控件类型/槽名做分支、
+/// 不自取色（色值已由 Card 的投影段落定，本类只做值 → 平台调用的翻译）。</para>
+/// <para>失败姿态：目标控件解析不到 ⇒ 记账可见（<c>UiExecutionPort_target_missing</c>），不静默跳过。</para>
+/// </summary>
+internal sealed class WinFormsUiExecutionPort : IUiExecutionPort
+{
+    private readonly Func<string, Control?> _resolve;
+
+    // 逐控件位图缓存：键 = 最终 ARGB + 尺寸 + DPI（同代同尺寸不重复分配）。
+    private static readonly ConditionalWeakTable<Control, ImageCache> Images = new();
+
+    /// <summary>按控件键取控件（宿主装配期注入；不在此猜控件身份）。</summary>
+    /// <param name="resolve">控件键 → 控件（<see cref="SurfaceAmbient.IdOf"/> 同源）。</param>
+    internal WinFormsUiExecutionPort(Func<string, Control?> resolve)
+    {
+        _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
+    }
+
+    /// <inheritdoc />
+    public void Apply(UiExecutionPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+
+        foreach (var op in plan.Ops)
+        {
+            var control = _resolve(op.ControlKey);
+            if (control is null || control.IsDisposed)
+            {
+                // 计划给出的控件在此宿主不存在 = 宿主事实与计划不一致，必须可见。
+                FrontEndDrivenLog.Log("UiExecutionPort_target_missing", new
+                {
+                    plan = plan.WindowKey,
+                    control = op.ControlKey,
+                    channel = op.Channel.ToString(),
+                    note = op.Note,
+                });
+                continue;
+            }
+
+            switch (op.Channel)
+            {
+                case UiExecutionChannel.Visibility:
+                    // 不落笔：显式卸除（原因已在 note），禁静默保留旧绘制。
+                    SkinDecorator.Detach(control);
+                    break;
+
+                case UiExecutionChannel.Fill:
+                    ApplyFill(control, op);
+                    break;
+
+                case UiExecutionChannel.Image:
+                    ApplyImage(control, op);
+                    break;
+
+                case UiExecutionChannel.Stroke:
+                    ApplyStroke(control, op);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>底色填充：<c>surface</c> 面归合成器（本条不写像素），<c>property</c> 面写 BackColor。</summary>
+    private static void ApplyFill(Control control, UiExecutionOp op)
+    {
+        if (IsSurface(op.Surface))
+        {
+            // 整窗合成切片：像素由 Composer 拥有（INV-1），本条只表达「已委托」。
+            return;
+        }
+
+        control.BackColor = SurfaceColorOf.FromArgb(op.Argb);
+    }
+
+    /// <summary>逐控件位图：贴 <see cref="Control.BackgroundImage"/>（控件仍自绘文字/勾选）。</summary>
+    private static void ApplyImage(Control control, UiExecutionOp op)
+    {
+        var width = Math.Max(1, control.ClientSize.Width);
+        var height = Math.Max(1, control.ClientSize.Height);
+        var dpi = control.DeviceDpi;
+        var cache = Images.GetValue(control, static _ => new ImageCache());
+        if (cache.Matches(op.Argb, width, height, dpi))
+        {
+            control.BackgroundImageLayout = ImageLayout.Stretch;
+            control.BackgroundImage = cache.Image;
+            return;
+        }
+
+        var previous = cache.Image;
+        cache.Image = CreateBitmap(op.Argb, width, height);
+        cache.Argb = op.Argb;
+        cache.Width = width;
+        cache.Height = height;
+        cache.Dpi = dpi;
+
+        control.BackgroundImageLayout = ImageLayout.Stretch;
+        control.BackgroundImage = cache.Image;
+        previous?.Dispose();
+    }
+
+    /// <summary>描边：仅自绘外壳族（Flat 按钮）有可写边位；其余显式记账「本载体无声明边位」。</summary>
+    private static void ApplyStroke(Control control, UiExecutionOp op)
+    {
+        if (control is ButtonBase button)
+        {
+            button.FlatAppearance.BorderSize = Math.Max(0, op.WidthPx);
+            button.FlatAppearance.BorderColor = SurfaceColorOf.FromArgb(op.Argb);
+            return;
+        }
+
+        FrontEndDrivenLog.Log("UiExecutionPort_stroke_unavailable", new
+        {
+            type = control.GetType().Name,
+            control = control.Name,
+            width = op.WidthPx,
+            note = op.Note,
+        });
+    }
+
+    private static bool IsSurface(string? surface)
+        => string.Equals((surface ?? string.Empty).Trim(), "surface", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>32bppARGB 位图（纯色面；不在此解析材质、不另算模糊）。</summary>
+    private static Bitmap CreateBitmap(uint argb, int width, int height)
+    {
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        var data = bitmap.LockBits(
+            new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var row = new int[width];
+            Array.Fill(row, unchecked((int)argb));
+            for (var y = 0; y < height; y++)
+            {
+                Marshal.Copy(row, 0, data.Scan0 + (y * data.Stride), width);
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        return bitmap;
+    }
+
+    private sealed class ImageCache
+    {
+        internal Bitmap? Image { get; set; }
+
+        internal uint Argb { get; set; } = uint.MaxValue;
+
+        internal int Width { get; set; } = -1;
+
+        internal int Height { get; set; } = -1;
+
+        internal int Dpi { get; set; } = -1;
+
+        internal bool Matches(uint argb, int width, int height, int dpi)
+            => Image is not null && Argb == argb && Width == width && Height == height && Dpi == dpi;
+    }
+}

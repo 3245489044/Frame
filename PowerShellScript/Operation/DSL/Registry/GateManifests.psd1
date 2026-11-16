@@ -3468,5 +3468,14 @@
         Tier   = 'fast'
         Note   = '像素写者唯一（09 R2）：四处写入口都有 owner 守卫 + 会话按 owner 早退 + 叶子两处复核（-NegativeControl 为离线负对照）'
     }
+
+    SurfaceSlotDeclaration = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '槽结构事实唯一来源（04 D1）：契约无硬表 + Card 槽行 6 列 + Frame @surfaceSlot 覆盖全槽 + 受控词对 + 生成物计数正对照'
+    }
 }
 

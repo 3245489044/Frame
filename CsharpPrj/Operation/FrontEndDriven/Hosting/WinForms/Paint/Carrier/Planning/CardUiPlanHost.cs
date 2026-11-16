@@ -1,0 +1,157 @@
+#nullable enable
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Windows.Forms;
+using Card.Contract.Plan;
+using Card.Contract.Ports;
+using Card.Visual;
+using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Execution;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+
+namespace FrontEndDriven.WinForms.Paint.Carrier.Planning;
+
+/// <summary>
+/// 窗口级计划宿主（**唯一装配点**）：Card 声明 → <see cref="UiCompositionRoot"/> → 计划 / 执行指令。
+/// <para>为什么需要：宿主此前没有任何「计划」入口，通道/像素归属/透明度只能各判一次；本类保证
+/// 每进程只裁决一次（缓存键 = 声明指纹 + 宿主事实 + 覆盖集），像素路径只读结果。</para>
+/// <para>失败姿态：声明产物缺失/不可用 ⇒ 返回 null 并记账 <c>UiCardPlan_unavailable</c>（禁伪造计划）。</para>
+/// </summary>
+internal static class CardUiPlanHost
+{
+    private const string ArtifactName = "ui-surface.generated.json";
+
+    private static readonly object Gate = new();
+    private static readonly ConcurrentDictionary<string, WeakReference<Control>> Controls = new(StringComparer.Ordinal);
+
+    private static UiCompositionRoot? _root;
+    private static WinFormsUiExecutionPort? _port;
+    private static string? _artifactPath;
+    private static string? _unavailableReason;
+    private static DateTime _artifactStamp;
+    private static long _artifactLength = -1;
+    private static bool _reported;
+
+    /// <summary>本进程唯一的 UI 计划（未装载声明 ⇒ null）。</summary>
+    internal static UiPlan? TryPlan() => TryRoot()?.Plan;
+
+    /// <summary>
+    /// 按像素归属取透明度策略（**唯一运行期读点**：<see cref="UiPlan.AlphaPolicyFor"/>）。
+    /// <para>未装载声明 ⇒ 属性面固定不透明（与旧行为逐值相同），不静默晋档。</para>
+    /// </summary>
+    /// <param name="renderOwner">像素归属词（composer / property / platform）。</param>
+    internal static UiAlphaPolicy AlphaPolicyFor(string renderOwner)
+    {
+        var plan = TryPlan();
+        return plan is null ? UiAlphaPolicy.PropertyOpaque : plan.AlphaPolicyFor(renderOwner);
+    }
+
+    /// <summary>
+    /// 执行「不落笔」指令（surface=none）：计划可用时经 <see cref="IUiExecutionPort.Apply"/> 执行。
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="slot">声明槽名。</param>
+    internal static bool TryExecuteNone(Control control, string? slot)
+    {
+        var root = TryRoot();
+        if (root is null || control.IsDisposed) return false;
+
+        var key = SurfaceAmbient.IdOf(control);
+        Controls[key] = new WeakReference<Control>(control);
+        var plan = root.Execute(key, new[] { new UiControlTarget(key, slot ?? string.Empty) });
+
+        var port = _port ??= new WinFormsUiExecutionPort(ResolveControl);
+        port.Apply(plan);
+        return true;
+    }
+
+    private static Control? ResolveControl(string key)
+        => Controls.TryGetValue(key, out var reference) && reference.TryGetTarget(out var control) && !control.IsDisposed
+            ? control
+            : null;
+
+    private static UiCompositionRoot? TryRoot()
+    {
+        var path = FindArtifact();
+        if (path is null)
+        {
+            Report("card-declaration-not-found");
+            return null;
+        }
+
+        var stamp = File.GetLastWriteTimeUtc(path);
+        var length = new FileInfo(path).Length;
+        lock (Gate)
+        {
+            if (_root is not null && string.Equals(_artifactPath, path, StringComparison.OrdinalIgnoreCase)
+                && _artifactStamp == stamp && _artifactLength == length)
+            {
+                return _root;
+            }
+
+            try
+            {
+                var asset = UiVisualAssetLoader.LoadFile(path);
+                if (!asset.IsUsable || asset.Declaration is null)
+                {
+                    _root = null;
+                    Report("card-declaration-unusable:" + string.Join(",", asset.Issues));
+                    return null;
+                }
+
+                _root = UiCompositionRoot.Create(asset.Declaration, HostEvidence.Conservative);
+                _artifactPath = path;
+                _artifactStamp = stamp;
+                _artifactLength = length;
+                _unavailableReason = null;
+                _reported = false;
+                return _root;
+            }
+            catch (Exception error)
+            {
+                _root = null;
+                Report("card-declaration-load-failed:" + error.GetType().Name);
+                return null;
+            }
+        }
+    }
+
+    /// <summary>按确定性顺序找唯一产物（启动期一次；同一次失败只记一条）。</summary>
+    private static string? FindArtifact()
+        => FindFrom(AppContext.BaseDirectory) ?? FindFrom(Directory.GetCurrentDirectory());
+
+    private static string? FindFrom(string? start)
+    {
+        if (string.IsNullOrWhiteSpace(start)) return null;
+        var directory = new DirectoryInfo(start);
+        for (var depth = 0; directory is not null && depth < 12; depth++)
+        {
+            foreach (var candidate in Candidates(directory.FullName))
+            {
+                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+            }
+
+            directory = directory.Parent;
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> Candidates(string directory)
+    {
+        yield return Path.Combine(directory, "config", ArtifactName);
+        yield return Path.Combine(directory, "Projects", "Card", "BuildOutput", "Declaration", "Debug", "config", ArtifactName);
+        yield return Path.Combine(directory, "Projects", "Card", "BuildOutput", "Declaration", "Release", "config", ArtifactName);
+    }
+
+    private static void Report(string reason)
+    {
+        if (_reported && string.Equals(_unavailableReason, reason, StringComparison.Ordinal)) return;
+        _reported = true;
+        _unavailableReason = reason;
+        FrontEndDrivenLog.Log("UiCardPlan_unavailable", new { reason, artifact = _artifactPath });
+    }
+}

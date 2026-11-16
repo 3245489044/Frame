@@ -5,27 +5,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Card.Contract.Ports;
 
 namespace Share.SurfacePaint.Hosting;
-
-/// <summary>
-/// 宿主事实（运行期输入；与声明 caps 相乘得出准入，禁替代声明）。
-/// </summary>
-/// <param name="Carrier">载体标识（winforms / html）。</param>
-/// <param name="DeclaresComposition">宿主是否声明支持整窗合成。</param>
-/// <param name="BackdropSupported">背板是否原生支持。</param>
-/// <param name="BackdropEmulated">背板是否以模拟方式支持（仍可合成）。</param>
-/// <param name="VolumeAvailable">体积/整屏求值是否可用。</param>
-public readonly record struct UiHostFacts(
-    string Carrier,
-    bool DeclaresComposition,
-    bool BackdropSupported,
-    bool BackdropEmulated,
-    bool VolumeAvailable)
-{
-    /// <summary>保守默认（未声明合成 ⇒ Legacy；禁凭「可能支持」晋档）。</summary>
-    public static UiHostFacts Conservative { get; } = new("winforms", false, false, false, false);
-}
 
 /// <summary>
 /// 用户态选择（唯一用户态载体；替代 <c>ui-layout-state.json</c> 的 profile/overrides 多处读取）。
@@ -236,7 +218,8 @@ public static class UiDeclarationLoader
                 ReadString(row, "tier"),
                 ReadString(row, "role"),
                 ReadString(row, "edge"),
-                ReadString(row, "render")));
+                ReadString(row, "render"),
+                ReadString(row, "surface")));
         }
 
         return items.ToArray();
@@ -302,7 +285,7 @@ public static class UiRenderPlanFactory
     /// <param name="snapshot">声明快照（须由 <see cref="UiDeclarationLoader"/> 产出）。</param>
     /// <param name="host">宿主事实。</param>
     /// <param name="selection">用户态选择（null ⇒ 无覆盖）。</param>
-    public static UiRenderPlan Build(UiDeclarationSnapshot snapshot, UiHostFacts host, UiUserSelection? selection = null)
+    public static UiRenderPlan Build(UiDeclarationSnapshot snapshot, HostEvidence host, UiUserSelection? selection = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
@@ -329,16 +312,17 @@ public static class UiRenderPlanFactory
             profile = snapshot.PipelineValue("active_profile", string.Empty);
         }
 
-        // 槽计划：root 层行一槽一条（declaration.slotRows 直投影）；alpha 由唯一规则表给出。
+        // 槽计划：声明行全量投影（root + nested 两键；消费方按 Tier 选择）；alpha 由唯一规则表给出。
         var slots = new List<UiSlotPlan>();
         foreach (var row in snapshot.SlotRows)
         {
-            if (!string.Equals(row.Tier, "root", StringComparison.OrdinalIgnoreCase)) continue;
             slots.Add(new UiSlotPlan(
                 row.Slot,
+                row.Tier,
                 row.Role,
                 row.EdgeOwner,
                 row.RenderOwner,
+                row.Surface,
                 UiRenderPlan.ResolveAlphaPolicy(pipeline, row.RenderOwner)));
         }
 
@@ -356,7 +340,7 @@ public static class UiRenderPlanFactory
     /// </summary>
     /// <param name="declared">声明值（auto / composed / legacy）。</param>
     /// <param name="host">宿主事实。</param>
-    public static UiPresentModel ResolvePresentModel(string declared, UiHostFacts host)
+    public static UiPresentModel ResolvePresentModel(string declared, HostEvidence host)
     {
         if (string.Equals(declared, "composed", StringComparison.OrdinalIgnoreCase)) return UiPresentModel.Composed;
         if (string.Equals(declared, "legacy", StringComparison.OrdinalIgnoreCase)) return UiPresentModel.Legacy;
@@ -370,7 +354,7 @@ public static class UiRenderPlanFactory
     /// </summary>
     /// <param name="declaredPageFieldSource">声明值。</param>
     /// <param name="host">宿主事实。</param>
-    public static UiBackdropSource ResolveBackdrop(string declaredPageFieldSource, UiHostFacts host)
+    public static UiBackdropSource ResolveBackdrop(string declaredPageFieldSource, HostEvidence host)
     {
         if (string.Equals(declaredPageFieldSource, "pagefield", StringComparison.OrdinalIgnoreCase)
             || string.Equals(declaredPageFieldSource, "wallpaper", StringComparison.OrdinalIgnoreCase))

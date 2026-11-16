@@ -229,7 +229,7 @@
 | `TableConvergenceSingleEntry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableConvergenceSingleEntry.ps1` |
 | `TableWriteDeclaration` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableWriteDeclaration.ps1` |
 
-## Declarations（11 件）
+## Declarations（12 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -243,6 +243,7 @@
 | `PortContextShapeEquality` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-PortContextShapeEquality.ps1` |
 | `RuntimeMirror` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-RuntimeMirror.ps1` |
 | `SyntheticVisible` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-SyntheticVisible.ps1` |
+| `TemplateContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-TemplateContract.ps1` |
 | `ThreadingLogKeys` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-ThreadingLogKeys.ps1` |
 
 ## KeySpace（20 件）
@@ -439,12 +440,13 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（23 件）
+## Ui（27 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `FrameCarrierLeak` | fast | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FrameCarrierLeak.ps1` |
 | `FramePlanCompleteness` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FramePlanCompleteness.ps1` |
+| `PixelWriterSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-PixelWriterSingle.ps1` |
 | `SurfaceCacheLedger` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceCacheLedger.gate.psd1` |
 | `SurfaceCardFaceSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceCardFaceSingle.ps1` |
 | `SurfaceCarrierNeutral` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceCarrierNeutral.gate.psd1` |
@@ -458,6 +460,7 @@
 | `SurfaceLogTemplates` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceLogTemplates.ps1` |
 | `SurfaceMaterialGeneric` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceMaterialGeneric.ps1` |
 | `SurfaceMaterialPublish` | full | 0 | Presentation | SingleSource | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceMaterialPublish.ps1` |
+| `SurfaceNodeMatrix` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceNodeMatrix.ps1` |
 | `SurfaceNoPerControlTimer` | full | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1` |
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |
 | `SurfaceRoleCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceRoleCoverage.ps1` |
@@ -465,7 +468,9 @@
 | `SurfaceShadowSoft` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Spec\SurfaceShadowSoft.gate.psd1` |
 | `SurfaceSinglePlacement` | full | 0 | Presentation | Boundary | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSinglePlacement.ps1` |
 | `SurfaceSingleSource` | full | 0 | Presentation | SingleSource | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSingleSource.ps1` |
+| `SurfaceSlotDeclaration` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceSlotDeclaration.ps1` |
 | `UiAcceptance` | full | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Ui\Check-UiAcceptance.ps1` |
+| `UiBundleSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiBundleSingle.ps1` |
 
 ## Usharp（7 件）
 

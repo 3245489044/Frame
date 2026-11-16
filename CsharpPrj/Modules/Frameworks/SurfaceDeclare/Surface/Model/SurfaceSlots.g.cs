@@ -11,55 +11,79 @@ using System.Collections.Generic;
 namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>槽矩阵行（声明 @slot 的直投影；tier=any 已展开为 root/nested 两行）。</summary>
-public sealed record SurfaceSlotRow(string Slot, string Tier, string Role, string EdgeOwner, string RenderOwner);
+public sealed record SurfaceSlotRow(string Slot, string Tier, string Role, string EdgeOwner, string RenderOwner, string Surface);
+
+/// <summary>槽结构事实（声明 @surfaceSlot 的直投影：membership / 容量 / backdrop 判定 / 理由）。</summary>
+public sealed record SurfaceSlotDeclaration(string Slot, string Capacity, string Backdrop, string Reason);
 
 /// <summary>槽矩阵声明产物（唯一来源 = ui.entry.ushar 的 @slot 行）。</summary>
 public static class SurfaceSlotsGenerated
 {
     /// <summary>产物 schema。</summary>
-    public const string Schema = "surface-slots-v1";
+    public const string Schema = "surface-slots-v2";
 
     /// <summary>唯一入口（相对仓库根）。</summary>
     public const string GeneratedFrom = "Config/ui/ui.entry.ushar";
 
     /// <summary>声明指纹（= ui.generated.json 的 fingerprint）。</summary>
-    public const string Fingerprint = "8127d3dede56e95685282ee0610a65cf4a1f4bd6a5a3fc72481676fc43ffc22f";
+    public const string Fingerprint = "69764c7bff8a9f9a925173197ad9825a509ac8323e588cdf4426a1f03440d894";
 
     /// <summary>矩阵行（root/nested 已展开）。</summary>
     public static readonly IReadOnlyList<SurfaceSlotRow> Rows = new SurfaceSlotRow[]
     {
-        new SurfaceSlotRow(SurfaceSlotNames.PanelSurface, "root", "card", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.PanelSurface, "nested", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.RegionSurface, "root", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.RegionSurface, "nested", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.SidebarSurface, "root", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.SidebarSurface, "nested", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.ComposerSurface, "root", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.ComposerSurface, "nested", "region", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.HostSurface, "root", "host", "ancestor", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.HostSurface, "nested", "host", "ancestor", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.ControlSurface, "root", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.ControlSurface, "nested", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.ControlFace, "root", "leaf", "none", "property"),
-        new SurfaceSlotRow(SurfaceSlotNames.ControlFace, "nested", "leaf", "none", "property"),
-        new SurfaceSlotRow(SurfaceSlotNames.RowSurface, "root", "leaf", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.RowSurface, "nested", "leaf", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.RowHover, "root", "leaf", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.RowHover, "nested", "leaf", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.LeafSurface, "root", "leaf", "none", "property"),
-        new SurfaceSlotRow(SurfaceSlotNames.LeafSurface, "nested", "leaf", "none", "property"),
-        new SurfaceSlotRow(SurfaceSlotNames.NestedSurface, "root", "nested", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.NestedSurface, "nested", "nested", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.StreamSurface, "root", "stream", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.StreamSurface, "nested", "stream", "none", "platform"),
-        new SurfaceSlotRow(SurfaceSlotNames.OverlaySurface, "root", "overlay", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.OverlaySurface, "nested", "overlay", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.BubbleSurface, "root", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.BubbleSurface, "nested", "face", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "root", "leaf", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "nested", "leaf", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "root", "leaf", "self", "composer"),
-        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "nested", "leaf", "self", "composer"),
+        new SurfaceSlotRow(SurfaceSlotNames.PanelSurface, "root", "card", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.PanelSurface, "nested", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.RegionSurface, "root", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.RegionSurface, "nested", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.SidebarSurface, "root", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.SidebarSurface, "nested", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.ComposerSurface, "root", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.ComposerSurface, "nested", "region", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.HostSurface, "root", "host", "ancestor", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.HostSurface, "nested", "host", "ancestor", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.ControlSurface, "root", "face", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.ControlSurface, "nested", "face", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.ControlFace, "root", "leaf", "none", "property", "property"),
+        new SurfaceSlotRow(SurfaceSlotNames.ControlFace, "nested", "leaf", "none", "property", "property"),
+        new SurfaceSlotRow(SurfaceSlotNames.RowSurface, "root", "leaf", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.RowSurface, "nested", "leaf", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.RowHover, "root", "leaf", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.RowHover, "nested", "leaf", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.LeafSurface, "root", "leaf", "none", "property", "property"),
+        new SurfaceSlotRow(SurfaceSlotNames.LeafSurface, "nested", "leaf", "none", "property", "property"),
+        new SurfaceSlotRow(SurfaceSlotNames.NestedSurface, "root", "nested", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.NestedSurface, "nested", "nested", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.StreamSurface, "root", "stream", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.StreamSurface, "nested", "stream", "none", "platform", "none"),
+        new SurfaceSlotRow(SurfaceSlotNames.OverlaySurface, "root", "overlay", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.OverlaySurface, "nested", "overlay", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.BubbleSurface, "root", "face", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.BubbleSurface, "nested", "face", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "root", "leaf", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.BubbleStroke, "nested", "leaf", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "root", "leaf", "self", "composer", "surface"),
+        new SurfaceSlotRow(SurfaceSlotNames.PanelStroke, "nested", "leaf", "self", "composer", "surface"),
+    };
+
+    /// <summary>槽结构事实（capacity/backdrop/reason 的唯一来源）。</summary>
+    public static readonly IReadOnlyList<SurfaceSlotDeclaration> Declarations = new SurfaceSlotDeclaration[]
+    {
+        new SurfaceSlotDeclaration(SurfaceSlotNames.HostSurface, "all", "structural", "region-container"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.PanelSurface, "all", "structural", "region-container"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.SidebarSurface, "all", "structural", "region-container"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.ComposerSurface, "all", "structural", "region-container"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.StreamSurface, "all", "structural", "region-container"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.RegionSurface, "all", "structural", "region-container"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.ControlSurface, "all", "glass-leaf", "owner-draw-face"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.ControlFace, "none", "no-backdrop", "property-face-no-self-surface"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.RowSurface, "none", "no-backdrop", "leaf-row-no-draw-surface"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.RowHover, "none", "no-backdrop", "leaf-row-no-draw-surface"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.LeafSurface, "none", "no-backdrop", "leaf-property-face-inherits-ancestor"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.NestedSurface, "none", "no-backdrop", "leaf-nested-inherits-ancestor-face"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.OverlaySurface, "none", "no-backdrop", "leaf-overlay-samples-host-self"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.BubbleSurface, "none", "no-backdrop", "leaf-part-face-shares-host-session"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.BubbleStroke, "none", "no-backdrop", "leaf-stroke-no-area"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.PanelStroke, "none", "no-backdrop", "leaf-stroke-no-area"),
     };
 
     /// <summary>角色 → 材质槽（声明 surface_setting_role_*_slot 的直投影）。</summary>

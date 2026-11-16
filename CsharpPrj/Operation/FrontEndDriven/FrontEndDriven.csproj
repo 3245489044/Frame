@@ -149,6 +149,16 @@
          本层（Operation/L4）只做 UI 适配（UiViewProjection 薄转发），通用语义不下沉到驱动层 -->
     <ProjectReference Include="$(Proj_Gather)" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- 2026-11-16 c04-d3（D3.1/D3.2）：UI 计划类型 / 端口唯一身份 = Card.Contract（宿主 → Card 单向）；
+         Card.Visual 提供唯一装配点 UiCompositionRoot（组合根）。方向合法：Card 不反向引用 Frame。
+         例外登记：CsharpPrj\modules.json exceptions.references。 -->
+    <ProjectReference Include="..\..\..\..\Projects\Card\Card.Contract\Card.Contract.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <ProjectReference Include="..\..\..\..\Projects\Card\Card.Visual\Card.Visual.csproj" />
+  </ItemGroup>
   <ItemGroup>
     <!-- 废弃迁移（project.md §2 compile_exclude）：AttachProjector/RowModels 零生产引用，保留可追溯。 -->
     <Compile Remove="_deprecated\**\*" />

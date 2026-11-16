@@ -640,7 +640,7 @@ public static class SurfaceLogEmission
         }
 
         return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
-            Key(messageId, subject), conclusion, int.MaxValue, burst: false);
+            Key(messageId, subject), conclusion, int.MaxValue, force: false);
     }
 
     /// <summary>

@@ -205,7 +205,7 @@ $inputs = [ordered]@{
     Declaration = if ($DeclarationPath) { $DeclarationPath } else { Join-Path $Root 'Config\ui\appearance.ushar' }
     Product     = if ($ProductPath) { $ProductPath } else { Join-Path $Root 'Config\ui\surface.generated.json' }
     Baseline    = if ($BaselinePath) { $BaselinePath } else { Join-Path $PSScriptRoot 'glass-consistency.baseline.json' }
-    Contract    = if ($ContractPath) { $ContractPath } else { Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\Surface\Model\SurfaceCapabilityContract.cs' }
+    Contract    = if ($ContractPath) { $ContractPath } else { Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceCapabilityContract.cs' }
     LookTable   = if ($LookTablePath) { $LookTablePath } else { Join-Path $Root 'Frame\CsharpPrj\Plate\Surface\SurfaceGlassLookTable.cs' }
     Spec        = if ($SpecPath) { $SpecPath } else { Join-Path $Root 'Frame\CsharpPrj\Plate\Surface\SurfaceGlassSpec.cs' }
     Reason      = if ($ReasonPath) { $ReasonPath } else { Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint.Contracts\SurfaceReason.cs' }
@@ -359,7 +359,10 @@ function Invoke-GlassJudgments {
     if (& $needed 'Contract') {
         $contractText = $Texts['Contract']
         # 槽名常量表（SurfaceSlotNames）：契约书写引用常量，本门必须解析出同一拼写，否则词表会静默少一项。
-        $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\Surface\Model\SurfaceSlotNames.cs'
+        $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'
+        if (-not (Test-Path -LiteralPath $slotNamesPath)) {
+            $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\Surface\Model\SurfaceSlotNames.cs'
+        }
         $slotNames = New-OrdinalMap
         if (Test-Path -LiteralPath $slotNamesPath) {
             $slotNamesText = Get-Content -LiteralPath $slotNamesPath -Raw
@@ -395,53 +398,32 @@ function Invoke-GlassJudgments {
             return @($resolved)
         }
 
-        # 结构槽：字面量形式与常量形式都必须解析（两种写法并存期不得让词表缩水）。
-        $structuralBlock = Get-InitializerBlock -Text $contractText -Signature 'IReadOnlyList<SurfaceStructuralSlot> StructuralSlots'
-        if ($structuralBlock) {
-            $structuralSlots = @([regex]::Matches($structuralBlock, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value })
-            $structuralSlots += @(& $resolveSlotConstants $structuralBlock)
-            $structuralSlots = @($structuralSlots | Sort-Object -Unique)
-        }
-        else {
-            $structuralSlots = @([regex]::Matches($contractText, 'new SurfaceStructuralSlot\("(?<s>[a-z_]+)"') | ForEach-Object { $_.Groups['s'].Value } | Sort-Object -Unique)
-            $localViolations.Add('[GL0] StructuralSlots 初始化块未解析出（code: program-unavailable；不可判定）')
-        }
-
-        # 单一真源：叶子槽与结构例外都从 LeafDeclarations 投影取（契约 :227/:247/:258-272），
-        # 不再解析 LeafSlots 初始化块与例外字面量字典（已收成投影，避免把重复造回来）。
-        # 例外判据与契约 AcceptsBackdrop 同构：Rule != AreaBound ⇒ 不承接 backdrop。
-        $leafDeclBlock = Get-InitializerBlock -Text $contractText -Signature 'IReadOnlyList<LeafSlotDeclaration> LeafDeclarations'
-        if ($leafDeclBlock) {
-            foreach ($m in [regex]::Matches($leafDeclBlock, 'new LeafSlotDeclaration\(\s*"(?<s>[a-z_]+)"\s*,\s*LeafBackdropRule\.(?<r>\w+)\s*,\s*"(?<reason>[a-z0-9-]+)"\s*\)')) {
-                $leafSlots += $m.Groups['s'].Value
-                if ($m.Groups['r'].Value -ne 'AreaBound') {
-                    $structuralExceptions[$m.Groups['s'].Value] = $m.Groups['reason'].Value
-                }
-            }
-            # 常量形式（new LeafSlotDeclaration(SurfaceSlotNames.X, Rule, "reason")）：逐行取常量名，经槽名常量表解析。
-            foreach ($declLine in ($leafDeclBlock -split "`n")) {
-                $marker = 'SurfaceSlotNames.'
-                $at = $declLine.IndexOf($marker, [StringComparison]::Ordinal)
-                if ($at -lt 0) { continue }
-                $tail = $declLine.Substring($at + $marker.Length)
-                $end = $tail.IndexOfAny([char[]]@(')', ',', ' ', "`t"))
-                if ($end -lt 0) { $end = $tail.Length }
-                $constName = $tail.Substring(0, $end)
-                $slot = [string]$slotNames[$constName]
+        # 单一真源（D1）：槽结构事实 = 声明产物 SurfaceSlots.g.cs 的 SurfaceSlotDeclaration 列表。
+        # 契约里的 StructuralSlots / LeafSlots / BackdropStructuralExceptions 都是它的投影，不再解析契约内的初始化块。
+        $generatedSlotsPath = Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlots.g.cs'
+        if (Test-Path -LiteralPath $generatedSlotsPath) {
+            $generatedText = Get-Content -LiteralPath $generatedSlotsPath -Raw
+            foreach ($m in [regex]::Matches($generatedText, 'new SurfaceSlotDeclaration\(\s*(?:SurfaceSlotNames\.(?<const>\w+)|"(?<slot>[a-z_]+)")\s*,\s*"[^"]*"\s*,\s*"(?<backdrop>[a-z-]+)"\s*,\s*"(?<reason>[^"]*)"\s*\)')) {
+                $slot = if ($m.Groups['const'].Success) { [string]$slotNames[$m.Groups['const'].Value] } else { $m.Groups['slot'].Value }
                 if ([string]::IsNullOrEmpty($slot)) {
-                    $localViolations.Add("[GL0] 槽名常量解析不出：SurfaceSlotNames.$constName（code: program-unavailable；不可判定）")
+                    $localViolations.Add("[GL0] 槽名常量解析不出：SurfaceSlotNames.$($m.Groups['const'].Value)（code: program-unavailable；不可判定）")
                     continue
                 }
-                if ($leafSlots -notcontains $slot) { $leafSlots += $slot }
-                if ($declLine.Contains('LeafBackdropRule.NoBackdropArea')) {
-                    $reasonAt = $declLine.IndexOf('leaf-', [StringComparison]::Ordinal)
-                    if ($reasonAt -ge 0) {
-                        $structuralExceptions[$slot] = ($declLine.Substring($reasonAt) -split '"', 2)[0]
-                    }
+                $backdrop = $m.Groups['backdrop'].Value
+                if ($backdrop -eq 'structural') {
+                    $structuralSlots += $slot
+                }
+                else {
+                    if ($leafSlots -notcontains $slot) { $leafSlots += $slot }
+                    if ($backdrop -eq 'no-backdrop') { $structuralExceptions[$slot] = $m.Groups['reason'].Value }
                 }
             }
 
+            $structuralSlots = @($structuralSlots | Sort-Object -Unique)
             $leafSlots = @($leafSlots | Sort-Object -Unique)
+        }
+        else {
+            $localViolations.Add('[GL0] 槽结构产物缺失：SurfaceSlots.g.cs（先 Generate-UiBundle.ps1 -Apply；不可判定）')
         }
         if ($structuralSlots.Count -eq 0 -or $leafSlots.Count -eq 0 -or $structuralExceptions.Count -eq 0) {
             $localViolations.Add('[GL0] SurfaceCapabilityContract 的槽词表/例外表未解析出（code: program-unavailable；不可判定）')

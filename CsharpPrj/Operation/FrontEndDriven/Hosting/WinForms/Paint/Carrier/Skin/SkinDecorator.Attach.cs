@@ -11,6 +11,7 @@ using Common.Diagnostics;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Planning;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Kernel;
@@ -104,7 +105,18 @@ public static partial class SkinDecorator
         // 而判据同一控件却报 skin.unsupported-control（三处互斥）。
         if (channel == SurfaceChannelKind.Unsupported)
         {
-            Detach(control);
+            // 声明 surface=none：不落笔由执行端口执行（计划可用时）；计划缺失 ⇒ 同义卸除，两侧都留痕。
+            var executed = false;
+            try
+            {
+                executed = CardUiPlanHost.TryExecuteNone(control, family?.MaterialSlot);
+            }
+            catch (Exception error)
+            {
+                FrontEndDrivenLog.Log("UiCardPlan_unavailable_at_attach", new { reason = error.GetType().Name });
+            }
+
+            if (!executed) Detach(control);
             return;
         }
 

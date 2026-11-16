@@ -251,50 +251,60 @@ public sealed class SurfaceCapabilityContract
     private static readonly SurfaceDecoration StructuralCeiling = Ceiling();
 
     /// <summary>
-    /// 结构槽词表（**唯一来源**，原在载体侧 <c>SkinAppearanceInstaller</c>）：只列区域主容器，叶子槽不入表。
-    /// <para>
-    /// 这里的 <c>Capacity</c> = **结构上限**（本槽作为区域主容器可承接的全部装饰位），不是该槽的实际容量：
-    /// 实际容量由声明投影得出（<see cref="ProjectCapacities"/>），因此「把某个槽改成玻璃」只需改声明里的
-    /// 该槽材质（<c>decor</c> + <c>backdrop</c> 层），不需要在代码里再加一次「这个槽能不能放 backdrop」。
-    /// </para>
+    /// 结构槽词表（**声明投影**，唯一来源 = <c>ui.entry.ushar</c> 的 <c>@surfaceSlot backdrop=structural</c>）。
+    /// <para>本类不再手写槽名清单：成员资格、容量、backdrop 判定与理由全部来自声明生成物
+    /// <see cref="SurfaceSlotsGenerated.Declarations"/>。</para>
     /// </summary>
-    public static IReadOnlyList<SurfaceStructuralSlot> StructuralSlots { get; } = new[]
+    public static IReadOnlyList<SurfaceStructuralSlot> StructuralSlots { get; } = BuildStructuralSlots();
+
+    private static IReadOnlyList<SurfaceStructuralSlot> BuildStructuralSlots()
     {
-        new SurfaceStructuralSlot(SurfaceSlotNames.HostSurface, StructuralCeiling),
-        new SurfaceStructuralSlot(SurfaceSlotNames.PanelSurface, StructuralCeiling),
-        new SurfaceStructuralSlot(SurfaceSlotNames.SidebarSurface, StructuralCeiling),
-        new SurfaceStructuralSlot(SurfaceSlotNames.ComposerSurface, StructuralCeiling),
-        new SurfaceStructuralSlot(SurfaceSlotNames.StreamSurface, StructuralCeiling),
-        new SurfaceStructuralSlot(SurfaceSlotNames.RegionSurface, StructuralCeiling),
-    };
+        var list = new List<SurfaceStructuralSlot>();
+        foreach (var declaration in SurfaceSlotsGenerated.Declarations)
+        {
+            if (!string.Equals(declaration.Backdrop, "structural", StringComparison.Ordinal)) continue;
+            list.Add(new SurfaceStructuralSlot(declaration.Slot, CapacityOf(declaration.Capacity)));
+        }
+
+        return list;
+    }
+
+    /// <summary>声明容量词 → 位集（<c>all</c> = 结构上限；<c>none</c> = 空；其余 = 词表按 <c>|</c>/<c>,</c> 分隔）。</summary>
+    private static SurfaceDecoration CapacityOf(string capacity)
+    {
+        var text = (capacity ?? string.Empty).Trim();
+        if (string.Equals(text, "all", StringComparison.OrdinalIgnoreCase)) return StructuralCeiling;
+        if (string.Equals(text, "none", StringComparison.OrdinalIgnoreCase)) return SurfaceDecoration.None;
+        return SurfaceDecorPlan.Parse(text.Replace('|', ','), out _);
+    }
 
     /// <summary>
-    /// 参与容量投影/玻璃裁决的槽：结构槽 + **声明面实际映射过**的可玻璃叶子槽。
-    /// <para>可玻璃叶子槽 = <see cref="LeafDeclarations"/> 中显式判为 <see cref="LeafBackdropRule.GlassLeaf"/> 的行
-    /// （**唯一登记表**；此前另有一份 <c>GlassLeafSlots</c> 数组，同一槽名要在两处各写一次）。</para>
-    /// <para>按 program 过滤是必要的：旧夹具/旧声明没有 <c>control_surface</c> 映射时不得凭空多出一个
-    /// <c>contract-slot-unmapped</c> 违例（零回归），只有新档声明该槽才进入裁决。</para>
+    /// 参与容量投影/玻璃裁决的槽：声明里 <c>backdrop=structural</c>（区域主容器）与
+    /// <c>backdrop=glass-leaf</c>（有自有绘制面、可参与玻璃裁决）两类。
+    /// <para>此前这是旧叶子硬表的判定；现在判据载体 = <see cref="SurfaceSlotsGenerated.Declarations"/>，
+    /// 代码只做「按声明投影 + 未映射可见化」，不再持有第二份槽名清单。</para>
     /// </summary>
     /// <param name="program">表面程序（决定哪些可玻璃叶子槽被声明）。</param>
     /// <param name="degradations">可见化登记（可玻璃叶子槽未被任何档映射时记 <c>contract-slot-unmapped</c>，不静默跳过）。</param>
     private static IReadOnlyList<SurfaceStructuralSlot> ProjectedSlotsOf(
         SurfaceProgramDeclaration program, List<SurfaceIssue>? degradations)
     {
-        var all = new List<SurfaceStructuralSlot>(StructuralSlots.Count + LeafDeclarations.Count);
-        all.AddRange(StructuralSlots);
-        foreach (var leaf in LeafDeclarations)
+        var declarations = SurfaceSlotsGenerated.Declarations;
+        var all = new List<SurfaceStructuralSlot>(declarations.Count);
+        foreach (var declaration in declarations)
         {
-            if (leaf.Rule != LeafBackdropRule.GlassLeaf) continue;
-            if (!IsMappedInAnyProfile(program, leaf.Slot))
+            if (string.Equals(declaration.Backdrop, "no-backdrop", StringComparison.Ordinal)) continue;
+            if (string.Equals(declaration.Backdrop, "glass-leaf", StringComparison.Ordinal)
+                && !IsMappedInAnyProfile(program, declaration.Slot))
             {
                 // 可玻璃叶子槽没有任何档声明 ⇒ 本档不会裁决它（族表却可能把控件指向该槽）。
                 // 不判红（旧夹具/旧声明零回归），但必须可见：否则「声明了却永远不裁决」是静默事实。
                 degradations?.Add(new SurfaceIssue(
-                    "contract-slot-unmapped", leaf.Slot + ":glass-leaf-not-mapped-in-any-profile"));
+                    "contract-slot-unmapped", declaration.Slot + ":glass-leaf-not-mapped-in-any-profile"));
                 continue;
             }
 
-            all.Add(new SurfaceStructuralSlot(leaf.Slot, StructuralCeiling));
+            all.Add(new SurfaceStructuralSlot(declaration.Slot, CapacityOf(declaration.Capacity)));
         }
 
         return all;
@@ -310,84 +320,31 @@ public sealed class SurfaceCapabilityContract
         return false;
     }
 
-    /// <summary>叶子槽的 backdrop 结构判定（**唯一判据**，逐槽显式声明；不由「是不是叶子」推断）。</summary>
-    private enum LeafBackdropRule
-    {
-        /// <summary>该叶子有可承载 backdrop 的面：**不是**结构例外（声明写 backdrop 不判红）。
-        /// <para>注意：不作例外 ≠ 能判玻璃——玻璃归属仍只由 <see cref="StructuralSlots"/> 的容量投影决定；
-        /// 要让一个叶子真正成为玻璃面，须把它移入结构槽表，本枚举不承担那件事。</para></summary>
-        AreaBound,
-
-        /// <summary>该叶子没有承接位（stroke-only / 无独立面 / 与宿主同面）：结构例外，禁写 backdrop。</summary>
-        NoBackdropArea,
-
-        /// <summary>该叶子有自有绘制面与会话：参与玻璃裁决（等同结构槽的承接位）。</summary>
-        GlassLeaf,
-    }
-
-    /// <summary>叶子槽声明：槽名 + 结构判定 + 理由（理由必填，禁止静默默认）。</summary>
-    /// <param name="Slot">语义槽。</param>
-    /// <param name="Rule">backdrop 结构判定（显式选择）。</param>
-    /// <param name="Reason">判定理由（可读、可复核）。</param>
-    private readonly record struct LeafSlotDeclaration(string Slot, LeafBackdropRule Rule, string Reason)
-    {
-        /// <summary>是否承接 backdrop（结构例外 ⇔ false）。</summary>
-        internal bool AcceptsBackdrop => Rule != LeafBackdropRule.NoBackdropArea;
-    }
-
-    /// <summary>
-    /// 叶子槽的唯一声明表（槽名、判定、理由各一处）。
-    /// <para>新增叶子：必须在此加一条并**显式**选 <see cref="LeafBackdropRule"/>；
-    /// 想要一个能作背板的叶子就选 <see cref="LeafBackdropRule.AreaBound"/>，它不会再被当成例外。</para>
-    /// <para>声明顺序 = <see cref="LeafSlots"/> 的对外顺序；本字段须在 <see cref="LeafSlots"/> 之前初始化（静态字段按文本序执行）。</para>
-    /// </summary>
-    private static readonly IReadOnlyList<LeafSlotDeclaration> LeafDeclarations = new[]
-    {
-        new LeafSlotDeclaration(SurfaceSlotNames.BubbleSurface, LeafBackdropRule.NoBackdropArea, "leaf-part-face-shares-host-session"),
-        new LeafSlotDeclaration(SurfaceSlotNames.BubbleStroke, LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
-        new LeafSlotDeclaration(SurfaceSlotNames.PanelStroke, LeafBackdropRule.NoBackdropArea, "leaf-stroke-no-area"),
-        new LeafSlotDeclaration(SurfaceSlotNames.OverlaySurface, LeafBackdropRule.NoBackdropArea, "leaf-overlay-samples-host-self"),
-        new LeafSlotDeclaration(SurfaceSlotNames.RowSurface, LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
-        new LeafSlotDeclaration(SurfaceSlotNames.RowHover, LeafBackdropRule.NoBackdropArea, "leaf-row-no-draw-surface"),
-        new LeafSlotDeclaration(SurfaceSlotNames.ControlFace, LeafBackdropRule.NoBackdropArea, "leaf-property-face-no-session"),
-        new LeafSlotDeclaration(SurfaceSlotNames.ControlSurface, LeafBackdropRule.GlassLeaf, "leaf-owner-draw-glass-face"),
-        // 角色槽（role_nested_slot / role_leaf_slot 的落点）：各档 materials 已按角色映射，词表必须认得，
-        // 否则 contract-slot-vocabulary-drift 恒红。二者结构上无承接位：继承祖先/属性面，不自建 backdrop。
-        new LeafSlotDeclaration(SurfaceSlotNames.NestedSurface, LeafBackdropRule.NoBackdropArea, "leaf-nested-inherits-ancestor-face"),
-        new LeafSlotDeclaration(SurfaceSlotNames.LeafSurface, LeafBackdropRule.NoBackdropArea, "leaf-property-face-inherits-ancestor"),
-    };
-
     /// <summary>
     /// 叶子槽（**不在结构槽表**：没有区域主容器的承接位）。与 <see cref="StructuralSlots"/> 合起来是本契约认得的全部槽名。
-    /// <para>profile 的 <c>materials</c> 只能出现这两张表的并集：新增/改名槽必须同时改这里，否则
-    /// <c>contract-slot-vocabulary-drift</c> 判红（槽位清单不再各写各的）。</para>
-    /// <para><b>「是叶子」≠「不能作背板」</b>：本表只回答「槽名认不认得」；
-    /// 是否结构例外由 <see cref="LeafDeclarations"/> 的 <see cref="LeafBackdropRule"/> 决定
-    /// （<see cref="BackdropStructuralExceptions"/> 由它投影）。新增叶子必须显式选一个规则并给理由——
-    /// 不存在「默认按叶子当例外」的路径。</para>
+    /// <para>唯一来源 = <see cref="SurfaceSlotsGenerated.Declarations"/> 中 <c>backdrop≠structural</c> 的声明项；
+    /// 叶子/例外不再由 C# 枚举或硬表判定。</para>
     /// </summary>
-    public static IReadOnlyList<string> LeafSlots { get; } = LeafDeclarations.Select(item => item.Slot).ToArray();
+    public static IReadOnlyList<string> LeafSlots { get; } = SurfaceSlotsGenerated.Declarations
+        .Where(static declaration => !string.Equals(declaration.Backdrop, "structural", StringComparison.Ordinal))
+        .Select(static declaration => declaration.Slot)
+        .ToArray();
 
     /// <summary>
-    /// 背板结构例外表（**唯一例外**）：这些槽没有区域主容器的承接位，结构上不承接 <c>backdrop</c>。
-    /// <para>
-    /// 例外必须带理由，且**不允许**用「容量投影算成 0」隐式表达：声明若仍给例外槽写 <c>backdrop</c>，
-    /// <see cref="Evaluate"/> 直接判红 <c>contract-backdrop-structural-exception</c>（含槽/档/材质/理由）。
-    /// </para>
-    /// <para>本表 = <see cref="LeafDeclarations"/> 中 <see cref="LeafBackdropRule.NoBackdropArea"/> 的投影：
-    /// 判据是「有没有承接位」，不是「是不是叶子」（<see cref="LeafBackdropRule.AreaBound"/> 的叶子不进本表）。</para>
+    /// 背板结构例外表（**唯一例外**）：声明 <c>backdrop=no-backdrop</c> 的槽，结构上不承接 <c>backdrop</c>。
+    /// <para>例外必须带理由，且**不允许**用「容量投影算成 0」隐式表达：声明若仍给例外槽写 <c>backdrop</c>，
+    /// <see cref="Evaluate"/> 直接判红 <c>contract-backdrop-structural-exception</c>（含槽/档/材质/理由）。</para>
     /// </summary>
     public static IReadOnlyDictionary<string, string> BackdropStructuralExceptions { get; } =
         BuildBackdropStructuralExceptions();
 
-    /// <summary>由叶子声明投影出例外表（只收显式判为 <see cref="LeafBackdropRule.NoBackdropArea"/> 的槽）。</summary>
     private static IReadOnlyDictionary<string, string> BuildBackdropStructuralExceptions()
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var declaration in LeafDeclarations)
+        foreach (var declaration in SurfaceSlotsGenerated.Declarations)
         {
-            if (declaration.AcceptsBackdrop) continue;
-            map[declaration.Slot] = declaration.Reason;
+            if (string.Equals(declaration.Backdrop, "no-backdrop", StringComparison.Ordinal))
+                map[declaration.Slot] = declaration.Reason;
         }
 
         return map;

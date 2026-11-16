@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using Card.Contract.Plan;
 using Modules.CapabilityResolution;
 using UiBackend;
 
@@ -488,16 +489,17 @@ public static class SurfaceResolver
             if (!spec.Accepts(CapabilityStates.DomainAlpha)) faceAcceptsAlpha = false;
         }
 
-        var plan = SurfaceTransparencyPolicy.Negotiate(
-            faceAvailable,
-            faceAcceptsAlpha,
+        var alphaKind = UiAlphaPolicyRules.Decide(faceAvailable, faceAcceptsAlpha);
+        var plan = SurfaceFaceFallbackPolicy.Negotiate(
+            AlphaEntryOf(alphaKind),
+            UiAlphaPolicyRules.ReasonAlphaOpaqueOnly,
             carrierCanBackdrop: capabilities.SpecOf(carrierId, channel, BackdropPrimitive).Supported,
             declaresBackdrop);
 
         // 令牌换值（两条通道共用同一映射：未命中 ⇒ 原样）。
         Func<string, string> resolveToken = value =>
             tokens.TryGetValue(value, out var resolved) ? resolved : value;
-        var domainClassifier = SurfaceTransparencyPolicy.Classifier(SurfaceColorDomain.Classify, plan);
+        var domainClassifier = SurfaceFaceFallbackPolicy.Classifier(SurfaceColorDomain.Classify, plan);
         var resolution = plan.Strategy == SurfaceFaceStrategy.Graded
             ? LayeredResolver.ResolveGraded(
                 layerSpecs,
@@ -577,7 +579,7 @@ public static class SurfaceResolver
         }
 
         // 等级裁决（单一入口）：实际层栈 + 降级事实 → 等级 + alpha 处理 + 原因码。
-        var decision = SurfaceTransparencyPolicy.Decide(new SurfaceTransparencyFacts(
+        var decision = SurfaceFaceFallbackPolicy.Decide(new SurfaceFaceFacts(
             plan,
             SurfaceFallbackStepPolicy.HasSolidFace(effectiveLayers),
             resolution.Degraded,
@@ -585,7 +587,7 @@ public static class SurfaceResolver
         // alpha 被预合成（属性通道 fill=supported-opaque）与「本面是否声明 backdrop」无关：
         // 不记这一条，属性通道的平涂就没有任何结构事实可读（诊断 07 A3：静默压平）。
         var alphaOpaqueOnly = string.Equals(
-            decision.Reason, SurfaceTransparencyPolicy.ReasonAlphaOpaqueOnly, StringComparison.Ordinal);
+            decision.Reason, UiAlphaPolicyRules.ReasonAlphaOpaqueOnly, StringComparison.Ordinal);
         if (decision.Reason.Length > 0 && (alphaOpaqueOnly || (decision.Degraded && plan.DeclaresBackdrop)))
         {
             issues.Add(new SurfaceIssue("face-degraded", material.Name + ":" + decision.Reason));
@@ -709,16 +711,25 @@ public static class SurfaceResolver
         var faceAvailable = fill.Supported || gradient.Supported;
         var faceAcceptsAlpha = (!fill.Supported || fill.Accepts(CapabilityStates.DomainAlpha))
                                && (!gradient.Supported || gradient.Accepts(CapabilityStates.DomainAlpha));
-        var plan = SurfaceTransparencyPolicy.Negotiate(faceAvailable, faceAcceptsAlpha, false, false);
-        var alpha = plan.Alpha switch
+        var alphaKind = UiAlphaPolicyRules.Decide(faceAvailable, faceAcceptsAlpha);
+        var alpha = alphaKind switch
         {
-            SurfaceAlphaHandling.Preserve => nameof(SurfaceAlphaHandling.Preserve).ToLowerInvariant(),
-            SurfaceAlphaHandling.PrecompositeOpaque => SurfaceTransparencyPolicy.ReasonAlphaOpaqueOnly,
-            _ => SurfaceTransparencyPolicy.ReasonFaceUnsupported,
+            UiAlphaHandling.Preserve => nameof(UiAlphaHandling.Preserve).ToLowerInvariant(),
+            UiAlphaHandling.PrecompositeOpaque => UiAlphaPolicyRules.ReasonAlphaOpaqueOnly,
+            _ => SurfaceFaceFallbackPolicy.ReasonFaceUnsupported,
         };
 
         return new SurfaceFaceSummary(FaceWord(fill), alpha);
     }
+
+    /// <summary>Card alpha 词 → 内核承载枚举（唯一映射点；内核不引用 Card）。</summary>
+    /// <param name="alpha">Card 的 alpha 裁决结果。</param>
+    private static SurfaceAlphaHandling AlphaEntryOf(UiAlphaHandling alpha) => alpha switch
+    {
+        UiAlphaHandling.Preserve => SurfaceAlphaHandling.Preserve,
+        UiAlphaHandling.PrecompositeOpaque => SurfaceAlphaHandling.PrecompositeOpaque,
+        _ => SurfaceAlphaHandling.Unavailable,
+    };
 
     /// <summary>能力条目 → 声明面词（与 <see cref="CapabilityStates.ParseSpec"/> 互逆；诊断单源）。</summary>
     private static string FaceWord(CapabilitySpec spec)

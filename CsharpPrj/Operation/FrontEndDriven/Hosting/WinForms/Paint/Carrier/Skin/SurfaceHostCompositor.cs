@@ -168,7 +168,8 @@ public static class SurfaceHostCompositor
         var behind = policy == UiAlphaPolicy.Structural
             ? (Argb: OpaqueBehind(control), Source: SurfaceBehindSource.Opaque)
             : BehindOf(control);
-        if (!SurfaceMaterialFace.TryGetOpaqueFill(material, behind.Argb, out var argb)) return false;
+        if (!UiMaterialFillPolicy.TrySelectFill(SurfaceMaterialFace.FillLayersOf(material), out var selected)) return false;
+        var argb = SurfaceColorComposition.Over((int)selected, behind.Argb);
 
         face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
         {

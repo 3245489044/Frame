@@ -3477,5 +3477,14 @@
         Tier   = 'fast'
         Note   = '槽结构事实唯一来源（04 D1）：契约无硬表 + Card 槽行 6 列 + Frame @surfaceSlot 覆盖全槽 + 受控词对 + 生成物计数正对照'
     }
+
+    UiDecisionSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = 'UI 决策单源（06 P0.3）：宿主侧政策符号（GlassOf/ChannelOf/TryGetOpaqueFill/TransparencyPolicy/PageBackground）与 switch(control) 只降不升；计划产出/消费点计数可见'
+    }
 }
 

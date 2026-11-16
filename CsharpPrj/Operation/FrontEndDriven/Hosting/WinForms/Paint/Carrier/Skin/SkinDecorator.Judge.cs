@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using Card.Contract.Plan;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -94,7 +95,7 @@ public static partial class SkinDecorator
                     ? string.Empty
                     : face.Face.Verdict is null
                         ? $"；slot-verdict=missing, reason={face.Face.Reason}"
-                        : face.Face.Verdict == SurfaceGlassVerdict.Glass && !face.Face.GlassIntent
+                        : face.Face.Verdict == UiGlassVerdict.Glass && !face.Face.GlassIntent
                             ? $"；declared=glass, delivered={face.Face.Step?.ToString() ?? "-"}, reason={face.Face.Reason}"
                             : string.Empty;
                 return JudgmentFact.NotApplicable(
@@ -138,13 +139,13 @@ public static partial class SkinDecorator
 
     /// <summary>
     /// 属性面归属（**唯一读取面**）：同一张逐槽裁决表（属性通道契约）+ 解析器档位 ⇒ 本控件的玻璃归属与可枚举限制。
-    /// <para><b>fail-closed</b>：<see cref="SurfaceGlassVerdict.Glass"/> 只是槽级**声明**；本面是否真的按玻璃兑现，
+    /// <para><b>fail-closed</b>：<see cref="UiGlassVerdict.Glass"/> 只是槽级**声明**；本面是否真的按玻璃兑现，
     /// 必须由可透面能力推出（<see cref="ResolvedMaterial.FallbackStep"/> ≤ <see cref="SurfaceFallbackStep.L1Emulated"/>）。
     /// 属性通道的实心面只接受不透明值 ⇒ 解析期判 <see cref="SurfaceFallbackStep.L2SolidFace"/>（alpha 已预合成 A=255），
     /// 此时**不得**再记 <c>glass-emulated</c>：<see cref="PropertyFaceVerdict.GlassIntent"/> 为 false，
     /// 原因码落 <c>carrier-unmet:backdrop</c>，档位在 <see cref="PropertyFaceVerdict.Step"/> 显式给出 L2。
     /// 材质未解析同样按不可兑现处理（<c>face-unsupported</c>），不假设「未知即可透」。</para>
-    /// <para><see cref="SurfaceGlassVerdict.NonGlass"/> = 该槽显式不承接 backdrop（<c>decor=""</c> 或叶子槽例外），
+    /// <para><see cref="UiGlassVerdict.NonGlass"/> = 该槽显式不承接 backdrop（<c>decor=""</c> 或叶子槽例外），
     /// 实心是**该槽的声明结论**，不是「整条属性通道早退」。</para>
     /// </summary>
     /// <param name="control">目标控件（提供族兜底）。</param>
@@ -165,7 +166,7 @@ public static partial class SkinDecorator
                 Array.Empty<string>());
         }
 
-        SurfaceSlotVerdict? row = null;
+        UiSlotGlassVerdict? row = null;
         foreach (var verdict in contract.SlotVerdicts)
         {
             if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
@@ -179,17 +180,17 @@ public static partial class SkinDecorator
             : material.Issues.Select(issue => issue.Code + ":" + issue.Detail).ToArray();
         var verdictOfSlot = row?.Verdict;
         // 声明要玻璃 ≠ 本通道能兑现玻璃：可透能力是唯一判据，缺一即 fail-closed。
-        var glassIntent = verdictOfSlot == SurfaceGlassVerdict.Glass && IsGlassCapable(material);
+        var glassIntent = verdictOfSlot == UiGlassVerdict.Glass && IsGlassCapable(material);
         var reason = verdictOfSlot switch
         {
-            SurfaceGlassVerdict.Glass => glassIntent
+            UiGlassVerdict.Glass => glassIntent
                 ? SurfaceReasonCode.GlassEmulated(SurfaceReasonCode.ChannelPropertyFace)
                 : material is null
                     ? SurfaceReasonCode.Of(SurfaceReason.FaceUnsupported)
                     : SurfaceReasonCode.CarrierUnmet(SurfaceReasonCode.CapabilityBackdrop),
-            SurfaceGlassVerdict.NonGlass => SurfaceReasonCode.SlotNotGlass(slot),
-            SurfaceGlassVerdict.CarrierUnmet => SurfaceReasonCode.CarrierUnmet(SurfaceReasonCode.CapabilityBackdrop),
-            SurfaceGlassVerdict.NotDelivered or SurfaceGlassVerdict.Undeclared
+            UiGlassVerdict.NonGlass => SurfaceReasonCode.SlotNotGlass(slot),
+            UiGlassVerdict.CarrierUnmet => SurfaceReasonCode.CarrierUnmet(SurfaceReasonCode.CapabilityBackdrop),
+            UiGlassVerdict.NotDelivered or UiGlassVerdict.Undeclared
                 => SurfaceReasonCode.Declaration(verdictOfSlot.Value.ToString().ToLowerInvariant()),
             _ => slot.Length == 0
                 ? SurfaceReasonCode.Of(SurfaceReason.FamilyUnregistered)
@@ -213,14 +214,14 @@ public static partial class SkinDecorator
     /// <para>前提的生产者（全链可追）：
     /// ① <c>SurfaceResolver.ResolveMaterial</c> 在 <c>SurfaceResolver.cs:484-488</c> 把该通道 fill/gradient 的 alpha 能力
     /// 读成 <c>faceAcceptsAlpha</c>（属性通道声明 <c>property_fill=supported-opaque</c> ⇒ false）；
-    /// ② <c>SurfaceTransparencyPolicy.Negotiate</c>（<c>SurfaceTransparencyPolicy.cs:97-102</c>）据此给 <c>PrecompositeOpaque</c>；
-    /// ③ <c>SurfaceTransparencyPolicy.Decide</c>（<c>:123-126</c>）把 <c>PrecompositeOpaque</c> 落成
-    /// <c>L2SolidFace</c> + <c>alpha-opaque-only</c>；④ <c>SurfaceResolver.cs:594</c> 把它写进 <see cref="ResolvedMaterial.FallbackStep"/>。
-    /// 符号形态的同一事实见 <c>SurfaceTransparencyPolicy.cs:147</c>（<c>plan.Alpha != PrecompositeOpaque</c> = 保留 alpha）：
+    /// ② <c>UiAlphaPolicyRules.Decide</c>（Card <c>UiSurfacePolicy.cs</c>）据此给 <c>PrecompositeOpaque</c>；
+    /// ③ <c>SurfaceFaceFallbackPolicy.Decide</c>（<c>SurfaceFaceFallbackPolicy.cs:132-135</c>）把 <c>PrecompositeOpaque</c> 落成
+    /// <c>L2SolidFace</c> + <c>alpha-opaque-only</c>；④ <c>SurfaceResolver.cs:580-585</c> 把它写进 <see cref="ResolvedMaterial.FallbackStep"/>。
+    /// 符号形态的同一事实见 <c>SurfaceFaceFallbackPolicy.Classifier</c>（<c>plan.Alpha != PrecompositeOpaque</c> = 保留 alpha）：
     /// 本判据是该式在「已解析材质」上的投影，两者不一致即为缺陷。</para>
     /// <para><b>前提变化时本判据必须跟着变</b>：若 ③ 不再把「预合成不透明」映射到 L2，或 ① 的属性通道出现接受 alpha 的
     /// 实心面图元（<c>property_fill</c> 改为 supported），则「L2 = 不可透」不成立，此处应按
-    /// <see cref="SurfaceAlphaHandling"/> 的裁决结果改写，而不是继续按档位名比较。
+    /// <see cref="UiAlphaHandling"/> 的裁决结果改写，而不是继续按档位名比较。
     /// 反向验证：把 <c>property_fill</c> 改成接受 alpha 后重跑，若本函数仍返回 false（档位仍停在 L2）⇒ ③ 才是真正的生产者；
     /// 若档位随声明变到 L0/L1 ⇒ ① 是生产者。两者只可能有一个成立。</para>
     /// </summary>
@@ -245,7 +246,7 @@ public static partial class SkinDecorator
     /// <param name="Limits">可枚举限制（解析器逐层问题码；空 = 材质无受限层）。</param>
     public readonly record struct PropertyFaceVerdict(
         string Slot,
-        SurfaceGlassVerdict? Verdict,
+        UiGlassVerdict? Verdict,
         SurfaceBackdropAdmission Admission,
         bool GlassIntent,
         SurfaceFallbackStep? Step,

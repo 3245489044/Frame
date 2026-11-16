@@ -135,7 +135,7 @@ public static class SurfaceControlFamilyRegistry
 
         // 自绘文字/内容的容器（GroupBox 画标题、Label 画文本）：通道归属必须与族声明一致。
         // 旧实现由另一张「自绘内容 ⇒ 属性通道」名单把它们从 OwnerDrawContainer 抢走，
-        // 造成族声明的 MaterialSlot/EdgeMode 全部失效（禁再由名单判通道，见 SurfaceChannelPolicy）。
+        // 造成族声明的 MaterialSlot/EdgeMode 全部失效（禁再由名单判通道，见 Card UiChannelPolicy）。
         foreach (var key in new[] { "groupbox", "label" })
         {
             ByType[key] = new SurfaceControlFamilySpec(

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using Card.Contract.Plan;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -765,7 +766,7 @@ public static partial class SurfaceThemeRuntime
     /// <summary>
     /// 玻璃模式判据：**读契约的逐槽判定表**（<see cref="SurfaceCapabilityContract.SlotVerdicts"/>），
     /// 不再在本处按 decor/层栈重算一遍（同一载体同一槽位只许算一次）。
-    /// <para><c>BackdropLayers</c> = 被契约判为 <see cref="SurfaceGlassVerdict.Glass"/> 的槽数（声明 + 层栈 + 载体兑现都成立），
+    /// <para><c>BackdropLayers</c> = 被契约判为 <see cref="UiGlassVerdict.Glass"/> 的槽数（声明 + 层栈 + 载体兑现都成立），
     /// 因此「契约说不是玻璃」和「合成不出玻璃」不会各说各话。</para>
     /// </summary>
     /// <param name="plan">已解析计划。</param>
@@ -777,7 +778,7 @@ public static partial class SurfaceThemeRuntime
         foreach (var verdict in verdicts)
         {
             if (verdict.DeclaresBackdrop) declaredBackdrop++;
-            if (verdict.Verdict == SurfaceGlassVerdict.Glass) glassSlots++;
+            if (verdict.Verdict == UiGlassVerdict.Glass) glassSlots++;
         }
 
         return new GlassFacts(verdicts.Count, glassSlots, declaredBackdrop);

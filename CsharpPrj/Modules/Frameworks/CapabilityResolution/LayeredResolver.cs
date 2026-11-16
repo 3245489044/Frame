@@ -108,7 +108,7 @@ public static class LayeredResolver
     /// <summary>
     /// 梯度解析（**通道无关**）：降级但 direct 仍含 fill/gradient ⇒ 保留 direct 层，不把材质换成 fallback 实色；
     /// direct 无实心面才使用 fallback。
-    /// <para>本类只产出层栈与降级事实；等级与 alpha 处理由 <see cref="SurfaceTransparencyPolicy"/> 裁决。</para>
+    /// <para>本类只产出层栈与降级事实；等级与 alpha 处理由 <see cref="SurfaceFaceFallbackPolicy"/> 裁决。</para>
     /// </summary>
     /// <param name="layers">层定义。</param>
     /// <param name="layerRefs">角色 → 层名。</param>

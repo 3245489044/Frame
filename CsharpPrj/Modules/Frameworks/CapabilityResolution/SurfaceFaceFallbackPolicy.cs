@@ -4,7 +4,7 @@ using System;
 
 namespace Modules.CapabilityResolution;
 
-/// <summary>面的 alpha 处理方式（受控词）。</summary>
+/// <summary>面的 alpha 处理方式（受控词；由 Card <c>UiAlphaPolicyRules</c> 裁决后传入本内核承载）。</summary>
 public enum SurfaceAlphaHandling
 {
     /// <summary>保留声明 alpha（面可透，交给合成/上屏链）。</summary>
@@ -28,11 +28,13 @@ public enum SurfaceFaceStrategy
 }
 
 /// <summary>解析前的事实（全部来自能力协商与声明，不含阈值常量）。</summary>
-/// <param name="Alpha">由面能力推出的 alpha 处理方式。</param>
+/// <param name="Alpha">alpha 处理方式（唯一裁决点 = Card <c>UiAlphaPolicyRules</c>；本内核只承载）。</param>
+/// <param name="AlphaOpaqueReason">预合成不透明时记账用的原因码（由调用方从 Card 传入，内核不自造字面量）。</param>
 /// <param name="Strategy">层栈解析策略。</param>
 /// <param name="DeclaresBackdrop">材质自身是否声明了 backdrop 层（真玻璃的唯一声明证据）。</param>
-public readonly record struct SurfaceTransparencyPlan(
+public readonly record struct SurfaceFacePlan(
     SurfaceAlphaHandling Alpha,
+    string AlphaOpaqueReason,
     SurfaceFaceStrategy Strategy,
     bool DeclaresBackdrop);
 
@@ -41,19 +43,19 @@ public readonly record struct SurfaceTransparencyPlan(
 /// <param name="HasSolidFace">生效层栈是否仍含 fill/gradient。</param>
 /// <param name="Degraded">解析是否发生降级（不支持/回退/值域越界）。</param>
 /// <param name="FallbackUsed">实际生效的回退材质名（null = 未回退）。</param>
-public readonly record struct SurfaceTransparencyFacts(
-    SurfaceTransparencyPlan Plan,
+public readonly record struct SurfaceFaceFacts(
+    SurfaceFacePlan Plan,
     bool HasSolidFace,
     bool Degraded,
     string? FallbackUsed);
 
 /// <summary>决策产物：落哪一级 + alpha 怎么处理 + 降级原因码。</summary>
 /// <param name="Step">回落梯度（L0–L5）。</param>
-/// <param name="Alpha">alpha 处理方式。</param>
+/// <param name="Alpha">alpha 处理方式（Card 受控词的中性承载）。</param>
 /// <param name="Strategy">层栈解析策略。</param>
 /// <param name="Degraded">该面是否发生（可见的）降级。</param>
 /// <param name="Reason">降级原因码（空 = 无降级；非空必须入账，禁静默）。</param>
-public readonly record struct SurfaceTransparencyDecision(
+public readonly record struct SurfaceFaceDecision(
     SurfaceFallbackStep Step,
     SurfaceAlphaHandling Alpha,
     SurfaceFaceStrategy Strategy,
@@ -61,18 +63,12 @@ public readonly record struct SurfaceTransparencyDecision(
     string Reason);
 
 /// <summary>
-/// 面透明策略（**唯一裁决点**）：事实 → 等级 + alpha 处理。
-/// <para>
-/// 判据轴只有两条：<b>能力协商</b>（该通道的面图元能否承载 alpha / backdrop）与<b>声明事实</b>（材质是否声明了 backdrop、解析后是否仍有实心面）。
-/// 本类不认识载体名、不读宿主状态、不含档位阈值；调用方只负责喂事实。
-/// </para>
-/// <para>缺省语义：面能力未声明 ⇒ <see cref="SurfaceAlphaHandling.Unavailable"/>（L5），不猜测「可透」。</para>
+/// 面回落策略（**只判等级/层栈，不再判「能不能透」**）：事实 → 等级 + 原因码。
+/// <para>alpha 的唯一裁决点 = Card <c>UiAlphaPolicyRules</c>；本类接收协商结果
+/// （<see cref="SurfaceFacePlan.Alpha"/>），只按层栈事实落等级。</para>
 /// </summary>
-public static class SurfaceTransparencyPolicy
+public static class SurfaceFaceFallbackPolicy
 {
-    /// <summary>原因码：该通道面图元只接受不透明值（alpha 被预合成）。</summary>
-    public const string ReasonAlphaOpaqueOnly = "alpha-opaque-only";
-
     /// <summary>原因码：无可用实心面图元。</summary>
     public const string ReasonNoSolidFace = "no-solid-face";
 
@@ -86,18 +82,17 @@ public static class SurfaceTransparencyPolicy
     public const string ReasonMaterialDegraded = "material-degraded";
 
     /// <summary>
-    /// 解析前协商：面能力 + 载体 backdrop 能力 + 材质 backdrop 声明 → alpha 处理与层栈策略。
+    /// 解析前协商：alpha 由 Card 裁决后传入，本类只补层栈策略与声明事实。
     /// </summary>
-    /// <param name="faceAvailable">该通道是否至少有一个可用的 fill/gradient 图元。</param>
-    /// <param name="faceAcceptsAlpha">该通道的实心面图元是否全部接受 alpha 值域（任一受限即视为不可透）。</param>
+    /// <param name="alpha">Card 的 alpha 裁决结果。</param>
+    /// <param name="alphaOpaqueReason">预合成不透明时的原因码（Card 单源）。</param>
     /// <param name="carrierCanBackdrop">该通道能否承载 backdrop 图元（决定是否允许完整层栈）。</param>
     /// <param name="declaresBackdrop">材质是否声明了 backdrop 层。</param>
-    public static SurfaceTransparencyPlan Negotiate(
-        bool faceAvailable, bool faceAcceptsAlpha, bool carrierCanBackdrop, bool declaresBackdrop)
+    public static SurfaceFacePlan Negotiate(
+        SurfaceAlphaHandling alpha, string alphaOpaqueReason, bool carrierCanBackdrop, bool declaresBackdrop)
         => new(
-            !faceAvailable
-                ? SurfaceAlphaHandling.Unavailable
-                : faceAcceptsAlpha ? SurfaceAlphaHandling.Preserve : SurfaceAlphaHandling.PrecompositeOpaque,
+            alpha,
+            alphaOpaqueReason,
             carrierCanBackdrop ? SurfaceFaceStrategy.Full : SurfaceFaceStrategy.Graded,
             declaresBackdrop);
 
@@ -106,7 +101,7 @@ public static class SurfaceTransparencyPolicy
     /// <para>可透（<see cref="SurfaceAlphaHandling.Preserve"/>）的等级只由「声明层栈是否被降级」决定：完整 = L0，保留 fill/edge = L1；回退材质 = L3。</para>
     /// </summary>
     /// <param name="facts">解析前后事实。</param>
-    public static SurfaceTransparencyDecision Decide(in SurfaceTransparencyFacts facts)
+    public static SurfaceFaceDecision Decide(in SurfaceFaceFacts facts)
     {
         var plan = facts.Plan;
         if (plan.Alpha == SurfaceAlphaHandling.Unavailable)
@@ -122,7 +117,7 @@ public static class SurfaceTransparencyPolicy
         // 不可透：宿主预合成成不透明实心面（alpha 已在值域层归一），必须显式记账。
         if (plan.Alpha == SurfaceAlphaHandling.PrecompositeOpaque)
         {
-            return new(SurfaceFallbackStep.L2SolidFace, plan.Alpha, plan.Strategy, true, ReasonAlphaOpaqueOnly);
+            return new(SurfaceFallbackStep.L2SolidFace, plan.Alpha, plan.Strategy, true, plan.AlphaOpaqueReason);
         }
 
         if (!string.IsNullOrEmpty(facts.FallbackUsed))
@@ -143,7 +138,7 @@ public static class SurfaceTransparencyPolicy
     /// </summary>
     /// <param name="classify">原始值域分类（调用方提供，内核不认识颜色语法）。</param>
     /// <param name="plan">解析前协商结果。</param>
-    public static Func<string, string?> Classifier(Func<string, string?> classify, in SurfaceTransparencyPlan plan)
+    public static Func<string, string?> Classifier(Func<string, string?> classify, in SurfaceFacePlan plan)
         => plan.Alpha != SurfaceAlphaHandling.PrecompositeOpaque
             ? classify
             : value =>

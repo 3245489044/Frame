@@ -760,7 +760,7 @@ public sealed class SurfaceFrameComposer
                     }
 
                     // 逐面结论的**唯一读取面**：本卡的玻璃规格 = 窗口规格 × 本槽裁决（政策点 =
-                    // SurfaceSlotGlassPolicy，经 gather 暴露）。本处不再自带 verdict→Opaque 的 if。
+                    // Card UiGlassPolicy，经 gather 暴露）。本处不再自带 verdict→Opaque 的 if。
                     var cardFacts = facts with
                     {
                         Glass = facts.Glass with { Spec = gather.GlassSpecOf(entry.MaterialSlot) },

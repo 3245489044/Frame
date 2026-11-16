@@ -34,7 +34,7 @@ public enum SurfaceFallbackStep
 /// <summary>
 /// 回落梯度的**基础判据**（实心面识别 + 档位比较）。
 /// <para>
-/// 等级裁决的唯一入口是 <see cref="SurfaceTransparencyPolicy"/>（按能力协商与声明事实决定）；本类只提供与业务无关的谓词，
+/// 等级裁决的唯一入口是 <see cref="SurfaceFaceFallbackPolicy"/>（按能力协商与声明事实决定）；本类只提供与业务无关的谓词，
 /// 不再按通道名映射档位，避免「通道名 → 档位」的隐式级联各写一份。
 /// </para>
 /// </summary>

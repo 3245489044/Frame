@@ -57,7 +57,7 @@ public static partial class SkinDecorator
         if (control.IsDisposed) return true;
 
         var family = WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
-        var channel = SurfaceChannelPolicy.ChannelOf(family);
+        var channel = ResolveChannelOf(family);
         var key = KeyOf(control, descriptor, channel, EdgeModeOf(family));
         return !IsCurrent(control, key, channel);
     }

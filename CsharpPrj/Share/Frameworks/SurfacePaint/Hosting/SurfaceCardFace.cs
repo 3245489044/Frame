@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint.FramePlan;
@@ -176,14 +177,21 @@ public sealed record SurfaceGatherFrame(
 
     /// <summary>本槽的契约玻璃裁决（唯一读取面；未判定 ⇒ null）。</summary>
     /// <param name="slot">材质槽。</param>
-    public SurfaceGlassVerdict? SlotVerdictOf(string slot)
-        => SurfaceSlotGlassPolicy.VerdictOf(Plan.Contract, slot);
+    public UiGlassVerdict? SlotVerdictOf(string slot)
+        => Plan.Contract is { } contract && contract.SlotVerdictMap.TryGetValue(slot, out var verdict)
+            ? verdict
+            : null;
 
-    /// <summary>本槽的玻璃规格（窗口规格 × 该槽裁决；唯一政策点）。</summary>
+    /// <summary>本槽的玻璃规格（窗口规格 × 该槽裁决；判据在 Card，宿主只组装）。</summary>
     /// <param name="slot">材质槽。</param>
     public SurfaceGlassSpec GlassSpecOf(string slot)
-        => SurfaceSlotGlassPolicy.GlassOf(
-            Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque, SlotVerdictOf(slot), slot);
+    {
+        var window = Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque;
+        var verdict = SlotVerdictOf(slot);
+        return UiGlassPolicy.ClampsToOpaque(verdict)
+            ? SurfaceGlassSpec.Opaque with { Reason = UiGlassPolicy.ReasonOf(verdict!.Value, slot) }
+            : window;
+    }
 
     /// <summary>
     /// 回填本帧事实（**唯一回填点**：合成入口解析出 facts 后调用一次）。
@@ -200,5 +208,5 @@ public sealed record SurfaceGatherFrame(
     /// <summary>本槽裁决是否参与帧级玻璃聚合。</summary>
     /// <param name="slot">材质槽。</param>
     public bool ParticipatesInFrameGlassOf(string slot)
-        => SurfaceSlotGlassPolicy.ParticipatesInFrameGlass(SlotVerdictOf(slot));
+        => UiGlassPolicy.ParticipatesInFrameGlass(SlotVerdictOf(slot));
 }

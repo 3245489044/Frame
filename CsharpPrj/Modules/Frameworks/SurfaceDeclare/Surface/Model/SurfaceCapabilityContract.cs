@@ -3,45 +3,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Card.Contract.Plan;
 using Modules.CapabilityResolution;
 using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
-
-/// <summary>某语义槽在「玻璃」这件事上的判定结论（由声明事实 + 载体能力三态推导，非人工登记）。</summary>
-public enum SurfaceGlassVerdict
-{
-    /// <summary>声明承接 + 层栈交付 + 载体可兑现：本槽可以是玻璃面。</summary>
-    Glass = 0,
-
-    /// <summary>非玻璃面：<c>decor</c> 显式不含 <c>backdrop</c> 且层栈无 <c>backdrop</c> 层（显式标注，不是漏写）。</summary>
-    NonGlass = 1,
-
-    /// <summary>声明了 <c>backdrop</c> 但层栈没有：声明未兑现（红）。</summary>
-    NotDelivered = 2,
-
-    /// <summary>层栈有 <c>backdrop</c> 但 <c>decor</c> 没写：被消费的能力未声明（红）。</summary>
-    Undeclared = 3,
-
-    /// <summary>声明与实现齐备，但该载体/该结构槽做不到真 backdrop（不兑现，或槽不承接）⇒ 本槽在该载体上不是玻璃。</summary>
-    CarrierUnmet = 4,
-}
-
-/// <summary>单槽玻璃判定（判定表的一行；所有字段都是可复算的声明/能力事实）。</summary>
-/// <param name="Slot">语义槽。</param>
-/// <param name="MaterialId">解析后的材质 id。</param>
-/// <param name="StructuralCapacity">该槽是否在结构槽表中且承接 <c>backdrop</c>（叶子槽恒 false）。</param>
-/// <param name="DeclaresBackdrop">该槽是否被玻璃意图（<c>glass_intent</c> ⊕ 档级 <c>values.glass</c> ⊕ 例外表）判为玻璃。</param>
-/// <param name="DeliversBackdrop">层栈是否真有 <c>backdrop</c> 层。</param>
-/// <param name="Verdict">判定结论。</param>
-public sealed record SurfaceSlotVerdict(
-    string Slot,
-    string MaterialId,
-    bool StructuralCapacity,
-    bool DeclaresBackdrop,
-    bool DeliversBackdrop,
-    SurfaceGlassVerdict Verdict);
 
 /// <summary>结构槽：区域主容器的语义槽 + 该槽**可承接**的能力位（实际下界 = 本值 ∧ 档级 <c>requires</c>）。</summary>
 /// <param name="Slot">语义槽（<c>host_surface</c> / <c>panel_surface</c> …）。</param>
@@ -84,7 +51,7 @@ public sealed class SurfaceCapabilityContract
         Array.Empty<SurfaceStructuralSlot>(),
         Array.Empty<SurfaceIssue>(),
         Array.Empty<SurfaceIssue>(),
-        Array.Empty<SurfaceSlotVerdict>());
+        Array.Empty<UiSlotGlassVerdict>());
 
     private SurfaceCapabilityContract(
         string profile,
@@ -96,7 +63,7 @@ public sealed class SurfaceCapabilityContract
         IReadOnlyList<SurfaceStructuralSlot> slots,
         IReadOnlyList<SurfaceIssue> violations,
         IReadOnlyList<SurfaceIssue> degradations,
-        IReadOnlyList<SurfaceSlotVerdict> slotVerdicts)
+        IReadOnlyList<UiSlotGlassVerdict> slotVerdicts)
     {
         Profile = profile;
         Requires = requires;
@@ -110,7 +77,7 @@ public sealed class SurfaceCapabilityContract
         SlotVerdicts = slotVerdicts;
 
         // 槽名 → 裁决（**唯一读取面**）：建表时按 Ordinal 去重，消费方不再线性首命中。
-        var verdictMap = new Dictionary<string, SurfaceGlassVerdict>(StringComparer.Ordinal);
+        var verdictMap = new Dictionary<string, UiGlassVerdict>(StringComparer.Ordinal);
         foreach (var verdict in slotVerdicts)
         {
             verdictMap.TryAdd(verdict.Slot, verdict.Verdict);
@@ -144,13 +111,13 @@ public sealed class SurfaceCapabilityContract
     public IReadOnlyList<SurfaceIssue> Degradations { get; }
 
     /// <summary>逐槽玻璃判定（「哪些区域可以是玻璃」的唯一判定表）。</summary>
-    public IReadOnlyList<SurfaceSlotVerdict> SlotVerdicts { get; }
+    public IReadOnlyList<UiSlotGlassVerdict> SlotVerdicts { get; }
 
     /// <summary>
     /// 逐槽判定的按键索引（**唯一读取面**）：槽名唯一性由建表处保证，
     /// 消费方（选层 / 合成 / 诊断）一律按键读取，禁线性首命中（首命中会掩盖重复槽）。
     /// </summary>
-    public IReadOnlyDictionary<string, SurfaceGlassVerdict> SlotVerdictMap { get; }
+    public IReadOnlyDictionary<string, UiGlassVerdict> SlotVerdictMap { get; }
 
     /// <summary>
     /// 本载体在本通道上对 <c>backdrop</c> 的兑现等级（**唯一判据结果**：能力三态→准入等级的映射只在本类做一次）。
@@ -177,6 +144,16 @@ public sealed class SurfaceCapabilityContract
             _ => SurfaceBackdropAdmission.Unsupported,
         };
     }
+
+    /// <summary>准入等级 → Card 中性词（唯一映射点；数值同源，禁两处各写一份 switch）。</summary>
+    /// <param name="admission">本载体准入等级。</param>
+    private static UiCarrierAdmission AdmissionWordOf(SurfaceBackdropAdmission admission) => admission switch
+    {
+        SurfaceBackdropAdmission.Supported => UiCarrierAdmission.Supported,
+        SurfaceBackdropAdmission.Emulated => UiCarrierAdmission.Emulated,
+        SurfaceBackdropAdmission.Unsupported => UiCarrierAdmission.Unsupported,
+        _ => UiCarrierAdmission.Unknown,
+    };
 
     /// <summary>档级能力下界（已按 extends 链合并）。</summary>
     public SurfaceDecoration Requires { get; }
@@ -419,12 +396,12 @@ public sealed class SurfaceCapabilityContract
                 Array.Empty<SurfaceStructuralSlot>(),
                 new[] { new SurfaceIssue("contract-profile-unknown", profileName) },
                 Array.Empty<SurfaceIssue>(),
-                Array.Empty<SurfaceSlotVerdict>());
+                Array.Empty<UiSlotGlassVerdict>());
         }
 
         var violations = new List<SurfaceIssue>();
         var degradations = new List<SurfaceIssue>();
-        var verdicts = new List<SurfaceSlotVerdict>();
+        var verdicts = new List<UiSlotGlassVerdict>();
         var requires = SurfaceDecorPlan.Parse(profile.Requires, out var unknownWords);
         foreach (var word in unknownWords)
         {
@@ -605,17 +582,14 @@ public sealed class SurfaceCapabilityContract
 
             var declares = IntentOf(slotName);
             var delivers = HasBackdropLayer(material);
-            // 结构槽不承接 backdrop（叶子槽/区域槽）时，声明+层栈齐备也不是玻璃面——旧实现漏了这一维（E2）。
-            var carrierOk = structural.Contains(slotName) && backdropAdmission.Admits();
-            var verdict = (declares, delivers) switch
-            {
-                (false, false) => SurfaceGlassVerdict.NonGlass,
-                (true, false) => SurfaceGlassVerdict.NotDelivered,
-                (false, true) => SurfaceGlassVerdict.Undeclared,
-                _ => carrierOk ? SurfaceGlassVerdict.Glass : SurfaceGlassVerdict.CarrierUnmet,
-            };
-            verdicts.Add(new SurfaceSlotVerdict(
-                slotName, material.MaterialId, structural.Contains(slotName), declares, delivers, verdict));
+            // 结构槽不承接 backdrop（叶子槽/区域槽）时，声明+层栈齐备也不是玻璃面（E2）。
+            // 判定本身在 Card（UiGlassPolicy.Decide）：本类只给事实，不再持有 switch。
+            var structuralCapacity = structural.Contains(slotName);
+            var fact = new UiSlotGlassFact(
+                slotName, material.MaterialId, structuralCapacity, declares, delivers);
+            var verdict = UiGlassPolicy.Decide(fact, AdmissionWordOf(backdropAdmission));
+            verdicts.Add(new UiSlotGlassVerdict(
+                slotName, material.MaterialId, structuralCapacity, declares, delivers, verdict));
         }
 
         // 槽唯一性断言：判定表按键读取，出现同名两行即「同槽两结论」（禁首命中掩盖）。

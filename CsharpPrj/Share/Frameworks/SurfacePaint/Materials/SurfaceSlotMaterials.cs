@@ -2,10 +2,12 @@
 
 using System;
 using System.Collections.Generic;
+using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
+using UiBackend;
 
 namespace Share.SurfacePaint.Materials;
 
@@ -212,7 +214,7 @@ public static class SurfaceSlotMaterials
 
     /// <summary>
     /// 该材质的面是否等于页底色（= 控件在页面上没有任何可辨的面）。
-    /// <para>取值口径与页底色单源：<see cref="SurfaceMaterialFace.TryGetOpaqueFill"/> + 目录
+    /// <para>取值口径与页底色单源：<see cref="UiMaterialFillPolicy.TrySelectFill"/> + 目录
     /// <see cref="SurfaceMaterialCatalog.PageBackground"/>，禁另写一遍「首个不透明填充」。</para>
     /// </summary>
     /// <param name="material">已解析材质（可空）。</param>
@@ -222,6 +224,7 @@ public static class SurfaceSlotMaterials
         if (SurfaceMaterialCatalog.PageBackground is not { } page) return false;
 
         var pageArgb = page.ToArgb();
-        return SurfaceMaterialFace.TryGetOpaqueFill(material, pageArgb, out var argb) && argb == pageArgb;
+        return UiMaterialFillPolicy.TrySelectFill(SurfaceMaterialFace.FillLayersOf(material), out var selected)
+               && SurfaceColorComposition.Over((int)selected, pageArgb) == pageArgb;
     }
 }

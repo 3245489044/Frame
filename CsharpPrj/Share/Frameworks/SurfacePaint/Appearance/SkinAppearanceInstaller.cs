@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Card.Contract.Plan;
 using System.Drawing;
 using System.Linq;
 using Share.Conversation.Rendering.Surface;
@@ -194,7 +195,7 @@ public static class SkinAppearanceInstaller
         // 不复用 SkinAppearance_Install：该模板占位符集封闭，多出的字段不会被打印（静默丢弃），故走独立 id
         // （未注册时按既有降级路径落 DEBUG 原始载荷，payload 全量可见）。
         var glassSlots = contract.SlotVerdicts
-            .Where(verdict => verdict.Verdict == SurfaceGlassVerdict.Glass)
+            .Where(verdict => verdict.Verdict == UiGlassVerdict.Glass)
             .Select(verdict => verdict.Slot)
             .OrderBy(slot => slot, StringComparer.Ordinal)
             .ToArray();
@@ -212,7 +213,7 @@ public static class SkinAppearanceInstaller
             glassSlots = glassSlots.Length,
             glassSlotNames = string.Join(",", glassSlots),
             carrierUnmet = contract.SlotVerdicts.Count(
-                verdict => verdict.Verdict == SurfaceGlassVerdict.CarrierUnmet),
+                verdict => verdict.Verdict == UiGlassVerdict.CarrierUnmet),
             degradations = contract.Degradations
                 .Select(issue => issue.Code + ":" + issue.Detail)
                 .ToArray(),
@@ -393,8 +394,8 @@ public static class SkinAppearanceInstaller
                 {
                     // 取值口径单源 = SurfaceMaterialFace（fill|gradient、A>0 叠到系统面）：
                     // 与属性通道/宿主合成器同一判据，避免「有材质却无页底色」回落成系统灰。
-                    if (SurfaceMaterialFace.TryGetOpaqueFill(material, defaultPageFillArgb, out var argb))
-                        return Color.FromArgb(argb);
+                    if (UiMaterialFillPolicy.TrySelectFill(SurfaceMaterialFace.FillLayersOf(material), out var selected))
+                        return Color.FromArgb(SurfaceColorComposition.Over((int)selected, defaultPageFillArgb));
                 }
             }
         }

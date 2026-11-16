@@ -83,7 +83,7 @@ public sealed record ResolvedMaterial(
     IReadOnlyList<ResolvedLayer> Layers,
     IReadOnlyList<SurfaceIssue> Issues)
 {
-    /// <summary>回落梯度步（L0–L5；由 <see cref="SurfaceTransparencyPolicy"/> 按能力协商与声明事实裁决，默认 L0 保持旧调用方零变化）。</summary>
+    /// <summary>回落梯度步（L0–L5；由 <see cref="SurfaceFaceFallbackPolicy"/> 按能力协商与声明事实裁决，默认 L0 保持旧调用方零变化）。</summary>
     public SurfaceFallbackStep FallbackStep { get; init; } = SurfaceFallbackStep.L0Full;
 
     /// <summary>材质显式声明的装饰能力（<c>decor</c> 列；None = 未声明）。</summary>

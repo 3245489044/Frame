@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using Card.Contract.Plan;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using ContractFramework.Runtime;
@@ -39,8 +40,8 @@ public static partial class SkinDecorator
 
     /// <summary>
     /// 控件所属换肤通道（唯一判据入口：绘制与断言共用；禁在断言侧再组合白名单 + 材质）。
-    /// <para>取值域 = 框架 <see cref="SurfaceChannelKind"/>，判定 = <see cref="SurfaceChannelPolicy.ChannelOf"/>；
-    /// 本方法只补「控件 → 族」这一层载体事实，宿主不再持有自己的通道枚举。</para>
+    /// <para>取值域 = 框架 <see cref="SurfaceChannelKind"/>，判定 = <see cref="UiChannelPolicy"/>；
+    /// 本方法只补「控件 → 族」这一层载体事实，宿主不再持有通道规则。</para>
     /// </summary>
     /// <param name="control">目标控件。</param>
     public static SurfaceChannelKind ResolveChannel(Control? control) => ResolveChannel(control, null, null);
@@ -51,8 +52,34 @@ public static partial class SkinDecorator
     {
         if (control is null) return SurfaceChannelKind.Unsupported;
         family ??= WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
-        return SurfaceChannelPolicy.ChannelOf(family);
+        return ResolveChannelOf(family);
     }
+
+    /// <summary>
+    /// 族声明 → 通道（**唯一映射**：判定在 Card，机制层只把结果翻成对外词）。
+    /// </summary>
+    /// <param name="family">族声明（可空 ⇒ 不支持）。</param>
+    public static SurfaceChannelKind ResolveChannelOf(SurfaceControlFamilySpec? family)
+        => ToChannelKind(UiChannelPolicy.Decide(StrategyWordOf(family?.Strategy)));
+
+    /// <summary>族策略 → Card 中性词（唯一映射点；不构成第二套判定）。</summary>
+    private static UiControlStrategy StrategyWordOf(SurfaceStrategy? strategy) => strategy switch
+    {
+        SurfaceStrategy.OwnerDrawContainer => UiControlStrategy.OwnerDrawContainer,
+        SurfaceStrategy.PropertyFace => UiControlStrategy.PropertyFace,
+        SurfaceStrategy.NativeSubclass => UiControlStrategy.NativeSubclass,
+        SurfaceStrategy.CustomPaint => UiControlStrategy.CustomPaint,
+        SurfaceStrategy.InheritParent => UiControlStrategy.InheritParent,
+        _ => UiControlStrategy.Unsupported,
+    };
+
+    /// <summary>Card 通道词 → 对外枚举（唯一翻译点）。</summary>
+    private static SurfaceChannelKind ToChannelKind(UiPipelineChannel channel) => channel switch
+    {
+        UiPipelineChannel.OwnerDraw => SurfaceChannelKind.OwnerDraw,
+        UiPipelineChannel.Property => SurfaceChannelKind.Property,
+        _ => SurfaceChannelKind.Unsupported,
+    };
 
     /// <summary>通道 → 对外词（**唯一翻译点**）：台账/明细载荷都读它，禁在别处手写 <c>"property"</c>。</summary>
     /// <param name="channel">换肤通道。</param>
@@ -426,7 +453,7 @@ public static partial class SkinDecorator
         {
             if (!string.Equals(issue.Code, "face-degraded", StringComparison.Ordinal)) continue;
             if (issue.Detail.IndexOf(
-                    SurfaceTransparencyPolicy.ReasonAlphaOpaqueOnly, StringComparison.Ordinal) >= 0)
+                    UiAlphaPolicyRules.ReasonAlphaOpaqueOnly, StringComparison.Ordinal) >= 0)
             {
                 return true;
             }
@@ -450,7 +477,7 @@ public static partial class SkinDecorator
         // 第三判位（诊断 07 A3）：属性通道的 alpha 被预合成（L2）既不越过族最低档、也不「丢失玻璃仿真」，
         // 两道旧判位都为假 ⇒ 平涂静默。这里只认解析器给出的结构事实（issues 里的 alpha-opaque-only）。
         var opaqueFlattened = step == SurfaceFallbackStep.L2SolidFace
-                              && SurfaceChannelPolicy.ChannelOf(family) == SurfaceChannelKind.Property
+                              && ResolveChannelOf(family) == SurfaceChannelKind.Property
                               && HasAlphaOpaqueFlattening(material);
 
         var state = FaceDiagnosticLogged.GetValue(control, static _ => new FaceDiagnosticState());

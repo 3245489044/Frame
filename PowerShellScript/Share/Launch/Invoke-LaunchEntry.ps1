@@ -167,6 +167,7 @@ Write-LaunchTrace 'HEADER' ("env_applied={0}" -f ($appliedEnv -join '; '))
 $options = @{
     NoBuild           = $false
     ForceBuild        = $false
+    FullBuild         = $false
     BuildOnly         = $false
     GateOnly          = $false
     Diagnose          = $false
@@ -206,7 +207,8 @@ while ($i -lt $allArgs.Count) {
             switch ($name) {
                 '--no-build'     { $options.NoBuild = $true }
                 '--fast'         { $options.ForceBuild = $true }
-                '--full'         { $options.ForceBuild = $true }
+                # --fast 优先窄集（跨代时只重建陈旧消费目标）；--full 显式要求全量。
+                '--full'         { $options.ForceBuild = $true; $options.FullBuild = $true }
                 '--build-only'   { $options.BuildOnly = $true }
                 '--gate-only'    { $options.GateOnly = $true }
                 '--diagnose'     { $options.Diagnose = $true }
@@ -304,6 +306,14 @@ if ($options.ForceBuild) { $decision = 'Build'; $reason = 'forced' }
 if ($options.NoBuild) { $decision = 'Skip'; $reason = 'no-build' }
 $sw.Stop()
 
+# 窄集构建范围：判定层只在跨代/缺记录时给出（gate.narrowed）；--full 强制清空（全量），
+# --fast 沿用窄集（显式重建时仍不做 launch 全量）。--no-build 不构建，自然不使用。
+$narrowTargets = @()
+if ($null -ne $gateJson -and [bool]$gateJson.narrowed) {
+    $narrowTargets = @($gateJson.buildTargets | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+}
+if ($options.FullBuild -or $options.NoBuild) { $narrowTargets = @() }
+
 # 判定行的**单一格式化点**：trace 文件、控制台、子进程日志（经 FILEDRIVEN_LAUNCH_DECISION）三处同字。
 $decisionLine = ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $decision, $reason, [int]$sw.Elapsed.TotalMilliseconds)
 Write-LaunchTrace 'STEP' $decisionLine
@@ -312,6 +322,11 @@ Write-LaunchTrace 'STEP' $decisionLine
 Write-LaunchConsole ("  " + $decisionLine) 'DarkGray'
 # 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见宿主日志初始化件）。
 $env:FILEDRIVEN_LAUNCH_DECISION = $decisionLine
+if ($narrowTargets.Count -gt 0) {
+    $narrowLine = ("[S3] 窄集：ok targets={0}（其余 launch 目标跳过）" -f ($narrowTargets -join ','))
+    Write-LaunchTrace 'STEP' $narrowLine
+    Write-LaunchConsole ("  " + $narrowLine) 'DarkGray'
+}
 if ($null -ne $gateJson) {
     Write-LaunchTrace 'EVIDENCE' ('[S3] gate=' + ($gateJson | ConvertTo-Json -Depth 6 -Compress))
     foreach ($p in @($gateJson.repos.PSObject.Properties)) {
@@ -326,7 +341,7 @@ if ($null -ne $gateJson) {
 $decisionColor = if ($decision -eq 'Skip') { 'Green' } else { 'Yellow' }
 Write-LaunchConsole ("  构建判定：{0}（{1}）" -f $decision, $reason) $decisionColor
 if ($reason -like 'worktree-dirty:*') {
-    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；显式构建用 --fast / --full' 'DarkGray'
+    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；显式构建用 --fast（窄集）/ --full（全量）' 'DarkGray'
 }
 
 # 命令模式：只出证据，不构建、不启动
@@ -396,6 +411,22 @@ if ($decision -eq 'Build') {
 
     $buildEntry = Join-Path $repoRoot ([string]$contract['Build']['Entry'])
     Write-LaunchConsole ("  构建中（{0} / mode={1}）..." -f [System.IO.Path]::GetFileName($buildEntry), [string]$contract['Build']['Mode']) 'Cyan'
+
+    # 两阶段账本①：构建前登记意图（buildId 经 WF_BUILD_ID 贯通到烘焙自述，INV-P4）
+    & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -BeginIntent | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $intentFile = Join-Path $repoRoot 'BuildOutput\.build-gate\intent.json'
+        if (Test-Path -LiteralPath $intentFile) {
+            try {
+                $intentDoc = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json
+                if (-not [string]::IsNullOrWhiteSpace([string]$intentDoc.buildId)) { $env:WF_BUILD_ID = [string]$intentDoc.buildId }
+            } catch { }
+        }
+    }
+    else {
+        Write-LaunchTrace 'WARN' '[S4] 构建意图登记失败（继续构建；回执将只能登记 adopted）'
+    }
+
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     & $buildEntry -Configuration $options.Configuration -Mode ([string]$contract['Build']['Mode'])
     $buildRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
@@ -411,11 +442,13 @@ if ($decision -eq 'Build') {
         Exit-Launch -Code 4
     }
 
-    & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -UpdateStamp | Out-Null
+    # 两阶段账本②：构建成功后写回执（buildId 必须引用既有意图）
+    & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -CompleteReceipt | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        Write-LaunchTrace 'WARN' '[S4] 账本写入失败（下次启动会重新判定为需要构建）'
-        Write-LaunchConsole '  警告：构建账本未记录 ⇒ 下次启动会重新判定为需要构建' 'Yellow'
+        Write-LaunchTrace 'WARN' '[S4] 回执写入失败（下次启动会判 build-interrupted 并重新构建）'
+        Write-LaunchConsole '  警告：构建回执未记录 ⇒ 下次启动会重新判定为需要构建' 'Yellow'
     }
+    [Environment]::SetEnvironmentVariable('WF_BUILD_ID', $null)
 }
 else {
     Write-LaunchTrace 'STEP' '[S4] 构建：skip（判定=新鲜）'

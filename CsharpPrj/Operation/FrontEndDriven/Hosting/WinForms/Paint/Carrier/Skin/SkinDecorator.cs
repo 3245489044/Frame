@@ -93,8 +93,8 @@ public static partial class SkinDecorator
 
     /// <summary>载体采集准入（逐槽；未裁决 ⇒ Unknown，不据此否决）。</summary>
     /// <param name="control">目标控件（可空）。</param>
-    internal static Card.Contract.Plan.UiCarrierAdmission CaptureAdmissionOf(Control? control)
-        => DecisionOf(control)?.Capture ?? Card.Contract.Plan.UiCarrierAdmission.Unknown;
+    internal static Ui.Vocabulary.UiCapabilityLevel CaptureAdmissionOf(Control? control)
+        => DecisionOf(control)?.Capture ?? Ui.Vocabulary.UiCapabilityLevel.Unknown;
 
     /// <summary>
     /// 落一条「该出口只接受不透明」的可见记录（每控件同原因只一条）。
@@ -104,7 +104,7 @@ public static partial class SkinDecorator
     /// <param name="decision">写出口决策。</param>
     internal static void NoteOpaqueOnly(Control control, Card.Contract.Plan.UiSurfaceDecision decision)
     {
-        if (decision.Alpha != Card.Contract.Plan.UiAlphaHandling.PrecompositeOpaque) return;
+        if (decision.Alpha != Ui.Vocabulary.UiAlphaHandling.PrecompositeOpaque) return;
         var key = decision.Slot + "|" + decision.Reason;
         if (OpaqueLogged.TryGetValue(control, out var last) && string.Equals(last, key, StringComparison.Ordinal)) return;
         OpaqueLogged.AddOrUpdate(control, key);

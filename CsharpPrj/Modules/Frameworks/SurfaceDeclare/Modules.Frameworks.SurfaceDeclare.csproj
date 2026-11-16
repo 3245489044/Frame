@@ -25,6 +25,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="$(Proj_UiVocabulary)" />
     <!-- 表面模型契约（BCL-only）：图元/原因码/字段/角色/选择端口；命名空间与既有消费端一致。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceModel)" />
     <!-- 通用能力解析内核（层 × 能力三态 × fallback）：解析时的层裁剪与降级单源。 -->

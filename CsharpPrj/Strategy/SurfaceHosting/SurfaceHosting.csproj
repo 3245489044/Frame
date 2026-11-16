@@ -27,6 +27,8 @@
   <ItemGroup>
     <ProjectReference Include="$(Proj_Refresh)" />
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
+    <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 计算路径。 -->
+    <ProjectReference Include="$(Proj_UiVocabulary)" />
     <ProjectReference Include="$(Proj_Gather)" />
     <!-- 通用发射闸（Observe/Emission）：与帧泵共用降级折叠口径。 -->
     <ProjectReference Include="$(Proj_Observe)" />

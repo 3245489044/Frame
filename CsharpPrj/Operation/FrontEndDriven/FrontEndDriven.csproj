@@ -151,6 +151,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 表面词表唯一身份（BCL-only）：载体/玻璃/背板取值域只在这里定义。 -->
+    <ProjectReference Include="$(Proj_UiVocabulary)" />
+
     <!-- 2026-11-16 c04-d3（D3.1/D3.2）：UI 计划类型 / 端口唯一身份 = Card.Contract（宿主 → Card 单向）；
          Card.Visual 提供唯一装配点 UiCompositionRoot（组合根）。方向合法：Card 不反向引用 Frame。
          例外登记：CsharpPrj\modules.json exceptions.references。 -->

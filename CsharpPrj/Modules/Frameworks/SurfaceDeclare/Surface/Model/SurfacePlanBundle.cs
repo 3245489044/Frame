@@ -84,6 +84,22 @@ public sealed record SurfacePlanBundle(
     /// <summary>HTML body 姿态（玻璃帧透明 / 非玻璃帧不透明）。</summary>
     public UiHtmlBodyKind HtmlBody { get; init; } = UiHtmlBodyKind.Opaque;
 
+    /// <summary>窗口级页底决策（**上限**：只说明本帧是否存在玻璃槽，不直接决定每个视图 body）。</summary>
+    public UiPageDecision WindowPageDecision { get; init; } = new(null, UiHtmlBodyKind.Opaque);
+
+    /// <summary>逐视图页底决策（键 = 计划视图；本视图无玻璃 ⇒ Opaque）。</summary>
+    public IReadOnlyDictionary<string, UiPageDecision> PageDecisions { get; init; } =
+        new Dictionary<string, UiPageDecision>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 按视图取页底决策（**唯一读取面**）：视图未登记 ⇒ 窗口级决策（显式降级，不伪造第二来源）。
+    /// </summary>
+    /// <param name="view">视图键（可空）。</param>
+    public UiPageDecision PageDecisionFor(string? view)
+        => view is not null && PageDecisions.TryGetValue(view, out var decision)
+            ? decision
+            : WindowPageDecision;
+
     /// <summary>
     /// 逐面结论表（**唯一构建点 = <see cref="SurfaceFaceResolutionTable.Build"/>**；按槽读取）。
     /// <para>取代旧的「面 → 材质计划」字典：结论里同时带落笔材质、解释器计划与原因，消费方不再自己

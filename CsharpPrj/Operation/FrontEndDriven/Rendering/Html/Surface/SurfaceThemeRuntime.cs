@@ -516,11 +516,15 @@ public static partial class SurfaceThemeRuntime
                 // 规则（封闭两分支，判据来自计划产物，不在此自判玻璃/页色）：
                 //   HtmlBody=Transparent ⇒ --bg 与 body 显式 transparent（禁回落不透明）；
                 //   HtmlBody=Opaque      ⇒ page_fill（未声明 ⇒ 不写，禁伪造）。
-                var planColor = plan.PageColorArgb;
-                var pageBackground = planColor is { } color
+                // 页底决策（唯一生产点 = Card.UiPageColorPolicy，输入含 (载体, 视图)）：
+                // body 姿态只读决策对象，禁再由单一 glassFrame 布尔直出。
+                var pageDecision = plan.PageDecisionFor(viewKey);
+                // 页底色单源 = 进程端口（唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
+                var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
+                var pageBackground = publishedPageColor is { } color
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)color))
                     : string.Empty;
-                if (plan.HtmlBody == UiHtmlBodyKind.Transparent)
+                if (pageDecision.HtmlBody == UiHtmlBodyKind.Transparent)
                 {
                     surfaceCss.Append('\n')
                         .Append(":root{--bg:transparent}")
@@ -553,7 +557,7 @@ public static partial class SurfaceThemeRuntime
                 // 载荷侧判据（与 DOM 回读分开）：推送文本里到底有没有材质类规则。
                 // 0 ⇒「推下去时就是空的」；>0 而回读命中=0 ⇒「推了但 DOM 没落位」。
                 MaterialSelectors: CountSelectors(_lastThemeCss, ".material-"),
-                PageBackground: plan.PageColorArgb is { } pageColor
+                PageBackground: Share.SurfacePaint.PageColorSource.Current is { } pageColor
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)pageColor))
                     : string.Empty));
 

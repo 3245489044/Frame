@@ -31,6 +31,8 @@
     <!-- 通用契约内核（BCL-only，layer=1）：输入令牌 / 受控码 / 判定 / 诊断出口单源。 -->
     <ProjectReference Include="$(Proj_ContractFramework)" />
     <ProjectReference Include="$(Proj_Plate_Surface)" />
+    <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 兑现等级 / 计算路径。 -->
+    <ProjectReference Include="$(Proj_UiVocabulary)" />
     <ProjectReference Include="$(Proj_Mathematics)" />
     <ProjectReference Include="$(Proj_Share_Conversation)" />
     <!-- U-3 瞬态预算（BCL-only 内核，Modules L1）：只读预算状态，不引入 Strategy。 -->

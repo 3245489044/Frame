@@ -120,12 +120,43 @@ $script:RunStats = @{ Pass = 0; Fail = 0; Error = 0; Skip = 0; Inconclusive = 0 
 $script:CommandLedger = @{ Passed = 0; Failed = 0; Errored = 0; Skipped = 0 }
 $script:RunRequested = $false
 
-# 完成行（GUI / CLI 共用）唯一解析模式：分类结果与计数都从这一行取，不再出现第二套判据
-$script:CompletionLinePattern =
-    '(?:GUI|CLI) 模式脚本执行完成: success=(?<success>true|false), completed=(?<completed>true|false), ' +
-    'verdict=(?<verdict>[A-Za-z]+), exitCode=(?<exitCode>\d+), errored=(?<errored>\d+), ' +
-    'termination=(?<termination>[\w-]+), declaredCommands=(?<declared>\d+), executedCommands=(?<executed>\d+), ' +
-    'successCount=(?<passed>\d+), failCount=(?<failed>\d+), skipped=(?<skipped>\d+)'
+# 完成行（GUI / CLI 共用）唯一解析契约：字段名寻址，不按位置。
+# 旧实现是一条位置正则（verdict 后必须紧跟 exitCode）；分类器新增 verdictReason 字段后整行不再匹配，
+# 完成行明明存在却被记成「无结论」⇒ Inconclusive + 命令账 0/0/0/0。字段名寻址使增删字段不再破坏解析。
+$script:CompletionMarker = '模式脚本执行完成:'
+$script:CompletionUnparsedToken = '<unparsed>'
+$script:CompletionFields = [ordered]@{
+    success     = 'success=(?<v>true|false)'
+    completed   = 'completed=(?<v>true|false)'
+    verdict     = 'verdict=(?<v>[A-Za-z]+)'
+    exitCode    = 'exitCode=(?<v>\d+)'
+    errored     = 'errored=(?<v>\d+)'
+    termination = 'termination=(?<v>[\w-]+)'
+    declared    = 'declaredCommands=(?<v>\d+)'
+    executed    = 'executedCommands=(?<v>\d+)'
+    passed      = 'successCount=(?<v>\d+)'
+    failed      = 'failCount=(?<v>\d+)'
+    skipped     = 'skipped=(?<v>\d+)'
+}
+
+function Read-CompletionLine {
+    <#
+    .SYNOPSIS
+        完成行唯一解析器：$null = 不是完成行；哈希表 = 命中完成行（缺失字段即不出现该键）。
+    .DESCRIPTION
+        命中标记但缺 verdict ⇒ 返回不含 verdict 的表，调用方以 CompletionUnparsedToken 入账（契约漂移 ⇒ Error），
+        不得静默降级为 Inconclusive。
+    #>
+    param([string]$Line)
+
+    if ([string]::IsNullOrEmpty($Line) -or -not $Line.Contains($script:CompletionMarker)) { return $null }
+
+    $fields = @{}
+    foreach ($key in $script:CompletionFields.Keys) {
+        if ($Line -match $script:CompletionFields[$key]) { $fields[$key] = $matches['v'] }
+    }
+    return $fields
+}
 
 function Add-RunStat {
     param([ValidateSet('Pass', 'Fail', 'Error', 'Skip', 'Inconclusive')][string]$Kind)
@@ -844,14 +875,22 @@ $runAction = {
                             Write-Host $line
                             # ★ 捕获最终结果行（唯一的判定依据；Launcher 自身退出码在 EOF 时尚未可靠落定）
                             #   分类结论（verdict/exitCode）与四类计数均来自这一行，脚本不再二次分类。
-                            if ($line -match $script:CompletionLinePattern) {
+                            #   解析按字段名寻址：分类器新增字段不会让整行失配（旧位置正则的死因）。
+                            $completion = Read-CompletionLine $line
+                            if ($null -ne $completion) {
                                 $caseSawCompletion = $true
-                                $caseVerdictToken = $matches['verdict']
-                                $caseExitCode = [int]$matches['exitCode']
-                                $caseErrored = [int]$matches['errored']
-                                $casePassed = [int]$matches['passed']
-                                $caseFailed = [int]$matches['failed']
-                                $caseSkipped = [int]$matches['skipped']
+                                # 命中完成行但缺 verdict = 字段契约漂移 ⇒ 非法 token 走 Error，
+                                # 不再静默落入「无结论」分支（否则 17 通过 + 1 失败会从账面消失）。
+                                $caseVerdictToken = if ($completion.ContainsKey('verdict')) {
+                                    $completion['verdict']
+                                } else {
+                                    $script:CompletionUnparsedToken
+                                }
+                                if ($completion.ContainsKey('exitCode')) { $caseExitCode = [int]$completion['exitCode'] }
+                                if ($completion.ContainsKey('errored')) { $caseErrored = [int]$completion['errored'] }
+                                if ($completion.ContainsKey('passed')) { $casePassed = [int]$completion['passed'] }
+                                if ($completion.ContainsKey('failed')) { $caseFailed = [int]$completion['failed'] }
+                                if ($completion.ContainsKey('skipped')) { $caseSkipped = [int]$completion['skipped'] }
                             }
                             # ★ 内部执行账根因行（每根因一条）：缺完成行时证明「已经跑到断言层」，
                             #   与命令账 0/0/0/0 并存时不再各说一套（只搬运文本，不改分类）。
@@ -941,7 +980,9 @@ $runAction = {
         Add-CaseVerdict -Case $Arg -VerdictToken $caseVerdictToken `
             -Passed $casePassed -Failed $caseFailed -Errored $caseErrored -Skipped $caseSkipped `
             -ClassifierExitCode $caseExitCode -WithLedger -RootCause $rootCauseText `
-            -Source $(if ($caseSawCompletion) { 'completion-line' } else { 'completion-line-missing' })
+            -Source $(if (-not $caseSawCompletion) { 'completion-line-missing' }
+                        elseif ($caseVerdictToken -eq $script:CompletionUnparsedToken) { 'completion-line-drift' }
+                        else { 'completion-line' })
         $caseStatRecorded = $true
     }
     finally {

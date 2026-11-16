@@ -6,30 +6,8 @@ using Modules.CapabilityResolution;
 
 namespace Share.Conversation.Rendering.Surface;
 
-/// <summary>控件族的表面策略（替代原 <c>SupportsOwnerDraw</c> 白名单与 SplitterPanel 过滤）。</summary>
-public enum SurfaceStrategy
-{
-    /// <summary>宿主自绘（Panel/GroupBox/Label 等）。</summary>
-    OwnerDrawContainer,
-
-    /// <summary>只能走属性通道（TextBox/Button/ListView 等原生 HWND）。</summary>
-    PropertyFace,
-
-    /// <summary>原生 NC chrome，本批不接管。</summary>
-    NativeSubclass,
-
-    /// <summary>后续批次接管绘制的原生控件。</summary>
-    CustomPaint,
-
-    /// <summary>继承父级表面（SplitterPanel）。</summary>
-    InheritParent,
-
-    /// <summary>明确不支持（ToolStrip/滚动条等）。</summary>
-    Unsupported,
-}
-
-/// <summary>背板来源（本批只用 Parent/None，快照仍由 SkinDecorator 现有实现提供）。</summary>
-public enum SurfaceBackdropMode { Host, Parent, None }
+// 控件族策略 / 背板归属的唯一身份已迁入 Ui.Vocabulary（UiControlStrategy / UiBackdropMode）；
+// 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>边缘归属。</summary>
 public enum SurfaceEdgeMode { Material, FrameHost, Native }

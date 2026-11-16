@@ -66,6 +66,7 @@
     ]
   },
   "projects": {
+    "UiVocabulary": "UiVocabulary\\UiVocabulary.csproj",
     "BasicMethod": "BasicMethod\\BasicMethod.csproj",
     "Common": "BasicMethod\\Common\\Common.csproj",
     "ContextFrame": "BasicMethod\\ContextFrame\\ContextFrame.csproj",

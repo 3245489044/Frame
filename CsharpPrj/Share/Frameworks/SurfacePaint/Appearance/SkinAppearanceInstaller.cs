@@ -253,6 +253,11 @@ public static class SkinAppearanceInstaller
             byKey, byKeyProperty, familyDraw, familyProperty, global, globalProperty, pageBackground,
             propertyFrost);
         SurfaceMaterialCatalog.Publish(publication);
+        // 页色端口（进程级·唯一写者）：与目录发布同一次装配写一次，页色与 body 姿态成对给出；
+        // 四个页底写点（窗体/叶子/合成基/控制器）此后只读本端口（禁各自读计划/目录）。
+        PageColorSource.Publish(
+            target.SurfaceDecisions?.PageColorArgb,
+            bundle.HtmlBody == UiHtmlBodyKind.Transparent);
         // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
         var enabled = SkinMaterialCatalog.HasPublishedSurfaces;
         target.OwnerDrawEnabled = enabled;
@@ -389,6 +394,8 @@ public static class SkinAppearanceInstaller
         var target = SurfaceAppearancePorts.RequireInstallTarget();
         // 清目录（唯一写入口）：draw/property 容器目录、draw/property 族槽、draw/property 全局回退、页面底色一并清空。
         SkinMaterialCatalog.Clear();
+        // 页色端口同步清空（卸载后读方回到「未装配」显式分支，禁保留上一档底色）。
+        PageColorSource.Clear();
         SurfaceAmbientScene.Reset();
         target.DisableOwnerDraw();
         SkinDiagnostics.RecordUninstall();

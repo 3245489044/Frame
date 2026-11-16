@@ -4,18 +4,8 @@ using System;
 
 namespace Modules.CapabilityResolution;
 
-/// <summary>面的 alpha 处理方式（受控词；由 Card <c>UiAlphaPolicyRules</c> 裁决后传入本内核承载）。</summary>
-public enum SurfaceAlphaHandling
-{
-    /// <summary>保留声明 alpha（面可透，交给合成/上屏链）。</summary>
-    Preserve = 0,
-
-    /// <summary>宿主预合成成 A=255（面不可透；解析期按不透明值域放行）。</summary>
-    PrecompositeOpaque = 1,
-
-    /// <summary>面不可表达（该通道没有任何可用实心面图元）。</summary>
-    Unavailable = 2,
-}
+// alpha 处理方式的唯一身份已迁入 Ui.Vocabulary（UiAlphaHandling）；
+// 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>层栈解析策略（由「该通道能否承载 backdrop」决定，不按通道名判）。</summary>
 public enum SurfaceFaceStrategy

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 表面词表唯一身份（P0）：零工程依赖、零第三方依赖；供 Frame 机制层与 Projects/Card 契约层共同引用。
+       规则：同一语义只允许在本工程定义一次；各层不得再定义镜像枚举或互转 switch。 -->
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>UI 表面词表</ModuleRule_Title>
+    <ModuleRule_Layer>0</ModuleRule_Layer>
+    <ModuleRule_Description>表面通道 / 控件族策略 / alpha / 载体兑现等级 / 玻璃档 / 计算路径 / 背板来源的唯一取值域（BCL-only，零工程依赖）。</ModuleRule_Description>
+    <ModuleRule_Keywords>UI;词表;枚举;单源;零依赖</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="只允许 BCL：本工程不得新增任何 ProjectReference / PackageReference / Reference" />
+    <ModuleRule_Rule Include="同一语义的 enum 定义点 = 1（门禁 Check-UiVocabularySingle.ps1）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Ui.Vocabulary</AssemblyName>
+    <RootNamespace>Ui.Vocabulary</RootNamespace>
+    <Description>UI 表面词表 — 唯一取值域（BCL-only）</Description>
+    <!-- 被多层共享（默认 ALC 单点装载），不参与薄输出/分发剪枝 -->
+    <ThinOutputEnabled>false</ThinOutputEnabled>
+  </PropertyGroup>
+
+</Project>

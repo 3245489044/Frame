@@ -9,4 +9,9 @@
     <Description>表面容器契约（BCL-only）：视图程序 / 容器 / 结构槽 / 状态迁移。零载体方言、零配置 I/O；由 HtmlViewer、Share、Operation 复用（Gen-3 Surface Fabric 的底层契约件）。</Description>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 兑现等级 / 计算路径 / 背板来源只在这里定义。 -->
+    <ProjectReference Include="$(Proj_UiVocabulary)" />
+  </ItemGroup>
+
 </Project>

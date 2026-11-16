@@ -2,27 +2,8 @@
 
 namespace UiBackend;
 
-/// <summary>背后内容来源（玻璃的「真」取决于它，不取决于填充色）。</summary>
-public enum SurfaceBackdropKind
-{
-    /// <summary>无来源（显式不可用）。</summary>
-    None = 0,
-
-    /// <summary>页内内容（HTML <c>backdrop-filter</c> 的定位区）。</summary>
-    PageContent = 1,
-
-    /// <summary>父级表面快照（WinForms 子树截图）。</summary>
-    ParentSnapshot = 2,
-
-    /// <summary>屏幕捕获（逐像素桌面透明）。</summary>
-    ScreenCapture = 3,
-
-    /// <summary>引擎背景纹理（离屏 RT）。</summary>
-    EngineTexture = 4,
-
-    /// <summary>引擎场景（3D 场景玻璃）。</summary>
-    EngineScene = 5,
-}
+// 背后内容来源的唯一身份已迁入 Ui.Vocabulary（UiBackdropKind）；
+// 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>
 /// 玻璃背后的内容源（**单一生产者**）：覆盖区/DPI/原点/版本 + 可选句柄。

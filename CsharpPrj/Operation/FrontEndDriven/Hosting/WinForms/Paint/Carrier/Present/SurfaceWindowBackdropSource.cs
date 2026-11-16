@@ -497,7 +497,7 @@ internal static class SurfaceWindowBackdropSource
                 continue;
             }
 
-            if (SkinDecorator.CaptureAdmissionOf(child) == Card.Contract.Plan.UiCarrierAdmission.Unsupported)
+            if (SkinDecorator.CaptureAdmissionOf(child) == Ui.Vocabulary.UiCapabilityLevel.Unsupported)
             {
                 // 载体的结构事实：WM_PRINT 采不到像素（如 WebView2 承载面）。跳过自身落笔但递归子控件；
                 // 该控件不计入「已落内容」，避免把「采不到」算成「采到但平坦」（window-content-flat 的假红）。

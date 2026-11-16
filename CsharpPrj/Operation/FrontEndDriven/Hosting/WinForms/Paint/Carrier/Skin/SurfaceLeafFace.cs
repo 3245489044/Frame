@@ -200,7 +200,7 @@ internal static class SurfaceLeafFace
 
         // 写出口决策（唯一读取面）：合成切片拥有像素 ⇒ 本路径不写底色（写不透明色会把透明面涂实）。
         var decision = SkinDecorator.DecisionOf(control);
-        if (decision is { Alpha: Card.Contract.Plan.UiAlphaHandling.Preserve, Outlet: Card.Contract.Plan.UiWriteOutlet.CompositeSlice })
+        if (decision is { Alpha: Ui.Vocabulary.UiAlphaHandling.Preserve, Outlet: Card.Contract.Plan.UiWriteOutlet.CompositeSlice })
         {
             return;
         }
@@ -222,8 +222,8 @@ internal static class SurfaceLeafFace
             return;
         }
 
-        // 页色单源 = Card 计划（与窗口底同源）；未装载计划 ⇒ 保持现值（不读第二份材质目录）。
-        if (FrontEndDriven.WinForms.Paint.Carrier.Planning.CardUiPlanHost.PageColorArgb() is { } pageArgb)
+        // 页色单源 = 进程端口（与窗口底同源）；未发布 ⇒ 保持现值（不读第二份材质目录/计划直读）。
+        if (Share.SurfacePaint.PageColorSource.Current is { } pageArgb)
         {
             var page = Color.FromArgb(unchecked((int)pageArgb));
             control.BackColor = Color.FromArgb(255, page.R, page.G, page.B);

@@ -9,8 +9,9 @@
                    = 已跟踪改动（git diff HEAD --raw 的 blob 哈希）⊕ 构建相关未跟踪文件（git hash-object）
                    判据载体 = 内容哈希，非 mtime
       C 产物态   : 启动链关键产物在位（闭包派生，禁手抄清单）
-      C2 代际态  : 消费仓产物仍与**当前上游烘焙代**同代（判据 = Share\Build\BakeGeneration.psm1）
-                   = 构建账本记录的烘焙代摘要 vs 当前 manifest 摘要（载体 = 两处记录值，非 mtime）
+      C2 代际态  : 消费仓产物仍与**上游当前自述代**同代
+                   = 消费记录 `consumed.json` 的 upstream.digest vs 上游 `provenance.json` 的 inputDigest
+                     （判定唯一实现 = Share\Provenance\Provenance.psm1；载体 = 两处记录值，非 mtime、非账本自评）
     Skip ⇔ A ∧ B ∧ C ∧ C2；任一不符 ⇒ Build；判据不可得 ⇒ Build（fail-closed）。
 
     脏工作树例外（2026-11-05 策略 × 2026-11-15 跨代缺陷裁决 A2）：
@@ -39,6 +40,9 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
     [switch]$UpdateStamp,
+    # 两阶段账本：BeginIntent（构建前，写 intent.json）/ CompleteReceipt（构建成功后，写 receipt.json）
+    [switch]$BeginIntent,
+    [switch]$CompleteReceipt,
     [switch]$Invalidate,
     [switch]$Json,
     # 账本来源：built=构建成功后记账（唯一合法凭证）；adopted=无账本时登记基线（不声明已构建）
@@ -71,13 +75,13 @@ if (-not (Test-Path -LiteralPath $coreModule)) {
 }
 . $coreModule
 
-# 跨仓代际判据（单一实现；本件只用低成本证据 = 账本摘要 vs manifest 摘要）
-$bakeGenerationModule = Join-Path $PSScriptRoot 'BakeGeneration.psm1'
-if (-not (Test-Path -LiteralPath $bakeGenerationModule)) {
-    Write-Gate ("缺少代际判据模块：{0}" -f $bakeGenerationModule) 'Red'
+# 来源代际判据（唯一实现 = Share\Provenance\Provenance.psm1；本件只读两份记录，不重算摘要）
+$provenanceModule = Join-Path $PSScriptRoot '..\Provenance\Provenance.psm1'
+if (-not (Test-Path -LiteralPath $provenanceModule)) {
+    Write-Gate ("缺少代际判据内核：{0}" -f $provenanceModule) 'Red'
     exit 2
 }
-Import-Module $bakeGenerationModule -Force -DisableNameChecking
+Import-Module $provenanceModule -Force -DisableNameChecking
 
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-ProjectRoot }
 if (-not (Test-Path -LiteralPath $RepoRoot)) {
@@ -87,14 +91,20 @@ if (-not (Test-Path -LiteralPath $RepoRoot)) {
 $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
 
 $stampDir = Join-Path $RepoRoot 'BuildOutput\.build-gate'
-$stampFile = Join-Path $stampDir 'last-built.json'
-$stampSchema = 'build-gate-v2'
+$intentFile = Join-Path $stampDir 'intent.json'
+$receiptFile = Join-Path $stampDir 'receipt.json'
+$rebuildFlag = Join-Path $stampDir 'rebuild.required'
+$legacyStampFile = Join-Path $stampDir 'last-built.json'   # 只读兼容一版（写侧只写 receipt.json）
+$receiptSchema = 'build-receipt-v1'
+$intentSchema = 'build-intent-v1'
+$provenanceDeclarations = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
 
 if ($Invalidate) {
-    if (Test-Path -LiteralPath $stampFile) {
-        Remove-Item -LiteralPath $stampFile -Force
-        Write-Gate '已清除构建账本（下次启动按 git 态重判）' 'DarkGray'
-    }
+    # ⊥ 表达为「显式重建请求」，不再删判据（删账本 = 清判据 ⇒ 可绕过）。
+    New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    $reason = 'manual-invalidate'
+    Set-Content -LiteralPath $rebuildFlag -Value $reason -Encoding UTF8
+    Write-Gate ('已登记重建请求（{0}；下次启动判 Build，判据不丢）' -f $reason) 'DarkGray'
     exit 0
 }
 
@@ -284,25 +294,87 @@ function Format-Short {
     return $Value.Substring(0, [Math]::Min(12, $Value.Length))
 }
 
-# ---- 写账本（唯一写者；脏状态照写 —— 记录的是「这份内容已构建过」）----
-if ($UpdateStamp) {
+function Get-ProvenanceReceiptSummary {
+    $summary = [ordered]@{
+        producers = [ordered]@{}
+        consumers = [ordered]@{ total = 0; stale = 0; unrecorded = 0; unrecordedScopes = @() }
+    }
+    if (-not (Test-Path -LiteralPath $provenanceDeclarations)) { return $summary }
+    $align = Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $RepoRoot -Configuration $Configuration
+    foreach ($key in @($align.Producers.Keys)) {
+        $p = $align.Producers[$key]
+        $record = $p.Record
+        $summary.producers[$key] = [ordered]@{
+            recordPath   = if ($record) { Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $p.RecordPath } else { '' }
+            inputDigest  = [string]$p.Digest
+            outputDigest = if ($record) { [string]$record.outputDigest } else { '' }
+            buildId      = if ($record) { [string]$record.buildId } else { '' }
+        }
+    }
+    $rows = @($align.Rows)
+    $summary.consumers.total = $rows.Count
+    $summary.consumers.stale = @($rows | Where-Object { $_.State -eq 'Stale' }).Count
+    $summary.consumers.unrecorded = @($rows | Where-Object { $_.State -eq 'Unrecorded' }).Count
+    $summary.consumers.unrecordedScopes = @($rows | Where-Object { $_.State -eq 'Unrecorded' } | ForEach-Object { $_.Scope } | Select-Object -Unique)
+    return $summary
+}
+
+# ---- 两阶段账本：构建前意图（intent）/ 构建后回执（receipt）----
+#   记录的是「被构建的输入」与「构建凭据」，不是「记账那一刻」；
+#   receipt.buildId 必须引用既有 intent（INV-P4），否则只能登记 adopted。
+if ($BeginIntent) {
     if ($unresolvedAll.Count -gt 0) {
-        Write-Gate ("判据不可得，未记录构建账本：{0}" -f (($unresolvedAll | Select-Object -First 3) -join '; ')) 'Yellow'
+        Write-Gate ("判据不可得，未登记构建意图：{0}" -f (($unresolvedAll | Select-Object -First 3) -join '; ')) 'Yellow'
         exit 1
     }
     New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    $buildId = New-ProvenanceBuildId
     $payload = [ordered]@{
-        schema        = $stampSchema
+        schema                = $intentSchema
+        buildId               = $buildId
+        configuration         = $Configuration
+        startedAt             = (Get-Date).ToString('o')
+        repoRoot              = $RepoRoot
+        provenanceDeclarations = Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $provenanceDeclarations
+        repos                 = $evidence
+    }
+    $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $intentFile -Encoding UTF8
+    Write-Gate ("已登记构建意图（buildId={0}）" -f $buildId) 'DarkGray'
+    exit 0
+}
+
+if ($CompleteReceipt -or $UpdateStamp) {
+    if ($unresolvedAll.Count -gt 0) {
+        Write-Gate ("判据不可得，未记录构建回执：{0}" -f (($unresolvedAll | Select-Object -First 3) -join '; ')) 'Yellow'
+        exit 1
+    }
+    $intent = $null
+    if (Test-Path -LiteralPath $intentFile) {
+        try { $intent = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json } catch { $intent = $null }
+    }
+    $buildId = if ($null -ne $intent) { [string]$intent.buildId } else { '' }
+    $effectiveOrigin = $Origin
+    if ($effectiveOrigin -eq 'built' -and [string]::IsNullOrWhiteSpace($buildId)) {
+        $effectiveOrigin = 'adopted'
+        Write-Gate '无构建意图（intent）⇒ 只能登记 adopted（禁自述 built，INV-P4）' 'Yellow'
+    }
+    if ([string]::IsNullOrWhiteSpace($buildId)) { $buildId = New-ProvenanceBuildId }
+
+    New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    $payload = [ordered]@{
+        schema        = $receiptSchema
+        buildId       = $buildId
+        origin        = $effectiveOrigin
         configuration = $Configuration
-        origin        = $Origin
         builtAt       = (Get-Date).ToString('o')
         repoRoot      = $RepoRoot
-        # 本次构建所处的上游烘焙代（C2 判据的记录侧；载体 = manifest 自述记录的摘要）
-        generation    = Get-BakeGenerationReceipt -RepoRoot $RepoRoot -Configuration $Configuration
+        intent        = if ($null -ne $intent) { 'intent.json' } else { '' }
+        provenance    = Get-ProvenanceReceiptSummary
         repos         = $evidence
     }
-    $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $stampFile -Encoding UTF8
-    Write-Gate ("已记录构建账本（{0} 仓；脏状态照写）" -f $evidence.Keys.Count) 'DarkGray'
+    $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $receiptFile -Encoding UTF8
+    if (Test-Path -LiteralPath $rebuildFlag) { Remove-Item -LiteralPath $rebuildFlag -Force -ErrorAction SilentlyContinue }
+    Write-Gate ("已记录构建回执（buildId={0} origin={1}；{2} 仓）" -f $buildId, $effectiveOrigin, $evidence.Keys.Count) 'DarkGray'
     exit 0
 }
 
@@ -315,19 +387,36 @@ $reason = ''
 $missing = @(Test-KeyArtifacts)
 $dirtyRepos = @($evidence.Keys | Where-Object { @($evidence[$_].changed).Count -gt 0 })
 
-# 账本只解析一次（判定 + 代际证据共用同一快照）
-$stamp = $null
-if (Test-Path -LiteralPath $stampFile) {
-    try { $stamp = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json }
-    catch { $stamp = $null }
+# 账本只解析一次（判定 + 证据共用同一快照）：receipt 优先，legacy last-built 只读一版。
+$ledger = $null
+$ledgerLegacy = $false
+if (Test-Path -LiteralPath $receiptFile) {
+    try { $ledger = Get-Content -LiteralPath $receiptFile -Raw | ConvertFrom-Json } catch { $ledger = $null }
 }
+if ($null -eq $ledger -and (Test-Path -LiteralPath $legacyStampFile)) {
+    try { $ledger = Get-Content -LiteralPath $legacyStampFile -Raw | ConvertFrom-Json; $ledgerLegacy = $true } catch { $ledger = $null }
+}
+$hasIntent = Test-Path -LiteralPath $intentFile
+$intentDoc = $null
+if ($hasIntent) { try { $intentDoc = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json } catch { $intentDoc = $null } }
+$receiptMatchesIntent = ($null -ne $ledger -and $null -ne $intentDoc -and [string]$ledger.buildId -eq [string]$intentDoc.buildId)
 
-# C2 代际态：消费仓产物是否仍与当前上游烘焙代同代（证据不可得 ⇒ Unrecorded，不据此构建）
-$consumerRows = @(Test-BakeConsumerFreshness -RepoRoot $RepoRoot -Configuration $Configuration -Receipt $stamp)
+# C2 代际态：消费记录 ↔ 上游当前记录（唯一实现 = Provenance.psm1；证据不可得 ⇒ Unrecorded）
+$consumerRows = @()
+if (Test-Path -LiteralPath $provenanceDeclarations) {
+    $consumerRows = @((Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $RepoRoot -Configuration $Configuration).Rows)
+}
 $staleConsumers = @($consumerRows | Where-Object { $_.State -eq 'Stale' })
+$unrecordedConsumers = @($consumerRows | Where-Object { $_.State -eq 'Unrecorded' })
+$degenerateConsumers = @($consumerRows | Where-Object { $_.State -eq 'Degenerate' })
 
 if ($unresolvedAll.Count -gt 0) {
     $reason = 'evidence-unavailable'
+}
+elseif ($degenerateConsumers.Count -gt 0) {
+    # 判据无区分力（两侧同 provider）⇒ 拒绝出结论（INV-P3），禁静默放行。
+    $decision = 'Refuse'
+    $reason = 'provenance-degenerate:{0}' -f (($degenerateConsumers | ForEach-Object { $_.Name }) -join ',')
 }
 elseif ($staleConsumers.Count -gt 0 -and $dirtyRepos.Count -gt 0) {
     # A2 裁决：脏 ⇒ 不自动编译（2026-11-05 策略）；跨代 ⇒ 拒绝启动（2026-11-15 裁决，禁混合代运行）
@@ -342,19 +431,31 @@ elseif ($dirtyRepos.Count -gt 0) {
 elseif ($staleConsumers.Count -gt 0) {
     $reason = 'upstream-generation-newer:{0}' -f (($staleConsumers | ForEach-Object { $_.Name }) -join ',')
 }
+elseif ($unrecordedConsumers.Count -gt 0) {
+    # ⊥ 按声明 fail-closed（默认 Build；判据不可得 ⇒ 不放行）。
+    $reason = 'provenance-unrecorded:{0}' -f (($unrecordedConsumers | ForEach-Object { $_.Scope } | Select-Object -Unique) -join ',')
+}
+elseif (Test-Path -LiteralPath $rebuildFlag) {
+    $reason = 'rebuild-required'
+}
+elseif ($hasIntent -and -not $receiptMatchesIntent) {
+    # 有 intent 无匹配 receipt ⇒ 构建中断（可判、确定、无死锁）。
+    $reason = 'build-interrupted'
+}
 elseif ($missing.Count -gt 0) {
     $reason = 'artifacts-missing'
 }
-elseif (-not (Test-Path -LiteralPath $stampFile)) {
+elseif ($null -eq $ledger) {
     # 无账本 ⇒ 无「变化」可比对：登记基线后放行（禁以「账本缺失」为由强制全量构建）
     $decision = 'Skip'
     $reason = 'adopted'
 }
 else {
-    if ($null -eq $stamp -or [string]$stamp.schema -ne $stampSchema) {
+    $expectedSchema = if ($ledgerLegacy) { 'build-gate-v2' } else { $receiptSchema }
+    if ([string]$ledger.schema -ne $expectedSchema) {
         $reason = 'stamp-incompatible'
     }
-    elseif ([string]$stamp.configuration -ne $Configuration) {
+    elseif ([string]$ledger.configuration -ne $Configuration) {
         $reason = 'config-changed'
     }
     else {
@@ -362,8 +463,8 @@ else {
         foreach ($key in @($evidence.Keys)) {
             $cur = $evidence[$key]
             $old = $null
-            if ($null -ne $stamp.repos) {
-                $prop = @($stamp.repos.PSObject.Properties | Where-Object { $_.Name -eq $key })
+            if ($null -ne $ledger.repos) {
+                $prop = @($ledger.repos.PSObject.Properties | Where-Object { $_.Name -eq $key })
                 if ($prop.Count -gt 0) { $old = $prop[0].Value }
             }
             if ($null -eq $old) { $diffs.Add(('repo-unknown:{0}' -f $key)); continue }
@@ -375,17 +476,110 @@ else {
     }
 }
 
+# ---- 窄集构建范围（跨仓混代时只重建陈旧消费边，不做 launch 全量）----
+# 口径（用户裁决 2026-11-16）：消费边闭包 ∩ launch profile − 已证同代。
+# 依据（均为声明面的结构事实，不另立清单）：
+#   · BuildTargetMap.props 的 DistributionTarget/Consumers 与 DistributionProfile=launch；
+#   · ProvenanceSets.props 的 <BuildTarget>（消费域 → 构建目标显式映射）。
+# fail-closed：只有跨代/缺记录两类原因允许窄集；其余原因 buildTargets 为空 ⇒ 全量构建。
+$buildTargets = @()
+$narrowReasonPrefixes = @('stale-generation:', 'upstream-generation-newer:', 'provenance-unrecorded:')
+$narrowable = @($narrowReasonPrefixes | Where-Object { $reason.StartsWith($_) }).Count -gt 0
+if ($narrowable) {
+    $targetConsumers = @{}
+    $launchTargets = @()
+    $mapProps = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\props\BuildTargetMap.props'
+    if (Test-Path -LiteralPath $mapProps) {
+        try {
+            $mapDoc = [xml](Get-Content -LiteralPath $mapProps -Raw)
+            foreach ($t in @($mapDoc.Project.ItemGroup.DistributionTarget)) {
+                if ($null -eq $t -or [string]::IsNullOrWhiteSpace([string]$t.Include)) { continue }
+                $targetConsumers[[string]$t.Include] = @(([string]$t.Consumers) -split ';' | Where-Object { $_ })
+            }
+            foreach ($p in @($mapDoc.Project.ItemGroup.DistributionProfile)) {
+                if ([string]$p.Include -ne 'launch') { continue }
+                $launchTargets = @(([string]$p.Targets) -split ';' | Where-Object { $_ })
+            }
+        }
+        catch {
+            Write-Gate ("窄集判据不可得（BuildTargetMap.props 不可解析）：按全量构建。{0}" -f $_.Exception.Message) 'Yellow'
+            $launchTargets = @()
+        }
+    }
+
+    $scopeRows = @(Get-ProvenanceScopes -DeclarationsPath $provenanceDeclarations)
+    $scopeToTarget = @{}
+    foreach ($s in $scopeRows) {
+        $bt = [string]$s.BuildTarget
+        if ([string]::IsNullOrWhiteSpace($bt)) { $bt = [string]$s.Scope }
+        $scopeToTarget[[string]$s.Scope] = $bt
+    }
+    $producerScopes = @($scopeRows | Where-Object { [string]$_.Role -ne 'Consumer' } | ForEach-Object { [string]$_.Scope })
+
+    # 换代的生产者 = Stale 行记录自述的上游域；记录不可解析 ⇒ 退回声明的全部生产者（fail-closed）
+    $changedProducers = [System.Collections.Generic.List[string]]::new()
+    foreach ($row in @($staleConsumers)) {
+        $recordPath = [string]$row.RecordPath
+        if ([string]::IsNullOrWhiteSpace($recordPath) -or -not (Test-Path -LiteralPath $recordPath)) { continue }
+        $doc = Read-ProvenanceRecord -Path $recordPath -Schema 'consumed-v1' -RequiredField @('upstream')
+        if ($null -eq $doc) { continue }
+        foreach ($up in @($doc.upstream)) {
+            $scope = [string]$up.scope
+            if (-not [string]::IsNullOrWhiteSpace($scope) -and -not $changedProducers.Contains($scope)) { $changedProducers.Add($scope) }
+        }
+    }
+    $effectiveProducers = if ($changedProducers.Count -gt 0) { @($changedProducers) } else { @($producerScopes) }
+
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($producer in $effectiveProducers) {
+        foreach ($consumerId in @($targetConsumers[$producer])) {
+            if ([string]::IsNullOrWhiteSpace($consumerId)) { continue }
+            if ($launchTargets -notcontains $consumerId) { continue }
+            if ($effectiveProducers -contains $consumerId) { continue }   # 生产者自身：产物已换代，不重编
+            if (-not $candidates.Contains($consumerId)) { $candidates.Add($consumerId) }
+        }
+    }
+
+    # 已证同代 ⇒ 可跳过：该目标的声明消费域存在记录且全部 Fresh
+    $provablyFresh = [System.Collections.Generic.List[string]]::new()
+    foreach ($candidate in $candidates) {
+        $rowsForScope = @($consumerRows | Where-Object { [string]$_.Scope -eq $candidate })
+        if ($rowsForScope.Count -eq 0) { continue }
+        if (@($rowsForScope | Where-Object { [string]$_.State -ne 'Fresh' }).Count -eq 0) { $provablyFresh.Add($candidate) }
+    }
+    $buildTargets = [System.Collections.Generic.List[string]]::new()
+    foreach ($candidate in $candidates) {
+        if (-not $provablyFresh.Contains($candidate)) { $buildTargets.Add($candidate) }
+    }
+    # 缺记录的声明消费域：可能不在消费边候选内，按 fail-closed 一并重建
+    foreach ($row in @($unrecordedConsumers)) {
+        $target = $scopeToTarget[[string]$row.Scope]
+        if ([string]::IsNullOrWhiteSpace($target) -or $launchTargets -notcontains $target) { continue }
+        if (-not $buildTargets.Contains($target)) { $buildTargets.Add($target) }
+    }
+    $buildTargets = @($buildTargets | Sort-Object -Unique)
+}
+
 if ($Json) {
     $result = [ordered]@{
         decision         = $decision
         reasonCode       = $reason
         configuration    = $Configuration
+        # 窄集构建范围：非空且 narrowed=true 表示「只重建这些目标即可同代」；空 ⇒ 全量
+        buildTargets     = @($buildTargets)
+        narrowed         = [bool]($narrowable -and @($buildTargets).Count -gt 0)
         artifactsMissing = @($missing)
         staleConsumers   = @($staleConsumers | ForEach-Object {
-            [ordered]@{ name = $_.Name; root = $_.Root; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
+            [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
         })
+        unrecorded       = @($unrecordedConsumers | ForEach-Object {
+            [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; missingSide = $_.MissingSide; evidence = @($_.Evidence) }
+        })
+        degenerate       = @($degenerateConsumers | ForEach-Object { [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State } })
         repos            = $evidence
-        stampFile        = $stampFile
+        receiptFile      = $receiptFile
+        intentFile       = $intentFile
+        legacyStampUsed  = $ledgerLegacy
     }
     Write-Output (($result | ConvertTo-Json -Depth 8 -Compress))
 }
@@ -399,7 +593,11 @@ if ($decision -eq 'Refuse') {
     foreach ($e in @($staleConsumers | ForEach-Object { @($_.Evidence) } | Select-Object -First 6)) {
         Write-Detail ("             依据：{0}" -f $e)
     }
-    Write-Gate '处置（二选一）：① UI启动.bat --fast（显式重建本仓产物） ② 收敛/暂存工作树改动后再启动' 'DarkGray'
+    $fastHint = if (@($buildTargets).Count -gt 0) {
+        'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f @($buildTargets).Count, ($buildTargets -join ',')
+    }
+    else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }
+    Write-Gate ('处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'DarkGray'
     exit 12
 }
 
@@ -427,12 +625,23 @@ if ($decision -eq 'Skip') {
 }
 
 Write-Gate ("decision=Build reason={0}" -f $reason) 'Yellow'
+if (@($buildTargets).Count -gt 0) {
+    Write-Gate ("窄集构建范围：{0}（跳过 launch 其余目标）" -f ($buildTargets -join ',')) 'DarkGray'
+}
 if ($reason -like 'upstream-generation-newer:*') {
     Write-Gate '上游烘焙产物已换代（Frame 侧重建）而本仓产物仍是旧代 ⇒ 重建本仓产物（否则运行期按旧 AssemblyRef 解析 ⇒ TypeLoadException）。' 'DarkGray'
     foreach ($c in $staleConsumers) {
         Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason)
     }
 }
+if ($reason -like 'provenance-unrecorded:*') {
+    Write-Gate '消费记录不可得（⊥）⇒ 按声明 fail-closed：先构建以产出记录（禁静默按「新鲜」放行）。' 'Yellow'
+    foreach ($c in $unrecordedConsumers) {
+        Write-Detail ("             缺记录：{0}（{1}；{2}）" -f $c.Scope, $c.Reason, (@($c.Evidence) -join ' | ')) 'DarkRed'
+    }
+}
+if ($reason -eq 'rebuild-required') { Write-Gate '存在显式重建请求（rebuild.required）⇒ 判 Build（判据仍在，未删除）。' 'DarkGray' }
+if ($reason -eq 'build-interrupted') { Write-Gate '上次构建有意图（intent）无匹配回执（receipt）⇒ 判 Build（构建中断，可自愈）。' 'DarkGray' }
 if ($missing.Count -gt 0) {
     Write-Gate ("关键产物缺失 {0} 项：" -f $missing.Count) 'Yellow'
     foreach ($path in ($missing | Select-Object -First 8)) { Write-Detail ("             {0}" -f $path) }

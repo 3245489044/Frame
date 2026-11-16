@@ -60,26 +60,7 @@ public static partial class SkinDecorator
     /// </summary>
     /// <param name="family">族声明（可空 ⇒ 不支持）。</param>
     public static SurfaceChannelKind ResolveChannelOf(SurfaceControlFamilySpec? family)
-        => ToChannelKind(UiChannelPolicy.Decide(StrategyWordOf(family?.Strategy)));
-
-    /// <summary>族策略 → Card 中性词（唯一映射点；不构成第二套判定）。</summary>
-    private static UiControlStrategy StrategyWordOf(SurfaceStrategy? strategy) => strategy switch
-    {
-        SurfaceStrategy.OwnerDrawContainer => UiControlStrategy.OwnerDrawContainer,
-        SurfaceStrategy.PropertyFace => UiControlStrategy.PropertyFace,
-        SurfaceStrategy.NativeSubclass => UiControlStrategy.NativeSubclass,
-        SurfaceStrategy.CustomPaint => UiControlStrategy.CustomPaint,
-        SurfaceStrategy.InheritParent => UiControlStrategy.InheritParent,
-        _ => UiControlStrategy.Unsupported,
-    };
-
-    /// <summary>Card 通道词 → 对外枚举（唯一翻译点）。</summary>
-    private static SurfaceChannelKind ToChannelKind(UiPipelineChannel channel) => channel switch
-    {
-        UiPipelineChannel.OwnerDraw => SurfaceChannelKind.OwnerDraw,
-        UiPipelineChannel.Property => SurfaceChannelKind.Property,
-        _ => SurfaceChannelKind.Unsupported,
-    };
+        => UiChannelPolicy.Decide(family?.Strategy ?? UiControlStrategy.Unsupported);
 
     /// <summary>通道 → 对外词（**唯一翻译点**）：台账/明细载荷都读它，禁在别处手写 <c>"property"</c>。</summary>
     /// <param name="channel">换肤通道。</param>

@@ -93,8 +93,8 @@ public static class SurfaceHostCompositor
     /// <param name="form">窗口根。</param>
     internal static void EnsurePageBackground(Form form)
     {
-        // 页色单源：只读 Card 计划；未装载 ⇒ 不写（不伪造、不回落第二来源）。
-        if (FrontEndDriven.WinForms.Paint.Carrier.Planning.CardUiPlanHost.PageColorArgb() is not { } planColor) return;
+        // 页色单源（进程端口；唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
+        if (PageColorSource.Current is not { } planColor) return;
         var argb = unchecked((int)planColor);
         if (IsStyled(form)
             && (!AppliedPageBackgrounds.TryGetValue(form, out var applied) || applied.Argb != form.BackColor.ToArgb()))
@@ -193,9 +193,9 @@ public static class SurfaceHostCompositor
             if (background.A == 255) return background.ToArgb();
         }
 
-        // 页色单源：Card 计划（声明 page_fill）→ 根窗体已落下的页色 → 平台兜底（未装配测试宿主）。
-        // 不再读第二份材质目录（Q8 前过渡来源已删除）。
-        if (CardUiPlanHost.PageColorArgb() is { } pageColor) return unchecked((int)pageColor);
+        // 页色单源：进程端口（声明 page_fill）→ 根窗体已落下的页色 → 平台兜底（未装配测试宿主）。
+        // 不再读第二份材质目录，也不直读计划（同一事实两个入口会分歧）。
+        if (PageColorSource.Current is { } pageColor) return unchecked((int)pageColor);
         var form = control.FindForm();
         if (form is not null && IsStyled(form) && form.BackColor.A == 255) return form.BackColor.ToArgb();
         // 显式缺值出口（AX.NoSilentOutlet）：未装配宿主 / 未装载计划走到平台色时必须可归因。

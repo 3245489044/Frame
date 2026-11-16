@@ -5,27 +5,8 @@ using System.Collections.Generic;
 
 namespace UiBackend;
 
-/// <summary>真玻璃分层（T0 页内模糊 → T4 3D 场景玻璃）；<see cref="Unsupported"/> = 未达层。</summary>
-public enum GlassTier
-{
-    /// <summary>未达任何玻璃层（不得伪装）。</summary>
-    Unsupported = -1,
-
-    /// <summary>页内真模糊（内容自身可被模糊）。</summary>
-    T0 = 0,
-
-    /// <summary>整窗 DWM 材料。</summary>
-    T1 = 1,
-
-    /// <summary>快照毛玻璃（父级/窗口快照 + 模糊）。</summary>
-    T2 = 2,
-
-    /// <summary>逐像素桌面透明（分层窗口 + 捕获）。</summary>
-    T3 = 3,
-
-    /// <summary>3D 场景玻璃（引擎合成）。</summary>
-    T4 = 4,
-}
+// 玻璃档的唯一身份已迁入 Ui.Vocabulary（UiGlassTier）；
+// 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>
 /// 玻璃形态参数（与 <c>appearance.ushar</c> 的 <c>glass_blur_sigma / glass_refract_strength /
@@ -283,38 +264,8 @@ public enum SurfaceGlassFallback
     Unsupported = 2,
 }
 
-/// <summary>
-/// 载体对 <c>backdrop</c> 图元的兑现等级（玻璃准入的唯一判据输入）。
-/// <para>来源单点：能力矩阵三态经 <c>SurfaceCapabilityContract.AdmissionOf</c> 映射一次；
-/// 别处读到的是本等级或它派生出的结论，禁止再把 <c>emulated</c> 各自解释一遍。</para>
-/// </summary>
-public enum SurfaceBackdropAdmission
-{
-    /// <summary>未判定（载体/通道未声明）；与「不支持」是两个事实。</summary>
-    Unknown = 0,
-
-    /// <summary>该载体做不到真 backdrop（本槽在该载体上不是玻璃）。</summary>
-    Unsupported = 1,
-
-    /// <summary>近似兑现（如玻璃色拌进底色）：计入玻璃，但必须记降级。</summary>
-    Emulated = 2,
-
-    /// <summary>原生兑现。</summary>
-    Supported = 3,
-}
-
-/// <summary>
-/// 兑现判据（**唯一**）：<see cref="SurfaceBackdropAdmission.Emulated"/> 计入，<see cref="SurfaceBackdropAdmission.Unsupported"/> 不计入，
-/// <see cref="SurfaceBackdropAdmission.Unknown"/> 不据此否决（未判定由档位链的其他键裁决，不静默当作不支持）。
-/// <para>契约逐槽裁决（<c>SurfaceCapabilityContract.Words</c>）与合成放行（<see cref="SurfaceGlassSpec.EmitsBackdrop"/>）共用本判据。</para>
-/// </summary>
-public static class SurfaceGlassAdmissionRules
-{
-    /// <summary>该兑现等级是否被接受（<c>emulated</c> 计入，但调用方必须记降级）。</summary>
-    /// <param name="admission">兑现等级。</param>
-    public static bool Admits(this SurfaceBackdropAdmission admission)
-        => admission is SurfaceBackdropAdmission.Supported or SurfaceBackdropAdmission.Emulated;
-}
+// 载体兑现等级的唯一身份已迁入 Ui.Vocabulary（UiCapabilityLevel）；
+// 兑现判据同步收敛为 UiCapabilityRules.Admits（唯一实现）。
 
 /// <summary>档位解析的一步（结构化可读：哪个阶段、哪个键、实际值、该键给出的上限）。</summary>
 /// <param name="Stage">阶段：<c>declared</c>（声明）/ <c>reach</c>（载体可达）/ <c>degrade</c>（光学项降级，不扣档）。</param>

@@ -24,4 +24,10 @@
     <Description>通用能力解析内核 — 层/能力三态/fallback/规范签名（BCL-only）</Description>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 表面词表唯一身份（零依赖、BCL-only）：alpha 处理方式的定义点只在这里。 -->
+    <ProjectReference Include="$(Proj_UiVocabulary)" />
+  </ItemGroup>
+
 </Project>
+

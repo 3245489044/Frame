@@ -3478,6 +3478,30 @@
         Note   = '槽结构事实唯一来源（04 D1）：契约无硬表 + Card 槽行 6 列 + Frame @surfaceSlot 覆盖全槽 + 受控词对 + 生成物计数正对照'
     }
 
+    ProvenanceSingle = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '来源代际判据单源：摘要实现点=1 / 本地摘要副本=0 / provenance-v1 与 consumed-v1 写点各 1 / 声明面 ConsumersFrom 非空 / 内核零领域词'
+    }
+
+    ProvenanceBinding = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '角色绑定只由声明面给出：上游可解析 / 禁自比 / OnUnrecorded∈{Fail,VisibleSkip} / Consumer 必声明 ConsumersFrom'
+    }
+
+    BuildReceiptBinding = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '两阶段账本绑定：receipt 绑定既有 intent（buildId 相同）/ origin=built 必须有凭据 / 回执域 ⊆ 声明面生产者域'
+    }
+
     UiDecisionSingle = @{
         Domain = 'Ui'
         Args   = @{ Check = $true }

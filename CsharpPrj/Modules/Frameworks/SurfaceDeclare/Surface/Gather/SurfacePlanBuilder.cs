@@ -140,8 +140,15 @@ public static class SurfacePlanBuilder
             if (verdict.Verdict == UiGlassVerdict.Glass) glassFrame = true;
         }
 
+        // 页底决策（唯一生产点）：窗口级玻璃只作上限，逐视图各判一次（帧级结论不得套到单视图）。
         var pageColor = decisionSource?.PageColorArgb;
-        var (resolvedPageColor, htmlBody) = UiPageColorPolicy.Decide(pageColor, glassFrame);
+        var windowPage = UiPageColorPolicy.Decide(pageColor, glassFrame, glassFrame);
+        var pageDecisions = new Dictionary<string, UiPageDecision>(StringComparer.Ordinal);
+        foreach (var pair in views)
+        {
+            pageDecisions[pair.Key] = UiPageColorPolicy.Decide(
+                pageColor, glassFrame, ViewHasGlass(pair.Value, contract));
+        }
 
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
@@ -160,9 +167,33 @@ public static class SurfacePlanBuilder
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),
             Contract = contract,
-            PageColorArgb = resolvedPageColor,
-            HtmlBody = htmlBody,
+            PageColorArgb = windowPage.PageColorArgb,
+            HtmlBody = windowPage.HtmlBody,
+            WindowPageDecision = windowPage,
+            PageDecisions = pageDecisions,
         };
+    }
+
+    /// <summary>
+    /// 本视图是否含玻璃槽（**唯一判定**：只读契约逐槽结论表，不重算层栈）。
+    /// </summary>
+    /// <param name="surface">已解析视图。</param>
+    /// <param name="contract">能力契约（逐槽结论）。</param>
+    private static bool ViewHasGlass(ResolvedSurface surface, SurfaceCapabilityContract contract)
+    {
+        foreach (var container in surface.Containers)
+        {
+            foreach (var slot in container.Materials.Keys)
+            {
+                if (contract.SlotVerdictMap.TryGetValue(slot, out var verdict)
+                    && verdict == UiGlassVerdict.Glass)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

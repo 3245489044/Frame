@@ -44,17 +44,8 @@ public readonly record struct SurfaceGlassOptics(
 /// <para>同一个宿主载体可以有多条计算路径（winforms = cpu ∨ engine），因此「能兑现哪几项」必须按本枚举分行，
 /// 不能按载体 id 分行 —— 否则引擎停帧回落到 CPU 时，两路会被迫共用一行。</para>
 /// </summary>
-public enum SurfaceGlassCompute
-{
-    /// <summary>GDI+ 离屏自绘（<c>CpuSurfaceBackend</c>）。</summary>
-    Cpu = 0,
-
-    /// <summary>引擎帧泵（<c>SurfaceEngineFramePump</c>）。</summary>
-    Engine = 1,
-
-    /// <summary>CSS 投影（<c>backdrop-filter</c>）。</summary>
-    Css = 2,
-}
+// 兑现计算路径的唯一身份已迁入 Ui.Vocabulary（UiGlassCompute）；
+// 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>
 /// 光学项在某计算路径上的兑现状态（三值，**不是强度**）。

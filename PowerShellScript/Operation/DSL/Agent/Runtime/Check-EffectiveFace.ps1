@@ -157,7 +157,9 @@ foreach ($m in $members) {
 
     $fpFace  = Get-EffectiveFingerprint $facePath
     $fpBuilt = Get-EffectiveFingerprint $builtPath
-    $aligned = Test-EffectiveAligned -faceFp $fpFace -builtFp $fpBuilt
+    # dev 模式两侧同路径 ⇒ 判据无区分力（Degenerate）：显式标 ⊥，禁冒充 pass。
+    $sameFace = ($faceDir -and $builtDir -and [string]::Equals($faceDir, $builtDir, [StringComparison]::OrdinalIgnoreCase))
+    $aligned = if ($sameFace) { $null } else { Test-EffectiveAligned -faceFp $fpFace -builtFp $fpBuilt }
 
     $report.Add([pscustomobject]@{
         Name = $m; FaceDir = $faceDir; Ok = $aligned; FpFace = $fpFace; FpBuilt = $fpBuilt
@@ -175,6 +177,8 @@ foreach ($m in $members) {
         $violations.Add(("[E1] {0} 在生效面不在位（Mode={1}, face={2}）" -f $m, $Mode, $(if ($faceDir) { $faceDir } else { '(未解析)' })))
     } elseif (-not $fpBuilt) {
         $violations.Add(("[E2] {0} 构建产物不在位：{1}（请先构建）" -f $m, $builtPath))
+    } elseif ($sameFace) {
+        Write-Host ("  [E2] member={0} state=Degenerate（生效面与构建产物同目录，判据无区分力 ⊥）" -f $m) -ForegroundColor DarkYellow
     } elseif ($fpFace -ne $fpBuilt) {
         $violations.Add(("[E2] {0} 生效面指纹 != 构建产物指纹（{1} vs {2}）" -f $m, $fpFace, $fpBuilt))
     }
@@ -226,24 +230,67 @@ if (-not $declHash) {
     $violations.Add(("[E4] 声明面指纹不可得：{0} 下无 .json/.ushar 声明（判据无标的 ⇒ 假绿）" -f $configRoot))
 }
 
-# ---- [E9] 跨仓代际：产物 ↔ 上游烘焙代（证据 = 账本摘要 + 契约旁车；判据单源 = BakeGeneration.psm1） ----
-$bakeGenModule = Join-Path (Join-Path $Root 'Frame\PowerShellScript\Share\Build') 'BakeGeneration.psm1'
-if (Test-Path -LiteralPath $bakeGenModule) {
-    Import-Module $bakeGenModule -Force -DisableNameChecking
-    $receiptPath = Join-Path $Root 'BuildOutput\.build-gate\last-built.json'
-    $receipt = $null
-    if (Test-Path -LiteralPath $receiptPath) {
-        try { $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json } catch { $receipt = $null }
-    }
-    foreach ($row in @(Test-BakeConsumerFreshness -RepoRoot $Root -Configuration $Configuration -Receipt $receipt -Consumers 'Agent' -Evidence 'both')) {
-        Write-Host ("  [GENERATION] consumer={0} state={1} reason={2}" -f $row.Name, $row.State, $row.Reason)
-        # Unrecorded = 证据不可得（⊥）；Absent = 未构建（E0/E1 已覆盖）；只有 Stale 是违规。
+# ---- [E9] 跨仓代际：消费记录 ↔ 上游当前记录（判据单源 = Share\Provenance\Provenance.psm1） ----
+$provenanceModule = Join-Path $Root 'Frame\PowerShellScript\Share\Provenance\Provenance.psm1'
+$provenanceDeclarations = Join-Path $Root 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
+if ((Test-Path -LiteralPath $provenanceModule) -and (Test-Path -LiteralPath $provenanceDeclarations)) {
+    Import-Module $provenanceModule -Force -DisableNameChecking
+    $align = Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $Root -Configuration $Configuration
+    foreach ($row in @($align.Rows)) {
+        Write-Host ("  [PROVENANCE] consumer={0} assembly={1} state={2} reason={3}" -f $row.Scope, $row.Name, $row.State, $row.Reason)
         if ($row.State -eq 'Stale') {
-            $violations.Add(("[E9] {0} 产物跨代（{1}）：{2}" -f $row.Name, $row.Reason, (@($row.Evidence) -join ', ')))
+            $violations.Add(("[E9] {0} 产物跨代（{1}）：记录 {2} / 当前 {3}；changed={4}" -f $row.Name, $row.Reason, $row.RecordedDigest, $row.CurrentDigest, (@($row.Evidence) -join ', ')))
+        }
+        elseif ($row.State -eq 'Degenerate') {
+            $violations.Add(("[E9] {0} 判据无区分力（两侧同 provider）：{1}" -f $row.Name, $row.RecordPath))
+        }
+        elseif ($row.State -eq 'Unrecorded') {
+            $violations.Add(("[E9] {0} 判据不可得（{1}；缺失侧={2}）：{3}" -f $row.Name, $row.Reason, $row.MissingSide, (@($row.Evidence) -join ' | ')))
         }
     }
+    if (@($align.Rows).Count -eq 0) {
+        $violations.Add('[E9] 判据无标的：声明面无 Consumer 域（禁假绿）')
+    }
+    # 上游生产者记录自身也必须可判（记录缺失 ⇒ ⊥ 可见化，不放行）。
+    $producer = Test-ProvenanceSourceToProduct -DeclarationsPath $provenanceDeclarations -RepoRoot $Root -Configuration $Configuration
+    Write-Host ("  [PROVENANCE] producer={0} state={1} reason={2}" -f $producer.Scope, $producer.State, $producer.Reason)
+    if ($producer.State -eq 'Unrecorded') {
+        $violations.Add(("[E9] 上游记录不可得（{0}）：{1}" -f $producer.Reason, (@($producer.Evidence) -join ' | ')))
+    }
+    elseif ($producer.State -eq 'Stale') {
+        $violations.Add(("[E9] 上游记录与源码/产物不符（{0}）：changed={1}" -f $producer.Reason, (@($producer.Changed) -join ', ')))
+    }
 } else {
-    $violations.Add(("[E9] 判据不可判：缺少 {0}" -f $bakeGenModule))
+    $violations.Add(("[E9] 判据不可判：缺少内核或声明面（{0}）" -f $provenanceDeclarations))
+}
+
+# ---- [E11] 运行期装载自述（loaded-face.json）：存在即硬判 buildId/代表件；不存在 ⇒ ⊥ 可见化 ----
+$loadedFaceCandidates = @(
+    (Join-Path $Root 'Data\Tests\loaded-face.json'),
+    (Join-Path $Root 'Runtime\Plugins\Agent\loaded-face.json')
+)
+$loadedFacePath = $loadedFaceCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($loadedFacePath) {
+    $loadedFace = $null
+    try { $loadedFace = Get-Content -LiteralPath $loadedFacePath -Raw | ConvertFrom-Json } catch { $loadedFace = $null }
+    $receiptFile = Join-Path $Root 'BuildOutput\.build-gate\receipt.json'
+    $receipt = $null
+    if (Test-Path -LiteralPath $receiptFile) { try { $receipt = Get-Content -LiteralPath $receiptFile -Raw | ConvertFrom-Json } catch { $receipt = $null } }
+    if ($null -eq $loadedFace) {
+        $violations.Add(("[E11] 装载自述不可解析：{0}" -f $loadedFacePath))
+    }
+    elseif ($null -ne $receipt -and [string]$loadedFace.buildId -ne [string]$receipt.buildId) {
+        $violations.Add(("[E11] 运行期装载的是旧代（loaded={0} / receipt={1}）" -f [string]$loadedFace.buildId, [string]$receipt.buildId))
+    }
+    foreach ($p in @($loadedFace.assemblies.PSObject.Properties)) {
+        $faceFp = Get-EffectiveFingerprint (Join-Path (Split-Path -Parent $loadedFacePath) ([string]$p.Value))
+        if (-not $faceFp) { continue }
+        $builtFp = Get-EffectiveFingerprint (Join-Path (Get-BuildOutputDir -name $p.Name) $p.Name)
+        if (-not $builtFp) { continue }
+        if ($faceFp -ne $builtFp) { $violations.Add(("[E11] 装载件 {0} 与构建产物不符（{1} vs {2}）" -f $p.Name, $faceFp, $builtFp)) }
+    }
+} else {
+    Write-Host '  [E11] 装载自述缺失 ⇒ 判据不可得（⊥；未伪造 idle/未冒充对齐）' -ForegroundColor DarkYellow
 }
 
 # ---- [E10] 四元组输出（source / built / face / declared）：四类事实各自可复算，禁互相冒充 ----
@@ -323,7 +370,8 @@ if (Test-Path -LiteralPath $catalogPath) {
 }
 
 foreach ($r in $report) {
-    $mark = if ($r.Ok) { 'OK ' } else { 'BAD' }
+    # Ok=$null ⇒ Degenerate（⊥）；禁显示为 OK（假绿）或 BAD（冒充失败）。
+    $mark = if ($null -eq $r.Ok) { 'UND' } elseif ($r.Ok) { 'OK ' } else { 'BAD' }
     Write-Host ("  [{0}] {1}" -f $mark, $r.Name)
 }
 

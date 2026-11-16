@@ -26,6 +26,15 @@ $outDir = Join-Path $root "BuildOutput\$Configuration"
 $manifestPath = Join-Path $outDir 'csharp-bake.manifest.json'
 $stampPath   = Join-Path $outDir '.csharp-bake-complete.stamp'
 
+# 来源记录内核（摘要唯一实现 = Share\Provenance\Provenance.psm1；本脚本是生产者唯一写者）。
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $root '..\..'))
+$provenanceModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\Provenance\Provenance.psm1'
+if (-not (Test-Path -LiteralPath $provenanceModule)) {
+    throw "缺少来源判据内核：$provenanceModule（provenance.json 不可生成，禁以本地摘要顶替）"
+}
+Import-Module $provenanceModule -Force -DisableNameChecking
+$provenancePath = Join-Path $outDir 'provenance.json'
+
 # ---------- 1. 收集简单属性映射（用于展开 $(X) 引用）----------
 # 注：须连同**导入的生成式属性**一起读——$(Proj_X)/$(Mod_X) 定义在
 #     generated\Directory.Build.props.modules.generated.props，只读 Directory.Build.props
@@ -198,6 +207,9 @@ function Get-NewestSourceUtc([string]$projectFile) {
     $dir = Split-Path -Parent $projectFile
     $newest = (Get-Item $projectFile).LastWriteTimeUtc
     $newestFile = $projectFile
+    # 编译输入集（供来源记录的 inputDigest 复算：与新鲜度判据同一输入面，禁另立口径）。
+    $inputs = [System.Collections.Generic.List[string]]::new()
+    $inputs.Add($projectFile)
     $dirPrefix = $dir.TrimEnd('\') + '\'
     $nested = @($projectDirs | Where-Object {
         $_ -ne $dir -and $_.StartsWith($dirPrefix, [StringComparison]::OrdinalIgnoreCase) })
@@ -230,16 +242,34 @@ function Get-NewestSourceUtc([string]$projectFile) {
         }
         if ($skip) { continue }
 
+        $inputs.Add($full)
         if ($file.LastWriteTimeUtc -gt $newest) { $newest = $file.LastWriteTimeUtc; $newestFile = $full }
     }
 
-    return [pscustomobject]@{ newestUtc = $newest; newestFile = $newestFile }
+    return [pscustomobject]@{ newestUtc = $newest; newestFile = $newestFile; Files = @($inputs) }
 }
 
 $entries = [System.Collections.Generic.List[object]]::new()
 $missing = [System.Collections.Generic.List[string]]::new()
 $stale = [System.Collections.Generic.List[object]]::new()
 $byDll = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+# 来源记录（provenance-v1）取数面：输入集 = 各工程编译输入 ∪ 构建属性/生成式属性；输出集 = 在位产物。
+$inputFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$declaredInputs = @('Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'NuGet.config')
+$declaredInputs += @($propsFiles)
+$declaredInputs += @(
+    (Join-Path $root 'Directory.Build.targets'),
+    (Join-Path $dataCenterRoot 'Directory.Build.props'),
+    (Join-Path $dataCenterRoot 'Directory.Build.targets')
+)
+foreach ($buildInput in $declaredInputs) {
+    if ([string]::IsNullOrWhiteSpace([string]$buildInput)) { continue }
+    $buildInputPath = if ([IO.Path]::IsPathRooted([string]$buildInput)) { [string]$buildInput } else { Join-Path $repoRoot ([string]$buildInput) }
+    if (Test-Path -LiteralPath $buildInputPath) { [void]$inputFiles.Add([IO.Path]::GetFullPath($buildInputPath)) }
+}
+$entryDigests = [ordered]@{}
+$presentDlls = [System.Collections.Generic.List[string]]::new()
 foreach ($f in $seen) {
     $asm = [IO.Path]::GetFileNameWithoutExtension($f)
     try {
@@ -262,6 +292,10 @@ foreach ($f in $seen) {
     $dllPath = Join-Path $owner.outDir $dll
     $exists = Test-Path $dllPath
     if (-not $exists) { $missing.Add($dll) }
+    else {
+        $presentDlls.Add($dllPath)
+        $entryDigests[$asm] = Get-ProvenanceFileHash -Path $dllPath
+    }
 
     $fresh = $false
     $dllUtc = $null
@@ -269,11 +303,13 @@ foreach ($f in $seen) {
     $newestSourceFile = $null
     $dllUtcText = $null
     $newestSourceUtcText = $null
+    # 输入集取数不依赖产物是否在位（缺产物时也要能说明「输入是哪一代」）。
+    $src = Get-NewestSourceUtc $f
+    foreach ($inputFile in @($src.Files)) { [void]$inputFiles.Add($inputFile) }
+    $newestSourceUtc = $src.newestUtc
+    $newestSourceFile = $src.newestFile
     if ($exists) {
         $dllUtc = (Get-Item $dllPath).LastWriteTimeUtc
-        $src = Get-NewestSourceUtc $f
-        $newestSourceUtc = $src.newestUtc
-        $newestSourceFile = $src.newestFile
         $dllUtcText = $dllUtc.ToString('o')
         $newestSourceUtcText = $newestSourceUtc.ToString('o')
         $fresh = $dllUtc -ge $newestSourceUtc
@@ -305,6 +341,34 @@ $manifest = [pscustomobject]@{
     entries = $entries
 }
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $manifestPath -Encoding utf8
+
+# ---------- 5b. 生产者来源记录（provenance-v1，唯一写者 = 本脚本）----------
+# 判定只比较本记录与消费方记录，不读 mtime、不读启动账本；buildId 供构建凭据贯通（INV-P4）。
+if ($entries.Count -gt 0) {
+    # buildId 贯通（INV-P4）：编排经 WF_BUILD_ID 下发本次构建标识；缺失（裸构建）才自生成。
+    $buildId = [string]$env:WF_BUILD_ID
+    if ([string]::IsNullOrWhiteSpace($buildId)) { $buildId = New-ProvenanceBuildId }
+    # 记录自述输入/产物坐标（仓库相对；跨机可复算）：供 SourceToProduct 复算定位，不进摘要内容。
+    $inputRel = @($inputFiles | ForEach-Object { Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $_ } | Sort-Object -Unique)
+    $outputRel = [ordered]@{}
+    foreach ($dllPath in @($presentDlls)) {
+        $outputRel[[IO.Path]::GetFileNameWithoutExtension($dllPath)] = Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $dllPath
+    }
+    $provenanceRecord = [ordered]@{
+        schema       = 'provenance-v1'
+        scope        = 'frame-csharp'
+        buildId      = $buildId
+        inputDigest  = Get-ProvenanceDigest -BasePath $repoRoot -Path @($inputFiles)
+        outputDigest = Get-ProvenanceDigest -BasePath $outDir -Path @($presentDlls)
+        entryCount   = $entryDigests.Count
+        entries      = $entryDigests
+        inputCount   = $inputRel.Count
+        inputFiles   = $inputRel
+        outputs      = $outputRel
+    }
+    Write-ProvenanceRecord -Path $provenancePath -Record $provenanceRecord
+    Write-Host ("[CsharpBakeManifest] provenance 已记录：{0}（entries={1}）" -f $provenancePath, $entryDigests.Count) -ForegroundColor DarkGray
+}
 
 $freshnessOk = $SkipFreshnessCheck -or $stale.Count -eq 0
 if ($missing.Count -eq 0 -and $freshnessOk) {

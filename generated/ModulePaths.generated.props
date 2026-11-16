@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-15 13:52:04
+  生成时间: 2026-11-16 22:28:41
 -->
 <Project>
 
@@ -20,6 +20,7 @@
   </PropertyGroup>
 
   <PropertyGroup Label="ModuleDirs">
+    <Mod_UiVocabulary>$(CsharpPrjDir)UiVocabulary\</Mod_UiVocabulary>
     <Mod_BasicMethod>$(CsharpPrjDir)BasicMethod\</Mod_BasicMethod>
     <Mod_Common>$(CsharpPrjDir)BasicMethod\Common\</Mod_Common>
     <Mod_ContextFrame>$(CsharpPrjDir)BasicMethod\ContextFrame\</Mod_ContextFrame>
@@ -186,6 +187,7 @@
   </PropertyGroup>
 
   <PropertyGroup Label="ModuleProjects">
+    <Proj_UiVocabulary>$(CsharpPrjDir)UiVocabulary\UiVocabulary.csproj</Proj_UiVocabulary>
     <Proj_BasicMethod>$(CsharpPrjDir)BasicMethod\BasicMethod.csproj</Proj_BasicMethod>
     <Proj_Common>$(CsharpPrjDir)BasicMethod\Common\Common.csproj</Proj_Common>
     <Proj_ContextFrame>$(CsharpPrjDir)BasicMethod\ContextFrame\ContextFrame.csproj</Proj_ContextFrame>

@@ -125,7 +125,7 @@ public sealed class SurfaceCapabilityContract
     /// </summary>
     public SurfaceBackdropAdmission BackdropAdmission { get; }
 
-    /// <summary>本载体在本通道上是否算「能出玻璃」（<see cref="SurfaceGlassAdmissionRules.Admits"/> 的读取面）。</summary>
+    /// <summary>本载体在本通道上是否算「能出玻璃」（<see cref="UiCapabilityRules.Admits"/> 的读取面）。</summary>
     public bool AdmitsGlassBackdrop => BackdropAdmission.Admits();
 
     /// <summary>
@@ -147,13 +147,7 @@ public sealed class SurfaceCapabilityContract
 
     /// <summary>准入等级 → Card 中性词（唯一映射点；数值同源，禁两处各写一份 switch）。</summary>
     /// <param name="admission">本载体准入等级。</param>
-    private static UiCarrierAdmission AdmissionWordOf(SurfaceBackdropAdmission admission) => admission switch
-    {
-        SurfaceBackdropAdmission.Supported => UiCarrierAdmission.Supported,
-        SurfaceBackdropAdmission.Emulated => UiCarrierAdmission.Emulated,
-        SurfaceBackdropAdmission.Unsupported => UiCarrierAdmission.Unsupported,
-        _ => UiCarrierAdmission.Unknown,
-    };
+    private static UiCarrierAdmission AdmissionWordOf(SurfaceBackdropAdmission admission) => admission;
 
     /// <summary>档级能力下界（已按 extends 链合并）。</summary>
     public SurfaceDecoration Requires { get; }

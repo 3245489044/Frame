@@ -1171,8 +1171,8 @@ public sealed class SurfaceFrameComposer
         // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 后端 / 环境 / 是否有降级），
         // 不含任何随卡集合或就绪状态抖动的计数（总条数、种类数）：把计数放进签名等于每帧一行。
         var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassRealized}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
-        // 形状比较、首发 3 帧与心跳兜底全部在闸内（SurfaceLogEmission.ShapeBudgets）。
-        if (SurfaceLogEmission.ShouldEmitOnShape(
+        // 结论比较全部在闸内（SurfaceLogEmission.ConclusionBudgets）：同一结论复述不落行，也无心跳。
+        if (SurfaceLogEmission.ShouldEmitOnConclusion(
                 SurfaceLogEmission.FrameComposedKey,
                 snapshot.WindowId,
                 composedState))

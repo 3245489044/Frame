@@ -54,6 +54,22 @@ public interface IEvidenceSink
         Action<string, int, long> fold);
 
     /// <summary>
+    /// 按「结论闸」放行并落盘：结论键与上次已落盘的不同才写；相同 ⇒ 只累计折叠数。
+    /// </summary>
+    /// <param name="declaration">声明（类别必须是 <see cref="GateKind.Conclusion"/>）。</param>
+    /// <param name="subject">主体（窗口键）。</param>
+    /// <param name="conclusion">结论键（只含结论内容，不含测量值）。</param>
+    /// <param name="payload">载荷工厂（入参 = 本次回填的抑制条数）。</param>
+    /// <param name="fold">折叠回填回调（source, windowMs, suppressed）。</param>
+    /// <returns>true = 主行已落盘。</returns>
+    bool EmitConclusion(
+        EvidenceDeclaration declaration,
+        string subject,
+        string conclusion,
+        Func<long, object> payload,
+        Action<string, int, long> fold);
+
+    /// <summary>
     /// 按声明类别放行并落盘（主行写入由调用方提供：一拍内可能产出多行/多出口）。
     /// </summary>
     /// <param name="declaration">声明（msgId + 类别）。</param>

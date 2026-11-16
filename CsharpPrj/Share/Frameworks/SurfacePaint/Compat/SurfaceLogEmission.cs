@@ -243,14 +243,26 @@ public static class SurfaceLogEmission
     {
         // 呈现心跳：计数元组/分支码是形状，挂载时长（sinceMountMs）不是；形状不变时每分钟留一条。
         new ShapeBudget(PresentTickKey, PresentTickHeartbeatMs, FrameBurstGenerations),
-        // 帧已合成：可见化结构（档/玻璃/原因/后端/环境/降级种数）变化才发；降级**总条数**抖动不算新事实。
-        new ShapeBudget(FrameComposedKey, FrameComposedHeartbeatMs, FrameBurstGenerations),
-        // 相位账：来源/中止/预算判定/九相位状态变化才发；相位毫秒与帧号逐拍变，不进形状。
-        new ShapeBudget(PhaseAccountKey, PhaseAccountHeartbeatMs, FrameBurstGenerations),
+        // 帧已合成与相位账已迁入 ConclusionBudgets：同一结论复述不构成新事实，心跳只会让它按秒复活。
         // 段池预算：预算三元组与形状集合身份变化才发；代次与淘汰量逐拍变，不进形状。
         new ShapeBudget(PoolBudgetKey, PoolBudgetHeartbeatMs),
         // 合成线程归属：线程身份变化才发；稳态恒为同一对线程号。
         new ShapeBudget(ComposeThreadKey, ComposeThreadHeartbeatMs),
+    };
+
+    /// <summary>
+    /// **结论闸**的完整枚举（唯一声明处）：调用点提交**结论键**（只含结论内容），
+    /// 与上次已落盘的不同才发；相同 ⇒ 只累计折叠数，**无心跳**（同一结论复述不是新事实）。
+    /// <para>与 <see cref="ShapeBudgets"/> 的判据差异只在「未变时是否放行」：心跳是「仍在」证据，
+    /// 对结论行则会把恒定结论按心跳周期复活（本份日志里 <c>composed</c>/<c>phases</c> 的逐拍同形行即此）。</para>
+    /// <para>新增键进入本表 = 一次显式决策；调用 <see cref="EmitOnConclusion"/> 但键不在表内 ⇒ 直接抛。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<ShapeBudget> ConclusionBudgets = new[]
+    {
+        // 帧已合成：档/玻璃/原因/后端/环境/是否有降级 组成结论；同一结论不因心跳复活。
+        new ShapeBudget(FrameComposedKey, 0),
+        // 相位账：来源/中止/九相位状态组成结论；相位毫秒与帧号不进结论。
+        new ShapeBudget(PhaseAccountKey, 0),
     };
 
     /// <summary>「快照面缺失」报告的受控键（<c>SkinDecorator_skipped</c> 的发射闸）。</summary>
@@ -607,6 +619,67 @@ public static class SurfaceLogEmission
         if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
         emitMain(suppressed);
         return true;
+    }
+
+    /// <summary>
+    /// **结论闸**的判定式入口：结论键与上次已落盘的相同 ⇒ false（只累计折叠数），不同 ⇒ true。
+    /// <para>无心跳：结论相同即同一事实，复述不产生新判据。每拍仍受 <see cref="TryEnterBeat"/> 总账约束。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="ConclusionBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="conclusion">结论键（只含结论内容）。</param>
+    /// <returns>true ⇒ 本条应落盘。</returns>
+    public static bool ShouldEmitOnConclusion(string messageId, string? subject, string conclusion)
+    {
+        var budget = ConclusionBudgetOf(messageId);
+        if (budget.HeartbeatMs > 0)
+        {
+            throw new InvalidOperationException(
+                $"'{messageId}' 在 SurfaceLogEmission.ConclusionBudgets 声明了心跳 {budget.HeartbeatMs}ms："
+                + "结论闸不允许心跳（同一结论的周期复述不是新事实）。");
+        }
+
+        return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
+            Key(messageId, subject), conclusion, int.MaxValue, burst: false);
+    }
+
+    /// <summary>
+    /// **结论闸**的唯一入口：判定 → 取走折叠数 → 折叠行 → 主行。
+    /// <para>抑制条数不丢：同一结论被压下的次数在放行时经 <paramref name="emitFold"/> 回填（theorems:TH-23）。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="ConclusionBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
+    /// <param name="conclusion">结论键（只含结论内容）。</param>
+    /// <param name="emitFold">折叠行落盘（source, windowMs, suppressed），仅在 suppressed &gt; 0 时调用。</param>
+    /// <param name="emitMain">主行落盘（suppressed），本条放行时调用一次。</param>
+    /// <returns>true ⇒ 本条主行已落盘。</returns>
+    public static bool EmitOnConclusion(
+        string messageId,
+        string? subject,
+        string conclusion,
+        Action<string, int, long> emitFold,
+        Action<long> emitMain)
+    {
+        if (!ShouldEmitOnConclusion(messageId, subject, conclusion)) return false;
+
+        var suppressed = ConsumeSuppressed(messageId, subject);
+        if (suppressed > 0) emitFold(messageId, 0, suppressed);
+        if (!TryEnterBeat(subject, out var beatFolded)) return false;
+        if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
+        emitMain(suppressed);
+        return true;
+    }
+
+    /// <summary>取结论闸的声明；未声明 ⇒ 抛（禁默认放行）。</summary>
+    private static ShapeBudget ConclusionBudgetOf(string messageId)
+    {
+        foreach (var budget in ConclusionBudgets)
+        {
+            if (string.Equals(budget.MessageId, messageId, StringComparison.Ordinal)) return budget;
+        }
+
+        throw new InvalidOperationException(
+            $"'{messageId}' 未在 SurfaceLogEmission.ConclusionBudgets 声明：结论闸必须逐键声明（禁默认放行）。");
     }
 
     /// <summary>

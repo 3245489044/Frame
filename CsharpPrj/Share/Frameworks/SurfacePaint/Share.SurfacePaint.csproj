@@ -51,9 +51,11 @@
          本工程的 SurfaceFrameLedger / SurfaceComposeNecessityCriterion 只做域枚举映射，不再自己记账。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Frame)" />
 
-    <!-- 2026-11-08 合并：原 Share.SurfaceRaster 工程已并入本工程 Raster/ 子目录（命名空间 Share.SurfacePaint.Raster），
-         减少表面专用工程数量；光栅原语仍是载体无关纯函数。 -->
-
+    <!-- 2026-11-16 A6：计划类型身份唯一源 = Card.Contract.Plan（UiPlan/UiPipelinePlan/UiSlotPlan/
+         UiSlotRow/UiPresentModel/UiBackdropSource/UiAlphaPolicy 全部整体搬入契约层）。
+         本工程经 global using 别名复用同一类型身份，禁止在 Frame 侧保留第二份定义。
+         方向合法：宿主 → Card（Card 不得反向引用 Frame）。 -->
+    <ProjectReference Include="..\..\..\..\..\Projects\Card\Card.Contract\Card.Contract.csproj" />
   </ItemGroup>
 
 </Project>

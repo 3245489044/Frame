@@ -467,7 +467,7 @@ internal sealed class SurfaceRefreshHost
         _evidence = new WindowEvidenceEmitter(_windowId, SurfaceEvidenceSink.Instance);
         _timingEvidence = _evidence.Declare(SurfaceLogEmission.FrameTimingKey, GateKind.Changed);
         _healthEvidence = _evidence.Declare("frame.pipeline.health", GateKind.Conditional);
-        _phaseEvidence = _evidence.Declare(SurfaceLogEmission.PhaseAccountKey, GateKind.Shape);
+        _phaseEvidence = _evidence.Declare(SurfaceLogEmission.PhaseAccountKey, GateKind.Conclusion);
         _captureWaitEvidence = _evidence.Declare(SurfaceLogEmission.CaptureWaitKey, GateKind.Windowed);
         _composeThreadEvidence = _evidence.Declare(SurfaceLogEmission.ComposeThreadKey, GateKind.Shape);
         _captureMarshalEvidence = _evidence.Declare(CaptureMarshalTimingMsgId, GateKind.Conditional);
@@ -1156,7 +1156,7 @@ internal sealed class SurfaceRefreshHost
     /// <summary>呈现模型迁移事实（每次迁移一条，不逐帧刷）。</summary>
     /// <param name="from">迁移前模型。</param>
     /// <param name="decision">裁决（目的态 + 原因码）。</param>
-    private void ReportPresentModel(SurfacePresentModel from, in SurfacePresentModelDecision decision)
+    private void ReportPresentModel(SurfacePresentModel from, SurfacePresentModelDecision decision)
         => _evidence.Emit(_presentModelEvidence, _ => new
         {
             window = _windowId,
@@ -1366,6 +1366,12 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>UI 线程真实 id（Attach 时在 UI 线程捕获；组合根已装配时取其记录值）。</summary>
     private int _uiThreadId;
+
+    /// <summary>
+    /// 本窗口拍序（每拍 +1，拍起点赋值）。它是「同一拍」的唯一分组键：
+    /// 帧代次由合成产出，拍序由拍起点分配，两者一起构成 <see cref="FrameIdentity"/>。
+    /// </summary>
+    private long _pumpSeq;
 
     // 本拍封送计时：PushOnceAsync 每拍复位，CaptureInput 内唯一写入（成功/放弃两路写，但值只在成功态存在）。
     // 不得从 renderer 复读上一拍成功值——否则同一秒内 capture.wait 与 marshal_timeout 会互相矛盾。
@@ -1710,6 +1716,8 @@ internal sealed class SurfaceRefreshHost
         if (_service is null) return false;
         var timing = SurfaceFrameTiming.Enabled;
         var cycleStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
+        // 拍序在**拍起点**分配：本拍所有证据行的分组键，不受合成线程何时回写代次影响。
+        var pumpSeq = Interlocked.Increment(ref _pumpSeq);
         // 每拍复位本拍事实：本拍没发生的事情不得沿用上一拍的值（交付/采集都按此口径）。
         // null = 本拍无交付（不再用 -1 哨兵；见 _lastDeliverMs 声明）。
         _lastDeliverMs = null;
@@ -1726,6 +1734,14 @@ internal sealed class SurfaceRefreshHost
         // gatherLate/gatherOverrunMs 仍是上一拍留下的 —— 本拍证据必须按「未渲染」处理，不得当本拍事实读。
         var rendered = _renderer.RenderSerial != renderSerial;
         var gatherLate = rendered && _renderer.LastGatherLate;
+        // 帧身份**只在这里绑定一次**：以下四条证据出口一律读它，禁止各自再访问渲染器的 LastGeneration
+        // （合成线程回写代次会让同一次刷新在不同出口读出两个 frame 值）。
+        var identity = FrameIdentity.Bind(
+            _windowId,
+            pumpSeq,
+            rendered,
+            _renderer.LastGeneration,
+            produced: result.Outcome == RefreshOutcome.Changed);
         System.Threading.Interlocked.Increment(ref _pushes);
         if (result.Outcome == RefreshOutcome.Unchanged)
         {
@@ -1742,13 +1758,13 @@ internal sealed class SurfaceRefreshHost
             System.Threading.Interlocked.Increment(ref _lateGatherBeats);
             if (result.Delivered) System.Threading.Interlocked.Increment(ref _lateGatherDelivered);
         }
-        EmitCycleEvidence(result, cycleStarted, rendered, gatherLate);
+        EmitCycleEvidence(result, identity, cycleStarted, rendered, gatherLate);
         // 「合成在哪个线程」是低频稳定事实：独立成 1 秒窗口证据行，不塞进每帧 timing（模板禁增删占位符）。
-        EmitComposeThreadEvidence(rendered);
+        EmitComposeThreadEvidence(identity, rendered);
         // 采集封送等待同理：已从 gatherMs/预算里拆出，单独 1 秒窗口可读。
-        EmitCaptureWaitEvidence(rendered);
+        EmitCaptureWaitEvidence(identity);
         // 相位账：九相位「跑了/没跑 + 为什么」的唯一低频出口（含未结账拍，见 EmitPhaseAccount）。
-        EmitPhaseAccount();
+        EmitPhaseAccount(identity);
         return result.Outcome != RefreshOutcome.Failed;
     }
 
@@ -1764,7 +1780,12 @@ internal sealed class SurfaceRefreshHost
     /// <para>折叠判据见「状态变化必发」类别（<see cref="SurfaceLogEmission.StateChangeBudgets"/>）：
     /// 状态快照变化 ⇒ 必发；同形空拍 ⇒ 兜底窗口折叠。Skipped/Blocked/Failed 的变化即状态变化，天然逐拍可见。</para>
     /// </summary>
-    private void EmitCycleEvidence(RefreshCycleResult result, long cycleStarted, bool rendered, bool gatherLate)
+    private void EmitCycleEvidence(
+        RefreshCycleResult result,
+        FrameIdentity identity,
+        long cycleStarted,
+        bool rendered,
+        bool gatherLate)
     {
         var renderer = _renderer;
         var timing = SurfaceFrameTiming.Enabled;
@@ -1773,13 +1794,14 @@ internal sealed class SurfaceRefreshHost
         // 计数逐拍变，进签名等于每拍必发（本份日志 29 对 timing/health 行即此）。落盘仍用完整 trigger。
         var triggerKind = DescribeTriggerKind(result.Trigger);
         var outcome = OutcomeCode(result.Outcome);
-        var produced = result.Outcome == RefreshOutcome.Changed;
+        var produced = identity.Produced;
         // 折叠判据由「状态变化必发」类别承担（SurfaceLogEmission.StateChangeBudgets）：结构快照变化 ⇒ 必发，
         // 同形 ⇒ 兜底窗口（1s）+ 拍级总量上限折叠。慢帧的分段成本由 compose.segments（过阈必发）承载，
         // 不再靠「每拍两行」暗示——代次进快照会让 1s 兜底永不生效。
-        // 「本拍合成过」的唯一编码是渲染器的 LastGeneration（逐拍复位；合成身份不是耗时，
-        // 关掉计时刻度也必须可判）。不再同时用 LastComposeMs 编码同一事实。
-        var composeRan = rendered && renderer.LastGeneration.HasValue;
+        // 「本拍合成过」的唯一编码是渲染器的 LastComposedThisBeat（逐拍复位；合成身份不是耗时，
+        // 关掉计时刻度也必须可判）。判据不得读 LastGeneration：代次只在新内容成立时才赋值，
+        // 会把「跑了但输入等价」读成「没跑」，且它由合成线程回写，与拍边界不同步。
+        var composeRan = rendered && renderer.LastComposedThisBeat;
         // 状态快照（**类别判据**，不在调用点比较）：
         //   合成过 ⇒ composeRan=1（**不含代次**：代次是测量值，逐拍推进 ⇒ 进快照等于每拍必发）；
         //   空拍（未产出/未合成/未交付）同形 ⇒ 由兜底窗口折叠成每秒一条。
@@ -1809,7 +1831,7 @@ internal sealed class SurfaceRefreshHost
             var cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2);
             if (timing)
             {
-                EmitCycleTimingRow(result, renderer, trigger, produced, cycleMs, emptySuppressed, rendered);
+                EmitCycleTimingRow(result, identity, renderer, trigger, produced, cycleMs, emptySuppressed, rendered);
             }
 
             if (ShouldEmitHealthRow(result, gatherLate))
@@ -1835,6 +1857,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private void EmitCycleTimingRow(
         RefreshCycleResult result,
+        FrameIdentity identity,
         SurfaceFrameRefreshRenderer renderer,
         string trigger,
         bool produced,
@@ -1847,7 +1870,7 @@ internal sealed class SurfaceRefreshHost
         FrontEndDrivenLog.Log("frame.pipeline.timing", new
         {
             window = _windowId,
-            frame = Measurement(rendered ? renderer.LastGeneration : null),
+            frame = Measurement(identity.Frame),
             produced,
             trigger,
             gatherMs = Milliseconds(rendered ? renderer.LastGatherMs : null),
@@ -1979,10 +2002,13 @@ internal sealed class SurfaceRefreshHost
     /// <para>不新增报告对象：泵结账时直接投影其相位行；未结账时由中止登记按**同一行类型**补齐九行
     /// <see cref="FramePhaseStatus.NotRun"/>。两种来源共用本行与同一 schema。</para>
     /// </summary>
-    private void EmitPhaseAccount()
+    private void EmitPhaseAccount(FrameIdentity identity)
     {
-        var (source, frameIndex, abort, withinBudget, rows) = _renderer.ReadPhaseAccount();
+        var (source, _, abort, withinBudget, rows) = _renderer.ReadPhaseAccount();
         if (rows.Count == 0) return;
+        // 本拍**真的没有结账**（未进入合成 / 输入等价跳过 / 纯 CPU）：不落行。
+        // 「无相位账」由缺行本身表达；补九行 NotRun 只是把同一结论逐字重述（且会掩盖真正的结论变化）。
+        if (string.Equals(source, SurfaceFramePhaseAccount.SourceNone, StringComparison.Ordinal)) return;
 
         // 九行压成一条：相位=状态:明细（状态小写；ran 的明细是毫秒，其余是受控原因）。
         var phases = string.Join(",", rows.Select(row =>
@@ -2004,10 +2030,10 @@ internal sealed class SurfaceRefreshHost
                 rows.Select(row => row.Phase + "=" + row.Status.ToString().ToLowerInvariant()
                     + ":" + (row.Status == FramePhaseStatus.Ran ? "ran" : row.DegradeReason ?? "-"))));
 
-        _evidence.EmitShape(_phaseEvidence, phaseShape, _ => new
+        _evidence.EmitConclusion(_phaseEvidence, phaseShape, _ => new
         {
             window = _windowId,
-            frame = Measurement(frameIndex >= 0 ? _renderer.LastGeneration : (long?)null),
+            frame = Measurement(identity.Frame),
             source,
             abort,
             phases,
@@ -2021,8 +2047,7 @@ internal sealed class SurfaceRefreshHost
     /// <para>本行只承载「纯排队 + 执行」两个可分离量。放弃拍没有这两个量（上界覆盖排队与执行且被截断），
     /// 其全部事实由采集点 <c>surface.capture.marshal_timeout.queue</c> 逐拍发出（同拍互斥，不另发同义行）。</para>
     /// </summary>
-    /// <param name="rendered">本拍是否真的走过渲染（未走过 ⇒ 代次是上一拍的，不得冒充本拍）。</param>
-    private void EmitCaptureWaitEvidence(bool rendered)
+    private void EmitCaptureWaitEvidence(FrameIdentity identity)
     {
         // 只有成功封送才有「纯排队 + 执行」两段可分离量；放弃/未封送 ⇒ 无本行（见方法注释）。
         var sample = _tickMarshal;
@@ -2033,7 +2058,7 @@ internal sealed class SurfaceRefreshHost
         _evidence.Emit(_captureWaitEvidence, _ => new
         {
             window = _windowId,
-            frame = Measurement(rendered ? _renderer.LastGeneration : null),
+            frame = Measurement(identity.Frame),
             captureWaitMs = Math.Round(queueMs, 2),
             captureMarshals = CaptureMarshalCount,
             captureExecMs = Math.Round(execMs, 2),
@@ -2048,7 +2073,7 @@ internal sealed class SurfaceRefreshHost
     /// 两处写同一个值（逐字相同）只会制造「两个独立测量」的错觉。</para>
     /// </summary>
     /// <param name="rendered">本拍是否真的走过渲染（服务层可在渲染前早退）。</param>
-    private void EmitComposeThreadEvidence(bool rendered)
+    private void EmitComposeThreadEvidence(FrameIdentity identity, bool rendered)
     {
         // 「本拍合成过」只有**一个**判据：LastComposeThreadId 逐拍复位，>0 即本拍确有成功合成。
         // 不再叠加 LastComposeMs 的第二道闸：合成耗时是计时刻度的事实，关掉计时也会让本行消失
@@ -2056,8 +2081,8 @@ internal sealed class SurfaceRefreshHost
         var lastThreadId = _renderer.LastComposeThreadId;
         if (!rendered || lastThreadId <= 0) return;
 
-        var window = _windowId;
-        var frame = Measurement(_renderer.LastGeneration);
+        var window = identity.Window;
+        var frame = Measurement(identity.Frame);
         var uiThreadId = _uiThreadId;
         var composeThreadId = lastThreadId;
 
@@ -2416,7 +2441,7 @@ internal sealed class SurfaceRefreshHost
     /// <para>调用方只交事实；「算不算放弃、记哪几个数、健康面怎么反映」全部在这里决定，不接收布尔口径参数。</para>
     /// <para>阻塞墙钟两路同义（自投递起到本方法返回），在这里一次入账；放弃态的排队/执行仍为不可用（null），不以 0 冒充。</para>
     /// </summary>
-    private SurfaceCaptureAttempt SettleCapture(in CaptureSettleFact fact)
+    private SurfaceCaptureAttempt SettleCapture(CaptureSettleFact fact)
     {
         if (fact.Marshaled) System.Threading.Interlocked.Increment(ref _captureMarshalAttempts);
         if (fact.BlockedMs > 0) _renderer.ReportCaptureBlocked(fact.BlockedMs);
@@ -2753,6 +2778,19 @@ internal sealed class SurfaceRefreshHost
             Func<long, object> payload,
             Action<string, int, long> fold)
             => EmitRows(declaration, subject, shape, suppressed => Write(declaration.MessageId, payload(suppressed)), fold);
+
+        public bool EmitConclusion(
+            EvidenceDeclaration declaration,
+            string subject,
+            string conclusion,
+            Func<long, object> payload,
+            Action<string, int, long> fold)
+            => SurfaceLogEmission.EmitOnConclusion(
+                declaration.MessageId,
+                subject,
+                conclusion,
+                fold,
+                suppressed => Write(declaration.MessageId, payload(suppressed)));
 
         public bool EmitRows(
             EvidenceDeclaration declaration,

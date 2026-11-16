@@ -38,6 +38,12 @@
         "to": "$(CsharpPrjDir)..\\..\\Projects\\Route\\Route.csproj",
         "kind": "layer",
         "reason": "Share->Frame 外：命令配置资源路径经 Route.InformationPaths 解析（CommandSystemBase.cs L97/L110，2026-09-06 路径单一真源收敛 决策A）；待收敛为 Frame 侧抽象 + 组合根注入后移除此例外"
+      },
+      {
+        "from": "Share.SurfacePaint",
+        "to": "$(CsharpPrjDir)..\\..\\Projects\\Card\\Card.Contract\\Card.Contract.csproj",
+        "kind": "layer",
+        "reason": "2026-11-16 A6：UI 计划类型（UiPlan/UiPipelinePlan/UiSlotPlan/UiSlotRow/UiPresentModel/UiBackdropSource/UiAlphaPolicy）唯一身份 = Card.Contract.Plan，跨 Agent/Engine/WinForms/HTML 共享；宿主 → Card 单向引用，Card 不得反向引用 Frame。守卫对应属性 LayerBarrier_ExceptionCardContract"
       }
     ]
   },

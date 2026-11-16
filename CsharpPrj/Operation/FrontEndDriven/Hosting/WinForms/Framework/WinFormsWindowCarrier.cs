@@ -99,7 +99,7 @@ internal sealed class WinFormsWindowCarrier : ICarrierTargetPort<Form>
 
         internal EventHandler LocationChanged { get; }
 
-        internal EventHandler DpiChanged { get; }
+        internal DpiChangedEventHandler DpiChanged { get; }
 
         internal EventHandler DpiChangedAfterParent { get; }
     }

@@ -64,11 +64,11 @@ public sealed class WindowEvidenceEmitter
             return true;
         }
 
-        if (declaration.Gate is GateKind.Changed or GateKind.Shape)
+        if (declaration.Gate is GateKind.Changed or GateKind.Shape or GateKind.Conclusion)
         {
             throw new InvalidOperationException(
                 "evidence-shape-required: '" + declaration.MessageId + "' 是 "
-                + declaration.Gate + " 类别，必须经 EmitShape 提供结构签名。");
+                + declaration.Gate + " 类别，必须经 EmitShape / EmitConclusion 提供结构签名。");
         }
 
         return _sink.Emit(declaration, _windowId, null, payload, NoteFold);
@@ -100,13 +100,34 @@ public sealed class WindowEvidenceEmitter
         return _sink.EmitRows(declaration, _windowId, shape, emitMain, NoteFold);
     }
 
+    /// <summary>
+    /// 按「结论闸」放行并落盘：结论键与上次已落盘的不同才写，相同 ⇒ 只累计折叠数（无心跳）。
+    /// <para>结论键只含结论内容（分支码 / 状态集 / 后端来源）；毫秒、代次、条数、帧号一律不进键
+    /// （进了就是每拍「新结论」，闸退化为直通）。</para>
+    /// </summary>
+    public bool EmitConclusion(EvidenceDeclaration declaration, string conclusion, Func<long, object> payload)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(conclusion);
+        EnsureCurrent(declaration);
+        if (declaration.Gate != GateKind.Conclusion)
+        {
+            throw new InvalidOperationException(
+                "evidence-conclusion-unexpected: '" + declaration.MessageId + "' 是 "
+                + declaration.Gate + " 类别，不接受结论键（应走对应入口）。");
+        }
+
+        return _sink.EmitConclusion(declaration, _windowId, conclusion, payload, NoteFold);
+    }
+
     private static void EnsureShapeGate(EvidenceDeclaration declaration)
     {
         if (declaration.Gate is not (GateKind.Changed or GateKind.Shape))
         {
             throw new InvalidOperationException(
                 "evidence-shape-unexpected: '" + declaration.MessageId + "' 是 "
-                + declaration.Gate + " 类别，不接受结构签名（应走 Emit）。");
+                + declaration.Gate + " 类别，不接受结构签名（应走 Emit / EmitConclusion）。");
         }
     }
 

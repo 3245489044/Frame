@@ -71,6 +71,9 @@
     <_LB_CsharpPrjRoot>$([System.String]::Copy('$(CsharpPrjDir)').ToLowerInvariant())</_LB_CsharpPrjRoot>
     <!-- 已登记例外的绝对路径（小写）。每一项都必须有 modules.json 中的 reason 佐证。 -->
     <LayerBarrier_ExceptionRoute Condition="'$(LayerBarrier_ExceptionRoute)' == ''">$([System.IO.Path]::GetFullPath('$(CsharpPrjDir)..\..\Projects\Route\Route.csproj').ToLowerInvariant())</LayerBarrier_ExceptionRoute>
+    <!-- 2026-11-16 A6：计划类型唯一身份 = Card.Contract（宿主 → Card 单向；Card 不得反向引用 Frame）。
+         例外登记：modules.json exceptions.references（from=Share.SurfacePaint to=Card.Contract）。 -->
+    <LayerBarrier_ExceptionCardContract Condition="'$(LayerBarrier_ExceptionCardContract)' == ''">$([System.IO.Path]::GetFullPath('$(CsharpPrjDir)..\..\Projects\Card\Card.Contract\Card.Contract.csproj').ToLowerInvariant())</LayerBarrier_ExceptionCardContract>
   </PropertyGroup>
 
   <Target Name="EnforceLayerBoundary" BeforeTargets="ResolveProjectReferences"
@@ -90,7 +93,8 @@
       <!-- 违规二：Share 跨出 CsharpPrj（已登记例外除外） -->
       <_LB_Violation Include="@(ProjectReference)"
           Condition="!$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().StartsWith('$(_LB_CsharpPrjRoot)'))
-                 And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionRoute)'))" />
+                 And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionRoute)'))
+                 And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionCardContract)'))" />
     </ItemGroup>
 
     <Error Condition="'@(_LB_Violation)' != '' And '$(LayerBarrier_Enforce)' == 'error'"

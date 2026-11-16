@@ -1,5 +1,12 @@
 #nullable enable
 
+// 2026-11-16 A6：计划类型已整体搬入 Card.Contract.Plan（唯一类型身份）。
+// 本文件保留为「搬迁锚点」，不再定义任何类型：
+//   UiPresentModel / UiBackdropSource / UiAlphaPolicy / UiSlotRow / UiSlotPlan / UiPipelinePlan / UiRenderPlan
+// 均经 Hosting\CardPlanAliases.cs 的 global using 别名指向 Card.Contract.Plan。
+// 搬迁理由：计划对象跨 Agent/Engine/WinForms/HTML 边界，只能以 Card.Contract 为共同类型身份；
+// 在 Frame 侧保留副本会让「同一事实两种类型」在 ALC 边界上不可互认。
+
 using System;
 using System.Collections.Generic;
 using System.Linq;

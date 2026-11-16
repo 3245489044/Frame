@@ -20,6 +20,15 @@ namespace Share.Conversation.Rendering.Surface;
 public sealed record SurfaceStructuralSlot(string Slot, SurfaceDecoration Capacity);
 
 /// <summary>
+/// 帧级玻璃汇总（**唯一构建点 = 契约构造函数**）：消费方只读这三个计数，
+/// 禁再各自遍历 <see cref="SurfaceCapabilityContract.SlotVerdicts"/> 数一遍（同一事实两处计数）。
+/// </summary>
+/// <param name="DeclaredMaterials">参与裁决的材质槽数（裁决表行数）。</param>
+/// <param name="BackdropLayers">被契约判为 <see cref="UiGlassVerdict.Glass"/> 的槽数（声明 + 层栈 + 载体兑现都成立）。</param>
+/// <param name="DeclaredBackdrop">声明了 <c>backdrop</c> 的槽数（是否交付是另一事实）。</param>
+public readonly record struct SurfaceGlassSummary(int DeclaredMaterials, int BackdropLayers, int DeclaredBackdrop);
+
+/// <summary>
 /// 能力契约（**唯一求值点**）：<c>档级 requires</c> ⊕ <c>结构槽</c> ⊕ <c>实际材质 decor/层栈</c> ⊕ <c>载体 caps</c>。
 /// <para>
 /// 三个方向都断言：
@@ -84,7 +93,21 @@ public sealed class SurfaceCapabilityContract
         }
 
         SlotVerdictMap = verdictMap;
+
+        // 帧级汇总在**构建期**一次算完：消费方（HTML/WinForms 诊断行）只读计数，禁各自再遍历一次。
+        var glassSlots = 0;
+        var declaredBackdrop = 0;
+        foreach (var verdict in slotVerdicts)
+        {
+            if (verdict.Verdict == UiGlassVerdict.Glass) glassSlots++;
+            if (verdict.DeclaresBackdrop) declaredBackdrop++;
+        }
+
+        GlassSummary = new SurfaceGlassSummary(slotVerdicts.Count, glassSlots, declaredBackdrop);
     }
+
+    /// <summary>帧级玻璃汇总（**唯一读取面**：本类构造期已算好，禁消费方再遍历裁决表）。</summary>
+    public SurfaceGlassSummary GlassSummary { get; }
 
     /// <summary>被判定的外观档。</summary>
     public string Profile { get; }

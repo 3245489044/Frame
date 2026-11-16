@@ -763,7 +763,7 @@ public sealed class SurfaceFrameComposer
                     // Card UiGlassPolicy，经 gather 暴露）。本处不再自带 verdict→Opaque 的 if。
                     var cardFacts = facts with
                     {
-                        Glass = facts.Glass with { Spec = gather.GlassSpecOf(entry.MaterialSlot) },
+                        Glass = facts.Glass with { Spec = gather.SpecFor(entry.MaterialSlot) },
                     };
 
                     // 逐卡取最严：任一**参与玻璃判定**的卡被钳到 Opaque ⇒ 本帧就报 Opaque，并记下是这类卡让帧降的档
@@ -775,7 +775,7 @@ public sealed class SurfaceFrameComposer
                     // 之后严格更严才覆盖（同档并列保留首张的原因）。
                     // 同档但**交付更差**（该槽算路少兑现若干光学项）也必须接管：否则兑现视图会按首张卡的
                     // 全兑现报出 engine/refract，而实际像素来自少兑现的槽（ERR-02）。
-                    if (gather.ParticipatesInFrameGlassOf(entry.MaterialSlot))
+                    if (Card.Contract.Plan.UiGlassPolicy.ParticipatesInFrameGlass(gather.SlotVerdictOf(entry.MaterialSlot)))
                     {
                         var candidateGlass = cardFacts.Glass.Spec;
                         var takeGlass = candidateGlass.Tier < frameGlassTier

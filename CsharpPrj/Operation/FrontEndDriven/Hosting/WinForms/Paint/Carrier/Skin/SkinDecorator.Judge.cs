@@ -166,21 +166,19 @@ public static partial class SkinDecorator
                 Array.Empty<string>());
         }
 
-        UiSlotGlassVerdict? row = null;
-        foreach (var verdict in contract.SlotVerdicts)
-        {
-            if (!string.Equals(verdict.Slot, slot, StringComparison.Ordinal)) continue;
-            row = verdict;
-            break;
-        }
+        // 逐槽裁决的唯一读取面 = 契约的 SlotVerdictMap（构建期已按 Ordinal 去重），禁再线性首命中。
+        var verdictOfSlot = contract.SlotVerdictMap.TryGetValue(slot, out var mappedVerdict)
+            ? mappedVerdict
+            : (UiGlassVerdict?)null;
 
         // 限制项 = 解析器按「层 × 图元 × 通道」逐条给出的问题码（声明投影，不是按控件类型另立的名单）。
         var limits = material is null
             ? Array.Empty<string>()
             : material.Issues.Select(issue => issue.Code + ":" + issue.Detail).ToArray();
-        var verdictOfSlot = row?.Verdict;
         // 声明要玻璃 ≠ 本通道能兑现玻璃：可透能力是唯一判据，缺一即 fail-closed。
-        var glassIntent = verdictOfSlot == UiGlassVerdict.Glass && IsGlassCapable(material);
+        // 判据投影（单源）：「L2 起 alpha 已被预合成成 A=255」⇒ 只有 L0/L1 具备可透能力。
+        var glassIntent = verdictOfSlot == UiGlassVerdict.Glass
+                          && material is { FallbackStep: SurfaceFallbackStep.L0Full or SurfaceFallbackStep.L1Emulated };
         var reason = verdictOfSlot switch
         {
             UiGlassVerdict.Glass => glassIntent
@@ -206,29 +204,6 @@ public static partial class SkinDecorator
             reason,
             limits);
     }
-
-    /// <summary>
-    /// 该属性面在**本通道**是否具备兑现玻璃的可透能力（fail-closed 的唯一判据）。
-    /// <para><b>这不是阈值，是对一条可反驳前提的引用</b>：「L2SolidFace 的定义就是 alpha 已被预合成成 A=255，
-    /// 从 L2 起该面不可能通透」（<see cref="SurfaceFallbackStep.L2SolidFace"/> 的枚举注释）。</para>
-    /// <para>前提的生产者（全链可追）：
-    /// ① <c>SurfaceResolver.ResolveMaterial</c> 在 <c>SurfaceResolver.cs:484-488</c> 把该通道 fill/gradient 的 alpha 能力
-    /// 读成 <c>faceAcceptsAlpha</c>（属性通道声明 <c>property_fill=supported-opaque</c> ⇒ false）；
-    /// ② <c>UiAlphaPolicyRules.Decide</c>（Card <c>UiSurfacePolicy.cs</c>）据此给 <c>PrecompositeOpaque</c>；
-    /// ③ <c>SurfaceFaceFallbackPolicy.Decide</c>（<c>SurfaceFaceFallbackPolicy.cs:132-135</c>）把 <c>PrecompositeOpaque</c> 落成
-    /// <c>L2SolidFace</c> + <c>alpha-opaque-only</c>；④ <c>SurfaceResolver.cs:580-585</c> 把它写进 <see cref="ResolvedMaterial.FallbackStep"/>。
-    /// 符号形态的同一事实见 <c>SurfaceFaceFallbackPolicy.Classifier</c>（<c>plan.Alpha != PrecompositeOpaque</c> = 保留 alpha）：
-    /// 本判据是该式在「已解析材质」上的投影，两者不一致即为缺陷。</para>
-    /// <para><b>前提变化时本判据必须跟着变</b>：若 ③ 不再把「预合成不透明」映射到 L2，或 ① 的属性通道出现接受 alpha 的
-    /// 实心面图元（<c>property_fill</c> 改为 supported），则「L2 = 不可透」不成立，此处应按
-    /// <see cref="UiAlphaHandling"/> 的裁决结果改写，而不是继续按档位名比较。
-    /// 反向验证：把 <c>property_fill</c> 改成接受 alpha 后重跑，若本函数仍返回 false（档位仍停在 L2）⇒ ③ 才是真正的生产者；
-    /// 若档位随声明变到 L0/L1 ⇒ ① 是生产者。两者只可能有一个成立。</para>
-    /// </summary>
-    /// <param name="material">属性通道材质（null ⇒ false：不猜「未知即可透」）。</param>
-    private static bool IsGlassCapable(ResolvedMaterial? material)
-        => material is not null
-           && material.FallbackStep is SurfaceFallbackStep.L0Full or SurfaceFallbackStep.L1Emulated;
 
     /// <summary>
     /// 属性面归属的结构事实（由 <see cref="PropertyFaceOf"/> 产出；不可判定用 <see cref="Verdict"/> = <c>null</c> 表达，

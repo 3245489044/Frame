@@ -1426,6 +1426,14 @@
         Note   = '模块归属/依赖方向/单一实现/体量守卫（C1–C8）：文件归属唯一 · .psm1 落点 · M5 禁反向依赖 Entry · M4 禁依赖 M5 · Entry 禁 dotnet publish · 同名函数恰一处 · 正/负对照'
     }
 
+    NoFullBake = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '构建入口禁全量出口：Build-Product 的 -All 不得映射 profile 且必须 fail-fast；Build-Effective 禁隐式 launch、必须委托 plan-run、必须拒绝 .sln；正则正负对照自证'
+    }
+
     BuildPlanSchema = @{
         Domain = 'Build'
         Args   = @{ Check = $true }

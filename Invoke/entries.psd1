@@ -170,7 +170,9 @@
         'invoke-buildeffective' = @{
             Kind = 'Ps'
             Target = '..\..\Projects\BuildFramework\Entry\Build-Effective.ps1'
-            Map = @{ Configuration = 'Configuration'; Mode = 'Mode'; Assert = 'Assert' }
+            # 作用域透传（-Project/-Plan）：Build-Effective 的作用域是必填项，
+            # 入口若不透传，任何调用都只会得到「缺少作用域」（单入口无法按改动面生效）。
+            Map = @{ Configuration = 'Configuration'; Mode = 'Mode'; Assert = 'Assert'; Plan = 'Plan'; Project = 'Project' }
         }
 
         # ---------- 构建计划（声明式构建面；唯一执行体 = Plan\Invoke-BuildPlan.ps1）----------

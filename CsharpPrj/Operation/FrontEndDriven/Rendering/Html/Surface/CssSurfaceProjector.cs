@@ -96,7 +96,8 @@ public static class CssSurfaceProjector
             materials,
             tokens,
             light is { } state && (state.HasValue || HasPointer(state)) ? state : null,
-            glass);
+            glass,
+            bundle.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent);
     }
 
     /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>
@@ -131,7 +132,8 @@ public static class CssSurfaceProjector
         IReadOnlyList<(string Slot, ResolvedMaterial Material)> materials,
         IReadOnlyDictionary<string, string>? tokens,
         SurfaceLightState? light,
-        SurfaceGlassSpec? glass)
+        SurfaceGlassSpec? glass,
+        bool bodyTransparent = false)
     {
         var builder = new CssDocumentBuilder();
         var skipped = new List<string>();
@@ -145,15 +147,24 @@ public static class CssSurfaceProjector
         // 仅指针态（HasValue=false）不得发布环境光变量（不伪装环境光）；材质内的指针成员分支照常投影。
         if (light is { HasValue: true } lightState) builder.Rule(":root", LightVariables(lightState));
 
-        // 页场：令牌开关打开时，HTML 宿主自身承载与 WinForms 同一套渐变/径向光/丝带。
-        // 声明表只构造一次，四个选择器合并为一条规则（原实现同一份声明被序列化 4 次）。
+        // 页场：非玻璃帧由 body 承载；玻璃帧 body 必须**显式透明**（否则整页不透明会把背板模糊全遮住），
+        // 页场只落面板。判据来自计划的 HtmlBody（唯一裁决在 Card UiPageDecision），本处不重判。
+        var panelSelectors =
+            "[data-surface=\"panel_card\"], [data-surface=\"panel_surface\"], " +
+            CssSelector.Class(ClassName("panel_card"));
         if (tokens is not null && PageFieldEnabled(tokens))
         {
-            var pageField = PageFieldDeclarations(tokens);
             builder.Rule(
-                "body, [data-surface=\"panel_card\"], [data-surface=\"panel_surface\"], " +
-                CssSelector.Class(ClassName("panel_card")),
-                pageField);
+                bodyTransparent ? panelSelectors : "body, " + panelSelectors,
+                PageFieldDeclarations(tokens));
+        }
+
+        if (bodyTransparent)
+        {
+            builder.Rule("body", new List<KeyValuePair<string, string>>
+            {
+                Pair("background-color", "transparent"),
+            });
         }
 
         foreach (var (slot, material) in materials)

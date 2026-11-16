@@ -81,16 +81,19 @@ internal static class CssFrameRasterizer
 
                 case SurfaceDrawOp.Blur:
                 {
-                    var detail = (p.BlurSigmaDip ?? 0f).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                    if (glass is { EmitsBackdrop: false })
+                    // 兑现已由规格对账（SurfaceGlassSpec.ForDelivery）：本处只读结论，
+                    // 禁再用 EmitsBackdrop / sigma==0 反推「载体能不能出玻璃」（那会让规格与渲染各判一次）。
+                    var sigma = glass is { } spec ? spec.BlurSigma : p.BlurSigmaDip ?? 0f;
+                    if (sigma > 0f)
                     {
-                        skipped.Add(("backdrop-glass-unsupported", detail));
-                        break;
+                        backdropFilter = CssFunction.Call("blur", CssValue.Px(sigma));
+                    }
+                    else
+                    {
+                        var detail = (p.BlurSigmaDip ?? 0f).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+                        skipped.Add(("backdrop-optics-degraded", detail));
                     }
 
-                    var sigma = glass is { } spec ? spec.BlurSigma : p.BlurSigmaDip ?? 0f;
-                    if (sigma > 0f) backdropFilter = CssFunction.Call("blur", CssValue.Px(sigma));
-                    else skipped.Add(("backdrop-optics-degraded", detail));
                     break;
                 }
             }

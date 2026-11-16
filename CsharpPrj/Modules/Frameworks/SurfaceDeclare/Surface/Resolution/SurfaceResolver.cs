@@ -508,8 +508,8 @@ public static class SurfaceResolver
         else
         {
             // 已登记降级口径：无决策源（探针/测试宿主）或该槽未进决策表（派生材质键）时按面能力落笔。
-            alphaKind = UiAlphaPolicyRules.Decide(faceAvailable, faceAcceptsAlpha);
-            alphaReason = UiAlphaPolicyRules.ReasonAlphaOpaqueOnly;
+            alphaKind = UiAlphaRules.Decide(faceAvailable, faceAcceptsAlpha);
+            alphaReason = UiAlphaRules.ReasonOpaqueOnly;
         }
 
         var plan = SurfaceFaceFallbackPolicy.Negotiate(
@@ -732,11 +732,11 @@ public static class SurfaceResolver
         var faceAvailable = fill.Supported || gradient.Supported;
         var faceAcceptsAlpha = (!fill.Supported || fill.Accepts(CapabilityStates.DomainAlpha))
                                && (!gradient.Supported || gradient.Accepts(CapabilityStates.DomainAlpha));
-        var alphaKind = UiAlphaPolicyRules.Decide(faceAvailable, faceAcceptsAlpha);
+        var alphaKind = UiAlphaRules.Decide(faceAvailable, faceAcceptsAlpha);
         var alpha = alphaKind switch
         {
             UiAlphaHandling.Preserve => nameof(UiAlphaHandling.Preserve).ToLowerInvariant(),
-            UiAlphaHandling.PrecompositeOpaque => UiAlphaPolicyRules.ReasonAlphaOpaqueOnly,
+            UiAlphaHandling.PrecompositeOpaque => UiAlphaRules.ReasonOpaqueOnly,
             _ => SurfaceFaceFallbackPolicy.ReasonFaceUnsupported,
         };
 

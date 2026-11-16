@@ -469,7 +469,7 @@ public static partial class SurfaceThemeRuntime
 
                 // 玻璃档识别不写死档名：表面里出现 backdrop 图元即视为需要真实透明。
                 // 判据 = 契约层同一谓词（SurfaceCapabilityContract.HasBackdropLayer），不另立一套。
-                var glass = InspectGlass(plan);
+                var glass = plan.Contract.GlassSummary;
                 // 玻璃事实属结构面：只在结构装配那一轮播报（光/指针变化不改变材质与 backdrop 层数）。
                 if (!structuralChanged)
                 {
@@ -606,9 +606,9 @@ public static partial class SurfaceThemeRuntime
     /// <param name="declared">声明上限 + 来源（本槽的选层输入，由调用方经唯一推导入口求得）。</param>
     private static void DeclareHtmlFacts(string carrier, string view, SurfacePlanBundle plan, SurfaceDeclaredTier declared)
     {
-        SurfaceHostFacts.DeclareComposition(carrier, view, CompositionOf(plan));
+        SurfaceHostFacts.DeclareComposition(carrier, view, SurfaceCompositionWords.Parse(SettingWord(plan, SettingHtmlComposition)));
         SurfaceHostFacts.DeclareBackdrop(carrier, view, new SurfaceBackdropFrame(
-            BackdropKindOf(plan),
+            Ui.Vocabulary.UiBackdropWords.Parse(SettingWord(plan, SettingHtmlBackdrop)),
             new SurfaceLightCoverage(0f, 0f, 1f, 1f),
             96,
             0f,
@@ -626,40 +626,6 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>载体背景源种类的声明键（同上）。</summary>
     private const string SettingHtmlBackdrop = "carrier_html_backdrop";
-
-    /// <summary>
-    /// 声明词 → 合成能力（**唯一映射表**）：词表与 <see cref="SurfaceCompositionMode"/> 逐项对应；
-    /// 未声明/未知词 ⇒ <see cref="SurfaceCompositionCapability.Unavailable"/>（原因码可见，不回落成「碰巧 T0」）。
-    /// </summary>
-    /// <param name="plan">已解析计划（<c>settings</c> 来源）。</param>
-    private static SurfaceCompositionCapability CompositionOf(SurfacePlanBundle plan)
-        => SettingWord(plan, SettingHtmlComposition) switch
-        {
-            "none" => new SurfaceCompositionCapability(
-                SurfaceCompositionMode.None, SurfaceAlphaMode.Ignore, true, false, false, "html-css-backdrop-filter"),
-            "dwm" => new SurfaceCompositionCapability(
-                SurfaceCompositionMode.WholeWindowDwm, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
-            "layered" => new SurfaceCompositionCapability(
-                SurfaceCompositionMode.LayeredWindow, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
-            "dcomp" => new SurfaceCompositionCapability(
-                SurfaceCompositionMode.DirectComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
-            "engine" => new SurfaceCompositionCapability(
-                SurfaceCompositionMode.EngineComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
-            _ => SurfaceCompositionCapability.Unavailable with { Reason = "html-composition-undeclared" },
-        };
-
-    /// <summary>声明词 → 背景源种类（**唯一映射表**；未声明/未知词 ⇒ <see cref="SurfaceBackdropKind.None"/> = 显式无源）。</summary>
-    /// <param name="plan">已解析计划（<c>settings</c> 来源）。</param>
-    private static SurfaceBackdropKind BackdropKindOf(SurfacePlanBundle plan)
-        => SettingWord(plan, SettingHtmlBackdrop) switch
-        {
-            "page-content" => SurfaceBackdropKind.PageContent,
-            "parent-snapshot" => SurfaceBackdropKind.ParentSnapshot,
-            "screen-capture" => SurfaceBackdropKind.ScreenCapture,
-            "engine-texture" => SurfaceBackdropKind.EngineTexture,
-            "engine-scene" => SurfaceBackdropKind.EngineScene,
-            _ => SurfaceBackdropKind.None,
-        };
 
     /// <summary>读声明设置词（小写去空白；缺失 ⇒ 空串，由调用方显式判「未声明」）。</summary>
     /// <param name="plan">已解析计划。</param>
@@ -772,27 +738,4 @@ public static partial class SurfaceThemeRuntime
         PushAnchorToRenderedPages();
     }
 
-    /// <summary>玻璃判据事实面（诊断用）：材质定义数 / 契约判为玻璃的槽数 / decor 声明了 backdrop 的槽数。</summary>
-    private readonly record struct GlassFacts(int DeclaredMaterials, int BackdropLayers, int DeclaredBackdrop);
-
-    /// <summary>
-    /// 玻璃模式判据：**读契约的逐槽判定表**（<see cref="SurfaceCapabilityContract.SlotVerdicts"/>），
-    /// 不再在本处按 decor/层栈重算一遍（同一载体同一槽位只许算一次）。
-    /// <para><c>BackdropLayers</c> = 被契约判为 <see cref="UiGlassVerdict.Glass"/> 的槽数（声明 + 层栈 + 载体兑现都成立），
-    /// 因此「契约说不是玻璃」和「合成不出玻璃」不会各说各话。</para>
-    /// </summary>
-    /// <param name="plan">已解析计划。</param>
-    private static GlassFacts InspectGlass(SurfacePlanBundle plan)
-    {
-        var verdicts = plan.Contract.SlotVerdicts;
-        var declaredBackdrop = 0;
-        var glassSlots = 0;
-        foreach (var verdict in verdicts)
-        {
-            if (verdict.DeclaresBackdrop) declaredBackdrop++;
-            if (verdict.Verdict == UiGlassVerdict.Glass) glassSlots++;
-        }
-
-        return new GlassFacts(verdicts.Count, glassSlots, declaredBackdrop);
-    }
 }

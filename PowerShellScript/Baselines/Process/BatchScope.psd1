@@ -7,7 +7,7 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    Manifest = @{ Value = 'Docs\analysis\2026\11\11.14\2026-11-14-玻璃渲染契约聚拢重构\13-非玻璃面修复.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\analysis\2026\11\11.16\2026-11-16-测试关联与增量复用-彻底重构\02-批次授权单.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

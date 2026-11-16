@@ -149,6 +149,44 @@ public static class UiReason
         => string.IsNullOrEmpty(cause) ? code : code + Separator + cause;
 }
 
+/// <summary>
+/// 背板来源声明词 → 唯一取值域（**唯一解析点**）：机制层不得再各自写一张 <c>word ⇒ kind</c> 的 switch
+/// （那样新增来源要改两处，漏改即静默落 <see cref="UiBackdropKind.None"/>）。
+/// </summary>
+public static class UiBackdropWords
+{
+    /// <summary>解析声明词；未声明/未知词 ⇒ <see cref="UiBackdropKind.None"/>（调用方显式判「未声明」）。</summary>
+    /// <param name="word">声明词（大小写与首尾空白不敏感）。</param>
+    public static UiBackdropKind Parse(string? word) => (word ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "page-content" => UiBackdropKind.PageContent,
+        "parent-snapshot" => UiBackdropKind.ParentSnapshot,
+        "screen-capture" => UiBackdropKind.ScreenCapture,
+        "engine-texture" => UiBackdropKind.EngineTexture,
+        "engine-scene" => UiBackdropKind.EngineScene,
+        _ => UiBackdropKind.None,
+    };
+}
+
+/// <summary>
+/// alpha 裁决（**唯一实现**）：面能力（可用性 × 是否接受 alpha）→ 处理方式。
+/// <para>原先这份规则在 Card 契约层（<c>UiAlphaPolicyRules</c>）单独存在，Frame 解析器又另写调用面；
+/// 下沉到词表后 Card 与 Frame 共用同一实现，机制层只承载结果。</para>
+/// </summary>
+public static class UiAlphaRules
+{
+    /// <summary>原因码：该通道面图元只接受不透明值（alpha 被预合成）。</summary>
+    public const string ReasonOpaqueOnly = "alpha-opaque-only";
+
+    /// <summary>唯一裁决：面是否可用 × 实心面是否接受 alpha。</summary>
+    /// <param name="faceAvailable">该通道是否至少有一个可用的 fill/gradient 图元。</param>
+    /// <param name="faceAcceptsAlpha">该通道的实心面图元是否全部接受 alpha 值域（任一受限即视为不可透）。</param>
+    public static UiAlphaHandling Decide(bool faceAvailable, bool faceAcceptsAlpha)
+        => !faceAvailable
+            ? UiAlphaHandling.Unavailable
+            : faceAcceptsAlpha ? UiAlphaHandling.Preserve : UiAlphaHandling.PrecompositeOpaque;
+}
+
 /// <summary>兑现判据（**唯一实现**）：<see cref="UiCapabilityLevel.Emulated"/> 计入；<see cref="UiCapabilityLevel.Unknown"/> 不据此否决。</summary>
 public static class UiCapabilityRules
 {

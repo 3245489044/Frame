@@ -184,7 +184,7 @@ public sealed record SurfaceGatherFrame(
 
     /// <summary>本槽的玻璃规格（窗口规格 × 该槽裁决；判据在 Card，宿主只组装）。</summary>
     /// <param name="slot">材质槽。</param>
-    public SurfaceGlassSpec GlassSpecOf(string slot)
+    public SurfaceGlassSpec SpecFor(string slot)
     {
         var window = Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque;
         var verdict = SlotVerdictOf(slot);
@@ -205,8 +205,4 @@ public sealed record SurfaceGatherFrame(
         return this with { Facts = facts };
     }
 
-    /// <summary>本槽裁决是否参与帧级玻璃聚合。</summary>
-    /// <param name="slot">材质槽。</param>
-    public bool ParticipatesInFrameGlassOf(string slot)
-        => UiGlassPolicy.ParticipatesInFrameGlass(SlotVerdictOf(slot));
 }

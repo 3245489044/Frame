@@ -434,7 +434,7 @@ public static partial class SkinDecorator
         {
             if (!string.Equals(issue.Code, "face-degraded", StringComparison.Ordinal)) continue;
             if (issue.Detail.IndexOf(
-                    UiAlphaPolicyRules.ReasonAlphaOpaqueOnly, StringComparison.Ordinal) >= 0)
+                    UiAlphaRules.ReasonOpaqueOnly, StringComparison.Ordinal) >= 0)
             {
                 return true;
             }

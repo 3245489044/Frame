@@ -62,6 +62,12 @@ public static partial class SurfaceThemeRuntime
     private static volatile string _lastMaterialKey = string.Empty;
 
     private static int _tokensOnlySwitchCount;
+
+    /// <summary>页底决策未命中累计（视图键与计划视图键不一致 ⇒ 只落到窗口级上限）。</summary>
+    private static int _pageDecisionMissCount;
+
+    /// <summary>页底决策未命中次数（0 = 逐视图分辨率完全生效；非 0 = 键域漂移，需查视图键对齐）。</summary>
+    public static int PageDecisionMissCount => Volatile.Read(ref _pageDecisionMissCount);
     private static int _lastTokensOnlyBytes;
 
     /// <summary>P1（令牌单换档）次数：材质目录未重建、类规则未重算的换档计数。</summary>
@@ -519,6 +525,8 @@ public static partial class SurfaceThemeRuntime
                 // 页底决策（唯一生产点 = Card.UiPageColorPolicy，输入含 (载体, 视图)）：
                 // body 姿态只读决策对象，禁再由单一 glassFrame 布尔直出。
                 var pageDecision = plan.PageDecisionFor(viewKey);
+                // 逐视图分辨率退化必须可见：视图键与计划视图键不一致时只落到窗口级上限，绝不静默。
+                if (!plan.HasPageDecision(viewKey)) Interlocked.Increment(ref _pageDecisionMissCount);
                 // 页底色单源 = 进程端口（唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
                 var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
                 var pageBackground = publishedPageColor is { } color

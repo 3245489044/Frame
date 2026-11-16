@@ -206,6 +206,8 @@ function New-TestRunIndex {
     $nodes = New-Object System.Collections.Generic.List[object]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 
+    if (@($Units).Count -eq 0) { throw '[TestIdentity] Units 为空：不生成运行索引（禁以空索引冒充「无输入」）' }
+
     foreach ($unit in @($Units)) {
         if ($null -eq $unit) { continue }
         $unitId = [string]$unit.UnitId

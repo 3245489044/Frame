@@ -102,6 +102,65 @@ function Get-FailedTestNames {
     return , @($names | Sort-Object -Unique)
 }
 
+function Get-TestTrxOutcome {
+    <#
+    .SYNOPSIS
+        TRX 用例级结果解析（账本唯一计数源；控制台正则只作显示）。
+
+    .DESCRIPTION
+        只读文件、不改状态；缺件/损坏 ⇒ Present=$false + ParseError（调用方须显式降级，禁当「0 失败」）。
+        outcome 归一：Passed→pass；Failed/Error/Timeout/Aborted→fail；其余→skip。
+
+    .OUTPUTS
+        pscustomobject { Present; Passed; Failed; Skipped; Total; FailedNames; CaseOutcomes; ParseError }
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$TrxPath)
+
+    $result = [pscustomobject]@{
+        Present = $false; Passed = 0; Failed = 0; Skipped = 0; Total = 0
+        FailedNames = @(); CaseOutcomes = @(); ParseError = ''
+    }
+
+    if (-not (Test-Path -LiteralPath $TrxPath)) { $result.ParseError = 'missing'; return $result }
+
+    try { [xml]$doc = Get-Content -LiteralPath $TrxPath -Raw -ErrorAction Stop }
+    catch {
+        $result.ParseError = ('parse-error: ' + $_.Exception.Message)
+        return $result
+    }
+
+    $nodes = @($doc.SelectNodes('//*[local-name()="UnitTestResult"]'))
+    $passed = 0; $failed = 0; $skipped = 0
+    $failedNames = New-Object System.Collections.Generic.List[string]
+    $cases = New-Object System.Collections.Generic.List[object]
+
+    foreach ($n in $nodes) {
+        $name = [string]$n.GetAttribute('testName')
+        if ([string]::IsNullOrWhiteSpace($name)) { $name = [string]$n.GetAttribute('testId') }
+        $raw = [string]$n.GetAttribute('outcome')
+        $norm = if ($raw -eq 'Passed') { 'pass' } elseif ($raw -match '^(Failed|Error|Timeout|Aborted)$') { 'fail' } else { 'skip' }
+
+        switch ($norm) {
+            'pass' { $passed++ }
+            'fail' { $failed++; if ($name) { $failedNames.Add($name) } }
+            default { $skipped++ }
+        }
+        $cases.Add([pscustomobject]@{ Name = $name; Outcome = $norm })
+    }
+
+    return [pscustomobject]@{
+        Present      = $true
+        Passed       = $passed
+        Failed       = $failed
+        Skipped      = $skipped
+        Total        = $nodes.Count
+        FailedNames  = @($failedNames.ToArray())
+        CaseOutcomes = @($cases.ToArray())
+        ParseError   = ''
+    }
+}
+
 function Write-TestUnitPlan {
     <#
     .SYNOPSIS
@@ -215,6 +274,7 @@ Export-ModuleMember -Function @(
     'New-DotnetTestArgs',
     'Get-TestResultCounts',
     'Get-FailedTestNames',
+    'Get-TestTrxOutcome',
     'Write-TestUnitPlan',
     'Write-TestUnitResult',
     'Write-TestRunSummary'

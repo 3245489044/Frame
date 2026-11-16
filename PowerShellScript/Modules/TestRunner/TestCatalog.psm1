@@ -85,6 +85,8 @@ function New-TestCatalog {
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $nodes = New-Object System.Collections.Generic.List[object]
 
+    if (@($Projects).Count -eq 0) { throw '[TestCatalog] Projects 为空：唯一枚举面不得为空' }
+
     foreach ($p in @($Projects)) {
         if ($null -eq $p) { continue }
         $rel = [string]$p.RelativePath
@@ -132,6 +134,20 @@ function New-TestCatalog {
         })
     }
 
+    $excludedNodes = New-Object System.Collections.Generic.List[object]
+    foreach ($ex in @($Excluded)) {
+        if ($null -eq $ex) { continue }
+        $exPattern = [string]$ex.Pattern
+        $exReason = if ([string]$ex.Reason) { [string]$ex.Reason } else { 'excluded(no-reason)' }
+        $exMatched = @()
+        if ($exPattern) {
+            $exMatched = @($projectNodes | Where-Object {
+                    -not $_.Enabled -and (([string]$_.Name -match $exPattern) -or ([string]$_.RelativePath -match $exPattern))
+                } | ForEach-Object { [string]$_.RelativePath })
+        }
+        $excludedNodes.Add([pscustomobject]@{ pattern = $exPattern; reason = $exReason; matched = $exMatched })
+    }
+
     $catalog = [pscustomobject]@{
         schema        = 'test-catalog-v1'
         generatedAt   = [DateTime]::UtcNow.ToString('o')
@@ -143,14 +159,7 @@ function New-TestCatalog {
         }
         projects      = $projectNodes
         aliases       = @($aliasNodes.ToArray())
-        excluded      = @($Excluded | ForEach-Object {
-                if ($null -eq $_) { return }
-                [pscustomobject]@{
-                    pattern = [string]$_.Pattern
-                    reason  = if ([string]$_.Reason) { [string]$_.Reason } else { 'excluded(no-reason)' }
-                    matched = @($projectNodes | Where-Object { -not $_.Enabled -and ($_.Name -match [string]$_.Pattern -or $_.RelativePath -match [string]$_.Pattern) } | ForEach-Object { $_.RelativePath })
-                }
-            })
+        excluded      = @($excludedNodes.ToArray())
         lanes         = @($Lanes)
     }
 

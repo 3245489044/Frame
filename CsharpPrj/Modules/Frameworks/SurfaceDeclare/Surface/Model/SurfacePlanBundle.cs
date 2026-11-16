@@ -101,6 +101,13 @@ public sealed record SurfacePlanBundle(
             : WindowPageDecision;
 
     /// <summary>
+    /// 该视图是否有**逐视图**页底决策（false ⇒ 调用方应把它记入未命中计数，暴露分辨率退化）。
+    /// </summary>
+    /// <param name="view">视图键（可空）。</param>
+    public bool HasPageDecision(string? view)
+        => view is not null && PageDecisions.ContainsKey(view);
+
+    /// <summary>
     /// 逐面结论表（**唯一构建点 = <see cref="SurfaceFaceResolutionTable.Build"/>**；按槽读取）。
     /// <para>取代旧的「面 → 材质计划」字典：结论里同时带落笔材质、解释器计划与原因，消费方不再自己
     /// <c>FindMaterial</c> 后自判能不能画。</para>

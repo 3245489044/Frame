@@ -106,14 +106,42 @@ function Invoke-CapturedProcess {
     return [pscustomobject]@{ Output = $output; ExitCode = $code; TimedOut = $timedOut }
 }
 
+function Get-TestTrxFileName {
+    <#
+    .SYNOPSIS
+        TRX 文件名（单元身份 → 文件安全名；跨单元唯一，覆盖写）。
+    #>
+    param([Parameter(Mandatory = $true)]$Unit)
+
+    $base = ''
+    $prop = $Unit.PSObject.Properties['UnitId']
+    if ($null -ne $prop -and -not [string]::IsNullOrWhiteSpace([string]$prop.Value)) { $base = [string]$prop.Value }
+    else { $base = [string]$Unit.ProjectName }
+    if ([string]::IsNullOrWhiteSpace($base)) { $base = 'unit' }
+
+    $invalid = [IO.Path]::GetInvalidFileNameChars()
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $base.ToCharArray()) {
+        if ($invalid -contains $ch) { [void]$sb.Append('_') } else { [void]$sb.Append($ch) }
+    }
+    $name = $sb.ToString().Trim().TrimEnd('.', '_')
+    if ([string]::IsNullOrWhiteSpace($name)) { $name = 'unit' }
+    if ($name.Length -gt 120) { $name = $name.Substring(0, 120) }
+    return ($name + '.trx')
+}
+
 function Invoke-TestUnit {
     <#
     .SYNOPSIS
         执行单个运行单元（MsTest -> dotnet test；ConsoleCheck -> 控制台自检 exe）。
 
+    .PARAMETER CollectTrx
+        采集 TRX（账本计数源）。默认关：调用方不打开时行为与旧版逐字节一致。
+
     .OUTPUTS
-        pscustomobject：{ Kind, ProjectName, ExitCode, Passed, Failed, Skipped, Total, Parsed,
-                          Output, DurationMs, RunSettings, Command }
+        pscustomobject：{ Kind, ProjectName, ExitCode, Passed, Failed, Skipped, Total, Parsed, NoTestsMatched,
+                          FailedNames, Output, DurationMs, RunSettings, Command,
+                          TrxPath, TrxPresent, TrxParseError, CaseOutcomes }
     #>
     [CmdletBinding()]
     param(
@@ -123,7 +151,8 @@ function Invoke-TestUnit {
         [switch]$NoBuild,
         [int]$TimeoutSeconds = 10,
         [string]$ResultsDir = '',
-        [string[]]$Logger = @('console;verbosity=minimal')
+        [string[]]$Logger = @('console;verbosity=minimal'),
+        [switch]$CollectTrx
     )
 
     if ($Unit.Kind -eq 'ConsoleCheck') {
@@ -136,6 +165,7 @@ function Invoke-TestUnit {
                 FailedNames = @()
                 Output = "[WARN] $($Unit.ProjectName).exe 未找到（请先构建）"
                 DurationMs = 0; RunSettings = ''; Command = "$($Unit.ProjectName).exe"
+                TrxPath = ''; TrxPresent = $false; TrxParseError = ''; CaseOutcomes = @()
             }
         }
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -154,13 +184,31 @@ function Invoke-TestUnit {
             FailedNames = @()
             Output = $consoleOutput; DurationMs = [int]$sw.ElapsedMilliseconds
             RunSettings = ''; Command = $exe.FullName
+            TrxPath = ''; TrxPresent = $false; TrxParseError = ''; CaseOutcomes = @()
         }
+    }
+
+    if ($CollectTrx -and -not (Get-Command 'Get-TestTrxOutcome' -ErrorAction SilentlyContinue)) {
+        throw '[TestRunner] Invoke-TestUnit -CollectTrx 需同族 Get-TestTrxOutcome（请装配 Modules\TestRunner\_init.ps1）'
+    }
+
+    $trxPath = ''
+    $trxName = ''
+    $resultsDirectory = $ResultsDir
+    $loggerList = @($Logger)
+    if ($CollectTrx) {
+        if (-not $resultsDirectory) { $resultsDirectory = Join-Path $Root ('BuildOutput\{0}\TestResults' -f $Configuration) }
+        if (-not (Test-Path -LiteralPath $resultsDirectory)) { New-Item -ItemType Directory -Path $resultsDirectory -Force | Out-Null }
+        $trxName = Get-TestTrxFileName -Unit $Unit
+        $trxPath = Join-Path $resultsDirectory $trxName
+        if (Test-Path -LiteralPath $trxPath) { Remove-Item -LiteralPath $trxPath -Force -ErrorAction SilentlyContinue }
+        $loggerList = @($loggerList) + @("trx;LogFileName=$trxName")
     }
 
     $runSettings = Find-RunSettings -ProjectPath $Unit.ProjectPath -Root $Root
     $testArgs = New-DotnetTestArgs -ProjectPath $Unit.ProjectPath -Filters @($Unit.Filters) `
         -Configuration $Configuration -NoBuild:$NoBuild -RunSettings $runSettings `
-        -ResultsDir $ResultsDir -Logger $Logger
+        -ResultsDir $resultsDirectory -Logger $loggerList
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $run = Invoke-CapturedProcess -FileName 'dotnet' -Arguments $testArgs -TimeoutSeconds $TimeoutSeconds
@@ -172,13 +220,32 @@ function Invoke-TestUnit {
     $sw.Stop()
     $counts = Get-TestResultCounts -Output $output
 
+    $passed = $counts.Passed; $failed = $counts.Failed; $skipped = $counts.Skipped; $total = $counts.Total
+    $failedNames = Get-FailedTestNames -Output $output
+    $noMatch = [bool]$counts.Empty
+    $trxPresent = $false; $trxParseError = ''; $caseOutcomes = @()
+
+    if ($CollectTrx) {
+        $trx = Get-TestTrxOutcome -TrxPath $trxPath
+        $trxPresent = [bool]$trx.Present
+        $trxParseError = [string]$trx.ParseError
+        if ($trx.Present) {
+            # TRX 为计数唯一权威；控制台解析仅作显示兜底
+            $passed = $trx.Passed; $failed = $trx.Failed; $skipped = $trx.Skipped; $total = $trx.Total
+            $failedNames = @($trx.FailedNames)
+            $caseOutcomes = @($trx.CaseOutcomes)
+            $noMatch = ($trx.Total -eq 0)
+        }
+    }
+
     return [pscustomobject]@{
         Kind = 'MsTest'; ProjectName = $Unit.ProjectName; ExitCode = $code
-        Passed = $counts.Passed; Failed = $counts.Failed; Skipped = $counts.Skipped
-        Total = $counts.Total; Parsed = $counts.Parsed; NoTestsMatched = $counts.Empty
-        FailedNames = Get-FailedTestNames -Output $output
+        Passed = $passed; Failed = $failed; Skipped = $skipped
+        Total = $total; Parsed = $counts.Parsed; NoTestsMatched = $noMatch
+        FailedNames = $failedNames
         Output = $output; DurationMs = [int]$sw.ElapsedMilliseconds
         RunSettings = $runSettings; Command = ('dotnet ' + ($testArgs -join ' '))
+        TrxPath = $trxPath; TrxPresent = $trxPresent; TrxParseError = $trxParseError; CaseOutcomes = $caseOutcomes
     }
 }
 

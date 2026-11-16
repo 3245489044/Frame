@@ -1783,13 +1783,15 @@ internal sealed class SurfaceRefreshHost
                     });
                 }
 
+                // 帧周期只测一次：timing 与 health 同源取同一值（两处各自起止计时会让同一次周期永远差几毫秒）。
+                var cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2);
                 if (timing)
                 {
-                    EmitCycleTimingRow(result, renderer, trigger, produced, cycleStarted, emptySuppressed, rendered);
+                    EmitCycleTimingRow(result, renderer, trigger, produced, cycleMs, emptySuppressed, rendered);
                 }
 
                 if (ShouldEmitHealthRow(result, gatherLate))
-                    EmitCycleHealthRow(result, renderer, outcome, produced, trigger, gatherLate);
+                    EmitCycleHealthRow(result, renderer, outcome, produced, trigger, gatherLate, cycleMs);
             });
     }
 
@@ -1814,7 +1816,7 @@ internal sealed class SurfaceRefreshHost
         SurfaceFrameRefreshRenderer renderer,
         string trigger,
         bool produced,
-        long cycleStarted,
+        double cycleMs,
         long emptySuppressed,
         bool rendered)
     {
@@ -1830,7 +1832,7 @@ internal sealed class SurfaceRefreshHost
             composeMs = Milliseconds(rendered ? renderer.LastComposeMs : null),
             emitMs = Milliseconds(rendered ? renderer.LastEmitMs : null),
             deliverMs = DeliveredMilliseconds(result),
-            cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2),
+            cycleMs = cycleMs,
             cards = Measurement(rendered ? renderer.LastCards : null),
             pointerPublishesDelta = TakeDelta(PointerPublishCount, ref _lastEmittedPointerPublishes),
             lateDeliveredDelta = TakeDelta(renderer.LateDelivered, ref _lastEmittedLateDelivered),
@@ -1851,9 +1853,9 @@ internal sealed class SurfaceRefreshHost
         string outcome,
         bool produced,
         string trigger,
-        bool gatherLate)
+        bool gatherLate,
+        double durationMs)
     {
-        var durationMs = Math.Round(result.Duration.TotalMilliseconds, 2);
         var fingerprint = string.IsNullOrEmpty(result.Fingerprint) ? UnknownTokens.Dash : result.Fingerprint;
         var failure = result.Failure?.Kind ?? UnknownTokens.Dash;
         var gatherOverrunMs = gatherLate && renderer.LastGatherOverrunMs is { } overrun
@@ -1989,7 +1991,7 @@ internal sealed class SurfaceRefreshHost
             _ => FrontEndDrivenLog.Log("frame.pipeline.phases", new
             {
                 window = _windowId,
-                frame = Measurement(frameIndex >= 0 ? frameIndex : (long?)null),
+                frame = Measurement(frameIndex >= 0 ? _renderer.LastGeneration : (long?)null),
                 source,
                 abort,
                 phases,

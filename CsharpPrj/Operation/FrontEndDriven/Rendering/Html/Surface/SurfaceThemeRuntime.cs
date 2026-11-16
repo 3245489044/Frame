@@ -159,15 +159,21 @@ public static partial class SurfaceThemeRuntime
     public static int ThemeBindCount => Volatile.Read(ref _themeBindCount);
 
     /// <summary>
-    /// 绑定键（声明指纹 + 当前档 + 光样签名）：同键只绑定一次。
-    /// <para>光样签名进键 ⇒ 光变化天然落到新键（保留「光变化会重绑」），不必清空门闩：
-    /// 清空会让换档通知把同档同指纹的键一并抹掉，导致一次启动内重复绑定同一份主题。</para>
+    /// 结构绑定键（声明指纹 + 当前档 + 载体）：同键只做一次结构装配（令牌/类规则/材质注册）。
+    /// <para>**不含**光样签名与指针：那两个值每拍可随指针移动变化，把它们放进结构键会让门闩对光抖动失效，
+    /// 同一次装配被拆成多次完整重建。光/指针的变化由 <see cref="LightBindKey"/> 单独判定。</para>
     /// </summary>
-    private static string BindKey()
+    private static string StructuralBindKey()
         => "surface-theme:" + (Host.DeclarationFingerprint ?? "no-decl") + ":"
-           + SurfaceSelectionProvider.Current.ProfileId + ":"
-           + FormattableString.Invariant(
-               $"{SurfaceLightRegistry.StableRevision}:{PointerCssSignature(SurfaceLightRegistry.Pointer)}");
+           + SurfaceSelectionProvider.Current.ProfileId + ":" + Host.CarrierId;
+
+    /// <summary>光/指针键（光样 StableRevision + 指针 CSS 签名）：与结构键分列，只在真正变化时重投影。</summary>
+    private static string LightBindKey()
+        => FormattableString.Invariant(
+            $"{SurfaceLightRegistry.StableRevision}:{PointerCssSignature(SurfaceLightRegistry.Pointer)}");
+
+    /// <summary>上一次绑定时采用的光/指针键（进程内最近一次，跨页面共享同一光样）。</summary>
+    private static string? _lastLightKey;
 
     /// <summary>指针 CSS 相关签名（权重/半径/色；位置不参与）：绑定键与指针订阅共用同一判据。</summary>
     private static string PointerCssSignature(SurfaceLightEmitter? pointer)
@@ -177,8 +183,8 @@ public static partial class SurfaceThemeRuntime
                 $"{pointer.Value.Weight:F3}:{pointer.Value.RadiusDips:F1}:{pointer.Value.TintArgb:X8}");
 
     /// <summary>
-    /// 重新绑定（换肤/光变）：不清门闩，按当前键（声明指纹 + 档 + 光样签名）重投影；键未变即幂等返回。
-    /// <para>派生缓存（令牌/类规则/材质段/推送签名）由 <see cref="Bind"/> 在键变化后整份重算，不受门闩保留影响。</para>
+    /// 重新绑定（换肤/光变）：不清门闩；结构键与光键都未变时幂等返回。
+    /// <para>结构键变 ⇒ 全量重投影；仅光键变 ⇒ 只重投影表面段（令牌/类规则沿用上次结果）。</para>
     /// </summary>
     public static void Rebind() => Ensure();
 
@@ -296,12 +302,16 @@ public static partial class SurfaceThemeRuntime
             SurfaceAppearanceSwitch.Applied += OnAppearanceApplied;
         }
 
-        // 一次性门闩：键 = 声明指纹 + 档 + 光样签名；同键再次绑定被抑制（禁每秒重复投影，光变化走新键）。
-        var bindKey = BindKey();
-        if (!BoundKeys.TryAdd(bindKey, 0))
+        // 两个门闩分列：结构键（声明/档/载体）与光键（StableRevision/指针）任一变化才重投影。
+        // 结构未变且光未变 ⇒ 直接返回，不再重复构建同一份主题（同一次装配窗口内 glass_injected 只落一次）。
+        var structuralChanged = BoundKeys.TryAdd(StructuralBindKey(), 0);
+        var lightKey = LightBindKey();
+        if (!structuralChanged && string.Equals(lightKey, _lastLightKey, StringComparison.Ordinal))
         {
             return;
         }
+
+        _lastLightKey = lightKey;
 
         Interlocked.Increment(ref _themeBindCount);
         if (!_lightSubscribed)
@@ -411,16 +421,20 @@ public static partial class SurfaceThemeRuntime
                     SkinDiagnostics.LightDegradedStages.Binding,
                     "surface-null", "ResolvePlan returned empty");
                 // 玻璃注入不满足条件也不得静默——显式跳过原因（装配侧可据此区分「未解析」与「材质无 backdrop」）。
-                Observer.OnEvent(new SurfaceThemeGlassEvent(
-                    Injected: false,
-                    Profile: null,
-                    DeclaredMaterials: 0,
-                    BackdropLayers: 0,
-                    DeclaredBackdrop: 0,
-                    Skip: new SurfaceThemeGlassSkip(
-                        SurfaceThemeGlassSkipKind.SurfaceUndeclared, Host.CarrierId, null),
-                    Capability: capability,
-                    RequestedProfile: plan.ProfileId));
+                // 玻璃事实属结构面：只在结构装配那一轮播报，光/指针驱动的重投影不再重复同一条事实。
+                if (structuralChanged)
+                {
+                    Observer.OnEvent(new SurfaceThemeGlassEvent(
+                        Injected: false,
+                        Profile: null,
+                        DeclaredMaterials: 0,
+                        BackdropLayers: 0,
+                        DeclaredBackdrop: 0,
+                        Skip: new SurfaceThemeGlassSkip(
+                            SurfaceThemeGlassSkipKind.SurfaceUndeclared, Host.CarrierId, null),
+                        Capability: capability,
+                        RequestedProfile: plan.ProfileId));
+                }
             }
             else
             {
@@ -455,7 +469,12 @@ public static partial class SurfaceThemeRuntime
                 // 玻璃档识别不写死档名：表面里出现 backdrop 图元即视为需要真实透明。
                 // 判据 = 契约层同一谓词（SurfaceCapabilityContract.HasBackdropLayer），不另立一套。
                 var glass = InspectGlass(plan);
-                if (glass.BackdropLayers > 0)
+                // 玻璃事实属结构面：只在结构装配那一轮播报（光/指针变化不改变材质与 backdrop 层数）。
+                if (!structuralChanged)
+                {
+                    // 不播报：结构未变，同一条玻璃结论已在结构轮落过。
+                }
+                else if (glass.BackdropLayers > 0)
                 {
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: true,

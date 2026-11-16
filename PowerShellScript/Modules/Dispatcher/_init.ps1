@@ -10,7 +10,8 @@
 
     导出面（判据：`.psm1` 的 Export-ModuleMember 清单 = 本清单）：
         Dispatcher.psm1 : Resolve-DispatchTarget / New-DispatchParams / New-SpecCliArgs /
-                          Get-NormalizedExitCode / Import-DispatchTable / Get-DispatchEntry
+                          Get-NormalizedExitCode / Import-DispatchTable / Get-DispatchEntry /
+                          Write-DispatchFailure
 
     依赖方向（硬约束）：CentralTest → Frame（单向）；本模块零 CentralTest 引用。
 .notes

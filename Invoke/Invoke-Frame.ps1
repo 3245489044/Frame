@@ -262,7 +262,8 @@ try {
     }
 } catch {
     $rc = 2
-    Write-Error $_.Exception.Message
+    # 失败出口单源（Dispatcher.Write-DispatchFailure）：保留类型/位置/脚本栈；禁压成一行 Message 文本。
+    Write-DispatchFailure -ErrorRecord $_
 } finally {
     # 记账（唯一写入口；与退出码同拍，拒绝亦入账已在上面处理）
     if (-not $NoLedger -and $null -ne $ledger) {

@@ -422,8 +422,19 @@ if ($decision -eq 'Build') {
     # 作用域入口 = launch 计划（kind=launch）：本入口只声明窄集，构建/账本/生效断言由 Plan 执行层承担。
     $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true }
     if ($narrowTargets.Count -gt 0) { $buildArgs['LaunchTargets'] = $narrowTargets }
-    & $buildEntry @buildArgs
-    $buildRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+    try {
+        & $buildEntry @buildArgs
+        $buildRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+    }
+    catch {
+        # 派发异常也属构建失败：契约码 4 + 全量落 trace（本件声明「任何失败都必须留下 trace」）。
+        $buildRc = 4
+        Write-LaunchTrace 'ERROR' ("[S4] 构建：fail exception={0}：{1}" -f $_.Exception.GetType().FullName, $_.Exception.Message)
+        foreach ($frame in @(([string]$_.ScriptStackTrace) -split "`r?`n")) {
+            if (-not [string]::IsNullOrWhiteSpace($frame)) { Write-LaunchTrace 'ERROR' ('  at ' + $frame.Trim()) }
+        }
+        Write-LaunchConsole ("  构建异常：{0}（详见 trace）" -f $_.Exception.Message) 'Red'
+    }
     $sw.Stop()
     Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
 

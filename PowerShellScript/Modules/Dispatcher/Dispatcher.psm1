@@ -155,6 +155,39 @@ function New-SpecCliArgs {
     return , $list.ToArray()
 }
 
+function Write-DispatchFailure {
+    <#
+    .SYNOPSIS
+        入口失败出口（单一实现）—— 保留错误记录的类型/位置/脚本栈，禁降级为 `$_.Exception.Message`。
+    .DESCRIPTION
+        为什么收敛成一个算子：`Write-Error $_.Exception.Message` 会把 ErrorRecord 压成一行文本，
+        位置与调用栈全部丢失，调用方只能看到「不能对值为 Null 的表达式调用方法」这类无定位价值的文案
+        （实测：启动链根因排查被迫逐层手工复现）。本算子打印 异常类型 + 消息 + 脚本栈；
+        退出码仍由调用方按 0/1/2 契约归一（本算子不改退出码、不吞异常）。
+    .PARAMETER ErrorRecord
+        `catch` 块内的 `$_`。
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][System.Management.Automation.ErrorRecord]$ErrorRecord)
+
+    $exception = $ErrorRecord.Exception
+    if ($null -eq $exception) {
+        Write-Host ("[Invoke-Frame] 失败：{0}" -f [string]$ErrorRecord) -ForegroundColor Red
+        return
+    }
+
+    Write-Host ("[Invoke-Frame] 失败：{0}：{1}" -f $exception.GetType().FullName, $exception.Message) -ForegroundColor Red
+
+    $stack = [string]$ErrorRecord.ScriptStackTrace
+    if (-not [string]::IsNullOrWhiteSpace($stack)) {
+        foreach ($frame in @($stack -split "`r?`n")) {
+            if (-not [string]::IsNullOrWhiteSpace($frame)) {
+                Write-Host ("  at " + $frame.Trim()) -ForegroundColor DarkGray
+            }
+        }
+    }
+}
+
 function Import-DispatchTable {
     <#
     .SYNOPSIS
@@ -205,5 +238,6 @@ Export-ModuleMember -Function @(
     'New-DispatchParams',
     'New-SpecCliArgs',
     'Import-DispatchTable',
-    'Get-DispatchEntry'
+    'Get-DispatchEntry',
+    'Write-DispatchFailure'
 )

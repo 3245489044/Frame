@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using Card.Contract.Plan;
 using Share.SurfaceVolume;
 using Share.SurfaceVolume.Eval;
 
@@ -34,7 +35,13 @@ public static class UiPipelineModeFactory
             ProduceVolumes = pipeline.ProduceVolumes,
             WriteSideband = pipeline.WriteSideband,
             ComposedPresent = true,
-            ScreenEvalTier = SurfaceEvalDepthTier.Composite,
+            // 求值档只读计划（声明 × 宿主能力已在 Card 取小）：本类不再自判字面量。
+            ScreenEvalTier = pipeline.EvalTier switch
+            {
+                UiEvalTier.Composite => SurfaceEvalDepthTier.Composite,
+                UiEvalTier.BakedFaces => SurfaceEvalDepthTier.BakedFaces,
+                _ => SurfaceEvalDepthTier.PageField,
+            },
         };
     }
 }

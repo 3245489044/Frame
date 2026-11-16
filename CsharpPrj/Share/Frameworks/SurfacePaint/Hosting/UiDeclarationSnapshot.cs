@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Card.Contract.Plan;
 using Card.Contract.Ports;
 
 namespace Share.SurfacePaint.Hosting;
@@ -293,6 +294,7 @@ public static class UiRenderPlanFactory
         var declaredPageFieldSource = snapshot.PipelineValue("pageFieldSource", "matrix-base");
         var presentModel = ResolvePresentModel(declaredPresentModel, host);
         var backdrop = ResolveBackdrop(declaredPageFieldSource, host);
+        var evalTier = ResolveEvalTier(snapshot.PipelineValue("evalTierMax", EvalTierComposite), host);
 
         var pipeline = new UiPipelinePlan(
             declaredPresentModel,
@@ -302,6 +304,7 @@ public static class UiRenderPlanFactory
             ParseBool(snapshot, "paintFreeRequired", true),
             presentModel,
             backdrop,
+            evalTier,
             ParseAlpha(snapshot, "alpha.composed"),
             ParseAlpha(snapshot, "alpha.legacy"),
             ParseAlpha(snapshot, "alpha.property"));
@@ -366,6 +369,25 @@ public static class UiRenderPlanFactory
         if (host.BackdropEmulated) return UiBackdropSource.PageField;
         return UiBackdropSource.Uniform;
     }
+
+    /// <summary>声明缺 <c>evalTierMax</c> 时的过渡值（Frame 链在 P0.1 合并前仍产旧 schema；R3 批删除本常量）。</summary>
+    private const string EvalTierComposite = "composite";
+
+    /// <summary>
+    /// 整屏求值档唯一裁决（声明上限 × 宿主能力取小）；与 Card 侧同一条 <see cref="UiEvalTierPolicy"/>。
+    /// </summary>
+    /// <param name="declared">声明词（pagefield / baked-faces / composite）。</param>
+    /// <param name="host">宿主事实。</param>
+    public static UiEvalTier ResolveEvalTier(string declared, HostEvidence host)
+        => UiEvalTierPolicy.Min(ParseEvalTier(declared), host.EvalTierCapability);
+
+    private static UiEvalTier ParseEvalTier(string declared)
+        => declared.Trim().ToLowerInvariant() switch
+        {
+            "composite" => UiEvalTier.Composite,
+            "baked-faces" => UiEvalTier.BakedFaces,
+            _ => UiEvalTier.PageField,
+        };
 
     private static bool ParseBool(UiDeclarationSnapshot snapshot, string key, bool fallback)
     {

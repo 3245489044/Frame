@@ -11,6 +11,7 @@ using Card.Visual;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Execution;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.UiPorts;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Planning;
 
@@ -33,6 +34,7 @@ internal static class CardUiPlanHost
     private static string? _unavailableReason;
     private static DateTime _artifactStamp;
     private static long _artifactLength = -1;
+    private static HostEvidence _host = HostEvidence.Conservative;
     private static bool _reported;
 
     /// <summary>本进程唯一的 UI 计划（未装载声明 ⇒ null）。</summary>
@@ -84,10 +86,12 @@ internal static class CardUiPlanHost
 
         var stamp = File.GetLastWriteTimeUtc(path);
         var length = new FileInfo(path).Length;
+        // 宿主事实进缓存键：端口装配前后能力不同（未注入合成器 ⇒ 只能 Legacy），必须重裁一次。
+        var host = WinFormsPresentEvidencePort.Instance.Read();
         lock (Gate)
         {
             if (_root is not null && string.Equals(_artifactPath, path, StringComparison.OrdinalIgnoreCase)
-                && _artifactStamp == stamp && _artifactLength == length)
+                && _artifactStamp == stamp && _artifactLength == length && _host == host)
             {
                 return _root;
             }
@@ -102,10 +106,11 @@ internal static class CardUiPlanHost
                     return null;
                 }
 
-                _root = UiCompositionRoot.Create(asset.Declaration, HostEvidence.Conservative);
+                _root = UiCompositionRoot.Create(asset.Declaration, host);
                 _artifactPath = path;
                 _artifactStamp = stamp;
                 _artifactLength = length;
+                _host = host;
                 _unavailableReason = null;
                 _reported = false;
                 return _root;

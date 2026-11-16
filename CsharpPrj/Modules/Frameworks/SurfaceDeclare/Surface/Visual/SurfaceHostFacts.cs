@@ -131,10 +131,6 @@ public static class SurfaceHostFacts
         }
     }
 
-    /// <summary>登记合成能力（兼容槽；装配期一次）。</summary>
-    public static void DeclareComposition(SurfaceCompositionCapability? composition)
-        => DeclareComposition(DefaultCarrier, DefaultView, composition);
-
     /// <summary>登记指定载体/视图的合成能力（装配期一次）。</summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
@@ -146,10 +142,6 @@ public static class SurfaceHostFacts
             WritableSlotOf(carrier, view).Composition = composition ?? SurfaceCompositionCapability.Unavailable;
         }
     }
-
-    /// <summary>登记背景源（兼容槽；可为空 ⇒ 显式不可用）。</summary>
-    public static void DeclareBackdrop(SurfaceTextureFrame? backdrop)
-        => DeclareBackdrop(DefaultCarrier, DefaultView, backdrop);
 
     /// <summary>登记指定载体/视图的背景源（可为空 ⇒ 显式不可用）。</summary>
     /// <param name="carrier">载体 id。</param>
@@ -163,10 +155,6 @@ public static class SurfaceHostFacts
         }
     }
 
-    /// <summary>登记背景源（旧类型过渡重载；兼容槽）。</summary>
-    public static void DeclareBackdrop(SurfaceBackdropFrame? backdrop)
-        => DeclareBackdrop(backdrop is null ? null : (SurfaceTextureFrame?)backdrop.ToTextureFrame());
-
     /// <summary>登记背景源（旧类型过渡重载；指定载体/视图）。</summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
@@ -174,12 +162,7 @@ public static class SurfaceHostFacts
     public static void DeclareBackdrop(string? carrier, string? view, SurfaceBackdropFrame? backdrop)
         => DeclareBackdrop(carrier, view, backdrop is null ? null : (SurfaceTextureFrame?)backdrop.ToTextureFrame());
 
-    /// <summary>登记帧预算（兼容槽）。</summary>
-    public static void DeclareBudget(SurfaceFrameBudget? budget)
-        => DeclareBudget(DefaultCarrier, DefaultView, budget);
-
-    /// <summary>
-    /// 登记指定载体/视图的帧预算（**唯一声明口**）。
+    /// <summary>登记指定载体/视图的帧预算（**唯一声明口**）。</summary>
     /// <para><paramref name="budget"/> 为 <c>null</c> ⇒ 本槽**没有预算声明**：槽仍保留一个进程内缺省值供
     /// 非选层消费方读取，但该值被标记为「推算」，<see cref="Glass(string?, string?)"/> 不会把它当判据键传给
     /// <see cref="SurfaceGlassSpec.Describe"/>（否则日志 reason 链会把缺省值渲染成「有人声明了 Balanced/T2」）。</para>
@@ -197,11 +180,6 @@ public static class SurfaceHostFacts
         }
     }
 
-    /// <summary>登记声明上限（兼容槽；null = 未声明）。</summary>
-    /// <param name="declared">声明上限 + 来源。</param>
-    public static void DeclareTier(SurfaceDeclaredTier? declared)
-        => DeclareTier(DefaultCarrier, DefaultView, declared);
-
     /// <summary>
     /// 登记指定载体/视图的声明上限（装配期一次）。
     /// <para>**唯一写面**：值必须由 <see cref="SurfaceDeclaredTier"/> 的声明分支产生，本方法不推档、不兜底。
@@ -218,10 +196,6 @@ public static class SurfaceHostFacts
         }
     }
 
-    /// <summary>登记玻璃形态声明表（兼容槽；null ⇒ 空表，选层显式判「未声明」）。</summary>
-    public static void DeclareGlassLook(SurfaceGlassLookTable? look)
-        => DeclareGlassLook(DefaultCarrier, DefaultView, look);
-
     /// <summary>登记指定载体/视图的玻璃形态声明表。</summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
@@ -233,10 +207,6 @@ public static class SurfaceHostFacts
             WritableSlotOf(carrier, view).Look = look ?? SurfaceGlassLookTable.Empty;
         }
     }
-
-    /// <summary>登记能力契约结论（兼容槽；装配期一次）。</summary>
-    public static void DeclareContract(SurfaceCapabilityContract? contract)
-        => DeclareContract(DefaultCarrier, DefaultView, contract);
 
     /// <summary>
     /// 登记指定载体/视图的契约准入结论（装配期一次）。

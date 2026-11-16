@@ -126,7 +126,7 @@ public static class SkinAppearanceInstaller
             engineQuality = quality.EngineQuality;
 
         // G-1 宿主合成真值登记（唯一装配入口）：能力/预算/声明上限；背景由载体快照在绘制期补登。
-        SurfaceHostFacts.DeclareComposition(new SurfaceCompositionCapability(
+        SurfaceHostFacts.DeclareComposition(carrierId, SurfaceHostFacts.DefaultView, new SurfaceCompositionCapability(
             SurfaceCompositionMode.EngineComposition,
             SurfaceAlphaMode.Premultiplied,
             SupportsOwnerDraw: true,
@@ -135,12 +135,12 @@ public static class SkinAppearanceInstaller
             "winforms-owner-draw"));
         // 预算 = 生效质量档的唯一映射（minimal/balanced/full ⇒ T0/T2/T4）。
         var budget = SurfaceFrameBudget.FromQuality(SurfaceFrameBudget.ParseQuality(engineQuality));
-        SurfaceHostFacts.DeclareBudget(budget);
+        SurfaceHostFacts.DeclareBudget(carrierId, SurfaceHostFacts.DefaultView, budget);
         // 声明上限：唯一推导入口（用户显式档优先，否则形态声明表最高档；两者皆无 ⇒ 未声明）。
         // 预算可达上限**不是声明**：它只作 Clamp 的 budget.quality 键参与 min，不得冒充 declared.tier。
-        SurfaceHostFacts.DeclareTier(SurfaceDeclaredTier.ForCarrier(quality.Tier, bundle.GlassLook));
+        SurfaceHostFacts.DeclareTier(carrierId, SurfaceHostFacts.DefaultView, SurfaceDeclaredTier.ForCarrier(quality.Tier, bundle.GlassLook));
         // 玻璃形态：声明表唯一值源（tier 参数/染色），选层不再按 tier 硬编码。
-        SurfaceHostFacts.DeclareGlassLook(bundle.GlassLook);
+        SurfaceHostFacts.DeclareGlassLook(carrierId, SurfaceHostFacts.DefaultView, bundle.GlassLook);
         SurfaceEngineFramePump.Enabled = engineEnabled;
         // 覆盖项被清空 ⇒ 回到声明默认（原先只在非空时赋值，清空设置后旧档位残留）。
         SurfaceEngineFramePump.Quality = string.IsNullOrWhiteSpace(engineQuality) ? "balanced" : engineQuality!;
@@ -158,7 +158,7 @@ public static class SkinAppearanceInstaller
                 program, context, carrierId, profile, target.PropertyChannelId));
         // 契约准入进宿主事实：让 WinForms 的选层带上「本载体 backdrop 是 supported / emulated / unsupported」，
         // 不再默认 Unknown（那会让 Unsupported 也照出玻璃，与契约结论相反）。
-        SurfaceHostFacts.DeclareContract(contract);
+        SurfaceHostFacts.DeclareContract(carrierId, SurfaceHostFacts.DefaultView, contract);
         // D1（方案 11 §5）：声明期缺陷（A 类）在装配期 fail-fast —— 不再「记日志后继续出兜底像素」。
         // 分级单源 = SurfaceCapabilityContract.IsDeclarationFault；本处只汇总「契约违例 ∪ 计划降级」，不持第二份码表。
         var declarationFaults = new List<SurfaceIssue>(contract.DeclarationFaults);

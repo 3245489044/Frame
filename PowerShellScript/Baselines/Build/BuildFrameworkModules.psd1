@@ -15,6 +15,7 @@
             'M5 Distribution' = @('Distribution/**')
             'M6 Bake'         = @('Bake/**')
             'M7 DataRoot'     = @('DataRoot/**')
+            'M8 Plan'         = @('Plan/**')
             'X1 Gates'        = @('Gates/**')
             'X3 Docs'         = @('README.md')
         }

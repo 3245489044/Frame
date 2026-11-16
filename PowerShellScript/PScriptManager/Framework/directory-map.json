@@ -21,6 +21,8 @@
     "AgentConfig": "Projects/Plug/Agent/Config",
     "AgentDoc": "Projects/Plug/Agent/doc",
     "Projects": "Projects",
+    "Build": "Build",
+    "BuildOutput": "BuildOutput",
     "FileDriven": "Projects/FileDriven",
     "BuildFramework": "Projects/BuildFramework",
     "BuildFrameworkFoundation": "Projects/BuildFramework/Foundation",

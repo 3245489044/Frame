@@ -371,7 +371,11 @@ if ($decision -eq 'Refuse') {
         if ($null -eq $s) { continue }
         Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
     }
-    Write-LaunchConsole '  处置（二选一）：① UI启动.bat --fast（显式重建本仓产物） ② 收敛/暂存工作树改动后再启动' 'Yellow'
+    $fastHint = if ($narrowTargets.Count -gt 0) {
+        'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f $narrowTargets.Count, ($narrowTargets -join ',')
+    }
+    else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }
+    Write-LaunchConsole ('  处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'Yellow'
     Write-LaunchConsole '  说明：按策略不自动编译脏工作区，但也不允许用旧代产物启动（会以 TypeLoadException 在运行期炸）。' 'DarkGray'
     Exit-Launch -Code 7
 }
@@ -410,7 +414,8 @@ if ($decision -eq 'Build') {
     }
 
     $buildEntry = Join-Path $repoRoot ([string]$contract['Build']['Entry'])
-    Write-LaunchConsole ("  构建中（{0} / mode={1}）..." -f [System.IO.Path]::GetFileName($buildEntry), [string]$contract['Build']['Mode']) 'Cyan'
+    $buildScopeText = if ($narrowTargets.Count -gt 0) { 'targets=' + ($narrowTargets -join ',') } else { 'profile=launch（全量）' }
+    Write-LaunchConsole ("  构建中（{0} / mode={1} / {2}）..." -f [System.IO.Path]::GetFileName($buildEntry), [string]$contract['Build']['Mode'], $buildScopeText) 'Cyan'
 
     # 两阶段账本①：构建前登记意图（buildId 经 WF_BUILD_ID 贯通到烘焙自述，INV-P4）
     & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -BeginIntent | Out-Null
@@ -428,10 +433,12 @@ if ($decision -eq 'Build') {
     }
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    & $buildEntry -Configuration $options.Configuration -Mode ([string]$contract['Build']['Mode'])
+    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode'] }
+    if ($narrowTargets.Count -gt 0) { $buildArgs['TargetIds'] = $narrowTargets }
+    & $buildEntry @buildArgs
     $buildRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
     $sw.Stop()
-    Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds)
+    Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
 
     if ($buildRc -eq 3) {
         Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定），本次未生效。' 'Red'

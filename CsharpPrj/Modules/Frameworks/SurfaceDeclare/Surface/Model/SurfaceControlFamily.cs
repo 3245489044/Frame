@@ -6,7 +6,7 @@ using Modules.CapabilityResolution;
 
 namespace Share.Conversation.Rendering.Surface;
 
-// 控件族策略 / 背板归属的唯一身份已迁入 Ui.Vocabulary（UiControlStrategy / UiBackdropMode）；
+// 控件族策略的唯一身份已迁入 Ui.Vocabulary（UiControlStrategy）；
 // 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>边缘归属。</summary>
@@ -35,7 +35,6 @@ public sealed record SurfaceControlFamilySpec(
     SurfaceStrategy Strategy,
     string MaterialSlot,
     bool OwnsBackColor,
-    SurfaceBackdropMode BackdropMode,
     SurfaceEdgeMode EdgeMode,
     SurfaceProbeMode ProbeMode,
     SurfaceChromePolicy ChromePolicy,
@@ -106,7 +105,7 @@ public static class SurfaceControlFamilyRegistry
         {
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.OwnerDrawContainer, SurfaceSlotNames.PanelSurface, true,
-                SurfaceBackdropMode.Host, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
         }
@@ -118,7 +117,7 @@ public static class SurfaceControlFamilyRegistry
         {
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.PanelSurface, true,
-                SurfaceBackdropMode.None, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
         }
@@ -127,7 +126,7 @@ public static class SurfaceControlFamilyRegistry
         {
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.ControlFace, true,
-                SurfaceBackdropMode.None, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.NeutralHint, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
         }
@@ -138,7 +137,7 @@ public static class SurfaceControlFamilyRegistry
             // 真玻璃叶子：像素面 = 帧计划的 card face（背景图由宿主贴到控件，原生文字仍由控件绘制）。
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.CustomPaint, SurfaceSlotNames.ControlSurface, true,
-                SurfaceBackdropMode.Host, SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.AccentTint, SurfaceContentKind.Glyph, SurfaceFallbackStep.L2SolidFace);
         }
@@ -151,7 +150,7 @@ public static class SurfaceControlFamilyRegistry
                 // 边缘由 SurfaceFrameHost 补：host_surface 各档都映射 flat（无 stroke），
                 // 若仍声明 Material，宿主改平后会连 1px 玻璃边一起丢掉（borderToPanel 归零）。
                 key, SurfaceStrategy.OwnerDrawContainer, SurfaceSlotNames.HostSurface, true,
-                SurfaceBackdropMode.Parent, SurfaceEdgeMode.FrameHost, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.FrameHost, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.Ignore, SurfaceContentKind.None, SurfaceFallbackStep.L2SolidFace);
         }
@@ -164,7 +163,7 @@ public static class SurfaceControlFamilyRegistry
         {
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.Unsupported, SurfaceSlotNames.RowSurface, false,
-                SurfaceBackdropMode.None, SurfaceEdgeMode.Native, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.Native, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Unsupported, SurfaceFallbackPolicy.NonGlass,
                 SurfaceStyleRole.DirectColor, SurfaceContentKind.None, SurfaceFallbackStep.L5Unsupported);
         }
@@ -174,7 +173,7 @@ public static class SurfaceControlFamilyRegistry
         {
             ByType[key] = new SurfaceControlFamilySpec(
                 key, SurfaceStrategy.Unsupported, SurfaceSlotNames.RowSurface, false,
-                SurfaceBackdropMode.None, SurfaceEdgeMode.Native, SurfaceProbeMode.PerControl,
+                SurfaceEdgeMode.Native, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.NonGlass,
                 SurfaceStyleRole.DirectColor, SurfaceContentKind.None, SurfaceFallbackStep.L5Unsupported);
         }

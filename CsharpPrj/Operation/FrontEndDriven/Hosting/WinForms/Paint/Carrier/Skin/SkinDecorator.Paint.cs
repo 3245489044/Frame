@@ -369,7 +369,8 @@ public static partial class SkinDecorator
         // 采样内容是**页背景 + 非玻璃控件的内容层**（文字/色块）；玻璃卡自身由 IsGlassSurface 排除。
         // 旧实现只采「不含子控件的纯窗口背景」，而页面是平坦渐变 ⇒ blur/refract/dispersion 全部落空（05 §0 R1）。
         var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
-        SurfaceHostFacts.DeclareBackdrop(backdrop);
+        SurfaceHostFacts.DeclareBackdrop(
+            SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);
 
         return SurfaceCaptureAttempt.Of(new SurfaceFrameInput(
             SurfaceAmbient.IdOf(form),

@@ -1425,6 +1425,39 @@
         Expect = 0
         Note   = '模块归属/依赖方向/单一实现/体量守卫（C1–C8）：文件归属唯一 · .psm1 落点 · M5 禁反向依赖 Entry · M4 禁依赖 M5 · Entry 禁 dotnet publish · 同名函数恰一处 · 正/负对照'
     }
+
+    BuildPlanSchema = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '构建计划声明结构事实：必填键 / 枚举闭合 / 工程存在且为 .csproj / 禁 .sln / id 唯一 / 正负对照跑同一编译器'
+    }
+
+    BuildPlanClosure = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '计划工程闭包：上游 ProjectReference 递归 + 公开面直接消费者（深度 1）+ 拓扑序 + 非空/上限 + 上限判据自证（单一实现 = BuildPlanCompiler）'
+    }
+
+    BuildPlanSingleActive = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '单活动计划：Build\ 顶层恰 1 份 build.entry.ushar；归档目录只允许 state=closed 的历史计划'
+    }
+
+    BuildPlanScope = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '冻结后作用域判据：实际改动集（主仓+子模块）⊆ 计划工程目录 ∪ 计划自身产物；未冻结显式跳过（不算通过）'
+    }
+
     BakeRefsCoverage = @{
         Domain = 'Build'
         Args   = @{ Check = $true; NegativeControl = $true }
@@ -3509,6 +3542,14 @@
         Form   = 'SingleSource'
         Tier   = 'fast'
         Note   = 'UI 决策单源（06 P0.3）：宿主侧政策符号（GlassOf/ChannelOf/TryGetOpaqueFill/TransparencyPolicy/PageBackground）与 switch(control) 只降不升；计划产出/消费点计数可见'
+    }
+    UiVocabularySingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '表面词表单源：每组语义 enum 定义点=1 / 旧枚举名定义=0 / 互转 switch=0 / SurfaceHostFacts 无键写重载=0'
     }
 }
 

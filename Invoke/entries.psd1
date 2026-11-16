@@ -173,6 +173,38 @@
             Map = @{ Configuration = 'Configuration'; Mode = 'Mode'; Assert = 'Assert' }
         }
 
+        # ---------- 构建计划（声明式构建面；唯一执行体 = Plan\Invoke-BuildPlan.ps1）----------
+        'plan-validate' = @{
+            Kind = 'Ps'
+            Target = '..\..\Projects\BuildFramework\Plan\Invoke-BuildPlan.ps1'
+            Map = @{ Plan = 'Plan'; Configuration = 'Configuration'; Json = 'Json' }
+            Fixed = @{ Action = 'validate' }
+        }
+        'plan-freeze' = @{
+            Kind = 'Ps'
+            Target = '..\..\Projects\BuildFramework\Plan\Invoke-BuildPlan.ps1'
+            Map = @{ Plan = 'Plan'; Configuration = 'Configuration'; Json = 'Json' }
+            Fixed = @{ Action = 'freeze' }
+        }
+        'plan-run' = @{
+            Kind = 'Ps'
+            Target = '..\..\Projects\BuildFramework\Plan\Invoke-BuildPlan.ps1'
+            Map = @{ Plan = 'Plan'; Configuration = 'Configuration'; Json = 'Json' }
+            Fixed = @{ Action = 'run' }
+        }
+        'plan-status' = @{
+            Kind = 'Ps'
+            Target = '..\..\Projects\BuildFramework\Plan\Invoke-BuildPlan.ps1'
+            Map = @{ Plan = 'Plan'; Json = 'Json' }
+            Fixed = @{ Action = 'status' }
+        }
+        'plan-close' = @{
+            Kind = 'Ps'
+            Target = '..\..\Projects\BuildFramework\Plan\Invoke-BuildPlan.ps1'
+            Map = @{ Plan = 'Plan'; Configuration = 'Configuration'; Json = 'Json' }
+            Fixed = @{ Action = 'close' }
+        }
+
         # ---------- SpecSourceGen.Cli（生成 / 链 / 引用 / 清点）----------
         'invoke-specgen' = @{
             Kind = 'SpecCli'

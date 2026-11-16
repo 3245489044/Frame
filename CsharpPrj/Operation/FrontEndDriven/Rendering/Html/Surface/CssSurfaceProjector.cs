@@ -139,6 +139,9 @@ public static class CssSurfaceProjector
         var emittedSlots = new HashSet<string>(StringComparer.Ordinal);
         var spectral = new List<string>();
 
+        // 兑现路径对账（R5）：CSS 路径只保留本路径**真能兑现**的光学项（唯一入口 ForDelivery；未装配兑现表 ⇒ 原样返回）。
+        glass = glass?.ForDelivery(Ui.Vocabulary.UiGlassCompute.Css);
+
         // 仅指针态（HasValue=false）不得发布环境光变量（不伪装环境光）；材质内的指针成员分支照常投影。
         if (light is { HasValue: true } lightState) builder.Rule(":root", LightVariables(lightState));
 

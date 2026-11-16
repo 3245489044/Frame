@@ -4,7 +4,6 @@
 global using Ui.Vocabulary;
 global using SurfaceChannelKind = Ui.Vocabulary.UiPipelineChannel;
 global using SurfaceStrategy = Ui.Vocabulary.UiControlStrategy;
-global using SurfaceBackdropMode = Ui.Vocabulary.UiBackdropMode;
 global using SurfaceAlphaHandling = Ui.Vocabulary.UiAlphaHandling;
 global using SurfaceBackdropAdmission = Ui.Vocabulary.UiCapabilityLevel;
 global using GlassTier = Ui.Vocabulary.UiGlassTier;

@@ -133,19 +133,20 @@ public enum UiBackdropKind
 }
 
 /// <summary>
-/// 控件族的背板归属（**唯一身份**）：原 <c>SurfaceBackdropMode</c> 迁入。
-/// <para>与 <see cref="UiBackdropKind"/> 语义不同（谁提供 vs 提供什么），合并需逐族映射，属待办项，禁止在此臆造映射。</para>
+/// 表面域原因码的**唯一格式化出口**（Code + 可选 Cause）。
+/// <para>为什么必须单源：原因码被日志、健康行、测试断言同时读取；各处手写 <c>+ ":" +</c> 会让
+/// 「同一失败两种文本」重新出现（<c>alpha-opaque-only</c> vs <c>alpha-opaque-only:outlet=…</c>）。</para>
 /// </summary>
-public enum UiBackdropMode
+public static class UiReason
 {
-    /// <summary>宿主提供。</summary>
-    Host = 0,
+    /// <summary>Code 与 Cause 的分隔符（唯一）。</summary>
+    public const char Separator = ':';
 
-    /// <summary>父级提供。</summary>
-    Parent = 1,
-
-    /// <summary>无背板。</summary>
-    None = 2,
+    /// <summary>拼装原因码：<paramref name="cause"/> 为空 ⇒ 只返回 Code（不产出悬空分隔符）。</summary>
+    /// <param name="code">受控码（不含分隔符）。</param>
+    /// <param name="cause">可选的细化因子（如 <c>outlet=bitmap-face</c>）。</param>
+    public static string Format(string code, string? cause = null)
+        => string.IsNullOrEmpty(cause) ? code : code + Separator + cause;
 }
 
 /// <summary>兑现判据（**唯一实现**）：<see cref="UiCapabilityLevel.Emulated"/> 计入；<see cref="UiCapabilityLevel.Unknown"/> 不据此否决。</summary>

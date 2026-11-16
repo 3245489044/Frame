@@ -93,132 +93,8 @@ function New-GuidString {
 }
 
 # ============================================
-#  解析 .sln 文件
+#  .sln 文本解析唯一实现 = StringTools.ConvertFrom-SlnFile（本脚本不再自带解析器）
 # ============================================
-
-function Parse-SolutionFile {
-    param([string]$Path)
-
-    # 从脚本作用域获取 GUID 常量
-    $folderTypeGuid = $script:solutionFolderTypeGuid
-
-    $result = @{
-        Projects = @()          # [PSCustomObject]@{Name; Path; Guid; TypeGuid}
-        Folders = @{}           # @{ Guid = @{Name; Path} }
-        NestedProjects = @{}    # @{ ChildGuid = ParentGuid }
-        ConfigLines = @()       # Global 节中的配置行（保留原样）
-        HeaderLines = @()       # 文件头行（Global 之前的所有行，包括项目定义）
-        HasNestedProjects = $false
-    }
-
-    if (-not (Test-Path $Path)) {
-        return $result
-    }
-
-    $lines = Get-Content $Path
-    $inGlobal = $false
-    $inNestedProjects = $false
-    $globalLines = @()
-    $headerLines = @()
-
-    # 使用 .NET 正则引擎
-    $projectRegex = [regex]'^Project\("(?<TypeGuid>[^"]+)"\)\s*=\s*"(?<Name>[^"]+)",\s*"(?<Path>[^"]+)",\s*"(?<Guid>[^"]+)"'
-    $nestedRegex = [regex]'^\s+\{(?<Child>[^}]+)\}\s*=\s*\{(?<Parent>[^}]+)\}'
-    $globalSectionRegex = [regex]'^\s*GlobalSection\((?<Section>[^)]+)\)'
-    $endGlobalSectionRegex = [regex]'^\s*EndGlobalSection'
-
-    foreach ($line in $lines) {
-        if (-not $inGlobal) {
-            # 还没到 Global 节：收集所有行到 HeaderLines
-            if ($line -match "^Global$") {
-                $inGlobal = $true
-                # Global 行本身也加入 HeaderLines（用于重建文件头）
-                $headerLines += $line
-            } else {
-                $headerLines += $line
-
-                # 同时解析项目条目（项目定义在 Global 之前）
-                $projMatch = $projectRegex.Match($line)
-                if ($projMatch.Success) {
-                    # TypeGuid 和 Guid 已经包含花括号（来自 .sln 文件格式）
-                    $typeGuid = $projMatch.Groups['TypeGuid'].Value
-                    $projGuid = $projMatch.Groups['Guid'].Value
-                    $projName = $projMatch.Groups['Name'].Value
-                    $projPath = $projMatch.Groups['Path'].Value
-
-                    if ($typeGuid -eq $folderTypeGuid) {
-                        # 虚拟文件夹
-                        $result.Folders[$projGuid] = @{
-                            Name = $projName
-                            Path = $projPath
-                        }
-                    } else {
-                        # 实际项目
-                        $result.Projects += [PSCustomObject]@{
-                            Name     = $projName
-                            Path     = $projPath
-                            Guid     = $projGuid
-                            TypeGuid = $typeGuid
-                        }
-                    }
-                }
-            }
-        } else {
-            # 在 Global 节中
-            if ($line -match "^EndGlobal$") {
-                $inGlobal = $false
-                continue
-            }
-
-            $sectionMatch = $globalSectionRegex.Match($line)
-            if ($sectionMatch.Success) {
-                $sectionName = $sectionMatch.Groups['Section'].Value
-                if ($sectionName -eq 'NestedProjects') {
-                    $inNestedProjects = $true
-                    $result.HasNestedProjects = $true
-                } else {
-                    $globalLines += $line
-                }
-                continue
-            }
-
-            if ($inNestedProjects) {
-                if ($endGlobalSectionRegex.Match($line).Success) {
-                    $inNestedProjects = $false
-                    continue
-                }
-                # 解析嵌套关系: {ChildGuid} = {ParentGuid}
-                $nestedMatch = $nestedRegex.Match($line)
-                if ($nestedMatch.Success) {
-                    $childGuid = "{" + $nestedMatch.Groups['Child'].Value + "}"
-                    $parentGuid = "{" + $nestedMatch.Groups['Parent'].Value + "}"
-                    $result.NestedProjects[$childGuid] = $parentGuid
-                }
-                continue
-            }
-
-            # 收集所有非 NestedProjects 的 Global 行（保留原样）
-            $globalLines += $line
-        }
-    }
-
-    # 只保留文件头（Global 之前的非项目行）
-    $cleanHeaderLines = @()
-    $headerProjectRegex = [regex]'^Project\('
-    foreach ($line in $headerLines) {
-        if ($line -match "^Global$") {
-            $cleanHeaderLines += $line
-            break
-        }
-        if (-not $headerProjectRegex.Match($line).Success -and $line -notmatch "^EndProject$") {
-            $cleanHeaderLines += $line
-        }
-    }
-
-    $result.HeaderLines = $cleanHeaderLines
-    $result.ConfigLines = $globalLines
-    return $result
-}
 
 # ============================================
 #  从 .sln 的 SolutionConfigurationPlatforms 段提取配置名
@@ -533,7 +409,18 @@ Write-Host ""
 # ============================================
 Write-Header "步骤 1/4：解析现有 .sln 文件"
 
-$slnData = Parse-SolutionFile -Path $SolutionPath
+$stringToolsModule = Join-Path $PSScriptRoot '..\..\Modules\StringTools\StringTools.StructuredText.psm1'
+if (-not (Get-Command ConvertFrom-SlnFile -ErrorAction SilentlyContinue)) {
+    Import-Module $stringToolsModule -Force -DisableNameChecking
+}
+$slnData = ConvertFrom-SlnFile -Path $SolutionPath
+if ($null -eq $slnData) { Write-Error "无法解析解决方案：$SolutionPath"; exit 2 }
+# 重建用文件头：Global 之前、且不含 Project 定义行（项目行由重建逻辑自行追加）
+$slnHeaderLines = @()
+foreach ($line in @($slnData.HeaderLines)) {
+    if ($line -match '^Global$') { $slnHeaderLines += $line; break }
+    if ($line -notmatch '^Project\(' -and $line -notmatch '^EndProject$') { $slnHeaderLines += $line }
+}
 Write-Info "现有项目" "$($slnData.Projects.Count) 个"
 Write-Info "现有虚拟文件夹" "$($slnData.Folders.Count) 个"
 Write-Info "嵌套关系" "$($slnData.NestedProjects.Count) 条"
@@ -756,7 +643,7 @@ $newContent = Generate-SolutionContent `
     -DirTree $dirTree `
     -DirGuidMap $dirGuidMap `
     -ConfigLines $finalConfigLines `
-    -HeaderLines $slnData.HeaderLines
+    -HeaderLines $slnHeaderLines
 
 # 备份原文件
 $backupPath = $SolutionPath + ".bak"

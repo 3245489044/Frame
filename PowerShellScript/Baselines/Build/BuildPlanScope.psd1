@@ -7,6 +7,7 @@
     AlwaysAllowed = @{
         Value   = @(
             'Build\build.entry.ushar'
+            'Build\launch.entry.ushar'
             'BuildOutput\build-plan'
             'Build\plans\history'
         )

@@ -240,6 +240,14 @@ function Test-LaunchContract {
         if (@('dev', 'locked') -notcontains [string]$build['Mode']) {
             $v.Add(("K2 Build.Mode：须 ∈ {{dev,locked}}（实际 '{0}'）" -f [string]$build['Mode']))
         }
+        # 启动作用域必须经计划（kind=launch）：PlanId 非空且为受控 token（禁路径/空格）。
+        $planId = [string]$build['PlanId']
+        if ([string]::IsNullOrWhiteSpace($planId)) {
+            $v.Add('K2 Build.PlanId：缺省（启动作用域必须经 launch 计划声明）')
+        }
+        elseif ($planId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+            $v.Add(("K2 Build.PlanId：非法 token '{0}'" -f $planId))
+        }
     }
 
     foreach ($p in @($Contract['Preconditions'])) {

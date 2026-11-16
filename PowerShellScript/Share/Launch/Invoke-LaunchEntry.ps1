@@ -414,27 +414,14 @@ if ($decision -eq 'Build') {
     }
 
     $buildEntry = Join-Path $repoRoot ([string]$contract['Build']['Entry'])
-    $buildScopeText = if ($narrowTargets.Count -gt 0) { 'targets=' + ($narrowTargets -join ',') } else { 'profile=launch（全量）' }
+    $buildScopeText = if ($narrowTargets.Count -gt 0) { 'plan=launch / targets=' + ($narrowTargets -join ',') } else { 'plan=launch（profile 全量）' }
     Write-LaunchConsole ("  构建中（{0} / mode={1} / {2}）..." -f [System.IO.Path]::GetFileName($buildEntry), [string]$contract['Build']['Mode'], $buildScopeText) 'Cyan'
 
-    # 两阶段账本①：构建前登记意图（buildId 经 WF_BUILD_ID 贯通到烘焙自述，INV-P4）
-    & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -BeginIntent | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        $intentFile = Join-Path $repoRoot 'BuildOutput\.build-gate\intent.json'
-        if (Test-Path -LiteralPath $intentFile) {
-            try {
-                $intentDoc = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json
-                if (-not [string]::IsNullOrWhiteSpace([string]$intentDoc.buildId)) { $env:WF_BUILD_ID = [string]$intentDoc.buildId }
-            } catch { }
-        }
-    }
-    else {
-        Write-LaunchTrace 'WARN' '[S4] 构建意图登记失败（继续构建；回执将只能登记 adopted）'
-    }
-
+    # 两阶段账本由 Plan 执行层（Invoke-BuildPlan run）唯一承担：本入口只判定与派发（E-06 / D-04）
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode'] }
-    if ($narrowTargets.Count -gt 0) { $buildArgs['TargetIds'] = $narrowTargets }
+    # 作用域入口 = launch 计划（kind=launch）：本入口只声明窄集，构建/账本/生效断言由 Plan 执行层承担。
+    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true }
+    if ($narrowTargets.Count -gt 0) { $buildArgs['LaunchTargets'] = $narrowTargets }
     & $buildEntry @buildArgs
     $buildRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
     $sw.Stop()
@@ -449,13 +436,7 @@ if ($decision -eq 'Build') {
         Exit-Launch -Code 4
     }
 
-    # 两阶段账本②：构建成功后写回执（buildId 必须引用既有意图）
-    & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -CompleteReceipt | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        Write-LaunchTrace 'WARN' '[S4] 回执写入失败（下次启动会判 build-interrupted 并重新构建）'
-        Write-LaunchConsole '  警告：构建回执未记录 ⇒ 下次启动会重新判定为需要构建' 'Yellow'
-    }
-    [Environment]::SetEnvironmentVariable('WF_BUILD_ID', $null)
+    # 回执同由 Plan 执行层写入；本入口不再重复登记（禁双写）
 }
 else {
     Write-LaunchTrace 'STEP' '[S4] 构建：skip（判定=新鲜）'

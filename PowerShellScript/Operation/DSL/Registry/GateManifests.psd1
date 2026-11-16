@@ -1455,7 +1455,7 @@
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '单活动计划：Build\ 顶层恰 1 份 build.entry.ushar；归档目录只允许 state=closed 的历史计划'
+        Note   = '活动计划（kind 分槽）：Build\ 顶层各 kind 至多 1 份（build.entry.ushar / launch.entry.ushar）；归档目录只允许 state=closed 的历史计划'
     }
 
     BuildPlanScope = @{
@@ -1463,7 +1463,15 @@
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '冻结后作用域判据：实际改动集（主仓+子模块）⊆ 计划工程目录 ∪ 计划自身产物；未冻结显式跳过（不算通过）'
+        Note   = '冻结后作用域判据：实际改动集（主仓+子模块）⊆ 计划工程目录 ∪ 计划自身产物；kind=launch 显式跳过（构建票据不是改动声明）'
+    }
+
+    BuildScopeProjects = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '构建作用域展开：launch profile 每个 target 可展开为非空且存在的 .csproj 集（单一实现 = Share\Build\BuildScopeProjects.psm1）；伪造 id 负对照必红'
     }
 
     BakeRefsCoverage = @{

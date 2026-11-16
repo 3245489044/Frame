@@ -26,6 +26,8 @@
         Entry         = 'Projects\BuildFramework\Entry\Build-Effective.ps1'
         Mode          = 'dev'
         Configuration = 'Debug'
+        # 启动构建作用域 = launch 计划（kind=launch）；唯一执行体 = Plan\Invoke-BuildPlan.ps1。
+        PlanId        = 'launch'
     }
 
     Preconditions = @('assembly-closure')
@@ -50,6 +52,7 @@
         4 = 'build'
         5 = 'busy'
         6 = 'smoke'
+        7 = 'refuse'
     }
 
     # 框架开关白名单（白名单外的一律报错退出 2，禁静默透传）

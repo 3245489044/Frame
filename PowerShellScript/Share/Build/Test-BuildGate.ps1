@@ -209,15 +209,26 @@ function Get-RepoState {
     $changed = [System.Collections.Generic.List[string]]::new()
     $unresolved = [System.Collections.Generic.List[string]]::new()
 
-    # 已跟踪改动：git diff HEAD --raw（blob 哈希为内容判据，二进制无编码问题）
-    $raw = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('diff', 'HEAD', '--raw', '--no-abbrev', '--no-color') -AllowFail)
-    foreach ($line in $raw) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        if ($line -notmatch '^:\d+\s+\d+\s+(?<old>[0-9a-f]+)\s+(?<new>[0-9a-f]+)\s+(?<status>[A-Za-z?]+)\t(?<path>.+)$') { continue }
-        $p = $Matches['path']
+    # 已跟踪改动：git status（路径+状态）取改动面；内容判据统一用 git hash-object（工作树内容哈希）
+    #   不用 `git diff --raw` 的目标 oid：工作树侧 oid 恒为 0000…，路径不变时内容变化不可见。
+    $statusLines = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('-c', 'core.quotepath=false', 'status', '--porcelain=v1', '--untracked-files=no') -AllowFail)
+    if ($LASTEXITCODE -ne 0) { $unresolved.Add('status-unreadable') }
+    foreach ($line in $statusLines) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.Length -lt 4) { continue }
+        $status = $line.Substring(0, 2)
+        if ($status -eq '??') { continue }   # 未跟踪由 ls-files -o 统一处理
+        $p = $line.Substring(3)
         if ($p -match ' -> ') { $p = ($p -split ' -> ')[-1] }
         if (-not (Test-BuildRelevantPath -Path $p -MainRepo:$isMain)) { continue }
-        $entries.Add(('{0}|{1}|{2}' -f $p, $Matches['status'], $Matches['new']))
+        if ($status -match 'D') {
+            # 工作树删除：内容判据为固定哨兵（无需哈希不存在的文件）
+            $entries.Add(('{0}|{1}|deleted' -f $p, $status.Trim()))
+            $changed.Add($p)
+            continue
+        }
+        $fp = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('hash-object', '--', $p) -AllowFail)
+        if ($LASTEXITCODE -ne 0 -or $fp.Count -eq 0) { $unresolved.Add(('tracked-unhashable:{0}' -f $p)); continue }
+        $entries.Add(('{0}|{1}|{2}' -f $p, $status.Trim(), ([string]$fp[0]).Trim()))
         $changed.Add($p)
     }
 
@@ -236,7 +247,10 @@ function Get-RepoState {
         }
     }
 
-    $worktreeId = if ($unresolved.Count -gt 0) { '' } else { Get-Sha256Hex -Text ((@($entries) | Sort-Object) -join "`n") }
+    # 三态：unresolved ⇒ ''（判据不可得，禁与「干净」混同）；无条目 ⇒ 'clean'（固定哨兵，非空串哈希）
+    $worktreeId = if ($unresolved.Count -gt 0) { '' }
+                  elseif ($entries.Count -eq 0) { 'clean' }
+                  else { Get-Sha256Hex -Text ((@($entries) | Sort-Object) -join "`n") }
 
     return [pscustomobject]@{
         Path = $RelPath; Head = $head; WorktreeId = $worktreeId; Unborn = $false

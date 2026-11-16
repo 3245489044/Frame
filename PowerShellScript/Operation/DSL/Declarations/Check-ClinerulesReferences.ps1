@@ -365,10 +365,25 @@ function Get-PathReferenceViolations {
     return @($out | Sort-Object File, Line, Token -Unique)
 }
 
-# ---------- 检查8: 参数零消费（%=定义; 全文仅出现一次即死参数） ----------
+# ---------- 检查8: 参数零消费（%=定义; 规则库与源码均无引用即死参数） ----------
+#   判据面 = 规则库 md 引用 ∨ 仓库源码引用（参数的真实消费方常在 .cs/.ps1；仅扫 md 会把活参数误判为死参数）。
+function Test-ParamConsumedInSource {
+    param([string]$RepoRoot, [string]$Name)
+    if ([string]::IsNullOrWhiteSpace($RepoRoot) -or -not (Test-Path -LiteralPath $RepoRoot)) { return $false }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
+    $hits = @(& git -C $RepoRoot grep -l -w -- $Name 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $hits.Count -eq 0) { return $false }
+    $src = @($hits | Where-Object {
+            $_ -notmatch '^(\.clinerules|Docs)[\\/]' -and
+            $_ -match '\.(ps1|psm1|psd1|ps1xml|cs|csx|props|targets|json|bat|cmd|ts|js|razor|xaml)$'
+        })
+    return ($src.Count -gt 0)
+}
+
 function Get-OrphanParamViolations {
     param([string]$RulesRoot)
     $out = @()
+    $repoRoot = Split-Path -Parent $RulesRoot
     $axioms = Join-Path $RulesRoot 'axioms.md'
     if (-not (Test-Path $axioms)) { return @() }
     $texts = @{}
@@ -383,8 +398,8 @@ function Get-OrphanParamViolations {
         foreach ($k in $texts.Keys) {
             $count += ([regex]::Matches($texts[$k], ('\b' + [regex]::Escape($name) + '\b'))).Count
         }
-        if ($count -le 1) {
-            $out += [pscustomobject]@{ File=$axioms; Line=$i+1; Param=$name; Error='参数仅定义无消费方（死参数）' }
+        if ($count -le 1 -and -not (Test-ParamConsumedInSource -RepoRoot $repoRoot -Name $name)) {
+            $out += [pscustomobject]@{ File=$axioms; Line=$i+1; Param=$name; Error='参数仅定义无消费方（规则库与源码均无引用）' }
         }
     }
     return @($out)

@@ -62,6 +62,9 @@ function ConvertTo-TestLedgerEntry {
         DurationMs  = [int](Get-TestNodeValue -Node $Node -Name 'durationMs' -Default 0)
         CompletedAt = [string](Get-TestNodeValue -Node $Node -Name 'completedAt' -Default '')
         ReuseCount  = [int](Get-TestNodeValue -Node $Node -Name 'reuseCount' -Default 0)
+        Reused      = [bool](Get-TestNodeValue -Node $Node -Name 'reused' -Default $false)
+        Reason      = [string](Get-TestNodeValue -Node $Node -Name 'reason' -Default '')
+        RunId       = [string](Get-TestNodeValue -Node $Node -Name 'runId' -Default '')
     }
 }
 
@@ -153,6 +156,9 @@ function Write-TestResultLedger {
             durationMs  = [int]$e.DurationMs
             completedAt = [string]$e.CompletedAt
             reuseCount  = [int]$e.ReuseCount
+            reused      = [bool]$e.Reused
+            reason      = [string]$e.Reason
+            runId       = [string]$e.RunId
         }
     }
 
@@ -220,6 +226,9 @@ function Update-TestResultLedger {
             DurationMs  = [int](Get-TestNodeValue -Node $o -Name 'DurationMs' -Default 0)
             CompletedAt = [DateTime]::UtcNow.ToString('o')
             ReuseCount  = 0
+            Reused      = $false
+            Reason      = [string](Get-TestNodeValue -Node $o -Name 'Reason' -Default '')
+            RunId       = [string](Get-TestNodeValue -Node $o -Name 'RunId' -Default '')
         }
         $upserted.Add($unitId)
         if ($stored -ne 'pass') { $unreusable.Add($unitId) }
@@ -286,6 +295,51 @@ function Add-TestLedgerReuse {
     return $count
 }
 
+function Update-TestResultLedgerReuse {
+    <#
+    .SYNOPSIS
+        记录「跳过复用」（R3 可见化）：只改 reused/reason/runId 与 reuseCount，不改 outcome / 身份 / 计数。
+
+    .DESCRIPTION
+        跳过不等于通过：复用的结论来自账本既有条目，故**不得**改写 inputFp / passed / completedAt
+        （那会把「未执行」伪装成「本轮执行」）。reason 为空即拒绝（禁静默省略）。
+
+    .PARAMETER Entries
+        元素：@{ UnitId; Reason; RunId }
+
+    .OUTPUTS
+        pscustomobject { Updated; Missing }（账本无此身份 ⇒ Missing，禁静默当成功）
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Ledger,
+        [Parameter(Mandatory = $true)][object[]]$Entries
+    )
+
+    $updated = New-Object System.Collections.Generic.List[string]
+    $missing = New-Object System.Collections.Generic.List[string]
+    foreach ($e in @($Entries)) {
+        if ($null -eq $e) { continue }
+        $unitId = [string](Get-TestNodeValue -Node $e -Name 'UnitId' -Default '')
+        if ([string]::IsNullOrWhiteSpace($unitId)) { throw '[TestResultLedger] 复用记录缺 UnitId：账本键不可为空' }
+        $reason = [string](Get-TestNodeValue -Node $e -Name 'Reason' -Default '')
+        if ([string]::IsNullOrWhiteSpace($reason)) { throw ("[TestResultLedger] 复用记录缺 reason：{0}（跳过必须可见）" -f $unitId) }
+
+        if (-not $Ledger.entries.ContainsKey($unitId)) { $missing.Add($unitId); continue }
+        $entry = $Ledger.entries[$unitId]
+        $entry.Reused = $true
+        $entry.Reason = $reason
+        $entry.RunId = [string](Get-TestNodeValue -Node $e -Name 'RunId' -Default '')
+        $entry.ReuseCount = [int]$entry.ReuseCount + 1
+        $updated.Add($unitId)
+    }
+
+    return [pscustomobject]@{
+        Updated = @($updated.ToArray())
+        Missing = @($missing.ToArray())
+    }
+}
+
 function Remove-TestLedgerOrphans {
     <#
     .SYNOPSIS
@@ -340,6 +394,13 @@ function Test-TestResultLedgerSchema {
         if ([string]$e.Outcome -eq 'pass' -and [int]$e.Skipped -gt 0) {
             $v.Add(('{0}: pass 但 skipped={1}（未证伪用例不算绿）' -f $u, [int]$e.Skipped))
         }
+        # R3：跳过必须可见（reused=true ⇒ reason 非空）；复用只允许绿结论（非绿不得跳过）。
+        if ([bool]$e.Reused -and [string]::IsNullOrWhiteSpace([string]$e.Reason)) {
+            $v.Add(('{0}: reused 但 reason 为空（跳过必须可见）' -f $u))
+        }
+        if ([bool]$e.Reused -and [string]$e.Outcome -ne 'pass') {
+            $v.Add(('{0}: reused 但 outcome={1}（非绿结论不得复用）' -f $u, [string]$e.Outcome))
+        }
         if ([int]$e.Total -lt 0 -or [int]$e.Passed -lt 0 -or [int]$e.Failed -lt 0) {
             $v.Add(('{0}: 计数为负' -f $u))
         }
@@ -355,6 +416,7 @@ Export-ModuleMember -Function @(
     'Update-TestResultLedger',
     'Test-LedgerEntryReusable',
     'Add-TestLedgerReuse',
+    'Update-TestResultLedgerReuse',
     'Remove-TestLedgerOrphans',
     'Test-TestResultLedgerSchema'
 )

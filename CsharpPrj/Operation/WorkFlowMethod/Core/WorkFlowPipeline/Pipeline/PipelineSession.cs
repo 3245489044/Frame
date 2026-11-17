@@ -41,6 +41,11 @@ public class PipelineSession : IDisposable
         object? finalValue = null;
         var stageResults = new Dictionary<string, object?>();
 
+        // 观测是可选面：无 observer 时下述 notify 全部短路，行为与引入前逐字一致。
+        var observer = context.Items.TryGetValue(PipelineContextKeys.Observer, out var observerRaw)
+            ? observerRaw as IPipelineObserver
+            : null;
+
         try
         {
             foreach (var stage in _stages)
@@ -51,8 +56,28 @@ public class PipelineSession : IDisposable
                     new { StageName = stage.Name });
 
                 var stageSw = Stopwatch.StartNew();
-                var result = await stage.ExecuteAsync(context, cancellationToken);
+                NotifyStageStarted(observer, context, stage);
+
+                BasicExecutionResult result;
+                try
+                {
+                    result = await stage.ExecuteAsync(context, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    stageSw.Stop();
+                    NotifyStageCompleted(observer, context, stage, false, "CANCELLED", stageSw.ElapsedMilliseconds);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    stageSw.Stop();
+                    NotifyStageCompleted(observer, context, stage, false, ex.Message, stageSw.ElapsedMilliseconds);
+                    throw;
+                }
+
                 stageSw.Stop();
+                NotifyStageCompleted(observer, context, stage, result.IsSuccess, result.ErrorMessage, stageSw.ElapsedMilliseconds);
 
                 if (!result.IsSuccess)
                 {
@@ -105,6 +130,48 @@ public class PipelineSession : IDisposable
             }
             WorkFlowMethodLog.Log("PipelineSession_Execute_exception", new { error = ex.Message });
             return BasicExecutionResult.Failure(ex.Message, ex);
+        }
+    }
+
+    /// <summary>观测回调（观测失败只记日志，绝不影响管线结果）。</summary>
+    private static void NotifyStageStarted(
+        IPipelineObserver? observer,
+        TConfig.IExecutionContext context,
+        IPipelineStage stage)
+    {
+        if (observer is null) return;
+
+        try
+        {
+            observer.StageStarted(context, stage.Name, stage.Order, DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            WorkFlowMethodLog.Log("PipelineSession_ObserverFailed",
+                new { stage = stage.Name, phase = "started", error = ex.Message });
+        }
+    }
+
+    /// <summary>观测回调（成功/失败/取消同口径；异常只记日志）。</summary>
+    private static void NotifyStageCompleted(
+        IPipelineObserver? observer,
+        TConfig.IExecutionContext context,
+        IPipelineStage stage,
+        bool success,
+        string? error,
+        long elapsedMs)
+    {
+        if (observer is null) return;
+
+        try
+        {
+            observer.StageCompleted(
+                context, stage.Name, stage.Order, success, error, elapsedMs, DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            WorkFlowMethodLog.Log("PipelineSession_ObserverFailed",
+                new { stage = stage.Name, phase = "completed", error = ex.Message });
         }
     }
 

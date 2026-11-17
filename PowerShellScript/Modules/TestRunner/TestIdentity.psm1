@@ -186,10 +186,16 @@ function New-TestRunIndex {
         不采集分项、不做复用裁决。
 
     .PARAMETER Units
-        元素：@{ UnitId | (ProjectRelativePath + Filters); Project; Kind; Filters; Deps; Parts }
+        元素：@{ UnitId | (ProjectRelativePath + Filters); Project; Kind; Filters; Deps; Parts
+                 [; Reused; Reason; PreviousInputFp; Force] }
+        Reused/Reason/PreviousInputFp/Force 为本轮复用裁决事实（缺省 = 未复用 / 无前值），
+        与 InputFp 同落 index，供门禁 `Check-TestIncremental` 复算 T1–T5。
 
     .PARAMETER Environment
         Get-TestEnvironmentIdentity 的产物（参与身份；漂移即全量失配）。
+
+    .PARAMETER RunId
+        本批运行号（同批「恰一次」的载体；缺省 = 空串，门禁不做批次一致性判据）。
 
     .PARAMETER Path
         非空即原子落盘（.test-index.json）。
@@ -199,8 +205,17 @@ function New-TestRunIndex {
         [Parameter(Mandatory = $true)][object[]]$Units,
         [Parameter(Mandatory = $true)]$Environment,
         [string]$Configuration = 'Debug',
+        [string]$RunId = '',
         [string]$Path = ''
     )
+
+    # 可选取值（StrictMode 安全：属性缺失即缺省，不抛 PropertyNotFound）
+    $optional = {
+        param($Node, [string]$Name, $Default)
+        $prop = $Node.PSObject.Properties[$Name]
+        if ($null -eq $prop) { return $Default }
+        return $prop.Value
+    }
 
     $required = @('carrierFp', 'frameworkFp', 'productFp', 'runSettingsFp', 'envFp', 'caseSetFp', 'knownRedFp')
     $nodes = New-Object System.Collections.Generic.List[object]
@@ -235,12 +250,18 @@ function New-TestRunIndex {
             Deps     = @($unit.Deps)
             Parts    = $parts
             InputFp  = (Get-TestInputFp -Parts $parts)
+            Reused   = [bool](& $optional $unit 'Reused' $false)
+            Reason   = [string](& $optional $unit 'Reason' '')
+            PreviousInputFp = [string](& $optional $unit 'PreviousInputFp' '')
+            Force    = [bool](& $optional $unit 'Force' $false)
+            RunId    = [string](& $optional $unit 'RunId' $RunId)
         })
     }
 
     $index = [pscustomobject]@{
         schema        = 'test-index-v1'
         generatedAt   = [DateTime]::UtcNow.ToString('o')
+        runId         = $RunId
         configuration = $Configuration
         environment   = $Environment
         unitCount     = $nodes.Count

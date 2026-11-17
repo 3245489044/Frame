@@ -93,6 +93,32 @@ public static class UiPipelineBootstrap
         }
     }
 
+    /// <summary>
+    /// 发布 **Card 计划**（呈现模型的唯一权威输入）：本方法仍是 <see cref="UiRenderPlanRuntime.Publish"/> 的唯一调用面。
+    /// <para>为什么需要：Frame 侧另行解析 <c>ui.generated.json</c> 会得到与 Card 计划不同的呈现模型；
+    /// 同一窗口两个「用哪档」结论会让「计划说 composed、像素路径说 legacy」重新可能（分析 11.17 P0-2）。</para>
+    /// </summary>
+    /// <param name="plan">Card 计划（<c>CardUiPlanHost.TryPresentation()?.Plan</c>）。</param>
+    /// <param name="reason">结果码：<c>ok</c> / <c>card-plan-unusable</c> / <c>card-plan-already-published</c>。</param>
+    public static bool TryPublish(UiRenderPlan plan, out string reason)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (string.IsNullOrEmpty(plan.Fingerprint))
+        {
+            reason = "card-plan-unusable";
+            return false;
+        }
+
+        if (!UiRenderPlanRuntime.Publish(plan))
+        {
+            reason = "card-plan-already-published";
+            return false;
+        }
+
+        reason = "ok";
+        return true;
+    }
+
     private static string? FindGenerated(string startDirectory)
     {
         var directory = new DirectoryInfo(startDirectory);

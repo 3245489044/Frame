@@ -149,6 +149,17 @@ public static class EventSubscriptionHelper
                 }
             }),
 
+            ["visiblechanged"] = Branch(context =>
+            {
+                // 只在「变为可见」时触发（离开不算）：页面/面板级「进入即启动」的唯一挂接点。
+                // TabPage 的子控件随页签切换改变有效可见性，故本事件即「切到该页」。
+                context.Control.VisibleChanged += (_, _) =>
+                {
+                    if (context.Control.Visible) context.OnRaised();
+                };
+                context.Subscribed = true;
+            }),
+
             ["valuechanged"] = Branch(context =>
             {
                 switch (context.Control)

@@ -1,4 +1,4 @@
-# 门禁索引（生成产物，禁手改）
+﻿# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
@@ -438,11 +438,12 @@
 | `SpecPortLedger` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecPortLedger.ps1` |
 | `SpecToolingContract` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecToolingContract.ps1` |
 
-## TestLayout（9 件）
+## TestLayout（10 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `TestFileOwned` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestFileOwned.ps1` |
+| `TestIncremental` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestIncremental.ps1` |
 | `TestIncrementGuard` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestIncrementGuard.ps1` |
 | `TestLayoutDebt` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestLayoutDebt.ps1` |
 | `TestLayoutOverride` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestLayoutOverride.ps1` |

@@ -1737,6 +1737,14 @@
         Note   = 'FA7 跑前新鲜度（治 §9 假阴性陷阱）：产品工程最新源 mtime ≤ 权威 dll mtime（F1）、staged 副本与权威 (mtime,length) 相等（F2）、权威 dll 必须有同名源工程（F3）、ShaderDecl 工具不旧于其源（F4）、测试构建框架 props/targets 必须 XML 合法（F5，治「注释里 -- 让整树无法求值」）；GameEditor.GlassSpike 显式排除（孤儿工程，不计入验收）；产物 = Data\Tests\gate\TestProductFreshness\latest.json'
     }
 
+    TestIncremental = @{
+        Domain = 'TestLayout'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'R1–R3 增量执行账（T1–T5）：同批 (unitId,inputFp) 执行 ≤1 ∧ 批次号一致 · inputFp 未变却执行（E3 force 除外）· inputFp 变了却复用 / 账本非绿 / 无条目 · 无账本却声称未变 · 跳过 reason 为空 ⇒ 红；载体 = BuildOutput\<cfg>\.test-index.json + .test-results.json；正负对照常跑；无运行索引 ⇒ SKIPPED_NO_TARGET（跳过 ≠ 通过）'
+    }
+
     PsCapabilityFileOnly = @{
         Domain = 'Meta'
         Args   = @{ Check = $true }

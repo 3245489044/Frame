@@ -55,7 +55,9 @@ public static class SurfacePlanBuilder
         ArgumentNullException.ThrowIfNull(selection);
         if (!program.IsDeclared)
         {
-            return new SurfacePlanBundle(carrier ?? string.Empty, string.Empty, EmptyViews(), Array.Empty<SurfaceIssue>());
+            // 兜底已删除：未装载声明不再返回空计划（空计划会让所有消费方安静地画成平台默认）。
+            throw new InvalidOperationException(
+                $"surface-program-undeclared: carrier={carrier}（禁以空计划兜底）");
         }
 
         var effectiveCarrier = carrier ?? string.Empty;
@@ -115,18 +117,21 @@ public static class SurfacePlanBuilder
         // 也要可解析，否则结构宿主在合成期读不到材质（无面/无边）。容器槽仍优先（见 FindMaterial）。
         var planMaterials = new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal);
         var slotProfile = string.IsNullOrWhiteSpace(profile) ? SurfaceResolver.DefaultProfile : profile;
-        var slotSpec = program.Declaration.EffectiveProfile(slotProfile)
-                       ?? program.Declaration.EffectiveProfile(SurfaceResolver.DefaultProfile);
-        if (slotSpec is not null)
+        var slotSpec = program.Declaration.EffectiveProfile(slotProfile);
+        if (slotSpec is null)
         {
-            foreach (var slot in slotSpec.Materials.Keys)
+            // 兜底已删除：档未声明不再回落到 default 档（回落会让「档没写」看起来像「档写对了」）。
+            throw new InvalidOperationException(
+                $"surface-profile-undeclared: profile={slotProfile}（禁以 default 档兜底）");
+        }
+
+        foreach (var slot in slotSpec.Materials.Keys)
+        {
+            if (SurfaceResolver.ResolveProfileSlot(
+                    program.Declaration, context, slotProfile, effectiveCarrier, slot,
+                    materialChooser: materialChooser) is { } material)
             {
-                if (SurfaceResolver.ResolveProfileSlot(
-                        program.Declaration, context, slotProfile, effectiveCarrier, slot,
-                        materialChooser: materialChooser) is { } material)
-                {
-                    planMaterials[slot] = material;
-                }
+                planMaterials[slot] = material;
             }
         }
 

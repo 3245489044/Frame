@@ -512,31 +512,16 @@ public sealed class SurfaceFrameComposer
         ticket.Composed();
 
         var attempt = ComposeAttempt(input, gather, ct, forceDeclaredFallback: false, forceCpuBackend: false, retryReason: string.Empty, carried: null);
-        if (!attempt.GlassBroken)
+        if (attempt.GlassBroken)
         {
-            _lastBackdropGroupFallback = false;
-            return attempt.Snapshot;
-        }
-
-        // 引擎预热/回读未就绪是**暂态**：不能把整帧烘成实心（那会把「等一拍」变成「永久塑料」）。
-        // 先整帧改走 CPU 并保留背板/模糊（CPU 算路已具备背板采样），只有 CPU 也兑现不了才落声明组回退。
-        _lastBackdropGroupFallback = true;
-        if (SurfaceFrameReasonLine.IsTransient(attempt.Reason))
-        {
+            // 兜底已删除：声明组兑现不了不再「整帧改 CPU / 按材质降级重跑」，直接以原因码失败。
             attempt.DisposeUncommitted();
-            var cpuAttempt = ComposeAttempt(input, gather, ct, forceDeclaredFallback: false, forceCpuBackend: true,
-                retryReason: attempt.Reason, carried: attempt.Degradations);
-            if (!cpuAttempt.GlassBroken) return cpuAttempt.Snapshot;
-
-            cpuAttempt.DisposeUncommitted();
-            return ComposeAttempt(input, gather, ct, forceDeclaredFallback: true, forceCpuBackend: true,
-                retryReason: cpuAttempt.Reason, carried: cpuAttempt.Degradations).Snapshot;
+            _lastBackdropGroupFallback = true;
+            throw new InvalidOperationException("surface-glass-group-broken: " + attempt.Reason);
         }
 
-        // 非暂态失败：丢弃本拍已产出的面/页场，按声明组回退重跑（只降级要背板的槽）。
-        attempt.DisposeUncommitted();
-        return ComposeAttempt(input, gather, ct, forceDeclaredFallback: true, forceCpuBackend: false, retryReason: attempt.Reason,
-            carried: attempt.Degradations).Snapshot;
+        _lastBackdropGroupFallback = false;
+        return attempt.Snapshot;
     }
 
     /// <summary>
@@ -840,27 +825,9 @@ public sealed class SurfaceFrameComposer
                     if ((material is null || material.Layers.Count == 0)
                         && SurfaceFramePlanShadow.TryPlanFace(request, gather.Composition) is { Steps.Count: 0 } plannedFace)
                     {
-                        // 声明组里出现「计划空步」= 这张卡没有材质像素：混进去就是半组，整拍作废。
-                        if (slotUsesBackdrop)
-                        {
-                            glassBroken = true;
-                            glassBrokenReason = "plan-no-steps:" + plannedFace.Reason;
-                            break;
-                        }
-
-                        var plannedReason = "plan-no-steps:" + plannedFace.Reason;
-                        degradations.Add(SurfaceDegradation.Create(
-                            SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
-                            SurfaceDegradationScope.Card, subject: card.Key, detail: plannedReason));
-                        SurfaceFramePlanShadow.Record(
-                            request, gather.Composition, false, SurfaceBackendKind.Cpu, plannedReason);
-                        var plannedCardFace = BuildCardFace(
-                            card, entry, cardLight, material, null, SurfaceBackendKind.Cpu, input.Viewport,
-                            pointerTouched: false, request.Backdrop, layered, slotGlass,
-                            out var plannedInputs);
-                        faces[card.Key] = plannedCardFace;
-                        pixelInputs.Add(plannedInputs);
-                        continue;
+                        // 兜底已删除：无材质/空层栈不再产出空面继续（那会把「没有像素」伪装成「继承父面」）。
+                        throw new InvalidOperationException(
+                            $"surface-card-plan-no-steps: card={card.Key} slot={entry.MaterialSlot} reason={plannedFace.Reason}");
                     }
 
                     // 整窗表候选：与旁带同源装配（同一 Collect、同一「声明 → 体积」口径）。
@@ -909,7 +876,7 @@ public sealed class SurfaceFrameComposer
                         var settled = SettleCardFace(
                             request, face, rendered, reason, renderedKind, input.Backdrop,
                             allowCpuFallback: !slotUsesBackdrop,
-                            degradations, slotGlass, card.Key,
+                            degradations, slotGlass, card.Key, entry.MaterialSlot,
                             ref cardFaceFallbacks, ref cardsCpuMs, composeClock, gather.Composition,
                             reuseKey: faceKey);
                         face = settled.Face;
@@ -940,6 +907,8 @@ public sealed class SurfaceFrameComposer
                         card, entry, cardLight, material, face, renderedKind, input.Viewport, pointerTouched,
                         usedBackdrop, layered, slotGlass, out var cardInputs);
                     // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（内部再克隆一份）。
+                    // P0-3 结论：引擎未就绪时的「同键上一张好帧」复用已在 SettleCardFace 内先于 CPU 回退执行；
+                    // 本缓存按 FA3 只承载引擎面（CPU 回退面入缓存会让回退结果冒充引擎像素）。
                     if (faceReused) cardFace = cardFace with { Owned = true };
                     else if (renderedKind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
                         _cardFaces.Store(storeKey, face);
@@ -1015,27 +984,9 @@ public sealed class SurfaceFrameComposer
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // 该卡失败只降级该卡：带阶段/原因码/主体记录，并留一张空面占位（不伪装成继承）。
-                    degradations.Add(SurfaceDegradation.Create(
-                        SurfaceReason.FrameRefreshFailed, SurfaceDegradationStage.Compose,
-                        SurfaceDegradationScope.Card, subject: card.Key, detail: ex.GetType().Name));
-                    MergeEngineDegradations(degradations);
-                    if (slotUsesBackdrop)
-                    {
-                        // 声明组不允许「这一卡失败、其余卡照旧」：整拍作废，交给整帧重跑。
-                        glassBroken = true;
-                        glassBrokenReason = "card-exception:" + ex.GetType().Name;
-                        break;
-                    }
-
-                    if (!faces.ContainsKey(card.Key))
-                    {
-                        faces[card.Key] = BuildCardFace(
-                            card, entry, null, null, null, backend.Kind, input.Viewport,
-                            PointerTouchesCard(card, null, gather, input.Viewport), input.Backdrop, layered,
-                            slotGlass, out var failedInputs);
-                        pixelInputs.Add(failedInputs);
-                    }
+                    // 兜底已删除：单卡失败不再留空面继续，直接以可指认原因失败。
+                    throw new InvalidOperationException(
+                        $"surface-card-compose-failed: card={card.Key} slot={entry.MaterialSlot}", ex);
                 }
             }
 
@@ -1626,7 +1577,14 @@ public sealed class SurfaceFrameComposer
         var compute = forceDeclaredFallback || picked.Kind == SurfaceBackendKind.Engine
             ? UiGlassCompute.Engine
             : UiGlassCompute.Cpu;
-        var window = gather.Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque;
+        // 本帧事实缺失不再默认成 Opaque：那会把「没采集到事实」伪装成「声明为不透明」。
+        if (gather.Facts is not { } frameFacts)
+        {
+            throw new InvalidOperationException(
+                "surface-frame-facts-missing: 逐槽规格必须有本帧事实（禁以 SurfaceGlassSpec.Opaque 兜底）");
+        }
+
+        var window = frameFacts.Glass.Spec;
         var declarations = TransparencyGate.ResolveFrameSpecs(
             slots, gather.Plan.Transparency.Rows, new UiFrameTransparencyFacts(compute), window.EmitsBackdrop);
 
@@ -1634,6 +1592,8 @@ public sealed class SurfaceFrameComposer
         SurfaceGlassSpec? frameSpec = null;
         var backdropSlots = 0;
         var fallbackSlots = 0;
+        // 显式降级清单（P0-3）：槽名必须随原因链落盘，只给 `f=N` 无法定位是哪些槽被降成回退形态。
+        var fallbackSlotNames = new List<string>();
         foreach (var slot in slots)
         {
             var declaration = declarations.SpecFor(slot);
@@ -1646,7 +1606,11 @@ public sealed class SurfaceFrameComposer
             var spec = SurfaceSlotSpecResolver.Resolve(window, effective, MaterialOfSlot(gather, ordered, slot));
             specs[slot] = spec;
             if (spec.EmitsBackdrop) backdropSlots++;
-            else fallbackSlots++;
+            else
+            {
+                fallbackSlots++;
+                fallbackSlotNames.Add(slot);
+            }
 
             if (frameSpec is null || spec.Tier < frameSpec.Tier) frameSpec = spec;
         }
@@ -1662,6 +1626,11 @@ public sealed class SurfaceFrameComposer
                 ? realized.Reason
                 : "mixed:g=" + backdropSlots.ToString(CultureInfo.InvariantCulture)
                   + ",f=" + fallbackSlots.ToString(CultureInfo.InvariantCulture);
+        if (fallbackSlotNames.Count > 0)
+        {
+            reason = reason + "|slots=" + string.Join(",", fallbackSlotNames);
+        }
+
         if (forceDeclaredFallback && !string.IsNullOrEmpty(forcedReason))
         {
             reason = reason + "|fallback:" + forcedReason;
@@ -1912,7 +1881,7 @@ public sealed class SurfaceFrameComposer
                 var settled = SettleCardFace(
                     item.Request, face, rendered, reason, renderedKind, windowBackdrop,
                     allowCpuFallback: !usesBackdrop,
-                    degradations, glass, item.Card.Key,
+                    degradations, glass, item.Card.Key, item.Entry.MaterialSlot,
                     ref cardFaceFallbacks, ref cardsCpuMs, composeClock, composition,
                     reuseKey: faceKey);
                 face = settled.Face;
@@ -1931,7 +1900,7 @@ public sealed class SurfaceFrameComposer
                     item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind, viewport,
                     item.PointerTouched, usedBackdrop, false,
                     item.Request.Facts?.Glass.Spec ?? glass, out var cardInputs);
-                // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存。
+                // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（与 FA3 同口径）。
                 if (settled.Reused) batchFace = batchFace with { Owned = true };
                 else if (settled.Kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
                     _cardFaces.Store(storeKey, face);
@@ -1940,26 +1909,9 @@ public sealed class SurfaceFrameComposer
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // 该卡失败只降级该卡：带阶段/原因码/主体记录，留一张空面占位，继续下一卡。
-                degradations.Add(SurfaceDegradation.Create(
-                    SurfaceReason.FrameRefreshFailed, SurfaceDegradationStage.Compose,
-                    SurfaceDegradationScope.Card, subject: item.Card.Key, detail: ex.GetType().Name));
-                MergeEngineDegradations(degradations);
-                if (usesBackdrop)
-                {
-                    glassBroken = true;
-                    glassBrokenReason = "card-exception:" + ex.GetType().Name;
-                    break;
-                }
-
-                if (!faces.ContainsKey(item.Card.Key))
-                {
-                    faces[item.Card.Key] = BuildCardFace(
-                        item.Card, item.Entry, item.CardLight, item.Material, null, backend.Kind, viewport,
-                        item.PointerTouched, item.Request.Backdrop, false,
-                        item.Request.Facts?.Glass.Spec ?? glass, out var failedInputs);
-                    pixelInputs.Add(failedInputs);
-                }
+                // 兜底已删除：批量通道单卡失败同样直接失败（禁留空面继续）。
+                throw new InvalidOperationException(
+                    $"surface-card-compose-failed: card={item.Card.Key} slot={item.Entry.MaterialSlot}", ex);
             }
         }
 
@@ -2001,13 +1953,14 @@ public sealed class SurfaceFrameComposer
     /// <param name="degradations">本帧降级账。</param>
     /// <param name="glassSpec">本卡玻璃规格（光学缺项判据）。</param>
     /// <param name="cardKey">卡主体键。</param>
+    /// <param name="slot">本卡材质槽（P0-3：降级条目必须能按槽定位，不能只给卡键与总数）。</param>
     /// <param name="cardFaceFallbacks">CPU 产面卡数（累加；分母 = 真正由 CPU 出像素的卡）。</param>
     /// <param name="cardsCpuMs">CPU 回退耗时（累加）。</param>
     /// <param name="composeClock">合成分段计时。</param>
     private CardSettlement SettleCardFace(
         SurfaceBackendRequest request, Bitmap? face, bool rendered, string reason,
         SurfaceBackendKind kind, SurfaceTextureFrame? windowBackdrop, bool allowCpuFallback,
-        List<SurfaceDegradation> degradations, SurfaceGlassSpec? glassSpec, string cardKey,
+        List<SurfaceDegradation> degradations, SurfaceGlassSpec? glassSpec, string cardKey, string slot,
         ref int cardFaceFallbacks, ref double cardsCpuMs, Stopwatch composeClock,
         SurfaceCompositionCapability composition, SurfaceCardFaceCache.Key? reuseKey)
     {
@@ -2018,47 +1971,17 @@ public sealed class SurfaceFrameComposer
         if (transient) Interlocked.Increment(ref _engineReadbackNotReadyBeats);
 
         var usedBackdrop = request.Backdrop;
-        // 单卡失败只降级该卡：先 CPU 重试，仍失败则留空面并记账；禁把整窗判 Blocked。
-        // 取消不是失败：保持上一帧/空面，不回落 CPU（04 §4.1 的语义）。
+        // 兜底已删除：引擎没给面时只允许复用同键好帧（幂等重试），不再改打 CPU 替身。
+        // 取消不是失败：保持上一帧（由调用方按取消处理），不进入本段。
         if ((!rendered || face is null)
             && kind != SurfaceBackendKind.Cpu
             && !SurfaceFrameReasonLine.IsCanceled(reason))
         {
-            // R1：优先复用同键好帧（同卡键 / 同尺寸 / 同光签名 / 同合成令牌 ⇒ 像素等价）。
-            // 命中即不切 CPU、不计回退：背板声明组也能靠缓存保住「组内全都有」。
+            // R1：同键好帧复用（同卡键 / 同尺寸 / 同光签名 / 同合成令牌 ⇒ 像素等价）。
             if (reuseKey is { } key && _cardFaces.TryRent(key, out var cachedFace) && cachedFace is not null)
             {
                 SurfaceFramePlanShadow.Record(request, composition, true, kind, "card-face-reuse");
                 return new CardSettlement(cachedFace, true, kind, usedBackdrop, true);
-            }
-
-            if (allowCpuFallback)
-            {
-                var cpu = _backends[SurfaceBackendKind.Cpu];
-                // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
-                // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景。单卡/批量共用同一构造（唯一实现）。
-                var cpuRequest = CpuFallbackRequest(request, windowBackdrop);
-                var cpuStarted = composeClock.Elapsed.TotalMilliseconds;
-                var cpuRendered = cpu.TryRender(cpuRequest, out var cpuFace, out var cpuReason);
-                cardsCpuMs += composeClock.Elapsed.TotalMilliseconds - cpuStarted;
-                if (cpuRendered && cpuFace is not null)
-                {
-                    face = cpuFace;
-                    rendered = true;
-                    kind = SurfaceBackendKind.Cpu;
-                    // 回退可能把裁片换成窗口级背景：指纹必须记**实际**用的那份。
-                    usedBackdrop = cpuRequest.Backdrop;
-                    cardFaceFallbacks++;
-                    Interlocked.Increment(ref _fallbackTotal);
-                    degradations.Add(SurfaceDegradation.Create(
-                        SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
-                        SurfaceDegradationScope.Card, subject: cardKey,
-                        detail: reuseKey is null ? reason : reason + "|card-face-reuse-miss"));
-                }
-                else
-                {
-                    reason = string.IsNullOrEmpty(cpuReason) ? reason : cpuReason;
-                }
             }
         }
 
@@ -2067,11 +1990,9 @@ public sealed class SurfaceFrameComposer
 
         if (!rendered || face is null)
         {
-            // 必须能定位到「哪张卡、什么原因」。
-            degradations.Add(SurfaceDegradation.Create(
-                SurfaceReason.CardFaceMissing,
-                kind == SurfaceBackendKind.Cpu ? SurfaceDegradationStage.Cpu : SurfaceDegradationStage.Engine,
-                SurfaceDegradationScope.Card, subject: cardKey, detail: reason));
+            // 缺面不再留空占位：直接失败并带槽/卡定位（兜底会把「没画出来」伪装成「继承父面」）。
+            throw new InvalidOperationException(
+                $"surface-card-face-missing: card={cardKey} slot={slot} backend={kind} reason={reason}");
         }
 
         // F0/F2 影子：逐卡冻结现状结论 + 真实帧计划（成功/失败同记；关闭开关时零行为变化）。
@@ -2472,9 +2393,14 @@ public sealed class SurfaceFrameComposer
             return _backends[SurfaceBackendKind.Cpu];
         }
 
-        engineMissing = composition.Mode == SurfaceCompositionMode.EngineComposition;
-        if (engineMissing
-            && SurfaceEngineFramePump.Enabled
+        var wantsEngine = composition.Mode == SurfaceCompositionMode.EngineComposition;
+        if (!wantsEngine)
+        {
+            engineMissing = false;
+            return _backends[SurfaceBackendKind.Cpu];
+        }
+
+        if (SurfaceEngineFramePump.Enabled
             && budget.Quality != SurfaceFrameQuality.Minimal
             && _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
             && engine.Status.IsReady)
@@ -2483,7 +2409,10 @@ public sealed class SurfaceFrameComposer
             return engine;
         }
 
-        return _backends[SurfaceBackendKind.Cpu];
+        // 兜底已删除：声明要求引擎合成时不再悄悄改打 CPU（那会把「引擎没就绪」伪装成「CPU 正常出图」）。
+        engineMissing = true;
+        throw new InvalidOperationException(
+            "surface-engine-not-ready: composition=engine ∧ engineMissing=true（禁以 CPU 替身兜底）");
     }
 
     /// <summary>

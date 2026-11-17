@@ -15,6 +15,7 @@ using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.Utils;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Planning;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using FrontEndDriven.WinForms.Paint.Ports;
@@ -117,6 +118,9 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>退回 legacy 的次数（诊断：稳态 0；非 0 即「composed 曾接管却兑现不了像素」）。</summary>
     private static long _presentModelFallbacks;
+
+    /// <summary>呈现模型来源事实是否已上报（进程内一次；每次挂控件都会进 <see cref="Ensure"/>，禁刷屏）。</summary>
+    private static int _presentModelSourceReported;
     private readonly SurfaceFrameStore _store = new();
     private readonly SurfaceFrameRefreshRenderer _renderer;
     private readonly SurfaceFrameRefreshSink _sink;
@@ -742,12 +746,28 @@ internal sealed class SurfaceRefreshHost
         SurfaceLightPump.EnsureStarted(form);
         WinFormsPointerSource.Ensure(form);
 
-        // 四道闸的唯一写入点：模式由「声明 × 宿主事实」裁决（UiPipelineBootstrap）；
-        // 声明不可用 ⇒ 显式回退 Legacy（ConfigureIfUnset 只写一次，不覆盖更早的显式配置）。
-        if (!UiPipelineBootstrap.TryResolve(out var declaredMode, out _))
+        // P0-2：呈现模型的唯一来源 = Card 计划（Card 已把「声明 × 宿主事实 × 覆盖」裁决为 UiPlan）。
+        // Frame 不再解析第二份声明文本：两份解析会让「计划说 composed、像素路径说 legacy」重新可能。
+        // 计划不可用 ⇒ 显式 Legacy + 原因码（禁静默，也禁回落到旧解析路径）。
+        var presentation = CardUiPlanHost.TryPresentation();
+        SurfacePipelineMode? declaredMode = null;
+        if (presentation is null)
         {
-            declaredMode = null;
+            // 兜底已删除：计划不可用不再静默回退 Legacy（Legacy 会把「没装载计划」伪装成「声明为逐控件自绘」）。
+            throw new InvalidOperationException(
+                "ui-card-plan-unavailable: Card 计划未装载，呈现模型无事实来源");
         }
+        else if (UiPipelineBootstrap.TryPublish(presentation.Plan, out var publishReason))
+        {
+            declaredMode = UiPipelineModeFactory.ToSurfaceMode(presentation.Plan);
+        }
+        else
+        {
+            // 进程内已发布（二次装配）：沿用同一份已发布计划，不再重算第二档。
+            declaredMode = UiPipelineModeFactory.ToSurfaceMode(UiRenderPlanRuntime.Current);
+            ReportPresentModelSource(publishReason);
+        }
+
         SurfaceCompositionRoot.ConfigureIfUnset(declaredMode);
 
         // 组合根身份（启动期一次，不进像素路径）：引擎插件若已配置，必须与本侧读到的是同一份程序集实例。
@@ -810,9 +830,28 @@ internal sealed class SurfaceRefreshHost
                 // intent = 申请的路径（唯一计划裁决）；model = 当前生效的像素所有者（由证据迁移）。
                 presentIntent = ComposedIntent ? "composed" : "legacy",
                 presentModel = ((SurfacePresentModel)System.Threading.Volatile.Read(ref host._presentModel)).ToString().ToLowerInvariant(),
+                // 申请档的唯一来源 = Card 计划：指纹与 Card 计划对账，禁据日志反推第二份声明。
+                planFingerprint = UiRenderPlanRuntime.Current.Fingerprint,
             });
         }
         return host;
+    }
+
+    /// <summary>
+    /// 呈现模型来源事实（进程内一次）：计划缺失或已发布都必须可指认，不得静默落默认档。
+    /// </summary>
+    /// <param name="reason">结果码（<c>card-plan-unavailable</c> / <c>card-plan-already-published</c>）。</param>
+    private static void ReportPresentModelSource(string reason)
+    {
+        if (Interlocked.Exchange(ref _presentModelSourceReported, 1) != 0) return;
+
+        var plan = UiRenderPlanRuntime.Current;
+        FrontEndDrivenLog.Log("surface.present_model.source", new
+        {
+            reason,
+            presentModel = plan.Pipeline.PresentModel.ToString().ToLowerInvariant(),
+            planFingerprint = plan.Fingerprint,
+        });
     }
 
     /// <summary>

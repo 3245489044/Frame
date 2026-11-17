@@ -47,30 +47,35 @@ public static class SurfaceBackdropDemandRules
 /// 槽声明 → 本帧玻璃规格的**唯一映射点**：声明要背板 ⇒ 用窗口规格；不要背板 ⇒ 用该材质声明的回退形态。
 /// <para>这里不做「玻璃/实心」帧判定，也不构造全局 <see cref="SurfaceGlassSpec.Opaque"/>：
 /// 每个槽的形态由自己的声明（槽容量 + 材质层栈 + fallback）决定，混合是合法结果。</para>
-/// <para>回退键只取材质声明的 <c>fallback</c>（<see cref="ResolvedMaterial.FallbackUsed"/>；
-/// 未回退时用通用 <c>flat</c>）；缺声明由声明门禁拦截，本方法不猜层栈。</para>
+/// <para>回退键只取材质声明的 <c>fallback</c>（<see cref="ResolvedMaterial.FallbackUsed"/>）；
+/// 缺材质或缺回退键**直接失败**（兜底已删除：`flat` 会把「没声明」伪装成「声明为平面」）。</para>
 /// </summary>
 public static class SurfaceSlotSpecResolver
 {
-    /// <summary>未回退时的通用回退键（= 声明表里 <c>surface_material_flat</c> 的键）。</summary>
-    public const string DefaultFallbackKey = "flat";
-
     /// <summary>
     /// 解析单槽规格（**唯一实现**）。
     /// </summary>
     /// <param name="window">窗口级玻璃规格（声明要背板的槽直接用它）。</param>
     /// <param name="slot">槽声明结论。</param>
-    /// <param name="material">该槽已解析材质（可空 ⇒ 只能用通用回退键）。</param>
+    /// <param name="material">该槽已解析材质（null ⇒ 抛；不再回退通用 flat）。</param>
+    /// <exception cref="InvalidOperationException">材质或声明的回退键缺失。</exception>
     public static SurfaceGlassSpec Resolve(
         SurfaceGlassSpec window, in UiSurfaceSlotSpec slot, ResolvedMaterial? material)
     {
         if (slot.UsesBackdrop) return window;
 
-        var fallbackKey = !string.IsNullOrWhiteSpace(material?.Fallback)
-            ? material!.Fallback
-            : !string.IsNullOrWhiteSpace(material?.FallbackUsed)
-                ? material!.FallbackUsed!
-                : DefaultFallbackKey;
+        if (material is null)
+        {
+            throw new InvalidOperationException($"surface-slot-material-missing: slot={slot.Slot}");
+        }
+
+        var fallbackKey = string.IsNullOrWhiteSpace(material.Fallback) ? material.FallbackUsed : material.Fallback;
+        if (string.IsNullOrWhiteSpace(fallbackKey))
+        {
+            throw new InvalidOperationException(
+                $"surface-slot-fallback-missing: slot={slot.Slot} material={material.MaterialId}");
+        }
+
         return window.WithoutBackdrop(fallbackKey, slot.Reason);
     }
 }

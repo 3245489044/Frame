@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>数据中心域扩展（Iteration）</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>Iteration 数据面声明：把工作流实例/计划/步骤/上下文帧/变更/journey/验证/目标/成本落为数据产品声明（ProductDeclaration + EdgeDeclaration + LevelDeclaration），经 IDeclarationSource 交出 DeclaredGraph，并由装配期四闸校验（产品 Id 形态 / 出字段闭合 / 幂等键无易变分量 / 边端点与边族闭合）。本工程只声明结构事实，不写存储、不取根、不做判定。</ModuleRule_Description>
+    <ModuleRule_Keywords>DataCenter;域扩展;Iteration;数据产品;声明源;DeclaredGraph;幂等键</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="G4：本扩展单向消费 DataCenter.Protocol（契约层）；Protocol/Core 无任何反向引用" />
+    <ModuleRule_Rule Include="K3：不自建存储/根/版本 —— 只产出 DeclaredGraph，由宿主合成器并入唯一根" />
+    <ModuleRule_Rule Include="DP4：声明面边只允许 Assertion=Declared；observed 由运行期盖章，may 由不可判定依赖显式标注" />
+    <ModuleRule_Rule Include="幂等键禁含时间戳/随机量/自增序号等易变分量（否则复用永不命中）" />
+  </ItemGroup>
+
+  <ItemGroup Label="ModuleRule_Prompts">
+    <ModuleRule_Prompt Include="新增 Iteration 数据产品时只改 IterationProductCatalog（加一行），边只改 IterationEdgeCatalog" />
+    <ModuleRule_Prompt Include="需要校验声明面是否闭合时调用 IterationDeclarationGraph.Validate（空 = 闭合）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>DataCenter.Extensions.Iteration</RootNamespace>
+    <AssemblyName>DataCenter.Extensions.Iteration</AssemblyName>
+    <Description>DataCenter 域扩展 —— Iteration 数据产品声明与装配期四闸</Description>
+  </PropertyGroup>
+
+  <!-- ★ 烘焙轨（方案 B）：本区共享 Usings.External.cs 的编译期依赖（CSG/TConfig）须直接声明。 -->
+  <ItemGroup Label="CsharpPrjBakedRefs">
+    <Reference Include="CSG.Unified" HintPath="$(CsharpBuildOutputDir)CSG.Unified.dll" Private="false" />
+    <Reference Include="Modules.TConfig" HintPath="$(CsharpBuildOutputDir)Modules.TConfig.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- ★ 仅顺序边：保证干净机器上本工程编译前上游产物已存在（二进制引用无 MSBuild 顺序边）。 -->
+  <ItemGroup Label="CsharpPrjBuildOrderOnly"
+            Condition="'$(DataCenterBakeClosure)' == 'true' Or '$(SolutionName)' != 'DataCenter'">
+    <ProjectReference Include="$(Proj_CSG_Unified)" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(Proj_TConfig)" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DataCenter.Protocol\DataCenter.Protocol.csproj" />
+    <ProjectReference Include="..\DataCenter.Core\DataCenter.Core.csproj" />
+  </ItemGroup>
+
+</Project>

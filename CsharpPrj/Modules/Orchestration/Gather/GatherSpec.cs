@@ -58,7 +58,8 @@ public sealed record GatherViewSpec(
     string? Extends = null,
     IReadOnlyList<string>? ExcludeStages = null,
     IReadOnlyList<string>? ExcludeNeeds = null,
-    IReadOnlyList<string>? ExcludeProduces = null)
+    IReadOnlyList<string>? ExcludeProduces = null,
+    string? Tier = null)
 {
     /// <summary>按域查 need（未声明 ⇒ null）。</summary>
     public GatherNeedSpec? FindNeed(string domain)

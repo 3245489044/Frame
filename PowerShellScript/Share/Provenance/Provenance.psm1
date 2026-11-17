@@ -120,6 +120,148 @@ function Get-ProvenanceDigest {
     return (Get-ProvenanceSha256Text -Text ($lines -join "`n"))
 }
 
+function Get-ProvenanceQuickHash {
+    <#
+    .SYNOPSIS
+        快速指纹（首尾各 64KB + 长度）—— 只用于「是否值得复算 sha256」的判定，不参与摘要。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [int]$WindowBytes = 65536
+    )
+
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $length = $stream.Length
+        $take = [int][Math]::Min([int64]$WindowBytes, $length)
+        $buffer = [byte[]]::new($take * 2)
+        if ($take -gt 0) {
+            [void]$stream.Read($buffer, 0, $take)
+            if ($length -gt $take) {
+                [void]$stream.Seek(-[int64]$take, [System.IO.SeekOrigin]::End)
+                [void]$stream.Read($buffer, $take, $take)
+            }
+        }
+        $prefix = [System.Text.Encoding]::ASCII.GetBytes(("{0}:{1}:" -f $length, $take))
+        $mem = [System.IO.MemoryStream]::new()
+        try {
+            $mem.Write($prefix, 0, $prefix.Length)
+            $mem.Write($buffer, 0, $take * 2)
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try { $hash = $sha.ComputeHash($mem.ToArray()) }
+            finally { $sha.Dispose() }
+        }
+        finally { $mem.Dispose() }
+    }
+    finally { $stream.Dispose() }
+    return (-join ($hash | ForEach-Object { $_.ToString('x2') }))
+}
+
+function Read-ProvenanceIndex {
+    <#
+    .SYNOPSIS
+        读取内容索引（缓存）；缺件/不可解析 ⇒ 空表（命中失败即全量重算，索引不承担判定）。
+    #>
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $index = @{}
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $index }
+    try { $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { return $index }
+    if ($null -eq $doc -or [string]$doc.schema -ne 'provenance-index-v1' -or $null -eq $doc.entries) { return $index }
+    foreach ($p in @($doc.entries.PSObject.Properties)) { $index[[string]$p.Name] = $p.Value }
+    return $index
+}
+
+function Write-ProvenanceIndex {
+    <#
+    .SYNOPSIS
+        原子写内容索引（临时文件 + 替换）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Entries
+    )
+
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $doc = [ordered]@{
+        schema       = 'provenance-index-v1'
+        generatedUtc = [DateTime]::UtcNow.ToString('o')
+        count        = $Entries.Count
+        entries      = $Entries
+    }
+    $json = ($doc | ConvertTo-Json -Depth 6) + "`n"
+    $tmp = "$Path.tmp-" + [guid]::NewGuid().ToString('N')
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+function Get-ProvenanceIndexedDigest {
+    <#
+    .SYNOPSIS
+        内容索引加速的摘要（与 Get-ProvenanceDigest 逐字同构：同一行格式 / 同一排序 / 同一 sha256）。
+    .DESCRIPTION
+        判定阶梯：length+mtimeUtc 未变 → 复用 sha256；否则算 quick（首尾 64KB + 长度）；
+        quick 未变 → 复用 sha256；quick 变 → 唯一全量读（算 sha256）。
+        -FullHash 绕过缓存（怀疑索引与内容不一致时的唯一复算手段），并重建索引。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$BasePath,
+        [AllowEmptyCollection()][string[]]$Path = @(),
+        [Parameter(Mandatory = $true)][string]$IndexPath,
+        [switch]$FullHash
+    )
+
+    $files = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in @($Path)) {
+        if ([string]::IsNullOrWhiteSpace($p)) { continue }
+        if ([System.IO.File]::Exists($p)) { $files.Add([System.IO.Path]::GetFullPath($p)) }
+        elseif ([System.IO.Directory]::Exists($p)) {
+            foreach ($f in [System.IO.Directory]::GetFiles($p, '*', [System.IO.SearchOption]::AllDirectories)) {
+                $files.Add([System.IO.Path]::GetFullPath($f))
+            }
+        }
+    }
+    if ($files.Count -eq 0) { return '' }
+
+    $index = @{}
+    if (-not $FullHash) { $index = Read-ProvenanceIndex -Path $IndexPath }
+    $next = [ordered]@{}
+    $lines = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($f in ($files | Sort-Object -Unique)) {
+        $rel = Get-ProvenanceRelativePath -BasePath $BasePath -FullPath $f
+        $info = New-Object System.IO.FileInfo($f)
+        $length = [int64]$info.Length
+        $mtime = $info.LastWriteTimeUtc.ToString('o')
+        $cached = $index[$rel]
+        $hash = ''
+        $quick = ''
+        if (-not $FullHash -and $null -ne $cached -and [int64]$cached.length -eq $length) {
+            if ([string]$cached.mtimeUtc -eq $mtime -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
+                $hash = [string]$cached.sha256
+                $quick = [string]$cached.quick
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($quick)) { $quick = Get-ProvenanceQuickHash -Path $f }
+        if ([string]::IsNullOrWhiteSpace($hash) -and -not $FullHash -and $null -ne $cached -and
+            [string]$cached.quick -eq $quick -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
+            $hash = [string]$cached.sha256
+        }
+        if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ProvenanceFileHash -Path $f }
+
+        $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; quick = $quick; sha256 = $hash }
+        $lines.Add($rel + '|' + $hash)
+    }
+
+    $lines.Sort([System.StringComparer]::Ordinal)
+    $digest = Get-ProvenanceSha256Text -Text ($lines -join "`n")
+    # 索引是缓存：写入失败不得改变判定结果（回落到本次全量结果）。
+    try { Write-ProvenanceIndex -Path $IndexPath -Entries $next } catch { }
+    return $digest
+}
+
 function Read-ProvenanceRecord {
     <#
     .SYNOPSIS
@@ -432,7 +574,12 @@ function Test-ProvenanceSourceToProduct {
         [Parameter(Mandatory = $true)][string]$DeclarationsPath,
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [string]$Configuration = 'Debug',
-        [string]$Scope = 'frame-csharp'
+        [string]$Scope = 'frame-csharp',
+        # 内容索引（缓存）路径；空 = 全量复算。
+        [string]$IndexPath = '',
+        [switch]$FullHash,
+        # 显式记录路径（调用方已定位记录时用它，避免声明面与执行点各解一次）。
+        [string]$ProvenancePath = ''
     )
 
     $producer = (Get-ProvenanceProducerTable -DeclarationsPath $DeclarationsPath -RepoRoot $RepoRoot -Configuration $Configuration)[$Scope]
@@ -441,6 +588,19 @@ function Test-ProvenanceSourceToProduct {
             Scope = $Scope; State = 'Unrecorded'; Reason = 'scope-undeclared'; MissingSide = 'recorded'
             RecordedDigest = ''; CurrentDigest = ''; ChangedCount = 0; Changed = @()
             Evidence = @(('声明面未登记域: {0}（{1}）' -f $Scope, $DeclarationsPath)); RecordPath = ''
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ProvenancePath)) {
+        $override = Read-ProvenanceRecord -Path $ProvenancePath -Schema 'provenance-v1' -RequiredField @('scope', 'inputDigest')
+        if ($null -ne $override) {
+            $producer = [pscustomobject]@{
+                Scope            = $producer.Scope
+                RecordPath       = $ProvenancePath
+                Record           = $override
+                Digest           = [string]$override.inputDigest
+                OnUnrecorded     = $producer.OnUnrecorded
+                DeclarationsPath = $producer.DeclarationsPath
+            }
         }
     }
     if ($null -eq $producer.Record) {
@@ -459,7 +619,12 @@ function Test-ProvenanceSourceToProduct {
             if ([string]::IsNullOrWhiteSpace([string]$rel)) { continue }
             Join-Path $RepoRoot ([string]$rel).Replace('/', '\')
         }
-        $currentInput = Get-ProvenanceDigest -BasePath $RepoRoot -Path @($abs)
+        $currentInput = if ([string]::IsNullOrWhiteSpace($IndexPath)) {
+            Get-ProvenanceDigest -BasePath $RepoRoot -Path @($abs)
+        }
+        else {
+            Get-ProvenanceIndexedDigest -BasePath $RepoRoot -Path @($abs) -IndexPath $IndexPath -FullHash:$FullHash
+        }
     }
 
     $fp = Test-ProvenanceFreshness -Role 'SourceToProduct' -RecordedDigest ([string]$doc.inputDigest) -CurrentDigest $currentInput `
@@ -540,6 +705,16 @@ function Invoke-ProvenanceSelfTest {
         (Get-Item -LiteralPath (Join-Path $dirB 'x.dll')).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(2)
         $dB3 = Get-ProvenanceDigest -BasePath $dirB
         Add-ProvenanceCase 'D3-mtime-ignored' ([bool]($dA -eq $dB3)) "a=$dA b3=$dB3"
+
+        # I1..I3 内容索引：与全量摘要逐字一致；内容变化必换摘要（索引只加速，不承担判定）。
+        $indexPath = Join-Path $root 'index.json'
+        $indexed1 = Get-ProvenanceIndexedDigest -BasePath $dirB -Path @(Join-Path $dirB 'x.dll') -IndexPath $indexPath
+        Add-ProvenanceCase 'I1-indexed-equals-full' ([bool]($indexed1 -and $indexed1 -eq $dB3)) "indexed=$indexed1 full=$dB3"
+        [System.IO.File]::WriteAllText((Join-Path $dirB 'x.dll'), 'gamma')
+        $indexed2 = Get-ProvenanceIndexedDigest -BasePath $dirB -Path @(Join-Path $dirB 'x.dll') -IndexPath $indexPath
+        Add-ProvenanceCase 'I2-indexed-change-detected' ([bool]($indexed2 -ne $indexed1)) "i1=$indexed1 i2=$indexed2"
+        $indexed3 = Get-ProvenanceIndexedDigest -BasePath $dirB -Path @(Join-Path $dirB 'x.dll') -IndexPath $indexPath -FullHash
+        Add-ProvenanceCase 'I3-fullhash-equals-indexed' ([bool]($indexed3 -eq $indexed2)) "i2=$indexed2 i3=$indexed3"
 
         # F1..F4 四态各 1 正 + 1 负。
         $fresh = Test-ProvenanceFreshness -Role 'SourceToProduct' -RecordedDigest 'aa' -CurrentDigest 'aa' -RecordedProvider 'p1' -CurrentProvider 'p2'
@@ -627,6 +802,7 @@ function Invoke-ProvenanceSelfTest {
 }
 
 Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
+    Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedDigest,
     Read-ProvenanceRecord, Write-ProvenanceRecord, Test-ProvenanceFreshness, Get-ProvenanceScopes,
     Get-ProvenanceRelativePath, New-ProvenanceBuildId, Resolve-ProvenanceDeclaredPath,
     Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment, Test-ProvenanceSourceToProduct,

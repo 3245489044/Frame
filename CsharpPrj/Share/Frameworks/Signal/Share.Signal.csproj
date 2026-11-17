@@ -27,7 +27,7 @@
     <ProjectReference Include="$(Proj_Modules_Frameworks_Signal)" />
     <ProjectReference Include="$(Proj_TaskStatusPool)" />
     <ProjectReference Include="$(Proj_FrameworkAbstractions)" />
-    <ProjectReference Include="$(Proj_BasicMethod_Declarative)" />
+    <ProjectReference Include="$(Proj_Declarative)" />
   </ItemGroup>
 
 </Project>

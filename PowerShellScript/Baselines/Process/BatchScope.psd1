@@ -7,9 +7,9 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    # 2026-11-17：切换到「启动器走构建计划」授权单；TEST-REUSE（A1.5/B1）挂起，恢复时改回
-    # Docs\analysis\2026\11\11.16\2026-11-16-测试关联与增量复用-彻底重构\02-批次授权单.batches.json
-    Manifest = @{ Value = 'Docs\analysis\2026\11\11.17\2026-11-17-启动器走构建计划.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    # 2026-11-17：切换到「构建执行框架：性能与判据重构」授权单（BUILDFAST-B10..B15）；
+    # 「启动器走构建计划」（BUILDPATH-B0..B9）与 TEST-REUSE 挂起，恢复时改回各自 batches.json。
+    Manifest = @{ Value = 'Docs\analysis\2026\11\11.17\2026-11-17-构建执行框架-性能与判据重构.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

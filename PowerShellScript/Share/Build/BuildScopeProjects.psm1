@@ -35,10 +35,13 @@ function Get-BuildScopeTargetGraph {
         $id = [string]$node.Include
         if ([string]::IsNullOrWhiteSpace($id)) { continue }
         $targets[$id] = [pscustomobject]@{
-            Id    = $id
-            Path  = ([string]$node.Path) -replace '/', '\'
-            Kind  = [string]$node.Kind
-            Order = [int]$node.Order
+            Id        = $id
+            Path      = ([string]$node.Path) -replace '/', '\'
+            Kind      = [string]$node.Kind
+            Order     = [int]$node.Order
+            # 反向消费边（声明面单源）：本目标产出的产物被哪些目标消费。
+            # 消费方必须先见「前置目标」建完（见 Resolve-BuildScopePrerequisiteTargets）。
+            Consumers = @(([string]$node.Consumers) -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         }
     }
     if ($targets.Count -eq 0) { throw "构建图目标为空：$propsPath" }
@@ -178,4 +181,90 @@ function Resolve-BuildScopeProjects {
     return $result.ToArray()
 }
 
-Export-ModuleMember -Function Resolve-BuildScopeProjects, Get-BuildScopeTargetGraph
+function Resolve-BuildScopePrerequisiteTargets {
+    <#
+    .SYNOPSIS
+        前置目标闭包（声明驱动）—— 选中目标的「权威产物生产目标」必须先于消费方构建。
+
+    .DESCRIPTION
+        为什么需要：消费方对权威域是**二进制引用**（`<Reference HintPath>`），不是 ProjectReference
+        ⇒ MSBuild 传递编译不会重建权威域，计划拓扑序也没有这条边。结果：权威域一旦陈旧，
+        消费方工程内的 `RequireCsharpBakeFresh` 断言（BAKE001）先于重建触发，启动恒失败。
+
+        数据与判据（全部结构事实，禁 mtime/叙述）：
+          · 反向消费边 = BuildTargetMap.props 的 `Consumers`（闭包传递，支持前置自身的前置）；
+          · 是否补入 = 该目标自述代是否陈旧（判据单源 = Share\Provenance\Provenance.psm1）；
+            自述代未声明（ProvenanceSets.props 无同名 Scope）⇒ 无判据，不由本函数臆断（不补入）；
+          · 顺序 = 构建图 `Order` 升序（前置在前），调用方禁再排序。
+
+        -IncludeFresh：忽略新鲜度判定（供门禁正/负对照自证用）。
+
+    .OUTPUTS
+        string[] 目标 id（无前置 ⇒ 空数组；集合语义见 Write-Output -NoEnumerate）。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Ids,
+        [string]$RepoRoot = '',
+        [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+        [switch]$IncludeFresh
+    )
+
+    $root = if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+        ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))).TrimEnd('\')
+    }
+    else { ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\') }
+    $graph = Get-BuildScopeTargetGraph -RepoRoot $root
+
+    $selected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in @($Ids | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        if ($graph.Targets.Contains($id)) { [void]$selected.Add($id) }
+    }
+    if ($selected.Count -eq 0) { return @() }
+
+    # 反向消费边闭包：候选前置本身也可能被其它前置消费（frame-csharp ← datacenter ← agent）。
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($kv in @($graph.Targets.GetEnumerator())) {
+            $id = [string]$kv.Key
+            if ($selected.Contains($id)) { continue }
+            $hit = $false
+            foreach ($consumer in @($kv.Value.Consumers)) {
+                if ($selected.Contains($consumer)) { $hit = $true; break }
+            }
+            if (-not $hit) { continue }
+            $candidates.Add($id)
+            [void]$selected.Add($id)
+            $changed = $true
+        }
+    }
+    if ($candidates.Count -eq 0) { return @() }
+
+    # 新鲜度门控：只补「自述代陈旧」的前置；未声明自述代 ⇒ 不补（不得以猜测扩大构建面）。
+    $declarations = Join-Path $root 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
+    $provenanceModule = Join-Path $root 'Frame\PowerShellScript\Share\Provenance\Provenance.psm1'
+    $declaredScopes = @{}
+    if ((Test-Path -LiteralPath $declarations -PathType Leaf) -and (Test-Path -LiteralPath $provenanceModule -PathType Leaf)) {
+        Import-Module $provenanceModule -Force -DisableNameChecking
+        foreach ($scope in @(Get-ProvenanceScopes -DeclarationsPath $declarations)) {
+            $declaredScopes[[string]$scope.Scope] = $true
+        }
+    }
+
+    $result = [System.Collections.Generic.List[string]]::new()
+    foreach ($id in $candidates) {
+        if (-not $declaredScopes.ContainsKey($id)) { continue }
+        if (-not $IncludeFresh) {
+            $row = Test-ProvenanceSourceToProduct -DeclarationsPath $declarations -RepoRoot $root -Configuration $Configuration -Scope $id
+            if ([string]$row.State -eq 'Fresh') { continue }
+        }
+        $result.Add($id)
+    }
+
+    # 枚举发射（Native PowerShell 语义；调用方以 @() 归一），顺序 = Order 升序。
+    return @($result | Sort-Object -Property @{ Expression = { [int]$graph.Targets[$_].Order } })
+}
+
+Export-ModuleMember -Function Resolve-BuildScopeProjects, Get-BuildScopeTargetGraph, Resolve-BuildScopePrerequisiteTargets

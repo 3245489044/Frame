@@ -1474,6 +1474,14 @@
         Note   = '构建作用域展开：launch profile 每个 target 可展开为非空且存在的 .csproj 集（单一实现 = Share\Build\BuildScopeProjects.psm1）；伪造 id 负对照必红'
     }
 
+    BuildPlanBudget = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '计划预算棘轮（载体 = Data\Tests\build-plan\<plan>\gates.json 结构事实）：msbuild_invocations/phase ≤ 1 ∧ asserts/plan ≤ 1 ∧ elapsed_ms ≤ 180000；账本缺失 ⇒ 可见跳过（-RequireLedger 判红）；负对照 asserts=2 必红'
+    }
+
     BakeRefsCoverage = @{
         Domain = 'Build'
         Args   = @{ Check = $true; NegativeControl = $true }

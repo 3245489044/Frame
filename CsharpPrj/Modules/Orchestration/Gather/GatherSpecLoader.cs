@@ -155,6 +155,11 @@ public static class GatherSpecLoader
                 issues.Add($"[V11] 视图名非法：'{pair.Key}'（须匹配 {GatherSchema.NamePattern}）");
             }
 
+            if (view.Tier is not null && !GatherSchema.IsValidTier(view.Tier))
+            {
+                issues.Add($"[V17] 视图 '{pair.Key}' 的 tier='{view.Tier}' 非法（∈ {string.Join("|", GatherSchema.TierValues)}）");
+            }
+
             if (view.Stages.Count == 0)
             {
                 issues.Add($"[V3] 视图 '{pair.Key}' 无 stages");
@@ -442,7 +447,7 @@ public static class GatherSpecLoader
 
         var keptProduces = produces.Where(produce => !excludeProduces.Contains(produce.Name)).ToList();
 
-        return new GatherViewSpec(child.View, keptStages, keptNeeds, keptProduces);
+        return new GatherViewSpec(child.View, keptStages, keptNeeds, keptProduces, Tier: child.Tier);
     }
 
     private static GatherViewSpec ReadView(string key, JsonObject node)
@@ -505,7 +510,8 @@ public static class GatherSpecLoader
             Extends: ReadText(node["extends"]),
             ExcludeStages: ReadTextArray(node["excludeStages"]),
             ExcludeNeeds: ReadTextArray(node["excludeNeeds"]),
-            ExcludeProduces: ReadTextArray(node["excludeProduces"]));
+            ExcludeProduces: ReadTextArray(node["excludeProduces"]),
+            Tier: ReadText(node["tier"]));
     }
 
     private static bool HasCycle(IReadOnlyList<GatherStageSpec> stages)

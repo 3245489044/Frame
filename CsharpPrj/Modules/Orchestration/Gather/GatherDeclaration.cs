@@ -47,6 +47,31 @@ public static class GatherSchema
     /// <summary>受控命名：小写起，只允许 <c>a-z0-9._-</c>（禁空格/中文/大写，防同一事实两种写法）。</summary>
     public const string NamePattern = "^[a-z][a-z0-9._-]*$";
 
+    /// <summary>
+    /// 频率档闭集（Iteration 设计 §6.5）：视图属性 <c>tier</c> 的唯一取值域。
+    /// <para>语义：base = 骨架常开；template = 跨工作流复用；variant = 可门控关闭；instance = 运行期插入不登记。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<string> TierValues = new[] { "base", "template", "variant", "instance" };
+
+    /// <summary>频率档合法性判定（null / 未登记 ⇒ false）。</summary>
+    public static bool IsValidTier(string? tier)
+    {
+        if (string.IsNullOrWhiteSpace(tier))
+        {
+            return false;
+        }
+
+        foreach (var value in TierValues)
+        {
+            if (string.Equals(value, tier, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>取数函数的**唯一签名**（宿主不得自定义其它形态）。</summary>
     public const string ProducerSignature = "Func<GatherNeedSpec,CancellationToken,Task<object?>>";
 

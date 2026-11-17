@@ -141,9 +141,9 @@ function Get-OwnerRoot([string]$projectFile) {
             if (-not $best -or $r.dir.Length -gt $best.dir.Length) { $best = $r }
         }
     }
-    # 越根工程（Projects\* 经 ProjectReference 进入闭包）：回落首个烘焙根（历史语义——其产物同样落
-    # CsharpPrj 权威目录，实测 Projects\Route\Route.dll 即在其中）；不新增「跳过」以免覆盖收缩。
-    if (-not $best) { $best = $bakeRoots[0] }
+    # 越根工程（经 ProjectReference 进入闭包的 Projects\*）：返回 $null（无归属域）。
+    # 禁回落首个烘焙根 —— 回落会把产品侧源并入 frame-csharp 的输入摘要，令产品侧任意改动都牵引
+    # Frame 权威域判 Stale（D5 / ANTI-SCOPE-ESCAPE）。归属判定只用已声明的烘焙根。
     return $best
 }
 
@@ -253,6 +253,8 @@ $entries = [System.Collections.Generic.List[object]]::new()
 $missing = [System.Collections.Generic.List[string]]::new()
 $stale = [System.Collections.Generic.List[object]]::new()
 $byDll = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+# 越域工程（无烘焙根归属）：输入不计入 frame-csharp，产物仍按在位事实登记 ⇒ 须可见化（禁静默归并）。
+$unrecordedProjects = [System.Collections.Generic.List[string]]::new()
 
 # 来源记录（provenance-v1）取数面：输入集 = 各工程编译输入 ∪ 构建属性/生成式属性；输出集 = 在位产物。
 $inputFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -283,12 +285,16 @@ foreach ($f in $seen) {
     if (-not $byDll.Add($dll)) { continue }   # 同名程序集去重
 
     $owner = Get-OwnerRoot $f
+    # 无归属域：产物路径沿用首个烘焙根（产物确在该权威目录），但**输入面不并入** frame-csharp（D5）。
+    $inDomain = $null -ne $owner
+    if (-not $inDomain) { $owner = $bakeRoots[0] }
     # 越根工程的 rel 不可用 Substring（会错位）⇒ 用 GetRelativePath 口径；同根工程结果与旧实现逐字一致。
     $rel = if ($f.StartsWith($owner.dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
         $f.Substring($owner.dir.Length).TrimStart('\')
     } else {
         Get-RelativePathCompat $owner.dir $f
     }
+    if (-not $inDomain) { [void]$unrecordedProjects.Add($rel) }
     $dllPath = Join-Path $owner.outDir $dll
     $exists = Test-Path $dllPath
     if (-not $exists) { $missing.Add($dll) }
@@ -305,7 +311,8 @@ foreach ($f in $seen) {
     $newestSourceUtcText = $null
     # 输入集取数不依赖产物是否在位（缺产物时也要能说明「输入是哪一代」）。
     $src = Get-NewestSourceUtc $f
-    foreach ($inputFile in @($src.Files)) { [void]$inputFiles.Add($inputFile) }
+    # 输入面归属：越域工程的源归其自身目标域，不进 frame-csharp 摘要（V4：prefix_outside_domain=0）。
+    if ($inDomain) { foreach ($inputFile in @($src.Files)) { [void]$inputFiles.Add($inputFile) } }
     $newestSourceUtc = $src.newestUtc
     $newestSourceFile = $src.newestFile
     if ($exists) {
@@ -332,13 +339,14 @@ foreach ($f in $seen) {
 # 逃生开关 -SkipFreshnessCheck 仅豁免新鲜度（存在性始终生效）。
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Force -Path $outDir | Out-Null }
 $manifest = [pscustomobject]@{
-    generatedUtc = [DateTime]::UtcNow.ToString('o')
-    configuration = $Configuration
-    roots = @($bakeRoots | ForEach-Object { [pscustomobject]@{ label = $_.label; dir = $_.dir; outDir = $_.outDir } })
-    count = $entries.Count
-    missingCount = $missing.Count
-    staleCount = if ($SkipFreshnessCheck) { 0 } else { $stale.Count }
-    entries = $entries
+    generatedUtc       = [DateTime]::UtcNow.ToString('o')
+    configuration      = $Configuration
+    roots              = @($bakeRoots | ForEach-Object { [pscustomobject]@{ label = $_.label; dir = $_.dir; outDir = $_.outDir } })
+    count              = $entries.Count
+    missingCount       = $missing.Count
+    staleCount         = if ($SkipFreshnessCheck) { 0 } else { $stale.Count }
+    unrecordedProjects = @($unrecordedProjects)
+    entries            = $entries
 }
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $manifestPath -Encoding utf8
 
@@ -363,11 +371,18 @@ if ($entries.Count -gt 0) {
         entryCount   = $entryDigests.Count
         entries      = $entryDigests
         inputCount   = $inputRel.Count
+        unrecordedProjects = @($unrecordedProjects)
         inputFiles   = $inputRel
         outputs      = $outputRel
     }
     Write-ProvenanceRecord -Path $provenancePath -Record $provenanceRecord
     Write-Host ("[CsharpBakeManifest] provenance 已记录：{0}（entries={1}）" -f $provenancePath, $entryDigests.Count) -ForegroundColor DarkGray
+}
+
+if ($unrecordedProjects.Count -gt 0) {
+    Write-Host ("[CsharpBakeManifest] {0} 个越域工程（无烘焙根归属）：其源不计入 frame-csharp 输入面，产物仍在位登记。" -f @($unrecordedProjects | Sort-Object -Unique).Count) -ForegroundColor Yellow
+    foreach ($u in @($unrecordedProjects | Sort-Object -Unique)) { Write-Host ("   - " + $u) -ForegroundColor Yellow }
+    Write-Host '   处置：在其自身目标域声明来源（ProvenanceSets.props 的 SourceRoot/Scope），禁静默并入 frame-csharp。' -ForegroundColor DarkYellow
 }
 
 $freshnessOk = $SkipFreshnessCheck -or $stale.Count -eq 0

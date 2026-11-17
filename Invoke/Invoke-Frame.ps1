@@ -239,14 +239,62 @@ if (-not $bound.ContainsKey('CasesRoot')) {
 $specCliProject = Join-Path $repoRoot 'Environment\CentralTest\SpecSourceGen\Cli\SpecSourceGen.Cli.csproj'
 $specCliDll = Join-Path $repoRoot 'Environment\CentralTest\BuildOutput\Debug\net10.0\SpecSourceGen.Cli.dll'
 
+# ── 取门动作的执行体边界 ──
+# 门锁的互斥载体是**进程内文件句柄**：句柄只在持有进程退出时由内核回收。若取门发生在长驻宿主
+# （VS Code 集成终端 / agent 常驻 shell）里，一次被中断的调用会让锁永不释放（实测：全仓排队 30 分钟）。
+# 故把「会取仓库级构建门的动作」一律收敛到短命子进程：锁生命周期 = 进程生命周期。
+# 载体 = 动作清单（结构事实）；子进程以 WF_GATE_BOUNDED_CHILD 标记防递归。
+$script:GateBoundedActions = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective')
+
+function ConvertTo-BoundedCliArgs {
+    <# 已绑定参数 → 子进程 argv（switch 仅在为真时出现；数组沿用既有 CSV 约定；Exclude=父侧已判定丢弃者）。 #>
+    param(
+        [hashtable]$BoundParameters,
+        [string[]]$Exclude = @()
+    )
+
+    $argv = @()
+    foreach ($key in @($BoundParameters.Keys | Sort-Object)) {
+        if ($key -in @('Action')) { continue }
+        if ($Exclude -contains $key) { continue }
+        $value = $BoundParameters[$key]
+        if ($null -eq $value) { continue }
+        if ($value -is [switch]) { if ($value.IsPresent) { $argv += ('-' + $key) }; continue }
+        if ($value -is [bool]) { if ($value) { $argv += ('-' + $key) }; continue }
+        $argv += ('-' + $key)
+        if ($value -is [string]) { $argv += $value; continue }
+        if ($value -is [System.Collections.IEnumerable]) { $argv += (@($value) -join ','); continue }
+        $argv += [string]$value
+    }
+    return , $argv
+}
+
 $rc = 0
 try {
     switch ([string]$entry['Kind']) {
         'Ps' {
             $target = Resolve-DispatchTarget -BaseDir $PSScriptRoot -RelativePath ([string]$entry['Target'])
             $params = New-DispatchParams -Entry $entry -BoundParameters $bound
-            & $target @params
-            $rc = Get-NormalizedExitCode
+            $boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
+            if ((-not $boundedChild) -and ($script:GateBoundedActions -contains [string]$Action)) {
+                # 短命子进程执行体：锁随进程退出被内核回收 ⇒ 中断不再产生永久占用
+                # 父侧已判定「未声明」的参数不得透传（否则子进程被同一契约再拒一次，语义静默改变）
+                $childDropParams = @($bound.Keys | Where-Object { $envelopeParams -notcontains $_ -and $acceptedParams -notcontains $_ })
+                $childArgs = @('-NoProfile', '-File', $PSCommandPath, '-Action', [string]$Action) + (ConvertTo-BoundedCliArgs -BoundParameters $bound -Exclude $childDropParams)
+                $pwshExe = (Get-Process -Id $PID).Path
+                $prevBounded = $env:WF_GATE_BOUNDED_CHILD
+                $env:WF_GATE_BOUNDED_CHILD = '1'
+                try {
+                    Write-Host ("[Invoke-Frame] 子进程执行（取门动作；锁生命周期=进程生命周期）：{0}" -f ($childArgs -join ' ')) -ForegroundColor DarkGray
+                    & $pwshExe @childArgs
+                    $rc = Get-NormalizedExitCode
+                }
+                finally { $env:WF_GATE_BOUNDED_CHILD = $prevBounded }
+            }
+            else {
+                & $target @params
+                $rc = Get-NormalizedExitCode
+            }
         }
         'SpecCli' {
             if ($Action -eq 'invoke-specgen' -and $EmitManifest) { $bound['Manifest'] = $true }

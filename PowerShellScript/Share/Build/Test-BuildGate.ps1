@@ -110,10 +110,11 @@ if ($Invalidate) {
 
 $gitCommand = Get-Command -Name 'git' -ErrorAction SilentlyContinue
 if ($null -eq $gitCommand -or [string]::IsNullOrWhiteSpace($gitCommand.Source)) {
-    Write-Gate '未找到 git：判据不可得，按需要编译' 'Yellow'
-    if ($UpdateStamp) { exit 1 }
-    if ($Json) { (@{ decision = 'Build'; reasonCode = 'toolchain-unknown'; evidence = @{} } | ConvertTo-Json -Depth 6 -Compress) }
-    exit 0
+    # 判据不可得 ⇒ Refuse（exit 12）。禁以「按需要编译/全量构建」掩盖判据缺口（用户裁决 2026-11-17）。
+    $reason = 'judge-unavailable:git'
+    Write-Gate '判据不可得：未找到 git（禁回退全量构建）' 'Red'
+    if ($Json) { (@{ decision = 'Refuse'; reasonCode = $reason; buildTargets = @(); narrowed = $false; evidence = @{} } | ConvertTo-Json -Depth 6 -Compress) }
+    exit 12
 }
 $gitExe = $gitCommand.Source
 
@@ -425,7 +426,9 @@ $unrecordedConsumers = @($consumerRows | Where-Object { $_.State -eq 'Unrecorded
 $degenerateConsumers = @($consumerRows | Where-Object { $_.State -eq 'Degenerate' })
 
 if ($unresolvedAll.Count -gt 0) {
-    $reason = 'evidence-unavailable'
+    # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
+    $decision = 'Refuse'
+    $reason = 'judge-unavailable:git-state({0})' -f (($unresolvedAll | Select-Object -First 3) -join '; ')
 }
 elseif ($degenerateConsumers.Count -gt 0) {
     # 判据无区分力（两侧同 provider）⇒ 拒绝出结论（INV-P3），禁静默放行。
@@ -496,6 +499,7 @@ else {
 #   · BuildTargetMap.props 的 DistributionTarget/Consumers 与 DistributionProfile=launch；
 #   · ProvenanceSets.props 的 <BuildTarget>（消费域 → 构建目标显式映射）。
 # fail-closed：只有跨代/缺记录两类原因允许窄集；其余原因 buildTargets 为空 ⇒ 全量构建。
+# 但**窄集判据本身不可得**（声明面缺失/不可解析/无 launch 目标集）⇒ Refuse，禁回退全量（用户裁决 2026-11-17）。
 $buildTargets = @()
 $narrowReasonPrefixes = @('stale-generation:', 'upstream-generation-newer:', 'provenance-unrecorded:')
 $narrowable = @($narrowReasonPrefixes | Where-Object { $reason.StartsWith($_) }).Count -gt 0
@@ -503,6 +507,7 @@ if ($narrowable) {
     $targetConsumers = @{}
     $launchTargets = @()
     $mapProps = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\props\BuildTargetMap.props'
+    $mapOk = $false
     if (Test-Path -LiteralPath $mapProps) {
         try {
             $mapDoc = [xml](Get-Content -LiteralPath $mapProps -Raw)
@@ -514,11 +519,19 @@ if ($narrowable) {
                 if ([string]$p.Include -ne 'launch') { continue }
                 $launchTargets = @(([string]$p.Targets) -split ';' | Where-Object { $_ })
             }
+            $mapOk = $true
         }
         catch {
-            Write-Gate ("窄集判据不可得（BuildTargetMap.props 不可解析）：按全量构建。{0}" -f $_.Exception.Message) 'Yellow'
-            $launchTargets = @()
+            Write-Gate ("窄集判据不可得（BuildTargetMap.props 不可解析）：{0}" -f $_.Exception.Message) 'Red'
         }
+    }
+    else {
+        Write-Gate ("窄集判据不可得（BuildTargetMap.props 缺失）：{0}" -f $mapProps) 'Red'
+    }
+    # 判据不可得 ⇒ Refuse（用户裁决 2026-11-17：禁以「全量构建」掩盖窄集判据缺口）。
+    if (-not $mapOk -or @($launchTargets).Count -eq 0) {
+        $decision = 'Refuse'
+        $reason = 'judge-unavailable:narrow-map'
     }
 
     $scopeRows = @(Get-ProvenanceScopes -DeclarationsPath $provenanceDeclarations)
@@ -600,14 +613,22 @@ if ($Json) {
 
 if ($decision -eq 'Refuse') {
     Write-Gate ("decision=Refuse reason={0}" -f $reason) 'Red'
-    Write-Gate '本仓产物与当前上游烘焙产物不同代（跨仓混合代）∧ 工作树有构建相关改动 ⇒ 不自动编译，且拒绝启动。' 'Yellow'
+    if ($reason -like 'judge-unavailable:*') {
+        Write-Gate '判据不可得：无法判定「源码 ↔ 产物」是否同代 ⇒ 拒绝出结论，也不回退全量构建。' 'Yellow'
+    }
+    else {
+        Write-Gate '本仓产物与当前上游烘焙产物不同代（跨仓混合代）∧ 工作树有构建相关改动 ⇒ 不自动编译，且拒绝启动。' 'Yellow'
+    }
     foreach ($c in $staleConsumers) {
         Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason) 'DarkRed'
     }
     foreach ($e in @($staleConsumers | ForEach-Object { @($_.Evidence) } | Select-Object -First 6)) {
         Write-Detail ("             依据：{0}" -f $e)
     }
-    $fastHint = if (@($buildTargets).Count -gt 0) {
+    $fastHint = if ($reason -like 'judge-unavailable:*') {
+        '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动；禁用全量构建掩盖判据缺口'
+    }
+    elseif (@($buildTargets).Count -gt 0) {
         'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f @($buildTargets).Count, ($buildTargets -join ',')
     }
     else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }

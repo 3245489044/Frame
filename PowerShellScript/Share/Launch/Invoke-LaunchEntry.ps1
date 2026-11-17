@@ -365,13 +365,21 @@ if ($options.GateOnly -or $options.Diagnose) {
 
 # ---- S3.5 跨仓代际拒绝（Refuse）：不自动编译（脏策略）且拒绝启动（禁混合代运行）----
 if ($decision -eq 'Refuse') {
-    Write-LaunchTrace 'ERROR' ("[S3.5] 跨代拒绝启动：{0}" -f $reason)
-    Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（跨仓混合代），且工作树有构建相关改动。' 'Red'
+    Write-LaunchTrace 'ERROR' ("[S3.5] 跨代/判据缺口拒绝启动：{0}" -f $reason)
+    if ($reason -like 'judge-unavailable:*') {
+        Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+    }
+    else {
+        Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（跨仓混合代），且工作树有构建相关改动。' 'Red'
+    }
     foreach ($s in @($gateJson.staleConsumers)) {
         if ($null -eq $s) { continue }
         Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
     }
-    $fastHint = if ($narrowTargets.Count -gt 0) {
+    $fastHint = if ($reason -like 'judge-unavailable:*') {
+        '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动'
+    }
+    elseif ($narrowTargets.Count -gt 0) {
         'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f $narrowTargets.Count, ($narrowTargets -join ',')
     }
     else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }

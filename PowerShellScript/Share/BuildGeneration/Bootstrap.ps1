@@ -33,11 +33,13 @@ function Initialize-BuildGeneration {
     }
 
     $loaded = Get-Module -Name 'BuildGeneration'
-    if ($null -ne $loaded -and -not [string]::IsNullOrWhiteSpace([string]$loaded.Path) -and
-        [string]::Equals([IO.Path]::GetFullPath([string]$loaded.Path), $full, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $loaded
-    }
+    $samePath = ($null -ne $loaded -and -not [string]::IsNullOrWhiteSpace([string]$loaded.Path) -and
+        [string]::Equals([IO.Path]::GetFullPath([string]$loaded.Path), $full, [System.StringComparison]::OrdinalIgnoreCase))
 
+    # 关键：即便已加载，也要做一次幂等 -Global 导入（无 -Force ⇒ 不重载、不换实例）。
+    # 原因：模块可能只存在于某个**嵌套**模块实例中（Get-Module 命中但调用方作用域不可见），
+    # 跳过导入会让调用方在运行期报 CommandNotFound（实测：PlanSnapshot → Get-ProvenanceIndexedFileHashes）。
     Import-Module $full -Global -DisableNameChecking
+    if ($samePath) { return $loaded }
     return (Get-Module -Name 'BuildGeneration')
 }

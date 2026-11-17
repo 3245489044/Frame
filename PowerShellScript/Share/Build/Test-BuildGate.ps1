@@ -76,12 +76,15 @@ if (-not (Test-Path -LiteralPath $coreModule)) {
 . $coreModule
 
 # 来源代际判据（唯一实现 = Share\BuildGeneration\BuildGeneration.psm1；本件只读两份记录，不重算摘要）
+# 导入单入口（D-04）：本件会被 Register-BuildGateIntent/Receipt **同进程**调用，`-Force` 会重载内核并
+# 顶掉调用方（如 PlanSnapshot）已引用的实例 ⇒ 后续 kernel 调用 CommandNotFound（E-05/D-08 复发）。
 $provenanceModule = Join-Path $PSScriptRoot '..\BuildGeneration\BuildGeneration.psm1'
 if (-not (Test-Path -LiteralPath $provenanceModule)) {
     Write-Gate ("缺少代际判据内核：{0}" -f $provenanceModule) 'Red'
     exit 2
 }
-Import-Module $provenanceModule -Force -Global -DisableNameChecking
+. (Join-Path $PSScriptRoot '..\BuildGeneration\Bootstrap.ps1')
+[void](Initialize-BuildGeneration -Path $provenanceModule)
 
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-ProjectRoot }
 if (-not (Test-Path -LiteralPath $RepoRoot)) {

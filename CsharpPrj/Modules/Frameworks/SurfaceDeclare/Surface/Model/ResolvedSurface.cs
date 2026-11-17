@@ -89,6 +89,13 @@ public sealed record ResolvedMaterial(
     /// <summary>材质显式声明的装饰能力（<c>decor</c> 列；None = 未声明）。</summary>
     public SurfaceDecoration Decoration { get; init; } = SurfaceDecoration.None;
 
+    /// <summary>
+    /// 材质显式声明的回退材质 id（<c>fallback</c> 列；空 = 未声明）。
+    /// <para>与 <see cref="FallbackUsed"/> 是两件事：本字段是声明，后者是本次解析实际用到的回退。
+    /// 声明式回退形态（<c>SurfaceGlassSpec.WithoutBackdrop</c>）只读本字段。</para>
+    /// </summary>
+    public string Fallback { get; init; } = string.Empty;
+
     /// <summary>材质是否写了 <c>decor</c> 列（区分「声明为空」与「根本没声明」）。</summary>
     public bool DecorDeclared { get; init; }
 

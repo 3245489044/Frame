@@ -26,7 +26,7 @@ public static class SurfaceSlotsGenerated
     public const string GeneratedFrom = "Config/ui/ui.entry.ushar";
 
     /// <summary>声明指纹（= ui.generated.json 的 fingerprint）。</summary>
-    public const string Fingerprint = "69764c7bff8a9f9a925173197ad9825a509ac8323e588cdf4426a1f03440d894";
+    public const string Fingerprint = "ba178a12ac1e28ccf6a87997d5a38fdf77d66e1692c67562623449c0ba4ad1d9";
 
     /// <summary>矩阵行（root/nested 已展开）。</summary>
     public static readonly IReadOnlyList<SurfaceSlotRow> Rows = new SurfaceSlotRow[]
@@ -80,8 +80,8 @@ public static class SurfaceSlotsGenerated
         new SurfaceSlotDeclaration(SurfaceSlotNames.RowHover, "none", "no-backdrop", "leaf-row-no-draw-surface"),
         new SurfaceSlotDeclaration(SurfaceSlotNames.LeafSurface, "none", "no-backdrop", "leaf-property-face-inherits-ancestor"),
         new SurfaceSlotDeclaration(SurfaceSlotNames.NestedSurface, "none", "no-backdrop", "leaf-nested-inherits-ancestor-face"),
-        new SurfaceSlotDeclaration(SurfaceSlotNames.OverlaySurface, "none", "no-backdrop", "leaf-overlay-samples-host-self"),
-        new SurfaceSlotDeclaration(SurfaceSlotNames.BubbleSurface, "none", "no-backdrop", "leaf-part-face-shares-host-session"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.OverlaySurface, "backdrop", "glass-leaf", "owner-draw-overlay-face"),
+        new SurfaceSlotDeclaration(SurfaceSlotNames.BubbleSurface, "backdrop", "glass-leaf", "owner-draw-bubble-face"),
         new SurfaceSlotDeclaration(SurfaceSlotNames.BubbleStroke, "none", "no-backdrop", "leaf-stroke-no-area"),
         new SurfaceSlotDeclaration(SurfaceSlotNames.PanelStroke, "none", "no-backdrop", "leaf-stroke-no-area"),
     };

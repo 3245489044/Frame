@@ -44,6 +44,38 @@ public static class SurfaceBackdropDemandRules
 }
 
 /// <summary>
+/// 槽声明 → 本帧玻璃规格的**唯一映射点**：声明要背板 ⇒ 用窗口规格；不要背板 ⇒ 用该材质声明的回退形态。
+/// <para>这里不做「玻璃/实心」帧判定，也不构造全局 <see cref="SurfaceGlassSpec.Opaque"/>：
+/// 每个槽的形态由自己的声明（槽容量 + 材质层栈 + fallback）决定，混合是合法结果。</para>
+/// <para>回退键只取材质声明的 <c>fallback</c>（<see cref="ResolvedMaterial.FallbackUsed"/>；
+/// 未回退时用通用 <c>flat</c>）；缺声明由声明门禁拦截，本方法不猜层栈。</para>
+/// </summary>
+public static class SurfaceSlotSpecResolver
+{
+    /// <summary>未回退时的通用回退键（= 声明表里 <c>surface_material_flat</c> 的键）。</summary>
+    public const string DefaultFallbackKey = "flat";
+
+    /// <summary>
+    /// 解析单槽规格（**唯一实现**）。
+    /// </summary>
+    /// <param name="window">窗口级玻璃规格（声明要背板的槽直接用它）。</param>
+    /// <param name="slot">槽声明结论。</param>
+    /// <param name="material">该槽已解析材质（可空 ⇒ 只能用通用回退键）。</param>
+    public static SurfaceGlassSpec Resolve(
+        SurfaceGlassSpec window, in UiSurfaceSlotSpec slot, ResolvedMaterial? material)
+    {
+        if (slot.UsesBackdrop) return window;
+
+        var fallbackKey = !string.IsNullOrWhiteSpace(material?.Fallback)
+            ? material!.Fallback
+            : !string.IsNullOrWhiteSpace(material?.FallbackUsed)
+                ? material!.FallbackUsed!
+                : DefaultFallbackKey;
+        return window.WithoutBackdrop(fallbackKey, slot.Reason);
+    }
+}
+
+/// <summary>
 /// 一张卡片的**完整面**（Base + Dynamic + Chrome + FrameEdge 已在位图内合成）。
 /// <para><see cref="Inherited"/> = 继承父面（不产面）；<see cref="Face"/> 为 null 且非继承 ⇒ 失败。</para>
 /// <para>所有权：<see cref="Owned"/> = true（CPU 自有，由 Store 释放）；false = 借用（引擎帧泵）。</para>
@@ -176,45 +208,6 @@ public sealed record SurfaceGatherFrame(
         null,
         SurfaceCompositionCapability.Unavailable,
         viewport);
-
-    /// <summary>本槽的契约玻璃裁决（唯一读取面；未判定 ⇒ null）。</summary>
-    /// <param name="slot">材质槽。</param>
-    public UiGlassVerdict? SlotVerdictOf(string slot)
-        => Plan.Contract is { } contract && contract.SlotVerdictMap.TryGetValue(slot, out var verdict)
-            ? verdict
-            : null;
-
-    /// <summary>本槽的玻璃规格（窗口规格 × 该槽裁决；判据在 Card，宿主只组装）。</summary>
-    /// <param name="slot">材质槽。</param>
-    public SurfaceGlassSpec SpecFor(string slot)
-    {
-        var window = Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque;
-        var row = Plan.TransparencyRowFor(slot);
-        // 未建表（未装载 Card 逐槽决策）⇒ 显式降级为旧口径；alpha 列缺失即不可判定，禁伪造。
-        if (row is not { } value || value.Alpha == UiAlphaHandling.Unavailable)
-        {
-            var fallback = SlotVerdictOf(slot);
-            return UiGlassPolicy.ClampsToOpaque(fallback)
-                ? SurfaceGlassSpec.Opaque with { Reason = UiGlassPolicy.ReasonOf(fallback!.Value, slot) }
-                : window;
-        }
-
-        var decision = TransparencyGate.Decide(value, default, window.EmitsBackdrop);
-        return decision.ClampsToOpaque
-            ? SurfaceGlassSpec.Opaque with { Reason = decision.Reason }
-            : window;
-    }
-
-    /// <summary>本槽是否参与帧级玻璃聚合（表行 ⇒ 闸裁决；未建表 ⇒ 旧判据显式降级）。</summary>
-    /// <param name="slot">材质槽。</param>
-    public bool ParticipatesInFrameGlass(string slot)
-    {
-        var row = Plan.TransparencyRowFor(slot);
-        if (row is not { } value || value.Alpha == UiAlphaHandling.Unavailable)
-            return UiGlassPolicy.ParticipatesInFrameGlass(SlotVerdictOf(slot));
-
-        return TransparencyGate.Decide(value, default, false).ParticipatesInFrameGlass;
-    }
 
     /// <summary>
     /// 回填本帧事实（**唯一回填点**：合成入口解析出 facts 后调用一次）。

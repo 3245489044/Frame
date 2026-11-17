@@ -364,6 +364,12 @@ public sealed record SurfaceGlassSpec(
     public bool SupportsBlur => BlurSigma > 0f && !Degraded(OpticsDegrades, SurfaceGlassFeature.Blur);
 
     /// <summary>
+    /// 本规格是否已被材质声明显式关闭背板采样（<see cref="WithoutBackdrop"/> 产出）。
+    /// <para>这是「材质自己说不采背板」，不是「载体达不到」：<see cref="Admission"/> 仍保留原事实。</para>
+    /// </summary>
+    public bool BackdropSuppressed { get; init; }
+
+    /// <summary>
     /// 体积光学声明值（τ/吸收色/Ior/随深度模糊/板厚；未声明字段为 <c>null</c>）。
     /// <para>与选层结论独立：即便本卡未达玻璃层，声明过的体积光学仍是事实，故各返回路径都带上它。
     /// σ 不在这里换算 —— 唯一换算入口是 <c>MathematicalAlgorithms.Optics.OpticalMath.SigmaFromTransmittance</c>
@@ -498,9 +504,73 @@ public sealed record SurfaceGlassSpec(
     /// <para>等待态（<see cref="AwaitingBackdrop"/>）不放行：没有像素时说「放行」就是冒充。</para>
     /// </summary>
     public bool EmitsBackdrop
-        => SurfaceTierCompat.IsSupported(Tier)
+        => !BackdropSuppressed
+           && SurfaceTierCompat.IsSupported(Tier)
            && !AwaitingBackdrop
            && (Admission == SurfaceBackdropAdmission.Unknown || Admission.Admits());
+
+    /// <summary>
+    /// 材质声明的「不要背板」形态（**唯一降级实现**）：保留本材质的染色/润边/内阴影等声明项，
+    /// 只关闭依赖背板像素的项（blur/refract/dispersion），并记录 <paramref name="fallbackKey"/> 作为来因。
+    /// <para>这不是全局 Opaque：档位、染色、润边、体积光学都保留；实心感来自「不采背板 + 本材质底色」，
+    /// 而不是另一张写死的不透明规格。</para>
+    /// <para><paramref name="fallbackKey"/> 唯一来源 = 材质声明的 <c>fallback</c>（缺省 <c>flat</c>）；
+    /// 缺失应由声明门禁拦截，本方法不猜材质层栈。</para>
+    /// </summary>
+    /// <param name="fallbackKey">材质声明的回退材质/形态键（如 <c>flat</c>）。</param>
+    /// <param name="reason">槽级原因码（空 ⇒ 用 <c>material-fallback:&lt;key&gt;</c>）。</param>
+    public SurfaceGlassSpec WithoutBackdrop(string fallbackKey, string reason)
+    {
+        var key = string.IsNullOrWhiteSpace(fallbackKey) ? "flat" : fallbackKey.Trim();
+        var ledger = new List<SurfaceGlassOpticsDegrade>(3);
+        if (BlurSigma > 0f)
+        {
+            ledger.Add(new SurfaceGlassOpticsDegrade(
+                SurfaceGlassFeature.Blur, FallbackKey, key, FallbackReason + key));
+        }
+
+        if (RefractStrength > 0f)
+        {
+            ledger.Add(new SurfaceGlassOpticsDegrade(
+                SurfaceGlassFeature.Refract, FallbackKey, key, FallbackReason + key));
+        }
+
+        if (Dispersion > 0f)
+        {
+            ledger.Add(new SurfaceGlassOpticsDegrade(
+                SurfaceGlassFeature.Dispersion, FallbackKey, key, FallbackReason + key));
+        }
+
+        return this with
+        {
+            BlurSigma = 0f,
+            RefractStrength = 0f,
+            Dispersion = 0f,
+            Fallback = FallbackOf(key),
+            Reason = string.IsNullOrEmpty(reason) ? FallbackReason + key : reason,
+            BackdropSuppressed = true,
+            BackdropState = SurfaceSourceState.Unavailable,
+            OpticsDegrades = ledger.Count == 0
+                ? Array.Empty<SurfaceGlassOpticsDegrade>()
+                : (IReadOnlyList<SurfaceGlassOpticsDegrade>)ledger,
+            // 兑现视图描述的是「原声明在算路上兑不兑现」；本规格已不采背板，保留会让读者读到相反结论。
+            DeliveryViews = Array.Empty<SurfaceGlassDeliveryView>(),
+        };
+    }
+
+    /// <summary>材质回退的判定键（与其它扣减键同形）。</summary>
+    public const string FallbackKey = "material.fallback";
+
+    /// <summary>材质回退原因码前缀。</summary>
+    public const string FallbackReason = "material-fallback:";
+
+    /// <summary>回退键 → 显式降级形态（只做词映射，不猜层栈）。</summary>
+    private static SurfaceGlassFallback FallbackOf(string key) => key.ToLowerInvariant() switch
+    {
+        "opaque" => SurfaceGlassFallback.Opaque,
+        "unsupported" => SurfaceGlassFallback.Unsupported,
+        _ => SurfaceGlassFallback.Emulated,
+    };
 
     /// <summary>
     /// 选层（唯一入口，**单次求值 + 单向派生**）：声明档 → 载体可达档 → 有效档，随后按背板内容事实做**光学项降级**。

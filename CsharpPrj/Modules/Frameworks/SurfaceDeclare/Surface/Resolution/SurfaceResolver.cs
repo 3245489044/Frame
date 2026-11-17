@@ -618,6 +618,8 @@ public static class SurfaceResolver
             with
             {
                 FallbackStep = decision.Step,
+                // 声明面原样带出（不是 FallbackUsed）：玻璃回退形态只认材质自己写了什么。
+                Fallback = material.Fallback,
                 Decoration = decoration,
                 DecorDeclared = decorDeclared,
                 // 相交行为与装饰同源（生效材质）：未声明 ⇒ null，显式 stack ⇒ Stack，禁把缺省写回。

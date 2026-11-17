@@ -69,6 +69,11 @@ public static class SurfacePlanBuilder
         var decisionSource = decisions?.Invoke();
         var drawDecisions = DecisionsFor(decisionSource, channel);
         var propertyDecisions = DecisionsFor(decisionSource, propertyChannel);
+        // C3：Card 计划与机制层同档时，材质/兜底由 Card 决定；不同档 ⇒ null（保持机制层映射，禁跨档错配）。
+        Func<string, UiMaterialChoice?>? materialChooser = decisionSource is not null
+            && string.Equals(decisionSource.Profile, profile, StringComparison.OrdinalIgnoreCase)
+                ? slot => decisionSource.MaterialFor(slot, "root")
+                : null;
         // 每个载体只建一次能力矩阵/层规格；契约求值与视图解析共用同一上下文（禁止第二套解析）。
         var context = SurfaceResolver.Prepare(program.Declaration);
         foreach (var view in program.Views.Keys)
@@ -81,7 +86,8 @@ public static class SurfacePlanBuilder
                 profile,
                 tokens: effective,
                 overrides: selection.Overrides,
-                decisions: drawDecisions);
+                decisions: drawDecisions,
+                materialChooser: materialChooser);
             views[view] = resolved;
             CollectIssues(view, resolved, issues);
         }
@@ -100,7 +106,8 @@ public static class SurfacePlanBuilder
                     tokens: effective,
                     overrides: selection.Overrides,
                     channel: propertyChannel,
-                    decisions: propertyDecisions);
+                    decisions: propertyDecisions,
+                    materialChooser: materialChooser);
             }
         }
 
@@ -115,7 +122,8 @@ public static class SurfacePlanBuilder
             foreach (var slot in slotSpec.Materials.Keys)
             {
                 if (SurfaceResolver.ResolveProfileSlot(
-                        program.Declaration, context, slotProfile, effectiveCarrier, slot) is { } material)
+                        program.Declaration, context, slotProfile, effectiveCarrier, slot,
+                        materialChooser: materialChooser) is { } material)
                 {
                     planMaterials[slot] = material;
                 }

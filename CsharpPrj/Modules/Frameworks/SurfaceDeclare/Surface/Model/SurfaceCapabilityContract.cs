@@ -463,9 +463,7 @@ public sealed class SurfaceCapabilityContract
         bool AcceptsBackdrop(string slot) => ProjectedAcceptsBackdrop(slots, slot);
 
         bool IntentOf(string slot)
-            => glassIntent != GlassIntentMode.None
-               && !glassExceptions.Contains(slot)
-               && (glassIntent == GlassIntentMode.All || AcceptsBackdrop(slot));
+            => UiGlassIntentPolicy.IntentOf(glassIntent, AcceptsBackdrop(slot), glassExceptions.Contains(slot));
 
         // requires 里没有任何结构槽可承接 ⇒ 声明了也无处兑现（容量超限的唯一降级/判红点，不另设第二处）。
         var capacity = SurfaceDecoration.None;
@@ -604,9 +602,7 @@ public sealed class SurfaceCapabilityContract
             var structuralCapacity = structural.Contains(slotName);
             var fact = new UiSlotGlassFact(
                 slotName, material.MaterialId, structuralCapacity, declares, delivers);
-            var verdict = UiGlassPolicy.Decide(fact, AdmissionWordOf(backdropAdmission));
-            verdicts.Add(new UiSlotGlassVerdict(
-                slotName, material.MaterialId, structuralCapacity, declares, delivers, verdict));
+            verdicts.Add(UiGlassPolicy.VerdictOf(fact, AdmissionWordOf(backdropAdmission)));
         }
 
         // 槽唯一性断言：判定表按键读取，出现同名两行即「同槽两结论」（禁首命中掩盖）。
@@ -701,14 +697,6 @@ public sealed class SurfaceCapabilityContract
         return -1;
     }
 
-    /// <summary>玻璃意图模式（词表 none/surfaces/all；单源 = 设置 <c>glass_intent</c>）。</summary>
-    private enum GlassIntentMode
-    {
-        None,
-        Surfaces,
-        All,
-    }
-
     /// <summary>例外理由词表（与声明注释同一张表；未知理由 ⇒ 该条不生效并判红）。</summary>
     private static readonly IReadOnlySet<string> GlassExceptionReasons =
         new HashSet<string>(new[] { "stroke-only", "state-variant", "platform-native" }, StringComparer.Ordinal);
@@ -716,15 +704,16 @@ public sealed class SurfaceCapabilityContract
     /// <summary>
     /// 解析本档生效的玻璃意图模式：全局 <c>glass_intent</c> 是根，档自己的 <c>values.glass</c> 才是覆盖。
     /// 覆盖只读本档记录、不沿 extends 合并，否则 default 的覆盖会漏到 glass_dark / glass_light。
-    /// 缺失/非法 ⇒ <see cref="GlassIntentMode.None"/> + <c>contract-glass-intent-*</c>（fail-closed）。
+    /// 缺失/非法 ⇒ <see cref="UiGlassIntentMode.None"/> + <c>contract-glass-intent-*</c>（fail-closed）。
+    /// <para>词表解析已上移 Card（<see cref="UiGlassIntentPolicy.ParseMode"/>）；本方法只做档级覆盖取值。</para>
     /// </summary>
-    private static GlassIntentMode GlassIntentModeOf(
+    private static UiGlassIntentMode GlassIntentModeOf(
         SurfaceProgramDeclaration program, string profileName, List<SurfaceIssue> violations)
     {
         if (!program.Settings.TryGetValue("glass_intent", out var declared) || string.IsNullOrWhiteSpace(declared))
         {
             violations.Add(new SurfaceIssue("contract-glass-intent-undeclared", profileName + ":glass_intent"));
-            return GlassIntentMode.None;
+            return UiGlassIntentMode.None;
         }
 
         var word = program.Profiles.TryGetValue(profileName, out var profile)
@@ -734,13 +723,10 @@ public sealed class SurfaceCapabilityContract
             ? own
             : declared;
 
-        var normalized = word.Trim().ToLowerInvariant();
-        if (normalized == "none") return GlassIntentMode.None;
-        if (normalized == "surfaces") return GlassIntentMode.Surfaces;
-        if (normalized == "all") return GlassIntentMode.All;
+        if (UiGlassIntentPolicy.ParseMode(word) is { } mode) return mode;
 
         violations.Add(new SurfaceIssue("contract-glass-intent-invalid", profileName + ":" + word));
-        return GlassIntentMode.None;
+        return UiGlassIntentMode.None;
     }
 
     /// <summary>

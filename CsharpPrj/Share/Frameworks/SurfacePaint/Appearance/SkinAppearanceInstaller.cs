@@ -242,16 +242,21 @@ public static class SkinAppearanceInstaller
         // 材质解析按通道读同一张 Card 决策表（alpha 唯一裁决点）；无决策源 ⇒ null ⇒ 已登记降级口径。
         var propertyDecisions = SurfacePlanBuilder.DecisionsFor(target.SurfaceDecisions, target.PropertyChannelId);
         var drawDecisions = SurfacePlanBuilder.DecisionsFor(target.SurfaceDecisions, "draw");
+        // C3：与机制层同档时，材质/兜底由 Card 计划给出；不同档保持机制层映射（禁跨档错配）。
+        Func<string, UiMaterialChoice?>? materialChooser = target.SurfaceDecisions is { } decisionSource
+            && string.Equals(decisionSource.Profile, profile, StringComparison.OrdinalIgnoreCase)
+                ? slot => decisionSource.MaterialFor(slot, "root")
+                : null;
         // 属性通道全局回退：优先声明档的 row_surface（实心 muted 材质），缺失才回落面板槽（零回归）。
         var globalProperty = SurfaceResolver.ResolveProfileSlot(
                                 program, context, profile, carrierId, SurfaceSlotNames.RowSurface,
-                                target.PropertyChannelId, propertyDecisions)
+                                target.PropertyChannelId, propertyDecisions, materialChooser)
                             ?? SelectGlobal(byKeyProperty, SurfaceSlotNames.PanelSurface);
         // 族槽目录：槽名来自族声明（不是装配器硬编码），draw / property 各解析一次。
         var familyProperty = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
-                program, context, profile, carrierId, slot, target.PropertyChannelId, propertyDecisions));
+                program, context, profile, carrierId, slot, target.PropertyChannelId, propertyDecisions, materialChooser));
         var familyDraw = SurfaceFamilyMaterialIndex.Build(SurfaceControlFamilyRegistry.Families, slot => SurfaceResolver.ResolveProfileSlot(
-                program, context, profile, carrierId, slot, channel: null, decisions: drawDecisions));
+                program, context, profile, carrierId, slot, channel: null, decisions: drawDecisions, materialChooser: materialChooser));
         var controlFace = familyProperty.TryGetValue(SurfaceSlotNames.ControlFace, out var face) ? face : null;
         // 发布面（唯一写入口）：七个面（draw/property 容器目录、draw/property 族槽、draw/property 全局回退、页面底色）
         // 一次整份快照发布，代次只 +1；「哪些字段必须一起换」由类型固定，不再靠调用方纪律。

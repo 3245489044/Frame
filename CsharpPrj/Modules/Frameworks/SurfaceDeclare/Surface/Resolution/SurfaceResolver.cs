@@ -72,7 +72,8 @@ public static class SurfaceResolver
         string carrierId,
         string slot,
         string? channel = null,
-        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
+        Func<string, UiMaterialChoice?>? materialChooser = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
@@ -80,19 +81,28 @@ public static class SurfaceResolver
 
         var profileName = string.IsNullOrWhiteSpace(profileId) ? DefaultProfile : profileId!;
         var profile = program.EffectiveProfile(profileName) ?? program.EffectiveProfile(DefaultProfile);
-        if (profile is null || !profile.Materials.TryGetValue(slot, out var materialId)) return null;
+
+        // C3：Card 计划按槽给出「材质 + 兜底」时优先使用；未给（无决策源/档不同名）才读机制层档位映射。
+        var choice = materialChooser?.Invoke(slot);
+        var materialId = choice?.Material;
+        if (string.IsNullOrWhiteSpace(materialId))
+        {
+            if (profile is null || !profile.Materials.TryGetValue(slot, out var declared)) return null;
+            materialId = declared;
+        }
 
         var material = ResolveMaterial(
             program,
             carrierId ?? string.Empty,
             slot,
-            materialId,
+            materialId!,
             context.Capabilities,
             context.LayerSpecs,
             TokensForProfile(program, profileName),
             string.IsNullOrWhiteSpace(channel) ? CapabilityMatrix.DefaultChannel : channel!,
             context.AssetIssuesByLayer,
-            decisions);
+            decisions,
+            choice?.Fallback);
         return material.Layers.Count > 0 ? material : null;
     }
 
@@ -158,7 +168,8 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, string>? tokens = null,
         IReadOnlyDictionary<string, string>? overrides = null,
         string? channel = null,
-        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
+        Func<string, UiMaterialChoice?>? materialChooser = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
@@ -218,7 +229,7 @@ public static class SurfaceResolver
                 continue;
             }
 
-            containers.Add(ResolveContainer(program, container, profile, carrier, values, capabilities, layerSpecs, assetIssuesByLayer, resolvedChannel, decisions));
+            containers.Add(ResolveContainer(program, container, profile, carrier, values, capabilities, layerSpecs, assetIssuesByLayer, resolvedChannel, decisions, materialChooser));
         }
 
         return new ResolvedSurface(view!, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel), containers, issues);
@@ -361,7 +372,8 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, LayerSpec> layerSpecs,
         IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
         string channel,
-        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions)
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions,
+        Func<string, UiMaterialChoice?>? materialChooser = null)
     {
         var issues = new List<SurfaceIssue>();
 
@@ -392,8 +404,11 @@ public static class SurfaceResolver
         var materials = new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal);
         foreach (var slot in slots)
         {
+            // 容器显式 appearance 是更强的声明，保持原值；派生槽允许 Card 计划给材质/兜底。
+            var choice = container.Appearance.ContainsKey(slot.Key) ? null : materialChooser?.Invoke(slot.Key);
             materials[slot.Key] = ResolveMaterial(
-                program, carrierId, slot.Key, slot.Value, capabilities, layerSpecs, tokens, channel, assetIssuesByLayer, decisions);
+                program, carrierId, slot.Key, choice?.Material ?? slot.Value, capabilities, layerSpecs, tokens, channel,
+                assetIssuesByLayer, decisions, choice?.Fallback);
         }
 
         return new ResolvedContainer(
@@ -453,7 +468,8 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, string> tokens,
         string channel,
         IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
-        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
+        string? fallbackOverride = null)
     {
         if (materialId.Length == 0)
         {
@@ -467,9 +483,11 @@ public static class SurfaceResolver
             return new ResolvedMaterial(slot, materialId, null, Array.Empty<ResolvedLayer>(), new[] { missing });
         }
 
+        // C3：Card 计划给出的兜底优先（同一槽同一档只有一个兜底结论）；未给才读材质声明。
+        var fallbackName = string.IsNullOrWhiteSpace(fallbackOverride) ? material.Fallback : fallbackOverride!;
         IReadOnlyDictionary<string, string>? fallbackRefs = null;
-        if (!string.IsNullOrWhiteSpace(material.Fallback)
-            && program.Materials.TryGetValue(material.Fallback, out var fallbackMaterial))
+        if (!string.IsNullOrWhiteSpace(fallbackName)
+            && program.Materials.TryGetValue(fallbackName, out var fallbackMaterial))
         {
             fallbackRefs = fallbackMaterial.Layers;
         }
@@ -529,7 +547,7 @@ public static class SurfaceResolver
                 capabilities,
                 carrierId,
                 resolveToken,
-                material.Fallback,
+                fallbackName,
                 fallbackRefs,
                 channel,
                 domainClassifier)
@@ -539,7 +557,7 @@ public static class SurfaceResolver
                 capabilities,
                 carrierId,
                 resolveToken,
-                material.Fallback,
+                fallbackName,
                 fallbackRefs,
                 channel,
                 domainClassifier);
@@ -618,8 +636,8 @@ public static class SurfaceResolver
             with
             {
                 FallbackStep = decision.Step,
-                // 声明面原样带出（不是 FallbackUsed）：玻璃回退形态只认材质自己写了什么。
-                Fallback = material.Fallback,
+                // 声明面原样带出（不是 FallbackUsed）：玻璃回退形态只认材质/计划写了什么。
+                Fallback = fallbackName,
                 Decoration = decoration,
                 DecorDeclared = decorDeclared,
                 // 相交行为与装饰同源（生效材质）：未声明 ⇒ null，显式 stack ⇒ Stack，禁把缺省写回。

@@ -81,7 +81,7 @@ if (-not (Test-Path -LiteralPath $provenanceModule)) {
     Write-Gate ("缺少代际判据内核：{0}" -f $provenanceModule) 'Red'
     exit 2
 }
-Import-Module $provenanceModule -Force -DisableNameChecking
+Import-Module $provenanceModule -Force -Global -DisableNameChecking
 
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-ProjectRoot }
 if (-not (Test-Path -LiteralPath $RepoRoot)) {

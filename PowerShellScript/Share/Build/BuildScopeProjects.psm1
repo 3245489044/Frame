@@ -247,7 +247,7 @@ function Resolve-BuildScopePrerequisiteTargets {
     $provenanceModule = Join-Path $root 'Frame\PowerShellScript\Share\Provenance\Provenance.psm1'
     $declaredScopes = @{}
     if ((Test-Path -LiteralPath $declarations -PathType Leaf) -and (Test-Path -LiteralPath $provenanceModule -PathType Leaf)) {
-        Import-Module $provenanceModule -Force -DisableNameChecking
+        Import-Module $provenanceModule -Force -Global -DisableNameChecking
         foreach ($scope in @(Get-ProvenanceScopes -DeclarationsPath $declarations)) {
             $declaredScopes[[string]$scope.Scope] = $true
         }

@@ -32,7 +32,7 @@ $provenanceModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGener
 if (-not (Test-Path -LiteralPath $provenanceModule)) {
     throw "缺少来源判据内核：$provenanceModule（provenance.json 不可生成，禁以本地摘要顶替）"
 }
-Import-Module $provenanceModule -Force -DisableNameChecking
+Import-Module $provenanceModule -Force -Global -DisableNameChecking
 $provenancePath = Join-Path $outDir 'provenance.json'
 
 # ---------- 1. 收集简单属性映射（用于展开 $(X) 引用）----------

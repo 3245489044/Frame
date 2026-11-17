@@ -12,8 +12,8 @@
     Reproducible 是独立项（同源世代两次构建字节相同），不参与身份判定。
 #>
 
-Import-Module (Join-Path $PSScriptRoot 'Identity.psm1') -Force -Global -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'Records.psm1') -Force -Global -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Identity.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Records.psm1') -Force -DisableNameChecking
 
 function Test-GenerationReproducible {
     <#

@@ -21,9 +21,9 @@
 $ErrorActionPreference = 'Stop'
 
 # 子件按依赖序嵌套导入（.psm1 不能 dot-source；Import-Module -Scope Local 后由本 facade 统一导出）。
-Import-Module (Join-Path $PSScriptRoot 'Generation\Identity.psm1') -Force -Global -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'Generation\Records.psm1') -Force -Global -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'Generation\Judge.psm1') -Force -Global -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Generation\Identity.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Generation\Records.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Generation\Judge.psm1') -Force -DisableNameChecking
 
 Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
     Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,

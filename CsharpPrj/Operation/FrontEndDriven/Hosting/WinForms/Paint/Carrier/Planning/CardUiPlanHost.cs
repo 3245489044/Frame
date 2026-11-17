@@ -35,10 +35,17 @@ internal static class CardUiPlanHost
     private static DateTime _artifactStamp;
     private static long _artifactLength = -1;
     private static HostEvidence _host = HostEvidence.Conservative;
+    private static string _preferenceFingerprint = string.Empty;
     private static bool _reported;
 
     /// <summary>本进程唯一的 UI 计划（未装载声明 ⇒ null）。</summary>
     internal static UiPlan? TryPlan() => TryRoot()?.Plan;
+
+    /// <summary>
+    /// 本进程唯一的呈现计划（计划 + 表面的同一读点；未装载声明 ⇒ null）。
+    /// <para>宿主诊断/门禁只读本值，禁再分别拼 <see cref="UiPlan"/> 与 <see cref="SurfacePlan"/>。</para>
+    /// </summary>
+    internal static UiPresentationPlan? TryPresentation() => TryRoot()?.Presentation;
 
     /// <summary>
     /// 声明页底色（0xAARRGGBB；null = 未声明或计划不可用）。
@@ -105,10 +112,14 @@ internal static class CardUiPlanHost
         var length = new FileInfo(path).Length;
         // 宿主事实进缓存键：端口装配前后能力不同（未注入合成器 ⇒ 只能 Legacy），必须重裁一次。
         var host = WinFormsPresentEvidencePort.Instance.Read();
+        // 用户覆盖也进缓存键：计划由「声明 + 宿主事实 + 覆盖」共同决定，覆盖变了计划必须重裁。
+        var overrides = WinFormsUserPreferencePort.Instance.ReadAll();
+        var preferenceFingerprint = FingerprintOf(overrides);
         lock (Gate)
         {
             if (_root is not null && string.Equals(_artifactPath, path, StringComparison.OrdinalIgnoreCase)
-                && _artifactStamp == stamp && _artifactLength == length && _host == host)
+                && _artifactStamp == stamp && _artifactLength == length && _host == host
+                && string.Equals(_preferenceFingerprint, preferenceFingerprint, StringComparison.Ordinal))
             {
                 return _root;
             }
@@ -123,11 +134,14 @@ internal static class CardUiPlanHost
                     return null;
                 }
 
-                _root = UiCompositionRoot.Create(asset.Declaration, host);
+                // 只把声明 overrides 段登记过的键交给 Card：未登记键由宿主丢弃，值域仍由 Card 判。
+                _root = UiCompositionRoot.CreateFromOverrides(
+                    asset.Declaration, host, AllowedOverrides(asset.Declaration, overrides));
                 _artifactPath = path;
                 _artifactStamp = stamp;
                 _artifactLength = length;
                 _host = host;
+                _preferenceFingerprint = preferenceFingerprint;
                 _unavailableReason = null;
                 _reported = false;
                 return _root;
@@ -167,6 +181,49 @@ internal static class CardUiPlanHost
         yield return Path.Combine(directory, "config", ArtifactName);
         yield return Path.Combine(directory, "Projects", "Card", "BuildOutput", "Declaration", "Debug", "config", ArtifactName);
         yield return Path.Combine(directory, "Projects", "Card", "BuildOutput", "Declaration", "Release", "config", ArtifactName);
+    }
+
+    /// <summary>
+    /// 按声明 overrides 段过滤用户覆盖：只放行「已登记键 + 落在声明值域内」的项。
+    /// <para>为什么在宿主做这一步：端口只负责读原值，越过声明边界会让 Card 的 fail-fast 变成
+    /// 「整个计划不可用」；过滤后越域项等价于未设置，计划回落到声明默认值。</para>
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> AllowedOverrides(
+        UiVisualDeclaration declaration,
+        IReadOnlyDictionary<string, string> raw)
+    {
+        if (raw.Count == 0) return raw;
+
+        var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var rule in declaration.Overrides)
+        {
+            if (!raw.TryGetValue(rule.Key, out var value)) continue;
+
+            foreach (var candidate in rule.AllowedValues)
+            {
+                if (!string.Equals(candidate, value, StringComparison.OrdinalIgnoreCase)) continue;
+                allowed[rule.Key] = value;
+                break;
+            }
+        }
+
+        return allowed;
+    }
+
+    /// <summary>覆盖快照指纹（键序稳定；空集 ⇒ 空串）。</summary>
+    private static string FingerprintOf(IReadOnlyDictionary<string, string> overrides)
+    {
+        if (overrides.Count == 0) return string.Empty;
+
+        var keys = new List<string>(overrides.Keys);
+        keys.Sort(StringComparer.Ordinal);
+        var parts = new List<string>(keys.Count);
+        foreach (var key in keys)
+        {
+            parts.Add(key + "=" + overrides[key]);
+        }
+
+        return string.Join(";", parts);
     }
 
     private static void Report(string reason)

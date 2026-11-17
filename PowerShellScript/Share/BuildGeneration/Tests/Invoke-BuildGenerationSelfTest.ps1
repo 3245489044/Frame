@@ -66,6 +66,45 @@ finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# ---- G5 作用域裁决：Gap 来源分组（E-13；同输入下并集计数不变、来源可分）----
+$scopeModule = Join-Path $root 'Plan\PlanExecutor.psm1'
+if (-not (Test-Path -LiteralPath $scopeModule)) {
+    $failures.Add('G5 作用域内核缺失：Plan\PlanExecutor.psm1')
+}
+else {
+    Import-Module $scopeModule -Force -DisableNameChecking
+    $repoProbe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\..'))
+    $closureProbe = @('a\a.csproj', 'b\b.csproj')
+    $ticketProbe = @((Join-Path $repoProbe 'a\a.csproj'), (Join-Path $repoProbe 't\t.csproj'))
+    $affectedProbe = @((Join-Path $repoProbe 'b\b.csproj'), (Join-Path $repoProbe 'x\x.csproj'))
+    $scopeProbe = Resolve-BuildRunScope -RepoRoot $repoProbe -Closure $closureProbe -TicketProjects $ticketProbe -AffectedProjects $affectedProbe
+    if (@($scopeProbe.Gap).Count -ne 2) { $failures.Add(("G5 Gap 并集计数异常：{0}" -f @($scopeProbe.Gap).Count)) }
+    if (@($scopeProbe.GapTicket).Count -ne 1 -or @($scopeProbe.GapAffected).Count -ne 1) {
+        $failures.Add(("G5 Gap 来源分组异常：ticket={0} affected={1}" -f @($scopeProbe.GapTicket).Count, @($scopeProbe.GapAffected).Count))
+    }
+    if (@($scopeProbe.Compile).Count -ne 2) { $failures.Add(("G5 收敛面异常：compile={0}" -f @($scopeProbe.Compile).Count)) }
+}
+
+# ---- G6 内核导入单入口（D-04）：同一路径连续两次 ⇒ 复用同一实例（禁重载） ----
+$bootstrap = Join-Path $root 'Bootstrap.ps1'
+if (-not (Test-Path -LiteralPath $bootstrap)) {
+    $failures.Add('G6 导入单入口缺失：Bootstrap.ps1')
+}
+else {
+    . $bootstrap
+    $facade = Join-Path $root 'BuildGeneration.psm1'
+    $firstLoad = Initialize-BuildGeneration -Path $facade
+    $secondLoad = Initialize-BuildGeneration -Path $facade
+    if ($null -eq $firstLoad -or $null -eq $secondLoad) {
+        $failures.Add('G6 Initialize-BuildGeneration 返回空（判据不可判）')
+    }
+    elseif (-not [object]::ReferenceEquals($firstLoad, $secondLoad)) {
+        $failures.Add('G6 同路径二次调用返回不同实例（发生重载，D-08 复发）')
+    }
+    $instances = @(Get-Module -Name 'BuildGeneration').Count
+    if ($instances -ne 1) { $failures.Add(("G6 模块实例数≠1：{0}" -f $instances)) }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host ("[FAIL] BuildGeneration 自证：{0} 项违规" -f $failures.Count) -ForegroundColor Red
     foreach ($f in $failures) { Write-Host ("  - {0}" -f $f) -ForegroundColor Yellow }

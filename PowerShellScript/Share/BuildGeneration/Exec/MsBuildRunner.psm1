@@ -7,8 +7,9 @@
     纪律：恢复判据载体 = 内容摘要（单源 Generation\Identity）；外部状态全参数注入；本件零领域词。
 #>
 
-# 摘要实现经内核 facade 单点导入（Identity/Records/Judge 的导入只发生在 facade 内，避免多作用域实例互相顶掉）。
-Import-Module (Join-Path $PSScriptRoot '..\BuildGeneration.psm1') -Force -Global -DisableNameChecking
+# 摘要实现经内核单入口导入（D-04）：幂等守卫只在 Bootstrap.ps1 一处（禁本件自写 Get-Module 条件）。
+. (Join-Path $PSScriptRoot '..\Bootstrap.ps1')
+[void](Initialize-BuildGeneration -Path (Join-Path $PSScriptRoot '..\BuildGeneration.psm1'))
 # 退出码归一单源（D-07）：本件不内联 `$LASTEXITCODE` 空值条件。
 Import-Module (Join-Path $PSScriptRoot 'NativeExit.psm1') -Force -Global -DisableNameChecking
 

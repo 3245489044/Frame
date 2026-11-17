@@ -29,10 +29,9 @@ $stampPath   = Join-Path $outDir '.csharp-bake-complete.stamp'
 # 来源记录内核（摘要唯一实现 = Share\BuildGeneration\BuildGeneration.psm1；本脚本是生产者唯一写者）。
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $root '..\..'))
 $provenanceModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\BuildGeneration.psm1'
-if (-not (Test-Path -LiteralPath $provenanceModule)) {
-    throw "缺少来源判据内核：$provenanceModule（provenance.json 不可生成，禁以本地摘要顶替）"
-}
-Import-Module $provenanceModule -Force -Global -DisableNameChecking
+# 内核导入单入口（D-04）：缺件即 throw 由 Initialize-BuildGeneration 统一承担（禁本件自写 Get-Module 条件）。
+. (Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Bootstrap.ps1')
+[void](Initialize-BuildGeneration -Path $provenanceModule)
 $provenancePath = Join-Path $outDir 'provenance.json'
 
 # ---------- 1. 收集简单属性映射（用于展开 $(X) 引用）----------
@@ -271,6 +270,11 @@ foreach ($buildInput in $declaredInputs) {
     if (Test-Path -LiteralPath $buildInputPath) { [void]$inputFiles.Add([IO.Path]::GetFullPath($buildInputPath)) }
 }
 $entryDigests = [ordered]@{}
+# 归属域产物（本域身份面）vs 越域产物（别域所有，仅可见化）：
+# 越域工程的产物不属于 frame-csharp 的产物集（其源也不在输入面）⇒ 不得进 artifacts，
+# 否则它每次在自身域重建都会让本域产物自述"立刻过期"，下游消费方永久判 Stale。
+$domainDigests = [ordered]@{}
+$foreignAssemblies = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $presentDlls = [System.Collections.Generic.List[string]]::new()
 foreach ($f in $seen) {
     $asm = [IO.Path]::GetFileNameWithoutExtension($f)
@@ -301,6 +305,7 @@ foreach ($f in $seen) {
     else {
         $presentDlls.Add($dllPath)
         $entryDigests[$asm] = Get-ProvenanceFileHash -Path $dllPath
+        if ($inDomain) { $domainDigests[$asm] = $entryDigests[$asm] } else { [void]$foreignAssemblies.Add($asm) }
     }
 
     $fresh = $false
@@ -359,8 +364,10 @@ if ($entries.Count -gt 0) {
     # 输入坐标（仓库相对；跨机可复算）：当前侧按同一身份函数复算源摘要。
     $inputRel = @($inputFiles | ForEach-Object { Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $_ } | Sort-Object -Unique)
     $artifacts = [ordered]@{}
+    $foreignArtifacts = [ordered]@{}
     foreach ($name in @($entryDigests.Keys)) {
-        $artifacts[[string]$name] = [string]$entryDigests[$name]
+        if ($domainDigests.Contains([string]$name)) { $artifacts[[string]$name] = [string]$domainDigests[$name] }
+        else { $foreignArtifacts[[string]$name] = [string]$entryDigests[$name] }
     }
     $toolchain = Get-GenerationToolchainId -RepoRoot $repoRoot
     $sourceDigest = Get-ProvenanceDigest -BasePath $repoRoot -Path @($inputFiles)
@@ -392,13 +399,15 @@ if ($entries.Count -gt 0) {
         # 产物字节只作 Reproducible 证据，不参与身份（B2b）。
         # 旧 v1 的 outputs 坐标已移除（身份不再依赖逐件产物路径）。
     }
+    # 越域产物单列（可见化，不进身份面）：其归属域须自行声明来源。
+    if ($foreignArtifacts.Count -gt 0) { $provenanceRecord['foreignArtifacts'] = $foreignArtifacts }
     if ($null -ne $reproducible) { $provenanceRecord['reproducible'] = $reproducible }
     Write-ProvenanceRecord -Path $provenancePath -Record $provenanceRecord
     Write-Host ("[CsharpBakeManifest] generation 已记录：{0}（generation={1}, artifacts={2}）" -f $provenancePath, $generation.Substring(0, [Math]::Min(12, $generation.Length)), $artifacts.Count) -ForegroundColor DarkGray
 }
 
 if ($unrecordedProjects.Count -gt 0) {
-    Write-Host ("[CsharpBakeManifest] {0} 个越域工程（无烘焙根归属）：其源不计入 frame-csharp 输入面，产物仍在位登记。" -f @($unrecordedProjects | Sort-Object -Unique).Count) -ForegroundColor Yellow
+    Write-Host ("[CsharpBakeManifest] {0} 个越域工程（无烘焙根归属）：其源不计入 frame-csharp 输入面，其产物不入身份面（单列可见化 {1} 件）。" -f @($unrecordedProjects | Sort-Object -Unique).Count, $foreignArtifacts.Count) -ForegroundColor Yellow
     foreach ($u in @($unrecordedProjects | Sort-Object -Unique)) { Write-Host ("   - " + $u) -ForegroundColor Yellow }
     Write-Host '   处置：在其自身目标域声明来源（ProvenanceSets.props 的 SourceRoot/Scope），禁静默并入 frame-csharp。' -ForegroundColor DarkYellow
 }

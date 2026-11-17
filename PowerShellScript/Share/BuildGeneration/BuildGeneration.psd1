@@ -42,6 +42,7 @@
         # 裁决
         'Test-GenerationReproducible'
         'Compare-ConsumedArtifacts'
+        'Compare-ArtifactMaps'
         'Test-GenerationJudge'
         'Get-ProvenanceScopes'
         'Get-ProvenanceScopeTargetMap'

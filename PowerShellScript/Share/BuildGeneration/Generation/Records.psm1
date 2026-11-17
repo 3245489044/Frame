@@ -86,13 +86,18 @@ function Read-GenerationRecord {
     <#
     .SYNOPSIS
         读取一代记录并给出 schema 状态（不猜、不折算）。
+    .PARAMETER MigrateLegacy
+        consumed-v1 ⇒ 就地折算为 v2 结构（`ConvertFrom-LegacyConsumedRecord`），State 归 ok 并置 `Legacy=$true`。
+        不可迁移（无逐件摘要）⇒ 仍返回 legacy（⊥，禁产出伪记录）。
+        D-05：迁移判定单点在此，调用方禁再写 `eq 'legacy'` 分支。
     .OUTPUTS
-        { Kind; Path; State; Schema; Document; Reason }
+        { Kind; Path; State; Schema; Document; Reason; Legacy }
         State ∈ { ok, legacy, missing, unparsable, schema-unsupported }
     #>
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][ValidateSet('generation', 'consumed', 'attestation')][string]$Kind
+        [Parameter(Mandatory = $true)][ValidateSet('generation', 'consumed', 'attestation')][string]$Kind,
+        [switch]$MigrateLegacy
     )
 
     $result = [ordered]@{
@@ -102,6 +107,7 @@ function Read-GenerationRecord {
         Schema   = ''
         Document = $null
         Reason   = 'missing'
+        Legacy   = $false
     }
 
     if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -182,8 +188,18 @@ function Read-GenerationRecord {
                 }
             }
             elseif ($schema -eq $script:LegacyConsumedSchema) {
-                # v1 读侧 legacy：deps 逐件摘要可无损搬成 linked（迁移由 ConvertFrom-LegacyConsumedRecord 承担）；
-                # 上游世代不可折算（禁猜）⇒ 判据走逐件分支，不用 generation。
+                # v1 读侧 legacy：deps 逐件摘要可无损搬成 linked；上游世代不可折算（禁猜）。
+                # D-05：迁移判定单点在此（-MigrateLegacy），调用方只消费结果，不再各写一份 legacy 分支。
+                $result.Legacy = $true
+                if ($MigrateLegacy) {
+                    $migrated = ConvertFrom-LegacyConsumedRecord -Document $doc
+                    if ($null -ne $migrated) {
+                        $result.State = 'ok'
+                        $result.Reason = 'migrated-from-consumed-v1'
+                        $result.Document = $migrated
+                        break
+                    }
+                }
                 $result.State = 'legacy'
                 $result.Reason = 'schema-v1-legacy'
             }

@@ -219,7 +219,8 @@ function Resolve-BuildRunScope {
           · Skip    = Closure − Compile
         本件零 IO、零领域词；输入为绝对路径集合，输出按 Closure 声明序（阶段图再按引用名拓扑排）。
     .OUTPUTS
-        { Compile[]; Gap[]; Skip[]; Narrowed; Reason }  Reason ∈ { no-narrow, narrowed, empty }
+        { Compile[]; Gap[]; GapTicket[]; GapAffected[]; Skip[]; Narrowed; Reason }  Reason ∈ { no-narrow, narrowed, empty }
+        Gap = GapTicket ∪ GapAffected（计数用）；来源分组供日志分行（E-13）。
     #>
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -238,12 +239,19 @@ function Resolve-BuildRunScope {
     }
 
     $gap = [System.Collections.Generic.List[string]]::new()
+    # 越界来源分组（E-13）：票据越界 vs 变更越界语义不同（前者=票据声明越出闭包，后者=受影响面越出闭包），
+    # 并集只作计数，日志必须分行 ⇒ 两个来源各持一个列表（禁把两种越界压成一条）。
+    $gapTicket = [System.Collections.Generic.List[string]]::new()
+    $gapAffected = [System.Collections.Generic.List[string]]::new()
     $fromTicket = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($p in @($TicketProjects)) {
         if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
         $abs = [IO.Path]::GetFullPath([string]$p)
         if ($closureSet.Contains($abs)) { [void]$fromTicket.Add($abs) }
-        elseif (-not $gap.Contains($abs)) { $gap.Add($abs) }
+        else {
+            if (-not $gapTicket.Contains($abs)) { $gapTicket.Add($abs) }
+            if (-not $gap.Contains($abs)) { $gap.Add($abs) }
+        }
     }
 
     $fromAffected = $null
@@ -253,7 +261,10 @@ function Resolve-BuildRunScope {
             if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
             $abs = [IO.Path]::GetFullPath([string]$p)
             if ($closureSet.Contains($abs)) { [void]$fromAffected.Add($abs) }
-            elseif (-not $gap.Contains($abs)) { $gap.Add($abs) }
+            else {
+                if (-not $gapAffected.Contains($abs)) { $gapAffected.Add($abs) }
+                if (-not $gap.Contains($abs)) { $gap.Add($abs) }
+            }
         }
     }
 
@@ -274,11 +285,13 @@ function Resolve-BuildRunScope {
     $skip = @($closureList | Where-Object { -not $compileSet.Contains([string]$_) })
 
     return [pscustomobject]@{
-        Compile  = @($compile.ToArray())
-        Gap      = @($gap.ToArray())
-        Skip     = @($skip)
-        Narrowed = ($reason -eq 'narrowed')
-        Reason   = $reason
+        Compile     = @($compile.ToArray())
+        Gap         = @($gap.ToArray())
+        GapTicket   = @($gapTicket.ToArray())
+        GapAffected = @($gapAffected.ToArray())
+        Skip        = @($skip)
+        Narrowed    = ($reason -eq 'narrowed')
+        Reason      = $reason
     }
 }
 

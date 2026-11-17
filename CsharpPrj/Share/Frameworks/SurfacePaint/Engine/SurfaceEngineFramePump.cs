@@ -589,8 +589,8 @@ public static class SurfaceEngineFramePump
                 }
                 else
                 {
-                    beat.Reasons[index] = "slot-paced";
-                    LastReason = "slot-paced";
+                    beat.Reasons[index] = SurfaceFrameStatusVocabulary.SlotPaced;
+                    LastReason = SurfaceFrameStatusVocabulary.SlotPaced;
                 }
 
                 ordinal++;

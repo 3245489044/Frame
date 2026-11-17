@@ -185,9 +185,12 @@ public static class SurfaceFrameStatusVocabulary
     /// <summary>瞬态失败经软限升级为降级时的原因前缀（形如 <c>degrade-escalation:frame-not-ready</c>）。</summary>
     public const string DegradeEscalation = "degrade-escalation";
 
+    /// <summary>槽位被节流跳过（尺寸/成本 pacing）：本拍没画该槽，下一拍可再来，属瞬态。</summary>
+    public const string SlotPaced = "slot-paced";
+
     /// <summary>瞬态原因集合（**唯一判据**）：只有这些码表示「下一拍再来」，其余按真实故障处置。</summary>
     public static bool IsTransient(string? reason)
-        => reason is NotReady or Backlogged or Canceled or Warming or WarmingStalled or Cooldown;
+        => reason is NotReady or Backlogged or Canceled or Warming or WarmingStalled or Cooldown or SlotPaced;
 }
 
 /// <summary>

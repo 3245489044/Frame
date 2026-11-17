@@ -27,17 +27,8 @@ if (-not (Test-Path -LiteralPath $manifest)) {
 }
 Import-Module $manifest -Force
 
-# ---- G1 导出面完备 ----
-$required = @(
-    'Get-ProvenanceSha256Text', 'Get-ProvenanceFileHash', 'Get-ProvenanceDigest', 'Get-ProvenanceQuickHash',
-    'Read-ProvenanceIndex', 'Write-ProvenanceIndex', 'Get-ProvenanceIndexedFileHashes', 'Get-ProvenanceIndexedDigest',
-    'Read-ProvenanceRecord', 'Write-ProvenanceRecord', 'Get-ProvenanceScopes',
-    'Get-ProvenanceRelativePath', 'New-ProvenanceBuildId', 'Resolve-ProvenanceDeclaredPath',
-    'Get-ProvenanceProducerTable', 'Test-ProvenanceConsumerAlignment', 'Test-ProvenanceSourceToProduct',
-    'Invoke-ProvenanceSelfTest',
-    'Get-GenerationToolchainId', 'Get-GenerationIdentityHash', 'Test-GenerationSame',
-    'Read-GenerationRecord', 'Get-GenerationRecordGeneration', 'Test-GenerationReproducible', 'Test-GenerationJudge'
-)
+# ---- G1 导出面完备（期望集合 = psd1 声明面单源，禁第二份函数名清单）----
+$required = @((Import-PowerShellDataFile -LiteralPath $manifest).FunctionsToExport)
 $exported = @(Get-Command -Module 'BuildGeneration' -CommandType Function -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
 foreach ($name in $required) {
     if ($exported -notcontains $name) { $failures.Add(('G1 导出缺失：{0}' -f $name)) }

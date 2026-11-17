@@ -36,6 +36,9 @@ if (-not (Test-Path -LiteralPath $contractPath)) {
 }
 $contract = Import-LaunchContract -Path $contractPath
 
+# 原生调用退出码归一单源（D-07）：空值语义只在 NativeExit 声明；启动面 Fallback=0 必须显式。
+Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Exec\NativeExit.psm1') -Force -Global -DisableNameChecking
+
 # 入口声明先行解析（S0 需要入口级 Environment delta；S1 再做契约合格性判定）。
 # 解析失败**不得静默吞掉**：只记录原因，等 trace 就绪后走契约错误通道（exit 2 契约码）。
 # 此前 catch{} 吞掉后未赋值，S0 已产生半套环境副作用、S1 再解析一次才抛异常，
@@ -399,23 +402,37 @@ if ($decision -eq 'Skip' -and $reason -eq 'adopted') {
 
 if ($decision -eq 'Build') {
     $processName = [System.IO.Path]::GetFileNameWithoutExtension([string]$contract['Host']['Entry'])
-    $hostProcs = @(Get-Process -Name $processName -ErrorAction SilentlyContinue)
-    if ($hostProcs.Count -gt 0) {
+    $stopScript = Join-Path $repoRoot 'Frame\PowerShellScript\Share\Build\Stop-LauncherLocks.ps1'
+    # 「忙」判定单源 = Stop-LauncherLocks -Query（进程载体 + 句柄载体；本件禁自行 Get-Process，D-05）。
+    $queryArgs = @{ RepoRoot = $repoRoot; ProcessName = $processName; Configuration = $options.Configuration; Query = $true; Quiet = $true }
+    if ($options.KillAnyPath) { $queryArgs['AnyPath'] = $true }
+    $busyJson = @(& $stopScript @queryArgs) | Select-Object -Last 1
+    $busy = $null
+    if (-not [string]::IsNullOrWhiteSpace([string]$busyJson)) {
+        try { $busy = $busyJson | ConvertFrom-Json } catch { $busy = $null }
+    }
+    if ($null -eq $busy) {
+        Write-LaunchTrace 'ERROR' '[S4] 占用判定不可得（-Query 无输出）'
+        Write-LaunchConsole '[launch] exit 2：占用判定不可得（禁以「不忙」冒充）' 'Red'
+        Exit-Launch -Code 2
+    }
+    if ([bool]$busy.busy) {
+        $procCount = @($busy.processes).Count
+        $lockCount = @($busy.locked).Count
         if ($options.KillHost) {
-            $stopScript = Join-Path $repoRoot 'Frame\PowerShellScript\Share\Build\Stop-LauncherLocks.ps1'
-            $stopArgs = @{ RepoRoot = $repoRoot; ProcessName = $processName }
+            $stopArgs = @{ RepoRoot = $repoRoot; ProcessName = $processName; Configuration = $options.Configuration }
             if ($options.KillAnyPath) { $stopArgs['AnyPath'] = $true }
             & $stopScript @stopArgs
             if ($LASTEXITCODE -ne 0) {
-                Write-LaunchTrace 'ERROR' ("[S4] 占用未解除：fail count={0}" -f $hostProcs.Count)
+                Write-LaunchTrace 'ERROR' ("[S4] 占用未解除：fail count={0} locked={1}" -f $procCount, $lockCount)
                 Write-LaunchConsole '[launch] exit 5：宿主占用未解除（见上）' 'Red'
                 Exit-Launch -Code 5
             }
-            Write-LaunchTrace 'STEP' ("[S4] 占用解除：ok count={0}" -f $hostProcs.Count)
+            Write-LaunchTrace 'STEP' ("[S4] 占用解除：ok count={0} locked={1}" -f $procCount, $lockCount)
         }
         else {
-            Write-LaunchTrace 'ERROR' ("[S4] 占用：fail count={0} process={1}" -f $hostProcs.Count, $processName)
-            Write-LaunchConsole ("[launch] exit 5：宿主正在运行（{0} 个 {1}），构建会写被锁定的共享面。" -f $hostProcs.Count, $processName) 'Red'
+            Write-LaunchTrace 'ERROR' ("[S4] 占用：fail count={0} locked={1} process={2}" -f $procCount, $lockCount, $processName)
+            Write-LaunchConsole ("[launch] exit 5：共享面被占用（{0} 个 {1} / {2} 个产物被锁），构建会写被锁定的共享面。" -f $procCount, $processName, $lockCount) 'Red'
             Write-LaunchConsole '         处置：关闭 UI 后重试，或加 --kill-host 自动结束。' 'Yellow'
             Exit-Launch -Code 5
         }
@@ -432,7 +449,7 @@ if ($decision -eq 'Build') {
     if ($narrowTargets.Count -gt 0) { $buildArgs['LaunchTargets'] = $narrowTargets }
     try {
         & $buildEntry @buildArgs
-        $buildRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+        $buildRc = Get-BuildNativeExitCode -Fallback 0
     }
     catch {
         # 派发异常也属构建失败：契约码 4 + 全量落 trace（本件声明「任何失败都必须留下 trace」）。
@@ -446,22 +463,30 @@ if ($decision -eq 'Build') {
     $sw.Stop()
     Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
 
-    # 忙（busy）= 共享面被占用 / 单飞拒绝：唯一入口码 5（契约 ExitCodes[5]）。
-    # 禁再把「忙」折叠成 buildRc=3 的二次映射（同一条事实两个判定点）或「构建失败（4）」。
-    if ([int]$buildRc -eq 5) {
-        Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定/单飞拒绝），本次未生效。' 'Red'
-        Exit-Launch -Code 5
-    }
-    # B7：生效面不成立（编译成功但 face/attestation 不成立）是独立终止态，
-    # 禁折叠成「构建失败（4）」——两者修复动作不同（重编译 vs 重装载/重断言）。
-    if ($buildRc -eq 8) {
-        Write-LaunchConsole '[launch] exit 8：生效面未成立（编译成功但装载面与产物不同源），任务未完成。' 'Red'
-        Exit-Launch -Code 8
-    }
-
-    if ($buildRc -ne 0) {
-        Write-LaunchConsole ("[launch] exit 4：构建失败（exit {0}，见上方输出）" -f $buildRc) 'Red'
-        Exit-Launch -Code 4
+    # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。
+    #   5=busy · 2=judge-unavailable ⇒ 7=refuse · 8=not-effective · 其余非 0 ⇒ 4=build
+    switch ([int]$buildRc) {
+        0 { }
+        2 {
+            Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 judge-unavailable）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+            Exit-Launch -Code 7
+        }
+        5 {
+            Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定/单飞拒绝），本次未生效。' 'Red'
+            Exit-Launch -Code 5
+        }
+        7 {
+            Write-LaunchConsole '[launch] exit 7：构建判定为 Refuse（跨代且工作树有改动）⇒ 拒绝启动。' 'Red'
+            Exit-Launch -Code 7
+        }
+        8 {
+            Write-LaunchConsole '[launch] exit 8：生效面未成立（编译成功但装载面与产物不同源），任务未完成。' 'Red'
+            Exit-Launch -Code 8
+        }
+        default {
+            Write-LaunchConsole ("[launch] exit 4：构建失败（exit {0}，见上方输出）" -f $buildRc) 'Red'
+            Exit-Launch -Code 4
+        }
     }
 
     # 回执同由 Plan 执行层写入；本入口不再重复登记（禁双写）
@@ -509,7 +534,7 @@ foreach ($precondition in @($contract['Preconditions'])) {
                 Write-LaunchConsole ('[launch] exit 3：装配闭包判定不可得（' + $_.Exception.Message + '）') 'Red'
                 Exit-Launch -Code 3
             }
-            $closureRc = if ($null -eq $global:LASTEXITCODE) { -1 } else { [int]$global:LASTEXITCODE }
+            $closureRc = Get-BuildNativeExitCode -Fallback -1
             $sw.Stop()
             Write-LaunchTrace 'STEP' ("[S5] 装配闭包：result={0} exit={1} took_ms={2}" -f $(if ($closureRc -eq 0) { 'ok' } else { 'fail' }), $closureRc, [int]$sw.Elapsed.TotalMilliseconds)
             if ($closureRc -ne 0) {
@@ -525,7 +550,7 @@ foreach ($precondition in @($contract['Preconditions'])) {
                 Exit-Launch -Code 2
             }
             & $preflightScript -Mode $options.ContractPreflight
-            $preflightRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+            $preflightRc = Get-BuildNativeExitCode -Fallback 0
             Write-LaunchTrace 'STEP' ("[S5] 二进制契约：result={0} exit={1} mode={2}" -f $(if ($preflightRc -eq 0) { 'ok' } else { 'fail' }), $preflightRc, $options.ContractPreflight)
             if ($preflightRc -ne 0) {
                 Write-LaunchConsole '[launch] exit 3：二进制契约断裂（产物间符号不可解析，直接启动会 TypeLoadException）' 'Red'
@@ -554,7 +579,7 @@ if ($options.Smoke) {
         Exit-Launch -Code 2
     }
     & $smokeScript -Product ([string]$contract['Product'])
-    $smokeRc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+    $smokeRc = Get-BuildNativeExitCode -Fallback 0
     Write-LaunchTrace 'STEP' ("[S5] 冒烟：result={0} exit={1}" -f $(if ($smokeRc -eq 0) { 'ok' } else { 'fail' }), $smokeRc)
     if ($smokeRc -ne 0) {
         Write-LaunchConsole '[launch] exit 6：启动冒烟未通过（未越过 bootstrap）' 'Red'

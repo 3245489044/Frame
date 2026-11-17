@@ -13,6 +13,27 @@
       · 本件零领域词（守卫 Check-FrameDomainLeak）。
 #>
 
+# ── 状态词表单源（消费方只读：编译器 schema、票据生成器初始态）──
+# 迁移语义仍由下方表驱动裁决；本表只声明「合法取值集合」，词表变更只改此处。
+$script:BuildPlanStateVocabulary = @('draft', 'validated', 'frozen', 'running', 'succeeded', 'failed', 'cancelled', 'closed')
+$script:BuildPlanInitialState = 'draft'
+
+function Get-BuildPlanStateVocabulary {
+    <#
+    .SYNOPSIS
+        计划状态受控词表（单源；schema 校验与票据初始态均读此表）。
+    #>
+    return @($script:BuildPlanStateVocabulary)
+}
+
+function Get-BuildPlanInitialState {
+    <#
+    .SYNOPSIS
+        计划初始状态（单源；票据生成器禁写字面量）。
+    #>
+    return [string]$script:BuildPlanInitialState
+}
+
 function Get-BuildPlanStateTransition {
     <#
     .SYNOPSIS
@@ -134,6 +155,86 @@ function Get-BuildPlanBaselineCommit {
     return ([string]$out[0]).Trim()
 }
 
+function Resolve-BuildPlanOutcome {
+    <#
+    .SYNOPSIS
+        计划结局表（唯一实现）：结局 → { State; ExitCode; ReasonCode }。
+    .DESCRIPTION
+        「state=failed 写几处」= 1 表。退出码与原因码只在此声明；调用方禁各自写魔数。
+        ExitCode = 0 的结局表示「退出码由现场事实提供」（如构建器退出码）。
+        PreserveState = $true 表示「瞬时判据缺口，不改写 state」（E-11：可自愈缺口不置永久 failed ⇒ 可重试）。
+    #>
+    param([Parameter(Mandatory = $true)][string]$Outcome)
+
+    $table = @{
+        'judge-unavailable' = @{ State = ''; PreserveState = $true; ExitCode = 2; ReasonCode = 'judge-unavailable' }
+        'schema-violation'  = @{ State = 'failed'; ExitCode = 1; ReasonCode = 'schema-violation' }
+        'build-failed'      = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'build-failed' }
+        'bake-failed'       = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'bake-failed' }
+        'snapshot-failed'   = @{ State = 'failed'; ExitCode = 2; ReasonCode = 'snapshot-failed' }
+        'not-effective'     = @{ State = 'failed'; ExitCode = 8; ReasonCode = 'not-effective' }
+    }
+    if (-not $table.ContainsKey($Outcome)) {
+        throw "未声明的计划结局：$Outcome（结局表 = Resolve-BuildPlanOutcome）"
+    }
+    $row = $table[$Outcome]
+    return [pscustomobject]@{
+        Outcome       = $Outcome
+        State         = [string]$row.State
+        PreserveState = [bool]$row.PreserveState
+        ExitCode      = [int]$row.ExitCode
+        ReasonCode    = [string]$row.ReasonCode
+    }
+}
+
+function Invoke-BuildPlanModelSelfTest {
+    <#
+    .SYNOPSIS
+        计划模型自证：词表/初始态/迁移表/结局表的一致性（D-04 防漂移）。
+    .OUTPUTS
+        { Passed; Failed; Cases[] }
+    #>
+    $cases = [System.Collections.Generic.List[object]]::new()
+    function Add-Case([string]$Id, [bool]$Ok, [string]$Note) {
+        $cases.Add([pscustomobject]@{ Id = $Id; Ok = $Ok; Note = $Note })
+    }
+
+    $vocab = @(Get-BuildPlanStateVocabulary)
+    $initial = Get-BuildPlanInitialState
+    Add-Case 'V1-vocabulary' ([bool]($vocab.Count -gt 0 -and @($vocab | Sort-Object -Unique).Count -eq $vocab.Count -and $vocab -contains $initial)) `
+        ("n={0} initial={1}" -f $vocab.Count, $initial)
+
+    $t = Get-BuildPlanStateTransition -Action 'validate' -State 'draft'
+    Add-Case 'V2-validate-draft' ([bool]($t.Allowed -and $t.NextState -eq 'validated')) ("next={0}" -f $t.NextState)
+
+    $t = Get-BuildPlanStateTransition -Action 'run' -State 'frozen'
+    Add-Case 'V3-run-frozen' ([bool]$t.Allowed) ("allowed={0}" -f $t.Allowed)
+
+    $t = Get-BuildPlanStateTransition -Action 'run' -State 'draft'
+    Add-Case 'V4-run-draft-denied' ([bool](-not $t.Allowed -and $t.ExitCode -eq 1)) ("exit={0}" -f $t.ExitCode)
+
+    $t = Get-BuildPlanStateTransition -Action 'freeze' -State 'running' -Kind 'launch'
+    Add-Case 'V5-freeze-launch-running' ([bool]($t.Allowed -and $t.NextState -eq 'frozen' -and -not [string]::IsNullOrWhiteSpace($t.Warn))) `
+        ("next={0} warn={1}" -f $t.NextState, [bool](-not [string]::IsNullOrWhiteSpace($t.Warn)))
+
+    $t = Get-BuildPlanStateTransition -Action 'close' -State 'succeeded' -Kind 'launch'
+    Add-Case 'V6-close-launch-denied' ([bool](-not $t.Allowed -and $t.ExitCode -eq 2)) ("exit={0}" -f $t.ExitCode)
+
+    $t = Get-BuildPlanStateTransition -Action 'no-such-action' -State 'draft'
+    Add-Case 'V7-unknown-action' ([bool](-not $t.Allowed -and $t.ExitCode -eq 2)) ("exit={0}" -f $t.ExitCode)
+
+    # 结局表写入的 State 必须 ∈ 词表（PreserveState=$true 的结局不改写 state，豁免）。
+    $outcomes = @('judge-unavailable', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective')
+    $badStates = @($outcomes | Where-Object {
+            $o = Resolve-BuildPlanOutcome -Outcome $_
+            -not $o.PreserveState -and $vocab -notcontains $o.State
+        })
+    Add-Case 'V8-outcome-state-in-vocabulary' ([bool]($badStates.Count -eq 0)) ("bad={0}" -f ($badStates -join ','))
+
+    $failed = @($cases | Where-Object { -not $_.Ok }).Count
+    return [pscustomobject]@{ Passed = ($failed -eq 0); Failed = $failed; Cases = @($cases) }
+}
+
 function New-BuildPlanJudgeUnavailable {
     <#
     .SYNOPSIS
@@ -144,15 +245,18 @@ function New-BuildPlanJudgeUnavailable {
         [Parameter(Mandatory = $true)][string]$Reason
     )
 
+    $outcome = Resolve-BuildPlanOutcome -Outcome 'judge-unavailable'
     return [pscustomobject]@{
-        PlanId    = $PlanId
-        State     = 'failed'
-        ExitCode  = 2
-        Reason    = 'judge-unavailable'
-        Message   = "判据不可得：$Reason（禁回退全量构建）"
-        LogLine   = ("[BuildPlan] {0} plan={1} 判据不可得：{2}（禁回退全量构建）" -f (Get-Date -Format o), $PlanId, $Reason)
+        PlanId        = $PlanId
+        State         = $outcome.State
+        PreserveState = [bool]$outcome.PreserveState
+        ExitCode      = $outcome.ExitCode
+        Reason        = $outcome.ReasonCode
+        Message       = "判据不可得：$Reason（禁回退全量构建；state 保持原值，可重试）"
+        LogLine       = ("[BuildPlan] {0} plan={1} 判据不可得：{2}（禁回退全量构建；state 保持原值，可重试）" -f (Get-Date -Format o), $PlanId, $Reason)
     }
 }
 
-Export-ModuleMember -Function Get-BuildPlanStateTransition, Get-BuildPlanLedgerPath, New-BuildPlanLedgerPath,
-    Get-BuildPlanBaselineCommit, New-BuildPlanJudgeUnavailable
+Export-ModuleMember -Function Get-BuildPlanStateVocabulary, Get-BuildPlanInitialState,
+    Get-BuildPlanStateTransition, Get-BuildPlanLedgerPath, New-BuildPlanLedgerPath,
+    Get-BuildPlanBaselineCommit, Resolve-BuildPlanOutcome, Invoke-BuildPlanModelSelfTest, New-BuildPlanJudgeUnavailable

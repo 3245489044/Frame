@@ -38,6 +38,10 @@
 .PARAMETER SkipBuildServers
     不关闭 dotnet 构建服务器（仅在确认锁不来自构建服务器时使用）。
 
+.PARAMETER Query
+    只判定不处置（「忙」的单一判定入口）：输出 JSON `{ busy; processName; processes; locked }` 后 exit 0。
+    启动面（Invoke-LaunchEntry）据此判 busy(5)，禁自行 `Get-Process` 另写一份判定（D-05）。
+
 .EXAMPLE
     pwsh -File Frame\PowerShellScript\Share\Build\Stop-LauncherLocks.ps1 -ProcessName FileDriven.Launcher
     pwsh -File Frame\PowerShellScript\Share\Build\Stop-LauncherLocks.ps1 -ProcessName FileDriven.Launcher -DryRun
@@ -55,6 +59,8 @@ param(
     [switch]$AnyPath,
     [switch]$SkipBuildServers,
     [switch]$DryRun,
+    # 只判定不处置（「忙」的单一判定入口，D-05）：输出 JSON { busy; processes; locked } 后 exit 0。
+    [switch]$Query,
     [switch]$Quiet
 )
 
@@ -105,6 +111,37 @@ foreach ($proc in @(if (-not [string]::IsNullOrWhiteSpace($ProcessName)) { Get-P
     } else {
         Write-Step ("[WARN] 跳过仓外同名进程 PID={0} path={1}（确需结束：-AnyPath）" -f $proc.Id, $path) 'Yellow'
     }
+}
+
+# ---------------- P2：句柄释放探测（唯一实现；-Query 与处置路径共用） ----------------
+function Get-LockedProbeFiles {
+    param([string[]]$Files)
+
+    $locked = @()
+    foreach ($rel in $Files) {
+        $full = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
+        if (-not (Test-Path -LiteralPath $full)) { continue }
+        try {
+            $fs = [IO.File]::Open($full, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $fs.Close()
+        }
+        catch {
+            $locked += $rel
+        }
+    }
+    return $locked
+}
+
+if ($Query) {
+    # 「忙」的判定单一入口（D-05）：进程载体 + 句柄载体一次给全；不结束进程、不关服务器。
+    $queryLocked = @(Get-LockedProbeFiles -Files $ProbeFile)
+    [ordered]@{
+        busy        = [bool]($candidates.Count -gt 0 -or $queryLocked.Count -gt 0)
+        processName = $ProcessName
+        processes   = @($candidates | ForEach-Object { [ordered]@{ id = $_.Process.Id; path = [string]$_.Path } })
+        locked      = @($queryLocked)
+    } | ConvertTo-Json -Depth 6 -Compress
+    exit 0
 }
 
 Write-Step ("[INFO] 仓库根：{0}" -f $RepoRoot)
@@ -159,17 +196,7 @@ if (-not $SkipBuildServers -and -not $DryRun) {
 $deadline = (Get-Date).AddSeconds([Math]::Max($WaitSeconds, 1))
 $locked = @()
 do {
-    $locked = @()
-    foreach ($rel in $ProbeFile) {
-        $full = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
-        if (-not (Test-Path -LiteralPath $full)) { continue }
-        try {
-            $fs = [IO.File]::Open($full, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-            $fs.Close()
-        } catch {
-            $locked += $rel
-        }
-    }
+    $locked = @(Get-LockedProbeFiles -Files $ProbeFile)
     if ($locked.Count -eq 0) { break }
     if ($DryRun) { break }
     Start-Sleep -Milliseconds 500

@@ -12,8 +12,8 @@
     Reproducible 是独立项（同源世代两次构建字节相同），不参与身份判定。
 #>
 
-Import-Module (Join-Path $PSScriptRoot 'Identity.psm1') -Force -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'Records.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Identity.psm1') -Force -Global -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Records.psm1') -Force -Global -DisableNameChecking
 
 function Test-GenerationReproducible {
     <#
@@ -204,6 +204,24 @@ function Get-ProvenanceScopes {
         })
     }
     return @($scopes)
+}
+
+function Get-ProvenanceScopeTargetMap {
+    <#
+    .SYNOPSIS
+        声明面「消费域 Scope → BuildTarget」映射（唯一实现；缺 BuildTarget 时回落 Scope）。
+    #>
+    param([Parameter(Mandatory = $true)][string]$DeclarationsPath)
+
+    $map = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($s in @(Get-ProvenanceScopes -DeclarationsPath $DeclarationsPath)) {
+        $scope = [string]$s.Scope
+        if ([string]::IsNullOrWhiteSpace($scope)) { continue }
+        $target = [string]$s.BuildTarget
+        if ([string]::IsNullOrWhiteSpace($target)) { $target = $scope }
+        $map[$scope] = $target
+    }
+    return $map
 }
 
 function Resolve-ProvenanceDeclaredPath {
@@ -645,5 +663,5 @@ function Invoke-ProvenanceSelfTest {
 }
 
 Export-ModuleMember -Function Test-GenerationReproducible, Test-GenerationJudge, Get-ProvenanceScopes,
-    Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
+    Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
     Test-ProvenanceSourceToProduct, Invoke-ProvenanceSelfTest

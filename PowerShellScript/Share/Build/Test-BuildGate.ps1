@@ -508,8 +508,9 @@ if ($narrowable) {
     $graph = $null
     if ((Test-Path -LiteralPath $graphPath) -and (Test-Path -LiteralPath $graphModelPath) -and (Test-Path -LiteralPath $scopeModulePath)) {
         try {
-            Import-Module $graphModelPath -Force -DisableNameChecking
-            Import-Module $scopeModulePath -Force -DisableNameChecking
+            # -Global：与 ScopeAlgebra 内部导入同一实例（模块作用域导入会生成嵌套实例 ⇒ 判据不可得，D-08）。
+            Import-Module $graphModelPath -Force -Global -DisableNameChecking
+            Import-Module $scopeModulePath -Force -Global -DisableNameChecking
             $graph = Import-BuildGraph -Path $graphPath
             $graphOk = $true
         }
@@ -526,26 +527,12 @@ if ($narrowable) {
         $reason = 'judge-unavailable:narrow-graph'
     }
     else {
-    $scopeRows = @(Get-ProvenanceScopes -DeclarationsPath $provenanceDeclarations)
-    $scopeToTarget = @{}
-    foreach ($s in $scopeRows) {
-        $bt = [string]$s.BuildTarget
-        if ([string]::IsNullOrWhiteSpace($bt)) { $bt = [string]$s.Scope }
-        $scopeToTarget[[string]$s.Scope] = $bt
-    }
+    $scopeToTarget = Get-ProvenanceScopeTargetMap -DeclarationsPath $provenanceDeclarations
     $declaredTargets = if ($graph.profiles.ContainsKey('launch')) { @($graph.profiles['launch'].targets) } else { @() }
 
-    # 陈旧/缺记录的消费域 → 目标（唯一映射面 = 声明面）。
-    $staleTargets = @($staleConsumers | ForEach-Object {
-            $t = $scopeToTarget[[string]$_.Scope]
-            if ([string]::IsNullOrWhiteSpace($t)) { $t = [string]$_.Scope }
-            $t
-        } | Where-Object { $_ } | Sort-Object -Unique)
-    $unrecordedTargets = @($unrecordedConsumers | ForEach-Object {
-            $t = $scopeToTarget[[string]$_.Scope]
-            if ([string]::IsNullOrWhiteSpace($t)) { $t = [string]$_.Scope }
-            $t
-        } | Where-Object { $_ } | Sort-Object -Unique)
+    # 陈旧/缺记录的消费域 → 目标（唯一映射实现 = ScopeAlgebra；禁两处内联三元）。
+    $staleTargets = @(ConvertTo-BuildScopeTargets -ScopeToTarget $scopeToTarget -Rows @($staleConsumers))
+    $unrecordedTargets = @(ConvertTo-BuildScopeTargets -ScopeToTarget $scopeToTarget -Rows @($unrecordedConsumers))
 
     # 已证同代（只作 SkipSet 理由，不参与构建面推导）：该目标全部消费记录 Fresh。
     $provablyFresh = @(foreach ($t in @($scopeToTarget.Values | Sort-Object -Unique)) {

@@ -9,6 +9,25 @@
     本件零领域词（守卫 Check-FrameDomainLeak）。
 #>
 
+# 阶段名受控词表（E-09）：阶段图只产出这些名字；新增阶段先改本表（禁只加代码）。
+$script:BuildPhaseNames = @('product', 'plan')
+
+# 内核件导入缓存（R-05）：同一路径不重复 Import-Module -Force（不动点每次重算不再重导）。
+$script:ImportedKernelPaths = @{}
+
+function Import-BuildKernelModule {
+    <#
+    .SYNOPSIS
+        内核件导入（唯一入口）：-Global 保证调用方与内核同一实例（D-08）；同路径只导一次。
+    #>
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($script:ImportedKernelPaths.ContainsKey($full)) { return }
+    Import-Module $full -Force -Global -DisableNameChecking
+    $script:ImportedKernelPaths[$full] = $true
+}
+
 function Resolve-BuildNarrowSet {
     <#
     .SYNOPSIS
@@ -64,10 +83,26 @@ function Resolve-BuildScopeDecision {
         [AllowEmptyCollection()][string[]]$StaleTargets = @()
     )
 
-    Import-Module $GraphModulePath -Force -DisableNameChecking
-    Import-Module $ScopeModulePath -Force -DisableNameChecking
+    Import-BuildKernelModule -Path $GraphModulePath
+    Import-BuildKernelModule -Path $ScopeModulePath
     $graph = Import-BuildGraph -Path $GraphPath
     return (Resolve-BuildChangeScope -Graph $graph -DeclaredTargets $DeclaredTargets -StaleTargets $StaleTargets)
+}
+
+function Test-BuildScopeDecision {
+    <#
+    .SYNOPSIS
+        作用域对象不变式校验（唯一消费入口；导入序由本件承担，调用方无需再导入内核件）。
+    .OUTPUTS
+        { Ok; Violations[] }
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Scope,
+        [Parameter(Mandatory = $true)][string]$ScopeModulePath
+    )
+
+    Import-BuildKernelModule -Path $ScopeModulePath
+    return (Test-BuildChangeScope -Scope $Scope)
 }
 
 function Build-BuildPhasePlan {
@@ -98,7 +133,13 @@ function Build-BuildPhasePlan {
     }
 
     $phases = @()
-    if ([string]::Equals($Kind, 'launch', [StringComparison]::OrdinalIgnoreCase)) {
+    $isLaunch = [string]::Equals($Kind, 'launch', [StringComparison]::OrdinalIgnoreCase)
+    if ($null -ne $PresortedTargets) {
+        # 收敛：调用方已按「引用名 → 工程」拓扑序排好（收敛面关闭 ProjectReference 传递）⇒ 不再遍历计划工程。
+        $targets = @($PresortedTargets)
+        if ($targets.Count -eq 0) { return [pscustomobject]@{ Phases = @(); Empty = $true } }
+    }
+    elseif ($isLaunch) {
         $prerequisiteTargets = @($PlanProjects |
             Where-Object { [string]$_.Role -eq 'upstream' } |
             ForEach-Object { & $absoluteOf $_ })
@@ -106,21 +147,23 @@ function Build-BuildPhasePlan {
             Where-Object { [string]$_.Role -ne 'upstream' } |
             ForEach-Object { & $absoluteOf $_ })
         $targets = @(@($prerequisiteTargets) + @($productTargets))
-        if ($null -ne $PresortedTargets) {
-            # 收敛：调用方已按「引用名 → 工程」拓扑序排好（收敛面关闭 ProjectReference 传递）。
-            $targets = @($PresortedTargets)
-            if ($targets.Count -eq 0) { return [pscustomobject]@{ Phases = @(); Empty = $true } }
-        }
+    }
+    else {
+        $targets = @($Ordered | ForEach-Object { Join-Path $RepoRoot ([string]$_) })
+    }
+
+    if ($isLaunch) {
         # 单一阶段、按声明序串行（二进制 HintPath 边不成 MSBuild 边；拆阶段或并行会撞跨代断言）。
         $phases += @{ Name = 'product'; Targets = $targets; Parallel = $false }
     }
     else {
-        $planTargets = @($Ordered | ForEach-Object { Join-Path $RepoRoot ([string]$_) })
-        if ($null -ne $PresortedTargets) {
-            $planTargets = @($PresortedTargets)
-            if ($planTargets.Count -eq 0) { return [pscustomobject]@{ Phases = @(); Empty = $true } }
+        $phases += @{ Name = 'plan'; Targets = $targets; Parallel = $true }
+    }
+
+    foreach ($ph in $phases) {
+        if ($script:BuildPhaseNames -notcontains [string]$ph.Name) {
+            throw ("未声明的阶段名：{0}（受控词表 = {1}）" -f $ph.Name, ($script:BuildPhaseNames -join '|'))
         }
-        $phases += @{ Name = 'plan'; Targets = $planTargets }
     }
 
     return [pscustomobject]@{ Phases = @($phases); Empty = $false }
@@ -163,5 +206,5 @@ function Resolve-BuildPlanFixedPoint {
     return [pscustomobject]@{ Value = $value; Iterations = $iterations; Converged = $converged; KMax = $MaxIterations }
 }
 
-Export-ModuleMember -Function Resolve-BuildNarrowSet, Resolve-BuildScopeDecision, Build-BuildPhasePlan,
-    Resolve-BuildPlanFixedPoint
+Export-ModuleMember -Function Resolve-BuildNarrowSet, Resolve-BuildScopeDecision, Test-BuildScopeDecision,
+    Build-BuildPhasePlan, Resolve-BuildPlanFixedPoint

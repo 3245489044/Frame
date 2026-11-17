@@ -42,6 +42,7 @@
         'Test-GenerationReproducible'
         'Test-GenerationJudge'
         'Get-ProvenanceScopes'
+        'Get-ProvenanceScopeTargetMap'
         'Resolve-ProvenanceDeclaredPath'
         'Get-ProvenanceProducerTable'
         'Test-ProvenanceConsumerAlignment'

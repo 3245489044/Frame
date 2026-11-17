@@ -34,4 +34,8 @@
     # 不动点上限（K_MAX）：作用域判据「同一输入两次求值必须同结果」的迭代上限（plan run 消费）。
     # 禁在脚本内写隐式常量；改行为 = 改此行（声明面）。
     KMax = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }
+
+    # 闭包上限（max_projects）：独立基线，禁由被判定结果反推（派生值会让 [C4] 恒真 ⇒ 判据空转）。
+    # 消费方 = New-LaunchBuildPlan.ps1（票据声明）+ Resolve-BuildPlanProjectClosure [C4]。
+    MaxProjects = @{ Value = 512; Origin = 'Derived'; DueWhen = '' }
 }

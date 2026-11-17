@@ -7,7 +7,9 @@
     纪律：恢复判据载体 = 内容摘要（单源 Generation\Identity）；外部状态全参数注入；本件零领域词。
 #>
 
-Import-Module (Join-Path $PSScriptRoot '..\Generation\Identity.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot '..\Generation\Identity.psm1') -Force -Global -DisableNameChecking
+# 退出码归一单源（D-07）：本件不内联 `$LASTEXITCODE` 空值条件。
+Import-Module (Join-Path $PSScriptRoot 'NativeExit.psm1') -Force -Global -DisableNameChecking
 
 function New-BuildPhaseProject {
     <#
@@ -120,7 +122,7 @@ function Invoke-BuildMsBuildPhase {
     .DESCRIPTION
         原壳内联的「恢复判定 → 组装参数 → & $buildScript → 登记恢复指纹」段落迁出于此。
     .OUTPUTS
-        { Name; ExitCode; RestoreNeeded; ElapsedMs; Projects; Invocations }
+        { Name; ExitCode; ElapsedMs; Projects }
     #>
     param(
         [Parameter(Mandatory = $true)][string]$BuildScript,
@@ -157,7 +159,7 @@ function Invoke-BuildMsBuildPhase {
 
     $sw = [Diagnostics.Stopwatch]::StartNew()
     & $BuildScript @buildArgs
-    $rc = if ($null -eq $LASTEXITCODE) { 2 } else { [int]$LASTEXITCODE }
+    $rc = Get-BuildNativeExitCode
     $sw.Stop()
 
     # 恢复面指纹：本阶段成功构建后登记（下次据此判「内容未变 ⇒ 跳过 Restore」）。
@@ -167,12 +169,10 @@ function Invoke-BuildMsBuildPhase {
     }
 
     return [pscustomobject]@{
-        Name          = $PhaseName
-        ExitCode      = $rc
-        RestoreNeeded = $restoreNeeded
-        ElapsedMs     = [int]$sw.Elapsed.TotalMilliseconds
-        Projects      = $phaseProjectPaths
-        Invocations   = 1
+        Name      = $PhaseName
+        ExitCode  = $rc
+        ElapsedMs = [int]$sw.Elapsed.TotalMilliseconds
+        Projects  = $phaseProjectPaths
     }
 }
 

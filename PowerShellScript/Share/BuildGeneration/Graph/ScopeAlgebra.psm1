@@ -170,6 +170,43 @@ function Test-BuildScopeConverged {
     }
 }
 
+function Resolve-BuildScopeTarget {
+    <#
+    .SYNOPSIS
+        消费域 Scope → BuildTarget 的**唯一映射**；未登记 ⇒ 恒等（保留历史行为，不丢目标）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$ScopeToTarget,
+        [Parameter(Mandatory = $true)][string]$Scope
+    )
+
+    $target = [string]$ScopeToTarget[$Scope]
+    if ([string]::IsNullOrWhiteSpace($target)) { return [string]$Scope }
+    return $target
+}
+
+function ConvertTo-BuildScopeTargets {
+    <#
+    .SYNOPSIS
+        消费行（含 Scope）→ 去重目标集：启动门与计划层共用**唯一实现**（禁各自内联三元）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$ScopeToTarget,
+        [AllowEmptyCollection()][object[]]$Rows = @()
+    )
+
+    $targets = [System.Collections.Generic.List[string]]::new()
+    foreach ($row in @($Rows)) {
+        if ($null -eq $row) { continue }
+        $scope = [string]$row.Scope
+        if ([string]::IsNullOrWhiteSpace($scope)) { continue }
+        $target = Resolve-BuildScopeTarget -ScopeToTarget $ScopeToTarget -Scope $scope
+        if (-not $targets.Contains($target)) { $targets.Add($target) }
+    }
+
+    return @($targets | Sort-Object -Unique)
+}
+
 function Invoke-BuildScopeSelfTest {
     <#
     .SYNOPSIS
@@ -204,6 +241,12 @@ function Invoke-BuildScopeSelfTest {
     Add-Case 'N3-5-stale-only' ([bool]($s4.State -eq 'ok' -and @($s4.CompileSet).Count -eq 1 -and @($s4.CompileSet) -contains 'b')) ("compile={0}" -f (@($s4.CompileSet) -join ','))
 
     # 不变式：Compile ∩ Verify = ∅；Skip reason 合法。
+    # 映射唯一性：登记项取映射值，未登记项恒等（禁第二套内联三元）。
+    $map = @{ 'domain.a' = 'a'; 'domain.b' = 'b' }
+    $rows = @([pscustomobject]@{ Scope = 'domain.a' }, [pscustomobject]@{ Scope = 'domain.unknown' })
+    $mapped = @(ConvertTo-BuildScopeTargets -ScopeToTarget $map -Rows $rows)
+    Add-Case 'SCOPE-target-map' ([bool]($mapped -contains 'a' -and $mapped -contains 'domain.unknown')) ("targets={0}" -f ($mapped -join ','))
+
     $inv = Test-BuildChangeScope -Scope $s1
     Add-Case 'SCOPE-invariants' ([bool]$inv.Ok) (@($inv.Violations) -join '; ')
 
@@ -216,4 +259,5 @@ function Invoke-BuildScopeSelfTest {
 }
 
 Export-ModuleMember -Function New-BuildChangeScope, Test-BuildChangeScope, Resolve-BuildChangeScope,
+    Resolve-BuildScopeTarget, ConvertTo-BuildScopeTargets,
     Test-BuildScopeConverged, Invoke-BuildScopeSelfTest

@@ -13,7 +13,7 @@
     纪律：本件零领域词（守卫 Check-FrameDomainLeak）。
 #>
 
-Import-Module (Join-Path $PSScriptRoot '..\Plan\PlanLedger.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot '..\Plan\PlanLedger.psm1') -Force -Global -DisableNameChecking
 
 function Get-BuildSingleFlightExitCode {
     <#

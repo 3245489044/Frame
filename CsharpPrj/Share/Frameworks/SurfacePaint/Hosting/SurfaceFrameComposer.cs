@@ -511,19 +511,31 @@ public sealed class SurfaceFrameComposer
 
         ticket.Composed();
 
-        var attempt = ComposeAttempt(input, gather, ct, forceDeclaredFallback: false, retryReason: string.Empty, carried: null);
+        var attempt = ComposeAttempt(input, gather, ct, forceDeclaredFallback: false, forceCpuBackend: false, retryReason: string.Empty, carried: null);
         if (!attempt.GlassBroken)
         {
             _lastBackdropGroupFallback = false;
             return attempt.Snapshot;
         }
 
-        // 声明组回退：丢弃本拍已产出的面/页场，再用同一份事实重跑一遍。
-        // 只把「声明要背板」的槽切到各自材质的 fallback，非背板槽规格不变；不做整帧 Opaque。
-        // 标记「上一拍回退过」：下一拍即使输入未变也必须重算（引擎恢复要能被发现），不得被前置闸跳过。
+        // 引擎预热/回读未就绪是**暂态**：不能把整帧烘成实心（那会把「等一拍」变成「永久塑料」）。
+        // 先整帧改走 CPU 并保留背板/模糊（CPU 算路已具备背板采样），只有 CPU 也兑现不了才落声明组回退。
         _lastBackdropGroupFallback = true;
+        if (SurfaceFrameReasonLine.IsTransient(attempt.Reason))
+        {
+            attempt.DisposeUncommitted();
+            var cpuAttempt = ComposeAttempt(input, gather, ct, forceDeclaredFallback: false, forceCpuBackend: true,
+                retryReason: attempt.Reason, carried: attempt.Degradations);
+            if (!cpuAttempt.GlassBroken) return cpuAttempt.Snapshot;
+
+            cpuAttempt.DisposeUncommitted();
+            return ComposeAttempt(input, gather, ct, forceDeclaredFallback: true, forceCpuBackend: true,
+                retryReason: cpuAttempt.Reason, carried: cpuAttempt.Degradations).Snapshot;
+        }
+
+        // 非暂态失败：丢弃本拍已产出的面/页场，按声明组回退重跑（只降级要背板的槽）。
         attempt.DisposeUncommitted();
-        return ComposeAttempt(input, gather, ct, forceDeclaredFallback: true, retryReason: attempt.Reason,
+        return ComposeAttempt(input, gather, ct, forceDeclaredFallback: true, forceCpuBackend: false, retryReason: attempt.Reason,
             carried: attempt.Degradations).Snapshot;
     }
 
@@ -531,10 +543,12 @@ public sealed class SurfaceFrameComposer
     /// 一次合成尝试（账本/前置闸之外的**全部**工作）：本帧逐槽规格 + 产面 + 收尾。
     /// <para><paramref name="forceDeclaredFallback"/> = 声明组回退重跑：不选引擎、不建分层，
     /// 只把需要背板的槽改成其材质声明的回退形态；非背板槽保持原规格。</para>
+    /// <para><paramref name="forceCpuBackend"/> = 整帧改走 CPU（暂态预热/回读未就绪时的保玻璃重跑）：
+    /// 规格与背板需求不变，只换像素后端。</para>
     /// </summary>
     private ComposeAttemptResult ComposeAttempt(
         SurfaceFrameInput input, SurfaceGatherFrame gather, CancellationToken ct,
-        bool forceDeclaredFallback, string retryReason, List<SurfaceDegradation>? carried)
+        bool forceDeclaredFallback, bool forceCpuBackend, string retryReason, List<SurfaceDegradation>? carried)
     {
         // 本拍开账（账槽换新）：上一拍的泵报告因此在结构上不可能被当成本拍读出。
         // 跳过拍/纯 CPU 拍不结账 ⇒ 读侧拿到 null，`source=none` 才只表示「本拍真的没跑」。
@@ -604,7 +618,8 @@ public sealed class SurfaceFrameComposer
             foreach (var record in carried) degradations.Add(record);
         }
 
-        if (!string.IsNullOrEmpty(retryReason))
+        // 只有「声明组回退」才记 backdrop-group-fallback；CPU 保玻璃重跑不是声明降级，不得借用该码。
+        if (!string.IsNullOrEmpty(retryReason) && forceDeclaredFallback)
         {
             degradations.Add(SurfaceDegradation.FromParts(
                 "backdrop-group-fallback", retryReason,
@@ -620,7 +635,7 @@ public sealed class SurfaceFrameComposer
             .ToList();
 
         var engineMissing = false;
-        var picked = forceDeclaredFallback
+        var picked = forceDeclaredFallback || forceCpuBackend
             ? _backends[SurfaceBackendKind.Cpu]
             : Pick(gather.Composition, gather.Budget, gather.Light, out engineMissing);
         // **整帧唯一解析**：本帧只解析一次逐槽声明计划；之后每张卡只读自己槽的规格。

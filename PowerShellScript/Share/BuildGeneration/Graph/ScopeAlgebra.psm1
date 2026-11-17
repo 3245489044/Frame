@@ -11,9 +11,13 @@
       State        ok | scope-gap（不可建的目标 = 独立终止态，不是 build failed）
 
     载体 = 结构事实（图声明 + 变更集/陈旧集 + 票据目标集）；本件零领域词。
+    依赖：图闭包算子（Get-BuildClosure 等）单源 = GraphModel.psm1。导入必须 `-Global`：
+    模块作用域的普通导入会生成**嵌套实例**，把调用方已导入的全局 GraphModel 顶掉
+    （调用方的 Import-BuildGraph 随即 CommandNotFound ⇒ 判据不可得）。
 #>
 
-Import-Module (Join-Path $PSScriptRoot 'GraphModel.psm1') -Force -DisableNameChecking
+# 依赖图算子：`-Global` 保证调用方与自身看到同一实例（禁嵌套；顺序无关）。
+Import-Module (Join-Path $PSScriptRoot 'GraphModel.psm1') -Force -Global -DisableNameChecking
 
 function New-BuildChangeScope {
     <#

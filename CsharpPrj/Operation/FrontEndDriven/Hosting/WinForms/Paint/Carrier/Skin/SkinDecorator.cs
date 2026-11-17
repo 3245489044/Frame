@@ -91,10 +91,23 @@ public static partial class SkinDecorator
     internal static Card.Contract.Plan.UiSurfaceDecision? DecisionOf(Control? control)
         => FrontEndDriven.WinForms.Paint.Carrier.Planning.CardUiPlanHost.SurfaceDecisionFor(SlotOf(control));
 
-    /// <summary>载体采集准入（逐槽；未裁决 ⇒ Unknown，不据此否决）。</summary>
+    /// <summary>
+    /// 载体采集准入（逐游标；未裁决 ⇒ 取载体登记事实；仍未登记 ⇒ Unknown，不据此否决）。
+    /// <para>为什么需要登记表兜底：窗口化 WebView2 从未进入 <c>States</c>（无槽/无装饰），
+    /// 只读决策会得到 Unknown，从而被当成普通节点 <c>WM_PRINT</c>（零像素 ⇒ 整窗误判 flat，
+    /// 分析 11.17 E13）。载体能力是结构事实，必须由登记表给出，禁按类型名猜。</para>
+    /// </summary>
     /// <param name="control">目标控件（可空）。</param>
     internal static Ui.Vocabulary.UiCapabilityLevel CaptureAdmissionOf(Control? control)
-        => DecisionOf(control)?.Capture ?? Ui.Vocabulary.UiCapabilityLevel.Unknown;
+    {
+        if (control is null) return Ui.Vocabulary.UiCapabilityLevel.Unknown;
+        var decided = DecisionOf(control)?.Capture;
+        if (decided is { } capture && capture != Ui.Vocabulary.UiCapabilityLevel.Unknown) return capture;
+
+        var byCarrier = SurfaceCarrierRegistry.ForControl(
+            FrontEndDriven.WinForms.Paint.Carrier.Foundation.WinFormsControlFamilyMap.RuntimeKey(control));
+        return byCarrier?.Capture ?? Ui.Vocabulary.UiCapabilityLevel.Unknown;
+    }
 
     /// <summary>
     /// 落一条「该出口只接受不透明」的可见记录（每控件同原因只一条）。

@@ -222,6 +222,8 @@ public static class SkinAppearanceInstaller
             degradations = contract.Degradations
                 .Select(issue => issue.Code + ":" + issue.Detail)
                 .ToArray(),
+            // 登记表读取面（R-04）：All 的唯一读者是诊断（装配期落一条载体清单），不参与像素裁决。
+            carriers = Share.Conversation.Rendering.Surface.SurfaceCarrierRegistry.All.Count,
         });
         var global = SelectGlobal(byKey, SurfaceSlotNames.PanelSurface);
         // 材质解析按通道读同一张 Card 决策表（alpha 唯一裁决点）；无决策源 ⇒ null ⇒ 已登记降级口径。
@@ -255,9 +257,12 @@ public static class SkinAppearanceInstaller
         SurfaceMaterialCatalog.Publish(publication);
         // 页色端口（进程级·唯一写者）：与目录发布同一次装配写一次，页色与 body 姿态成对给出；
         // 四个页底写点（窗体/叶子/合成基/控制器）此后只读本端口（禁各自读计划/目录）。
+        // 两参必须**同源**（D-01）：均取自同一个 UiPageDecision（窗口级页底决策），
+        // 旧实现页色取 Card 计划、body 取 Frame 计划 ⇒ 同一次换肤里两个计划各给一半，透明与页色互不配套。
+        var windowPage = bundle.WindowPageDecision;
         PageColorSource.Publish(
-            target.SurfaceDecisions?.PageColorArgb,
-            bundle.HtmlBody == UiHtmlBodyKind.Transparent);
+            windowPage.PageColorArgb,
+            windowPage.HtmlBody == UiHtmlBodyKind.Transparent);
         // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
         var enabled = SkinMaterialCatalog.HasPublishedSurfaces;
         target.OwnerDrawEnabled = enabled;

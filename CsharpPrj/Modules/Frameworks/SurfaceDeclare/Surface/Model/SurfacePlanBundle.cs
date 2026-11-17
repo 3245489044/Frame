@@ -78,13 +78,11 @@ public sealed record SurfacePlanBundle(
     /// <summary>角色 → 材质槽（**单源**：声明 <c>role_*_slot</c> → 生成表 → 本字典；解析期可整体覆盖）。</summary>
     public IReadOnlyDictionary<string, string> RoleSlots { get; init; } = SurfaceSlotsGenerated.RoleSlots;
 
-    /// <summary>声明页底色（0xAARRGGBB；null = 未声明，宿主不得伪造）。</summary>
-    public uint? PageColorArgb { get; init; }
-
-    /// <summary>HTML body 姿态（玻璃帧透明 / 非玻璃帧不透明）。</summary>
-    public UiHtmlBodyKind HtmlBody { get; init; } = UiHtmlBodyKind.Opaque;
-
-    /// <summary>窗口级页底决策（**上限**：只说明本帧是否存在玻璃槽，不直接决定每个视图 body）。</summary>
+    /// <summary>
+    /// 窗口级页底决策（**唯一事实**：页色 + body 姿态 + 出口 + 合成能力 + 原因码）。
+    /// <para>为什么不再单列 <c>PageColorArgb</c>/<c>HtmlBody</c>：三者同值双写会让「页色已改而 body 未改」
+    /// 重新可能（SingleImplementation ②）；上限语义只说明本帧是否存在玻璃槽，不直接决定每个视图 body。</para>
+    /// </summary>
     public UiPageDecision WindowPageDecision { get; init; } = new(null, UiHtmlBodyKind.Opaque);
 
     /// <summary>逐视图页底决策（键 = 计划视图；本视图无玻璃 ⇒ Opaque）。</summary>
@@ -92,13 +90,20 @@ public sealed record SurfacePlanBundle(
         new Dictionary<string, UiPageDecision>(StringComparer.Ordinal);
 
     /// <summary>
-    /// 按视图取页底决策（**唯一读取面**）：视图未登记 ⇒ 窗口级决策（显式降级，不伪造第二来源）。
+    /// 按视图取页底决策（**唯一读取面**）：视图未登记 ⇒ 显式 <see cref="UiHtmlBodyKind.Opaque"/> + 原因码。
+    /// <para>为什么不再回窗口级决策：窗口级结论是「上限」（本帧有没有玻璃槽），把它当默认值
+    /// 等于把一个玻璃槽放大成整窗页面透明（分析 11.17 E3/H3）；未命中必须 fail-safe 到不透明。</para>
     /// </summary>
     /// <param name="view">视图键（可空）。</param>
     public UiPageDecision PageDecisionFor(string? view)
         => view is not null && PageDecisions.TryGetValue(view, out var decision)
             ? decision
-            : WindowPageDecision;
+            : new UiPageDecision(
+                WindowPageDecision.PageColorArgb,
+                UiHtmlBodyKind.Opaque,
+                UiWriteOutlet.CssBackground,
+                UiCarrierComposition.None,
+                UiReason.Format(UiPresentationPolicy.ReasonOpaqueUndeclaredView, view ?? "-"));
 
     /// <summary>
     /// 该视图是否有**逐视图**页底决策（false ⇒ 调用方应把它记入未命中计数，暴露分辨率退化）。
@@ -106,6 +111,25 @@ public sealed record SurfacePlanBundle(
     /// <param name="view">视图键（可空）。</param>
     public bool HasPageDecision(string? view)
         => view is not null && PageDecisions.ContainsKey(view);
+
+    /// <summary>
+    /// 整页页底决策（**唯一聚合规则**）：单页承载全部声明视图时，逐视图结论取合取——
+    /// 任一视图不透明即整页不透明（禁把一个玻璃视图放大成整页透明）。
+    /// <para>为什么需要聚合：宿主只有一份主题 CSS 推给所有 viewer，没有「每页一个视图」的事实
+    /// （分析 11.17 E-02）；以控件名当视图键必然未命中，未命中再回落 Opaque 等于把逐视图分辨率丢掉。</para>
+    /// </summary>
+    public UiPageDecision PageDecisionForPage()
+    {
+        UiPageDecision? firstTransparent = null;
+        foreach (var view in Views.Keys)
+        {
+            if (!PageDecisions.TryGetValue(view, out var decision)) continue;
+            if (decision.HtmlBody == UiHtmlBodyKind.Opaque) return decision;
+            firstTransparent ??= decision;
+        }
+
+        return firstTransparent ?? PageDecisionFor(null);
+    }
 
     /// <summary>
     /// 逐面结论表（**唯一构建点 = <see cref="SurfaceFaceResolutionTable.Build"/>**；按槽读取）。

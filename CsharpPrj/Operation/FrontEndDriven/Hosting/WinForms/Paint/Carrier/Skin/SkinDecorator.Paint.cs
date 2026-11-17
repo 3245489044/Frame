@@ -67,6 +67,11 @@ public static partial class SkinDecorator
         Control parent, Graphics graphics, IReadOnlyDictionary<string, SurfaceCardFace> cards,
         IReadOnlyList<string>? order = null)
     {
+        // 一次成帧（P1/X6）：整窗合成已接管时，阴影带已烘进卡面位图；父画布再画一次 = 同一像素两处落笔
+        // （接缝处阴影/高光错一拍，分析 11.17 E11/B8）。判据 = 生效模型，不是构造期申请。
+        var composedForm = parent.FindForm();
+        if (composedForm is not null && SurfaceRefreshHost.ComposedWindow(composedForm)) return;
+
         // 名次表只查单源（SurfacePresentOrder.Ranks）：本类不再自建第二份「键 → 名次」容器。
         var rank = SurfacePresentOrder.Ranks.Of(order);
         var children = new List<Control>(parent.Controls.Count);

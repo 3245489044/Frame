@@ -97,7 +97,7 @@ public static class CssSurfaceProjector
             tokens,
             light is { } state && (state.HasValue || HasPointer(state)) ? state : null,
             glass,
-            bundle.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent);
+            bundle.WindowPageDecision.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent);
     }
 
     /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>

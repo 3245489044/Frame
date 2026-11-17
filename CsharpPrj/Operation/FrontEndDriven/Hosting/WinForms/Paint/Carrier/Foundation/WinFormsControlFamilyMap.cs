@@ -11,6 +11,9 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 /// </summary>
 public static class WinFormsControlFamilyMap
 {
+    /// <summary>未登记控件类型的显式族键（禁隐式把类型名当族键）。</summary>
+    public const string UnsupportedTypeKey = "unsupported";
+
     /// <summary>按控件与描述符类型解析族（描述符键优先，运行时类型兜底）。</summary>
     /// <param name="control">目标控件。</param>
     /// <param name="typeKey">描述符类型键（可空）。</param>
@@ -21,7 +24,11 @@ public static class WinFormsControlFamilyMap
         return control is null ? null : SurfaceControlFamilyRegistry.For(RuntimeKey(control));
     }
 
-    /// <summary>运行时类型 → 族键。</summary>
+    /// <summary>
+    /// 运行时类型 → 族键。
+    /// <para>未登记类型 ⇒ <see cref="UnsupportedTypeKey"/>（显式事实）；禁再按 <c>ToLowerInvariant()</c>
+    /// 生成"碰巧存在"的族键（未知载体不得被静默当普通节点，分析 11.17 E13/X10）。</para>
+    /// </summary>
     /// <param name="control">目标控件。</param>
     public static string RuntimeKey(Control control)
         => control switch
@@ -48,6 +55,6 @@ public static class WinFormsControlFamilyMap
             TrackBar => "trackbar",
             NumericUpDown => "numericupdown",
             DateTimePicker => "datetimepicker",
-            _ => control.GetType().Name.ToLowerInvariant(),
+            _ => UnsupportedTypeKey,
         };
 }

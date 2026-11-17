@@ -13,20 +13,38 @@ namespace Share.Conversation.Rendering.Surface;
 /// </summary>
 public static class SurfaceCompositionWords
 {
-    /// <summary>解析声明词（大小写与首尾空白不敏感）。</summary>
-    /// <param name="word">声明词（<c>carrier_html_composition</c> 的取值）。</param>
-    public static SurfaceCompositionCapability Parse(string? word) => (word ?? string.Empty).Trim().ToLowerInvariant() switch
+    /// <summary>
+    /// 尝试解析声明词（大小写与首尾空白不敏感）；未知词 ⇒ false，能力回落 <c>Unavailable</c>。
+    /// <para>为什么要有 bool 出口：<c>Parse</c> 的未知词与声明 <c>none</c> 返回同一 <c>Mode</c>，
+    /// 调用方无法区分「声明写错」与「确实无合成」（E-09）；本表是唯一词表，禁在调用方再写一份映射。</para>
+    /// </summary>
+    /// <param name="word">声明词。</param>
+    /// <param name="capability">解析结果（未知词 ⇒ Unavailable + 原因码）。</param>
+    public static bool TryParse(string? word, out SurfaceCompositionCapability capability)
     {
-        "none" => new SurfaceCompositionCapability(
-            SurfaceCompositionMode.None, SurfaceAlphaMode.Ignore, true, false, false, "html-css-backdrop-filter"),
-        "dwm" => new SurfaceCompositionCapability(
-            SurfaceCompositionMode.WholeWindowDwm, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
-        "layered" => new SurfaceCompositionCapability(
-            SurfaceCompositionMode.LayeredWindow, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
-        "dcomp" => new SurfaceCompositionCapability(
-            SurfaceCompositionMode.DirectComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
-        "engine" => new SurfaceCompositionCapability(
-            SurfaceCompositionMode.EngineComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
-        _ => SurfaceCompositionCapability.Unavailable with { Reason = "html-composition-undeclared" },
-    };
+        capability = (word ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "none" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.None, SurfaceAlphaMode.Ignore, true, false, false, "html-css-backdrop-filter"),
+            "dwm" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.WholeWindowDwm, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
+            "layered" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.LayeredWindow, SurfaceAlphaMode.Ignore, true, false, true, "html-css-backdrop-filter"),
+            "dcomp" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.DirectComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
+            "engine" => new SurfaceCompositionCapability(
+                SurfaceCompositionMode.EngineComposition, SurfaceAlphaMode.Premultiplied, true, true, false, "html-css-backdrop-filter"),
+            _ => SurfaceCompositionCapability.Unavailable with { Reason = "html-composition-undeclared" },
+        };
+        return capability.Mode != SurfaceCompositionMode.None
+               || string.Equals((word ?? string.Empty).Trim(), "none", System.StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>解析声明词（大小写与首尾空白不敏感；未知词 ⇒ <c>Unavailable</c>，需辨别时用 <see cref="TryParse"/>）。</summary>
+    /// <param name="word">声明词（<c>carrier_html_composition</c> 的取值）。</param>
+    public static SurfaceCompositionCapability Parse(string? word)
+    {
+        TryParse(word, out var capability);
+        return capability;
+    }
 }

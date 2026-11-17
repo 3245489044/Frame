@@ -1393,17 +1393,79 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private int? _tickCapturedCards;
 
+    // 指针合并闸的待处理位与计数（E-06）：合并 ≠ 丢弃，丢弃必须有自己的账。
+    private static long _pointerPending;
+    private static long _pointerCoalesced;
+    private static long _pointerDropped;
+    private static int _pointerDrainScheduled;
+
     /// <summary>指针事件源：合并窗口与其它限频同源（<see cref="SurfaceLogEmission"/> → LogEmissionGate）。</summary>
     private void OnPointerChanged()
     {
         if (!SurfaceLogEmission.ShouldEmit(
                 SurfaceLogEmission.PointerCoalesceKey, SurfaceLogEmission.PointerCoalesceMs, _windowId))
         {
+            // 合并闸关闭 ⇒ 记待处理位（尾沿补发一次），禁「丢弃但无记录」（E-06）。
+            // 计数口径：coalesced = 被折进待处理位的事件数；dropped = 连补发都做不到（窗口已销毁）。
+            Interlocked.Exchange(ref _pointerPending, 1);
+            Interlocked.Increment(ref _pointerCoalesced);
+            SchedulePointerTailDrain();
+            return;
+        }
+
+        Interlocked.Exchange(ref _pointerPending, 0);
+        PublishPointer();
+    }
+
+    /// <summary>
+    /// 尾沿补发（一拍内多次合并 ⇒ 闸开后**恰补发一次**）：把最后位置交回消息泵，
+    /// 不额外建定时器、不改刷新频率（频率仍由光钟周期与节流决定）。
+    /// </summary>
+    private void SchedulePointerTailDrain()
+    {
+        var form = _form;
+        if (form.IsDisposed || !form.IsHandleCreated)
+        {
+            // 连消息泵都没有 ⇒ 最后一次位置确实不可达：必须记账（禁静默丢弃）。
+            Interlocked.Increment(ref _pointerDropped);
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _pointerDrainScheduled, 1) == 1) return;
+        try
+        {
+            form.BeginInvoke((Action)(DrainPointerPending));
+        }
+        catch (InvalidOperationException)
+        {
+            // 窗口在 BeginInvoke 之前销毁（句柄重建/关闭）：与上面同一事实，记账。
+            Interlocked.Exchange(ref _pointerDrainScheduled, 0);
+            Interlocked.Increment(ref _pointerDropped);
+        }
+    }
+
+    /// <summary>补发待处理指针（唯一消费点；无待处理位 ⇒ 零动作）。</summary>
+    private void DrainPointerPending()
+    {
+        Interlocked.Exchange(ref _pointerDrainScheduled, 0);
+        if (Interlocked.Exchange(ref _pointerPending, 0) == 0) return;
+        if (_service is null || _form.IsDisposed || !_form.IsHandleCreated)
+        {
+            Interlocked.Increment(ref _pointerDropped);
             return;
         }
 
         PublishPointer();
     }
+
+    /// <summary>被合并闸折进待处理位的指针事件数（进程级累计；可见化用，不参与判定）。</summary>
+    public static long PointerCoalesced => Interlocked.Read(ref _pointerCoalesced);
+
+    /// <summary>
+    /// 指针事件**真正丢弃**的次数（进程级累计）：窗口已销毁/句柄缺失，最后位置不可达。
+    /// <para>判据（E-06）：该值静止为 0 才算「不丢指针」；合并与丢弃是两件事，不得用同一计数表达。</para>
+    /// </summary>
+    public static long PointerDropped => Interlocked.Read(ref _pointerDropped);
 
     /// <summary>
     /// 发布指针成员（屏幕 DIP）+ 踢一拍。静止时 registry 以 &lt;0.5 DIP 去重，

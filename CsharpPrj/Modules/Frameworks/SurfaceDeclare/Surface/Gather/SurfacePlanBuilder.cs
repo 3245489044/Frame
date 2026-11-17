@@ -140,15 +140,24 @@ public static class SurfacePlanBuilder
             if (verdict.Verdict == UiGlassVerdict.Glass) glassFrame = true;
         }
 
-        // 页底决策（唯一生产点）：窗口级玻璃只作上限，逐视图各判一次（帧级结论不得套到单视图）。
+        // 页底决策（唯一生产点 = UiPresentationPolicy.DecidePage）：窗口级玻璃只作上限，逐视图各判一次
+        // （帧级结论不得套到单视图）。「能不能透」由载体能力事实决定：未登记/无合成器 ⇒ 降级 Opaque。
         var pageColor = decisionSource?.PageColorArgb;
-        var windowPage = UiPageColorPolicy.Decide(pageColor, glassFrame, glassFrame);
+        var carrierAbility = SurfaceCarrierRegistry.Resolve(effectiveCarrier, program.Declaration.Settings)
+                             ?? SurfaceCarrierRegistry.Unregistered(effectiveCarrier);
+        var windowPage = UiPresentationPolicy.DecidePage(
+            effectiveCarrier, string.Empty, pageColor, glassFrame, glassFrame,
+            carrierAbility.AlphaOutlet, carrierAbility.Composition);
         var pageDecisions = new Dictionary<string, UiPageDecision>(StringComparer.Ordinal);
         foreach (var pair in views)
         {
-            pageDecisions[pair.Key] = UiPageColorPolicy.Decide(
-                pageColor, glassFrame, ViewHasGlass(pair.Value, contract));
+            pageDecisions[pair.Key] = UiPresentationPolicy.DecidePage(
+                effectiveCarrier, pair.Key, pageColor, glassFrame, ViewHasGlass(pair.Value, contract),
+                carrierAbility.AlphaOutlet, carrierAbility.Composition);
         }
+
+        // 装配期 fail-fast：页底不变式在此自校验（唯一调用点；违例立即抛，禁运行期静默压成黑底）。
+        AssertPageDecisions(windowPage, pageDecisions);
 
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
@@ -167,11 +176,25 @@ public static class SurfacePlanBuilder
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),
             Contract = contract,
-            PageColorArgb = windowPage.PageColorArgb,
-            HtmlBody = windowPage.HtmlBody,
             WindowPageDecision = windowPage,
             PageDecisions = pageDecisions,
         };
+    }
+
+    /// <summary>
+    /// 页底决策装配期自校验（**唯一调用点**）：窗口级与逐视图结论同受约束。
+    /// </summary>
+    /// <param name="window">窗口级决策。</param>
+    /// <param name="pages">逐视图决策。</param>
+    private static void AssertPageDecisions(
+        UiPageDecision window, IReadOnlyDictionary<string, UiPageDecision> pages)
+    {
+        var all = new List<UiPageDecision>(pages.Count + 1) { window };
+        all.AddRange(pages.Values);
+        foreach (var decision in all)
+        {
+            UiPresentationPolicy.AssertLegal(decision);
+        }
     }
 
     /// <summary>

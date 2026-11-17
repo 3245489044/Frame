@@ -231,7 +231,8 @@ public static partial class SkinDecorator
         if (state.Session is null)
         {
             var host = new WinFormsSurfaceHost(control);
-            // B4：合成/采集/光采样全部归 Composer；会话只保留贴图入口。
+            // 分工（E-04 注释对账）：合成/采集/光采样归 Composer；本会话只保留**载体贴图**入口，
+            // 即非 composed 路径把 card face 画到控件画布（composed 路径改由整窗合成图切片承接）。
             state.Session = new SurfacePaintSession(
                 SurfaceAmbient.IdOf(control), host, log: WinFormsSurfacePorts.Log);
             // 首挂：双缓冲失败只记账不抛（绘制仍正确，仅闪烁风险，禁静默）。

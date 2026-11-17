@@ -177,6 +177,17 @@ public static class SurfaceControlFamilyRegistry
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.NonGlass,
                 SurfaceStyleRole.DirectColor, SurfaceContentKind.None, SurfaceFallbackStep.L5Unsupported);
         }
+
+        // 载体能力事实（B 链）：窗口化 WebView2 无合成器、WM_PRINT 不可采样 ⇒ 显式登记为 Unsupported。
+        // 禁再由「GetType().Name.ToLowerInvariant()」的隐式键把未知载体当普通节点（分析 11.17 E13/X10）。
+        foreach (var key in new[] { "htmlviewer", "webview2", "unsupported" })
+        {
+            ByType[key] = new SurfaceControlFamilySpec(
+                key, SurfaceStrategy.Unsupported, SurfaceSlotNames.RowSurface, false,
+                SurfaceEdgeMode.Native, SurfaceProbeMode.PerHost,
+                SurfaceChromePolicy.Unsupported, SurfaceFallbackPolicy.NonGlass,
+                SurfaceStyleRole.DirectColor, SurfaceContentKind.None, SurfaceFallbackStep.L5Unsupported);
+        }
     }
 
 }

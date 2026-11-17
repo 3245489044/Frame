@@ -60,7 +60,6 @@ public sealed class SurfaceFrameComposer
     private static long _layeredDisableTriggers;
     private static long _layeredFallbackRetries;
     private static long _engineReadbackNotReadyBeats;
-    private static long _engineShortCircuitCards;
 
     /// <summary>页场前取消检查点被执行次数。**进程级累计（跨窗口共享，无重置入口）**，非每窗、非每帧。</summary>
     public static long PageFieldCancelChecks => Interlocked.Read(ref _pageFieldCancelChecks);
@@ -91,12 +90,11 @@ public sealed class SurfaceFrameComposer
     public static long EngineReadbackNotReadyBeats => Interlocked.Read(ref _engineReadbackNotReadyBeats);
 
     /// <summary>
-    /// 因**帧内短路**而不再尝试引擎、直接走 CPU 的卡数（见 <see cref="EngineReadbackNotReadyShortCircuit"/>）。
-    /// <para>这是「未请求引擎」的独立计数器：这些卡没有发生引擎调用，<see cref="SurfaceReason.CardFaceFallback"/>
-    /// 只覆盖「调用过且失败」的卡，本类另记 <see cref="SurfaceReason.CardFaceShortCircuit"/>。
-    /// **进程级累计（跨窗口共享，无重置入口）**。</para>
+    /// 帧内换了后端的帧数（进程级累计）。修复后恒为 0：本帧后端在帧入口定稿，
+    /// 任何一卡换后端都会记账（载体 = <see cref="SurfaceFrameAssembler.FramesWithBackendSwitch"/>）。
+    /// <para>名称保留是为了既有诊断/门禁读取面不变；语义已从「短路卡数」改为「帧内后端切换帧数」。</para>
     /// </summary>
-    public static long EngineShortCircuitCards => Interlocked.Read(ref _engineShortCircuitCards);
+    public static long EngineShortCircuitCards => SurfaceFrameAssembler.FramesWithBackendSwitch;
 
     // ---- S2-2 前置闸：输入未变时跳过整帧合成（默认关；SURFACE_COMPOSE_SKIP_UNCHANGED=1/true/on 才生效）----
     // 只在「上一次完整合成已产出的同口径廉价键」完全一致时跳过；任一量判不了 ⇒ 照旧算。
@@ -573,6 +571,8 @@ public sealed class SurfaceFrameComposer
         }
 
         var backend = Pick(gather.Composition, gather.Budget, gather.Light, out var engineMissing);
+        // 帧级后端定稿（B3）：本帧后续所有卡只读该值；任何一卡换后端都必须记进 assembly。
+        var assembly = SurfaceFrameAssembler.Begin(backend.Kind, input.WindowId);
         if (engineMissing)
         {
             degradations.Add(SurfaceDegradation.Create(
@@ -842,24 +842,14 @@ public sealed class SurfaceFrameComposer
                     var rendered = false;
                     var renderedKind = backend.Kind;
 
-                    // 帧内短路：本帧已连续 N 张卡的引擎面 readback 未就绪 ⇒ 余下卡不再试引擎，直接走下方 CPU 回退。
-                    // 与帧末滞回同构，但这里决定的是**本帧余下卡**（滞回只管下一帧是否建累加器）。
-                    var engineShortCircuited = engineNotReadyStreak >= EngineReadbackNotReadyShortCircuit;
-                    if (engineShortCircuited)
-                    {
-                        reason = SurfaceFramePairing.NotReadyReason;
-                        shortCircuitedCards++;
-                        Interlocked.Increment(ref _engineShortCircuitCards);
-                    }
-
+                    // 帧内不切后端（B3 / D-05 / E-07）：本帧后端在帧入口定稿，逐卡一律请求同一后端。
+                    // 引擎未就绪 ⇒ 由 SettleCardFace 走既有「显式降级 + 原因码」出口；不再按连续未就绪数
+                    // 把余下卡改打 CPU（那等于同一帧两套高光公式，且余下卡连引擎都没问过）。
                     try
                     {
                         cardsRendered++;
                         var engineStarted = composeClock.Elapsed.TotalMilliseconds;
-                        if (!engineShortCircuited)
-                        {
-                            rendered = backend.TryRender(request, out face, out reason);
-                        }
+                        rendered = backend.TryRender(request, out face, out reason);
 
                         cardsPrimaryMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
                         renderedKind = backend.Kind;
@@ -884,7 +874,7 @@ public sealed class SurfaceFrameComposer
                         // 回退/归因骨架单源（与批量共用）：短路卡没有发生引擎调用，按「未请求」而不是「请求失败」记账。
                         var settled = SettleCardFace(
                             request, face, rendered, reason, renderedKind, input.Backdrop,
-                            engineAsked: !engineShortCircuited && renderedKind == SurfaceBackendKind.Engine,
+                            engineAsked: renderedKind == SurfaceBackendKind.Engine,
                             notReadyStreak: engineNotReadyStreak,
                             degradations, cardFacts.Glass.Spec, card.Key,
                             ref cardFaceFallbacks, ref cardsCpuMs, composeClock, gather.Composition);
@@ -892,6 +882,9 @@ public sealed class SurfaceFrameComposer
                         rendered = settled.Rendered;
                         renderedKind = settled.Kind;
                         usedBackdrop = settled.UsedBackdrop;
+                        // 帧内后端一致性（B3 判据载体）：后端被换掉 ⇒ 记账；引擎未给面 ⇒ 降级计数。
+                        if (settled.Kind != assembly.Backend) assembly.NoteBackendSwitch();
+                        if (!settled.Rendered) assembly.NoteFallback();
                     }
                     finally
                     {
@@ -1606,12 +1599,9 @@ public sealed class SurfaceFrameComposer
         SurfaceCompositionCapability composition)
     {
         var count = pending.Count;
-        // 帧内短路在批量通道的等价物 = **探针批**：整批一次跨边界调用不可拆分，无法在批内逐卡止损，
-        // 因此短路只能落在「本批还问不问」。信用来自上一批的真实结果（跨帧），且**永远保留一张探针卡**：
-        // 探针交付 ⇒ 信用归零、下一帧恢复整批；探针仍未就绪 ⇒ 继续只发探针。
-        // 不这么做，E1 修好后单卡路径已止损，批量路径却仍每帧把 15 张卡打给未就绪的引擎（W8 的口子）。
-        var probeOnly = _batchEngineNotReadyStreak >= EngineReadbackNotReadyShortCircuit && count > 1;
-        var submitCount = probeOnly ? 1 : count;
+        // 帧级单后端（B3）：批量通道不再按「上一批未就绪」缩减提交面。缩减会让余下卡拿到**合成出来的**
+        // 原因码（根本没问过引擎），等于帧内换后端；提交面恒为整批，未就绪由 SettleCardFace 逐卡显式降级。
+        var submitCount = count;
 
         var requests = new SurfaceBackendRequest[submitCount];
         for (var i = 0; i < submitCount; i++) requests[i] = pending[i].Request;
@@ -1651,13 +1641,8 @@ public sealed class SurfaceFrameComposer
             ct.ThrowIfCancellationRequested();
 
             var item = pending[i];
-            // 探针批之后被短路的卡：**没有发生引擎调用**，原因码是合成出来的（与单卡短路同一口径）。
-            var engineAsked = i < submitCount;
-            if (!engineAsked)
-            {
-                shortCircuitedCards++;
-                Interlocked.Increment(ref _engineShortCircuitCards);
-            }
+            // 提交面 = 整批 ⇒ 本卡一定请求过引擎（短路语义已删，见上方 FlushBatch 注释）。
+            var engineAsked = true;
 
             try
             {

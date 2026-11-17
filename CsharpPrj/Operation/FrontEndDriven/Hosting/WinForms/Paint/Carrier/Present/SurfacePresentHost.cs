@@ -460,6 +460,9 @@ internal static class SurfacePresentHost
 
         // 上屏：整窗一次贴图（窗体露出区的唯一落笔点；子控件区由各自拷贝合成图）。
         // 剪裁与失败分类只有一份（ISurfacePresenter）：这里只决定"贴整窗"。
+        // 像素提供者唯一（B4）：贴图期间持有租约；出现第二个持有者 ⇒ fail-fast（禁两套模型各画一次）。
+        using var lease = SurfacePresentLease.Acquire("window");
+        SurfacePresentLease.NotePresentWindow();
         if (!SurfaceCompositePresenter.Instance.TryPresentWindow(
                 graphics, hook.Composite!, client, out var presentReason))
         {

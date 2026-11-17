@@ -66,8 +66,47 @@ public static partial class SurfaceThemeRuntime
     /// <summary>页底决策未命中累计（视图键与计划视图键不一致 ⇒ 只落到窗口级上限）。</summary>
     private static int _pageDecisionMissCount;
 
-    /// <summary>页底决策未命中次数（0 = 逐视图分辨率完全生效；非 0 = 键域漂移，需查视图键对齐）。</summary>
+    /// <summary>页底决策未命中次数（0 = 无键域漂移；非 0 = 解析出的视图键不在计划里，需查键域对齐）。</summary>
     public static int PageDecisionMissCount => Volatile.Read(ref _pageDecisionMissCount);
+
+    private static readonly ConcurrentDictionary<string, int> PageDecisionReasons = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, byte> PageDecisionReasonsLogged = new(StringComparer.Ordinal);
+    private static string? _lastPageDecisionReason;
+
+    /// <summary>页底决策原因码计数（**诊断出口**：键 = 原因码，值 = 出现次数；降级不再静默）。</summary>
+    public static IReadOnlyDictionary<string, int> PageDecisionReasonCounts
+    {
+        get
+        {
+            var snapshot = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var pair in PageDecisionReasons) snapshot[pair.Key] = pair.Value;
+            return snapshot;
+        }
+    }
+
+    /// <summary>最近一次页底决策原因码（空 ⇒ 尚未产出决策）。</summary>
+    public static string LastPageDecisionReason
+        => Volatile.Read(ref _lastPageDecisionReason) ?? string.Empty;
+
+    /// <summary>
+    /// 页底决策原因码出口（**唯一写点**）：分码计数 + 同码只落一次诊断行（防每帧刷屏）。
+    /// </summary>
+    /// <param name="decision">页底决策。</param>
+    /// <param name="viewKey">命中的视图键（未命中 ⇒ null）。</param>
+    private static void RecordPageDecision(UiPageDecision decision, string? viewKey)
+    {
+        var reason = string.IsNullOrWhiteSpace(decision.Reason) ? "-" : decision.Reason;
+        Volatile.Write(ref _lastPageDecisionReason, reason);
+        PageDecisionReasons.AddOrUpdate(reason, 1, static (_, value) => value + 1);
+        if (!PageDecisionReasonsLogged.TryAdd(reason, 0)) return;
+        SurfaceCompatLog.Log("SurfaceThemeRuntime_page_decision", new
+        {
+            reason,
+            view = string.IsNullOrWhiteSpace(viewKey) ? "-" : viewKey,
+            body = decision.HtmlBody.ToString(),
+            composition = decision.Composition.ToString(),
+        });
+    }
     private static int _lastTokensOnlyBytes;
 
     /// <summary>P1（令牌单换档）次数：材质目录未重建、类规则未重算的换档计数。</summary>
@@ -522,11 +561,22 @@ public static partial class SurfaceThemeRuntime
                 // 规则（封闭两分支，判据来自计划产物，不在此自判玻璃/页色）：
                 //   HtmlBody=Transparent ⇒ --bg 与 body 显式 transparent（禁回落不透明）；
                 //   HtmlBody=Opaque      ⇒ page_fill（未声明 ⇒ 不写，禁伪造）。
-                // 页底决策（唯一生产点 = Card.UiPageColorPolicy，输入含 (载体, 视图)）：
+                // 页底决策（唯一生产点 = Card.UiPresentationPolicy，输入含 载体/视图/出口/合成能力）：
                 // body 姿态只读决策对象，禁再由单一 glassFrame 布尔直出。
-                var pageDecision = plan.PageDecisionFor(viewKey);
-                // 逐视图分辨率退化必须可见：视图键与计划视图键不一致时只落到窗口级上限，绝不静默。
-                if (!plan.HasPageDecision(viewKey)) Interlocked.Increment(ref _pageDecisionMissCount);
+                // 页底决策读点：视图键先过 Card 判据（显式映射 → 唯一视图推导）；解析成功才走逐视图决策。
+                // 解析不了（单页多视图）走声明聚合（合取），禁以控件名冒充视图键，也禁回落成整窗透明。
+                var pageView = UiViewKeyPolicy.Resolve(Host.PrimaryViewerName, plan.Views.Keys.ToList());
+                // 单页承载全部声明视图 ⇒ 未命中显式视图键时按声明聚合成整页决策（禁以控件名冒充视图键）。
+                var pageDecision = pageView.Resolved
+                    ? plan.PageDecisionFor(pageView.ViewKey)
+                    : plan.PageDecisionForPage();
+                // 原因码出口（唯一写点）：降级/未命中必须可观测，禁只留字段（E-09/R-01）。
+                RecordPageDecision(pageDecision, pageView.Resolved ? pageView.ViewKey : null);
+                // 未命中计数只记「真漂移」：解析出键但计划无该视图。多视图 + 未解析 = 聚合路径（非退化）。
+                if (pageView.Resolved && !plan.HasPageDecision(pageView.ViewKey))
+                {
+                    Interlocked.Increment(ref _pageDecisionMissCount);
+                }
                 // 页底色单源 = 进程端口（唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
                 var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
                 var pageBackground = publishedPageColor is { } color

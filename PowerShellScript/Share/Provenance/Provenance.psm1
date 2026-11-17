@@ -197,14 +197,16 @@ function Write-ProvenanceIndex {
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
 
-function Get-ProvenanceIndexedDigest {
+function Get-ProvenanceIndexedFileHashes {
     <#
     .SYNOPSIS
-        内容索引加速的摘要（与 Get-ProvenanceDigest 逐字同构：同一行格式 / 同一排序 / 同一 sha256）。
+        内容索引加速的**逐文件**摘要表（与 Get-ProvenanceDigest 同一阶梯、同一 sha256）。
     .DESCRIPTION
         判定阶梯：length+mtimeUtc 未变 → 复用 sha256；否则算 quick（首尾 64KB + 长度）；
         quick 未变 → 复用 sha256；quick 变 → 唯一全量读（算 sha256）。
         -FullHash 绕过缓存（怀疑索引与内容不一致时的唯一复算手段），并重建索引。
+    .OUTPUTS
+        PSCustomObject { Entries = 有序表(rel → {length,mtimeUtc,quick,sha256}); Count }
     #>
     param(
         [Parameter(Mandatory = $true)][string]$BasePath,
@@ -223,12 +225,12 @@ function Get-ProvenanceIndexedDigest {
             }
         }
     }
-    if ($files.Count -eq 0) { return '' }
+
+    $next = [ordered]@{}
+    if ($files.Count -eq 0) { return [pscustomobject]@{ Entries = $next; Count = 0 } }
 
     $index = @{}
     if (-not $FullHash) { $index = Read-ProvenanceIndex -Path $IndexPath }
-    $next = [ordered]@{}
-    $lines = [System.Collections.Generic.List[string]]::new()
 
     foreach ($f in ($files | Sort-Object -Unique)) {
         $rel = Get-ProvenanceRelativePath -BasePath $BasePath -FullPath $f
@@ -252,14 +254,34 @@ function Get-ProvenanceIndexedDigest {
         if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ProvenanceFileHash -Path $f }
 
         $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; quick = $quick; sha256 = $hash }
-        $lines.Add($rel + '|' + $hash)
     }
 
-    $lines.Sort([System.StringComparer]::Ordinal)
-    $digest = Get-ProvenanceSha256Text -Text ($lines -join "`n")
     # 索引是缓存：写入失败不得改变判定结果（回落到本次全量结果）。
     try { Write-ProvenanceIndex -Path $IndexPath -Entries $next } catch { }
-    return $digest
+    return [pscustomobject]@{ Entries = $next; Count = $next.Count }
+}
+
+function Get-ProvenanceIndexedDigest {
+    <#
+    .SYNOPSIS
+        内容索引加速的摘要（与 Get-ProvenanceDigest 逐字同构：同一行格式 / 同一排序 / 同一 sha256）。
+    .DESCRIPTION
+        阶梯唯一实现 = Get-ProvenanceIndexedFileHashes（本函数只做行归一与总摘要）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$BasePath,
+        [AllowEmptyCollection()][string[]]$Path = @(),
+        [Parameter(Mandatory = $true)][string]$IndexPath,
+        [switch]$FullHash
+    )
+
+    $hashes = Get-ProvenanceIndexedFileHashes -BasePath $BasePath -Path $Path -IndexPath $IndexPath -FullHash:$FullHash
+    if ($null -eq $hashes -or [int]$hashes.Count -eq 0) { return '' }
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($rel in @($hashes.Entries.Keys)) { $lines.Add(([string]$rel) + '|' + [string]$hashes.Entries[$rel].sha256) }
+    $lines.Sort([System.StringComparer]::Ordinal)
+    return (Get-ProvenanceSha256Text -Text ($lines -join "`n"))
 }
 
 function Read-ProvenanceRecord {
@@ -802,7 +824,8 @@ function Invoke-ProvenanceSelfTest {
 }
 
 Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
-    Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedDigest,
+    Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,
+    Get-ProvenanceIndexedDigest,
     Read-ProvenanceRecord, Write-ProvenanceRecord, Test-ProvenanceFreshness, Get-ProvenanceScopes,
     Get-ProvenanceRelativePath, New-ProvenanceBuildId, Resolve-ProvenanceDeclaredPath,
     Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment, Test-ProvenanceSourceToProduct,

@@ -125,19 +125,24 @@ function Get-ChangeSetFiles {
 
     $changed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-    # 子仓先行（其内部改动带 owner 前缀；主仓只见 gitlink）。
+    # 真正的子仓 = 声明名且实际持有 .git（Environment 通常由主仓直接跟踪，不能当子仓过滤）。
+    $gitSubs = [System.Collections.Generic.List[string]]::new()
     foreach ($owner in $owners) {
+        if (Test-Path -LiteralPath (Join-Path $repo (Join-Path $owner '.git'))) { $gitSubs.Add($owner) }
+    }
+
+    # 子仓先行（其内部改动带 owner 前缀；主仓只见 gitlink）。
+    foreach ($owner in $gitSubs) {
         $subRoot = Join-Path $repo $owner
-        if (-not (Test-Path -LiteralPath (Join-Path $subRoot '.git'))) { continue }
         foreach ($p in @(Get-ChangeSetStatusPaths -RepoPath $subRoot)) {
             [void]$changed.Add(($owner + '\' + $p))
         }
     }
 
-    # 主仓：过滤子仓 gitlink / owner 目录条目（避免与子仓展开重复）。
+    # 主仓：过滤 gitlink / 子仓目录条目（避免与子仓展开重复）；非 git 子目录的改动照常保留。
     foreach ($p in @(Get-ChangeSetStatusPaths -RepoPath $repo)) {
         $isSub = $false
-        foreach ($owner in $owners) {
+        foreach ($owner in $gitSubs) {
             if ($p -ieq $owner -or $p.StartsWith($owner + '\', [StringComparison]::OrdinalIgnoreCase)) { $isSub = $true; break }
         }
         if ($isSub) { continue }

@@ -5,4 +5,7 @@ public static class PipelineContextKeys
 {
     /// <summary>可选观测器（<see cref="IPipelineObserver"/>）；缺省 ⇔ 零行为变化。</summary>
     public const string Observer = "pipeline.observer";
+
+    /// <summary>可选实体观测器（执行框架侧键的转发，单源在 <see cref="ExecutionContextKeys"/>）。</summary>
+    public const string EntityObserver = ExecutionFramework.Abstractions.ExecutionContextKeys.EntityObserver;
 }

@@ -1,4 +1,4 @@
-﻿@{
+@{
     # ═══════════════════════════════════════════════════════════════════════════════════════
     # 门禁登记清单 —— schema 'gate-manifest-v2'（判据单源 = Baselines\GateManifest.psm1）
     #   核心键（文件内必填）：Domain（∈ directory-map.json 的 gateDomains 键集）/ Note（该件守什么，禁空）
@@ -1432,6 +1432,14 @@
         Tier   = 'fast'
         Expect = 0
         Note   = '构建入口禁全量出口：Build-Product 的 -All 不得映射 profile 且必须 fail-fast；Build-Effective 禁隐式 launch、必须委托 plan-run、必须拒绝 .sln；正则正负对照自证'
+    }
+
+    UnchangedBuildForbidden = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '无改动不可编译：三消费点统一调 Test-BuildScopeAdmissible（计数=3）/ 构建入口禁内联 git status / AssertCsharpBakeFresh 必带 -Assemblies 且空集不判 / 三负样本（无改动工程·他人不相关程序集·计划上下文整解 bake）判红'
     }
 
     BuildPlanSchema = @{
@@ -3463,6 +3471,15 @@
         Form   = 'SingleSource'
         Note   = '材质目录单写入口：Set* 外部调用为 0、每装配根 1 次 Publish、SkinDecorator.Enabled 只由 HasPublishedSurfaces 决定'
     }
+    VisualFrameSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '3D 视觉帧单源：帧源=2 / 两投影各 1 / 发布按产物族各 1（路由 + 会话快照）/ 装配注册点=1 / 切源 Revision 走版本账（旧计数器直用=0）/ 状态串四键可见；含正负对照'
+    }
+
     SurfaceChainSingle = @{
         Domain = 'Ui'
         Args   = @{ Check = $true }

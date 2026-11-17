@@ -31,6 +31,17 @@ public sealed class RgeExecutionOrchestrator : IExecutionOrchestrator
 
         _scheduler.BeforeEntityExecuted = ct => ExecutionPauseCoordinator.CheckPauseAsync(context, ct);
 
+        // 实体观测：装配方经上下文挂观测器（缺省 ⇔ 零行为变化）；观测只读，不参与调度裁决。
+        var observer = context.Items.TryGetValue(ExecutionContextKeys.EntityObserver, out var observerRaw)
+            ? observerRaw as IEntityExecutionObserver
+            : null;
+        if (observer is not null)
+        {
+            _scheduler.EntityStarted = (uid, name, atUtc) => observer.EntityStarted(context, uid, name, atUtc);
+            _scheduler.EntityCompleted = (uid, name, success, error, elapsedMs, atUtc) =>
+                observer.EntityCompleted(context, uid, name, success, error, elapsedMs, atUtc);
+        }
+
         try
         {
             var graphResult = await _scheduler.ExecuteAsync(graph, cancellationToken);
@@ -45,6 +56,8 @@ public sealed class RgeExecutionOrchestrator : IExecutionOrchestrator
         finally
         {
             _scheduler.BeforeEntityExecuted = null;
+            _scheduler.EntityStarted = null;
+            _scheduler.EntityCompleted = null;
         }
     }
 

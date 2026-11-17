@@ -15,7 +15,7 @@
                                 Test-TestCatalogSchema / Read-TestCatalog / Write-TestCatalog
         TestResultLedger.psm1 : New-TestResultLedger / Read-TestResultLedger / Write-TestResultLedger /
                                 Update-TestResultLedger / Test-LedgerEntryReusable / Add-TestLedgerReuse /
-                                Remove-TestLedgerOrphans / Test-TestResultLedgerSchema
+                                Update-TestResultLedgerReuse / Remove-TestLedgerOrphans / Test-TestResultLedgerSchema
         DotnetTestRunner.psm1 : New-DotnetTestArgs / Get-TestResultCounts / Get-FailedTestNames /
                                 Get-TestTrxOutcome / Write-TestUnitPlan / Write-TestUnitResult / Write-TestRunSummary
         DotnetTest.psm1       : Find-RunSettings / Invoke-TestUnit

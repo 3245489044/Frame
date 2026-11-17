@@ -15,6 +15,12 @@ public sealed class RgeGraphScheduler
 
     public Func<CancellationToken, Task>? BeforeEntityExecuted { get; set; }
 
+    /// <summary>实体开始观测（可选；观测失败只记 Trace，绝不影响调度结果）。</summary>
+    public Action<string, string, DateTimeOffset>? EntityStarted { get; set; }
+
+    /// <summary>实体结束观测（成功/失败同口径）。</summary>
+    public Action<string, string, bool, string?, long, DateTimeOffset>? EntityCompleted { get; set; }
+
     /// <summary>
     /// 失败不中断开关：为 true 时，某步骤失败仅记录（FailedSteps）而不再跳过后继步骤，
     /// 对齐栈B 工作流语义（失败收集 + 继续执行后续步骤）；默认 false 保持 RGE 原 fail-fast 语义。
@@ -88,7 +94,24 @@ public sealed class RgeGraphScheduler
             if (BeforeEntityExecuted != null)
                 await BeforeEntityExecuted(cancellationToken);
 
-            var entityResult = await ExecuteEntityAsync(graph, entity, cancellationToken);
+            var entityWatch = System.Diagnostics.Stopwatch.StartNew();
+            NotifyEntityStarted(entity);
+
+            IntentResult entityResult;
+            try
+            {
+                entityResult = await ExecuteEntityAsync(graph, entity, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                entityWatch.Stop();
+                NotifyEntityCompleted(entity, false, "CANCELLED", entityWatch.ElapsedMilliseconds);
+                throw;
+            }
+
+            entityWatch.Stop();
+            NotifyEntityCompleted(entity, entityResult.IsSuccess,
+                entityResult.IsSuccess ? null : entityResult.ErrorMessage, entityWatch.ElapsedMilliseconds);
 
             if (!entityResult.IsSuccess)
             {
@@ -120,6 +143,36 @@ public sealed class RgeGraphScheduler
         RgeEntity entity,
         CancellationToken cancellationToken)
         => await _entityHelper.ExecuteEntityAsync(entity, graph, cancellationToken);
+
+    private void NotifyEntityStarted(RgeEntity entity)
+    {
+        var handler = EntityStarted;
+        if (handler is null) return;
+
+        try
+        {
+            handler(entity.Uid, entity.Name, DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"EntityStarted observer failed: {ex.Message}");
+        }
+    }
+
+    private void NotifyEntityCompleted(RgeEntity entity, bool success, string? error, long elapsedMs)
+    {
+        var handler = EntityCompleted;
+        if (handler is null) return;
+
+        try
+        {
+            handler(entity.Uid, entity.Name, success, error, elapsedMs, DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"EntityCompleted observer failed: {ex.Message}");
+        }
+    }
 
     private static void ExposeOutput(GraphExecutionResult result, RgeEntity entity)
     {

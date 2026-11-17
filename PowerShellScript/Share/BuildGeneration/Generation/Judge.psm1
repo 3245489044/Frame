@@ -596,6 +596,83 @@ function Test-ProvenanceConsumerAlignment {
     return [pscustomobject]@{ Producers = $producers; Rows = @($rows) }
 }
 
+function Test-ProvenanceAssemblyScope {
+    <#
+    .SYNOPSIS
+        程序集级源新鲜度（消费面收窄，I2）：只判「本工程引用的程序集」的输入摘要。
+    .DESCRIPTION
+        载体 = provenance 的 assemblies{name:{inputs,sourceDigest}}（生产者自述；按程序集登记）。
+        缺 assemblies 表（旧记录）⇒ Known=$false（调用方回落整区口径，兼容）。
+        空程序集集 ⇒ Known=$false + Reason='assemblies-empty'（⊥ 不判，禁当 pass）。
+    .OUTPUTS
+        { Known; Fresh; Changed[]; Unrecorded[]; Reason }
+    #>
+    param(
+        [AllowNull()]$Record,
+        [AllowEmptyCollection()][string[]]$Assemblies = @(),
+        [Parameter(Mandatory = $true)][string]$RepoRoot
+    )
+
+    $result = [pscustomobject]@{ Known = $false; Fresh = $false; Changed = @(); Unrecorded = @(); Reason = '' }
+    if ($null -eq $Record) { $result.Reason = 'record-absent'; return $result }
+
+    $names = @($Assemblies |
+        Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+        ForEach-Object { ([string]$_).Trim() } |
+        Select-Object -Unique)
+    if ($names.Count -eq 0) { $result.Reason = 'assemblies-empty'; return $result }
+
+    $scopeTable = $null
+    if ($Record -is [System.Collections.IDictionary]) {
+        if ($Record.Contains('assemblies')) { $scopeTable = $Record['assemblies'] }
+    }
+    elseif ($null -ne $Record.PSObject.Properties['assemblies']) {
+        $scopeTable = $Record.assemblies
+    }
+    if ($null -eq $scopeTable) {
+        $result.Reason = 'assemblies-not-recorded'
+        return $result
+    }
+
+    $byName = @{}
+    if ($scopeTable -is [System.Collections.IDictionary]) {
+        foreach ($k in @($scopeTable.Keys)) { $byName[[string]$k] = $scopeTable[$k] }
+    }
+    else {
+        foreach ($p in @($scopeTable.PSObject.Properties)) { $byName[[string]$p.Name] = $p.Value }
+    }
+
+    $changed = [System.Collections.Generic.List[string]]::new()
+    $unrecorded = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in $names) {
+        if (-not $byName.ContainsKey($name)) { $unrecorded.Add($name); continue }
+        $entry = $byName[$name]
+        $entryIsDict = $entry -is [System.Collections.IDictionary]
+        $rawInputs = if ($entryIsDict) { if ($entry.Contains('inputs')) { $entry['inputs'] } }
+                     elseif ($null -ne $entry.PSObject.Properties['inputs']) { $entry.inputs }
+        $rawDigest = if ($entryIsDict) { if ($entry.Contains('sourceDigest')) { [string]$entry['sourceDigest'] } }
+                     elseif ($null -ne $entry.PSObject.Properties['sourceDigest']) { [string]$entry.sourceDigest }
+        $inputs = @($rawInputs | Where-Object { $_ })
+        if ($inputs.Count -eq 0 -or [string]::IsNullOrWhiteSpace($rawDigest)) { $unrecorded.Add($name); continue }
+        $abs = foreach ($rel in $inputs) { Join-Path $RepoRoot ([string]$rel).Replace('/', '\') }
+        $current = Get-ProvenanceDigest -BasePath $RepoRoot -Path @($abs)
+        if ([string]$current -ne $rawDigest) { $changed.Add($name) }
+    }
+
+    if ($unrecorded.Count -eq $names.Count) {
+        $result.Reason = 'assemblies-unrecorded'
+        $result.Unrecorded = @($unrecorded)
+        return $result
+    }
+
+    $result.Known = $true
+    $result.Fresh = ($changed.Count -eq 0)
+    $result.Changed = @($changed)
+    $result.Unrecorded = @($unrecorded)
+    $result.Reason = if ($changed.Count -eq 0) { 'scoped-fresh' } else { 'scoped-stale' }
+    return $result
+}
+
 function Test-ProvenanceSourceToProduct {
     <#
     .SYNOPSIS
@@ -611,7 +688,9 @@ function Test-ProvenanceSourceToProduct {
         [string]$Scope = 'frame-csharp',
         [string]$IndexPath = '',
         [switch]$FullHash,
-        [string]$ProvenancePath = ''
+        [string]$ProvenancePath = '',
+        # 程序集级判定（I2）：传入 = 只判这些程序集的输入摘要；缺省 = 整区（兼容）；空集 = 不判（⊥）。
+        [AllowNull()][AllowEmptyCollection()][string[]]$Assemblies = $null
     )
 
     $toolchain = Get-GenerationToolchainId -RepoRoot $RepoRoot
@@ -659,6 +738,35 @@ function Test-ProvenanceSourceToProduct {
         }
     }
 
+    # 程序集级判定（I2）：只判本工程引用的程序集；空集 = ⊥（不判，禁当 pass）。
+    $scopeFallbackNote = ''
+    if ($null -ne $Assemblies) {
+        $scoped = Test-ProvenanceAssemblyScope -Record $doc -Assemblies @($Assemblies) -RepoRoot $RepoRoot
+        if ($scoped.Known) {
+            return [pscustomobject]@{
+                Scope = $Scope; State = $(if ($scoped.Fresh) { 'Fresh' } else { 'Stale' })
+                Reason = [string]$scoped.Reason; MissingSide = $(if ($scoped.Fresh) { 'recorded' } else { 'current' })
+                RecordedDigest = ''; CurrentDigest = ''; ChangedCount = @($scoped.Changed).Count; Changed = @($scoped.Changed)
+                RecordedGeneration = [string]$producer.Generation; CurrentGeneration = ''; SameGeneration = [bool]$scoped.Fresh
+                Reproducible = 'unavailable'
+                Evidence = @(('assemblies=[{0}]；未登记=[{1}]' -f (@($Assemblies) -join ','), (@($scoped.Unrecorded) -join ',')))
+                RecordPath = $producer.RecordPath
+            }
+        }
+        if ([string]$scoped.Reason -eq 'assemblies-empty') {
+            return [pscustomobject]@{
+                Scope = $Scope; State = 'Unrecorded'; Reason = 'assemblies-empty'; MissingSide = 'recorded'
+                RecordedDigest = ''; CurrentDigest = ''; ChangedCount = 0; Changed = @()
+                RecordedGeneration = [string]$producer.Generation; CurrentGeneration = ''; SameGeneration = $false
+                Reproducible = 'unavailable'
+                Evidence = @('空引用集 ⇒ 新鲜度不判（⊥，不是 pass；回执须标 bakeAssemblies=[]）')
+                RecordPath = $producer.RecordPath
+            }
+        }
+        # 记录未按程序集登记（旧记录）⇒ 回落整区口径（兼容），但须可见化，禁静默降级。
+        $scopeFallbackNote = ('程序集表不可用（{0}）⇒ 回落整区判定' -f [string]$scoped.Reason)
+    }
+
     $inputRel = @()
     if ($null -ne $doc.PSObject.Properties['inputs']) { $inputRel = @($doc.inputs) }
     elseif ($null -ne $doc.PSObject.Properties['inputFiles']) { $inputRel = @($doc.inputFiles) }
@@ -689,7 +797,7 @@ function Test-ProvenanceSourceToProduct {
         RecordedGeneration = $judge.RecordedGeneration; CurrentGeneration = $judge.CurrentGeneration
         SameGeneration = $judge.SameGeneration; Reproducible = $judge.Reproducible
         ChangedCount = $judge.ChangedCount; Changed = @($judge.Changed)
-        Evidence = @(); RecordPath = $producer.RecordPath
+        Evidence = @(if (-not [string]::IsNullOrWhiteSpace($scopeFallbackNote)) { $scopeFallbackNote }); RecordPath = $producer.RecordPath
     }
 }
 
@@ -891,6 +999,35 @@ function Invoke-ProvenanceSelfTest {
             -RecordedGeneration $g1 -CurrentGeneration $g5 -RecordPath 'rec' -CurrentProvider 'now'
         Add-ProvenanceCase 'N2b-10-no-artifacts-falls-back-to-generation' ([bool]($n10.State -eq 'Stale' -and $n10.Reason -eq 'generation-mismatch')) `
             "state=$($n10.State) reason=$($n10.Reason)"
+
+        # AS1..AS5 程序集级新鲜度（I2）：只判被引用的程序集；不相关程序集陈旧不得判红。
+        $scopeRepo = Join-Path $root 'scoperepo'
+        $scopeProjA = Join-Path $scopeRepo 'Frame\CsharpPrj\A'
+        $scopeProjB = Join-Path $scopeRepo 'Frame\CsharpPrj\B'
+        foreach ($d in @($scopeProjA, $scopeProjB)) {
+            if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+        }
+        $fileA = Join-Path $scopeProjA 'A.cs'
+        $fileB = Join-Path $scopeProjB 'B.cs'
+        [IO.File]::WriteAllText($fileA, 'class A {}')
+        [IO.File]::WriteAllText($fileB, 'class B {}')
+        $recScope = [pscustomobject]@{
+            assemblies = [ordered]@{
+                A = [pscustomobject]@{ inputs = @((Get-ProvenanceRelativePath -BasePath $scopeRepo -FullPath $fileA)); sourceDigest = (Get-ProvenanceDigest -BasePath $scopeRepo -Path @($fileA)) }
+                B = [pscustomobject]@{ inputs = @((Get-ProvenanceRelativePath -BasePath $scopeRepo -FullPath $fileB)); sourceDigest = (Get-ProvenanceDigest -BasePath $scopeRepo -Path @($fileB)) }
+            }
+        }
+        $as1 = Test-ProvenanceAssemblyScope -Record $recScope -Assemblies @('A') -RepoRoot $scopeRepo
+        Add-ProvenanceCase 'AS1-scoped-fresh' ([bool]($as1.Known -and $as1.Fresh)) "known=$($as1.Known) reason=$($as1.Reason)"
+        [IO.File]::WriteAllText($fileA, 'class A { int x; }')
+        $as2 = Test-ProvenanceAssemblyScope -Record $recScope -Assemblies @('A') -RepoRoot $scopeRepo
+        Add-ProvenanceCase 'AS2-referenced-stale' ([bool]($as2.Known -and -not $as2.Fresh -and @($as2.Changed) -contains 'A')) "reason=$($as2.Reason)"
+        $as3 = Test-ProvenanceAssemblyScope -Record $recScope -Assemblies @('B') -RepoRoot $scopeRepo
+        Add-ProvenanceCase 'AS3-unrelated-change-not-red' ([bool]($as3.Known -and $as3.Fresh)) "reason=$($as3.Reason)"
+        $as4 = Test-ProvenanceAssemblyScope -Record $recScope -Assemblies @() -RepoRoot $scopeRepo
+        Add-ProvenanceCase 'AS4-empty-set-not-judged' ([bool](-not $as4.Known -and $as4.Reason -eq 'assemblies-empty')) "reason=$($as4.Reason)"
+        $as5 = Test-ProvenanceAssemblyScope -Record ([pscustomobject]@{ generation = $g1 }) -Assemblies @('A') -RepoRoot $scopeRepo
+        Add-ProvenanceCase 'AS5-legacy-falls-back' ([bool](-not $as5.Known -and $as5.Reason -eq 'assemblies-not-recorded')) "reason=$($as5.Reason)"
 
         # R1/R2 记录读写往返 + 缺字段不可解析。
         $recordPath = Join-Path $root 'record.json'

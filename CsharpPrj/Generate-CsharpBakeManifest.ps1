@@ -270,6 +270,10 @@ foreach ($buildInput in $declaredInputs) {
     if (Test-Path -LiteralPath $buildInputPath) { [void]$inputFiles.Add([IO.Path]::GetFullPath($buildInputPath)) }
 }
 $entryDigests = [ordered]@{}
+# 程序集级输入面（I2）：共享构建输入（属性/生成式 props）对所有程序集生效；
+# 每程序集源摘要 = 共享输入 ∪ 其自身工程输入（scoped 判定依据，消费方 Assert-BakeFreshness -Assemblies）。
+$assemblyScopes = [ordered]@{}
+$sharedInputFull = @($inputFiles)
 # 归属域产物（本域身份面）vs 越域产物（别域所有，仅可见化）：
 # 越域工程的产物不属于 frame-csharp 的产物集（其源也不在输入面）⇒ 不得进 artifacts，
 # 否则它每次在自身域重建都会让本域产物自述"立刻过期"，下游消费方永久判 Stale。
@@ -320,6 +324,15 @@ foreach ($f in $seen) {
     if ($inDomain) { foreach ($inputFile in @($src.Files)) { [void]$inputFiles.Add($inputFile) } }
     $newestSourceUtc = $src.newestUtc
     $newestSourceFile = $src.newestFile
+    # 程序集级源摘要（I2）：共享输入 ∪ 本工程编译输入；供消费方按「本工程引用集」判定新鲜度。
+    if ($inDomain -and -not $assemblyScopes.Contains($asm)) {
+        $asmInputs = @(@($sharedInputFull) + @($src.Files))
+        $assemblyScopes[$asm] = [ordered]@{
+            project      = $rel
+            inputs       = @($asmInputs | ForEach-Object { Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $_ } | Sort-Object -Unique)
+            sourceDigest = Get-ProvenanceDigest -BasePath $repoRoot -Path @($asmInputs)
+        }
+    }
     if ($exists) {
         $dllUtc = (Get-Item $dllPath).LastWriteTimeUtc
         $dllUtcText = $dllUtc.ToString('o')
@@ -401,6 +414,8 @@ if ($entries.Count -gt 0) {
     }
     # 越域产物单列（可见化，不进身份面）：其归属域须自行声明来源。
     if ($foreignArtifacts.Count -gt 0) { $provenanceRecord['foreignArtifacts'] = $foreignArtifacts }
+    # 程序集级输入面（I2）：消费方按 -Assemblies 只判本工程引用集；整区 generation 仍作兜底。
+    if ($assemblyScopes.Count -gt 0) { $provenanceRecord['assemblies'] = $assemblyScopes }
     if ($null -ne $reproducible) { $provenanceRecord['reproducible'] = $reproducible }
     Write-ProvenanceRecord -Path $provenancePath -Record $provenanceRecord
     Write-Host ("[CsharpBakeManifest] generation 已记录：{0}（generation={1}, artifacts={2}）" -f $provenancePath, $generation.Substring(0, [Math]::Min(12, $generation.Length)), $artifacts.Count) -ForegroundColor DarkGray

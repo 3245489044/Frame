@@ -32,7 +32,9 @@ public static class ExecutionGraphAdapter
             if (string.IsNullOrWhiteSpace(step.FunctionName) && step.Children.Count == 0 && step.FalseChildren.Count == 0)
                 continue;
 
-            var uid = $"step-{index++}";
+            // 身份：声明 id 优先（观察口回调的 uid 即步骤事实主键）；缺 id 才退化为序号。
+            var uid = string.IsNullOrWhiteSpace(step.Id) ? ("step-" + index) : step.Id;
+            index++;
             var entity = BuildEntity(uid, step);
             graph.AddEntity(entity);
 

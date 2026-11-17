@@ -101,6 +101,15 @@ $legacyStampFile = Join-Path $stampDir 'last-built.json'   # 只读兼容一版�
 $receiptSchema = 'build-receipt-v1'
 $intentSchema = 'build-intent-v1'
 $provenanceDeclarations = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
+$scopeFileName = 'scope.json'
+
+# 作用域事实（回执可归因，I5）：写者 = 构建入口（Build-Effective / PlanRun）；缺件 ⇒ ⊥（不判定）。
+function Get-GateScope {
+    $scopeFile = Join-Path $stampDir $scopeFileName
+    if (-not (Test-Path -LiteralPath $scopeFile -PathType Leaf)) { return $null }
+    try { return (Get-Content -LiteralPath $scopeFile -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    catch { return $null }
+}
 
 if ($Invalidate) {
     # ⊥ 表达为「显式重建请求」，不再删判据（删账本 = 清判据 ⇒ 可绕过）。
@@ -355,6 +364,8 @@ if ($BeginIntent) {
         pid                   = $PID
         repoRoot              = $RepoRoot
         provenanceDeclarations = Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $provenanceDeclarations
+        # 作用域事实（为什么编这些工程）：由构建入口在 intent 前写入 scope.json。
+        scope                 = Get-GateScope
         repos                 = $evidence
     }
     $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $intentFile -Encoding UTF8
@@ -380,6 +391,11 @@ if ($CompleteReceipt -or $UpdateStamp) {
     if ([string]::IsNullOrWhiteSpace($buildId)) { $buildId = New-ProvenanceBuildId }
 
     New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    # 作用域摘要（I5）：intent 记录「为何编」→ receipt 携带 scope + scopeDigest（可复算）。
+    $scopeDoc = $null
+    if ($null -ne $intent -and $null -ne $intent.PSObject.Properties['scope']) { $scopeDoc = $intent.scope }
+    if ($null -eq $scopeDoc) { $scopeDoc = Get-GateScope }
+    $scopeDigest = if ($null -ne $scopeDoc) { Get-Sha256Hex -Text ($scopeDoc | ConvertTo-Json -Depth 8 -Compress) } else { '' }
     $payload = [ordered]@{
         schema        = $receiptSchema
         buildId       = $buildId
@@ -388,6 +404,8 @@ if ($CompleteReceipt -or $UpdateStamp) {
         builtAt       = (Get-Date).ToString('o')
         repoRoot      = $RepoRoot
         intent        = if ($null -ne $intent) { 'intent.json' } else { '' }
+        scope         = $scopeDoc
+        scopeDigest   = $scopeDigest
         provenance    = Get-ProvenanceReceiptSummary
         repos         = $evidence
     }

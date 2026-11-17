@@ -118,6 +118,8 @@
         @{ File = 'Usharp\UsharpJoint.psd1'; Role = 'Data'; Domain = 'Usharp'; Gate = 'UsharpJoint'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Frame\PowerShellScript\Operation\DSL\Usharp\Check-UsharpJoint.ps1' }
         @{ File = 'Build\BuildFrameworkModules.psd1'; Role = 'Data'; Domain = 'Build'; Gate = 'BuildFrameworkModules'; Shape = 'Grid'; Origins = @('Debt'); Consumer = 'Projects\BuildFramework\Gates\Check-BuildFrameworkModules.ps1'; DueWhen = 'B1 收口：裸值/行形态转事实行（U9/U11 既有红）；归属域可迁 Projects\BuildFramework' }
         @{ File = 'Build\BinaryContract.psd1'; Role = 'Data'; Domain = 'Build'; Gate = 'BinaryContract'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Projects\BuildFramework\Gates\Check-BinaryContract.ps1' }
+        @{ File = 'Build\UnchangedBuildForbidden.psd1'; Role = 'Data'; Domain = 'Build'; Gate = 'UnchangedBuildForbidden'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Projects\BuildFramework\Gates\Check-UnchangedBuildForbidden.ps1' }
+        @{ File = 'Build\BuildScope.psd1'; Role = 'Register'; Domain = 'Build'; Gate = ''; Shape = 'Table'; Origins = @('Derived'); Consumer = 'Projects\BuildFramework\Mapping\BuildScope.psm1' }
         @{ File = 'Meta\DeclarationLayout.psd1'; Role = 'Data'; Domain = 'Meta'; Gate = 'DeclarationLayout'; Shape = 'FactRow'; Origins = @('Derived', 'Debt'); Consumer = 'Frame\PowerShellScript\Operation\DSL\Meta\Check-DeclarationLayout.ps1'; DueWhen = 'MigrationRootFiles 于 Batch 2 完成后清空' }
         @{ File = 'Meta\ConfigPaths.psd1'; Role = 'Data'; Domain = 'Meta'; Gate = 'ConfigPaths'; Shape = 'FactRow'; Origins = @('Derived', 'Debt'); Consumer = 'Frame\PowerShellScript\Operation\DSL\Meta\Check-ConfigPaths.ps1'; DueWhen = 'DebtAllowlist 于 Batch 3 归零' }
 
@@ -173,6 +175,7 @@
         @{ File = 'Constraint\CF-W-14-FieldUsageIndex.psd1'; Role = 'Data'; Domain = 'Constraint'; Gate = 'CF-W-14-FieldUsageIndex'; Shape = 'FactRow'; Origins = @('Derived', 'Debt'); Consumer = 'Environment\CentralTest\Tools\Gate\Constraint\Check-CF-W-14-FieldUsageIndex.ps1'; DueWhen = '未解析接收者归零' }
         # ---- Ui 域（Surface 窗口帧纪律：单生产者 / 无每控件定时器 / 日志模板 / 槽预算）----
         @{ File = 'Ui\SurfaceChain.psd1'; Role = 'Data'; Domain = 'Ui'; Gate = 'SurfaceChainSingle'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceChainSingle.ps1' }
+        @{ File = 'Ui\VisualFrameSingle.psd1'; Role = 'Data'; Domain = 'Ui'; Gate = 'VisualFrameSingle'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Ui\VisualFrame\Check-VisualFrameSingle.ps1' }
         @{ File = 'Ui\SurfaceFrameSingleProducer.psd1'; Role = 'Data'; Domain = 'Ui'; Gate = 'SurfaceFrameSingleProducer'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceFrameSingleProducer.ps1' }
         @{ File = 'Ui\SurfaceNoPerControlTimer.psd1'; Role = 'Data'; Domain = 'Ui'; Gate = 'SurfaceNoPerControlTimer'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1' }
         @{ File = 'Ui\SurfaceLogTemplates.psd1'; Role = 'Data'; Domain = 'Ui'; Gate = 'SurfaceLogTemplates'; Shape = 'FactRow'; Origins = @('Derived', 'Debt'); Consumer = 'Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceLogTemplates.ps1' }

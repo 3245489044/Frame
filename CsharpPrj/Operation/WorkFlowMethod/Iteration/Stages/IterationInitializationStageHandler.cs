@@ -14,18 +14,11 @@ public sealed class IterationInitializationStageHandler : IIterationStageHandler
 
         try
         {
-            if (!context.Items.TryGetValue(IterationContextKeys.Workflow, out var workflow)
-                || workflow is not IterationWorkflowInstance)
-            {
-                context.Items[IterationContextKeys.Workflow] =
-                    new IterationWorkflowInstance(Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow);
-            }
+            var instance = IterationWorkflowContext.Ensure(context);
 
             if (!context.Items.ContainsKey(IterationContextKeys.ExecutionPlan))
             {
-                var instanceId = context.Items[IterationContextKeys.Workflow] is IterationWorkflowInstance instance
-                    ? instance.InstanceId
-                    : "unknown";
+                var instanceId = instance.InstanceId;
 
                 // 空计划 = Execution 段成功空跑（CentralPipeline 既有语义），不是伪造步骤。
                 context.Items[IterationContextKeys.ExecutionPlan] = new TConfig.ExecutionPlan

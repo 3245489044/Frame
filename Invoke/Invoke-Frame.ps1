@@ -37,7 +37,7 @@ param(
         'keyspace-check', 'keyspace-verify',
         'invoke-verify', 'invoke-regression', 'locate-test', 'locate-build', 'locate-port', 'locate-failure',
         'invoke-buildeffective', 'launch', 'invoke-launch-selftest', 'launch-smoke', 'llm-gate',
-        'plan-validate', 'plan-freeze', 'plan-run', 'plan-status', 'plan-close',
+        'plan-validate', 'plan-freeze', 'plan-run', 'plan-status', 'plan-close', 'build',
         'invoke-specgen', 'get-spec-chain', 'new-spec-chain', 'use-spec-chain', 'set-spec-chain',
         'remove-spec-chain', 'new-specchains', 'foreach-speccase', 'test-specrefs', 'get-specgenerated',
         'read-agentdb', 'watch-observe', 'state-root-audit', 'task-consistency-audit',
@@ -47,6 +47,8 @@ param(
 
     [string[]]$Changed = @(),
     [string]$Plan = '',
+    # 构建单入口的阶段（B7）：仅 -Action build 消费；与调用治理信封的 -Phase 互不复用。
+    [string]$Stage = '',
     [string]$TestSet = '',
     [string]$GrantFile = '',
 

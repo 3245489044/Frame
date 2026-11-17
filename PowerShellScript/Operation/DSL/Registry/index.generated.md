@@ -1,4 +1,4 @@
-# 门禁索引（生成产物，禁手改）
+﻿# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
@@ -156,7 +156,7 @@
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
-## Build（6 件）
+## Build（17 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -164,8 +164,19 @@
 | `BakeRefsCoverage` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BakeRefsCoverage.ps1` |
 | `BinaryContract` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BinaryContract.ps1` |
 | `BuildFrameworkModules` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildFrameworkModules.ps1` |
+| `BuildGraph` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildGraph.ps1` |
+| `BuildPlanBudget` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildPlanBudget.ps1` |
+| `BuildPlanClosure` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanClosure.ps1` |
+| `BuildPlanSchema` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanSchema.ps1` |
+| `BuildPlanScope` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanScope.ps1` |
+| `BuildPlanSingleActive` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanSingleActive.ps1` |
+| `BuildReceiptBinding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildReceiptBinding.ps1` |
+| `BuildScopeProjects` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeProjects.ps1` |
 | `BuildTargetMap` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildTargetMap.ps1` |
 | `DistributionIncrement` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-DistributionIncrement.ps1` |
+| `NoFullBake` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-NoFullBake.ps1` |
+| `ProvenanceBinding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceBinding.ps1` |
+| `ProvenanceSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceSingle.ps1` |
 
 ## Constraint（23 件）
 
@@ -271,7 +282,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（42 件）
+## Meta（43 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -287,6 +298,7 @@
 | `DeclarationLayout` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-DeclarationLayout.ps1` |
 | `DeclaredBundle` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DeclaredBundle.ps1` |
 | `FallbackInventory` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FallbackInventory.ps1` |
+| `FrameDomainLeak` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FrameDomainLeak.ps1` |
 | `GateBaselines` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateBaselines.ps1` |
 | `GateFileIndex` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateFileIndex.ps1` |
 | `GateRegistry` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateRegistry.ps1` |
@@ -440,7 +452,7 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（27 件）
+## Ui（29 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -471,6 +483,8 @@
 | `SurfaceSlotDeclaration` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceSlotDeclaration.ps1` |
 | `UiAcceptance` | full | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Ui\Check-UiAcceptance.ps1` |
 | `UiBundleSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiBundleSingle.ps1` |
+| `UiDecisionSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiDecisionSingle.ps1` |
+| `UiVocabularySingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiVocabularySingle.ps1` |
 
 ## Usharp（7 件）
 

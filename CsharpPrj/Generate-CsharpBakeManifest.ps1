@@ -26,9 +26,9 @@ $outDir = Join-Path $root "BuildOutput\$Configuration"
 $manifestPath = Join-Path $outDir 'csharp-bake.manifest.json'
 $stampPath   = Join-Path $outDir '.csharp-bake-complete.stamp'
 
-# 来源记录内核（摘要唯一实现 = Share\Provenance\Provenance.psm1；本脚本是生产者唯一写者）。
+# 来源记录内核（摘要唯一实现 = Share\BuildGeneration\BuildGeneration.psm1；本脚本是生产者唯一写者）。
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $root '..\..'))
-$provenanceModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\Provenance\Provenance.psm1'
+$provenanceModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\BuildGeneration.psm1'
 if (-not (Test-Path -LiteralPath $provenanceModule)) {
     throw "缺少来源判据内核：$provenanceModule（provenance.json 不可生成，禁以本地摘要顶替）"
 }
@@ -350,33 +350,51 @@ $manifest = [pscustomobject]@{
 }
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $manifestPath -Encoding utf8
 
-# ---------- 5b. 生产者来源记录（provenance-v1，唯一写者 = 本脚本）----------
+# ---------- 5b. 生产者世代记录（generation-v2，唯一写者 = 本脚本）----------
 # 判定只比较本记录与消费方记录，不读 mtime、不读启动账本；buildId 供构建凭据贯通（INV-P4）。
 if ($entries.Count -gt 0) {
     # buildId 贯通（INV-P4）：编排经 WF_BUILD_ID 下发本次构建标识；缺失（裸构建）才自生成。
     $buildId = [string]$env:WF_BUILD_ID
     if ([string]::IsNullOrWhiteSpace($buildId)) { $buildId = New-ProvenanceBuildId }
-    # 记录自述输入/产物坐标（仓库相对；跨机可复算）：供 SourceToProduct 复算定位，不进摘要内容。
+    # 输入坐标（仓库相对；跨机可复算）：当前侧按同一身份函数复算源摘要。
     $inputRel = @($inputFiles | ForEach-Object { Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $_ } | Sort-Object -Unique)
-    $outputRel = [ordered]@{}
-    foreach ($dllPath in @($presentDlls)) {
-        $outputRel[[IO.Path]::GetFileNameWithoutExtension($dllPath)] = Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $dllPath
+    $artifacts = [ordered]@{}
+    foreach ($name in @($entryDigests.Keys)) {
+        $artifacts[[string]$name] = [string]$entryDigests[$name]
+    }
+    $toolchain = Get-GenerationToolchainId -RepoRoot $repoRoot
+    $sourceDigest = Get-ProvenanceDigest -BasePath $repoRoot -Path @($inputFiles)
+    $generation = Get-GenerationIdentityHash -SourceDigest $sourceDigest -Configuration $Configuration -ToolchainId $toolchain
+
+    # 可复现性（独立项）：同源世代重烘两次而字节不同 ⇒ 显式可见，但不改变身份结论（B2b N2b-3）。
+    $reproducible = $null
+    $previous = Read-GenerationRecord -Path $provenancePath -Kind generation
+    if ([string]$previous.State -eq 'ok' -and [string]$previous.Document.generation -eq $generation) {
+        $cmp = Test-GenerationReproducible -Recorded $previous.Document.artifacts -Current $artifacts
+        if ($cmp.Known) {
+            $reproducible = [bool]$cmp.Same
+            if (-not $cmp.Same) {
+                Write-Host ("[CsharpBakeManifest] 可复现性违反：同源世代产物字节不同（{0} 件）" -f @($cmp.Drift).Count) -ForegroundColor Yellow
+                foreach ($d in @($cmp.Drift | Select-Object -First 8)) { Write-Host ("   - " + $d) -ForegroundColor Yellow }
+            }
+        }
     }
     $provenanceRecord = [ordered]@{
-        schema       = 'provenance-v1'
+        schema       = 'generation-v2'
         scope        = 'frame-csharp'
+        generation   = $generation
+        sourceDigest = $sourceDigest
+        toolchain    = $toolchain
         buildId      = $buildId
-        inputDigest  = Get-ProvenanceDigest -BasePath $repoRoot -Path @($inputFiles)
-        outputDigest = Get-ProvenanceDigest -BasePath $outDir -Path @($presentDlls)
-        entryCount   = $entryDigests.Count
-        entries      = $entryDigests
-        inputCount   = $inputRel.Count
-        unrecordedProjects = @($unrecordedProjects)
-        inputFiles   = $inputRel
-        outputs      = $outputRel
+        artifacts    = $artifacts
+        inputs       = $inputRel
+        # 越域工程仅可见化，不入世代记录（D5）。
+        # 产物字节只作 Reproducible 证据，不参与身份（B2b）。
+        # 旧 v1 的 outputs 坐标已移除（身份不再依赖逐件产物路径）。
     }
+    if ($null -ne $reproducible) { $provenanceRecord['reproducible'] = $reproducible }
     Write-ProvenanceRecord -Path $provenancePath -Record $provenanceRecord
-    Write-Host ("[CsharpBakeManifest] provenance 已记录：{0}（entries={1}）" -f $provenancePath, $entryDigests.Count) -ForegroundColor DarkGray
+    Write-Host ("[CsharpBakeManifest] generation 已记录：{0}（generation={1}, artifacts={2}）" -f $provenancePath, $generation.Substring(0, [Math]::Min(12, $generation.Length)), $artifacts.Count) -ForegroundColor DarkGray
 }
 
 if ($unrecordedProjects.Count -gt 0) {

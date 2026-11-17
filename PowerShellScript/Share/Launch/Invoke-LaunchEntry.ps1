@@ -450,6 +450,13 @@ if ($decision -eq 'Build') {
         Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定），本次未生效。' 'Red'
         Exit-Launch -Code 5
     }
+    # B7：生效面不成立（编译成功但 face/attestation 不成立）是独立终止态，
+    # 禁折叠成「构建失败（4）」——两者修复动作不同（重编译 vs 重装载/重断言）。
+    if ($buildRc -eq 8) {
+        Write-LaunchConsole '[launch] exit 8：生效面未成立（编译成功但装载面与产物不同源），任务未完成。' 'Red'
+        Exit-Launch -Code 8
+    }
+
     if ($buildRc -ne 0) {
         Write-LaunchConsole ("[launch] exit 4：构建失败（exit {0}，见上方输出）" -f $buildRc) 'Red'
         Exit-Launch -Code 4

@@ -230,8 +230,8 @@ if (-not $declHash) {
     $violations.Add(("[E4] 声明面指纹不可得：{0} 下无 .json/.ushar 声明（判据无标的 ⇒ 假绿）" -f $configRoot))
 }
 
-# ---- [E9] 跨仓代际：消费记录 ↔ 上游当前记录（判据单源 = Share\Provenance\Provenance.psm1） ----
-$provenanceModule = Join-Path $Root 'Frame\PowerShellScript\Share\Provenance\Provenance.psm1'
+# ---- [E9] 跨仓代际：消费记录 ↔ 上游当前记录（判据单源 = Share\BuildGeneration\BuildGeneration.psm1） ----
+$provenanceModule = Join-Path $Root 'Frame\PowerShellScript\Share\BuildGeneration\BuildGeneration.psm1'
 $provenanceDeclarations = Join-Path $Root 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
 if ((Test-Path -LiteralPath $provenanceModule) -and (Test-Path -LiteralPath $provenanceDeclarations)) {
     Import-Module $provenanceModule -Force -DisableNameChecking

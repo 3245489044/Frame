@@ -9,9 +9,9 @@
                    = 已跟踪改动（git diff HEAD --raw 的 blob 哈希）⊕ 构建相关未跟踪文件（git hash-object）
                    判据载体 = 内容哈希，非 mtime
       C 产物态   : 启动链关键产物在位（闭包派生，禁手抄清单）
-      C2 代际态  : 消费仓产物仍与**上游当前自述代**同代
-                   = 消费记录 `consumed.json` 的 upstream.digest vs 上游 `provenance.json` 的 inputDigest
-                     （判定唯一实现 = Share\Provenance\Provenance.psm1；载体 = 两处记录值，非 mtime、非账本自评）
+      C2 代际态  : 消费仓产物仍与**上游当前世代**同代
+                   = 消费记录 `consumed-v2` 的 generation vs 上游 `provenance.json` 的 generation
+                     （判定唯一实现 = Share\BuildGeneration\BuildGeneration.psm1；载体 = 两处世代标识，非 mtime、非账本自评）
     Skip ⇔ A ∧ B ∧ C ∧ C2；任一不符 ⇒ Build；判据不可得 ⇒ Build（fail-closed）。
 
     脏工作树例外（2026-11-05 策略 × 2026-11-15 跨代缺陷裁决 A2）：
@@ -75,8 +75,8 @@ if (-not (Test-Path -LiteralPath $coreModule)) {
 }
 . $coreModule
 
-# 来源代际判据（唯一实现 = Share\Provenance\Provenance.psm1；本件只读两份记录，不重算摘要）
-$provenanceModule = Join-Path $PSScriptRoot '..\Provenance\Provenance.psm1'
+# 来源代际判据（唯一实现 = Share\BuildGeneration\BuildGeneration.psm1；本件只读两份记录，不重算摘要）
+$provenanceModule = Join-Path $PSScriptRoot '..\BuildGeneration\BuildGeneration.psm1'
 if (-not (Test-Path -LiteralPath $provenanceModule)) {
     Write-Gate ("缺少代际判据内核：{0}" -f $provenanceModule) 'Red'
     exit 2
@@ -321,8 +321,8 @@ function Get-ProvenanceReceiptSummary {
         $record = $p.Record
         $summary.producers[$key] = [ordered]@{
             recordPath   = if ($record) { Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $p.RecordPath } else { '' }
-            inputDigest  = [string]$p.Digest
-            outputDigest = if ($record) { [string]$record.outputDigest } else { '' }
+            generation   = [string]$p.Generation
+            recordState  = [string]$p.ReadState
             buildId      = if ($record) { [string]$record.buildId } else { '' }
         }
     }
@@ -416,7 +416,7 @@ $intentDoc = $null
 if ($hasIntent) { try { $intentDoc = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json } catch { $intentDoc = $null } }
 $receiptMatchesIntent = ($null -ne $ledger -and $null -ne $intentDoc -and [string]$ledger.buildId -eq [string]$intentDoc.buildId)
 
-# C2 代际态：消费记录 ↔ 上游当前记录（唯一实现 = Provenance.psm1；证据不可得 ⇒ Unrecorded）
+# C2 代际态：消费记录 ↔ 上游当前记录（唯一实现 = BuildGeneration.psm1；证据不可得 ⇒ Unrecorded）
 $consumerRows = @()
 if (Test-Path -LiteralPath $provenanceDeclarations) {
     $consumerRows = @((Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $RepoRoot -Configuration $Configuration).Rows)
@@ -493,47 +493,39 @@ else {
     }
 }
 
-# ---- 窄集构建范围（跨仓混代时只重建陈旧消费边，不做 launch 全量）----
-# 口径（用户裁决 2026-11-16）：消费边闭包 ∩ launch profile − 已证同代。
-# 依据（均为声明面的结构事实，不另立清单）：
-#   · BuildTargetMap.props 的 DistributionTarget/Consumers 与 DistributionProfile=launch；
-#   · ProvenanceSets.props 的 <BuildTarget>（消费域 → 构建目标显式映射）。
-# fail-closed：只有跨代/缺记录两类原因允许窄集；其余原因 buildTargets 为空 ⇒ 全量构建。
-# 但**窄集判据本身不可得**（声明面缺失/不可解析/无 launch 目标集）⇒ Refuse，禁回退全量（用户裁决 2026-11-17）。
+# ---- 窄集构建范围（B3：作用域代数单裁决；本件不再预测）----
+# 口径：ChangeScope = 消费记录陈旧/缺失目标 ∩ launch 声明；闭包下游只作验证面。
+# 判据载体 = build-graph.psd1（唯一图声明）+ ProvenanceSets.props（域→目标）。
+# 判据不可得 ⇒ Refuse（禁回退全量）；不可建目标 ⇒ scope-gap 独立终止态。
 $buildTargets = @()
 $narrowReasonPrefixes = @('stale-generation:', 'upstream-generation-newer:', 'provenance-unrecorded:')
 $narrowable = @($narrowReasonPrefixes | Where-Object { $reason.StartsWith($_) }).Count -gt 0
 if ($narrowable) {
-    $targetConsumers = @{}
-    $launchTargets = @()
-    $mapProps = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\props\BuildTargetMap.props'
-    $mapOk = $false
-    if (Test-Path -LiteralPath $mapProps) {
+    $graphPath = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\build-graph.psd1'
+    $graphModelPath = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Graph\GraphModel.psm1'
+    $scopeModulePath = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Graph\ScopeAlgebra.psm1'
+    $graphOk = $false
+    $graph = $null
+    if ((Test-Path -LiteralPath $graphPath) -and (Test-Path -LiteralPath $graphModelPath) -and (Test-Path -LiteralPath $scopeModulePath)) {
         try {
-            $mapDoc = [xml](Get-Content -LiteralPath $mapProps -Raw)
-            foreach ($t in @($mapDoc.Project.ItemGroup.DistributionTarget)) {
-                if ($null -eq $t -or [string]::IsNullOrWhiteSpace([string]$t.Include)) { continue }
-                $targetConsumers[[string]$t.Include] = @(([string]$t.Consumers) -split ';' | Where-Object { $_ })
-            }
-            foreach ($p in @($mapDoc.Project.ItemGroup.DistributionProfile)) {
-                if ([string]$p.Include -ne 'launch') { continue }
-                $launchTargets = @(([string]$p.Targets) -split ';' | Where-Object { $_ })
-            }
-            $mapOk = $true
+            Import-Module $graphModelPath -Force -DisableNameChecking
+            Import-Module $scopeModulePath -Force -DisableNameChecking
+            $graph = Import-BuildGraph -Path $graphPath
+            $graphOk = $true
         }
         catch {
-            Write-Gate ("窄集判据不可得（BuildTargetMap.props 不可解析）：{0}" -f $_.Exception.Message) 'Red'
+            Write-Gate ("窄集判据不可得（build-graph.psd1 不可解析）：{0}" -f $_.Exception.Message) 'Red'
         }
     }
     else {
-        Write-Gate ("窄集判据不可得（BuildTargetMap.props 缺失）：{0}" -f $mapProps) 'Red'
+        Write-Gate '窄集判据不可得（缺 build-graph.psd1 / GraphModel / ScopeAlgebra）' 'Red'
     }
     # 判据不可得 ⇒ Refuse（用户裁决 2026-11-17：禁以「全量构建」掩盖窄集判据缺口）。
-    if (-not $mapOk -or @($launchTargets).Count -eq 0) {
+    if (-not $graphOk) {
         $decision = 'Refuse'
-        $reason = 'judge-unavailable:narrow-map'
+        $reason = 'judge-unavailable:narrow-graph'
     }
-
+    else {
     $scopeRows = @(Get-ProvenanceScopes -DeclarationsPath $provenanceDeclarations)
     $scopeToTarget = @{}
     foreach ($s in $scopeRows) {
@@ -541,50 +533,35 @@ if ($narrowable) {
         if ([string]::IsNullOrWhiteSpace($bt)) { $bt = [string]$s.Scope }
         $scopeToTarget[[string]$s.Scope] = $bt
     }
-    $producerScopes = @($scopeRows | Where-Object { [string]$_.Role -ne 'Consumer' } | ForEach-Object { [string]$_.Scope })
+    $declaredTargets = if ($graph.profiles.ContainsKey('launch')) { @($graph.profiles['launch'].targets) } else { @() }
 
-    # 换代的生产者 = Stale 行记录自述的上游域；记录不可解析 ⇒ 退回声明的全部生产者（fail-closed）
-    $changedProducers = [System.Collections.Generic.List[string]]::new()
-    foreach ($row in @($staleConsumers)) {
-        $recordPath = [string]$row.RecordPath
-        if ([string]::IsNullOrWhiteSpace($recordPath) -or -not (Test-Path -LiteralPath $recordPath)) { continue }
-        $doc = Read-ProvenanceRecord -Path $recordPath -Schema 'consumed-v1' -RequiredField @('upstream')
-        if ($null -eq $doc) { continue }
-        foreach ($up in @($doc.upstream)) {
-            $scope = [string]$up.scope
-            if (-not [string]::IsNullOrWhiteSpace($scope) -and -not $changedProducers.Contains($scope)) { $changedProducers.Add($scope) }
-        }
-    }
-    $effectiveProducers = if ($changedProducers.Count -gt 0) { @($changedProducers) } else { @($producerScopes) }
+    # 陈旧/缺记录的消费域 → 目标（唯一映射面 = 声明面）。
+    $staleTargets = @($staleConsumers | ForEach-Object {
+            $t = $scopeToTarget[[string]$_.Scope]
+            if ([string]::IsNullOrWhiteSpace($t)) { $t = [string]$_.Scope }
+            $t
+        } | Where-Object { $_ } | Sort-Object -Unique)
+    $unrecordedTargets = @($unrecordedConsumers | ForEach-Object {
+            $t = $scopeToTarget[[string]$_.Scope]
+            if ([string]::IsNullOrWhiteSpace($t)) { $t = [string]$_.Scope }
+            $t
+        } | Where-Object { $_ } | Sort-Object -Unique)
 
-    $candidates = [System.Collections.Generic.List[string]]::new()
-    foreach ($producer in $effectiveProducers) {
-        foreach ($consumerId in @($targetConsumers[$producer])) {
-            if ([string]::IsNullOrWhiteSpace($consumerId)) { continue }
-            if ($launchTargets -notcontains $consumerId) { continue }
-            if ($effectiveProducers -contains $consumerId) { continue }   # 生产者自身：产物已换代，不重编
-            if (-not $candidates.Contains($consumerId)) { $candidates.Add($consumerId) }
-        }
-    }
+    # 已证同代（只作 SkipSet 理由，不参与构建面推导）：该目标全部消费记录 Fresh。
+    $provablyFresh = @(foreach ($t in @($scopeToTarget.Values | Sort-Object -Unique)) {
+            $rows = @($consumerRows | Where-Object { [string]$_.Scope -eq [string]$t })
+            if ($rows.Count -gt 0 -and @($rows | Where-Object { [string]$_.State -ne 'Fresh' }).Count -eq 0) { $t }
+        })
 
-    # 已证同代 ⇒ 可跳过：该目标的声明消费域存在记录且全部 Fresh
-    $provablyFresh = [System.Collections.Generic.List[string]]::new()
-    foreach ($candidate in $candidates) {
-        $rowsForScope = @($consumerRows | Where-Object { [string]$_.Scope -eq $candidate })
-        if ($rowsForScope.Count -eq 0) { continue }
-        if (@($rowsForScope | Where-Object { [string]$_.State -ne 'Fresh' }).Count -eq 0) { $provablyFresh.Add($candidate) }
+    $changeScope = Resolve-BuildChangeScope -Graph $graph -DeclaredTargets $declaredTargets `
+        -ChangedTargets @() -StaleTargets $staleTargets -UnrecordedTargets $unrecordedTargets `
+        -ProvablyFreshTargets $provablyFresh
+    $buildTargets = @($changeScope.CompileSet)
+    if ($changeScope.State -eq 'scope-gap' -and $decision -ne 'Refuse') {
+        $decision = 'Refuse'
+        $reason = 'scope-gap:{0}' -f ($changeScope.Gap -join ',')
     }
-    $buildTargets = [System.Collections.Generic.List[string]]::new()
-    foreach ($candidate in $candidates) {
-        if (-not $provablyFresh.Contains($candidate)) { $buildTargets.Add($candidate) }
     }
-    # 缺记录的声明消费域：可能不在消费边候选内，按 fail-closed 一并重建
-    foreach ($row in @($unrecordedConsumers)) {
-        $target = $scopeToTarget[[string]$row.Scope]
-        if ([string]::IsNullOrWhiteSpace($target) -or $launchTargets -notcontains $target) { continue }
-        if (-not $buildTargets.Contains($target)) { $buildTargets.Add($target) }
-    }
-    $buildTargets = @($buildTargets | Sort-Object -Unique)
 }
 
 if ($Json) {
@@ -626,7 +603,10 @@ if ($decision -eq 'Refuse') {
         Write-Detail ("             依据：{0}" -f $e)
     }
     $fastHint = if ($reason -like 'judge-unavailable:*') {
-        '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动；禁用全量构建掩盖判据缺口'
+        '先修复判据（git / build-graph.psd1 / ProvenanceSets.props / 工作树状态）再启动；禁用全量构建掩盖判据缺口'
+    }
+    elseif ($reason -like 'scope-gap:*') {
+        '补齐票据目标或声明面（作用域缺口：{0}）；禁以全量构建掩盖作用域缺口' -f $reason.Substring('scope-gap:'.Length)
     }
     elseif (@($buildTargets).Count -gt 0) {
         'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f @($buildTargets).Count, ($buildTargets -join ',')

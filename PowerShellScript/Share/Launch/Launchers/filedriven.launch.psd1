@@ -53,6 +53,8 @@
         5 = 'busy'
         6 = 'smoke'
         7 = 'refuse'
+        # B7：生效面不成立（编译成功但 face/attestation 不成立）——执行体常量见 Plan\Invoke-BuildPlan.ps1。
+        8 = 'not-effective'
     }
 
     # 框架开关白名单（白名单外的一律报错退出 2，禁静默透传）

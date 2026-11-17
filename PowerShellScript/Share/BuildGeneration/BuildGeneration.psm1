@@ -1,0 +1,37 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    BuildGeneration —— 构建世代判据内核（通用框架，唯一实现）。
+
+.DESCRIPTION
+    本件只作 facade（B2b）：函数体按职责分居三件，调用面不变。
+      Generation\Identity.psm1  摘要 + 世代身份（H(sourceDigest, configuration, toolchain)）
+      Generation\Records.psm1   记录读写 + schema 判定（generation-v2 / consumed-v2 / attestation-v1）
+      Generation\Judge.psm1     三角色四态裁决 + 可复现性 + 声明面解析 + 自证
+
+    身份判据：SameGen(a,b) ⇔ Generation(a) = Generation(b)。
+    产物字节降级为「装载面证据」(Reproducible)，不参与身份。
+
+    权威：«axioms:Strategy.SingleImplementation»（同一事实单一实现）
+          «axioms:AX.NoSilentOutlet»（⊥ 须可见，禁静默 pass）
+          «axioms:SEP.JudgmentCarrierStructural»（判据载体只用结构事实）
+    约束：本目录零领域词（守卫 Check-FrameDomainLeak）。
+#>
+
+$ErrorActionPreference = 'Stop'
+
+# 子件按依赖序嵌套导入（.psm1 不能 dot-source；Import-Module -Scope Local 后由本 facade 统一导出）。
+Import-Module (Join-Path $PSScriptRoot 'Generation\Identity.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Generation\Records.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'Generation\Judge.psm1') -Force -DisableNameChecking
+
+Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
+    Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,
+    Get-ProvenanceIndexedDigest, Read-ProvenanceRecord, Write-ProvenanceRecord, Get-ProvenanceScopes,
+    Get-ProvenanceRelativePath, New-ProvenanceBuildId, Resolve-ProvenanceDeclaredPath,
+    Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment, Test-ProvenanceSourceToProduct,
+    Invoke-ProvenanceSelfTest,
+    Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame,
+    Read-GenerationRecord, Get-GenerationRecordGeneration, Get-GenerationRecordSchema,
+    Test-GenerationReproducible, Test-GenerationJudge
+

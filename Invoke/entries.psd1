@@ -175,6 +175,13 @@
             Map = @{ Configuration = 'Configuration'; Mode = 'Mode'; Assert = 'Assert'; Plan = 'Plan'; Project = 'Project' }
         }
 
+        # ---------- 构建单入口（B7：阶段语义收敛；执行体仍是 Plan\Invoke-BuildPlan.ps1）----------
+        'build' = @{
+            Kind = 'Ps'
+            Target = '..\..\Projects\BuildFramework\Entry\Build.ps1'
+            Map = @{ Stage = 'Stage'; Plan = 'Plan'; Configuration = 'Configuration'; Json = 'Json' }
+        }
+
         # ---------- 构建计划（声明式构建面；唯一执行体 = Plan\Invoke-BuildPlan.ps1）----------
         'plan-validate' = @{
             Kind = 'Ps'

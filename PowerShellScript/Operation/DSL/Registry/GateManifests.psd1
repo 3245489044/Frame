@@ -3535,12 +3535,28 @@
         Note   = '槽结构事实唯一来源（04 D1）：契约无硬表 + Card 槽行 6 列 + Frame @surfaceSlot 覆盖全槽 + 受控词对 + 生成物计数正对照'
     }
 
+    BuildGraph = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '唯一手写构建图：schema 可解析 / 生成物逐字一致 / 消费边与画像可解 / launch 声明点=1 / 负对照必红'
+    }
+
     ProvenanceSingle = @{
         Domain = 'Build'
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '来源代际判据单源：摘要实现点=1 / 本地摘要副本=0 / provenance-v1 与 consumed-v1 写点各 1 / 声明面 ConsumersFrom 非空 / 内核零领域词'
+        Note   = '来源代际判据单源：摘要实现点=1 / 本地摘要副本=0 / generation-v2 与 consumed-v2 写点各 1 / 声明面 ConsumersFrom 非空 / 内核零领域词'
+    }
+
+    FrameDomainLeak = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '通用框架零领域词：Frame\PowerShellScript\Share\BuildGeneration 内 Agent/FileDriven/PrjBridge/CsharpPrj 字面量=0；领域事实只在声明面；基线 = Baselines\Meta\FrameDomainLeak.psd1'
     }
 
     ProvenanceBinding = @{

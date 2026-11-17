@@ -6,7 +6,7 @@
 
     # 框架内核扫描根（仓库相对；新增通用框架目录 = 在此增一行，不改判定代码）。
     Roots = @{
-        Value   = @('Frame\PowerShellScript\Share\BuildGeneration')
+        Value   = @('Frame\PowerShellScript\Share\BuildGeneration', 'Frame\PowerShellScript\Share\BuildChangeSet')
         Origin  = 'Derived'
         DueWhen = ''
     }

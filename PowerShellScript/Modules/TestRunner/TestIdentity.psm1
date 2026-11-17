@@ -5,7 +5,7 @@
 .DESCRIPTION
     判据边界（不可互换）：
       · 内容指纹（inputFp）—— 复用判定的唯一依据，禁 mtime / 文件长度 / 执行者叙述参与；
-      · mtime（Get-FreshnessVerdict）—— 仅构建触发预筛，允许误报，禁作为「可跳过」依据。
+      · mtime（调用方陈旧扫描）—— 仅构建触发预筛，允许误报，禁作为「可跳过」依据。
     两者同件但不同判据；本件不做选择策略、不执行测试。
 
     依赖方向（硬约束）：CentralTest → Frame（单向）；本件零 CentralTest 引用、零工程布局假设。
@@ -13,23 +13,14 @@
 
 Set-StrictMode -Version Latest
 
-function Get-TestRelativePath {
-    <#
-    .SYNOPSIS
-        仓库相对路径（PS 5.1 兼容；不用 [IO.Path]::GetRelativePath，.NET Framework 无此静态方法）。
-    #>
-    param(
-        [Parameter(Mandatory = $true)][string]$Root,
-        [Parameter(Mandatory = $true)][string]$Full
-    )
-
-    $r = ([IO.Path]::GetFullPath($Root)).TrimEnd('\', '/')
-    $f = [IO.Path]::GetFullPath($Full)
-    if ($f.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) {
-        return $f.Substring($r.Length).TrimStart('\', '/')
-    }
-    return $f
+# 内容身份单源（Frame 内核）：哈希/文件集指纹不再在本件自持实现。
+# 无 -Force：复用 facade 已加载的同一实例（D-08）。
+$__testIdentityBootstrap = Join-Path $PSScriptRoot '..\..\Share\BuildGeneration\Bootstrap.ps1'
+if (-not (Test-Path -LiteralPath $__testIdentityBootstrap)) {
+    throw "[TestIdentity] 内容身份内核缺失：$__testIdentityBootstrap（禁本地实现顶替）"
 }
+. $__testIdentityBootstrap
+[void](Initialize-BuildGeneration -Path (Join-Path $PSScriptRoot '..\..\Share\BuildGeneration\BuildGeneration.psm1'))
 
 function Get-TestLineSetHash {
     <#
@@ -40,13 +31,7 @@ function Get-TestLineSetHash {
 
     $rows = @($Lines | Where-Object { $null -ne $_ })
     if ($rows.Count -eq 0) { return '' }
-    $joined = ($rows | Sort-Object) -join "`n"
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $bytes = [Text.Encoding]::UTF8.GetBytes($joined)
-        return (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
-    }
-    finally { $sha.Dispose() }
+    return (Get-FingerprintTextHash -Text (($rows | Sort-Object) -join "`n"))
 }
 
 function Get-TestContentFingerprint {
@@ -68,47 +53,7 @@ function Get-TestContentFingerprint {
         [string]$CachePath = ''
     )
 
-    $cache = @{}
-    if ($CachePath -and (Test-Path -LiteralPath $CachePath)) {
-        try {
-            $raw = Get-Content -LiteralPath $CachePath -Raw | ConvertFrom-Json
-            foreach ($p in $raw.PSObject.Properties) { $cache[$p.Name] = $p.Value }
-        }
-        catch { $cache = @{} }
-    }
-
-    $dirty = $false
-    $entries = foreach ($f in $Files) {
-        $rel = Get-TestRelativePath -Root $BasePath -Full $f.FullName
-        $size = [long]$f.Length
-        $ticks = [long]$f.LastWriteTimeUtc.Ticks
-        $h = $null
-        $c = $cache[$rel]
-        if ($null -ne $c -and [long]$c.size -eq $size -and [long]$c.ticks -eq $ticks) {
-            $h = [string]$c.hash
-        }
-        else {
-            $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
-            $cache[$rel] = [pscustomobject]@{ size = $size; ticks = $ticks; hash = $h }
-            $dirty = $true
-        }
-        "$rel=$h"
-    }
-
-    $fp = Get-TestLineSetHash -Lines @($entries)
-
-    if ($CachePath -and $dirty) {
-        try {
-            $dir = Split-Path -Parent $CachePath
-            if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            $node = [ordered]@{}
-            foreach ($k in ($cache.Keys | Sort-Object)) { $node[$k] = @{ size = $cache[$k].size; ticks = $cache[$k].ticks; hash = $cache[$k].hash } }
-            ($node | ConvertTo-Json -Depth 3) | Set-Content -LiteralPath $CachePath -Encoding UTF8
-        }
-        catch { Write-Warning ("[TestIdentity] 写文件哈希缓存失败（不阻断）：{0}" -f $_.Exception.Message) }
-    }
-
-    return $fp
+    return (Get-FingerprintAggregate -Files $Files -BasePath $BasePath -CachePath $CachePath)
 }
 
 function Get-TestInputFp {
@@ -155,7 +100,8 @@ function Get-TestEnvironmentIdentity {
         psVersion     = [string]$PSVersionTable.PSVersion
         configuration = $Configuration
         testDataRoot  = $TestDataRoot
-        specCaseFilter = $SpecCaseFilter
+        # specCaseFilter 不在此（环境身份是「跨次稳定」面；过滤器作用于本次执行面）。
+        # 定向运行的身份见 Get-TestUnitId 的 -CaseFilter，避免「一次过滤 ⇒ 全部单元跨批失效」。
     }
 }
 
@@ -167,13 +113,20 @@ function Get-TestUnitId {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRelativePath,
-        [string[]]$Filters = @()
+        [string[]]$Filters = @(),
+        # 声明式用例过滤器：作用于「本次执行面」，必须进入身份（否则定向子集绿会被全量运行复用）。
+        [string]$CaseFilter = ''
     )
 
     $rel = (($ProjectRelativePath -replace '\\', '/').Trim()).ToLowerInvariant()
     if (-not $rel) { throw '[TestIdentity] ProjectRelativePath 为空：单元身份不可构造' }
     $keys = @($Filters | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Sort-Object -Unique)
-    return ('{0}::{1}' -f $rel, ($keys -join '&'))
+    $suffix = if (-not [string]::IsNullOrWhiteSpace($CaseFilter)) {
+        # 哈希保证 TRX 文件名合法（caseId 可能含路径/引号等字符）
+        'case:' + (Get-FingerprintTextHash -Text $CaseFilter).Substring(0, 16)
+    }
+    else { '' }
+    return ('{0}::{1}{2}' -f $rel, ($keys -join '&'), $(if ($suffix) { '&' + $suffix } else { '' }))
 }
 
 function New-TestRunIndex {
@@ -272,31 +225,6 @@ function New-TestRunIndex {
     return $index
 }
 
-function Test-InputIdentityMatch {
-    <#
-    .SYNOPSIS
-        两组分项指纹的失配清单（空数组 = 完全一致）。
-
-    .OUTPUTS
-        失配项：`<key>` = 值不等；`<key>:missing` = 一侧缺失。
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][hashtable]$Expected,
-        [Parameter(Mandatory = $true)][hashtable]$Actual
-    )
-
-    $out = New-Object System.Collections.Generic.List[string]
-    $keys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach ($k in $Expected.get_Keys()) { [void]$keys.Add([string]$k) }
-    foreach ($k in $Actual.get_Keys()) { [void]$keys.Add([string]$k) }
-    foreach ($k in ($keys | Sort-Object)) {
-        if (-not $Expected.ContainsKey($k) -or -not $Actual.ContainsKey($k)) { $out.Add(('{0}:missing' -f $k)); continue }
-        if ([string]$Expected[$k] -ne [string]$Actual[$k]) { $out.Add([string]$k) }
-    }
-    return , $out.ToArray()
-}
-
 function Read-TestDependencyIndex {
     <#
     .SYNOPSIS
@@ -357,56 +285,6 @@ function Read-TestDependencyIndex {
     return [pscustomobject]@{ Project = $ProjectName; Path = $Path; Present = $true; Reason = ''; Deps = $filtered }
 }
 
-function Get-FreshnessVerdict {
-    <#
-    .SYNOPSIS
-        新鲜度裁决（mtime 口径）：输入新于产物 ⇒ 需构建；**不**构成「可跳过」判据。
-
-    .OUTPUTS
-        pscustomobject { IsStale; StaleUnits = 逐条可读原因 }
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][object[]]$Units,
-        [Parameter(Mandatory = $true)][string]$Root,
-        [string]$Configuration = 'Debug',
-        [string[]]$SharedRoots = @()
-    )
-
-    $stale = New-Object System.Collections.Generic.List[string]
-    $outputRoot = Join-Path $Root ('BuildOutput\{0}' -f $Configuration)
-
-    foreach ($unit in @($Units)) {
-        $projectPath = [string]$unit.ProjectPath
-        if (-not $projectPath) { continue }        # ConsoleCheck：可执行产物由别处构建
-
-        $name = [IO.Path]::GetFileNameWithoutExtension($projectPath)
-        $asm = @(Get-ChildItem -Path $outputRoot -Recurse -Filter ('{0}.dll' -f $name) -File -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1)
-        if ($asm.Count -eq 0) {
-            $stale.Add(('{0}：未找到构建产物（{1}\**\{0}.dll 不存在）' -f $name, ('BuildOutput\{0}' -f $Configuration)))
-            continue
-        }
-
-        $asmTime = $asm[0].LastWriteTime
-        $scanRoots = @((Split-Path -Parent $projectPath))
-        foreach ($sr in @($SharedRoots)) { if ($sr -and (Test-Path -LiteralPath $sr)) { $scanRoots += $sr } }
-
-        foreach ($scanRoot in ($scanRoots | Select-Object -Unique)) {
-            $newer = @(Get-ChildItem -Path $scanRoot -Recurse -File -Include '*.cs', '*.specs' -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -notmatch '\\BuildOutput\\|\\obj\\|\\bin\\|\\_deprecated\\' -and $_.LastWriteTime -gt $asmTime } |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 3)
-            foreach ($f in $newer) {
-                $stale.Add(('{0}：输入 {1}（{2:MM-dd HH:mm:ss}）新于产物（{3:MM-dd HH:mm:ss}）' -f
-                        $name, (Get-TestRelativePath -Root $Root -Full $f.FullName), $f.LastWriteTime, $asmTime))
-            }
-        }
-    }
-
-    $rows = $stale.ToArray()
-    return [pscustomobject]@{ IsStale = ($rows.Count -gt 0); StaleUnits = $rows }
-}
-
 function Write-TestJsonAtomic {
     <#
     .SYNOPSIS
@@ -432,8 +310,6 @@ Export-ModuleMember -Function @(
     'Get-TestEnvironmentIdentity',
     'Get-TestUnitId',
     'New-TestRunIndex',
-    'Test-InputIdentityMatch',
     'Read-TestDependencyIndex',
-    'Get-FreshnessVerdict',
     'Write-TestJsonAtomic'
 )

@@ -274,27 +274,6 @@ function Test-LedgerEntryReusable {
     return [pscustomobject]@{ Reusable = ($reasons.Count -eq 0); Reasons = @($reasons.ToArray()) }
 }
 
-function Add-TestLedgerReuse {
-    <#
-    .SYNOPSIS
-        记录复用（reuseCount 自增；不改 outcome / 身份字段）。
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]$Ledger,
-        [string[]]$UnitIds = @()
-    )
-
-    $count = 0
-    foreach ($id in @($UnitIds)) {
-        if (-not $Ledger.entries.ContainsKey([string]$id)) { continue }
-        $e = $Ledger.entries[[string]$id]
-        $e.ReuseCount = [int]$e.ReuseCount + 1
-        $count++
-    }
-    return $count
-}
-
 function Update-TestResultLedgerReuse {
     <#
     .SYNOPSIS
@@ -415,7 +394,6 @@ Export-ModuleMember -Function @(
     'Write-TestResultLedger',
     'Update-TestResultLedger',
     'Test-LedgerEntryReusable',
-    'Add-TestLedgerReuse',
     'Update-TestResultLedgerReuse',
     'Remove-TestLedgerOrphans',
     'Test-TestResultLedgerSchema'

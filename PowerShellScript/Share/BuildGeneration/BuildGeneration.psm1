@@ -21,11 +21,15 @@
 $ErrorActionPreference = 'Stop'
 
 # 子件按依赖序嵌套导入（.psm1 不能 dot-source；Import-Module -Scope Local 后由本 facade 统一导出）。
+# Fingerprint 先行：Identity 以「无 -Force」引用同一实例（禁重载顶掉调用方实例，D-08）。
+Import-Module (Join-Path $PSScriptRoot 'Generation\Fingerprint.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'Generation\Identity.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'Generation\Records.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'Generation\Judge.psm1') -Force -DisableNameChecking
 
-Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
+Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, Get-FingerprintRelativePath,
+    Get-FingerprintFiles, Get-FingerprintSetDigest, Get-FingerprintAggregate,
+    Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
     Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,
     Get-ProvenanceIndexedDigest, Read-ProvenanceRecord, Write-ProvenanceRecord, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap,

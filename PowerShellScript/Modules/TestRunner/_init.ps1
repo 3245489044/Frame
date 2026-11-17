@@ -9,12 +9,11 @@
 
     导出面（判据：`.psm1` 的 Export-ModuleMember 清单 = 本清单）：
         TestIdentity.psm1     : Get-TestContentFingerprint / Get-TestInputFp / Get-TestEnvironmentIdentity /
-                                Get-TestUnitId / New-TestRunIndex / Test-InputIdentityMatch /
-                                Read-TestDependencyIndex / Get-FreshnessVerdict / Write-TestJsonAtomic
+                                Get-TestUnitId / New-TestRunIndex / Read-TestDependencyIndex / Write-TestJsonAtomic
         TestCatalog.psm1      : New-TestCatalog / Get-TestCatalogProject / Compare-TestCatalog /
                                 Test-TestCatalogSchema / Read-TestCatalog / Write-TestCatalog
         TestResultLedger.psm1 : New-TestResultLedger / Read-TestResultLedger / Write-TestResultLedger /
-                                Update-TestResultLedger / Test-LedgerEntryReusable / Add-TestLedgerReuse /
+                                Update-TestResultLedger / Test-LedgerEntryReusable /
                                 Update-TestResultLedgerReuse / Remove-TestLedgerOrphans / Test-TestResultLedgerSchema
         DotnetTestRunner.psm1 : New-DotnetTestArgs / Get-TestResultCounts / Get-FailedTestNames /
                                 Get-TestTrxOutcome / Write-TestUnitPlan / Write-TestUnitResult / Write-TestRunSummary

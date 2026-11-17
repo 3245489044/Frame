@@ -1002,8 +1002,8 @@ function Invoke-ProvenanceSelfTest {
 
         # AS1..AS5 程序集级新鲜度（I2）：只判被引用的程序集；不相关程序集陈旧不得判红。
         $scopeRepo = Join-Path $root 'scoperepo'
-        $scopeProjA = Join-Path $scopeRepo 'Frame\CsharpPrj\A'
-        $scopeProjB = Join-Path $scopeRepo 'Frame\CsharpPrj\B'
+        $scopeProjA = Join-Path $scopeRepo 'Frame\KernelArea\A'
+        $scopeProjB = Join-Path $scopeRepo 'Frame\KernelArea\B'
         foreach ($d in @($scopeProjA, $scopeProjB)) {
             if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
         }

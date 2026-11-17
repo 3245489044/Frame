@@ -10,13 +10,20 @@
     # 守卫：Check-ProvenanceSingle（摘要单源/内核零领域词）· Check-FrameDomainLeak
     # ============================================================
     RootModule        = 'BuildGeneration.psm1'
-    ModuleVersion     = '2.0.0'
+    ModuleVersion     = '2.1.0'
     GUID              = '6f3d9a1e-2c4b-4c7e-9a1d-2f8b5c0d4e11'
     Author            = 'WorkFlowPrj'
     Description       = '构建世代判据内核：摘要 / 世代身份 / 记录读写 / 四态裁决（零领域词）。'
     PowerShellVersion = '5.1'
 
     FunctionsToExport = @(
+        # 内容身份（文件/文本哈希、相对路径、剪枝枚举、文件集指纹）
+        'Get-FingerprintTextHash'
+        'Get-FingerprintFileHash'
+        'Get-FingerprintRelativePath'
+        'Get-FingerprintFiles'
+        'Get-FingerprintSetDigest'
+        'Get-FingerprintAggregate'
         # 摘要
         'Get-ProvenanceSha256Text'
         'Get-ProvenanceFileHash'
@@ -50,6 +57,7 @@
         'Get-ProvenanceProducerTable'
         'Test-ProvenanceConsumerAlignment'
         'Test-ProvenanceSourceToProduct'
+        'Test-ProvenanceAssemblyScope'
         'Invoke-ProvenanceSelfTest'
     )
 

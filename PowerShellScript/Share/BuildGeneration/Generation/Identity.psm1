@@ -13,26 +13,20 @@
     （«axioms:SEP.JudgmentCarrierStructural»，INV-P2）。
 #>
 
+# 内容身份单源：本件只保留公开名与域语义，哈希/路径/摘要实现 = Fingerprint.psm1。
+# 无 -Force：复用 facade 已加载的同一实例，禁重载顶掉调用方（D-08）。
+Import-Module (Join-Path $PSScriptRoot 'Fingerprint.psm1') -DisableNameChecking
+
 function Get-ProvenanceSha256Text {
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
 
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { $hash = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text)) }
-    finally { $sha.Dispose() }
-    return (-join ($hash | ForEach-Object { $_.ToString('x2') }))
+    return (Get-FingerprintTextHash -Text $Text)
 }
 
 function Get-ProvenanceFileHash {
     param([Parameter(Mandatory = $true)][string]$Path)
 
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-        try { $hash = $sha.ComputeHash($stream) }
-        finally { $stream.Dispose() }
-    }
-    finally { $sha.Dispose() }
-    return (-join ($hash | ForEach-Object { $_.ToString('x2') }))
+    return (Get-FingerprintFileHash -Path $Path)
 }
 
 function Get-ProvenanceRelativePath {
@@ -41,17 +35,8 @@ function Get-ProvenanceRelativePath {
         [Parameter(Mandatory = $true)][string]$FullPath
     )
 
-    $base = [System.IO.Path]::GetFullPath($BasePath).TrimEnd([char[]]@('\', '/'))
-    $full = [System.IO.Path]::GetFullPath($FullPath)
-    $prefix = $base + [System.IO.Path]::DirectorySeparatorChar
-    if ($full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        $rel = $full.Substring($prefix.Length)
-    }
-    else {
-        # 越根文件只保留叶名：绝对路径参与摘要即跨机不可复算（INV-P2）。
-        $rel = [System.IO.Path]::GetFileName($full)
-    }
-    return $rel.Replace('\', '/')
+    # 越根文件只保留叶名：绝对路径参与摘要即跨机不可复算（INV-P2）。
+    return (Get-FingerprintRelativePath -BasePath $BasePath -FullPath $FullPath)
 }
 
 function Get-ProvenanceDigest {
@@ -76,31 +61,7 @@ function Get-ProvenanceDigest {
         [switch]$Recurse
     )
 
-    $files = [System.Collections.Generic.List[string]]::new()
-    $roots = if ($Path.Count -gt 0) { @($Path) } elseif ([System.IO.Directory]::Exists($BasePath)) { @($BasePath) } else { @() }
-
-    foreach ($p in $roots) {
-        if ([string]::IsNullOrWhiteSpace($p)) { continue }
-        if ([System.IO.Directory]::Exists($p)) {
-            $options = [System.IO.SearchOption]::TopDirectoryOnly
-            if ($Recurse) { $options = [System.IO.SearchOption]::AllDirectories }
-            foreach ($f in @($Filter | ForEach-Object { [System.IO.Directory]::GetFiles($p, $_, $options) })) {
-                if ($f) { $files.Add([System.IO.Path]::GetFullPath($f)) }
-            }
-        }
-        elseif ([System.IO.File]::Exists($p)) {
-            $files.Add([System.IO.Path]::GetFullPath($p))
-        }
-    }
-
-    if ($files.Count -eq 0) { return '' }
-
-    $lines = [System.Collections.Generic.List[string]]::new()
-    foreach ($f in ($files | Sort-Object -Unique)) {
-        $lines.Add((Get-ProvenanceRelativePath -BasePath $BasePath -FullPath $f) + '|' + (Get-ProvenanceFileHash -Path $f))
-    }
-    $lines.Sort([System.StringComparer]::Ordinal)
-    return (Get-ProvenanceSha256Text -Text ($lines -join "`n"))
+    return (Get-FingerprintSetDigest -BasePath $BasePath -Path $Path -Filter $Filter -Recurse:$Recurse)
 }
 
 function Get-ProvenanceQuickHash {

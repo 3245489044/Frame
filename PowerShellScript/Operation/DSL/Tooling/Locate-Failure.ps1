@@ -44,33 +44,15 @@ function Find-RepoRoot {
 $root = Find-RepoRoot
 $knownFailuresPath = Join-Path $root 'Environment\CentralTest\Manifests\known-failures.json'
 
-# ---- 改动面（结构事实：git 状态；子模块按 ` m`/` M` 行额外展开）----
+# 改动面单源（Frame 内核）：git 采集不在此自持。
+$changeSetDir = Join-Path $root 'Frame\PowerShellScript\Share\BuildChangeSet'
+. (Join-Path $changeSetDir 'Bootstrap.ps1')
+[void](Initialize-BuildChangeSet -Path (Join-Path $changeSetDir 'BuildChangeSet.psm1'))
+
+# ---- 改动面（结构事实：git 状态；子模块内部改动逐仓展开）----
 function Get-ChangedFiles([string]$repoRoot, [string[]]$explicit) {
     if (@($explicit).Count -gt 0) { return @($explicit | ForEach-Object { ($_ -replace '\\', '/') }) }
-
-    $files = [System.Collections.Generic.List[string]]::new()
-    $status = & git -C $repoRoot status --porcelain=v1 2>$null
-    foreach ($line in @($status)) {
-        if ([string]::IsNullOrWhiteSpace($line) -or $line.Length -lt 4) { continue }
-        $path = $line.Substring(3).Trim()
-        if ($path -match ' -> ') { $path = ($path -split ' -> ')[-1] }
-        $files.Add(($path -replace '\\', '/'))
-    }
-
-    # 子模块：`m ` 前缀表示子模块内容有改动 ⇒ 展开其内部改动（否则归属判定会漏掉真正的改动面）
-    foreach ($sub in @('Frame', 'Projects')) {
-        $subPath = Join-Path $repoRoot $sub
-        if (-not (Test-Path -LiteralPath $subPath)) { continue }
-        $subStatus = & git -C $subPath status --porcelain=v1 2>$null
-        foreach ($line in @($subStatus)) {
-            if ([string]::IsNullOrWhiteSpace($line) -or $line.Length -lt 4) { continue }
-            $path = $line.Substring(3).Trim()
-            if ($path -match ' -> ') { $path = ($path -split ' -> ')[-1] }
-            $files.Add((($sub + '/' + $path) -replace '\\', '/'))
-        }
-    }
-
-    return @($files | Sort-Object -Unique)
+    return @(Get-ChangeSetFiles -RepoRoot $repoRoot -Submodules @('Frame', 'Projects') -Separator '/')
 }
 
 # ---- 已知红名单（声明面）----

@@ -9,8 +9,14 @@
       consumed-v2    { schema, assembly, generation, upstream{scope,generation,buildId}, linked{name:sha256} }
       attestation-v1 { schema, buildId, loaded{name:sha256} }
 
-    读侧只允许「读旧一版」：provenance-v1 以 legacy 状态返回并由调用方按同一身份函数折算；
-    consumed-v1 无法折算上游世代 ⇒ schema-unsupported（显式 Unrecorded，禁猜）。
+    读侧只允许「读旧一版」：
+      provenance-v1 以 legacy 返回，由调用方按同一身份函数折算世代；
+      consumed-v1 以 legacy 返回，逐件摘要（deps）可无损搬成 linked（ConvertFrom-LegacyConsumedRecord），
+      但 v1 的 upstream[].digest 是产物摘要、与 generation=H(sourceDigest,cfg,toolchain) 不同源 ⇒ 不折算
+      （写入 legacyUpstreamDigest 作证据，generation 留空 ⇒ 判据必须走逐件分支）。
+
+    身份载体（C1）：消费方重建判据 = linked{name:sha256} 与上游 artifacts{name:sha256} 逐件比对；
+    generation 降级为粗判与报告字段（域换代不等于逐件变）。
 #>
 
 $script:GenerationSchema = 'generation-v2'
@@ -153,9 +159,21 @@ function Read-GenerationRecord {
         }
         'consumed' {
             if ($schema -eq $script:ConsumedSchema) {
-                if ([string]::IsNullOrWhiteSpace([string]$doc.generation)) {
+                # 身份载体 = linked（逐件）或 generation（粗判）；两者皆空 ⇒ 不可判（禁当 Fresh）。
+                $hasGeneration = -not [string]::IsNullOrWhiteSpace([string]$doc.generation)
+                $linkedCount = 0
+                $linkedProp = $doc.PSObject.Properties['linked']
+                if ($null -ne $linkedProp -and $null -ne $linkedProp.Value) {
+                    if ($linkedProp.Value -is [System.Collections.IDictionary]) {
+                        $linkedCount = @($linkedProp.Value.Keys).Count
+                    }
+                    else {
+                        $linkedCount = @($linkedProp.Value.PSObject.Properties).Count
+                    }
+                }
+                if (-not $hasGeneration -and $linkedCount -eq 0) {
                     $result.State = 'unparsable'
-                    $result.Reason = 'missing-field:generation'
+                    $result.Reason = 'missing-field:generation|linked'
                     $result.Document = $null
                 }
                 else {
@@ -164,10 +182,10 @@ function Read-GenerationRecord {
                 }
             }
             elseif ($schema -eq $script:LegacyConsumedSchema) {
-                # v1 只有 deps 逐件摘要，无法折算上游世代（B2b N2b-6：显式 Unrecorded，不猜）。
-                $result.State = 'schema-unsupported'
-                $result.Reason = 'schema-v1-unsupported'
-                $result.Document = $null
+                # v1 读侧 legacy：deps 逐件摘要可无损搬成 linked（迁移由 ConvertFrom-LegacyConsumedRecord 承担）；
+                # 上游世代不可折算（禁猜）⇒ 判据走逐件分支，不用 generation。
+                $result.State = 'legacy'
+                $result.Reason = 'schema-v1-legacy'
             }
             else {
                 $result.State = 'schema-unsupported'
@@ -215,4 +233,52 @@ function Get-GenerationRecordGeneration {
     return ''
 }
 
-Export-ModuleMember -Function Read-ProvenanceRecord, Write-ProvenanceRecord, Read-GenerationRecord, Get-GenerationRecordGeneration, Get-GenerationRecordSchema
+function ConvertFrom-LegacyConsumedRecord {
+    <#
+    .SYNOPSIS
+        旧消费记录（consumed-v1）→ v2 结构（只搬逐件摘要；不折算世代）。
+    .DESCRIPTION
+        v1 的 deps{name:{path,sha256}} 与 v2 linked{name:sha256} 同语义（「本工程编译时链接的上游字节」）
+        ⇒ 无损搬运。v1 的 upstream[].digest 是**产物摘要**，与 generation=H(sourceDigest,cfg,toolchain)
+        不同源 ⇒ 不折算（写入 legacyUpstreamDigest 作证据，generation 留空）。
+        linked 为空 ⇒ $null（不可迁移即不可判，禁产出伪记录）。
+    .OUTPUTS
+        [ordered] v2 记录 | $null
+    #>
+    param(
+        [AllowNull()]$Document = $null,
+        [string]$Assembly = ''
+    )
+
+    if ($null -eq $Document) { return $null }
+    if ([string]$Document.schema -ne $script:LegacyConsumedSchema) { return $null }
+
+    $linked = [ordered]@{}
+    $depsProp = $Document.PSObject.Properties['deps']
+    if ($null -ne $depsProp -and $null -ne $depsProp.Value) {
+        foreach ($p in @($depsProp.Value.PSObject.Properties)) {
+            $sha = [string]$p.Value.sha256
+            if ([string]::IsNullOrWhiteSpace($sha)) { continue }
+            $linked[[string]$p.Name] = $sha
+        }
+    }
+    if ($linked.Count -eq 0) { return $null }
+
+    $upstreams = @($Document.upstream | Where-Object { $null -ne $_ })
+    $upScope = if ($upstreams.Count -gt 0) { [string]$upstreams[0].scope } else { '' }
+    $upDigest = if ($upstreams.Count -gt 0) { [string]$upstreams[0].digest } else { '' }
+    $asm = if (-not [string]::IsNullOrWhiteSpace($Assembly)) { $Assembly } else { [string]$Document.assembly }
+
+    return [ordered]@{
+        schema               = $script:ConsumedSchema
+        assembly             = $asm
+        generation           = ''
+        upstream             = [ordered]@{ scope = $upScope; generation = ''; buildId = [string]$Document.buildId }
+        linked               = $linked
+        migratedFrom         = $script:LegacyConsumedSchema
+        legacyUpstreamDigest = $upDigest
+    }
+}
+
+Export-ModuleMember -Function Read-ProvenanceRecord, Write-ProvenanceRecord, Read-GenerationRecord,
+    Get-GenerationRecordGeneration, Get-GenerationRecordSchema, ConvertFrom-LegacyConsumedRecord

@@ -34,5 +34,6 @@ Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, 
     Invoke-ProvenanceSelfTest,
     Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame,
     Read-GenerationRecord, Get-GenerationRecordGeneration, Get-GenerationRecordSchema,
-    Test-GenerationReproducible, Test-GenerationJudge
+    ConvertFrom-LegacyConsumedRecord,
+    Test-GenerationReproducible, Compare-ConsumedArtifacts, Test-GenerationJudge
 

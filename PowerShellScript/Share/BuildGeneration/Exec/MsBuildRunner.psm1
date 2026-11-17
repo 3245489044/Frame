@@ -145,7 +145,12 @@ function Invoke-BuildMsBuildPhase {
 
     $buildArgs = @{ PhaseProject = $PhaseProject; Configuration = $Configuration; SkipCsharpBakeFresh = $true; Wait = $true }
     # 输入清单落点（BLOCAL-B1）：经全局属性下发到阶段图内全部工程（含 ProjectReference 传递编译者）。
-    $buildArgs['ExtraArgs'] = @("/p:PlanLedgerDir=$([IO.Path]::GetFullPath($LedgerDir))")
+    # 阶段 transcript（RawOutputRetention）：MSBuild 原生文件日志 ⇒ stdout/stderr 全量落盘，失败可归因。
+    $phaseLog = Join-Path $LedgerDir ("phase.{0}.log" -f $PhaseName)
+    $buildArgs['ExtraArgs'] = @(
+        "/p:PlanLedgerDir=$([IO.Path]::GetFullPath($LedgerDir))"
+        ("/flp:LogFile={0};Verbosity=normal" -f $phaseLog)
+    )
     if (-not $restoreNeeded) { $buildArgs['PhaseSkipRestore'] = $true }
     if ($SingleThreaded) { $buildArgs['SingleThreaded'] = $true }
     if ($NoProjectReferences) { $buildArgs['NoProjectReferences'] = $true }
@@ -162,6 +167,15 @@ function Invoke-BuildMsBuildPhase {
     & $BuildScript @buildArgs
     $rc = Get-BuildNativeExitCode
     $sw.Stop()
+
+    # 失败可见化：transcript 尾 40 行回显到当前输出（禁「只报 exit N 不给原因」）。
+    if ($rc -ne 0 -and (Test-Path -LiteralPath $phaseLog)) {
+        if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+            Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value ("[BuildPlan] phase={0} exit={1} transcript={2}" -f $PhaseName, $rc, $phaseLog)
+        }
+        Write-Host ("[BuildPhase] {0} 失败（exit {1}）；transcript 尾部：" -f $PhaseName, $rc) -ForegroundColor Red
+        Get-Content -LiteralPath $phaseLog -Tail 40 | ForEach-Object { Write-Host $_ }
+    }
 
     # 恢复面指纹：本阶段成功构建后登记（下次据此判「内容未变 ⇒ 跳过 Restore」）。
     if ($rc -eq 0) {

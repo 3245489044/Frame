@@ -206,5 +206,81 @@ function Resolve-BuildPlanFixedPoint {
     return [pscustomobject]@{ Value = $value; Iterations = $iterations; Converged = $converged; KMax = $MaxIterations }
 }
 
+function Resolve-BuildRunScope {
+    <#
+    .SYNOPSIS
+        作用域裁决单点（唯一实现）：票据声明 ∪（归属受影响 ∩ 闭包）→ { Compile; Gap; Skip }。
+    .DESCRIPTION
+        此前同一事实有四套拼装（启动门窄集 / 快照归属 / 计划收敛 / ChangeScope），载体各异
+        ⇒ 同一次构建可能得出不同「该建什么」。本函数把集合代数收敛为一处：
+          · Compile = （Ticket ∩ Closure）∪（Affected ∩ Closure）；Affected=$null ⇒ 只用 Ticket；
+                      两者皆空 ⇒ 不收敛（Compile = Closure）
+          · Gap     = （Ticket ∪ Affected）− Closure（可见化，不阻断）
+          · Skip    = Closure − Compile
+        本件零 IO、零领域词；输入为绝对路径集合，输出按 Closure 声明序（阶段图再按引用名拓扑排）。
+    .OUTPUTS
+        { Compile[]; Gap[]; Skip[]; Narrowed; Reason }  Reason ∈ { no-narrow, narrowed, empty }
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Closure = @(),
+        [AllowEmptyCollection()][string[]]$TicketProjects = @(),
+        [AllowNull()]$AffectedProjects = $null
+    )
+
+    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
+    $closureSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $closureList = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in @($Closure)) {
+        if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
+        $abs = [IO.Path]::GetFullPath((Join-Path $root ([string]$p)))
+        if ($closureSet.Add($abs)) { $closureList.Add($abs) }
+    }
+
+    $gap = [System.Collections.Generic.List[string]]::new()
+    $fromTicket = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in @($TicketProjects)) {
+        if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
+        $abs = [IO.Path]::GetFullPath([string]$p)
+        if ($closureSet.Contains($abs)) { [void]$fromTicket.Add($abs) }
+        elseif (-not $gap.Contains($abs)) { $gap.Add($abs) }
+    }
+
+    $fromAffected = $null
+    if ($null -ne $AffectedProjects) {
+        $fromAffected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($p in @($AffectedProjects)) {
+            if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
+            $abs = [IO.Path]::GetFullPath([string]$p)
+            if ($closureSet.Contains($abs)) { [void]$fromAffected.Add($abs) }
+            elseif (-not $gap.Contains($abs)) { $gap.Add($abs) }
+        }
+    }
+
+    $compile = [System.Collections.Generic.List[string]]::new()
+    $reason = 'no-narrow'
+    if ($fromTicket.Count -gt 0 -or $null -ne $fromAffected) {
+        foreach ($p in $closureList) {
+            if ($fromTicket.Contains($p) -or ($null -ne $fromAffected -and $fromAffected.Contains($p))) { $compile.Add($p) }
+        }
+        $reason = if ($compile.Count -eq 0) { 'empty' } else { 'narrowed' }
+    }
+    else {
+        foreach ($p in $closureList) { $compile.Add($p) }
+    }
+
+    $compileSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in $compile) { [void]$compileSet.Add($p) }
+    $skip = @($closureList | Where-Object { -not $compileSet.Contains([string]$_) })
+
+    return [pscustomobject]@{
+        Compile  = @($compile.ToArray())
+        Gap      = @($gap.ToArray())
+        Skip     = @($skip)
+        Narrowed = ($reason -eq 'narrowed')
+        Reason   = $reason
+    }
+}
+
 Export-ModuleMember -Function Resolve-BuildNarrowSet, Resolve-BuildScopeDecision, Test-BuildScopeDecision,
-    Build-BuildPhasePlan, Resolve-BuildPlanFixedPoint
+    Resolve-BuildRunScope, Build-BuildPhasePlan, Resolve-BuildPlanFixedPoint

@@ -349,6 +349,7 @@ if ($BeginIntent) {
         buildId               = $buildId
         configuration         = $Configuration
         startedAt             = (Get-Date).ToString('o')
+        pid                   = $PID
         repoRoot              = $RepoRoot
         provenanceDeclarations = Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $provenanceDeclarations
         repos                 = $evidence

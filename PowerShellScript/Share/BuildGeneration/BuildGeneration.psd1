@@ -38,8 +38,10 @@
         'Read-GenerationRecord'
         'Get-GenerationRecordGeneration'
         'Get-GenerationRecordSchema'
+        'ConvertFrom-LegacyConsumedRecord'
         # 裁决
         'Test-GenerationReproducible'
+        'Compare-ConsumedArtifacts'
         'Test-GenerationJudge'
         'Get-ProvenanceScopes'
         'Get-ProvenanceScopeTargetMap'

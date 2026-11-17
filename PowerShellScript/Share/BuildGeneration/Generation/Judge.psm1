@@ -52,6 +52,83 @@ function Test-GenerationReproducible {
     return [pscustomobject]@{ Known = $true; Same = ($drift.Count -eq 0); Drift = @($drift) }
 }
 
+function Compare-ConsumedArtifacts {
+    <#
+    .SYNOPSIS
+        逐件身份比对（唯一实现）：消费记录 linked{name:sha256} ↔ 上游当前 artifacts{name:sha256}。
+    .DESCRIPTION
+        判据载体 = 结构事实（两份摘要表），不含执行者叙述、不读 mtime。
+        Changed = 两侧同名但摘要不同（上游件已变 ⇒ 消费方须重编）；
+        Missing = 记录侧有、当前侧无（上游已不再产出该件 ⇒ 不可判，显式）；
+        Known=false ⇔ 任一侧无逐件表（退化为世代粗判，由调用方处理）。
+    .OUTPUTS
+        { Known; Changed[]; Missing[]; Unchanged[]; LinkedCount; CurrentCount }
+    #>
+    param(
+        [AllowNull()]$Record = $null,
+        [AllowNull()]$CurrentArtifacts = $null
+    )
+
+    $toMap = {
+        param($value)
+        $map = @{}
+        if ($null -eq $value) { return $map }
+        if ($value -is [System.Collections.IDictionary]) {
+            foreach ($k in @($value.Keys)) { $map[[string]$k] = [string]$value[$k] }
+            return $map
+        }
+        foreach ($p in @($value.PSObject.Properties)) { $map[[string]$p.Name] = [string]$p.Value }
+        return $map
+    }
+
+    $linked = [ordered]@{}
+    if ($null -ne $Record) {
+        $prop = $Record.PSObject.Properties['linked']
+        if ($null -ne $prop) {
+            foreach ($k in @((& $toMap $prop.Value).Keys)) {
+                $sha = [string]((& $toMap $prop.Value)[$k])
+                if ([string]::IsNullOrWhiteSpace($sha)) { continue }
+                $linked[[string]$k] = $sha
+            }
+        }
+    }
+    $current = & $toMap $CurrentArtifacts
+
+    $recordUpstreamArtifacts = @{}
+    if ($null -ne $Record) {
+        $uaProp = $Record.PSObject.Properties['upstreamArtifacts']
+        if ($null -ne $uaProp) { $recordUpstreamArtifacts = & $toMap $uaProp.Value }
+    }
+
+    $changed = [System.Collections.Generic.List[string]]::new()
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $unchanged = [System.Collections.Generic.List[string]]::new()
+    $outOfScope = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in @($linked.Keys)) {
+        if (-not $current.Contains($name)) {
+            # 记录侧有、当前上游产物无：只有记录声明过 upstreamArtifacts 时才判「上游已移除」；
+            # 否则视为超出上游域（BCL/NuGet 等）⇒ 不参与身份，记 OutOfScope。
+            if ($recordUpstreamArtifacts.Contains($name)) { $missing.Add([string]$name) }
+            else { $outOfScope.Add([string]$name) }
+            continue
+        }
+        if ([string]::Equals([string]$linked[$name], [string]$current[$name], [System.StringComparison]::OrdinalIgnoreCase)) {
+            $unchanged.Add([string]$name)
+        }
+        else { $changed.Add([string]$name) }
+    }
+
+    return [pscustomobject]@{
+        Known        = ($linked.Count -gt 0 -and $current.Count -gt 0)
+        Changed      = @($changed.ToArray())
+        Missing      = @($missing.ToArray())
+        Unchanged    = @($unchanged.ToArray())
+        OutOfScope   = @($outOfScope.ToArray())
+        LinkedCount  = $linked.Count
+        CurrentCount = $current.Count
+    }
+}
+
 function Test-GenerationJudge {
     <#
     .SYNOPSIS
@@ -115,6 +192,36 @@ function Test-GenerationJudge {
         $result.Reason = 'record-unparsable'
         $result.MissingSide = 'recorded'
         return [pscustomobject]$result
+    }
+
+    # 逐件身份（C1）：linked ↔ 上游 artifacts 优先于世代（域换代 ≠ 逐件变 ⇒ 不因整域换代而全量重建）。
+    if ($Role -eq 'ProductToConsumed') {
+        $cmp = Compare-ConsumedArtifacts -Record $Record -CurrentArtifacts $CurrentArtifacts
+        if ($cmp.Known) {
+            $sameGen = (-not [string]::IsNullOrWhiteSpace($RecordedGeneration)) -and
+                (-not [string]::IsNullOrWhiteSpace($CurrentGeneration)) -and
+                [string]::Equals($RecordedGeneration, $CurrentGeneration, [System.StringComparison]::OrdinalIgnoreCase)
+            $result.SameGeneration = $sameGen
+            if ($cmp.Missing.Count -gt 0) {
+                $result.State = 'Unrecorded'
+                $result.Reason = 'upstream-artifact-missing'
+                $result.MissingSide = 'current'
+                $result.Changed = @($cmp.Missing | Select-Object -First 8)
+                $result.ChangedCount = $cmp.Missing.Count
+                $result.ArtifactDrift = @($cmp.Missing)
+                return [pscustomobject]$result
+            }
+            if ($cmp.Changed.Count -gt 0) {
+                $result.State = 'Stale'
+                $result.Reason = 'artifact-changed'
+                $result.Changed = @($cmp.Changed | Select-Object -First 8)
+                $result.ChangedCount = $cmp.Changed.Count
+                $result.ArtifactDrift = @($cmp.Changed)
+                return [pscustomobject]$result
+            }
+            $result.Reason = if ($sameGen) { 'aligned' } else { 'artifacts-aligned' }
+            return [pscustomobject]$result
+        }
     }
 
     if ([string]::IsNullOrWhiteSpace($RecordedGeneration) -and [string]::IsNullOrWhiteSpace($CurrentGeneration)) {
@@ -333,7 +440,28 @@ function Test-ProvenanceConsumerAlignment {
 
         foreach ($rec in $records) {
             $read = Read-GenerationRecord -Path $rec.FullName -Kind consumed
-            if ([string]$read.State -eq 'schema-unsupported') {
+            $recordState = [string]$read.State
+            if ($recordState -eq 'legacy') {
+                # consumed-v1：逐件摘要（deps）无损搬成 linked（generation 不折算）。
+                $migrated = ConvertFrom-LegacyConsumedRecord -Document $read.Document
+                if ($null -eq $migrated) {
+                    $producer = $producers[$c.Upstream]
+                    $rows.Add([pscustomobject]@{
+                        Scope = $c.Scope; Name = [System.IO.Path]::GetFileNameWithoutExtension($rec.Name); RecordPath = $rec.FullName
+                        State = 'Unrecorded'; Reason = 'legacy-unmigratable'; MissingSide = 'recorded'
+                        RecordedDigest = ''; CurrentDigest = $(if ($producer) { [string]$producer.Generation } else { '' })
+                        RecordedGeneration = ''; CurrentGeneration = $(if ($producer) { [string]$producer.Generation } else { '' })
+                        Reproducible = 'unavailable'
+                        Evidence = @(('旧记录无逐件摘要（deps 缺失）⇒ 不可迁移：{0}' -f $rec.FullName))
+                    })
+                    continue
+                }
+                $read = [pscustomobject]@{
+                    Kind = 'consumed'; Path = $rec.FullName; State = 'legacy'
+                    Schema = [string]$read.Schema; Document = $migrated; Reason = 'schema-v1-legacy'
+                }
+            }
+            elseif ($recordState -eq 'schema-unsupported') {
                 $producer = $producers[$c.Upstream]
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [System.IO.Path]::GetFileNameWithoutExtension($rec.Name); RecordPath = $rec.FullName
@@ -345,7 +473,7 @@ function Test-ProvenanceConsumerAlignment {
                 })
                 continue
             }
-            if ([string]$read.State -ne 'ok') {
+            if ($recordState -ne 'ok' -and $recordState -ne 'legacy') {
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [System.IO.Path]::GetFileNameWithoutExtension($rec.Name); RecordPath = $rec.FullName
                     State = 'Unrecorded'; Reason = ('consumed-record-{0}' -f $read.State); MissingSide = 'recorded'
@@ -389,7 +517,7 @@ function Test-ProvenanceConsumerAlignment {
                 $judge = Test-GenerationJudge -Role 'ProductToConsumed' -Record $doc `
                     -RecordPath $rec.FullName -CurrentProvider $producer.RecordPath `
                     -RecordedGeneration ([string]$up.generation) -CurrentGeneration ([string]$producer.Generation) `
-                    -RecordState 'ok'
+                    -RecordState $recordState -CurrentArtifacts $producer.Record.artifacts
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [string]$doc.assembly; RecordPath = $rec.FullName
                     State = $judge.State; Reason = $judge.Reason; MissingSide = $judge.MissingSide
@@ -585,15 +713,69 @@ function Invoke-ProvenanceSelfTest {
             -RecordPath 'same' -CurrentProvider 'same'
         Add-ProvenanceCase 'N2b-5-same-provider-degenerate' ([bool]($n5.State -eq 'Degenerate')) "state=$($n5.State)"
 
-        # N2b-6 旧 consumed-v1 ⇒ 显式 Unrecorded schema-v1-unsupported（不猜）。
+        # N2b-6 旧 consumed-v1 ⇒ legacy 可读 + 逐件摘要可无损迁移（不折算世代）。
         $legacyDir = Join-Path $root 'legacy'
         if (-not (Test-Path -LiteralPath $legacyDir)) { New-Item -ItemType Directory -Path $legacyDir -Force | Out-Null }
         $legacyPath = Join-Path $legacyDir 'x.consumed.json'
-        Write-ProvenanceRecord -Path $legacyPath -Record ([ordered]@{ schema = 'consumed-v1'; assembly = 'x'; upstream = @(); deps = [ordered]@{} })
+        Write-ProvenanceRecord -Path $legacyPath -Record ([ordered]@{
+            schema = 'consumed-v1'; assembly = 'x'
+            buildId = 'b-legacy'
+            upstream = @([ordered]@{ scope = 'p'; digest = ('0' * 64); buildId = 'b-up' })
+            deps = [ordered]@{ 'Up.A' = [ordered]@{ path = 'Up.A.dll'; sha256 = ('a' * 64) } }
+        })
         $legacyRead = Read-GenerationRecord -Path $legacyPath -Kind consumed
-        $n6 = Test-GenerationJudge -Role 'ProductToConsumed' -RecordState ([string]$legacyRead.State)
-        Add-ProvenanceCase 'N2b-6-v1-schema-unsupported' ([bool]($legacyRead.State -eq 'schema-unsupported' -and $n6.State -eq 'Unrecorded' -and $n6.Reason -eq 'schema-v1-unsupported')) `
-            "readState=$($legacyRead.State) judge=$($n6.State)/$($n6.Reason)"
+        $legacyMigrated = ConvertFrom-LegacyConsumedRecord -Document $legacyRead.Document
+        Add-ProvenanceCase 'N2b-6-v1-legacy-migratable' ([bool](
+                $legacyRead.State -eq 'legacy' -and $null -ne $legacyMigrated -and
+                [string]$legacyMigrated.schema -eq (Get-GenerationRecordSchema -Kind consumed) -and
+                [string]$legacyMigrated.linked['Up.A'] -eq ('a' * 64) -and
+                [string]::IsNullOrWhiteSpace([string]$legacyMigrated.generation))) `
+            "readState=$($legacyRead.State) linked=$($legacyMigrated.linked.Count) gen=''"
+
+        # N2b-7 域换代但逐件摘要相同 ⇒ Fresh（不因整域换代而重建；消 ANTI-BLAST-TOLERANCE 式全量）。
+        $rec7 = [pscustomobject]@{ linked = [ordered]@{ 'Up.A' = 'aa'; 'Up.B' = 'bb' } }
+        $cur7 = [ordered]@{ 'Up.A' = 'aa'; 'Up.B' = 'bb'; 'Up.C' = 'cc' }
+        $n7 = Test-GenerationJudge -Role 'ProductToConsumed' -Record $rec7 -CurrentArtifacts $cur7 `
+            -RecordedGeneration $g1 -CurrentGeneration $g5 -RecordPath 'rec' -CurrentProvider 'now'
+        Add-ProvenanceCase 'N2b-7-domain-changed-artifacts-same-fresh' ([bool]($n7.State -eq 'Fresh' -and -not $n7.SameGeneration)) `
+            "state=$($n7.State) reason=$($n7.Reason) sameGen=$($n7.SameGeneration)"
+
+        # N2b-8 一件字节变 ⇒ Stale 且只点名该件（精确到程序集，非整域）。
+        $cur8 = [ordered]@{ 'Up.A' = 'aa'; 'Up.B' = 'bX'; 'Up.C' = 'cc' }
+        $n8 = Test-GenerationJudge -Role 'ProductToConsumed' -Record $rec7 -CurrentArtifacts $cur8 `
+            -RecordedGeneration $g1 -CurrentGeneration $g1 -RecordPath 'rec' -CurrentProvider 'now'
+        Add-ProvenanceCase 'N2b-8-one-artifact-changed-stale' ([bool](
+                $n8.State -eq 'Stale' -and $n8.Reason -eq 'artifact-changed' -and
+                @($n8.Changed) -contains 'Up.B' -and @($n8.Changed) -notcontains 'Up.A')) `
+            "state=$($n8.State) changed=$(@($n8.Changed) -join ',')"
+
+        # N2b-9 上游不再产出记录侧某件 ⇒ Unrecorded（⊥ 可见，禁当 Fresh）。
+        $cur9 = [ordered]@{ 'Up.A' = 'aa' }
+        $rec9 = [pscustomobject]@{
+            linked            = [ordered]@{ 'Up.A' = 'aa'; 'Up.B' = 'bb' }
+            upstreamArtifacts = [ordered]@{ 'Up.A' = 'aa'; 'Up.B' = 'bb' }
+        }
+        $n9 = Test-GenerationJudge -Role 'ProductToConsumed' -Record $rec9 -CurrentArtifacts $cur9 `
+            -RecordedGeneration $g1 -CurrentGeneration $g1 -RecordPath 'rec' -CurrentProvider 'now'
+        Add-ProvenanceCase 'N2b-9-upstream-artifact-missing-unrecorded' ([bool](
+                $n9.State -eq 'Unrecorded' -and $n9.Reason -eq 'upstream-artifact-missing')) `
+            "state=$($n9.State) reason=$($n9.Reason)"
+
+        # N2b-11 记录侧非上游件（BCL/NuGet）⇒ OutOfScope，不参与身份（禁假 Stale/假 Unrecorded）。
+        $rec11 = [pscustomobject]@{ linked = [ordered]@{ 'Up.A' = 'aa'; 'mscorlib' = 'x'; 'OpenAI' = 'y' } }
+        $cur11 = [ordered]@{ 'Up.A' = 'aa'; 'Up.B' = 'bb' }
+        $c11 = Compare-ConsumedArtifacts -Record $rec11 -CurrentArtifacts $cur11
+        $n11 = Test-GenerationJudge -Role 'ProductToConsumed' -Record $rec11 -CurrentArtifacts $cur11 `
+            -RecordedGeneration $g1 -CurrentGeneration $g1 -RecordPath 'rec' -CurrentProvider 'now'
+        Add-ProvenanceCase 'N2b-11-out-of-scope-ignored' ([bool](
+                $n11.State -eq 'Fresh' -and @($c11.OutOfScope) -contains 'mscorlib' -and @($c11.Missing).Count -eq 0)) `
+            "state=$($n11.State) oos=$(@($c11.OutOfScope) -join ',')"
+
+        # N2b-10 无逐件表（两侧皆空）⇒ 退回世代粗判（不静默 Fresh）。
+        $n10 = Test-GenerationJudge -Role 'ProductToConsumed' -Record ([pscustomobject]@{ linked = [ordered]@{} }) `
+            -RecordedGeneration $g1 -CurrentGeneration $g5 -RecordPath 'rec' -CurrentProvider 'now'
+        Add-ProvenanceCase 'N2b-10-no-artifacts-falls-back-to-generation' ([bool]($n10.State -eq 'Stale' -and $n10.Reason -eq 'generation-mismatch')) `
+            "state=$($n10.State) reason=$($n10.Reason)"
 
         # R1/R2 记录读写往返 + 缺字段不可解析。
         $recordPath = Join-Path $root 'record.json'
@@ -662,6 +844,6 @@ function Invoke-ProvenanceSelfTest {
     }
 }
 
-Export-ModuleMember -Function Test-GenerationReproducible, Test-GenerationJudge, Get-ProvenanceScopes,
+Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Test-GenerationJudge, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
     Test-ProvenanceSourceToProduct, Invoke-ProvenanceSelfTest

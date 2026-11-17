@@ -32,11 +32,24 @@ public class CentralPipeline : PipelineBase
             new StageRunner(PipelineStageNames.Finalization, 4, ExecuteFinalizationAsync),
         };
 
-        if (additionalStages != null)
+        var injected = additionalStages?.ToList();
+        if (injected is null || injected.Count == 0)
         {
-            stages.AddRange(additionalStages);
+            return stages;
         }
 
+        // 同名去重：注入段覆盖固定段（保留注入方 Order），避免同一阶段执行两次。
+        var injectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var stage in injected)
+        {
+            if (!string.IsNullOrWhiteSpace(stage.Name))
+            {
+                injectedNames.Add(stage.Name);
+            }
+        }
+
+        stages.RemoveAll(stage => injectedNames.Contains(stage.Name));
+        stages.AddRange(injected);
         return stages;
     }
 

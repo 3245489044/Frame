@@ -134,6 +134,9 @@ public static class SurfacePlanBuilder
 
         var contract = SurfaceCapabilityContract.Evaluate(
             program.Declaration, context, effectiveCarrier, profile);
+        // 透明性表（**唯一生产点**）：契约裁决 × 载体准入 × 逐槽写出口 → 行；G6 留帧事实。
+        var transparency = UiTransparencyTable.Build(
+            contract.SlotVerdicts, contract.BackdropAdmission, drawDecisions);
         var glassFrame = false;
         foreach (var verdict in contract.SlotVerdicts)
         {
@@ -176,6 +179,7 @@ public static class SurfacePlanBuilder
             EngineLight = EngineLightOf(effective),
             RoleSlots = RoleSlotsOf(program.Declaration),
             Contract = contract,
+            Transparency = transparency,
             WindowPageDecision = windowPage,
             PageDecisions = pageDecisions,
         };

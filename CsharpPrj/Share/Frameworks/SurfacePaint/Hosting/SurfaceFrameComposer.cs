@@ -783,7 +783,7 @@ public sealed class SurfaceFrameComposer
                     // 之后严格更严才覆盖（同档并列保留首张的原因）。
                     // 同档但**交付更差**（该槽算路少兑现若干光学项）也必须接管：否则兑现视图会按首张卡的
                     // 全兑现报出 engine/refract，而实际像素来自少兑现的槽（ERR-02）。
-                    if (Card.Contract.Plan.UiGlassPolicy.ParticipatesInFrameGlass(gather.SlotVerdictOf(entry.MaterialSlot)))
+                    if (gather.ParticipatesInFrameGlass(entry.MaterialSlot))
                     {
                         var candidateGlass = cardFacts.Glass.Spec;
                         var takeGlass = candidateGlass.Tier < frameGlassTier

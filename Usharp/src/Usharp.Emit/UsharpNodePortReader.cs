@@ -29,6 +29,15 @@ public sealed record UsharpNodeSpec(
 
     /// <summary>条件产出端口（<c>conditional=</c>）：允许缺席（未触发 = 合法）。</summary>
     public IReadOnlyList<string> ConditionalPorts { get; init; } = Array.Empty<string>();
+
+    /// <summary>效果类（<c>effect=</c>）：纯读取；未声明 ⇒ null（不推断）。校验由 Iteration 装配面负责。</summary>
+    public string? Effect { get; init; }
+
+    /// <summary>幂等模式（<c>idempotent=</c>）：纯读取；未声明 ⇒ null。</summary>
+    public string? Idempotent { get; init; }
+
+    /// <summary>频率档（<c>tier=</c>）：纯读取；未声明 ⇒ null。</summary>
+    public string? Tier { get; init; }
 }
 
 /// <summary>
@@ -65,6 +74,10 @@ public static class UsharpNodePortReader
             var llm = decl.Field("llm");
             // executor=（执行单元）：折叠引擎执行端名；与 fn=（注册函数名）分属两套命名空间。
             var executor = decl.Field("executor");
+            // Iteration 三属性：effect= / idempotent= / tier=（纯读取，校验在装配面单点）。
+            var effect = decl.Field("effect");
+            var idempotent = decl.Field("idempotent");
+            var tier = decl.Field("tier");
             var outports = ResourceNodeType.ParsePorts(decl.Field("outports")).Keys.ToList();
             var spec = new UsharpNodeSpec(
                 decl.Name,
@@ -82,6 +95,9 @@ public static class UsharpNodePortReader
             {
                 NullablePorts = ParsePortNames(decl.Field("nullable")),
                 ConditionalPorts = ParsePortNames(decl.Field("conditional")),
+                Effect = string.IsNullOrWhiteSpace(effect) ? null : effect.Trim(),
+                Idempotent = string.IsNullOrWhiteSpace(idempotent) ? null : idempotent.Trim(),
+                Tier = string.IsNullOrWhiteSpace(tier) ? null : tier.Trim(),
             };
             map.TryAdd(decl.Name, spec);
         }

@@ -28,7 +28,8 @@ public enum IterationFailurePosture
 /// <param name="FailurePosture">失败姿态。</param>
 /// <param name="InjectedByIteration">
 /// 是否由 Iteration 经 <c>CentralPipeline(additionalStages)</c> 注入。
-/// 固定段（Initialization / Execution / Finalization）由 <c>CentralPipeline</c> 自带，本层不重复登记。
+/// 当前四个语义段（Initialization / PreProcessing / PostProcessing / Finalization）由本层注入；
+/// <c>Execution</c> 仍由 <c>CentralPipeline</c> 自带并独占消费 ExecutionPlan。
 /// </param>
 public sealed record IterationStageSlot(
     string Name,
@@ -41,7 +42,9 @@ public sealed record IterationStageSlot(
 /// <para>
 /// 纪律：① 不新增阶段名（<see cref="PipelineStageNames"/> 是唯一词表）；
 /// ② <c>Execution</c> 的输入恒为 <c>context.Items["ExecutionPlan"]</c>，由 <c>CentralPipeline</c> 独占消费；
-/// ③ 本目录只被装配期读，不持有运行态。
+/// ③ 四段（Initialization / PreProcessing / PostProcessing / Finalization）由本层注入，
+/// <c>CentralPipeline</c> 合并时按名去重（注入方覆盖）；
+/// ④ 本目录只被装配期读，不持有运行态。
 /// </para>
 /// </summary>
 public static class IterationStageCatalog
@@ -49,11 +52,11 @@ public static class IterationStageCatalog
     /// <summary>全部阶段槽位（声明序 = 管线序）。</summary>
     public static readonly IReadOnlyList<IterationStageSlot> Slots = new[]
     {
-        new IterationStageSlot(PipelineStageNames.Initialization, 0, IterationFailurePosture.FailFast, false),
+        new IterationStageSlot(PipelineStageNames.Initialization, 0, IterationFailurePosture.FailFast, true),
         new IterationStageSlot(PipelineStageNames.PreProcessing, 1, IterationFailurePosture.FailFast, true),
         new IterationStageSlot(PipelineStageNames.Execution, 2, IterationFailurePosture.StepBackfill, false),
         new IterationStageSlot(PipelineStageNames.PostProcessing, 3, IterationFailurePosture.Replayable, true),
-        new IterationStageSlot(PipelineStageNames.Finalization, 4, IterationFailurePosture.RecordOnly, false),
+        new IterationStageSlot(PipelineStageNames.Finalization, 4, IterationFailurePosture.RecordOnly, true),
     };
 
     /// <summary>按阶段名取槽位（未登记 ⇒ fail-fast：阶段名漂移必须是装配错误）。</summary>
@@ -73,12 +76,12 @@ public static class IterationStageCatalog
             $"未登记的 Iteration 阶段 '{name}'（合法值: {string.Join(",", PipelineStageNames.AllStages)}）");
     }
 
-    /// <summary>本层需经 <c>additionalStages</c> 注入的槽位（当前 = PreProcessing / PostProcessing）。</summary>
+    /// <summary>本层需经 <c>additionalStages</c> 注入的槽位（当前 = 四段；Execution 除外）。</summary>
     public static IReadOnlyList<IterationStageSlot> InjectedSlots
     {
         get
         {
-            var injected = new List<IterationStageSlot>(2);
+            var injected = new List<IterationStageSlot>(4);
             foreach (var slot in Slots)
             {
                 if (slot.InjectedByIteration)

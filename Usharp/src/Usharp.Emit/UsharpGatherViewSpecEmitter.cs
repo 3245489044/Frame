@@ -68,6 +68,9 @@ public static class UsharpGatherViewSpecEmitter
                 AddList(view, "excludeStages", UsharpRecordJson.StrList(body, "excludeStages"));
                 AddList(view, "excludeNeeds", UsharpRecordJson.StrList(body, "excludeNeeds"));
                 AddList(view, "excludeProduces", UsharpRecordJson.StrList(body, "excludeProduces"));
+                // tier=（频率档）：声明即输出；未声明不写键（与既有产物逐条对齐，不注入默认值）。
+                var tier = UsharpRecordJson.StrOrNull(body, "tier");
+                if (tier is not null) view["tier"] = tier;
             }
             else if (id.StartsWith(StagePrefix, StringComparison.Ordinal))
             {

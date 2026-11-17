@@ -489,6 +489,45 @@ function Get-ProvenanceProducerTable {
     return $table
 }
 
+function Get-ProvenanceDependencyDrift {
+    <#
+    .SYNOPSIS
+        消费记录的逐依赖漂移判定（判据粒度 = 实际链接的二进制，不是域级摘要）。
+    .DESCRIPTION
+        consumed-v1 的 deps{Name:{path,sha256}} 记录的是本次构建实际链接到的依赖件。
+        逐件复算 ⇒ 只有「本消费方真正引用的二进制变了/缺失」才算陈旧；
+        域级 inputDigest 的差异只表示上游换代（上游其它工程变了），不构成本消费方陈旧。
+        无逐件证据（旧记录 / deps 为空）⇒ Judged=$false（调用方回落域级摘要判定，禁静默判 Fresh）。
+    .OUTPUTS
+        { Judged; Drift[] }
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowNull()]$Record,
+        [Parameter(Mandatory = $true)][string]$RepoRoot
+    )
+
+    $entries = @()
+    if ($null -ne $Record -and $null -ne $Record.deps) { $entries = @($Record.deps.PSObject.Properties) }
+    if ($entries.Count -eq 0) { return [pscustomobject]@{ Judged = $false; Drift = @() } }
+
+    $drift = [System.Collections.Generic.List[string]]::new()
+    foreach ($prop in $entries) {
+        $entry = $prop.Value
+        $recorded = $null
+        $rel = $null
+        if ($entry -is [string]) { $recorded = [string]$entry }
+        elseif ($null -ne $entry.sha256) { $recorded = [string]$entry.sha256; $rel = [string]$entry.path }
+        if ([string]::IsNullOrWhiteSpace($recorded) -or [string]::IsNullOrWhiteSpace($rel)) { continue }
+        # 越根件（框架/引用包 DLL）写侧只保留叶名（无仓库坐标）⇒ 不参与判定（否则恒判「缺失」）。
+        if ($rel.IndexOf('/') -lt 0 -and $rel.IndexOf('\') -lt 0) { continue }
+        $abs = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot ($rel.Replace('/', '\')) }
+        if (-not (Test-Path -LiteralPath $abs)) { $drift.Add(('{0} 缺失（记录指纹 {1}）' -f $rel, $recorded)); continue }
+        $actual = Get-ProvenanceFileHash -Path $abs
+        if ($actual -ne $recorded) { $drift.Add(('{0} 内容已变（记录 {1} / 实际 {2}）' -f $rel, $recorded, $actual)) }
+    }
+    return [pscustomobject]@{ Judged = $true; Drift = @($drift) }
+}
+
 function Test-ProvenanceConsumerAlignment {
     <#
     .SYNOPSIS
@@ -570,11 +609,23 @@ function Test-ProvenanceConsumerAlignment {
                 $fp = Test-ProvenanceFreshness -Role 'ProductToConsumed' `
                     -RecordedDigest ([string]$up.digest) -CurrentDigest ([string]$producer.Digest) `
                     -RecordedProvider $rec.FullName -CurrentProvider $producer.RecordPath
+                $state = [string]$fp.State; $reason = [string]$fp.Reason
+                $evidence = @($fp.Changed | ForEach-Object { [string]$_ })
+                # 判据粒度 = 实际链接的二进制（deps 逐件摘要）：域级 inputDigest 换代不等于本消费方陈旧
+                # （上游其它工程变了、本工程引用的件没变 ⇒ 旧判据会造出「假跨代」并触发无谓重建）。
+                if ($state -in @('Fresh', 'Stale')) {
+                    $dep = Get-ProvenanceDependencyDrift -Record $doc -RepoRoot $RepoRoot
+                    if ($dep.Judged) {
+                        $evidence = @($dep.Drift)
+                        if (@($dep.Drift).Count -eq 0) { $state = 'Fresh'; $reason = 'deps-aligned' }
+                        else { $state = 'Stale'; $reason = 'deps-digest-mismatch' }
+                    }
+                }
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [string]$doc.assembly; RecordPath = $rec.FullName
-                    State = $fp.State; Reason = $fp.Reason; MissingSide = $fp.MissingSide
+                    State = $state; Reason = $reason; MissingSide = $fp.MissingSide
                     RecordedDigest = $fp.RecordedDigest; CurrentDigest = $fp.CurrentDigest
-                    Evidence = @($fp.Changed | ForEach-Object { [string]$_ })
+                    Evidence = $evidence
                 })
             }
         }

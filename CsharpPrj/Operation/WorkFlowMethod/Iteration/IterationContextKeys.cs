@@ -33,6 +33,9 @@ public static class IterationContextKeys
     /// <summary>目标裁决（产品 <c>iteration.goal.verdict</c>）。</summary>
     public const string GoalVerdict = "iteration.goal.verdict";
 
+    /// <summary>结算记录（产品 <c>iteration.finalization</c>：事实存在性，不阻断）。</summary>
+    public const string FinalizationRecord = "iteration.finalization";
+
     /// <summary>单阶段结果键（与 <c>PipelineSession</c> 的写入口径一致）。</summary>
     public static string StageResult(string stageName)
     {

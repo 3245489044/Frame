@@ -145,6 +145,17 @@ public sealed record SurfacePlanBundle(
     public SurfaceCapabilityContract Contract { get; init; } = SurfaceCapabilityContract.Empty;
 
     /// <summary>
+    /// 槽级透明性表（**装配期一次算完**：G1–G5 摊成行，G6 留给帧事实）。
+    /// <para>为什么放在计划里：表的三类输入（契约裁决 / 载体准入 / 逐槽写出口）都在装配期闭合；
+    /// 放到运行期逐帧重算会让「表说能透、像素不透」重新可能。</para>
+    /// </summary>
+    public UiTransparencyTable Transparency { get; init; } = UiTransparencyTable.Empty;
+
+    /// <summary>按槽取透明性行（未建表/未登记 ⇒ null，调用方显式降级）。</summary>
+    /// <param name="slot">材质槽。</param>
+    public UiTransparencyRow? TransparencyRowFor(string slot) => Transparency.RowFor(slot);
+
+    /// <summary>
     /// 按角色取材质槽（**唯一入口**：只读本产物的 <see cref="RoleSlots"/>；未登记 ⇒ 空串，缺表由门禁判红）。
     /// <para>为什么删掉「矩阵兜底」：默认值已由生成表填充，兜底只是同一条链的第二个入口（DUP-3）；
     /// 两处并存会让「同名角色落不同槽」重新可能。</para>

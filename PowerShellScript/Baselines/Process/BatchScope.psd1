@@ -7,12 +7,12 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    # 2026-11-17：切换到「UI 运行缺陷·通用框架收口」授权单（UIF-B0 激活；UIF-B0a/B1..B8 待执行）。
-    # 历史单「构建框架：改动局部性与进一步优化」（BLOCAL-B1..B5）与「构建执行框架：性能与判据重构」（BUILDFAST-B10..B15）
-    # 均已落盘，需核验时显式 -Manifest；切换前须核对历史单的未提交改动已在目标单的 preexisting 内。
+    # 2026-11-17：切换到「Iteration 工作流核心框架 · P0 实施」授权单（ITR-P0 激活）。
+    # 历史单（UI 运行缺陷·通用框架收口 UIF-*、构建框架 BLOCAL-*、构建执行框架 BUILDFAST-*）均已落盘；
+    # 其未提交产物已逐项登记到新单 preexisting（含 Environment/CentralTest 与 Surface* 相关文件），切换后不会被判越界。
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1（旧注释指向不存在的 Operation\DSL\Process）。
 
-    Manifest = @{ Value = 'Docs\analysis\2026\11\11.17\2026-11-17-UI运行缺陷-通用框架收口.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\analysis\2026\11\11.17\2026-11-17-Iteration工作流核心框架-P0实施.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

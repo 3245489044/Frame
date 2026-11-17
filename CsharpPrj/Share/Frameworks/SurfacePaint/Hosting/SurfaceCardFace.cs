@@ -36,7 +36,9 @@ public static class SurfaceBackdropDemandRules
     /// <param name="glass">本卡/本帧玻璃规格（可为 null ⇒ 不放行）。</param>
     /// <param name="backend">本帧载体（只有引擎载体消费背板像素）。</param>
     public static SurfaceBackdropDemand Of(SurfaceGlassSpec? glass, SurfaceBackendKind backend)
-        => backend == SurfaceBackendKind.Engine && glass is { EmitsBackdrop: true }
+        => TransparencyGate.RequiresBackdrop(
+            glass is { EmitsBackdrop: true },
+            new UiFrameTransparencyFacts(backend == SurfaceBackendKind.Engine ? UiGlassCompute.Engine : UiGlassCompute.Cpu))
             ? SurfaceBackdropDemand.Required
             : SurfaceBackdropDemand.NotRequired;
 }
@@ -187,10 +189,31 @@ public sealed record SurfaceGatherFrame(
     public SurfaceGlassSpec SpecFor(string slot)
     {
         var window = Facts?.Glass.Spec ?? SurfaceGlassSpec.Opaque;
-        var verdict = SlotVerdictOf(slot);
-        return UiGlassPolicy.ClampsToOpaque(verdict)
-            ? SurfaceGlassSpec.Opaque with { Reason = UiGlassPolicy.ReasonOf(verdict!.Value, slot) }
+        var row = Plan.TransparencyRowFor(slot);
+        // 未建表（未装载 Card 逐槽决策）⇒ 显式降级为旧口径；alpha 列缺失即不可判定，禁伪造。
+        if (row is not { } value || value.Alpha == UiAlphaHandling.Unavailable)
+        {
+            var fallback = SlotVerdictOf(slot);
+            return UiGlassPolicy.ClampsToOpaque(fallback)
+                ? SurfaceGlassSpec.Opaque with { Reason = UiGlassPolicy.ReasonOf(fallback!.Value, slot) }
+                : window;
+        }
+
+        var decision = TransparencyGate.Decide(value, default, window.EmitsBackdrop);
+        return decision.ClampsToOpaque
+            ? SurfaceGlassSpec.Opaque with { Reason = decision.Reason }
             : window;
+    }
+
+    /// <summary>本槽是否参与帧级玻璃聚合（表行 ⇒ 闸裁决；未建表 ⇒ 旧判据显式降级）。</summary>
+    /// <param name="slot">材质槽。</param>
+    public bool ParticipatesInFrameGlass(string slot)
+    {
+        var row = Plan.TransparencyRowFor(slot);
+        if (row is not { } value || value.Alpha == UiAlphaHandling.Unavailable)
+            return UiGlassPolicy.ParticipatesInFrameGlass(SlotVerdictOf(slot));
+
+        return TransparencyGate.Decide(value, default, false).ParticipatesInFrameGlass;
     }
 
     /// <summary>

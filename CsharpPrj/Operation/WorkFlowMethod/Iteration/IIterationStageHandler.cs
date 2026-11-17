@@ -29,18 +29,22 @@ public sealed class NoOpIterationStageHandler : IIterationStageHandler
 }
 
 /// <summary>
-/// 注入型阶段实现集（当前 = PreProcessing / PostProcessing 两段）。
+/// 注入型阶段实现集（当前 = Initialization / PreProcessing / PostProcessing / Finalization 四段）。
 /// <para>
-/// Initialization / Execution / Finalization 由 <c>CentralPipeline</c> 自带（Execution 消费 ExecutionPlan）；
-/// 本集不重复登记，避免同一阶段出现两次。
+/// <c>Execution</c> 由 <c>CentralPipeline</c> 自带（Order=2，独占消费 ExecutionPlan），
+/// 本集不登记该段，避免同一阶段出现两次（同名去重仍作为防线保留）。
 /// </para>
 /// </summary>
 public sealed record IterationStageHandlers(
+    IIterationStageHandler Initialization,
     IIterationStageHandler PreProcessing,
-    IIterationStageHandler PostProcessing)
+    IIterationStageHandler PostProcessing,
+    IIterationStageHandler Finalization)
 {
     /// <summary>全空实现（骨架期装配面；行为 = 成功空跑）。</summary>
     public static IterationStageHandlers NoOp { get; } = new(
+        NoOpIterationStageHandler.Instance,
+        NoOpIterationStageHandler.Instance,
         NoOpIterationStageHandler.Instance,
         NoOpIterationStageHandler.Instance);
 }

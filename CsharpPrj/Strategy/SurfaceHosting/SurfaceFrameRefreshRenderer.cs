@@ -687,7 +687,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 "surface.refresh.failed", new
                 {
                     slot = SlotKey,
-                    error = ex.Message,
+                    error = DescribeFailureChain(ex),
                     stage = failure.Stage,
                     scope = failure.Scope,
                     subject = failure.Subject,
@@ -1046,6 +1046,18 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 "frame");
         }
         return applied;
+    }
+
+    /// <summary>
+    /// 失败链文本（外层 → 内层）。日志只记最外层消息会把可指认原因（如
+    /// <c>surface-card-face-missing</c> 的 backend/reason）丢掉，排障只能停在「哪张卡」。
+    /// </summary>
+    private static string DescribeFailureChain(Exception ex)
+    {
+        var messages = new List<string>();
+        for (var current = ex; current is not null; current = current.InnerException)
+            messages.Add(current.Message);
+        return string.Join(" <- ", messages);
     }
 }
 

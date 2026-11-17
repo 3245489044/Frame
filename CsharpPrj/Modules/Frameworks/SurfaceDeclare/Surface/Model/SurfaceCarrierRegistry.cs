@@ -214,9 +214,11 @@ public static class SurfaceCarrierRegistry
         ByCarrier["winforms_property"] = new SurfaceCarrierAbility(
             "winforms_property", UiWriteOutlet.ControlBackColor, UiCarrierComposition.None,
             UiCapabilityLevel.Supported, "carrier-winforms:property-face");
+        // 诊断专用（无声明面）：engine.ui.carrier 只声明 winforms_owner_draw / winforms_property，
+        // 本条目无声明入口 ⇒ 仅宿主直传 carrierId 时可达，不得据本条目判定「WinForms 计划可用」。
         ByCarrier["winforms_composed"] = new SurfaceCarrierAbility(
             "winforms_composed", UiWriteOutlet.CompositeSlice, UiCarrierComposition.Engine,
-            UiCapabilityLevel.Emulated, "carrier-winforms:composed-slice");
+            UiCapabilityLevel.Emulated, "carrier-winforms:diagnostic-only-no-declaration");
 
         ByControlType["htmlviewer"] = ByCarrier["html"];
         ByControlType["webview2"] = ByCarrier["html"];

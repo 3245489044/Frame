@@ -36,7 +36,15 @@ public sealed class SurfaceFrameComposer
 {
     private readonly IReadOnlyDictionary<SurfaceBackendKind, ISurfaceRenderBackend> _backends;
     private readonly ISurfaceEventLog _log;
+    private readonly SurfaceCardFaceCache _cardFaces = new();
     private long _generation;
+
+    /// <summary>
+    /// 卡面缓存（R1 四元组键）：引擎未给面时优先复用同键好帧，未命中才走 CPU 回退。
+    /// <para>复用/未命中/淘汰计数都在本实例上（<see cref="SurfaceCardFaceCache.Reuses"/> 等）：
+    /// 稳态帧 <c>Reuses&gt;0</c> 而 <c>cardFaceFallbacks</c> 不增，即「未再改打 CPU」的可判证据。</para>
+    /// </summary>
+    public SurfaceCardFaceCache CardFaces => _cardFaces;
 
     /// <summary>
     /// 上一帧合成的可见化字段签名（**证据域**：<see cref="TrySkipUnchanged"/> 据它还原跳过拍的
@@ -828,6 +836,10 @@ public sealed class SurfaceFrameComposer
                     // 本卡**实际**采样的 backdrop（引擎用请求里的，CPU 回退可能换成窗口背景）。
                     var usedBackdrop = request.Backdrop;
                     var pointerTouched = PointerTouchesCard(card, material, gather, input.Viewport);
+                    // R1：四元组键（分层帧不给键：面含前序卡裁片，跨帧复用会粘旧像素）。
+                    var faceKey = layered ? (SurfaceCardFaceCache.Key?)null : CardFaceKeyOf(
+                        card.Key, card, material, cardLight, pointerTouched, input.Viewport,
+                        gather.Composition, request.Backdrop);
 
                     // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
                     if (pendingBatch is not null)
@@ -841,6 +853,8 @@ public sealed class SurfaceFrameComposer
                     string reason = string.Empty;
                     var rendered = false;
                     var renderedKind = backend.Kind;
+                    // 复用命中（R1）：try 内由 SettleCardFace 给出，出 try 后用于「克隆面归帧库释放」。
+                    var faceReused = false;
 
                     // 帧内不切后端（B3 / D-05 / E-07）：本帧后端在帧入口定稿，逐卡一律请求同一后端。
                     // 引擎未就绪 ⇒ 由 SettleCardFace 走既有「显式降级 + 原因码」出口；不再按连续未就绪数
@@ -877,7 +891,8 @@ public sealed class SurfaceFrameComposer
                             engineAsked: renderedKind == SurfaceBackendKind.Engine,
                             notReadyStreak: engineNotReadyStreak,
                             degradations, cardFacts.Glass.Spec, card.Key,
-                            ref cardFaceFallbacks, ref cardsCpuMs, composeClock, gather.Composition);
+                            ref cardFaceFallbacks, ref cardsCpuMs, composeClock, gather.Composition,
+                            reuseKey: faceKey);
                         face = settled.Face;
                         rendered = settled.Rendered;
                         renderedKind = settled.Kind;
@@ -885,6 +900,7 @@ public sealed class SurfaceFrameComposer
                         // 帧内后端一致性（B3 判据载体）：后端被换掉 ⇒ 记账；引擎未给面 ⇒ 降级计数。
                         if (settled.Kind != assembly.Backend) assembly.NoteBackendSwitch();
                         if (!settled.Rendered) assembly.NoteFallback();
+                        faceReused = settled.Reused;
                     }
                     finally
                     {
@@ -897,6 +913,10 @@ public sealed class SurfaceFrameComposer
                     var cardFace = BuildCardFace(
                         card, entry, cardLight, material, face, renderedKind, input.Viewport, pointerTouched,
                         usedBackdrop, layered, cardFacts.Glass.Spec, out var cardInputs);
+                    // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（内部再克隆一份）。
+                    if (faceReused) cardFace = cardFace with { Owned = true };
+                    else if (renderedKind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
+                        _cardFaces.Store(storeKey, face);
                     buildFaceMs += composeClock.Elapsed.TotalMilliseconds - faceStarted;
                     faces[card.Key] = cardFace;
                     pixelInputs.Add(cardInputs);
@@ -1567,6 +1587,27 @@ public sealed class SurfaceFrameComposer
         return hit?.ToString() ?? "-";
     }
 
+    /// <summary>
+    /// 卡面缓存键（R1 四元组）：卡键 + 期望面尺寸 + 光签名 + 合成模式令牌。
+    /// <para>光签名必须与面指纹同一枚令牌：指针命中的卡用动态令牌（<c>CacheToken</c>），
+    /// 否则动态光下的卡会被静态令牌误命中，粘上一张旧光斑的面。</para>
+    /// <para>任一项取不到 ⇒ null（本拍不复用），禁补齐默认值。</para>
+    /// </summary>
+    private static SurfaceCardFaceCache.Key? CardFaceKeyOf(
+        string cardKey, SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceLightState? cardLight,
+        bool pointerTouched, SurfaceViewport viewport, SurfaceCompositionCapability composition,
+        SurfaceTextureFrame? backdrop)
+    {
+        var lightToken = pointerTouched ? cardLight?.CacheToken : cardLight?.StaticCacheToken;
+        if (string.IsNullOrWhiteSpace(lightToken)) return null;
+        var geometry = SurfaceFaceGeometry.ForCard(card.BoundsDip, viewport, material);
+        // 合成模式 + 背景代次：非分层帧的面仍采样窗口背景，背景换了一版旧面就没有意义。
+        var compositionToken = composition.Mode.ToString()
+                               + "/bd" + (backdrop?.Version ?? -1L).ToString(CultureInfo.InvariantCulture);
+        return SurfaceCardFaceCache.KeyOf(
+            cardKey, geometry.FacePx.Width, geometry.FacePx.Height, lightToken, compositionToken);
+    }
+
     /// <summary>面矩形（DIP）：卡矩形外扩材质 pad（与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算）。</summary>
     private static RectangleF FaceBoundsDipOf(
         SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceViewport viewport)
@@ -1652,21 +1693,31 @@ public sealed class SurfaceFrameComposer
                     : SurfaceFramePairing.NotReadyReason;
                 var rendered = face is not null;
                 var renderedKind = backend.Kind;
+                // R1：批量通道只在「无分层累加器」时启用 ⇒ 面不含前序卡裁片，可复用。
+                var faceKey = CardFaceKeyOf(
+                    item.Card.Key, item.Card, item.Material, item.CardLight, item.PointerTouched,
+                    viewport, composition, item.Request.Backdrop);
                 // 归因骨架单源（与单卡共用）：瞬态计数、CPU 回退、光学缺项、空面记账都在 SettleCardFace 里。
                 var settled = SettleCardFace(
                     item.Request, face, rendered, reason, renderedKind, windowBackdrop,
                     engineAsked: engineAsked, notReadyStreak: _batchEngineNotReadyStreak,
                     degradations, item.Request.Facts?.Glass.Spec ?? glass, item.Card.Key,
-                    ref cardFaceFallbacks, ref cardsCpuMs, composeClock, composition);
+                    ref cardFaceFallbacks, ref cardsCpuMs, composeClock, composition,
+                    reuseKey: faceKey);
                 face = settled.Face;
                 rendered = settled.Rendered;
                 renderedKind = settled.Kind;
                 var usedBackdrop = settled.UsedBackdrop;
 
-                faces[item.Card.Key] = BuildCardFace(
+                var batchFace = BuildCardFace(
                     item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind, viewport,
                     item.PointerTouched, usedBackdrop, false,
                     item.Request.Facts?.Glass.Spec ?? glass, out var cardInputs);
+                // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存。
+                if (settled.Reused) batchFace = batchFace with { Owned = true };
+                else if (settled.Kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
+                    _cardFaces.Store(storeKey, face);
+                faces[item.Card.Key] = batchFace;
                 pixelInputs.Add(cardInputs);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1713,7 +1764,7 @@ public sealed class SurfaceFrameComposer
     /// <param name="Kind">最终出像素的后端。</param>
     /// <param name="UsedBackdrop">最终实际参与绘制的背景（回退可能换成窗口级）。</param>
     private readonly record struct CardSettlement(
-        Bitmap? Face, bool Rendered, SurfaceBackendKind Kind, SurfaceTextureFrame? UsedBackdrop);
+        Bitmap? Face, bool Rendered, SurfaceBackendKind Kind, SurfaceTextureFrame? UsedBackdrop, bool Reused);
 
     /// <summary>
     /// 单卡与批量共用的**唯一归因骨架**：瞬态计数 → CPU 回退（回退账 + 回退耗时）→ 光学缺项 → 空面记账。
@@ -1742,7 +1793,7 @@ public sealed class SurfaceFrameComposer
         SurfaceBackendKind kind, SurfaceTextureFrame? windowBackdrop, bool engineAsked, int notReadyStreak,
         List<SurfaceDegradation> degradations, SurfaceGlassSpec? glassSpec, string cardKey,
         ref int cardFaceFallbacks, ref double cardsCpuMs, Stopwatch composeClock,
-        SurfaceCompositionCapability composition)
+        SurfaceCompositionCapability composition, SurfaceCardFaceCache.Key? reuseKey)
     {
         // 「请求过引擎」是瞬态尝试计数的前提：短路卡没问过引擎，它的原因码不是引擎返回值。
         // 按段解析（不是整串等值）：桥的复合码是 `分类码|明细`，warming 在明细段里。
@@ -1756,6 +1807,14 @@ public sealed class SurfaceFrameComposer
             && kind != SurfaceBackendKind.Cpu
             && !SurfaceFrameReasonLine.IsCanceled(reason))
         {
+            // R1：优先复用同键好帧（同卡键 / 同尺寸 / 同光签名 / 同合成模式 ⇒ 像素等价）。
+            // 命中即不切 CPU、不计回退：帧级 BackendSwitches / Fallbacks 因此保持 0。
+            if (reuseKey is { } key && _cardFaces.TryRent(key, out var cachedFace) && cachedFace is not null)
+            {
+                SurfaceFramePlanShadow.Record(request, composition, true, kind, "card-face-reuse");
+                return new CardSettlement(cachedFace, true, kind, usedBackdrop, true);
+            }
+
             var cpu = _backends[SurfaceBackendKind.Cpu];
             // CPU 与引擎同一背景口径（按 Origin 取卡矩形）：载荷是位图就能直接采样，裁片也不例外；
             // 分层裁片默认是只读视图（非位图）⇒ 退回窗口级背景。单卡/批量共用同一构造（唯一实现）。
@@ -1777,7 +1836,8 @@ public sealed class SurfaceFrameComposer
                 degradations.Add(engineAsked
                     ? SurfaceDegradation.Create(
                         SurfaceReason.CardFaceFallback, SurfaceDegradationStage.Engine,
-                        SurfaceDegradationScope.Card, subject: cardKey, detail: reason)
+                        SurfaceDegradationScope.Card, subject: cardKey,
+                        detail: reuseKey is null ? reason : reason + "|card-face-reuse-miss")
                     : SurfaceDegradation.Create(
                         SurfaceReason.CardFaceShortCircuit, SurfaceDegradationStage.Engine,
                         SurfaceDegradationScope.Card, subject: cardKey,
@@ -1805,7 +1865,7 @@ public sealed class SurfaceFrameComposer
         // F0/F2 影子：逐卡冻结现状结论 + 真实帧计划（成功/失败同记；关闭开关时零行为变化）。
         SurfaceFramePlanShadow.Record(request, composition, rendered, kind, reason);
 
-        return new CardSettlement(face, rendered, kind, usedBackdrop);
+        return new CardSettlement(face, rendered, kind, usedBackdrop, false);
     }
 
     /// <summary>

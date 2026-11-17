@@ -26,4 +26,6 @@
     # 体量阈值（行）。
     EntryMaxLines  = @{ Value = 400; Origin = 'Derived'; DueWhen = '' }
     ModuleMaxLines = @{ Value = 1200; Origin = 'Derived'; DueWhen = '' }
+    # B4：计划执行体薄壳上限（Invoke-BuildPlan.ps1 只留参数+分派；编排落 PlanRun.psm1）。
+    PlanEntryMaxLines = @{ Value = 120; Origin = 'Derived'; DueWhen = '' }
 }

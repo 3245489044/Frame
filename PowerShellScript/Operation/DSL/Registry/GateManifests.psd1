@@ -2144,14 +2144,14 @@
         Note   = 'VM-R5 换代链结构守卫：构建到新目录（代目录布局单源）→ 换 ALC（重装配桥 + 按代端口注册）→ 重装配（F 段重挂 + 装配契约）→ 触发（源码监视 + 命令触发）之结构锚点 C1–C7 在位'
     }
 
-    # ===== 生效面断言（B′ · AI 行为护栏）=====
-    EffectiveFace = @{
-        Domain = 'Agent'
-        Family = 'Runtime'
+    # ===== 世代面断言（B5 · 通用门：装载面 == 产物 == 宿主自述）=====
+    GenerationFace = @{
+        Domain = 'Meta'
+        Family = 'Build'
         Form   = 'Drift'
         Args   = @{ Check = $true }
         Expect = 0
-        Note   = '生效面断言（EffectiveFace）：运行时装载面指纹 == 构建产物指纹（Agent.Launcher.dll + 共享核心件；dev=就地 / locked=current→gen-<n>）· [E3] 正/负对照；基线 = Baselines\Agent\EffectiveFace.psd1；机械复算 = Frame\Invoke\Invoke-BuildEffective.ps1 -Assert'
+        Note   = '世代面断言（GenerationFace）：装载面指纹 == 构建产物指纹 ∧ 宿主自述（attestation-v1）对账；就地态记 NotApplicable 不计绿；基线 = Baselines\Build\GenerationFace.psd1；机械复算 = Frame\PowerShellScript\Operation\DSL\Meta\Check-GenerationFace.ps1 -Check'
     }
 
     # ===== USharp 纯化门禁（N4：V1–V6-form）=====

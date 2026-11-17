@@ -14,7 +14,7 @@
             'AgentProcessSurface' = @{ Value = 4779; Origin = 'Derived'; DueWhen = '' }
             'AgentStorageIsolation' = @{ Value = 571; Origin = 'Derived'; DueWhen = '' }
             'BatchScope' = @{ Value = 1391; Origin = 'Derived'; DueWhen = '' }
-            'EffectiveFace' = @{ Value = 679; Origin = 'Derived'; DueWhen = '' }
+            'GenerationFace' = @{ Value = 679; Origin = 'Derived'; DueWhen = '' }
             'FsSinkEntry' = @{ Value = 3729; Origin = 'Derived'; DueWhen = '' }
             'GateBaselines' = @{ Value = 3625; Origin = 'Derived'; DueWhen = '' }
             'GateFileIndex' = @{ Value = 1191; Origin = 'Derived'; DueWhen = '' }

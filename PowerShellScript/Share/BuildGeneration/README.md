@@ -27,8 +27,19 @@ digest(记录侧) == digest(当前侧)
 
 | 文件 | 职责 |
 |---|---|
-| `BuildGeneration.psd1` / `.psm1` | 唯一导出面（19 个函数） |
+| `BuildGeneration.psd1` / `.psm1` | 判据导出面（摘要 / 世代身份 / 记录 / 四态裁决） |
+| `Generation\{Identity,Records,Judge}.psm1` | 摘要与身份 / 记录 schema / 三角色四态裁决 |
+| `Graph\{GraphModel,ScopeAlgebra}.psm1` | 图声明解析 / ChangeScope 代数（CompileSet·VerifySet·Gap） |
+| `Plan\PlanModel.psm1` | 状态迁移表 / 账本路径 / 基线提交 / 判据不可得结构体 |
+| `Plan\PlanExecutor.psm1` | 作用域裁决编排 / 阶段图（纯函数）/ 不动点 K_MAX |
+| `Plan\PlanLedger.psm1` | 预算账 gates.json 与两阶段账（intent/receipt）唯一写入口 |
+| `Exec\MsBuildRunner.psm1` | 阶段工程生成 / 恢复面指纹 / 单阶段 msbuild 调用（阶段数=调用数） |
+| `Exec\SingleFlight.psm1` | 占用分类与「忙」出口码单源 / 两阶段账编排 |
+| `Transaction\Staging.psm1` | 暂存代 → live 面的原子切换 |
 | `Tests\Invoke-BuildGenerationSelfTest.ps1` | 自证：内核四态自测 + 导出面完备 + 摘要稳定性（touch 不换代） |
+
+> 编排件（业务侧）：`Projects\BuildFramework\Plan\PlanRun.psm1`（唯一 validate/freeze/run/close/status 编排）；
+> `Invoke-BuildPlan.ps1` 只剩参数 + 分派（≤120 行，判据 = `Check-BuildFrameworkModules` C7 的 `PlanEntryMaxLines`）。
 
 ## 4. 不变量
 

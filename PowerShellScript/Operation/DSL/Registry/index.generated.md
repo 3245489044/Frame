@@ -1,11 +1,11 @@
-﻿# 门禁索引（生成产物，禁手改）
+# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（146 件）
+## Agent（145 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -47,7 +47,6 @@
 | `DetailReadWriteSamePort` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-DetailReadWriteSamePort.ps1` |
 | `DomainResolveSingleEntry` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-DomainResolveSingleEntry.ps1` |
 | `EchoConstants` | fast | 0 | Observability | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-EchoConstants.ps1` |
-| `EffectiveFace` | full | 0 | Runtime | Drift | `Frame\PowerShellScript\Operation\DSL\Agent\Runtime\Check-EffectiveFace.ps1` |
 | `EffectiveModeSingleSource` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-EffectiveModeSingleSource.ps1` |
 | `EntrySingleSource` | full | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-EntrySingleSource.ps1` |
 | `ExecutionLaneGate` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-ExecutionLaneGate.ps1` |
@@ -282,7 +281,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（43 件）
+## Meta（44 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -304,6 +303,7 @@
 | `GateRegistry` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateRegistry.ps1` |
 | `GateTaxonomy` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateTaxonomy.ps1` |
 | `GeneratedArtifactsDrift` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-GeneratedArtifactsDrift.ps1` |
+| `GenerationFace` | full | 0 | Build | Drift | `Frame\PowerShellScript\Operation\DSL\Meta\Check-GenerationFace.ps1` |
 | `LaunchContract` | fast | 0 | Launch | SingleSource | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchContract.ps1` |
 | `LaunchEntrypoint` | fast | 0 | Launch | SingleSource | `Environment\CentralTest\Tools\Gate\Meta\Check-LaunchEntrypoint.ps1` |
 | `LaunchExitCodes` | fast | 0 | Launch | Consistency | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchExitCodes.ps1` |

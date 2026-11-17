@@ -1,0 +1,224 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    世代面断言（GenerationFace）—— 通用门：装载面 == 构建产物 == 宿主自述。
+
+.DESCRIPTION
+    B5「通用门提取」：把「跑的面 == 刚构建的面」从领域门（EffectiveFace）中提出，改为**图声明驱动**：
+    装载面根 / 自述文件位 / 产物根全部来自 `Projects\BuildFramework\Graph\build-graph.psd1`，
+    本件不含任何产品/仓/领域路径字面（领域不变量另见 Agent 侧声明目录门）。
+
+    判据（结构事实 · 内容指纹 SHA256；非 mtime / 非执行者叙述）：
+      [G1] 判据可判：图声明可解析 ∧ 装载面已登记 ∧ 代表件数 ≥ 基线下限。
+      [G2] 装载面代表件在位。
+      [G3] 装载面代表件指纹 == 构建产物指纹；**装载面根 == 产物根（就地态）⇒ NotApplicable，不计绿**。
+      [G4] 正/负对照（防判据空转）：同内容必命中、异内容必不命中。
+      [G7] 宿主自述：attestation.loaded 每项 == 产物指纹 ∧ buildId == 回执 buildId；
+           文件缺失 ⇒ Unavailable（红，不是 ⊥ 静默）。基线 AttestationRequired=false 时显式报告 pending。
+      [G9] 越界项（自述含而产物无）逐条列出，不计违规（可见化）。
+
+    模式：默认报告；-Check 违规 ⇒ 退出码 1。只读仓库；零侧写。
+    基线 = Baselines\Build\GenerationFace.psd1。
+#>
+[CmdletBinding()]
+param(
+    [string]$Root = '',
+    [string]$Configuration = 'Debug',
+    [string]$Face = '',
+    [switch]$Check
+)
+
+$ErrorActionPreference = 'Stop'
+
+$repo = $Root
+if ([string]::IsNullOrWhiteSpace($repo)) {
+    $probe = $PSScriptRoot
+    while ($probe -and -not ((Test-Path -LiteralPath (Join-Path $probe 'Frame')) -and (Test-Path -LiteralPath (Join-Path $probe 'Projects')))) {
+        $probe = Split-Path -Parent $probe
+    }
+    if (-not $probe) { throw '仓库根定位失败（未命中同时含 Frame\ 与 Projects\ 的目录）' }
+    $repo = $probe
+}
+$repo = ([IO.Path]::GetFullPath($repo)).TrimEnd('\')
+
+Import-Module (Join-Path $repo 'Frame\PowerShellScript\Baselines\GateBaseline.psm1') -Force
+$baseline = Import-GateBaseline -Name GenerationFace
+
+$violations = [System.Collections.Generic.List[string]]::new()
+$report = [System.Collections.Generic.List[object]]::new()
+
+function Get-FaceFingerprint([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    catch { return $null }
+}
+
+# 对齐判据本体：抽为函数供正/负对照复用（防判据分裂）。
+function Test-FaceAligned([string]$A, [string]$B) {
+    return [bool]($A -and $B -and ($A -eq $B))
+}
+
+$faceId = if (-not [string]::IsNullOrWhiteSpace($Face)) { $Face } else { [string]$baseline.FaceId.Value }
+$minReps = [int]$baseline.MinReps.Value
+$attestationRequired = [bool]$baseline.AttestationRequired.Value
+
+$graphPath = Join-Path $repo 'Projects\BuildFramework\Graph\build-graph.psd1'
+$graph = $null
+if (-not (Test-Path -LiteralPath $graphPath -PathType Leaf)) {
+    $violations.Add('G1 判据不可得：缺 build-graph.psd1（图声明是装载面/产物根的唯一来源）')
+}
+else {
+    try { $graph = Import-PowerShellDataFile -LiteralPath $graphPath }
+    catch { $violations.Add(('G1 图声明不可解析：{0}' -f $_.Exception.Message)) }
+}
+
+$faceRoot = ''
+$artifactRoot = ''
+$producerRoot = ''
+$attestationRelative = ''
+if ($null -ne $graph) {
+    if ($null -eq $graph.faces -or -not $graph.faces.ContainsKey($faceId)) {
+        $violations.Add(("G1 装载面 '{0}' 未在图声明 faces 中登记（判据无标的）" -f $faceId))
+    }
+    else {
+        $faceRoot = ([string]$graph.faces[$faceId].faceRoot).Replace('$(Configuration)', $Configuration)
+        $attestationRelative = [string]$graph.faces[$faceId].attestation
+    }
+    if ($null -ne $graph.provenance -and $null -ne $graph.provenance.consumers -and $graph.provenance.consumers.ContainsKey($faceId)) {
+        $artifactRoot = ([string]$graph.provenance.consumers[$faceId].productRoot).Replace('$(Configuration)', $Configuration)
+    }
+    if ([string]::IsNullOrWhiteSpace($artifactRoot)) {
+        $violations.Add(("G1 消费域 '{0}' 未声明产物根（无法判定同源）" -f $faceId))
+    }
+    if (-not [string]::IsNullOrWhiteSpace($faceRoot)) { $faceRoot = [IO.Path]::GetFullPath((Join-Path $repo $faceRoot)) }
+    if (-not [string]::IsNullOrWhiteSpace($artifactRoot)) { $artifactRoot = [IO.Path]::GetFullPath((Join-Path $repo $artifactRoot)) }
+    # 上游（权威）产物根：共享核心件不在本插件产物根内，按消费域声明的 upstream → producers.outputRoot 解析。
+    if ($null -ne $graph.provenance -and $null -ne $graph.provenance.consumers -and $graph.provenance.consumers.ContainsKey($faceId)) {
+        $upstreamId = [string]$graph.provenance.consumers[$faceId].upstream
+        if ($null -ne $graph.provenance.producers -and $graph.provenance.producers.ContainsKey($upstreamId)) {
+            $producerRoot = ([string]$graph.provenance.producers[$upstreamId].outputRoot).Replace('$(Configuration)', $Configuration)
+            if (-not [string]::IsNullOrWhiteSpace($producerRoot)) { $producerRoot = [IO.Path]::GetFullPath((Join-Path $repo $producerRoot)) }
+        }
+    }
+}
+
+# G1 代表件集合（基线名单 ∪ 产物清单 glob）
+$representatives = [System.Collections.Generic.List[string]]::new()
+foreach ($m in @($baseline.Members.Value)) { if (-not [string]::IsNullOrWhiteSpace([string]$m)) { $representatives.Add([string]$m) } }
+if (-not [string]::IsNullOrWhiteSpace($artifactRoot) -and (Test-Path -LiteralPath $artifactRoot -PathType Container)) {
+    foreach ($g in @($baseline.MemberGlobs.Value)) {
+        foreach ($hit in @(Get-ChildItem -LiteralPath $artifactRoot -Filter $g -File -ErrorAction SilentlyContinue)) {
+            if (-not $representatives.Contains($hit.Name)) { $representatives.Add($hit.Name) }
+        }
+    }
+}
+if ($representatives.Count -lt $minReps) {
+    $violations.Add(('G1 代表件数 {0} < 基线下限 {1}（判据无标的 ⇒ 假绿）' -f $representatives.Count, $minReps))
+}
+
+
+# G2 在位 ∧ G3 同源（就地态 ⇒ NotApplicable）
+$sameRoot = (-not [string]::IsNullOrWhiteSpace($faceRoot) -and -not [string]::IsNullOrWhiteSpace($artifactRoot) -and
+    [string]::Equals($faceRoot, $artifactRoot, [StringComparison]::OrdinalIgnoreCase))
+foreach ($name in @($representatives)) {
+    # 代表件按「装载面根 → 上游产物根 → 本域产物根」定位（共享核心件不在插件产物根内）。
+    $facePath = ''
+    foreach ($r in @($faceRoot, $producerRoot, $artifactRoot)) {
+        if ([string]::IsNullOrWhiteSpace($r)) { continue }
+        $candidate = Join-Path $r $name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $facePath = $candidate; break }
+    }
+    $artifactPath = ''
+    foreach ($r in @($artifactRoot, $producerRoot)) {
+        if ([string]::IsNullOrWhiteSpace($r)) { continue }
+        $candidate = Join-Path $r $name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $artifactPath = $candidate; break }
+    }
+    $sameFile = ($facePath -and $artifactPath -and [string]::Equals($facePath, $artifactPath, [StringComparison]::OrdinalIgnoreCase))
+    $faceFp = Get-FaceFingerprint $facePath
+    $artifactFp = Get-FaceFingerprint $artifactPath
+    if (-not $faceFp) { $violations.Add(("G2 装载面缺代表件：{0}" -f $name)); $report.Add([pscustomobject]@{ Name = $name; Ok = $false; State = 'Missing' }); continue }
+    if (-not $artifactFp) { $violations.Add(("G2 产物面缺代表件：{0}（未构建或产物根不符）" -f $name)); $report.Add([pscustomobject]@{ Name = $name; Ok = $false; State = 'NoArtifact' }); continue }
+    if ($sameRoot -or $sameFile) {
+        # 就地态：装载面与产物是同一批文件 ⇒ 同源判据无区分力，记 NotApplicable（不计绿）。
+        $report.Add([pscustomobject]@{ Name = $name; Ok = $null; State = 'NotApplicable' })
+        continue
+    }
+    $aligned = Test-FaceAligned $faceFp $artifactFp
+    if (-not $aligned) { $violations.Add(("G3 跨代：{0} 装载面 {1} ≠ 产物 {2}" -f $name, $faceFp.Substring(0, 12), $artifactFp.Substring(0, 12))) }
+    $report.Add([pscustomobject]@{ Name = $name; Ok = $aligned; State = $(if ($aligned) { 'Aligned' } else { 'CrossGeneration' }) })
+}
+
+# G4 正/负对照（同一判据函数；防空转）
+$g4ok = (Test-FaceAligned 'abc' 'abc') -and (-not (Test-FaceAligned 'abc' 'abd'))
+if (-not $g4ok) { $violations.Add('G4 对齐判据空转（同内容未命中或异内容命中）') }
+
+# G7 宿主自述 ∧ G9 越界可见化
+$attestationState = 'pending'
+if (-not [string]::IsNullOrWhiteSpace($attestationRelative)) {
+    $attestationPath = Join-Path $repo $attestationRelative
+    $doc = $null
+    if (Test-Path -LiteralPath $attestationPath -PathType Leaf) {
+        try { $doc = Get-Content -LiteralPath $attestationPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $doc = $null }
+        if ($null -eq $doc -or [string]$doc.schema -ne 'attestation-v1') {
+            $attestationState = 'unparsable'
+            if ($attestationRequired) { $violations.Add(('G7 attestation 不可解析（Unavailable）：{0}' -f $attestationRelative)) }
+        }
+        else { $attestationState = 'ok' }
+    }
+    elseif ($attestationRequired) {
+        $attestationState = 'missing'
+        $violations.Add(('G7 attestation 缺失（Unavailable，不是 ⊥）：{0}' -f $attestationRelative))
+    }
+
+    if ($attestationState -eq 'ok') {
+        $loaded = $doc.loaded
+        $loadedNames = @()
+        if ($null -ne $loaded) { $loadedNames = @($loaded.PSObject.Properties | ForEach-Object { [string]$_.Name }) }
+        if ($loadedNames.Count -eq 0) { $violations.Add('G7 attestation.loaded 为空（自述无标的）') }
+        foreach ($n in $loadedNames) {
+            $declared = [string]$loaded.$n
+            $actual = Get-FaceFingerprint (Join-Path $artifactRoot $n)
+            if (-not $actual) { $report.Add([pscustomobject]@{ Name = $n; Ok = $null; State = 'OutOfScope' }); continue }
+            if (-not (Test-FaceAligned $declared $actual)) {
+                $short = [string]$declared
+                if ($short.Length -gt 12) { $short = $short.Substring(0, 12) }
+                $violations.Add(("G7 自述与产物不符：{0} loaded={1} artifacts={2}" -f $n, $short, $actual.Substring(0, 12)))
+            }
+        }
+        $receiptPath = Join-Path $repo ([string]$baseline.ReceiptRelative.Value)
+        if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+            $violations.Add('G7 构建回执缺失（buildId 无可对账面）')
+        }
+        else {
+            $receipt = $null
+            try { $receipt = Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $receipt = $null }
+            if ($null -eq $receipt -or [string]::IsNullOrWhiteSpace([string]$receipt.buildId)) {
+                $violations.Add('G7 构建回执不可解析或缺 buildId')
+            }
+            elseif ([string]$doc.buildId -ne [string]$receipt.buildId) {
+                $violations.Add(('G7 buildId 不符：attestation={0} receipt={1}' -f $doc.buildId, $receipt.buildId))
+            }
+        }
+    }
+}
+else {
+    $violations.Add(('G1 装载面 {0} 未声明 attestation 位（自述无从对账）' -f $faceId))
+}
+
+foreach ($r in $report) {
+    $mark = if ($null -eq $r.Ok) { 'UND' } elseif ($r.Ok) { 'OK ' } else { 'BAD' }
+    Write-Host ("  [{0}] {1} ({2})" -f $mark, $r.Name, $r.State)
+}
+Write-Host ("  装载面: {0} | 产物面: {1} | 就地态={2}" -f $faceRoot, $artifactRoot, $sameRoot)
+Write-Host ("  attestation: {0} | 代表件: {1} | 违规命中: {2}" -f $attestationState, $report.Count, $violations.Count)
+if ($violations.Count -gt 0) {
+    Write-Host '--- 违规清单 ---'
+    $violations | ForEach-Object { Write-Host ("  [违规] {0}" -f $_) }
+}
+
+if ($Check -and $violations.Count -gt 0) {
+    Write-Host '校验失败：世代面不成立（装载/产物/自述三代不一致）—— 任务未完成（禁报「已修复」）。'
+    exit 1
+}
+exit 0

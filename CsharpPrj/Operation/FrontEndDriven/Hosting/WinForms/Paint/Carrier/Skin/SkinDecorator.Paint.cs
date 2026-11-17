@@ -376,6 +376,13 @@ public static partial class SkinDecorator
         var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
         SurfaceHostFacts.DeclareBackdrop(
             SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);
+        // 键对齐：装配期把能力/预算/上限同时写到 (winforms, DefaultView)；背景也必须出现在同一键，
+        // 否则显式按键读取的消费方会看到「source-pending」，把可达档钳成空。
+        if (!string.Equals(WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultCarrier, StringComparison.Ordinal))
+        {
+            SurfaceHostFacts.DeclareBackdrop(
+                WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView, backdrop);
+        }
 
         return SurfaceCaptureAttempt.Of(new SurfaceFrameInput(
             SurfaceAmbient.IdOf(form),

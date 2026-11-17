@@ -1,15 +1,10 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    阶段执行载体（MsBuild Runner）—— 阶段工程生成 / 恢复面指纹 / 恢复必要性判定 / 指纹登记。
-
+    阶段执行载体（MsBuild Runner）。
 .DESCRIPTION
-    本件是 B4「Plan / Exec 拆分」的承载面：原 Projects\BuildFramework\Plan\Invoke-BuildPlan.ps1 内的
-    阶段工程模板、恢复面指纹与恢复判定**迁出**到此处（迁出不复制，原位实现删除）。
-    纪律：
-      · 恢复判据载体 = 内容摘要（阶梯哈希单源 = Generation\Identity.psm1）；禁用文件时间（touch 不唤醒）；
-      · 所有外部状态（仓库根 / 账本目录 / 配置 / 阶段图路径）按参数注入，禁读调用方脚本作用域；
-      · 本件零领域词（守卫 Check-FrameDomainLeak）。
+    B4：阶段工程生成 / 恢复面指纹 / 恢复判定 / 单阶段 msbuild 调用（迁出不复制，原位实现删除）。
+    纪律：恢复判据载体 = 内容摘要（单源 Generation\Identity）；外部状态全参数注入；本件零领域词。
 #>
 
 Import-Module (Join-Path $PSScriptRoot '..\Generation\Identity.psm1') -Force -DisableNameChecking
@@ -28,7 +23,6 @@ function New-BuildPhaseProject {
         [Parameter(Mandatory = $true)][string]$PhaseGraphPath,
         [bool]$Parallel = $false
     )
-
     $graph = [IO.Path]::GetFullPath($PhaseGraphPath)
     $list = (@($Projects) | ForEach-Object { [IO.Path]::GetFullPath([string]$_) }) -join ';'
     $text = @'
@@ -50,7 +44,6 @@ function New-BuildPhaseProject {
     }
     [IO.File]::WriteAllText($Path, $text, [Text.UTF8Encoding]::new($false))
 }
-
 function Get-BuildPhaseRestoreFingerprint {
     <#
     .SYNOPSIS
@@ -60,7 +53,6 @@ function Get-BuildPhaseRestoreFingerprint {
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects
     )
-
     $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($rel in @('Directory.Packages.props', 'Directory.Build.props', 'Directory.Build.targets', 'global.json', 'NuGet.config', 'packages.lock.json')) {
@@ -75,7 +67,6 @@ function Get-BuildPhaseRestoreFingerprint {
     }
     return (Get-ProvenanceSha256Text -Text (($lines -join "`n") + "`n"))
 }
-
 function Test-BuildPhaseRestoreNeeded {
     <#
     .SYNOPSIS
@@ -88,7 +79,6 @@ function Test-BuildPhaseRestoreNeeded {
         [Parameter(Mandatory = $true)][string]$PhaseName,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects
     )
-
     foreach ($p in @($Projects)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $true }
         $assets = Join-Path (Split-Path -Parent $p) 'obj\project.assets.json'
@@ -102,7 +92,6 @@ function Test-BuildPhaseRestoreNeeded {
     if ([string]$recorded.configuration -ne $Configuration) { return $true }
     return ([string]$recorded.fingerprint -ne (Get-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Projects $Projects))
 }
-
 function Write-BuildPhaseRestoreFingerprint {
     <#
     .SYNOPSIS
@@ -115,7 +104,6 @@ function Write-BuildPhaseRestoreFingerprint {
         [Parameter(Mandatory = $true)][string]$PhaseName,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects
     )
-
     $sidecar = Join-Path $LedgerDir ("restore.{0}.json" -f $PhaseName)
     [ordered]@{
         schema        = 'phase-restore-v1'
@@ -125,6 +113,68 @@ function Write-BuildPhaseRestoreFingerprint {
         at            = (Get-Date).ToString('o')
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $sidecar -Encoding UTF8
 }
+function Invoke-BuildMsBuildPhase {
+    <#
+    .SYNOPSIS
+        单阶段 msbuild 调用封装：一次 phase ⇒ 恰一次 msbuild（调用次数即阶段数）。
+    .DESCRIPTION
+        原壳内联的「恢复判定 → 组装参数 → & $buildScript → 登记恢复指纹」段落迁出于此。
+    .OUTPUTS
+        { Name; ExitCode; RestoreNeeded; ElapsedMs; Projects; Invocations }
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$BuildScript,
+        [Parameter(Mandatory = $true)][string]$PhaseProject,
+        [Parameter(Mandatory = $true)][string]$PhaseName,
+        [Parameter(Mandatory = $true)][string]$Configuration,
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$LedgerDir,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects = @(),
+        [bool]$Parallel = $true,
+        [switch]$SingleThreaded,
+        [switch]$NoProjectReferences,
+        [hashtable]$OutputProperty = @{},
+        [string]$LogPath = ''
+    )
+    $phaseProjectPaths = @($Projects | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+    $restoreNeeded = Test-BuildPhaseRestoreNeeded -RepoRoot $RepoRoot -Configuration $Configuration `
+        -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths
+
+    $buildArgs = @{ PhaseProject = $PhaseProject; Configuration = $Configuration; SkipCsharpBakeFresh = $true; Wait = $true }
+    # 输入清单落点（BLOCAL-B1）：经全局属性下发到阶段图内全部工程（含 ProjectReference 传递编译者）。
+    $buildArgs['ExtraArgs'] = @("/p:PlanLedgerDir=$([IO.Path]::GetFullPath($LedgerDir))")
+    if (-not $restoreNeeded) { $buildArgs['PhaseSkipRestore'] = $true }
+    if ($SingleThreaded) { $buildArgs['SingleThreaded'] = $true }
+    if ($NoProjectReferences) { $buildArgs['NoProjectReferences'] = $true }
+    if ($OutputProperty.Count -gt 0) { $buildArgs['OutputProperty'] = $OutputProperty }
+
+    if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+        Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value (
+            "[BuildPlan] phase={0} targets={1} phaseProject={2} parallel={3} restore={4}" -f
+            $PhaseName, $phaseProjectPaths.Count, $PhaseProject, $Parallel,
+            $(if ($restoreNeeded) { 'run' } else { 'skip-assets-fresh' }))
+    }
+
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    & $BuildScript @buildArgs
+    $rc = if ($null -eq $LASTEXITCODE) { 2 } else { [int]$LASTEXITCODE }
+    $sw.Stop()
+
+    # 恢复面指纹：本阶段成功构建后登记（下次据此判「内容未变 ⇒ 跳过 Restore」）。
+    if ($rc -eq 0) {
+        Write-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Configuration $Configuration `
+            -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths
+    }
+
+    return [pscustomobject]@{
+        Name          = $PhaseName
+        ExitCode      = $rc
+        RestoreNeeded = $restoreNeeded
+        ElapsedMs     = [int]$sw.Elapsed.TotalMilliseconds
+        Projects      = $phaseProjectPaths
+        Invocations   = 1
+    }
+}
 
 Export-ModuleMember -Function New-BuildPhaseProject, Get-BuildPhaseRestoreFingerprint,
-    Test-BuildPhaseRestoreNeeded, Write-BuildPhaseRestoreFingerprint
+    Test-BuildPhaseRestoreNeeded, Write-BuildPhaseRestoreFingerprint, Invoke-BuildMsBuildPhase

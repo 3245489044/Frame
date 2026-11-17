@@ -34,7 +34,7 @@ public static class SurfaceBackdropDemandRules
 {
     /// <summary>需求轴判定（唯一实现）。</summary>
     /// <param name="glass">本卡/本帧玻璃规格（可为 null ⇒ 不放行）。</param>
-    /// <param name="backend">本帧载体（只有引擎载体消费背板像素）。</param>
+    /// <param name="backend">本帧载体（引擎与 CPU 两条整窗合成算路都消费背板像素）。</param>
     public static SurfaceBackdropDemand Of(SurfaceGlassSpec? glass, SurfaceBackendKind backend)
         => TransparencyGate.RequiresBackdrop(
             glass is { EmitsBackdrop: true },

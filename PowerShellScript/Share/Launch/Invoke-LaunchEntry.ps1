@@ -446,8 +446,10 @@ if ($decision -eq 'Build') {
     $sw.Stop()
     Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
 
-    if ($buildRc -eq 3) {
-        Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定），本次未生效。' 'Red'
+    # 忙（busy）= 共享面被占用 / 单飞拒绝：唯一入口码 5（契约 ExitCodes[5]）。
+    # 禁再把「忙」折叠成 buildRc=3 的二次映射（同一条事实两个判定点）或「构建失败（4）」。
+    if ([int]$buildRc -eq 5) {
+        Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定/单飞拒绝），本次未生效。' 'Red'
         Exit-Launch -Code 5
     }
     # B7：生效面不成立（编译成功但 face/attestation 不成立）是独立终止态，

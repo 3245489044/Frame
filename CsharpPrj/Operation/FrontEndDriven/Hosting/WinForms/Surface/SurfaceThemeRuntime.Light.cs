@@ -188,7 +188,7 @@ public static partial class SurfaceThemeRuntime
             if (viewer is null)
             {
                 code = "viewport-viewer-null";
-                detail = "控件未创建/未注册：" + Host.PrimaryViewerName;
+                detail = "控件尚未注册（本帧未解析到；有界重试链稍后重取）：" + Host.PrimaryViewerName;
                 return null;
             }
             if (viewer.IsDisposed)

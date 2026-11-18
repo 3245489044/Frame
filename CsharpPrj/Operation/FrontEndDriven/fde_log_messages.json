@@ -198,8 +198,18 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.refresh.failed": {
-      "template": "[表面] 窗口帧刷新失败（已按可见降级继续） — slot={slot}, error={error}",
+      "template": "[表面] 窗口帧刷新失败（已按可见降级继续） — slot={slot}, stage={stage}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
       "level": "Warning",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.present_model.source": {
+      "template": "[表面] 呈现模型来源（计划缺失/已发布都必须可指认） — reason={reason}, presentModel={presentModel}, planFingerprint={planFingerprint}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SurfaceThemeRuntime_page_decision": {
+      "template": "[表面] 页底决策（同码只落一次，分码计数见快照） — reason={reason}, view={view}, body={body}, composition={composition}",
+      "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
     "surface-frame-view-unavailable": {
@@ -1034,7 +1044,7 @@
       "category": "FrontEndDriven.Host"
     },
     "ControlHost_target_invisible": {
-      "template": "控件寻址跳过：同名控件存在但均不可见，已拒绝写入 — name={name}, scope={scope}, count={count}",
+      "template": "控件寻址跳过：同名控件存在但均不可见，已拒绝写入 — name={name}, scope={scope}, count={count}, intent={intent}",
       "level": "Warning",
       "category": "FrontEndDriven.Host"
     },
@@ -1134,7 +1144,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.host_ready": {
-      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}",
+      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}, planFingerprint={planFingerprint}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1204,7 +1214,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.light.pump_started": {
-      "template": "[表面] 光泵启动 — started={started}, intervalMs={intervalMs}",
+      "template": "[表面] 光泵启动 — started={started}, intervalMs={intervalMs}, background={background}, uiThread={uiThread}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1425,7 +1435,7 @@
       "category": "FrontEndDriven.RenderStage"
     },
     "Layout_Pending_Unsettled": {
-      "template": "[布局] 本趟结算零产出但仍有未稳定实体（收敛判据已追平，代价：本帧不追平；真正的轮次耗尽走 LayoutConvergenceCycle_violated）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
+      "template": "[布局] 本趟结算零产出但仍有未稳定实体（本趟未达收敛；本帧不追平；轮次耗尽另由 LayoutConvergenceCycle_violated 承载）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout"
     },
@@ -1665,7 +1675,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinAppearance_ContractVerdict": {
-      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, degradations={degradations}",
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carriers={carriers}, degradations={degradations}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

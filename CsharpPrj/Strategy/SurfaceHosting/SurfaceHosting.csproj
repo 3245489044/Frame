@@ -27,6 +27,9 @@
   <ItemGroup>
     <ProjectReference Include="$(Proj_Refresh)" />
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
+    <!-- 2026-11-18：SurfacePaint 不再传递 Share.Conversation（方向 = Conversation → SurfacePaint）；
+         本工程直接消费 SurfaceFrameContext / SurfaceFoundationSources 等 Gather 类型，须显式登记。 -->
+    <ProjectReference Include="$(Proj_Share_Conversation)" />
     <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 计算路径。 -->
     <ProjectReference Include="$(Proj_UiVocabulary)" />
     <ProjectReference Include="$(Proj_Gather)" />

@@ -6,6 +6,7 @@ using System.Globalization;
 using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
+using Share.SurfacePaint;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface.Gather;
@@ -320,7 +321,7 @@ public static class SurfacePlanBuilder
         var tintArgb = 0;
         if (declaration.Tokens.TryGetValue("glass_tint", out var tint)
             && TryDefault(tint, out var text)
-            && SurfaceColor.TryParseColor(text, out var argb))
+            && SurfaceColorParser.TryParseArgb(text, out var argb))
         {
             tintArgb = argb;
         }
@@ -361,7 +362,7 @@ public static class SurfacePlanBuilder
     private static int? AbsorbColorOf(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> tokens)
         => tokens.TryGetValue(SurfaceGlassOpticalRules.TokenAbsorbColor, out var values)
            && TryDefault(values, out var text)
-           && SurfaceColor.TryParseColor(text, out var argb)
+           && SurfaceColorParser.TryParseArgb(text, out var argb)
             ? (int)SurfaceGlassOpticalRules.ClampOptical(
                 SurfaceGlassOpticalRules.TokenAbsorbColor, argb & 0xFFFFFF)
             : null;
@@ -389,7 +390,7 @@ public static class SurfacePlanBuilder
         ArgumentNullException.ThrowIfNull(tokens);
         var tint = 0;
         if (tokens.TryGetValue("light_tint", out var tintText)
-            && SurfaceColor.TryParseColor(tintText, out var argb))
+            && SurfaceColorParser.TryParseArgb(tintText, out var argb))
         {
             tint = argb;
         }

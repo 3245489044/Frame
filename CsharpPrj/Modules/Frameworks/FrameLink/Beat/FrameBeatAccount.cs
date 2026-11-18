@@ -5,22 +5,22 @@ using System.Collections.Generic;
 using System.Threading;
 using Modules.Hardware.Scheduling;
 
-namespace Share.SurfacePaint.Engine;
+namespace Modules.Frameworks.FrameLink.Beat;
 
 /// <summary>
 /// 一次「本拍合成被中止」的登记值：**一个开销量 + 一个原因**（读侧只投影这两件事，禁各写一套）。
 /// </summary>
-/// <param name="Code">受控原因码（取自状态词表 <c>SurfaceFrameStatusVocabulary</c>，不新造词）。</param>
+/// <param name="Code">受控原因码（由宿主词表给出，本工程不新造词）。</param>
 /// <param name="Detail">结构化明细（<c>键=值;…</c>，禁自由文本）。</param>
 /// <param name="CostMs">这次被中止的合成已经付出的墙钟开销（毫秒；「放弃也要有成本」的唯一量化）。</param>
-public readonly record struct SurfaceBeatAbandon(string Code, string Detail, double CostMs);
+public readonly record struct FrameBeatAbandon(string Code, string Detail, double CostMs);
 
 /// <summary>一拍账的只读快照（读侧一次取全，不在读取过程中重新读账）。</summary>
 /// <param name="SubBeats">本拍结过账的子拍数（逐卡/批量各一拍；&gt;1 说明这是一次合成里的多次引擎往返）。</param>
 /// <param name="FrameIndex">最后一个结账子拍的泵代次（未结账 = -1）。</param>
 /// <param name="WithinBudget">全部子拍是否都在预算内（不是「最后一张卡在预算内」）。</param>
 /// <param name="Rows">九相位聚合行（逐子拍求和；固定相位序）。</param>
-public readonly record struct SurfaceBeatSnapshot(
+public readonly record struct FrameBeatSnapshot(
     int SubBeats,
     long FrameIndex,
     bool WithinBudget,
@@ -38,7 +38,7 @@ public readonly record struct SurfaceBeatSnapshot(
 /// <b>中止</b> = 有一次 <see cref="Abandon"/> 登记（优先于结账：一拍跑到一半被取消，它没有「最后一卡」可代表）；
 /// <b>未观测</b> = 两者都没有——观测缺口本身也是一条事实，不是「什么都没发生」。</para>
 /// </summary>
-public sealed class SurfaceFrameBeatAccount
+public sealed class FrameBeatAccount
 {
     private static readonly int PhaseSlots = Enum.GetValues<FramePhase>().Length;
 
@@ -48,7 +48,7 @@ public sealed class SurfaceFrameBeatAccount
     private FrameReport? _last;
     private int _subBeats;
     private bool _withinBudget = true;
-    private SurfaceBeatAbandon? _abandon;
+    private FrameBeatAbandon? _abandon;
 
     /// <summary>最近一次结账的泵报告（null = 本拍泵没有结账）。**子拍语义**，聚合读 <see cref="Capture"/>。</summary>
     public FrameReport? Report => Volatile.Read(ref _last);
@@ -77,7 +77,7 @@ public sealed class SurfaceFrameBeatAccount
     /// <para>不覆盖已有登记：同一拍被两个出口同时判定（例如取消同时来自车道与外层令牌）时，
     /// 先到的那条就是这次中止的原因，后到的不得改写根因。</para>
     /// </summary>
-    public void Abandon(SurfaceBeatAbandon abandon)
+    public void Abandon(FrameBeatAbandon abandon)
     {
         lock (_gate)
         {
@@ -86,7 +86,7 @@ public sealed class SurfaceFrameBeatAccount
     }
 
     /// <summary>取走中止登记（一次读取即消费：账的生命周期 = 一拍，拍外不得复读同一事实）。</summary>
-    public SurfaceBeatAbandon? ConsumeAbandon()
+    public FrameBeatAbandon? ConsumeAbandon()
     {
         lock (_gate)
         {
@@ -97,7 +97,7 @@ public sealed class SurfaceFrameBeatAccount
     }
 
     /// <summary>只读快照（九相位聚合 + 子拍计数 + 预算结论 + 中止登记）。</summary>
-    public SurfaceBeatSnapshot Capture()
+    public FrameBeatSnapshot Capture()
     {
         lock (_gate)
         {
@@ -111,7 +111,7 @@ public sealed class SurfaceFrameBeatAccount
                         (FramePhase)i, 0, 0d, 0, 0d, string.Empty, FramePhaseStatus.NotRun, null);
             }
 
-            return new SurfaceBeatSnapshot(
+            return new FrameBeatSnapshot(
                 _subBeats,
                 _last?.FrameIndex ?? -1,
                 _withinBudget,
@@ -152,12 +152,12 @@ public sealed class SurfaceFrameBeatAccount
 }
 
 /// <summary>
-/// 当前拍的账槽：每进入一次合成就换一个新的 <see cref="SurfaceFrameBeatAccount"/>，
+/// 当前拍的账槽：每进入一次合成就换一个新的 <see cref="FrameBeatAccount"/>，
 /// 「上一拍的账」因此在结构上不可能被当成「本拍的账」读出。
 /// </summary>
-public static class SurfaceFrameBeatAccounts
+public static class FrameBeatAccounts
 {
-    private static SurfaceFrameBeatAccount _current = new();
+    private static FrameBeatAccount _current = new();
 
     /// <summary>
     /// 开新的一拍（作废上一拍的账；<c>none</c> 因此只表示本拍真的没跑）。
@@ -165,13 +165,13 @@ public static class SurfaceFrameBeatAccounts
     /// 不得经 <see cref="Current"/> 反查——车道被取代时 <see cref="Current"/> 已指向新的一拍，
     /// 反查会把旧拍的放弃写到新拍账上。</para>
     /// </summary>
-    public static SurfaceFrameBeatAccount Begin()
+    public static FrameBeatAccount Begin()
     {
-        var next = new SurfaceFrameBeatAccount();
+        var next = new FrameBeatAccount();
         Volatile.Write(ref _current, next);
         return next;
     }
 
     /// <summary>当前拍账槽（读写都经它，不另行缓存）。</summary>
-    public static SurfaceFrameBeatAccount Current => Volatile.Read(ref _current);
+    public static FrameBeatAccount Current => Volatile.Read(ref _current);
 }

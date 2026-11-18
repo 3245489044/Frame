@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Modules.Frameworks.FrameLink.Beat;
 using Modules.Hardware.Scheduling;
 using Share.SurfacePaint.Engine;
 
@@ -15,12 +16,12 @@ namespace Strategy.SurfaceHosting;
 /// 本类把「未执行」也按同一 schema 结账，出口因此自证。</para>
 /// <para>不新增报告对象：行类型复用 <see cref="PhaseReport"/> / <see cref="FramePhaseStatus"/>，
 /// 也不复制 <see cref="FrameReport"/>（泵跑过时直接投影其 <see cref="FrameReport.Phases"/>）。</para>
-/// <para><b>三处出口同一笔账</b>：泵结账、合成中止都写进按拍交接账（<see cref="SurfaceFrameBeatAccounts"/>），
+/// <para><b>三处出口同一笔账</b>：泵结账、合成中止都写进按拍交接账（<see cref="FrameBeatAccounts"/>），
 /// 本类只做投影：本拍被中止 ⇒ <see cref="SourceAborted"/> + 中止码（含开销量）；
 /// 本拍结过账 ⇒ <see cref="SourcePump"/> + **本拍聚合**（一次合成的多次引擎往返求和，不是最后一张卡）；
 /// 两者都没有 ⇒ 再看 <see cref="Aborts"/> 的入口中止登记（合成根本没进入）⇒ 仍无 ⇒ <see cref="SourceNone"/>。</para>
 /// <para><b>泵报告的所有权 = 这一拍</b>：报告不是本类的状态，而是由调用方按拍传入
-/// （<c>SurfaceEngineFramePump.LastFrameReport</c> 投影自按拍交接账 <c>SurfaceFrameBeatAccounts.Current</c>）。
+/// （<c>SurfaceEngineFramePump.LastFrameReport</c> 投影自按拍交接账 <c>FrameBeatAccounts.Current</c>）。
 /// 合成在车道线程结账、本类在刷新线程读取，因此**不得**改成线程静态字段——那会让读者恒读到 null，
 /// 把「泵跑过」渲染成 <see cref="SourceNone"/>。中止登记按**窗口键**分槽（见 <see cref="Aborts"/>），
 /// 入口出口同线程、同一窗口键读写。</para>
@@ -111,7 +112,7 @@ public static class SurfaceFramePhaseAccount
         // 本拍的账（按拍交接，不是线程静态）：合成在中止出口登记一次，这里从同一笔账投影
         // ——「放弃」因此不再在 timing/health/phases 三处各写一套（此前放弃拍不入账，
         // phases 读成 not-accounted、而紧挨着的 abandoned 行写着真实开销量，自相矛盾）。
-        var beat = SurfaceFrameBeatAccounts.Current;
+        var beat = FrameBeatAccounts.Current;
         var abandoned = beat.ConsumeAbandon();
         var snapshot = beat.Capture();
 

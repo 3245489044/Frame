@@ -7,6 +7,7 @@ using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
+using SurfacePaint.Contracts;
 using UiBackend;
 
 namespace Share.SurfacePaint.Materials;
@@ -206,7 +207,9 @@ public static class SurfaceSlotMaterials
         if (resolution is not { } res) return false;
         foreach (var code in res.Plan.Degradations)
         {
-            if (code.StartsWith("tier-unavailable:", StringComparison.Ordinal)) return true;
+            // 前缀与生产者同源（SurfaceReasonCode），禁在此手拼受控码文本。
+            if (code.StartsWith(SurfaceReasonCode.Of(SurfaceReason.TierUnavailable) + ":", StringComparison.Ordinal))
+                return true;
         }
 
         return false;

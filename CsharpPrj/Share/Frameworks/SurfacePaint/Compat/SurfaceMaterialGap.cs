@@ -5,37 +5,8 @@ using System.Threading;
 
 namespace Share.SurfacePaint.Compat;
 
-/// <summary>
-/// 材质缺口分类的**兼容转发别名**（唯一实现 = <see cref="Materials.SurfaceMaterialGap"/>）。
-/// <para>本类型只许出现转发调用，禁任何判定/拼写/描述逻辑：Compat 一旦自持一份，框架词表与兼容词表就会再次分叉。</para>
-/// <para>收尾（P6）时删除本类型，调用方改 <c>using Share.SurfacePaint.Materials;</c>。</para>
-/// </summary>
-public static class SurfaceMaterialGap
-{
-    /// <summary>转发 <see cref="Materials.SurfaceMaterialGap.Classify"/>。</summary>
-    public static Materials.SurfaceGapKind Classify(
-        bool declaredHit,
-        bool familySlotHit,
-        bool catalogContainerHit,
-        bool catalogHasBackgroundSlot,
-        int catalogCount,
-        bool propertyChannel)
-        => Materials.SurfaceMaterialGap.Classify(
-            declaredHit, familySlotHit, catalogContainerHit, catalogHasBackgroundSlot, catalogCount, propertyChannel);
-
-    /// <summary>转发 <see cref="Materials.SurfaceMaterialGap.Code"/>。</summary>
-    public static string Code(Materials.SurfaceGapKind kind)
-        => Materials.SurfaceMaterialGap.Code(kind);
-
-    /// <summary>转发 <see cref="Materials.SurfaceMaterialGap.IsGap"/>。</summary>
-    public static bool IsGap(Materials.SurfaceGapKind kind)
-        => Materials.SurfaceMaterialGap.IsGap(kind);
-
-    /// <summary>转发 <see cref="Materials.SurfaceMaterialGap.Describe"/>。</summary>
-    public static string Describe(
-        Materials.SurfaceGapKind kind, int declaredCount, string? familySlot, string? catalogKey, int catalogCount)
-        => Materials.SurfaceMaterialGap.Describe(kind, declaredCount, familySlot, catalogKey, catalogCount);
-}
+// 材质缺口分类的唯一实现 = Share.SurfacePaint.Materials.SurfaceMaterialGap；
+// Compat 不再保留转发别名（同程序集内直连 Materials，避免第二个出口/第二套绑定）。
 
 /// <summary>
 /// 「每个控件只记一条」去重器（**唯一实现**）：弱表 + 一次性标记。

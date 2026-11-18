@@ -95,6 +95,9 @@
     <!-- 帧原语内核（Modules\Frameworks\Frame，BCL-only、零 ProjectReference）：帧 id / 三段账 / 合成必要性判据；
          载体只经域适配层读账与判据，禁止各自维护第二套帧计数器。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Frame)" />
+    <!-- 帧链路通用内核（Modules\Frameworks\FrameLink，BCL-only）：按拍账 / 原因行 / token 配对；
+         载体侧帧泵只做领域装配，禁止各自维护第二套拍账或配对判据。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_FrameLink)" />
 
     <!-- 分级通用框架（Modules\Frameworks\Leveling，L2、BCL-only、零 ProjectReference）：
          级别声明（目录/glob → core/semi-core/other）/ 静态越级检测 / 运行期唯一守卫；未定级即报错 -->
@@ -153,6 +156,7 @@
     <Compile Remove="Frameworks\SurfaceCompose\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceFrame\**\*.cs" />
     <Compile Remove="Frameworks\Frame\**\*.cs" />
+    <Compile Remove="Frameworks\FrameLink\**\*.cs" />
 
     <Compile Remove="Frameworks\Leveling\**\*.cs" />
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />

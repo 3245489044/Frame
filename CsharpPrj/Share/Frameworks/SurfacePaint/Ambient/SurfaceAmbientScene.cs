@@ -1127,7 +1127,7 @@ public sealed class SurfaceAmbientTokens
     {
         if (tokens is null) return Empty;
         Color? ParseColor(string key)
-            => tokens.TryGetValue(key, out var value) && SurfaceColor.TryParseColor(value, out var argb)
+            => tokens.TryGetValue(key, out var value) && SurfaceColorParser.TryParseArgb(value, out var argb)
                 ? System.Drawing.Color.FromArgb(argb)
                 : null;
         float Number(string key, float fallback)

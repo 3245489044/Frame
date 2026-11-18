@@ -15,6 +15,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using static Modules.Frameworks.FrameLink.Wire.JsonText;
 
 namespace Share.SurfacePaint.Engine;
 

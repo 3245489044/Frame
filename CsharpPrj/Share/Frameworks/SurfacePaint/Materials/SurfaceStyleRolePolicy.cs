@@ -48,7 +48,7 @@ public static class SurfaceStyleRolePolicy
     public static int? TintFor(string? declaredBackColor, SurfaceStyleRole role)
     {
         if (role != SurfaceStyleRole.AccentTint || declaredBackColor is not { Length: > 0 } text) return null;
-        if (!UiBackend.SurfaceColor.TryParseColor(text, out var argb)) return null;
+        if (!SurfaceColorParser.TryParseArgb(text, out var argb)) return null;
         if (((argb >> 24) & 0xFF) == 0) return null;
         return (argb & 0x00FFFFFF) | (AccentTintAlpha << 24);
     }

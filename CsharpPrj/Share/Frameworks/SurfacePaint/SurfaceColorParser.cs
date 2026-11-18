@@ -34,13 +34,13 @@ public static class SurfaceColorParser
     /// <param name="argb">打包 ARGB（<c>0xAARRGGBB</c>）。</param>
     public static bool TryParseArgb(string? value, out int argb)
     {
-        if (TryParse(value, out var color))
+        if (string.IsNullOrWhiteSpace(value))
         {
-            argb = color.ToArgb();
-            return true;
+            argb = 0;
+            return false;
         }
 
-        argb = 0;
-        return false;
+        // 直接复用底层编解码，避免「ARGB → Color → ToArgb」的往返转换。
+        return SurfaceColor.TryParseColor(value.Trim(), out argb);
     }
 }

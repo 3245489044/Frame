@@ -49,6 +49,7 @@ public sealed class SurfaceCardFaceCache
     private long _reuses;
     private long _misses;
     private long _evictions;
+    private long _cloneFailures;
 
     /// <summary>建缓存。</summary>
     /// <param name="capacity">按**卡数**计的上限（默认 96；超出淘汰最久未用的一张并 Dispose）。</param>
@@ -65,6 +66,9 @@ public sealed class SurfaceCardFaceCache
 
     /// <summary>淘汰次数。</summary>
     public long Evictions => Interlocked.Read(ref _evictions);
+
+    /// <summary>主本克隆失败次数（设备丢失/主本被外部释放；不得与普通未命中混同）。</summary>
+    public long CloneFailures => Interlocked.Read(ref _cloneFailures);
 
     /// <summary>当前缓存条目数。</summary>
     public int Count
@@ -131,6 +135,8 @@ public sealed class SurfaceCardFaceCache
             catch (Exception)
             {
                 // 主本已不可克隆（被外部释放/设备丢失）：按未命中处理，下一次 Store 会覆盖。
+                // 计数与普通 miss 分开，避免「缓存复用率」把设备丢失读成正常未命中。
+                Interlocked.Increment(ref _cloneFailures);
                 return false;
             }
         }

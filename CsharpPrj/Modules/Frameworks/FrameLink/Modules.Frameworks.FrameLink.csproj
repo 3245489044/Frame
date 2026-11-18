@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.FrameLink - 帧链路通用内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>引擎帧链路的通用内核：按拍账（九相位聚合 + 中止登记）、原因行语法（按段判定瞬态/取消）、按 token 的请求↔帧配对。只认帧报告、token 与受控码字符串，不认任何域类型与载体。</ModuleRule_Description>
+    <ModuleRule_Keywords>帧;拍账;相位聚合;原因行;配对;token;通用内核</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 System.Drawing / System.Windows.Forms / Share.* / Strategy.* / Operation.* / Projects.*；只允许引用 Modules.Hardware（帧报告与相位类型）" />
+    <ModuleRule_Rule Include="零域类型：不出现 material/glass/backdrop/surface 等领域词；词表与判定谓词由宿主经参数注入" />
+    <ModuleRule_Rule Include="唯一写者：拍账只由帧泵结账、由合成出口登记中止；本工程不读业务状态" />
+    <ModuleRule_Rule Include="配对判据单实现：请求 token 与帧 token 同期才交付；错位帧按自身 token 改派，绝不把最近一帧塞给当前卡" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.FrameLink</RootNamespace>
+    <AssemblyName>Modules.Frameworks.FrameLink</AssemblyName>
+    <Description>帧链路通用内核 — 按拍账 / 原因行 / token 配对（BCL-only）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 帧报告与九相位行类型（L1、BCL-only）：本工程只做聚合与判定，不复制报告结构。 -->
+    <ProjectReference Include="$(Proj_Hardware)" />
+  </ItemGroup>
+
+</Project>

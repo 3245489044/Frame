@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
-    <ModuleRule_Rule Include="只依赖 SurfacePaint.Contracts/Share.Conversation/Plate.Surface/Plate.Mathematics/Modules 基础内核（Concurrency/Observe/FunctionFieldKernel）与 BCL；禁依赖 Operation/Presentation/Strategy" />
+    <ModuleRule_Rule Include="只依赖 SurfacePaint.Contracts/Plate.Surface/Plate.Mathematics/Modules 基础内核（Concurrency/Observe/FunctionFieldKernel）与 BCL；禁依赖 Share.Conversation（方向恒为 Conversation → SurfacePaint）/Operation/Presentation/Strategy" />
     <ModuleRule_Rule Include="只吃 Graphics/Bitmap/Image/Rectangle(F)/已解析材质/令牌；禁 Control/Form/Timer/消息循环" />
     <ModuleRule_Rule Include="宿主能力（视口/背后快照/运行时光/引擎/日志）一律经 Hosting 端口注入；禁读前端静态单例" />
     <ModuleRule_Rule Include="像素算法逐位稳定：同参数输出必须与迁移前实现完全一致" />
@@ -31,9 +31,9 @@
     <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 兑现等级 / 计算路径。 -->
     <ProjectReference Include="$(Proj_UiVocabulary)" />
     <ProjectReference Include="$(Proj_Mathematics)" />
-    <!-- 注：$(Proj_Share_Conversation) 引用已于 2026-11-18 移除。历史原因：SurfacePaint 物理迁入 Share.Conversation.Rendering.Surface 整块类型，
-         命名空间保留但类型定义已在本工程；SurfacePaint 源码中不存在任何对 Conversation 程序集的真实类型依赖（2 个 internal ConversationJson 自包含）。
-         保留会形成 Share.SurfacePaint ↔ Share.Conversation 循环，计划层闭包校验与 NuGet 单图还原均拒绝。 -->
+    <!-- 2026-11-18 环修复：SurfaceLightState/SurfaceLight/SurfaceLightPointer 已物理迁入本工程
+         （SurfaceCompose\Surface\Visual），命名空间保持 Share.Conversation.Rendering.Surface。
+         本工程对 Share.Conversation 的引用必须恒为 0：Conversation -> SurfacePaint 是唯一方向。 -->
     <!-- U-3 瞬态预算（BCL-only 内核，Modules L1）：只读预算状态，不引入 Strategy。 -->
     <ProjectReference Include="$(Proj_Concurrency)" />
     <!-- 通用发射闸（Observe/Emission）：降级日志的 once/fold/change 策略单源，供帧泵与刷新渲染器共用。 -->
@@ -45,6 +45,18 @@
     <!-- 帧原语内核（Modules\Frameworks\Frame，L1，BCL-only）：帧 id / 三段账 / 合成必要性判据。
          本工程的 SurfaceFrameLedger / SurfaceComposeNecessityCriterion 只做域枚举映射，不再自己记账。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Frame)" />
+    <!-- 帧链路通用内核（Modules\Frameworks\FrameLink，L1，BCL-only）：按拍账 / 原因行 / token 配对。
+         本工程只保留领域门面（词表与原因码映射），不得再维护第二份拍账或配对逻辑。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_FrameLink)" />
+
+    <!-- 2026-11-18：移除 Share.Conversation 传递引用后，源码实际使用的类型必须直接登记（禁靠传递闭包）。
+         Plate.JsonMethod=JSON 原语；Common=日志/通用；CapabilityResolution=能力矩阵/档位；
+         Modules.Node=帧计划节点类型（FrameRoleSpec/FrameRowSpec…）。 -->
+    <ProjectReference Include="$(Proj_JsonMethod)" />
+    <ProjectReference Include="$(Proj_Common)" />
+    <ProjectReference Include="$(Proj_BasicMethod_Logging)" />
+    <ProjectReference Include="$(Proj_CapabilityResolution)" />
+    <ProjectReference Include="$(Proj_Node)" />
 
     <!-- 2026-11-16 A6：计划类型身份唯一源 = Card.Contract.Plan（UiPlan/UiPipelinePlan/UiSlotPlan/
          UiSlotRow/UiPresentModel/UiBackdropSource/UiAlphaPolicy 全部整体搬入契约层）。

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using Share.SurfacePaint;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -114,6 +115,6 @@ public static class BorderSpecProjection
         }
 
         // 未解析值按不透明记账（保守：宁可报遮挡，不静默放过）。
-        return SurfaceColor.TryParseColor(raw, out var argb) ? (argb >> 24) & 0xFF : 255;
+        return SurfaceColorParser.TryParseArgb(raw, out var argb) ? (argb >> 24) & 0xFF : 255;
     }
 }

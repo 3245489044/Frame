@@ -23,11 +23,4 @@ public static class SurfaceBackdropSampling
     public static bool IsSampled(SurfaceTextureFrame? backdrop)
         => backdrop is { Available: true, Content: Image image } && image.Width > 0 && image.Height > 0;
 
-    /// <summary>按后端类别回答「本面是否可采样」（唯一分派点）。</summary>
-    /// <param name="backdrop">背板来源（可空）。</param>
-    /// <param name="kind">出像素的后端（引擎桥与 CPU 的采样能力不同）。</param>
-    public static bool IsSampledFor(SurfaceTextureFrame? backdrop, SurfaceBackendKind kind)
-        => kind == SurfaceBackendKind.Engine
-            ? backdrop is { Available: true }
-            : IsSampled(backdrop);
 }

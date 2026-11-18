@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SurfacePaint.Contracts;
 
 namespace Share.Conversation.Rendering.Surface.Contract;
 
@@ -196,7 +197,8 @@ public static class SurfaceMaterialInterpreter
         var resolved = table.BestTier(material.Id, face.DeclaredTier, face.ReachableTier, budget?.MaxTier);
         if (!resolved.IsSupported)
         {
-            degradations.Add("tier-unavailable:" + face.DeclaredTier);
+            // 前缀单源 = SurfaceReasonCode（禁手拼受控码文本）。
+            degradations.Add(SurfaceReasonCode.Of(SurfaceReason.TierUnavailable) + ":" + face.DeclaredTier);
             return SurfaceTierState.Unavailable;
         }
 

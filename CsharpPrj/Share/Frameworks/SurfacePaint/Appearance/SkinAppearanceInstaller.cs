@@ -79,10 +79,11 @@ public static class SkinAppearanceInstaller
 
         // 能力矩阵/层规格只建一次：档级单槽查询（page/role slot）共用同一上下文。
         var context = SurfaceResolver.Prepare(program);
-        // 页面底色也进发布快照（Publish 是七个面的唯一写入口）。
-        // 单源 = Card 计划页色（engine.ui.tokens.page_fill）；本类不再从材质目录推导第二份页色。
+        // 页底色与 body 姿态同源：只读窗口级页底决策（bundle 是唯一事实载体），
+        // 不再回读 target.SurfaceDecisions（同一装配里两个来源 ⇒ 同一次换肤两套页底色）。
         // 未装载计划 ⇒ null（消费方显式走平台兜底并记账，禁伪造）。
-        var pageBackground = target.SurfaceDecisions?.PageColorArgb is { } planPageColor
+        var windowPage = bundle.WindowPageDecision;
+        var pageBackground = windowPage.PageColorArgb is { } planPageColor
             ? Color.FromArgb(unchecked((int)planPageColor))
             : (Color?)null;
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
@@ -289,7 +290,6 @@ public static class SkinAppearanceInstaller
         // 四个页底写点（窗体/叶子/合成基/控制器）此后只读本端口（禁各自读计划/目录）。
         // 两参必须**同源**（D-01）：均取自同一个 UiPageDecision（窗口级页底决策），
         // 旧实现页色取 Card 计划、body 取 Frame 计划 ⇒ 同一次换肤里两个计划各给一半，透明与页色互不配套。
-        var windowPage = bundle.WindowPageDecision;
         PageColorSource.Publish(
             windowPage.PageColorArgb,
             windowPage.HtmlBody == UiHtmlBodyKind.Transparent);

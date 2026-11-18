@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.FrameLink.Beat;
 using Modules.Hardware.Graphics;
 using Modules.Hardware.Scheduling;
 using Share.Conversation.Rendering.Surface;
@@ -215,11 +216,11 @@ public static class SurfaceEngineFramePump
 
     /// <summary>
     /// **本拍**最近一次泵结账的报告（相位状态/额度/超支事实的唯一读点）。
-    /// <para>取自按拍交接账 <see cref="SurfaceFrameBeatAccounts.Current"/>，**不是**本线程的
+    /// <para>取自按拍交接账 <see cref="FrameBeatAccounts.Current"/>，**不是**本线程的
     /// <c>_beatPump.LastReport</c>：合成在车道线程、读取在刷新线程，线程静态会让读者恒读到 null，
     /// 把「泵跑过」写成「泵没跑」。null ⇒ 本拍真的没有结账（跳过拍/CPU 拍/未进入合成）。</para>
     /// </summary>
-    public static FrameReport? LastFrameReport => SurfaceFrameBeatAccounts.Current.Report;
+    public static FrameReport? LastFrameReport => FrameBeatAccounts.Current.Report;
 
     /// <summary>开关（配置态；off 仅用于对照/排障）。</summary>
     public static bool Enabled { get; set; } = true;
@@ -412,7 +413,7 @@ public static class SurfaceEngineFramePump
 
     /// <summary>本线程唯一的帧泵：相位表只登记一次，账本每拍新建（<see cref="IFramePump.Start"/> 声明额度）。</summary>
     /// <remarks>线程亲和是**对的**：这是可复用的执行器，不是事实载体。事实走
-    /// <see cref="SurfaceFrameBeatAccounts"/>（按拍交接，跨线程）。</remarks>
+    /// <see cref="FrameBeatAccounts"/>（按拍交接，跨线程）。</remarks>
     [ThreadStatic] private static IFramePump? _beatPump;
 
     /// <summary>当前正在推进的一拍（本线程内同步执行，相位体经它取数据）。</summary>
@@ -471,7 +472,7 @@ public static class SurfaceEngineFramePump
             });
             // 本拍结账：报告交给**这一拍**的账（按拍交接对象），不再留在本线程静态上。
             if (pump.PumpThrough(FramePhase.Present) is { } report)
-                SurfaceFrameBeatAccounts.Current.Publish(report);
+                FrameBeatAccounts.Current.Publish(report);
         }
         finally
         {

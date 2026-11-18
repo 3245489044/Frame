@@ -23,7 +23,6 @@ public sealed class SurfaceRuntime : IDisposable
     {
         Declaration = declaration;
         Materials = declaration.MaterialTable;
-        Backends = new Share.Conversation.Rendering.Surface.Contract.Backends.SurfaceMaterialBackendCatalog(Materials);
     }
 
     /// <summary>声明快照（唯一装载产物）。</summary>
@@ -31,9 +30,6 @@ public sealed class SurfaceRuntime : IDisposable
 
     /// <summary>材质表（声明 → 材质/档位/能力格）。</summary>
     public SurfaceMaterialTable Materials { get; }
-
-    /// <summary>载体后端目录（按 (carrier, channel) 取后端；未装配 ⇒ 空目录）。</summary>
-    public Share.Conversation.Rendering.Surface.Contract.Backends.SurfaceMaterialBackendCatalog Backends { get; }
 
     /// <summary>强类型程序（未装载 ⇒ Empty，不伪造）。</summary>
     public SurfaceProgramDeclaration Program => Declaration.Program ?? SurfaceProgramDeclaration.Empty;

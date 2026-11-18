@@ -678,10 +678,10 @@ public static class SkinDiagnostics
     private static string Value(string text) => string.IsNullOrWhiteSpace(text) ? "-" : text;
 
     /// <summary>
-    /// 是否字面色值（**兼容别名，非第二套判定**）：直接委托 <see cref="SurfaceColor.TryParseColor"/>，
+    /// 是否字面色值（**兼容别名，非第二套判定**）：直接委托 <see cref="SurfaceColorParser.TryParseArgb"/>，
     /// 与运行期/诊断同一实现。禁 <c>Color.FromName</c>（会放行 token 且系统色表与 CSS 不一致）。
     /// </summary>
     /// <param name="text">层值文本。</param>
     public static bool IsLiteralColor(string? text)
-        => !string.IsNullOrWhiteSpace(text) && SurfaceColor.TryParseColor(text.Trim(), out _);
+        => SurfaceColorParser.TryParseArgb(text, out _);
 }

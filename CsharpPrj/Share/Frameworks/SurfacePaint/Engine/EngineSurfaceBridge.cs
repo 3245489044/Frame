@@ -14,7 +14,11 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.FrameLink.Reasons;
+using Modules.Frameworks.FrameLink.Wire;
 using Modules.Hardware.Graphics;
+using static Modules.Frameworks.FrameLink.Wire.FrameFingerprint;
+using static Modules.Frameworks.FrameLink.Wire.JsonText;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
@@ -487,37 +491,7 @@ public static partial class EngineSurfaceBridge
             Degradations = degradations,
         };
 
-    private const ulong FnvOffset = 14695981039346656037UL;
-
-    /// <summary>浮点 → 定点（不可表示的值走位模式，避免 NaN/∞ 全部塌成 0 而误命中）。</summary>
-    private static int Quantize(float value, float scale)
-        => float.IsFinite(value)
-            ? (int)MathF.Round(value * scale, MidpointRounding.AwayFromZero)
-            : unchecked((int)BitConverter.SingleToUInt32Bits(value));
-
-    private static ulong HashText(ulong hash, string? text)
-    {
-        if (string.IsNullOrEmpty(text)) return hash;
-        for (var i = 0; i < text.Length; i++)
-        {
-            hash ^= text[i];
-            hash *= 1099511628211UL;
-        }
-
-        return hash;
-    }
-
-    private static void WriteInt(Span<byte> buffer, ref int offset, int value)
-    {
-        MemoryMarshal.Write(buffer.Slice(offset), in value);
-        offset += sizeof(int);
-    }
-
-    private static void WriteLong(Span<byte> buffer, ref int offset, long value)
-    {
-        MemoryMarshal.Write(buffer.Slice(offset), in value);
-        offset += sizeof(long);
-    }
+    private const ulong FnvOffset = FrameFingerprint.FnvOffset;
 
     private static string BuildRequest(
         in SurfaceFrameEnvelope envelope, EngineSurfaceRequest request,
@@ -1342,38 +1316,6 @@ public static partial class EngineSurfaceBridge
 
     private static float GetFloat(JsonElement element, string name)
         => element.TryGetProperty(name, out var value) && value.TryGetSingle(out var parsed) ? parsed : 0f;
-
-    private static string Escape(string? value)
-    {
-        if (string.IsNullOrEmpty(value)) return string.Empty;
-        var builder = new StringBuilder(value.Length + 8);
-        foreach (var ch in value)
-        {
-            switch (ch)
-            {
-                case '\\': builder.Append("\\\\"); break;
-                case '"': builder.Append("\\\""); break;
-                case '\n': builder.Append("\\n"); break;
-                case '\r': builder.Append("\\r"); break;
-                case '\t': builder.Append("\\t"); break;
-                case '\b': builder.Append("\\b"); break;
-                case '\f': builder.Append("\\f"); break;
-                default:
-                    if (ch < 0x20)
-                    {
-                        builder.Append("\\u").Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture));
-                    }
-                    else
-                    {
-                        builder.Append(ch);
-                    }
-
-                    break;
-            }
-        }
-
-        return builder.ToString();
-    }
 }
 
 /// <summary>
@@ -1391,42 +1333,17 @@ public static partial class EngineSurfaceBridge
 public static class SurfaceFrameReasonLine
 {
     /// <summary>分段符（桥的拼接点与读侧的唯一约定）。</summary>
-    public const char SegmentSeparator = '|';
+    public const char SegmentSeparator = FrameReasonLine.SegmentSeparator;
 
     /// <summary>任一段是瞬态词 ⇒ 本帧是节奏问题（下一拍再来），不是故障。</summary>
     public static bool IsTransient(string? reason)
-    {
-        if (string.IsNullOrEmpty(reason)) return false;
-        var start = 0;
-        while (true)
-        {
-            var at = reason.IndexOf(SegmentSeparator, start);
-            var end = at < 0 ? reason.Length : at;
-            if (SurfaceFrameStatusVocabulary.IsTransient(reason.Substring(start, end - start))) return true;
-            if (at < 0) return false;
-            start = at + 1;
-        }
-    }
+        => FrameReasonLine.IsTransient(reason, SurfaceFrameStatusVocabulary.IsTransient);
 
     /// <summary>任一段等于 <paramref name="code"/>（受控词比较；大小写敏感，词表本身小写）。</summary>
     public static bool Matches(string? reason, string code)
-    {
-        if (string.IsNullOrEmpty(reason) || string.IsNullOrEmpty(code)) return false;
-        var start = 0;
-        while (true)
-        {
-            var at = reason.IndexOf(SegmentSeparator, start);
-            var end = at < 0 ? reason.Length : at;
-            if (end - start == code.Length && reason.AsSpan(start, end - start).SequenceEqual(code))
-            {
-                return true;
-            }
-
-            if (at < 0) return false;
-            start = at + 1;
-        }
-    }
+        => FrameReasonLine.Matches(reason, code);
 
     /// <summary>是否被外部取消（按段判定；取消同属瞬态，但不得触发 CPU 回退）。</summary>
-    public static bool IsCanceled(string? reason) => Matches(reason, SurfaceFrameStatusVocabulary.Canceled);
+    public static bool IsCanceled(string? reason)
+        => FrameReasonLine.IsCanceled(reason, SurfaceFrameStatusVocabulary.Canceled);
 }

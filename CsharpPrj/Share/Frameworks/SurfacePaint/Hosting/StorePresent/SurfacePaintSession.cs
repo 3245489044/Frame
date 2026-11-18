@@ -65,21 +65,12 @@ public sealed class SurfacePaintSession : IDisposable
     /// <summary>构造会话。</summary>
     /// <param name="hostId">宿主标识（与快照卡片键同源）。</param>
     /// <param name="host">宿主端口。</param>
-    /// <param name="backdrop">保留参数（快照已含背景，本类不再采集）。</param>
-    /// <param name="light">保留参数（快照已含光态，本类不再采样）。</param>
-    /// <param name="engine">保留参数（引擎帧由 Composer 产出）。</param>
     /// <param name="log">事件日志端口（可空 ⇒ 静默）。</param>
     public SurfacePaintSession(
         string hostId,
         ISurfaceHost host,
-        ISurfaceBackdropSource? backdrop = null,
-        ISurfaceLightSource? light = null,
-        ISurfaceEnginePort? engine = null,
         ISurfaceEventLog? log = null)
     {
-        _ = backdrop;
-        _ = light;
-        _ = engine;
         _hostId = string.IsNullOrEmpty(hostId) ? "surface-host" : hostId;
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _log = log ?? NullSurfaceEventLog.Instance;

@@ -127,6 +127,8 @@ public sealed class RgeGraphScheduler
             entity.Executed = true;
 
             ExposeOutput(result, entity);
+            PublishOutputsToRootInput(graph, entity);
+
         }
 
         ApplyOutputMapping(graph, result);
@@ -171,6 +173,24 @@ public sealed class RgeGraphScheduler
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"EntityCompleted observer failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 步骤产出回填根输入（声明面 <c>${outputKey}</c> → <c>input.outputKey</c> 的唯一生效点）：
+    /// 后继步骤的 ParamRef 才解析得到前序步骤的 OutputKey；只认显式 OutputKey，不做隐式兜底匹配。
+    /// </summary>
+    private static void PublishOutputsToRootInput(ExecutionGraph graph, RgeEntity entity)
+    {
+        if (graph.RootInput is not System.Collections.IDictionary root || root.IsReadOnly || entity.Outputs.Count == 0)
+            return;
+
+        foreach (var kvp in entity.Outputs)
+        {
+            if (string.IsNullOrWhiteSpace(kvp.Key))
+                continue;
+
+            root[kvp.Key] = kvp.Value;
         }
     }
 

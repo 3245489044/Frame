@@ -241,6 +241,17 @@ namespace Strategy.Refresh.Core
                 return Result(slot, version, trigger, RefreshOutcome.Cancelled, AcceptDecision.Apply,
                     false, false, false, string.Empty, started, null, ex, null);
             }
+            catch (OperationCanceledException ex)
+            {
+                // 内部取消（车道/相位预算）≠ 外部取消，也 ≠ 渲染异常：单列失败身份，
+                // 避免所有内部取消都被压成同一个 render-threw，导致阶段/异常类型全部不可读。
+                // 仍记 Failed（不改变调度重试语义），但失败码可区分「取消」与「渲染抛错」。
+                var failure = ReportException(slot, trigger, "render-canceled", ex);
+                _store.RecordOutcome(slot, version, RefreshOutcome.Failed, string.Empty, null, _options.UtcNow());
+                _store.RecordFailure(slot, version, failure, _options.UtcNow());
+                return Result(slot, version, trigger, RefreshOutcome.Failed, AcceptDecision.Apply,
+                    false, false, false, string.Empty, started, null, ex, failure);
+            }
             catch (Exception ex)
             {
                 var failure = ReportException(slot, trigger, "render-threw", ex);

@@ -235,7 +235,12 @@ public sealed class SkinInspector : ISkinInspector
     public bool TryInspectRegion(string hostName, SkinRegionSpec region, SkinPixelCriteria criteria, out string evidence)
     {
         if (!TryResolveRegion(hostName, region, out var host, out var excluded, out evidence)) return false;
-        if (!TryProbeRegion(host!, excluded, region, criteria, out var report, out evidence)) return false;
+        if (!TryProbeRegion(host!, excluded, region, criteria, out var report, out evidence))
+        {
+            // 采样失败同样要带光上下文：区域采样为空/全被排除时，「光有没有打到宿主」是首要区分事实。
+            evidence += DescribeLightProbe();
+            return false;
+        }
         evidence += DescribeLightProbe();
 
         var max = report!.MaxDelta;
@@ -244,7 +249,7 @@ public sealed class SkinInspector : ISkinInspector
         var verdict = JudgePixels(criteria, max);
         if (!verdict.Passed)
         {
-            evidence = report.Describe() + verdict.Branch switch
+            evidence = report.Describe() + (verdict.Branch switch
             {
                 SurfacePixelVerdictBranch.BaselineExceeded =>
                     $" 未回到基线（maxDelta={max:0.0} > ε={criteria.BaselineEpsilon:0.0}；maxPoint={report.MaxPoint}） "
@@ -257,7 +262,10 @@ public sealed class SkinInspector : ISkinInspector
                     $" 像素判据不可判定（maxDelta={max} 非有限数；样本或探针产出坏值） " + report.Detail(),
                 _ => $" 区域像素变化超上界（maxDelta={max:0.0} > {criteria.MaxDelta:0.0}；maxPoint={report.MaxPoint}） "
                      + report.Detail(),
-            };
+            })
+            // 失败证据必须带光探针：maxDelta=0 时「无光帧 / 锚点未落在宿主」与「材质没落像素」是两类不同红因，
+            // 只留采样数字会让读者把它误判成装饰链缺陷。
+            + DescribeLightProbe();
             return false;
         }
 

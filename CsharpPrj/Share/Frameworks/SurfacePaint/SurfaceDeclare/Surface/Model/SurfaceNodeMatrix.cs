@@ -26,6 +26,25 @@ public enum SurfaceEdgeOwner
 }
 
 /// <summary>
+/// 像素面形态词域（<c>@slot surface</c> 列的运行时镜像）。
+/// <para>单源仍是声明（ui.entry.ushar → SurfaceSlots.g.cs）；本类只固定词值，避免各处手写字面量。</para>
+/// </summary>
+public static class SurfaceForms
+{
+    /// <summary>整窗合成切片（像素由 Composer 产出，控件取同代切片）。</summary>
+    public const string Slice = "surface";
+
+    /// <summary>逐控件位图面（<c>BackgroundImage</c>）。</summary>
+    public const string Image = "image";
+
+    /// <summary>属性面（声明即接受 A=255）。</summary>
+    public const string Property = "property";
+
+    /// <summary>不落笔（平台面）。</summary>
+    public const string None = "none";
+}
+
+/// <summary>
 /// 一个控件区域的像素归属（INV-1：恰一个写者）。
 /// <para>写者互斥由本列保证：绘制会话 / 属性投影 / 平台原生，三者只读同一列。</para>
 /// </summary>
@@ -58,6 +77,13 @@ public sealed record SurfaceNodeDecision(
 {
     /// <summary>本行是否产面（由角色投影，禁止第二处再判）。</summary>
     public bool PaintsFace => SurfaceNodeMatrix.PaintsFaceOfRole(Role);
+
+    /// <summary>
+    /// 声明面的像素面形态（<c>@slot surface</c> 列原值；空 = 未登记/未知）。
+    /// <para>为什么必须下沉到裁决行：写者（整窗切片 / 逐控件位图 / 属性面 / 不落笔）只能由声明给出，
+    /// 载体侧自选即为第二裁决源（<c>ANTI-DUAL-PATH</c>）。</para>
+    /// </summary>
+    public string SurfaceForm { get; init; } = string.Empty;
 
     /// <summary>边归属的旧载体投影（族声明 / 边框宿主仍读 <see cref="SurfaceEdgeMode"/>）。</summary>
     public SurfaceEdgeMode EdgeMode => SurfaceNodeMatrix.EdgeModeOf(EdgeOwner);
@@ -101,7 +127,7 @@ public static class SurfaceNodeMatrix
         // 旧实现把 17 行硬编码在本文件；现只保留「解析 + 装配」，禁再写第二张表。
         foreach (var row in SurfaceSlotsGenerated.Rows)
         {
-            Add(row.Slot, row.Role, ParseEdgeOwner(row.EdgeOwner), ParseRenderOwner(row.RenderOwner), row.Tier);
+            Add(row.Slot, row.Role, ParseEdgeOwner(row.EdgeOwner), ParseRenderOwner(row.RenderOwner), row.Tier, row.Surface);
         }
 
         // 角色 → 槽不在本类持有副本（DUP-3）：唯一链 = 声明 → SurfaceSlots.g.cs → SurfacePlanBundle.RoleSlots。
@@ -137,7 +163,7 @@ public static class SurfaceNodeMatrix
         {
             // 未声明槽 = 未知容器：继承父面（不产面），不得回落成完整卡（层叠主因）。
             return new SurfaceNodeDecision(string.Empty, SurfaceRolePolicy.Nested,
-                SurfaceEdgeOwner.None, SurfaceRenderOwner.Platform);
+                SurfaceEdgeOwner.None, SurfaceRenderOwner.Platform) { SurfaceForm = SurfaceForms.None };
         }
 
         var key = slot!.Trim().ToLowerInvariant();
@@ -173,13 +199,20 @@ public static class SurfaceNodeMatrix
     /// <param name="slot">材质槽。</param>
     public static SurfaceRenderOwner RenderOwnerOfSlot(string? slot) => Resolve(slot).RenderOwner;
 
+    /// <summary>
+    /// 声明面的像素面形态（按槽；层级无关）。空 = 未登记/未知 —— 调用方**不得**据此自选写者。
+    /// </summary>
+    /// <param name="slot">材质槽。</param>
+    public static string SurfaceFormOfSlot(string? slot) => Resolve(slot).SurfaceForm;
+
     /// <summary>槽级行（同槽多层级取根层一行；门禁/用例的枚举面）。</summary>
     public static IReadOnlyCollection<SurfaceNodeDecision> Rows => BySlot.Values;
 
     private static void Add(
-        string slot, string role, SurfaceEdgeOwner edge, SurfaceRenderOwner render, string? tier = null)
+        string slot, string role, SurfaceEdgeOwner edge, SurfaceRenderOwner render, string? tier = null,
+        string? surfaceForm = null)
     {
-        var decision = new SurfaceNodeDecision(slot, role, edge, render);
+        var decision = new SurfaceNodeDecision(slot, role, edge, render) { SurfaceForm = surfaceForm ?? string.Empty };
         if (tier is null)
         {
             ByKey[KeyOf(slot, Root)] = decision;

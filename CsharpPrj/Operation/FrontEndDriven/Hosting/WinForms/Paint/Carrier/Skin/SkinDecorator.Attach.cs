@@ -88,6 +88,12 @@ public static partial class SkinDecorator
         var edgeMode = EdgeModeOf(family);
         // 像素归属（INV-1）= 矩阵裁决（槽 → Composer/Property/Platform），attach 期定稿；绘制期只读。
         var renderOwner = SurfaceNodeMatrix.RenderOwnerOfSlot(family?.MaterialSlot);
+        // 写者分派（**唯一裁决**：归属 × 声明面形态）：attach 期与 owner 同点定稿，绘制期只读。
+        // 声明面形态缺失/未登记 ⇒ UndeclaredWriter（可见化由 NoteWriter 记账），禁在绘制回调里另行兜底。
+        var writerPlan = SurfacePixelPlanRules.WriterOf(
+            renderOwner,
+            SurfaceNodeMatrix.SurfaceFormOfSlot(family?.MaterialSlot),
+            SurfacePixelPlanRules.WindowCompositeOwns(control.FindForm()));
 
         // 重挂唯一判据（key 由 NeedsAttach / Attach 共用，见 AttachKey）：owner-draw 的装配产物是绘制钩子，
         // 键相等 ⇒ 不解析材质、不重挂、不重绘（含整窗合成的「无绘制」路径）。
@@ -95,9 +101,9 @@ public static partial class SkinDecorator
         var key = KeyOf(control, descriptor, channel, edgeMode);
         if (channel == SurfaceChannelKind.OwnerDraw && IsCurrent(control, key, channel)) return;
 
-        // 需要绘制材质 = owner-draw 通道，或自绘外壳族（族 draw 材质同时充当属性面底色）。
+        // 需要绘制材质 = owner-draw 通道（族策略已由通道判据折算，不再另加族分支）。
         // 纯属性通道不解析、不产生 binding、不记缺口（属性面由投影器着色，与绘制材质无关）。
-        var needsDrawMaterial = channel == SurfaceChannelKind.OwnerDraw || customShell;
+        var needsDrawMaterial = channel == SurfaceChannelKind.OwnerDraw;
         var material = ResolveDeclaredMaterial(control, descriptor, family, channel, needsDrawMaterial);
 
         // 未登记族：不在任何换肤通道（永不换肤）。必须与 Judge / 材质台账读**同一个**通道事实：
@@ -125,19 +131,16 @@ public static partial class SkinDecorator
         // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
         if (channel == SurfaceChannelKind.Property)
         {
-            if (customShell) PrepareCustomShell(control);
             int? tint = null;
             ResolvedMaterial? propertyMaterial;
-            // 属性通道材质（限制项按它枚举）：自绘外壳的**落笔**材质可能取 draw 材质，但通道限制只能由属性通道的解析结果给出。
+            // 属性通道材质（限制项按它枚举）：通道限制只能由属性通道的解析结果给出。
             ResolvedMaterial? propertyFaceMaterial;
-            if (family is { Strategy: SurfaceStrategy.PropertyFace or SurfaceStrategy.CustomPaint })
+            if (family is { Strategy: SurfaceStrategy.PropertyFace })
             {
                 // B 类：族级 control_face（glass_fill）优先；不再因 FallbackUsed 换 GlobalProperty(row_surface)。
                 propertyMaterial = SkinMaterialCatalog.FamilyProperty(family.MaterialSlot)
                                    ?? SelectPropertyMaterial(descriptor);
                 propertyFaceMaterial = propertyMaterial;
-                // 自绘外壳族：面材质取族 draw 材质（与材质声明同槽），文字仍由控件自绘。
-                if (customShell) propertyMaterial = material ?? propertyMaterial;
                 tint = SurfaceStyleBridge.TintFor(descriptor, family.StyleRole);
                 // C2：RequireGlassFace 族不得越过声明最低档。
                 // 一次判定产出两个事实（belowMinimum / glassSimulationLost），只落一条日志——
@@ -202,6 +205,8 @@ public static partial class SkinDecorator
         var state = States.GetValue(control, static _ => new SkinState());
         state.Descriptor = descriptor;
         state.RenderOwner = renderOwner;
+        state.Writer = writerPlan.Writer;
+        SurfacePixelPlanRules.NoteWriter(writerPlan.Writer, writerPlan.UndeclaredWriter);
         // 写出口决策的键（唯一单写点）：族声明的材质槽；未登记 ⇒ 空串（决策源返回 null）。
         state.Slot = family?.MaterialSlot ?? string.Empty;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
@@ -248,14 +253,14 @@ public static partial class SkinDecorator
         if (state.Handler is null)
         {
             var target = control;
-            if (customShell)
+            if (customShell && writerPlan.Writer == SurfaceWriterKind.ComposerSlice)
             {
                 // 叶子自绘外壳：原生控件在文字/勾选之前绘制 BackgroundImage。
                 // 不在 Paint 事件里落笔（那会盖掉控件自己画的文字，见上方 C1 注释）。
                 state.Handler = (_, _) =>
                 {
-                    // owner 守卫（INV-1）：只有 Composer 才允许把卡片面贴成背景图。
-                    if (state.RenderOwner != SurfaceRenderOwner.Composer) return;
+                    // 写者守卫（INV-1）：只有 ComposerSlice 才允许贴切片；其余写者不写像素。
+                    if (state.Writer != SurfaceWriterKind.ComposerSlice) return;
                     SurfaceLeafFace.Apply(target);
                 };
             }
@@ -288,9 +293,11 @@ public static partial class SkinDecorator
         }
 
         // 整窗合成**已接管**（生效模型 = composed）：控件退化为命中区域——不自绘、不挂外阴影带。
-        // 叶子外壳例外：它必须继续自绘背景（合成图会把文字也拷进来，导致双画）。
+        // 叶子外壳例外：它用 BackgroundImage 承载切片（在原生文字之下），不进入 PaintFree（否则切片会盖掉文字）。
         // 判据是生效模型而不是构造期申请：申请了但还没成功合成过一帧时，控件必须继续自绘。
-        if (!customShell && SurfaceRefreshHost.ComposedWindow(control.FindForm()))
+        if (writerPlan.Writer == SurfaceWriterKind.ComposerSlice
+            && !customShell
+            && SurfaceRefreshHost.ComposedWindow(control.FindForm()))
         {
             EnterPaintFree(control, state);
             WatchGeometry(control);

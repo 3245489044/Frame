@@ -431,6 +431,33 @@ internal static class SurfacePresentHost
     }
 
     /// <summary>
+    /// 取本窗口**当前代**整窗合成图（唯一读取面：叶子切片/诊断共用；不新增缓存、不复制）。
+    /// <para>为什么必须带代次：切片是「上一拍几何」的位图，代次落后时贴上去就是残影
+    /// （上一代卡面轮廓/按钮重影）。调用方须自行比较 <paramref name="generation"/> 与快照代次。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="composite">合成图（null ⇒ 未合成）。</param>
+    /// <param name="generation">合成图对应的快照代次（-1 ⇒ 无）。</param>
+    internal static bool TryGetComposite(Form? form, out Bitmap? composite, out long generation)
+    {
+        composite = null;
+        generation = -1;
+        if (form is null || form.IsDisposed) return false;
+        if (!Hooks.TryGetValue(form, out var hook)) return false;
+        composite = hook.Composite;
+        generation = hook.CompositeGeneration;
+        return composite is not null && composite.Width > 0 && composite.Height > 0;
+    }
+
+    private static long _staleSliceRejects;
+
+    /// <summary>切片代次守卫拒绝次数（落后一代 / 尺寸不符；B2 的可复算载体）。</summary>
+    internal static long StaleSliceRejectCount => Interlocked.Read(ref _staleSliceRejects);
+
+    /// <summary>记一次切片代次拒绝（叶子贴面/合成贴片共用同一本账）。</summary>
+    internal static void NoteStaleSliceReject() => Interlocked.Increment(ref _staleSliceRejects);
+
+    /// <summary>
     /// composed 路径下控件的**唯一落笔体**：把自己的客户区从整窗合成图里拷上来。
     /// <para>返回 false ⇒ 本拍不该由合成图承接（模型未接管 / 合成图缺失或停滞）：调用方必须回退 legacy 自绘。
     /// 停滞时顺带把事实回报状态机（<see cref="SurfaceRefreshHost.ObservePresent"/>），由它决定是否退回 legacy。</para>
@@ -447,6 +474,15 @@ internal static class SurfacePresentHost
 
         var composite = hook.Composite;
         if (composite is null || composite.Width <= 0 || composite.Height <= 0) return false;
+
+        // 代次守卫（B2）：合成图必须与**当前快照代次**同代。落后一代的贴片就是残影（上一代卡面轮廓/按钮重影）；
+        // 这里只判「同代/异代」这一条结构事实，不另立新鲜度时钟（是否退回模型仍由 ObservePresentCore 单点裁决）。
+        var current = SurfaceRefreshHost.LookupSnapshot(form).Snapshot;
+        if (current is not null && hook.CompositeGeneration != current.Generation)
+        {
+            NoteStaleSliceReject();
+            return false;
+        }
 
         // 注：**不以「合成图是否新鲜」决定退回**。已接管后，上一帧合成图是最后一张已知正确的整窗像素，
         // 贴它永远优于退回逐控件自绘（两套模型的像素会来回翻，实测会 composed→legacy→composed 抖动）。

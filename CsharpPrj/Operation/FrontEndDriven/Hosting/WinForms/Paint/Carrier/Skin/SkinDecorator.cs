@@ -354,6 +354,13 @@ public static partial class SkinDecorator
         /// </summary>
         internal SurfaceRenderOwner RenderOwner { get; set; } = SurfaceRenderOwner.Composer;
 
+        /// <summary>
+        /// 写者分派（attach 期与 <see cref="RenderOwner"/> 同点裁定；绘制期只读）。
+        /// <para>由「归属 × 声明面形态」唯一决定（<see cref="SurfacePixelPlanRules.WriterOf"/>），
+        /// 禁在绘制回调里再按族策略/控件类型分叉。</para>
+        /// </summary>
+        internal SurfaceWriterKind Writer { get; set; } = SurfaceWriterKind.ComposerSlice;
+
         /// <summary>装配期定稿的材质槽（写出口决策的键；未登记 ⇒ 空串）。</summary>
         internal string Slot { get; set; } = string.Empty;
 

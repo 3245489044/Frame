@@ -14,6 +14,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using SurfacePaint.Contracts;
 using Modules.Frameworks.FrameLink.Bridge;
 using Modules.Frameworks.FrameLink.Reasons;
 using Modules.Frameworks.FrameLink.Wire;
@@ -1269,8 +1270,18 @@ public static class SurfaceFrameReasonLine
     public const char SegmentSeparator = FrameReasonLine.SegmentSeparator;
 
     /// <summary>任一段是瞬态词 ⇒ 本帧是节奏问题（下一拍再来），不是故障。</summary>
+    /// <para>光通道的「未就绪」由本层追加（业务词），不改帧契约词表：首帧必然早于 D3D11 设备创建
+    /// （实测 device-created elapsedMs=186，而首个合成 01.769 已要求光帧），按失败处理会让**每一拍**
+    /// 都 Failed 并抛 face-missing，永远等不到光就绪。判据仍是「按段」，不是给某个整串加特例。</para>
     public static bool IsTransient(string? reason)
-        => FrameReasonLine.IsTransient(reason, SurfaceFrameStatusVocabulary.IsTransient);
+        => FrameReasonLine.IsTransient(reason, SurfaceFrameStatusVocabulary.IsTransient)
+           || FrameReasonLine.IsTransient(reason, IsLightNotReady);
+
+    /// <summary>光通道「未就绪」三段（细分来源见 <c>SurfaceThemeRuntime.Light.ResolveFrameUnavailableReason</c>）。</summary>
+    private static bool IsLightNotReady(string segment)
+        => segment == SurfaceReasonCode.Of(SurfaceReason.LightUnavailable)
+           || segment == "light-engine-not-started"
+           || segment == "light-engine-frame-not-published";
 
     /// <summary>任一段等于 <paramref name="code"/>（受控词比较；大小写敏感，词表本身小写）。</summary>
     public static bool Matches(string? reason, string code)

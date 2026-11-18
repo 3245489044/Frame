@@ -384,8 +384,7 @@ function Invoke-BuildMsBuildPhase {
         [AllowEmptyCollection()][object[]]$Layers = @(),
         [hashtable]$OutputProperty = @{},
         [string]$LogPath = '',
-        # 消费记录批量写（L1）：阶段构建只落清单，本阶段末一次进程写完全部记录（路径由调用方注入）。
-        [string]$ConsumedWriterScript = '',
+        # 消费清单目录（L1）：阶段构建只落清单并清理上次残留；批量写由计划层在 provenance 刷新之后执行。
         [string]$ConsumedManifestDir = '',
         # 恢复面决策（计划层唯一判定；本件只消费，不重算）。
         [switch]$PhaseSkipRestore,
@@ -500,27 +499,6 @@ function Invoke-BuildMsBuildPhase {
     $rc = Get-BuildNativeExitCode
     $sw.Stop()
 
-    # 消费记录批量写（L1/L2）：一次进程写完全阶段记录；失败即红（禁静默产出一个「看起来新鲜」的记录面）。
-    $consumedWritten = -1
-    if (-not [string]::IsNullOrWhiteSpace($ConsumedWriterScript) -and (Test-Path -LiteralPath $ConsumedWriterScript) -and
-        -not [string]::IsNullOrWhiteSpace($ConsumedManifestDir) -and (Test-Path -LiteralPath $ConsumedManifestDir)) {
-        $pwshExe = (Get-Process -Id $PID).Path
-        $batchOutput = @(& $pwshExe -NoProfile -ExecutionPolicy Bypass -File $ConsumedWriterScript `
-                -Mode WriteBatch -ManifestDir $ConsumedManifestDir -Configuration $Configuration 2>&1)
-        $consumedRc = Get-BuildNativeExitCode
-        $batchOutput | Out-Host
-        $writtenMatch = [regex]::Match((@($batchOutput) -join "`n"), 'written=(\d+)')
-        if ($writtenMatch.Success) { $consumedWritten = [int]$writtenMatch.Groups[1].Value }
-        if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
-            Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value (
-                "[BuildPlan] phase={0} consumed-batch exit={1} written={2}" -f $PhaseName, $consumedRc, $consumedWritten)
-        }
-        if ($consumedRc -ne 0) {
-            Write-Host ("[BuildPhase] {0} 消费记录批量写失败（exit {1}）" -f $PhaseName, $consumedRc) -ForegroundColor Red
-            if ($rc -eq 0) { $rc = 4 }
-        }
-    }
-
     # 失败可见化：先给错误行摘要（transcript 尾 40 行在 3MB+ 日志里常被警告淹没），再给尾部上下文。
     if ($rc -ne 0 -and (Test-Path -LiteralPath $phaseLog)) {
         if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
@@ -549,16 +527,13 @@ function Invoke-BuildMsBuildPhase {
     if ($rc -eq 0 -and (Test-Path -LiteralPath $phaseLog)) {
         $builtCount = 0
         $warnedCount = 0
-        $consumedCount = 0
         foreach ($line in [IO.File]::ReadLines($phaseLog)) {
             if ($line.Contains('[Phase] built ')) { $builtCount++ }
-            elseif ($line.Contains('[CONSUMED] 已记录')) { $consumedCount++ }
             elseif ($line -match ': warning [A-Z]+[0-9]+') { $warnedCount++ }
         }
-        # 批量模式：逐工程行不在 transcript（在批量输出里），计数取批量写者回报。
-        if ($consumedWritten -ge 0) { $consumedCount = $consumedWritten }
-        $summary = ("[BuildPlan] phase={0} summary built={1} warnings={2} consumed={3} elapsed={4:N1}s" -f
-            $PhaseName, $builtCount, $warnedCount, $consumedCount, $sw.Elapsed.TotalSeconds)
+        # 消费记录计数由计划层「provenance 刷新之后」的批量写行承担（顺序即判据，禁在此提前写）。
+        $summary = ("[BuildPlan] phase={0} summary built={1} warnings={2} elapsed={3:N1}s" -f
+            $PhaseName, $builtCount, $warnedCount, $sw.Elapsed.TotalSeconds)
         if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
             Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value $summary
         }
@@ -585,6 +560,48 @@ function Invoke-BuildMsBuildPhase {
     }
 }
 
+function Invoke-BuildConsumedBatchWrite {
+    <#
+    .SYNOPSIS
+        消费记录批量写（L1）—— 一次进程写完全阶段清单。
+    .DESCRIPTION
+        调用方（计划层）必须在 provenance 刷新之后调用：记录的逐件身份取上游「当前」产物表；
+        先写后刷新会把本次已换代的产物记成旧哈希 ⇒ 下次启动判 upstream-generation-newer（自激重建）。
+    .OUTPUTS
+        { ExitCode; Written; Skipped }；Written=-1 表示写者未回报计数。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$WriterScript,
+        [Parameter(Mandatory = $true)][string]$ManifestDir,
+        [Parameter(Mandatory = $true)][string]$Configuration,
+        [Parameter(Mandatory = $true)][string]$PhaseName,
+        [string]$LogPath = ''
+    )
+
+    # 无清单（本阶段没有需要重写的消费记录）⇒ 不启动子进程。
+    if (-not (Test-Path -LiteralPath $WriterScript) -or -not (Test-Path -LiteralPath $ManifestDir)) {
+        return [pscustomobject]@{ ExitCode = 0; Written = -1; Skipped = $true }
+    }
+
+    $pwshExe = (Get-Process -Id $PID).Path
+    $batchOutput = @(& $pwshExe -NoProfile -ExecutionPolicy Bypass -File $WriterScript `
+            -Mode WriteBatch -ManifestDir $ManifestDir -Configuration $Configuration 2>&1)
+    $rc = Get-BuildNativeExitCode
+    $batchOutput | Out-Host
+    $written = -1
+    $writtenMatch = [regex]::Match((@($batchOutput) -join "`n"), 'written=(\d+)')
+    if ($writtenMatch.Success) { $written = [int]$writtenMatch.Groups[1].Value }
+    if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+        Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value (
+            "[BuildPlan] phase={0} consumed-batch exit={1} written={2}" -f $PhaseName, $rc, $written)
+    }
+    if ($rc -ne 0) {
+        Write-Host ("[BuildPhase] {0} 消费记录批量写失败（exit {1}）" -f $PhaseName, $rc) -ForegroundColor Red
+    }
+    return [pscustomobject]@{ ExitCode = $rc; Written = $written; Skipped = $false }
+}
+
 Export-ModuleMember -Function New-BuildPhaseProject, Get-BuildPhaseRestoreFingerprint, Get-BuildPhaseRestoreProjectHashes,
     Get-BuildPhaseRestoreDeclarationFingerprint, Get-BuildPhaseRestoreState,
-    Test-BuildPhaseRestoreNeeded, Write-BuildPhaseRestoreFingerprint, Invoke-BuildMsBuildPhase
+    Test-BuildPhaseRestoreNeeded, Write-BuildPhaseRestoreFingerprint, Invoke-BuildMsBuildPhase,
+    Invoke-BuildConsumedBatchWrite

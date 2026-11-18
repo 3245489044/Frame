@@ -42,6 +42,7 @@ public sealed class SurfaceFrameComposer
     private readonly ISurfaceEventLog _log;
     private readonly ISurfacePresentationSource? _presentation;
     private readonly ISurfaceMaterialSource? _materials;
+    private readonly ISurfaceHostFactSource? _facts;
     private readonly SurfaceCardFaceCache _cardFaces = new();
     private long _generation;
 
@@ -285,15 +286,18 @@ public sealed class SurfaceFrameComposer
     /// <param name="log">事件日志端口（可空 ⇒ 静默）。</param>
     /// <param name="presentation">窗口级呈现设置源（null ⇒ 回落旧静态开关）。</param>
     /// <param name="materials">窗口级材质源（null ⇒ 回落进程级目录）。</param>
+    /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级事实）。</param>
     public SurfaceFrameComposer(
         ISurfaceEnginePort? engine, ISurfaceEventLog? log = null,
-        ISurfacePresentationSource? presentation = null, ISurfaceMaterialSource? materials = null)
+        ISurfacePresentationSource? presentation = null, ISurfaceMaterialSource? materials = null,
+        ISurfaceHostFactSource? facts = null)
         : this(
             new CpuSurfaceBackend(),
             engine is null ? null : new EngineSurfaceBackend(engine, log, presentation),
             log,
             presentation,
-            materials)
+            materials,
+            facts)
     {
     }
 
@@ -303,14 +307,17 @@ public sealed class SurfaceFrameComposer
     /// <param name="log">事件日志端口。</param>
     /// <param name="presentation">窗口级呈现设置源（null ⇒ 回落旧静态开关）。</param>
     /// <param name="materials">窗口级材质源（null ⇒ 回落进程级目录）。</param>
+    /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级事实）。</param>
     public SurfaceFrameComposer(
         ISurfaceRenderBackend cpu, ISurfaceRenderBackend? engine, ISurfaceEventLog? log = null,
-        ISurfacePresentationSource? presentation = null, ISurfaceMaterialSource? materials = null)
+        ISurfacePresentationSource? presentation = null, ISurfaceMaterialSource? materials = null,
+        ISurfaceHostFactSource? facts = null)
     {
         ArgumentNullException.ThrowIfNull(cpu);
         _log = log ?? NullSurfaceEventLog.Instance;
         _presentation = presentation;
         _materials = materials;
+        _facts = facts;
         var backends = new Dictionary<SurfaceBackendKind, ISurfaceRenderBackend>
         {
             [SurfaceBackendKind.Cpu] = cpu,
@@ -700,7 +707,7 @@ public sealed class SurfaceFrameComposer
         var gc2AtStart = GC.CollectionCount(2);
         var allocAtStart = GC.GetAllocatedBytesForCurrentThread();
 
-        var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
+        var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop, _facts);
         // 回填单一来源：本帧事实解析一次，gather 与后续逐卡玻璃规格/快照共用同一实例。
         // 不回填时兼容入口（Compose(input)）会把逐卡规格读成 Opaque（第二来源 = 空）。
         gather = gather.WithFacts(facts);
@@ -1639,7 +1646,7 @@ public sealed class SurfaceFrameComposer
     {
         try
         {
-            var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop);
+            var facts = gather.Facts ?? SurfaceRenderFactsReader.Read(input.Backdrop, _facts);
             var engineReady = _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
                               && engine.Status.IsReady;
 

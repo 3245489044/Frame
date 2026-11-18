@@ -222,8 +222,9 @@ internal static class SurfaceLeafFace
             return;
         }
 
-        // 页色单源 = 进程端口（与窗口底同源）；未发布 ⇒ 保持现值（不读第二份材质目录/计划直读）。
-        if (Share.SurfacePaint.PageColorSource.Current is { } pageArgb)
+        // 页色单源 = 窗口级端口优先（未建窗口态 ⇒ 进程端口）；未发布 ⇒ 保持现值（不读第二份材质目录/计划直读）。
+        var windowState = SurfaceRefreshHost.StateOfControl(control);
+        if ((windowState?.Current ?? Share.SurfacePaint.PageColorSource.Current) is { } pageArgb)
         {
             var page = Color.FromArgb(unchecked((int)pageArgb));
             control.BackColor = Color.FromArgb(255, page.R, page.G, page.B);

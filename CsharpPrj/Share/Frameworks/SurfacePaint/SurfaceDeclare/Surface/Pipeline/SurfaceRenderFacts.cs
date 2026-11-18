@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using Share.Conversation.Rendering.Surface.Contract;
+using Share.SurfacePaint.Hosting;
 using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
@@ -50,9 +51,11 @@ public static class SurfaceRenderFactsReader
     /// 读取一帧事实。
     /// </summary>
     /// <param name="backdrop">本控件/本帧的背景源（null ⇒ 用宿主事实里的登记值）。</param>
-    public static SurfaceRenderFacts Read(SurfaceTextureFrame? backdrop = null)
+    /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级 <see cref="SurfaceHostFacts"/>）。</param>
+    public static SurfaceRenderFacts Read(
+        SurfaceTextureFrame? backdrop = null, ISurfaceHostFactSource? facts = null)
     {
-        var host = SurfaceHostFacts.Current;
+        var host = facts?.Current ?? SurfaceHostFacts.Current;
         var light = SurfaceLightReader.Read();
         var source = backdrop ?? host.Backdrop;
         // 选层走唯一入口（SurfaceContractResolver）：与 SurfaceHostFacts.Glass 同一实现；

@@ -84,6 +84,16 @@ internal sealed class SurfaceRefreshHost
     private readonly SurfaceWindowState _presentationState;
 
     /// <summary>
+    /// 按窗口根取本窗口的 Surface 运行态（未建宿主 ⇒ null：调用方回落到进程级端口）。
+    /// <para>只读入口；写入仍只经本窗口宿主。用于页色等「无显式宿主参数」的绘制路径。</para>
+    /// </summary>
+    internal static SurfaceWindowState? StateOf(Form? form)
+        => form is not null && Hosts.TryGetValue(form, out var host) ? host._presentationState : null;
+
+    /// <summary>按控件解析所属窗口的运行态（控件未挂窗体 ⇒ null）。</summary>
+    internal static SurfaceWindowState? StateOfControl(Control? control) => StateOf(control?.FindForm());
+
+    /// <summary>
     /// 本窗口是否**申请**走整窗合成（申请 ≠ 接管）。
     /// <para>像素所有权由 <see cref="SurfacePresentModelMachine"/> 按实拍证据迁移；
     /// 本值只决定「是否挂整窗上屏、是否整窗失效」，不决定控件是否自绘。</para>
@@ -516,10 +526,12 @@ internal sealed class SurfaceRefreshHost
                 WinFormsSurfacePorts.Engine ?? SurfaceEnginePort.Instance,
                 WinFormsSurfacePorts.Log,
                 _presentationState,
+                _presentationState,
                 _presentationState),
             SkinDecoratorPorts.Instance,
             SkinDecoratorPorts.Instance,
-            WinFormsPointerSource.Instance);
+            WinFormsPointerSource.Instance,
+            _presentationState);
         _layoutSource = new SurfaceLayoutRefreshSource(form);
         // 窗口几何/DPI 变化 ⇒ 全部 DIP 边界失效（缓存只能全量重算）；由 UI 线程直接告知，
         // 刷新线程不需要为了「视口是否变化」再读一次窗体属性（跨线程读 UI 属性属违规）。

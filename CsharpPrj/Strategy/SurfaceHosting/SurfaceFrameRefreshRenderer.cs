@@ -40,6 +40,9 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private readonly ISurfaceFrameGatherSource? _viewSource;
     private readonly ISurfaceFrameModuleSource? _moduleSource;
     private readonly ISurfacePointerSource _pointerSource;
+
+    /// <summary>窗口级宿主事实源（null ⇒ 回落进程级事实）。</summary>
+    private readonly ISurfaceHostFactSource? _facts;
     private readonly SurfaceFrameContext _context = new();
     private readonly object _openGate = new();
     /// <summary>本拍采集输入的**唯一所有者**：清理 / 回写 / 读取三个时机都只在它内部。</summary>
@@ -64,13 +67,15 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <param name="viewSource">声明单源端口（null ⇒ 显式回退）。</param>
     /// <param name="moduleSource">宿主侧子模块装配端口（null ⇒ 闭合失败可见）。</param>
     /// <param name="pointerSource">指针来源（null ⇒ 显式不可用）。</param>
+    /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级事实）。</param>
     public SurfaceFrameRefreshRenderer(
         string slotKey,
         Func<SurfaceCaptureAttempt> capture,
         SurfaceFrameComposer composer,
         ISurfaceFrameGatherSource? viewSource = null,
         ISurfaceFrameModuleSource? moduleSource = null,
-        ISurfacePointerSource? pointerSource = null)
+        ISurfacePointerSource? pointerSource = null,
+        ISurfaceHostFactSource? facts = null)
     {
         SlotKey = slotKey;
         _composer = composer;
@@ -80,6 +85,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         _viewSource = viewSource;
         _moduleSource = moduleSource;
         _pointerSource = pointerSource ?? UnavailablePointerSource.Instance;
+        _facts = facts;
     }
 
     public string SlotKey { get; }
@@ -492,7 +498,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (pointer.Equals(default(SurfacePointerState))) pointer = input.Pointer;
 
             var light = ResolveLight(lightFrame, viewport, pointer, input.Light);
-            var facts = SurfaceRenderFactsReader.Read(input.Backdrop);
+            var facts = SurfaceRenderFactsReader.Read(input.Backdrop, _facts);
             // 能力/预算的唯一投递通道 = 聚拢阶段：这里不再二次读装配期事实（避免「引擎可用」被静态常量冒充）。
             var gather = new SurfaceGatherFrame(
                 plan ?? SurfacePlanBundle.Empty,

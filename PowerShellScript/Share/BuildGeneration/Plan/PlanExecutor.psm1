@@ -31,83 +31,6 @@ function Import-BuildKernelModule {
     $script:ImportedKernelPaths[$full] = $true
 }
 
-function Resolve-BuildNarrowSet {
-    <#
-    .SYNOPSIS
-        把「受影响工程」投影到票据闭包内，并给出越界项。
-    .PARAMETER Ordered
-        票据闭包（仓库相对路径）；判定面 = 其绝对路径集合。
-    .PARAMETER AffectedProjects
-        受影响工程（绝对或仓库相对）；$null ⇒ 不收敛（返回 Narrow = $null）。
-    .OUTPUTS
-        { Narrow: HashSet[string] | $null; Outside: string[] }
-    #>
-    param(
-        [Parameter(Mandatory = $true)][string]$RepoRoot,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Ordered = @(),
-        [AllowNull()]$AffectedProjects = $null
-    )
-
-    if ($null -eq $AffectedProjects) {
-        return [pscustomobject]@{ Narrow = $null; Outside = @() }
-    }
-
-    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
-    $closure = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($rel in @($Ordered)) {
-        if ([string]::IsNullOrWhiteSpace([string]$rel)) { continue }
-        [void]$closure.Add([IO.Path]::GetFullPath((Join-Path $root ([string]$rel))))
-    }
-
-    $narrow = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $outside = [System.Collections.Generic.List[string]]::new()
-    foreach ($p in @($AffectedProjects)) {
-        if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
-        $abs = [IO.Path]::GetFullPath([string]$p)
-        if ($closure.Contains($abs)) { [void]$narrow.Add($abs) }
-        elseif (-not $outside.Contains($abs)) { $outside.Add($abs) }
-    }
-
-    return [pscustomobject]@{ Narrow = $narrow; Outside = @($outside | Select-Object -Unique) }
-}
-
-function Resolve-BuildScopeDecision {
-    <#
-    .SYNOPSIS
-        作用域裁决（唯一调用点）：票据声明 × 陈旧目标 → ChangeScope（CompileSet / VerifySet / Gap / State）。
-    .DESCRIPTION
-        本件只做编排：图声明与作用域代数由内核件承载（路径注入），判定本体仍只有 Resolve-BuildChangeScope 一处。
-    #>
-    param(
-        [Parameter(Mandatory = $true)][string]$GraphPath,
-        [Parameter(Mandatory = $true)][string]$GraphModulePath,
-        [Parameter(Mandatory = $true)][string]$ScopeModulePath,
-        [AllowEmptyCollection()][string[]]$DeclaredTargets = @(),
-        [AllowEmptyCollection()][string[]]$StaleTargets = @()
-    )
-
-    Import-BuildKernelModule -Path $GraphModulePath
-    Import-BuildKernelModule -Path $ScopeModulePath
-    $graph = Import-BuildGraph -Path $GraphPath
-    return (Resolve-BuildChangeScope -Graph $graph -DeclaredTargets $DeclaredTargets -StaleTargets $StaleTargets)
-}
-
-function Test-BuildScopeDecision {
-    <#
-    .SYNOPSIS
-        作用域对象不变式校验（唯一消费入口；导入序由本件承担，调用方无需再导入内核件）。
-    .OUTPUTS
-        { Ok; Violations[] }
-    #>
-    param(
-        [Parameter(Mandatory = $true)]$Scope,
-        [Parameter(Mandatory = $true)][string]$ScopeModulePath
-    )
-
-    Import-BuildKernelModule -Path $ScopeModulePath
-    return (Test-BuildChangeScope -Scope $Scope)
-}
-
 function Build-BuildPhasePlan {
     <#
     .SYNOPSIS
@@ -172,43 +95,6 @@ function Build-BuildPhasePlan {
     return [pscustomobject]@{ Phases = @($phases); Empty = $false }
 }
 
-function Resolve-BuildPlanFixedPoint {
-    <#
-    .SYNOPSIS
-        不动点（K_MAX）：对同一判据反复求值，直到指纹不再变化或达上限。
-    .DESCRIPTION
-        A9 判据的载体：同一输入必须得同一作用域（判据自洽）；两次求值指纹不同 ⇒ 判定不稳定
-        （判据不可得，调用方按 scope-gap/判据不可得处理，禁以「某一轮通过」冒充收敛）。
-        K_MAX 由声明面给出（禁隐式常量）。
-    .PARAMETER Resolver
-        判据重算（scriptblock；形参 -Previous / -Inputs；返回同一类型的作用域对象）。
-    .PARAMETER Inputs
-        Resolver 的输入快照（哈希表；由调用方一次性冻结，禁在循环内重读外部状态）。
-    .OUTPUTS
-        { Value; Iterations; Converged; KMax }
-    #>
-    param(
-        [Parameter(Mandatory = $true)]$Initial,
-        [Parameter(Mandatory = $true)][scriptblock]$Resolver,
-        [Parameter(Mandatory = $true)][scriptblock]$Fingerprint,
-        [hashtable]$Inputs = @{},
-        [Parameter(Mandatory = $true)][int]$MaxIterations = 1
-    )
-
-    $value = $Initial
-    $iterations = 0
-    $converged = $false
-    for ($i = 1; $i -le [Math]::Max(1, $MaxIterations); $i++) {
-        $next = & $Resolver -Previous $value -Inputs $Inputs
-        $iterations = $i
-        $same = ([string](& $Fingerprint $value)) -eq ([string](& $Fingerprint $next))
-        $value = $next
-        if ($same) { $converged = $true; break }
-    }
-
-    return [pscustomobject]@{ Value = $value; Iterations = $iterations; Converged = $converged; KMax = $MaxIterations }
-}
-
 function Resolve-BuildRunScope {
     <#
     .SYNOPSIS
@@ -242,5 +128,4 @@ function Resolve-BuildRunScope {
     }
 }
 
-Export-ModuleMember -Function Resolve-BuildNarrowSet, Resolve-BuildScopeDecision, Test-BuildScopeDecision,
-    Resolve-BuildRunScope, Build-BuildPhasePlan, Resolve-BuildPlanFixedPoint
+Export-ModuleMember -Function Resolve-BuildRunScope, Build-BuildPhasePlan

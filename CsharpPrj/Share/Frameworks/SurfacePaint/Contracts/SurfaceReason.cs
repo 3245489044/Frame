@@ -121,6 +121,12 @@ public enum SurfaceReason
     /// <para>不阻断合成（像素仍由既有路径产出），但必须落降级账。</para>
     /// </summary>
     FieldWriteFailed,
+
+    /// <summary>
+    /// 光学场交接点提交失败（整批校验不通过 / 材质光学缺失 / 分辨率越界）。
+    /// <para>不阻断合成：本帧回退到声明侧并集，但「快照不是本帧事实」必须可见。</para>
+    /// </summary>
+    OpticalCommitFailed,
     // ---- 事实层（玻璃/光/背景/阶段所有权） ----
 
     /// <summary>组合能力不支持任何玻璃层。</summary>
@@ -328,6 +334,7 @@ public static class SurfaceReasonCode
         SurfaceReason.VolumeFrameSourceMissing => "volume-frame-source-missing",
         SurfaceReason.InheritedFaceUnderVolume => "inherited-face-under-volume",
         SurfaceReason.FieldWriteFailed => "field-write-failed",
+        SurfaceReason.OpticalCommitFailed => "optical-commit-failed",
         SurfaceReason.GlassUnsupported => "glass-unsupported",
         SurfaceReason.GlassUndeclared => "glass-undeclared",
         SurfaceReason.GlassLookUndeclared => "glass-look-undeclared",

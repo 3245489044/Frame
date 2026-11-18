@@ -20,6 +20,7 @@ using Share.SurfaceVolume;
 using Share.SurfaceVolume.Assembly;
 using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
+using Share.SurfaceVolume.Optical;
 using VolumeModel = Share.SurfaceVolume.Model.SurfaceVolume;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.FramePlan;
@@ -329,6 +330,29 @@ public sealed class SurfaceFrameComposer
         // 开关关着 ⇒ 本帧不产体积（不是矛盾）。此时也不推进代次，行为与接线前逐位一致。
         if (union is null) return;
 
+        PublishVolumeTableCore(union.ToArray(), protectedRegions, facts, viewport, degradations);
+    }
+
+    /// <summary>
+    /// 快照派生的体积视图 → 求值表发布（与声明侧并集同一条核心，禁第二套发布逻辑）。
+    /// <para>快照是唯一运行期光学源；体积表只是它的派生视图（§4.4）。</para>
+    /// </summary>
+    private static void PublishVolumeTableFromSnapshot(
+        ISurfaceOpticalField snapshot,
+        List<SurfaceVolumeProtectedRegion>? protectedRegions,
+        SurfaceRenderFacts facts,
+        SurfaceViewport viewport,
+        List<SurfaceDegradation> degradations)
+        => PublishVolumeTableCore(snapshot.Volumes, protectedRegions, facts, viewport, degradations);
+
+    /// <summary>唯一发布体：体积视图 + 保护集 + 光学参数 → 帧源代次。</summary>
+    private static void PublishVolumeTableCore(
+        ReadOnlySpan<VolumeModel> volumes,
+        List<SurfaceVolumeProtectedRegion>? protectedRegions,
+        SurfaceRenderFacts facts,
+        SurfaceViewport viewport,
+        List<SurfaceDegradation> degradations)
+    {
         if (SurfaceCompositionRoot.Ports.FrameSource is not SurfaceVolumeEvalFrameSource source)
         {
             // 只有「本帧该求值」的档位才需要一个收表方：PageField 档无人读表，纯旁带配置（WriteSideband）合法，
@@ -358,7 +382,7 @@ public sealed class SurfaceFrameComposer
             foreach (var region in protectedRegions)
             {
                 var hits = 0;
-                foreach (var volume in union)
+                foreach (var volume in volumes)
                 {
                     if (volume.IsIdentity) continue;
                     if (region.Intersects(volume)) hits++;
@@ -377,7 +401,7 @@ public sealed class SurfaceFrameComposer
         var parameters = new SurfaceEvalParameters(
             SurfaceViewOptics.IncidentSinThetaOf(facts.Light), facts.Glass.Spec.Optics.BlurPerDepth ?? 0f, 1);
         // 空并集也发布：本代「不走体积路径」必须显式落成 null 表（不是沿用上一代）。
-        source.Publish(union.ToArray(), widthDip, heightDip, parameters, protectedRegions);
+        source.Publish(volumes, widthDip, heightDip, parameters, protectedRegions);
     }
 
     /// <summary>
@@ -420,9 +444,44 @@ public sealed class SurfaceFrameComposer
             bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, nearDepth, thickness, faceId, ior));
     }
 
+    /// <summary>
+    /// 单卡 → 光学场输入项（一项/层，与体积并集同一次 Collect）。
+    /// <para>这里只搬运已解析事实：σ/厚度/Ior/染色来自体积，模糊/菲涅尔/色散来自本卡槽规格。
+    /// 未声明的量原样传 <c>null</c>（由 Hub 判 <c>MaterialOpticsMissing</c>），禁在帧循环猜默认值。</para>
+    /// </summary>
+    private static void AddOpticalCards(
+        List<SurfaceOpticalCard>? sink, SurfaceCardGeometry card, ResolvedMaterial material,
+        in CollectedVolumes collected, SurfaceGlassSpec glass)
+    {
+        if (sink is null || collected.Volumes.Length == 0) return;
+
+        var volumes = collected.Volumes;
+        for (var i = 0; i < volumes.Length; i++)
+        {
+            var volume = volumes[i];
+            sink.Add(new SurfaceOpticalCard(
+                card.Key,
+                material.VoxelNode,
+                material.MaterialId,
+                volume.MinXDip, volume.MinYDip, volume.MaxXDip, volume.MaxYDip,
+                volume.NearDepthDip, volume.ThicknessDip, volume.CornerRadiusDip,
+                volume.FaceId, volume.OrderedRank,
+                volume.Ior,
+                volume.Tint,
+                volume.SigmaPerDip,
+                glass.BlurSigma,
+                glass.FresnelStrength,
+                glass.Dispersion,
+                volume.Policy));
+        }
+    }
+
     private static long _boardWriteFrames;
     private static long _boardWriteCells;
     private static long _boardLastBoardVersion = -1;
+
+    /// <summary>光学场提交帧序号（进程内单调；同序号重放由 Hub 幂等去重）。</summary>
+    private static long _opticalFrameSeq;
 
     /// <summary>成功写板的帧数（累计；健康快照 <c>boardWriteFrames</c> 的唯一来源）。</summary>
     public static long BoardWriteFrames => System.Threading.Interlocked.Read(ref _boardWriteFrames);
@@ -742,6 +801,11 @@ public sealed class SurfaceFrameComposer
         var volumeFaceId = 0;
         // 本帧板写入项（与体积并集同源：同一批卡、同一次 Collect；端口未装配 ⇒ 不收集）。
         var fieldCards = SurfaceCompositionRoot.Ports.Field is null ? null : new List<SurfaceFieldCard>();
+        // 本帧光学场输入项（与体积并集同源；交接点未装配/本帧不产体积 ⇒ 不收集，走旧路径）。
+        var opticalCards = SurfaceCompositionRoot.Mode.ProduceVolumes
+                           && SurfaceCompositionRoot.Ports.Optical is not null
+            ? new List<SurfaceOpticalCard>()
+            : null;
         // 受保护区域（继承卡矩形）：继承卡不产体积，D≥2 覆写会把它的已烘面抹掉——必须随代次发布给求值端。
         var volumeProtected = SurfaceCompositionRoot.Mode.ProduceVolumes
             ? new List<SurfaceVolumeProtectedRegion>()
@@ -849,6 +913,8 @@ public sealed class SurfaceFrameComposer
                         var collected = SurfaceEngineVolumes.Collect(request, material, volumeFaceId++);
                         volumeUnion.AddRange(collected.Volumes);
                         AddFieldCard(fieldCards, card, material, collected, slotGlass.Optics.Ior);
+                        // 光学场与体积并集同源同拍：交接点只接收本帧卡，不自行读声明。
+                        AddOpticalCards(opticalCards, card, material, collected, slotGlass);
                     }
                     // 本卡**实际**采样的 backdrop（引擎用请求里的，CPU 回退可能换成窗口背景）。
                     var usedBackdrop = request.Backdrop;
@@ -1083,10 +1149,38 @@ public sealed class SurfaceFrameComposer
                 SurfaceFrameSnapshot.Empty, true, glassBrokenReason, faces, pageField, degradations);
         }
 
+        // 光学场：一次 CommitFrame 产出本帧唯一快照（唯一交接点）。失败显式入账，并回退到声明侧并集
+        // （同一批体积，只是旧管线；不换模型，也不静默）。
+        var opticalPort = SurfaceCompositionRoot.Ports.Optical;
+        var opticalCommitted = false;
+        if (opticalPort is not null && opticalCards is not null)
+        {
+            var commit = opticalPort.CommitFrame(
+                opticalCards.ToArray(), System.Threading.Interlocked.Increment(ref _opticalFrameSeq));
+            opticalCommitted = commit.Ok;
+            if (!commit.Ok)
+            {
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.OpticalCommitFailed,
+                    SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Frame,
+                    detail: "optical-commit-failed:"
+                            + (commit.ErrorCode is { Length: > 0 } code ? code : commit.EmptyReason.ToString())));
+            }
+        }
+
         // 整窗体积并集 → 建表并发布（唯一发布点；表内 VolumeId = 全序下标）。
         // 板写入与表发布同源同拍：先写板（本帧事实），再发布表（求值侧读同一帧）。
         WriteFieldCards(fieldCards, degradations);
-        PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
+        if (opticalCommitted)
+        {
+            // 体积表改由快照派生（快照是唯一运行期光学源；声明侧并集不再进像素路径）。
+            PublishVolumeTableFromSnapshot(opticalPort!.Snapshot(), volumeProtected, facts, input.Viewport, degradations);
+        }
+        else
+        {
+            PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
+        }
 
         // 本拍「谁产的像素」的唯一事实：分母 = 真正产面的卡（继承卡不产面）。
         // 引擎面 = 分母 − CPU 回退 − 未请求引擎 − 无面；整帧实心拍的卡全部计入「未请求引擎」。

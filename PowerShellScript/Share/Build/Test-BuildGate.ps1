@@ -133,7 +133,7 @@ if ($null -eq $gitCommand -or [string]::IsNullOrWhiteSpace($gitCommand.Source)) 
     # 判据不可得 ⇒ Refuse（exit 12）。禁以「按需要编译/全量构建」掩盖判据缺口（用户裁决 2026-11-17）。
     $reason = New-BuildReasonText -Name JudgeUnavailable -Detail 'git'
     Write-Gate '判据不可得：未找到 git（禁回退全量构建）' 'Red'
-    if ($Json) { (@{ decision = 'Refuse'; reasonCode = $reason; buildTargets = @(); narrowed = $false; evidence = @{} } | ConvertTo-Json -Depth 6 -Compress) }
+    if ($Json) { (@{ decision = 'Refuse'; reasonCode = $reason; evidence = @{} } | ConvertTo-Json -Depth 6 -Compress) }
     exit 12
 }
 $gitExe = $gitCommand.Source
@@ -554,77 +554,15 @@ else {
     }
 }
 
-# ---- 窄集构建范围（B3：作用域代数单裁决；本件不再预测）----
-# 口径：ChangeScope = 消费记录陈旧/缺失目标 ∩ launch 声明；闭包下游只作验证面。
-# 判据载体 = build-graph.psd1（唯一图声明）+ ProvenanceSets.props（域→目标）。
-# 判据不可得 ⇒ Refuse（禁回退全量）；不可建目标 ⇒ scope-gap 独立终止态。
-$buildTargets = @()
-# reason 前缀同源投影（词表 ≠ 空）：窄集只对「消费记录跨代/缺失」类 reason 生效。
-$narrowReasonPrefixes = @(
-    ((Get-BuildReasonCode -Name StaleGeneration) + ':'),
-    ((Get-BuildReasonCode -Name UpstreamGenerationNewer) + ':'),
-    ((Get-BuildReasonCode -Name ProvenanceUnrecorded) + ':')
-)
-$narrowable = @($narrowReasonPrefixes | Where-Object { $reason.StartsWith($_) }).Count -gt 0
-if ($narrowable) {
-    $graphPath = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\build-graph.psd1'
-    $graphModelPath = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Graph\GraphModel.psm1'
-    $scopeModulePath = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Graph\ScopeAlgebra.psm1'
-    $graphOk = $false
-    $graph = $null
-    if ((Test-Path -LiteralPath $graphPath) -and (Test-Path -LiteralPath $graphModelPath) -and (Test-Path -LiteralPath $scopeModulePath)) {
-        try {
-            # -Global：与 ScopeAlgebra 内部导入同一实例（模块作用域导入会生成嵌套实例 ⇒ 判据不可得，D-08）。
-            Import-Module $graphModelPath -Force -Global -DisableNameChecking
-            Import-Module $scopeModulePath -Force -Global -DisableNameChecking
-            $graph = Import-BuildGraph -Path $graphPath
-            $graphOk = $true
-        }
-        catch {
-            Write-Gate ("窄集判据不可得（build-graph.psd1 不可解析）：{0}" -f $_.Exception.Message) 'Red'
-        }
-    }
-    else {
-        Write-Gate '窄集判据不可得（缺 build-graph.psd1 / GraphModel / ScopeAlgebra）' 'Red'
-    }
-    # 判据不可得 ⇒ Refuse（用户裁决 2026-11-17：禁以「全量构建」掩盖窄集判据缺口）。
-    if (-not $graphOk) {
-        $decision = 'Refuse'
-        $reason = New-BuildReasonText -Name JudgeUnavailable -Detail 'narrow-graph'
-    }
-    else {
-    $scopeToTarget = Get-ProvenanceScopeTargetMap -DeclarationsPath $provenanceDeclarations
-    $declaredTargets = if ($graph.profiles.ContainsKey('launch')) { @($graph.profiles['launch'].targets) } else { @() }
-
-    # 陈旧/缺记录的消费域 → 目标（唯一映射实现 = ScopeAlgebra；禁两处内联三元）。
-    $staleTargets = @(ConvertTo-BuildScopeTargets -ScopeToTarget $scopeToTarget -Rows @($staleConsumers))
-    $unrecordedTargets = @(ConvertTo-BuildScopeTargets -ScopeToTarget $scopeToTarget -Rows @($unrecordedConsumers))
-
-    # 已证同代（只作 SkipSet 理由，不参与构建面推导）：该目标全部消费记录 Fresh。
-    $provablyFresh = @(foreach ($t in @($scopeToTarget.Values | Sort-Object -Unique)) {
-            $rows = @($consumerRows | Where-Object { [string]$_.Scope -eq [string]$t })
-            if ($rows.Count -gt 0 -and @($rows | Where-Object { [string]$_.State -ne 'Fresh' }).Count -eq 0) { $t }
-        })
-
-    $changeScope = Resolve-BuildChangeScope -Graph $graph -DeclaredTargets $declaredTargets `
-        -ChangedTargets @() -StaleTargets $staleTargets -UnrecordedTargets $unrecordedTargets `
-        -ProvablyFreshTargets $provablyFresh
-    $buildTargets = @($changeScope.CompileSet)
-    if ($changeScope.State -eq 'scope-gap' -and $decision -ne 'Refuse') {
-        $decision = 'Refuse'
-        $reason = New-BuildReasonText -Name ScopeGap -Detail ($changeScope.Gap -join ',')
-    }
-    }
-}
+# ---- 判定层边界：本件只判「是否构建」，不再计算构建范围 ----
+# 作用域（该建哪些工程）唯一实现 = 计划层 Resolve-BuildRunScope → BuildDecision；
+# 本件输出 buildTargets 会让同一事实出现第二套实现（见 2026-11-18 判定收敛方案 D1）。
 
 if ($Json) {
     $result = [ordered]@{
         decision         = $decision
         reasonCode       = $reason
         configuration    = $Configuration
-        # 窄集构建范围：非空且 narrowed=true 表示「只重建这些目标即可同代」；空 ⇒ 全量
-        buildTargets     = @($buildTargets)
-        narrowed         = [bool]($narrowable -and @($buildTargets).Count -gt 0)
         artifactsMissing = @($missing)
         staleConsumers   = @($staleConsumers | ForEach-Object {
             [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
@@ -670,10 +608,10 @@ if ($decision -eq 'Refuse') {
     elseif ($reason.StartsWith($codeScopeGap + ':')) {
         '补齐票据目标或声明面（作用域缺口：{0}）；禁以全量构建掩盖作用域缺口' -f $reason.Substring($codeScopeGap.Length + 1)
     }
-    elseif (@($buildTargets).Count -gt 0) {
-        'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f @($buildTargets).Count, ($buildTargets -join ',')
+    elseif (@($staleConsumers).Count -gt 0) {
+        'UI启动.bat --fast（按改动/消费陈旧收敛构建面；作用域由计划层计算）'
     }
-    else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }
+    else { 'UI启动.bat --fast（按改动收敛构建面）' }
     Write-Gate ('处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'DarkGray'
     exit 12
 }
@@ -705,9 +643,6 @@ if ($decision -eq 'Skip') {
 }
 
 Write-Gate ("decision=Build reason={0}" -f $reason) 'Yellow'
-if (@($buildTargets).Count -gt 0) {
-    Write-Gate ("窄集构建范围：{0}（跳过 launch 其余目标）" -f ($buildTargets -join ',')) 'DarkGray'
-}
 if ($reason.StartsWith($codeUpstreamNewer + ':')) {
     Write-Gate '上游烘焙产物已换代（Frame 侧重建）而本仓产物仍是旧代 ⇒ 重建本仓产物（否则运行期按旧 AssemblyRef 解析 ⇒ TypeLoadException）。' 'DarkGray'
     foreach ($c in $staleConsumers) {

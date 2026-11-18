@@ -26,9 +26,7 @@
     <ProjectReference Include="$(Proj_Share_Projection)" />
     <!-- ★ 表面模型门面 + 六域聚拢模块（2026-11-08 已并入 Share.Conversation.Rendering.Surface，减少表面专用工程） -->
     <!-- ★ 表面光栅原语已并入 Share.SurfacePaint（Raster/ 子目录）；2026-11-08 合并 -->
-    <!-- ★ 表面契约层（SurfacePaint.Contracts，2026-11-09 B1a）：端口就绪态/原因码/视口/皮肤，零依赖 -->
-    <ProjectReference Include="$(Proj_SurfacePaint_Contracts)" />
-    <!-- ★ 表面绘制内核（Share.SurfacePaint）：几何/边框/缓存键/逐层落笔，载体无关 -->
+    <!-- ★ 表面绘制内核（Share.SurfacePaint）：几何/边框/缓存键/逐层落笔，载体无关（2026-11-18 已并入原 SurfacePaint.Contracts 与 SurfaceVolume） -->
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
     <!-- ★ 通用信息传递内核（Share.Messaging）：信封/地址/状态机/路由/流控/闭包，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_Messaging)" />
@@ -38,8 +36,6 @@
     <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
     <!-- ★ 上行端口上下文内核（Share.PortContext）：容器-成员上下文唯一装配器/空因码/键轴/三出口同形，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_PortContext)" />
-    <!-- ★ 屏幕空间体积表模型（Share.SurfaceVolume）：DIP 体积字段 / tile 16×16 索引 / z 事件表 / 可见性归属纯函数；零依赖（厚度场公式经端口注入，真源在内核） -->
-    <ProjectReference Include="$(Proj_Share_SurfaceVolume)" />
     <!-- ★ 刷新拍准入内核（Share.RefreshBeat）：单拍闸/有界封送/拍记录/拍阶段账；只依赖 Modules.Threading 与 BCL，零 WinForms/零表面域 -->
     <ProjectReference Include="$(Proj_Share_RefreshBeat)" />
     <!-- ★ HierarchySupport 叶工程已整项目并入 Strategy\Observability（命名空间 Share.HierarchySupport 保留，源文件随迁）；本聚合不再承载该子项 -->

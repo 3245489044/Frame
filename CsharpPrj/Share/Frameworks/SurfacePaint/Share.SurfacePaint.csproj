@@ -25,9 +25,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 2026-11-09 B1a：契约层（端口就绪态/原因码/视口/皮肤）先行抽出，零依赖；
-         本工程只实现，不再拥有这些契约。 -->
-    <ProjectReference Include="$(Proj_SurfacePaint_Contracts)" />
     <!-- 通用契约内核（BCL-only，layer=1）：输入令牌 / 受控码 / 判定 / 诊断出口单源。 -->
     <ProjectReference Include="$(Proj_ContractFramework)" />
     <ProjectReference Include="$(Proj_Plate_Surface)" />
@@ -43,9 +40,6 @@
     <!-- 函数化场内核（Modules\Frameworks\FunctionFieldKernel，L1、BCL-only）：背景场 IBackdropField 的稀疏后端。
          真源即该 Modules 工程目录；Share → Modules 属放行方向，不触发 LB0001 / Share 出口规则。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FunctionFieldKernel)" />
-    <!-- 体积表/整屏求值模型（Share.SurfaceVolume，L3，BCL-only）：整窗呈现的四道闸模式只从该工程的组合根取，
-         本工程只做「读模式 → 选路径」，不持有第二处开关。 -->
-    <ProjectReference Include="$(Proj_Share_SurfaceVolume)" />
     <!-- 通用帧基座（Modules\Frameworks\SurfaceFrame，L1，BCL-only）：帧计划契约/算子词表/规划器。
          本工程只提供「载体事实 → 计划输入」的工厂，执行器留在载体侧。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />

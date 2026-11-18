@@ -5,6 +5,7 @@ using System.Threading;
 using Share.SurfaceVolume.Assembly;
 using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
+using Share.SurfaceVolume.Optical;
 
 namespace Share.SurfaceVolume;
 
@@ -107,6 +108,12 @@ public sealed record SurfacePipelinePorts
     /// <para>与体积表同源：卡片来自同一帧的同一批卡；板承载介质身份与版本追溯。</para>
     /// </summary>
     public ISurfaceFieldPort? Field { get; init; }
+
+    /// <summary>
+    /// UI 光学场的唯一交接点（可空 = 未装配；装配后每帧恰一次 <see cref="ISurfaceOpticalFieldPort.CommitFrame"/>）。
+    /// <para>装配后体积表改由 <see cref="ISurfaceOpticalFieldPort.Snapshot"/> 派生；未装配 ⇒ 沿用声明侧并集。</para>
+    /// </summary>
+    public ISurfaceOpticalFieldPort? Optical { get; init; }
 }
 
 /// <summary>
@@ -190,7 +197,8 @@ public static class SurfaceCompositionRoot
         ISurfaceVolumeFieldPort field,
         float depthQuantumDip,
         ISurfaceVolumeCompositor? compositor = null,
-        ISurfaceFieldPort? fieldWriter = null)
+        ISurfaceFieldPort? fieldWriter = null,
+        ISurfaceOpticalFieldPort? optical = null)
     {
         ArgumentNullException.ThrowIfNull(field);
 
@@ -200,6 +208,7 @@ public static class SurfaceCompositionRoot
             Compositor = compositor,
             FrameSource = source,
             Field = fieldWriter,
+            Optical = optical,
         });
         return source;
     }

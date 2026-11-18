@@ -317,13 +317,10 @@ if ($options.ForceBuild) { $decision = 'Build'; $reason = 'forced' }
 if ($options.NoBuild) { $decision = 'Skip'; $reason = 'no-build' }
 $sw.Stop()
 
-# 窄集构建范围：判定层只在跨代/缺记录时给出（gate.narrowed）；--full 强制清空（全量），
-# --fast 沿用窄集（显式重建时仍不做 launch 全量）。--no-build 不构建，自然不使用。
-$narrowTargets = @()
-if ($null -ne $gateJson -and [bool]$gateJson.narrowed) {
-    $narrowTargets = @($gateJson.buildTargets | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-}
-if ($options.FullBuild -or $options.NoBuild) { $narrowTargets = @() }
+# 构建作用域模式：判定层只回答「是否构建」，作用域由计划层唯一计算（Resolve-BuildRunScope）。
+# --full = 不做改动收敛（BuildSet = 票据闭包）；--fast/默认 = 按改动归属收敛。
+$scopeMode = if ($options.FullBuild) { 'full' } else { 'fast' }
+if ($options.NoBuild) { $scopeMode = 'fast' }
 
 # 判定行的**单一格式化点**：trace 文件、控制台、子进程日志（经 FILEDRIVEN_LAUNCH_DECISION）三处同字。
 $decisionLine = ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $decision, $reason, [int]$sw.Elapsed.TotalMilliseconds)
@@ -333,11 +330,6 @@ Write-LaunchTrace 'STEP' $decisionLine
 Write-LaunchConsole ("  " + $decisionLine) 'DarkGray'
 # 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见宿主日志初始化件）。
 $env:FILEDRIVEN_LAUNCH_DECISION = $decisionLine
-if ($narrowTargets.Count -gt 0) {
-    $narrowLine = ("[S3] 窄集：ok targets={0}（其余 launch 目标跳过）" -f ($narrowTargets -join ','))
-    Write-LaunchTrace 'STEP' $narrowLine
-    Write-LaunchConsole ("  " + $narrowLine) 'DarkGray'
-}
 if ($null -ne $gateJson) {
     Write-LaunchTrace 'EVIDENCE' ('[S3] gate=' + ($gateJson | ConvertTo-Json -Depth 6 -Compress))
     foreach ($p in @($gateJson.repos.PSObject.Properties)) {
@@ -408,10 +400,7 @@ if ($decision -eq 'Refuse') {
         $fastHint = if ($reason -like 'judge-unavailable:*') {
             '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动'
         }
-        elseif ($narrowTargets.Count -gt 0) {
-            'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f $narrowTargets.Count, ($narrowTargets -join ',')
-        }
-        else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }
+        else { 'UI启动.bat --fast（按改动收敛构建面；作用域由计划层计算）' }
         Write-LaunchConsole ('  处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'Yellow'
         Write-LaunchConsole '  说明：按策略不自动编译脏工作区，但也不允许用旧代产物启动（会以 TypeLoadException 在运行期炸）。' 'DarkGray'
         Exit-Launch -Code 7
@@ -466,14 +455,13 @@ if ($decision -eq 'Build') {
     }
 
     $buildEntry = Join-Path $repoRoot ([string]$contract['Build']['Entry'])
-    $buildScopeText = if ($narrowTargets.Count -gt 0) { 'plan=launch / targets=' + ($narrowTargets -join ',') } else { 'plan=launch（profile 全量）' }
+    $buildScopeText = 'plan=launch / scope=' + $scopeMode
     Write-LaunchConsole ("  构建中（{0} / mode={1} / {2}）..." -f [System.IO.Path]::GetFileName($buildEntry), [string]$contract['Build']['Mode'], $buildScopeText) 'Cyan'
 
     # 两阶段账本由 Plan 执行层（Invoke-BuildPlan run）唯一承担：本入口只判定与派发（E-06 / D-04）
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    # 作用域入口 = launch 计划（kind=launch）：本入口只声明窄集，构建/账本/生效断言由 Plan 执行层承担。
-    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true }
-    if ($narrowTargets.Count -gt 0) { $buildArgs['LaunchTargets'] = $narrowTargets }
+    # 作用域入口 = launch 计划（kind=launch）：本入口只声明 ScopeMode，构建/收敛/账本/生效断言由 Plan 执行层承担。
+    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true; ScopeMode = $scopeMode }
     # 显式全量重建（--full）不做在飞复用；其余情况由构建入口自行判定「等待 + 复用」。
     if ($options.FullBuild) { $buildArgs['NoInflightReuse'] = $true }
     # 构建输出边流式边留证：失败时从中提取具体原因（禁只回显退出码）。

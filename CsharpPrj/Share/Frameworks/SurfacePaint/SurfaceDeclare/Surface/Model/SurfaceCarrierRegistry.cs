@@ -219,6 +219,14 @@ public static class SurfaceCarrierRegistry
         ByCarrier["winforms_composed"] = new SurfaceCarrierAbility(
             "winforms_composed", UiWriteOutlet.CompositeSlice, UiCarrierComposition.Engine,
             UiCapabilityLevel.Emulated, "carrier-winforms:diagnostic-only-no-declaration");
+        // 宿主**实际使用**的载体 id（WinFormsStateChannel.CarrierId = "winforms"）。
+        // 此前未登记 ⇒ For("winforms")=null ⇒ Unregistered(None/Pinned) ⇒ MaxTier=T0 ⇒
+        // 玻璃档被钳死、整窗合成永不参与（2026-11-18 现场：composition=None / effectiveTier=T0）。
+        // 登记为 Engine：像素由引擎/CPU 合成产出，宿主只贴位图；采集准入 Emulated（WM_PRINT 不可靠）。
+        // 注意：这是「载体可承载的合成通道」声明，不等于「本帧一定合成成功」——成功与否仍由交付账判定。
+        ByCarrier["winforms"] = new SurfaceCarrierAbility(
+            "winforms", UiWriteOutlet.CompositeSlice, UiCarrierComposition.Engine,
+            UiCapabilityLevel.Emulated, "carrier-winforms:composed");
 
         ByControlType["htmlviewer"] = ByCarrier["html"];
         ByControlType["webview2"] = ByCarrier["html"];

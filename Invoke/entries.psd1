@@ -172,7 +172,7 @@
             Target = '..\..\Projects\BuildFramework\Entry\Build-Effective.ps1'
             # 作用域透传（-Project/-Plan）：Build-Effective 的作用域是必填项，
             # 入口若不透传，任何调用都只会得到「缺少作用域」（单入口无法按改动面生效）。
-            Map = @{ Configuration = 'Configuration'; Mode = 'Mode'; Assert = 'Assert'; Plan = 'Plan'; Project = 'Project' }
+            Map = @{ Configuration = 'Configuration'; Mode = 'Mode'; Assert = 'Assert'; Plan = 'Plan'; Project = 'Project'; Launch = 'Launch'; ScopeMode = 'ScopeMode' }
         }
 
         # ---------- 构建单入口（B7：阶段语义收敛；执行体仍是 Plan\Invoke-BuildPlan.ps1）----------

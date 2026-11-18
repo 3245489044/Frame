@@ -150,6 +150,29 @@ function Test-BuildPhaseAssetsReadyOne {
     if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) { return $false }
     return (Test-Path -LiteralPath $AssetsPath -PathType Leaf)
 }
+function Test-BuildPhaseAssetsFreshOne {
+    <#
+    .SYNOPSIS
+        新进入构建集的工程：assets 是否不早于工程文件与恢复声明面（mtime 判据）。
+    .DESCRIPTION
+        仅用于「侧车无该工程哈希记录」的场景（上次收敛只构建了子集）。
+        存在性由 Test-BuildPhaseAssetsReadyOne 负责；本函数只回答「是否足够新，无需再还原」。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)][string]$AssetsPath
+    )
+    if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $AssetsPath -PathType Leaf)) { return $false }
+    $assetsTime = [IO.File]::GetLastWriteTimeUtc($AssetsPath)
+    if ($assetsTime -lt [IO.File]::GetLastWriteTimeUtc($Project)) { return $false }
+    foreach ($rel in @('Directory.Packages.props', 'Directory.Build.props', 'Directory.Build.targets', 'global.json', 'NuGet.config', 'packages.lock.json')) {
+        $decl = Join-Path $RepoRoot $rel
+        if ((Test-Path -LiteralPath $decl -PathType Leaf) -and $assetsTime -lt [IO.File]::GetLastWriteTimeUtc($decl)) { return $false }
+    }
+    return $true
+}
 function Get-BuildPhaseRestoreState {
     <#
     .SYNOPSIS
@@ -186,6 +209,7 @@ function Get-BuildPhaseRestoreState {
     $pending = [System.Collections.Generic.List[string]]::new()
     $reason = ''
     $recordedHashes = $null
+    $hashChanged = $false
     if ($null -eq $recorded) {
         $reason = 'no-sidecar'
     }
@@ -219,7 +243,13 @@ function Get-BuildPhaseRestoreState {
                 $recordedHash = ''
                 $prop = @($recordedHashes.PSObject.Properties | Where-Object { $_.Name -eq $rel })
                 if ($prop.Count -gt 0) { $recordedHash = [string]$prop[0].Value }
-                if ([string]$hashes[$rel] -ne $recordedHash) { $pending.Add($p) }
+                if ([string]::IsNullOrWhiteSpace($recordedHash)) {
+                    # 侧车无记录 = 本工程新进入构建集（上次收敛只建了子集），不是「工程声明变了」。
+                    # 此时以 assets 与工程/声明面的修改时间判定：assets 不早于输入 ⇒ 视为已还原（禁整阶段全量）。
+                    if (-not (Test-BuildPhaseAssetsFreshOne -RepoRoot $RepoRoot -Project $p -AssetsPath $assets)) { $pending.Add($p) }
+                    continue
+                }
+                if ([string]$hashes[$rel] -ne $recordedHash) { $pending.Add($p); $hashChanged = $true }
             }
             default { $pending.Add($p) }
         }
@@ -227,8 +257,9 @@ function Get-BuildPhaseRestoreState {
 
     # 传递消费风险：工程文件（如 PackageReference）变化会改变其消费者 assets 的传递依赖。
     # 计划层没有反向消费闭包时，只还原「变化工程」会让消费者带着陈旧 assets 编译 ⇒ 保守回退整阶段。
+    # 仅对「侧车有记录且哈希确实变化」的工程生效；「新进入构建集但 assets 已新鲜」不触发整阶段全量。
     # 零变化仍走 skip（这是热路径的全部收益：只改源码时不还原任何工程）。
-    if ($pending.Count -gt 0 -and $pending.Count -lt $paths.Count) {
+    if ($hashChanged -and $pending.Count -gt 0 -and $pending.Count -lt $paths.Count) {
         $pending = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $paths) { $pending.Add($p) }
         $reason = 'project-changed-full-restore'

@@ -65,6 +65,11 @@ param(
     [string[]]$Key = @(),
     [string]$Configuration = 'Debug',
 
+    # 生效面重建（BakeFreshness 陈旧时唯一修复入口）：仅 -Action invoke-buildeffective 消费。
+    # 不声明会被 ValueFromRemainingArguments 吞进 RawArgs，调用治理按 R2 拒绝（判据提示因此不可达）。
+    [switch]$Launch,
+    [string]$ScopeMode = '',
+
     # 启动面透传通道（唯一）：bat 的 %* 原样进入 RawArgs，禁再经环境变量中转
     [string]$Product = '',
     [string]$EntryId = '',

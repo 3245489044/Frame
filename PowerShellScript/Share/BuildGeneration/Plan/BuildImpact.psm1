@@ -6,7 +6,7 @@
 .DESCRIPTION
     纯函数、零判定 IO（输入全部为结构事实）：票据目标 / 票据闭包 / 消费行 / 改动归属 / 引用索引。
     判定顺序（短路，禁并列）：
-      1 消费行无法归属（无程序集映射或映射出闭包）⇒ Unknown 显式 + 域回退为闭包（禁静默丢弃）
+      1 消费行无法归属（无程序集映射或映射出闭包）⇒ Unknown 显式（可见化），不据此扩大构建面
       2 记录陈旧/缺失行 → 工程 ⇒ Affected（内容零改动也重建）
       3 内容改动 → 工程 ⇒ Affected
       4 Compile = (Ticket ∩ Closure) ∪ (Affected ∩ Closure)；其余 ⇒ Skip
@@ -87,7 +87,8 @@ function Resolve-BuildImpact {
     .DESCRIPTION
         AffectedProjects = $null ⇒ 只按票据（无改动/记录判据）；
         非 $null（含空数组）⇒ 按「票据 ∪ 归属受影响」收敛。
-        Unknown 非空 ⇒ 判据不可判：Compile = 闭包（显式回退，域 = 闭包而非票据入口）。
+        Unknown 非空 ⇒ 只做显式可见化（不可归属行不参与 Compile 扩面）：
+        旧实现「Unknown ⇒ 回退整个闭包」会让一条孤儿消费记录把局部改动放大成全量重建。
     .OUTPUTS
         { Compile[]; Skip[]; Affected[]; Unknown[]; Gap[]; GapTicket[]; GapAffected[]; Narrowed; Reason }
     #>
@@ -147,12 +148,8 @@ function Resolve-BuildImpact {
     $unknown = @($attribution.Unknown)
     $compile = [System.Collections.Generic.List[string]]::new()
     $reason = 'no-narrow'
-    if ($unknown.Count -gt 0) {
-        # ⊥ 可见化：归属不可判 ⇒ 回退域 = 闭包（不是票据入口），并显式记 Unknown。
-        foreach ($p in $closureList) { $compile.Add($p) }
-        $reason = 'unknown-domain'
-    }
-    elseif ($null -ne $AffectedProjects -or $fromTicket.Count -gt 0) {
+    if ($null -ne $AffectedProjects -or $fromTicket.Count -gt 0 -or $unknown.Count -gt 0) {
+        # Unknown 只可见化、不扩面：不可归属行既不能证明某个工程受影响，也不该让整票全量重建。
         foreach ($p in $closureList) {
             if ($fromTicket.Contains($p) -or $fromAffected.Contains($p)) { $compile.Add($p) }
         }

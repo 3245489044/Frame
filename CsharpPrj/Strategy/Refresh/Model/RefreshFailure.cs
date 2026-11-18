@@ -97,7 +97,24 @@ namespace Strategy.Refresh.Model
                 Classify(exception),
                 IsFatalToDevice(exception),
                 State: string.Empty,
-                Detail: exception.GetType().Name);
+                Detail: Describe(exception));
+        }
+
+        /// <summary>
+        /// 失败细节的唯一文本化：**类型 + 消息摘要**。
+        /// <para>只留类型名会把定位信息丢掉——渲染器抛的是
+        /// <c>surface-card-face-missing: card=… slot=… backend=…</c>，卡键与槽键都在消息里；
+        /// 日志因此只能看到 <c>InvalidOperationException</c>，无法归因到具体卡。</para>
+        /// <para>截断 240 字符：按行可读性优先；完整消息仍由异常自身携带。</para>
+        /// </summary>
+        private static string Describe(Exception exception)
+        {
+            var type = exception.GetType().Name;
+            var message = exception.Message;
+            if (string.IsNullOrWhiteSpace(message)) return type;
+            const int max = 240;
+            var text = message.Length <= max ? message : message[..max] + "…";
+            return type + ": " + text;
         }
 
         /// <summary>诊断投影（唯一文本化入口；字段不拼串，消费方读结构）。</summary>

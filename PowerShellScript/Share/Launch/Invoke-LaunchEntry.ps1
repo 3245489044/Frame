@@ -474,8 +474,17 @@ if ($decision -eq 'Build') {
     # 作用域入口 = launch 计划（kind=launch）：本入口只声明窄集，构建/账本/生效断言由 Plan 执行层承担。
     $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true }
     if ($narrowTargets.Count -gt 0) { $buildArgs['LaunchTargets'] = $narrowTargets }
+    # 显式全量重建（--full）不做在飞复用；其余情况由构建入口自行判定「等待 + 复用」。
+    if ($options.FullBuild) { $buildArgs['NoInflightReuse'] = $true }
+    # 构建输出边流式边留证：失败时从中提取具体原因（禁只回显退出码）。
+    $buildOutput = [System.Collections.Generic.List[string]]::new()
     try {
-        & $buildEntry @buildArgs
+        # 6>&1：计划层的进度/失败行经 Write-Host（信息流）⇒ 必须并入才能提取原因；其余输出仍逐行流式。
+        & $buildEntry @buildArgs 6>&1 | ForEach-Object {
+            $line = if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
+            $buildOutput.Add($line)
+            $line
+        } | Out-Host
         $buildRc = Get-BuildNativeExitCode -Fallback 0
     }
     catch {
@@ -488,15 +497,44 @@ if ($decision -eq 'Build') {
         Write-LaunchConsole ("  构建异常：{0}（详见 trace）" -f $_.Exception.Message) 'Red'
     }
     $sw.Stop()
-    Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
-    Write-LaunchConsole ("  [S4] 构建完成：exit={0} took_ms={1}" -f $buildRc, [int]$sw.Elapsed.TotalMilliseconds) $(if ($buildRc -eq 0) { 'Green' } else { 'Red' })
+    # 10 = 构建入口判定「已在飞构建覆盖本次作用域」⇒ 复用现有产物（未构建，不是失败）。
+    $buildReused = ($buildRc -eq 10)
+
+    # 失败原因（判据载体 = 构建输出的结构化行）：[FAIL]/[REASON]/编译错误；无命中则取尾部非空行。
+    $buildReasonLines = @($buildOutput |
+        Where-Object { $_ -match '^\s*\[FAIL\]|^\s*\[REASON\]|: error [A-Z]+[0-9]+|error MSB[0-9]+|: fatal ' } |
+        Select-Object -Unique)
+    if ($buildRc -ne 0 -and -not $buildReused -and $buildReasonLines.Count -eq 0) {
+        $buildReasonLines = @($buildOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 8)
+    }
+    $buildReasonHead = if ($buildReasonLines.Count -gt 0) { ([string]$buildReasonLines[0]).Trim() } else { '未在输出中捕获（详见 trace）' }
+
+    $buildResult = if ($buildReused) { 'reused' } elseif ($buildRc -eq 0) { 'ok' } else { 'fail' }
+    Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $buildResult, $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
+    if ($buildReused) {
+        Write-LaunchConsole ("  [S4] 复用：已在飞构建覆盖本次作用域（未重复构建）took_ms={0}" -f [int]$sw.Elapsed.TotalMilliseconds) 'Green'
+    }
+    else {
+        Write-LaunchConsole ("  [S4] 构建完成：exit={0} took_ms={1}" -f $buildRc, [int]$sw.Elapsed.TotalMilliseconds) $(if ($buildRc -eq 0) { 'Green' } else { 'Red' })
+    }
+    if ($buildRc -ne 0 -and -not $buildReused) {
+        Write-LaunchTrace 'EVIDENCE' ('[S4] 失败原因：' + ($buildReasonLines -join ' | '))
+        Write-LaunchConsole '  失败原因（摘自构建输出）：' 'Yellow'
+        foreach ($l in @($buildReasonLines | Select-Object -First 12)) { Write-LaunchConsole ('   - ' + ([string]$l).Trim()) 'Yellow' }
+        if ($buildReasonLines.Count -gt 12) { Write-LaunchConsole ("   …（其余 {0} 条见 trace）" -f ($buildReasonLines.Count - 12)) 'DarkYellow' }
+    }
 
     # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。
-    #   5=busy · 2=judge-unavailable ⇒ 7=refuse · 8=not-effective · 其余非 0 ⇒ 4=build
+    #   10=reused（在飞构建已覆盖） · 5=busy · 2=judge-unavailable ⇒ 7=refuse · 8=not-effective · 其余非 0 ⇒ 4=build
     #   fail-open（运行意图）：非 0 一律降级为可见警告并用现有产物继续；--build-only 仍走下表。
-    if ($buildRc -ne 0 -and $failOpen) {
-        Write-LaunchTrace 'WARN' ("[S4] 构建失败（exit {0}）：fail-open 以现有产物继续启动" -f $buildRc)
-        Write-LaunchConsole ("  [WARN] 构建失败（exit {0}）⇒ 继续以现有（可能陈旧）产物启动；修复后重跑可获得新产物。" -f $buildRc) 'Yellow'
+    if ($buildReused) {
+        Write-LaunchTrace 'STEP' '[S4] 复用：ok source=inflight（已在飞构建覆盖本次作用域，未重复构建）'
+        $env:FILEDRIVEN_LAUNCH_DECISION = '[S3] 判定：ok decision=Skip reason=reuse-inflight took_ms=0'
+    }
+    elseif ($buildRc -ne 0 -and $failOpen) {
+        Write-LaunchTrace 'WARN' ("[S4] 构建失败（exit {0}）：{1} ⇒ fail-open 以现有产物继续启动" -f $buildRc, $buildReasonHead)
+        Write-LaunchConsole ("  [WARN] 构建失败（exit {0}）：{1}" -f $buildRc, $buildReasonHead) 'Yellow'
+        Write-LaunchConsole '         ⇒ 继续以现有（可能陈旧）产物启动；修复后重跑可获得新产物。' 'Yellow'
     }
     else {
         switch ([int]$buildRc) {

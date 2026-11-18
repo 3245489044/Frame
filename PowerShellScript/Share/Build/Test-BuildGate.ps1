@@ -409,6 +409,23 @@ if ($CompleteReceipt -or $UpdateStamp) {
     if ($null -ne $intent -and $null -ne $intent.PSObject.Properties['scope']) { $scopeDoc = $intent.scope }
     if ($null -eq $scopeDoc) { $scopeDoc = Get-GateScope }
     $scopeDigest = if ($null -ne $scopeDoc) { Get-Sha256Hex -Text ($scopeDoc | ConvertTo-Json -Depth 8 -Compress) } else { '' }
+    # 源漂移（P0-1）：构建输入快照（intent.repos，写于构建前）≠ 记账快照（$evidence，写于构建后）
+    #   ⇒ 产物不是一次同代构建的结果。判据载体 = 同一 buildId 的两份账，禁读进程叙述。
+    #   只对「声明已构建」（built）生效：adopted 不声明构建，不参与漂移判定。
+    $drift = [System.Collections.Generic.List[string]]::new()
+    $sourceDrift = $false
+    if ($effectiveOrigin -eq 'built' -and $null -ne $intent -and $null -ne $intent.repos) {
+        foreach ($key in @($evidence.Keys)) {
+            $cur = $evidence[$key]
+            $old = $null
+            $prop = @($intent.repos.PSObject.Properties | Where-Object { $_.Name -eq $key })
+            if ($prop.Count -gt 0) { $old = $prop[0].Value }
+            if ($null -eq $old) { $drift.Add(('repo-unknown:{0}' -f $key)); continue }
+            if ([string]$old.head -ne [string]$cur.head) { $drift.Add(('commit-changed:{0}' -f $key)); continue }
+            if ([string]$old.worktreeId -ne [string]$cur.worktreeId) { $drift.Add(('worktree-changed:{0}' -f $key)) }
+        }
+        $sourceDrift = $drift.Count -gt 0
+    }
     $payload = [ordered]@{
         schema        = $receiptSchema
         buildId       = $buildId
@@ -421,10 +438,15 @@ if ($CompleteReceipt -or $UpdateStamp) {
         scopeDigest   = $scopeDigest
         provenance    = Get-ProvenanceReceiptSummary
         repos         = $evidence
+        sourceDrift   = $sourceDrift
+        drift         = @($drift)
     }
     $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $receiptFile -Encoding UTF8
     if (Test-Path -LiteralPath $rebuildFlag) { Remove-Item -LiteralPath $rebuildFlag -Force -ErrorAction SilentlyContinue }
     Write-Gate ("已记录构建回执（buildId={0} origin={1}；{2} 仓）" -f $buildId, $effectiveOrigin, $evidence.Keys.Count) 'DarkGray'
+    if ($sourceDrift) {
+        Write-Gate ("源漂移：构建期间输入发生变化（{0}）⇒ 回执标记 source-drift，下次判定不按 fresh 放行" -f (@($drift) -join ', ')) 'Red'
+    }
     exit 0
 }
 
@@ -504,7 +526,11 @@ elseif ($null -eq $ledger) {
 }
 else {
     $expectedSchema = if ($ledgerLegacy) { 'build-gate-v2' } else { $receiptSchema }
-    if ([string]$ledger.schema -ne $expectedSchema) {
+    if ([bool]$ledger.sourceDrift) {
+        # 回执自述「构建期间源漂移」（P0-1）⇒ 产物 ≠ 同代输入，不得按 fresh 放行。
+        $reason = New-BuildReasonText -Name SourceDrift -Detail (@($ledger.drift) -join ',')
+    }
+    elseif ([string]$ledger.schema -ne $expectedSchema) {
         $reason = Get-BuildReasonCode -Name StampIncompatible
     }
     elseif ([string]$ledger.configuration -ne $Configuration) {
@@ -661,6 +687,9 @@ if ($decision -eq 'Skip') {
         Write-Gate ("decision=Skip reason={0}（工作区有构建相关改动 ⇒ 按策略不自动编译）" -f $reason) 'Yellow'
         if ($missing.Count -gt 0) {
             Write-Gate ("注意：关键产物仍缺 {0} 项，直接启动会以 exit 3 报缺件（补齐需显式构建）" -f $missing.Count) 'DarkRed'
+        }
+        if ($null -ne $ledger -and [bool]$ledger.sourceDrift) {
+            Write-Gate ("上次构建回执带源漂移（{0}）⇒ 现有产物不代表当前源码；要同代产物须显式构建" -f (@($ledger.drift) -join ', ')) 'DarkRed'
         }
         Write-Gate '显式构建：UI启动.bat --fast（快速） / --full（完整）；只想跑现有产物：直接启动即可' 'DarkGray'
     }

@@ -22,5 +22,7 @@
         ProvenanceDegenerate    = 'provenance-degenerate'
         ProvenanceNotConverged  = 'provenance-not-converged'
         UnknownDomain           = 'unknown-domain'
+        SourceDrift             = 'source-drift'
+        ReuseInflight           = 'reuse-inflight'
     }
 }

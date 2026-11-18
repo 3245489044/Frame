@@ -12,6 +12,9 @@
 # 阶段名受控词表（E-09）：阶段图只产出这些名字；新增阶段先改本表（禁只加代码）。
 $script:BuildPhaseNames = @('product', 'plan')
 
+# 影响代数（唯一判定实现）：-Global 保证调用方与本件同一实例（D-08）。
+Import-Module (Join-Path $PSScriptRoot 'BuildImpact.psm1') -Force -Global -DisableNameChecking
+
 # 内核件导入缓存（R-05）：同一路径不重复 Import-Module -Force（不动点每次重算不再重导）。
 $script:ImportedKernelPaths = @{}
 
@@ -135,7 +138,7 @@ function Build-BuildPhasePlan {
     $phases = @()
     $isLaunch = [string]::Equals($Kind, 'launch', [StringComparison]::OrdinalIgnoreCase)
     if ($null -ne $PresortedTargets) {
-        # 收敛：调用方已按「引用名 → 工程」拓扑序排好（收敛面关闭 ProjectReference 传递）⇒ 不再遍历计划工程。
+        # 收敛：调用方已按「引用名 → 工程」拓扑序排好（收敛面按引用闭合判定决定是否关闭传递）⇒ 不再遍历计划工程。
         $targets = @($PresortedTargets)
         if ($targets.Count -eq 0) { return [pscustomobject]@{ Phases = @(); Empty = $true } }
     }
@@ -209,18 +212,14 @@ function Resolve-BuildPlanFixedPoint {
 function Resolve-BuildRunScope {
     <#
     .SYNOPSIS
-        作用域裁决单点（唯一实现）：票据声明 ∪（归属受影响 ∩ 闭包）→ { Compile; Gap; Skip }。
+        作用域裁决单点（导出形态）：投影 Resolve-BuildImpact（唯一判定实现）。
     .DESCRIPTION
         此前同一事实有四套拼装（启动门窄集 / 快照归属 / 计划收敛 / ChangeScope），载体各异
-        ⇒ 同一次构建可能得出不同「该建什么」。本函数把集合代数收敛为一处：
-          · Compile = （Ticket ∩ Closure）∪（Affected ∩ Closure）；Affected=$null ⇒ 只用 Ticket；
-                      两者皆空 ⇒ 不收敛（Compile = Closure）
-          · Gap     = （Ticket ∪ Affected）− Closure（可见化，不阻断）
-          · Skip    = Closure − Compile
-        本件零 IO、零领域词；输入为绝对路径集合，输出按 Closure 声明序（阶段图再按引用名拓扑排）。
+        ⇒ 同一次构建可能得出不同「该建什么」。判定本体已收口到 BuildImpact.psm1；本函数只注入仓库根，
+        禁在此重写集合代数。
     .OUTPUTS
-        { Compile[]; Gap[]; GapTicket[]; GapAffected[]; Skip[]; Narrowed; Reason }  Reason ∈ { no-narrow, narrowed, empty }
-        Gap = GapTicket ∪ GapAffected（计数用）；来源分组供日志分行（E-13）。
+        { Compile[]; Gap[]; GapTicket[]; GapAffected[]; Skip[]; Narrowed; Reason }
+        Reason ∈ { no-narrow, narrowed, empty, unknown-domain }
     #>
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -229,69 +228,17 @@ function Resolve-BuildRunScope {
         [AllowNull()]$AffectedProjects = $null
     )
 
-    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
-    $closureSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $closureList = [System.Collections.Generic.List[string]]::new()
-    foreach ($p in @($Closure)) {
-        if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
-        $abs = [IO.Path]::GetFullPath((Join-Path $root ([string]$p)))
-        if ($closureSet.Add($abs)) { $closureList.Add($abs) }
-    }
-
-    $gap = [System.Collections.Generic.List[string]]::new()
-    # 越界来源分组（E-13）：票据越界 vs 变更越界语义不同（前者=票据声明越出闭包，后者=受影响面越出闭包），
-    # 并集只作计数，日志必须分行 ⇒ 两个来源各持一个列表（禁把两种越界压成一条）。
-    $gapTicket = [System.Collections.Generic.List[string]]::new()
-    $gapAffected = [System.Collections.Generic.List[string]]::new()
-    $fromTicket = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($p in @($TicketProjects)) {
-        if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
-        $abs = [IO.Path]::GetFullPath([string]$p)
-        if ($closureSet.Contains($abs)) { [void]$fromTicket.Add($abs) }
-        else {
-            if (-not $gapTicket.Contains($abs)) { $gapTicket.Add($abs) }
-            if (-not $gap.Contains($abs)) { $gap.Add($abs) }
-        }
-    }
-
-    $fromAffected = $null
-    if ($null -ne $AffectedProjects) {
-        $fromAffected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($p in @($AffectedProjects)) {
-            if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
-            $abs = [IO.Path]::GetFullPath([string]$p)
-            if ($closureSet.Contains($abs)) { [void]$fromAffected.Add($abs) }
-            else {
-                if (-not $gapAffected.Contains($abs)) { $gapAffected.Add($abs) }
-                if (-not $gap.Contains($abs)) { $gap.Add($abs) }
-            }
-        }
-    }
-
-    $compile = [System.Collections.Generic.List[string]]::new()
-    $reason = 'no-narrow'
-    if ($fromTicket.Count -gt 0 -or $null -ne $fromAffected) {
-        foreach ($p in $closureList) {
-            if ($fromTicket.Contains($p) -or ($null -ne $fromAffected -and $fromAffected.Contains($p))) { $compile.Add($p) }
-        }
-        $reason = if ($compile.Count -eq 0) { 'empty' } else { 'narrowed' }
-    }
-    else {
-        foreach ($p in $closureList) { $compile.Add($p) }
-    }
-
-    $compileSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($p in $compile) { [void]$compileSet.Add($p) }
-    $skip = @($closureList | Where-Object { -not $compileSet.Contains([string]$_) })
-
+    Import-BuildKernelModule -Path (Join-Path $PSScriptRoot 'BuildImpact.psm1')
+    $impact = Resolve-BuildImpact -RepoRoot $RepoRoot -Closure @($Closure) -TicketProjects @($TicketProjects) `
+        -AffectedProjects $AffectedProjects
     return [pscustomobject]@{
-        Compile     = @($compile.ToArray())
-        Gap         = @($gap.ToArray())
-        GapTicket   = @($gapTicket.ToArray())
-        GapAffected = @($gapAffected.ToArray())
-        Skip        = @($skip)
-        Narrowed    = ($reason -eq 'narrowed')
-        Reason      = $reason
+        Compile     = @($impact.Compile)
+        Gap         = @($impact.Gap)
+        GapTicket   = @($impact.GapTicket)
+        GapAffected = @($impact.GapAffected)
+        Skip        = @($impact.Skip)
+        Narrowed    = [bool]$impact.Narrowed
+        Reason      = [string]$impact.Reason
     }
 }
 

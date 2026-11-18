@@ -48,6 +48,9 @@
     <!-- 帧链路通用内核（Modules\Frameworks\FrameLink，L1，BCL-only）：按拍账 / 原因行 / token 配对。
          本工程只保留领域门面（词表与原因码映射），不得再维护第二份拍账或配对逻辑。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FrameLink)" />
+    <!-- 表面帧计划内核（Modules\Frameworks\SurfaceFrame，L1，BCL-only）：计划模型/规划器/能力集真源；
+         本工程只做计划执行（GDI 落笔），不再内联一份计划模型。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
 
     <!-- 2026-11-18：移除 Share.Conversation 传递引用后，源码实际使用的类型必须直接登记（禁靠传递闭包）。
          Plate.JsonMethod=JSON 原语；Common=日志/通用；CapabilityResolution=能力矩阵/档位；

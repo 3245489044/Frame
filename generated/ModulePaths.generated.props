@@ -81,6 +81,7 @@
     <Mod_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\</Mod_Modules_Frameworks_FrameLink>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
     <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
+    <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
     <Mod_Node>$(CsharpPrjDir)Modules\Data\Node\</Mod_Node>
     <Mod_Modules_Data_NodeText>$(CsharpPrjDir)Modules\Data\NodeText\</Mod_Modules_Data_NodeText>
     <Mod_Observe>$(CsharpPrjDir)Modules\Frameworks\Observe\</Mod_Observe>
@@ -243,6 +244,7 @@
     <Proj_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\Modules.Frameworks.FrameLink.csproj</Proj_Modules_Frameworks_FrameLink>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
     <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>
+    <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
     <Proj_Node>$(CsharpPrjDir)Modules\Data\Node\Modules.Node.csproj</Proj_Node>
     <Proj_Modules_Data_NodeText>$(CsharpPrjDir)Modules\Data\NodeText\Modules.Data.NodeText.csproj</Proj_Modules_Data_NodeText>
     <Proj_Observe>$(CsharpPrjDir)Modules\Frameworks\Observe\Observe.csproj</Proj_Observe>

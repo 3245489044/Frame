@@ -111,6 +111,9 @@
     <!-- 函数化场内核（Modules\Frameworks\FunctionFieldKernel，L1、BCL-only）：真源即该工程目录，
          供背景场按 IBackdropField 消费 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FunctionFieldKernel)" />
+    <!-- 表面帧计划内核（Modules\Frameworks\SurfaceFrame，L1、BCL-only）：
+         载体无关的绘制计划（算子/步骤/逐面/页场/指纹/能力集）；GDI/CSS/引擎只做执行器。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
     <!-- 同步协议 MVP（Modules\Frameworks\Sync）：协议 v1 契约 + 进程内三端环路；下游仅经本聚合工程消费 -->
     <ProjectReference Include="$(Proj_Sync)" />
   </ItemGroup>

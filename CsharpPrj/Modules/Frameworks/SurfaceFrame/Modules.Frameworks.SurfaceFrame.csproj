@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>表面帧计划内核（SurfaceFrame）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>载体无关的绘制计划模型与规划器（BCL-only）：DIP 几何 / 绘制算子词表 / 步骤与参数 / 逐面计划 / 页场计划 / 帧计划指纹 / 能力集与降级表 / 计划请求。GDI、CSS、引擎都退化为计划执行器；执行器内不得再判材质/档位/能力。</ModuleRule_Description>
+    <ModuleRule_Keywords>表面;绘制计划;算子;能力集;指纹;载体无关</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference、零 PackageReference；禁止 System.Drawing / System.Windows.Forms / Share.* / GameEditor.*" />
+    <ModuleRule_Rule Include="真源唯一：源文件就在本工程目录，禁再在 Share.SurfacePaint 保留同名副本" />
+    <ModuleRule_Rule Include="计划是载体中立产物：HTML/CSS 与 D3D/GDI 共用同一份，不得按载体分叉计划模型" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Modules.Frameworks.SurfaceFrame</AssemblyName>
+    <RootNamespace>Modules.Frameworks.SurfaceFrame</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <Description>表面帧计划内核（载体无关，BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

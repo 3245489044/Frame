@@ -36,8 +36,8 @@
     <ProjectReference Include="$(Proj_Plate_Surface)" />
     <!-- 平台级 JSON 框架（唯一 JSON 出口）：声明解析与词表反序列化。 -->
     <ProjectReference Include="$(Proj_JsonMethod)" />
-    <!-- 表面失败/降级原因码单源（SurfaceReason / SurfaceReasonCode）：契约违例不手写同义字面量。 -->
-    <ProjectReference Include="$(Proj_SurfacePaint_Contracts)" />
+    <!-- 表面失败/降级原因码单源（SurfaceReason / SurfaceReasonCode）：契约违例不手写同义字面量。已并入 Share.SurfacePaint（2026-11-18 合并）。 -->
+    <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
     <!-- 2026-11-16 c04-p11（A1）：裁决类型/纯策略唯一身份 = Card.Contract（UiSurfacePolicy）。
          机制层只承载裁决结果，不再持有「能不能透 / 哪个通道 / 是不是玻璃」的判定。
          例外登记：CsharpPrj\modules.json exceptions.references（from=Modules.Frameworks.SurfaceDeclare）。 -->

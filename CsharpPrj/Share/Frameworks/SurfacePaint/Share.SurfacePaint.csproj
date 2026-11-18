@@ -40,9 +40,6 @@
     <!-- 函数化场内核（Modules\Frameworks\FunctionFieldKernel，L1、BCL-only）：背景场 IBackdropField 的稀疏后端。
          真源即该 Modules 工程目录；Share → Modules 属放行方向，不触发 LB0001 / Share 出口规则。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FunctionFieldKernel)" />
-    <!-- 通用帧基座（Modules\Frameworks\SurfaceFrame，L1，BCL-only）：帧计划契约/算子词表/规划器。
-         本工程只提供「载体事实 → 计划输入」的工厂，执行器留在载体侧。 -->
-    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
     <!-- 帧原语内核（Modules\Frameworks\Frame，L1，BCL-only）：帧 id / 三段账 / 合成必要性判据。
          本工程的 SurfaceFrameLedger / SurfaceComposeNecessityCriterion 只做域枚举映射，不再自己记账。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Frame)" />

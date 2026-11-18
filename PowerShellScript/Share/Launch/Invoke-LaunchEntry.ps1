@@ -13,6 +13,10 @@
     退出码（契约 ExitCodes）：0=ok / 2=precondition / 3=closure / 4=build / 5=busy / 6=smoke / 7=stale-generation
    7 = 构建判定为 Refuse（本仓产物跨代 ∧ 工作树脏 ⇒ 不自动编译且拒绝启动，禁以混合代运行）。
     0 只由 S6 的进程结构事实（ExitCode）产生；命令模式（gate-only/diagnose/build-only）用完成码常量，不产生常量 0。
+
+    fail-open（契约 Build.FailOpen）：凡「目标是运行产品」的启动（含 --fast/--full/--no-build），
+    构建失败、产物陈旧、跨代拒编、前置断言不通过一律降级为可见警告并继续启动（以现有产物运行）；
+    只有 --build-only（无运行意图的纯构建命令）仍按构建结果返回非零。
 #>
 [CmdletBinding()]
 param(
@@ -278,6 +282,10 @@ Write-LaunchTrace 'STEP' ("[S2] 参数解析：ok switches=noBuild:{0},force:{1}
             [bool]$options.BuildOnly, [bool]$options.Smoke, [bool]$options.Interactive)
 $script:NoPause = [bool]$options.NoPause
 
+# fail-open（契约 Build.FailOpen）：运行意图的启动不因构建/陈旧失败而阻断；--build-only 例外（纯构建命令须返回构建结果）。
+$failOpen = ([bool]$contract['Build']['FailOpen']) -and (-not $options.BuildOnly)
+$skipReason = ''
+
 # 命令模式完成码（gate-only / diagnose / build-only）：0 = 命令完成，不是「进程存活」判定（后者仅 S6 产生）
 $commandOkCode = 0
 
@@ -368,27 +376,46 @@ if ($options.GateOnly -or $options.Diagnose) {
 
 # ---- S3.5 跨仓代际拒绝（Refuse）：不自动编译（脏策略）且拒绝启动（禁混合代运行）----
 if ($decision -eq 'Refuse') {
-    Write-LaunchTrace 'ERROR' ("[S3.5] 跨代/判据缺口拒绝启动：{0}" -f $reason)
-    if ($reason -like 'judge-unavailable:*') {
-        Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+    if ($failOpen) {
+        # fail-open：跨代/判据缺口不阻断运行；只把风险打印出来，仍用现有产物启动。
+        Write-LaunchTrace 'WARN' ("[S3.5] 跨代/判据缺口：不编译（fail-open 以现有产物启动）：{0}" -f $reason)
+        if ($reason -like 'judge-unavailable:*') {
+            Write-LaunchConsole '  [WARN] 构建判据不可得（无法判定源码↔产物是否同代）⇒ 不构建，直接以现有产物启动。' 'Yellow'
+        }
+        else {
+            Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代（跨仓混合代）⇒ 不自动编译，直接以现有产物启动。' 'Yellow'
+        }
+        foreach ($s in @($gateJson.staleConsumers)) {
+            if ($null -eq $s) { continue }
+            Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
+        }
+        Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，用 --fast 显式重建后再启动。' 'DarkGray'
+        $decision = 'Skip'
+        $skipReason = 'stale-generation'
     }
     else {
-        Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（跨仓混合代），且工作树有构建相关改动。' 'Red'
+        Write-LaunchTrace 'ERROR' ("[S3.5] 跨代/判据缺口拒绝启动：{0}" -f $reason)
+        if ($reason -like 'judge-unavailable:*') {
+            Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+        }
+        else {
+            Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（跨仓混合代），且工作树有构建相关改动。' 'Red'
+        }
+        foreach ($s in @($gateJson.staleConsumers)) {
+            if ($null -eq $s) { continue }
+            Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
+        }
+        $fastHint = if ($reason -like 'judge-unavailable:*') {
+            '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动'
+        }
+        elseif ($narrowTargets.Count -gt 0) {
+            'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f $narrowTargets.Count, ($narrowTargets -join ',')
+        }
+        else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }
+        Write-LaunchConsole ('  处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'Yellow'
+        Write-LaunchConsole '  说明：按策略不自动编译脏工作区，但也不允许用旧代产物启动（会以 TypeLoadException 在运行期炸）。' 'DarkGray'
+        Exit-Launch -Code 7
     }
-    foreach ($s in @($gateJson.staleConsumers)) {
-        if ($null -eq $s) { continue }
-        Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
-    }
-    $fastHint = if ($reason -like 'judge-unavailable:*') {
-        '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动'
-    }
-    elseif ($narrowTargets.Count -gt 0) {
-        'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f $narrowTargets.Count, ($narrowTargets -join ',')
-    }
-    else { 'UI启动.bat --fast（窄集不可判定 ⇒ 全量重建）' }
-    Write-LaunchConsole ('  处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'Yellow'
-    Write-LaunchConsole '  说明：按策略不自动编译脏工作区，但也不允许用旧代产物启动（会以 TypeLoadException 在运行期炸）。' 'DarkGray'
-    Exit-Launch -Code 7
 }
 
 # ---- S4 构建（按需；唯一构建路径 = Build-Effective）----
@@ -466,35 +493,48 @@ if ($decision -eq 'Build') {
 
     # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。
     #   5=busy · 2=judge-unavailable ⇒ 7=refuse · 8=not-effective · 其余非 0 ⇒ 4=build
-    switch ([int]$buildRc) {
-        0 { }
-        2 {
-            Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 judge-unavailable）⇒ 拒绝启动，也不回退全量构建。' 'Red'
-            Exit-Launch -Code 7
-        }
-        5 {
-            Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定/单飞拒绝），本次未生效。' 'Red'
-            Exit-Launch -Code 5
-        }
-        7 {
-            Write-LaunchConsole '[launch] exit 7：构建判定为 Refuse（跨代且工作树有改动）⇒ 拒绝启动。' 'Red'
-            Exit-Launch -Code 7
-        }
-        8 {
-            Write-LaunchConsole '[launch] exit 8：生效面未成立（编译成功但装载面与产物不同源），任务未完成。' 'Red'
-            Exit-Launch -Code 8
-        }
-        default {
-            Write-LaunchConsole ("[launch] exit 4：构建失败（exit {0}，见上方输出）" -f $buildRc) 'Red'
-            Exit-Launch -Code 4
+    #   fail-open（运行意图）：非 0 一律降级为可见警告并用现有产物继续；--build-only 仍走下表。
+    if ($buildRc -ne 0 -and $failOpen) {
+        Write-LaunchTrace 'WARN' ("[S4] 构建失败（exit {0}）：fail-open 以现有产物继续启动" -f $buildRc)
+        Write-LaunchConsole ("  [WARN] 构建失败（exit {0}）⇒ 继续以现有（可能陈旧）产物启动；修复后重跑可获得新产物。" -f $buildRc) 'Yellow'
+    }
+    else {
+        switch ([int]$buildRc) {
+            0 { }
+            2 {
+                Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 judge-unavailable）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+                Exit-Launch -Code 7
+            }
+            5 {
+                Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定/单飞拒绝），本次未生效。' 'Red'
+                Exit-Launch -Code 5
+            }
+            7 {
+                Write-LaunchConsole '[launch] exit 7：构建判定为 Refuse（跨代且工作树有改动）⇒ 拒绝启动。' 'Red'
+                Exit-Launch -Code 7
+            }
+            8 {
+                Write-LaunchConsole '[launch] exit 8：生效面未成立（编译成功但装载面与产物不同源），任务未完成。' 'Red'
+                Exit-Launch -Code 8
+            }
+            default {
+                Write-LaunchConsole ("[launch] exit 4：构建失败（exit {0}，见上方输出）" -f $buildRc) 'Red'
+                Exit-Launch -Code 4
+            }
         }
     }
 
     # 回执同由 Plan 执行层写入；本入口不再重复登记（禁双写）
 }
 else {
-    Write-LaunchTrace 'STEP' '[S4] 构建：skip（判定=新鲜）'
-    Write-LaunchConsole '  跳过构建（判定=新鲜）。' 'Green'
+    if ($skipReason -eq 'stale-generation') {
+        Write-LaunchTrace 'STEP' '[S4] 构建：skip（fail-open：产物陈旧/跨代，以现有产物启动）'
+        Write-LaunchConsole '  跳过构建（产物陈旧/跨代；fail-open 以现有产物启动）。' 'Yellow'
+    }
+    else {
+        Write-LaunchTrace 'STEP' '[S4] 构建：skip（判定=新鲜）'
+        Write-LaunchConsole '  跳过构建（判定=新鲜）。' 'Green'
+    }
 }
 
 if ($options.BuildOnly) {
@@ -528,19 +568,34 @@ foreach ($precondition in @($contract['Preconditions'])) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             # fail-closed：先置全局哨兵 -1（禁写局部 $LASTEXITCODE：嵌套脚本里会遮蔽自动变量、读不到子脚本退出码）
             $global:LASTEXITCODE = -1
+            $closureJudgeFailed = $false
             try { & $closureGate -Check }
             catch {
                 $sw.Stop()
-                Write-LaunchTrace 'ERROR' ('[S5] 装配闭包：异常 ' + $_.Exception.Message)
-                Write-LaunchConsole ('[launch] exit 3：装配闭包判定不可得（' + $_.Exception.Message + '）') 'Red'
-                Exit-Launch -Code 3
+                if ($failOpen) {
+                    $closureJudgeFailed = $true
+                    Write-LaunchTrace 'WARN' ('[S5] 装配闭包：判定异常（fail-open 继续启动）' + $_.Exception.Message)
+                    Write-LaunchConsole ('  [WARN] 装配闭包判定不可得（' + $_.Exception.Message + '）⇒ fail-open 继续启动。') 'Yellow'
+                }
+                else {
+                    Write-LaunchTrace 'ERROR' ('[S5] 装配闭包：异常 ' + $_.Exception.Message)
+                    Write-LaunchConsole ('[launch] exit 3：装配闭包判定不可得（' + $_.Exception.Message + '）') 'Red'
+                    Exit-Launch -Code 3
+                }
             }
-            $closureRc = Get-BuildNativeExitCode -Fallback -1
+            $closureRc = if ($closureJudgeFailed) { 0 } else { Get-BuildNativeExitCode -Fallback -1 }
             $sw.Stop()
-            Write-LaunchTrace 'STEP' ("[S5] 装配闭包：result={0} exit={1} took_ms={2}" -f $(if ($closureRc -eq 0) { 'ok' } else { 'fail' }), $closureRc, [int]$sw.Elapsed.TotalMilliseconds)
+            $closureState = if ($closureJudgeFailed) { 'unavailable' } elseif ($closureRc -eq 0) { 'ok' } else { 'fail' }
+            Write-LaunchTrace 'STEP' ("[S5] 装配闭包：result={0} exit={1} took_ms={2}" -f $closureState, $closureRc, [int]$sw.Elapsed.TotalMilliseconds)
             if ($closureRc -ne 0) {
-                Write-LaunchConsole '[launch] exit 3：装配闭包不完整（见上方缺件清单）' 'Red'
-                Exit-Launch -Code 3
+                if ($failOpen) {
+                    Write-LaunchTrace 'WARN' ("[S5] 装配闭包不完整（exit {0}）：fail-open 继续启动" -f $closureRc)
+                    Write-LaunchConsole '  [WARN] 装配闭包不完整（见上方缺件清单）⇒ fail-open 继续启动；缺件时宿主可能启不来。' 'Yellow'
+                }
+                else {
+                    Write-LaunchConsole '[launch] exit 3：装配闭包不完整（见上方缺件清单）' 'Red'
+                    Exit-Launch -Code 3
+                }
             }
         }
         'binary-contract' {
@@ -554,8 +609,14 @@ foreach ($precondition in @($contract['Preconditions'])) {
             $preflightRc = Get-BuildNativeExitCode -Fallback 0
             Write-LaunchTrace 'STEP' ("[S5] 二进制契约：result={0} exit={1} mode={2}" -f $(if ($preflightRc -eq 0) { 'ok' } else { 'fail' }), $preflightRc, $options.ContractPreflight)
             if ($preflightRc -ne 0) {
-                Write-LaunchConsole '[launch] exit 3：二进制契约断裂（产物间符号不可解析，直接启动会 TypeLoadException）' 'Red'
-                Exit-Launch -Code 3
+                if ($failOpen) {
+                    Write-LaunchTrace 'WARN' ("[S5] 二进制契约断裂（exit {0}）：fail-open 继续启动" -f $preflightRc)
+                    Write-LaunchConsole '  [WARN] 二进制契约断裂（符号不可解析）⇒ fail-open 继续启动；可能以 TypeLoadException 退出。' 'Yellow'
+                }
+                else {
+                    Write-LaunchConsole '[launch] exit 3：二进制契约断裂（产物间符号不可解析，直接启动会 TypeLoadException）' 'Red'
+                    Exit-Launch -Code 3
+                }
             }
         }
         default {

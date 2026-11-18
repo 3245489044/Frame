@@ -28,6 +28,9 @@
         Configuration = 'Debug'
         # 启动构建作用域 = launch 计划（kind=launch）；唯一执行体 = Plan\Invoke-BuildPlan.ps1。
         PlanId        = 'launch'
+        # fail-open：构建失败 / 产物陈旧 / 跨代拒编只打印警告，仍以现有产物启动。
+        # 例外：--build-only 是纯构建命令（无运行意图）⇒ 仍按构建结果返回非零。
+        FailOpen      = $true
     }
 
     Preconditions = @('assembly-closure')

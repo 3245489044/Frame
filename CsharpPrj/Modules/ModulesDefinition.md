@@ -48,6 +48,7 @@
 | `Sync` | `Modules\Frameworks\Sync` | 同步协议 v1 契约与三端环路（Authority/Replica/Transport） |
 | `ValidationFramework` | `Modules\Frameworks\ValidationFramework` | 声明式校验引擎、提供器、反馈与验证 |
 | `LayoutKernel` | `Modules\Frameworks\LayoutKernel` | UI 智能排布内核：比例/最小像素/行带回收、分割面板几何、脏块判定、latest-wins 调度与收敛、投影判据 |
+| `MotionKernel` | `Modules\Frameworks\MotionKernel` | 运动/装配动画内核：单调时钟与 dt 钳制、节点级动画状态机（显形/分离/脉冲）、沿路径标量推进、每帧动画预算（插值单源 = `AssemblyMotion`） |
 | `CapabilityResolution` | `Modules\Frameworks\CapabilityResolution` | 层 + 能力三态 + fallback + 规范签名（BCL-only） |
 | `Frame` | `Modules\Frameworks\Frame` | 帧 id / 三段账 / 合成必要性判据（BCL-only、零引用） |
 | `FunctionFieldKernel` | `Modules\Frameworks\FunctionFieldKernel` | 函数化场内核（背景场 `IBackdropField` 消费） |

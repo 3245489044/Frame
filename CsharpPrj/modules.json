@@ -135,6 +135,7 @@
 
     "Modules.Frameworks.Physics2D": "Modules\\Frameworks\\Physics2D\\Modules.Frameworks.Physics2D.csproj",
     "Modules.Frameworks.LayoutKernel": "Modules\\Frameworks\\LayoutKernel\\Modules.Frameworks.LayoutKernel.csproj",
+    "Modules.Frameworks.MotionKernel": "Modules\\Frameworks\\MotionKernel\\Modules.Frameworks.MotionKernel.csproj",
     "Node": "Modules\\Data\\Node\\Modules.Node.csproj",
     "Modules.Data.NodeText": "Modules\\Data\\NodeText\\Modules.Data.NodeText.csproj",
     "Observe": "Modules\\Frameworks\\Observe\\Observe.csproj",

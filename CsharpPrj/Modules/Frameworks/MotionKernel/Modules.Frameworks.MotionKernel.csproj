@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.MotionKernel - 运动/装配动画内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>载体无关的动画机制：单调时钟与 dt 钳制、节点级动画状态机（显形/分离/脉冲）、沿路径标量推进、每帧动画预算。只出标量与状态；不持有节点身份、不含几何、不含业务语义。</ModuleRule_Description>
+    <ModuleRule_Keywords>动画;状态机;时钟;推进;预算</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="只引用 Plate.Mathematics：插值单源 = AssemblyMotion，禁第二套 Lerp/Clamp/Progress/缓动曲线" />
+    <ModuleRule_Rule Include="门禁载体无关：禁止 System.Drawing / System.Windows.Forms / Card.* / Agent.* / GameEditor.* / ECS.*" />
+    <ModuleRule_Rule Include="真源唯一：动画状态机与每帧预算只在本工程；调用方只做身份与几何映射" />
+    <ModuleRule_Rule Include="确定性：禁 Random / DateTime.Now；时间由调用方注入" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>Modules.Frameworks.MotionKernel</AssemblyName>
+    <RootNamespace>Modules.Frameworks.MotionKernel</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <Description>运动/装配动画内核 — 时钟/状态机/沿路径推进/每帧预算（标量单源，插值转调 AssemblyMotion）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 插值单源（Progress / Approach / RevealScale / RevealAlpha / SeparationFactor）：
+         本工程不得再写第二套标量插值（SingleImplementation）。 -->
+    <ProjectReference Include="$(Proj_Mathematics)" />
+  </ItemGroup>
+
+</Project>

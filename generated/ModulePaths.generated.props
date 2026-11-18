@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-18 14:42:31
+  生成时间: 2026-11-18 21:53:01
 -->
 <Project>
 
@@ -77,11 +77,12 @@
     <Mod_Modules_Frameworks_Messaging>$(CsharpPrjDir)Modules\Frameworks\Messaging\</Mod_Modules_Frameworks_Messaging>
     <Mod_Modules_Frameworks_FunctionFieldKernel>$(CsharpPrjDir)Modules\Frameworks\FunctionFieldKernel\</Mod_Modules_Frameworks_FunctionFieldKernel>
     <Mod_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\</Mod_Modules_Frameworks_Signal>
+    <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
     <Mod_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\</Mod_Modules_Frameworks_Frame>
     <Mod_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\</Mod_Modules_Frameworks_FrameLink>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
     <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
-    <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
+    <Mod_Modules_Frameworks_MotionKernel>$(CsharpPrjDir)Modules\Frameworks\MotionKernel\</Mod_Modules_Frameworks_MotionKernel>
     <Mod_Node>$(CsharpPrjDir)Modules\Data\Node\</Mod_Node>
     <Mod_Modules_Data_NodeText>$(CsharpPrjDir)Modules\Data\NodeText\</Mod_Modules_Data_NodeText>
     <Mod_Observe>$(CsharpPrjDir)Modules\Frameworks\Observe\</Mod_Observe>
@@ -240,11 +241,12 @@
     <Proj_Modules_Frameworks_Messaging>$(CsharpPrjDir)Modules\Frameworks\Messaging\Modules.Frameworks.Messaging.csproj</Proj_Modules_Frameworks_Messaging>
     <Proj_Modules_Frameworks_FunctionFieldKernel>$(CsharpPrjDir)Modules\Frameworks\FunctionFieldKernel\Modules.Frameworks.FunctionFieldKernel.csproj</Proj_Modules_Frameworks_FunctionFieldKernel>
     <Proj_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\Modules.Frameworks.Signal.csproj</Proj_Modules_Frameworks_Signal>
+    <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
     <Proj_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\Modules.Frameworks.Frame.csproj</Proj_Modules_Frameworks_Frame>
     <Proj_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\Modules.Frameworks.FrameLink.csproj</Proj_Modules_Frameworks_FrameLink>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
     <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>
-    <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
+    <Proj_Modules_Frameworks_MotionKernel>$(CsharpPrjDir)Modules\Frameworks\MotionKernel\Modules.Frameworks.MotionKernel.csproj</Proj_Modules_Frameworks_MotionKernel>
     <Proj_Node>$(CsharpPrjDir)Modules\Data\Node\Modules.Node.csproj</Proj_Node>
     <Proj_Modules_Data_NodeText>$(CsharpPrjDir)Modules\Data\NodeText\Modules.Data.NodeText.csproj</Proj_Modules_Data_NodeText>
     <Proj_Observe>$(CsharpPrjDir)Modules\Frameworks\Observe\Observe.csproj</Proj_Observe>

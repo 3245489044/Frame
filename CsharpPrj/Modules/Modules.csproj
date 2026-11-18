@@ -114,6 +114,9 @@
     <!-- 表面帧计划内核（Modules\Frameworks\SurfaceFrame，L1、BCL-only）：
          载体无关的绘制计划（算子/步骤/逐面/页场/指纹/能力集）；GDI/CSS/引擎只做执行器。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
+    <!-- 运动/装配动画内核（Modules\Frameworks\MotionKernel，L1）：单调时钟/dt 钳制、节点级动画状态机、
+         沿路径标量推进、每帧动画预算；插值单源 = Plate.Mathematics（AssemblyMotion），不复制公式。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_MotionKernel)" />
     <!-- 同步协议 MVP（Modules\Frameworks\Sync）：协议 v1 契约 + 进程内三端环路；下游仅经本聚合工程消费 -->
     <ProjectReference Include="$(Proj_Sync)" />
   </ItemGroup>
@@ -165,6 +168,7 @@
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />
     <Compile Remove="Frameworks\Physics2D\**\*.cs" />
     <Compile Remove="Frameworks\LayoutKernel\**\*.cs" />
+    <Compile Remove="Frameworks\MotionKernel\**\*.cs" />
     <Compile Remove="Frameworks\Sync\**\*.cs" />
   </ItemGroup>
 

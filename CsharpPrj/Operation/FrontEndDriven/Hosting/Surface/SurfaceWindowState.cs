@@ -46,7 +46,7 @@ internal sealed class SurfaceWindowState
     /// 未显式设置本窗口覆盖 ⇒ **实时回落**旧静态开关：既有「全局画质设置」路径继续对所有窗口生效；
     /// 一旦 <see cref="ApplyPresentation"/> 写入覆盖，本窗口才与全局解耦。
     /// </remarks>
-    public SurfacePresentationSettings Current
+    SurfacePresentationSettings ISurfacePresentationSource.Current
     {
         get
         {
@@ -183,7 +183,7 @@ internal sealed class SurfaceWindowState
     // ─────────────────────────────────────────────────────────────────────────
 
     /// <inheritdoc />
-    public SurfaceHostFactsSnapshot Current => CurrentFor(string.Empty, string.Empty);
+    SurfaceHostFactsSnapshot ISurfaceHostFactSource.Current => CurrentFor(string.Empty, string.Empty);
 
     /// <inheritdoc />
     public SurfaceHostFactsSnapshot CurrentFor(string? carrier, string? view)

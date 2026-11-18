@@ -159,6 +159,10 @@
       <Private>false</Private>
     </ProjectReference>
     <ProjectReference Include="..\..\..\..\Projects\Card\Card.Visual\Card.Visual.csproj" />
+    <!-- 表面光栅帧契约（BCL-only）：CPU/引擎合成帧 → CSS 背景 data URI 的上传步骤（不重算像素）。 -->
+    <ProjectReference Include="..\..\..\..\Projects\Card\Card.Surface.Contract\Card.Surface.Contract.csproj">
+      <Private>false</Private>
+    </ProjectReference>
   </ItemGroup>
   <ItemGroup>
     <!-- 废弃迁移（project.md §2 compile_exclude）：AttachProjector/RowModels 零生产引用，保留可追溯。 -->

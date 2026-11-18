@@ -64,10 +64,10 @@
         "reason": "2026-11-16 c04-d3：唯一装配点 UiCompositionRoot（声明 × 宿主事实 × 覆盖 ⇒ 计划/表面/执行指令）由宿主调用一次；组合根只依赖 Card.Contract，不构成回边"
       },
       {
-        "from": "Modules.Frameworks.SurfaceDeclare",
-        "to": "..\\..\\..\\..\\..\\Projects\\Card\\Card.Contract\\Card.Contract.csproj",
+        "from": "FrontEndDriven",
+        "to": "..\\..\\..\\..\\Projects\\Card\\Card.Surface.Contract\\Card.Surface.Contract.csproj",
         "kind": "layer",
-        "reason": "2026-11-16 c04-p11（A1）：能力契约/通道/alpha 的裁决结果唯一身份 = Card.Contract（UiSurfacePolicy）；机制层只做声明取数与类型承载，不再持有政策。仅允许 Card.Contract（禁 Card.Visual），方向 Card 不反向引用 Frame"
+        "reason": "2026-11-18 表面线 B4：CSS 载体上传步骤——CPU/引擎合成帧 SurfaceRasterFrame → background-image data URI（BMP，BCL 编码），只上传不重算像素；宿主 → Card 单向"
       }
     ]
   },
@@ -129,9 +129,6 @@
     "Modules.Frameworks.Messaging": "Modules\\Frameworks\\Messaging\\Modules.Frameworks.Messaging.csproj",
     "Modules.Frameworks.FunctionFieldKernel": "Modules\\Frameworks\\FunctionFieldKernel\\Modules.Frameworks.FunctionFieldKernel.csproj",
     "Modules.Frameworks.Signal": "Modules\\Frameworks\\Signal\\Modules.Frameworks.Signal.csproj",
-    "Modules.Frameworks.SurfaceModel": "Modules\\Frameworks\\SurfaceModel\\Modules.Frameworks.SurfaceModel.csproj",
-    "Modules.Frameworks.SurfaceDeclare": "Modules\\Frameworks\\SurfaceDeclare\\Modules.Frameworks.SurfaceDeclare.csproj",
-    "Modules.Frameworks.SurfaceCompose": "Modules\\Frameworks\\SurfaceCompose\\Modules.Frameworks.SurfaceCompose.csproj",
     "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
     "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
     "Modules.Frameworks.FrameLink": "Modules\\Frameworks\\FrameLink\\Modules.Frameworks.FrameLink.csproj",
@@ -221,7 +218,6 @@
     "Share.Observe.Probing": "Share\\Frameworks\\Observe.Probing\\Share.Observe.Probing.csproj",
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
-    "Share.SurfaceVolume": "Share\\Frameworks\\SurfaceVolume\\Share.SurfaceVolume.csproj",
     "Share.RefreshBeat": "Share\\Frameworks\\RefreshBeat\\Share.RefreshBeat.csproj",
 
     "Diagnostics": "Share\\Frameworks\\Diagnostics\\Diagnostics.csproj",

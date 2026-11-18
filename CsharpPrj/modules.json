@@ -123,10 +123,6 @@
     "Modules.Frameworks.Messaging": "Modules\\Frameworks\\Messaging\\Modules.Frameworks.Messaging.csproj",
     "Modules.Frameworks.FunctionFieldKernel": "Modules\\Frameworks\\FunctionFieldKernel\\Modules.Frameworks.FunctionFieldKernel.csproj",
     "Modules.Frameworks.Signal": "Modules\\Frameworks\\Signal\\Modules.Frameworks.Signal.csproj",
-    "Modules.Frameworks.SurfaceModel": "Modules\\Frameworks\\SurfaceModel\\Modules.Frameworks.SurfaceModel.csproj",
-    "Modules.Frameworks.SurfaceDeclare": "Modules\\Frameworks\\SurfaceDeclare\\Modules.Frameworks.SurfaceDeclare.csproj",
-    "Modules.Frameworks.SurfaceCompose": "Modules\\Frameworks\\SurfaceCompose\\Modules.Frameworks.SurfaceCompose.csproj",
-    "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
     "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
 
     "Modules.Frameworks.Physics2D": "Modules\\Frameworks\\Physics2D\\Modules.Frameworks.Physics2D.csproj",
@@ -208,13 +204,11 @@
 
     "CircuitFramework": "Share\\Frameworks\\CircuitFramework\\CircuitFramework.csproj",
     "Share.Conversation": "Share\\Frameworks\\Conversation\\Share.Conversation.csproj",
-    "SurfacePaint.Contracts": "Share\\Frameworks\\SurfacePaint.Contracts\\SurfacePaint.Contracts.csproj",
     "Share.SurfacePaint": "Share\\Frameworks\\SurfacePaint\\Share.SurfacePaint.csproj",
     "Share.Messaging": "Share\\Frameworks\\Messaging\\Share.Messaging.csproj",
     "Share.Observe.Probing": "Share\\Frameworks\\Observe.Probing\\Share.Observe.Probing.csproj",
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
-    "Share.SurfaceVolume": "Share\\Frameworks\\SurfaceVolume\\Share.SurfaceVolume.csproj",
     "Share.RefreshBeat": "Share\\Frameworks\\RefreshBeat\\Share.RefreshBeat.csproj",
 
     "Diagnostics": "Share\\Frameworks\\Diagnostics\\Diagnostics.csproj",

@@ -31,7 +31,9 @@
     <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 兑现等级 / 计算路径。 -->
     <ProjectReference Include="$(Proj_UiVocabulary)" />
     <ProjectReference Include="$(Proj_Mathematics)" />
-    <ProjectReference Include="$(Proj_Share_Conversation)" />
+    <!-- 注：$(Proj_Share_Conversation) 引用已于 2026-11-18 移除。历史原因：SurfacePaint 物理迁入 Share.Conversation.Rendering.Surface 整块类型，
+         命名空间保留但类型定义已在本工程；SurfacePaint 源码中不存在任何对 Conversation 程序集的真实类型依赖（2 个 internal ConversationJson 自包含）。
+         保留会形成 Share.SurfacePaint ↔ Share.Conversation 循环，计划层闭包校验与 NuGet 单图还原均拒绝。 -->
     <!-- U-3 瞬态预算（BCL-only 内核，Modules L1）：只读预算状态，不引入 Strategy。 -->
     <ProjectReference Include="$(Proj_Concurrency)" />
     <!-- 通用发射闸（Observe/Emission）：降级日志的 once/fold/change 策略单源，供帧泵与刷新渲染器共用。 -->

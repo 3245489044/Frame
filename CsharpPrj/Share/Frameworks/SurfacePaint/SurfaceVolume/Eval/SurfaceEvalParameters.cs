@@ -6,6 +6,8 @@ namespace Share.SurfaceVolume.Eval;
 
 /// <summary>
 /// 整屏求值的光学参数（构造期定值，逐帧不变）：只搬运到端口，Frame 不自算任何公式。
+/// <para>新增 <see cref="OpticalVersion"/>（M1 光学场快照代数）：求值侧可在运行期判断「我当前使用的
+/// 体积来自光学场的哪一代」，用于后续像素路径灰度开关与健康快照对齐。</para>
 /// </summary>
 /// <param name="IncidentSinTheta">视线入射角正弦（[0,1]；0 = 正视）。</param>
 /// <param name="SigmaPerDepthDip">深度→核宽系数（1/DIP；0 = 不做深度模糊）。</param>
@@ -16,7 +18,13 @@ public readonly record struct SurfaceEvalParameters(
     /// <summary>模糊带数上限（设计 §6.5 的预算门：B ≤ 4）。</summary>
     public const int MaxBlurBands = 4;
 
-    /// <summary>默认参数：正视、无深度模糊、单带。</summary>
+    /// <summary>
+    /// 本代体积所属的光学场快照代数（M1+ 引入；-1 = 无光学场 / 旧管线 / 纯旁带构造）。
+    /// <para>求值侧只做原样搬运，Frame 不自算；与 <c>ISurfaceOpticalField.Version</c> 同源同拍。</para>
+    /// </summary>
+    public long OpticalVersion { get; init; } = -1;
+
+    /// <summary>默认参数：正视、无深度模糊、单带，无光学场代数。</summary>
     public static readonly SurfaceEvalParameters Default = new(0f, 0f, 1);
 
     /// <summary>边界校验（宿主输入 fail-fast；越界不得静默夹取）。</summary>

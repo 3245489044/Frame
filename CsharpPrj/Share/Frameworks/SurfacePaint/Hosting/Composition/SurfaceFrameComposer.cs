@@ -336,6 +336,9 @@ public sealed class SurfaceFrameComposer
     /// <summary>
     /// 快照派生的体积视图 → 求值表发布（与声明侧并集同一条核心，禁第二套发布逻辑）。
     /// <para>快照是唯一运行期光学源；体积表只是它的派生视图（§4.4）。</para>
+    /// <para><b>空因早退</b>：当 Hub 明确给出「本帧没有可发布的光学体积」（NoCards / AllTransparent /
+    /// BackendUnavailable / LegacyBackend）时，不再调用 <c>source.Publish</c> —— 等价于旧管线的
+    /// 「本帧不产表」，避免把空快照当成「正常空集」落地。</para>
     /// </summary>
     private static void PublishVolumeTableFromSnapshot(
         ISurfaceOpticalField snapshot,
@@ -343,15 +346,35 @@ public sealed class SurfaceFrameComposer
         SurfaceRenderFacts facts,
         SurfaceViewport viewport,
         List<SurfaceDegradation> degradations)
-        => PublishVolumeTableCore(snapshot.Volumes, protectedRegions, facts, viewport, degradations);
+    {
+        switch (snapshot.EmptyReason)
+        {
+            case SurfaceFieldEmptyReason.NoCards:
+            case SurfaceFieldEmptyReason.AllTransparent:
+            case SurfaceFieldEmptyReason.BackendUnavailable:
+            case SurfaceFieldEmptyReason.LegacyBackend:
+                return;
+        }
 
-    /// <summary>唯一发布体：体积视图 + 保护集 + 光学参数 → 帧源代次。</summary>
+        PublishVolumeTableCore(snapshot.Volumes, protectedRegions, facts, viewport, degradations, snapshot.Version);
+    }
+
+    /// <summary>唯一发布体：体积视图 + 保护集 + 光学参数（含光学场代数） → 帧源代次。</summary>
+    /// <param name="volumes">体积视图（ReadOnlySpan；由声明并集或快照派生）。</param>
+    /// <param name="protectedRegions">继承卡矩形。</param>
+    /// <param name="facts">帧事实。</param>
+    /// <param name="viewport">视口。</param>
+    /// <param name="degradations">本帧降级清单。</param>
+    /// <param name="opticalVersion">
+    /// 本代体积所属光学场快照代数（仅快照派生路径传入；声明并集 / 旧管线 / 旁带默认 -1）。
+    /// </param>
     private static void PublishVolumeTableCore(
         ReadOnlySpan<VolumeModel> volumes,
         List<SurfaceVolumeProtectedRegion>? protectedRegions,
         SurfaceRenderFacts facts,
         SurfaceViewport viewport,
-        List<SurfaceDegradation> degradations)
+        List<SurfaceDegradation> degradations,
+        long opticalVersion = -1)
     {
         if (SurfaceCompositionRoot.Ports.FrameSource is not SurfaceVolumeEvalFrameSource source)
         {
@@ -399,7 +422,11 @@ public sealed class SurfaceFrameComposer
         }
 
         var parameters = new SurfaceEvalParameters(
-            SurfaceViewOptics.IncidentSinThetaOf(facts.Light), facts.Glass.Spec.Optics.BlurPerDepth ?? 0f, 1);
+            SurfaceViewOptics.IncidentSinThetaOf(facts.Light), facts.Glass.Spec.Optics.BlurPerDepth ?? 0f, 1)
+        {
+            // 旧管线（声明并集 / 旁带）不经过光学场：默认 -1；快照派生路径显式传入。
+            OpticalVersion = opticalVersion,
+        };
         // 空并集也发布：本代「不走体积路径」必须显式落成 null 表（不是沿用上一代）。
         source.Publish(volumes, widthDip, heightDip, parameters, protectedRegions);
     }
@@ -459,6 +486,8 @@ public sealed class SurfaceFrameComposer
         for (var i = 0; i < volumes.Length; i++)
         {
             var volume = volumes[i];
+            // 恒等元（零厚或零消光）不进光学场：Hub 不参与积分，也让后续 M2 稀疏覆盖面对的都是真正的介质层。
+            if (volume.IsIdentity) continue;
             sink.Add(new SurfaceOpticalCard(
                 card.Key,
                 material.VoxelNode,
@@ -482,6 +511,32 @@ public sealed class SurfaceFrameComposer
 
     /// <summary>光学场提交帧序号（进程内单调；同序号重放由 Hub 幂等去重）。</summary>
     private static long _opticalFrameSeq;
+
+    // ---- 光学场健康快照计数（镜像自 Hub 最新 Commit；进程级累计，无重置入口）----
+    private static long _opticalCommitOkFrames;
+    private static long _opticalCommitFailFrames;
+    private static long _opticalCommitAllTransparentFrames;
+    private static long _opticalHubLastVersion = -1;
+    private static long _opticalHubLastCards;
+    private static long _opticalHubLastChangedCells;
+
+    /// <summary>光学场 CommitFrame 成功帧数（累计）。</summary>
+    public static long OpticalCommitOkFrames => System.Threading.Interlocked.Read(ref _opticalCommitOkFrames);
+
+    /// <summary>光学场 CommitFrame 失败帧数（累计；Fail 全是装配 Bug/解析过载，零容忍）。</summary>
+    public static long OpticalCommitFailFrames => System.Threading.Interlocked.Read(ref _opticalCommitFailFrames);
+
+    /// <summary>光学场 CommitFrame 成功但全透明帧数（Hub 判 AllTransparent，本帧无介质）。</summary>
+    public static long OpticalCommitAllTransparentFrames => System.Threading.Interlocked.Read(ref _opticalCommitAllTransparentFrames);
+
+    /// <summary>Hub 最新快照版本（-1 = 本进程尚未成功 Commit 过）。</summary>
+    public static long OpticalHubVersion => System.Threading.Interlocked.Read(ref _opticalHubLastVersion);
+
+    /// <summary>Hub 最新快照的卡数。</summary>
+    public static long OpticalHubCards => System.Threading.Interlocked.Read(ref _opticalHubLastCards);
+
+    /// <summary>Hub 最新 Commit 的 ChangedCells（变化卡数，含长度差）。</summary>
+    public static long OpticalHubChangedCells => System.Threading.Interlocked.Read(ref _opticalHubLastChangedCells);
 
     /// <summary>成功写板的帧数（累计；健康快照 <c>boardWriteFrames</c> 的唯一来源）。</summary>
     public static long BoardWriteFrames => System.Threading.Interlocked.Read(ref _boardWriteFrames);
@@ -1149,8 +1204,12 @@ public sealed class SurfaceFrameComposer
                 SurfaceFrameSnapshot.Empty, true, glassBrokenReason, faces, pageField, degradations);
         }
 
-        // 光学场：一次 CommitFrame 产出本帧唯一快照（唯一交接点）。失败显式入账，并回退到声明侧并集
-        // （同一批体积，只是旧管线；不换模型，也不静默）。
+        // 光学场：一次 CommitFrame 产出本帧唯一快照（唯一交接点）。
+        // Hub 的 Fail 路径（CommitRejected / MaterialOpticsMissing / ResolutionOverflow）
+        // 都是装配 Bug 或解析过载 —— 整帧废弃，走与声明组失败同一条重跑链路，
+        // 禁静默回退到旧管线。
+        // Hub 的 EmptyReason=NoCards/AllTransparent 是正常空帧，当前仍由 Hub 以 Ok=true 报告，
+        // 不在本分支；PublishVolumeTableFromSnapshot 会早退。
         var opticalPort = SurfaceCompositionRoot.Ports.Optical;
         var opticalCommitted = false;
         if (opticalPort is not null && opticalCards is not null)
@@ -1158,6 +1217,22 @@ public sealed class SurfaceFrameComposer
             var commit = opticalPort.CommitFrame(
                 opticalCards.ToArray(), System.Threading.Interlocked.Increment(ref _opticalFrameSeq));
             opticalCommitted = commit.Ok;
+
+            // ---- 健康快照镜像（Commit 之后立即同步，Fail/Ok 两条路径都覆盖）----
+            if (commit.Ok)
+            {
+                System.Threading.Interlocked.Increment(ref _opticalCommitOkFrames);
+                if (commit.EmptyReason == SurfaceFieldEmptyReason.AllTransparent)
+                    System.Threading.Interlocked.Increment(ref _opticalCommitAllTransparentFrames);
+                System.Threading.Interlocked.Exchange(ref _opticalHubLastVersion, commit.Version);
+                System.Threading.Interlocked.Exchange(ref _opticalHubLastCards, commit.Cards);
+                System.Threading.Interlocked.Exchange(ref _opticalHubLastChangedCells, commit.ChangedCells);
+            }
+            else
+            {
+                System.Threading.Interlocked.Increment(ref _opticalCommitFailFrames);
+            }
+
             if (!commit.Ok)
             {
                 degradations.Add(SurfaceDegradation.Create(
@@ -1166,6 +1241,14 @@ public sealed class SurfaceFrameComposer
                     SurfaceDegradationScope.Frame,
                     detail: "optical-commit-failed:"
                             + (commit.ErrorCode is { Length: > 0 } code ? code : commit.EmptyReason.ToString())));
+
+                // 整帧废弃（glassBroken 路径，不写板、不发布体积表、外层重跑）：
+                // Hub 的 Fail 全部来自输入校验或解析过载，都是装配 Bug，禁止静默回退。
+                AbandonBeat(beatAccount, "optical-commit-failed", composeClock);
+                return new ComposeAttemptResult(
+                    SurfaceFrameSnapshot.Empty, true,
+                    "optical-commit-failed:" + (commit.ErrorCode is { Length: > 0 } code2 ? code2 : commit.EmptyReason.ToString()),
+                    faces, pageField, degradations);
             }
         }
 

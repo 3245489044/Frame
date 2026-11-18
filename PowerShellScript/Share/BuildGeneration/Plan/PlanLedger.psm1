@@ -49,28 +49,6 @@ function Write-BuildPlanGatesLedger {
     $doc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Path -Encoding UTF8
 }
 
-function Update-BuildPlanGatesField {
-    <#
-    .SYNOPSIS
-        回写 gates.json 的 totals 字段（构建后补写快照事实）。字段缺失 ⇒ 不静默跳过，返回 $false。
-    #>
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$Name,
-        $Value
-    )
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    try {
-        $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($null -eq $doc.totals) { return $false }
-        $doc.totals | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
-        $doc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Path -Encoding UTF8
-        return $true
-    }
-    catch { return $false }
-}
-
 function Register-BuildGateIntent {
     <#
     .SYNOPSIS
@@ -110,5 +88,5 @@ function Register-BuildGateReceipt {
     return ([int]$LASTEXITCODE -eq 0)
 }
 
-Export-ModuleMember -Function Write-BuildPlanGatesLedger, Update-BuildPlanGatesField,
+Export-ModuleMember -Function Write-BuildPlanGatesLedger,
     Register-BuildGateIntent, Register-BuildGateReceipt

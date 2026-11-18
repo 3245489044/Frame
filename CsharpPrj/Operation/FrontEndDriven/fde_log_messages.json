@@ -1099,7 +1099,7 @@
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.health": {
-      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
+      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
       "level": "Info",
       "category": "FrontEndDriven.Perf"
     },

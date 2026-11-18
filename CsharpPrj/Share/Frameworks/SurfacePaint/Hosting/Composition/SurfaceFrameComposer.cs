@@ -1943,6 +1943,8 @@ public sealed class SurfaceFrameComposer
             Fingerprint: inputs.Token())
         {
             FaceBoundsDip = faceBoundsDip,
+            // 玻璃事实的唯一写入点：该槽规格 `EmitsBackdrop`（档位 ∧ 兑现，全库同一判据）⇒ 参与玻璃重合成。
+            Glass = glass is { EmitsBackdrop: true },
         };
     }
 

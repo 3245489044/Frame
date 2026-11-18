@@ -85,7 +85,7 @@ internal static class WinFormsSceneBuilder
             var rect = new SurfaceRectDip(fit.OuterPx.X, fit.OuterPx.Y, frame.Width, frame.Height);
             var clip = ClipOf(card, snapshot);
 
-            if (Contains(overrides.GlassKeys, card.Key)
+            if (face.Glass
                 && overrides.TryGlass(snapshot.Facts?.Glass.Spec, out var tintArgb, out var sigmaDip, out var threshold))
             {
                 // 原生玻璃：用已烘面的 alpha 当遮罩（保留圆角/描边/阴影），RGB 换成「采样下层 + 着色」。

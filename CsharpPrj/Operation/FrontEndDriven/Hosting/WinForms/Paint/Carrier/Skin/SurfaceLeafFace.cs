@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
-using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
@@ -32,13 +31,6 @@ internal static class SurfaceLeafFace
     private static long _noSnapshot;
     private static long _noCard;
     private static long _noFace;
-    private static long _compositeFallback;
-
-    /// <summary>
-    /// 「卡面缺失、退回整窗合成切片」的累计次数（R2 的可见降级判据）。
-    /// <para>切片只允许作为「无自有面」的降级路径；该计数持续增长 ⇒ 该叶子永远拿不到 card face。</para>
-    /// </summary>
-    public static long CompositeFallbackCount => Interlocked.Read(ref _compositeFallback);
 
     /// <summary>
     /// 叶子路径计数（进程级累计）：applied / no-snapshot / no-card / no-face。
@@ -54,69 +46,34 @@ internal static class SurfaceLeafFace
     internal static bool Apply(Control control)
     {
         if (control.IsDisposed) return false;
-        // 像素归属守卫（INV-1）：本路径只服务 Composer 归属；未裁决/其他归属一律不写像素。
-        if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Composer) return false;
+        // 像素产出单源（SurfacePixelPlan）：本路径只服务「像素归合成器」的面；其余一律不写像素。
+        var plan = SurfacePixelPlanRules.Of(control);
+        if (plan.SelfPaints) return false;
         var form = control.FindForm();
         if (form is null) return false;
 
-        // ① 整窗合成已接管 ⇒ 背景直接贴「合成图里属于本控件的那一块」：
-        //    与其它卡/其它窗口走同一次合成（同页场/同光照/同玻璃档），观感一致。
-        //    文字由原生控件画在背景之上（合成图不含文字）⇒ 不会双画。
-        var cropWidth = Math.Max(1, control.ClientSize.Width);
-        var cropHeight = Math.Max(1, control.ClientSize.Height);
-        // 本控件自己已有卡面 ⇒ 必须贴自己的面；合成图里属于本控件的那块是**背景**，
-        // 贴上去等于把按钮画成透明（诊断：WinForms 按钮纯透明）。
-        var ownFace = SurfaceRefreshHost.LookupSnapshot(form) is { Snapshot: { } leafSnapshot }
-                      && leafSnapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(control), out var leafCard)
-                      && leafCard.Face is not null;
-        if (!ownFace && SurfacePresentHost.TryCropComposite(control, out var compositeCrop, out var compositeGeneration))
-        {
-            // 可见降级（R2）：自有卡面缺失才走合成切片；计数即「叶子拿不到 card face」的判据载体。
-            Interlocked.Increment(ref _compositeFallback);
-            var cropCache = Caches.GetValue(control, static _ => new LeafCache());
-            if (cropCache.Image is not null
-                && cropCache.FromComposite
-                && cropCache.CompositeGeneration == compositeGeneration
-                && cropCache.Width == cropWidth
-                && cropCache.Height == cropHeight)
-            {
-                compositeCrop!.Dispose();
-                return true;
-            }
-
-            var previousComposite = cropCache.Image;
-            cropCache.Image = compositeCrop;
-            cropCache.FromComposite = true;
-            cropCache.CompositeGeneration = compositeGeneration;
-            cropCache.Generation = -1;
-            cropCache.FaceHash = 0;
-            cropCache.Width = cropWidth;
-            cropCache.Height = cropHeight;
-
-            control.BackgroundImageLayout = ImageLayout.Stretch;
-            control.BackgroundImage = compositeCrop;
-            ApplyBackColor(control);
-            previousComposite?.Dispose();
-            Interlocked.Increment(ref _applied);
-            return true;
-        }
-
+        // 像素来源**唯一**：本控件自己的卡面。整窗合成图里「属于本控件的那一块」是它自己的旧像素
+        // （同代复用还会滞后一拍），贴上去 = 自引用 ⇒ 背景板里出现按钮、按钮随几何变化重影。
+        // 无自有面 ⇒ 显式不产像素（返回 false，底色由 ApplyBackColor 的页色承接），不设第二来源。
         var lookup = SurfaceRefreshHost.LookupSnapshot(form);
         if (lookup.Snapshot is not { } snapshot)
         {
             Interlocked.Increment(ref _noSnapshot);
+            ClearPixelSource(control);
             return false;
         }
 
         if (!snapshot.Cards.TryGetValue(SurfaceAmbient.IdOf(control), out var card))
         {
             Interlocked.Increment(ref _noCard);
+            ClearPixelSource(control);
             return false;
         }
 
         if (card.Face is not { } face)
         {
             Interlocked.Increment(ref _noFace);
+            ClearPixelSource(control);
             return false;
         }
 
@@ -159,8 +116,6 @@ internal static class SurfaceLeafFace
 
         var previous = cache.Image;
         cache.Image = image;
-        cache.FromComposite = false;
-        cache.CompositeGeneration = -1;
         cache.Generation = snapshot.Generation;
         cache.FaceHash = faceHash;
         cache.Width = width;
@@ -189,14 +144,33 @@ internal static class SurfaceLeafFace
     }
 
     /// <summary>
-    /// 叶子底色（透明边缘的下界，必须不透明）。取值优先级 = 合成图采样 → 背板采样 → 页底色。
-    /// <para>为什么不是直接写页底色：页底色会把控件糊成「与周围无关的灰块」；
-    /// 合成图采样是该载体能做到的「与周围一致」的最佳近似（原生控件无逐控件 alpha 通道）。</para>
+    /// 自有面缺失时**清掉像素来源**（不留上一代面孔）。
+    /// <para>为什么必须清：像素来源已收敛为「自有卡面」唯一一条；面消失后若保留 <c>BackgroundImage</c>，
+    /// 屏上就是上一代卡片像素的残影（正是「背景板里出现按钮」的同族缺陷）。清空后底色由页色承接。</para>
+    /// </summary>
+    private static void ClearPixelSource(Control control)
+    {
+        control.BackgroundImage = null;
+        if (Caches.TryGetValue(control, out var cache))
+        {
+            cache.Image?.Dispose();
+            cache.Image = null;
+            cache.Generation = -1;
+            cache.FaceHash = 0;
+        }
+
+        ApplyBackColor(control);
+    }
+
+    /// <summary>
+    /// 叶子底色（透明边缘的下界，必须不透明）。取值优先级 = 背板采样 → 页底色。
+    /// <para>**不得**再取整窗合成图：那张图包含本控件自己的上一代像素（同代复用还会滞后一拍），
+    /// 采样它 = 自引用，正是「背景板里出现按钮 / 按钮重影」的第二条来源。</para>
     /// </summary>
     private static void ApplyBackColor(Control control)
     {
         // 同一归属内写底色：owner 已裁决为 Composer（Apply 的守卫），此处只复核，防未来新增调用点绕过。
-        if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Composer) return;
+        if (SurfacePixelPlanRules.Of(control).SelfPaints) return;
 
         // 写出口决策（唯一读取面）：合成切片拥有像素 ⇒ 本路径不写底色（写不透明色会把透明面涂实）。
         var decision = SkinDecorator.DecisionOf(control);
@@ -207,13 +181,6 @@ internal static class SurfaceLeafFace
 
         // 逐控件位图面/属性面结构上不接受 alpha：显式记账（每控件同原因只一条），像素仍按不透明落笔。
         if (decision is not null) SkinDecorator.NoteOpaqueOnly(control, decision);
-
-        if (SurfacePresentHost.TrySampleComposite(control, out var compositeArgb))
-        {
-            var composite = Color.FromArgb(compositeArgb);
-            control.BackColor = Color.FromArgb(255, composite.R, composite.G, composite.B);
-            return;
-        }
 
         if (SurfaceFrostedFace.TryBehindUngated(control, out var behindArgb))
         {
@@ -235,13 +202,6 @@ internal static class SurfaceLeafFace
     {
         internal Bitmap? Image;
         internal long Generation = -1;
-
-        /// <summary>本图是否来自整窗合成图裁片（与卡面来源互斥，缓存键不同）。</summary>
-        internal bool FromComposite;
-
-        /// <summary>合成图代次（<see cref="FromComposite"/> = true 时的唯一缓存键）。</summary>
-        internal long CompositeGeneration = -1;
-
         internal int FaceHash;
         internal int Width;
         internal int Height;

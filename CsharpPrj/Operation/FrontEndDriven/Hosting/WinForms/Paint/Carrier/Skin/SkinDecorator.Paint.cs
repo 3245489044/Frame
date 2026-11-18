@@ -41,7 +41,6 @@ public static partial class SkinDecorator
     /// <summary>父画布上的外阴影带：只画控件矩形之外的那圈（同一父级只挂一个钩子，避免 N 次重画）。</summary>
     private static void PaintChildShadowOverflow(Control parent, PaintEventArgs e)
     {
-        if (SurfaceWindowBackdropSource.IsCapturing) return;
         var form = parent.FindForm();
         if (form is null) return;
         // 四态查找（D1）：NoHost/NotProduced 都意味着「没有卡面可补」，显式返回；不再用 Empty 冒充空卡表。
@@ -69,8 +68,7 @@ public static partial class SkinDecorator
     {
         // 一次成帧（P1/X6）：整窗合成已接管时，阴影带已烘进卡面位图；父画布再画一次 = 同一像素两处落笔
         // （接缝处阴影/高光错一拍，分析 11.17 E11/B8）。判据 = 生效模型，不是构造期申请。
-        var composedForm = parent.FindForm();
-        if (composedForm is not null && SurfaceRefreshHost.ComposedWindow(composedForm)) return;
+        if (SurfacePixelPlanRules.WindowCompositeOwns(parent.FindForm())) return;
 
         // 名次表只查单源（SurfacePresentOrder.Ranks）：本类不再自建第二份「键 → 名次」容器。
         var rank = SurfacePresentOrder.Ranks.Of(order);
@@ -448,9 +446,8 @@ public static partial class SkinDecorator
     /// <summary>一帧绘制：委托 <see cref="SurfacePaintSession"/>；本层只做重入闸、异常隔离与诊断记账。</summary>
     private static void PaintControl(Control control, SkinState state, PaintEventArgs e)
     {
-        // 采集期的重入闸（第二道）：采集本身已按 IsGlassSurface 跳过玻璃面，这里兜住其它路径的同步重入。
-        if (SurfaceWindowBackdropSource.IsCapturing) return;
-
+        // 像素产出单源（SurfacePixelPlan）：整窗合成接管时，本控件像素由 Attach 的 PaintFree 分支
+        // 先从合成图拷片（那是一切「拷片失败」的显式回退点）；本方法只服务「控件自绘面」这一条。
         var session = state.Session;
         if (session is null) return;
 

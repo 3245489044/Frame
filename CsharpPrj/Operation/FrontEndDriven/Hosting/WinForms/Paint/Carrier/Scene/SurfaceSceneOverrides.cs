@@ -8,10 +8,11 @@ using UiBackend;
 namespace FrontEndDriven.WinForms.Paint.Carrier.Scene;
 
 /// <summary>
-/// 区域灰度开关（**试点用受控参数**）：只让指定卡走「原生玻璃/原生文字」，其余仍走已烘卡面。
-/// <para>为什么要灰度：原生层会改变该卡像素（玻璃改为采样下层、文字改为层字形），
-/// 一次性全量切换无法归因；按卡键试点才能算出「哪一类区域变好了/变坏了」。</para>
-/// <para>参数全部来自环境变量，缺省即「不启用」（空集）⇒ 与既有行为逐像素一致。</para>
+/// 场景叠加参数（**只覆盖参数，不覆盖判据**）：玻璃走不走 Underlay 由帧快照的 <c>SurfaceCardFace.Glass</c> 决定，
+/// 本类只提供 tint/σ/阈值的试点覆盖与「文字入层」的灰度键。
+/// <para>为什么不再有 <c>WF_SURFACE_SCENE_GLASS_KEYS</c>：玻璃归属已是合成器写出的单源事实，
+/// 再用环境变量挑卡就是第二判据（同一条事实两处决定，必然漂移）。</para>
+/// <para>参数全部来自环境变量，缺省即「声明优先」。</para>
 /// </summary>
 internal sealed class SurfaceSceneOverrides
 {
@@ -26,24 +27,20 @@ internal sealed class SurfaceSceneOverrides
     private readonly int? _threshold;
 
     private SurfaceSceneOverrides(
-        IReadOnlyCollection<string> glassKeys, IReadOnlyCollection<string> textKeys,
+        IReadOnlyCollection<string> textKeys,
         int? tintArgb, float? sigmaDip, int? threshold)
     {
-        GlassKeys = glassKeys;
         TextKeys = textKeys;
         _tintArgb = tintArgb;
         _sigmaDip = sigmaDip;
         _threshold = threshold;
     }
 
-    /// <summary>走「采样下层」玻璃的卡键。</summary>
-    internal IReadOnlyCollection<string> GlassKeys { get; }
-
-    /// <summary>走「控件文字入层」的卡键。</summary>
+    /// <summary>走「控件文字入层」的卡键（灰度）。</summary>
     internal IReadOnlyCollection<string> TextKeys { get; }
 
-    /// <summary>是否启用任何灰度（false ⇒ 走既有的整卡面前向合成）。</summary>
-    internal bool Any => GlassKeys.Count > 0 || TextKeys.Count > 0;
+    /// <summary>是否启用任何灰度（false ⇒ 不做文字入层）。</summary>
+    internal bool Any => TextKeys.Count > 0;
 
     /// <summary>
     /// 解析本卡的玻璃参数（**声明优先**：窗口级 <see cref="SurfaceGlassSpec"/> 的 tint/σ）。
@@ -77,15 +74,13 @@ internal sealed class SurfaceSceneOverrides
     /// <summary>当前进程的灰度设置（每次读取环境变量；未设置 ⇒ 空集）。</summary>
     internal static SurfaceSceneOverrides FromEnvironment()
     {
-        var glass = ReadKeys("WF_SURFACE_SCENE_GLASS_KEYS");
         var text = ReadKeys("WF_SURFACE_SCENE_TEXT_KEYS");
-        if (glass.Count == 0 && text.Count == 0)
+        if (text.Count == 0)
         {
-            return new SurfaceSceneOverrides(Empty, Empty, null, null, null);
+            return new SurfaceSceneOverrides(Empty, null, null, null);
         }
 
         return new SurfaceSceneOverrides(
-            glass,
             text,
             ReadArgb("WF_SURFACE_SCENE_GLASS_TINT"),
             ReadFloat("WF_SURFACE_SCENE_GLASS_SIGMA"),

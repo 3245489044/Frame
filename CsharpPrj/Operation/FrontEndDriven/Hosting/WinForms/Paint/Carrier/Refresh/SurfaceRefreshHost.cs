@@ -2059,6 +2059,8 @@ internal sealed class SurfaceRefreshHost
     {
         var fingerprint = string.IsNullOrEmpty(result.Fingerprint) ? UnknownTokens.Dash : result.Fingerprint;
         var failure = result.Failure?.Kind ?? UnknownTokens.Dash;
+        // 失败细节（类型 + 消息摘要）：只报 Kind 时无法定位到卡/槽/阶段（E6：render-threw 无归因）。
+        var failureDetail = result.Failure?.Detail is { Length: > 0 } detail ? detail : UnknownTokens.Dash;
         var gatherOverrunMs = gatherLate && renderer.LastGatherOverrunMs is { } overrun
             ? (object)Math.Round(overrun, 2)
             : UnknownTokens.Dash;
@@ -2075,6 +2077,7 @@ internal sealed class SurfaceRefreshHost
             durationMs,
             fingerprint,
             failure,
+            failureDetail,
             gatherLate,
             gatherOverrunMs,
             lateGatherBeats = LateGatherBeats,

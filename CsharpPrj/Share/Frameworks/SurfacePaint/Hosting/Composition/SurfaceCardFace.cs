@@ -104,6 +104,13 @@ public sealed record SurfaceCardFace(
     /// </summary>
     public RectangleF FaceBoundsDip { get; init; } = Bounds;
 
+    /// <summary>
+    /// 本卡是否为玻璃面（**由合成器单写**：该槽解析出的 <c>SurfaceGlassSpec</c> 非空 ⇒ true）。
+    /// <para>为什么必须由合成器写：玻璃判定读的是逐槽材质/档位声明，载体侧再判一次就是第二实现；
+    /// 场景合成器据此决定「贴已烘面」还是「按遮罩采样下层」（Underlay）。</para>
+    /// </summary>
+    public bool Glass { get; init; }
+
     /// <summary>继承条目（嵌套/叶子不产面）。</summary>
     /// <param name="card">卡片几何。</param>
     /// <param name="entry">装饰条目。</param>

@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Collections.Generic;
 using Card.Surface.Composition;
 using Card.Surface.Contract.Scene;
 
@@ -26,4 +27,24 @@ public static class SurfaceSceneCompositorFactory
 
     /// <summary>首选实现（当前 = CPU；GPU 就绪后在此切换，调用方不变）。</summary>
     public static ISurfaceCompositor CreatePreferred() => CreateCpu();
+
+    /// <summary>
+    /// 文本排版入口（**委托**，不新增第二份实现）：换行/对齐/行高/省略号唯一实现仍在
+    /// <c>Card.Surface.Text.SurfaceTextLayout</c>。
+    /// <para>为什么放在本层：载体不得引用 <c>Card.Surface</c>（SF9），而文字入层必须先排版；
+    /// 本层是唯一同时看得见实现与载体的地方。</para>
+    /// </summary>
+    /// <param name="shaper">整形端口。</param>
+    /// <param name="run">文本段（含可用宽度）。</param>
+    /// <param name="lineHeightPx">行高（像素；&lt;=0 ⇒ 取字形高）。</param>
+    /// <param name="alignment">对齐。</param>
+    /// <param name="scale">DIP → 像素缩放。</param>
+    /// <param name="glyphs">结果字形。</param>
+    /// <param name="code">原因码。</param>
+    public static bool TryLayoutText(
+        ITextShaper shaper, SurfaceTextRun run, float lineHeightPx,
+        SurfaceTextAlignment alignment, float scale,
+        out IReadOnlyList<SurfaceTextGlyph> glyphs, out string code)
+        => Card.Surface.Text.SurfaceTextLayout.TryLayout(
+            shaper, run, run.MaxWidthPx, lineHeightPx, alignment, scale, out glyphs, out code);
 }

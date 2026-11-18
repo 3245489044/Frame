@@ -39,6 +39,32 @@ function Get-ProvenanceRelativePath {
     return (Get-FingerprintRelativePath -BasePath $BasePath -FullPath $FullPath)
 }
 
+function ConvertTo-ProvenanceMtimeTicks {
+    <#
+    .SYNOPSIS
+        时间戳归一（唯一实现）：把索引/快照里读回的 mtime 统一成 UTC ticks 再比较。
+    .DESCRIPTION
+        判据载体必须是同一类型：`ConvertFrom-Json` 会把 ISO 串自动转成 [DateTime]，
+        直接 `[string]` 化后与 `ToString('o')` 永不相等（实测 9099/9099 全不等 ⇒ 快路径失效）。
+        本函数接受 [DateTime] / 数值 ticks / ISO 字符串，统一返回 UTC ticks；不可解析 ⇒ -1。
+    #>
+    param([AllowNull()]$Value)
+
+    if ($null -eq $Value) { return [int64]-1 }
+    if ($Value -is [datetime]) { return ([datetime]$Value).ToUniversalTime().Ticks }
+    if ($Value -is [int64] -or $Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) {
+        return [int64]$Value
+    }
+    $text = ([string]$Value).Trim()
+    if ($text -eq '') { return [int64]-1 }
+    $parsed = [datetime]::MinValue
+    if ([datetime]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed)) {
+        return $parsed.ToUniversalTime().Ticks
+    }
+    return [int64]-1
+}
+
 function Get-ProvenanceDigest {
     <#
     .SYNOPSIS
@@ -180,12 +206,16 @@ function Get-ProvenanceIndexedFileHashes {
         $rel = Get-ProvenanceRelativePath -BasePath $BasePath -FullPath $f
         $info = New-Object System.IO.FileInfo($f)
         $length = [int64]$info.Length
+        $mtimeTicks = [int64]$info.LastWriteTimeUtc.Ticks
         $mtime = $info.LastWriteTimeUtc.ToString('o')
         $cached = $index[$rel]
         $hash = ''
         $quick = ''
         if (-not $FullHash -and $null -ne $cached -and [int64]$cached.length -eq $length) {
-            if ([string]$cached.mtimeUtc -eq $mtime -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
+            # 时间戳按 ticks 比较（ConvertFrom-Json 会把 ISO 串转成 DateTime；字符串比较恒不等）。
+            $cachedTicks = ConvertTo-ProvenanceMtimeTicks -Value $cached.mtimeTicks
+            if ($cachedTicks -lt 0) { $cachedTicks = ConvertTo-ProvenanceMtimeTicks -Value $cached.mtimeUtc }
+            if ($cachedTicks -eq $mtimeTicks -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
                 $hash = [string]$cached.sha256
                 $quick = [string]$cached.quick
             }
@@ -197,7 +227,7 @@ function Get-ProvenanceIndexedFileHashes {
         }
         if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ProvenanceFileHash -Path $f }
 
-        $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; quick = $quick; sha256 = $hash }
+        $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; mtimeTicks = $mtimeTicks; quick = $quick; sha256 = $hash }
     }
 
     # 索引是缓存：写入失败不得改变判定结果（回落到本次全量结果）。
@@ -288,6 +318,7 @@ function Test-GenerationSame {
 }
 
 Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceRelativePath,
+    ConvertTo-ProvenanceMtimeTicks,
     Get-ProvenanceDigest, Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex,
     Get-ProvenanceIndexedFileHashes, Get-ProvenanceIndexedDigest, New-ProvenanceBuildId,
     Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame

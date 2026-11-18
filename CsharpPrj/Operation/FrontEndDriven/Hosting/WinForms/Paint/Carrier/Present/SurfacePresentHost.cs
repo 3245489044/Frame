@@ -589,7 +589,12 @@ internal static class SurfacePresentHost
 
         // F5 接缝：takeover 模式下由场景合成器出像素；否则沿用既有卡面合成（语义不变）。
         // 同拍只允许一个像素生产者：TryCompose 成功即不再走卡面合成，失败才回退并留原因码。
-        if (!SurfaceScenePresentBridge.TryCompose(snapshot, order.Cards, target, form.BackColor, out var sceneCode))
+        var cardControls = SkinDecorator.ComposedControlsByKey(form);
+        Func<string, Control?> controlOf = key =>
+            cardControls.TryGetValue(key, out var control) ? control : null;
+
+        if (!SurfaceScenePresentBridge.TryCompose(
+                snapshot, order.Cards, target, form.BackColor, controlOf, out var sceneCode))
         {
             SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
             if (!string.IsNullOrEmpty(sceneCode) && sceneCode != "scene-mode-legacy")
@@ -598,7 +603,7 @@ internal static class SurfacePresentHost
             }
 
             // 影子模式：旧路径已出像素，新路径只比对（不写屏幕）。
-            SurfaceScenePresentBridge.TryShadow(snapshot, order.Cards, target, form.BackColor);
+            SurfaceScenePresentBridge.TryShadow(snapshot, order.Cards, target, form.BackColor, controlOf);
         }
 
         Interlocked.Add(ref hook.OrderedDrawsCount, order.Ordered);

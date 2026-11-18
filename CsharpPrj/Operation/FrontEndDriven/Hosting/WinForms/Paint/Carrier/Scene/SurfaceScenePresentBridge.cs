@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
+using System.Windows.Forms;
 using Card.Surface.Contract.Scene;
 using FrontEndDriven.Diagnostics;
 using Share.SurfacePaint.Hosting;
@@ -102,6 +103,24 @@ internal static class SurfaceScenePresentBridge
         Bitmap? target,
         Color pageBase,
         out string code)
+        => TryCompose(snapshot, cards, target, pageBase, controlOf: null, out code);
+
+    /// <summary>
+    /// 由场景合成器产出整窗像素（含卡键→控件映射，用于文字入层）。
+    /// </summary>
+    /// <param name="snapshot">窗口帧快照。</param>
+    /// <param name="cards">合成输入（顺序即 Z 序）。</param>
+    /// <param name="target">整窗目标位图。</param>
+    /// <param name="pageBase">页底色。</param>
+    /// <param name="controlOf">卡键 → 控件（灰度文字入层用；null ⇒ 不收集）。</param>
+    /// <param name="code">失败原因码（成功为空串）。</param>
+    internal static bool TryCompose(
+        SurfaceFrameSnapshot? snapshot,
+        IReadOnlyList<SurfaceComposedCard>? cards,
+        Bitmap? target,
+        Color pageBase,
+        Func<string, Control?>? controlOf,
+        out string code)
     {
         code = string.Empty;
         if (Mode != SurfaceSceneMode.Takeover)
@@ -119,7 +138,7 @@ internal static class SurfaceScenePresentBridge
         }
 
         var warnings = new List<string>();
-        var scene = WinFormsSceneBuilder.Build(snapshot, cards, target.Size, pageBase, warnings);
+        var scene = WinFormsSceneBuilder.Build(snapshot, cards, target.Size, pageBase, warnings, controlOf);
         if (scene is null)
         {
             code = warnings.Count > 0 ? warnings[0] : SurfaceSceneCodes.SceneBuildIncomplete;
@@ -165,6 +184,22 @@ internal static class SurfaceScenePresentBridge
         IReadOnlyList<SurfaceComposedCard>? cards,
         Bitmap? legacyTarget,
         Color pageBase)
+        => TryShadow(snapshot, cards, legacyTarget, pageBase, controlOf: null);
+
+    /// <summary>
+    /// 影子比对（shadow 模式，含卡键→控件映射）：新合成与旧路径整窗图逐点抽样比较，**不写屏幕**。
+    /// </summary>
+    /// <param name="snapshot">窗口帧快照。</param>
+    /// <param name="cards">合成输入。</param>
+    /// <param name="legacyTarget">旧路径刚产出的整窗图。</param>
+    /// <param name="pageBase">页底色。</param>
+    /// <param name="controlOf">卡键 → 控件。</param>
+    internal static void TryShadow(
+        SurfaceFrameSnapshot? snapshot,
+        IReadOnlyList<SurfaceComposedCard>? cards,
+        Bitmap? legacyTarget,
+        Color pageBase,
+        Func<string, Control?>? controlOf)
     {
         if (Mode != SurfaceSceneMode.Shadow || legacyTarget is null) return;
 
@@ -182,7 +217,7 @@ internal static class SurfaceScenePresentBridge
         }
 
         var warnings = new List<string>();
-        var scene = WinFormsSceneBuilder.Build(snapshot, cards, legacyTarget.Size, pageBase, warnings);
+        var scene = WinFormsSceneBuilder.Build(snapshot, cards, legacyTarget.Size, pageBase, warnings, controlOf);
         if (scene is null) return;
 
         var result = compositor.Compose(scene, new SurfaceComposeOptions());

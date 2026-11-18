@@ -67,10 +67,48 @@ function New-BuildPhaseProject {
     }
     [IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 }
+function Get-BuildPhaseRestoreProjectHashes {
+    <#
+    .SYNOPSIS
+        逐工程恢复面哈希（工程文件内容）：集合变化不再使整阶段指纹失效。
+    .OUTPUTS
+        有序表（仓库相对路径 → 内容哈希；缺件 = 'missing'）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects
+    )
+    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
+    $map = [ordered]@{}
+    foreach ($p in @($Projects | Sort-Object -Unique)) {
+        $rel = [string]$p
+        if ($rel.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $rel = $rel.Substring($root.Length + 1) }
+        $hash = if (Test-Path -LiteralPath $p -PathType Leaf) { Get-ProvenanceFileHash -Path $p } else { 'missing' }
+        $map[$rel] = $hash
+    }
+    return $map
+}
+function Get-BuildPhaseRestoreDeclarationFingerprint {
+    <#
+    .SYNOPSIS
+        声明面指纹（packages/build props 等）：变更即视为全部工程需要还原。
+    #>
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($rel in @('Directory.Packages.props', 'Directory.Build.props', 'Directory.Build.targets', 'global.json', 'NuGet.config', 'packages.lock.json')) {
+        $p = Join-Path $root $rel
+        if (Test-Path -LiteralPath $p -PathType Leaf) { $lines.Add('decl|' + $rel + '|' + (Get-ProvenanceFileHash -Path $p)) }
+    }
+    return (Get-ProvenanceSha256Text -Text (($lines -join "`n") + "`n"))
+}
 function Get-BuildPhaseRestoreFingerprint {
     <#
     .SYNOPSIS
         恢复面指纹：声明面内容摘要 + 各工程文件内容摘要（内容变才唤醒恢复）。
+    .DESCRIPTION
+        兼容口径：仅用于「旧侧车（v1）是否仍然成立」的等价判定与日志可见化；
+        增量判定走 Get-BuildPhaseRestoreState（逐工程哈希）。
     #>
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -107,10 +145,21 @@ function Test-BuildPhaseAssetsReady {
     }
     return $true
 }
-function Test-BuildPhaseRestoreNeeded {
+function Test-BuildPhaseAssetsReadyOne {
+    param([Parameter(Mandatory = $true)][string]$Project, [Parameter(Mandatory = $true)][string]$AssetsPath)
+    if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) { return $false }
+    return (Test-Path -LiteralPath $AssetsPath -PathType Leaf)
+}
+function Get-BuildPhaseRestoreState {
     <#
     .SYNOPSIS
-        是否需要 Restore：assets 缺失 ∨ 无本阶段指纹 ∨ 指纹不符 ⇒ $true。
+        恢复面增量判定（唯一实现）：逐工程比较工程文件哈希与 assets 在位性 ⇒ 待还原集合。
+    .DESCRIPTION
+        旧实现把「阶段指纹」当作全有或全无：BuildSet 变化（本次 262→125）就让 125 个工程
+        全部重跑 Restore（实测 35.6s / 页 39%）。集合变化本身不改变任一工程的还原输入，
+        因此判据必须是逐工程的，而不是整阶段的。
+    .OUTPUTS
+        { Needed; Pending(绝对路径[]); Hashes; Fingerprint; DeclarationFingerprint; Reason }
     #>
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -118,25 +167,108 @@ function Test-BuildPhaseRestoreNeeded {
         [Parameter(Mandatory = $true)][string]$LedgerDir,
         [Parameter(Mandatory = $true)][string]$PhaseName,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects,
-        # 构建前已求值一次的指纹（调用方复用，禁同一输入两次哈希）；空则就地求值。
         [AllowEmptyString()][string]$Fingerprint = ''
     )
-    if (-not (Test-BuildPhaseAssetsReady -Projects $Projects)) { return $true }
-    $sidecar = Join-Path $LedgerDir ("restore.{0}.json" -f $PhaseName)
-    if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { return $true }
-    $recorded = $null
-    try { $recorded = Get-Content -LiteralPath $sidecar -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $true }
-    if ($null -eq $recorded) { return $true }
-    if ([string]$recorded.configuration -ne $Configuration) { return $true }
-    if ([string]::IsNullOrWhiteSpace($Fingerprint)) {
-        $Fingerprint = Get-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Projects $Projects
+
+    $paths = @($Projects | ForEach-Object { [IO.Path]::GetFullPath([string]$_) } | Sort-Object -Unique)
+    $hashes = Get-BuildPhaseRestoreProjectHashes -RepoRoot $RepoRoot -Projects $paths
+    $declFp = Get-BuildPhaseRestoreDeclarationFingerprint -RepoRoot $RepoRoot
+    $fp = if (-not [string]::IsNullOrWhiteSpace($Fingerprint)) { $Fingerprint } else {
+        Get-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Projects $paths
     }
-    return ([string]$recorded.fingerprint -ne $Fingerprint)
+
+    $sidecar = Join-Path $LedgerDir ("restore.{0}.json" -f $PhaseName)
+    $recorded = $null
+    if (Test-Path -LiteralPath $sidecar -PathType Leaf) {
+        try { $recorded = Get-Content -LiteralPath $sidecar -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $recorded = $null }
+    }
+
+    $pending = [System.Collections.Generic.List[string]]::new()
+    $reason = ''
+    $recordedHashes = $null
+    if ($null -eq $recorded) {
+        $reason = 'no-sidecar'
+    }
+    elseif ([string]$recorded.configuration -ne $Configuration) {
+        $reason = 'configuration-changed'
+    }
+    elseif ([string]$recorded.schema -eq 'phase-restore-v2' -and $null -ne $recorded.projects) {
+        if ([string]$recorded.declarationFingerprint -ne $declFp) { $reason = 'declarations-changed' }
+        else {
+            $recordedHashes = $recorded.projects
+            $reason = 'per-project'
+        }
+    }
+    elseif ([string]$recorded.fingerprint -eq $fp) {
+        $reason = 'legacy-match'
+    }
+    else {
+        $reason = 'legacy-mismatch'
+    }
+
+    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
+    foreach ($p in $paths) {
+        $rel = [string]$p
+        if ($rel.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $rel = $rel.Substring($root.Length + 1) }
+        $assets = Join-Path (Split-Path -Parent $p) 'obj\project.assets.json'
+        $assetReady = Test-BuildPhaseAssetsReadyOne -Project $p -AssetsPath $assets
+        if (-not $assetReady) { $pending.Add($p); continue }
+        switch ($reason) {
+            'legacy-match' { continue }
+            'per-project' {
+                $recordedHash = ''
+                $prop = @($recordedHashes.PSObject.Properties | Where-Object { $_.Name -eq $rel })
+                if ($prop.Count -gt 0) { $recordedHash = [string]$prop[0].Value }
+                if ([string]$hashes[$rel] -ne $recordedHash) { $pending.Add($p) }
+            }
+            default { $pending.Add($p) }
+        }
+    }
+
+    # 传递消费风险：工程文件（如 PackageReference）变化会改变其消费者 assets 的传递依赖。
+    # 计划层没有反向消费闭包时，只还原「变化工程」会让消费者带着陈旧 assets 编译 ⇒ 保守回退整阶段。
+    # 零变化仍走 skip（这是热路径的全部收益：只改源码时不还原任何工程）。
+    if ($pending.Count -gt 0 -and $pending.Count -lt $paths.Count) {
+        $pending = [System.Collections.Generic.List[string]]::new()
+        foreach ($p in $paths) { $pending.Add($p) }
+        $reason = 'project-changed-full-restore'
+    }
+
+    return [pscustomobject]@{
+        Needed                 = ($pending.Count -gt 0)
+        Pending                = @($pending)
+        Hashes                 = $hashes
+        Fingerprint            = $fp
+        DeclarationFingerprint = $declFp
+        Reason                 = $reason
+    }
+}
+
+function Test-BuildPhaseRestoreNeeded {
+    <#
+    .SYNOPSIS
+        是否需要 Restore：逐工程判定（assets 缺失 ∨ 工程文件内容变化 ∨ 声明面变化）。
+    .OUTPUTS
+        bool（$true = 至少一个工程需要还原）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Configuration,
+        [Parameter(Mandatory = $true)][string]$LedgerDir,
+        [Parameter(Mandatory = $true)][string]$PhaseName,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects,
+        [AllowEmptyString()][string]$Fingerprint = ''
+    )
+    $state = Get-BuildPhaseRestoreState -RepoRoot $RepoRoot -Configuration $Configuration -LedgerDir $LedgerDir `
+        -PhaseName $PhaseName -Projects $Projects -Fingerprint $Fingerprint
+    return [bool]$state.Needed
 }
 function Write-BuildPhaseRestoreFingerprint {
     <#
     .SYNOPSIS
-        阶段成功后登记恢复面指纹（下次据此判「内容未变 ⇒ 跳过 Restore」）。
+        阶段成功后登记恢复面（v2：逐工程哈希 + 声明面指纹）。
+    .DESCRIPTION
+        只为「assets 已就绪」的工程登记：还原失败的工程下次仍会被判为待还原。
     #>
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -144,20 +276,39 @@ function Write-BuildPhaseRestoreFingerprint {
         [Parameter(Mandatory = $true)][string]$LedgerDir,
         [Parameter(Mandatory = $true)][string]$PhaseName,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects,
-        # 构建前已求值一次的指纹（输入面在构建期间不变 ⇒ 复用，不重复哈希）；空则就地求值。
-        [AllowEmptyString()][string]$Fingerprint = ''
+        [AllowEmptyString()][string]$Fingerprint = '',
+        $Hashes = $null,
+        [AllowEmptyString()][string]$DeclarationFingerprint = ''
     )
-    $sidecar = Join-Path $LedgerDir ("restore.{0}.json" -f $PhaseName)
-    if ([string]::IsNullOrWhiteSpace($Fingerprint)) {
-        $Fingerprint = Get-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Projects $Projects
+    $paths = @($Projects | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+    $map = if ($null -ne $Hashes) { $Hashes } else { Get-BuildPhaseRestoreProjectHashes -RepoRoot $RepoRoot -Projects $paths }
+    $decl = if (-not [string]::IsNullOrWhiteSpace($DeclarationFingerprint)) { $DeclarationFingerprint } else {
+        Get-BuildPhaseRestoreDeclarationFingerprint -RepoRoot $RepoRoot
     }
+    $fp = if (-not [string]::IsNullOrWhiteSpace($Fingerprint)) { $Fingerprint } else {
+        Get-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Projects $paths
+    }
+
+    $ready = [ordered]@{}
+    $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
+    foreach ($p in $paths) {
+        $assets = Join-Path (Split-Path -Parent $p) 'obj\project.assets.json'
+        if (-not (Test-BuildPhaseAssetsReadyOne -Project $p -AssetsPath $assets)) { continue }
+        $rel = [string]$p
+        if ($rel.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $rel = $rel.Substring($root.Length + 1) }
+        if ($map.Contains($rel)) { $ready[$rel] = [string]$map[$rel] }
+    }
+
+    $sidecar = Join-Path $LedgerDir ("restore.{0}.json" -f $PhaseName)
     [ordered]@{
-        schema        = 'phase-restore-v1'
-        phase         = $PhaseName
-        configuration = $Configuration
-        fingerprint   = $Fingerprint
-        at            = (Get-Date).ToString('o')
-    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $sidecar -Encoding UTF8
+        schema                 = 'phase-restore-v2'
+        phase                  = $PhaseName
+        configuration          = $Configuration
+        fingerprint            = $fp
+        declarationFingerprint = $decl
+        projects               = $ready
+        at                     = (Get-Date).ToString('o')
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $sidecar -Encoding UTF8
 }
 function Test-BuildPhaseNoiseLine {
     <#
@@ -207,22 +358,36 @@ function Invoke-BuildMsBuildPhase {
         [string]$ConsumedManifestDir = '',
         # 恢复面决策（计划层唯一判定；本件只消费，不重算）。
         [switch]$PhaseSkipRestore,
+        # 逐工程待还原集合（计划层判定；缺省时本件按侧车逐工程判定，禁回退整阶段全量）。
+        [AllowEmptyCollection()][string[]]$PhaseRestorePending = @(),
         [AllowEmptyString()][string]$PhaseFingerprint = ''
     )
     $phaseProjectPaths = @($Projects | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
-    # 恢复面指纹/判定由计划层给出（单点）：本件只在未注入时兜底求值。
-    $restoreFingerprint = if (-not [string]::IsNullOrWhiteSpace($PhaseFingerprint)) {
-        $PhaseFingerprint
+    $restoreState = $null
+    if ($PSBoundParameters.ContainsKey('PhaseRestorePending')) {
+        $restorePending = @($PhaseRestorePending | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+            ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+        $restoreNeeded = ($restorePending.Count -gt 0)
+        $restoreReason = if ($restoreNeeded) { 'pending' } else { 'all-assets-fresh' }
+    }
+    elseif ($PSBoundParameters.ContainsKey('PhaseSkipRestore')) {
+        # 兼容旧调用：显式 skip 只表达「整阶段不还原」，不猜测逐工程状态。
+        $restorePending = @()
+        $restoreNeeded = -not $PhaseSkipRestore.IsPresent
+        if ($restoreNeeded) {
+            $restoreState = Get-BuildPhaseRestoreState -RepoRoot $RepoRoot -Configuration $Configuration `
+                -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths -Fingerprint $PhaseFingerprint
+            $restorePending = @($restoreState.Pending)
+            $restoreNeeded = ($restorePending.Count -gt 0)
+        }
+        $restoreReason = [string]$restoreState.Reason
     }
     else {
-        Get-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Projects $phaseProjectPaths
-    }
-    $restoreNeeded = if ($PSBoundParameters.ContainsKey('PhaseSkipRestore')) {
-        -not $PhaseSkipRestore.IsPresent
-    }
-    else {
-        Test-BuildPhaseRestoreNeeded -RepoRoot $RepoRoot -Configuration $Configuration `
-            -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths -Fingerprint $restoreFingerprint
+        $restoreState = Get-BuildPhaseRestoreState -RepoRoot $RepoRoot -Configuration $Configuration `
+            -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths -Fingerprint $PhaseFingerprint
+        $restorePending = @($restoreState.Pending)
+        $restoreNeeded = [bool]$restoreState.Needed
+        $restoreReason = [string]$restoreState.Reason
     }
 
     $buildArgs = @{ PhaseProject = $PhaseProject; Configuration = $Configuration; SkipCsharpBakeFresh = $true; Wait = $true }
@@ -235,22 +400,31 @@ function Invoke-BuildMsBuildPhase {
         "/p:PlanLedgerDir=$([IO.Path]::GetFullPath($LedgerDir))"
         ("/flp:LogFile={0};Verbosity=normal;PerformanceSummary" -f $phaseLog)
     )
-    if (-not $restoreNeeded) { $buildArgs['PhaseSkipRestore'] = $true }
+    # 待还原清单落到侧车文件（避免超长属性/转义问题）；空集 ⇒ 跳过整个 RestoreAll 目标。
+    $restorePendingFile = Join-Path $LedgerDir ("restore.{0}.pending" -f $PhaseName)
+    if ($restoreNeeded) {
+        [IO.File]::WriteAllLines($restorePendingFile, @($restorePending | ForEach-Object { [string]$_ }), [Text.UTF8Encoding]::new($false))
+        $buildArgs['PhaseRestorePendingFile'] = $restorePendingFile
+    }
+    else {
+        if (Test-Path -LiteralPath $restorePendingFile -PathType Leaf) { Remove-Item -LiteralPath $restorePendingFile -Force -ErrorAction SilentlyContinue }
+        $buildArgs['PhaseSkipRestore'] = $true
+    }
     if ($SingleThreaded) { $buildArgs['SingleThreaded'] = $true }
     if ($NoProjectReferences) { $buildArgs['NoProjectReferences'] = $true }
     if ($OutputProperty.Count -gt 0) { $buildArgs['OutputProperty'] = $OutputProperty }
 
-    $restoreState = if ($restoreNeeded) { 'run' } else { 'skip-assets-fresh' }
+    $restoreStateText = if ($restoreNeeded) { 'run(' + $restorePending.Count + '/' + $phaseProjectPaths.Count + ')' } else { 'skip-assets-fresh' }
     # 并行事实单源 = -SingleThreaded（行为开关）；日志里的 parallel 只是它的派生出口。
     $parallel = -not $SingleThreaded.IsPresent
     if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
         Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value (
-            "[BuildPlan] phase={0} targets={1} phaseProject={2} parallel={3} restore={4}" -f
-            $PhaseName, $phaseProjectPaths.Count, $PhaseProject, $parallel, $restoreState)
+            "[BuildPlan] phase={0} targets={1} phaseProject={2} parallel={3} restore={4} reason={5}" -f
+            $PhaseName, $phaseProjectPaths.Count, $PhaseProject, $parallel, $restoreStateText, $restoreReason)
     }
     # 同一事实的控制台出口（构建过程可见）；文字与上一行同源，禁另立第二份表述。
     Write-Host ("[BuildPlan] phase={0} targets={1} parallel={2} restore={3}" -f
-        $PhaseName, $phaseProjectPaths.Count, $parallel, $restoreState) -ForegroundColor DarkGray
+        $PhaseName, $phaseProjectPaths.Count, $parallel, $restoreStateText) -ForegroundColor DarkGray
 
     # 本次构建的消费记录清单只留本阶段产出（上次残留会被当成本次已构建 ⇒ 伪记录）。
     if (-not [string]::IsNullOrWhiteSpace($ConsumedManifestDir) -and (Test-Path -LiteralPath $ConsumedManifestDir)) {
@@ -364,8 +538,12 @@ function Invoke-BuildMsBuildPhase {
     # 「assets 已就绪」这一事实。判据载体 = assets 在位（Restore 产物），非 rc（Build 结果）；
     # 只有 Restore 本身失败（assets 缺失）才不登记，避免登记出一个不可用的热路径。
     if ($rc -eq 0 -or (Test-BuildPhaseAssetsReady -Projects $phaseProjectPaths)) {
+        $fpForWrite = if ($null -ne $restoreState) { [string]$restoreState.Fingerprint } else { [string]$PhaseFingerprint }
+        $declForWrite = if ($null -ne $restoreState) { [string]$restoreState.DeclarationFingerprint } else { '' }
+        $hashForWrite = if ($null -ne $restoreState) { $restoreState.Hashes } else { $null }
         Write-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Configuration $Configuration `
-            -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths -Fingerprint $restoreFingerprint
+            -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths `
+            -Fingerprint $fpForWrite -Hashes $hashForWrite -DeclarationFingerprint $declForWrite
     }
 
     return [pscustomobject]@{
@@ -376,5 +554,6 @@ function Invoke-BuildMsBuildPhase {
     }
 }
 
-Export-ModuleMember -Function New-BuildPhaseProject, Get-BuildPhaseRestoreFingerprint,
+Export-ModuleMember -Function New-BuildPhaseProject, Get-BuildPhaseRestoreFingerprint, Get-BuildPhaseRestoreProjectHashes,
+    Get-BuildPhaseRestoreDeclarationFingerprint, Get-BuildPhaseRestoreState,
     Test-BuildPhaseRestoreNeeded, Write-BuildPhaseRestoreFingerprint, Invoke-BuildMsBuildPhase

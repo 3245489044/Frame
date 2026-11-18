@@ -240,6 +240,30 @@ public static partial class SkinDecorator
         return cards;
     }
 
+    /// <summary>
+    /// 本窗口「卡键 → 控件」（键口径与 <see cref="ComposedCardsByKey"/> 完全一致：<see cref="SurfaceAmbient.IdOf"/>）。
+    /// <para>为什么需要它：场景构建要把控件文字变成层数据，键必须与卡键同源；两处各算一次键
+    /// 会让文字层挂到不存在的卡上（静默丢失）。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static Dictionary<string, Control> ComposedControlsByKey(Form? form)
+    {
+        var map = new Dictionary<string, Control>(StringComparer.Ordinal);
+        if (form is null || form.IsDisposed) return map;
+
+        foreach (var pair in States)
+        {
+            var control = pair.Key;
+            if (control.IsDisposed || !control.Visible || pair.Value.Session is null) continue;
+            if (!ReferenceEquals(control.FindForm(), form)) continue;
+
+            var key = SurfaceAmbient.IdOf(control);
+            if (!map.ContainsKey(key)) map[key] = control;
+        }
+
+        return map;
+    }
+
     /// <summary>控件祖先裁剪（窗体客户区像素；逐级取父容器 ClientRectangle 交）。</summary>
     private static Rectangle ClipInForm(Control control, Form form)
     {

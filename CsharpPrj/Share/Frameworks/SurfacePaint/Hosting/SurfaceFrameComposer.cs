@@ -131,6 +131,12 @@ public sealed class SurfaceFrameComposer
     /// <summary>本进程实际执行完整合成的次数（被前置闸跳过的帧不计；账本见 <see cref="SurfaceComposeLedger"/>）。</summary>
     public static long ComposeCalls => SurfaceComposeLedger.Composed;
 
+    /// <summary>
+    /// 最近一次完整合成的玻璃兑现等级：<c>exact</c> / <c>emulated</c> / <c>opaque</c> / <c>none</c> / <c>unknown</c>。
+    /// <para>与 <c>glass</c>（声明档）不同源：只有本字段回答「本帧像素里到底有没有玻璃」。</para>
+    /// </summary>
+    public static string LastGlassFidelity => Volatile.Read(ref _lastGlassFidelity) ?? "unknown";
+
     /// <summary>本进程被前置闸判定「输入未变」而跳过的合成次数。</summary>
     public static long ComposeSkips => SurfaceComposeLedger.Skipped;
 
@@ -197,6 +203,12 @@ public sealed class SurfaceFrameComposer
     /// 用该累计值入键 ⇒ 任何一次「引擎↔CPU」换源都会使等价键失配，强制重新合成（宁可多算，不可复用错源像素）。
     /// </summary>
     private static long _fallbackTotal;
+
+    /// <summary>
+    /// 最近一次完整合成的玻璃兑现等级（唯一写入点 = 合成出口）：健康面/断言读它，不再从
+    /// backend+blur+降级条数二次推断「本帧到底有没有玻璃像素」。
+    /// </summary>
+    private static string _lastGlassFidelity = "unknown";
 
     // ---- 分层开关的滞回参数（实例级，逐合成器独立；不是进程级计数）----
 
@@ -982,6 +994,12 @@ public sealed class SurfaceFrameComposer
                         }
                     }
                 }
+                catch (SurfaceTransientFaceMissingException)
+                {
+                    // 瞬态缺面保持原类型上抛：由渲染器归为 Unchanged（上一帧留屏），
+                    // 不能被下面的「整卡作废」包装成确定性失败。
+                    throw;
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // 兜底已删除：单卡失败不再留空面继续，直接以可指认原因失败。
@@ -1167,6 +1185,12 @@ public sealed class SurfaceFrameComposer
         var glassRealized = DescribeRealizedGlass(
             frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
             backend.Kind, renderableCards, cardFaceFallbacks, missingFaces);
+        // 单字段兑现等级：让「声明档（glass）/ 兑现视图（glassRealized）/ 兑现等级」三者同源可判，
+        // 不再需要读者从 backend/blur/降级条目自行推断本帧到底有没有玻璃像素。
+        var glassFidelity = FidelityOf(
+            frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
+            backend.Kind, renderableCards, cardFaceFallbacks, missingFaces);
+        Volatile.Write(ref _lastGlassFidelity, glassFidelity);
         var composedSignature = (Quality: snapshot.QualityProfile,
                                  // 与打印字段**同源**：抽样键若仍按窗口档，逐卡降档的帧会被折叠掉，读者永远看不到那一行。
                                  Glass: frameGlassTier.ToString(),
@@ -1232,6 +1256,8 @@ public sealed class SurfaceFrameComposer
                 // 声明档之外的**兑现视图**（`T2/cpu/optics=blur` 一类）：与 `glass` 同一行，
                 // 但来源是逐卡实际后端 + 该后端的交付表，禁止再用声明档代表像素能力。
                 glassRealized,
+                // 兑现等级（exact / emulated / opaque / none / unknown）：本帧是否真的产出了玻璃像素。
+                glassFidelity,
                 // 能力轴，**与 `glass` 不同源**：窗口声明是否支持模糊（不随逐卡钳制改变，B3 判据读的是「窗口本可模糊吗」）。
                 // 因此 `glass=Unsupported, blur=true` 是合法且必须可读的组合：像素没走玻璃，但窗口本可模糊。
                 blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false,
@@ -1907,6 +1933,11 @@ public sealed class SurfaceFrameComposer
                 faces[item.Card.Key] = batchFace;
                 pixelInputs.Add(cardInputs);
             }
+            catch (SurfaceTransientFaceMissingException)
+            {
+                // 同单卡：瞬态缺面保持原类型，交给渲染器按「本拍不出帧」处置。
+                throw;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // 兜底已删除：批量通道单卡失败同样直接失败（禁留空面继续）。
@@ -1990,6 +2021,13 @@ public sealed class SurfaceFrameComposer
 
         if (!rendered || face is null)
         {
+            // 瞬态缺面（引擎回读未就绪 / 槽节流）：这是「这一拍没画完」，不是渲染失败。
+            // 用独立类型上抛，让渲染器把本拍归为 Unchanged（上一帧留在屏上），而不是记成帧刷新失败。
+            if (SurfaceFrameReasonLine.IsTransient(reason))
+            {
+                throw new SurfaceTransientFaceMissingException(cardKey, slot, reason);
+            }
+
             // 缺面不再留空占位：直接失败并带槽/卡定位（兜底会把「没画出来」伪装成「继承父面」）。
             throw new InvalidOperationException(
                 $"surface-card-face-missing: card={cardKey} slot={slot} backend={kind} reason={reason}");
@@ -2052,6 +2090,28 @@ public sealed class SurfaceFrameComposer
             ? SurfaceGlassDeliveryView.OpticsUnknown
             : SurfaceGlassDeliveryView.OpticsTextOf(delivered);
         return SurfaceGlassDeliveryView.FormatName(tier, compute, optics);
+    }
+
+    /// <summary>
+    /// 本帧玻璃兑现等级（**单一词**，供日志/健康面/断言共用）：
+    /// <c>exact</c> = 声明光学全兑现；<c>emulated</c> = 只能近似（含 CPU 回退/部分光学缺项）；
+    /// <c>opaque</c> = 没有玻璃像素；<c>none</c> = 本帧没有可产面卡；<c>unknown</c> = 缺交付表。
+    /// </summary>
+    private static string FidelityOf(
+        GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
+        int renderableCards, int cardFaceFallbacks, int missingFaces)
+    {
+        var pixelCards = Math.Max(0, renderableCards - missingFaces);
+        if (pixelCards <= 0) return "none";
+        if (tier == GlassTier.Unsupported || spec is null) return "opaque";
+        // 任一卡回退 CPU ⇒ 该卡没有背板像素：整帧最高只能算近似（不能因主后端是引擎就报 exact）。
+        if (backendKind != SurfaceBackendKind.Cpu && Math.Min(cardFaceFallbacks, pixelCards) > 0) return "emulated";
+
+        var compute = backendKind == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
+        var view = spec.DeliveryOf(compute);
+        if (view is null) return "unknown";
+        if (view.Delivered.Count == 0) return "opaque";
+        return view.Missing.Count == 0 ? "exact" : "emulated";
     }
 
     /// <summary>该算路兑现的光学项（缺表/无算路 ⇒ null = 未判定）。</summary>
@@ -2490,4 +2550,30 @@ public sealed class SurfaceFrameComposer
             input.WindowId, input.Viewport, gather.Light, gather.Budget.Quality.ToString(),
             pageField, input.Backdrop, layered, cards).Token();
     }
+}
+
+/// <summary>
+/// 瞬态缺面（引擎回读未就绪 / 槽节流 / 回读积压）：**本拍没有画出这张面**，不是渲染失败。
+/// <para>为什么单列类型：读侧必须把「这一拍没画完」与「确定性故障」分开处置——
+/// 前者归 Unchanged（上一帧继续留在屏上），后者才记帧刷新失败。
+/// 判据来源唯一 = <see cref="SurfaceFrameReasonLine.IsTransient"/>（按段解析）。</para>
+/// </summary>
+public sealed class SurfaceTransientFaceMissingException : InvalidOperationException
+{
+    public SurfaceTransientFaceMissingException(string cardKey, string slot, string reason)
+        : base($"surface-card-face-missing: card={cardKey} slot={slot} reason={reason}")
+    {
+        CardKey = cardKey;
+        Slot = slot;
+        Reason = reason;
+    }
+
+    /// <summary>卡主体键（定位用）。</summary>
+    public string CardKey { get; }
+
+    /// <summary>材质槽（定位用）。</summary>
+    public string Slot { get; }
+
+    /// <summary>引擎返回的瞬态原因串（按段可解析）。</summary>
+    public string Reason { get; }
 }

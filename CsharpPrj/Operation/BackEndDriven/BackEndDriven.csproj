@@ -87,6 +87,10 @@
          （此前 15s/30s 只打文本、不裁决） -->
     <ProjectReference Include="$(Proj_ContractFramework)" />
 
+    <!-- 帧健康断言（frame-health）：读 SurfaceFrameHealth.Snapshot 的唯一健康快照
+         （"合成过但一帧未上屏"必须能判红，不能只当 WARNING） -->
+    <ProjectReference Include="$(Proj_SurfaceHosting)" />
+
 
   </ItemGroup>
 

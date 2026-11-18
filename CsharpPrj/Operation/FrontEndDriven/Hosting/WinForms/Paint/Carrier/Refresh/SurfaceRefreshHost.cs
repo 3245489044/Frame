@@ -93,6 +93,12 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private int _presentModel;
 
+    /// <summary>进入 composed 后连续「本拍没有成功上屏」的拍数（单拍缺失是节奏，连续多拍才是真空）。</summary>
+    private int _presentMissStreak;
+
+    /// <summary>交付停滞阈值（拍）：连续这么多拍无一次成功上屏 ⇒ 归还自绘，不等 16.7s 的合成停滞时限。</summary>
+    private const int PresentDeliveryMissLimit = 3;
+
     /// <summary>
     /// 就绪计时起点 = **首次合成尝试**时刻（0 = 尚未尝试）。
     /// <para>不以挂载为起点：挂载后 UI 线程可能被更长任务占住（实测 OnLoad 3807ms），期间管线没有任何
@@ -247,6 +253,13 @@ internal sealed class SurfaceRefreshHost
     /// <para>逐窗口账：既是本窗口的事实，发布到 <c>surface.frame.present_tick</c> 时才不会被别的窗口污染。</para>
     /// </summary>
     private long _composedDeliveries;
+
+    /// <summary>
+    /// 进程内合成路径交付总数（所有窗口合计）：健康快照/断言读取「合成帧是否真的上屏」的唯一窗口无关读数。
+    /// <para>为什么需要：<see cref="ComposedDeliveryCountOf"/> 必须传 Form 才能读，而健康快照与断言命令没有 Form；
+    /// 只靠逐窗口账时，「composedFrames&gt;0 但一帧未上屏」只能从日志里数，断言无法判红。</para>
+    /// </summary>
+    private static long _composedDeliveryTotal;
     private static long _invalidatedCardControls;
     private static long _invalidatedAreaPx;
     private static long _captureTimeouts;
@@ -273,6 +286,12 @@ internal sealed class SurfaceRefreshHost
         => form is not null && Hosts.TryGetValue(form, out var host)
             ? System.Threading.Interlocked.Read(ref host._composedDeliveries)
             : 0;
+
+    /// <summary>
+    /// 进程内合成路径交付总数（不区分窗口）：只回答「有没有一帧合成结果真的上过屏」，
+    /// 不回答「上的是不是正确的那一帧」（像素正确性仍由探针/金样判定）。crit:micro
+    /// </summary>
+    internal static long ComposedDeliveryTotal => System.Threading.Interlocked.Read(ref _composedDeliveryTotal);
 
     /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
     internal static long InvalidatedCardControlCount => System.Threading.Interlocked.Read(ref _invalidatedCardControls);
@@ -431,6 +450,9 @@ internal sealed class SurfaceRefreshHost
         ("boardVersion", ClaimScope.Executed, () => SurfaceFrameComposer.BoardVersion),
         // D8 运行期判据：legacy 页底分支命中数（composed 生效后应停止增长）。
         ("legacyPageFieldHits", ClaimScope.Executed, () => SurfacePaintSession.LegacyPageFieldHitCount),
+        // 合成帧「是否真的上屏」的唯一进程级读数：composedFrames 增长而本数恒 0 = 合成过但一帧未交付。
+        // 注意与 present_tick 的 composedDeliveries 区分：那是本窗口 present 账本的读数，这里是刷新路径的投递数。
+        ("refreshDeliveredFrames", ClaimScope.Executed, () => ComposedDeliveryTotal),
     };
 
     internal static IReadOnlyDictionary<string, object?> HealthDetail()
@@ -1125,10 +1147,15 @@ internal sealed class SurfaceRefreshHost
         {
             _lastComposeMs = now;
             _composeSuccessStreak++;
+            _presentMissStreak = 0;
         }
         else
         {
             _composeSuccessStreak = 0;
+            // 已接管像素所有权后连续多拍没有一次成功上屏：这是「所有权在、产能没了」的真空前兆。
+            // 单帧缺失属正常节奏（引擎瞬态），连续 3 拍才按键；与 StallTimeoutMs 的 16.7s 分轴——
+            // 后者防「合法 UI 阻塞误退」，本键防「每拍都失败却因 compose 成功时间被刷新而永不退」。
+            _presentMissStreak++;
         }
 
         // 重入迟滞：回退过 legacy 之后，单帧成功不足以重新交出绘制权（连续成功帧数达标才接管）。
@@ -1137,7 +1164,13 @@ internal sealed class SurfaceRefreshHost
             && Volatile.Read(ref _presentModelFallbacks) > 0
             && _composeSuccessStreak < SurfacePresentModelMachine.ReentrySuccessStreak;
 
-        var evt = composed
+        var deliveryMissStalled = !composed
+            && current == SurfacePresentModel.Composed
+            && _presentMissStreak >= PresentDeliveryMissLimit;
+
+        var evt = deliveryMissStalled
+            ? SurfacePresentModelEvent.Stalled
+            : composed
             ? (reentryPending
                 ? SurfacePresentModelEvent.ComposeSucceededPendingReentry
                 : SurfacePresentModelEvent.ComposeSucceeded)
@@ -1157,6 +1190,7 @@ internal sealed class SurfaceRefreshHost
         {
             case SurfacePresentModelTransition.EnterComposed:
                 Volatile.Write(ref _presentModel, (int)decision.Model);
+                _presentMissStreak = 0;
                 // 像素所有权迁移：已挂控件置为「不擦底 + 不自绘」（绘制回调空转），新挂控件经 ComposedWindow 直接进入命中区。
                 SkinDecorator.EnterComposedWindow(_form);
                 ReportPresentModel(current, decision);
@@ -1173,7 +1207,9 @@ internal sealed class SurfaceRefreshHost
                     "surface",
                     "present-model",
                     "surface-present-model-fallback",
-                    $"整窗合成已接管却连续 {SurfacePresentModelMachine.StallTimeoutMs}ms 无产出，像素所有权退回 legacy（控件恢复自绘）"));
+                    deliveryMissStalled
+                        ? $"整窗合成已接管却连续 {PresentDeliveryMissLimit} 拍无一次成功上屏，像素所有权退回 legacy（控件恢复自绘）"
+                        : $"整窗合成已接管却连续 {SurfacePresentModelMachine.StallTimeoutMs}ms 无产出，像素所有权退回 legacy（控件恢复自绘）"));
                 MarkWindowDirty("present-model");
                 break;
 
@@ -2675,6 +2711,7 @@ internal sealed class SurfaceRefreshHost
                 // 投递被拒 ⇒ 指纹不推进，下一拍重试（否则该帧既未上屏也不再交付）。
                 if (!posted.Accepted) return;
                 System.Threading.Interlocked.Increment(ref _composedDeliveries);
+                System.Threading.Interlocked.Increment(ref _composedDeliveryTotal);
                 _deliveredFingerprint = snapshot.Fingerprint;
                 return;
             }

@@ -153,6 +153,11 @@
       "category": "BackEndDriven_Execution",
       "template": "[Command] skin-channel 断言通过: controlName={controlName}, verdict={verdict}, evidence={evidence}"
     },
+    "Command_Assert_FrameHealth": {
+      "level": "Info",
+      "category": "BackEndDriven_Execution",
+      "template": "[Command] frame-health 断言通过: conditions={conditions}, state={state}"
+    },
     "Command_Assertion_Diagnosis": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",

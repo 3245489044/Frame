@@ -217,6 +217,18 @@ public static class SkinAppearanceInstaller
             .Select(verdict => verdict.Slot)
             .OrderBy(slot => slot, StringComparer.Ordinal)
             .ToArray();
+        var carrierUnmet = contract.SlotVerdicts.Count(
+            verdict => verdict.Verdict == UiGlassVerdict.CarrierUnmet);
+        // 契约保真等级（与能力准入分轴）：unmet=None / admitsGlass=true 只说明能力门放行，
+        // 不说明声明档已达成。任何 carrier-unmet 降级 ⇒ emulated；无玻璃槽 ⇒ opaque。
+        var emulatedByCarrier = contract.Degradations.Any(
+            issue => issue.Code.ToString().StartsWith("carrier-unmet", StringComparison.OrdinalIgnoreCase));
+        var fidelity = glassSlots.Length == 0
+            ? "opaque"
+            : (emulatedByCarrier || carrierUnmet > 0
+               || !string.Equals(contract.Unmet.ToString(), "None", StringComparison.OrdinalIgnoreCase))
+                ? "emulated"
+                : "exact";
         SurfaceCompatLog.Log("SkinAppearance_ContractVerdict", new
         {
             profile,
@@ -227,11 +239,11 @@ public static class SkinAppearanceInstaller
             requires = contract.Requires.ToString(),
             effectiveRequires = contract.EffectiveRequires.ToString(),
             unmet = contract.Unmet.ToString(),
+            fidelity,
             slots = contract.SlotVerdicts.Count,
             glassSlots = glassSlots.Length,
             glassSlotNames = string.Join(",", glassSlots),
-            carrierUnmet = contract.SlotVerdicts.Count(
-                verdict => verdict.Verdict == UiGlassVerdict.CarrierUnmet),
+            carrierUnmet,
             degradations = contract.Degradations
                 .Select(issue => issue.Code + ":" + issue.Detail)
                 .ToArray(),

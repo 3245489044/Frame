@@ -567,6 +567,8 @@ internal static class SurfacePresentHost
             && cached.Width == client.Width && cached.Height == client.Height)
         {
             hook.Record(PresentOutcome.Reused);
+            // 复用同代图仍是「屏幕上有一张合成帧」：更新新鲜度，但不计新交付。
+            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: false);
             return CompositeOutcome.Reused;
         }
 
@@ -611,6 +613,7 @@ internal static class SurfacePresentHost
         SurfaceRefreshHost.ReleaseConsumed(form, snapshot);
 
         // 证据面：只有「合成真的完成」才允许呈现模型迁移到 composed。
+        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: true);
         SurfaceRefreshHost.ObservePresent(form, composed: true);
         return CompositeOutcome.Composed;
     }

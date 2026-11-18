@@ -1064,8 +1064,12 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, blur={blur}",
-      "carried": ["glassRealized"],
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.card-face.transient": {
+      "template": "[表面] 瞬态缺面（本拍不出帧，上一帧继续留在屏上）— slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
@@ -1661,7 +1665,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinAppearance_ContractVerdict": {
-      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, degradations={degradations}",
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, degradations={degradations}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

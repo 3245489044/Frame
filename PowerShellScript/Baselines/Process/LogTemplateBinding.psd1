@@ -154,7 +154,6 @@
         'unregistered:FailureSignals_invalid'
         'unregistered:FailureSignals_missing'
         'unregistered:FrontEndDrivenEventBindingLogger_FlattenData_skip'
-        'unregistered:FunctionLibraryLoader_optional_failed'
         'unregistered:HistoryBoardReadModel_actors_failed'
         'unregistered:HistoryBoardReadModel_feed_failed'
         'unregistered:HistoryBoardReadModel_messages_failed'

@@ -2103,6 +2103,24 @@
         Note   = '日志模板与调用点绑定门禁：未登记 msgId / 漏绑定占位符（字面量 {x} 输出）；基线 Baselines\Process\LogTemplateBinding.psd1（只降不升）'
     }
 
+    DomainManifestRequired = @{
+        Domain  = 'Process'
+        Args    = @{ Check = $true; SelfTest = $true }
+        Tier    = 'fast'
+        Expect  = 0
+        Carrier = '清单结构事实：Projects/**/function-libraries.domain.json 的 libraries[] 每条必须含布尔 required 键'
+        Note    = '域函数库装载灰态（A-1）的构建期判据：required 缺键即红；required 陷阱（可选域被工作流引用）由使用侧显式置 true'
+    }
+
+    DeclaredAssertionBinding = @{
+        Domain  = 'Process'
+        Args    = @{ Check = $true }
+        Tier    = 'fast'
+        Expect  = 0
+        Carrier = '声明结构事实：Scripts/**/*.json 的 assert container/event-bound 与 validate-mount 目标 vs JsonConfig 声明控件名集'
+        Note    = '测试断言目标必须能在 UI 声明解析（A-7/G9）：声明迁移后断言仍指旧父即红；基线 Baselines\Process\DeclaredAssertionBinding.psd1（只降不升）'
+    }
+
     # ===== 读模型单源门禁（读模型框架 RM-A）=====
     ReadModelSingleSource = @{
         Domain = 'Process'

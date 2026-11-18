@@ -42,6 +42,50 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
+    // 上屏终态（**唯一写入者** = 载体上屏出口 SurfacePresentHost.EnsureComposite）：
+    // 与「合成了几帧」分开记账——合成成功不等于上屏成功，健康面必须能分别读出这两件事。
+    private static long _deliveredFrames;
+    private static long _lastDeliveredTickMs;
+
+    /// <summary>
+    /// 记一次「合成图已上屏」（<paramref name="fresh"/>=true 表示本拍新合成后上屏，false 表示同代复用上屏）。
+    /// <para>为什么必须由载体写：只有上屏出口知道位图是否真的贴到了窗口；合成器/刷新管线只知道自己产出过快照。</para>
+    /// </summary>
+    public static void RecordDelivered(bool fresh)
+    {
+        if (fresh) Interlocked.Increment(ref _deliveredFrames);
+        Volatile.Write(ref _lastDeliveredTickMs, Environment.TickCount64);
+    }
+
+    /// <summary>累计「新合成后上屏」帧数（复用上屏不计数：那是同一帧的再次呈现）。crit:micro</summary>
+    public static long DeliveredFrames => Interlocked.Read(ref _deliveredFrames);
+
+    /// <summary>距最近一次上屏（含复用）的毫秒数；null = 本进程从未上屏过。</summary>
+    public static long? LastDeliveredAgeMs
+    {
+        get
+        {
+            var tick = Volatile.Read(ref _lastDeliveredTickMs);
+            return tick == 0 ? null : Math.Max(0, Environment.TickCount64 - tick);
+        }
+    }
+
+    /// <summary>
+    /// 交付终态（**单一可判定事实**，由已有计数派生，不另立账本）：
+    /// <c>delivered</c> = 至少上过屏；<c>composed-not-delivered</c> = 合成过但从未上屏；
+    /// <c>not-composed</c> = 跑过拍但未合成；<c>not-requested</c> = 尚未请求过。
+    /// <para>注意：<c>delivered</c> 只回答"曾经上过屏"，不回答"当前这一帧是否最新"——新鲜度读 <see cref="LastDeliveredAgeMs"/>。</para>
+    /// </summary>
+    public static string DeliveryState
+    {
+        get
+        {
+            if (Volatile.Read(ref _lastDeliveredTickMs) != 0) return "delivered";
+            if (ComposedFrames > 0) return "composed-not-delivered";
+            return Interlocked.Read(ref _cycles) > 0 ? "not-composed" : "not-requested";
+        }
+    }
+
     /// <summary>累计合成帧数（**投影**：<see cref="SurfaceFrameComposer.ComposeCalls"/>；内容等价被跳过的拍不计）。crit:micro</summary>
     public static long ComposedFrames => SurfaceFrameComposer.ComposeCalls;
 
@@ -170,6 +214,12 @@ public static class SurfaceFrameHealth
             ["lastCycleDelivered"] = lastCycle is { } deliveredCycle ? (object)deliveredCycle.Delivered : UnknownTokens.Dash,
             ["lastCycleDurationMs"] = lastCycle is { } timedCycle ? (object)timedCycle.DurationMs : UnknownTokens.Dash,
             ["lastCycleFailure"] = lastCycle?.Failure ?? UnknownTokens.Dash,
+            // 上屏终态：合成与交付分列，假绿（合成过 ⇒ 认为生效）在此不再成立。
+            ["deliveredFrames"] = DeliveredFrames,
+            ["lastDeliveredAgeMs"] = LastDeliveredAgeMs is { } deliveredAge ? (object)deliveredAge : UnknownTokens.Dash,
+            ["deliveryState"] = DeliveryState,
+            // 玻璃兑现等级：与声明档（glass）不同源；本键回答「最近一帧像素里到底有没有玻璃」。
+            ["glassFidelity"] = SurfaceFrameComposer.LastGlassFidelity,
         };
 
         var detail = Volatile.Read(ref _detail);

@@ -8,6 +8,7 @@ using BackEndDriven.Diagnostics;
 using Share.EventBindingOrchestrator.Abstractions;
 using Share.EventBindingOrchestrator.Adapters;
 using Modules.Parsing.Invocation;
+using Strategy.SurfaceHosting;
 using TConfig.ContainerAssertions;
 // F3.1：删除本类内纯转发的私有 GetParamString，直接静态导入唯一权威实现。
 using static BackEndDriven.CommandExecution.ValidateSystemHelpers;
@@ -135,8 +136,12 @@ public class AssertSystem : CommandSystemBase
                     AssertPixelRegion(entity, meta);
                     break;
 
+                case "frame-health":
+                    AssertFrameHealth(entity, meta);
+                    break;
+
                 default:
-                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-channel/skin-pixels/skin-region/pixel-region）");
+                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-channel/skin-pixels/skin-region/pixel-region/frame-health）");
                     break;
             }
         }
@@ -341,6 +346,80 @@ public class AssertSystem : CommandSystemBase
 
         BackEndLog.Log("Command_Assert_SkinBinding", new { conditions = rest, state });
         SetSuccess(entity, state);
+    }
+
+    /// <summary>
+    /// 帧健康断言（micro，管线交付事实）：读 <see cref="SurfaceFrameHealth.Snapshot"/> 的唯一健康快照。
+    /// <para>为什么需要：帧合成失败 / 合成过却一帧未上屏，此前只落 WARNING（"已按可见降级继续"），
+    /// 既不进命令失败也不进管线失败 ⇒ 用例可以在 <c>composedFrames&gt;0、composedDeliveries=0</c> 的假绿下拿 Pass。
+    /// 本断言把该事实变成可判定条件。</para>
+    /// <para>语法：<c>assert frame-health composedFrames&gt;=1 composedDeliveries&gt;=1</c>。
+    /// 条件键 = 快照键（含载体明细，见 <c>SurfaceRefreshHost.HealthDeclarations</c>）；未知键判红（禁静默通过）。
+    /// 本断言只回答"有没有上过屏"，不回答"上的是不是正确的那一帧"（像素正确性走 skin-pixels / skin-region）。</para>
+    /// </summary>
+    private void AssertFrameHealth(Entity entity, CommandMetaComponent meta)
+    {
+        var rest = InvocationTokens.TailAfter(meta.Target, "frame-health") ?? string.Empty;
+        var conditions = InvocationTokens.Tokenize(rest);
+        if (conditions.Count == 0)
+        {
+            SetFailure(entity, "assert-frame-health: 缺少条件（如 composedDeliveries>=1）");
+            return;
+        }
+
+        var snapshot = SurfaceFrameHealth.Snapshot();
+        var failures = new List<string>();
+        foreach (var condition in conditions)
+        {
+            if (!TrySplitCondition(condition, out var key, out var op, out var expected))
+            {
+                failures.Add($"无法解析条件 '{condition}'（应为 key<op>value）");
+                continue;
+            }
+
+            var pair = snapshot.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (pair.Key is null)
+            {
+                failures.Add($"未知条件键 '{key}'（快照键：{string.Join("/", snapshot.Keys)}）");
+                continue;
+            }
+
+            var actual = FormatHealthValue(pair.Value);
+            if (!Satisfies(actual, op, expected)) failures.Add($"{key}{op}{expected} 不成立（实际 {actual}）");
+        }
+
+        var state = DescribeFrameHealth(snapshot);
+        if (failures.Count > 0)
+        {
+            SetFailure(entity, "assert-frame-health: " + string.Join("; ", failures) + " | " + state);
+            return;
+        }
+
+        BackEndLog.Log("Command_Assert_FrameHealth", new { conditions = rest, state });
+        SetSuccess(entity, state);
+    }
+
+    /// <summary>健康快照值 → 断言可比较的字符串（bool 按 JSON 口径小写；数值不变文化）。</summary>
+    private static string FormatHealthValue(object? value) => value switch
+    {
+        null => string.Empty,
+        bool flag => flag ? "true" : "false",
+        IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
+        _ => value.ToString() ?? string.Empty,
+    };
+
+    /// <summary>失败/通过证据：只带可判定的关键读面，不倒整份快照。</summary>
+    private static string DescribeFrameHealth(IReadOnlyDictionary<string, object?> snapshot)
+    {
+        static string Read(IReadOnlyDictionary<string, object?> source, string key)
+            => source.TryGetValue(key, out var value) ? FormatHealthValue(value) : "absent";
+
+        return $"state=composedFrames={Read(snapshot, "composedFrames")}"
+               + $", composedDeliveries={Read(snapshot, "composedDeliveries")}"
+               + $", lastCycleOutcome={Read(snapshot, "lastCycleOutcome")}"
+               + $", lastCycleDelivered={Read(snapshot, "lastCycleDelivered")}"
+               + $", lastCycleFailure={Read(snapshot, "lastCycleFailure")}"
+               + $", presentModel={Read(snapshot, "presentModel")}";
     }
 
     /// <summary>

@@ -7,6 +7,22 @@ using TConfig;
 
 namespace Modules.Registry;
 
+    /// <summary>
+    /// 函数库装载结果三态（A-1）：失败不再只有「灰态一行」——可选库失败 = <c>Degraded</c>，
+    /// 必需库失败 = <c>Unavailable</c>，被幂等门跳过 = <c>Skipped</c>，其余 <c>Ready</c>。
+    /// 判据载体 = <c>Success/Required/Skipped</c> 三事实，不引入执行者叙述。
+    /// </summary>
+    public enum FunctionLibraryStatus
+    {
+        Ready,
+
+        Skipped,
+
+        Degraded,
+
+        Unavailable
+    }
+
     public static class FunctionLibraryLoader
     {
         /// <summary>域函数库清单文件名约定（每域自产，随构建部署于其扩展清单 deps.json 同目录）；
@@ -57,6 +73,12 @@ namespace Modules.Registry;
             public string? Error { get; init; }
 
             public bool Required { get; init; }
+
+            /// <summary>装载三态（派生，不另存字段）：成功且被跳过 ⇒ Skipped；失败且必需 ⇒ Unavailable；失败且可选 ⇒ Degraded。</summary>
+            public FunctionLibraryStatus Status
+                => Success
+                    ? (Skipped ? FunctionLibraryStatus.Skipped : FunctionLibraryStatus.Ready)
+                    : (Required ? FunctionLibraryStatus.Unavailable : FunctionLibraryStatus.Degraded);
 
             public string? ManifestPath { get; init; }
 

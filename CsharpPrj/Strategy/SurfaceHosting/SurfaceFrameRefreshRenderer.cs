@@ -647,6 +647,33 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         {
             throw;
         }
+        catch (SurfaceTransientFaceMissingException transient)
+        {
+            // 瞬态缺面（引擎回读未就绪 / 槽节流）：本拍不出新帧，**上一帧继续留在屏上**。
+            // 不归 Failed：那会触发调度重试与「帧刷新失败」告警，而事实只是「这一拍没画完」。
+            // 与车道放弃（Superseded/Dropped/TimedOut）同一语义：没有新像素 ≠ 渲染坏了。
+            LastGatherMs = null;
+            LastComposeMs = null;
+            LastEmitMs = null;
+            LastGeneration = null;
+            LastCards = null;
+            LastComposeThreadId = 0;
+
+            if (Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmitOnConclusion(
+                    "surface.card-face.transient", SlotKey, transient.Reason))
+            {
+                Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.card-face.transient", new
+                {
+                    slot = SlotKey,
+                    card = transient.CardKey,
+                    materialSlot = transient.Slot,
+                    reason = transient.Reason,
+                    verdict = "deferred",
+                });
+            }
+
+            return RefreshArtifact.Unchanged(_lastFingerprint ?? "surface-card-face-transient", "0");
+        }
         catch (Exception ex)
         {
             // 异常拍不保留「半截测量」：这些段要么没跑完、要么跑完了但整拍失败，数值不可当作分段证据。

@@ -34,6 +34,21 @@ public sealed record SurfaceCapabilityCell(string Carrier, string OpId, string S
 
     /// <summary>是否为近似兑现。</summary>
     public bool IsEmulated => Support is "emulated" or "supported-opaque";
+
+    /// <summary>
+    /// 兑现保真轴（**与 <see cref="IsSupported"/> 的能力轴分开**）：
+    /// <c>exact</c> = 声明光学全兑现；<c>emulated</c> = 近似/预合成；<c>opaque</c> = 只能平涂；<c>unsupported</c> = 不可用。
+    /// <para>为什么必须分开：`IsSupported` 回答「这个算子能不能产出像素」，`Fidelity` 回答「产出的像不像玻璃」。
+    /// 把 emulated 计入 IsSupported 是能力口径，但不得据此声称声明档已达成（fidelity=exact）。</para>
+    /// </summary>
+    public string Fidelity => Support switch
+    {
+        "supported" => "exact",
+        "emulated" => "emulated",
+        "supported-opaque" => "opaque",
+        "unsupported" => "unsupported",
+        _ => "unknown",
+    };
 }
 
 /// <summary>材质的内存形态（声明表 → 只读视图）。</summary>

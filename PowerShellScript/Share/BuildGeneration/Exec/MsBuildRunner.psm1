@@ -139,6 +139,26 @@ function Write-BuildPhaseRestoreFingerprint {
         at            = (Get-Date).ToString('o')
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $sidecar -Encoding UTF8
 }
+function Test-BuildPhaseNoiseLine {
+    <#
+    .SYNOPSIS
+        Restore 的「逐工程无变化」流水是否噪声行（同一事实 N 次，无归因价值）。
+    .DESCRIPTION
+        判据 = 行文本（结构事实）：只抑制「确定还原项目」与「全部为最新」两类；
+        真正发生还原（已还原/已安装/失败）不在此列，保留可见。
+        transcript（phase.<name>.log）不过滤，逐工程明细仍可复算。
+    #>
+    param([AllowEmptyString()][string]$Line)
+
+    if ([string]::IsNullOrWhiteSpace($Line)) { return $false }
+    $t = $Line.Trim()
+    if ($t -match '^正在确定要还原的项目[.．…]*$') { return $true }
+    if ($t -match '^所有项目均是最新的，?无法还原[.。]?$') { return $true }
+    if ($t -match '^Determining projects to restore\.{0,3}$') { return $true }
+    if ($t -match '^All projects are up-to-date for restore\.?$') { return $true }
+    return $false
+}
+
 function Invoke-BuildMsBuildPhase {
     <#
     .SYNOPSIS
@@ -204,7 +224,21 @@ function Invoke-BuildMsBuildPhase {
 
     $sw = [Diagnostics.Stopwatch]::StartNew()
     # 必须逐行落控制台：原生 stdout 若留在成功流，会被调用方 `$phaseRun = …` 捕获后丢弃 ⇒ 构建全过程静默。
-    & $BuildScript @buildArgs | Out-Host
+    # Restore 的「逐工程无变化」行在流水线处收敛为 1 行计数（transcript 保留逐工程明细）。
+    $noiseSuppressed = 0
+    & $BuildScript @buildArgs | ForEach-Object {
+        $line = [string]$_
+        if (Test-BuildPhaseNoiseLine -Line $line) { $noiseSuppressed++; return }
+        $line
+    } | Out-Host
+    if ($noiseSuppressed -gt 0) {
+        $noiseSummary = ("[BuildPlan] phase={0} restore-noise-suppressed={1}（逐工程「无需还原」行；明细见 transcript）" -f
+            $PhaseName, $noiseSuppressed)
+        Write-Host $noiseSummary -ForegroundColor DarkGray
+        if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+            Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value $noiseSummary
+        }
+    }
     $rc = Get-BuildNativeExitCode
     $sw.Stop()
 

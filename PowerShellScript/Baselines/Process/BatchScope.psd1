@@ -7,12 +7,11 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    # 2026-11-17：切换到「Iteration 工作流核心框架 · P0 实施」授权单（ITR-P0 激活）。
-    # 历史单（UI 运行缺陷·通用框架收口 UIF-*、构建框架 BLOCAL-*、构建执行框架 BUILDFAST-*）均已落盘；
-    # 其未提交产物已逐项登记到新单 preexisting（含 Environment/CentralTest 与 Surface* 相关文件），切换后不会被判越界。
-    # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1（旧注释指向不存在的 Operation\DSL\Process）。
+    # 2026-11-18：切换到「声明生成物生命周期」实施授权单（DAL-2026-11-18 激活）。
+    # 他批未提交产物已逐项登记到新单 preexisting；切换后不会被判越界。
+    # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
-    Manifest = @{ Value = 'Docs\analysis\2026\11\11.17\2026-11-17-Iteration工作流核心框架-P0实施.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\analysis\2026\11\11.18\2026-11-18-声明生成物生命周期-实施.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

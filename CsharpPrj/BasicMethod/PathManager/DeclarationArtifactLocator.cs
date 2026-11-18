@@ -62,77 +62,88 @@ public static class DeclarationArtifactLocator
     public const string PublishedSubdirectory = "Artifacts";
 
     /// <summary>按文件名定位生成物。</summary>
+    /// <remarks>
+    /// 单命中**不读内容**（<see cref="DeclarationArtifactLocation.Sha256"/>=null）：内容指纹由装载方
+    /// 一次读取同时产出（见 <c>GraphVisualAssetLoader.LoadFileWithSha256</c>），避免同一发布读两遍。
+    /// 多命中才按内容指纹判定「同内容/歧义」。
+    /// </remarks>
     public static DeclarationArtifactLocation Locate(
         string fileName,
         string? explicitPath = null,
         string? primaryRoot = null)
     {
-        if (string.IsNullOrWhiteSpace(fileName) && string.IsNullOrWhiteSpace(explicitPath))
-            return Invalid(Array.Empty<string>(), "生成物文件名为空");
-
         var searched = new List<string>();
-
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-        {
-            searched.Add(explicitPath!);
-            return File.Exists(explicitPath)
-                ? Load(explicitPath!, searched)
-                : Missing(searched, "显式路径不存在：" + explicitPath);
-        }
-
-        var roots = new List<string>();
-        if (!string.IsNullOrWhiteSpace(primaryRoot)) roots.Add(primaryRoot!);
-
-        var overridden = Environment.GetEnvironmentVariable(RootEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(overridden)) roots.Add(overridden!);
-
         try
         {
-            if (RuntimeLayout.IsPublished)
-                roots.Add(Path.Combine(RuntimeLayout.ConfigDir, PublishedSubdirectory));
-        }
-        catch
-        {
-            // 发布根探测失败不阻断开发态；候选账里仍能看到实际尝试过的根。
-        }
+            if (string.IsNullOrWhiteSpace(fileName) && string.IsNullOrWhiteSpace(explicitPath))
+                return Invalid(searched, "生成物文件名为空");
 
-        roots.Add(Path.Combine(AppContext.BaseDirectory, "config"));
+            if (!string.IsNullOrWhiteSpace(explicitPath))
+            {
+                searched.Add(explicitPath!);
+                return File.Exists(explicitPath)
+                    ? FoundAt(explicitPath!, searched)
+                    : Missing(searched, "显式路径不存在：" + explicitPath);
+            }
 
-        var hits = new List<string>(1);
-        foreach (var root in roots)
-        {
-            var candidate = Path.Combine(root, fileName);
-            searched.Add(candidate);
-            if (File.Exists(candidate)) hits.Add(Path.GetFullPath(candidate));
-        }
+            if (fileName!.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                return Invalid(searched, "生成物文件名含非法字符：" + fileName);
 
-        if (hits.Count == 0) return Missing(searched, "未找到声明生成物 " + fileName);
-        if (hits.Count == 1) return Load(hits[0], searched);
+            var roots = new List<string>();
+            if (!string.IsNullOrWhiteSpace(primaryRoot)) roots.Add(primaryRoot!);
+            DeclarationArtifactRoots.AddOverride(roots);
 
-        var hashes = hits.Select(ComputeSha256).Distinct(StringComparer.Ordinal).ToArray();
-        if (hashes.Length == 1) return new DeclarationArtifactLocation(
-            DeclarationArtifactStatus.Found, hits[0], hashes[0], searched, null);
+            var probeError = string.Empty;
+            try
+            {
+                if (RuntimeLayout.IsPublished)
+                    roots.Add(Path.Combine(RuntimeLayout.ConfigDir, PublishedSubdirectory));
+            }
+            catch (Exception ex)
+            {
+                // 发布根不可判是事实（不是「未找到」）：并入失败原因，候选账仍保留已探测根。
+                probeError = "发布根探测失败：" + ex.GetType().Name + ":" + ex.Message;
+            }
 
-        return new DeclarationArtifactLocation(
-            DeclarationArtifactStatus.Ambiguous,
-            null,
-            null,
-            searched,
-            "同一生成物命中多处且内容不同：" + string.Join("；", hits));
-    }
+            roots.Add(Path.Combine(AppContext.BaseDirectory, "config"));
 
-    private static DeclarationArtifactLocation Load(string path, IReadOnlyList<string> searched)
-    {
-        try
-        {
+            var hits = new List<string>(1);
+            foreach (var root in roots)
+            {
+                var candidate = Path.Combine(root, fileName);
+                searched.Add(candidate);
+                if (File.Exists(candidate)) hits.Add(Path.GetFullPath(candidate));
+            }
+
+            if (hits.Count == 0)
+            {
+                var reason = "未找到声明生成物 " + fileName;
+                return Missing(searched, string.IsNullOrEmpty(probeError) ? reason : probeError + "；" + reason);
+            }
+
+            if (hits.Count == 1) return FoundAt(hits[0], searched);
+
+            var hashes = hits.Select(ComputeSha256).Distinct(StringComparer.Ordinal).ToArray();
+            if (hashes.Length == 1) return new DeclarationArtifactLocation(
+                DeclarationArtifactStatus.Found, hits[0], hashes[0], searched, null);
+
             return new DeclarationArtifactLocation(
-                DeclarationArtifactStatus.Found, path, ComputeSha256(path), searched, null);
+                DeclarationArtifactStatus.Ambiguous,
+                null,
+                null,
+                searched,
+                "同一生成物命中多处且内容不同：" + string.Join("；", hits));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
-            return Invalid(searched, "生成物读取失败：" + ex.GetType().Name + ":" + ex.Message);
+            // 异常不得成为第二出口：路径非法/IO 失败统一归 Invalid（原因可见）。
+            return Invalid(searched, "生成物定位失败：" + ex.GetType().Name + ":" + ex.Message);
         }
     }
+
+    /// <summary>路径已命中：单命中不读内容（指纹由装载方一次读取产出）。</summary>
+    private static DeclarationArtifactLocation FoundAt(string path, IReadOnlyList<string> searched)
+        => new(DeclarationArtifactStatus.Found, path, null, searched, null);
 
     private static DeclarationArtifactLocation Missing(IReadOnlyList<string> searched, string error)
         => new(DeclarationArtifactStatus.Missing, null, null, searched, error);
@@ -140,6 +151,7 @@ public static class DeclarationArtifactLocator
     private static DeclarationArtifactLocation Invalid(IReadOnlyList<string> searched, string error)
         => new(DeclarationArtifactStatus.Invalid, null, null, searched, error);
 
+    /// <summary>内容指纹（仅用于「多处命中是否同一份」的判定）。</summary>
     private static string ComputeSha256(string path)
         => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 }

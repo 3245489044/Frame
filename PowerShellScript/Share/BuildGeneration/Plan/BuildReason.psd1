@@ -24,5 +24,6 @@
         UnknownDomain           = 'unknown-domain'
         SourceDrift             = 'source-drift'
         ReuseInflight           = 'reuse-inflight'
+        AcceptanceRed           = 'acceptance-red'
     }
 }

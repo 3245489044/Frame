@@ -3,8 +3,8 @@
   <PropertyGroup Label="ModuleRule">
     <ModuleRule_Title>Modules.Frameworks.Frame - 帧原语内核</ModuleRule_Title>
     <ModuleRule_Layer>1</ModuleRule_Layer>
-    <ModuleRule_Description>以帧为原语的通用内核：帧标识、帧账本（开帧 + 三条出口 + 阻断/阶段分桶 + 恒等式）、合成必要性判据（指针/主体集合/介质）。只认序号与下标，不认任何域枚举与载体类型；域侧（Surface/Document/…）以适配层映射。</ModuleRule_Description>
-    <ModuleRule_Keywords>帧;帧账本;帧标识;合成必要性;活性;原语</ModuleRule_Keywords>
+    <ModuleRule_Description>以帧为原语的通用内核：帧标识、帧账本（开帧 + 三条出口 + 阻断/阶段分桶 + 恒等式）、合成必要性判据（指针/主体集合/介质）、采集推进（需求位 / 切片预算 / pass 台账 / 代际退休 / 内容签名差分）。只认序号与下标，不认任何域枚举与载体类型；域侧（Surface/Document/…）以适配层映射。</ModuleRule_Description>
+    <ModuleRule_Keywords>帧;帧账本;帧标识;合成必要性;活性;原语;采集;切片;退休;签名差分</ModuleRule_Keywords>
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
@@ -13,6 +13,8 @@
     <ModuleRule_Rule Include="账本单写者：Started/Composed/Skipped/Aborted 只由本工程写；域侧只读快照" />
     <ModuleRule_Rule Include="恒等式：Started == Composed + Skipped + Aborted（累计与每帧均适用），由 IdentityHolds 暴露" />
     <ModuleRule_Rule Include="必要性单实现：判定顺序固定（指针进出 → 命中集 → 位移阈值 → 主体集合 → 介质），域侧只映射原因枚举" />
+    <ModuleRule_Rule Include="采集台账与合成台账正交：CapturePassLedger 只记采集 pass 推进，FrameLedger 只记合成帧出口；禁互相写入或合并（合账会让两者恒等式同时失真）" />
+    <ModuleRule_Rule Include="采集数值单源：采集间隔（域侧注入）、单片主体数/墙钟预算/切片上限/pass 时限/退休代数/采样上限只允许出现在 Capture\CapturePassPolicy.cs" />
   </ItemGroup>
 
   <PropertyGroup>

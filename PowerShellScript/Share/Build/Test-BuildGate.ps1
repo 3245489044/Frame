@@ -104,6 +104,7 @@ $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
 $stampDir = Join-Path $RepoRoot 'BuildOutput\.build-gate'
 $intentFile = Join-Path $stampDir 'intent.json'
 $receiptFile = Join-Path $stampDir 'receipt.json'
+$acceptanceFile = Join-Path $stampDir 'acceptance.json'
 $rebuildFlag = Join-Path $stampDir 'rebuild.required'
 $legacyStampFile = Join-Path $stampDir 'last-built.json'   # 只读兼容一版（写侧只写 receipt.json）
 $receiptSchema = 'build-receipt-v1'
@@ -395,6 +396,11 @@ if ($CompleteReceipt -or $UpdateStamp) {
     if (Test-Path -LiteralPath $intentFile) {
         try { $intent = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json } catch { $intent = $null }
     }
+    # 验收账（写者 = 计划层 Write-BuildPlanAcceptance）：回执带上它，启动门据此拒绝「同一 head 上的验收红」重建。
+    $acceptanceDoc = $null
+    if (Test-Path -LiteralPath $acceptanceFile) {
+        try { $acceptanceDoc = Get-Content -LiteralPath $acceptanceFile -Raw | ConvertFrom-Json } catch { $acceptanceDoc = $null }
+    }
     $buildId = if ($null -ne $intent) { [string]$intent.buildId } else { '' }
     $effectiveOrigin = $Origin
     if ($effectiveOrigin -eq 'built' -and [string]::IsNullOrWhiteSpace($buildId)) {
@@ -440,6 +446,7 @@ if ($CompleteReceipt -or $UpdateStamp) {
         repos         = $evidence
         sourceDrift   = $sourceDrift
         drift         = @($drift)
+        acceptance    = $acceptanceDoc
     }
     $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $receiptFile -Encoding UTF8
     if (Test-Path -LiteralPath $rebuildFlag) { Remove-Item -LiteralPath $rebuildFlag -Force -ErrorAction SilentlyContinue }
@@ -473,6 +480,24 @@ $intentDoc = $null
 if ($hasIntent) { try { $intentDoc = Get-Content -LiteralPath $intentFile -Raw | ConvertFrom-Json } catch { $intentDoc = $null } }
 $receiptMatchesIntent = ($null -ne $ledger -and $null -ne $intentDoc -and [string]$ledger.buildId -eq [string]$intentDoc.buildId)
 
+# 验收账（同一 head 上红 ⇒ 拒绝重建）：判据 = acceptance.heads 与当前 head 全等。
+# 为什么需要：构建已成功、只是验收红时，重建不会改变结论（同输入 ⇒ 同结果），只会烧掉一次全量。
+$acceptanceDoc = $null
+if (Test-Path -LiteralPath $acceptanceFile) {
+    try { $acceptanceDoc = Get-Content -LiteralPath $acceptanceFile -Raw | ConvertFrom-Json } catch { $acceptanceDoc = $null }
+}
+$acceptanceRedAtHead = $false
+if ($null -ne $acceptanceDoc -and [string]$acceptanceDoc.state -eq 'red' -and $null -ne $acceptanceDoc.PSObject.Properties['heads'] -and -not (Test-Path -LiteralPath $rebuildFlag)) {
+    $acceptanceRedAtHead = $true
+    foreach ($key in @($evidence.Keys)) {
+        $cur = [string]$evidence[$key].head
+        $prop = @($acceptanceDoc.heads.PSObject.Properties | Where-Object { $_.Name -eq $key })
+        $rec = if ($prop.Count -gt 0) { [string]$prop[0].Value } else { '' }
+        if ([string]::IsNullOrWhiteSpace($rec) -or $rec -ne $cur) { $acceptanceRedAtHead = $false; break }
+    }
+    if ($dirtyRepos.Count -gt 0) { $acceptanceRedAtHead = $false }
+}
+
 # C2 代际态：消费记录 ↔ 上游当前记录（唯一实现 = BuildGeneration.psm1；证据不可得 ⇒ Unrecorded）
 $consumerRows = @()
 if (Test-Path -LiteralPath $provenanceDeclarations) {
@@ -486,6 +511,11 @@ if ($unresolvedAll.Count -gt 0) {
     # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
     $decision = 'Refuse'
     $reason = New-BuildReasonText -Name JudgeUnavailable -Detail ('git-state({0})' -f (($unresolvedAll | Select-Object -First 3) -join '; '))
+}
+elseif ($acceptanceRedAtHead) {
+    # 构建已完成但验收红（烘焙/收敛/生效面），且输入未变 ⇒ 重建不会改变结论；拒绝并给出原因。
+    $decision = 'Refuse'
+    $reason = New-BuildReasonText -Name AcceptanceRed -Detail ([string]$acceptanceDoc.reason)
 }
 elseif ($degenerateConsumers.Count -gt 0) {
     # 判据无区分力（两侧同 provider）⇒ 拒绝出结论（INV-P3），禁静默放行。
@@ -574,6 +604,8 @@ if ($Json) {
         repos            = $evidence
         receiptFile      = $receiptFile
         intentFile       = $intentFile
+        acceptanceFile   = $acceptanceFile
+        acceptance       = if ($null -ne $acceptanceDoc) { [ordered]@{ state = [string]$acceptanceDoc.state; reason = [string]$acceptanceDoc.reason; at = [string]$acceptanceDoc.at } } else { $null }
         legacyStampUsed  = $ledgerLegacy
     }
     Write-Output (($result | ConvertTo-Json -Depth 8 -Compress))

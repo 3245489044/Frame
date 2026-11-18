@@ -11,6 +11,7 @@ using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.Frame.Capture;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
@@ -54,26 +55,15 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// </summary>
 internal static class SurfaceWindowBackdropSource
 {
-    /// <summary>采集间隔（毫秒；单源 = <see cref="Share.SurfacePaint.Hosting.SurfacePaintSession.BackdropRefreshMs"/>）。</summary>
-    internal const int CaptureIntervalMs = Share.SurfacePaint.Hosting.SurfacePaintSession.BackdropRefreshMs;
+    /// <summary>
+    /// 采集推进策略（**数值单源 = 帧内核**）：切片/时限/上限/退休代数/采样上限都在
+    /// <see cref="CapturePassPolicy"/>；本类只注入域节拍（窗口刷新间隔），不再自持常量。
+    /// </summary>
+    private static readonly CapturePassPolicy Policy =
+        CapturePassPolicy.ForInterval(Share.SurfacePaint.Hosting.SurfacePaintSession.BackdropRefreshMs);
 
-    /// <summary>退休帧保留代数：当前帧之外再多留 2 代（最坏 3 张整窗位图 ≈ 42 MiB @2560×1440）。</summary>
-    private const int RetiredRetention = 2;
-
-    /// <summary>单片最多落笔的控件数（上界；真实耗时还受 <see cref="SliceBudgetMs"/> 约束）。</summary>
-    private const int SliceControlBudget = 8;
-
-    /// <summary>单片墙钟预算（ms）：只在两个控件之间检查，单片最坏 = 一个控件的 WM_PRINT 时长。</summary>
-    private const double SliceBudgetMs = 4.0;
-
-    /// <summary>一个 pass 最多消耗的切片数（防病态控件把 pass 拖成无限）。</summary>
-    private const int MaxPassSlices = 32;
-
-    /// <summary>一个 pass 的总时限（ms）：超过即作废（<c>window-content-pass-expired</c>），保证有界推进。</summary>
-    private const int PassDeadlineMs = 1500;
-
-    /// <summary>像素签名的采样点上限（跨步抽稀；55k 点 ≈ 0.2 MiB 签名，读两次整窗 ≈ 2×1.2 MiB）。</summary>
-    private const int MaxSamples = 65536;
+    /// <summary>采集间隔（毫秒；与内核策略同源，禁第二份常量）。</summary>
+    internal static int CaptureIntervalMs => Policy.IntervalMs;
 
     private const int WM_PRINT = 0x0317;
     private const int PRF_CLIENT = 0x04;
@@ -132,7 +122,7 @@ internal static class SurfaceWindowBackdropSource
                 state.Content.Frame = null;
                 DisposeFrame(state.Content.Failure);
                 state.Content.Failure = null;
-                while (state.Retired.Count > 0) DisposeFrame(state.Retired.Dequeue());
+                state.Retired.Clear();
             }
 
             state.Pass?.Dispose();
@@ -312,12 +302,14 @@ internal static class SurfaceWindowBackdropSource
                     return Finish(state, pass, now);
 
                 case SliceOutcome.Invalidated:
+                    CapturePassLedger.Invalidate();
                     state.Pass = null;
                     pass.Dispose();
                     return StoreFailure(state, pass.Size, pass.Dpi, pass.OriginPx, pass.ContentVersion, now,
                         BuildUnavailable(SurfaceCaptureReason.PassInvalidated, pass));
 
                 case SliceOutcome.Expired:
+                    CapturePassLedger.Expire();
                     state.Pass = null;
                     pass.Dispose();
                     return StoreFailure(state, pass.Size, pass.Dpi, pass.OriginPx, pass.ContentVersion, now,
@@ -389,6 +381,7 @@ internal static class SurfaceWindowBackdropSource
             }
 
             var pass = new CapturePass(form, bitmap, size, dpi, origin, contentVersion, now);
+            CapturePassLedger.Begin();
 
             // ② 页底 L1：声明页场（真实像素，取自**已生产**的帧快照；不是合成出来的渐变/噪声）。
             //    必须在整窗 WM_PRINT 之后落笔：WM_PRINT 会用 BackColor 擦底，先画会被抹掉。
@@ -544,7 +537,8 @@ internal static class SurfaceWindowBackdropSource
     /// </summary>
     private static SliceOutcome RunSlice(CapturePass pass, long now)
     {
-        if (now - pass.StartedAt > PassDeadlineMs || pass.Slices >= MaxPassSlices)
+        var state = new CapturePassState(CapturePassStage.Slicing, pass.Slices, pass.StartedAt);
+        if (CaptureSliceBudget.AfterSlice(Policy, state, now) == CaptureSliceVerdict.Expired)
         {
             return SliceOutcome.Expired;
         }
@@ -578,8 +572,8 @@ internal static class SurfaceWindowBackdropSource
             try
             {
                 while (pass.Index < pass.Nodes.Count
-                       && processed < SliceControlBudget
-                       && SurfaceFrameTiming.ElapsedMs(started) < SliceBudgetMs)
+                       && !CaptureSliceBudget.IsSliceSaturated(Policy, processed)
+                       && !CaptureSliceBudget.IsSliceTimeUp(Policy, SurfaceFrameTiming.ElapsedMs(started)))
                 {
                     PaintNode(pass, hdc, pass.Nodes[pass.Index]);
                     pass.Index++;
@@ -642,6 +636,7 @@ internal static class SurfaceWindowBackdropSource
     /// </summary>
     private static SurfaceTextureFrame Finish(CaptureState state, CapturePass pass, long now)
     {
+        CapturePassLedger.Complete();
         var after = Sample(pass.Bitmap, pass.SampleStride);
         var differing = CountDifferences(pass.Baseline, after);
         // 判定与内容态同源：同一张表给出「能不能交付」与「该摘哪些光学项」。
@@ -929,14 +924,7 @@ internal static class SurfaceWindowBackdropSource
             facts.Format());
 
     /// <summary>退休一帧：超出保留代数才实际释放（窗口未重采时不会释放仍在借用的帧）。</summary>
-    private static void Retire(CaptureState state, SurfaceTextureFrame frame)
-    {
-        state.Retired.Enqueue(frame);
-        while (state.Retired.Count > RetiredRetention)
-        {
-            DisposeFrame(state.Retired.Dequeue());
-        }
-    }
+    private static void Retire(CaptureState state, SurfaceTextureFrame frame) => state.Retired.Push(frame);
 
     private static void DisposeFrame(SurfaceTextureFrame? frame)
     {
@@ -945,8 +933,8 @@ internal static class SurfaceWindowBackdropSource
     }
 
     /// <summary>
-    /// 跨步采样整窗像素，得到内容签名（≤<see cref="MaxSamples"/> 点）。
-    /// <para>两次签名（页底 / 内容层）+ 逐点比较 = 「内容层是否真的落成了像素」这一可核对事实的唯一来源。</para>
+    /// 跨步采样整窗像素，得到内容签名（≤ 策略采样上限）。
+    /// <para>采样/差分口径单源 = <see cref="SignatureDiff"/>；本方法只负责把位图读成裸字节。</para>
     /// </summary>
     /// <param name="bitmap">背板位图（32bppArgb）。</param>
     /// <param name="stride">跨步像素数。</param>
@@ -954,23 +942,14 @@ internal static class SurfaceWindowBackdropSource
     {
         var width = bitmap.Width;
         var height = bitmap.Height;
-        var columns = (width + stride - 1) / stride;
-        var rows = (height + stride - 1) / stride;
-        var signature = new int[columns * rows];
+        var signature = new int[SignatureDiff.SampleCount(width, height, stride)];
         var data = bitmap.LockBits(
             new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            var row = new byte[width * 4];
-            for (var y = 0; y < height; y += stride)
-            {
-                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
-                var target = (y / stride) * columns;
-                for (var x = 0; x < width; x += stride)
-                {
-                    signature[target + (x / stride)] = BitConverter.ToInt32(row, x * 4);
-                }
-            }
+            var bytes = new byte[data.Stride * height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            SignatureDiff.Sample(bytes, width, height, data.Stride, stride, signature);
         }
         finally
         {
@@ -980,30 +959,13 @@ internal static class SurfaceWindowBackdropSource
         return signature;
     }
 
-    /// <summary>跨步像素数：把采样点数压到 ≤ <see cref="MaxSamples"/>。</summary>
+    /// <summary>跨步像素数：把采样点数压到 ≤ 策略上限。</summary>
     private static int StrideOf(int width, int height)
-    {
-        var stride = 1;
-        while (((width + stride - 1) / stride) * ((height + stride - 1) / stride) > MaxSamples)
-        {
-            stride++;
-        }
-
-        return stride;
-    }
+        => SignatureDiff.StrideFor(width, height, Policy.MaxSamples);
 
     /// <summary>两版签名里发生变化的采样点数（= 内容层真实落成的像素证据）。</summary>
     private static int CountDifferences(int[] before, int[] after)
-    {
-        var length = Math.Min(before.Length, after.Length);
-        var differing = 0;
-        for (var index = 0; index < length; index++)
-        {
-            if (before[index] != after[index]) differing++;
-        }
-
-        return differing;
-    }
+        => SignatureDiff.CountDifferences(before, after);
 
     /// <summary>内容层采集的计数事实（是否落成、排除了几个玻璃面/前景、失败几个）。</summary>
     private struct ContentPass
@@ -1117,8 +1079,8 @@ internal static class SurfaceWindowBackdropSource
         /// <summary>内容层缓存（<see cref="CaptureContentLayer"/>）。</summary>
         internal FrameSlot Content { get; } = new();
 
-        /// <summary>已退休、尚未释放的帧（避免内存翻倍）。</summary>
-        internal Queue<SurfaceTextureFrame> Retired { get; } = new();
+        /// <summary>已退休、尚未释放的帧（代际保留；释放即出口，可计数）。</summary>
+        internal RetirementQueue<SurfaceTextureFrame> Retired { get; } = new(Policy, DisposeFrame);
 
         /// <summary>在飞切片采集（null ⇒ 无 pass）。</summary>
         internal CapturePass? Pass;

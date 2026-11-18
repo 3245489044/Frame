@@ -140,7 +140,7 @@ public sealed class SurfaceFrameComposer
     /// 最近一次完整合成的玻璃兑现等级：<c>exact</c> / <c>emulated</c> / <c>opaque</c> / <c>none</c> / <c>unknown</c>。
     /// <para>与 <c>glass</c>（声明档）不同源：只有本字段回答「本帧像素里到底有没有玻璃」。</para>
     /// </summary>
-    public static string LastGlassFidelity => Volatile.Read(ref _lastGlassFidelity) ?? "unknown";
+    public static string LastGlassFidelity => Volatile.Read(ref _lastGlassFidelity) ?? GlassFidelityUnknown;
 
     /// <summary>本进程被前置闸判定「输入未变」而跳过的合成次数。</summary>
     public static long ComposeSkips => SurfaceComposeLedger.Skipped;
@@ -207,7 +207,23 @@ public sealed class SurfaceFrameComposer
     /// 最近一次完整合成的玻璃兑现等级（唯一写入点 = 合成出口）：健康面/断言读它，不再从
     /// backend+blur+降级条数二次推断「本帧到底有没有玻璃像素」。
     /// </summary>
-    private static string _lastGlassFidelity = "unknown";
+    private static string _lastGlassFidelity = GlassFidelityUnknown;
+
+    /// <summary>
+    /// 「从未合成 / 无证据」的唯一字面量来源 = <see cref="SurfaceGlassFidelityText.Unknown"/>。
+    /// 字段初值与防御读共用，禁各处手写。
+    /// </summary>
+    public const string GlassFidelityUnknown = SurfaceGlassFidelityText.Unknown;
+
+    /// <summary>合成过但本帧没有玻璃像素：与 <see cref="GlassFidelityUnknown"/> 分开。</summary>
+    public const string GlassFidelityNone = SurfaceGlassFidelityText.None;
+
+    /// <summary>
+    /// 本拍合成失败（未产出像素）时落定兑现等级 = <see cref="GlassFidelityNone"/>。
+    /// <para>唯一入口由合成失败出口调用：不落定就会残留上一次的等级，而 <c>unknown</c> 只应表示
+    /// 「从未合成」，否则「合成过但失败」与「没跑过」不可区分，断言读到默认值必然恒红。</para>
+    /// </summary>
+    public static void RecordGlassFidelityNone() => Volatile.Write(ref _lastGlassFidelity, GlassFidelityNone);
 
     // ---- 分层开关的滞回参数（实例级，逐合成器独立；不是进程级计数）----
 
@@ -2265,14 +2281,14 @@ public sealed class SurfaceFrameComposer
         int renderableCards, int missingFaces)
     {
         var pixelCards = Math.Max(0, renderableCards - missingFaces);
-        if (pixelCards <= 0) return "none";
-        if (tier == GlassTier.Unsupported || spec is null) return "opaque";
+        if (pixelCards <= 0) return SurfaceGlassFidelityText.None;
+        if (tier == GlassTier.Unsupported || spec is null) return SurfaceGlassFidelityText.Opaque;
 
         var compute = backendKind == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
         var view = spec.DeliveryOf(compute);
-        if (view is null) return "unknown";
-        if (view.Delivered.Count == 0) return "opaque";
-        return view.Missing.Count == 0 ? "exact" : "emulated";
+        if (view is null) return SurfaceGlassFidelityText.Unknown;
+        if (view.Delivered.Count == 0) return SurfaceGlassFidelityText.Opaque;
+        return view.Missing.Count == 0 ? SurfaceGlassFidelityText.Exact : SurfaceGlassFidelityText.Emulated;
     }
 
     /// <summary>该算路兑现的光学项（缺表/无算路 ⇒ null = 未判定）。</summary>

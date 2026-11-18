@@ -201,7 +201,7 @@ internal static class SurfacePresentWatch
         // 计数元组只增不减 ⇒ 忙时每帧都"变化"，进签名等于每帧一行；三计数已由 frame.pipeline.health 承载。
         var shape = string.Join(
             "|",
-            composed ? "composed" : "legacy",
+            SurfacePresentModelText.Of(composed),
             chain,
             drove ? "1" : "0");
 
@@ -214,7 +214,7 @@ internal static class SurfacePresentWatch
             {
                 window,
                 intent,
-                model = composed ? "composed" : "legacy",
+                model = SurfacePresentModelText.Of(composed),
                 presentRequests,
                 composedPresents,
                 emptyPresents,
@@ -240,7 +240,7 @@ internal static class SurfacePresentWatch
             {
                 window = SurfaceAmbient.IdOf(form),
                 intent,
-                model = composed ? "composed" : "legacy",
+                model = SurfacePresentModelText.Of(composed),
                 sinceMountMs,
                 chain,
                 presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),

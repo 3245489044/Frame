@@ -3498,6 +3498,14 @@
         Note   = '3D 视觉帧单源：帧源=2 / 两投影各 1 / 发布按产物族各 1（路由 + 会话快照）/ 装配注册点=1 / 切源 Revision 走版本账（旧计数器直用=0）/ 状态串四键可见；含正负对照'
     }
 
+    SurfacePresentSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '表面呈现单源：呈现模型文本三元式=0 / 兑现等级词表=5 且内联字面量=0 / 失败拍落 none 调用=1 / 引擎原因码字面量=0 / 交付写点=1 / 失败载体随健康快照；含正负对照'
+    }
     SurfaceChainSingle = @{
         Domain = 'Ui'
         Args   = @{ Check = $true }

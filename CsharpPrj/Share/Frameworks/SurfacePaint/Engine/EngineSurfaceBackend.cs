@@ -135,7 +135,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
         if (request.Light is not { HasValue: true })
         {
-            reason = "light-unavailable";
+            reason = SurfaceReasonCode.Of(SurfaceReason.LightUnavailable);
             return false;
         }
 

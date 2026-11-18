@@ -113,17 +113,40 @@ public static class SurfaceFrameHealth
     {
         ArgumentNullException.ThrowIfNull(result);
         Interlocked.Increment(ref _cycles);
+        var failure = result.Failure;
+        // 失败拍没有玻璃像素证据：落定 none（而非保留上次值/默认 unknown），
+        // 否则「合成过但失败」与「从未合成」不可区分，断言只能读到默认值。
+        if (failure is not null) SurfaceFrameComposer.RecordGlassFidelityNone();
         Volatile.Write(ref _lastCycle, new CycleProjection(
             result.Outcome.ToString(),
             result.Delivered,
             Math.Round(result.Duration.TotalMilliseconds, 2),
-            result.Failure?.Kind ?? UnknownTokens.Dash,
+            failure?.Kind ?? UnknownTokens.Dash,
+            failure?.Stage ?? UnknownTokens.Dash,
+            failure?.Scope ?? UnknownTokens.Dash,
+            failure?.Subject is { Length: > 0 } subject ? subject : UnknownTokens.Dash,
+            failure?.Detail is { Length: > 0 } detail ? detail : UnknownTokens.Dash,
+            failure?.RetryClass.ToString() ?? UnknownTokens.Dash,
             result.Trigger.ToString()));
     }
 
-    /// <summary>最近一次刷新周期的契约结论（null ⇒ 尚未跑过一拍）。</summary>
+    /// <summary>
+    /// 最近一次刷新周期的契约结论（null ⇒ 尚未跑过一拍）。
+    /// <para>失败不只留原因码：阶段/范围/主体/细节/重试分类同拍投影。否则健康面只能报
+    /// <c>render-threw</c> 这类无归因事实（异常类型与卡键都在 <see cref="RefreshFailure"/> 里，
+    /// 只投影 <c>Kind</c> 等于把它们丢掉，判据因此不可判）。</para>
+    /// </summary>
     private sealed record CycleProjection(
-        string Outcome, bool Delivered, double DurationMs, string Failure, string Trigger);
+        string Outcome,
+        bool Delivered,
+        double DurationMs,
+        string Failure,
+        string FailureStage,
+        string FailureScope,
+        string FailureSubject,
+        string FailureDetail,
+        string FailureRetryClass,
+        string Trigger);
 
     /// <summary>
     /// 记一次「本拍未合成」的车道出口（**唯一写者**）。
@@ -214,6 +237,12 @@ public static class SurfaceFrameHealth
             ["lastCycleDelivered"] = lastCycle is { } deliveredCycle ? (object)deliveredCycle.Delivered : UnknownTokens.Dash,
             ["lastCycleDurationMs"] = lastCycle is { } timedCycle ? (object)timedCycle.DurationMs : UnknownTokens.Dash,
             ["lastCycleFailure"] = lastCycle?.Failure ?? UnknownTokens.Dash,
+            // 失败载体不止原因码：阶段/范围/主体/细节/重试分类同源投影（RecordCycle 单写）。
+            ["lastCycleFailureStage"] = lastCycle?.FailureStage ?? UnknownTokens.Dash,
+            ["lastCycleFailureScope"] = lastCycle?.FailureScope ?? UnknownTokens.Dash,
+            ["lastCycleFailureSubject"] = lastCycle?.FailureSubject ?? UnknownTokens.Dash,
+            ["lastCycleFailureDetail"] = lastCycle?.FailureDetail ?? UnknownTokens.Dash,
+            ["lastCycleFailureRetryClass"] = lastCycle?.FailureRetryClass ?? UnknownTokens.Dash,
             // 上屏终态：合成与交付分列，假绿（合成过 ⇒ 认为生效）在此不再成立。
             ["deliveredFrames"] = DeliveredFrames,
             ["lastDeliveredAgeMs"] = LastDeliveredAgeMs is { } deliveredAge ? (object)deliveredAge : UnknownTokens.Dash,

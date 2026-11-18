@@ -869,7 +869,7 @@ internal sealed class SurfaceRefreshHost
                 messageLoop = Application.MessageLoop,
                 // 显式呈现模型：不再靠 surface-volume:verified 反推窗口走的是哪条路径。
                 // intent = 申请的路径（唯一计划裁决）；model = 当前生效的像素所有者（由证据迁移）。
-                presentIntent = ComposedIntent ? "composed" : "legacy",
+                presentIntent = SurfacePresentModelText.Of(ComposedIntent),
                 presentModel = ((SurfacePresentModel)System.Threading.Volatile.Read(ref host._presentModel)).ToString().ToLowerInvariant(),
                 // 申请档的唯一来源 = Card 计划：指纹与 Card 计划对账，禁据日志反推第二份声明。
                 planFingerprint = UiRenderPlanRuntime.Current.Fingerprint,
@@ -1025,7 +1025,7 @@ internal sealed class SurfaceRefreshHost
     /// 现在申请值是进程级裁决结果，直接读计划即可，不随「配置今天说什么」变化（计划一期只写一次）。</para>
     /// </summary>
     internal static string CurrentPresentIntentCode()
-        => ComposedIntent ? "composed" : "legacy";
+        => SurfacePresentModelText.Of(ComposedIntent);
 
     /// <summary>进程内生效模型汇总（任一窗口已接管 composed ⇒ composed；健康快照与用例读它）。</summary>
     internal static string CurrentPresentModelCode()

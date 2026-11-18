@@ -8,7 +8,9 @@ public readonly record struct MotionState(float Reveal, float Separation, float 
 /// <summary>
 /// 节点级动画状态机：按 id 粘住，Revision 变化只影响新增/移除，在场项不重播。
 /// <para>插值一律转调 <see cref="AssemblyMotion"/>（插值单源）；本类只持有"谁在动、动到哪"。</para>
-/// <para>时长由构造注入（缺省 0.35s / 0.28s，与既有观感一致），改观感只改调用方参数，不改公式。</para>
+/// <para>时间推进单源：本类只消费调用方注入的 <c>dt</c>（来自 <see cref="MotionClock"/>），不自己保存上一帧时间；
+/// 绝对时间 <c>time</c> 只用于显形的首帧参照。</para>
+/// <para>时长由构造注入（观感常量见 <see cref="MotionDefaults"/>），改观感只改常量或调用方参数，不改公式。</para>
 /// </summary>
 public sealed class MotionStateMachine
 {
@@ -25,16 +27,15 @@ public sealed class MotionStateMachine
     private readonly float _revealSeconds;
     private readonly float _separationSeconds;
     private readonly float _pulseSeconds;
-    private double _lastTime;
 
     public MotionStateMachine(
-        float revealSeconds = 0.35f,
-        float separationSeconds = 0.28f,
-        float pulseSeconds = 0.6f)
+        float revealSeconds,
+        float separationSeconds,
+        float pulseSeconds)
     {
-        _revealSeconds = revealSeconds <= 0f ? 0.35f : revealSeconds;
-        _separationSeconds = separationSeconds <= 0f ? 0.28f : separationSeconds;
-        _pulseSeconds = pulseSeconds <= 0f ? 0.6f : pulseSeconds;
+        _revealSeconds = revealSeconds <= 0f ? MotionDefaults.RevealSeconds : revealSeconds;
+        _separationSeconds = separationSeconds <= 0f ? MotionDefaults.SeparationSeconds : separationSeconds;
+        _pulseSeconds = pulseSeconds <= 0f ? MotionDefaults.PulseSeconds : pulseSeconds;
     }
 
     /// <summary>本帧是否仍有项在过渡（调用方据此决定是否逐帧重建几何）。</summary>
@@ -48,10 +49,12 @@ public sealed class MotionStateMachine
 
     /// <summary>
     /// 推进一帧：<paramref name="ids"/> 为本帧存活项（不在其中的项被移除），
-    /// <paramref name="focusId"/> 为焦点项（分离），返回需要应用的动画（空字典 = 全部静置）。
+    /// <paramref name="focusId"/> 为焦点项（分离），<paramref name="time"/> 为绝对时间（仅显形首帧参照），
+    /// <paramref name="dt"/> 为本帧增量（唯一时间推进来源，调用方从 <see cref="MotionClock"/> 取）。
+    /// 返回需要应用的动画（空字典 = 全部静置）。
     /// </summary>
     public IReadOnlyDictionary<string, MotionState> Advance(
-        IEnumerable<string> ids, string? focusId, double time)
+        IEnumerable<string> ids, string? focusId, double time, double dt)
     {
         ArgumentNullException.ThrowIfNull(ids);
 
@@ -66,7 +69,8 @@ public sealed class MotionStateMachine
 
         Prune(alive);
 
-        double dt = _lastTime <= 0.0 && time <= 0.0 ? 0.0 : Math.Max(0.0, time - _lastTime);
+        // 首帧 dt = 0（无参照帧）：分离/脉冲不瞬跳，与 MotionClock 同语义。
+        if (dt < 0.0) dt = 0.0;
         _current.Clear();
         bool animating = false;
 
@@ -106,7 +110,6 @@ public sealed class MotionStateMachine
                 _current[id] = new MotionState(state.Reveal, state.Separation, state.Pulse);
         }
 
-        _lastTime = time;
         IsAnimating = animating;
         return _current;
     }
@@ -116,7 +119,6 @@ public sealed class MotionStateMachine
     {
         _states.Clear();
         _current.Clear();
-        _lastTime = 0.0;
         IsAnimating = false;
     }
 

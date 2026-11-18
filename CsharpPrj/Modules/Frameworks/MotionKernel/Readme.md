@@ -13,8 +13,9 @@
 | 事实 | 唯一实现 | 禁止 |
 |---|---|---|
 | 插值标量（Progress / Approach / RevealScale / RevealAlpha / SeparationFactor） | `Plate\Mathematics\Geometry\AssemblyMotion.cs` | 本工程再写第二套 `Lerp/Clamp/缓动曲线` |
+| 观感时长常量（显形/分离/脉冲/物料穿行/dt 上限） | `MotionDefaults` | 业务工程再写字面量 `0.35f` / `0.28f` / `1.8f` |
 | 节点级动画状态（显形/分离/脉冲，按 id 粘住） | `MotionStateMachine` | 调用方再维护一份状态字典 |
-| dt 钳制 / 单调时间 | `MotionClock` | 调用方各自 `Math.Max(0, now - last)` |
+| dt 钳制 / 单调时间 | `MotionClock` | 调用方各自 `Math.Max(0, now - last)`；状态机再存上一帧时间 |
 | 沿路径推进 `T += speed*dt/len` | `FlowAdvance` | 调用方各自推导 |
 | 每帧动画预算 | `MotionBudget` | 调用方各自截断且不报被裁项 |
 
@@ -22,8 +23,8 @@
 
 | 消费方 | 委托目标 | 说明 |
 |---|---|---|
-| `Projects\Card\Card.Engine\Rendering\GraphMeshAnimator.cs` | `MotionStateMachine` | 保留类与公开签名，内部状态字典下沉；Reveal 0.35s / Separation 0.28s 由构造参数注入（观感零变化） |
-| `Projects\Card\Card.Engine\Rendering\GraphMeshSceneRenderer.cs` | `MotionClock` / `FlowAdvance` / `MotionBudget` | 流动物料的每帧推进与裁剪 |
+| `Projects\Card\Card.Engine\Rendering\GraphMeshAnimator.cs` | `MotionStateMachine` | 保留类与公开签名，内部状态字典下沉；时长常量转发 `MotionDefaults`（不再写字面量） |
+| `Projects\Card\Card.Engine\Rendering\GraphMeshSceneRenderer.cs` | `MotionClock` / `FlowAdvance` / `MotionBudget` | 每帧只取一次 `dt`，动画与物料共用（时间单源） |
 
 ## 登记状态
 

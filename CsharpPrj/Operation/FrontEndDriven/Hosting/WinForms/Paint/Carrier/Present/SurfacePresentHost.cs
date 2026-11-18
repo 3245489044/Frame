@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Common.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Scene;
 using Common.PlaceholderFramework.Core;
 using ContractFramework.Runtime;
 using MathematicalAlgorithms.Surface;
@@ -586,7 +587,20 @@ internal static class SurfacePresentHost
             hook.Composite = target;
         }
 
-        SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
+        // F5 接缝：takeover 模式下由场景合成器出像素；否则沿用既有卡面合成（语义不变）。
+        // 同拍只允许一个像素生产者：TryCompose 成功即不再走卡面合成，失败才回退并留原因码。
+        if (!SurfaceScenePresentBridge.TryCompose(snapshot, order.Cards, target, form.BackColor, out var sceneCode))
+        {
+            SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
+            if (!string.IsNullOrEmpty(sceneCode) && sceneCode != "scene-mode-legacy")
+            {
+                ReportSceneComposeFallbackOnce(hook, sceneCode);
+            }
+
+            // 影子模式：旧路径已出像素，新路径只比对（不写屏幕）。
+            SurfaceScenePresentBridge.TryShadow(snapshot, order.Cards, target, form.BackColor);
+        }
+
         Interlocked.Add(ref hook.OrderedDrawsCount, order.Ordered);
         Interlocked.Add(ref hook.UnorderedDrawsCount, order.Unordered);
 
@@ -640,6 +654,15 @@ internal static class SurfacePresentHost
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-host", "surface-present-no-host",
             "整窗上屏已挂载，但该窗口没有 SurfaceRefreshHost（未 EnsureFor 或已释放）：本窗口不会产出任何帧"));
+    }
+
+    /// <summary>
+    /// 场景合成回退已可见化（每窗口一次）：takeover 声明但未产出像素时，必须说明原因码。
+    /// </summary>
+    private static void ReportSceneComposeFallbackOnce(Hook hook, string code)
+    {
+        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-scene-compose")) return;
+        FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.scene.fallback", new { code });
     }
 
     /// <summary>

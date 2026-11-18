@@ -40,6 +40,9 @@
     <!-- 占位词单源（UnknownTokens，layer=1 且零依赖）：缺值一律经 UnknownTokens.Dash/Narrow，
          禁在本工程裸写 "-"/"未知"（axioms:Type.UnknownTokens）。 -->
     <ProjectReference Include="$(Proj_ContractFramework)" />
+    <!-- 组合根：场景合成器实现（CPU/GPU）在此装配为 ISurfaceCompositor 交给载体。
+         载体（FrontEndDriven）不得直引 Card.Surface（门禁 SF9），故实现引用只登记在本层。 -->
+    <ProjectReference Include="..\..\..\..\Projects\Card\Card.Surface\Card.Surface.csproj" />
   </ItemGroup>
 
 </Project>

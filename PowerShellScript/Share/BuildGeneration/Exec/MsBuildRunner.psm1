@@ -157,25 +157,43 @@ function Invoke-BuildMsBuildPhase {
     if ($NoProjectReferences) { $buildArgs['NoProjectReferences'] = $true }
     if ($OutputProperty.Count -gt 0) { $buildArgs['OutputProperty'] = $OutputProperty }
 
+    $restoreState = if ($restoreNeeded) { 'run' } else { 'skip-assets-fresh' }
     if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
         Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value (
             "[BuildPlan] phase={0} targets={1} phaseProject={2} parallel={3} restore={4}" -f
-            $PhaseName, $phaseProjectPaths.Count, $PhaseProject, $Parallel,
-            $(if ($restoreNeeded) { 'run' } else { 'skip-assets-fresh' }))
+            $PhaseName, $phaseProjectPaths.Count, $PhaseProject, $Parallel, $restoreState)
     }
+    # 同一事实的控制台出口（构建过程可见）；文字与上一行同源，禁另立第二份表述。
+    Write-Host ("[BuildPlan] phase={0} targets={1} parallel={2} restore={3}" -f
+        $PhaseName, $phaseProjectPaths.Count, $Parallel, $restoreState) -ForegroundColor DarkGray
 
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    & $BuildScript @buildArgs
+    # 必须逐行落控制台：原生 stdout 若留在成功流，会被调用方 `$phaseRun = …` 捕获后丢弃 ⇒ 构建全过程静默。
+    & $BuildScript @buildArgs | Out-Host
     $rc = Get-BuildNativeExitCode
     $sw.Stop()
 
-    # 失败可见化：transcript 尾 40 行回显到当前输出（禁「只报 exit N 不给原因」）。
+    # 失败可见化：先给错误行摘要（transcript 尾 40 行在 3MB+ 日志里常被警告淹没），再给尾部上下文。
     if ($rc -ne 0 -and (Test-Path -LiteralPath $phaseLog)) {
         if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
             Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value ("[BuildPlan] phase={0} exit={1} transcript={2}" -f $PhaseName, $rc, $phaseLog)
         }
-        Write-Host ("[BuildPhase] {0} 失败（exit {1}）；transcript 尾部：" -f $PhaseName, $rc) -ForegroundColor Red
-        Get-Content -LiteralPath $phaseLog -Tail 40 | ForEach-Object { Write-Host $_ }
+        $errorLines = [System.Collections.Generic.List[string]]::new()
+        $warningCount = 0
+        foreach ($line in [IO.File]::ReadLines($phaseLog)) {
+            if ($line -match ': error [A-Z]+[0-9]+|error MSB[0-9]+') {
+                $trimmed = $line.Trim()
+                if (-not $errorLines.Contains($trimmed)) { $errorLines.Add($trimmed) }
+            }
+            elseif ($line -match ': warning [A-Z]+[0-9]+') { $warningCount++ }
+        }
+        Write-Host ("[BuildPhase] {0} 失败（exit {1}）：错误 {2} 条 · 警告 {3} 条" -f
+            $PhaseName, $rc, $errorLines.Count, $warningCount) -ForegroundColor Red
+        foreach ($line in @($errorLines | Select-Object -First 20)) { Write-Host ("  " + $line) -ForegroundColor Red }
+        if ($errorLines.Count -gt 20) { Write-Host ("  …（其余 {0} 条见 transcript）" -f ($errorLines.Count - 20)) -ForegroundColor DarkRed }
+        Write-Host ("  transcript: {0}" -f $phaseLog) -ForegroundColor DarkGray
+        Write-Host '  上下文（尾部 10 行）：' -ForegroundColor DarkGray
+        Get-Content -LiteralPath $phaseLog -Tail 10 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
     }
 
     # 恢复面指纹：本阶段成功构建后登记（下次据此判「内容未变 ⇒ 跳过 Restore」）。

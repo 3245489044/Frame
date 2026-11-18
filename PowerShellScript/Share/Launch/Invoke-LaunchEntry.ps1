@@ -462,6 +462,7 @@ if ($decision -eq 'Build') {
     }
     $sw.Stop()
     Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $(if ($buildRc -eq 0) { 'ok' } else { 'fail' }), $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
+    Write-LaunchConsole ("  [S4] 构建完成：exit={0} took_ms={1}" -f $buildRc, [int]$sw.Elapsed.TotalMilliseconds) $(if ($buildRc -eq 0) { 'Green' } else { 'Red' })
 
     # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。
     #   5=busy · 2=judge-unavailable ⇒ 7=refuse · 8=not-effective · 其余非 0 ⇒ 4=build

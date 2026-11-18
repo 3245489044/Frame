@@ -71,6 +71,23 @@ function Get-BuildPhaseRestoreFingerprint {
     }
     return (Get-ProvenanceSha256Text -Text (($lines -join "`n") + "`n"))
 }
+function Test-BuildPhaseAssetsReady {
+    <#
+    .SYNOPSIS
+        Restore 产物是否就绪（工程文件与 obj\project.assets.json 均在位）。
+    .DESCRIPTION
+        存在性判据唯一源：「需要 Restore」与「可登记恢复指纹」两处共用本函数。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects
+    )
+    foreach ($p in @($Projects)) {
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+        $assets = Join-Path (Split-Path -Parent $p) 'obj\project.assets.json'
+        if (-not (Test-Path -LiteralPath $assets -PathType Leaf)) { return $false }
+    }
+    return $true
+}
 function Test-BuildPhaseRestoreNeeded {
     <#
     .SYNOPSIS
@@ -83,11 +100,7 @@ function Test-BuildPhaseRestoreNeeded {
         [Parameter(Mandatory = $true)][string]$PhaseName,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Projects
     )
-    foreach ($p in @($Projects)) {
-        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $true }
-        $assets = Join-Path (Split-Path -Parent $p) 'obj\project.assets.json'
-        if (-not (Test-Path -LiteralPath $assets -PathType Leaf)) { return $true }
-    }
+    if (-not (Test-BuildPhaseAssetsReady -Projects $Projects)) { return $true }
     $sidecar = Join-Path $LedgerDir ("restore.{0}.json" -f $PhaseName)
     if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { return $true }
     $recorded = $null
@@ -148,9 +161,11 @@ function Invoke-BuildMsBuildPhase {
     # 输入清单落点（BLOCAL-B1）：经全局属性下发到阶段图内全部工程（含 ProjectReference 传递编译者）。
     # 阶段 transcript（RawOutputRetention）：MSBuild 原生文件日志 ⇒ stdout/stderr 全量落盘，失败可归因。
     $phaseLog = Join-Path $LedgerDir ("phase.{0}.log" -f $PhaseName)
+    # 文件日志承载「哪一步慢」：PerformanceSummary 只落 transcript（控制台保持 minimal）。
+    # 归因不再靠把控制台抬到 normal（那是用更多打印换可归因）。
     $buildArgs['ExtraArgs'] = @(
         "/p:PlanLedgerDir=$([IO.Path]::GetFullPath($LedgerDir))"
-        ("/flp:LogFile={0};Verbosity=normal" -f $phaseLog)
+        ("/flp:LogFile={0};Verbosity=normal;PerformanceSummary" -f $phaseLog)
     )
     if (-not $restoreNeeded) { $buildArgs['PhaseSkipRestore'] = $true }
     if ($SingleThreaded) { $buildArgs['SingleThreaded'] = $true }
@@ -196,8 +211,29 @@ function Invoke-BuildMsBuildPhase {
         Get-Content -LiteralPath $phaseLog -Tail 10 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
     }
 
-    # 恢复面指纹：本阶段成功构建后登记（下次据此判「内容未变 ⇒ 跳过 Restore」）。
-    if ($rc -eq 0) {
+    # 成功路径的单行阶段摘要：把逐工程流水（`[Phase] built` ×N + `[CONSUMED]` ×M）压成 1 行。
+    # 判据载体 = 本阶段 transcript 的计数（只读聚合，不新增第二份状态）；失败路径已由上面的错误摘要承担。
+    if ($rc -eq 0 -and (Test-Path -LiteralPath $phaseLog)) {
+        $builtCount = 0
+        $warnedCount = 0
+        $consumedCount = 0
+        foreach ($line in [IO.File]::ReadLines($phaseLog)) {
+            if ($line.Contains('[Phase] built ')) { $builtCount++ }
+            elseif ($line.Contains('[CONSUMED] 已记录')) { $consumedCount++ }
+            elseif ($line -match ': warning [A-Z]+[0-9]+') { $warnedCount++ }
+        }
+        $summary = ("[BuildPlan] phase={0} summary built={1} warnings={2} consumed={3} elapsed={4:N1}s" -f
+            $PhaseName, $builtCount, $warnedCount, $consumedCount, $sw.Elapsed.TotalSeconds)
+        if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+            Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value $summary
+        }
+        Write-Host $summary -ForegroundColor DarkGray
+    }
+
+    # 恢复面指纹与构建成败解耦：Restore 与 Build 是阶段图里两个目标，编译失败不改变
+    # 「assets 已就绪」这一事实。判据载体 = assets 在位（Restore 产物），非 rc（Build 结果）；
+    # 只有 Restore 本身失败（assets 缺失）才不登记，避免登记出一个不可用的热路径。
+    if ($rc -eq 0 -or (Test-BuildPhaseAssetsReady -Projects $phaseProjectPaths)) {
         Write-BuildPhaseRestoreFingerprint -RepoRoot $RepoRoot -Configuration $Configuration `
             -LedgerDir $LedgerDir -PhaseName $PhaseName -Projects $phaseProjectPaths
     }

@@ -197,42 +197,64 @@ function Get-ProvenanceIndexedFileHashes {
     }
 
     $next = [ordered]@{}
-    if ($files.Count -eq 0) { return [pscustomobject]@{ Entries = $next; Count = 0 } }
+    # 命中账（判据载体：用于「索引键/时间戳是否仍一致」的可见化；统计只增不改判定）。
+    $hits = 0
+    $quickHits = 0
+    $hashed = 0
+    if ($files.Count -eq 0) {
+        return [pscustomobject]@{ Entries = $next; Count = 0; Hits = 0; QuickHits = 0; Hashed = 0; Misses = 0 }
+    }
 
     $index = @{}
     if (-not $FullHash) { $index = Read-ProvenanceIndex -Path $IndexPath }
 
     foreach ($f in ($files | Sort-Object -Unique)) {
         $rel = Get-ProvenanceRelativePath -BasePath $BasePath -FullPath $f
-        $info = New-Object System.IO.FileInfo($f)
+        # 直接用构造器（New-Object 走 cmdlet 绑定，5514 件实测多付 ~55ms）。
+        $info = [System.IO.FileInfo]::new($f)
         $length = [int64]$info.Length
         $mtimeTicks = [int64]$info.LastWriteTimeUtc.Ticks
         $mtime = $info.LastWriteTimeUtc.ToString('o')
         $cached = $index[$rel]
         $hash = ''
         $quick = ''
+        $fromIndex = $false
+        $fromQuick = $false
         if (-not $FullHash -and $null -ne $cached -and [int64]$cached.length -eq $length) {
             # 时间戳按 ticks 比较（ConvertFrom-Json 会把 ISO 串转成 DateTime；字符串比较恒不等）。
-            $cachedTicks = ConvertTo-ProvenanceMtimeTicks -Value $cached.mtimeTicks
+            # 数值已是 ticks（v3 索引形态）⇒ 直取；非数值（旧索引 mtimeUtc 串）才走归一函数。
+            $rawTicks = $cached.mtimeTicks
+            $cachedTicks = if ($rawTicks -is [ValueType]) { [int64]$rawTicks } else { ConvertTo-ProvenanceMtimeTicks -Value $rawTicks }
             if ($cachedTicks -lt 0) { $cachedTicks = ConvertTo-ProvenanceMtimeTicks -Value $cached.mtimeUtc }
             if ($cachedTicks -eq $mtimeTicks -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
                 $hash = [string]$cached.sha256
                 $quick = [string]$cached.quick
+                $fromIndex = $true
             }
         }
         if ([string]::IsNullOrWhiteSpace($quick)) { $quick = Get-ProvenanceQuickHash -Path $f }
         if ([string]::IsNullOrWhiteSpace($hash) -and -not $FullHash -and $null -ne $cached -and
             [string]$cached.quick -eq $quick -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
             $hash = [string]$cached.sha256
+            $fromQuick = $true
         }
         if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ProvenanceFileHash -Path $f }
+        if ($fromIndex) { $hits++ } elseif ($fromQuick) { $quickHits++ } else { $hashed++ }
 
         $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; mtimeTicks = $mtimeTicks; quick = $quick; sha256 = $hash }
     }
 
     # 索引是缓存：写入失败不得改变判定结果（回落到本次全量结果）。
     try { Write-ProvenanceIndex -Path $IndexPath -Entries $next } catch { }
-    return [pscustomobject]@{ Entries = $next; Count = $next.Count }
+    return [pscustomobject]@{
+        Entries   = $next
+        Count     = $next.Count
+        Hits      = $hits
+        QuickHits = $quickHits
+        Hashed    = $hashed
+        # miss = 未能按 ticks 复用（quick 命中或全量重算），是「索引键/时间戳不一致」的唯一可观测代理。
+        Misses    = ($quickHits + $hashed)
+    }
 }
 
 function Get-ProvenanceIndexedDigest {

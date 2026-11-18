@@ -213,8 +213,15 @@ foreach ($r in $report) {
     $mark = if ($null -eq $r.Ok) { 'UND' } elseif ($r.Ok) { 'OK ' } else { 'BAD' }
     Write-Host ("  [{0}] {1} ({2})" -f $mark, $r.Name, $r.State)
 }
+# 零样本可见化（P1-3）：判据无适用样本时不得冒充「已生效」（vacuous 记真实，不判红——升级 exit 须产品裁决）。
+$applicableCount = @($report | Where-Object { $null -ne $_.Ok }).Count
+$notApplicableCount = @($report | Where-Object { $null -eq $_.Ok }).Count
+$vacuous = ($applicableCount -eq 0)
 Write-Host ("  装载面: {0} | 产物面: {1} | 就地态={2}" -f $faceRoot, $artifactRoot, $sameRoot)
-Write-Host ("  attestation: {0} | 代表件: {1} | 违规命中: {2}" -f $attestationState, $report.Count, $violations.Count)
+Write-Host ("  attestation: {0} | 代表件: {1} | 适用件: {2} | 不适用: {3} | vacuous: {4} | 违规命中: {5}" -f $attestationState, $report.Count, $applicableCount, $notApplicableCount, $vacuous.ToString().ToLowerInvariant(), $violations.Count)
+if ($vacuous) {
+    Write-Host '  [可见化] vacuous=true：生效面判据本次无适用样本（就地态/未声明），不得据此宣称「已生效」。' -ForegroundColor Yellow
+}
 if ($violations.Count -gt 0) {
     Write-Host '--- 违规清单 ---'
     $violations | ForEach-Object { Write-Host ("  [违规] {0}" -f $_) }

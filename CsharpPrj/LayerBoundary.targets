@@ -74,6 +74,9 @@
     <!-- 2026-11-16 A6：计划类型唯一身份 = Card.Contract（宿主 → Card 单向；Card 不得反向引用 Frame）。
          例外登记：modules.json exceptions.references（from=Share.SurfacePaint to=Card.Contract）。 -->
     <LayerBarrier_ExceptionCardContract Condition="'$(LayerBarrier_ExceptionCardContract)' == ''">$([System.IO.Path]::GetFullPath('$(CsharpPrjDir)..\..\Projects\Card\Card.Contract\Card.Contract.csproj').ToLowerInvariant())</LayerBarrier_ExceptionCardContract>
+    <!-- 2026-11-18 表面线：CPU 合成帧契约（SurfaceRasterFrame）→ GDI 位图适配（载体只上传/贴图）。
+         例外登记：modules.json exceptions.references（from=Share.SurfacePaint to=Card.Surface.Contract）。 -->
+    <LayerBarrier_ExceptionCardSurfaceContract Condition="'$(LayerBarrier_ExceptionCardSurfaceContract)' == ''">$([System.IO.Path]::GetFullPath('$(CsharpPrjDir)..\..\Projects\Card\Card.Surface.Contract\Card.Surface.Contract.csproj').ToLowerInvariant())</LayerBarrier_ExceptionCardSurfaceContract>
   </PropertyGroup>
 
   <Target Name="EnforceLayerBoundary" BeforeTargets="ResolveProjectReferences"
@@ -94,7 +97,8 @@
       <_LB_Violation Include="@(ProjectReference)"
           Condition="!$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().StartsWith('$(_LB_CsharpPrjRoot)'))
                  And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionRoute)'))
-                 And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionCardContract)'))" />
+                 And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionCardContract)'))
+                 And !$([System.String]::Copy('%(ProjectReference.FullPath)').ToLowerInvariant().Equals('$(LayerBarrier_ExceptionCardSurfaceContract)'))" />
     </ItemGroup>
 
     <Error Condition="'@(_LB_Violation)' != '' And '$(LayerBarrier_Enforce)' == 'error'"

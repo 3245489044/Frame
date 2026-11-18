@@ -46,6 +46,12 @@
         "reason": "2026-11-16 A6：UI 计划类型（UiPlan/UiPipelinePlan/UiSlotPlan/UiSlotRow/UiPresentModel/UiBackdropSource/UiAlphaPolicy）唯一身份 = Card.Contract.Plan，跨 Agent/Engine/WinForms/HTML 共享；宿主 → Card 单向引用，Card 不得反向引用 Frame。守卫对应属性 LayerBarrier_ExceptionCardContract"
       },
       {
+        "from": "Share.SurfacePaint",
+        "to": "..\\..\\..\\..\\..\\Projects\\Card\\Card.Surface.Contract\\Card.Surface.Contract.csproj",
+        "kind": "layer",
+        "reason": "2026-11-18 表面线 B4：CPU 合成帧 SurfaceRasterFrame（Card.Surface 产出）→ GDI 位图的唯一适配点；载体只上传/贴图，不重算像素。宿主 → Card 单向，Card 不得反向引用 Frame"
+      },
+      {
         "from": "FrontEndDriven",
         "to": "..\\..\\..\\..\\Projects\\Card\\Card.Contract\\Card.Contract.csproj",
         "kind": "layer",

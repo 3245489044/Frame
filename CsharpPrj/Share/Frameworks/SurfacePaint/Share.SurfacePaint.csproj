@@ -66,6 +66,8 @@
          本工程经 global using 别名复用同一类型身份，禁止在 Frame 侧保留第二份定义。
          方向合法：宿主 → Card（Card 不得反向引用 Frame）。 -->
     <ProjectReference Include="..\..\..\..\..\Projects\Card\Card.Contract\Card.Contract.csproj" />
+    <!-- 表面光栅帧契约（BCL-only）：CPU 合成输出 → GDI 位图的唯一适配点（方向 载体 → Card）。 -->
+    <ProjectReference Include="..\..\..\..\..\Projects\Card\Card.Surface.Contract\Card.Surface.Contract.csproj" />
   </ItemGroup>
 
 </Project>

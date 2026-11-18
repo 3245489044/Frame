@@ -173,6 +173,7 @@ function Resolve-BuildPlanOutcome {
         'bake-failed'       = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'bake-failed' }
         'snapshot-failed'   = @{ State = 'failed'; ExitCode = 2; ReasonCode = 'snapshot-failed' }
         'not-effective'     = @{ State = 'failed'; ExitCode = 8; ReasonCode = 'not-effective' }
+        'provenance-not-converged' = @{ State = 'failed'; ExitCode = 9; ReasonCode = 'provenance-not-converged' }
     }
     if (-not $table.ContainsKey($Outcome)) {
         throw "未声明的计划结局：$Outcome（结局表 = Resolve-BuildPlanOutcome）"
@@ -224,7 +225,7 @@ function Invoke-BuildPlanModelSelfTest {
     Add-Case 'V7-unknown-action' ([bool](-not $t.Allowed -and $t.ExitCode -eq 2)) ("exit={0}" -f $t.ExitCode)
 
     # 结局表写入的 State 必须 ∈ 词表（PreserveState=$true 的结局不改写 state，豁免）。
-    $outcomes = @('judge-unavailable', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective')
+    $outcomes = @('judge-unavailable', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective', 'provenance-not-converged')
     $badStates = @($outcomes | Where-Object {
             $o = Resolve-BuildPlanOutcome -Outcome $_
             -not $o.PreserveState -and $vocab -notcontains $o.State

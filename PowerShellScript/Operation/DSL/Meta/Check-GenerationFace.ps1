@@ -92,11 +92,14 @@ if ($null -ne $graph) {
     }
     if (-not [string]::IsNullOrWhiteSpace($faceRoot)) { $faceRoot = [IO.Path]::GetFullPath((Join-Path $repo $faceRoot)) }
     if (-not [string]::IsNullOrWhiteSpace($artifactRoot)) { $artifactRoot = [IO.Path]::GetFullPath((Join-Path $repo $artifactRoot)) }
-    # 上游（权威）产物根：共享核心件不在本插件产物根内，按消费域声明的 upstream → producers.outputRoot 解析。
-    if ($null -ne $graph.provenance -and $null -ne $graph.provenance.consumers -and $graph.provenance.consumers.ContainsKey($faceId)) {
-        $upstreamId = [string]$graph.provenance.consumers[$faceId].upstream
-        if ($null -ne $graph.provenance.producers -and $graph.provenance.producers.ContainsKey($upstreamId)) {
-            $producerRoot = ([string]$graph.provenance.producers[$upstreamId].outputRoot).Replace('$(Configuration)', $Configuration)
+    # 上游（权威）产物根：共享核心件不在本插件产物根内，按「消费边派生上游」（{p | faceId ∈ consumers(p)}）解析。
+    if ($null -ne $graph.provenance -and $null -ne $graph.provenance.consumers -and $graph.provenance.consumers.ContainsKey($faceId) -and
+        $null -ne $graph.provenance.producers) {
+        $upstreamId = @($graph.provenance.producers.Keys | Where-Object {
+                @($graph.targets[[string]$_].consumers) -contains $faceId
+            } | Sort-Object | Select-Object -First 1)
+        if ($upstreamId.Count -gt 0 -and $graph.provenance.producers.ContainsKey([string]$upstreamId[0])) {
+            $producerRoot = ([string]$graph.provenance.producers[[string]$upstreamId[0]].outputRoot).Replace('$(Configuration)', $Configuration)
             if (-not [string]::IsNullOrWhiteSpace($producerRoot)) { $producerRoot = [IO.Path]::GetFullPath((Join-Path $repo $producerRoot)) }
         }
     }

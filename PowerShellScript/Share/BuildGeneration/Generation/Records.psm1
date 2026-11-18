@@ -6,21 +6,24 @@
 .DESCRIPTION
     记录契约（B2b 冻结）：
       generation-v2  { schema, scope, generation, sourceDigest, buildId, toolchain, artifacts{name:sha256}, inputs[] }
-      consumed-v2    { schema, assembly, generation, upstream{scope,generation,buildId}, linked{name:sha256} }
+      consumed-v3    { schema, assembly, generation, upstream[{scope,generation,buildId,record,artifactCount,artifactsDigest}], linked{name:sha256} }
+      consumed-v2    { schema, assembly, generation, upstream{scope,generation,buildId}, linked{name:sha256} }  （读侧兼容一代）
       attestation-v1 { schema, buildId, loaded{name:sha256} }
 
     读侧只允许「读旧一版」：
       provenance-v1 以 legacy 返回，由调用方按同一身份函数折算世代；
       consumed-v1 以 legacy 返回，逐件摘要（deps）可无损搬成 linked（ConvertFrom-LegacyConsumedRecord），
       但 v1 的 upstream[].digest 是产物摘要、与 generation=H(sourceDigest,cfg,toolchain) 不同源 ⇒ 不折算
-      （写入 legacyUpstreamDigest 作证据，generation 留空 ⇒ 判据必须走逐件分支）。
+      （写入 legacyUpstreamDigest 作证据，generation 留空 ⇒ 判据必须走逐件分支）；
+      consumed-v2 按单元素 upstream 列表读入（迁移不判红，一代兼容）。
 
     身份载体（C1）：消费方重建判据 = linked{name:sha256} 与上游 artifacts{name:sha256} 逐件比对；
     generation 降级为粗判与报告字段（域换代不等于逐件变）。
 #>
 
 $script:GenerationSchema = 'generation-v2'
-$script:ConsumedSchema = 'consumed-v2'
+$script:ConsumedSchema = 'consumed-v3'
+$script:ConsumedSchemaV2 = 'consumed-v2'
 $script:AttestationSchema = 'attestation-v1'
 $script:LegacyProducerSchema = 'provenance-v1'
 $script:LegacyConsumedSchema = 'consumed-v1'
@@ -184,8 +187,14 @@ function Read-GenerationRecord {
                 }
                 else {
                     $result.State = 'ok'
-                    $result.Reason = 'consumed-v2'
+                    $result.Reason = 'consumed-v3'
                 }
+            }
+            elseif ($schema -eq $script:ConsumedSchemaV2) {
+                # 一代兼容：v2 的 upstream 为单对象；读侧按单元素列表消费（Legacy=$true，不判红）。
+                $result.State = 'ok'
+                $result.Reason = 'consumed-v2-legacy'
+                $result.Legacy = $true
             }
             elseif ($schema -eq $script:LegacyConsumedSchema) {
                 # v1 读侧 legacy：deps 逐件摘要可无损搬成 linked；上游世代不可折算（禁猜）。
@@ -289,7 +298,7 @@ function ConvertFrom-LegacyConsumedRecord {
         schema               = $script:ConsumedSchema
         assembly             = $asm
         generation           = ''
-        upstream             = [ordered]@{ scope = $upScope; generation = ''; buildId = [string]$Document.buildId }
+        upstream             = @([ordered]@{ scope = $upScope; generation = ''; buildId = [string]$Document.buildId })
         linked               = $linked
         migratedFrom         = $script:LegacyConsumedSchema
         legacyUpstreamDigest = $upDigest

@@ -3573,7 +3573,47 @@
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '来源代际判据单源：摘要实现点=1 / 本地摘要副本=0 / generation-v2 与 consumed-v2 写点各 1 / 声明面 ConsumersFrom 非空 / 内核零领域词'
+        Note   = '来源代际判据单源：摘要实现点=1 / 本地摘要副本=0 / generation-v2 与 consumed-v3 写点各 1 / 声明面 ConsumersFrom 非空 / 内核零领域词'
+    }
+
+    BuildImpactSingle = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '影响判定单源：Resolve-BuildImpact 定义点=1 / Resolve-BuildRunScope 只投影 / Unknown 有消费点 / 复制实现必红'
+    }
+
+    BuildScopeClosed = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '引用闭合门控：Test-BuildReferenceClosed 定义点=1 / -NoProjectReferences 传参点=1 / 传参由闭合开关驱动 / 去包裹必红'
+    }
+
+    ProvenanceScopeProjection = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '上游域投影：生产者 outputRoot/record 非空 / Upstream = 消费边派生集合（禁手列）/ 产物根不自比'
+    }
+
+    ProvenanceConvergence = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '收敛断言：账本 schema=build-convergence-v1 / converged=true / after 陈旧集合归零或严格小于 before；账本缺失可见跳过（-RequireLedger 判红）'
+    }
+
+    BuildReasonVocabulary = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'reason 词表单源：Codes 非空且取值唯一 / reason 文本字面量写点=0（只允许 New-BuildReasonText 投影）'
     }
 
     FrameDomainLeak = @{

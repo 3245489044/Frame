@@ -160,17 +160,24 @@ function Compare-ConsumedArtifacts {
     if (-not $recordDomainDeclared -and $null -ne $Record) {
         $upProp = $Record.PSObject.Properties['upstream']
         if ($null -ne $upProp -and $null -ne $upProp.Value) {
-            $upVal = $upProp.Value
-            if ($upVal -is [System.Collections.IDictionary]) {
-                foreach ($f in @('artifactsDigest', 'artifactCount')) {
-                    if ($upVal.Contains($f) -and -not [string]::IsNullOrWhiteSpace([string]$upVal[$f])) { $recordDomainDeclared = $true; break }
+            # v3 = 列表（逐条检查）；v2 = 单对象；两种形态都取「域摘要/域计数」事实。
+            $candidates = if ($upProp.Value -is [System.Collections.IDictionary]) { @($upProp.Value) }
+                          elseif ($upProp.Value -is [string]) { @() }
+                          else { @($upProp.Value) }
+            foreach ($upVal in @($candidates)) {
+                if ($null -eq $upVal) { continue }
+                if ($upVal -is [System.Collections.IDictionary]) {
+                    foreach ($f in @('artifactsDigest', 'artifactCount')) {
+                        if ($upVal.Contains($f) -and -not [string]::IsNullOrWhiteSpace([string]$upVal[$f])) { $recordDomainDeclared = $true; break }
+                    }
                 }
-            }
-            else {
-                foreach ($f in @('artifactsDigest', 'artifactCount')) {
-                    $fp = $upVal.PSObject.Properties[$f]
-                    if ($null -ne $fp -and -not [string]::IsNullOrWhiteSpace([string]$fp.Value)) { $recordDomainDeclared = $true; break }
+                else {
+                    foreach ($f in @('artifactsDigest', 'artifactCount')) {
+                        $fp = $upVal.PSObject.Properties[$f]
+                        if ($null -ne $fp -and -not [string]::IsNullOrWhiteSpace([string]$fp.Value)) { $recordDomainDeclared = $true; break }
+                    }
                 }
+                if ($recordDomainDeclared) { break }
             }
         }
     }
@@ -362,6 +369,8 @@ function Get-ProvenanceScopes {
     $scopes = [System.Collections.Generic.List[object]]::new()
     foreach ($node in @($doc.Project.ItemGroup.ProvenanceScope)) {
         if ($null -eq $node -or [string]::IsNullOrWhiteSpace([string]$node.Include)) { continue }
+        # 多生产者（v3）：Upstream 为 ';' 分隔列表；Upstreams 为唯一消费形态，Upstream 只作首项兼容。
+        $upstreams = @(([string]$node.Upstream) -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $scopes.Add([pscustomobject]@{
             Scope         = [string]$node.Include
             Role          = [string]$node.Role
@@ -369,7 +378,8 @@ function Get-ProvenanceScopes {
             BuildTarget   = [string]$node.BuildTarget
             OutputRoot    = [string]$node.OutputRoot
             ProductRoot   = [string]$node.ProductRoot
-            Upstream      = [string]$node.Upstream
+            Upstream      = if ($upstreams.Count -gt 0) { [string]$upstreams[0] } else { '' }
+            Upstreams     = @($upstreams)
             Record        = [string]$node.Record
             RecordGlob    = [string]$node.RecordGlob
             InputRoot     = [string]$node.InputRoot
@@ -483,7 +493,9 @@ function Test-ProvenanceConsumerAlignment {
     $rows = [System.Collections.Generic.List[object]]::new()
 
     foreach ($c in @(Get-ProvenanceScopes -DeclarationsPath $DeclarationsPath)) {
-        if ([string]::IsNullOrWhiteSpace($c.Upstream)) { continue }
+        $rawUpstream = if ($null -ne $c.PSObject.Properties['Upstreams']) { @($c.Upstreams) } else { @($c.Upstream) }
+        $upstreamScopes = @($rawUpstream | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        if ($upstreamScopes.Count -eq 0) { continue }
         if ($Scope.Count -gt 0 -and ($Scope -notcontains $c.Scope)) { continue }
 
         $productRoot = Resolve-ProvenanceDeclaredPath -RepoRoot $RepoRoot -Path $c.ProductRoot -Configuration $Configuration
@@ -494,7 +506,7 @@ function Test-ProvenanceConsumerAlignment {
         }
 
         if ($records.Count -eq 0) {
-            $producer = $producers[$c.Upstream]
+            $producer = $producers[[string]$upstreamScopes[0]]
             $rows.Add([pscustomobject]@{
                 Scope = $c.Scope; Name = $c.Scope; RecordPath = $productRoot
                 State = 'Unrecorded'; Reason = 'no-consumed-record'; MissingSide = 'recorded'
@@ -512,7 +524,7 @@ function Test-ProvenanceConsumerAlignment {
             $recordState = [string]$read.State
             if ($recordState -eq 'legacy') {
                 # 迁移后仍 legacy ⇔ 无逐件摘要（deps 缺失）⇒ 不可迁移（⊥，禁当同代）。
-                $producer = $producers[$c.Upstream]
+                $producer = $producers[[string]$upstreamScopes[0]]
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [System.IO.Path]::GetFileNameWithoutExtension($rec.Name); RecordPath = $rec.FullName
                     State = 'Unrecorded'; Reason = 'legacy-unmigratable'; MissingSide = 'recorded'
@@ -524,7 +536,7 @@ function Test-ProvenanceConsumerAlignment {
                 continue
             }
             elseif ($recordState -eq 'schema-unsupported') {
-                $producer = $producers[$c.Upstream]
+                $producer = $producers[[string]$upstreamScopes[0]]
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [System.IO.Path]::GetFileNameWithoutExtension($rec.Name); RecordPath = $rec.FullName
                     State = 'Unrecorded'; Reason = [string]$read.Reason; MissingSide = 'recorded'

@@ -40,4 +40,40 @@
         Impl     = 'Frame/CsharpPrj/Modules/Foundations/ContractFramework/Gate/ContractGate.cs'
         Layer    = 'runtime'
     }
+
+    # 构建判定收敛门（判据面 = 结构事实：符号定义点/传参点/账本 JSON）
+    BuildImpactSingle = @{
+        Declared = ''
+        Carrier  = 'Resolve-BuildImpact 定义点计数 + Unknown 消费点'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildImpactSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    BuildScopeClosed = @{
+        Declared = ''
+        Carrier  = '-NoProjectReferences 传参点计数 + 闭合谓词赋值链'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildScopeClosed.ps1'
+        Layer    = 'gate'
+    }
+
+    ProvenanceScopeProjection = @{
+        Declared = ''
+        Carrier  = '图声明消费边派生集合 ⇔ ProvenanceSets.props Upstream'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-ProvenanceScopeProjection.ps1'
+        Layer    = 'gate'
+    }
+
+    ProvenanceConvergence = @{
+        Declared = ''
+        Carrier  = 'convergence.json before/after 计数（after 归零或严格下降）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-ProvenanceConvergence.ps1'
+        Layer    = 'gate'
+    }
+
+    BuildReasonVocabulary = @{
+        Declared = ''
+        Carrier  = 'BuildReason.psd1 Codes 唯一 + reason 文本字面量写点=0'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildReasonVocabulary.ps1'
+        Layer    = 'gate'
+    }
 }

@@ -86,6 +86,14 @@ if (-not (Test-Path -LiteralPath $provenanceModule)) {
 . (Join-Path $PSScriptRoot '..\BuildGeneration\Bootstrap.ps1')
 [void](Initialize-BuildGeneration -Path $provenanceModule)
 
+# reason 词表单源（BuildGeneration\Plan\BuildReason.psd1）：本件禁写 reason 字面量。
+$impactModule = Join-Path $PSScriptRoot '..\BuildGeneration\Plan\BuildImpact.psm1'
+if (-not (Test-Path -LiteralPath $impactModule)) {
+    Write-Gate ("缺少 reason 词表实现：{0}" -f $impactModule) 'Red'
+    exit 2
+}
+Import-Module $impactModule -Force -Global -DisableNameChecking
+
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-ProjectRoot }
 if (-not (Test-Path -LiteralPath $RepoRoot)) {
     Write-Gate ("仓库根不存在：{0}" -f $RepoRoot) 'Red'
@@ -123,7 +131,7 @@ if ($Invalidate) {
 $gitCommand = Get-Command -Name 'git' -ErrorAction SilentlyContinue
 if ($null -eq $gitCommand -or [string]::IsNullOrWhiteSpace($gitCommand.Source)) {
     # 判据不可得 ⇒ Refuse（exit 12）。禁以「按需要编译/全量构建」掩盖判据缺口（用户裁决 2026-11-17）。
-    $reason = 'judge-unavailable:git'
+    $reason = New-BuildReasonText -Name JudgeUnavailable -Detail 'git'
     Write-Gate '判据不可得：未找到 git（禁回退全量构建）' 'Red'
     if ($Json) { (@{ decision = 'Refuse'; reasonCode = $reason; buildTargets = @(); narrowed = $false; evidence = @{} } | ConvertTo-Json -Depth 6 -Compress) }
     exit 12
@@ -323,8 +331,14 @@ function Format-Short {
 
 function Get-ProvenanceReceiptSummary {
     $summary = [ordered]@{
-        producers = [ordered]@{}
-        consumers = [ordered]@{ total = 0; stale = 0; unrecorded = 0; unrecordedScopes = @() }
+        producers   = [ordered]@{}
+        consumers   = [ordered]@{ total = 0; stale = 0; unrecorded = 0 }
+        convergence = $null
+    }
+    # 收敛账（B4）：构建侧写下的 before/after 计数 = 决策输入（不只展示）。
+    $convergenceFile = Join-Path $stampDir 'convergence.json'
+    if (Test-Path -LiteralPath $convergenceFile -PathType Leaf) {
+        try { $summary.convergence = Get-Content -LiteralPath $convergenceFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $summary.convergence = $null }
     }
     if (-not (Test-Path -LiteralPath $provenanceDeclarations)) { return $summary }
     $align = Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $RepoRoot -Configuration $Configuration
@@ -342,7 +356,6 @@ function Get-ProvenanceReceiptSummary {
     $summary.consumers.total = $rows.Count
     $summary.consumers.stale = @($rows | Where-Object { $_.State -eq 'Stale' }).Count
     $summary.consumers.unrecorded = @($rows | Where-Object { $_.State -eq 'Unrecorded' }).Count
-    $summary.consumers.unrecordedScopes = @($rows | Where-Object { $_.State -eq 'Unrecorded' } | ForEach-Object { $_.Scope } | Select-Object -Unique)
     return $summary
 }
 
@@ -450,52 +463,52 @@ $degenerateConsumers = @($consumerRows | Where-Object { $_.State -eq 'Degenerate
 if ($unresolvedAll.Count -gt 0) {
     # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
     $decision = 'Refuse'
-    $reason = 'judge-unavailable:git-state({0})' -f (($unresolvedAll | Select-Object -First 3) -join '; ')
+    $reason = New-BuildReasonText -Name JudgeUnavailable -Detail ('git-state({0})' -f (($unresolvedAll | Select-Object -First 3) -join '; '))
 }
 elseif ($degenerateConsumers.Count -gt 0) {
     # 判据无区分力（两侧同 provider）⇒ 拒绝出结论（INV-P3），禁静默放行。
     $decision = 'Refuse'
-    $reason = 'provenance-degenerate:{0}' -f (($degenerateConsumers | ForEach-Object { $_.Name }) -join ',')
+    $reason = New-BuildReasonText -Name ProvenanceDegenerate -Detail (($degenerateConsumers | ForEach-Object { $_.Name }) -join ',')
 }
 elseif ($staleConsumers.Count -gt 0 -and $dirtyRepos.Count -gt 0) {
     # A2 裁决：脏 ⇒ 不自动编译（2026-11-05 策略）；跨代 ⇒ 拒绝启动（2026-11-15 裁决，禁混合代运行）
     $decision = 'Refuse'
-    $reason = 'stale-generation:{0}|worktree-dirty:{1}' -f `
-        (($staleConsumers | ForEach-Object { $_.Name }) -join ','), ($dirtyRepos -join ',')
+    $reason = (New-BuildReasonText -Name StaleGeneration -Detail (($staleConsumers | ForEach-Object { $_.Name }) -join ',')) + '|' +
+        (New-BuildReasonText -Name WorktreeDirty -Detail ($dirtyRepos -join ','))
 }
 elseif ($dirtyRepos.Count -gt 0) {
     $decision = 'Skip'
-    $reason = 'worktree-dirty:{0}' -f ($dirtyRepos -join ',')
+    $reason = New-BuildReasonText -Name WorktreeDirty -Detail ($dirtyRepos -join ',')
 }
 elseif ($staleConsumers.Count -gt 0) {
-    $reason = 'upstream-generation-newer:{0}' -f (($staleConsumers | ForEach-Object { $_.Name }) -join ',')
+    $reason = New-BuildReasonText -Name UpstreamGenerationNewer -Detail (($staleConsumers | ForEach-Object { $_.Name }) -join ',')
 }
 elseif ($unrecordedConsumers.Count -gt 0) {
     # ⊥ 按声明 fail-closed（默认 Build；判据不可得 ⇒ 不放行）。
-    $reason = 'provenance-unrecorded:{0}' -f (($unrecordedConsumers | ForEach-Object { $_.Scope } | Select-Object -Unique) -join ',')
+    $reason = New-BuildReasonText -Name ProvenanceUnrecorded -Detail (($unrecordedConsumers | ForEach-Object { $_.Scope } | Select-Object -Unique) -join ',')
 }
 elseif (Test-Path -LiteralPath $rebuildFlag) {
-    $reason = 'rebuild-required'
+    $reason = Get-BuildReasonCode -Name RebuildRequired
 }
 elseif ($hasIntent -and -not $receiptMatchesIntent) {
     # 有 intent 无匹配 receipt ⇒ 构建中断（可判、确定、无死锁）。
-    $reason = 'build-interrupted'
+    $reason = Get-BuildReasonCode -Name BuildInterrupted
 }
 elseif ($missing.Count -gt 0) {
-    $reason = 'artifacts-missing'
+    $reason = Get-BuildReasonCode -Name ArtifactsMissing
 }
 elseif ($null -eq $ledger) {
     # 无账本 ⇒ 无「变化」可比对：登记基线后放行（禁以「账本缺失」为由强制全量构建）
     $decision = 'Skip'
-    $reason = 'adopted'
+    $reason = Get-BuildReasonCode -Name Adopted
 }
 else {
     $expectedSchema = if ($ledgerLegacy) { 'build-gate-v2' } else { $receiptSchema }
     if ([string]$ledger.schema -ne $expectedSchema) {
-        $reason = 'stamp-incompatible'
+        $reason = Get-BuildReasonCode -Name StampIncompatible
     }
     elseif ([string]$ledger.configuration -ne $Configuration) {
-        $reason = 'config-changed'
+        $reason = Get-BuildReasonCode -Name ConfigChanged
     }
     else {
         $diffs = [System.Collections.Generic.List[string]]::new()
@@ -510,7 +523,7 @@ else {
             if ([string]$old.head -ne [string]$cur.head) { $diffs.Add(('commit-changed:{0}' -f $key)); continue }
             if ([string]$old.worktreeId -ne [string]$cur.worktreeId) { $diffs.Add(('worktree-changed:{0}' -f $key)) }
         }
-        if ($diffs.Count -eq 0) { $decision = 'Skip'; $reason = 'fresh' }
+        if ($diffs.Count -eq 0) { $decision = 'Skip'; $reason = Get-BuildReasonCode -Name Fresh }
         else { $reason = ($diffs -join ',') }
     }
 }
@@ -520,7 +533,12 @@ else {
 # 判据载体 = build-graph.psd1（唯一图声明）+ ProvenanceSets.props（域→目标）。
 # 判据不可得 ⇒ Refuse（禁回退全量）；不可建目标 ⇒ scope-gap 独立终止态。
 $buildTargets = @()
-$narrowReasonPrefixes = @('stale-generation:', 'upstream-generation-newer:', 'provenance-unrecorded:')
+# reason 前缀同源投影（词表 ≠ 空）：窄集只对「消费记录跨代/缺失」类 reason 生效。
+$narrowReasonPrefixes = @(
+    ((Get-BuildReasonCode -Name StaleGeneration) + ':'),
+    ((Get-BuildReasonCode -Name UpstreamGenerationNewer) + ':'),
+    ((Get-BuildReasonCode -Name ProvenanceUnrecorded) + ':')
+)
 $narrowable = @($narrowReasonPrefixes | Where-Object { $reason.StartsWith($_) }).Count -gt 0
 if ($narrowable) {
     $graphPath = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\build-graph.psd1'
@@ -546,7 +564,7 @@ if ($narrowable) {
     # 判据不可得 ⇒ Refuse（用户裁决 2026-11-17：禁以「全量构建」掩盖窄集判据缺口）。
     if (-not $graphOk) {
         $decision = 'Refuse'
-        $reason = 'judge-unavailable:narrow-graph'
+        $reason = New-BuildReasonText -Name JudgeUnavailable -Detail 'narrow-graph'
     }
     else {
     $scopeToTarget = Get-ProvenanceScopeTargetMap -DeclarationsPath $provenanceDeclarations
@@ -568,7 +586,7 @@ if ($narrowable) {
     $buildTargets = @($changeScope.CompileSet)
     if ($changeScope.State -eq 'scope-gap' -and $decision -ne 'Refuse') {
         $decision = 'Refuse'
-        $reason = 'scope-gap:{0}' -f ($changeScope.Gap -join ',')
+        $reason = New-BuildReasonText -Name ScopeGap -Detail ($changeScope.Gap -join ',')
     }
     }
 }
@@ -597,9 +615,18 @@ if ($Json) {
     Write-Output (($result | ConvertTo-Json -Depth 8 -Compress))
 }
 
+$codeJudgeUnavailable = Get-BuildReasonCode -Name JudgeUnavailable
+$codeScopeGap = Get-BuildReasonCode -Name ScopeGap
+$codeUpstreamNewer = Get-BuildReasonCode -Name UpstreamGenerationNewer
+$codeProvenanceUnrecorded = Get-BuildReasonCode -Name ProvenanceUnrecorded
+$codeWorktreeDirty = Get-BuildReasonCode -Name WorktreeDirty
+$codeAdopted = Get-BuildReasonCode -Name Adopted
+$codeRebuildRequired = Get-BuildReasonCode -Name RebuildRequired
+$codeBuildInterrupted = Get-BuildReasonCode -Name BuildInterrupted
+
 if ($decision -eq 'Refuse') {
     Write-Gate ("decision=Refuse reason={0}" -f $reason) 'Red'
-    if ($reason -like 'judge-unavailable:*') {
+    if ($reason.StartsWith($codeJudgeUnavailable + ':')) {
         Write-Gate '判据不可得：无法判定「源码 ↔ 产物」是否同代 ⇒ 拒绝出结论，也不回退全量构建。' 'Yellow'
     }
     else {
@@ -611,11 +638,11 @@ if ($decision -eq 'Refuse') {
     foreach ($e in @($staleConsumers | ForEach-Object { @($_.Evidence) } | Select-Object -First 6)) {
         Write-Detail ("             依据：{0}" -f $e)
     }
-    $fastHint = if ($reason -like 'judge-unavailable:*') {
+    $fastHint = if ($reason.StartsWith($codeJudgeUnavailable + ':')) {
         '先修复判据（git / build-graph.psd1 / ProvenanceSets.props / 工作树状态）再启动；禁用全量构建掩盖判据缺口'
     }
-    elseif ($reason -like 'scope-gap:*') {
-        '补齐票据目标或声明面（作用域缺口：{0}）；禁以全量构建掩盖作用域缺口' -f $reason.Substring('scope-gap:'.Length)
+    elseif ($reason.StartsWith($codeScopeGap + ':')) {
+        '补齐票据目标或声明面（作用域缺口：{0}）；禁以全量构建掩盖作用域缺口' -f $reason.Substring($codeScopeGap.Length + 1)
     }
     elseif (@($buildTargets).Count -gt 0) {
         'UI启动.bat --fast（只重建 {0} 个陈旧消费目标：{1}）' -f @($buildTargets).Count, ($buildTargets -join ',')
@@ -626,11 +653,11 @@ if ($decision -eq 'Refuse') {
 }
 
 if ($decision -eq 'Skip') {
-    if ($reason -eq 'adopted') {
-        Write-Gate ("decision=Skip reason=adopted（无构建账本：视为与当前产物一致，待登记基线）") 'Yellow'
+    if ($reason -eq $codeAdopted) {
+        Write-Gate ("decision=Skip reason={0}（无构建账本：视为与当前产物一致，待登记基线）" -f $codeAdopted) 'Yellow'
         Write-Gate '未验证「源码 ↔ 产物」对齐；要强制重建用 --fast（或 UI启动.bat --fast）' 'DarkGray'
     }
-    elseif ($reason -like 'worktree-dirty:*') {
+    elseif ($reason.StartsWith($codeWorktreeDirty + ':')) {
         Write-Gate ("decision=Skip reason={0}（工作区有构建相关改动 ⇒ 按策略不自动编译）" -f $reason) 'Yellow'
         if ($missing.Count -gt 0) {
             Write-Gate ("注意：关键产物仍缺 {0} 项，直接启动会以 exit 3 报缺件（补齐需显式构建）" -f $missing.Count) 'DarkRed'
@@ -652,20 +679,20 @@ Write-Gate ("decision=Build reason={0}" -f $reason) 'Yellow'
 if (@($buildTargets).Count -gt 0) {
     Write-Gate ("窄集构建范围：{0}（跳过 launch 其余目标）" -f ($buildTargets -join ',')) 'DarkGray'
 }
-if ($reason -like 'upstream-generation-newer:*') {
+if ($reason.StartsWith($codeUpstreamNewer + ':')) {
     Write-Gate '上游烘焙产物已换代（Frame 侧重建）而本仓产物仍是旧代 ⇒ 重建本仓产物（否则运行期按旧 AssemblyRef 解析 ⇒ TypeLoadException）。' 'DarkGray'
     foreach ($c in $staleConsumers) {
         Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason)
     }
 }
-if ($reason -like 'provenance-unrecorded:*') {
+if ($reason.StartsWith($codeProvenanceUnrecorded + ':')) {
     Write-Gate '消费记录不可得（⊥）⇒ 按声明 fail-closed：先构建以产出记录（禁静默按「新鲜」放行）。' 'Yellow'
     foreach ($c in $unrecordedConsumers) {
         Write-Detail ("             缺记录：{0}（{1}；{2}）" -f $c.Scope, $c.Reason, (@($c.Evidence) -join ' | ')) 'DarkRed'
     }
 }
-if ($reason -eq 'rebuild-required') { Write-Gate '存在显式重建请求（rebuild.required）⇒ 判 Build（判据仍在，未删除）。' 'DarkGray' }
-if ($reason -eq 'build-interrupted') { Write-Gate '上次构建有意图（intent）无匹配回执（receipt）⇒ 判 Build（构建中断，可自愈）。' 'DarkGray' }
+if ($reason -eq $codeRebuildRequired) { Write-Gate '存在显式重建请求（rebuild.required）⇒ 判 Build（判据仍在，未删除）。' 'DarkGray' }
+if ($reason -eq $codeBuildInterrupted) { Write-Gate '上次构建有意图（intent）无匹配回执（receipt）⇒ 判 Build（构建中断，可自愈）。' 'DarkGray' }
 if ($missing.Count -gt 0) {
     Write-Gate ("关键产物缺失 {0} 项：" -f $missing.Count) 'Yellow'
     foreach ($path in ($missing | Select-Object -First 8)) { Write-Detail ("             {0}" -f $path) }

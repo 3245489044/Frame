@@ -1,8 +1,28 @@
 #nullable enable
 
 using System;
+using MathematicalAlgorithms.Lighting;
 
 namespace Share.SurfaceVolume.Eval;
+
+/// <summary>
+/// 玻璃像素尺度（无量纲强度 → 屏幕 DIP）：与 <c>SurfaceGlassCompositionMath</c> 同源，
+/// 只作为参数搬运到执行端（内核不自带常量）。
+/// </summary>
+/// <param name="DispersionPixelScale">色散强度 1.0 对应的最大屏幕位移（DIP）。</param>
+/// <param name="BevelRadiusRatio">倒角宽度相对圆角半径的比例。</param>
+/// <param name="MinBevelPixels">倒角最小宽度（设备像素）。</param>
+public readonly record struct SurfaceEvalGlassProfile(
+    float DispersionPixelScale,
+    float BevelRadiusRatio,
+    float MinBevelPixels)
+{
+    /// <summary>唯一数值来源：<see cref="SurfaceGlassCompositionMath"/>（Frame 侧常量的单点）。</summary>
+    public static SurfaceEvalGlassProfile FromCompositionMath() => new(
+        SurfaceGlassCompositionMath.DispersionPixelScale,
+        SurfaceGlassCompositionMath.BevelRadiusRatio,
+        SurfaceGlassCompositionMath.MinBevelPixels);
+}
 
 /// <summary>
 /// 整屏求值的光学参数（构造期定值，逐帧不变）：只搬运到端口，Frame 不自算任何公式。
@@ -17,6 +37,9 @@ public readonly record struct SurfaceEvalParameters(
 {
     /// <summary>模糊带数上限（设计 §6.5 的预算门：B ≤ 4）。</summary>
     public const int MaxBlurBands = 4;
+
+    /// <summary>玻璃像素尺度（默认取 <see cref="SurfaceGlassCompositionMath"/>，禁各端自写常量）。</summary>
+    public SurfaceEvalGlassProfile GlassProfile { get; init; } = SurfaceEvalGlassProfile.FromCompositionMath();
 
     /// <summary>
     /// 本代体积所属的光学场快照代数（M1+ 引入；-1 = 无光学场 / 旧管线 / 纯旁带构造）。

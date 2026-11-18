@@ -22,6 +22,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 {
     private readonly ISurfaceEnginePort _port;
     private readonly ISurfaceEventLog _log;
+    private readonly ISurfacePresentationSource? _presentation;
 
     /// <summary>引擎载体能力（可采样背板、可自绘）：引擎侧采样由跨边界桥负责，能力不随 CPU 裁片事实变化。</summary>
     private static readonly SurfaceOpCapability EngineCapability =
@@ -30,10 +31,13 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
     /// <summary>构造后端。</summary>
     /// <param name="port">引擎端口（只读就绪态）。</param>
     /// <param name="log">事件日志（可空）。</param>
-    public EngineSurfaceBackend(ISurfaceEnginePort port, ISurfaceEventLog? log = null)
+    /// <param name="presentation">窗口级呈现设置源（null ⇒ 回落旧静态开关，迁移期行为不变）。</param>
+    public EngineSurfaceBackend(
+        ISurfaceEnginePort port, ISurfaceEventLog? log = null, ISurfacePresentationSource? presentation = null)
     {
         _port = port ?? throw new ArgumentNullException(nameof(port));
         _log = log ?? NullSurfaceEventLog.Instance;
+        _presentation = presentation;
     }
 
     /// <summary>后端类别。</summary>
@@ -60,7 +64,9 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             graphics.Clear(Color.Transparent);
             SurfaceAmbientScene.PaintHostSurface(
                 viewport, "pagefield:" + viewport.Width + "x" + viewport.Height, graphics,
-                _port, _log, new SurfaceFrameLightContext(light, facts, 0));
+                _port, _log, new SurfaceFrameLightContext(light, facts, 0),
+                _presentation?.Current.NormalizedQuality,
+                _presentation?.Current.EngineEnabled);
             return bitmap;
         }
         catch
@@ -133,7 +139,7 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             return false;
         }
 
-        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot);
+        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot, request.Materials);
         material = binding.Material;
         if (material is null)
         {

@@ -113,13 +113,18 @@ public static class SurfaceAmbientScene
     public static void PaintHostSurface(
         SurfaceViewport viewport, string hostId, Graphics graphics,
         ISurfaceEnginePort? enginePort = null, ISurfaceEventLog? log = null,
-        SurfaceFrameLightContext? context = null)
+        SurfaceFrameLightContext? context = null,
+        string? engineQuality = null, bool? engineEnabled = null)
     {
         if (!viewport.IsValid) return;
         if (!Enabled) return;
 
+        // 窗口级设置优先（null ⇒ 回落旧静态开关，迁移期行为不变）。
+        var engineAllowed = engineEnabled ?? SurfaceEngineFramePump.Enabled;
+        var quality = string.IsNullOrWhiteSpace(engineQuality) ? SurfaceEngineFramePump.Quality : engineQuality!;
+
         // 正常路径：页面场也由 Engine 产生（同一虚拟矩阵光）；失败才走下面 CPU 降级。
-        if (_params.Wallpaper is null && SurfaceEngineFramePump.Enabled && enginePort is not null)
+        if (_params.Wallpaper is null && engineAllowed && enginePort is not null)
         {
             // 快照上下文 ⇒ 用窗口级唯一光态；无上下文才自行采样（兼容旧宿主/测试）。
             var light = context is null ? ResolveState(viewport, hostId) : context.Light;
@@ -136,7 +141,7 @@ public static class SurfaceAmbientScene
                 // 缓存域 = 宿主 id：页面场位图不得跨窗口命中（与卡面 request.WindowId 同一语义）。
                 var engine = SurfaceEngineFramePump.TryFrameRaw(
                     viewport, BuildSceneItems(bounds, viewport.HostScale, light),
-                    "page:" + _params.Token, light, SurfaceEngineFramePump.Quality, enginePort, hostId,
+                    "page:" + _params.Token, light, quality, enginePort, hostId,
                     null, log);
                 if (engine is not null)
                 {

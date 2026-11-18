@@ -89,7 +89,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
 
         // 槽级解析（唯一契约）：plan 承载 ⇒ 用 plan；plan 缺槽但档里声明了该槽 ⇒ 用声明的族材质；
         // 两者都没有 ⇒ 显式缺失。**本后端不再用 `?? Global` 静默换皮**：缺失时由调用方按显式失败记账。
-        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot);
+        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot, request.Materials);
         var material = binding.Material;
         if (material is null)
         {

@@ -123,7 +123,7 @@ public sealed class SurfaceVolumeScreenEvaluator
                     var request = new SurfaceEvalTileRequest(
                         entry.TileIndex, entry.PixelBounds, grid.DpiScale, table,
                         table.CandidatesOfTile(entry.TileIndex), backdrop,
-                        parameters.SigmaPerDepthDip, parameters.IncidentSinTheta);
+                        parameters.SigmaPerDepthDip, parameters.IncidentSinTheta, parameters.GlassProfile);
 
                     var result = _compositor.Compose(in request);
                     switch (result.Status)

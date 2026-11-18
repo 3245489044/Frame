@@ -67,6 +67,12 @@ public readonly record struct SurfaceVolume
     /// <summary>介质色（线性光）：被吸收后的染色，不是面漆色。</summary>
     public SurfaceVolumeTint Tint { get; init; }
 
+    /// <summary>本卡模糊 σ（DIP；0 = 未声明，按全局深度系数推导）。与消光正交。</summary>
+    public float BlurSigmaDip { get; init; }
+
+    /// <summary>色散强度（无量纲 0..1；0 = 无色散）。</summary>
+    public float DispersionStrength { get; init; }
+
     /// <summary>声明序秩（无量纲，来自 OrderedKeys 下标）：仅作同深度并列时的末位裁决，不是第二套 z 真值。</summary>
     public int OrderedRank { get; init; }
 
@@ -123,6 +129,10 @@ public readonly record struct SurfaceVolume
             throw new ArgumentException($"{origin}: 圆角半径必须为有限非负数（{CornerRadiusDip}）");
         if (!(Ior >= 1f) || !float.IsFinite(Ior))
             throw new ArgumentException($"{origin}: 折射率必须 ≥1（{Ior}）");
+        if (!(BlurSigmaDip >= 0f) || !float.IsFinite(BlurSigmaDip))
+            throw new ArgumentException($"{origin}: 模糊 σ 必须为有限非负数（{BlurSigmaDip}）");
+        if (!(DispersionStrength >= 0f) || DispersionStrength > 1f || !float.IsFinite(DispersionStrength))
+            throw new ArgumentException($"{origin}: 色散强度须在 [0,1]（{DispersionStrength}）");
         if (!Tint.IsFinite)
             throw new ArgumentException($"{origin}: 染色必须为有限值（{Tint.LinearR},{Tint.LinearG},{Tint.LinearB}）");
         if (!(WidthDip > 0f) || !(HeightDip > 0f))

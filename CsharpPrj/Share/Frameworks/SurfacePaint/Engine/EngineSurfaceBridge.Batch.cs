@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.FrameLink.Bridge;
 using Modules.Hardware.Graphics;
 using Share.SurfacePaint.Compat;
 using SurfacePaint.Contracts;
@@ -526,32 +527,6 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 单卡/批量共用的响应头判据（**唯一实现**）：ok / degraded / reason / pixels 段名 → 接受或失败原因。
-    /// <para>此前单卡与批量各写一遍同一段条件（`!ok || degraded≠"" || pixelsShm==""`），
-    /// 两处任一处改判据都会让同一响应在两条路径得出不同结论。抽到此处后解析判据 = 1。</para>
-    /// </summary>
-    /// <param name="element">单卡或批量元素。</param>
-    /// <param name="pixelsShm">像素段名（失败时为空）。</param>
-    /// <param name="failureReason">失败原因（成功时为空）。</param>
-    private static bool TryAcceptCard(JsonElement element, out string pixelsShm, out string failureReason)
-    {
-        var ok = !element.TryGetProperty("ok", out var okElement) || okElement.ValueKind != JsonValueKind.False;
-        var degraded = GetString(element, "degraded");
-        var responseReason = GetString(element, "reason");
-        pixelsShm = ReadPixelsShm(element);
-        if (!ok || !string.IsNullOrEmpty(degraded) || string.IsNullOrEmpty(pixelsShm))
-        {
-            // degraded 是分类码（engine-error / device-lost …），reason 是明细（异常类型/消息）。
-            // 两者都要保留：只留分类码会把真实异常吞掉，导致根因不可见。
-            failureReason = ComposeFailureReason(degraded, responseReason);
-            return false;
-        }
-
-        failureReason = string.Empty;
-        return true;
-    }
-
-    /// <summary>
     /// 像素读取**唯一实现**：段名与预建段同名 ⇒ 直接读段（省一次 OpenExisting + 视图创建），否则按名打开。
     /// <para>单卡与批量此前各写一遍同一三元条件；读侧缺值只有一个表示 = <c>null</c>，由调用方各自记账。</para>
     /// </summary>
@@ -561,21 +536,23 @@ public static partial class EngineSurfaceBridge
             : ReadPixels(pixelsShm);
 
     private static void ParseCard(
-        JsonElement card, EngineSurfaceRequest request, SharedSection? section,
+        JsonElement cardElement, EngineSurfaceRequest request, SharedSection? section,
         EngineSurfaceFrame?[] frames, string[] reasons, int index,
         EngineSelfReport?[] reports, int reportIndex)
     {
-        reports[reportIndex] = ReadEngine(card);
-        var degradations = ReadDegradations(card);
-        if (!TryAcceptCard(card, out var pixelsShm, out var failure))
+        // 响应头判据与单卡同一实现（FrameResponseReader）：两处各写一遍会让同一响应在两条路径得出不同结论。
+        var card = FrameResponseReader.ReadCard(cardElement);
+        reports[reportIndex] = ToSelfReport(card.Engine);
+        var degradations = ToDegradations(card.Degradations);
+        if (!card.Accepted)
         {
             // 与单卡同一归因口径：分类码 + 明细都保留。
-            reasons[index] = failure;
+            reasons[index] = card.FailureReason;
             Interlocked.Increment(ref _batchCardFailures);
             return;
         }
 
-        byte[]? rgba = ReadPixelsOf(pixelsShm, section);
+        byte[]? rgba = ReadPixelsOf(card.PixelsShm, section);
 
         if (rgba is null)
         {

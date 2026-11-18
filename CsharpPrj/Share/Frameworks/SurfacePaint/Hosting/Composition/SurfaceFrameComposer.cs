@@ -40,6 +40,8 @@ public sealed class SurfaceFrameComposer
 {
     private readonly IReadOnlyDictionary<SurfaceBackendKind, ISurfaceRenderBackend> _backends;
     private readonly ISurfaceEventLog _log;
+    private readonly ISurfacePresentationSource? _presentation;
+    private readonly ISurfaceMaterialSource? _materials;
     private readonly SurfaceCardFaceCache _cardFaces = new();
     private long _generation;
 
@@ -281,8 +283,17 @@ public sealed class SurfaceFrameComposer
     /// <summary>构造组合器（默认装配 CPU + 可选引擎后端）。</summary>
     /// <param name="engine">引擎帧端口（可空 ⇒ 只有 CPU 后端）。</param>
     /// <param name="log">事件日志端口（可空 ⇒ 静默）。</param>
-    public SurfaceFrameComposer(ISurfaceEnginePort? engine, ISurfaceEventLog? log = null)
-        : this(new CpuSurfaceBackend(), engine is null ? null : new EngineSurfaceBackend(engine, log), log)
+    /// <param name="presentation">窗口级呈现设置源（null ⇒ 回落旧静态开关）。</param>
+    /// <param name="materials">窗口级材质源（null ⇒ 回落进程级目录）。</param>
+    public SurfaceFrameComposer(
+        ISurfaceEnginePort? engine, ISurfaceEventLog? log = null,
+        ISurfacePresentationSource? presentation = null, ISurfaceMaterialSource? materials = null)
+        : this(
+            new CpuSurfaceBackend(),
+            engine is null ? null : new EngineSurfaceBackend(engine, log, presentation),
+            log,
+            presentation,
+            materials)
     {
     }
 
@@ -290,10 +301,16 @@ public sealed class SurfaceFrameComposer
     /// <param name="cpu">CPU 后端（必填）。</param>
     /// <param name="engine">引擎后端（可空）。</param>
     /// <param name="log">事件日志端口。</param>
-    public SurfaceFrameComposer(ISurfaceRenderBackend cpu, ISurfaceRenderBackend? engine, ISurfaceEventLog? log = null)
+    /// <param name="presentation">窗口级呈现设置源（null ⇒ 回落旧静态开关）。</param>
+    /// <param name="materials">窗口级材质源（null ⇒ 回落进程级目录）。</param>
+    public SurfaceFrameComposer(
+        ISurfaceRenderBackend cpu, ISurfaceRenderBackend? engine, ISurfaceEventLog? log = null,
+        ISurfacePresentationSource? presentation = null, ISurfaceMaterialSource? materials = null)
     {
         ArgumentNullException.ThrowIfNull(cpu);
         _log = log ?? NullSurfaceEventLog.Instance;
+        _presentation = presentation;
+        _materials = materials;
         var backends = new Dictionary<SurfaceBackendKind, ISurfaceRenderBackend>
         {
             [SurfaceBackendKind.Cpu] = cpu,
@@ -943,7 +960,7 @@ public sealed class SurfaceFrameComposer
                     // 玻璃规格只有逐槽解析一个来源（本卡读自己的槽，混合帧不共享单一规格）。
                     var request = new SurfaceBackendRequest(
                         card, entry, gather.Plan, cardLight, slotFacts, input.Viewport, gather.Budget,
-                        lease?.Frame ?? input.Backdrop, input.WindowId, plans);
+                        lease?.Frame ?? input.Backdrop, input.WindowId, plans, _materials);
 
                     // F3-1 计划接管裁决（第一段：可证不可产面）：仅当「无材质 / 层栈为空」才建计划。
                     // 这两类旧路径同样写不出像素（后端 false 或空层栈），故跳过后端像素等价；其余情况仍走旧路径，
@@ -2597,7 +2614,8 @@ public sealed class SurfaceFrameComposer
             return _backends[SurfaceBackendKind.Cpu];
         }
 
-        if (SurfaceEngineFramePump.Enabled
+        var engineEnabled = _presentation?.Current.EngineEnabled ?? SurfaceEngineFramePump.Enabled;
+        if (engineEnabled
             && budget.Quality != SurfaceFrameQuality.Minimal
             && _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
             && engine.Status.IsReady)

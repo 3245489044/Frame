@@ -34,4 +34,16 @@ public sealed record SurfaceMaterialPublication(
     /// <summary>空发布（清空全部面；<see cref="SurfaceMaterialCatalog.Clear"/> 的唯一实现）。</summary>
     public static SurfaceMaterialPublication Empty { get; } =
         new(null, null, null, null, null, null, null);
+
+    /// <summary>
+    /// 本份发布是否含任何可绘制/可属性化的表面（与进程级目录的启用判据同一口径）。
+    /// <para>窗口级发布用它回答「本窗口是否已装配材质」，不能再去读进程级静态目录。</para>
+    /// </summary>
+    public bool HasPublishedSurfaces
+        => (Containers?.Count ?? 0) > 0
+           || (PropertyContainers?.Count ?? 0) > 0
+           || (FamilyProperty?.Count ?? 0) > 0
+           || (FamilyDraw?.Count ?? 0) > 0
+           || Global is not null
+           || GlobalProperty is not null;
 }

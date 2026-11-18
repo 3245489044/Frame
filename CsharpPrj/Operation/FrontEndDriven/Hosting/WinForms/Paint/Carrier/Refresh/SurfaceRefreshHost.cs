@@ -13,6 +13,7 @@ using ContractFramework.Observability;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ControlRender.Layout;
+using FrontEndDriven.Hosting.Surface;
 using FrontEndDriven.Utils;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Planning;
@@ -78,6 +79,9 @@ internal sealed class SurfaceRefreshHost
     private readonly Form _form;
     private readonly string _windowId;
     private readonly string _slotKey;
+
+    /// <summary>本窗口的 Surface 运行态（**per-window 状态所有权**：呈现设置从这里读，不再读进程级静态开关）。</summary>
+    private readonly SurfaceWindowState _presentationState;
 
     /// <summary>
     /// 本窗口是否**申请**走整窗合成（申请 ≠ 接管）。
@@ -488,6 +492,7 @@ internal sealed class SurfaceRefreshHost
         _form = form;
         _windowId = SurfaceAmbient.IdOf(form);
         _slotKey = "surface:" + _windowId;
+        _presentationState = new SurfaceWindowState(_windowId);
         _lastCollapseAccountMs = Environment.TickCount64;
         // 每窗证据出口：一事实一 msgId、一 msgId 一闸类别；折叠账按本窗口独立记账。
         _evidence = new WindowEvidenceEmitter(_windowId, SurfaceEvidenceSink.Instance);
@@ -509,7 +514,9 @@ internal sealed class SurfaceRefreshHost
             CaptureInput,
             new SurfaceFrameComposer(
                 WinFormsSurfacePorts.Engine ?? SurfaceEnginePort.Instance,
-                WinFormsSurfacePorts.Log),
+                WinFormsSurfacePorts.Log,
+                _presentationState,
+                _presentationState),
             SkinDecoratorPorts.Instance,
             SkinDecoratorPorts.Instance,
             WinFormsPointerSource.Instance);

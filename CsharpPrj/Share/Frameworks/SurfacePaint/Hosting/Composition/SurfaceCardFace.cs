@@ -131,6 +131,7 @@ public sealed record SurfaceCardFace(
 /// <param name="Backdrop">窗口级背后纹理（可空）。</param>
 /// <param name="WindowId">窗口标识。</param>
 /// <param name="Plans">本帧计划会话（同卡同后端同背板事实只构建一次；null ⇒ 调用方未开帧会话，计划本地构建）。</param>
+/// <param name="Materials">窗口级材质源（null ⇒ 回落进程级目录，迁移期行为不变）。</param>
 public sealed record SurfaceBackendRequest(
     SurfaceCardGeometry Card,
     SurfaceDecorEntry Decor,
@@ -141,7 +142,8 @@ public sealed record SurfaceBackendRequest(
     SurfaceFrameBudget Budget,
     SurfaceTextureFrame? Backdrop = null,
     string WindowId = "",
-    SurfaceFramePlanSession? Plans = null);
+    SurfaceFramePlanSession? Plans = null,
+    ISurfaceMaterialSource? Materials = null);
 
 /// <summary>
 /// 渲染后端（CPU / Engine 二选一；同一帧不得双跑）。

@@ -68,6 +68,7 @@ public readonly ref struct SurfaceEvalTileRequest
     private readonly ISurfaceEvalBackdrop? _backdrop;
     private readonly float _sigmaPerDepthDip;
     private readonly float _incidentSinTheta;
+    private readonly SurfaceEvalGlassProfile _glassProfile;
 
     /// <summary>构造一次 tile 求值请求（结构校验 fail-fast）。</summary>
     /// <param name="tileIndex">tile 下标（行主序）。</param>
@@ -78,6 +79,7 @@ public readonly ref struct SurfaceEvalTileRequest
     /// <param name="backdrop">背景采样口（null ⇒ 由实现使用其兜底背景）。</param>
     /// <param name="sigmaPerDepthDip">深度→核宽系数（0 = 不做深度模糊）。</param>
     /// <param name="incidentSinTheta">视线入射角正弦（[0,1]；0 = 正视）。</param>
+    /// <param name="glassProfile">玻璃像素尺度（默认全 0 = 不做边缘折射/色散）。</param>
     public SurfaceEvalTileRequest(
         int tileIndex,
         SurfaceEvalPixelRect pixelBounds,
@@ -86,7 +88,8 @@ public readonly ref struct SurfaceEvalTileRequest
         ReadOnlySpan<int> volumeIndices,
         ISurfaceEvalBackdrop? backdrop,
         float sigmaPerDepthDip,
-        float incidentSinTheta)
+        float incidentSinTheta,
+        SurfaceEvalGlassProfile glassProfile = default)
     {
         ArgumentNullException.ThrowIfNull(table);
         if (!(dpiScale > 0f) || !float.IsFinite(dpiScale))
@@ -108,6 +111,7 @@ public readonly ref struct SurfaceEvalTileRequest
         _backdrop = backdrop;
         _sigmaPerDepthDip = sigmaPerDepthDip;
         _incidentSinTheta = incidentSinTheta;
+        _glassProfile = glassProfile;
     }
 
     /// <summary>本 tile 的下标（行主序）。</summary>
@@ -136,6 +140,9 @@ public readonly ref struct SurfaceEvalTileRequest
 
     /// <summary>视线入射角正弦。</summary>
     public float IncidentSinTheta => _incidentSinTheta;
+
+    /// <summary>玻璃像素尺度（边缘折射/色散的换算参数；全 0 = 不做边缘效应）。</summary>
+    public SurfaceEvalGlassProfile GlassProfile => _glassProfile;
 }
 
 /// <summary>

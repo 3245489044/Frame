@@ -142,7 +142,9 @@ public static class SurfaceSlotMaterials
     /// <summary>解析一个槽（纯函数；不记账、不改目录）。</summary>
     /// <param name="plan">计划产物（可空；空 ⇒ 只能取档内族槽）。</param>
     /// <param name="slot">槽名（空/空白 ⇒ <see cref="SurfaceSlotState.Undeclared"/>）。</param>
-    public static SurfaceSlotBinding Resolve(SurfacePlanBundle? plan, string? slot)
+    /// <param name="materials">窗口级材质源（null ⇒ 回落进程级目录，迁移期行为不变）。</param>
+    public static SurfaceSlotBinding Resolve(
+        SurfacePlanBundle? plan, string? slot, ISurfaceMaterialSource? materials = null)
     {
         var name = slot?.Trim() ?? string.Empty;
         if (name.Length == 0)
@@ -166,8 +168,24 @@ public static class SurfaceSlotMaterials
                 "slot=" + name + ";source=catalog" + (tierGap is null ? string.Empty : ";plan=" + resolution!.Reason));
         }
 
+        // 窗口级发布优先：给了源就**只**读它（不得在缺口时偷偷回落到进程级目录）。
+        ResolvedMaterial? declared;
+        bool hasPublished;
+        if (materials is not null)
+        {
+            var publication = materials.Materials;
+            declared = publication.FamilyDraw is { } family && family.TryGetValue(name, out var viaWindow)
+                ? viaWindow
+                : null;
+            hasPublished = publication.HasPublishedSurfaces;
+        }
+        else
+        {
+            declared = SurfaceMaterialCatalog.FamilyDraw(name);
+            hasPublished = SurfaceMaterialCatalog.HasPublishedSurfaces;
+        }
+
         // 槽级兜底：plan 没有容器承载该槽，但档里对该槽声明了族材质 ⇒ 用声明的材质，而不是全局回退。
-        var declared = SurfaceMaterialCatalog.FamilyDraw(name);
         if (declared is not null)
         {
             return new SurfaceSlotBinding(
@@ -176,7 +194,7 @@ public static class SurfaceSlotMaterials
                 "slot=" + name + ";source=family-slot");
         }
 
-        if (!SurfaceMaterialCatalog.HasPublishedSurfaces)
+        if (!hasPublished)
         {
             // CatalogNotReady 不是缺口（SurfaceMaterialGap.IsGap 为 false），构造时会被归一成 null。
             return new SurfaceSlotBinding(

@@ -14,6 +14,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.FrameLink.Bridge;
 using Modules.Frameworks.FrameLink.Reasons;
 using Modules.Frameworks.FrameLink.Wire;
 using Modules.Hardware.Graphics;
@@ -321,17 +322,17 @@ public static partial class EngineSurfaceBridge
             }
 
             using var document = JsonDocument.Parse(response);
-            var root = document.RootElement;
-            report = ReadEngine(root);
-            var degradations = ReadDegradations(root);
-            // 响应头判据与批量同一实现（TryAcceptCard）：两处各写一遍会让同一响应在两条路径得出不同结论。
-            if (!TryAcceptCard(root, out var pixelsShm, out var failure))
+            // 响应头判据与批量同一实现（FrameResponseReader）：两处各写一遍会让同一响应在两条路径得出不同结论。
+            var card = FrameResponseReader.ReadCard(document.RootElement);
+            report = ToSelfReport(card.Engine);
+            var degradations = ToDegradations(card.Degradations);
+            if (!card.Accepted)
             {
-                reason = failure;
+                reason = card.FailureReason;
                 return null;
             }
 
-            var rgba = ReadPixelsOf(pixelsShm, frameSection);
+            var rgba = ReadPixelsOf(card.PixelsShm, frameSection);
             if (rgba is null)
             {
                 // 读侧缺值只有一个表示：null（长度 0 已由契约头校验判死，不再做第二道判据）。
@@ -339,7 +340,7 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
-            return ComposeFrame(root, request, rgba, degradations);
+            return ComposeFrame(card, request, rgba, degradations);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -456,36 +457,19 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 失败原因合成（**唯一实现**，单卡与批量共用）：分类码 + 明细都保留，以
-    /// <see cref="SurfaceFrameReasonLine.SegmentSeparator"/> 分段（线格式语法的唯一生产者，解析见
-    /// <see cref="SurfaceFrameReasonLine"/>）。
-    /// <para>只留分类码会把真实异常吞掉（根因不可见）；重复的 degraded/reason 不重复拼接。</para>
-    /// <para><b>读侧必须按段判定，不得对整串做等值/前缀匹配</b>：<c>frame-not-ready|frame-warming</c>
-    /// 的分类码与明细段都是节奏词，整串等值会把 warming 吞成「拒绝」（E1）。</para>
-    /// </summary>
-    private static string ComposeFailureReason(string? degraded, string? responseReason)
-        => string.IsNullOrEmpty(degraded)
-            ? (string.IsNullOrEmpty(responseReason)
-                ? SurfaceReasonCode.Of(SurfaceReason.NoPixels)
-                : responseReason)
-            : (string.IsNullOrEmpty(responseReason) || responseReason == degraded
-                ? degraded
-                : degraded + "|" + responseReason);
-
-    /// <summary>
     /// 帧对象构造（**唯一实现**，单卡与批量共用）：字段集合只此一处，禁在第二个响应解析里再写一遍。
     /// </summary>
     private static EngineSurfaceFrame ComposeFrame(
-        JsonElement card, EngineSurfaceRequest request, byte[] rgba, SurfaceDegradationSet degradations)
+        in FrameCardResponse card, EngineSurfaceRequest request, byte[] rgba, SurfaceDegradationSet degradations)
         => new(
-            GetInt(card, "width", request.Width),
-            GetInt(card, "height", request.Height),
-            GetInt(card, "stride", request.Width * 4),
+            card.Width > 0 ? card.Width : request.Width,
+            card.Height > 0 ? card.Height : request.Height,
+            card.Stride > 0 ? card.Stride : request.Width * 4,
             rgba,
-            GetString(card, "frameToken"),
-            GetString(card, "lightToken"),
-            GetFloat(card, "gpuMs"),
-            GetFloat(card, "readbackMs"),
+            card.FrameToken,
+            card.LightToken,
+            card.GpuMs,
+            card.ReadbackMs,
             string.Empty)
         {
             Degradations = degradations,
@@ -517,35 +501,18 @@ public static partial class EngineSurfaceBridge
     /// </summary>
     private static void AppendCardEnvelope(
         StringBuilder builder, in SurfaceFrameEnvelope envelope, bool batchCard = false)
-    {
-        builder.Append("\"width\":").Append(envelope.Width);
-        builder.Append(",\"height\":").Append(envelope.Height);
-        builder.Append(",\"dpi\":").Append(envelope.Dpi);
-        builder.Append(",\"frameToken\":\"").Append(Escape(envelope.FrameToken)).Append('"');
-        builder.Append(",\"lightToken\":\"").Append(Escape(envelope.LightToken)).Append('"');
-        builder.Append(",\"quality\":\"").Append(Escape(envelope.Quality)).Append('"');
-        builder.Append(",\"itemsShm\":\"").Append(Escape(envelope.Items.Name)).Append('"');
-        if (batchCard)
-        {
-            builder.Append(",\"itemsOffset\":").Append(envelope.ItemOffset);
-        }
-
-        builder.Append(",\"itemCount\":").Append(envelope.ItemCount);
-        if (envelope.Output.Present)
-        {
-            // 预建输出段（与批量入口同一协议字段）：省掉引擎侧每帧一次发布段新建。
-            builder.Append(",\"outShm\":\"").Append(Escape(envelope.Output.Name)).Append('"');
-        }
-
-        // 玻璃声明 σ 与预算分开：预算是上限，声明是幅度；引擎按 min(两者) 烘焙，不另立参考常量。
-        // 批量卡与单卡同一解析器（SurfaceFrameBatchRequest:66 → SurfaceFrameRequestJson:175 按名取该字段）：
-        // 此前批量缺此字段 ⇒ 引擎读到 0（批量路径画不出玻璃模糊），补齐即可见行为变化。
-        if (envelope.HasGlassBlur)
-        {
-            builder.Append(",\"glassBlurSigma\":")
-                .Append(envelope.GlassBlurSigmaDip.ToString("F2", CultureInfo.InvariantCulture));
-        }
-    }
+        => FrameEnvelopeWriter.Append(builder, new FrameEnvelopeFields(
+            envelope.Width,
+            envelope.Height,
+            envelope.Dpi,
+            envelope.FrameToken,
+            envelope.LightToken,
+            envelope.Quality,
+            envelope.Items.Name,
+            envelope.ItemCount,
+            envelope.Output.Present ? envelope.Output.Name : null,
+            batchCard ? envelope.ItemOffset : null,
+            envelope.HasGlassBlur ? envelope.GlassBlurSigmaDip : null));
 
     /// <summary>
     /// 帧预算段（四个上限的**唯一跨边界载体**）：引擎侧据此推导模糊配方，禁在引擎侧另立质量档常量表。
@@ -1172,70 +1139,39 @@ public static partial class EngineSurfaceBridge
         return pixels;
     }
 
-    private static string ReadPixelsShm(JsonElement root)
-    {
-        if (!root.TryGetProperty("pixels", out var pixels) || pixels.ValueKind != JsonValueKind.Object)
-        {
-            return string.Empty;
-        }
-
-        return GetString(pixels, "shm");
-    }
-
-    private static string GetString(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() ?? string.Empty : string.Empty;
-
-    private static int GetInt(JsonElement element, string name, int fallback)
-        => element.TryGetProperty(name, out var value) && value.TryGetInt32(out var parsed) ? parsed : fallback;
-
-    /// <summary>
-    /// 读协议 <c>engine</c> 段（引擎健康真源的线格式投影）。
-    /// <para>缺该段或没有布尔 <c>usable</c> ⇒ null：框架必须把"没拿到自报"当成未验证，不得推断可用。</para>
-    /// </summary>
-    private static EngineSelfReport? ReadEngine(JsonElement root)
-    {
-        if (!root.TryGetProperty("engine", out var engine) || engine.ValueKind != JsonValueKind.Object) return null;
-        if (!engine.TryGetProperty("usable", out var usable)
-            || usable.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-        {
-            return null;
-        }
-
-        return new EngineSelfReport(
-            usable.GetBoolean(),
-            GetString(engine, "state"),
-            GetString(engine, "kind"),
-            GetString(engine, "stage"),
-            GetString(engine, "scope"),
-            GetString(engine, "retryClass"),
-            engine.TryGetProperty("fatalToDevice", out var fatal) && fatal.ValueKind == JsonValueKind.True,
-            GetInt(engine, "backoffLevel", 0),
-            GetInt(engine, "nextRetryMs", 0));
-    }
+    /// <summary>引擎自报健康（协议投影）→ 领域报告（纯映射；缺段 ⇒ null）。</summary>
+    private static EngineSelfReport? ToSelfReport(FrameEngineHealth? health)
+        => health is { } value
+            ? new EngineSelfReport(
+                value.Usable,
+                value.State,
+                value.Kind,
+                value.Stage,
+                value.Scope,
+                value.RetryClass,
+                value.FatalToDevice,
+                value.BackoffLevel,
+                value.NextRetryMs)
+            : null;
 
     [ThreadStatic] private static List<SurfaceDegradation>? _pendingDegradations;
     private static long _unmappedDegradationCodes;
     private static long _unclaimedDegradations;
 
     /// <summary>
-    /// 读协议 <c>degradations[]</c> 段（增量字段；缺段 ⇒ 空集）。
-    /// <para>只做「线格式 → <see cref="SurfaceDegradationSet"/>」；与 <see cref="ReadEngine"/> 无共享状态，健康判断仍归引擎自报。</para>
+    /// 协议降级事实 → 领域降级集（**唯一映射点**；解析本体在 <see cref="FrameResponseReader"/>）。
     /// <para>码走 <see cref="SurfaceReasonCode.TryParse"/>；未入词表的码不丢、不抛，落 <see cref="SurfaceReason.Unspecified"/> 且原文进 Detail，
     /// 另计 <see cref="UnmappedDegradationCodes"/>，用于读出「词表落后了多少」。</para>
+    /// <para>成功与失败路径都会入账：失败帧没有 <see cref="EngineSurfaceFrame"/> 可挂，但仍要进线程暂存。</para>
     /// </summary>
-    private static SurfaceDegradationSet ReadDegradations(JsonElement owner)
+    private static SurfaceDegradationSet ToDegradations(IReadOnlyList<FrameDegradationFact> facts)
     {
-        if (!owner.TryGetProperty("degradations", out var list) || list.ValueKind != JsonValueKind.Array)
-        {
-            return SurfaceDegradationSet.Empty;
-        }
+        if (facts.Count == 0) return SurfaceDegradationSet.Empty;
 
-        var items = new List<SurfaceDegradation>();
-        foreach (var node in list.EnumerateArray())
+        var items = new List<SurfaceDegradation>(facts.Count);
+        foreach (var fact in facts)
         {
-            if (node.ValueKind != JsonValueKind.Object) continue;
-            var kind = GetString(node, "kind").Trim();
+            var kind = fact.Kind.Trim();
             if (kind.Length > 0 && !SurfaceReasonCode.TryParse(kind, out _))
             {
                 Interlocked.Increment(ref _unmappedDegradationCodes);
@@ -1243,8 +1179,8 @@ public static partial class EngineSurfaceBridge
 
             items.Add(SurfaceDegradation.FromParts(
                 kind,
-                GetString(node, "detail"),
-                StageOfFault(GetString(node, "stage")),
+                fact.Detail,
+                StageOfFault(fact.Stage),
                 SurfaceDegradationScope.Frame));
         }
 
@@ -1313,13 +1249,10 @@ public static partial class EngineSurfaceBridge
             or "Draw" or "Submit" or "Readback" or "Probe" or "None" => SurfaceDegradationStage.Engine,
         _ => SurfaceDegradationStage.Unknown,
     };
-
-    private static float GetFloat(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.TryGetSingle(out var parsed) ? parsed : 0f;
 }
 
 /// <summary>
-/// 引擎失败原因串的**线格式语法与唯一解析点**：<c>分类码[|明细]…</c>（生产方 = <c>EngineSurfaceBridge.ComposeFailureReason</c>）。
+/// 引擎失败原因串的**线格式语法与唯一解析点**：<c>分类码[|明细]…</c>（生产方 = <c>Modules.Frameworks.FrameLink.Bridge.FrameResponseReader.ComposeFailureReason</c>）。
 /// <para><b>为什么必须有它</b>：桥把「状态分类」与「更具体的节奏/故障明细」拼成复合串
 /// （<c>frame-not-ready|frame-warming</c>）。此前读侧一律对**整串**做等值比较，
 /// 于是 <c>IsTransient("frame-not-ready|frame-warming")</c> 为 false：warming 被吞掉、整条记成拒绝，

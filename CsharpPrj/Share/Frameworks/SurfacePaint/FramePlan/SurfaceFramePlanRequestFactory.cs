@@ -42,7 +42,7 @@ public static class SurfaceFramePlanRequestFactory
         var viewport = request.Viewport;
         var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
         var clip = new SurfaceDipRect(0f, 0f, viewport.Width / scale, viewport.Height / scale);
-        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot);
+        var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot, request.Materials);
         var material = binding.Material;
         var bounds = FaceBoundsDipOf(request.Card, material, viewport);
         var glass = GlassOf(request, capability, backdrop);

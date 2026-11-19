@@ -169,22 +169,43 @@ function Get-Sha256Hex {
 }
 
 # ---- 构建相关性（哪些改动算「代码变更」；判据载体 = 路径结构事实）----
-function Test-IsGitlink {
-    param([string]$Path)
+function Get-GitContentHashMap {
+    <#
+    .SYNOPSIS
+        批量工作树内容哈希（git hash-object 分批调用：一批一进程，失败批逐件回退）。
+    .OUTPUTS
+        hashtable：路径（原样）→ blob 哈希；不可哈希的路径不出现在结果里（调用方据此记 unresolved）。
+    #>
+    param(
+        [string]$RepoPath,
+        [AllowEmptyCollection()][string[]]$Paths = @()
+    )
 
-    try {
-        $out = & $gitExe -C $RepoRoot ls-files -s -- $Path 2>$null
-        return [bool]($out -match '^160000\s')
+    $map = @{}
+    if ($null -eq $Paths -or $Paths.Count -eq 0) { return $map }
+    # -- 之后按字面路径解析；64 条/批，兼顾命令行长度与进程数。
+    $chunk = 64
+    for ($i = 0; $i -lt $Paths.Count; $i += $chunk) {
+        $slice = @($Paths[$i..([Math]::Min($i + $chunk - 1, $Paths.Count - 1))])
+        $out = @(Invoke-GitText -RepoPath $RepoPath -GitArgs (@('hash-object', '--') + $slice) -AllowFail)
+        if ($LASTEXITCODE -eq 0 -and $out.Count -eq $slice.Count) {
+            for ($j = 0; $j -lt $slice.Count; $j++) { $map[$slice[$j]] = ([string]$out[$j]).Trim() }
+            continue
+        }
+        foreach ($p in $slice) {
+            $one = @(Invoke-GitText -RepoPath $RepoPath -GitArgs @('hash-object', '--', $p) -AllowFail)
+            if ($LASTEXITCODE -eq 0 -and $one.Count -gt 0) { $map[$p] = ([string]$one[0]).Trim() }
+        }
     }
-    catch {
-        return $false
-    }
+    return $map
 }
 
 function Test-BuildRelevantPath {
     param(
         [string]$Path,
-        [switch]$MainRepo
+        [switch]$MainRepo,
+        # 主仓 gitlink 路径集合（= submodule status 的路径；$null = 不剔除子模块条目）
+        [AllowNull()][object]$GitlinkSet = $null
     )
 
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
@@ -195,7 +216,7 @@ function Test-BuildRelevantPath {
     if ($normalized -match '^(Docs|doc)(\\|$)') { return $false }
 
     if ($MainRepo) {
-        if (Test-IsGitlink -Path $normalized) { return $false }   # 子模块条目由逐仓检查覆盖
+        if ($null -ne $GitlinkSet -and $GitlinkSet.Contains($normalized)) { return $false }   # 子模块条目由逐仓检查覆盖
         if ($normalized -match '^(Frame|Projects)(\\|$)') { return $true }
         if ($normalized -match '^(Directory\.Build\.(props|targets)|Directory\.Packages\.props|global\.json|NuGet\.config|\.gitmodules)$') { return $true }
         return $false
@@ -216,7 +237,11 @@ function Get-SubmodulePaths {
 
 # 单仓状态：head（提交态）+ worktreeId（工作树内容态）+ 可见化明细
 function Get-RepoState {
-    param([string]$RelPath = '')
+    param(
+        [string]$RelPath = '',
+        # 主仓 gitlink 路径集合（由调用方按 submodule status 一次给出；禁在本函数内为每个路径起 git 进程）
+        [AllowNull()][object]$GitlinkSet = $null
+    )
 
     $isMain = [string]::IsNullOrWhiteSpace($RelPath)
     $repoPath = if ($isMain) { $RepoRoot } else { Join-Path $RepoRoot $RelPath }
@@ -239,36 +264,58 @@ function Get-RepoState {
     #   不用 `git diff --raw` 的目标 oid：工作树侧 oid 恒为 0000…，路径不变时内容变化不可见。
     $statusLines = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('-c', 'core.quotepath=false', 'status', '--porcelain=v1', '--untracked-files=no') -AllowFail)
     if ($LASTEXITCODE -ne 0) { $unresolved.Add('status-unreadable') }
+    $trackedCandidates = [System.Collections.Generic.List[object]]::new()
     foreach ($line in $statusLines) {
         if ([string]::IsNullOrWhiteSpace($line) -or $line.Length -lt 4) { continue }
         $status = $line.Substring(0, 2)
         if ($status -eq '??') { continue }   # 未跟踪由 ls-files -o 统一处理
         $p = $line.Substring(3)
         if ($p -match ' -> ') { $p = ($p -split ' -> ')[-1] }
-        if (-not (Test-BuildRelevantPath -Path $p -MainRepo:$isMain)) { continue }
+        $trackedCandidates.Add([pscustomobject]@{ Path = $p; Status = $status })
+    }
+
+    # 未跟踪候选（ls-files -o）先取全部，再统一做相关性过滤。
+    $untracked = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('ls-files', '-o', '--exclude-standard') -AllowFail)
+
+    $trackedRelevant = [System.Collections.Generic.List[object]]::new()
+    foreach ($c in $trackedCandidates) {
+        if (-not (Test-BuildRelevantPath -Path ([string]$c.Path) -MainRepo:$isMain -GitlinkSet $GitlinkSet)) { continue }
+        $trackedRelevant.Add($c)
+    }
+    $relevantUntracked = @($untracked | Where-Object { $_ -and (Test-BuildRelevantPath -Path $_ -MainRepo:$isMain -GitlinkSet $GitlinkSet) })
+
+    # 内容哈希批量取（一批一进程）：删除项用固定哨兵，不参与哈希。
+    $untrackedOverCap = ($relevantUntracked.Count -gt $UntrackedHashCap)
+    $hashCandidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($c in $trackedRelevant) { if ([string]$c.Status -notmatch 'D') { $hashCandidates.Add([string]$c.Path) } }
+    if (-not $untrackedOverCap) { foreach ($p in $relevantUntracked) { $hashCandidates.Add([string]$p) } }
+    $hashMap = if ($hashCandidates.Count -gt 0) {
+        Get-GitContentHashMap -RepoPath $repoPath -Paths @($hashCandidates)
+    }
+    else { @{} }
+
+    foreach ($c in $trackedRelevant) {
+        $p = [string]$c.Path
+        $status = [string]$c.Status
         if ($status -match 'D') {
             # 工作树删除：内容判据为固定哨兵（无需哈希不存在的文件）
             $entries.Add(('{0}|{1}|deleted' -f $p, $status.Trim()))
             $changed.Add($p)
             continue
         }
-        $fp = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('hash-object', '--', $p) -AllowFail)
-        if ($LASTEXITCODE -ne 0 -or $fp.Count -eq 0) { $unresolved.Add(('tracked-unhashable:{0}' -f $p)); continue }
-        $entries.Add(('{0}|{1}|{2}' -f $p, $status.Trim(), ([string]$fp[0]).Trim()))
+        if (-not $hashMap.ContainsKey($p)) { $unresolved.Add(('tracked-unhashable:{0}' -f $p)); continue }
+        $entries.Add(('{0}|{1}|{2}' -f $p, $status.Trim(), [string]$hashMap[$p]))
         $changed.Add($p)
     }
 
     # 构建相关未跟踪文件：内容哈希（git hash-object，不写对象库）
-    $untracked = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('ls-files', '-o', '--exclude-standard') -AllowFail)
-    $relevantUntracked = @($untracked | Where-Object { $_ -and (Test-BuildRelevantPath -Path $_ -MainRepo:$isMain) })
-    if ($relevantUntracked.Count -gt $UntrackedHashCap) {
+    if ($untrackedOverCap) {
         $unresolved.Add(('untracked-over-cap:{0}>{1}' -f $relevantUntracked.Count, $UntrackedHashCap))
     }
     else {
         foreach ($p in $relevantUntracked) {
-            $fp = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('hash-object', '--', $p) -AllowFail)
-            if ($LASTEXITCODE -ne 0 -or $fp.Count -eq 0) { $unresolved.Add(('untracked-unhashable:{0}' -f $p)); continue }
-            $entries.Add(('{0}|U|{1}' -f $p, ([string]$fp[0]).Trim()))
+            if (-not $hashMap.ContainsKey([string]$p)) { $unresolved.Add(('untracked-unhashable:{0}' -f $p)); continue }
+            $entries.Add(('{0}|U|{1}' -f $p, [string]$hashMap[$p]))
             $changed.Add($p)
         }
     }
@@ -311,9 +358,16 @@ function Test-KeyArtifacts {
 }
 
 # ---- 汇总当前 git 态（Main + 逐级子模块；逐仓判定，子模块内部脏主仓看不见）----
+# gitlink 路径集合 = 子模块路径（同一次 submodule status 的事实，不另起 git 进程；
+# 旧实现对每个改动路径起一个 ls-files，改动多时进程创建成为 S3 的主要耗时）。
+$subPaths = @(Get-SubmodulePaths)
+$gitlinkSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($s in $subPaths) {
+    if (-not [string]::IsNullOrWhiteSpace([string]$s)) { [void]$gitlinkSet.Add(([string]$s).Replace('/', '\')) }
+}
 $stateRows = [System.Collections.Generic.List[object]]::new()
-$stateRows.Add((Get-RepoState ''))
-foreach ($sub in @(Get-SubmodulePaths)) { $stateRows.Add((Get-RepoState $sub)) }
+$stateRows.Add((Get-RepoState '' -GitlinkSet $gitlinkSet))
+foreach ($sub in $subPaths) { $stateRows.Add((Get-RepoState $sub)) }
 
 $evidence = [ordered]@{}
 $unresolvedAll = [System.Collections.Generic.List[string]]::new()
@@ -665,7 +719,7 @@ if ($decision -eq 'Skip') {
         if ($null -ne $ledger -and [bool]$ledger.sourceDrift) {
             Write-Gate ("上次构建回执带源漂移（{0}）⇒ 现有产物不代表当前源码；要同代产物须显式构建" -f (@($ledger.drift) -join ', ')) 'DarkRed'
         }
-        Write-Gate '显式构建：UI启动.bat --fast（快速） / --full（完整）；只想跑现有产物：直接启动即可' 'DarkGray'
+        Write-Gate '显式构建：UI启动.bat --fast（按改动收敛构建面）；只想跑现有产物：直接启动即可' 'DarkGray'
     }
     else {
         Write-Gate ("decision=Skip reason=fresh（{0} 仓：提交态/工作树态/产物均一致）" -f $evidence.Keys.Count) 'Green'

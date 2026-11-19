@@ -300,20 +300,25 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $decision = 'Build'
 $reason = 'gate-unreadable'
 $gateJson = $null
-$jsonText = & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -Json
-try {
-    $gateJson = ($jsonText | Out-String) | ConvertFrom-Json
-    if ($null -ne $gateJson) {
-        $decision = [string]$gateJson.decision
-        $reason = [string]$gateJson.reasonCode
+# --no-build：判定本身没有意义（不构建），直接短路 —— 省一次全仓扫描，且不再输出「判定 Build 后又 Skip」的自相矛盾。
+if ($options.NoBuild) {
+    $decision = 'Skip'
+    $reason = 'no-build'
+}
+else {
+    $jsonText = & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -Json
+    try {
+        $gateJson = ($jsonText | Out-String) | ConvertFrom-Json
+        if ($null -ne $gateJson) {
+            $decision = [string]$gateJson.decision
+            $reason = [string]$gateJson.reasonCode
+        }
     }
+    catch {
+        Write-LaunchTrace 'WARN' ("[S3] 判定输出不可解析（按需要构建）：{0}" -f $_.Exception.Message)
+    }
+    if ($options.ForceBuild) { $decision = 'Build'; $reason = 'forced' }
 }
-catch {
-    Write-LaunchTrace 'WARN' ("[S3] 判定输出不可解析（按需要构建）：{0}" -f $_.Exception.Message)
-}
-
-if ($options.ForceBuild) { $decision = 'Build'; $reason = 'forced' }
-if ($options.NoBuild) { $decision = 'Skip'; $reason = 'no-build' }
 $sw.Stop()
 
 # 构建作用域模式：判定层只回答「是否构建」，作用域由计划层唯一计算（Resolve-BuildRunScope）。
@@ -521,6 +526,8 @@ if ($decision -eq 'Build') {
         Write-LaunchTrace 'WARN' ("[S4] 构建失败（exit {0}）：{1} ⇒ fail-open 以现有产物继续启动" -f $buildRc, $buildReasonHead)
         Write-LaunchConsole ("  [WARN] 构建失败（exit {0}）：{1}" -f $buildRc, $buildReasonHead) 'Yellow'
         Write-LaunchConsole '         ⇒ 继续以现有（可能陈旧）产物启动；修复后重跑可获得新产物。' 'Yellow'
+        # 决策行追加「本次构建失败」事实：应用侧日志只收本进程日志，不追加就会显示成「Build 成功」。
+        $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=fail-fail-open exit={1}' -f $decisionLine, $buildRc)
     }
     else {
         switch ([int]$buildRc) {

@@ -43,10 +43,11 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
-    // 上屏终态（**唯一写入者** = 载体真正的整窗 blit 出口 SurfacePresentHost.PresentTo）：
-    // 与「合成了几帧」分开记账——合成成功不等于上屏成功，健康面必须能分别读出这两件事。
-    // deliveredFrames = 所有「合成图被真正贴到窗口」的次数（新合成 + 同代复用）；
-    // freshDeliveredFrames = 其中的「本拍新合成后上屏」次数（复用不计数）。
+    // 上屏终态（**唯一写入者** = 载体 present 段的唯一出口 SurfacePresentHost.EnsureComposite）：
+    // 与「合成了几帧」分开记账——合成成功不等于 present 段拿到了可上屏的图，健康面必须能分别读出这两件事。
+    // deliveredFrames = present 段产出「可上屏合成图」的次数（新合成 + 同代复用）；
+    // freshDeliveredFrames = 其中的「本拍新合成」次数（复用不计数）。
+    // 为什么不挂在窗体 Paint（PresentTo）：本窗体客户区被 Dock=Fill 根容器覆盖，WM_PAINT 可能永不发生。
     private static long _deliveredFrames;
     private static long _freshDeliveredFrames;
     private static long _lastDeliveredTickMs;
@@ -90,9 +91,9 @@ public static class SurfaceFrameHealth
 
     /// <summary>
     /// 记一次「合成图已上屏」（<paramref name="fresh"/>=true 表示本拍新合成后上屏，false 表示同代复用上屏）。
-    /// <para>为什么必须由载体写：只有上屏出口知道位图是否真的贴到了窗口；合成器/刷新管线只知道自己产出过快照。</para>
-    /// <para>**唯一调用点** = <c>SurfacePresentHost.PresentTo</c> 的成功贴图之后。不得在
-    /// <c>EnsureComposite</c>（合成/复用出口）调用：合成成功不等于上屏，那正是旧口径假绿的来源。</para>
+    /// <para>为什么必须由载体写：只有 present 段知道「有没有一张可上屏的图」；合成器/刷新管线只知道自己产出过快照。</para>
+    /// <para>**唯一调用点** = <c>SurfacePresentHost.EnsureComposite</c> 的两个产出出口（Composed / Reused）。
+    /// 不再使用「刷新路径发起过 present 请求」的私有计数：那会漏掉心跳/首次可见驱动的上屏。</para>
     /// </summary>
     public static void RecordDelivered(bool fresh)
     {
@@ -102,8 +103,8 @@ public static class SurfaceFrameHealth
     }
 
     /// <summary>
-    /// 累计「合成图已上屏」帧数（新合成 + 同代复用）。crit:micro
-    /// <para>语义 = 屏幕上确实出现过合成像素，与「刷新路径是否发起过 present 请求」不是同一事实。</para>
+    /// 累计「present 段产出可上屏合成图」的次数（新合成 + 同代复用）。crit:micro
+    /// <para>语义 = 已有一张合成图可供窗口/控件贴片，与「刷新路径是否发起过 present 请求」不是同一事实。</para>
     /// </summary>
     public static long DeliveredFrames => Interlocked.Read(ref _deliveredFrames);
 

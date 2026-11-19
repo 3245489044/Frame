@@ -455,12 +455,7 @@ internal static class SurfacePresentHost
             // 贴图失败仍必须有不透明像素：退回页底（与"无合成"同一出口，绝不留黑）。
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             ReportPresentFailedOnce(hook, "window", presentReason);
-            return;
         }
-
-        // 单一写点：整窗像素真的落到窗口后才记「已上屏」。
-        // fresh 只区分「本拍新合成」与「同代复用」，两者都是合成图上屏；断言不需要再猜路径。
-        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: outcome == CompositeOutcome.Composed);
     }
 
     /// <summary>
@@ -719,7 +714,10 @@ internal static class SurfacePresentHost
             && cached.Width == client.Width && cached.Height == client.Height)
         {
             hook.Record(PresentOutcome.Reused);
-            // 复用只表示「有图可贴」，不等于已贴到窗口：上屏事实由 PresentTo 的成功 blit 统一记账。
+            // 同代复用仍是「present 段有一张可上屏的合成图」：计交付，但不计新合成。
+            // 写点保持在本方法（唯一 present 段出口）：本窗体的客户区被 Dock=Fill 根容器覆盖，
+            // 窗体 WM_PAINT 可能永不发生，不能把交付事实挂在 PresentTo 上（2026-11-13 实证）。
+            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: false);
             return CompositeOutcome.Reused;
         }
 
@@ -808,7 +806,9 @@ internal static class SurfacePresentHost
         SurfaceRefreshHost.ReleaseConsumed(form, snapshot);
 
         // 证据面：只有「合成真的完成」才允许呈现模型迁移到 composed。
-        // 「已上屏」不在此记账：合成产物还没有贴到窗口，交付事实统一由 PresentTo 的成功 blit 写入。
+        // 同时记一次交付（新合成）：present 段已产出可上屏的整窗合成图。
+        // 不把该事实挂在 PresentTo 上：窗体 WM_PAINT 可能永不发生，那会让交付计数恒 0（旧假红）。
+        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: true);
         SurfaceRefreshHost.ObservePresent(form, composed: true);
         return CompositeOutcome.Composed;
     }

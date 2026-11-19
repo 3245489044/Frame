@@ -158,6 +158,11 @@
       "category": "BackEndDriven_Execution",
       "template": "[Command] frame-health 断言通过: conditions={conditions}, state={state}"
     },
+    "Command_Assert_SkinRegion": {
+      "level": "Info",
+      "category": "BackEndDriven_Execution",
+      "template": "[Command] skin-region 断言通过: hostName={hostName}, mode={mode}, evidence={evidence}"
+    },
     "Command_Assertion_Diagnosis": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",

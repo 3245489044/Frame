@@ -383,9 +383,10 @@ public static class SkinDiagnostics
 
     /// <summary>
     /// 锚点推送可观测记录：成功每次值变化记一条；**失败每 viewer 实例只记一次**（禁止静默丢）。
-    /// <para><c>ok</c> 是**两个独立事实的合成**，不再由页面侧实现决定：
-    /// <c>landed</c>（脚本执行返回了可解析结果）且 <c>inside</c>（本侧唯一换算入口算出的锚点在载体矩形内）。
-    /// 失败落 WARN 专用事件（<c>SkinDiagnostics_light_push_failed</c>），成功落 INFO；两者都带 ok/inside/landed。</para>
+    /// <para><c>ok</c> 只回答「推送是否真的落地」= <c>landed</c>（脚本执行并返回可解析结果）。
+    /// <c>inside</c> 是独立的空间事实（锚点是否落在该载体矩形内），**不再参与 ok**：
+    /// 世界光源落在某个 viewer 之外是常态，越界值同样可以照射页面；把它并入 ok 会把正常推送记成失败。</para>
+    /// <para>失败落 WARN 专用事件（<c>SkinDiagnostics_light_push_failed</c>），成功落 INFO；两者都带 ok/inside/landed。</para>
     /// </summary>
     /// <param name="viewer">控件名（多视图时区分载体）。</param>
     /// <param name="instance">控件实例 id（同一名字的重建实例不串号）。</param>
@@ -403,7 +404,8 @@ public static class SkinDiagnostics
         bool inside,
         bool landed)
     {
-        var ok = landed && inside;
+        // ok = 推送是否落地；inside 只作空间事实记录（越界不构成推送失败）。
+        var ok = landed;
         if (!ok)
         {
             lock (Gate)

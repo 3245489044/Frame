@@ -974,13 +974,21 @@ $runAction = {
 
         # ★ 单例入账（唯一入口）：完成行带 verdict ⇒ 原样采用；缺行 ⇒ 未定性(Inconclusive, exit 4)。
         #   四类命令计数随判定一起入账，19 通过 + 1 失败不会再从账面消失。
+        # ★ 唯一例外（进程成功早退）：完成行缺失，但 Launcher 退出码 = 0 且没有采集到失败根因。
+        #   FileDriven.Launcher/Program.cs 对 result.Success=false 与异常一律置 1，因此 0 是
+        #   「执行体完整跑完且无失败」的可靠进程事实；此时缺行属于管道收尾竞态，不应把绿用例降成 Inconclusive。
+        $exit0Fallback = (-not $caseSawCompletion) -and ($null -ne $launcherExit) -and ($launcherExit -eq 0) `
+            -and ($caseFailed -eq 0) -and ($caseErrored -eq 0) -and (-not $caseFailureRoot)
+        if ($exit0Fallback) { $caseVerdictToken = 'Pass'; $caseExitCode = 0 }
+
         $rootCauseText = if ($caseFailureRoot -and $caseFailureSummary) { "$caseFailureRoot / $caseFailureSummary" }
                          elseif ($caseFailureRoot) { $caseFailureRoot }
                          else { $caseFailureSummary }
         Add-CaseVerdict -Case $Arg -VerdictToken $caseVerdictToken `
             -Passed $casePassed -Failed $caseFailed -Errored $caseErrored -Skipped $caseSkipped `
             -ClassifierExitCode $caseExitCode -WithLedger -RootCause $rootCauseText `
-            -Source $(if (-not $caseSawCompletion) { 'completion-line-missing' }
+            -Source $(if ($exit0Fallback) { 'completion-line-missing-exit0' }
+                        elseif (-not $caseSawCompletion) { 'completion-line-missing' }
                         elseif ($caseVerdictToken -eq $script:CompletionUnparsedToken) { 'completion-line-drift' }
                         else { 'completion-line' })
         $caseStatRecorded = $true

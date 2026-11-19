@@ -291,8 +291,8 @@ internal sealed class SurfaceRefreshHost
     internal static long FullDeliveryCount => System.Threading.Interlocked.Read(ref _fullDeliveries);
 
     /// <summary>
-    /// 该窗口「合成图真的贴到窗口」的次数（未挂载 ⇒ 0）。
-    /// <para>投影自 <see cref="SurfacePresentHost.DeliveredPresentsOf"/>：上屏事实只有 blit 出口一个写点，
+    /// 该窗口「present 段产出可上屏合成图」的次数（未挂载 ⇒ 0）。
+    /// <para>投影自 <see cref="SurfacePresentHost.DeliveredPresentsOf"/>：交付事实只有 present 段一个写点，
     /// 刷新宿主不再维护同名第二账（旧 <c>_composedDeliveries</c> 只统计「刷新路径发起过 present 请求」，
     /// 与心跳/首次可见驱动的上屏互不包含，实测会出现 composedPresents=1 而本数 0 的矛盾）。</para>
     /// </summary>
@@ -471,8 +471,8 @@ internal sealed class SurfaceRefreshHost
         // B4 运行期判据：合成落笔失败 ⇒ 回退自绘的次数（composed 生效后应停止增长；
         // 与 legacyPageFieldHits 分账：前者是「合成图贴不上」，后者是「页底降级路」）。
         ("composedPaintFallbacks", ClaimScope.Executed, () => SkinDecorator.ComposedPaintFallbackCount),
-        // 合成帧「是否真的上屏」的唯一进程级读数：写点 = SurfacePresentHost.PresentTo 的成功 blit。
-        // 与「刷新路径发起过 present 请求」分列：心跳/首次可见/刷新三条驱动都会走到同一个 blit 写点，
+        // 合成帧「是否已产出可上屏图」的唯一进程级读数：写点 = SurfacePresentHost.EnsureComposite 的产出出口。
+        // 与「刷新路径发起过 present 请求」分列：心跳/首次可见/刷新三条驱动都会走到同一个 present 段出口，
         // 因此本数不会再出现「composedPresents=1 而本数 0」的路径矛盾。
         ("deliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames),
         ("freshDeliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames),

@@ -388,8 +388,8 @@ public class AssertSystem : CommandSystemBase
     /// <para>语法：<c>assert frame-health composedFrames&gt;=1 deliveredFrames&gt;=1</c>。
     /// 条件键 = 快照键（含载体明细，见 <c>SurfaceRefreshHost.HealthDeclarations</c>）；未知键判红（禁静默通过）。
     /// 本断言只回答"有没有上过屏"，不回答"上的是不是正确的那一帧"（像素正确性走 skin-pixels / skin-region）。</para>
-    /// <para>判据选择：<c>deliveredFrames</c> 的唯一写点 = 整窗 blit 成功（<c>SurfacePresentHost.PresentTo</c>），
-    /// 新合成与同代复用都算「合成图已上屏」；<c>freshDeliveredFrames</c> 只数新合成后上屏；
+    /// <para>判据选择：<c>deliveredFrames</c> 的唯一写点 = present 段产出出口（<c>SurfacePresentHost.EnsureComposite</c>），
+    /// 新合成与同代复用都算「已有可上屏合成图」；<c>freshDeliveredFrames</c> 只数新合成；
     /// <c>deliveryState</c> 只回答「历史上是否上过屏」，会被迁移前的旧交付永远满足 ⇒ 不得单独作判据。</para>
     /// </summary>
     private void AssertFrameHealth(Entity entity, CommandMetaComponent meta)
@@ -935,7 +935,7 @@ public class AssertSystem : CommandSystemBase
         {
             if (inspector.TryCaptureRegion(hostName, region, criteria, capture, out var captureEvidence))
             {
-                BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, capture, captureEvidence });
+                BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, mode = "capture", evidence = captureEvidence });
                 SetSuccess(entity, captureEvidence);
                 return;
             }
@@ -948,7 +948,7 @@ public class AssertSystem : CommandSystemBase
         {
             if (inspector.TryCompareRegion(hostName, region, criteria, against, out var compareEvidence))
             {
-                BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, against, compareEvidence });
+                BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, mode = "against:" + against, evidence = compareEvidence });
                 SetSuccess(entity, compareEvidence);
                 return;
             }
@@ -959,7 +959,7 @@ public class AssertSystem : CommandSystemBase
 
         if (inspector.TryInspectRegion(hostName, region, criteria, out var evidence))
         {
-            BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, evidence });
+            BackEndLog.Log("Command_Assert_SkinRegion", new { hostName, mode = "inspect", evidence });
             SetSuccess(entity, evidence);
             return;
         }

@@ -60,6 +60,19 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private long _lateDelivered;
     private long _lateDroppedByCap;
 
+    /// <summary>
+    /// 连续「同一原因」的瞬态缺面拍数。瞬态只允许有界：引擎预热停滞/槽节流如果一直不恢复，
+    /// 无限 Unchanged 会让管线看起来只是空闲（2026-11-19 实测 stallAgeMs 远超上限而 judged=false）。
+    /// </summary>
+    private int _transientFaceStreak;
+    private string? _transientFaceReason;
+
+    /// <summary>本次瞬态连击是否已经升级过一次（同一段连击只落一次失败，避免每拍刷 Failed）。</summary>
+    private bool _transientFaceEscalated;
+
+    /// <summary>瞬态连击升级阈值（拍）：3 拍约等于 3 个刷新周期，足以排除首帧/单拍抖动。</summary>
+    private const int TransientFaceEscalationBeats = 3;
+
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
     /// <param name="capture">窗口采集（UI 线程执行）：返回**一次尝试的完整结果**（输入，或一个显式缺席原因）。</param>
@@ -647,6 +660,10 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             var payload = ticket.Payload;
 
             _lastFingerprint = fingerprint;
+            // 任一帧真正产出 ⇒ 上一段瞬态连击结束（下一次缺面重新计数）。
+            _transientFaceStreak = 0;
+            _transientFaceReason = null;
+            _transientFaceEscalated = false;
             return RefreshArtifact.Changed(payload, fingerprint, snapshot.Generation.ToString());
         }
         catch (OperationCanceledException)
@@ -670,16 +687,48 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             {
                 Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
                     Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, new
-                {
-                    slot = SlotKey,
-                    card = transient.CardKey,
-                    materialSlot = transient.Slot,
-                    reason = transient.Reason,
-                    verdict = "deferred",
-                });
+                    {
+                        slot = SlotKey,
+                        card = transient.CardKey,
+                        materialSlot = transient.Slot,
+                        reason = transient.Reason,
+                        verdict = "deferred",
+                    });
             }
 
-            return RefreshArtifact.Unchanged(_lastFingerprint ?? "surface-card-face-transient", "0");
+            // 瞬态也必须有账：否则「输入等价空闲」与「引擎一直没就绪」在健康面同形。
+            SurfaceFrameHealth.RecordTransientFace(transient.Reason);
+            if (string.Equals(transient.Reason, _transientFaceReason, StringComparison.Ordinal))
+            {
+                _transientFaceStreak++;
+            }
+            else
+            {
+                _transientFaceReason = transient.Reason;
+                _transientFaceStreak = 1;
+                _transientFaceEscalated = false;
+            }
+
+            // 有界瞬态：同一原因连续 N 拍仍无产出 ⇒ 升级为失败（一次），让调度/健康面看到真实停滞，
+            // 而不是把「引擎预热停滞」永久记成 Unchanged（判据仍由 reason 原文给出，不另造码表）。
+            if (_transientFaceStreak >= TransientFaceEscalationBeats && !_transientFaceEscalated)
+            {
+                _transientFaceEscalated = true;
+                var failure = new RefreshFailure(
+                    Kind: transient.Reason,
+                    Stage: "Compose",
+                    Scope: "Card",
+                    Subject: transient.CardKey,
+                    RetryClass: RefreshRetryClass.Transient,
+                    FatalToDevice: false,
+                    State: "stalled",
+                    Detail: $"连续 {_transientFaceStreak} 拍瞬态缺面（slot={transient.Slot}）");
+                return RefreshArtifact.Failed("transient-face-escalated:" + transient.Reason, failure);
+            }
+
+            // 未到升级阈值 ⇒ Skipped（条件不满足、不交付），不再压成 Unchanged：
+            // 这样 lastCycleOutcome 能区分「输入等价」与「本拍没画出来」。
+            return RefreshArtifact.Skipped(_lastFingerprint ?? "surface-card-face-transient");
         }
         catch (Exception ex)
         {

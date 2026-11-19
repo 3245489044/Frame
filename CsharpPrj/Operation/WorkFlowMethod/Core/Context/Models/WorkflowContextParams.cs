@@ -60,7 +60,7 @@ public static class WorkflowContextParams
         }
 
         return KeyValue<string>.Unknown(
-            KeyReasonCodes.DeclaredMissing, $"工作流入参未命中: {name}", key);
+            KeyReasonCodes.DeclaredMissing, "工作流入参未命中", key);
     }
 
     /// <summary>取整型入参（不可解析 ⇒ <paramref name="fallback"/>）。</summary>

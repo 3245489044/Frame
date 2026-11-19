@@ -12,4 +12,23 @@
 
     # A3：函数库程序集归属必须唯一（0 = 缺，>1 = 多源）
     RequireSingleOwnership = @{ Value = $true; Origin = 'Verdict'; DueWhen = '函数库程序集归属改由构建声明派生后重裁' }
+
+    # A5 正对照：跨组同名程序集样本数下限（扫描面坍缩 ⇒ 恒 0 ⇒ 假绿）
+    MinSharedAssemblies = @{ Value = 20; Origin = 'Derived'; DueWhen = '' }
+
+    # A5 棘轮：跨组漂移总数上限（只降不升；新增漂移 ⇒ 红）
+    DriftCeiling = @{ Value = 9; Origin = 'Derived'; DueWhen = '' }
+
+    # A5 许可账：既定差异（每条须写 Reason 与 DueWhen；销账 = 删条目 + 降 DriftCeiling）
+    AcceptedDrift = @(
+        @{ Assembly = 'Microsoft.Extensions.Caching.Abstractions'; Reason = '第三方包图差异（filedriven 05-20 / agent+callcenter 06-26 各自还原）'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.Configuration.Abstractions'; Reason = '同上（28496B vs 28456B）'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.DependencyInjection.Abstractions'; Reason = '同上（65872B vs 65832B）'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.Diagnostics.Abstractions'; Reason = 'filedriven 04-17 版 vs agent/callcenter 06-26 版'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.FileProviders.Abstractions'; Reason = '同上'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.Logging.Abstractions'; Reason = '同上'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.Options'; Reason = '同上'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Microsoft.Extensions.Primitives'; Reason = '同上'; DueWhen = '统一 NuGet 版本后销账' }
+        @{ Assembly = 'Card.Surface'; Reason = 'produce 组 48640B（13:27）vs core/engine 35840B（14:27）：produce 侧为独立构建档，非同一消费链'; DueWhen = 'produce 改走统一 Card 发布面后销账' }
+    )
 }

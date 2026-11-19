@@ -357,10 +357,14 @@ public static partial class SkinDecorator
     /// <para><paramref name="scope"/> = 收口点（调用方方法名）：不同收口点的批次互不折叠，
     /// 同一收口点产出的相同汇总只落盘一次。</para>
     /// </summary>
-    private static void FlushMaterialSummary([CallerMemberName] string scope = "")
+    private static void FlushMaterialSummary(Form? window = null, [CallerMemberName] string scope = "")
     {
         var batch = MaterialBatch;
         if (batch.ByType.Count == 0) return;
+
+        // 同名 scope 可能来自不同窗口/不同次采集（load-config 后控件集重建）。
+        // 不带窗口标识时两条 total=44 的汇总无法区分「分类漂移」与「换了控件集」。
+        var windowName = window is null || string.IsNullOrEmpty(window.Name) ? "-" : window.Name;
 
         // 先取值再清零：汇总行必须对应「已结束的批」，清零后的新批不得混入本条。
         var applicable = batch.Applicable;
@@ -384,7 +388,8 @@ public static partial class SkinDecorator
         batch.Reset();
 
         // 折叠闸：汇总的每个字段都是这批遍历的确定函数 ⇒ 内容键相同即「没有新事实」。
-        var key = scope + "|" + total + "|" + resolved + "|" + byType + "|" + byMaterial;
+        // 窗口进键：不同窗口的同形汇总不得互相折叠（否则第二个窗口的事实被吞掉）。
+        var key = scope + "|" + windowName + "|" + total + "|" + resolved + "|" + byType + "|" + byMaterial;
         if (string.Equals(key, _lastMaterialSummaryKey, StringComparison.Ordinal))
         {
             _foldedMaterialSummaries++;
@@ -397,6 +402,7 @@ public static partial class SkinDecorator
         FrontEndDrivenLog.Log("SkinDecorator_material_summary", new
         {
             scope,
+            window = windowName,
             total,
             applicable,
             notApplicable,

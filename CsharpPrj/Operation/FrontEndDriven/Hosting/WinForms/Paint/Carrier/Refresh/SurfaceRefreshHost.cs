@@ -133,6 +133,9 @@ internal sealed class SurfaceRefreshHost
     /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
     private int _readyTimeoutReported;
 
+    /// <summary>帧内容首次可用时刻（0 = 引擎尚未给出任何带内容的帧；就绪钟的重置锚点）。</summary>
+    private long _frameReadyMs;
+
     /// <summary>「从未尝试」事实是否已上报（每窗口一次；与 ready-timeout 分列）。</summary>
     private int _neverAttemptedReported;
 
@@ -163,6 +166,13 @@ internal sealed class SurfaceRefreshHost
     /// <summary>正在装配的服务（失败回滚用；成功装配后清空）。</summary>
     private RefreshService? _pendingService;
     private string? _deliveredFingerprint;
+
+    /// <summary>
+    /// 最近一次**经 composed 模型**发起过上屏请求的指纹。
+    /// <para>与 <see cref="_deliveredFingerprint"/> 分列：后者记录「最近一次交付过」，同一指纹可能在 legacy 下交付过；
+    /// 模型迁移到 composed 后，那段像素所有权已经换了人，必须允许同一指纹再走一次 composed 上屏（否则迁移首帧永远不贴）。</para>
+    /// </summary>
+    private string? _composedPresentedFingerprint;
     private bool _pointerSeeded;
     private bool _attachLogged;
 
@@ -262,18 +272,6 @@ internal sealed class SurfaceRefreshHost
     private static long _deltaDeliveries;
     private static long _fullDeliveries;
 
-    /// <summary>
-    /// 本窗口整窗合成路径的交付次数（每次 = 一次窗体失效 + 一次上屏；不做逐卡失效）。
-    /// <para>逐窗口账：既是本窗口的事实，发布到 <c>surface.frame.present_tick</c> 时才不会被别的窗口污染。</para>
-    /// </summary>
-    private long _composedDeliveries;
-
-    /// <summary>
-    /// 进程内合成路径交付总数（所有窗口合计）：健康快照/断言读取「合成帧是否真的上屏」的唯一窗口无关读数。
-    /// <para>为什么需要：<see cref="ComposedDeliveryCountOf"/> 必须传 Form 才能读，而健康快照与断言命令没有 Form；
-    /// 只靠逐窗口账时，「composedFrames&gt;0 但一帧未上屏」只能从日志里数，断言无法判红。</para>
-    /// </summary>
-    private static long _composedDeliveryTotal;
     private static long _invalidatedCardControls;
     private static long _invalidatedAreaPx;
     private static long _captureTimeouts;
@@ -293,13 +291,13 @@ internal sealed class SurfaceRefreshHost
     internal static long FullDeliveryCount => System.Threading.Interlocked.Read(ref _fullDeliveries);
 
     /// <summary>
-    /// 该窗口整窗合成路径的交付次数（未挂载 ⇒ 0）。
-    /// <para>与 <see cref="FullDeliveryCount"/> 分账：合成路径的「整窗体失效」是常态而非回落，混记会让 S3 判据失真。</para>
+    /// 该窗口「合成图真的贴到窗口」的次数（未挂载 ⇒ 0）。
+    /// <para>投影自 <see cref="SurfacePresentHost.DeliveredPresentsOf"/>：上屏事实只有 blit 出口一个写点，
+    /// 刷新宿主不再维护同名第二账（旧 <c>_composedDeliveries</c> 只统计「刷新路径发起过 present 请求」，
+    /// 与心跳/首次可见驱动的上屏互不包含，实测会出现 composedPresents=1 而本数 0 的矛盾）。</para>
     /// </summary>
     internal static long ComposedDeliveryCountOf(Form? form)
-        => form is not null && Hosts.TryGetValue(form, out var host)
-            ? System.Threading.Interlocked.Read(ref host._composedDeliveries)
-            : 0;
+        => SurfacePresentHost.DeliveredPresentsOf(form);
 
     /// <summary>
     /// 就绪超时裁决是否已发出（唯一判决点 = <see cref="ObservePresentCore"/> 的 ready-timeout 分支）。
@@ -310,12 +308,6 @@ internal sealed class SurfaceRefreshHost
     internal static bool ReadyTimeoutReported(Form? form)
         => form is not null && Hosts.TryGetValue(form, out var host)
             && System.Threading.Volatile.Read(ref host._readyTimeoutReported) != 0;
-
-    /// <summary>
-    /// 进程内合成路径交付总数（不区分窗口）：只回答「有没有一帧合成结果真的上过屏」，
-    /// 不回答「上的是不是正确的那一帧」（像素正确性仍由探针/金样判定）。crit:micro
-    /// </summary>
-    internal static long ComposedDeliveryTotal => System.Threading.Interlocked.Read(ref _composedDeliveryTotal);
 
     /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
     internal static long InvalidatedCardControlCount => System.Threading.Interlocked.Read(ref _invalidatedCardControls);
@@ -479,9 +471,14 @@ internal sealed class SurfaceRefreshHost
         // B4 运行期判据：合成落笔失败 ⇒ 回退自绘的次数（composed 生效后应停止增长；
         // 与 legacyPageFieldHits 分账：前者是「合成图贴不上」，后者是「页底降级路」）。
         ("composedPaintFallbacks", ClaimScope.Executed, () => SkinDecorator.ComposedPaintFallbackCount),
-        // 合成帧「是否真的上屏」的唯一进程级读数：composedFrames 增长而本数恒 0 = 合成过但一帧未交付。
-        // 注意与 present_tick 的 composedDeliveries 区分：那是本窗口 present 账本的读数，这里是刷新路径的投递数。
-        ("refreshDeliveredFrames", ClaimScope.Executed, () => ComposedDeliveryTotal),
+        // 合成帧「是否真的上屏」的唯一进程级读数：写点 = SurfacePresentHost.PresentTo 的成功 blit。
+        // 与「刷新路径发起过 present 请求」分列：心跳/首次可见/刷新三条驱动都会走到同一个 blit 写点，
+        // 因此本数不会再出现「composedPresents=1 而本数 0」的路径矛盾。
+        ("deliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames),
+        ("freshDeliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames),
+        // 瞬态缺面：Unchanged 拍的可归因事实（持久缺面不再与「输入等价空闲」同形）。
+        ("transientFaceBeats", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.TransientFaceBeats),
+        ("lastTransientFaceReason", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.LastTransientFaceReason ?? MetricAbsent.Dash),
         // 合成调用数（进程级、跨窗口、无重置）＝ SurfaceFrameComposer.ComposeCalls；与「产出帧数」不是同一量纲。
         // Snapshot 顶层已有同名键（值优先），本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，
         // 读者无法判断它是「实跑」还是「接线」（R5）。counterScope=process 由字段语义固定。
@@ -1081,11 +1078,30 @@ internal sealed class SurfaceRefreshHost
     /// 记录「首次合成尝试」时刻（就绪计时起点；UI 线程，只有第一次生效）。
     /// <para>尝试 = 进入 <c>EnsureComposite</c>（含「无宿主/无快照」的早退），不是「开始挂载」：
     /// 只有管线真的被给过机会，才能用「4s 仍无产出」判定 composed 不可兑现。</para>
+    /// <para>本钟只做「有没有被给过机会」的初判；<b>真正的就绪预算从 <see cref="MarkFrameReady"/> 起算</b>
+    /// ——引擎冷启动（GPU 设备/首帧）发生在呈现层之前，那段等待不是「呈现层未兑现」。</para>
     /// </summary>
     internal static void MarkPresentAttempt(Form? form)
     {
         if (form is null || !Hosts.TryGetValue(form, out var host)) return;
         if (host._presentModelEpochMs == 0) host._presentModelEpochMs = Environment.TickCount64;
+    }
+
+    /// <summary>
+    /// 记录「帧内容首次可用」时刻（每窗口一次）并**重置就绪钟**：就绪预算从引擎真正给出可上屏内容起算。
+    /// <para>为什么必须重置：`ReadyTimeoutMs=4000` 衡量的是「有内容之后能否在预算内上屏」；
+    /// 若从首次尝试起算，引擎冷启动（本次实测 device-created 晚于首拍 7s）会被计成呈现层超时，
+    /// 判决落在「设备尚未创建」的时刻（Anti-ERRONEOUS-LOGIC：判据读相位早于产物相位）。</para>
+    /// <para>只在该窗口第一次就绪时生效；顺带撤销已发布的一次就绪超时证据，使预熟期内的误判不粘滞。</para>
+    /// </summary>
+    internal static void MarkFrameReady(Form? form)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        var now = Environment.TickCount64;
+        if (System.Threading.Interlocked.CompareExchange(ref host._frameReadyMs, now, 0) != 0) return;
+
+        if (host._presentModelEpochMs != 0) host._presentModelEpochMs = now;
+        System.Threading.Interlocked.Exchange(ref host._readyTimeoutReported, 0);
     }
 
     /// <summary>就绪窗口已流逝毫秒（0 = 尚未发生首次合成尝试 ⇒ 本判据不适用，不是「刚超时」）。</summary>
@@ -1261,7 +1277,7 @@ internal sealed class SurfaceRefreshHost
                     "surface",
                     "present-model",
                     "surface-present-ready-timeout",
-                    $"整窗合成申请后 {SurfacePresentModelMachine.ReadyTimeoutMs}ms 未产出任何一帧：呈现模型暂保持 legacy（控件继续自绘）；之后若仍有成功合成仍会接管"));
+                    $"自首个可上屏帧起 {SurfacePresentModelMachine.ReadyTimeoutMs}ms 未能上屏：呈现模型暂保持 legacy（控件继续自绘）；之后若仍有成功合成仍会接管（引擎预热期不计入本预算）"));
                 break;
         }
     }
@@ -2152,7 +2168,8 @@ internal sealed class SurfaceRefreshHost
             // 帧账计数：无帧 ⇒ 占位词（G4 不变量，不再出现「帧不存在却有累计计数」）。
             lateGatherBeats = report.FrameScoped(LateGatherBeats),
             lateGatherDelivered = report.FrameScoped(LateGatherDelivered),
-            composedDeliveries = report.FrameScoped(Interlocked.Read(ref _composedDeliveries)),
+            // 本窗口交付 = 账本的「合成 + 复用」（唯一账本派生；不再是刷新路径私有计数）。
+            composedDeliveries = SurfacePresentHost.PresentCounterText.Of(present, x => x.Delivered),
             presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
             composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
             emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
@@ -2777,13 +2794,17 @@ internal sealed class SurfaceRefreshHost
             // 换钉 + 上一 Paint 周期收口：本拍起所有消费方只读这一代（单帧单代的唯一写入点）。
             ClosePaintCycle(snapshot);
 
-            // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
-            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
-
             // R1：交付分支只看**生效**呈现模型（像素所有权），不看「申请」——
             // 申请 composed 但尚未兑现时控件仍在自绘，按申请分支会把失效责任交给还没接管的合成段。
-            if (System.Threading.Volatile.Read(ref _presentModel) == (int)SurfacePresentModel.Composed)
+            var composedModel = System.Threading.Volatile.Read(ref _presentModel) == (int)SurfacePresentModel.Composed;
+
+            // composed 的判重键与 legacy 分列：模型迁移会改变「由谁负责上屏」。
+            // 同一指纹在 legacy 下交付过，不代表在 composed 下也交付过；若共用 _deliveredFingerprint，
+            // 迁移首帧会被上方的判重恰好挡掉（2026-11-19 实测：composedPresents=1 而 refresh 投递恒 0）。
+            if (composedModel)
             {
+                if (string.Equals(snapshot.Fingerprint, _composedPresentedFingerprint, StringComparison.Ordinal)) return;
+
                 // 整窗合成申请：主驱动 = 交付（不再依赖窗体 WM_PAINT —— 客户区被 Dock=Fill 根容器
                 // 整块覆盖，窗体更新区恒为空，挂在 Paint 上等于永不执行）。
                 // 上屏段自己负责：合成 → 求值 → 窗体露出区 + 已挂控件（各自拷合成图对应区域）。
@@ -2795,11 +2816,14 @@ internal sealed class SurfaceRefreshHost
                 }, "present-request");
                 // 投递被拒 ⇒ 指纹不推进，下一拍重试（否则该帧既未上屏也不再交付）。
                 if (!posted.Accepted) return;
-                System.Threading.Interlocked.Increment(ref _composedDeliveries);
-                System.Threading.Interlocked.Increment(ref _composedDeliveryTotal);
+                // 只推进「已请求 composed 上屏」的键；真实上屏由 PresentTo 的成功 blit 记账。
+                _composedPresentedFingerprint = snapshot.Fingerprint;
                 _deliveredFingerprint = snapshot.Fingerprint;
                 return;
             }
+
+            // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
+            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
 
             // **失效口径唯一来源** = 卡片采集缓存的本帧变更投影（M3），不再用全量卡键 + 整窗失效（R-05/R-06）。
             // 消失的键没有新几何，按上一帧交付时记下的**落笔矩形**擦除；只有「无任何卡级增量但指纹变了」

@@ -43,10 +43,18 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
-    // 上屏终态（**唯一写入者** = 载体上屏出口 SurfacePresentHost.EnsureComposite）：
+    // 上屏终态（**唯一写入者** = 载体真正的整窗 blit 出口 SurfacePresentHost.PresentTo）：
     // 与「合成了几帧」分开记账——合成成功不等于上屏成功，健康面必须能分别读出这两件事。
+    // deliveredFrames = 所有「合成图被真正贴到窗口」的次数（新合成 + 同代复用）；
+    // freshDeliveredFrames = 其中的「本拍新合成后上屏」次数（复用不计数）。
     private static long _deliveredFrames;
+    private static long _freshDeliveredFrames;
     private static long _lastDeliveredTickMs;
+
+    // 瞬态缺面观察（**唯一写入者** = 帧渲染器的 SurfaceTransientFaceMissingException 出口）：
+    // Unchanged 本身不携带原因，持久缺面会因此伪装成「空闲」；这两个字段把「缺面在发生」变成可读事实。
+    private static long _transientFaceBeats;
+    private static string? _lastTransientFaceReason;
 
     // 阶段身份：三本账各有唯一生产者，不得跨阶段直接比较（StageChain 是唯一合法投影口）。
     private static readonly StageId CompositionStage =
@@ -83,15 +91,43 @@ public static class SurfaceFrameHealth
     /// <summary>
     /// 记一次「合成图已上屏」（<paramref name="fresh"/>=true 表示本拍新合成后上屏，false 表示同代复用上屏）。
     /// <para>为什么必须由载体写：只有上屏出口知道位图是否真的贴到了窗口；合成器/刷新管线只知道自己产出过快照。</para>
+    /// <para>**唯一调用点** = <c>SurfacePresentHost.PresentTo</c> 的成功贴图之后。不得在
+    /// <c>EnsureComposite</c>（合成/复用出口）调用：合成成功不等于上屏，那正是旧口径假绿的来源。</para>
     /// </summary>
     public static void RecordDelivered(bool fresh)
     {
-        if (fresh) Interlocked.Increment(ref _deliveredFrames);
+        Interlocked.Increment(ref _deliveredFrames);
+        if (fresh) Interlocked.Increment(ref _freshDeliveredFrames);
         Volatile.Write(ref _lastDeliveredTickMs, Environment.TickCount64);
     }
 
-    /// <summary>累计「新合成后上屏」帧数（复用上屏不计数：那是同一帧的再次呈现）。crit:micro</summary>
+    /// <summary>
+    /// 累计「合成图已上屏」帧数（新合成 + 同代复用）。crit:micro
+    /// <para>语义 = 屏幕上确实出现过合成像素，与「刷新路径是否发起过 present 请求」不是同一事实。</para>
+    /// </summary>
     public static long DeliveredFrames => Interlocked.Read(ref _deliveredFrames);
+
+    /// <summary>累计「本拍新合成后上屏」帧数（同代复用不计数：那是同一帧的再次呈现）。crit:micro</summary>
+    public static long FreshDeliveredFrames => Interlocked.Read(ref _freshDeliveredFrames);
+
+    /// <summary>累计「瞬态缺面被推迟」的拍数（每次 SurfaceTransientFaceMissingException 记一次）。crit:micro</summary>
+    public static long TransientFaceBeats => Interlocked.Read(ref _transientFaceBeats);
+
+    /// <summary>
+    /// 最近一次瞬态缺面的原因码（null = 从未发生）。
+    /// <para>与 <see cref="LastBlockedReason"/> 分列：后者描述「帧源阻塞」，本字段描述「帧已开始合成但某张卡面暂时没画出来」。</para>
+    /// </summary>
+    public static string? LastTransientFaceReason => Volatile.Read(ref _lastTransientFaceReason);
+
+    /// <summary>
+    /// 记一次瞬态缺面（**唯一写者** = 帧渲染器的瞬态异常出口）。
+    /// <para>为什么需要：瞬态拍在刷新契约里表现为 Unchanged，若不单独记账，持久缺面与「输入等价空闲」在健康面完全同形。</para>
+    /// </summary>
+    public static void RecordTransientFace(string? reason)
+    {
+        Interlocked.Increment(ref _transientFaceBeats);
+        if (!string.IsNullOrEmpty(reason)) Volatile.Write(ref _lastTransientFaceReason, reason);
+    }
 
     /// <summary>距最近一次上屏（含复用）的毫秒数；null = 本进程从未上屏过。</summary>
     public static long? LastDeliveredAgeMs
@@ -283,7 +319,12 @@ public static class SurfaceFrameHealth
             ["lastCycleFailureDetail"] = lastCycle?.FailureDetail ?? UnknownTokens.Dash,
             ["lastCycleFailureRetryClass"] = lastCycle?.FailureRetryClass ?? UnknownTokens.Dash,
             // 上屏终态：合成与交付分列，假绿（合成过 ⇒ 认为生效）在此不再成立。
+            // deliveredFrames = 真正贴到窗口的次数；freshDeliveredFrames = 其中的新合成上屏。
             ["deliveredFrames"] = DeliveredFrames,
+            ["freshDeliveredFrames"] = FreshDeliveredFrames,
+            // 瞬态缺面：拍数与最近原因。与 lastBlockedReason 分列（帧源阻塞 ≠ 卡面暂时没画出来）。
+            ["transientFaceBeats"] = TransientFaceBeats,
+            ["lastTransientFaceReason"] = LastTransientFaceReason ?? UnknownTokens.Dash,
             // 阶段链事实：把「后台合成 / 上屏入口 / 上屏终态」三本独立账投影成一条可判定链路。
             // 断点阶段与原因同拍发布，判读时不再需要拿两个生产者的计数做非法比较。
             ["presentationEntries"] = chain.DownstreamCount,

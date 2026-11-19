@@ -383,12 +383,13 @@ public class AssertSystem : CommandSystemBase
     /// <summary>
     /// 帧健康断言（micro，管线交付事实）：读 <see cref="SurfaceFrameHealth.Snapshot"/> 的唯一健康快照。
     /// <para>为什么需要：帧合成失败 / 合成过却一帧未上屏，此前只落 WARNING（"已按可见降级继续"），
-    /// 既不进命令失败也不进管线失败 ⇒ 用例可以在 <c>composedFrames&gt;0、refreshDeliveredFrames=0</c> 的假绿下拿 Pass。
+    /// 既不进命令失败也不进管线失败 ⇒ 用例可以在 <c>composedFrames&gt;0、deliveredFrames=0</c> 的假绿下拿 Pass。
     /// 本断言把该事实变成可判定条件。</para>
-    /// <para>语法：<c>assert frame-health composedFrames&gt;=1 refreshDeliveredFrames&gt;=1</c>。
+    /// <para>语法：<c>assert frame-health composedFrames&gt;=1 deliveredFrames&gt;=1</c>。
     /// 条件键 = 快照键（含载体明细，见 <c>SurfaceRefreshHost.HealthDeclarations</c>）；未知键判红（禁静默通过）。
     /// 本断言只回答"有没有上过屏"，不回答"上的是不是正确的那一帧"（像素正确性走 skin-pixels / skin-region）。</para>
-    /// <para>判据选择：<c>refreshDeliveredFrames</c> 是刷新路径「合成帧真的投递上屏」的进程级计数；
+    /// <para>判据选择：<c>deliveredFrames</c> 的唯一写点 = 整窗 blit 成功（<c>SurfacePresentHost.PresentTo</c>），
+    /// 新合成与同代复用都算「合成图已上屏」；<c>freshDeliveredFrames</c> 只数新合成后上屏；
     /// <c>deliveryState</c> 只回答「历史上是否上过屏」，会被迁移前的旧交付永远满足 ⇒ 不得单独作判据。</para>
     /// </summary>
     private void AssertFrameHealth(Entity entity, CommandMetaComponent meta)
@@ -449,7 +450,10 @@ public class AssertSystem : CommandSystemBase
             => source.TryGetValue(key, out var value) ? FormatHealthValue(value) : "absent";
 
         return $"state=composedFrames={Read(snapshot, "composedFrames")}"
-               + $", refreshDeliveredFrames={Read(snapshot, "refreshDeliveredFrames")}"
+               + $", deliveredFrames={Read(snapshot, "deliveredFrames")}"
+               + $", freshDeliveredFrames={Read(snapshot, "freshDeliveredFrames")}"
+               + $", transientFaceBeats={Read(snapshot, "transientFaceBeats")}"
+               + $", lastTransientFaceReason={Read(snapshot, "lastTransientFaceReason")}"
                + $", deliveryState={Read(snapshot, "deliveryState")}"
                + $", lastCycleOutcome={Read(snapshot, "lastCycleOutcome")}"
                + $", lastCycleDelivered={Read(snapshot, "lastCycleDelivered")}"

@@ -451,9 +451,21 @@ public static partial class SurfaceThemeRuntime
             var frame = read.Frame;
             var local = SurfaceLightCarrierProjection.Project(frame.Anchor, carrier);
 
-            // 消费前策略门：投影保持「只算不夹取」的纯函数契约（有测试保护），
-            // 但越界值不得再被推到页面并记 landed=true。改为在推送前显式拒绝，留可判定事实。
-            var dispatch = DispatchGate.GuardBoundary(local, local.Inside);
+            // 消费前策略门：投影保持「只算不夹取」的纯函数契约（有测试保护）。
+            // 锚点是**屏幕级世界光源**，落在某个 viewer 之外是常态（多 viewer 不可能同时包含同一点）；
+            // 越界只记账，不拒绝推送——CSS 的径向光完全可以从元素外部照射，拒绝会让所有页面永远退回页面中心。
+            // 只有非有限值（NaN/∞）才是真正的坏输入，必须拒绝。
+            if (!float.IsFinite(local.X) || !float.IsFinite(local.Y))
+            {
+                var label = ViewerLabel(viewer);
+                SkinDiagnostics.RecordLightPush(
+                    label, viewer.InstanceId, string.Empty, "non-finite-anchor",
+                    "rejected-before-push", inside: false, landed: false);
+                _pushedAnchor.TryRemove(viewer.InstanceId, out _);
+                return;
+            }
+
+            var dispatch = DispatchGate.GuardBoundary(local, local.Inside, allowOutOfBounds: true);
             if (dispatch.Decision == DispatchDecision.Reject)
             {
                 var label = ViewerLabel(viewer);

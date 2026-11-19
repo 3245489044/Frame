@@ -128,8 +128,18 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_material_summary": {
-      "template": "[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细；内容未变则折叠） — scope={scope}, total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}, byMaterial={byMaterial}, backdropMaterials={backdropMaterials}, backdropLayers={backdropLayers}, folded={folded}",
+      "template": "[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细；内容未变则折叠） — scope={scope}, window={window}, total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}, byMaterial={byMaterial}, backdropMaterials={backdropMaterials}, backdropLayers={backdropLayers}, folded={folded}",
       "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
+    "SkinDecorator_property_color_source": {
+      "template": "[装饰器] 属性面颜色来源（来源变化才落一条） — type={type}, control={control}, material={material}, source={source}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
+    "surface.compose.geometry_mismatch": {
+      "template": "[表面] 合成几何不一致（快照采集几何 ≠ 当前控件几何；切片按已发布几何裁） — window={window}, frame={frame}, captured={captured}, live={live}, cards={cards}",
+      "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_fallback_below_minimum": {

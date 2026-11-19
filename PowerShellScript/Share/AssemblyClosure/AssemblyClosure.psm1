@@ -76,6 +76,17 @@ function Get-ClosureGroupState {
         $missing.Add("manifest:$($Group.manifest)")
     }
 
+    # 精确依赖件：声明面点名「本组必须自带」的程序集（用于 deps 前缀过滤覆盖不到的共享库，
+    # 例如 Card.* 不属于任何组装载前缀）。缺件即红，不再依赖运行期自检兜底。
+    if ($rootExists) {
+        foreach ($asm in @($Group.dependencyAssemblies)) {
+            if ([string]::IsNullOrWhiteSpace([string]$asm)) { continue }
+            if (-not (Test-Path -LiteralPath (Join-Path $root ([string]$asm)))) {
+                $missing.Add("dependency-assembly:$asm")
+            }
+        }
+    }
+
     # 依赖闭包：deps.json 中前缀命中库的 runtime 资产须全部落盘（派生，不手抄清单）。
     if ($manifestExists) {
         try {
@@ -170,6 +181,50 @@ function Get-ClosureFunctionLibraryOwnership {
     return @($result)
 }
 
+# A5 跨组同名程序集内容一致：同一程序集在多个组内的复制件必须同版。
+#   判据载体 = SHA256（不是存在性）："文件在"只说组内不缺件，不说"运行期加载的就是这份"；
+#   旧副本可让门禁全绿而运行期 MissingMethodException（ANTI-STALE-ARTIFACT-VERIFY）。
+#   只在同名多组时才计算指纹，把哈希成本限制在真正需要判定的集合上。
+function Get-ClosureDuplicateAssemblyDrift {
+    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath)
+
+    $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
+    $byName = @{}
+    foreach ($s in $states) {
+        if (-not $s.RootExists) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $s.Root -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
+            if (-not $byName.ContainsKey($f.BaseName)) {
+                $byName[$f.BaseName] = New-Object System.Collections.Generic.List[object]
+            }
+            $byName[$f.BaseName].Add([pscustomobject]@{
+                    Group      = $s.Id
+                    Path       = $f.FullName
+                    Length     = $f.Length
+                    WrittenUtc = $f.LastWriteTimeUtc
+                })
+        }
+    }
+
+    $result = foreach ($name in @($byName.Keys | Sort-Object)) {
+        $hits = @($byName[$name])
+        if ($hits.Count -lt 2) { continue }
+        $hashes = @(foreach ($h in $hits) { (Get-FileHash -LiteralPath $h.Path -Algorithm SHA256).Hash })
+        $distinct = @($hashes | Sort-Object -Unique)
+        [pscustomobject]@{
+            Assembly = $name
+            Copies   = $hits.Count
+            Distinct = $distinct.Count
+            Drift    = ($distinct.Count -gt 1)
+            Detail   = @(for ($i = 0; $i -lt $hits.Count; $i++) {
+                    '{0}={1}B/{2}/{3}' -f $hits[$i].Group, $hits[$i].Length,
+                        $hashes[$i].Substring(0, 12), $hits[$i].WrittenUtc.ToString('MM-dd HH:mm:ss')
+                })
+        }
+    }
+    return @($result)
+}
+
 Export-ModuleMember -Function Get-ClosureRepoRoot, Get-AssemblyClosureConfig, Get-ClosureGroups,
-    Get-ClosureGroupState, Get-ClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership
+    Get-ClosureGroupState, Get-ClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
+    Get-ClosureDuplicateAssemblyDrift
 

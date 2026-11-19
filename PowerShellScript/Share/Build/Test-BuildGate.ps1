@@ -19,6 +19,10 @@
       脏而 C2 跨代 ⇒ **Refuse**（不自动构建，也拒绝启动：fail-closed，禁以混合代运行）。
       两者都不做 ⇒ 用户必须显式处置（--fast 重建 或 收敛脏改动）。
 
+    优先级（2026-11-19）：显式重建请求（rebuild.required）/ 构建中断（intent 无 receipt）/
+    关键产物缺失 三项先于「脏 ⇒ Skip」判定 —— 它们表达的是「产物不可用」，若被脏策略吞成 Skip，
+    会永远以旧产物启动且无法自愈（脏不会自行消失）。
+
     语义（消除旧实现的两极）：工作区脏既不是「跳过」的理由，也不是「永远重编」的理由 ——
     脏而内容未再变（上次已构建过这份内容）⇒ Skip；脏且内容变了 ⇒ Build。
     只改 Docs/crash 等非构建文件不进入 B 判据（Test-BuildRelevantPath 过滤）。
@@ -461,6 +465,7 @@ if ($CompleteReceipt -or $UpdateStamp) {
 #   策略例外（用户裁决 2026-11-05）：工作树**有构建相关改动** ⇒ 一律不自动编译（Skip + 可见化）。
 #   理由：脏工作区自动编译会写共享面/产代，且"改动未定稿"不应触发全量构建；
 #         显式构建由 --fast / --full 提供（执行体 ForceBuild 覆盖本判定，禁在本件另设开关）。
+#   优先级（2026-11-19）：重建请求 / 构建中断 / 产物缺失先于脏策略（否则永远 Skip 且无法自愈）。
 $decision = 'Build'
 $reason = ''
 $missing = @(Test-KeyArtifacts)
@@ -528,6 +533,18 @@ elseif ($staleConsumers.Count -gt 0 -and $dirtyRepos.Count -gt 0) {
     $reason = (New-BuildReasonText -Name StaleGeneration -Detail (($staleConsumers | ForEach-Object { $_.Name }) -join ',')) + '|' +
         (New-BuildReasonText -Name WorktreeDirty -Detail ($dirtyRepos -join ','))
 }
+# 优先级（2026-11-19 修复）：显式重建请求 / 构建中断 / 关键产物缺失必须先于「脏 ⇒ Skip」。
+# 三者都表达「产物不可用」：被脏策略吞成 Skip 会永远以旧产物启动，且脏不会自行消失 ⇒ 无法自愈。
+elseif (Test-Path -LiteralPath $rebuildFlag) {
+    $reason = Get-BuildReasonCode -Name RebuildRequired
+}
+elseif ($hasIntent -and -not $receiptMatchesIntent) {
+    # 有 intent 无匹配 receipt ⇒ 构建中断（可判、确定、无死锁）。
+    $reason = Get-BuildReasonCode -Name BuildInterrupted
+}
+elseif ($missing.Count -gt 0) {
+    $reason = Get-BuildReasonCode -Name ArtifactsMissing
+}
 elseif ($dirtyRepos.Count -gt 0) {
     $decision = 'Skip'
     $reason = New-BuildReasonText -Name WorktreeDirty -Detail ($dirtyRepos -join ',')
@@ -538,16 +555,6 @@ elseif ($staleConsumers.Count -gt 0) {
 elseif ($unrecordedConsumers.Count -gt 0) {
     # ⊥ 按声明 fail-closed（默认 Build；判据不可得 ⇒ 不放行）。
     $reason = New-BuildReasonText -Name ProvenanceUnrecorded -Detail (($unrecordedConsumers | ForEach-Object { $_.Scope } | Select-Object -Unique) -join ',')
-}
-elseif (Test-Path -LiteralPath $rebuildFlag) {
-    $reason = Get-BuildReasonCode -Name RebuildRequired
-}
-elseif ($hasIntent -and -not $receiptMatchesIntent) {
-    # 有 intent 无匹配 receipt ⇒ 构建中断（可判、确定、无死锁）。
-    $reason = Get-BuildReasonCode -Name BuildInterrupted
-}
-elseif ($missing.Count -gt 0) {
-    $reason = Get-BuildReasonCode -Name ArtifactsMissing
 }
 elseif ($null -eq $ledger) {
     # 无账本 ⇒ 无「变化」可比对：登记基线后放行（禁以「账本缺失」为由强制全量构建）
@@ -655,9 +662,6 @@ if ($decision -eq 'Skip') {
     }
     elseif ($reason.StartsWith($codeWorktreeDirty + ':')) {
         Write-Gate ("decision=Skip reason={0}（工作区有构建相关改动 ⇒ 按策略不自动编译）" -f $reason) 'Yellow'
-        if ($missing.Count -gt 0) {
-            Write-Gate ("注意：关键产物仍缺 {0} 项，直接启动会以 exit 3 报缺件（补齐需显式构建）" -f $missing.Count) 'DarkRed'
-        }
         if ($null -ne $ledger -and [bool]$ledger.sourceDrift) {
             Write-Gate ("上次构建回执带源漂移（{0}）⇒ 现有产物不代表当前源码；要同代产物须显式构建" -f (@($ledger.drift) -join ', ')) 'DarkRed'
         }

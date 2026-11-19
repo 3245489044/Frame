@@ -2,6 +2,7 @@
 
 using System;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using System.Collections.Generic;
@@ -317,48 +318,87 @@ public static class SkinPixelProbe
             };
 
         var baseline = BaselineOf(host);
-        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        Bitmap? bitmap = null;
+        var painted = false;
 
-        // 绘制是否真的发生：宿主 Paint 事件（WM_PRINT 走的正是这条）或子树已接线会话帧号推进。
-        var framesBefore = SubtreeFrames(host);
-        var hostPainted = false;
-        PaintEventHandler onPaint = (_, _) => hostPainted = true;
-        host.Paint += onPaint;
-        try
+        // composed 模式下窗体像素由整窗合成图承载，控件自身 DrawToBitmap 只会得到回退底色。
+        // 区域探针必须读**生产像素**（合成图切片），否则 maxDelta 恒为「实际 vs 回退色」的自证 0。
+        var form = host.FindForm();
+        if (form is not null
+            && SurfaceRefreshHost.ComposedWindow(form)
+            && SurfacePresentHost.TryGetComposite(form, out var composite, out var compositeGeneration)
+            && composite is not null
+            && (SurfaceRefreshHost.LookupSnapshot(form).Snapshot is not { } snapshotGeneration
+                || snapshotGeneration.Generation == compositeGeneration))
         {
-            using (var prefill = Graphics.FromImage(bitmap)) prefill.Clear(baseline);
-            Interlocked.Increment(ref _probeDepth);
             try
             {
-                host.DrawToBitmap(bitmap, new Rectangle(0, 0, width, height));
+                var origin = form.PointToClient(host.PointToScreen(Point.Empty));
+                var src = Rectangle.Intersect(
+                    new Rectangle(origin, new Size(width, height)),
+                    new Rectangle(Point.Empty, composite.Size));
+                bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+                using (var fill = Graphics.FromImage(bitmap)) fill.Clear(baseline);
+                if (src.Width > 0 && src.Height > 0)
+                {
+                    using var graphics = Graphics.FromImage(bitmap);
+                    graphics.DrawImage(composite, new Rectangle(0, 0, width, height), src, GraphicsUnit.Pixel);
+                    painted = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                bitmap?.Dispose();
+                bitmap = null;
+                painted = false;
+                _ = ex; // 合成读失败 ⇒ 回落 DrawToBitmap（失败本身由下方 painted 判据给出）
+            }
+        }
+
+        if (bitmap is null)
+        {
+            // legacy / 无合成图：沿用既有 DrawToBitmap 路径（探针只读，不改生产状态）。
+            bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            var framesBefore = SubtreeFrames(host);
+            var hostPainted = false;
+            PaintEventHandler onPaint = (_, _) => hostPainted = true;
+            host.Paint += onPaint;
+            try
+            {
+                using (var prefill = Graphics.FromImage(bitmap)) prefill.Clear(baseline);
+                Interlocked.Increment(ref _probeDepth);
+                try
+                {
+                    host.DrawToBitmap(bitmap, new Rectangle(0, 0, width, height));
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _probeDepth);
+                }
+            }
+            catch (Exception ex)
+            {
+                bitmap.Dispose();
+                return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false,
+                    ex.GetType().Name + ": " + ex.Message)
+                {
+                    FailureCode = SkinProbeFailure.PaintThrew,
+                };
             }
             finally
             {
-                Interlocked.Decrement(ref _probeDepth);
+                host.Paint -= onPaint;
             }
-        }
-        catch (Exception ex)
-        {
-            bitmap.Dispose();
-            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false,
-                ex.GetType().Name + ": " + ex.Message)
-            {
-                FailureCode = SkinProbeFailure.PaintThrew,
-            };
-        }
-        finally
-        {
-            host.Paint -= onPaint;
-        }
 
-        var painted = hostPainted || SubtreeFrames(host) > framesBefore;
-        if (!painted)
-        {
-            bitmap.Dispose();
-            return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false, "paint-not-run")
+            painted = hostPainted || SubtreeFrames(host) > framesBefore;
+            if (!painted)
             {
-                FailureCode = SkinProbeFailure.PaintNotRun,
-            };
+                bitmap.Dispose();
+                return new SkinActualReport(label, Array.Empty<SkinActualSample>(), false, "paint-not-run")
+                {
+                    FailureCode = SkinProbeFailure.PaintNotRun,
+                };
+            }
         }
 
         try
@@ -591,6 +631,8 @@ public static class SkinPixelProbe
         };
 
         // 与 BuildRenderInputs 同源：同一份 light；B4 会话不产窗口 backdrop（null）。
+        // 合成能力必须取**生产宿主事实**，不能硬编码 Unavailable：
+        // 否则探针帧永远按 T0/Opaque 合成，和窗口帧的玻璃档位结构性不同源（探针假红/假绿）。
         var gather = new SurfaceGatherFrame(
             plan,
             SurfaceDecorBundle.Empty,
@@ -598,7 +640,7 @@ public static class SkinPixelProbe
             SurfacePointerState.Unavailable,
             SurfaceFrameBudget.Default,
             null,
-            SurfaceCompositionCapability.Unavailable,
+            SurfaceHostFacts.Current.Composition,
             viewport);
         var input = new SurfaceFrameInput(
             SurfaceAmbient.IdOf(control.FindForm() ?? control),

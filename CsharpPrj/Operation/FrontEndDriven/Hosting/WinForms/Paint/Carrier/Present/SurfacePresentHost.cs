@@ -146,6 +146,13 @@ internal static class SurfacePresentHost
         => form is not null && Hooks.TryGetValue(form, out var hook) ? hook.Facts : null;
 
     /// <summary>
+    /// 该窗口「有合成图可上屏」的次数（未挂载 ⇒ 0；0 与「账本缺席」不是同一事实，
+    /// 需要区分时先读 <see cref="FactsOf"/> 是否为 null）。
+    /// </summary>
+    internal static long DeliveredPresentsOf(Form? form)
+        => FactsOf(form) is { } facts ? facts.Delivered : 0;
+
+    /// <summary>
     /// 本窗口呈现账的**唯一账本**：一次上屏尝试恰记一笔，把「申请 → 合成 → 交付」记成同一笔账的三个视图。
     /// <para>唯一写者 = UI 线程的上屏段（<see cref="Hook.Record"/>）；形态不可变，写入即整本替换，
     /// 因此读方永远拿到**同一时点**的整本账，不会读到「申请已加、结论未加」的半拍。</para>
@@ -249,6 +256,12 @@ internal static class SurfacePresentHost
 
         /// <summary>合成：本窗口**新**产出像素的次数（累计；与「本拍是否新合成」不是同一问题）。</summary>
         internal long ComposedPresents => Ledger.Composed;
+
+        /// <summary>
+        /// 交付：本窗口「有合成图可上屏」的次数（新合成 + 同代复用）。
+        /// <para>是本窗口唯一的交付口径派生值；进程级另由 <c>SurfaceFrameHealth.DeliveredFrames</c> 在真实 blit 后记账。</para>
+        /// </summary>
+        internal long Delivered => Ledger.Composed + Ledger.Reused;
 
         /// <summary>空交付：本窗口没有合成图上屏的次数（累计；四条显式出口之和）。</summary>
         internal long EmptyPresents => Ledger.Empty;
@@ -422,7 +435,10 @@ internal static class SurfacePresentHost
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             return;
         }
-        if (EnsureComposite(form, hook, client) == CompositeOutcome.Missing)
+        // 上屏事实的唯一判据 = 本方法是否真的把合成图贴到了窗口，而不是「有没有合成过」。
+        // 因此 EnsureComposite 只回答「有没有图可贴」，交付记账留到 blit 成功之后。
+        var outcome = EnsureComposite(form, hook, client);
+        if (outcome == CompositeOutcome.Missing)
         {
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             return;
@@ -439,7 +455,12 @@ internal static class SurfacePresentHost
             // 贴图失败仍必须有不透明像素：退回页底（与"无合成"同一出口，绝不留黑）。
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             ReportPresentFailedOnce(hook, "window", presentReason);
+            return;
         }
+
+        // 单一写点：整窗像素真的落到窗口后才记「已上屏」。
+        // fresh 只区分「本拍新合成」与「同代复用」，两者都是合成图上屏；断言不需要再猜路径。
+        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: outcome == CompositeOutcome.Composed);
     }
 
     /// <summary>
@@ -688,6 +709,9 @@ internal static class SurfacePresentHost
             return CompositeOutcome.Missing;
         }
 
+        // 有内容可用 = 引擎已给出可上屏的帧：就绪预算从此刻起算（引擎预热期不计入呈现层超时）。
+        SurfaceRefreshHost.MarkFrameReady(form);
+
         // 同代同尺寸复用：交付与 Paint 会各调一次，不得因此合成两遍。
         // 复用不是「空交付」（图已在），也不是「本拍合成」：它是账本里独立的一格（未合成·复用）。
         if (hook.Composite is { } cached
@@ -695,8 +719,7 @@ internal static class SurfacePresentHost
             && cached.Width == client.Width && cached.Height == client.Height)
         {
             hook.Record(PresentOutcome.Reused);
-            // 复用同代图仍是「屏幕上有一张合成帧」：更新新鲜度，但不计新交付。
-            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: false);
+            // 复用只表示「有图可贴」，不等于已贴到窗口：上屏事实由 PresentTo 的成功 blit 统一记账。
             return CompositeOutcome.Reused;
         }
 
@@ -785,7 +808,7 @@ internal static class SurfacePresentHost
         SurfaceRefreshHost.ReleaseConsumed(form, snapshot);
 
         // 证据面：只有「合成真的完成」才允许呈现模型迁移到 composed。
-        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: true);
+        // 「已上屏」不在此记账：合成产物还没有贴到窗口，交付事实统一由 PresentTo 的成功 blit 写入。
         SurfaceRefreshHost.ObservePresent(form, composed: true);
         return CompositeOutcome.Composed;
     }

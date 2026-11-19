@@ -76,4 +76,26 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildReasonVocabulary.ps1'
         Layer    = 'gate'
     }
+
+    # 单批次重构（bf-rearch-01）：单次判定 / 分片账本 / receipts 观测字段
+    BuildDecisionReuse = @{
+        Declared = 'BuildDecisionReuse'
+        Carrier  = 'Resolve-BuildPlanDecision 定义点/调用点计数 + plans\<planId>.json 写点'
+        Impl     = 'Projects/BuildFramework/Gates/Check-BuildDecisionReuse.ps1'
+        Layer    = 'gate'
+    }
+
+    BuildLedgerIncremental = @{
+        Declared = 'BuildLedgerIncremental'
+        Carrier  = 'receipts counts.shardsWritten ≤ shardsChanged + manifest 指针自洽'
+        Impl     = 'Projects/BuildFramework/Gates/Check-BuildLedgerIncremental.ps1'
+        Layer    = 'gate'
+    }
+
+    BuildReceiptSchema = @{
+        Declared = 'BuildReceiptSchema'
+        Carrier  = 'receipts schema/字段闭合（elapsed_ms/counts/degraded/三段分账）'
+        Impl     = 'Projects/BuildFramework/Gates/Check-BuildReceiptSchema.ps1'
+        Layer    = 'gate'
+    }
 }

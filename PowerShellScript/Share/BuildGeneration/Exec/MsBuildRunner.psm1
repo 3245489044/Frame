@@ -22,13 +22,17 @@ function New-BuildPhaseProject {
     .PARAMETER Layers
         构建分层（依赖在前；层内无相互依赖）。非空 ⇒ 覆写 BuildAll 为「逐层并行」；
         空 ⇒ 沿用 Phase.proj 的 BuildAll。
+    .PARAMETER Waves
+        bf-rearch-01：SCC 收缩后的波前（执行序单源）。与 Layers 同形，**同一段代码**消费
+        （禁双路径）；两者都空 ⇒ 沿用 Phase.proj 的 BuildAll。
     #>
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][string[]]$Projects,
         [Parameter(Mandatory = $true)][string]$Configuration,
         [Parameter(Mandatory = $true)][string]$PhaseGraphPath,
-        [AllowEmptyCollection()][object[]]$Layers = @()
+        [AllowEmptyCollection()][object[]]$Layers = @(),
+        [AllowEmptyCollection()][object[]]$Waves = @()
     )
     $graph = [IO.Path]::GetFullPath($PhaseGraphPath)
     $list = (@($Projects) | ForEach-Object { [IO.Path]::GetFullPath([string]$_) }) -join ';'
@@ -43,19 +47,21 @@ function New-BuildPhaseProject {
     $lines.Add('  </PropertyGroup>')
     $lines.Add('  <Import Project="' + [System.Security.SecurityElement]::Escape($graph) + '" />')
 
-    $layerList = @($Layers | Where-Object { $null -ne $_ -and @($_).Count -gt 0 })
+    # 执行序单源 = Waves（非空优先）；Layers 仅为旧调用方同形别名（同一实现，禁双路径）。
+    $orderedGroups = if (@($Waves).Count -gt 0) { @($Waves) } else { @($Layers) }
+    $layerList = @($orderedGroups | Where-Object { $null -ne $_ -and @($_).Count -gt 0 })
     if ($layerList.Count -gt 0) {
         for ($i = 0; $i -lt $layerList.Count; $i++) {
             $lines.Add('  <ItemGroup>')
             foreach ($p in @($layerList[$i])) {
-                $lines.Add('    <_PhaseLayer' + $i + ' Include="' + [System.Security.SecurityElement]::Escape([IO.Path]::GetFullPath([string]$p)) + '" />')
+                $lines.Add('    <_PhaseWave' + $i + ' Include="' + [System.Security.SecurityElement]::Escape([IO.Path]::GetFullPath([string]$p)) + '" />')
             }
             $lines.Add('  </ItemGroup>')
         }
-        # 层内并行、层间串行；BuildProjectReferences=false（计划层已证明 BuildSet 闭合）。
+        # 波前内并行、波前间串行；BuildProjectReferences=false（计划层已证明 BuildSet 闭合）。
         $lines.Add('  <Target Name="BuildAll" DependsOnTargets="RestoreAll">')
         for ($i = 0; $i -lt $layerList.Count; $i++) {
-            $lines.Add('    <MSBuild Projects="@(_PhaseLayer' + $i + ')" Targets="Build" BuildInParallel="true" ContinueOnError="false" Properties="$(_PhaseBuildProps)" />')
+            $lines.Add('    <MSBuild Projects="@(_PhaseWave' + $i + ')" Targets="Build" BuildInParallel="true" ContinueOnError="false" Properties="$(_PhaseBuildProps)" />')
         }
         $lines.Add('  </Target>')
     }

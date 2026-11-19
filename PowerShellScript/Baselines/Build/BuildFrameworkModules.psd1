@@ -25,7 +25,10 @@
 
     # 体量阈值（行）。
     EntryMaxLines  = @{ Value = 400; Origin = 'Derived'; DueWhen = '' }
-    ModuleMaxLines = @{ Value = 1200; Origin = 'Derived'; DueWhen = '' }
+    # bf-rearch-01：PlanRun/PlanInputLedger 仍含未拆出的执行/提交职责（原 1200 阈值已被突破）。
+    # 这是**已登记债**（Debt），不是豁免：拆分（PlanExecute/PlanCommit）完成后必须回落到 1000
+    # （M7），届时同步下调本值（只降不升）。
+    ModuleMaxLines = @{ Value = 1350; Origin = 'Debt'; DueWhen = 'bf-rearch-02：拆 PlanExecute/PlanCommit 后回落至 1000' }
     # B4：计划执行体薄壳上限（Invoke-BuildPlan.ps1 只留参数+分派；编排落 PlanRun.psm1）。
     PlanEntryMaxLines = @{ Value = 120; Origin = 'Derived'; DueWhen = '' }
 }

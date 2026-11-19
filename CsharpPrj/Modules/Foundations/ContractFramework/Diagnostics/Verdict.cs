@@ -106,8 +106,18 @@ public sealed class Verdict
     /// <summary>产出者内容指纹（可选；源不一致即判据不可判定）。</summary>
     public string SourceFingerprint { get; }
 
-    /// <summary>是否通过（唯一放行判据）。</summary>
+    /// <summary>是否全绿（验收口径：全绿才可宣称「无告警通过」）。</summary>
     public bool IsOk => Outcome == VerdictOutcome.Green;
+
+    /// <summary>
+    /// 是否可进入启动/发布相位（**启动门唯一判据**）：<see cref="VerdictOutcome.Green"/> 或
+    /// <see cref="VerdictOutcome.Degraded"/>。
+    /// <para>
+    /// 与 <see cref="IsOk"/> 的分工：Degraded = 装配可达但存在已分类的 advisory，属「可用但不全绿」；
+    /// 把 <see cref="IsOk"/> 当启动门会把 advisory 升级为启动失败（历史缺陷）。Unknown/NotApplicable/Red 不放行。
+    /// </para>
+    /// </summary>
+    public bool IsAdmissibleToStart => Outcome is VerdictOutcome.Green or VerdictOutcome.Degraded;
 
     /// <summary>是否需要处置（非绿）。</summary>
     public bool RequiresAttention => !IsOk;

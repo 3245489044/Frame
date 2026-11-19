@@ -140,8 +140,13 @@ public static class NodeFrameworkAssembly
                 + string.Join("；", validation.Errors.Select(e => $"{e.Code}: {e.Message}")));
         }
 
-        var errors = spec.Diagnostics.Count(d => d.Severity == NodeDiagnosticSeverity.Error);
-        var warnings = spec.Diagnostics.Count(d => d.Severity == NodeDiagnosticSeverity.Warning);
+        // 计数口径**单一**：装配侧传入的按域账本（ScopedDiagnosticsSink）覆盖「声明装载 + 装配期校验」全部诊断；
+        // 仅在无按域账本（独立宿主直接注入普通 sink）时回落到声明面私有清单，避免把「无账本」误读成「零诊断」。
+        var scopedLedger = ports.Diagnostics as ScopedDiagnosticsSink;
+        var errors = scopedLedger?.CountBy(null, NodeDiagnosticSeverity.Error)
+                     ?? spec.Diagnostics.Count(d => d.Severity == NodeDiagnosticSeverity.Error);
+        var warnings = scopedLedger?.CountBy(null, NodeDiagnosticSeverity.Warning)
+                       ?? spec.Diagnostics.Count(d => d.Severity == NodeDiagnosticSeverity.Warning);
 
         // 取证聚合：无诊断 → 常规事件；有诊断 → 带问题事件（errors/warnings>0 仍明细，不掩错）。
         ports.Log?.Log(

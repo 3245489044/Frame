@@ -113,7 +113,7 @@ public sealed class NodeSpecValidator
         if (string.IsNullOrWhiteSpace(gather.KindField))
         {
             violations.Add(new NodeSpecViolation(
-                "spec.gather-kind-field-missing",
+                NodeSpecDiagnosticCodes.GatherKindFieldMissing,
                 NodeDiagnosticSeverity.Error,
                 "聚拢声明缺 kind-field（判别字段为空 ⇒ 无法塑形/分组）",
                 gather.Domain));
@@ -123,7 +123,7 @@ public sealed class NodeSpecValidator
             string.Equals(gather.GroupByField, gather.KindField, StringComparison.Ordinal))
         {
             violations.Add(new NodeSpecViolation(
-                "spec.gather-groupby-shadow",
+                NodeSpecDiagnosticCodes.GatherGroupByShadow,
                 NodeDiagnosticSeverity.Warning,
                 "二级分组轴与 kind-field 同名（同轴两用：分组退化为 kind）",
                 gather.Domain));
@@ -140,7 +140,7 @@ public sealed class NodeSpecValidator
             if (string.IsNullOrWhiteSpace(shaping.TitleKey) && shaping.SummaryKeys.Count == 0)
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.gather-shape-no-visible-field",
+                    NodeSpecDiagnosticCodes.GatherShapeNoVisibleField,
                     NodeDiagnosticSeverity.Warning,
                     $"塑形 '{pair.Key}' 既无 titleKey 也无 summary（该 kind 的行将无标题/摘要 ⇒ unshaped）",
                     gather.Domain));
@@ -158,7 +158,7 @@ public sealed class NodeSpecValidator
                 }
 
                 violations.Add(new NodeSpecViolation(
-                    "spec.gather-field-unreachable",
+                    NodeSpecDiagnosticCodes.GatherFieldUnreachable,
                     NodeDiagnosticSeverity.Error,
                     $"聚拢声明 {what}='{field}' 在读面字段集中不存在（伪声明式：声明可写、永不生效）",
                     gather.Domain));
@@ -205,7 +205,7 @@ public sealed class NodeSpecValidator
             if (!spec.ContextKeys.Contains(contextKey, StringComparer.Ordinal))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.identity-context-undeclared",
+                    NodeSpecDiagnosticCodes.IdentityContextUndeclared,
                     NodeDiagnosticSeverity.Error,
                     $"身份模板的上下文段 '{contextKey}' 未在 context 中声明",
                     spec.Identity.Template));
@@ -220,7 +220,7 @@ public sealed class NodeSpecValidator
                 if (!bound.Add(coordinate.Name))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.coordinate-duplicate",
+                        NodeSpecDiagnosticCodes.CoordinateDuplicate,
                         NodeDiagnosticSeverity.Error,
                         $"身份坐标 '{coordinate.Name}' 重复绑定",
                         "coordinates"));
@@ -229,7 +229,7 @@ public sealed class NodeSpecValidator
                 if (!spec.ContextKeys.Contains(coordinate.Name, StringComparer.Ordinal))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.coordinate-undeclared-context",
+                        NodeSpecDiagnosticCodes.CoordinateUndeclaredContext,
                         NodeDiagnosticSeverity.Error,
                         $"身份坐标 '{coordinate.Name}' 未在 context 中声明（绑定名须与 context 项一致）",
                         "coordinates"));
@@ -241,7 +241,7 @@ public sealed class NodeSpecValidator
                 if (!bound.Contains(contextKey))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.coordinate-missing",
+                        NodeSpecDiagnosticCodes.CoordinateMissing,
                         NodeDiagnosticSeverity.Error,
                         $"身份占位符 '{contextKey}' 缺 coordinates 绑定（已声明 coordinates 的域须覆盖全部身份占位符）",
                         "coordinates"));
@@ -252,7 +252,7 @@ public sealed class NodeSpecValidator
         if (!spec.Identity.HasSequencePlaceholder && spec.Identity.Placeholders.Count > 0)
         {
             violations.Add(new NodeSpecViolation(
-                "spec.identity-sequence-missing",
+                NodeSpecDiagnosticCodes.IdentitySequenceMissing,
                 NodeDiagnosticSeverity.Warning,
                 "身份模板不含序数占位：顺序将由边/外部序号表达（违 N6）",
                 spec.Identity.Template));
@@ -272,7 +272,7 @@ public sealed class NodeSpecValidator
                     if (!KeyTemplateEvaluator.TemplatesDistinguishable(inDomain[i].KeyTemplate, inDomain[j].KeyTemplate))
                     {
                         violations.Add(new NodeSpecViolation(
-                            "spec.template-indistinguishable",
+                            NodeSpecDiagnosticCodes.TemplateIndistinguishable,
                             NodeDiagnosticSeverity.Error,
                             $"同域键模板不可区分: {inDomain[i].PlacementId} / {inDomain[j].PlacementId}",
                             domain));
@@ -287,7 +287,7 @@ public sealed class NodeSpecValidator
             foreach (var group in inDomain.GroupBy(p => p.WriterId, StringComparer.Ordinal).Where(g => g.Count() > 1))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.writer-shared",
+                    NodeSpecDiagnosticCodes.WriterShared,
                     NodeDiagnosticSeverity.Warning,
                     $"同域内 writer '{group.Key}' 被 {group.Count()} 个位置共用（单写者多落点：须为同一次物化的多个落点）",
                     domain));
@@ -309,7 +309,7 @@ public sealed class NodeSpecValidator
                 if (!allowedFields.Contains(placeholder))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.placement-template-unknown-field",
+                        NodeSpecDiagnosticCodes.PlacementTemplateUnknownField,
                         NodeDiagnosticSeverity.Error,
                         $"位置 '{placement.PlacementId}' 键模板使用未声明字段: {placeholder}"
                         + "（须为身份占位符或该位置声明的 local 坐标）",
@@ -323,7 +323,7 @@ public sealed class NodeSpecValidator
                 if (spec.Identity.Placeholders.Contains(local, StringComparer.Ordinal))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.placement-local-coordinate-shadow",
+                        NodeSpecDiagnosticCodes.PlacementLocalCoordinateShadow,
                         NodeDiagnosticSeverity.Error,
                         $"位置 '{placement.PlacementId}' 的 local 坐标 '{local}' 与身份占位符重名（局部坐标不得遮蔽身份坐标）",
                         placement.PlacementId));
@@ -331,7 +331,7 @@ public sealed class NodeSpecValidator
                 else if (!keyFields.Contains(local, StringComparer.Ordinal))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.placement-local-coordinate-unused",
+                        NodeSpecDiagnosticCodes.PlacementLocalCoordinateUnused,
                         NodeDiagnosticSeverity.Warning,
                         $"位置 '{placement.PlacementId}' 声明的 local 坐标 '{local}' 未出现在键模板（死声明）",
                         placement.KeyTemplate));
@@ -348,7 +348,7 @@ public sealed class NodeSpecValidator
                 if (multi.Length > 0)
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.stream-identity-multi-row",
+                        NodeSpecDiagnosticCodes.StreamIdentityMultiRow,
                         NodeDiagnosticSeverity.Error,
                         $"位置 '{placement.PlacementId}' 声明 Form=Stream，但身份模板含逐事件坐标 {string.Join(",", multi)}"
                         + "（Stream 要求单键身份：同一位置键聚合为一条记录）",
@@ -359,7 +359,7 @@ public sealed class NodeSpecValidator
             if (!KeyTemplateEvaluator.ContainsSequencePlaceholder(placement.KeyTemplate, spec.Identity.SequenceKeys))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.placement-template-no-ordinal",
+                    NodeSpecDiagnosticCodes.PlacementTemplateNoOrdinal,
                     NodeDiagnosticSeverity.Warning,
                     $"位置 '{placement.PlacementId}' 键模板不含序数占位（L-4：序数须由 ISequenceAuthority 填充）",
                     placement.KeyTemplate));
@@ -368,7 +368,7 @@ public sealed class NodeSpecValidator
             if (!_carriers.TryGet(placement.CarrierId, out _))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.carrier-unbound",
+                    NodeSpecDiagnosticCodes.CarrierUnbound,
                     NodeDiagnosticSeverity.Warning,
                     $"位置 '{placement.PlacementId}' 的载体 '{placement.CarrierId}' 未注册：该位置记 Unbound（不阻断其它位置）",
                     placement.PlacementId));
@@ -387,7 +387,7 @@ public sealed class NodeSpecValidator
             if (chain.Nodes.Count == 0)
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.chain-empty",
+                    NodeSpecDiagnosticCodes.ChainEmpty,
                     NodeDiagnosticSeverity.Error,
                     "链为空",
                     chain.ChainId));
@@ -400,7 +400,7 @@ public sealed class NodeSpecValidator
             foreach (var duplicate in keys.GroupBy(k => k, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.chain-duplicate-key",
+                    NodeSpecDiagnosticCodes.ChainDuplicateKey,
                     NodeDiagnosticSeverity.Error,
                     $"链内节点键重复: {duplicate}",
                     chain.ChainId));
@@ -411,7 +411,7 @@ public sealed class NodeSpecValidator
                 if (node.NextNodeKey is { Length: > 0 } next && !keySet.Contains(next))
                 {
                     violations.Add(new NodeSpecViolation(
-                        "spec.chain-dangling",
+                        NodeSpecDiagnosticCodes.ChainDangling,
                         NodeDiagnosticSeverity.Error,
                         $"悬空引用：{node.NodeKey} → {next}（指向不存在的节点）",
                         chain.ChainId));
@@ -421,7 +421,7 @@ public sealed class NodeSpecValidator
             if (requireEntry && !chain.Nodes.Any(n => n.IsEntry))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.chain-entry-missing",
+                    NodeSpecDiagnosticCodes.ChainEntryMissing,
                     NodeDiagnosticSeverity.Error,
                     "链缺少入口节点",
                     chain.ChainId));
@@ -430,7 +430,7 @@ public sealed class NodeSpecValidator
             if (requireExit && !chain.Nodes.Any(n => n.IsExit))
             {
                 violations.Add(new NodeSpecViolation(
-                    "spec.chain-exit-missing",
+                    NodeSpecDiagnosticCodes.ChainExitMissing,
                     NodeDiagnosticSeverity.Error,
                     "链缺少出口节点",
                     chain.ChainId));
@@ -465,7 +465,7 @@ public sealed class NodeSpecValidator
                     var cycleStart = path.IndexOf(current);
                     var cycle = string.Join(" → ", path.Skip(cycleStart)) + " → " + current;
                     violations.Add(new NodeSpecViolation(
-                        "spec.chain-cycle",
+                        NodeSpecDiagnosticCodes.ChainCycle,
                         NodeDiagnosticSeverity.Error,
                         $"链存在环: {cycle}",
                         chain.ChainId));

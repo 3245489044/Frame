@@ -1985,13 +1985,38 @@ internal sealed class SurfaceRefreshHost
 
             // 帧周期只测一次：timing 与 health 同源取同一值（两处各自起止计时会让同一次周期永远差几毫秒）。
             var cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2);
+            // 一拍账（G4）：本拍全部证据字段在此一次取齐；发射器只做模板投影，不再各自判「本拍有没有帧」。
+            var deliverMs = result.Delivered && _lastDeliverMs is { } delivered
+                ? (double?)Math.Round(delivered, 2)
+                : null;
+            var report = FrameBeatReport.Create(
+                identity,
+                outcome,
+                result.Delivered,
+                trigger,
+                cycleMs,
+                rendered,
+                composeRan,
+                gatherLate,
+                rendered ? renderer.LastGatherMs : null,
+                rendered ? renderer.LastComposeMs : null,
+                rendered ? renderer.LastEmitMs : null,
+                deliverMs,
+                rendered ? renderer.LastCards : null,
+                gatherLate ? renderer.LastGatherOverrunMs : null,
+                string.IsNullOrEmpty(result.Fingerprint) ? UnknownTokens.Dash : result.Fingerprint!,
+                result.Failure?.Kind ?? UnknownTokens.Dash,
+                result.Failure?.Detail is { Length: > 0 } failureDetail ? failureDetail : UnknownTokens.Dash,
+                _tickCapturedCards,
+                emptySuppressed);
+
             if (timing)
             {
-                EmitCycleTimingRow(result, identity, renderer, trigger, produced, cycleMs, emptySuppressed, rendered);
+                EmitCycleTimingRow(report);
             }
 
             if (ShouldEmitHealthRow(result, gatherLate))
-                EmitCycleHealthRow(result, renderer, outcome, produced, trigger, gatherLate, cycleMs);
+                EmitCycleHealthRow(report);
         });
     }
 
@@ -2011,34 +2036,26 @@ internal sealed class SurfaceRefreshHost
     /// <para>本行所有「有没有发生」的判据都来自契约或渲染器的显式三态（null = 未执行），
     /// 不再由 0 反推「没走这段」。</para>
     /// </summary>
-    private void EmitCycleTimingRow(
-        RefreshCycleResult result,
-        FrameIdentity identity,
-        SurfaceFrameRefreshRenderer renderer,
-        string trigger,
-        bool produced,
-        double cycleMs,
-        long emptySuppressed,
-        bool rendered)
+    private void EmitCycleTimingRow(FrameBeatReport report)
     {
-        // 未走过渲染 ⇒ 渲染器上的分段量是上一拍的，必须按「本拍未执行」出占位词（不得冒充本拍测量）。
+        // 本行只做模板投影：本拍是否走渲染、某个分段有没有值，均由 report 一次取齐（G4）。
         // 指针/迟到计数的增量只在**真正落盘**时推进基线（被折叠的拍不推进，否则增量会丢）。
         FrontEndDrivenLog.Log("frame.pipeline.timing", new
         {
             window = _windowId,
-            frame = Measurement(identity.Frame),
-            produced,
-            trigger,
-            gatherMs = Milliseconds(rendered ? renderer.LastGatherMs : null),
-            composeMs = Milliseconds(rendered ? renderer.LastComposeMs : null),
-            emitMs = Milliseconds(rendered ? renderer.LastEmitMs : null),
-            deliverMs = DeliveredMilliseconds(result),
-            cycleMs = cycleMs,
-            cards = Measurement(rendered ? renderer.LastCards : null),
+            frame = Measurement(report.Identity.Frame),
+            produced = report.Produced,
+            trigger = report.Trigger,
+            gatherMs = report.Milliseconds(report.GatherMs),
+            composeMs = report.Milliseconds(report.ComposeMs),
+            emitMs = report.Milliseconds(report.EmitMs),
+            deliverMs = report.Milliseconds(report.DeliverMs),
+            cycleMs = report.CycleMs,
+            cards = report.CardCount(),
             pointerPublishesDelta = TakeDelta(PointerPublishCount, ref _lastEmittedPointerPublishes),
-            lateDeliveredDelta = TakeDelta(renderer.LateDelivered, ref _lastEmittedLateDelivered),
-            lateDroppedDelta = TakeDelta(renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
-            emptySuppressed,
+            lateDeliveredDelta = TakeDelta(_renderer.LateDelivered, ref _lastEmittedLateDelivered),
+            lateDroppedDelta = TakeDelta(_renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
+            emptySuppressed = report.EmptySuppressed,
         });
     }
 
@@ -2048,46 +2065,36 @@ internal sealed class SurfaceRefreshHost
     /// <para>此前的上屏计数只在「采集成功」路径里拼载荷，而该模板并未声明这些占位符 ⇒ 字段被静默丢弃，
     /// 失败拍永远看不到它们。现在改由本行承载（每拍都发，不再依赖采集是否成功）。</para>
     /// </summary>
-    private void EmitCycleHealthRow(
-        RefreshCycleResult result,
-        SurfaceFrameRefreshRenderer renderer,
-        string outcome,
-        bool produced,
-        string trigger,
-        bool gatherLate,
-        double durationMs)
+    private void EmitCycleHealthRow(FrameBeatReport report)
     {
-        var fingerprint = string.IsNullOrEmpty(result.Fingerprint) ? UnknownTokens.Dash : result.Fingerprint;
-        var failure = result.Failure?.Kind ?? UnknownTokens.Dash;
-        // 失败细节（类型 + 消息摘要）：只报 Kind 时无法定位到卡/槽/阶段（E6：render-threw 无归因）。
-        var failureDetail = result.Failure?.Detail is { Length: > 0 } detail ? detail : UnknownTokens.Dash;
-        var gatherOverrunMs = gatherLate && renderer.LastGatherOverrunMs is { } overrun
-            ? (object)Math.Round(overrun, 2)
-            : UnknownTokens.Dash;
         // 呈现账按**本窗口**读：进程累计按窗口发布会把其它窗口的量算进来（单窗口读数不可复算）。
+        // 与帧账分层：present* 是窗口事实（无帧也成立），其余计数是帧账事实（无帧 ⇒ 占位词）。
         var present = SurfacePresentHost.FactsOf(_form);
 
         _evidence.Emit(_healthEvidence, _ => new
         {
             window = _windowId,
-            outcome,
-            produced,
-            delivered = result.Delivered,
-            trigger,
-            durationMs,
-            fingerprint,
-            failure,
-            failureDetail,
-            gatherLate,
-            gatherOverrunMs,
-            lateGatherBeats = LateGatherBeats,
-            lateGatherDelivered = LateGatherDelivered,
-            composedDeliveries = Interlocked.Read(ref _composedDeliveries),
+            outcome = report.Outcome,
+            produced = report.Produced,
+            delivered = report.Delivered,
+            trigger = report.Trigger,
+            durationMs = report.CycleMs,
+            fingerprint = report.Fingerprint,
+            failure = report.Failure,
+            failureDetail = report.FailureDetail,
+            gatherLate = report.GatherLate,
+            gatherOverrunMs = report.GatherLate && report.GatherOverrunMs is { } overrun
+                ? (object)Math.Round(overrun, 2)
+                : UnknownTokens.Dash,
+            // 帧账计数：无帧 ⇒ 占位词（G4 不变量，不再出现「帧不存在却有累计计数」）。
+            lateGatherBeats = report.FrameScoped(LateGatherBeats),
+            lateGatherDelivered = report.FrameScoped(LateGatherDelivered),
+            composedDeliveries = report.FrameScoped(Interlocked.Read(ref _composedDeliveries)),
             presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
             composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
             emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
             // 采集侧卡数：唯一来源 = 本拍采集通道写入的 _tickCapturedCards（无采集 ⇒ 占位词，不冒充 0 张卡）。
-            capturedCards = Measurement(_tickCapturedCards),
+            capturedCards = report.CapturedCardCount(),
         });
     }
 
@@ -2098,15 +2105,6 @@ internal sealed class SurfaceRefreshHost
 
     private static object Milliseconds(double? value)
         => value is { } known ? (object)Math.Round(known, 2) : UnknownTokens.Dash;
-
-    /// <summary>
-    /// 本拍交付耗时：**契约判据优先**——未交付（<see cref="RefreshCycleResult.Delivered"/> = false）一律占位，
-    /// 不管测量字段是否残留；已交付才投影实测毫秒。
-    /// </summary>
-    private object DeliveredMilliseconds(RefreshCycleResult result)
-        => result.Delivered && _lastDeliverMs is { } delivered
-            ? (object)Math.Round(delivered, 2)
-            : UnknownTokens.Dash;
 
     /// <summary>契约结论 → 受控码（每个 Outcome 各有独立码，不再把多个压成同一个标签）。</summary>
     private static string OutcomeCode(RefreshOutcome outcome) => outcome switch
@@ -2219,7 +2217,9 @@ internal sealed class SurfaceRefreshHost
             window = _windowId,
             frame = Measurement(identity.Frame),
             captureWaitMs = Math.Round(queueMs, 2),
-            captureMarshals = CaptureMarshalCount,
+            // 帧账不变量（G4/B-1）：本拍无帧 ⇒ 封送累计数不得冒充本拍事实
+            //（历史缺陷：frame=absent 与 captureMarshals=8 并存）。
+            captureMarshals = identity.Frame is null ? UnknownTokens.Dash : (object)CaptureMarshalCount,
             captureExecMs = Math.Round(execMs, 2),
         });
     }

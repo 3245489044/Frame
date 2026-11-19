@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace PluginHostContract;
 
@@ -62,4 +63,45 @@ public static class PluginFunctionRouter
 
     public static PluginFunctionTable? GetTable(string pluginId)
         => Tables.TryGetValue(pluginId, out var table) ? table : null;
+
+    private static string? _bareCollision;
+
+    /// <summary>最近一次 bare 名歧义（<c>函数|插件A|插件B</c>；null = 无）。诊断口径，不参与解析。</summary>
+    public static string? LastBareCollision => Volatile.Read(ref _bareCollision);
+
+    /// <summary>
+    /// bare 名 → 唯一插件委托（A-4 派发的唯一解析口）。
+    /// <para>同名函数被两个插件导出 ⇒ 记为歧义并**拒绝解析**（不静默择一：那会让同名函数随插件激活顺序改变行为）。</para>
+    /// <para>只读本表快照，不触碰全局注册表；宿主侧的全局兜底由调用方（函数执行器）负责。</para>
+    /// </summary>
+    public static bool TryResolveBare(string functionName, out Delegate? handler, out string? pluginId)
+    {
+        handler = null;
+        pluginId = null;
+        if (string.IsNullOrWhiteSpace(functionName))
+            return false;
+
+        foreach (var pair in Tables)
+        {
+            if (!pair.Value.TryGet(functionName, out var candidate) || candidate is null)
+                continue;
+
+            if (handler is not null)
+            {
+                Volatile.Write(ref _bareCollision, $"{functionName}|{pluginId}|{pair.Key}");
+                handler = null;
+                pluginId = null;
+                return false;
+            }
+
+            handler = candidate;
+            pluginId = pair.Key;
+        }
+
+        return handler is not null;
+    }
+
+    /// <summary>窄签名（供执行器注入，避免执行框架直接依赖本契约类型）：未命中/歧义 ⇒ null。</summary>
+    public static Delegate? TryResolveBareHandler(string functionName)
+        => TryResolveBare(functionName, out var handler, out _) ? handler : null;
 }

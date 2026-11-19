@@ -11,6 +11,7 @@ using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Diagnostics;
 using Share.SurfacePaint.Engine;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
@@ -189,22 +190,32 @@ public static class SkinAppearanceInstaller
             .Select(issue => issue.Detail));
         if (declarationFaults.Count > 0)
         {
-            throw new InvalidOperationException(
-                "surface.declaration-fault: "
-                + string.Join("; ", declarationFaults.Select(issue => issue.Code + ":" + issue.Detail)));
+            // G8：失败信封单实现（调用点不再手拼「前缀: 码:详情; …」）。
+            throw new InvalidOperationException(FailureEnvelope.FormatIssues(
+                "surface.declaration-fault",
+                declarationFaults.Select(issue => (issue.Code, (string?)issue.Detail))));
         }
 
 
+        // C-2/E-5：同一契约的两个投影（Violations / Unmet）不得给出相反结论（AX.StateSnapshot）。
+        // 判据：violations 非空 ⇒ unmet 不得是 None。Unmet 是分类标签，未覆盖的类别不得把
+        // 「有违例」压成「无未达」；此处取首个违例的分类码作为可见值（受控词来自 issue.Code）。
+        var violations = contract.Violations;
+        var unmetText = violations.Count > 0
+            && string.Equals(contract.Unmet.ToString(), "None", StringComparison.OrdinalIgnoreCase)
+                ? violations[0].Code
+                : contract.Unmet.ToString();
+
         // A 类已 fail-fast；剩余只可能是 B 类（能力归属）：D2 前保持可见化，D2 后由矩阵单值承担。
-        if (contract.Violations.Count > 0)
+        if (violations.Count > 0)
         {
             SurfaceCompatLog.Log("SkinAppearance_ContractViolation", new
             {
                 profile,
                 carrier = carrierId,
                 requires = contract.Requires.ToString(),
-                violations = contract.Violations
-                    .Select(issue => issue.Code + ":" + issue.Detail)
+                violations = violations
+                    .Select(issue => FailureEnvelope.CodeDetail(issue.Code, issue.Detail))
                     .ToArray(),
             });
         }
@@ -231,7 +242,7 @@ public static class SkinAppearanceInstaller
         var fidelity = glassSlots.Length == 0
             ? "opaque"
             : (carrierUnmet > 0
-               || !string.Equals(contract.Unmet.ToString(), "None", StringComparison.OrdinalIgnoreCase))
+               || !string.Equals(unmetText, "None", StringComparison.OrdinalIgnoreCase))
                 ? "emulated"
                 : "exact";
         SurfaceCompatLog.Log("SkinAppearance_ContractVerdict", new
@@ -243,14 +254,14 @@ public static class SkinAppearanceInstaller
             admitsGlass = contract.AdmitsGlassBackdrop,
             requires = contract.Requires.ToString(),
             effectiveRequires = contract.EffectiveRequires.ToString(),
-            unmet = contract.Unmet.ToString(),
+            unmet = unmetText,
             fidelity,
             slots = contract.SlotVerdicts.Count,
             glassSlots = glassSlots.Length,
             glassSlotNames = string.Join(",", glassSlots),
             carrierUnmet,
             degradations = contract.Degradations
-                .Select(issue => issue.Code + ":" + issue.Detail)
+                .Select(issue => FailureEnvelope.CodeDetail(issue.Code, issue.Detail))
                 .ToArray(),
             // 登记表读取面（R-04）：All 的唯一读者是诊断（装配期落一条载体清单），不参与像素裁决。
             carriers = Share.Conversation.Rendering.Surface.SurfaceCarrierRegistry.All.Count,

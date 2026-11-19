@@ -79,6 +79,11 @@ public sealed partial class PluginHost
 
             PluginFunctionRouter.Register(manifest.Id, context.Functions);
 
+            // A-4 接线（唯一装配点）：bare 名解析顺序 = 插件表 → 全局注册表。
+            // 执行框架只持窄签名（name → Delegate?），不依赖插件契约；同名歧义由路由器拒绝（返回 null，落全局）。
+            ExecutionFramework.Engine.FunctionExecutor.PluginFunctionFallback ??=
+                PluginFunctionRouter.TryResolveBareHandler;
+
             var status = new PluginStatus(
                 manifest.Id,
                 manifest.Version,

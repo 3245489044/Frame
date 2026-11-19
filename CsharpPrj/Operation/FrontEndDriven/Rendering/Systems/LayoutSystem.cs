@@ -303,11 +303,18 @@ public class LayoutSystem
             });
         }
 
+        // 单一裁决（G5）：趟数 / 剩余 / 是否耗尽在一处判定；统计出口与日志出口只投影它，不各自再判。
+        var verdict = LayoutVerdict.Of(
+            outcome.Passes,
+            outcome.RemainingPending,
+            outcome.Converged,
+            LayoutConvergencePolicy.MaxLayoutPasses);
+
         LastWorkStats = new LayoutWorkStats(
             candidateCount,
-            outcome.Passes,
-            outcome.Converged,
-            outcome.RemainingPending,
+            verdict.Passes,
+            verdict.Converged,
+            verdict.Remaining,
             outcome.ReconcileScans,
             outcome.ComputeAttempts,
             report.Total);
@@ -332,18 +339,18 @@ public class LayoutSystem
             _allocationNotAdoptedSample.Clear();
         }
 
-        if (!outcome.Converged)
+        if (verdict.PassesExhausted)
         {
             FrontEndDrivenLog.Log("LayoutConvergenceCycle_violated", new
             {
                 scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
-                passes = outcome.Passes,
+                passes = verdict.Passes,
                 maxPasses = LayoutConvergencePolicy.MaxLayoutPasses,
-                remaining = outcome.RemainingPending,
+                remaining = verdict.Remaining,
                 dirty = candidateCount,
             });
         }
-        else if (outcome.RemainingPending > 0)
+        else if (verdict.Unsettled)
         {
             // 反复 Retry 而本趟零产出：保持 Pending 是如实表达（不写 0 尺寸假几何），但代价必须可观测，
             // 否则「父区长期不可解析」会变成无界静默堆积。契约拒绝已有 basis_blocked 单独记账，此处只报其余。
@@ -364,8 +371,8 @@ public class LayoutSystem
                 FrontEndDrivenLog.Log("Layout_Pending_Unsettled", new
                 {
                     scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
-                    remaining = outcome.RemainingPending,
-                    passes = outcome.Passes,
+                    remaining = verdict.Remaining,
+                    passes = verdict.Passes,
                     entities = string.Join(",", names),
                 });
             }
@@ -887,15 +894,25 @@ public class LayoutSystem
         });
     }
 
-    /// <summary>带级溢出唯一上报点：一条日志汇总该带亏空，成员明细作为字段内附（不再逐成员各打一条同源日志）。</summary>
+    /// <summary>
+    /// 带级溢出唯一上报点：一条日志汇总该带亏空，成员明细作为字段内附（不再逐成员各打一条同源日志）。
+    /// <para>溢出量必须能由成员复算（G5）：<c>Σallocated - parentWidth</c> 是唯一口径，
+    /// 不再输出策略侧独立算出的第二个数值（历史缺陷：<c>overflowPx=413</c> 与成员 allocated 之和不闭合）。</para>
+    /// </summary>
     private void LogBandOverflow(Entity parent, ProportionalLayoutPolicy.BandResult band)
     {
         var members = new List<string>(band.Members.Count);
+        var allocatedSum = 0;
         foreach (var member in band.Members)
         {
+            allocatedSum += member.Width;
             members.Add(
                 $"{ControlNameOf(member.Entity)}(nominal={member.NominalWidth},min={member.MinWidthPx},allocated={member.Width},effective={member.Effective})");
         }
+
+        var overflowPx = allocatedSum - band.ParentWidth;
+        if (overflowPx < 0)
+            overflowPx = 0;
 
         FrontEndDrivenLog.Log("Layout_Band_Overflow", new
         {
@@ -903,7 +920,7 @@ public class LayoutSystem
             bandTop = band.Top,
             bandHeight = band.Height,
             parentWidth = band.ParentWidth,
-            overflowPx = band.OverflowPx,
+            overflowPx,
             memberCount = band.Members.Count,
             members = string.Join(" | ", members)
         });

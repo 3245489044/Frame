@@ -13,6 +13,9 @@
   <ItemGroup>
     <ProjectReference Include="$(Proj_Registry)" />
     <ProjectReference Include="$(Proj_PathManager)" />
+    <!-- A-4 接线：插件宿主是扩展机制的唯一装配点，需在执行器上注入 bare 名回退（插件表 → 全局）。
+         同子树（CsharpPrj）内允许相对路径（ProjectReferenceFormGate）。 -->
+    <ProjectReference Include="..\..\Frameworks\ExecutionFramework\ExecutionFramework.csproj" />
   </ItemGroup>
 
 </Project>

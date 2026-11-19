@@ -11,6 +11,13 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
     /// <summary>诊断探针钩子（宿主注入日志器）；用于定位函数委托是否真正启动/完成。缺省 no-op。</summary>
     public static Action<string, object?>? Trace { get; set; }
 
+    /// <summary>
+    /// 插件函数回退（A-4 接线）：由插件宿主在装配期注入，签名收窄为 <c>name → Delegate?</c>，
+    /// 使执行框架**不依赖**插件契约类型。缺省 null = 未启用（行为与历史一致）。
+    /// <para>解析顺序按契约：<b>插件表 → 全局注册表</b>（bare 名）；歧义由注入方拒绝（返回 null）。</para>
+    /// </summary>
+    public static Func<string, Delegate?>? PluginFunctionFallback { get; set; }
+
     private readonly ITrConfigRegistry _registry;
     private readonly IParameterProcessor _parameterProcessor;
     private readonly ITypeConverter _typeConverter;
@@ -31,6 +38,11 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
 
     public async Task<ExecutionResult> ExecuteAsync(string functionName, object?[]? parameters, IExecutionContext? context = null)
     {
+        // A-4：bare 名先解插件表（扩展域自产、可原子换代），未命中再落全局注册表（宿主域）。
+        var pluginHandler = PluginFunctionFallback?.Invoke(functionName);
+        if (pluginHandler is not null)
+            return await ExecuteAsync(pluginHandler, parameters, context);
+
         if (!_registry.TryGetConfig(functionName, out var config))
             return ExecutionResult.Failure($"Function '{functionName}' not found in registry");
 
@@ -41,6 +53,11 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
 
     public async Task<ExecutionResult> ExecuteAsync(string functionName, Dictionary<string, object> namedParameters, IExecutionContext? context = null)
     {
+        // A-4：与位置参数重载同一解析顺序（插件表 → 全局注册表），不得两条路径口径不同。
+        var pluginHandler = PluginFunctionFallback?.Invoke(functionName);
+        if (pluginHandler is not null)
+            return await ExecuteAsync(pluginHandler, namedParameters, context);
+
         if (!_registry.TryGetConfig(functionName, out var config))
             return ExecutionResult.Failure($"Function '{functionName}' not found in registry");
 

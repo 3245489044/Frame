@@ -364,6 +364,9 @@ public static partial class SkinDecorator
         /// <summary>装配期定稿的材质槽（写出口决策的键；未登记 ⇒ 空串）。</summary>
         internal string Slot { get; set; } = string.Empty;
 
+        /// <summary>自绘外壳族（Button/CheckBox）：像素经 <c>BackgroundImage</c> 切片，悬停/按下由叶子自己落墨。</summary>
+        internal bool CustomShell { get; set; }
+
         internal PaintEventHandler? Handler { get; set; }
 
         /// <summary>

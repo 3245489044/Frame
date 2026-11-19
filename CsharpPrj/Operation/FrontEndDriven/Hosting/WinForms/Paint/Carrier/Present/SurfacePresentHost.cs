@@ -14,6 +14,7 @@ using System.Windows.Forms;
 using Common.Diagnostics;
 using Common.PlaceholderFramework.Core;
 using ContractFramework.Runtime;
+using FrontEndDriven.WinForms.Paint.Ports;
 using MathematicalAlgorithms.Surface;
 using Modules.Threading;
 using Modules.Threading.Orchestration;
@@ -582,12 +583,6 @@ internal static class SurfacePresentHost
     private static long _staleSliceRejects;
     private static long _geometryMismatches;
 
-    /// <summary>悬停墨（相对提升一档；A 很低，只做"被指到"的提示，不改文字对比度）。</summary>
-    private static readonly Color HoverStateTint = Color.FromArgb(26, 255, 255, 255);
-
-    /// <summary>按下墨（比悬停更沉；仍按卡面 alpha 遮罩，圆角/阴影不越界）。</summary>
-    private static readonly Color PressStateTint = Color.FromArgb(36, 0, 0, 0);
-
     /// <summary>切片代次守卫拒绝次数（落后一代 / 尺寸不符；B2 的可复算载体）。</summary>
     internal static long StaleSliceRejectCount => Interlocked.Read(ref _staleSliceRejects);
 
@@ -707,11 +702,23 @@ internal static class SurfacePresentHost
         // 有内容可用 = 引擎已给出可上屏的帧：就绪预算从此刻起算（引擎预热期不计入呈现层超时）。
         SurfaceRefreshHost.MarkFrameReady(form);
 
+        // 交互相位在**呈现时刻**取实时指针（不是合成时刻的快照样本）：悬停/按下是呈现级状态，
+        // 等新帧才更新会把「指到按钮」拖到下一帧甚至丢整拍。
+        var livePointer = WinFormsPointerSource.Instance.Read();
+        var pointer = livePointer.Inside ? livePointer : snapshot.Pointer;
+        var hoverKeyNow = SurfacePointerHitState.HoverKeyOf(SurfacePointerHitState.AreasOf(snapshot), pointer);
+        // 叶子（customShell）自己落状态墨（SurfaceLeafFace）：整窗合成不再对它叠墨，避免同一状态两层色。
+        if (hoverKeyNow is not null && SkinDecorator.LeafOwnsStateInk(form, hoverKeyNow)) hoverKeyNow = null;
+        var pressKeyNow = pointer.Down ? hoverKeyNow : null;
+
         // 同代同尺寸复用：交付与 Paint 会各调一次，不得因此合成两遍。
         // 复用不是「空交付」（图已在），也不是「本拍合成」：它是账本里独立的一格（未合成·复用）。
+        // 复用判据必须含交互相位：同代但 hover/press 变了仍然有新像素，早退会把反馈吞掉。
         if (hook.Composite is { } cached
             && hook.CompositeGeneration == snapshot.Generation
-            && cached.Width == client.Width && cached.Height == client.Height)
+            && cached.Width == client.Width && cached.Height == client.Height
+            && string.Equals(hook.PublishedHoverKey, hoverKeyNow, StringComparison.Ordinal)
+            && string.Equals(hook.PublishedPressKey, pressKeyNow, StringComparison.Ordinal))
         {
             hook.Record(PresentOutcome.Reused);
             // 同代复用仍是「present 段有一张可上屏的合成图」：计交付，但不计新合成。
@@ -756,12 +763,10 @@ internal static class SurfacePresentHost
 
         // 脏区判据必须先于合成：它既决定本拍画多少，也决定屏幕上失效多少。
         var newCards = BuildPublishedCards(order.Cards);
-        var hoverKeyNow = SurfacePointerHitState.HoverKeyOf(SurfacePointerHitState.AreasOf(snapshot), snapshot.Pointer);
-        var pressKeyNow = snapshot.Pointer.Down ? hoverKeyNow : null;
         var dirty = ComputeDirty(hook, snapshot, newCards, hoverKeyNow, pressKeyNow);
         var ink = hoverKeyNow is null && pressKeyNow is null
             ? SurfaceStateInk.None
-            : new SurfaceStateInk(hoverKeyNow, pressKeyNow, HoverStateTint, PressStateTint);
+            : new SurfaceStateInk(hoverKeyNow, pressKeyNow, VisualStateInk.HoverOverlay, VisualStateInk.PressOverlay);
         var partial = !dirty.Full && !dirty.Rect.IsEmpty;
 
         // 空脏区 = 本拍没有任何像素变化：保留目标上的上一帧，不重复落笔。

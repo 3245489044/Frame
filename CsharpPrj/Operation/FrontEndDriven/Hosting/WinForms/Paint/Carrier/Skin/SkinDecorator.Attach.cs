@@ -246,6 +246,9 @@ public static partial class SkinDecorator
 
         // C1：自绘外壳族先去平台 3D 边（只影响外观，不接管内容绘制）。
         if (customShell) PrepareCustomShell(control);
+        state.CustomShell = customShell;
+        // 自绘外壳的悬停/按下反馈由叶子自己落墨（不等整窗合成帧）；事件只订阅一次。
+        if (customShell) EnsureLeafStateChannel(control);
         state.Session.Attach(material, state.EdgeMode, state.RenderOwner);
 
         // 绘制回调常驻：进入 composed 只置 PaintFree，回调改走「从整窗合成图拷本控件区域」。
@@ -396,6 +399,7 @@ public static partial class SkinDecorator
             SkinDoubleBuffer.TryRestorePainting(control, out _);
         }
         ReleaseShadowOverflow(control, state);
+        ReleaseLeafStateChannel(control);
         state.Session?.Dispose();
         state.Session = null;
         SurfaceAmbient.Release(control);

@@ -39,15 +39,6 @@ public sealed record SurfaceFrameJob(
 
     /// <inheritdoc />
     public int Dpi => Request.Dpi;
-
-    /// <summary>
-    /// 额度桶 = 「域（窗口）| 角色（材质槽）」，**不含几何**。
-    /// <para>为什么：尺寸进桶会让 resize 生成新桶并重置额度（旧桶还不回收），而几何本身是设备侧
-    /// 离屏槽/回读 FIFO 的容量事实，不该同时充当限流身份。收敛后桶数上限 = 窗口数 × 材质槽数。</para>
-    /// </summary>
-    public string PacingKey
-        => (string.IsNullOrEmpty(Domain) ? "-" : Domain) + "|" +
-           (string.IsNullOrEmpty(Role) ? "-" : Role);
 }
 
 /// <summary>

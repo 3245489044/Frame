@@ -405,43 +405,7 @@ public static class SurfaceWindowComposition
     }
 
     /// <summary>按直序 ARGB 逐像素混入墨色（A 不变；B,G,R,A 为 32bpp 内存序）。</summary>
-    private static void ApplyTint(Bitmap bitmap, Color tint)
-    {
-        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-        try
-        {
-            var bytes = Math.Abs(data.Stride) * data.Height;
-            var buffer = new byte[bytes];
-            Marshal.Copy(data.Scan0, buffer, 0, bytes);
-
-            var inkAlpha = tint.A;
-            var remain = 255 - inkAlpha;
-            var tr = tint.R;
-            var tg = tint.G;
-            var tb = tint.B;
-
-            for (var y = 0; y < data.Height; y++)
-            {
-                var row = y * data.Stride;
-                for (var x = 0; x < data.Width; x++)
-                {
-                    var offset = row + x * 4;
-                    if (buffer[offset + 3] == 0) continue; // 卡面外（透明）不落墨
-
-                    buffer[offset] = (byte)((buffer[offset] * remain + tb * inkAlpha) / 255);
-                    buffer[offset + 1] = (byte)((buffer[offset + 1] * remain + tg * inkAlpha) / 255);
-                    buffer[offset + 2] = (byte)((buffer[offset + 2] * remain + tr * inkAlpha) / 255);
-                }
-            }
-
-            Marshal.Copy(buffer, 0, data.Scan0, bytes);
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
-    }
+    private static void ApplyTint(Bitmap bitmap, Color tint) => SurfaceStateInkPainter.Apply(bitmap, tint);
 
     /// <summary>
     /// 铺页底色（**页底的唯一实现**：合成目标与实时窗体上屏共用同一条落笔）。

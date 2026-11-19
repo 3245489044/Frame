@@ -29,18 +29,6 @@ public interface IFrameBeatJob<out TRequest>
     /// <summary>限流角色（材质槽等；空 = 不区分）。</summary>
     string Role { get; }
 
-    /// <summary>
-    /// 额度桶身份（**与几何解耦**）：决定「这一拍和谁共享提交额度」。
-    /// <para>为什么几何不得进桶：把 <c>WxH@Dpi</c> 写进桶键，窗口一 resize 就换一个新桶 ⇒ 额度被重置
-    /// （等于没有额度），旧桶永不回收（账本无界增长）。几何是**被限流对象的属性**，不是限流桶的身份。</para>
-    /// <para>缺省实现 = 旧的「域 + 几何」键（保持既有宿主行为不变）；宿主应覆盖为「域 + 角色」这类
-    /// 与尺寸无关的稳定身份。</para>
-    /// </summary>
-    string PacingKey
-        => string.IsNullOrEmpty(Domain)
-            ? PixelWidth + "x" + PixelHeight + "@" + Dpi
-            : Domain + "|" + PixelWidth + "x" + PixelHeight + "@" + Dpi;
-
     /// <summary>渲染目标宽（像素）。</summary>
     int PixelWidth { get; }
 

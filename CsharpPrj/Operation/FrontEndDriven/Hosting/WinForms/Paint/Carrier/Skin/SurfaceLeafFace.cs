@@ -67,6 +67,11 @@ internal static class SurfaceLeafFace
         var form = control.FindForm();
         if (form is null) return false;
 
+        // 本地状态（hover/press）是叶子自己的像素输入：同一代切片换态也必须重建，
+        // 因此状态 id 是缓存键的一部分（与整窗合成是否换代无关）。
+        var state = WinFormsStateChannel.CellOf(control).Current;
+        var stateId = StateIdOf(state);
+
         var lookup = SurfaceRefreshHost.LookupSnapshot(form);
         if (lookup.Snapshot is not { } snapshot)
         {
@@ -147,7 +152,8 @@ internal static class SurfaceLeafFace
             && cache.Generation == snapshot.Generation
             && cache.Source == source
             && cache.Width == width
-            && cache.Height == height)
+            && cache.Height == height
+            && string.Equals(cache.StateId, stateId, StringComparison.Ordinal))
         {
             return true;
         }
@@ -164,6 +170,8 @@ internal static class SurfaceLeafFace
                 new Rectangle(clipped.X - source.X, clipped.Y - source.Y, clipped.Width, clipped.Height),
                 clipped,
                 GraphicsUnit.Pixel);
+            // 状态墨在**同一张切片**上落笔：圆角/阴影由 alpha 遮罩自然保留。
+            ApplyStateInk(image, state);
         }
         catch
         {
@@ -178,6 +186,7 @@ internal static class SurfaceLeafFace
         cache.Source = source;
         cache.Width = width;
         cache.Height = height;
+        cache.StateId = stateId;
 
         control.BackgroundImage = image;
         previous?.Dispose();
@@ -198,6 +207,7 @@ internal static class SurfaceLeafFace
         cache.Source = Rectangle.Empty;
         cache.Width = 0;
         cache.Height = 0;
+        cache.StateId = string.Empty;
         Caches.Remove(control);
     }
 
@@ -217,9 +227,12 @@ internal static class SurfaceLeafFace
             cache.Source = Rectangle.Empty;
             cache.Width = 0;
             cache.Height = 0;
+            cache.StateId = string.Empty;
         }
 
         ApplyBackColor(control);
+        // 切片缺席时仍有反馈：页色底 + 状态墨的最小底图（hover/press 不再依赖帧管线）。
+        ApplyStateFallback(control);
     }
 
     /// <summary>
@@ -273,6 +286,81 @@ internal static class SurfaceLeafFace
     /// <summary>「写出口决策缺失」每控件只落一条（恢复后重新武装由状态重挂自然覆盖）。</summary>
     private static readonly PerControlOnce<Control> OutletUnknownLogged = new();
 
+    /// <summary>状态 id（Idle ⇒ 空串）：作为切片缓存的第四维，换态即重建。</summary>
+    private static string StateIdOf(ResolvedVisualState state)
+        => state.HasState ? state.PrimaryId ?? state.Effective.ToString() : string.Empty;
+
+    /// <summary>状态 → 叠加墨色（叶子与整窗共用 <see cref="VisualStateInk"/> 的同一组色值）。</summary>
+    private static Color TintOf(ResolvedVisualState state)
+        => state.Effective switch
+        {
+            VisualState.Pressed => VisualStateInk.PressOverlay,
+            VisualState.Hover or VisualState.Focus or VisualState.Selected => VisualStateInk.HoverOverlay,
+            _ => Color.Empty,
+        };
+
+    /// <summary>把状态墨叠进切片（按 alpha 遮罩；A=0 的卡面外不落墨）。</summary>
+    private static void ApplyStateInk(Bitmap image, ResolvedVisualState state)
+    {
+        var tint = TintOf(state);
+        if (tint.A == 0) return;
+        SurfaceStateInkPainter.Apply(image, tint);
+    }
+
+    /// <summary>
+    /// 切片不可用时的状态反馈：以当前页色为底生成一张不透明底图再叠墨。
+    /// <para>这是「帧管线停摆时按钮仍能回应指针」的唯一兜底；Idle 时不做任何事（保留属性面/页色）。</para>
+    /// </summary>
+    private static void ApplyStateFallback(Control control)
+    {
+        var state = WinFormsStateChannel.CellOf(control).Current;
+        var tint = TintOf(state);
+        if (tint.A == 0) return;
+
+        var width = Math.Max(1, control.ClientSize.Width);
+        var height = Math.Max(1, control.ClientSize.Height);
+        var stateId = StateIdOf(state);
+        if (Caches.TryGetValue(control, out var existing)
+            && existing.Image is not null
+            && existing.Generation == -1
+            && existing.Width == width
+            && existing.Height == height
+            && string.Equals(existing.StateId, stateId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Bitmap? image = null;
+        try
+        {
+            image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+            using (var graphics = Graphics.FromImage(image))
+            {
+                var page = control.BackColor;
+                graphics.Clear(Color.FromArgb(255, page.R, page.G, page.B));
+            }
+
+            SurfaceStateInkPainter.Apply(image, tint);
+        }
+        catch
+        {
+            image?.Dispose();
+            return;
+        }
+
+        var cache = Caches.GetValue(control, static _ => new LeafCache());
+        var previous = cache.Image;
+        cache.Image = image;
+        cache.Generation = -1;
+        cache.Source = Rectangle.Empty;
+        cache.Width = width;
+        cache.Height = height;
+        cache.StateId = stateId;
+
+        control.BackgroundImage = image;
+        previous?.Dispose();
+    }
+
     private sealed class LeafCache
     {
         internal Bitmap? Image;
@@ -283,5 +371,8 @@ internal static class SurfaceLeafFace
 
         internal int Width;
         internal int Height;
+
+        /// <summary>切片生成时的本地状态 id（hover/press）；同代换态也必须重建。</summary>
+        internal string StateId = string.Empty;
     }
 }

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Drawing;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -22,6 +23,15 @@ public static class VisualStateInk
 
     /// <summary>禁用不透明度（= CSS <c>opacity: .55</c>）。</summary>
     public const float DisabledOpacity = 0.55f;
+
+    /// <summary>
+    /// 悬停叠加墨（白 A=26/255）：**整窗状态墨与叶子切片墨的唯一色值**。
+    /// <para>两处各写一个数就是「同一状态两种表现」；宿主与叶子都从这里取。</para>
+    /// </summary>
+    public static readonly Color HoverOverlay = Color.FromArgb(26, 255, 255, 255);
+
+    /// <summary>按下叠加墨（黑 A=36/255）：与 <see cref="HoverOverlay"/> 同一出处。</summary>
+    public static readonly Color PressOverlay = Color.FromArgb(36, 0, 0, 0);
 
     /// <summary>墨色 ARGB（取前景色相 + 给定不透明度）。</summary>
     /// <param name="foregroundArgb">前景色（只用其 RGB）。</param>

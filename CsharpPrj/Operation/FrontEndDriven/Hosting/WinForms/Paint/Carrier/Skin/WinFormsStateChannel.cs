@@ -31,6 +31,10 @@ public static class WinFormsStateChannel
     /// <param name="control">目标控件。</param>
     public static VisualStateCell CellOf(Control control) => Contexts.GetOrCreateValue(control).Cell;
 
+    /// <summary>清除控件状态单元（卸除时调用；下次挂载从 Idle 重新开始）。</summary>
+    /// <param name="control">目标控件。</param>
+    internal static void Reset(Control control) => Contexts.Remove(control);
+
     /// <summary>
     /// 绑定状态通道（材质刷新时调用，幂等）：把悬停/按下两档墨色写进平台属性通道。
     /// <para>颜色来自 <see cref="VisualStateInk"/>（与 CSS <c>--state-*</c> 同比例），控件底色仍是材质面。</para>

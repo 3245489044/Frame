@@ -32,11 +32,14 @@ public enum FrameDeliveryEscalation
 }
 
 /// <summary>
-/// 交付准入声明：在途宽限、冷却时长、节奏软/硬限、每拍每桶额度与留账容量。
+/// 交付准入声明：在途宽限、冷却时长、节奏软/硬限、每拍每尺寸槽额度与留账容量。
 /// <para>数值一律由宿主显式给出（本工程不内置业务数字）；<see cref="SlotItemsPerBeat"/> 是
-/// 「每拍每个**额度桶**允许提交几张」的唯一声明点（桶身份由
-/// <c>IFrameBeatJob.PacingKey</c> 给出，**不含几何**——几何不得重置额度），
-/// 设备侧回读 FIFO 容量应改由后端端口只读上报。</para>
+/// 「每拍每个**尺寸槽**（<c>WxH@Dpi</c>）允许提交几张」的唯一声明点。
+/// 额度必须按尺寸槽：设备侧的离屏目标与回读 FIFO 都是**每尺寸槽**的资源
+///（<c>SurfaceFrameDeviceHost.SlotReadbackCapacity</c> 即该槽深度），预热也要求同一槽在
+/// 预热上限内拿到下一拍。按角色合并会让一个窗口的所有尺寸槽共享同一份额度，
+/// 大部分槽等不到第二拍 ⇒ 预热永不结束（warm-stall）。节奏/冷却/在途另行按
+/// 「域|角色|内容」记账，两者不得混用。</para>
 /// </summary>
 public readonly record struct FrameDeliveryOptions(
     int InFlightGraceMs = 500,

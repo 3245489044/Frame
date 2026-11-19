@@ -644,15 +644,13 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 (string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken));
 
         /// <summary>
-        /// 额度桶键（**唯一口径**）：由作业自己声明（<see cref="IFrameBeatJob{TRequest}.PacingKey"/>）。
-        /// <para>本类不得再用几何拼桶键：那会让一次 resize 生成新桶并重置额度。</para>
+        /// 额度桶键（**唯一口径**）= 尺寸槽（<c>WxH@Dpi</c>）。
+        /// <para>为什么额度必须按尺寸槽：设备侧的离屏目标与回读 FIFO 都是每尺寸槽的资源，
+        /// 每槽深度只有 2；预热也要求同一槽在预热上限内拿到下一拍。按角色合并会把一个窗口
+        /// 的所有尺寸槽压进「2 条/窗口」的份额，大部分槽永远等不到第二拍（warm-stall）。
+        /// 节奏/冷却/在途另有 <see cref="BudgetKey"/>（域|角色|内容），两者不得混用。</para>
         /// </summary>
         private static string SlotPaceKey(TJob job)
-        {
-            var pacingKey = job.PacingKey;
-            return string.IsNullOrEmpty(pacingKey)
-                ? CacheKey(job.Domain, job.PixelWidth + "x" + job.PixelHeight + "@" + job.Dpi)
-                : pacingKey;
-        }
+            => CacheKey(job.Domain, job.PixelWidth + "x" + job.PixelHeight + "@" + job.Dpi);
     }
 }

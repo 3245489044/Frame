@@ -37,6 +37,8 @@ internal static class SurfaceWallpaperDecoder
         internal float AverageLuma;
         internal float DetailScore;
         internal long Used;
+        /// <summary>正在构建模糊变体的在途引用数：>0 时禁止 <see cref="EvictSources"/> 释放本图。</summary>
+        internal int Pins;
     }
 
     private sealed class Variant
@@ -99,20 +101,29 @@ internal static class SurfaceWallpaperDecoder
             }
         }
 
-        if (!TryEnsureSource(spec, out var source)) return false;
+        // pin=true：确保本调用返回后 source.Image 在模糊构建期间不被后台 Preload 的 EvictSources 释放。
+        if (!TryEnsureSource(spec, out var source, pin: true)) return false;
 
         Bitmap variantImage;
         bool owned;
-        if (radius > 0)
+        try
         {
-            variantImage = SurfaceRaster.Blur(source.Image, radius);
-            owned = true;
+            if (radius > 0)
+            {
+                variantImage = SurfaceRaster.Blur(source.Image, radius);
+                owned = true;
+            }
+            else
+            {
+                // 无模糊 ⇒ 直接共享源图（避免整图复制）；淘汰侧按 Owned 决定是否 Dispose。
+                variantImage = source.Image;
+                owned = false;
+            }
         }
-        else
+        catch
         {
-            // 无模糊 ⇒ 直接共享源图（避免整图复制）；淘汰侧按 Owned 决定是否 Dispose。
-            variantImage = source.Image;
-            owned = false;
+            lock (Gate) source.Pins--;
+            throw;
         }
 
         lock (Gate)
@@ -121,6 +132,7 @@ internal static class SurfaceWallpaperDecoder
             {
                 if (owned) variantImage.Dispose();
                 existing.Used = Environment.TickCount64;
+                source.Pins--;
                 image = existing.Image;
                 average = existing.Average;
                 return true;
@@ -134,6 +146,7 @@ internal static class SurfaceWallpaperDecoder
                 Average = source.Average,
                 Used = Environment.TickCount64,
             };
+            source.Pins--;
             image = variantImage;
             average = source.Average;
             return true;
@@ -192,13 +205,14 @@ internal static class SurfaceWallpaperDecoder
         }
     }
 
-    private static bool TryEnsureSource(SurfaceWallpaperSpec spec, out Source source)
+    private static bool TryEnsureSource(SurfaceWallpaperSpec spec, out Source source, bool pin = false)
     {
         lock (Gate)
         {
             if (Sources.TryGetValue(spec.Identity, out var cached))
             {
                 cached.Used = Environment.TickCount64;
+                if (pin) cached.Pins++;
                 source = cached;
                 return true;
             }
@@ -216,6 +230,7 @@ internal static class SurfaceWallpaperDecoder
             {
                 decoded.Dispose();
                 existing.Used = Environment.TickCount64;
+                if (pin) existing.Pins++;
                 source = existing;
                 return true;
             }
@@ -228,6 +243,7 @@ internal static class SurfaceWallpaperDecoder
                 AverageLuma = luma,
                 DetailScore = detail,
                 Used = Environment.TickCount64,
+                Pins = pin ? 1 : 0,
             };
             Sources[spec.Identity] = entry;
             source = entry;
@@ -265,7 +281,8 @@ internal static class SurfaceWallpaperDecoder
             foreach (var pair in Sources)
             {
                 if (pair.Value.Used >= oldest) continue;
-                if (IsReferenced(pair.Value.Image)) continue;
+                // 在途变体构建（TryGet 锁外 Blur）或已登记变体仍在借用本图 ⇒ 不可释放。
+                if (pair.Value.Pins > 0 || IsReferenced(pair.Value.Image)) continue;
                 oldest = pair.Value.Used;
                 oldestKey = pair.Key;
             }

@@ -102,7 +102,6 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         // 面几何唯一真源：面 = 卡 + 2·pad，内容偏移到 (pad,pad)（与引擎同一份定义，不再各算一套）。
         var geometry = SurfaceFaceGeometry.ForCard(card.BoundsDip, request.Viewport, material);
         var bitmap = new Bitmap(geometry.FacePx.Width, geometry.FacePx.Height);
-        Bitmap? backdropCrop = null;
         try
         {
             if (cardViewport.Dpi > 0) bitmap.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
@@ -114,7 +113,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             var backdrop = BackdropForCard(
                 request.Backdrop, geometry, cardViewport,
                 SurfaceFaceGeometry.ComputeBlurMarginPx(
-                    material, request.Viewport.Scale, request.Facts?.Glass.Spec.BlurSigma), out backdropCrop);
+                    material, request.Viewport.Scale, request.Facts?.Glass.Spec.BlurSigma));
             // 模糊落笔只取裁片中心内区（与 legacy BackdropInnerSource 同一口径）；裁片外圈只作卷积余量。
             RectangleF? backdropSource = null;
             if (backdrop is not null)
@@ -231,10 +230,6 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             reason = SurfaceReasonCode.CpuRenderFailed(exception.GetType().Name);
             return false;
         }
-        finally
-        {
-            backdropCrop?.Dispose();
-        }
     }
 
     /// <summary>
@@ -253,10 +248,8 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
     /// <para>取不到（无背景 / 载荷不是位图 / 与图像不相交）⇒ null：绘制侧按声明降级，不伪造。</para>
     /// </summary>
     private Image? BackdropForCard(
-        SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, int blurMarginPx,
-        out Bitmap? owned)
+        SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, int blurMarginPx)
     {
-        owned = null;
         if (frame is not { Available: true }
             || frame.Content is not Image image
             || image.Width <= 0
@@ -319,8 +312,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             _crops[key] = crop;
         }
 
-        // 缓存持有 ⇒ 调用方（finally backdropCrop?.Dispose()）不释放。
-        owned = null;
+        // crop 归缓存持有；本方法只返回借用引用，调用方不得释放。
         return crop;
     }
 

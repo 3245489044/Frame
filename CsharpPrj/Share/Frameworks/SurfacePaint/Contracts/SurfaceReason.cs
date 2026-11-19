@@ -284,6 +284,9 @@ public static class SurfaceReasonCode
         SurfaceReason.SlotNotGlass,
         SurfaceReason.GlassEmulated,
         SurfaceReason.CarrierUnmet,
+        // carrier-degraded 是产码方（SurfaceCapabilityContract）实际写出的参数化码；
+        // 漏登记会让 TryParse("carrier-degraded:<cap>") 失败并被降级为 Unspecified。
+        SurfaceReason.CarrierDegraded,
         SurfaceReason.OpticsDegraded,
         SurfaceReason.TierClamped,
         SurfaceReason.TierUnavailable,

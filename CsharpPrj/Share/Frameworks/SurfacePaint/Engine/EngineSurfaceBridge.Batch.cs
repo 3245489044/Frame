@@ -497,7 +497,9 @@ public static partial class EngineSurfaceBridge
             var cardIndex = start + index;
             try
             {
-                ParseCard(card, requests[start + index], sections[index], frames, reasons, cardIndex, reports, index);
+                // reports 与 frames/reasons 一样按整批索引写入：index 是块内序号，cardIndex 才是全局槽位。
+                // 传 index 会在多分块时让后一块的报告覆盖前一块（reports[start..] 被写进 reports[0..]）。
+                ParseCard(card, requests[start + index], sections[index], frames, reasons, cardIndex, reports, cardIndex);
             }
             catch (Exception ex)
             {

@@ -781,20 +781,14 @@ public sealed class SurfaceFrameComposer
             .ThenBy(card => card.Key, StringComparer.Ordinal)
             .ToList();
 
-        var engineMissing = false;
         var picked = forceDeclaredFallback || forceCpuBackend
             ? _backends[SurfaceBackendKind.Cpu]
-            : Pick(gather.Composition, gather.Budget, gather.Light, out engineMissing);
+            : Pick(gather.Composition, gather.Budget, gather.Light);
         // **整帧唯一解析**：本帧只解析一次逐槽声明计划；之后每张卡只读自己槽的规格。
         var plan = PlanFrameSpecs(gather, ordered, picked, forceDeclaredFallback, retryReason);
         var backend = plan.Backend;
         // 帧级后端定稿（B3）：本帧后续所有卡只读该值；任何一卡换后端都必须记进 assembly。
         var assembly = SurfaceFrameAssembler.Begin(backend.Kind, input.WindowId);
-        if (engineMissing)
-        {
-            degradations.Add(SurfaceDegradation.Create(
-                SurfaceReason.BackendMissing, SurfaceDegradationStage.Compose, SurfaceDegradationScope.Frame));
-        }
 
         prepMs = composeClock.Elapsed.TotalMilliseconds;
 
@@ -1172,7 +1166,7 @@ public sealed class SurfaceFrameComposer
                 FlushBatch(
                     pendingBatch, backend, faces, degradations, input.Viewport, ct,
                     pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsRendered,
-                    ref shortCircuitedCards, gather.Composition,
+                    gather.Composition,
                     ref glassBroken, ref glassBrokenReason);
                 composeStage = "card-loop";
                 batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
@@ -1673,12 +1667,17 @@ public sealed class SurfaceFrameComposer
 
             var medium = new InputTokenWriter(512);
             medium.Text(input.WindowId);
+            // 帧级视口字段必须与 SurfacePixelInputs.Frame/Materialize 的帧段同源：
+            // HostWidth/HostHeight 决定页场尺寸，OffsetX/OffsetY 是控件在宿主内的切片原点，
+            // 四者都进帧指纹。缺任意一个 ⇒ 只改该字段时闸键相等、跳过合成、复用旧帧。
             medium.Text(
                 input.Viewport.Width + "x" + input.Viewport.Height
                 + "@" + input.Viewport.Dpi
                 + "/" + Fmt(input.Viewport.HostDpi)
                 + "@" + Fmt(input.Viewport.HostOriginXDip) + "," + Fmt(input.Viewport.HostOriginYDip)
-                + "/" + Fmt(input.Viewport.Scale));
+                + "/" + Fmt(input.Viewport.Scale)
+                + "/host=" + input.Viewport.HostWidth + "x" + input.Viewport.HostHeight
+                + "/offset=" + input.Viewport.OffsetX + "," + input.Viewport.OffsetY);
             medium.Text(gather.Light is { } windowLight ? windowLight.StaticCacheToken : "no-light");
             medium.Text(gather.Plan.ProfileId);
             medium.Int(gather.Plan.Degradations.Count);
@@ -2012,10 +2011,14 @@ public sealed class SurfaceFrameComposer
         var lightToken = pointerTouched ? cardLight?.CacheToken : cardLight?.StaticCacheToken;
         if (string.IsNullOrWhiteSpace(lightToken)) return null;
         var geometry = SurfaceFaceGeometry.ForCard(card.BoundsDip, viewport, material);
-        // 合成模式 + 背景代次 + 玻璃令牌：玻璃↔实心换源时旧面必须失效（否则会把玻璃面粘到实心帧）。
+        // 合成模式 + 背景代次 + 玻璃令牌 + 材质指纹：
+        // 玻璃↔实心换源、或材质更换而 pad/光/玻璃参数不变时，旧面必须失效，否则粘旧像素。
+        // 材质指纹与 SurfacePixelInputs.Card 的 MaterialToken 同源（SurfacePaintSession.FingerprintOf）。
+        var materialToken = material is null ? "no-material" : SurfacePaintSession.FingerprintOf(material);
         var compositionToken = composition.Mode.ToString()
                                + "/bd" + (backdrop?.Version ?? -1L).ToString(CultureInfo.InvariantCulture)
-                               + "/glass=" + glassToken;
+                               + "/glass=" + glassToken
+                               + "/mat=" + materialToken;
         return SurfaceCardFaceCache.KeyOf(
             cardKey, geometry.FacePx.Width, geometry.FacePx.Height, lightToken, compositionToken);
     }
@@ -2046,7 +2049,6 @@ public sealed class SurfaceFrameComposer
         SurfaceViewport viewport, CancellationToken ct,
         List<SurfacePixelInputs> pixelInputs, Stopwatch composeClock,
         ref double cardsPrimaryMs, ref int cardsRendered,
-        ref int shortCircuitedCards,
         SurfaceCompositionCapability composition,
         ref bool glassBroken, ref string glassBrokenReason)
     {
@@ -2622,22 +2624,16 @@ public sealed class SurfaceFrameComposer
     /// （「13/15 张卡全走 CPU 卡面」那条老问题的正解位置）。该分支**不新增降级条目**，保持 kinds/subjects 口径不变。</para>
     /// </summary>
     private ISurfaceRenderBackend Pick(
-        SurfaceCompositionCapability composition, SurfaceFrameBudget budget, SurfaceLightState? light,
-        out bool engineMissing)
+        SurfaceCompositionCapability composition, SurfaceFrameBudget budget, SurfaceLightState? light)
     {
         if (light is null)
         {
             Interlocked.Increment(ref _lightNullCpuPicks);
-            engineMissing = false;
             return _backends[SurfaceBackendKind.Cpu];
         }
 
         var wantsEngine = composition.Mode == SurfaceCompositionMode.EngineComposition;
-        if (!wantsEngine)
-        {
-            engineMissing = false;
-            return _backends[SurfaceBackendKind.Cpu];
-        }
+        if (!wantsEngine) return _backends[SurfaceBackendKind.Cpu];
 
         var engineEnabled = _presentation?.Current.EngineEnabled ?? SurfaceEngineFramePump.Enabled;
         if (engineEnabled
@@ -2645,14 +2641,13 @@ public sealed class SurfaceFrameComposer
             && _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
             && engine.Status.IsReady)
         {
-            engineMissing = false;
             return engine;
         }
 
         // 兜底已删除：声明要求引擎合成时不再悄悄改打 CPU（那会把「引擎没就绪」伪装成「CPU 正常出图」）。
-        engineMissing = true;
+        // 引擎没就绪是确定性故障，直接抛出由失败账归因，不再产「BackendMissing」降级（该码恒假分支已删）。
         throw new InvalidOperationException(
-            "surface-engine-not-ready: composition=engine ∧ engineMissing=true（禁以 CPU 替身兜底）");
+            "surface-engine-not-ready: composition=engine ∧ engine 不可达（禁以 CPU 替身兜底）");
     }
 
     /// <summary>

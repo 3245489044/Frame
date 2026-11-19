@@ -722,6 +722,10 @@ public static partial class EngineSurfaceBridge
     /// 每卡都新分配一块（<c>allocKB</c> / <c>gc2</c> 的直接来源）。按面积分桶后，面积相近的裁片共用同一块缓冲。</para>
     /// </summary>
     private static readonly Dictionary<int, byte[]> _backdropBuffers = new();
+    // 与同类缓存（SpotMaskSync / Cpu 的 _cropSync / SurfaceMaskCache.Sync）一致：
+    // TryRender 与 TryRenderMany 可在多窗口并发下进入发布路径，Dictionary 的读/淘汰/写入
+    // 必须串行，否则并发查找与 Remove 会破坏桶链。
+    private static readonly object _backdropBuffersSync = new();
 
     // 低频汇总（修前/修后同一计数器对比）；窗口与执行体见 SurfaceLogEmission。
     private static long _publishedSections;
@@ -939,22 +943,25 @@ public static partial class EngineSurfaceBridge
     private static byte[] RentBackdropBuffer(int length)
     {
         var bucketLength = BackdropBufferBucket(length);
-        if (_backdropBuffers.TryGetValue(bucketLength, out var buffer)) return buffer;
-
-        if (_backdropBuffers.Count >= BackdropBufferLimit)
+        lock (_backdropBuffersSync)
         {
-            var largestKey = 0;
-            foreach (var pair in _backdropBuffers)
+            if (_backdropBuffers.TryGetValue(bucketLength, out var buffer)) return buffer;
+
+            if (_backdropBuffers.Count >= BackdropBufferLimit)
             {
-                if (pair.Key > largestKey) largestKey = pair.Key;
+                var largestKey = 0;
+                foreach (var pair in _backdropBuffers)
+                {
+                    if (pair.Key > largestKey) largestKey = pair.Key;
+                }
+
+                if (largestKey > 0) _backdropBuffers.Remove(largestKey);
             }
 
-            if (largestKey > 0) _backdropBuffers.Remove(largestKey);
+            buffer = new byte[bucketLength];
+            _backdropBuffers[bucketLength] = buffer;
+            return buffer;
         }
-
-        buffer = new byte[bucketLength];
-        _backdropBuffers[bucketLength] = buffer;
-        return buffer;
     }
 
     /// <summary>桶字节数 = 面积向上取 2 的幂 × 每像素字节（最小 1 像素）；溢出 <see cref="int"/> ⇒ 原长度（一次性）。</summary>

@@ -524,12 +524,14 @@ public static class SurfaceEngineFramePump
     private static Bitmap? ToBitmap(EngineSurfaceFrame frame, out string reason)
     {
         reason = string.Empty;
-        var expected = frame.Width * frame.Height * SurfacePixelFormat.BytesPerPixel;
-        if (frame.Width <= 0 || frame.Height <= 0 || frame.Rgba.Length < expected)
+        // 先判非正尺寸再做乘法：三个 int 相乘在超大帧下会溢出为负，使长度校验失效。
+        // 用 long 计算期望字节数，与 SurfaceRasterFrameAdapter 的口径一致。
+        if (frame.Width <= 0 || frame.Height <= 0) return FailTruncated(out reason);
+        var expected = (long)frame.Width * frame.Height * SurfacePixelFormat.BytesPerPixel;
+        if (expected > int.MaxValue || frame.Rgba.Length < expected)
         {
-            // E-11：长度不足即失败（禁静默画半帧）。
-            reason = "pixels-truncated";
-            return null;
+            // E-11：长度不足即失败（禁静默画半帧）；期望长度超大（>int.MaxValue）同样无法安全索引。
+            return FailTruncated(out reason);
         }
 
         // 引擎帧 = 直通 RGBA；GDI+ 位图 = 预乘 BGRA。转换只在 SurfacePixelFormat 一处发生。
@@ -560,6 +562,12 @@ public static class SurfaceEngineFramePump
         }
 
         return bitmap;
+    }
+
+    private static Bitmap? FailTruncated(out string reason)
+    {
+        reason = "pixels-truncated";
+        return null;
     }
 
     /// <summary>端口适配：把载体注入的 <see cref="ISurfaceEnginePort"/> 接到通用泵。</summary>

@@ -296,14 +296,8 @@ public sealed partial class SurfaceMaterialTable
                 }
             }
 
-            if (declaration.Tokens.TryGetValue(raw, out var token)
-                && token.TryGetValue("value", out var literal)
-                && literal.Length > 0)
-            {
-                resolved[pair.Key] = literal;
-                continue;
-            }
-
+            // Tokens 的真实结构是 token → {light/dark/.../default → 值}（见 surface.generated.json），
+            // 二级键里没有 "value"。旧分支恒假，还让 token 名原样泄漏；取值统一走上面的 TokenTiers/default 路径。
             resolved[pair.Key] = raw;
         }
 

@@ -85,7 +85,7 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     public SurfacePointerState Read()
     {
         if (Current() is null) return SurfacePointerState.Unavailable;
-        return new SurfacePointerState(_x, _y, _inside, _stamp);
+        return new SurfacePointerState(_x, _y, _inside, _stamp) { Down = _buttonDown };
     }
 
     /// <summary>
@@ -93,7 +93,10 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// <para>只服务于「交付时刻对齐」；<see cref="Read"/> 的就绪语义（未挂载 ⇒ Unavailable）不变。</para>
     /// </summary>
     private SurfacePointerState ReadForCompose()
-        => new(Volatile.Read(ref _x), Volatile.Read(ref _y), _inside, Volatile.Read(ref _stamp));
+        => new(Volatile.Read(ref _x), Volatile.Read(ref _y), _inside, Volatile.Read(ref _stamp))
+        {
+            Down = _buttonDown,
+        };
 
     /// <summary>左键是否处于按下状态（拖拽会话的原始状态；只读诊断）。</summary>
     internal bool ButtonDown => _buttonDown;
@@ -199,18 +202,19 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     private void ApplyPointer(Form form, System.Drawing.Point client, bool inside, int message)
     {
         var wasInside = _inside;
+        // 按下/抬起必须先于采样：否则本拍交付的相位仍是上一拍（Down 事件带 Down=false）。
+        if (message == WmLeftButtonDown) _buttonDown = true;
+        else if (message == WmLeftButtonUp) _buttonDown = false;
         var state = Sample(form, client, inside);
 
         switch (message)
         {
             case WmLeftButtonDown:
-                _buttonDown = true;
                 var capture = CardDragSession.Instance.PointerPressed(form, state, client);
                 if (capture is not null) SetCapture(capture);
                 break;
 
             case WmLeftButtonUp:
-                _buttonDown = false;
                 CardDragSession.Instance.PointerReleased(state);
                 ReleaseCapture();
                 break;
@@ -307,7 +311,7 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         _inside = inside;
         _stamp = Environment.TickCount64;
         // 不在这里回写 _form：采样只产指针状态，附着关系由 Attach/Detach 单一写者维护。
-        return new SurfacePointerState(_x, _y, _inside, _stamp);
+        return new SurfacePointerState(_x, _y, _inside, _stamp) { Down = _buttonDown };
     }
 
     /// <summary>

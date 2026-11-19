@@ -65,6 +65,12 @@ public sealed record SurfaceFrameSnapshot(
     /// </summary>
     public long GeometryStamp { get; init; }
 
+    /// <summary>
+    /// 本帧页场使用的背板版本（-1 = 无背板/未提供）。
+    /// <para>页场位图每帧重建，不能用引用比较判断"页面有没有变"；版本才是稳定身份（脏区判据）。</para>
+    /// </summary>
+    public long BackdropVersion { get; init; } = -1;
+
     /// <summary>装饰层是否启用（帧证据：ambient=on/off）。</summary>
     public bool AmbientEnabled { get; init; }
 

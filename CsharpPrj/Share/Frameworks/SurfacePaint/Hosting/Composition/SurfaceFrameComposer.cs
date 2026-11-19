@@ -1344,6 +1344,8 @@ public sealed class SurfaceFrameComposer
             FaceSources = faceSources,
             // 采集侧几何指纹：发布期用它判定「合成几何 vs 控件当前几何」，与内容代次正交。
             GeometryStamp = input.GeometryStamp,
+            // 页场身份（脏区判据）：页场位图每帧重建，引用不可比，版本可比。
+            BackdropVersion = input.Backdrop?.Version ?? -1L,
         };
 
         // 帧末一条 summary：逐卡行退出热路径后，本帧的逐卡行落盘/折叠效果全部由这一条承载。
@@ -1527,7 +1529,8 @@ public sealed class SurfaceFrameComposer
             _lastComposeFingerprint = snapshot.Fingerprint;
             // 判据的比较基准必须取**本帧实际使用**的指针样本（合成入口对齐后的），不是聚拢样本。
             _lastComposedPointer = gather.Pointer;
-            _lastComposedHitToken = PointerHitToken(input, gather);
+            // 身份 = 命中集 + 交互相位：合成模式下 hover/down 没有平台像素，相位变化必须也能产新帧。
+            _lastComposedHitToken = PointerIdentityToken(input, gather);
             _lastFaceSources = faceSources;
             // 退化帧不得被「等价」复用：页场该有却没有（引擎被配额挡/失败）、或有卡面留空
             // ⇒ 置空键，下一拍必然重试（否则缺失会一直停在屏上，直到别的输入变化）。
@@ -1585,11 +1588,13 @@ public sealed class SurfaceFrameComposer
         // 判据输入只有五项：介质参数、卡片集合、指针进出、指针命中集、指针位移×命中集。
         // 指针位移的比较基准 = 上一次**完整合成实际使用**的样本（合成入口对齐后的），不是聚拢样本。
         var hitToken = PointerHitToken(input, gather);
+        var identityToken = hitToken + "|" + PointerStateToken(input);
         var necessity = SurfaceComposeNecessityCriterion.Evaluate(
             mediumChanged: !string.Equals(previous.Value.Medium, current.Medium, StringComparison.Ordinal),
             cardSetChanged: !string.Equals(previous.Value.Cards, current.Cards, StringComparison.Ordinal),
             pointerInsideChanged: _lastComposedPointer.Inside != gather.Pointer.Inside,
-            pointerHitSetChanged: !string.Equals(_lastComposedHitToken, hitToken, StringComparison.Ordinal),
+            // 命中集与交互相位任一变化 ⇒ 必须合成（transparent 控件的 hover/down 只能经帧体现）。
+            pointerHitSetChanged: !string.Equals(_lastComposedHitToken, identityToken, StringComparison.Ordinal),
             pointerMovedDips: SurfaceComposeNecessityCriterion.Distance(
                 _lastComposedPointer.X, _lastComposedPointer.Y, gather.Pointer.X, gather.Pointer.Y),
             pointerTouchesAnyCard: !string.Equals(hitToken, "-", StringComparison.Ordinal));
@@ -1643,6 +1648,8 @@ public sealed class SurfaceFrameComposer
             FaceSources = _lastFaceSources,
             // 几何指纹随输入沿用：跳过拍没有新像素，但「这张图是哪套几何拍的」必须继续可读。
             GeometryStamp = input.GeometryStamp,
+            // 跳过拍沿用上一次完整合成的页场身份（本拍没有新像素）。
+            BackdropVersion = input.Backdrop?.Version ?? -1L,
             // 显式标注「本拍是输入等价跳过」，不靠 HasContent=false 反推（阻断帧也是 false）。
             Disposition = SurfaceFrameDisposition.Unchanged,
         };
@@ -2002,6 +2009,29 @@ public sealed class SurfaceFrameComposer
     }
 
     /// <summary>
+    /// 指针身份令牌 = 命中集 + 交互相位（<c>hoverKey/down</c>）。
+    /// <para>为什么相位必须入判据：合成模式下控件不自绘，平台 hover/press 不产生像素；
+    /// 只有相位变化能产生新帧，悬停/按下才会被看见。相位按**控件矩形**判（命中语义），
+    /// 与光斑按面矩形判（像素语义）是两件事，故不合并进 <see cref="PointerHitToken"/>。</para>
+    /// </summary>
+    private static string PointerIdentityToken(SurfaceFrameInput input, SurfaceGatherFrame gather)
+        => PointerHitToken(input, gather) + "|" + PointerStateToken(input);
+
+    /// <summary>
+    /// 交互相位令牌：指针所在卡键 + 左键状态（窗口外 ⇒ <c>-</c>）。
+    /// <para>取"最后一张包含该点的卡"= 声明序里最上层；不做 z 排序（输入期没有 OrderedKeys）。</para>
+    /// </summary>
+    private static string PointerStateToken(SurfaceFrameInput input)
+    {
+        var pointer = input.Pointer;
+        if (!pointer.Inside) return "-";
+
+        // 命中规则与宿主共用同一实现（SurfacePointerHitState）：三处各写一份会分叉。
+        var key = SurfacePointerHitState.HoverKeyOf(SurfacePointerHitState.AreasOf(input.Cards), pointer);
+        return (key ?? "-") + (pointer.Down ? "/down" : "/up");
+    }
+
+    /// <summary>
     /// 卡面缓存键（R1 四元组）：卡键 + 期望面尺寸 + 光签名 + 合成模式令牌。
     /// <para>光签名必须与面指纹同一枚令牌：指针命中的卡用动态令牌（<c>CacheToken</c>），
     /// 否则动态光下的卡会被静态令牌误命中，粘上一张旧光斑的面。</para>
@@ -2023,8 +2053,16 @@ public sealed class SurfaceFrameComposer
                                + "/bd" + (backdrop?.Version ?? -1L).ToString(CultureInfo.InvariantCulture)
                                + "/glass=" + glassToken
                                + "/mat=" + materialToken;
+        // 背板按卡屏幕原点裁片：位移必须换面，否则复用到「旧位置背景 + 旧阴影」的面（P-C1/P-C2）。
+        var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
         return SurfaceCardFaceCache.KeyOf(
-            cardKey, geometry.FacePx.Width, geometry.FacePx.Height, lightToken, compositionToken);
+            cardKey,
+            geometry.FacePx.Width,
+            geometry.FacePx.Height,
+            (int)Math.Round(geometry.OriginXDip * scale),
+            (int)Math.Round(geometry.OriginYDip * scale),
+            lightToken,
+            compositionToken);
     }
 
     /// <summary>面矩形（DIP）：卡矩形外扩材质 pad（与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算）。</summary>

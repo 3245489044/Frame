@@ -154,36 +154,68 @@ public class AssertSystem : CommandSystemBase
 
     private void AssertEventBound(Entity entity, CommandMetaComponent meta)
     {
-        var controlName = ExtractSubTarget(meta, "event-bound")
-            ?? GetParamString(meta, "button")
-            ?? GetParamString(meta, "target")
-            ?? "";
+        // 语法：assert event-bound <controlName> [eventName]
+        // 不限定控件类型：旧实现只按 Button 查找并固定查 Click，对 ComboBox/TextBox/ListView 的
+        // 合法绑定会误报「未找到按钮控件」（2026-11-19 实证：llmPlantViewCombo 事件已分发，断言却判红）。
+        var rest = ExtractSubTarget(meta, "event-bound") ?? "";
+        var tokens = InvocationTokens.Tokenize(rest);
+        var controlName = tokens.Count > 0
+            ? tokens[0]
+            : GetParamString(meta, "control") ?? GetParamString(meta, "button") ?? GetParamString(meta, "target") ?? "";
+        var explicitEvent = tokens.Count > 1 ? tokens[1] : GetParamString(meta, "event");
 
         if (string.IsNullOrWhiteSpace(controlName))
         {
-            SetFailure(entity, "assert-event-bound: 缺少按钮控件名");
+            SetFailure(entity, "assert-event-bound: 缺少控件名");
             return;
         }
 
-        var btn = _controlFinder?.FindByName<System.Windows.Forms.Button>(controlName);
-        if (btn == null)
+        var control = _controlFinder?.FindByName<Control>(controlName);
+        if (control == null)
         {
-            SetFailure(entity, $"assert-event-bound: 未找到按钮控件 '{controlName}'");
+            SetFailure(entity, $"assert-event-bound: 未找到控件 '{controlName}'");
             return;
         }
 
+        var eventName = string.IsNullOrWhiteSpace(explicitEvent) ? InferBoundEventName(control) : explicitEvent;
         var inspector = AppServiceProvider.Resolve<IEventSubscriptionInspector>()
             ?? new WinFormsEventSubscriptionInspector();
-        var hasSub = inspector.HasSubscribers(btn, "Click");
+        var hasSub = inspector.HasSubscribers(control, eventName);
         if (hasSub == false)
         {
-            SetFailure(entity, $"assert-event-bound: 按钮 '{controlName}' 未绑定任何 Click 事件处理程序");
+            SetFailure(entity, $"assert-event-bound: 控件 '{controlName}'（{control.GetType().Name}）未绑定任何 {eventName} 事件处理程序");
             return;
         }
 
-        BackEndLog.Log("Command_Assert_EventBound", new { controlName, subscribed = true });
+        if (hasSub == null)
+        {
+            // 事件字段不可解析 ⇒ 判据不可判（⊥），不放行也不冒充「已绑定」。
+            SetFailure(entity, $"assert-event-bound: 无法在控件 '{controlName}'（{control.GetType().Name}）上解析事件 '{eventName}'；请显式给出事件名");
+            return;
+        }
+
+        BackEndLog.Log("Command_Assert_EventBound", new { controlName, controlType = control.GetType().Name, eventName, subscribed = true });
         SetSuccess(entity, controlName);
     }
+
+    /// <summary>
+    /// 控件类型 → 默认事件（唯一推断表）：绑定检查在未显式给事件名时按此选一个「该控件真正承载交互」的事件，
+    /// 不再把所有控件都当 Button 查 Click。
+    /// </summary>
+    private static string InferBoundEventName(Control control) => control switch
+    {
+        // 子类型必须先于 ButtonBase：CheckBox/RadioButton 均派生自 ButtonBase，否则后两个 arm 不可达（CS8510）。
+        CheckBox => "CheckedChanged",
+        RadioButton => "CheckedChanged",
+        ButtonBase => "Click",
+        ComboBox => "SelectedIndexChanged",
+        ListBox => "SelectedIndexChanged",
+        TextBoxBase => "TextChanged",
+        TreeView => "AfterSelect",
+        ListView => "SelectedIndexChanged",
+        NumericUpDown => "ValueChanged",
+        _ => "Click",
+    };
 
     private void AssertOpenForms(Entity entity, CommandMetaComponent meta)
     {

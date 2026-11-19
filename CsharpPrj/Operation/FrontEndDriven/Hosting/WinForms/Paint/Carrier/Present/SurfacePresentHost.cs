@@ -344,8 +344,9 @@ internal static class SurfacePresentHost
 
         if (EnsureComposite(form, hook, client) != CompositeOutcome.Composed) return true;
 
-        form.Invalidate(invalidateChildren: false);
-        SkinDecorator.InvalidateComposedWindow(form);
+        if (hook.DirtyFull) form.Invalidate(invalidateChildren: false);
+        else if (!hook.DirtyPx.IsEmpty) form.Invalidate(hook.DirtyPx, invalidateChildren: false);
+        SkinDecorator.InvalidateComposedWindow(form, hook.DirtyFull ? null : hook.DirtyPx);
         return true;
     }
 
@@ -376,8 +377,11 @@ internal static class SurfacePresentHost
 
         var outcome = EnsureComposite(form, hook, client);
         // 露出区由窗体 Paint 落笔（PresentTo 统一决定贴合成图还是铺页底）；已 composed 的控件各自拷贝对应区域。
-        form.Invalidate(invalidateChildren: false);
-        if (outcome != CompositeOutcome.Missing) SkinDecorator.InvalidateComposedWindow(form);
+        // 脏区拍只失效脏矩形：未变化的区域保持屏幕上的既有像素（合成目标本身也只重画脏区）。
+        if (hook.DirtyFull) form.Invalidate(invalidateChildren: false);
+        else if (!hook.DirtyPx.IsEmpty) form.Invalidate(hook.DirtyPx, invalidateChildren: false);
+        if (outcome != CompositeOutcome.Missing)
+            SkinDecorator.InvalidateComposedWindow(form, hook.DirtyFull ? null : hook.DirtyPx);
     }
 
     /// <summary>
@@ -475,8 +479,91 @@ internal static class SurfacePresentHost
         return map;
     }
 
+    /// <summary>本拍面指纹（键 → 指纹；用于判定"同几何但像素变了"）。</summary>
+    private static Dictionary<string, string> BuildFaceTokens(SurfaceFrameSnapshot snapshot)
+    {
+        var map = new Dictionary<string, string>(snapshot.Cards.Count, StringComparer.Ordinal);
+        foreach (var pair in snapshot.Cards) map[pair.Key] = pair.Value.Fingerprint;
+        return map;
+    }
+
+    /// <summary>本拍脏区结论（Full ⇒ 整窗；否则只重画/失效 <see cref="Rect"/>）。</summary>
+    private readonly record struct DirtyResult(bool Full, Rectangle Rect);
+
+    /// <summary>
+    /// 计算本拍脏区：几何变化（含移入/移出）∪ 面指纹变化 ∪ 相位卡（旧/新）∪ 页场换代（⇒ 整窗）。
+    /// <para>判据必须保守：任一前提无法确认就返回 Full，宁可多画一整幅，不可漏画导致残影。</para>
+    /// </summary>
+    private static DirtyResult ComputeDirty(
+        Hook hook, SurfaceFrameSnapshot snapshot, Dictionary<string, Rectangle> nextCards,
+        string? hoverKey, string? pressKey)
+    {
+        if (hook.PublishedCardsPx is null || hook.PublishedFaceTokens is null)
+            return new DirtyResult(true, Rectangle.Empty);
+
+        // 页场换代/首次出现 ⇒ 整窗（其覆盖范围与所有玻璃卡的背板一起变）。
+        // 页场位图每帧重建，用版本判等（引用比较恒不等会退化成每帧整窗）。
+        if (hook.PublishedBackdropVersion != snapshot.BackdropVersion)
+            return new DirtyResult(true, Rectangle.Empty);
+
+        var rect = Rectangle.Empty;
+        foreach (var pair in hook.PublishedCardsPx)
+        {
+            if (!nextCards.TryGetValue(pair.Key, out var now) || now != pair.Value)
+                rect = Rectangle.Union(rect, FaceRectPx(snapshot, pair.Key, pair.Value));
+        }
+
+        foreach (var pair in nextCards)
+        {
+            if (!hook.PublishedCardsPx.TryGetValue(pair.Key, out var before) || before != pair.Value)
+                rect = Rectangle.Union(rect, FaceRectPx(snapshot, pair.Key, pair.Value));
+
+            if (snapshot.Cards.TryGetValue(pair.Key, out var face)
+                && hook.PublishedFaceTokens.TryGetValue(pair.Key, out var token)
+                && !string.Equals(token, face.Fingerprint, StringComparison.Ordinal))
+                rect = Rectangle.Union(rect, FaceRectPx(snapshot, pair.Key, pair.Value));
+        }
+
+        rect = UnionKey(rect, hook.PublishedHoverKey, nextCards, hook, snapshot);
+        rect = UnionKey(rect, hook.PublishedPressKey, nextCards, hook, snapshot);
+        rect = UnionKey(rect, hoverKey, nextCards, hook, snapshot);
+        rect = UnionKey(rect, pressKey, nextCards, hook, snapshot);
+
+        return new DirtyResult(false, rect);
+    }
+
+    private static Rectangle UnionKey(
+        Rectangle rect, string? key, Dictionary<string, Rectangle> nextCards, Hook hook, SurfaceFrameSnapshot snapshot)
+    {
+        if (key is null) return rect;
+        if (nextCards.TryGetValue(key, out var now))
+            return Rectangle.Union(rect, FaceRectPx(snapshot, key, now));
+        if (hook.PublishedCardsPx is { } old && old.TryGetValue(key, out var before))
+            return Rectangle.Union(rect, before);
+        return rect;
+    }
+
+    /// <summary>卡的像素外框（含 pad；键不在本拍 ⇒ 退回旧卡矩形）。</summary>
+    private static Rectangle FaceRectPx(SurfaceFrameSnapshot snapshot, string key, Rectangle fallback)
+    {
+        if (!snapshot.Cards.TryGetValue(key, out var face)) return fallback;
+        var scale = snapshot.Viewport.Scale > 0 ? snapshot.Viewport.Scale : 1f;
+        var bounds = face.FaceBoundsDip;
+        return new Rectangle(
+            (int)Math.Floor(bounds.X * scale),
+            (int)Math.Floor(bounds.Y * scale),
+            Math.Max(1, (int)Math.Ceiling(bounds.Width * scale)),
+            Math.Max(1, (int)Math.Ceiling(bounds.Height * scale)));
+    }
+
     private static long _staleSliceRejects;
     private static long _geometryMismatches;
+
+    /// <summary>悬停墨（相对提升一档；A 很低，只做"被指到"的提示，不改文字对比度）。</summary>
+    private static readonly Color HoverStateTint = Color.FromArgb(26, 255, 255, 255);
+
+    /// <summary>按下墨（比悬停更沉；仍按卡面 alpha 遮罩，圆角/阴影不越界）。</summary>
+    private static readonly Color PressStateTint = Color.FromArgb(36, 0, 0, 0);
 
     /// <summary>切片代次守卫拒绝次数（落后一代 / 尺寸不符；B2 的可复算载体）。</summary>
     internal static long StaleSliceRejectCount => Interlocked.Read(ref _staleSliceRejects);
@@ -571,6 +658,7 @@ internal static class SurfacePresentHost
         if (lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost)
         {
             ReportNoHostOnce(form, hook);
+            hook.DirtyFull = true;
             hook.Record(PresentOutcome.EmptyNoHost);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
@@ -579,6 +667,7 @@ internal static class SurfacePresentHost
         var snapshot = lookup.Snapshot;
         if (snapshot is null)
         {
+            hook.DirtyFull = true;
             hook.Record(PresentOutcome.EmptyNoSnapshot);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
@@ -586,6 +675,7 @@ internal static class SurfacePresentHost
 
         if (!snapshot.HasContent)
         {
+            hook.DirtyFull = true;
             hook.Record(PresentOutcome.EmptyNoContent);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
@@ -642,17 +732,41 @@ internal static class SurfacePresentHost
         Func<string, Control?> controlOf = key =>
             cardControls.TryGetValue(key, out var control) ? control : null;
 
-        if (!SurfaceScenePresentBridge.TryCompose(
-                snapshot, order.Cards, target, form.BackColor, controlOf, out var sceneCode))
-        {
-            SurfaceWindowComposition.Compose(snapshot, order.Cards, target, form.BackColor);
-            if (!string.IsNullOrEmpty(sceneCode) && sceneCode != "scene-mode-legacy")
-            {
-                ReportSceneComposeFallbackOnce(hook, sceneCode);
-            }
+        // 脏区判据必须先于合成：它既决定本拍画多少，也决定屏幕上失效多少。
+        var newCards = BuildPublishedCards(order.Cards);
+        var hoverKeyNow = SurfacePointerHitState.HoverKeyOf(SurfacePointerHitState.AreasOf(snapshot), snapshot.Pointer);
+        var pressKeyNow = snapshot.Pointer.Down ? hoverKeyNow : null;
+        var dirty = ComputeDirty(hook, snapshot, newCards, hoverKeyNow, pressKeyNow);
+        var ink = hoverKeyNow is null && pressKeyNow is null
+            ? SurfaceStateInk.None
+            : new SurfaceStateInk(hoverKeyNow, pressKeyNow, HoverStateTint, PressStateTint);
+        var partial = !dirty.Full && !dirty.Rect.IsEmpty;
 
-            // 影子模式：旧路径已出像素，新路径只比对（不写屏幕）。
-            SurfaceScenePresentBridge.TryShadow(snapshot, order.Cards, target, form.BackColor, controlOf);
+        // 空脏区 = 本拍没有任何像素变化：保留目标上的上一帧，不重复落笔。
+        if (dirty.Full || partial)
+        {
+            // 场景接管不支持脏区裁剪：脏区拍直接走 legacy 卡面合成（像素仍单源）。
+            if (!partial
+                && SurfaceScenePresentBridge.TryCompose(
+                    snapshot, order.Cards, target, form.BackColor, controlOf, out var sceneCode))
+            {
+                // 场景路径已出像素。
+            }
+            else
+            {
+                SurfaceWindowComposition.Compose(
+                    snapshot, order.Cards, target, form.BackColor, ink, partial ? dirty.Rect : null);
+                if (partial)
+                {
+                    // 脏区拍不走场景影子比对（目标只更新了局部，整幅比对会假红）。
+                    ReportSceneComposeFallbackOnce(hook, "dirty-region-legacy");
+                }
+                else
+                {
+                    // 影子模式：旧路径已出像素，新路径只比对（不写屏幕）。
+                    SurfaceScenePresentBridge.TryShadow(snapshot, order.Cards, target, form.BackColor, controlOf);
+                }
+            }
         }
 
         Interlocked.Add(ref hook.OrderedDrawsCount, order.Ordered);
@@ -673,7 +787,13 @@ internal static class SurfacePresentHost
         hook.Composite = target;
         hook.CompositeGeneration = snapshot.Generation;
         // 与这张图同源发布「键 → 矩形」：切片原点只能从这里取（控件当前矩形可能已被布局改掉）。
-        hook.PublishedCardsPx = BuildPublishedCards(order.Cards);
+        hook.PublishedCardsPx = newCards;
+        hook.PublishedFaceTokens = BuildFaceTokens(snapshot);
+        hook.PublishedHoverKey = hoverKeyNow;
+        hook.PublishedPressKey = pressKeyNow;
+        hook.PublishedBackdropVersion = snapshot.BackdropVersion;
+        hook.DirtyFull = dirty.Full;
+        hook.DirtyPx = dirty.Rect;
         // 成功合成 = 一次申请走到「合成」阶段：账本在这一出口结账（申请/合成/交付三视图同点推进）。
         // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
         hook.Record(PresentOutcome.Composed);
@@ -1237,6 +1357,23 @@ internal static class SurfacePresentHost
         /// </summary>
         internal Dictionary<string, Rectangle>? PublishedCardsPx { get; set; }
 
+        /// <summary>与合成图同拍的面指纹（判定"同几何但像素变了"的唯一依据）。</summary>
+        internal Dictionary<string, string>? PublishedFaceTokens { get; set; }
+
+        /// <summary>与合成图同拍的悬停卡 / 按下卡（脏区必须包含旧、新两张）。</summary>
+        internal string? PublishedHoverKey { get; set; }
+
+        internal string? PublishedPressKey { get; set; }
+
+        /// <summary>与合成图同拍的页场版本（变化 ⇒ 整窗重画；-1 = 无页场）。</summary>
+        internal long PublishedBackdropVersion { get; set; } = -1;
+
+        /// <summary>本拍脏区（像素）：Full ⇒ 整窗；否则只重画/失效该矩形。</summary>
+        internal Rectangle DirtyPx { get; set; } = Rectangle.Empty;
+
+        /// <summary>本拍是否整窗脏（首次合成/尺寸变化/页场换代/无历史几何）。</summary>
+        internal bool DirtyFull { get; set; } = true;
+
         // —— 本窗口的呈现账（唯一写入者 = 本窗口上屏段；不再用进程静态计数冒充窗口事实）——
         // 账本 = 不可变快照，写入 = 整本替换：读方只会看到「同一时点」的整本账（申请/合成/交付同时推进）。
         private PresentLedger _ledger = PresentLedger.Zero;
@@ -1314,6 +1451,10 @@ internal static class SurfacePresentHost
             SurfaceWindowComposition.Return(Composite);
             Composite = null;
             PublishedCardsPx = null;
+            PublishedFaceTokens = null;
+            PublishedBackdropVersion = -1;
+            DirtyFull = true;
+            DirtyPx = Rectangle.Empty;
         }
     }
 }

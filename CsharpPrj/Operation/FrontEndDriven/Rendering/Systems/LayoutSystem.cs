@@ -905,9 +905,11 @@ public class LayoutSystem
     {
         var members = new List<string>(band.Members.Count);
         var allocatedSum = 0;
+        var minSum = 0;
         foreach (var member in band.Members)
         {
             allocatedSum += member.Width;
+            minSum += member.MinWidthPx;
             members.Add(
                 $"{ControlNameOf(member.Entity)}(nominal={member.NominalWidth},min={member.MinWidthPx},allocated={member.Width},effective={member.Effective})");
         }
@@ -916,6 +918,10 @@ public class LayoutSystem
         if (overflowPx < 0)
             overflowPx = 0;
 
+        // 结构不可容纳：成员最小宽之和已超过父宽 ⇒ 任何分配动作（压缩/换行/裁剪，LY3）都无法让整带放下。
+        // 这一位把「只发 Warn 的未实现能力」升级为可判定的结构事实，不改变本趟分配结果。
+        var infeasible = minSum > band.ParentWidth;
+
         FrontEndDrivenLog.Log("Layout_Band_Overflow", new
         {
             parent = ControlNameOf(parent),
@@ -923,6 +929,8 @@ public class LayoutSystem
             bandHeight = band.Height,
             parentWidth = band.ParentWidth,
             overflowPx,
+            infeasible,
+            minSumPx = minSum,
             memberCount = band.Members.Count,
             members = string.Join(" | ", members)
         });

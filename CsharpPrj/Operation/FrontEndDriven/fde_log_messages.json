@@ -163,7 +163,7 @@
       "category": "FrontEndDriven.Layout"
     },
     "Layout_Band_Overflow": {
-      "template": "[布局] 行带溢出（带级汇总，成员明细内附） — parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, memberCount={memberCount}, members={members}",
+      "template": "[布局] 行带溢出（带级汇总，成员明细内附） — parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, infeasible={infeasible}, minSumPx={minSumPx}, memberCount={memberCount}, members={members}",
       "level": "Warn",
       "category": "FrontEndDriven.Layout"
     },
@@ -1164,7 +1164,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "surface.frame.present_unfulfilled": {
-      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, verdict={verdict}, migrationCondition={migrationCondition}",
+      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, judgedBy={judgedBy}, claimScope={claimScope}, migrationCondition={migrationCondition}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },

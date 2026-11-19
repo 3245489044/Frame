@@ -228,6 +228,24 @@ public readonly record struct SurfaceComposedCard(
     float Scale);
 
 /// <summary>
+/// 交互相位的**状态墨**（hover / press）：由调用方按命中相位给出，合成器只负责按卡面 alpha 叠加。
+/// <para>为什么由调用方给色：色值属于主题/词表（载体侧），合成器不得自建一套语义色；
+/// 这里只承诺"叠在卡面内部、不越出圆角/阴影"。</para>
+/// </summary>
+/// <param name="HoverKey">悬停卡键（null ⇒ 无悬停）。</param>
+/// <param name="PressKey">按下卡键（null ⇒ 无按下；优先级高于悬停）。</param>
+/// <param name="HoverTint">悬停墨色（A=0 ⇒ 不绘制）。</param>
+/// <param name="PressTint">按下墨色（A=0 ⇒ 不绘制）。</param>
+public readonly record struct SurfaceStateInk(string? HoverKey, string? PressKey, Color HoverTint, Color PressTint)
+{
+    /// <summary>无状态（不绘制任何墨）。</summary>
+    public static readonly SurfaceStateInk None = new(null, null, Color.Empty, Color.Empty);
+
+    /// <summary>是否有任何相位需要落墨。</summary>
+    public bool Any => (HoverKey is not null && HoverTint.A > 0) || (PressKey is not null && PressTint.A > 0);
+}
+
+/// <summary>
 /// 整窗合成器（**窗口像素唯一生产点**）：页场一次、每卡面一次、外阴影带一次，按深度序落一张位图。
 /// <para>顺序真源 = <see cref="SurfaceFrameSnapshot.OrderedKeys"/>（由 Composer 输出），
 /// 本类不自算排序、不读载体 z-order。</para>
@@ -270,7 +288,7 @@ public static class SurfaceWindowComposition
     /// <returns>实际落笔的卡数。</returns>
     public static int Compose(
         SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
-        Color pageBase)
+        Color pageBase, SurfaceStateInk ink = default, Rectangle? dirtyPx = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(cards);
@@ -279,6 +297,16 @@ public static class SurfaceWindowComposition
         using var graphics = Graphics.FromImage(target);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.CompositingMode = CompositingMode.SourceOver;
+
+        // 脏区合成：目标沿用上一帧（同尺寸复用）时只重画脏矩形；空脏区 = 本拍无像素变化，直接保留。
+        var savedScope = graphics.Save();
+        if (dirtyPx is { } requested)
+        {
+            var clip = Rectangle.Intersect(requested, new Rectangle(Point.Empty, target.Size));
+            if (clip.Width <= 0 || clip.Height <= 0) return 0;
+            graphics.SetClip(clip, CombineMode.Intersect);
+        }
+
         // 底色是不透明事实：页场缺失/透明时露出的就是它（legacy 由窗体 BackColor 承接同一层）。
         PaintPageBase(graphics, target.Size, pageBase);
 
@@ -309,6 +337,9 @@ public static class SurfaceWindowComposition
                 continue;
             }
 
+            // 脏区合成：与脏矩形不相交的卡不落笔（其余区域保留上一帧像素）。
+            if (dirtyPx is { } dirtyRect && !fit.OuterPx.IntersectsWith(dirtyRect)) continue;
+
             var saved = graphics.Save();
             try
             {
@@ -333,6 +364,16 @@ public static class SurfaceWindowComposition
 
                 // 面位图本身已含 pad 外圈阴影（02 §3.4：band 再画一次 = 2a−a²，band 内沿出现硬跳变）。
                 graphics.DrawImageUnscaled(bitmap, fit.OuterPx.Location);
+
+                // 交互相位墨：按卡面 alpha 叠加（圆角/阴影自然保留），优先级 press > hover。
+                if (ink.Any)
+                {
+                    if (string.Equals(card.Key, ink.PressKey, StringComparison.Ordinal) && ink.PressTint.A > 0)
+                        DrawStateInk(graphics, bitmap, fit.OuterPx.Location, ink.PressTint);
+                    else if (string.Equals(card.Key, ink.HoverKey, StringComparison.Ordinal) && ink.HoverTint.A > 0)
+                        DrawStateInk(graphics, bitmap, fit.OuterPx.Location, ink.HoverTint);
+                }
+
                 drawn++;
             }
             finally
@@ -342,7 +383,64 @@ public static class SurfaceWindowComposition
         }
 
         System.Threading.Interlocked.Add(ref _facesDrawn, drawn);
+        graphics.Restore(savedScope);
         return drawn;
+    }
+
+    /// <summary>
+    /// 把状态墨叠到卡面**副本**上（只改 A&gt;0 的像素，保留圆角/阴影的 alpha 轮廓）。
+    /// <para>为什么用副本而不是直接改面：面归快照所有，合成期只读；副本只活在这一笔落墨内。</para>
+    /// </summary>
+    private static void DrawStateInk(Graphics graphics, Bitmap face, Point location, Color tint)
+    {
+        using var copy = new Bitmap(face.Width, face.Height, PixelFormat.Format32bppArgb);
+        using (var paint = Graphics.FromImage(copy))
+        {
+            paint.CompositingMode = CompositingMode.SourceCopy;
+            paint.DrawImageUnscaled(face, 0, 0);
+        }
+
+        ApplyTint(copy, tint);
+        graphics.DrawImageUnscaled(copy, location);
+    }
+
+    /// <summary>按直序 ARGB 逐像素混入墨色（A 不变；B,G,R,A 为 32bpp 内存序）。</summary>
+    private static void ApplyTint(Bitmap bitmap, Color tint)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = Math.Abs(data.Stride) * data.Height;
+            var buffer = new byte[bytes];
+            Marshal.Copy(data.Scan0, buffer, 0, bytes);
+
+            var inkAlpha = tint.A;
+            var remain = 255 - inkAlpha;
+            var tr = tint.R;
+            var tg = tint.G;
+            var tb = tint.B;
+
+            for (var y = 0; y < data.Height; y++)
+            {
+                var row = y * data.Stride;
+                for (var x = 0; x < data.Width; x++)
+                {
+                    var offset = row + x * 4;
+                    if (buffer[offset + 3] == 0) continue; // 卡面外（透明）不落墨
+
+                    buffer[offset] = (byte)((buffer[offset] * remain + tb * inkAlpha) / 255);
+                    buffer[offset + 1] = (byte)((buffer[offset + 1] * remain + tg * inkAlpha) / 255);
+                    buffer[offset + 2] = (byte)((buffer[offset + 2] * remain + tr * inkAlpha) / 255);
+                }
+            }
+
+            Marshal.Copy(buffer, 0, data.Scan0, bytes);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
     }
 
     /// <summary>

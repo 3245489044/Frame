@@ -571,6 +571,13 @@ public static partial class SkinDecorator
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static void InvalidateComposedWindow(Form? form)
+        => InvalidateComposedWindow(form, null);
+
+    /// <summary>
+    /// 失效合成视口（PaintFree / SliceViewport）；<paramref name="dirtyPx"/> 非空时只失效与其相交的控件。
+    /// <para>null = 整窗（首次/尺寸变化/页场换代）；空矩形 = 无像素变化（不失效任何控件）。</para>
+    /// </summary>
+    internal static void InvalidateComposedWindow(Form? form, Rectangle? dirtyPx)
     {
         if (form is null) return;
         foreach (var pair in States)
@@ -580,6 +587,21 @@ public static partial class SkinDecorator
             if (!pair.Value.PaintFree && !pair.Value.SliceViewport) continue;
             if (control.IsDisposed || !control.IsHandleCreated) continue;
             if (!ReferenceEquals(control.FindForm(), form)) continue;
+
+            if (dirtyPx is { } dirty)
+            {
+                if (dirty.IsEmpty) continue;
+                try
+                {
+                    var origin = form.PointToClient(control.PointToScreen(Point.Empty));
+                    if (!new Rectangle(origin, control.ClientSize).IntersectsWith(dirty)) continue;
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+            }
+
             control.Invalidate();
         }
     }

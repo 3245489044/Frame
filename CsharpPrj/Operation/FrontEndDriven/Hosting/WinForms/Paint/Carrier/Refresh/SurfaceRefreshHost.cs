@@ -302,6 +302,16 @@ internal sealed class SurfaceRefreshHost
             : 0;
 
     /// <summary>
+    /// 就绪超时裁决是否已发出（唯一判决点 = <see cref="ObservePresentCore"/> 的 ready-timeout 分支）。
+    /// <para>呈现心跳只读本事实决定是否落证据行；禁止再用第二个时钟（账本首合成时刻）独立重判同一裁决 ——
+    /// 两个起点不同会产生同名 verdict 的两条结论（D3）。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    internal static bool ReadyTimeoutReported(Form? form)
+        => form is not null && Hosts.TryGetValue(form, out var host)
+            && System.Threading.Volatile.Read(ref host._readyTimeoutReported) != 0;
+
+    /// <summary>
     /// 进程内合成路径交付总数（不区分窗口）：只回答「有没有一帧合成结果真的上过屏」，
     /// 不回答「上的是不是正确的那一帧」（像素正确性仍由探针/金样判定）。crit:micro
     /// </summary>
@@ -455,6 +465,8 @@ internal sealed class SurfaceRefreshHost
         ("captureComputedControlCount", ClaimScope.Executed, () => CaptureComputedControlCount),
         ("pointerPublishCount", ClaimScope.Executed, () => PointerPublishCount),
         ("pointerKickCount", ClaimScope.Executed, () => PointerKickCount),
+        // 交互相位踢帧：hover/down 变化是否真的推动了帧（与光斑命中分开归因）。
+        ("pointerStateKickCount", ClaimScope.Executed, () => PointerStateKickCount),
         // 指针跳过账：publish 增长而 kick 不增长时，本数区分「命中 0 卡按设计跳过」与「踢拍丢了」。
         ("pointerSkipCount", ClaimScope.Executed, () => PointerSkipCount),
         // 四计数（C7）之三：板写入的帧数/格数/写后版本（唯一来源 = SurfaceFrameComposer 写入口）。
@@ -467,6 +479,10 @@ internal sealed class SurfaceRefreshHost
         // 合成帧「是否真的上屏」的唯一进程级读数：composedFrames 增长而本数恒 0 = 合成过但一帧未交付。
         // 注意与 present_tick 的 composedDeliveries 区分：那是本窗口 present 账本的读数，这里是刷新路径的投递数。
         ("refreshDeliveredFrames", ClaimScope.Executed, () => ComposedDeliveryTotal),
+        // 合成调用数（进程级、跨窗口、无重置）＝ SurfaceFrameComposer.ComposeCalls；与「产出帧数」不是同一量纲。
+        // Snapshot 顶层已有同名键（值优先），本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，
+        // 读者无法判断它是「实跑」还是「接线」（R5）。counterScope=process 由字段语义固定。
+        ("composedFrames", ClaimScope.Executed, () => SurfaceFrameComposer.ComposeCalls),
     };
 
     internal static IReadOnlyDictionary<string, object?> HealthDetail()
@@ -1295,6 +1311,9 @@ internal sealed class SurfaceRefreshHost
             host.RequestProjectionFlush();
             return;
         }
+        // 几何变化 = 背板内容（非玻璃控件的像素）也可能变了：背板版本必须同拍前移，
+        // 否则逐卡面会继续命中「旧位置的背景 + 旧阴影」（面键含背板版本，见 SurfaceCardFaceCache）。
+        SurfaceWindowBackdropSource.NotifyContentChanged(form);
         host.MarkWindowDirty("surface-layout");
     }
 
@@ -1322,6 +1341,8 @@ internal sealed class SurfaceRefreshHost
         UiPost.PostTail(_form, "surface.projection-flush:" + _windowId, () =>
         {
             System.Threading.Interlocked.Increment(ref _projectionFlushes);
+            // 投影结束 = 本趟几何已定稿：背板内容版本同点前移（逐卡面键含它，见 SurfaceCardFaceCache）。
+            SurfaceWindowBackdropSource.NotifyContentChanged(_form);
             MarkWindowDirty("projection-echo");
         }, "projection-echo");
     }
@@ -1444,6 +1465,18 @@ internal sealed class SurfaceRefreshHost
     // 与「命中 0 张卡」是两个不同事实（0 是合法测量），故用同一常量在写侧与读侧表达，不再各自硬写 -1。
     private int _lastPointerHitCards = PointerGeometryUnknown;
     private int _lastPointerDirtyCards = PointerGeometryUnknown;
+
+    /// <summary>上一次发布的悬停卡键（null = 指针不在任何卡上；相位变化的比较基准）。</summary>
+    private string? _lastHoverKey;
+
+    /// <summary>上一次发布的按下态（与 <see cref="_lastHoverKey"/> 一起构成交互相位）。</summary>
+    private bool _lastHoverDown;
+
+    /// <summary>因交互相位变化而踢帧的次数（与光斑命中踢帧分开记账）。</summary>
+    private static long _pointerStateKicks;
+
+    /// <summary>交互相位踢帧计数（resize 之外，hover/down 是否真的推动了帧，用它复算）。</summary>
+    internal static long PointerStateKickCount => System.Threading.Interlocked.Read(ref _pointerStateKicks);
 
     /// <summary>
     /// 本拍交付耗时（毫秒）。**null = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。
@@ -1595,6 +1628,16 @@ internal sealed class SurfaceRefreshHost
 
         var emitter = SurfaceLightPointer.BuildPointerEmitter(pointer, originX, originY, widthDip, heightDip);
         var previousEmitter = SurfaceLightRegistry.Pointer;
+
+        // 交互相位（悬停卡 + 按下）与光斑是两条独立的像素影响面：
+        // 合成模式下控件不自绘，平台 hover/press 不产生像素，相位变化必须自己踢一帧。
+        var hoverKey = HoverKeyOf(pointer);
+        var down = pointer.Down && hoverKey is not null;
+        var phaseChanged = !string.Equals(hoverKey, _lastHoverKey, StringComparison.Ordinal) || down != _lastHoverDown;
+        _lastHoverKey = hoverKey;
+        _lastHoverDown = down;
+        if (phaseChanged) System.Threading.Interlocked.Increment(ref _pointerStateKicks);
+
         // 只增加可观测性：「开关关闭 / 指针在窗口外 ⇒ 不生产成员」的行为不变；
         // 这里把「未生产」的原因写清楚，避免与「生产了但没显示」在日志上不可区分。
         if (emitter is null)
@@ -1605,46 +1648,63 @@ internal sealed class SurfaceRefreshHost
 
         var before = SurfaceLightRegistry.PointerRevision;
         SurfaceLightRegistry.PublishPointer(emitter);
-        if (SurfaceLightRegistry.PointerRevision == before) return; // 静止：不标脏、不踢拍。
+        // 静止且相位未变 ⇒ 不标脏、不踢拍；相位变化时即使光斑不变（关灯/权重 0）也必须踢。
+        if (SurfaceLightRegistry.PointerRevision == before && !phaseChanged) return;
 
         System.Threading.Interlocked.Increment(ref _pointerPublishes);
 
         // 指针光确实逐卡改像素（SurfacePaintEngine.PaintSpotHighlight 用 emitter.LocalX/LocalY 落笔）。
         // 但窗口内移动时 PointerWeight 恒定，只有「光斑覆盖到的卡」像素会变 ⇒ 按命中集缩小标脏范围：
-        //   命中 0 张 ⇒ 只更新光态/覆盖层，不 Kick 整帧；
+        //   命中 0 张 ⇒ 只更新光态/覆盖层，不 Kick 整帧（相位变化除外）；
         //   进入/离开窗口 ⇒ PointerWeight 0↔峰值，全部卡镜面一起变，必须整帧（不能跳）。
-        var crossing = (previousEmitter is null) != (emitter is null);
-        if (!crossing)
+        if (emitter is not { } pointerEmitter)
         {
-            var pointerEmitter = emitter!.Value;
-            var hits = CountPointerHitCards(in pointerEmitter, out var dirty);
-            _lastPointerHitCards = hits;
-            _lastPointerDirtyCards = dirty;
-            // 成员已生产，但命中 0 张卡面 ⇒ 有成员、无显示：与 absent 分开记账。
-            SkinDiagnostics.RecordPointerMember(
-                "winforms",
-                hits == 0 ? "unpainted" : hits == PointerGeometryUnknown ? "produced-geometry-unknown" : "painted",
-                PointerDetail(in pointerEmitter, hits, dirty));
-            if (hits == 0)
-            {
-                System.Threading.Interlocked.Increment(ref _pointerSkips);
-                return;
-            }
+            // 无光成员（关灯/在窗外）：只有相位变化能产生像素影响。
+            _lastPointerHitCards = 0;
+            _lastPointerDirtyCards = 0;
         }
         else
         {
-            _lastPointerHitCards = PointerGeometryUnknown;
-            _lastPointerDirtyCards = PointerGeometryUnknown;
-            // 进入窗口 = 成员刚被生产；离开窗口（emitter=null）已由 absent 记账，此处不重复。
-            if (emitter is { } entered)
+            var crossing = previousEmitter is null;
+            if (!crossing)
             {
+                var hits = CountPointerHitCards(in pointerEmitter, out var dirty);
+                _lastPointerHitCards = hits;
+                _lastPointerDirtyCards = dirty;
+                // 成员已生产，但命中 0 张卡面 ⇒ 有成员、无显示：与 absent 分开记账。
+                SkinDiagnostics.RecordPointerMember(
+                    "winforms",
+                    hits == 0 ? "unpainted" : hits == PointerGeometryUnknown ? "produced-geometry-unknown" : "painted",
+                    PointerDetail(in pointerEmitter, hits, dirty));
+                if (hits == 0 && !phaseChanged)
+                {
+                    System.Threading.Interlocked.Increment(ref _pointerSkips);
+                    return;
+                }
+            }
+            else
+            {
+                _lastPointerHitCards = PointerGeometryUnknown;
+                _lastPointerDirtyCards = PointerGeometryUnknown;
+                // 进入窗口 = 成员刚被生产；离开窗口（emitter=null）已由 absent 记账，此处不重复。
                 SkinDiagnostics.RecordPointerMember(
                     "winforms", "produced",
-                    PointerDetail(in entered, hits: PointerGeometryUnknown, dirtyCards: PointerGeometryUnknown) + " transition=enter");
+                    PointerDetail(in pointerEmitter, hits: PointerGeometryUnknown, dirtyCards: PointerGeometryUnknown) + " transition=enter");
             }
         }
 
-        MarkWindowDirty("pointer");
+        MarkWindowDirty(phaseChanged ? "pointer-state" : "pointer");
+    }
+
+    /// <summary>
+    /// 指针所在卡键（null = 不在任何卡上）：**命中语义**按控件矩形判，与光斑的"面矩形 + 半径"无关。
+    /// <para>顺序取声明序里最后一张包含该点的卡（输入期没有 OrderedKeys，不做 z 排序）。</para>
+    /// </summary>
+    private string? HoverKeyOf(SurfacePointerState pointer)
+    {
+        var snapshot = _store.Read(_windowId);
+        // 命中规则与合成判据共用同一实现（SurfacePointerHitState），不另写一份矩形包含。
+        return SurfacePointerHitState.HoverKeyOf(SurfacePointerHitState.AreasOf(snapshot), pointer);
     }
 
     /// <summary>未生产指针成员的结构化原因（开关/指针位置/权重/几何；调用方给出真实取值）。</summary>

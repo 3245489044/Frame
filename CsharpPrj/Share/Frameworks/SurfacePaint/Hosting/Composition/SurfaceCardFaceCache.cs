@@ -20,14 +20,17 @@ namespace Share.SurfacePaint.Hosting;
 /// </summary>
 public sealed class SurfaceCardFaceCache
 {
-    /// <summary>缓存键（四元组；字段缺一 ⇒ 构造时抛，禁默认值）。</summary>
+    /// <summary>缓存键（六元组；字段缺一 ⇒ 构造时抛，禁默认值）。</summary>
     /// <param name="CardKey">稳定卡键。</param>
     /// <param name="WidthPx">期望面宽（像素）。</param>
     /// <param name="HeightPx">期望面高（像素）。</param>
+    /// <param name="OriginXPx">卡在窗体客户区内的像素 X（背板取样原点：位移必须换面，否则粘旧背景）。</param>
+    /// <param name="OriginYPx">卡在窗体客户区内的像素 Y。</param>
     /// <param name="LightToken">光签名（必须与面指纹同一枚令牌：指针命中卡用动态令牌）。</param>
     /// <param name="CompositionMode">合成模式令牌（含背景代次；模式变了像素口径就变）。</param>
     public readonly record struct Key(
-        string CardKey, int WidthPx, int HeightPx, string LightToken, string CompositionMode);
+        string CardKey, int WidthPx, int HeightPx, int OriginXPx, int OriginYPx,
+        string LightToken, string CompositionMode);
 
     private sealed class Entry
     {
@@ -77,15 +80,18 @@ public sealed class SurfaceCardFaceCache
     }
 
     /// <summary>
-    /// 构造四元组键（**唯一构造点**）：任一项缺失/非法 ⇒ 抛（禁用默认值把缺失静默成一个合法键）。
+    /// 构造六元组键（**唯一构造点**）：任一项缺失/非法 ⇒ 抛（禁用默认值把缺失静默成一个合法键）。
     /// </summary>
     /// <param name="cardKey">稳定卡键。</param>
     /// <param name="widthPx">期望面宽（像素，&gt;0）。</param>
     /// <param name="heightPx">期望面高（像素，&gt;0）。</param>
+    /// <param name="originXPx">卡在窗体客户区内的像素 X（背板取样原点）。</param>
+    /// <param name="originYPx">卡在窗体客户区内的像素 Y。</param>
     /// <param name="lightToken">光签名（非空）。</param>
     /// <param name="compositionMode">合成模式令牌（非空）。</param>
     public static Key KeyOf(
-        string? cardKey, int widthPx, int heightPx, string? lightToken, string? compositionMode)
+        string? cardKey, int widthPx, int heightPx, int originXPx, int originYPx,
+        string? lightToken, string? compositionMode)
     {
         if (string.IsNullOrWhiteSpace(cardKey))
         {
@@ -108,7 +114,7 @@ public sealed class SurfaceCardFaceCache
             throw new ArgumentException("合成模式不得为空：模式决定像素口径", nameof(compositionMode));
         }
 
-        return new Key(cardKey!, widthPx, heightPx, lightToken!, compositionMode!);
+        return new Key(cardKey!, widthPx, heightPx, originXPx, originYPx, lightToken!, compositionMode!);
     }
 
     /// <summary>

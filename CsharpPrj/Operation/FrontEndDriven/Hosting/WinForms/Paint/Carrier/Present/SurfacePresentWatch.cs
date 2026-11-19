@@ -230,10 +230,11 @@ internal static class SurfacePresentWatch
             }));
 
         // ④ 长期并存告警（每窗口一次）：申请 ≠ 生效必须有名有姓，不许无声共存。
-        // 判据只读账本：进了合成段（FirstComposeMs≠0）且一帧未成、且首次尝试已超就绪时限。
-        // 结构上不可能误发：账存在但生命周期内零申请 ⇒ 时长恒 0；零客户区在合成段之前就被拒，不置起点。
-        if (present is { } settled
-            && settled.Ledger.OutstandingComposeMs(now) >= SurfacePresentModelMachine.ReadyTimeoutMs
+        // 判据只读**唯一判决点**的既成事实（SurfaceRefreshHost.ObservePresentCore 的 ready-timeout 分支）：
+        // 原实现此处用「账本首合成时刻 + ReadyTimeoutMs」再独立算一遍，与状态机起点不同 ⇒ 同一 verdict 两个求值点（D3）。
+        // 结构上不可能误发：裁决未发出 ⇒ 本行不发；零客户区在合成段之前就被拒，不置起点。
+        if (present is { }
+            && SurfaceRefreshHost.ReadyTimeoutReported(form)
             && LogEmissionGate.ShouldEmitOnce(state.EmissionScope, "surface.frame.present_unfulfilled"))
         {
             FrontEndDrivenLog.Log("surface.frame.present_unfulfilled", new
@@ -248,7 +249,9 @@ internal static class SurfacePresentWatch
                 emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
                 composedDeliveries = SurfacePresentHost.PresentCounterText.Of(deliveriesAfter),
                 watchDrives = SurfacePresentHost.PresentCounterText.Of(watchDrives),
-                verdict = "surface-present-ready-timeout",
+                // 本行是**证据引用**，不是第二判决：判决由状态机唯一给出，此处只指向它（同一 verdict 不出现两个求值点）。
+                judgedBy = "surface-present-ready-timeout",
+                claimScope = "evidence",
                 migrationCondition = MigrationCondition,
             });
         }

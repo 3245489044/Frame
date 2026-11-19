@@ -12,6 +12,12 @@ namespace SurfacePaint.Contracts;
 /// <param name="StampMs">采集时刻（<see cref="System.Environment.TickCount64"/>）。</param>
 public readonly record struct SurfacePointerState(float X, float Y, bool Inside, long StampMs)
 {
+    /// <summary>
+    /// 左键是否按下（交互相位来源；与坐标同源，避免宿主另读一份按键状态）。
+    /// <para>Transparent 控件的按下态必须进帧：合成模式下控件不自绘，平台按下态不会产生像素。</para>
+    /// </summary>
+    public bool Down { get; init; }
+
     /// <summary>不可用占位（端口未就绪/窗口外）：权重 0，禁伪造坐标冒充有值。</summary>
     public static readonly SurfacePointerState Unavailable = new(0f, 0f, false, 0L);
 }

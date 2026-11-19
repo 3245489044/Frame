@@ -200,6 +200,12 @@ public sealed class TypeTimingAccumulator
                 maxTicks = bucket.MaxTicks;
         }
 
+        // 零贡献段不产出计时行：`LayoutProjection_summary` 已声明 totalChanged=0，
+        // 再打一条 count=N/totalMs=0 只是纯噪声（同一事实的第二出口，且无诊断价值）。
+        // 零贡献 ≠ 未观测：该趟事实仍由 summary 行承载。
+        if (totalTicks == 0)
+            return;
+
         if (totalTicks * ticksToMs < SlowSegmentLogMs)
         {
             var aggregateMs = totalTicks * ticksToMs;

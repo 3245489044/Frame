@@ -229,11 +229,11 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Warning",
-      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, verdict={verdict}, migrationCondition={migrationCondition}",
-      "placeholders": ["chain", "composedDeliveries", "composedPresents", "emptyPresents", "intent", "migrationCondition", "model", "presentRequests", "sinceMountMs", "verdict", "watchDrives", "window"],
-      "triggers": ["SurfacePresentWatch.Tick（申请 composed 且超过就绪时限仍未生效，每窗口 1 条）"],
+      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, judgedBy={judgedBy}, claimScope={claimScope}, migrationCondition={migrationCondition}",
+      "placeholders": ["chain", "claimScope", "composedDeliveries", "composedPresents", "emptyPresents", "intent", "judgedBy", "migrationCondition", "model", "presentRequests", "sinceMountMs", "watchDrives", "window"],
+      "triggers": ["SurfacePresentWatch.Tick（唯一判决点已发 ready-timeout 后落证据行，每窗口 1 条）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "intent=composed 与 model=legacy 长期并存时必须有名有姓：chain 给出断点归因，verdict=surface-present-ready-timeout 指向状态机的既有裁决（本行不另立判据），migrationCondition 固定文案声明唯一迁移条件。"
+      "note": "本行是**证据引用**不是第二判决（2026-11-19 D3）：触发条件从「账本首合成时刻 + ReadyTimeoutMs」改为只读 SurfaceRefreshHost.ReadyTimeoutReported（ObservePresentCore 的 ready-timeout 分支），同一 verdict 不再有两个起点不同的求值点；judgedBy 指向状态机裁决，claimScope=evidence 声明本行不构成判定；migrationCondition 固定文案声明唯一迁移条件。"
     },
     {
       "domain": "整屏求值",

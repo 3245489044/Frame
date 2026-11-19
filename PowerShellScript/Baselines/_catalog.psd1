@@ -121,6 +121,7 @@
         @{ File = 'Build\UnchangedBuildForbidden.psd1'; Role = 'Data'; Domain = 'Build'; Gate = 'UnchangedBuildForbidden'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Projects\BuildFramework\Gates\Check-UnchangedBuildForbidden.ps1' }
         @{ File = 'Build\BuildScope.psd1'; Role = 'Register'; Domain = 'Build'; Gate = ''; Shape = 'Table'; Origins = @('Derived'); Consumer = 'Projects\BuildFramework\Mapping\BuildScope.psm1' }
     @{ File = 'Build\BuildPlanBudget.psd1'; Role = 'Data'; Domain = 'Build'; Gate = 'BuildPlanBudget'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Build\Check-BuildPlanBudget.ps1' }
+        @{ File = 'Build\BuildPhaseCoverage.psd1'; Role = 'Data'; Domain = 'Build'; Gate = 'BuildPhaseCoverage'; Shape = 'FactRow'; Origins = @('Derived'); Consumer = 'Environment\CentralTest\Tools\Gate\Build\Check-BuildPhaseCoverage.ps1' }
         @{ File = 'Meta\DeclarationLayout.psd1'; Role = 'Data'; Domain = 'Meta'; Gate = 'DeclarationLayout'; Shape = 'FactRow'; Origins = @('Derived', 'Debt'); Consumer = 'Frame\PowerShellScript\Operation\DSL\Meta\Check-DeclarationLayout.ps1'; DueWhen = 'MigrationRootFiles 于 Batch 2 完成后清空' }
         @{ File = 'Meta\ConfigPaths.psd1'; Role = 'Data'; Domain = 'Meta'; Gate = 'ConfigPaths'; Shape = 'FactRow'; Origins = @('Derived', 'Debt'); Consumer = 'Frame\PowerShellScript\Operation\DSL\Meta\Check-ConfigPaths.ps1'; DueWhen = 'DebtAllowlist 于 Batch 3 归零' }
 

@@ -375,6 +375,9 @@ public class LayoutSystem
                     scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
                     remaining = verdict.Remaining,
                     passes = verdict.Passes,
+                    initialPending = outcome.InitialPendingCount,
+                    maxLayoutPasses = LayoutConvergencePolicy.MaxLayoutPasses,
+                    convergedRaw = outcome.Converged,
                     entities = string.Join(",", names),
                 });
             }

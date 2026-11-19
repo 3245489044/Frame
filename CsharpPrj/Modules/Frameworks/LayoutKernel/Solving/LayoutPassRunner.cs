@@ -14,10 +14,11 @@ public readonly record struct LayoutComputeOutcome(bool Computed, bool BlockedBy
     public static LayoutComputeOutcome Succeeded(bool sizeChanged) => new(true, false, sizeChanged);
 }
 
-/// <summary>一趟收敛的度量（趟数 / 是否收敛 / 滞留 / 计算与扫描次数）。</summary>
+/// <summary>一趟收敛的度量（趟数 / 是否收敛 / 初始待算 / 剩余 / 计算与扫描次数）。</summary>
 public readonly record struct LayoutPassOutcome(
     int Passes,
     bool Converged,
+    int InitialPendingCount,
     int RemainingPending,
     int ComputeAttempts,
     int ReconcileScans);
@@ -54,6 +55,7 @@ public sealed class LayoutPassRunner<TNode>
         int computeAttempts = 0;
         bool converged = false;
         var resized = new List<TNode>();
+        int initialPendingCount = pending.Count;
 
         for (; passes < LayoutConvergencePolicy.MaxLayoutPasses; passes++)
         {
@@ -91,6 +93,6 @@ public sealed class LayoutPassRunner<TNode>
             }
         }
 
-        return new LayoutPassOutcome(passes, converged, pending.Count, computeAttempts, reconcileScans);
+        return new LayoutPassOutcome(passes, converged, initialPendingCount, pending.Count, computeAttempts, reconcileScans);
     }
 }

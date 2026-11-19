@@ -92,6 +92,13 @@
         Layer    = 'gate'
     }
 
+    BuildPhaseCoverage = @{
+        Declared = 'PhaseTimingCoverage'
+        Carrier  = 'gates.json totals 段字段（覆盖率/子账闭合/包含关系）+ 计时词汇表'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildPhaseCoverage.ps1'
+        Layer    = 'gate'
+    }
+
     BuildReceiptSchema = @{
         Declared = 'BuildReceiptSchema'
         Carrier  = 'receipts schema/字段闭合（elapsed_ms/counts/degraded/三段分账）'

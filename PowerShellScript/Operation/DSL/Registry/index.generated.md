@@ -1,4 +1,4 @@
-﻿# 门禁索引（生成产物，禁手改）
+# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
@@ -155,7 +155,7 @@
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
-## Build（17 件）
+## Build（24 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -164,18 +164,25 @@
 | `BinaryContract` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BinaryContract.ps1` |
 | `BuildFrameworkModules` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildFrameworkModules.ps1` |
 | `BuildGraph` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildGraph.ps1` |
+| `BuildImpactSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildImpactSingle.ps1` |
+| `BuildPhaseCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildPhaseCoverage.ps1` |
 | `BuildPlanBudget` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildPlanBudget.ps1` |
 | `BuildPlanClosure` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanClosure.ps1` |
 | `BuildPlanSchema` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanSchema.ps1` |
 | `BuildPlanScope` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanScope.ps1` |
 | `BuildPlanSingleActive` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildPlanSingleActive.ps1` |
+| `BuildReasonVocabulary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildReasonVocabulary.ps1` |
 | `BuildReceiptBinding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildReceiptBinding.ps1` |
+| `BuildScopeClosed` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeClosed.ps1` |
 | `BuildScopeProjects` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeProjects.ps1` |
 | `BuildTargetMap` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildTargetMap.ps1` |
 | `DistributionIncrement` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-DistributionIncrement.ps1` |
 | `NoFullBake` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-NoFullBake.ps1` |
 | `ProvenanceBinding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceBinding.ps1` |
+| `ProvenanceConvergence` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceConvergence.ps1` |
+| `ProvenanceScopeProjection` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceScopeProjection.ps1` |
 | `ProvenanceSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceSingle.ps1` |
+| `UnchangedBuildForbidden` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-UnchangedBuildForbidden.ps1` |
 
 ## Constraint（23 件）
 
@@ -239,7 +246,7 @@
 | `TableConvergenceSingleEntry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableConvergenceSingleEntry.ps1` |
 | `TableWriteDeclaration` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableWriteDeclaration.ps1` |
 
-## Declarations（12 件）
+## Declarations（13 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -247,6 +254,7 @@
 | `DeclaredFlowConsumers` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-DeclaredFlowConsumers.ps1` |
 | `EmptyReasonLiveness` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-EmptyReasonLiveness.ps1` |
 | `FactFieldCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-FactFieldCoverage.ps1` |
+| `FactManifest` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-FactManifest.ps1` |
 | `FactProducerSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-FactProducerSingle.ps1` |
 | `InitGuards` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-InitGuards.ps1` |
 | `LogMessages` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-LogMessages.ps1` |
@@ -390,7 +398,7 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（33 件）
+## Process（36 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -403,9 +411,12 @@
 | `CommandSpecCoverage` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-CommandSpecCoverage.ps1` |
 | `ContainerSemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-ContainerSemantics.ps1` |
 | `DeclarationCapability` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-DeclarationCapability.ps1` |
+| `DeclaredAssertionBinding` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-DeclaredAssertionBinding.ps1` |
 | `DimensionReduction` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-DimensionReduction.ps1` |
+| `DomainManifestRequired` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-DomainManifestRequired.ps1` |
 | `EngineAssemblyPlan` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EngineAssemblyPlan.ps1` |
 | `EntityExistenceSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EntityExistenceSingleSource.ps1` |
+| `EntrySingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EntrySingle.ps1` |
 | `FragmentBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FragmentBoundary.ps1` |
 | `FrameFactCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FrameFactCoverage.ps1` |
 | `HistorySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-HistorySemantics.ps1` |
@@ -453,7 +464,7 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（29 件）
+## Ui（31 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -476,6 +487,7 @@
 | `SurfaceNodeMatrix` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceNodeMatrix.ps1` |
 | `SurfaceNoPerControlTimer` | full | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1` |
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |
+| `SurfacePresentSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfacePresentSingle.ps1` |
 | `SurfaceRoleCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceRoleCoverage.ps1` |
 | `SurfaceSecondImplementation` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceSecondImplementation.gate.psd1` |
 | `SurfaceShadowSoft` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Spec\SurfaceShadowSoft.gate.psd1` |
@@ -486,6 +498,7 @@
 | `UiBundleSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiBundleSingle.ps1` |
 | `UiDecisionSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiDecisionSingle.ps1` |
 | `UiVocabularySingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiVocabularySingle.ps1` |
+| `VisualFrameSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\VisualFrame\Check-VisualFrameSingle.ps1` |
 
 ## Usharp（7 件）
 

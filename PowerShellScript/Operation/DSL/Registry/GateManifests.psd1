@@ -1498,6 +1498,14 @@
         Note   = '计划预算棘轮（载体 = Data\Tests\build-plan\<plan>\gates.json 结构事实）：msbuild_invocations/phase ≤ 1 ∧ asserts/plan ≤ 1 ∧ elapsed_ms ≤ 180000；账本缺失 ⇒ 可见跳过（-RequireLedger 判红）；负对照 asserts=2 必红'
     }
 
+    BuildPhaseCoverage = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '时间可归因（未归因缺口 ≤5%）：gates.json totals 段字段齐备 ∧ Σ覆盖段/total_ms ≥ 0.95 ∧ execute 子账闭合 ∧ refs ⊆ evidence；no-op/旧账本可见跳过；负对照 = -SelfTest（全覆盖绿 / 覆盖不足红 / 子账不闭合红 / 缺段红）'
+    }
+
     BakeRefsCoverage = @{
         Domain = 'Build'
         Args   = @{ Check = $true; NegativeControl = $true }

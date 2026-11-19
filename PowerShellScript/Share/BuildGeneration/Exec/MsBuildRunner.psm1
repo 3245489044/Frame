@@ -399,6 +399,8 @@ function Invoke-BuildMsBuildPhase {
         [AllowEmptyString()][string]$PhaseFingerprint = ''
     )
     $phaseProjectPaths = @($Projects | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+    # 段账：msbuild 之前的工作（restore 状态判定/指纹/清单落盘）由计划层归入 phaseprep（execute 子账）。
+    $prepWatch = [Diagnostics.Stopwatch]::StartNew()
     $restoreState = $null
     if ($PSBoundParameters.ContainsKey('PhaseRestorePending')) {
         $restorePending = @($PhaseRestorePending | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
@@ -467,6 +469,7 @@ function Invoke-BuildMsBuildPhase {
         Remove-Item -LiteralPath $ConsumedManifestDir -Recurse -Force
     }
 
+    $prepMs = [int64]$prepWatch.ElapsedMilliseconds
     $sw = [Diagnostics.Stopwatch]::StartNew()
     # 必须逐行落控制台：原生 stdout 若留在成功流，会被调用方 `$phaseRun = …` 捕获后丢弃 ⇒ 构建全过程静默。
     # 日志单源：进度事实只由 [Phase] built 承担（MSBuild 内建 `X -> path` 同事实，控制台抑制）；
@@ -562,6 +565,8 @@ function Invoke-BuildMsBuildPhase {
         Name      = $PhaseName
         ExitCode  = $rc
         ElapsedMs = [int]$sw.Elapsed.TotalMilliseconds
+        # msbuild 之前的工作耗时（restore 判定/指纹/清单）：归入计划层 phaseprep 子账。
+        PrepMs    = [int64]$prepMs
         Projects  = $phaseProjectPaths
     }
 }

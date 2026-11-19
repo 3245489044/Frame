@@ -56,13 +56,15 @@ public static class WinFormsPropertyProjector
         // 对齐是属性面契约的一部分：即使材质无实心底（透明标签）也必须落，故先于底色判定。
         ApplyTextAlignment(control);
 
-        // 色值来源唯一：优先读本帧数据面（与整窗合成同一帧）；不可用才回退材质声明面。
-        if (!TryGetProjectedColor(control, out var baseArgb)
-            && !TryGetOpaqueBase(control, material, out baseArgb))
+        // 色值来源唯一：单一解析器按序取（本帧数据面 → 合成图局部 → 父链不透明底），
+        // 只在此处决定来源；来源变化时落一条可归因日志（禁把三源散落在调用方）。
+        if (!TryResolvePropertyColor(control, material, out var baseArgb, out var colorSource))
         {
             reason = "no-opaque-base";
             return false;
         }
+
+        NotePropertyColorSource(control, material, colorSource);
 
         if (tintArgb is { } tint)
         {
@@ -228,6 +230,74 @@ public static class WinFormsPropertyProjector
             material = material.MaterialId,
             stroke = stroke.Value.ToArgb(),
             reason = "control-cannot-express-stroke",
+        });
+    }
+
+    /// <summary>
+    /// 属性色来源层（封闭枚举；与 <see cref="SurfaceHostCompositor.BehindOf"/> 同序）。
+    /// <para>用途只有一个：让「这一笔底色从哪来」可归因（帧数据面 / 合成图局部 / 父链不透明底）。</para>
+    /// </summary>
+    private enum PropertyColorSource
+    {
+        /// <summary>本帧数据面（Field 帧的卡样本；与整窗合成同一帧）。</summary>
+        Frame = 0,
+
+        /// <summary>本窗合成图局部均值。</summary>
+        Composite = 1,
+
+        /// <summary>父链不透明底 / 页底色（确定性下界）。</summary>
+        Parent = 2,
+    }
+
+    /// <summary>最近一次属性色来源（变化才落日志；每控件一条）。</summary>
+    private static readonly ConditionalWeakTable<Control, object> PropertyColorSources = new();
+
+    /// <summary>
+    /// 属性色的**唯一解析器**：帧数据面 → 合成图局部 → 父链不透明底，命中即返回。
+    /// <para>三个来源的优先级不在此重复实现：合成图/父链的次序由
+    /// <see cref="SurfaceHostCompositor.TrySolidFace"/> 单点决定，本方法只把结果映射成来源枚举。</para>
+    /// </summary>
+    private static bool TryResolvePropertyColor(
+        Control control, ResolvedMaterial material, out int argb, out PropertyColorSource source)
+    {
+        if (TryGetProjectedColor(control, out argb))
+        {
+            source = PropertyColorSource.Frame;
+            return true;
+        }
+
+        if (SurfaceHostCompositor.TrySolidFace(control, material, out var face))
+        {
+            argb = face.Argb;
+            source = face.Source == SurfaceBehindSource.Composite
+                ? PropertyColorSource.Composite
+                : PropertyColorSource.Parent;
+            return true;
+        }
+
+        argb = 0;
+        source = PropertyColorSource.Parent;
+        return false;
+    }
+
+    /// <summary>记录属性色来源（每控件同来源只一条；来源变化即重发）。</summary>
+    private static void NotePropertyColorSource(
+        Control control, ResolvedMaterial material, PropertyColorSource source)
+    {
+        if (PropertyColorSources.TryGetValue(control, out var last)
+            && last is PropertyColorSource prior
+            && prior == source)
+        {
+            return;
+        }
+
+        PropertyColorSources.AddOrUpdate(control, source);
+        FrontEndDrivenLog.Log("SkinDecorator_property_color_source", new
+        {
+            type = control.GetType().Name,
+            control = control.Name,
+            material = material.MaterialId,
+            source = source.ToString().ToLowerInvariant(),
         });
     }
 

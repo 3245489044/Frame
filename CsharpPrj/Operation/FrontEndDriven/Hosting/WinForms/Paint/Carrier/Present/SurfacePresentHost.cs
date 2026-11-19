@@ -318,7 +318,8 @@ internal static class SurfacePresentHost
         // 合并键的生命期跟着窗口：不清记账会让车道按「已销毁窗口的键」记代际，
         // 而同 id 的新窗口从 1 起算就会被判「代际回退」（INV-10）而永远投不进去。
         ForgetEvalKey(hook.WindowId);
-        SurfaceFieldFramePublisher.Forget(hook.WindowId);
+        // 帧通道与发布方同实例：清理入口只有这一处（禁并行保留第二份 Forget）。
+        Share.SurfaceVolume.SurfaceCompositionRoot.Ports.FrameChannel?.Forget(hook.WindowId);
     }
 
     /// <summary>

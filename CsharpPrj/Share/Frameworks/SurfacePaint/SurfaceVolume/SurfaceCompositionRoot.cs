@@ -122,6 +122,13 @@ public sealed record SurfacePipelinePorts
     /// 由引擎侧组合根注入实现，载体只读同一份数据面。</para>
     /// </summary>
     public ISurfaceFieldProjectionPort? Projection { get; init; }
+
+    /// <summary>
+    /// 帧通道（可空 = 未装配；装配后生产者写、投影器读的是**同一个实例**）。
+    /// <para>为什么必须注入而不是进程静态：生产者与读取方分别落在 Frame / Card 两侧，
+    /// 静态字典在「同一 Contract 被加载两份」时会静默失配，而实例由组合根持有即可保证同源。</para>
+    /// </summary>
+    public ISurfaceFieldFrameChannel? FrameChannel { get; init; }
 }
 
 /// <summary>
@@ -207,7 +214,8 @@ public static class SurfaceCompositionRoot
         ISurfaceVolumeCompositor? compositor = null,
         ISurfaceFieldPort? fieldWriter = null,
         ISurfaceOpticalFieldPort? optical = null,
-        ISurfaceFieldProjectionPort? projection = null)
+        ISurfaceFieldProjectionPort? projection = null,
+        ISurfaceFieldFrameChannel? frameChannel = null)
     {
         ArgumentNullException.ThrowIfNull(field);
 
@@ -219,6 +227,7 @@ public static class SurfaceCompositionRoot
             Field = fieldWriter,
             Optical = optical,
             Projection = projection,
+            FrameChannel = frameChannel,
         });
         return source;
     }

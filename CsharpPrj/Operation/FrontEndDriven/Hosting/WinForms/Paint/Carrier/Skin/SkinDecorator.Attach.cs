@@ -326,6 +326,9 @@ public static partial class SkinDecorator
     /// </summary>
     private static void ReportComposedPaintFallback(Control control)
     {
+        // 回退事实的运行期载体：计数只在真实回退时增长，供健康快照判「合成落笔是否真的没兑现」。
+        System.Threading.Interlocked.Increment(ref _composedPaintFallbacks);
+
         var form = control.FindForm();
         var key = $"fde:SkinDecorator_composed_paint_fallback|{form?.Name}|{control.Name}";
         if (!LogEmissionGate.ShouldEmit(key, 5000))
@@ -339,6 +342,11 @@ public static partial class SkinDecorator
             + $"control={DiagnosticLabel.Or(control.Name, DiagnosticLabel.Unnamed)}, form={form?.Name ?? "<null>"}, "
             + $"suppressed={LogEmissionGate.ConsumeSuppressed(key)}"));
     }
+
+    private static long _composedPaintFallbacks;
+
+    /// <summary>本进程「合成落笔失败 ⇒ 回退自绘」累计次数（健康快照的实跑判据）。</summary>
+    internal static long ComposedPaintFallbackCount => System.Threading.Interlocked.Read(ref _composedPaintFallbacks);
 
     /// <summary>关闭 owner-draw 并卸除全部已挂绘制（开关关闭 ⇒ 回到纯属性着色，零残留）。</summary>
     public static void Disable()

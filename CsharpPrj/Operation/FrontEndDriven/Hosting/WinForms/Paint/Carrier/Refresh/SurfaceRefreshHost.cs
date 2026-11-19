@@ -476,6 +476,9 @@ internal sealed class SurfaceRefreshHost
         ("boardVersion", ClaimScope.Executed, () => SurfaceFrameComposer.BoardVersion),
         // D8 运行期判据：legacy 页底分支命中数（composed 生效后应停止增长）。
         ("legacyPageFieldHits", ClaimScope.Executed, () => SurfacePaintSession.LegacyPageFieldHitCount),
+        // B4 运行期判据：合成落笔失败 ⇒ 回退自绘的次数（composed 生效后应停止增长；
+        // 与 legacyPageFieldHits 分账：前者是「合成图贴不上」，后者是「页底降级路」）。
+        ("composedPaintFallbacks", ClaimScope.Executed, () => SkinDecorator.ComposedPaintFallbackCount),
         // 合成帧「是否真的上屏」的唯一进程级读数：composedFrames 增长而本数恒 0 = 合成过但一帧未交付。
         // 注意与 present_tick 的 composedDeliveries 区分：那是本窗口 present 账本的读数，这里是刷新路径的投递数。
         ("refreshDeliveredFrames", ClaimScope.Executed, () => ComposedDeliveryTotal),

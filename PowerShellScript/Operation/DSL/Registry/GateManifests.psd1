@@ -3599,7 +3599,25 @@
         Family = 'Presentation'
         Form   = 'SingleSource'
         Tier   = 'fast'
-        Note   = '像素写者唯一（09 R2）：四处写入口都有 owner 守卫 + 会话按 owner 早退 + 叶子两处复核（-NegativeControl 为离线负对照）'
+        Note   = '像素写者唯一（09 R2）：四处写入口都有 owner 守卫 + 会话按 owner 早退 + 叶子两处复核 + 合成落笔回退计数有声明力（-NegativeControl 为离线负对照）'
+    }
+
+    SurfaceFieldSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '表面场单链：内核实现=0（未接线禁假件）/ 帧发布点=1 / 帧读取点=1（Hub）/ 投影端口消费≥1 / Card 侧零载体泄漏（-SelfTest 为离线负对照）'
+    }
+
+    SurfaceSceneSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '第二像素生产者退役守卫：ISurfaceCompositor 实现=0 ∧ 场景工厂=0（-SelfTest 为离线负对照）'
     }
 
     SurfaceSlotDeclaration = @{

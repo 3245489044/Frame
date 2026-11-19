@@ -601,58 +601,58 @@ public sealed class SurfaceFrameComposer
 
     /// <summary>
     /// 发布本帧数据面（唯一写点）：板版本 + 卡样本；不复制像素、不重算光学。
-    /// <para>卡样本的平均色取自已烘卡面（sRGB），τ 取自体积的 σ·厚度；二者都是本帧已有事实。</para>
+    /// <para>只发布**有消费者的字段**：卡键 / 平均色（属性通道）/ 着色（CSS）/ 板版本（对拍）。
+    /// 无面或继承卡**不发布样本**——宁可按「缺样本」可见化，也不用黑色冒充（AX.NoSilentOutlet）。</para>
     /// </summary>
     private static void PublishSurfaceFieldFrame(
         string windowId,
         long generation,
         List<SurfaceFieldCard>? cards,
-        IReadOnlyDictionary<string, SurfaceCardFace> faces,
-        List<VolumeModel>? volumes)
+        IReadOnlyDictionary<string, SurfaceCardFace> faces)
     {
         if (string.IsNullOrEmpty(windowId)) return;
 
-        var count = cards?.Count ?? 0;
-        var samples = new SurfaceFieldCardSample[count];
-        var boardVersion = BoardVersion ?? 0L;
-        var black = unchecked((int)0xFF000000);
+        // 未写板 ⇒ null（禁压成 0：0 是合法版本号，会把「从没写过板」伪装成「版本 0」）。
+        var boardVersion = BoardVersion;
+        var samples = new List<SurfaceFieldCardSample>(cards?.Count ?? 0);
 
-        for (var index = 0; index < count; index++)
+        if (cards is not null)
         {
-            var card = cards![index];
-            var average = black;
-            if (faces.TryGetValue(card.CardKey, out var face)
-                && face.Face is { Width: > 0, Height: > 0 } bitmap
-                && SurfaceRaster.TryAverageArgb(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height), out var argb))
+            foreach (var card in cards)
             {
-                average = unchecked((int)0xFF000000) | (argb & 0x00FFFFFF);
-            }
-
-            var tau = 1f;
-            if (volumes is not null)
-            {
-                foreach (var volume in volumes)
+                // 继承卡/无面的卡：像素来自下层，本卡没有可投影的平均色 ⇒ 不发布样本。
+                if (!faces.TryGetValue(card.CardKey, out var face)
+                    || face.Inherited
+                    || face.Face is not { Width: > 0, Height: > 0 } bitmap)
                 {
-                    if (volume.FaceId != card.FaceId) continue;
-                    tau = MathF.Exp(-Math.Max(0f, volume.SigmaPerDip) * Math.Max(0f, volume.ThicknessDip));
-                    break;
+                    continue;
                 }
-            }
 
-            samples[index] = new SurfaceFieldCardSample(
-                card.CardKey,
-                Math.Clamp(tau, 0f, 1f),
-                average,
-                0f,
-                0f,
-                average,
-                boardVersion);
+                // 平均色只采**卡内容区**：面 = 卡 + 2·pad（外阴影可达半径），整张位图的均值会被
+                // pad/阴影带与相邻内容拉偏，属性面据此上色会与"控件背后的真实像素"不同源。
+                // 内缩单源 = SurfaceFaceGeometry.PadOfFace（全仓唯一的"面−卡"减法）。
+                var pad = SurfaceFaceGeometry.PadOfFace(bitmap.Size, face.Bounds.Size);
+                var sample = pad.X > 0 || pad.Y > 0
+                    ? new Rectangle(
+                        pad.X, pad.Y,
+                        Math.Max(1, bitmap.Width - pad.X * 2),
+                        Math.Max(1, bitmap.Height - pad.Y * 2))
+                    : new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+                if (!SurfaceRaster.TryAverageArgb(bitmap, sample, out var argb))
+                {
+                    continue;
+                }
+
+                var opaque = unchecked((int)0xFF000000) | (argb & 0x00FFFFFF);
+                samples.Add(new SurfaceFieldCardSample(card.CardKey, opaque, opaque, boardVersion));
+            }
         }
 
-        SurfaceFieldFramePublisher.Publish(windowId, new SurfaceFieldFrame
+        // 发布面 = 组合根注入的同一实例（未装配 ⇒ 不发布；投影器按「无帧」可见化，禁伪造空帧）。
+        SurfaceCompositionRoot.Ports.FrameChannel?.Publish(windowId, new SurfaceFieldFrame
         {
             BoardVersion = boardVersion,
-            FormulaSignature = generation,
+            FrameGeneration = generation,
             Cards = samples,
         });
     }
@@ -1410,7 +1410,7 @@ public sealed class SurfaceFrameComposer
 
         // 唯一读面：本帧的板版本/签名/卡样本发布给三投影器（不产像素，只发布事实）。
         // 投影器读同一份 SurfaceFieldFrame；缺帧时显式回退，不各自重算。
-        PublishSurfaceFieldFrame(input.WindowId, generation, fieldCards, faces, volumeUnion);
+        PublishSurfaceFieldFrame(input.WindowId, generation, fieldCards, faces);
 
         // 帧末一条 summary：逐卡行退出热路径后，本帧的逐卡行落盘/折叠效果全部由这一条承载。
         // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`folded` = 被折叠进本行的卡数。

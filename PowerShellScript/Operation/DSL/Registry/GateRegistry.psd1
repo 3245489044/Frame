@@ -105,4 +105,18 @@
         Impl     = 'Projects/BuildFramework/Gates/Check-BuildReceiptSchema.ps1'
         Layer    = 'gate'
     }
+
+    SurfaceFieldSingle = @{
+        Declared = ''
+        Carrier  = 'ISurfaceFieldKernel 实现点 / 帧通道 Publish / _channel.TryGet / Ports.Projection 消费点（源码静态计数）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-SurfaceFieldSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    SurfaceSceneSingle = @{
+        Declared = ''
+        Carrier  = 'ISurfaceCompositor 实现点 + SurfaceSceneCompositorFactory 类型计数（目标均 0）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-SurfaceSceneSingle.ps1'
+        Layer    = 'gate'
+    }
 }

@@ -39,6 +39,15 @@ public sealed record SurfaceFrameJob(
 
     /// <inheritdoc />
     public int Dpi => Request.Dpi;
+
+    /// <summary>
+    /// 额度桶 = 「域（窗口）| 角色（材质槽）」，**不含几何**。
+    /// <para>为什么：尺寸进桶会让 resize 生成新桶并重置额度（旧桶还不回收），而几何本身是设备侧
+    /// 离屏槽/回读 FIFO 的容量事实，不该同时充当限流身份。收敛后桶数上限 = 窗口数 × 材质槽数。</para>
+    /// </summary>
+    public string PacingKey
+        => (string.IsNullOrEmpty(Domain) ? "-" : Domain) + "|" +
+           (string.IsNullOrEmpty(Role) ? "-" : Role);
 }
 
 /// <summary>
@@ -63,6 +72,12 @@ public static class SurfaceEngineFramePump
     private const int SubmitItemsPerSlot = 2;
 
     private const string BeatLane = "EngineIo";
+
+    /// <summary>影子对拍差异的受控键（S2-a：期望恒 0；出现即说明新账接管前语义不一致）。</summary>
+    private const string LedgerDivergenceKey = "frame.ledger.divergence";
+
+    /// <summary>差异行的窗口限频（差异是缺陷证据，不按拍刷屏）。</summary>
+    private const int LedgerDivergenceWindowMs = 2000;
 
     /// <summary>通用帧泵实例（进程内唯一：缓存与交付账本随它）。</summary>
     private static readonly FrameBeatPump<SurfaceFrameJob, EngineSurfaceRequest, EngineSurfaceFrame, Bitmap> Pump =
@@ -121,6 +136,9 @@ public static class SurfaceEngineFramePump
 
     /// <summary>当前在途（已记未就绪、等跨拍重试）的键数（诊断；投影自交付账本）。</summary>
     public static int PendingRenderCount => Pump.PendingRenderCount;
+
+    /// <summary>单账影子的 subject 行数（诊断；投影自 <c>FrameSubjectLedger</c>）。</summary>
+    public static int SubjectLedgerCount => Pump.SubjectLedgerCount;
 
     /// <summary>
     /// 活体帧保留的字节预算（默认 96 MB；投影自 <see cref="FrameRetention{TKey,TValue}"/>，写入即改保留表）。
@@ -620,9 +638,29 @@ public static class SurfaceEngineFramePump
     }
 
     /// <summary>日志/状态出口：把通用泵的事实写进既有降级账与事件日志（不新增第二套措辞）。</summary>
-    private sealed class FrameObserver : IFrameBeatObserver
+    private sealed class FrameObserver : IFrameBeatObserver, IFrameLedgerDivergenceSink
     {
         public static readonly FrameObserver Instance = new();
+
+        /// <summary>
+        /// 影子对拍差异（S2-a）：只记「同 subject 同判据、新旧答案不同」。
+        /// <para>期望恒 0；出现即阻断 S2-b，先定位再切换。</para>
+        /// </summary>
+        public void Divergence(in FrameLedgerDivergence divergence, object? context)
+        {
+            if (context is not ISurfaceEventLog log) return;
+            if (!SurfaceLogEmission.ShouldEmit(
+                    LedgerDivergenceKey, LedgerDivergenceWindowMs,
+                    divergence.Subject + "|" + divergence.Facet)) return;
+            log.Write(LedgerDivergenceKey, new
+            {
+                subject = divergence.Subject,
+                inflight = divergence.InFlight,
+                facet = divergence.Facet.ToString(),
+                legacy = divergence.Legacy,
+                ledger = divergence.Ledger,
+            });
+        }
 
         public void PortState(bool missing, int requests, object? context)
             => (context as ISurfaceEventLog)?.Write("surface.frame.port", new

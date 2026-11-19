@@ -1168,6 +1168,11 @@
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
+    "frame.ledger.divergence": {
+      "template": "[帧账] 影子对拍差异 — subject={subject}, inflight={inflight}, facet={facet}, legacy={legacy}, ledger={ledger}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.frame.present_tick": {
       "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
       "level": "Info",

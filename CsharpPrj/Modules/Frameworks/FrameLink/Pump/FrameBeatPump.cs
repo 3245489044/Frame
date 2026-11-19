@@ -27,6 +27,12 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 {
     private readonly FrameRetention<string, TResident> _frames;
     private readonly FrameDeliveryLedger _delivery;
+
+    /// <summary>
+    /// 单账影子：与 <see cref="_delivery"/> 双写，只读它出差异（S2-a）。
+    /// <para>旧账仍是唯一真值；本账没有回写路径。差异为 0 后才切换为唯一写者。</para>
+    /// </summary>
+    private readonly FrameSubjectLedger _subjects;
     private readonly IFrameBeatDecoder<TFrame, TResident> _decoder;
     private readonly Func<TFrame, string> _frameTokenOf;
     private readonly IFrameBeatPolicy _policy;
@@ -73,6 +79,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         _frames = new FrameRetention<string, TResident>(options.Retention, costOf);
         _delivery = new FrameDeliveryLedger(options.Delivery);
+        _subjects = new FrameSubjectLedger(options.Delivery);
         _decoder = decoder;
         _frameTokenOf = frameTokenOf;
         _policy = policy;
@@ -120,6 +127,9 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
     /// <summary>当前受节奏跟踪的内容键数。</summary>
     public int TransientBudgetCount => _delivery.TrackedKeyCount;
+
+    /// <summary>单账影子的 subject 行数（诊断：应与「窗口 × 角色」同阶，不随 resize 增长）。</summary>
+    public int SubjectLedgerCount => _subjects.Count;
 
     /// <summary>当前在途（已记未就绪、等跨拍重试）的键数。</summary>
     public int PendingRenderCount => _delivery.InFlightCount;
@@ -225,6 +235,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             _beatPump?.LastReport?.TotalElapsedMs ?? 0d),
             _activeBeat?.Context);
         _delivery.BeginBeat();
+        _subjects.BeginBeat();
     }
 
     /// <summary>
@@ -240,14 +251,19 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
             var budgetKey = Beat.BudgetKey(job);
             var cacheKey = Beat.CacheKey(job.Domain, job.Token);
+            var plan = new FramePlan(budgetKey, cacheKey, Requested: true);
             if (_frames.TryGet(cacheKey, out var cached))
             {
                 _delivery.ClearBackoff(cacheKey, budgetKey);
+                _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Cleared));
                 beat.Results[i] = cached;
                 continue;
             }
 
-            if (_delivery.InCooldown(budgetKey))
+            var legacyCooldown = _delivery.InCooldown(budgetKey);
+            var ledgerCooldown = _subjects.InCooldown(budgetKey);
+            ReportDivergence(budgetKey, string.Empty, FrameLedgerFacet.Cooldown, legacyCooldown, ledgerCooldown);
+            if (legacyCooldown)
             {
                 beat.Reasons[i] = _policy.Codes.Cooldown;
                 LastReason = _policy.Codes.Cooldown;
@@ -255,7 +271,10 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             }
 
             // 在途（T4）：引擎回「未就绪」= 上一份同 token 请求仍在画。宽限期内不占尺寸额度、不重提交。
-            if (_delivery.InFlightBlocks(cacheKey))
+            var legacyInFlight = _delivery.InFlightBlocks(cacheKey);
+            var ledgerInFlight = _subjects.InFlightBlocks(cacheKey);
+            ReportDivergence(budgetKey, cacheKey, FrameLedgerFacet.InFlight, legacyInFlight, ledgerInFlight);
+            if (legacyInFlight)
             {
                 beat.Reasons[i] = _policy.Codes.NotReady;
                 LastReason = _policy.Codes.NotReady;
@@ -267,7 +286,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
     }
 
     /// <summary>
-    /// PlanVisibility：按尺寸槽取本拍额度（<see cref="FrameDeliveryLedger.ReserveSlots"/> 是唯一写点），
+    /// PlanVisibility：按额度桶取本拍额度（<see cref="FrameDeliveryLedger.ReserveSlots"/> 是唯一写点），
     /// 未获额度的卡本拍不跨边界，下一拍按游标优先。
     /// </summary>
     private void PlanVisibilityPhase(in FramePhaseBudget budget, FramePhaseAccount account)
@@ -384,6 +403,9 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 var job = beat.Jobs[index]!;
                 _delivery.NoteCancelled(
                     Beat.CacheKey(job.Domain, job.Token), job.Token, _beatLane, FramePhase.Submit.ToString());
+                _subjects.Apply(
+                    new FramePlan(beat.BudgetKeyOf(index), Beat.CacheKey(job.Domain, job.Token), Requested: true),
+                    FrameObserved.Of(FrameSubjectVerdict.Cancelled));
                 beat.Reasons[index] = _policy.Codes.Cancelled;
                 LastReason = _policy.Codes.Cancelled;
                 _observer.Cancelled(job.ContentToken, beat.Context);
@@ -398,12 +420,14 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             var job = beat.Jobs[index]!;
             var frame = beat.FrameAt(k);
             var pairReason = beat.ReasonAt(k);
+            var plan = new FramePlan(beat.BudgetKeyOf(index), Beat.CacheKey(job.Domain, job.Token), Requested: true);
 
             // 取消 = 未完成，不是失败：单独留账，且不触发回退。
             if (_policy.IsCanceled(pairReason))
             {
                 _delivery.NoteCancelled(
                     Beat.CacheKey(job.Domain, job.Token), job.Token, _beatLane, FramePhase.Submit.ToString());
+                _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Cancelled));
                 beat.Reasons[index] = _policy.Codes.Cancelled;
                 LastReason = _policy.Codes.Cancelled;
                 _observer.Cancelled(job.ContentToken, beat.Context);
@@ -438,6 +462,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             if (!FrameTokenPairing.Claims(job.Token, frameToken))
             {
                 _delivery.NoteMismatch(requestKey, job.Token, _beatLane);
+                _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Mismatched));
                 beat.Reasons[index] = _policy.Codes.NotReady;
                 LastReason = _policy.Codes.NotReady;
                 _observer.Pending(_policy.Codes.NotReady, job.ContentToken, beat.Context);
@@ -448,6 +473,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             if (string.IsNullOrEmpty(frameToken)) _delivery.NoteEmptyTokenClaim();
 
             _delivery.NoteDelivered(requestKey, beat.BudgetKeyOf(index), job.Token, _beatLane);
+            _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Delivered));
             beat.Results[index] = stored;
             LastReason = string.Empty;
         }
@@ -462,11 +488,13 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         var cacheKey = Beat.CacheKey(job.Domain, job.Token);
         var budgetKey = beat.BudgetKeyOf(index);
+        var plan = new FramePlan(budgetKey, cacheKey, Requested: true);
 
         // 首拍 Warming：本拍已提交、首帧未完成。只记「未完成」，不登记在途。
         if (_policy.IsWarming(failure))
         {
             _delivery.NotePending(job.Token, _beatLane, failure);
+            _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Warming));
             _observer.Pending(failure, job.ContentToken, beat.Context);
             return;
         }
@@ -474,6 +502,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         if (_policy.IsTransient(failure))
         {
             var escalation = _delivery.NoteNotReady(cacheKey, budgetKey, job.Token, _beatLane, failure);
+            _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.NotReady));
             switch (escalation)
             {
                 case FrameDeliveryEscalation.Retry:
@@ -490,7 +519,20 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         }
 
         _delivery.NoteRejected(job.Token, _beatLane, failure);
+        _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Rejected));
         _observer.Degraded(failure, job.ContentToken, ResubmitInFlight, beat.Context);
+    }
+
+    /// <summary>
+    /// 影子对拍（S2-a）：同一 subject 同一判据，新旧答案不同才发一条；相同则不产生任何开销。
+    /// <para>旧账仍是真值：本方法之后的分支仍按旧账走。</para>
+    /// </summary>
+    private void ReportDivergence(
+        string subject, string inFlight, FrameLedgerFacet facet, bool legacy, bool ledger)
+    {
+        if (legacy == ledger) return;
+        if (_observer is not IFrameLedgerDivergenceSink sink) return;
+        sink.Divergence(new FrameLedgerDivergence(subject, inFlight, facet, legacy, ledger), _activeBeat?.Context);
     }
 
     /// <summary>本拍的一帧状态（单卡与批量同构；只活在一次 <see cref="Run"/> 内）。</summary>
@@ -601,7 +643,16 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 (string.IsNullOrEmpty(job.Role) ? "-" : job.Role) + "|" +
                 (string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken));
 
+        /// <summary>
+        /// 额度桶键（**唯一口径**）：由作业自己声明（<see cref="IFrameBeatJob{TRequest}.PacingKey"/>）。
+        /// <para>本类不得再用几何拼桶键：那会让一次 resize 生成新桶并重置额度。</para>
+        /// </summary>
         private static string SlotPaceKey(TJob job)
-            => CacheKey(job.Domain, job.PixelWidth + "x" + job.PixelHeight + "@" + job.Dpi);
+        {
+            var pacingKey = job.PacingKey;
+            return string.IsNullOrEmpty(pacingKey)
+                ? CacheKey(job.Domain, job.PixelWidth + "x" + job.PixelHeight + "@" + job.Dpi)
+                : pacingKey;
+        }
     }
 }

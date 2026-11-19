@@ -2320,11 +2320,16 @@ public sealed class SurfaceFrameComposer
 
         if (!rendered || face is null)
         {
-            // 瞬态缺面（引擎回读未就绪 / 槽节流）：这是「这一拍没画完」，不是渲染失败。
-            // 用独立类型上抛，让渲染器把本拍归为 Unchanged（上一帧留在屏上），而不是记成帧刷新失败。
+            // 瞬态缺面（引擎回读未就绪 / 槽节流）：本卡这一拍没有新像素，但**不否决整帧**。
+            // 策略（唯一）：先复用同键好帧（见上，命中即返回）；到这里说明没有可复用的面 ⇒
+            // 该卡按「缺面」入降级账，由上层按既有「留空面/分层缺口」路径继续合成。
+            // 判据层级：单卡产面是 micro，"整帧能否交付" 是 macro；micro 不得越级否决 macro。
             if (SurfaceFrameReasonLine.IsTransient(reason))
             {
-                throw new SurfaceTransientFaceMissingException(cardKey, slot, reason);
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Card, subject: cardKey));
+                return new CardSettlement(null, false, kind, usedBackdrop, false);
             }
 
             // 缺面不再留空占位：直接失败并带槽/卡定位（兜底会把「没画出来」伪装成「继承父面」）。

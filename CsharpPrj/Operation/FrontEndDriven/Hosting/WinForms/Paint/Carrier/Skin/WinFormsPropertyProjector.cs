@@ -9,6 +9,7 @@ using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfacePaint.Compat;
 using Share.SurfaceVolume;
 using UiBackend;
 
@@ -24,9 +25,6 @@ public static class WinFormsPropertyProjector
 {
     /// <summary>通道 id（与声明面 caps 键前缀一致）。</summary>
     public const string ChannelId = "property";
-
-    private static readonly ConditionalWeakTable<Control, object> StrokeDegradationLogged = new();
-    private static readonly object StrokeDegradationMarker = new();
 
     /// <summary>把材质底色投到控件属性面（不抛；不可投影 ⇒ false + 原因）。</summary>
     /// <param name="control">目标控件。</param>
@@ -218,19 +216,22 @@ public static class WinFormsPropertyProjector
         return stroke is null ? null : Color.FromArgb(stroke.Colors.Left);
     }
 
-    /// <summary>无法表达描边的一次性降级记账（每控件一条，防日志噪声）。</summary>
+    /// <summary>无法表达描边的一次性降级记账（同结论跨控件只一条，防日志噪声）。</summary>
     private static void LogUnavailable(Control control, ResolvedMaterial material, Color? stroke)
     {
         if (stroke is null) return; // 无声明 = 旧行为，不算降级
-        if (StrokeDegradationLogged.TryGetValue(control, out _)) return;
-        StrokeDegradationLogged.Add(control, StrokeDegradationMarker);
-        FrontEndDrivenLog.Log("SkinDecorator_property_stroke_unavailable", new
-        {
-            type = control.GetType().Name,
-            material = material.MaterialId,
-            stroke = stroke.Value.ToArgb(),
-            reason = "control-cannot-express-stroke",
-        });
+        // 键按（类型, 材质, 描边色）而非控件实例：同型控件的结论逐字相同，再发一条不构成新证据。
+        SurfaceLogEmission.EmitOnShape(
+            SurfaceLogEmission.PropertyStrokeKey,
+            control.GetType().Name + "|" + material.MaterialId,
+            stroke.Value.ToArgb() + "|control-cannot-express-stroke",
+            () => FrontEndDrivenLog.Log("SkinDecorator_property_stroke_unavailable", new
+            {
+                type = control.GetType().Name,
+                material = material.MaterialId,
+                stroke = stroke.Value.ToArgb(),
+                reason = "control-cannot-express-stroke",
+            }));
     }
 
     /// <summary>

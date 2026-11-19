@@ -256,10 +256,7 @@ public static partial class SkinDecorator
     /// <param name="control">目标控件。</param>
     private static void ClearPropertyFace(Control control) => PropertyFaceFacts.Remove(control);
 
-    /// <summary>属性面归属的最后一条已落盘结论（按 槽|裁决|准入|档|落笔 去重；换档/换材质会重新提示）。</summary>
-    private static readonly ConditionalWeakTable<Control, string> PropertyFaceLogged = new();
-
-    /// <summary>落一条属性面归属事实（每控件同结论只一条；<c>limits</c> 是可枚举的不支持理由）。</summary>
+    /// <summary>落一条属性面归属事实（同结论跨控件只一条；<c>limits</c> 是可枚举的不支持理由）。</summary>
     /// <param name="control">目标控件。</param>
     /// <param name="family">族声明。</param>
     /// <param name="material">属性通道材质。</param>
@@ -271,27 +268,38 @@ public static partial class SkinDecorator
     {
         // 去重键含 reason/limits：材质换色/换档但 verdict/step 未变时，旧键会把新事实折叠掉
         // （诊断 07 A3：alpha-opaque-only 落在 limits，不进键就看不见）。
-        var key = string.Join(
-            "|", face.Slot, face.Verdict?.ToString() ?? "-", face.Admission.ToString(),
-            face.Step?.ToString() ?? "-", themed ? "1" : "0",
-            face.Reason, string.Join(";", face.Limits));
-        if (PropertyFaceLogged.TryGetValue(control, out var last) && string.Equals(last, key, StringComparison.Ordinal))
-            return;
-
-        PropertyFaceLogged.AddOrUpdate(control, key);
-        FrontEndDrivenLog.Log("SkinDecorator_property_face", new
-        {
-            type = control.GetType().Name,
-            control = control.Name,
-            family = family?.TypeKey,
-            slot = face.Slot,
-            verdict = face.Verdict?.ToString() ?? "-",
-            admission = face.Admission.ToString(),
-            glassIntent = face.GlassIntent,
-            reason = themed ? face.Reason : SurfaceReasonCode.Of(SurfaceReason.FaceUnsupported),
-            step = face.Step?.ToString(),
-            material = material?.MaterialId,
-            limits = string.Join(";", face.Limits),
-        });
+        // 键按「结论内容」而非控件实例：同型控件的结论逐字相同时再发一条不构成新证据
+        // （旧实现按实例去重，而载荷里的 control 名为空 ⇒ 三条 Label 行不可区分）。
+        // `face` 是 in 参数，不能进 lambda ⇒ 先把落盘字段取到局部（值一次定稿，不受后续写入影响）。
+        var typeName = control.GetType().Name;
+        var controlName = control.Name;
+        var familyKey = family?.TypeKey;
+        var materialId = material?.MaterialId;
+        var limits = string.Join(";", face.Limits);
+        var reason = themed ? face.Reason : SurfaceReasonCode.Of(SurfaceReason.FaceUnsupported);
+        var verdict = face.Verdict?.ToString() ?? "-";
+        var admission = face.Admission.ToString();
+        var step = face.Step?.ToString();
+        var glassIntent = face.GlassIntent;
+        var slot = face.Slot;
+        var shape = string.Join("|", slot, verdict, admission, step ?? "-", themed ? "1" : "0", reason, limits);
+        SurfaceLogEmission.EmitOnShape(
+            SurfaceLogEmission.PropertyFaceKey,
+            typeName + "|" + (familyKey ?? "-") + "|" + (materialId ?? "-"),
+            shape,
+            () => FrontEndDrivenLog.Log("SkinDecorator_property_face", new
+            {
+                type = typeName,
+                control = controlName,
+                family = familyKey,
+                slot,
+                verdict,
+                admission,
+                glassIntent,
+                reason,
+                step,
+                material = materialId,
+                limits,
+            }));
     }
 }

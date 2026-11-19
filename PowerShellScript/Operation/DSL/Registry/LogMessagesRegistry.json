@@ -1701,6 +1701,20 @@
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：状态翻转的低频记录（state=missing | resumed + 累计渲染请求数），只记状态不需行动；同族 surface.frame.* 键均 Info/FrontEndDriven.Skin。"
     },
     {
+      "domain": "帧 subject 账影子对拍",
+      "batch": "S2-a 单账影子对拍",
+      "channel": "msgId",
+      "msgId": "frame.ledger.divergence",
+      "owner": "Frame/Share/Frameworks/SurfacePaint（SurfaceEngineFramePump）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[帧账] 影子对拍差异 — subject={subject}, inflight={inflight}, facet={facet}, legacy={legacy}, ledger={ledger}",
+      "placeholders": ["facet", "inflight", "ledger", "legacy", "subject"],
+      "triggers": ["Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs（FrameObserver.Divergence；S2-a 影子期只在同一 subject 同一判据新旧答案不同时落一行，2s 窗口限频）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "S2-a 专属：期望恒 0。旧账仍为真值，本键只描述新账接管前的语义差；非 0 ⇒ 阻断 S2-b（先定位再切换）。"
+    },
+    {
       "domain": "外观契约裁决快照",
       "batch": "2026-11-14 日志登记面收口（孤儿棘轮销账）",
       "channel": "msgId",

@@ -113,11 +113,24 @@ public static class SurfaceLogEmission
     /// <summary>载体越界（G7）的受控键：形状 = 换算明细，主体 = 载体。</summary>
     public const string CarrierOutOfBoundsKey = "SkinDiagnostics_carrier_out_of_bounds";
 
+    /// <summary>属性面归属结论（G7）的受控键：形状 = 槽|裁决|准入|档|落笔|原因|limits，主体 = 类型|族|材质。</summary>
+    public const string PropertyFaceKey = "SkinDecorator_property_face";
+
+    /// <summary>控件无法表达描边（G7）的受控键：形状 = 描边色|原因，主体 = 类型|材质。</summary>
+    public const string PropertyStrokeKey = "SkinDecorator_property_stroke_unavailable";
+
     /// <summary>
     /// 降级类形状签名的心跳（G7 单源）：降级事实「未变」也必须可见（theorems:TH-23），
     /// 但不能按窗口复述；60s 与 <see cref="PresentTickHeartbeatMs"/> 同量级。
     /// </summary>
     public const int DegradationHeartbeatMs = 60_000;
+
+    /// <summary>
+    /// 降级账的首发条数：每个（主体,形状）只需首次可见。
+    /// <para>旧值 3 让每个新主体耗尽 3 条同形行（本份日志 <c>face_degraded</c> 10 行里 4 行是首发段重复），
+    /// 而「同一主体同一形状再来一次」不是新证据；首次必发仍不抽样。</para>
+    /// </summary>
+    public const int DegradationBurst = 1;
 
     /// <summary>瞬态缺面（本拍不出新帧，上一帧留屏）的结论键。</summary>
     public const string TransientFaceKey = "surface.card-face.transient";
@@ -272,13 +285,15 @@ public static class SurfaceLogEmission
         new ShapeBudget(PoolBudgetKey, PoolBudgetHeartbeatMs),
         // 合成线程归属：线程身份变化才发；稳态恒为同一对线程号。
         new ShapeBudget(ComposeThreadKey, ComposeThreadHeartbeatMs),
-        // G7 降级账五处收敛：去重键 = (code, subject) 由 shape 承载，折叠计数回填 surface.log.suppressed。
-        // 全部按首发 3 条 + 60s 心跳（启动证据不抽样，稳态不逐拍复述）。
-        new ShapeBudget(LightDegradedKey, DegradationHeartbeatMs, FrameBurstGenerations),
-        new ShapeBudget(AnchorUnboundKey, DegradationHeartbeatMs, FrameBurstGenerations),
-        new ShapeBudget(FaceDegradedKey, DegradationHeartbeatMs, FrameBurstGenerations),
-        new ShapeBudget(FaceBelowMinimumKey, DegradationHeartbeatMs, FrameBurstGenerations),
-        new ShapeBudget(CarrierOutOfBoundsKey, DegradationHeartbeatMs, FrameBurstGenerations),
+        // G7 降级账七处收敛：去重键 = (code, subject) 由 shape 承载，折叠计数回填 surface.log.suppressed。
+        // 全部按首发 1 条 + 60s 心跳（首次必发不抽样，同形重复不是新证据，稳态不逐拍复述）。
+        new ShapeBudget(LightDegradedKey, DegradationHeartbeatMs, DegradationBurst),
+        new ShapeBudget(AnchorUnboundKey, DegradationHeartbeatMs, DegradationBurst),
+        new ShapeBudget(FaceDegradedKey, DegradationHeartbeatMs, DegradationBurst),
+        new ShapeBudget(FaceBelowMinimumKey, DegradationHeartbeatMs, DegradationBurst),
+        new ShapeBudget(CarrierOutOfBoundsKey, DegradationHeartbeatMs, DegradationBurst),
+        new ShapeBudget(PropertyFaceKey, DegradationHeartbeatMs, DegradationBurst),
+        new ShapeBudget(PropertyStrokeKey, DegradationHeartbeatMs, DegradationBurst),
     };
 
     /// <summary>

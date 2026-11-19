@@ -265,9 +265,7 @@ public static class SkinAppearanceInstaller
             glassSlotNames = string.Join(",", glassSlots),
             carrierUnmet,
             carrierDegraded,
-            degradations = contract.Degradations
-                .Select(issue => FailureEnvelope.CodeDetail(issue.Code, issue.Detail))
-                .ToArray(),
+            degradations = SummarizeDegradations(contract.Degradations),
             // 登记表读取面（R-04）：All 的唯一读者是诊断（装配期落一条载体清单），不参与像素裁决。
             carriers = Share.Conversation.Rendering.Surface.SurfaceCarrierRegistry.All.Count,
         });
@@ -442,6 +440,21 @@ public static class SkinAppearanceInstaller
     private static ResolvedMaterial? SelectGlobal(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, ResolvedMaterial>> byKey, string slot)
         => SurfaceSlotSelection.SelectGlobal(byKey, slot);
+
+    /// <summary>
+    /// 降级明细按「码」聚合：同码 18 条串（载体/槽位不同、判定结论相同）只留一条样例 + 条数。
+    /// <para>条数即发生量（theorems:TH-23：折叠不丢发生量）；逐槽位身份由 <c>glassSlotNames</c>
+    /// 与 <c>carrierDegraded</c> 承载，不再逐条复述同一结论。</para>
+    /// </summary>
+    private static string[] SummarizeDegradations(IEnumerable<SurfaceIssue> issues)
+        => issues
+            .GroupBy(issue => issue.Code.ToString(), StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var sample = FailureEnvelope.CodeDetail(group.First().Code, group.First().Detail);
+                return group.Count() == 1 ? sample : sample + " (x" + group.Count() + ")";
+            })
+            .ToArray();
 
     /// <summary>卸载外观（清目录 + 清全局材质 + 全量 Detach）。</summary>
     public static void Uninstall()

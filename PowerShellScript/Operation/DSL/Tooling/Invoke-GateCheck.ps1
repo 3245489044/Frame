@@ -12,15 +12,14 @@
 #>
 [CmdletBinding()]
 param(
-    [switch]$All,
     [string[]]$Only = @(),
     # 域级批跑（P3）：按 GateManifests 的 Domain 字段解析集合（单一真源），与 -Only 互斥。
     [string]$Domain = '',
     [string]$Manifest = '',
 
-    # 分层：fast = 只跑「读产物」类轻量件（清单逐件 Tier='fast'）；full = 全量（缺省）
-    [ValidateSet('fast', 'full')]
-    [string]$Tier = 'full',
+    # 分层：只剩 fast（全部门禁入口已删除；显式 -Only/-Domain 不受层过滤）。
+    [ValidateSet('fast')]
+    [string]$Tier = 'fast',
 
     # 并发门禁进程数（0/1 = 串行；>1 = 每门禁独立 pwsh 进程，按上限并发）
     [int]$Parallel = 0,

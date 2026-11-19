@@ -10,12 +10,8 @@
     # 默认禁止全量：true = 未持授权时全量面 fail-closed（禁静默放大为全面测试）
     FullRunRequired = @{ Value = $true; Origin = 'Verdict'; DueWhen = '全量面授权机制稳定后按实测重裁' }
 
-    # 全量面枚举（结构事实；新增放大面须先在此登记 ⇒ 未登记面不得被当作局部面放行）
-    FullScopeKinds = @(
-        @{ Kind = 'matrix';   Reason = '测试矩阵（Invoke-AgentRegression -Matrix <default|agent|infra>）' }
-        @{ Kind = 'fullscan'; Reason = '无目标全量扫描（Run-CSharpTests 未指定目标 / -ThenFull）' }
-        @{ Kind = 'gates';    Reason = '全部门禁（Invoke-GateCheck -All）' }
-    )
+    # 全量面枚举（结构事实）：全量入口已删除 ⇒ 空集；任何放大面都不得被当作局部面放行。
+    FullScopeKinds = @()
 
     # GatesAll 未授权时的降级面（聚合器自检件）；其余覆盖面须 report 可见化（禁静默丢面）
     SelfCheckGates = @(

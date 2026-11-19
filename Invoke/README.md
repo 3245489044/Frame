@@ -115,12 +115,12 @@ pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root 'Frame\CsharpPrj\BuildOutput\Deb
 # 局部测试（免授权）：定向工程复跑（自由名 -Test 须与 -Project 同用，FD-14；别名形态如 keys/node 不需）
 .\Invoke-Frame.ps1 -Action invoke-regression -Test keys,node -Project 'Keys\.Tests|Node\.Tests'
 
-# 全面测试（矩阵）⇒ 默认禁止，须持授权（权威 .clinerules\axioms.md §9 % VERIFY_FULL_RUN_AUTH_REQUIRED）
-.\Invoke-Frame.ps1 -Action invoke-regression -Matrix default -GrantFile 'BuildOutput\Debug\verify-grant.json'
+# 全量矩阵入口（-Matrix / -ThenFull）已删除：显式绑定即 throw；回归只能定向
+.\Invoke-Frame.ps1 -Action invoke-regression -Test <别名> -Project <工程正则> -Case <caseId>
 ```
-矩阵：`default`（6 项）/ `agent`（+3 项）/ `infra`（5 项）。`-Parallel` 需 PowerShell 7+（PS 5.1 自动回退串行）。
-**验证面纪律**：局部面（`-Test`/`-Project`/`-Case`）免授权；矩阵属**全量面**，默认禁止，须持授权
-（优先级 `-GrantFile` 授权单 > 批次授权单 `verify` 字段 > 宿主令牌 `WF_VERIFY_FULL_GRANT`；未授权 fail-closed）。
+`-Parallel` 需 PowerShell 7+（PS 5.1 自动回退串行）。
+**验证面纪律**：局部面（`-Test`/`-Project`/`-Case`）免授权；放大面（矩阵/无目标全扫/全部门禁）不再由公开开关请求
+（放大面不可由参数请求；授权解析仅作历史来源诊断，未授权 fail-closed）。
 
 ### 定位（诊断相位 · 零运行）
 ```powershell
@@ -237,7 +237,7 @@ MyNewGate = @{
 ```
 Frame/Invoke/             ← 入口（本目录，仅转发）
   ├─ Invoke-Frame.ps1     ← 单一入口（-Action 分发）
-  ├─ entries.psd1         ← 分发表（20 动作：Kind/Target/Verb/Map/Always/Fixed/Options）
+  ├─ entries.psd1         ← 分发表（动作：Kind/Target/Verb/Renames/Always/Fixed/Options；无手写 Map）
   ├─ Test-BuildCoherence.ps1 ← 混合部署检测（独立只读诊断，非 -Action；实现原语在 BuildFramework\Foundation）
   └─ README.md
 Frame/PowerShellScript/   ← 主体实现

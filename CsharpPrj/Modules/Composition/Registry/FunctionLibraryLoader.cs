@@ -1,4 +1,5 @@
 
+using System;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -49,6 +50,22 @@ namespace Modules.Registry;
 
         /// <summary>被幂等门跳过重复注册的次数（库 × 世代；诊断口径）。</summary>
         public static int SkippedDuplicateCount => Volatile.Read(ref _skippedDuplicateCount);
+
+        /// <summary>
+        /// 域就绪事实（A-6）：插件级函数库装载完成即发一次，载荷 = 该域清单绝对路径。
+        /// <para>为什么要事件而不是轮询：宿主的工作流步骤校验只在 PostInit 跑一次，而插件域库在装配阶段
+        /// （约 4s 后）才注册；没有「域就绪」事实时，校验只能把「未到相位」误判成「未注册」。</para>
+        /// <para>载荷是文件路径（结构事实），调用方按目录名派生域键，不读执行者叙述。</para>
+        /// </summary>
+        public static event Action<string>? LibraryLoaded;
+
+        /// <summary>插件级装载的函数名（进程级只增集合）：工作流步骤校验据此区分「未注册」与「域未就绪」。</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _loadedNames
+            = new(StringComparer.Ordinal);
+
+        /// <summary>该函数名是否已由插件级函数库装载（A-6 消费面；空名 ⇒ false）。</summary>
+        public static bool IsKnownFunction(string? name)
+            => !string.IsNullOrWhiteSpace(name) && _loadedNames.ContainsKey(name);
 
         /// <summary>反射调用失败时解包 <see cref="TargetInvocationException"/>，把库内真实异常（含堆栈）抛给调用方，
         /// 避免只留下 "Target of an invocation" 这类无法定位根因的外层黑盒。</summary>
@@ -221,9 +238,15 @@ namespace Modules.Registry;
                 foreach (var name in registry.GetRegisteredNames())
                 {
                     if (registry.TryGetDelegate(name, out var handler) && handler is not null)
+                    {
                         registerFunction(name, handler);
+                        _loadedNames.TryAdd(name, 0);
+                    }
                 }
             }
+
+            // 域就绪（A-6）：本清单的全部库已装载（含幂等跳过），此后按域重算工作流步骤校验。
+            LibraryLoaded?.Invoke(manifestPath);
 
             return results.AsReadOnly();
         }

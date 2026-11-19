@@ -20,7 +20,7 @@
   },
   "consistencyCheck": {
     "why": "本清单与词表是同一事实的两处写法：清单给人看（owner/triggers/note），词表给运行期用（level/category/template）。两处都能改 ⇒ 必须能机械对拍，否则清单会退化成第二份过期说明。",
-    "command": "pwsh -NoProfile -Command \"$reg = Get-Content -Raw 'Frame/PowerShellScript/Operation/DSL/Registry/LogMessagesRegistry.json' | ConvertFrom-Json; $cache = @{}; $bad = @(); foreach ($r in $reg.reservations) { if ($r.status -ne 'registered' -or $r.channel -ne 'msgId') { continue }; if (-not $r.file) { $bad += ('no-file:' + $r.msgId); continue }; if (-not $cache.ContainsKey([string]$r.file)) { $cache[[string]$r.file] = Get-Content -Raw ([string]$r.file) | ConvertFrom-Json }; $t = $cache[[string]$r.file].messages.($r.msgId); if ($null -eq $t) { $bad += ('missing-in-vocabulary:' + $r.msgId); continue }; if ([string]$t.template -ne [string]$r.template) { $bad += ('template-diff:' + $r.msgId) }; if ([string]$t.level -ne [string]$r.level) { $bad += ('level-diff:' + $r.msgId) }; $ph = @([regex]::Matches([string]$t.template, '\\{(?<p>[A-Za-z_][A-Za-z0-9_]*)\\}') | ForEach-Object { $_.Groups['p'].Value } | Sort-Object -Unique); if (($ph -join ',') -ne ((@($r.placeholders) | Sort-Object -Unique) -join ',')) { $bad += ('placeholders-diff:' + $r.msgId) } }; if ($bad.Count -eq 0) { 'PASS' } else { $bad; exit 1 }\"",
+    "command": "pwsh -NoProfile -File Frame/PowerShellScript/Operation/DSL/Process/Check-LogTemplateBinding.ps1 -RegistryCheck",
     "judgement": "PASS = 每条 registered 清单项在词表里存在，且 level / template（逐字）/ placeholders（集合）三处一致；任一差异打印 diff:<msgId> 并 exit 1。"
   },
   "reservations": [
@@ -164,8 +164,8 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
-      "placeholders": ["capturedCards", "composedDeliveries", "composedPresents", "delivered", "durationMs", "emptyPresents", "failure", "fingerprint", "gatherLate", "gatherOverrunMs", "lateGatherBeats", "lateGatherDelivered", "outcome", "presentRequests", "produced", "trigger", "window"],
+      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
+      "placeholders": ["capturedCards", "composedDeliveries", "composedPresents", "delivered", "durationMs", "emptyPresents", "failure", "failureDetail", "fingerprint", "gatherLate", "gatherOverrunMs", "lateGatherBeats", "lateGatherDelivered", "outcome", "presentRequests", "produced", "trigger", "window"],
       "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleHealthRow（与 frame.pipeline.timing 共用同一次 SurfaceLogEmission 放行判定；仅失败/阻塞/迟到聚拢拍落盘，正常拍由 timing 行承载）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "帧有效性契约的单一出口：本行只投影 RefreshCycleResult（outcome/produced/delivered/trigger/durationMs/fingerprint/failure）与本拍实测事实（gatherLate/gatherOverrunMs/lateGatherBeats/lateGatherDelivered）。① outcome = 5 值结论受控码，失败拍与空闲拍不再同形；② gatherLate=true ∧ delivered=true 即「迟到聚拢但已交付」，gatherLate=true ∧ delivered=false 表示迟到聚拢未产出新内容（均非丢弃）；③ composedDeliveries/上屏三计数原先只拼在「采集成功」路径的载荷里，而该模板未声明这些占位符 ⇒ 字段被静默丢弃；现由本行承载，失败拍同样可见；④ capturedCards 暂为字段占位 \"not-wired\"（逐拍采集卡数尚无写者，接线需改采集侧，超出本批「只改发布/投影」范围）；⑤ 无值一律为占位词单源 \"-\"（UnknownTokens.Dash），不使用 -1/0/null/裸 unknown。"
@@ -190,8 +190,8 @@
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
       "level": "Info",
-      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}",
-      "placeholders": ["messageLoop", "presentIntent", "presentModel", "tickMs", "uiThread", "window"],
+      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}, planFingerprint={planFingerprint}",
+      "placeholders": ["messageLoop", "planFingerprint", "presentIntent", "presentModel", "tickMs", "uiThread", "window"],
       "triggers": ["SurfaceRefreshHost.Ensure（每窗口首次就绪 1 条，_attachLogged 守卫；Payload 见 SurfaceRefreshHost.cs:668-678）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "presentIntent = 窗口申请的呈现路径（构造期定值），presentModel = 当前生效的像素所有者（由证据迁移）——两者正交，取值域均为 composed | legacy。缺这两个字段时只能靠 surface-volume:verified 反推窗口走哪条路径。"
@@ -1596,7 +1596,7 @@
       "owner": "Operation/FrontEndDriven（LayoutSystem）",
       "status": "registered",
       "level": "Warning",
-      "template": "[布局] 收敛轮次耗尽仍有未稳定实体（保留旧投影，代价：本帧不追平）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
+      "template": "[布局] 本趟结算零产出但仍有未稳定实体（本趟未达收敛；本帧不追平；轮次耗尽另由 LayoutConvergenceCycle_violated 承载）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
       "placeholders": ["entities", "passes", "remaining", "scope"],
       "triggers": ["Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:325（FrontEndDrivenLog.Log；同 scope 60s 一条）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
@@ -1708,8 +1708,8 @@
       "owner": "Frame/Share/Frameworks/SurfacePaint/Appearance（SkinAppearanceInstaller）",
       "status": "registered",
       "level": "Info",
-      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, degradations={degradations}",
-      "placeholders": ["admitsGlass", "backdropAdmission", "carrier", "carrierUnmet", "channel", "degradations", "effectiveRequires", "glassSlotNames", "glassSlots", "profile", "requires", "slots", "unmet"],
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carriers={carriers}, degradations={degradations}",
+      "placeholders": ["admitsGlass", "backdropAdmission", "carrier", "carrierUnmet", "carriers", "channel", "degradations", "effectiveRequires", "fidelity", "glassSlotNames", "glassSlots", "profile", "requires", "slots", "unmet"],
       "triggers": ["Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:155-173（SurfaceCompatLog.Log；每个外观档安装期一次）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：这是每档一次的裁决快照（13 字段同源），用于判读「玻璃为何没生效」；需要行动的违例已由同族 SkinAppearance_ContractViolation（Warning）单独出口，本键不重复升级。"

@@ -2,11 +2,11 @@
 # Bake-CsharpPrj.ps1
 # CsharpPrj 权威烘焙 —— 主构建入口（Phase 4）
 #
-# 作用：等价于官方入口 `dotnet build Frame\CsharpPrj\MainProj.sln`（6 伞递归全集），
-#       之后再刷新完整性 manifest+stamp。
-#       注：MainProj.sln 本身就是权威烘焙入口（6 伞 ProjectReference 递归全部叶子工程），
-#       本脚本只是“官方入口 + manifest 刷新”的一键封装；
-#       正常开发增量直接 build MainProj.sln 即可，无需手动跑本脚本。
+# 作用：经唯一构建执行体 Build-Product 烘焙 frame-csharp（MainProj.sln，6 伞递归全集）
+#       与 datacenter（DataCenter.slnx），之后再刷新完整性 manifest + stamp + 构建身份。
+#       注：MainProj.sln 仍是权威烘焙语义（6 伞 ProjectReference 递归全部叶子工程）；
+#       本脚本 = 「发给 Build-Product 的请求 + manifest/身份收尾」，自身不裸调 dotnet build
+#       （EN-4 单执行体：dotnet build 只允许出现在 Build-Product.ps1）。
 #
 # 用法：pwsh Frame\CsharpPrj\Bake-CsharpPrj.ps1 [-Configuration Debug|Release]
 # 设计依据：Docs/analysis/2026/9/9.8/2026-09-08-烘焙框架彻底完善-落地方案.md Phase 4
@@ -32,22 +32,26 @@ if ($AllowInUse) { $idleArgs += '-AllowInUse' }
 & pwsh @idleArgs
 if ($LASTEXITCODE -ne 0) { throw "权威输出目录正被运行中进程加载：$bakeOut；请先退出相关进程（或显式 -AllowInUse）。" }
 
-# 权威烘焙 = 官方入口 MainProj.sln（6 伞递归全部叶子工程），单命令等价旧 6 条逐伞构建
-Write-Host "[Bake-CsharpPrj] dotnet build MainProj.sln（权威烘焙全集）…" -ForegroundColor Cyan
-& dotnet build $sln -c $Configuration -v m --nologo "-p:BuildGuard_GlobalSession=$($gate.Session)"
-if ($LASTEXITCODE -ne 0) { throw "烘焙失败（exit=$LASTEXITCODE）：$sln" }
+# 构建执行体单一化（EN-4 / P1）：本件不再裸调 dotnet build —— 一律发给 Build-Product（唯一执行体）。
+# 作用域用构建图 id（frame-csharp / datacenter），与 BuildTargetMap.props 单源一致；
+# 缺 DataCenter.slnx 时只烘 frame-csharp（保留原「跳过 DataCenter」语义）。
+$buildProduct = Join-Path $repoRoot 'Projects\BuildFramework\Entry\Build-Product.ps1'
+if (-not (Test-Path -LiteralPath $buildProduct)) { throw "缺少构建执行体 Build-Product.ps1：$buildProduct" }
 
-# ★ D9/E1：DataCenter 平台库（独立解决方案 Frame\DataCenter\DataCenter.slnx）——
-#   此前不在烘焙入口内 ⇒ 改了标准层源码而 dll 未重建时，manifest 仍报「全部就绪」（假绿），
-#   下游以旧 dll 运行即 MissingMethodException（本批实测踩坑）。此处显式纳入烘焙；
-#   陈旧件判据见 Generate-CsharpBakeManifest.ps1 的新鲜度段（存在性 ≠ 新鲜度）。
 $dcSln = Join-Path (Split-Path -Parent $root) 'DataCenter\DataCenter.slnx'
-if (Test-Path $dcSln) {
-    Write-Host '[Bake-CsharpPrj] dotnet build DataCenter.slnx（平台库：标准层 / 协议层 …）…' -ForegroundColor Cyan
-    & dotnet build $dcSln -c $Configuration -v m --nologo "-p:BuildGuard_GlobalSession=$($gate.Session)"
-    if ($LASTEXITCODE -ne 0) { throw "烘焙失败（exit=$LASTEXITCODE）：$dcSln" }
+$targetIds = @('frame-csharp')
+if (Test-Path -LiteralPath $dcSln) {
+    $targetIds += 'datacenter'
 } else {
     Write-Host "[Bake-CsharpPrj] 跳过 DataCenter：未找到 $dcSln" -ForegroundColor DarkYellow
+}
+
+# ★ D9/E1：DataCenter 平台库此前不在烘焙入口内 ⇒ 改了标准层源码而 dll 未重建时 manifest 假绿；
+#   今由构建图 id 'datacenter' 纳入同一执行体（陈旧件判据仍在 Generate-CsharpBakeManifest.ps1）。
+Write-Host ("[Bake-CsharpPrj] 烘焙 → Build-Product -TargetIds {0}（唯一 dotnet build 执行体）…" -f ($targetIds -join ',')) -ForegroundColor Cyan
+& pwsh -NoProfile -File $buildProduct -TargetIds $targetIds -Configuration $Configuration -NoConsumerClosure -Wait
+if ($LASTEXITCODE -ne 0) {
+    throw ("烘焙失败（exit={0}）：Build-Product -TargetIds {1}" -f $LASTEXITCODE, ($targetIds -join ','))
 }
 
 Write-Host '[Bake-CsharpPrj] 刷新完整性 manifest + stamp …' -ForegroundColor Cyan

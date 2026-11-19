@@ -468,40 +468,46 @@ public static partial class SkinDecorator
             return;
         }
 
-        var key = string.Join(
-            "|",
-            family.TypeKey,
-            material.MaterialId,
-            step.ToString(),
-            belowMinimum ? "1" : "0",
-            glassSimulationLost ? "1" : "0",
-            opaqueFlattened ? "1" : "0");
-        if (string.Equals(state.Key, key, StringComparison.Ordinal)) return;
-        state.Key = key;
+        // G7 单源：去重键 = 主体(类型|族|材质) + 形状(档位|玻璃丢失|压平)，放行由 EmitOnShape 决定。
+        var subject = control.GetType().Name + "|" + family.TypeKey + "|" + material.MaterialId;
+        var shape = step.ToString()
+                    + "|" + (belowMinimum ? "1" : "0")
+                    + "|" + (glassSimulationLost ? "1" : "0")
+                    + "|" + (opaqueFlattened ? "1" : "0");
+        // 诊断快照只保留最近形状（观测面，不参与放行判定）。
+        state.Key = shape;
 
         // 模板占位符已冻结（L2）：按诊断择一发一条，不新增字段、不双写——
         // belowMinimum 用带 minimum/policy 的「越过最低档」；仅失去玻璃仿真才用 face_degraded。
         if (belowMinimum)
         {
-            FrontEndDrivenLog.Log("SkinDecorator_fallback_below_minimum", new
-            {
-                type = control.GetType().Name,
-                family = family.TypeKey,
-                material = material.MaterialId,
-                step = step.ToString(),
-                minimum = family.MinimumStep.ToString(),
-                policy = family.FallbackPolicy.ToString(),
-            });
+            SurfaceLogEmission.EmitOnShape(
+                SurfaceLogEmission.FaceBelowMinimumKey,
+                subject,
+                shape,
+                () => FrontEndDrivenLog.Log("SkinDecorator_fallback_below_minimum", new
+                {
+                    type = control.GetType().Name,
+                    family = family.TypeKey,
+                    material = material.MaterialId,
+                    step = step.ToString(),
+                    minimum = family.MinimumStep.ToString(),
+                    policy = family.FallbackPolicy.ToString(),
+                }));
         }
         else
         {
-            FrontEndDrivenLog.Log("SkinDecorator_face_degraded", new
-            {
-                type = control.GetType().Name,
-                family = family.TypeKey,
-                material = material.MaterialId,
-                step = step.ToString(),
-            });
+            SurfaceLogEmission.EmitOnShape(
+                SurfaceLogEmission.FaceDegradedKey,
+                subject,
+                shape,
+                () => FrontEndDrivenLog.Log("SkinDecorator_face_degraded", new
+                {
+                    type = control.GetType().Name,
+                    family = family.TypeKey,
+                    material = material.MaterialId,
+                    step = step.ToString(),
+                }));
         }
     }
 

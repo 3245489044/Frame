@@ -98,6 +98,30 @@ public static class SurfaceLogEmission
     /// <summary>缓存账心跳的受控键（进程级心跳，不按窗口分桶）。</summary>
     public const string CacheBeatKey = "surface.frame.cache";
 
+    /// <summary>光样降级（G7）的受控键：形状 = 阶段|原因码|上下文，未变按心跳留「仍在」证据。</summary>
+    public const string LightDegradedKey = "SkinDiagnostics_light_sample_degraded";
+
+    /// <summary>锚点未绑定（G7）的受控键：形状 = 原因码，主体 = viewer 实例。</summary>
+    public const string AnchorUnboundKey = "surface-anchor-unbound";
+
+    /// <summary>面降级（G7）的受控键：形状 = 档位|玻璃丢失|压平标记，主体 = 类型|族|材质。</summary>
+    public const string FaceDegradedKey = "SkinDecorator_face_degraded";
+
+    /// <summary>越过最低档（G7）的受控键：与 <see cref="FaceDegradedKey"/> 同族但结论不同（不合并）。</summary>
+    public const string FaceBelowMinimumKey = "SkinDecorator_fallback_below_minimum";
+
+    /// <summary>载体越界（G7）的受控键：形状 = 换算明细，主体 = 载体。</summary>
+    public const string CarrierOutOfBoundsKey = "SkinDiagnostics_carrier_out_of_bounds";
+
+    /// <summary>
+    /// 降级类形状签名的心跳（G7 单源）：降级事实「未变」也必须可见（theorems:TH-23），
+    /// 但不能按窗口复述；60s 与 <see cref="PresentTickHeartbeatMs"/> 同量级。
+    /// </summary>
+    public const int DegradationHeartbeatMs = 60_000;
+
+    /// <summary>瞬态缺面（本拍不出新帧，上一帧留屏）的结论键。</summary>
+    public const string TransientFaceKey = "surface.card-face.transient";
+
     /// <summary>指针成员合并窗口：同一窗口内多次移动只发布一次（原 <c>_lastPointerDirtyMs</c> 的 16ms）。</summary>
     public const int PointerCoalesceMs = 16;
 
@@ -248,6 +272,13 @@ public static class SurfaceLogEmission
         new ShapeBudget(PoolBudgetKey, PoolBudgetHeartbeatMs),
         // 合成线程归属：线程身份变化才发；稳态恒为同一对线程号。
         new ShapeBudget(ComposeThreadKey, ComposeThreadHeartbeatMs),
+        // G7 降级账五处收敛：去重键 = (code, subject) 由 shape 承载，折叠计数回填 surface.log.suppressed。
+        // 全部按首发 3 条 + 60s 心跳（启动证据不抽样，稳态不逐拍复述）。
+        new ShapeBudget(LightDegradedKey, DegradationHeartbeatMs, FrameBurstGenerations),
+        new ShapeBudget(AnchorUnboundKey, DegradationHeartbeatMs, FrameBurstGenerations),
+        new ShapeBudget(FaceDegradedKey, DegradationHeartbeatMs, FrameBurstGenerations),
+        new ShapeBudget(FaceBelowMinimumKey, DegradationHeartbeatMs, FrameBurstGenerations),
+        new ShapeBudget(CarrierOutOfBoundsKey, DegradationHeartbeatMs, FrameBurstGenerations),
     };
 
     /// <summary>
@@ -263,6 +294,8 @@ public static class SurfaceLogEmission
         new ShapeBudget(FrameComposedKey, 0),
         // 相位账：来源/中止/九相位状态组成结论；相位毫秒与帧号不进结论。
         new ShapeBudget(PhaseAccountKey, 0),
+        // 瞬态缺面：槽/卡/材质槽/原因组成结论；同一结论不因每拍重试复活。
+        new ShapeBudget(TransientFaceKey, 0),
     };
 
     /// <summary>「快照面缺失」报告的受控键（<c>SkinDecorator_skipped</c> 的发射闸）。</summary>
@@ -619,6 +652,31 @@ public static class SurfaceLogEmission
         if (beatFolded > 0) emitFold(BeatBudgetKey, BeatMs, beatFolded);
         emitMain(suppressed);
         return true;
+    }
+
+    /// <summary>
+    /// 降级账形状签名的**收敛入口**（G7 五处共用）：调用点只交 msgId + 主体 + 形状 + 主行落盘，
+    /// 折叠行统一走 <see cref="ReportFolded"/>（source = 主行 msgId，窗口 = global）。
+    /// <para>为什么必须共用：五处各写一套「每键一次/每实例一次/事后折叠」就是五套去重实现；
+    /// 本入口把「判定 → 取折叠数 → 落折叠行 → 落主行」的顺序固定在单点。</para>
+    /// </summary>
+    /// <param name="messageId">受控键（须已在 <see cref="ShapeBudgets"/> 声明）。</param>
+    /// <param name="subject">主体（去重键的 subject 分量）。</param>
+    /// <param name="shape">形状签名（去重键的 code 分量；只含结构事实）。</param>
+    /// <param name="emitMain">主行落盘（放行时调用一次）。</param>
+    /// <returns>true ⇒ 本条主行已落盘。</returns>
+    public static bool EmitOnShape(
+        string messageId,
+        string? subject,
+        string shape,
+        Action emitMain)
+    {
+        return EmitOnShape(
+            messageId,
+            subject,
+            shape,
+            (source, _, suppressed) => ReportFolded("global", source, suppressed),
+            _ => emitMain());
     }
 
     /// <summary>

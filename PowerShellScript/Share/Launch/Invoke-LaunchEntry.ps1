@@ -14,7 +14,7 @@
    7 = 构建判定为 Refuse（本仓产物跨代 ∧ 工作树脏 ⇒ 不自动编译且拒绝启动，禁以混合代运行）。
     0 只由 S6 的进程结构事实（ExitCode）产生；命令模式（gate-only/diagnose/build-only）用完成码常量，不产生常量 0。
 
-    fail-open（契约 Build.FailOpen）：凡「目标是运行产品」的启动（含 --fast/--full/--no-build），
+    fail-open（契约 Build.FailOpen）：凡「目标是运行产品」的启动（含 --fast/--no-build），
     构建失败、产物陈旧、跨代拒编、前置断言不通过一律降级为可见警告并继续启动（以现有产物运行）；
     只有 --build-only（无运行意图的纯构建命令）仍按构建结果返回非零。
 #>
@@ -174,7 +174,6 @@ Write-LaunchTrace 'HEADER' ("env_applied={0}" -f ($appliedEnv -join '; '))
 $options = @{
     NoBuild           = $false
     ForceBuild        = $false
-    FullBuild         = $false
     BuildOnly         = $false
     GateOnly          = $false
     Diagnose          = $false
@@ -214,8 +213,8 @@ while ($i -lt $allArgs.Count) {
             switch ($name) {
                 '--no-build'     { $options.NoBuild = $true }
                 '--fast'         { $options.ForceBuild = $true }
-                # --fast 优先窄集（跨代时只重建陈旧消费目标）；--full 显式要求全量。
-                '--full'         { $options.ForceBuild = $true; $options.FullBuild = $true }
+                # 全量入口已删除：--full 不再改变作用域（显式失败，禁静默忽略）。
+                '--full'         { throw '[launch] 全量入口已删除（--full）：启动构建恒按改动归属收敛。' }
                 '--build-only'   { $options.BuildOnly = $true }
                 '--gate-only'    { $options.GateOnly = $true }
                 '--diagnose'     { $options.Diagnose = $true }
@@ -318,9 +317,8 @@ if ($options.NoBuild) { $decision = 'Skip'; $reason = 'no-build' }
 $sw.Stop()
 
 # 构建作用域模式：判定层只回答「是否构建」，作用域由计划层唯一计算（Resolve-BuildRunScope）。
-# --full = 不做改动收敛（BuildSet = 票据闭包）；--fast/默认 = 按改动归属收敛。
-$scopeMode = if ($options.FullBuild) { 'full' } else { 'fast' }
-if ($options.NoBuild) { $scopeMode = 'fast' }
+# 全量入口已删除：启动构建恒按改动归属收敛（不再有 --full / scope-full）。
+$scopeMode = 'fast'
 
 # 判定行的**单一格式化点**：trace 文件、控制台、子进程日志（经 FILEDRIVEN_LAUNCH_DECISION）三处同字。
 $decisionLine = ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $decision, $reason, [int]$sw.Elapsed.TotalMilliseconds)
@@ -344,7 +342,7 @@ if ($null -ne $gateJson) {
 $decisionColor = if ($decision -eq 'Skip') { 'Green' } else { 'Yellow' }
 Write-LaunchConsole ("  构建判定：{0}（{1}）" -f $decision, $reason) $decisionColor
 if ($reason -like 'worktree-dirty:*') {
-    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；显式构建用 --fast（窄集）/ --full（全量）' 'DarkGray'
+    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；显式构建用 --fast（窄集；全量入口已删除）' 'DarkGray'
 }
 
 # 命令模式：只出证据，不构建、不启动
@@ -462,8 +460,8 @@ if ($decision -eq 'Build') {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     # 作用域入口 = launch 计划（kind=launch）：本入口只声明 ScopeMode，构建/收敛/账本/生效断言由 Plan 执行层承担。
     $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true; ScopeMode = $scopeMode }
-    # 显式全量重建（--full）不做在飞复用；其余情况由构建入口自行判定「等待 + 复用」。
-    if ($options.FullBuild) { $buildArgs['NoInflightReuse'] = $true }
+    # 全量入口已删除：在飞复用由构建入口自行判定「等待 + 复用」。
+    # 无全量旁路（--full 已删除）
     # 构建输出边流式边留证：失败时从中提取具体原因（禁只回显退出码）。
     $buildOutput = [System.Collections.Generic.List[string]]::new()
     try {

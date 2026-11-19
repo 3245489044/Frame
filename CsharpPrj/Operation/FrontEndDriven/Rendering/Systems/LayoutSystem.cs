@@ -18,6 +18,8 @@ using ECS.Components;
 using Modules.Frameworks.LayoutKernel.Abstractions;
 using Modules.Frameworks.LayoutKernel.Scheduling;
 using Modules.Frameworks.LayoutKernel.Solving;
+// G5 裁决对象（LayoutVerdict）与布局系统不同命名空间：缺此 using 时 CS0103（fc-b6 遗留）。
+using FrontEndDriven.Rendering.Systems;
 
 namespace FrontEndDriven.ECS.Systems;
 

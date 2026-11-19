@@ -57,14 +57,128 @@ function Resolve-DispatchTarget {
     return (Resolve-Path -LiteralPath $candidate).Path
 }
 
+function Get-ScriptParameterNames {
+    <#
+    .SYNOPSIS
+        读目标脚本 param 块形参名（AST 只读解析，不执行脚本）。
+
+    .DESCRIPTION
+        参数契约的**唯一真源** = 目标脚本 param。分发表不再手写 Map：
+        E3/ANTI-DUAL-COMPOSITION —— 手写 Map 与 param 双写必漂移（删参数忘删映射 ⇒ RawArgs 吞参数）。
+
+    .OUTPUTS
+        string[]（无 param 块 ⇒ 空数组，由调用方判红）。
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "[Dispatcher] 目标脚本不存在（参数契约不可派生）：$Path"
+    }
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+    if (@($errors).Count -gt 0) {
+        $e0 = @($errors)[0]
+        throw ("[Dispatcher] 目标脚本语法错误：{0}（L{1}：{2}）" -f $Path, $e0.Extent.StartLineNumber, $e0.Message)
+    }
+    $names = @()
+    if ($null -ne $ast.ParamBlock) {
+        $names = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+    }
+    return , $names
+}
+
+function Get-DispatchParamMap {
+    <#
+    .SYNOPSIS
+        由目标脚本 param 反射派生「入口形参名 -> 目标形参名」映射。
+
+    .DESCRIPTION
+        默认恒等（入口名 = 目标名）；命名确实不同的少数入口用 Renames 声明改名，
+        且 Renames 的目标名必须存在于目标 param（否则派生失败即抛，禁静默丢参数）。
+        「派生失败降级为空集」= ANTI-SEMANTIC-EXEMPTION，故一律 throw。
+
+    .OUTPUTS
+        hashtable（entryName -> targetName）。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetPath,
+        [hashtable]$Renames = @{}
+    )
+
+    $targetParams = Get-ScriptParameterNames -Path $TargetPath
+    if (@($targetParams).Count -eq 0) {
+        throw "[Dispatcher] 目标脚本无 param 块（无法派生参数契约）：$TargetPath"
+    }
+
+    $map = @{}
+    foreach ($p in @($targetParams)) { $map[[string]$p] = [string]$p }
+    foreach ($key in @($Renames.Keys)) {
+        $target = [string]$Renames[$key]
+        if (@($targetParams) -notcontains $target) {
+            throw ("[Dispatcher] Renames 指向目标不存在的形参：{0} -> {1}（{2}）" -f $key, $target, $TargetPath)
+        }
+        $map[[string]$key] = $target
+    }
+    return $map
+}
+
+function Get-DispatchContract {
+    <#
+    .SYNOPSIS
+        解析一次转发的**参数契约**（执行目标 + 派生映射）。
+
+    .DESCRIPTION
+        普通入口：契约 = 目标脚本 param。
+        ContractTable：目标本身也是分发器（如 CentralTest）时，契约须取「被转发动作的最终实现件」param，
+        否则会把分发器的全参面（42 个）当成单动作契约（多接受 ⇒ 静默忽略，等于放宽 arg-contract）。
+        ContractTable 指向目标目录下的另一份 entries.psd1，动作由 Fixed.Action 给出 —— 仍只引用注册表，不复制参数表。
+
+    .OUTPUTS
+        @{ TargetPath = 执行目标绝对路径; Map = 派生映射 }
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Entry,
+        [Parameter(Mandatory = $true)][string]$BaseDir
+    )
+
+    $targetPath = Resolve-DispatchTarget -BaseDir $BaseDir -RelativePath ([string]$Entry['Target'])
+    $renames = if ($Entry.ContainsKey('Renames')) { [hashtable]$Entry['Renames'] } else { @{} }
+
+    if ($Entry.ContainsKey('ContractTable')) {
+        $nestedAction = ''
+        if ($Entry.ContainsKey('Fixed') -and $Entry['Fixed'].ContainsKey('Action')) { $nestedAction = [string]$Entry['Fixed']['Action'] }
+        if ([string]::IsNullOrWhiteSpace($nestedAction)) {
+            throw "[Dispatcher] ContractTable 须配合 Fixed.Action（无法定位被转发动作）：$($Entry['Target'])"
+        }
+        $nestedBase = Split-Path -Parent $targetPath
+        $nestedTable = Import-DispatchTable -Path (Join-Path $nestedBase ([string]$Entry['ContractTable']))
+        $nested = Get-DispatchEntry -Table $nestedTable -Action $nestedAction
+        $targetPath = Resolve-DispatchTarget -BaseDir $nestedBase -RelativePath ([string]$nested['Target'])
+        if ($nested.ContainsKey('Renames')) {
+            foreach ($k in @($nested['Renames'].Keys)) {
+                if (-not $renames.ContainsKey([string]$k)) { $renames[[string]$k] = $nested['Renames'][$k] }
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        TargetPath = $targetPath
+        Map        = (Get-DispatchParamMap -TargetPath $targetPath -Renames $renames)
+    }
+}
+
 function New-DispatchParams {
     <#
     .SYNOPSIS
         依分发表项把入口的绑定参数映射为目标脚本形参（哈希表 splatting，按名传参）。
 
     .DESCRIPTION
-        Map   : 入口形参名 -> 目标形参名（值透传）。
-        Always: 即使调用方未显式绑定（走默认值）也须透传的入口形参名（如 -Matrix 默认 default）。
+        ParamMap 由 Get-DispatchContract 派生（E1/E3 单源），本件只按名装配。
+        Always : 即使调用方未显式绑定（走默认值）也须透传的入口形参名（如需要恒定透传的开关名）。
         仅当入口显式绑定 或 出现在 Always 时才透传 —— 与收敛前的 `$PSBoundParameters.ContainsKey` 语义一致。
 
     .OUTPUTS
@@ -73,22 +187,21 @@ function New-DispatchParams {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][hashtable]$Entry,
-        [Parameter(Mandatory = $true)][hashtable]$BoundParameters
+        [Parameter(Mandatory = $true)][hashtable]$BoundParameters,
+        [Parameter(Mandatory = $true)][hashtable]$ParamMap
     )
 
-    $always = @($Entry['Always'])
-    $omitWhenEmpty = @($Entry['OmitWhenEmpty'])
-    # 定向模式（-Test/-Project/-Case）：Matrix 必须缺失，否则目标脚本会按默认矩阵跑全量。
-    $targeted = $false
-    foreach ($key in @('Test', 'Project', 'Case')) {
-        if ($BoundParameters.ContainsKey($key) -and @($BoundParameters[$key] | Where-Object { $_ }).Count -gt 0) {
-            $targeted = $true
-            break
+    $map = $ParamMap
+    $always = @($Entry['Always'] | Where-Object { $null -ne $_ -and [string]$_ -ne '' })
+    $omitWhenEmpty = @($Entry['OmitWhenEmpty'] | Where-Object { $null -ne $_ -and [string]$_ -ne '' })
+    foreach ($key in $always) {
+        if (-not $map.ContainsKey([string]$key)) {
+            throw "[Dispatcher] Always 声明了目标不存在的形参：$key（目标：$($Entry['Target'])）"
         }
     }
-    if ($targeted) { $always = @($always | Where-Object { $_ -ne 'Matrix' }) }
+
     $params = @{}
-    foreach ($key in @($Entry['Map'].Keys)) {
+    foreach ($key in @($map.Keys)) {
         if ($BoundParameters.ContainsKey($key) -or ($always -contains $key)) {
             $value = $BoundParameters[$key]
             # OmitWhenEmpty（P4）：空串 / 空数组不下发，避免目标形参 ValidateSet 被空值打红。
@@ -97,7 +210,7 @@ function New-DispatchParams {
                 if ($value -is [string] -and [string]::IsNullOrWhiteSpace($value)) { continue }
                 if (@($value).Count -eq 0) { continue }
             }
-            $params[[string]$Entry['Map'][$key]] = $value
+            $params[[string]$map[$key]] = $value
         }
     }
     # Fixed：常量目标形参（如转发到「单一入口 + -Action」形态时的 Action 选择子）
@@ -235,6 +348,9 @@ function Get-DispatchEntry {
 Export-ModuleMember -Function @(
     'Get-NormalizedExitCode',
     'Resolve-DispatchTarget',
+    'Get-ScriptParameterNames',
+    'Get-DispatchParamMap',
+    'Get-DispatchContract',
     'New-DispatchParams',
     'New-SpecCliArgs',
     'Import-DispatchTable',

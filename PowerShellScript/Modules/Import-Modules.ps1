@@ -338,7 +338,10 @@ $functionModuleMap = @{
 
     # ===== Modules\Dispatcher =====
     'Get-DispatchEntry'          = 'Modules/Dispatcher/Dispatcher.psm1'
+    'Get-DispatchContract'       = 'Modules/Dispatcher/Dispatcher.psm1'
+    'Get-DispatchParamMap'       = 'Modules/Dispatcher/Dispatcher.psm1'
     'Get-NormalizedExitCode'     = 'Modules/Dispatcher/Dispatcher.psm1'
+    'Get-ScriptParameterNames'   = 'Modules/Dispatcher/Dispatcher.psm1'
     'Import-DispatchTable'       = 'Modules/Dispatcher/Dispatcher.psm1'
     'New-DispatchParams'         = 'Modules/Dispatcher/Dispatcher.psm1'
     'New-SpecCliArgs'            = 'Modules/Dispatcher/Dispatcher.psm1'

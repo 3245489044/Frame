@@ -329,7 +329,6 @@ public static class SkinDiagnostics
         var scopeText = string.IsNullOrEmpty(scope) ? "-" : scope;
         var key = LightDegradedKey(stage, reason, scopeText);
         LightDegradedEntry entry;
-        var first = false;
         lock (Gate)
         {
             if (_lightDegradedCounts.TryGetValue(key, out var existing))
@@ -343,7 +342,6 @@ public static class SkinDiagnostics
             }
             else
             {
-                first = true;
                 entry = new LightDegradedEntry(
                     1, now, now, Tail(detail, 160), stage, reason, scopeText);
             }
@@ -351,15 +349,18 @@ public static class SkinDiagnostics
             _lightDegradedCounts[key] = entry;
         }
 
-        if (!first) return;
-        // 模板已发布、占位符冻结（L2）：阶段/上下文折进 detail，不改 reason/detail 两个既有占位符。
-        // 不再写 count=：本行只在首次命中发射，entry.Count 恒为 1，"count=1" 会被读成"只发生过一次"；
-        // 真实命中数在 LightDegradedCounts 快照里（可被测试断言），一行日志表达不了它。
-        SurfaceCompatLog.Log("SkinDiagnostics_light_sample_degraded", new
-        {
-            reason,
-            detail = "stage=" + stage + ";scope=" + scopeText + ";" + entry.DetailTail,
-        });
+        // G7 单源：同一 (阶段|原因, 上下文) 的形状变化 ⇒ 必发；同形 ⇒ 60s 心跳 + 折叠计数。
+        // 去重不再用「首次命中后永久静默」（那会让恢复前的持续降级只剩一条历史事实）。
+        var shape = stage + "|" + reason;
+        SurfaceLogEmission.EmitOnShape(
+            SurfaceLogEmission.LightDegradedKey,
+            scopeText,
+            shape,
+            () => SurfaceCompatLog.Log("SkinDiagnostics_light_sample_degraded", new
+            {
+                reason,
+                detail = "stage=" + stage + ";scope=" + scopeText + ";" + entry.DetailTail,
+            }));
     }
 
     /// <summary>光样降级计数快照（诊断/验收读取面）。</summary>
@@ -540,10 +541,17 @@ public static class SkinDiagnostics
         var boundsKey = carrier + "|" + detail;
         lock (Gate)
         {
-            if (!_carrierBoundsReported.Add(boundsKey)) return;
+            // 集合只用于有界去重证据（防止无界增长）；**不再**用它做「永久静默」闸——
+            // 否则同一载体的持续越界只剩历史上第一条，恢复/再越界都不可见。
+            if (_carrierBoundsReported.Count < 4096) _carrierBoundsReported.Add(boundsKey);
         }
 
-        SurfaceCompatLog.Log("SkinDiagnostics_carrier_out_of_bounds", new { carrier, detail });
+        // G7 单源：形状 = 换算明细（origin/rect），主体 = 载体；同形按 60s 心跳 + 折叠计数。
+        SurfaceLogEmission.EmitOnShape(
+            SurfaceLogEmission.CarrierOutOfBoundsKey,
+            carrier,
+            detail,
+            () => SurfaceCompatLog.Log("SkinDiagnostics_carrier_out_of_bounds", new { carrier, detail }));
     }
 
     private static readonly Dictionary<string, string> _carrierProjectionLast = new(StringComparer.Ordinal);

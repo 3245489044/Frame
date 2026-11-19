@@ -91,7 +91,10 @@ public sealed partial class PluginHost
                 "Active",
                 Path.Combine(pluginRoot, PluginManifestReader.ManifestFileName),
                 entryPath,
-                null);
+                // T-1：同名歧义必须进状态出口（只留静态属性 = 仅可观测，等于没有消费者）。
+                string.IsNullOrEmpty(PluginFunctionRouter.LastBareCollision)
+                    ? null
+                    : "bare-collision:" + PluginFunctionRouter.LastBareCollision);
 
             return new PluginSlot(
                 manifest, pluginRoot, generationDir, generationName, generation,

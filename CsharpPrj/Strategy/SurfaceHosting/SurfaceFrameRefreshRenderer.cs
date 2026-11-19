@@ -666,9 +666,10 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             LastComposeThreadId = 0;
 
             if (Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmitOnConclusion(
-                    "surface.card-face.transient", SlotKey, transient.Reason))
+                    Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, SlotKey, transient.Reason))
             {
-                Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.card-face.transient", new
+                Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+                    Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, new
                 {
                     slot = SlotKey,
                     card = transient.CardKey,

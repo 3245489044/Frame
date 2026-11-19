@@ -9,7 +9,8 @@
         . .\Dispatcher\_init.ps1
 
     导出面（判据：`.psm1` 的 Export-ModuleMember 清单 = 本清单）：
-        Dispatcher.psm1 : Resolve-DispatchTarget / New-DispatchParams / New-SpecCliArgs /
+        Dispatcher.psm1 : Resolve-DispatchTarget / Get-ScriptParameterNames / Get-DispatchParamMap /
+                          Get-DispatchContract / New-DispatchParams / New-SpecCliArgs /
                           Get-NormalizedExitCode / Import-DispatchTable / Get-DispatchEntry /
                           Write-DispatchFailure
 

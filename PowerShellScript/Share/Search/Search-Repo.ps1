@@ -21,7 +21,9 @@ param(
     [switch]$Untracked,
     [switch]$List,
     [int]$MaxFiles = 200,
-    [switch]$FailOnEmpty
+    [switch]$FailOnEmpty,
+    # 正对照：检索面自证（0 命中时必须区分「符号不存在」与「检索面失效/未含未跟踪文件」）。
+    [string]$PositiveControl = 'class '
 )
 
 # 按需加载模块
@@ -59,6 +61,22 @@ foreach ($r in $Repo) {
 }
 
 Write-Result "INFO" "合计命中：$totalHits"
+
+# 正对照（P5 出口完备）：0 命中不得直接读作「不存在」——先自证检索面可用。
+if ($totalHits -eq 0) {
+    $probeRepo = @($Repo | Where-Object { Test-Path -LiteralPath (Join-Path $mainRoot $_) } | Select-Object -First 1)
+    if ($probeRepo.Count -gt 0) {
+        $probeRoot = Join-Path $mainRoot $probeRepo[0]
+        $alive = @(Find-GitMatch -RepoRoot $probeRoot -Pattern @($PositiveControl) -PathSpec $PathSpec `
+                                  -Untracked:$Untracked -IgnoreCase -FixedStrings)
+        if ($alive.Count -eq 0) {
+            Write-Warn "[search-face-dead] 正对照 '$PositiveControl' 亦 0 命中 ⇒ 检索面失效（结论只能记 undetermined，禁写「符号不存在」）"
+        } else {
+            $hint = if ($Untracked) { '' } else { '；未跟踪文件未纳入（-Untracked 可纳入）' }
+            Write-Warn "[search-face-ok] 正对照 $($alive.Count) 命中 ⇒ 检索面可用；本次 0 命中不得解释为「不存在」$hint"
+        }
+    }
+}
 
 if ($FailOnEmpty -and $totalHits -eq 0) { exit 1 }
 exit 0

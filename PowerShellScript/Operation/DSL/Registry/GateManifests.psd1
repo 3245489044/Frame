@@ -1117,7 +1117,7 @@
 
     SpecOnly = @{
         Domain = 'Spec'
-        Args   = @{ Root = @('AgentTest', 'UsharpTests'); Baseline = 'Tools\Gate\baselines\SpecOnlyGate.baseline.json' }
+        Args   = @{ Root = 'AgentTest', 'UsharpTests'; Baseline = 'Tools\Gate\baselines\SpecOnlyGate.baseline.json' }
         Expect = 0
         Note   = '测试载体单一化（AT2001 工具期对拍）：已启用范围（UsharpTests 根级 / Agent.Core.Tests 工程级）内未豁免的 [TestMethod] 即 FAIL；棘轮基线只减不增（新增手写测试 / 向已豁免文件追加）'
     }
@@ -1922,6 +1922,15 @@
         Args   = @{ Check = $true }
         Expect = 0
         Note   = '入口框架守卫：① 禁数组 splatting 传开关 ② Args 须 hashtable ③ 入口 try/catch/exit ④ 禁硬编码绝对路径'
+    }
+
+    # ===== 单入口架构守卫（EN-1/EN-2）=====
+    EntrySingle = @{
+        Domain = 'Process'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '单入口架构：G-1 公开入口=1（调度器 + Action 枚举=注册表）/ G-2 全量面=0（作用域参数 + FullScopeKinds + --full 守卫）/ G-6 参数契约由目标 param 派生（禁手写 Map）；正负对照防判据空转'
     }
 
     # ===== 验证单入口守卫（G8）=====

@@ -37,11 +37,11 @@ param(
         'keyspace-check', 'keyspace-verify',
         'invoke-verify', 'invoke-regression', 'locate-test', 'locate-build', 'locate-port', 'locate-failure',
         'invoke-buildeffective', 'launch', 'invoke-launch-selftest', 'launch-smoke', 'llm-gate',
-        'plan-validate', 'plan-freeze', 'plan-run', 'plan-status', 'plan-close', 'build',
+        'build',
         'invoke-specgen', 'get-spec-chain', 'new-spec-chain', 'use-spec-chain', 'set-spec-chain',
         'remove-spec-chain', 'new-specchains', 'foreach-speccase', 'test-specrefs', 'get-specgenerated',
         'read-agentdb', 'watch-observe', 'state-root-audit', 'task-consistency-audit',
-        'graph-doctor', 'graph-archive-legacy', 'graph-key-normalize', 'graph-rebuild'
+        'graph-doctor', 'graph-archive-legacy', 'graph-key-normalize', 'graph-rebuild', 'edge-stamp-repair'
     )]
     [string]$Action,
 
@@ -68,7 +68,8 @@ param(
     # 生效面重建（BakeFreshness 陈旧时唯一修复入口）：仅 -Action invoke-buildeffective 消费。
     # 不声明会被 ValueFromRemainingArguments 吞进 RawArgs，调用治理按 R2 拒绝（判据提示因此不可达）。
     [switch]$Launch,
-    [string]$ScopeMode = '',
+    # 作用域模式只剩 fast（全量入口已删除：full = 不做改动收敛，等同“无改动也全建”）。
+    [ValidateSet('fast')][string]$ScopeMode = 'fast',
 
     # 启动面透传通道（唯一）：bat 的 %* 原样进入 RawArgs，禁再经环境变量中转
     [string]$Product = '',
@@ -89,8 +90,8 @@ param(
     [string]$RepoCsv = '',
     [string]$PathSpecCsv = '',
     [string]$PatternCsv = '',
-    [ValidateSet('fast', 'full')]
-    [string]$Tier = 'full',
+    [ValidateSet('fast')]
+    [string]$Tier = 'fast',
 
     [string]$CasesRoot = '',
     [string]$Out = '',
@@ -145,7 +146,6 @@ param(
     [int]$WindowSec = 0,
     [int]$MaxEvents = 0,
 
-    [switch]$All,
     [switch]$Write,
     [switch]$Verify,
     [switch]$Check,
@@ -179,6 +179,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# 全量入口已删除（人裁决）：矩阵 / 全部门禁 / 全量作用域不得经本入口发起。
+if ($PSBoundParameters.ContainsKey('Matrix')) {
+    throw '[Invoke-Frame] 全量测试矩阵入口已移除（-Matrix）：请用 -Test / -Project / -Case 定向运行。'
+}
+if (@($RawArgs) -contains '-All') {
+    throw '[Invoke-Frame] 全部门禁入口已移除（-All）：请用 -Only / -Domain 指定门禁集合。'
+}
+
 # ── 通用机制件（基础框架单一实现点；加载失败即抛，禁静默降级）──
 . (Join-Path $PSScriptRoot '..\PowerShellScript\Modules\Dispatcher\_init.ps1')
 
@@ -209,8 +217,25 @@ foreach ($m in $csvMap) {
 # 判据载体 = 结构事实（参数集合/账本计数/声明表），不读执行者叙述；
 # shadow 模式只记录并可见化，enforce 模式按原因码拒绝（策略单源 = Baselines\CallGovernance.psd1）。
 $envelopeParams = @('Action', 'Batch', 'Phase', 'Ticket', 'Discriminates', 'Purpose', 'ExpectedOutcome', 'StrictCalls', 'NoLedger')
+# 参数契约单源（E1/E3）：目标脚本 param 反射派生，分发表不再手写 Map。
+# 派生失败 ⇒ 退出码 2（禁降级为空集：空集会让所有实参被当「未声明」拒绝）。
 $acceptedParams = @()
-if ($entry.ContainsKey('Map')) { $acceptedParams += @($entry['Map'].Keys) }
+$resolvedTarget = $null
+$contractMap = @{}
+try {
+    if ([string]$entry['Kind'] -eq 'Ps') {
+        $resolvedTarget = Resolve-DispatchTarget -BaseDir $PSScriptRoot -RelativePath ([string]$entry['Target'])
+        $contractMap = (Get-DispatchContract -Entry $entry -BaseDir $PSScriptRoot).Map
+        $acceptedParams += @($contractMap.Keys)
+    }
+    elseif ([string]$entry['Kind'] -eq 'SpecCli') {
+        foreach ($opt in @($entry['Options'])) { $acceptedParams += [string]$opt['Param'] }
+    }
+}
+catch {
+    Write-DispatchFailure -ErrorRecord $_
+    exit 2
+}
 if ($entry.ContainsKey('Always')) { $acceptedParams += @($entry['Always']) }
 if ($entry.ContainsKey('Fixed')) { $acceptedParams += @($entry['Fixed'].Keys) }
 $droppedParams = @($bound.Keys | Where-Object { $envelopeParams -notcontains $_ -and $acceptedParams -notcontains $_ })
@@ -278,8 +303,8 @@ $rc = 0
 try {
     switch ([string]$entry['Kind']) {
         'Ps' {
-            $target = Resolve-DispatchTarget -BaseDir $PSScriptRoot -RelativePath ([string]$entry['Target'])
-            $params = New-DispatchParams -Entry $entry -BoundParameters $bound
+            $target = $resolvedTarget
+            $params = New-DispatchParams -Entry $entry -BoundParameters $bound -ParamMap $contractMap
             $boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
             if ((-not $boundedChild) -and ($script:GateBoundedActions -contains [string]$Action)) {
                 # 短命子进程执行体：锁随进程退出被内核回收 ⇒ 中断不再产生永久占用

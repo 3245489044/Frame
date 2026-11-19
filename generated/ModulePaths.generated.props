@@ -80,6 +80,7 @@
     <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
     <Mod_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\</Mod_Modules_Frameworks_Frame>
     <Mod_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\</Mod_Modules_Frameworks_FrameLink>
+    <Mod_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\</Mod_Modules_Frameworks_FileSystemAnalysis>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
     <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
     <Mod_Modules_Frameworks_MotionKernel>$(CsharpPrjDir)Modules\Frameworks\MotionKernel\</Mod_Modules_Frameworks_MotionKernel>
@@ -244,6 +245,7 @@
     <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
     <Proj_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\Modules.Frameworks.Frame.csproj</Proj_Modules_Frameworks_Frame>
     <Proj_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\Modules.Frameworks.FrameLink.csproj</Proj_Modules_Frameworks_FrameLink>
+    <Proj_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\Modules.Frameworks.FileSystemAnalysis.csproj</Proj_Modules_Frameworks_FileSystemAnalysis>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
     <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>
     <Proj_Modules_Frameworks_MotionKernel>$(CsharpPrjDir)Modules\Frameworks\MotionKernel\Modules.Frameworks.MotionKernel.csproj</Proj_Modules_Frameworks_MotionKernel>

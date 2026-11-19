@@ -129,6 +129,7 @@
     "Modules.Frameworks.Messaging": "Modules\\Frameworks\\Messaging\\Modules.Frameworks.Messaging.csproj",
     "Modules.Frameworks.FunctionFieldKernel": "Modules\\Frameworks\\FunctionFieldKernel\\Modules.Frameworks.FunctionFieldKernel.csproj",
     "Modules.Frameworks.Signal": "Modules\\Frameworks\\Signal\\Modules.Frameworks.Signal.csproj",
+    "Modules.Frameworks.FileSystemAnalysis": "Modules\\Frameworks\\FileSystemAnalysis\\Modules.Frameworks.FileSystemAnalysis.csproj",
     "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
     "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
     "Modules.Frameworks.FrameLink": "Modules\\Frameworks\\FrameLink\\Modules.Frameworks.FrameLink.csproj",

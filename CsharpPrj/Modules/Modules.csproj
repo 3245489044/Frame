@@ -163,6 +163,10 @@
     <Compile Remove="Frameworks\SurfaceFrame\**\*.cs" />
     <Compile Remove="Frameworks\Frame\**\*.cs" />
     <Compile Remove="Frameworks\FrameLink\**\*.cs" />
+    <!-- 文件系统占用分析内核（Modules\Frameworks\FileSystemAnalysis，L1、BCL + TConfig/Registry）：
+         只读盘符概览 / 大文件扫描 / 目录占用，输出 HTML/Markdown 字符串；注册 Disk_* 命令，零 Agent/UI 依赖 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_FileSystemAnalysis)" />
+    <Compile Remove="Frameworks\FileSystemAnalysis\**\*.cs" />
 
     <Compile Remove="Frameworks\Leveling\**\*.cs" />
     <Compile Remove="Frameworks\FunctionFieldKernel\**\*.cs" />

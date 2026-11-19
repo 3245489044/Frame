@@ -269,6 +269,14 @@
         Note   = 'UPC D-F2 事实生产者单一：登记事实的 producer 类型定义数=1（MemberWindowReader / TaskRuntimeReportProvider / PortContextAssembler）；负对照重复定义必红'
     }
 
+    FactManifest = @{
+        Domain = 'Declarations'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'V2 事实声明单表：producer 定义数=声明 / 判据域与日志桶受控 / Level≠None 时出口数=声明且 msgId 已注册；负对照重复 producer 与未注册出口必红'
+    }
+
     EmptyReasonLiveness = @{
         Domain = 'Declarations'
         Args   = @{ Check = $true; NegativeControl = $true }
@@ -2105,7 +2113,7 @@
 
     LogTemplateBinding = @{
         Domain = 'Process'
-        Args   = @{ Check = $true }
+        Args   = @{ Check = $true; EnforceFailureLevel = $true }
         Tier   = 'fast'
         Expect = 0
         Carrier = '源码结构事实：*_log_messages.json 的 msgId/占位符 vs .Log("id", new { ... }) 键集'

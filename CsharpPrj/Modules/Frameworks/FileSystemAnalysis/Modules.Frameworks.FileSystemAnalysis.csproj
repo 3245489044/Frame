@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.FileSystemAnalysis - 文件系统占用分析内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>只读文件系统分析内核：驱动器容量概览、用户目录大文件扫描、目录占用统计。纯 BCL（net10.0-windows，依赖 TConfig/Registry 以向函数注册表登记命令），不含任何 UI 控件/Agent/领域语义；输出 HTML/Markdown 文本交由宿主上屏，与消费方解耦。设计红线：本工程只读文件系统元数据，禁止删除/移动/重命名/写入任何文件。</ModuleRule_Description>
+    <ModuleRule_Keywords>文件系统;磁盘占用;大文件;目录统计;只读;DriveInfo;FileInfo;分析</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="只读：仅用 DriveInfo / FileInfo / DirectoryInfo 读取元数据；禁止 File.Delete / Move / Write 等写操作" />
+    <ModuleRule_Rule Include="防环：扫描跳过重解析点(junction/symlink)与黑名单目录；遍历受 maxDepth 约束" />
+    <ModuleRule_Rule Include="零 UI 依赖：输出纯字符串(HTML/Markdown)，不引用 WinForms / HtmlViewer / UiBackend；上屏由宿主负责" />
+    <ModuleRule_Rule Include="零 Agent 依赖：不引用任何 Projects/Plug/Agent 类型；命令以 Disk_ 前缀独立注册" />
+    <ModuleRule_Rule Include="单实现：路径令牌解析、通配符匹配、容量格式化各只有一处定义" />
+  </ItemGroup>
+
+  <ItemGroup Label="ModuleRule_Prompts">
+    <ModuleRule_Prompt Include="需要分析磁盘/目录占用或定位用户目录下大文件时，优先复用本模块的 Disk_* 函数" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.FileSystemAnalysis</RootNamespace>
+    <AssemblyName>Modules.Frameworks.FileSystemAnalysis</AssemblyName>
+    <Description>文件系统占用分析内核 — 盘符概览 / 大文件扫描 / 目录占用（只读，BCL-only）</Description>
+  </PropertyGroup>
+
+  <ItemGroup Label="FrameRefs">
+    <!-- ITrConfigRegistry / IParamConfig / ParameterDescriptor：向函数注册表登记 Disk_* 命令 -->
+    <ProjectReference Include="$(Proj_TConfig)" />
+    <!-- FunctionLibraryAttribute：[FunctionLibrary] 自动发现标记（FunctionLibraryLoader 消费） -->
+    <ProjectReference Include="$(Proj_Registry)" />
+  </ItemGroup>
+
+</Project>

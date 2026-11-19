@@ -260,13 +260,7 @@ internal static class SurfaceLeafFace
             SkinDecorator.NoteOpaqueOnly(control, decision);
         }
 
-        if (SurfaceFrostedFace.TryBehindUngated(control, out var behindArgb))
-        {
-            var behind = Color.FromArgb(behindArgb);
-            control.BackColor = Color.FromArgb(255, behind.R, behind.G, behind.B);
-            return;
-        }
-
+        // 背板采样（L1 磨砂）已删除：属性面/叶子底色只允许来自本帧数据面或页色端口。
         // 页色单源 = 窗口级端口优先（未建窗口态 ⇒ 进程端口）；未发布 ⇒ 保持现值（不读第二份材质目录/计划直读）。
         var windowState = SurfaceRefreshHost.StateOfControl(control);
         if ((windowState?.Current ?? Share.SurfacePaint.PageColorSource.Current) is { } pageArgb)

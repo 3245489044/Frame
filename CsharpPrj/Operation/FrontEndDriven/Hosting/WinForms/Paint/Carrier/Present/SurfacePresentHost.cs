@@ -2,6 +2,7 @@
 
 using System;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using Card.Surface.Contract.SurfaceField;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using System.Drawing;
@@ -11,7 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Common.Diagnostics;
-using FrontEndDriven.WinForms.Paint.Carrier.Scene;
 using Common.PlaceholderFramework.Core;
 using ContractFramework.Runtime;
 using MathematicalAlgorithms.Surface;
@@ -318,10 +318,8 @@ internal static class SurfacePresentHost
         // 合并键的生命期跟着窗口：不清记账会让车道按「已销毁窗口的键」记代际，
         // 而同 id 的新窗口从 1 起算就会被判「代际回退」（INV-10）而永远投不进去。
         ForgetEvalKey(hook.WindowId);
+        SurfaceFieldFramePublisher.Forget(hook.WindowId);
     }
-
-    /// <summary>窗体当前是否挂着整窗上屏。</summary>
-    internal static bool IsAttached(Form? form) => form is not null && Hooks.TryGetValue(form, out _);
 
     /// <summary>
     /// 心跳驱动的上屏尝试（**UI 线程**；不依赖帧交付，也不为空内容整窗失效）。
@@ -344,10 +342,19 @@ internal static class SurfacePresentHost
 
         if (EnsureComposite(form, hook, client) != CompositeOutcome.Composed) return true;
 
-        if (hook.DirtyFull) form.Invalidate(invalidateChildren: false);
-        else if (!hook.DirtyPx.IsEmpty) form.Invalidate(hook.DirtyPx, invalidateChildren: false);
+        InvalidateForCompose(form, hook);
         SkinDecorator.InvalidateComposedWindow(form, hook.DirtyFull ? null : hook.DirtyPx);
         return true;
+    }
+
+    /// <summary>
+    /// 按本拍脏区失效窗体（**两条驱动共用**：增量脏矩形优先，整脏才整窗，均不含子控件）。
+    /// <para>提到一处，避免「一条驱动补了脏区优化、另一条忘了」这类漂移。</para>
+    /// </summary>
+    private static void InvalidateForCompose(Form form, Hook hook)
+    {
+        if (hook.DirtyFull) form.Invalidate(invalidateChildren: false);
+        else if (!hook.DirtyPx.IsEmpty) form.Invalidate(hook.DirtyPx, invalidateChildren: false);
     }
 
     private static void Present(Form form, PaintEventArgs e)
@@ -378,8 +385,7 @@ internal static class SurfacePresentHost
         var outcome = EnsureComposite(form, hook, client);
         // 露出区由窗体 Paint 落笔（PresentTo 统一决定贴合成图还是铺页底）；已 composed 的控件各自拷贝对应区域。
         // 脏区拍只失效脏矩形：未变化的区域保持屏幕上的既有像素（合成目标本身也只重画脏区）。
-        if (hook.DirtyFull) form.Invalidate(invalidateChildren: false);
-        else if (!hook.DirtyPx.IsEmpty) form.Invalidate(hook.DirtyPx, invalidateChildren: false);
+        InvalidateForCompose(form, hook);
         if (outcome != CompositeOutcome.Missing)
             SkinDecorator.InvalidateComposedWindow(form, hook.DirtyFull ? null : hook.DirtyPx);
     }
@@ -726,12 +732,6 @@ internal static class SurfacePresentHost
             hook.Composite = target;
         }
 
-        // F5 接缝：takeover 模式下由场景合成器出像素；否则沿用既有卡面合成（语义不变）。
-        // 同拍只允许一个像素生产者：TryCompose 成功即不再走卡面合成，失败才回退并留原因码。
-        var cardControls = SkinDecorator.ComposedControlsByKey(form);
-        Func<string, Control?> controlOf = key =>
-            cardControls.TryGetValue(key, out var control) ? control : null;
-
         // 脏区判据必须先于合成：它既决定本拍画多少，也决定屏幕上失效多少。
         var newCards = BuildPublishedCards(order.Cards);
         var hoverKeyNow = SurfacePointerHitState.HoverKeyOf(SurfacePointerHitState.AreasOf(snapshot), snapshot.Pointer);
@@ -745,28 +745,9 @@ internal static class SurfacePresentHost
         // 空脏区 = 本拍没有任何像素变化：保留目标上的上一帧，不重复落笔。
         if (dirty.Full || partial)
         {
-            // 场景接管不支持脏区裁剪：脏区拍直接走 legacy 卡面合成（像素仍单源）。
-            if (!partial
-                && SurfaceScenePresentBridge.TryCompose(
-                    snapshot, order.Cards, target, form.BackColor, controlOf, out var sceneCode))
-            {
-                // 场景路径已出像素。
-            }
-            else
-            {
-                SurfaceWindowComposition.Compose(
-                    snapshot, order.Cards, target, form.BackColor, ink, partial ? dirty.Rect : null);
-                if (partial)
-                {
-                    // 脏区拍不走场景影子比对（目标只更新了局部，整幅比对会假红）。
-                    ReportSceneComposeFallbackOnce(hook, "dirty-region-legacy");
-                }
-                else
-                {
-                    // 影子模式：旧路径已出像素，新路径只比对（不写屏幕）。
-                    SurfaceScenePresentBridge.TryShadow(snapshot, order.Cards, target, form.BackColor, controlOf);
-                }
-            }
+            // 唯一像素生产者：整窗合成。场景接管/影子已是第二生产者，已删除。
+            SurfaceWindowComposition.Compose(
+                snapshot, order.Cards, target, form.BackColor, ink, partial ? dirty.Rect : null);
         }
 
         Interlocked.Add(ref hook.OrderedDrawsCount, order.Ordered);
@@ -830,15 +811,6 @@ internal static class SurfacePresentHost
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-host", "surface-present-no-host",
             "整窗上屏已挂载，但该窗口没有 SurfaceRefreshHost（未 EnsureFor 或已释放）：本窗口不会产出任何帧"));
-    }
-
-    /// <summary>
-    /// 场景合成回退已可见化（每窗口一次）：takeover 声明但未产出像素时，必须说明原因码。
-    /// </summary>
-    private static void ReportSceneComposeFallbackOnce(Hook hook, string code)
-    {
-        if (!LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-scene-compose")) return;
-        FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.scene.fallback", new { code });
     }
 
     /// <summary>

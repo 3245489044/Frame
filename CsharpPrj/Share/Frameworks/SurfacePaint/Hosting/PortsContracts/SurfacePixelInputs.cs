@@ -52,6 +52,13 @@ public readonly record struct SurfacePixelInputs
     /// <summary>画质档（影响模糊/降级路径的像素）。</summary>
     public string Quality { get; init; }
 
+    /// <summary>
+    /// 交互相位令牌（悬停卡 + 按下态；不含指针坐标）。
+    /// <para>必须进整帧指纹：合成模式下 hover/press 没有平台像素，相位变化不改变光斑/卡面，
+    /// 若指纹不含它，渲染器会把"相位变了"判成输入等价而丢弃帧。</para>
+    /// </summary>
+    public string FramePointerStateToken { get; init; }
+
     /// <summary>页场位图宽（像素；0 ⇒ 无页场）。</summary>
     public int PageFieldWidth { get; init; }
 
@@ -195,6 +202,7 @@ public readonly record struct SurfacePixelInputs
     /// <param name="viewport">窗口视口（尺寸/DPI/偏移/原点）。</param>
     /// <param name="light">窗口级光态。</param>
     /// <param name="quality">画质档文本（<c>gather.Budget.Quality.ToString()</c>）。</param>
+    /// <param name="pointerStateToken">交互相位令牌（悬停卡 + 按下态；非空）。</param>
     /// <param name="pageField">页场位图（可空）。</param>
     /// <param name="backdrop">本帧窗口级 backdrop（可空）。</param>
     /// <param name="layered">本帧是否真的分层。</param>
@@ -204,6 +212,7 @@ public readonly record struct SurfacePixelInputs
         SurfaceViewport viewport,
         SurfaceLightState? light,
         string quality,
+        string pointerStateToken,
         Bitmap? pageField,
         SurfaceTextureFrame? backdrop,
         bool layered,
@@ -219,6 +228,7 @@ public readonly record struct SurfacePixelInputs
             OffsetY = viewport.OffsetY,
             FrameLightToken = light is { } value ? value.StaticCacheToken : "no-light",
             Quality = quality,
+            FramePointerStateToken = pointerStateToken,
             PageFieldWidth = pageField?.Width ?? 0,
             PageFieldHeight = pageField?.Height ?? 0,
             FrameBackdropToken = BackdropTokenOf(backdrop),
@@ -259,6 +269,7 @@ public readonly record struct SurfacePixelInputs
                 .Int(OffsetY)
                 .Text(FrameLightToken)
                 .Text(Quality)
+                .Text(FramePointerStateToken)
                 .Int(PageFieldWidth)
                 .Int(PageFieldHeight)
                 .Text(FrameBackdropToken)

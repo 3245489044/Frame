@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using Card.Contract.Plan;
+using Card.Surface.Contract.SurfaceField;
 using ContractFramework.Tokens;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
@@ -26,6 +27,7 @@ using VolumeModel = Share.SurfaceVolume.Model.SurfaceVolume;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Raster;
 using SurfacePaint.Contracts;
 using UiBackend;
 namespace Share.SurfacePaint.Hosting;
@@ -596,6 +598,64 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private static ResolvedMaterial? MaterialOf(SurfaceGatherFrame gather, SurfaceDecorEntry entry)
         => gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
+
+    /// <summary>
+    /// 发布本帧数据面（唯一写点）：板版本 + 卡样本；不复制像素、不重算光学。
+    /// <para>卡样本的平均色取自已烘卡面（sRGB），τ 取自体积的 σ·厚度；二者都是本帧已有事实。</para>
+    /// </summary>
+    private static void PublishSurfaceFieldFrame(
+        string windowId,
+        long generation,
+        List<SurfaceFieldCard>? cards,
+        IReadOnlyDictionary<string, SurfaceCardFace> faces,
+        List<VolumeModel>? volumes)
+    {
+        if (string.IsNullOrEmpty(windowId)) return;
+
+        var count = cards?.Count ?? 0;
+        var samples = new SurfaceFieldCardSample[count];
+        var boardVersion = BoardVersion ?? 0L;
+        var black = unchecked((int)0xFF000000);
+
+        for (var index = 0; index < count; index++)
+        {
+            var card = cards![index];
+            var average = black;
+            if (faces.TryGetValue(card.CardKey, out var face)
+                && face.Face is { Width: > 0, Height: > 0 } bitmap
+                && SurfaceRaster.TryAverageArgb(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height), out var argb))
+            {
+                average = unchecked((int)0xFF000000) | (argb & 0x00FFFFFF);
+            }
+
+            var tau = 1f;
+            if (volumes is not null)
+            {
+                foreach (var volume in volumes)
+                {
+                    if (volume.FaceId != card.FaceId) continue;
+                    tau = MathF.Exp(-Math.Max(0f, volume.SigmaPerDip) * Math.Max(0f, volume.ThicknessDip));
+                    break;
+                }
+            }
+
+            samples[index] = new SurfaceFieldCardSample(
+                card.CardKey,
+                Math.Clamp(tau, 0f, 1f),
+                average,
+                0f,
+                0f,
+                average,
+                boardVersion);
+        }
+
+        SurfaceFieldFramePublisher.Publish(windowId, new SurfaceFieldFrame
+        {
+            BoardVersion = boardVersion,
+            FormulaSignature = generation,
+            Cards = samples,
+        });
+    }
 
     /// <summary>
     /// 本帧板写入的唯一调用点：按近端深度定层序后**整批**交端口；失败 ⇒ 落 <see cref="SurfaceReason.FieldWriteFailed"/>。
@@ -1347,6 +1407,10 @@ public sealed class SurfaceFrameComposer
             // 页场身份（脏区判据）：页场位图每帧重建，引用不可比，版本可比。
             BackdropVersion = input.Backdrop?.Version ?? -1L,
         };
+
+        // 唯一读面：本帧的板版本/签名/卡样本发布给三投影器（不产像素，只发布事实）。
+        // 投影器读同一份 SurfaceFieldFrame；缺帧时显式回退，不各自重算。
+        PublishSurfaceFieldFrame(input.WindowId, generation, fieldCards, faces, volumeUnion);
 
         // 帧末一条 summary：逐卡行退出热路径后，本帧的逐卡行落盘/折叠效果全部由这一条承载。
         // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`folded` = 被折叠进本行的卡数。
@@ -2760,9 +2824,10 @@ public sealed class SurfaceFrameComposer
         bool layered)
     {
         // 帧键的字段口径只取 cards（单源）；逐卡段由 SurfacePixelInputs.Frame 内部按 Key 排序拼接。
+        // 相位令牌必须进帧指纹：否则 hover/down 变化不改光斑/卡面，渲染器会判"输入等价"丢帧。
         return SurfacePixelInputs.Frame(
             input.WindowId, input.Viewport, gather.Light, gather.Budget.Quality.ToString(),
-            pageField, input.Backdrop, layered, cards).Token();
+            PointerStateToken(input), pageField, input.Backdrop, layered, cards).Token();
     }
 }
 

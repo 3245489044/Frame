@@ -5,9 +5,11 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfaceVolume;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
@@ -54,7 +56,9 @@ public static class WinFormsPropertyProjector
         // 对齐是属性面契约的一部分：即使材质无实心底（透明标签）也必须落，故先于底色判定。
         ApplyTextAlignment(control);
 
-        if (!TryGetOpaqueBase(control, material, out var baseArgb))
+        // 色值来源唯一：优先读本帧数据面（与整窗合成同一帧）；不可用才回退材质声明面。
+        if (!TryGetProjectedColor(control, out var baseArgb)
+            && !TryGetOpaqueBase(control, material, out baseArgb))
         {
             reason = "no-opaque-base";
             return false;
@@ -225,6 +229,18 @@ public static class WinFormsPropertyProjector
             stroke = stroke.Value.ToArgb(),
             reason = "control-cannot-express-stroke",
         });
+    }
+
+    /// <summary>
+    /// 本帧数据面的属性色（三投影器同一帧）：不可用 ⇒ false，调用方回退材质声明面。
+    /// <para>这是「属性通道只做投影」的唯一入口：不采样背板、不重算玻璃。</para>
+    /// </summary>
+    private static bool TryGetProjectedColor(Control control, out int argb)
+    {
+        argb = 0;
+        if (SurfaceCompositionRoot.Ports.Projection is not { } projection) return false;
+        if (control.FindForm() is not { } form) return false;
+        return projection.TryProjectColor(SurfaceAmbient.IdOf(form), SurfaceAmbient.IdOf(control), out argb, out _);
     }
 
     /// <summary>材质底色 → 属性通道可承载的不透明 ARGB（首个 fill/gradient 层）。</summary>

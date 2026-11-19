@@ -167,22 +167,8 @@ public sealed class SurfacePaintSession : IDisposable
 
         var viewport = _host.Viewport;
 
-        // 页场是窗口级唯一产物：由整窗合成落一次。只有「本进程不申请整窗合成」时，
-        // 兼容路径才按控件切片重贴（legacy 回退）；否则重复贴片会盖掉父卡边界与装饰环。
-        // 申请值只读唯一计划（UiRenderPlanRuntime）；SurfaceCompositionOptions 是它的投影。
-        if (!SurfaceCompositionOptions.Default.ComposedPresent && snapshot?.PageField is { } pageField)
-        {
-            var source = new Rectangle(viewport.OffsetX, viewport.OffsetY, bounds.Width, bounds.Height);
-            if (source.Width > 0 && source.Height > 0
-                && source.X >= 0 && source.Y >= 0
-                && source.Right <= pageField.Width && source.Bottom <= pageField.Height)
-            {
-                // 运行期计数（D8）：该分支是否还在被走到，只能在这里记，不能用静态命中判断。
-                System.Threading.Interlocked.Increment(ref _legacyPageFieldHits);
-                graphics.DrawImage(pageField, bounds, source, GraphicsUnit.Pixel);
-            }
-        }
-
+        // 页场/卡片面只由整窗合成器产出；本会话不再按控件重贴页底。
+        // 保留计数出口（恒 0）供健康快照读取，防止「删字段」改变诊断 schema。
         if (snapshot is not null && snapshot.Cards.TryGetValue(_hostId, out var card))
         {
             if (card.Inherited)

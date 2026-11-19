@@ -135,13 +135,7 @@ public static class SurfaceHostCompositor
             return (local, SurfaceBehindSource.Composite);
         }
 
-        if (SurfaceFrostedFace.TrySample(control, out var frosted))
-        {
-            return (frosted.Argb, frosted.Source == SurfaceFrostedFace.FrostSource.Content
-                ? SurfaceBehindSource.Content
-                : SurfaceBehindSource.PageField);
-        }
-
+        // L1 磨砂采样已删除：属性面基色只允许来自本帧合成图或父链不透明底。
         return (OpaqueBehind(control), SurfaceBehindSource.Opaque);
     }
 

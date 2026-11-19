@@ -584,10 +584,14 @@ public static partial class SurfaceThemeRuntime
                     : string.Empty;
                 if (pageDecision.HtmlBody == UiHtmlBodyKind.Transparent)
                 {
-                    surfaceCss.Append('\n')
-                        .Append(":root{--bg:transparent}")
-                        .Append('\n')
-                        .Append("body{background-image:none;background-color:transparent}");
+                    // --bg 只允许来自页色端口（未发布 ⇒ 不写，禁字面量 transparent 冒充令牌）。
+                    surfaceCss.Append('\n');
+                    if (pageBackground.Length > 0)
+                    {
+                        surfaceCss.Append(":root{--bg:").Append(pageBackground).Append('}').Append('\n');
+                    }
+
+                    surfaceCss.Append("body{background-image:none;background-color:transparent}");
                 }
                 else if (pageBackground.Length > 0)
                 {

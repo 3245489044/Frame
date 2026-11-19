@@ -2,6 +2,7 @@
 
 using System;
 using System.Threading;
+using Card.Surface.Contract.SurfaceField;
 using Share.SurfaceVolume.Assembly;
 using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
@@ -114,6 +115,13 @@ public sealed record SurfacePipelinePorts
     /// <para>装配后体积表改由 <see cref="ISurfaceOpticalFieldPort.Snapshot"/> 派生；未装配 ⇒ 沿用声明侧并集。</para>
     /// </summary>
     public ISurfaceOpticalFieldPort? Optical { get; init; }
+
+    /// <summary>
+    /// 三投影器的唯一读面（可空 = 未装配；装配后位图/色值/CSS 都从同一帧取）。
+    /// <para>为什么放在组合根：载体工程只能引用契约，不能引用 <c>Card.Surface</c>；
+    /// 由引擎侧组合根注入实现，载体只读同一份数据面。</para>
+    /// </summary>
+    public ISurfaceFieldProjectionPort? Projection { get; init; }
 }
 
 /// <summary>
@@ -198,7 +206,8 @@ public static class SurfaceCompositionRoot
         float depthQuantumDip,
         ISurfaceVolumeCompositor? compositor = null,
         ISurfaceFieldPort? fieldWriter = null,
-        ISurfaceOpticalFieldPort? optical = null)
+        ISurfaceOpticalFieldPort? optical = null,
+        ISurfaceFieldProjectionPort? projection = null)
     {
         ArgumentNullException.ThrowIfNull(field);
 
@@ -209,6 +218,7 @@ public static class SurfaceCompositionRoot
             FrameSource = source,
             Field = fieldWriter,
             Optical = optical,
+            Projection = projection,
         });
         return source;
     }

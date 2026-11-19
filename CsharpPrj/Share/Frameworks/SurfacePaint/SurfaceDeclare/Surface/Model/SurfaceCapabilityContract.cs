@@ -559,12 +559,14 @@ public sealed class SurfaceCapabilityContract
                 {
                     if (admission == SurfaceBackdropAdmission.Emulated)
                     {
-                        // 近似是已声明事实，不算违例；但必须可读（否则「emulated 当 supported 用」又成为静默事实）。
-                        // 与不兑现同码：同一事实（载体没按要求兑现该位），差别只在观察点（本清单 vs Violations）与 actual。
+                        // emulated 已命中 Admits()：语义 = Degraded（降级兑现），**不是** Unmet。
+                        // 必须独立码：与不兑现同码会让「已准入」被计入未兑现清单，
+                        // 并使装配器只能按码文本前缀做 Math.Max 兜底（掩盖而非修复）。
                         degradations.Add(new SurfaceIssue(
-                            SurfaceReasonCode.CarrierUnmet(word),
+                            SurfaceReasonCode.CarrierDegraded(word),
                             slot.Slot + ":" + word + ":" + carrierId + "/" + effectiveChannel
-                            + ":required=supported|emulated" + ":actual=" + StateWord(state)));
+                            + ":required=supported|emulated" + ":actual=" + StateWord(state)
+                            + ":admitted=degraded"));
                     }
 
                     continue;

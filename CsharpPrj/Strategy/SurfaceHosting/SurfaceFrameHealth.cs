@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using ContractFramework.Facts;
 using ContractFramework.Observability;
 using Modules.Threading.Orchestration;
 using Share.SurfacePaint.Hosting;
@@ -47,6 +48,38 @@ public static class SurfaceFrameHealth
     private static long _deliveredFrames;
     private static long _lastDeliveredTickMs;
 
+    // 阶段身份：三本账各有唯一生产者，不得跨阶段直接比较（StageChain 是唯一合法投影口）。
+    private static readonly StageId CompositionStage =
+        StageId.Of("composition", "SurfaceFrameComposer");
+    private static readonly StageId PresentationEntryStage =
+        StageId.Of("presentation-entry", "SurfacePresentHost.EnsureComposite");
+    private static readonly StageId DeliveryStage =
+        StageId.Of("delivery", "SurfacePresentHost.EnsureComposite");
+
+    // 上屏段**入口**账：与上屏终态分列。入口计数为 0 表示下游从未被进入，
+    // 而不是「下游执行失败」——这正是「合成 8 帧 / 交付 0 帧」长期被误读的原因。
+    private static long _presentationEntries;
+
+    /// <summary>
+    /// 记一次「上屏段被进入」（含无宿主/无快照/无内容等早退）。**唯一写者** =
+    /// <c>SurfacePresentHost.EnsureComposite</c> 入口，每进入一次记一次，与结果无关。
+    /// </summary>
+    public static void RecordPresentationEntry() => Interlocked.Increment(ref _presentationEntries);
+
+    /// <summary>上屏段入口累计进入次数（含早退）。crit:micro</summary>
+    public static long PresentationEntries => Interlocked.Read(ref _presentationEntries);
+
+    /// <summary>
+    /// 呈现链路的**唯一**跨阶段结论：composition → presentation-entry → delivery。
+    /// <para>取代旧的「合成过但从未上屏」表述——后者把两个不同生产者的计数放在一起比较，
+    /// 无法区分「下游没入口」与「下游执行了但没贴上屏」。</para>
+    /// </summary>
+    public static StageChainState PresentationChain => StageChain.Evaluate(
+        "presentation",
+        CompositionStage, ComposedFrames,
+        PresentationEntryStage, PresentationEntries,
+        DeliveryStage, DeliveredFrames);
+
     /// <summary>
     /// 记一次「合成图已上屏」（<paramref name="fresh"/>=true 表示本拍新合成后上屏，false 表示同代复用上屏）。
     /// <para>为什么必须由载体写：只有上屏出口知道位图是否真的贴到了窗口；合成器/刷新管线只知道自己产出过快照。</para>
@@ -81,7 +114,12 @@ public static class SurfaceFrameHealth
         get
         {
             if (Volatile.Read(ref _lastDeliveredTickMs) != 0) return "delivered";
-            if (ComposedFrames > 0) return "composed-not-delivered";
+            var chain = PresentationChain;
+            // 断在下游**入口**与断在下游**出口**是两种不同缺陷，不得共用 composed-not-delivered。
+            if (chain.State == StageChainStates.DownstreamNotEntered)
+                return StageChainStates.DownstreamNotEntered;
+            if (chain.State == StageChainStates.DownstreamEnteredNotTerminal)
+                return "composed-not-delivered";
             return Interlocked.Read(ref _cycles) > 0 ? "not-composed" : "not-requested";
         }
     }
@@ -212,6 +250,7 @@ public static class SurfaceFrameHealth
     public static IReadOnlyDictionary<string, object?> Snapshot()
     {
         var lastCycle = Volatile.Read(ref _lastCycle);
+        var chain = PresentationChain;
         var snapshot = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["composedFrames"] = ComposedFrames,
@@ -245,6 +284,12 @@ public static class SurfaceFrameHealth
             ["lastCycleFailureRetryClass"] = lastCycle?.FailureRetryClass ?? UnknownTokens.Dash,
             // 上屏终态：合成与交付分列，假绿（合成过 ⇒ 认为生效）在此不再成立。
             ["deliveredFrames"] = DeliveredFrames,
+            // 阶段链事实：把「后台合成 / 上屏入口 / 上屏终态」三本独立账投影成一条可判定链路。
+            // 断点阶段与原因同拍发布，判读时不再需要拿两个生产者的计数做非法比较。
+            ["presentationEntries"] = chain.DownstreamCount,
+            ["presentationChain"] = chain.State,
+            ["presentationBreakStage"] = chain.BreakStage ?? UnknownTokens.Dash,
+            ["presentationBreakReason"] = chain.BreakReason ?? UnknownTokens.Dash,
             ["lastDeliveredAgeMs"] = LastDeliveredAgeMs is { } deliveredAge ? (object)deliveredAge : UnknownTokens.Dash,
             ["deliveryState"] = DeliveryState,
             // 玻璃兑现等级：与声明档（glass）不同源；本键回答「最近一帧像素里到底有没有玻璃」。

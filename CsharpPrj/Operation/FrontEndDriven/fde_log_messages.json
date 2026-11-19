@@ -1675,7 +1675,7 @@
       "category": "FrontEndDriven.Skin"
     },
     "SkinAppearance_ContractVerdict": {
-      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carriers={carriers}, degradations={degradations}",
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carrierDegraded={carrierDegraded}, carriers={carriers}, degradations={degradations}",
       "level": "Info",
       "category": "FrontEndDriven.Skin"
     },

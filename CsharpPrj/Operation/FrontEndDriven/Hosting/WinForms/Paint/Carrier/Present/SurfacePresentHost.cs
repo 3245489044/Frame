@@ -526,6 +526,10 @@ internal static class SurfacePresentHost
     /// </summary>
     private static CompositeOutcome EnsureComposite(Form form, Hook hook, Size client)
     {
+        // 上屏段入口账：每次进入都记（含下列无宿主/无快照/无内容早退），与「上屏终态」分列。
+        // 这样「后台合成过、上屏段从未进入」与「进入了但没贴上屏」成为两种可区分的事实。
+        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPresentationEntry();
+
         // 就绪计时起点 = **首次合成尝试**（含下方「无宿主/无快照」的早退：尝试过就算有机会）。
         // 不以挂载为起点：挂载后 UI 被长任务占住时管线没有任何机会，那段阻塞不能算成「申请未兑现」。
         SurfaceRefreshHost.MarkPresentAttempt(form);

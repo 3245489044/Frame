@@ -1708,8 +1708,8 @@
       "owner": "Frame/Share/Frameworks/SurfacePaint/Appearance（SkinAppearanceInstaller）",
       "status": "registered",
       "level": "Info",
-      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carriers={carriers}, degradations={degradations}",
-      "placeholders": ["admitsGlass", "backdropAdmission", "carrier", "carrierUnmet", "carriers", "channel", "degradations", "effectiveRequires", "fidelity", "glassSlotNames", "glassSlots", "profile", "requires", "slots", "unmet"],
+      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carrierDegraded={carrierDegraded}, carriers={carriers}, degradations={degradations}",
+      "placeholders": ["admitsGlass", "backdropAdmission", "carrier", "carrierDegraded", "carrierUnmet", "carriers", "channel", "degradations", "effectiveRequires", "fidelity", "glassSlotNames", "glassSlots", "profile", "requires", "slots", "unmet"],
       "triggers": ["Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:155-173（SurfaceCompatLog.Log；每个外观档安装期一次）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：这是每档一次的裁决快照（13 字段同源），用于判读「玻璃为何没生效」；需要行动的违例已由同族 SkinAppearance_ContractViolation（Warning）单独出口，本键不重复升级。"

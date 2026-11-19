@@ -207,8 +207,13 @@ public enum SurfaceReason
     /// <summary><c>glass-emulated:&lt;channel&gt;</c>：该槽按声明是玻璃面，但本通道只能染色近似（如 <c>property-face</c>）。</summary>
     GlassEmulated,
 
-    /// <summary><c>carrier-unmet:&lt;capability&gt;</c>：载体不兑现某个已声明的图元（如 <c>backdrop</c>）。</summary>
+    /// <summary><c>carrier-unmet:&lt;capability&gt;</c>：载体**不兑现**某个已声明的图元（如 <c>backdrop</c>）。语义 = Unmet。</summary>
     CarrierUnmet,
+
+    /// <summary><c>carrier-degraded:&lt;capability&gt;</c>：载体**以 emulated 方式兑现**已声明图元。语义 = Degraded，不是违例。</summary>
+    /// <remarks>与 <see cref="CarrierUnmet"/> 分码是硬约束：二者曾被合并为同一码，
+    /// 导致「已准入」被计入未兑现清单（18 条假 carrier-unmet）。码是身份，不承载状态。</remarks>
+    CarrierDegraded,
 
     /// <summary><c>glass-optics-degraded:&lt;key&gt;=&lt;actual&gt;</c>：档位不变，只摘掉依赖背板像素/载体算力的光学项。</summary>
     OpticsDegraded,
@@ -360,6 +365,7 @@ public static class SurfaceReasonCode
         SurfaceReason.SlotNotGlass => "contract-slot-not-glass",
         SurfaceReason.GlassEmulated => "glass-emulated",
         SurfaceReason.CarrierUnmet => "carrier-unmet",
+        SurfaceReason.CarrierDegraded => "carrier-degraded",
         SurfaceReason.OpticsDegraded => "glass-optics-degraded",
         SurfaceReason.BackdropStructuralException => "contract-backdrop-structural-exception",
         SurfaceReason.DeclaredNotDelivered => "contract-declared-not-delivered",
@@ -413,8 +419,11 @@ public static class SurfaceReasonCode
     /// <summary><c>glass-emulated:&lt;channel&gt;</c>（声明要玻璃，本通道只能染色近似）。</summary>
     public static string GlassEmulated(string channel) => ParameterizedCode(SurfaceReason.GlassEmulated, channel);
 
-    /// <summary><c>carrier-unmet:&lt;capability&gt;</c>（载体不兑现某图元；两个观察点由 Stage/Scope 区分）。</summary>
+    /// <summary><c>carrier-unmet:&lt;capability&gt;</c>（载体不兑现某图元；语义 = Unmet）。</summary>
     public static string CarrierUnmet(string capability) => ParameterizedCode(SurfaceReason.CarrierUnmet, capability);
+
+    /// <summary><c>carrier-degraded:&lt;capability&gt;</c>（载体以 emulated 兑现；语义 = Degraded，不是违例）。</summary>
+    public static string CarrierDegraded(string capability) => ParameterizedCode(SurfaceReason.CarrierDegraded, capability);
 
     /// <summary><c>tier-clamped:&lt;key&gt;=&lt;actual&gt;</c>（档位被某键扣减）。</summary>
     public static string TierClamped(string key, string actual) => ParameterizedCode(SurfaceReason.TierClamped, key + "=" + actual);

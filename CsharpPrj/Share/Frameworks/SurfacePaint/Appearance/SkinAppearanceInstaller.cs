@@ -229,19 +229,23 @@ public static class SkinAppearanceInstaller
             .Select(verdict => verdict.Slot)
             .OrderBy(slot => slot, StringComparer.Ordinal)
             .ToArray();
-        // 「载体未达」有两个投影：逐槽裁决（SlotVerdicts）与降级清单（Degradations）。
-        // 二者曾各自计数并打印，导致同一行出现 carrierUnmet=0 却列出 16 条 carrier-unmet:* 的自相矛盾。
-        // 观测值取两者的并集上界：任一投影为 0 都不得把另一投影的事实抹掉。
+        // 语义分列（不再用 Math.Max 兜底掩盖自相矛盾）：
+        // - Unmet     = 载体未兑现已声明图元（真违例），来自 SlotVerdicts 与 Degradations 两个观察点；
+        // - Degraded  = 载体以 emulated 兑现（已准入），只来自 Degradations 的 carrier-degraded 码。
+        // 二者此前共用 carrier-unmet 码，导致「已准入」被计入未兑现；现由码本身承载语义。
         var carrierUnmetBySlot = contract.SlotVerdicts.Count(
             verdict => verdict.Verdict == UiGlassVerdict.CarrierUnmet);
         var carrierUnmetByDegradation = contract.Degradations.Count(
             issue => issue.Code.ToString().StartsWith("carrier-unmet", StringComparison.OrdinalIgnoreCase));
         var carrierUnmet = Math.Max(carrierUnmetBySlot, carrierUnmetByDegradation);
-        // 契约保真等级（与能力准入分轴）：unmet=None / admitsGlass=true 只说明能力门放行，
-        // 不说明声明档已达成。任何 carrier-unmet 降级 ⇒ emulated；无玻璃槽 ⇒ opaque。
+        var carrierDegraded = contract.Degradations.Count(
+            issue => issue.Code.ToString().StartsWith("carrier-degraded", StringComparison.OrdinalIgnoreCase));
+        // 契约保真等级（与能力准入分轴）：admitsGlass=true 只说明能力门放行，不说明声明档已达成。
+        // Unmet 或 Degraded 任一非 0 ⇒ emulated；无玻璃槽 ⇒ opaque；两者皆 0 才是 exact。
         var fidelity = glassSlots.Length == 0
             ? "opaque"
             : (carrierUnmet > 0
+               || carrierDegraded > 0
                || !string.Equals(unmetText, "None", StringComparison.OrdinalIgnoreCase))
                 ? "emulated"
                 : "exact";
@@ -260,6 +264,7 @@ public static class SkinAppearanceInstaller
             glassSlots = glassSlots.Length,
             glassSlotNames = string.Join(",", glassSlots),
             carrierUnmet,
+            carrierDegraded,
             degradations = contract.Degradations
                 .Select(issue => FailureEnvelope.CodeDetail(issue.Code, issue.Detail))
                 .ToArray(),

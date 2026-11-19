@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using ContractFramework.Facts;
 using FrontEndDriven.WinForms.Paint;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using Plate.HtmlViewer;
@@ -449,6 +450,22 @@ public static partial class SurfaceThemeRuntime
 
             var frame = read.Frame;
             var local = SurfaceLightCarrierProjection.Project(frame.Anchor, carrier);
+
+            // 消费前策略门：投影保持「只算不夹取」的纯函数契约（有测试保护），
+            // 但越界值不得再被推到页面并记 landed=true。改为在推送前显式拒绝，留可判定事实。
+            var dispatch = DispatchGate.GuardBoundary(local, local.Inside);
+            if (dispatch.Decision == DispatchDecision.Reject)
+            {
+                var label = ViewerLabel(viewer);
+                SkinDiagnostics.RecordCarrierOutOfBounds("html:" + label, local.OutOfBoundsDetail);
+                SkinDiagnostics.RecordLightPush(
+                    label, viewer.InstanceId, string.Empty, dispatch.Reason,
+                    "rejected-before-push", inside: false, landed: false);
+                // 本帧没有推送，不得留下占位阻止后续帧重试。
+                _pushedAnchor.TryRemove(viewer.InstanceId, out _);
+                return;
+            }
+
             // 探针的稳定性键只用尺寸/DPI：窗口移动不应让探针重新计时。
             ProbeAnchorOnce(
                 frame, carrier,

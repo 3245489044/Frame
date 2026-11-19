@@ -170,8 +170,10 @@ public class EventBindingSystem
             return false;
         }
 
-        // handler 转发 ECS 事件链（参数绑定/函数执行由 EcsEventBus.BuildParameters → FunctionCallFacade 承担）
-        void Raise() => _eventPort.Enqueue(controlName, eventName);
+        // handler 转发 ECS 事件链（参数绑定/函数执行由 EcsEventBus.BuildParameters → FunctionCallFacade 承担）。
+        // 负载透传：物理 EventArgs → Enqueue payload，供 eventPayload 参数源读取（如 treeview 展开节点 id）。
+        // 泛型委托与普通 EventArgs 统一为 object?；空负载与旧行为逐字一致（零回归）。
+        void Raise(object? payload) => _eventPort.Enqueue(controlName, eventName, payload);
 
         // 物理挂接统一经 EventSubscriptionHelper 分派（D6 收敛）：事件名 → 控件类型映射唯一实现，
         // 与 InputCapturePort 值变更订阅共用，消除两处 switch 重复与实现漂移。

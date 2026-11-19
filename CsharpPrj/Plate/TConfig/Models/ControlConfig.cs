@@ -38,6 +38,15 @@ public class ControlConfig
     [JsonPropertyName("items")]
     public List<string>? Items { get; set; }
 
+    /// <summary>treeview 静态树节点（任意深度嵌套）；经 ControlStaticDataComponent 在创建期应用。</summary>
+    [JsonPropertyName("nodes")]
+    public List<TreeNodeConfig>? Nodes { get; set; }
+
+    /// <summary>treeview 视觉开关：showLines/showPlusMinus/showRootLines。</summary>
+    public bool? ShowLines { get; set; }
+    public bool? ShowPlusMinus { get; set; }
+    public bool? ShowRootLines { get; set; }
+
     public List<ColumnConfig>? Columns { get; set; }
     public List<TabPageConfig>? Tabs { get; set; }
     public List<ListViewColumnConfig>? ListViewColumns { get; set; }

@@ -227,6 +227,10 @@ public class ControlFactory
             || config.CheckedItems is { Count: > 0 }
             || config.Columns is { Count: > 0 }
             || config.ListViewColumns is { Count: > 0 }
+            || config.Nodes is { Count: > 0 }
+            || config.ShowLines.HasValue
+            || config.ShowPlusMinus.HasValue
+            || config.ShowRootLines.HasValue
             || !string.IsNullOrWhiteSpace(config.View)
             || config.FullRowSelect == true
             || config.GridLines == true
@@ -258,6 +262,10 @@ public class ControlFactory
         _entityManager.AddComponent(entity, new ControlStaticDataComponent
         {
             Items = config.Items,
+            Nodes = config.Nodes,
+            ShowLines = config.ShowLines,
+            ShowPlusMinus = config.ShowPlusMinus,
+            ShowRootLines = config.ShowRootLines,
             SelectedIndex = config.SelectedIndex,
             CheckedItems = config.CheckedItems,
             Columns = columns,

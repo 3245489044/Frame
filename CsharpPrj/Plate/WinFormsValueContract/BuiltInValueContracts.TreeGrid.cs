@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Windows.Forms;
+using TConfig;
 using TConfig.Controls;
 
 namespace WinFormsValueContract;
@@ -58,8 +60,10 @@ internal static partial class BuiltInValueContracts
         => tv.SelectedNode?.Tag ?? tv.SelectedNode?.Text;
 
     /// <summary>
-    /// Content 语义写：多行 = 目录树文本 → 重建层级节点（文件夹=父，文件=子，Tag=folder/file）；
-    /// 单行 = 匹配选中（兼容 set 选中）。默认语义即 Content，initCommand/刷新写入即可重建树。
+    /// Content 语义写（三路分派，零回归）：
+    /// ① 结构化协议（TConfig.TreeProtocol 前缀）→ 任意深度重建 / 局部 patch；
+    /// ② 多行文本 → 旧 folder/file 两层协议（<see cref="BuildTreeNodes"/>）；
+    /// ③ 单行 → 匹配选中（兼容 set 选中）。默认语义即 Content，initCommand/刷新写入即可重建树。
     /// </summary>
     private static string? WriteTreeViewContent(TreeView tv, object? value)
     {
@@ -71,6 +75,12 @@ internal static partial class BuiltInValueContracts
             return null;
         }
 
+        if (TreeProtocol.IsProtocol(s))
+        {
+            WriteStructuredTree(tv, TreeProtocol.GetJson(s));
+            return null;
+        }
+
         if (s.IndexOf('\n') >= 0)
         {
             BuildTreeNodes(tv, s);
@@ -78,6 +88,144 @@ internal static partial class BuiltInValueContracts
         }
 
         return WriteTreeViewSelection(tv, s);
+    }
+
+    /// <summary>
+    /// 结构化树写回：解析 TreeData 序列化的 JSON，按 mode 分派——
+    /// <c>full</c> = 整树替换（保留展开态）；<c>patch</c> = 仅替换 parentId 节点的子节点（懒加载替换占位，不闪屏）。
+    /// 解析失败静默跳过（不破坏现有树），与旧协议「空值不写」的宽容语义一致。
+    /// </summary>
+    private static void WriteStructuredTree(TreeView tv, string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return;
+
+        TreeWire? wire;
+        try
+        {
+            wire = JsonSerializer.Deserialize<TreeWire>(json, JsonOpts);
+        }
+        catch
+        {
+            return;
+        }
+        if (wire?.Nodes is null) return;
+
+        if (string.Equals(wire.Mode, "patch", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(wire.ParentId)) return;
+            var parent = FindTreeNode(tv.Nodes, wire.ParentId);
+            if (parent == null) return;
+            PatchChildren(parent, wire.Nodes);
+        }
+        else
+        {
+            RebuildTree(tv, wire.Nodes);
+        }
+    }
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    /// <summary>整树替换：先记录展开态（按节点 id/Tag），重建后恢复，避免刷新导致的折叠。</summary>
+    private static void RebuildTree(TreeView tv, List<TreeWireNode> nodes)
+    {
+        var expandedIds = new HashSet<string>(StringComparer.Ordinal);
+        CollectExpanded(tv.Nodes, expandedIds);
+
+        tv.BeginUpdate();
+        try
+        {
+            tv.Nodes.Clear();
+            tv.SelectedNode = null;
+            foreach (var n in nodes)
+                tv.Nodes.Add(BuildWireNode(n));
+            RestoreExpanded(tv.Nodes, expandedIds);
+        }
+        finally
+        {
+            tv.EndUpdate();
+        }
+        tv.Refresh();
+    }
+
+    /// <summary>局部 patch：清掉目标节点旧子节点（含占位），换上真实子节点；空结果自动移除 + 号。</summary>
+    private static void PatchChildren(TreeNode parent, List<TreeWireNode> nodes)
+    {
+        parent.TreeView?.BeginUpdate();
+        try
+        {
+            parent.Nodes.Clear();
+            foreach (var n in nodes)
+                parent.Nodes.Add(BuildWireNode(n));
+            // 加载完成：即使结果为空也清掉 + 号（Nodes 空 ⇒ 无 +）；并展开以呈现刚加载的子项。
+            if (parent.Nodes.Count > 0) parent.Expand();
+        }
+        finally
+        {
+            parent.TreeView?.EndUpdate();
+        }
+    }
+
+    private static TreeNode BuildWireNode(TreeWireNode wire)
+    {
+        var id = wire.Id ?? wire.Text ?? string.Empty;
+        var node = new TreeNode(wire.Text ?? id) { Tag = id };
+        if (wire.Children is { Count: > 0 })
+        {
+            foreach (var c in wire.Children)
+                node.Nodes.Add(BuildWireNode(c));
+        }
+        else if (wire.Lazy || wire.HasChildren)
+        {
+            node.Nodes.Add(new TreeNode(TreeViewNodeMarkers.PlaceholderText)
+            {
+                Tag = TreeViewNodeMarkers.PlaceholderTag
+            });
+        }
+        if (wire.Expanded) node.Expand();
+        return node;
+    }
+
+    private static void CollectExpanded(TreeNodeCollection nodes, HashSet<string> ids)
+    {
+        foreach (TreeNode n in nodes)
+        {
+            if (n.IsExpanded && n.Tag is string tag
+                && !string.Equals(tag, TreeViewNodeMarkers.PlaceholderTag, StringComparison.Ordinal))
+                ids.Add(tag);
+            if (n.Nodes.Count > 0) CollectExpanded(n.Nodes, ids);
+        }
+    }
+
+    private static void RestoreExpanded(TreeNodeCollection nodes, HashSet<string> ids)
+    {
+        foreach (TreeNode n in nodes)
+        {
+            if (n.Tag is string tag && ids.Contains(tag) && n.Nodes.Count > 0)
+                n.Expand();
+            if (n.Nodes.Count > 0) RestoreExpanded(n.Nodes, ids);
+        }
+    }
+
+    /// <summary>JSON 线协议 DTO（与 CommandFramework.Abstractions.TreeData 序列化字段一一对应）。</summary>
+    private sealed class TreeWire
+    {
+        public string? Mode { get; set; }
+        public string? ParentId { get; set; }
+        public List<TreeWireNode>? Nodes { get; set; }
+    }
+
+    private sealed class TreeWireNode
+    {
+        public string? Id { get; set; }
+        public string? Text { get; set; }
+        public string? Icon { get; set; }
+        public bool Lazy { get; set; }
+        public bool HasChildren { get; set; }
+        public bool Expanded { get; set; }
+        public List<TreeWireNode>? Children { get; set; }
     }
 
     /// <summary>按目录树文本重建 TreeView 节点：文件夹行（无 /）为父节点，文件行（folder/file）为子节点（Text=文件，Tag=完整 id）。</summary>

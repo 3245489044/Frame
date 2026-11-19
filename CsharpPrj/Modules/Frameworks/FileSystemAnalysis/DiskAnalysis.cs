@@ -169,6 +169,112 @@ public static class DiskAnalysis
     }
 
     /// <summary>
+    /// 树形懒加载 provider：列出指定文件夹的一层直接子节点，以结构化树 patch 协议返回（供 treeview 展开时加载）。
+    /// <para>子文件夹标记 lazy=true（可继续展开、聚合内部大小作副标题），普通文件作为叶子节点；
+    /// 跳过重解析点防环。输出 = TConfig.TreeProtocol 前缀 + JSON（mode=patch, parentId=nodeId, nodes=[...]），
+    /// 由值契约层 WriteStructuredTree 局部替换占位节点，保留整树展开态。</para>
+    /// </summary>
+    /// <param name="nodeId">已展开节点的 id（= 文件夹绝对路径）；支持环境变量，留空=用户目录。</param>
+    /// <param name="includeFiles">是否列出普通文件（false=仅文件夹）。</param>
+    /// <param name="minSizeMB">文件最小大小阈值（MB），仅过滤文件，不影响文件夹。</param>
+    /// <param name="topN">最多返回子节点数（0=不限）。</param>
+    /// <param name="mode">写回模式：full=把结果作为整树根（首次载入）；patch=替换 nodeId 节点的子节点（展开时，默认）。</param>
+    public static string TreeChildren(string? nodeId, bool includeFiles, double minSizeMB, int topN, string? mode)
+    {
+        var writeMode = string.Equals(mode, "full", StringComparison.OrdinalIgnoreCase) ? "full" : "patch";
+        var dir = ResolvePath(nodeId);
+        if (dir == null || !Directory.Exists(dir))
+            return EmptyTree(nodeId, writeMode);
+
+        if (minSizeMB < 0) minSizeMB = 0;
+        var threshold = minSizeMB * 1024d * 1024d;
+
+        var nodes = new List<TreeNodeWire>();
+        string[] subs;
+        try { subs = Directory.GetDirectories(dir); }
+        catch { subs = Array.Empty<string>(); }
+
+        foreach (var sub in subs)
+        {
+            try
+            {
+                var di = new DirectoryInfo(sub);
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                var agg = AggregateFolder(sub);
+                nodes.Add(new TreeNodeWire
+                {
+                    Id = sub,
+                    Text = $"{di.Name}  ({Size(agg.Bytes)}, {agg.Files} 文件)",
+                    Lazy = true,
+                    HasChildren = true
+                });
+            }
+            catch { /* 无权访问：跳过 */ }
+        }
+
+        if (includeFiles)
+        {
+            string[] files;
+            try { files = Directory.GetFiles(dir); }
+            catch { files = Array.Empty<string>(); }
+            foreach (var f in files)
+            {
+                try
+                {
+                    var fi = new FileInfo(f);
+                    if (fi.Length < threshold) continue;
+                    nodes.Add(new TreeNodeWire
+                    {
+                        Id = f,
+                        Text = $"{fi.Name}  ({Size(fi.Length)})",
+                        Lazy = false,
+                        HasChildren = false
+                    });
+                }
+                catch { /* 跳过 */ }
+            }
+        }
+
+        // 文件夹在前、文件在后，均按名称排序（Windows 资源管理器式观感）
+        nodes.Sort((a, b) => string.Compare(a.Text, b.Text, StringComparison.OrdinalIgnoreCase));
+
+        if (topN > 0 && nodes.Count > topN)
+            nodes = nodes.GetRange(0, topN);
+
+        return SerializeTree(nodeId, nodes, writeMode);
+    }
+
+    /// <summary>空结果（full=清空整树；patch=清掉占位与该节点的 + 号）。</summary>
+    private static string EmptyTree(string? nodeId, string writeMode)
+        => SerializeTree(nodeId, new List<TreeNodeWire>(), writeMode);
+
+    /// <summary>序列化为 TreeData 与值契约共用的结构化树协议（字段一一对应）。</summary>
+    private static string SerializeTree(string? parentId, List<TreeNodeWire> nodes, string writeMode)
+    {
+        var payload = new
+        {
+            mode = writeMode,
+            parentId = writeMode == "patch" ? parentId : null,
+            nodes = nodes
+        };
+        return TConfig.TreeProtocol.Prefix + System.Text.Json.JsonSerializer.Serialize(payload, WireOpts);
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions WireOpts = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+    };
+
+    /// <summary>与 TreeData.TreeNodeData 字段对齐的线协议 DTO。</summary>
+    private sealed class TreeNodeWire
+    {
+        public string? Id { get; set; }
+        public string? Text { get; set; }
+        public bool Lazy { get; set; }
+        public bool HasChildren { get; set; }
+    }
+
+    /// <summary>
     /// 取位于指定深度的文件夹列表（展示层容器）。depth=0 时返回根目录本身。
     /// 跳过重解析点（防环）与无权访问的目录。
     /// </summary>

@@ -45,17 +45,28 @@ public static class EventSubscriptionHelper
         Branches.Keys, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// 按事件名订阅控件物理事件（<paramref name="onRaised"/> 为事件触发回调）。
+    /// 按事件名订阅控件物理事件（<paramref name="onRaised"/> 为事件触发回调，无负载——存量入口零回归）。
     /// 返回 true=已成功订阅；false=事件名不支持/控件类型不匹配/消息通道被 plate 桥占用（由调用方决定记录/跳过语义）。
     /// </summary>
     public static bool TrySubscribe(Control control, string eventName, Action onRaised)
-        => TrySubscribeDetailed(control, eventName, onRaised) == SubscriptionOutcome.Subscribed;
+        => TrySubscribe(control, eventName, _ => onRaised());
 
     /// <summary>
-    /// 三态订阅（E-18）：「事件不支持/控件类型不匹配」与「消息通道已被 plate 桥占用」不得混为一谈——
+    /// 带负载订阅（通用能力）：回调收到物理 <c>EventArgs</c>，调用方可提取事件上下文（如 TreeEventArgs.Node.Tag）。
+    /// 旧 <see cref="Action"/> 重载内部包装为忽略负载，行为与迁移前逐字一致（零回归）。
+    /// </summary>
+    public static bool TrySubscribe(Control control, string eventName, Action<object?> onRaised)
+        => TrySubscribeDetailed(control, eventName, onRaised) == SubscriptionOutcome.Subscribed;
+
+    /// <summary>三态订阅（无负载）——兼容存量调用点。</summary>
+    public static SubscriptionOutcome TrySubscribeDetailed(Control control, string eventName, Action onRaised)
+        => TrySubscribeDetailed(control, eventName, _ => onRaised());
+
+    /// <summary>
+    /// 三态订阅（E-18 + 负载透传）：「事件不支持/控件类型不匹配」与「消息通道已被 plate 桥占用」不得混为一谈——
     /// 后者是合法路由仲裁（plate 桥为 htmlviewer message 权威入口），ECS 绑定不应因此被丢弃或报“不支持”。
     /// </summary>
-    public static SubscriptionOutcome TrySubscribeDetailed(Control control, string eventName, Action onRaised)
+    public static SubscriptionOutcome TrySubscribeDetailed(Control control, string eventName, Action<object?> onRaised)
     {
         if (control == null || string.IsNullOrWhiteSpace(eventName) || onRaised == null)
             return SubscriptionOutcome.Unsupported;
@@ -72,13 +83,13 @@ public static class EventSubscriptionHelper
         => body.AsBranch("SubscribeBranch");
 
     /// <summary>订阅分派上下文：控件 + 事件名（已小写）+ 回调 + 订阅结果位。</summary>
-    private sealed class SubscriptionContext(Control control, string eventName, Action onRaised)
+    private sealed class SubscriptionContext(Control control, string eventName, Action<object?> onRaised)
     {
         internal Control Control { get; } = control;
 
         internal string EventName { get; } = eventName;
 
-        internal Action OnRaised { get; } = onRaised;
+        internal Action<object?> OnRaised { get; } = onRaised;
 
         /// <summary>是否已完成物理订阅（分支置位；false = 事件不支持 / 控件类型不匹配 / 通道被占用）。</summary>
         internal bool Subscribed { get; set; }
@@ -93,19 +104,19 @@ public static class EventSubscriptionHelper
         {
             ["click"] = Branch(context =>
             {
-                context.Control.Click += (_, _) => context.OnRaised();
+                context.Control.Click += (_, e) => context.OnRaised(e);
                 context.Subscribed = true;
             }),
 
             ["doubleclick"] = Branch(context =>
             {
-                context.Control.DoubleClick += (_, _) => context.OnRaised();
+                context.Control.DoubleClick += (_, e) => context.OnRaised(e);
                 context.Subscribed = true;
             }),
 
             ["textchanged"] = Branch(context =>
             {
-                context.Control.TextChanged += (_, _) => context.OnRaised();
+                context.Control.TextChanged += (_, e) => context.OnRaised(e);
                 context.Subscribed = true;
             }),
 
@@ -115,11 +126,11 @@ public static class EventSubscriptionHelper
                 switch (context.Control)
                 {
                     case CheckBox checkBox:
-                        checkBox.CheckedChanged += (_, _) => context.OnRaised();
+                        checkBox.CheckedChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                     case RadioButton radioButton:
-                        radioButton.CheckedChanged += (_, _) => context.OnRaised();
+                        radioButton.CheckedChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                 }
@@ -131,19 +142,19 @@ public static class EventSubscriptionHelper
                 switch (context.Control)
                 {
                     case ListView listView:
-                        listView.SelectedIndexChanged += (_, _) => context.OnRaised();
+                        listView.SelectedIndexChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                     case ComboBox comboBox:
-                        comboBox.SelectedIndexChanged += (_, _) => context.OnRaised();
+                        comboBox.SelectedIndexChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                     case CheckedListBox checkedListBox:
-                        checkedListBox.SelectedIndexChanged += (_, _) => context.OnRaised();
+                        checkedListBox.SelectedIndexChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                     case ListBox listBox:
-                        listBox.SelectedIndexChanged += (_, _) => context.OnRaised();
+                        listBox.SelectedIndexChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                 }
@@ -153,9 +164,9 @@ public static class EventSubscriptionHelper
             {
                 // 只在「变为可见」时触发（离开不算）：页面/面板级「进入即启动」的唯一挂接点。
                 // TabPage 的子控件随页签切换改变有效可见性，故本事件即「切到该页」。
-                context.Control.VisibleChanged += (_, _) =>
+                context.Control.VisibleChanged += (_, e) =>
                 {
-                    if (context.Control.Visible) context.OnRaised();
+                    if (context.Control.Visible) context.OnRaised(e);
                 };
                 context.Subscribed = true;
             }),
@@ -165,15 +176,15 @@ public static class EventSubscriptionHelper
                 switch (context.Control)
                 {
                     case NumericUpDown numericUpDown:
-                        numericUpDown.ValueChanged += (_, _) => context.OnRaised();
+                        numericUpDown.ValueChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                     case TrackBar trackBar:
-                        trackBar.ValueChanged += (_, _) => context.OnRaised();
+                        trackBar.ValueChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                     case DateTimePicker dateTimePicker:
-                        dateTimePicker.ValueChanged += (_, _) => context.OnRaised();
+                        dateTimePicker.ValueChanged += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                         return;
                 }
@@ -183,7 +194,53 @@ public static class EventSubscriptionHelper
             {
                 if (context.Control is TreeView treeView)
                 {
-                    treeView.AfterSelect += (_, _) => context.OnRaised();
+                    treeView.AfterSelect += (_, e) => context.OnRaised(e);
+                    context.Subscribed = true;
+                }
+            }),
+
+            // treeview 懒加载挂接点：事件负载 = TreeViewEventArgs/CancelEventArgs，函数侧用 property=Node.Tag 取节点 id。
+            ["beforeexpand"] = Branch(context =>
+            {
+                if (context.Control is TreeView treeView)
+                {
+                    treeView.BeforeExpand += (_, e) => context.OnRaised(e);
+                    context.Subscribed = true;
+                }
+            }),
+
+            ["afterexpand"] = Branch(context =>
+            {
+                if (context.Control is TreeView treeView)
+                {
+                    treeView.AfterExpand += (_, e) => context.OnRaised(e);
+                    context.Subscribed = true;
+                }
+            }),
+
+            ["beforecollapse"] = Branch(context =>
+            {
+                if (context.Control is TreeView treeView)
+                {
+                    treeView.BeforeCollapse += (_, e) => context.OnRaised(e);
+                    context.Subscribed = true;
+                }
+            }),
+
+            ["aftercollapse"] = Branch(context =>
+            {
+                if (context.Control is TreeView treeView)
+                {
+                    treeView.AfterCollapse += (_, e) => context.OnRaised(e);
+                    context.Subscribed = true;
+                }
+            }),
+
+            ["nodeclick"] = Branch(context =>
+            {
+                if (context.Control is TreeView treeView)
+                {
+                    treeView.NodeMouseClick += (_, e) => context.OnRaised(e);
                     context.Subscribed = true;
                 }
             }),
@@ -192,7 +249,7 @@ public static class EventSubscriptionHelper
             {
                 if (context.Control is DataGridView dataGridView)
                 {
-                    dataGridView.SelectionChanged += (_, _) => context.OnRaised();
+                    dataGridView.SelectionChanged += (_, e) => context.OnRaised(e);
                     context.Subscribed = true;
                 }
             }),
@@ -207,14 +264,14 @@ public static class EventSubscriptionHelper
                     if (string.IsNullOrWhiteSpace(htmlViewer.Name))
                     {
                         // 未命名控件（测试桩/非常规宿主）：无 plate 桥可占用该控件，回退直接订阅以保能力集契约。
-                        htmlViewer.MessageReceived += (_, _) => context.OnRaised();
+                        htmlViewer.MessageReceived += (_, e) => context.OnRaised(e);
                         context.Subscribed = true;
                     }
                     else
                     {
                         // 命名控件：抢占式仲裁——plate 桥已占用时不重复订阅（消除双路调用/双写）。
                         var token = htmlViewer.TryAcquireMessageChannelIfIdle(
-                            htmlViewer.Name, (_, _) => context.OnRaised());
+                            htmlViewer.Name, (_, e) => context.OnRaised(e));
                         if (token is not null)
                             context.Subscribed = true;
                         else

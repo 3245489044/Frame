@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
+using TConfig;
 using TConfig.ECS.Components;
 using FrontEndDriven.Diagnostics;
 
@@ -28,7 +29,8 @@ public static class ControlStaticDataApplier
             ["checkedlistbox"] = (control, data) => ApplyCheckedListBox(control as CheckedListBox, data),
             ["domainupdown"] = (control, data) => ApplyDomainUpDown(control as DomainUpDown, data),
             ["listview"] = (control, data) => ApplyListView(control as ListView, data),
-            ["checkbox"] = (control, data) => ApplyCheckBox(control as CheckBox, data)
+            ["checkbox"] = (control, data) => ApplyCheckBox(control as CheckBox, data),
+            ["treeview"] = (control, data) => ApplyTreeView(control as TreeView, data)
         };
 
     public static bool HasApplier(string controlType)
@@ -141,5 +143,57 @@ public static class ControlStaticDataApplier
 
         if (data.Checked is bool chk)
             checkBox.Checked = chk;
+    }
+
+    /// <summary>
+    /// treeview 静态树应用：递归建任意深度节点（Tag=id，Text=text??id），lazy/hasChildren 且无显式子节点时
+    /// 插入占位节点使 + 号出现；视觉开关（showLines/showPlusMinus/showRootLines）在此真正生效。
+    /// </summary>
+    private static void ApplyTreeView(TreeView? treeView, ControlStaticDataComponent data)
+    {
+        if (treeView == null) return;
+
+        if (data.ShowLines.HasValue) treeView.ShowLines = data.ShowLines.Value;
+        if (data.ShowPlusMinus.HasValue) treeView.ShowPlusMinus = data.ShowPlusMinus.Value;
+        if (data.ShowRootLines.HasValue) treeView.ShowRootLines = data.ShowRootLines.Value;
+
+        if (data.Nodes is not { Count: > 0 }) return;
+
+        treeView.BeginUpdate();
+        try
+        {
+            treeView.Nodes.Clear();
+            foreach (var node in data.Nodes)
+                treeView.Nodes.Add(BuildTreeNode(node));
+        }
+        finally
+        {
+            treeView.EndUpdate();
+        }
+    }
+
+    /// <summary>由静态节点声明递归构造 TreeNode；Tag 承载 id（选中回读/懒加载 provider 的 key）。</summary>
+    internal static TreeNode BuildTreeNode(TreeNodeConfig cfg)
+    {
+        var node = new TreeNode(cfg.Text ?? cfg.Id ?? string.Empty)
+        {
+            Tag = cfg.Id ?? (cfg.Text ?? string.Empty)
+        };
+
+        if (cfg.Children is { Count: > 0 })
+        {
+            foreach (var child in cfg.Children)
+                node.Nodes.Add(BuildTreeNode(child));
+        }
+        else if (cfg.Lazy || cfg.HasChildren)
+        {
+            node.Nodes.Add(new TreeNode(TreeViewNodeMarkers.PlaceholderText)
+            {
+                Tag = TreeViewNodeMarkers.PlaceholderTag
+            });
+        }
+
+        if (cfg.Expanded) node.Expand();
+        return node;
     }
 }

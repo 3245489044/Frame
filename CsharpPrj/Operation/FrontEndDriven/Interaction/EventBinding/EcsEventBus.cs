@@ -1009,13 +1009,28 @@ public sealed class EcsEventBus : IInteractionEventPort
             }
             else if (string.Equals(sourceType, "eventPayload", StringComparison.OrdinalIgnoreCase))
             {
-                // htmlviewer 消息桥负载：source 缺省取触发控件，值=该 htmlviewer 最后一次 postMessage 原始 JSON
-                // （field 由函数侧解析；事件参数进 EventBindingResolver 前已存于 HtmlViewer.LastMessagePayloadJson）。
+                // 通用事件负载（泛型能力）：优先取本事件的 EventArgs payload，支持 property 从负载对象取嵌套属性
+                // （如 treeview beforeexpand 的 TreeViewCancelEventArgs.Node.Tag → 展开节点 id）。
+                // 兼容存量 htmlviewer 消息桥：其负载权威在 HtmlViewer.LastMessagePayloadJson（postMessage 原始 JSON），
+                // 当本事件未携带 payload 时回落读取该控件最后一次消息。
                 var src = string.IsNullOrEmpty(sourceName) ? evt.ControlName : sourceName;
-                var srcEntity = FindEntityByName(src);
-                var srcControl = srcEntity.IsValid ? _controlPool.GetControl(srcEntity) : null;
-                var payloadText = (srcControl as HtmlViewer)?.LastMessagePayloadJson;
-                value = string.IsNullOrEmpty(payloadText) ? (evt.Payload?.ToString() ?? string.Empty) : payloadText;
+                object? payload = evt.Payload;
+                if (payload == null)
+                {
+                    var srcEntity = FindEntityByName(src);
+                    var srcControl = srcEntity.IsValid ? _controlPool.GetControl(srcEntity) : null;
+                    var payloadText = (srcControl as HtmlViewer)?.LastMessagePayloadJson;
+                    payload = payloadText;
+                }
+
+                if (payload != null && !string.IsNullOrWhiteSpace(p.Property))
+                {
+                    value = PropertyPathResolver.ReadNestedProperty(payload, p.Property);
+                }
+                else
+                {
+                    value = payload;
+                }
             }
             else if (!string.Equals(sourceType, "control", StringComparison.OrdinalIgnoreCase))
             {

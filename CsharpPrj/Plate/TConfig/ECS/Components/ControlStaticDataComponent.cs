@@ -15,6 +15,14 @@ public struct ControlStaticDataComponent : IComponent
     /// <summary>下拉/列表项（combobox/listbox/checkedlistbox/domainupdown 等）。</summary>
     public List<string>? Items;
 
+    /// <summary>treeview 静态树节点（任意深度嵌套）；占位节点标识 <see cref="TConfig.TreeViewNodeMarkers"/>。</summary>
+    public List<TreeNodeConfig>? Nodes;
+
+    /// <summary>treeview 视觉开关（null = 保持 WinForms 默认）。</summary>
+    public bool? ShowLines;
+    public bool? ShowPlusMinus;
+    public bool? ShowRootLines;
+
     /// <summary>默认选中索引（combobox/listbox）。TabControl 选中态由 TabContainerComponent 承载，不在此列。</summary>
     public int? SelectedIndex;
 

@@ -372,6 +372,13 @@ public static partial class SkinDecorator
         /// </summary>
         internal bool PaintFree { get; set; }
 
+        /// <summary>
+        /// 切片视口（自绘外壳：像素 = 整窗合成图的同代切片）。
+        /// <para>与 <see cref="PaintFree"/> 互斥但**同权**：合成图换代后两者都必须被失效，
+        /// 否则视口停在旧像素（透明按钮错位/悬停无反馈的同族成因）。</para>
+        /// </summary>
+        internal bool SliceViewport { get; set; }
+
         /// <summary>通用绘制会话（缓存/阶段/报告）。</summary>
         internal SurfacePaintSession? Session { get; set; }
 

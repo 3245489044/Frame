@@ -37,6 +37,8 @@ internal static class SurfaceLeafFace
     private static long _stale;
     private static long _outOfBounds;
     private static long _outletUnknown;
+    private static long _sizeDrift;
+    private static long _keyMissing;
 
     /// <summary>
     /// 叶子路径计数（进程级累计）：applied / no-snapshot / no-composite / stale / out-of-bounds / outlet-unknown。
@@ -46,6 +48,13 @@ internal static class SurfaceLeafFace
     public static (long Applied, long NoSnapshot, long NoComposite, long Stale, long OutOfBounds, long OutletUnknown) Snapshot()
         => (Interlocked.Read(ref _applied), Interlocked.Read(ref _noSnapshot), Interlocked.Read(ref _noComposite),
             Interlocked.Read(ref _stale), Interlocked.Read(ref _outOfBounds), Interlocked.Read(ref _outletUnknown));
+
+    /// <summary>
+    /// 几何守卫计数：<c>SizeDrift</c> = 已发布几何的尺寸 ≠ 控件当前尺寸（旧切片刻度不符，拒贴）；
+    /// <c>KeyMissing</c> = 该控件不在已发布几何里（退回当前矩形裁剪，首帧/非卡控件）。
+    /// </summary>
+    internal static (long SizeDrift, long KeyMissing) GeometryGuardCounts()
+        => (Interlocked.Read(ref _sizeDrift), Interlocked.Read(ref _keyMissing));
 
     /// <summary>把本控件区域的**同代整窗合成切片**贴成背景图（同代同尺寸不重复分配）。</summary>
     /// <param name="control">目标控件（Button/CheckBox）。</param>
@@ -75,11 +84,14 @@ internal static class SurfaceLeafFace
             return false;
         }
 
-        // 代次守卫（B2）：落后一代 = 上一拍几何/内容的像素，贴上去就是残影。
+        // 代次守卫（B2）：落后一代 = 上一拍几何/内容的像素，不得当本拍切片贴。
+        // 但与整窗贴片同口径：**保留上一张已知正确的图**（它锚在旧发布矩形上，控件位移后仍对得上），
+        // 只有从未贴过图时才退到页底色——清图会让每次换代闪一次实心块。
         if (compositeGeneration != snapshot.Generation)
         {
             Interlocked.Increment(ref _stale);
             SurfacePresentHost.NoteStaleSliceReject();
+            if (Caches.TryGetValue(control, out var staleCache) && staleCache.Image is not null) return false;
             ClearPixelSource(control);
             return false;
         }
@@ -87,27 +99,53 @@ internal static class SurfaceLeafFace
         var width = Math.Max(1, control.ClientSize.Width);
         var height = Math.Max(1, control.ClientSize.Height);
 
+        // 切片原点**只取已发布几何**：控件当前屏幕矩形可能在合成之后被布局移动，
+        // 用当前矩形去旧图上裁就会取到相邻区域（透明按钮错位的结构性成因）。
         Rectangle source;
-        try
+        if (SurfacePresentHost.TryGetPublishedCard(form, SurfaceAmbient.IdOf(control), out var published)
+            && !published.IsEmpty)
         {
-            source = new Rectangle(form.PointToClient(control.PointToScreen(Point.Empty)), new Size(width, height));
+            if (published.Width != width || published.Height != height)
+            {
+                // 尺寸已变：该几何对应的面按旧尺寸烘焙，贴上去就是「整体平移半个尺寸差」的错位。
+                Interlocked.Increment(ref _sizeDrift);
+                ClearPixelSource(control);
+                return false;
+            }
+
+            source = published;
         }
-        catch
+        else
         {
-            ClearPixelSource(control);
-            return false;
+            // 未发布该键（首帧 / 非卡控件）：退回当前矩形，与旧行为一致，但必须可复算。
+            Interlocked.Increment(ref _keyMissing);
+            try
+            {
+                source = new Rectangle(form.PointToClient(control.PointToScreen(Point.Empty)), new Size(width, height));
+            }
+            catch
+            {
+                ClearPixelSource(control);
+                return false;
+            }
         }
 
-        if (source.X < 0 || source.Y < 0 || source.Right > composite.Width || source.Bottom > composite.Height)
+        var clipped = Rectangle.Intersect(source, new Rectangle(Point.Empty, composite.Size));
+        if (clipped.Width <= 0 || clipped.Height <= 0)
         {
             Interlocked.Increment(ref _outOfBounds);
             ClearPixelSource(control);
             return false;
         }
 
+        // 布局模式恒为 None：切片与客户区同尺寸，拉伸只会把几何差放大成可见错位。
+        if (control.BackgroundImageLayout != ImageLayout.None)
+            control.BackgroundImageLayout = ImageLayout.None;
+
         var cache = Caches.GetValue(control, static _ => new LeafCache());
         if (cache.Image is not null
             && cache.Generation == snapshot.Generation
+            && cache.Source == source
             && cache.Width == width
             && cache.Height == height)
         {
@@ -120,7 +158,12 @@ internal static class SurfaceLeafFace
             image = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
             using var graphics = Graphics.FromImage(image);
             graphics.Clear(Color.Transparent);
-            graphics.DrawImage(composite, new Rectangle(0, 0, width, height), source, GraphicsUnit.Pixel);
+            // 源裁到合成图后，目标侧按同一偏移落笔：切片始终锚在「发布几何的左上角」。
+            graphics.DrawImage(
+                composite,
+                new Rectangle(clipped.X - source.X, clipped.Y - source.Y, clipped.Width, clipped.Height),
+                clipped,
+                GraphicsUnit.Pixel);
         }
         catch
         {
@@ -132,11 +175,10 @@ internal static class SurfaceLeafFace
         var previous = cache.Image;
         cache.Image = image;
         cache.Generation = snapshot.Generation;
+        cache.Source = source;
         cache.Width = width;
         cache.Height = height;
 
-        // 切片与客户区同尺寸：不做拉伸（拉伸会把 1px 接缝放大成错位）。
-        control.BackgroundImageLayout = ImageLayout.None;
         control.BackgroundImage = image;
         previous?.Dispose();
         Interlocked.Increment(ref _applied);
@@ -153,6 +195,7 @@ internal static class SurfaceLeafFace
         cache.Image?.Dispose();
         cache.Image = null;
         cache.Generation = -1;
+        cache.Source = Rectangle.Empty;
         cache.Width = 0;
         cache.Height = 0;
         Caches.Remove(control);
@@ -171,6 +214,7 @@ internal static class SurfaceLeafFace
             cache.Image?.Dispose();
             cache.Image = null;
             cache.Generation = -1;
+            cache.Source = Rectangle.Empty;
             cache.Width = 0;
             cache.Height = 0;
         }
@@ -239,6 +283,10 @@ internal static class SurfaceLeafFace
     {
         internal Bitmap? Image;
         internal long Generation = -1;
+
+        /// <summary>本次切片在合成图里的源矩形（发布几何）。位置变了必须重裁，故它是键的一部分。</summary>
+        internal Rectangle Source;
+
         internal int Width;
         internal int Height;
     }

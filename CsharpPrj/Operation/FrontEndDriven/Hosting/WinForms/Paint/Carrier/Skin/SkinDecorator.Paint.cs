@@ -422,6 +422,8 @@ public static partial class SkinDecorator
             backdrop)
         {
             Pointer = WinFormsPointerSource.Instance.Read(),
+            // 本帧几何指纹：发布期唯一比对依据（内容代次不含位移，不能用它判几何）。
+            GeometryStamp = SurfaceGeometryStamp.OfCards(cards),
         });
     }
 

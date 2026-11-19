@@ -59,6 +59,12 @@ public sealed record SurfaceFrameSnapshot(
     /// <summary>指针输入（阶段一进快照；<see cref="SurfacePointerState.Unavailable"/> = 无指针源）。</summary>
     public SurfacePointerState Pointer { get; init; }
 
+    /// <summary>
+    /// 本帧采集到的卡片几何指纹（<see cref="Geometry.SurfaceGeometryStamp"/>；0 = 未采集）。
+    /// <para>发布期据此判定「合成用的几何是否仍是控件当前几何」；与内容代次正交，位移不改代次。</para>
+    /// </summary>
+    public long GeometryStamp { get; init; }
+
     /// <summary>装饰层是否启用（帧证据：ambient=on/off）。</summary>
     public bool AmbientEnabled { get; init; }
 
@@ -159,6 +165,9 @@ public sealed record SurfaceFrameInput(
 {
     /// <summary>指针输入（窗口客户区 DIP）。</summary>
     public SurfacePointerState Pointer { get; init; }
+
+    /// <summary>采集到的卡片几何指纹（0 = 本输入不携带几何事实，发布期跳过比对）。</summary>
+    public long GeometryStamp { get; init; }
 }
 
 /// <summary>

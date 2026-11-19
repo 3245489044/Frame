@@ -257,6 +257,7 @@ public static partial class SkinDecorator
             {
                 // 叶子自绘外壳：原生控件在文字/勾选之前绘制 BackgroundImage。
                 // 不在 Paint 事件里落笔（那会盖掉控件自己画的文字，见上方 C1 注释）。
+                state.SliceViewport = true;
                 state.Handler = (_, _) =>
                 {
                     // 写者守卫（INV-1）：只有 ComposerSlice 才允许贴切片；其余写者不写像素。
@@ -575,7 +576,8 @@ public static partial class SkinDecorator
         foreach (var pair in States)
         {
             var control = pair.Key;
-            if (!pair.Value.PaintFree) continue;
+            // 两类视口同权：整窗贴片（PaintFree）与切片视口（SliceViewport）都以合成图为像素来源。
+            if (!pair.Value.PaintFree && !pair.Value.SliceViewport) continue;
             if (control.IsDisposed || !control.IsHandleCreated) continue;
             if (!ReferenceEquals(control.FindForm(), form)) continue;
             control.Invalidate();

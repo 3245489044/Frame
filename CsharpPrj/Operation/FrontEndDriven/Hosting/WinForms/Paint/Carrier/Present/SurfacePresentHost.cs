@@ -19,6 +19,7 @@ using Modules.Threading;
 using Modules.Threading.Orchestration;
 using Share.SurfacePaint.Hosting;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Geometry;
 using Share.SurfaceVolume;
 using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
@@ -449,10 +450,42 @@ internal static class SurfacePresentHost
         return composite is not null && composite.Width > 0 && composite.Height > 0;
     }
 
+    /// <summary>
+    /// 取某卡在**已发布合成图**里的矩形（窗体客户区像素；切片裁剪的唯一合法原点）。
+    /// <para>为什么不能改用控件的当前屏幕矩形：控件可能在合成之后被布局移动，用当前矩形去旧图上裁
+    /// 就会取到相邻区域（透明按钮的错位形态）。切片原点必须与合成时的几何同源。</para>
+    /// </summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="key">卡键（<see cref="SurfaceAmbient.IdOf"/>）。</param>
+    /// <param name="cardPx">该卡在合成图里的矩形（未找到 ⇒ <see cref="Rectangle.Empty"/>）。</param>
+    /// <returns>该键是否在已发布几何中。</returns>
+    internal static bool TryGetPublishedCard(Form? form, string key, out Rectangle cardPx)
+    {
+        cardPx = Rectangle.Empty;
+        if (form is null || form.IsDisposed || string.IsNullOrEmpty(key)) return false;
+        if (!Hooks.TryGetValue(form, out var hook)) return false;
+        return hook.PublishedCardsPx is { } map && map.TryGetValue(key, out cardPx);
+    }
+
+    /// <summary>已发布几何的「键 → 矩形」投影（与 <see cref="Hook.PublishedCardsPx"/> 同一事实）。</summary>
+    private static Dictionary<string, Rectangle> BuildPublishedCards(IReadOnlyList<SurfaceComposedCard> cards)
+    {
+        var map = new Dictionary<string, Rectangle>(cards.Count, StringComparer.Ordinal);
+        for (var i = 0; i < cards.Count; i++) map[cards[i].Key] = cards[i].CardPx;
+        return map;
+    }
+
     private static long _staleSliceRejects;
+    private static long _geometryMismatches;
 
     /// <summary>切片代次守卫拒绝次数（落后一代 / 尺寸不符；B2 的可复算载体）。</summary>
     internal static long StaleSliceRejectCount => Interlocked.Read(ref _staleSliceRejects);
+
+    /// <summary>
+    /// 发布期几何不一致次数：快照采集的卡片几何 ≠ 合成时控件当前几何（位移不改内容代次，故不能靠代次发现）。
+    /// <para>判据：同一张合成图在「另一套几何」下被落笔，切片按当前矩形裁剪就会取到相邻区域（本截图的错位形态）。</para>
+    /// </summary>
+    internal static long GeometryMismatchCount => Interlocked.Read(ref _geometryMismatches);
 
     /// <summary>记一次切片代次拒绝（叶子贴面/合成贴片共用同一本账）。</summary>
     internal static void NoteStaleSliceReject() => Interlocked.Increment(ref _staleSliceRejects);
@@ -574,6 +607,25 @@ internal static class SurfacePresentHost
         // 排序真源是快照的 OrderedKeys（Depth → 面积↓ → Key，由 Composer 唯一产出）。
         var order = SurfacePresentOrder.Of(snapshot, SkinDecorator.ComposedCardsByKey(form));
 
+        // 几何一致性判据：快照采集的几何是否仍是控件当前几何。位移不改内容代次，故必须独立比对；
+        // 不一致时仍允许合成（避免冻结画面），但切片只能按「已发布几何」裁剪，不能按控件当前矩形裁。
+        var liveStamp = SurfaceGeometryStamp.OfComposed(order.Cards);
+        if (snapshot.GeometryStamp != 0 && liveStamp != snapshot.GeometryStamp)
+        {
+            Interlocked.Increment(ref _geometryMismatches);
+            if (LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-geometry-mismatch"))
+            {
+                FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.compose.geometry_mismatch", new
+                {
+                    window = hook.WindowId,
+                    frame = snapshot.Generation,
+                    captured = snapshot.GeometryStamp,
+                    live = liveStamp,
+                    cards = order.Cards.Count,
+                });
+            }
+        }
+
         // 渲染目标按**窗口**归属：本窗口账本持有这张位图，尺寸变化才换新（旧图随所有权交还释放）。
         // 判据：两个同尺寸窗口各自 Rent，得到的必是两个不同实例（Rent 只做新建，没有共享存储）。
         var target = hook.Composite;
@@ -620,6 +672,8 @@ internal static class SurfacePresentHost
 
         hook.Composite = target;
         hook.CompositeGeneration = snapshot.Generation;
+        // 与这张图同源发布「键 → 矩形」：切片原点只能从这里取（控件当前矩形可能已被布局改掉）。
+        hook.PublishedCardsPx = BuildPublishedCards(order.Cards);
         // 成功合成 = 一次申请走到「合成」阶段：账本在这一出口结账（申请/合成/交付三视图同点推进）。
         // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
         hook.Record(PresentOutcome.Composed);
@@ -1177,6 +1231,12 @@ internal static class SurfacePresentHost
         /// <summary><see cref="Composite"/> 对应的快照代次。</summary>
         internal long CompositeGeneration { get; set; } = -1;
 
+        /// <summary>
+        /// 与 <see cref="Composite"/> 同源发布的「卡键 → 矩形（窗体客户区像素）」。
+        /// <para>切片裁剪的唯一原点：控件当前矩形可能已被布局移动，任一「按当前矩形裁旧图」都会取到相邻区域。</para>
+        /// </summary>
+        internal Dictionary<string, Rectangle>? PublishedCardsPx { get; set; }
+
         // —— 本窗口的呈现账（唯一写入者 = 本窗口上屏段；不再用进程静态计数冒充窗口事实）——
         // 账本 = 不可变快照，写入 = 整本替换：读方只会看到「同一时点」的整本账（申请/合成/交付同时推进）。
         private PresentLedger _ledger = PresentLedger.Zero;
@@ -1253,6 +1313,7 @@ internal static class SurfacePresentHost
             EvalOverlay = null;
             SurfaceWindowComposition.Return(Composite);
             Composite = null;
+            PublishedCardsPx = null;
         }
     }
 }

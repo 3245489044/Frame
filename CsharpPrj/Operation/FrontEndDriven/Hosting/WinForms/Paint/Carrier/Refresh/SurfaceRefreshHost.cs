@@ -524,7 +524,7 @@ internal sealed class SurfaceRefreshHost
         // 每窗证据出口：一事实一 msgId、一 msgId 一闸类别；折叠账按本窗口独立记账。
         _evidence = new WindowEvidenceEmitter(_windowId, SurfaceEvidenceSink.Instance);
         _timingEvidence = _evidence.Declare(SurfaceLogEmission.FrameTimingKey, GateKind.Changed);
-        _healthEvidence = _evidence.Declare("frame.pipeline.health", GateKind.Conditional);
+        _healthEvidence = _evidence.Declare(SurfaceLogEmission.HealthKey, GateKind.Conclusion);
         _phaseEvidence = _evidence.Declare(SurfaceLogEmission.PhaseAccountKey, GateKind.Conclusion);
         _captureWaitEvidence = _evidence.Declare(SurfaceLogEmission.CaptureWaitKey, GateKind.Windowed);
         _composeThreadEvidence = _evidence.Declare(SurfaceLogEmission.ComposeThreadKey, GateKind.Shape);
@@ -2096,7 +2096,7 @@ internal sealed class SurfaceRefreshHost
             }
 
             if (ShouldEmitHealthRow(result, gatherLate))
-                EmitCycleHealthRow(report);
+                EmitCycleHealthRow(report, triggerKind, composeRan);
         });
     }
 
@@ -2142,16 +2142,27 @@ internal sealed class SurfaceRefreshHost
     /// <summary>
     /// 每拍健康行（<c>frame.pipeline.health</c>）：**只投影 <see cref="RefreshCycleResult"/> 与本拍实测事实**，
     /// 让「失败拍」与「空闲拍」在观测面可区分（前者 outcome/trigger/failure 不同形）。
-    /// <para>此前的上屏计数只在「采集成功」路径里拼载荷，而该模板并未声明这些占位符 ⇒ 字段被静默丢弃，
-    /// 失败拍永远看不到它们。现在改由本行承载（每拍都发，不再依赖采集是否成功）。</para>
+    /// <para>走<b>结论闸</b>：结论键 = 结果|触发类别|失败码|交付|合成是否跑。耗时、命中数与脏控件数
+    /// 逐拍变，进键即「每拍新结论」，闸退化为直通（原实现即此）；被折叠条数按
+    /// <c>surface.log.suppressed</c> 回填，发生量不丢。</para>
     /// </summary>
-    private void EmitCycleHealthRow(FrameBeatReport report)
+    /// <param name="triggerKind">触发类别的结构标签（不含 #hits/#dirty 计数）。</param>
+    /// <param name="composeRan">本拍是否真合成过（合成身份，不含代次）。</param>
+    private void EmitCycleHealthRow(FrameBeatReport report, string triggerKind, bool composeRan)
     {
         // 呈现账按**本窗口**读：进程累计按窗口发布会把其它窗口的量算进来（单窗口读数不可复算）。
         // 与帧账分层：present* 是窗口事实（无帧也成立），其余计数是帧账事实（无帧 ⇒ 占位词）。
         var present = SurfacePresentHost.FactsOf(_form);
 
-        _evidence.Emit(_healthEvidence, _ => new
+        var conclusion = string.Join(
+            "|",
+            report.Outcome,
+            triggerKind,
+            report.Failure,
+            report.Delivered ? "1" : "0",
+            composeRan ? "1" : "0");
+
+        _evidence.EmitConclusion(_healthEvidence, conclusion, _ => new
         {
             window = _windowId,
             outcome = report.Outcome,

@@ -217,6 +217,11 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
+    "surface.refresh.failed.repeat": {
+      "template": "[表面] 帧刷新失败（持续，同槽同阶段同主体） — slot={slot}, stage={stage}, count={count}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin"
+    },
     "surface.present_model.source": {
       "template": "[表面] 呈现模型来源（计划缺失/已发布都必须可指认） — reason={reason}, presentModel={presentModel}, planFingerprint={planFingerprint}",
       "level": "Info",

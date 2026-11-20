@@ -766,17 +766,47 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 State: string.Empty,
                 Detail: degradation.Detail);
 
-            Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                "surface.refresh.failed", new
+            // 同（槽|阶段|主体|重试类）的失败在窗口内只落首发：重复不是新事实，但条数不丢——
+            // 窗口到期落 .repeat 并带 count（与 surface.frame.degraded 的 first/repeat 同形）。
+            var failureSubject = SlotKey + "|" + failure.Stage + "|" + failure.Subject + "|" + failure.RetryClass;
+            var errorText = DescribeFailureChain(ex);
+            if (Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmit(
+                    "surface.refresh.failed",
+                    Share.SurfacePaint.Compat.SurfaceLogEmission.RefreshFailedRepeatMs,
+                    failureSubject))
+            {
+                var folded = Share.SurfacePaint.Compat.SurfaceLogEmission.ConsumeSuppressed(
+                    "surface.refresh.failed", failureSubject);
+                if (folded > 0)
                 {
-                    slot = SlotKey,
-                    error = DescribeFailureChain(ex),
-                    stage = failure.Stage,
-                    scope = failure.Scope,
-                    subject = failure.Subject,
-                    retryClass = failure.RetryClass.ToString(),
-                    fatalToDevice = failure.FatalToDevice,
-                });
+                    Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+                        "surface.refresh.failed.repeat", new
+                        {
+                            slot = SlotKey,
+                            error = errorText,
+                            stage = failure.Stage,
+                            scope = failure.Scope,
+                            subject = failure.Subject,
+                            retryClass = failure.RetryClass.ToString(),
+                            fatalToDevice = failure.FatalToDevice,
+                            count = folded + 1,
+                        });
+                }
+                else
+                {
+                    Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
+                        "surface.refresh.failed", new
+                        {
+                            slot = SlotKey,
+                            error = errorText,
+                            stage = failure.Stage,
+                            scope = failure.Scope,
+                            subject = failure.Subject,
+                            retryClass = failure.RetryClass.ToString(),
+                            fatalToDevice = failure.FatalToDevice,
+                        });
+                }
+            }
             return RefreshArtifact.Failed(degradation.Code.Text, failure);
         }
     }

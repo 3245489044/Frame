@@ -96,6 +96,9 @@ public static class SurfaceLogEmission
     /// <summary>相位账低频出口的受控键（九相位「跑了 / 没跑 + 为什么」）。</summary>
     public const string PhaseAccountKey = "frame.pipeline.phases";
 
+    /// <summary>每拍健康行（结论闸）：结论 = 结果|触发类别|失败码|交付|合成是否跑，不含测量值。</summary>
+    public const string HealthKey = "frame.pipeline.health";
+
     /// <summary>合成分段计时行的受控键（首 3 帧 / 慢帧必发，其余按 <see cref="FrameSegmentsMs"/> 兜底）。</summary>
     public const string FrameSegmentsKey = "surface.frame.compose.segments";
 
@@ -187,8 +190,11 @@ public static class SurfaceLogEmission
     /// <summary>慢帧判据（合成分段耗时 ≥ 1s 必打；慢帧不抽样）。</summary>
     public const int SlowFrameMs = 1000;
 
-    /// <summary>表面降级日志的折叠窗口（<see cref="SurfaceDegradationLog"/>）。</summary>
-    public const int DegradedMs = 5000;
+    /// <summary>
+    /// 刷新失败行同（槽|阶段|主体|重试类）的重复窗口：窗口内只落首发；窗口到期落
+    /// <c>surface.refresh.failed.repeat</c> 并带折叠计数（<see cref="SurfaceFrameRefreshRenderer"/> 消费）。
+    /// </summary>
+    public const int RefreshFailedRepeatMs = 30_000;
 
     /// <summary>「拍」的时长：必发类别的计数窗口（与心跳 1s 同口径）。</summary>
     public const int BeatMs = 1000;
@@ -326,6 +332,8 @@ public static class SurfaceLogEmission
         new ShapeBudget(PhaseAccountKey, 0),
         // 瞬态缺面：槽/卡/材质槽/原因组成结论；同一结论不因每拍重试复活。
         new ShapeBudget(TransientFaceKey, 0),
+        // 每拍健康行：结论 = 结果|触发类别|失败码|交付|合成是否跑；耗时与命中/脏计数不进结论。
+        new ShapeBudget(HealthKey, 0),
     };
 
     /// <summary>「快照面缺失」报告的受控键（<c>SkinDecorator_skipped</c> 的发射闸）。</summary>

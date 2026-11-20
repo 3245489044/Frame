@@ -9,7 +9,8 @@ using Share.SurfacePaint.Hosting;
 namespace Share.SurfacePaint.Compat;
 
 /// <summary>
-/// 表面降级行的**唯一落盘实现**（first / repeat 两种形态）：同 (reason, content) 5s 窗口内只落一条，其余折叠计数。
+/// 表面降级行的**唯一落盘实现**（first / repeat 两种形态）：同 (reason, content) 在
+/// <see cref="SurfaceLogEmission.DegradationHeartbeatMs"/> 窗口内只落一条，其余折叠计数。
 /// <para>限频/去重统一经 <see cref="LogEmissionGate"/>（单一实现）；键空间与窗口都取自 <see cref="SurfaceLogEmission"/>，
 /// 本类不再自带毫秒常量、也不再自拼键。帧泵 <c>LogDegraded</c> 只是本类的薄包装（补在途字段），不得另有落盘体。</para>
 /// </summary>
@@ -23,7 +24,7 @@ public static class SurfaceDegradationLog
     /// <summary>实际落盘的降级行数（削减验收用）。</summary>
     public static long EmittedLines => Interlocked.Read(ref _emittedLines);
 
-    /// <summary>被 5s 窗口聚合掉的降级行数。</summary>
+    /// <summary>被降级心跳窗口聚合掉的降级行数。</summary>
     public static long FoldedLines => Interlocked.Read(ref _foldedLines);
 
     // 键拼法与其它发射点同源（<see cref="SurfaceLogEmission.Key"/>）：{前缀}|{主体}，本处主体 = 原因|内容。
@@ -38,7 +39,7 @@ public static class SurfaceDegradationLog
     private static EmissionVerdict Observe(string reason, string content)
     {
         var key = BuildKey(reason, content);
-        if (!LogEmissionGate.ShouldEmit(key, SurfaceLogEmission.DegradedMs))
+        if (!LogEmissionGate.ShouldEmit(key, SurfaceLogEmission.DegradationHeartbeatMs))
         {
             Interlocked.Increment(ref _foldedLines);
             return new EmissionVerdict(false, false, 0, 0);

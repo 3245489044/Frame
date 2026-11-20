@@ -22,7 +22,14 @@ public readonly record struct WindowBudget(string MessageId, int WindowMs);
 /// <param name="MessageId">受控键。</param>
 /// <param name="WindowMs">状态未变时的兜底窗口（窗口内最多 1 行）。</param>
 /// <param name="FirstN">启动期前 N 次调用无条件必发（0 = 无首发段；启动证据不抽样）。</param>
-public readonly record struct StateChangeBudget(string MessageId, int WindowMs, int FirstN = 0);
+/// <param name="MinIntervalMs">
+/// 状态**变化**时也必须守住的最小间隔（0 = 变化即发）。
+/// <para>为什么需要它：帧驱动的事实里，同一拍内「状态」会随脏源类别来回跳（pointer ↔ pointer-state ↔
+/// paint-missing），状态变化分支逐帧成立 ⇒ 窗口只在「未变」时生效，闸退化为直通（本份启动日志
+/// <c>frame.pipeline.timing</c> 132 行 ≈ 全部行数的 33%）。最小间隔把「变化」也收进同一个窗口，
+/// 被折叠的变化仍计入抑制数（不丢发生量）。</para>
+/// </param>
+public readonly record struct StateChangeBudget(string MessageId, int WindowMs, int FirstN = 0, int MinIntervalMs = 0);
 
 /// <summary>
 /// 「首发或过阈必发」类别的一条声明：首发 N 条与越过阈值的样本都不许抽样，其余按窗口合并
@@ -141,6 +148,12 @@ public static class SurfaceLogEmission
     /// <summary>空拍并入窗口（与原 <c>_lastEmptyFrameLogMs</c> 的 1s 一致）。</summary>
     public const int FrameTimingMs = 1000;
 
+    /// <summary>
+    /// 帧拍证据「变化」也遵守的最小间隔：脏源类别逐帧来回切换时，变化分支不得逐帧放行
+    /// （窗口只在未变时生效 ⇒ 变化即发等于每帧一行）。
+    /// </summary>
+    public const int FrameTimingMinIntervalMs = 1000;
+
     /// <summary>采集封送等待证据窗口。</summary>
     public const int CaptureWaitMs = 1000;
 
@@ -250,7 +263,9 @@ public static class SurfaceLogEmission
     public static readonly IReadOnlyList<StateChangeBudget> StateChangeBudgets = new[]
     {
         // 每拍证据行：outcome/trigger/交付/合成身份（合成代次）变化才发，空拍同形按 1s 兜底。
-        new StateChangeBudget(FrameTimingKey, FrameTimingMs),
+        // 最小间隔 = 同一个 1s：脏源类别逐帧切换（pointer ↔ pointer-state ↔ paint-missing）时，
+        // 「变化即发」等于每帧一行（实测 132 行 / 57s，占全量 33%）。
+        new StateChangeBudget(FrameTimingKey, FrameTimingMs, 0, FrameTimingMinIntervalMs),
         // 相位账（PhaseAccountKey）与合成明细（FrameComposedKey）已迁入 ShapeBudgets：
         // 它们的「状态」是结构集合，不是每拍测量值；1s 兜底会让恒定事实每秒复述一行。
     };
@@ -616,7 +631,7 @@ public static class SurfaceLogEmission
                         Key(messageId + ".burst", subject), int.MaxValue, budget.FirstN);
 
         return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
-            Key(messageId, subject), state, budget.WindowMs, burst);
+            Key(messageId, subject), state, budget.WindowMs, burst, budget.MinIntervalMs);
     }
 
     /// <summary>

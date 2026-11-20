@@ -128,7 +128,11 @@ public static class LogEmissionGate
     /// <param name="fingerprint">内容指纹（null = 无指纹，退化为纯窗口判定）。</param>
     /// <param name="windowMs">兜底窗口毫秒（≤0 ⇒ 无兜底）。</param>
     /// <param name="force">true ⇒ 本条必发（并记下本次指纹）。</param>
-    public static bool ShouldEmitChanged(string key, string? fingerprint, int windowMs, bool force = false)
+    /// <param name="minIntervalMs">
+    /// 变化分支也必须守住的最小间隔（≤0 ⇒ 变化即发）。用于「状态逐帧来回跳」的帧驱动事实：
+    /// 这类键的变化是测量噪声，不是新结论；被压下的变化仍计入抑制数（<see cref="ConsumeSuppressed"/>）。
+    /// </param>
+    public static bool ShouldEmitChanged(string key, string? fingerprint, int windowMs, bool force = false, int minIntervalMs = 0)
     {
         if (string.IsNullOrEmpty(key)) return true;
 
@@ -149,6 +153,15 @@ public static class LogEmissionGate
 
             if (force || !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
             {
+                // 最小间隔：变化也要等窗口到点。指纹先推进，放行时投影的是最新状态（不做旧值复述）。
+                if (!force && minIntervalMs > 0 && now - state.WindowStart < minIntervalMs)
+                {
+                    state.Fingerprint = fingerprint;
+                    state.Suppressed++;
+                    Interlocked.Increment(ref _suppressedTotal);
+                    return false;
+                }
+
                 state.Fingerprint = fingerprint;
                 state.WindowStart = now;
                 state.Emitted = 1;

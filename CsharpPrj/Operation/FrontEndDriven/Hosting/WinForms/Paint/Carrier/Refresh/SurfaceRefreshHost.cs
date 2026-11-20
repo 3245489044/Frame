@@ -2371,7 +2371,11 @@ internal sealed class SurfaceRefreshHost
     private string DescribeTriggerKind(RefreshTrigger trigger)
     {
         var source = System.Threading.Volatile.Read(ref _dirtyReason) ?? "full";
-        if (string.Equals(source, "pointer", StringComparison.Ordinal))
+        // pointer-state 与 pointer 是同一个脏源**类别**（都是指针驱动），差别只是指针相位是否变化。
+        // 相位逐帧抖动时若把两者当两个类别，签名每帧都在跳 ⇒ 变化分支恒成立、闸退化为直通；
+        // 落盘仍用 DescribeTrigger 的完整串，`pointer-state` 诊断不丢。
+        if (string.Equals(source, "pointer", StringComparison.Ordinal)
+            || string.Equals(source, "pointer-state", StringComparison.Ordinal))
         {
             var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
             source = hits == PointerGeometryUnknown ? "pointer#full" : hits == 0 ? "pointer#skip" : "pointer#hit";

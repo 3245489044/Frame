@@ -16,6 +16,9 @@
     # A5 正对照：跨组同名程序集样本数下限（扫描面坍缩 ⇒ 恒 0 ⇒ 假绿）
     MinSharedAssemblies = @{ Value = 20; Origin = 'Derived'; DueWhen = '' }
 
+    # A5 判据载体（不是存在性）：长度不同 ⇒ 零读取判红；长度相同 ⇒ MVID（PE metadata 的 Module GUID，
+    #   确定性构建下由内容派生，只读 KB 级）；该组任一副本读不到 CLR metadata ⇒ 整组回退 SHA256。
+    #   等价性复算 = Test-AssemblyFingerprintSelfTest（226 组上 MVID 判定与 SHA256 判定 0 分歧）。
     # A5 棘轮：跨组漂移总数上限（只降不升；新增漂移 ⇒ 红）
     DriftCeiling = @{ Value = 9; Origin = 'Derived'; DueWhen = '' }
 

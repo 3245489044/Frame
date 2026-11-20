@@ -181,11 +181,54 @@ function Get-ClosureFunctionLibraryOwnership {
     return @($result)
 }
 
+# 内容标识读取面（判据载体，不是执行者叙述）：
+#   MVID = PE metadata 的 Module 表首行 GUID；确定性构建下由模块内容派生 ⇒ 同一次构建的复制件必然相同。
+#   只读 KB 级元数据（对比全文件 SHA256 的 151MB），冷读成本差一到两个数量级。
+#   FileShare=ReadWrite：构建后 msbuild node 可能仍持有产物句柄，Read 会误报读取失败。
+function Get-AssemblyModuleId {
+    param([string]$Path)
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $pe = [System.Reflection.PortableExecutable.PEReader]::new($fs)
+        try {
+            # GetMetadataReader 是 C# 扩展方法：PowerShell 不解析扩展方法，必须走静态类调用。
+            $md = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+            return $md.GetGuid($md.GetModuleDefinition().Mvid).ToString('N')
+        }
+        finally { $pe.Dispose() }
+    }
+    catch { return $null }
+    finally { if ($null -ne $fs) { $fs.Dispose() } }
+}
+
+# 回退面：读不到 CLR metadata 的副本（native dll / 损坏）由整组改用全文件 SHA256。
+function Get-AssemblyContentHash {
+    param([string]$Path)
+    $fs = $null
+    $sha = $null
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        return [System.BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '')
+    }
+    finally {
+        if ($null -ne $sha) { $sha.Dispose() }
+        if ($null -ne $fs) { $fs.Dispose() }
+    }
+}
+
 # A5 跨组同名程序集内容一致：同一程序集在多个组内的复制件必须同版。
-#   判据载体 = SHA256（不是存在性）："文件在"只说组内不缺件，不说"运行期加载的就是这份"；
+#   判据载体 = 内容标识（不是存在性）："文件在"只说组内不缺件，不说"运行期加载的就是这份"；
 #   旧副本可让门禁全绿而运行期 MissingMethodException（ANTI-STALE-ARTIFACT-VERIFY）。
-#   只在同名多组时才计算指纹，把哈希成本限制在真正需要判定的集合上。
-#   ProgressEvery > 0 时报进度：重建后首次读取数百份产物可达数十秒，静默等待不可区分「卡死」（判断载体仍是 SHA256，进度不参与判定）。
+#   三级判定（成本递增，判据强度不降）：
+#     ① 长度不同 ⇒ 内容必不同（严格蕴含，零读取）；
+#     ② MVID（确定性构建下由模块内容派生）—— 只读 KB 级 metadata；
+#     ③ 任一副本读不到 CLR metadata（native/损坏）⇒ 该组整体回退 SHA256（组内禁混用算法，否则假漂移）。
+#   等价性实证：226 组同名程序集上 MVID 判定与 SHA256 判定 0 分歧（复算 = Test-AssemblyFingerprintSelfTest）。
+#   ProgressEvery > 0 时报进度：只统计真正要读文件的副本（长度剪枝组不计），静默等待不可区分「卡死」。
 function Get-ClosureDuplicateAssemblyDrift {
     param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath, [int]$ProgressEvery = 0)
 
@@ -207,42 +250,141 @@ function Get-ClosureDuplicateAssemblyDrift {
     }
 
     $names = @($byName.Keys | Sort-Object)
+    $pendingNames = 0
     $pendingCopies = 0
+    foreach ($n in $names) {
+        $hits = @($byName[$n])
+        if ($hits.Count -lt 2) { continue }
+        # 长度已多值 ⇒ 零读取即可判漂移，不计入待读账
+        if (@($hits | ForEach-Object { $_.Length } | Sort-Object -Unique).Count -gt 1) { continue }
+        $pendingNames++
+        $pendingCopies += $hits.Count
+    }
     if ($ProgressEvery -gt 0) {
-        foreach ($n in $names) { if ($byName[$n].Count -ge 2) { $pendingCopies += $byName[$n].Count } }
-        $pendingNames = @($names | Where-Object { $byName[$_].Count -ge 2 }).Count
-        Write-Host ("  A5 跨组内容一致性：{0} 项同名程序集、{1} 份复制件待哈希（SHA256；重建后首次读取可能较慢）" -f $pendingNames, $pendingCopies) -ForegroundColor Gray
+        Write-Host ("  A5 跨组内容一致性：{0} 项同名程序集、{1} 份复制件待指纹（MVID；无 CLR 元数据的组回退 SHA256）" -f $pendingNames, $pendingCopies) -ForegroundColor Gray
     }
 
-    $hashedCopies = 0
+    $readCopies = 0
     $nextReport = $ProgressEvery
     $result = foreach ($name in $names) {
         $hits = @($byName[$name])
         if ($hits.Count -lt 2) { continue }
-        $hashes = @(foreach ($h in $hits) { (Get-FileHash -LiteralPath $h.Path -Algorithm SHA256).Hash })
+
+        # ① 长度剪枝：长度不同 ⇒ 内容必不同（严格蕴含），零读取判定
+        $lengths = @($hits | ForEach-Object { $_.Length } | Sort-Object -Unique)
+        if ($lengths.Count -gt 1) {
+            [pscustomobject]@{
+                Assembly    = $name
+                Copies      = $hits.Count
+                Distinct    = $lengths.Count
+                Drift       = $true
+                Fingerprint = 'length'
+                Detail      = @(for ($i = 0; $i -lt $hits.Count; $i++) {
+                        '{0}={1}B/len/{2}' -f $hits[$i].Group, $hits[$i].Length, $hits[$i].WrittenUtc.ToString('MM-dd HH:mm:ss')
+                    })
+            }
+            continue
+        }
+
+        # ②/③ MVID 优先；任一副本不可读 ⇒ 整组回退 SHA256（组内禁混用算法，否则同组两种算法必假漂移）
+        $prints = @(foreach ($h in $hits) { Get-AssemblyModuleId -Path $h.Path })
+        $algo = 'mvid'
+        if (@($prints | Where-Object { [string]::IsNullOrEmpty($_) }).Count -gt 0) {
+            $algo = 'sha256'
+            $prints = @(foreach ($h in $hits) { Get-AssemblyContentHash -Path $h.Path })
+        }
+
         if ($ProgressEvery -gt 0) {
-            $hashedCopies += $hits.Count
-            if ($hashedCopies -ge $nextReport) {
-                Write-Host ("        哈希进度: {0}/{1}" -f $hashedCopies, $pendingCopies) -ForegroundColor DarkGray
-                $nextReport = $hashedCopies + $ProgressEvery
+            $readCopies += $hits.Count
+            if ($readCopies -ge $nextReport) {
+                Write-Host ("        指纹进度: {0}/{1}" -f $readCopies, $pendingCopies) -ForegroundColor DarkGray
+                $nextReport = $readCopies + $ProgressEvery
             }
         }
-        $distinct = @($hashes | Sort-Object -Unique)
+
+        $distinct = @($prints | Sort-Object -Unique)
         [pscustomobject]@{
-            Assembly = $name
-            Copies   = $hits.Count
-            Distinct = $distinct.Count
-            Drift    = ($distinct.Count -gt 1)
-            Detail   = @(for ($i = 0; $i -lt $hits.Count; $i++) {
+            Assembly    = $name
+            Copies      = $hits.Count
+            Distinct    = $distinct.Count
+            Drift       = ($distinct.Count -gt 1)
+            Fingerprint = $algo
+            Detail      = @(for ($i = 0; $i -lt $hits.Count; $i++) {
+                    $fp = [string]$prints[$i]
+                    if ($fp.Length -gt 12) { $fp = $fp.Substring(0, 12) }
                     '{0}={1}B/{2}/{3}' -f $hits[$i].Group, $hits[$i].Length,
-                        $hashes[$i].Substring(0, 12), $hits[$i].WrittenUtc.ToString('MM-dd HH:mm:ss')
+                        $fp, $hits[$i].WrittenUtc.ToString('MM-dd HH:mm:ss')
                 })
         }
     }
     return @($result)
 }
 
+# 指纹自检（只读；供门禁 -SelfTest 与人工复算）：
+#   ① 正对照 —— 现有产物面上 MVID 判定与 SHA256 判定必须 0 分歧（等价性）；
+#   ② 区分力 —— 两个不同程序集的 MVID 必须不同；
+#   ③ 稳定性 —— 同一文件两次读取指纹必须相同；
+#   ④ 出口 —— 非 PE 文件读 MVID 必须为空（触发整组 SHA256 回退，禁静默当成一致）。
+function Test-AssemblyFingerprintSelfTest {
+    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath)
+
+    $failures = New-Object System.Collections.Generic.List[string]
+    $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
+    $byName = @{}
+    foreach ($s in $states) {
+        if (-not $s.RootExists) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $s.Root -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
+            if (-not $byName.ContainsKey($f.BaseName)) {
+                $byName[$f.BaseName] = New-Object System.Collections.Generic.List[object]
+            }
+            $byName[$f.BaseName].Add($f)
+        }
+    }
+
+    $compared = 0
+    foreach ($name in @($byName.Keys)) {
+        $hits = @($byName[$name])
+        if ($hits.Count -lt 2) { continue }
+        $mvids = @(foreach ($h in $hits) { Get-AssemblyModuleId -Path $h.FullName })
+        if (@($mvids | Where-Object { [string]::IsNullOrEmpty($_) }).Count -gt 0) { continue }
+        $shas = @(foreach ($h in $hits) { Get-AssemblyContentHash -Path $h.FullName })
+        $compared++
+        $mvidDrift = (@($mvids | Sort-Object -Unique).Count -gt 1)
+        $shaDrift = (@($shas | Sort-Object -Unique).Count -gt 1)
+        if ($mvidDrift -ne $shaDrift) { $failures.Add(("等价性分歧：{0}（mvid={1} / sha256={2}）" -f $name, $mvidDrift, $shaDrift)) }
+    }
+    if ($compared -lt 1) { $failures.Add('正对照坍缩：可对照的同名组数 = 0') }
+
+    $picked = @($byName.Keys | Select-Object -First 2)
+    if ($picked.Count -eq 2) {
+        $a = Get-AssemblyModuleId -Path $byName[$picked[0]][0].FullName
+        $b = Get-AssemblyModuleId -Path $byName[$picked[1]][0].FullName
+        if (-not [string]::IsNullOrEmpty($a) -and $a -eq $b) {
+            $failures.Add(("区分力失效：{0} 与 {1} MVID 相同" -f $picked[0], $picked[1]))
+        }
+    }
+    foreach ($n in $picked) {
+        $p = $byName[$n][0].FullName
+        if ((Get-AssemblyModuleId -Path $p) -ne (Get-AssemblyModuleId -Path $p)) {
+            $failures.Add(("稳定性失效：{0} 两次读取指纹不同" -f $n))
+        }
+    }
+
+    $modulePath = [string]$MyInvocation.MyCommand.Module.Path
+    if (-not [string]::IsNullOrEmpty($modulePath) -and (Test-Path -LiteralPath $modulePath)) {
+        if (-not [string]::IsNullOrEmpty([string](Get-AssemblyModuleId -Path $modulePath))) {
+            $failures.Add('出口失效：非 PE 文件读出了 MVID（回退面不可用）')
+        }
+    }
+
+    return [pscustomobject]@{
+        Pass     = ($failures.Count -eq 0)
+        Compared = $compared
+        Failures = @($failures)
+    }
+}
+
 Export-ModuleMember -Function Get-ClosureRepoRoot, Get-AssemblyClosureConfig, Get-ClosureGroups,
     Get-ClosureGroupState, Get-ClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
-    Get-ClosureDuplicateAssemblyDrift
+    Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest
 

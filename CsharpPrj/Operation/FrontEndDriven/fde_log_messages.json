@@ -1100,7 +1100,7 @@
     },
     "frame.pipeline.timing": {
       "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
     "surface.pointer.coalesce": {
@@ -1115,12 +1115,12 @@
     },
     "frame.pipeline.compose.thread": {
       "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.capture.wait": {
       "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
     "frame.pipeline.compose.abandoned": {
@@ -1130,12 +1130,12 @@
     },
     "surface.log.suppressed": {
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf"
     },
     "surface.frame.compose.segments": {
       "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "fieldContract": {
         "total": "segmentsSumMs",

@@ -1385,12 +1385,12 @@
     },
     "SkinDecorator_property_stroke_unavailable": {
       "template": "[皮肤] 控件无法表达描边 — type={type}, material={material}, stroke={stroke}, reason={reason}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_property_face": {
       "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin"
     },
     "EcsStateAccessor_GetLiveValue_contract_failed": {

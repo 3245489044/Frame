@@ -1735,12 +1735,12 @@
       "msgId": "SkinDecorator_property_face",
       "owner": "Operation/FrontEndDriven（SkinDecorator.Judge）",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
       "placeholders": ["admission", "control", "family", "glassIntent", "limits", "material", "reason", "slot", "step", "type", "verdict"],
       "triggers": ["Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SkinDecorator.Judge.cs:211-224（LogPropertyFace；按 槽|裁决|准入|落笔 内容去重，换档/换材质才重新提示）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：逐控件属性面归属（含 themed=false 时 reason 变为 FaceUnsupported），是状态归属而非异常；可行动的降级由 SkinDecorator_face_degraded / SkinDecorator_unsupported（均 Warning）承载，本键不重复升级。"
+      "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。2026-11-20 降 Info→Debug：逐控件属性面归属是状态归属而非异常，与 SkinDecorator_material_summary 的 byType/byMaterial 汇总重复；可行动的降级由 SkinDecorator_face_degraded（Warning）承载。同批 SkinDecorator_property_stroke_unavailable 同为 Debug。"
     }
   ]
 }

@@ -11,7 +11,7 @@
     # 他批未提交产物已逐项登记到新单 preexisting；切换后不会被判越界。
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
-    Manifest = @{ Value = 'Docs\analysis\2026\11\20\2026-11-20-帧管线架构收敛-彻底重构实施.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\analysis\2026\11\11.20\2026-11-20-帧管线架构收敛-彻底重构实施.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

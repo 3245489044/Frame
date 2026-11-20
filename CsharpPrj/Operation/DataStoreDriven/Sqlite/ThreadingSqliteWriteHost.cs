@@ -31,6 +31,13 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
     /// （按 execution_failure 归类）。internal 非 readonly 供故障注入测试收缩验证。</summary>
     internal static TimeSpan TxIdleWaitTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// 单条写工作项的执行上限（= 调用方等待上限）。与 <see cref="TxIdleWaitTimeout"/> 同口径：
+    /// 有界性属框架义务——worker 不返回时调用方必须能脱身并留下结构化诊断（当前项/队列深度），
+    /// 而不是把整条命令链拖成永久挂起。
+    /// </summary>
+    internal static TimeSpan WriteExecutionTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>进程级共享单写 host（等价旧 DataManage 全局静态 SqliteWriteChannel 语义）：不同装配路径
     /// （PersistenceProviderFactory 骨干 / DataStoreProviderFactory 节点通道）默认共用同一实例，
     /// 保证同一 agent.db 始终经同一单写写权。真正组合根可用 <see cref="ISqliteWriteHost"/> 注入自定义实例覆盖。</summary>
@@ -90,7 +97,8 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
                         error = ex.Message,
                     });
                 }
-            });
+            },
+            callerWaitTimeout: WriteExecutionTimeout);
         actor.Start();
         return new Entry { ConnectionString = connectionString, Actor = actor };
     }
@@ -139,7 +147,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         var entry = GetEntry(connectionString);
         // F4.3：timeoutMs 真正生效（不再「声明但忽略」）；≤0 回退默认事务门等待。
         WaitTxIdle(entry, timeoutMs > 0 ? TimeSpan.FromMilliseconds(timeoutMs) : null);
-        entry.Actor.Execute(c => action(c), cancellationToken);
+        entry.Actor.Execute(c => action(c), cancellationToken, "autocommit-write");
     }
 
     public T RunWrite<T>(string connectionString, Func<SQLiteConnection, T> action,
@@ -148,7 +156,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         ArgumentNullException.ThrowIfNull(action);
         var entry = GetEntry(connectionString);
         WaitTxIdle(entry, timeoutMs > 0 ? TimeSpan.FromMilliseconds(timeoutMs) : null);
-        return entry.Actor.Execute(c => action(c), cancellationToken);
+        return entry.Actor.Execute(c => action(c), cancellationToken, "autocommit-write");
     }
 
     /// <summary>

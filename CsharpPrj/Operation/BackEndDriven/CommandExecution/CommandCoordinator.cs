@@ -46,16 +46,21 @@ public class CommandSystemCoordinator
     private bool _watchRunning;
 
     /// <summary>
-    /// 未声明 timeout 的异步命令默认执行上界（毫秒；0 = 不设上界，保持旧语义）。
-    /// 为什么默认 0：合法长等待（如等待外部服务就绪 300s）由脚本 timeout 声明，全局默认会误伤；
-    /// 需要硬顶时用 FILEDRIVEN_COMMAND_TIMEOUT_MS 显式开启（超界 → TimedOut → 现有失败熔断收口）。
+    /// 未声明 timeout 的异步命令默认执行上界（毫秒；0 = 不设上界，可回退旧语义）。
+    /// 为什么要非 0 缺省：无上界的 await 一旦永不返回，命令/脚本只能靠关窗兜底（判 Inconclusive：
+    /// 既不失败也不完成，无预算账、无归因）；声明了 timeout 的命令优先用声明值，不受此缺省影响。
+    /// 回退：<c>FILEDRIVEN_COMMAND_TIMEOUT_MS=0</c> 显式恢复「不限」。
     /// </summary>
+    private const long DefaultAsyncCommandBudgetFallbackMs = 300_000;
+
     private static readonly long DefaultAsyncCommandBudgetMs = ResolveDefaultAsyncCommandBudgetMs();
 
     private static long ResolveDefaultAsyncCommandBudgetMs()
     {
         var raw = Environment.GetEnvironmentVariable("FILEDRIVEN_COMMAND_TIMEOUT_MS");
-        return long.TryParse(raw, out var ms) && ms > 0 ? ms : 0;
+        if (string.IsNullOrWhiteSpace(raw)) return DefaultAsyncCommandBudgetFallbackMs;
+        if (!long.TryParse(raw, out var ms)) return DefaultAsyncCommandBudgetFallbackMs;
+        return ms > 0 ? ms : 0;
     }
 
     public CommandSystemCoordinator(EntityManager entityManager)
@@ -199,7 +204,8 @@ public class CommandSystemCoordinator
         return 0;
     }
 
-    /// <summary>共享监视器主循环：周期扫描仍在执行的命令，越过 SlowReport/HangReport 即即时上报（报告型，不打断执行）。</summary>
+    /// <summary>共享监视器主循环：周期扫描仍在执行的命令，越过 SlowReport/HangReport 即即时上报；
+    /// 无声明等待上界（GraceMs=0）的真卡死随后升级为<b>引擎内强制终止</b>（不外包给宿主关窗）。</summary>
     private async Task WatchLoopAsync()
     {
         try
@@ -241,6 +247,15 @@ public class CommandSystemCoordinator
                     {
                         cmd.HangReported = true;
                         telemetry.OnCommandSlowOrHang(cmd.Meta.Index, cmd.Meta.RawCommand, cmd.Meta.Action, cmd.Meta.Target, elapsedMs, isHang: true);
+
+                        // 判卡 → 终止（AX.TerminationBipartition）：卡死是可判定事实，属 Budgetary，
+                        // 必须引擎内强制；声明了等待上界的命令（GraceMs>0：sleep/wait/带 timeout 的 exec）有自身预算，不在此终结。
+                        if (cmd.GraceMs <= 0 && cmd.Scope is { } scope && !scope.IsTerminated)
+                        {
+                            cmd.HangTerminated = true;
+                            scope.Terminate(TerminationReason.Failed,
+                                $"command-hang: 命令 #{cmd.Meta.Index}（{cmd.Meta.Action} {cmd.Meta.Target}）停滞 {elapsedMs}ms 未返回，引擎强制终止（不等待宿主关窗）");
+                        }
                     }
                 }
             }
@@ -255,11 +270,12 @@ public class CommandSystemCoordinator
     /// <summary>一条正在执行命令的监视登记（共享监视器的最小观测单元）。</summary>
     private sealed class ActiveCommand
     {
-        public ActiveCommand(CommandMetaComponent meta, Stopwatch watch, long graceMs)
+        public ActiveCommand(CommandMetaComponent meta, Stopwatch watch, long graceMs, TerminationScope? scope)
         {
             Meta = meta;
             Watch = watch;
             GraceMs = graceMs;
+            Scope = scope;
         }
 
         public CommandMetaComponent Meta { get; }
@@ -268,8 +284,14 @@ public class CommandSystemCoordinator
         /// <summary>声明内等待豁免毫秒（sleep/wait 的 target 声明时长 + 余量）；其它命令为 0。</summary>
         public long GraceMs { get; }
 
+        /// <summary>命令所属终止作用域（判卡时据此在引擎内强制终止；null=无作用域，只能报告）。</summary>
+        public TerminationScope? Scope { get; }
+
         public bool SlowReported;
         public bool HangReported;
+
+        /// <summary>本命令已因卡死被监视器强制终止（供外层取消分支给出正确归因）。</summary>
+        public volatile bool HangTerminated;
     }
 
     /// <summary>
@@ -409,7 +431,9 @@ public class CommandSystemCoordinator
 
         // 运行期慢/卡死报告：命令登记进共享监视器（批级共享轮询，空闲自停），替代逐命令 CTS/双定时器/Task.Run。
         // 快命令零监视资源；真卡死（同步体阻塞不返回）停留登记 → 由监视器并发判卡即时上报。
-        var active = TelemetryMonitorEnabled(_telemetry) ? new ActiveCommand(meta, sw, DeclaredWaitGraceMs(meta)) : null;
+        var active = TelemetryMonitorEnabled(_telemetry)
+            ? new ActiveCommand(meta, sw, DeclaredWaitGraceMs(meta), ctx?.Termination ?? TerminationScope.Current)
+            : null;
         if (active is not null) RegisterActive(active);
 
         try
@@ -482,7 +506,9 @@ public class CommandSystemCoordinator
 
         // 运行期慢/卡死报告：命令登记进共享监视器（批级共享轮询，空闲自停），替代逐命令 CTS/双定时器。
         // 快命令零监视资源；真卡死（await 永不返回）停留登记 → 由监视器并发判卡即时上报。
-        var active = TelemetryMonitorEnabled(_telemetry) ? new ActiveCommand(meta, sw, DeclaredWaitGraceMs(meta)) : null;
+        var active = TelemetryMonitorEnabled(_telemetry)
+            ? new ActiveCommand(meta, sw, DeclaredWaitGraceMs(meta), ctx?.Termination ?? TerminationScope.Current)
+            : null;
         if (active is not null) RegisterActive(active);
 
         try
@@ -523,7 +549,10 @@ public class CommandSystemCoordinator
                                 && settled.State != CommandState.Executing)
                                 return;
 
-                            MarkFailed(entity, $"Command '{meta.Action}' 被外层取消（窗体关闭/宿主终止，强制退出）", sw);
+                            var hangNote = active is { HangTerminated: true }
+                                ? "（command-hang：监视器判卡后引擎强制终止，不等待宿主关窗）"
+                                : string.Empty;
+                            MarkFailed(entity, $"Command '{meta.Action}' 被外层取消（窗体关闭/宿主终止，强制退出）{hangNote}", sw);
                             return;
                         }
                     }

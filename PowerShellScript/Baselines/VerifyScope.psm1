@@ -90,7 +90,7 @@ function Resolve-FullRunGrant
     }
 
     # ② 活动批次授权单（单源指针 = Baselines\BatchScope.psd1 的 Manifest 事实）
-    $batchBaseline = Join-Path $RepoRoot 'Frame\PowerShellScript\Baselines\BatchScope.psd1'
+    $batchBaseline = Join-Path $RepoRoot 'Frame\PowerShellScript\Baselines\Process\BatchScope.psd1'
     if (Test-Path -LiteralPath $batchBaseline)
     {
         $b = Import-PowerShellDataFile -LiteralPath $batchBaseline

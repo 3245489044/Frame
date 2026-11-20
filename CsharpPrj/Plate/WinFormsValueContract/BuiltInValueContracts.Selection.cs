@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using TConfig;
 using TConfig.Controls;
 
 namespace WinFormsValueContract;
@@ -53,11 +54,20 @@ internal static partial class BuiltInValueContracts
 
         var str = value.ToString();
 
+        // 结构化表格协议（列数>1 ⇒ 按 cells 填 SubItems；列数=1 ⇒ 与旧多行路径逐字等价）。
+        // 解析失败回落旧路径，不破坏当前项。
+        if (TableProtocol.IsProtocol(str) && TableProtocol.Parse(str) is { } tableRows)
+        {
+            WriteTableRows(lv, tableRows);
+            return null;
+        }
+
         // 多行值 = 列表内容（输出/刷新填充）：重建项并清空选中。
         // 默认语义是 Selection（读=选中项，保证双击取选中模板/参数读选中项），但写多行列表时下沉为"填充项"，
         // 使刷新/列表输出能填充物理 ListView，而双击/参数读仍走 Selection 读选中项。
         if (str.IndexOf('\n') >= 0)
         {
+            ClearTableWritten(lv);
             lv.BeginUpdate();
             try
             {
@@ -88,6 +98,13 @@ internal static partial class BuiltInValueContracts
 
     private static object? ReadListViewContent(ListView lv)
     {
+        // 表格协议写过的控件：回读为结构化协议（与写入对称，保证 set→get 可复算）；
+        // 传统文本填充：保持旧的换行文本回读，逐字不变（零回归）。
+        if (IsTableWritten(lv))
+        {
+            return BuildTableProtocol(lv);
+        }
+
         var items = new List<string>();
         foreach (ListViewItem item in lv.Items) items.Add(item.Text);
         return string.Join("\n", items);
@@ -102,13 +119,22 @@ internal static partial class BuiltInValueContracts
         var s = value?.ToString();
         if (string.IsNullOrEmpty(s))
         {
+            ClearTableWritten(lv);
             lv.Items.Clear();
             lv.SelectedItems.Clear();
             return null;
         }
 
+        // 结构化表格协议：与 Selection 写路径共用同一实现（列数=1 时等价旧路径）。
+        if (TableProtocol.IsProtocol(s) && TableProtocol.Parse(s) is { } tableRows)
+        {
+            WriteTableRows(lv, tableRows);
+            return null;
+        }
+
         if (s.IndexOf('\n') >= 0)
         {
+            ClearTableWritten(lv);
             lv.BeginUpdate();
             try
             {

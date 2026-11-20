@@ -1305,7 +1305,8 @@ public sealed class SurfaceFrameComposer
 
         if (glassBroken)
         {
-            // 声明组作废：不写板、不发布体积表、不出成品；由外层用同一份事实重跑（背板槽按材质 fallback）。
+            // 声明组作废：不写板、不发布体积表，**本结果不是成品**；外层用同一份事实整组重跑，
+            // 重跑成功后才产出本拍成品（R1：不丢帧）。两拍的 beat 账各自开/结，账本闭合不受影响。
             AbandonBeat(beatAccount, "backdrop-group-fallback", composeClock);
             return new ComposeAttemptResult(
                 SurfaceFrameSnapshot.Empty, true, glassBrokenReason, faces, pageField, degradations);

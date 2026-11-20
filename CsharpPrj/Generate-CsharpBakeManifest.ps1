@@ -430,7 +430,15 @@ if ($unrecordedProjects.Count -gt 0) {
 $freshnessOk = $SkipFreshnessCheck -or $stale.Count -eq 0
 if ($missing.Count -eq 0 -and $freshnessOk) {
     Set-Content -Path $stampPath -Value ("complete " + [DateTime]::UtcNow.ToString('o')) -Encoding ascii
-    Write-Host "[CsharpBakeManifest] OK: $($entries.Count) 程序集全部就绪且新鲜 → stamp 已写" -ForegroundColor Green
+    # E6：已知越域工程（无烘焙根归属）存在时，「全在且新鲜」只对归属域成立；
+    # 禁与「全部就绪」同句盖章（否则已知缺口与绿色结论并存）。
+    $outOfDomain = @($unrecordedProjects | Sort-Object -Unique)
+    if ($outOfDomain.Count -gt 0) {
+        Write-Host ("[CsharpBakeManifest] {0} 件归属域程序集就绪且新鲜 → stamp 已写；另有 {1} 个越域工程未纳入身份面（见上），不得宣称「全部就绪」。" -f $entries.Count, $outOfDomain.Count) -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "[CsharpBakeManifest] OK: $($entries.Count) 程序集全部就绪且新鲜 → stamp 已写" -ForegroundColor Green
+    }
 } else {
     if (Test-Path $stampPath) { Remove-Item $stampPath -Force }
 

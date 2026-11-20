@@ -58,10 +58,14 @@ function Register-BuildGateIntent {
         [Parameter(Mandatory = $true)][string]$BuildGateScript,
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$Configuration,
-        [Parameter(Mandatory = $true)][string]$GateDir
+        [Parameter(Mandatory = $true)][string]$GateDir,
+        # 决策账单（B1）：在场时 intent 复用其 repos，不再起第二遍 git 扫描。
+        [string]$ReposFile = ''
     )
 
-    & $BuildGateScript -RepoRoot $RepoRoot -Configuration $Configuration -BeginIntent | Out-Null
+    $gateArgs = @{ RepoRoot = $RepoRoot; Configuration = $Configuration; BeginIntent = $true }
+    if (-not [string]::IsNullOrWhiteSpace($ReposFile)) { $gateArgs['ReposFile'] = $ReposFile }
+    & $BuildGateScript @gateArgs | Out-Null
     if ($LASTEXITCODE -ne 0) { return '' }
     $intentFile = Join-Path $GateDir 'intent.json'
     if (-not (Test-Path -LiteralPath $intentFile -PathType Leaf)) { return '' }

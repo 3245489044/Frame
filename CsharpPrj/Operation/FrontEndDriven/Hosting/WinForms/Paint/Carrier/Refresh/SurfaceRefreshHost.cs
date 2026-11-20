@@ -35,6 +35,7 @@ using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Share.SurfaceVolume;
 using Strategy.SurfaceHosting;
+using Strategy.SurfaceHosting.Caching;
 using Strategy.SurfaceHosting.Carrier;
 using Strategy.SurfaceHosting.Evidence;
 using Strategy.SurfaceHosting.Metrics;
@@ -257,7 +258,7 @@ internal sealed class SurfaceRefreshHost
     /// 本窗口的卡片几何缓存（跨线程封送的唯一数据源）：把「每帧全表同步采集」收敛为「只算脏控件」。
     /// 只在 UI 线程（控件事件 / Attach / 采集封送体内）改写，刷新线程只读 CanSkip。
     /// </summary>
-    private readonly SurfaceCardCache _cards = new();
+    private readonly KeyedChangeCache<Control, SurfaceCardGeometry> _cards = new(card => card.Key);
 
     private static long _pushes;
     private static long _unchanged;
@@ -2832,7 +2833,7 @@ internal sealed class SurfaceRefreshHost
             // 它不含轮廓越界，且「面尺寸反推」与 band 的取整不同源（03 §3.1 / §5-B）。
             var scale = snapshot.Viewport.Scale;
             var painted = PaintedPixels(snapshot, scale);
-            var delta = _cards.ChangedCards;
+            var delta = _cards.Projection;
             var union = Rectangle.Empty;
             if (!delta.All)
             {

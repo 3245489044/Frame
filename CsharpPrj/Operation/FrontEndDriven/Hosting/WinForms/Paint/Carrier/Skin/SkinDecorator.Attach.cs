@@ -141,7 +141,7 @@ public static partial class SkinDecorator
                 propertyMaterial = SkinMaterialCatalog.FamilyProperty(family.MaterialSlot)
                                    ?? SelectPropertyMaterial(descriptor);
                 propertyFaceMaterial = propertyMaterial;
-                tint = SurfaceStyleBridge.TintFor(descriptor, family.StyleRole);
+                tint = SurfaceStyleRolePolicy.TintFor(descriptor.BackColor, family.StyleRole);
                 // C2：RequireGlassFace 族不得越过声明最低档。
                 // 一次判定产出两个事实（belowMinimum / glassSimulationLost），只落一条日志——
                 // 两个谓词在 MinimumStep=L2SolidFace 时等价，不能各判一次再靠去重表互相吞。

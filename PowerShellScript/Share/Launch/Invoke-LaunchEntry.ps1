@@ -95,6 +95,40 @@ function Write-LaunchConsole {
     Write-Host $Message -ForegroundColor $Color
 }
 
+# 判定行唯一格式化/发布点（D10）：trace、控制台、子进程日志（FILEDRIVEN_LAUNCH_DECISION）三处同字。
+# 改判（如 Refuse ⇒ fail-open 跳过）后必须用同一函数重算（E3：先写 env 再改 decision 会留下两行矛盾事实）。
+function Format-LaunchDecisionLine {
+    param([string]$Decision, [string]$Reason, [int]$TookMs)
+    return ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $Decision, $Reason, $TookMs)
+}
+
+function Publish-LaunchDecision {
+    param([string]$Line)
+    Write-LaunchTrace 'STEP' $Line
+    Write-LaunchConsole ("  " + $Line) 'DarkGray'
+    $env:FILEDRIVEN_LAUNCH_DECISION = $Line
+}
+
+# 验收降级修订（E4）：A5（S5）晚于计划验收（S4）执行；fail-open 继续启动时若不改账，
+# acceptance 会与「A5 跨组漂移 = 混合代」并存 ⇒ 假绿。修订面只降不升（green → unproven），
+# 且只改启动门读取的 gate 目录账本；不创建、不升级、不把红改绿。
+function Set-LaunchAcceptanceUnproven {
+    param([string]$RepoRoot, [string]$Reason, [string[]]$Evidence = @())
+    $acceptancePath = Join-Path $RepoRoot 'BuildOutput\.build-gate\acceptance.json'
+    if (-not (Test-Path -LiteralPath $acceptancePath)) { return $false }
+    $doc = $null
+    try { $doc = Get-Content -LiteralPath $acceptancePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
+    if ($null -eq $doc -or [string]$doc.state -ne 'green') { return $false }
+    $doc.state = 'unproven'
+    $doc.reason = ('{0}+downgrade:{1}' -f [string]$doc.reason, $Reason)
+    $doc | Add-Member -NotePropertyName 'revision' -NotePropertyValue ([ordered]@{
+            at = (Get-Date).ToString('o'); by = 'launch:S5'; state = 'unproven'; reason = $Reason
+            evidence = @($Evidence | Select-Object -First 20)
+        }) -Force
+    [IO.File]::WriteAllText($acceptancePath, (($doc | ConvertTo-Json -Depth 8) + "`n"), [Text.UTF8Encoding]::new($false))
+    return $true
+}
+
 # 失败/命令模式统一出口：先按契约 Window.HoldOnFailure 保持窗口，再退出。
 # 判据载体 = 退出码（结构事实）；禁把「失败停窗」留给 bat（bat 已零逻辑）。
 $script:NoPause = (@($RawArgs) -contains '--no-pause')
@@ -304,9 +338,11 @@ $gateJson = $null
 if ($options.NoBuild) {
     $decision = 'Skip'
     $reason = 'no-build'
+    # 不判定 ⇒ 不得把上一轮的决策账传给构建层（否则复用/归属会读到过期事实）。
+    [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null)
 }
 else {
-    $jsonText = & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -Json
+    $jsonText = & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -Decide
     try {
         $gateJson = ($jsonText | Out-String) | ConvertFrom-Json
         if ($null -ne $gateJson) {
@@ -318,21 +354,39 @@ else {
         Write-LaunchTrace 'WARN' ("[S3] 判定输出不可解析（按需要构建）：{0}" -f $_.Exception.Message)
     }
     if ($options.ForceBuild) { $decision = 'Build'; $reason = 'forced' }
+    # 决策账贯通（B1）：判定已落盘 BuildOutput\.build-gate\decision.json；计划层只读它（禁重跑 gate）。
+    $decisionFile = Join-Path $repoRoot 'BuildOutput\.build-gate\decision.json'
+    if (Test-Path -LiteralPath $decisionFile -PathType Leaf) { $env:WF_BUILD_DECISION = $decisionFile }
+    else { [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null) }
+    # 显式 --fast 覆盖判定时必须同步决策账：否则账写 Skip、实际派发 Build（同一事实两个结论）。
+    if ($options.ForceBuild -and (Test-Path -LiteralPath $decisionFile -PathType Leaf)) {
+        try {
+            $forceDoc = Get-Content -LiteralPath $decisionFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $forceDoc -and [string]$forceDoc.decision -ne 'Build') {
+                $gateDecisionBefore = [string]$forceDoc.decision
+                $gateReasonBefore = [string]$forceDoc.reasonCode
+                $forceDoc.decision = 'Build'
+                $forceDoc.reasonCode = 'forced'
+                $forceDoc | Add-Member -NotePropertyName 'decisionRevision' -NotePropertyValue ([ordered]@{
+                        at = (Get-Date).ToString('o'); by = 'launch:S3'; kind = 'force-build'
+                        reason = '--fast 显式覆盖判定'; gateDecision = $gateDecisionBefore; gateReason = $gateReasonBefore
+                    }) -Force
+                $forceDoc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $decisionFile -Encoding UTF8
+            }
+        }
+        catch { Write-LaunchTrace 'WARN' ("[S3] 决策账同步失败（--fast）：{0}" -f $_.Exception.Message) }
+    }
 }
 $sw.Stop()
 
-# 构建作用域模式：判定层只回答「是否构建」，作用域由计划层唯一计算（Resolve-BuildRunScope）。
-# 全量入口已删除：启动构建恒按改动归属收敛（不再有 --full / scope-full）。
-$scopeMode = 'fast'
+# 判定层只回答「是否构建」；作用域恒按改动归属收敛（全量入口与 scope_mode 均已删除）。
 
 # 判定行的**单一格式化点**：trace 文件、控制台、子进程日志（经 FILEDRIVEN_LAUNCH_DECISION）三处同字。
-$decisionLine = ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $decision, $reason, [int]$sw.Elapsed.TotalMilliseconds)
-Write-LaunchTrace 'STEP' $decisionLine
+$decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $reason -TookMs ([int]$sw.Elapsed.TotalMilliseconds)
 # 交互入口不 tee 子进程输出（控制台句柄独占），trace 文件因此不与应用日志合并；
 # 决策行必须同时进控制台，否则「本次为什么构建/跳过」在交互日志里不可见。
-Write-LaunchConsole ("  " + $decisionLine) 'DarkGray'
 # 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见宿主日志初始化件）。
-$env:FILEDRIVEN_LAUNCH_DECISION = $decisionLine
+Publish-LaunchDecision -Line $decisionLine
 if ($null -ne $gateJson) {
     Write-LaunchTrace 'EVIDENCE' ('[S3] gate=' + ($gateJson | ConvertTo-Json -Depth 6 -Compress))
     foreach ($p in @($gateJson.repos.PSObject.Properties)) {
@@ -387,6 +441,9 @@ if ($decision -eq 'Refuse') {
         Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，用 --fast 显式重建后再启动。' 'DarkGray'
         $decision = 'Skip'
         $skipReason = 'stale-generation'
+        # E3：改判后重算并重发判定行（trace/控制台/env 同源）；否则仍写着 decision=Build 而实际跳过构建。
+        $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $skipReason -TookMs ([int]$sw.Elapsed.TotalMilliseconds)
+        Publish-LaunchDecision -Line $decisionLine
     }
     else {
         Write-LaunchTrace 'ERROR' ("[S3.5] 跨代/判据缺口拒绝启动：{0}" -f $reason)
@@ -458,13 +515,13 @@ if ($decision -eq 'Build') {
     }
 
     $buildEntry = Join-Path $repoRoot ([string]$contract['Build']['Entry'])
-    $buildScopeText = 'plan=launch / scope=' + $scopeMode
+    $buildScopeText = 'plan=launch'
     Write-LaunchConsole ("  构建中（{0} / mode={1} / {2}）..." -f [System.IO.Path]::GetFileName($buildEntry), [string]$contract['Build']['Mode'], $buildScopeText) 'Cyan'
 
     # 两阶段账本由 Plan 执行层（Invoke-BuildPlan run）唯一承担：本入口只判定与派发（E-06 / D-04）
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    # 作用域入口 = launch 计划（kind=launch）：本入口只声明 ScopeMode，构建/收敛/账本/生效断言由 Plan 执行层承担。
-    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true; ScopeMode = $scopeMode }
+    # 作用域入口 = launch 计划（kind=launch）：构建/收敛/账本/生效断言由 Plan 执行层承担；判定事实经 WF_BUILD_DECISION 贯通。
+    $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true }
     # 全量入口已删除：在飞复用由构建入口自行判定「等待 + 复用」。
     # 无全量旁路（--full 已删除）
     # 构建输出边流式边留证：失败时从中提取具体原因（禁只回显退出码）。
@@ -600,7 +657,15 @@ foreach ($precondition in @($contract['Preconditions'])) {
             # fail-closed：先置全局哨兵 -1（禁写局部 $LASTEXITCODE：嵌套脚本里会遮蔽自动变量、读不到子脚本退出码）
             $global:LASTEXITCODE = -1
             $closureJudgeFailed = $false
-            try { & $closureGate -Check }
+            # 采集 + 回显：A5 违规行参与验收降级修订（E4），不能只打印后丢弃。
+            $closureText = [System.Collections.Generic.List[string]]::new()
+            try {
+                & $closureGate -Check 6>&1 2>&1 | ForEach-Object {
+                    $line = if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
+                    $closureText.Add($line)
+                    Write-Host $line
+                }
+            }
             catch {
                 $sw.Stop()
                 if ($failOpen) {
@@ -622,6 +687,15 @@ foreach ($precondition in @($contract['Preconditions'])) {
                 if ($failOpen) {
                     Write-LaunchTrace 'WARN' ("[S5] 装配闭包不完整（exit {0}）：fail-open 继续启动" -f $closureRc)
                     Write-LaunchConsole '  [WARN] 装配闭包不完整（见上方缺件清单）⇒ fail-open 继续启动；缺件时宿主可能启不来。' 'Yellow'
+                    # E4：A5 跨组内容不一致 = 混合代。S3 对跨代 fail-closed；本处虽 fail-open 继续运行，
+                    # 但验收账不得保持 green（否则「已知漂移」与「绿色验收」并存）。
+                    $closureDrift = @($closureText | Where-Object { $_ -match '\[A5\]' })
+                    if ($closureDrift.Count -gt 0) {
+                        $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
+                            -Reason ('closure-a5-drift:{0}' -f $closureDrift.Count) -Evidence $closureDrift
+                        Write-LaunchTrace 'WARN' ("[S5] A5 跨组漂移 {0} 项 ⇒ acceptance 降级 unproven={1}（只降不升）" -f $closureDrift.Count, $downgraded)
+                        Write-LaunchConsole ("  [WARN] A5 跨组漂移 {0} 项（混合代）⇒ 本次验收记为 unproven（非绿；不得宣称已生效/已就绪）。" -f $closureDrift.Count) 'Yellow'
+                    }
                 }
                 else {
                     Write-LaunchConsole '[launch] exit 3：装配闭包不完整（见上方缺件清单）' 'Red'

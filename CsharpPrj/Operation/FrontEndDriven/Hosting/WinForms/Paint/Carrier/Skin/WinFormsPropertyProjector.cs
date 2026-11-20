@@ -10,6 +10,7 @@ using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Hosting.Composition;
 using Share.SurfaceVolume;
 using UiBackend;
 

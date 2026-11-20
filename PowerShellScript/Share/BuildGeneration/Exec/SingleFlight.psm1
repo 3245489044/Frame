@@ -70,11 +70,17 @@ function Start-BuildRunIntent {
         [Parameter(Mandatory = $true)][string]$BuildGateScript,
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$Configuration,
-        [Parameter(Mandatory = $true)][string]$GateDir
+        [Parameter(Mandatory = $true)][string]$GateDir,
+        # 决策账单（B1）：在场时 intent 复用其 repos（禁在意图登记处重算 git）。
+        [string]$ReposFile = ''
     )
 
-    $buildId = Register-BuildGateIntent -BuildGateScript $BuildGateScript -RepoRoot $RepoRoot `
-        -Configuration $Configuration -GateDir $GateDir
+    $intentArgs = @{
+        BuildGateScript = $BuildGateScript; RepoRoot = $RepoRoot
+        Configuration = $Configuration; GateDir = $GateDir
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ReposFile)) { $intentArgs['ReposFile'] = $ReposFile }
+    $buildId = Register-BuildGateIntent @intentArgs
     if (-not [string]::IsNullOrWhiteSpace($buildId)) { $env:WF_BUILD_ID = $buildId }
     return $buildId
 }

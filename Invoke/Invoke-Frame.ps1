@@ -68,8 +68,6 @@ param(
     # 生效面重建（BakeFreshness 陈旧时唯一修复入口）：仅 -Action invoke-buildeffective 消费。
     # 不声明会被 ValueFromRemainingArguments 吞进 RawArgs，调用治理按 R2 拒绝（判据提示因此不可达）。
     [switch]$Launch,
-    # 作用域模式只剩 fast（全量入口已删除：full = 不做改动收敛，等同“无改动也全建”）。
-    [ValidateSet('fast')][string]$ScopeMode = 'fast',
 
     # 启动面透传通道（唯一）：bat 的 %* 原样进入 RawArgs，禁再经环境变量中转
     [string]$Product = '',

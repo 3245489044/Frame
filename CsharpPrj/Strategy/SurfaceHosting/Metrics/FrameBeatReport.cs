@@ -3,7 +3,7 @@
 using System;
 using ContractFramework.Observability;
 
-namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+namespace Strategy.SurfaceHosting.Metrics;
 
 /// <summary>
 /// 一拍帧账（G4）：本拍全部证据行的**唯一**数据源。
@@ -15,7 +15,7 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 /// 有帧 ⇒ 数值（0 是合法值）。</para>
 /// <para>crit:micro —— 本对象只承载观测事实，不作为「帧可用/渲染正确」的放行依据。</para>
 /// </summary>
-internal readonly record struct FrameBeatReport(
+public readonly record struct FrameBeatReport(
     FrameIdentity Identity,
     string Outcome,
     bool Produced,

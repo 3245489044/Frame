@@ -49,6 +49,11 @@ param(
     [switch]$CompleteReceipt,
     [switch]$Invalidate,
     [switch]$Json,
+    # 决策单源（B1）：判定同时落盘 build-decision-v2（BuildOutput\.build-gate\decision.json）。
+    # 一次启动只允许一次判定写入；计划层只读该账，禁自行重跑判定/重算 git。
+    [switch]$Decide,
+    # 意图登记复用面（B1）：-BeginIntent 时若给出决策账路径，则直接复用其 repos（不再扫描 git）。
+    [string]$ReposFile = '',
     # 账本来源：built=构建成功后记账（唯一合法凭证）；adopted=无账本时登记基线（不声明已构建）
     [ValidateSet('built', 'adopted')]
     [string]$Origin = 'built',
@@ -122,6 +127,62 @@ function Get-GateScope {
     if (-not (Test-Path -LiteralPath $scopeFile -PathType Leaf)) { return $null }
     try { return (Get-Content -LiteralPath $scopeFile -Raw -Encoding UTF8 | ConvertFrom-Json) }
     catch { return $null }
+}
+
+function Write-GateIntent {
+    <#
+    .SYNOPSIS
+        写构建意图（唯一写点）：repos 由调用方给出（判定件自身扫描，或决策账单复用）。
+    #>
+    param(
+        [AllowNull()]$Repos,
+        [AllowEmptyCollection()][string[]]$Unresolved = @(),
+        [ValidateSet('scan', 'decision')][string]$Source = 'scan'
+    )
+    if (@($Unresolved).Count -gt 0) {
+        Write-Gate ("判据不可得，未登记构建意图：{0}" -f (($Unresolved | Select-Object -First 3) -join '; ')) 'Yellow'
+        return $false
+    }
+    New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    $buildId = New-ProvenanceBuildId
+    $payload = [ordered]@{
+        schema                 = $intentSchema
+        buildId                = $buildId
+        configuration          = $Configuration
+        startedAt              = (Get-Date).ToString('o')
+        pid                    = $PID
+        repoRoot               = $RepoRoot
+        provenanceDeclarations = Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $provenanceDeclarations
+        # 作用域事实（为什么编这些工程）：由构建入口在 intent 前写入 scope.json。
+        scope                  = Get-GateScope
+        repos                  = $Repos
+        reposSource            = $Source
+    }
+    $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $intentFile -Encoding UTF8
+    Write-Gate ("已登记构建意图（buildId={0}）" -f $buildId) 'DarkGray'
+    return $true
+}
+
+# 意图登记复用决策账（B1）：一次启动的全量 git 扫描只发生在 S3 判定；
+# 决策账在场时 intent 直接复用其 repos（同一时刻的同一事实），不再起第二遍扫描。
+# 放在 git 可用性检查之前：复用路径不依赖 git。
+if ($BeginIntent -and -not [string]::IsNullOrWhiteSpace($ReposFile)) {
+    $reposDoc = $null
+    if (Test-Path -LiteralPath $ReposFile -PathType Leaf) {
+        try { $reposDoc = Get-Content -LiteralPath $ReposFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $reposDoc = $null }
+    }
+    if ($null -eq $reposDoc -or $null -eq $reposDoc.PSObject.Properties['repos'] -or $null -eq $reposDoc.repos) {
+        Write-Gate ("决策账不可解析：{0}（未登记构建意图；禁在本件重算 git 掩盖）" -f $ReposFile) 'Yellow'
+        exit 1
+    }
+    $earlyUnresolved = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in @($reposDoc.repos.PSObject.Properties)) {
+        foreach ($u in @($p.Value.unresolved)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$u)) { $earlyUnresolved.Add(('{0}:{1}' -f $p.Name, $u)) }
+        }
+    }
+    if (Write-GateIntent -Repos $reposDoc.repos -Unresolved @($earlyUnresolved) -Source 'decision') { exit 0 }
+    exit 1
 }
 
 if ($Invalidate) {
@@ -357,6 +418,37 @@ function Test-KeyArtifacts {
     return @($required | Where-Object { -not (Test-Path -LiteralPath $_) } | Select-Object -Unique)
 }
 
+# 决策账的 Stage A 事实（B1）：上次回执 head → 当前工作树的改动文件（含提交/未跟踪）。
+# 返回 $null = 基线不可得（无回执 / head 不可解析 / git 失败）⇒ 计划层按全量处理；
+# 返回 @() = 判据成立且零改动。此处只产出「改了哪些文件」，归属（文件→工程）仍由计划层单点完成。
+function Get-ChangedFilesSinceReceipt {
+    param([AllowNull()]$Receipt, [AllowNull()]$Evidence)
+
+    if ($null -eq $Receipt -or $null -eq $Receipt.PSObject.Properties['repos'] -or $null -eq $Receipt.repos) { return $null }
+    if ($null -eq $Evidence) { return $null }
+    $files = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $submodulePaths = @('Frame', 'Projects', 'Environment')
+    foreach ($key in @($Evidence.Keys)) {
+        $row = $Evidence[$key]
+        $prop = @($Receipt.repos.PSObject.Properties | Where-Object { $_.Name -eq $key })
+        if ($prop.Count -eq 0) { return $null }
+        $oldHead = [string]$prop[0].Value.head
+        if ([string]::IsNullOrWhiteSpace($oldHead)) { return $null }
+        $repoPath = if ($key -eq '.') { $RepoRoot } else { Join-Path $RepoRoot $key }
+        $diff = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('diff', '--name-only', '--diff-filter=ACDMRTUXB', $oldHead) -AllowFail)
+        if ($LASTEXITCODE -ne 0) { return $null }
+        foreach ($raw in @($diff) + @($row.changed)) {
+            $rel = ([string]$raw).Trim() -replace '/', '\'
+            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+            if ($key -eq '.' -and $submodulePaths -contains $rel) { continue }
+            $full = if ($key -eq '.') { $rel } else { (Join-Path $key $rel) }
+            if ($seen.Add($full)) { $files.Add($full) }
+        }
+    }
+    return @($files.ToArray())
+}
+
 # ---- 汇总当前 git 态（Main + 逐级子模块；逐仓判定，子模块内部脏主仓看不见）----
 # gitlink 路径集合 = 子模块路径（同一次 submodule status 的事实，不另起 git 进程；
 # 旧实现对每个改动路径起一个 ls-files，改动多时进程创建成为 S3 的主要耗时）。
@@ -422,27 +514,8 @@ function Get-ProvenanceReceiptSummary {
 #   记录的是「被构建的输入」与「构建凭据」，不是「记账那一刻」；
 #   receipt.buildId 必须引用既有 intent（INV-P4），否则只能登记 adopted。
 if ($BeginIntent) {
-    if ($unresolvedAll.Count -gt 0) {
-        Write-Gate ("判据不可得，未登记构建意图：{0}" -f (($unresolvedAll | Select-Object -First 3) -join '; ')) 'Yellow'
-        exit 1
-    }
-    New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
-    $buildId = New-ProvenanceBuildId
-    $payload = [ordered]@{
-        schema                = $intentSchema
-        buildId               = $buildId
-        configuration         = $Configuration
-        startedAt             = (Get-Date).ToString('o')
-        pid                   = $PID
-        repoRoot              = $RepoRoot
-        provenanceDeclarations = Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $provenanceDeclarations
-        # 作用域事实（为什么编这些工程）：由构建入口在 intent 前写入 scope.json。
-        scope                 = Get-GateScope
-        repos                 = $evidence
-    }
-    $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $intentFile -Encoding UTF8
-    Write-Gate ("已登记构建意图（buildId={0}）" -f $buildId) 'DarkGray'
-    exit 0
+    if (Write-GateIntent -Repos $evidence -Unresolved @($unresolvedAll) -Source 'scan') { exit 0 }
+    exit 1
 }
 
 if ($CompleteReceipt -or $UpdateStamp) {
@@ -649,26 +722,57 @@ else {
 # 作用域（该建哪些工程）唯一实现 = 计划层 Resolve-BuildRunScope → BuildDecision；
 # 本件输出 buildTargets 会让同一事实出现第二套实现（见 2026-11-18 判定收敛方案 D1）。
 
-if ($Json) {
-    $result = [ordered]@{
-        decision         = $decision
-        reasonCode       = $reason
-        configuration    = $Configuration
-        artifactsMissing = @($missing)
-        staleConsumers   = @($staleConsumers | ForEach-Object {
+# ---- 决策单源（B1）：一次启动只写一份 build-decision-v2 ----
+# planId = 内容寻址（判定 + 原因码 + 逐仓 head/worktreeId）；同输入 ⇒ 同 id（可复算）。
+# scope.changedFiles 是 Stage A 的「改了哪些文件」；文件→工程归属仍由计划层单点完成（禁在此算 BuildSet）。
+$decisionId = Get-Sha256Hex -Text ((@(
+            'build-decision-v2'
+            ('configuration=' + $Configuration)
+            ('decision=' + $decision)
+            ('reason=' + $reason)
+        ) + @($evidence.Keys | Sort-Object | ForEach-Object { '{0}={1}/{2}' -f [string]$_, [string]$evidence[$_].head, [string]$evidence[$_].worktreeId })) -join "`n")
+$scopeFiles = @()
+$scopeAttribution = 'not-computed'
+if ($Decide) {
+    $changedSinceBaseline = Get-ChangedFilesSinceReceipt -Receipt $ledger -Evidence $evidence
+    if ($null -ne $changedSinceBaseline) {
+        $scopeFiles = @($changedSinceBaseline)
+        $scopeAttribution = 'git-diff-since-receipt'
+    }
+    else { $scopeAttribution = 'baseline-unavailable' }
+}
+$decisionDoc = [ordered]@{
+    schema           = 'build-decision-v2'
+    planId           = $decisionId
+    at               = (Get-Date).ToString('o')
+    configuration    = $Configuration
+    repoRoot         = $RepoRoot
+    decision         = $decision
+    reasonCode       = $reason
+    artifactsMissing = @($missing)
+    staleConsumers   = @($staleConsumers | ForEach-Object {
             [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
         })
-        unrecorded       = @($unrecordedConsumers | ForEach-Object {
+    unrecorded       = @($unrecordedConsumers | ForEach-Object {
             [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; missingSide = $_.MissingSide; evidence = @($_.Evidence) }
         })
-        degenerate       = @($degenerateConsumers | ForEach-Object { [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State } })
-        repos            = $evidence
-        receiptFile      = $receiptFile
-        intentFile       = $intentFile
-        acceptanceFile   = $acceptanceFile
-        acceptance       = if ($null -ne $acceptanceDoc) { [ordered]@{ state = [string]$acceptanceDoc.state; reason = [string]$acceptanceDoc.reason; at = [string]$acceptanceDoc.at } } else { $null }
-        legacyStampUsed  = $ledgerLegacy
-    }
+    degenerate       = @($degenerateConsumers | ForEach-Object { [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State } })
+    repos            = $evidence
+    scope            = [ordered]@{ changedFiles = @($scopeFiles); attribution = $scopeAttribution }
+    acceptance       = if ($null -ne $acceptanceDoc) { [ordered]@{ state = [string]$acceptanceDoc.state; reason = [string]$acceptanceDoc.reason; at = [string]$acceptanceDoc.at } } else { $null }
+}
+$decisionFile = Join-Path $stampDir 'decision.json'
+if ($Decide) {
+    New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    $decisionDoc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $decisionFile -Encoding UTF8
+}
+if ($Json -or $Decide) {
+    $result = [ordered]@{}
+    foreach ($k in $decisionDoc.Keys) { $result[$k] = $decisionDoc[$k] }
+    $result['receiptFile'] = $receiptFile
+    $result['intentFile'] = $intentFile
+    $result['acceptanceFile'] = $acceptanceFile
+    $result['legacyStampUsed'] = $ledgerLegacy
     Write-Output (($result | ConvertTo-Json -Depth 8 -Compress))
 }
 

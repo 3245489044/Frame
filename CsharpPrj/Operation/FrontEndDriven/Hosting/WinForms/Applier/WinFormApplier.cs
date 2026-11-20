@@ -15,7 +15,9 @@ using FrontEndDriven.Shared.Utils;
 using FrontEndDriven.ControlRender.Layout;
 using FrontEndDriven.WinForms.Applier.Projection;
 using FrontEndDriven.WinForms.Paint;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+using Share.SurfacePaint.Materials;
 using TConfig.ECS;
 using TConfig.ECS.Components;
 
@@ -305,15 +307,19 @@ public sealed class WinFormApplier
         // 剥离发生在归一化产物上，故回写基线同一份，不会造成「未应用属性进入基线」）。
         // C 类收编：玻璃/非 DirectColor 族由材质通道负责底色，旧样式 BackColor 不得再写（禁第二写者）。
         var propertyOwned = SkinDecorator.IsPropertyChannelOwned(control);
+        // 剥离判据单源 = Share.SurfacePaint.Materials.SurfaceStyleRolePolicy；载体只取族/角色与两个布尔。
+        var styleFamily = WinFormsControlFamilyMap.Resolve(control, desc.Type);
+        var stripStyleColor = SurfaceStyleRolePolicy.ShouldStripDeclaredColor(
+            styleFamily, SurfaceStyleRolePolicy.RoleFor(desc.Type, styleFamily), propertyOwned, SkinDecorator.Enabled);
         var stripBackColor = propertyOwned
-            || (SurfaceStyleBridge.SuppressStyleBackColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null);
+            || (stripStyleColor && SkinMaterialCatalog.GlobalProperty is not null);
         if (stripBackColor)
             normalized.Remove(UIProtocol.Prop_BackColor);
 
         // U1·前景色同源：材质通道已裁决对比色时，声明的 ForeColor（如 styles.json 的白字）
         // 不得再写，否则会在材质面上覆盖成不可见文字（P-A 根因）。
         var stripForeColor = propertyOwned
-            || (SurfaceStyleBridge.SuppressStyleForeColor(desc, control) && SkinMaterialCatalog.GlobalProperty is not null);
+            || (stripStyleColor && SkinMaterialCatalog.GlobalProperty is not null);
         if (stripForeColor)
             normalized.Remove(UIProtocol.Prop_ForeColor);
 

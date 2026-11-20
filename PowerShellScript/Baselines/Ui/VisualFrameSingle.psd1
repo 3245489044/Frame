@@ -19,4 +19,8 @@
     StatusKeyDropped             = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
     StatusKeyTruncated           = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
     IterationViewKeyPrefix       = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
+    SizePolicyImplementations    = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
+    SizePolicyCallers            = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
+    LegacySceneMotionScale       = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
+    LegacySizeLiterals           = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
 }

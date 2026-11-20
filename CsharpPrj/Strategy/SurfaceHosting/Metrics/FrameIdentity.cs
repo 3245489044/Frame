@@ -1,6 +1,6 @@
 #nullable enable
 
-namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+namespace Strategy.SurfaceHosting.Metrics;
 
 /// <summary>
 /// 一拍帧身份（本拍证据行的**唯一**帧口径）：窗口 + 拍序 + 快照代次 + 是否产出。
@@ -10,7 +10,7 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 /// <para>绑定点唯一 = 拍起点（<c>PushOnceAsync</c> 拿到契约结果之后、任何证据行之前）；此后所有出口只读本结构体。</para>
 /// <para>口径：<see cref="Frame"/> 有值 ⇔ <see cref="Produced"/>。未产出时的「无值」由占位词承载，不以 0 / -1 冒充。</para>
 /// </summary>
-internal readonly record struct FrameIdentity(string Window, long PumpSeq, long? Generation, bool Produced)
+public readonly record struct FrameIdentity(string Window, long PumpSeq, long? Generation, bool Produced)
 {
     /// <summary>帧字段的唯一投影：产出 ⇒ 代次；未产出 ⇒ null（= 无值占位词）。</summary>
     public long? Frame => Produced ? Generation : null;

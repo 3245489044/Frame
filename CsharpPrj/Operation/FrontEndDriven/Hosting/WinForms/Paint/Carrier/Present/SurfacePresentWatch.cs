@@ -10,6 +10,7 @@ using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
+using Strategy.SurfaceHosting.Present;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
@@ -123,8 +124,8 @@ internal static class SurfacePresentWatch
     /// <param name="frameDeliveries">本拍区间内帧交付计数的增量（由刷新宿主持有）。</param>
     /// <returns>归因码（<see cref="ChainCode"/> 之一）。</returns>
     private static string Classify(
-        SurfacePresentHost.PresentFacts? before,
-        SurfacePresentHost.PresentFacts? after,
+        PresentFacts? before,
+        PresentFacts? after,
         long frameDeliveries)
     {
         // 任一端缺账本都无法归因：不拿 0 当基线（那会把「刚挂载」读成「本拍合成了 N 次」）。

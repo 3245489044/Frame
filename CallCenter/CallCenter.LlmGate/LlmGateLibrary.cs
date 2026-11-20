@@ -1,6 +1,9 @@
+using CallCenter.LlmGate.Control;
 using CallCenter.LlmGate.Formatting;
+using CallCenter.LlmGate.Ledger;
 using CallCenter.LlmGate.Model;
 using CallCenter.LlmGate.Ports;
+using CallCenter.LlmGate.Rules;
 using CommandFramework.Abstractions;
 using Modules.Registry;
 using TConfig;
@@ -83,15 +86,95 @@ public static class LlmGateLibrary
             "当前生效 provider（供下拉框回填；未配置返回空串，由界面声明默认值兜底）");
 
         registry.Register("LlmGate_ConfigSet", (Func<string, string, string, string>)((upstream, apiKey, provider) =>
-            WithControl(c => c.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider)))),
-            "保存上游/key/provider（空串=不改该字段；上游/key 立即生效，listen/阈值需重启）");
+        {
+            if (!string.IsNullOrWhiteSpace(upstream) && !GateCore.IsAbsoluteHttpUrl(upstream))
+            {
+                return $"已拒绝：upstream 必须为绝对 http/https URL（收到 '{upstream}'）";
+            }
+
+            var ports = LlmGatePorts.ResolveOrRemote();
+            if (ports.Control is not null)
+            {
+                try
+                {
+                    return ports.Control.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider));
+                }
+                catch (Exception ex) when (IsGateUnreachable(ex))
+                {
+                    // gate 未运行：落到覆盖层，下次启动生效（回执明说，不冒充在线生效）。
+                }
+                catch (Exception ex)
+                {
+                    return $"已拒绝：{ex.Message}";
+                }
+            }
+
+            return SaveOffline(upstream, apiKey, clearApiKey: false, provider: provider);
+        }), "保存上游/key/provider（在线即时生效；gate 未运行时写入覆盖层，重启后生效；空串=不改该字段）");
 
         registry.Register("LlmGate_ConfigClearKey", (Func<string>)(() =>
-            WithControl(c => c.SetConfig(new GateConfigUpdate(ClearApiKey: true)))),
-            "清除上游 key（此后按客户端 Authorization 透传）");
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            if (ports.Control is not null)
+            {
+                try
+                {
+                    return ports.Control.SetConfig(new GateConfigUpdate(ClearApiKey: true));
+                }
+                catch (Exception ex) when (IsGateUnreachable(ex))
+                {
+                    // gate 未运行：落到覆盖层，下次启动生效。
+                }
+                catch (Exception ex)
+                {
+                    return $"已拒绝：{ex.Message}";
+                }
+            }
+
+            return SaveOffline(upstream: null, apiKey: null, clearApiKey: true, provider: null);
+        }), "清除上游 key（在线即时生效；gate 未运行时写入覆盖层；此后按客户端 Authorization 透传）");
     }
 
     // ---- 实现 ----
+
+    /// <summary>gate 连接级失败（未启动/不可达）判据：无 HTTP 状态码、底层 Socket 错误或请求超时。
+    /// 有状态码的失败（403/500）属 gate 明确拒绝，不得改写成「已保存」。超时视为不可达：
+    /// <see cref="LlmGateHttpPorts"/> 只用固定超时、不接调用方令牌，故此处 TaskCanceled 只可能来自超时。</summary>
+    private static bool IsGateUnreachable(Exception ex)
+        => ex is HttpRequestException { StatusCode: null }
+           || ex is TaskCanceledException
+           || ex is System.Net.Sockets.SocketException
+           || ex.InnerException is System.Net.Sockets.SocketException;
+
+    /// <summary>gate 未运行时的配置视图：读生效声明文件（覆盖层优先，回退仓库默认），标注 source=file。</summary>
+    private static string ConfigFromFile(string note)
+    {
+        var path = GateDataPaths.ResolveConfigPath();
+        var config = GateConfigFile.Load(path);
+        var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
+        return $"source=file | upstream={config.Upstream} | auth={auth}"
+            + $" | provider={config.UpstreamProvider ?? "(按主机推断)"}"
+            + $" | config={path}"
+            + $" | dataRoot={config.DataRoot ?? "(默认)"}"
+            + $" | upstreamTimeoutSec={config.UpstreamTimeoutSec}"
+            + $" | note={note}";
+    }
+
+    /// <summary>离线保存：写原语仍是 <see cref="GateConfigFile.SavePartial"/>（与 gate 在线路径同源，不新增存储）。</summary>
+    private static string SaveOffline(string? upstream, string? apiKey, bool clearApiKey, string? provider)
+    {
+        var path = GateDataPaths.ResolveWritableConfigPath();
+        try
+        {
+            var config = GateConfigFile.SavePartial(path, upstream, apiKey, clearApiKey, provider);
+            var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
+            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | upstream={config.Upstream}";
+        }
+        catch (Exception ex)
+        {
+            return $"写入失败：{ex.Message}";
+        }
+    }
 
     private static string ConfigGet()
     {
@@ -104,11 +187,15 @@ public static class LlmGateLibrary
             }
 
             var view = ports.Control.GetConfig();
-            return $"upstream={view.Upstream} | auth={view.AuthState.Wire()}"
+            return $"source=gate | upstream={view.Upstream} | auth={view.AuthState.Wire()}"
                 + $" | provider={view.UpstreamProvider ?? "(按主机推断)"}"
                 + $" | config={view.ConfigPath ?? "(默认)"}"
                 + $" | dataRoot={view.DataRoot ?? "(默认)"}"
                 + $" | upstreamTimeoutSec={view.UpstreamTimeoutSec}";
+        }
+        catch (Exception ex) when (IsGateUnreachable(ex))
+        {
+            return ConfigFromFile("gate 未运行（以下为下次启动生效值）");
         }
         catch (Exception ex)
         {
@@ -125,6 +212,10 @@ public static class LlmGateLibrary
                 ? ports.Message ?? NotBound()
                 : ports.Control.GetConfig().Upstream;
         }
+        catch (Exception ex) when (IsGateUnreachable(ex))
+        {
+            return GateConfigFile.Load(GateDataPaths.ResolveConfigPath()).Upstream;
+        }
         catch (Exception ex)
         {
             return NotBound(ex);
@@ -140,6 +231,10 @@ public static class LlmGateLibrary
             return ports.Control is null
                 ? ports.Message ?? NotBound()
                 : ports.Control.GetConfig().UpstreamProvider ?? string.Empty;
+        }
+        catch (Exception ex) when (IsGateUnreachable(ex))
+        {
+            return GateConfigFile.Load(GateDataPaths.ResolveConfigPath()).UpstreamProvider ?? string.Empty;
         }
         catch (Exception ex)
         {

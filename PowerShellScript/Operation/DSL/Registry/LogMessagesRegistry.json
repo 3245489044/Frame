@@ -1484,7 +1484,7 @@
       "msgId": "PostInitHook_completed",
       "owner": "Projects/FileDriven（PostInitHookRegistry）",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "PostInitHook 完成: name={name}, priority={priority}, index={index}, elapsedMs={elapsedMs}, status={status}, isPartial={isPartial}, error={error}",
       "placeholders": ["elapsedMs", "error", "index", "isPartial", "name", "priority", "status"],
       "triggers": ["PostInitHookRegistry.ExecuteAll（每个 hook 一条，异常路径同样发射）"],

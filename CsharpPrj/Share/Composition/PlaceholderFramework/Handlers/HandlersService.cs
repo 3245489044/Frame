@@ -206,40 +206,37 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 "placeholder.log.template_binding_mismatch",
                 new { msgId, keyPrefix, unbound = binding.Unbound, unused = binding.Unused });
 
-            if (binding.Unbound.Count > 0)
-            {
-                var occurrences = LogContractViolations.Register(
+            // 两本账各自计数（未绑定 / 未引用是两种处置），但**一次绑定错配只落一条正文**：
+            // 同一 msgId 的两个列表在两条 WARN 里重复打印，且累计串随每次登记增长（R-08）。
+            var unboundOccurrences = binding.Unbound.Count > 0
+                ? LogContractViolations.Register(
                     LogContractViolationKind.PlaceholderUnbound, msgId, keyPrefix,
-                    binding.Unbound, binding.Unused, GetCallerInfo);
-
-                if (occurrences == 1)
-                {
-                    LogRepository.Write("WARN", "System", moduleName,
-                        $"[{LogContractViolations.Marker}] code=placeholder-unbound msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                        + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
-                        + $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
-                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
-                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|placeholder-unbound|{keyPrefix}|{msgId}");
-                }
-            }
-
-            if (binding.Unused.Count > 0)
-            {
-                var occurrences = LogContractViolations.Register(
+                    binding.Unbound, binding.Unused, GetCallerInfo)
+                : 0;
+            var unusedOccurrences = binding.Unused.Count > 0
+                ? LogContractViolations.Register(
                     LogContractViolationKind.PayloadUnused, msgId, keyPrefix,
-                    binding.Unbound, binding.Unused, GetCallerInfo);
+                    binding.Unbound, binding.Unused, GetCallerInfo)
+                : 0;
 
-                if (occurrences == 1)
-                {
-                    LogRepository.Write("WARN", "System", moduleName,
-                        $"[{LogContractViolations.Marker}] code=payload-unused msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                        + $"提供但模板未引用=[{unused}]. "
-                        + "这些字段在绑定期即被丢弃（正文里不存在）；"
-                        + "要么在模板补占位符，要么在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
-                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
-                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|payload-unused|{keyPrefix}|{msgId}");
-                }
-            }
+            if (unboundOccurrences != 1 && unusedOccurrences != 1) return;
+
+            var code = binding.Unbound.Count > 0
+                ? (binding.Unused.Count > 0 ? "placeholder-unbound+payload-unused" : "placeholder-unbound")
+                : "payload-unused";
+            var detail = binding.Unbound.Count > 0
+                ? $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
+                : string.Empty;
+            if (binding.Unused.Count > 0)
+                detail += "多余字段在绑定期即被丢弃（正文里不存在）；";
+
+            LogRepository.Write("WARN", "System", moduleName,
+                $"[{LogContractViolations.Marker}] code={code} msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
+                + detail
+                + "修法：模板补占位符，或在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
+                + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
+                msgId: null, collapseKey: $"{LogContractViolations.Marker}|{keyPrefix}|{msgId}");
         }
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)

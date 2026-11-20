@@ -98,6 +98,15 @@ public static class LlmGateLibrary
                 ConfigSetAsync(upstream, apiKey, provider)),
             "保存上游/key/provider（在线即时生效；gate 未运行时写入覆盖层，重启后生效；空串=不改该字段）");
 
+        registry.Register("LlmGate_ConfigRows", (Func<ListData>)(ConfigRows),
+            "已存 key 表格行（#id | provider | upstream | apiKey | 生效）");
+
+        registry.Register("LlmGate_ConfigActivate", (Func<string?, ListData>)(ConfigActivate),
+            "把选中的 key 设为生效（写 gate.json，gate 热重载生效）");
+
+        registry.Register("LlmGate_ConfigDelete", (Func<string?, ListData>)(ConfigDelete),
+            "删除选中的 key（写 gate.json；删的是生效项则 auth=none，不自动改选）");
+
         registry.Register("LlmGate_ConfigClearKey", (Func<Task<string>>)(ConfigClearKeyAsync),
             "删除上游 key（成功返回空串 ⇒ 界面输入框一并清空；gate 未运行时写覆盖层；失败返回原因）");
     }
@@ -118,9 +127,9 @@ public static class LlmGateLibrary
     {
         var path = GateDataPaths.ResolveConfigPath();
         var config = GateConfigFile.Load(path);
-        var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
-        var fingerprint = GateSecrets.Fingerprint(config.UpstreamApiKey) ?? "未知";
-        return $"source=file | upstream={config.Upstream} | auth={auth} | apiKey={KeyText(config.UpstreamApiKey)} | keyfp={fingerprint}"
+        var auth = string.IsNullOrWhiteSpace(config.EffectiveApiKey) ? "none" : "configured";
+        var fingerprint = GateSecrets.Fingerprint(config.EffectiveApiKey) ?? "未知";
+        return $"source=file | upstream={config.Upstream} | auth={auth} | apiKey={KeyText(config.EffectiveApiKey)} | keyfp={fingerprint}"
             + $" | provider={config.UpstreamProvider ?? "(按主机推断)"}"
             + $" | config={path}"
             + $" | dataRoot={config.DataRoot ?? "(默认)"}"
@@ -135,9 +144,9 @@ public static class LlmGateLibrary
         try
         {
             var config = GateConfigFile.SavePartial(path, upstream, apiKey, clearApiKey, provider);
-            var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
-            var fingerprint = GateSecrets.Fingerprint(config.UpstreamApiKey) ?? "未知";
-            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | apiKey={KeyText(config.UpstreamApiKey)} | keyfp={fingerprint} | upstream={config.Upstream}";
+            var auth = string.IsNullOrWhiteSpace(config.EffectiveApiKey) ? "none" : "configured";
+            var fingerprint = GateSecrets.Fingerprint(config.EffectiveApiKey) ?? "未知";
+            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | apiKey={KeyText(config.EffectiveApiKey)} | keyfp={fingerprint} | upstream={config.Upstream}";
         }
         catch (Exception ex)
         {
@@ -253,6 +262,89 @@ public static class LlmGateLibrary
         }
     }
 
+    /// <summary>已存 key 表格：一行一条（生效项标「生效=是」）；无 key 时给一条提示行（不空列表）。</summary>
+    private static ListData ConfigRows()
+    {
+        var config = GateConfigFile.Load(GateDataPaths.ResolveConfigPath());
+        var active = config.ActiveKeyEntry();
+        var rows = config.ApiKeys
+            .Select(k => FormatKeyRow(k, active is not null && string.Equals(active.Id, k.Id, StringComparison.Ordinal)))
+            .ToList();
+
+        if (config.ApiKeys.Count == 0 && active is not null)
+        {
+            rows.Add(FormatKeyRow(active, active: true));
+        }
+
+        return rows.Count == 0
+            ? ListData.From(new[] { "（无已存 key：上方填 upstream/apiKey 后点「保存配置」新增一条）" })
+            : ListData.From(rows);
+    }
+
+    /// <summary>改选生效 key（遗留单值条目已是生效态，无需改选）。</summary>
+    private static ListData ConfigActivate(string? selected)
+    {
+        var id = ParseKeyId(selected);
+        if (id is null || string.Equals(id, GateConfigFile.LegacyKeyId, StringComparison.Ordinal))
+        {
+            return ConfigRows();
+        }
+
+        var state = GateConfigFile.Load(GateDataPaths.ResolveConfigPath());
+        if (state.SetActiveKey(id))
+        {
+            GateConfigFile.SaveState(GateDataPaths.ResolveWritableConfigPath(), state);
+        }
+
+        return ConfigRows();
+    }
+
+    /// <summary>删除选中 key（删生效项 ⇒ 生效位清空；不自动改选，避免隐式换凭证）。</summary>
+    private static ListData ConfigDelete(string? selected)
+    {
+        var id = ParseKeyId(selected);
+        if (id is null)
+        {
+            return ConfigRows();
+        }
+
+        var state = GateConfigFile.Load(GateDataPaths.ResolveConfigPath());
+        if (string.Equals(id, GateConfigFile.LegacyKeyId, StringComparison.Ordinal))
+        {
+            state.UpstreamApiKey = null;
+        }
+        else if (!state.RemoveKey(id))
+        {
+            return ConfigRows();
+        }
+
+        GateConfigFile.SaveState(GateDataPaths.ResolveWritableConfigPath(), state);
+        return ConfigRows();
+    }
+
+    private static string FormatKeyRow(GateApiKeyEntry entry, bool active)
+        => $"#{entry.Id} | provider={entry.Provider ?? "(未设)"} | upstream={entry.Upstream ?? "(未设)"}"
+           + $" | apiKey={KeyText(entry.Key)} | 生效={(active ? "是" : "否")}";
+
+    /// <summary>表格行 → key id（行形态 <c>#id | ...</c>；非法行返回 null，调用方不改状态）。</summary>
+    private static string? ParseKeyId(string? selected)
+    {
+        if (string.IsNullOrWhiteSpace(selected))
+        {
+            return null;
+        }
+
+        var text = selected.Trim();
+        if (text.Length < 2 || text[0] != '#')
+        {
+            return null;
+        }
+
+        var end = text.IndexOfAny(new[] { ' ', '|' }, 1);
+        var id = end < 0 ? text[1..] : text[1..end];
+        return string.IsNullOrWhiteSpace(id) ? null : id;
+    }
+
     /// <summary>已存 key 原文（供界面开窗回填；gate 未运行时读生效声明文件）。</summary>
     private static async Task<string> ApiKeyGetAsync()
     {
@@ -265,7 +357,7 @@ public static class LlmGateLibrary
         }
         catch (Exception ex) when (IsGateUnreachable(ex))
         {
-            return GateConfigFile.Load(GateDataPaths.ResolveConfigPath()).UpstreamApiKey ?? string.Empty;
+            return GateConfigFile.Load(GateDataPaths.ResolveConfigPath()).EffectiveApiKey ?? string.Empty;
         }
         catch (Exception ex)
         {

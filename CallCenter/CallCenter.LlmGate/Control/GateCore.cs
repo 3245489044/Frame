@@ -275,12 +275,13 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
 
     /// <summary>
     /// 整份声明重载（配置文件变更时）：文件是唯一真源 ⇒ 字段被删即清除（key/provider 移除后立刻失效）。
+    /// key 取生效条目（<see cref="GateConfigFile.EffectiveApiKey"/>），改选/删除由文件写入驱动。
     /// 只写运行时面；listen/阈值/upstreamTimeoutSec/定价表仍是启动快照。
     /// </summary>
     public void ReloadConfig(GateConfigFile file)
     {
         ArgumentNullException.ThrowIfNull(file);
-        ApplyRuntime(file.Upstream, file.UpstreamProvider, file.UpstreamApiKey, clearApiKey: false, replaceMissing: true);
+        ApplyRuntime(file.Upstream, file.UpstreamProvider, file.EffectiveApiKey, clearApiKey: false, replaceMissing: true);
     }
 
     private void ApplyRuntime(

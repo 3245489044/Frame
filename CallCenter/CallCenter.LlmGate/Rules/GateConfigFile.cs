@@ -14,8 +14,16 @@ public sealed class GateConfigFile
     public string Listen { get; set; } = "http://127.0.0.1:8790";
     public string Upstream { get; set; } = "https://api.deepseek.com";
 
-    /// <summary>真实上游 key（字面量）；空 = 不注入（保持客户端 Authorization 透传）。</summary>
+    /// <summary>真实上游 key（**遗留标量**，仅读兼容）：迁移后写入 <see cref="ApiKeys"/>，本字段不再落盘。</summary>
     public string? UpstreamApiKey { get; set; }
+
+    /// <summary>多 key 列表（唯一持有面）；生效项由 <see cref="ActiveApiKeyId"/> 单点裁决。</summary>
+    public List<GateApiKeyEntry> ApiKeys { get; set; } = new();
+
+    /// <summary>生效 key 的 id（空 ⇒ 不注入 key，按客户端 Authorization 透传）。</summary>
+    public string? ActiveApiKeyId { get; set; }
+
+    public const string LegacyKeyId = "legacy";
 
     /// <summary>定价映射用的 provider（如 DeepSeek）；缺省按 upstream 主机推断。</summary>
     public string? UpstreamProvider { get; set; }
@@ -66,18 +74,158 @@ public sealed class GateConfigFile
         return JsonSerializer.Deserialize<GateConfigFile>(json, ReadOptions) ?? new GateConfigFile();
     }
 
+    /// <summary>遗留标量迁移为条目（唯一迁移点）：仅在列表为空且标量非空时执行，随后清空标量。</summary>
+    public void MigrateLegacyKey()
+    {
+        if (ApiKeys.Count > 0 || string.IsNullOrWhiteSpace(UpstreamApiKey))
+        {
+            return;
+        }
+
+        ApiKeys.Add(new GateApiKeyEntry
+        {
+            Id = LegacyKeyId,
+            Provider = UpstreamProvider,
+            Upstream = Upstream,
+            Key = UpstreamApiKey!,
+        });
+        ActiveApiKeyId = LegacyKeyId;
+        UpstreamApiKey = null;
+    }
+
+    /// <summary>生效 key 条目（唯一裁决点：列表非空看 ActiveApiKeyId；空列表回退遗留标量；无 ⇒ null）。</summary>
+    public GateApiKeyEntry? ActiveKeyEntry()
+    {
+        if (ApiKeys.Count > 0)
+        {
+            return string.IsNullOrWhiteSpace(ActiveApiKeyId)
+                ? null
+                : ApiKeys.FirstOrDefault(k => string.Equals(k.Id, ActiveApiKeyId, StringComparison.Ordinal));
+        }
+
+        return string.IsNullOrWhiteSpace(UpstreamApiKey)
+            ? null
+            : new GateApiKeyEntry
+            {
+                Id = LegacyKeyId,
+                Provider = UpstreamProvider,
+                Upstream = Upstream,
+                Key = UpstreamApiKey!,
+            };
+    }
+
+    /// <summary>当前生效 key 原文（空 ⇒ 透传）。</summary>
+    public string? EffectiveApiKey => ActiveKeyEntry()?.Key;
+
     /// <summary>
-    /// 局部写盘（读改写保留未知键）：只更新非空字段；<paramref name="clearApiKey"/> 显式移除 key。
+    /// 写入 key：同 (provider, upstream) 已存在 ⇒ 更新该条；否则新增一条（多 key 并存）并置为生效。
+    /// provider/upstream 缺省取声明的全局值。
+    /// </summary>
+    public GateApiKeyEntry SetKey(string key, string? provider, string? upstream)
+    {
+        var p = string.IsNullOrWhiteSpace(provider) ? UpstreamProvider : provider.Trim();
+        var u = string.IsNullOrWhiteSpace(upstream) ? Upstream : upstream.Trim();
+
+        var entry = ApiKeys.FirstOrDefault(k =>
+            string.Equals(k.Provider ?? string.Empty, p ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(k.Upstream ?? string.Empty, u ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
+        if (entry is null)
+        {
+            entry = new GateApiKeyEntry { Id = NextKeyId(), Provider = p, Upstream = u };
+            ApiKeys.Add(entry);
+        }
+
+        entry.Key = key;
+        ActiveApiKeyId = entry.Id;
+        return entry;
+    }
+
+    /// <summary>删除指定 key；删的是生效项 ⇒ 生效位清空（不自动改选，避免隐式换凭证）。</summary>
+    public bool RemoveKey(string id)
+    {
+        var removed = ApiKeys.RemoveAll(k => string.Equals(k.Id, id, StringComparison.Ordinal)) > 0;
+        if (string.Equals(ActiveApiKeyId, id, StringComparison.Ordinal))
+        {
+            ActiveApiKeyId = null;
+        }
+
+        return removed;
+    }
+
+    /// <summary>显式改选生效 key（id 不存在 ⇒ 拒绝，不改状态）。</summary>
+    public bool SetActiveKey(string id)
+    {
+        if (!ApiKeys.Any(k => string.Equals(k.Id, id, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        ActiveApiKeyId = id;
+        return true;
+    }
+
+    private string NextKeyId()
+    {
+        var i = ApiKeys.Count + 1;
+        while (ApiKeys.Any(k => string.Equals(k.Id, $"key-{i}", StringComparison.Ordinal)))
+        {
+            i++;
+        }
+
+        return $"key-{i}";
+    }
+
+    /// <summary>
+    /// 局部写盘（读改写保留未知键）：更新 upstream/provider，key 操作落到 <see cref="ApiKeys"/>（唯一持有面）。
+    /// <paramref name="clearApiKey"/> = 删除生效条目；<paramref name="apiKey"/> = 写入/更新生效条目。
     /// 写入采用「临时文件 + 同卷替换」，避免半截文件被热加载。
     /// </summary>
     public static GateConfigFile SavePartial(
         string path, string? upstream = null, string? apiKey = null, bool clearApiKey = false,
         string? upstreamProvider = null)
     {
+        var state = Load(path);
+        state.MigrateLegacyKey();
+        if (!string.IsNullOrWhiteSpace(upstream))
+        {
+            state.Upstream = upstream.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(upstreamProvider))
+        {
+            state.UpstreamProvider = upstreamProvider.Trim();
+        }
+
+        if (clearApiKey)
+        {
+            var active = state.ActiveKeyEntry();
+            if (active is not null)
+            {
+                state.RemoveKey(active.Id);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            state.SetKey(apiKey, state.UpstreamProvider, state.Upstream);
+        }
+
+        return SaveState(path, state);
+    }
+
+    /// <summary>
+    /// 整份声明写盘（唯一写原语）：保留未知键；key 只写 <c>apiKeys</c> + <c>activeApiKeyId</c>，
+    /// 遗留标量 <c>upstreamApiKey</c> 一律移除（迁移为条目，避免同一事实两个写面）。
+    /// </summary>
+    public static GateConfigFile SaveState(string path, GateConfigFile state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
         if (string.IsNullOrWhiteSpace(path))
         {
             throw new ArgumentException("配置路径不能为空", nameof(path));
         }
+
+        state.MigrateLegacyKey();
 
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -98,23 +246,55 @@ public sealed class GateConfigFile
             node = new JsonObject();
         }
 
-        if (!string.IsNullOrWhiteSpace(upstream))
+        node["upstream"] = state.Upstream;
+        if (string.IsNullOrWhiteSpace(state.UpstreamProvider))
         {
-            node["upstream"] = upstream.Trim();
+            node.Remove("upstreamProvider");
+        }
+        else
+        {
+            node["upstreamProvider"] = state.UpstreamProvider;
         }
 
-        if (!string.IsNullOrWhiteSpace(upstreamProvider))
+        node.Remove("upstreamApiKey");
+
+        if (state.ApiKeys.Count == 0)
         {
-            node["upstreamProvider"] = upstreamProvider.Trim();
+            node.Remove("apiKeys");
+        }
+        else
+        {
+            var arr = new JsonArray();
+            foreach (var key in state.ApiKeys)
+            {
+                var item = new JsonObject
+                {
+                    ["id"] = key.Id,
+                    ["key"] = key.Key,
+                };
+                if (!string.IsNullOrWhiteSpace(key.Provider))
+                {
+                    item["provider"] = key.Provider;
+                }
+
+                if (!string.IsNullOrWhiteSpace(key.Upstream))
+                {
+                    item["upstream"] = key.Upstream;
+                }
+
+                arr.Add(item);
+            }
+
+            node["apiKeys"] = arr;
         }
 
-        if (clearApiKey)
+        if (string.IsNullOrWhiteSpace(state.ActiveApiKeyId))
         {
-            node.Remove("upstreamApiKey");
+            node.Remove("activeApiKeyId");
         }
-        else if (!string.IsNullOrWhiteSpace(apiKey))
+        else
         {
-            node["upstreamApiKey"] = apiKey;
+            node["activeApiKeyId"] = state.ActiveApiKeyId;
         }
 
         var tmp = path + ".tmp";
@@ -130,7 +310,7 @@ public sealed class GateConfigFile
             Mode = modeOverride ?? Mode,
             Listen = NormalizeListen(listenOverride ?? Listen),
             Upstream = upstreamOverride ?? Upstream,
-            UpstreamApiKey = UpstreamApiKey,
+            UpstreamApiKey = EffectiveApiKey,
             UpstreamProvider = UpstreamProvider,
             MaxHop = MaxHop,
             LoopRepeat = LoopRepeat,
@@ -154,4 +334,13 @@ public sealed class GateConfigFile
 
     private static string NormalizeListen(string listen)
         => listen.EndsWith('/') ? listen.TrimEnd('/') : listen;
+}
+
+/// <summary>多 key 条目（gate.json <c>apiKeys[]</c> 元素）：key 原文 + 归属 provider/upstream，id 为稳定标识。</summary>
+public sealed class GateApiKeyEntry
+{
+    public string Id { get; set; } = string.Empty;
+    public string? Provider { get; set; }
+    public string? Upstream { get; set; }
+    public string Key { get; set; } = string.Empty;
 }

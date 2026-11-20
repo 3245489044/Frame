@@ -701,8 +701,9 @@ public sealed class SurfaceFrameComposer
     /// 组合一帧（可在后台线程执行；不触碰 Control）。
     /// <para>**逐槽声明 + 声明组原子**：每张卡的规格来自它自己的槽声明，混合是合法结果；
     /// 需要背板的槽组成声明组，组内任何一处失败（引擎未给面 / 裁片缺失 / 叠入失败 / 计划空步 / 卡异常），
-    /// 本拍不作为成品发出，而是**把该组按各自材质 fallback 整组重跑**；非背板槽规格不变。
-    /// 绝不逐卡回退（那会产生半玻璃半实心）。</para>
+    /// 该组按各自材质 fallback **在同一拍内整组重跑并产出本拍成品**；非背板槽规格不变。
+    /// 绝不逐卡回退（那会产生半玻璃半实心）；也绝不因一次失败而丢帧（丢帧会让整窗停在上一帧，
+    /// 进而触发呈现模型 legacy 迁移，表现为玻璃/无玻璃反复切换）。</para>
     /// </summary>
     /// <param name="input">窗口级输入（由 UI 线程采集）。</param>
     /// <param name="gather">本轮聚拢事实。</param>
@@ -735,7 +736,25 @@ public sealed class SurfaceFrameComposer
         var attempt = ComposeAttempt(input, gather, ct, forceDeclaredFallback: false, forceCpuBackend: false, retryReason: string.Empty, carried: null);
         if (attempt.GlassBroken)
         {
-            // 兜底已删除：声明组兑现不了不再「整帧改 CPU / 按材质降级重跑」，直接以原因码失败。
+            // 第一段（R1 帧全函数）：声明组未兑现 ⇒ **同一拍内**按各自材质 fallback 整组重跑，有界 1 次。
+            // 为什么必须同拍：丢帧会让整窗停在上一帧，超过 StallTimeoutMs 后呈现模型退回 legacy，
+            // 恢复时再进 composed ——「玻璃 → 无玻璃 → 玻璃」正是用户可见的闪烁
+            // （判据源 SurfaceCompositionStage.SurfacePresentModelMachine:重入迟滞即为此而设）。
+            // 重跑拍后端固定 CPU、不建分层累加器，因此必产像素；失败原因随 carried 进本拍账（禁静默变实心）。
+            var brokenReason = attempt.Reason;
+            var carried = attempt.Degradations;
+            attempt.DisposeUncommitted();
+
+            attempt = ComposeAttempt(
+                input, gather, ct,
+                forceDeclaredFallback: true, forceCpuBackend: false,
+                retryReason: brokenReason, carried: carried);
+        }
+
+        if (attempt.GlassBroken)
+        {
+            // 第二段（仍失败）：CPU 实心拍都产不出面 ⇒ 保留既有安全网（显式失败，不伪造像素）。
+            // 此时不再依赖「停滞退 legacy」来兜底：失败身份带原因码，调度与健康面可直接归因。
             attempt.DisposeUncommitted();
             _lastBackdropGroupFallback = true;
             throw new InvalidOperationException("surface-glass-group-broken: " + attempt.Reason);
@@ -972,7 +991,8 @@ public sealed class SurfaceFrameComposer
                 var slotGlassToken = SurfacePixelInputs.GlassTokenOf(slotGlass);
                 var slotFacts = facts with { Glass = facts.Glass with { Spec = slotGlass } };
 
-                // 单卡隔离：卡内任何异常都折成 Card/Compose 降级（带主体）并继续下一卡，绝不外抛杀整帧。
+                // 单卡异常 = 整拍失败（带卡键归因）：本层不再「留空面继续」——空面会让整帧出现半玻璃半实心，
+                // 与「整帧兑现 / 整帧降档重跑」的二选一矛盾（降档重跑见 Compose 的 GlassBroken 分支）。
                 try
                 {
                     if (entry.MissingDeclaration)
@@ -1852,7 +1872,8 @@ public sealed class SurfaceFrameComposer
     }
 
     /// <summary>
-    /// 一次合成尝试的结果：<see cref="GlassBroken"/> = 声明组中途兑现失败，外层必须按材质 fallback 重跑。
+    /// 一次合成尝试的结果：<see cref="GlassBroken"/> = 声明组中途兑现失败，外层**必须**按材质 fallback
+    /// 在同一拍内整组重跑（不丢帧）；重跑成功后本结果即本拍成品，重跑仍失败才由外层显式失败。
     /// </summary>
     private readonly record struct ComposeAttemptResult(
         SurfaceFrameSnapshot Snapshot,

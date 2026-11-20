@@ -84,8 +84,11 @@ internal static class SurfaceLeafFace
         if (!SurfacePresentHost.TryGetComposite(form, out var composite, out var compositeGeneration)
             || composite is null)
         {
+            // 像素纪律（与 SurfacePresentHost.TryPaintComposed 的「贴最后一张好帧」同口径）：
+            // 本拍没有合成图 ⇒ 停在上一张已知正确的切片；只有从未贴过图时才退到页底色。
+            // 旧实现在此无条件清图，于是「合成缺失 → 页色块 → 合成恢复 → 切片」在屏上表现为闪一下实心块。
             Interlocked.Increment(ref _noComposite);
-            ClearPixelSource(control);
+            if (!HasRetainedImage(control)) ClearPixelSource(control);
             return false;
         }
 
@@ -96,7 +99,7 @@ internal static class SurfaceLeafFace
         {
             Interlocked.Increment(ref _stale);
             SurfacePresentHost.NoteStaleSliceReject();
-            if (Caches.TryGetValue(control, out var staleCache) && staleCache.Image is not null) return false;
+            if (HasRetainedImage(control)) return false;
             ClearPixelSource(control);
             return false;
         }
@@ -122,24 +125,21 @@ internal static class SurfaceLeafFace
         }
         else
         {
-            // 未发布该键（首帧 / 非卡控件）：退回当前矩形，与旧行为一致，但必须可复算。
+            // 未发布该键（首帧 / 非卡控件）：**禁止猜测切片原点**。
+            // 用「当前屏幕矩形」去旧合成图上裁，取到的是相邻区域（父卡/页场像素）——这正是
+            // 「按钮矩形里出现完整背景、看不到按钮」的结构性成因：裁到的不是它自己的像素。
+            // 出口：本拍不贴；已有上一张已知正确切片则停住，从未贴过才退页色。
             Interlocked.Increment(ref _keyMissing);
-            try
-            {
-                source = new Rectangle(form.PointToClient(control.PointToScreen(Point.Empty)), new Size(width, height));
-            }
-            catch
-            {
-                ClearPixelSource(control);
-                return false;
-            }
+            if (!HasRetainedImage(control)) ClearPixelSource(control);
+            return false;
         }
 
         var clipped = Rectangle.Intersect(source, new Rectangle(Point.Empty, composite.Size));
         if (clipped.Width <= 0 || clipped.Height <= 0)
         {
+            // 与 no-composite/stale 同一出口：本拍无可用切片 ⇒ 停住上一张已知正确图，不清空。
             Interlocked.Increment(ref _outOfBounds);
-            ClearPixelSource(control);
+            if (!HasRetainedImage(control)) ClearPixelSource(control);
             return false;
         }
 
@@ -212,9 +212,20 @@ internal static class SurfaceLeafFace
     }
 
     /// <summary>
+    /// 是否已持有「上一张已知正确」的切片。
+    /// <para>像素纪律：新图拿不到时停在它上面，而不是把像素来源置空——置空会把控件退成页色块，
+    /// 恢复时再贴回去，屏上就是一次可见闪烁（且按钮矩形看起来「透出背景、没有按钮」）。</para>
+    /// <para>与 <see cref="SurfacePresentHost.TryPaintComposed"/> 的既有口径一致：已接管后，
+    /// 上一帧图是最后一张已知正确的像素，贴它永远优于留空。</para>
+    /// </summary>
+    private static bool HasRetainedImage(Control control)
+        => Caches.TryGetValue(control, out var cache) && cache.Image is not null;
+
+    /// <summary>
     /// 切片缺失/落后时**清掉像素来源**（不留上一代像素）。
-    /// <para>为什么必须清：像素来源已收敛为「同代切片」唯一一条；切片消失后若保留 <c>BackgroundImage</c>，
-    /// 屏上就是上一代像素的残影（正是「卡片内见按钮残影」的同族缺陷）。清空后底色由页色承接。</para>
+    /// <para>**只在从未有过图时调用**（首帧）：一旦有过图，缺失拍必须停住（见 <see cref="HasRetainedImage"/>）。</para>
+    /// <para>为什么仍要保留本方法：首帧无图可停，必须给出确定下界（页色）——否则控件在
+    /// 「不自绘 + 无背景图」下会停在未初始化像素。</para>
     /// </summary>
     private static void ClearPixelSource(Control control)
     {

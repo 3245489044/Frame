@@ -50,6 +50,38 @@ public static class VoxelRasterizer
         return count;
     }
 
+    /// <summary>
+    /// 轴对齐盒体光栅化（中心 + 半边长）；返回写出的格数。任一半边长/格宽非正 ⇒ 0。
+    /// <para>用于有底面与高度的体（楼体/盒子）：与球/薄片共用同一格量化口径。</para>
+    /// </summary>
+    public static int RasterizeBox(
+        in Vec3 centerCm, in Vec3 halfExtentCm, float cellCm, ICellSink sink)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        ValidateCell(cellCm);
+        if (!(halfExtentCm.X > 0f) || !(halfExtentCm.Y > 0f) || !(halfExtentCm.Z > 0f)
+            || float.IsNaN(halfExtentCm.X) || float.IsNaN(halfExtentCm.Y) || float.IsNaN(halfExtentCm.Z))
+            return 0;
+
+        int x0 = CellOf(centerCm.X - halfExtentCm.X, cellCm);
+        int x1 = CellOf(centerCm.X + halfExtentCm.X, cellCm);
+        int y0 = CellOf(centerCm.Y - halfExtentCm.Y, cellCm);
+        int y1 = CellOf(centerCm.Y + halfExtentCm.Y, cellCm);
+        int z0 = CellOf(centerCm.Z - halfExtentCm.Z, cellCm);
+        int z1 = CellOf(centerCm.Z + halfExtentCm.Z, cellCm);
+
+        int count = 0;
+        for (int z = z0; z <= z1; z++)
+        for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
+        {
+            sink.Write(x, y, z);
+            count++;
+        }
+
+        return count;
+    }
+
     /// <summary>XY 平面薄片光栅化（z 固定为一层）；返回写出的格数。半宽/半高/格宽非正 ⇒ 0。</summary>
     public static int RasterizeSlab(
         float centerXCm, float centerYCm, float zCm,

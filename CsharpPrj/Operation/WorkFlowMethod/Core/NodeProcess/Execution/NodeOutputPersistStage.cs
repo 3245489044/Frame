@@ -1,6 +1,7 @@
 #region USINGS
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Modules.KeySpace.Abstractions;
@@ -28,6 +29,9 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
     /// </summary>
     public sealed class NodeOutputPersistStage : PipelineStageBase<WfPipelineContext>
     {
+        /// <summary>产出轮次入参名（与工作流声明 <c>inports=round</c> 同源；缺失 = 未归属）。</summary>
+        public const string RoundParameterName = "round";
+
         private readonly INodeOutputStore? _store;
         private readonly NodePersistCoordinator? _coordinator;
 
@@ -72,6 +76,8 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
                 ports[nodeKey] = result; // 无命名端口 → 以节点键为默认输出端口整存
 
             var workflowId = context.WorkflowId;
+            var round = ResolveRound(context);
+            var roundWriter = store as INodeOutputRoundWriter;
 
             // A5/A4：写侧唯一门 = KeyWriteGate（空键/非法键拒绝并诊断），实际落库异步提交。
             var gate = new KeyWriteGate(WorkflowKeyDiagnosticsSink.Instance);
@@ -87,6 +93,16 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
             {
                 foreach (var write in writer.Writes)
                 {
+                    if (roundWriter is not null && round > 0)
+                    {
+                        // 轮次能力已装配：端口与轮次同一次读-改-写落盘（旧行 round=0 不覆盖）。
+                        await roundWriter.WriteOutputAsync(
+                                workflowId, write.NodeKey, write.Port, write.Value,
+                                OutputVisibility.WorkflowLocal, round, ct)
+                            .ConfigureAwait(false);
+                        continue;
+                    }
+
                     await store.WriteOutputAsync(
                             workflowId, write.NodeKey, write.Port, write.Value, ct)
                         .ConfigureAwait(false);
@@ -97,6 +113,26 @@ namespace WorkFlowMethod.Skeletons.NodeProcess.Execution
                 await coordinator.RunWriteAsync(workflowId, _ => WriteCore(), ct).ConfigureAwait(false);
             else
                 await WriteCore().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// 从工作流入参读产出轮次（<see cref="RoundParameterName"/>）：类型化 int 优先，字符串回退解析；
+        /// 缺失/非法/≤0 ⇒ 0（未归属，读侧不伪造轮次）。
+        /// </summary>
+        private static int ResolveRound(WfPipelineContext context)
+        {
+            if (context.TryGetParameter<int>(RoundParameterName, out var typed) && typed > 0)
+                return typed;
+
+            if (context.Parameters.TryGetValue(RoundParameterName, out var raw)
+                && raw is not null
+                && int.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                && parsed > 0)
+            {
+                return parsed;
+            }
+
+            return 0;
         }
 
         /// <summary>

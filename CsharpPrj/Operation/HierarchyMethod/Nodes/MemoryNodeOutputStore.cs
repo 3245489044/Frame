@@ -18,7 +18,7 @@ namespace Operation.HierarchyMethod.Nodes
     /// <para>与持久实现 <see cref="NodeOutputStore"/>（需 <c>INodeStore</c> 后盾）并列：本类为无宿主设施条件下的
     /// 完整落地（端口值 + 信号元数据），信号枚举排序口径与真实落点一致（sticky → priority → valueScore → freshness，均降序）。</para>
     /// </summary>
-    public sealed class MemoryNodeOutputStore : INodeOutputStore
+    public sealed class MemoryNodeOutputStore : INodeOutputStore, INodeOutputRoundWriter
     {
         private readonly Dictionary<(string WorkflowId, string NodeKey), NodeEntry> _entries = new();
 
@@ -36,9 +36,15 @@ namespace Operation.HierarchyMethod.Nodes
 
         /// <summary>种子端口值（同 <see cref="Seed"/>；null 值忽略）。</summary>
         public void Put(string workflowId, string nodeKey, string port, object? value)
+            => Put(workflowId, nodeKey, port, value, round: 0);
+
+        /// <summary>种子端口值 + 产出轮次（0 = 未归属；与写端口同口径，≤0 不覆盖既有轮次）。</summary>
+        public void Put(string workflowId, string nodeKey, string port, object? value, int round)
         {
             if (value is null) return;
-            EntryOf(workflowId, nodeKey).Ports[port] = value;
+            var entry = EntryOf(workflowId, nodeKey);
+            entry.Ports[port] = value;
+            if (round > 0) entry.Round = round;
         }
 
         /// <summary>种子端口值（兼容入口：与 <see cref="Put"/> 同一实现）。</summary>
@@ -71,12 +77,19 @@ namespace Operation.HierarchyMethod.Nodes
         public Task WriteOutputAsync(
             string workflowId, string nodeKey, string port, object? value, OutputVisibility visibility,
             CancellationToken ct = default)
+            => WriteOutputAsync(workflowId, nodeKey, port, value, visibility, round: 0, ct);
+
+        /// <summary>写端口 + 轮次（与持久实现同口径：≤0 不覆盖既有轮次）。</summary>
+        public Task WriteOutputAsync(
+            string workflowId, string nodeKey, string port, object? value, OutputVisibility visibility,
+            int round, CancellationToken ct = default)
         {
             if (value is null) return Task.CompletedTask;
 
             var entry = EntryOf(workflowId, nodeKey);
             entry.Ports[port] = value;
             entry.Visibility = visibility;
+            if (round > 0) entry.Round = round;
             return Task.CompletedTask;
         }
 
@@ -204,6 +217,8 @@ namespace Operation.HierarchyMethod.Nodes
 
             public int Priority;
 
+            public int Round;
+
             public Dictionary<string, object?> Ports { get; } = new(StringComparer.Ordinal);
 
             public NodeOutput ToOutput(string workflowId, string nodeKey)
@@ -213,6 +228,7 @@ namespace Operation.HierarchyMethod.Nodes
                     NodeKey = nodeKey,
                     WorkflowId = workflowId,
                     Visibility = Visibility,
+                    Round = Round,
                     Module = Module,
                     Region = Region,
                     NodeType = NodeType,

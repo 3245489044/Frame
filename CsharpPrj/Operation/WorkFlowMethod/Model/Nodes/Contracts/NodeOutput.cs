@@ -33,6 +33,9 @@ namespace Operation.WorkFlowMethod.Nodes.Contracts
         /// 跨工作流访问须 <see cref="OutputVisibility.Exported"/>（public，显式 exports 边）。</summary>
         public OutputVisibility Visibility { get; init; } = OutputVisibility.WorkflowLocal;
 
+        /// <summary>产出轮次（1 起；0 = 未归属 ⇒ 读侧按未归属轮次处理，禁伪造）。</summary>
+        public int Round { get; init; }
+
         /// <summary>该节点产出的端口值字典（port → value）。</summary>
         public Dictionary<string, object?> OutputPorts { get; } = new(StringComparer.Ordinal);
 

@@ -20,7 +20,7 @@ namespace Operation.HierarchyMethod.Nodes {
     /// 类型保真往返；数据载荷持久化、重启可恢复。检索按 ThreadId 过滤 + afterId 分页。
     /// 从 Agent.Core 下沉（SingleImplementation / TH-12）：实现 <see cref="INodeOutputStore"/> 端口，框架 LLM-free、零 Agent 依赖。
     /// </summary>
-    public sealed class NodeOutputStore : INodeOutputStore, INodeOutputMetadataWriter
+    public sealed class NodeOutputStore : INodeOutputStore, INodeOutputMetadataWriter, INodeOutputRoundWriter
     {
         private readonly INodeStore _nodes;
         private readonly string _defaultWorkflowId;
@@ -62,6 +62,21 @@ namespace Operation.HierarchyMethod.Nodes {
             var (existing, payload, doc) = await LoadForWriteAsync(workflowId, nodeKey, ct).ConfigureAwait(false);
             doc.Ports[port] = NodeOutputCodec.EncodeValue(value);
             doc.Visibility = visibility.ToString();
+            await PutBusinessAsync(workflowId, nodeKey, existing, payload, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>写端口 + 产出轮次（≤0 不覆盖既有轮次；旧行缺省 0 = 未归属）。</summary>
+        public async Task WriteOutputAsync(
+            string workflowId, string nodeKey, string port, object? value,
+            OutputVisibility visibility, int round, CancellationToken ct = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(nodeKey);
+            ArgumentException.ThrowIfNullOrWhiteSpace(port);
+            if (value is null) return;
+            var (existing, payload, doc) = await LoadForWriteAsync(workflowId, nodeKey, ct).ConfigureAwait(false);
+            doc.Ports[port] = NodeOutputCodec.EncodeValue(value);
+            doc.Visibility = visibility.ToString();
+            if (round > 0) doc.Round = round;
             await PutBusinessAsync(workflowId, nodeKey, existing, payload, ct).ConfigureAwait(false);
         }
 
@@ -299,6 +314,7 @@ namespace Operation.HierarchyMethod.Nodes {
                 NodeKey = nodeKey,
                 WorkflowId = workflowId,
                 Visibility = vis,
+                Round = doc.Round,
                 Module = doc.Module,
                 Region = doc.Region,
                 NodeType = doc.NodeType,

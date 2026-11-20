@@ -17,6 +17,9 @@ namespace Operation.HierarchyMethod.Nodes {
         /// <summary>节点输出可见性（<see cref="OutputVisibility"/> 名称；缺省 WorkflowLocal）。</summary>
         public string Visibility { get; set; } = nameof(OutputVisibility.WorkflowLocal);
 
+        /// <summary>产出轮次（1 起；0 = 未归属，旧行缺省）。</summary>
+        public int Round { get; set; }
+
         // ---- 节点信号元数据（「节点 + 信号驱动」的最近/价值/区域评判依据；可空 = 未标注）----
         /// <summary>功能模块（execution/task/plan/decide/...）。</summary>
         public string? Module { get; set; }

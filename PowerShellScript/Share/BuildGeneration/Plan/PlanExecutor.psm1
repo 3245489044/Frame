@@ -124,6 +124,7 @@ function Resolve-BuildRunScope {
         GapAffected = @($impact.GapAffected)
         Skip        = @($impact.Skip)
         Narrowed    = [bool]$impact.Narrowed
+        Undecidable = [bool]$impact.Undecidable
         Reason      = [string]$impact.Reason
     }
 }

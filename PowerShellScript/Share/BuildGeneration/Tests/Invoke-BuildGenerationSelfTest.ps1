@@ -82,7 +82,13 @@ else {
     if (@($scopeProbe.GapTicket).Count -ne 1 -or @($scopeProbe.GapAffected).Count -ne 1) {
         $failures.Add(("G5 Gap 来源分组异常：ticket={0} affected={1}" -f @($scopeProbe.GapTicket).Count, @($scopeProbe.GapAffected).Count))
     }
-    if (@($scopeProbe.Compile).Count -ne 2) { $failures.Add(("G5 收敛面异常：compile={0}" -f @($scopeProbe.Compile).Count)) }
+    # 严格口径：票据只界定域（a 在闭包内 ⇒ 无 Gap），构建面只取 affected ∩ closure（= b）。
+    if (@($scopeProbe.Compile).Count -ne 1) { $failures.Add(("G5 收敛面异常：compile={0}（期望 1；票据不得进入构建面）" -f @($scopeProbe.Compile).Count)) }
+    $scopeNoCriterion = Resolve-BuildRunScope -RepoRoot $repoProbe -Closure $closureProbe -TicketProjects @() -AffectedProjects $null
+    if (-not $scopeNoCriterion.Undecidable) { $failures.Add('G5 无改动判据未判不可判（禁以全闭包冒充结论）') }
+    if (@($scopeNoCriterion.Compile).Count -ne 0) {
+        $failures.Add(("G5 无判据时构建面非空：compile={0}" -f @($scopeNoCriterion.Compile).Count))
+    }
 }
 
 # ---- G6 内核导入单入口（D-04）：同一路径连续两次 ⇒ 复用同一实例（禁重载） ----

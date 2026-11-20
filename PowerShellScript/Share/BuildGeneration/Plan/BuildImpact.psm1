@@ -7,10 +7,10 @@
     纯函数、零判定 IO（输入全部为结构事实）：票据目标 / 票据闭包 / 消费行 / 改动归属 / 引用索引。
     判定顺序（短路，禁并列）：
       1 消费行无法归属（无程序集映射或映射出闭包）⇒ Unknown 显式（可见化），不据此扩大构建面
-      2 记录陈旧/缺失行 → 工程 ⇒ Affected（内容零改动也重建）
-      3 内容改动 → 工程 ⇒ Affected
-      4 Compile = (Ticket ∩ Closure) ∪ (Affected ∩ Closure)；其余 ⇒ Skip
-      5 (Ticket ∪ Affected) − Closure ⇒ Gap（可见化，不阻断）
+      2 内容改动 → 工程 ⇒ Affected
+      3 Compile = Affected ∩ Closure（严格：票据只界定域，绝不进入构建面）
+         AffectedProjects=$null ⇒ 未取得改动判据 ⇒ Reason='undecidable'（禁以全闭包冒充结论）
+      4 (Ticket ∪ Affected) − Closure ⇒ Gap（可见化，不阻断）
     消费方（启动门 / 计划探针 / 计划 run / 生效面断言）只投影本函数结果，禁自行拼集合。
 
     权威：«axioms:Strategy.SingleImplementation» / «axioms:AX.NoSilentOutlet»
@@ -113,8 +113,8 @@ function Resolve-BuildImpact {
     $attribution = Resolve-BuildImpactProjects -RepoRoot $root -Rows $ConsumerRows `
         -AssemblyToProject $AssemblyToProject -Domain @($closureList)
 
+    # 消费记录行只作可见化（Unknown）：严格口径下「记录陈旧」不构成构建理由。
     $affected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($p in @($attribution.Projects)) { [void]$affected.Add([string]$p) }
     if ($null -ne $AffectedProjects) {
         foreach ($p in @($AffectedProjects)) {
             $abs = Get-BuildImpactAbsolutePath -RepoRoot $root -Path ([string]$p)
@@ -125,12 +125,11 @@ function Resolve-BuildImpact {
     $gap = [System.Collections.Generic.List[string]]::new()
     $gapTicket = [System.Collections.Generic.List[string]]::new()
     $gapAffected = [System.Collections.Generic.List[string]]::new()
-    $fromTicket = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($p in @($TicketProjects)) {
         $abs = Get-BuildImpactAbsolutePath -RepoRoot $root -Path ([string]$p)
         if ([string]::IsNullOrWhiteSpace($abs)) { continue }
-        if ($closureSet.Contains($abs)) { [void]$fromTicket.Add($abs) }
-        else {
+        # 票据只界定域：落在闭包内即无 Gap；绝不计入 Compile。
+        if (-not $closureSet.Contains($abs)) {
             if (-not $gapTicket.Contains($abs)) { $gapTicket.Add($abs) }
             if (-not $gap.Contains($abs)) { $gap.Add($abs) }
         }
@@ -147,17 +146,16 @@ function Resolve-BuildImpact {
 
     $unknown = @($attribution.Unknown)
     $compile = [System.Collections.Generic.List[string]]::new()
-    $reason = 'no-narrow'
-    if ($null -ne $AffectedProjects -or $fromTicket.Count -gt 0 -or $unknown.Count -gt 0) {
-        # Unknown 只可见化、不扩面：不可归属行既不能证明某个工程受影响，也不该让整票全量重建。
+    # 严格口径：构建面 = 归属受影响 ∩ 闭包。票据只界定域，绝不进入构建面；
+    # AffectedProjects=$null 表示「未取得改动判据」⇒ 不可判（禁以全闭包冒充结论）。
+    $undecidable = ($null -eq $AffectedProjects)
+    if (-not $undecidable) {
+        # Unknown 只可见化、不扩面：不可归属行不能证明工程受影响，也不得让整票重建。
         foreach ($p in $closureList) {
-            if ($fromTicket.Contains($p) -or $fromAffected.Contains($p)) { $compile.Add($p) }
+            if ($fromAffected.Contains($p)) { $compile.Add($p) }
         }
-        $reason = if ($compile.Count -eq 0) { 'empty' } else { 'narrowed' }
     }
-    else {
-        foreach ($p in $closureList) { $compile.Add($p) }
-    }
+    $reason = if ($undecidable) { 'undecidable' } elseif ($compile.Count -eq 0) { 'empty' } else { 'narrowed' }
 
     $compileSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($p in $compile) { [void]$compileSet.Add([string]$p) }
@@ -172,6 +170,7 @@ function Resolve-BuildImpact {
         GapTicket   = @($gapTicket.ToArray())
         GapAffected = @($gapAffected.ToArray())
         Narrowed    = ($reason -eq 'narrowed')
+        Undecidable = $undecidable
         Reason      = $reason
     }
 }

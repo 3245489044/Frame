@@ -1130,4 +1130,4 @@ function Invoke-ProvenanceSelfTest {
 
 Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Test-GenerationJudge, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
-    Test-ProvenanceSourceToProduct, Invoke-ProvenanceSelfTest
+    Test-ProvenanceSourceToProduct, Test-ProvenanceAssemblyScope, Invoke-ProvenanceSelfTest

@@ -21,4 +21,24 @@
     InlineGitOwners = @(
         @{ Name = '产品入口'; Value = 'Projects\BuildFramework\Entry\Build-Product.ps1' }
     )
+
+    # U5-U10 严格口径（只建改动 owner；禁止任何扩面/全量出口）
+    Strict = @{
+        Origin  = 'Derived'
+        DueWhen = ''
+        Value   = @{
+            PlanRun        = 'Projects\BuildFramework\Plan\PlanRun.psm1'
+            PlanBaseline   = 'Projects\BuildFramework\Plan\PlanBaseline.psm1'
+            BuildEntry     = 'Projects\BuildFramework\Entry\Build.ps1'
+            ScanFiles      = @(
+                'Projects\BuildFramework\Mapping\BuildScope.psm1'
+                'Projects\BuildFramework\Entry\Build-Effective.ps1'
+                'Projects\BuildFramework\Entry\Build-Product.ps1'
+                'Environment\CentralTest\Internal\Invoke-Verify.ps1'
+                'Projects\BuildFramework\Plan\PlanRun.psm1'
+                'Projects\BuildFramework\Plan\PlanBaseline.psm1'
+                'Projects\BuildFramework\Plan\PlanInputLedger.psm1'
+            )
+        }
+    }
 }

@@ -230,7 +230,24 @@ function Get-AssemblyContentHash {
 #   等价性实证：226 组同名程序集上 MVID 判定与 SHA256 判定 0 分歧（复算 = Test-AssemblyFingerprintSelfTest）。
 #   ProgressEvery > 0 时报进度：只统计真正要读文件的副本（长度剪枝组不计），静默等待不可区分「卡死」。
 function Get-ClosureDuplicateAssemblyDrift {
-    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath, [int]$ProgressEvery = 0)
+    param(
+        [string]$RepoRoot,
+        [string]$Configuration = 'Debug',
+        [string]$ConfigPath,
+        [int]$ProgressEvery = 0,
+        # 产物指纹快照（artifact-fingerprint-v1）：条目 length+mtimeTicks 与磁盘一致时直接取其 MVID，
+        # 免去重复打开 PE（构建后冷缓存 + 实时防病毒扫描时这是主要成本）。缺失/过期 ⇒ 逐件回退实时读取。
+        [string]$FingerprintSnapshotPath = '',
+        # 出参（可选 hashtable，按引用写回）：{ Snapshot; Hits; Misses } —— 命中率可见化。
+        [hashtable]$SnapshotStats = $null
+    )
+
+    $snapshot = $null
+    if (-not [string]::IsNullOrWhiteSpace($FingerprintSnapshotPath)) {
+        $snapshot = Read-ClosureArtifactSnapshot -Path $FingerprintSnapshotPath
+    }
+    $snapshotHits = 0
+    $snapshotMisses = 0
 
     $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     $byName = @{}
@@ -286,8 +303,24 @@ function Get-ClosureDuplicateAssemblyDrift {
             continue
         }
 
-        # ②/③ MVID 优先；任一副本不可读 ⇒ 整组回退 SHA256（组内禁混用算法，否则同组两种算法必假漂移）
-        $prints = @(foreach ($h in $hits) { Get-AssemblyModuleId -Path $h.Path })
+        # ②/③ MVID 优先（快照命中则免读 PE）；任一副本不可读 ⇒ 整组回退 SHA256（组内禁混用算法）
+        $prints = @(foreach ($h in $hits) {
+                $cached = $null
+                if ($null -ne $snapshot) {
+                    $entry = $null
+                    if ($snapshot.Index.TryGetValue([string]$h.Path, [ref]$entry) -and
+                        (Test-ClosureSnapshotEntryFresh -Entry $entry -Length ([int64]$h.Length) -MtimeTicks ([string]$h.WrittenUtc.Ticks)) -and
+                        -not [string]::IsNullOrEmpty([string]$entry.mvid)) {
+                        $snapshotHits++
+                        $cached = [string]$entry.mvid
+                    }
+                }
+                if ($null -ne $cached) { $cached }
+                else {
+                    $snapshotMisses++
+                    Get-AssemblyModuleId -Path $h.Path
+                }
+            })
         $algo = 'mvid'
         if (@($prints | Where-Object { [string]::IsNullOrEmpty($_) }).Count -gt 0) {
             $algo = 'sha256'
@@ -317,7 +350,92 @@ function Get-ClosureDuplicateAssemblyDrift {
                 })
         }
     }
+    if ($null -ne $SnapshotStats) {
+        $SnapshotStats['Snapshot'] = ($null -ne $snapshot)
+        $SnapshotStats['Hits'] = $snapshotHits
+        $SnapshotStats['Misses'] = $snapshotMisses
+    }
     return @($result)
+}
+
+# ---- 产物指纹快照（artifact-fingerprint-v1）----
+# 为什么：A5 要判 594 份跨组副本的内容一致性；逐次打开 PE 读 metadata，在「构建刚写完 + 实时
+# 防病毒扫描」的冷缓存窗口里会把同一成本重复付给每次门禁/启动检查。快照 = 构建收尾算一次，后续只读账。
+# 新鲜度判据（封闭枚举）：条目必须 length 与 mtimeTicks 都与磁盘一致才被采用；任一不符 ⇒ 该件回退
+# 实时读取并计入 Stale（可见化），禁静默沿用旧指纹（权威: «axioms:AX.NoSilentOutlet»）。
+# 刻度用字符串存：FileTime ticks ≈ 6.4e17 超出 JSON number 的精确整数范围（2^53），存数字会丢位。
+function Get-ClosureArtifactSnapshotPath {
+    param([string]$RepoRoot)
+    return (Join-Path $RepoRoot 'BuildOutput\.build-gate\artifact-fingerprint.json')
+}
+
+function New-ClosureArtifactSnapshot {
+    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath, [string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-ClosureArtifactSnapshotPath -RepoRoot $RepoRoot }
+    $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $unreadable = 0
+    foreach ($s in $states) {
+        if (-not $s.RootExists) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $s.Root -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
+            $mvid = Get-AssemblyModuleId -Path $f.FullName
+            if ([string]::IsNullOrEmpty($mvid)) { $unreadable++ }
+            $entries.Add([ordered]@{
+                    group      = [string]$s.Id
+                    name       = [string]$f.BaseName
+                    path       = [string]$f.FullName
+                    length     = [int64]$f.Length
+                    mtimeTicks = [string]$f.LastWriteTimeUtc.Ticks
+                    mvid       = [string]$mvid
+                })
+        }
+    }
+
+    $doc = [ordered]@{
+        schema       = 'artifact-fingerprint-v1'
+        generatedAt  = (Get-Date).ToString('o')
+        configuration = $Configuration
+        entryCount   = $entries.Count
+        entries      = @($entries.ToArray())
+    }
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $json = ($doc | ConvertTo-Json -Depth 6) + "`n"
+    $tmp = "$Path.tmp-" + [guid]::NewGuid().ToString('N')
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+
+    return [pscustomobject]@{
+        Path       = $Path
+        Entries    = $entries.Count
+        Unreadable = $unreadable
+        Bytes      = $json.Length
+    }
+}
+
+# 读快照并建路径索引（大小写不敏感，与 Windows 路径语义一致）；不可解析 ⇒ $null（调用方回退实时读取）。
+function Read-ClosureArtifactSnapshot {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try { $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { return $null }
+    if ($null -eq $doc -or [string]$doc.schema -ne 'artifact-fingerprint-v1') { return $null }
+
+    $index = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($e in @($doc.entries)) {
+        if ($null -eq $e) { continue }
+        $index[[string]$e.path] = $e
+    }
+    return [pscustomobject]@{ Document = $doc; Index = $index; Count = $index.Count }
+}
+
+# 快照条目是否可采信（length + mtimeTicks 双判据；任一不符 ⇒ 回退）。
+function Test-ClosureSnapshotEntryFresh {
+    param($Entry, [int64]$Length, [string]$MtimeTicks)
+    if ($null -eq $Entry) { return $false }
+    if ([int64]$Entry.length -ne $Length) { return $false }
+    return ([string]$Entry.mtimeTicks -eq $MtimeTicks)
 }
 
 # 指纹自检（只读；供门禁 -SelfTest 与人工复算）：
@@ -386,5 +504,6 @@ function Test-AssemblyFingerprintSelfTest {
 
 Export-ModuleMember -Function Get-ClosureRepoRoot, Get-AssemblyClosureConfig, Get-ClosureGroups,
     Get-ClosureGroupState, Get-ClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
-    Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest
+    Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest,
+    New-ClosureArtifactSnapshot, Read-ClosureArtifactSnapshot, Get-ClosureArtifactSnapshotPath
 

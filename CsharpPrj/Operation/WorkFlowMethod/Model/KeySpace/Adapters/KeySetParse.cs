@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Modules.KeySpace.Abstractions;
@@ -42,9 +43,34 @@ public sealed class WorkflowKeyDiagnosticsSink : Modules.KeySpace.Abstractions.I
 {
     public static readonly WorkflowKeyDiagnosticsSink Instance = new();
 
+    /// <summary>同因聚合窗口（与 <c>RunIdentity_Missing</c> 同口径：窗口内首条落盘 + 抑制计数）。</summary>
+    private static readonly TimeSpan Window = TimeSpan.FromSeconds(30);
+
+    private sealed class Slot
+    {
+        public long LastTicksUtc;
+        public long Suppressed;
+    }
+
+    private static readonly ConcurrentDictionary<string, Slot> Slots = new(StringComparer.Ordinal);
+
+    private static int _sweepTicks;
+
     public void Report(KeyDiagnostic diagnostic)
     {
         if (diagnostic is null) return;
+
+        // 同因聚合：键 = (诊断码, 键名)，禁含可变载荷；Error 不节流（失败必须逐条可见）。
+        var suppressed = 0L;
+        if (diagnostic.Severity != KeyDiagnosticSeverity.Error
+            && !TryAcquire(ThrottleKey(diagnostic), out suppressed))
+        {
+            return;
+        }
+
+        var message = suppressed > 0
+            ? $"{diagnostic.Message}（窗口内抑制 {suppressed} 次）"
+            : diagnostic.Message;
 
         var payload = new
         {
@@ -52,21 +78,63 @@ public sealed class WorkflowKeyDiagnosticsSink : Modules.KeySpace.Abstractions.I
             severity = diagnostic.Severity.ToString(),
             resolution = diagnostic.Resolution.ToString(),
             key = diagnostic.Key?.Value,
-            message = diagnostic.Message,
+            message,
         };
 
         switch (diagnostic.Severity)
         {
             case KeyDiagnosticSeverity.Error:
-                WorkFlowMethod.Diagnostics.WorkFlowMethodLog.Error("keyspace.diagnostic", diagnostic.Message);
+                WorkFlowMethod.Diagnostics.WorkFlowMethodLog.Error("keyspace.diagnostic", message);
                 break;
             case KeyDiagnosticSeverity.Warning:
                 WorkFlowMethod.Diagnostics.WorkFlowMethodLog.Warn(
-                    "keyspace.diagnostic", diagnostic.Message, diagnostic.Key?.Value);
+                    "keyspace.diagnostic", message, diagnostic.Key?.Value);
                 break;
             default:
                 WorkFlowMethod.Diagnostics.WorkFlowMethodLog.Log("keyspace.diagnostic", payload);
                 break;
+        }
+    }
+
+    private static string ThrottleKey(KeyDiagnostic diagnostic)
+        => diagnostic.Code + "|" + (diagnostic.Key?.Value ?? string.Empty);
+
+    /// <summary>
+    /// 判定本次诊断是否应落盘：首个窗口 ⇒ true；窗口内 ⇒ false（计数 +1）；窗口外 ⇒ true 并带出被抑制条数。
+    /// </summary>
+    private static bool TryAcquire(string key, out long suppressed)
+    {
+        suppressed = 0;
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        var slot = Slots.GetOrAdd(key, static _ => new Slot());
+
+        lock (slot)
+        {
+            if (slot.LastTicksUtc == 0 || now - slot.LastTicksUtc >= Window.Ticks)
+            {
+                suppressed = slot.Suppressed;
+                slot.Suppressed = 0;
+                slot.LastTicksUtc = now;
+            }
+            else
+            {
+                slot.Suppressed++;
+                return false;
+            }
+        }
+
+        // 有界驻留：窗口过期条目周期清理，避免键空间随任务数增长而无界驻留。
+        if (Interlocked.Increment(ref _sweepTicks) % 256 == 0) Sweep(now);
+        return true;
+    }
+
+    private static void Sweep(long nowTicksUtc)
+    {
+        var idleTicks = Math.Max(Window.Ticks * 4, TimeSpan.FromMinutes(2).Ticks);
+        foreach (var pair in Slots)
+        {
+            if (nowTicksUtc - Volatile.Read(ref pair.Value.LastTicksUtc) > idleTicks)
+                Slots.TryRemove(pair.Key, out _);
         }
     }
 }

@@ -46,6 +46,21 @@ public static class WorkflowContextParams
     }
 
     /// <summary>
+    /// 取**可选**字符串入参（缺键 / null / 空白 ⇒ 空串）——缺省是声明面的合法路径，**不**走键空间诊断。
+    /// <para>
+    /// 口径：仅用于 <c>inports=</c> 中「可选 / 有默认值」的入参（如 <c>pre_member_keys</c> / <c>key_prefix</c>）；
+    /// 必填入参必须用 <see cref="Get"/>（缺失可见化），禁以本方法掩盖必填缺口。
+    /// </para>
+    /// </summary>
+    /// <param name="context">工作流上下文（可空）。</param>
+    /// <param name="name">入参键名（= 声明面 <c>inports=</c> 项）。</param>
+    public static string GetOptional(WfContext? context, string name)
+    {
+        var read = TryRead(context, name);
+        return read.State == KeyValueState.Known ? read.Value ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>
     /// 三态读取（键空间 I1）：缺键 / null ⇒ <see cref="KeyValueState.Unknown"/>，不再以空串冒充「存在且为空」。
     /// 旧 <see cref="Get"/> 保留用于兼容调用点（P1 影子，行为不变）。
     /// </summary>

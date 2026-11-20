@@ -19,6 +19,9 @@
     # A5 判据载体（不是存在性）：长度不同 ⇒ 零读取判红；长度相同 ⇒ MVID（PE metadata 的 Module GUID，
     #   确定性构建下由内容派生，只读 KB 级）；该组任一副本读不到 CLR metadata ⇒ 整组回退 SHA256。
     #   等价性复算 = Test-AssemblyFingerprintSelfTest（226 组上 MVID 判定与 SHA256 判定 0 分歧）。
+    # A5 产物指纹快照：BuildOutput\.build-gate\artifact-fingerprint.json（schema=artifact-fingerprint-v1）。
+    #   构建收尾写一次（此刻产物在 OS 缓存里）；门禁读它免去逐份打开 PE（实测冷读 626 份 ≈10s → 命中 ≈0.4s）。
+    #   条目须 length + mtimeTicks 与磁盘一致才被采信；过期项回退实时读取，命中率打印在门禁汇总行。
     # A5 棘轮：跨组漂移总数上限（只降不升；新增漂移 ⇒ 红）
     DriftCeiling = @{ Value = 9; Origin = 'Derived'; DueWhen = '' }
 

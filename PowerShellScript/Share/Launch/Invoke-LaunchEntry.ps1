@@ -103,10 +103,81 @@ function Format-LaunchDecisionLine {
 }
 
 function Publish-LaunchDecision {
-    param([string]$Line)
+    param([string]$Line, [string]$Decision = '', [string]$Reason = '')
     Write-LaunchTrace 'STEP' $Line
     Write-LaunchConsole ("  " + $Line) 'DarkGray'
     $env:FILEDRIVEN_LAUNCH_DECISION = $Line
+    $script:LaunchVerdict.decisionLine = $Line
+    if (-not [string]::IsNullOrWhiteSpace($Decision)) { $script:LaunchVerdict.decision = $Decision }
+    if (-not [string]::IsNullOrWhiteSpace($Reason)) { $script:LaunchVerdict.reasonCode = $Reason }
+}
+
+# ── 启动判定载体（I1：同一事实单出口）──────────────────────────────────────
+# 为什么需要：S4/S5 原本各自拼措辞（「构建完成：exit=4」与「构建异常」同屏，「已记 unproven」与账本无关），
+# 同一事实有多个出口 ⇒ 出现互相矛盾的结论。现在 S3/S4/S5 只写这张表，渲染只在 Write-LaunchVerdict 一处。
+$script:LaunchVerdict = [ordered]@{
+    decisionLine = ''
+    decision     = ''
+    reasonCode   = ''
+    build        = $null   # { result; code; faulted; causes[] }
+    closure      = $null   # { result; code; drift; unexpected }
+    acceptance   = 'unknown'
+    failOpen     = $false
+}
+
+function Get-LaunchAcceptanceState {
+    <#
+    .SYNOPSIS
+        读回验收账真实值（不接受调用方自述）。返回值 = green|unproven|red|absent|unreadable。
+    #>
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+    $acceptancePath = Join-Path $RepoRoot 'BuildOutput\.build-gate\acceptance.json'
+    if (-not (Test-Path -LiteralPath $acceptancePath)) { return 'absent' }
+    $doc = $null
+    try { $doc = Get-Content -LiteralPath $acceptancePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return 'unreadable' }
+    if ($null -eq $doc) { return 'unreadable' }
+    $state = [string]$doc.state
+    if ([string]::IsNullOrWhiteSpace($state)) { return 'unknown' }
+    return $state
+}
+
+function Write-LaunchVerdict {
+    <#
+    .SYNOPSIS
+        判定结果唯一渲染点：一行结构化事实（trace）+ 三行控制台（判定 / 原因 / 验收）。
+    .DESCRIPTION
+        纪律：本函数只读 $script:LaunchVerdict 与验收账，不做新的判定、不写账。
+    #>
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+    $v = $script:LaunchVerdict
+    if ($v.acceptance -eq 'unknown') { $v.acceptance = Get-LaunchAcceptanceState -RepoRoot $RepoRoot }
+
+    $buildText = if ($null -eq $v.build) { 'skipped' } else {
+        'result={0} code={1} faulted={2} causes={3}' -f $v.build.result, $v.build.code, [string]$v.build.faulted, @($v.build.causes).Count
+    }
+    $closureText = if ($null -eq $v.closure) { 'skipped' } else {
+        'result={0} code={1} a5-violations={2}' -f $v.closure.result, $v.closure.code, $v.closure.drift
+    }
+    $line = '[V] 启动判定：decision={0} build={1} closure={2} acceptance={3}' -f $v.decision, $buildText, $closureText, $v.acceptance
+    Write-LaunchTrace 'EVIDENCE' $line
+
+    $healthy = ($v.acceptance -eq 'green') -and ($null -ne $v.build) -and ([string]$v.build.result -eq 'ok') -and (-not [bool]$v.build.faulted)
+    Write-LaunchConsole ('  ' + $line) $(if ($healthy) { 'Green' } else { 'Yellow' })
+    if ([bool]$v.failOpen) {
+        Write-LaunchConsole '  [fail-open] 构建失败后按运行意图继续（以现有产物启动；修复后重跑可获得新产物）。' 'Yellow'
+    }
+
+    if ($null -ne $v.build -and @($v.build.causes).Count -gt 0) {
+        Write-LaunchConsole '  失败原因（唯一来源：构建结果结构体）：' 'Yellow'
+        foreach ($c in @($v.build.causes | Select-Object -First 12)) { Write-LaunchConsole ('   - ' + ([string]$c).Trim()) 'Yellow' }
+        if (@($v.build.causes).Count -gt 12) {
+            Write-LaunchConsole ('   …（其余 {0} 条见 trace）' -f (@($v.build.causes).Count - 12)) 'DarkYellow'
+        }
+    }
+    if (-not $healthy) {
+        Write-LaunchConsole ('  验收：acceptance={0} ⇒ 本次不得宣称已生效/已就绪。' -f $v.acceptance) 'Yellow'
+    }
 }
 
 # 验收降级修订（E4）：A5（S5）晚于计划验收（S4）执行；fail-open 继续启动时若不改账，
@@ -386,7 +457,7 @@ $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $reason -T
 # 交互入口不 tee 子进程输出（控制台句柄独占），trace 文件因此不与应用日志合并；
 # 决策行必须同时进控制台，否则「本次为什么构建/跳过」在交互日志里不可见。
 # 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见宿主日志初始化件）。
-Publish-LaunchDecision -Line $decisionLine
+Publish-LaunchDecision -Line $decisionLine -Decision $decision -Reason $reason
 if ($null -ne $gateJson) {
     Write-LaunchTrace 'EVIDENCE' ('[S3] gate=' + ($gateJson | ConvertTo-Json -Depth 6 -Compress))
     foreach ($p in @($gateJson.repos.PSObject.Properties)) {
@@ -526,6 +597,10 @@ if ($decision -eq 'Build') {
     # 无全量旁路（--full 已删除）
     # 构建输出边流式边留证：失败时从中提取具体原因（禁只回显退出码）。
     $buildOutput = [System.Collections.Generic.List[string]]::new()
+    # 包装器异常（本入口/构建入口抛出的异常）与「构建器返回非 0」是两件事：
+    # 前者必须单列并优先成为失败原因，否则会被计划层的正常 [REASON] 信息行挤掉（2026-11-20 S4 归因错误）。
+    $buildException = ''
+    $buildFaulted = $false
     try {
         # 6>&1：计划层的进度/失败行经 Write-Host（信息流）⇒ 必须并入才能提取原因；其余输出仍逐行流式。
         & $buildEntry @buildArgs 6>&1 | ForEach-Object {
@@ -538,38 +613,43 @@ if ($decision -eq 'Build') {
     catch {
         # 派发异常也属构建失败：契约码 4 + 全量落 trace（本件声明「任何失败都必须留下 trace」）。
         $buildRc = 4
+        $buildFaulted = $true
+        $buildException = ("构建异常：{0}（详见 trace）" -f $_.Exception.Message)
         Write-LaunchTrace 'ERROR' ("[S4] 构建：fail exception={0}：{1}" -f $_.Exception.GetType().FullName, $_.Exception.Message)
         foreach ($frame in @(([string]$_.ScriptStackTrace) -split "`r?`n")) {
             if (-not [string]::IsNullOrWhiteSpace($frame)) { Write-LaunchTrace 'ERROR' ('  at ' + $frame.Trim()) }
         }
-        Write-LaunchConsole ("  构建异常：{0}（详见 trace）" -f $_.Exception.Message) 'Red'
     }
     $sw.Stop()
     # 10 = 构建入口判定「已在飞构建覆盖本次作用域」⇒ 复用现有产物（未构建，不是失败）。
     $buildReused = ($buildRc -eq 10)
 
-    # 失败原因（判据载体 = 构建输出的结构化行）：[FAIL]/[REASON]/编译错误；无命中则取尾部非空行。
+    # 失败原因（判据载体 = 构建输出的结构化行）：[FAIL]/编译错误；无命中则取尾部非空行。
+    # [REASON] 是计划层的人类可读信息通道（PlanReport.Write-BuildPlanResult），正常构建也会打印
+    #（baseline/声明根/闭包）⇒ 不得作为失败证据，否则真实原因被信息行顶掉（2026-11-20 S4）。
     $buildReasonLines = @($buildOutput |
-        Where-Object { $_ -match '^\s*\[FAIL\]|^\s*\[REASON\]|: error [A-Z]+[0-9]+|error MSB[0-9]+|: fatal ' } |
+        Where-Object { $_ -match '^\s*\[FAIL\]|: error [A-Z]+[0-9]+|error MSB[0-9]+|: fatal ' } |
         Select-Object -Unique)
-    if ($buildRc -ne 0 -and -not $buildReused -and $buildReasonLines.Count -eq 0) {
-        $buildReasonLines = @($buildOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 8)
+    if ($buildRc -ne 0 -and -not $buildReused) {
+        # 包装器异常是本次失败的真实原因，必须排在结构化行之前（它是唯一带调用栈的出口）。
+        if (-not [string]::IsNullOrWhiteSpace($buildException)) {
+            $buildReasonLines = @($buildException) + @($buildReasonLines)
+        }
+        if ($buildReasonLines.Count -eq 0) {
+            $buildReasonLines = @($buildOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 8)
+        }
     }
     $buildReasonHead = if ($buildReasonLines.Count -gt 0) { ([string]$buildReasonLines[0]).Trim() } else { '未在输出中捕获（详见 trace）' }
 
     $buildResult = if ($buildReused) { 'reused' } elseif ($buildRc -eq 0) { 'ok' } else { 'fail' }
-    Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3}" -f $buildResult, $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText)
-    if ($buildReused) {
-        Write-LaunchConsole ("  [S4] 复用：已在飞构建覆盖本次作用域（未重复构建）took_ms={0}" -f [int]$sw.Elapsed.TotalMilliseconds) 'Green'
-    }
-    else {
-        Write-LaunchConsole ("  [S4] 构建完成：exit={0} took_ms={1}" -f $buildRc, [int]$sw.Elapsed.TotalMilliseconds) $(if ($buildRc -eq 0) { 'Green' } else { 'Red' })
-    }
-    if ($buildRc -ne 0 -and -not $buildReused) {
-        Write-LaunchTrace 'EVIDENCE' ('[S4] 失败原因：' + ($buildReasonLines -join ' | '))
-        Write-LaunchConsole '  失败原因（摘自构建输出）：' 'Yellow'
-        foreach ($l in @($buildReasonLines | Select-Object -First 12)) { Write-LaunchConsole ('   - ' + ([string]$l).Trim()) 'Yellow' }
-        if ($buildReasonLines.Count -gt 12) { Write-LaunchConsole ("   …（其余 {0} 条见 trace）" -f ($buildReasonLines.Count - 12)) 'DarkYellow' }
+    Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3} faulted={4}" -f $buildResult, $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText, $buildFaulted)
+    # 事实入载体（只写不渲染）：渲染单出口 = Write-LaunchVerdict（S5 之后一次）。
+    # 包装器崩溃 ≠ 构建器返回码：code=4 是本入口归一的契约码，faulted=true 标明「未完成构建」。
+    $script:LaunchVerdict.build = [ordered]@{
+        result  = $buildResult
+        code    = $buildRc
+        faulted = [bool]$buildFaulted
+        causes  = @($buildReasonLines)
     }
 
     # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。
@@ -580,9 +660,9 @@ if ($decision -eq 'Build') {
         $env:FILEDRIVEN_LAUNCH_DECISION = '[S3] 判定：ok decision=Skip reason=reuse-inflight took_ms=0'
     }
     elseif ($buildRc -ne 0 -and $failOpen) {
+        # 只落事实：措辞与原因由 Write-LaunchVerdict 单出口渲染（此处不再自拼一份）。
         Write-LaunchTrace 'WARN' ("[S4] 构建失败（exit {0}）：{1} ⇒ fail-open 以现有产物继续启动" -f $buildRc, $buildReasonHead)
-        Write-LaunchConsole ("  [WARN] 构建失败（exit {0}）：{1}" -f $buildRc, $buildReasonHead) 'Yellow'
-        Write-LaunchConsole '         ⇒ 继续以现有（可能陈旧）产物启动；修复后重跑可获得新产物。' 'Yellow'
+        $script:LaunchVerdict.failOpen = $true
         # 决策行追加「本次构建失败」事实：应用侧日志只收本进程日志，不追加就会显示成「Build 成功」。
         $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=fail-fail-open exit={1}' -f $decisionLine, $buildRc)
     }
@@ -683,6 +763,7 @@ foreach ($precondition in @($contract['Preconditions'])) {
             $sw.Stop()
             $closureState = if ($closureJudgeFailed) { 'unavailable' } elseif ($closureRc -eq 0) { 'ok' } else { 'fail' }
             Write-LaunchTrace 'STEP' ("[S5] 装配闭包：result={0} exit={1} took_ms={2}" -f $closureState, $closureRc, [int]$sw.Elapsed.TotalMilliseconds)
+            $script:LaunchVerdict.closure = [ordered]@{ result = $closureState; code = $closureRc; drift = 0 }
             if ($closureRc -ne 0) {
                 if ($failOpen) {
                     Write-LaunchTrace 'WARN' ("[S5] 装配闭包不完整（exit {0}）：fail-open 继续启动" -f $closureRc)
@@ -693,8 +774,12 @@ foreach ($precondition in @($contract['Preconditions'])) {
                     if ($closureDrift.Count -gt 0) {
                         $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
                             -Reason ('closure-a5-drift:{0}' -f $closureDrift.Count) -Evidence $closureDrift
-                        Write-LaunchTrace 'WARN' ("[S5] A5 跨组漂移 {0} 项 ⇒ acceptance 降级 unproven={1}（只降不升）" -f $closureDrift.Count, $downgraded)
-                        Write-LaunchConsole ("  [WARN] A5 跨组漂移 {0} 项（混合代）⇒ 本次验收记为 unproven（非绿；不得宣称已生效/已就绪）。" -f $closureDrift.Count) 'Yellow'
+                        $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
+                            -Reason ('closure-a5-drift:{0}' -f $closureDrift.Count) -Evidence $closureDrift
+                        # 只落事实：降级是否落账 + 漂移计数；验收状态由 Write-LaunchVerdict 读回账本后渲染。
+                        Write-LaunchTrace 'STEP' ("[S5] A5 跨组漂移 {0} 项 ⇒ acceptance 降级写入={1}（只降不升）" -f $closureDrift.Count, $downgraded)
+                        $script:LaunchVerdict.closure.drift = $closureDrift.Count
+                        $script:LaunchVerdict.acceptance = 'unknown'
                     }
                 }
                 else {
@@ -731,6 +816,10 @@ foreach ($precondition in @($contract['Preconditions'])) {
         }
     }
 }
+
+# 判定结果唯一出口（S3/S4/S5 已全部落表）：此后不再出现第二种措辞（禁自拼「构建完成/已记 unproven」）。
+Write-LaunchVerdict -RepoRoot $repoRoot
+
 
 if ($options.ContractPreflight -eq 'off') {
     Write-LaunchTrace 'STEP' '[S5] 二进制契约前置=off（未做符号闭包断言；启用: --contract-preflight=load）'

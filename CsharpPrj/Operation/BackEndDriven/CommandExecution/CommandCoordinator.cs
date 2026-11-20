@@ -45,6 +45,19 @@ public class CommandSystemCoordinator
     private Task? _watchLoop;
     private bool _watchRunning;
 
+    /// <summary>
+    /// 未声明 timeout 的异步命令默认执行上界（毫秒；0 = 不设上界，保持旧语义）。
+    /// 为什么默认 0：合法长等待（如等待外部服务就绪 300s）由脚本 timeout 声明，全局默认会误伤；
+    /// 需要硬顶时用 FILEDRIVEN_COMMAND_TIMEOUT_MS 显式开启（超界 → TimedOut → 现有失败熔断收口）。
+    /// </summary>
+    private static readonly long DefaultAsyncCommandBudgetMs = ResolveDefaultAsyncCommandBudgetMs();
+
+    private static long ResolveDefaultAsyncCommandBudgetMs()
+    {
+        var raw = Environment.GetEnvironmentVariable("FILEDRIVEN_COMMAND_TIMEOUT_MS");
+        return long.TryParse(raw, out var ms) && ms > 0 ? ms : 0;
+    }
+
     public CommandSystemCoordinator(EntityManager entityManager)
     {
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
@@ -483,6 +496,9 @@ public class CommandSystemCoordinator
                     // 策略下沉 Modules（ExecutionBudgetPolicy）：解析/竞速/三态分类/迟到结果隔离单源；
                     // 取消令牌经 IAsyncCommandSystem 三参重载真正传入命令体（修复原 `_ =>` 丢弃）。
                     var budgetMs = ExecutionBudgetPolicy.TryReadBudgetMs(meta.Parameters);
+                    // 未声明 timeout ⇒ 用默认上界（0 = 不设上界，保持旧语义）。
+                    // 为什么需要：无上界的 await 一旦永不返回，只能靠关窗兜底，声明/执行差集无从结算。
+                    if (budgetMs is null && DefaultAsyncCommandBudgetMs > 0) budgetMs = DefaultAsyncCommandBudgetMs;
                     if (budgetMs is { } declaredMs)
                     {
                         var outer = (ctx?.Termination ?? TerminationScope.Current)?.Token ?? CancellationToken.None;

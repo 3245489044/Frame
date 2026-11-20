@@ -22,8 +22,12 @@
     # A5 产物指纹快照：BuildOutput\.build-gate\artifact-fingerprint.json（schema=artifact-fingerprint-v1）。
     #   构建收尾写一次（此刻产物在 OS 缓存里）；门禁读它免去逐份打开 PE（实测冷读 626 份 ≈10s → 命中 ≈0.4s）。
     #   条目须 length + mtimeTicks 与磁盘一致才被采信；过期项回退实时读取，命中率打印在门禁汇总行。
-    # A5 棘轮：跨组漂移总数上限（只降不升；新增漂移 ⇒ 红）
+    # A5 棘轮（许可账）：既定漂移条目数上限（只降不升；销账 = 删 AcceptedDrift 条目 + 同步降本值）
     DriftCeiling = @{ Value = 9; Origin = 'Derived'; DueWhen = '' }
+
+    # A5 棘轮（未在册）：未获许可的跨组漂移数上限（0 = 不允许未在册漂移，新增即红）
+    # 口径分离的原因：许可账条目本身就是「漂移」，用漂移总数比阈值会把在册项重复计入 ⇒ 恒红。
+    UnregisteredDriftCeiling = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
 
     # A5 许可账：既定差异（每条须写 Reason 与 DueWhen；销账 = 删条目 + 降 DriftCeiling）
     AcceptedDrift = @(

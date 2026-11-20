@@ -14,6 +14,7 @@ using FrameworkAbstractions.Skinning;
 using MathematicalAlgorithms.Surface;
 using Modules.Common.Drawing;
 using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
@@ -625,9 +626,20 @@ public static class SkinPixelProbe
         var view = new ResolvedSurface(
             "probe", "probe", "winforms", "probe",
             new[] { container }, Array.Empty<SurfaceIssue>());
+
+        // 槽材质单源 = Plan.FaceResolutions（PlanBundle.FindMaterial 明确「表未建 ⇒ null，不退回 Views 枚举」）。
+        // 探针只构造合成计划、没有完整声明，因此必须在此按同一唯一构建点补出本槽结论；
+        // 缺这一步时 Resolve 收到 null 材质并抛 surface-slot-material-missing，探针恒零样本。
+        var faceResolutions = SurfaceFaceResolutionTable.Build(
+            new[] { new SurfaceSlotSource("probe", slot, material) },
+            SurfaceMaterialTable.Empty,
+            "winforms",
+            "draw");
+
         var plan = SurfacePlanBundle.Empty with
         {
             Views = new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal) { ["probe"] = view },
+            FaceResolutions = faceResolutions,
         };
 
         // 与 BuildRenderInputs 同源：同一份 light；B4 会话不产窗口 backdrop（null）。

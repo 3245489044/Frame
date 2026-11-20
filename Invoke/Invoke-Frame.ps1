@@ -56,6 +56,8 @@ param(
     [string]$Matrix = 'default',
     [string[]]$Test = @(),
     [string[]]$Project = @(),
+    # 测试类名匹配（正则，多值 = OR）：invoke-regression 定向到「声明该类的工程」。
+    [string[]]$Class = @(),
     [string[]]$Case = @(),
     [int]$Parallel = 4,
     [switch]$NoKnownRedOk,

@@ -87,6 +87,25 @@ public sealed class MeshBuffer
         AddTriangle(a, c, d, normal, color);
     }
 
+    /// <summary>轴对齐单位立方体 [-0.5, 0.5]³：体素格实例化的基础网格（缩放 = 格宽）。</summary>
+    public void AddUnitCube(in MeshColor color)
+    {
+        const float h = 0.5f;
+
+        AddQuad(new Vec3(-h, -h, -h), new Vec3(-h, h, -h), new Vec3(h, h, -h), new Vec3(h, -h, -h),
+            new Vec3(0f, 0f, -1f), color);
+        AddQuad(new Vec3(-h, -h, h), new Vec3(h, -h, h), new Vec3(h, h, h), new Vec3(-h, h, h),
+            new Vec3(0f, 0f, 1f), color);
+        AddQuad(new Vec3(-h, -h, -h), new Vec3(h, -h, -h), new Vec3(h, -h, h), new Vec3(-h, -h, h),
+            new Vec3(0f, -1f, 0f), color);
+        AddQuad(new Vec3(-h, h, -h), new Vec3(-h, h, h), new Vec3(h, h, h), new Vec3(h, h, -h),
+            new Vec3(0f, 1f, 0f), color);
+        AddQuad(new Vec3(-h, -h, -h), new Vec3(-h, -h, h), new Vec3(-h, h, h), new Vec3(-h, h, -h),
+            new Vec3(-1f, 0f, 0f), color);
+        AddQuad(new Vec3(h, -h, -h), new Vec3(h, h, -h), new Vec3(h, h, h), new Vec3(h, -h, h),
+            new Vec3(1f, 0f, 0f), color);
+    }
+
     public void AddDisc(in Vec3 center, in Vec3 normal, float radius, in MeshColor color, int sides)
     {
         Vec3 unitNormal = normal.Normalized();

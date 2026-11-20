@@ -6,13 +6,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using MathematicalAlgorithms.Color;
-using Share.SurfaceVolume.Eval;
 using Share.SurfaceVolume.Model;
 
-namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
+namespace Share.SurfaceVolume.Eval;
 
 /// <summary>
-/// 求值背景采样口（<see cref="ISurfaceEvalBackdrop"/>）的载体实现：**只含页场**的底图。
+/// 求值背景采样口（<see cref="ISurfaceEvalBackdrop"/>）的通用实现：**只含页场**的底图。
 /// <para>口径固定 <see cref="SurfaceEvalBackdropSource.PageFieldOnly"/>：采样已烘整窗图会把重叠卡算两次。</para>
 /// <para>页场缺失（引擎未产出页场）时退到**页底纯色**：该颜色就是页场缺省时屏幕上真实的背景，
 /// 因此它是确定的降级结果而不是猜值；降级本身由调用方记事实（<c>backdrop-uniform</c>），此处不静默。</para>
@@ -21,8 +20,9 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// 且同位置同核宽恒同值（幂等），不随调用顺序变化。</para>
 /// <para>色彩空间：页场位图是 sRGB8，内核要线性光。解码用 <see cref="ColorScience.SrgbToLinearTable"/>
 /// （公式单源在 <see cref="ColorScience"/>），本层只做跨边界取表。</para>
+/// <para>载体无关：只吃 <see cref="Bitmap"/> 与已解析色；窗口/DPI 由调用方转成 <c>scale</c> 注入。</para>
 /// </summary>
-internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
+public sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
 {
     private const int MaxLevels = 5;
 
@@ -39,7 +39,7 @@ internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
     /// <param name="pageField">页场底图（可空；空 ⇒ 用 <paramref name="pageBase"/> 纯色）。</param>
     /// <param name="pageBase">页底色（页场缺失时的确定降级色）。</param>
     /// <param name="scale">像素/DIP。</param>
-    internal PageFieldEvalBackdrop(Bitmap? pageField, Color pageBase, float scale)
+    public PageFieldEvalBackdrop(Bitmap? pageField, Color pageBase, float scale)
     {
         _pageField = pageField;
         _scale = scale;
@@ -50,7 +50,7 @@ internal sealed class PageFieldEvalBackdrop : ISurfaceEvalBackdrop, IDisposable
     }
 
     /// <summary>是否有真实页场（false ⇒ 纯色降级）。</summary>
-    internal bool HasPageField => _pageField is not null && _pageField.Width > 0 && _pageField.Height > 0;
+    public bool HasPageField => _pageField is not null && _pageField.Width > 0 && _pageField.Height > 0;
 
     /// <inheritdoc />
     public SurfaceEvalBackdropSource Source => SurfaceEvalBackdropSource.PageFieldOnly;

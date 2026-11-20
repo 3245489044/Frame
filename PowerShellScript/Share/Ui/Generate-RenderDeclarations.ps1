@@ -17,7 +17,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('gatherviews', 'fields', 'surfacemap', 'uiprogram', 'surface', 'all')][string]$Target = 'all',
+    [ValidateSet('gatherviews', 'fields', 'surfacemap', 'uiprogram', 'surface', 'types', 'all')][string]$Target = 'all',
     [string]$OutFile = ''
 )
 
@@ -34,6 +34,7 @@ $definitions = @(
     @{ Target = 'surfacemap';  Kind = 'surfacemap';  Root = $configRoot; Out = (Join-Path $configRoot 'ui\surface-map.generated.json') }
     @{ Target = 'uiprogram';   Kind = 'uiprogram';   Root = $configRoot; Out = (Join-Path $configRoot 'ui\ui.generated.json') }
     @{ Target = 'surface';     Kind = 'surface';     Root = $sharedConfigRoot; Out = (Join-Path $sharedConfigRoot 'ui\surface.generated.json'); Tokens = (Join-Path $configRoot 'ui\ui.generated.json') }
+    @{ Target = 'types';       Kind = 'types';       Root = $configRoot; Out = (Join-Path $configRoot 'generated\agent-types.generated.json') }
 )
 
 if ($OutFile -and $Target -eq 'all') {

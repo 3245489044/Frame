@@ -203,6 +203,18 @@
             DueWhen            = ''
         }
         @{
+            Name               = 'AgentTypeCatalog'
+            Artifact           = 'Projects\Plug\Agent\Config\generated\agent-types.generated.json'
+            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'
+            GeneratorArgs      = @{ Target = 'types'; OutFile = '{TEMP}' }
+            Kind               = 'Json'
+            IgnoreJsonFields   = @()
+            SentinelPattern    = 'agent-types-v1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1 -Apply -Target types'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
+        @{
             Name               = 'FieldVocabulary'
             Artifact           = 'Projects\Plug\Agent\Config\nodes\fields.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'

@@ -30,6 +30,9 @@
 
   <ItemGroup>
     <ProjectReference Include="$(MSBuildThisFileDirectory)HttpMethod.Transport.csproj" />
+    <!-- OpenAiCompatibleHost 直接消费 Share.Frameworks.Operations.OperationBudget（预算看门狗）：显式引用，
+         禁依赖传递（Transport 为纯 System.Net.Http 面，不承载 Operations）。 -->
+    <ProjectReference Include="$(Proj_Share_Operations)" />
   </ItemGroup>
 
 </Project>

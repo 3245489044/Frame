@@ -1,4 +1,4 @@
-namespace Usharp.Compute;
+namespace Plate.ComputeCore;
 
 public enum ComputeTypeKind
 {

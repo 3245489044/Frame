@@ -30,7 +30,7 @@ param(
     [Parameter(Mandatory = $true)][string]$ConfigRoot,
     [string]$OutDir = '',
     [string]$OutFile = '',
-    [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute')][string]$Kind = 'manifest'
+    [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute', 'types')][string]$Kind = 'manifest'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,6 +56,7 @@ $fileName = switch ($Kind) {
     'commands'  { 'ui-commands.generated.json' }
     'ui'        { 'ui-declaration.generated.json' }
     'compute'   { 'compute.manifest.json' }
+    'types'     { 'agent-types.generated.json' }
 }
 
 # UI 声明走专用闭包（只产 ui-declaration；不并入主 bundle）。
@@ -69,6 +70,13 @@ if ($OutFile -and $Kind -eq 'ui') {
 if ($OutFile -and $Kind -eq 'compute') {
     $computeOut = if ([System.IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $root $OutFile }
     & dotnet $toolDll compute $configAbs $computeOut
+    exit $LASTEXITCODE
+}
+
+# 类型目录走专用闭包（types/ 目录；三件套不合格 ⇒ 不产出）。
+if ($OutFile -and $Kind -eq 'types') {
+    $typesOut = if ([System.IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $root $OutFile }
+    & dotnet $toolDll types $configAbs $typesOut
     exit $LASTEXITCODE
 }
 

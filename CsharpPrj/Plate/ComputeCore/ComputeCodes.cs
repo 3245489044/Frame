@@ -1,4 +1,4 @@
-namespace Usharp.Compute;
+namespace Plate.ComputeCore;
 
 /// <summary>
 /// 计算层诊断码。US8001–US8020 为静态诊断（只由计算包产出，不登记进 UsharpDiagnosticCatalog，

@@ -134,6 +134,9 @@ public static class UsharpDiagnosticCatalog
 
     /// <summary>本编译无 <c>[Space] contains=</c> 声明：无层次面可产出（预期态，不判红）。</summary>
     public const string HierarchySchemaAbsent = "US5010";
+    /// <summary>类型目录不可产出：缺三件套（carrier/writer/validator/values/owner）或类型重复。</summary>
+    public const string AgentTypeNotProducible = "US5011";
+
 
     // ── US6xxx 观测声明面 ───────────────────────────────────────────────
     public const string ObsEntityScopeUndefined = "US6001";
@@ -234,6 +237,39 @@ public static class UsharpDiagnosticCatalog
     public const string PortKindUnknown = "US7803";
     public const string GraphBackendUnavailable = "US9001";
     public const string ObsBackendUnavailable = "US9002";
+
+    // ── US80xx 计算层（[Compute]）静态诊断（US8xxx 计算段，独立于 US81xx 关系段）──
+    public const string ComputeHeaderInvalid = "US8001";
+    public const string ComputeBoundaryViolation = "US8002";
+    public const string ComputeSyntaxInvalid = "US8003";
+    public const string ComputeNameUndeclared = "US8004";
+    public const string ComputeTypeMismatch = "US8005";
+    public const string ComputeBindingDuplicate = "US8006";
+    public const string ComputeWriteImmutable = "US8007";
+    public const string ComputeReadBeforeDefine = "US8008";
+    public const string ComputeCalleeInvalid = "US8009";
+    public const string ComputeBudgetMissing = "US8010";
+    public const string ComputeBudgetInvalid = "US8011";
+    public const string ComputePurityInvalid = "US8012";
+    public const string ComputeEffectUndeclared = "US8013";
+    public const string ComputeShareExceeded = "US8014";
+    public const string ComputeLoopInvalid = "US8015";
+    public const string ComputeRecursionBudgetMissing = "US8016";
+    public const string ComputeRecursionNotEnabled = "US8017";
+    public const string ComputeProgramNotProducible = "US8020";
+
+    // ── US84xx 计算层运行/版本诊断（不是编译诊断）──
+    public const string ComputeBudgetExceeded = "US8401";
+    public const string ComputeStackResourceExceeded = "US8402";
+    public const string ComputeHeapResourceExceeded = "US8403";
+    public const string ComputeEffectDenied = "US8404";
+    public const string ComputeCancelled = "US8405";
+    public const string ComputeWatchdogTimeout = "US8406";
+    public const string ComputeStateDiscarded = "US8407";
+    public const string ComputePortFailure = "US8408";
+    public const string ComputeArithmeticError = "US8409";
+    public const string ComputeVersionRejected = "US8410";
+
 
     // ── US81xx 关系声明面（[Relation] / [Invariant] / [Derive]）──────────
     public const string RelationDuplicate = "US8101";
@@ -391,6 +427,9 @@ public static class UsharpDiagnosticCatalog
         E(GatherSpecNotProducible, "GatherEmit", UsharpSeverity.Error, "节点聚拢声明不可产出", "domainId"),
         E(HierarchySchemaAbsent, "HierarchyEmit", UsharpSeverity.Info,
             "本编译无 [Space] contains= 声明（无层次面可产出）", "file"),
+        E(AgentTypeNotProducible, "TypeCatalogEmit", UsharpSeverity.Error,
+            "类型目录不可产出（缺三件套或类型重复）", "typeId"),
+
 
         E(ObsEntityScopeUndefined, "Obs", UsharpSeverity.Error, "entity 的 scope 未声明", "obsId"),
         E(ObsEmitUndeclared, "Obs", UsharpSeverity.Error, "emit= 事件未声明", "flowId, key"),
@@ -499,6 +538,36 @@ public static class UsharpDiagnosticCatalog
         E(DeriveFieldInvalid, "Derive", UsharpSeverity.Error, "[Derive] op/normalize/order/empty 非法", "derive, field"),
         E(DeriveEdgeDeprecated, "Derive", UsharpSeverity.Error, "[Derive] via 含废弃边", "derive, edge"),
         E(DeriveDuplicateShape, "Derive", UsharpSeverity.Error, "[Derive] (from,to,via) 重复声明", "derive"),
+        // 计算层（[Compute]）：静态 + 运行/版本。
+        E(ComputeHeaderInvalid, "Compute", UsharpSeverity.Error, "计算单元声明头非法", "calcId"),
+        E(ComputeBoundaryViolation, "Compute", UsharpSeverity.Error, "计算边界违规（声明头承载计算/声明体出现计算）", "calcId"),
+        E(ComputeSyntaxInvalid, "Compute", UsharpSeverity.Error, "计算语法非法", "calcId"),
+        E(ComputeNameUndeclared, "Compute", UsharpSeverity.Error, "计算标识未声明", "name"),
+        E(ComputeTypeMismatch, "Compute", UsharpSeverity.Error, "计算类型不匹配", "calcId"),
+        E(ComputeBindingDuplicate, "Compute", UsharpSeverity.Error, "计算绑定重复", "name"),
+        E(ComputeWriteImmutable, "Compute", UsharpSeverity.Error, "写入不可变值", "name"),
+        E(ComputeReadBeforeDefine, "Compute", UsharpSeverity.Error, "读在定义之前", "name"),
+        E(ComputeCalleeInvalid, "Compute", UsharpSeverity.Error, "被调计算单元非法", "calcId"),
+        E(ComputeBudgetMissing, "Compute", UsharpSeverity.Error, "计算预算缺失（已停用码位）", "calcId"),
+        E(ComputeBudgetInvalid, "Compute", UsharpSeverity.Error, "计算预算/深度非法", "calcId"),
+        E(ComputePurityInvalid, "Compute", UsharpSeverity.Error, "计算纯度声明非法", "calcId"),
+        E(ComputeEffectUndeclared, "Compute", UsharpSeverity.Error, "效果未声明", "calcId"),
+        E(ComputeShareExceeded, "Compute", UsharpSeverity.Error, "共享额度超限", "calcId"),
+        E(ComputeLoopInvalid, "Compute", UsharpSeverity.Error, "循环声明非法", "calcId"),
+        E(ComputeRecursionBudgetMissing, "Compute", UsharpSeverity.Error, "递归预算缺失（已停用码位）", "calcId"),
+        E(ComputeRecursionNotEnabled, "Compute", UsharpSeverity.Error, "递归未启用（已停用码位）", "calcId"),
+        E(ComputeProgramNotProducible, "Compute", UsharpSeverity.Error, "计算程序不可产出", "calcId"),
+        E(ComputeBudgetExceeded, "Compute", UsharpSeverity.Error, "计算预算耗尽（运行）", "calcId"),
+        E(ComputeStackResourceExceeded, "Compute", UsharpSeverity.Error, "计算栈资源耗尽（运行）", "calcId"),
+        E(ComputeHeapResourceExceeded, "Compute", UsharpSeverity.Error, "计算堆资源耗尽（运行）", "calcId"),
+        E(ComputeEffectDenied, "Compute", UsharpSeverity.Error, "计算效果被拒（运行）", "calcId"),
+        E(ComputeCancelled, "Compute", UsharpSeverity.Error, "计算被取消（运行）", "calcId"),
+        E(ComputeWatchdogTimeout, "Compute", UsharpSeverity.Error, "计算看门狗超时（运行）", "calcId"),
+        E(ComputeStateDiscarded, "Compute", UsharpSeverity.Error, "计算状态被丢弃（运行）", "calcId"),
+        E(ComputePortFailure, "Compute", UsharpSeverity.Error, "计算端口失败（运行）", "calcId"),
+        E(ComputeArithmeticError, "Compute", UsharpSeverity.Error, "计算算术错误（运行）", "calcId"),
+        E(ComputeVersionRejected, "Compute", UsharpSeverity.Error, "计算快照版本被拒（运行）", "calcId"),
+
         E(RelationPlanNotProducible, "RelationEmit", UsharpSeverity.Error, "关系计划不可产出", "reason"),
         E(MountDuplicate, "Mount", UsharpSeverity.Error, "[Mount] MountId 重复声明", "mount"),
         E(MountRelationUndeclared, "Mount", UsharpSeverity.Error, "[Mount] relation= 未在 [Relation] 声明", "mount, relation"),

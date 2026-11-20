@@ -157,6 +157,20 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"compute-manifest: units={emitted.Units} errors={emitted.Errors}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "compute-manifest" })
+    .Register(new CommandSpec("types", "<configRoot> <outFile>", 2, (rest, output) =>
+    {
+        var emitted = DeclaredBundleBuilder.BuildTypeCatalog(rest[0]);
+        if (emitted.Json is null)
+        {
+            Console.Error.WriteLine($"agent-types 不可产出：errors={emitted.Errors}");
+            WriteErrorDiagnostics(emitted.Diagnostics);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        File.WriteAllText(rest[1], emitted.Json);
+        output.WriteLine($"agent-types: errors={emitted.Errors}");
+        return ConsoleCommandHost.ExitOk;
+    }) { ErrorLabel = "agent-types" })
     // 无子命令：<configRoot> <outDir> 位置参数模式（既有调用面，参数名口径不变）。
     .WithFallback(new CommandSpec("declared-bundle", "<configRoot> <outDir>", 2, (rest, output) =>
     {

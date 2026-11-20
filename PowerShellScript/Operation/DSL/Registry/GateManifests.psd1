@@ -2988,6 +2988,26 @@
         Note   = '聚拢点装配守卫 GP1–GP7：PointId 唯一/视图已声明/IGatherModule 全覆盖/单表外禁直接 new/Owner/门控已登记/负对照'
     }
 
+    TypeCatalog = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '类型目录守卫 TC1–TC5：声明↔生成物三方差集=0 / 三件套（carrier/validator/values）齐备 / 哨兵 agent-types-v1 / 负对照（缺 validator 样本必红）'
+    }
+
+    ComputeCoreSingle = @{
+        Domain = 'Declarations'
+        Family = 'Declaration'
+        Form   = 'Boundary'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '计算内核单源守卫 CC1–CC5：ComputeVm/ComputeProgram 定义点=1 / 内核零 Usharp·DslMethod 依赖 / 扫面非空 / 负对照（第二份 VM、语言依赖样本必红）'
+    }
+
     GatherClosure = @{
         Domain = 'Agent'
         Family = 'Runtime'

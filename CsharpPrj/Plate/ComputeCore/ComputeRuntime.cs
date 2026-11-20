@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Usharp.Compute;
+namespace Plate.ComputeCore;
 
 public enum ComputeValueKind
 {

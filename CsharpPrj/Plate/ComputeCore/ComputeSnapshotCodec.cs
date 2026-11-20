@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace Usharp.Compute;
+namespace Plate.ComputeCore;
 
 /// <summary>
 /// 快照编解码。策略固定为「拒绝并标记」：snapshotVersion / vmVersion / bytecodeVersion / programHash

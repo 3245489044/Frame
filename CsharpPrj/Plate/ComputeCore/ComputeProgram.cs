@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace Usharp.Compute;
+namespace Plate.ComputeCore;
 
 public sealed class ComputeInstruction
 {

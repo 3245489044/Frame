@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Plate.ComputeCore</RootNamespace>
+    <AssemblyName>Plate.ComputeCore</AssemblyName>
+    <Description>计算内核（BCL-only）：值类型 / 类型 / IR / VM / 程序编解码 / 快照编解码 / 诊断码。单一实现；Usharp 编译器与宿主共用，禁第二份 VM。</Description>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="本工程零第三方、零 Usharp、零 DslMethod 依赖；任何宿主可托管" />
+    <ModuleRule_Rule Include="VM/IR 定义点唯一：禁在其它程序集复制 ComputeVm / ComputeProgram" />
+  </ItemGroup>
+
+</Project>

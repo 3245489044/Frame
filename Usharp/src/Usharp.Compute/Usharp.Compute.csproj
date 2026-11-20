@@ -9,5 +9,10 @@
   <ItemGroup>
     <ProjectReference Include="..\Usharp.Syntax\Usharp.Syntax.csproj" />
     <ProjectReference Include="..\Usharp.Semantics\Usharp.Semantics.csproj" />
+    <!-- 计算内核（VM/IR/编解码）单一实现：Usharp 对 CsharpPrj 只吃权威烘焙二进制（Frame\Usharp\Directory.Build.props）。 -->
+    <Reference Include="Plate.ComputeCore">
+      <HintPath>$(CsharpBuildOutputDir)Plate.ComputeCore.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
 </Project>

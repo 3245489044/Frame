@@ -11,7 +11,12 @@ public sealed class NotWiredProvider : IOperationProvider
     public const string Reason = "provider-not-wired";
 
     public NotWiredProvider(OperationKind kind)
-        => Kind = kind ?? throw new ArgumentNullException(nameof(kind));
+    {
+        // OperationKind 是 record struct（非引用类型）：禁 ?? / ThrowIfNull；以 Id 非空作 fail-closed 判据。
+        if (string.IsNullOrWhiteSpace(kind.Id))
+            throw new ArgumentException("OperationKind.Id 不能为空", nameof(kind));
+        Kind = kind;
+    }
 
     public OperationKind Kind { get; }
 

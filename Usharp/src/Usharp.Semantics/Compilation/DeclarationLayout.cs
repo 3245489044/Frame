@@ -319,6 +319,7 @@ public sealed class DeclarationLayout
             new("relations", new[] { "relations" }, true, new[] { "_deprecated" }, DeclarationNaming.RoleBasename),
             new("ui", new[] { "ui" }, false, new[] { "_deprecated" }, DeclarationNaming.FullPath),
             new("gather", new[] { "gather" }, false, new[] { "_deprecated" }, DeclarationNaming.FullPath),
+            new("types", new[] { "types" }, false, new[] { "_deprecated" }, DeclarationNaming.FullPath),
             new("llm", new[] { "llm" }, true, new[] { "prompts", "_deprecated" }, DeclarationNaming.RoleBasename),
             new("agents", new[] { "agents" }, true, new[] { "_deprecated" }, DeclarationNaming.FullPath),
             new("model", new[] { "model" }, true, new[] { "_deprecated" }, DeclarationNaming.RoleBasename),
@@ -337,6 +338,7 @@ public sealed class DeclarationLayout
             new("toolface", new[] { "keyspaces", "toolface" }, Array.Empty<string>()),
             new("ui", new[] { "ui" }, Array.Empty<string>()),
             new("gather", new[] { "gather" }, Array.Empty<string>()),
+            new("types", new[] { "types" }, Array.Empty<string>()),
         };
 
         return new DeclarationLayout(scopes, bundles);

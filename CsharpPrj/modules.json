@@ -169,6 +169,7 @@
     "StructuralWalk": "Plate\\StructuralWalk\\StructuralWalk.csproj",
     "HtmlViewer": "Plate\\HtmlViewer\\HtmlViewer.csproj",
     "Plate.Surface": "Plate\\Surface\\Plate.Surface.csproj",
+    "Plate.ComputeCore": "Plate\\ComputeCore\\Plate.ComputeCore.csproj",
     "HttpMethod.Host": "Plate\\HttpMethod\\HttpMethod.Host.csproj",
     "HttpMethod.Transport": "Plate\\HttpMethod\\HttpMethod.Transport.csproj",
     "JsonMethod": "Plate\\JsonMethod\\JsonMethod.csproj",

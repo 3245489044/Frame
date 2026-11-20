@@ -1,6 +1,7 @@
 using Plate.DslMethod;
 using Plate.DslMethod.Schema;
 using Share.HostAssembly.Commands;
+using Plate.ComputeCore;
 using Usharp.Compute;
 using Usharp.Matrix;
 using Usharp.Semantics;

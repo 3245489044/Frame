@@ -9,6 +9,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Plate.DslMethod.Schema;
+using Plate.ComputeCore;
 using Usharp.Adapters.UniversalReference;
 using Usharp.Compute;
 using Usharp.Emit;
@@ -292,6 +293,23 @@ public static class DeclaredBundleBuilder
         var diagnostics = compilation.Errors.Concat(emitted.Diagnostics).ToArray();
         var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
         // 闸A（声明面编译）有错 ⇒ 不得产出：否则门禁只打印 errors=N 却落盘半成品。
+        return (errors > 0 ? null : emitted.Json, errors, diagnostics);
+    }
+
+    /// <summary>
+    /// 由 <c>Config\types</c> 专用闭包构建类型目录（agent-types-v1）。
+    /// <para>三件套（carrier / validator / values）缺一即不产出；产物入 git，漂移由生成物门禁对账。</para>
+    /// </summary>
+    /// <param name="configRoot">配置根（含 <c>types</c> 子目录）。</param>
+    public static (string? Json, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
+        BuildTypeCatalog(string configRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
+        var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("types", configRoot));
+        var compilation = UsharpCompilationHost.Shared.Resolve(closure);
+        var emitted = UsharpTypeCatalogEmitter.Emit(compilation);
+        var diagnostics = compilation.Errors.Concat(emitted.Diagnostics).ToArray();
+        var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
         return (errors > 0 ? null : emitted.Json, errors, diagnostics);
     }
 

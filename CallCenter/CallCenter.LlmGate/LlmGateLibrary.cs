@@ -14,6 +14,11 @@ namespace CallCenter.LlmGate;
 /// LlmGate 窗口函数库（JSON UI 唯一绑定面）。
 /// 经端口取服务：同进程静态槽优先，否则回退 <c>http://127.0.0.1:8790</c> 的 /api/gate/*；
 /// 未装配/连接失败一律回写友好文本，不向 UI 线程抛异常。
+/// <para>
+/// 全部注册为 <c>Func&lt;Task&lt;...&gt;&gt;</c> 异步委托：跨进程 HTTP 端口在网络往返期间会让出线程，
+/// 不再让 ECS 分发线程（UI 线程）同步等待 2s（P0：LlmGate 同步 HTTP 冻结 UI）。
+/// 同进程 GateCore 的异步面默认实现是 <c>Task.FromResult</c>，语义与耗时不变。
+/// </para>
 /// </summary>
 [FunctionLibrary]
 public static class LlmGateLibrary
@@ -22,119 +27,79 @@ public static class LlmGateLibrary
     {
         ArgumentNullException.ThrowIfNull(registry);
 
-        registry.Register("LlmGate_Status", (Func<string>)(() => WithControl(c => c.Status())),
+        registry.Register("LlmGate_Status", (Func<Task<string>>)(() => WithControlAsync(c => c.StatusAsync())),
             "LlmGate 状态（mode/listen/upstream/halted/uptime/配置路径）");
 
-        registry.Register("LlmGate_Stats", (Func<string>)(() => FormatStats()),
+        registry.Register("LlmGate_Stats", (Func<Task<string>>)(FormatStatsAsync),
             "LlmGate 当日统计（调用/成本/未知/拒绝/待审批/丢弃）");
 
-        registry.Register("LlmGate_Calls", (Func<string?, ListData>)(filter => Calls(filter)),
+        registry.Register("LlmGate_Calls", (Func<string?, Task<ListData>>)(CallsAsync),
             "LlmGate 调用流水（单列文本；filter 匹配 id/会话/任务/模型/指纹）");
 
-        registry.Register("LlmGate_Pending", (Func<ListData>)(() => Pending()),
+        registry.Register("LlmGate_Pending", (Func<Task<ListData>>)(PendingAsync),
             "LlmGate 待审批列表（单列文本）");
 
-        registry.Register("LlmGate_Detail", (Func<string, string>)(selected => Detail(selected)),
+        registry.Register("LlmGate_Detail", (Func<string, Task<string>>)(DetailAsync),
             "LlmGate 调用详情（请求/响应/用量/成本/裁决/指纹/时间线）");
 
-        registry.Register("LlmGate_Approve", (Func<string, ListData>)(selected =>
+        registry.Register("LlmGate_Approve", (Func<string, Task<ListData>>)(async selected =>
         {
             var callId = LlmCallFormatter.ParseCallId(selected);
             if (callId is not null)
             {
-                WithControl(c =>
+                await WithControlAsync(async c =>
                 {
-                    c.TryApprove(callId, out _);
+                    await c.TryApproveAsync(callId).ConfigureAwait(false);
                     return string.Empty;
-                });
+                }).ConfigureAwait(false);
             }
 
-            return Pending();
+            return await PendingAsync().ConfigureAwait(false);
         }), "放行选中待审批调用（DecidedBy=manual）");
 
-        registry.Register("LlmGate_Deny", (Func<string, string?, ListData>)((selected, reason) =>
+        registry.Register("LlmGate_Deny", (Func<string, string?, Task<ListData>>)(async (selected, reason) =>
         {
             var callId = LlmCallFormatter.ParseCallId(selected);
             if (callId is not null)
             {
-                WithControl(c =>
+                await WithControlAsync(async c =>
                 {
-                    c.TryDeny(callId, reason, out _);
+                    await c.TryDenyAsync(callId, reason).ConfigureAwait(false);
                     return string.Empty;
-                });
+                }).ConfigureAwait(false);
             }
 
-            return Pending();
+            return await PendingAsync().ConfigureAwait(false);
         }), "拒绝选中待审批调用（403 + LG_DENY_MANUAL）");
 
-        registry.Register("LlmGate_Halt", (Func<string?, string>)(reason => WithControl(c => c.Halt(reason))),
+        registry.Register("LlmGate_Halt", (Func<string?, Task<string>>)(reason => WithControlAsync(c => c.HaltAsync(reason))),
             "kill switch：立即拦截全部请求（503）");
 
-        registry.Register("LlmGate_Resume", (Func<string>)(() => WithControl(c => c.Resume())),
+        registry.Register("LlmGate_Resume", (Func<Task<string>>)(() => WithControlAsync(c => c.ResumeAsync())),
             "解除 Halt（不清账）");
 
-        registry.Register("LlmGate_SetMode", (Func<string, string>)(mode => WithControl(c => c.SetMode(mode))),
+        registry.Register("LlmGate_SetMode", (Func<string, Task<string>>)(mode => WithControlAsync(c => c.SetModeAsync(mode))),
             "切换模式（enforce/manual/off；非法值不改状态）");
 
-        registry.Register("LlmGate_ConfigGet", (Func<string>)(() => ConfigGet()),
+        registry.Register("LlmGate_ConfigGet", (Func<Task<string>>)(ConfigGetAsync),
             "上游/鉴权配置只读视图（含 auth=configured|none；不含 key 值）");
 
-        registry.Register("LlmGate_UpstreamGet", (Func<string>)(() => UpstreamGet()),
+        registry.Register("LlmGate_UpstreamGet", (Func<Task<string>>)(UpstreamGetAsync),
             "当前生效 upstream（供输入框回填）");
 
-        registry.Register("LlmGate_ProviderGet", (Func<string>)(() => ProviderGet()),
+        registry.Register("LlmGate_ApiKeyGet", (Func<Task<string>>)(ApiKeyGetAsync),
+            "已存上游 key 原文（开窗回填输入框；gate 未运行时读生效声明文件）");
+
+        registry.Register("LlmGate_ProviderGet", (Func<Task<string>>)(ProviderGetAsync),
             "当前生效 provider（供下拉框回填；未配置返回空串，由界面声明默认值兜底）");
 
-        registry.Register("LlmGate_ConfigSet", (Func<string, string, string, string>)((upstream, apiKey, provider) =>
-        {
-            if (!string.IsNullOrWhiteSpace(upstream) && !GateCore.IsAbsoluteHttpUrl(upstream))
-            {
-                return $"已拒绝：upstream 必须为绝对 http/https URL（收到 '{upstream}'）";
-            }
+        registry.Register("LlmGate_ConfigSet",
+            (Func<string, string, string, Task<string>>)((upstream, apiKey, provider) =>
+                ConfigSetAsync(upstream, apiKey, provider)),
+            "保存上游/key/provider（在线即时生效；gate 未运行时写入覆盖层，重启后生效；空串=不改该字段）");
 
-            var ports = LlmGatePorts.ResolveOrRemote();
-            if (ports.Control is not null)
-            {
-                try
-                {
-                    var message = ports.Control.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider));
-                    var fingerprint = GateSecrets.Fingerprint(apiKey);
-                    return fingerprint is null ? message : message + $" | keyfp={fingerprint}";
-                }
-                catch (Exception ex) when (IsGateUnreachable(ex))
-                {
-                    // gate 未运行：落到覆盖层，下次启动生效（回执明说，不冒充在线生效）。
-                }
-                catch (Exception ex)
-                {
-                    return $"已拒绝：{ex.Message}";
-                }
-            }
-
-            return SaveOffline(upstream, apiKey, clearApiKey: false, provider: provider);
-        }), "保存上游/key/provider（在线即时生效；gate 未运行时写入覆盖层，重启后生效；空串=不改该字段）");
-
-        registry.Register("LlmGate_ConfigClearKey", (Func<string>)(() =>
-        {
-            var ports = LlmGatePorts.ResolveOrRemote();
-            if (ports.Control is not null)
-            {
-                try
-                {
-                    return ports.Control.SetConfig(new GateConfigUpdate(ClearApiKey: true));
-                }
-                catch (Exception ex) when (IsGateUnreachable(ex))
-                {
-                    // gate 未运行：落到覆盖层，下次启动生效。
-                }
-                catch (Exception ex)
-                {
-                    return $"已拒绝：{ex.Message}";
-                }
-            }
-
-            return SaveOffline(upstream: null, apiKey: null, clearApiKey: true, provider: null);
-        }), "清除上游 key（在线即时生效；gate 未运行时写入覆盖层；此后按客户端 Authorization 透传）");
+        registry.Register("LlmGate_ConfigClearKey", (Func<Task<string>>)(ConfigClearKeyAsync),
+            "删除上游 key（成功返回空串 ⇒ 界面输入框一并清空；gate 未运行时写覆盖层；失败返回原因）");
     }
 
     // ---- 实现 ----
@@ -155,7 +120,7 @@ public static class LlmGateLibrary
         var config = GateConfigFile.Load(path);
         var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
         var fingerprint = GateSecrets.Fingerprint(config.UpstreamApiKey) ?? "未知";
-        return $"source=file | upstream={config.Upstream} | auth={auth} | keyfp={fingerprint}"
+        return $"source=file | upstream={config.Upstream} | auth={auth} | apiKey={KeyText(config.UpstreamApiKey)} | keyfp={fingerprint}"
             + $" | provider={config.UpstreamProvider ?? "(按主机推断)"}"
             + $" | config={path}"
             + $" | dataRoot={config.DataRoot ?? "(默认)"}"
@@ -172,7 +137,7 @@ public static class LlmGateLibrary
             var config = GateConfigFile.SavePartial(path, upstream, apiKey, clearApiKey, provider);
             var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
             var fingerprint = GateSecrets.Fingerprint(config.UpstreamApiKey) ?? "未知";
-            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | keyfp={fingerprint} | upstream={config.Upstream}";
+            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | apiKey={KeyText(config.UpstreamApiKey)} | keyfp={fingerprint} | upstream={config.Upstream}";
         }
         catch (Exception ex)
         {
@@ -180,7 +145,7 @@ public static class LlmGateLibrary
         }
     }
 
-    private static string ConfigGet()
+    private static async Task<string> ConfigGetAsync()
     {
         try
         {
@@ -190,8 +155,9 @@ public static class LlmGateLibrary
                 return ports.Message ?? NotBound();
             }
 
-            var view = ports.Control.GetConfig();
+            var view = await ports.Control.GetConfigAsync().ConfigureAwait(false);
             return $"source=gate | upstream={view.Upstream} | auth={view.AuthState.Wire()}"
+                + $" | apiKey={KeyText(view.ApiKey)}"
                 + $" | keyfp={view.KeyFingerprint ?? "未知"}"
                 + $" | provider={view.UpstreamProvider ?? "(按主机推断)"}"
                 + $" | config={view.ConfigPath ?? "(默认)"}"
@@ -208,14 +174,74 @@ public static class LlmGateLibrary
         }
     }
 
-    private static string UpstreamGet()
+    private static async Task<string> ConfigSetAsync(string? upstream, string? apiKey, string? provider)
+    {
+        if (!string.IsNullOrWhiteSpace(upstream) && !GateCore.IsAbsoluteHttpUrl(upstream))
+        {
+            return $"已拒绝：upstream 必须为绝对 http/https URL（收到 '{upstream}'）";
+        }
+
+        var ports = LlmGatePorts.ResolveOrRemote();
+        if (ports.Control is not null)
+        {
+            try
+            {
+                var message = await ports.Control
+                    .SetConfigAsync(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider))
+                    .ConfigureAwait(false);
+                var fingerprint = GateSecrets.Fingerprint(apiKey);
+                return fingerprint is null ? message : message + $" | keyfp={fingerprint}";
+            }
+            catch (Exception ex) when (IsGateUnreachable(ex))
+            {
+                // gate 未运行：落到覆盖层，下次启动生效（回执明说，不冒充在线生效）。
+            }
+            catch (Exception ex)
+            {
+                return $"已拒绝：{ex.Message}";
+            }
+        }
+
+        return SaveOffline(upstream, apiKey, clearApiKey: false, provider: provider);
+    }
+
+    /// <summary>
+    /// 删除已存 key：成功返回空串（界面绑定到输入框 ⇒ 控件被清空，与磁盘状态一致），
+    /// 失败返回原因文本（可见化，不静默）。判据载体 = 写盘/应用路径既有回执前缀「已保存」。
+    /// </summary>
+    private static async Task<string> ConfigClearKeyAsync()
+    {
+        var ports = LlmGatePorts.ResolveOrRemote();
+        if (ports.Control is not null)
+        {
+            try
+            {
+                var message = await ports.Control
+                    .SetConfigAsync(new GateConfigUpdate(ClearApiKey: true))
+                    .ConfigureAwait(false);
+                return Cleared(message);
+            }
+            catch (Exception ex) when (IsGateUnreachable(ex))
+            {
+                // gate 未运行：落到覆盖层，下次启动生效。
+            }
+            catch (Exception ex)
+            {
+                return $"删除失败：{ex.Message}";
+            }
+        }
+
+        return Cleared(SaveOffline(upstream: null, apiKey: null, clearApiKey: true, provider: null));
+    }
+
+    private static async Task<string> UpstreamGetAsync()
     {
         try
         {
             var ports = LlmGatePorts.ResolveOrRemote();
             return ports.Control is null
                 ? ports.Message ?? NotBound()
-                : ports.Control.GetConfig().Upstream;
+                : (await ports.Control.GetConfigAsync().ConfigureAwait(false)).Upstream;
         }
         catch (Exception ex) when (IsGateUnreachable(ex))
         {
@@ -227,15 +253,35 @@ public static class LlmGateLibrary
         }
     }
 
-    /// <summary>已配置 provider；未配置返回空串（不落默认值——默认值唯一真源在 UI 声明，避免两处漂移）。</summary>
-    private static string ProviderGet()
+    /// <summary>已存 key 原文（供界面开窗回填；gate 未运行时读生效声明文件）。</summary>
+    private static async Task<string> ApiKeyGetAsync()
     {
         try
         {
             var ports = LlmGatePorts.ResolveOrRemote();
             return ports.Control is null
                 ? ports.Message ?? NotBound()
-                : ports.Control.GetConfig().UpstreamProvider ?? string.Empty;
+                : (await ports.Control.GetConfigAsync().ConfigureAwait(false)).ApiKey ?? string.Empty;
+        }
+        catch (Exception ex) when (IsGateUnreachable(ex))
+        {
+            return GateConfigFile.Load(GateDataPaths.ResolveConfigPath()).UpstreamApiKey ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            return NotBound(ex);
+        }
+    }
+
+    /// <summary>已配置 provider；未配置返回空串（不落默认值——默认值唯一真源在 UI 声明，避免两处漂移）。</summary>
+    private static async Task<string> ProviderGetAsync()
+    {
+        try
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            return ports.Control is null
+                ? ports.Message ?? NotBound()
+                : (await ports.Control.GetConfigAsync().ConfigureAwait(false)).UpstreamProvider ?? string.Empty;
         }
         catch (Exception ex) when (IsGateUnreachable(ex))
         {
@@ -247,14 +293,18 @@ public static class LlmGateLibrary
         }
     }
 
-    private static string FormatStats()
+    private static async Task<string> FormatStatsAsync()
     {
         try
         {
             var ports = LlmGatePorts.ResolveOrRemote();
-            return ports.Query is null
-                ? ports.Message ?? NotBound()
-                : LlmCallFormatter.FormatStats(ports.Query.SnapshotStats());
+            if (ports.Query is null)
+            {
+                return ports.Message ?? NotBound();
+            }
+
+            var stats = await ports.Query.SnapshotStatsAsync().ConfigureAwait(false);
+            return LlmCallFormatter.FormatStats(stats);
         }
         catch (Exception ex)
         {
@@ -262,7 +312,7 @@ public static class LlmGateLibrary
         }
     }
 
-    private static ListData Calls(string? filter)
+    private static async Task<ListData> CallsAsync(string? filter)
     {
         try
         {
@@ -272,7 +322,7 @@ public static class LlmGateLibrary
                 return ListData.From(new[] { ports.Message ?? NotBound() });
             }
 
-            var spans = ports.Query.SnapshotCalls(filter, 500);
+            var spans = await ports.Query.SnapshotCallsAsync(filter, 500).ConfigureAwait(false);
             return spans.Count == 0
                 ? ListData.From(new[] { "（无调用记录）" })
                 : ListData.From(spans.Select(LlmCallFormatter.FormatCallLine));
@@ -283,7 +333,7 @@ public static class LlmGateLibrary
         }
     }
 
-    private static ListData Pending()
+    private static async Task<ListData> PendingAsync()
     {
         try
         {
@@ -293,7 +343,7 @@ public static class LlmGateLibrary
                 return ListData.From(new[] { ports.Message ?? NotBound() });
             }
 
-            var pending = ports.Query.SnapshotPending();
+            var pending = await ports.Query.SnapshotPendingAsync().ConfigureAwait(false);
             return pending.Count == 0
                 ? ListData.From(new[] { "（无待审批）" })
                 : ListData.From(pending.Select(LlmCallFormatter.FormatPendingLine));
@@ -304,7 +354,7 @@ public static class LlmGateLibrary
         }
     }
 
-    private static string Detail(string? selected)
+    private static async Task<string> DetailAsync(string? selected)
     {
         var callId = LlmCallFormatter.ParseCallId(selected);
         if (callId is null)
@@ -320,7 +370,7 @@ public static class LlmGateLibrary
                 return ports.Message ?? NotBound();
             }
 
-            var span = ports.Query.Find(callId);
+            var span = await ports.Query.FindAsync(callId).ConfigureAwait(false);
             return span is null ? $"未找到调用：{callId}" : LlmCallFormatter.FormatDetail(span);
         }
         catch (Exception ex)
@@ -329,20 +379,28 @@ public static class LlmGateLibrary
         }
     }
 
-    private static string WithControl(Func<ILlmGateControl, string> action)
+    private static async Task<string> WithControlAsync(Func<ILlmGateControl, Task<string>> action)
     {
         try
         {
             var ports = LlmGatePorts.ResolveOrRemote();
             return ports.Control is null
                 ? ports.Message ?? NotBound()
-                : action(ports.Control);
+                : await action(ports.Control).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             return NotBound(ex);
         }
     }
+
+    /// <summary>删除 key 的返回值归一：成功 ⇒ 空串（绑定到输入框即清空控件），失败 ⇒ 原因文本（不静默）。</summary>
+    private static string Cleared(string message)
+        => message.StartsWith("已保存", StringComparison.Ordinal) ? string.Empty : message;
+
+    /// <summary>配置状态行里的 key 出口：原文（本机界面直接显示），未配置给「（未配置）」。</summary>
+    private static string KeyText(string? apiKey)
+        => string.IsNullOrWhiteSpace(apiKey) ? "（未配置）" : apiKey;
 
     private static string NotBound(Exception? ex = null)
         => ex is null

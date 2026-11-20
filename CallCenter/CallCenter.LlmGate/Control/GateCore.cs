@@ -238,10 +238,10 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             + $" | coldWriteFailures={ColdWriteFailures}";
     }
 
-    /// <summary>配置只读视图（无 key 值；只给 configured/none 与不可逆指纹）。</summary>
+    /// <summary>配置只读视图（含 key 原文，供本机界面回填；Status/账本/日志不含 key）。</summary>
     public GateConfigView GetConfig()
         => new(Upstream, UpstreamProvider, AuthState, _options.ConfigPath, _dataRoot, _options.UpstreamTimeoutSec,
-            GateSecrets.Fingerprint(UpstreamApiKey));
+            GateSecrets.Fingerprint(UpstreamApiKey), UpstreamApiKey);
 
     /// <summary>保存并热应用配置（先校验/写盘，成功后才改运行时面；失败不改变运行时面）。</summary>
     public string SetConfig(GateConfigUpdate update)

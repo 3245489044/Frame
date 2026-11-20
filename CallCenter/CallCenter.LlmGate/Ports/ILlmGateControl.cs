@@ -17,7 +17,35 @@ public interface ILlmGateControl
 
     /// <summary>保存并热应用配置（失败不改变运行时面）。</summary>
     string SetConfig(GateConfigUpdate update);
+
+    // ---- 异步面（UI 函数库唯一入口）----
+    // 默认实现 = 把同步端口包成已完成任务：同进程 GateCore 是纯内存操作，异步化无收益；
+    // 跨进程 HTTP 端口（LlmGateHttpPorts）重写为真 await，把等待还给线程池，
+    // 不再在 UI 线程上同步等待网络往返（P0：ECS 分发线程被 LlmGate 同步 HTTP 独占 2s）。
+
+    Task<string> StatusAsync() => Task.FromResult(Status());
+
+    Task<string> SetModeAsync(string mode) => Task.FromResult(SetMode(mode));
+
+    Task<string> HaltAsync(string? reason) => Task.FromResult(Halt(reason));
+
+    Task<string> ResumeAsync() => Task.FromResult(Resume());
+
+    Task<GateConfigView> GetConfigAsync() => Task.FromResult(GetConfig());
+
+    Task<string> SetConfigAsync(GateConfigUpdate update) => Task.FromResult(SetConfig(update));
+
+    /// <summary>异步放行。<c>out</c> 参数无法跨 await，异步面改用回执结构。</summary>
+    Task<GateAck> TryApproveAsync(string callId)
+        => Task.FromResult(new GateAck(TryApprove(callId, out var message), message));
+
+    /// <summary>异步拒绝。<c>out</c> 参数无法跨 await，异步面改用回执结构。</summary>
+    Task<GateAck> TryDenyAsync(string callId, string? reason)
+        => Task.FromResult(new GateAck(TryDeny(callId, reason, out var message), message));
 }
+
+/// <summary>跨进程命令回执：是否成功 + 原文案（替代无法跨 await 的 out 参数）。</summary>
+public readonly record struct GateAck(bool Ok, string Message);
 
 /// <summary>读面（只读快照）。</summary>
 public interface ILlmGateQuery
@@ -26,4 +54,15 @@ public interface ILlmGateQuery
     IReadOnlyList<LlmCallSpan> SnapshotCalls(string? filter, int take);
     IReadOnlyList<PendingView> SnapshotPending();
     LlmCallSpan? Find(string callId);
+
+    // ---- 异步面（同 ILlmGateControl：进程内直返，跨进程真 await）----
+
+    Task<GateStats> SnapshotStatsAsync() => Task.FromResult(SnapshotStats());
+
+    Task<IReadOnlyList<LlmCallSpan>> SnapshotCallsAsync(string? filter, int take)
+        => Task.FromResult(SnapshotCalls(filter, take));
+
+    Task<IReadOnlyList<PendingView>> SnapshotPendingAsync() => Task.FromResult(SnapshotPending());
+
+    Task<LlmCallSpan?> FindAsync(string callId) => Task.FromResult(Find(callId));
 }

@@ -185,8 +185,9 @@ function Get-ClosureFunctionLibraryOwnership {
 #   判据载体 = SHA256（不是存在性）："文件在"只说组内不缺件，不说"运行期加载的就是这份"；
 #   旧副本可让门禁全绿而运行期 MissingMethodException（ANTI-STALE-ARTIFACT-VERIFY）。
 #   只在同名多组时才计算指纹，把哈希成本限制在真正需要判定的集合上。
+#   ProgressEvery > 0 时报进度：重建后首次读取数百份产物可达数十秒，静默等待不可区分「卡死」（判断载体仍是 SHA256，进度不参与判定）。
 function Get-ClosureDuplicateAssemblyDrift {
-    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath)
+    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath, [int]$ProgressEvery = 0)
 
     $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     $byName = @{}
@@ -205,10 +206,27 @@ function Get-ClosureDuplicateAssemblyDrift {
         }
     }
 
-    $result = foreach ($name in @($byName.Keys | Sort-Object)) {
+    $names = @($byName.Keys | Sort-Object)
+    $pendingCopies = 0
+    if ($ProgressEvery -gt 0) {
+        foreach ($n in $names) { if ($byName[$n].Count -ge 2) { $pendingCopies += $byName[$n].Count } }
+        $pendingNames = @($names | Where-Object { $byName[$_].Count -ge 2 }).Count
+        Write-Host ("  A5 跨组内容一致性：{0} 项同名程序集、{1} 份复制件待哈希（SHA256；重建后首次读取可能较慢）" -f $pendingNames, $pendingCopies) -ForegroundColor Gray
+    }
+
+    $hashedCopies = 0
+    $nextReport = $ProgressEvery
+    $result = foreach ($name in $names) {
         $hits = @($byName[$name])
         if ($hits.Count -lt 2) { continue }
         $hashes = @(foreach ($h in $hits) { (Get-FileHash -LiteralPath $h.Path -Algorithm SHA256).Hash })
+        if ($ProgressEvery -gt 0) {
+            $hashedCopies += $hits.Count
+            if ($hashedCopies -ge $nextReport) {
+                Write-Host ("        哈希进度: {0}/{1}" -f $hashedCopies, $pendingCopies) -ForegroundColor DarkGray
+                $nextReport = $hashedCopies + $ProgressEvery
+            }
+        }
         $distinct = @($hashes | Sort-Object -Unique)
         [pscustomobject]@{
             Assembly = $name

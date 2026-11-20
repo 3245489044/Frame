@@ -826,23 +826,31 @@ public class LayoutSystem
             return;
         }
 
-        int overflowCount = 0;
+        // 溢出按**父级**聚合成一行：逐带各一条会把同一 parent 的多次溢出拆成 N 行噪声（本次 8 行 / 3 个 parent），
+        // 而处置动作与父级一致。去重键去掉 band.Index（父级一趟只一行/分钟）；
+        // 带级明细仅在结构不可容纳（infeasible）时另落，正常溢出由聚合行的 maxOverflowPx 复算。
+        var overflowBands = new List<ProportionalLayoutPolicy.BandResult>();
         foreach (var band in bands)
         {
-            if (band.OverflowPx <= 0)
-                continue;
-
-            overflowCount++;
-
-            // 上报去重统一经 Common.Diagnostics.LogEmissionGate：键只含 msgId+父+带序号，
-            // 禁把 bounds/亏空/时间戳放进 key（否则 key 空间无界，闸会整表清空）。
-            if (!LogEmissionGate.ShouldEmit($"fde:Layout_Band_Overflow|{ControlNameOf(parent)}|{band.Index}", 60000))
-                continue;
-
-            LogBandOverflow(parent, band);
+            if (band.OverflowPx > 0)
+                overflowBands.Add(band);
         }
 
-        LastBandOverflowCount = overflowCount;
+        LastBandOverflowCount = overflowBands.Count;
+        if (overflowBands.Count == 0)
+            return;
+
+        // 上报去重统一经 Common.Diagnostics.LogEmissionGate：键只含 msgId+父，
+        // 禁把 bounds/亏空/时间戳放在 key 里（否则 key 空间无界，闸会整表清空）。
+        if (!LogEmissionGate.ShouldEmit($"fde:Layout_Band_Overflow|{ControlNameOf(parent)}", 60000))
+            return;
+
+        LogBandOverflowSummary(parent, overflowBands);
+        foreach (var band in overflowBands)
+        {
+            if (BandIsInfeasible(band))
+                LogBandOverflow(parent, band);
+        }
     }
 
     /// <summary>
@@ -894,6 +902,65 @@ public class LayoutSystem
             overflowPx,
             memberCount = children.Count,
         });
+    }
+
+    /// <summary>
+    /// 父级溢出聚合唯一上报点：一条日志汇总该 parent 全部溢出带；带级明细只在结构不可容纳时另落。
+    /// <para>口径：<c>maxOverflowPx = max(Σallocated − parentWidth)</c>，与 <see cref="LogBandOverflow"/>
+    /// 同一表达式（G5 可复算），不引入策略侧的第二个数值。</para>
+    /// </summary>
+    private void LogBandOverflowSummary(Entity parent, List<ProportionalLayoutPolicy.BandResult> bands)
+    {
+        var maxOverflowPx = 0;
+        var maxMinSumPx = 0;
+        var infeasibleBands = 0;
+        var memberCountSum = 0;
+        var worstBandTop = 0;
+        var parentWidth = 0;
+        foreach (var band in bands)
+        {
+            var allocatedSum = 0;
+            var minSum = 0;
+            foreach (var member in band.Members)
+            {
+                allocatedSum += member.Width;
+                minSum += member.MinWidthPx;
+            }
+
+            var overflowPx = allocatedSum - band.ParentWidth;
+            if (overflowPx < 0) overflowPx = 0;
+            if (overflowPx > maxOverflowPx)
+            {
+                maxOverflowPx = overflowPx;
+                worstBandTop = band.Top;
+            }
+
+            if (minSum > band.ParentWidth) infeasibleBands++;
+            if (minSum > maxMinSumPx) maxMinSumPx = minSum;
+            memberCountSum += band.Members.Count;
+            if (band.ParentWidth > parentWidth) parentWidth = band.ParentWidth;
+        }
+
+        FrontEndDrivenLog.Log("Layout_Band_Overflow_Summary", new
+        {
+            parent = ControlNameOf(parent),
+            bandCount = bands.Count,
+            infeasibleBands,
+            parentWidth,
+            maxOverflowPx,
+            worstBandTop,
+            minSumPx = maxMinSumPx,
+            memberCountSum
+        });
+    }
+
+    /// <summary>结构不可容纳判据：成员最小宽之和已超过父宽（任何压缩/换行/裁剪都无法让整带放下）。</summary>
+    private static bool BandIsInfeasible(ProportionalLayoutPolicy.BandResult band)
+    {
+        var minSum = 0;
+        foreach (var member in band.Members)
+            minSum += member.MinWidthPx;
+        return minSum > band.ParentWidth;
     }
 
     /// <summary>

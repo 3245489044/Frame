@@ -121,7 +121,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
                     + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
                     + GetCallerInfo(),
-                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}|{msgId}");
+                    // 折叠桶按**违例类别 + keyPrefix**（不含 msgId）：同类未登记键在控制台折叠为
+                    // 首条 + (xN)，避免每个新键各刷一行；首条正文已带 msgId，档案仍逐条保留（Record 不受折叠影响），
+                    // 补模板所需的首采样不丢（权威: «axioms:AX.NoSilentOutlet»）。
+                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}");
                 return false;
             }
             return true;
@@ -236,7 +239,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 + detail
                 + "修法：模板补占位符，或在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
                 + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
-                msgId: null, collapseKey: $"{LogContractViolations.Marker}|{keyPrefix}|{msgId}");
+                // 同上：占位符/载荷错配按类别折叠（不含 msgId），控制台只留首条 + (xN)；
+                // 两本账（Unbound / Unused）各自计数不变，档案逐条保留。
+                msgId: null, collapseKey: $"{LogContractViolations.Marker}|binding|{keyPrefix}");
         }
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)

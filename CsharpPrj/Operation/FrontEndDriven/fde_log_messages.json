@@ -177,6 +177,11 @@
       "level": "Warn",
       "category": "FrontEndDriven.Layout"
     },
+    "Layout_Band_Overflow_Summary": {
+      "template": "[布局] 行带溢出汇总（父级一行；带级明细仅在结构不可容纳时另落） — parent={parent}, bandCount={bandCount}, infeasibleBands={infeasibleBands}, parentWidth={parentWidth}, maxOverflowPx={maxOverflowPx}, worstBandTop={worstBandTop}, minSumPx={minSumPx}, memberCountSum={memberCountSum}",
+      "level": "Warn",
+      "category": "FrontEndDriven.Layout"
+    },
     "SkinAppearance_Install": {
       "template": "[皮肤] 外观装配完成 — enabled={enabled}, profile={profile}, carrier={carrier}, catalog={catalog}, catalogProperty={catalogProperty}, global={global}, globalProperty={globalProperty}, layers={layers}, unresolvedTokens={unresolvedTokens}",
       "level": "Debug",

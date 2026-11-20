@@ -282,6 +282,14 @@ function Get-ClosureDuplicateAssemblyDrift {
     }
 
     $readCopies = 0
+    # 进度可见化口径：交互式终端原地刷新（始终 1 行）；重定向到文件/管道时按 25% 步长（≤4 行）。
+    # 逐 64 份一行会在启动输出里堆 9 行固定噪声，而「是否卡死」只需证明进度在动。
+    $progressInteractive = $false
+    try { $progressInteractive = -not [Console]::IsOutputRedirected } catch { }
+    $progressStep = $ProgressEvery
+    if ($ProgressEvery -gt 0 -and $pendingCopies -gt 0) {
+        $progressStep = [Math]::Max($ProgressEvery, [int][Math]::Ceiling($pendingCopies / 4.0))
+    }
     $nextReport = $ProgressEvery
     $result = foreach ($name in $names) {
         $hits = @($byName[$name])
@@ -330,8 +338,14 @@ function Get-ClosureDuplicateAssemblyDrift {
         if ($ProgressEvery -gt 0) {
             $readCopies += $hits.Count
             if ($readCopies -ge $nextReport) {
-                Write-Host ("        指纹进度: {0}/{1}" -f $readCopies, $pendingCopies) -ForegroundColor DarkGray
-                $nextReport = $readCopies + $ProgressEvery
+                if ($progressInteractive) {
+                    # 原地刷新：不换行，下一次覆盖本行；结束时由函数尾部补一个换行。
+                    Write-Host ("`r        指纹进度: {0}/{1}  " -f $readCopies, $pendingCopies) -NoNewline -ForegroundColor DarkGray
+                }
+                else {
+                    Write-Host ("        指纹进度: {0}/{1}" -f $readCopies, $pendingCopies) -ForegroundColor DarkGray
+                }
+                $nextReport = $readCopies + $progressStep
             }
         }
 
@@ -350,6 +364,9 @@ function Get-ClosureDuplicateAssemblyDrift {
                 })
         }
     }
+    if ($ProgressEvery -gt 0 -and $progressInteractive) { Write-Host '' }
+
+
     if ($null -ne $SnapshotStats) {
         $SnapshotStats['Snapshot'] = ($null -ne $snapshot)
         $SnapshotStats['Hits'] = $snapshotHits
@@ -370,23 +387,48 @@ function Get-ClosureArtifactSnapshotPath {
 }
 
 function New-ClosureArtifactSnapshot {
-    param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath, [string]$Path)
+    param(
+        [string]$RepoRoot,
+        [string]$Configuration = 'Debug',
+        [string]$ConfigPath,
+        [string]$Path,
+        # 增量复用面：同一路径的上一版快照。条目 length+mtimeTicks 一致 ⇒ 直接复用其 MVID（不读 PE）。
+        # 依据：全量重建后 746 件冷读实测 23s（实时防病毒逐件扫描）；增量构建后通常只有几十件变。
+        [string]$ReusePath = ''
+    )
 
     if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-ClosureArtifactSnapshotPath -RepoRoot $RepoRoot }
+    if ([string]::IsNullOrWhiteSpace($ReusePath)) { $ReusePath = $Path }
+    $previous = Read-ClosureArtifactSnapshot -Path $ReusePath
     $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     $entries = [System.Collections.Generic.List[object]]::new()
     $unreadable = 0
+    $reused = 0
+    $hashed = 0
     foreach ($s in $states) {
         if (-not $s.RootExists) { continue }
         foreach ($f in @(Get-ChildItem -LiteralPath $s.Root -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
-            $mvid = Get-AssemblyModuleId -Path $f.FullName
+            $mtimeTicks = [string]$f.LastWriteTimeUtc.Ticks
+            $mvid = $null
+            if ($null -ne $previous) {
+                $cached = $null
+                if ($previous.Index.TryGetValue([string]$f.FullName, [ref]$cached) -and
+                    (Test-ClosureSnapshotEntryFresh -Entry $cached -Length ([int64]$f.Length) -MtimeTicks $mtimeTicks)) {
+                    $mvid = [string]$cached.mvid
+                }
+            }
+            if ([string]::IsNullOrEmpty($mvid)) {
+                $mvid = Get-AssemblyModuleId -Path $f.FullName
+                $hashed++
+            }
+            else { $reused++ }
             if ([string]::IsNullOrEmpty($mvid)) { $unreadable++ }
             $entries.Add([ordered]@{
                     group      = [string]$s.Id
                     name       = [string]$f.BaseName
                     path       = [string]$f.FullName
                     length     = [int64]$f.Length
-                    mtimeTicks = [string]$f.LastWriteTimeUtc.Ticks
+                    mtimeTicks = $mtimeTicks
                     mvid       = [string]$mvid
                 })
         }
@@ -397,6 +439,8 @@ function New-ClosureArtifactSnapshot {
         generatedAt  = (Get-Date).ToString('o')
         configuration = $Configuration
         entryCount   = $entries.Count
+        reused       = $reused
+        hashed       = $hashed
         entries      = @($entries.ToArray())
     }
     $dir = Split-Path -Parent $Path
@@ -409,6 +453,8 @@ function New-ClosureArtifactSnapshot {
     return [pscustomobject]@{
         Path       = $Path
         Entries    = $entries.Count
+        Reused     = $reused
+        Hashed     = $hashed
         Unreadable = $unreadable
         Bytes      = $json.Length
     }

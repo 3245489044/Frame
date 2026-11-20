@@ -15,8 +15,13 @@
 
     <!-- 构建配置 -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <!-- 全局禁用引用程序集生成，避免聚合项目（如 Modules.csproj）通过 ProjectReference 引用子项目时产生 CS0121 二义性错误 -->
-    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <!-- 引用程序集（增量正确性的开关）：.NET SDK 的 CoreCompile 增量输入是 @(ReferencePathWithRefAssemblies)——
+         有 ref assembly 时按 ref 元数据判定，改「实现体」不会让下游重编（编译输出本来就只依赖元数据）；
+         关闭时退化为实现 dll 的时间戳 ⇒ 改一行实现就全闭包重编（实测 BasicMethod.Logging 一处改动触发 264/264）。
+         历史关闭原因（2026-09 前）：聚合工程（Modules.csproj 等）经 ProjectReference 引用子项目时出现 CS0121 二义性。
+         现行处置：开启 + 以「下游编译引用 TargetRefPath」为准；若聚合工程复现二义性，先定位『同一程序集被
+         ProjectReference 与手写 HintPath 双路径引入』的重复引用，禁以全局关闭换取编译通过。 -->
+    <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
     <WarningsAsErrors />
     <NoWarn>1701;1702;1591;MSB3026;MSTEST0037;xUnit2002;xUnit1013;CS0436;CS0618;CS0809;CS0414;CS8618;CS8625;CS8632;CS8603;CS8601;CS8604;CS8602;CS8600;CS8619;CS8714;CS8622;CS8629;CS8605;CS8765;CS8766;CS8768;CS8634;CS8620;CA1416;NU1510</NoWarn>
   </PropertyGroup>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>长操作装配与账本内核（Share.Frameworks.Operations）</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>通用长操作装配面：唯一租约（预算/身份/账本句柄）、受理与完成分离的产物类型、执行账与唯一封账点、能力据三级（声明/可执行/已执行）、跨进程心跳与停滞判据、声明式 profile 装载。零领域词：操作种类是开放键，领域知识只在各 Provider。</ModuleRule_Description>
+    <ModuleRule_Keywords>长操作;租约;预算;执行账;封账;能力据;心跳;停滞;Provider;Share</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="一时钟：本工程外禁止自建 CancellationTokenSource/CancelAfter；子层只拿 OperationBudget.Token" />
+    <ModuleRule_Rule Include="一账本：同一操作终态写者=1；Seal 之后写入必须抛（禁静默忽略）" />
+    <ModuleRule_Rule Include="受理≠完成：Detach 只返 AcceptedReceipt；同步完成路径返回 CompletedOutcome" />
+    <ModuleRule_Rule Include="能力不越级：只有 Executable 才能接执行；只有 Executed 才能写「已执行」" />
+    <ModuleRule_Rule Include="零领域词：OperationKind 为开放键，禁在本工程内出现产品域枚举/字面量分支" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Share.Frameworks.Operations</RootNamespace>
+    <AssemblyName>Share.Operations</AssemblyName>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <Description>长操作装配面 — 租赁预算、执行账、能力据、心跳停滞与声明式 profile（零领域词）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(Proj_Threading)" />
+  </ItemGroup>
+
+</Project>

@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-18 21:53:01
+  生成时间: 2026-11-21 00:41:08
 -->
 <Project>
 
@@ -77,10 +77,10 @@
     <Mod_Modules_Frameworks_Messaging>$(CsharpPrjDir)Modules\Frameworks\Messaging\</Mod_Modules_Frameworks_Messaging>
     <Mod_Modules_Frameworks_FunctionFieldKernel>$(CsharpPrjDir)Modules\Frameworks\FunctionFieldKernel\</Mod_Modules_Frameworks_FunctionFieldKernel>
     <Mod_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\</Mod_Modules_Frameworks_Signal>
+    <Mod_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\</Mod_Modules_Frameworks_FileSystemAnalysis>
     <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
     <Mod_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\</Mod_Modules_Frameworks_Frame>
     <Mod_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\</Mod_Modules_Frameworks_FrameLink>
-    <Mod_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\</Mod_Modules_Frameworks_FileSystemAnalysis>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
     <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
     <Mod_Modules_Frameworks_MotionKernel>$(CsharpPrjDir)Modules\Frameworks\MotionKernel\</Mod_Modules_Frameworks_MotionKernel>
@@ -166,6 +166,7 @@
     <Mod_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\</Mod_Share_ContextGeometry>
     <Mod_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\</Mod_Share_PortContext>
     <Mod_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\</Mod_Share_RefreshBeat>
+    <Mod_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\</Mod_Share_Operations>
     <Mod_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\</Mod_Diagnostics>
     <Mod_GraphFramework>$(CsharpPrjDir)Share\Frameworks\GraphFramework\</Mod_GraphFramework>
     <Mod_LayoutAnalysis>$(CsharpPrjDir)Share\Frameworks\LayoutAnalysis\</Mod_LayoutAnalysis>
@@ -242,10 +243,10 @@
     <Proj_Modules_Frameworks_Messaging>$(CsharpPrjDir)Modules\Frameworks\Messaging\Modules.Frameworks.Messaging.csproj</Proj_Modules_Frameworks_Messaging>
     <Proj_Modules_Frameworks_FunctionFieldKernel>$(CsharpPrjDir)Modules\Frameworks\FunctionFieldKernel\Modules.Frameworks.FunctionFieldKernel.csproj</Proj_Modules_Frameworks_FunctionFieldKernel>
     <Proj_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\Modules.Frameworks.Signal.csproj</Proj_Modules_Frameworks_Signal>
+    <Proj_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\Modules.Frameworks.FileSystemAnalysis.csproj</Proj_Modules_Frameworks_FileSystemAnalysis>
     <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
     <Proj_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\Modules.Frameworks.Frame.csproj</Proj_Modules_Frameworks_Frame>
     <Proj_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\Modules.Frameworks.FrameLink.csproj</Proj_Modules_Frameworks_FrameLink>
-    <Proj_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\Modules.Frameworks.FileSystemAnalysis.csproj</Proj_Modules_Frameworks_FileSystemAnalysis>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
     <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>
     <Proj_Modules_Frameworks_MotionKernel>$(CsharpPrjDir)Modules\Frameworks\MotionKernel\Modules.Frameworks.MotionKernel.csproj</Proj_Modules_Frameworks_MotionKernel>
@@ -331,6 +332,7 @@
     <Proj_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\Share.ContextGeometry.csproj</Proj_Share_ContextGeometry>
     <Proj_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\Share.PortContext.csproj</Proj_Share_PortContext>
     <Proj_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\Share.RefreshBeat.csproj</Proj_Share_RefreshBeat>
+    <Proj_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\Share.Operations.csproj</Proj_Share_Operations>
     <Proj_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\Diagnostics.csproj</Proj_Diagnostics>
     <Proj_GraphFramework>$(CsharpPrjDir)Share\Frameworks\GraphFramework\GraphFramework.csproj</Proj_GraphFramework>
     <Proj_LayoutAnalysis>$(CsharpPrjDir)Share\Frameworks\LayoutAnalysis\LayoutAnalysis.csproj</Proj_LayoutAnalysis>

@@ -289,7 +289,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（44 件）
+## Meta（47 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -312,6 +312,9 @@
 | `GateTaxonomy` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateTaxonomy.ps1` |
 | `GeneratedArtifactsDrift` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-GeneratedArtifactsDrift.ps1` |
 | `GenerationFace` | full | 0 | Build | Drift | `Frame\PowerShellScript\Operation\DSL\Meta\Check-GenerationFace.ps1` |
+| `HtmlWritePayloadSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlWritePayload.ps1` |
+| `HtmlWriteReportSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlWriteReportSingle.ps1` |
+| `LandingVerdictSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-LandingVerdictSingle.ps1` |
 | `LaunchContract` | fast | 0 | Launch | SingleSource | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchContract.ps1` |
 | `LaunchEntrypoint` | fast | 0 | Launch | SingleSource | `Environment\CentralTest\Tools\Gate\Meta\Check-LaunchEntrypoint.ps1` |
 | `LaunchExitCodes` | fast | 0 | Launch | Consistency | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchExitCodes.ps1` |
@@ -398,7 +401,7 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（36 件）
+## Process（37 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -424,6 +427,7 @@
 | `JudgmentParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-JudgmentParity.ps1` |
 | `JudgmentPoints` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-JudgmentPoints.ps1` |
 | `LogTemplateBinding` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-LogTemplateBinding.ps1` |
+| `OperationContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-OperationContract.ps1` |
 | `OrchestrationKernel` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-OrchestrationKernel.ps1` |
 | `PreflightCost` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-PreflightCost.ps1` |
 | `ReadModelSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-ReadModelSingleSource.ps1` |
@@ -464,7 +468,7 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（31 件）
+## Ui（33 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -477,6 +481,7 @@
 | `SurfaceChainSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceChainSingle.ps1` |
 | `SurfaceContractSingleSource` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceContractSingleSource.ps1` |
 | `SurfaceDeclarationParity` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceDeclarationParity.ps1` |
+| `SurfaceFieldSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceFieldSingle.ps1` |
 | `SurfaceFrameBudget` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\SurfaceFrameBudget.gate.psd1` |
 | `SurfaceFrameLedger` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceFrameLedger.ps1` |
 | `SurfaceFrameSingleProducer` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceFrameSingleProducer.ps1` |
@@ -489,6 +494,7 @@
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |
 | `SurfacePresentSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfacePresentSingle.ps1` |
 | `SurfaceRoleCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceRoleCoverage.ps1` |
+| `SurfaceSceneSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceSceneSingle.ps1` |
 | `SurfaceSecondImplementation` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceSecondImplementation.gate.psd1` |
 | `SurfaceShadowSoft` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Spec\SurfaceShadowSoft.gate.psd1` |
 | `SurfaceSinglePlacement` | full | 0 | Presentation | Boundary | `Frame\PowerShellScript\Operation\DSL\Ui\Check-SurfaceSinglePlacement.ps1` |

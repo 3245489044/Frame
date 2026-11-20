@@ -54,16 +54,19 @@ namespace Plate.HttpMethod.OpenAI
         private readonly Func<IReadOnlyList<OpenAiChatMessage>, IReadOnlyList<string>, int, CancellationToken, Task<OpenAiChatResult>> _backend;
         private readonly OpenAiCompatibleHostOptions _options;
         private readonly TimeSpan _requestTimeout;
+        private readonly Share.Frameworks.Operations.OperationBudget? _budget;
         private readonly CancellationTokenSource _cts = new();
         private WebApplication? _app;
         private int _started;
 
         public OpenAiCompatibleHost(
             Func<IReadOnlyList<OpenAiChatMessage>, IReadOnlyList<string>, int, CancellationToken, Task<OpenAiChatResult>> backend,
-            OpenAiCompatibleHostOptions? options = null)
+            OpenAiCompatibleHostOptions? options = null,
+            Share.Frameworks.Operations.OperationBudget? budget = null)
         {
             _backend = backend ?? throw new ArgumentNullException(nameof(backend));
             _options = options ?? new OpenAiCompatibleHostOptions();
+            _budget = budget;
             // 单次后端调用看门狗（对齐 Cline daemon：到期强制停止，不无限空等）。
             _requestTimeout = TimeSpan.FromSeconds(_options.RequestTimeoutSec > 0 ? _options.RequestTimeoutSec : 60);
         }
@@ -267,6 +270,24 @@ namespace Plate.HttpMethod.OpenAI
         private async Task<OpenAiChatResult?> RunBackendAsync(
             Func<CancellationToken, Task<OpenAiChatResult>> invoke, CancellationToken ct)
         {
+            // B1：有父预算 ⇒ 唯一时钟 = 预算令牌（本层不再自建 timeoutCts）；无预算 ⇒ 保留旧看门狗。
+            if (_budget is { } budget)
+            {
+                try
+                {
+                    return await invoke(budget.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    _options.Logger?.Invoke("OpenAiCompatibleHost_budget_exhausted", new
+                    {
+                        remaining = budget.HasDeadline ? budget.Remaining.TotalSeconds : (double?)null,
+                        expired = budget.IsExpired,
+                    });
+                    return null;
+                }
+            }
+
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(_requestTimeout);
             try

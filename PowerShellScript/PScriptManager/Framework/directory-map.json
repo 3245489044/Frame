@@ -57,6 +57,7 @@
   },
   "scriptNameOverrides": {
     "PrjBridgeDecoupling": "Check-BridgeDecoupling.ps1",
-    "SpecOnly": "Test-SpecOnlyGate.ps1"
+    "SpecOnly": "Test-SpecOnlyGate.ps1",
+    "HtmlWritePayloadSingle": "Check-HtmlWritePayload.ps1"
   }
 }

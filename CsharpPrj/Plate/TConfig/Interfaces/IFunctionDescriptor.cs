@@ -43,7 +43,8 @@ namespace TConfig
             {
                 Name = parameter.Name ?? "param",
                 Type = parameter.ParameterType,
-                IsOptional = parameter.IsOptional,
+                // 可选性判据单源（含可空引用类型）；契约投影与参数填充共用，禁各判一套。
+                IsOptional = ParameterOptionality.IsOmittable(parameter),
                 DefaultValue = parameter.HasDefaultValue ? parameter.DefaultValue : null
             };
         }

@@ -104,9 +104,13 @@ public sealed class UiThreadMarshaler
         }
     }
 
-    private static TimeoutException Timeout(string stage, in WaitBound bound, TimeSpan elapsed)
+    private static TimeoutException Timeout(
+        string stage, in WaitBound bound, TimeSpan elapsed, IUiThreadAffine? host = null, int uiThreadId = 0)
     {
         var elapsedMs = (int)Math.Min(int.MaxValue, (long)elapsed.TotalMilliseconds);
+        // 归因事实：超时后「UI 泵阻塞」与「句柄从未创建」不得二选一猜测——把判据本身落盘。
+        var handleCreated = host?.IsHandleCreated;
+        var hostType = host?.GetType().Name;
         Diagnostics?.Invoke("UiThreadMarshaler_timeout", new
         {
             stage,
@@ -114,12 +118,21 @@ public sealed class UiThreadMarshaler
             giveUpAfterMs = bound.GiveUpAfterMs,
             elapsedMs,
             abandoned = true,
+            handleCreated,
+            hostType,
+            uiThreadId,
+            currentThreadId = Environment.CurrentManagedThreadId,
             lastQueueWaitMs = LastQueueWaitMs,
             peakQueueWaitMs = Interlocked.Read(ref _peakQueueWaitMs),
-            note = "到放弃上界：UI 泵可能被同步阻塞（如引擎设备初始化），或控件句柄从未创建；委托可能仍在 UI 队列（≠ 已执行）"
+            note = "到放弃上界：handleCreated=false ⇒ 控件句柄从未创建（等待侧无事件可等）；"
+                 + "handleCreated=true ⇒ UI 泵被同步阻塞（委托可能仍在队列）。"
         });
         return new TimeoutException(
-            $"{bound.Label} 封送等待超时（{bound.GiveUpAfterMs}ms，{stage}，已等 {elapsedMs}ms）：UI 泵可能被同步阻塞，或控件句柄从未创建。");
+            $"{bound.Label} 封送等待超时（{bound.GiveUpAfterMs}ms，{stage}，已等 {elapsedMs}ms；"
+            + $"handleCreated={handleCreated}，host={hostType ?? "absent"}，uiThread={uiThreadId}）："
+            + (handleCreated == false
+                ? "控件句柄从未创建（非 UI 泵阻塞）。"
+                : "UI 泵可能被同步阻塞。"));
     }
 
     private readonly IUiThreadAffine _host;
@@ -167,7 +180,7 @@ public sealed class UiThreadMarshaler
         {
             await AwaitMarshalAsync(
                 _host.InvokeOnUiAsync(c => { MarkQueueWait(started); return action(c); }, ct),
-                "控件句柄已创建", started, ct).ConfigureAwait(false);
+                "控件句柄已创建", started, ct, _host, _uiThreadId).ConfigureAwait(false);
             return;
         }
 
@@ -186,7 +199,7 @@ public sealed class UiThreadMarshaler
         {
             return await AwaitMarshalAsync(
                 _host.InvokeOnUiAsync(c => { MarkQueueWait(started); return action(c); }, ct),
-                "控件句柄已创建", started, ct).ConfigureAwait(false);
+                "控件句柄已创建", started, ct, _host, _uiThreadId).ConfigureAwait(false);
         }
 
         return await RunWhenHandleReadyAsync(started, action, ct).ConfigureAwait(false);
@@ -210,7 +223,7 @@ public sealed class UiThreadMarshaler
             _ = ExecutePendingAsync(started, action, tcs, ct);
         }
 
-        return AwaitMarshalAsync(tcs.Task, "控件句柄创建", started, ct);
+        return AwaitMarshalAsync(tcs.Task, "控件句柄创建", started, ct, _host, _uiThreadId);
     }
 
     /// <summary>句柄未创建且跨线程（带返回值）：延后到句柄所属线程执行。</summary>
@@ -230,7 +243,7 @@ public sealed class UiThreadMarshaler
             _ = ExecutePendingAsync(started, action, tcs, ct);
         }
 
-        return AwaitMarshalAsync(tcs.Task, "控件句柄创建", started, ct);
+        return AwaitMarshalAsync(tcs.Task, "控件句柄创建", started, ct, _host, _uiThreadId);
     }
 
     private async Task ExecutePendingAsync(
@@ -275,25 +288,30 @@ public sealed class UiThreadMarshaler
     }
 
     /// <summary>有界等待封送完成（唯一等待执行体 = <see cref="BoundedWait.AwaitAsync"/>）：放弃/取消/失败按形态显式外抛。</summary>
-    private static async Task AwaitMarshalAsync(Task task, string stage, long started, CancellationToken ct)
+    private static async Task AwaitMarshalAsync(
+        Task task, string stage, long started, CancellationToken ct,
+        IUiThreadAffine? host = null, int uiThreadId = 0)
     {
         var bound = MarshalBound;
         var result = await BoundedWait.AwaitAsync(Wrap(task), bound, ct).ConfigureAwait(false);
-        ThrowIfNotCompleted(result, bound, stage, started, ct);
+        ThrowIfNotCompleted(result, bound, stage, started, ct, host, uiThreadId);
     }
 
     /// <summary>有界等待封送完成（带返回值）。</summary>
-    private static async Task<T> AwaitMarshalAsync<T>(Task<T> task, string stage, long started, CancellationToken ct)
+    private static async Task<T> AwaitMarshalAsync<T>(
+        Task<T> task, string stage, long started, CancellationToken ct,
+        IUiThreadAffine? host = null, int uiThreadId = 0)
     {
         var bound = MarshalBound;
         var result = await BoundedWait.AwaitAsync(task, bound, ct).ConfigureAwait(false);
-        ThrowIfNotCompleted(result, bound, stage, started, ct);
+        ThrowIfNotCompleted(result, bound, stage, started, ct, host, uiThreadId);
         return result.Value!;
     }
 
     /// <summary>非 Completed 一律显式外抛：放弃记排队时长后抛超时，取消带调用方令牌，失败按原异常形态回抛。</summary>
     private static void ThrowIfNotCompleted<T>(
-        in TimeoutResult<T> result, in WaitBound bound, string stage, long started, CancellationToken ct)
+        in TimeoutResult<T> result, in WaitBound bound, string stage, long started, CancellationToken ct,
+        IUiThreadAffine? host = null, int uiThreadId = 0)
     {
         switch (result.Outcome)
         {
@@ -305,7 +323,7 @@ public sealed class UiThreadMarshaler
                     : new OperationCanceledException($"{bound.Label} 封送被取消（{stage}）");
             case TimeoutOutcome.Abandoned:
                 MarkQueueWait(started);
-                throw Timeout(stage, bound, result.Elapsed);
+                throw Timeout(stage, bound, result.Elapsed, host, uiThreadId);
             default:
                 ExceptionDispatchInfo.Capture(result.Error ?? new InvalidOperationException($"{bound.Label} 封送失败（{stage}）")).Throw();
                 break;

@@ -98,13 +98,13 @@ public static class LlmGateLibrary
                 ConfigSetAsync(upstream, apiKey, provider)),
             "保存上游/key/provider（在线即时生效；gate 未运行时写入覆盖层，重启后生效；空串=不改该字段）");
 
-        registry.Register("LlmGate_ConfigRows", (Func<ListData>)(ConfigRows),
-            "已存 key 表格行（#id | provider | upstream | apiKey | 生效）");
+        registry.Register("LlmGate_ConfigRows", (Func<string>)(ConfigRows),
+            "已存 key 表格行（#id | provider | upstream | apiKey | 生效；\\n 分隔，直接写 listview）");
 
-        registry.Register("LlmGate_ConfigActivate", (Func<string?, ListData>)(ConfigActivate),
+        registry.Register("LlmGate_ConfigActivate", (Func<string?, string>)(ConfigActivate),
             "把选中的 key 设为生效（写 gate.json，gate 热重载生效）");
 
-        registry.Register("LlmGate_ConfigDelete", (Func<string?, ListData>)(ConfigDelete),
+        registry.Register("LlmGate_ConfigDelete", (Func<string?, string>)(ConfigDelete),
             "删除选中的 key（写 gate.json；删的是生效项则 auth=none，不自动改选）");
 
         registry.Register("LlmGate_ConfigClearKey", (Func<Task<string>>)(ConfigClearKeyAsync),
@@ -262,8 +262,9 @@ public static class LlmGateLibrary
         }
     }
 
-    /// <summary>已存 key 表格：一行一条（生效项标「生效=是」）；无 key 时给一条提示行（不空列表）。</summary>
-    private static ListData ConfigRows()
+    /// <summary>已存 key 表格：一行一条（生效项标「生效=是」）；无 key 时给一条提示行（不空列表）。
+    /// 返回 <c>\n</c> 分隔字符串 —— listview 内容写回的唯一受支持形态（ListData 在点击/exec 通道会被跳过）。</summary>
+    private static string ConfigRows()
     {
         var config = GateConfigFile.Load(GateDataPaths.ResolveConfigPath());
         var active = config.ActiveKeyEntry();
@@ -277,12 +278,12 @@ public static class LlmGateLibrary
         }
 
         return rows.Count == 0
-            ? ListData.From(new[] { "（无已存 key：上方填 upstream/apiKey 后点「保存配置」新增一条）" })
-            : ListData.From(rows);
+            ? "（无已存 key：上方填 upstream/apiKey 后点「保存配置」新增一条）"
+            : string.Join("\n", rows);
     }
 
     /// <summary>改选生效 key（遗留单值条目已是生效态，无需改选）。</summary>
-    private static ListData ConfigActivate(string? selected)
+    private static string ConfigActivate(string? selected)
     {
         var id = ParseKeyId(selected);
         if (id is null || string.Equals(id, GateConfigFile.LegacyKeyId, StringComparison.Ordinal))
@@ -300,7 +301,7 @@ public static class LlmGateLibrary
     }
 
     /// <summary>删除选中 key（删生效项 ⇒ 生效位清空；不自动改选，避免隐式换凭证）。</summary>
-    private static ListData ConfigDelete(string? selected)
+    private static string ConfigDelete(string? selected)
     {
         var id = ParseKeyId(selected);
         if (id is null)

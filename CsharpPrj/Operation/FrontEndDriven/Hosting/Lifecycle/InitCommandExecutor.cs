@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using FrameworkAbstractions.ComponentRegistry;
 using FrameworkAbstractions.WinFormsAbstractions;
+using FrontEndDriven.ControlInteraction.Output;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Eventing;
 using Share.EventBindingOrchestrator.Execution;
@@ -204,7 +205,9 @@ public static class InitCommandExecutor
 
     /// <summary>
     /// 将命令的函数结果写回 output=&lt;Control&gt; 目标控件。经 IEcsStateAccessor（与 set 命令/按钮写回同源），
-    /// 写 ECS 真源并投影物理控件，get 可读到。仅处理字符串结果；列表型结果不支持经 SetValue 写回，跳过并记日志。
+    /// 写 ECS 真源并投影物理控件，get 可读到。
+    /// 类型归一由 <see cref="OutputLanding.Classify"/> 单点裁决（与事件绑定通道同一分类器）：string 直写、
+    /// IControlValue 走 Serialize（listview 多行填充）、无产物不写、非文本产物显式记日志（不再静默跳过）。
     /// </summary>
     public static void WriteOutput(string controlName, object? output)
     {
@@ -215,13 +218,20 @@ public static class InitCommandExecutor
             return;
         }
 
-        if (output is not string text)
+        var payload = OutputLanding.Classify(output);
+        if (payload.Kind == OutputKind.Text)
         {
-            FrontEndDrivenLog.Log("InitCommandExecutor_output_skipped",
-                new { controlName, type = output?.GetType().FullName });
+            accessor.SetValue(controlName, payload.Text);
             return;
         }
 
-        accessor.SetValue(controlName, text);
+        // Empty = 无产物（null/空文本）：无写语义，不落控件也不计失败。
+        if (payload.Kind == OutputKind.Empty)
+        {
+            return;
+        }
+
+        FrontEndDrivenLog.Log("InitCommandExecutor_output_skipped",
+            new { controlName, type = output?.GetType().FullName });
     }
 }

@@ -92,6 +92,8 @@ function Get-SourceFiles {
 
 # ── T1 模板面 ──
 $templateMap = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.HashSet[string]]]::new([StringComparer]::Ordinal)
+# 字段名按大小写不敏感比对：运行期 LogTemplateBinder.Bind 已改为 OrdinalIgnoreCase（template=Membership / payload=membership 合法），
+# 门禁必须与运行期同一口径，否则会把已可绑定的字段误判为 missing/payload-unused（模板/载荷键集合均用 OrdinalIgnoreCase）。
 # M1：模板显式声明「字段恒定随行但故意不渲染」的唯一合法出口（LogMessagesRegistry.requiredFields.carried）。
 $carriedMap = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.HashSet[string]]]::new([StringComparer]::Ordinal)
 # M2：msgId → level（词表条目优先；注册表 reservations 补充未落词表的键）。
@@ -112,7 +114,7 @@ foreach ($file in Get-SourceFiles -Base $Root -Roots @('Frame\CsharpPrj', 'Proje
         $tpl = $prop.Value.template
         if ([string]::IsNullOrWhiteSpace($tpl)) { continue }
         if (-not $templateMap.ContainsKey($prop.Name)) {
-            $templateMap[$prop.Name] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $templateMap[$prop.Name] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         }
         foreach ($m in [regex]::Matches($tpl, '\{([A-Za-z_][A-Za-z0-9_]*)\}')) {
             [void]$templateMap[$prop.Name].Add($m.Groups[1].Value)
@@ -164,7 +166,7 @@ function Get-BalancedSpan {
 
 function Get-PayloadKeys {
     param([string]$ArgSpan)
-    $keys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $keys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # 注意：PowerShell 会把 HashSet 逐项摊平，必须用逗号阻止展开（否则空集变成 $null）。
     # 返回 $null = 该调用点载荷不是匿名对象字面量（变量/字典/记录）⇒ 本门不做绑定判定（避免假红）。
     if ([string]::IsNullOrWhiteSpace($ArgSpan)) { return $null }

@@ -11,21 +11,21 @@ public class ParameterTransformer : ITransformer<object?, object[]>
     private readonly string[] _paramNames;
     private readonly Func<int, object> _getDefault;
     private readonly Func<int, object?, object> _convert;
-    private readonly Func<int, bool> _hasDefault;
+    private readonly bool[] _omittable;
     private readonly string _name;
 
     private ParameterTransformer(string name, int count,
         string[] paramNames,
         Func<int, object> getDefault,
         Func<int, object?, object> convert,
-        Func<int, bool> hasDefault)
+        bool[] omittable)
     {
         _name = name;
         _count = count;
         _paramNames = paramNames;
         _getDefault = getDefault;
         _convert = convert;
-        _hasDefault = hasDefault;
+        _omittable = omittable;
     }
 
     public string Name => _name;
@@ -38,7 +38,8 @@ public class ParameterTransformer : ITransformer<object?, object[]>
             $"ArgsBuilder({method.Name})", methodParams.Length, names,
             i => ParameterHelper.GetParamDefault(methodParams[i]),
             (i, v) => ParameterHelper.ConvertParameter(methodParams[i], v, typeConverter),
-            i => methodParams[i].HasDefaultValue);
+            // 可选性判据单源（含可空引用类型）：与契约投影 ParameterDescriptor 同源，禁各判一套。
+            methodParams.Select(ParameterOptionality.IsOmittable).ToArray());
     }
 
     public static ParameterTransformer ForConfig(ITrConfig config, ITypeConverter? typeConverter = null)
@@ -49,7 +50,7 @@ public class ParameterTransformer : ITransformer<object?, object[]>
             $"ArgsBuilder({config.Name})", methodParams.Count, names,
             i => ParameterHelper.GetParamDefault(methodParams[i]),
             (i, v) => ParameterHelper.ConvertParameter(methodParams[i], v, typeConverter),
-            i => methodParams[i].IsOptional);
+            methodParams.Select(p => p.IsOptional).ToArray());
     }
 
     public object[] Transform(object? parameters)
@@ -109,10 +110,10 @@ public class ParameterTransformer : ITransformer<object?, object[]>
             {
                 args[i] = _convert(i, value);
             }
-            else if (_hasDefault(i))
+            else if (_omittable[i])
             {
-                // 键缺失/为 null 且形参声明了默认值（optional）→ 回填默认值（对齐参数契约"缺失项回填默认值"）；
-                // 仅当形参无默认值时才抛异常，避免误伤可选参数调用方（如工作流缺 threadId → null 列全部）。
+                // 键缺失/为 null 且形参可缺省（默认值或可空）→ 回填默认值（可空引用 ⇒ null）；
+                // 仅当形参不可缺省时才抛异常，避免误伤可选参数调用方（如工作流缺 threadId → null 列全部）。
                 args[i] = _getDefault(i);
             }
             else

@@ -26,7 +26,7 @@ import { runCline, runCliCommand } from "./cline-cli.js";
 import { loadConfig } from "./config.js";
 import { replayRoundFile } from "./recognize/canon-replay.js";
 import { canonicalize, loadConversationCanon, loadRoundShape, validateRoundShape } from "./recognize/canonicalize.js";
-import { loadRecognizerSpec, resolveAgentDir } from "./recognize/recognizer-spec-loader.js";
+import { loadRecognizerSpec, resolveAgentDir, resolveConversationCanonPath } from "./recognize/recognizer-spec-loader.js";
 import type { ClineRunOptions } from "./types.js";
 import * as fs from "fs";
 import * as path from "path";
@@ -226,7 +226,9 @@ export async function startCli(): Promise<void> {
         const container = typeof parsed.flags["container"] === "string" ? parsed.flags["container"] : "replay";
         const roundNo = Number(typeof parsed.flags["round-no"] === "string" ? parsed.flags["round-no"] : "1") || 1;
         const agentDir = resolveAgentDir(agent);
-        const canon = loadConversationCanon(path.join(agentDir, "..", "..", "conversation-canon.ushar"));
+        // 映射单源位置由 resolver 给出（model/conversation；与 C# ConfigPathCatalog 同源），
+        // 不再假设 `Config\conversation-canon.ushar`（旧路径已漂移，漂移即 canon 全链路降级）。
+        const canon = loadConversationCanon(resolveConversationCanonPath(agent));
         const shape = loadRoundShape(path.join(agentDir, "round-shape.ushar"));
         const specFile = loadRecognizerSpec(record.specPath, agent);
         const issues = validateRoundShape(shape, record.hits, specFile);

@@ -13,6 +13,7 @@ using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.ControlLookup;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
+using FrontEndDriven.ControlInteraction.Output;
 using ParameterResolver.Utilities;
 using Modules.Threading;
 using Modules.EventFramework.Bus;
@@ -863,7 +864,7 @@ public sealed class EcsEventBus : IInteractionEventPort
 
         if (disposition.IsRegion)
         {
-            var text = effectiveOutput?.ToString();
+            var text = OutputLanding.Classify(effectiveOutput).Text;
             if (string.IsNullOrWhiteSpace(text))
             {
                 if (effectiveOutput is RenderOutput { IsSkip: true } skipped)
@@ -909,7 +910,26 @@ public sealed class EcsEventBus : IInteractionEventPort
             }
         }
 
-        return WriteOutput(binding, disposition.Target, effectiveOutput.ToString(), opId, evt);
+        // 类型归一单点（与 exec/init 通道同一分类器）：禁各自 ToString() 兜底。
+        var payload = OutputLanding.Classify(effectiveOutput);
+        if (payload.Kind == OutputKind.Empty)
+        {
+            FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_empty",
+                new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
+                      outputTarget = binding.OutputTarget, outputType = effectiveOutput?.GetType().Name ?? "(null)" });
+            return true;
+        }
+
+        if (payload.Kind == OutputKind.Unsupported)
+        {
+            // 非文本产物落在纯文本出口：不写并判未落地（原 ToString 兜底会写出类型名，等于伪造输出）。
+            FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_empty",
+                new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
+                      outputTarget = binding.OutputTarget, outputType = effectiveOutput?.GetType().Name ?? "(null)" });
+            return false;
+        }
+
+        return WriteOutput(binding, disposition.Target, payload.Text!, opId, evt);
     }
 
     /// <summary>

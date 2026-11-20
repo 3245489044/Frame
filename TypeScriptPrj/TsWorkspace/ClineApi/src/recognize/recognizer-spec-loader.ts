@@ -63,6 +63,23 @@ export function resolveRoundShapePath(agent: string): string {
   return path.join(resolveAgentDir(agent), "round-shape.ushar");
 }
 
+/**
+ * 规范化映射声明路径（kind → CSG 的唯一映射点）。
+ *
+ * 位置单源 = C# `ConfigPathCatalog.Ids.ModelConversationCanon`
+ * （`Config\model\conversation\conversation-canon.ushar`）。
+ * 旧位置 `Config\conversation-canon.ushar` 仅作迁移期兼容：文件搬走后不再命中。
+ * 两处都不存在时返回声明位置，由 `loadConversationCanon` 以「缺失」显式抛出（禁 Default 兜底）。
+ */
+export function resolveConversationCanonPath(agent: string): string {
+  const configRoot = path.resolve(resolveAgentDir(agent), "..", "..");
+  const declared = path.join(configRoot, "model", "conversation", "conversation-canon.ushar");
+  if (fs.existsSync(declared)) return declared;
+  const legacy = path.join(configRoot, "conversation-canon.ushar");
+  if (fs.existsSync(legacy)) return legacy;
+  return declared;
+}
+
 /** 读取并校验识别声明；未配置路径返回 `undefined`，其余异常一律抛。 */
 export function loadRecognizerSpec(
   filePath: string | undefined | null,

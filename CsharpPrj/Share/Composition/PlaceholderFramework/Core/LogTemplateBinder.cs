@@ -86,14 +86,25 @@ namespace Common.PlaceholderFramework.Core
             if (string.IsNullOrEmpty(template))
                 return new LogTemplateBinding(template ?? string.Empty, unbound, LogTemplateBinding.Empty);
 
-            var used = parameters == null || parameters.Count == 0
+            // 占位符 ↔ 载荷按**大小写不敏感**绑定：模板字段名与调用点载荷名长期各自演进
+            // （如 template=Membership / payload=membership），按 Ordinal 绑定会把实际存在的字段判成
+            // unbound + unused 双违例，且渲染出 {Membership:unbound} 丢掉真实值（取证能力受损）。
+            // 查表副本只在有载荷时建，模板无占位符的热路径零分配不变。
+            Dictionary<string, string>? lookup = null;
+            if (parameters is { Count: > 0 })
+            {
+                lookup = new Dictionary<string, string>(parameters.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var pair in parameters) lookup[pair.Key] = pair.Value;
+            }
+
+            var used = lookup is null
                 ? null
-                : new HashSet<string>(StringComparer.Ordinal);
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             var message = PlaceholderRx.Replace(template, match =>
             {
                 var key = match.Groups[1].Value;
-                if (parameters != null && parameters.TryGetValue(key, out var value) && value != null)
+                if (lookup != null && lookup.TryGetValue(key, out var value) && value != null)
                 {
                     used?.Add(key);
                     return CoerceValue(value);
@@ -103,14 +114,14 @@ namespace Common.PlaceholderFramework.Core
                 return "{" + key + UnboundSuffix + "}";
             });
 
-            if (used == null || used.Count == parameters!.Count)
+            if (used == null || lookup == null || used.Count == lookup.Count)
                 return new LogTemplateBinding(message, unbound, LogTemplateBinding.Empty);
 
             var unused = new List<string>();
-            foreach (var key in parameters!.Keys)
+            foreach (var key in lookup.Keys)
             {
                 if (used.Contains(key)) continue;
-                if (carried != null && carried.Contains(key, StringComparer.Ordinal)) continue;
+                if (carried != null && carried.Contains(key, StringComparer.OrdinalIgnoreCase)) continue;
                 unused.Add(key);
             }
             unused.Sort(StringComparer.Ordinal);

@@ -2,7 +2,7 @@
  * Canonicalize —— `RuleHit[] → CSG CanonicalForm`（P3-1/P3-2，唯一实现）。
  *
  * 纪律：
- * ① 映射**只读** `Config/conversation-canon.ushar`（DR-3：agent spec 禁写 CanonicalNodeType）；
+ * ① 映射**只读** `Config/model/conversation/conversation-canon.ushar`（DR-3：agent spec 禁写 CanonicalNodeType）；
  * ② 未映射 kind ⇒ 产出 `unrecognized` 节点（`slot=unknown`），**禁落 `Default` 冒充已知**（AX.NoSilentOutlet / A-4）；
  * ③ 三态显式：`applicable ∈ {Known, Unknown, NotApplicable}`，禁用 `FormState`/缺省值压平；
  * ④ 本模块不做业务成败判定，也不静默补节点（缺配 ⇒ `fault` 节点可见）。
@@ -19,7 +19,7 @@ export interface CanonMapping {
   readonly visible: boolean;
 }
 
-/** `conversation-canon.ushar` 解析结果（全仓唯一 CSG 映射面）。 */
+/** `conversation-canon.ushar` 解析结果（全仓唯一 CSG 映射面；位置见 `resolveConversationCanonPath`）。 */
 export interface ConversationCanon {
   readonly mappings: ReadonlyMap<string, CanonMapping>;
   readonly edgeTypes: ReadonlyMap<string, string>;

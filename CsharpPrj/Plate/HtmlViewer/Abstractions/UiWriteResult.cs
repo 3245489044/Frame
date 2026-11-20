@@ -21,10 +21,14 @@ public enum UiWriteStatus
     NotReady,
     /// <summary>按指纹/内容去重跳过。</summary>
     Skipped,
+    /// <summary>键冲突（重复稳定键）⇒ 整文档拒绝（C2：不做「跳过该节」的中间态）。</summary>
+    KeyConflict,
 }
 
 /// <summary>写回结果（协调器单点裁决；Written/Skipped = 具名目标，Changed = DOM 变更计数，Fallback = 显式回退动作）。
 /// <paramref name="Anomalies"/> = 键控对齐异常（如 duplicate-key-old/new），全链透传供日志/门禁可见化（不静默）。
+/// <paramref name="Conflicts"/> = 键冲突明细（C2；与 <paramref name="Anomalies"/> 分离：后者是 JS 侧回传，前者是写边界拒绝依据）。
+/// <paramref name="DocumentId"/> = 文档标识（C3 幂等键；缺省 = 调用链未提供）。
 /// <para><paramref name="UnchangedTargets"/>/<paramref name="FailedTargets"/> 把「未变」与「失败」从 <paramref name="Skipped"/>
 /// 中单列出来——<paramref name="Skipped"/> 仅作为「未触 DOM」的兼容聚合面（未变 ∪ 失败）。</para></summary>
 public sealed record UiWriteResult(
@@ -36,4 +40,6 @@ public sealed record UiWriteResult(
     string? TraceId = null,
     IReadOnlyList<string>? Anomalies = null,
     IReadOnlyList<string>? UnchangedTargets = null,
-    IReadOnlyList<string>? FailedTargets = null);
+    IReadOnlyList<string>? FailedTargets = null,
+    IReadOnlyList<string>? Conflicts = null,
+    string? DocumentId = null);

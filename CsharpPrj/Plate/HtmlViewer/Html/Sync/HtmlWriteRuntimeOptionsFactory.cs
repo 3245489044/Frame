@@ -20,6 +20,8 @@ public static class HtmlWriteRuntimeOptionsFactory
             MaxMsPerFlush = 120,
             // S2 转正：节批量写入口（一拍一 batch）；关掉即回旧逐目标路径（灰度回退）。
             UseSectionWriter = true,
+            // C2 迁移档：宿主可经 WF_UI_KEY_CONFLICT_MODE=enforce 翻档（声明读取单点 = HtmlKeyConflictPolicy）。
+            KeyConflictMode = HtmlKeyConflictPolicy.Resolve(),
             MaxNodesPerBeat = 1500,
             MaxNodesPerBeatBackground = 500,
             BulkNodeThreshold = 800,
@@ -35,8 +37,9 @@ public static class HtmlWriteRuntimeOptionsFactory
         ArgumentNullException.ThrowIfNull(options);
         return $"frameBudget={options.FrameBudget}, maxOps={options.MaxOpsPerFlush}, " +
                $"maxBytes={options.MaxBytesPerFlush}, maxMs={options.MaxMsPerFlush}, " +
-               $"interactiveFastPath={options.InteractiveFastPath}, maxMsCap={options.MaxMsPerFlush}, " +
+               $"interactiveFastPath={options.InteractiveFastPath}, " +
                $"sectionWriter={options.UseSectionWriter}, maxNodesPerBeat={options.MaxNodesPerBeat}, " +
-               $"bulkNode={options.BulkNodeThreshold}, bulkRatio={options.BulkRatioThreshold:F2}";
+               $"bulkNode={options.BulkNodeThreshold}, bulkRatio={options.BulkRatioThreshold:F2}, " +
+               $"keyConflictMode={options.KeyConflictMode}";
     }
 }

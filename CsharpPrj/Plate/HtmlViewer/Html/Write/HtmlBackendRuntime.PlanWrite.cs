@@ -187,20 +187,32 @@ public sealed partial class HtmlBackendRuntime
             : await WriteCoreAsync(effective, trace!, ct).ConfigureAwait(false);
         var elapsed = Environment.TickCount64 - started;
         var marshalWait = UiThreadMarshaler.TakePeakQueueWaitMs();
+        // C3 幂等键（TODO-11）：文档标识随计划下传（缺省 = 调用链未提供）；报告按文档聚合的唯一输入。
+        if (!string.IsNullOrWhiteSpace(plan?.DocumentId) && result.DocumentId is null)
+            result = result with { DocumentId = plan!.DocumentId };
         _metrics.OnMarshalWait(marshalWait);
-        // 指标只统计"真实落地"：未变/失败/空计划不计入耗时与整页渲染（防 P50/P95 被空写稀释）。
-        var applied = result.Status is UiWriteStatus.Applied or UiWriteStatus.Partial;
-        if (applied) _metrics.OnApplied(elapsed);
-        if (effective.Kind == UiWriteKind.FullDocument && applied)
+        // 指标只统计"真实触 DOM"：未变/失败/空计划不计入耗时与整页渲染（防 P50/P95 被空写稀释）。
+        // 口径分离（ERR-1）：Touched = 触过 DOM（含 Partial），IsLanded = 判定落地（仅 Applied）——两者不得互换。
+        var touched = UiLandingVerdictRule.Touched(result);
+        if (touched) _metrics.OnApplied(elapsed);
+        if (effective.Kind == UiWriteKind.FullDocument && touched)
             _metrics.OnRender(EstimateBytes(effective.Targets));
         if (_options.FrameBudget && elapsed > _options.MaxMsPerFlush)
             _metrics.OnDegrade("slow-flush");
 
-        // L-01/L-02：一次写回只产一条轨迹——Tree/Leaf/TreeAndLeaf 子写只回结构，汇总在本层唯一发射。
-        Report("EventBridge_writeback",
-            $"写回协调器 {plan?.Kind} source={source} planSource={plan?.Source} trace={trace} sourceFrom={traceSource}: {result.Status}, written=[{string.Join(",", result.Written)}], " +
-            $"unchanged=[{string.Join(",", result.UnchangedTargets ?? Array.Empty<string>())}], failed=[{string.Join(",", result.FailedTargets ?? Array.Empty<string>())}], " +
-            $"elapsedMs={elapsed}, marshalWaitMs={marshalWait}{(result.Anomalies is { Count: > 0 } ? ", anomalies=1" : string.Empty)}");
+        // C5 单出口：一次写回恰一条报告（裁决字段 = UiLandingVerdict 单点映射，禁各层再判）。
+        // 区域明细/失败明细只在下述条件行输出（Applied 时不再重复叙述三遍）。
+        var verdict = UiLandingVerdictRule.From(result);
+        Report("HtmlWriteReport",
+            $"write kind={plan?.Kind} source={source} trace={trace} verdict={verdict} status={result.Status}, " +
+            $"written={result.Written.Count}, unchanged={result.UnchangedTargets?.Count ?? 0}, failed={result.FailedTargets?.Count ?? 0}, " +
+            $"conflicts={result.Conflicts?.Count ?? 0}, anomalies={result.Anomalies?.Count ?? 0}, elapsedMs={elapsed}, marshalWaitMs={marshalWait}, " +
+            $"documentId={(string.IsNullOrWhiteSpace(result.DocumentId) ? "-" : result.DocumentId)}");
+        if (verdict != UiLandingVerdict.Applied)
+            Report("EventBridge_writeback",
+                $"写回未落地明细 {plan?.Kind} source={source} planSource={plan?.Source} trace={trace} sourceFrom={traceSource}: {result.Status}, written=[{string.Join(",", result.Written)}], " +
+                $"unchanged=[{string.Join(",", result.UnchangedTargets ?? Array.Empty<string>())}], failed=[{string.Join(",", result.FailedTargets ?? Array.Empty<string>())}], " +
+                $"conflicts=[{string.Join(";", result.Conflicts ?? Array.Empty<string>())}]");
         ReportMetricsIfDue();
         return result;
     }
@@ -394,8 +406,9 @@ public sealed partial class HtmlBackendRuntime
                     if (r.Status is UiWriteStatus.NotFound or UiWriteStatus.NotReady)
                         Report("EventBridge_writeback",
                             $"键控树写回 {name} 未落地（{r.Status}）trace={trace}");
-                    // X-5：anomalies 非空 ⇒ 失败/部分（不计入 written），判据不合格不放行。
-                    if ((r.Status is UiWriteStatus.Applied or UiWriteStatus.Partial) && r.Anomalies is not { Count: > 0 })
+                    // X-5：计入 written 的判据 = 落地裁决单点（anomalies/conflicts 非空 ⇒ Partial ⇒ 非落地），
+                    // 禁在本层再用 Status 枚举拼第二套「算不算成功」（ERR-2/ERR-9）。
+                    if (UiLandingVerdictRule.IsLanded(r))
                     {
                         _ledger.Commit(treeSlotKey, treeVersion, treeFp);
                         written.Add(name);

@@ -2,6 +2,13 @@
 
 namespace UiBackend.Html;
 
+/// <summary>键冲突处置档（C2）：Shadow = 只报可见化；Enforce = 整文档拒绝（<c>UiWriteStatus.KeyConflict</c>）。</summary>
+public enum KeyConflictPolicy
+{
+    Shadow = 0,
+    Enforce,
+}
+
 /// <summary>
 /// 写回运行时开关与帧预算（B5-1：L3 配置级，运行时可变）。
 /// <para>默认值语义：<see cref="FrameBudget"/>=false ⇒ 只记账不丢弃（零回归）；
@@ -42,6 +49,13 @@ public sealed record UiWriteRuntimeOptions
 
     /// <summary>节批量写入口开关（关 ⇒ 旧逐目标 WriteCoreAsync 路径，灰度回退）。</summary>
     public bool UseSectionWriter { get; init; }
+
+    /// <summary>
+    /// 键冲突处置档（C2 三档迁移的唯一开关）：<see cref="KeyConflictPolicy.Shadow"/> = 只报可见化、仍落地（现状等价）；
+    /// <see cref="KeyConflictPolicy.Enforce"/> = 重复键整文档拒绝（<see cref="UiBackend.Abstractions.UiWriteStatus.KeyConflict"/>）。
+    /// <para>缺省 Shadow：翻档是声明一行，不是改代码（迁移纪律同 CallGovernance）。</para>
+    /// </summary>
+    public KeyConflictPolicy KeyConflictMode { get; init; } = KeyConflictPolicy.Shadow;
 
     /// <summary>交互车道预留（毫秒/窗口；只记账不阻断，供 queueMs 分账判定）。</summary>
     public int InteractiveReserveMs { get; init; } = 12;

@@ -22,9 +22,13 @@ public sealed class HtmlTreeWriter : IUiTreeChannel
     };
 
     private readonly IHtmlChannel _channel;
+    private readonly bool _enforceKeyConflict;
 
-    public HtmlTreeWriter(IHtmlChannel channel)
-        => _channel = channel ?? throw new System.ArgumentNullException(nameof(channel));
+    public HtmlTreeWriter(IHtmlChannel channel, bool enforceKeyConflict = false)
+    {
+        _channel = channel ?? throw new System.ArgumentNullException(nameof(channel));
+        _enforceKeyConflict = enforceKeyConflict;
+    }
 
     private readonly DiagnosticPort _diagnostics = new();
 
@@ -43,6 +47,21 @@ public sealed class HtmlTreeWriter : IUiTreeChannel
     public async Task<UiWriteResult> ReconcileAsync(string? rootName, UiNode tree, UiInteractionSnapshot? interaction = null, CancellationToken ct = default)
     {
         var name = rootName ?? string.Empty;
+        // C2 写边界键唯一性（前置于落地）：同父重复键 + 全局重复具名锚（ERR-6）——两条判据同一实现。
+        var conflicts = KeyPathGuard.FindAll(tree);
+        if (conflicts.Count > 0)
+        {
+            // 分键（DUP-11）：本处 = 写边界守卫拦截，JS 回传异常 = Reconcile_anomaly；两者共享一个键则无法区分来源。
+            Report("Reconcile_key_conflict",
+                $"键控树写回 {name} 键冲突 {conflicts.Count} 处：[{string.Join(";", conflicts)}] shadow={(_enforceKeyConflict ? "false" : "true")}"
+                + (_enforceKeyConflict ? " → 整文档拒绝（KeyConflict）" : " → 影子（Enforce 档下才拒绝）"));
+            if (_enforceKeyConflict)
+                return new UiWriteResult(
+                    UiWriteStatus.KeyConflict,
+                    System.Array.Empty<string>(),
+                    new[] { name },
+                    Conflicts: conflicts);
+        }
         var nameJson = JsonSerializer.Serialize(name);
         var treeJson = SerializeTree(tree);
         var stateJson = SerializeInteraction(interaction);
@@ -54,17 +73,16 @@ public sealed class HtmlTreeWriter : IUiTreeChannel
         var raw = HtmlElementNode.UnwrapString(await _channel.ExecuteScriptAsync(script, ct).ConfigureAwait(false));
         var (status, changed, anomalies) = MapStatus(raw);
         // X-5：对齐异常不构成「成功/放行」依据（判据不合格 ⇒ ⊥，对齐 axioms:AX-FRAME.CriterionWellFormedness）——
-        // anomalies 非空 ⇒ Partial 且**不计入 written**（skipped=[name]），供上层显式自愈而非「静默成功」。
-        var anomaliesPresent = anomalies is { Count: > 0 };
-        var applied = (status is UiWriteStatus.Applied or UiWriteStatus.Partial) && !anomaliesPresent;
-        // 写失败/异常可见化（治 E-6 静默）：非 applied 时透出回串原文（截断），供上层定向自愈。
-        if (!applied)
+        // 提交判据 = 协议状态本身：MapStatus 只在无 anomalies 时产 Applied；Partial/Failed ⇒ 不计入 written（skipped=[name]）。
+        var committed = status is UiWriteStatus.Applied;
+        // 写失败/异常可见化（治 E-6 静默）：非提交时透出回串原文（截断），供上层定向自愈。
+        if (!committed)
             Report("EventBridge_writeback",
                 $"键控树写回 {name} 未落地 status={status} raw={(string.IsNullOrEmpty(raw) ? "<empty>" : raw.Length > 160 ? raw.Substring(0, 160) : raw)}");
         return new UiWriteResult(
             status,
-            applied ? new[] { name } : System.Array.Empty<string>(),
-            applied ? System.Array.Empty<string>() : new[] { name },
+            committed ? new[] { name } : System.Array.Empty<string>(),
+            committed ? System.Array.Empty<string>() : new[] { name },
             Changed: changed,
             Anomalies: anomalies);
     }

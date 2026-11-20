@@ -86,26 +86,35 @@ public sealed record UiWritePlan(
     string? Fingerprint = null,
     UiInteractionSnapshot? Interaction = null,
     string? TraceId = null,
-    UiWriteSource Source = UiWriteSource.Mount)
+    UiWriteSource Source = UiWriteSource.Mount,
+    string? DocumentId = null)
 {
     /// <summary>不写（显式空计划）。</summary>
     public static UiWritePlan Skip { get; } = new(UiWriteKind.Skip, Array.Empty<UiWriteTarget>());
 
     /// <summary>单区域计划（HTML 片段写作载荷）。</summary>
-    public static UiWritePlan Region(string regionName, string html, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount)
-        => new(UiWriteKind.Region, new[] { new UiWriteTarget(regionName, html) }, fingerprint, null, null, source);
+    public static UiWritePlan Region(string regionName, string html, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount, string? documentId = null)
+        => new(UiWriteKind.Region, new[] { new UiWriteTarget(regionName, html) }, fingerprint, null, null, source, documentId);
+
+    /// <summary>
+    /// 区域**清空**计划（唯一显式清空入口）。
+    /// <para>存在理由（ERR-4）：空载荷此前只能靠「函数返回空串」间接表达，与「本拍无产出」不可区分；
+    /// 清空必须是指令，不是缺值。非计划路径的空文本仍按「无内容写回」处理（不触 DOM）。</para>
+    /// </summary>
+    public static UiWritePlan Clear(string regionName, UiWriteSource source = UiWriteSource.Interactive, string? documentId = null)
+        => new(UiWriteKind.Region, new[] { new UiWriteTarget(regionName, string.Empty) }, null, null, null, source, documentId);
 
     /// <summary>多区域计划。</summary>
-    public static UiWritePlan Regions(IReadOnlyList<UiWriteTarget> regions, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount)
-        => new(UiWriteKind.Region, regions, fingerprint, null, null, source);
+    public static UiWritePlan Regions(IReadOnlyList<UiWriteTarget> regions, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount, string? documentId = null)
+        => new(UiWriteKind.Region, regions, fingerprint, null, null, source, documentId);
 
     /// <summary>键控节点树计划（单区域）。</summary>
     public static UiWritePlan Tree(string regionName, UiNode tree, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount)
         => new(UiWriteKind.Tree, new[] { new UiWriteTarget(regionName, tree) }, fingerprint, null, null, source);
 
     /// <summary>键控节点树计划（多区域；每目标 payload = <see cref="UiNode"/>）。</summary>
-    public static UiWritePlan Trees(IReadOnlyList<UiWriteTarget> trees, UiInteractionSnapshot? interaction = null, string? fingerprint = null, string? traceId = null, UiWriteSource source = UiWriteSource.Mount)
-        => new(UiWriteKind.Tree, trees, fingerprint, interaction, traceId, source);
+    public static UiWritePlan Trees(IReadOnlyList<UiWriteTarget> trees, UiInteractionSnapshot? interaction = null, string? fingerprint = null, string? traceId = null, UiWriteSource source = UiWriteSource.Mount, string? documentId = null)
+        => new(UiWriteKind.Tree, trees, fingerprint, interaction, traceId, source, documentId);
 
     /// <summary>带追踪号的键控节点树计划（多区域）。</summary>
     public static UiWritePlan TreesTraced(IReadOnlyList<UiWriteTarget> trees, UiInteractionSnapshot? interaction, string? traceId)
@@ -125,7 +134,6 @@ public sealed record UiWritePlan(
     /// <summary>叶子定点写计划。</summary>
     public static UiWritePlan Leaf(string name, string value)
         => new(UiWriteKind.Leaf, new[] { new UiWriteTarget(name, value) });
-
     /// <summary>多点叶子定点写计划（替换易变叶子值，不重渲染区域）。</summary>
     public static UiWritePlan Leaves(IReadOnlyList<UiWriteTarget> leaves, UiInteractionSnapshot? interaction = null, string? traceId = null, UiWriteSource source = UiWriteSource.Mount)
         => new(UiWriteKind.Leaf, leaves, null, interaction, traceId, source);
@@ -148,10 +156,10 @@ public sealed record UiWritePlan(
 
     /// <summary>同拍组合计划（树 → 流 → 叶子；载荷形态分派）。</summary>
     public static UiWritePlan Composite(
-        IReadOnlyList<UiWriteTarget> targets, UiInteractionSnapshot? interaction = null, string? traceId = null, UiWriteSource source = UiWriteSource.Mount)
-        => new(UiWriteKind.Composite, targets, null, interaction, traceId, source);
+        IReadOnlyList<UiWriteTarget> targets, UiInteractionSnapshot? interaction = null, string? traceId = null, UiWriteSource source = UiWriteSource.Mount, string? documentId = null)
+        => new(UiWriteKind.Composite, targets, null, interaction, traceId, source, documentId);
 
     /// <summary>整文档写计划（唯一整页出口；缺省 Mount 语义）。</summary>
-    public static UiWritePlan FullDocument(string html, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount)
-        => new(UiWriteKind.FullDocument, new[] { new UiWriteTarget(null, html) }, fingerprint, null, null, source);
+    public static UiWritePlan FullDocument(string html, string? fingerprint = null, UiWriteSource source = UiWriteSource.Mount, string? documentId = null)
+        => new(UiWriteKind.FullDocument, new[] { new UiWriteTarget(null, html) }, fingerprint, null, null, source, documentId);
 }

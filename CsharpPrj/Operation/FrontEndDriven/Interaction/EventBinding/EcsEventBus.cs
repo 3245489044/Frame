@@ -742,7 +742,7 @@ public sealed class EcsEventBus : IInteractionEventPort
             try
             {
                 var pageResult = await regionWriter!.ExecutePlanAsync(pagePlan, opId.ToString("N")).ConfigureAwait(false);
-                if (IsLandingApplied(pageResult))
+                if (UiLandingVerdictRule.IsLanded(pageResult))
                 {
                     return true;
                 }
@@ -794,7 +794,8 @@ public sealed class EcsEventBus : IInteractionEventPort
                 try
                 {
                     var regionResult = await regionWriter.ExecutePlanAsync(plan, opId.ToString("N")).ConfigureAwait(false);
-                    if (IsLandingApplied(regionResult))
+                    // C4：裁决单点（UiLandingVerdictRule）；本层不再用 Status 枚举自判。
+                    if (UiLandingVerdictRule.IsLanded(regionResult))
                     {
                         return true;
                     }
@@ -896,10 +897,12 @@ public sealed class EcsEventBus : IInteractionEventPort
             try
             {
                 var write = await regionWriter.WriteRegionAsync(disposition.RegionKey!, text, append, opId.ToString("N")).ConfigureAwait(false);
+                // C4：区域写落地也必须消费结果（此前不看 write.Status 一律 return true ⇒ 失败被伪装成功）。
+                var regionVerdict = UiLandingVerdictRule.From(write);
                 FrontEndDrivenLog.Log("EcsEventBus_Dispatch_output_region_written",
                     new { opId, controlName = evt.ControlName, functionName = binding.FunctionName,
-                          region = disposition.RegionKey, append, status = write.Status.ToString() });
-                return true;
+                          region = disposition.RegionKey, append, status = write.Status.ToString(), verdict = regionVerdict.ToString() });
+                return regionVerdict == UiLandingVerdict.Applied;
             }
             catch (Exception ex)
             {
@@ -933,17 +936,13 @@ public sealed class EcsEventBus : IInteractionEventPort
     }
 
     /// <summary>
-    /// 写回结果是否算「已落地」（F13）：<c>Partial</c> = 有目标失败/键控对齐异常（duplicate-key 等），
-    /// 不得与成功并存；<c>Failed/NotFound/NotReady</c> 同理。仅 Applied/未变/无动作视为成功。
+    /// 失败原因（可诊断）：优先枚举态 + 失败目标/异常/键冲突，避免只剩一条 "success=true"。
+    /// 裁决口径唯一 = <see cref="UiLandingVerdictRule"/>（本层不再持有第二套 success 判定）。
     /// </summary>
-    private static bool IsLandingApplied(UiWriteResult result)
-        => (result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped or UiWriteStatus.Nothing)
-           && result.Anomalies is not { Count: > 0 };
-
-    /// <summary>失败原因（可诊断）：优先枚举态 + 失败目标/异常，避免只剩一条 "success=true"。</summary>
     private static string ResultReason(UiWriteResult result)
-        => $"status={result.Status}"
+        => $"verdict={UiLandingVerdictRule.From(result)}; status={result.Status}"
            + (result.FailedTargets is { Count: > 0 } ? $"; failed=[{string.Join(",", result.FailedTargets)}]" : string.Empty)
+           + (result.Conflicts is { Count: > 0 } ? $"; conflicts=[{string.Join(";", result.Conflicts)}]" : string.Empty)
            + (result.Anomalies is { Count: > 0 } ? $"; anomalies=[{string.Join(";", result.Anomalies)}]" : string.Empty);
 
     /// <summary>

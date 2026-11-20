@@ -119,4 +119,26 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-SurfaceSceneSingle.ps1'
         Layer    = 'gate'
     }
+
+    # ── HTML 通道边界（C1/C4/C5；批 M0）────────────────────────────────────────
+    HtmlWritePayloadSingle = @{
+        Declared = 'HtmlWritePayloadSingle'
+        Carrier  = 'UiWritePlan.Region/FullDocument + UiStreamItem 构造点计数（源码静态，棘轮只降不升）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-HtmlWritePayload.ps1'
+        Layer    = 'gate'
+    }
+
+    LandingVerdictSingle = @{
+        Declared = 'LandingVerdictSingle'
+        Carrier  = 'UiLandingVerdictRule.From 定义点=1 + 编排层 UiWriteStatus 引用=0 + Task.Delay≤基线'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-LandingVerdictSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    HtmlWriteReportSingle = @{
+        Declared = 'HtmlWriteReportSingle'
+        Carrier  = 'Report("HtmlWriteReport") 发射点=1 + EventBridge_writeback 发射点≤基线'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-HtmlWriteReportSingle.ps1'
+        Layer    = 'gate'
+    }
 }

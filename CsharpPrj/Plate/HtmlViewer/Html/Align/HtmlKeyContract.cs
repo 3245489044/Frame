@@ -8,38 +8,25 @@ namespace UiBackend.Html;
 
 /// <summary>
 /// 键契约（KeyContract）——把 <see cref="HtmlKeyGuard"/> 从「<c>&lt;details&gt;</c> 有没有键」升级为
-/// **全元素 × 同父键唯一性**：同一父级下，参与对齐的稳定键（<see cref="HtmlKey.NodeKey"/>：IdentityKey ∪ NamedAnchor）
-/// 必须唯一；重复即违规（可装配期 fail-fast 或门禁判据）。
+/// **同父身份键唯一 + 具名锚全局唯一**（判据本体 = <see cref="KeyPathGuard.FindAll"/>，本类只做模板文本适配）：
+/// 同一父级下参与对齐的稳定键（<see cref="HtmlKey.NodeKey"/>）必须唯一；<c>id</c>/<c>data-name</c> 跨父重复同样违规
+/// （find-by-name 取第一个命中 ⇒ 写回落到错误节点）。重复即违规（可装配期 fail-fast 或门禁判据）。
 /// <para>纯结构扫描（零领域语义、零状态），对象域 = 模板文本；判据载体 = 解析后的节点树（结构事实，非作者叙述）。</para>
 /// </summary>
 public static class HtmlKeyContract
 {
     /// <summary>校验单个模板：返回违规描述（空 = 通过）。</summary>
+    /// <remarks>
+    /// 判据**单一实现** = <see cref="KeyPathGuard.FindAll"/>（同父身份键 + 全局具名锚）：
+    /// 模板文本与运行期树共用同一解析器（<see cref="HtmlNodeParser"/>）与同一判据，禁第二份 seen 表（DUP-4）。
+    /// </remarks>
     public static IReadOnlyList<string> ValidateTemplate(string templateName, string? html)
     {
         var violations = new List<string>();
         if (string.IsNullOrEmpty(html)) return violations;
         var root = HtmlNodeParser.Parse(html);
-        UiNodeTrees.Walker.Walk(root, (node, _) =>
-        {
-            if (node.Children is not { Count: > 0 }) return;
-            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var child in node.Children)
-            {
-                var key = HtmlKey.NodeKey.Derive(child);
-                if (key is null) continue;
-                if (seen.TryGetValue(key, out var count))
-                {
-                    seen[key] = count + 1;
-                    violations.Add(
-                        $"{templateName}: 同父键冲突 [{key}]（同父第 {count + 1} 个）—— 身份键/具名锚在同一父级必须唯一");
-                }
-                else
-                {
-                    seen[key] = 1;
-                }
-            }
-        });
+        foreach (var conflict in KeyPathGuard.FindAll(root))
+            violations.Add($"{templateName}: 键冲突 [{conflict}] —— 身份键同父唯一 / 具名锚全局唯一");
         return violations;
     }
 

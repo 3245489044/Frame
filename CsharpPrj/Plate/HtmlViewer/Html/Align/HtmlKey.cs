@@ -41,4 +41,7 @@ public static class HtmlKey
 
     /// <summary>HTML 稳定键实例（L1 通用契约 <see cref="UiNodeKey"/> 的 HTML 落地；单一键源）。</summary>
     public static readonly UiNodeKey NodeKey = new(AlignAttributes);
+
+    /// <summary>具名锚键实例（跨父**全局唯一**判据的单一键源；<c>id</c> 按 HTML 语义全局唯一，<c>data-name</c> 是 find-by-name 目标）。</summary>
+    public static readonly UiNodeKey NamedAnchorKey = new(NamedAnchor);
 }

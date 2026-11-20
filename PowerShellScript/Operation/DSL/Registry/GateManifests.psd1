@@ -3725,5 +3725,40 @@
         Tier   = 'fast'
         Note   = '表面词表单源：每组语义 enum 定义点=1 / 旧枚举名定义=0 / 互转 switch=0 / SurfaceHostFacts 无键写重载=0'
     }
+
+    # ── HTML 通道边界（C1/C4/C5；M0 判据先行 → m0g 入 fast 集合）────────────────
+    # 注意：Args 只给 Check；这批脚本的 -NegativeControl 是「只跑负对照就退出」形态，
+    # 若在清单里带 NegativeControl=$true，常规巡检会退化成只跑自检（假绿）。自检请显式调 -SelfTest。
+    FragmentBoundary = @{
+        Domain = 'Process'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '渲染产物边界：序列化出口 ≤ 基线（棘轮）+ 扫描面 ≥ 下限 + 渲染链无造串解串 + 会话模板无 |raw'
+    }
+
+    HtmlWritePayloadSingle = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'HTML 字符串载荷构造点 ≤ 基线（棘轮只降不升）+ 扫描面 ≥ 下限'
+    }
+
+    LandingVerdictSingle = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '落地裁决单点：UiLandingVerdictRule.From 定义点=1 + 编排层枚举自判=0 + 写实现层「Partial 当成功」=0'
+    }
+
+    HtmlWriteReportSingle = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '写回观测单出口：HtmlWriteReport 发射点=1 + 明细棘轮 + 诊断映射 msgId 全部已注册'
+    }
 }
 

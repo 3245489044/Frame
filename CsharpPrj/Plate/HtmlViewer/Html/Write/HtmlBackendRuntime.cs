@@ -103,7 +103,8 @@ public sealed partial class HtmlBackendRuntime : IUiRenderExecutor, IDisposable
         _options = options ?? UiWriteRuntimeOptions.Default;
         _metrics = metrics ?? new UiWriteMetrics();
         _lastMetricsReportMs = Environment.TickCount64;
-        _treeWriter = new HtmlTreeWriter(channel) { Diagnostics = Report };
+        _treeWriter = new HtmlTreeWriter(channel, enforceKeyConflict: _options.KeyConflictMode == KeyConflictPolicy.Enforce)
+            { Diagnostics = Report };
         Readiness = new HtmlRuntimeReadinessReport();
         _eventBridge = new HtmlEventBridge(declaration, channel, invoker);
         // P0：事件桥的计划产物（RenderOutput.Plan）经本运行时（写协调器）单点落地——领域侧只产产物、不触通道。

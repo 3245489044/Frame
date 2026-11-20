@@ -238,9 +238,10 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             + $" | coldWriteFailures={ColdWriteFailures}";
     }
 
-    /// <summary>配置只读视图（无 key 值；UI/status 唯一读面）。</summary>
+    /// <summary>配置只读视图（无 key 值；只给 configured/none 与不可逆指纹）。</summary>
     public GateConfigView GetConfig()
-        => new(Upstream, UpstreamProvider, AuthState, _options.ConfigPath, _dataRoot, _options.UpstreamTimeoutSec);
+        => new(Upstream, UpstreamProvider, AuthState, _options.ConfigPath, _dataRoot, _options.UpstreamTimeoutSec,
+            GateSecrets.Fingerprint(UpstreamApiKey));
 
     /// <summary>保存并热应用配置（先校验/写盘，成功后才改运行时面；失败不改变运行时面）。</summary>
     public string SetConfig(GateConfigUpdate update)
@@ -269,23 +270,43 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     public void ApplyConfig(GateConfigUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        if (!string.IsNullOrWhiteSpace(update.Upstream))
+        ApplyRuntime(update.Upstream, update.UpstreamProvider, update.ApiKey, update.ClearApiKey, replaceMissing: false);
+    }
+
+    /// <summary>
+    /// 整份声明重载（配置文件变更时）：文件是唯一真源 ⇒ 字段被删即清除（key/provider 移除后立刻失效）。
+    /// 只写运行时面；listen/阈值/upstreamTimeoutSec/定价表仍是启动快照。
+    /// </summary>
+    public void ReloadConfig(GateConfigFile file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ApplyRuntime(file.Upstream, file.UpstreamProvider, file.UpstreamApiKey, clearApiKey: false, replaceMissing: true);
+    }
+
+    private void ApplyRuntime(
+        string? upstream, string? provider, string? apiKey, bool clearApiKey, bool replaceMissing)
+    {
+        if (!string.IsNullOrWhiteSpace(upstream))
         {
-            Volatile.Write(ref _upstream, NormalizeUpstream(update.Upstream));
+            Volatile.Write(ref _upstream, NormalizeUpstream(upstream));
         }
 
-        if (!string.IsNullOrWhiteSpace(update.UpstreamProvider))
+        if (replaceMissing || !string.IsNullOrWhiteSpace(provider))
         {
-            Volatile.Write(ref _upstreamProvider, update.UpstreamProvider.Trim());
+            Volatile.Write(ref _upstreamProvider, string.IsNullOrWhiteSpace(provider) ? null : provider.Trim());
         }
 
-        if (update.ClearApiKey)
+        if (clearApiKey)
         {
             Volatile.Write(ref _apiKey, null);
         }
-        else if (!string.IsNullOrWhiteSpace(update.ApiKey))
+        else if (!string.IsNullOrWhiteSpace(apiKey))
         {
-            Volatile.Write(ref _apiKey, update.ApiKey);
+            Volatile.Write(ref _apiKey, apiKey);
+        }
+        else if (replaceMissing)
+        {
+            Volatile.Write(ref _apiKey, null);
         }
     }
 

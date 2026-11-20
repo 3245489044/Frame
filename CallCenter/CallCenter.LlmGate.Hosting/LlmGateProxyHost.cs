@@ -33,6 +33,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
     private readonly RecursionHopGuard _hopGuard;
     private readonly Action<string>? _log;
     private readonly TimeProvider _time = TimeProvider.System;
+    private FileSystemWatcher? _configWatcher;
+    private Timer? _reloadDebounce;
 
     private LlmGateProxyHost(
         WebApplication app, GateCore core, IPriceTable prices, Action<string>? log)
@@ -71,6 +73,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
         await app.StartAsync(ct).ConfigureAwait(false);
         LlmGatePorts.Bind(core, core);
+        host.StartConfigWatch();
         log?.Invoke($"[llm-gate] listen={options.Listen} upstream={options.Upstream} mode={options.Mode}"
             + $" auth={(string.IsNullOrWhiteSpace(options.UpstreamApiKey) ? "none" : "configured")}"
             + $" config={options.ConfigPath ?? "(默认)"} dataRoot={options.DataRoot ?? "(默认)"}");
@@ -81,6 +84,10 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _configWatcher?.Dispose();
+        _configWatcher = null;
+        _reloadDebounce?.Dispose();
+        _reloadDebounce = null;
         _core.Pending.Clear();
         try
         {
@@ -172,6 +179,63 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
         // OpenAI 兼容 wire（含任意路径）：低优先级 catch-all。
         app.Map("/{**path}", (HttpContext ctx) => HandleProxyAsync(ctx));
+    }
+
+    // ================= 配置热重载 =================
+
+    /// <summary>
+    /// 配置文件监听：可写覆盖层被任何一方写入（窗口离线保存 / 手工编辑 / 其它工具）⇒ 去抖后整份重载。
+    /// 只重载运行时面（upstream/key/provider）；listen/阈值/upstreamTimeoutSec/定价表仍是启动快照。
+    /// </summary>
+    private void StartConfigWatch()
+    {
+        var path = GateDataPaths.ResolveWritableConfigPath(_core.Options.DataRoot);
+        var dir = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(Path.GetFileName(path)))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var watcher = new FileSystemWatcher(dir, Path.GetFileName(path))
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+            };
+            watcher.Changed += OnConfigFileChanged;
+            watcher.Created += OnConfigFileChanged;
+            watcher.Renamed += OnConfigFileChanged;
+            watcher.EnableRaisingEvents = true;
+
+            _reloadDebounce = new Timer(_ => ReloadConfigFile(), state: null,
+                Timeout.Infinite, Timeout.Infinite);
+            _configWatcher = watcher;
+            _log?.Invoke($"[llm-gate] config-watch={path}");
+        }
+        catch (Exception ex)
+        {
+            // 监听不可用不阻断代理：写入仍落盘，下次启动生效；原因可见化，不静默吞。
+            _log?.Invoke($"[llm-gate] config-watch 不可用：{ex.Message}");
+        }
+    }
+
+    /// <summary>写入抖动合并（编辑器/原子替换会连发多次事件）。</summary>
+    private void OnConfigFileChanged(object sender, FileSystemEventArgs e)
+        => _reloadDebounce?.Change(dueTime: 200, period: Timeout.Infinite);
+
+    private void ReloadConfigFile()
+    {
+        var path = GateDataPaths.ResolveWritableConfigPath(_core.Options.DataRoot);
+        try
+        {
+            _core.ReloadConfig(GateConfigFile.Load(path));
+            _log?.Invoke($"[llm-gate] config-reloaded upstream={_core.Upstream} auth={_core.AuthState.Wire()}");
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"[llm-gate] config-reload 失败：{ex.Message}");
+        }
     }
 
     private static async Task<T?> ReadJsonAsync<T>(HttpContext ctx)

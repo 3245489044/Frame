@@ -97,7 +97,9 @@ public static class LlmGateLibrary
             {
                 try
                 {
-                    return ports.Control.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider));
+                    var message = ports.Control.SetConfig(new GateConfigUpdate(upstream, apiKey, ClearApiKey: false, provider));
+                    var fingerprint = GateSecrets.Fingerprint(apiKey);
+                    return fingerprint is null ? message : message + $" | keyfp={fingerprint}";
                 }
                 catch (Exception ex) when (IsGateUnreachable(ex))
                 {
@@ -152,7 +154,8 @@ public static class LlmGateLibrary
         var path = GateDataPaths.ResolveConfigPath();
         var config = GateConfigFile.Load(path);
         var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
-        return $"source=file | upstream={config.Upstream} | auth={auth}"
+        var fingerprint = GateSecrets.Fingerprint(config.UpstreamApiKey) ?? "未知";
+        return $"source=file | upstream={config.Upstream} | auth={auth} | keyfp={fingerprint}"
             + $" | provider={config.UpstreamProvider ?? "(按主机推断)"}"
             + $" | config={path}"
             + $" | dataRoot={config.DataRoot ?? "(默认)"}"
@@ -168,7 +171,8 @@ public static class LlmGateLibrary
         {
             var config = GateConfigFile.SavePartial(path, upstream, apiKey, clearApiKey, provider);
             var auth = string.IsNullOrWhiteSpace(config.UpstreamApiKey) ? "none" : "configured";
-            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | upstream={config.Upstream}";
+            var fingerprint = GateSecrets.Fingerprint(config.UpstreamApiKey) ?? "未知";
+            return $"已保存（gate 未运行，重启 gate 后生效） | config={path} | auth={auth} | keyfp={fingerprint} | upstream={config.Upstream}";
         }
         catch (Exception ex)
         {
@@ -188,6 +192,7 @@ public static class LlmGateLibrary
 
             var view = ports.Control.GetConfig();
             return $"source=gate | upstream={view.Upstream} | auth={view.AuthState.Wire()}"
+                + $" | keyfp={view.KeyFingerprint ?? "未知"}"
                 + $" | provider={view.UpstreamProvider ?? "(按主机推断)"}"
                 + $" | config={view.ConfigPath ?? "(默认)"}"
                 + $" | dataRoot={view.DataRoot ?? "(默认)"}"

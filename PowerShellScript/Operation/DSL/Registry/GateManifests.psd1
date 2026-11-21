@@ -3102,6 +3102,56 @@
         Note   = '聚拢点装配守卫 GP1–GP7：PointId 唯一/视图已声明/IGatherModule 全覆盖/单表外禁直接 new/Owner/门控已登记/负对照'
     }
 
+    GatherSingleReadPort = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'UI 单读端口（RP1–RP5）：关系快照读实现=1 / 死读法=0 / 树直读≤基线（棘轮）/ 正负对照'
+    }
+
+    PipelineFrameSingle = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'pipeline 帧源单源（PF1–PF5）：帧源=1 / plan+publish 定义各=1 / 计划调用=1 / 正负对照'
+    }
+
+    UiStatePersisted = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'UI 状态持久化（US1–US5）：写穿=1 / 回填=1 / 声明存在 / 空因可见 / 负对照'
+    }
+
+    UiCommandSingle = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'UI 命令账（UC1–UC5）：Append=1 / 调用点=1 / 写点=1 / 声明存在 / 负对照'
+    }
+
+    UiRevisionCacheStyle = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'UI 版本键缓存（UR1–UR6）：键构造=1 / 键含 version / 使用点=1 / 物化同形 / 声明 / 负对照'
+    }
+
     TypeCatalog = @{
         Domain = 'Agent'
         Family = 'Declaration'
@@ -3934,6 +3984,14 @@
         Tier   = 'fast'
         Expect = 0
         Note   = '分发单入口（C5）：work_dispatch=1 / 写 work item=1 / 绕行=0 / 幂等键=命令幂等键 / 负对照必红'
+    }
+
+    ReorgSingle = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '节点/轮次重构为任务（A0）：流三向闭合 / 零业务分支 / task 写点=1 / verdict 写点=1 / 空因可见 / 负对照必红'
     }
 }
 

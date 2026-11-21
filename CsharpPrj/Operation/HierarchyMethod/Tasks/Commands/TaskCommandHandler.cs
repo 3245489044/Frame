@@ -16,6 +16,8 @@ namespace Operation.HierarchyMethod.Tasks.Commands;
 /// <summary>
 /// 任务命令唯一实现：复用已有成员 → 建 task 簿记 → 显式归拢父历史。
 /// 孤立 task（ParentHistories 为空）合法，不写任何 history 边。
+/// <para>DUP-3 边界登记：本类是「实体创建 canonical」写面（Agent.Contract.Work.TaskCreationFaces.Canonical）；
+/// 激活适配（intent task.upsert → 池）不得替代本类建实体。</para>
 /// <para>
 /// 归拢统一经 <see cref="ITaskHistoryCommandPort"/>（单父预检 / 自环 / 已归拢带现父，判据单源）；
 /// 创建期多父走 <see cref="ITaskHistoryCommandPort.AttachForCreationAsync"/>（显式分模式，不绕过单父判据）。

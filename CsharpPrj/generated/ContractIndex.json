@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-20T18:49:13.5684523Z",
+  "builtAt": "2026-11-21T04:10:09.7231861Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -5666,14 +5666,14 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/agent/agent.keyspace.ushar",
-          "line": 119,
+          "line": 127,
           "role": "Declaration",
           "text": "family graph.declaration | template=relations.{workflowId}.{relationId} | prefix=relations. | relation=Member | cardinality=Many | orderKeys= | identity= | derivedPrefixes="
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/agent/agent.keyspace.ushar",
-          "line": 120,
+          "line": 128,
           "role": "Declaration",
           "text": "surface graph.declaration/Storage | templates=relations.{workflowId}.{relationId} | prefix=relations. | readOnly="
         },
@@ -11540,7 +11540,7 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/agent/agent.keyspace.ushar",
-          "line": 99,
+          "line": 107,
           "role": "Declaration",
           "text": "axis domain.process/kind | shape=text | required=False | allowed=stage,endpoint,llm-call,tool,cost,workflow-plan,workflow-step,llm-iteration,llm-text,llm-output,llm-reasoning,tool-call,tool-progress,t"
         },
@@ -11554,14 +11554,14 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/identity.ushar",
-          "line": 10,
+          "line": 11,
           "role": "Declaration",
           "text": "[KeyLexicon] ProcessKind: stage, endpoint, llm-call, llm-iteration, llm-output, tool-call, tool-progress, tool-result, say-text, say-command, say-command-output, say-diff, ask-question, notice, usage,"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/identity.ushar",
-          "line": 18,
+          "line": 19,
           "role": "Declaration",
           "text": "[KeyLexicon] RecognizedKind: stage, endpoint, llm-call, tool, cost, workflow-plan, workflow-step, llm-iteration, llm-text, llm-reasoning, tool-call, tool-progress, tool-result, say-text, say-command, "
         },
@@ -11607,12 +11607,12 @@
       "kind": "LocValue",
       "pattern": "agent_round",
       "note": "loc 受控词（单值态/下划线形）",
-      "total": 47,
+      "total": 48,
       "truncated": false,
       "byRole": {
         "Gate": 0,
         "Test": 1,
-        "Declaration": 18,
+        "Declaration": 19,
         "Code": 3,
         "Doc": 19,
         "Other": 6
@@ -11824,112 +11824,119 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 53,
+          "line": 54,
           "role": "Declaration",
           "text": "archive_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 54,
+          "line": 55,
           "role": "Declaration",
           "text": "archive_raw = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 55,
+          "line": 56,
           "role": "Declaration",
           "text": "archive_raw_legacy = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 56,
+          "line": 57,
           "role": "Declaration",
           "text": "legacy_history = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 57,
+          "line": 58,
           "role": "Declaration",
           "text": "observability_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 58,
+          "line": 59,
           "role": "Declaration",
           "text": "process_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 59,
+          "line": 60,
           "role": "Declaration",
           "text": "raw_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 60,
+          "line": 61,
           "role": "Declaration",
           "text": "resource_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 61,
-          "role": "Declaration",
-          "text": "segment_context = agent_round"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 62,
           "role": "Declaration",
-          "text": "segment_node = agent_round"
+          "text": "round_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 63,
           "role": "Declaration",
-          "text": "segment_stream_node = agent_round"
+          "text": "segment_context = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 64,
           "role": "Declaration",
-          "text": "session_message = agent_round"
+          "text": "segment_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 65,
           "role": "Declaration",
-          "text": "session_message_node = agent_round"
+          "text": "segment_stream_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 66,
           "role": "Declaration",
-          "text": "session_view = agent_round"
+          "text": "session_message = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 67,
           "role": "Declaration",
-          "text": "session_view_node = agent_round"
+          "text": "session_message_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 68,
+          "role": "Declaration",
+          "text": "session_view = agent_round"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
+          "line": 69,
+          "role": "Declaration",
+          "text": "session_view_node = agent_round"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
+          "line": 70,
           "role": "Declaration",
           "text": "task_node = agent_round"
         },
@@ -11945,7 +11952,7 @@
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
           "line": 464,
           "role": "Code",
-          "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"raw_node\", \"resource_node\", \"segment_context\", \"segment"
+          "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"raw_node\", \"resource_node\", \"round_node\", \"segment_cont"
         }
       ]
     },
@@ -12248,7 +12255,7 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Modules/Framework/NodeSpec/NodeDomainCatalog.cs",
-          "line": 191,
+          "line": 199,
           "role": "Code",
           "text": "new[] { new NodeWriteTarget(\"process-node\", HistoryMaterializeService.ProcessWriter) },"
         }
@@ -12257,11 +12264,11 @@
   ],
   "summary": {
     "factCount": 9,
-    "hitCount": 1724.0,
+    "hitCount": 1725.0,
     "byRole": {
       "Gate": 27,
       "Test": 194,
-      "Declaration": 87,
+      "Declaration": 88,
       "Code": 361,
       "Doc": 948,
       "Other": 107
@@ -12278,7 +12285,7 @@
       },
       {
         "repo": "Projects",
-        "lines": 569
+        "lines": 571
       },
       {
         "repo": "Main",

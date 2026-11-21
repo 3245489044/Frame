@@ -48,9 +48,13 @@ public sealed class InMemoryNodeCarrier : INodeCarrier
         string key,
         string json,
         CancellationToken cancellationToken = default,
-        CarrierWriteMeta? meta = null)
+        CarrierWriteMeta? meta = null,
+        object? payload = null)
     {
-        var digest = NodeJson.Sha256Hex(json);
+        // 摘要源单源：结构化载荷 ⇒ 其规范文本；否则旧路径（json 原文）。
+        // 两处（写/读回）必须同源，否则新域恒判「异摘要 ⇒ Conflict」。
+        var text = payload?.ToString() ?? json;
+        var digest = NodeJson.Sha256Hex(text);
 
         lock (_sync)
         {
@@ -75,7 +79,7 @@ public sealed class InMemoryNodeCarrier : INodeCarrier
                 }
             }
 
-            _records[key] = new CarrierRecord(key, json, digest, DateTimeOffset.UtcNow);
+            _records[key] = new CarrierRecord(key, text, digest, DateTimeOffset.UtcNow);
             return Task.FromResult(CarrierWriteResult.Written());
         }
     }

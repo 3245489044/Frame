@@ -9,7 +9,39 @@
     #   目录重扫：Gate\Spec\*.gate.psd1（Schema='gate-spec-v1'）自描述登记；清单无同 Id 行时自动入册，
     #     故「门 → spec」迁移批次无须再回本文件逐条加行；两者并存则以清单行（Note/Args/Tier）为准。
     # ═══════════════════════════════════════════════════════════════════════════════════════
-    KeyDomainStrict = @{
+    RoundNodeSingle = @{
+      Domain = 'Node'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '轮节点单写（RN1–RN5）：写入口=1（RoundNodeWriter）/ 键由身份模板求值 / 未封轮拒写 / 负对照必红 / 扫描面≥5'
+  }
+
+  RoundNodeShape = @{
+      Domain = 'Node'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '轮节点形状（RS1–RS4）：投影字段齐备（container/round/status/parts/cost/termination/verdict/answer）/ Seal 强制 Terminal / SealPartial 强制原因 / 负对照必红'
+  }
+
+  UsharpBaseNode = @{
+      Domain = 'Node'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '轮/程序基础节点载荷形态（UB1–UB5）：载体结构化载荷优先（禁 Payload=FromJson 回潮）/ MaterializeRecordAsync 存在 / Request.Payload 存在 / NodeMaterializer 跳过文本编码并透传 / 负对照必红'
+  }
+
+  NoJsonPayloadNewDomain = @{
+      Domain = 'Node'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '新域（Round）载荷禁 JSON 解析（ND1–ND4）：扫描面≥3 / FromJson 命中=0 / 写入器走 MaterializeRecordAsync / 负对照必红'
+  }
+
+  KeyDomainStrict = @{
         Domain = 'KeySpace'
         Args   = @{ Check = $true; NegativeControl = $true }
         Tier   = 'fast'

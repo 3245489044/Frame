@@ -8,6 +8,7 @@ using Modules.KeySpace.Rules;
 using Modules.Node;
 using Modules.Node.Identity;
 using Modules.Node.Materialization;
+using Plate.DslMethod.Usharp;
 
 namespace Operation.Container.Content;
 
@@ -98,8 +99,50 @@ public sealed class NodeContentMaterializeService
     /// <param name="json">载荷 JSON。</param>
     /// <param name="expectedValues">身份占位符 → 期望值（<c>null</c> = 只做往返校验）。</param>
     /// <param name="ct">取消令牌。</param>
-    public async Task<NodeContentMaterializeOutcome> MaterializeAsync(
+    public Task<NodeContentMaterializeOutcome> MaterializeAsync(
         string key, string json, IReadOnlyDictionary<string, string>? expectedValues, CancellationToken ct = default)
+        => MaterializeRequestAsync(
+            key,
+            new NodeMaterializeRequest(key, json ?? string.Empty, PlacementIds: _placementIds, WriterId: _writerId),
+            expectedValues,
+            ct);
+
+    /// <summary>
+    /// 物化单个节点载荷（**结构化 USharp 记录**）—— 新域（<c>rnd.*</c> / <c>prg.*</c>）唯一入口。
+    /// <para>
+    /// 与文本路径共用同一校验（键往返 + 反解值）与同一写门；差异只在载荷来源：
+    /// 本方法把 <see cref="UsharpRecord"/> 直接交给写门（请求 <c>Payload</c>），
+    /// **不经 JSON 解析**（否则 USharp 文本会被压成字符串标量，类型丢失）。
+    /// </para>
+    /// </summary>
+    /// <param name="key">身份键（须与所属域 identity 模板同形）。</param>
+    /// <param name="payload">结构化载荷记录（存在节点 <c>payload</c> 字段内）。</param>
+    /// <param name="expectedValues">身份占位符 → 期望值（<c>null</c> = 只做往返校验）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<NodeContentMaterializeOutcome> MaterializeRecordAsync(
+        string key,
+        UsharpRecord payload,
+        IReadOnlyDictionary<string, string>? expectedValues = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        return MaterializeRequestAsync(
+            key,
+            new NodeMaterializeRequest(
+                key,
+                string.Empty,
+                PlacementIds: _placementIds,
+                WriterId: _writerId,
+                Payload: payload),
+            expectedValues,
+            ct);
+    }
+
+    private async Task<NodeContentMaterializeOutcome> MaterializeRequestAsync(
+        string key,
+        NodeMaterializeRequest request,
+        IReadOnlyDictionary<string, string>? expectedValues,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -124,9 +167,7 @@ public sealed class NodeContentMaterializeService
         }
 
         var result = await _framework.Materializer
-            .MaterializeAsync(
-                new NodeMaterializeRequest(key, json ?? string.Empty, PlacementIds: _placementIds, WriterId: _writerId),
-                ct)
+            .MaterializeAsync(request, ct)
             .ConfigureAwait(false);
 
         return Summarize(result);

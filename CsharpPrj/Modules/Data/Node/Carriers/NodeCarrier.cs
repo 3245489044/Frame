@@ -61,11 +61,21 @@ public interface INodeCarrier
 
     Task EnsureAsync(string key, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// 写入（幂等 upsert）。
+    /// <para>
+    /// <paramref name="payload"/>：**结构化载荷**（不透明对象，由载体解释；框架不引任何序列化/领域类型）。
+    /// 给出时以它为准，<paramref name="json"/> 仅作兼容占位；缺省 <c>null</c> ⇒ 旧路径（json → 载体解析）零回归。
+    /// 新域（<c>rnd.*</c> / <c>prg.*</c>）必须走此参数，禁把结构化文本交给 JSON 解析
+    /// （否则载荷被压成字符串标量）。
+    /// </para>
+    /// </summary>
     Task<CarrierWriteResult> UpsertAsync(
         string key,
         string json,
         CancellationToken cancellationToken = default,
-        CarrierWriteMeta? meta = null);
+        CarrierWriteMeta? meta = null,
+        object? payload = null);
 
     Task<CarrierRecord?> ReadAsync(string key, CancellationToken cancellationToken = default);
 
@@ -136,7 +146,8 @@ public sealed class NullNodeCarrier : INodeCarrier
         string key,
         string json,
         CancellationToken cancellationToken = default,
-        CarrierWriteMeta? meta = null)
+        CarrierWriteMeta? meta = null,
+        object? payload = null)
     {
         Report("upsert", key);
         return Task.FromResult(CarrierWriteResult.Rejected("carrier-unbound"));

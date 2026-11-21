@@ -14,13 +14,22 @@ public enum MaterializeStatus
     Rejected,
 }
 
+/// <summary>
+/// 物化请求（写门入参）。
+/// <para>
+/// <paramref name="Json"/> 与 <paramref name="Payload"/> **二选一**：同时给出 ⇒ 拒写（禁双源）；
+/// <paramref name="Payload"/> 非空时以结构化载荷为准（新域：<c>rnd.*</c>/<c>prg.*</c>），
+/// 文本不参与编码（禁把结构化文本塞进 JSON 解析）。
+/// </para>
+/// </summary>
 public sealed record NodeMaterializeRequest(
     string Key,
     string Json,
     string? Domain = null,
     IReadOnlyList<string>? PlacementIds = null,
     string? WriterId = null,
-    CarrierWriteMeta? Meta = null);
+    CarrierWriteMeta? Meta = null,
+    object? Payload = null);
 
 public sealed record NodePlacementResult(
     string PlacementId,
@@ -295,6 +304,28 @@ public sealed class NodeMaterializer
             return Reject(request.Key, "materialize.empty-key", "身份键为空", collected, results);
         }
 
+        // 载荷二选一（结构事实判据，不读执行者叙述）：JSON 文本与结构化载荷同时给出 ⇒ 双源，拒写。
+        if (request.Payload is not null && !string.IsNullOrEmpty(request.Json))
+        {
+            return Reject(
+                request.Key,
+                "write.payload-json-exclusive",
+                "结构化载荷与 JSON 文本同时给出（二选一）",
+                collected,
+                results);
+        }
+
+        // 读-改-写以文本为工作面：结构化载荷不支持 mutation（否则 mutation 产物与载荷互斥）。
+        if (request.Payload is not null && mutate is not null)
+        {
+            return Reject(
+                request.Key,
+                "write.payload-mutate-exclusive",
+                "结构化载荷不支持读-改-写（MutateAsync 以文本为工作面）",
+                collected,
+                results);
+        }
+
         if (!KeyTemplateEvaluator.TryParseValues(_identity.Template, request.Key, out var values))
         {
             return Reject(
@@ -479,9 +510,22 @@ public sealed class NodeMaterializer
                                 sourceJson = mutation.Json!;
                             }
 
-                            var payload = _codec.Encode(spec.Form, PayloadSourceFor(spec, sourceJson));
+                            // 结构化载荷：形态须无损（摘要形态无法承载记录 ⇒ 拒写该位置，不写半个载荷）。
+                            if (request.Payload is not null && !_codec.IsLossless(spec.Form))
+                            {
+                                collected.Add(new NodeDiagnostic(
+                                    "write.payload-lossy-form",
+                                    NodeDiagnosticSeverity.Error,
+                                    $"位置形态 '{spec.Form}' 有损，无法承载结构化载荷（该位置未写入）",
+                                    spec.PlacementId));
+                                return CarrierWriteResult.Rejected("payload-lossy-form");
+                            }
+
+                            var payloadText = request.Payload is null
+                                ? _codec.Encode(spec.Form, PayloadSourceFor(spec, sourceJson))
+                                : string.Empty;
                             return await carrier
-                                .UpsertAsync(placementKey, payload, cancellationToken, request.Meta)
+                                .UpsertAsync(placementKey, payloadText, cancellationToken, request.Meta, request.Payload)
                                 .ConfigureAwait(false);
                         },
                         cancellationToken)

@@ -3122,6 +3122,16 @@
         Note   = 'pipeline 帧源单源（PF1–PF5）：帧源=1 / plan+publish 定义各=1 / 计划调用=1 / 正负对照'
     }
 
+    OperationLayering = @{
+        Domain = 'Agent'
+        Family = 'Boundary'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'Agent 三层分层（OL-1..OL-14）：Store 禁词=0 / Context 只读 / LlmRequest 构造=1 / 厂商名=0 / 记录实现=1 / 依赖拓扑 / 选择集写点=1 / 落库=1 / 旧命名空间=0 / 装配器不引 Store 端口 / wiring 槽位=登记点；负对照必红'
+    }
+
     UiStatePersisted = @{
         Domain = 'Agent'
         Family = 'Declaration'

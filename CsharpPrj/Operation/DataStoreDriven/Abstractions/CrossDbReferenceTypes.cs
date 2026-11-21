@@ -7,9 +7,9 @@ namespace Operation.DataStoreDriven.Abstractions;
 /// <c>cross_db_link</c>：运行时节点产出后由守卫 <c>ReferenceGrounding.EnsureTaskNodeLinkAsync</c>
 /// 建立的「ur_tasks.{taskKey} → ur_nodes.{wf.node}」归属边（幂等加法，不并入数据流权威边集），
 /// 供读侧（task 作用域寻址）按 task 过滤节点、根除跨 task 污染。</para>
-/// <para>本组归属边经 <c>ReferenceGraphCoordinator</c>（LiteDB 纯边）读写，不依赖 UniversalReference 引用 Schema 词汇表
-/// （后者服务 UniversalReferenceResourceReferenceStore 路径）；新增归属边只需在 <see cref="ReferenceTypes"/> 加常量 +
-/// 在守卫加写/读路径。</para>
+/// <para>本组归属边经 <c>ReferenceGraphCoordinator</c>（LiteDB 纯边）读写；引用类型 fail-fast 校验由
+/// <c>DeclaredGraphEdgePolicy</c> / 图协调器写路径承担（词汇表端口 = <c>IReferenceTypeRegistry</c>）；
+/// 新增归属边只需在 <see cref="ReferenceTypes"/> 加常量 + 在守卫加写/读路径。</para>
 /// </summary>
 public static class CrossDbReferenceTypes
 {

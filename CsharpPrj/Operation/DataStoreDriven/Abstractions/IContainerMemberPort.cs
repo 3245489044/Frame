@@ -11,7 +11,9 @@ namespace Operation.DataStoreDriven.Abstractions
     /// task 以 M:N 关联多 node（同一节点可被多 task 共享引用）。
     /// <para>
     /// 模块化分离边界（用户确认语义 = 真多对多）：本端口只描述「层级实体之间存在哪种引用边」，
-    /// 实现 = <see cref="ReferenceGrounding"/>（唯一守卫）→ <see cref="Graph.ReferenceGraphCoordinator"/>（唯一 LiteDB 写边 owner）。
+    /// 实现 = <see cref="HierarchyReferenceManager"/>（唯一中立端口实现）→ 三域接地服务 →
+    /// <see cref="Graph.ReferenceGraphCoordinator"/>（唯一 LiteDB 写边 owner）。
+    /// <para>写边守卫 <see cref="ReferenceGrounding"/> **不再实现本端口**（同一事实禁两条访问路径）。</para>
     /// 三层实例（<c>HierarchyMethod.Nodes/Tasks/History</c> 的 NodeRecord / 任务簿记 / ContainerRecord）**只依赖本接口**、
     /// 不触碰任何 LiteDB 具体类型，引用管理与实例承载据此正式切开。
     /// </para>
@@ -43,17 +45,21 @@ namespace Operation.DataStoreDriven.Abstractions
         [Obsolete("UMF: 使用 IMountPort.ApplyAsync(MountIds.TaskToHistory, Intent=Remove)")]
         Task DetachMemberAsync(string historyId, string taskKey, CancellationToken ct = default);
 
-        /// <summary>该历史归拢的任务键集（History class 容器成员）。</summary>
-        Task<IReadOnlyList<string>> GetMemberKeysAsync(string historyId, CancellationToken ct = default);
+        /// <summary>
+        /// 该历史归拢的任务键集（History class 容器成员）。
+        /// <para>返回 <see cref="MemberKeySetResult"/>：空集必须携带声明面空因（如 <c>no-owned-task</c>），
+        /// 禁以裸空列表吞掉空因。</para>
+        /// </summary>
+        Task<MemberKeySetResult> GetMemberKeysAsync(string historyId, CancellationToken ct = default);
 
         /// <summary>
-        /// 批量版本（F3）：一次取多个历史的成员集（键 = historyId；缺失/空 ⇒ 空列表）。
-        /// 缺省实现逐条回退（零回归）；存储实现宜覆写为单次图遍历。
+        /// 批量版本（F3）：一次取多个历史的成员集（键 = historyId；缺失/空 ⇒ 空集 + 空因）。
+        /// <para>缺省实现逐条回退（成本 = N+1）；生产实现必须覆写为单次图遍历（成本差异须在实现处声明）。</para>
         /// </summary>
-        async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetMemberKeysManyAsync(
+        async Task<IReadOnlyDictionary<string, MemberKeySetResult>> GetMemberKeysManyAsync(
             IReadOnlyCollection<string> historyIds, CancellationToken ct = default)
         {
-            var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            var result = new Dictionary<string, MemberKeySetResult>(StringComparer.Ordinal);
             if (historyIds is null) return result;
             foreach (var id in historyIds)
             {
@@ -96,16 +102,17 @@ namespace Operation.DataStoreDriven.Abstractions
         /// </summary>
         Task<IReadOnlyList<NodeProjectionItem>> ProjectMemberNodesAsync(string taskKey, string workflowId, CancellationToken ct = default);
 
-        /// <summary>该历史的工作流节点键集（**派生**：= 其全部任务的节点并集，不独立存边）。</summary>
-        Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default);
+        /// <summary>该历史的工作流节点键集（**派生**：= 其全部任务的节点并集，不独立存边；空集必带空因）。</summary>
+        Task<MemberKeySetResult> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default);
 
         /// <summary>
         /// 反向读口（member → containers，M:N）：返回该 task 归属的全部 history 容器，**按归属边创建序号降序**。
         /// <para>序载体 = <see cref="ContainerMembership.CreatedSeq"/>（边盖章序号）；<c>0</c> = 未盖章，
-        /// 原样透出并排在末尾（不伪造时序）。禁新增单值读 <c>GetHistoryOfTaskAsync</c>：多归属下
-        /// 「task 的 history」不是事实，只能由本读口 + 有序投影派生。</para>
+        /// 原样透出并排在末尾，同时 <see cref="ContainerMembershipResult.OrderDecidable"/>=false +
+        /// <c>unstamped-order</c> 诊断（禁伪造时序，禁静默退化键名序）。禁新增单值读
+        /// <c>GetHistoryOfTaskAsync</c>：多归属下「task 的 history」不是事实，只能由本读口 + 有序投影派生。</para>
         /// </summary>
-        Task<IReadOnlyList<ContainerMembership>> GetContainerKeysAsync(string taskKey, CancellationToken ct = default);
+        Task<ContainerMembershipResult> GetContainerKeysAsync(string taskKey, CancellationToken ct = default);
 
         // ---- session（会话图子图：session.{name} 出边挂载的消息/产出节点；与 task 作用域正交）----
         /// <summary>会话子图节点键集（按 <c>session_owns</c> 出边返回会话挂载的业务节点键）。

@@ -85,23 +85,15 @@ public sealed class UniversalReferenceResourceReferenceStore : IResourceReferenc
             Message: "universal-reference-without-write-gate");
     }
 
-    public async Task<IReadOnlyList<UniversalWorkflowFramework.StorageFramework.Abstractions.ResourceReference>> GetReferencesAsync(ResourceIdentifier resourceId, bool includeIncoming = true, CancellationToken ct = default)
-    {
-        var result = new List<UniversalWorkflowFramework.StorageFramework.Abstractions.ResourceReference>();
-        var refs = await _manager.GetReferencesAsync(resourceId, includeIncoming).ConfigureAwait(false);
-        foreach (var (source, target, type, _, _, strength, isIncoming) in refs)
-        {
-            result.Add(new UniversalWorkflowFramework.StorageFramework.Abstractions.ResourceReference
-            {
-                Source = source,
-                Target = target,
-                RefType = type.ToString(),
-                Strength = strength,
-                IsIncoming = isIncoming,
-            });
-        }
-        return result;
-    }
+    /// <summary>
+    /// 读面**不提供** <c>CreatedSeq</c>（底层 <see cref="IUniversalReferenceManager"/> 元组无该槽位）：
+    /// 归属时序不可判 ⇒ 显式 throw（T 出口），禁返回静默 0 让调用方把「未盖章」当成合法时序。
+    /// <para>有序读面的唯一权威 = <see cref="Graph.ReferenceGraphCoordinator"/>（边 <c>CreatedSeq</c> 真源）。</para>
+    /// </summary>
+    public Task<IReadOnlyList<UniversalWorkflowFramework.StorageFramework.Abstractions.ResourceReference>> GetReferencesAsync(
+        ResourceIdentifier resourceId, bool includeIncoming = true, CancellationToken ct = default)
+        => throw new NotSupportedException(
+            "universal-reference-adapter: 读面不提供 CreatedSeq（序不可判）；有序读走 ReferenceGraphCoordinator。");
 
     private ReferenceType ToReferenceType(string refType)
     {

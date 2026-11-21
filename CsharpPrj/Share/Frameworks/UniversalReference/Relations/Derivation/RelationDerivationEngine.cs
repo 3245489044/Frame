@@ -100,10 +100,19 @@ public sealed partial class RelationDerivationEngine : IRelationQueryPort, IRela
                 return RelationQueryResults.Empty(derivation.Empty.Count > 0 ? derivation.Empty[0] : "no-edge");
         }
 
+        return ProjectDerived(derivation, level);
+    }
+
+    /// <summary>
+    /// 归一 + 排序 + 空因（**唯一实现**）：单条 <see cref="DeriveAsync"/> 与批量
+    /// <c>DeriveManyAsync</c> 只差取数方式，投影语义共用本方法（禁两处各写一套）。
+    /// </summary>
+    private static RelationQueryResult ProjectDerived(RelationDerivation derivation, IReadOnlyList<string> level)
+    {
         var keys = derivation.Normalize switch
         {
             "node-key" => level.Select(NormalizeNodeKey).Distinct(StringComparer.Ordinal).ToList(),
-            _ => level,
+            _ => level.ToList(),
         };
 
         if (string.Equals(derivation.Order, "key-ordinal", StringComparison.Ordinal))
@@ -113,7 +122,6 @@ public sealed partial class RelationDerivationEngine : IRelationQueryPort, IRela
             ? RelationQueryResults.Empty(derivation.Empty.Count > 0 ? derivation.Empty[0] : "no-member")
             : new RelationQueryResult(keys, Array.Empty<string>());
     }
-
     private string? LocationFor(string entityType, RelationScope scope)
         => string.Equals(entityType, RelationEndpoints.NodeType, StringComparison.Ordinal)
             ? scope.Namespace ?? _namespaces.Default

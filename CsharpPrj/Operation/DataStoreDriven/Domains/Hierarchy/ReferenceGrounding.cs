@@ -20,27 +20,31 @@ namespace Operation.DataStoreDriven.Core;
 /// 命名空间与公开方法签名逐一保留 ⇒ 既有调用方源码零改。
 /// </para>
 /// </summary>
-public sealed class ReferenceGrounding : IReferenceMaintenance, IContainerMemberPort, IRelationPortsProvider
+public sealed class ReferenceGrounding : IReferenceMaintenance, IRelationPortsProvider
 {
     private readonly GraphGrounding _core;
     private readonly RelationPortLease _ports;
-    private readonly TaskReferenceGrounding _tasks;
-    private readonly ContainerReferenceGrounding _history;
-    private readonly SessionReferenceGrounding _sessions;
     private readonly HierarchyReferenceManager _hierarchy;
 
     public ReferenceGrounding(ReferenceGraphCoordinator graph, IDefaultWorkflowIdProvider? workflowIds = null)
     {
         _core = new GraphGrounding(graph, workflowIds);
         _ports = new RelationPortLease();
-        _tasks = new TaskReferenceGrounding(_core.Edges, _core.Mirrors, _core.Coordinator, _ports, _core.WorkflowIds);
-        _history = new ContainerReferenceGrounding(_core.Edges, _core.Mirrors, _core.Coordinator, _tasks, _ports);
-        _sessions = new SessionReferenceGrounding(_core.Edges, _core.Mirrors, _core.Coordinator, _ports);
-        _hierarchy = new HierarchyReferenceManager(_history, _tasks, _sessions);
+        // 三域服务只在构造期存在（局部变量）：对外唯一组合面 = _hierarchy（同一事实禁两条访问路径）。
+        var tasks = new TaskReferenceGrounding(_core.Edges, _core.Mirrors, _core.Coordinator, _ports, _core.WorkflowIds);
+        var history = new ContainerReferenceGrounding(_core.Edges, _core.Mirrors, _core.Coordinator, tasks, _ports);
+        var sessions = new SessionReferenceGrounding(_core.Edges, _core.Mirrors, _core.Coordinator, _ports);
+        _hierarchy = new HierarchyReferenceManager(history, tasks, sessions);
     }
 
     /// <summary>关系端口租约（唯一装配点 = <c>AgentStorageBundle.RegisterRelationPorts</c>；未 Attach 即抛）。</summary>
     public RelationPortLease Ports => _ports;
+
+    /// <summary>
+    /// 层级引用端口的**唯一组合面**（实现 = <see cref="HierarchyReferenceManager"/>）：
+    /// 装配点须注册本属性为 <c>IContainerMemberPort</c>，禁把本类本身当端口（同一事实两条访问路径）。
+    /// </summary>
+    public HierarchyReferenceManager Hierarchy => _hierarchy;
 
     /// <summary>租约提供者显式实现（接口返回基类型；具体类型保留给装配点调用 Attach）。</summary>
     IRelationPorts IRelationPortsProvider.Ports => _ports;
@@ -142,148 +146,107 @@ public sealed class ReferenceGrounding : IReferenceMaintenance, IContainerMember
         CancellationToken ct = default)
         => _core.SeedDeclarationsFromAsync(source, nodeKeysByWorkflow, ct);
 
-    // ---- task 域（委托 TaskReferenceGrounding）----
+    // ---- task 域（唯一组合面 = _hierarchy）----
 
     public Task EnsureTaskMirrorAsync(string taskKey, CancellationToken ct = default)
-        => _tasks.EnsureTaskMirrorAsync(taskKey, ct);
+        => _hierarchy.EnsureTaskMirrorAsync(taskKey, ct);
 
     public Task RemoveTaskMirrorAsync(string taskKey, CancellationToken ct = default)
-        => _tasks.RemoveTaskMirrorAsync(taskKey, ct);
+        => _hierarchy.RemoveTaskMirrorAsync(taskKey, ct);
 
     public Task ReconcileTaskAsync(string taskKey, IReadOnlyCollection<string> relatedNodeKeys,
         string workflowId = "", CancellationToken ct = default)
-        => _tasks.ReconcileTaskAsync(taskKey, relatedNodeKeys, workflowId, ct);
+        => _hierarchy.ReconcileTaskAsync(taskKey, relatedNodeKeys, workflowId, ct);
 
-    // ---- task 域写面（委托 TaskReferenceGrounding）----
+    // ---- task 域写面 ----
 
     public Task<int> EnsureTaskNodeLinksAsync(
         string taskKey, string workflowId, IReadOnlyCollection<string> nodeKeys, CancellationToken ct = default)
-        => _tasks.EnsureTaskNodeLinksAsync(taskKey, workflowId, nodeKeys, ct);
+        => _hierarchy.EnsureTaskNodeLinksAsync(taskKey, workflowId, nodeKeys, ct);
 
     public Task EnsureTaskNodeLinkAsync(string taskKey, string workflowId, string nodeKey, CancellationToken ct = default)
-        => _tasks.EnsureTaskNodeLinkAsync(taskKey, workflowId, nodeKey, ct);
+        => _hierarchy.EnsureTaskNodeLinkAsync(taskKey, workflowId, nodeKey, ct);
 
     public Task UnlinkMemberNodeAsync(string taskKey, string workflowId, string nodeKey, CancellationToken ct = default)
-        => _tasks.UnlinkMemberNodeAsync(taskKey, workflowId, nodeKey, ct);
+        => _hierarchy.UnlinkMemberNodeAsync(taskKey, workflowId, nodeKey, ct);
 
     public Task<IReadOnlyList<string>> GetMemberNodeKeysAsync(string taskKey, string workflowId, CancellationToken ct = default)
-        => _tasks.GetMemberNodeKeysAsync(taskKey, workflowId, ct);
+        => _hierarchy.GetMemberNodeKeysAsync(taskKey, workflowId, ct);
 
-    /// <summary>批量节点键集（单次枚举实现 = <see cref="TaskReferenceGrounding"/>；本类只转调，禁第二份 fallback）。</summary>
+    /// <summary>批量节点键集（单次枚举实现 = 三域服务；本类只转调，禁第二份 fallback）。</summary>
     public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetMemberNodeKeysManyAsync(
         IReadOnlyCollection<string> taskKeys, string workflowId, CancellationToken ct = default)
-        => _tasks.GetMemberNodeKeysManyAsync(taskKeys, workflowId, ct);
+        => _hierarchy.GetMemberNodeKeysManyAsync(taskKeys, workflowId, ct);
 
     public Task LinkSubTaskAsync(string parentTaskKey, string subTaskKey, CancellationToken ct = default)
-        => _tasks.LinkSubTaskAsync(parentTaskKey, subTaskKey, ct);
+        => _hierarchy.LinkSubTaskAsync(parentTaskKey, subTaskKey, ct);
 
     public Task UnlinkSubTaskAsync(string parentTaskKey, string subTaskKey, CancellationToken ct = default)
-        => _tasks.UnlinkSubTaskAsync(parentTaskKey, subTaskKey, ct);
+        => _hierarchy.UnlinkSubTaskAsync(parentTaskKey, subTaskKey, ct);
 
     public Task<IReadOnlyList<string>> GetSubTaskKeysAsync(string taskKey, CancellationToken ct = default)
-        => _tasks.GetSubTaskKeysAsync(taskKey, ct);
+        => _hierarchy.GetSubTaskKeysAsync(taskKey, ct);
 
     public Task<bool> LinkSubTaskCheckedAsync(string parentTaskKey, string subTaskKey, CancellationToken ct = default)
-        => _tasks.LinkSubTaskCheckedAsync(parentTaskKey, subTaskKey, ct);
+        => _hierarchy.LinkSubTaskCheckedAsync(parentTaskKey, subTaskKey, ct);
 
     public Task<IReadOnlyList<NodeProjectionItem>> ProjectMemberNodesAsync(string taskKey, string workflowId, CancellationToken ct = default)
-        => _tasks.ProjectMemberNodesAsync(taskKey, workflowId, ct);
+        => _hierarchy.ProjectMemberNodesAsync(taskKey, workflowId, ct);
 
-    // ---- history 域（委托 ContainerReferenceGrounding）----
+    // ---- history 域（唯一组合面 = _hierarchy）----
 
     public Task EnsureHistoryMirrorAsync(string historyId, CancellationToken ct = default)
-        => _history.EnsureHistoryMirrorAsync(historyId, ct);
+        => _hierarchy.EnsureHistoryMirrorAsync(historyId, ct);
 
     public Task RemoveHistoryMirrorAsync(string historyId, CancellationToken ct = default)
-        => _history.RemoveHistoryMirrorAsync(historyId, ct);
+        => _hierarchy.RemoveHistoryMirrorAsync(historyId, ct);
 
     public Task AttachMemberAsync(string historyId, string taskKey, CancellationToken ct = default)
-        => _history.AttachMemberAsync(historyId, taskKey, ct);
-
-    public Task DetachMemberAsync(string historyId, string taskKey, CancellationToken ct = default)
-        => _history.DetachMemberAsync(historyId, taskKey, ct);
-
-    public Task<IReadOnlyList<string>> GetHistoryTasksAsync(string historyId, CancellationToken ct = default)
-        => _history.GetHistoryTasksAsync(historyId, ct);
-
-    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetHistoryTasksManyAsync(
-        IReadOnlyCollection<string> historyIds, CancellationToken ct)
-        => _history.GetHistoryTasksManyAsync(historyIds, ct);
-
-    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetHistoryWindowsManyAsync(
-        IReadOnlyCollection<string> historyIds, CancellationToken ct)
-        => _history.GetHistoryWindowsManyAsync(historyIds, ct);
-
-    public Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
-        => _history.GetContainerNodeKeysAsync(historyId, workflowId, ct);
-
-    public Task<int> MergeHistoriesAsync(string intoHistory, string fromHistory, CancellationToken ct = default)
-        => _history.MergeHistoriesAsync(intoHistory, fromHistory, ct);
-
-    public Task<EndpointRekeyPlan> PlanEndpointRekeyAsync(IReadOnlyCollection<string> taskKeys, CancellationToken ct = default)
-        => _history.PlanEndpointRekeyAsync(taskKeys, ct);
-
-    public Task<EndpointRekeyResult> ApplyEndpointRekeyAsync(EndpointRekeyPlan plan, CancellationToken ct = default)
-        => _history.ApplyEndpointRekeyAsync(plan, ct);
-
-
-    // ---- session 域（委托 SessionReferenceGrounding）----
-
-    public Task EnsureSessionMirrorAsync(string sessionName, CancellationToken ct = default)
-        => _sessions.EnsureSessionMirrorAsync(sessionName, ct);
-
-    public Task RemoveSessionMirrorAsync(string sessionName, CancellationToken ct = default)
-        => _sessions.RemoveSessionMirrorAsync(sessionName, ct);
-
-    public Task AddSessionMessageLinkAsync(string sessionName, string workflowId, string nodeKey, CancellationToken ct = default)
-        => _sessions.AddSessionMessageLinkAsync(sessionName, workflowId, nodeKey, ct);
-
-    public Task<IReadOnlyList<string>> GetSessionNodeKeysAsync(string sessionName, string workflowId, CancellationToken ct = default)
-        => _sessions.GetSessionNodeKeysAsync(sessionName, workflowId, ct);
-
-    public Task<IReadOnlyList<NodeProjectionItem>> ProjectSessionNodesAsync(string sessionName, string workflowId, CancellationToken ct = default)
-        => _sessions.ProjectSessionNodesAsync(sessionName, workflowId, ct);
-
-    // ---- IContainerMemberPort（唯一中立端口；组合三域服务）----
-
-    Task IContainerMemberPort.EnsureContainerAsync(string historyId, CancellationToken ct)
-        => _hierarchy.EnsureContainerAsync(historyId, ct);
-
-    Task<bool> IContainerMemberPort.DeleteContainerAsync(string historyId, CancellationToken ct)
-        => _hierarchy.DeleteContainerAsync(historyId, ct);
-
-    Task IContainerMemberPort.AttachMemberAsync(string historyId, string taskKey, CancellationToken ct)
         => _hierarchy.AttachMemberAsync(historyId, taskKey, ct);
 
-    Task IContainerMemberPort.DetachMemberAsync(string historyId, string taskKey, CancellationToken ct)
+    public Task DetachMemberAsync(string historyId, string taskKey, CancellationToken ct = default)
         => _hierarchy.DetachMemberAsync(historyId, taskKey, ct);
 
-    Task<IReadOnlyList<string>> IContainerMemberPort.GetMemberKeysAsync(string historyId, CancellationToken ct)
+    public Task<MemberKeySetResult> GetHistoryTasksAsync(string historyId, CancellationToken ct = default)
         => _hierarchy.GetMemberKeysAsync(historyId, ct);
 
-    Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> IContainerMemberPort.GetMemberKeysManyAsync(
+    public Task<IReadOnlyDictionary<string, MemberKeySetResult>> GetHistoryTasksManyAsync(
         IReadOnlyCollection<string> historyIds, CancellationToken ct)
         => _hierarchy.GetMemberKeysManyAsync(historyIds, ct);
 
-    Task IContainerMemberPort.LinkMemberNodeAsync(string taskKey, string workflowId, string nodeKey, CancellationToken ct)
-        => _hierarchy.LinkMemberNodeAsync(taskKey, workflowId, nodeKey, ct);
-
-    Task IContainerMemberPort.UnlinkMemberNodeAsync(string taskKey, string workflowId, string nodeKey, CancellationToken ct)
-        => _hierarchy.UnlinkMemberNodeAsync(taskKey, workflowId, nodeKey, ct);
-
-    Task<IReadOnlyList<string>> IContainerMemberPort.GetMemberNodeKeysAsync(string taskKey, string workflowId, CancellationToken ct)
-        => _hierarchy.GetMemberNodeKeysAsync(taskKey, workflowId, ct);
-
-    Task<IReadOnlyList<string>> IContainerMemberPort.GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct)
+    public Task<MemberKeySetResult> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
         => _hierarchy.GetContainerNodeKeysAsync(historyId, workflowId, ct);
 
-    Task<IReadOnlyList<ContainerMembership>> IContainerMemberPort.GetContainerKeysAsync(string taskKey, CancellationToken ct)
-        => _hierarchy.GetContainerKeysAsync(taskKey, ct);
+    public Task<IReadOnlyDictionary<string, MemberKeySetResult>> GetHistoryWindowsManyAsync(
+        IReadOnlyCollection<string> historyIds, CancellationToken ct)
+        => _hierarchy.GetHistoryWindowsManyAsync(historyIds, ct);
 
-    Task<IReadOnlyList<string>> IContainerMemberPort.GetSessionNodeKeysAsync(string sessionName, string workflowId, CancellationToken ct)
+    public Task<int> MergeHistoriesAsync(string intoHistory, string fromHistory, CancellationToken ct = default)
+        => _hierarchy.MergeHistoriesAsync(intoHistory, fromHistory, ct);
+
+    public Task<EndpointRekeyPlan> PlanEndpointRekeyAsync(IReadOnlyCollection<string> taskKeys, CancellationToken ct = default)
+        => _hierarchy.PlanEndpointRekeyAsync(taskKeys, ct);
+
+    public Task<EndpointRekeyResult> ApplyEndpointRekeyAsync(EndpointRekeyPlan plan, CancellationToken ct = default)
+        => _hierarchy.ApplyEndpointRekeyAsync(plan, ct);
+
+    // ---- session 域（唯一组合面 = _hierarchy）----
+
+    public Task EnsureSessionMirrorAsync(string sessionName, CancellationToken ct = default)
+        => _hierarchy.EnsureSessionMirrorAsync(sessionName, ct);
+
+    public Task RemoveSessionMirrorAsync(string sessionName, CancellationToken ct = default)
+        => _hierarchy.RemoveSessionMirrorAsync(sessionName, ct);
+
+    public Task AddSessionMessageLinkAsync(string sessionName, string workflowId, string nodeKey, CancellationToken ct = default)
+        => _hierarchy.AddSessionMessageLinkAsync(sessionName, workflowId, nodeKey, ct);
+
+    public Task<IReadOnlyList<string>> GetSessionNodeKeysAsync(string sessionName, string workflowId, CancellationToken ct = default)
         => _hierarchy.GetSessionNodeKeysAsync(sessionName, workflowId, ct);
 
-    Task<IReadOnlyList<NodeProjectionItem>> IContainerMemberPort.ProjectSessionNodesAsync(string sessionName, string workflowId, CancellationToken ct)
+    public Task<IReadOnlyList<NodeProjectionItem>> ProjectSessionNodesAsync(string sessionName, string workflowId, CancellationToken ct = default)
         => _hierarchy.ProjectSessionNodesAsync(sessionName, workflowId, ct);
 
+    // 「组合面唯一」：本类不再实现 IContainerMemberPort（实现 = HierarchyReferenceManager），
+    // 亦不再持有 _history/_tasks/_sessions（同事实禁两条访问路径）。
 }

@@ -4,7 +4,7 @@ namespace Operation.DataStoreDriven.ReferenceSchema;
 
 /// <summary>
 /// 引用类型词汇表端口：以编译后的引用 Schema（[Edge] 声明）为权威，提供「某引用类型是否已声明 / 是否已废弃」判定。
-/// 供 <see cref="Core.UniversalReferenceResourceReferenceStore"/> 在写入前 fail-fast 校验引用类型，
+/// 供图写路径（<c>DeclaredGraphEdgePolicy</c> / <c>ReferenceGraphCoordinator</c>）在写入前 fail-fast 校验引用类型，
 /// 替代原先把未知类型静默降级为 <c>ReferenceType.Other</c> 的行为。
 /// </summary>
 public interface IReferenceTypeRegistry

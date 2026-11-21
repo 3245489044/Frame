@@ -51,8 +51,8 @@ namespace Operation.HierarchyMethod.Nodes
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<string>> GetMemberKeysAsync(string historyId, CancellationToken ct = default)
-            => Task.FromResult(Keys(_historyTasks, historyId));
+        public Task<MemberKeySetResult> GetMemberKeysAsync(string historyId, CancellationToken ct = default)
+            => Task.FromResult(Member(_historyTasks, historyId, "no-owned-task"));
 
         public Task LinkMemberNodeAsync(string taskKey, string workflowId, string nodeKey, CancellationToken ct = default)
         {
@@ -69,8 +69,26 @@ namespace Operation.HierarchyMethod.Nodes
         public Task<IReadOnlyList<string>> GetMemberNodeKeysAsync(string taskKey, string workflowId, CancellationToken ct = default)
             => Task.FromResult(Keys(_taskNodes, taskKey));
 
-        public Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        public Task<MemberKeySetResult> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
+            => Task.FromResult(MemberKeySetResult.Empty("no-node"));
+
+        /// <summary>反向读口：内存端口以「登记序」充当归属边序号（不伪造真实图时序）。</summary>
+        public Task<ContainerMembershipResult> GetContainerKeysAsync(string taskKey, CancellationToken ct = default)
+        {
+            var members = new List<ContainerMembership>();
+            foreach (var pair in _historyTasks)
+            {
+                var index = pair.Value.IndexOf(taskKey);
+                if (index < 0) continue;
+                members.Add(new ContainerMembership(pair.Key, index + 1));
+            }
+
+            var ordered = members
+                .OrderByDescending(static m => m.CreatedSeq)
+                .ThenBy(static m => m.ContainerId, StringComparer.Ordinal)
+                .ToList();
+            return Task.FromResult(ContainerMembershipResult.Of(ordered, "no-membership"));
+        }
 
         /// <summary>会话子图读面：内存端口不承载会话挂载（会话边由引用守卫写），恒空集（不伪造）。</summary>
         public Task<IReadOnlyList<string>> GetSessionNodeKeysAsync(string sessionName, string workflowId, CancellationToken ct = default)
@@ -100,5 +118,11 @@ namespace Operation.HierarchyMethod.Nodes
 
         private static IReadOnlyList<string> Keys(Dictionary<string, List<string>> map, string key)
             => map.TryGetValue(key, out var values) ? values.ToArray() : Array.Empty<string>();
+
+        private static MemberKeySetResult Member(Dictionary<string, List<string>> map, string key, string emptyReason)
+        {
+            var keys = Keys(map, key);
+            return keys.Count == 0 ? MemberKeySetResult.Empty(emptyReason) : MemberKeySetResult.Of(keys);
+        }
     }
 }

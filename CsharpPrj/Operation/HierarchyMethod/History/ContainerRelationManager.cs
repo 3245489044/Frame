@@ -74,16 +74,20 @@ public sealed class ContainerRelationManager : IContainerRelationManager
     public async Task<IReadOnlyList<string>> GetTaskKeysAsync(string historyId, CancellationToken ct = default)
     {
         if (_maintenance is null) return Array.Empty<string>();
-        return await _maintenance.GetHistoryTasksAsync(historyId, ct).ConfigureAwait(false);
+        return (await _maintenance.GetHistoryTasksAsync(historyId, ct).ConfigureAwait(false)).Keys;
     }
 
     /// <summary>批量成员集（R-21）：一次委托引用守卫的批量读，消除逐 root 的 N+1。</summary>
-    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetTaskKeysManyAsync(
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetTaskKeysManyAsync(
         IReadOnlyCollection<string> historyIds, CancellationToken ct = default)
-        => _maintenance is null
-            ? Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<string>>>(
-                new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal))
-            : _maintenance.GetHistoryTasksManyAsync(historyIds, ct);
+    {
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        if (_maintenance is null) return result;
+
+        var many = await _maintenance.GetHistoryTasksManyAsync(historyIds, ct).ConfigureAwait(false);
+        foreach (var pair in many) result[pair.Key] = pair.Value.Keys;
+        return result;
+    }
 
     /// <summary>反向成员查询（M:N）：读 task 的 history_owns_task 入边并反解历史 Id。</summary>
     public async Task<IReadOnlyList<string>> GetHistoryKeysAsync(string taskKey, CancellationToken ct = default)
@@ -115,6 +119,6 @@ public sealed class ContainerRelationManager : IContainerRelationManager
     public async Task<IReadOnlyList<string>> GetNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
     {
         if (_maintenance is null) return Array.Empty<string>();
-        return await _maintenance.GetContainerNodeKeysAsync(historyId, workflowId, ct).ConfigureAwait(false);
+        return (await _maintenance.GetContainerNodeKeysAsync(historyId, workflowId, ct).ConfigureAwait(false)).Keys;
     }
 }

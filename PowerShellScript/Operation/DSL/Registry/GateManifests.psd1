@@ -73,6 +73,14 @@
       Note   = '容器↔成员基数三方一致（P3a/M-1）：relation-ops.arity ⇔ reference.max ⇔ IContainerMemberPort 契约基数词；负对照（改 arity/max/契约）必红'
   }
 
+  MembershipReadSymmetry = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '成员读口对称/保真（P3a-1c）：反向结果 carrier 含空因+序可判性 · 成员读口返回 MemberKeySetResult · 空因唯一出口 ToMemberKeys · 无序读面显式 throw · 负对照（缺序可判性/裸列表/静默读面）必红'
+  }
+
   RoundNodeSingle = @{
       Domain = 'Node'
       Args   = @{ Check = $true; ShowDetail = $true }

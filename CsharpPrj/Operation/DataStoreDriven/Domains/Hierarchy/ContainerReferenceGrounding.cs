@@ -86,19 +86,19 @@ public sealed class ContainerReferenceGrounding
         RelationResultGuard.ThrowIfFailed(result, allowNotFound: true);
     }
 
-    /// <summary>按 HistoryTasks 派生集返回归拢的任务键集。</summary>
-    public async Task<IReadOnlyList<string>> GetHistoryTasksAsync(string historyId, CancellationToken ct = default)
+    /// <summary>按 HistoryTasks 派生集返回归拢的任务键集（空集必带空因）。</summary>
+    public async Task<MemberKeySetResult> GetHistoryTasksAsync(string historyId, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(historyId)) return Array.Empty<string>();
+        if (string.IsNullOrWhiteSpace(historyId)) return MemberKeySetResult.Empty("empty-container-key");
         var result = await _relations.DeriveHistoryTasksAsync(historyId, ct).ConfigureAwait(false);
-        return result.Keys;
+        return ToMemberKeys(result);
     }
 
     /// <summary>批量成员集（单源 = [Derive] HistoryTasks；一次批量求值，禁 N+1 逐 id 循环）。</summary>
-    public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetHistoryTasksManyAsync(
+    public async Task<IReadOnlyDictionary<string, MemberKeySetResult>> GetHistoryTasksManyAsync(
         IReadOnlyCollection<string> historyIds, CancellationToken ct)
     {
-        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var result = new Dictionary<string, MemberKeySetResult>(StringComparer.Ordinal);
         if (historyIds is null) return result;
 
         var scopes = historyIds
@@ -115,16 +115,18 @@ public sealed class ContainerReferenceGrounding
             .ConfigureAwait(false);
 
         foreach (var scope in scopes)
-            result[scope.SourceKey] = derived.TryGetValue(scope.SourceKey, out var one) ? one.Keys : Array.Empty<string>();
+            result[scope.SourceKey] = derived.TryGetValue(scope.SourceKey, out var one)
+                ? ToMemberKeys(one)
+                : MemberKeySetResult.Empty("no-member");
 
         return result;
     }
 
-    /// <summary>批量窗口集（单源 = [Derive] HistoryWindows；一次批量求值，禁 N+1 逐 id 循环）。</summary>
-    public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetHistoryWindowsManyAsync(
+    /// <summary>批量窗口集（单源 = [Derive] HistoryWindows；一次批量求值，禁 N+1；空集必带空因）。</summary>
+    public async Task<IReadOnlyDictionary<string, MemberKeySetResult>> GetHistoryWindowsManyAsync(
         IReadOnlyCollection<string> historyIds, CancellationToken ct)
     {
-        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var result = new Dictionary<string, MemberKeySetResult>(StringComparer.Ordinal);
         if (historyIds is null) return result;
 
         var scopes = historyIds
@@ -141,31 +143,42 @@ public sealed class ContainerReferenceGrounding
             .ConfigureAwait(false);
 
         foreach (var scope in scopes)
-            result[scope.SourceKey] = derived.TryGetValue(scope.SourceKey, out var one) ? one.Keys : Array.Empty<string>();
+            result[scope.SourceKey] = derived.TryGetValue(scope.SourceKey, out var one)
+                ? ToMemberKeys(one)
+                : MemberKeySetResult.Empty("no-member");
 
         return result;
     }
 
-    /// <summary>历史的工作流节点键集（派生视图：<c>[Derive] HistoryNodes</c>）。</summary>
-    public async Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
+    /// <summary>历史的工作流节点键集（派生视图：<c>[Derive] HistoryNodes</c>；空集必带空因）。</summary>
+    public async Task<MemberKeySetResult> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(historyId)) return Array.Empty<string>();
+        if (string.IsNullOrWhiteSpace(historyId)) return MemberKeySetResult.Empty("empty-container-key");
         var result = await _relations
             .DeriveHistoryNodesAsync(historyId, workflowId, ct)
             .ConfigureAwait(false);
-        return result.Keys;
+        return ToMemberKeys(result);
     }
+
+    /// <summary>派生结果 → 成员键集（空因唯一出口；非空集不放原因）。</summary>
+    private static MemberKeySetResult ToMemberKeys(RelationQueryResult result)
+        => result.Keys.Count > 0
+            ? MemberKeySetResult.Of(result.Keys)
+            : new MemberKeySetResult(
+                result.Keys,
+                result.EmptyReasons.Count > 0 ? result.EmptyReasons : new[] { "no-member" });
 
     /// <summary>
     /// task → history 反向读口（M:N）：按归属边 <c>history_owns_task</c> 的**创建序号降序**返回容器。
     /// <para>序载体 = <see cref="ResourceReference.CreatedSeq"/>（边盖章序号）；键名序只作同序稳定项，
-    /// 不承担时序语义。未盖章（0）原样透出并靠后，禁伪造。</para>
+    /// 不承担时序语义。未盖章（0）原样透出并靠后，经 <see cref="ContainerMembershipResult.OrderDecidable"/>
+    /// + <c>unstamped-order</c> 诊断显式可见（禁伪造，禁静默退化）。</para>
     /// <para>单源 = 图读面（<see cref="IResourceReferenceStore.GetReferencesAsync"/> 的入边），
     /// 不另写「扫全部 history 再过滤」的无界形态（CostClass=high）。</para>
     /// </summary>
-    public async Task<IReadOnlyList<ContainerMembership>> GetTaskHistoriesAsync(string taskKey, CancellationToken ct = default)
+    public async Task<ContainerMembershipResult> GetTaskHistoriesAsync(string taskKey, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(taskKey)) return Array.Empty<ContainerMembership>();
+        if (string.IsNullOrWhiteSpace(taskKey)) return ContainerMembershipResult.Empty("empty-member-key");
 
         var task = new ResourceIdentifier { ResourceType = NodeResourceTypes.Task, Id = taskKey };
         var references = await ((IResourceReferenceStore)_graph)
@@ -181,10 +194,12 @@ public sealed class ContainerReferenceGrounding
             members.Add(new ContainerMembership(historyId, reference.CreatedSeq));
         }
 
-        return members
+        var ordered = members
             .OrderByDescending(static m => m.CreatedSeq)
             .ThenBy(static m => m.ContainerId, StringComparer.Ordinal)
             .ToList();
+
+        return ContainerMembershipResult.Of(ordered, "no-membership");
     }
 
     /// <summary>历史容器合并（move 批量：先挂后撤，补偿事务由维护端口承担；未装配维护端口 ⇒ 逐条兼容）。</summary>
@@ -194,14 +209,14 @@ public sealed class ContainerReferenceGrounding
         if (string.Equals(intoHistory, fromHistory, StringComparison.Ordinal)) return 0;
 
         var tasks = await GetHistoryTasksAsync(fromHistory, ct).ConfigureAwait(false);
-        if (tasks.Count == 0) return 0;
+        if (tasks.Keys.Count == 0) return 0;
 
         if (_ports.Maintenance is { } maintenance)
         {
             var merged = await maintenance.MergeAsync(
                 new RelationMergeRequest(
                     RelationOperationIds.MountTaskHistory,
-                    tasks,
+                    tasks.Keys,
                     FromSourceKey: fromHistory,
                     ToSourceKey: intoHistory),
                 ct).ConfigureAwait(false);
@@ -211,7 +226,7 @@ public sealed class ContainerReferenceGrounding
 
         await EnsureHistoryMirrorAsync(intoHistory, ct).ConfigureAwait(false);
         var moved = 0;
-        foreach (var taskKey in tasks)
+        foreach (var taskKey in tasks.Keys)
         {
             if (string.IsNullOrWhiteSpace(taskKey)) continue;
             await AttachMemberAsync(intoHistory, taskKey, ct).ConfigureAwait(false);

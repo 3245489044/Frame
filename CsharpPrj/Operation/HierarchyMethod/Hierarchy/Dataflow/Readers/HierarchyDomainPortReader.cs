@@ -43,7 +43,7 @@ internal sealed class HierarchyDomainPortReader : IHierarchyRelationReader
         if (HierarchyLevelRefs.IsHistory(parent) &&
             string.Equals(containment.ContainsEdgeType, CrossDbReferenceTypes.HistoryOwnsTask, StringComparison.Ordinal))
         {
-            var taskKeys = await _reference.GetMemberKeysAsync(parent.Id, ct).ConfigureAwait(false);
+            var taskKeys = (await _reference.GetMemberKeysAsync(parent.Id, ct).ConfigureAwait(false)).Keys;
             return Map(taskKeys, HierarchyLevelRefs.Task);
         }
 

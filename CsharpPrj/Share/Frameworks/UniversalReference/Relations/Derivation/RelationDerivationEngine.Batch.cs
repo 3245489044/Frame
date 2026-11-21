@@ -6,7 +6,8 @@ namespace UniversalWorkflowFramework.Relations.Derivation;
 
 /// <summary>
 /// 派生引擎批量面（F3 扩展）：同一 <c>[Derive]</c> 声明、同一跳序，逐跳一次图枚举即完成全部作用域求值。
-/// <para>与单条 <see cref="DeriveAsync"/> 逐字同语义（归一 / 排序 / 空因序一致）；存储不具备批量能力时退化为逐点读（成本上升，语义不变）。</para>
+/// <para>与单条 <see cref="DeriveAsync"/> 共用同一投影函数（归一 / 排序 / 空因唯一实现，
+/// <c>ProjectDerived</c>）；存储不具备批量能力时退化为逐点读（成本上升，语义不变）。</para>
 /// </summary>
 public sealed partial class RelationDerivationEngine : IRelationBatchQueryPort
 {
@@ -91,18 +92,7 @@ public sealed partial class RelationDerivationEngine : IRelationBatchQueryPort
                 continue;
             }
 
-            var keys = derivation.Normalize switch
-            {
-                "node-key" => state.Level.Select(NormalizeNodeKey).Distinct(StringComparer.Ordinal).ToList(),
-                _ => state.Level,
-            };
-
-            if (string.Equals(derivation.Order, "key-ordinal", StringComparison.Ordinal))
-                keys = keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
-
-            result[state.Key] = keys.Count == 0
-                ? RelationQueryResults.Empty(derivation.Empty.Count > 0 ? derivation.Empty[0] : "no-member")
-                : new RelationQueryResult(keys, Array.Empty<string>());
+            result[state.Key] = ProjectDerived(derivation, state.Level);
         }
 
         return result;

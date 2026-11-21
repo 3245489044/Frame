@@ -96,15 +96,15 @@ namespace Operation.DataStoreDriven.Abstractions
         [Obsolete("UMF: 使用 IMountPort.ApplyAsync(MountIds.TaskToHistory, Intent=Remove)")]
         Task DetachMemberAsync(string historyId, string taskKey, CancellationToken ct = default);
 
-        /// <summary>按历史查 history_owns_task 出边，返回该历史归拢的任务键集。</summary>
-        Task<IReadOnlyList<string>> GetHistoryTasksAsync(string historyId, CancellationToken ct = default);
+        /// <summary>按历史查 history_owns_task 出边，返回该历史归拢的任务键集（空集必带空因）。</summary>
+        Task<MemberKeySetResult> GetHistoryTasksAsync(string historyId, CancellationToken ct = default);
 
-        /// <summary>批量成员集（一次持锁读多个历史出边，避免逐 history 门等待）。</summary>
-        Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetHistoryTasksManyAsync(
+        /// <summary>批量成员集（一次持锁读多个历史出边，避免逐 history 门等待；空集必带空因）。</summary>
+        Task<IReadOnlyDictionary<string, MemberKeySetResult>> GetHistoryTasksManyAsync(
             IReadOnlyCollection<string> historyIds, CancellationToken ct);
 
-        /// <summary>按历史查工作流节点键集（派生视图：该历史全部任务的 task→node 边并集）。</summary>
-        Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default);
+        /// <summary>按历史查工作流节点键集（派生视图：该历史全部任务的 task→node 边并集；空集必带空因）。</summary>
+        Task<MemberKeySetResult> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default);
 
         /// <summary>会话归属边（session_owns）：把业务节点挂到会话根（幂等加法）。</summary>
         [Obsolete("UMF: 使用 IMountPort.ApplyAsync(MountIds.MessageToSession)")]

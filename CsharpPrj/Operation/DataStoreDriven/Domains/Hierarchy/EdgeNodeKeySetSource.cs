@@ -1,3 +1,4 @@
+using System.Linq;
 using Modules.Node.Read;
 using Operation.DataStoreDriven.Abstractions;
 
@@ -26,21 +27,29 @@ public sealed class EdgeNodeKeySetSource : INodeKeySetSource
         }
 
         var workflowId = request.WorkflowId ?? string.Empty;
-        IReadOnlyList<string> keys = request.Scope switch
+        var reasons = (IReadOnlyList<string>)Array.Empty<string>();
+        IReadOnlyList<string> keys;
+        switch (request.Scope)
         {
-            NodeKeySetScope.Task => await manager.GetMemberNodeKeysAsync(request.Key, workflowId, ct).ConfigureAwait(false),
-            NodeKeySetScope.History => await manager.GetContainerNodeKeysAsync(request.Key, workflowId, ct).ConfigureAwait(false),
-            NodeKeySetScope.Node => new[] { request.Key },
-            _ => Array.Empty<string>(),
-        };
-
-        if (request.Scope is not (NodeKeySetScope.Task or NodeKeySetScope.History or NodeKeySetScope.Node))
-        {
-            return NodeKeySetResult.Empty(NodeKeySetOrigin.Edge, NodeKeySetReasons.SourceUnavailable);
+            case NodeKeySetScope.Task:
+                keys = await manager.GetMemberNodeKeysAsync(request.Key, workflowId, ct).ConfigureAwait(false);
+                break;
+            case NodeKeySetScope.History:
+                var container = await manager.GetContainerNodeKeysAsync(request.Key, workflowId, ct).ConfigureAwait(false);
+                keys = container.Keys;
+                reasons = container.EmptyReasons;
+                break;
+            case NodeKeySetScope.Node:
+                keys = new[] { request.Key };
+                break;
+            default:
+                return NodeKeySetResult.Empty(NodeKeySetOrigin.Edge, NodeKeySetReasons.SourceUnavailable);
         }
 
         return keys.Count == 0
-            ? NodeKeySetResult.Empty(NodeKeySetOrigin.Edge, NodeKeySetReasons.NoBinding)
+            ? NodeKeySetResult.Empty(
+                NodeKeySetOrigin.Edge,
+                reasons.Count > 0 ? reasons.ToArray() : new[] { NodeKeySetReasons.NoBinding })
             : new NodeKeySetResult(keys, NodeKeySetOrigin.Edge, Array.Empty<string>());
     }
 

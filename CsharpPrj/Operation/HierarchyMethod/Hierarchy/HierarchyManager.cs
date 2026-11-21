@@ -131,7 +131,7 @@ public sealed class HierarchyManager : IHierarchyManager
         => MemberKeysAsync(
             HierarchyLevelRefs.History(historyId),
             HierarchySchemas.TaskLevel,
-            () => _reference!.GetMemberKeysAsync(historyId, ct));
+            async () => (await _reference!.GetMemberKeysAsync(historyId, ct).ConfigureAwait(false)).Keys);
 
     public Task<IReadOnlyList<string>> GetNodesAsync(string taskKey, string workflowId, CancellationToken ct = default)
         => MemberKeysAsync(
@@ -143,7 +143,7 @@ public sealed class HierarchyManager : IHierarchyManager
         => MemberKeysAsync(
             HierarchyLevelRefs.History(historyId),
             HierarchySchemas.NodeLevel,
-            () => _reference!.GetContainerNodeKeysAsync(historyId, workflowId, ct));
+            async () => (await _reference!.GetContainerNodeKeysAsync(historyId, workflowId, ct).ConfigureAwait(false)).Keys);
 
     /// <summary>
     /// 成员集查询（**无界**：不施加展开预算，仅按实体去重）——优先经声明式引擎（与

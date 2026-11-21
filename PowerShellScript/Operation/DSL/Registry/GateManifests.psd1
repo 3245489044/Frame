@@ -9,7 +9,47 @@
     #   目录重扫：Gate\Spec\*.gate.psd1（Schema='gate-spec-v1'）自描述登记；清单无同 Id 行时自动入册，
     #     故「门 → spec」迁移批次无须再回本文件逐条加行；两者并存则以清单行（Note/Args/Tier）为准。
     # ═══════════════════════════════════════════════════════════════════════════════════════
-    RoundNodeSingle = @{
+    WorkflowStepSingle = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '通用工作步骤单入口（F0）：llm_invoke 定义=1 / ChatOnce 调用=1 / 声明与生成物含 llm_invoke / 旁路 LLM=0 / 负对照必红'
+  }
+
+  ItemLedgerSingle = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '工作项账本单写（F1/F2）：WorkItemLedger 定义=1 / Upsert 写点=1 / 三数恒等 / 拒绝带 code+key / 负对照必红'
+  }
+
+  HandoffSingle = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = 'Cline 交接单端口（F3）：handoff_to_cline 定义=1 / HandoffAsync 调用=1 / 不直造执行器 / 声明面齐备 / 负对照必红'
+  }
+
+  ToolFaceClosed = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '工具面封闭（F4）：face 白名单 ≥3 / apply 禁入 / Validate 调用 ≥1 / 声明面含 tool_face / 负对照必红'
+  }
+
+  ReplaySingle = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '回放单入口（F4）：WorkReplay 定义=1 / 回放实现不触网不引 Cline / raw_ref+proposal_hash 齐备 / 负对照必红'
+  }
+
+  RoundNodeSingle = @{
       Domain = 'Node'
       Args   = @{ Check = $true; ShowDetail = $true }
       Tier   = 'fast'

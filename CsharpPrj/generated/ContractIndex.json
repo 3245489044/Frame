@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-21T04:10:09.7231861Z",
+  "builtAt": "2026-11-21T05:28:03.5410278Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -11943,14 +11943,14 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 463,
+          "line": 480,
           "role": "Code",
           "text": "[\"Loc\"] = [\"agent_round\"],"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 464,
+          "line": 481,
           "role": "Code",
           "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"raw_node\", \"resource_node\", \"round_node\", \"segment_cont"
         }
@@ -12234,7 +12234,7 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/NodeDomain/ProcessKeys.cs",
-          "line": 56,
+          "line": 60,
           "role": "Code",
           "text": "/// <summary>位置键模板（声明面 <c>process.ushar</c> 的 <c>placements[id=process-node].key</c> 编译视图）。</summary>"
         },
@@ -12285,7 +12285,7 @@
       },
       {
         "repo": "Projects",
-        "lines": 571
+        "lines": 572
       },
       {
         "repo": "Main",

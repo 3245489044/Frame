@@ -149,6 +149,12 @@ public sealed class NodeContentMaterializeService
             return Reject(key ?? string.Empty, "key.empty");
         }
 
+        // ERR-10：互斥校验在**入口**（构造后第一判据），不等下游写门；非法请求不得进入解析/物化相位。
+        if (!string.IsNullOrEmpty(request.Json) && request.Payload is not null)
+        {
+            return Reject(key, "write.payload-json-exclusive");
+        }
+
         // RED-1：同一键**只解析一遍** —— 往返校验与期望值校验共用该值袋（去双倍解析 + 防两处口径漂移）。
         var template = _framework.Identity.Template;
         if (!KeyTemplateEvaluator.TryParseValues(template, key, out var values))

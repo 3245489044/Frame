@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Operation.HierarchyMethod.Nodes;
 
@@ -42,4 +43,20 @@ public readonly record struct DeclaredFlowRunResult(bool Ok, string? Error, stri
     /// <summary>失败结论（归因逐字携带，供诊断可见化）；<paramref name="errorCode"/> 为失败受控码（可空）。</summary>
     public static DeclaredFlowRunResult Failed(string? error, string? errorStep, string? errorClass, string? errorCode = null)
         => new(false, error, errorStep, errorClass) { ErrorCode = errorCode };
+
+    /// <summary>
+    /// 未齐备结论（P2a 三态之一）：声明面要求的上下文未提供 ⇒ <see cref="ErrorClass"/> 固定为
+    /// <see cref="MissingErrorClass"/>，调用方须映射为可见化的 Missing（**不得降级为 Failed**）。
+    /// </summary>
+    /// <param name="error">归因正文（缺哪些键）。</param>
+    /// <param name="errorCode">受控码（如 <c>flow-view-unwired:&lt;view&gt;</c>）。</param>
+    public static DeclaredFlowRunResult Missing(string? error, string? errorCode = null)
+        => new(false, error, null, MissingErrorClass) { ErrorCode = errorCode };
+
+    /// <summary>未齐备结论的类别标记（判据载体：结论三态可见，禁与执行失败混同）。</summary>
+    public const string MissingErrorClass = "missing";
+
+    /// <summary>是否未齐备（诊断/映射判据）。</summary>
+    public bool IsMissing
+        => !Ok && string.Equals(ErrorClass, MissingErrorClass, StringComparison.Ordinal);
 }

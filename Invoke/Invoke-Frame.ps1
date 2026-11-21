@@ -153,6 +153,9 @@ param(
     [switch]$ShowDetail,
     [switch]$DryRun,
     [switch]$Assert,
+    # 诊断期只验编译（不产生效凭证）：仅 -Action invoke-buildeffective 消费。
+    # 不声明会被 ValueFromRemainingArguments 吞进 RawArgs，调用治理按 R2 拒绝（诊断编译因此不可达）。
+    [switch]$CompileOnly,
     [switch]$IncludeDeprecated,
     [switch]$Untracked,
     [switch]$IncludeRows,

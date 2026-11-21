@@ -86,6 +86,14 @@ namespace Operation.HierarchyMethod.Nodes.Workflows
     public string? Executor { get; init; }
 
     /// <summary>
+    /// 具名入参来源（<c>[Node] in=</c> 的 <c>入参:来源</c> 表；来源 ∈ <c>caller</c> / <c>upstream</c> / 视图 need 名）。
+    /// <para>加法式扩展：缺省空表 ⇒ 执行器不据此取视图数据（旧模板 / 内置骨架零影响）。
+    /// 键保持声明面原样（与 <c>ParameterKeys</c> 同形），禁在此归一改写。</para>
+    /// </summary>
+    public IReadOnlyDictionary<string, string> InputSources { get; init; }
+        = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>
     /// 入史标记声明（CP-4 声明面）：<c>Numbered</c>（显式声明中间节点入史，供分层气泡）/ <c>None</c> / <c>Terminal</c>；
     /// 缺省 null = 由 <c>ContainerMarkPolicy</c> 默认规则裁决（终答默认 Terminal，其余 None）。
     /// 加法式扩展：缺省 null，旧模板/内置骨架零影响。
@@ -217,5 +225,11 @@ namespace Operation.HierarchyMethod.Nodes.Workflows
         /// <para>缺省 <see cref="RoundHarvestPolicy.Container"/>（零回归）；一次性声明流置 <see cref="RoundHarvestPolicy.None"/>。</para>
         /// </summary>
         public RoundHarvestPolicy HarvestPolicy { get; init; } = RoundHarvestPolicy.Container;
+
+        /// <summary>
+        /// 上下文视图绑定（<c>[Flow] view=</c>）：本流的上下文由哪个聚拢视图提供（缺省 null = 未绑定）。
+        /// <para>加法式扩展：执行器是否据此取数由宿主开关裁决（默认关 ⇒ 行为与旧版逐字一致）。</para>
+        /// </summary>
+        public string? ViewId { get; init; }
     }
 }

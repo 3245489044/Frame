@@ -1,6 +1,7 @@
 using Plate.DslMethod.Model;
 using Plate.DslMethod.Schema;
 using Usharp.Semantics;
+using Usharp.Syntax;
 
 namespace Usharp.Emit;
 
@@ -38,6 +39,14 @@ public sealed record UsharpNodeSpec(
 
     /// <summary>频率档（<c>tier=</c>）：纯读取；未声明 ⇒ null。</summary>
     public string? Tier { get; init; }
+
+    /// <summary>
+    /// 具名入参来源（<c>in=&lt;入参&gt;:&lt;来源&gt;,…</c>；来源 ∈ <c>caller</c> / <c>upstream</c> / 视图 need 名）。
+    /// <para>键 = 声明面原样入参名（**不做归一**：与 <c>inports</c> / 数据空间键同形，避免运行期错配）；
+    /// 缺省空表 = 未声明来源（运行期不据此取视图数据）。</para>
+    /// </summary>
+    public IReadOnlyDictionary<string, string> InputSources { get; init; }
+        = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -98,9 +107,29 @@ public static class UsharpNodePortReader
                 Effect = string.IsNullOrWhiteSpace(effect) ? null : effect.Trim(),
                 Idempotent = string.IsNullOrWhiteSpace(idempotent) ? null : idempotent.Trim(),
                 Tier = string.IsNullOrWhiteSpace(tier) ? null : tier.Trim(),
+                InputSources = ParseInputSources(decl.Field(UsharpLanguage.FieldInBindings)),
             };
             map.TryAdd(decl.Name, spec);
         }
+        return map;
+    }
+
+    /// <summary>解析具名入参来源（<c>入参:来源</c> 逗号分隔；形状不合法项静默跳过，由闸A/门禁判红）。</summary>
+    private static IReadOnlyDictionary<string, string> ParseInputSources(string? field)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(field)) return map;
+
+        foreach (var pair in field.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var colon = pair.IndexOf(':');
+            if (colon <= 0 || colon >= pair.Length - 1) continue;
+            var key = pair[..colon].Trim();
+            var source = pair[(colon + 1)..].Trim();
+            if (key.Length == 0 || source.Length == 0) continue;
+            map[key] = source;
+        }
+
         return map;
     }
 

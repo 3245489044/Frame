@@ -49,4 +49,11 @@ public sealed class ResourceReference
     public string RefType { get; set; } = string.Empty;
     public double Strength { get; set; } = 1.0;
     public bool IsIncoming { get; set; }
+
+    /// <summary>
+    /// 图内单调创建序号（0 = 未盖章；与 <c>EdgeDoc.CreatedSeq</c> 同源）。
+    /// <para>反向读口（member→containers）的时序序**唯一合法载体**：禁按键名 ordinal 冒充时序
+    /// （否则「最近一次归属」会被键名排序伪装，属错误判据）。</para>
+    /// </summary>
+    public long CreatedSeq { get; set; }
 }

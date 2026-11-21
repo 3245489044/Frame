@@ -61,6 +61,9 @@ public sealed class HierarchyReferenceManager : IContainerMemberPort
     public Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default)
         => _history.GetContainerNodeKeysAsync(historyId, workflowId, ct);
 
+    public Task<IReadOnlyList<ContainerMembership>> GetContainerKeysAsync(string taskKey, CancellationToken ct = default)
+        => _history.GetTaskHistoriesAsync(taskKey, ct);
+
     public Task<IReadOnlyList<string>> GetSessionNodeKeysAsync(string sessionName, string workflowId, CancellationToken ct = default)
         => _sessions.GetSessionNodeKeysAsync(sessionName, workflowId, ct);
 

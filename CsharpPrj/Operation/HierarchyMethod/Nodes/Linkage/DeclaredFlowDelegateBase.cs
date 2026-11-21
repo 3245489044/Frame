@@ -56,9 +56,7 @@ public abstract class DeclaredFlowDelegateBase
         }
 
         var result = await _runner.RunAsync(entry.FileName, inports, ct).ConfigureAwait(false);
-        return result.Ok
-            ? FlowOutcome.Committed()
-            : FlowOutcome.Failed($"{entry.Label}：声明流 {entry.FlowName} 执行失败（step={result.ErrorStep}）");
+        return MapOutcome(entry, result);
     }
 
     /// <summary>
@@ -88,9 +86,19 @@ public abstract class DeclaredFlowDelegateBase
         }
 
         var result = await _runner.RunAsync(entry.FileName, inports, ct).ConfigureAwait(false);
-        return result.Ok
-            ? (FlowOutcome.Committed(), result.Outputs)
-            : (FlowOutcome.Failed($"{entry.Label}：声明流 {entry.FlowName} 执行失败（step={result.ErrorStep}）"), null);
+        return (MapOutcome(entry, result), result.Ok ? result.Outputs : null);
+    }
+
+    /// <summary>
+    /// 结论映射（三态单点）：<c>Ok</c> ⇒ Committed；<c>ErrorClass=missing</c> ⇒ Missing（**禁降级为 Failed**）；
+    /// 其余 ⇒ Failed。映射只此一处，禁各调用点自写三元式。
+    /// </summary>
+    private static FlowOutcome MapOutcome(DeclaredFlowEntry entry, DeclaredFlowRunResult result)
+    {
+        if (result.Ok) return FlowOutcome.Committed();
+        if (result.IsMissing)
+            return FlowOutcome.Missing($"{entry.Label}：声明流 {entry.FlowName} 上下文未齐备（{result.ErrorCode ?? DeclaredFlowRunResult.MissingErrorClass}）");
+        return FlowOutcome.Failed($"{entry.Label}：声明流 {entry.FlowName} 执行失败（step={result.ErrorStep}）");
     }
 
     /// <summary>
@@ -130,15 +138,11 @@ public abstract class DeclaredFlowDelegateBase
                 outputs = string.Join(",", requiredOutputs),
             });
             var full = await _runner.RunAsync(entry.FileName, inports, ct).ConfigureAwait(false);
-            return full.Ok
-                ? (FlowOutcome.Committed(), full.Outputs, null)
-                : (FlowOutcome.Failed($"{entry.Label}：声明流 {entry.FlowName} 执行失败（step={full.ErrorStep}）"), null, null);
+            return (MapOutcome(entry, full), full.Ok ? full.Outputs : null, null);
         }
 
         var result = await projected.RunProjectionAsync(entry.FileName, requiredOutputs, inports, ct).ConfigureAwait(false);
-        return result.Ok
-            ? (FlowOutcome.Committed(), result.Outputs, result.ExecutedSteps)
-            : (FlowOutcome.Failed($"{entry.Label}：声明流 {entry.FlowName} 投影执行失败（step={result.ErrorStep}）"), null, null);
+        return (MapOutcome(entry, result), result.Ok ? result.Outputs : null, result.Ok ? result.ExecutedSteps : null);
     }
 
     /// <summary>组装 inports：null 值不入参（等价「未给」），键序 = 声明面 inports= 书写序。</summary>

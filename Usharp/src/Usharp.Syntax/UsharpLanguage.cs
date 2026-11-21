@@ -528,6 +528,12 @@ public static class UsharpLanguage
     public const string FieldTags = "tags";
     public const string FieldBehaviors = "behaviors";
 
+    /// <summary>
+    /// 流↔聚拢视图绑定（<c>[Flow] X: … | view=&lt;viewKey&gt;</c>）：该流的上下文由哪个聚拢视图提供
+    /// （一个流至多一个；缺省 = 未绑定，运行期不取视图数据）。
+    /// </summary>
+    public const string FieldView = "view";
+
     /// <summary>控制流声明字段名（R3，<c>[Branch]/[Switch]/[Call]</c> 共用）：所属流 / 承载节点 / 判定键 / 选择键 / 目标。</summary>
     public const string FieldFlow = "flow";
     public const string FieldNode = "node";

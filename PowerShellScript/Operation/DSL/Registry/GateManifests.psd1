@@ -49,6 +49,30 @@
       Note   = '回放单入口（F4）：WorkReplay 定义=1 / 回放实现不触网不引 Cline / raw_ref+proposal_hash 齐备 / 负对照必红'
   }
 
+  FlowViewWiring = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '流↔视图接线（P2a）：契约/实现各 1 · 开关键读取点=1 · SourceOrNull 调用=1 · RunnerFor 接线≥1 ∧ step.InputSources 消费≥1 · 默认 false · 负对照必红'
+  }
+
+  FlowConnectorSingle = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '流间连接单源（P2b）：桥接端口数 ≤ 基线且名字集全等（新增/未销账均红）· [Call]/[Region] 连接数 ≥ 下限 · 连接目标必须已声明 [Flow] · 负对照必红'
+  }
+
+  MembershipSemanticsDeclared = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '容器↔成员基数三方一致（P3a/M-1）：relation-ops.arity ⇔ reference.max ⇔ IContainerMemberPort 契约基数词；负对照（改 arity/max/契约）必红'
+  }
+
   RoundNodeSingle = @{
       Domain = 'Node'
       Args   = @{ Check = $true; ShowDetail = $true }
@@ -3040,6 +3064,16 @@
     }
 
     # ===== 聚拢框架（Gather-as-Pipeline，G0–G2）=====
+    FlowViewParity = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '流↔聚拢视图对齐（F1–F7）：流扫描面≥46/视图≥22 / [Flow] view= 与 gather-views.generated.json 可解析 / 每个 inport ∈ view needs ∪ 上游 outports ∪ [Node] in=（caller|upstream|need）/ context_prompt 零豁免 / 未绑定流棘轮（新增未登记或登记项消失均红，基线 Baselines\Agent\FlowViewParity.psd1）/ -SelfTest 四样本必红'
+    }
+
     GatherSpec = @{
         Domain = 'Agent'
         Family = 'Declaration'

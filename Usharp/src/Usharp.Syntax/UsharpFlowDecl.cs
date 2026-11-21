@@ -112,6 +112,12 @@ public sealed record UsharpFlowDecl(
     /// </summary>
     public IReadOnlyList<string> RequiredPromptPorts { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// 上下文视图绑定（<c>view=&lt;viewKey&gt;</c>；缺省 null = 未绑定）。
+    /// **加法式 init 属性**：绑定真源仍在声明面，运行期是否取数由宿主开关裁决（默认关，零回归）。
+    /// </summary>
+    public string? ViewId { get; init; }
+
     public static UsharpFlowDecl? From(DslDeclaration d)
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
@@ -135,6 +141,9 @@ public sealed record UsharpFlowDecl(
         var budgetRaw = d.HasField(UsharpLanguage.FieldBudget)
             ? d.Field(UsharpLanguage.FieldBudget).Trim()
             : null;
+        var view = d.HasField(UsharpLanguage.FieldView)
+            ? d.Field(UsharpLanguage.FieldView).Trim()
+            : null;
 
         return new UsharpFlowDecl(d.Name,
             string.IsNullOrWhiteSpace(over) ? null : over.Trim(),
@@ -145,6 +154,7 @@ public sealed record UsharpFlowDecl(
             Order = string.IsNullOrWhiteSpace(order) ? null : order,
             StopSpaceId = string.IsNullOrWhiteSpace(stop) ? null : stop,
             BudgetRaw = string.IsNullOrWhiteSpace(budgetRaw) ? null : budgetRaw,
+            ViewId = string.IsNullOrWhiteSpace(view) ? null : view,
             Connects = UsharpConnectDecl.ParseList(d.Field(UsharpLanguage.FieldConnects)),
             RequiredPromptPorts = d.HasField(UsharpLanguage.FieldRequiredPromptPorts)
                 ? d.Field(UsharpLanguage.FieldRequiredPromptPorts)

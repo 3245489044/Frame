@@ -46,6 +46,7 @@ public static class UsharpRoundSpecEmitter
             Source = RoundSpecSource.Declared,
             SuccessCriterion = ParseSuccessCriterion(flow, diagnostics),
             RequiredPromptPorts = flow.RequiredPromptPorts,
+            ViewId = flow.ViewId,
         };
 
         // R3 控制流：装配 [Branch]/[Switch]/[Call] 声明（缺省无声明 = 原样）；复用本处已读的 [Node] 端口表。
@@ -104,6 +105,7 @@ public static class UsharpRoundSpecEmitter
             Executor = node.Executor,
             NullablePorts = node.NullablePorts,
             ConditionalPorts = node.ConditionalPorts,
+            InputSources = node.InputSources,
         };
 
     /// <summary>解析 <c>success=</c> 字段（<c>run_to_end</c> → RunToEnd；<c>decision</c>/缺省 → DecisionWord；未知值报 US5003 并回退 DecisionWord）。</summary>

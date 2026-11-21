@@ -277,6 +277,9 @@ public sealed class ReferenceGrounding : IReferenceMaintenance, IContainerMember
     Task<IReadOnlyList<string>> IContainerMemberPort.GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct)
         => _hierarchy.GetContainerNodeKeysAsync(historyId, workflowId, ct);
 
+    Task<IReadOnlyList<ContainerMembership>> IContainerMemberPort.GetContainerKeysAsync(string taskKey, CancellationToken ct)
+        => _hierarchy.GetContainerKeysAsync(taskKey, ct);
+
     Task<IReadOnlyList<string>> IContainerMemberPort.GetSessionNodeKeysAsync(string sessionName, string workflowId, CancellationToken ct)
         => _hierarchy.GetSessionNodeKeysAsync(sessionName, workflowId, ct);
 

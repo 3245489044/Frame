@@ -9,6 +9,7 @@ using Operation.DataStoreDriven.Core;
 using Operation.DataStoreDriven.Graph;
 using UniversalWorkflowFramework.Relations;
 using UniversalWorkflowFramework.Relations.Gather.Adapters;
+using UniversalWorkflowFramework.StorageFramework.Abstractions;
 using Share.Conversation.Aggregates;
 using UniversalWorkflowFramework.Core.Models;
 
@@ -153,6 +154,37 @@ public sealed class ContainerReferenceGrounding
             .DeriveHistoryNodesAsync(historyId, workflowId, ct)
             .ConfigureAwait(false);
         return result.Keys;
+    }
+
+    /// <summary>
+    /// task → history 反向读口（M:N）：按归属边 <c>history_owns_task</c> 的**创建序号降序**返回容器。
+    /// <para>序载体 = <see cref="ResourceReference.CreatedSeq"/>（边盖章序号）；键名序只作同序稳定项，
+    /// 不承担时序语义。未盖章（0）原样透出并靠后，禁伪造。</para>
+    /// <para>单源 = 图读面（<see cref="IResourceReferenceStore.GetReferencesAsync"/> 的入边），
+    /// 不另写「扫全部 history 再过滤」的无界形态（CostClass=high）。</para>
+    /// </summary>
+    public async Task<IReadOnlyList<ContainerMembership>> GetTaskHistoriesAsync(string taskKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(taskKey)) return Array.Empty<ContainerMembership>();
+
+        var task = new ResourceIdentifier { ResourceType = NodeResourceTypes.Task, Id = taskKey };
+        var references = await ((IResourceReferenceStore)_graph)
+            .GetReferencesAsync(task, includeIncoming: true, ct)
+            .ConfigureAwait(false);
+
+        var members = new List<ContainerMembership>();
+        foreach (var reference in references)
+        {
+            if (!reference.IsIncoming) continue;
+            if (!string.Equals(reference.RefType, RelationEdgeNames.HistoryOwnsTask, StringComparison.Ordinal)) continue;
+            if (!HierarchyResourceKeys.TryParseHistoryId(reference.Source.Id, out var historyId)) continue;
+            members.Add(new ContainerMembership(historyId, reference.CreatedSeq));
+        }
+
+        return members
+            .OrderByDescending(static m => m.CreatedSeq)
+            .ThenBy(static m => m.ContainerId, StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>历史容器合并（move 批量：先挂后撤，补偿事务由维护端口承担；未装配维护端口 ⇒ 逐条兼容）。</summary>

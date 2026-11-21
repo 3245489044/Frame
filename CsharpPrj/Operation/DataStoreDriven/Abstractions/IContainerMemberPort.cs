@@ -7,7 +7,8 @@ namespace Operation.DataStoreDriven.Abstractions
 {
     /// <summary>
     /// 三层层级引用管理端口（History→Task→Node 统一层级，LiteDB 引用管理的**唯一中立入口**）。
-    /// 数据模型：单 history（顶层 class 容器）归拢多 task，task 以 M:N 关联多 node（同一节点可被多 task 共享引用）。
+    /// 数据模型（P0 裁决 M:N，2026-11-21）：history 作为容器聚合多个 task；**同一 task 可归属多个 history**（M:N），
+    /// task 以 M:N 关联多 node（同一节点可被多 task 共享引用）。
     /// <para>
     /// 模块化分离边界（用户确认语义 = 真多对多）：本端口只描述「层级实体之间存在哪种引用边」，
     /// 实现 = <see cref="ReferenceGrounding"/>（唯一守卫）→ <see cref="Graph.ReferenceGraphCoordinator"/>（唯一 LiteDB 写边 owner）。
@@ -15,9 +16,13 @@ namespace Operation.DataStoreDriven.Abstractions
     /// 不触碰任何 LiteDB 具体类型，引用管理与实例承载据此正式切开。
     /// </para>
     /// <para>
-    /// 边类型见 <see cref="CrossDbReferenceTypes"/>：<c>history_owns_task</c>（history→task 1:N）、
+    /// 边类型见 <see cref="CrossDbReferenceTypes"/>：<c>history_owns_task</c>（history→task，**M:N**：单父约束已按 C13 移除）、
     /// <c>cross_db_link</c>（task→node M:N）。历史节点集**派生** = 其全部任务的 task→node 边并集
     /// （历史节点集 = 其全部任务的节点并集，不独立存边）。
+    /// </para>
+    /// <para>
+    /// 单值读禁止新增（禁 <c>GetHistoryOfTaskAsync</c>）：多归属下「task 的 history」不是事实，
+    /// 只能由反向读口 + 有序投影派生（反向读口落地缺口见 03 附录 B.3；未实现前禁以单值读兜底）。
     /// </para>
     /// </summary>
     public interface IContainerMemberPort
@@ -29,7 +34,7 @@ namespace Operation.DataStoreDriven.Abstractions
         /// <summary>删除历史（级联清其 history_owns_task 出边）。返回是否命中删除。</summary>
         Task<bool> DeleteContainerAsync(string historyId, CancellationToken ct = default);
 
-        // ---- history → task（1:N，幂等）----
+        // ---- history → task（M:N，幂等）----
         /// <summary>历史归拢任务（UMF：{Obsolete} 生产调用点归零；唯一写入口 = IMountPort(task_to_history)）。</summary>
         [Obsolete("UMF: 使用 IMountPort.ApplyAsync(MountIds.TaskToHistory)")]
         Task AttachMemberAsync(string historyId, string taskKey, CancellationToken ct = default);
@@ -93,6 +98,14 @@ namespace Operation.DataStoreDriven.Abstractions
 
         /// <summary>该历史的工作流节点键集（**派生**：= 其全部任务的节点并集，不独立存边）。</summary>
         Task<IReadOnlyList<string>> GetContainerNodeKeysAsync(string historyId, string workflowId, CancellationToken ct = default);
+
+        /// <summary>
+        /// 反向读口（member → containers，M:N）：返回该 task 归属的全部 history 容器，**按归属边创建序号降序**。
+        /// <para>序载体 = <see cref="ContainerMembership.CreatedSeq"/>（边盖章序号）；<c>0</c> = 未盖章，
+        /// 原样透出并排在末尾（不伪造时序）。禁新增单值读 <c>GetHistoryOfTaskAsync</c>：多归属下
+        /// 「task 的 history」不是事实，只能由本读口 + 有序投影派生。</para>
+        /// </summary>
+        Task<IReadOnlyList<ContainerMembership>> GetContainerKeysAsync(string taskKey, CancellationToken ct = default);
 
         // ---- session（会话图子图：session.{name} 出边挂载的消息/产出节点；与 task 作用域正交）----
         /// <summary>会话子图节点键集（按 <c>session_owns</c> 出边返回会话挂载的业务节点键）。

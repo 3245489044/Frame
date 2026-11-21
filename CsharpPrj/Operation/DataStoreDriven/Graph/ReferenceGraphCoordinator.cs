@@ -253,7 +253,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             EnsureNodeInMemory(e.SourceId);
             EnsureNodeInMemory(e.TargetId);
             _graph.AddEdge(BuildEdgeId(e.SourceId, e.TargetId, e.RefType), e.SourceId, e.TargetId, isDirected: true,
-                new ReferenceEdgeData(e.RefType, e.Strength), e.Strength);
+                new ReferenceEdgeData(e.RefType, e.Strength, e.CreatedSeq), e.Strength);
         }
         _initialized = true;
     }
@@ -512,12 +512,13 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             // 旧端点形态（无 @location）的同一条边一并清除，避免文法升级后同一关系存在两行（C1 唯一性）。
             var legacyEdgeId = _keys.Edge(StripLocation(sourceKey), StripLocation(targetKey), refType, _policy.IdentityOf(refType));
             // 写序（先删后加 + 旧形态清理 + 邻接去重）统一走 Modules.Node.Relations.EdgeWriteCoordinator（B-1）。
+            var stamp = _stampSource.Next(refType, EdgeOrigin.Runtime, sourceId.Location);
             var doc = ToEdgeDoc(sourceKey, sourceId, targetKey, targetId, refType, strength, EdgeOrigin.Runtime, sourceId.Location,
-                _stampSource.Next(refType, EdgeOrigin.Runtime, sourceId.Location));
+                stamp);
             EdgeWriteCoordinator.Write(
                 new EdgeWriteRequest(edgeId, sourceKey, targetKey, refType, legacyEdgeId),
                 doc,
-                new LiteDbEdgeWriteSink(_edges, _graph, refType, strength));
+                new LiteDbEdgeWriteSink(_edges, _graph, refType, strength, stamp.CreatedSeq));
             return Task.FromResult(GraphWriteOutcome.Written(verdict, cleared, clearReason));
         }, affectsMembership: AffectsMembership(refType), commit: outcome => outcome.Wrote);
     }
@@ -690,6 +691,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
                 RefType = e.Data?.RefType ?? string.Empty,
                 Strength = e.Weight,
                 IsIncoming = false,
+                CreatedSeq = e.Data?.CreatedSeq ?? 0,
             });
         if (includeIncoming)
             foreach (var e in _graph.GetIncomingEdges(key))
@@ -700,6 +702,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
                     RefType = e.Data?.RefType ?? string.Empty,
                     Strength = e.Weight,
                     IsIncoming = true,
+                    CreatedSeq = e.Data?.CreatedSeq ?? 0,
                 });
         return result;
     }
@@ -1499,17 +1502,20 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         private readonly ICoreGraph<string, Resource, ReferenceEdgeData> _graph;
         private readonly string _refType;
         private readonly double _strength;
+        private readonly long _createdSeq;
 
         public LiteDbEdgeWriteSink(
             ILiteCollection<BsonDocument> edges,
             ICoreGraph<string, Resource, ReferenceEdgeData> graph,
             string refType,
-            double strength)
+            double strength,
+            long createdSeq = 0)
         {
             _edges = edges;
             _graph = graph;
             _refType = refType;
             _strength = strength;
+            _createdSeq = createdSeq;
         }
 
         public void DeleteDurableEdge(string edgeId)
@@ -1523,7 +1529,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
 
         public void AddAdjacency(EdgeWriteRequest request, BsonDocument doc)
             => _graph.AddEdge(request.EdgeId, request.SourceKey, request.TargetKey, isDirected: true,
-                new ReferenceEdgeData(_refType, _strength), _strength);
+                new ReferenceEdgeData(_refType, _strength, _createdSeq), _strength);
     }
 
     /// <summary>清边墓碑（全部候选形态）；返回是否命中（复活证据：false = 无墓碑可清）。</summary>
@@ -1680,10 +1686,12 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         EnsureNodeInMemory(sourceKey);
         EnsureNodeInMemory(targetKey);
         _edges.DeleteMany(Query.EQ("_id", edgeId));
+        var stamp = _stampSource.Next(doc.RefType, EdgeOrigin.Declared, doc.WorkflowId);
         _edges.Insert(ToEdgeDoc(sourceKey, src, targetKey, tgt, doc.RefType, 1.0, EdgeOrigin.Declared, doc.WorkflowId,
-            _stampSource.Next(doc.RefType, EdgeOrigin.Declared, doc.WorkflowId)));
+            stamp));
         if (!_graph.ContainsEdge(edgeId))
-            _graph.AddEdge(edgeId, sourceKey, targetKey, isDirected: true, new ReferenceEdgeData(doc.RefType, 1.0), 1.0);
+            _graph.AddEdge(edgeId, sourceKey, targetKey, isDirected: true,
+                new ReferenceEdgeData(doc.RefType, 1.0, stamp.CreatedSeq), 1.0);
     }
 
     private void RemoveEdgeCore(string edgeId)

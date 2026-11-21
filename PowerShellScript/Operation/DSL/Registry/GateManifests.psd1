@@ -3895,5 +3895,45 @@
         Expect = 0
         Note   = '写回观测单出口：HtmlWriteReport 发射点=1 + 明细棘轮 + 诊断映射 msgId 全部已注册'
     }
+
+    LlmControlContract = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'LLM 控制契约冻结（C0）：4 词表双向全等 + 键族字面量单源 + 负对照必红'
+    }
+
+    LlmControlSingle = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '命令面单实现（C1）：写点=1 / 零 kind 分支 / 幂等短路 / 工具面单入口 / 路由声明≡执行体 / 负对照必红'
+    }
+
+    ContextSnapshotSingle = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '上下文快照单源（C2/C3）：快照与指针写点各 1 / digest 实现=1 / 原始删除点=0 / 负对照必红'
+    }
+
+    ControlSingle = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '控制请求单写者（C4）：consumed_at 恰好一次 / halt 写点归内核 / 超期可观测 / 消费点=1 / 负对照必红'
+    }
+
+    WorkDispatchSingle = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '分发单入口（C5）：work_dispatch=1 / 写 work item=1 / 绕行=0 / 幂等键=命令幂等键 / 负对照必红'
+    }
 }
 

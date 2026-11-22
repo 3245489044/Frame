@@ -51,6 +51,10 @@ $rows = foreach ($name in ($gates.Keys | Sort-Object)) {
     $tier   = if ($spec.ContainsKey('Tier')) { [string]$spec.Tier } else { 'full' }
     $family = if ($spec.ContainsKey('Family')) { [string]$spec.Family } else { '—' }
     $form   = if ($spec.ContainsKey('Form')) { [string]$spec.Form } else { '—' }
+    # 脚本缺失不阻断整表编译：落空单元格（与 GateTaxonomy 复算口径一致），由 T2 单独判红。
+    # 理由：生成器 throw ⇒ 索引整体不可复算，只能手改，手改又让 T4 失去意义。
+    $scriptCell = ''
+    try { $scriptCell = Get-GateScriptCell -Gate $name -Domain $domain -AllowFallback } catch { }
     [pscustomobject]@{
         Domain = $domain
         Gate   = [string]$name
@@ -58,7 +62,7 @@ $rows = foreach ($name in ($gates.Keys | Sort-Object)) {
         Expect = [int]$spec.Expect
         Family = $family
         Form   = $form
-        Script = (Get-GateScriptCell -Gate $name -Domain $domain -AllowFallback)
+        Script = $scriptCell
     }
 }
 

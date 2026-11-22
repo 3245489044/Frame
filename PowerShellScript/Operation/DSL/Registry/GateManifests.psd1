@@ -3872,12 +3872,12 @@
         Note   = '上游域投影：生产者 outputRoot/record 非空 / Upstream = 消费边派生集合（禁手列）/ 产物根不自比'
     }
 
-    ProvenanceConvergence = @{
+    BuildAcceptanceSchema = @{
         Domain = 'Build'
         Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '收敛断言：账本 schema=build-convergence-v1 / converged=true / after 陈旧集合归零或严格小于 before；账本缺失可见跳过（-RequireLedger 判红）'
+        Note   = '结果账结构：schema=build-acceptance-v1 / state 受控词 / facts.convergence 字段完备（判定单源=PlanRun，本门不判真假）'
     }
 
     BuildReasonVocabulary = @{

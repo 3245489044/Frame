@@ -63,10 +63,10 @@
         Layer    = 'gate'
     }
 
-    ProvenanceConvergence = @{
+    BuildAcceptanceSchema = @{
         Declared = ''
-        Carrier  = 'convergence.json before/after 计数（after 归零或严格下降）'
-        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-ProvenanceConvergence.ps1'
+        Carrier  = 'acceptance.json schema/state/facts.convergence 结构完备（不判 converged 真假）'
+        Impl     = 'Projects/BuildFramework/Gates/Check-BuildAcceptanceSchema.ps1'
         Layer    = 'gate'
     }
 

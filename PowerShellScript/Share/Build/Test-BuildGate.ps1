@@ -484,12 +484,6 @@ function Get-ProvenanceReceiptSummary {
     $summary = [ordered]@{
         producers   = [ordered]@{}
         consumers   = [ordered]@{ total = 0; stale = 0; unrecorded = 0 }
-        convergence = $null
-    }
-    # 收敛账（B4）：构建侧写下的 before/after 计数 = 决策输入（不只展示）。
-    $convergenceFile = Join-Path $stampDir 'convergence.json'
-    if (Test-Path -LiteralPath $convergenceFile -PathType Leaf) {
-        try { $summary.convergence = Get-Content -LiteralPath $convergenceFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $summary.convergence = $null }
     }
     if (-not (Test-Path -LiteralPath $provenanceDeclarations)) { return $summary }
     $align = Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $RepoRoot -Configuration $Configuration
@@ -619,15 +613,21 @@ if (Test-Path -LiteralPath $acceptanceFile) {
     try { $acceptanceDoc = Get-Content -LiteralPath $acceptanceFile -Raw | ConvertFrom-Json } catch { $acceptanceDoc = $null }
 }
 $acceptanceRedAtHead = $false
+$acceptanceHeadUnverifiable = $false
 if ($null -ne $acceptanceDoc -and [string]$acceptanceDoc.state -eq 'red' -and $null -ne $acceptanceDoc.PSObject.Properties['heads'] -and -not (Test-Path -LiteralPath $rebuildFlag)) {
     $acceptanceRedAtHead = $true
     foreach ($key in @($evidence.Keys)) {
         $cur = [string]$evidence[$key].head
         $prop = @($acceptanceDoc.heads.PSObject.Properties | Where-Object { $_.Name -eq $key })
         $rec = if ($prop.Count -gt 0) { [string]$prop[0].Value } else { '' }
-        if ([string]::IsNullOrWhiteSpace($rec) -or $rec -ne $cur) { $acceptanceRedAtHead = $false; break }
+        if ([string]::IsNullOrWhiteSpace($rec)) {
+            # 记录缺失 ⇒ 判据不可得（禁当作「非红」放行；fail-closed）。
+            $acceptanceRedAtHead = $false
+            $acceptanceHeadUnverifiable = $true
+            break
+        }
+        if ($rec -ne $cur) { $acceptanceRedAtHead = $false; break }
     }
-    if ($dirtyRepos.Count -gt 0) { $acceptanceRedAtHead = $false }
 }
 
 # C2 代际态：消费记录 ↔ 上游当前记录（唯一实现 = BuildGeneration.psm1；证据不可得 ⇒ Unrecorded）
@@ -643,6 +643,11 @@ if ($unresolvedAll.Count -gt 0) {
     # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
     $decision = 'Refuse'
     $reason = New-BuildReasonText -Name JudgeUnavailable -Detail ('git-state({0})' -f (($unresolvedAll | Select-Object -First 3) -join '; '))
+}
+elseif ($acceptanceHeadUnverifiable) {
+    # 有验收账但无逐仓 head 记录 ⇒ 无法证明「同一输入」，按判据不可得拒绝（禁静默 Build）。
+    $decision = 'Refuse'
+    $reason = New-BuildReasonText -Name JudgeUnavailable -Detail 'acceptance-heads'
 }
 elseif ($acceptanceRedAtHead) {
     # 构建已完成但验收红（烘焙/收敛/生效面），且输入未变 ⇒ 重建不会改变结论；拒绝并给出原因。

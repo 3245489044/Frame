@@ -58,9 +58,22 @@ public sealed class NodeDocumentRegistry
     /// 整键 → 作用域：命中恰一个具体域 ⇒ true；0 ⇒ <c>key-unresolved</c>；≥2 ⇒ <c>key-ambiguous</c>（禁择一）。
     /// </summary>
     public bool TryResolveByKey(string key, out NodeDocumentScope scope, out string reason)
+        => TryResolveByKey(key, out scope, out reason, out _, out _);
+
+    /// <summary>
+    /// 整键 → 作用域（带命中/失败明细，供调用方可见化；语义同三参重载）。
+    /// </summary>
+    public bool TryResolveByKey(
+        string key,
+        out NodeDocumentScope scope,
+        out string reason,
+        out IReadOnlyList<string> hitDomains,
+        out IReadOnlyList<string> failures)
     {
         scope = new NodeDocumentScope(string.Empty, string.Empty, key);
         reason = string.Empty;
+        hitDomains = Array.Empty<string>();
+        failures = Array.Empty<string>();
         if (string.IsNullOrWhiteSpace(key))
         {
             reason = NodeDocumentReasons.KeyContextMissing;
@@ -68,7 +81,7 @@ public sealed class NodeDocumentRegistry
         }
 
         var hits = new List<(string Domain, NodeDocumentScope Scope)>();
-        var failures = new List<string>();
+        var failedDomains = new List<string>();
         foreach (var pair in _frameworks)
         {
             // 全局反查只扫“有字面前缀”的域；键模板以占位符开头的域（如 task-node {storage}.{node}）
@@ -87,14 +100,17 @@ public sealed class NodeDocumentRegistry
                 }
                 else if (!string.IsNullOrWhiteSpace(hitReason))
                 {
-                    failures.Add($"{pair.Key}:{hitReason}");
+                    failedDomains.Add($"{pair.Key}:{hitReason}");
                 }
             }
             catch (Exception ex)
             {
-                failures.Add($"{pair.Key}:resolve-failed:{ex.Message}");
+                failedDomains.Add($"{pair.Key}:resolve-failed:{ex.Message}");
             }
         }
+
+        hitDomains = hits.Select(h => h.Domain).ToArray();
+        failures = failedDomains;
 
         if (hits.Count == 1)
         {
@@ -104,15 +120,15 @@ public sealed class NodeDocumentRegistry
 
         if (hits.Count > 1)
         {
-            reason = NodeDocumentReasons.KeyAmbiguous + ":" + string.Join(",", hits.Select(h => h.Domain));
+            reason = NodeDocumentReasons.KeyAmbiguous + ":" + string.Join(",", hitDomains);
             return false;
         }
 
         reason = NodeDocumentReasons.KeyUnresolved + ":" + key +
-                 (failures.Count == 0
+                 (failedDomains.Count == 0
                      ? string.Empty
-                     : "(" + string.Join(";", failures.Take(3)) +
-                       (failures.Count > 3 ? ";+" + (failures.Count - 3) : string.Empty) + ")");
+                     : "(" + string.Join(";", failedDomains.Take(3)) +
+                       (failedDomains.Count > 3 ? ";+" + (failedDomains.Count - 3) : string.Empty) + ")");
         return false;
     }
 

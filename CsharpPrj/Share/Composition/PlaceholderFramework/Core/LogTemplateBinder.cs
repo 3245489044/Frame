@@ -81,6 +81,14 @@ namespace Common.PlaceholderFramework.Core
             string? template,
             IReadOnlyDictionary<string, string>? parameters,
             IReadOnlyList<string>? carried)
+            => Bind(template, parameters, carried, null);
+
+        /// <param name="optional">允许缺省的占位符：缺值渲染 absent，不登记 unbound（缺省 = 全部 required）。</param>
+        public static LogTemplateBinding Bind(
+            string? template,
+            IReadOnlyDictionary<string, string>? parameters,
+            IReadOnlyList<string>? carried,
+            IReadOnlyList<string>? optional)
         {
             var unbound = new List<string>();
             if (string.IsNullOrEmpty(template))
@@ -108,6 +116,12 @@ namespace Common.PlaceholderFramework.Core
                 {
                     used?.Add(key);
                     return CoerceValue(value);
+                }
+
+                // optional 字段：缺值不是契约违例（模板作者显式声明“可不提供”），落 absent 令牌。
+                if (optional is { Count: > 0 } && optional.Contains(key, StringComparer.OrdinalIgnoreCase))
+                {
+                    return LogAbsent.Token;
                 }
 
                 if (!unbound.Contains(key)) unbound.Add(key);

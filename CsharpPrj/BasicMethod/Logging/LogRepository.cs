@@ -168,6 +168,23 @@ namespace Common.Diagnostics
             if (!Enabled) return;
             Interlocked.Increment(ref _writeCalls);
 
+            // 事实上下文（唯一 ambient 承载者）：所有日志出口（模板/占位符/直写）都自动继承，
+            // 不需要每个 catch 手写 traceId。Extensions 是附加维度，不参与模板渲染。
+            var ambient = LogContext.Current;
+            if (ambient is not null)
+            {
+                if (!string.IsNullOrEmpty(ambient.TraceId))
+                    entry.Extensions["TraceId"] ??= ambient.TraceId;
+                if (!string.IsNullOrEmpty(ambient.FactKey))
+                    entry.Extensions["FactKey"] ??= ambient.FactKey;
+                if (!string.IsNullOrEmpty(ambient.Phase))
+                    entry.Extensions["Phase"] ??= ambient.Phase;
+                if (!string.IsNullOrEmpty(ambient.Subject))
+                    entry.Extensions["Subject"] ??= ambient.Subject;
+                if (ambient.CommandIndex is { } commandIndex)
+                    entry.Extensions["CommandIndex"] ??= commandIndex;
+            }
+
             // 先过滤、后格式化：关闭级别（如 minimum=Info 时的 Debug）在发射点就省掉拼接与字符串副本。
             var printable = LogFilterLoader.ShouldPrint(entry);
 
@@ -182,6 +199,7 @@ namespace Common.Diagnostics
                 formatted = msgId is null
                     ? $"[{entry.Timestamp:HH:mm:ss.fff}] [{entry.Level}] [{entry.Module}] {entry.Message}"
                     : $"[{entry.Timestamp:HH:mm:ss.fff}] [{entry.Level}] [{entry.Module}] [{msgId}] {entry.Message}";
+                formatted += CorrelationSuffix(entry.Extensions);
             }
 
             var suppressed = false;
@@ -277,7 +295,28 @@ namespace Common.Diagnostics
             }
         }
 
+        /// <summary>控制台行尾的关联维度（仅当存在时追加，保持既有前缀结构可解析）。</summary>
+        private static string CorrelationSuffix(Dictionary<string, object?> extensions)
+        {
+            var builder = new System.Text.StringBuilder();
+            Append("trace", "TraceId");
+            Append("fact", "FactKey");
+            Append("phase", "Phase");
+            Append("subject", "Subject");
+            Append("cmd", "CommandIndex");
+            return builder.ToString();
+
+            void Append(string label, string key)
+            {
+                if (!extensions.TryGetValue(key, out var value) || value is null) return;
+                var text = value.ToString();
+                if (string.IsNullOrWhiteSpace(text)) return;
+                builder.Append(" | ").Append(label).Append('=').Append(text);
+            }
+        }
+
         /// <summary>入队 + 建索引 + 有界裁剪（唯一写入路径；两种输出模式共用）。</summary>
+
         private static void Record(LogEntry entry)
         {
             Interlocked.Increment(ref _recordedCount);

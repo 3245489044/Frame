@@ -32,11 +32,18 @@ public sealed partial class NodeScopeResolver
             var loc = LocOf(spec.PlacementId);
             if (loc is null)
             {
+                // 单位置反解失败不得中断整键反查：其余位置仍可能命中。
                 reason = NodeDocumentReasons.LocUnresolved + ":" + spec.PlacementId;
-                return false;
+                continue;
             }
 
-            scope = new NodeDocumentScope(domain, loc, identityKey);
+            var candidate = new NodeDocumentScope(domain, loc, identityKey);
+            // 命中位置 ≠ 命中该域的键：身份模板必须能反解同一 KeyContext（与 Resolve 同一判据）。
+            // 否则 catch-all / legacy 位置（如 {container}）会吞掉任意裸键，随后在 TryValues 处失败，
+            // 且调用方不会再尝试其它域/兜底域（D2）。
+            if (!TryValues(candidate, out _, out _)) continue;
+
+            scope = candidate;
             return true;
         }
 

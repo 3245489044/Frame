@@ -74,6 +74,22 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         // 定义缺失负缓存：同一 (keyPrefix|msgId) 只上报一次；后续 Log 直接短路（不再每次查表重报 30+ 行）。
         private static readonly ConcurrentDictionary<string, byte> _missingDefinitions = new();
 
+        /// <summary>
+        /// 元日志出口档：ledger（默认）= 只登记 + 启动/退出汇总；inline = 保留逐键 WARN（排障对照）。
+        /// 可用环境变量 <c>WF_LOG_META_MODE=inline</c> 临时翻回旧行为。
+        /// </summary>
+        public static string MetaLogMode
+        {
+            get
+            {
+                var value = Environment.GetEnvironmentVariable("WF_LOG_META_MODE");
+                return string.Equals(value, "inline", StringComparison.OrdinalIgnoreCase) ? "inline" : "ledger";
+            }
+        }
+
+        /// <summary>是否输出逐键元日志（仅 inline 档）。</summary>
+        private static bool InlineMeta => string.Equals(MetaLogMode, "inline", StringComparison.OrdinalIgnoreCase);
+
         // LOG-6 载荷预算：单条日志文本上限（超限截断并显式标注原文长度；禁整段模型输出内联）。
         private const int MaxMessageChars = 2048;
 
@@ -86,16 +102,20 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
         private static bool TryResolveMessage(
             string msgId, string moduleName, string keyPrefix,
-            [MaybeNullWhen(false)] out LogMessageDef msgDef, out bool missingDefinition)
+            [MaybeNullWhen(false)] out LogMessageDef msgDef, out bool missingDefinition,
+            object? parameters = null)
         {
             missingDefinition = false;
             if (!_loaders.TryGetValue(keyPrefix, out var loader))
             {
                 var callerInfo = GetCallerInfo();
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.loader_not_initialized", new { keyPrefix, moduleName, msgId });
-                LogRepository.Write("WARN", "System", moduleName,
-                    $"日志加载器未初始化: keyPrefix='{keyPrefix}'. 请确保 framework.config.json 的 logging.modules 中已配置此 keyPrefix 和对应的 JSON 路径.{callerInfo}",
-                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|loader-not-initialized|{keyPrefix}");
+                if (InlineMeta)
+                {
+                    LogRepository.Write("WARN", "System", moduleName,
+                        $"日志加载器未初始化: keyPrefix='{keyPrefix}'. 请确保 framework.config.json 的 logging.modules 中已配置此 keyPrefix 和对应的 JSON 路径.{callerInfo}",
+                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|loader-not-initialized|{keyPrefix}");
+                }
                 msgDef = null;
                 return false;
             }
@@ -104,27 +124,25 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 missingDefinition = true;
 
                 // 模板缺失是**契约违例**（该条业务消息零输出，比字段未绑定更严重）：
-                // 先登记（累计计数），再把首次一条打成 WARN + 稳定判红锚；重复只计数不再刷屏。
-                // 级别 = WARN（2026-11-15 D9）：契约欠账不是运行错误，不得占用 [ERROR] 通道稀释真错误；
-                // 判红锚 = Marker（[log-contract.violation]），grep 口径不变。
-                // 定位行本身仍需负缓存：模板缺失后业务事件不再追加采样行。
+                // 登记时保留有界载荷样本，主体不再逐键 WARN（避免“模板坏了”成为最大噪声源）。
                 var occurrences = LogContractViolations.Register(
-                    LogContractViolationKind.TemplateMissing, msgId, keyPrefix, null, null, GetCallerInfo);
+                    LogContractViolationKind.TemplateMissing, msgId, keyPrefix, null, null,
+                    GetCallerInfo, BuildPayloadSample(parameters));
 
                 if (!_missingDefinitions.TryAdd($"{keyPrefix}|{msgId}", 0))
                     return false;
 
                 var jsonFile = loader.JsonFilePath ?? "(未知)";
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix });
-                LogRepository.Write("WARN", "System", moduleName,
-                    $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                    + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
-                    + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
-                    + GetCallerInfo(),
-                    // 折叠桶按**违例类别 + keyPrefix**（不含 msgId）：同类未登记键在控制台折叠为
-                    // 首条 + (xN)，避免每个新键各刷一行；首条正文已带 msgId，档案仍逐条保留（Record 不受折叠影响），
-                    // 补模板所需的首采样不丢（权威: «axioms:AX.NoSilentOutlet»）。
-                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}");
+                if (InlineMeta)
+                {
+                    LogRepository.Write("WARN", "System", moduleName,
+                        $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                        + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
+                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
+                        + GetCallerInfo(),
+                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}");
+                }
                 return false;
             }
             return true;
@@ -155,7 +173,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (!LogRepository.Enabled) return false;
             if (!_loaders.TryGetValue(keyPrefix, out var loader)) return true;
             if (!loader.TryGetMessage(msgId, out var msgDef)) return true;
-            return LogFilterLoader.ShouldPrint(msgDef.Level, msgDef.Category);
+            return LogFilterLoader.ShouldPrint(LogLevelPolicy.MaxLevel(msgDef), msgDef.Category);
         }
 
         /// <summary>
@@ -165,7 +183,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         /// </summary>
         public static bool Log(string msgId, string moduleName, string keyPrefix, object? parameters = null)
         {
-            if (!TryResolveMessage(msgId, moduleName, keyPrefix, out var msgDef, out var missingDefinition))
+            if (!TryResolveMessage(msgId, moduleName, keyPrefix, out var msgDef, out var missingDefinition, parameters))
             {
                 if (!missingDefinition) return false;
 
@@ -175,19 +193,37 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             // ★ 成本前置（基础层）：级别阈值/类别过滤在**参数转换与模板拼接之前**判定。
             //   被滤掉的调用零反射、零格式化；返回 true 表示「已按策略处理」，避免调用方再走一次降级序列化。
-            if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return true;
+            //   levelRules 可能把 Info 提升为 Warn/Error ⇒ 先用 MaxLevel 粗过滤，避免提前吞掉失败。
+            if (!IsEmissionAllowed(LogLevelPolicy.MaxLevel(msgDef), msgDef.Category)) return true;
 
             // 陷阱：给**已有** template 增删占位符 = 让所有历史日志对该判据失效。
             // 门禁按「模板 → 行」匹配（如 Check-SurfaceRenderChain.ps1 的 fieldRegex / Check-SurfaceLogTemplates.ps1），
             // 改模板后旧存档里同 msgId 的行不再匹配新模板，判据会静默退化为 UNDETERMINED（或被读成"没发生"）。
             // 需要新增可观测字段时，请**新开一个 msgId**（如 *.summary），不要改已发布的 template。
-            var paramDict = StringUtils.ConvertParameters(parameters);
+            var payload = LogPayloadBinder.Bind(parameters);
+            var level = LogLevelPolicy.Resolve(msgDef, payload.Raw);
+            if (!IsEmissionAllowed(level, msgDef.Category)) return true;
+
             // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder），
-            // 缺值一律归一为 LogAbsent.Token（0 是测量值，不归一）。
-            var binding = LogTemplateBinder.Bind(msgDef.Template, paramDict, msgDef.CarriedFields);
-            ReportBindingMismatch(msgId, moduleName, keyPrefix, binding);
-            var message = CapPayload(msgId, binding.Message);
-            LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, message, msgId);
+            // 缺值一律归一为 LogAbsent.Token（0 是测量值，不归一）。optional 字段缺值不构成违例。
+            var textParameters = payload.Text
+                .Where(static pair => pair.Value is not null)
+                .ToDictionary(static pair => pair.Key, static pair => pair.Value!, StringComparer.OrdinalIgnoreCase);
+            var binding = LogTemplateBinder.Bind(
+                msgDef.Template, textParameters, msgDef.CarriedFields, msgDef.OptionalPlaceholders);
+            ValidateCountContract(msgDef, msgId, keyPrefix, payload.Raw);
+            ReportBindingMismatch(msgId, moduleName, keyPrefix, binding, BuildPayloadSample(parameters));
+
+            if (binding.Unbound.Count > 0 &&
+                string.Equals(msgDef.UnboundPolicy, "suppress", StringComparison.OrdinalIgnoreCase))
+            {
+                // 显式声明 suppress 的消息：正文已不可信，保留 {x:unbound} 只会误导读者；
+                // 载荷样本已进契约台账，信息不丢。
+                return true;
+            }
+
+            var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
+            LogRepository.Write(level, msgDef.Category, moduleName, message, msgId);
             return true;
         }
 
@@ -198,7 +234,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         /// 不再降级为 INFO。唯一合法例外是模板在消息定义里用 <c>carried</c> 逐字段显式声明
         /// （「恒定随行但故意不渲染」）；未声明的多余字段一律登记，不存在豁免表。</para>
         /// </summary>
-        private static void ReportBindingMismatch(string msgId, string moduleName, string keyPrefix, LogTemplateBinding binding)
+        private static void ReportBindingMismatch(
+            string msgId, string moduleName, string keyPrefix, LogTemplateBinding binding, string? payloadSample = null)
         {
             if (!binding.HasMismatch) return;
 
@@ -214,14 +251,15 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var unboundOccurrences = binding.Unbound.Count > 0
                 ? LogContractViolations.Register(
                     LogContractViolationKind.PlaceholderUnbound, msgId, keyPrefix,
-                    binding.Unbound, binding.Unused, GetCallerInfo)
+                    binding.Unbound, binding.Unused, GetCallerInfo, payloadSample)
                 : 0;
             var unusedOccurrences = binding.Unused.Count > 0
                 ? LogContractViolations.Register(
                     LogContractViolationKind.PayloadUnused, msgId, keyPrefix,
-                    binding.Unbound, binding.Unused, GetCallerInfo)
+                    binding.Unbound, binding.Unused, GetCallerInfo, payloadSample)
                 : 0;
 
+            if (!InlineMeta) return;
             if (unboundOccurrences != 1 && unusedOccurrences != 1) return;
 
             var code = binding.Unbound.Count > 0
@@ -258,6 +296,84 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
             return true;
+        }
+
+        /// <summary>有界载荷样本（只列前 12 个字段，避免元日志自己变成大对象）。</summary>
+        private static string? BuildPayloadSample(object? parameters)
+        {
+            if (parameters is null) return null;
+            if (parameters is string text) return "message=" + text;
+
+            var payload = LogPayloadBinder.Bind(parameters);
+            if (payload.Text.Count == 0) return null;
+
+            var pairs = payload.Text
+                .Where(static pair => pair.Value is not null)
+                .Take(12)
+                .Select(static pair => $"{pair.Key}={pair.Value}");
+            var sample = string.Join("; ", pairs);
+            return string.IsNullOrWhiteSpace(sample) ? null : sample;
+        }
+
+        /// <summary>计数合同：完整明细数组的长度必须等于计数字段（只登记，不阻断日志主路径）。</summary>
+        private static void ValidateCountContract(
+            LogMessageDef definition, string msgId, string keyPrefix, IReadOnlyDictionary<string, object?> raw)
+        {
+            var contract = definition.CountContract;
+            if (contract is null) return;
+            if (!raw.TryGetValue(contract.CountField, out var countValue)) return;
+            if (!raw.TryGetValue(contract.ItemsField, out var itemsValue)) return;
+            if (itemsValue is string || itemsValue is null) return;
+            if (itemsValue is not System.Collections.IEnumerable items) return;
+
+            if (!TryToInt(countValue, out var count)) return;
+
+            var length = 0;
+            foreach (var _ in items) length++;
+            if (length == count) return;
+
+            var occurrences = LogConsistencyViolations.Register(
+                "count-mismatch", msgId, $"{contract.CountField}={count}, {contract.ItemsField}.Length={length}", keyPrefix);
+            if (occurrences == 1 && InlineMeta)
+            {
+                LogRepository.Write("WARN", "System", "LogConsistency",
+                    $"[{LogConsistencyViolations.Marker}] code=count-mismatch msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                    + $"{contract.CountField}={count} 但 {contract.ItemsField}.Length={length}",
+                    msgId: null, collapseKey: $"{LogConsistencyViolations.Marker}|count-mismatch|{keyPrefix}");
+            }
+        }
+
+        private static bool TryToInt(object? value, out int result)
+        {
+            result = 0;
+            if (value is null) return false;
+            if (value is int number) { result = number; return true; }
+            if (value is long longNumber && longNumber is >= int.MinValue and <= int.MaxValue)
+            {
+                result = (int)longNumber;
+                return true;
+            }
+            return int.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), out result);
+        }
+
+        /// <summary>大对象/多行载荷外置；主行只留预览与 artifact 引用（证据不丢）。</summary>
+        private static string ArtifactAwareCap(LogMessageDef definition, string msgId, string message)
+        {
+            var policy = definition.ArtifactPolicy;
+            var threshold = policy?.MaxChars ?? MaxMessageChars;
+            var onNewline = policy?.OnNewline ?? true;
+            var hasNewline = onNewline && message.IndexOf('\n') >= 0;
+
+            if (message.Length <= threshold && !hasNewline) return message;
+
+            var artifact = LogArtifactStore.TryWrite(msgId, message, LogContext.Current?.TraceId);
+            if (artifact is null) return CapPayload(msgId, message);
+
+            var preview = message.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (preview.Length > 240) preview = preview[..240] + "…";
+
+            return $"{preview} | artifactRef={artifact.Reference}, bytes={artifact.Bytes}, "
+                + $"lines={artifact.Lines}, sha256={artifact.Fingerprint}";
         }
 
         /// <summary>
@@ -325,10 +441,11 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             // 模板缺失 / 加载器未初始化必须可观察：与 Log(msgId, params) 共用同一条定位 WARN，
             // 不得在此静默 return（否则占位符路径上的未登记 id 完全无痕）。
-            if (!TryResolveMessage(msgId, ModuleName, KeyPrefix, out var msgDef, out _)) return;
+            if (!TryResolveMessage(msgId, ModuleName, KeyPrefix, out var msgDef, out _,
+                    new { payload = resolvedValue })) return;
 
             // ★ 成本前置：解析参数/模板之前先过级别与类别（否则每批占位符都要反序列化一次 payload）。
-            if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return;
+            if (!IsEmissionAllowed(LogLevelPolicy.MaxLevel(msgDef), msgDef.Category)) return;
 
             // 重复不再用「1s 静默丢弃」：丢弃等于丢计数，且与通道去重/折叠形成第二条策略。
             // 现在全部交给 LogRepository 统一折叠（保留"发生过 N 次"）与去重（只抑制打印、不抑制留档）。
@@ -343,10 +460,25 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 catch { }
             }
 
-            var binding = LogTemplateBinder.Bind(msgDef.Template, parameters, msgDef.CarriedFields);
-            ReportBindingMismatch(msgId, ModuleName, KeyPrefix, binding);
+            var payload = parameters is null
+                ? LogPayload.Empty
+                : LogPayloadBinder.FromTextDictionary(parameters);
+            var level = LogLevelPolicy.Resolve(msgDef, payload.Raw);
+            if (!IsEmissionAllowed(level, msgDef.Category)) return;
 
-            LogRepository.Write(msgDef.Level, msgDef.Category, ModuleName, binding.Message, msgId);
+            var binding = LogTemplateBinder.Bind(
+                msgDef.Template, parameters, msgDef.CarriedFields, msgDef.OptionalPlaceholders);
+            ValidateCountContract(msgDef, msgId, KeyPrefix, payload.Raw);
+            ReportBindingMismatch(msgId, ModuleName, KeyPrefix, binding, BuildPayloadSample(parameters));
+
+            if (binding.Unbound.Count > 0 &&
+                string.Equals(msgDef.UnboundPolicy, "suppress", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
+            LogRepository.Write(level, msgDef.Category, ModuleName, message, msgId);
         }
     }
 

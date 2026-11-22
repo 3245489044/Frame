@@ -157,20 +157,23 @@ namespace Common.Diagnostics
                 }
 
                 var seqs = state.DescribeSuppressedSeqs(_config.MaxCollapsedLines);
-                var split = $"（N = 已单列 {state.Printed} 条 + 未展开 {suppressed} 条；压制 Seq={seqs}，档案按 Seq 可查）";
+                var split = $"（N = 已单列 {state.Printed} 条 + 未展开 {suppressed} 条；档案 Seq={seqs}，按 Seq 可在档案中逐条查回，非文本行号）";
                 if (state.SuppressedWithoutSeq > 0)
                 {
                     // 不可查必须显式红，而不是静默省略（否则折叠账退化成"看起来自洽"）。
                     split += $"（缺失档案主键 {state.SuppressedWithoutSeq} 条：折叠账不可查）";
                 }
 
+                var stamp = $"[{DateTime.Now:HH:mm:ss.fff}]";
                 if (state.WantStartupWarn && _config.StartupDuplicateWarnThreshold > 0)
                 {
-                    Console.WriteLine($"[WARN] [折叠] 启动期同键打印 {state.Count} 次{split}: {state.OriginalMessage}");
+                    Console.WriteLine($"{stamp} [WARN] [折叠] 启动期同键打印 {state.Count} 次{split}: {state.OriginalMessage}");
                     continue;
                 }
 
-                var summary = string.Format(_config.SummaryFormat, state.OriginalMessage, state.Count)
+                var body = string.Format(_config.SummaryFormat, state.OriginalMessage, state.Count);
+                if (body.StartsWith("[折叠] ", StringComparison.Ordinal)) body = body[5..];
+                var summary = $"{stamp} [INFO] [折叠] " + body
                               + state.SummarySuffix
                               + split;
                 Console.WriteLine(summary);

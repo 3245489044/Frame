@@ -27,6 +27,36 @@ namespace Common.PlaceholderFramework.Core
             new Dictionary<string, string>(StringComparer.Ordinal);
     }
 
+    /// <summary>结果级级别规则（声明式；首条命中，未命中回退词表 level）。</summary>
+    public sealed class LogLevelRule
+    {
+        public string Field { get; init; } = string.Empty;
+        public string Op { get; init; } = string.Empty;
+        public IReadOnlyList<string> Values { get; init; } = Array.Empty<string>();
+        public string Level { get; init; } = string.Empty;
+    }
+
+    /// <summary>明细去重契约：同一事实下按这些字段组合只保留首样本。</summary>
+    public sealed class LogDedupContract
+    {
+        public IReadOnlyList<string> Fields { get; init; } = Array.Empty<string>();
+        public int WindowMs { get; init; }
+    }
+
+    /// <summary>计数合同：完整明细数组与计数字段必须相等。</summary>
+    public sealed class LogCountContract
+    {
+        public string CountField { get; init; } = string.Empty;
+        public string ItemsField { get; init; } = string.Empty;
+    }
+
+    /// <summary>大对象外置策略。</summary>
+    public sealed class LogArtifactPolicy
+    {
+        public int MaxChars { get; init; } = 1024;
+        public bool OnNewline { get; init; } = true;
+    }
+
     public class LogMessageDef
     {
         public string? Level { get; set; }
@@ -38,7 +68,38 @@ namespace Common.PlaceholderFramework.Core
 
         /// <summary>分段字段的父子契约（可选；见 <see cref="LogFieldContract"/>）。</summary>
         public LogFieldContract? FieldContract { get; set; }
+
+        /// <summary>消息角色：fact.terminal / fact.detail / fact.summary / meta.contract / debug（缺省不参与事实管线）。</summary>
+        public string? Role { get; set; }
+
+        /// <summary>结果级级别规则（空 ⇒ 完全按 <see cref="Level"/>）。</summary>
+        public IReadOnlyList<LogLevelRule> LevelRules { get; set; } = Array.Empty<LogLevelRule>();
+
+        /// <summary>模板占位符中必须由载荷提供的部分；缺省 = 模板全部占位符。</summary>
+        public IReadOnlyList<string> RequiredPlaceholders { get; set; } = Array.Empty<string>();
+
+        /// <summary>允许缺省的占位符（缺值渲染 absent，不登记 unbound）。</summary>
+        public IReadOnlyList<string> OptionalPlaceholders { get; set; } = Array.Empty<string>();
+
+        /// <summary>事实键字段（同一对象/同一根因稳定；用于 factRef）。</summary>
+        public IReadOnlyList<string> FactKeyFields { get; set; } = Array.Empty<string>();
+
+        /// <summary>本消息作为摘要时覆盖的明细 msgId（静态门禁用）。</summary>
+        public IReadOnlyList<string> SummaryOf { get; set; } = Array.Empty<string>();
+
+        /// <summary>明细去重声明（与 LogFactScope 同源）。</summary>
+        public LogDedupContract? Dedup { get; set; }
+
+        /// <summary>计数一致性声明。</summary>
+        public LogCountContract? CountContract { get; set; }
+
+        /// <summary>大对象外置声明。</summary>
+        public LogArtifactPolicy? ArtifactPolicy { get; set; }
+
+        /// <summary>未绑定策略：suppress（默认，抑制业务行）| render（保留 {x:unbound}）。</summary>
+        public string? UnboundPolicy { get; set; }
     }
+
 
     public class LogMessageLoader
     {
@@ -102,7 +163,7 @@ namespace Common.PlaceholderFramework.Core
                 foreach (var prop in messagesNode.EnumerateObject())
                 {
                     // 逐条校验：单条坏数据只让该条失效，绝不连坐整册（F9）。
-                    var reason = Validate(prop.Value, out var def);
+                    var reason = Validate(prop.Name, prop.Value, out var def);
                     if (reason != null)
                     {
                         skipped++;
@@ -132,7 +193,7 @@ namespace Common.PlaceholderFramework.Core
         }
 
         /// <summary>单条定义校验：level/category/template 均为非空字符串，且 <c>carried</c> / <c>fieldContract</c> 自洽；返回 null 表示合法。</summary>
-        private static string? Validate(JsonElement msg, out LogMessageDef? def)
+        private static string? Validate(string msgId, JsonElement msg, out LogMessageDef? def)
         {
             def = null;
             if (msg.ValueKind != JsonValueKind.Object) return "条目不是 JSON 对象";
@@ -150,6 +211,39 @@ namespace Common.PlaceholderFramework.Core
             var contractReason = ReadFieldContract(msg, template, placeholders, out var contract);
             if (contractReason != null) return contractReason;
 
+            var levelRulesReason = ReadLevelRules(msg, out var levelRules);
+            if (levelRulesReason != null) return levelRulesReason;
+
+            var placeholderReason = ReadPlaceholderContract(msg, placeholders, out var required, out var optional);
+            if (placeholderReason != null) return placeholderReason;
+
+            var factKeyReason = ReadStringArray(msg, "factKey", out var factKey);
+            if (factKeyReason != null) return factKeyReason;
+
+            var summaryReason = ReadStringArray(msg, "summaryOf", out var summaryOf);
+            if (summaryReason != null) return summaryReason;
+            if (summaryOf.Contains(msgId, StringComparer.Ordinal))
+                return "summaryOf 不得包含自身";
+
+            var dedupReason = ReadDedup(msg, out var dedup);
+            if (dedupReason != null) return dedupReason;
+
+            var countReason = ReadCountContract(msg, out var countContract);
+            if (countReason != null) return countReason;
+
+            var artifactReason = ReadArtifactPolicy(msg, out var artifactPolicy);
+            if (artifactReason != null) return artifactReason;
+
+            var role = ReadOptionalString(msg, "role");
+            if (role != null && role is not ("fact.terminal" or "fact.detail" or "fact.summary" or "meta.contract" or "debug"))
+                return $"role 非法: '{role}'（封闭集：fact.terminal/fact.detail/fact.summary/meta.contract/debug）";
+            if (role == "fact.terminal" && factKey.Count == 0)
+                return "role=fact.terminal 必须声明非空 factKey";
+
+            var unboundPolicy = ReadOptionalString(msg, "unboundPolicy");
+            if (unboundPolicy != null && unboundPolicy is not ("suppress" or "render"))
+                return $"unboundPolicy 非法: '{unboundPolicy}'（suppress|render）";
+
             def = new LogMessageDef
             {
                 Level = level,
@@ -157,6 +251,16 @@ namespace Common.PlaceholderFramework.Core
                 Template = template,
                 CarriedFields = carried,
                 FieldContract = contract,
+                Role = role,
+                LevelRules = levelRules,
+                RequiredPlaceholders = required,
+                OptionalPlaceholders = optional,
+                FactKeyFields = factKey,
+                SummaryOf = summaryOf,
+                Dedup = dedup,
+                CountContract = countContract,
+                ArtifactPolicy = artifactPolicy,
+                UnboundPolicy = unboundPolicy,
             };
             return null;
         }
@@ -284,22 +388,159 @@ namespace Common.PlaceholderFramework.Core
             return null;
         }
 
+        private static string? ReadLevelRules(JsonElement msg, out IReadOnlyList<LogLevelRule> rules)
+        {
+            rules = Array.Empty<LogLevelRule>();
+            if (!msg.TryGetProperty("levelRules", out var node) || node.ValueKind == JsonValueKind.Null)
+                return null;
+            if (node.ValueKind != JsonValueKind.Array) return "levelRules 不是数组";
+
+            var list = new List<LogLevelRule>();
+            foreach (var item in node.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) return "levelRules 含非对象项";
+                if (!TryReadNonEmptyString(item, "field", out var field)) return "levelRules.field 缺失";
+                if (!TryReadNonEmptyString(item, "op", out var op)) return "levelRules.op 缺失";
+                if (op is not ("eq" or "in" or "prefix")) return $"levelRules.op 非法: '{op}'";
+                if (!TryReadNonEmptyString(item, "level", out var level)) return "levelRules.level 缺失";
+                if (LogLevelPolicy.Rank(level) == 2 && !string.Equals(level, "Info", StringComparison.OrdinalIgnoreCase))
+                    return $"levelRules.level 非法: '{level}'";
+
+                var valuesReason = ReadStringArray(item, "values", out var values);
+                if (valuesReason != null) return valuesReason;
+                if (values.Count == 0) return "levelRules.values 不得为空";
+                if (op == "eq" && values.Count != 1) return "levelRules.op=eq 只接受一个 value";
+
+                list.Add(new LogLevelRule { Field = field, Op = op, Values = values, Level = level });
+            }
+
+            rules = list;
+            return null;
+        }
+
+        private static string? ReadPlaceholderContract(
+            JsonElement msg, HashSet<string> placeholders,
+            out IReadOnlyList<string> required, out IReadOnlyList<string> optional)
+        {
+            var requiredReason = ReadStringArray(msg, "requiredPlaceholders", out var requiredRead);
+            if (requiredReason != null)
+            {
+                required = Array.Empty<string>();
+                optional = Array.Empty<string>();
+                return requiredReason;
+            }
+            var optionalReason = ReadStringArray(msg, "optionalPlaceholders", out var optionalRead);
+            if (optionalReason != null)
+            {
+                required = requiredRead;
+                optional = Array.Empty<string>();
+                return optionalReason;
+            }
+
+            foreach (var name in requiredRead)
+            {
+                if (!placeholders.Contains(name)) { required = requiredRead; optional = optionalRead; return $"requiredPlaceholders 成员 '{name}' 不在模板占位符里"; }
+                if (optionalRead.Contains(name, StringComparer.Ordinal)) { required = requiredRead; optional = optionalRead; return $"'{name}' 同时是 required 与 optional"; }
+            }
+            foreach (var name in optionalRead)
+            {
+                if (!placeholders.Contains(name)) { required = requiredRead; optional = optionalRead; return $"optionalPlaceholders 成员 '{name}' 不在模板占位符里"; }
+            }
+
+            required = requiredRead;
+            optional = optionalRead;
+            if (required.Count == 0)
+            {
+                var optionalLocal = optionalRead;
+                required = placeholders.Where(name => !optionalLocal.Contains(name, StringComparer.Ordinal))
+                    .OrderBy(static name => name, StringComparer.Ordinal).ToArray();
+            }
+
+            return null;
+        }
+
         private static string? ReadStringArray(JsonElement node, string name, out IReadOnlyList<string> values)
         {
             values = Array.Empty<string>();
             if (!node.TryGetProperty(name, out var array) || array.ValueKind == JsonValueKind.Null) return null;
-            if (array.ValueKind != JsonValueKind.Array) return $"fieldContract.{name} 不是数组";
+            if (array.ValueKind != JsonValueKind.Array) return $"{name} 不是数组";
 
             var list = new List<string>();
             foreach (var item in array.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
-                    return $"fieldContract.{name} 含非非空字符串项";
+                    return $"{name} 含非非空字符串项";
                 list.Add(item.GetString()!);
             }
 
             values = list;
             return null;
+        }
+
+        private static string? ReadDedup(JsonElement msg, out LogDedupContract? dedup)
+        {
+            dedup = null;
+            if (!msg.TryGetProperty("dedup", out var node) || node.ValueKind == JsonValueKind.Null)
+                return null;
+            if (node.ValueKind != JsonValueKind.Object) return "dedup 不是对象";
+
+            var fieldsReason = ReadStringArray(node, "fields", out var fields);
+            if (fieldsReason != null) return fieldsReason;
+            if (fields.Count == 0) return "dedup.fields 不得为空";
+
+            var windowMs = 0;
+            if (node.TryGetProperty("windowMs", out var windowNode) && windowNode.ValueKind != JsonValueKind.Null)
+            {
+                if (!windowNode.TryGetInt32(out windowMs) || windowMs < 0) return "dedup.windowMs 必须是非负整数";
+            }
+
+            dedup = new LogDedupContract { Fields = fields, WindowMs = windowMs };
+            return null;
+        }
+
+        private static string? ReadCountContract(JsonElement msg, out LogCountContract? contract)
+        {
+            contract = null;
+            if (!msg.TryGetProperty("countContract", out var node) || node.ValueKind == JsonValueKind.Null)
+                return null;
+            if (node.ValueKind != JsonValueKind.Object) return "countContract 不是对象";
+            if (!TryReadNonEmptyString(node, "countField", out var countField)) return "countContract.countField 缺失";
+            if (!TryReadNonEmptyString(node, "itemsField", out var itemsField)) return "countContract.itemsField 缺失";
+            contract = new LogCountContract { CountField = countField, ItemsField = itemsField };
+            return null;
+        }
+
+        private static string? ReadArtifactPolicy(JsonElement msg, out LogArtifactPolicy? policy)
+        {
+            policy = null;
+            if (!msg.TryGetProperty("artifactPolicy", out var node) || node.ValueKind == JsonValueKind.Null)
+                return null;
+            if (node.ValueKind != JsonValueKind.Object) return "artifactPolicy 不是对象";
+
+            var maxChars = 1024;
+            if (node.TryGetProperty("maxChars", out var maxNode) && maxNode.ValueKind != JsonValueKind.Null)
+            {
+                if (!maxNode.TryGetInt32(out maxChars) || maxChars <= 0) return "artifactPolicy.maxChars 必须是正整数";
+            }
+
+            var onNewline = true;
+            if (node.TryGetProperty("onNewline", out var newlineNode) && newlineNode.ValueKind != JsonValueKind.Null)
+            {
+                if (newlineNode.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return "artifactPolicy.onNewline 必须是布尔";
+                onNewline = newlineNode.GetBoolean();
+            }
+
+            policy = new LogArtifactPolicy { MaxChars = maxChars, OnNewline = onNewline };
+            return null;
+        }
+
+        private static string? ReadOptionalString(JsonElement msg, string name)
+        {
+            if (!msg.TryGetProperty(name, out var node) || node.ValueKind == JsonValueKind.Null) return null;
+            if (node.ValueKind != JsonValueKind.String) return $"{name} 不是字符串";
+            var text = node.GetString();
+            return string.IsNullOrWhiteSpace(text) ? null : text;
         }
 
         private static bool TryReadNonEmptyString(JsonElement msg, string name, out string value)

@@ -260,7 +260,7 @@
         "WorkflowCommandCenter_ExecuteWorkflow_completed": {
             "level": "Info",
             "category": "Workflow_Execution",
-            "template": "[WorkflowCommandCenter] 工作流执行完成: {message}"
+            "template": "[WorkflowCommandCenter] 工作流执行完成: workflowName={workflowName}, outputLength={outputLength}, outputPreview={outputPreview}"
         },
         "WorkflowCommandCenter_ExecuteWorkflow_failed": {
             "level": "Error",
@@ -431,6 +431,11 @@
             "level": "Error",
             "category": "UIToolbox_General",
             "template": "[UIToolbox] 加载配置到作用域失败: path={configPath}, error={error}"
+        },
+        "WorkflowExecutionLayer_ExecuteWorkflow_failed": {
+            "level": "Error",
+            "category": "Workflow_Execution",
+            "template": "[WorkflowExecutionLayer] 工作流执行失败: workflowName={workflowName}, message={message}"
         },
         "WorkflowExecutionLayer_ReloadCache": {
             "level": "Info",

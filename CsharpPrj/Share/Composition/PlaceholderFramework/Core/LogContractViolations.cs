@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using Common.Diagnostics;
 
 namespace Common.PlaceholderFramework.Core;
 
@@ -49,6 +50,9 @@ public sealed class LogContractViolation
     /// <summary>首次出现时的调用点（`类型.方法() [程序集] in 文件:行`；只由 <see cref="LogContractViolations.Register"/> 写一次）。</summary>
     public string CallSite { get; internal set; } = string.Empty;
 
+    /// <summary>有界载荷样本（模板缺失/未绑定时保留“丢了什么”，供台账按引用取回）。</summary>
+    public string? PayloadSample { get; internal set; }
+
     /// <summary>同一违例键被观察到的次数（单调递增，唯一写者是 <see cref="LogContractViolations.Register"/>）。</summary>
     public int Occurrences => Volatile.Read(ref _occurrences);
 
@@ -59,6 +63,7 @@ public sealed class LogContractViolation
         => $"{Kind} msgId='{MsgId}' keyPrefix='{KeyPrefix}'"
            + (Unbound.Count == 0 ? string.Empty : $" unbound=[{string.Join(",", Unbound)}]")
            + (Unused.Count == 0 ? string.Empty : $" unused=[{string.Join(",", Unused)}]")
+           + (string.IsNullOrEmpty(PayloadSample) ? string.Empty : $" sample=[{PayloadSample}]")
            + $" occurrences={Occurrences} site={CallSite}";
 }
 
@@ -98,7 +103,8 @@ public static class LogContractViolations
         string keyPrefix,
         IReadOnlyList<string>? unbound,
         IReadOnlyList<string>? unused,
-        Func<string>? callSiteFactory = null)
+        Func<string>? callSiteFactory = null,
+        string? payloadSample = null)
     {
         var unboundKeys = Normalize(unbound);
         var unusedKeys = Normalize(unused);
@@ -116,11 +122,17 @@ public static class LogContractViolations
             Unused = unusedKeys,
         });
 
+        if (row.PayloadSample is null && !string.IsNullOrEmpty(payloadSample))
+        {
+            row.PayloadSample = payloadSample.Length <= 512 ? payloadSample : payloadSample[..512] + "…";
+        }
+
         var occurrences = row.Increment();
         Interlocked.Increment(ref _total);
 
         // 调用点回溯只在首现时付一次代价（StackTrace 不便宜）。
         if (occurrences == 1 && callSiteFactory is not null) row.CallSite = callSiteFactory();
+        ScheduleSummary();
         return occurrences;
     }
 
@@ -130,6 +142,53 @@ public static class LogContractViolations
             .OrderBy(row => row.Kind)
             .ThenBy(row => row.MsgId, StringComparer.Ordinal)
             .ToArray();
+
+    private static System.Threading.Timer? _summaryTimer;
+    private static int _summaryScheduled;
+    private static int _lastFlushed;
+
+    /// <summary>
+    /// 启动末尾/周期汇总：把逐键 WARN 收敛为一条台账行，保留可 grep 的 <see cref="Marker"/>。
+    /// 为什么不在每次 Register 时打印：一条模板缺失会把业务正文整条吞掉，却只留下十几条
+    /// “模板缺失”噪声；汇总行让“丢了什么”集中可查（样本按 msgId 列出）。
+    /// </summary>
+    public static void FlushSummary()
+    {
+        var total = Total;
+        if (total == 0 || total == Volatile.Read(ref _lastFlushed)) return;
+        Interlocked.Exchange(ref _lastFlushed, total);
+
+        var builder = new StringBuilder();
+        builder.Append('[').Append(Marker).Append("] summary: keys=")
+            .Append(Count).Append(", occurrences=").Append(total);
+
+        var rows = Snapshot();
+        if (rows.Count > 0)
+        {
+            builder.Append(", top=[");
+            builder.Append(string.Join("; ", rows.Take(8).Select(row =>
+                $"{row.Kind}:{row.MsgId}:x{row.Occurrences}")));
+            builder.Append(']');
+        }
+
+        LogRepository.Write("WARN", "System", "LogContract", builder.ToString(), msgId: null,
+            collapseKey: $"{Marker}|summary");
+
+        LogConsistencyViolations.FlushSummary();
+    }
+
+    private static void ScheduleSummary()
+    {
+        // 首次登记后 5s 汇总一次；新违例到来时重新计时（同一进程不在主流程刷屏）。
+        if (Interlocked.Exchange(ref _summaryScheduled, 1) == 1)
+        {
+            _summaryTimer?.Change(5000, Timeout.Infinite);
+            return;
+        }
+
+        _summaryTimer = new System.Threading.Timer(_ => FlushSummary(), null, 5000, Timeout.Infinite);
+        AppDomain.CurrentDomain.ProcessExit += static (_, _) => FlushSummary();
+    }
 
     /// <summary>
     /// 可失败判据：存在任何违例即抛 <see cref="LogContractViolationException"/>。
@@ -154,6 +213,10 @@ public static class LogContractViolations
     {
         _rows.Clear();
         Interlocked.Exchange(ref _total, 0);
+        Interlocked.Exchange(ref _lastFlushed, 0);
+        Interlocked.Exchange(ref _summaryScheduled, 0);
+        _summaryTimer?.Dispose();
+        _summaryTimer = null;
     }
 
     private static IReadOnlyList<string> Normalize(IReadOnlyList<string>? keys)

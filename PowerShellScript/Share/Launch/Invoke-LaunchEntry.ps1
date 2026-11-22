@@ -123,6 +123,8 @@ $script:LaunchVerdict = [ordered]@{
     closure      = $null   # { result; code; drift; unexpected }
     acceptance   = 'unknown'
     failOpen     = $false
+    intent       = 'Run'
+    environment  = 'unknown'
 }
 
 function Get-LaunchAcceptanceState {
@@ -159,10 +161,12 @@ function Write-LaunchVerdict {
     $closureText = if ($null -eq $v.closure) { 'skipped' } else {
         'result={0} code={1} a5-violations={2}' -f $v.closure.result, $v.closure.code, $v.closure.drift
     }
-    $line = '[V] 启动判定：decision={0} build={1} closure={2} acceptance={3}' -f $v.decision, $buildText, $closureText, $v.acceptance
-    Write-LaunchTrace 'EVIDENCE' $line
-
     $healthy = ($v.acceptance -eq 'green') -and ($null -ne $v.build) -and ([string]$v.build.result -eq 'ok') -and (-not [bool]$v.build.faulted)
+    # 环境裁决（单一计算）：healthy ∧ closure 不红 ⇒ green；否则 degraded（红的具体原因由 S5c 信封给出）。
+    $closureOk = ($null -eq $v.closure) -or ([string]$v.closure.result -eq 'ok')
+    $v.environment = if ($healthy -and $closureOk) { 'green' } else { 'degraded' }
+    $line = '[V] 启动判定：intent={0} environment={1} decision={2} build={3} closure={4} acceptance={5}' -f $v.intent, $v.environment, $v.decision, $buildText, $closureText, $v.acceptance
+    Write-LaunchTrace 'EVIDENCE' $line
     Write-LaunchConsole ('  ' + $line) $(if ($healthy) { 'Green' } else { 'Yellow' })
     if ([bool]$v.failOpen) {
         Write-LaunchConsole '  [fail-open] 构建失败后按运行意图继续（以现有产物启动；修复后重跑可获得新产物）。' 'Yellow'
@@ -288,6 +292,8 @@ $options = @{
     NoPause           = $false
     Interactive       = [bool]$entryDef.Interactive
     ContractPreflight = [string]$contract['ContractPreflight']['Default']
+    # 意图分道（D2）：缺省取契约 Intent.Default；无该块的产品 = ''（后续归一为 Run）。
+    Intent            = [string]$contract['Intent']['Default']
     Log               = ''
     Configuration     = [string]$contract['Build']['Configuration']
 }
@@ -353,6 +359,10 @@ while ($i -lt $allArgs.Count) {
                         $forward.Add($value)
                     }
                     '--configuration' { $options.Configuration = $value }
+                    '--intent' {
+                        if (@($contract['Intent']['Allowed']) -contains $value) { $options.Intent = $value }
+                        else { $unknown.Add(('{0}={1}(取值非法)' -f $name, $value)) }
+                    }
                 }
             }
         }
@@ -385,6 +395,30 @@ Write-LaunchTrace 'STEP' ("[S2] 参数解析：ok switches=noBuild:{0},force:{1}
             [bool]$options.NoBuild, [bool]$options.ForceBuild, [bool]$options.GateOnly, [bool]$options.Diagnose, `
             [bool]$options.BuildOnly, [bool]$options.Smoke, [bool]$options.Interactive)
 $script:NoPause = [bool]$options.NoPause
+
+# ---- 意图分道（D2）：Accept 的强制项来自契约声明面（不接受调用方自述）----
+# Invariant INV-B：intent=Accept ⇒ FailOpen=false ∧ ContractPreflight=load（+ closure/provenance 见 S5c）。
+$intentMode = [string]$options.Intent
+if ([string]::IsNullOrWhiteSpace($intentMode)) { $intentMode = 'Run' }
+if (@($contract['Intent']['Allowed']) -notcontains $intentMode) {
+    Write-LaunchTrace 'ERROR' (("[S2] 意图：fail 未在契约声明 '{0}'" -f $intentMode))
+    Write-LaunchConsole (("[launch] exit 2：意图未在契约声明（{0}）" -f $intentMode)) 'Red'
+    Exit-Launch -Code 2
+}
+$script:LaunchVerdict.intent = $intentMode
+$acceptIntent = ($intentMode -eq 'Accept')
+if ($acceptIntent) {
+    $contract['Build']['FailOpen'] = $false
+    $acceptPolicy = $contract['Intent']['Accept']
+    if ($null -ne $acceptPolicy -and $acceptPolicy.Contains('ContractPreflight')) {
+        $options.ContractPreflight = [string]$acceptPolicy['ContractPreflight']
+    }
+    else { $options.ContractPreflight = 'load' }
+    Write-LaunchTrace 'STEP' (("[S2] 意图：Accept ⇒ FailOpen=false ∧ ContractPreflight={0}（契约声明面）" -f $options.ContractPreflight))
+}
+else {
+    Write-LaunchTrace 'STEP' (("[S2] 意图：{0}（未强制验收策略）" -f $intentMode))
+}
 
 # fail-open（契约 Build.FailOpen）：运行意图的启动不因构建/陈旧失败而阻断；--build-only 例外（纯构建命令须返回构建结果）。
 $failOpen = ([bool]$contract['Build']['FailOpen']) -and (-not $options.BuildOnly)
@@ -819,6 +853,38 @@ foreach ($precondition in @($contract['Preconditions'])) {
 
 # 判定结果唯一出口（S3/S4/S5 已全部落表）：此后不再出现第二种措辞（禁自拼「构建完成/已记 unproven」）。
 Write-LaunchVerdict -RepoRoot $repoRoot
+
+# ---- S5c 验收信封（D2）：意图 × 环境事实的唯一聚合出口 ----
+# 只聚合既有账本（acceptance / convergence / generation / loaded-face），不重算 closure/provenance；
+# Accept 意图下不绿即拒绝进入验收（退出码 7，与用例 Fail 分码）；Run/Diagnose 只落事实。
+$closureStateForEnvelope = if ($null -eq $script:LaunchVerdict.closure) { 'skipped' } else { [string]$script:LaunchVerdict.closure.result }
+$buildStateForEnvelope = if ($null -eq $script:LaunchVerdict.build) { 'skipped' } else { [string]$script:LaunchVerdict.build.result }
+$envelopeScript = Join-Path $repoRoot 'Projects\BuildFramework\Accept\Write-AcceptanceEnvelope.ps1'
+$envelope = $null
+if (Test-Path -LiteralPath $envelopeScript) {
+    try {
+        $envelope = & $envelopeScript -Root $repoRoot -Intent $intentMode -ClosureState $closureStateForEnvelope `
+            -BuildState $buildStateForEnvelope -FailOpen ([bool]$script:LaunchVerdict.failOpen) -PassThru
+    }
+    catch {
+        Write-LaunchTrace 'ERROR' ('[S5c] 验收信封：fail ' + $_.Exception.Message)
+    }
+}
+else {
+    Write-LaunchTrace 'ERROR' ('[S5c] 验收信封：缺失实现 ' + $envelopeScript)
+}
+$environmentVerdict = if ($null -ne $envelope) { [string]$envelope.environment } else { 'unknown' }
+# 环境事实单写：子进程（宿主/执行体）只读此变量，禁各自再解析账本（第二真值）。
+$env:FILEDRIVEN_ACCEPTANCE_ENVIRONMENT = $environmentVerdict
+Write-LaunchTrace 'EVIDENCE' (('[S5c] 验收信封：intent={0} environment={1}' -f $intentMode, $environmentVerdict))
+if ($acceptIntent -and $environmentVerdict -ne 'green') {
+    Write-LaunchConsole (('[launch] exit 7：Accept 意图要求环境四绿，实际 environment={0} ⇒ 拒绝进入验收（不产生用例结论）。' -f $environmentVerdict)) 'Red'
+    foreach ($r in @($envelope.reasons)) { Write-LaunchConsole ('   - ' + [string]$r) 'Yellow' }
+    Exit-Launch -Code 7
+}
+if ($acceptIntent) {
+    Write-LaunchConsole '  [accept] 环境四绿：允许进入验收（intent=Accept）。' 'Green'
+}
 
 
 if ($options.ContractPreflight -eq 'off') {

@@ -31,6 +31,13 @@
     # 构建回执（buildId 对账用；缺失 ⇒ G7 判 Unavailable）。
     ReceiptRelative = @{ Value = 'BuildOutput\.build-gate\receipt.json'; Origin = 'Derived'; DueWhen = '' }
 
+    # 代清单（D1）：构建收尾唯一写点 = Projects\BuildFramework\Identity\Write-GenerationIdentity.ps1。
+    # G10/G11 的唯一读取面；缺失 ⇒ 代身份不可判（可见化，Enforce 档判红）。
+    GenerationRelative = @{ Value = 'BuildOutput\.build-gate\generation.json'; Origin = 'Derived'; DueWhen = '' }
+
+    # G10/G11 档位：false = shadow（只可见化）；翻 true 条件 = attestation-v2 与 generation.json 同时在位且 mismatches=0。
+    GenerationIdentityRequired = @{ Value = $false; Origin = 'Derived'; DueWhen = 'attestation-v2 与 generation.json 同时在位且 mismatches=0 后翻 true' }
+
     # 不动点上限（K_MAX）：作用域判据「同一输入两次求值必须同结果」的迭代上限（plan run 消费）。
     # 禁在脚本内写隐式常量；改行为 = 改此行（声明面）。
     KMax = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

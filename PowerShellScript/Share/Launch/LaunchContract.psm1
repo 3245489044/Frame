@@ -443,6 +443,45 @@ function Test-LaunchContract {
         $v.Add("K12 契约文本：出现 'BuildOutput' 字面（装载面根须由装配闭包解析，契约只写 Group）")
     }
 
+    # ── K13 意图分道（D2）──
+    #   判据：Intent 块可选（缺省 = Run 语义）；声明后 Default ∈ Allowed ∧ Allowed ⊆ 受控词 ∧
+    #   Accept 策略四键齐备且 FailOpen=false（INV-B 的唯一显式载体）。
+    if ($Contract.Contains('Intent')) {
+        $intent = $Contract['Intent']
+        if ($intent -isnot [System.Collections.IDictionary]) {
+            $v.Add('K13 Intent：须为哈希表')
+        }
+        else {
+            $controlled = @('Run', 'Accept', 'Diagnose')
+            $allowed = @($intent['Allowed'])
+            if ($allowed.Count -eq 0) { $v.Add('K13 Intent.Allowed：缺省（受控词集合不可空）') }
+            foreach ($a in $allowed) {
+                if ($controlled -notcontains [string]$a) {
+                    $v.Add(("K13 Intent.Allowed：未知意图 '{0}'（受控词 Run/Accept/Diagnose）" -f [string]$a))
+                }
+            }
+            $defaultIntent = [string]$intent['Default']
+            if ([string]::IsNullOrWhiteSpace($defaultIntent)) { $v.Add('K13 Intent.Default：缺省') }
+            elseif ($allowed -notcontains $defaultIntent) {
+                $v.Add(("K13 Intent.Default：须 ∈ Allowed（实际 '{0}'）" -f $defaultIntent))
+            }
+            if ($allowed -contains 'Accept') {
+                $policy = $intent['Accept']
+                if ($policy -isnot [System.Collections.IDictionary]) {
+                    $v.Add('K13 Intent.Accept：缺省（Accept 意图必须有显式策略块）')
+                }
+                else {
+                    foreach ($key in @('FailOpen', 'ContractPreflight', 'RequireClosure', 'RequireProvenance')) {
+                        if (-not $policy.Contains($key)) { $v.Add(("K13 Intent.Accept.{0}：缺省" -f $key)) }
+                    }
+                    if ($policy.Contains('FailOpen') -and [bool]$policy['FailOpen']) {
+                        $v.Add('K13 Intent.Accept.FailOpen：须为 $false（验收意图禁止 fail-open；INV-B）')
+                    }
+                }
+            }
+        }
+    }
+
     return [string[]]$v.ToArray()
 }
 

@@ -548,8 +548,134 @@ function Test-AssemblyFingerprintSelfTest {
     }
 }
 
+function Get-ClosureThreeFaceDiff {
+    <#
+    .SYNOPSIS
+        三面一致（D3）：declared(代清单) == built(产物实文件) == loaded(宿主自述)。
+
+    .DESCRIPTION
+        判据载体 = 三张「name → sha256」表；差异集合的并集即违规项，逐项给 name + face + expected + actual。
+          · declared 唯一来源 = BuildOutput\.build-gate\generation.json（构建收尾单写）
+          · built    = 按 declared 名单在各声明产物根定位文件后求内容指纹（不做全目录扫描）
+          · loaded   = 宿主自述（build-graph faces 声明的 attestation 位）的 loaded 面
+        任一面缺失 ⇒ 该面 state=<face>:absent / unparsable（判据不可得 ≠ 通过，禁静默）。
+
+    .OUTPUTS
+        PSCustomObject：DeclaredState / BuiltState / LoadedState / DeclaredCount / BuiltCount / LoadedCount
+                       / Diffs[]（Face/Name/Expected/Actual）/ Unrecorded[]（自述含而代清单无）。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [string]$Configuration = 'Debug',
+        [string]$GenerationRelative = 'BuildOutput\.build-gate\generation.json',
+        [string]$AttestationRelative = ''
+    )
+
+    $declaredState = 'absent'
+    $builtState = 'absent'
+    $loadedState = 'absent'
+    $declared = [ordered]@{}
+    $rootPaths = [System.Collections.Generic.List[string]]::new()
+    $loaded = [ordered]@{}
+    $diffs = [System.Collections.Generic.List[object]]::new()
+    $unrecorded = [System.Collections.Generic.List[string]]::new()
+
+    $generationPath = Join-Path $RepoRoot $GenerationRelative
+    if (Test-Path -LiteralPath $generationPath -PathType Leaf) {
+        $generationDoc = $null
+        try { $generationDoc = Get-Content -LiteralPath $generationPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $generationDoc = $null }
+        if ($null -eq $generationDoc) { $declaredState = 'unparsable' }
+        else {
+            $declaredState = 'ok'
+            foreach ($a in @($generationDoc.assemblies)) {
+                if ($null -eq $a) { continue }
+                $n = [string]$a.name; $s = [string]$a.sha256
+                if (-not [string]::IsNullOrWhiteSpace($n) -and -not [string]::IsNullOrWhiteSpace($s)) { $declared[$n] = $s }
+            }
+            foreach ($r in @($generationDoc.roots)) {
+                if ($null -eq $r) { continue }
+                # built 面按「声明根全集」定位（生产者根优先：generation.roots 的写入序即 producer → consumer）；
+                # 跨根复制件不同版由 A5 与 generation.collisions 判，不在本面重复计。
+                $p = ([string]$r.path).Replace('$(Configuration)', $Configuration)
+                if ([string]::IsNullOrWhiteSpace($p)) { continue }
+                $rootPaths.Add([IO.Path]::GetFullPath((Join-Path $RepoRoot $p)))
+            }
+        }
+    }
+
+    # built 面：每个 declared 件在声明产物根里找（首个命中即其唯一来源）
+    if ($declaredState -eq 'ok' -and $rootPaths.Count -gt 0) {
+        $builtState = 'ok'
+        foreach ($name in @($declared.Keys)) {
+            $hit = ''
+            foreach ($root in $rootPaths) {
+                $candidate = Join-Path $root ($name + '.dll')
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $hit = $candidate; break }
+            }
+            if ([string]::IsNullOrWhiteSpace($hit)) {
+                $diffs.Add([pscustomobject]@{ Face = 'built'; Name = $name; Expected = [string]$declared[$name]; Actual = 'missing' })
+                continue
+            }
+            $actual = (Get-FileHash -LiteralPath $hit -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne [string]$declared[$name]) {
+                $diffs.Add([pscustomobject]@{ Face = 'built'; Name = $name; Expected = [string]$declared[$name]; Actual = $actual })
+            }
+        }
+    }
+
+    # loaded 面：自述位由 build-graph 声明（单源），本函数不自选路径
+    if ([string]::IsNullOrWhiteSpace($AttestationRelative)) {
+        $graphPath = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\build-graph.psd1'
+        if (Test-Path -LiteralPath $graphPath -PathType Leaf) {
+            try {
+                $graph = Import-PowerShellDataFile -LiteralPath $graphPath
+                if ($null -ne $graph.faces) {
+                    foreach ($k in @($graph.faces.Keys | Sort-Object)) {
+                        $rel = [string]$graph.faces[$k].attestation
+                        if (-not [string]::IsNullOrWhiteSpace($rel)) { $AttestationRelative = $rel; break }
+                    }
+                }
+            }
+            catch { $AttestationRelative = '' }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($AttestationRelative)) {
+        $attestationPath = Join-Path $RepoRoot $AttestationRelative
+        if (Test-Path -LiteralPath $attestationPath -PathType Leaf) {
+            $doc = $null
+            try { $doc = Get-Content -LiteralPath $attestationPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $doc = $null }
+            if ($null -eq $doc) { $loadedState = 'unparsable' }
+            else {
+                $loadedState = 'ok'
+                $loadedFace = $doc.loaded
+                if ($null -ne $loadedFace) {
+                    foreach ($p in @($loadedFace.PSObject.Properties)) { $loaded[[string]$p.Name] = [string]$p.Value }
+                }
+                foreach ($name in @($loaded.Keys)) {
+                    if (-not $declared.Contains($name)) { $unrecorded.Add($name); continue }
+                    if ([string]$loaded[$name] -ne [string]$declared[$name]) {
+                        $diffs.Add([pscustomobject]@{ Face = 'loaded'; Name = $name; Expected = [string]$declared[$name]; Actual = [string]$loaded[$name] })
+                    }
+                }
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        DeclaredState = $declaredState
+        BuiltState    = $builtState
+        LoadedState   = $loadedState
+        DeclaredCount = $declared.Count
+        BuiltCount    = $rootPaths.Count
+        LoadedCount   = $loaded.Count
+        Diffs         = @($diffs)
+        Unrecorded    = @($unrecorded)
+    }
+}
+
 Export-ModuleMember -Function Get-ClosureRepoRoot, Get-AssemblyClosureConfig, Get-ClosureGroups,
     Get-ClosureGroupState, Get-ClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
-    Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest,
+    Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest, Get-ClosureThreeFaceDiff,
     New-ClosureArtifactSnapshot, Read-ClosureArtifactSnapshot, Get-ClosureArtifactSnapshotPath
 

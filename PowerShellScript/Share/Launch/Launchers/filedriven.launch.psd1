@@ -33,6 +33,20 @@
         FailOpen      = $true
     }
 
+    # 意图分道（D2）：Run = 人工开窗（允许 fail-open）/ Accept = 验收（不绿不入）/ Diagnose = 只读取证。
+    # 缺省 Run ⇒ 与历史行为完全一致（灰度安全）；Accept 的强制项写在本块（结构事实），
+    # 执行体 S2 之后按此改写 fail-open 与 ContractPreflight——不接受调用方自述。
+    Intent = @{
+        Default = 'Run'
+        Allowed = @('Run', 'Accept', 'Diagnose')
+        Accept  = @{
+            FailOpen          = $false
+            ContractPreflight = 'load'
+            RequireClosure    = 'ok'
+            RequireProvenance = 'converged'
+        }
+    }
+
     Preconditions = @('assembly-closure')
 
     ContractPreflight = @{
@@ -74,6 +88,7 @@
         '--no-pause'           = 'flag'
         '--interactive'        = 'flag'
         '--contract-preflight' = 'value'
+        '--intent'             = 'value'
         '--log'                = 'value'
         '--configuration'      = 'value'
     }

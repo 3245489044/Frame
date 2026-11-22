@@ -322,21 +322,25 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
 
 /// <summary>
 /// 异常文本展开：反射委托（<c>Delegate.DynamicInvoke</c>）抛出的 <see cref="TargetInvocationException"/>
-/// 会把真实异常藏在内层；只回传 <c>ex.Message</c> 时，上层日志只剩
-/// “Exception has been thrown by the target of an invocation.”，类型与栈全部丢失。
-/// 这里展开到最内层真实异常，并保留类型与原始栈。
+/// 与类型构造器抛出的 <see cref="TypeInitializationException"/> 都会把真实异常藏在内层；只回传
+/// <c>ex.Message</c> 时，前者只剩“Exception has been thrown by the target of an invocation.”，
+/// 后者只剩“The type initializer for '…' threw an exception.”，类型与栈全部丢失。
+/// 这里展开到最内层真实异常，并保留外层类型（两类外层的修复路径不同，不能丢）与最内层原始栈。
 /// </summary>
 internal static class ExceptionText
 {
     public static string Describe(Exception ex)
     {
         var current = ex;
-        while (current is TargetInvocationException { InnerException: not null } tie)
-            current = tie.InnerException;
+        while (current.InnerException is { } inner
+               && current is TargetInvocationException or TypeInitializationException)
+            current = inner;
 
         var stack = current.StackTrace;
-        return string.IsNullOrEmpty(stack)
+        var text = string.IsNullOrEmpty(stack)
             ? $"{current.GetType().Name}: {current.Message}"
             : $"{current.GetType().Name}: {current.Message}{System.Environment.NewLine}{stack}";
+
+        return ReferenceEquals(current, ex) ? text : $"{ex.GetType().Name} → {text}";
     }
 }

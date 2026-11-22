@@ -25,6 +25,15 @@
     # A5 棘轮（许可账）：既定漂移条目数上限（只降不升；销账 = 删 AcceptedDrift 条目 + 同步降本值）
     DriftCeiling = @{ Value = 9; Origin = 'Derived'; DueWhen = '' }
 
+    # 阈值导出（D3）：true ⇒ DriftCeiling 取 AcceptedDrift.Count（删条目即降阈值，禁手写常量漂移）。
+    DriftCeilingDerived = @{ Value = $true; Origin = 'Derived'; DueWhen = '' }
+
+    # A6 三面一致（D3）：false = shadow（输出差异表，不改退出码）；翻 true 前置 = attestation-v2 在位且三面差异为 0。
+    ThreeFaceRequired = @{ Value = $false; Origin = 'Derived'; DueWhen = 'attestation-v2 在位且 A6 差异为 0 后翻 true' }
+
+    # A7 许可账结构完备：false = shadow；翻 true 前置 = 全条目补齐 Owner/DueWhen（到期机制的事实前提）。
+    DebtOwnerRequired = @{ Value = $false; Origin = 'Derived'; DueWhen = 'AcceptedDrift 全条目补齐 Owner/DueWhen 后翻 true' }
+
     # A5 棘轮（未在册）：未获许可的跨组漂移数上限（0 = 不允许未在册漂移，新增即红）
     # 口径分离的原因：许可账条目本身就是「漂移」，用漂移总数比阈值会把在册项重复计入 ⇒ 恒红。
     UnregisteredDriftCeiling = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }

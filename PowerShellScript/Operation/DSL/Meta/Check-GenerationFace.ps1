@@ -16,6 +16,9 @@
       [G7] 宿主自述：attestation.loaded 每项 == 产物指纹 ∧ buildId == 回执 buildId；
            文件缺失 ⇒ Unavailable（红，不是 ⊥ 静默）。基线 AttestationRequired=false 时显式报告 pending。
       [G9] 越界项（自述含而产物无）逐条列出，不计违规（可见化）。
+      [G10] 代身份一致：attestation.generationId == generation.json.generationId（构建收尾单写）。
+      [G11] 装载面 ⊆ 代清单：同名程序集 sha 不同即越代；未登记名字只可见化（OutOfScope）。
+            G10/G11 档位 = 基线 GenerationIdentityRequired（shadow 只可见化 / enforce 判红）。
 
     模式：默认报告；-Check 违规 ⇒ 退出码 1。只读仓库；零侧写。
     基线 = Baselines\Build\GenerationFace.psd1。
@@ -61,6 +64,11 @@ function Test-FaceAligned([string]$A, [string]$B) {
 $faceId = if (-not [string]::IsNullOrWhiteSpace($Face)) { $Face } else { [string]$baseline.FaceId.Value }
 $minReps = [int]$baseline.MinReps.Value
 $attestationRequired = [bool]$baseline.AttestationRequired.Value
+# D1：代清单（构建收尾单写）在场才可判「这一代是谁」；档位由基线四分事实控制（禁新参数＝禁双源）。
+$generationRequired = $false
+if ($baseline.ContainsKey('GenerationIdentityRequired')) { $generationRequired = [bool]$baseline.GenerationIdentityRequired.Value }
+$generationRelative = ''
+if ($baseline.ContainsKey('GenerationRelative')) { $generationRelative = [string]$baseline.GenerationRelative.Value }
 
 $graphPath = Join-Path $repo 'Projects\BuildFramework\Graph\build-graph.psd1'
 $graph = $null
@@ -163,7 +171,7 @@ if (-not [string]::IsNullOrWhiteSpace($attestationRelative)) {
     $doc = $null
     if (Test-Path -LiteralPath $attestationPath -PathType Leaf) {
         try { $doc = Get-Content -LiteralPath $attestationPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $doc = $null }
-        if ($null -eq $doc -or [string]$doc.schema -ne 'attestation-v1') {
+        if ($null -eq $doc -or (@('attestation-v1', 'attestation-v2') -notcontains [string]$doc.schema)) {
             $attestationState = 'unparsable'
             if ($attestationRequired) { $violations.Add(('G7 attestation 不可解析（Unavailable）：{0}' -f $attestationRelative)) }
         }
@@ -203,11 +211,115 @@ if (-not [string]::IsNullOrWhiteSpace($attestationRelative)) {
                 $violations.Add(('G7 buildId 不符：attestation={0} receipt={1}' -f $doc.buildId, $receipt.buildId))
             }
         }
+
+        # ---- G10/G11 代清单对账（D1）：这一代是谁 + 装载面 ⊆ 代清单 ----
+        # 判据载体 = generation.json（构建收尾单写）∪ attestation 自述；缺失一律可见化，
+        # 档位 = 基线 GenerationIdentityRequired（shadow=false / enforce=true），禁脚本内隐式开关。
+        $generationState = 'pending'
+        $recordedGenerationId = ''
+        if ([string]::IsNullOrWhiteSpace($generationRelative)) {
+            $generationState = 'undeclared'
+            $violations.Add('G10 基线未声明代清单位（GenerationRelative）⇒ 代身份不可判')
+        }
+        else {
+            $generationPath = Join-Path $repo $generationRelative
+            $generationDoc = $null
+            if (Test-Path -LiteralPath $generationPath -PathType Leaf) {
+                try { $generationDoc = Get-Content -LiteralPath $generationPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $generationDoc = $null }
+            }
+            if ($null -eq $generationDoc) {
+                $generationState = 'missing'
+                if ($generationRequired) { $violations.Add(('G10 代清单缺失（Unavailable）：{0}' -f $generationRelative)) }
+            }
+            else {
+                $declaredGenerationId = [string]$generationDoc.generationId
+                $degraded = $false
+                if ($null -ne $generationDoc.PSObject.Properties['degraded']) { $degraded = [bool]$generationDoc.degraded }
+                $collisionCount = 0
+                if ($null -ne $generationDoc.PSObject.Properties['collisions']) { $collisionCount = @($generationDoc.collisions).Count }
+                $recordedGenerationId = ''
+                if ($null -ne $doc.PSObject.Properties['generationId']) { $recordedGenerationId = [string]$doc.generationId }
+                $recorded = $false
+                if ($null -ne $doc.PSObject.Properties['generationRecorded']) { $recorded = [bool]$doc.generationRecorded }
+
+                if (-not $recorded -or [string]::IsNullOrWhiteSpace($recordedGenerationId)) {
+                    $generationState = 'unrecorded'
+                    if ($generationRequired) { $violations.Add('G10 自述未记录代身份（attestation 缺 generationId/generationRecorded）') }
+                }
+                elseif ([string]::IsNullOrWhiteSpace($declaredGenerationId)) {
+                    $generationState = 'undeclared'
+                    if ($generationRequired) { $violations.Add('G10 代清单缺 generationId（代身份不可判）') }
+                }
+                elseif ($recordedGenerationId -ne $declaredGenerationId) {
+                    $generationState = 'mismatch'
+                    if ($generationRequired) {
+                        $violations.Add(('G10 代不一致：attestation={0} generation={1}' -f `
+                                $recordedGenerationId.Substring(0, [Math]::Min(12, $recordedGenerationId.Length)), `
+                                $declaredGenerationId.Substring(0, [Math]::Min(12, $declaredGenerationId.Length))))
+                    }
+                }
+                else { $generationState = 'aligned' }
+
+                if ($generationState -eq 'aligned') {
+                    # G11：装载面 ⊆ 代清单（同名不同 sha 即越代）；未登记名字只可见化（OutOfScope），不冒充违规。
+                    $expected = @{}
+                    foreach ($a in @($generationDoc.assemblies)) {
+                        if ($null -eq $a) { continue }
+                        $n = [string]$a.name; $s = [string]$a.sha256
+                        if (-not [string]::IsNullOrWhiteSpace($n) -and -not [string]::IsNullOrWhiteSpace($s)) { $expected[$n] = $s }
+                    }
+                    $mismatchNames = @()
+                    if ($null -ne $doc.PSObject.Properties['mismatches'] -and @($doc.mismatches).Count -gt 0) {
+                        $mismatchNames = @($doc.mismatches | ForEach-Object { [string]$_.name })
+                    }
+                    else {
+                        $mismatchNames = @($expected.Keys | Where-Object {
+                                $null -ne $doc.loaded.PSObject.Properties[$_] -and
+                                [string]$doc.loaded.$_ -ne [string]$expected[$_]
+                            })
+                    }
+                    $unrecordedCount = 0
+                    if ($null -ne $doc.PSObject.Properties['unrecorded']) { $unrecordedCount = @($doc.unrecorded).Count }
+                    Write-Host (("  [代身份] generationId={0} state={1} assemblies={2} mismatches={3} unrecorded={4} collisions={5} degraded={6}") -f `
+                            $(if ($declaredGenerationId) { $declaredGenerationId.Substring(0, [Math]::Min(12, $declaredGenerationId.Length)) } else { '-' }), `
+                            $generationState, $expected.Count, @($mismatchNames).Count, $unrecordedCount, $collisionCount, $degraded.ToString().ToLowerInvariant()) -ForegroundColor Gray
+                    if ($degraded) {
+                        Write-Host '  [可见化] generation.json degraded=true：存在缺代/记录缺失/复制件漂移（逐条见 reasons/collisions）。' -ForegroundColor Yellow
+                    }
+                    foreach ($n in @($mismatchNames | Select-Object -First 20)) {
+                        if ($generationRequired) { $violations.Add(('G11 装载面越代：{0}（自述 ≠ 代清单）' -f $n)) }
+                        else { Write-Host (('  [可见化] G11 shadow：{0} 自述 ≠ 代清单' -f $n)) -ForegroundColor DarkYellow }
+                    }
+                }
+                else {
+                    Write-Host (('  [代身份] state={0}（generation={1} attestation={2}）' -f $generationState, $generationRelative, $recordedGenerationId)) -ForegroundColor DarkYellow
+                }
+            }
+        }
     }
 }
 else {
     $violations.Add(('G1 装载面 {0} 未声明 attestation 位（自述无从对账）' -f $faceId))
 }
+
+# 代清单可见化（自述缺失时也要能回答「这一代是谁」是否可判；本行不产生违规）。
+$generationFaceState = 'undeclared'
+$generationFaceSummary = ''
+if (-not [string]::IsNullOrWhiteSpace($generationRelative)) {
+    $generationFacePath = Join-Path $repo $generationRelative
+    $generationFaceState = 'missing'
+    if (Test-Path -LiteralPath $generationFacePath -PathType Leaf) {
+        try {
+            $generationFaceDoc = Get-Content -LiteralPath $generationFacePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $generationFaceState = if ([bool]$generationFaceDoc.degraded) { 'degraded' } else { 'ok' }
+            $generationFaceSummary = (' id={0} roots={1} assemblies={2} collisions={3}' -f
+                ([string]$generationFaceDoc.generationId), @($generationFaceDoc.roots).Count,
+                @($generationFaceDoc.assemblies).Count, @($generationFaceDoc.collisions).Count)
+        }
+        catch { $generationFaceState = 'unparsable' }
+    }
+}
+Write-Host (("  代清单: {0}{1}（required={2}）") -f $generationFaceState, $generationFaceSummary, $generationRequired.ToString().ToLowerInvariant())
 
 foreach ($r in $report) {
     $mark = if ($null -eq $r.Ok) { 'UND' } elseif ($r.Ok) { 'OK ' } else { 'BAD' }

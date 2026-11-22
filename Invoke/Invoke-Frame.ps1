@@ -51,6 +51,9 @@ param(
     [string]$Stage = '',
     [string]$TestSet = '',
     [string]$GrantFile = '',
+    # 验收意图（D2）：仅验收类动作消费（invoke-verify）；缺省空 = 执行体各自缺省（Run），零行为变化。
+    [ValidateSet('', 'Run', 'Accept', 'Diagnose')]
+    [string]$Intent = '',
 
     [ValidateSet('default', 'agent', 'infra')]
     [string]$Matrix = 'default',
@@ -294,9 +297,18 @@ function ConvertTo-BoundedCliArgs {
         if ($null -eq $value) { continue }
         if ($value -is [switch]) { if ($value.IsPresent) { $argv += ('-' + $key) }; continue }
         if ($value -is [bool]) { if ($value) { $argv += ('-' + $key) }; continue }
+        if ($value -is [System.Collections.IEnumerable] -and $value -isnot [string]) {
+            $items = @($value)
+            if ($items.Count -eq 0) { continue }
+            $csvNames = @('Only', 'Project', 'Test', 'Case', 'Changed', 'Repo', 'PathSpec', 'Pattern')
+            if ($csvNames -contains $key) {
+                $argv += ('-' + $key + 'Csv')
+                $argv += ([string]::Join(',', @($items | ForEach-Object { [string]$_ })))
+                continue
+            }
+            throw ("[Invoke-Frame] 子进程重生不支持数组参数 -{0}（缺 CSV 变体；请新增 -{0}Csv 或改建单值时传递）" -f $key)
+        }
         $argv += ('-' + $key)
-        if ($value -is [string]) { $argv += $value; continue }
-        if ($value -is [System.Collections.IEnumerable]) { $argv += (@($value) -join ','); continue }
         $argv += [string]$value
     }
     return , $argv

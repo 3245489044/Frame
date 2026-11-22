@@ -68,7 +68,11 @@ public readonly record struct ExecutionVerdictFacts(
     int Passed,
     int Failed,
     int Errored,
-    int Skipped);
+    int Skipped,
+    /// <summary>环境不绿（acceptance-envelope.environment ∈ {degraded,red}）：用例结论不得冒充 Fail。</summary>
+    bool EnvironmentDegraded = false,
+    /// <summary>覆盖坍缩（跳过占比超阈值）：未执行部分不得被「少量失败」掩盖。</summary>
+    bool CoverageCollapsed = false);
 
 /// <summary>
 /// 分类结果：结论 + 受控原因码 + 原样保留的四类命令账（passed / failed / errored / skipped 各自保留）。
@@ -112,6 +116,10 @@ public static class ExecutionVerdictClassifier
         new("result-unavailable", ExecutionVerdict.Inconclusive, f => !f.ResultAvailable),
         // 4) 拿到了结果但结论不成立：中途终止（关窗 / 取消）⇒ 未定性
         new("incomplete-result", ExecutionVerdict.Inconclusive, f => !f.Completed),
+        // 4a) 环境不绿：坏部署上跑强判据 ⇒ 结论指向环境而非被测对象（D8；不得产出 Fail）
+        new("environment-degraded", ExecutionVerdict.Inconclusive, f => f.EnvironmentDegraded),
+        // 4b) 覆盖坍缩：skipped 超阈值 ⇒ 未执行面掩盖真实结论（D8；不得产出 Fail）
+        new("coverage-collapsed", ExecutionVerdict.Inconclusive, f => f.CoverageCollapsed),
         // 5) 有结论且有失败：断言失败保留为 Fail，部分通过不被整体压成 Error
         new("case-failed", ExecutionVerdict.Fail,
             f => f.Failed > 0

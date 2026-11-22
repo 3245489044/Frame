@@ -128,15 +128,20 @@ public sealed class HtmlAttachmentCoordinator
                 $"（HTML 后端已装配且绑定当前控件，幂等跳过重复装配；hostControl={_hostControl}）");
         }
         DetachStaleRuntime();
+        HtmlViewer? viewer = null;
         try
         {
             // 两种情况语义完全不同：解析器未注入 = 真装配缺失；解析器返回 null = 控件尚未创建（时序状态）。
             var resolver = _backend.HtmlViewerResolver;
             if (resolver is null)
                 return ReportFailureReport(_labels.ViewerUnresolved);
-            var viewer = resolver(_hostControl);
+            viewer = resolver(_hostControl);
             if (viewer is null)
                 return ReportFailureReport(_labels.HostControlNotFound(_hostControl));
+            // 已释放控件永远不会再创建句柄：继续进入封送只会在等待上限处超时（现场：10s 后 handleCreated=False）。
+            if (viewer.IsDisposed)
+                return ReportFailureReport(
+                    $"{_labels.HostControlNotFound(_hostControl)}（宿主控件已释放，句柄不会再创建；{DescribeViewer(viewer)}）");
             var registry = _registryProvider();
             if (registry is null)
                 return ReportFailureReport(_labels.RegistryNotAttached);
@@ -202,7 +207,7 @@ public sealed class HtmlAttachmentCoordinator
         {
             // 装配异常必须成为一等可观测状态：异常类型 + 消息都进诊断通道，并由返回值携带，
             // 调用方据此拒绝在旧 runtime 上继续分发（旧实现只返回文本，调用方丢弃后即静默）。
-            var cause = $"{ex.GetType().FullName}: {ex.Message}";
+            var cause = $"{ex.GetType().FullName}: {ex.Message}；{DescribeViewer(viewer)}";
             return ReportFailureReport($"HTML 装配失败[{ex.GetType().Name}]: {ex.Message}", cause);
         }
     }
@@ -216,6 +221,18 @@ public sealed class HtmlAttachmentCoordinator
     /// </summary>
     public async Task<string> EnsureAttachedAsync(CancellationToken ct = default)
         => (await EnsureAttachedReportAsync(ct).ConfigureAwait(false)).Text;
+
+    /// <summary>宿主控件现场（装配失败时进入 Cause，回答「句柄为什么不会创建」）。</summary>
+    private static string DescribeViewer(HtmlViewer? viewer)
+    {
+        if (viewer is null)
+            return "viewer=absent";
+
+        return $"viewer={viewer.Name}#{viewer.InstanceId} disposed={viewer.IsDisposed}"
+             + $" handleCreated={viewer.IsHandleCreated}"
+             + $" parent={viewer.Parent?.Name ?? "<null>"}"
+             + $" form={viewer.FindForm()?.Name ?? "<null>"}";
+    }
 
     /// <summary>自愈装配的可判别结果（同 <see cref="AttachReportAsync"/>：失败必须被调用方显式处理）。
     /// <paramref name="ct"/> 为**有界/可取消**入口：取消即中止回流探针与重试等待，返回失败结论（不无限挂起）。</summary>

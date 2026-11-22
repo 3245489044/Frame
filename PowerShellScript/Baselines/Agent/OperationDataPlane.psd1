@@ -18,6 +18,13 @@
         LlmRequestCreate    = @{ Value = 1; Target = 1; Origin = 'Derived'; DueWhen = '仅当设计面新增出口时重定' }
         # C6 IDataRecordStore.UpsertAsync 调用点（唯一写回点；不含 typed 端口内部调用）
         DataRecordUpserts   = @{ Value = 1; Target = 1; Origin = 'Derived'; DueWhen = '写回单点变更时同步' }
+        # G3 已落地：接线补丁面清零（终态）
+        WiringSlots         = @{ Value = 0; Target = 0; Origin = 'Derived'; DueWhen = 'G3 已完成（OperationWiring* 已删）' }
+        OverrideSlots       = @{ Value = 0; Target = 0; Origin = 'Derived'; DueWhen = 'G3 已完成（OperationWiringOverrides 已删）' }
+        # G2 已落地：第三套 id→实现清零（终态）
+        ProcessorRegistries = @{ Value = 0; Target = 0; Origin = 'Derived'; DueWhen = 'G2 已完成（ProcessorRegistry 已删）' }
+        # G1 已落地：第二读路径清零（终态）
+        SelectionPorts      = @{ Value = 0; Target = 0; Origin = 'Derived'; DueWhen = 'G1 已完成（INodeSelectionPort 已删）' }
     }
 
     # 扫描面下限（防「文件被挪走 ⇒ 0 命中 ⇒ 假绿」）

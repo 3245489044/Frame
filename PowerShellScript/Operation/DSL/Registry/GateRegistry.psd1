@@ -141,4 +141,41 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-HtmlWriteReportSingle.ps1'
         Layer    = 'gate'
     }
+
+    # ── Agent.Operation 框架化收敛（G0 起步 shadow；G1–G3 分批翻 enforce）──────────
+    # 声明面暂不入 formula.md（Declared 空 = 契约落地，同 SurfaceFieldSingle/BuildImpactSingle 口径）。
+    OperationSelectionSingle = @{
+        Declared = ''
+        Carrier  = 'INodeSelectionPort/NodeSelectionQuery/NodeDomainSelectionPort 定义=0 + AgentGatherPoints(agent.operation)=1 + gather-views(operation-run)=1'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Boundary/Check-OperationSelectionSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    OperationProcessSingle = @{
+        Declared = ''
+        Carrier  = 'IProcessor/ProcessorRegistry/ProcessorSpec 定义=0 + IOperationRecipeCatalog=1 + recipe 数=runtime 数'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Boundary/Check-OperationProcessSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    OperationAssemblySingle = @{
+        Declared = ''
+        Carrier  = 'OperationWiring* 文件=0 + 接线槽/覆盖槽=0 + AgentServiceSlots.Resolve<OperationWiring*>=0 + AgentOperationSegment 段注册=1'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Boundary/Check-OperationAssemblySingle.ps1'
+        Layer    = 'gate'
+    }
+
+    OperationWriteSingle = @{
+        Declared = ''
+        Carrier  = 'UpsertAsync 调用点=1 + ApplyAsync≤1 + ApplyStage 定义=1'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Boundary/Check-OperationWriteSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    ContextConversionSingle = @{
+        Declared = ''
+        Carrier  = 'IContextCodec 实现=2 + 注册表构造=1 + codec 注册=2 + 流水线构造=1 + 结果投影=1 + result-projection-empty 生产=1'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Boundary/Check-ContextConversionSingle.ps1'
+        Layer    = 'gate'
+    }
 }

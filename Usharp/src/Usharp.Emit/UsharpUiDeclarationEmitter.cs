@@ -91,7 +91,14 @@ public static class UsharpUiDeclarationEmitter
         ("views[].emptyShortCircuit", "true"),
         ("views[].sectionFilter", "all"),
         ("views[].renderMode", "conversation"),
+        ("views[].face", "view"),
+        ("views[].faces", "view"),
+        ("views[].codeSource", "none"),
+        ("views[].faceAction", "none"),
         ("views[].selectorOrder", "100"),
+        ("regions[].titleLoc", ""),
+        ("regions[].emptyLoc", ""),
+        ("regions[].groupLoc", ""),
         ("views[].fields.*.visible", "true"),
         ("views[].regionRules.*.grouping", "none"),
         ("views[].regionRules.*.suppressHeader", "<roundVisible>"),
@@ -225,6 +232,9 @@ public static class UsharpUiDeclarationEmitter
                 ["key"] = Str(record.Body, "key", string.Empty),
                 ["role"] = Str(record.Body, "role", "region"),
                 ["loc"] = loc is null ? null : JsonValue.Create(loc),
+                ["titleLoc"] = StrOrNull(record.Body, "titleLoc") is { } titleLoc ? JsonValue.Create(titleLoc) : null,
+                ["emptyLoc"] = StrOrNull(record.Body, "emptyLoc") is { } emptyLoc ? JsonValue.Create(emptyLoc) : null,
+                ["groupLoc"] = StrOrNull(record.Body, "groupLoc") is { } groupLoc ? JsonValue.Create(groupLoc) : null,
             });
         }
 
@@ -361,11 +371,15 @@ public static class UsharpUiDeclarationEmitter
             $"UI 声明不可产出：未找到 [Table] {tableId}（[Record] table= 的唯一合法目标）", file, 1));
     }
 
-    /// <summary>区域定义（kind → key/role/loc）；<c>[Record] region_*</c> 单源。</summary>
-    private static Dictionary<string, (string Kind, string Key, string Role, string? Loc)> ReadRegions(
+    /// <summary>区域定义（kind → key/role/loc/titleLoc/emptyLoc/groupLoc）；<c>[Record] region_*</c> 单源。</summary>
+    private sealed record RegionDecl(
+        string Kind, string Key, string Role, string? Loc,
+        string? TitleLoc, string? EmptyLoc, string? GroupLoc);
+
+    private static Dictionary<string, RegionDecl> ReadRegions(
         UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
     {
-        var map = new Dictionary<string, (string Kind, string Key, string Role, string? Loc)>(StringComparer.Ordinal);
+        var map = new Dictionary<string, RegionDecl>(StringComparer.Ordinal);
         foreach (var record in compilation.Records)
         {
             if (!record.RecordId.StartsWith(RegionRecordPrefix, StringComparison.Ordinal)) continue;
@@ -378,7 +392,14 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
-            map[kind] = (kind, key, Str(record.Body, "role", "region"), StrOrNull(record.Body, "loc"));
+            map[kind] = new RegionDecl(
+                kind,
+                key,
+                Str(record.Body, "role", "region"),
+                StrOrNull(record.Body, "loc"),
+                StrOrNull(record.Body, "titleLoc"),
+                StrOrNull(record.Body, "emptyLoc"),
+                StrOrNull(record.Body, "groupLoc"));
         }
 
         if (map.Count == 0)
@@ -393,7 +414,7 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>单视图装配（字段序 = 产物契约序；未知区域 / 缺 content.domain ⇒ 不产出）。</summary>
     private static (JsonObject Doc, int Order, string View, List<(string Key, string Role)> Containers)? BuildView(
         UsharpRecordDecl record,
-        IReadOnlyDictionary<string, (string Kind, string Key, string Role, string? Loc)> regions,
+        IReadOnlyDictionary<string, RegionDecl> regions,
         List<UsharpDiagnostic> diagnostics)
     {
         var body = record.Body;
@@ -446,6 +467,9 @@ public static class UsharpUiDeclarationEmitter
                 ["key"] = definition.Key,
                 ["role"] = definition.Role,
                 ["loc"] = definition.Loc is null ? null : JsonValue.Create(definition.Loc),
+                ["titleLoc"] = definition.TitleLoc is null ? null : JsonValue.Create(definition.TitleLoc),
+                ["emptyLoc"] = definition.EmptyLoc is null ? null : JsonValue.Create(definition.EmptyLoc),
+                ["groupLoc"] = definition.GroupLoc is null ? null : JsonValue.Create(definition.GroupLoc),
             });
             if (seen.Add(definition.Key)) containers.Add((definition.Key, definition.Role));
         }
@@ -599,6 +623,10 @@ public static class UsharpUiDeclarationEmitter
             ["emptyShortCircuit"] = Bool(body, "emptyShortCircuit", true),
             ["sectionFilter"] = Str(body, "sectionFilter", "all"),
             ["renderMode"] = Str(body, "renderMode", "conversation"),
+            ["face"] = Str(body, "face", "view"),
+            ["faces"] = StrList(body, "faces").Count == 0 ? ToArray(new[] { "view" }) : ToArray(StrList(body, "faces")),
+            ["codeSource"] = Str(body, "codeSource", "none"),
+            ["faceAction"] = Str(body, "faceAction", "none"),
             ["selectorOrder"] = selectorOrder,
             ["labelLoc"] = Str(body, "labelLoc", $"text_view_{view}_label"),
             ["roundVisible"] = roundVisible,

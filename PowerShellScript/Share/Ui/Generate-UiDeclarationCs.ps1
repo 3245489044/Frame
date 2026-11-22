@@ -103,7 +103,9 @@ foreach ($c in @($document.containers)) {
 foreach ($v in @($document.views)) {
     $regions = @($v.regions | ForEach-Object {
             'new UiDeclarationRegionRecord { Kind = ' + (Cs-String $_.kind) + ', Key = ' + (Cs-String $_.key) +
-            ', Role = ' + (Cs-String $_.role) + ', Loc = ' + (Cs-String $_.loc) + ' }'
+            ', Role = ' + (Cs-String $_.role) + ', Loc = ' + (Cs-String $_.loc) +
+            ', TitleLoc = ' + (Cs-String $_.titleLoc) + ', EmptyLoc = ' + (Cs-String $_.emptyLoc) +
+            ', GroupLoc = ' + (Cs-String $_.groupLoc) + ' }'
         })
     $migrations = @($v.stateMigration | ForEach-Object {
             'new UiDeclarationMigrationRecord { Kind = ' + (Cs-String $_.kind) + ', Key = ' + (Cs-String $_.key) + ' }'
@@ -126,6 +128,8 @@ foreach ($v in @($document.views)) {
     }
     $ruleExpr = if ($rules.Count -eq 0) { 'System.Array.Empty<UiDeclarationRuleRecord>()' } else { 'new[] { ' + ($rules -join ', ') + ' }' }
     $fieldExpr = if ($fieldList.Count -eq 0) { 'System.Array.Empty<UiDeclarationFieldRecord>()' } else { 'new[] { ' + ($fieldList -join ', ') + ' }' }
+    $faces = @($v.faces | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($faces.Count -eq 0) { $faces = @('view') }
     $regionExpr = if ($regions.Count -eq 0) { 'System.Array.Empty<UiDeclarationRegionRecord>()' } else { 'new[] { ' + ($regions -join ', ') + ' }' }
     $migrationExpr = if ($migrations.Count -eq 0) { 'System.Array.Empty<UiDeclarationMigrationRecord>()' } else { 'new[] { ' + ($migrations -join ', ') + ' }' }
 
@@ -161,6 +165,10 @@ foreach ($v in @($document.views)) {
     [void]$sb.AppendLine('                EmptyShortCircuit = ' + $(if ($v.emptyShortCircuit) { 'true' } else { 'false' }) + ',')
     [void]$sb.AppendLine('                SectionFilter = ' + (Cs-String $v.sectionFilter) + ',')
     [void]$sb.AppendLine('                RenderMode = ' + (Cs-String $v.renderMode) + ',')
+    [void]$sb.AppendLine('                Face = ' + (Cs-String $v.face) + ',')
+    [void]$sb.AppendLine('                Faces = ' + (Cs-Array $faces) + ',')
+    [void]$sb.AppendLine('                CodeSource = ' + (Cs-String $v.codeSource) + ',')
+    [void]$sb.AppendLine('                FaceAction = ' + (Cs-String $v.faceAction) + ',')
     [void]$sb.AppendLine('                SelectorOrder = ' + [int]$v.selectorOrder + ',')
     [void]$sb.AppendLine('                LabelLoc = ' + (Cs-String $v.labelLoc) + ',')
     [void]$sb.AppendLine('                RoundVisible = ' + $(if ($v.roundVisible) { 'true' } else { 'false' }) + ',')

@@ -178,4 +178,26 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Boundary/Check-ContextConversionSingle.ps1'
         Layer    = 'gate'
     }
+
+    # ── 上下文工作台：声明面消费闭合 / 词表单源 / 构建面收口 ─────────────────
+    WorkspaceDeclared = @{
+        Declared = ''
+        Carrier  = '渲染器 route 名字面量=0 + 模板资产 route 字面量=0 + 面板字符串拼装=0 + 模板键在位'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-WorkspaceDeclared.ps1'
+        Layer    = 'gate'
+    }
+
+    UiDeclarationFields = @{
+        Declared = ''
+        Carrier  = 'UiView 字段投影闭合 + 区域字段消费闭合（selector 读取点）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-UiDeclarationFields.ps1'
+        Layer    = 'gate'
+    }
+
+    ContextPlanBuilderSingle = @{
+        Declared = ''
+        Carrier  = 'ContextPlanBuilder 定义点=0 + Unwired=0 + new AgentOperationEntry( ≥1（正对照）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-ContextPlanBuilderSingle.ps1'
+        Layer    = 'gate'
+    }
 }

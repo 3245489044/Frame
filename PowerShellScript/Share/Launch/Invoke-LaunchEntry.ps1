@@ -808,8 +808,6 @@ foreach ($precondition in @($contract['Preconditions'])) {
                     if ($closureDrift.Count -gt 0) {
                         $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
                             -Reason ('closure-a5-drift:{0}' -f $closureDrift.Count) -Evidence $closureDrift
-                        $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
-                            -Reason ('closure-a5-drift:{0}' -f $closureDrift.Count) -Evidence $closureDrift
                         # 只落事实：降级是否落账 + 漂移计数；验收状态由 Write-LaunchVerdict 读回账本后渲染。
                         Write-LaunchTrace 'STEP' ("[S5] A5 跨组漂移 {0} 项 ⇒ acceptance 降级写入={1}（只降不升）" -f $closureDrift.Count, $downgraded)
                         $script:LaunchVerdict.closure.drift = $closureDrift.Count

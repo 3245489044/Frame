@@ -74,6 +74,55 @@ public sealed class GatherPointCatalog
             : null;
 
     /// <summary>
+    /// 按视图键反查归属点（**装配映射单源 = 本目录**）：调用点只给视图键，不再写死 PointId。
+    /// <para>
+    /// 判据：视图恰被一个聚拢点声明。0 ⇒ GP2（未归属）；&gt;1 ⇒ GP6（装配歧义）。两者均 fail-closed。
+    /// </para>
+    /// </summary>
+    /// <param name="viewId">视图键（声明面 key）。</param>
+    public GatherPointRegistration ResolveByView(string viewId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(viewId);
+
+        GatherPointRegistration? found = null;
+        foreach (var point in _points)
+        {
+            if (point.Views is null)
+            {
+                continue;
+            }
+
+            var claimed = false;
+            foreach (var candidate in point.Views)
+            {
+                if (string.Equals(candidate, viewId, StringComparison.Ordinal))
+                {
+                    claimed = true;
+                    break;
+                }
+            }
+
+            if (!claimed)
+            {
+                continue;
+            }
+
+            if (found is not null
+                && !string.Equals(found.PointId, point.PointId, StringComparison.Ordinal))
+            {
+                throw new GatherClosureViolationException(
+                    $"[GP6] 视图 '{viewId}' 被多个聚拢点声明（'{found.PointId}' / '{point.PointId}'）：装配存在歧义");
+            }
+
+            found = point;
+        }
+
+        return found
+               ?? throw new GatherClosureViolationException(
+                   $"[GP2] 视图 '{viewId}' 未归属任何聚拢点（先登记宿主点表再打开会话）");
+    }
+
+    /// <summary>
     /// 目录合格性（装配期判据；空 = 闭合）。
     /// <para>
     /// GP1 身份（命名/唯一）/ GP2 视图（非空/唯一/已声明）/ GP3 归属 /

@@ -4,6 +4,7 @@
 .DESCRIPTION
     基于 git grep 的多仓检索入口：
     - 默认字面量匹配（-Literal），避免 .\/ 被当正则
+    - -Regex 走 ERE（-E）：交替式 A|B 生效；BRE 语义不再静默吞掉 |
     - 支持多 pattern（OR）、多 pathspec、多仓库
     - 分仓分组输出，尾部汇总
     - 无命中时返回空（-FailOnEmpty 时退出码 1）
@@ -46,7 +47,7 @@ foreach ($r in $Repo) {
 
     $hits = @(Find-GitMatch -RepoRoot $repoPath -Pattern $Pattern -PathSpec $PathSpec `
                             -List:$List -Untracked:$Untracked -IgnoreCase `
-                            -FixedStrings:$Literal)
+                            -FixedStrings:$Literal -ExtendedRegex:(-not $Literal))
 
     Write-Section "$r（$(@($hits).Count) 命中）"
 

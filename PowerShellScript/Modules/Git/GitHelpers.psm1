@@ -111,7 +111,8 @@ function Find-GitMatch {
         [switch]$Untracked,
         [switch]$IgnoreCase,
         [int]$MaxCount = 0,
-        [switch]$FixedStrings
+        [switch]$FixedStrings,
+        [switch]$ExtendedRegex
     )
 
     $args = @('-C', $RepoRoot, '--no-pager', 'grep', '-n')
@@ -119,6 +120,7 @@ function Find-GitMatch {
     if ($IgnoreCase)   { $args += '-i' }
     if ($Untracked)    { $args += '--untracked' }
     if ($FixedStrings) { $args += '-F' }
+    elseif ($ExtendedRegex) { $args += '-E' }
     if ($MaxCount -gt 0) { $args += @('-m', $MaxCount) }
     foreach ($p in $Pattern) { $args += @('-e', $p) }
     if ($PathSpec.Count -gt 0) { $args += @('--') + $PathSpec }

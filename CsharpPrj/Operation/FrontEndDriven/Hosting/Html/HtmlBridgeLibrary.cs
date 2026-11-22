@@ -240,6 +240,13 @@ public sealed class HtmlBridgeLibrary
     public Task<string> EnsureHtmlUiAttachedAsync() => _attach.EnsureAttachedAsync();
 
     /// <summary>
+    /// 自愈装配的**可判别结果**（结构化公开面）：调用方按 <see cref="HtmlAttachReport.IsFailure"/> 判失败，
+    /// 不再依赖结论文本前缀（文本只是日志文案，改文案即失效 → ERR-07）。
+    /// </summary>
+    public Task<HtmlAttachReport> EnsureHtmlUiAttachedReportAsync(CancellationToken ct = default)
+        => _attach.EnsureAttachedReportAsync(ct);
+
+    /// <summary>
     /// **附加宿主控件接线**（数据库页 R2）：把额外 htmlviewer 控件登记到**同一** runtime 的消息桥
     /// （hostWriter + <c>events.message</c> 订阅），**不重建 runtime**。
     /// 返回 <c>null</c>=成功；非空字符串=失败原因（可见化，不抛）。

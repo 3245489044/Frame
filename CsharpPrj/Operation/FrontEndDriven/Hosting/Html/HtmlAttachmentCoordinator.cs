@@ -111,13 +111,12 @@ public sealed class HtmlAttachmentCoordinator
     /// <see cref="IHtmlBackendAttachment.ConfigPath"/> —— 消除「完整装配生产无调用点」缺口。
     /// </summary>
     public async Task<string> AttachAsync() => (await AttachReportAsync().ConfigureAwait(false)).Text;
-
     /// <summary>
     /// 装配的**可判别结果**：失败不再是「一段可以随手丢弃的字符串」——调用方拿到的是
     /// <see cref="HtmlAttachReport"/>，必须显式判断 <see cref="HtmlAttachReport.IsFailure"/>
     /// 才能继续在 runtime 上分发（失败态同时写入 <see cref="LastAttachFailure"/> 与 DiagnosticsSink）。
     /// </summary>
-    public async Task<HtmlAttachReport> AttachReportAsync()
+    public async Task<HtmlAttachReport> AttachReportAsync(CancellationToken ct = default)
     {
         // B1 幂等装配（**身份化**）：仅当「已装配 ∧ 运行时绑定的通道仍是当前解析到的控件实例」才跳过重复装配。
         // 只看 HasHtmlUi 会把「控件已被配置重载/作用域重建换掉」误判为「已装配」——旧运行时把
@@ -171,9 +170,9 @@ public sealed class HtmlAttachmentCoordinator
                 report.TransportLoopbackOk = false;
                 for (var attempt = 1; attempt <= ProbeAttempts && !report.TransportLoopbackOk; attempt++)
                 {
-                    report.TransportLoopbackOk = await runtime.Channel.LoopbackProbeAsync(CancellationToken.None).ConfigureAwait(false);
+                    report.TransportLoopbackOk = await runtime.Channel.LoopbackProbeAsync(ct).ConfigureAwait(false);
                     if (!report.TransportLoopbackOk && attempt < ProbeAttempts)
-                        await Task.Delay(200).ConfigureAwait(false);
+                        await Task.Delay(200, ct).ConfigureAwait(false);
                 }
                 _backend.DiagnosticsSink?.Invoke("HtmlChannel_loopback",
                     report.TransportLoopbackOk
@@ -215,10 +214,12 @@ public sealed class HtmlAttachmentCoordinator
     /// <para>返回装配结论文本（成功摘要或失败原因）：失败不得静默——否则「宿主控件名写错」会表现为
     /// 点击无效/整页重建而无任何日志证据（NoSilentOutlet）。</para>
     /// </summary>
-    public async Task<string> EnsureAttachedAsync() => (await EnsureAttachedReportAsync().ConfigureAwait(false)).Text;
+    public async Task<string> EnsureAttachedAsync(CancellationToken ct = default)
+        => (await EnsureAttachedReportAsync(ct).ConfigureAwait(false)).Text;
 
-    /// <summary>自愈装配的可判别结果（同 <see cref="AttachReportAsync"/>：失败必须被调用方显式处理）。</summary>
-    public async Task<HtmlAttachReport> EnsureAttachedReportAsync()
+    /// <summary>自愈装配的可判别结果（同 <see cref="AttachReportAsync"/>：失败必须被调用方显式处理）。
+    /// <paramref name="ct"/> 为**有界/可取消**入口：取消即中止回流探针与重试等待，返回失败结论（不无限挂起）。</summary>
+    public async Task<HtmlAttachReport> EnsureAttachedReportAsync(CancellationToken ct = default)
     {
         // 身份化判据（A）：控件实例被配置重载/作用域重建换掉后，旧运行时的执行器留在旧实例 ⇒ 必须重挂。
         if (IsAttachedToCurrentViewer())
@@ -228,7 +229,7 @@ public sealed class HtmlAttachmentCoordinator
                 $"（HTML 后端已装配且绑定当前控件，hostControl={_hostControl}）");
         }
 
-        return await AttachReportAsync().ConfigureAwait(false);
+        return await AttachReportAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>

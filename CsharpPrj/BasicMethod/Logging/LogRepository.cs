@@ -173,16 +173,18 @@ namespace Common.Diagnostics
             var ambient = LogContext.Current;
             if (ambient is not null)
             {
+                // 字典下标 + ??= 会「先读后写」：键不存在时读即抛 KeyNotFoundException。
+                // 本处曾在 fact 作用域内首条日志（node 写入链）直接失败；TryAdd = 「缺才补」，等价且不抛。
                 if (!string.IsNullOrEmpty(ambient.TraceId))
-                    entry.Extensions["TraceId"] ??= ambient.TraceId;
+                    entry.Extensions.TryAdd("TraceId", ambient.TraceId);
                 if (!string.IsNullOrEmpty(ambient.FactKey))
-                    entry.Extensions["FactKey"] ??= ambient.FactKey;
+                    entry.Extensions.TryAdd("FactKey", ambient.FactKey);
                 if (!string.IsNullOrEmpty(ambient.Phase))
-                    entry.Extensions["Phase"] ??= ambient.Phase;
+                    entry.Extensions.TryAdd("Phase", ambient.Phase);
                 if (!string.IsNullOrEmpty(ambient.Subject))
-                    entry.Extensions["Subject"] ??= ambient.Subject;
+                    entry.Extensions.TryAdd("Subject", ambient.Subject);
                 if (ambient.CommandIndex is { } commandIndex)
-                    entry.Extensions["CommandIndex"] ??= commandIndex;
+                    entry.Extensions.TryAdd("CommandIndex", commandIndex);
             }
 
             // 先过滤、后格式化：关闭级别（如 minimum=Info 时的 Debug）在发射点就省掉拼接与字符串副本。

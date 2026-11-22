@@ -34,6 +34,63 @@ public static class HtmlAttachContract
     }
 
     /// <summary>填充就绪报告静态可判定项：绑定函数是否在注册库、output 写回目标是否唯一命中索引；缺失记入 Problems。</summary>
+    /// <summary>
+    /// 填充就绪报告静态可判定项（INV-1/3 单源）：绑定可解析性一律经 <see cref="IBindingResolver"/>
+    /// ——可解析集 = 注册库 ∪ **该目标自身** workflows ∪ 显式 shared 区；跨目标借贷不参与。
+    /// 错误文本以 <c>owner</c> 定位（禁把全局缺口说成「该控件缺声明」）。
+    /// </summary>
+    public static void PopulateStaticReadiness(
+        HtmlRuntimeReadinessReport report,
+        IReadOnlyDictionary<string, ControlConfig> index,
+        ITrConfigRegistry registry,
+        IBindingResolver resolver)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(resolver);
+
+        var missing = new List<string>();
+        var unresolvedOutputs = new List<string>();
+        foreach (var pair in index)
+        {
+            var ownerKey = pair.Key;
+            var control = pair.Value;
+            if (control.Events?.EventsDictionary is not { Count: > 0 } functions)
+                continue;
+
+            foreach (var fn in functions.Values.SelectMany(f => f))
+            {
+                if (string.IsNullOrWhiteSpace(fn)) continue;
+                var resolution = resolver.Resolve(ownerKey, fn);
+                if (!resolution.Resolved)
+                    missing.Add($"{ownerKey} → {fn}（{resolution.Reason}）");
+            }
+
+            var output = control.Events.Bindings?.Output;
+            // R2：region: 目标由区域声明单独校验（ValidateRegionTargets），不参与控件索引唯一性判定。
+            if (!string.IsNullOrWhiteSpace(output)
+                && !RegionCatalog.IsRegionTarget(output)
+                && !index.ContainsKey(output)
+                && !index.ContainsKey(HtmlDeclarationParser.HostKey(output))
+                && !index.ContainsKey(HtmlDeclarationParser.PageKey(output)))
+            {
+                unresolvedOutputs.Add($"{ownerKey}→{output}");
+            }
+        }
+
+        report.FunctionsInRegistry = missing.Count == 0;
+        report.OutputTargetUnique = unresolvedOutputs.Count == 0;
+        foreach (var m in missing)
+            report.AddProblem($"绑定未解析: {m}");
+        foreach (var o in unresolvedOutputs)
+            report.AddProblem($"output 目标未命中索引: {o}");
+    }
+
+    /// <summary>
+    /// 兼容重载（dep，一版）：按「全局 workflow 名集合」判定 ⇒ 允许跨目标借贷（假绿）。
+    /// 新调用方一律用 <see cref="PopulateStaticReadiness(HtmlRuntimeReadinessReport, IReadOnlyDictionary{string, ControlConfig}, ITrConfigRegistry, IBindingResolver)"/>。
+    /// </summary>
     public static void PopulateStaticReadiness(
         HtmlRuntimeReadinessReport report,
         IReadOnlyDictionary<string, ControlConfig> index,

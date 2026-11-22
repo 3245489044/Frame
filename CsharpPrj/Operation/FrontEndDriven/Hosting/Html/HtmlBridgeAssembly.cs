@@ -78,10 +78,8 @@ public static class HtmlBridgeAssembly
         // R2/R3：页面区域目录与受控态声明（区域目标合法性 + uiState 回投落点）。
         var pageDeclaration = HtmlDeclarationParser.FindPageDeclaration(uiConfig, hostControl, pageName);
         var invoker = TrConfigFunctionInvoker.ToBridgeInvoker(registry);
-        // A1：声明式工作流也是合法绑定目标——就绪检查认「注册函数 ∪ 已声明工作流」，否则 page 绑定会被误判缺失。
-        var workflowNames = new HashSet<string>(
-            InteractionGraphProjector.CollectWorkflows(InteractionGraphProjector.Project(uiConfig), out _).Keys,
-            StringComparer.OrdinalIgnoreCase);
+        // INV-1/3：绑定可解析性单源 = 解析内核（逐目标自证；禁跨目标借贷）。
+        var bindingResolver = BindingResolutionKernel.FromIndex(index, registry);
         // DIP：HtmlBackendRuntime 的写回端口（HtmlWritePump）由连接层 FrontEndDriven.HtmlViewerBridge 提供——
         // ObservedHtmlChannel 把通道包装为 Observe 收敛写（Converged/Degraded），plate 不再感知 Modules.Observe。
         // 注：observed 不在此 dispose——其生命周期须与 HtmlBackendRuntime 一致（写回经 ToWritePump 持续调用；
@@ -109,7 +107,7 @@ public static class HtmlBridgeAssembly
         runtime.InteractionRoute = interactionRoute;
         // F1：消息边界只投递（O(1)），取数/渲染在单 worker 串行；DOM 落地仍经 IHtmlChannel 单点封送。
         runtime.MessageScheduler = new HostMessageCommandScheduler();
-        HtmlAttachContract.PopulateStaticReadiness(runtime.Readiness, index, registry, workflowNames);
+        HtmlAttachContract.PopulateStaticReadiness(runtime.Readiness, index, registry, bindingResolver);
         HtmlAttachContract.ValidateRegionTargets(runtime.Readiness, index, runtime.PageRegions);
         // P3 实例标识：记录装配所绑定通道的实例（渲染/订阅同源断言；多实例错配可据此定位）。
         runtime.Readiness.ChannelInstanceId = (channel as HtmlViewer)?.InstanceId.ToString("N") ?? channel.GetType().Name;

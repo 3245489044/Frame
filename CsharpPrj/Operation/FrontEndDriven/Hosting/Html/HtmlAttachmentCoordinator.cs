@@ -29,6 +29,9 @@ public sealed class HtmlAttachmentCoordinator
     /// <summary>最近一次装配失败签名（同因重复失败不重复发诊断，避免逐轮轮询刷屏）。</summary>
     private string? _lastAttachFailure;
 
+    /// <summary>最近一次装配降级签名（降级不是失败：页面可用、交互缺口；同样去重防刷屏）。</summary>
+    private string? _lastAttachDegraded;
+
     /// <param name="backend">宿主装配态只读端口（实时读取）。</param>
     /// <param name="host">目标宿主槽实例（装配写回点）。</param>
     /// <param name="hostControl">承载页面内部声明的宿主控件名。</param>
@@ -103,6 +106,16 @@ public sealed class HtmlAttachmentCoordinator
         }
 
         return HtmlAttachReport.Failed(message, cause);
+    }
+
+    /// <summary>装配降级统一出口（页面可用但交互缺口）：诊断可见 + 去重，不产生 <see cref="HtmlAttachReport.IsFailure"/>。</summary>
+    private void ReportDegraded(string message, string? cause = null)
+    {
+        if (string.Equals(_lastAttachDegraded, message, StringComparison.Ordinal)) return;
+        _lastAttachDegraded = message;
+        _lastAttachFailure = null;
+        _backend.DiagnosticsSink?.Invoke("HtmlChannel_attach_degraded", message);
+        Diagnostics.FrontEndDrivenLog.Log("HtmlChannel_attach_degraded", new { error = cause ?? message });
     }
 
     /// <summary>
@@ -187,17 +200,28 @@ public sealed class HtmlAttachmentCoordinator
                     report.AddProblem("回流链路自检失败（DOM postMessage 未达 C# 消息桥入口；回流断裂，交互将静默无效）");
             }
 
-            // P1 就绪契约强制：缺任一绑定/问题即返回明确「装配不完整」失败，不再以「已装配」掩盖（消除「桥就绪=True 但消息桥从未生效」）。
-            // 该失败同样必须进入可见化出口（写 _lastAttachFailure + DiagnosticsSink），否则调用方丢弃文本后无任何证据。
+            // INV-4 失败域隔离：传输面不可用 ⇒ 页面整体不可用（Failed）；传输可用但绑定缺口 ⇒ 页面可用但交互降级（Degraded），
+            // 不得把「一处绑定声明缺口」放大成「整个 HTML 运行时装配失败」（原实现 !IsFullyReady 一律 Failed）。
+            if (!report.TransportReady)
+            {
+                var transportProblems = report.Problems.Count > 0
+                    ? string.Join("; ", report.Problems)
+                    : report.Summary();
+                return ReportFailureReport($"HTML 传输面未就绪（页面不可用）: {transportProblems}", report.Summary());
+            }
+
             if (!report.IsFullyReady)
             {
                 var problems = report.Problems.Count > 0
                     ? string.Join("; ", report.Problems)
                     : report.Summary();
-                return ReportFailureReport($"HTML 装配不完整（就绪契约未满足）: {problems}", report.Summary());
+                var text = $"HTML 装配降级（页面可渲染，交互缺口）: {problems}";
+                ReportDegraded(text, report.Summary());
+                return HtmlAttachReport.Degraded(text, problems);
             }
 
             _lastAttachFailure = null;
+            _lastAttachDegraded = null;
             return HtmlAttachReport.Attached(_labels.AttachedSummary(
                 report.Summary(),
                 _backend.Templates is not null,
@@ -269,11 +293,12 @@ public sealed class HtmlAttachmentCoordinator
 
 }
 
-/// <summary>HTML 装配结论的三态（成功 / 幂等跳过 / 失败）。</summary>
+/// <summary>HTML 装配结论的四态（成功 / 幂等跳过 / 降级 / 失败）。</summary>
 public enum HtmlAttachStatus
 {
     Attached,
     AlreadyAttached,
+    Degraded,
     Failed,
 }
 
@@ -301,11 +326,17 @@ public sealed record HtmlAttachReport
 
     public bool IsFailure => Status == HtmlAttachStatus.Failed;
 
+    /// <summary>页面可渲染但交互降级（缺绑定/区域未声明等）：调用方可继续渲染，但必须可见化缺口。</summary>
+    public bool IsDegraded => Status == HtmlAttachStatus.Degraded;
+
     public static HtmlAttachReport Attached(string text) =>
         new(HtmlAttachStatus.Attached, text, null);
 
     public static HtmlAttachReport AlreadyAttached(string text) =>
         new(HtmlAttachStatus.AlreadyAttached, text, null);
+
+    public static HtmlAttachReport Degraded(string text, string? cause = null) =>
+        new(HtmlAttachStatus.Degraded, text, cause);
 
     public static HtmlAttachReport Failed(string text, string? cause = null) =>
         new(HtmlAttachStatus.Failed, text, cause);

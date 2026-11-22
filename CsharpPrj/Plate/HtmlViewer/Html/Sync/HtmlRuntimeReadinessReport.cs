@@ -5,6 +5,17 @@ using System.Collections.Generic;
 namespace UiBackend.Html;
 
 /// <summary>
+/// 页面装配三态（INV-4 失败域隔离）：<see cref="Failed"/> = 传输面不可用（页面整体不可渲染）；
+/// <see cref="Degraded"/> = 传输可用但交互缺口（缺绑定/区域未声明等）；<see cref="Ready"/> = 全绿。
+/// </summary>
+public enum PageAttachmentState
+{
+    Ready = 0,
+    Degraded = 1,
+    Failed = 2,
+}
+
+/// <summary>
 /// HTML 后端就绪报告——装配后返回结构化绑定状态，替代「桥就绪=True」的布尔掩盖。
 /// 各绑定项可逐一断言；缺任一绑定即写入 <see cref="Problems"/> 提供明确错误文本，不再静默。
 /// 由组合根（见 <see cref="HtmlBackendRuntime"/> 的装配入口）初始化静态可判定项（函数在注册表 / output 目标），
@@ -44,11 +55,31 @@ public sealed class HtmlRuntimeReadinessReport
         Problems.Add(problem);
     }
 
-    /// <summary>是否全部必需绑定就绪且无问题（就绪契约强制：任何缺项/问题 → 不视为「已装配」，拒绝掩盖）。</summary>
-    public bool IsFullyReady
-        => Problems.Count == 0
-           && HostWriterRegistered && MessageSubscribed
-           && FunctionsInRegistry && OutputTargetUnique;
+    /// <summary>
+    /// 传输面（页面能不能用）：宿主写回端口 + 消息订阅 + 回流探针三项合取。
+    /// 失败 ⇒ 页面整体不可用（<see cref="PageAttachmentState.Failed"/>），与「声明缺绑定」不同域。
+    /// </summary>
+    public bool TransportReady
+        => HostWriterRegistered && MessageSubscribed && TransportLoopbackOk;
+
+    /// <summary>绑定面（点击/写回能不能落到函数）：函数在注册表 ∧ output 目标唯一命中。</summary>
+    public bool BindingsResolved
+        => FunctionsInRegistry && OutputTargetUnique;
+
+    /// <summary>
+    /// 页面装配三态（唯一裁决）：传输面不可用 ⇒ Failed；传输可用但绑定/区域有问题 ⇒ Degraded；全绿 ⇒ Ready。
+    /// 消费方按此分域处理（页面失败不得改变核心能力状态）。
+    /// </summary>
+    public PageAttachmentState PageAttachment
+        => !TransportReady
+            ? PageAttachmentState.Failed
+            : (Problems.Count == 0 && BindingsResolved ? PageAttachmentState.Ready : PageAttachmentState.Degraded);
+
+    /// <summary>
+    /// 兼容投影（dep，一版）：等价旧「全绿」语义（== <see cref="PageAttachmentState.Ready"/>）。
+    /// 新消费方一律读 <see cref="PageAttachment"/> / <see cref="TransportReady"/>。
+    /// </summary>
+    public bool IsFullyReady => PageAttachment == PageAttachmentState.Ready;
 
     /// <summary>一句话就绪摘要（供宿主日志/返回文本，不再以「桥就绪=True」掩盖缺绑定）。</summary>
     public string Summary()

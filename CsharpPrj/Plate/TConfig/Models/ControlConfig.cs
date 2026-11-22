@@ -160,6 +160,13 @@ public sealed class HtmlPageDeclaration
     public Dictionary<string, ControlConfig>? EventTargets { get; set; }
 
     /// <summary>
+    /// 页面级共享工作流（INV-2/3 显式 shared 区）：键=工作流名，值=定义。
+    /// 解析语义 = 「注册库 ∪ 本目标 workflows ∪ **本区**」——跨目标借贷不成立，共享必须在此显式声明。
+    /// </summary>
+    [JsonPropertyName("sharedWorkflows")]
+    public Dictionary<string, WorkflowDefinitionEntry>? SharedWorkflows { get; set; }
+
+    /// <summary>
     /// 页面组件声明（M2/M6）：键=组件名（如 taskRow/historyRow/viewItem），
     /// 值=模板名 + 派生模型规则（白名单算子，见 <c>UiExpression</c>）。
     /// <para>语义：投影器只产基础行模型；派生字段（active/selected/label/elapsed…）由声明计算，

@@ -7,9 +7,11 @@ using Modules.KeySpace.Diagnostics;
 namespace Modules.KeySpace.Contract;
 
 /// <summary>
-/// 键契约闭合（KCC）：R1–R6 的唯一静态判据实现。
+/// 键契约闭合（KCC）：R1–R6 的唯一判据实现（装配期与门禁期共用同一份集合运算）。
 /// <para>判据载体 = 集合运算（声明 / 实现 / 渲染 / 判据 / 消费），不读执行者叙述。</para>
 /// <para>面或补充证据缺失 ⇒ 该条判据进 Undecidable（⊥），既不算 pass 也不算违规。</para>
+/// <para>边界：PS 门禁 <c>Check-DeclarationClosure.ps1</c> 的 DC1/DC2 与运行期 <c>PortPresenceRule</c>
+/// 仍是各自相位的独立判据（相位不同，不是重复实现）；静态集合运算本类为准。</para>
 /// </summary>
 public static class KeyContractClosure
 {

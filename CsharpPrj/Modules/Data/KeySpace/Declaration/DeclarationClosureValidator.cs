@@ -142,8 +142,13 @@ public static class DeclarationClosureValidator
             null);
     }
 
-    /// <summary>姿态裁决：Report ⇒ 返回清单不抛；Throw ⇒ 有违规即抛（fail-fast）。</summary>
-    public static IReadOnlyList<DeclarationViolation> Enforce(
+    /// <summary>
+    /// 声明绑定姿态裁决（**只看违规**）：Report ⇒ 返回清单不抛；Throw ⇒ 有违规即抛（fail-fast）。
+    /// <para>与 <see cref="KeyContractClosure.Enforce"/> 的失败面不同（后者把 ⊥ 不可判定也算失败）：
+    /// 本方法入参是已裁决的违规清单（不含 ⊥ 通道），故不判不可判定。两者不得同名同义，
+    /// 免得「严/宽」两套口径共用一个名字（同名不同边界 = 判据漂移源）。</para>
+    /// </summary>
+    public static IReadOnlyList<DeclarationViolation> EnforceViolations(
         IReadOnlyList<DeclarationViolation> violations, ClosureStrictness strictness, string scope)
     {
         ArgumentNullException.ThrowIfNull(violations);

@@ -200,4 +200,12 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-ContextPlanBuilderSingle.ps1'
         Layer    = 'gate'
     }
+
+    # 购物车纯框架（S12a）：toggle / 单选 / 上限 / 指纹 实现点唯一（K1 扫描面 + K6 负对照）
+    CartSinglePredicate = @{
+        Declared = ''
+        Carrier  = 'Cart/*.cs 源码静态计数：Toggle 定义=1 / BucketMode.Single 出现=1 / cart-limit-exceeded 字面量=1 / Digest 定义与属性各=1'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Declarations/Check-CartSinglePredicate.ps1'
+        Layer    = 'gate'
+    }
 }

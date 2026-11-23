@@ -200,6 +200,7 @@
     "Share.IdentityFramework": "Share\\Foundations\\IdentityFramework\\IdentityFramework.csproj",
     "Share.JsonPayload": "Share\\Foundations\\JsonPayload\\JsonPayload.csproj",
     "Share.JsonSource": "Share\\Foundations\\JsonSource\\JsonSource.csproj",
+    "Share.Cart": "Share\\Foundations\\Cart\\Share.Cart.csproj",
     "Share.Projection": "Share\\Foundations\\Projection\\Share.Projection.csproj",
     "ScopeFramework": "Share\\Foundations\\ScopeFramework\\ScopeFramework.csproj",
     "StateManagement": "Share\\Foundations\\StateManagement\\StateManagement.csproj",

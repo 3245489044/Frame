@@ -21,6 +21,8 @@
   <ItemGroup>
     <ProjectReference Include="$(Proj_Share_Adapters)" />
     <ProjectReference Include="$(Proj_AssemblyFramework)" />
+    <!-- ★ 通用购物车框架（Share.Cart）：多桶选择集纯运算 + 桶策略 + 指纹 + 持久化端口，零领域依赖 -->
+    <ProjectReference Include="$(Proj_Share_Cart)" />
     <ProjectReference Include="$(Proj_CommandFramework)" />
     <ProjectReference Include="$(Proj_Share_Conversation)" />
     <ProjectReference Include="$(Proj_Share_Projection)" />

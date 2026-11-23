@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-21 02:35:50
+  生成时间: 2026-11-23 23:59:18
 -->
 <Project>
 
@@ -147,6 +147,7 @@
     <Mod_Share_IdentityFramework>$(CsharpPrjDir)Share\Foundations\IdentityFramework\</Mod_Share_IdentityFramework>
     <Mod_Share_JsonPayload>$(CsharpPrjDir)Share\Foundations\JsonPayload\</Mod_Share_JsonPayload>
     <Mod_Share_JsonSource>$(CsharpPrjDir)Share\Foundations\JsonSource\</Mod_Share_JsonSource>
+    <Mod_Share_Cart>$(CsharpPrjDir)Share\Foundations\Cart\</Mod_Share_Cart>
     <Mod_Share_Projection>$(CsharpPrjDir)Share\Foundations\Projection\</Mod_Share_Projection>
     <Mod_ScopeFramework>$(CsharpPrjDir)Share\Foundations\ScopeFramework\</Mod_ScopeFramework>
     <Mod_StateManagement>$(CsharpPrjDir)Share\Foundations\StateManagement\</Mod_StateManagement>
@@ -314,6 +315,7 @@
     <Proj_Share_IdentityFramework>$(CsharpPrjDir)Share\Foundations\IdentityFramework\IdentityFramework.csproj</Proj_Share_IdentityFramework>
     <Proj_Share_JsonPayload>$(CsharpPrjDir)Share\Foundations\JsonPayload\JsonPayload.csproj</Proj_Share_JsonPayload>
     <Proj_Share_JsonSource>$(CsharpPrjDir)Share\Foundations\JsonSource\JsonSource.csproj</Proj_Share_JsonSource>
+    <Proj_Share_Cart>$(CsharpPrjDir)Share\Foundations\Cart\Share.Cart.csproj</Proj_Share_Cart>
     <Proj_Share_Projection>$(CsharpPrjDir)Share\Foundations\Projection\Share.Projection.csproj</Proj_Share_Projection>
     <Proj_ScopeFramework>$(CsharpPrjDir)Share\Foundations\ScopeFramework\ScopeFramework.csproj</Proj_ScopeFramework>
     <Proj_StateManagement>$(CsharpPrjDir)Share\Foundations\StateManagement\StateManagement.csproj</Proj_StateManagement>

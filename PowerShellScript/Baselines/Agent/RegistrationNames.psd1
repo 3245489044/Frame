@@ -8,22 +8,31 @@
 
     # ui.* 外部契约面（声明源 = Config/wiring/ui-all.wiring.json 的 fn: 实现 id）
     UiWiringFile = @{ Value = 'Projects/Plug/Agent/Config/wiring/ui-all.wiring.json'; Origin = 'Derived'; DueWhen = 'ui.* 声明面迁移须同批改基线' }
-    UiMinNames = @{ Value = 17; Origin = 'Derived'; DueWhen = 'ui.* 声明增删须同批登记' }
+    UiMinNames = @{ Value = 22; Origin = 'Derived'; DueWhen = 'ui.* 声明增删须同批登记' }
     UiFunctions = @{
         Value = @(
         'ui.ctx.clear'
         'ui.ctx.createNode'
         'ui.ctx.createTask'
         'ui.ctx.delete'
+        'ui.ctx.editCancel'
+        'ui.ctx.editSave'
+        'ui.ctx.editStart'
+        'ui.ctx.face'
         'ui.ctx.filter'
         'ui.ctx.focus'
+        'ui.ctx.inlineEdit.cancel'
+        'ui.ctx.inlineEdit.commit'
+        'ui.ctx.inlineEdit.start'
         'ui.ctx.setActive'
         'ui.ctx.toggle'
         'ui.ctx.toggleAll'
         'ui.ctx.update'
+        'ui.db.store'
         'ui.history.select'
         'ui.operation.cancel'
         'ui.operation.execute'
+        'ui.page.move'
         'ui.runtime.select'
         'ui.task.messages.page'
         'ui.task.open'

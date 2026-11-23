@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-23T06:58:43.6046836Z",
+  "builtAt": "2026-11-23T15:51:24.6823168Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -4966,7 +4966,14 @@
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/HierarchyMethod/History/Commands/ContainerCommandService.cs",
-          "line": 204,
+          "line": 207,
+          "role": "Code",
+          "text": "await _relations.CreateAsync(key.Value, renamed.Name, ct).ConfigureAwait(false);"
+        },
+        {
+          "repo": "Frame",
+          "file": "CsharpPrj/Operation/HierarchyMethod/History/Commands/ContainerCommandService.cs",
+          "line": 227,
           "role": "Code",
           "text": "await _relations.DeleteAsync(key.Value, ct).ConfigureAwait(false);"
         },
@@ -5784,6 +5791,20 @@
         },
         {
           "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/Composition/Hosts/History/HistoryService.cs",
+          "line": 331,
+          "role": "Code",
+          "text": "var taskKeys = await relations.GetTaskKeysAsync(hid, CancellationToken.None).ConfigureAwait(false);"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/Composition/Hosts/History/HistoryService.cs",
+          "line": 442,
+          "role": "Code",
+          "text": ": await relations.GetTaskKeysAsync(hid, CancellationToken.None).ConfigureAwait(false);"
+        },
+        {
+          "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Modules/Framework/History/TaskHistoryCommandPort.cs",
           "line": 89,
           "role": "Code",
@@ -5834,98 +5855,77 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Batch/AgentUiLibraryCleanup.cs",
-          "line": 277,
+          "line": 278,
           "role": "Code",
           "text": "return await relations.GetTaskKeysAsync(key, ct).ConfigureAwait(false);"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Batch/AgentWriteSources.cs",
-          "line": 214,
-          "role": "Code",
-          "text": "await relations.DeleteAsync(historyId, ct).ConfigureAwait(false);"
-        },
-        {
-          "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Conversation/AgentUiLibraryConversation.cs",
-          "line": 380,
+          "line": 381,
           "role": "Code",
           "text": "foreach (var member in await relations.GetTaskKeysAsync(historyId, CancellationToken.None).ConfigureAwait(false))"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/History/AgentUiLibraryHistory.cs",
-          "line": 427,
-          "role": "Code",
-          "text": ": await relations.GetTaskKeysAsync(hid, CancellationToken.None).ConfigureAwait(false);"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/History/AgentUiLibraryHistory.cs",
-          "line": 477,
-          "role": "Code",
-          "text": "var taskKeys = await relations.GetTaskKeysAsync(hid, CancellationToken.None).ConfigureAwait(false);"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 362,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 105,
           "role": "Code",
           "text": "// ---- 声明式构建 + 图维护（relations.* / graph.*）----"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 366,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 109,
           "role": "Code",
           "text": "/// <summary>主动声明关系（relations.declare）：经守卫写 ur_nodes + 推导边。未装配守卫返回诊断。</summary>"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 371,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 114,
           "role": "Code",
           "text": "return \"（未装配引用守卫）relations.declare 不可用：请经完整框架路径装配引用层。\";"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 373,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 116,
           "role": "Code",
           "text": "return \"（缺少声明）relations.declare 需提供 declarations[]（relationId + from/to/refType）。\";"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 378,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 121,
           "role": "Code",
           "text": "/// <summary>撤销声明（relations.undeclare）：物理删除声明 + 派生边 + 墓碑（重启/装配/重建均不恢复）。</summary>"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 383,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 126,
           "role": "Code",
           "text": "return \"（未装配引用守卫）relations.undeclare 不可用。\";"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 385,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 128,
           "role": "Code",
           "text": "return \"（缺少 relationIds）relations.undeclare 需提供 relationIds[]。\";"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 390,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 133,
           "role": "Code",
           "text": "/// <summary>列出声明（relations.list）为文本。</summary>"
         },
         {
           "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 394,
+          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 137,
           "role": "Code",
           "text": "return \"（未装配引用守卫）relations.list 不可用。\";"
         },
@@ -6874,14 +6874,14 @@
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/HierarchyMethod/History/Commands/ContainerCommandService.cs",
-          "line": 213,
+          "line": 236,
           "role": "Code",
           "text": "await _transcripts.DeleteAsync(session.Key, ct).ConfigureAwait(false);"
         },
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/HierarchyMethod/History/Commands/ContainerCommandService.cs",
-          "line": 214,
+          "line": 237,
           "role": "Code",
           "text": "await _sessions.DeleteAsync(session.Key, ct).ConfigureAwait(false);"
         },
@@ -11595,6 +11595,20 @@
         },
         {
           "repo": "Projects",
+          "file": "Plug/Agent/Config/generated/logical-refs.generated.json",
+          "line": 322,
+          "role": "Declaration",
+          "text": "\"slug\": \"tool-call\","
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/Config/generated/logical-refs.generated.json",
+          "line": 324,
+          "role": "Declaration",
+          "text": "\"rel\": \"skills/internal/tool-call/SKILL.md\","
+        },
+        {
+          "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/agent/agent.keyspace.ushar",
           "line": 107,
           "role": "Declaration",
@@ -11634,20 +11648,6 @@
           "line": 35,
           "role": "Declaration",
           "text": "[Ref] DefaultToolSubAgent: HistoryDispatchPolicy:default_tool_sub_agent | edge=defaults | src=default_tool_sub_agent | tgt=tool-call | intent=consume"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/model/orchestration/collaboration.ushar",
-          "line": 24,
-          "role": "Declaration",
-          "text": "Route.tool-call = tools_on"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/nodes/frame-kinds.json",
-          "line": 198,
-          "role": "Declaration",
-          "text": "\"presentation\": \"tool-call\","
         }
       ]
     },
@@ -11992,14 +11992,14 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 526,
+          "line": 544,
           "role": "Code",
           "text": "[\"Loc\"] = [\"agent_round\"],"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 527,
+          "line": 545,
           "role": "Code",
           "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"raw_node\", \"resource_node\", \"round_node\", \"segment_cont"
         }
@@ -12330,7 +12330,7 @@
     "repoLines": [
       {
         "repo": "Frame",
-        "lines": 485
+        "lines": 486
       },
       {
         "repo": "Projects",

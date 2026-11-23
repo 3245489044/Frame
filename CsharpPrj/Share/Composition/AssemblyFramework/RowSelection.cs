@@ -8,6 +8,12 @@ namespace Share.Composition.AssemblyFramework
     /// 行选择集纯运算（无槽、无 DOM、无 IO）——「行身份编码 + 翻转/全选/反选/规范化/等值」的通用件，
     /// 供任意表格/列表页的勾选语义复用（便于单测锁定翻转/全选/反选/空集拒绝语义）。
     /// <para>通用件：零领域类型；行身份 = <c>domain␟key</c>（域 = 行来源域，同键跨域可辨），分隔符为 U+001F。</para>
+    /// <remarks>
+    /// 正交边界（SINGLE-1 判定 = 正交，禁与本类合并或互相替代）：本类作用于 <see cref="ISet{T}"/> 的
+    /// **行条目身份**（DB 页/批量确认），无桶策略；购物车语义（单选桶 / 上限 / 不可变状态）在
+    /// <c>Share.Cart.CartOps</c>，输入域不同且可独立演进；节点选择身份用 <c>domain:value</c>
+    /// （<c>NodeKey.ToString</c>），不经过本类。
+    /// </remarks>
     /// </summary>
     public static class RowSelection
     {

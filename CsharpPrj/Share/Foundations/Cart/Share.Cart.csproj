@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>购物车框架</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>通用多桶选择集（购物车）纯框架：桶策略（单选/多选 + 上限）、条目键归一与别名、状态归一与内容指纹、纯函数运算（toggle / replace / select-all / invert / remove-range / clear）与持久化端口（ICartStore）。零领域类型、仅 BCL；上层（工作台选择集 / 批量工具栏 / 已选区）只做投影与持久化适配，禁在业务侧另写 toggle / digest。</ModuleRule_Description>
+    <ModuleRule_Keywords>购物车;选择集;多桶;单选;上限;指纹;归一;批量;纯函数</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Share.Cart</RootNamespace>
+    <AssemblyName>Share.Cart</AssemblyName>
+    <Description>通用购物车框架 —— 桶策略 / 键归一 / 指纹 / 纯运算 / 持久化端口（零领域依赖）</Description>
+  </PropertyGroup>
+
+</Project>

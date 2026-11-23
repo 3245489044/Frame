@@ -8,7 +8,8 @@
       · -OutDir <dir>                      ：三份 JSON + declared-manifest.json.gz 写入该目录（重生成提交产物用）。
       · -OutFile <file> -Kind <k>          ：只导出指定一份 JSON（供 Check-GeneratedArtifactsDrift 复算比对）。
     Kind：manifest（declared-manifest.json）/ roundspec（round-spec.generated.json）/ schema（reference-schema.generated.json）/
-          keyspace / commands / ui（ui-declaration.generated.json，专用闭包）/ compute（compute.manifest.json，[Compute] 闭包）。
+          keyspace / commands / ui（ui-declaration.generated.json，专用闭包）/ compute（compute.manifest.json，[Compute] 闭包）/
+          refs（logical-refs.generated.json，引用快照；转 Generate-ReferenceSnapshot.ps1 采集）。
 
 .PARAMETER ConfigRoot
     声明配置根（含 nodes / workflows 子目录；仓库相对或绝对）。
@@ -30,7 +31,7 @@ param(
     [Parameter(Mandatory = $true)][string]$ConfigRoot,
     [string]$OutDir = '',
     [string]$OutFile = '',
-    [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute', 'types')][string]$Kind = 'manifest'
+    [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute', 'types', 'refs')][string]$Kind = 'manifest'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +58,14 @@ $fileName = switch ($Kind) {
     'ui'        { 'ui-declaration.generated.json' }
     'compute'   { 'compute.manifest.json' }
     'types'     { 'agent-types.generated.json' }
+    'refs'      { 'logical-refs.generated.json' }
+}
+
+# 引用快照走专用采集器（声明面 body= → 身份/位置/摘要；判据内核在 C#，本件只采集）。
+if ($OutFile -and $Kind -eq 'refs') {
+    $refsOut = if ([System.IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $root $OutFile }
+    & (Join-Path $PSScriptRoot 'Generate-ReferenceSnapshot.ps1') -ConfigRoot $configAbs -OutFile $refsOut
+    exit $LASTEXITCODE
 }
 
 # UI 声明走专用闭包（只产 ui-declaration；不并入主 bundle）。

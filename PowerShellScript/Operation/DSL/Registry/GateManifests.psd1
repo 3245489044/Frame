@@ -3379,6 +3379,16 @@
         Note   = '声明面布局守卫 D1–D7：role/dirs 存在 / bundle 角色已声明 / 磁盘 .ushar 全覆盖 / role-basename 逻辑名唯一 / 命名策略（model·prompt·policy·toolface=role-basename，agents=full-path）/ JSON ⇔ BuildDefault 三方等价 / 正负对照'
     }
 
+    LogicalRefDrift = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '引用对账守卫 RD1–RD5（快照 ⇄ 物理清单 ⇄ 身份合法性）：档位 shadow/enforce 由 Baselines\Agent\LogicalRefDrift.psd1 声明；码表单源 = ReconcileDriven\Semantics\reference_drift_codes.json；正对照扫描面 ≥ 基线；-SelfTest 五类合成样本必红'
+    }
+
     ConfigPaths = @{
         Domain = 'Meta'
         Args   = @{ Check = $true }

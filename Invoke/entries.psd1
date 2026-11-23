@@ -80,6 +80,14 @@
             Target = '..\PowerShellScript\Operation\DSL\Tooling\Invoke-GateCheck.ps1'
         }
 
+        # ---------- 引用对账（scan 只读 / apply 受控写 / manual 人工项）----------
+        # 参数契约：目标脚本 -ConfigRoot 由本入口的 -Config 重命名提供；-DataRefMode/-AutoRegister/-Manual/-DryRun/-ShowDetail 同名直传。
+        'invoke-dataref' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Share\DataRef\Invoke-DataRef.ps1'
+            Renames = @{ Config = 'ConfigRoot' }
+        }
+
         # ---------- KeySpace 组合动作（P4：只编排，不复制判据） ----------
         # keyspace-check：一次调用覆盖 KeySpace 域全部门禁；-Json/-EmitActual 时直接聚合 actual 表。
         'keyspace-check' = @{

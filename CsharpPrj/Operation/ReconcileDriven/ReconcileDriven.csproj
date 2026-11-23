@@ -44,6 +44,8 @@
   <ItemGroup>
     <!-- 对账语义契约实例（应用侧资源，不属于内核；加载器 ObservabilitySemanticsJson.Load） -->
     <EmbeddedResource Include="Semantics\reconcile_semantics.json" />
+    <!-- 引用对账判据码表（码清单源；C# ReferenceDriftCodes 与 PS Check-LogicalRefDrift 共读） -->
+    <EmbeddedResource Include="Semantics\reference_drift_codes.json" LogicalName="Operation.ReconcileDriven.Reference.reference_drift_codes.json" />
   </ItemGroup>
 
 </Project>

@@ -262,6 +262,19 @@
             Origin             = 'Derived'
             DueWhen            = ''
         }
+        @{
+            # 引用快照（身份/期望位置/内容摘要）：手改即失守（D2）；重跑采集器必须逐字等价（D3）。
+            Name               = 'LogicalRefs'
+            Artifact           = 'Projects\Plug\Agent\Config\generated\logical-refs.generated.json'
+            Generator          = 'Frame\PowerShellScript\Share\Usharp\Generate-DeclaredBundle.ps1'
+            GeneratorArgs      = @{ ConfigRoot = 'Projects\Plug\Agent\Config'; OutFile = '{TEMP}'; Kind = 'refs' }
+            Kind               = 'Json'
+            IgnoreJsonFields   = @()
+            SentinelPattern    = 'logical-refs-v1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Usharp\Generate-DeclaredBundle.ps1 -ConfigRoot Projects\Plug\Agent\Config -OutFile Projects\Plug\Agent\Config\generated\logical-refs.generated.json -Kind refs'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
 
     )
 }

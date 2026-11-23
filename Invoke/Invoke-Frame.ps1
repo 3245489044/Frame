@@ -41,7 +41,8 @@ param(
         'invoke-specgen', 'get-spec-chain', 'new-spec-chain', 'use-spec-chain', 'set-spec-chain',
         'remove-spec-chain', 'new-specchains', 'foreach-speccase', 'test-specrefs', 'get-specgenerated',
         'read-agentdb', 'watch-observe', 'state-root-audit', 'task-consistency-audit',
-        'graph-doctor', 'graph-archive-legacy', 'graph-key-normalize', 'graph-rebuild', 'edge-stamp-repair'
+        'graph-doctor', 'graph-archive-legacy', 'graph-key-normalize', 'graph-rebuild', 'edge-stamp-repair',
+        'invoke-dataref'
     )]
     [string]$Action,
 
@@ -116,6 +117,13 @@ param(
     [string]$Pricing = '',
     [ValidateSet('dev', 'locked', 'enforce', 'manual', 'off')]
     [string]$Mode = 'dev',
+    # 引用对账模式（invoke-dataref 专用；与共享 -Mode 分账，避免放宽其他动作的 arg-contract）。
+    [ValidateSet('scan', 'apply', 'manual')]
+    [string]$DataRefMode = 'scan',
+    # C3 追加登记开关（仅 invoke-dataref -DataRefMode apply 消费）。
+    [switch]$AutoRegister,
+    # 删除项逐条人工确认（仅 invoke-dataref apply 消费；CI 禁用）。
+    [switch]$Manual,
     [string[]]$Path = @(),
     [string]$Filter = '*.json',
     [string]$Exclude = '',

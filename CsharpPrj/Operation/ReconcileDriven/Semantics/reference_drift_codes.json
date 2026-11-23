@@ -1,0 +1,54 @@
+{
+  "schema": "reference-drift-codes-v1",
+  "description": "引用对账判据码表（单一真源；C# ReferenceDriftCodes 与 PS Check-LogicalRefDrift 共读本文件）。code/名/默认档/自动档只写一处。",
+  "codes": [
+    {
+      "code": "RD1",
+      "name": "Dangling",
+      "change": "RemovedOrRenamed",
+      "red": true,
+      "auto": false,
+      "redKinds": [],
+      "description": "身份在声明/快照中有、物理清单中无（悬空）"
+    },
+    {
+      "code": "RD2",
+      "name": "Undeclared",
+      "change": "NewlyDeclared",
+      "red": true,
+      "auto": true,
+      "requiresFlag": "AutoRegister",
+      "redKinds": [],
+      "description": "物理清单有、身份集合中无（未登记；仅追加登记，不覆盖既有）"
+    },
+    {
+      "code": "RD3",
+      "name": "ContentDrift",
+      "change": "ContentChanged",
+      "red": false,
+      "auto": true,
+      "redKinds": [
+        "skill-body"
+      ],
+      "description": "身份可解析 ∧ 记录摘要 ≠ 实测摘要（按载体语义稳定性分档：契约文本判红，代码文件仅报告）"
+    },
+    {
+      "code": "RD4",
+      "name": "IllegalIdentity",
+      "change": "RemovedOrRenamed",
+      "red": true,
+      "auto": false,
+      "redKinds": [],
+      "description": "kind/slug 含 '/' '\\' ':' '..' 或盘符（身份被位置污染）"
+    },
+    {
+      "code": "RD5",
+      "name": "Ambiguous",
+      "change": "Ambiguous",
+      "red": true,
+      "auto": false,
+      "redKinds": [],
+      "description": "同一 kind:slug 在物理清单中命中 > 1（无法判定哪条是原本那条）"
+    }
+  ]
+}

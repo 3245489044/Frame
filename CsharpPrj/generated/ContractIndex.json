@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-21T05:28:03.5410278Z",
+  "builtAt": "2026-11-23T06:58:43.6046836Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -285,14 +285,14 @@
       "kind": "KeyFamily",
       "pattern": "#R",
       "note": "事实 id 前缀",
-      "total": 183,
+      "total": 186,
       "truncated": false,
       "byRole": {
         "Gate": 8,
         "Test": 47,
         "Declaration": 1,
         "Code": 38,
-        "Doc": 79,
+        "Doc": 82,
         "Other": 10
       },
       "hits": [
@@ -722,6 +722,27 @@
           "line": 295,
           "role": "Doc",
           "text": "| H2 | 颜色字面量（`#RRGGBB(AA)?`、`Color.FromArgb(`）不在 Card 与适配器决策层 | 正则 + 白名单（平台默认色） | 决策层命中即红 |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 66,
+          "role": "Doc",
+          "text": "| 轮事实日志 | `Data/Agent/session-facts/{session}/{session}#R{round}.jsonl` | 一轮一文件、逐事件多行 | `Frame/CsharpPrj/Share/Frameworks/Conversation/Facts/Stores/JsonlSessionFactStore.cs:14-17` |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 165,
+          "role": "Doc",
+          "text": "rawRef = \"session-facts/s1/s1#R3.jsonl\""
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 530,
+          "role": "Doc",
+          "text": "rawRef = \"session-facts/s1/s1#R1.jsonl\""
         },
         {
           "repo": "Main",
@@ -1879,10 +1900,10 @@
       "truncated": true,
       "byRole": {
         "Gate": 1,
-        "Test": 20,
+        "Test": 14,
         "Declaration": 1,
         "Code": 18,
-        "Doc": 278,
+        "Doc": 284,
         "Other": 82
       },
       "hits": [
@@ -3918,6 +3939,48 @@
         },
         {
           "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-类型化数据程序-07-剩余实施步骤.md",
+          "line": 132,
+          "role": "Doc",
+          "text": "| **C1** | 登记 `task_prompt_assemble`（fn）+ `round_turn`（proc）；calcId 索引接入 | `calcId` 定义点=1；args/returns/pure/effects/budget 齐备；`proc.effects ⊇ 被调片段并集` |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-类型化数据程序-10-剩余未做事项与施工顺序.md",
+          "line": 123,
+          "role": "Doc",
+          "text": "| R-03-3 | **C1** 程序登记 | `task_prompt_assemble`（`fn`）+ `round_turn`（`proc`）+ `calcId` 索引 | `calcId` 定义点 = 1；args/returns/pure/effects/budget 齐备；`proc.effects ⊇` 被调片段并集 |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-后续施工步骤.md",
+          "line": 58,
+          "role": "Doc",
+          "text": "| N1-3 ProcessKeys 前缀 | `UnifiedIdentityKey` 误转发 `PositionKey`（带 `proc.` 前缀），与自身注释/`IdentityKey` 语义相反 | 改为 `KeyGrammar(\"proc.identity\", MultiRowIdentityTemplate)` 求值（无前缀，模板单源） | `Builders_*` / `Unifie"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-后续施工步骤.md",
+          "line": 104,
+          "role": "Doc",
+          "text": "| `proc.{container}` | `CommitRunDomainsAsync` 路径（**待验证**：编辑期首步 `search-repo CommitRunDomainsAsync` 取 `文件:行`） | 同上 |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 63,
+          "role": "Doc",
+          "text": "| 过程流 | `proc.{container}` | 一任务一行，多帧 | `Projects/Plug/Agent/Config/nodes/task/process.ushar:10` |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 300,
+          "role": "Doc",
+          "text": "| 统计 SQL | `ur_nodes.Doc` 可解析 `[Record]` 数 / 解析失败数 / `payload` 为字符串标量的行数；`smsg.*` / `proc.*` / `obs.*` / `arch.*` / `session.*` 行数 |"
+        },
+        {
+          "repo": "Main",
           "file": "Docs/analysis/2026/11/11.3/2026-11-03-节点任务历史关系-工作流化与数据流化-通用框架重构设计与施工单.md",
           "line": 243,
           "role": "Doc",
@@ -4643,48 +4706,6 @@
           "line": 182,
           "role": "Test",
           "text": "const string declared = \"proc.{container}.r{round}.{kind}.{ordinal}\";"
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Parsing.Keys.Tests/Parity/KeyGrammarParityTests.cs",
-          "line": 185,
-          "role": "Test",
-          "text": "\"proc.{container}.r{round:number}.{kind:id}.{ordinal:digits}\","
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Parsing.Keys.Tests/Parity/KeyGrammarParityTests.cs",
-          "line": 186,
-          "role": "Test",
-          "text": "familyPrefix: \"proc.\","
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Parsing.Keys.Tests/Parity/KeyGrammarParityTests.cs",
-          "line": 193,
-          "role": "Test",
-          "text": "Assert.AreEqual(\"proc.task1.r2.tool-call.17\", expected);"
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Frame/Usharp/src/Usharp.Emit.Tests/Fixtures/baselines/process.json",
-          "line": 12,
-          "role": "Test",
-          "text": "\"key\": \"proc.{container}\","
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.ClineUsage.Tests/ClineClientIntegrationTests.cs",
-          "line": 99,
-          "role": "Test",
-          "text": "return proc is not null && proc.HasExited && proc.ExitCode == 0;"
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Core.Tests/ObservabilityMessageMergeTests.cs",
-          "line": 90,
-          "role": "Test",
-          "text": "AnchorKey.Node(\"proc.task.r1.stage.1\"), MessageOrigin.LlmHistory, FeedTarget.History, \"h\"),"
         }
       ]
     },
@@ -4693,14 +4714,14 @@
       "kind": "KeyFamily",
       "pattern": "relations.",
       "note": "关系键族前缀",
-      "total": 180,
+      "total": 184,
       "truncated": false,
       "byRole": {
         "Gate": 9,
         "Test": 5,
-        "Declaration": 9,
+        "Declaration": 11,
         "Code": 89,
-        "Doc": 67,
+        "Doc": 69,
         "Other": 1
       },
       "hits": [
@@ -4826,28 +4847,28 @@
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/DataStoreDriven/Domains/Hierarchy/ContainerReferenceGrounding.cs",
-          "line": 71,
+          "line": 72,
           "role": "Code",
           "text": "if (!_relations.UsesGather)"
         },
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/DataStoreDriven/Domains/Hierarchy/ContainerReferenceGrounding.cs",
-          "line": 76,
+          "line": 77,
           "role": "Code",
           "text": "var result = await _relations.AttachTaskAsync(historyId, taskKey, ct).ConfigureAwait(false);"
         },
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/DataStoreDriven/Domains/Hierarchy/ContainerReferenceGrounding.cs",
-          "line": 83,
+          "line": 84,
           "role": "Code",
           "text": "var result = await _relations.DetachTaskAsync(historyId, taskKey, ct).ConfigureAwait(false);"
         },
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/DataStoreDriven/Domains/Hierarchy/ContainerReferenceGrounding.cs",
-          "line": 92,
+          "line": 93,
           "role": "Code",
           "text": "var result = await _relations.DeriveHistoryTasksAsync(historyId, ct).ConfigureAwait(false);"
         },
@@ -5259,6 +5280,20 @@
         },
         {
           "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-类型化数据程序-13-裁决记录-history_owns_task基数.md",
+          "line": 40,
+          "role": "Doc",
+          "text": "- **实现落点**：`ContainerReferenceGrounding`（沿 `_relations.Derive*` 单源）+ `HierarchyReferenceManager` 转发；测试替身 4 处同步补实现（`FakeHierarchyReferenceManager` / `HierarchyReferenceStub` / `RecordingHierarchyRefere"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-类型化数据程序-14-通用工作流框架-后续施工单.md",
+          "line": 266,
+          "role": "Doc",
+          "text": "| Q-2 | `[Derive] order=createdSeq-desc` 是否被现有求值器支持 | **待核实**：读 `_relations.Derive*` / `RelationPlanProvider` 的 order 支持面 |"
+        },
+        {
+          "repo": "Main",
           "file": "Docs/analysis/2026/7/7.19/ECS_Extension_Optimization.md",
           "line": 504,
           "role": "Doc",
@@ -5665,6 +5700,20 @@
         },
         {
           "repo": "Projects",
+          "file": "Plug/Agent/Config/gather/gather-views.ushar",
+          "line": 918,
+          "role": "Declaration",
+          "text": "[Record] gather_produce_relations_snapshot: table=GatherView | key=relations.snapshot"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/Config/gather/gather-views.ushar",
+          "line": 920,
+          "role": "Declaration",
+          "text": "name = \"relations.snapshot\""
+        },
+        {
+          "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/agent/agent.keyspace.ushar",
           "line": 127,
           "role": "Declaration",
@@ -5799,84 +5848,84 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Conversation/AgentUiLibraryConversation.cs",
-          "line": 377,
+          "line": 380,
           "role": "Code",
           "text": "foreach (var member in await relations.GetTaskKeysAsync(historyId, CancellationToken.None).ConfigureAwait(false))"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/History/AgentUiLibraryHistory.cs",
-          "line": 423,
+          "line": 427,
           "role": "Code",
           "text": ": await relations.GetTaskKeysAsync(hid, CancellationToken.None).ConfigureAwait(false);"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/History/AgentUiLibraryHistory.cs",
-          "line": 473,
+          "line": 477,
           "role": "Code",
           "text": "var taskKeys = await relations.GetTaskKeysAsync(hid, CancellationToken.None).ConfigureAwait(false);"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 361,
+          "line": 362,
           "role": "Code",
           "text": "// ---- 声明式构建 + 图维护（relations.* / graph.*）----"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 365,
+          "line": 366,
           "role": "Code",
           "text": "/// <summary>主动声明关系（relations.declare）：经守卫写 ur_nodes + 推导边。未装配守卫返回诊断。</summary>"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 370,
+          "line": 371,
           "role": "Code",
           "text": "return \"（未装配引用守卫）relations.declare 不可用：请经完整框架路径装配引用层。\";"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 372,
+          "line": 373,
           "role": "Code",
           "text": "return \"（缺少声明）relations.declare 需提供 declarations[]（relationId + from/to/refType）。\";"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 377,
+          "line": 378,
           "role": "Code",
           "text": "/// <summary>撤销声明（relations.undeclare）：物理删除声明 + 派生边 + 墓碑（重启/装配/重建均不恢复）。</summary>"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 382,
+          "line": 383,
           "role": "Code",
           "text": "return \"（未装配引用守卫）relations.undeclare 不可用。\";"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 384,
+          "line": 385,
           "role": "Code",
           "text": "return \"（缺少 relationIds）relations.undeclare 需提供 relationIds[]。\";"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 389,
+          "line": 390,
           "role": "Code",
           "text": "/// <summary>列出声明（relations.list）为文本。</summary>"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.cs",
-          "line": 393,
+          "line": 394,
           "role": "Code",
           "text": "return \"（未装配引用守卫）relations.list 不可用。\";"
         },
@@ -6636,14 +6685,14 @@
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/DataStoreDriven/Abstractions/IContainerMemberPort.cs",
-          "line": 97,
+          "line": 117,
           "role": "Code",
           "text": "// ---- session（会话图子图：session.{name} 出边挂载的消息/产出节点；与 task 作用域正交）----"
         },
         {
           "repo": "Frame",
           "file": "CsharpPrj/Operation/DataStoreDriven/Abstractions/IContainerMemberPort.cs",
-          "line": 99,
+          "line": 119,
           "role": "Code",
           "text": "/// 入史层（L-B）读侧唯一入口：键形 <c>session.{name}.r{round}.msg.{seq}</c>"
         },
@@ -8763,24 +8812,24 @@
         },
         {
           "repo": "Main",
-          "file": "Docs/analysis/2026/11/11.4/2026-11-04-WorkFlowMethod-重复冗余错误逻辑分析.md",
-          "line": 237,
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 61,
           "role": "Doc",
-          "text": "- 位置：`NodeProcess\\Lifecycle\\NodeMetricsStage.cs:53-56`（写 `session.Data`）与 `:62-65`（同一批指标再写 `input.SetData(\"Metrics_*\")`），`:58-60` 与 `:67-69` 两条 Info 日志内容重叠。"
+          "text": "| 逐事件会话节点 | `session.{container}.r{round}.{kind}.{ordinal}` | 一条消息/帧一行 | `Projects/Plug/Agent/Config/nodes/conversation/conversation.ushar:6` |"
         },
         {
           "repo": "Main",
-          "file": "Docs/analysis/2026/11/11.4/2026-11-04-WorkFlowMethod-重复冗余错误逻辑分析.md",
-          "line": 238,
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-轮次基础节点-USharp-SQL-LiteDB-设计与施工单.md",
+          "line": 300,
           "role": "Doc",
-          "text": "- 影响面：指标有两个读源（`session.Data` / 管线 SharedData），下游取哪个都可能读到旧值；日志重复放大噪声。"
+          "text": "| 统计 SQL | `ur_nodes.Doc` 可解析 `[Record]` 数 / 解析失败数 / `payload` 为字符串标量的行数；`smsg.*` / `proc.*` / `obs.*` / `arch.*` / `session.*` 行数 |"
         },
         {
           "repo": "Main",
-          "file": "Docs/analysis/2026/11/11.4/2026-11-04-WorkFlowMethod-重复冗余错误逻辑分析.md",
-          "line": 240,
+          "file": "Docs/analysis/2026/11/11.23/玻璃效果渲染失败调用链分析.md",
+          "line": 90,
           "role": "Doc",
-          "text": "- 验证：同一轮执行后比对 `Metrics_CompletedNodes` 与 `session.Data[\"CompletedNodes\"]`。"
+          "text": "| 3 | 聚拢（采集 + 计划 + 光） | 同上 · `session.RunAsync(request.Scopes, ct)` | 409 | 采集阶段写窗口级 backdrop（见 #4）；日志 `surface-frame-session-open`（10:54:19.250） |"
         }
       ]
     },
@@ -8794,9 +8843,9 @@
       "byRole": {
         "Gate": 5,
         "Test": 101,
-        "Declaration": 43,
+        "Declaration": 42,
         "Code": 9,
-        "Doc": 241,
+        "Doc": 242,
         "Other": 1
       },
       "hits": [
@@ -10150,6 +10199,13 @@
           "line": 443,
           "role": "Doc",
           "text": "→ verdict=Inconclusive, reason=host-window-closed, stage=tool-call"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.21/Agent类型化数据程序/2026-11-21-Agent-类型化数据程序-24-节点轮次重构为任务-全声明式重构设计.md",
+          "line": 145,
+          "role": "Doc",
+          "text": "family tools = tool, tool-call, tool-result"
         },
         {
           "repo": "Main",
@@ -11547,7 +11603,7 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/contract/contract-consts.ushar",
-          "line": 226,
+          "line": 227,
           "role": "Declaration",
           "text": "ToolCall = \"tool-call\""
         },
@@ -11592,13 +11648,6 @@
           "line": 198,
           "role": "Declaration",
           "text": "\"presentation\": \"tool-call\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/nodes/frame-kinds.json",
-          "line": 221,
-          "role": "Declaration",
-          "text": "\"kind\": \"tool-call\","
         }
       ]
     },
@@ -11943,14 +11992,14 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 480,
+          "line": 526,
           "role": "Code",
           "text": "[\"Loc\"] = [\"agent_round\"],"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 481,
+          "line": 527,
           "role": "Code",
           "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"raw_node\", \"resource_node\", \"round_node\", \"segment_cont"
         }
@@ -12213,7 +12262,7 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/keyspaces/contract/contract-consts.ushar",
-          "line": 202,
+          "line": 203,
           "role": "Declaration",
           "text": "PlacementId = \"process-node\""
         },
@@ -12227,7 +12276,7 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/Generated/GeneratedContractConstants.g.cs",
-          "line": 263,
+          "line": 264,
           "role": "Code",
           "text": "public const string PlacementId = \"process-node\";"
         },
@@ -12264,13 +12313,13 @@
   ],
   "summary": {
     "factCount": 9,
-    "hitCount": 1725.0,
+    "hitCount": 1732.0,
     "byRole": {
       "Gate": 27,
-      "Test": 194,
-      "Declaration": 88,
+      "Test": 188,
+      "Declaration": 89,
       "Code": 361,
-      "Doc": 948,
+      "Doc": 960,
       "Other": 107
     },
     "truncatedFacts": [
@@ -12285,11 +12334,11 @@
       },
       {
         "repo": "Projects",
-        "lines": 572
+        "lines": 576
       },
       {
         "repo": "Main",
-        "lines": 1690
+        "lines": 1707
       }
     ]
   }

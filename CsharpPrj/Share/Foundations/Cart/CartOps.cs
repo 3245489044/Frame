@@ -32,17 +32,26 @@ namespace Share.Cart
 
             var canonical = CartKeys.IsBlank(alias) ? CartKeys.Trim(key) : CartKeys.Trim(alias);
             var exists = current.Contains(resolved.Name, canonical);
-            var others = current.Items
-                .Where(i => !string.Equals(i.Bucket, resolved.Name, StringComparison.Ordinal))
-                .ToList();
 
-            if (exists) return CartChange.Accept(current.With(others));
+            // 命中 ⇒ 只移出该条（同桶其它条目保留；单选/多选桶同语义）。
+            if (exists)
+            {
+                var remaining = current.Items
+                    .Where(i => !(string.Equals(i.Bucket, resolved.Name, StringComparison.Ordinal)
+                                  && string.Equals(i.CanonicalKey, canonical, StringComparison.Ordinal)))
+                    .ToList();
+                return CartChange.Accept(current.With(remaining));
+            }
 
             if (!resolved.IsSingle && resolved.IsAtLimit(current.CountIn(resolved.Name)))
                 return CartChange.Reject(current, CartReasonCodes.LimitExceeded + ":" + resolved.Limit);
 
-            others.Add(new CartItem(resolved.Name, CartKeys.Trim(key), CartKeys.IsBlank(alias) ? null : CartKeys.Trim(alias)));
-            return CartChange.Accept(current.With(others));
+            // 未命中 ⇒ 加入；单选桶先清同桶（替换语义），多选桶保留既有条目（累加语义）。
+            var items = resolved.IsSingle
+                ? current.Items.Where(i => !string.Equals(i.Bucket, resolved.Name, StringComparison.Ordinal)).ToList()
+                : current.Items.ToList();
+            items.Add(new CartItem(resolved.Name, CartKeys.Trim(key), CartKeys.IsBlank(alias) ? null : CartKeys.Trim(alias)));
+            return CartChange.Accept(current.With(items));
         }
 
         /// <summary>整桶替换（单选桶只接受 0/1 个键；上限按候选数判定）。</summary>

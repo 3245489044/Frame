@@ -189,6 +189,19 @@ public static class HtmlToolbar
         return MarkupTag.Element("div", new MarkupAttrBatch().Class(cssClass, "toolbar"), UiMarkup.Trusted(leading + body));
     }
 
+    /// <summary>
+    /// 渲染动作组为**裸片段**（无容器壳）：供组头/面板内嵌使用（同一 <see cref="HtmlActionDescriptor"/> 词表，
+    /// 与 <see cref="RenderGroups"/> 同源；禁各域再写一套按钮拼装）。
+    /// </summary>
+    /// <param name="groups">动作组（组序/组内序/去重语义同 <see cref="RenderGroups"/>）。</param>
+    /// <param name="buttonClass">按钮样式类。</param>
+    public static UiMarkup RenderItemsMarkup(IReadOnlyList<HtmlToolbarGroup>? groups, string buttonClass = "toolbar-btn")
+    {
+        var sb = new StringBuilder();
+        AppendGroupSequence(sb, groups, buttonClass);
+        return UiMarkup.Trusted(sb.ToString());
+    }
+
     /// <summary>渲染有序动作组序列（供工具条/选择条/筛选条共用；组间自动分隔）。</summary>
     internal static void AppendGroupSequence(
         StringBuilder sb,

@@ -35,8 +35,8 @@
   "costUnpriced": "<h4 class=\"cost-head\">{title}</h4><div class=\"cost-coverage\">{coverage}</div>{?hasRows}<ul class=\"cost-list\">{#each rows}<li>{name}</li>{/each}</ul>{:else}<div class=\"empty\">{empty}</div>{/}",
   "costSummary": "<h4 class=\"cost-head\">{title}</h4><div class=\"cost-summary\">{chips|raw}</div>",
   "elem_ws_item": "<button type=\"button\" class=\"ws-item{?active} active{/}\" data-route=\"{route}\" data-cmd=\"event:click\"{?hasInput} data-input=\"{input}\"{/} data-payload=\"{payload}\"{?disabled} disabled{/}>{label}</button>",
-  "elem_ws_row": "<div class=\"ws-row{?active} active{/}{?editing} editing{/}\" data-inline-edit=\"{inlineEdit}\"><button type=\"button\" class=\"ws-row-pick\" data-route=\"{route}\" data-cmd=\"event:click\" data-payload=\"{payload}\">{label}</button>{?hasActions}<span class=\"ws-row-acts\">{actions|raw}</span>{/}{?editing}<span class=\"ws-row-edit\"><input class=\"ws-inline-input\" data-name=\"{name}\" value=\"{draft}\" placeholder=\"{placeholder}\" />{editActs|raw}</span>{/}{?note}<span class=\"ws-note\">{note}</span>{/}</div>",
-  "elem_ws_item_edit": "<button type=\"button\" class=\"ws-btn ws-inline-commit\" data-route=\"{commitRoute}\" data-cmd=\"event:click\" data-input=\"{name}\" data-payload=\"{commitPayload}\">{commitLabel}</button><button type=\"button\" class=\"ws-btn\" data-route=\"{cancelRoute}\" data-cmd=\"event:click\" data-payload=\"{cancelPayload}\">{cancelLabel}</button>",
+
+
   "elem_ws_group": "<div class=\"ws-group\"><div class=\"ws-group-head\"><span class=\"ws-group-title\">{title}</span>{?hasActions}<span class=\"ws-group-acts\">{actions|raw}</span>{/}</div><div class=\"ws-children\">{items|raw}</div></div>",
   "elem_ws_tabs": "<div class=\"ws-tabs\">{items|raw}</div>",
   "elem_ws_tab": "<button type=\"button\" class=\"ws-tab{?active} active{/}\" data-route=\"{route}\" data-cmd=\"event:click\" data-payload=\"{payload}\">{label}</button>",
@@ -47,5 +47,5 @@
   "elem_ws_result": "<div class=\"ws-result\"><div class=\"ws-group-title\">{title}</div><pre>{text}</pre></div>",
   "elem_ws_code": "<div class=\"ws-code\"><div class=\"ws-group-title\">{title}</div><pre class=\"mono\">{code}</pre></div>",
   "elem_ws_pager": "<div class=\"ws-pager\">{prev|raw}<span class=\"ws-page-text\">{text}</span>{next|raw}</div>",
-  "elem_ws_overlay_editor": "<div class=\"ws-overlay-editor\">{?note}<div class=\"ws-note\">{note}</div>{/}<textarea class=\"code-input mono\" data-name=\"{name}\" rows=\"6\">{value}</textarea><button type=\"button\" class=\"btn\" data-route=\"{saveRoute}\" data-cmd=\"event:click\" data-input=\"{name}\" data-payload=\"{savePayload}\">{saveLabel}</button><button type=\"button\" class=\"btn\" data-route=\"{cancelRoute}\" data-cmd=\"event:click\" data-payload=\"{cancelPayload}\">{cancelLabel}</button></div>"
+  "elem_editor": "<div class=\"editor-surface\"><div class=\"editor-head\"><span class=\"editor-title\">{title}</span>{?hasTarget}<span class=\"editor-target\">{target}</span>{/}</div>{?hasNote}<div class=\"editor-note\">{note}</div>{/}<textarea class=\"code-input mono\" data-name=\"{name}\" rows=\"6\" placeholder=\"{placeholder}\">{value}</textarea><div class=\"editor-actions\"><button type=\"button\" class=\"btn\" data-route=\"{saveRoute}\" data-cmd=\"event:click\" data-input=\"{name}\" data-payload=\"{savePayload}\">{saveLabel}</button><button type=\"button\" class=\"btn\" data-route=\"{cancelRoute}\" data-cmd=\"event:click\" data-payload=\"{cancelPayload}\">{cancelLabel}</button></div></div>"
 }

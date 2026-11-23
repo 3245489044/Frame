@@ -23,7 +23,7 @@
     单份产物种类（与 -OutFile 联用）。
 
 .EXAMPLE
-    .\Generate-DeclaredBundle.ps1 -ConfigRoot 'Projects\Plug\Agent\Config' -OutDir 'Projects\Plug\Agent\src\Agent.Core\Declared'
+    .\Generate-DeclaredBundle.ps1 -ConfigRoot 'Projects\Plug\Agent\Config' -OutDir 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared'
 #>
 [CmdletBinding()]
 param(
@@ -83,7 +83,16 @@ if ($OutFile -and $Kind -eq 'types') {
 if ($OutDir) {
     $outAbs = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
     & dotnet $toolDll $configAbs $outAbs
-    exit $LASTEXITCODE
+    $rc = $LASTEXITCODE
+    # keyspace / commands 的权威副本在 Config\keyspaces 与 Config\commands（由单Kind导出维护）；
+    # -OutDir 的落点是「冻结产物目录」，不得再生成第二副本（SINGLE-1）。
+    if ($rc -eq 0) {
+        foreach ($dupName in @('agent.keyspace.generated.json', 'ui-commands.generated.json')) {
+            $dupPath = Join-Path $outAbs $dupName
+            if (Test-Path -LiteralPath $dupPath) { Remove-Item -LiteralPath $dupPath -Force }
+        }
+    }
+    exit $rc
 }
 
 if ($OutFile) {

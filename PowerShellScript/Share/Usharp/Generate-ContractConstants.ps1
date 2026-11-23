@@ -29,7 +29,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Manifest = 'Projects\Plug\Agent\src\Agent.Core\Declared\declared-manifest.json',
+    [string]$Manifest = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\declared-manifest.json',
     [string]$OutFile = '',
     [string]$SourceRoot = 'Projects\Plug\Agent\src\Agent.Contract',
     [switch]$Check

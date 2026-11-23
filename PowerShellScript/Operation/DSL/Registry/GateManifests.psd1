@@ -17,6 +17,14 @@
       Note   = '通用工作步骤单入口（F0）：llm_invoke 定义=1 / ChatOnce 调用=1 / 声明与生成物含 llm_invoke / 旁路 LLM=0 / 负对照必红'
   }
 
+  PromptManifestSingleSource = @{
+    Domain = 'Agent'
+    Args   = @{ Check = $true; ShowDetail = $true }
+    Tier   = 'fast'
+    Expect = 0
+    Note   = '冻结 prompt 声明单源（B4）：Context 零领域词 · 四加载器 CompileSources=0 · Axioms 零引 Context · reader 定义/注册=1 · manifest 嵌入点=1 · 负对照必红'
+  }
+
   ItemLedgerSingle = @{
       Domain = 'Agent'
       Args   = @{ Check = $true; ShowDetail = $true }

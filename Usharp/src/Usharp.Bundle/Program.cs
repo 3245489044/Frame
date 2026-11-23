@@ -201,8 +201,9 @@ var host = new ConsoleCommandHost(Usage)
 
 return host.Run(args, Console.Out, Console.Error);
 
-// prompt 段工厂（B2）：一次编译的 [Skill]/[Profile]/[Segment]/[LLMDecl] facet → manifest.prompt（含子闭包指纹）。
+// prompt 段工厂（B2/B4）：一次编译的 [Skill]/[Profile]/[Segment]/[LLMDecl] facet → manifest.prompt（含子闭包指纹）。
 // 框架层（DeclaredBundleBuilder）不引领域类型；序列化与字段选择在本工具（唯一引点 = Usharp.Adapters.Agent）。
+// 形态单源 = PromptSectionCodec（生产/运行两侧同一 PromptSection 记录，禁匿名对象副本）。
 static string? BuildPromptSection(UsharpCompilation compilation, string fingerprint)
 {
     var manifest = AgentManifest.Build(compilation);
@@ -212,20 +213,7 @@ static string? BuildPromptSection(UsharpCompilation compilation, string fingerpr
         return null;
     }
 
-    var options = new JsonSerializerOptions
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
-    return JsonSerializer.Serialize(new
-    {
-        skills = manifest.Skills,
-        profiles = manifest.Profiles,
-        segments = manifest.Segments ?? Array.Empty<UsharpSegmentDecl>(),
-        llmDecls = manifest.LlmDecls ?? Array.Empty<UsharpLlmDecl>(),
-        fingerprint,
-    }, options);
+    return PromptSectionCodec.Write(manifest, fingerprint);
 }
 
 // 诊断事实可见（AX.NoSilentOutlet）：仅 error、两空格前缀、逐条 stderr（单一实现，替代各分支复制循环）。

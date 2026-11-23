@@ -1,8 +1,14 @@
 using System;
 using System.IO;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Share.HostAssembly.Commands;
+using Usharp.Adapters.Agent;
 using Usharp.Adapters.Declarations;
 using Usharp.Bundle;
+using Usharp.Semantics;
+using Usharp.Syntax;
 
 // 声明单点编译工具（G1）：<configRoot> <outDir> → manifest / round-spec / reference-schema / keyspace / commands。
 // UI 声明（专用闭包）：ui <configRoot> <outFile> → ui-declaration.generated.json
@@ -16,7 +22,8 @@ const string Usage = "用法: Usharp.Bundle <configRoot> <outDir>";
 var host = new ConsoleCommandHost(Usage)
     .Register(new CommandSpec("keyspace-facts", "<configRoot> <outFile>", 2, (rest, output) =>
     {
-        var artifacts = DeclaredBundleBuilder.Build(rest[0]);
+        var artifacts = DeclaredBundleBuilder.Build(
+            rest[0], Usharp.Semantics.DeclarationLayout.FromRoot(rest[0]), AgentPacks.Create(), BuildPromptSection);
         var normalized = KeySpaceFactsNormalizer.Normalize(artifacts.KeySpaceJson);
         File.WriteAllText(rest[1], normalized);
         output.WriteLine($"keyspace-facts: errors={artifacts.Errors}");
@@ -177,7 +184,7 @@ var host = new ConsoleCommandHost(Usage)
         var layout = Usharp.Semantics.DeclarationLayout.FromRoot(rest[0], out var layoutDiagnostics);
         foreach (var diagnostic in layoutDiagnostics) Console.Error.WriteLine("  layout: " + diagnostic);
 
-        var artifacts = DeclaredBundleBuilder.Build(rest[0], layout);
+        var artifacts = DeclaredBundleBuilder.Build(rest[0], layout, AgentPacks.Create(), BuildPromptSection);
         DeclaredBundleBuilder.WriteTo(rest[1], artifacts);
 
         output.WriteLine(
@@ -193,6 +200,33 @@ var host = new ConsoleCommandHost(Usage)
     }) { ErrorLabel = "declared-bundle" });
 
 return host.Run(args, Console.Out, Console.Error);
+
+// prompt 段工厂（B2）：一次编译的 [Skill]/[Profile]/[Segment]/[LLMDecl] facet → manifest.prompt（含子闭包指纹）。
+// 框架层（DeclaredBundleBuilder）不引领域类型；序列化与字段选择在本工具（唯一引点 = Usharp.Adapters.Agent）。
+static string? BuildPromptSection(UsharpCompilation compilation, string fingerprint)
+{
+    var manifest = AgentManifest.Build(compilation);
+    if (manifest.Skills.Count == 0 && manifest.Profiles.Count == 0
+        && (manifest.Segments?.Count ?? 0) == 0 && (manifest.LlmDecls?.Count ?? 0) == 0)
+    {
+        return null;
+    }
+
+    var options = new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+    return JsonSerializer.Serialize(new
+    {
+        skills = manifest.Skills,
+        profiles = manifest.Profiles,
+        segments = manifest.Segments ?? Array.Empty<UsharpSegmentDecl>(),
+        llmDecls = manifest.LlmDecls ?? Array.Empty<UsharpLlmDecl>(),
+        fingerprint,
+    }, options);
+}
 
 // 诊断事实可见（AX.NoSilentOutlet）：仅 error、两空格前缀、逐条 stderr（单一实现，替代各分支复制循环）。
 static void WriteErrorDiagnostics(System.Collections.Generic.IReadOnlyList<Usharp.Semantics.UsharpDiagnostic> diagnostics)

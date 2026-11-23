@@ -87,7 +87,7 @@ function Get-PortKeys {
 
 
 # ---- 端口台账键集（`port <键>`）----
-$portsDir = Join-Path $Root 'Environment\CentralTest\AgentTest\Agent.TestShared\Standards\ports'
+$portsDir = Join-Path $Root 'Environment\CentralTest\Project\Plug\AgentTest\Agent.TestShared\Standards\ports'
 $ledgerKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 if (Test-Path -LiteralPath $portsDir) {
     foreach ($f in @(Get-ChildItem -LiteralPath $portsDir -Filter '*.specs' -File -ErrorAction SilentlyContinue)) {
@@ -100,7 +100,7 @@ if (Test-Path -LiteralPath $portsDir) {
 if ($ledgerKeys.Count -lt 1) { $violations.Add('[U] 端口台账为空（判据无标的假绿）：' + $portsDir) }
 
 # ---- 采集用例 given ports 引用键 + 内联 chain 产物字段面 ----
-$caseRoot = Join-Path $Root 'Environment\CentralTest\AgentTest'
+$caseRoot = Join-Path $Root 'Environment\CentralTest\Project\Plug\AgentTest'
 $givenHit = 0
 $chainHit = 0
 if (Test-Path -LiteralPath $caseRoot) {

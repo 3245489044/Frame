@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Usharp.Adapters.Declarations\Usharp.Adapters.Declarations.csproj" />
+    <!-- Agent 领域包注入（B-D1）：core 闭包含 [Skill]/[Profile]/[Segment]/[LLMDecl] 时必须带 Agent 适配包。 -->
+    <ProjectReference Include="..\Usharp.Adapters.Agent\Usharp.Adapters.Agent.csproj" />
     <!-- 控制台命令宿主（子命令路由 / 用法 / 退出码 / 异常边界）唯一实现 -->
     <!-- JSON 取值单一实现（PayloadAccessor.Str/Strings） -->
   </ItemGroup>

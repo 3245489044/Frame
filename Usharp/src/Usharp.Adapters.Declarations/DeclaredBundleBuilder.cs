@@ -121,17 +121,27 @@ public static class DeclaredBundleBuilder
     /// <summary>从配置根构建（<c>Config</c> 闭包；目录缺失即空集，不兜底内容）。</summary>
     /// <param name="configRoot">配置根目录（含 <c>nodes</c> / <c>workflows</c> / <c>keyspaces</c> / <c>commands</c> / <c>state</c> / <c>relations</c>）。</param>
     public static DeclaredBundleArtifacts Build(string configRoot)
-        => Build(configRoot, DeclarationLayout.FromRoot(configRoot));
+        => Build(configRoot, DeclarationLayout.FromRoot(configRoot), null, null);
+
+    /// <summary>从配置根构建并注入领域包（闭包含 <c>prompt</c>/<c>llm</c> 角色时必须由调用方注入 Agent 适配包；
+    /// 框架层不引用领域适配层，故包集经由本形参传入）。</summary>
+    public static DeclaredBundleArtifacts Build(string configRoot, IReadOnlyList<IUsharpDomainPack>? packs)
+        => Build(configRoot, DeclarationLayout.FromRoot(configRoot), packs, null);
 
     /// <summary>从配置根 + 显式布局构建（数据驱动角色范围；模块化目录不改代码）。</summary>
     /// <param name="configRoot">配置根目录。</param>
     /// <param name="layout">声明面布局（闭包组成/命名策略）。</param>
-    public static DeclaredBundleArtifacts Build(string configRoot, DeclarationLayout layout)
+    /// <param name="packs">领域包集（null ⇒ 仅默认语言包；含 <c>[Skill]/[LLMDecl]</c> 的闭包须注入）。</param>
+    /// <param name="promptSectionFactory">prompt 段工厂（领域侧序列化 facet；框架层零领域类型依赖）。
+    /// 入参 = 本次唯一编译 + prompt 子闭包指纹；返回 null ⇒ 不写 prompt 段。</param>
+    public static DeclaredBundleArtifacts Build(
+        string configRoot, DeclarationLayout layout, IReadOnlyList<IUsharpDomainPack>? packs = null,
+        Func<UsharpCompilation, string, string?>? promptSectionFactory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
         ArgumentNullException.ThrowIfNull(layout);
         var closure = DeclarationClosures.Resolve(layout.Spec("core", configRoot));
-        return BuildCore(closure, configRoot);
+        return BuildCore(closure, configRoot, packs, promptSectionFactory);
     }
 
     /// <summary>装载配置根下声明文档（闭包单一实现：<see cref="DeclarationClosures"/>；本方法仅保留兼容签名）。</summary>
@@ -146,25 +156,32 @@ public static class DeclaredBundleBuilder
 
     /// <summary>由给定声明文档构建（<b>唯一一次</b>编译；调用方负责文档集，编译序 = 传入序）。</summary>
     /// <param name="documents">声明文档（路径 + 文本）。</param>
-    public static DeclaredBundleArtifacts Build(IReadOnlyList<(string Path, string Text)> documents)
-        => BuildCore(DeclarationClosures.FromDocuments(documents), null);
+    /// <param name="packs">领域包集（null ⇒ 仅默认语言包）。</param>
+    public static DeclaredBundleArtifacts Build(
+        IReadOnlyList<(string Path, string Text)> documents, IReadOnlyList<IUsharpDomainPack>? packs = null)
+        => BuildCore(DeclarationClosures.FromDocuments(documents), null, packs, null);
 
     /// <summary>计算层包集（与默认包组合；只在闭包含 <c>[Compute]</c> 时使用，纯声明闭包仍走默认包路径）。</summary>
     private static readonly IReadOnlyList<IUsharpDomainPack> ComputePacks =
         new IUsharpDomainPack[] { UsharpDomainPack.Instance, UsharpComputePack.Instance };
 
-    private static DeclaredBundleArtifacts BuildCore(DeclarationClosure closure, string? configRoot)
+    private static DeclaredBundleArtifacts BuildCore(
+        DeclarationClosure closure, string? configRoot, IReadOnlyList<IUsharpDomainPack>? packs,
+        Func<UsharpCompilation, string, string?>? promptSectionFactory)
     {
         ArgumentNullException.ThrowIfNull(closure);
 
         var hasCompute = closure.Sources.Any(s =>
             s.Text.Contains(UsharpComputeClassifier.ComputePrefix, StringComparison.Ordinal));
-        var compilation = hasCompute
-            ? UsharpCompilationHost.Shared.Resolve(closure, ComputePacks)
+        var effectivePacks = hasCompute
+            ? (packs ?? Array.Empty<IUsharpDomainPack>()).Concat(ComputePacks).ToArray()
+            : packs;
+        var compilation = effectivePacks is { Count: > 0 }
+            ? UsharpCompilationHost.Shared.Resolve(closure, effectivePacks)
             : UsharpCompilationHost.Shared.Resolve(closure);
         var fingerprint = closure.Fingerprint;
         var nodes = UsharpNodePortReader.Read(compilation.Declarations);
-        var manifest = BuildManifest(compilation, nodes, fingerprint);
+        var manifest = BuildManifest(compilation, nodes, fingerprint, closure, promptSectionFactory);
         var roundSpec = BuildRoundSpec(compilation);
         var referenceSchema = SerializeReferenceSchema(UsharpReferenceSchemaEmitter.Emit(compilation));
         var keySpace = UsharpKeySpaceEmitter.Emit(
@@ -412,7 +429,8 @@ public static class DeclaredBundleBuilder
     }
 
     private static ManifestDocument BuildManifest(
-        UsharpCompilation compilation, IReadOnlyDictionary<string, UsharpNodeSpec> nodes, string fingerprint)
+        UsharpCompilation compilation, IReadOnlyDictionary<string, UsharpNodeSpec> nodes, string fingerprint,
+        DeclarationClosure closure, Func<UsharpCompilation, string, string?>? promptSectionFactory)
     {
         var flows = new List<ManifestFlow>(compilation.Flows.Count);
         foreach (var flow in compilation.Flows)
@@ -470,7 +488,41 @@ public static class DeclaredBundleBuilder
             bindings,
             BuildVocabulary(compilation),
             BuildReadModels(compilation),
-            BuildConstants(compilation));
+            BuildConstants(compilation),
+            BuildPrompt(compilation, closure, promptSectionFactory));
+    }
+
+    /// <summary>
+    /// prompt 段（G3）：由领域侧工厂把一次编译的 <c>[Skill]/[Profile]/[Segment]/[LLMDecl]</c> facet 记录
+    /// 序列化为 JSON；本方法只补 prompt 子闭包指纹（仅 <c>prompt/</c> 与 <c>llm/</c> 源）并冻结为结构段。
+    /// 工厂缺省 / 返回 null ⇒ 不写段（框架层零领域类型依赖）。
+    /// </summary>
+    private static JsonElement? BuildPrompt(
+        UsharpCompilation compilation, DeclarationClosure closure,
+        Func<UsharpCompilation, string, string?>? promptSectionFactory)
+    {
+        if (promptSectionFactory is null) return null;
+
+        var promptSources = closure.Sources
+            .Where(source => IsPromptSource(source.Path, closure.Root))
+            .ToArray();
+        var promptFingerprint = promptSources.Length == 0
+            ? string.Empty
+            : DeclarationArtifactFingerprint.Of(promptSources, closure.Root);
+
+        var json = promptSectionFactory(compilation, promptFingerprint);
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        using var document = JsonDocument.Parse(json!);
+        return document.RootElement.Clone();
+    }
+
+    /// <summary>prompt 子闭包判定：相对路径首段 ∈ {<c>prompt</c>, <c>llm</c>}（角色目录，不依赖文件名）。</summary>
+    private static bool IsPromptSource(string path, string? root)
+    {
+        var relative = DeclarationArtifactFingerprint.NormalizePath(path, root);
+        return relative.StartsWith("prompt/", StringComparison.OrdinalIgnoreCase)
+               || relative.StartsWith("llm/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>常量单元（G5）：<c>[Const]</c> 声明 → manifest <c>constants</c> 段（序 = target/valueType 升序）。</summary>
@@ -572,7 +624,8 @@ public static class DeclaredBundleBuilder
         IReadOnlyList<ManifestBinding> Bindings,
         IReadOnlyList<ManifestVocabulary> Vocabulary,
         IReadOnlyList<ManifestReadModel> ReadModels,
-        IReadOnlyList<ManifestConstant> Constants);
+        IReadOnlyList<ManifestConstant> Constants,
+        JsonElement? Prompt = null);
 
     /// <summary>成员级声明单元（<c>[Const]</c>；生成器按此段回填 <c>partial</c> 成员）。</summary>
     private sealed record ManifestConstant(

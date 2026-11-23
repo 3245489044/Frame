@@ -333,8 +333,8 @@ public sealed class DeclarationLayout
 
         var bundles = new List<DeclarationBundle>
         {
-            new("core", new[] { "nodes", "workflows", "keyspaces", "commands", "state", "relations" },
-                new[] { "prompt/prompt-segments.ushar" }),
+            new("core", new[] { "nodes", "workflows", "keyspaces", "commands", "state", "relations", "prompt", "llm" },
+                Array.Empty<string>()),
             new("toolface", new[] { "keyspaces", "toolface" }, Array.Empty<string>()),
             new("ui", new[] { "ui" }, Array.Empty<string>()),
             new("gather", new[] { "gather" }, Array.Empty<string>()),

@@ -31,13 +31,14 @@ internal static class Program
                 "entry-check" => EntryCheckCommand.Run(LedgerView.Load(options.Data), options.Bin!, options.Only, options.Kind),
                 "gather-validate" => GatherValidateCommand.Run(options.Dir, options.Out),
                 "compare-faces" => CompareFacesCommand.Run(options.Faces, options.Ref, options.Out),
+                "keycontract-verify" => KeyContractVerifyCommand.Run(options.Data, options.Out),
                 "reconcile-faces" => ReconcileFacesCommand.Run(options.Faces, options.Ref, options.Out),
                 "transfer-facts" => TransferFactsCommand.Run(options.Ushar, options.Consts, options.Codec, options.Out),
                 "ps-runtime-facts" => PsRuntimeFactsCommand.Run(options.Repo, options.AgentRoot, options.FrameRoot, options.Out),
                 "contract-facts" => ContractFactsCommand.Run(options.Repo, options.AgentRoot, options.Out),
                 "help" or "--help" or "-h" or "" => Help(),
                 _ => Fail($"未知命令 '{options.Command}'"
-                          + "（可用：check | compose | split | set-impl | normalize-key | derive-schema | emit-declaration | lint | entry-check | gather-validate | compare-faces | reconcile-faces | transfer-facts | ps-runtime-facts | contract-facts | help）"),
+                          + "（可用：check | compose | split | set-impl | normalize-key | derive-schema | emit-declaration | lint | entry-check | gather-validate | compare-faces | reconcile-faces | keycontract-verify | transfer-facts | ps-runtime-facts | contract-facts | help）"),
             };
         }
         catch (Exception exception)
@@ -72,6 +73,8 @@ internal static class Program
         Console.WriteLine("                                         聚拢声明校验（唯一实现 = GatherSpecLoader；V1–V15；issues 走 JSON）");
         Console.WriteLine("  compare-faces --face <名>=<键集.json> (≥2) [--ref <名>] [--out <json>]");
         Console.WriteLine("                                         多面键集对拍（唯一比较实现 = LedgerKeyClosure / Ordinal）");
+        Console.WriteLine("  keycontract-verify --data <payload.json> [--out <json>]");
+        Console.WriteLine("                                         键契约闭合 R1–R6（唯一实现 = Modules.KeySpace.Contract）");
         Console.WriteLine("  reconcile-faces --face <名>=<键集.json> (≥2) [--ref <名>] [--out <json>]");
         Console.WriteLine("                                         多面对账（面数量 / 覆盖等级 / 缺项；空面与未装载一律不绿）");
         Console.WriteLine("  transfer-facts --ushar <声明> --consts <生成常量> --codec <唯一实现> [--out <json>]");
@@ -247,6 +250,8 @@ internal static class Program
                 throw new ArgumentException("gather-validate 需要 --dir <聚拢声明目录>");
             if (command is "compare-faces" or "reconcile-faces" && faces.Count < 2)
                 throw new ArgumentException($"{command} 至少需要两个 --face <名>=<键集 JSON>");
+            if (command == "keycontract-verify" && string.IsNullOrWhiteSpace(data))
+                throw new ArgumentException("keycontract-verify 需要 --data <payload.json>");
             if (reference is not null && command is not ("compare-faces" or "reconcile-faces"))
                 throw new ArgumentException($"--ref 仅适用于 compare-faces / reconcile-faces（实得命令 '{command}'）");
             if (command == "transfer-facts" && (string.IsNullOrWhiteSpace(ushar) || string.IsNullOrWhiteSpace(consts) || string.IsNullOrWhiteSpace(codec)))

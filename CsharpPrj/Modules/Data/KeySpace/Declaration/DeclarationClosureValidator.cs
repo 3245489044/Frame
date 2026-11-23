@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Modules.KeySpace.Contract;
 using Modules.KeySpace.Diagnostics;
 
 namespace Modules.Declaration;
@@ -11,50 +12,84 @@ namespace Modules.Declaration;
 /// </summary>
 public static class DeclarationClosureValidator
 {
-    /// <summary>R1：声明 → 实现（无悬空）。</summary>
+    /// <summary>R1：声明 → 实现（无悬空）。判据委托 <see cref="KeyContractClosure"/>（R1/R3 子集）。</summary>
     public static IReadOnlyList<DeclarationViolation> Verify(
         DeclarationCatalog catalog, ImplementationCatalog impl)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(impl);
 
-        var violations = new List<DeclarationViolation>();
+        var definitions = new List<KeyDefinition>();
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(KeySpaceId space, string? key, string declarationId)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return;
+            var identity = space + "/" + key.Trim();
+            if (!seen.Add(identity)) return;
+            owners[identity] = declarationId;
+            definitions.Add(new KeyDefinition(space, key, declarationId));
+        }
 
         foreach (var node in catalog.Nodes)
         {
-            if (!impl.IsRegistered(node.Function))
-            {
-                violations.Add(new DeclarationViolation(
-                    KeyReasonCodes.DeclUnbound,
-                    $"node={node.NodeKey}, fn={node.Function}",
-                    node.NodeKey,
-                    node.Function));
-                continue;
-            }
-
-            if (!impl.TryGetProduced(node.Function, out var produced)) continue;
-
-            var missing = node.Outports
-                .Where(port => !produced.Contains(port, StringComparer.Ordinal))
-                .ToArray();
-            if (missing.Length == 0) continue;
-
-            violations.Add(new DeclarationViolation(
-                KeyReasonCodes.DeclUnboundPort,
-                $"node={node.NodeKey}, port=[{string.Join(",", missing)}], " +
-                $"declared=[{string.Join(",", node.Outports)}], produced=[{string.Join(",", produced)}]",
-                node.NodeKey,
-                node.Function));
+            Add(KeySpaceId.FunctionName, node.Function, node.NodeKey);
+            foreach (var port in node.Outports) Add(KeySpaceId.PortName, port, node.NodeKey);
         }
 
-        foreach (var step in catalog.Steps)
+        foreach (var step in catalog.Steps) Add(KeySpaceId.FunctionName, step.Function, step.StepKey);
+
+        var contractCatalog = KeyContractCatalog.From(catalog.SourceFingerprint, definitions);
+
+        var declaredFunction = new List<string>();
+        var declaredPort = new List<string>();
+        foreach (var definition in definitions)
         {
-            if (impl.IsRegistered(step.Function)) continue;
-            violations.Add(new DeclarationViolation(
-                KeyReasonCodes.DeclUnbound,
-                $"flow={step.FlowId}, step={step.StepKey}, fn={step.Function}",
-                step.StepKey,
-                step.Function));
+            if (definition.Space == KeySpaceId.FunctionName) declaredFunction.Add(definition.Key);
+            else if (definition.Space == KeySpaceId.PortName) declaredPort.Add(definition.Key);
+        }
+
+        var implementedPort = new List<string>();
+        foreach (var function in impl.RegisteredFunctions)
+        {
+            foreach (var signature in impl.Index.Signatures(function))
+            {
+                implementedPort.AddRange(signature.Produced);
+            }
+        }
+
+        var declaredFace = new KeyFaceSnapshot(ClosureFace.Declared,
+            new Dictionary<KeySpaceId, IReadOnlyCollection<string>>
+            {
+                [KeySpaceId.FunctionName] = declaredFunction,
+                [KeySpaceId.PortName] = declaredPort,
+            });
+
+        var implementedFace = new KeyFaceSnapshot(ClosureFace.Implemented,
+            new Dictionary<KeySpaceId, IReadOnlyCollection<string>>
+            {
+                [KeySpaceId.FunctionName] = impl.RegisteredFunctions,
+                [KeySpaceId.PortName] = implementedPort,
+            });
+
+        var evidence = new KeyContractEvidence(
+            new[] { declaredFace, implementedFace },
+            signatures: impl.Index);
+
+        var verification = KeyContractClosure.Verify(
+            contractCatalog, evidence, KeyContractChecks.R1 | KeyContractChecks.R3);
+
+        var violations = new List<DeclarationViolation>();
+        foreach (var violation in verification.Violations)
+        {
+            var space = violation.Space ?? KeySpaceId.FunctionName;
+            var identity = space + "/" + violation.Key;
+            var declarationId = owners.TryGetValue(identity, out var owner) ? owner : violation.Key;
+            var code = space == KeySpaceId.FunctionName
+                ? KeyReasonCodes.DeclUnbound
+                : KeyReasonCodes.DeclUnboundPort;
+            violations.Add(new DeclarationViolation(code, violation.Detail, declarationId, violation.Key));
         }
 
         return violations;

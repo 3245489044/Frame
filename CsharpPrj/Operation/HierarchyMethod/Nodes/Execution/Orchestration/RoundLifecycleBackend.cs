@@ -49,7 +49,7 @@ public sealed class RoundLifecycleBackend : IRoundExecutionBackend
 
         // 种子闭合：**不在运行期硬失败**。一次性声明流（context-projection / result-writeback）的入参
         // 由调用方经 state/收集端口供给，不在轮种子集内 —— 运行期硬判会把合法流误杀为 seed.port-uncovered。
-        // 生成期判据见 PortClosureGuard.Verify（仅对显式声明 InputPorts 的流生效）。
+        // 生成期判据见 WorkflowPortContracts.Verify（仅对显式声明 InputPorts 的流生效）。
 
         var result = await _inner.RunRoundAsync(spec, ctx, ct).ConfigureAwait(false);
 

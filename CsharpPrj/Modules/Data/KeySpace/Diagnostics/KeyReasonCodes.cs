@@ -80,6 +80,16 @@ public static class KeyReasonCodes
     public const string SeedSourceMissing = "seed.source-missing";
     public const string StateRootSplit = "state.root-split";
 
+    // ---- 键契约闭合（KCC，R1–R6）----
+    public const string FaceDeclaredMissing = "face.declared-missing";
+    public const string FaceRenderedUnresolved = "face.rendered-unresolved";
+    public const string FaceImplementedMissing = "face.implemented-missing";
+    public const string FaceVerifiedMissing = "face.verified-missing";
+    public const string FaceUnused = "face.unused";
+    // 不可判定通道（⊥）：缺面/缺证据，既不算 pass 也不算违规（禁静默省略）。
+    public const string FaceUndecidable = "face.undecidable";
+    public const string DeclDuplicateImpl = "decl.duplicate-impl";
+
     /// <summary>注册集合（由 <c>const string</c> 字段反射生成：新增码只需加常量，禁双清单）。</summary>
     private static readonly HashSet<string> Registered = BuildRegistered();
 

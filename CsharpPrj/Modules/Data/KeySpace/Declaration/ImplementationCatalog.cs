@@ -5,12 +5,13 @@ namespace Modules.Declaration;
 
 /// <summary>
 /// 实现目录：已注册函数名集合 + 各函数的实现产出键集合（实现侧唯一声明来源）。
-/// <para>产出键未登记的函数不参与静态端口闭合（灰度口径：先登记再收紧）。</para>
+/// <para>兼容入口（dep）：单签名模型保留为薄适配，内部委托 <see cref="ImplementationKeyIndex"/>；
+/// 同名多签名不再覆盖，移交 R4（<c>decl.duplicate-impl</c>）判出。</para>
 /// </summary>
 public sealed class ImplementationCatalog
 {
     private readonly HashSet<string> _registered;
-    private readonly Dictionary<string, IReadOnlyList<string>> _produced;
+    private readonly ImplementationKeyIndex _index;
 
     public ImplementationCatalog(
         IEnumerable<string>? registeredFunctions,
@@ -25,14 +26,7 @@ public sealed class ImplementationCatalog
             }
         }
 
-        _produced = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        if (producedPorts != null)
-        {
-            foreach (var pair in producedPorts)
-            {
-                if (!string.IsNullOrWhiteSpace(pair.Key)) _produced[pair.Key.Trim()] = pair.Value;
-            }
-        }
+        _index = ImplementationKeyIndex.From(producedPorts);
     }
 
     public static ImplementationCatalog Empty { get; } =
@@ -40,18 +34,25 @@ public sealed class ImplementationCatalog
 
     public IReadOnlyCollection<string> RegisteredFunctions => _registered;
 
+    /// <summary>多维签名索引（新消费方直接读此处；旧入口仅取唯一签名）。</summary>
+    public ImplementationKeyIndex Index => _index;
+
     public bool IsRegistered(string function)
         => !string.IsNullOrWhiteSpace(function) && _registered.Contains(function.Trim());
 
+    /// <summary>
+    /// 唯一签名 ⇒ 返回其产出键；零签名（未登记）或多签名（冲突）⇒ false。
+    /// 多签名不取其一：取任一签名都是丢弃事实。
+    /// </summary>
     public bool TryGetProduced(string function, out IReadOnlyList<string> keys)
     {
-        if (!string.IsNullOrWhiteSpace(function) && _produced.TryGetValue(function.Trim(), out var found))
-        {
-            keys = found;
-            return true;
-        }
-
         keys = Array.Empty<string>();
-        return false;
+        if (string.IsNullOrWhiteSpace(function)) return false;
+
+        var signatures = _index.Signatures(function);
+        if (signatures.Count != 1) return false;
+
+        keys = signatures[0].Produced;
+        return true;
     }
 }

@@ -40,6 +40,8 @@
   <ItemGroup>
     <ProjectReference Include="$(Proj_JsonMethod)" />
     <ProjectReference Include="$(Proj_DeclarativeLedger)" />
+    <!-- 键契约闭合 CLI（keycontract-verify）：判据唯一实现 = Modules.KeySpace.Contract（本件只做 IO 接线）。 -->
+    <ProjectReference Include="$(Proj_KeySpace)" />
     <!-- A1/D10：聚拢声明校验唯一实现（GatherSpecLoader Validate/ResolveInheritance）。
          本工具只做 CLI 接线与 issues 输出，禁第二份声明解析。 -->
     <ProjectReference Include="$(Proj_Gather)" />

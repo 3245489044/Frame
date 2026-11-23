@@ -19,7 +19,7 @@ foreach ($p in @($planScript, $verifyScript)) {
 }
 
 $plan = & $planScript -Changed $Changed -Configuration $Configuration -Json | ConvertFrom-Json
-$required = @('KeyOpsClosedSet', 'KeyDeclSingleSource', 'KeyRoundTrip', 'KeyCorpusGolden')
+$required = @('KeyOpsClosedSet', 'KeyDeclSingleSource', 'KeyRoundTrip', 'KeyCorpusGolden', 'KeySpaceCoverage')
 $planned = @($plan.Gates)
 $missing = @($required | Where-Object { $planned -notcontains $_ })
 if ($missing.Count -gt 0) {

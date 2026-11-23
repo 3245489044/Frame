@@ -57,6 +57,7 @@ public interface IContainerCommandPort
     Task<ContainerRoot> CreateAsync(CreateContainerCommand cmd, CancellationToken ct = default);
     Task AttachTaskAsync(AttachTaskCommand cmd, CancellationToken ct = default);
     Task DetachTaskAsync(DetachTaskCommand cmd, CancellationToken ct = default);
+    Task<bool> RenameAsync(RenameContainerCommand cmd, CancellationToken ct = default);
     Task<bool> DeleteAsync(DeleteContainerCommand cmd, CancellationToken ct = default);
 }
 

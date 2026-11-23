@@ -123,10 +123,14 @@ else {
 $libDir = Join-Path $Root 'Projects\Plug\Agent\src\Agent.Ui\Core'
 if (Test-Path $libDir) {
     $libText = [string]::Join("`n", @(Get-ChildItem -Path $libDir -Filter '*.cs' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }))
-    foreach ($fn in @('AgentUi_DbTableHtml', 'AgentUi_DbTableMessageDispatch')) {
+    foreach ($fn in @('AgentUi_DbTableHtml')) {
         if ($libText -notmatch [regex]::Escape("`"$fn`"")) {
             $violations.Add("[G2] 数据库页入口函数未注册: $fn")
         }
+    }
+    # DB 命令面并入唯一桥（U1）：不再要求独立 AgentUi_DbTableMessageDispatch 注册。
+    if ($libText -notmatch 'HandleDbCommandAsync') {
+        $violations.Add('[G2] DB 命令面未接入唯一消息桥（HandleDbCommandAsync 缺位）')
     }
 }
 else {

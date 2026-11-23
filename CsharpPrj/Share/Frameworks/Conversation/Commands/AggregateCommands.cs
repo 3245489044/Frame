@@ -30,6 +30,13 @@ public sealed record DetachTaskCommand(
     CreationIntent Intent,
     string Actor);
 
+/// <summary>重命名历史根（容器通用能力；只改展示名，不改身份键）。</summary>
+public sealed record RenameContainerCommand(
+    ContainerKey Key,
+    string? Name,
+    CreationIntent Intent,
+    string Actor);
+
 /// <summary>删除历史根（聚合自身：图根/边 + 根会话 + 会话日志；不顺带删 task）。</summary>
 public sealed record DeleteContainerCommand(
     ContainerKey Key,

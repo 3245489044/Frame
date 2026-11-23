@@ -186,6 +186,29 @@ public sealed class ContainerCommandService : IContainerCommandPort
         await _relations.DetachTaskAsync(historyKey.Value, cmd.Task.Value, ct).ConfigureAwait(false);
     }
 
+    public async Task<bool> RenameAsync(RenameContainerCommand cmd, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        var decision = _gate.AuthorizeHistory(cmd.Intent, cmd.Actor);
+        if (!decision.Allowed)
+            throw new InvalidOperationException($"重命名历史被拒绝：{decision.Reason}");
+
+        var key = Normalize(cmd.Key);
+        var existing = await _roots.GetAsync(key, ct).ConfigureAwait(false);
+        if (existing is null)
+        {
+            _diagnostics.Report("HistoryCommand_rename_missing", new { history = key.Value });
+            return false;
+        }
+
+        // 展示名唯一承载面 = 根行（Doc.Name）；图锚点标签同步写，避免两处显示名漂移。
+        var renamed = existing.Rename(cmd.Name);
+        await _roots.CreateAsync(renamed, ct).ConfigureAwait(false);
+        await _relations.CreateAsync(key.Value, renamed.Name, ct).ConfigureAwait(false);
+        _diagnostics.Report("HistoryCommand_renamed", new { history = key.Value, name = renamed.Name });
+        return true;
+    }
+
     public async Task<bool> DeleteAsync(DeleteContainerCommand cmd, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);

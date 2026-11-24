@@ -37,6 +37,19 @@ public enum UiTextEditability
     Readonly = 1,
 }
 
+/// <summary>文本槽的触发手势：单击 / 双击 / 无手势（默认双击，避免单击误进编辑）。</summary>
+public enum UiEditGesture
+{
+    /// <summary>不提供编辑手势（只展示；仍可由外部命令驱动）。</summary>
+    None = 0,
+
+    /// <summary>单击触发编辑（触屏/降级形态）。</summary>
+    Click = 1,
+
+    /// <summary>双击触发编辑（默认）。</summary>
+    DoubleClick = 2,
+}
+
 /// <summary>
 /// 一条可见文本槽：身份 + 标签 + 值 + 出口（可编辑性/只读原因）+ 编辑态载荷。
 /// <para>编辑态字段（<see cref="Editing"/> 为 true 时）为必填：<see cref="EditInputName"/> /
@@ -61,7 +74,8 @@ public sealed record UiTextFieldModel(
     string? CancelRoute = null,
     string? CancelPayload = null,
     string? CommitLabel = null,
-    string? CancelLabel = null);
+    string? CancelLabel = null,
+    UiEditGesture EditGesture = UiEditGesture.DoubleClick);
 
 /// <summary>
 /// 分区一行：稳定键 + 标题 + 文本槽集合（+ 徽标/端口/选择载荷）。

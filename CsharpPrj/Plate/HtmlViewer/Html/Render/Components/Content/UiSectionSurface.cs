@@ -218,6 +218,7 @@ public static class UiSectionSurface
             ["label"] = field.Label ?? string.Empty,
             ["value"] = field.Value ?? string.Empty,
             ["editable"] = editable ? "1" : string.Empty,
+            ["editGesture"] = GestureOf(field, editable),
             ["editRoute"] = field.EditRoute ?? string.Empty,
             ["editPayload"] = field.EditPayload ?? string.Empty,
             ["hasReason"] = string.IsNullOrWhiteSpace(reason) ? string.Empty : "1",
@@ -225,6 +226,18 @@ public static class UiSectionSurface
             ["note"] = field.Note ?? string.Empty,
             ["hasNote"] = string.IsNullOrWhiteSpace(field.Note) ? string.Empty : "1",
         });
+    }
+
+    /// <summary>手势出口（只对可编辑槽有意义；只读/引用位恒 none）。</summary>
+    private static string GestureOf(UiTextFieldModel field, bool editable)
+    {
+        if (!editable) return "none";
+        return field.EditGesture switch
+        {
+            UiEditGesture.Click => "click",
+            UiEditGesture.DoubleClick => "dblclick",
+            _ => "none",
+        };
     }
 
     private static bool HasRequiredTemplates(IReadOnlyDictionary<string, string>? templates)

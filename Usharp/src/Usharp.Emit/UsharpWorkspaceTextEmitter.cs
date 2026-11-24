@@ -134,14 +134,21 @@ public static class UsharpWorkspaceTextEmitter
         return new UsharpWorkspaceTextResult(document.ToJsonString(Indented), hash, diagnostics);
     }
 
-    private static JsonObject BuildText(UsharpRecord body, string part, string slot, int order) => new()
+    private static JsonObject BuildText(UsharpRecord body, string part, string slot, int order)
     {
-        ["part"] = part,
-        ["slot"] = slot,
-        ["kind"] = UsharpRecordJson.Str(body, "kind", string.Empty),
-        ["source"] = UsharpRecordJson.Str(body, "source", string.Empty),
-        ["edit"] = UsharpRecordJson.Bool(body, "edit", false),
-        ["reason"] = UsharpRecordJson.Str(body, "reason", string.Empty),
-        ["order"] = order,
-    };
+        var edit = UsharpRecordJson.Bool(body, "edit", false);
+        return new JsonObject
+        {
+            ["part"] = part,
+            ["slot"] = slot,
+            ["kind"] = UsharpRecordJson.Str(body, "kind", string.Empty),
+            ["source"] = UsharpRecordJson.Str(body, "source", string.Empty),
+            ["edit"] = edit,
+            ["reason"] = UsharpRecordJson.Str(body, "reason", string.Empty),
+            ["gesture"] = UsharpRecordJson.Str(body, "gesture", edit ? "dblclick" : "none"),
+            ["pointer"] = UsharpRecordJson.Str(body, "pointer", string.Empty),
+            ["command"] = UsharpRecordJson.Str(body, "command", string.Empty),
+            ["order"] = order,
+        };
+    }
 }

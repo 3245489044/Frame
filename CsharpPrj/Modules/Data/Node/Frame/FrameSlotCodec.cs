@@ -20,10 +20,24 @@ public sealed class FrameSlotCodec
         new(@"^f(?<seq>[1-9][0-9]*)\.(?<slot>[A-Za-z][A-Za-z0-9_-]*)$", RegexOptions.CultureInvariant);
 
     private readonly IReadOnlyList<string> _slots;
+    private readonly IReadOnlyDictionary<string, string> _fixedPointers;
 
     /// <param name="slots">合法槽集合（声明驱动；空 ⇒ 任何槽都非法，fail-closed）。</param>
     public FrameSlotCodec(IReadOnlyList<string> slots)
-        => _slots = slots ?? throw new ArgumentNullException(nameof(slots));
+        : this(slots, null)
+    {
+    }
+
+    /// <param name="slots">合法帧槽集合（声明驱动；空 ⇒ 任何帧槽都非法，fail-closed）。</param>
+    /// <param name="fixedPointers">固定槽 → JSON Pointer 模板（如 input → /input/text；空 ⇒ 无固定槽）。</param>
+    public FrameSlotCodec(IReadOnlyList<string> slots, IReadOnlyDictionary<string, string>? fixedPointers)
+    {
+        _slots = slots ?? throw new ArgumentNullException(nameof(slots));
+        _fixedPointers = fixedPointers ?? EmptyPointers;
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyPointers =
+        new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>编码槽名（seq ≥ 1）。</summary>
     public string Encode(long seq, string slot)
@@ -67,5 +81,17 @@ public sealed class FrameSlotCodec
         path = "/parts/" + frameIndex.ToString(CultureInfo.InvariantCulture) + "/" + slot;
         return true;
     }
+
+    /// <summary>固定槽（非帧）→ 声明 JSON Pointer（未声明 ⇒ false；禁在调用点拼路径）。</summary>
+    public bool TryResolveFixedPointer(string? slot, out string pointer)
+    {
+        pointer = string.Empty;
+        if (string.IsNullOrWhiteSpace(slot)) return false;
+        return _fixedPointers.TryGetValue(slot!.Trim(), out pointer!) && !string.IsNullOrWhiteSpace(pointer);
+    }
+
+    /// <summary>固定槽 → 文档路径（与 <see cref="TryResolveFixedPointer"/> 同源）。</summary>
+    public bool TryBuildFixedPath(string? slot, out string path)
+        => TryResolveFixedPointer(slot, out path);
 }
 

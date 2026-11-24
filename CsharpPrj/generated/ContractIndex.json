@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-23T15:51:24.6823168Z",
+  "builtAt": "2026-11-24T14:02:29.8714442Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -1900,10 +1900,10 @@
       "truncated": true,
       "byRole": {
         "Gate": 1,
-        "Test": 14,
+        "Test": 12,
         "Declaration": 1,
         "Code": 18,
-        "Doc": 284,
+        "Doc": 286,
         "Other": 82
       },
       "hits": [
@@ -3981,6 +3981,20 @@
         },
         {
           "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 28,
+          "role": "Doc",
+          "text": "| N-04 声明面同时存在三种 `level=node` 位置，各自的键与保留期不同 | `task-node.ushar:7-8`（task-node，`{storage}.{node}`，record-type=node）· `process.ushar:9-10`（process-node，`proc.{container}`，form=stream）· `round.ushar:13-1"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 31,
+          "role": "Doc",
+          "text": "| N-07 过程域声明自己就是「任务 → 轮 → 帧 单行聚合」的展示面 | `process.ushar:23-24`（retention=presentational：过程面板）· `:9-10`（key=proc.{container}） | 已证实 | 其 `life.round` 标签说明帧带轮归属 | 声明面 |"
+        },
+        {
+          "repo": "Main",
           "file": "Docs/analysis/2026/11/11.3/2026-11-03-节点任务历史关系-工作流化与数据流化-通用框架重构设计与施工单.md",
           "line": 243,
           "role": "Doc",
@@ -4692,20 +4706,6 @@
           "line": 117,
           "role": "Test",
           "text": "\"proc.task1.r2.tool-call.17\","
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Parsing.Keys.Tests/Parity/KeyGrammarParityTests.cs",
-          "line": 178,
-          "role": "Test",
-          "text": "// ---- ⑥ 过程键 proc.{c}.r{r}.{kind}.{ordinal}（声明绑定 = placements[].key） ----"
-        },
-        {
-          "repo": "Main",
-          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Parsing.Keys.Tests/Parity/KeyGrammarParityTests.cs",
-          "line": 182,
-          "role": "Test",
-          "text": "const string declared = \"proc.{container}.r{round}.{kind}.{ordinal}\";"
         }
       ]
     },
@@ -8841,11 +8841,11 @@
       "total": 400,
       "truncated": true,
       "byRole": {
-        "Gate": 5,
-        "Test": 101,
-        "Declaration": 42,
+        "Gate": 7,
+        "Test": 107,
+        "Declaration": 25,
         "Code": 9,
-        "Doc": 242,
+        "Doc": 251,
         "Other": 1
       },
       "hits": [
@@ -8855,6 +8855,20 @@
           "line": 115,
           "role": "Code",
           "text": "/// <param name=\"classId\">呈现类 id（tool-call/answer…）。</param>"
+        },
+        {
+          "repo": "Frame",
+          "file": "PowerShellScript/Modules/Node/Check-NodeFramework.ps1",
+          "line": 365,
+          "role": "Gate",
+          "text": "$frameKindLiteralRegex = '\\\"(message|assistant-message|user-message|answer|verdict|tool-call|tool-result|tool-progress|llm-call|llm-text|stage)\\\"'"
+        },
+        {
+          "repo": "Frame",
+          "file": "PowerShellScript/Modules/Node/Check-NodeFramework.ps1",
+          "line": 371,
+          "role": "Gate",
+          "text": "$iNegKind = 'roles[\"tool-call\"] = spec;'"
         },
         {
           "repo": "Frame",
@@ -10209,6 +10223,76 @@
         },
         {
           "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 67,
+          "role": "Doc",
+          "text": "| 消息行内「执行 2 ▶ search_codebase / 运行 2」折叠块 | **帧**（tool-call / stage 帧） | 由对话行模板的折叠段渲染（`templates.default.json` 的 `attach`/过程行族；`process.ushar:23-24` 声明其为「过程面板」） |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/12-任务中栏两模块化-提示词选择式与链式节点-方案.md",
+          "line": 34,
+          "role": "Doc",
+          "text": "| 轮行里只有「执行帧 2: tool-call, tool-result」摘要 | `WorkspaceSectionBuilder.cs:286-290`（`FormatFrames`） | 帧被压成一行文本，**链信息与逐节点身份被丢弃** |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/12-任务中栏两模块化-提示词选择式与链式节点-方案.md",
+          "line": 50,
+          "role": "Doc",
+          "text": "└─ 行 = 一个节点（message / llm-call / llm-text / tool-call / tool-result / stage / answer / verdict）"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/12-任务中栏两模块化-提示词选择式与链式节点-方案.md",
+          "line": 51,
+          "role": "Doc",
+          "text": "├─ 链边：seq 升序；tool-call ↔ tool-result 按 callId 配对；轮内成串，轮间串接"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/12-任务中栏两模块化-提示词选择式与链式节点-方案.md",
+          "line": 75,
+          "role": "Doc",
+          "text": "kind   ∈ {message, llm-call, llm-text, tool-call, tool-result, stage, answer, verdict}"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/12-任务中栏两模块化-提示词选择式与链式节点-方案.md",
+          "line": 86,
+          "role": "Doc",
+          "text": "2. `tool-call` 与紧随其后的 `tool-result` 若 `callId` 相同 ⇒ 同一链接点（成对呈现，禁用两条平行线）。"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/12-任务中栏两模块化-提示词选择式与链式节点-方案.md",
+          "line": 95,
+          "role": "Doc",
+          "text": "| `tool-call` | 参数覆写 + 禁用 + 重跑 | `round-part` |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/13-节点包含与通用覆写-未完成与硬编码清单.md",
+          "line": 23,
+          "role": "Doc",
+          "text": "| Frame（`Modules.Node.Frame/Projection`） | 链计划、配对规则、边类型、覆写合并、覆写 schema/校验、槽文法编解码、原因码分类 | 任何 `round/tool-call/parts` 等领域词 |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/13-节点包含与通用覆写-未完成与硬编码清单.md",
+          "line": 96,
+          "role": "Doc",
+          "text": "| H-1 | `RoundNodeProjection.cs:15-19` | 帧角色表仅 `tool-call` / `tool-result`，其余全 plain | `Modules.Node.Frame` 新增 `FrameRoleMap`（从声明注入）；Agent 只提供 `kind` 字符串 | 已证实 |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/13-节点包含与通用覆写-未完成与硬编码清单.md",
+          "line": 97,
+          "role": "Doc",
+          "text": "| H-2 | `WorkspaceSectionBuilder.cs:246-247` | 可编辑白名单 `message/assistant-message/user-message/answer/tool-call/tool-result` | `Modules.Node.Frame` 新增 `FrameEditPolicy`（role/kind → 可编辑动作集，声明驱动）；渲染器只读策略"
+        },
+        {
+          "repo": "Main",
           "file": "Docs/analysis/2026/11/11.6/2026-11-06-渲染全面化与跨载体通用渲染框架-声明式主体框架设计与施工单.md",
           "line": 292,
           "role": "Doc",
@@ -10542,6 +10626,34 @@
           "line": 19,
           "role": "Doc",
           "text": "一个被广泛持有的隐含假设是：提示词分级是一种适用于任何场景的\"写作技巧精进\"。本文的第一个主张是反驳这一假设——**分级并非普遍最佳实践，而是由两个前提条件共同触发的结构性必然**：**循环**（multi-turn iterative execution，多轮迭代执行）与 **Agent**（autonomous, tool-calling, goal-directed operation，自主"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Node.Tests/Frame/FrameChainPlanTests.cs",
+          "line": 14,
+          "role": "Test",
+          "text": "[\"tool-call\"] = new(\"tool-call\", FrameRoleIds.Call, null),"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Node.Tests/Frame/FrameChainPlanTests.cs",
+          "line": 23,
+          "role": "Test",
+          "text": "new FrameChainItem(\"1#1\", \"tool-call\", 1, 1, CallId: \"c1\"),"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Node.Tests/Frame/FrameChainPlanTests.cs",
+          "line": 76,
+          "role": "Test",
+          "text": "new FrameChainItem(\"1#1\", \"tool-call\", 1, 1, CallId: \"c1\"),"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Frame/CSharpTest/Modules.Tests/Node.Tests/Frame/FrameChainPlanTests.cs",
+          "line": 92,
+          "role": "Test",
+          "text": "new FrameChainItem(\"1#1\", \"tool-call\", 1, 1),"
         },
         {
           "repo": "Main",
@@ -10972,6 +11084,13 @@
         },
         {
           "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Launcher.Tests/Conversation/WorkspaceSectionBuilderTests.cs",
+          "line": 50,
+          "role": "Test",
+          "text": "new RoundNodeFrame(\"tool-call\", 1, Tool: \"search_codebase\"),"
+        },
+        {
+          "repo": "Main",
           "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Modules.Tests/Context/ObservabilityMessageSourceTests.cs",
           "line": 30,
           "role": "Test",
@@ -11186,6 +11305,13 @@
           "line": 42,
           "role": "Test",
           "text": "Assert.AreEqual(\"tool-call\", classified!.SubAgentTag);"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Modules.Tests/RoundNodePayloadReadTests.cs",
+          "line": 21,
+          "role": "Test",
+          "text": "new RoundPart(\"tool-call\", 1, Tool: \"search_codebase\", Input: \"{\\\"q\\\":\\\"x\\\"}\"),"
         },
         {
           "repo": "Main",
@@ -11522,132 +11648,6 @@
           "line": 84,
           "role": "Doc",
           "text": "2. **共享规则驻留**：`r-usharp-*` 追加在共享配置 `local-llm.rules.ushar`（与既有 `r-create-task` / `r-cline-tool-call` 同为 test 规则），运行其他输入不受影响；标记为 `USHARP_*` 专有前缀。"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/README.md",
-          "line": 30,
-          "role": "Doc",
-          "text": "| **子智能体单步功能** | `agent_subagent/agent_subagent_function_test` | 带标签 task → `subagent-single-step`：`tool-catalog` index/describe、`tool-call` 确定性直调、写工具幂等门、非法 op、未登记标签负对照；强判据 = 任务终态 + 结果节点 `result:<task"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/_deprecated/keyspaces/agent.keyspace.json",
-          "line": 260,
-          "role": "Declaration",
-          "text": "\"llm-iteration\", \"llm-text\", \"llm-reasoning\", \"tool-call\", \"tool-progress\", \"tool-result\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/cline/recognizers.json",
-          "line": 13,
-          "role": "Declaration",
-          "text": "\"tool-call\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/cline/recognizers.json",
-          "line": 144,
-          "role": "Declaration",
-          "text": "\"kind\": \"tool-call\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/cline/recognizers.json",
-          "line": 291,
-          "role": "Declaration",
-          "text": "\"kind\": \"tool-call\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/cline/recognizers.json",
-          "line": 613,
-          "role": "Declaration",
-          "text": "\"kind\": \"tool-call\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/cline/round-shape.ushar",
-          "line": 11,
-          "role": "Declaration",
-          "text": "pairings   = tool-call ⇄ tool-result by callId"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/subagents.ushar",
-          "line": 69,
-          "role": "Declaration",
-          "text": "[SubAgent] tool-call:"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/subagents.ushar",
-          "line": 70,
-          "role": "Declaration",
-          "text": "agent = tool-call"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/agents/subagents.ushar",
-          "line": 72,
-          "role": "Declaration",
-          "text": "skills = tool-call"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/generated/logical-refs.generated.json",
-          "line": 322,
-          "role": "Declaration",
-          "text": "\"slug\": \"tool-call\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/generated/logical-refs.generated.json",
-          "line": 324,
-          "role": "Declaration",
-          "text": "\"rel\": \"skills/internal/tool-call/SKILL.md\","
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/keyspaces/agent/agent.keyspace.ushar",
-          "line": 107,
-          "role": "Declaration",
-          "text": "axis domain.process/kind | shape=text | required=False | allowed=stage,endpoint,llm-call,tool,cost,workflow-plan,workflow-step,llm-iteration,llm-text,llm-output,llm-reasoning,tool-call,tool-progress,t"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/keyspaces/contract/contract-consts.ushar",
-          "line": 227,
-          "role": "Declaration",
-          "text": "ToolCall = \"tool-call\""
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/keyspaces/identity.ushar",
-          "line": 11,
-          "role": "Declaration",
-          "text": "[KeyLexicon] ProcessKind: stage, endpoint, llm-call, llm-iteration, llm-output, tool-call, tool-progress, tool-result, say-text, say-command, say-command-output, say-diff, ask-question, notice, usage,"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/keyspaces/identity.ushar",
-          "line": 19,
-          "role": "Declaration",
-          "text": "[KeyLexicon] RecognizedKind: stage, endpoint, llm-call, tool, cost, workflow-plan, workflow-step, llm-iteration, llm-text, llm-reasoning, tool-call, tool-progress, tool-result, say-text, say-command, "
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/model/conversation/conversation-canon.ushar",
-          "line": 12,
-          "role": "Declaration",
-          "text": "tool-call         → CanonicalNodeType.Action    | slot=invoke"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/model/history/history-loop.ushar",
-          "line": 35,
-          "role": "Declaration",
-          "text": "[Ref] DefaultToolSubAgent: HistoryDispatchPolicy:default_tool_sub_agent | edge=defaults | src=default_tool_sub_agent | tgt=tool-call | intent=consume"
         }
       ]
     },
@@ -11656,14 +11656,14 @@
       "kind": "LocValue",
       "pattern": "agent_round",
       "note": "loc 受控词（单值态/下划线形）",
-      "total": 48,
+      "total": 52,
       "truncated": false,
       "byRole": {
         "Gate": 0,
-        "Test": 1,
-        "Declaration": 19,
+        "Test": 3,
+        "Declaration": 20,
         "Code": 3,
-        "Doc": 19,
+        "Doc": 20,
         "Other": 6
       },
       "hits": [
@@ -11767,6 +11767,13 @@
         },
         {
           "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/05-N1实施记录.md",
+          "line": 10,
+          "role": "Doc",
+          "text": "- 反解表的键是 **loc 值**（当前唯一值 `agent_round`），值是位置 id 集；"
+        },
+        {
+          "repo": "Main",
           "file": "Docs/analysis/2026/11/11.6/powershell/gate-extraction/RefactorPlan.md",
           "line": 143,
           "role": "Doc",
@@ -11857,6 +11864,20 @@
           "text": "TaskKey = \"tp_subagent_roundtrip\","
         },
         {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Operation.Tests/WorkspacePartResolverTests.cs",
+          "line": 92,
+          "role": "Test",
+          "text": "Assert.AreEqual(\"agent_round\", loc.LastLoc);"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Operation.Tests/WorkspacePartResolverTests.cs",
+          "line": 115,
+          "role": "Test",
+          "text": "public IReadOnlyList<string> DeclaredLocs { get; } = new[] { \"agent_round\" };"
+        },
+        {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 29,
@@ -11873,119 +11894,126 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 54,
+          "line": 55,
           "role": "Declaration",
           "text": "archive_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 55,
+          "line": 56,
           "role": "Declaration",
           "text": "archive_raw = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 56,
+          "line": 57,
           "role": "Declaration",
           "text": "archive_raw_legacy = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 57,
+          "line": 58,
           "role": "Declaration",
           "text": "legacy_history = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 58,
+          "line": 59,
           "role": "Declaration",
           "text": "observability_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 59,
+          "line": 60,
           "role": "Declaration",
           "text": "process_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
-          "line": 60,
-          "role": "Declaration",
-          "text": "raw_node = agent_round"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 61,
           "role": "Declaration",
-          "text": "resource_node = agent_round"
+          "text": "prompt_segment = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 62,
           "role": "Declaration",
-          "text": "round_node = agent_round"
+          "text": "raw_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 63,
           "role": "Declaration",
-          "text": "segment_context = agent_round"
+          "text": "resource_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 64,
           "role": "Declaration",
-          "text": "segment_node = agent_round"
+          "text": "round_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 65,
           "role": "Declaration",
-          "text": "segment_stream_node = agent_round"
+          "text": "segment_context = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 66,
           "role": "Declaration",
-          "text": "session_message = agent_round"
+          "text": "segment_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 67,
           "role": "Declaration",
-          "text": "session_message_node = agent_round"
+          "text": "segment_stream_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 68,
           "role": "Declaration",
-          "text": "session_view = agent_round"
+          "text": "session_message = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 69,
           "role": "Declaration",
-          "text": "session_view_node = agent_round"
+          "text": "session_message_node = agent_round"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
           "line": 70,
+          "role": "Declaration",
+          "text": "session_view = agent_round"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
+          "line": 71,
+          "role": "Declaration",
+          "text": "session_view_node = agent_round"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/Config/nodes/foundation/placement.ushar",
+          "line": 72,
           "role": "Declaration",
           "text": "task_node = agent_round"
         },
@@ -12001,7 +12029,7 @@
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
           "line": 545,
           "role": "Code",
-          "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"raw_node\", \"resource_node\", \"round_node\", \"segment_cont"
+          "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"prompt_segment\", \"raw_node\", \"resource_node\", \"round_no"
         }
       ]
     },
@@ -12010,14 +12038,14 @@
       "kind": "Placement",
       "pattern": "process-node",
       "note": "过程域位置 id",
-      "total": 41,
+      "total": 53,
       "truncated": false,
       "byRole": {
-        "Gate": 0,
+        "Gate": 4,
         "Test": 9,
         "Declaration": 3,
         "Code": 6,
-        "Doc": 22,
+        "Doc": 30,
         "Other": 1
       },
       "hits": [
@@ -12090,6 +12118,62 @@
           "line": 98,
           "role": "Doc",
           "text": "| process | `process-node` | `event` | `container` | `stream-default` | `stream-frames` |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/03-实施记录.md",
+          "line": 11,
+          "role": "Doc",
+          "text": "1. `placement` 用**运行期 id**（连字符形）：`task-node` / `process-node`；声明面 `[Space] LocPlacement` 为下划线形，归一只在 `UsharpLocPlacementEmitter`。"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/05-N1实施记录.md",
+          "line": 9,
+          "role": "Doc",
+          "text": "- `placement`（`task-node` / `process-node`）属于 `LocPlacement` 空间，**不在** `[Space] Loc` 值域（`placement.ushar:28-29` vs `:32-50`）；"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 12,
+          "role": "Doc",
+          "text": "2. **任务确实把运行记录拆成了多类节点**：声明面同时存在 `task-node`（任务定义）、`process-node`（过程帧容器）、`round-node`（一轮一行）三种 `level=node` 位置（`task-node.ushar:7-8` / `process.ushar:9-10` / `round.ushar:13-14`）；聚拢后每一行都被投影成一张卡片（`Worksp"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 28,
+          "role": "Doc",
+          "text": "| N-04 声明面同时存在三种 `level=node` 位置，各自的键与保留期不同 | `task-node.ushar:7-8`（task-node，`{storage}.{node}`，record-type=node）· `process.ushar:9-10`（process-node，`proc.{container}`，form=stream）· `round.ushar:13-1"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 56,
+          "role": "Doc",
+          "text": "- `process-node`：过程帧容器（`process.ushar:9-10`，保留期写的是「任务 → 轮 → 帧 单行聚合」）；"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 71,
+          "role": "Doc",
+          "text": "① 中栏节点列表把 `task-node / process-node / round-node` 三类平级展示；"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 154,
+          "role": "Doc",
+          "text": "| J1 | `WorkspacePart` 中 `source=domain:*` 且 `kind=live` 的条目里，`placement` 只能是 `round-node`（节点列表唯一粒度） | 出现 `task-node` / `process-node` 作为 live 节点源 ⇒ block |"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.24/2026-11-24-工作台两部分声明化与loc控制反转/08-节点粒度治理-一轮一节点-方案.md",
+          "line": 182,
+          "role": "Doc",
+          "text": "| R-3 | 既有数据：已写入的 `task-node` / `process-node` 行仍在库 | `task-node.ushar:8` / `process.ushar:10` | 读侧按新口径过滤（不迁移历史数据）；旧行保留可回放 |"
         },
         {
           "repo": "Main",
@@ -12253,6 +12337,34 @@
           "text": "Assert.IsTrue(spec.Placements.TryGet(\"process-node\", out var placement), \"应声明落库位置 process-node\");"
         },
         {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Tools/Gate/Agent/Contract/Check-LocInversion.ps1",
+          "line": 26,
+          "role": "Gate",
+          "text": "$literalPattern = '\"(task-node|task-nodes|round-node|session-view|process-node|archive-raw|raw-node|resource-node)\"'"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
+          "line": 8,
+          "role": "Gate",
+          "text": "J2 过程域不得作为节点源：part 的 source=domain:process 或 placement=process-node ⇒ 违规（帧不升格为节点）。"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
+          "line": 123,
+          "role": "Gate",
+          "text": "if ($source -eq 'domain:process' -or $placement -eq 'process-node') {"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
+          "line": 140,
+          "role": "Gate",
+          "text": "@{ Name = 'process-as-live'; Expect = 1; Records = @(New-SyntheticPart 'p.proc' 'task' 'live' 'domain:process' 'process-node') },"
+        },
+        {
           "repo": "Projects",
           "file": "Plug/Agent/Config/instances/nodes.json",
           "line": 14,
@@ -12313,13 +12425,13 @@
   ],
   "summary": {
     "factCount": 9,
-    "hitCount": 1732.0,
+    "hitCount": 1748.0,
     "byRole": {
-      "Gate": 27,
-      "Test": 188,
-      "Declaration": 89,
+      "Gate": 33,
+      "Test": 194,
+      "Declaration": 73,
       "Code": 361,
-      "Doc": 960,
+      "Doc": 980,
       "Other": 107
     },
     "truncatedFacts": [
@@ -12330,15 +12442,15 @@
     "repoLines": [
       {
         "repo": "Frame",
-        "lines": 486
+        "lines": 488
       },
       {
         "repo": "Projects",
-        "lines": 576
+        "lines": 578
       },
       {
         "repo": "Main",
-        "lines": 1707
+        "lines": 1740
       }
     ]
   }

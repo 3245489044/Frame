@@ -97,6 +97,22 @@
       Note   = '轮节点单写（RN1–RN5）：写入口=1（RoundNodeWriter）/ 键由身份模板求值 / 未封轮拒写 / 负对照必红 / 扫描面≥5'
   }
 
+  NodeChain = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '链完整性（NC1–NC5）：链计划单实现 / 同序冲突可见（ConflictReason→ChainReason） / 原因码受控 / 槽文法单源 / 负对照必红'
+  }
+
+  SnapshotOverlaySingle = @{
+      Domain = 'Node'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '快照覆写单写（SO1–SO6）：合并实现=1 / 覆写写点=1 / 基底零写入 / 键派生注入 / schema 校验 / 负对照必红'
+  }
+
   RoundNodeShape = @{
       Domain = 'Node'
       Args   = @{ Check = $true; ShowDetail = $true }

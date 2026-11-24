@@ -74,6 +74,12 @@ public enum FrameEdgeType
     AnchorAttach,
     CallResult,
     GroupMember,
+
+    /// <summary>同组顺序边（前驱 → 后继；实例级）。</summary>
+    Sequence,
+
+    /// <summary>跨轮/跨组接续边（上一组末项 → 下一组首项；实例级）。</summary>
+    RoundNext,
 }
 
 /// <summary>帧间关系边（由序列计划派生；可复用 <c>Relations\EdgeReachability</c> 做闭包）。</summary>

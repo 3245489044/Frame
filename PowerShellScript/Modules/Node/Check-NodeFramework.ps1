@@ -361,18 +361,23 @@ $frameDomainIdentifierRegex = '(?<![A-Za-z0-9_])(Session|History|Agent)[A-Za-z]*
 $frameDomainLiteralRegex = '"[^"]*\b(session|history|task|agent)\b[^"]*"'
 $frameUiAssetRegex = '<\s*(div|span|table|img)\b|\bclass\s*=\s*"|\bstyle\s*=\s*"|templates\.'
 $frameFoldSurfaceRegex = '(?<![A-Za-z0-9_])(fold[A-Za-z]*|expanded|openLatest|RenderSurface|surfaces)(?![A-Za-z0-9_])'
+# 帧类别字面量（领域 kind）同样不得进通用件：角色/槽/可编辑性一律声明注入。
+$frameKindLiteralRegex = '\"(message|assistant-message|user-message|answer|verdict|tool-call|tool-result|tool-progress|llm-call|llm-text|stage)\"'
 
 # 正/负对照（防判据恒真/恒假）：负样必需命中，正样必须全放行。
 $iNegDomain = 'public sealed class SessionFrameIndex'
 $iNegUi = '<div class="row">'
 $iNegFold = 'public bool FoldOpen { get; init; }'
+$iNegKind = 'roles["tool-call"] = spec;'
 $iPos = 'public sealed record FrameRecord(string Kind, int Round, long Seq)'
 $iControlsOk = (($iNegDomain -match $frameDomainIdentifierRegex) -and
                 ($iNegUi -match $frameUiAssetRegex) -and
                 ($iNegFold -match $frameFoldSurfaceRegex) -and
+                ($iNegKind -match $frameKindLiteralRegex) -and
                 (-not ($iPos -match $frameDomainIdentifierRegex)) -and
                 (-not ($iPos -match $frameUiAssetRegex)) -and
-                (-not ($iPos -match $frameFoldSurfaceRegex)))
+                (-not ($iPos -match $frameFoldSurfaceRegex)) -and
+                (-not ($iPos -match $frameKindLiteralRegex)))
 if (-not $iControlsOk)
 {
     $violations.Add('[I/FR6] 对照失效：帧分区纯净判据恒真或恒假（负样须三命中，正样须三放行）')
@@ -403,6 +408,10 @@ if (Test-Path $frameDir)
             if ($line -match $frameFoldSurfaceRegex)
             {
                 $violations.Add("[I/FR9] $($f.FullName):$lineNo 帧分区出现折叠/面序词（属视图状态，不进 Node）: $($line.Trim())")
+            }
+            if ($line -match $frameKindLiteralRegex)
+            {
+                $violations.Add("[I/FR10] $($f.FullName):$lineNo 帧分区出现领域 kind 字面量（角色/槽须声明注入）: $($line.Trim())")
             }
         }
     }

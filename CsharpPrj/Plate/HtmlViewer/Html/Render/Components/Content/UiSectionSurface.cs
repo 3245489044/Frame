@@ -116,6 +116,38 @@ public static class UiSectionSurface
         }
     }
 
+    /// <summary>页级编辑唯一（INV-S5）：全页 <see cref="UiTextFieldModel.Editing"/> 计数 ≤ 1；&gt;1 ⇒ fail-fast。</summary>
+    public static void ValidatePage(IReadOnlyList<UiSectionModel> sections)
+    {
+        ArgumentNullException.ThrowIfNull(sections);
+
+        string? editing = null;
+        foreach (var section in sections)
+        {
+            if (section is null)
+                throw Invalid("page-section-null");
+
+            if (section.Rows is null)
+                throw Invalid("page-section-rows-required:" + section.Scope);
+
+            foreach (var row in section.Rows)
+            {
+                if (row?.Fields is null) continue;
+
+                foreach (var field in row.Fields)
+                {
+                    if (field is null || !field.Editing) continue;
+
+                    var id = field.Id.ToString();
+                    if (editing is not null)
+                        throw Invalid("field-editor-page-duplicate:" + editing + "," + id);
+
+                    editing = id;
+                }
+            }
+        }
+    }
+
     private static void ValidateField(UiSectionKind kind, string rowKey, UiTextFieldModel field)
     {
         var (editable, reason) = Effective(field, kind);

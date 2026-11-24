@@ -9,7 +9,15 @@
     #   目录重扫：Gate\Spec\*.gate.psd1（Schema='gate-spec-v1'）自描述登记；清单无同 Id 行时自动入册，
     #     故「门 → spec」迁移批次无须再回本文件逐条加行；两者并存则以清单行（Note/Args/Tier）为准。
     # ═══════════════════════════════════════════════════════════════════════════════════════
-    WorkflowStepSingle = @{
+    RenderLiteralLabel = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '渲染面文案单源（B4/C3）：builder+renderer 汉字字面量=0 · UiLocCatalog.Text 正对照≥1 · 扫描面文件≥2 · 负对照必红'
+  }
+
+  WorkflowStepSingle = @{
       Domain = 'Agent'
       Args   = @{ Check = $true; ShowDetail = $true }
       Tier   = 'fast'

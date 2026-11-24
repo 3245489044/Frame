@@ -33,6 +33,9 @@ public static class FrameEditReasonIds
     /// <summary>节点整体只读。</summary>
     public const string NodeReadonly = "node-readonly";
 
+    /// <summary>轮级固定槽未在声明面登记（声明新增槽前该槽只读）。</summary>
+    public const string RoundSlotUndeclared = "round-slot-undeclared";
+
     /// <summary>策略声明缺失（缺省策略生效，可见不猜）。</summary>
     public const string DeclarationMissing = "declaration-missing";
 }

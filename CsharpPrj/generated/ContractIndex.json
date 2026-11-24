@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-24T14:02:29.8714442Z",
+  "builtAt": "2026-11-24T15:55:29.0573250Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -12353,14 +12353,14 @@
         {
           "repo": "Main",
           "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
-          "line": 123,
+          "line": 183,
           "role": "Gate",
           "text": "if ($source -eq 'domain:process' -or $placement -eq 'process-node') {"
         },
         {
           "repo": "Main",
           "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
-          "line": 140,
+          "line": 200,
           "role": "Gate",
           "text": "@{ Name = 'process-as-live'; Expect = 1; Records = @(New-SyntheticPart 'p.proc' 'task' 'live' 'domain:process' 'process-node') },"
         },

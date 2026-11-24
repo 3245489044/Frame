@@ -608,6 +608,133 @@ function Test-ProvenanceConsumerAlignment {
     return [pscustomobject]@{ Producers = $producers; Rows = @($rows) }
 }
 
+function Test-ProvenanceLoadGroupAlignment {
+    <#
+    .SYNOPSIS
+        装载组副本 ↔ 上游生产者 的同代判定（唯一实现；计划收敛面与启动门共用）。
+
+    .DESCRIPTION
+        身份面统一：装配闭包声明（assembly-closure.json）为每个装载组声明 copyPolicy：
+          · producer   = 权威副本所在组（如 core / frame-csharp）
+          · mirror     = 必须与 upstream 生产者组同代的复制组（产品装载面）
+          · independent= 声明为独立副本面（不参与同代判定）
+        比较载体 = 装配闭包 A5 的结构化副本事实（CopyFacts，唯一扫描/指纹实现），本函数只做
+        「副本指纹 vs 权威指纹」的投影 ⇒ 不再需要每个消费工程各自产出 consumed 记录。
+
+    .OUTPUTS
+        { Ok; Reason; Groups[]; Rows[] }
+        Rows 项：{ Scope(组 id); Upstream; Name(程序集); State(Fresh|Stale|Unrecorded); Reason;
+                  RecordPath(组根); CopyFingerprint; AuthoritativeFingerprint }
+        Ok=$false ⇒ 判据不可得（声明/模块缺失或未声明 copyPolicy），调用方只可见化。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$GroupDeclarationPath,
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [string]$Configuration = 'Debug',
+        # 既定差异许可账（声明面；缺省 ⇒ 不豁免任何差异，全部判 Stale）。
+        [string]$AcceptedDriftPath = ''
+    )
+
+    $result = [pscustomobject]@{ Ok = $false; Reason = ''; Groups = @(); Rows = @() }
+    if (-not (Test-Path -LiteralPath $GroupDeclarationPath -PathType Leaf)) {
+        $result.Reason = 'group-declaration-missing'
+        return $result
+    }
+    $modulePath = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
+    if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
+        $result.Reason = 'closure-module-missing'
+        return $result
+    }
+
+    try { $decl = Get-Content -LiteralPath $GroupDeclarationPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { $result.Reason = 'group-declaration-unparsable'; return $result }
+
+    $groups = @($decl.groups)
+    if (@($groups | Where-Object { $null -ne $_.PSObject.Properties['copyPolicy'] }).Count -ne $groups.Count) {
+        # 旧 schema（无 copyPolicy）⇒ 判据不可判：禁把「未声明」读成「无需对齐」。
+        $result.Reason = 'copy-policy-undeclared'
+        return $result
+    }
+
+    Import-Module $modulePath -Force -DisableNameChecking
+    try {
+        $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
+        $drift = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
+    }
+    catch {
+        $result.Reason = ('closure-scan-exception:' + $_.Exception.Message)
+        return $result
+    }
+
+    $producerGroups = @($groups | Where-Object { [string]$_.copyPolicy -eq 'producer' } | ForEach-Object { [string]$_.id })
+    # 既定差异（在册）：声明过的第三方/独立构建面 —— 判据仍执行，但结论标 Accepted（不触发重建）。
+    $accepted = @()
+    if (-not [string]::IsNullOrWhiteSpace($AcceptedDriftPath)) {
+        if (-not (Test-Path -LiteralPath $AcceptedDriftPath -PathType Leaf)) {
+            $result.Reason = 'accepted-drift-missing'
+            return $result
+        }
+        try {
+            $ledger = Import-PowerShellDataFile -LiteralPath $AcceptedDriftPath
+            $accepted = @($ledger.AcceptedDrift | ForEach-Object { [string]$_.Assembly })
+        }
+        catch {
+            $result.Reason = 'accepted-drift-unparsable'
+            return $result
+        }
+    }
+
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($g in @($groups | Where-Object { [string]$_.copyPolicy -eq 'mirror' })) {
+        $upstream = [string]$g.upstream
+        $upstreamGroup = @($groups | Where-Object { [string]$_.buildTarget -eq $upstream -or [string]$_.id -eq $upstream }) |
+            Select-Object -First 1
+        if ($null -eq $upstreamGroup) {
+            $rows.Add([pscustomobject]@{
+                    Scope = [string]$g.id; Upstream = $upstream; Name = ''; State = 'Unrecorded'
+                    Reason = 'upstream-group-undeclared'; RecordPath = ''
+                    CopyFingerprint = ''; AuthoritativeFingerprint = ''
+                })
+            continue
+        }
+        $state = $states | Where-Object { [string]$_.Id -eq [string]$g.id } | Select-Object -First 1
+        if ($null -eq $state -or -not $state.RootExists) {
+            $rows.Add([pscustomobject]@{
+                    Scope = [string]$g.id; Upstream = $upstream; Name = ''; State = 'Unrecorded'
+                    Reason = 'group-root-missing'; RecordPath = ''
+                    CopyFingerprint = ''; AuthoritativeFingerprint = ''
+                })
+            continue
+        }
+        foreach ($d in @($drift | Where-Object { $_.Drift })) {
+            $facts = @($d.PSObject.Properties['CopyFacts'])
+            if ($facts.Count -eq 0 -or $null -eq $d.CopyFacts) { continue }
+            $authoritative = @($d.CopyFacts | Where-Object { $producerGroups -contains [string]$_.Group }) | Select-Object -First 1
+            if ($null -eq $authoritative) { continue }
+            $copy = @($d.CopyFacts | Where-Object { [string]$_.Group -eq [string]$g.id }) | Select-Object -First 1
+            if ($null -eq $copy) { continue }
+            $same = [string]::Equals([string]$copy.Fingerprint, [string]$authoritative.Fingerprint, [System.StringComparison]::OrdinalIgnoreCase)
+            $isAccepted = ($accepted -contains [string]$d.Assembly)
+            $rows.Add([pscustomobject]@{
+                    Scope                  = [string]$g.id
+                    Upstream               = $upstream
+                    Name                   = [string]$d.Assembly
+                    State                  = $(if ($same) { 'Fresh' } elseif ($isAccepted) { 'Accepted' } else { 'Stale' })
+                    Reason                 = $(if ($same) { 'copy-aligned' } elseif ($isAccepted) { 'accepted-drift' } else { 'copy-mismatch' })
+                    RecordPath             = [string]$state.Root
+                    CopyFingerprint        = [string]$copy.Fingerprint
+                    AuthoritativeFingerprint = [string]$authoritative.Fingerprint
+                })
+        }
+    }
+
+    $result.Ok = $true
+    $result.Groups = @($groups | ForEach-Object { [pscustomobject]@{ Id = [string]$_.id; BuildTarget = [string]$_.buildTarget; CopyPolicy = [string]$_.copyPolicy; Upstream = [string]$_.upstream } })
+    $result.Rows = @($rows.ToArray())
+    $result.Reason = 'measured'
+    return $result
+}
+
 function Test-ProvenanceAssemblyScope {
     <#
     .SYNOPSIS
@@ -1130,4 +1257,5 @@ function Invoke-ProvenanceSelfTest {
 
 Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Test-GenerationJudge, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
+    Test-ProvenanceLoadGroupAlignment,
     Test-ProvenanceSourceToProduct, Test-ProvenanceAssemblyScope, Invoke-ProvenanceSelfTest

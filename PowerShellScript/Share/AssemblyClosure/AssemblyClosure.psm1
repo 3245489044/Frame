@@ -304,6 +304,15 @@ function Get-ClosureDuplicateAssemblyDrift {
                 Distinct    = $lengths.Count
                 Drift       = $true
                 Fingerprint = 'length'
+                # 结构化副本表（同一实现的对外事实）：装配面判定与计划修复面共用，禁各自再扫目录。
+                CopyFacts   = @(for ($i = 0; $i -lt $hits.Count; $i++) {
+                        [pscustomobject]@{
+                            Group       = [string]$hits[$i].Group
+                            Path        = [string]$hits[$i].Path
+                            Length      = [int64]$hits[$i].Length
+                            Fingerprint = ('length:{0}' -f $hits[$i].Length)
+                        }
+                    })
                 Detail      = @(for ($i = 0; $i -lt $hits.Count; $i++) {
                         '{0}={1}B/len/{2}' -f $hits[$i].Group, $hits[$i].Length, $hits[$i].WrittenUtc.ToString('MM-dd HH:mm:ss')
                     })
@@ -356,6 +365,15 @@ function Get-ClosureDuplicateAssemblyDrift {
             Distinct    = $distinct.Count
             Drift       = ($distinct.Count -gt 1)
             Fingerprint = $algo
+            # 结构化副本表（同一实现的对外事实）：装配面判定与计划修复面共用，禁各自再扫目录。
+            CopyFacts   = @(for ($i = 0; $i -lt $hits.Count; $i++) {
+                    [pscustomobject]@{
+                        Group       = [string]$hits[$i].Group
+                        Path        = [string]$hits[$i].Path
+                        Length      = [int64]$hits[$i].Length
+                        Fingerprint = [string]$prints[$i]
+                    }
+                })
             Detail      = @(for ($i = 0; $i -lt $hits.Count; $i++) {
                     $fp = [string]$prints[$i]
                     if ($fp.Length -gt 12) { $fp = $fp.Substring(0, 12) }

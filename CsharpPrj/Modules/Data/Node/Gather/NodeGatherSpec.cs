@@ -372,7 +372,10 @@ public sealed record NodeGatherSpec(
                 shaped,
                 ReadTextList(entry["ports"]),
                 ReadText(entry["role"]),
-                ReadText(entry["presentation"]));
+                ReadText(entry["presentation"]),
+                ReadTextList(entry["fields"]),
+                ReadText(entry["write"]),
+                ReadText(entry["reason"]));
         }
 
         return shapings;

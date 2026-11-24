@@ -22,6 +22,9 @@ namespace Modules.Node.Gather;
 /// 角色是**呈现身份唯一来源**：分组/气泡/操作面板/终答均由此派生，禁在 C# 按 kind 写第二张表。</param>
 /// <param name="Presentation">呈现类（声明 <c>presentation=</c>；如 <c>bubble</c>/<c>orchestration</c>/<c>answer</c>）。
 /// 帧级字段注入的选择依据（选择表达式 <c>presentation hasany (…)</c>），替代按 kind 集合的多处判定。</param>
+/// <param name="EditorFields">可编辑字段白名单（声明 <c>fields=</c>；空/未声明 = 只读，fail-closed）。</param>
+/// <param name="WriteSpec">写规格（声明 <c>write=</c>；非空 = 该 kind 可写，空 = 只读）。</param>
+/// <param name="WriteReason">不可写原因（声明 <c>reason=</c>；可见化出口）。</param>
 public sealed record KindShaping(
     string Kind,
     string Family,
@@ -32,8 +35,17 @@ public sealed record KindShaping(
     bool Shaped,
     IReadOnlyList<string>? PortKeys = null,
     string? Role = null,
-    string? Presentation = null)
+    string? Presentation = null,
+    IReadOnlyList<string>? EditorFields = null,
+    string? WriteSpec = null,
+    string? WriteReason = null)
 {
     /// <summary>端口取值字段集（非空视图；未声明 ⇒ 空）。</summary>
     public IReadOnlyList<string> EffectivePortKeys => PortKeys ?? System.Array.Empty<string>();
+
+    /// <summary>可编辑字段白名单（非空视图；未声明 ⇒ 空 = 只读）。</summary>
+    public IReadOnlyList<string> EffectiveEditorFields => EditorFields ?? System.Array.Empty<string>();
+
+    /// <summary>是否可写（声明 <c>write=</c> 非空）。</summary>
+    public bool Editable => !string.IsNullOrWhiteSpace(WriteSpec);
 }

@@ -1,6 +1,11 @@
 {
   "htmlShell": "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" /><meta name=\"color-scheme\" content=\"{colorScheme}\" /><style>{css|raw}</style></head><body>{body|raw}</body></html>",
   "emptyP": "<p class=\"empty\">{text}</p>",
+  "basePane": "<section class=\"pane\" data-pane=\"{pane}\"><header class=\"pane-title\">{title|raw}</header><div class=\"pane-body\">{body|raw}</div></section>",
+  "paneHeader": "<header class=\"pane-title\">{title|raw}</header>",
+  "selectPane": "{body|raw}",
+  "previewPane": "<div class=\"pane-stack\">{body|raw}</div>",
+  "runPane": "{body|raw}",
   "layoutShell": "<div class=\"shell\">{selector|raw}<div class=\"shell-body\"><div class=\"shell-aside\" {pollAttrs|raw}><div class=\"panel-title\">{title|raw}<button type=\"button\" class=\"btn-icon\" data-poll-refresh {pollAttrs|raw} title=\"{refreshTitle}\">⟳</button></div>{tree|raw}</div><div class=\"shell-main\"><div class=\"shell-title\">{subtitle|raw}</div>{?runtime}{runtime|raw}{/}{history|raw}</div></div>{overlay|raw}</div>",
   "groupedPanel": "<details class=\"panel region-fold\" data-name=\"nodes-panel-{task}\" data-fold-key=\"nodes-panel-{task}\" data-default-open=\"1\"><summary class=\"panel-head\">{?title}{title}（{task}）{:else}分组（{task}）{/}</summary>{?note}<div class=\"panel-note\">{note}</div>{/}{?hasGroups}{#each groups}{>groupBlock}{/each}{:else}<div class=\"empty\">（暂无分组）</div>{/}</details>",
   "row": "{>@template}",

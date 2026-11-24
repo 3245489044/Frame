@@ -58,7 +58,10 @@ public sealed class DeclaredShaper : INodeShaper<DeclaredNodeShape>
             item.SourceKey,
             PortsOf(item, shaping.EffectivePortKeys),
             item.WriteDomain,
-            fields);
+            fields,
+            shaping.Editable,
+            shaping.EditorFields,
+            shaping.WriteReason ?? (shaping.Editable ? null : "gather:write-undeclared"));
     }
 
     /// <summary>端口取值：按声明 <c>ports=</c> 字段集读值并拆分（容 JSON 数组形 / 逗号分隔），保序去重；无值 ⇒ null。</summary>

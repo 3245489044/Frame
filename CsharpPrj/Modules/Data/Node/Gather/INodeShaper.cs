@@ -38,6 +38,9 @@ public interface INodeShaper<TShape>
 /// <param name="Ports">端口（取声明 <c>ports=</c> 字段值拆分；可空 = 不呈现端口）。</param>
 /// <param name="WriteDomain">写域（写/删/详读路由；可空 = 回退 <paramref name="DomainKey"/>）。</param>
 /// <param name="Facts">事实字段袋（帧字段随塑形透传；可空 = 无事实）。</param>
+/// <param name="Editable">是否可编辑（来源 = 声明 <c>write=</c>；缺省 false = fail-closed）。</param>
+/// <param name="EditorFields">可编辑字段白名单（声明 <c>fields=</c>；null = 只读）。</param>
+/// <param name="WriteReason">不可写原因码（可见化出口；可空）。</param>
 public sealed record DeclaredNodeShape(
     string Kind,
     string? Badge,
@@ -49,4 +52,7 @@ public sealed record DeclaredNodeShape(
     string? SourceKey = null,
     IReadOnlyList<string>? Ports = null,
     string? WriteDomain = null,
-    IReadOnlyDictionary<string, string>? Facts = null);
+    IReadOnlyDictionary<string, string>? Facts = null,
+    bool Editable = false,
+    IReadOnlyList<string>? EditorFields = null,
+    string? WriteReason = null);

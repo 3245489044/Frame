@@ -178,6 +178,18 @@
             DueWhen            = ''
         }
         @{
+            Name               = 'WorkspaceParts'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
+            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
+            GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'parts' }
+            Kind               = 'Json'
+            IgnoreJsonFields   = @()
+            SentinelPattern    = 'workspace-parts-v1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target parts -Apply'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
+        @{
             Name               = 'UiDeclarationCs'
             Artifact           = 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclarationCs.ps1'

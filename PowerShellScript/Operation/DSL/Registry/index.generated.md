@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（168 件）
+## Agent（173 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -86,6 +86,8 @@
 | `LlmControlContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-LlmControlContract.ps1` |
 | `LlmControlSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-LlmControlSingle.ps1` |
 | `LlmRoutingSurface` | full | 0 | Runtime | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-LlmRoutingSurface.ps1` |
+| `LocInversion` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-LocInversion.ps1` |
+| `LogicalRefDrift` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-LogicalRefDrift.ps1` |
 | `McpSemantics` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-McpSemantics.ps1` |
 | `MembershipReadSymmetry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-MembershipReadSymmetry.ps1` |
 | `MembershipSemanticsDeclared` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-MembershipSemanticsDeclared.ps1` |
@@ -105,6 +107,7 @@
 | `ProjectionSingleHost` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\ProjectionSingleHost.gate.psd1` |
 | `ProjectionStepLiveness` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-ProjectionStepLiveness.ps1` |
 | `PromptCacheStability` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-PromptCacheStability.ps1` |
+| `PromptManifestSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-PromptManifestSingleSource.ps1` |
 | `PromptSegments` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-PromptSegments.ps1` |
 | `PsSkillToolMap` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-PsSkillToolMap.ps1` |
 | `PublicApiAdditive` | fast | 0 | Boundary | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-PublicApiAdditive.ps1` |
@@ -126,6 +129,7 @@
 | `ShareMessagingBoundary` | fast | 0 | Boundary | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-ShareMessagingBoundary.ps1` |
 | `SignalDeclaration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-SignalDeclaration.ps1` |
 | `SignalTraceSchema` | fast | 0 | Observability | Closure | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-SignalTraceSchema.ps1` |
+| `SingleAnchor` | fast | 0 | Contract | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-SingleAnchor.ps1` |
 | `StateMachineDefinition` | fast | 0 | Runtime | Declaration | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineDefinition.ps1` |
 | `StateMachineSingleWriter` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineSingleWriter.ps1` |
 | `StateMachineTerminalOrder` | fast | 0 | Runtime | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineTerminalOrder.ps1` |
@@ -176,6 +180,7 @@
 | `WorkDispatchSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-WorkDispatchSingle.ps1` |
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WorkflowStepSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-WorkflowStepSingle.ps1` |
+| `WorkspacePartition` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkspacePartition.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
 ## Build（24 件）

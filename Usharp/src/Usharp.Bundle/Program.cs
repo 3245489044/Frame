@@ -80,6 +80,20 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"ui-declaration: fingerprint={ui.Fingerprint} errors={ui.Errors}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "ui-declaration" })
+    .Register(new CommandSpec("uiparts", "<configRoot> <outFile>", 2, (rest, output) =>
+    {
+        var parts = DeclaredBundleBuilder.BuildWorkspaceParts(rest[0]);
+        if (parts.Json is null)
+        {
+            Console.Error.WriteLine($"workspace-parts 不可产出：errors={parts.Errors}");
+            WriteErrorDiagnostics(parts.Diagnostics);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        DeclaredBundleBuilder.WriteUiDeclaration(rest[1], parts.Json);
+        output.WriteLine($"workspace-parts: fingerprint={parts.Fingerprint} errors={parts.Errors}");
+        return ConsoleCommandHost.ExitOk;
+    }) { ErrorLabel = "workspace-parts" })
     .Register(new CommandSpec("gatherviews", "<configRoot> <outFile>", 2, (rest, output) =>
     {
         var emitted = DeclaredBundleBuilder.BuildGatherViews(rest[0]);

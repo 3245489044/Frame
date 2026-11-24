@@ -2773,6 +2773,36 @@
         Note   = '取消令牌贯通（N1–N3）：接缝文件在位 / CancellationToken.None 字面量=0（豁免须 unbound-cancel-ok）/ 正负对照'
     }
 
+    WorkspacePartition = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '工作台两部分声明（G1-a..d）：字段齐备 / kind 不变量 / source 唯一 / region+placement 值域；-SelfTest 负对照'
+    }
+
+    LocInversion = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'loc 控制反转（G2-a/b）：位置字面量≤基线 / IContextLocResolver 定义=1·实现=1 / Operation 内零构造；-SelfTest'
+    }
+
+    SingleAnchor = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '数据锚单源（G3-a..c）：ApplyAnchor 入口=1 / 焦点写锚=0 / SetCurrent* 只在 ConversationViewService；-SelfTest'
+    }
+
     DeclaredLimitConsumer = @{
         Domain = 'Agent'
         Family = 'Contract'

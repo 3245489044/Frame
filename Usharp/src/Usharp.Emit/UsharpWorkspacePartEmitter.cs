@@ -1,0 +1,153 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Plate.DslMethod.Usharp;
+using Usharp.Semantics;
+using Usharp.Syntax;
+
+namespace Usharp.Emit;
+
+/// <summary>一次工作台分区声明发射的产物：<c>workspace-parts-v1</c> JSON + 内容指纹 + 诊断。</summary>
+public sealed record UsharpWorkspacePartResult(
+    string? Json,
+    string? Fingerprint,
+    IReadOnlyList<UsharpDiagnostic> Diagnostics) : UsharpEmitResultBase(Diagnostics);
+
+/// <summary>
+/// 工作台两部分声明（<c>Config\ui\workspace-parts.ushar</c>）→ 中立 JSON。
+/// <para>真源 = <c>[Record] part_*</c>（<c>table=WorkspacePart</c>）；本发射器只做结构投影，语义合法性由门禁判。</para>
+/// <para>指纹 = <c>{schema,parts}</c> 紧凑 JSON 的 SHA256；序列化使用宽松编码（中文原样）。</para>
+/// </summary>
+public static class UsharpWorkspacePartEmitter
+{
+    /// <summary>产物 schema 哨兵（唯一权威）。</summary>
+    public const string Schema = "workspace-parts-v1";
+
+    /// <summary>记录前缀（<c>[Record] part_&lt;name&gt;</c>）。</summary>
+    public const string RecordPrefix = "part_";
+
+    /// <summary>声明的唯一合法表名。</summary>
+    public const string Table = "WorkspacePart";
+
+    private static readonly JsonSerializerOptions Compact = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        WriteIndented = false,
+    };
+
+    private static readonly JsonSerializerOptions Indented = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        WriteIndented = true,
+    };
+
+    /// <summary>发射工作台分区声明（缺表/无记录/无法解析的字段行 ⇒ 不产出）。</summary>
+    public static UsharpWorkspacePartResult Emit(UsharpCompilation compilation)
+    {
+        ArgumentNullException.ThrowIfNull(compilation);
+
+        var diagnostics = new List<UsharpDiagnostic>();
+        var file = compilation.Documents.FirstOrDefault()?.FilePath ?? "(memory)";
+
+        if (!compilation.Tables.Any(t => string.Equals(t.TableId, Table, StringComparison.Ordinal)))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationNotProducible,
+                $"工作台分区声明不可产出：未找到 [Table] {Table}", file, 1));
+            return new UsharpWorkspacePartResult(null, null, diagnostics);
+        }
+
+        var parts = new List<(JsonObject Doc, int Order, string Part)>();
+        foreach (var record in compilation.Records)
+        {
+            if (!record.RecordId.StartsWith(RecordPrefix, StringComparison.Ordinal)) continue;
+
+            if (!string.Equals(record.Table, Table, StringComparison.Ordinal))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: table 必须为 {Table}（实际 '{record.Table}'）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            foreach (var line in record.UnparsedLines)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
+            }
+
+            var part = UsharpRecordJson.Str(record.Body, "part", string.Empty);
+            if (string.IsNullOrWhiteSpace(part))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 缺 part 值", record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var orderText = UsharpRecordJson.Str(record.Body, "order", string.Empty);
+            if (!int.TryParse(orderText, out var order))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: order 必须为整数（实际 '{orderText}'）", record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            parts.Add((BuildPart(record.Body, part, order), order, part));
+        }
+
+        if (parts.Count == 0)
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationNotProducible,
+                $"工作台分区声明不可产出：未找到任何 [Record] {RecordPrefix}*", file, 1));
+            return new UsharpWorkspacePartResult(null, null, diagnostics);
+        }
+
+        if (diagnostics.Any(d => d.Severity == UsharpSeverity.Error))
+        {
+            return new UsharpWorkspacePartResult(null, null, diagnostics);
+        }
+
+        var ordered = parts
+            .OrderBy(p => p.Order)
+            .ThenBy(p => p.Part, StringComparer.Ordinal)
+            .ToList();
+
+        var partsArray = new JsonArray();
+        foreach (var part in ordered) partsArray.Add(part.Doc);
+
+        var body = new JsonObject
+        {
+            ["schema"] = Schema,
+            ["parts"] = partsArray,
+        };
+
+        var compactJson = body.ToJsonString(Compact);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compactJson))).ToLowerInvariant();
+
+        var document = JsonNode.Parse(compactJson)!.AsObject();
+        document.Insert(1, "fingerprint", hash);
+
+        return new UsharpWorkspacePartResult(document.ToJsonString(Indented), hash, diagnostics);
+    }
+
+    private static JsonObject BuildPart(UsharpRecord body, string part, int order) => new()
+    {
+        ["part"] = part,
+        ["level"] = UsharpRecordJson.Str(body, "level", string.Empty),
+        ["kind"] = UsharpRecordJson.Str(body, "kind", string.Empty),
+        ["source"] = UsharpRecordJson.Str(body, "source", string.Empty),
+        ["edge"] = UsharpRecordJson.Str(body, "edge", string.Empty),
+        ["placement"] = UsharpRecordJson.Str(body, "placement", string.Empty),
+        ["select"] = UsharpRecordJson.Str(body, "select", string.Empty),
+        ["edit"] = UsharpRecordJson.Str(body, "edit", string.Empty),
+        ["region"] = UsharpRecordJson.Str(body, "region", string.Empty),
+        ["order"] = order,
+        ["expanded"] = UsharpRecordJson.Str(body, "expanded", string.Empty),
+        ["titleLoc"] = UsharpRecordJson.Str(body, "titleLoc", string.Empty),
+        ["emptyLoc"] = UsharpRecordJson.Str(body, "emptyLoc", string.Empty),
+    };
+}

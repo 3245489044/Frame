@@ -212,6 +212,22 @@ public static class DeclaredBundleBuilder
             computeManifest);
     }
 
+    /// <summary>
+    /// 由 <c>Config\ui</c> 专用闭包构建工作台两部分声明（<c>workspace-parts-v1</c>）。
+    /// <para>错误 &gt; 0 ⇒ <c>Json = null</c>（不产出半成品；失败姿态由调用方/门禁裁决）。</para>
+    /// </summary>
+    /// <param name="configRoot">配置根（含 <c>ui</c> 子目录）。</param>
+    public static (string? Json, string Fingerprint, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
+        BuildWorkspaceParts(string configRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
+        var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("ui", configRoot));
+        var compilation = UsharpCompilationHost.Shared.Resolve(closure);
+        var emitted = Usharp.Emit.UsharpWorkspacePartEmitter.Emit(compilation);
+        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
+    }
+
     /// <summary>写出三份产物到目录（存在即覆盖；产物名 = 各 <c>FileName</c> 常量）。</summary>
     /// <param name="outputDir">输出目录（不存在则创建）。</param>
     /// <param name="artifacts">构建结果。</param>

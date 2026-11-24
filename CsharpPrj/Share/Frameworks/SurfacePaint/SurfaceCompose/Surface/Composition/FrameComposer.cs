@@ -168,6 +168,12 @@ public sealed record FrameComposerOptions(
     /// </summary>
     public FrameFieldSchema Schema { get; init; } = FrameFieldSchema.Empty;
 
+    /// <summary>
+    /// 行身份事实名（**宿主声明**；命中的帧字段复制进行节点 <see cref="UiSurfaceNode.Facts"/>，
+    /// 载体据此落 <c>data-fact-*</c>）。空 ⇒ 零行为变更（框架不持有领域键名）。
+    /// </summary>
+    public IReadOnlyList<string> RowFactNames { get; init; } = Array.Empty<string>();
+
     /// <summary>空声明（一切字段 unknown、无气泡面）。</summary>
     public static readonly FrameComposerOptions Empty = new(
         EmptyPresentationCatalog.Instance,
@@ -289,7 +295,11 @@ public static class FrameComposer
                 BuildFields(entry.Anchor, resolved.Origin, options, null, null, diagnostics),
                 children,
                 UiNodeState.Open,
-                new[] { "toggleFold" }));
+                new[] { "toggleFold" })
+            {
+                // 锚点行（气泡本体）同样下发身份事实：否则终答消息拿不到写身份。
+                Facts = RowFacts(entry.Anchor, options.RowFactNames),
+            });
             anchorIndex++;
         }
 
@@ -340,7 +350,27 @@ public static class FrameComposer
             FoldKind = rowFold ? RowFoldKind : null,
             SummaryMaxChars = rowFold ? options.Presentation.RowFoldMaxChars : 0,
             Style = options.Presentation.StyleOf(resolved.ClassId),
+            Facts = RowFacts(item, options.RowFactNames),
         };
+    }
+
+    /// <summary>
+    /// 行身份事实（宿主声明的键名 → 帧字段值）：未声明/未命中/空值 ⇒ 不产事实（不伪造）。
+    /// </summary>
+    private static IReadOnlyDictionary<string, string>? RowFacts(
+        IFrameRenderItem item, IReadOnlyList<string> names)
+    {
+        if (names.Count == 0 || item.Fields is not { Count: > 0 } fields) return null;
+        Dictionary<string, string>? facts = null;
+        foreach (var name in names)
+        {
+            if (string.IsNullOrEmpty(name)) continue;
+            if (!fields.TryGetValue(name, out var value) || string.IsNullOrEmpty(value)) continue;
+            facts ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            facts[name] = value;
+        }
+
+        return facts;
     }
 
     private static UiSurfaceNode BuildGroupNode(

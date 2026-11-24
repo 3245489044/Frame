@@ -30,6 +30,12 @@ public sealed record SurfaceDeclarations(
     /// <summary>字段口径（kind → 声明键集；空 ⇒ 旧口径）。</summary>
     public FrameFieldSchema Schema { get; init; } = FrameFieldSchema.Empty;
 
+    /// <summary>
+    /// 行身份事实名（宿主声明；命中帧字段 → 行节点 <c>Facts</c> → 载体 <c>data-fact-*</c>）。
+    /// 空 ⇒ 零行为变更。
+    /// </summary>
+    public IReadOnlyList<string> RowFactNames { get; init; } = Array.Empty<string>();
+
     /// <summary>空声明（全部缺失：渲染走可见降级，不伪造）。</summary>
     public static readonly SurfaceDeclarations Empty = new(
         UiDeclaration.Empty,
@@ -44,5 +50,6 @@ public sealed record SurfaceDeclarations(
         {
             FieldContracts = KindFieldContracts,
             Schema = Schema,
+            RowFactNames = RowFactNames,
         };
 }

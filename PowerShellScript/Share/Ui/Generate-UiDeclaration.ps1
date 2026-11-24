@@ -26,7 +26,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('all', 'declaration', 'regions')][string]$Target = 'all',
+    [ValidateSet('all', 'declaration', 'regions', 'parts')][string]$Target = 'all',
     [string]$OutFile = ''
 )
 
@@ -37,15 +37,25 @@ $configRoot = Join-Path $root 'Projects\Plug\Agent\Config'
 $uiDir = Join-Path $configRoot 'ui'
 $productPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\ui-declaration.generated.json'
 $regionsPath = Join-Path $uiDir 'ui-regions.json'
+$partsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
 
 $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
 if (-not (Test-Path -LiteralPath $toolDll)) {
     Write-Error "Usharp.Bundle 未构建：$toolDll（先构建 Frame\Usharp\src\Usharp.Bundle\Usharp.Bundle.csproj）"
     exit 2
 }
-foreach ($declaration in @('ui-view.ushar', 'ui-loc.ushar')) {
-    $path = Join-Path $uiDir $declaration
-    if (-not (Test-Path -LiteralPath $path)) { Write-Error "声明缺失：$path"; exit 2 }
+
+# 声明存在性：只有 ui 声明目标需要 ui-view / ui-loc；parts 目标只要求 workspace-parts.ushar。
+$needUiDeclarations = $Target -in @('all', 'declaration', 'regions')
+if ($needUiDeclarations) {
+    foreach ($declaration in @('ui-view.ushar', 'ui-loc.ushar')) {
+        $path = Join-Path $uiDir $declaration
+        if (-not (Test-Path -LiteralPath $path)) { Write-Error "声明缺失：$path"; exit 2 }
+    }
+}
+if ($Target -in @('all', 'parts')) {
+    $partsDecl = Join-Path $uiDir 'workspace-parts.ushar'
+    if (-not (Test-Path -LiteralPath $partsDecl)) { Write-Error "声明缺失：$partsDecl"; exit 2 }
 }
 
 $effectiveTarget = $Target
@@ -55,6 +65,7 @@ if ($OutFile -and -not $PSBoundParameters.ContainsKey('Target')) { $effectiveTar
 $targets = @()
 if ($effectiveTarget -in @('all', 'declaration')) { $targets += 'declaration' }
 if ($effectiveTarget -in @('all', 'regions')) { $targets += 'regions' }
+if ($effectiveTarget -in @('all', 'parts')) { $targets += 'parts' }
 if ($OutFile -and $targets.Count -gt 1) {
     Write-Error '指定 -OutFile 时须同时指定 -Target declaration|regions（单产物复算口径）'
     exit 2
@@ -67,8 +78,8 @@ function ConvertTo-NormalizedJson([string]$text) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
 foreach ($target in $targets) {
-    $emitKind = if ($target -eq 'declaration') { 'ui' } else { 'uiregions' }
-    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } else { $regionsPath }
+    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } else { 'uiregions' }
+    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } else { $regionsPath }
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
@@ -90,6 +101,18 @@ if ($Apply -or $OutFile) {
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         [System.IO.File]::WriteAllText($result.Path, $result.Text, $utf8NoBom)
         Write-Host ("[OK] 已生成 {0}：{1}" -f $result.Target, $result.Path) -ForegroundColor Green
+
+        # parts 产物额外写 gzip 嵌入副本（资源按魔数解压，与原文件等价）；漂移复算（-OutFile）不写。
+        if ($result.Target -eq 'parts' -and -not $OutFile) {
+            $gzPath = $result.Path + '.gz'
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($result.Text)
+            $fs = [System.IO.File]::Create($gzPath)
+            try {
+                $gz = New-Object System.IO.Compression.GZipStream($fs, [System.IO.Compression.CompressionLevel]::Optimal)
+                try { $gz.Write($bytes, 0, $bytes.Length) } finally { $gz.Dispose() }
+            } finally { $fs.Dispose() }
+            Write-Host ("[OK] 已生成 gzip 副本：{0}" -f $gzPath) -ForegroundColor Green
+        }
     }
     exit 0
 }

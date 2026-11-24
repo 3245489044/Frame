@@ -18,7 +18,7 @@
 .PARAMETER Apply
     写盘（唯一允许的写模式）。
 .PARAMETER Target
-    目标产物（all = declaration + regions；单产物配合 -OutFile 供漂移门复算）。
+    目标产物（all = declaration + regions + parts + texts；单产物配合 -OutFile 供漂移门复算）。
 .PARAMETER OutFile
     产物路径（缺省 = 各目标规范位置；多目标时禁止指定）。
 #>
@@ -26,7 +26,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('all', 'declaration', 'regions', 'parts')][string]$Target = 'all',
+    [ValidateSet('all', 'declaration', 'regions', 'parts', 'texts')][string]$Target = 'all',
     [string]$OutFile = ''
 )
 
@@ -38,6 +38,7 @@ $uiDir = Join-Path $configRoot 'ui'
 $productPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\ui-declaration.generated.json'
 $regionsPath = Join-Path $uiDir 'ui-regions.json'
 $partsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
+$textsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-texts.generated.json'
 
 $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
 if (-not (Test-Path -LiteralPath $toolDll)) {
@@ -57,6 +58,10 @@ if ($Target -in @('all', 'parts')) {
     $partsDecl = Join-Path $uiDir 'workspace-parts.ushar'
     if (-not (Test-Path -LiteralPath $partsDecl)) { Write-Error "声明缺失：$partsDecl"; exit 2 }
 }
+if ($Target -in @('all', 'texts')) {
+    $textsDecl = Join-Path $uiDir 'workspace-texts.ushar'
+    if (-not (Test-Path -LiteralPath $textsDecl)) { Write-Error "声明缺失：$textsDecl"; exit 2 }
+}
 
 $effectiveTarget = $Target
 # 兼容既有漂移门（仅传 -OutFile）：缺省视为 declaration（单产物复算）。
@@ -66,6 +71,7 @@ $targets = @()
 if ($effectiveTarget -in @('all', 'declaration')) { $targets += 'declaration' }
 if ($effectiveTarget -in @('all', 'regions')) { $targets += 'regions' }
 if ($effectiveTarget -in @('all', 'parts')) { $targets += 'parts' }
+if ($effectiveTarget -in @('all', 'texts')) { $targets += 'texts' }
 if ($OutFile -and $targets.Count -gt 1) {
     Write-Error '指定 -OutFile 时须同时指定 -Target declaration|regions（单产物复算口径）'
     exit 2
@@ -78,8 +84,8 @@ function ConvertTo-NormalizedJson([string]$text) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
 foreach ($target in $targets) {
-    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } else { 'uiregions' }
-    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } else { $regionsPath }
+    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } else { 'uiregions' }
+    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } else { $regionsPath }
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
@@ -102,8 +108,8 @@ if ($Apply -or $OutFile) {
         [System.IO.File]::WriteAllText($result.Path, $result.Text, $utf8NoBom)
         Write-Host ("[OK] 已生成 {0}：{1}" -f $result.Target, $result.Path) -ForegroundColor Green
 
-        # parts 产物额外写 gzip 嵌入副本（资源按魔数解压，与原文件等价）；漂移复算（-OutFile）不写。
-        if ($result.Target -eq 'parts' -and -not $OutFile) {
+        # parts/texts 产物额外写 gzip 嵌入副本（资源按魔数解压，与原文件等价）；漂移复算（-OutFile）不写。
+        if ($result.Target -in @('parts', 'texts') -and -not $OutFile) {
             $gzPath = $result.Path + '.gz'
             $bytes = [System.Text.Encoding]::UTF8.GetBytes($result.Text)
             $fs = [System.IO.File]::Create($gzPath)

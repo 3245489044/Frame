@@ -2783,6 +2783,16 @@
         Note   = '工作台两部分声明（G1-a..d）：字段齐备 / kind 不变量 / source 唯一 / region+placement 值域；-SelfTest 负对照'
     }
 
+    UiSectionContract = @{
+        Domain = 'Agent'
+        Family = 'Presentation'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '分区渲染契约：调用点=1（enforce）/ data-text-id 单源 / parts.Add=0 / 框架零领域词；-SelfTest 负对照'
+    }
+
     LocInversion = @{
         Domain = 'Agent'
         Family = 'Contract'

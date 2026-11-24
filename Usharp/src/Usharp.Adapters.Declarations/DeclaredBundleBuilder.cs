@@ -228,6 +228,21 @@ public static class DeclaredBundleBuilder
         return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
     }
 
+    /// <summary>
+    /// 由 <c>Config\ui</c> 专用闭包构建工作台文本槽声明（<c>workspace-texts-v1</c>）。
+    /// <para>错误 &gt; 0 ⇒ <c>Json = null</c>（不产出半成品）。</para>
+    /// </summary>
+    public static (string? Json, string Fingerprint, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
+        BuildWorkspaceTexts(string configRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
+        var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("ui", configRoot));
+        var compilation = UsharpCompilationHost.Shared.Resolve(closure);
+        var emitted = Usharp.Emit.UsharpWorkspaceTextEmitter.Emit(compilation);
+        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
+    }
+
     /// <summary>写出三份产物到目录（存在即覆盖；产物名 = 各 <c>FileName</c> 常量）。</summary>
     /// <param name="outputDir">输出目录（不存在则创建）。</param>
     /// <param name="artifacts">构建结果。</param>

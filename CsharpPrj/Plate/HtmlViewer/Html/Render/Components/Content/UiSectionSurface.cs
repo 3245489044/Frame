@@ -203,6 +203,7 @@ public static class UiSectionSurface
             fields = fields.Append(RenderField(templates, kind, field));
 
         var ports = row.Ports is { Count: > 0 } ? string.Join(" ", row.Ports) : string.Empty;
+        var hasBody = row.Body is { IsEmpty: false };
         return HtmlTemplateEngine.RenderMarkup(templates, RowTemplate, new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["key"] = row.Key ?? string.Empty,
@@ -216,6 +217,9 @@ public static class UiSectionSurface
             ["selectPayload"] = row.SelectPayload ?? string.Empty,
             ["selected"] = row.Selected ? "1" : string.Empty,
             ["fields"] = fields,
+            // 行内子内容（轮卡内帧气泡）：非文本槽，不经 INV-S1..S4（那些约束只针对 Fields）。
+            ["hasBody"] = hasBody ? "1" : string.Empty,
+            ["body"] = hasBody ? row.Body! : UiMarkup.Empty,
         });
     }
 

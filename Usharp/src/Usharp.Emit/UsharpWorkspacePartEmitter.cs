@@ -26,13 +26,19 @@ public sealed record UsharpWorkspacePartResult(
 public static class UsharpWorkspacePartEmitter
 {
     /// <summary>产物 schema 哨兵（唯一权威）。</summary>
-    public const string Schema = "workspace-parts-v1";
+    public const string Schema = "workspace-parts-v2";
 
     /// <summary>记录前缀（<c>[Record] part_&lt;name&gt;</c>）。</summary>
     public const string RecordPrefix = "part_";
 
     /// <summary>声明的唯一合法表名。</summary>
     public const string Table = "WorkspacePart";
+
+    /// <summary>承载面矩阵记录前缀（<c>[Record] surface_&lt;focus&gt;</c>）。</summary>
+    public const string SurfaceRecordPrefix = "surface_";
+
+    /// <summary>承载面矩阵表名。</summary>
+    public const string SurfaceTable = "WorkspaceSurface";
 
     private static readonly JsonSerializerOptions Compact = new()
     {
@@ -99,6 +105,51 @@ public static class UsharpWorkspacePartEmitter
             parts.Add((BuildPart(record.Body, part, order), order, part));
         }
 
+        // 承载面矩阵（surface_*）：与 parts 同一编译单元、同一产物文件（禁第二套声明管线）。
+        var surfaces = new List<(JsonObject Doc, int Order)>();
+        foreach (var record in compilation.Records)
+        {
+            if (!record.RecordId.StartsWith(SurfaceRecordPrefix, StringComparison.Ordinal)) continue;
+
+            if (!string.Equals(record.Table, SurfaceTable, StringComparison.Ordinal))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: table 必须为 {SurfaceTable}（实际 '{record.Table}'）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            foreach (var line in record.UnparsedLines)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
+            }
+
+            var focus = UsharpRecordJson.Str(record.Body, "focus", string.Empty);
+            if (string.IsNullOrWhiteSpace(focus))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 缺 focus 值", record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var orderText = UsharpRecordJson.Str(record.Body, "order", string.Empty);
+            if (!int.TryParse(orderText, out var surfaceOrder))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: order 必须为整数（实际 '{orderText}'）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            surfaces.Add((new JsonObject
+            {
+                ["focus"] = focus,
+                ["surfaces"] = UsharpRecordJson.Str(record.Body, "surfaces", string.Empty),
+                ["order"] = surfaceOrder,
+            }, surfaceOrder));
+        }
+
         if (parts.Count == 0)
         {
             diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationNotProducible,
@@ -119,10 +170,16 @@ public static class UsharpWorkspacePartEmitter
         var partsArray = new JsonArray();
         foreach (var part in ordered) partsArray.Add(part.Doc);
 
+        var surfacesArray = new JsonArray();
+        foreach (var surface in surfaces.OrderBy(s => s.Order).ThenBy(s => s.Doc["focus"]!.GetValue<string>(), StringComparer.Ordinal))
+            surfacesArray.Add(surface.Doc);
+
         var body = new JsonObject
         {
             ["schema"] = Schema,
             ["parts"] = partsArray,
+            // 承载面矩阵（focus → surfaces 集）：空集 = 声明缺失，运行期 fail-closed（由门禁判，不在此补默认）。
+            ["surfaces"] = surfacesArray,
         };
 
         var compactJson = body.ToJsonString(Compact);

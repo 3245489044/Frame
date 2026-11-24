@@ -1,5 +1,7 @@
 #nullable enable
 
+using Modules.Parsing.Markup;
+
 namespace UiBackend.Html;
 
 /// <summary>
@@ -89,7 +91,9 @@ public sealed record UiSectionRowModel(
     IReadOnlyList<string>? Ports = null,
     string? SelectRoute = null,
     string? SelectPayload = null,
-    bool Selected = false);
+    bool Selected = false,
+    // 行内子内容（非文本槽载体）：如「轮卡内的帧气泡」。null/空 ⇒ 模板不输出 body 槽（零回归）。
+    UiMarkup? Body = null);
 
 /// <summary>
 /// 一个分区：可变性 + 作用域 + 标题 + 行集合（+ 空态）。

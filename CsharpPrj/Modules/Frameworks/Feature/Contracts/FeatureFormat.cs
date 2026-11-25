@@ -63,6 +63,29 @@ public static class FeatureFormat
     /// <summary>摘要中「文本 ↔ 选择」的分隔（避免拼接碰撞）。</summary>
     public const char DigestSeparator = '\u001f';
 
+    /// <summary>
+    /// 解析块头（<c>@@ id | kind | label</c>）：**唯一实现**（解析器与草稿扫描共用）。
+    /// <para>仅当行以 <c>@@ </c> 起首才认作块头；id 为空 ⇒ false（不伪造空身份）。</para>
+    /// </summary>
+    public static bool TryParseBlockHeader(
+        string? line, out string blockId, out string kind, out string label)
+    {
+        blockId = string.Empty;
+        kind = string.Empty;
+        label = string.Empty;
+        if (string.IsNullOrEmpty(line)) return false;
+
+        var prefix = BlockHeader + " ";
+        if (!line!.StartsWith(prefix, StringComparison.Ordinal)) return false;
+
+        var body = line[prefix.Length..];
+        var parts = body.Split(HeaderSeparator);
+        blockId = parts.Length > 0 ? parts[0].Trim() : string.Empty;
+        kind = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+        label = parts.Length > 2 ? parts[2].Trim() : string.Empty;
+        return blockId.Length > 0;
+    }
+
     /// <summary>规范化换行（CRLF/CR → LF）。</summary>
     public static string NormalizeNewlines(string? text)
     {

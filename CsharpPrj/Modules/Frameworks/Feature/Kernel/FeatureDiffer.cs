@@ -15,11 +15,13 @@ public static class FeatureDiffer
     /// <para>结构操作（新增/删除/合并）仅当 <paramref name="policy"/> 非空且声明允许时产出；
     /// 顺序 = 文本 → 合并 → 新增 → 删除（删除最后，避免基线块缺失影响前面的目标查找）。</para>
     /// </summary>
+    /// <param name="boundLocalIds">已绑定真实键的占位 id（部分成功后重放：不再产 AddOp，合并取其真实键）。</param>
     public static FeaturePlan Diff(
         FeatureDocument baseline,
         FeatureParseResult parsed,
         IReadOnlyDictionary<string, IReadOnlyList<string>> selections,
-        IStructurePolicy? policy = null)
+        IStructurePolicy? policy = null,
+        IReadOnlyDictionary<string, string>? boundLocalIds = null)
     {
         ArgumentNullException.ThrowIfNull(baseline);
         ArgumentNullException.ThrowIfNull(parsed);
@@ -71,6 +73,15 @@ public static class FeatureDiffer
                 if (!policy.Allows(block.Kind, "merge")) continue;
 
                 var source = Find(baseline, block.BlockId);
+                // 键序：基线身份优先；否则取已绑定的真实键（同一逻辑块在部分成功后重放）；皆无 ⇒ 空（handler 拒绝）。
+                var mergeKey = source?.Subject?.Identity;
+                if (string.IsNullOrEmpty(mergeKey)
+                    && boundLocalIds is not null
+                    && boundLocalIds.TryGetValue(block.BlockId, out var boundKey))
+                {
+                    mergeKey = boundKey;
+                }
+
                 var facets = new List<FeatureMergeFacet>();
                 var declared = policy.MergeFacetsOf(block.Kind);
                 if (declared.Count > 0)
@@ -94,7 +105,7 @@ public static class FeatureDiffer
                 }
 
                 ops.Add(new MergeFeatureNodeOp(
-                    block.BlockId, block.Kind, source?.Subject?.Identity ?? string.Empty,
+                    block.BlockId, block.Kind, mergeKey ?? string.Empty,
                     block.MergeInto!, policy.MergeSeparatorOf(block.Kind),
                     facets, policy.EffectOf(block.Kind, "merge"), policy.WhenOf(block.Kind, "merge"),
                     source?.Status));
@@ -104,6 +115,8 @@ public static class FeatureDiffer
             {
                 if (baselineIds.Contains(block.BlockId)) continue;
                 if (!policy.Allows(block.Kind, "add")) continue;
+                // 已绑定真实键的占位块：本次是重放（禁二次新增 ⇒ 同逻辑轮只建一次）。
+                if (boundLocalIds is not null && boundLocalIds.ContainsKey(block.BlockId)) continue;
 
                 var facets = new List<FeatureAddFacet>();
                 foreach (var facetId in policy.FacetIdsOf(block.Kind))

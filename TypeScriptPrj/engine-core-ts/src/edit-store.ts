@@ -66,8 +66,8 @@ export class EditStore {
   }
 
   /**
-   * 遍历指定世界格 AABB 内的覆盖（只访问相交分块）。
-   * 供每帧碰撞/渲染窗口使用，避免编辑数增长后全表扫描。
+   * 遍历指定世界格 AABB 内的覆盖。
+   * 实现按“已有分块”迭代（O(活跃块)），不随包围盒体积增长——1km 级窗口必须如此。
    */
   forEachOverrideInBox(
     min: Coord3,
@@ -88,28 +88,28 @@ export class EditStore {
     const c0 = chunkOf(lo, cs);
     const c1 = chunkOf(hi, cs);
 
-    for (let cz = c0.z; cz <= c1.z; cz++) {
-      for (let cy = c0.y; cy <= c1.y; cy++) {
-        for (let cx = c0.x; cx <= c1.x; cx++) {
-          const table = this.chunks.get(`${cx},${cy},${cz}`);
-          if (table === undefined) continue;
-          for (const [local, value] of table) {
-            const axes = localAxes(local, cs);
-            const cell = {
-              x: cx * cs + axes.x,
-              y: cy * cs + axes.y,
-              z: cz * cs + axes.z,
-            };
-            if (
-              cell.x < lo.x || cell.x > hi.x ||
-              cell.y < lo.y || cell.y > hi.y ||
-              cell.z < lo.z || cell.z > hi.z
-            ) {
-              continue;
-            }
-            visit(cell, value);
-          }
+    for (const [id, table] of this.chunks) {
+      const parts = id.split(',');
+      const cx = Number(parts[0]);
+      const cy = Number(parts[1]);
+      const cz = Number(parts[2]);
+      if (cx < c0.x || cx > c1.x || cy < c0.y || cy > c1.y || cz < c0.z || cz > c1.z) continue;
+
+      for (const [local, value] of table) {
+        const axes = localAxes(local, cs);
+        const cell = {
+          x: cx * cs + axes.x,
+          y: cy * cs + axes.y,
+          z: cz * cs + axes.z,
+        };
+        if (
+          cell.x < lo.x || cell.x > hi.x ||
+          cell.y < lo.y || cell.y > hi.y ||
+          cell.z < lo.z || cell.z > hi.z
+        ) {
+          continue;
         }
+        visit(cell, value);
       }
     }
   }

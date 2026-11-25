@@ -7,11 +7,13 @@ namespace Feature;
 
 /// <summary>写回回执：成功 / 部分成功 / 拒绝三态（禁「部分成功仍报成功」）。</summary>
 /// <para><see cref="Completed"/> + <see cref="Pending"/> 覆盖全部 op；<see cref="Faults"/> 给出原因。</para>
+/// <param name="Outputs">本次成功 op 产生的「占位 id → 真实键」映射（加法字段；供幂等重放与就地回填）。</param>
 public sealed record FeatureReceipt(
     string Status,
     IReadOnlyList<FeatureOp> Completed,
     IReadOnlyList<FeatureOp> Pending,
-    IReadOnlyList<FeatureFault> Faults)
+    IReadOnlyList<FeatureFault> Faults,
+    IReadOnlyDictionary<string, string>? Outputs = null)
 {
     /// <summary>全部成功。</summary>
     public const string OkStatus = "ok";
@@ -88,6 +90,7 @@ public sealed class FeatureWriter
         }
 
         var completed = new List<FeatureOp>(ops.Count);
+        var outputs = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < ops.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -96,6 +99,8 @@ public sealed class FeatureWriter
             if (result.Ok)
             {
                 completed.Add(ops[i]);
+                // 占位 id → 真实键：部分成功后重放不再重复新增（幂等面 = 回执字段）。
+                if (!string.IsNullOrWhiteSpace(result.OutputKey)) outputs[ops[i].BlockId] = result.OutputKey!;
                 continue;
             }
 
@@ -113,7 +118,8 @@ public sealed class FeatureWriter
                         result.Reason ?? FeatureCodes.TransactionPartial,
                         ops[i].BlockId,
                         ops[i].FacetId),
-                }),
+                },
+                outputs.Count == 0 ? null : outputs),
                 plan.BaseDigest);
         }
 
@@ -121,7 +127,8 @@ public sealed class FeatureWriter
             FeatureReceipt.OkStatus,
             completed,
             Array.Empty<FeatureOp>(),
-            Array.Empty<FeatureFault>()),
+            Array.Empty<FeatureFault>(),
+            outputs.Count == 0 ? null : outputs),
             plan.BaseDigest);
     }
 

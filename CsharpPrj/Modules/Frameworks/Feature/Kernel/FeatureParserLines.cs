@@ -67,18 +67,18 @@ internal static partial class FeatureParserLines
                     // 合并指令只在「块头后、首个 facet 前」有效；其余位置报错并按正文保留（禁吞内容）。
                     if (!atBlockHead)
                     {
-                        faults.Add(new FeatureFault(FeatureCodes.MergeDirectiveMisplaced, line, blockId, null));
+                        faults.Add(new FeatureFault(FeatureCodes.MergeDirectiveMisplaced, line, blockId, null, i + 1));
                     }
                     else
                     {
                         atBlockHead = false;
                         if (policy is null || !policy.Allows(kind, "merge"))
                         {
-                            faults.Add(new FeatureFault(FeatureCodes.StructureOpUnsupported, line, blockId, null));
+                            faults.Add(new FeatureFault(FeatureCodes.StructureOpUnsupported, line, blockId, null, i + 1));
                         }
                         else if (string.IsNullOrWhiteSpace(target))
                         {
-                            faults.Add(new FeatureFault(FeatureCodes.MergeDirectiveInvalid, line, blockId, null));
+                            faults.Add(new FeatureFault(FeatureCodes.MergeDirectiveInvalid, line, blockId, null, i + 1));
                         }
                         else
                         {
@@ -101,7 +101,7 @@ internal static partial class FeatureParserLines
                 }
 
                 if (line.StartsWith(FeatureFormat.FacetHeader + " ", StringComparison.Ordinal))
-                    faults.Add(new FeatureFault(FeatureCodes.FacetUnknown, line, blockId, null));
+                    faults.Add(new FeatureFault(FeatureCodes.FacetUnknown, line, blockId, null, i + 1));
             }
 
             if (facetId is not null) buffer.Add(line);
@@ -179,12 +179,17 @@ internal static partial class FeatureParserLines
         return null;
     }
 
+    /// <summary>块头解析（单源 = <see cref="FeatureFormat.TryParseBlockHeader"/>；本处只做可空适配）。</summary>
     private static void ReadBlockHeader(string line, out string? id, out string kind, out string label)
     {
-        var body = line[(FeatureFormat.BlockHeader.Length + 1)..];
-        var parts = body.Split(FeatureFormat.HeaderSeparator);
-        id = parts.Length > 0 && parts[0].Trim().Length > 0 ? parts[0].Trim() : null;
-        kind = parts.Length > 1 ? parts[1].Trim() : string.Empty;
-        label = parts.Length > 2 ? parts[2].Trim() : string.Empty;
+        if (!FeatureFormat.TryParseBlockHeader(line, out var blockId, out kind, out label))
+        {
+            id = null;
+            kind = string.Empty;
+            label = string.Empty;
+            return;
+        }
+
+        id = blockId;
     }
 }

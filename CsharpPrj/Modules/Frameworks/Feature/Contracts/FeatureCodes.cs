@@ -78,6 +78,12 @@ public static class FeatureCodes
     /// <summary>结构操作被前提谓词/写路由拒绝（零写或部分完成可见）。</summary>
     public const string StructureRejected = "feature-structure-rejected";
 
+    /// <summary>合并源为本次新增块且尚未绑定真实键（能力缺失，禁空键硬合并）。</summary>
+    public const string MergeSourceUnbound = "feature-merge-source-unbound";
+
+    /// <summary>编辑面声明不可用（装配级失败；与「用户写错」区分）。</summary>
+    public const string DeclarationUnavailable = "feature-declaration-unavailable";
+
     /// <summary>事务部分成功（已完成的保留，剩余的进 Pending）。</summary>
     public const string TransactionPartial = "feature-transaction-partial";
 

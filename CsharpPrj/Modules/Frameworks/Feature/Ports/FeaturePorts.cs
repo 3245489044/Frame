@@ -132,10 +132,15 @@ public sealed class SelectionSourceCatalog
 }
 
 /// <summary>功能操作结果：失败必须给原因（禁部分成功报成功）。</summary>
-public sealed record FeatureOpResult(bool Ok, string? Reason)
+/// <param name="OutputKey">本次操作产生的真实实体键（仅新增类操作；null = 无）。</param>
+public sealed record FeatureOpResult(bool Ok, string? Reason, string? OutputKey = null)
 {
     /// <summary>成功。</summary>
     public static FeatureOpResult Success { get; } = new(true, null);
+
+    /// <summary>成功并回传真实实体键（<c>new:</c> 占位 id → 真键的唯一回填面）。</summary>
+    public static FeatureOpResult SuccessWith(string? outputKey)
+        => string.IsNullOrWhiteSpace(outputKey) ? Success : new(true, null, outputKey);
 
     /// <summary>失败（原因必填）。</summary>
     public static FeatureOpResult Failure(string reason) => new(false, reason);

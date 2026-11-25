@@ -4,12 +4,14 @@ using System.Collections.Generic;
 namespace Feature;
 
 /// <summary>校验请求：基准 + 解析结果 + 选择集 + 提交摘要 + 可选 provider 查询。</summary>
+/// <param name="RemovedBlockIds">本次声明删除的基线块（跳过其 facet 校验：已删块不该再挡住删除）。</param>
 public sealed record FeatureValidationRequest(
     FeatureDocument Baseline,
     FeatureParseResult Parsed,
     IReadOnlyDictionary<string, IReadOnlyList<string>> Selections,
     string? BaseDigest,
-    Func<SelectionQuery, SelectionSnapshot?>? Options = null);
+    Func<SelectionQuery, SelectionSnapshot?>? Options = null,
+    IReadOnlySet<string>? RemovedBlockIds = null);
 
 /// <summary>
 /// 功能校验器（<c>Validate</c> 唯一定义点）：facet 合格性 / 目标 / provider 可解析 / 摘要 / 选择键。
@@ -36,6 +38,9 @@ public static class FeatureValidator
 
         foreach (var block in request.Baseline.Blocks)
         {
+            // 声明删除的块不再参与校验（删块不因该块的 provider 不可用而被无关原因拒绝）。
+            if (request.RemovedBlockIds is not null && request.RemovedBlockIds.Contains(block.BlockId)) continue;
+
             foreach (var facet in block.Facets)
             {
                 if (!facet.IsWellFormed(out var reason))

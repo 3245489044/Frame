@@ -52,6 +52,29 @@ public static class EditSurfaceRenderer
                 .Append(model.UnappliedNewBlocks.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .Append("\">").Append(WebUtility.HtmlEncode(model.Notice)).Append("</p>");
         }
+
+        AppendPendingBlocks(sb, model);
+    }
+
+    /// <summary>待生效块列表（块级定位单点）：每项带块 id / 类型 / 首行摘要，供用户定位是哪一块。</summary>
+    private static void AppendPendingBlocks(StringBuilder sb, EditSurfaceViewModel model)
+    {
+        if (model.PendingBlocks is not { Count: > 0 } pending) return;
+
+        sb.Append("<ul class=\"edit-surface-pending\" data-edit-surface-pending=\"")
+            .Append(pending.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\">");
+        foreach (var block in pending)
+        {
+            sb.Append("<li class=\"edit-surface-pending-item\" data-pending-block=\"")
+                .Append(WebUtility.HtmlEncode(block.BlockId)).Append("\" data-pending-kind=\"")
+                .Append(WebUtility.HtmlEncode(block.Kind)).Append("\">")
+                .Append("<span class=\"pending-block-id\">").Append(WebUtility.HtmlEncode(block.BlockId)).Append("</span>")
+                .Append("<span class=\"pending-block-label\">").Append(WebUtility.HtmlEncode(block.Label)).Append("</span>")
+                .Append("<span class=\"pending-block-line\">").Append(WebUtility.HtmlEncode(block.FirstLine)).Append("</span>")
+                .Append("</li>");
+        }
+
+        sb.Append("</ul>");
     }
 
     /// <summary>整篇模式下仍需渲染的非文本 facet（选择候选 + 只读派生），按块分组；无则零产出。</summary>

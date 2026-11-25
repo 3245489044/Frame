@@ -38,6 +38,9 @@ public sealed record EditSurfaceBlockView(
     string? Verdict,
     IReadOnlyList<EditFacetView> Facets);
 
+/// <summary>待生效块（草稿中仍为 <c>new:</c> 占位 id 的块；载体只做展示，不解释语义）。</summary>
+public sealed record PendingBlockView(string BlockId, string Kind, string Label, string FirstLine);
+
 /// <summary>
 /// 编辑面视图模型（由适配层从内核文档投影；载体不依赖内核类型）。
 /// <para><see cref="WholeText"/> 非 null ⇒ 整篇单文本框模式（文本 facet 全部进正文，块头/句柄为语法）；
@@ -56,6 +59,9 @@ public sealed record EditSurfaceViewModel(string Digest, IReadOnlyList<EditSurfa
 
     /// <summary>仍为占位 id 的块数（0 = 无残留；载体侧只用于角标属性）。</summary>
     public int UnappliedNewBlocks { get; init; }
+
+    /// <summary>待生效块列表（块级定位；null/空 ⇒ 不渲染）。</summary>
+    public IReadOnlyList<PendingBlockView>? PendingBlocks { get; init; }
 }
 
 /// <summary>选择候选视图（<c>Selected</c> = 当前选中）。</summary>

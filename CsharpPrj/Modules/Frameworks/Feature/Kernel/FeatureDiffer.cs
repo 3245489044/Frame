@@ -96,7 +96,7 @@ public static class FeatureDiffer
                 ops.Add(new MergeFeatureNodeOp(
                     block.BlockId, block.Kind, source?.Subject?.Identity ?? string.Empty,
                     block.MergeInto!, policy.MergeSeparatorOf(block.Kind),
-                    facets, policy.EffectOf(block.Kind, "merge"), policy.StatusRuleOf(block.Kind),
+                    facets, policy.EffectOf(block.Kind, "merge"), policy.WhenOf(block.Kind, "merge"),
                     source?.Status));
             }
 
@@ -115,7 +115,7 @@ public static class FeatureDiffer
 
                 ops.Add(new AddFeatureNodeOp(
                     block.BlockId, block.Kind, block.Label, facets,
-                    policy.EffectOf(block.Kind, "add"), policy.StatusRuleOf(block.Kind)));
+                    policy.EffectOf(block.Kind, "add"), policy.WhenOf(block.Kind, "add")));
             }
 
             foreach (var block in baseline.Blocks)
@@ -125,7 +125,7 @@ public static class FeatureDiffer
 
                 ops.Add(new RemoveFeatureNodeOp(
                     block.BlockId, block.Kind, block.Subject?.Identity ?? string.Empty,
-                    policy.EffectOf(block.Kind, "remove"), policy.StatusRuleOf(block.Kind), block.Status));
+                    policy.EffectOf(block.Kind, "remove"), policy.WhenOf(block.Kind, "remove"), block.Status));
             }
         }
 

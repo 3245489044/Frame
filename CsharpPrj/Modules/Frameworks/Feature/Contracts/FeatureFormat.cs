@@ -45,8 +45,11 @@ public static class FeatureFormat
     /// <summary>文本 facet 头前缀（行首；仅当其后为声明过的 facet id 时才认作头）。</summary>
     public const string FacetHeader = "#@";
 
-    /// <summary>合并指令前缀（行首；<b>无条件识别</b>：策略不支持时 fail-closed，禁当正文写入）。</summary>
-    public const string MergeDirective = "#!merge into=";
+    /// <summary>合并指令前缀（行首；其后按 <c>into=</c> 键解析，容忍空白变体）。</summary>
+    public const string MergeDirectivePrefix = "#!merge";
+
+    /// <summary>合并目标键（<c>#!merge into=&lt;blockId&gt;</c>）。</summary>
+    public const string MergeTargetKey = "into";
 
     /// <summary>新增块 id 前缀（占位 id；提交成功回填真实键）。</summary>
     public const string NewBlockPrefix = "new:";

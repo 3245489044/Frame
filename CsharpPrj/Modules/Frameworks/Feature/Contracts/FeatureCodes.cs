@@ -63,6 +63,15 @@ public static class FeatureCodes
     /// <summary>结构操作在声明未允许时出现（<c>#!merge</c> / <c>new:</c> / 缺块）。</summary>
     public const string StructureOpUnsupported = "feature-structure-op-unsupported";
 
+    /// <summary>新增块占位 id（<c>new:</c>）在同一份草稿内重复。</summary>
+    public const string NewBlockDuplicate = "feature-new-block-duplicate";
+
+    /// <summary>合并指令出现在块头之后（位置非法；正文不得被吞）。</summary>
+    public const string MergeDirectiveMisplaced = "feature-merge-directive-misplaced";
+
+    /// <summary>合并指令形态非法（缺 <c>into=</c> 值或不可解析）。</summary>
+    public const string MergeDirectiveInvalid = "feature-merge-directive-invalid";
+
     /// <summary>合并目标缺失或不可解析。</summary>
     public const string MergeTargetMissing = "feature-merge-target-missing";
 

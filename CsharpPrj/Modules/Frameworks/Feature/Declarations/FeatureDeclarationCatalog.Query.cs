@@ -96,6 +96,12 @@ public sealed partial class FeatureDeclarationCatalog
     public string EffectOf(string kind, string op) => StructureRuleOf(kind, op)?.Effect ?? string.Empty;
 
     /// <inheritdoc />
+    public string WhenOf(string kind, string op)
+        => StructureRuleOf(kind, op) is { } rule && !string.IsNullOrWhiteSpace(rule.When)
+            ? rule.When
+            : StatusRuleOf(kind);
+
+    /// <inheritdoc />
     public string StatusRuleOf(string kind) => _byBlock.TryGetValue(kind, out var block) ? block.StatusRule : string.Empty;
 
     /// <inheritdoc />

@@ -52,6 +52,7 @@ internal static partial class FeatureParserLines
 
         var parsedOrder = new List<string>();
         var newBlocks = new List<int>();
+        var seenNew = new HashSet<string>(StringComparer.Ordinal);
         var lastBaselineIndex = -1;
         for (var i = 0; i < parsedBlocks.Count; i++)
         {
@@ -67,7 +68,9 @@ internal static partial class FeatureParserLines
             var isNew = block.BlockId.StartsWith(FeatureFormat.NewBlockPrefix, StringComparison.Ordinal);
             if (isNew && policy is not null && policy.Allows(block.Kind, "add"))
             {
-                newBlocks.Add(i);
+                // 占位 id 是本次提交内的临时身份：重复 ⇒ 两条 AddOp 同 BlockId（双建），必须判红。
+                if (seenNew.Add(block.BlockId)) newBlocks.Add(i);
+                else faults.Add(new FeatureFault(FeatureCodes.NewBlockDuplicate, block.BlockId, block.BlockId, null));
                 continue;
             }
 

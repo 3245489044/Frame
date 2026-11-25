@@ -1,0 +1,23 @@
+{
+  "name": "@engine/core-ts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "抖音小游戏/Cocos 客户端纯计算内核（C# GameEditor.Core 的 TS 对等实现，契约与 fixtures 驱动）",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "sync-contract": "node scripts/sync-contract.mjs",
+    "build": "npm run sync-contract && tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/contract.test.mjs test/conformance.test.mjs test/unsupported.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

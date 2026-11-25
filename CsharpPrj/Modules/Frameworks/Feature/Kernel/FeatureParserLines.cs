@@ -24,6 +24,7 @@ internal static partial class FeatureParserLines
         string? facetId = null;
         string? mergeInto = null;
         var isNew = false;
+        var atBlockHead = false;
 
         void CommitFacet()
         {
@@ -42,6 +43,7 @@ internal static partial class FeatureParserLines
             blockId = null;
             mergeInto = null;
             isNew = false;
+            atBlockHead = false;
         }
 
         for (var i = 1; i < lines.Count; i++)
@@ -54,29 +56,37 @@ internal static partial class FeatureParserLines
                 ReadBlockHeader(line, out blockId, out kind, out label);
                 isNew = blockId is not null
                     && blockId.StartsWith(FeatureFormat.NewBlockPrefix, StringComparison.Ordinal);
+                atBlockHead = blockId is not null;
                 continue;
             }
 
             if (blockId is not null)
             {
-                // 合并指令无条件识别：策略不支持 ⇒ fail-closed（禁静默当正文写进内容）。
-                if (line.StartsWith(FeatureFormat.MergeDirective, StringComparison.Ordinal))
+                if (TryReadMergeDirective(line, out var target))
                 {
-                    var target = line[FeatureFormat.MergeDirective.Length..].Trim();
-                    if (policy is null || !policy.Allows(kind, "merge"))
+                    // 合并指令只在「块头后、首个 facet 前」有效；其余位置报错并按正文保留（禁吞内容）。
+                    if (!atBlockHead)
                     {
-                        faults.Add(new FeatureFault(FeatureCodes.StructureOpUnsupported, line, blockId, null));
-                    }
-                    else if (target.Length == 0)
-                    {
-                        faults.Add(new FeatureFault(FeatureCodes.MergeTargetMissing, line, blockId, null));
+                        faults.Add(new FeatureFault(FeatureCodes.MergeDirectiveMisplaced, line, blockId, null));
                     }
                     else
                     {
-                        mergeInto = target;
-                    }
+                        atBlockHead = false;
+                        if (policy is null || !policy.Allows(kind, "merge"))
+                        {
+                            faults.Add(new FeatureFault(FeatureCodes.StructureOpUnsupported, line, blockId, null));
+                        }
+                        else if (string.IsNullOrWhiteSpace(target))
+                        {
+                            faults.Add(new FeatureFault(FeatureCodes.MergeDirectiveInvalid, line, blockId, null));
+                        }
+                        else
+                        {
+                            mergeInto = target;
+                        }
 
-                    continue;
+                        continue;
+                    }
                 }
 
                 var declared = isNew && policy is not null
@@ -86,6 +96,7 @@ internal static partial class FeatureParserLines
                 {
                     CommitFacet();
                     facetId = declared;
+                    atBlockHead = false;
                     continue;
                 }
 
@@ -94,10 +105,40 @@ internal static partial class FeatureParserLines
             }
 
             if (facetId is not null) buffer.Add(line);
+            if (blockId is not null) atBlockHead = false;
         }
 
         CommitBlock();
         return blocks;
+    }
+
+    /// <summary>
+    /// 识别合并指令行：前缀命中且后继为空白/行尾 ⇒ 指令。
+    /// <returns>true=指令行；<paramref name="target"/> null/空串 = 形态非法，非空 = 目标块 id。</returns>
+    /// </summary>
+    internal static bool TryReadMergeDirective(string line, out string? target)
+    {
+        target = null;
+        var prefix = FeatureFormat.MergeDirectivePrefix;
+        if (!line.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        if (line.Length > prefix.Length && !char.IsWhiteSpace(line[prefix.Length])) return false;
+
+        var rest = line[prefix.Length..].Trim();
+        if (!rest.StartsWith(FeatureFormat.MergeTargetKey, StringComparison.Ordinal))
+        {
+            target = string.Empty;
+            return true;
+        }
+
+        var afterKey = rest[FeatureFormat.MergeTargetKey.Length..].TrimStart();
+        if (afterKey.Length == 0 || afterKey[0] != '=')
+        {
+            target = string.Empty;
+            return true;
+        }
+
+        target = afterKey[1..].Trim();
+        return true;
     }
 
     /// <summary>新增块的 facet 头：候选必须属于声明给出的 facet 集（否则按正文/FacetUnknown）。</summary>

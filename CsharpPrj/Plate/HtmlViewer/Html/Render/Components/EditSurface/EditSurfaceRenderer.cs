@@ -24,6 +24,7 @@ public static class EditSurfaceRenderer
         if (model.WholeText is not null)
         {
             // 整篇模式：文本 facet 全部进正文（块头/句柄 = 语法）；选择/派生仍在框外（textarea 表达不了候选集）。
+            AppendHint(sb, model);
             sb.Append(EditSurfaceTextarea.Render(model.WholeText, model.Digest));
             AppendNonTextFacets(sb, model.Blocks);
         }
@@ -34,6 +35,23 @@ public static class EditSurfaceRenderer
 
         sb.Append("</div>");
         return sb.ToString();
+    }
+
+    /// <summary>整篇模式提示区：语法提示 + 未生效角标（文案由宿主注入，本层只做编码与属性）。</summary>
+    private static void AppendHint(StringBuilder sb, EditSurfaceViewModel model)
+    {
+        if (!string.IsNullOrWhiteSpace(model.Hint))
+        {
+            sb.Append("<p class=\"edit-surface-hint\" data-edit-surface-hint=\"1\">")
+                .Append(WebUtility.HtmlEncode(model.Hint)).Append("</p>");
+        }
+
+        if (!string.IsNullOrWhiteSpace(model.Notice))
+        {
+            sb.Append("<p class=\"edit-surface-notice\" data-edit-surface-unapplied=\"")
+                .Append(model.UnappliedNewBlocks.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Append("\">").Append(WebUtility.HtmlEncode(model.Notice)).Append("</p>");
+        }
     }
 
     /// <summary>整篇模式下仍需渲染的非文本 facet（选择候选 + 只读派生），按块分组；无则零产出。</summary>

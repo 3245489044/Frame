@@ -18,6 +18,12 @@ public interface IStructurePolicy
     /// <summary>该块类型的结构前提谓词（受控词；空串 = 无前提）。</summary>
     string StatusRuleOf(string kind);
 
+    /// <summary>
+    /// 该块类型 + 操作的结构前提谓词（受控词；空串 = 无前提）。
+    /// <para>op 级声明优先，块级 <see cref="StatusRuleOf"/> 仅作兜底（禁同一前提两份声明各判各的）。</para>
+    /// </summary>
+    string WhenOf(string kind, string op);
+
     /// <summary>该块类型在新增块中允许出现的文本 facet id（声明序）。</summary>
     IReadOnlyList<string> FacetIdsOf(string kind);
 

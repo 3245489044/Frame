@@ -47,6 +47,15 @@ public sealed record EditSurfaceViewModel(string Digest, IReadOnlyList<EditSurfa
 {
     /// <summary>整篇 canonical 文本（初值 = 草稿优先，否则合成文本）。</summary>
     public string? WholeText { get; init; }
+
+    /// <summary>整篇模式顶部语法提示（文案由宿主 loc 注入；空 ⇒ 不渲染）。</summary>
+    public string? Hint { get; init; }
+
+    /// <summary>提交未生效提示（<c>new:</c> 残留等；空 ⇒ 不渲染）。</summary>
+    public string? Notice { get; init; }
+
+    /// <summary>仍为占位 id 的块数（0 = 无残留；载体侧只用于角标属性）。</summary>
+    public int UnappliedNewBlocks { get; init; }
 }
 
 /// <summary>选择候选视图（<c>Selected</c> = 当前选中）。</summary>

@@ -1,0 +1,87 @@
+#nullable enable
+
+using System.Collections.Generic;
+using System.Net;
+using System.Text;
+
+namespace UiBackend.Html;
+
+/// <summary>
+/// 单一编辑面渲染器：按 block/facet 渲染（<b>不按域分支</b>），块序与 facet 序 = 视图模型序。
+/// <para>纪律：不写状态、不取数；选择控件的候选由调用方注入（provider 快照）。</para>
+/// <para>源码面只渲染 <see cref="Render"/>；视图面用 <see cref="RenderCells"/>（只读格，无编辑控件）。</para>
+/// </summary>
+public static class EditSurfaceRenderer
+{
+    /// <summary>渲染单一编辑面（视图模型 = 唯一输入）。</summary>
+    public static string Render(EditSurfaceViewModel model, string cssClass = "edit-surface")
+    {
+        var sb = new StringBuilder();
+        sb.Append("<div class=\"").Append(WebUtility.HtmlEncode(cssClass)).Append("\" data-edit-surface=\"1\" data-digest=\"")
+            .Append(WebUtility.HtmlEncode(model.Digest)).Append("\">");
+
+        foreach (var block in model.Blocks)
+        {
+            sb.Append("<section class=\"edit-block\" data-block=\"").Append(WebUtility.HtmlEncode(block.BlockKey)).Append("\">");
+            sb.Append("<header class=\"edit-block-header\">").Append(WebUtility.HtmlEncode(block.Label));
+            if (!string.IsNullOrWhiteSpace(block.Status))
+                sb.Append("<span class=\"edit-block-status\">").Append(WebUtility.HtmlEncode(block.Status!)).Append("</span>");
+            if (!string.IsNullOrWhiteSpace(block.Verdict))
+                sb.Append("<span class=\"edit-block-verdict\">").Append(WebUtility.HtmlEncode(block.Verdict!)).Append("</span>");
+            sb.Append("</header>");
+
+            foreach (var facet in block.Facets)
+            {
+                switch (facet.Kind)
+                {
+                    case EditFacetViewKind.Text:
+                        sb.Append(TextFacetControl.Render(block.BlockKey, facet));
+                        break;
+
+                    case EditFacetViewKind.Selection:
+                        // 候选由 provider 快照注入（本渲染器不取数）；无快照 ⇒ 显式空因，不伪造默认选中。
+                        sb.Append("<div class=\"facet-selection-host\" data-selection-facet=\"")
+                            .Append(WebUtility.HtmlEncode(block.BlockKey + "/" + facet.FacetId))
+                            .Append("\" data-empty-reason=\"selection-options-not-injected\"></div>");
+                        break;
+
+                    default:
+                        sb.Append("<div class=\"facet-derived\" data-facet=\"")
+                            .Append(WebUtility.HtmlEncode(facet.FacetId)).Append("\" data-readonly-reason=\"")
+                            .Append(WebUtility.HtmlEncode(facet.ReadonlyReason ?? "derived"))
+                            .Append("\">").Append(WebUtility.HtmlEncode(facet.Value)).Append("</div>");
+                        break;
+                }
+            }
+
+            sb.Append("</section>");
+        }
+
+        sb.Append("</div>");
+        return sb.ToString();
+    }
+
+    /// <summary>视图面：只读格（一格一组），不含任何编辑控件。</summary>
+    public static string RenderCells(IReadOnlyList<EditSurfaceBlockView> cells, string cssClass = "edit-surface-view")
+    {
+        var sb = new StringBuilder();
+        sb.Append("<div class=\"").Append(WebUtility.HtmlEncode(cssClass)).Append("\" data-view-cells=\"")
+            .Append(cells.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\">");
+
+        foreach (var cell in cells)
+        {
+            sb.Append("<section class=\"view-cell\" data-cell=\"").Append(WebUtility.HtmlEncode(cell.BlockKey)).Append("\">");
+            sb.Append("<header>").Append(WebUtility.HtmlEncode(cell.Label)).Append("</header>");
+            foreach (var facet in cell.Facets)
+            {
+                sb.Append("<div class=\"view-cell-line\" data-facet=\"").Append(WebUtility.HtmlEncode(facet.FacetId))
+                    .Append("\">").Append(WebUtility.HtmlEncode(facet.Value)).Append("</div>");
+            }
+
+            sb.Append("</section>");
+        }
+
+        sb.Append("</div>");
+        return sb.ToString();
+    }
+}

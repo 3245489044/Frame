@@ -108,6 +108,20 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"workspace-texts: fingerprint={texts.Fingerprint} errors={texts.Errors}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "workspace-texts" })
+    .Register(new CommandSpec("editsurface", "<configRoot> <outFile>", 2, (rest, output) =>
+    {
+        var emitted = DeclaredBundleBuilder.BuildEditSurface(rest[0]);
+        if (emitted.Json is null)
+        {
+            Console.Error.WriteLine($"edit-surface 不可产出：errors={emitted.Errors}");
+            WriteErrorDiagnostics(emitted.Diagnostics);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        DeclaredBundleBuilder.WriteUiDeclaration(rest[1], emitted.Json);
+        output.WriteLine($"edit-surface: fingerprint={emitted.Fingerprint} errors={emitted.Errors}");
+        return ConsoleCommandHost.ExitOk;
+    }) { ErrorLabel = "edit-surface" })
     .Register(new CommandSpec("gatherviews", "<configRoot> <outFile>", 2, (rest, output) =>
     {
         var emitted = DeclaredBundleBuilder.BuildGatherViews(rest[0]);

@@ -1,0 +1,110 @@
+using System;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Share.EditSurface;
+
+/// <summary>facet 复合键（单源）：<c>blockId/facetId</c>。</summary>
+public static class EditSurfaceKey
+{
+    /// <summary>分隔符（禁出现在 block/facet id 内）。</summary>
+    public const char Separator = '/';
+
+    /// <summary>组合 facet 键。</summary>
+    public static string Of(string blockId, string facetId) => blockId + Separator + facetId;
+
+    /// <summary>拆分 facet 键（无分隔符 ⇒ false）。</summary>
+    public static bool TrySplit(string? key, out string blockId, out string facetId)
+    {
+        blockId = string.Empty;
+        facetId = string.Empty;
+        if (string.IsNullOrWhiteSpace(key)) return false;
+
+        var index = key!.IndexOf(Separator);
+        if (index <= 0 || index == key.Length - 1) return false;
+
+        blockId = key[..index];
+        facetId = key[(index + 1)..];
+        return true;
+    }
+}
+
+/// <summary>
+/// 编辑面线格式与摘要（单源）：文档头 / 块头 / facet 头 / 换行归一 / 内容指纹。
+/// <para>纪律：块头与 facet 头前缀只在本文件出现，Composer/Parser 共用。</para>
+/// </summary>
+public static class EditSurfaceFormat
+{
+    /// <summary>文档头（第一行）。</summary>
+    public const string DocumentHeader = "#!edit-surface v1";
+
+    /// <summary>块头前缀（行首）。</summary>
+    public const string BlockHeader = "@@";
+
+    /// <summary>文本 facet 头前缀（行首；仅当其后为声明过的 facet id 时才认作头）。</summary>
+    public const string FacetHeader = "#@";
+
+    /// <summary>块头/facet 头分隔符。</summary>
+    public const char HeaderSeparator = '|';
+
+    /// <summary>换行（LF 归一；禁 CRLF 混用）。</summary>
+    public const char NewLine = '\n';
+
+    /// <summary>摘要中「文本 ↔ 选择」的分隔（避免拼接碰撞）。</summary>
+    public const char DigestSeparator = '\u001f';
+
+    /// <summary>规范化换行（CRLF/CR → LF）。</summary>
+    public static string NormalizeNewlines(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        return text!.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+    }
+
+    /// <summary>纯文本内容指纹（SHA256 · 大写十六进制）。</summary>
+    public static string DigestOf(string? text)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text ?? string.Empty)));
+
+    /// <summary>文本 + 选择的内容指纹（选择键排序后参与，保证顺序无关）。</summary>
+    public static string DigestOf(string? text, IReadOnlyDictionary<string, IReadOnlyList<string>>? selections)
+    {
+        var material = (text ?? string.Empty) + DigestSeparator + CanonicalSelections(selections);
+        return DigestOf(material);
+    }
+
+    /// <summary>选择的规范形态（键排序、值去重排序、行以 LF 连接）。</summary>
+    public static string CanonicalSelections(IReadOnlyDictionary<string, IReadOnlyList<string>>? selections)
+    {
+        if (selections is null || selections.Count == 0) return string.Empty;
+
+        var keys = new List<string>(selections.Keys);
+        keys.Sort(StringComparer.Ordinal);
+
+        var sb = new StringBuilder();
+        foreach (var key in keys)
+        {
+            if (sb.Length > 0) sb.Append(NewLine);
+            sb.Append(key).Append('=').Append(string.Join(",", NormalizeKeys(selections[key])));
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>键集规范形态：去空白、去重、序数排序。</summary>
+    public static IReadOnlyList<string> NormalizeKeys(IReadOnlyList<string>? keys)
+    {
+        if (keys is null || keys.Count == 0) return Array.Empty<string>();
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>(keys.Count);
+        foreach (var key in keys)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var normalized = key.Trim();
+            if (seen.Add(normalized)) list.Add(normalized);
+        }
+
+        list.Sort(StringComparer.Ordinal);
+        return list;
+    }
+}

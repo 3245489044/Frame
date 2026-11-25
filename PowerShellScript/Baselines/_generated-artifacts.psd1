@@ -203,6 +203,18 @@
         }
 
         @{
+            Name               = 'EditSurfaceDeclaration'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\edit-surface.generated.json'
+            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
+            GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'edit-surface' }
+            Kind               = 'Json'
+            IgnoreJsonFields   = @()
+            SentinelPattern    = 'edit-surface-v1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target edit-surface -Apply'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
+        @{
             Name               = 'GatherViews'
             Artifact           = 'Projects\Plug\Agent\Config\gather\gather-views.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'

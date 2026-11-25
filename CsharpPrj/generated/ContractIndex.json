@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-24T15:55:29.0573250Z",
+  "builtAt": "2026-11-25T11:08:26.2402434Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -8842,10 +8842,10 @@
       "truncated": true,
       "byRole": {
         "Gate": 7,
-        "Test": 107,
+        "Test": 110,
         "Declaration": 25,
         "Code": 9,
-        "Doc": 251,
+        "Doc": 248,
         "Other": 1
       },
       "hits": [
@@ -10293,6 +10293,20 @@
         },
         {
           "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.25/2026-11-25-源码单一编辑面与视图单格轮次-框架层重构方案.md",
+          "line": 230,
+          "role": "Doc",
+          "text": "@@ round:h1/t2e2e072d44263fac/r3/f1.text | frame 1 tool-call | 工具调用"
+        },
+        {
+          "repo": "Main",
+          "file": "Docs/analysis/2026/11/11.25/2026-11-25-源码单一编辑面与视图单格轮次-框架层重构方案.md",
+          "line": 302,
+          "role": "Doc",
+          "text": "│ frame 1 [tool-call] rg -n \"BuildGate\" │"
+        },
+        {
+          "repo": "Main",
           "file": "Docs/analysis/2026/11/11.6/2026-11-06-渲染全面化与跨载体通用渲染框架-声明式主体框架设计与施工单.md",
           "line": 292,
           "role": "Doc",
@@ -11070,6 +11084,13 @@
         },
         {
           "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Launcher.Tests/Conversation/EntityCardTests.cs",
+          "line": 36,
+          "role": "Test",
+          "text": "new EntitySlotValue(\"f1.text\", \"frame-1\", \"tool-call · search\", Frame: true, TextWritable: false),"
+        },
+        {
+          "repo": "Main",
           "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Launcher.Tests/Conversation/PageOverviewRendererTests.cs",
           "line": 30,
           "role": "Test",
@@ -11085,7 +11106,7 @@
         {
           "repo": "Main",
           "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Launcher.Tests/Conversation/WorkspaceSectionBuilderTests.cs",
-          "line": 50,
+          "line": 100,
           "role": "Test",
           "text": "new RoundNodeFrame(\"tool-call\", 1, Tool: \"search_codebase\"),"
         },
@@ -11364,6 +11385,20 @@
         },
         {
           "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Operation.Tests/WorkspaceDocumentKernelTests.cs",
+          "line": 148,
+          "role": "Test",
+          "text": "new[] { \"input 检查租约回收路径\", \"answer 已定位到心跳\", \"frame 1 tool-call rg BuildGate\" },"
+        },
+        {
+          "repo": "Main",
+          "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.Operation.Tests/WorkspaceDocumentKernelTests.cs",
+          "line": 188,
+          "role": "Test",
+          "text": "Id: \"round:h1/t1/r1/f1.text\", Kind: \"frame\", Label: \"frame 1 tool-call\", Text: \"rg BuildGate\","
+        },
+        {
+          "repo": "Main",
           "file": "Environment/CentralTest/Project/Plug/AgentTest/Agent.TestShared/Fixtures/Agent/Substitutes/Ports/ConversationChatKernelSeamProvider.cs",
           "line": 21,
           "role": "Test",
@@ -11613,41 +11648,6 @@
           "line": 35,
           "role": "Doc",
           "text": "- 声明真源：`Plug/Agent/Config/subagents.ushar`（`tool-catalog` / `tool-call` 均为 `step_mode=single`）。"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/agent_subagent/README.md",
-          "line": 53,
-          "role": "Doc",
-          "text": "| `sa_fn_call` | `tool-call` + `{\"tool\":{\"name\":\"tool_catalog_index\",\"arguments\":{}}}` | `Completed`；结果节点含 `tool-call` + `tool_catalog_index` |"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/agent_subagent/README.md",
-          "line": 54,
-          "role": "Doc",
-          "text": "| `sa_fn_badkey` | `tool-call` + `db_write_node` 且缺 `idempotency_key` | `Faulted`；结果节点含 `failure` |"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/agent_subagent/README.md",
-          "line": 111,
-          "role": "Doc",
-          "text": "4. **单步 `tool-call` 不走 `ToolCallSubAgentTools`**：`ToolInvokeStepHandler` 直接调 `IToolInvoker`；`ToolCallSubAgentTools` 只在 loop 腿装配领域工具时使用。要覆盖该 provider，需在 `Agent.Modules.Tests` 补单元测试。"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/agent_usharp/README.md",
-          "line": 40,
-          "role": "Doc",
-          "text": "多轮闭环：工具结果回填后，`LocalLlmClient` 对同一 tool_call 规则做「工具结果已在本轮重复 → 排除该规则」的**去重**，落到配对的 `r-usharp-*-final` 文本规则，循环终止（与既有 `r-cline-tool-call` / `r-create-node-reference` 同范式）。"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/agent_usharp/README.md",
-          "line": 84,
-          "role": "Doc",
-          "text": "2. **共享规则驻留**：`r-usharp-*` 追加在共享配置 `local-llm.rules.ushar`（与既有 `r-create-task` / `r-cline-tool-call` 同为 test 规则），运行其他输入不受影响；标记为 `USHARP_*` 专有前缀。"
         }
       ]
     },
@@ -12428,10 +12428,10 @@
     "hitCount": 1748.0,
     "byRole": {
       "Gate": 33,
-      "Test": 194,
+      "Test": 197,
       "Declaration": 73,
       "Code": 361,
-      "Doc": 980,
+      "Doc": 977,
       "Other": 107
     },
     "truncatedFacts": [
@@ -12450,7 +12450,7 @@
       },
       {
         "repo": "Main",
-        "lines": 1740
+        "lines": 1745
       }
     ]
   }

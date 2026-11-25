@@ -3,11 +3,30 @@ using System;
 namespace Feature;
 
 /// <summary>声明面：功能条目（<c>[Table] EditSurfaceBlock</c> 的冻结投影）。</summary>
+/// <param name="Structure">结构能力（逗号分隔：fixed/add/remove/merge）。</param>
+/// <param name="StatusRule">结构前提谓词（受控词；空 = 无前提）。</param>
 public sealed record FeatureBlockDeclaration(
     string Block,
     string Kind,
     string Label,
     string SubjectKind,
+    int Order,
+    string Structure = "",
+    string StatusRule = "");
+
+/// <summary>声明面：结构规则（<c>[Table] EditSurfaceStructureRule</c>：块类型 + 操作 → 前提 + 写路由）。</summary>
+public sealed record FeatureStructureRuleDeclaration(
+    string Block,
+    string Op,
+    string When,
+    string Effect,
+    int Order);
+
+/// <summary>声明面：合并规则（<c>[Table] EditSurfaceMergeRule</c>：可搬运 facet 集 + 正文分隔符）。</summary>
+public sealed record FeatureMergeRuleDeclaration(
+    string Block,
+    string Facets,
+    string Separator,
     int Order);
 
 /// <summary>声明面：候选条目（<c>[Table] EditSurfaceOption</c> 的冻结投影；选择 facet 的受控候选）。</summary>

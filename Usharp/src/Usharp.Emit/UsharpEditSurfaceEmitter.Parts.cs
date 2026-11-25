@@ -31,6 +31,8 @@ public static partial class UsharpEditSurfaceEmitter
             ["kind"] = UsharpRecordJson.Str(record.Body, "kind", string.Empty),
             ["label"] = UsharpRecordJson.Str(record.Body, "label", string.Empty),
             ["subjectKind"] = UsharpRecordJson.Str(record.Body, "subjectKind", string.Empty),
+            ["structure"] = UsharpRecordJson.Str(record.Body, "structure", string.Empty),
+            ["statusRule"] = UsharpRecordJson.Str(record.Body, "statusRule", string.Empty),
             ["order"] = order,
         };
         return (doc, order, block);
@@ -96,6 +98,60 @@ public static partial class UsharpEditSurfaceEmitter
             ["order"] = order,
         };
         return (doc, order, block + "/" + facet + "/" + key);
+    }
+
+    private static (JsonObject Doc, int Order, string Key)? ReadStructureRule(
+        UsharpRecordDecl record,
+        List<UsharpDiagnostic> diagnostics)
+    {
+        if (!TryRecord(record, StructureRuleTable, diagnostics)) return null;
+
+        var block = UsharpRecordJson.Str(record.Body, "block", string.Empty);
+        var op = UsharpRecordJson.Str(record.Body, "op", string.Empty);
+        if (string.IsNullOrWhiteSpace(block) || string.IsNullOrWhiteSpace(op))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: 缺 block / op 值", record.SourceFile, record.LineNumber));
+            return null;
+        }
+
+        if (!TryInt(record, "order", out var order, diagnostics)) return null;
+
+        var doc = new JsonObject
+        {
+            ["block"] = block,
+            ["op"] = op,
+            ["when"] = UsharpRecordJson.Str(record.Body, "when", string.Empty),
+            ["effect"] = UsharpRecordJson.Str(record.Body, "effect", string.Empty),
+            ["order"] = order,
+        };
+        return (doc, order, block + "." + op);
+    }
+
+    private static (JsonObject Doc, int Order, string Key)? ReadMergeRule(
+        UsharpRecordDecl record,
+        List<UsharpDiagnostic> diagnostics)
+    {
+        if (!TryRecord(record, MergeRuleTable, diagnostics)) return null;
+
+        var block = UsharpRecordJson.Str(record.Body, "block", string.Empty);
+        if (string.IsNullOrWhiteSpace(block))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: 缺 block 值", record.SourceFile, record.LineNumber));
+            return null;
+        }
+
+        if (!TryInt(record, "order", out var order, diagnostics)) return null;
+
+        var doc = new JsonObject
+        {
+            ["block"] = block,
+            ["facets"] = UsharpRecordJson.Str(record.Body, "facets", string.Empty),
+            ["separator"] = UsharpRecordJson.Str(record.Body, "separator", string.Empty),
+            ["order"] = order,
+        };
+        return (doc, order, block);
     }
 
     private static bool TryRecord(UsharpRecordDecl record, string table, List<UsharpDiagnostic> diagnostics)

@@ -8,14 +8,16 @@ namespace Feature;
 /// 声明产物目录（冻结 JSON 的唯一解析点）：哨兵校验 + 块/facet/候选查询。
 /// <para>纪律：schema 不符 ⇒ 抛（禁拿旧产物当新声明）；未声明 facet 支持显式查询失败（调用方产 fault）。</para>
 /// </summary>
-public sealed partial class FeatureDeclarationCatalog
+public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
 {
     /// <summary>产物 schema 哨兵（唯一权威；与发射器一致）。</summary>
-    public const string Schema = "feature-v1";
+    public const string Schema = "feature-v2";
 
     private readonly List<FeatureBlockDeclaration> _blocks = new();
     private readonly List<FeatureFacetDeclaration> _facets = new();
     private readonly List<FeatureOptionDeclaration> _options = new();
+    private readonly List<FeatureStructureRuleDeclaration> _structureRules = new();
+    private readonly List<FeatureMergeRuleDeclaration> _mergeRules = new();
     private readonly Dictionary<string, FeatureBlockDeclaration> _byBlock = new(StringComparer.Ordinal);
 
     private FeatureDeclarationCatalog()
@@ -30,6 +32,12 @@ public sealed partial class FeatureDeclarationCatalog
 
     /// <summary>全部候选（声明序）。</summary>
     public IReadOnlyList<FeatureOptionDeclaration> Options => _options;
+
+    /// <summary>全部结构规则（声明序）。</summary>
+    public IReadOnlyList<FeatureStructureRuleDeclaration> StructureRules => _structureRules;
+
+    /// <summary>全部合并规则（声明序）。</summary>
+    public IReadOnlyList<FeatureMergeRuleDeclaration> MergeRules => _mergeRules;
 
     /// <summary>可写文本 facet 数（目录判据的 writableFacetCount 来源）。</summary>
     public int WritableFacetCount
@@ -71,7 +79,9 @@ public sealed partial class FeatureDeclarationCatalog
                     Str(item, "kind"),
                     Str(item, "label"),
                     Str(item, "subjectKind"),
-                    Int(item, "order"));
+                    Int(item, "order"),
+                    Str(item, "structure"),
+                    Str(item, "statusRule"));
 
                 if (string.IsNullOrWhiteSpace(declaration.Block))
                     throw new InvalidOperationException(Schema + ":empty-block-id");
@@ -123,6 +133,41 @@ public sealed partial class FeatureDeclarationCatalog
                     throw new InvalidOperationException(Schema + ":option-shape");
 
                 catalog._options.Add(declaration);
+            }
+        }
+
+        if (root.TryGetProperty("structureRules", out var structureRules) && structureRules.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in structureRules.EnumerateArray())
+            {
+                var declaration = new FeatureStructureRuleDeclaration(
+                    Str(item, "block"),
+                    Str(item, "op"),
+                    Str(item, "when"),
+                    Str(item, "effect"),
+                    Int(item, "order"));
+
+                if (string.IsNullOrWhiteSpace(declaration.Block) || string.IsNullOrWhiteSpace(declaration.Op))
+                    throw new InvalidOperationException(Schema + ":structure-rule-shape");
+
+                catalog._structureRules.Add(declaration);
+            }
+        }
+
+        if (root.TryGetProperty("mergeRules", out var mergeRules) && mergeRules.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in mergeRules.EnumerateArray())
+            {
+                var declaration = new FeatureMergeRuleDeclaration(
+                    Str(item, "block"),
+                    Str(item, "facets"),
+                    Str(item, "separator"),
+                    Int(item, "order"));
+
+                if (string.IsNullOrWhiteSpace(declaration.Block))
+                    throw new InvalidOperationException(Schema + ":merge-rule-shape");
+
+                catalog._mergeRules.Add(declaration);
             }
         }
 

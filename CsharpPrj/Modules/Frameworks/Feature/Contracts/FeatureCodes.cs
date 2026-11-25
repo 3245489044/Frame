@@ -54,6 +54,21 @@ public static class FeatureCodes
     /// <summary>提交基础摘要过期（保留草稿，拒绝写入）。</summary>
     public const string BaseDigestStale = "feature-base-digest-stale";
 
+    /// <summary>整篇提交文本为空（禁以空文本清空文档）。</summary>
+    public const string TextEmpty = "feature-text-empty";
+
+    /// <summary>整篇提交文本超限（超限可见拒绝，禁静默截断）。</summary>
+    public const string TextTooLarge = "feature-text-too-large";
+
+    /// <summary>结构操作在声明未允许时出现（<c>#!merge</c> / <c>new:</c> / 缺块）。</summary>
+    public const string StructureOpUnsupported = "feature-structure-op-unsupported";
+
+    /// <summary>合并目标缺失或不可解析。</summary>
+    public const string MergeTargetMissing = "feature-merge-target-missing";
+
+    /// <summary>结构操作被前提谓词/写路由拒绝（零写或部分完成可见）。</summary>
+    public const string StructureRejected = "feature-structure-rejected";
+
     /// <summary>事务部分成功（已完成的保留，剩余的进 Pending）。</summary>
     public const string TransactionPartial = "feature-transaction-partial";
 

@@ -38,8 +38,16 @@ public sealed record EditSurfaceBlockView(
     string? Verdict,
     IReadOnlyList<EditFacetView> Facets);
 
-/// <summary>编辑面视图模型（由适配层从内核文档投影；载体不依赖内核类型）。</summary>
-public sealed record EditSurfaceViewModel(string Digest, IReadOnlyList<EditSurfaceBlockView> Blocks);
+/// <summary>
+/// 编辑面视图模型（由适配层从内核文档投影；载体不依赖内核类型）。
+/// <para><see cref="WholeText"/> 非 null ⇒ 整篇单文本框模式（文本 facet 全部进正文，块头/句柄为语法）；
+/// null ⇒ 旧逐 facet 模式（保持二进制/测试兼容）。</para>
+/// </summary>
+public sealed record EditSurfaceViewModel(string Digest, IReadOnlyList<EditSurfaceBlockView> Blocks)
+{
+    /// <summary>整篇 canonical 文本（初值 = 草稿优先，否则合成文本）。</summary>
+    public string? WholeText { get; init; }
+}
 
 /// <summary>选择候选视图（<c>Selected</c> = 当前选中）。</summary>
 public sealed record TextSelectionOptionView(string Key, string Label, string Text, bool Selected);

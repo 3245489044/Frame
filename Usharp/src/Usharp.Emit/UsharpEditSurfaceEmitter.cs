@@ -26,7 +26,7 @@ public sealed record UsharpEditSurfaceResult(
 public static partial class UsharpEditSurfaceEmitter
 {
     /// <summary>产物 schema 哨兵（唯一权威）。</summary>
-    public const string Schema = "feature-v1";
+    public const string Schema = "feature-v2";
 
     /// <summary>块记录前缀。</summary>
     public const string BlockRecordPrefix = "esblock_";
@@ -37,6 +37,12 @@ public static partial class UsharpEditSurfaceEmitter
     /// <summary>候选记录前缀。</summary>
     public const string OptionRecordPrefix = "esoption_";
 
+    /// <summary>结构规则记录前缀。</summary>
+    public const string StructureRuleRecordPrefix = "esop_";
+
+    /// <summary>合并规则记录前缀。</summary>
+    public const string MergeRuleRecordPrefix = "esmerge_";
+
     /// <summary>块表名。</summary>
     public const string BlockTable = "EditSurfaceBlock";
 
@@ -45,6 +51,12 @@ public static partial class UsharpEditSurfaceEmitter
 
     /// <summary>候选表名。</summary>
     public const string OptionTable = "EditSurfaceOption";
+
+    /// <summary>结构规则表名。</summary>
+    public const string StructureRuleTable = "EditSurfaceStructureRule";
+
+    /// <summary>合并规则表名。</summary>
+    public const string MergeRuleTable = "EditSurfaceMergeRule";
 
     internal static readonly JsonSerializerOptions CompactOptions = new()
     {
@@ -78,6 +90,8 @@ public static partial class UsharpEditSurfaceEmitter
         var blocks = new List<(JsonObject Doc, int Order, string Key)>();
         var facets = new List<(JsonObject Doc, int Order, string Key)>();
         var options = new List<(JsonObject Doc, int Order, string Key)>();
+        var structureRules = new List<(JsonObject Doc, int Order, string Key)>();
+        var mergeRules = new List<(JsonObject Doc, int Order, string Key)>();
 
         foreach (var record in compilation.Records)
         {
@@ -92,6 +106,20 @@ public static partial class UsharpEditSurfaceEmitter
             {
                 var entry = ReadOption(record, diagnostics);
                 if (entry is not null) options.Add(entry.Value);
+                continue;
+            }
+
+            if (record.RecordId.StartsWith(StructureRuleRecordPrefix, StringComparison.Ordinal))
+            {
+                var entry = ReadStructureRule(record, diagnostics);
+                if (entry is not null) structureRules.Add(entry.Value);
+                continue;
+            }
+
+            if (record.RecordId.StartsWith(MergeRuleRecordPrefix, StringComparison.Ordinal))
+            {
+                var entry = ReadMergeRule(record, diagnostics);
+                if (entry is not null) mergeRules.Add(entry.Value);
                 continue;
             }
 
@@ -122,12 +150,22 @@ public static partial class UsharpEditSurfaceEmitter
         foreach (var item in options.OrderBy(o => o.Order).ThenBy(o => o.Key, StringComparer.Ordinal))
             optionsArray.Add(item.Doc);
 
+        var structureRulesArray = new JsonArray();
+        foreach (var item in structureRules.OrderBy(o => o.Order).ThenBy(o => o.Key, StringComparer.Ordinal))
+            structureRulesArray.Add(item.Doc);
+
+        var mergeRulesArray = new JsonArray();
+        foreach (var item in mergeRules.OrderBy(o => o.Order).ThenBy(o => o.Key, StringComparer.Ordinal))
+            mergeRulesArray.Add(item.Doc);
+
         var body = new JsonObject
         {
             ["schema"] = Schema,
             ["blocks"] = blocksArray,
             ["facets"] = facetsArray,
             ["options"] = optionsArray,
+            ["structureRules"] = structureRulesArray,
+            ["mergeRules"] = mergeRulesArray,
         };
 
         var compactJson = body.ToJsonString(CompactOptions);

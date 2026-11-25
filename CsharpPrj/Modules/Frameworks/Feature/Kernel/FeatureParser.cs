@@ -7,7 +7,10 @@ namespace Feature;
 public sealed record FeatureParsedFacet(string FacetId, string Content);
 
 /// <summary>解析出的功能（含 facets）。</summary>
-public sealed record FeatureParsedBlock(string BlockId, string Kind, string Label, IReadOnlyList<FeatureParsedFacet> Facets)
+/// <param name="MergeInto">合并目标块 id（<c>#!merge into=</c>；null = 非合并块）。</param>
+public sealed record FeatureParsedBlock(
+    string BlockId, string Kind, string Label, IReadOnlyList<FeatureParsedFacet> Facets,
+    string? MergeInto = null)
 {
     /// <summary>取某 facet 内容（缺失 ⇒ null）。</summary>
     public string? ContentOf(string facetId)
@@ -46,8 +49,8 @@ public sealed record FeatureParseResult(IReadOnlyList<FeatureParsedBlock> Blocks
 /// </summary>
 public static class FeatureParser
 {
-    /// <summary>按基准文档解析用户草稿。</summary>
-    public static FeatureParseResult Parse(string? text, FeatureDocument baseline)
+    /// <summary>按基准文档解析用户草稿（<paramref name="policy"/> 为空 ⇒ 结构变化 fail-closed，行为与引入结构前一致）。</summary>
+    public static FeatureParseResult Parse(string? text, FeatureDocument baseline, IStructurePolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(baseline);
 
@@ -61,8 +64,8 @@ public static class FeatureParser
             return new FeatureParseResult(Array.Empty<FeatureParsedBlock>(), faults);
         }
 
-        var parsedBlocks = FeatureParserLines.Scan(lines, baseline, faults);
-        FeatureParserLines.ValidateAgainstBaseline(baseline, parsedBlocks, faults);
+        var parsedBlocks = FeatureParserLines.Scan(lines, baseline, faults, policy);
+        FeatureParserLines.ValidateAgainstBaseline(baseline, parsedBlocks, faults, policy);
         return new FeatureParseResult(parsedBlocks, faults);
     }
 }

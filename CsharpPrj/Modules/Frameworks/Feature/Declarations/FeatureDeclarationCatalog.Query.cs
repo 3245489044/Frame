@@ -45,6 +45,94 @@ public sealed partial class FeatureDeclarationCatalog
         return list;
     }
 
+    /// <summary>该块类型的结构规则（声明序；无 ⇒ 空集）。</summary>
+    public IReadOnlyList<FeatureStructureRuleDeclaration> StructureRulesOf(string blockId)
+    {
+        var list = new List<FeatureStructureRuleDeclaration>();
+        foreach (var rule in _structureRules)
+        {
+            if (string.Equals(rule.Block, blockId, StringComparison.Ordinal)) list.Add(rule);
+        }
+
+        return list;
+    }
+
+    /// <summary>该块类型 + 操作的规则（无 ⇒ null）。</summary>
+    public FeatureStructureRuleDeclaration? StructureRuleOf(string blockId, string op)
+    {
+        foreach (var rule in _structureRules)
+        {
+            if (string.Equals(rule.Block, blockId, StringComparison.Ordinal)
+                && string.Equals(rule.Op, op, StringComparison.Ordinal)) return rule;
+        }
+
+        return null;
+    }
+
+    /// <summary>该块类型的合并规则（无 ⇒ null）。</summary>
+    public FeatureMergeRuleDeclaration? MergeOf(string blockId)
+    {
+        foreach (var rule in _mergeRules)
+        {
+            if (string.Equals(rule.Block, blockId, StringComparison.Ordinal)) return rule;
+        }
+
+        return null;
+    }
+
+    /// <inheritdoc />
+    public bool Allows(string kind, string op)
+    {
+        if (!_byBlock.TryGetValue(kind, out var block)) return false;
+        foreach (var capability in SplitList(block.Structure))
+        {
+            if (string.Equals(capability, op, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc />
+    public string EffectOf(string kind, string op) => StructureRuleOf(kind, op)?.Effect ?? string.Empty;
+
+    /// <inheritdoc />
+    public string StatusRuleOf(string kind) => _byBlock.TryGetValue(kind, out var block) ? block.StatusRule : string.Empty;
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> FacetIdsOf(string kind)
+    {
+        var list = new List<string>();
+        foreach (var facet in _facets)
+        {
+            if (!string.Equals(facet.Block, kind, StringComparison.Ordinal)) continue;
+            if (!string.Equals(facet.Kind, "text", StringComparison.Ordinal)) continue;
+            list.Add(facet.Facet);
+        }
+
+        return list;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> MergeFacetsOf(string kind)
+        => MergeOf(kind) is { } rule ? SplitList(rule.Facets) : Array.Empty<string>();
+
+    /// <inheritdoc />
+    public string MergeSeparatorOf(string kind) => MergeOf(kind)?.Separator ?? string.Empty;
+
+    private static IReadOnlyList<string> SplitList(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return Array.Empty<string>();
+
+        var list = new List<string>();
+        foreach (var part in value!.Split(','))
+        {
+            var trimmed = part.Trim();
+            if (trimmed.Length > 0) list.Add(trimmed);
+        }
+
+        return list;
+    }
+
     /// <summary>按功能 + facet 查声明（缺失 ⇒ false）。</summary>
     public bool TryGetFacet(string blockId, string facetId, out FeatureFacetDeclaration declaration)
     {

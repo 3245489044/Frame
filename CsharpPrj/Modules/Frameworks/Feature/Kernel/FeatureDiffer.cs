@@ -10,16 +10,24 @@ namespace Feature;
 /// </summary>
 public static class FeatureDiffer
 {
-    /// <summary>差分（只比较可写文本 facet 与选择 facet；只读被改由解析阶段产 fault，本处不重复报）。</summary>
+    /// <summary>
+    /// 差分（只比较可写文本 facet 与选择 facet；只读被改由解析阶段产 fault，本处不重复报）。
+    /// <para>结构操作（新增/删除/合并）仅当 <paramref name="policy"/> 非空且声明允许时产出；
+    /// 顺序 = 文本 → 合并 → 新增 → 删除（删除最后，避免基线块缺失影响前面的目标查找）。</para>
+    /// </summary>
     public static FeaturePlan Diff(
         FeatureDocument baseline,
         FeatureParseResult parsed,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> selections)
+        IReadOnlyDictionary<string, IReadOnlyList<string>> selections,
+        IStructurePolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(baseline);
         ArgumentNullException.ThrowIfNull(parsed);
 
         var ops = new List<FeatureOp>();
+        var baselineIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var block in baseline.Blocks) baselineIds.Add(block.BlockId);
+
         foreach (var block in baseline.Blocks)
         {
             var actual = parsed.Find(block.BlockId);
@@ -55,7 +63,83 @@ public static class FeatureDiffer
             }
         }
 
+        if (policy is not null)
+        {
+            foreach (var block in parsed.Blocks)
+            {
+                if (block.MergeInto is null) continue;
+                if (!policy.Allows(block.Kind, "merge")) continue;
+
+                var source = Find(baseline, block.BlockId);
+                var facets = new List<FeatureMergeFacet>();
+                var declared = policy.MergeFacetsOf(block.Kind);
+                if (declared.Count > 0)
+                {
+                    foreach (var facetId in declared)
+                    {
+                        var text = block.ContentOf(facetId);
+                        if (text is null) continue;
+                        facets.Add(new FeatureMergeFacet(facetId, text));
+                    }
+                }
+                else if (source is not null)
+                {
+                    foreach (var facet in source.Facets)
+                    {
+                        if (facet.FacetKind != FeatureFacetKind.Text || facet.Text is not { Editable: true }) continue;
+                        var text = block.ContentOf(facet.FacetId);
+                        if (text is null) continue;
+                        facets.Add(new FeatureMergeFacet(facet.FacetId, text));
+                    }
+                }
+
+                ops.Add(new MergeFeatureNodeOp(
+                    block.BlockId, block.Kind, source?.Subject?.Identity ?? string.Empty,
+                    block.MergeInto!, policy.MergeSeparatorOf(block.Kind),
+                    facets, policy.EffectOf(block.Kind, "merge"), policy.StatusRuleOf(block.Kind),
+                    source?.Status));
+            }
+
+            foreach (var block in parsed.Blocks)
+            {
+                if (baselineIds.Contains(block.BlockId)) continue;
+                if (!policy.Allows(block.Kind, "add")) continue;
+
+                var facets = new List<FeatureAddFacet>();
+                foreach (var facetId in policy.FacetIdsOf(block.Kind))
+                {
+                    var text = block.ContentOf(facetId);
+                    if (text is null) continue;
+                    facets.Add(new FeatureAddFacet(facetId, text));
+                }
+
+                ops.Add(new AddFeatureNodeOp(
+                    block.BlockId, block.Kind, block.Label, facets,
+                    policy.EffectOf(block.Kind, "add"), policy.StatusRuleOf(block.Kind)));
+            }
+
+            foreach (var block in baseline.Blocks)
+            {
+                if (parsed.Find(block.BlockId) is not null) continue;
+                if (!policy.Allows(block.Kind, "remove")) continue;
+
+                ops.Add(new RemoveFeatureNodeOp(
+                    block.BlockId, block.Kind, block.Subject?.Identity ?? string.Empty,
+                    policy.EffectOf(block.Kind, "remove"), policy.StatusRuleOf(block.Kind), block.Status));
+            }
+        }
+
         return new FeaturePlan(ops, baseline.Digest);
+    }
+
+    private static FeatureSpec? Find(FeatureDocument baseline, string blockId)
+    {
+        foreach (var block in baseline.Blocks)
+        {
+            if (string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) return block;
+        }
+
+        return null;
     }
 
     /// <summary>取选择集（未声明 ⇒ 空集）；已排序去重。</summary>

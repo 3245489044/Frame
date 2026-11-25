@@ -39,42 +39,64 @@ internal static partial class FeatureParserLines
         return sb.ToString().TrimEnd(FeatureFormat.NewLine);
     }
 
-    /// <summary>与基准文档比对（序 / 缺失 / 功能头 / facet 句柄 / 只读内容）。</summary>
+    /// <summary>与基准文档比对（序 / 缺失 / 功能头 / facet 句柄 / 只读内容 / 结构策略）。</summary>
     internal static void ValidateAgainstBaseline(
         FeatureDocument baseline,
         IReadOnlyList<FeatureParsedBlock> parsedBlocks,
-        List<FeatureFault> faults)
+        List<FeatureFault> faults,
+        IStructurePolicy? policy)
     {
         var parsedById = new Dictionary<string, FeatureParsedBlock>(StringComparer.Ordinal);
         var baselineIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var block in baseline.Blocks) baselineIds.Add(block.BlockId);
 
-        foreach (var block in parsedBlocks)
+        var parsedOrder = new List<string>();
+        var newBlocks = new List<int>();
+        var lastBaselineIndex = -1;
+        for (var i = 0; i < parsedBlocks.Count; i++)
         {
-            if (!baselineIds.Contains(block.BlockId))
+            var block = parsedBlocks[i];
+            if (baselineIds.Contains(block.BlockId))
             {
-                faults.Add(new FeatureFault(FeatureCodes.BlockUnknown, block.BlockId, block.BlockId, null));
+                lastBaselineIndex = i;
+                parsedOrder.Add(block.BlockId);
+                if (!parsedById.ContainsKey(block.BlockId)) parsedById[block.BlockId] = block;
                 continue;
             }
 
-            if (!parsedById.ContainsKey(block.BlockId)) parsedById[block.BlockId] = block;
+            var isNew = block.BlockId.StartsWith(FeatureFormat.NewBlockPrefix, StringComparison.Ordinal);
+            if (isNew && policy is not null && policy.Allows(block.Kind, "add"))
+            {
+                newBlocks.Add(i);
+                continue;
+            }
+
+            faults.Add(new FeatureFault(FeatureCodes.BlockUnknown, block.BlockId, block.BlockId, null));
+        }
+
+        // 新增块只允许追加在既有块之后（块序 = 执行账本序，禁借新增实现重排）。
+        foreach (var index in newBlocks)
+        {
+            if (index > lastBaselineIndex) continue;
+            var id = parsedBlocks[index].BlockId;
+            faults.Add(new FeatureFault(FeatureCodes.BlockReordered, id, id, null));
         }
 
         var expectedOrder = new List<string>();
-        var actualOrder = new List<string>();
-        foreach (var block in baseline.Blocks) expectedOrder.Add(block.BlockId);
-        foreach (var block in parsedBlocks)
+        foreach (var block in baseline.Blocks)
         {
-            if (baselineIds.Contains(block.BlockId)) actualOrder.Add(block.BlockId);
+            if (parsedById.ContainsKey(block.BlockId)) expectedOrder.Add(block.BlockId);
         }
 
-        if (!SequenceEqual(expectedOrder, actualOrder))
-            faults.Add(new FeatureFault(FeatureCodes.BlockReordered, string.Join(",", actualOrder), string.Empty, null));
+        if (!SequenceEqual(expectedOrder, parsedOrder))
+            faults.Add(new FeatureFault(FeatureCodes.BlockReordered, string.Join(",", parsedOrder), string.Empty, null));
 
         foreach (var block in baseline.Blocks)
         {
             if (!parsedById.TryGetValue(block.BlockId, out var actual))
             {
+                // 缺块：仅当声明允许该块类型 remove 时豁免；否则保持原判据。
+                if (policy is not null && policy.Allows(block.Kind, "remove")) continue;
                 faults.Add(new FeatureFault(FeatureCodes.BlockMissing, block.BlockId, block.BlockId, null));
                 continue;
             }
@@ -84,6 +106,9 @@ internal static partial class FeatureParserLines
             {
                 faults.Add(new FeatureFault(FeatureCodes.BlockHeaderMutated, block.BlockId, block.BlockId, null));
             }
+
+            // 合并块只搬运正文到目标，不要求带齐 facet 句柄（句柄校验对其无意义）。
+            if (actual.MergeInto is not null) continue;
 
             foreach (var facet in block.Facets)
             {

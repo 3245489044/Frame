@@ -155,6 +155,12 @@ public sealed class HtmlAttachmentCoordinator
             if (viewer.IsDisposed)
                 return ReportFailureReport(
                     $"{_labels.HostControlNotFound(_hostControl)}（宿主控件已释放，句柄不会再创建；{DescribeViewer(viewer)}）");
+            // 句柄就绪强制（治「handleCreated=False 空等 10s」）：装配等待只订阅 HandleCreated，
+            // 而不可见页签/未显示 Form 上的控件句柄**永不自动创建** ⇒ 必须先在控件所属 UI 线程强制创建。
+            // 失败即带结构原因立即失败（父链为空 / Form 已释放 / UI 线程未接管），不再把 10s 空等当结论。
+            if (!viewer.IsHandleCreated && !TryEnsureHandle(viewer, out var handleReason))
+                return ReportFailureReport(
+                    $"{_labels.HostControlNotFound(_hostControl)}（宿主控件句柄无法创建：{handleReason}；{DescribeViewer(viewer)}）");
             var registry = _registryProvider();
             if (registry is null)
                 return ReportFailureReport(_labels.RegistryNotAttached);
@@ -256,6 +262,53 @@ public sealed class HtmlAttachmentCoordinator
              + $" handleCreated={viewer.IsHandleCreated}"
              + $" parent={viewer.Parent?.Name ?? "<null>"}"
              + $" form={viewer.FindForm()?.Name ?? "<null>"}";
+    }
+
+    /// <summary>
+    /// 在控件所属 UI 线程强制创建句柄（不可见页签同样生效）。
+    /// <para>判据载体 = <see cref="HtmlViewer.IsHandleCreated"/>：`Control.Handle` 取值会强制 `CreateHandle()`
+    /// （`CreateControl()` 对**不可见**控件不生效，故不能作为本处的实现）。</para>
+    /// <para>有界等待（2s）：UI 线程被长任务占用时立即以结构原因失败，不把封送等待上限（10s）当结论。</para>
+    /// </summary>
+    private static bool TryEnsureHandle(HtmlViewer viewer, out string reason)
+    {
+        reason = string.Empty;
+        if (viewer.IsHandleCreated) return true;
+        if (viewer.IsDisposed) { reason = "控件已释放"; return false; }
+
+        var form = viewer.FindForm();
+        if (form is null) { reason = "父链为空（控件未挂到 Form）⇒ 句柄不会被创建"; return false; }
+        if (form.IsDisposed) { reason = "宿主 Form 已释放"; return false; }
+
+        void Force()
+        {
+            if (viewer.IsDisposed || viewer.IsHandleCreated) return;
+            _ = viewer.Handle;
+        }
+
+        try
+        {
+            if (form.InvokeRequired)
+            {
+                form.BeginInvoke((Action)Force);
+                var until = Environment.TickCount64 + 2_000;
+                while (!viewer.IsDisposed && !viewer.IsHandleCreated && Environment.TickCount64 < until)
+                    Thread.Sleep(20);
+            }
+            else
+            {
+                Force();
+            }
+        }
+        catch (Exception ex)
+        {
+            reason = $"UI 线程强制创建句柄失败：{ex.GetType().Name}: {ex.Message}";
+            return false;
+        }
+
+        if (viewer.IsHandleCreated) return true;
+        reason = "UI 线程强制创建后句柄仍不存在（UI 泵占用或控件未挂到可创建父链）";
+        return false;
     }
 
     /// <summary>自愈装配的可判别结果（同 <see cref="AttachReportAsync"/>：失败必须被调用方显式处理）。

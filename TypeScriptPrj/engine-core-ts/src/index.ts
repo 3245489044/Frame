@@ -6,4 +6,7 @@ export * from './macro-state.js';
 export * from './dirty-tracker.js';
 export * from './edit-store.js';
 export * from './write-session.js';
+export * from './visibility.js';
+export * from './block-rules.js';
+export * from './page-pool.js';
 export * from './unsupported.js';

@@ -15,7 +15,7 @@
   "scripts": {
     "sync-contract": "node scripts/sync-contract.mjs",
     "build": "npm run sync-contract && tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/contract.test.mjs test/conformance.test.mjs test/unsupported.test.mjs"
+    "test": "npm run build && node --test test/contract.test.mjs test/conformance.test.mjs test/unsupported.test.mjs test/visibility.test.mjs test/block-rules.test.mjs test/page-pool.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

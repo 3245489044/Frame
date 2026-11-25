@@ -147,6 +147,16 @@ test('PageTable：同 key 覆盖 slot 保持首次写入位次', () => {
   assert.deepEqual([...table.toTextureData()], [1, 0, 5, 0, 2, 0, 1, 0]);
 });
 
+test('PageTable：delete 移除键并返回是否存在，其余位次不变', () => {
+  const table = new PageTable();
+  table.set(1n, 0);
+  table.set(2n, 1);
+
+  assert.equal(table.delete(1n), true);
+  assert.equal(table.delete(1n), false);
+  assert.deepEqual([...table.toTextureData()], [2, 0, 1, 0]);
+});
+
 test('PageTable：非法 slot 显式抛错且不落地', () => {
   const table = new PageTable();
   assert.throws(() => table.set(1n, -1), RangeError);

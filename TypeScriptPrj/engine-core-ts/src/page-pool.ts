@@ -121,6 +121,11 @@ export class PageTable {
     this.slots.set(key, slot);
   }
 
+  /** 删除 key；返回该 key 是否原本存在（驻留释放/淘汰时同步页表）。 */
+  delete(key: bigint): boolean {
+    return this.slots.delete(key);
+  }
+
   /** 每项 4×u32：keyLow, keyHigh, slot, 0；顺序为首次写入序。 */
   toTextureData(): Uint32Array {
     const data = new Uint32Array(this.slots.size * 4);

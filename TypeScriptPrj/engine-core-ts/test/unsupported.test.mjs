@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 
 import * as core from '../dist/index.js';
 
-const unsupportedApis = ['visibleChunks', 'sample', 'sampleMacro', 'blockRules'];
+// visibleChunks 已由 visibility.ts 实现，移出未移植清单。
+const unsupportedApis = ['sample', 'sampleMacro', 'blockRules'];
 
 for (const api of unsupportedApis) {
   test(`unsupported: ${api} 必须显式抛 UnsupportedApiError`, () => {

@@ -8,10 +8,6 @@ export class UnsupportedApiError extends Error {
   }
 }
 
-export const visibleChunks = (..._args: unknown[]): never => {
-  throw new UnsupportedApiError('visibleChunks');
-};
-
 export const sample = (..._args: unknown[]): never => {
   throw new UnsupportedApiError('sample');
 };

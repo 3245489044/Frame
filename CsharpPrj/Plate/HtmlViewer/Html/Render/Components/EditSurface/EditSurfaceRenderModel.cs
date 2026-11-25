@@ -24,7 +24,11 @@ public sealed record EditFacetView(
     EditFacetViewKind Kind,
     string Value,
     bool Editable,
-    string? ReadonlyReason);
+    string? ReadonlyReason,
+    IReadOnlyList<string>? SelectedKeys = null,
+    IReadOnlyList<TextSelectionOptionView>? Options = null,
+    bool Single = true,
+    string? EmptyReason = null);
 
 /// <summary>块视图（一格一组或一块一组）。</summary>
 public sealed record EditSurfaceBlockView(

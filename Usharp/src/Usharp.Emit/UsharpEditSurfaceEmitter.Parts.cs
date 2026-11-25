@@ -69,6 +69,35 @@ public static partial class UsharpEditSurfaceEmitter
         return (doc, order, block + "/" + facet);
     }
 
+    private static (JsonObject Doc, int Order, string Key)? ReadOption(
+        UsharpRecordDecl record,
+        List<UsharpDiagnostic> diagnostics)
+    {
+        if (!TryRecord(record, OptionTable, diagnostics)) return null;
+
+        var block = UsharpRecordJson.Str(record.Body, "block", string.Empty);
+        var facet = UsharpRecordJson.Str(record.Body, "facet", string.Empty);
+        var key = UsharpRecordJson.Str(record.Body, "key", string.Empty);
+        if (string.IsNullOrWhiteSpace(block) || string.IsNullOrWhiteSpace(facet) || string.IsNullOrWhiteSpace(key))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: 缺 block / facet / key 值", record.SourceFile, record.LineNumber));
+            return null;
+        }
+
+        if (!TryInt(record, "order", out var order, diagnostics)) return null;
+
+        var doc = new JsonObject
+        {
+            ["block"] = block,
+            ["facet"] = facet,
+            ["key"] = key,
+            ["label"] = UsharpRecordJson.Str(record.Body, "label", key),
+            ["order"] = order,
+        };
+        return (doc, order, block + "/" + facet + "/" + key);
+    }
+
     private static bool TryRecord(UsharpRecordDecl record, string table, List<UsharpDiagnostic> diagnostics)
     {
         if (!string.Equals(record.Table, table, StringComparison.Ordinal))

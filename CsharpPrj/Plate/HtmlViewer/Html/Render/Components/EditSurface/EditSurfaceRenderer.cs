@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
@@ -40,9 +41,13 @@ public static class EditSurfaceRenderer
 
                     case EditFacetViewKind.Selection:
                         // 候选由 provider 快照注入（本渲染器不取数）；无快照 ⇒ 显式空因，不伪造默认选中。
-                        sb.Append("<div class=\"facet-selection-host\" data-selection-facet=\"")
-                            .Append(WebUtility.HtmlEncode(block.BlockKey + "/" + facet.FacetId))
-                            .Append("\" data-empty-reason=\"selection-options-not-injected\"></div>");
+                        sb.Append(SelectionFacetControl.Render(
+                            block.BlockKey,
+                            facet.FacetId,
+                            facet.Options ?? Array.Empty<TextSelectionOptionView>(),
+                            facet.SelectedKeys ?? Array.Empty<string>(),
+                            facet.Single,
+                            facet.EmptyReason));
                         break;
 
                     default:

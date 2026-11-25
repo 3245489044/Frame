@@ -34,7 +34,7 @@ public static class EditSurfaceDiffer
                         var before = NormalizeText(facet.Text.Text);
                         var after = actual.ContentOf(facet.FacetId) ?? before;
                         if (!string.Equals(before, after, StringComparison.Ordinal))
-                            ops.Add(new SetTextOp(block.BlockId, facet.FacetId, after, before));
+                            ops.Add(new SetTextOp(block.BlockId, facet.FacetId, after, before, facet.Text.Target));
                         break;
                     }
 
@@ -43,7 +43,12 @@ public static class EditSurfaceDiffer
                         var before = baseline.SelectedKeysOf(block.BlockId, facet.FacetId);
                         var after = SelectedOf(selections, block.BlockId, facet.FacetId);
                         if (!SequenceEqual(before, after))
-                            ops.Add(new SetSelectionOp(block.BlockId, facet.FacetId, after, null));
+                        {
+                            var spec = facet.Selection!;
+                            ops.Add(new SetSelectionOp(
+                                block.BlockId, facet.FacetId, after, null, spec.SourceId, spec.Scope, spec.Slot));
+                        }
+
                         break;
                     }
                 }

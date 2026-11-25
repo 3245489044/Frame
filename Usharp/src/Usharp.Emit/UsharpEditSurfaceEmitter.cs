@@ -34,11 +34,17 @@ public static partial class UsharpEditSurfaceEmitter
     /// <summary>facet 记录前缀。</summary>
     public const string FacetRecordPrefix = "esfacet_";
 
+    /// <summary>候选记录前缀。</summary>
+    public const string OptionRecordPrefix = "esoption_";
+
     /// <summary>块表名。</summary>
     public const string BlockTable = "EditSurfaceBlock";
 
     /// <summary>facet 表名。</summary>
     public const string FacetTable = "EditSurfaceFacet";
+
+    /// <summary>候选表名。</summary>
+    public const string OptionTable = "EditSurfaceOption";
 
     internal static readonly JsonSerializerOptions CompactOptions = new()
     {
@@ -71,6 +77,7 @@ public static partial class UsharpEditSurfaceEmitter
 
         var blocks = new List<(JsonObject Doc, int Order, string Key)>();
         var facets = new List<(JsonObject Doc, int Order, string Key)>();
+        var options = new List<(JsonObject Doc, int Order, string Key)>();
 
         foreach (var record in compilation.Records)
         {
@@ -78,6 +85,13 @@ public static partial class UsharpEditSurfaceEmitter
             {
                 var entry = ReadBlock(record, diagnostics);
                 if (entry is not null) blocks.Add(entry.Value);
+                continue;
+            }
+
+            if (record.RecordId.StartsWith(OptionRecordPrefix, StringComparison.Ordinal))
+            {
+                var entry = ReadOption(record, diagnostics);
+                if (entry is not null) options.Add(entry.Value);
                 continue;
             }
 
@@ -104,11 +118,16 @@ public static partial class UsharpEditSurfaceEmitter
         foreach (var item in facets.OrderBy(f => f.Order).ThenBy(f => f.Key, StringComparer.Ordinal))
             facetsArray.Add(item.Doc);
 
+        var optionsArray = new JsonArray();
+        foreach (var item in options.OrderBy(o => o.Order).ThenBy(o => o.Key, StringComparer.Ordinal))
+            optionsArray.Add(item.Doc);
+
         var body = new JsonObject
         {
             ["schema"] = Schema,
             ["blocks"] = blocksArray,
             ["facets"] = facetsArray,
+            ["options"] = optionsArray,
         };
 
         var compactJson = body.ToJsonString(CompactOptions);

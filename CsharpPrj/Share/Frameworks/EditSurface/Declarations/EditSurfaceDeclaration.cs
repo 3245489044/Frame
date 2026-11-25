@@ -11,6 +11,14 @@ public sealed record EditSurfaceBlockDeclaration(
     string SubjectKind,
     int Order);
 
+/// <summary>声明面：候选条目（<c>[Table] EditSurfaceOption</c> 的冻结投影；选择 facet 的受控候选）。</summary>
+public sealed record EditSurfaceOptionDeclaration(
+    string Block,
+    string Facet,
+    string Key,
+    string Label,
+    int Order);
+
 /// <summary>声明面：facet 条目（<c>[Table] EditSurfaceFacet</c> 的冻结投影）。</summary>
 public sealed record EditSurfaceFacetDeclaration(
     string Block,

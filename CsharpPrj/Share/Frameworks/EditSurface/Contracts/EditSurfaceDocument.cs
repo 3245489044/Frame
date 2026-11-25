@@ -57,11 +57,23 @@ public sealed record EditSurfaceDocument(
 public abstract record EditOp(string BlockId, string FacetId);
 
 /// <summary>写文本 facet（整段覆写；<paramref name="BaseValue"/> 为基准内容，供并发复核）。</summary>
-public sealed record SetTextOp(string BlockId, string FacetId, string Value, string? BaseValue)
+/// <param name="Target">写目标（域分派只在 handler；Frame 不解释域语义）。</param>
+public sealed record SetTextOp(
+    string BlockId, string FacetId, string Value, string? BaseValue, EditTarget? Target = null)
     : EditOp(BlockId, FacetId);
 
 /// <summary>写选择 facet（整集覆写；<paramref name="BaseRevision"/> 为 provider 基准版本）。</summary>
-public sealed record SetSelectionOp(string BlockId, string FacetId, IReadOnlyList<string> SelectedKeys, string? BaseRevision)
+/// <param name="SourceId">provider 注册键（handler 据此解析来源）。</param>
+/// <param name="Scope">provider 作用域（领域容器/轮键）。</param>
+/// <param name="Slot">provider 槽（选择维度）。</param>
+public sealed record SetSelectionOp(
+    string BlockId,
+    string FacetId,
+    IReadOnlyList<string> SelectedKeys,
+    string? BaseRevision,
+    string SourceId = "",
+    string Scope = "",
+    string Slot = "")
     : EditOp(BlockId, FacetId);
 
 /// <summary>编辑面故障（受控码 + 定位）。</summary>

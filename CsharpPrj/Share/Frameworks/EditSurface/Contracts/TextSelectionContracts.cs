@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Share.EditSurface;
 
@@ -16,11 +18,17 @@ public interface ITextSelectionSource
     TextSelectionSnapshot Read(TextSelectionQuery query);
 
     /// <summary>写回选择（底层单点由实现决定：域 writer / 行命令 / 段覆写契约）。</summary>
-    TextSelectionApplyResult TryApply(TextSelectionApplyRequest request);
+    Task<TextSelectionApplyResult> TryApplyAsync(TextSelectionApplyRequest request, CancellationToken ct = default);
 }
 
-/// <summary>选择查询：作用域 + 槽 + 可选基准版本。</summary>
-public sealed record TextSelectionQuery(string Scope, string Slot, string? BaseRevision = null);
+/// <summary>选择查询：来源 + 块/facet 定位 + 作用域/槽 + 可选基准版本。</summary>
+public sealed record TextSelectionQuery(
+    string SourceId,
+    string BlockId,
+    string FacetId,
+    string Scope,
+    string Slot,
+    string? BaseRevision = null);
 
 /// <summary>候选选项：键 + 显示名 + 文本（候选原文，供预览）。</summary>
 public sealed record TextSelectionOption(string Key, string Label, string Text, bool Selected);
@@ -37,6 +45,9 @@ public sealed record TextSelectionSnapshot(
 
 /// <summary>写回请求：整集覆写 + 可选基准版本（乐观并发）。</summary>
 public sealed record TextSelectionApplyRequest(
+    string SourceId,
+    string BlockId,
+    string FacetId,
     string Scope,
     string Slot,
     IReadOnlyList<string> SelectedKeys,

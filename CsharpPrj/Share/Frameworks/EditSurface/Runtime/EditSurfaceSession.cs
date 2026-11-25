@@ -56,7 +56,7 @@ public sealed class EditSurfaceSession
     public IReadOnlyList<EditFault> Validate(
         EditSurfaceParseResult parsed,
         string? baseDigest,
-        Func<string, string, string, TextSelectionSnapshot?>? options = null)
+        Func<TextSelectionQuery, TextSelectionSnapshot?>? options = null)
         => EditSurfaceValidator.Validate(new EditSurfaceValidationRequest(
             _baseline, parsed, _draftSelections, baseDigest, options));
 }

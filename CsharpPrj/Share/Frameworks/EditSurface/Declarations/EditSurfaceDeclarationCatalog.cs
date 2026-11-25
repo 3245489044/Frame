@@ -15,6 +15,7 @@ public sealed class EditSurfaceDeclarationCatalog
 
     private readonly List<EditSurfaceBlockDeclaration> _blocks = new();
     private readonly List<EditSurfaceFacetDeclaration> _facets = new();
+    private readonly List<EditSurfaceOptionDeclaration> _options = new();
     private readonly Dictionary<string, EditSurfaceBlockDeclaration> _byBlock = new(StringComparer.Ordinal);
 
     private EditSurfaceDeclarationCatalog()
@@ -26,6 +27,9 @@ public sealed class EditSurfaceDeclarationCatalog
 
     /// <summary>全部 facet（声明序）。</summary>
     public IReadOnlyList<EditSurfaceFacetDeclaration> Facets => _facets;
+
+    /// <summary>全部候选（声明序）。</summary>
+    public IReadOnlyList<EditSurfaceOptionDeclaration> Options => _options;
 
     /// <summary>解析冻结产物（schema 缺失/不符、块重复 ⇒ 抛）。</summary>
     public static EditSurfaceDeclarationCatalog Parse(string json)
@@ -87,6 +91,26 @@ public sealed class EditSurfaceDeclarationCatalog
             }
         }
 
+        if (root.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in options.EnumerateArray())
+            {
+                var declaration = new EditSurfaceOptionDeclaration(
+                    Str(item, "block"),
+                    Str(item, "facet"),
+                    Str(item, "key"),
+                    Str(item, "label"),
+                    Int(item, "order"));
+
+                if (string.IsNullOrWhiteSpace(declaration.Block)
+                    || string.IsNullOrWhiteSpace(declaration.Facet)
+                    || string.IsNullOrWhiteSpace(declaration.Key))
+                    throw new InvalidOperationException(Schema + ":option-shape");
+
+                catalog._options.Add(declaration);
+            }
+        }
+
         return catalog;
     }
 
@@ -109,6 +133,20 @@ public sealed class EditSurfaceDeclarationCatalog
         foreach (var facet in _facets)
         {
             if (string.Equals(facet.Block, blockId, StringComparison.Ordinal)) list.Add(facet);
+        }
+
+        return list;
+    }
+
+    /// <summary>取某块 + facet 的候选声明（无 ⇒ 空集）。</summary>
+    public IReadOnlyList<EditSurfaceOptionDeclaration> OptionsOf(string blockId, string facetId)
+    {
+        var list = new List<EditSurfaceOptionDeclaration>();
+        foreach (var option in _options)
+        {
+            if (string.Equals(option.Block, blockId, StringComparison.Ordinal)
+                && string.Equals(option.Facet, facetId, StringComparison.Ordinal))
+                list.Add(option);
         }
 
         return list;

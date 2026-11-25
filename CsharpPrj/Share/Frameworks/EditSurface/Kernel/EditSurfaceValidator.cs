@@ -9,7 +9,7 @@ public sealed record EditSurfaceValidationRequest(
     EditSurfaceParseResult Parsed,
     IReadOnlyDictionary<string, IReadOnlyList<string>> Selections,
     string? BaseDigest,
-    Func<string, string, string, TextSelectionSnapshot?>? Options = null);
+    Func<TextSelectionQuery, TextSelectionSnapshot?>? Options = null);
 
 /// <summary>
 /// 编辑面校验器（<c>Validate</c> 唯一定义点）：facet 合格性 / 目标 / provider 可解析 / 摘要 / 选择键。
@@ -70,7 +70,8 @@ public static class EditSurfaceValidator
         var spec = facet.Selection!;
         if (request.Options is not null)
         {
-            var snapshot = request.Options(spec.SourceId, spec.Scope, spec.Slot);
+            var snapshot = request.Options(new TextSelectionQuery(
+                spec.SourceId, block.BlockId, facet.FacetId, spec.Scope, spec.Slot));
             if (snapshot is null)
             {
                 faults.Add(new EditFault(EditSurfaceCodes.SelectionSourceMissing, spec.SourceId, block.BlockId, facet.FacetId));

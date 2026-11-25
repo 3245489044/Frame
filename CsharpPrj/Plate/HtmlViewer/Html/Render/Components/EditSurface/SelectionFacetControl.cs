@@ -28,6 +28,8 @@ public static class SelectionFacetControl
         var sb = new StringBuilder();
         sb.Append("<div class=\"").Append(WebUtility.HtmlEncode(cssClass)).Append("\"");
         sb.Append(" data-selection-facet=\"").Append(WebUtility.HtmlEncode(handle)).Append('"');
+        sb.Append(" data-block=\"").Append(WebUtility.HtmlEncode(blockId)).Append('"');
+        sb.Append(" data-facet=\"").Append(WebUtility.HtmlEncode(facetId)).Append('"');
         sb.Append(" data-cardinality=\"").Append(single ? "single" : "multiple").Append("\">");
 
         if (options.Count == 0)

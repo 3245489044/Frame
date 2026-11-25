@@ -2807,6 +2807,16 @@
         Note   = '工作台两部分声明（G1-a..d）：字段齐备 / kind 不变量 / source 唯一 / region+placement 值域；-SelfTest 负对照'
     }
 
+    WorkspaceEntityBoundary = @{
+        Domain = 'Agent'
+        Family = 'Workspace'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '实体框架三模块边界（E1-E6）：Contract 类型单源 / Context 内核单源 / Ui 零内核 / 端口实现=1 / 注入点=1 / [Entity] join 引用可解析；-SelfTest 负对照'
+    }
+
     DiscardShadowing = @{
         Domain = 'Agent'
         Family = 'Contract'

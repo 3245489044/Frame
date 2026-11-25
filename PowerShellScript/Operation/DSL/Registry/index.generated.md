@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（179 件）
+## Agent（180 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -186,6 +186,7 @@
 | `WorkDispatchSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-WorkDispatchSingle.ps1` |
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WorkflowStepSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-WorkflowStepSingle.ps1` |
+| `WorkspaceEntityBoundary` | fast | 0 | Workspace | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Workspace\Check-WorkspaceEntityBoundary.ps1` |
 | `WorkspacePartition` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkspacePartition.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 

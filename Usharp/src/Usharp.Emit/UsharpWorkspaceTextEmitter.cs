@@ -144,6 +144,8 @@ public static class UsharpWorkspaceTextEmitter
             ["kind"] = UsharpRecordJson.Str(body, "kind", string.Empty),
             ["source"] = UsharpRecordJson.Str(body, "source", string.Empty),
             ["edit"] = edit,
+            // 可编辑范围（声明列必须进产物：否则「声明可写」在运行期不可读 ⇒ 假声明）。
+            ["editScope"] = UsharpRecordJson.Str(body, "editScope", string.Empty),
             ["reason"] = UsharpRecordJson.Str(body, "reason", string.Empty),
             ["gesture"] = UsharpRecordJson.Str(body, "gesture", edit ? "dblclick" : "none"),
             ["pointer"] = UsharpRecordJson.Str(body, "pointer", string.Empty),

@@ -2807,6 +2807,26 @@
         Note   = '工作台两部分声明（G1-a..d）：字段齐备 / kind 不变量 / source 唯一 / region+placement 值域；-SelfTest 负对照'
     }
 
+    DiscardShadowing = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '标识符卫生（D8/R9）：同文件「形参名 _」∧「out _/ref _」= 0；扫描面 .cs ≥ 基线下限；负对照必红'
+    }
+
+    RenderPurity = @{
+        Domain = 'Agent'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '渲染纯度（D5/R4）：Ui/Views/Rendering 端口写 = 0 · Preview.Bind 写点 = 1（WorkspaceRenderScope）· 装配面调用 ≥ 1 · 负对照必红'
+    }
+
     UiSectionContract = @{
         Domain = 'Agent'
         Family = 'Presentation'

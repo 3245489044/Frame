@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（173 件）
+## Agent（179 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -47,6 +47,7 @@
 | `DeclaredLimitConsumer` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-DeclaredLimitConsumer.ps1` |
 | `DelegateEntry` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-DelegateEntry.ps1` |
 | `DetailReadWriteSamePort` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-DetailReadWriteSamePort.ps1` |
+| `DiscardShadowing` | fast | 0 | Contract | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-DiscardShadowing.ps1` |
 | `DomainResolveSingleEntry` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-DomainResolveSingleEntry.ps1` |
 | `EchoConstants` | fast | 0 | Observability | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-EchoConstants.ps1` |
 | `EffectiveModeSingleSource` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-EffectiveModeSingleSource.ps1` |
@@ -75,6 +76,7 @@
 | `HistoryAssemblySurface` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-HistoryAssemblySurface.ps1` |
 | `HostAccessNoRestate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-HostAccessNoRestate.ps1` |
 | `IdentityTemplatePrefix` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-IdentityTemplatePrefix.ps1` |
+| `InlineEditGesture` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-InlineEditGesture.ps1` |
 | `IntentContract` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-IntentContract.ps1` |
 | `IntentMappingNoLiteral` | fast | 0 | Contract | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-IntentMappingNoLiteral.ps1` |
 | `IntentParity` | fast | 0 | Contract | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-IntentParity.ps1` |
@@ -93,6 +95,7 @@
 | `MembershipSemanticsDeclared` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-MembershipSemanticsDeclared.ps1` |
 | `NativeGlassFace` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-NativeGlassFace.ps1` |
 | `NoClearWrite` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\NoClearWrite.gate.psd1` |
+| `NodeChain` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-NodeChain.ps1` |
 | `NodePromptBinding` | full | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-NodePromptBinding.ps1` |
 | `NoNoneToken` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-NoNoneToken.ps1` |
 | `ObservabilityPayloadSanity` | full | 0 | Observability | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-ObservabilityPayloadSanity.ps1` |
@@ -118,7 +121,9 @@
 | `RefreshFrameworkBoundary` | full | 0 | Boundary | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-RefreshFrameworkBoundary.ps1` |
 | `RegionTreeP6` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionTreeP6.ps1` |
 | `RenderCoverage` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderCoverage.ps1` |
+| `RenderLiteralLabel` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderLiteralLabel.ps1` |
 | `RenderNoDomainBranch` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderNoDomainBranch.ps1` |
+| `RenderPurity` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderPurity.ps1` |
 | `ReorgSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-ReorgSingle.ps1` |
 | `ReplaySingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-ReplaySingle.ps1` |
 | `RoundFailureEnvelope` | fast | 0 | Observability | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-RoundFailureEnvelope.ps1` |
@@ -163,6 +168,7 @@
 | `UiRegionOwnership` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\UiRegionOwnership.gate.psd1` |
 | `UiRenderEntry` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiRenderEntry.ps1` |
 | `UiRevisionCacheStyle` | fast | 0 | Declaration | SingleSource | `` |
+| `UiSectionContract` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiSectionContract.ps1` |
 | `UiSelectionExternalization` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiSelectionExternalization.ps1` |
 | `UiStatePersisted` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Gather\Check-UiStatePersisted.ps1` |
 | `UiTemplateSet` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiTemplateSet.ps1` |
@@ -370,7 +376,7 @@
 | `UiThreadAffinity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiThreadAffinity.ps1` |
 | `WriteBudgetNodes` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WriteBudgetNodes.gate.psd1` |
 
-## Node（52 件）
+## Node（53 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -418,6 +424,7 @@
 | `RelationPlan` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-RelationPlan.ps1` |
 | `RoundNodeShape` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-RoundNodeShape.ps1` |
 | `RoundNodeSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-RoundNodeSingle.ps1` |
+| `SnapshotOverlaySingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-SnapshotOverlaySingle.ps1` |
 | `StoreReadPayloadRecordForm` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-StoreReadPayloadRecordForm.ps1` |
 | `StoreReadPortSingleTable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-StoreReadPortSingleTable.ps1` |
 | `TextClipSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Node\Check-TextClipSingleSource.ps1` |

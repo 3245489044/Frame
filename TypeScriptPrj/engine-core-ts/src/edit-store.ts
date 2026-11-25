@@ -66,9 +66,54 @@ export class EditStore {
   }
 
   /**
-   * 遍历全部覆盖（世界格坐标 + 值）。
-   * 供渲染/对拍等稀疏消费者使用：成本与编辑数成正比，不做窗口体积扫描。
+   * 遍历指定世界格 AABB 内的覆盖（只访问相交分块）。
+   * 供每帧碰撞/渲染窗口使用，避免编辑数增长后全表扫描。
    */
+  forEachOverrideInBox(
+    min: Coord3,
+    max: Coord3,
+    visit: (cell: Coord3, value: VoxelValue) => void,
+  ): void {
+    const cs = this.chunkSize;
+    const lo = {
+      x: Math.min(min.x, max.x),
+      y: Math.min(min.y, max.y),
+      z: Math.min(min.z, max.z),
+    };
+    const hi = {
+      x: Math.max(min.x, max.x),
+      y: Math.max(min.y, max.y),
+      z: Math.max(min.z, max.z),
+    };
+    const c0 = chunkOf(lo, cs);
+    const c1 = chunkOf(hi, cs);
+
+    for (let cz = c0.z; cz <= c1.z; cz++) {
+      for (let cy = c0.y; cy <= c1.y; cy++) {
+        for (let cx = c0.x; cx <= c1.x; cx++) {
+          const table = this.chunks.get(`${cx},${cy},${cz}`);
+          if (table === undefined) continue;
+          for (const [local, value] of table) {
+            const axes = localAxes(local, cs);
+            const cell = {
+              x: cx * cs + axes.x,
+              y: cy * cs + axes.y,
+              z: cz * cs + axes.z,
+            };
+            if (
+              cell.x < lo.x || cell.x > hi.x ||
+              cell.y < lo.y || cell.y > hi.y ||
+              cell.z < lo.z || cell.z > hi.z
+            ) {
+              continue;
+            }
+            visit(cell, value);
+          }
+        }
+      }
+    }
+  }
+
   forEachOverride(visit: (cell: Coord3, value: VoxelValue) => void): void {
     for (const [id, table] of this.chunks) {
       const parts = id.split(',');

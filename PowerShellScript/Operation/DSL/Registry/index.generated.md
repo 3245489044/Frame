@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（180 件）
+## Agent（181 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -187,6 +187,7 @@
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WorkflowStepSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-WorkflowStepSingle.ps1` |
 | `WorkspaceEntityBoundary` | fast | 0 | Workspace | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Workspace\Check-WorkspaceEntityBoundary.ps1` |
+| `WorkspaceEntitySingleSource` | fast | 0 | Workspace | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Workspace\Check-WorkspaceEntitySingleSource.ps1` |
 | `WorkspacePartition` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkspacePartition.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
@@ -325,12 +326,13 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（47 件）
+## Meta（63 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `AntiPatternFamily` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-AntiPatternFamily.ps1` |
 | `AssemblyClosure` | fast | 0 | Closure | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-AssemblyClosure.ps1` |
+| `BasePromptNotDirectEdit` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\BasePromptNotDirectEdit.gate.psd1` |
 | `BuildClosure` | fast | 0 | Build | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-BuildClosure.ps1` |
 | `BuildLayout` | fast | 0 | Build | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-BuildLayout.ps1` |
 | `BulkThreshold` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\BulkThreshold.gate.psd1` |
@@ -340,7 +342,14 @@
 | `DanglingRegistration` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DanglingRegistration.ps1` |
 | `DeclarationLayout` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-DeclarationLayout.ps1` |
 | `DeclaredBundle` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DeclaredBundle.ps1` |
+| `EditSurfaceCodeFaceExclusive` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\EditSurfaceCodeFaceExclusive.gate.psd1` |
 | `FallbackInventory` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FallbackInventory.ps1` |
+| `FeatureContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureContract.gate.psd1` |
+| `FeatureDeclarationSentinel` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureDeclarationSentinel.gate.psd1` |
+| `FeatureFrameDomainLeak` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureFrameDomainLeak.gate.psd1` |
+| `FeatureSingleCompose` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureSingleCompose.gate.psd1` |
+| `FeatureSingleWriter` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureSingleWriter.gate.psd1` |
+| `FeatureStructureSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureStructureSingle.gate.psd1` |
 | `FrameDomainLeak` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FrameDomainLeak.ps1` |
 | `GateBaselines` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateBaselines.ps1` |
 | `GateFileIndex` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateFileIndex.ps1` |
@@ -362,8 +371,10 @@
 | `ProjectReferences` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-ProjectReferences.ps1` |
 | `PsCapabilityFileOnly` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-PsCapabilityFileOnly.ps1` |
 | `RefreshFetch` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-RefreshFetch.ps1` |
+| `RoundStatusWriteSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\RoundStatusWriteSingle.gate.psd1` |
 | `ScriptNoFixedSleep` | fast | 0 | Meta | Ratchet | `Frame\PowerShellScript\Operation\DSL\Agent\Meta\Check-ScriptNoFixedSleep.ps1` |
 | `SectionWrite` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SectionWrite.gate.psd1` |
+| `SelectionSourceSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SelectionSourceSingle.gate.psd1` |
 | `SemanticCentralization` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-SemanticCentralization.ps1` |
 | `SolutionUmbrella` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-SolutionUmbrella.ps1` |
 | `TestBuildFramework` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-TestBuildFramework.ps1` |
@@ -375,6 +386,12 @@
 | `UiSingleWrite` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiSingleWrite.ps1` |
 | `UiTelemetryFields` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\UiTelemetryFields.gate.psd1` |
 | `UiThreadAffinity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiThreadAffinity.ps1` |
+| `WorkspaceCreateNodeSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WorkspaceCreateNodeSingle.gate.psd1` |
+| `WorkspaceEditPanelSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WorkspaceEditPanelSingle.gate.psd1` |
+| `WorkspaceFeatureWiring` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WorkspaceFeatureWiring.gate.psd1` |
+| `WorkspaceOccupantSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WorkspaceOccupantSingle.gate.psd1` |
+| `WorkspaceRegionRole` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WorkspaceRegionRole.gate.psd1` |
+| `WorkspaceRenderPurity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WorkspaceRenderPurity.gate.psd1` |
 | `WriteBudgetNodes` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\WriteBudgetNodes.gate.psd1` |
 
 ## Node（53 件）

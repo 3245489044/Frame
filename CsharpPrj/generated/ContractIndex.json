@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-25T11:08:26.2402434Z",
+  "builtAt": "2026-11-25T15:44:30.0338446Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -6026,8 +6026,8 @@
         "Gate": 2,
         "Test": 0,
         "Declaration": 11,
-        "Code": 164,
-        "Doc": 220,
+        "Code": 165,
+        "Doc": 219,
         "Other": 3
       },
       "hits": [
@@ -7516,6 +7516,13 @@
           "text": "@{ Id = 'key.session';     Kind = 'KeyFamily'; Pattern = 'session.';     Note = '会话消息键族前缀' }"
         },
         {
+          "repo": "Frame",
+          "file": "TypeScriptPrj/engine-core-ts/src/index.ts",
+          "line": 8,
+          "role": "Code",
+          "text": "export * from './write-session.js';"
+        },
+        {
           "repo": "Main",
           "file": "Docs/analysis/2026/10/10.1/工具调用可见化与过程面可归因-电路驱动实施规划.md",
           "line": 157,
@@ -8823,13 +8830,6 @@
           "line": 300,
           "role": "Doc",
           "text": "| 统计 SQL | `ur_nodes.Doc` 可解析 `[Record]` 数 / 解析失败数 / `payload` 为字符串标量的行数；`smsg.*` / `proc.*` / `obs.*` / `arch.*` / `session.*` 行数 |"
-        },
-        {
-          "repo": "Main",
-          "file": "Docs/analysis/2026/11/11.23/玻璃效果渲染失败调用链分析.md",
-          "line": 90,
-          "role": "Doc",
-          "text": "| 3 | 聚拢（采集 + 计划 + 光） | 同上 · `session.RunAsync(request.Scopes, ct)` | 409 | 采集阶段写窗口级 backdrop（见 #4）；日志 `surface-frame-session-open`（10:54:19.250） |"
         }
       ]
     },
@@ -12430,8 +12430,8 @@
       "Gate": 33,
       "Test": 197,
       "Declaration": 73,
-      "Code": 361,
-      "Doc": 977,
+      "Code": 362,
+      "Doc": 976,
       "Other": 107
     },
     "truncatedFacts": [
@@ -12442,15 +12442,15 @@
     "repoLines": [
       {
         "repo": "Frame",
-        "lines": 488
+        "lines": 489
       },
       {
         "repo": "Projects",
-        "lines": 578
+        "lines": 580
       },
       {
         "repo": "Main",
-        "lines": 1745
+        "lines": 1747
       }
     ]
   }

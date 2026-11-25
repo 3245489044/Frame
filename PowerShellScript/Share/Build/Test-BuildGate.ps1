@@ -418,36 +418,9 @@ function Test-KeyArtifacts {
     return @($required | Where-Object { -not (Test-Path -LiteralPath $_) } | Select-Object -Unique)
 }
 
-# 决策账的 Stage A 事实（B1）：上次回执 head → 当前工作树的改动文件（含提交/未跟踪）。
-# 返回 $null = 基线不可得（无回执 / head 不可解析 / git 失败）⇒ 计划层按全量处理；
-# 返回 @() = 判据成立且零改动。此处只产出「改了哪些文件」，归属（文件→工程）仍由计划层单点完成。
-function Get-ChangedFilesSinceReceipt {
-    param([AllowNull()]$Receipt, [AllowNull()]$Evidence)
-
-    if ($null -eq $Receipt -or $null -eq $Receipt.PSObject.Properties['repos'] -or $null -eq $Receipt.repos) { return $null }
-    if ($null -eq $Evidence) { return $null }
-    $files = [System.Collections.Generic.List[string]]::new()
-    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $submodulePaths = @('Frame', 'Projects', 'Environment')
-    foreach ($key in @($Evidence.Keys)) {
-        $row = $Evidence[$key]
-        $prop = @($Receipt.repos.PSObject.Properties | Where-Object { $_.Name -eq $key })
-        if ($prop.Count -eq 0) { return $null }
-        $oldHead = [string]$prop[0].Value.head
-        if ([string]::IsNullOrWhiteSpace($oldHead)) { return $null }
-        $repoPath = if ($key -eq '.') { $RepoRoot } else { Join-Path $RepoRoot $key }
-        $diff = @(Invoke-GitText -RepoPath $repoPath -GitArgs @('diff', '--name-only', '--diff-filter=ACDMRTUXB', $oldHead) -AllowFail)
-        if ($LASTEXITCODE -ne 0) { return $null }
-        foreach ($raw in @($diff) + @($row.changed)) {
-            $rel = ([string]$raw).Trim() -replace '/', '\'
-            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
-            if ($key -eq '.' -and $submodulePaths -contains $rel) { continue }
-            $full = if ($key -eq '.') { $rel } else { (Join-Path $key $rel) }
-            if ($seen.Add($full)) { $files.Add($full) }
-        }
-    }
-    return @($files.ToArray())
-}
+# ---- 决策层边界（B1/B8）：本件只回答「是否构建」，「改哪些」由计划层单点装配 ----
+# 判据载体 = decision.repos（当前逐仓事实）；基线状态与文件→工程归属唯一实现 =
+# Projects\BuildFramework\Scope\BuildInputFacts / BuildScopeDecision（本件不再重算 changedFiles）。
 
 # ---- 汇总当前 git 态（Main + 逐级子模块；逐仓判定，子模块内部脏主仓看不见）----
 # gitlink 路径集合 = 子模块路径（同一次 submodule status 的事实，不另起 git 进程；
@@ -736,16 +709,9 @@ $decisionId = Get-Sha256Hex -Text ((@(
             ('decision=' + $decision)
             ('reason=' + $reason)
         ) + @($evidence.Keys | Sort-Object | ForEach-Object { '{0}={1}/{2}' -f [string]$_, [string]$evidence[$_].head, [string]$evidence[$_].worktreeId })) -join "`n")
+# 决策账只回答「是否构建」：改哪些文件/哪些工程由计划层 BuildInputFacts 单点装配（禁第二真值）。
 $scopeFiles = @()
 $scopeAttribution = 'not-computed'
-if ($Decide) {
-    $changedSinceBaseline = Get-ChangedFilesSinceReceipt -Receipt $ledger -Evidence $evidence
-    if ($null -ne $changedSinceBaseline) {
-        $scopeFiles = @($changedSinceBaseline)
-        $scopeAttribution = 'git-diff-since-receipt'
-    }
-    else { $scopeAttribution = 'baseline-unavailable' }
-}
 $decisionDoc = [ordered]@{
     schema           = 'build-decision-v2'
     planId           = $decisionId

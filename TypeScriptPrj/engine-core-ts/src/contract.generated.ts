@@ -67,6 +67,36 @@ export enum SlicePlane {
   YZ = 2,
 }
 
+/** C#: Card.World.FortressDeclaration */
+export interface FortressDeclaration {
+  readonly Layout: FortressLayoutDeclaration; // FortressLayoutDeclaration
+  readonly Run: FortressRunDeclaration; // FortressRunDeclaration
+}
+
+/** C#: Card.World.FortressLayoutDeclaration */
+export interface FortressLayoutDeclaration {
+  readonly TowerCount: number; // Int32
+  readonly TowerFootprintCm: number; // Single
+  readonly TowerHeightCm: number; // Single
+  readonly FloorCount: number; // Int32
+  readonly TowerRingRadiusCm: number; // Single
+  readonly WallHeightCm: number; // Single
+  readonly WallThicknessCm: number; // Single
+  readonly BridgeRiseCm: number; // Single
+}
+
+/** C#: Card.World.FortressRunDeclaration */
+export interface FortressRunDeclaration {
+  readonly Ammo: number; // Int32
+  readonly ProjectileRadiusCm: number; // Single
+  readonly ProjectileMass: number; // Single
+  readonly GravityCmPerSec2: number; // Single
+  readonly Restitution: number; // Single
+  readonly BlastRadiusCm: number; // Single
+  readonly BlastMinImpactSpeedCmPerSec: number; // Single
+  readonly BlastHardnessLimit: number; // Single
+}
+
 /** C#: Card.Voxel.WorldUnits（唯一单位换算点） */
 export const WORLD_UNITS = {
   UnitsPerMeter: 100,

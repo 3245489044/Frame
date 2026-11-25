@@ -2814,7 +2814,17 @@
         Args   = @{ Check = $true; SelfTest = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '实体框架三模块边界（E1-E6）：Contract 类型单源 / Context 内核单源 / Ui 零内核 / 端口实现=1 / 注入点=1 / [Entity] join 引用可解析；-SelfTest 负对照'
+        Note   = '实体框架三模块边界（E1-E9）：Contract 类型单源 / Context 内核单源 / Ui 零内核 / 端口实现=1 / 注入点=1 / [Entity] join 引用可解析 / 卡片构造点=2（两处行来源；详情面另立判据） / 上限单源（select.cap）；-SelfTest 负对照'
+    }
+
+    WorkspaceEntitySingleSource = @{
+        Domain = 'Agent'
+        Family = 'Workspace'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '工作台实体声明单源（S1-S9）：slot 行白名单 / reasonLoc 受控词 / kind 与 texts 对位 / coverage 可复算 / 上限 fail-closed 且声明派生 / List+Read 自愈 / Missing 有出口 / 身份拼接=0 且 TryFormat≥1 / 层级映射单表；-SelfTest 负对照'
     }
 
     DiscardShadowing = @{

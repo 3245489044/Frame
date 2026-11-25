@@ -184,7 +184,7 @@
             GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'parts' }
             Kind               = 'Json'
             IgnoreJsonFields   = @()
-            SentinelPattern    = 'workspace-parts-v2'
+            SentinelPattern    = 'workspace-parts-v3'
             FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target parts -Apply'
             Origin             = 'Derived'
             DueWhen            = ''

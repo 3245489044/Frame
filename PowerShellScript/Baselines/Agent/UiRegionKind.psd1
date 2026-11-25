@@ -3,6 +3,6 @@
     Kinds = @(
         'Sidebar', 'Feed', 'Board', 'Prompt', 'Nodes', 'Bubbles', 'Composer', 'Overlay',
         'Toolbar', 'Tree', 'Runtime', 'Result', 'Log',
-        'Selection', 'Preview', 'Run'
+        'Selection', 'Preview', 'Edit', 'Run'
     )
 }

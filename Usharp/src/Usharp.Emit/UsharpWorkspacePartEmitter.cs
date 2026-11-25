@@ -26,7 +26,7 @@ public sealed record UsharpWorkspacePartResult(
 public static class UsharpWorkspacePartEmitter
 {
     /// <summary>产物 schema 哨兵（唯一权威）。</summary>
-    public const string Schema = "workspace-parts-v2";
+    public const string Schema = "workspace-parts-v3";
 
     /// <summary>记录前缀（<c>[Record] part_&lt;name&gt;</c>）。</summary>
     public const string RecordPrefix = "part_";
@@ -107,6 +107,7 @@ public static class UsharpWorkspacePartEmitter
 
         // 承载面矩阵（surface_*）：与 parts 同一编译单元、同一产物文件（禁第二套声明管线）。
         var surfaces = new List<(JsonObject Doc, int Order)>();
+        var surfaceKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var record in compilation.Records)
         {
             if (!record.RecordId.StartsWith(SurfaceRecordPrefix, StringComparison.Ordinal)) continue;
@@ -142,9 +143,26 @@ public static class UsharpWorkspacePartEmitter
                 continue;
             }
 
+            var face = UsharpRecordJson.Str(record.Body, "face", string.Empty);
+            if (string.IsNullOrWhiteSpace(face))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 缺 face 值（受控词 view|code|db）", record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!surfaceKeys.Add(focus + "." + face))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: (focus,face)=({focus},{face}) 重复声明（矩阵双真值）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
             surfaces.Add((new JsonObject
             {
                 ["focus"] = focus,
+                ["face"] = face,
                 ["surfaces"] = UsharpRecordJson.Str(record.Body, "surfaces", string.Empty),
                 ["order"] = surfaceOrder,
             }, surfaceOrder));
@@ -171,7 +189,10 @@ public static class UsharpWorkspacePartEmitter
         foreach (var part in ordered) partsArray.Add(part.Doc);
 
         var surfacesArray = new JsonArray();
-        foreach (var surface in surfaces.OrderBy(s => s.Order).ThenBy(s => s.Doc["focus"]!.GetValue<string>(), StringComparer.Ordinal))
+        foreach (var surface in surfaces
+                     .OrderBy(s => s.Order)
+                     .ThenBy(s => s.Doc["focus"]!.GetValue<string>(), StringComparer.Ordinal)
+                     .ThenBy(s => s.Doc["face"]!.GetValue<string>(), StringComparer.Ordinal))
             surfacesArray.Add(surface.Doc);
 
         var body = new JsonObject

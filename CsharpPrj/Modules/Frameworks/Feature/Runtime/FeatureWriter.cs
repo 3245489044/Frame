@@ -3,17 +3,15 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Share.EditSurface;
+namespace Feature;
 
-/// <summary>
-/// 写回回执：成功 / 部分成功 / 拒绝三态（禁「部分成功仍报成功」）。
+/// <summary>写回回执：成功 / 部分成功 / 拒绝三态（禁「部分成功仍报成功」）。</summary>
 /// <para><see cref="Completed"/> + <see cref="Pending"/> 覆盖全部 op；<see cref="Faults"/> 给出原因。</para>
-/// </summary>
-public sealed record EditSurfaceWriteReceipt(
+public sealed record FeatureReceipt(
     string Status,
-    IReadOnlyList<EditOp> Completed,
-    IReadOnlyList<EditOp> Pending,
-    IReadOnlyList<EditFault> Faults)
+    IReadOnlyList<FeatureOp> Completed,
+    IReadOnlyList<FeatureOp> Pending,
+    IReadOnlyList<FeatureFault> Faults)
 {
     /// <summary>全部成功。</summary>
     public const string OkStatus = "ok";
@@ -29,56 +27,56 @@ public sealed record EditSurfaceWriteReceipt(
 }
 
 /// <summary>
-/// 编辑面写者（<c>ApplyAsync</c> 唯一定义点）：唯一事务入口。
+/// 功能写者（<c>ApplyAsync</c> 唯一定义点）：唯一事务入口。
 /// <para>顺序：全量校验（digest + handler 可解析）→ 顺序执行 → 任一失败即停 → 回执 Completed/Pending/Fault。</para>
-/// <para>纪律：Frame 不认识域字符串；底层写单点只在 handler 实现内调用。</para>
+/// <para>纪律：内核不认识域字符串；底层写单点只在 handler 实现内调用。本循环不是执行框架（无重试/超时/分支）。</para>
 /// </summary>
-public sealed class EditSurfaceWriter
+public sealed class FeatureWriter
 {
-    private readonly EditOpHandlerRegistry _handlers;
-    private readonly EditSurfaceTransactionLedger? _ledger;
+    private readonly FeatureOpHandlerRegistry _handlers;
+    private readonly FeatureTransactionLedger? _ledger;
 
     /// <summary>构造：handler 注册表必填，账本可选。</summary>
-    public EditSurfaceWriter(EditOpHandlerRegistry handlers, EditSurfaceTransactionLedger? ledger = null)
+    public FeatureWriter(FeatureOpHandlerRegistry handlers, FeatureTransactionLedger? ledger = null)
     {
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         _ledger = ledger;
     }
 
     /// <summary>执行写计划。</summary>
-    public async Task<EditSurfaceWriteReceipt> ApplyAsync(
-        EditSurfacePlan plan,
+    public async Task<FeatureReceipt> ApplyAsync(
+        FeaturePlan plan,
         string? expectedBaseDigest,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        var ops = plan.Ops ?? Array.Empty<EditOp>();
+        var ops = plan.Ops ?? Array.Empty<FeatureOp>();
 
         if (string.IsNullOrWhiteSpace(expectedBaseDigest)
             || !string.Equals(expectedBaseDigest, plan.BaseDigest, StringComparison.Ordinal))
         {
-            return Record(new EditSurfaceWriteReceipt(
-                EditSurfaceWriteReceipt.RejectedStatus,
-                Array.Empty<EditOp>(),
+            return Record(new FeatureReceipt(
+                FeatureReceipt.RejectedStatus,
+                Array.Empty<FeatureOp>(),
                 ops,
-                new[] { new EditFault(EditSurfaceCodes.BaseDigestStale, expectedBaseDigest ?? string.Empty, string.Empty, null) }),
+                new[] { new FeatureFault(FeatureCodes.BaseDigestStale, expectedBaseDigest ?? string.Empty, string.Empty, null) }),
                 plan.BaseDigest);
         }
 
-        var resolvers = new List<IEditOpHandler>(ops.Count);
+        var resolvers = new List<IFeatureOpHandler>(ops.Count);
         foreach (var op in ops)
         {
             if (op is null || !_handlers.TryResolve(op, out var handler))
             {
-                return Record(new EditSurfaceWriteReceipt(
-                    EditSurfaceWriteReceipt.RejectedStatus,
-                    Array.Empty<EditOp>(),
+                return Record(new FeatureReceipt(
+                    FeatureReceipt.RejectedStatus,
+                    Array.Empty<FeatureOp>(),
                     ops,
                     new[]
                     {
-                        new EditFault(
-                            EditSurfaceCodes.FacetUnknown,
+                        new FeatureFault(
+                            FeatureCodes.FacetUnknown,
                             op is null ? "null-op" : op.GetType().Name,
                             op?.BlockId ?? string.Empty,
                             op?.FacetId),
@@ -89,7 +87,7 @@ public sealed class EditSurfaceWriter
             resolvers.Add(handler);
         }
 
-        var completed = new List<EditOp>(ops.Count);
+        var completed = new List<FeatureOp>(ops.Count);
         for (var i = 0; i < ops.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -101,35 +99,35 @@ public sealed class EditSurfaceWriter
                 continue;
             }
 
-            var pending = new List<EditOp>(ops.Count - i - 1);
+            var pending = new List<FeatureOp>(ops.Count - i - 1);
             for (var j = i + 1; j < ops.Count; j++) pending.Add(ops[j]);
 
-            return Record(new EditSurfaceWriteReceipt(
-                EditSurfaceWriteReceipt.PartialStatus,
+            return Record(new FeatureReceipt(
+                FeatureReceipt.PartialStatus,
                 completed,
                 pending,
                 new[]
                 {
-                    new EditFault(
-                        EditSurfaceCodes.TransactionPartial,
-                        result.Reason ?? EditSurfaceCodes.TransactionPartial,
+                    new FeatureFault(
+                        FeatureCodes.TransactionPartial,
+                        result.Reason ?? FeatureCodes.TransactionPartial,
                         ops[i].BlockId,
                         ops[i].FacetId),
                 }),
                 plan.BaseDigest);
         }
 
-        return Record(new EditSurfaceWriteReceipt(
-            EditSurfaceWriteReceipt.OkStatus,
+        return Record(new FeatureReceipt(
+            FeatureReceipt.OkStatus,
             completed,
-            Array.Empty<EditOp>(),
-            Array.Empty<EditFault>()),
+            Array.Empty<FeatureOp>(),
+            Array.Empty<FeatureFault>()),
             plan.BaseDigest);
     }
 
-    private EditSurfaceWriteReceipt Record(EditSurfaceWriteReceipt receipt, string baseDigest)
+    private FeatureReceipt Record(FeatureReceipt receipt, string baseDigest)
     {
-        _ledger?.Record(new EditSurfaceTransactionEntry(
+        _ledger?.Record(new FeatureTransactionEntry(
             receipt.Status,
             baseDigest ?? string.Empty,
             receipt.Completed.Count + receipt.Pending.Count,
@@ -139,7 +137,7 @@ public sealed class EditSurfaceWriter
         return receipt;
     }
 
-    private static IReadOnlyList<string> CodesOf(IReadOnlyList<EditFault> faults)
+    private static IReadOnlyList<string> CodesOf(IReadOnlyList<FeatureFault> faults)
     {
         if (faults.Count == 0) return Array.Empty<string>();
 

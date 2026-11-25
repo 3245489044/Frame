@@ -1,10 +1,9 @@
 using System;
-using System.Collections.Generic;
 
-namespace Share.EditSurface;
+namespace Feature;
 
-/// <summary>声明面：块条目（<c>[Table] EditSurfaceBlock</c> 的冻结投影）。</summary>
-public sealed record EditSurfaceBlockDeclaration(
+/// <summary>声明面：功能条目（<c>[Table] EditSurfaceBlock</c> 的冻结投影）。</summary>
+public sealed record FeatureBlockDeclaration(
     string Block,
     string Kind,
     string Label,
@@ -12,7 +11,7 @@ public sealed record EditSurfaceBlockDeclaration(
     int Order);
 
 /// <summary>声明面：候选条目（<c>[Table] EditSurfaceOption</c> 的冻结投影；选择 facet 的受控候选）。</summary>
-public sealed record EditSurfaceOptionDeclaration(
+public sealed record FeatureOptionDeclaration(
     string Block,
     string Facet,
     string Key,
@@ -20,7 +19,7 @@ public sealed record EditSurfaceOptionDeclaration(
     int Order);
 
 /// <summary>声明面：facet 条目（<c>[Table] EditSurfaceFacet</c> 的冻结投影）。</summary>
-public sealed record EditSurfaceFacetDeclaration(
+public sealed record FeatureFacetDeclaration(
     string Block,
     string Facet,
     string Kind,
@@ -32,22 +31,22 @@ public sealed record EditSurfaceFacetDeclaration(
     string Reason,
     int Order)
 {
-    /// <summary>解析为 facet 形态（未知词 ⇒ <see cref="EditFacetKind.Text"/> 之外的显式拒绝由调用方判）。</summary>
-    public bool TryKind(out EditFacetKind kind)
+    /// <summary>解析为 facet 形态（未知词 ⇒ false，调用方必须给显式拒绝）。</summary>
+    public bool TryKind(out FeatureFacetKind kind)
     {
         switch (Kind)
         {
             case "text":
-                kind = EditFacetKind.Text;
+                kind = FeatureFacetKind.Text;
                 return true;
             case "selection":
-                kind = EditFacetKind.Selection;
+                kind = FeatureFacetKind.Selection;
                 return true;
             case "derived":
-                kind = EditFacetKind.Derived;
+                kind = FeatureFacetKind.Derived;
                 return true;
             default:
-                kind = EditFacetKind.Text;
+                kind = FeatureFacetKind.Text;
                 return false;
         }
     }
@@ -68,4 +67,8 @@ public sealed record EditSurfaceFacetDeclaration(
                 return false;
         }
     }
+
+    /// <summary>是否可写文本 facet（声明面判据：kind=text ∧ target≠∅）。</summary>
+    public bool IsWritableText => string.Equals(Kind, "text", StringComparison.Ordinal)
+        && !string.IsNullOrWhiteSpace(Target);
 }

@@ -1,20 +1,20 @@
 using System;
 using System.Collections.Generic;
 
-namespace Share.EditSurface;
+namespace Feature;
 
-/// <summary>解析辅助（行扫描 / 基准比对）：与 <see cref="EditSurfaceParser"/> 同一实现，拆文件仅为可读性。</summary>
-internal static partial class EditSurfaceParserLines
+/// <summary>解析辅助（行扫描 / 基准比对）：与 <see cref="FeatureParser"/> 同一实现，拆文件仅为可读性。</summary>
+internal static partial class FeatureParserLines
 {
-    /// <summary>扫描行，产出块集合；只有「声明过的 facet id」才认作 facet 头，其余按正文处理。</summary>
-    internal static IReadOnlyList<ParsedBlock> Scan(
+    /// <summary>扫描行，产出功能集合；只有「声明过的 facet id」才认作 facet 头，其余按正文处理。</summary>
+    internal static IReadOnlyList<FeatureParsedBlock> Scan(
         IReadOnlyList<string> lines,
-        EditSurfaceDocument baseline,
-        List<EditFault> faults)
+        FeatureDocument baseline,
+        List<FeatureFault> faults)
     {
-        var blocks = new List<ParsedBlock>();
+        var blocks = new List<FeatureParsedBlock>();
         var buffer = new List<string>();
-        var facets = new List<ParsedFacet>();
+        var facets = new List<FeatureParsedFacet>();
 
         string? blockId = null;
         var kind = string.Empty;
@@ -24,7 +24,7 @@ internal static partial class EditSurfaceParserLines
         void CommitFacet()
         {
             if (facetId is null) return;
-            facets.Add(new ParsedFacet(facetId, JoinBody(buffer)));
+            facets.Add(new FeatureParsedFacet(facetId, JoinBody(buffer)));
             buffer.Clear();
             facetId = null;
         }
@@ -33,7 +33,7 @@ internal static partial class EditSurfaceParserLines
         {
             CommitFacet();
             if (blockId is null) return;
-            blocks.Add(new ParsedBlock(blockId, kind, label, facets.ToArray()));
+            blocks.Add(new FeatureParsedBlock(blockId, kind, label, facets.ToArray()));
             facets.Clear();
             blockId = null;
         }
@@ -42,7 +42,7 @@ internal static partial class EditSurfaceParserLines
         {
             var line = lines[i];
 
-            if (line.StartsWith(EditSurfaceFormat.BlockHeader + " ", StringComparison.Ordinal))
+            if (line.StartsWith(FeatureFormat.BlockHeader + " ", StringComparison.Ordinal))
             {
                 CommitBlock();
                 ReadBlockHeader(line, out blockId, out kind, out label);
@@ -59,8 +59,8 @@ internal static partial class EditSurfaceParserLines
                     continue;
                 }
 
-                if (line.StartsWith(EditSurfaceFormat.FacetHeader + " ", StringComparison.Ordinal))
-                    faults.Add(new EditFault(EditSurfaceCodes.FacetUnknown, line, blockId, null));
+                if (line.StartsWith(FeatureFormat.FacetHeader + " ", StringComparison.Ordinal))
+                    faults.Add(new FeatureFault(FeatureCodes.FacetUnknown, line, blockId, null));
             }
 
             if (facetId is not null) buffer.Add(line);
@@ -70,9 +70,9 @@ internal static partial class EditSurfaceParserLines
         return blocks;
     }
 
-    private static string? TryReadFacetHeader(string line, EditSurfaceDocument baseline, string blockId)
+    private static string? TryReadFacetHeader(string line, FeatureDocument baseline, string blockId)
     {
-        const string prefix = EditSurfaceFormat.FacetHeader + " ";
+        const string prefix = FeatureFormat.FacetHeader + " ";
         if (!line.StartsWith(prefix, StringComparison.Ordinal)) return null;
 
         var candidate = line[prefix.Length..].Trim();
@@ -83,7 +83,7 @@ internal static partial class EditSurfaceParserLines
             if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
             foreach (var facet in block.Facets)
             {
-                if (facet.FacetKind != EditFacetKind.Text) continue;
+                if (facet.FacetKind != FeatureFacetKind.Text) continue;
                 if (string.Equals(facet.FacetId, candidate, StringComparison.Ordinal)) return candidate;
             }
         }
@@ -93,8 +93,8 @@ internal static partial class EditSurfaceParserLines
 
     private static void ReadBlockHeader(string line, out string? id, out string kind, out string label)
     {
-        var body = line[(EditSurfaceFormat.BlockHeader.Length + 1)..];
-        var parts = body.Split(EditSurfaceFormat.HeaderSeparator);
+        var body = line[(FeatureFormat.BlockHeader.Length + 1)..];
+        var parts = body.Split(FeatureFormat.HeaderSeparator);
         id = parts.Length > 0 && parts[0].Trim().Length > 0 ? parts[0].Trim() : null;
         kind = parts.Length > 1 ? parts[1].Trim() : string.Empty;
         label = parts.Length > 2 ? parts[2].Trim() : string.Empty;

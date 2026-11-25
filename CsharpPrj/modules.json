@@ -1,4 +1,4 @@
-﻿{
+{
   "$schema": "module-paths/v1",
   "comment": "CsharpPrj 模块目录单一真源。项目名 -> 相对 csproj 路径。修改后运行 Frame/PowerShellScript/Share/Solution/Generate-ModulePaths.ps1 重新生成 generated/Directory.Build.props.modules.generated.props。",
   "roots": {
@@ -132,6 +132,7 @@
     "Modules.Frameworks.FileSystemAnalysis": "Modules\\Frameworks\\FileSystemAnalysis\\Modules.Frameworks.FileSystemAnalysis.csproj",
     "Modules.Frameworks.SurfaceFrame": "Modules\\Frameworks\\SurfaceFrame\\Modules.Frameworks.SurfaceFrame.csproj",
     "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
+    "Feature": "Modules\\Frameworks\\Feature\\Feature.csproj",
     "Modules.Frameworks.FrameLink": "Modules\\Frameworks\\FrameLink\\Modules.Frameworks.FrameLink.csproj",
 
     "Modules.Frameworks.Physics2D": "Modules\\Frameworks\\Physics2D\\Modules.Frameworks.Physics2D.csproj",
@@ -221,7 +222,6 @@
     "Share.Observe.Probing": "Share\\Frameworks\\Observe.Probing\\Share.Observe.Probing.csproj",
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
-    "Share.EditSurface": "Share\\Frameworks\\EditSurface\\Share.EditSurface.csproj",
     "Share.RefreshBeat": "Share\\Frameworks\\RefreshBeat\\Share.RefreshBeat.csproj",
     "Share.Operations": "Share\\Frameworks\\Operations\\Share.Operations.csproj",
 

@@ -12,7 +12,7 @@ using Usharp.Syntax;
 
 namespace Usharp.Emit;
 
-/// <summary>一次编辑面声明发射的产物：<c>edit-surface-v1</c> JSON + 内容指纹 + 诊断。</summary>
+/// <summary>一次功能声明发射的产物：<c>feature-v1</c> JSON + 内容指纹 + 诊断。</summary>
 public sealed record UsharpEditSurfaceResult(
     string? Json,
     string? Fingerprint,
@@ -26,7 +26,7 @@ public sealed record UsharpEditSurfaceResult(
 public static partial class UsharpEditSurfaceEmitter
 {
     /// <summary>产物 schema 哨兵（唯一权威）。</summary>
-    public const string Schema = "edit-surface-v1";
+    public const string Schema = "feature-v1";
 
     /// <summary>块记录前缀。</summary>
     public const string BlockRecordPrefix = "esblock_";

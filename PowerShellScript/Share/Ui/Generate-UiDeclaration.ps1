@@ -26,7 +26,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('all', 'declaration', 'regions', 'parts', 'texts', 'edit-surface')][string]$Target = 'all',
+    [ValidateSet('all', 'declaration', 'regions', 'parts', 'texts', 'feature')][string]$Target = 'all',
     [string]$OutFile = ''
 )
 
@@ -39,7 +39,7 @@ $productPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declar
 $regionsPath = Join-Path $uiDir 'ui-regions.json'
 $partsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
 $textsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-texts.generated.json'
-$editSurfacePath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\edit-surface.generated.json'
+$featurePath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\feature.generated.json'
 
 $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
 if (-not (Test-Path -LiteralPath $toolDll)) {
@@ -63,9 +63,9 @@ if ($Target -in @('all', 'texts')) {
     $textsDecl = Join-Path $uiDir 'workspace-texts.ushar'
     if (-not (Test-Path -LiteralPath $textsDecl)) { Write-Error "声明缺失：$textsDecl"; exit 2 }
 }
-if ($Target -eq 'edit-surface') {
-    $editSurfaceDecl = Join-Path $uiDir 'edit-surface.ushar'
-    if (-not (Test-Path -LiteralPath $editSurfaceDecl)) { Write-Error "声明缺失：$editSurfaceDecl"; exit 2 }
+if ($Target -eq 'feature') {
+    $featureDecl = Join-Path $uiDir 'feature.ushar'
+    if (-not (Test-Path -LiteralPath $featureDecl)) { Write-Error "声明缺失：$featureDecl"; exit 2 }
 }
 
 $effectiveTarget = $Target
@@ -77,8 +77,8 @@ if ($effectiveTarget -in @('all', 'declaration')) { $targets += 'declaration' }
 if ($effectiveTarget -in @('all', 'regions')) { $targets += 'regions' }
 if ($effectiveTarget -in @('all', 'parts')) { $targets += 'parts' }
 if ($effectiveTarget -in @('all', 'texts')) { $targets += 'texts' }
-# edit-surface 只在显式指定时产出（避免 Frame 自查依赖产品声明存在；决策 D5）。
-if ($effectiveTarget -eq 'edit-surface') { $targets += 'edit-surface' }
+# feature 只在显式指定时产出（避免 Frame 自查依赖产品声明存在；决策 D5）。
+if ($effectiveTarget -eq 'feature') { $targets += 'feature' }
 if ($OutFile -and $targets.Count -gt 1) {
     Write-Error '指定 -OutFile 时须同时指定 -Target declaration|regions（单产物复算口径）'
     exit 2
@@ -91,8 +91,8 @@ function ConvertTo-NormalizedJson([string]$text) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
 foreach ($target in $targets) {
-    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'edit-surface') { 'editsurface' } else { 'uiregions' }
-    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'edit-surface') { $editSurfacePath } else { $regionsPath }
+    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } else { 'uiregions' }
+    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } else { $regionsPath }
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {

@@ -1,34 +1,34 @@
 using System;
 using System.Collections.Generic;
 
-namespace Share.EditSurface;
+namespace Feature;
 
 /// <summary>校验请求：基准 + 解析结果 + 选择集 + 提交摘要 + 可选 provider 查询。</summary>
-public sealed record EditSurfaceValidationRequest(
-    EditSurfaceDocument Baseline,
-    EditSurfaceParseResult Parsed,
+public sealed record FeatureValidationRequest(
+    FeatureDocument Baseline,
+    FeatureParseResult Parsed,
     IReadOnlyDictionary<string, IReadOnlyList<string>> Selections,
     string? BaseDigest,
-    Func<TextSelectionQuery, TextSelectionSnapshot?>? Options = null);
+    Func<SelectionQuery, SelectionSnapshot?>? Options = null);
 
 /// <summary>
-/// 编辑面校验器（<c>Validate</c> 唯一定义点）：facet 合格性 / 目标 / provider 可解析 / 摘要 / 选择键。
+/// 功能校验器（<c>Validate</c> 唯一定义点）：facet 合格性 / 目标 / provider 可解析 / 摘要 / 选择键。
 /// <para>判据载体 = 声明面与 provider 快照的结构事实，非执行者叙述。</para>
 /// </summary>
-public static class EditSurfaceValidator
+public static class FeatureValidator
 {
     /// <summary>校验（返回全部 fault；空集 = 可提交）。</summary>
-    public static IReadOnlyList<EditFault> Validate(EditSurfaceValidationRequest request)
+    public static IReadOnlyList<FeatureFault> Validate(FeatureValidationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var faults = new List<EditFault>(request.Parsed.Faults);
+        var faults = new List<FeatureFault>(request.Parsed.Faults);
 
         if (string.IsNullOrWhiteSpace(request.BaseDigest)
             || !string.Equals(request.BaseDigest, request.Baseline.Digest, StringComparison.Ordinal))
         {
-            faults.Add(new EditFault(
-                EditSurfaceCodes.BaseDigestStale,
+            faults.Add(new FeatureFault(
+                FeatureCodes.BaseDigestStale,
                 request.BaseDigest ?? string.Empty,
                 string.Empty,
                 null));
@@ -40,18 +40,18 @@ public static class EditSurfaceValidator
             {
                 if (!facet.IsWellFormed(out var reason))
                 {
-                    faults.Add(new EditFault(reason!.Split(':')[0], reason, block.BlockId, facet.FacetId));
+                    faults.Add(new FeatureFault(reason!.Split(':')[0], reason, block.BlockId, facet.FacetId));
                     continue;
                 }
 
                 switch (facet.FacetKind)
                 {
-                    case EditFacetKind.Text:
+                    case FeatureFacetKind.Text:
                         if (facet.Text!.Editable && facet.Text.Target is null)
-                            faults.Add(new EditFault(EditSurfaceCodes.TextTargetMissing, facet.FacetId, block.BlockId, facet.FacetId));
+                            faults.Add(new FeatureFault(FeatureCodes.TextTargetMissing, facet.FacetId, block.BlockId, facet.FacetId));
                         break;
 
-                    case EditFacetKind.Selection:
+                    case FeatureFacetKind.Selection:
                         ValidateSelection(request, block, facet, faults);
                         break;
                 }
@@ -62,38 +62,38 @@ public static class EditSurfaceValidator
     }
 
     private static void ValidateSelection(
-        EditSurfaceValidationRequest request,
-        EditBlockSpec block,
-        EditFacetSpec facet,
-        List<EditFault> faults)
+        FeatureValidationRequest request,
+        FeatureSpec block,
+        FeatureFacet facet,
+        List<FeatureFault> faults)
     {
         var spec = facet.Selection!;
         if (request.Options is not null)
         {
-            var snapshot = request.Options(new TextSelectionQuery(
+            var snapshot = request.Options(new SelectionQuery(
                 spec.SourceId, block.BlockId, facet.FacetId, spec.Scope, spec.Slot));
             if (snapshot is null)
             {
-                faults.Add(new EditFault(EditSurfaceCodes.SelectionSourceMissing, spec.SourceId, block.BlockId, facet.FacetId));
+                faults.Add(new FeatureFault(FeatureCodes.SelectionSourceMissing, spec.SourceId, block.BlockId, facet.FacetId));
                 return;
             }
 
-            var keys = EditSurfaceDiffer.SelectedOf(request.Selections, block.BlockId, facet.FacetId);
+            var keys = FeatureDiffer.SelectedOf(request.Selections, block.BlockId, facet.FacetId);
             foreach (var key in keys)
             {
                 if (!ContainsOption(snapshot, key))
                 {
-                    faults.Add(new EditFault(EditSurfaceCodes.SelectionKeyInvalid, key, block.BlockId, facet.FacetId));
+                    faults.Add(new FeatureFault(FeatureCodes.SelectionKeyInvalid, key, block.BlockId, facet.FacetId));
                 }
             }
         }
 
-        var count = EditSurfaceDiffer.SelectedOf(request.Selections, block.BlockId, facet.FacetId).Count;
+        var count = FeatureDiffer.SelectedOf(request.Selections, block.BlockId, facet.FacetId).Count;
         if (spec.Cardinality == SelectionCardinality.Single && count > 1)
-            faults.Add(new EditFault(EditSurfaceCodes.SelectionCardinalityViolated, facet.FacetId, block.BlockId, facet.FacetId));
+            faults.Add(new FeatureFault(FeatureCodes.SelectionCardinalityViolated, facet.FacetId, block.BlockId, facet.FacetId));
     }
 
-    private static bool ContainsOption(TextSelectionSnapshot snapshot, string key)
+    private static bool ContainsOption(SelectionSnapshot snapshot, string key)
     {
         foreach (var option in snapshot.Options)
         {

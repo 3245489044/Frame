@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-25 19:00:51
+  生成时间: 2026-11-25 20:32:52
 -->
 <Project>
 
@@ -80,6 +80,7 @@
     <Mod_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\</Mod_Modules_Frameworks_FileSystemAnalysis>
     <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
     <Mod_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\</Mod_Modules_Frameworks_Frame>
+    <Mod_Feature>$(CsharpPrjDir)Modules\Frameworks\Feature\</Mod_Feature>
     <Mod_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\</Mod_Modules_Frameworks_FrameLink>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
     <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
@@ -167,7 +168,6 @@
     <Mod_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\</Mod_Share_Observe_Probing>
     <Mod_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\</Mod_Share_ContextGeometry>
     <Mod_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\</Mod_Share_PortContext>
-    <Mod_Share_EditSurface>$(CsharpPrjDir)Share\Frameworks\EditSurface\</Mod_Share_EditSurface>
     <Mod_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\</Mod_Share_RefreshBeat>
     <Mod_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\</Mod_Share_Operations>
     <Mod_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\</Mod_Diagnostics>
@@ -249,6 +249,7 @@
     <Proj_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\Modules.Frameworks.FileSystemAnalysis.csproj</Proj_Modules_Frameworks_FileSystemAnalysis>
     <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
     <Proj_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\Modules.Frameworks.Frame.csproj</Proj_Modules_Frameworks_Frame>
+    <Proj_Feature>$(CsharpPrjDir)Modules\Frameworks\Feature\Feature.csproj</Proj_Feature>
     <Proj_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\Modules.Frameworks.FrameLink.csproj</Proj_Modules_Frameworks_FrameLink>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
     <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>
@@ -336,7 +337,6 @@
     <Proj_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\Share.Observe.Probing.csproj</Proj_Share_Observe_Probing>
     <Proj_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\Share.ContextGeometry.csproj</Proj_Share_ContextGeometry>
     <Proj_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\Share.PortContext.csproj</Proj_Share_PortContext>
-    <Proj_Share_EditSurface>$(CsharpPrjDir)Share\Frameworks\EditSurface\Share.EditSurface.csproj</Proj_Share_EditSurface>
     <Proj_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\Share.RefreshBeat.csproj</Proj_Share_RefreshBeat>
     <Proj_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\Share.Operations.csproj</Proj_Share_Operations>
     <Proj_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\Diagnostics.csproj</Proj_Diagnostics>

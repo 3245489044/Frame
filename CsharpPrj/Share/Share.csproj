@@ -38,8 +38,8 @@
     <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
     <!-- ★ 上行端口上下文内核（Share.PortContext）：容器-成员上下文唯一装配器/空因码/键轴/三出口同形，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_PortContext)" />
-    <!-- ★ 通用编辑面内核（Share.EditSurface）：EditBlock+EditFacet 组合/解析/差量/校验/投影/单事务写回，零 ProjectReference（仅 BCL） -->
-    <ProjectReference Include="$(Proj_Share_EditSurface)" />
+    <!-- ★ 顶层功能维护框架（Modules\Frameworks\Feature，L1）：功能声明/事实投影/合成/解析/差量/校验/投影/单事务写回 + 功能目录；与 Pipeline 并列，不互相引用 -->
+    <ProjectReference Include="$(Proj_Feature)" />
 
     <!-- ★ 刷新拍准入内核（Share.RefreshBeat）：单拍闸/有界封送/拍记录/拍阶段账；只依赖 Modules.Threading 与 BCL，零 WinForms/零表面域 -->
     <ProjectReference Include="$(Proj_Share_RefreshBeat)" />

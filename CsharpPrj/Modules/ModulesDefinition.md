@@ -2,16 +2,16 @@
 
 > 与 `Share\ShareDefinition.md` 同构：先按职责分组，再按模块落工程，模块内按架构角色切子目录。
 > 分组 = 职责分类，不是严格依赖分层；成员以磁盘目录与 `modules.json` 登记为准。
-> 共 30 个一级模块 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 32 个模块工程（不含 `Modules.csproj` 聚合工程）。
+> 共 49 个一级模块目录 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 51 个模块工程（不含 `Modules.csproj` 聚合工程）。
 
 ## 分组总览
 
 | 分组 | 模块数 | 定位 |
 |---|---:|---|
-| `Foundations` | 7 | 基础内核：计算、并发、契约、治理、存储、线程、诊断基础设施 |
-| `Data` | 6 | 数据与键空间：组件数据、数据流、图、键、解析、节点 |
-| `Frameworks` | 18 | 通用框架：能力解析、事件、执行、帧/表面、逻辑组合、观测、同步、校验、排布等 |
-| `Composition` | 5 | 组合与接线：元命令、参数解析、管线、注册表、端口接盒 |
+| `Foundations` | 14 | 基础内核：计算、并发、契约、治理、存储、线程、诊断基础设施 |
+| `Data` | 7 | 数据与键空间：组件数据、数据流、图、键、解析、节点 |
+| `Frameworks` | 19 | 通用框架：能力解析、事件、执行、帧/表面、逻辑组合、观测、同步、校验、排布、顶层功能等 |
+| `Composition` | 6 | 组合与接线：元命令、参数解析、管线、注册表、端口接盒 |
 | `Orchestration` | 3 | 运行期编排：采集、维护、插件宿主 |
 
 ## Foundations（基础内核）
@@ -56,10 +56,10 @@
 | `Messaging` | `Modules\Frameworks\Messaging` | 消息生命周期迁移表（BCL-only，命名空间 `Share.Messaging` 兼容） |
 | `Physics2D` | `Modules\Frameworks\Physics2D` | 2D 刚体求解器（确定性、零渲染依赖） |
 | `Signal` | `Modules\Frameworks\Signal` | 信号词表/判定/状态机内核（BCL-only，命名空间 `Share.Signal` 兼容） |
-| `SurfaceCompose` | `Modules\Frameworks\SurfaceCompose` | 帧组合与状态：合成/折叠/状态/投影端口/指纹（零域枚举，命名空间 `Share.Conversation.Rendering[.Surface]` 兼容） |
-| `SurfaceDeclare` | `Modules\Frameworks\SurfaceDeclare` | 表面声明与契约：声明解析/素材表/契约/解析结果/视觉事实（零会话语义） |
 | `SurfaceFrame` | `Modules\Frameworks\SurfaceFrame` | 通用帧基座：帧计划契约 / 绘制算子词表 / 指纹（BCL-only、零引用） |
-| `SurfaceModel` | `Modules\Frameworks\SurfaceModel` | 表面模型契约：图元/原因码/光照观感/阶段归属/字段/选择端口（BCL-only） |
+| `FrameLink` | `Modules\Frameworks\FrameLink` | 帧链路通用内核：按拍账 / 原因行 / token 配对（BCL-only） |
+| `FileSystemAnalysis` | `Modules\Frameworks\FileSystemAnalysis` | 文件系统占用分析内核：只读盘符概览 / 大文件扫描 / 目录占用 |
+| `Feature` | `Modules\Frameworks\Feature` | 顶层功能维护框架：功能声明/事实投影/合成/解析/差量/校验/投影/单事务写回 + 功能目录（与 Pipeline 并列，互不引用） |
 
 ## Composition（组合与接线）
 

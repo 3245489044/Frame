@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using System.Text;
+using Share.Composition.Text;
 
-namespace Share.EditSurface;
+namespace Feature;
 
 /// <summary>facet 复合键（单源）：<c>blockId/facetId</c>。</summary>
-public static class EditSurfaceKey
+public static class FeatureKey
 {
     /// <summary>分隔符（禁出现在 block/facet id 内）。</summary>
     public const char Separator = '/';
@@ -31,21 +31,21 @@ public static class EditSurfaceKey
 }
 
 /// <summary>
-/// 编辑面线格式与摘要（单源）：文档头 / 块头 / facet 头 / 换行归一 / 内容指纹。
-/// <para>纪律：块头与 facet 头前缀只在本文件出现，Composer/Parser 共用。</para>
+/// 功能线格式与摘要（单源）：文档头 / 功能头 / facet 头 / 换行归一 / 内容指纹。
+/// <para>纪律：头前缀只在本文件出现，Composer/Parser 共用；摘要委托 <see cref="TextDigest"/>（禁止第二份 SHA）。</para>
 /// </summary>
-public static class EditSurfaceFormat
+public static class FeatureFormat
 {
     /// <summary>文档头（第一行）。</summary>
-    public const string DocumentHeader = "#!edit-surface v1";
+    public const string DocumentHeader = "#!feature v1";
 
-    /// <summary>块头前缀（行首）。</summary>
+    /// <summary>功能头前缀（行首）。</summary>
     public const string BlockHeader = "@@";
 
     /// <summary>文本 facet 头前缀（行首；仅当其后为声明过的 facet id 时才认作头）。</summary>
     public const string FacetHeader = "#@";
 
-    /// <summary>块头/facet 头分隔符。</summary>
+    /// <summary>功能头/facet 头分隔符。</summary>
     public const char HeaderSeparator = '|';
 
     /// <summary>换行（LF 归一；禁 CRLF 混用）。</summary>
@@ -61,9 +61,8 @@ public static class EditSurfaceFormat
         return text!.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
     }
 
-    /// <summary>纯文本内容指纹（SHA256 · 大写十六进制）。</summary>
-    public static string DigestOf(string? text)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text ?? string.Empty)));
+    /// <summary>纯文本内容指纹（摘要单源 = <see cref="TextDigest.Hash"/>）。</summary>
+    public static string DigestOf(string? text) => TextDigest.Hash(text);
 
     /// <summary>文本 + 选择的内容指纹（选择键排序后参与，保证顺序无关）。</summary>
     public static string DigestOf(string? text, IReadOnlyDictionary<string, IReadOnlyList<string>>? selections)

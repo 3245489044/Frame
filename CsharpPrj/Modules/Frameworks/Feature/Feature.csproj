@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>顶层功能维护框架（Feature）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>以「功能」为原语的通用框架：功能声明（Feature）→ 事实投影（Facts）→ 合成文档（Document）→ 解析/差量/校验/投影 → 单事务写回；外加顶层功能目录（Catalog）。与 Pipeline（时间轴）、Circuit（拓扑轴）并列，互不派生。</ModuleRule_Description>
+    <ModuleRule_Keywords>功能;facet;事实;文档;事务;摘要;投影;目录</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only 内核：不得引用 Share.*/Strategy.*/Operation.*/任何 UI 类型；唯一允许的工程引用 = Modules.Data.NodeText（摘要单源）与 Modules.Foundations.Collections.Keyed（目录/选择）。命名空间 Share.Composition.Text 为 Modules 内保留的 legacy 命名空间，引用它不等于引用 Share 层程序集" />
+    <ModuleRule_Rule Include="零域词：内核不出现 prompt/task/history/round/node/slot/window；实体只经不透明 FeatureSubject(Kind, Identity) 与 FeatureTarget(domain:key#field)" />
+    <ModuleRule_Rule Include="六步单实现：Compose / Parse / Diff / Validate / Project / ApplyAsync 各只有一个定义点；出现第二个实现即判红（ANTI-DUPLICATED-IMPLEMENTATION）" />
+    <ModuleRule_Rule Include="单事务：FeatureWriter.ApplyAsync 是唯一写入口；失败必须给 Completed/Pending/Fault，禁部分成功报成功。本循环不是执行框架：无重试/超时/分支，出现即判红" />
+    <ModuleRule_Rule Include="并列不派生：本工程不引用 Proj_Pipeline；Pipeline 不引用本工程；组合只在 Handler（上层）发生" />
+    <ModuleRule_Rule Include="摘要单源：文档 Digest 只经 FeatureFormat 委托 Share.Composition.Text.TextDigest.Hash；禁第二份 SHA 实现" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Feature</RootNamespace>
+    <AssemblyName>Feature</AssemblyName>
+    <Description>顶层功能维护框架 — 契约 + 纯函数内核 + 单事务运行时 + 声明解析 + 功能目录（纯逻辑）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 文本装配与摘要单源（Modules\Data\NodeText，L1、BCL-only；命名空间 Share.Composition.Text 为 legacy 兼容名） -->
+    <ProjectReference Include="$(Proj_Modules_Data_NodeText)" />
+  </ItemGroup>
+
+</Project>

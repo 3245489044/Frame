@@ -95,6 +95,11 @@
     <!-- 帧原语内核（Modules\Frameworks\Frame，BCL-only、零 ProjectReference）：帧 id / 三段账 / 合成必要性判据；
          载体只经域适配层读账与判据，禁止各自维护第二套帧计数器。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_Frame)" />
+    <!-- 顶层功能维护框架（Modules\Frameworks\Feature，L1、BCL + NodeText）：功能声明/事实投影/合成/解析/
+         差量/校验/投影/单事务写回 + 顶层功能目录；与 Pipeline（时间轴）并列，不互相引用。 -->
+    <ProjectReference Include="$(Proj_Feature)" />
+    <Compile Remove="Frameworks\Feature\**\*.cs" />
+
     <!-- 帧链路通用内核（Modules\Frameworks\FrameLink，BCL-only）：按拍账 / 原因行 / token 配对；
          载体侧帧泵只做领域装配，禁止各自维护第二套拍账或配对判据。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FrameLink)" />
@@ -157,9 +162,6 @@
     <Compile Remove="Frameworks\Observe\**\*.cs" />
     <Compile Remove="Frameworks\Signal\**\*.cs" />
     <Compile Remove="Frameworks\Messaging\**\*.cs" />
-    <Compile Remove="Frameworks\SurfaceModel\**\*.cs" />
-    <Compile Remove="Frameworks\SurfaceDeclare\**\*.cs" />
-    <Compile Remove="Frameworks\SurfaceCompose\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceFrame\**\*.cs" />
     <Compile Remove="Frameworks\Frame\**\*.cs" />
     <Compile Remove="Frameworks\FrameLink\**\*.cs" />

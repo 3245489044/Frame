@@ -758,7 +758,7 @@
       "category": "General"
     },
     "EcsEventBus_Dispatch_completed": {
-      "template": "ECS 事件分发完成 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, success={success}, outcome={outcome}, elapsedMs={elapsedMs}",
+      "template": "ECS 事件分发完成 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, success={success}, landed={landed}, outcome={outcome}, elapsedMs={elapsedMs}",
       "level": "Info",
       "category": "General"
     },

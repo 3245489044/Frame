@@ -14,5 +14,10 @@
       <HintPath>$(CsharpBuildOutputDir)Plate.ComputeCore.dll</HintPath>
       <Private>true</Private>
     </Reference>
+    <!-- 随机数基础框架（Mathematics/Stochastic）：只取权威烘焙二进制，构建前先烘焙 CsharpPrj。 -->
+    <Reference Include="Mathematics">
+      <HintPath>$(CsharpBuildOutputDir)Mathematics.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
 </Project>

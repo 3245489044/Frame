@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Plate.DslMethod;
 using Plate.DslMethod.Schema;
 using Share.HostAssembly.Commands;
@@ -28,6 +30,7 @@ public static class UsharpCliCommands
           graph  <file|dir> [--reachable <n>] [--path <a> <b>]       引用图查询（环检测 / 影响域 / 两点路径）
           matrix <file|dir>                                         矩阵装配取数（值域矩阵 / 转移表）
           compute <file|dir>                                        计算清单（[Compute] → compute.manifest.json）
+          compute <file|dir> --run <calcId> [--seed N] [--arg k=v]… [--json] 执行计算（默认注入命名作用域随机端口；--json 只落取值 JSON）
           obs    <file|dir>                                         观测取数（[Obs] 闸A + manifest；未装配后端 → US9002）
           relation-plan <file|dir>                                  关系计划发射（operations / invariants / derivations）
           verify <file|dir> [--emit-flows]                         框架一致性审计（码表/严重度/重复 id/前缀表；--emit-flows 追加发射期诊断）
@@ -53,7 +56,8 @@ public static class UsharpCliCommands
                 (rest, writer) => RunGraph(rest, writer, backend)))
             .Register(new CommandSpec("obs", "<file|dir>", 1, (rest, writer) => Obs(rest[0], writer, obsBackend)) { MaxArgs = 1 })
             .Register(new CommandSpec("relation-plan", "<file|dir>", 1, (rest, writer) => RelationPlan(rest[0], writer)) { MaxArgs = 1 })
-            .Register(new CommandSpec("compute", "<file|dir>", 1, (rest, writer) => Compute(rest[0], writer)) { MaxArgs = 1 })
+            .Register(new CommandSpec("compute", "<file|dir> [--run <calcId>] [--seed N] [--arg k=v]…", 1,
+                (rest, writer) => ComputeCommand(rest, writer)))
             .Register(new CommandSpec("verify", "<file|dir> | --suite <dir>", 0,
                 (rest, writer) => RunVerify(rest, writer)));
 
@@ -433,6 +437,221 @@ public static class UsharpCliCommands
 
         output.WriteLine(ComputeManifest.ToCanonicalJson(compilation.Documents, result));
         return ExitOk;
+    }
+
+    /// <summary>
+    /// 计算执行：<c>compute &lt;file|dir&gt; --run &lt;calcId&gt; [--seed N] [--arg k=v]… [--json]</c>
+    /// <para>执行期默认注入 <see cref="StochasticComputePort"/>（命名作用域随机，同种子恒等）；
+    /// 键空间 / 发射 / 时钟端口不注入 —— 未声明效果或缺少端口时由 VM 显式拒绝，不静默降级。</para>
+    /// <para>与 <see cref="Compute"/> 共用同一编译入口（<see cref="UsharpComputeCompiler"/>），不另写第二份判据。</para>
+    /// </summary>
+    public static int ComputeRun(
+        string path, string calcId, TextWriter output, int seed = 0,
+        IReadOnlyDictionary<string, string>? arguments = null, bool json = false)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !UsharpSourceLoader.Exists(path))
+        {
+            output.WriteLine($"路径不存在：{path}");
+            return ExitUsage;
+        }
+
+        var packs = new IUsharpDomainPack[] { UsharpDomainPack.Instance, UsharpComputePack.Instance };
+        var compilation = UsharpCompilation.CompileSources(UsharpSourceLoader.FromPath(path), packs);
+        WriteDiagnostics(compilation.Diagnostics, output);
+        if (compilation.HasErrors) return ExitFailed;
+
+        var result = UsharpComputeCompiler.Compile(compilation.Documents);
+        foreach (var diagnostic in result.Diagnostics) output.WriteLine($"   · {diagnostic}");
+        if (result.Diagnostics.Count > 0) return ExitFailed;
+
+        var program = result.FindProgram(calcId);
+        if (program is null)
+        {
+            var available = string.Join(", ", result.Programs
+                .Select(p => p.RootId)
+                .OrderBy(id => id, StringComparer.Ordinal));
+            output.WriteLine($"未找到计算程序：{calcId}（可用：{(available.Length == 0 ? "无" : available)}）");
+            return ExitFailed;
+        }
+
+        var root = program.FindUnit(program.RootId)!;
+        var rootArguments = root.Arguments.Select(a => a.Name).ToList();
+        if (arguments is not null)
+        {
+            var unknown = arguments.Keys.FirstOrDefault(k => !rootArguments.Contains(k, StringComparer.Ordinal));
+            if (unknown is not null)
+            {
+                output.WriteLine($"用法错误：计算单元 '{calcId}' 没有参数 '{unknown}'（参数："
+                                 + $"{(rootArguments.Count == 0 ? "无" : string.Join(", ", rootArguments))}）。");
+                return ExitUsage;
+            }
+        }
+
+        var values = new List<ComputeValue>(rootArguments.Count);
+        foreach (var argument in root.Arguments)
+        {
+            if (arguments is null || !arguments.TryGetValue(argument.Name, out var raw))
+            {
+                output.WriteLine($"用法错误：缺少参数 '{argument.Name}'（{argument.Type.Display}）。");
+                return ExitUsage;
+            }
+
+            values.Add(ParseArgumentValue(raw));
+        }
+
+        var host = new ComputeHost { Stochastic = new StochasticComputePort(seed) };
+        var vm = new ComputeVm(program, host, values);
+        var run = vm.Run();
+
+        // 仅取值模式：stdout 只落规范化 JSON（可直接重定向为配置产物），诊断仍走同一编译入口。
+        if (json)
+        {
+            if (run.Status != ComputeStatus.Completed)
+            {
+                output.WriteLine($"失败 {run.Code}：{run.Message}");
+                return ExitFailed;
+            }
+
+            output.WriteLine(ToJson(run.Output!));
+            return ExitOk;
+        }
+
+        output.WriteLine($"计算执行 {calcId}：状态 {run.Status} / 步数 {run.Steps} / seed {seed}");
+        if (run.Output is not null) output.WriteLine($"输出 {KindText(run.Output.Kind)}：{run.Output.CanonicalText()}");
+
+        output.WriteLine($"效果 {vm.Effects.Count} 条");
+        foreach (var effect in vm.Effects)
+        {
+            var note = string.IsNullOrEmpty(effect.Note) ? "" : $" ({effect.Note})";
+            output.WriteLine($"   · {effect.Kind} {effect.Target} = {effect.Value}{note}");
+        }
+
+        if (vm.Conversions.Count > 0)
+        {
+            output.WriteLine($"转换 {vm.Conversions.Count} 条");
+            foreach (var conversion in vm.Conversions)
+                output.WriteLine($"   · {conversion.From}→{conversion.To} scale={conversion.Scale} {conversion.Rounding}");
+        }
+
+        if (run.Status != ComputeStatus.Completed)
+        {
+            output.WriteLine($"失败 {run.Code}：{run.Message}");
+            return ExitFailed;
+        }
+
+        return ExitOk;
+    }
+
+    /// <summary>命令行字面量 → 计算值：bool → int → decimal → string（其余按原文本）。</summary>
+    private static ComputeValue ParseArgumentValue(string raw)
+    {
+        if (bool.TryParse(raw, out var flag)) return ComputeValue.Bool(flag);
+        if (long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer))
+            return ComputeValue.Int(integer);
+        if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
+            return ComputeValue.Decimal(ComputeHostBoundary.Quantize(number));
+        return ComputeValue.String(raw);
+    }
+
+    private static string KindText(ComputeValueKind kind) => kind switch
+    {
+        ComputeValueKind.Int => "int",
+        ComputeValueKind.Decimal => "decimal",
+        ComputeValueKind.Bool => "bool",
+        ComputeValueKind.String => "string",
+        ComputeValueKind.List => "list",
+        ComputeValueKind.Map => "map",
+        ComputeValueKind.Host => "host",
+        _ => "unit",
+    };
+
+    /// <summary>计算值 → 规范化 JSON（map 键已由 VM 按 Ordinal 排序；decimal 用 invariant 最短文本）。</summary>
+    private static string ToJson(ComputeValue value) => value.Kind switch
+    {
+        ComputeValueKind.Int => value.IntValue.ToString(CultureInfo.InvariantCulture),
+        ComputeValueKind.Decimal => value.DecimalValue.ToString(CultureInfo.InvariantCulture),
+        ComputeValueKind.Bool => value.BoolValue ? "true" : "false",
+        ComputeValueKind.String => JsonSerializer.Serialize(value.Text),
+        ComputeValueKind.List => "[" + string.Join(",", value.Items.Select(ToJson)) + "]",
+        ComputeValueKind.Map => "{" + string.Join(",", value.Entries
+            .Select(e => JsonSerializer.Serialize(e.Key) + ":" + ToJson(e.Value))) + "}",
+        _ => "null",
+    };
+
+    /// <summary><c>compute</c> 参数分派：无 <c>--run</c> ⇒ 清单；有 ⇒ 执行（选项在 handler 内校验）。</summary>
+    private static int ComputeCommand(IReadOnlyList<string> rest, TextWriter output)
+    {
+        var path = rest[0];
+        string? calcId = null;
+        var seed = 0;
+        var json = false;
+        var arguments = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        for (var i = 1; i < rest.Count; i++)
+        {
+            var arg = rest[i];
+            if (string.Equals(arg, "--run", StringComparison.Ordinal))
+            {
+                if (i + 1 >= rest.Count || calcId is not null)
+                {
+                    output.WriteLine("用法错误：--run 需要一个 <calcId>。");
+                    output.WriteLine(Usage);
+                    return ExitUsage;
+                }
+
+                calcId = rest[++i];
+            }
+            else if (string.Equals(arg, "--seed", StringComparison.Ordinal))
+            {
+                if (i + 1 >= rest.Count
+                    || !int.TryParse(rest[i + 1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture,
+                        out seed))
+                {
+                    output.WriteLine("用法错误：--seed 需要一个 int 值。");
+                    output.WriteLine(Usage);
+                    return ExitUsage;
+                }
+
+                i++;
+            }
+            else if (string.Equals(arg, "--arg", StringComparison.Ordinal))
+            {
+                if (i + 1 >= rest.Count || rest[i + 1].IndexOf('=') <= 0)
+                {
+                    output.WriteLine("用法错误：--arg 需要 <name>=<value>。");
+                    output.WriteLine(Usage);
+                    return ExitUsage;
+                }
+
+                var pair = rest[++i];
+                var separator = pair.IndexOf('=');
+                arguments[pair[..separator]] = pair[(separator + 1)..];
+            }
+            else if (string.Equals(arg, "--json", StringComparison.Ordinal))
+            {
+                json = true;
+            }
+            else
+            {
+                output.WriteLine($"用法错误：compute 不接受多余参数 '{arg}'。");
+                output.WriteLine(Usage);
+                return ExitUsage;
+            }
+        }
+
+        if (calcId is null)
+        {
+            if (rest.Count > 1)
+            {
+                output.WriteLine("用法错误：执行计算需要 --run <calcId>。");
+                output.WriteLine(Usage);
+                return ExitUsage;
+            }
+
+            return Compute(path, output);
+        }
+
+        return ComputeRun(path, calcId, output, seed, arguments, json);
     }
 
     private static UsharpCompilation? Compile(string path, TextWriter output, out int exitCode)

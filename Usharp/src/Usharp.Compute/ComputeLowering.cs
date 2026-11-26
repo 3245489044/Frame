@@ -38,7 +38,8 @@ internal sealed class ComputeLowering
     {
         private static readonly HashSet<string> EffectBuiltins = new(StringComparer.Ordinal)
         {
-            "emit", "clock_now", "rand_int", "key_read", "key_write", "read_key"
+            "emit", "clock_now", "rand_int", "rand_dec", "rand_bool", "rand_pick", "rand_normal",
+            "key_read", "key_write", "read_key"
         };
 
         private readonly ComputeUnit _unit;
@@ -784,6 +785,14 @@ internal sealed class ComputeLowering
                     return EmitClockNow(call);
                 case "rand_int":
                     return EmitRandInt(call);
+                case "rand_dec":
+                    return EmitRandDecimal(call);
+                case "rand_bool":
+                    return EmitRandBool(call);
+                case "rand_pick":
+                    return EmitRandPick(call);
+                case "rand_normal":
+                    return EmitRandNormal(call);
             }
 
             var args = new List<ComputeType>();
@@ -1103,16 +1112,120 @@ internal sealed class ComputeLowering
 
         private ComputeType? EmitRandInt(ComputeCallExpression call)
         {
-            if (!CheckArity(call, 2)) return null;
-            var lo = EmitExpression(call.Arguments[0]);
+            if (call.Arguments.Count == 2)
+            {
+                var lo = EmitExpression(call.Arguments[0]);
+                if (lo is null) return null;
+                var hi = EmitExpression(call.Arguments[1]);
+                if (hi is null) return null;
+                if (lo.Kind != ComputeTypeKind.Int || hi.Kind != ComputeTypeKind.Int)
+                    return Error(ComputeCodes.TypeMismatch, "rand_int 的 lo/hi 必须是 int", call.Line);
+                RequireEffect(ComputeEffect.Random, "rand_int", call.Line);
+                Emit(ComputeInstruction.Builtin("rand_int", 2), call.Line);
+                return ComputeType.Int;
+            }
+
+            if (call.Arguments.Count == 3)
+            {
+                var scope = EmitExpression(call.Arguments[0]);
+                if (scope is null) return null;
+                var lo = EmitExpression(call.Arguments[1]);
+                if (lo is null) return null;
+                var hi = EmitExpression(call.Arguments[2]);
+                if (hi is null) return null;
+                if (scope.Kind != ComputeTypeKind.String || lo.Kind != ComputeTypeKind.Int
+                    || hi.Kind != ComputeTypeKind.Int)
+                {
+                    return Error(ComputeCodes.TypeMismatch,
+                        "rand_int(scope, lo, hi) 的 scope 必须是 string，lo/hi 必须是 int", call.Line);
+                }
+
+                RequireEffect(ComputeEffect.Random, "rand_int", call.Line);
+                Emit(ComputeInstruction.Builtin("rand_int_scoped", 3), call.Line);
+                return ComputeType.Int;
+            }
+
+            return Error(ComputeCodes.CalleeInvalid,
+                $"rand_int 需要 2 或 3 个参数，实际 {call.Arguments.Count}", call.Line);
+        }
+
+        private ComputeType? EmitRandDecimal(ComputeCallExpression call)
+        {
+            if (!CheckArity(call, 3)) return null;
+            var scope = EmitExpression(call.Arguments[0]);
+            if (scope is null) return null;
+            var lo = EmitExpression(call.Arguments[1]);
             if (lo is null) return null;
-            var hi = EmitExpression(call.Arguments[1]);
+            var hi = EmitExpression(call.Arguments[2]);
             if (hi is null) return null;
-            if (lo.Kind != ComputeTypeKind.Int || hi.Kind != ComputeTypeKind.Int)
-                return Error(ComputeCodes.TypeMismatch, "rand_int 的 lo/hi 必须是 int", call.Line);
-            RequireEffect(ComputeEffect.Random, "rand_int", call.Line);
-            Emit(ComputeInstruction.Builtin("rand_int", 2), call.Line);
-            return ComputeType.Int;
+            if (scope.Kind != ComputeTypeKind.String || lo.Kind != ComputeTypeKind.Decimal
+                || hi.Kind != ComputeTypeKind.Decimal)
+            {
+                return Error(ComputeCodes.TypeMismatch,
+                    "rand_dec(scope, lo, hi) 的 scope 必须是 string，lo/hi 必须是 decimal", call.Line);
+            }
+
+            RequireEffect(ComputeEffect.Random, "rand_dec", call.Line);
+            Emit(ComputeInstruction.Builtin("rand_dec", 3), call.Line);
+            return ComputeType.Decimal;
+        }
+
+        private ComputeType? EmitRandBool(ComputeCallExpression call)
+        {
+            if (!CheckArity(call, 2)) return null;
+            var scope = EmitExpression(call.Arguments[0]);
+            if (scope is null) return null;
+            var probability = EmitExpression(call.Arguments[1]);
+            if (probability is null) return null;
+            if (scope.Kind != ComputeTypeKind.String || probability.Kind != ComputeTypeKind.Decimal)
+            {
+                return Error(ComputeCodes.TypeMismatch,
+                    "rand_bool(scope, p) 的 scope 必须是 string，p 必须是 decimal", call.Line);
+            }
+
+            RequireEffect(ComputeEffect.Random, "rand_bool", call.Line);
+            Emit(ComputeInstruction.Builtin("rand_bool", 2), call.Line);
+            return ComputeType.Bool;
+        }
+
+        private ComputeType? EmitRandPick(ComputeCallExpression call)
+        {
+            if (!CheckArity(call, 2)) return null;
+            var scope = EmitExpression(call.Arguments[0]);
+            if (scope is null) return null;
+            var list = EmitExpression(call.Arguments[1]);
+            if (list is null) return null;
+            if (scope.Kind != ComputeTypeKind.String || list.Kind != ComputeTypeKind.List)
+            {
+                return Error(ComputeCodes.TypeMismatch,
+                    "rand_pick(scope, list) 的 scope 必须是 string，第二个参数必须是 list", call.Line);
+            }
+
+            RequireEffect(ComputeEffect.Random, "rand_pick", call.Line);
+            Emit(ComputeInstruction.Builtin("rand_pick", 2), call.Line);
+            return list.Element ?? ComputeType.Unit;
+        }
+
+        private ComputeType? EmitRandNormal(ComputeCallExpression call)
+        {
+            if (!CheckArity(call, 3)) return null;
+            var scope = EmitExpression(call.Arguments[0]);
+            if (scope is null) return null;
+            var mean = EmitExpression(call.Arguments[1]);
+            if (mean is null) return null;
+            var stdDev = EmitExpression(call.Arguments[2]);
+            if (stdDev is null) return null;
+            if (scope.Kind != ComputeTypeKind.String || mean.Kind != ComputeTypeKind.Decimal
+                || stdDev.Kind != ComputeTypeKind.Decimal)
+            {
+                return Error(ComputeCodes.TypeMismatch,
+                    "rand_normal(scope, mean, std) 的 scope 必须是 string，mean/std 必须是 decimal",
+                    call.Line);
+            }
+
+            RequireEffect(ComputeEffect.Random, "rand_normal", call.Line);
+            Emit(ComputeInstruction.Builtin("rand_normal", 3), call.Line);
+            return ComputeType.Decimal;
         }
 
         private bool CheckArity(ComputeCallExpression call, int expected)

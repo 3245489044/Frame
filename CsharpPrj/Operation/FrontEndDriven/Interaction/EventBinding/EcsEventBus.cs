@@ -324,6 +324,10 @@ public sealed class EcsEventBus : IInteractionEventPort
         var budget = (functionTimeoutMs ?? DefaultFunctionTimeoutMs) > 0
             ? (functionTimeoutMs ?? DefaultFunctionTimeoutMs)
             : (int?)null;
+        // ERR-3：完成观测单点 —— success（函数返回值）与 landed（输出是否落地）必须同拍可见，
+        // 禁只报函数返回值（那会让「渲染失败但写回 Committed」在日志面等价于成功）。
+        FunctionCallFacadeResult? result = null;
+        bool? landedForLog = null;
         try
         {
             // D1·单入口：GUI/命令事件与脚本 exec 共用 FunctionCallFacade（内核唯一执行体）。
@@ -346,7 +350,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                 new { opId, controlName = evt.ControlName, eventName = evt.EventName,
                       functionName = binding.FunctionName, budgetMs = budget });
 
-            var result = await FunctionCallFacade.ExecuteAsync(request).ConfigureAwait(false);
+            result = await FunctionCallFacade.ExecuteAsync(request).ConfigureAwait(false);
 
             // 原始输出（RenderOutput 落地计划）不经文本投影丢失；内核已 await，不再残留 Task 需解包（R8 删除）。
             var effectiveOutput = result.RawOutput;
@@ -376,6 +380,7 @@ public sealed class EcsEventBus : IInteractionEventPort
             if (result.IsSuccess && effectiveOutput != null)
             {
                 var (landed, writeError) = await TryLandOutputAsync(binding, effectiveOutput, opId, evt).ConfigureAwait(false);
+                landedForLog = landed;
 
                 // P1·写回重投单源：物理投影须封送 UI 线程，UI 泵被同步阶段（如引擎 d3d11-device 6.8s）独占时
                 // 必在封送预算内超时 ⇒ 状态位永远停在旧文案。覆盖式写（非计划/非追加）在泵恢复后重投一次即可落地，
@@ -397,6 +402,7 @@ public sealed class EcsEventBus : IInteractionEventPort
                             retryError
                         });
                     landed = retryLanded;
+                    landedForLog = landed;
                     writeError ??= retryError;
                 }
 
@@ -516,18 +522,6 @@ public sealed class EcsEventBus : IInteractionEventPort
                 op?.Complete(EventFunctionOutcome.Success());
             }
 
-            // 完成观测：与 EcsEventBus_Dispatch_start 闭合，确认「函数真的返回并回写」还是「完成信号没落定」。
-            FrontEndDrivenLog.Log("EcsEventBus_Dispatch_completed",
-                new
-                {
-                    opId,
-                    controlName = evt.ControlName,
-                    eventName = evt.EventName,
-                    functionName = binding.FunctionName,
-                    success = result.IsSuccess,
-                    outcome = result.Outcome.ToString(),
-                    elapsedMs = result.ElapsedMs,
-                });
         }
         catch (Exception ex)
         {
@@ -548,6 +542,20 @@ public sealed class EcsEventBus : IInteractionEventPort
         }
         finally
         {
+            // 完成观测单点（与 EcsEventBus_Dispatch_start 闭合）：成功/失败/超时/取消/落地失败全部经此一行，
+            // landed 与 success 同拍 ⇒ 「函数成功但输出未落地」不再只能从旁路日志推断（ERR-3）。
+            FrontEndDrivenLog.Log("EcsEventBus_Dispatch_completed",
+                new
+                {
+                    opId,
+                    controlName = evt.ControlName,
+                    eventName = evt.EventName,
+                    functionName = binding.FunctionName,
+                    success = result?.IsSuccess ?? false,
+                    outcome = result?.Outcome.ToString() ?? "FrameworkFault",
+                    elapsedMs = result?.ElapsedMs ?? 0,
+                    landed = landedForLog,
+                });
             // Fix·双时钟对齐：分发完成（成功/失败/超时/取消）后释放取消令牌，避免内存与句柄泄漏。
             if (cts != null)
             {

@@ -150,6 +150,26 @@ public interface IComputeCapabilityPort
     long NextRandomLong(long minInclusive, long maxExclusive);
 }
 
+/// <summary>
+/// 命名作用域随机端口：同一 <c>(根种子, scope)</c> 恒等，与调用顺序无关。
+/// <para>BCL-only 契约：实现由宿主注入（如 Usharp.Compute 的 Mathematics 绑定），
+/// ComputeCore 不依赖任何随机数实现。</para>
+/// </summary>
+public interface IComputeStochasticPort
+{
+    /// <summary>[minInclusive,maxExclusive) 整数；跨度不得超过 <see cref="int.MaxValue"/>。</summary>
+    long NextLong(string scope, long minInclusive, long maxExclusive);
+
+    /// <summary>[minInclusive,maxInclusive] 小数。</summary>
+    decimal NextDecimal(string scope, decimal minInclusive, decimal maxInclusive);
+
+    /// <summary>以 <paramref name="probability"/> 返回 true；概率必须落在 [0,1]。</summary>
+    bool NextBool(string scope, decimal probability);
+
+    /// <summary>近似正态；<paramref name="stdDev"/> 必须 >= 0。</summary>
+    decimal NextNormal(string scope, decimal mean, decimal stdDev);
+}
+
 public interface IComputeEmitPort
 {
     void Emit(string channel, ComputeHostValue value);
@@ -164,6 +184,7 @@ public interface IComputeHost
 {
     IComputeKeySpacePort? KeySpace { get; }
     IComputeCapabilityPort? Capability { get; }
+    IComputeStochasticPort? Stochastic => null;
     IComputeEmitPort? Emit { get; }
     IComputeObserver? Observer { get; }
 }
@@ -172,6 +193,7 @@ public sealed class ComputeHost : IComputeHost
 {
     public IComputeKeySpacePort? KeySpace { get; init; }
     public IComputeCapabilityPort? Capability { get; init; }
+    public IComputeStochasticPort? Stochastic { get; init; }
     public IComputeEmitPort? Emit { get; init; }
     public IComputeObserver? Observer { get; init; }
 
@@ -1095,6 +1117,161 @@ public sealed class ComputeVm
                     _effects.Add(new ComputeEffectRecord("random", "next",
                         value.ToString(CultureInfo.InvariantCulture), ""));
                     _stack.Add(ComputeValue.Int(value));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Fail(ComputeStatus.PortFailure, ComputeCodes.PortFailure, $"random 端口异常：{ex.Message}");
+                    return false;
+                }
+            }
+            case "rand_int_scoped":
+            {
+                if (args.Length != 3 || args[0].Kind != ComputeValueKind.String
+                    || args[1].Kind != ComputeValueKind.Int || args[2].Kind != ComputeValueKind.Int)
+                    return TypeError("rand_int");
+                if (args[2].IntValue <= args[1].IntValue)
+                {
+                    Fail(ComputeStatus.ArithmeticError, ComputeCodes.ArithmeticError,
+                        "rand_int 的 [lo,hi) 必须 hi>lo");
+                    return false;
+                }
+
+                if ((decimal)args[2].IntValue - args[1].IntValue > int.MaxValue)
+                {
+                    Fail(ComputeStatus.ArithmeticError, ComputeCodes.ArithmeticError,
+                        $"rand_int 的区间跨度不得超过 {int.MaxValue}");
+                    return false;
+                }
+
+                if (!EnsureEffect(frame.Unit, ComputeEffect.Random, "rand_int")) return false;
+                var port = _host.Stochastic;
+                if (port is null) return EffectDenied("random");
+                try
+                {
+                    var value = port.NextLong(args[0].Text, args[1].IntValue, args[2].IntValue);
+                    _effects.Add(new ComputeEffectRecord("random", args[0].Text,
+                        value.ToString(CultureInfo.InvariantCulture), ""));
+                    _stack.Add(ComputeValue.Int(value));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Fail(ComputeStatus.PortFailure, ComputeCodes.PortFailure, $"random 端口异常：{ex.Message}");
+                    return false;
+                }
+            }
+            case "rand_dec":
+            {
+                if (args.Length != 3 || args[0].Kind != ComputeValueKind.String
+                    || args[1].Kind != ComputeValueKind.Decimal || args[2].Kind != ComputeValueKind.Decimal)
+                    return TypeError("rand_dec");
+                if (args[2].DecimalValue <= args[1].DecimalValue)
+                {
+                    Fail(ComputeStatus.ArithmeticError, ComputeCodes.ArithmeticError,
+                        "rand_dec 的 [lo,hi) 必须 hi>lo");
+                    return false;
+                }
+
+                if (!EnsureEffect(frame.Unit, ComputeEffect.Random, "rand_dec")) return false;
+                var port = _host.Stochastic;
+                if (port is null) return EffectDenied("random");
+                try
+                {
+                    var raw = port.NextDecimal(args[0].Text, args[1].DecimalValue, args[2].DecimalValue);
+                    var value = ComputeHostBoundary.Quantize(raw);
+                    _effects.Add(new ComputeEffectRecord("random", args[0].Text,
+                        ComputeValue.DecimalText(value), ""));
+                    _stack.Add(ComputeValue.Decimal(value));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Fail(ComputeStatus.PortFailure, ComputeCodes.PortFailure, $"random 端口异常：{ex.Message}");
+                    return false;
+                }
+            }
+            case "rand_bool":
+            {
+                if (args.Length != 2 || args[0].Kind != ComputeValueKind.String
+                    || args[1].Kind != ComputeValueKind.Decimal)
+                    return TypeError("rand_bool");
+                if (args[1].DecimalValue < 0m || args[1].DecimalValue > 1m)
+                {
+                    Fail(ComputeStatus.ArithmeticError, ComputeCodes.ArithmeticError,
+                        "rand_bool 的概率必须落在 [0,1]");
+                    return false;
+                }
+
+                if (!EnsureEffect(frame.Unit, ComputeEffect.Random, "rand_bool")) return false;
+                var port = _host.Stochastic;
+                if (port is null) return EffectDenied("random");
+                try
+                {
+                    var value = port.NextBool(args[0].Text, args[1].DecimalValue);
+                    _effects.Add(new ComputeEffectRecord("random", args[0].Text,
+                        value ? "true" : "false", ""));
+                    _stack.Add(ComputeValue.Bool(value));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Fail(ComputeStatus.PortFailure, ComputeCodes.PortFailure, $"random 端口异常：{ex.Message}");
+                    return false;
+                }
+            }
+            case "rand_pick":
+            {
+                if (args.Length != 2 || args[0].Kind != ComputeValueKind.String
+                    || args[1].Kind != ComputeValueKind.List)
+                    return TypeError("rand_pick");
+                if (args[1].Items.Count == 0)
+                {
+                    Fail(ComputeStatus.ArithmeticError, ComputeCodes.ArithmeticError,
+                        "rand_pick 的列表不能为空");
+                    return false;
+                }
+
+                if (!EnsureEffect(frame.Unit, ComputeEffect.Random, "rand_pick")) return false;
+                var port = _host.Stochastic;
+                if (port is null) return EffectDenied("random");
+                try
+                {
+                    var index = port.NextLong(args[0].Text, 0, args[1].Items.Count);
+                    var value = args[1].Items[(int)index];
+                    _effects.Add(new ComputeEffectRecord("random", args[0].Text,
+                        value.CanonicalText(), ""));
+                    _stack.Add(value);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Fail(ComputeStatus.PortFailure, ComputeCodes.PortFailure, $"random 端口异常：{ex.Message}");
+                    return false;
+                }
+            }
+            case "rand_normal":
+            {
+                if (args.Length != 3 || args[0].Kind != ComputeValueKind.String
+                    || args[1].Kind != ComputeValueKind.Decimal || args[2].Kind != ComputeValueKind.Decimal)
+                    return TypeError("rand_normal");
+                if (args[2].DecimalValue < 0m)
+                {
+                    Fail(ComputeStatus.ArithmeticError, ComputeCodes.ArithmeticError,
+                        "rand_normal 的标准差必须 >= 0");
+                    return false;
+                }
+
+                if (!EnsureEffect(frame.Unit, ComputeEffect.Random, "rand_normal")) return false;
+                var port = _host.Stochastic;
+                if (port is null) return EffectDenied("random");
+                try
+                {
+                    var raw = port.NextNormal(args[0].Text, args[1].DecimalValue, args[2].DecimalValue);
+                    var value = ComputeHostBoundary.Quantize(raw);
+                    _effects.Add(new ComputeEffectRecord("random", args[0].Text,
+                        ComputeValue.DecimalText(value), ""));
+                    _stack.Add(ComputeValue.Decimal(value));
                     return true;
                 }
                 catch (Exception ex)

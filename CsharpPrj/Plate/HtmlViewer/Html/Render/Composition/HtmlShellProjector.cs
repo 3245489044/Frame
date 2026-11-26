@@ -118,7 +118,6 @@ public static class HtmlShellProjector
         var present = new HashSet<string>(containers.Select(static c => c.Key), StringComparer.Ordinal);
 
         string Slot(string suffix) => UiViewContainerSlots.RegionKey(suffix);
-        UiMarkup Html(string key) => contents is not null && contents.TryGetValue(key, out var value) ? value : UiMarkup.Empty;
 
         string Block(string key, string fallbackClass, UiMarkup body, string surfaceSlot = "")
         {
@@ -160,16 +159,8 @@ public static class HtmlShellProjector
             var slot = UiViewContainerSlots.Classify(container);
             if (slot == UiViewContainerSlot.Main || UiViewContainerSlots.IsShellSlot(slot)) continue;
 
-            // 取值来源单源 = HasShellSource（位置与来源两 predicate 分离）：composer 在主区内但取壳槽值。
-            if (slot == UiViewContainerSlot.Stream && contents is not null && contents.ContainsKey(container.Key))
-                throw new InvalidOperationException(
-                    $"流容器 '{container.Key}' 的 contents 已含同名键（内容与气泡双拼；Stream 内容只允许经 bubbles 提供）");
-
-            var body = UiViewContainerSlots.HasShellSource(slot)
-                ? ShellSlotValue(slots, slot)
-                : slot == UiViewContainerSlot.Stream
-                    ? UiMarkup.Concat(Html(container.Key), bubbleFragment)
-                    : Html(container.Key);
+            // 取值来源单源 = ComposeBody（与 ComposeContentNodes 同一条决策）：流容器只取气泡段。
+            var body = ComposeBody(slot, container.Key, contents, slots, bubbleFragment);
             mainInner.Append(Block(
                 container.Key,
                 container.IsStream ? "region stream" : "region",
@@ -247,32 +238,13 @@ public static class HtmlShellProjector
         => MarkupPresets.StreamItem(key, html.Html);
 
     /// <summary>
-    /// 容器内容装配（框架件，单一映射实现）：<c>containers[] × 壳槽 × 按容器键内容 ⇒ 容器键 → 片段</c>。
-    /// <para>**仅测试对拍 oracle**：生产调用点 = 0（生产走 <see cref="ComposeContentNodes"/> 节点出口）；
-    /// 删除条件 = 对拍用例退役或改消费节点出口时。</para>
-    /// <para>结构槽知识只在本类 + <see cref="UiViewContainerSlots"/>（域侧不再写 suffix <c>switch</c>）：
-    /// 壳槽（seg/head/subhead/aside/composer/overlay）取 <paramref name="shellSlots"/>；
-    /// 内容容器取 <paramref name="containerContents"/>；<c>main</c> 为结构包裹（非容器，不产）；
-    /// 流容器由流原语承载（不产区域目标）。</para>
-    /// <para>缺内容 ⇒ 产空片段（与既有「空即空态/收起」口径一致，写目标仍由键控对齐消费）。</para>
-    /// </summary>
-    public static IReadOnlyDictionary<string, string> ComposeContents(
-        IReadOnlyList<UiViewContainer> containers,
-        UiShellSlots shellSlots,
-        IReadOnlyDictionary<string, UiMarkup> containerContents,
-        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
-        Func<string, string>? materialClassForSlot = null)
-        => ComposeContentNodes(containers, shellSlots, containerContents, markup, materialClassForSlot)
-            .ToDictionary(static pair => pair.Key, static pair => UiFragmentWriter.Serialize(pair.Value), StringComparer.Ordinal);
-
-    /// <summary>
-    /// 容器内容装配（**节点出口**，唯一实现）：<c>containers[] × 壳槽 × 按容器键内容 ⇒ 容器键 → 节点</c>。
+    /// 容器内容装配（节点出口，**唯一实现**）：<c>containers[] × 壳槽 × 按容器键内容 ⇒ 容器键 → 节点</c>。
     /// <para><b>唯一判定层</b>：受信片段在本边界一次 <see cref="HtmlNodeParser.Parse"/> 收敛为真元素 + 纯文本，
     /// 树中不再出现 <see cref="UiNode.Raw"/> 节点 ⇒ 下游任何通道都不可能把 HTML 串当文本物化。</para>
     /// <para>仅带 <see cref="SurfaceContainerMarkup"/> 的容器外套结构 <c>&lt;tag&gt;</c> 节点（属性序 = class → data-name → data-surface → data-*）。</para>
     /// <para>材质身份（F1 单源）：与 <see cref="RenderContainerShell"/> 同一套「语义槽 → 当前档材质类」解析，
     /// 元素上同时落 <c>class="material-*"</c> 与 <c>data-surface</c>；类不再由结构标记另算一遍。</para>
-    /// <para>槽位取值只经 <see cref="ShellSlotValue"/>（与 <see cref="RenderContainerShell"/> 同源）⇒ 两条路径不可能分叉。</para>
+    /// <para>槽位取值只经 <see cref="ComposeBody"/>（与 <see cref="RenderContainerShell"/> 同源）⇒ 两条路径不可能分叉。</para>
     /// </summary>
     public static IReadOnlyDictionary<string, UiNode> ComposeContentNodes(
         IReadOnlyList<UiViewContainer> containers,
@@ -291,15 +263,12 @@ public static class HtmlShellProjector
             var slot = UiViewContainerSlots.Classify(container);
             if (slot is UiViewContainerSlot.Main or UiViewContainerSlot.Stream)
             {
-                if (slot == UiViewContainerSlot.Stream && contents.ContainsKey(container.Key))
-                    throw new InvalidOperationException(
-                        $"流容器 '{container.Key}' 的 contents 已含同名键（内容与气泡双拼；Stream 内容只允许经 bubbles 提供）");
+                if (slot == UiViewContainerSlot.Stream)
+                    EnsureStreamHasNoContent(container.Key, contents);
                 continue;
             }
 
-            var value = UiViewContainerSlots.HasShellSource(slot)
-                ? ShellSlotValue(shellSlots, slot)
-                : contents.TryGetValue(container.Key, out var contentHtml) ? contentHtml : UiMarkup.Empty;
+            var value = ComposeBody(slot, container.Key, contents, shellSlots, UiMarkup.Empty);
             // 一次解析（B）：装配边界即唯一判定层；之后只搬运节点（RawText 不再跨进程）。
             var parsed = HtmlNodeParser.Parse(value.Html, preserveWhitespace: true);
             composed[container.Key] = markup is not null && markup.TryGetValue(container.Key, out var structure)
@@ -308,6 +277,35 @@ public static class HtmlShellProjector
         }
 
         return composed;
+    }
+
+    /// <summary>
+    /// 槽位 → 内容（**唯一决策**，两条出口共用）：壳槽取壳值；流槽取气泡段（同名内容 ⇒ 守卫 throw）；
+    /// 其余取容器内容（缺 ⇒ 空片段）。<paramref name="streamBubbles"/> 仅流槽读取。
+    /// </summary>
+    private static UiMarkup ComposeBody(
+        UiViewContainerSlot slot,
+        string key,
+        IReadOnlyDictionary<string, UiMarkup>? contents,
+        UiShellSlots slots,
+        UiMarkup streamBubbles)
+    {
+        if (UiViewContainerSlots.HasShellSource(slot)) return ShellSlotValue(slots, slot);
+        if (slot == UiViewContainerSlot.Stream)
+        {
+            EnsureStreamHasNoContent(key, contents);
+            return streamBubbles;
+        }
+
+        return contents is not null && contents.TryGetValue(key, out var value) ? value : UiMarkup.Empty;
+    }
+
+    /// <summary>流容器内容守卫（**唯一实现**）：流内容只允许经 bubbles 提供；同名键进 contents ⇒ 内容与气泡双拼。</summary>
+    private static void EnsureStreamHasNoContent(string containerKey, IReadOnlyDictionary<string, UiMarkup>? contents)
+    {
+        if (contents is null || !contents.ContainsKey(containerKey)) return;
+        throw new InvalidOperationException(
+            $"流容器 '{containerKey}' 的 contents 已含同名键（内容与气泡双拼；Stream 内容只允许经 bubbles 提供）");
     }
 
     /// <summary>壳槽 → 类型化值（**唯一映射**；纯文本位在这里编码一次）。</summary>

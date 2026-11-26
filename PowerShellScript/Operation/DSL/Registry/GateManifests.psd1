@@ -9,7 +9,25 @@
     #   目录重扫：Gate\Spec\*.gate.psd1（Schema='gate-spec-v1'）自描述登记；清单无同 Id 行时自动入册，
     #     故「门 → spec」迁移批次无须再回本文件逐条加行；两者并存则以清单行（Note/Args/Tier）为准。
     # ═══════════════════════════════════════════════════════════════════════════════════════
-    RenderLiteralLabel = @{
+    RegionSingleLayer = @{
+      Domain = 'Agent'
+      Family = 'Presentation'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '区域单层化（S1/S2）：五件套=0 ∧ Evaluate 定义=1 · RegionLayoutStyleModule=0 · 尺寸三值 · 绑定闭合 · 无字符串拼 HTML · 面词表单源 · 正对照 · 负对照必红'
+  }
+
+  RegionEmptyOutlet = @{
+      Domain = 'Agent'
+      Family = 'Presentation'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '区域空态出口（S3/TH-23）：每条 region reasonLoc 可达 · data-empty 产出点=1 · 空因透传不压平 · 正对照用例存在 · 负对照必红'
+  }
+
+  RenderLiteralLabel = @{
       Domain = 'Agent'
       Args   = @{ Check = $true }
       Tier   = 'fast'

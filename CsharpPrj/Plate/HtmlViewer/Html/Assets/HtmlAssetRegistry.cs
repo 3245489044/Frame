@@ -158,7 +158,6 @@ public sealed partial class HtmlAssetRegistry : IHtmlAssetProvider
     internal static string FrameworkComponentCss =>
         string.Join("\n", ComponentStyles.Value.Order.Select(GetStyleModule))
         + "\n" + GetStyleModule(DeclarationStyleModule)
-        + "\n" + GetStyleModule(RegionLayoutStyleModule)
         + SurfaceRuntimeCss();
 
     /// <summary>表面运行期模块前缀：<c>surface-materials-&lt;hash&gt;</c>（材质类）与 <c>surface-runtime-*</c>（玻璃模式等）。</summary>
@@ -188,12 +187,6 @@ public sealed partial class HtmlAssetRegistry : IHtmlAssetProvider
 
     /// <summary>声明投影样式模块名（由 <c>SurfaceCssProjector</c> 注册；未注册 ⇒ 空串，零回归）。</summary>
     internal const string DeclarationStyleModule = "ui-declaration";
-
-    /// <summary>
-    /// 区域落位样式模块名（由域侧从区域声明投影注册；未注册 ⇒ 空串，零回归）。
-    /// <para>落位列/跨列/高度/溢出只允许来自声明（生成物），禁手写在 components.json。</para>
-    /// </summary>
-    public const string RegionLayoutStyleModule = "ui-region-layout";
 
     /// <summary>内置通用模块（资产加载结果；供诊断/覆盖前对照）。</summary>
     internal static IReadOnlyDictionary<string, string> CssModules => ComponentStyles.Value.Modules;

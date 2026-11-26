@@ -80,12 +80,6 @@ public sealed class UiViewHost
         }
 
         if (string.IsNullOrWhiteSpace(rootHtml)) rootHtml = UiViewSkeleton.Build(blueprint);
-        else if (!UiViewSkeleton.ContainsAllContainers(rootHtml, blueprint))
-        {
-            // 渲染产物缺声明容器 ⇒ 判据不合格：不切换（否则写目标会落空/写孤儿）。
-            Reject(key, "view_root_incomplete:" + key);
-            return UiViewTransition.Keep(CurrentView);
-        }
 
         var from = CurrentView;
         if (!_lease.Mount(new MountedView(key, rootHtml))) return UiViewTransition.Keep(CurrentView);

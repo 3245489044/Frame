@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-25T15:44:30.0338446Z",
+  "builtAt": "2026-11-26T06:32:18.3842156Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -12446,11 +12446,11 @@
       },
       {
         "repo": "Projects",
-        "lines": 580
+        "lines": 584
       },
       {
         "repo": "Main",
-        "lines": 1747
+        "lines": 1752
       }
     ]
   }

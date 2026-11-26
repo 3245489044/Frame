@@ -24,7 +24,6 @@ public sealed class SurfaceProgramDeclaration
     public static readonly SurfaceProgramDeclaration Empty = new(
         string.Empty,
         string.Empty,
-        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal),
         new Dictionary<string, SurfaceContainerSpec>(StringComparer.Ordinal),
         new Dictionary<string, SurfaceMappingSpec>(StringComparer.Ordinal),
         Array.Empty<string>(),
@@ -43,7 +42,6 @@ public sealed class SurfaceProgramDeclaration
     private SurfaceProgramDeclaration(
         string schema,
         string fingerprint,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> views,
         IReadOnlyDictionary<string, SurfaceContainerSpec> containers,
         IReadOnlyDictionary<string, SurfaceMappingSpec> mappings,
         IReadOnlyList<string> primitives,
@@ -61,8 +59,8 @@ public sealed class SurfaceProgramDeclaration
     {
         Schema = schema;
         Fingerprint = fingerprint;
-        Views = views;
         Containers = containers;
+        Views = GroupViews(containers);
         Mappings = mappings;
         Primitives = primitives;
         States = states;
@@ -87,7 +85,11 @@ public sealed class SurfaceProgramDeclaration
     /// <summary>是否来自可用声明。</summary>
     public bool IsDeclared { get; }
 
-    /// <summary>视图 → 容器键列表（顺序即结构序）。</summary>
+    /// <summary>
+    /// 视图 → 容器键列表（顺序即结构序）。
+    /// <para>派生自 <see cref="Containers"/>（容器自带 <c>view</c>，是唯一结构寻址单位）：按容器声明序首次出现归组，
+    /// 组内保持声明序。声明面不再有 <c>views</c> 段，故不存在第二份视图表。</para>
+    /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Views { get; }
 
     /// <summary>容器（view:key → 规格）。</summary>
@@ -142,6 +144,29 @@ public sealed class SurfaceProgramDeclaration
     public SurfaceContainerSpec? Container(string view, string key)
         => view is not null && key is not null && Containers.TryGetValue(view + ":" + key, out var spec) ? spec : null;
 
+    /// <summary>视图索引派生（**唯一实现**）：遍历容器声明序，按 <c>view</c> 归组，组内保持声明序。</summary>
+    /// <param name="containers">容器表（<c>view:key</c> → 规格，保序）。</param>
+    private static IReadOnlyDictionary<string, IReadOnlyList<string>> GroupViews(
+        IReadOnlyDictionary<string, SurfaceContainerSpec> containers)
+    {
+        var groups = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var container in containers.Values)
+        {
+            if (container.View.Length == 0) continue;
+            if (!groups.TryGetValue(container.View, out var keys))
+            {
+                keys = new List<string>();
+                groups[container.View] = keys;
+            }
+
+            keys.Add(container.Key);
+        }
+
+        var views = new Dictionary<string, IReadOnlyList<string>>(groups.Count, StringComparer.Ordinal);
+        foreach (var pair in groups) views[pair.Key] = pair.Value;
+        return views;
+    }
+
     /// <summary>
     /// 展开外观档（extends 链合并：子覆盖父）。未声明 ⇒ null；环 ⇒ 截断并保留已合并部分。
     /// </summary>
@@ -193,16 +218,6 @@ public sealed class SurfaceProgramDeclaration
         var candidate = JsonTolerantReader.TryRootOrNull(json);
         if (candidate is not { ValueKind: JsonValueKind.Object } root) return Empty;
         if (!string.Equals(Str(root, "schema"), SchemaName, StringComparison.Ordinal)) return Empty;
-
-        var views = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        if (root.TryGetProperty("views", out var viewsElement) && viewsElement.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var view in viewsElement.EnumerateObject())
-            {
-                if (view.Value.ValueKind != JsonValueKind.Object) continue;
-                views[view.Name] = StrList(view.Value, "containers");
-            }
-        }
 
         var containers = new Dictionary<string, SurfaceContainerSpec>(StringComparer.Ordinal);
         if (root.TryGetProperty("containers", out var containersElement) && containersElement.ValueKind == JsonValueKind.Object)
@@ -355,7 +370,7 @@ public sealed class SurfaceProgramDeclaration
         }
 
         return new SurfaceProgramDeclaration(
-            SchemaName, Str(root, "fingerprint"), views, containers, mappings,
+            SchemaName, Str(root, "fingerprint"), containers, mappings,
             primitives, states, layers, materials, profiles, carriers, assets, settings, tokens,
             tierCaps, tokenTiers,
             declared: containers.Count > 0);

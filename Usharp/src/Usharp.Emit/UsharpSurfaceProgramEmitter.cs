@@ -18,10 +18,10 @@ public sealed record UsharpSurfaceProgramResult(
     string? Json, string? Fingerprint, IReadOnlyList<UsharpDiagnostic> Diagnostics) : UsharpEmitResultBase(Diagnostics);
 
 /// <summary>
-/// 表面程序发射器：容器 / 映射 / 视图 → 一个产物（<c>surface-v1</c>）。
+/// 表面程序发射器：容器 / 映射 → 一个产物（<c>surface-v1</c>）。
 /// <para>
-/// 记录前缀：<c>surface_container_*</c>（容器：结构寻址单位）／<c>surface_mapping_*</c>（容器→载体结构映射）／
-/// <c>surface_view_*</c>（视图 → 容器键列表）。
+/// 记录前缀：<c>surface_container_*</c>（容器：结构寻址单位）／<c>surface_mapping_*</c>（容器→载体结构映射）。
+/// 视图不再单独声明：视图索引 = 容器 <c>view</c> 列派生（容器是唯一结构寻址来源）。
 /// </para>
 /// <para>
 /// 容器标识 = <c>view:key</c>：DOM 名 <c>key</c> 只在所属视图内唯一（现状 <c>region-seg</c> 同属 history/task/node），
@@ -34,7 +34,6 @@ public static class UsharpSurfaceProgramEmitter
     public const string Schema = "surface-v1";
     public const string ContainerPrefix = "surface_container_";
     public const string MappingPrefix = "surface_mapping_";
-    public const string ViewPrefix = "surface_view_";
     public const string PrimitivePrefix = "surface_primitive_";
     public const string LayerPrefix = "surface_layer_";
     public const string MaterialPrefix = "surface_material_";
@@ -78,7 +77,6 @@ public static class UsharpSurfaceProgramEmitter
         var diagnostics = new List<UsharpDiagnostic>();
         var mappings = new JsonObject();
         var containers = new JsonObject();
-        var views = new JsonObject();
         var primitives = new JsonArray();
         var states = new JsonArray();
         var layers = new JsonObject();
@@ -193,14 +191,6 @@ public static class UsharpSurfaceProgramEmitter
                 }
 
                 containers[id] = node;
-            }
-            else if (record.RecordId.StartsWith(ViewPrefix, StringComparison.Ordinal))
-            {
-                var view = UsharpRecordJson.Str(record.Body, "view", record.RecordId[ViewPrefix.Length..]);
-                views[view] = new JsonObject
-                {
-                    ["containers"] = UsharpRecordJson.Array(UsharpRecordJson.StrList(record.Body, "containers")),
-                };
             }
             else if (record.RecordId.StartsWith(PrimitivePrefix, StringComparison.Ordinal))
             {
@@ -361,7 +351,7 @@ public static class UsharpSurfaceProgramEmitter
             return new UsharpSurfaceProgramResult(null, null, diagnostics);
         }
 
-        // 容器 → 映射闭合；视图 → 容器闭合（结构事实，可外部复算）。
+        // 容器 → 映射闭合（结构事实，可外部复算）。
         foreach (var pair in containers)
         {
             var node = (JsonObject)pair.Value!;
@@ -372,25 +362,49 @@ public static class UsharpSurfaceProgramEmitter
             }
         }
 
-        foreach (var pair in views)
+        // 视图 → 容器闭合改为「容器 view 自洽」：视图索引由容器派生，故视图不再单独声明。
+        // 判据：每个视图组必须恰有一个 seg 槽根容器（否则该视图只有孤立容器 = 结构不闭合）。
+        var viewContainers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var viewRoots = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var pair in containers)
         {
-            var view = pair.Key;
-            var declared = ((JsonObject)pair.Value!)["containers"]!.AsArray()
-                .Select(n => n?.GetValue<string>() ?? string.Empty)
-                .Where(k => k.Length > 0)
-                .ToArray();
-            if (declared.Length == 0)
+            var node = (JsonObject)pair.Value!;
+            var view = node["view"]?.GetValue<string>() ?? string.Empty;
+            var owner = node["owner"]?.GetValue<string>() ?? string.Empty;
+            var slot = node["slot"]?.GetValue<string>() ?? string.Empty;
+            if (view.Length == 0)
             {
-                diagnostics.Add(Error(file, $"视图 '{view}' 未声明任何容器"));
+                diagnostics.Add(Error(file, $"容器 '{pair.Key}' 缺 view（视图索引无法派生）"));
                 continue;
             }
 
-            foreach (var key in declared)
+            if (!string.Equals(view, owner, StringComparison.Ordinal))
             {
-                if (!containers.ContainsKey(view + ":" + key))
-                {
-                    diagnostics.Add(Error(file, $"视图 '{view}' 引用了不存在的容器 '{key}'"));
-                }
+                diagnostics.Add(Error(file, $"容器 '{pair.Key}' 的 view='{view}' ≠ owner='{owner}'（所有者唯一）"));
+                continue;
+            }
+
+            if (!viewContainers.TryGetValue(view, out var members))
+            {
+                members = new List<string>();
+                viewContainers[view] = members;
+            }
+
+            members.Add(node["key"]?.GetValue<string>() ?? string.Empty);
+            if (string.Equals(slot, "seg", StringComparison.Ordinal))
+            {
+                viewRoots.TryGetValue(view, out var count);
+                viewRoots[view] = count + 1;
+            }
+        }
+
+        foreach (var pair in viewContainers)
+        {
+            viewRoots.TryGetValue(pair.Key, out var roots);
+            if (roots != 1)
+            {
+                diagnostics.Add(Error(file,
+                    $"视图 '{pair.Key}' 的 seg 槽根容器 = {roots}（期望 1；容器集：{string.Join(",", pair.Value)}）"));
             }
         }
 
@@ -478,7 +492,6 @@ public static class UsharpSurfaceProgramEmitter
         var body = new JsonObject
         {
             ["schema"] = Schema,
-            ["views"] = views,
             ["containers"] = containers,
             ["mappings"] = mappings,
             ["appearance"] = new JsonObject

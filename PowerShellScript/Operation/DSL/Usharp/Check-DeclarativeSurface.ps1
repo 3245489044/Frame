@@ -41,19 +41,32 @@ $violations = [System.Collections.Generic.List[string]]::new()
 $regionsPath = Join-Path $Root 'Projects\Plug\Agent\Config\ui\presentation.regions.json'
 $foldPath = Join-Path $Root 'Projects\Plug\Agent\Config\ui\fold.json'
 $diagnosticsPath = Join-Path $Root 'Projects\Plug\Agent\Config\ui\diagnostics.json'
-$labelsPath = Join-Path $Root 'Projects\Plug\Agent\Config\ui\labels.json'
+$uiLocPath = Join-Path $Root 'Projects\Plug\Agent\Config\ui\ui-loc.ushar'
 $readPathsPath = Join-Path $Root 'Projects\Plug\Agent\Config\nodes\read-paths.json'
 
 # ---- D1 声明在册 ----
 foreach ($decl in @(
     @{ Path = $regionsPath; Name = 'presentation.regions.json' },
     @{ Path = $foldPath; Name = 'fold.json' },
-    @{ Path = $diagnosticsPath; Name = 'diagnostics.json' },
-    @{ Path = $labelsPath; Name = 'labels.json' }))
+    @{ Path = $diagnosticsPath; Name = 'diagnostics.json' }))
 {
     if (-not (Test-Path -LiteralPath $decl.Path))
     {
         $violations.Add("[D1] 声明缺件：$($decl.Name)")
+    }
+}
+
+# 标签声明已并入 ui-loc.ushar（kind=label|label-text，key=标签键）；缺件或记录集坍缩 ⇒ D1 红。
+if (-not (Test-Path -LiteralPath $uiLocPath))
+{
+    $violations.Add('[D1] 声明缺件：ui-loc.ushar（标签/原因码声明面）')
+}
+else
+{
+    $labelRecords = @((Get-Content -LiteralPath $uiLocPath) | Where-Object { $_ -match '^\s*kind\s*=\s*"label(-text)?"' }).Count
+    if ($labelRecords -lt 39)
+    {
+        $violations.Add("[D1] 标签记录过少：$labelRecords < 39（声明面坍缩）")
     }
 }
 

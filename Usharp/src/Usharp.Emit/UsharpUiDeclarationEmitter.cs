@@ -67,8 +67,69 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>loc 坐标键空间 id（<c>[Space]</c>；与 <c>loc_*</c> 记录集必须键集相等）。</summary>
     public const string LocSpace = "UiLoc";
 
+    /// <summary>区域表 id（<c>[Record] region_*</c> 的唯一合法目标；成员关系唯一 owner = <c>view</c> 列）。</summary>
+    public const string RegionTable = "UiRegion";
+
     /// <summary>壳槽（每视图恒有；顺序即产物顺序）。</summary>
     private static readonly string[] ShellSlots = { "region-seg", "region-head", "region-subhead" };
+
+    /// <summary>区域空态/标题 loc 的 kind 闭集（交叉校验用；区域只允许引用文案与原因码）。</summary>
+    private static readonly HashSet<string> RegionTextKinds = new(StringComparer.Ordinal) { "text", "reason" };
+
+    /// <summary>
+    /// 视图记录字段白名单（未登记的键 ⇒ 诊断 + 不产出）。
+    /// <para>负对照（U-B）：写 <c>gridColumn=</c> 必须 exit 1；白名单是唯一登记面。</para>
+    /// </summary>
+    private static readonly HashSet<string> ViewFields = new(StringComparer.Ordinal)
+    {
+        "view", "viewType", "typeKey", "scopeKey", "snapshot", "lifecycle", "stateMigration",
+        "content", "anchor", "panel", "regionRules", "fields", "factPriority", "sidebar", "composer",
+        "actorLevel", "titleLoc", "subtitleLoc", "gatherView", "board", "emptyShortCircuit",
+        "sectionFilter", "renderMode", "face", "faces", "codeSource", "faceAction", "selectorOrder", "labelLoc",
+    };
+
+    /// <summary>区域记录字段白名单（未登记的键 ⇒ 诊断 + 不产出）。</summary>
+    private static readonly HashSet<string> RegionFields = new(StringComparer.Ordinal)
+    {
+        "view", "key", "kind", "role", "requiresSurface", "suppressedBy", "producer", "column", "span",
+        "maxHeight", "overflow", "titleLoc", "emptyLoc", "reasonLoc", "actions", "loc", "order",
+    };
+
+    /// <summary>loc 记录字段白名单。</summary>
+    private static readonly HashSet<string> LocFields = new(StringComparer.Ordinal)
+    {
+        "kind", "value", "onMiss", "matrix", "key",
+    };
+
+    /// <summary>loc 文案种类闭集（<c>kind=</c> 取值域）。</summary>
+    private static readonly HashSet<string> LocKinds = new(StringComparer.Ordinal)
+    {
+        "text", "template", "class", "const", "leaf", "label", "label-text", "reason", "reason-alias",
+    };
+
+    /// <summary>承载受控键的 loc 种类（<c>key=</c> 必填：原因码 / 标签键 / 别名源码）。</summary>
+    private static readonly HashSet<string> KeyedLocKinds = new(StringComparer.Ordinal)
+    {
+        "label", "label-text", "reason", "reason-alias",
+    };
+
+    /// <summary>区域受控形态（<c>role</c> 词表；与 Agent.Ui 的 WorkspaceRegionRoles 同词表）。</summary>
+    private static readonly HashSet<string> RegionRoles = new(StringComparer.Ordinal)
+    {
+        "region", "panel", "stream",
+    };
+
+    /// <summary>动作作用域受控词（<c>actions</c> 列；空串 = 无动作条）。</summary>
+    private static readonly HashSet<string> ActionScopes = new(StringComparer.Ordinal)
+    {
+        "", "Control", "Preview", "Explorer",
+    };
+
+    /// <summary>溢出受控词（<c>overflow</c> 列；空串 = 不设置）。</summary>
+    private static readonly HashSet<string> OverflowModes = new(StringComparer.Ordinal)
+    {
+        "", "auto", "hidden",
+    };
 
     /// <summary>生效默认值表（单源可见化；运行期不再 ?? 兜底）。</summary>
     private static readonly (string Path, string Value)[] Defaults =
@@ -96,9 +157,14 @@ public static class UsharpUiDeclarationEmitter
         ("views[].codeSource", "none"),
         ("views[].faceAction", "none"),
         ("views[].selectorOrder", "100"),
+        ("regions[].span", "1"),
+        ("regions[].order", "<declaration>"),
+        ("regions[].maxHeight", ""),
+        ("regions[].overflow", ""),
+        ("regions[].actions", ""),
         ("regions[].titleLoc", ""),
         ("regions[].emptyLoc", ""),
-        ("regions[].groupLoc", ""),
+        ("regions[].reasonLoc", ""),
         ("views[].fields.*.visible", "true"),
         ("views[].regionRules.*.grouping", "none"),
         ("views[].regionRules.*.suppressHeader", "<roundVisible>"),
@@ -125,20 +191,37 @@ public static class UsharpUiDeclarationEmitter
 
         RequireTable(compilation, ViewTable, diagnostics, file);
         RequireTable(compilation, LocTable, diagnostics, file);
+        RequireTable(compilation, RegionTable, diagnostics, file);
 
         var regions = ReadRegions(compilation, diagnostics);
+        var locsArray = BuildLocs(compilation, diagnostics, out var locKinds);
+
+        var viewRecords = compilation.Records
+            .Where(r => r.RecordId.StartsWith(ViewRecordPrefix, StringComparison.Ordinal))
+            .ToList();
+        var viewNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in viewRecords)
+            viewNames.Add(Str(record.Body, "view", record.RecordId[ViewRecordPrefix.Length..]));
+
+        // 成员关系唯一 owner = 区域记录自身 view 列；指向未声明视图 ⇒ 结构性悬空（不产出）。
+        foreach (var region in regions)
+        {
+            if (viewNames.Contains(region.View)) continue;
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] region_{region.Kind}: view='{region.View}' 未在任何 [Record] view_* 声明（成员关系悬空）",
+                file, 1));
+        }
 
         var views = new List<(JsonObject Doc, int Order, string View, List<(string Key, string Role)> Containers)>();
-        foreach (var record in compilation.Records)
+        foreach (var record in viewRecords)
         {
-            if (!record.RecordId.StartsWith(ViewRecordPrefix, StringComparison.Ordinal)) continue;
             foreach (var line in record.UnparsedLines)
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
             }
 
-            var built = BuildView(record, regions, diagnostics);
+            var built = BuildView(record, regions, locKinds, diagnostics);
             if (built is { } view) views.Add(view);
         }
 
@@ -171,8 +254,6 @@ public static class UsharpUiDeclarationEmitter
                 });
             }
         }
-
-        var locsArray = BuildLocs(compilation, diagnostics);
 
         if (diagnostics.Any(d => d.Severity == UsharpSeverity.Error))
         {
@@ -221,22 +302,40 @@ public static class UsharpUiDeclarationEmitter
         var emitted = Emit(compilation);
         if (emitted.Json is null) return new UsharpUiRegionsResult(null, emitted.Diagnostics);
 
-        var regions = new JsonArray();
+        // 区域段（兼容视图）：字段与主产物同源同形；成员关系唯一 owner = 区域记录 view 列。
+        var regionFacts = new List<(string View, string Kind, JsonObject Doc, int Order, int Index)>();
+        var index = 0;
         foreach (var record in compilation.Records)
         {
             if (!record.RecordId.StartsWith(RegionRecordPrefix, StringComparison.Ordinal)) continue;
-            var loc = StrOrNull(record.Body, "loc");
-            regions.Add(new JsonObject
+            index++;
+            var view = Str(record.Body, "view", string.Empty);
+            var kind = Str(record.Body, "kind", record.RecordId[RegionRecordPrefix.Length..]);
+            var doc = new JsonObject
             {
-                ["kind"] = Str(record.Body, "kind", record.RecordId[RegionRecordPrefix.Length..]),
+                ["kind"] = kind,
                 ["key"] = Str(record.Body, "key", string.Empty),
                 ["role"] = Str(record.Body, "role", "region"),
-                ["loc"] = loc is null ? null : JsonValue.Create(loc),
+                ["view"] = view,
+                ["producer"] = Str(record.Body, "producer", string.Empty),
+                ["requires"] = ToArray(SplitList(Str(record.Body, "requiresSurface", string.Empty))),
+                ["suppressed"] = ToArray(SplitList(Str(record.Body, "suppressedBy", string.Empty))),
+                ["column"] = Int(record.Body, "column", 0),
+                ["span"] = Int(record.Body, "span", 1),
+                ["maxHeight"] = Str(record.Body, "maxHeight", string.Empty),
+                ["overflow"] = Str(record.Body, "overflow", string.Empty),
+                ["actions"] = Str(record.Body, "actions", string.Empty),
+                ["loc"] = StrOrNull(record.Body, "loc") is { } loc ? JsonValue.Create(loc) : null,
                 ["titleLoc"] = StrOrNull(record.Body, "titleLoc") is { } titleLoc ? JsonValue.Create(titleLoc) : null,
                 ["emptyLoc"] = StrOrNull(record.Body, "emptyLoc") is { } emptyLoc ? JsonValue.Create(emptyLoc) : null,
-                ["groupLoc"] = StrOrNull(record.Body, "groupLoc") is { } groupLoc ? JsonValue.Create(groupLoc) : null,
-            });
+                ["reasonLoc"] = StrOrNull(record.Body, "reasonLoc") is { } reasonLoc ? JsonValue.Create(reasonLoc) : null,
+            };
+            var order = Int(record.Body, "order", 0);
+            regionFacts.Add((view, kind, doc, order <= 0 ? index : order, index));
         }
+
+        var regions = new JsonArray();
+        foreach (var fact in regionFacts) regions.Add(fact.Doc);
 
         // 视图按**声明序**（= 兼容视图既有顺序）；regionRules/fields/factPriority 保留声明原值。
         var views = new JsonArray();
@@ -246,8 +345,15 @@ public static class UsharpUiDeclarationEmitter
             var body = record.Body;
             var view = Str(body, "view", record.RecordId[ViewRecordPrefix.Length..]);
 
+            // 视图区域集 = 区域记录按 view 分组（owner = 区域表 view 列），序 = order/记录序。
             var kinds = new JsonArray();
-            foreach (var kind in StrList(body, "regions")) kinds.Add(kind);
+            foreach (var fact in regionFacts
+                         .Where(f => string.Equals(f.View, view, StringComparison.Ordinal))
+                         .OrderBy(f => f.Order)
+                         .ThenBy(f => f.Index))
+            {
+                kinds.Add(fact.Kind);
+            }
 
             var migrations = new JsonArray();
             if (Value(body, "stateMigration") is UsharpList migrationList)
@@ -371,50 +477,160 @@ public static class UsharpUiDeclarationEmitter
             $"UI 声明不可产出：未找到 [Table] {tableId}（[Record] table= 的唯一合法目标）", file, 1));
     }
 
-    /// <summary>区域定义（kind → key/role/loc/titleLoc/emptyLoc/groupLoc）；<c>[Record] region_*</c> 单源。</summary>
-    private sealed record RegionDecl(
-        string Kind, string Key, string Role, string? Loc,
-        string? TitleLoc, string? EmptyLoc, string? GroupLoc);
+    /// <summary>记录字段白名单校验（未登记的键 ⇒ 诊断；禁静默接收 ⇒ 假声明）。</summary>
+    private static void ValidateFields(
+        UsharpRecordDecl record, IReadOnlySet<string> allowed, List<UsharpDiagnostic> diagnostics)
+    {
+        foreach (var field in record.Body.Fields)
+        {
+            if (allowed.Contains(field.Key)) continue;
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: 未知字段 '{field.Key}'（[Table] 白名单未登记；禁静默接收）",
+                record.SourceFile, record.LineNumber));
+        }
+    }
 
-    private static Dictionary<string, RegionDecl> ReadRegions(
+    /// <summary>逗号/分号/竖线分隔的受控词串 → 词表（空串 ⇒ 空表）。</summary>
+    private static IReadOnlyList<string> SplitList(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return Array.Empty<string>();
+        return text.Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>
+    /// 区域定义（<c>[Record] region_*</c> 单源）：成员关系唯一 owner = <c>view</c> 列。
+    /// <para>出现条件 = <c>requiresSurface</c> 非空则需与承载面相交 ∧ <c>suppressedBy</c> 不相交；空 = 恒出现/不被压制。</para>
+    /// </summary>
+    private sealed record RegionDecl(
+        string View, string Kind, string Key, string Role, string? Loc,
+        string? TitleLoc, string? EmptyLoc, string? ReasonLoc,
+        IReadOnlyList<string> RequiresSurface, IReadOnlyList<string> SuppressedBy,
+        string Producer, int Column, int Span, string MaxHeight, string Overflow,
+        string Actions, int Order, int DeclIndex);
+
+    private static List<RegionDecl> ReadRegions(
         UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
     {
-        var map = new Dictionary<string, RegionDecl>(StringComparer.Ordinal);
+        var list = new List<RegionDecl>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var index = 0;
         foreach (var record in compilation.Records)
         {
             if (!record.RecordId.StartsWith(RegionRecordPrefix, StringComparison.Ordinal)) continue;
-            var kind = Str(record.Body, "kind", record.RecordId[RegionRecordPrefix.Length..]);
-            var key = Str(record.Body, "key", string.Empty);
-            if (kind.Length == 0 || key.Length == 0)
+            index++;
+            ValidateFields(record, RegionFields, diagnostics);
+
+            foreach (var line in record.UnparsedLines)
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: 区域声明缺 kind/key", record.SourceFile, record.LineNumber));
+                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
+            }
+
+            var kind = Str(record.Body, "kind", record.RecordId[RegionRecordPrefix.Length..]);
+            var key = Str(record.Body, "key", string.Empty);
+            var view = Str(record.Body, "view", string.Empty);
+            var producer = Str(record.Body, "producer", string.Empty);
+            var role = Str(record.Body, "role", "region");
+            var actions = Str(record.Body, "actions", string.Empty);
+            var overflow = Str(record.Body, "overflow", string.Empty);
+
+            if (kind.Length == 0 || key.Length == 0 || view.Length == 0 || producer.Length == 0)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 区域声明缺 kind/key/view/producer（四列必填）",
+                    record.SourceFile, record.LineNumber));
                 continue;
             }
 
-            map[kind] = new RegionDecl(
+            if (!seen.Add(view + "|" + key))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 容器键重复 '{view}:{key}'（同一视图内唯一）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!RegionRoles.Contains(role))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: role='{role}' 非法（须 ∈ {string.Join("/", RegionRoles)}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!ActionScopes.Contains(actions))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: actions='{actions}' 非法（须 ∈ {{Control,Preview,Explorer,\"\"}}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!OverflowModes.Contains(overflow))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: overflow='{overflow}' 非法（须 ∈ {{auto,hidden,\"\"}}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            // 落位列必填（U-C 产物闭合判据载体：空值会让装配层回落到手写 CSS）。
+            if (!record.Body.TryGet("column", out var columnValue)
+                || columnValue is not UsharpScalar { Kind: UsharpScalarKind.Int } columnScalar
+                || !int.TryParse(columnScalar.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var column)
+                || column < 1)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: column 缺失或非正整数（落位必须显式声明）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var span = Int(record.Body, "span", 1);
+            if (span < 1)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: span 必须 ≥ 1（实测 {span}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var order = Int(record.Body, "order", 0);
+            list.Add(new RegionDecl(
+                view,
                 kind,
                 key,
-                Str(record.Body, "role", "region"),
+                role,
                 StrOrNull(record.Body, "loc"),
                 StrOrNull(record.Body, "titleLoc"),
                 StrOrNull(record.Body, "emptyLoc"),
-                StrOrNull(record.Body, "groupLoc"));
+                StrOrNull(record.Body, "reasonLoc"),
+                SplitList(Str(record.Body, "requiresSurface", string.Empty)),
+                SplitList(Str(record.Body, "suppressedBy", string.Empty)),
+                producer,
+                column,
+                span,
+                Str(record.Body, "maxHeight", string.Empty),
+                overflow,
+                actions,
+                order <= 0 ? index : order,
+                index));
         }
 
-        if (map.Count == 0)
+        if (list.Count == 0)
         {
             diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationNotProducible,
                 $"UI 声明不可产出：未找到任何 [Record] {RegionRecordPrefix}*（区域声明单源不可为空）",
                 compilation.Documents.FirstOrDefault()?.FilePath ?? "(memory)", 1));
         }
 
-        return map;
+        return list;
     }
-    /// <summary>单视图装配（字段序 = 产物契约序；未知区域 / 缺 content.domain ⇒ 不产出）。</summary>
+    /// <summary>单视图装配（字段序 = 产物契约序；区域集 = 本视图 region 记录；缺 content.domain ⇒ 不产出）。</summary>
     private static (JsonObject Doc, int Order, string View, List<(string Key, string Role)> Containers)? BuildView(
         UsharpRecordDecl record,
-        IReadOnlyDictionary<string, RegionDecl> regions,
+        IReadOnlyList<RegionDecl> regions,
+        IReadOnlyDictionary<string, string> locKinds,
         List<UsharpDiagnostic> diagnostics)
     {
         var body = record.Body;
@@ -427,6 +643,8 @@ public static class UsharpUiDeclarationEmitter
             return null;
         }
 
+        ValidateFields(record, ViewFields, diagnostics);
+
         // E3：唯一键名 = stateMigration；复数键一律拒绝（禁双写迁移表）。
         if (body.TryGet("stateMigrations", out _))
         {
@@ -436,11 +654,17 @@ public static class UsharpUiDeclarationEmitter
             return null;
         }
 
-        var kinds = StrList(body, "regions");
-        if (kinds.Count == 0)
+        // 成员关系唯一 owner = 区域记录 view 列 ⇒ 本视图区域集 = 过滤 + 声明序（order，缺省 = 记录序）。
+        var viewRegions = regions
+            .Where(r => string.Equals(r.View, view, StringComparison.Ordinal))
+            .OrderBy(r => r.Order)
+            .ThenBy(r => r.DeclIndex)
+            .ToList();
+        if (viewRegions.Count == 0)
         {
             diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                $"视图 '{view}' 区域集为空", record.SourceFile, record.LineNumber));
+                $"视图 '{view}' 区域集为空（无任何 [Record] region_* 的 view='{view}'）",
+                record.SourceFile, record.LineNumber));
             return null;
         }
 
@@ -452,24 +676,30 @@ public static class UsharpUiDeclarationEmitter
             if (seen.Add(slot)) containers.Add((slot, "region"));
         }
 
-        foreach (var kind in kinds)
+        foreach (var definition in viewRegions)
         {
-            if (!regions.TryGetValue(kind, out var definition))
-            {
-                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"视图 '{view}' 引用未声明区域：{kind}", record.SourceFile, record.LineNumber));
-                return null;
-            }
+            RequireRegionLoc("titleLoc", definition.TitleLoc, locKinds, record, diagnostics);
+            RequireRegionLoc("emptyLoc", definition.EmptyLoc, locKinds, record, diagnostics);
+            RequireRegionLoc("reasonLoc", definition.ReasonLoc, locKinds, record, diagnostics);
 
             regionDocs.Add(new JsonObject
             {
                 ["kind"] = definition.Kind,
                 ["key"] = definition.Key,
                 ["role"] = definition.Role,
+                ["view"] = definition.View,
+                ["producer"] = definition.Producer,
+                ["requires"] = ToArray(definition.RequiresSurface),
+                ["suppressed"] = ToArray(definition.SuppressedBy),
+                ["column"] = definition.Column,
+                ["span"] = definition.Span,
+                ["maxHeight"] = definition.MaxHeight,
+                ["overflow"] = definition.Overflow,
+                ["actions"] = definition.Actions,
                 ["loc"] = definition.Loc is null ? null : JsonValue.Create(definition.Loc),
                 ["titleLoc"] = definition.TitleLoc is null ? null : JsonValue.Create(definition.TitleLoc),
                 ["emptyLoc"] = definition.EmptyLoc is null ? null : JsonValue.Create(definition.EmptyLoc),
-                ["groupLoc"] = definition.GroupLoc is null ? null : JsonValue.Create(definition.GroupLoc),
+                ["reasonLoc"] = definition.ReasonLoc is null ? null : JsonValue.Create(definition.ReasonLoc),
             });
             if (seen.Add(definition.Key)) containers.Add((definition.Key, definition.Role));
         }
@@ -634,11 +864,38 @@ public static class UsharpUiDeclarationEmitter
 
         return (document, selectorOrder, view, containers);
     }
+    /// <summary>区域 loc 列交叉校验：引用的 key 必须已声明且 kind ∈ {text,reason}（禁悬空文案）。</summary>
+    private static void RequireRegionLoc(
+        string column, string? loc, IReadOnlyDictionary<string, string> locKinds,
+        UsharpRecordDecl record, List<UsharpDiagnostic> diagnostics)
+    {
+        if (string.IsNullOrWhiteSpace(loc)) return;
+        if (!locKinds.TryGetValue(loc!, out var kind))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: {column}='{loc}' 未在 [Record] loc_* 声明（禁悬空文案）",
+                record.SourceFile, record.LineNumber));
+            return;
+        }
+
+        if (!RegionTextKinds.Contains(kind))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: {column}='{loc}' 的 kind='{kind}'（区域文案只允许 text/reason）",
+                record.SourceFile, record.LineNumber));
+        }
+    }
+
     /// <summary>loc 段（声明序 = <c>[Record] loc_*</c> 序）；键集必须与 <c>[Space] UiLoc</c> 相等。</summary>
-    private static JsonArray BuildLocs(UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
+    private static JsonArray BuildLocs(
+        UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics,
+        out IReadOnlyDictionary<string, string> locKinds)
     {
         var array = new JsonArray();
         var recordLocs = new List<string>();
+        var kinds = new Dictionary<string, string>(StringComparer.Ordinal);
+        var keysByKind = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        locKinds = kinds;
 
         foreach (var record in compilation.Records)
         {
@@ -650,6 +907,25 @@ public static class UsharpUiDeclarationEmitter
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
+            }
+
+            ValidateFields(record, LocFields, diagnostics);
+
+            var kind = Str(record.Body, "kind", "text");
+            if (!LocKinds.Contains(kind))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: kind='{kind}' 非法（须 ∈ {{{string.Join(",", LocKinds)}}}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!kinds.TryAdd(loc, kind))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: loc 坐标重复 '{loc}'",
+                    record.SourceFile, record.LineNumber));
+                continue;
             }
 
             JsonObject? matrix = null;
@@ -665,12 +941,81 @@ public static class UsharpUiDeclarationEmitter
 
             var value = StrOrNull(record.Body, "value");
             var onMiss = StrOrNull(record.Body, "onMiss");
+            var key = StrOrNull(record.Body, "key");
+
+            if (string.Equals(kind, "class", StringComparison.Ordinal))
+            {
+                if (matrix is null || matrix.Count == 0)
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: kind=class 必须声明 matrix（受控词 → 类名）",
+                        record.SourceFile, record.LineNumber));
+                    continue;
+                }
+
+                if (string.Equals(onMiss, "fail", StringComparison.Ordinal))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: kind=class 的 onMiss 是类名回退值，不能为 'fail'",
+                        record.SourceFile, record.LineNumber));
+                    continue;
+                }
+
+                onMiss ??= "unknown";
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: kind={kind} 缺 value（禁空文案）",
+                        record.SourceFile, record.LineNumber));
+                    continue;
+                }
+
+                onMiss ??= "fail";
+                if (onMiss is not ("fail" or "unknown"))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: onMiss='{onMiss}' 非法（非 class 只允许 fail/unknown）",
+                        record.SourceFile, record.LineNumber));
+                    continue;
+                }
+            }
+
+            // 承载键（原因码 / 标签键 / 别名源码）：声明面对消费者必须显式，禁由 loc 名反解。
+            if (KeyedLocKinds.Contains(kind))
+            {
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: kind={kind} 缺 key（承载键必须显式声明）",
+                        record.SourceFile, record.LineNumber));
+                    continue;
+                }
+
+                if (!keysByKind.TryGetValue(kind, out var seenKeys))
+                {
+                    seenKeys = new HashSet<string>(StringComparer.Ordinal);
+                    keysByKind[kind] = seenKeys;
+                }
+
+                if (!seenKeys.Add(key!))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: kind={kind} 的 key 重复 '{key}'",
+                        record.SourceFile, record.LineNumber));
+                    continue;
+                }
+            }
+
             array.Add(new JsonObject
             {
                 ["loc"] = loc,
-                ["kind"] = Str(record.Body, "kind", "text"),
+                ["kind"] = kind,
+                ["key"] = key is null ? null : JsonValue.Create(key),
                 ["value"] = value is null ? null : JsonValue.Create(value),
-                ["onMiss"] = onMiss is null ? null : JsonValue.Create(onMiss),
+                ["onMiss"] = onMiss,
                 ["matrix"] = matrix,
             });
         }
@@ -700,6 +1045,39 @@ public static class UsharpUiDeclarationEmitter
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Space] {LocSpace} 坐标 '{axis}' 缺属性声明（[Record] {LocRecordPrefix}{axis}）", file, 1));
+            }
+        }
+
+        // 键闭包（结构事实）：reason/label 的 value 必须是已声明 loc；reason-alias 的 value 必须是已声明 reason 键。
+        keysByKind.TryGetValue("reason", out var reasonKeys);
+        foreach (var entry in array)
+        {
+            if (entry is not JsonObject item) continue;
+            var kind = item["kind"]?.GetValue<string>() ?? string.Empty;
+            var value = item["value"]?.GetValue<string>() ?? string.Empty;
+            var loc = item["loc"]?.GetValue<string>() ?? string.Empty;
+            if (kind is "reason" or "label")
+            {
+                if (!kinds.TryGetValue(value, out var targetKind))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {LocRecordPrefix}{loc}: kind={kind} 的 value='{value}' 未在 [Record] loc_* 声明（禁悬空文案）", file, 1));
+                    continue;
+                }
+
+                if (KeyedLocKinds.Contains(targetKind))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {LocRecordPrefix}{loc}: kind={kind} 的 value='{value}' 指向承载键记录（须指向文案 loc）", file, 1));
+                }
+            }
+            else if (kind is "reason-alias")
+            {
+                if (reasonKeys is null || !reasonKeys.Contains(value))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {LocRecordPrefix}{loc}: kind=reason-alias 的目标码 '{value}' 未声明为 kind=reason", file, 1));
+                }
             }
         }
 

@@ -78,6 +78,7 @@ foreach ($loc in @($document.locs)) {
     }
     [void]$sb.AppendLine('            new UiDeclarationLocRecord { Loc = ' + (Cs-String $loc.loc) +
         ', Kind = ' + (Cs-String $loc.kind) +
+        ', Key = ' + (Cs-String $loc.key) +
         ', Value = ' + (Cs-String $loc.value) +
         ', OnMiss = ' + (Cs-String $loc.onMiss) +
         ', Matrix = ' + $matrix + ' },')
@@ -102,10 +103,15 @@ foreach ($c in @($document.containers)) {
 [void]$sb.AppendLine('        {')
 foreach ($v in @($document.views)) {
     $regions = @($v.regions | ForEach-Object {
-            'new UiDeclarationRegionRecord { Kind = ' + (Cs-String $_.kind) + ', Key = ' + (Cs-String $_.key) +
+            'new UiDeclarationRegionRecord { View = ' + (Cs-String $_.view) + ', Kind = ' + (Cs-String $_.kind) + ', Key = ' + (Cs-String $_.key) +
             ', Role = ' + (Cs-String $_.role) + ', Loc = ' + (Cs-String $_.loc) +
             ', TitleLoc = ' + (Cs-String $_.titleLoc) + ', EmptyLoc = ' + (Cs-String $_.emptyLoc) +
-            ', GroupLoc = ' + (Cs-String $_.groupLoc) + ' }'
+            ', ReasonLoc = ' + (Cs-String $_.reasonLoc) +
+            ', Producer = ' + (Cs-String $_.producer) +
+            ', Requires = ' + (Cs-Array @($_.requires)) + ', Suppressed = ' + (Cs-Array @($_.suppressed)) +
+            ', Column = ' + [int]$_.column + ', Span = ' + [int]$_.span +
+            ', MaxHeight = ' + (Cs-String $_.maxHeight) + ', Overflow = ' + (Cs-String $_.overflow) +
+            ', Actions = ' + (Cs-String $_.actions) + ' }'
         })
     $migrations = @($v.stateMigration | ForEach-Object {
             'new UiDeclarationMigrationRecord { Kind = ' + (Cs-String $_.kind) + ', Key = ' + (Cs-String $_.key) + ' }'

@@ -19,7 +19,8 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- 纯计算层：非 Windows TFM，可被 browser-wasm 内核消费；BCL-only，无宿主依赖。 -->
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>CSG.Unified</RootNamespace>

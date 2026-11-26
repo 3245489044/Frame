@@ -3,7 +3,7 @@ using MathematicalAlgorithms.Stochastic;
 namespace MathematicalAlgorithms.Spatial;
 
 /// <summary>体素网格形状：格坐标原点 + 各轴格数；索引口径与 <see cref="OccupancyIndex"/> 一致。</summary>
-public readonly record struct GridShape(int MinX, int MinY, int MinZ, int SizeX, int SizeY, int SizeZ)
+public readonly record struct VoxelGridShape(int MinX, int MinY, int MinZ, int SizeX, int SizeY, int SizeZ)
 {
     public bool IsValid => SizeX > 0 && SizeY > 0 && SizeZ > 0;
 
@@ -45,7 +45,7 @@ public static class VoxelClusterSegmentation
 {
     public static ClusterResult Segment(
         ReadOnlySpan<int> cells,
-        in GridShape shape,
+        in VoxelGridShape shape,
         in SegmentPolicy policy,
         Func<int, int> materialOf)
     {
@@ -187,7 +187,7 @@ public static class VoxelClusterSegmentation
         return new ClusterResult(offsets.Count - 1, offsets.ToArray(), clusterCells.ToArray(), clusterMaterials.ToArray());
     }
 
-    private static void Validate(in GridShape shape, in SegmentPolicy policy)
+    private static void Validate(in VoxelGridShape shape, in SegmentPolicy policy)
     {
         if (!shape.IsValid)
             throw new ArgumentOutOfRangeException(nameof(shape), $"网格各轴必须为正，收到 ({shape.SizeX},{shape.SizeY},{shape.SizeZ})");

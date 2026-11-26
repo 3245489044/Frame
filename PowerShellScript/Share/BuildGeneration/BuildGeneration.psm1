@@ -40,5 +40,5 @@ Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, 
     Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame,
     Read-GenerationRecord, Get-GenerationRecordGeneration, Get-GenerationRecordSchema,
     ConvertFrom-LegacyConsumedRecord,
-    Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Test-GenerationJudge
+    Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedClosure, Test-GenerationJudge
 

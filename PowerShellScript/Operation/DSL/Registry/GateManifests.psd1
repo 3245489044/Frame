@@ -1650,6 +1650,15 @@
         Expect = 0
         Note   = '无改动不可编译：三消费点统一调 Test-BuildScopeAdmissible（计数=3）/ 构建入口禁内联 git status / AssertCsharpBakeFresh 必带 -Assemblies 且空集不判 / 三负样本（无改动工程·他人不相关程序集·计划上下文整解 bake）判红'
     }
+    ConsumedClosure = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '身份判据只记录不裁决：MSBuild 内 -Mode Assert=0 / SkipProvenanceAssert=0 / 反查实现=1 / 作用域两来源（closure:target-map + closure:identity）/ 写侧 digest 判空=0 / sidecar 正对照 ≥ 基线 / 批次末出口接线'
+    }
+
+
 
     BuildPlanSchema = @{
         Domain = 'Build'

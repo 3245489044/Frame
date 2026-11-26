@@ -202,6 +202,82 @@ function Compare-ConsumedArtifacts {
     }
 }
 
+function Resolve-ConsumedClosure {
+    <#
+    .SYNOPSIS
+        消费闭包反查（唯一实现）：上游产物漂移 → 消费方集；无法归属的漂移单列。
+
+    .DESCRIPTION
+        判据单源 = Compare-ConsumedArtifacts（逐件比对的唯一实现），本函数只做投影与归属：
+        输入 Records 每项 { RecordPath; Project; Scope; Document }（Document = consumed 记录）；
+        Consumers 只含 Project 非空的记录；Project 为空的漂移进 Unmatched（⊥ 可见，禁静默丢弃）。
+        Known=$false ⇔ 上游产物表不可得（不可判，禁当「无漂移」）。
+
+    .OUTPUTS
+        { Known; Consumers[]; Drift[]; Unmatched[]; Reason }
+    #>
+    param(
+        [AllowEmptyCollection()]$Records = @(),
+        [AllowNull()]$UpstreamArtifacts = $null
+    )
+
+    $known = $false
+    $drift = [System.Collections.Generic.List[object]]::new()
+    $consumers = [System.Collections.Generic.List[string]]::new()
+    $unmatched = [System.Collections.Generic.List[object]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($record in @($Records)) {
+        if ($null -eq $record) { continue }
+        $document = $null
+        $recordPath = ''
+        $projectValue = ''
+        $scopeValue = ''
+        foreach ($field in @('Document', 'RecordPath', 'Project', 'Scope')) {
+            $prop = $record.PSObject.Properties[$field]
+            if ($null -eq $prop) { continue }
+            switch ($field) {
+                'Document' { $document = $prop.Value }
+                'RecordPath' { $recordPath = [string]$prop.Value }
+                'Project' { $projectValue = [string]$prop.Value }
+                'Scope' { $scopeValue = [string]$prop.Value }
+            }
+        }
+
+        $cmp = Compare-ConsumedArtifacts -Record $document -CurrentArtifacts $UpstreamArtifacts -UpstreamArtifacts $UpstreamArtifacts
+        if (-not $cmp.Known) { continue }
+        $known = $true
+
+        $changed = @(@($cmp.Missing) + @($cmp.Changed) | Where-Object { $_ } | Select-Object -Unique)
+        if ($changed.Count -eq 0) { continue }
+
+        $assembly = ''
+        if ($null -ne $document) {
+            $asmProp = $document.PSObject.Properties['assembly']
+            if ($null -ne $asmProp) { $assembly = [string]$asmProp.Value }
+        }
+        $row = [pscustomobject]@{
+            RecordPath = $recordPath
+            Project    = $projectValue
+            Scope      = $scopeValue
+            Assembly   = $assembly
+            Changed    = @($changed)
+        }
+        $drift.Add($row)
+
+        if ([string]::IsNullOrWhiteSpace($projectValue)) { $unmatched.Add($row); continue }
+        if ($seen.Add($projectValue)) { $consumers.Add($projectValue) }
+    }
+
+    return [pscustomobject]@{
+        Known     = $known
+        Consumers = @($consumers.ToArray())
+        Drift     = @($drift.ToArray())
+        Unmatched = @($unmatched.ToArray())
+        Reason    = $(if ($known) { 'measured' } else { 'upstream-artifacts-absent' })
+    }
+}
+
 function Test-GenerationJudge {
     <#
     .SYNOPSIS
@@ -1255,7 +1331,7 @@ function Invoke-ProvenanceSelfTest {
     }
 }
 
-Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Test-GenerationJudge, Get-ProvenanceScopes,
+Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedClosure, Test-GenerationJudge, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
     Test-ProvenanceLoadGroupAlignment,
     Test-ProvenanceSourceToProduct, Test-ProvenanceAssemblyScope, Invoke-ProvenanceSelfTest

@@ -805,9 +805,23 @@ foreach ($precondition in @($contract['Preconditions'])) {
                     # E4：A5 跨组内容不一致 = 混合代。S3 对跨代 fail-closed；本处虽 fail-open 继续运行，
                     # 但验收账不得保持 green（否则「已知漂移」与「绿色验收」并存）。
                     $closureDrift = @($closureText | Where-Object { $_ -match '\[A5\]' })
-                    if ($closureDrift.Count -gt 0) {
+                    # 同源合并：批次末收敛账（acceptance.facts.convergence.closure.unmatched）与 A5 行计数取并集，
+                    # 只降不升（green→unproven）；缺账 ⇒ 计 0（不猜、不升级）。
+                    $closureUnmatched = 0
+                    try {
+                        $accPath = Join-Path $repoRoot 'BuildOutput\.build-gate\acceptance.json'
+                        if (Test-Path -LiteralPath $accPath) {
+                            $accDoc = Get-Content -LiteralPath $accPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                            if ($null -ne $accDoc.facts -and $null -ne $accDoc.facts.convergence -and $null -ne $accDoc.facts.convergence.closure) {
+                                $closureUnmatched = [int]$accDoc.facts.convergence.closure.unmatched
+                            }
+                        }
+                    }
+                    catch { $closureUnmatched = 0 }
+                    $driftCount = [Math]::Max($closureDrift.Count, $closureUnmatched)
+                    if ($driftCount -gt 0) {
                         $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
-                            -Reason ('closure-a5-drift:{0}' -f $closureDrift.Count) -Evidence $closureDrift
+                            -Reason ('closure-drift:{0}' -f $driftCount) -Evidence $closureDrift
                         # 只落事实：降级是否落账 + 漂移计数；验收状态由 Write-LaunchVerdict 读回账本后渲染。
                         Write-LaunchTrace 'STEP' ("[S5] A5 跨组漂移 {0} 项 ⇒ acceptance 降级写入={1}（只降不升）" -f $closureDrift.Count, $downgraded)
                         $script:LaunchVerdict.closure.drift = $closureDrift.Count

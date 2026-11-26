@@ -5,9 +5,9 @@
 
 .DESCRIPTION
     判据（数据库页 R1/R5）：
-      G1 零存储域：数据库页新读路径（ConversationViewService 的 RenderDbTableHtmlAsync /
-         RenderNodesViewAsync 方法体）内 `SELECT *` / `ur_nodes` / `ur_tasks` / `ur_histories` /
-         `CellMaxLength` 命中 = 0。
+      G1 零存储域：数据库页新读路径（ConversationViewService.Db.cs 的
+         RenderDbTableAsync（含 RenderDbTableHtmlAsync/RenderDbFacePanelAsync 两个壳））方法体内
+         `SELECT *` / `ur_nodes` / `ur_tasks` / `ur_histories` / `CellMaxLength` 命中 = 0。
       G2 唯一读侧 DTO：数据库页路径出现 `NodePanelModel`（域中立 DTO），且两个入口函数
          （AgentUi_DbTableHtml / AgentUi_DbTableMessageDispatch）已注册。
       G3 正/负对照：合成样本命中（含 `SELECT *`）必被 G1 捕获（防判据空转）。
@@ -81,8 +81,7 @@ $checkedBodies = 0
 if ((Test-Path -LiteralPath $viewService) -or (Test-Path -LiteralPath $viewServiceDb)) {
     $text = Read-ViewServiceText
     $bodies = @(
-        (Get-MethodBody -Text $text -Signature 'RenderDbTableHtmlAsync' -EndMarker "`n    /// <summary>聚拢面板模型"),
-        (Get-MethodBody -Text $text -Signature 'RenderNodesViewAsync' -EndMarker "`n    /// <summary>数据库页（② 数据库）")
+        (Get-MethodBody -Text $text -Signature 'RenderDbTableAsync' -EndMarker "`n    /// <summary>聚拢面板模型")
     )
     foreach ($body in $bodies) {
         if ($null -eq $body) { continue }
@@ -103,7 +102,7 @@ if ((Test-Path -LiteralPath $viewService) -or (Test-Path -LiteralPath $viewServi
     $violations.Add("[G1] 缺失 ConversationViewService.cs（判据不可判）")
 }
 if ($checkedBodies -eq 0) {
-    $violations.Add('[G1] 未定位到数据库页读路径方法体（RenderDbTableHtmlAsync / RenderNodesViewAsync）')
+    $violations.Add('[G1] 未定位到数据库页读路径方法体（RenderDbTableAsync）')
 }
 
 # ---------------- G2 唯一读侧 DTO + 入口注册 ----------------
@@ -291,10 +290,24 @@ if ($viewText7 -and $batchText7 -and $sourcesText7) {
     }
 }
 
+# ---------------- G8 数据面模型不空（HTML 与模型同源产出；负对照防判据空转） ----------------
+function Get-NullNodesPanelHits([string]$Text) {
+    return ([regex]::Matches($Text, 'NodesPanelRender\s*\(\s*html\s*,\s*null\s*\)')).Count
+}
+if ((Test-Path -LiteralPath $viewService) -or (Test-Path -LiteralPath $viewServiceDb)) {
+    $hitsG8 = Get-NullNodesPanelHits (Read-ViewServiceText)
+    if ($hitsG8 -gt 0) {
+        $violations.Add("[G8] 数据面模型被置空 = $hitsG8（HTML 与模型须同源产出；null ⇒ 3D/预览/树查询同时空转）")
+    }
+    if ((Get-NullNodesPanelHits 'return new NodesPanelRender(html, null);') -eq 0) {
+        $violations.Add('[G8] 负对照失效：合成样本未被「模型置空」判据捕获')
+    }
+}
+
 Write-Host ("  扫描读路径方法体: {0} 个" -f $checkedBodies) -ForegroundColor Gray
 
 if ($violations.Count -eq 0) {
-    Write-Host '  [成功] G1/G2/G3/G4/G5/G6/G7 全部通过（零存储域 + 聚拢点唯一 + 交互闭合 + 显示增强（资产包面）+ 去猜域 + 写身份闭合 + 正负对照绿）' -ForegroundColor Green
+    Write-Host '  [成功] G1/G2/G3/G4/G5/G6/G7/G8 全部通过（零存储域 + 聚拢点唯一 + 交互闭合 + 显示增强（资产包面）+ 去猜域 + 写身份闭合 + 数据面模型不空 + 正负对照绿）' -ForegroundColor Green
     Write-Host ''
     exit 0
 }

@@ -24,12 +24,15 @@
     SidecarFloor = @{ Value = 51; Origin = 'Derived'; DueWhen = '' }
     # ===== 事实契约（CC9/CC15）：每 schema 唯一写点 + 唯一生产者落盘目录 =====
     FactsDirRel      = @{ Value = 'Data\Tests\build-plan\launch\facts'; Origin = 'Derived'; DueWhen = '' }
-    FactsManifestSchema = @{ Value = 'facts-manifest-v1'; Origin = 'Derived'; DueWhen = '' }
+    # 定位器（PlanFacts 落盘后写一次）：门禁据此找 facts 目录，禁固定 launch 路径。
+    FactsLocatorRel  = @{ Value = 'Data\Tests\build-plan\_facts-locator.json'; Origin = 'Derived'; DueWhen = '' }
+    # schema 单源 = Plan\PlanContracts.psd1（本文件不再声明 FactsSchemas/FactsManifestSchema）。
+    PlanContractsRel = @{ Value = 'Projects\BuildFramework\Plan\PlanContracts.psd1'; Origin = 'Derived'; DueWhen = '' }
     DecisionTable    = @{ Value = 'Projects\BuildFramework\Scope\BuildScopeDecision.psd1'; Origin = 'Derived'; DueWhen = '' }
-    FactsSchemas     = @{ Value = @{
-            scope       = 'scope-facts-v1'
-            identity    = 'identity-facts-v1'
-            closure     = 'closure-facts-v1'
-            attribution = 'attribution-facts-v1'
-        }; Origin = 'Derived'; DueWhen = '' }
+    # (FactsSchemas 已移至 Plan\PlanContracts.psd1；下列历史键仅保留注释占位，待本批删除)
+    # 历史 schema 字面量已删除（单源 = PlanContracts）。
+    #
+    #
+    #
+    #
 }

@@ -46,7 +46,8 @@ public readonly record struct UiPlacementSource(string RegionKey, int Row, int C
 /// <summary>
 /// 格位投影（**唯一转换点**）：声明坐标 → <see cref="UiPlacement"/> → <c>data-layout-*</c> 属性。
 /// <para>L1：每区域恰一格位、不越界、同视图内矩形两两不相交（违反 ⇒ throw，禁自动放置兜底）。</para>
-/// <para>L3：零自动放置 —— 行与列都必须落属性；缺席区域带 <c>data-layout-hidden</c>，不参与网格分配。</para>
+/// <para>L3：零自动放置 —— 行与列都必须落属性；缺席区域不产容器（集合由主区根 <c>data-absent</c> 承载），
+/// 因此不存在「缺席占格」形态。</para>
 /// </summary>
 public static class UiLayoutProjection
 {

@@ -211,7 +211,9 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
 
         var streams = new List<UiWriteTarget>(1);
         var streamContainer = StreamContainerFor(viewKey);
-        if (streamContainer is not null)
+        // 本拍无任何流段 ⇒ 流容器缺席：不产流目标（缺席由主区单树删除表达）。
+        // Set(Items=[]) 是「清空」指令，不是「缺席」；present 流的 N→0 由流内的 empty/preview 段承载。
+        if (streamContainer is not null && streamItems.Count > 0)
         {
             // 流通道无段级增量：全集聚合成一个变更判定（否则全集替换会删除未声明但未变的旧段）。
             var setFingerprint = _hash(StreamSetKey(streamItems));

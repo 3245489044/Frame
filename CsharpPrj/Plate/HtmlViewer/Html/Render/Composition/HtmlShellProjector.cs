@@ -122,76 +122,28 @@ public static class HtmlShellProjector
 
         string Slot(string suffix) => UiViewContainerSlots.RegionKey(suffix);
 
-        string Block(string key, string fallbackClass, UiMarkup body, string surfaceSlot = "", Action<MarkupAttrBatch>? extra = null)
-        {
-            var structure = markup is not null && markup.TryGetValue(key, out var found) ? found : null;
-            var tag = string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag;
-            // 元素级材质下沉（B1）：骨架结构位自带语义槽 ⇒ 材质类由当前档位解析，不依赖容器键是否命中。
-            var materialClass = surfaceSlot.Length == 0
-                ? string.Empty
-                : materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
-            var cssClass = string.Join(" ", new[] { fallbackClass, structure?.Class, materialClass }
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Distinct(StringComparer.Ordinal));
-            var attrs = new MarkupAttrBatch().Class(cssClass, fallbackClass).Name(key);
-            if (surfaceSlot.Length > 0) attrs.Data("surface", surfaceSlot);
-            if (structure is not null)
-            {
-                foreach (var pair in structure.Attributes) attrs.Data(pair.Key, pair.Value);
-            }
-
-            // 格位单源（L3 零自动放置）：行/列/跨全落属性；缺席区域带 hidden + 原因 ⇒ 不占网格。
-            if (placements is not null && placements.TryGetValue(key, out var placement))
-            {
-                var reason = absent is not null && absent.TryGetValue(key, out var reasonCode) ? reasonCode : null;
-                UiLayoutProjection.Apply(attrs, placement, reason);
-            }
-
-            extra?.Invoke(attrs);
-
-            return MarkupTag.Element(tag, attrs, body);
-        }
-
-        var bubbleHtml = new StringBuilder();
-        foreach (var section in bubbles ?? Array.Empty<(string Key, UiNode Root)>())
-            bubbleHtml.Append(UiFragmentWriter.Serialize(section.Root));
-
-        // 元素级材质下沉：气泡/卡片的统一承载点。无内容不产出空卡（禁空壳）。
-        // 材质类唯一来源 = 语义槽 → 当前档材质（F1：不再写字面量兜底，避免类名与档位漂移）；
-        // 未解析 ⇒ 只有 data-surface 属性（属性与类同出这一处决策，两条通道不可能各说一套）。
-        var cardClass = materialClassForSlot?.Invoke("panel_surface") ?? string.Empty;
-        var bubbleFragment = bubbleHtml.Length == 0
-            ? UiMarkup.Empty
-            : UiMarkup.Trusted(
-                "<div" + (cardClass.Length == 0 ? string.Empty : " class=\"" + cardClass + "\"")
-                + " data-surface=\"panel_surface\">" + bubbleHtml + "</div>");
-        var mainInner = new StringBuilder();
-        foreach (var container in containers)
-        {
-            var slot = UiViewContainerSlots.Classify(container);
-            if (slot == UiViewContainerSlot.Main || UiViewContainerSlots.IsShellSlot(slot)) continue;
-
-            // 取值来源单源 = ComposeBody（与 ComposeContentNodes 同一条决策）：流容器只取气泡段。
-            var body = ComposeBody(slot, container.Key, contents, slots, bubbleFragment);
-            mainInner.Append(Block(
-                container.Key,
-                container.IsStream ? "region stream" : "region",
-                body,
-                SurfaceSlotOf(slot)));
-        }
+        SurfaceContainerMarkup? Structure(string key)
+            => markup is not null && markup.TryGetValue(key, out var found) ? found : null;
 
         // 未声明壳槽的可见回退：文本类槽（head/subhead）缺容器时不得整段消失（结构性槽不声明即不存在）。
-        var undeclaredSlot = new StringBuilder();
+        // 回退节点作为主区前置子节点进入同一棵树 ⇒ 整页壳与写回树共用一次装配。
+        var prefix = new List<UiNode>(2);
         if (!present.Contains(Slot("head")) && !slots.Title.IsEmpty)
-            undeclaredSlot.Append(UndeclaredSlot(Slot("head"), MarkupTag.Text(slots.Title)));
+            prefix.Add(UndeclaredSlotNode(Slot("head"), MarkupTag.Text(slots.Title)));
         if (!present.Contains(Slot("subhead")) && !slots.Subtitle.IsEmpty)
-            undeclaredSlot.Append(UndeclaredSlot(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html));
+            prefix.Add(UndeclaredSlotNode(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html));
 
-        var main = Block(Slot("main"), "region", UiMarkup.Trusted(undeclaredSlot.Append(mainInner).ToString()),
-            SurfaceSlotOf(UiViewContainerSlot.Main),
-            attrs => ApplyGrid(attrs, layout));
+        // 主区内容 = 与增量写回同一棵子树（容器循环 / 流跳过 / 缺席 / 格位只有一份实现）。
+        var main = UiFragmentWriter.Serialize(ComposeMainRoot(
+            containers, slots, contents, bubbles, markup, materialClassForSlot,
+            placements, absent, layout, prefix.Count == 0 ? null : prefix));
+
+        string ShellSlot(string key, string fallbackClass, UiMarkup body, string surfaceSlot)
+            => UiFragmentWriter.Serialize(BuildContainerNode(
+                key, fallbackClass, new[] { UiNode.Markup(body) }, Structure(key), surfaceSlot, materialClassForSlot));
+
         var selectorRegion = present.Contains(Slot("seg"))
-            ? Block(Slot("seg"), "seg region", slots.Selector)
+            ? ShellSlot(Slot("seg"), "seg region", slots.Selector, string.Empty)
             : string.Empty;
         var titleRegion = present.Contains(Slot("head"))
             ? MarkupPresets.LabelledSpan(Slot("head"), ShellSlotValue(slots, UiViewContainerSlot.Head).Html)
@@ -200,10 +152,10 @@ public static class HtmlShellProjector
             ? MarkupPresets.LabelledSpan(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html)
             : string.Empty;
         var treeRegion = present.Contains(Slot("aside"))
-            ? Block(Slot("aside"), "region", slots.Tree, SurfaceSlotOf(UiViewContainerSlot.Aside))
+            ? ShellSlot(Slot("aside"), "region", slots.Tree, SurfaceSlotOf(UiViewContainerSlot.Aside))
             : string.Empty;
         var overlayRegion = present.Contains(Slot("overlay"))
-            ? Block(Slot("overlay"), "region", slots.Overlay, SurfaceSlotOf(UiViewContainerSlot.Overlay))
+            ? ShellSlot(Slot("overlay"), "region", slots.Overlay, SurfaceSlotOf(UiViewContainerSlot.Overlay))
             : string.Empty;
 
         var html = HtmlTemplateEngine.Render(templates, "layoutShell",
@@ -220,14 +172,6 @@ public static class HtmlShellProjector
             });
 
         return RenderViewRoot(html, viewKey);
-    }
-
-    /// <summary>网格容器属性（值 = 视图键；样式唯一来源 = 声明 layout_*，禁第二份 CSS 常量）。</summary>
-    private static void ApplyGrid(MarkupAttrBatch attrs, UiLayoutSpec? layout)
-    {
-        if (layout is null || !layout.IsDeclared) return;
-        attrs.Add(UiLayoutProjection.GridAttribute, layout.ViewKey);
-        attrs.Add("style", layout.GridStyle);
     }
 
     /// <summary>结构槽 → 语义表面槽（材质类解析键；与容器派生槽同词表，禁第二套命名）。</summary>
@@ -258,49 +202,130 @@ public static class HtmlShellProjector
     public static string WrapStreamSection(string key, UiMarkup html)
         => MarkupPresets.StreamItem(key, html.Html);
 
+    /// <summary>主区容器键（<c>region-main</c>）：网格容器 + 区域容器父级（唯一装配点）。</summary>
+    public static readonly string MainRegionKey = UiViewContainerSlots.RegionKey("main");
+
     /// <summary>
-    /// 容器内容装配（节点出口，**唯一实现**）：<c>containers[] × 壳槽 × 按容器键内容 ⇒ 容器键 → 节点</c>。
-    /// <para><b>唯一判定层</b>：受信片段在本边界一次 <see cref="HtmlNodeParser.Parse"/> 收敛为真元素 + 纯文本，
-    /// 树中不再出现 <see cref="UiNode.Raw"/> 节点 ⇒ 下游任何通道都不可能把 HTML 串当文本物化。</para>
-    /// <para>仅带 <see cref="SurfaceContainerMarkup"/> 的容器外套结构 <c>&lt;tag&gt;</c> 节点（属性序 = class → data-name → data-surface → data-*）。</para>
-    /// <para>材质身份（F1 单源）：与 <see cref="RenderContainerShell"/> 同一套「语义槽 → 当前档材质类」解析，
-    /// 元素上同时落 <c>class="material-*"</c> 与 <c>data-surface</c>；类不再由结构标记另算一遍。</para>
-    /// <para>槽位取值只经 <see cref="ComposeBody"/>（与 <see cref="RenderContainerShell"/> 同源）⇒ 两条路径不可能分叉。</para>
+    /// 主区根节点（**单树装配**）：<c>region-main</c> 的子节点 = 前置回退节点 + 本拍 present 的区域容器。
+    /// <para>缺席 = 子树中不存在该容器（由键控对齐删除旧容器；不新增 remove 动词）；缺席集合以
+    /// <c>data-absent="key:reason;…"</c> 挂在主区根上 ⇒ 否定结果仍有可见载体（TH-23）。</para>
+    /// <para>整页壳与写回树共用本节点 ⇒ 容器循环 / 流跳过 / 缺席 / 格位只有一份实现。</para>
     /// </summary>
-    public static IReadOnlyDictionary<string, UiNode> ComposeContentNodes(
+    public static UiNode ComposeMainRoot(
         IReadOnlyList<UiViewContainer> containers,
-        UiShellSlots shellSlots,
-        IReadOnlyDictionary<string, UiMarkup>? containerContents,
+        UiShellSlots slots,
+        IReadOnlyDictionary<string, UiMarkup>? contents,
+        IReadOnlyList<(string Key, UiNode Root)>? bubbles,
         IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
         Func<string, string>? materialClassForSlot = null,
         IReadOnlyDictionary<string, UiPlacement>? placements = null,
-        IReadOnlyDictionary<string, string>? absent = null)
+        IReadOnlyDictionary<string, string>? absent = null,
+        UiLayoutSpec? layout = null,
+        IReadOnlyList<UiNode>? prefixChildren = null)
     {
         ArgumentNullException.ThrowIfNull(containers);
-        ArgumentNullException.ThrowIfNull(shellSlots);
-        var contents = containerContents ?? new Dictionary<string, UiMarkup>(StringComparer.Ordinal);
-        var composed = new Dictionary<string, UiNode>(StringComparer.Ordinal);
+        ArgumentNullException.ThrowIfNull(slots);
 
+        var streamBubbles = BuildBubbleFragment(bubbles, materialClassForSlot);
+        var regions = BuildRegionNodes(
+            containers, slots, contents, streamBubbles, markup, materialClassForSlot, placements, absent);
+
+        var surfaceSlot = SurfaceSlotOf(UiViewContainerSlot.Main);
+        var structure = markup is not null && markup.TryGetValue(MainRegionKey, out var found) ? found : null;
+        var (tag, attributes) = ContainerShape(
+            MainRegionKey, "region", structure, surfaceSlot, materialClassForSlot, placement: null, absentReason: null);
+
+        if (layout is not null && layout.IsDeclared)
+        {
+            attributes.Add(new KeyValuePair<string, string>(UiLayoutProjection.GridAttribute, layout.ViewKey));
+            attributes.Add(new KeyValuePair<string, string>("style", layout.GridStyle));
+        }
+
+        var absentSummary = AbsentSummary(containers, absent);
+        if (absentSummary.Length != 0) attributes.Add(new KeyValuePair<string, string>("data-absent", absentSummary));
+
+        var children = new List<UiNode>((prefixChildren?.Count ?? 0) + regions.Count);
+        if (prefixChildren is { Count: > 0 }) children.AddRange(prefixChildren);
+        children.AddRange(regions);
+
+        return NodeFrom(tag, attributes, children);
+    }
+
+    /// <summary>缺席摘要（否定结果的显式载体，TH-23）：<c>key:reason</c> 按声明序以 <c>;</c> 连接。</summary>
+    private static string AbsentSummary(
+        IReadOnlyList<UiViewContainer> containers,
+        IReadOnlyDictionary<string, string>? absent)
+    {
+        if (absent is null || absent.Count == 0) return string.Empty;
+        var parts = new List<string>(absent.Count);
+        foreach (var container in containers)
+        {
+            if (absent.TryGetValue(container.Key, out var reason)) parts.Add(container.Key + ":" + reason);
+        }
+
+        return string.Join(";", parts);
+    }
+
+    /// <summary>气泡片段（唯一构造点）：空集 ⇒ 空片段；材质类与 <c>data-surface</c> 同处决策。</summary>
+    private static UiMarkup BuildBubbleFragment(
+        IReadOnlyList<(string Key, UiNode Root)>? bubbles,
+        Func<string, string>? materialClassForSlot)
+    {
+        var bubbleHtml = new StringBuilder();
+        foreach (var section in bubbles ?? Array.Empty<(string Key, UiNode Root)>())
+            bubbleHtml.Append(UiFragmentWriter.Serialize(section.Root));
+        if (bubbleHtml.Length == 0) return UiMarkup.Empty;
+
+        var surfaceSlot = SurfaceSlotOf(UiViewContainerSlot.Main);
+        var cardClass = materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
+        return UiMarkup.Trusted(
+            "<div" + (cardClass.Length == 0 ? string.Empty : " class=\"" + cardClass + "\"")
+            + " data-surface=\"" + surfaceSlot + "\">" + bubbleHtml + "</div>");
+    }
+
+    /// <summary>区域容器节点集（**唯一容器循环**）：壳槽/主区跳过；流容器只取气泡段；缺席不产容器。</summary>
+    private static List<UiNode> BuildRegionNodes(
+        IReadOnlyList<UiViewContainer> containers,
+        UiShellSlots slots,
+        IReadOnlyDictionary<string, UiMarkup>? containerContents,
+        UiMarkup streamBubbles,
+        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup,
+        Func<string, string>? materialClassForSlot,
+        IReadOnlyDictionary<string, UiPlacement>? placements,
+        IReadOnlyDictionary<string, string>? absent)
+    {
+        var contents = containerContents ?? new Dictionary<string, UiMarkup>(StringComparer.Ordinal);
+        var composed = new List<UiNode>(containers.Count);
         foreach (var container in containers)
         {
             var slot = UiViewContainerSlots.Classify(container);
-            if (slot is UiViewContainerSlot.Main or UiViewContainerSlot.Stream)
-            {
-                if (slot == UiViewContainerSlot.Stream)
-                    EnsureStreamHasNoContent(container.Key, contents);
-                continue;
-            }
+            if (slot == UiViewContainerSlot.Main || UiViewContainerSlots.IsShellSlot(slot)) continue;
+            if (slot == UiViewContainerSlot.Stream) EnsureStreamHasNoContent(container.Key, contents);
+            // 缺席 = 子树中不存在该容器（键控对齐删除旧容器；缺席集合由主区根 data-absent 承载）。
+            if (absent is not null && absent.ContainsKey(container.Key)) continue;
 
-            var value = ComposeBody(slot, container.Key, contents, shellSlots, UiMarkup.Empty);
+            var value = ComposeBody(slot, container.Key, contents, slots, streamBubbles);
             // 一次解析（B）：装配边界即唯一判定层；之后只搬运节点（RawText 不再跨进程）。
             var parsed = HtmlNodeParser.Parse(value.Html, preserveWhitespace: true);
             SurfaceContainerMarkup? structure = null;
             var hasStructure = markup is not null && markup.TryGetValue(container.Key, out structure);
-            // 格位属性必须落在每个容器上（无结构标记时也包一层 div）：L3 零自动放置的载体。
-            composed[container.Key] = hasStructure || placements is not null
-                ? WrapNode(container.Key, parsed, hasStructure ? structure : null, SurfaceSlotOf(slot),
-                    materialClassForSlot, placements, absent)
-                : parsed;
+            var placement = placements is not null && placements.TryGetValue(container.Key, out var found)
+                ? found
+                : (UiPlacement?)null;
+            // 片段根（Tag=""）⇒ 透传其子节点；纯文本根 ⇒ 单文本节点（不得把片段再当 Raw 子节点）。
+            var children = parsed.IsText
+                ? (IReadOnlyList<UiNode>)new[] { parsed }
+                : parsed.Children ?? Array.Empty<UiNode>();
+            // 格位属性必须落在每个容器上（无结构标记时也包一层 div ⇒ 容器恒有 data-name 可键控删除）。
+            composed.Add(BuildContainerNode(
+                container.Key,
+                container.IsStream ? "region stream" : "region",
+                children,
+                hasStructure ? structure : null,
+                SurfaceSlotOf(slot),
+                materialClassForSlot,
+                placement,
+                absentReason: null));
         }
 
         return composed;
@@ -347,54 +372,91 @@ public static class HtmlShellProjector
         _ => UiMarkup.Empty,
     };
 
-    /// <summary>未声明壳槽的可见回退（文本类槽不得静默丢弃；结构性槽不声明即不存在）。</summary>
-    private static string UndeclaredSlot(string key, string inner)
-        => MarkupTag.Element(
-            "div",
-            new MarkupAttrBatch().Class("shell-title", "shell-title").Name(key).Data("degrade", "slot-undeclared"),
-            UiMarkup.Trusted(inner));
+    /// <summary>未声明壳槽的可见回退（节点形态；文本类槽不得静默丢弃，结构性槽不声明即不存在）。</summary>
+    private static UiNode UndeclaredSlotNode(string key, string innerHtml)
+        => BuildContainerNode(
+            key,
+            "shell-title",
+            new[] { UiNode.Markup(UiMarkup.Trusted(innerHtml)) },
+            structure: null,
+            surfaceSlot: string.Empty,
+            materialClassForSlot: null,
+            extraData: new Dictionary<string, string>(StringComparer.Ordinal) { ["degrade"] = "slot-undeclared" });
 
-    private static UiNode WrapNode(
-        string key, UiNode content, SurfaceContainerMarkup? structure, string surfaceSlot,
+    /// <summary>
+    /// 容器结构位（**唯一形状决策**）：tag + 有序属性（class → data-name → data-surface → data-* → 格位 → 扩展）。
+    /// <para>字符串出口与节点出口都只消费本方法 ⇒ 属性名/取值/顺序不可能分叉（DUP-1 归零的判据载体）。</para>
+    /// </summary>
+    private static (string Tag, List<KeyValuePair<string, string>> Attributes) ContainerShape(
+        string key,
+        string fallbackClass,
+        SurfaceContainerMarkup? structure,
+        string surfaceSlot,
         Func<string, string>? materialClassForSlot,
-        IReadOnlyDictionary<string, UiPlacement>? placements = null,
-        IReadOnlyDictionary<string, string>? absent = null)
+        UiPlacement? placement,
+        string? absentReason,
+        IReadOnlyDictionary<string, string>? extraData = null)
     {
-        var tag = string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag;
-        // 类名去重：声明类若已含 region（如 "region panel"）不得拼成 "region region panel"。
-        var tokens = new List<string> { "region" };
-        if (structure is not null)
-        {
-            tokens.AddRange(structure.Class.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        }
-
+        var tokens = new List<string>();
+        tokens.AddRange(fallbackClass.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (structure is not null) tokens.AddRange(structure.Class.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         // 材质身份单源：类与 data-surface 由同一个语义槽一次性决定（F1）；解析不到就不挂类，绝不用字面量兜底。
-        var materialClass = surfaceSlot.Length == 0 ? string.Empty : materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
-        if (materialClass.Length != 0) tokens.Add(materialClass);
-
-        var cssClass = string.Join(" ", tokens.Distinct(StringComparer.Ordinal));
-        var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+        if (surfaceSlot.Length != 0)
         {
-            ["class"] = cssClass,
-            ["data-name"] = key,
+            var materialClass = materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
+            if (materialClass.Length != 0) tokens.Add(materialClass);
+        }
+
+        var attributes = new List<KeyValuePair<string, string>>(8)
+        {
+            new("class", string.Join(" ", tokens.Distinct(StringComparer.Ordinal))),
+            new("data-name", key),
         };
-        if (surfaceSlot.Length != 0) attributes["data-surface"] = surfaceSlot;
+        if (surfaceSlot.Length != 0) attributes.Add(new("data-surface", surfaceSlot));
         if (structure is not null)
         {
-            foreach (var pair in structure.Attributes) attributes["data-" + pair.Key] = pair.Value;
+            foreach (var pair in structure.Attributes) attributes.Add(new("data-" + pair.Key, pair.Value));
         }
 
-        // 格位属性（节点路径唯一发射点；与字符串壳同一组属性名）。
-        if (placements is not null && placements.TryGetValue(key, out var placement))
+        // 格位单源（L3 零自动放置）：行/列/跨全落属性（缺席容器不在此路径产出）。
+        if (placement is not null)
         {
-            var reason = absent is not null && absent.TryGetValue(key, out var found) ? found : null;
-            UiLayoutProjection.ApplyTo(attributes, placement, reason);
+            foreach (var pair in UiLayoutProjection.Attributes(placement.Value, absentReason)) attributes.Add(pair);
         }
 
-        // 片段根（Tag=""）⇒ 透传其子节点；纯文本根 ⇒ 单文本节点（不得把片段再当 Raw 子节点）。
-        var children = content.IsText
-            ? (IReadOnlyList<UiNode>)new[] { content }
-            : content.Children ?? Array.Empty<UiNode>();
-        return UiNode.Element(tag, attributes: attributes, children: children);
+        if (extraData is not null)
+        {
+            foreach (var pair in extraData) attributes.Add(new("data-" + pair.Key, pair.Value));
+        }
+
+        return (string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag, attributes);
+    }
+
+    /// <summary>容器节点（**唯一节点构造点**）：区域容器、壳槽与回退节点都经本方法。</summary>
+    private static UiNode BuildContainerNode(
+        string key,
+        string fallbackClass,
+        IReadOnlyList<UiNode> children,
+        SurfaceContainerMarkup? structure,
+        string surfaceSlot,
+        Func<string, string>? materialClassForSlot,
+        UiPlacement? placement = null,
+        string? absentReason = null,
+        IReadOnlyDictionary<string, string>? extraData = null)
+    {
+        var (tag, attributes) = ContainerShape(
+            key, fallbackClass, structure, surfaceSlot, materialClassForSlot, placement, absentReason, extraData);
+        return NodeFrom(tag, attributes, children);
+    }
+
+    /// <summary>节点发射（**唯一点**）：属性表 → 有序属性字典 → <see cref="UiNode"/>。</summary>
+    private static UiNode NodeFrom(string tag, List<KeyValuePair<string, string>> attributes, IReadOnlyList<UiNode> children)
+        => UiNode.Element(tag, attributes: ToAttributeMap(attributes), children: children);
+
+    private static Dictionary<string, string> ToAttributeMap(List<KeyValuePair<string, string>> attributes)
+    {
+        var map = new Dictionary<string, string>(attributes.Count, StringComparer.Ordinal);
+        foreach (var pair in attributes) map[pair.Key] = pair.Value;
+        return map;
     }
 }

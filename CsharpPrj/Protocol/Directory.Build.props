@@ -1,8 +1,10 @@
 <Project>
 
   <PropertyGroup>
-    <!-- 协议层独立构建配置 -->
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- 协议层独立构建配置：TFM 只做缺省兜底，不覆盖各项目显式声明。
+         CSG.Unified 为纯计算层（net10.0），必须能被 browser-wasm 内核消费；
+         若此处无条件写入 net10.0-windows，会把项目级 net10.0 覆盖回 Windows。 -->
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>

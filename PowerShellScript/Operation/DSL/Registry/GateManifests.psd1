@@ -15,7 +15,7 @@
       Args   = @{ Check = $true }
       Tier   = 'fast'
       Expect = 0
-      Note   = '区域单层化（S1/S2）：五件套=0 ∧ Evaluate 定义=1 · RegionLayoutStyleModule=0 · 尺寸三值 · 绑定闭合 · 无字符串拼 HTML · 面词表单源 · 正对照 · 负对照必红'
+      Note   = '区域单层化（S1/S2）：五件套=0 ∧ Evaluate 定义=1 · RegionLayoutStyleModule=0 · 尺寸三值 · 绑定闭合 · 无字符串拼 HTML · 面词表单源 · 正对照 · 装配单源（mainInner=0 ∧ 一次解析=1 ∧ 形状决策=1）· 负对照必红'
   }
 
   RegionLayoutCoverage = @{

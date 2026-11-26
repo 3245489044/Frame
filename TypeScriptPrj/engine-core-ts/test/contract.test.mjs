@@ -6,13 +6,23 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as contract from '../dist/contract.generated.js';
+import * as blocks from '../dist/blocks.generated.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const generated = resolve(here, '../src/contract.generated.ts');
-const source = resolve(here, '../../../../Projects/Plug/Engine/contract/generated/engine-core.contract.ts');
+const sourceDir = resolve(here, '../../../../Projects/Plug/Engine/contract/generated');
 
 test('contract.generated.ts 与 C# 输出逐字节一致', () => {
-  assert.equal(readFileSync(generated, 'utf8'), readFileSync(source, 'utf8'));
+  assert.equal(
+    readFileSync(resolve(here, '../src/contract.generated.ts'), 'utf8'),
+    readFileSync(resolve(sourceDir, 'engine-core.contract.ts'), 'utf8'),
+  );
+});
+
+test('blocks.generated.ts 与 C# 输出逐字节一致', () => {
+  assert.equal(
+    readFileSync(resolve(here, '../src/blocks.generated.ts'), 'utf8'),
+    readFileSync(resolve(sourceDir, 'blocks.generated.ts'), 'utf8'),
+  );
 });
 
 test('契约常量可被 TS 消费', () => {
@@ -24,4 +34,29 @@ test('契约常量可被 TS 消费', () => {
   assert.equal(contract.SlicePlane.XZ, 1);
   assert.deepEqual([...contract.MICRO_AXES], ['m', 'b', 'f', 'v', 'e0', 'e1', 'e2']);
   assert.deepEqual([...contract.MATERIAL_NAMES], ['air', 'stone', 'dirt', 'grass', 'sand', 'water']);
+});
+
+test('方块视觉表：键集合闭合且无重复', () => {
+  assert.equal(blocks.BLOCKS.length, blocks.BLOCK_COUNT);
+  const ids = blocks.BLOCKS.map((block) => block.id);
+  assert.deepEqual(ids, [...ids].sort((a, b) => a - b), 'ID 必须升序');
+  assert.equal(new Set(ids).size, ids.length, 'ID 不得重复');
+  assert.deepEqual(ids, Array.from({ length: ids.length }, (_, i) => i), 'ID 必须从 0 连续');
+
+  const names = blocks.BLOCKS.map((block) => block.name);
+  assert.equal(new Set(names).size, names.length, '名称不得重复');
+
+  for (const block of blocks.BLOCKS) {
+    for (const channel of block.albedo) {
+      assert.ok(channel >= 0 && channel <= 1, `${block.name} albedo 越界：${channel}`);
+    }
+    assert.ok(block.lightEmission >= 0 && block.lightEmission <= 15, `${block.name} 发光越界`);
+    assert.ok(
+      ['air', 'opaque', 'cutout', 'translucent', 'liquid'].includes(block.renderClass),
+      `${block.name} 渲染类别非法：${block.renderClass}`,
+    );
+  }
+
+  assert.equal(blocks.BLOCKS[0].name, 'air');
+  assert.equal(blocks.BLOCKS.find((block) => block.name === 'lava')?.lightEmission, 15);
 });

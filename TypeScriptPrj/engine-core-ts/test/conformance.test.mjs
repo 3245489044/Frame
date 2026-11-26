@@ -78,9 +78,9 @@ test('fixture: dirty-drain', () => {
 
     assert.equal(tracker.currentVersion, round.version, `round${round.round} currentVersion`);
     const drained = tracker.drain().map((chunk) => ({
-      x: chunk.chunk.x,
-      y: chunk.chunk.y,
-      z: chunk.chunk.z,
+      x: chunk.coord.x,
+      y: chunk.coord.y,
+      z: chunk.coord.z,
       version: chunk.version,
     }));
     assert.equal(drained.length, round.pending, `round${round.round} pending`);

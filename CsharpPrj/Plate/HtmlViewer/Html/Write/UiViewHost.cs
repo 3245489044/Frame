@@ -25,8 +25,8 @@ public readonly record struct UiViewTransition(string? From, string To, bool Cha
 /// </summary>
 public sealed class UiViewHost
 {
-    /// <summary>已挂载视图（键 + 根片段）——租约载荷（本类私有，不外泄到 Modules）。</summary>
-    private sealed record MountedView(string Key, string Html);
+    /// <summary>已挂载视图（键 + 根片段 + 声明指纹）——租约载荷（本类私有，不外泄到 Modules）。</summary>
+    private sealed record MountedView(string Key, string Html, string Fingerprint);
 
     private readonly UiViewBlueprintCatalog _catalog;
     private readonly Action<string>? _onDiagnostic;
@@ -63,8 +63,11 @@ public sealed class UiViewHost
             return UiViewTransition.Keep(CurrentView);
         }
 
+        // 视图键不变但声明指纹变了（容器/网格行列表/生命周期）⇒ 根必须重建：
+        // 网格属性只在根投影里产出，增量写回不重写主区 ⇒ 否则「改声明只在下一拍首帧生效」。
         if (_lease.Phase == LeasePhase.Open
-            && string.Equals(_lease.Current?.Key, key, StringComparison.Ordinal))
+            && string.Equals(_lease.Current?.Key, key, StringComparison.Ordinal)
+            && string.Equals(_lease.Current?.Fingerprint, _catalog.Fingerprint, StringComparison.Ordinal))
             return UiViewTransition.Keep(CurrentView);
 
         string rootHtml;
@@ -81,13 +84,14 @@ public sealed class UiViewHost
 
         if (string.IsNullOrWhiteSpace(rootHtml))
         {
-            // 骨架兜底已下线（第二骨架 = 双实现）：根投影为空 ⇒ 显式拒绝并保留旧根，原因可见。
-            Reject(key, "view_root_empty:" + key);
+            // 骨架兜底已下线（第二骨架 = 双实现）：根投影为空 ⇒ 不推进当前视图，诊断直接可见。
+            // 本分支位于 Mount 之前 ⇒ Pending 恒为 null，禁经 Reject（那会退化成空操作、诊断静默丢失）。
+            _onDiagnostic?.Invoke("view_root_empty:" + key);
             return UiViewTransition.Keep(CurrentView);
         }
 
         var from = CurrentView;
-        if (!_lease.Mount(new MountedView(key, rootHtml))) return UiViewTransition.Keep(CurrentView);
+        if (!_lease.Mount(new MountedView(key, rootHtml, _catalog.Fingerprint))) return UiViewTransition.Keep(CurrentView);
 
         return new UiViewTransition(from, key, true, _catalog.RootName, rootHtml);
     }

@@ -2,16 +2,12 @@
  * C# `Card.Voxel.VoxelValue` 的 TS 对等实现。
  * 存储语义：两个节点 + 8 位混合权重；`blend < 128` 时主节点为 nodeA。
  */
+import type { VoxelValue } from './contract.generated.js';
+import { VOXEL_AIR_NODE } from './contract.generated.js';
 import { clampByte, f32, f32Add, f32Clamp01, f32Div, f32Mul, f32Sub, truncToInt } from './float.js';
 import { VoxelSuperposition } from './voxel-superposition.js';
 
-export interface VoxelValue {
-  readonly nodeA: number;
-  readonly nodeB: number;
-  readonly blend: number;
-}
-
-export const AIR_NODE = 0;
+export const AIR_NODE = VOXEL_AIR_NODE;
 
 export const AIR: VoxelValue = { nodeA: AIR_NODE, nodeB: AIR_NODE, blend: 0 };
 

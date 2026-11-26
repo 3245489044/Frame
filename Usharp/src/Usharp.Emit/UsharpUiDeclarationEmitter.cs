@@ -483,7 +483,7 @@ public static class UsharpUiDeclarationEmitter
     }
 
     /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列/行轨道 + 间距。</summary>
-    private sealed record LayoutDecl(string View, string Columns, string Rows, string Gap);
+    private sealed record LayoutDecl(string View, string Columns, string Rows, string Gap, int ColumnCount, int RowCount);
 
     /// <summary>读网格记录（缺 view/columns/rows ⇒ 诊断；同视图重复 ⇒ 诊断）。</summary>
     private static List<LayoutDecl> ReadLayouts(UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
@@ -512,7 +512,10 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
-            if (SplitTracks(columns).Count == 0 || SplitTracks(rows).Count == 0)
+            // 轨道数在此算一次并随产物落盘（运行期/门禁只读，禁各自再算一遍 ⇒ 单一实现）。
+            var columnCount = SplitTracks(columns).Count;
+            var rowCount = SplitTracks(rows).Count;
+            if (columnCount == 0 || rowCount == 0)
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Record] {record.RecordId}: columns/rows 轨道串为空",
@@ -528,7 +531,7 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
-            list.Add(new LayoutDecl(view, columns, rows, Str(record.Body, "gap", string.Empty)));
+            list.Add(new LayoutDecl(view, columns, rows, Str(record.Body, "gap", string.Empty), columnCount, rowCount));
         }
 
         return list;
@@ -545,6 +548,8 @@ public static class UsharpUiDeclarationEmitter
                 ["columns"] = layout.Columns,
                 ["rows"] = layout.Rows,
                 ["gap"] = layout.Gap,
+                ["columnsCount"] = layout.ColumnCount,
+                ["rowsCount"] = layout.RowCount,
             });
         }
 
@@ -614,8 +619,8 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
-            var columnCount = SplitTracks(layout.Columns).Count;
-            var rowCount = SplitTracks(layout.Rows).Count;
+            var columnCount = layout.ColumnCount;
+            var rowCount = layout.RowCount;
             var occupied = new List<(RegionDecl Region, int RowEnd, int ColEnd)>();
             foreach (var region in group)
             {

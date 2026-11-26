@@ -306,7 +306,8 @@ public static class StructureErosion
             throw new ArgumentOutOfRangeException(nameof(policy), policy.Margin, "外扩容差不能为负");
     }
 
-    /// <summary>整数格区域（含端点）；<see cref="Empty"/> 以 Max &lt; Min 表示。</summary>    private readonly record struct Region(int MinX, int MinY, int MinZ, int MaxX, int MaxY, int MaxZ)
+    /// <summary>整数格区域（含端点）；<see cref="Region.Empty"/> 以 Max &lt; Min 表示。</summary>
+    private readonly record struct Region(int MinX, int MinY, int MinZ, int MaxX, int MaxY, int MaxZ)
     {
         public static Region Empty => new(0, 0, 0, -1, -1, -1);
 

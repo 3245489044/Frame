@@ -33,11 +33,4 @@ public static class UiViewSkeleton
             .Key("view:" + key);
         return MarkupTag.Element("section", attrs, UiMarkup.Trusted(inner));
     }
-
-    /// <summary>
-    /// 视图根骨架已退役：容器骨架唯一出处 = 装配单源（HtmlShellProjector 的容器循环）。
-    /// <para>保留 <see cref="Wrap"/>（视图根包装）作为唯一结构出口；<c>Build</c>/<c>ContainsAllContainers</c>
-    /// 因零消费且构成「第二骨架」已删除（2026-11-26 布局单源方案 C3）。</para>
-    /// </summary>
-    private const string SkeletonRetired = "see: 2026-11-26 框架层区域布局与装配单源";
 }

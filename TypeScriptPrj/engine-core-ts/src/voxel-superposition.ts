@@ -3,7 +3,7 @@
  * 同格多写按节点累加权重（加法可交换），提交时取权重最大的两个节点编码。
  */
 import { clampByte, f32, f32Add, f32Clamp01, f32Div, f32Mul, f32Sub, truncToInt } from './float.js';
-import type { VoxelValue } from './voxel-value.js';
+import type { VoxelValue } from './contract.generated.js';
 
 const AIR_VALUE: VoxelValue = { nodeA: 0, nodeB: 0, blend: 0 };
 

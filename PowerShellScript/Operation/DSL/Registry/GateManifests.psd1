@@ -1613,6 +1613,14 @@
         Note   = '共享映射自洽：Schema / psd1 规则 + props 构建图（目标/插件/profile/分发源存在与引用可解析）/ 工程覆盖 / 正负对照'
     }
 
+    ContractDrift = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '契约生成物漂移：engine-core.contract.ts / blocks.generated.ts / contract.manifest.json 与 C# 权威逐字节一致（--check-contract）；工具缺失可见跳过（-RequireTool 判红）；负对照篡改一行必返回 1'
+    }
+
     DistributionIncrement = @{
         Domain = 'Build'
         Args   = @{ Check = $true }

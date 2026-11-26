@@ -3,12 +3,8 @@
  * `GameEditor.VirtualMatrix.Grid.GridDirtyTracker<Coord3>` 的同一语义。
  * 顺序 = 首次触碰撞序；排空清空但不回收版本表。
  */
+import type { DirtyChunk } from './contract.generated.js';
 import { chunkKeyId, chunkOf, type Coord3 } from './coord3.js';
-
-export interface DirtyChunk {
-  readonly chunk: Coord3;
-  readonly version: number;
-}
 
 /** 区域覆盖的分块坐标（X 最快，其次 Y，最后 Z —— 与 C# `GridRegion.Chunks` 一致）。 */
 export function* regionChunks(min: Coord3, max: Coord3, chunkSize: number): Generator<Coord3> {
@@ -80,7 +76,7 @@ export class DirtyTracker {
     this.versions.set(id, this.version);
     if (!this.keys.has(id)) {
       this.keys.add(id);
-      this.dirty.push({ chunk, version: this.version });
+      this.dirty.push({ coord: chunk, version: this.version });
     }
   }
 }

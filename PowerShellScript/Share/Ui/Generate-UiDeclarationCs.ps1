@@ -105,7 +105,9 @@ foreach ($l in @($document.layouts)) {
     [void]$sb.AppendLine('            new UiDeclarationLayoutRecord { View = ' + (Cs-String $l.view) +
         ', Columns = ' + (Cs-String $l.columns) +
         ', Rows = ' + (Cs-String $l.rows) +
-        ', Gap = ' + (Cs-String $l.gap) + ' },')
+        ', Gap = ' + (Cs-String $l.gap) +
+        ', ColumnCount = ' + [int]$l.columnsCount +
+        ', RowCount = ' + [int]$l.rowsCount + ' },')
 }
 [void]$sb.AppendLine('        };')
 [void]$sb.AppendLine('')

@@ -1,17 +1,12 @@
 /**
  * C# `Card.Voxel.MacroState` 的 TS 对等实现（密度 + RGB 与 RGBA 投影）。
  */
+import type { MacroState } from './contract.generated.js';
+import { MACRO_DENSITY_THRESHOLD } from './contract.generated.js';
 import { clampByte, f32, f32Mul } from './float.js';
 
 /** 与 C# `MacroState.DensityThreshold` 同值（按 float32 口径比较）。 */
-export const DENSITY_THRESHOLD = f32(0.1);
-
-export interface MacroState {
-  readonly density: number;
-  readonly r: number;
-  readonly g: number;
-  readonly b: number;
-}
+export const DENSITY_THRESHOLD = f32(MACRO_DENSITY_THRESHOLD);
 
 /** 构造时把输入收敛到 float32，保证与 C# 的 `float` 字段同值。 */
 export function macroState(density: number, r: number, g: number, b: number): MacroState {

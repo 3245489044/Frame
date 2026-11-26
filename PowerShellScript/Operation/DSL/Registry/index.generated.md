@@ -1,11 +1,11 @@
-# 门禁索引（生成产物，禁手改）
+﻿# 门禁索引（生成产物，禁手改）
 
 > 由 `Operation\DSL\Tooling\Build-GateIndex.ps1` 从 `Operation\DSL\Registry\GateManifests.psd1` 的 `Domain` / `Family` / `Form` 字段编译生成。
 > 新增/改域/改名后重跑生成器（幂等）；守卫 = `Operation\DSL\Meta\Check-GateTaxonomy.ps1`。
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（182 件）
+## Agent（187 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -116,9 +116,13 @@
 | `PublicApiAdditive` | fast | 0 | Boundary | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-PublicApiAdditive.ps1` |
 | `ReadFactCoverage` | fast | 0 | Runtime | Drift | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-ReadFactCoverage.ps1` |
 | `ReadinessSingleEntry` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-ReadinessSingleEntry.ps1` |
+| `ReasonCodeClosure` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-ReasonCodeClosure.ps1` |
 | `RecordDraftSingleSource` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-RecordDraftSingleSource.ps1` |
 | `RecordSingleTextForm` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\RecordSingleTextForm.gate.psd1` |
 | `RefreshFrameworkBoundary` | full | 0 | Boundary | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-RefreshFrameworkBoundary.ps1` |
+| `RegionEmptyOutlet` | fast | 0 | Presentation | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionEmptyOutlet.ps1` |
+| `RegionLayoutCoverage` | fast | 0 | Presentation | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionLayoutCoverage.ps1` |
+| `RegionSingleLayer` | fast | 0 | Presentation | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionSingleLayer.ps1` |
 | `RegionTreeP6` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionTreeP6.ps1` |
 | `RenderCoverage` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderCoverage.ps1` |
 | `RenderLiteralLabel` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderLiteralLabel.ps1` |
@@ -157,6 +161,7 @@
 | `UiAnchorWrites` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\UiAnchorWrites.gate.psd1` |
 | `UiCarrierParity` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiCarrierParity.ps1` |
 | `UiCommandSingle` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Gather\Check-UiCommandSingle.ps1` |
+| `UiControlSurface` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiControlSurface.ps1` |
 | `UiEscapeSingleSource` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiEscapeSingleSource.ps1` |
 | `UiGlassContrast` | full | 0 | Presentation | Ratchet | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiGlassContrast.ps1` |
 | `UiLocDeclaration` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiLocDeclaration.ps1` |
@@ -192,7 +197,7 @@
 | `WorkspacePartition` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkspacePartition.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
-## Build（24 件）
+## Build（25 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -214,6 +219,7 @@
 | `BuildScopeClosed` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeClosed.ps1` |
 | `BuildScopeProjects` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeProjects.ps1` |
 | `BuildTargetMap` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildTargetMap.ps1` |
+| `ContractDrift` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ContractDrift.ps1` |
 | `DistributionIncrement` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-DistributionIncrement.ps1` |
 | `NoFullBake` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-NoFullBake.ps1` |
 | `ProvenanceBinding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceBinding.ps1` |
@@ -512,7 +518,7 @@
 | `SpecPortLedger` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecPortLedger.ps1` |
 | `SpecToolingContract` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecToolingContract.ps1` |
 
-## TestLayout（10 件）
+## TestLayout（11 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -524,6 +530,7 @@
 | `TestNamingVariant` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestNamingVariant.ps1` |
 | `TestPathMirror` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestPathMirror.ps1` |
 | `TestProductFreshness` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestProductFreshness.ps1` |
+| `TestRunFaceAligned` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestRunFaceAligned.ps1` |
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 

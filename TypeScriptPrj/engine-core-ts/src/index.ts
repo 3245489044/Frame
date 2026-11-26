@@ -1,3 +1,5 @@
+export * from './contract.generated.js';
+export * from './blocks.generated.js';
 export * from './coord3.js';
 export * from './float.js';
 export * from './voxel-value.js';

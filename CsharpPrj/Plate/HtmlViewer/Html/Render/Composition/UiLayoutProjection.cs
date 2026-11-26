@@ -8,14 +8,19 @@ using Modules.Parsing.Markup;
 
 namespace UiBackend.Html;
 
-/// <summary>视图网格声明（列/行轨道 + 间距）：唯一来源 = 声明面 <c>layout_*</c>；运行期只读。</summary>
-public sealed record UiLayoutSpec(string ViewKey, string Columns, string Rows, string Gap)
+/// <summary>视图网格声明（列/行轨道 + 轨道数 + 间距）：唯一来源 = 声明面 <c>layout_*</c>；运行期只读。</summary>
+/// <param name="ColumnCount">列轨道数（构建期由发射器算定并随产物落盘；禁运行期再算一遍）。</param>
+/// <param name="RowCount">行轨道数（同上）。</param>
+public sealed record UiLayoutSpec(
+    string ViewKey, string Columns, string Rows, string Gap, int ColumnCount = 0, int RowCount = 0)
 {
     /// <summary>未声明网格（属性不产；由构建期/门禁判红，禁运行期伪造格位）。</summary>
     public static UiLayoutSpec Empty { get; } = new(string.Empty, string.Empty, string.Empty, string.Empty);
 
-    /// <summary>是否声明了列与行轨道（两者缺一即非声明网格）。</summary>
-    public bool IsDeclared => !string.IsNullOrWhiteSpace(Columns) && !string.IsNullOrWhiteSpace(Rows);
+    /// <summary>是否声明了有效网格（轨道串与轨道数同源；缺一即非声明网格）。</summary>
+    public bool IsDeclared =>
+        ColumnCount > 0 && RowCount > 0
+        && !string.IsNullOrWhiteSpace(Columns) && !string.IsNullOrWhiteSpace(Rows);
 
     /// <summary>网格容器内联样式（列/行/间距；唯一发射点，禁第二份 CSS 常量）。</summary>
     public string GridStyle
@@ -30,18 +35,11 @@ public sealed record UiLayoutSpec(string ViewKey, string Columns, string Rows, s
             return sb.ToString();
         }
     }
-
-    /// <summary>列轨道数。</summary>
-    public int ColumnCount => UiLayoutProjection.TrackCount(Columns);
-
-    /// <summary>行轨道数。</summary>
-    public int RowCount => UiLayoutProjection.TrackCount(Rows);
 }
 
 /// <summary>区域格位（声明 → 属性的值对象；行/列/跨全显式）。</summary>
 public readonly record struct UiPlacement(string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan);
 
-/// <summary>格位输入（声明面坐标原值；先 <see cref="UiLayoutProjection.Project"/> 校验再发射）。</summary>
 /// <summary>格位输入（声明面坐标原值；先 <see cref="UiLayoutProjection.Project"/> 校验再发射）。</summary>
 public readonly record struct UiPlacementSource(string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan);
 
@@ -55,16 +53,10 @@ public static class UiLayoutProjection
     /// <summary>网格容器标记属性（值 = 视图键；网格样式的唯一挂载点）。</summary>
     public const string GridAttribute = "data-layout-grid";
 
-    /// <summary>格位属性名（门禁判据载体：产出点计数读这一组）。</summary>
-    public static readonly string[] PlacementAttributes =
-    {
-        "data-layout-row", "data-layout-col", "data-layout-row-span", "data-layout-col-span",
-    };
-
-    /// <summary>缺席（不参与布局）标记属性。</summary>
+    /// <summary>缺席（不参与网格分配）标记属性。</summary>
     public const string HiddenAttribute = "data-layout-hidden";
 
-    /// <summary>声明坐标 → 格位表（未声明网格 ⇒ 空表；坐标非法/越界/重叠 ⇒ throw）。</summary>
+    /// <summary>格位 → 声明坐标表。<para>未声明网格：有格位源 ⇒ throw（fail-closed，禁静默退化为自动放置）；无源 ⇒ 空表。</para></summary>
     public static IReadOnlyDictionary<string, UiPlacement> Project(
         UiLayoutSpec layout, IReadOnlyList<UiPlacementSource> sources)
     {
@@ -72,7 +64,15 @@ public static class UiLayoutProjection
         ArgumentNullException.ThrowIfNull(sources);
 
         var result = new Dictionary<string, UiPlacement>(sources.Count, StringComparer.Ordinal);
-        if (!layout.IsDeclared) return result;
+        if (!layout.IsDeclared)
+        {
+            if (sources.Count == 0) return result;
+            throw new InvalidOperationException(
+                $"ui-layout: 视图 '{layout.ViewKey}' 有 {sources.Count} 个区域但未声明有效网格"
+                + $"（columns='{layout.Columns}', rows='{layout.Rows}',"
+                + $" columnsCount={layout.ColumnCount}, rowsCount={layout.RowCount}）"
+                + "：格位无来源 ⇒ 拒绝渲染（禁浏览器自动放置兜底）");
+        }
 
         var rowCount = layout.RowCount;
         var columnCount = layout.ColumnCount;
@@ -111,63 +111,43 @@ public static class UiLayoutProjection
         return result;
     }
 
-    /// <summary>格位 → 属性（字符串壳路径的唯一发射点）。<paramref name="absentReason"/> 非空 ⇒ 缺席（不占网格）。</summary>
+    /// <summary>
+    /// 格位属性集（**唯一产出点**）：格位 4 项 + 缺席 3 项。
+    /// <para>字符串壳与节点树两条写通道都只消费本表（禁各自再拼一份属性名/取值）。</para>
+    /// </summary>
+    /// <param name="placement">格位值。</param>
+    /// <param name="absentReason">非空 ⇒ 缺席（hidden + 原因码；不参与网格分配）。</param>
+    public static IReadOnlyList<KeyValuePair<string, string>> Attributes(UiPlacement placement, string? absentReason)
+    {
+        var attributes = new List<KeyValuePair<string, string>>(7)
+        {
+            new("data-layout-row", Int(placement.Row)),
+            new("data-layout-col", Int(placement.Column)),
+            new("data-layout-row-span", Int(placement.RowSpan)),
+            new("data-layout-col-span", Int(placement.ColumnSpan)),
+        };
+        if (absentReason is not null)
+        {
+            attributes.Add(new(HiddenAttribute, "1"));
+            attributes.Add(new("data-absent", "1"));
+            attributes.Add(new("data-absent-reason", absentReason));
+        }
+
+        return attributes;
+    }
+
+    /// <summary>格位 → 字符串壳写通道（消费 <see cref="Attributes"/>）。</summary>
     public static void Apply(MarkupAttrBatch attrs, UiPlacement placement, string? absentReason = null)
     {
         ArgumentNullException.ThrowIfNull(attrs);
-        attrs.Add("data-layout-row", Int(placement.Row))
-            .Add("data-layout-col", Int(placement.Column))
-            .Add("data-layout-row-span", Int(placement.RowSpan))
-            .Add("data-layout-col-span", Int(placement.ColumnSpan));
-        ApplyAbsence((key, value) => attrs.Data(key, value), absentReason);
+        foreach (var pair in Attributes(placement, absentReason)) attrs.Add(pair.Key, pair.Value);
     }
 
-    /// <summary>格位 → 属性（节点树路径的唯一发射点；与字符串路径同一组属性）。</summary>
+    /// <summary>格位 → 节点树写通道（消费 <see cref="Attributes"/>；与字符串路径同一组属性名与取值）。</summary>
     public static void ApplyTo(IDictionary<string, string> attributes, UiPlacement placement, string? absentReason = null)
     {
         ArgumentNullException.ThrowIfNull(attributes);
-        attributes["data-layout-row"] = Int(placement.Row);
-        attributes["data-layout-col"] = Int(placement.Column);
-        attributes["data-layout-row-span"] = Int(placement.RowSpan);
-        attributes["data-layout-col-span"] = Int(placement.ColumnSpan);
-        ApplyAbsence((key, value) => attributes["data-" + key] = value!, absentReason);
-    }
-
-    /// <summary>缺席载体（TH-23 / NoSilentOutlet）：hidden 标记 + 原因码，两条属性同一处发射。</summary>
-    private static void ApplyAbsence(Action<string, string?> write, string? absentReason)
-    {
-        if (absentReason is null) return;
-        write("layout-hidden", "1");
-        write("absent", "1");
-        write("absent-reason", absentReason);
-    }
-
-    /// <summary>轨道串 → 轨道数（括号深度感知：<c>clamp()</c>/<c>minmax()</c> 内空格不是分隔符）。</summary>
-    public static int TrackCount(string? tracks)
-    {
-        if (string.IsNullOrWhiteSpace(tracks)) return 0;
-        var count = 0;
-        var depth = 0;
-        var inToken = false;
-        for (var i = 0; i < tracks!.Length; i++)
-        {
-            var ch = tracks[i];
-            if (ch == '(') depth++;
-            else if (ch == ')') depth = Math.Max(0, depth - 1);
-            else if (char.IsWhiteSpace(ch) && depth == 0)
-            {
-                inToken = false;
-                continue;
-            }
-
-            if (!inToken)
-            {
-                count++;
-                inToken = true;
-            }
-        }
-
-        return count;
+        foreach (var pair in Attributes(placement, absentReason)) attributes[pair.Key] = pair.Value;
     }
 
     private static string Int(int value) => value.ToString(CultureInfo.InvariantCulture);

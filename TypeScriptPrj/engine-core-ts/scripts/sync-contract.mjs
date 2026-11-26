@@ -6,15 +6,23 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../../..');
-const source = resolve(repoRoot, 'Projects/Plug/Engine/contract/generated/engine-core.contract.ts');
-const target = resolve(here, '../src/contract.generated.ts');
+const sourceDir = resolve(repoRoot, 'Projects/Plug/Engine/contract/generated');
 
-if (!existsSync(source)) {
-  console.error(`[sync-contract] 缺失契约生成物：${source}`);
-  console.error('[sync-contract] 请先在 Engine 目录执行 ContractTests --emit-contract');
-  process.exit(1);
+const files = ['engine-core.contract.ts', 'blocks.generated.ts'];
+
+for (const file of files) {
+  const source = resolve(sourceDir, file);
+  if (!existsSync(source)) {
+    console.error(`[sync-contract] 缺失契约生成物：${source}`);
+    console.error('[sync-contract] 请先在 Engine 目录执行 ContractTests --emit-contract <dir> --voxel <voxel.generated.json>');
+    process.exit(1);
+  }
 }
 
-mkdirSync(dirname(target), { recursive: true });
-copyFileSync(source, target);
-console.log(`[sync-contract] ${source} -> ${target}`);
+mkdirSync(resolve(here, '../src'), { recursive: true });
+for (const file of files) {
+  const source = resolve(sourceDir, file);
+  const target = resolve(here, '../src', file === 'engine-core.contract.ts' ? 'contract.generated.ts' : file);
+  copyFileSync(source, target);
+  console.log(`[sync-contract] ${source} -> ${target}`);
+}

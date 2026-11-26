@@ -3,9 +3,10 @@
  * 语义：一事务多格写入 ⇒ 版本只自增 1 次、只发布一条变更批、脏块含 1 格邻域。
  */
 import { chunkKeyId, type Coord3 } from './coord3.js';
-import { regionChunks, type DirtyChunk, type DirtyTracker } from './dirty-tracker.js';
+import type { DirtyChunk, EditStamp, VoxelValue } from './contract.generated.js';
+import { regionChunks, type DirtyTracker } from './dirty-tracker.js';
 import type { EditStore } from './edit-store.js';
-import { equals, type VoxelValue } from './voxel-value.js';
+import { equals } from './voxel-value.js';
 
 export const WriteRejection = {
   None: 'None',
@@ -15,12 +16,6 @@ export const WriteRejection = {
 } as const;
 
 export type WriteRejection = (typeof WriteRejection)[keyof typeof WriteRejection];
-
-export interface EditStamp {
-  readonly formula: number;
-  readonly world: number;
-  readonly edits: number;
-}
 
 export type ChangeKindName = 'Dirty' | 'Compensate' | 'FullResync';
 

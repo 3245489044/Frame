@@ -3,7 +3,8 @@
  * 按分块分组、块内按扁平局部索引保存覆盖；air 覆盖同样保存（表示“挖掉基底”）。
  */
 import { chunkKeyId, chunkOf, localAxes, localIndex, type Coord3 } from './coord3.js';
-import { AIR, equals, type VoxelValue } from './voxel-value.js';
+import type { VoxelValue } from './contract.generated.js';
+import { AIR, equals } from './voxel-value.js';
 
 export class EditStore {
   private readonly chunks = new Map<string, Map<number, VoxelValue>>();

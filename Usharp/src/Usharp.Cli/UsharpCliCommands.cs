@@ -457,11 +457,16 @@ public static class UsharpCliCommands
 
         var packs = new IUsharpDomainPack[] { UsharpDomainPack.Instance, UsharpComputePack.Instance };
         var compilation = UsharpCompilation.CompileSources(UsharpSourceLoader.FromPath(path), packs);
-        WriteDiagnostics(compilation.Diagnostics, output);
+        // 取值模式成功时 stdout 只留 JSON；有诊断（尤其 error）仍照常回显，便于重定向产物时定位。
+        if (!json || compilation.Diagnostics.Count > 0) WriteDiagnostics(compilation.Diagnostics, output);
         if (compilation.HasErrors) return ExitFailed;
 
         var result = UsharpComputeCompiler.Compile(compilation.Documents);
-        foreach (var diagnostic in result.Diagnostics) output.WriteLine($"   · {diagnostic}");
+        if (!json || result.Diagnostics.Count > 0)
+        {
+            foreach (var diagnostic in result.Diagnostics) output.WriteLine($"   · {diagnostic}");
+        }
+
         if (result.Diagnostics.Count > 0) return ExitFailed;
 
         var program = result.FindProgram(calcId);

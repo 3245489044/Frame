@@ -714,6 +714,8 @@ internal sealed class ComputeLowering
             if (map.Entries.Count == 0)
                 return Error(ComputeCodes.TypeMismatch, "空 map 字面量无法推断值类型", map.Line);
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            // 首个键必须先入栈才能与首个值配对（NewMap 按 count 逆序弹出 key/value）。
+            Emit(ComputeInstruction.PushString(map.Entries[0].Key), map.Line);
             var valueType = EmitExpression(map.Entries[0].Value);
             if (valueType is null) return null;
             foreach (var entry in map.Entries)

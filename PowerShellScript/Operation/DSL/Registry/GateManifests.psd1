@@ -875,6 +875,16 @@
         Note   = '公共 API 只允许加法：签名基线 Baselines\PublicApi.json 的条目不得删除/改签名（P2）；写开关 -UpdateBaseline 不在聚合器使用；负对照基线多余签名必红'
     }
 
+    UiRegionCarrier = @{
+        Domain = 'Agent'
+        Family = 'Presentation'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '区域承载（产出必须有承载区）：R1 非流区域生产者注册各行=1 / R2 NodesHtml 单一消费 / R3 面布尔清零 / R4 循环零区域分派 / R5 声明四处闭合 / R6 计划行在位；-SelfTest 第二 producer 等负对照必红'
+    }
+
     UiViewCatalog = @{
         Domain = 'Agent'
         Family = 'Presentation'

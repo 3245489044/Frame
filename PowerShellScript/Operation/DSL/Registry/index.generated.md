@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（181 件）
+## Agent（182 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -165,6 +165,7 @@
 | `UiProgramCoverage` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiProgramCoverage.ps1` |
 | `UiProjectionCapability` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiProjectionCapability.ps1` |
 | `UiReadOutcome` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiReadOutcome.ps1` |
+| `UiRegionCarrier` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiRegionCarrier.ps1` |
 | `UiRegionOwnership` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\UiRegionOwnership.gate.psd1` |
 | `UiRenderEntry` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiRenderEntry.ps1` |
 | `UiRevisionCacheStyle` | fast | 0 | Declaration | SingleSource | `` |

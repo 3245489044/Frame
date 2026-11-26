@@ -27,9 +27,10 @@
     脏而内容未再变（上次已构建过这份内容）⇒ Skip；脏且内容变了 ⇒ Build。
     只改 Docs/crash 等非构建文件不进入 B 判据（Test-BuildRelevantPath 过滤）。
 
-    账本：<RepoRoot>\BuildOutput\.build-gate\last-built.json（schema=build-gate-v2）
-          唯一写者 = 本脚本 -UpdateStamp（脏状态照写：账本记录「这份内容已构建过」）。
-          由唯一启动入口（Share\Launch\Invoke-Launch.ps1）在构建成功后调用。
+    账本：<RepoRoot>\BuildOutput\.build-gate\receipt.json（schema=build-receipt-v1）。
+          两阶段写点：-BeginIntent 写 intent.json、-CompleteReceipt 写 receipt.json；-UpdateStamp 为兼容轨迹。
+          旧 last-built.json 只读兼容一版（写侧不产）。
+          计划层（PlanRun）与 Build-Effective 均经这些入口落账，基础判定不读账本。
 
     退出码：0 = 需要编译 / 10 = 跳过（新鲜）/ 12 = 拒绝启动（跨代且脏，fail-closed）/ 2 = 前置失败（路径/模块缺失）
     用法：

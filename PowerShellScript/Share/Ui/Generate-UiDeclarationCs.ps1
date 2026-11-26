@@ -98,6 +98,18 @@ foreach ($c in @($document.containers)) {
 [void]$sb.AppendLine('        };')
 [void]$sb.AppendLine('')
 
+[void]$sb.AppendLine('        /// <summary>视图网格（列/行轨道 + 间距；唯一来源 = 声明 layout_*）。</summary>')
+[void]$sb.AppendLine('        public static readonly UiDeclarationLayoutRecord[] Layouts =')
+[void]$sb.AppendLine('        {')
+foreach ($l in @($document.layouts)) {
+    [void]$sb.AppendLine('            new UiDeclarationLayoutRecord { View = ' + (Cs-String $l.view) +
+        ', Columns = ' + (Cs-String $l.columns) +
+        ', Rows = ' + (Cs-String $l.rows) +
+        ', Gap = ' + (Cs-String $l.gap) + ' },')
+}
+[void]$sb.AppendLine('        };')
+[void]$sb.AppendLine('')
+
 [void]$sb.AppendLine('        /// <summary>视图程序（渲染序 = 产物序）。</summary>')
 [void]$sb.AppendLine('        public static readonly UiDeclarationViewRecord[] Views =')
 [void]$sb.AppendLine('        {')
@@ -108,8 +120,8 @@ foreach ($v in @($document.views)) {
             ', TitleLoc = ' + (Cs-String $_.titleLoc) + ', EmptyLoc = ' + (Cs-String $_.emptyLoc) +
             ', ReasonLoc = ' + (Cs-String $_.reasonLoc) +
             ', Producer = ' + (Cs-String $_.producer) +
-            ', Requires = ' + (Cs-Array @($_.requires)) + ', Suppressed = ' + (Cs-Array @($_.suppressed)) +
-            ', Column = ' + [int]$_.column + ', Span = ' + [int]$_.span +
+            ', Requires = ' + (Cs-Array @($_.requires)) +
+            ', Column = ' + [int]$_.column + ', Row = ' + [int]$_.row + ', Span = ' + [int]$_.span + ', RowSpan = ' + [int]$_.rowSpan +
             ', MaxHeight = ' + (Cs-String $_.maxHeight) + ', Overflow = ' + (Cs-String $_.overflow) +
             ', Actions = ' + (Cs-String $_.actions) + ' }'
         })

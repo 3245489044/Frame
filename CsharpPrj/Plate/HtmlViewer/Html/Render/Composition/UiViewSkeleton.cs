@@ -34,31 +34,10 @@ public static class UiViewSkeleton
         return MarkupTag.Element("section", attrs, UiMarkup.Trusted(inner));
     }
 
-    /// <summary>按视图程序产出「根 + 空容器」骨架（无壳；用于无壳渲染器的兜底与断言）。</summary>
-    public static string Build(UiViewBlueprint blueprint)
-    {
-        ArgumentNullException.ThrowIfNull(blueprint);
-        var builder = new StringBuilder(256);
-        foreach (var container in blueprint.Containers)
-            builder.Append(MarkupBlock.Render(
-                "div",
-                container.IsStream ? "region stream" : "region",
-                "region",
-                container.Key,
-                null));
-
-        return Wrap(blueprint.ViewKey, builder.ToString());
-    }
-
-    /// <summary>容器存在性断言（结构事实）：骨架中每个声明容器出现恰一次。</summary>
-    public static bool ContainsAllContainers(string html, UiViewBlueprint blueprint)
-    {
-        if (string.IsNullOrEmpty(html)) return false;
-        foreach (var key in blueprint.ContainerKeys)
-        {
-            if (html.IndexOf("data-name=\"" + key + "\"", StringComparison.Ordinal) < 0) return false;
-        }
-
-        return true;
-    }
+    /// <summary>
+    /// 视图根骨架已退役：容器骨架唯一出处 = 装配单源（HtmlShellProjector 的容器循环）。
+    /// <para>保留 <see cref="Wrap"/>（视图根包装）作为唯一结构出口；<c>Build</c>/<c>ContainsAllContainers</c>
+    /// 因零消费且构成「第二骨架」已删除（2026-11-26 布局单源方案 C3）。</para>
+    /// </summary>
+    private const string SkeletonRetired = "see: 2026-11-26 框架层区域布局与装配单源";
 }

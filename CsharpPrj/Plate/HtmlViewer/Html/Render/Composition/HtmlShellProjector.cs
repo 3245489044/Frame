@@ -112,14 +112,17 @@ public static class HtmlShellProjector
         string? refreshTitle = null,
         string? viewKey = null,
         IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
-        Func<string, string>? materialClassForSlot = null)
+        Func<string, string>? materialClassForSlot = null,
+        IReadOnlyDictionary<string, UiPlacement>? placements = null,
+        IReadOnlyDictionary<string, string>? absent = null,
+        UiLayoutSpec? layout = null)
     {
         ArgumentNullException.ThrowIfNull(slots);
         var present = new HashSet<string>(containers.Select(static c => c.Key), StringComparer.Ordinal);
 
         string Slot(string suffix) => UiViewContainerSlots.RegionKey(suffix);
 
-        string Block(string key, string fallbackClass, UiMarkup body, string surfaceSlot = "")
+        string Block(string key, string fallbackClass, UiMarkup body, string surfaceSlot = "", Action<MarkupAttrBatch>? extra = null)
         {
             var structure = markup is not null && markup.TryGetValue(key, out var found) ? found : null;
             var tag = string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag;
@@ -136,6 +139,15 @@ public static class HtmlShellProjector
             {
                 foreach (var pair in structure.Attributes) attrs.Data(pair.Key, pair.Value);
             }
+
+            // 格位单源（L3 零自动放置）：行/列/跨全落属性；缺席区域带 hidden + 原因 ⇒ 不占网格。
+            if (placements is not null && placements.TryGetValue(key, out var placement))
+            {
+                var reason = absent is not null && absent.TryGetValue(key, out var reasonCode) ? reasonCode : null;
+                UiLayoutProjection.Apply(attrs, placement, reason);
+            }
+
+            extra?.Invoke(attrs);
 
             return MarkupTag.Element(tag, attrs, body);
         }
@@ -176,7 +188,8 @@ public static class HtmlShellProjector
             undeclaredSlot.Append(UndeclaredSlot(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html));
 
         var main = Block(Slot("main"), "region", UiMarkup.Trusted(undeclaredSlot.Append(mainInner).ToString()),
-            SurfaceSlotOf(UiViewContainerSlot.Main));
+            SurfaceSlotOf(UiViewContainerSlot.Main),
+            attrs => ApplyGrid(attrs, layout));
         var selectorRegion = present.Contains(Slot("seg"))
             ? Block(Slot("seg"), "seg region", slots.Selector)
             : string.Empty;
@@ -207,6 +220,14 @@ public static class HtmlShellProjector
             });
 
         return RenderViewRoot(html, viewKey);
+    }
+
+    /// <summary>网格容器属性（值 = 视图键；样式唯一来源 = 声明 layout_*，禁第二份 CSS 常量）。</summary>
+    private static void ApplyGrid(MarkupAttrBatch attrs, UiLayoutSpec? layout)
+    {
+        if (layout is null || !layout.IsDeclared) return;
+        attrs.Add(UiLayoutProjection.GridAttribute, layout.ViewKey);
+        attrs.Add("style", layout.GridStyle);
     }
 
     /// <summary>结构槽 → 语义表面槽（材质类解析键；与容器派生槽同词表，禁第二套命名）。</summary>
@@ -251,7 +272,9 @@ public static class HtmlShellProjector
         UiShellSlots shellSlots,
         IReadOnlyDictionary<string, UiMarkup>? containerContents,
         IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
-        Func<string, string>? materialClassForSlot = null)
+        Func<string, string>? materialClassForSlot = null,
+        IReadOnlyDictionary<string, UiPlacement>? placements = null,
+        IReadOnlyDictionary<string, string>? absent = null)
     {
         ArgumentNullException.ThrowIfNull(containers);
         ArgumentNullException.ThrowIfNull(shellSlots);
@@ -271,8 +294,12 @@ public static class HtmlShellProjector
             var value = ComposeBody(slot, container.Key, contents, shellSlots, UiMarkup.Empty);
             // 一次解析（B）：装配边界即唯一判定层；之后只搬运节点（RawText 不再跨进程）。
             var parsed = HtmlNodeParser.Parse(value.Html, preserveWhitespace: true);
-            composed[container.Key] = markup is not null && markup.TryGetValue(container.Key, out var structure)
-                ? WrapNode(container.Key, parsed, structure, SurfaceSlotOf(slot), materialClassForSlot)
+            SurfaceContainerMarkup? structure = null;
+            var hasStructure = markup is not null && markup.TryGetValue(container.Key, out structure);
+            // 格位属性必须落在每个容器上（无结构标记时也包一层 div）：L3 零自动放置的载体。
+            composed[container.Key] = hasStructure || placements is not null
+                ? WrapNode(container.Key, parsed, hasStructure ? structure : null, SurfaceSlotOf(slot),
+                    materialClassForSlot, placements, absent)
                 : parsed;
         }
 
@@ -328,7 +355,10 @@ public static class HtmlShellProjector
             UiMarkup.Trusted(inner));
 
     private static UiNode WrapNode(
-        string key, UiNode content, SurfaceContainerMarkup? structure, string surfaceSlot, Func<string, string>? materialClassForSlot)
+        string key, UiNode content, SurfaceContainerMarkup? structure, string surfaceSlot,
+        Func<string, string>? materialClassForSlot,
+        IReadOnlyDictionary<string, UiPlacement>? placements = null,
+        IReadOnlyDictionary<string, string>? absent = null)
     {
         var tag = string.IsNullOrWhiteSpace(structure?.Tag) ? "div" : structure!.Tag;
         // 类名去重：声明类若已含 region（如 "region panel"）不得拼成 "region region panel"。
@@ -352,6 +382,13 @@ public static class HtmlShellProjector
         if (structure is not null)
         {
             foreach (var pair in structure.Attributes) attributes["data-" + pair.Key] = pair.Value;
+        }
+
+        // 格位属性（节点路径唯一发射点；与字符串壳同一组属性名）。
+        if (placements is not null && placements.TryGetValue(key, out var placement))
+        {
+            var reason = absent is not null && absent.TryGetValue(key, out var found) ? found : null;
+            UiLayoutProjection.ApplyTo(attributes, placement, reason);
         }
 
         // 片段根（Tag=""）⇒ 透传其子节点；纯文本根 ⇒ 单文本节点（不得把片段再当 Raw 子节点）。

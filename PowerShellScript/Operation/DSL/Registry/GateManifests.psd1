@@ -18,6 +18,15 @@
       Note   = '区域单层化（S1/S2）：五件套=0 ∧ Evaluate 定义=1 · RegionLayoutStyleModule=0 · 尺寸三值 · 绑定闭合 · 无字符串拼 HTML · 面词表单源 · 正对照 · 负对照必红'
   }
 
+  RegionLayoutCoverage = @{
+      Domain = 'Agent'
+      Family = 'Presentation'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '区域布局单源：格位完备/唯一/不越界 · 零自动放置（属性产出点=1 ∧ CSS 按名格位=0）· 缺席即不参与 · 空态仅 present · 正对照 · 负对照必红'
+  }
+
   RegionEmptyOutlet = @{
       Domain = 'Agent'
       Family = 'Presentation'

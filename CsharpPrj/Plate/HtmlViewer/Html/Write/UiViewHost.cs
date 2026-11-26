@@ -57,7 +57,7 @@ public sealed class UiViewHost
         if (string.IsNullOrWhiteSpace(viewKey)) return UiViewTransition.Keep(CurrentView);
 
         var key = viewKey!.Trim();
-        if (!_catalog.TryGet(key, out var blueprint))
+        if (!_catalog.TryGet(key, out _))
         {
             _onDiagnostic?.Invoke("view-program-missing:" + key);
             return UiViewTransition.Keep(CurrentView);
@@ -79,7 +79,12 @@ public sealed class UiViewHost
             return UiViewTransition.Keep(CurrentView);
         }
 
-        if (string.IsNullOrWhiteSpace(rootHtml)) rootHtml = UiViewSkeleton.Build(blueprint);
+        if (string.IsNullOrWhiteSpace(rootHtml))
+        {
+            // 骨架兜底已下线（第二骨架 = 双实现）：根投影为空 ⇒ 显式拒绝并保留旧根，原因可见。
+            Reject(key, "view_root_empty:" + key);
+            return UiViewTransition.Keep(CurrentView);
+        }
 
         var from = CurrentView;
         if (!_lease.Mount(new MountedView(key, rootHtml))) return UiViewTransition.Keep(CurrentView);

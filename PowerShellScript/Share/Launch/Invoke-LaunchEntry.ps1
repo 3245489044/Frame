@@ -187,22 +187,6 @@ function Write-LaunchVerdict {
 # 验收降级修订（E4）：A5（S5）晚于计划验收（S4）执行；fail-open 继续启动时若不改账，
 # acceptance 会与「A5 跨组漂移 = 混合代」并存 ⇒ 假绿。修订面只降不升（green → unproven），
 # 且只改启动门读取的 gate 目录账本；不创建、不升级、不把红改绿。
-function Set-LaunchAcceptanceUnproven {
-    param([string]$RepoRoot, [string]$Reason, [string[]]$Evidence = @())
-    $acceptancePath = Join-Path $RepoRoot 'BuildOutput\.build-gate\acceptance.json'
-    if (-not (Test-Path -LiteralPath $acceptancePath)) { return $false }
-    $doc = $null
-    try { $doc = Get-Content -LiteralPath $acceptancePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
-    if ($null -eq $doc -or [string]$doc.state -ne 'green') { return $false }
-    $doc.state = 'unproven'
-    $doc.reason = ('{0}+downgrade:{1}' -f [string]$doc.reason, $Reason)
-    $doc | Add-Member -NotePropertyName 'revision' -NotePropertyValue ([ordered]@{
-            at = (Get-Date).ToString('o'); by = 'launch:S5'; state = 'unproven'; reason = $Reason
-            evidence = @($Evidence | Select-Object -First 20)
-        }) -Force
-    [IO.File]::WriteAllText($acceptancePath, (($doc | ConvertTo-Json -Depth 8) + "`n"), [Text.UTF8Encoding]::new($false))
-    return $true
-}
 
 # 失败/命令模式统一出口：先按契约 Window.HoldOnFailure 保持窗口，再退出。
 # 判据载体 = 退出码（结构事实）；禁把「失败停窗」留给 bat（bat 已零逻辑）。
@@ -506,7 +490,7 @@ if ($null -ne $gateJson) {
 $decisionColor = if ($decision -eq 'Skip') { 'Green' } else { 'Yellow' }
 Write-LaunchConsole ("  构建判定：{0}（{1}）" -f $decision, $reason) $decisionColor
 if ($reason -like 'worktree-dirty:*') {
-    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；显式构建用 --fast（窄集；全量入口已删除）' 'DarkGray'
+    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；由编排层按判决表执行（build -Stage run）。' 'DarkGray'
 }
 
 # 命令模式：只出证据，不构建、不启动
@@ -543,7 +527,7 @@ if ($decision -eq 'Refuse') {
             if ($null -eq $s) { continue }
             Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
         }
-        Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，用 --fast 显式重建后再启动。' 'DarkGray'
+        Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，重跑编排（build -Stage run）后启动。' 'DarkGray'
         $decision = 'Skip'
         $skipReason = 'stale-generation'
         # E3：改判后重算并重发判定行（trace/控制台/env 同源）；否则仍写着 decision=Build 而实际跳过构建。
@@ -562,12 +546,7 @@ if ($decision -eq 'Refuse') {
             if ($null -eq $s) { continue }
             Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
         }
-        $fastHint = if ($reason -like 'judge-unavailable:*') {
-            '先修复判据（git / BuildTargetMap.props / 工作树状态）再启动'
-        }
-        else { 'UI启动.bat --fast（按改动收敛构建面；作用域由计划层计算）' }
-        Write-LaunchConsole ('  处置（二选一）：① {0} ② 收敛/暂存工作树改动后再启动' -f $fastHint) 'Yellow'
-        Write-LaunchConsole '  说明：按策略不自动编译脏工作区，但也不允许用旧代产物启动（会以 TypeLoadException 在运行期炸）。' 'DarkGray'
+        Write-LaunchConsole '  处置：重跑构建编排（build -Stage run）；引擎按判决表 Remediation 自愈（bootstrap / re-measure），禁人工 flag。' 'Yellow'
         Exit-Launch -Code 7
     }
 }
@@ -804,29 +783,7 @@ foreach ($precondition in @($contract['Preconditions'])) {
                     Write-LaunchConsole '  [WARN] 装配闭包不完整（见上方缺件清单）⇒ fail-open 继续启动；缺件时宿主可能启不来。' 'Yellow'
                     # E4：A5 跨组内容不一致 = 混合代。S3 对跨代 fail-closed；本处虽 fail-open 继续运行，
                     # 但验收账不得保持 green（否则「已知漂移」与「绿色验收」并存）。
-                    $closureDrift = @($closureText | Where-Object { $_ -match '\[A5\]' })
-                    # 同源合并：批次末收敛账（acceptance.facts.convergence.closure.unmatched）与 A5 行计数取并集，
-                    # 只降不升（green→unproven）；缺账 ⇒ 计 0（不猜、不升级）。
-                    $closureUnmatched = 0
-                    try {
-                        $accPath = Join-Path $repoRoot 'BuildOutput\.build-gate\acceptance.json'
-                        if (Test-Path -LiteralPath $accPath) {
-                            $accDoc = Get-Content -LiteralPath $accPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                            if ($null -ne $accDoc.facts -and $null -ne $accDoc.facts.convergence -and $null -ne $accDoc.facts.convergence.closure) {
-                                $closureUnmatched = [int]$accDoc.facts.convergence.closure.unmatched
-                            }
-                        }
-                    }
-                    catch { $closureUnmatched = 0 }
-                    $driftCount = [Math]::Max($closureDrift.Count, $closureUnmatched)
-                    if ($driftCount -gt 0) {
-                        $downgraded = Set-LaunchAcceptanceUnproven -RepoRoot $repoRoot `
-                            -Reason ('closure-drift:{0}' -f $driftCount) -Evidence $closureDrift
-                        # 只落事实：降级是否落账 + 漂移计数；验收状态由 Write-LaunchVerdict 读回账本后渲染。
-                        Write-LaunchTrace 'STEP' ("[S5] A5 跨组漂移 {0} 项 ⇒ acceptance 降级写入={1}（只降不升）" -f $closureDrift.Count, $downgraded)
-                        $script:LaunchVerdict.closure.drift = $closureDrift.Count
-                        $script:LaunchVerdict.acceptance = 'unknown'
-                    }
+                    Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包不完整（exit {0}）：漂移事实由 closure-facts 承载，验收状态唯一写点 = 判决表出口。' -f $closureRc)
                 }
                 else {
                     Write-LaunchConsole '[launch] exit 3：装配闭包不完整（见上方缺件清单）' 'Red'

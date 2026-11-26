@@ -29,6 +29,7 @@
         Value   = @{
             PlanRun        = 'Projects\BuildFramework\Plan\PlanRun.psm1'
             PlanBaseline   = 'Projects\BuildFramework\Plan\PlanBaseline.psm1'
+            Decision       = 'Projects\BuildFramework\Scope\BuildScopeDecision.psd1'
             BuildEntry     = 'Projects\BuildFramework\Entry\Build.ps1'
             ScanFiles      = @(
                 'Projects\BuildFramework\Mapping\BuildScope.psm1'

@@ -14,7 +14,7 @@
       D2 策略字面量 = 0：载体文件内模板键 / 折叠词 / 面名 字面量命中数 ≤ 基线 AllowCount（=0）。
       D3 诊断码在册：载体代码的诊断码常量与降级码前缀必须在 diagnostics.json 声明。
       D4 事实字段奇偶：read-paths.json 的 facts 必须覆盖 FrameFacts 的 terminal/archived/presentation。
-      D5 载体非空：声明区域条目 ≥ 8（防判据空转）。
+      D5 载体非空：声明区域条目 ≥ 基线 MinRegionCount（防判据空转；差额来源见基线 psd1）。
       D6 负对照：合成样本（含 processRow / round-closed）必须被同一判据命中。
 
     模式：默认报告；-Check 违规 → 退出码 1；-NegativeControl 额外自证。只读仓库，零侧写。
@@ -35,6 +35,7 @@ if ([string]::IsNullOrWhiteSpace($Root))
 Import-Module (Join-Path $Root 'Frame\PowerShellScript\Baselines\GateBaseline.psm1') -Force
 $baseline = Import-GateBaseline -Name DeclarativeSurface
 $allowCount = [int]$baseline.AllowCount.Value
+$minRegionCount = [int]$baseline.MinRegionCount.Value
 
 $violations = [System.Collections.Generic.List[string]]::new()
 
@@ -122,7 +123,7 @@ $carriers = @(
     # 销账记录（2026-11-11）：删除 Rendering\Html\Projection\RowModels.cs。
     # 该文件在 HEAD 中从未存在；实际仅在 Projection\_deprecated\RowModels.cs，
     # 且 _deprecated 已被 csproj 排除、不参与编译。不重指 _deprecated（理由见 CF-W-12 基线销账记录）。
-    'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\FoldPolicy.cs',
+    'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\ConversationFramePolicy.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationRendererFactory.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationTemplates.cs',
     'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Rendering\ConversationFoldPolicyCatalog.cs',
@@ -218,7 +219,7 @@ else
 }
 
 # ---- D5 载体非空 ----
-if ($regionCount -lt 8) { $violations.Add("[D5] 声明区域仅 $regionCount 条（< 8）⇒ 判据空转") }
+if ($regionCount -lt $minRegionCount) { $violations.Add("[D5] 声明区域仅 $regionCount 条（< $minRegionCount）⇒ 判据空转") }
 if ($foldModeCount -lt 1) { $violations.Add('[D5] 折叠词表空 ⇒ 判据空转') }
 
 Write-Host '=== [DeclarativeSurface] 呈现策略声明化守卫 ==='

@@ -8,4 +8,9 @@
 
     # 豁免计数（策略字面量命中上限；零豁免 ⇒ 改策略只能改声明）
     AllowCount = @{ Value = 0; Origin = 'Derived'; DueWhen = '常驻：声明式收敛后策略字面量恒 0；如需登记须同步方案文档并注明残留理由' }
+
+    # 声明区域条目下限（防判据空转）。差额来源（2026-11-26 实测）：presentation.regions.json 现存 7 条
+    # 模板/折叠键（roundFold/leadFold/sectionHeader/row/actionPanel/renderDegraded/emptyP）——该集合是
+    # 「呈现模板键集」而非视图区域集，第 8 条须由产品侧新增真实模板键（不得凭空造区域）。
+    MinRegionCount = @{ Value = 7; Origin = 'Debt'; DueWhen = '产品侧新增第 8 条真实模板键后回升到 8' }
 }

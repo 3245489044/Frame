@@ -882,7 +882,27 @@
         Args   = @{ Check = $true; SelfTest = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '区域承载（产出必须有承载区）：R1 非流区域生产者注册各行=1 / R2 NodesHtml 单一消费 / R3 面布尔清零 / R4 循环零区域分派 / R5 声明四处闭合 / R6 计划行在位；-SelfTest 第二 producer 等负对照必红'
+        Note   = '区域承载（产出必须有承载区）：R1 非流区域按声明 producer id 注册各=1（禁枚举匹配）/ R2 NodesHtml 单一消费 / R3 面布尔清零 / R4 循环零区域分派 / R5 声明四处闭合 / R6 计划行在位；-SelfTest 第二 producer 等负对照必红'
+    }
+
+    UiControlSurface = @{
+        Domain = 'Agent'
+        Family = 'Presentation'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'UI 控制面（U-A/U-C/U-D/U-I + 正对照 regions=5/locs>=339/containers=21）：surface_view_ 记录=0 / UiView 无 regions 列 / 产物区域逐项具值 / 运行时零 region.Kind 判定 / 非活动区域不建容器；数值单源 Baselines\Ui\UiControlSurface.psd1；-SelfTest 四类合成样本必红'
+    }
+
+    ReasonCodeClosure = @{
+        Domain = 'Agent'
+        Family = 'Presentation'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '原因码闭集：UiReasonCodes ⊆ 产物 kind=reason 的 key 集 / reason.value ∈ 已声明 loc / alias.value ∈ reason key 集 / 正对照 reason>=26 ∧ alias>=5；SurfaceReasonCodes 以基线白名单显式列出（待文案授权）；-SelfTest 四类合成样本必红'
     }
 
     UiViewCatalog = @{
@@ -1881,6 +1901,14 @@
         Tier   = 'fast'
         Expect = 0
         Note   = 'TD1 债务到期巡检：扫描 reachability/structure 基线事实行 + 账本 Overrides/NamingVariants 的 DueWhen；到期未清即红，无日期 ⇒ attest（不可判定，不伪装为通过）'
+    }
+
+    TestRunFaceAligned = @{
+        Domain = 'TestLayout'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '装载面对齐：BuildOutput\Debug 平铺面 ↔ net10.0-windows 同名 dll SHA256 全等 ∧ 缺件=0；正对照 run dll >= 基线 MinRunDlls（面坍缩 ⇒ 红）；-SelfTest 合成差异/缺件必红（内容指纹，非 mtime）'
     }
 
     TestSpecsSource = @{

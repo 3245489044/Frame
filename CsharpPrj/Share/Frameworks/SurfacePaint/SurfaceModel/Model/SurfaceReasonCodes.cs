@@ -4,7 +4,8 @@ namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>
 /// 渲染/概览可见性的**原因码单源**（受控词；禁各层手写字面量）。
-/// <para>登记面：<c>Config\ui\ui-reason-loc.json</c>（码 → 文案坐标）；未登记码按“未知”占位渲染（fail-visible）。</para>
+/// <para>登记面：<c>Projects\Plug\Agent\Config\ui\ui-loc.ushar</c>（<c>kind=reason</c>，<c>key</c>=码）；
+/// 未登记码由 <c>ReasonCodeClosure</c> 门判红（本类为白名单待办，见施工单 §5 U4）。</para>
 /// </summary>
 public static class SurfaceReasonCodes
 {

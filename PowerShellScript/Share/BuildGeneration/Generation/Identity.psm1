@@ -339,7 +339,46 @@ function Test-GenerationSame {
     return [string]::Equals($RecordedGeneration, $CurrentGeneration, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function New-GenerationRecord {
+    <#
+    .SYNOPSIS
+        生产代记录（唯一构造点）：schema 字面量只在本函数出现，其余写者一律复用它。
+    .DESCRIPTION
+        为什么：来源域记录由多个域写者产出，若各写一份 schema 字面量 ⇒ 「同事实多实现」，
+        且 schema 升级必然漂移（门禁 S3 会判「generation-v2 写点 > 1」）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Scope,
+        [AllowEmptyString()][string]$Generation = '',
+        [AllowEmptyString()][string]$SourceDigest = '',
+        [string]$Toolchain = 'unspecified',
+        [AllowEmptyString()][string]$BuildId = '',
+        [System.Collections.IDictionary]$Artifacts = $null,
+        [AllowEmptyCollection()][string[]]$Inputs = @(),
+        [System.Collections.IDictionary]$Extra = $null
+    )
+
+    $doc = [ordered]@{
+        schema       = 'generation-v2'
+        scope        = [string]$Scope
+        generation   = [string]$Generation
+        sourceDigest = [string]$SourceDigest
+        toolchain    = [string]$Toolchain
+        buildId      = [string]$BuildId
+        artifacts    = $(if ($null -ne $Artifacts) { $Artifacts } else { [ordered]@{} })
+        inputs       = @($Inputs)
+    }
+    if ($null -ne $Extra) {
+        foreach ($key in @($Extra.Keys)) {
+            if ([string]::IsNullOrWhiteSpace([string]$key)) { continue }
+            $doc[[string]$key] = $Extra[$key]
+        }
+    }
+    return $doc
+}
+
 Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceRelativePath,
+    New-GenerationRecord,
     ConvertTo-ProvenanceMtimeTicks,
     Get-ProvenanceDigest, Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex,
     Get-ProvenanceIndexedFileHashes, Get-ProvenanceIndexedDigest, New-ProvenanceBuildId,

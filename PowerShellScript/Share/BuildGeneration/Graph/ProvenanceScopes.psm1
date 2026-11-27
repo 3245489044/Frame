@@ -366,16 +366,9 @@ function Write-ProvenanceDomainRecords {
         $generation = Get-GenerationIdentityHash -SourceDigest $sourceDigest -Configuration $Configuration -ToolchainId $toolchain
         $inputRel = @($allInputs | ForEach-Object { Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath ([string]$_) } | Sort-Object -Unique)
 
-        $record = [ordered]@{
-            schema       = 'generation-v2'
-            scope        = [string]$scope.ScopeId
-            generation   = $generation
-            sourceDigest = $sourceDigest
-            toolchain    = $toolchain
-            buildId      = $buildId
-            artifacts    = $artifacts
-            inputs       = @($inputRel)
-        }
+        $record = New-GenerationRecord -Scope ([string]$scope.ScopeId) -Generation $generation `
+            -SourceDigest $sourceDigest -Toolchain $toolchain -BuildId $buildId `
+            -Artifacts $artifacts -Inputs @($inputRel)
 
         $path = Join-Path $root 'provenance.json'
         $previous = Read-GenerationRecord -Path $path -Kind generation
@@ -435,8 +428,8 @@ function Invoke-ProvenanceScopesSelfTest {
         if ($bad.Ok) { $violations.Add('负对照失败：TargetPath 缺失仍判合规') }
         if (@($bad.Unmapped).Count -ne 1) { $violations.Add('负对照失败：未映射工程未登记') }
 
-        # 负对照：注入边 ⇒ 上游变化（无需改声明）
-        $injected = Resolve-ProvenanceScopes -Projects @($pa, [pscustomobject]@{ Path = $pa.Path; TargetPath = $pa.TargetPath; AssemblyName = 'A'; References = @('B') }) -RepoRoot $fixture
+        # 负对照：注入引用边 ⇒ 上游变化（无需改声明）
+        $injected = Resolve-ProvenanceScopes -Projects @($pa, $pb, [pscustomobject]@{ Path = $pa.Path; TargetPath = $pa.TargetPath; AssemblyName = 'A'; References = @('B'); ProjectReferences = @($pb.Path) }) -RepoRoot $fixture
         $aScope = @($injected.Scopes | Where-Object { @($_.Members) -contains $pa.Path })
         if ($aScope.Count -ne 1 -or @($aScope[0].UpstreamIds).Count -eq 0) { $violations.Add('负对照失败：注入引用边未改变域上游') }
 

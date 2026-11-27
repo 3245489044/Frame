@@ -37,7 +37,7 @@ Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, 
     Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment, Test-ProvenanceLoadGroupAlignment, Test-ProvenanceSourceToProduct,
     Test-ProvenanceAssemblyScope,
     Invoke-ProvenanceSelfTest,
-    Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame,
+    Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame, New-GenerationRecord,
     Read-GenerationRecord, Get-GenerationRecordGeneration, Get-GenerationRecordSchema,
     ConvertFrom-LegacyConsumedRecord,
     Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedClosure, Test-GenerationJudge

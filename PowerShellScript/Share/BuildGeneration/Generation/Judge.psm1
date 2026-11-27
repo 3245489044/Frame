@@ -605,13 +605,15 @@ function Test-ProvenanceConsumerAlignment {
 
         if ($records.Count -eq 0) {
             $producer = $producers[[string]$upstreamScopes[0]]
+            # 未登记任何消费记录 ⇒ 该域未曾启用来源判定（记录是 opt-in；不是「记录丢失」）。
+            # 与 Unrecorded（曾启用但记录缺失/不可读）区分：否则派生域越多，启动门越会永久判 Build。
             $rows.Add([pscustomobject]@{
                 Scope = $c.Scope; Name = $c.Scope; RecordPath = $productRoot
-                State = 'Unrecorded'; Reason = 'no-consumed-record'; MissingSide = 'recorded'
+                State = 'NotEnrolled'; Reason = 'no-consumed-record'; MissingSide = 'recorded'
                 RecordedDigest = ''; CurrentDigest = $(if ($producer) { [string]$producer.Generation } else { '' })
                 RecordedGeneration = ''; CurrentGeneration = $(if ($producer) { [string]$producer.Generation } else { '' })
                 Reproducible = 'unavailable'
-                Evidence = @(('期望写者=消费方构建（{0}）; 声明面={1}' -f $glob, $DeclarationsPath))
+                Evidence = @(('未登记消费记录（未启用来源判定）: glob={0}; 域={1}' -f $glob, $productRoot))
             })
             continue
         }

@@ -82,7 +82,7 @@ else {
 
 $faceRoot = ''
 $artifactRoot = ''
-$producerRoot = ''
+$producerRoots = @()
 $attestationRelative = ''
 if ($null -ne $graph) {
     if ($null -eq $graph.faces -or -not $graph.faces.ContainsKey($faceId)) {
@@ -92,24 +92,40 @@ if ($null -ne $graph) {
         $faceRoot = ([string]$graph.faces[$faceId].faceRoot).Replace('$(Configuration)', $Configuration)
         $attestationRelative = [string]$graph.faces[$faceId].attestation
     }
-    if ($null -ne $graph.provenance -and $null -ne $graph.provenance.consumers -and $graph.provenance.consumers.ContainsKey($faceId)) {
-        $artifactRoot = ([string]$graph.provenance.consumers[$faceId].productRoot).Replace('$(Configuration)', $Configuration)
-    }
+    # 产物根 = 装载面自身根（faces.faceRoot 已声明）；不再依赖手写来源域块。
+    $artifactRoot = $faceRoot
     if ([string]::IsNullOrWhiteSpace($artifactRoot)) {
         $violations.Add(("G1 消费域 '{0}' 未声明产物根（无法判定同源）" -f $faceId))
     }
     if (-not [string]::IsNullOrWhiteSpace($faceRoot)) { $faceRoot = [IO.Path]::GetFullPath((Join-Path $repo $faceRoot)) }
     if (-not [string]::IsNullOrWhiteSpace($artifactRoot)) { $artifactRoot = [IO.Path]::GetFullPath((Join-Path $repo $artifactRoot)) }
-    # 上游（权威）产物根：共享核心件不在本插件产物根内，按「消费边派生上游」（{p | faceId ∈ consumers(p)}）解析。
-    if ($null -ne $graph.provenance -and $null -ne $graph.provenance.consumers -and $graph.provenance.consumers.ContainsKey($faceId) -and
-        $null -ne $graph.provenance.producers) {
-        $upstreamId = @($graph.provenance.producers.Keys | Where-Object {
-                @($graph.targets[[string]$_].consumers) -contains $faceId
-            } | Sort-Object | Select-Object -First 1)
-        if ($upstreamId.Count -gt 0 -and $graph.provenance.producers.ContainsKey([string]$upstreamId[0])) {
-            $producerRoot = ([string]$graph.provenance.producers[[string]$upstreamId[0]].outputRoot).Replace('$(Configuration)', $Configuration)
-            if (-not [string]::IsNullOrWhiteSpace($producerRoot)) { $producerRoot = [IO.Path]::GetFullPath((Join-Path $repo $producerRoot)) }
+    # 上游（权威）产物根：派生域表（Graph\ProvenanceScopes.psm1 写者）中「本装载面所属域的 Upstream」。
+    $scopeProps = Join-Path $repo 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
+    if ((Test-Path -LiteralPath $scopeProps -PathType Leaf) -and -not [string]::IsNullOrWhiteSpace($artifactRoot)) {
+        try {
+            [xml]$scopeDoc = Get-Content -LiteralPath $scopeProps -Raw -Encoding UTF8
+            $producerTable = @{}
+            foreach ($node in @($scopeDoc.Project.ItemGroup.ProvenanceScope)) {
+                if ($null -eq $node) { continue }
+                if ([string]$node.Role -eq 'Producer') {
+                    $rootRel = ([string]$node.OutputRoot).Replace('$(Configuration)', $Configuration)
+                    if (-not [string]::IsNullOrWhiteSpace($rootRel)) { $producerTable[[string]$node.Include] = $rootRel }
+                    continue
+                }
+                $productRel = ([string]$node.ProductRoot).Replace('$(Configuration)', $Configuration)
+                if ([string]::IsNullOrWhiteSpace($productRel)) { continue }
+                $productAbs = [IO.Path]::GetFullPath((Join-Path $repo $productRel)).TrimEnd('\')
+                if (-not [string]::Equals($productAbs, $artifactRoot.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $tokens = @(([string]$node.Upstream) -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                foreach ($tok in $tokens) {
+                    if (-not $producerTable.ContainsKey([string]$tok)) { continue }
+                    $rootRel = [string]$producerTable[[string]$tok]
+                    if ([string]::IsNullOrWhiteSpace($rootRel)) { continue }
+                    $producerRoots += [IO.Path]::GetFullPath((Join-Path $repo $rootRel))
+                }
+            }
         }
+        catch { $violations.Add(("G1 派生域表不可解析：{0}" -f $_.Exception.Message)) }
     }
 }
 
@@ -134,13 +150,13 @@ $sameRoot = (-not [string]::IsNullOrWhiteSpace($faceRoot) -and -not [string]::Is
 foreach ($name in @($representatives)) {
     # 代表件按「装载面根 → 上游产物根 → 本域产物根」定位（共享核心件不在插件产物根内）。
     $facePath = ''
-    foreach ($r in @($faceRoot, $producerRoot, $artifactRoot)) {
+    foreach ($r in @(@($faceRoot) + @($producerRoots) + @($artifactRoot))) {
         if ([string]::IsNullOrWhiteSpace($r)) { continue }
         $candidate = Join-Path $r $name
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { $facePath = $candidate; break }
     }
     $artifactPath = ''
-    foreach ($r in @($artifactRoot, $producerRoot)) {
+    foreach ($r in @(@($artifactRoot) + @($producerRoots))) {
         if ([string]::IsNullOrWhiteSpace($r)) { continue }
         $candidate = Join-Path $r $name
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { $artifactPath = $candidate; break }

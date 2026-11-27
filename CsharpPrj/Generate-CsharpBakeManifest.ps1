@@ -444,24 +444,15 @@ if ($entries.Count -gt 0) {
             }
         }
     }
-    $provenanceRecord = [ordered]@{
-        schema       = 'generation-v2'
-        scope        = 'frame-csharp'
-        generation   = $generation
-        sourceDigest = $sourceDigest
-        toolchain    = $toolchain
-        buildId      = $buildId
-        artifacts    = $artifacts
-        inputs       = $inputRel
-        # 越域工程仅可见化，不入世代记录（D5）。
-        # 产物字节只作 Reproducible 证据，不参与身份（B2b）。
-        # 旧 v1 的 outputs 坐标已移除（身份不再依赖逐件产物路径）。
-    }
-    # 越域产物单列（可见化，不进身份面）：其归属域须自行声明来源。
-    if ($foreignArtifacts.Count -gt 0) { $provenanceRecord['foreignArtifacts'] = $foreignArtifacts }
+    $extra = [ordered]@{}
+    # 越域产物单列（可见化，不进身份面）：其归属域须自行产出记录。
+    if ($foreignArtifacts.Count -gt 0) { $extra['foreignArtifacts'] = $foreignArtifacts }
     # 程序集级输入面（I2）：消费方按 -Assemblies 只判本工程引用集；整区 generation 仍作兜底。
-    if ($assemblyScopes.Count -gt 0) { $provenanceRecord['assemblies'] = $assemblyScopes }
-    if ($null -ne $reproducible) { $provenanceRecord['reproducible'] = $reproducible }
+    if ($assemblyScopes.Count -gt 0) { $extra['assemblies'] = $assemblyScopes }
+    if ($null -ne $reproducible) { $extra['reproducible'] = $reproducible }
+    $provenanceRecord = New-GenerationRecord -Scope 'frame-csharp' -Generation $generation `
+        -SourceDigest $sourceDigest -Toolchain $toolchain -BuildId $buildId `
+        -Artifacts $artifacts -Inputs @($inputRel) -Extra $extra
     Write-ProvenanceRecord -Path $provenancePath -Record $provenanceRecord
     Write-Host ("[CsharpBakeManifest] generation 已记录：{0}（generation={1}, artifacts={2}）" -f $provenancePath, $generation.Substring(0, [Math]::Min(12, $generation.Length)), $artifacts.Count) -ForegroundColor DarkGray
 }

@@ -84,6 +84,13 @@ function Get-BakeConsumerSpecs {
             $root = $productRoot.Substring(0, $productRoot.Length - $suffix.Length)
         }
         if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        # 只判「已登记消费记录」的域：记录 = 该域已启用来历判定（结构事实）；未启用域不在此判据面。
+        $absProduct = if ([IO.Path]::IsPathRooted($productRoot)) { $productRoot } else { Join-Path $RepoRoot $productRoot }
+        $enrolled = $false
+        if (Test-Path -LiteralPath $absProduct -PathType Container) {
+            $enrolled = $null -ne (Get-ChildItem -LiteralPath $absProduct -Filter '*.consumed.json' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)
+        }
+        if (-not $enrolled) { continue }
         $specs.Add([pscustomobject]@{ Name = [string]$node.Include; Root = $root })
     }
     return @($specs)

@@ -56,9 +56,16 @@
         Layer    = 'gate'
     }
 
+    ProvenanceScopeCoverage = @{
+        Declared = 'ProvenanceScopeCoverage'
+        Carrier  = 'refs.json TargetPath 覆盖计数（mapped==total）+ 声明面 provenance 命中数=0 + 派生表域集==事实复算'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-ProvenanceScopeCoverage.ps1'
+        Layer    = 'gate'
+    }
+
     ProvenanceScopeProjection = @{
         Declared = ''
-        Carrier  = '图声明消费边派生集合 ⇔ ProvenanceSets.props Upstream'
+        Carrier  = '派生域表 ⇔ 事实复算（TargetPath + 引用边）：Producer 有 OutputRoot/Record / Upstream ⊆ Producer / 不自比'
         Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-ProvenanceScopeProjection.ps1'
         Layer    = 'gate'
     }

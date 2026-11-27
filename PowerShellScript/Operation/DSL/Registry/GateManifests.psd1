@@ -4089,12 +4089,20 @@
         Note   = '引用闭合门控：Test-BuildReferenceClosed 定义点=1 / -NoProjectReferences 传参点=1 / 传参由闭合开关驱动 / 去包裹必红'
     }
 
+    ProvenanceScopeCoverage = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '来源域覆盖（派生）：TargetPath 非空 ∧ mapped==total ∧ 域唯一 ∧ 角色/上游与引用边一致 ∧ 声明面无 provenance 块 ∧ 派生表==事实复算 ∧ 负对照必红'
+    }
+
     ProvenanceScopeProjection = @{
         Domain = 'Build'
         Args   = @{ Check = $true; SelfTest = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '上游域投影：生产者 outputRoot/record 非空 / Upstream = 消费边派生集合（禁手列）/ 产物根不自比'
+        Note   = '上游域投影（派生表）：Producer 有 OutputRoot/Record / Consumer.Upstream ⊆ Producer / 不自比 / 事实可用时域集==复算（无事实显式 Unavailable）'
     }
 
     BuildAcceptanceSchema = @{

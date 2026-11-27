@@ -17,7 +17,12 @@ param(
     [string]$Configuration = 'Debug',
     [string]$CsharpPrjRoot = (Split-Path -Parent $MyInvocation.MyCommand.Path),
     # 逃生开关：只跳过「新鲜度」判据（存在性判据始终生效）。用于陈旧源文件无法通过重烘消除的排查场景。
-    [switch]$SkipFreshnessCheck
+    [switch]$SkipFreshnessCheck,
+    # 跨组共享复制件收敛域（程序集名）：计划层已测量时传入（closure-facts.loadGroupDrift）；
+    # 空 ⇒ 本脚本按装配闭包唯一扫描实现现算并扣除许可账（直调烘焙路径）。禁在调用方手写清单。
+    [string[]]$SharedCopyAssemblies = @(),
+    # 计划层已完成测量（即使收敛域为 0 件）：置位后不再本地扫描（避免把「测得 0」误读成「未提供」）。
+    [switch]$SharedCopyScopeSupplied
 )
 
 $ErrorActionPreference = 'Stop'
@@ -422,12 +427,37 @@ if ($entries.Count -gt 0) {
 }
 
 # ---------- 5c. 跨组共享复制件同源刷新（A5 副本漂移止血）----------
-# 现象：Card.Contract.dll 被多个消费方各自编译/复制进 Engine/Produce 等输出；各组重建时机不同
+# 现象：同一共享件被多个消费方各自编译/复制进 Engine/Produce/Agent 等输出；各组重建时机不同
 #       ⇒ 同名程序集在不同组字节不同（AssemblyClosure A5 未在册漂移）。
+# 收敛域（声明派生，禁手写清单；两条入口同一判据）：
+#   · 传入 -SharedCopyAssemblies ⇒ 直接用（唯一测量在计划层 = closure-facts.loadGroupDrift）；
+#   · 未传 ⇒ 用装配闭包唯一扫描/指纹实现现算，并扣除许可账 AcceptedDrift
+#     （在册差异 = 第三方包图 / produce 独立构建档；本步不得覆盖在册项）。
 # 处置：取现存副本中最新的一份作权威（同刻保留先到者，frame-csharp 在前），
 #       把其余已存在的副本按权威字节刷新（内容相同不写）。只收敛字节，不改归属/不删副本。
-# 范围：仅 CB-4 契约件；架构级「card 自有 provenance 域」另批，不在本脚本内冒充。
-$sharedCopyAssemblies = @('Card.Contract')
+$sharedCopyNames = @($SharedCopyAssemblies | ForEach-Object { [string]$_ } |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+$sharedCopySource = 'plan-closure-facts'
+if (-not $SharedCopyScopeSupplied -and $sharedCopyNames.Count -eq 0) {
+    $sharedCopySource = 'closure-scan-minus-accepted'
+    $closureModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
+    $acceptedDriftPath = Join-Path $repoRoot 'Frame\PowerShellScript\Baselines\Meta\AssemblyClosure.psd1'
+    if (Test-Path -LiteralPath $closureModule -PathType Leaf) {
+        Import-Module $closureModule -Force -DisableNameChecking
+        $acceptedNames = @()
+        if (Test-Path -LiteralPath $acceptedDriftPath -PathType Leaf) {
+            $acceptedNames = @((Import-PowerShellDataFile -LiteralPath $acceptedDriftPath).AcceptedDrift |
+                ForEach-Object { [string]$_.Assembly })
+        }
+        $sharedCopyNames = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $repoRoot -Configuration $Configuration |
+            Where-Object { $_.Drift -and ($acceptedNames -notcontains [string]$_.Assembly) } |
+            ForEach-Object { [string]$_.Assembly })
+    }
+    else {
+        Write-Host ("[CsharpBakeManifest] 共享副本刷新跳过：装配闭包实现缺失（{0}）" -f $closureModule) -ForegroundColor Yellow
+    }
+}
+Write-Host ("[CsharpBakeManifest] 共享副本收敛域：{0} 件（来源={1}）" -f $sharedCopyNames.Count, $sharedCopySource) -ForegroundColor DarkGray
 $faceDirs = @(
     $outDir,
     (Join-Path $repoRoot ("Projects\Card\BuildOutput\{0}" -f $Configuration)),
@@ -436,7 +466,7 @@ $faceDirs = @(
     (Join-Path $repoRoot ("Projects\Plug\Agent\BuildOutput\{0}" -f $Configuration)),
     (Join-Path $repoRoot ("Projects\FileDriven\BuildOutput\{0}" -f $Configuration))
 )
-foreach ($asm in $sharedCopyAssemblies) {
+foreach ($asm in $sharedCopyNames) {
     $authority = $null
     $authorityUtc = [DateTime]::MinValue
     foreach ($dir in $faceDirs) {

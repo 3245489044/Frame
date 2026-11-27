@@ -120,7 +120,7 @@ $script:LaunchVerdict = [ordered]@{
     decision     = ''
     reasonCode   = ''
     build        = $null   # { result; code; faulted; causes[] }
-    closure      = $null   # { result; code; drift; unexpected }
+    closure      = $null   # { result; code }（漂移明细唯一来源 = closure-facts，不在此另存）
     acceptance   = 'unknown'
     failOpen     = $false
     intent       = 'Run'
@@ -159,7 +159,7 @@ function Write-LaunchVerdict {
         'result={0} code={1} faulted={2} causes={3}' -f $v.build.result, $v.build.code, [string]$v.build.faulted, @($v.build.causes).Count
     }
     $closureText = if ($null -eq $v.closure) { 'skipped' } else {
-        'result={0} code={1} a5-violations={2}' -f $v.closure.result, $v.closure.code, $v.closure.drift
+        'result={0} code={1}' -f $v.closure.result, $v.closure.code
     }
     $healthy = ($v.acceptance -eq 'green') -and ($null -ne $v.build) -and ([string]$v.build.result -eq 'ok') -and (-not [bool]$v.build.faulted)
     # 环境裁决（单一计算）：healthy ∧ closure 不红 ⇒ green；否则 degraded（红的具体原因由 S5c 信封给出）。
@@ -776,17 +776,20 @@ foreach ($precondition in @($contract['Preconditions'])) {
             $sw.Stop()
             $closureState = if ($closureJudgeFailed) { 'unavailable' } elseif ($closureRc -eq 0) { 'ok' } else { 'fail' }
             Write-LaunchTrace 'STEP' ("[S5] 装配闭包：result={0} exit={1} took_ms={2}" -f $closureState, $closureRc, [int]$sw.Elapsed.TotalMilliseconds)
-            $script:LaunchVerdict.closure = [ordered]@{ result = $closureState; code = $closureRc; drift = 0 }
+            # 漂移条数不在此处派生：closure-facts 是构建前测量，与 S5 后的门禁结论不同拍；
+            # 解析门禁文本又属第二真值（ConsumedClosure CC12 明令禁止）。判定表只承载 result/code，
+            # 明细由上方门禁输出承载（禁写 0 冒充「无漂移」）。
+            $script:LaunchVerdict.closure = [ordered]@{ result = $closureState; code = $closureRc }
             if ($closureRc -ne 0) {
                 if ($failOpen) {
-                    Write-LaunchTrace 'WARN' ("[S5] 装配闭包不完整（exit {0}）：fail-open 继续启动" -f $closureRc)
-                    Write-LaunchConsole '  [WARN] 装配闭包不完整（见上方缺件清单）⇒ fail-open 继续启动；缺件时宿主可能启不来。' 'Yellow'
-                    # E4：A5 跨组内容不一致 = 混合代。S3 对跨代 fail-closed；本处虽 fail-open 继续运行，
+                    Write-LaunchTrace 'WARN' ("[S5] 装配闭包未通过（exit {0}）：fail-open 继续启动" -f $closureRc)
+                    Write-LaunchConsole (('  [WARN] 装配闭包未通过（exit {0}，见上方违规明细）⇒ fail-open 继续启动；混合代可能 TypeLoadException/MissingMethodException。') -f $closureRc) 'Yellow'
+                    # E4：装配闭包红 = 混合代/缺件。S3 对跨代 fail-closed；本处虽 fail-open 继续运行，
                     # 但验收账不得保持 green（否则「已知漂移」与「绿色验收」并存）。
-                    Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包不完整（exit {0}）：漂移事实由 closure-facts 承载，验收状态唯一写点 = 判决表出口。' -f $closureRc)
+                    Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包未通过（exit {0}）：漂移事实由 closure-facts 承载，验收状态唯一写点 = 判决表出口。' -f $closureRc)
                 }
                 else {
-                    Write-LaunchConsole '[launch] exit 3：装配闭包不完整（见上方缺件清单）' 'Red'
+                    Write-LaunchConsole '[launch] exit 3：装配闭包未通过（见上方违规明细）' 'Red'
                     Exit-Launch -Code 3
                 }
             }

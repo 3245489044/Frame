@@ -7,11 +7,11 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    # 2026-11-27：切换到「Card.Wasm 数学计算重构为通用基础计算框架」实施授权单（N0–N5 全激活）。
-    # 前批（通用几何与结构计算基础层 B0–B4）产物已提交，不再作为 preexisting 判据。
+    # 2026-11-27：切换到「虚拟矩阵重力倒塌 + 双渲染风格」实施授权单（G1–G3 / R0–R3 全激活）。
+    # 前批（Card.Wasm 数学计算重构 N0–N5）产物已落盘，不再作为 preexisting 判据。
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
-    Manifest = @{ Value = 'Docs\design\2026-11-27-Card.Wasm数学计算重构为通用基础计算框架-分析与施工建议.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\design\2026-11-27-虚拟矩阵重力倒塌与双渲染风格-设计与分析.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

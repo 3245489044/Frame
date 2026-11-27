@@ -170,7 +170,7 @@ function New-TestRunIndex {
         return $prop.Value
     }
 
-    $required = @('carrierFp', 'frameworkFp', 'productFp', 'runSettingsFp', 'envFp', 'caseSetFp', 'knownRedFp')
+    $required = @('carrierFp', 'frameworkFp', 'productFp', 'productSrcFp', 'runSettingsFp', 'envFp', 'caseSetFp', 'knownRedFp')
     $nodes = New-Object System.Collections.Generic.List[object]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 

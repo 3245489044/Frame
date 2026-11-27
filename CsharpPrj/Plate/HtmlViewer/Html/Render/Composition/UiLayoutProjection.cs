@@ -37,17 +37,24 @@ public sealed record UiLayoutSpec(
     }
 }
 
-/// <summary>区域格位（声明 → 属性的值对象；行/列/跨全显式）。</summary>
-public readonly record struct UiPlacement(string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan);
+/// <summary>区域格位（声明 → 属性的值对象；行/列/跨 + 尺寸三值全显式）。</summary>
+/// <param name="Height">声明 <c>maxHeight</c>（<c>none</c> = 不限制）。</param>
+/// <param name="Overflow">声明 <c>overflow</c>（<c>auto</c>/<c>hidden</c>）。</param>
+public readonly record struct UiPlacement(
+    string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan,
+    string Height = "", string Overflow = "");
 
-/// <summary>格位输入（声明面坐标原值；先 <see cref="UiLayoutProjection.Project"/> 校验再发射）。</summary>
-public readonly record struct UiPlacementSource(string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan);
+/// <summary>格位输入（声明面坐标与尺寸原值；先 <see cref="UiLayoutProjection.Project"/> 校验再发射）。</summary>
+public readonly record struct UiPlacementSource(
+    string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan,
+    string Height = "", string Overflow = "");
 
 /// <summary>
 /// 格位投影（**唯一转换点**）：声明坐标 → <see cref="UiPlacement"/> → <c>data-layout-*</c> 属性。
 /// <para>L1：每区域恰一格位、不越界、同视图内矩形两两不相交（违反 ⇒ throw，禁自动放置兜底）。</para>
 /// <para>L3：零自动放置 —— 行与列都必须落属性；缺席区域不产容器（集合由主区根 <c>data-absent</c> 承载），
-/// 因此不存在「缺席占格」形态。</para>
+/// 因此不存在「缺席占格」形态。尺寸（<c>maxHeight/overflow</c>）同样只由本类产出（<see cref="SizeStyle"/>），
+/// 使「区域内部滚动」而不是「内容溢出压到邻列」。</para>
 /// </summary>
 public static class UiLayoutProjection
 {
@@ -104,7 +111,9 @@ public static class UiLayoutProjection
                     $"ui-layout: 格位重叠 region '{box.Placement.RegionKey}' 与 '{source.RegionKey}'（同视图内必须两两不相交）");
             }
 
-            var placement = new UiPlacement(source.RegionKey, source.Row, source.Column, source.RowSpan, source.ColumnSpan);
+            var placement = new UiPlacement(
+                source.RegionKey, source.Row, source.Column, source.RowSpan, source.ColumnSpan,
+                source.Height, source.Overflow);
             boxes.Add((placement, rowEnd, colEnd));
             result[source.RegionKey] = placement;
         }
@@ -142,6 +151,23 @@ public static class UiLayoutProjection
     {
         ArgumentNullException.ThrowIfNull(attrs);
         foreach (var pair in Attributes(placement, absentReason)) attrs.Add(pair.Key, pair.Value);
+    }
+
+    /// <summary>
+    /// 尺寸内联样式（唯一产出点）：声明 <c>maxHeight</c>/<c>overflow</c> → <c>style</c>。
+    /// <para><c>Height=none</c> 视为不限制（不产规则）；空串 = 未声明（不产规则）。</para>
+    /// <para>禁在 CSS 里按区域名/按高度值逐条写规则（值域无界 ⇒ 只能是内联，且必须仍由声明驱动）。</para>
+    /// </summary>
+    public static string SizeStyle(UiPlacement placement)
+    {
+        var sb = new StringBuilder(32);
+        var height = placement.Height?.Trim();
+        if (!string.IsNullOrEmpty(height) && !string.Equals(height, "none", StringComparison.OrdinalIgnoreCase))
+            sb.Append("max-height:").Append(height).Append(';');
+        var overflow = placement.Overflow?.Trim();
+        if (!string.IsNullOrEmpty(overflow) && !string.Equals(overflow, "none", StringComparison.OrdinalIgnoreCase))
+            sb.Append("overflow:").Append(overflow).Append(';');
+        return sb.ToString();
     }
 
     /// <summary>格位 → 节点树写通道（消费 <see cref="Attributes"/>；与字符串路径同一组属性名与取值）。</summary>

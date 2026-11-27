@@ -422,6 +422,9 @@ public static class HtmlShellProjector
         if (placement is not null)
         {
             foreach (var pair in UiLayoutProjection.Attributes(placement.Value, absentReason)) attributes.Add(pair);
+            // 尺寸单源（RED-3 归零）：声明的 maxHeight/overflow 必须生效，否则内容横向溢出压到邻列。
+            var sizeStyle = UiLayoutProjection.SizeStyle(placement.Value);
+            if (sizeStyle.Length != 0) attributes.Add(new KeyValuePair<string, string>("style", sizeStyle));
         }
 
         if (extraData is not null)

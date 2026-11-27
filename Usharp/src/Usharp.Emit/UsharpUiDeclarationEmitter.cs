@@ -104,7 +104,7 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>网格记录字段白名单（未登记 ⇒ 诊断；禁静默接收）。</summary>
     private static readonly HashSet<string> LayoutFields = new(StringComparer.Ordinal)
     {
-        "view", "columns", "rows", "gap", "narrowColumns", "minContentWidth",
+        "view", "columns", "rows", "gap", "narrowColumns", "narrowBelow", "minContentWidth",
     };
 
     /// <summary>loc 记录字段白名单。</summary>
@@ -140,7 +140,7 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>溢出受控词（<c>overflow</c> 列；空串 = 不设置）。</summary>
     private static readonly HashSet<string> OverflowModes = new(StringComparer.Ordinal)
     {
-        "", "auto", "hidden",
+        "none", "auto", "hidden",
     };
 
     /// <summary>文本可读形态受控词（<c>readMode</c> 列；<c>none</c> = 不设置）。</summary>
@@ -178,8 +178,6 @@ public static class UsharpUiDeclarationEmitter
         ("regions[].span", "1"),
         ("regions[].rowSpan", "1"),
         ("regions[].order", "<declaration>"),
-        ("regions[].maxHeight", ""),
-        ("regions[].overflow", ""),
         ("regions[].actions", ""),
         ("regions[].titleLoc", ""),
         ("regions[].emptyLoc", ""),
@@ -493,7 +491,7 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列/行轨道 + 间距。</summary>
     private sealed record LayoutDecl(
         string View, string Columns, string Rows, string Gap, int ColumnCount, int RowCount,
-        IReadOnlyList<string> Floors, string NarrowColumns, int NarrowColumnCount, string MinContentWidth);
+        IReadOnlyList<string> Floors, string NarrowColumns, string NarrowBelow, string MinContentWidth);
 
     /// <summary>读网格记录（缺 view/columns/rows ⇒ 诊断；同视图重复 ⇒ 诊断）。</summary>
     private static List<LayoutDecl> ReadLayouts(UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
@@ -560,6 +558,15 @@ public static class UsharpUiDeclarationEmitter
                     record.SourceFile, record.LineNumber));
             }
 
+            // 窄档时机 = 声明值（CSS 侧只允许常量投影；门禁判「CSS 字面量 == 本字段」）。
+            var narrowBelow = Str(record.Body, "narrowBelow", string.Empty);
+            if (narrowBelow.Length == 0 || !IsExplicitLength(narrowBelow))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: narrowBelow='{narrowBelow}' 非法（须为显式长度 {string.Join("/", FloorUnits)}）",
+                    record.SourceFile, record.LineNumber));
+            }
+
             if (!seen.Add(view))
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
@@ -570,7 +577,7 @@ public static class UsharpUiDeclarationEmitter
 
             list.Add(new LayoutDecl(
                 view, columns, rows, Str(record.Body, "gap", string.Empty), columnCount, rowCount,
-                floors, narrow, narrowCount, minContentWidth));
+                floors, narrow, narrowBelow, minContentWidth));
         }
 
         return list;
@@ -591,7 +598,7 @@ public static class UsharpUiDeclarationEmitter
                 ["rowsCount"] = layout.RowCount,
                 ["floors"] = ToArray(layout.Floors),
                 ["narrowColumns"] = layout.NarrowColumns,
-                ["narrowColumnsCount"] = layout.NarrowColumnCount,
+                ["narrowBelow"] = layout.NarrowBelow,
                 ["minContentWidth"] = layout.MinContentWidth,
             });
         }

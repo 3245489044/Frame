@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
-using Modules.Parsing.Markup;
 
 namespace UiBackend.Html;
 
@@ -31,11 +30,11 @@ public sealed record UiLayoutSpec(
 
 /// <summary>区域格位（**唯一格位类型**：声明 → 属性的值对象；行/列/跨 + 尺寸/可读形态全显式）。</summary>
 /// <param name="Height">声明 <c>maxHeight</c>（<c>none</c> = 不限制）。</param>
-/// <param name="Overflow">声明 <c>overflow</c>（<c>auto</c>/<c>hidden</c>）。</param>
+/// <param name="Overflow">声明 <c>overflow</c>（<c>auto</c>/<c>hidden</c>/<c>none</c>）。</param>
 /// <param name="MinWidth">声明 <c>minWidth</c>（<c>none</c> = 不设置）。</param>
 /// <param name="ReadMode">声明 <c>readMode</c>（<c>inline</c>/<c>stacked</c>；窄列可读形态）。</param>
 public readonly record struct UiPlacement(
-    string RegionKey, int Row, int Column, int RowSpan, int ColumnSpan,
+    int Row, int Column, int RowSpan, int ColumnSpan,
     string Height = "", string Overflow = "", string MinWidth = "", string ReadMode = "");
 
 /// <summary>
@@ -49,12 +48,6 @@ public sealed record LayoutPlan(
 {
     /// <summary>无违规。</summary>
     public bool IsValid => Codes.Count == 0;
-
-    /// <summary>空计划（未声明网格且无格位输入）。</summary>
-    public static LayoutPlan Empty { get; } = new(
-        UiLayoutSpec.Empty,
-        new Dictionary<string, UiPlacement>(StringComparer.Ordinal),
-        Array.Empty<string>());
 }
 
 /// <summary>
@@ -67,9 +60,6 @@ public static class UiLayoutProjection
 {
     /// <summary>网格容器标记属性（值 = 视图键；网格样式的唯一挂载点）。</summary>
     public const string GridAttribute = "data-layout-grid";
-
-    /// <summary>缺席（不参与网格分配）标记属性。</summary>
-    public const string HiddenAttribute = "data-layout-hidden";
 
     /// <summary>区域内文本可读形态属性（<c>inline</c>/<c>stacked</c>；窄列时由声明决定标签/值排布）。</summary>
     public const string ReadAttribute = "data-layout-read";
@@ -126,10 +116,12 @@ public static class UiLayoutProjection
     }
 
     /// <summary>
-    /// 格位求值（**唯一裁决**）：声明网格 × 格位输入 → <see cref="LayoutPlan"/>。
+    /// 格位求值（**唯一裁决**）：声明网格 × (容器, 格位) 输入 → <see cref="LayoutPlan"/>。
     /// <para>不再 throw：越界/重叠/未声明网格/非法格位一律落 <see cref="LayoutPlan.Codes"/>，由调用方转可见出口。</para>
+    /// <para>容器键是输入坐标（不是格位值的一部分）：值对象只描述落位/尺寸，字典键由调用方给出。</para>
     /// </summary>
-    public static LayoutPlan Project(UiLayoutSpec layout, IReadOnlyList<UiPlacement> cells)
+    public static LayoutPlan Project(
+        UiLayoutSpec layout, IReadOnlyList<(string Container, UiPlacement Placement)> cells)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(cells);
@@ -149,13 +141,13 @@ public static class UiLayoutProjection
 
         var rowCount = layout.RowCount;
         var columnCount = layout.ColumnCount;
-        var boxes = new List<(UiPlacement Placement, int RowEnd, int ColEnd)>(cells.Count);
+        var boxes = new List<(string Container, UiPlacement Placement, int RowEnd, int ColEnd)>(cells.Count);
         for (var i = 0; i < cells.Count; i++)
         {
-            var cell = cells[i];
+            var (container, cell) = cells[i];
             if (cell.Row < 1 || cell.Column < 1 || cell.RowSpan < 1 || cell.ColumnSpan < 1)
             {
-                codes.Add($"bad-cell:{cell.RegionKey}(row={cell.Row},col={cell.Column},"
+                codes.Add($"bad-cell:{container}(row={cell.Row},col={cell.Column},"
                           + $"rowSpan={cell.RowSpan},colSpan={cell.ColumnSpan})");
                 continue;
             }
@@ -163,31 +155,30 @@ public static class UiLayoutProjection
             var rowEnd = cell.Row + cell.RowSpan - 1;
             var colEnd = cell.Column + cell.ColumnSpan - 1;
             if (rowEnd > rowCount || colEnd > columnCount)
-                codes.Add($"out-of-range:{cell.RegionKey}(rowEnd={rowEnd}/{rowCount},colEnd={colEnd}/{columnCount})");
+                codes.Add($"out-of-range:{container}(rowEnd={rowEnd}/{rowCount},colEnd={colEnd}/{columnCount})");
 
             foreach (var box in boxes)
             {
                 if (cell.Row > box.RowEnd || rowEnd < box.Placement.Row) continue;
                 if (cell.Column > box.ColEnd || colEnd < box.Placement.Column) continue;
-                codes.Add($"overlap:{box.Placement.RegionKey}|{cell.RegionKey}");
+                codes.Add($"overlap:{box.Container}|{container}");
             }
 
-            boxes.Add((cell, rowEnd, colEnd));
-            result[cell.RegionKey] = cell;
+            boxes.Add((container, cell, rowEnd, colEnd));
+            result[container] = cell;
         }
 
         return new LayoutPlan(layout, result, codes);
     }
 
     /// <summary>
-    /// 格位属性集（**唯一产出点**）：格位 4 项 + 缺席 3 项。
-    /// <para>字符串壳与节点树两条写通道都只消费本表（禁各自再拼一份属性名/取值）。</para>
+    /// 格位属性集（**唯一产出点**）：格位 4 项 + 可读形态。
+    /// <para>缺席不产容器（集合由主区根 <c>data-absent</c> 承载）⇒ 不存在「容器级 hidden」分支。</para>
     /// </summary>
     /// <param name="placement">格位值。</param>
-    /// <param name="absentReason">非空 ⇒ 缺席（hidden + 原因码；不参与网格分配）。</param>
-    public static IReadOnlyList<KeyValuePair<string, string>> Attributes(UiPlacement placement, string? absentReason)
+    public static IReadOnlyList<KeyValuePair<string, string>> Attributes(UiPlacement placement)
     {
-        var attributes = new List<KeyValuePair<string, string>>(8)
+        var attributes = new List<KeyValuePair<string, string>>(5)
         {
             new("data-layout-row", Int(placement.Row)),
             new("data-layout-col", Int(placement.Column)),
@@ -195,23 +186,11 @@ public static class UiLayoutProjection
             new("data-layout-col-span", Int(placement.ColumnSpan)),
         };
         var readMode = placement.ReadMode?.Trim();
-        if (!string.IsNullOrEmpty(readMode) && !string.Equals(readMode, "none", StringComparison.OrdinalIgnoreCase))
-            attributes.Add(new(ReadAttribute, readMode));
-        if (absentReason is not null)
-        {
-            attributes.Add(new(HiddenAttribute, "1"));
-            attributes.Add(new("data-absent", "1"));
-            attributes.Add(new("data-absent-reason", absentReason));
-        }
+        // 只有 stacked 有 CSS 消费（窄列标签/值上下排）；inline 不产属性（避免「恒产出零消费」）。
+        if (string.Equals(readMode, "stacked", StringComparison.OrdinalIgnoreCase))
+            attributes.Add(new(ReadAttribute, readMode!));
 
         return attributes;
-    }
-
-    /// <summary>格位 → 字符串壳写通道（消费 <see cref="Attributes"/>）。</summary>
-    public static void Apply(MarkupAttrBatch attrs, UiPlacement placement, string? absentReason = null)
-    {
-        ArgumentNullException.ThrowIfNull(attrs);
-        foreach (var pair in Attributes(placement, absentReason)) attrs.Add(pair.Key, pair.Value);
     }
 
     /// <summary>
@@ -233,13 +212,6 @@ public static class UiLayoutProjection
         var text = value?.Trim();
         if (string.IsNullOrEmpty(text) || string.Equals(text, "none", StringComparison.OrdinalIgnoreCase)) return;
         sb.Append(name).Append(':').Append(text).Append(';');
-    }
-
-    /// <summary>格位 → 节点树写通道（消费 <see cref="Attributes"/>；与字符串路径同一组属性名与取值）。</summary>
-    public static void ApplyTo(IDictionary<string, string> attributes, UiPlacement placement, string? absentReason = null)
-    {
-        ArgumentNullException.ThrowIfNull(attributes);
-        foreach (var pair in Attributes(placement, absentReason)) attributes[pair.Key] = pair.Value;
     }
 
     private static string Int(int value) => value.ToString(CultureInfo.InvariantCulture);

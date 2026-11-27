@@ -109,7 +109,7 @@ foreach ($l in @($document.layouts)) {
         ', ColumnCount = ' + [int]$l.columnsCount +
         ', RowCount = ' + [int]$l.rowsCount +
         ', NarrowColumns = ' + (Cs-String $l.narrowColumns) +
-        ', NarrowColumnCount = ' + [int]$l.narrowColumnsCount +
+        ', NarrowBelow = ' + (Cs-String $(if ($null -eq $l.narrowBelow) { '' } else { $l.narrowBelow })) +
         ', MinContentWidth = ' + (Cs-String $l.minContentWidth) + ' },')
 }
 [void]$sb.AppendLine('        };')

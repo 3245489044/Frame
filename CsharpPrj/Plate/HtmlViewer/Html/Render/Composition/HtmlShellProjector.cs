@@ -114,7 +114,8 @@ public static class HtmlShellProjector
         IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
         Func<string, string>? materialClassForSlot = null,
         LayoutPlan? plan = null,
-        IReadOnlyDictionary<string, string>? absent = null)
+        IReadOnlyDictionary<string, string>? absent = null,
+        string? layoutError = null)
     {
         ArgumentNullException.ThrowIfNull(slots);
         var present = new HashSet<string>(containers.Select(static c => c.Key), StringComparer.Ordinal);
@@ -135,7 +136,7 @@ public static class HtmlShellProjector
         // 主区内容 = 与增量写回同一棵子树（容器循环 / 流跳过 / 缺席 / 格位只有一份实现）。
         var main = UiFragmentWriter.Serialize(ComposeMainRoot(
             containers, slots, contents, bubbles, markup, materialClassForSlot,
-            plan, absent, prefix.Count == 0 ? null : prefix));
+            plan, absent, layoutError, prefix.Count == 0 ? null : prefix));
 
         string ShellSlot(string key, string fallbackClass, UiMarkup body, string surfaceSlot)
             => UiFragmentWriter.Serialize(BuildContainerNode(
@@ -219,6 +220,7 @@ public static class HtmlShellProjector
         Func<string, string>? materialClassForSlot = null,
         LayoutPlan? plan = null,
         IReadOnlyDictionary<string, string>? absent = null,
+        string? layoutError = null,
         IReadOnlyList<UiNode>? prefixChildren = null)
     {
         ArgumentNullException.ThrowIfNull(containers);
@@ -231,7 +233,7 @@ public static class HtmlShellProjector
         var surfaceSlot = SurfaceSlotOf(UiViewContainerSlot.Main);
         var structure = markup is not null && markup.TryGetValue(MainRegionKey, out var found) ? found : null;
         var (tag, attributes) = ContainerShape(
-            MainRegionKey, "region", structure, surfaceSlot, materialClassForSlot, placement: null, absentReason: null);
+            MainRegionKey, "region", structure, surfaceSlot, materialClassForSlot, placement: null);
 
         if (plan is not null)
         {
@@ -240,8 +242,11 @@ public static class HtmlShellProjector
 
         var absentSummary = AbsentSummary(containers, absent);
         if (absentSummary.Length != 0) attributes.Add(new KeyValuePair<string, string>("data-absent", absentSummary));
+        if (!string.IsNullOrWhiteSpace(layoutError))
+            attributes.Add(new KeyValuePair<string, string>("data-layout-error", layoutError!));
 
-        var children = new List<UiNode>((prefixChildren?.Count ?? 0) + regions.Count);
+        var children = new List<UiNode>((prefixChildren?.Count ?? 0) + regions.Count + 1);
+        if (!string.IsNullOrWhiteSpace(layoutError)) children.Add(LayoutErrorNode(layoutError!));
         if (prefixChildren is { Count: > 0 }) children.AddRange(prefixChildren);
         children.AddRange(regions);
 
@@ -321,8 +326,7 @@ public static class HtmlShellProjector
                 hasStructure ? structure : null,
                 SurfaceSlotOf(slot),
                 materialClassForSlot,
-                placement,
-                absentReason: null));
+                placement));
         }
 
         return composed;
@@ -369,6 +373,17 @@ public static class HtmlShellProjector
         _ => UiMarkup.Empty,
     };
 
+    /// <summary>布局违规的可见出口（D 类：降级 + 可见；禁用「catch ⇒ Skip 静默保留旧 DOM」）。</summary>
+    private static UiNode LayoutErrorNode(string codes)
+        => UiNode.Element(
+            "div",
+            attributes: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["class"] = "layout-assert-failed",
+                ["data-layout-error"] = codes,
+            },
+            children: new[] { UiNode.TextNode("layout-assert-failed: " + codes) });
+
     /// <summary>未声明壳槽的可见回退（节点形态；文本类槽不得静默丢弃，结构性槽不声明即不存在）。</summary>
     private static UiNode UndeclaredSlotNode(string key, string innerHtml)
         => BuildContainerNode(
@@ -391,7 +406,6 @@ public static class HtmlShellProjector
         string surfaceSlot,
         Func<string, string>? materialClassForSlot,
         UiPlacement? placement,
-        string? absentReason,
         IReadOnlyDictionary<string, string>? extraData = null)
     {
         var tokens = new List<string>();
@@ -418,7 +432,7 @@ public static class HtmlShellProjector
         // 格位单源（L3 零自动放置）：行/列/跨全落属性（缺席容器不在此路径产出）。
         if (placement is not null)
         {
-            foreach (var pair in UiLayoutProjection.Attributes(placement.Value, absentReason)) attributes.Add(pair);
+            foreach (var pair in UiLayoutProjection.Attributes(placement.Value)) attributes.Add(pair);
             // 尺寸/可读形态单源：声明 maxHeight/overflow/minWidth → CSS 变量（CSS 侧零字面量）。
             var cellStyle = UiLayoutProjection.CellStyle(placement.Value);
             if (cellStyle.Length != 0) attributes.Add(new KeyValuePair<string, string>("style", cellStyle));
@@ -441,11 +455,10 @@ public static class HtmlShellProjector
         string surfaceSlot,
         Func<string, string>? materialClassForSlot,
         UiPlacement? placement = null,
-        string? absentReason = null,
         IReadOnlyDictionary<string, string>? extraData = null)
     {
         var (tag, attributes) = ContainerShape(
-            key, fallbackClass, structure, surfaceSlot, materialClassForSlot, placement, absentReason, extraData);
+            key, fallbackClass, structure, surfaceSlot, materialClassForSlot, placement, extraData);
         return NodeFrom(tag, attributes, children);
     }
 

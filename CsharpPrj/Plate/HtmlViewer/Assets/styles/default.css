@@ -110,12 +110,30 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
     overflow-x: auto;
 }
 
+/*
+    阈值单源 = 声明面 UiViewLayout.narrowBelow；本处 900px 是常量投影，
+    由 Check-RegionLayoutCoverage R16 判「CSS 字面量 == 声明值」（禁两边各写一个魔数）。
+*/
 @media (max-width: 900px) {
     [data-layout-grid] { grid-template-columns: var(--ui-grid-cols-narrow, var(--ui-grid-cols, none)); }
 }
 
-/* 区域尺寸/最小宽：只认单元格变量（声明驱动），禁按区域名逐条写规则。 */
-[data-layout-grid] > [data-name^='region-'] {
+/* 布局违规可见出口（D 类：降级 + 可见；禁止静默保留旧 DOM）。 */
+.layout-assert-failed {
+    margin: 0 0 var(--gap);
+    padding: 6px 10px;
+    border: 1px solid var(--danger);
+    border-left: 4px solid var(--danger);
+    border-radius: 6px;
+    color: var(--danger);
+    background: var(--state-error-veil);
+    font-size: var(--size-caption);
+    white-space: pre-wrap;
+}
+
+/* 区域尺寸/最小宽：只认单元格变量（声明驱动），禁按区域名逐条写规则。
+   选择器只命中区域容器（class 含 region）；壳槽回退节点 class=shell-title 不进入格位族。 */
+[data-layout-grid] > .region {
     max-height: var(--ui-layout-h, none);
     overflow: var(--ui-layout-overflow, visible);
     min-width: var(--ui-layout-minw, 0);
@@ -149,8 +167,8 @@ details.fold > summary.fold-summary {
 details.fold > summary.fold-summary::before { content: "▸ "; }
 details.fold[open] > summary.fold-summary::before { content: "▾ "; }
 .field { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
-.field > .field-label { color: var(--muted); min-width: 7em; }
-.field > .field-text { color: var(--fg); white-space: pre-wrap; word-break: break-word; }
+.field > .field-label { color: var(--muted); min-width: min(7em, 100%); }
+.field > .field-text { color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .field.unknown > .field-text, .unknown { color: var(--muted); font-style: italic; }
 
 /* ── 行族 + 成本余项 + 分页（模板引用的通用类；值只用 token 引用） ── */

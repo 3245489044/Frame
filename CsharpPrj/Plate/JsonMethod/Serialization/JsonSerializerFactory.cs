@@ -73,6 +73,13 @@ namespace Plate.JsonMethod.Serialization
         /// </summary>
         public static JsonSerializerOptions BclDefault { get; } = new();
 
+    /// <summary>
+    /// BCL 默认序列化选项 + 缩进（等价 <c>new JsonSerializerOptions { WriteIndented = true }</c>）：
+    /// 供「须保持 BCL 默认形态且需人读」的生成物/诊断写入复用，避免逐处
+    /// <c>new JsonSerializerOptions(BclDefault) { WriteIndented = true }</c>（选项单源）。
+    /// </summary>
+    public static JsonSerializerOptions BclDefaultPretty { get; } = new() { WriteIndented = true };
+
         public static JsonSerializerOptions Create(
             JsonContext context = JsonContext.Default,
             Action<JsonSerializerOptions>? configure = null)

@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../../..');
 const sourceDir = resolve(repoRoot, 'Projects/Plug/Engine/contract/generated');
 
-const files = ['engine-core.contract.ts', 'blocks.generated.ts'];
+const files = ['engine-core.contract.ts', 'blocks.generated.ts', 'gameplay.generated.ts'];
 
 for (const file of files) {
   const source = resolve(sourceDir, file);

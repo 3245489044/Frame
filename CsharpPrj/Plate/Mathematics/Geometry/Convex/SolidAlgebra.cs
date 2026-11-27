@@ -46,9 +46,11 @@ public static class SolidAlgebra
         var pieces = new List<Convex>(solid.Cells);
         foreach (var cutter in remove.Cells)
         {
-            var next = new List<Convex>(pieces.Count + cutter.Planes.Length);
+            // ReadOnlySpan 不能跨迭代器 yield 存活（CS4007）⇒ 每把刀先物化一次平面表再切分。
+            var cutterPlanes = cutter.Planes.ToArray();
+            var next = new List<Convex>(pieces.Count + cutterPlanes.Length);
             foreach (var piece in pieces)
-                next.AddRange(SubtractConvex(piece, cutter));
+                next.AddRange(SubtractConvex(piece, cutterPlanes));
             pieces = next;
             if (pieces.Count == 0) break;
         }
@@ -102,7 +104,7 @@ public static class SolidAlgebra
                 continue;
             }
 
-            cells.AddRange(SubtractConvex(cell, core));
+            cells.AddRange(SubtractConvex(cell, core.Planes.ToArray()));
         }
 
         return cells.Count == 0 ? null : Rewrap(solid, cells.ToArray());
@@ -145,10 +147,9 @@ public static class SolidAlgebra
     }
 
     /// <summary>A \ B（B 为凸体）：按 B 的每个平面切成「本平面之外 ∩ 之前所有平面之内」。</summary>
-    private static IEnumerable<Convex> SubtractConvex(Convex source, Convex remove)
+    private static IEnumerable<Convex> SubtractConvex(Convex source, Plane[] planes)
     {
         var remaining = source;
-        var planes = remove.Planes;
 
         for (int i = 0; i < planes.Length; i++)
         {

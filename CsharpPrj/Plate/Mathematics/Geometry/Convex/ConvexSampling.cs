@@ -52,6 +52,16 @@ public static class ConvexSampling
         if (convex.IsDegenerate) return 0;
 
         var bounds = convex.Bounds;
+        double gridMaxX = gridOriginCm.X + sizeX * cellSizeCm;
+        double gridMaxY = gridOriginCm.Y + sizeY * cellSizeCm;
+        double gridMaxZ = gridOriginCm.Z + sizeZ * cellSizeCm;
+        if (bounds.Max.X <= gridOriginCm.X || bounds.Min.X >= gridMaxX ||
+            bounds.Max.Y <= gridOriginCm.Y || bounds.Min.Y >= gridMaxY ||
+            bounds.Max.Z <= gridOriginCm.Z || bounds.Min.Z >= gridMaxZ)
+        {
+            return 0;
+        }
+
         int ix0 = Clamp((int)Math.Floor((bounds.Min.X - gridOriginCm.X) / cellSizeCm), 0, sizeX - 1);
         int iy0 = Clamp((int)Math.Floor((bounds.Min.Y - gridOriginCm.Y) / cellSizeCm), 0, sizeY - 1);
         int iz0 = Clamp((int)Math.Floor((bounds.Min.Z - gridOriginCm.Z) / cellSizeCm), 0, sizeZ - 1);

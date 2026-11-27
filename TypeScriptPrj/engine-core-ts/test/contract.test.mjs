@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import * as contract from '../dist/contract.generated.js';
 import * as blocks from '../dist/blocks.generated.js';
+import * as gameplay from '../dist/gameplay.generated.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sourceDir = resolve(here, '../../../../Projects/Plug/Engine/contract/generated');
@@ -23,6 +24,30 @@ test('blocks.generated.ts 与 C# 输出逐字节一致', () => {
     readFileSync(resolve(here, '../src/blocks.generated.ts'), 'utf8'),
     readFileSync(resolve(sourceDir, 'blocks.generated.ts'), 'utf8'),
   );
+});
+
+test('gameplay.generated.ts 与 C# 输出逐字节一致', () => {
+  assert.equal(
+    readFileSync(resolve(here, '../src/gameplay.generated.ts'), 'utf8'),
+    readFileSync(resolve(sourceDir, 'gameplay.generated.ts'), 'utf8'),
+  );
+});
+
+test('碎片参数表：31 项且关键值与旧常量一致', () => {
+  assert.equal(gameplay.FRAGMENT_PARAM_COUNT, 31);
+  assert.equal(gameplay.FRAGMENT_PARAMS.length, 31);
+  assert.equal(gameplay.FRAGMENT_PARAMS[0], 980);
+  assert.equal(gameplay.FRAGMENT_PARAMS[3], 1 / 3);
+  assert.deepEqual([...gameplay.FRAGMENT_PARAMS.slice(10, 13)], [0.55, 0.3, 0.15]);
+});
+
+test('方块物理轴：每块 6 项且全部有限', () => {
+  for (const block of blocks.BLOCKS) {
+    assert.equal(block.physics.length, 6, `方块 '${block.name}' 物理轴数`);
+    for (const value of block.physics) {
+      assert.ok(Number.isFinite(value), `方块 '${block.name}' 物理轴含非有限值`);
+    }
+  }
 });
 
 test('契约常量可被 TS 消费', () => {

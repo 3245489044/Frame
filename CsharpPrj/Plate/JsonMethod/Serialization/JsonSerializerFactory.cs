@@ -14,7 +14,10 @@ namespace Plate.JsonMethod.Serialization
         PrettyPrint,
         Compact,
         LogExport,
-        LogCompact
+        LogCompact,
+
+        /// <summary>落库文档（等价 <c>JsonSerializerDefaults.Web</c>）：不忽略 null、无枚举字符串化、默认编码器。</summary>
+        PersistedRow
     }
 
     public static class JsonSerializerFactory
@@ -37,6 +40,15 @@ namespace Plate.JsonMethod.Serialization
             public static JsonSerializerOptions LogCompact { get; } = CreateLogCompactOptions();
 
             public static JsonSerializerOptions Default { get; } = CreateDefaultOptions();
+
+            /// <summary>
+            /// 落库文档唯一选项（等价 <c>new JsonSerializerOptions(JsonSerializerDefaults.Web)</c>）：
+            /// camelCase + 忽略大小写读 + 数字可从字符串读 + **不忽略 null** + 无枚举字符串转换 + 默认编码器。
+            /// <para>与 <see cref="Default"/> 的差异必须保持：后者忽略 null / 枚举字符串化 / UnsafeRelaxed 编码，
+            /// 直接互换会改变已落库文档形态（零迁移前提即此差异不可动）。</para>
+            /// <para>纪律：本上下文不暴露转换器注册入口（共享静态实例，逐处注册会串味到其他消费方）。</para>
+            /// </summary>
+            public static JsonSerializerOptions PersistedRow { get; } = CreatePersistedRowOptions();
         }
 
         public static JsonSerializerOptions GetOptions(JsonContext context)
@@ -49,6 +61,7 @@ namespace Plate.JsonMethod.Serialization
                 JsonContext.Compact => Contexts.Compact,
                 JsonContext.LogExport => Contexts.LogExport,
                 JsonContext.LogCompact => Contexts.LogCompact,
+                JsonContext.PersistedRow => Contexts.PersistedRow,
                 _ => Contexts.Default
             };
         }
@@ -132,6 +145,22 @@ namespace Plate.JsonMethod.Serialization
             options.WriteIndented = false;
             options.Encoder = JavaScriptEncoder.Create(UnicodeRanges.BasicLatin);
             return options;
+        }
+
+        /// <summary>
+        /// Web 默认形态（落库文档）：逐项对齐 <c>JsonSerializerDefaults.Web</c>，
+        /// 刻意不继承 <see cref="CreateBaseOptions"/>（后者忽略 null / 枚举字符串化，会改落库形态）。
+        /// </summary>
+        private static JsonSerializerOptions CreatePersistedRowOptions()
+        {
+            return new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                PropertyNameCaseInsensitive = true,
+                NumberHandling = JsonNumberHandling.AllowReadingFromString,
+                DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+                WriteIndented = false
+            };
         }
     }
 }

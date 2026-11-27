@@ -51,11 +51,11 @@ public sealed record UiWriteRuntimeOptions
     public bool UseSectionWriter { get; init; }
 
     /// <summary>
-    /// 键冲突处置档（C2 三档迁移的唯一开关）：<see cref="KeyConflictPolicy.Shadow"/> = 只报可见化、仍落地（现状等价）；
+    /// 键冲突处置档（C2 三档迁移的唯一开关）：<see cref="KeyConflictPolicy.Shadow"/> = 只报可见化、仍落地；
     /// <see cref="KeyConflictPolicy.Enforce"/> = 重复键整文档拒绝（<see cref="UiBackend.Abstractions.UiWriteStatus.KeyConflict"/>）。
-    /// <para>缺省 Shadow：翻档是声明一行，不是改代码（迁移纪律同 CallGovernance）。</para>
+    /// <para>缺省 Enforce：重复键是结构缺陷，禁止以影子档静默放行；Shadow 只能由显式声明选择。</para>
     /// </summary>
-    public KeyConflictPolicy KeyConflictMode { get; init; } = KeyConflictPolicy.Shadow;
+    public KeyConflictPolicy KeyConflictMode { get; init; } = KeyConflictPolicy.Enforce;
 
     /// <summary>交互车道预留（毫秒/窗口；只记账不阻断，供 queueMs 分账判定）。</summary>
     public int InteractiveReserveMs { get; init; } = 12;

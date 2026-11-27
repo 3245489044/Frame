@@ -751,6 +751,12 @@ public class LayoutSystem
             if (!declared)
                 minDip = LayoutTextMinWidth.ResolveDip(_basis.TryGetControl(siblings[i]), dpi);
 
+            // 下界不得超过父宽（L14/E7）：刚性下界大于父宽时只能取父宽；
+            // 否则「刚性列永不低于下界」会直接生产越界几何（allocated 720 > parent 586）。
+            var maxMinDip = (int)Math.Floor(
+                parentWidth * (double)ProportionalLayoutPolicy.ReferenceDpi / dpi);
+            if (maxMinDip > 0 && minDip > maxMinDip) minDip = maxMinDip;
+
             minWidths[i] = minDip;
 
             if (declared)

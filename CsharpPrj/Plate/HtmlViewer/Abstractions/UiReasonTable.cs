@@ -41,11 +41,24 @@ public sealed class UiReasonTable
     public bool TryLoc(string? code, out string locKey)
     {
         locKey = string.Empty;
+        if (!TryResolveCode(code, out var resolved)) return false;
+        if (!_locByCode.TryGetValue(resolved, out var loc)) return false;
+        locKey = loc;
+        return true;
+    }
+
+    /// <summary>
+    /// 原因码 → 实体码（仅别名归一，不取文案坐标）；未注册/别名悬空 ⇒ false。
+    /// <para>消费方：领域侧需要「归一后的码」但自行决定未命中降级时使用（未命中语义留在领域，不进表机制）。</para>
+    /// </summary>
+    public bool TryResolveCode(string? code, out string resolvedCode)
+    {
+        resolvedCode = string.Empty;
         if (string.IsNullOrWhiteSpace(code)) return false;
         var current = code!.Trim();
         if (_alias.TryGetValue(current, out var target)) current = target;
-        if (!_locByCode.TryGetValue(current, out var loc)) return false;
-        locKey = loc;
+        if (!_locByCode.ContainsKey(current)) return false;
+        resolvedCode = current;
         return true;
     }
 

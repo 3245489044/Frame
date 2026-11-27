@@ -115,6 +115,11 @@ public sealed class HtmlBridgeLibrary
             new IParamConfig[] { Param("scriptJson", typeof(string)) },
             "执行 HTML 脚本（04-json-script 命令协议 set/get/click/exec/sleep → HTML 原生元素；{template} 仅 echo-section）");
 
+        registry.Register(_prefix + "HtmlScriptDiagnostic",
+            (Func<string, Task<string>>)(HtmlScriptDiagnosticAsync),
+            new IParamConfig[] { Param("scriptJson", typeof(string)) },
+            "诊断档执行 HTML 脚本：命令失败逐条记账不抛异常（带失败继续取证）；正常批必须用 HtmlScript（失败即判红）");
+
         registry.Register(_prefix + "HtmlDomScript",
             (Func<string, string, Task<string>>)(HtmlDomScriptAsync),
             new IParamConfig[]
@@ -178,7 +183,14 @@ public sealed class HtmlBridgeLibrary
 
     /// <summary>执行 HTML 脚本（04-json-script 命令协议 → HTML 原生元素）。命令解析（含 {template} 展开）统一经通用
     /// <see cref="HtmlScriptBridge.ParseCommands"/>（单一真源，不在插件侧私有实现）。</summary>
-    public async Task<string> HtmlScriptAsync(string scriptJson)
+    public Task<string> HtmlScriptAsync(string scriptJson) => HtmlScriptCoreAsync(scriptJson, diagnostic: false);
+
+    /// <summary>
+    /// 诊断档：命令失败只记账不抛（诊断相位「带失败继续取证」）；正常批禁止用它（必须让失败到达调用方）。
+    /// </summary>
+    public Task<string> HtmlScriptDiagnosticAsync(string scriptJson) => HtmlScriptCoreAsync(scriptJson, diagnostic: true);
+
+    private async Task<string> HtmlScriptCoreAsync(string scriptJson, bool diagnostic)
     {
         // 交互入口自愈（B），语义同 HtmlEventDispatchAsync：装配失败时不得在旧 runtime 上继续分发。
         var attach = await _attach.EnsureAttachedReportAsync().ConfigureAwait(false);
@@ -189,9 +201,16 @@ public sealed class HtmlBridgeLibrary
         {
             var commands = HtmlScriptBridge.ParseCommands(scriptJson);
             var result = await runtime.ScriptBridge.ExecuteAsync(commands, CancellationToken.None).ConfigureAwait(false);
-            // 判定失败不可退化为成功文本：命令级分型（NOT_EFFECTIVE/OCCLUDED/UNSUPPORTED/...）⇒ 抛型异常，
-            // 由 InvocationKernel 归因 FunctionFault，exec 命令随即判红（不再依赖脚本文案子串）。
-            if (result.HasFailure) throw new HtmlScriptFailedException(result);
+            if (result.HasFailure)
+            {
+                // 判定失败不可退化为成功文本：正常批抛型异常（InvocationKernel 归因 FunctionFault ⇒ exec 判红）；
+                // 诊断批返回失败清单（不抛），后续命令继续执行，结论由用例层按「已取到事实」处理。
+                if (!diagnostic) throw new HtmlScriptFailedException(result);
+                return result.ToText()
+                       + Environment.NewLine
+                       + $"[diagnostic] failures={result.FailureList.Count} unsupported={result.UnsupportedCount}";
+            }
+
             return result.ToText();
         }
         catch (HtmlScriptFailedException)

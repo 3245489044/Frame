@@ -83,7 +83,8 @@ public readonly record struct ExecutionVerdictReport(
     int Passed,
     int Failed,
     int Errored,
-    int Skipped)
+    int Skipped,
+    IReadOnlyList<string>? SuppressedCodes = null)
 {
     /// <summary>退出码唯一派生点：0 通过 / 1 失败 / 2 错误 / 3 全部跳过 / 4 未定性。</summary>
     public int ExitCode => ExecutionVerdictContract.ExitCodeOf(Verdict);
@@ -93,6 +94,12 @@ public readonly record struct ExecutionVerdictReport(
 
     /// <summary>是否拿到了可用结论（<see cref="ExecutionVerdict.Error"/> / <see cref="ExecutionVerdict.Inconclusive"/> 即「拿不到」）。</summary>
     public bool HasConclusion => Verdict is ExecutionVerdict.Pass or ExecutionVerdict.Fail or ExecutionVerdict.Skip;
+
+    /// <summary>被压制原因码（可见化；不改变结论）。真实失败不得因环境/覆盖/完成度被折叠成未定性。</summary>
+    public IReadOnlyList<string> Suppressed => SuppressedCodes ?? Array.Empty<string>();
+
+    /// <summary>压制原因码的日志投影（逗号分隔；无压制为空串）。</summary>
+    public string SuppressedText => Suppressed.Count == 0 ? string.Empty : string.Join(",", Suppressed);
 }
 
 /// <summary>
@@ -101,59 +108,68 @@ public readonly record struct ExecutionVerdictReport(
 /// </summary>
 public static class ExecutionVerdictClassifier
 {
-    private readonly record struct Rule(
-        string Code,
-        ExecutionVerdict Verdict,
-        Func<ExecutionVerdictFacts, bool> Match);
-
-    private static readonly Rule[] Rules =
-    {
-        // 1) 管线级失败：脚本装载 / 解析 / 阶段 / 执行异常（有证据的「跑了但错」）
-        new("pipeline-failed", ExecutionVerdict.Error, f => f.PipelineFailed),
-        // 2) 预算 / 命令超时：结论被截断
-        new("timeout-incomplete", ExecutionVerdict.Error, f => f.Fault == ExecutionFault.Timeout),
-        // 3) 连结果都拿不到：未产出完成行（启动失败 / 管道未连接 / 卡死）⇒ 未定性
-        new("result-unavailable", ExecutionVerdict.Inconclusive, f => !f.ResultAvailable),
-        // 4) 拿到了结果但结论不成立：中途终止（关窗 / 取消）⇒ 未定性
-        new("incomplete-result", ExecutionVerdict.Inconclusive, f => !f.Completed),
-        // 4a) 环境不绿：坏部署上跑强判据 ⇒ 结论指向环境而非被测对象（D8；不得产出 Fail）
-        new("environment-degraded", ExecutionVerdict.Inconclusive, f => f.EnvironmentDegraded),
-        // 4b) 覆盖坍缩：skipped 超阈值 ⇒ 未执行面掩盖真实结论（D8；不得产出 Fail）
-        new("coverage-collapsed", ExecutionVerdict.Inconclusive, f => f.CoverageCollapsed),
-        // 5) 有结论且有失败：断言失败保留为 Fail，部分通过不被整体压成 Error
-        new("case-failed", ExecutionVerdict.Fail,
-            f => f.Failed > 0
-                 || f.Errored > 0
-                 || f.Fault is ExecutionFault.Assertion or ExecutionFault.Execution),
-        // 6) 既无通过也无失败：请求了但没有任何用例被执行（含零命令）
-        new("case-skipped", ExecutionVerdict.Skip, f => f.Passed == 0),
-        // 7) 全通过（表尾兜底，恒真）
-        new("case-passed", ExecutionVerdict.Pass, _ => true),
-    };
-
-    /// <summary>按表分类；返回的计数原样搬运输入，不做二次统计。</summary>
+    /// <summary>
+    /// 两轴合成（禁止一条分支吞并另一轴）：
+    /// <para>管线轴 = 能否拿到结论（pipeline / timeout / unavailable / incomplete）；用例轴 = 拿到后是否有失败证据。</para>
+    /// <para>用例失败证据优先于「环境降级 / 覆盖坍缩 / 中途终止」；后者进入 <see cref="ExecutionVerdictReport.Suppressed"/> 可见化，
+    /// 不再把真实失败折叠成未定性（TH-23 / ANTI-NO-SILENT-SWALLOW）。</para>
+    /// </summary>
     public static ExecutionVerdictReport Classify(in ExecutionVerdictFacts facts)
     {
-        var rule = Rules[^1];
-        foreach (var candidate in Rules)
+        var suppressed = new List<string>(4);
+        if (!facts.ResultAvailable) suppressed.Add("result-unavailable");
+        if (!facts.Completed) suppressed.Add("incomplete-result");
+        if (facts.EnvironmentDegraded) suppressed.Add("environment-degraded");
+        if (facts.CoverageCollapsed) suppressed.Add("coverage-collapsed");
+        var caseFailed = facts.Failed > 0
+                         || facts.Errored > 0
+                         || facts.Fault is ExecutionFault.Assertion or ExecutionFault.Execution;
+        if (caseFailed) suppressed.Add("case-failed");
+
+        // 管线级错误：跑了但管线自身错（有证据的 Error，不与用例失败互斥，失败计数仍原样保留）。
+        if (facts.PipelineFailed)
+            return Report("pipeline-failed", ExecutionVerdict.Error, facts, suppressed);
+        if (facts.Fault == ExecutionFault.Timeout)
+            return Report("timeout-incomplete", ExecutionVerdict.Error, facts, suppressed);
+
+        // 用例轴：有失败证据即 Fail（环境/覆盖/终止只做压制可见化）。
+        if (caseFailed)
+            return Report("case-failed", ExecutionVerdict.Fail, facts, suppressed);
+
+        // 无失败证据时才允许未定性。
+        if (!facts.ResultAvailable)
+            return Report("result-unavailable", ExecutionVerdict.Inconclusive, facts, suppressed);
+        if (!facts.Completed)
+            return Report("incomplete-result", ExecutionVerdict.Inconclusive, facts, suppressed);
+        if (facts.EnvironmentDegraded)
+            return Report("environment-degraded", ExecutionVerdict.Inconclusive, facts, suppressed);
+        if (facts.CoverageCollapsed)
+            return Report("coverage-collapsed", ExecutionVerdict.Inconclusive, facts, suppressed);
+        if (facts.Passed == 0)
+            return Report("case-skipped", ExecutionVerdict.Skip, facts, suppressed);
+        return Report("case-passed", ExecutionVerdict.Pass, facts, suppressed);
+    }
+
+    private static ExecutionVerdictReport Report(
+        string reasonCode, ExecutionVerdict verdict, in ExecutionVerdictFacts facts, List<string> suppressed)
+    {
+        List<string>? visible = null;
+        foreach (var code in suppressed)
         {
-            if (!candidate.Match(facts)) continue;
-            rule = candidate;
-            break;
+            if (string.Equals(code, reasonCode, StringComparison.Ordinal)) continue;
+            (visible ??= new List<string>()).Add(code);
         }
 
         return new ExecutionVerdictReport(
-            rule.Verdict,
-            rule.Code,
-            facts.Passed,
-            facts.Failed,
-            facts.Errored,
-            facts.Skipped);
+            verdict, reasonCode, facts.Passed, facts.Failed, facts.Errored, facts.Skipped, visible);
     }
 
-    /// <summary>已登记的原因码（自检 / 文档复算用；顺序与表一致）。</summary>
-    public static IReadOnlyList<string> ReasonCodes { get; } =
-        Array.ConvertAll(Rules, rule => rule.Code);
+    /// <summary>已登记的原因码（自检 / 文档复算用；顺序与合成分支一致）。</summary>
+    public static IReadOnlyList<string> ReasonCodes { get; } = new[]
+    {
+        "pipeline-failed", "timeout-incomplete", "case-failed", "result-unavailable",
+        "incomplete-result", "environment-degraded", "coverage-collapsed", "case-skipped", "case-passed",
+    };
 }
 
 /// <summary>

@@ -26,7 +26,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('all', 'declaration', 'regions', 'parts', 'texts', 'feature')][string]$Target = 'all',
+    [ValidateSet('all', 'declaration', 'regions', 'parts', 'texts', 'feature', 'axis')][string]$Target = 'all',
     [string]$OutFile = ''
 )
 
@@ -40,6 +40,7 @@ $regionsPath = Join-Path $uiDir 'ui-regions.json'
 $partsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
 $textsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-texts.generated.json'
 $featurePath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\feature.generated.json'
+$axisPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Contract\Workspace\ui-axis.generated.json'
 
 $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
 if (-not (Test-Path -LiteralPath $toolDll)) {
@@ -67,6 +68,10 @@ if ($Target -eq 'feature') {
     $featureDecl = Join-Path $uiDir 'feature.ushar'
     if (-not (Test-Path -LiteralPath $featureDecl)) { Write-Error "声明缺失：$featureDecl"; exit 2 }
 }
+if ($Target -in @('all', 'axis')) {
+    $axisDecl = Join-Path $uiDir 'ui-axis.ushar'
+    if (-not (Test-Path -LiteralPath $axisDecl)) { Write-Error "声明缺失：$axisDecl"; exit 2 }
+}
 
 $effectiveTarget = $Target
 # 兼容既有漂移门（仅传 -OutFile）：缺省视为 declaration（单产物复算）。
@@ -77,6 +82,7 @@ if ($effectiveTarget -in @('all', 'declaration')) { $targets += 'declaration' }
 if ($effectiveTarget -in @('all', 'regions')) { $targets += 'regions' }
 if ($effectiveTarget -in @('all', 'parts')) { $targets += 'parts' }
 if ($effectiveTarget -in @('all', 'texts')) { $targets += 'texts' }
+if ($effectiveTarget -in @('all', 'axis')) { $targets += 'axis' }
 # feature 只在显式指定时产出（避免 Frame 自查依赖产品声明存在；决策 D5）。
 if ($effectiveTarget -eq 'feature') { $targets += 'feature' }
 if ($OutFile -and $targets.Count -gt 1) {
@@ -91,8 +97,8 @@ function ConvertTo-NormalizedJson([string]$text) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
 foreach ($target in $targets) {
-    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } else { 'uiregions' }
-    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } else { $regionsPath }
+    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } elseif ($target -eq 'axis') { 'uiaxis' } else { 'uiregions' }
+    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } elseif ($target -eq 'axis') { $axisPath } else { $regionsPath }
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {

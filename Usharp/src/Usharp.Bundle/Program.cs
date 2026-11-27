@@ -80,6 +80,20 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"ui-declaration: fingerprint={ui.Fingerprint} errors={ui.Errors}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "ui-declaration" })
+    .Register(new CommandSpec("uiaxis", "<configRoot> <outFile>", 2, (rest, output) =>
+    {
+        var axis = DeclaredBundleBuilder.BuildUiAxis(rest[0]);
+        if (axis.Json is null)
+        {
+            Console.Error.WriteLine($"ui-axis 不可产出：errors={axis.Errors}");
+            WriteErrorDiagnostics(axis.Diagnostics);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        DeclaredBundleBuilder.WriteUiDeclaration(rest[1], axis.Json);
+        output.WriteLine($"ui-axis: fingerprint={axis.Fingerprint} errors={axis.Errors}");
+        return ConsoleCommandHost.ExitOk;
+    }) { ErrorLabel = "ui-axis" })
     .Register(new CommandSpec("uiparts", "<configRoot> <outFile>", 2, (rest, output) =>
     {
         var parts = DeclaredBundleBuilder.BuildWorkspaceParts(rest[0]);

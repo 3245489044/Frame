@@ -311,6 +311,22 @@ public static class DeclaredBundleBuilder
     }
 
     /// <summary>
+    /// 由 <c>Config\ui</c> 专用闭包构建轴声明（<c>ui-axis-v1</c>）：轴项 = (axis, id) + facet 集。
+    /// <para>错误 &gt; 0 ⇒ <c>Json = null</c>（不产出；失败姿态由调用方/门禁裁决）。</para>
+    /// </summary>
+    /// <param name="configRoot">配置根（含 <c>ui</c> 子目录）。</param>
+    public static (string? Json, string Fingerprint, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
+        BuildUiAxis(string configRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
+        var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("ui", configRoot));
+        var compilation = UsharpCompilationHost.Shared.Resolve(closure);
+        var emitted = Usharp.Emit.UsharpUiAxisEmitter.Emit(compilation);
+        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
+    }
+
+    /// <summary>
     /// 由 <c>Config\ui</c> 专用闭包构建 UI 声明产物（不并入主 manifest 词表段）。
     /// <para>错误 &gt; 0 ⇒ <c>Json = null</c>（不产出；失败姿态由调用方/门禁裁决）。</para>
     /// </summary>

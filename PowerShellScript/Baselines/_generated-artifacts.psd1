@@ -201,6 +201,30 @@
             Origin             = 'Derived'
             DueWhen            = ''
         }
+        @{
+            Name               = 'UiAxis'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Contract\Workspace\ui-axis.generated.json'
+            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
+            GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'axis' }
+            Kind               = 'Json'
+            IgnoreJsonFields   = @()
+            SentinelPattern    = 'ui-axis-v1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target axis -Apply'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
+        @{
+            Name               = 'UiAxisCs'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Contract\Workspace\GeneratedUiAxis.g.cs'
+            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclarationCs.ps1'
+            GeneratorArgs      = @{ OutFile = '{TEMP}'; Kind = 'axis' }
+            Kind               = 'Text'
+            IgnoreLinePatterns = @()
+            SentinelPattern    = '此文件由 Generate-UiDeclarationCs.ps1 -Kind axis'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclarationCs.ps1 -Kind axis'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
 
         @{
             Name               = 'FeatureDeclaration'

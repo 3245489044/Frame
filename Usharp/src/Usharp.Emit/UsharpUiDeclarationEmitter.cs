@@ -1071,6 +1071,9 @@ public static class UsharpUiDeclarationEmitter
                 ["rowSpan"] = definition.RowSpan,
                 ["maxHeight"] = definition.MaxHeight,
                 ["overflow"] = definition.Overflow,
+                // 格位三值化（与 EmitRegions 同形）：产物缺列 ⇒ 运行期 RegionLayoutAttributes 命中空串即 throw（旧产物）。
+                ["minWidth"] = definition.MinWidth,
+                ["readMode"] = definition.ReadMode,
                 ["actions"] = definition.Actions,
                 ["loc"] = definition.Loc is null ? null : JsonValue.Create(definition.Loc),
                 ["titleLoc"] = definition.TitleLoc is null ? null : JsonValue.Create(definition.TitleLoc),

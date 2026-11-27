@@ -2900,6 +2900,25 @@
         Note   = '工作台两部分声明（G1-a..d）：字段齐备 / kind 不变量 / source 唯一 / region+placement 值域；-SelfTest 负对照'
     }
 
+    AxisVocabularyParity = @{
+        Domain = 'Meta'
+        Family = 'Declaration'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '轴词表一致（A1/A2/A3）：声明 ui-axis.ushar ≡ 生成常量 GeneratedUiAxis（双向差集=0）/ 每轴项数≥1 / order 唯一；负对照（-SelfTest）必红'
+    }
+
+    AxisDispatchExact = @{
+        Domain = 'Process'
+        Form   = 'SingleSource'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '轴分派精确键（A4）：空键回退默认项计数=0 / KeyedAxisSet 定义点=1 ∧ 使用点≥1（正对照）/ 扫描面非空；负对照（-SelfTest）必红'
+    }
+
     WorkspaceEntityBoundary = @{
         Domain = 'Agent'
         Family = 'Workspace'

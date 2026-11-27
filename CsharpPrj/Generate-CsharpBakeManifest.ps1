@@ -421,6 +421,53 @@ if ($entries.Count -gt 0) {
     Write-Host ("[CsharpBakeManifest] generation 已记录：{0}（generation={1}, artifacts={2}）" -f $provenancePath, $generation.Substring(0, [Math]::Min(12, $generation.Length)), $artifacts.Count) -ForegroundColor DarkGray
 }
 
+# ---------- 5c. 跨组共享复制件同源刷新（A5 副本漂移止血）----------
+# 现象：Card.Contract.dll 被多个消费方各自编译/复制进 Engine/Produce 等输出；各组重建时机不同
+#       ⇒ 同名程序集在不同组字节不同（AssemblyClosure A5 未在册漂移）。
+# 处置：取现存副本中最新的一份作权威（同刻保留先到者，frame-csharp 在前），
+#       把其余已存在的副本按权威字节刷新（内容相同不写）。只收敛字节，不改归属/不删副本。
+# 范围：仅 CB-4 契约件；架构级「card 自有 provenance 域」另批，不在本脚本内冒充。
+$sharedCopyAssemblies = @('Card.Contract')
+$faceDirs = @(
+    $outDir,
+    (Join-Path $repoRoot ("Projects\Card\BuildOutput\{0}" -f $Configuration)),
+    (Join-Path $repoRoot ("Projects\Plug\Engine\BuildOutput\{0}" -f $Configuration)),
+    (Join-Path $repoRoot ("Projects\Plug\Produce\BuildOutput\{0}" -f $Configuration)),
+    (Join-Path $repoRoot ("Projects\Plug\Agent\BuildOutput\{0}" -f $Configuration)),
+    (Join-Path $repoRoot ("Projects\FileDriven\BuildOutput\{0}" -f $Configuration))
+)
+foreach ($asm in $sharedCopyAssemblies) {
+    $authority = $null
+    $authorityUtc = [DateTime]::MinValue
+    foreach ($dir in $faceDirs) {
+        $candidate = Join-Path $dir ($asm + '.dll')
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        $stamp = (Get-Item -LiteralPath $candidate).LastWriteTimeUtc
+        # 同刻优先 card/frame 侧（$faceDirs 顺序即优先级：首项 = frame-csharp 权威烘焙目录）。
+        if ($null -eq $authority -or $stamp -gt $authorityUtc) {
+            $authority = $candidate
+            $authorityUtc = $stamp
+        }
+    }
+    if ($null -eq $authority) { continue }
+    $authorityHash = Get-ProvenanceFileHash -Path $authority
+    foreach ($dir in $faceDirs) {
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        $target = Join-Path $dir ($asm + '.dll')
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
+        if ([IO.Path]::GetFullPath($target) -eq [IO.Path]::GetFullPath($authority)) { continue }
+        try {
+            if ((Get-ProvenanceFileHash -Path $target) -ne $authorityHash) {
+                Copy-Item -LiteralPath $authority -Destination $target -Force
+                Write-Host ("[CsharpBakeManifest] 共享副本同源刷新：{0} → {1}" -f $asm, $dir) -ForegroundColor DarkGray
+            }
+        }
+        catch {
+            Write-Host ("[CsharpBakeManifest] 共享副本刷新跳过（{0} → {1}）：{2}" -f $asm, $dir, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+}
+
 if ($unrecordedProjects.Count -gt 0) {
     Write-Host ("[CsharpBakeManifest] {0} 个越域工程（无烘焙根归属）：其源不计入 frame-csharp 输入面，其产物不入身份面（单列可见化 {1} 件）。" -f @($unrecordedProjects | Sort-Object -Unique).Count, $foreignArtifacts.Count) -ForegroundColor Yellow
     foreach ($u in @($unrecordedProjects | Sort-Object -Unique)) { Write-Host ("   - " + $u) -ForegroundColor Yellow }

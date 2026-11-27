@@ -33,12 +33,13 @@ test('gameplay.generated.ts 与 C# 输出逐字节一致', () => {
   );
 });
 
-test('碎片参数表：31 项且关键值与旧常量一致', () => {
-  assert.equal(gameplay.FRAGMENT_PARAM_COUNT, 31);
-  assert.equal(gameplay.FRAGMENT_PARAMS.length, 31);
+test('碎片参数表：36 项且关键值与旧常量一致', () => {
+  assert.equal(gameplay.FRAGMENT_PARAM_COUNT, 36);
+  assert.equal(gameplay.FRAGMENT_PARAMS.length, 36);
   assert.equal(gameplay.FRAGMENT_PARAMS[0], 980);
   assert.equal(gameplay.FRAGMENT_PARAMS[3], 1 / 3);
   assert.deepEqual([...gameplay.FRAGMENT_PARAMS.slice(10, 13)], [0.55, 0.3, 0.15]);
+  assert.deepEqual([...gameplay.FRAGMENT_PARAMS.slice(31, 36)], [1, 0.14, 1, 1, 1200]);
 });
 
 test('方块物理轴：每块 6 项且全部有限', () => {

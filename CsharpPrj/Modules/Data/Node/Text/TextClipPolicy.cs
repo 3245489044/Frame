@@ -72,6 +72,11 @@ public static class TextClipPolicy
         }
 
         // 截断点不得落在代理对中间（否则输出半个 UTF-16 码元）。
-        return s[..SafeCut(s, max)] + "…";
+        if (max > 0 && max < s.Length && char.IsHighSurrogate(s[max - 1]) && char.IsLowSurrogate(s[max]))
+        {
+            return s[..(max - 1)] + "…";
+        }
+
+        return s[..max] + "…";
     }
 }

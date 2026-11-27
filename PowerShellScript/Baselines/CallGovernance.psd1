@@ -94,6 +94,8 @@
     # 覆盖 anti-pattern：ANTI-SHELL-LOCATE（手写递归枚举）/ ANTI-RAW-SHELL-BYPASS（绕开检索入口）。
     # 例外（封闭枚举）：门禁/构建脚本内部自用 —— 只能经 Invoke-Frame 的正规动作触发，
     #   不得作为 -Command 原文执行（本表对 call-shell 的入参一律生效）。
+    # 判据边界（ERR-6）：`-Depth` 单独出现不递归（只在 -Recurse 下生效），故不作为独立条目；
+    # 若需限深，写成 `-Recurse[^\r\n]*-Depth` 的组合式（与下一条合并，禁两条各写一套）。
     ShellDeny = @(
         @{ Pattern = '(?i)Get-ChildItem\b[^\r\n]*-Recurse\b[^\r\n]*\|[^\r\n]*Select-String\b'; Note = '手写递归枚举 + 文本匹配（用 locate-batch / search-repo）' }
         @{ Pattern = '(?i)Get-ChildItem\b[^\r\n]*-Recurse\b'; Note = '手写递归枚举（用 search-repo -PathSpec 限界）' }
@@ -101,6 +103,8 @@
         @{ Pattern = '(?i)\bfindstr\b[^\r\n]*\s/s\b'; Note = 'findstr 递归' }
         @{ Pattern = '(?i)(^|[\s;&|])rg\s'; Note = 'rg 直呼（检索须经 search-repo/locate-batch）' }
         @{ Pattern = '(?i)(^|[\s;&|])git\s+grep\b'; Note = 'git grep 直呼（检索须经 search-repo/locate-batch）' }
+        @{ Pattern = '(?i)\[IO\.Directory\]::(Enumerate|Get)Files?\b[^\r\n]*AllDirectories'; Note = '.NET 递归枚举（用 search-repo/locate-batch）' }
+        @{ Pattern = '(?i)\brobocopy\b[^\r\n]*\s/s\b'; Note = 'robocopy 递归复制/枚举' }
     )
 
     # 编辑相位命令串拒绝表（R6）：编辑期 0 构建/0 测试（BATCH_BOUNDARY_RULE）。

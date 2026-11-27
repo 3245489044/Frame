@@ -328,9 +328,13 @@ foreach ($r in $report) {
 # 零样本可见化（P1-3）：判据无适用样本时不得冒充「已生效」（vacuous 记真实，不判红——升级 exit 须产品裁决）。
 $applicableCount = @($report | Where-Object { $null -ne $_.Ok }).Count
 $notApplicableCount = @($report | Where-Object { $null -eq $_.Ok }).Count
-$vacuous = ($applicableCount -eq 0)
+# 三态显式化（D7）：适用件=0 ⇒ NotApplicable（判据无标的），禁与「通过」混写。
+$applicableState = if ($applicableCount -eq 0) { 'NotApplicable' } else { 'Applicable' }
+# vacuous 是 applicable-state 的兼容别名（DUP-3）：同一事实只算一次，语义出口以 applicable-state 为准。
+$vacuous = ($applicableState -eq 'NotApplicable')
+Write-Host ("  applicable-state: {0}（适用件={1}/{2}）" -f $applicableState, $applicableCount, $report.Count)
 Write-Host ("  装载面: {0} | 产物面: {1} | 就地态={2}" -f $faceRoot, $artifactRoot, $sameRoot)
-Write-Host ("  attestation: {0} | 代表件: {1} | 适用件: {2} | 不适用: {3} | vacuous: {4} | 违规命中: {5}" -f $attestationState, $report.Count, $applicableCount, $notApplicableCount, $vacuous.ToString().ToLowerInvariant(), $violations.Count)
+Write-Host ("  attestation: {0} | 代表件: {1} | 适用件: {2} | 不适用: {3} | vacuous: {4}（dep：以 applicable-state 为准） | 违规命中: {5}" -f $attestationState, $report.Count, $applicableCount, $notApplicableCount, $vacuous.ToString().ToLowerInvariant(), $violations.Count)
 if ($vacuous) {
     Write-Host '  [可见化] vacuous=true：生效面判据本次无适用样本（就地态/未声明），不得据此宣称「已生效」。' -ForegroundColor Yellow
 }

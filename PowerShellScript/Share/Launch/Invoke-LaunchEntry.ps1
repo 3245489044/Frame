@@ -11,11 +11,17 @@
     任何失败都必须留下 trace（Data\Tests\launch\<product>\<ts>.log），可由日志独立复算根因。
 
     退出码（契约 ExitCodes）：0=ok / 2=precondition / 3=closure / 4=build / 5=busy / 6=smoke / 7=stale-generation
-   7 = 构建判定为 Refuse（本仓产物跨代 ∧ 工作树脏 ⇒ 不自动编译且拒绝启动，禁以混合代运行）。
+   7 = 构建判定为 Refuse（本仓产物跨代 ∧ 工作树脏 ⇒ 不自动编译且拒绝启动）。
     0 只由 S6 的进程结构事实（ExitCode）产生；命令模式（gate-only/diagnose/build-only）用完成码常量，不产生常量 0。
 
+    两个「代」事实分离（禁混用同一措辞）：
+      · stale-generation（S3.5）：本仓产物与上游烘焙产物不同代 ⇒ 只决定「能否继续编译」；
+      · load-group-drift（S5 装配闭包）：同名程序集跨组不同版 ⇒ TypeLoad 风险，默认阻断。
+
     fail-open（契约 Build.FailOpen）：凡「目标是运行产品」的启动（含 --fast/--no-build），
-    构建失败、产物陈旧、跨代拒编、前置断言不通过一律降级为可见警告并继续启动（以现有产物运行）；
+    构建失败、产物陈旧、跨代拒编、二进制契约不通过一律降级为可见警告并继续启动（以现有产物运行）；
+    例外（封闭枚举）：装配闭包未通过（load-group-drift/缺件）默认阻断（exit 3），只有显式授权
+    WF_ALLOW_MIXED_GENERATION=1 才降级继续（仍把 acceptance 降为非绿）。
     只有 --build-only（无运行意图的纯构建命令）仍按构建结果返回非零。
 #>
 [CmdletBinding()]
@@ -512,16 +518,17 @@ if ($options.GateOnly -or $options.Diagnose) {
     exit $commandOkCode
 }
 
-# ---- S3.5 跨仓代际拒绝（Refuse）：不自动编译（脏策略）且拒绝启动（禁混合代运行）----
+# ---- S3.5 跨仓代际拒绝（Refuse，stale-generation）：不自动编译（脏策略）；是否阻断由意图/fail-open 决定 ----
+# 本段只回答「能否继续编译」；同名程序集跨组冲突属 S5 的 load-group-drift，禁把两处措辞混成同一「混合代」。
 if ($decision -eq 'Refuse') {
     if ($failOpen) {
         # fail-open：跨代/判据缺口不阻断运行；只把风险打印出来，仍用现有产物启动。
-        Write-LaunchTrace 'WARN' ("[S3.5] 跨代/判据缺口：不编译（fail-open 以现有产物启动）：{0}" -f $reason)
+        Write-LaunchTrace 'WARN' ("[S3.5] stale-generation/判据缺口：不编译（fail-open 以现有产物启动）：{0}" -f $reason)
         if ($reason -like 'judge-unavailable:*') {
             Write-LaunchConsole '  [WARN] 构建判据不可得（无法判定源码↔产物是否同代）⇒ 不构建，直接以现有产物启动。' 'Yellow'
         }
         else {
-            Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代（跨仓混合代）⇒ 不自动编译，直接以现有产物启动。' 'Yellow'
+            Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代（stale-generation）⇒ 不自动编译，直接以现有产物启动；装配级同名冲突由 S5 load-group-drift 判。' 'Yellow'
         }
         foreach ($s in @($gateJson.staleConsumers)) {
             if ($null -eq $s) { continue }
@@ -535,12 +542,12 @@ if ($decision -eq 'Refuse') {
         Publish-LaunchDecision -Line $decisionLine
     }
     else {
-        Write-LaunchTrace 'ERROR' ("[S3.5] 跨代/判据缺口拒绝启动：{0}" -f $reason)
+        Write-LaunchTrace 'ERROR' ("[S3.5] stale-generation/判据缺口拒绝启动：{0}" -f $reason)
         if ($reason -like 'judge-unavailable:*') {
             Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
         }
         else {
-            Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（跨仓混合代），且工作树有构建相关改动。' 'Red'
+            Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（stale-generation），且工作树有构建相关改动。' 'Red'
         }
         foreach ($s in @($gateJson.staleConsumers)) {
             if ($null -eq $s) { continue }
@@ -781,17 +788,20 @@ foreach ($precondition in @($contract['Preconditions'])) {
             # 明细由上方门禁输出承载（禁写 0 冒充「无漂移」）。
             $script:LaunchVerdict.closure = [ordered]@{ result = $closureState; code = $closureRc }
             if ($closureRc -ne 0) {
-                if ($failOpen) {
-                    Write-LaunchTrace 'WARN' ("[S5] 装配闭包未通过（exit {0}）：fail-open 继续启动" -f $closureRc)
-                    Write-LaunchConsole (('  [WARN] 装配闭包未通过（exit {0}，见上方违规明细）⇒ fail-open 继续启动；混合代可能 TypeLoadException/MissingMethodException。') -f $closureRc) 'Yellow'
-                    # E4：装配闭包红 = 混合代/缺件。S3 对跨代 fail-closed；本处虽 fail-open 继续运行，
-                    # 但验收账不得保持 green（否则「已知漂移」与「绿色验收」并存）。
-                    Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包未通过（exit {0}）：漂移事实由 closure-facts 承载，验收状态唯一写点 = 判决表出口。' -f $closureRc)
-                }
-                else {
-                    Write-LaunchConsole '[launch] exit 3：装配闭包未通过（见上方违规明细）' 'Red'
+                # load-group-drift 默认阻断（D6）：同名程序集跨组不同版 ⇒ TypeLoad/MissingMethod 抽奖。
+                # 与 S3.5 的 stale-generation（烘焙代际不一致）是两个事实；本段只管装配级同名冲突。
+                # 逃生 = 显式授权（WF_ALLOW_MIXED_GENERATION=1，落 trace + 降 acceptance），禁由 fail-open 默认放行。
+                $allowMixed = ([Environment]::GetEnvironmentVariable('WF_ALLOW_MIXED_GENERATION') -eq '1')
+                if (-not $allowMixed) {
+                    Write-LaunchTrace 'ERROR' ("[S5] 装配闭包未通过（exit {0}）：load-group-drift 默认阻断（授权：WF_ALLOW_MIXED_GENERATION=1）" -f $closureRc)
+                    Write-LaunchConsole (('  [拒绝] 装配闭包未通过（exit {0}，见上方违规明细）⇒ load-group-drift 默认拒绝启动。') -f $closureRc) 'Red'
+                    Write-LaunchConsole '  处置：build -Stage run 收敛到同代后重试；确需以混合代启动时显式 set WF_ALLOW_MIXED_GENERATION=1。' 'Yellow'
                     Exit-Launch -Code 3
                 }
+                Write-LaunchTrace 'WARN' ("[S5] 装配闭包未通过（exit {0}）：显式授权 WF_ALLOW_MIXED_GENERATION=1 ⇒ 以 load-group-drift 状态继续启动" -f $closureRc)
+                Write-LaunchConsole (('  [WARN] 装配闭包未通过（exit {0}）但已显式授权 ⇒ 继续启动；混合代可能 TypeLoadException/MissingMethodException。') -f $closureRc) 'Yellow'
+                # E4：装配闭包红 = load-group-drift/缺件。授权启动也禁止验收账保持 green（否则「已知漂移」与「绿色验收」并存）。
+                Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包未通过（exit {0}）：漂移事实由 closure-facts 承载，验收状态唯一写点 = 判决表出口。' -f $closureRc)
             }
         }
         'binary-contract' {

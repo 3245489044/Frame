@@ -140,39 +140,10 @@ function Test-BuildGraphIntegrity {
         }
     }
 
+    # 来源域禁手写：域 = 工程实际 TargetPath 目录，角色/上游由引用边派生
+    # （唯一实现 = Graph\ProvenanceScopes.psm1）。声明面出现 provenance 块 ⇒ 第二真值（ANTI-DUAL-PATH）。
     if ($null -ne $Graph.provenance) {
-        $producers = $Graph.provenance.producers
-        if ($null -ne $producers) {
-            foreach ($id in @($producers.Keys)) {
-                if ([string]::IsNullOrWhiteSpace([string]$producers[$id].outputRoot)) { $violations.Add(('G3 生产者 {0} 缺 outputRoot' -f $id)) }
-            }
-            foreach ($id in @($Graph.provenance.consumers.Keys)) {
-                $c = $Graph.provenance.consumers[$id]
-                # Upstream = 图边派生（{p | id ∈ targets[p].consumers} ∩ producers）；禁手列。
-                $derived = @($producers.Keys | Where-Object {
-                        $targetIds -contains [string]$_ -and @($Graph.targets[[string]$_].consumers) -contains $id
-                    } | Sort-Object)
-                if ($derived.Count -eq 0) {
-                    $violations.Add(('G3 消费域 {0} 无可达生产者（消费边未声明）' -f $id))
-                }
-                else {
-                    foreach ($producerId in $derived) {
-                        if ([string]::IsNullOrWhiteSpace([string]$producers[$producerId].outputRoot) -or
-                            [string]::IsNullOrWhiteSpace([string]$producers[$producerId].record)) {
-                            $violations.Add(('G3 生产者 {0} 缺 outputRoot/record' -f $producerId))
-                        }
-                        elseif ([string]$producers[$producerId].outputRoot -eq [string]$c.productRoot) {
-                            $violations.Add(('G3 消费域 {0} 与上游 {1} 产物根相同（判据无区分力）' -f $id, $producerId))
-                        }
-                    }
-                }
-                if ([string]::IsNullOrWhiteSpace([string]$c.buildTarget) -or $targetIds -notcontains [string]$c.buildTarget) {
-                    $violations.Add(('G3 消费域 {0} 的 buildTarget 未登记：{1}' -f $id, $c.buildTarget))
-                }
-                if (@('Fail', 'VisibleSkip') -notcontains [string]$c.onUnrecorded) { $violations.Add(('G3 消费域 {0} 的 onUnrecorded 非法：{1}' -f $id, $c.onUnrecorded)) }
-                if ([string]::IsNullOrWhiteSpace([string]$c.consumersFrom)) { $violations.Add(('G3 消费域 {0} 缺 consumersFrom' -f $id)) }
-            }
-        }
+        $violations.Add('G7 声明面含 provenance 块（来源域必须派生，禁手写注册表）')
     }
 
     if ($null -ne $Graph.faces) {

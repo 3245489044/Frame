@@ -502,6 +502,28 @@ function Resolve-ProvenanceDeclaredPath {
     return [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $expanded))
 }
 
+function Get-ProvenanceScopeId {
+    <#
+    .SYNOPSIS
+        域键（唯一实现）：路径 → 仓库相对形态（反斜杠、无尾分隔符、保留大小写）；越界 ⇒ 绝对路径。
+    .DESCRIPTION
+        来源域不使用名字登记：域键 = 实际产物目录。声明面与记录写者必须用同一函数，
+        否则「同一域两种 id」会让上游解析失败（判据无区分力）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$RepoRoot
+    )
+
+    $full = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
+    $prefix = $root + '\'
+    if ($full.Length -ge $prefix.Length -and $full.Substring(0, $prefix.Length).Equals($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        return $full.Substring($prefix.Length).TrimEnd('\', '/')
+    }
+    return $full.TrimEnd('\', '/')
+}
+
 function Get-ProvenanceProducerTable {
     <#
     .SYNOPSIS
@@ -909,7 +931,21 @@ function Test-ProvenanceSourceToProduct {
     )
 
     $toolchain = Get-GenerationToolchainId -RepoRoot $RepoRoot
-    $producer = (Get-ProvenanceProducerTable -DeclarationsPath $DeclarationsPath -RepoRoot $RepoRoot -Configuration $Configuration)[$Scope]
+    $producers = Get-ProvenanceProducerTable -DeclarationsPath $DeclarationsPath -RepoRoot $RepoRoot -Configuration $Configuration
+    $producer = $producers[$Scope]
+    # 域键 = 实际产物目录（派生表）：未按名字命中时按「记录所在目录 == 域 OutputRoot」反查唯一域。
+    if ($null -eq $producer -and -not [string]::IsNullOrWhiteSpace($ProvenancePath)) {
+        $probeDir = ''
+        try { $probeDir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ProvenancePath)) } catch { $probeDir = '' }
+        if (-not [string]::IsNullOrWhiteSpace($probeDir)) {
+            foreach ($key in @($producers.Keys)) {
+                $candidate = $producers[$key]
+                if ([string]::IsNullOrWhiteSpace([string]$candidate.RecordPath)) { continue }
+                $candidateDir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath([string]$candidate.RecordPath))
+                if ([string]::Equals($candidateDir, $probeDir, [StringComparison]::OrdinalIgnoreCase)) { $producer = $candidate; break }
+            }
+        }
+    }
     if ($null -eq $producer) {
         return [pscustomobject]@{
             Scope = $Scope; State = 'Unrecorded'; Reason = 'scope-undeclared'; MissingSide = 'recorded'
@@ -1332,6 +1368,6 @@ function Invoke-ProvenanceSelfTest {
 }
 
 Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedClosure, Test-GenerationJudge, Get-ProvenanceScopes,
-    Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
+    Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceScopeId, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
     Test-ProvenanceLoadGroupAlignment,
     Test-ProvenanceSourceToProduct, Test-ProvenanceAssemblyScope, Invoke-ProvenanceSelfTest

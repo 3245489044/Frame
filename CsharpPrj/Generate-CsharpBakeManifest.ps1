@@ -22,7 +22,10 @@ param(
     # 空 ⇒ 本脚本按装配闭包唯一扫描实现现算并扣除许可账（直调烘焙路径）。禁在调用方手写清单。
     [string[]]$SharedCopyAssemblies = @(),
     # 计划层已完成测量（即使收敛域为 0 件）：置位后不再本地扫描（避免把「测得 0」误读成「未提供」）。
-    [switch]$SharedCopyScopeSupplied
+    [switch]$SharedCopyScopeSupplied,
+    # 派生来源域表（写者 = BuildFramework\Graph\ProvenanceScopes.psm1）：用于把「程序集 → 所属域记录」
+    # 解析为事实，避免把已归属他域的工程误报为「越域」。
+    [string]$ScopeTable = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -89,38 +92,45 @@ function Resolve-Prj([string]$inc, [string]$fromFile) {
     return $inc
 }
 
-# ---------- 3. 从 6 伞 + DataCenter 解决方案递归收集闭包工程 ----------
-$umbrellas = @(
-    (Join-Path $root 'BasicMethod\BasicMethod.csproj'),
-    (Join-Path $root 'Modules\Modules.csproj'),
-    (Join-Path $root 'Share\Share.csproj'),
-    (Join-Path $root 'Operation\Operation.csproj'),
-    (Join-Path $root 'Plate\Plate.csproj'),
-    (Join-Path $root 'Strategy\Strategy.csproj')
-)
+# ---------- 3. 伞工程（派生 = MainProj.sln 顶层工程；禁手写清单）----------
+$mainSln = Join-Path $root 'MainProj.sln'
+$umbrellas = @()
+if (Test-Path -LiteralPath $mainSln) {
+    foreach ($m in [regex]::Matches((Get-Content -LiteralPath $mainSln -Raw), '=\s*"[^"]*",\s*"([^"]+\.csproj)"')) {
+        $rel = $m.Groups[1].Value -replace '/', '\'
+        if (($rel -split '\\').Count -ne 2) { continue }   # 伞 = 顶层（一层目录）；叶子由伞 ProjectReference 递归
+        $abs = Join-Path $root $rel
+        if (Test-Path -LiteralPath $abs) { $umbrellas += [IO.Path]::GetFullPath($abs) }
+    }
+}
 $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $stack = New-Object System.Collections.Generic.Stack[string]
 foreach ($u in $umbrellas) { if (Test-Path $u) { $stack.Push([IO.Path]::GetFullPath($u)) } }
 
-# ---------- 3b. 烘焙根表 + DataCenter 平台库（D9/E1）----------
-# 每个根有自己的权威输出目录（DataCenter 的 OutputPath 是自己的 BuildOutput，与 CsharpPrj 不同层），
-# 故「期望 dll 路径」必须按工程所属根解析，不能一律用 $outDir。
+# ---------- 3b. 烘焙根表（派生 = build-graph.psd1 的 targets[kind=bake]；禁手写根清单）----------
+# 每个根有自己的权威输出目录 ⇒「期望 dll 路径」按工程所属根解析，不能一律用 $outDir。
 $bakeRoots = [System.Collections.Generic.List[object]]::new()
 [void]$bakeRoots.Add([pscustomobject]@{ label = 'CsharpPrj'; dir = $root; outDir = $outDir })
-
-# DataCenter 平台库不在 CsharpPrj 闭包内（独立解决方案）⇒ 此前不参与烘焙，改了源而 dll 未重建即「假绿」。
-# 入口取解决方案（= 烘焙入口，与 Bake-CsharpPrj.ps1 同源），不留第二份工程清单。
-$dataCenterRoot = [IO.Path]::GetFullPath((Join-Path $root '..\DataCenter'))
-$dataCenterSolution = Join-Path $dataCenterRoot 'DataCenter.slnx'
-if (Test-Path $dataCenterSolution) {
-    [void]$bakeRoots.Add([pscustomobject]@{
-        label  = 'DataCenter'
-        dir    = $dataCenterRoot
-        outDir = Join-Path $dataCenterRoot "BuildOutput\$Configuration"
-    })
-    foreach ($m in [regex]::Matches((Get-Content $dataCenterSolution -Raw), '<Project\s+Path="([^"]+)"')) {
-        $p = Join-Path $dataCenterRoot (($m.Groups[1].Value) -replace '/', '\')
-        if (Test-Path $p) { $stack.Push([IO.Path]::GetFullPath($p)) }
+$graphPath = Join-Path $repoRoot 'Projects\BuildFramework\Graph\build-graph.psd1'
+if (Test-Path -LiteralPath $graphPath) {
+    $graph = Import-PowerShellDataFile -LiteralPath $graphPath
+    foreach ($id in @($graph.targets.Keys)) {
+        $t = $graph.targets[$id]
+        if ([string]$t.kind -ne 'bake') { continue }
+        $slnPath = Join-Path $repoRoot ([string]$t.path)
+        $dir = [IO.Path]::GetFullPath((Split-Path -Parent $slnPath))
+        if ([string]::Equals($dir, $root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if (-not (Test-Path -LiteralPath $slnPath)) { continue }
+        [void]$bakeRoots.Add([pscustomobject]@{
+            label  = [string]$id
+            dir    = $dir
+            outDir = Join-Path $dir "BuildOutput\$Configuration"
+        })
+        $entryPattern = if ($slnPath -match '\.slnx$') { '<Project\s+Path="([^"]+)"' } else { '=\s*"[^"]*",\s*"([^"]+\.csproj)"' }
+        foreach ($m in [regex]::Matches((Get-Content -LiteralPath $slnPath -Raw), $entryPattern)) {
+            $p = Join-Path $dir (($m.Groups[1].Value) -replace '/', '\')
+            if (Test-Path -LiteralPath $p) { $stack.Push([IO.Path]::GetFullPath($p)) }
+        }
     }
 }
 
@@ -259,6 +269,30 @@ $stale = [System.Collections.Generic.List[object]]::new()
 $byDll = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 # 越域工程（无烘焙根归属）：输入不计入 frame-csharp，产物仍按在位事实登记 ⇒ 须可见化（禁静默归并）。
 $unrecordedProjects = [System.Collections.Generic.List[string]]::new()
+# 已归属他域（该程序集出现在别的域记录 artifacts 中）⇒ 不是「未登记」，只是不属本域。
+$externalDomainAssemblies = [System.Collections.Generic.List[string]]::new()
+$domainByAssembly = @{}
+if ([string]::IsNullOrWhiteSpace($ScopeTable)) { $ScopeTable = Join-Path $repoRoot 'Projects\BuildFramework\Graph\props\ProvenanceSets.props' }
+if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
+    try {
+        [xml]$scopeDoc = Get-Content -LiteralPath $ScopeTable -Raw -Encoding UTF8
+        foreach ($node in @($scopeDoc.Project.ItemGroup.ProvenanceScope)) {
+            if ($null -eq $node -or [string]$node.Role -ne 'Producer') { continue }
+            $rootRel = ([string]$node.OutputRoot).Replace('$(Configuration)', $Configuration)
+            if ([string]::IsNullOrWhiteSpace($rootRel)) { continue }
+            $rootAbs = if ([IO.Path]::IsPathRooted($rootRel)) { $rootRel } else { Join-Path $repoRoot $rootRel }
+            $recordPath = Join-Path $rootAbs 'provenance.json'
+            if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { continue }
+            $prev = Read-GenerationRecord -Path $recordPath -Kind generation
+            if ([string]$prev.State -ne 'ok' -or $null -eq $prev.Document) { continue }
+            if ($null -eq $prev.Document.PSObject.Properties['artifacts'] -or $null -eq $prev.Document.artifacts) { continue }
+            foreach ($prop in @($prev.Document.artifacts.PSObject.Properties)) {
+                if (-not $domainByAssembly.ContainsKey([string]$prop.Name)) { $domainByAssembly[[string]$prop.Name] = [string]$node.Include }
+            }
+        }
+    }
+    catch { Write-Host ("[CsharpBakeManifest] 来源域表不可解析（按无域处理）：{0}" -f $_.Exception.Message) -ForegroundColor Yellow }
+}
 
 # 来源记录（provenance-v1）取数面：输入集 = 各工程编译输入 ∪ 构建属性/生成式属性；输出集 = 在位产物。
 $inputFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -307,7 +341,13 @@ foreach ($f in $seen) {
     } else {
         Get-RelativePathCompat $owner.dir $f
     }
-    if (-not $inDomain) { [void]$unrecordedProjects.Add($rel) }
+    if (-not $inDomain) {
+        if ($domainByAssembly.ContainsKey($asm)) {
+            # 已在他域记录中登记 ⇒ 归属明确（只是不属本域），不计入「未登记」。
+            [void]$externalDomainAssemblies.Add(('{0}@{1}' -f $asm, [string]$domainByAssembly[$asm]))
+        }
+        else { [void]$unrecordedProjects.Add($rel) }
+    }
     $dllPath = Join-Path $owner.outDir $dll
     $exists = Test-Path $dllPath
     if (-not $exists) { $missing.Add($dll) }
@@ -458,14 +498,21 @@ if (-not $SharedCopyScopeSupplied -and $sharedCopyNames.Count -eq 0) {
     }
 }
 Write-Host ("[CsharpBakeManifest] 共享副本收敛域：{0} 件（来源={1}）" -f $sharedCopyNames.Count, $sharedCopySource) -ForegroundColor DarkGray
-$faceDirs = @(
-    $outDir,
-    (Join-Path $repoRoot ("Projects\Card\BuildOutput\{0}" -f $Configuration)),
-    (Join-Path $repoRoot ("Projects\Plug\Engine\BuildOutput\{0}" -f $Configuration)),
-    (Join-Path $repoRoot ("Projects\Plug\Produce\BuildOutput\{0}" -f $Configuration)),
-    (Join-Path $repoRoot ("Projects\Plug\Agent\BuildOutput\{0}" -f $Configuration)),
-    (Join-Path $repoRoot ("Projects\FileDriven\BuildOutput\{0}" -f $Configuration))
-)
+$faceDirs = @($bakeRoots | ForEach-Object { $_.outDir })
+if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
+    try {
+        [xml]$scopeFaces = Get-Content -LiteralPath $ScopeTable -Raw -Encoding UTF8
+        foreach ($node in @($scopeFaces.Project.ItemGroup.ProvenanceScope)) {
+            if ($null -eq $node -or [string]$node.Role -ne 'Producer') { continue }
+            $rel = ([string]$node.OutputRoot).Replace('$(Configuration)', $Configuration)
+            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+            $abs = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $repoRoot $rel }
+            if (Test-Path -LiteralPath $abs -PathType Container) { $faceDirs += $abs }
+        }
+    }
+    catch { }
+}
+$faceDirs = @($faceDirs | Select-Object -Unique)
 foreach ($asm in $sharedCopyNames) {
     $authority = $null
     $authorityUtc = [DateTime]::MinValue
@@ -499,9 +546,12 @@ foreach ($asm in $sharedCopyNames) {
 }
 
 if ($unrecordedProjects.Count -gt 0) {
-    Write-Host ("[CsharpBakeManifest] {0} 个越域工程（无烘焙根归属）：其源不计入 frame-csharp 输入面，其产物不入身份面（单列可见化 {1} 件）。" -f @($unrecordedProjects | Sort-Object -Unique).Count, $foreignArtifacts.Count) -ForegroundColor Yellow
+    Write-Host ("[CsharpBakeManifest] {0} 个工程既无烘焙根归属、也不在任何派生域记录中（来源不可判定）：其源不计入 frame-csharp 输入面，其产物不入身份面。" -f @($unrecordedProjects | Sort-Object -Unique).Count) -ForegroundColor Yellow
     foreach ($u in @($unrecordedProjects | Sort-Object -Unique)) { Write-Host ("   - " + $u) -ForegroundColor Yellow }
-    Write-Host '   处置：在其自身目标域声明来源（ProvenanceSets.props 的 SourceRoot/Scope），禁静默并入 frame-csharp。' -ForegroundColor DarkYellow
+    Write-Host '   处置：来源域由 TargetPath + 引用边派生（Graph\ProvenanceScopes.psm1）；先跑一次计划构建写出域表/记录。' -ForegroundColor DarkYellow
+}
+if ($externalDomainAssemblies.Count -gt 0) {
+    Write-Host ("[CsharpBakeManifest] {0} 个程序集已归属其他派生域（不计入 frame-csharp 身份面）：{1}" -f @($externalDomainAssemblies | Sort-Object -Unique).Count, ((@($externalDomainAssemblies | Sort-Object -Unique) | Select-Object -First 8) -join ',')) -ForegroundColor DarkGray
 }
 
 $freshnessOk = $SkipFreshnessCheck -or $stale.Count -eq 0

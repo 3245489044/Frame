@@ -7,11 +7,11 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    # 2026-11-21：切换到「长操作执行链·通用框架优先·彻底重构」实施授权单（B0.5 起激活）。
-    # 前批（帧管线架构收敛）未提交产物已逐项登记到新单 preexisting；切换后不会被判越界。
+    # 2026-11-27：切换到「Card.Wasm 数学计算重构为通用基础计算框架」实施授权单（N0–N5 全激活）。
+    # 前批（通用几何与结构计算基础层 B0–B4）产物已提交，不再作为 preexisting 判据。
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
-    Manifest = @{ Value = 'Docs\design\2026-11-27-通用几何与结构计算基础层-框架设计.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\design\2026-11-27-Card.Wasm数学计算重构为通用基础计算框架-分析与施工建议.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

@@ -2251,7 +2251,18 @@
         Args   = @{ Check = $true; NegativeControl = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '调用治理执行体（治“声明层无执行体”）：G1 策略声明闭合 / G2 原语零运行 / G3 入口接线(exit 3) / G4 归属查表只读 / G5 入参 fail-fast / G6 公理可回溯；缺码·含 dotnet·含写盘负对照必红'
+        Note   = '调用治理执行体（治“声明层无执行体”）：G1 策略声明闭合 / G2 原语零运行 / G3 入口接线(exit 3) / G4 归属查表只读 / G5 入参 fail-fast / G6 公理可回溯 / G14 裸 shell 入账链 / G15 批量定位单入口；缺码·含 dotnet·含写盘·手写递归枚举·编辑相位构建 负对照必红'
+    }
+
+    GateViolationDelta = @{
+        Domain = 'Process'
+        Family = 'CallGovernance'
+        Form   = 'Boundary'
+        # 运行形态 = 事后核对：必须已有 gate-results-v1 产物（由 invoke-gatecheck -ResultJson 产出），
+        # 故不进入 fast 自动集；自检显式 -NegativeControl。
+        Args   = @{ Check = $true }
+        Expect = 0
+        Note   = '门禁报告须回答「新增/既有」：D1 基线清单 schema / D2 机读结果 schema+gates 非空 / D3 差集可判 / D4 New=0 / D5 Stale=0（棘轮只降不升）；事后核对（需 -ResultJson 产物）；自检 = -NegativeControl'
     }
 
     FrameSchema = @{

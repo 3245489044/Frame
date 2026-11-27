@@ -38,13 +38,13 @@ function Import-CallGovernance {
     }
 
     $policy = Import-PowerShellDataFile -LiteralPath $Path
-    foreach ($required in @('Schema', 'Mode', 'ReasonCodes', 'Budgets', 'ActionClass', 'PhaseDeny', 'Attribution', 'LedgerDir', 'RequireBatch', 'RequirePhase')) {
+    foreach ($required in @('Schema', 'Mode', 'ReasonCodes', 'Budgets', 'ActionClass', 'PhaseDeny', 'Attribution', 'LedgerDir', 'RequireBatch', 'RequirePhase', 'ShellDeny', 'EditPhaseShellDeny', 'LocateMaxPerBatch')) {
         if (-not $policy.ContainsKey($required)) {
             throw "[CallGovernor] 策略声明缺键 '$required'：$Path"
         }
     }
 
-    foreach ($required in @('OK', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9')) {
+    foreach ($required in @('OK', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10')) {
         if (-not $policy.ReasonCodes.ContainsKey($required)) {
             throw "[CallGovernor] 原因码缺项 '$required'（受控词不闭合）：$Path"
         }
@@ -101,6 +101,58 @@ function Get-CallActionClass {
 
     if ($Action -and $Policy.ActionClass.ContainsKey($Action)) { return [string]$Policy.ActionClass[$Action] }
     return 'shell'
+}
+
+function Test-CallShellCommand {
+    <#
+    .SYNOPSIS
+        裸 shell 命令串裁决（纯函数；零执行）—— 拒绝表命中即判 R10/R6。
+    .DESCRIPTION
+        判据载体 = 命令原文 ∩ 声明面正则表（结构事实），不读执行者叙述。
+        先判相位（编辑期禁构建/测试 ⇒ R6），再判检索绕道（⇒ R10）；命中即返回 Allowed=false。
+        例外（封闭枚举）：无 —— 本函数只对 call-shell 入参生效，门禁/构建脚本内部自用不经此通道。
+    .OUTPUTS
+        @{ Allowed; ReasonCode; Message; MatchedPattern }
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Policy,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Command,
+        [string]$Phase = ''
+    )
+
+    $codes = $Policy.ReasonCodes
+
+    if ([string]::IsNullOrWhiteSpace($Command)) {
+        return [pscustomobject]@{ Allowed = $false; ReasonCode = $codes.R2; Message = 'call-shell 缺命令原文（-Command 为空）'; MatchedPattern = '' }
+    }
+
+    if ($Phase -eq 'edit' -and $Policy.ContainsKey('EditPhaseShellDeny')) {
+        foreach ($rule in @($Policy.EditPhaseShellDeny)) {
+            if ($null -eq $rule) { continue }
+            if ([regex]::IsMatch($Command, [string]$rule.Pattern)) {
+                return [pscustomobject]@{
+                    Allowed = $false; ReasonCode = $codes.R6
+                    Message = ("编辑相位禁执行命令（{0}）" -f [string]$rule.Note)
+                    MatchedPattern = [string]$rule.Pattern
+                }
+            }
+        }
+    }
+
+    if ($Policy.ContainsKey('ShellDeny')) {
+        foreach ($rule in @($Policy.ShellDeny)) {
+            if ($null -eq $rule) { continue }
+            if ([regex]::IsMatch($Command, [string]$rule.Pattern)) {
+                return [pscustomobject]@{
+                    Allowed = $false; ReasonCode = $codes.R10
+                    Message = ("命令串命中禁用模式（{0}）；改走 search-repo / locate-batch / invoke-verify" -f [string]$rule.Note)
+                    MatchedPattern = [string]$rule.Pattern
+                }
+            }
+        }
+    }
+
+    return [pscustomobject]@{ Allowed = $true; ReasonCode = $codes.OK; Message = 'command-admitted'; MatchedPattern = '' }
 }
 
 function Resolve-CallAdmissibility {
@@ -279,5 +331,5 @@ function Get-CallLedgerReport {
     return $lines
 }
 
-Export-ModuleMember -Function Import-CallGovernance, Open-CallLedger, Get-CallActionClass,
+Export-ModuleMember -Function Import-CallGovernance, Open-CallLedger, Get-CallActionClass, Test-CallShellCommand,
     Resolve-CallAdmissibility, Write-CallOutcome, Get-CallLedgerReport

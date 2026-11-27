@@ -26,6 +26,19 @@
             Target = '..\PowerShellScript\Share\Search\Search-Repo.ps1'
             Always = @('Pattern')
         }
+        # 批量定位（机制 1「疏」）：一次 git grep 遍历返回 符号 → 文件:行 表。
+        # 替代逐符号 Get-ChildItem -Recurse（ANTI-SHELL-LOCATE）。
+        'locate-batch' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Share\Search\Locate-Batch.ps1'
+            Always = @('Symbols')
+        }
+        # 裸 shell 唯一合规形态（机制 2「堵」）：记账 + 命令串拒绝 + 子进程执行。
+        'call-shell' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Share\Shell\Invoke-CallShell.ps1'
+            Always = @('Command')
+        }
         'test-jsonfiles' = @{
             Kind = 'Ps'
             Target = '..\PowerShellScript\Share\Validate\Test-JsonFiles.ps1'

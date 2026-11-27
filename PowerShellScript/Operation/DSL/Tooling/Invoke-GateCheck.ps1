@@ -30,6 +30,8 @@ param(
     # 慢件预算（R5）：-NoTimingGate 诊断期关闭；比例相对 _gate-timing.psd1
     [switch]$NoTimingGate,
     [string]$TimingReport = '',
+    # 机读结果（机制 4）：逐门 status/rc/violations[] 落盘，供差集比对（Invoke-Verify / GateViolationDelta）。
+    [string]$ResultJson = '',
     [double]$TimingWarnRatio = 1.5,
     [double]$TimingFailRatio = 2.0
 )
@@ -210,10 +212,21 @@ function Invoke-GatesParallel {
 $failed = 0
 $results = New-Object System.Collections.Generic.List[PSCustomObject]
 $failedOutputs = New-Object System.Collections.Generic.List[string]
+# 逐门明细（机制 4 载体）：判据载体 = 门禁自身输出的 [VIOLATION] 行（结构事实），禁由执行者转录。
+$gateDetails = @{}
+
+function Get-GateViolationLines([object[]]$Output) {
+    return @($Output | Where-Object { $null -ne $_ } | ForEach-Object { ([string]$_).Trim() } |
+        Where-Object { $_ -match '^\[VIOLATION\]' } | ForEach-Object { $_ -replace '^\[VIOLATION\]\s*', '' })
+}
 
 if ($Parallel -gt 1 -and $names.Count -gt 1) {
     $parallelResults = @(Invoke-GatesParallel -Names $names -Gates $gates -MaxParallel $Parallel)
     foreach ($r in $parallelResults) {
+        $gateDetails[$r.Name] = [ordered]@{
+            rc = [int]$r.Rc; status = [string]$r.Status; ms = [int]$r.Ms
+            violations = @(Get-GateViolationLines -Output $r.Output)
+        }
         if ($r.Status -eq 'PASS') {
             Write-Result "OK" "$($r.Name) (ms=$($r.Ms))"
             $results.Add([PSCustomObject]@{ Name = $r.Name; Status = 'PASS'; Ms = $r.Ms; Message = '' })
@@ -262,6 +275,11 @@ foreach ($name in $names) {
 
     $sw.Stop()
     $ms = [int]$sw.Elapsed.TotalMilliseconds
+
+    $gateDetails[$name] = [ordered]@{
+        rc = [int]$rc; status = $(if ($rc -eq $spec.Expect) { 'PASS' } else { 'FAIL' }); ms = $ms
+        violations = @(Get-GateViolationLines -Output $output)
+    }
 
     if ($rc -eq $spec.Expect) {
         Write-Result "OK" "$name (ms=$ms)"
@@ -357,6 +375,33 @@ if ($failed -gt 0 -and $failedOutputs.Count -gt 0) {
 $gateFailed = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
 $passed = $names.Count - $gateFailed
 Write-Result "INFO" "门禁 $($names.Count) 件 / 通过 $passed / 失败 $gateFailed / 计时失败 $timingFailed"
+
+# ---- 机读结果（机制 4）：逐门 status/rc/violations[]；差集比对由 GateViolationDelta 消费 ----
+if ($ResultJson) {
+    $resultDir = Split-Path -Parent $ResultJson
+    if ($resultDir -and -not (Test-Path -LiteralPath $resultDir)) {
+        New-Item -ItemType Directory -Path $resultDir -Force | Out-Null
+    }
+    $gateRows = @($names | ForEach-Object {
+            $d = $gateDetails[$_]
+            [ordered]@{
+                name       = [string]$_
+                status     = $(if ($null -ne $d) { [string]$d.status } else { 'UNKNOWN' })
+                rc         = $(if ($null -ne $d) { [int]$d.rc } else { -1 })
+                ms         = $(if ($null -ne $d) { [int]$d.ms } else { 0 })
+                violations = @(if ($null -ne $d) { @($d.violations) } else { @() })
+            }
+        })
+    [ordered]@{
+        schema    = 'gate-results-v1'
+        profile   = $timingProfile
+        parallel  = $Parallel
+        generated = (Get-Date).ToString('o')
+        failCount = $failed
+        gates     = $gateRows
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ResultJson -Encoding UTF8
+    Write-Result "INFO" "机读结果：$ResultJson"
+}
 
 Remove-GateIndexCacheFile
 if ($failed -gt 0) { exit 1 }

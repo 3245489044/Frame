@@ -13,8 +13,10 @@
 | `-Action` | 转发到 | 用途 |
 |---|---|---|
 | `search-repo` | `PowerShellScript\Share\Search\Search-Repo.ps1` | 多仓检索（git grep） |
+| `locate-batch` | `PowerShellScript\Share\Search\Locate-Batch.ps1` | 批量定位（**1 次遍历**：多符号 → 文件:行 表；未命中给 tried 清单 + 检索面自证） |
+| `call-shell` | `PowerShellScript\Share\Shell\Invoke-CallShell.ps1` | 裸 shell 唯一合规形态（记账 + ShellDeny/编辑相位拒绝 + 子进程执行；拒绝 exit 3） |
 | `test-jsonfiles` | `PowerShellScript\Share\Validate\Test-JsonFiles.ps1` | JSON 批量校验 |
-| `invoke-gatecheck` | `PowerShellScript\Operation\DSL\Tooling\Invoke-GateCheck.ps1` | 门禁聚合（件数以 `GateManifests.psd1` 为准） |
+| `invoke-gatecheck` | `PowerShellScript\Operation\DSL\Tooling\Invoke-GateCheck.ps1` | 门禁聚合（件数以 `GateManifests.psd1` 为准；`-ResultJson <path>` 产机读结果供新增/既有差集） |
 | `invoke-regression` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action regression` | C# 回归一键跑 |
 | `locate-test` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action locate-test` | 诊断相位 · 零运行定位（失败测试名/caseId → 唯一工程） |
 | `locate-build` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action locate-build` | 诊断相位 · 零运行定位（改动文件 → 构建/测试/门禁清单） |

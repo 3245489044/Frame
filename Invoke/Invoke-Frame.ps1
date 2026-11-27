@@ -35,6 +35,7 @@ param(
     [ValidateSet(
         'search-repo', 'test-jsonfiles', 'invoke-gatecheck',
         'keyspace-check', 'keyspace-verify',
+        'locate-batch', 'call-shell',
         'invoke-verify', 'invoke-regression', 'locate-test', 'locate-build', 'locate-port', 'locate-failure',
         'invoke-buildeffective', 'launch', 'invoke-launch-selftest', 'launch-smoke', 'llm-gate',
         'build',
@@ -94,6 +95,13 @@ param(
     [string]$RepoCsv = '',
     [string]$PathSpecCsv = '',
     [string]$PatternCsv = '',
+    # 批量定位（locate-batch）：符号多值 + CLI 逗号变体（数组参数须有 *Csv，否则子进程重生不可用）。
+    [string[]]$Symbols = @(),
+    [string]$SymbolsCsv = '',
+    # 裸 shell（call-shell）：命令原文（命中 ShellDeny/EditPhaseShellDeny ⇒ exit 3）。
+    [string]$Command = '',
+    # 机读门禁结果（invoke-gatecheck 专用；机制 4 差集载体）。
+    [string]$ResultJson = '',
     [ValidateSet('fast')]
     [string]$Tier = 'fast',
 
@@ -218,7 +226,8 @@ $csvMap = @(
     @{ Csv = 'ChangedCsv'; Name = 'Changed' },
     @{ Csv = 'RepoCsv'; Name = 'Repo' },
     @{ Csv = 'PathSpecCsv'; Name = 'PathSpec' },
-    @{ Csv = 'PatternCsv'; Name = 'Pattern' }
+    @{ Csv = 'PatternCsv'; Name = 'Pattern' },
+    @{ Csv = 'SymbolsCsv'; Name = 'Symbols' }
 )
 foreach ($m in $csvMap) {
     if ($bound.ContainsKey($m.Csv)) {
@@ -289,6 +298,9 @@ $specCliDll = Join-Path $repoRoot 'Environment\CentralTest\BuildOutput\Debug\net
 # 故把「会取仓库级构建门的动作」一律收敛到短命子进程：锁生命周期 = 进程生命周期。
 # 载体 = 动作清单（结构事实）；子进程以 WF_GATE_BOUNDED_CHILD 标记防递归。
 $script:GateBoundedActions = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective')
+# 自记账动作：其执行体自己是账本唯一写者（拒绝/执行都入账）。入口侧不再写第二遍，
+# 否则一次调用记两条 ⇒ 分账预算被凭空放大一倍（判据载体：账本 counts）。
+$script:SelfLedgerActions = @('call-shell')
 
 function ConvertTo-BoundedCliArgs {
     <# 已绑定参数 → 子进程 argv（switch 仅在为真时出现；数组沿用既有 CSV 约定；Exclude=父侧已判定丢弃者）。 #>
@@ -308,7 +320,7 @@ function ConvertTo-BoundedCliArgs {
         if ($value -is [System.Collections.IEnumerable] -and $value -isnot [string]) {
             $items = @($value)
             if ($items.Count -eq 0) { continue }
-            $csvNames = @('Only', 'Project', 'Test', 'Case', 'Changed', 'Repo', 'PathSpec', 'Pattern')
+            $csvNames = @('Only', 'Project', 'Test', 'Case', 'Changed', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
             if ($csvNames -contains $key) {
                 $argv += ('-' + $key + 'Csv')
                 $argv += ([string]::Join(',', @($items | ForEach-Object { [string]$_ })))
@@ -369,7 +381,8 @@ try {
     Write-DispatchFailure -ErrorRecord $_
 } finally {
     # 记账（唯一写入口；与退出码同拍，拒绝亦入账已在上面处理）
-    if (-not $NoLedger -and $null -ne $ledger) {
+    # 自记账动作（call-shell）由其执行体写账，这里跳过以防重复计数。
+    if (-not $NoLedger -and $null -ne $ledger -and $script:SelfLedgerActions -notcontains [string]$Action) {
         Write-CallOutcome -Ledger $ledger -Action $Action -ReasonCode $admission.ReasonCode `
             -Discriminates $Discriminates -Phase $Phase -ExitCode $rc -Admitted $true -Note 'executed' | Out-Null
     }

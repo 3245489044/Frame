@@ -92,7 +92,7 @@ public static class UsharpUiDeclarationEmitter
     private static readonly HashSet<string> RegionFields = new(StringComparer.Ordinal)
     {
         "view", "key", "kind", "role", "requiresSurface", "producer", "column", "row", "span", "rowSpan",
-        "maxHeight", "overflow", "titleLoc", "emptyLoc", "reasonLoc", "actions", "loc", "order",
+        "maxHeight", "overflow", "minWidth", "readMode", "titleLoc", "emptyLoc", "reasonLoc", "actions", "loc", "order",
     };
 
     /// <summary>视图网格表 id（<c>[Table] UiViewLayout</c>；列/行轨道唯一来源）。</summary>
@@ -104,7 +104,7 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>网格记录字段白名单（未登记 ⇒ 诊断；禁静默接收）。</summary>
     private static readonly HashSet<string> LayoutFields = new(StringComparer.Ordinal)
     {
-        "view", "columns", "rows", "gap",
+        "view", "columns", "rows", "gap", "narrowColumns", "minContentWidth",
     };
 
     /// <summary>loc 记录字段白名单。</summary>
@@ -141,6 +141,12 @@ public static class UsharpUiDeclarationEmitter
     private static readonly HashSet<string> OverflowModes = new(StringComparer.Ordinal)
     {
         "", "auto", "hidden",
+    };
+
+    /// <summary>文本可读形态受控词（<c>readMode</c> 列；<c>none</c> = 不设置）。</summary>
+    private static readonly HashSet<string> ReadModes = new(StringComparer.Ordinal)
+    {
+        "inline", "stacked", "none",
     };
 
     /// <summary>生效默认值表（单源可见化；运行期不再 ?? 兜底）。</summary>
@@ -344,6 +350,8 @@ public static class UsharpUiDeclarationEmitter
                 ["rowSpan"] = Int(record.Body, "rowSpan", 1),
                 ["maxHeight"] = Str(record.Body, "maxHeight", string.Empty),
                 ["overflow"] = Str(record.Body, "overflow", string.Empty),
+                ["minWidth"] = Str(record.Body, "minWidth", string.Empty),
+                ["readMode"] = Str(record.Body, "readMode", string.Empty),
                 ["actions"] = Str(record.Body, "actions", string.Empty),
                 ["loc"] = StrOrNull(record.Body, "loc") is { } loc ? JsonValue.Create(loc) : null,
                 ["titleLoc"] = StrOrNull(record.Body, "titleLoc") is { } titleLoc ? JsonValue.Create(titleLoc) : null,
@@ -483,7 +491,9 @@ public static class UsharpUiDeclarationEmitter
     }
 
     /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列/行轨道 + 间距。</summary>
-    private sealed record LayoutDecl(string View, string Columns, string Rows, string Gap, int ColumnCount, int RowCount);
+    private sealed record LayoutDecl(
+        string View, string Columns, string Rows, string Gap, int ColumnCount, int RowCount,
+        IReadOnlyList<string> Floors, string NarrowColumns, int NarrowColumnCount, string MinContentWidth);
 
     /// <summary>读网格记录（缺 view/columns/rows ⇒ 诊断；同视图重复 ⇒ 诊断）。</summary>
     private static List<LayoutDecl> ReadLayouts(UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
@@ -523,6 +533,33 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
+            // 轨道下限构建期判红（G1/R10/R11）：下限摘要随产物落盘，门禁只读 floors，禁二次解析列串（DUP-4）。
+            var floors = ValidateLayoutTracks(columns, record.RecordId, record.SourceFile, diagnostics);
+
+            // 窄档（R-2 防漂移）：同表同记录，轨道数必须与主档一致；下限同样按 G1 判红。
+            var narrow = Str(record.Body, "narrowColumns", string.Empty);
+            var narrowCount = 0;
+            if (narrow.Length != 0)
+            {
+                narrowCount = SplitTracks(narrow).Count;
+                if (narrowCount != columnCount)
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: narrowColumns 轨道数 {narrowCount} ≠ columns 轨道数 {columnCount}（同表同记录，禁两份漂移）",
+                        record.SourceFile, record.LineNumber));
+                }
+
+                ValidateLayoutTracks(narrow, record.RecordId, record.SourceFile, diagnostics);
+            }
+
+            var minContentWidth = Str(record.Body, "minContentWidth", string.Empty);
+            if (minContentWidth.Length != 0 && !IsExplicitLength(minContentWidth))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: minContentWidth='{minContentWidth}' 非法（须为显式长度 {string.Join("/", FloorUnits)}）",
+                    record.SourceFile, record.LineNumber));
+            }
+
             if (!seen.Add(view))
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
@@ -531,7 +568,9 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
-            list.Add(new LayoutDecl(view, columns, rows, Str(record.Body, "gap", string.Empty), columnCount, rowCount));
+            list.Add(new LayoutDecl(
+                view, columns, rows, Str(record.Body, "gap", string.Empty), columnCount, rowCount,
+                floors, narrow, narrowCount, minContentWidth));
         }
 
         return list;
@@ -550,6 +589,10 @@ public static class UsharpUiDeclarationEmitter
                 ["gap"] = layout.Gap,
                 ["columnsCount"] = layout.ColumnCount,
                 ["rowsCount"] = layout.RowCount,
+                ["floors"] = ToArray(layout.Floors),
+                ["narrowColumns"] = layout.NarrowColumns,
+                ["narrowColumnsCount"] = layout.NarrowColumnCount,
+                ["minContentWidth"] = layout.MinContentWidth,
             });
         }
 
@@ -584,6 +627,88 @@ public static class UsharpUiDeclarationEmitter
 
         if (start >= 0) result.Add(tracks[start..]);
         return result;
+    }
+
+    /// <summary>轨道下限受控单位（R11：下限必须是显式长度）。</summary>
+    private static readonly string[] FloorUnits = { "px", "em", "rem", "%", "vh", "vw" };
+
+    /// <summary>
+    /// 列轨道下限（构建期硬闸，G1/R10/R11）：禁 <c>minmax(0,…)</c> 与裸 <c>fr</c>；
+    /// <c>clamp()/minmax()</c> 首参必须是显式非零长度。
+    /// <para>返回每轨下限摘要（随产物落 <c>layouts[].floors</c>），使门禁只读产物、不再二次解析列串。</para>
+    /// </summary>
+    private static IReadOnlyList<string> ValidateLayoutTracks(
+        string columns, string recordId, string file, List<UsharpDiagnostic> diagnostics)
+    {
+        var floors = new List<string>();
+        foreach (var track in SplitTracks(columns))
+        {
+            var token = track.Trim();
+            string floor;
+            if (token.StartsWith("minmax(", StringComparison.Ordinal) || token.StartsWith("clamp(", StringComparison.Ordinal))
+            {
+                floor = FirstArgument(token);
+                if (!IsExplicitLength(floor))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {recordId}: 轨道下限非法 '{floor}'（{token}）：必须是显式非零长度（{string.Join("/", FloorUnits)}）",
+                        file, 1));
+                }
+            }
+            else if (IsBareFraction(token))
+            {
+                floor = "0";
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {recordId}: 裸 fr 轨道 '{token}' 无下限（须包在 minmax(显式非零长度, …) 内）", file, 1));
+            }
+            else
+            {
+                floor = token;
+            }
+
+            floors.Add(floor);
+        }
+
+        return floors;
+    }
+
+    /// <summary>裸 <c>fr</c> 轨道（未被 minmax 包住 ⇒ 下限为 0）。</summary>
+    private static bool IsBareFraction(string token)
+        => token.EndsWith("fr", StringComparison.Ordinal)
+           && double.TryParse(token[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+
+    /// <summary>显式非零长度（数值 + 受控单位）。</summary>
+    private static bool IsExplicitLength(string token)
+    {
+        foreach (var unit in FloorUnits)
+        {
+            if (!token.EndsWith(unit, StringComparison.Ordinal)) continue;
+            var number = token[..^unit.Length];
+            return double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value > 0;
+        }
+
+        return false;
+    }
+
+    /// <summary>「受控词 <c>none</c> 或 显式非零长度」（三值化：禁空串/无单位数）。</summary>
+    private static bool IsLengthOrNone(string token)
+        => string.Equals(token, "none", StringComparison.OrdinalIgnoreCase) || IsExplicitLength(token);
+
+    /// <summary>函数调用首参（括号深度感知；用于 clamp()/minmax() 的下限位）。</summary>
+    private static string FirstArgument(string call)
+    {
+        var open = call.IndexOf('(');
+        if (open < 0) return call;
+        var depth = 0;
+        for (var i = open; i < call.Length; i++)
+        {
+            var ch = call[i];
+            if (ch == '(') depth++;
+            else if (ch == ')') depth--;
+            else if (ch == ',' && depth == 1) return call[(open + 1)..i].Trim();
+        }
+
+        return call[(open + 1)..].TrimEnd(')').Trim();
     }
 
     /// <summary>
@@ -696,6 +821,7 @@ public static class UsharpUiDeclarationEmitter
         string? TitleLoc, string? EmptyLoc, string? ReasonLoc,
         IReadOnlyList<string> RequiresSurface,
         string Producer, int Column, int Row, int Span, int RowSpan, string MaxHeight, string Overflow,
+        string MinWidth, string ReadMode,
         string Actions, int Order, int DeclIndex);
 
     private static List<RegionDecl> ReadRegions(
@@ -723,6 +849,9 @@ public static class UsharpUiDeclarationEmitter
             var role = Str(record.Body, "role", "region");
             var actions = Str(record.Body, "actions", string.Empty);
             var overflow = Str(record.Body, "overflow", string.Empty);
+            var maxHeight = Str(record.Body, "maxHeight", string.Empty);
+            var minWidth = Str(record.Body, "minWidth", string.Empty);
+            var readMode = Str(record.Body, "readMode", string.Empty);
 
             if (kind.Length == 0 || key.Length == 0 || view.Length == 0 || producer.Length == 0)
             {
@@ -760,6 +889,31 @@ public static class UsharpUiDeclarationEmitter
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Record] {record.RecordId}: overflow='{overflow}' 非法（须 ∈ {{auto,hidden,\"\"}}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            // 尺寸/形态三值化（G3）：必须是「受控词 或 显式长度」，禁空串/无单位数（运行期不再兜底）。
+            if (!IsLengthOrNone(maxHeight))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: maxHeight='{maxHeight}' 非法（须为 none 或显式长度 {string.Join("/", FloorUnits)}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!IsLengthOrNone(minWidth))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: minWidth='{minWidth}' 非法（须为 none 或显式长度 {string.Join("/", FloorUnits)}）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!ReadModes.Contains(readMode))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: readMode='{readMode}' 非法（须 ∈ {string.Join("/", ReadModes)}）",
                     record.SourceFile, record.LineNumber));
                 continue;
             }
@@ -822,8 +976,10 @@ public static class UsharpUiDeclarationEmitter
                 row,
                 span,
                 rowSpan,
-                Str(record.Body, "maxHeight", string.Empty),
+                maxHeight,
                 overflow,
+                minWidth,
+                readMode,
                 actions,
                 order <= 0 ? index : order,
                 index));

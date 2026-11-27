@@ -24,7 +24,7 @@
       Args   = @{ Check = $true }
       Tier   = 'fast'
       Expect = 0
-      Note   = '区域布局单源：格位完备/唯一/不越界 · 零自动放置（属性产出点=1 ∧ CSS 按名格位=0）· 缺席即不参与 · 空态仅 present · 正对照 · 负对照必红'
+      Note   = '区域布局单源：格位完备/唯一/不越界 · 零自动放置（属性产出点=1 ∧ CSS 按名格位=0）· 缺席即不参与 · 空态仅 present · 弹性下限（构建期判红 + 产物 floors 零下限=0 ∧ 计数=columnsCount）· 单点注入（主题零 grid-template-* 字面量 ∧ 基础样式只认 --ui-grid-* ∧ 注入点=1）· 注释可对账（R13 四处注释 vs 行为）· 正对照 · 负对照必红'
   }
 
   RegionEmptyOutlet = @{

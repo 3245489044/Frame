@@ -97,7 +97,34 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
 .region-fold > .panel-head { cursor: pointer; user-select: none; }
 .region-fold > .panel-head::before { content: "▸ "; }
 .region-fold[open] > .panel-head::before { content: "▾ "; }
-/* ── 域外扩展位 ──
+/* ── 布局单源（框架层）：网格「是否/几轨/每轨多宽」只来自 LayoutPlan 注入的变量组 ──
+   缺变量 ⇒ display:block（退化为块流），而不是「无轨 grid」按 min-content 自动分列。
+   CSS 侧零轨道字面量：轨道串只在声明面 + 注入点各出现一次。 */
+[data-layout-grid] {
+    display: var(--ui-grid-display, block);
+    grid-template-columns: var(--ui-grid-cols, none);
+    grid-template-rows: var(--ui-grid-rows, auto);
+    gap: var(--ui-grid-gap, 0);
+    min-width: var(--ui-grid-min, 0);
+    align-content: start;
+    overflow-x: auto;
+}
+
+@media (max-width: 900px) {
+    [data-layout-grid] { grid-template-columns: var(--ui-grid-cols-narrow, var(--ui-grid-cols, none)); }
+}
+
+/* 区域尺寸/最小宽：只认单元格变量（声明驱动），禁按区域名逐条写规则。 */
+[data-layout-grid] > [data-name^='region-'] {
+    max-height: var(--ui-layout-h, none);
+    overflow: var(--ui-layout-overflow, visible);
+    min-width: var(--ui-layout-minw, 0);
+}
+
+/* 窄列可读形态（声明 readMode）：标签与值上下排，避免值列被压到 0 后逐字竖排。 */
+[data-layout-read='stacked'] .field { flex-direction: column; align-items: stretch; gap: 2px; }
+[data-layout-read='stacked'] .field > .field-label { min-width: 0; }
+
    交互式会话页（task 侧栏 / history 两级树 / dot / composer 等）属应用域样式，
    不属 plate 纯渲染基础：由应用侧经 JSON templates.theme 以「基础 + 差异」方式叠加
    （装配点 HtmlBridgeAssembly.AttachTemplatesAndTheme 会把本基础主题与应用主题合并），

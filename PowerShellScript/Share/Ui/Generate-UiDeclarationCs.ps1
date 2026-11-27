@@ -107,7 +107,10 @@ foreach ($l in @($document.layouts)) {
         ', Rows = ' + (Cs-String $l.rows) +
         ', Gap = ' + (Cs-String $l.gap) +
         ', ColumnCount = ' + [int]$l.columnsCount +
-        ', RowCount = ' + [int]$l.rowsCount + ' },')
+        ', RowCount = ' + [int]$l.rowsCount +
+        ', NarrowColumns = ' + (Cs-String $l.narrowColumns) +
+        ', NarrowColumnCount = ' + [int]$l.narrowColumnsCount +
+        ', MinContentWidth = ' + (Cs-String $l.minContentWidth) + ' },')
 }
 [void]$sb.AppendLine('        };')
 [void]$sb.AppendLine('')
@@ -125,6 +128,7 @@ foreach ($v in @($document.views)) {
             ', Requires = ' + (Cs-Array @($_.requires)) +
             ', Column = ' + [int]$_.column + ', Row = ' + [int]$_.row + ', Span = ' + [int]$_.span + ', RowSpan = ' + [int]$_.rowSpan +
             ', MaxHeight = ' + (Cs-String $_.maxHeight) + ', Overflow = ' + (Cs-String $_.overflow) +
+            ', MinWidth = ' + (Cs-String $_.minWidth) + ', ReadMode = ' + (Cs-String $_.readMode) +
             ', Actions = ' + (Cs-String $_.actions) + ' }'
         })
     $migrations = @($v.stateMigration | ForEach-Object {

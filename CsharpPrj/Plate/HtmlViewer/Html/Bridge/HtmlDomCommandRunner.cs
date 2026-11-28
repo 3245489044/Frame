@@ -8,7 +8,7 @@ using Plate.HtmlViewer;
 namespace UiBackend.Html;
 
 /// <summary>
-/// DOM 脚本白名单执行器（通用件，唯一实现）—— 04-json-script 命令（set/get/click/realclick/sleep）
+/// DOM 脚本白名单执行器（通用件，唯一实现）—— 04-json-script 命令（set/get/click/realclick/measure/sleep）
 /// 对指定 htmlviewer 直接经 <see cref="HtmlViewer.ExecuteDomAsync"/> 执行；不装配运行时、不接管消息桥。
 /// <para>命令解析经 <see cref="HtmlScriptBridge.ParseCommands"/>（单一真源）；命令级失败抛型（不把判据失败写成成功文本）。</para>
 /// </summary>
@@ -63,6 +63,15 @@ public static class HtmlDomCommandRunner
                     break;
                 }
 
+                // 几何测量（L6 屏幕自证取证）：只读回执，不参与 pass/fail 判定（判定 = LayoutAssert）。
+                case DomOps.Measure:
+                {
+                    var raw = await viewer.ExecuteDomAsync(DomOps.Measure, cmd.Target ?? string.Empty, null)
+                        .ConfigureAwait(false);
+                    lines.Add($"[measure] {cmd.Target} = {HtmlElementNode.UnwrapString(raw)}");
+                    break;
+                }
+
                 case "sleep":
                 {
                     var ms = int.TryParse(cmd.Target ?? cmd.Value, out var parsed) && parsed > 0 ? parsed : 200;
@@ -73,7 +82,7 @@ public static class HtmlDomCommandRunner
 
                 default:
                     throw new InvalidOperationException(
-                        $"[{cmd.Action}] 不支持（DOM 桥白名单：set/get/click/realclick/sleep）");
+                        $"[{cmd.Action}] 不支持（DOM 桥白名单：set/get/click/realclick/measure/sleep）");
             }
         }
 

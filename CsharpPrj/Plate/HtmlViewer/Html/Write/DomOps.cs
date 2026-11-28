@@ -77,6 +77,11 @@ public static class DomOps
     public const string Get = "get";
     public const string Click = "click";
     public const string RealClick = "realclick";
+
+    /// <summary>几何测量（**只读**）：回报元素 rect + client/scroll 尺寸（`{x,y,w,h,cw,ch,sw,sh,ov}`）。
+    /// <para>与 <see cref="Bounds"/>（定位写入）语义相反：本 op 不改 DOM，只供 L6 屏幕自证取证。</para></summary>
+    public const string Measure = "measure";
+
     public const string Bounds = "bounds";
     public const string Event = "event";
 }

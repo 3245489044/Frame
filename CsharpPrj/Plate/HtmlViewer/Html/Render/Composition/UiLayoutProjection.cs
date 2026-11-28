@@ -51,10 +51,42 @@ public sealed record LayoutPlan(
 }
 
 /// <summary>
+/// 列槽声明（<c>[Record] faceLayout_*</c> 的投影）：面 → 每列的槽 key 序列 + 逐列堆叠声明。
+/// <para>唯一版面语义载体：行号不在此处，由 <see cref="UiLayoutProjection.Resolve"/> 按「本面该列 present 序」派生。</para>
+/// </summary>
+/// <param name="ViewKey">视图键。</param>
+/// <param name="Face">呈现面（view|code|db；词表 = 视图声明 faces）。</param>
+/// <param name="Columns">列序 = 列号（1 基）；每项 = 该列槽 key 序列（声明序 = 行序）。</param>
+/// <param name="Stack">逐列堆叠声明；false ⇒ 该列 present 区域数必须 ≤1（L4 列槽唯一）。</param>
+public sealed record UiFaceLayoutSpec(
+    string ViewKey, string Face, IReadOnlyList<IReadOnlyList<string>> Columns, IReadOnlyList<bool> Stack)
+{
+    /// <summary>列数（轨道数，与 <see cref="UiLayoutSpec.ColumnCount"/> 必须一致）。</summary>
+    public int ColumnCount => Columns.Count;
+
+    /// <summary>槽深（该面最大列槽数；行轨道数 = 各面槽深的最大值）。</summary>
+    public int Depth
+    {
+        get
+        {
+            var depth = 0;
+            for (var i = 0; i < Columns.Count; i++) depth = Math.Max(depth, Columns[i].Count);
+            return depth;
+        }
+    }
+
+    /// <summary>第 <paramref name="columnIndex"/>（0 基）列是否允许堆叠。</summary>
+    public bool IsStacked(int columnIndex)
+        => columnIndex >= 0 && columnIndex < Stack.Count && Stack[columnIndex];
+}
+
+/// <summary>
 /// 布局单源（**唯一求值点**）：声明坐标 → <see cref="UiPlacement"/> → 属性/变量。
 /// <para>L1：每区域恰一格位、不越界、同视图内矩形两两不相交（违规 ⇒ <see cref="LayoutPlan.Codes"/>，禁自动放置兜底）。</para>
 /// <para>L2：网格「是否 / 几轨 / 每轨多宽」由 <see cref="GridStyle"/> 一次写入的变量组给出，CSS 侧零轨道字面量。</para>
 /// <para>L3：零自动放置 —— 行与列都必须落属性；缺席区域不产容器（集合由主区根 <c>data-absent</c> 承载）。</para>
+/// <para>L4：列槽唯一 —— <c>stack=false</c> 的列 present 区域数 ≤1。</para>
+/// <para>L5：行由序派生 —— 区域不声明行；<c>row = 本面该列 present 序</c>（1 基）。</para>
 /// </summary>
 public static class UiLayoutProjection
 {
@@ -169,6 +201,96 @@ public static class UiLayoutProjection
         }
 
         return new LayoutPlan(layout, result, codes);
+    }
+
+    /// <summary>
+    /// 列槽求值（**唯一裁决**）：网格 × 面列槽 × present 区域 → <see cref="LayoutPlan"/>。
+    /// <para>行号 = 本面该列 present 区域的序（1 基，按列槽声明序）；列号 = 槽所在列。</para>
+    /// <para>违规不抛：<c>slot-multi</c>（stack=false 列出现多块）/ <c>slot-undeclared</c>（面列槽缺失）/
+    /// <c>cell-not-in-slot</c>（区域未被该面列槽登记）一律落 <see cref="LayoutPlan.Codes"/>，由调用方转可见出口。</para>
+    /// <para>格位合法性（越界/重叠/非正）仍交 <see cref="Project"/>（唯一判定实现，禁第二份）。</para>
+    /// </summary>
+    public static LayoutPlan Resolve(
+        UiLayoutSpec layout, UiFaceLayoutSpec? faceLayout, IReadOnlyList<(string Container, UiPlacement Sizes)> present)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(present);
+
+        var codes = new List<string>(0);
+        var cells = new List<(string Container, UiPlacement Placement)>(present.Count);
+
+        if (!layout.IsDeclared)
+        {
+            foreach (var (container, sizes) in present) cells.Add((container, sizes));
+            return Project(layout, cells);
+        }
+
+        if (faceLayout is null)
+        {
+            // 未声明列槽：所有 present 退化为第 1 行（可见但明确报码，禁静默当「对齐」）。
+            codes.Add($"slot-undeclared:{layout.ViewKey}");
+            foreach (var (container, sizes) in present)
+                cells.Add((container, sizes with { Row = 1 }));
+            var fallback = Project(layout, cells);
+            return new LayoutPlan(fallback.Grid, fallback.Cells, MergeCodes(codes, fallback.Codes));
+        }
+
+        if (faceLayout.ColumnCount != layout.ColumnCount)
+        {
+            codes.Add($"slot-columns-mismatch:{layout.ViewKey}.{faceLayout.Face}({faceLayout.ColumnCount}/{layout.ColumnCount})");
+        }
+
+        var remaining = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (container, _) in present) remaining.Add(container);
+
+        for (var c = 0; c < faceLayout.Columns.Count; c++)
+        {
+            var slots = faceLayout.Columns[c];
+            var stacked = faceLayout.IsStacked(c);
+            var row = 0;
+            foreach (var slot in slots)
+            {
+                if (!remaining.Remove(slot)) continue;
+                row++;
+                if (row > 1 && !stacked)
+                {
+                    codes.Add($"slot-multi:{layout.ViewKey}.{faceLayout.Face}[{c + 1}]({row})");
+                }
+
+                var sizes = FindSizes(present, slot);
+                cells.Add((slot, sizes with { Row = row, Column = c + 1, RowSpan = 1 }));
+            }
+        }
+
+        foreach (var leftover in remaining)
+        {
+            codes.Add($"cell-not-in-slot:{layout.ViewKey}.{faceLayout.Face}:{leftover}");
+            var sizes = FindSizes(present, leftover);
+            cells.Add((leftover, sizes with { Row = 1 }));
+        }
+
+        var projected = Project(layout, cells);
+        return new LayoutPlan(projected.Grid, projected.Cells, MergeCodes(codes, projected.Codes));
+    }
+
+    private static UiPlacement FindSizes(IReadOnlyList<(string Container, UiPlacement Sizes)> present, string container)
+    {
+        for (var i = 0; i < present.Count; i++)
+        {
+            if (string.Equals(present[i].Container, container, StringComparison.Ordinal)) return present[i].Sizes;
+        }
+
+        return new UiPlacement(1, 1, 1, 1);
+    }
+
+    private static IReadOnlyList<string> MergeCodes(IReadOnlyList<string> head, IReadOnlyList<string> tail)
+    {
+        if (tail.Count == 0) return head;
+        if (head.Count == 0) return tail;
+        var merged = new List<string>(head.Count + tail.Count);
+        merged.AddRange(head);
+        merged.AddRange(tail);
+        return merged;
     }
 
     /// <summary>

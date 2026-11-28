@@ -137,6 +137,8 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
     max-height: var(--ui-layout-h, none);
     overflow: var(--ui-layout-overflow, visible);
     min-width: var(--ui-layout-minw, 0);
+    /* 网格子项必须 min-height:0 才能内滚（否则溢出不可见 ⇒ AX.NoSilentOutlet 违规）。 */
+    min-height: 0;
 }
 
 /* 窄列可读形态（声明 readMode）：标签与值上下排，避免值列被压到 0 后逐字竖排。 */

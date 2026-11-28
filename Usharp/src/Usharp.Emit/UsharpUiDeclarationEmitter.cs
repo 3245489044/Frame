@@ -83,8 +83,20 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>区域记录字段白名单（未登记的键 ⇒ 诊断 + 不产出）。</summary>
     private static readonly HashSet<string> RegionFields = new(StringComparer.Ordinal)
     {
-        "view", "key", "kind", "role", "requiresSurface", "producer", "column", "row", "span", "rowSpan",
+        "view", "key", "kind", "role", "surface", "producer", "column", "span",
         "maxHeight", "overflow", "minWidth", "readMode", "titleLoc", "emptyLoc", "reasonLoc", "actions", "loc", "order",
+    };
+
+    /// <summary>列槽表 id（<c>[Table] UiViewFaceLayout</c>；版面语义唯一载体 = 面 → 每列槽序列）。</summary>
+    public const string FaceLayoutTable = "UiViewFaceLayout";
+
+    /// <summary>列槽记录前缀（记录 id = <c>faceLayout_&lt;viewKey&gt;_&lt;face&gt;</c>）。</summary>
+    public const string FaceLayoutRecordPrefix = "faceLayout_";
+
+    /// <summary>列槽记录字段白名单（未登记 ⇒ 诊断；禁静默接收）。</summary>
+    private static readonly HashSet<string> FaceLayoutFields = new(StringComparer.Ordinal)
+    {
+        "view", "face", "columns", "stack", "order",
     };
 
     /// <summary>视图网格表 id（<c>[Table] UiViewLayout</c>；列/行轨道唯一来源）。</summary>
@@ -93,10 +105,10 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>网格记录前缀（记录 id = <c>layout_&lt;viewKey&gt;</c>）。</summary>
     public const string LayoutRecordPrefix = "layout_";
 
-    /// <summary>网格记录字段白名单（未登记 ⇒ 诊断；禁静默接收）。</summary>
+    /// <summary>网格记录字段白名单（未登记 ⇒ 诊断；禁静默接收）。<c>rows</c> 不落声明（行数由列槽深派生）。</summary>
     private static readonly HashSet<string> LayoutFields = new(StringComparer.Ordinal)
     {
-        "view", "columns", "rows", "gap", "narrowColumns", "narrowBelow", "minContentWidth",
+        "view", "columns", "gap", "narrowColumns", "narrowBelow", "minContentWidth",
     };
 
     /// <summary>loc 记录字段白名单。</summary>
@@ -164,17 +176,45 @@ public static class UsharpUiDeclarationEmitter
         RequireTable(compilation, LocTable, diagnostics, file);
         RequireTable(compilation, RegionTable, diagnostics, file);
         RequireTable(compilation, LayoutTable, diagnostics, file);
+        RequireTable(compilation, FaceLayoutTable, diagnostics, file);
 
         var regions = ReadRegions(compilation, diagnostics);
+        var faceLayouts = ReadFaceLayouts(compilation, diagnostics);
         var layouts = ReadLayouts(compilation, diagnostics);
+        // 行轨道数 = 各 face 列槽深的最大值（Y-5：行数派生，不由声明手写）。
+        var depthByView = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var faceLayout in faceLayouts)
+        {
+            var depth = faceLayout.Columns.Count == 0
+                ? 0
+                : faceLayout.Columns.Max(static slots => slots.Count);
+            depthByView[faceLayout.View] = depthByView.TryGetValue(faceLayout.View, out var existing)
+                ? Math.Max(existing, depth)
+                : depth;
+        }
+
+        layouts = layouts
+            .Select(layout => depthByView.TryGetValue(layout.View, out var depth) && depth > 0
+                ? layout with
+                {
+                    Rows = "repeat(" + depth.ToString(CultureInfo.InvariantCulture) + ", minmax(0, 1fr))",
+                    RowCount = depth,
+                }
+                : layout)
+            .ToList();
         var locsArray = BuildLocs(compilation, diagnostics, out var locKinds);
 
         var viewRecords = compilation.Records
             .Where(r => r.RecordId.StartsWith(ViewRecordPrefix, StringComparison.Ordinal))
             .ToList();
         var viewNames = new HashSet<string>(StringComparer.Ordinal);
+        var facesByView = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         foreach (var record in viewRecords)
-            viewNames.Add(Str(record.Body, "view", record.RecordId[ViewRecordPrefix.Length..]));
+        {
+            var viewName = Str(record.Body, "view", record.RecordId[ViewRecordPrefix.Length..]);
+            viewNames.Add(viewName);
+            facesByView[viewName] = StrList(record.Body, "faces");
+        }
 
         // 成员关系唯一 owner = 区域记录自身 view 列；指向未声明视图 ⇒ 结构性悬空（不产出）。
         foreach (var region in regions)
@@ -186,7 +226,7 @@ public static class UsharpUiDeclarationEmitter
         }
 
         // L1 格位完备且唯一（构建期裁决；缺格位/越界/重叠 ⇒ 不产出）。
-        ValidateLayoutPlacements(regions, layouts, viewNames, diagnostics, file);
+        ValidateLayoutPlacements(regions, layouts, faceLayouts, facesByView, viewNames, diagnostics, file);
 
         var views = new List<(JsonObject Doc, int Order, string View, List<(string Key, string Role)> Containers)>();
         foreach (var record in viewRecords)
@@ -243,6 +283,7 @@ public static class UsharpUiDeclarationEmitter
             ["views"] = viewsArray,
             ["regions"] = BuildRegionArray(regions),
             ["layouts"] = BuildLayoutsArray(layouts),
+            ["faceLayouts"] = BuildFaceLayoutsArray(faceLayouts),
             ["containers"] = containersArray,
             ["locs"] = locsArray,
         };
@@ -257,10 +298,114 @@ public static class UsharpUiDeclarationEmitter
         return new UsharpUiDeclarationResult(document.ToJsonString(Indented), hash, diagnostics);
     }
 
-    /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列/行轨道 + 间距。</summary>
+    /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列轨道 + 间距；<c>Rows</c>/<c>RowCount</c> 由列槽深派生。</summary>
     private sealed record LayoutDecl(
         string View, string Columns, string Rows, string Gap, int ColumnCount, int RowCount,
         IReadOnlyList<string> Floors, string NarrowColumns, string NarrowBelow, string MinContentWidth);
+
+    /// <summary>列槽记录（<c>[Record] faceLayout_*</c> 单源）：面 → 每列槽序列（槽 = 区域 key）+ 堆叠声明。</summary>
+    private sealed record FaceLayoutDecl(
+        string View, string Face, IReadOnlyList<IReadOnlyList<string>> Columns, IReadOnlyList<bool> Stack, int Order);
+
+    /// <summary>读列槽记录（缺 view/face/columns ⇒ 诊断；同 (view,face) 重复 ⇒ 诊断）。</summary>
+    private static List<FaceLayoutDecl> ReadFaceLayouts(
+        UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
+    {
+        var list = new List<FaceLayoutDecl>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var record in compilation.Records)
+        {
+            if (!record.RecordId.StartsWith(FaceLayoutRecordPrefix, StringComparison.Ordinal)) continue;
+            index++;
+            ValidateFields(record, FaceLayoutFields, diagnostics);
+
+            foreach (var line in record.UnparsedLines)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
+            }
+
+            var view = Str(record.Body, "view", string.Empty);
+            var face = Str(record.Body, "face", string.Empty);
+            var columnTexts = StrList(record.Body, "columns");
+            if (view.Length == 0 || face.Length == 0 || columnTexts.Count == 0)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: 缺 view/face/columns（列槽三列必填）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var stackTexts = StrList(record.Body, "stack");
+            if (stackTexts.Count != 0 && stackTexts.Count != columnTexts.Count)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: stack 条数 {stackTexts.Count} ≠ columns 条数 {columnTexts.Count}",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var columns = new List<IReadOnlyList<string>>(columnTexts.Count);
+            foreach (var text in columnTexts) columns.Add(SplitList(text));
+            var stack = new List<bool>(columnTexts.Count);
+            for (var i = 0; i < columnTexts.Count; i++)
+            {
+                var token = i < stackTexts.Count ? stackTexts[i].Trim() : "false";
+                if (!bool.TryParse(token, out var flag))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: stack[{i}]='{token}' 非法（须为 true/false）",
+                        record.SourceFile, record.LineNumber));
+                    flag = false;
+                }
+
+                stack.Add(flag);
+            }
+
+            if (!seen.Add(view + "|" + face))
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: (view,face)='{view}.{face}' 列槽重复声明（独特裁决不可判）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            var order = Int(record.Body, "order", 0);
+            list.Add(new FaceLayoutDecl(view, face, columns, stack, order <= 0 ? index : order));
+        }
+
+        return list;
+    }
+
+    private static JsonArray BuildFaceLayoutsArray(IReadOnlyList<FaceLayoutDecl> faceLayouts)
+    {
+        var array = new JsonArray();
+        foreach (var faceLayout in faceLayouts.OrderBy(static f => f.Order))
+        {
+            var columns = new JsonArray();
+            foreach (var slots in faceLayout.Columns)
+            {
+                var slotArray = new JsonArray();
+                foreach (var slot in slots) slotArray.Add(slot);
+                columns.Add(slotArray);
+            }
+
+            var stack = new JsonArray();
+            foreach (var flag in faceLayout.Stack) stack.Add(flag);
+
+            array.Add(new JsonObject
+            {
+                ["view"] = faceLayout.View,
+                ["face"] = faceLayout.Face,
+                ["columns"] = columns,
+                ["stack"] = stack,
+                ["order"] = faceLayout.Order,
+            });
+        }
+
+        return array;
+    }
 
     /// <summary>读网格记录（缺 view/columns/rows ⇒ 诊断；同视图重复 ⇒ 诊断）。</summary>
     private static List<LayoutDecl> ReadLayouts(UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
@@ -280,22 +425,21 @@ public static class UsharpUiDeclarationEmitter
 
             var view = Str(record.Body, "view", string.Empty);
             var columns = Str(record.Body, "columns", string.Empty);
-            var rows = Str(record.Body, "rows", string.Empty);
-            if (view.Length == 0 || columns.Length == 0 || rows.Length == 0)
+            if (view.Length == 0 || columns.Length == 0)
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: 缺 view/columns/rows（网格三列必填）",
+                    $"[Record] {record.RecordId}: 缺 view/columns（网格列轨道必填；rows 由列槽深派生）",
                     record.SourceFile, record.LineNumber));
                 continue;
             }
 
             // 轨道数在此算一次并随产物落盘（运行期/门禁只读，禁各自再算一遍 ⇒ 单一实现）。
+            // 行轨道数不在此算：由列槽深派生（见 Emit 的 depthByView）。
             var columnCount = SplitTracks(columns).Count;
-            var rowCount = SplitTracks(rows).Count;
-            if (columnCount == 0 || rowCount == 0)
+            if (columnCount == 0)
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: columns/rows 轨道串为空",
+                    $"[Record] {record.RecordId}: columns 轨道串为空",
                     record.SourceFile, record.LineNumber));
                 continue;
             }
@@ -345,7 +489,7 @@ public static class UsharpUiDeclarationEmitter
             }
 
             list.Add(new LayoutDecl(
-                view, columns, rows, Str(record.Body, "gap", string.Empty), columnCount, rowCount,
+                view, columns, string.Empty, Str(record.Body, "gap", string.Empty), columnCount, 0,
                 floors, narrow, narrowBelow, minContentWidth));
         }
 
@@ -488,12 +632,15 @@ public static class UsharpUiDeclarationEmitter
     }
 
     /// <summary>
-    /// L1 格位完备且唯一：每视图恰一条网格；每区域格位不越界；同视图内矩形两两不相交
-    /// （互斥出席的区域也必须显式错行 —— 判据载体 = 声明坐标，非运行期出席）。
+    /// L4/L5 列槽裁决（构建期）：每视图恰一条网格；每个 (view,face) 恰一条列槽；
+    /// 列槽 token 必属本视图区域键；列号与区域声明列一致；<c>stack=false</c> 的列槽数 ≤1；
+    /// 每个区域至少出现在一个面的列槽中（否则声明了却永不落位）。行号不参与（由求值器派生）。
     /// </summary>
     private static void ValidateLayoutPlacements(
         IReadOnlyList<RegionDecl> regions,
         IReadOnlyList<LayoutDecl> layouts,
+        IReadOnlyList<FaceLayoutDecl> faceLayouts,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> facesByView,
         IReadOnlySet<string> viewNames,
         List<UsharpDiagnostic> diagnostics,
         string file)
@@ -516,39 +663,94 @@ public static class UsharpUiDeclarationEmitter
             if (!byView.TryGetValue(group.Key, out var layout))
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"视图 '{group.Key}' 缺 [Record] layout_*（网格列/行无声明来源）", file, 1));
+                    $"视图 '{group.Key}' 缺 [Record] layout_*（网格列轨道无声明来源）", file, 1));
                 continue;
             }
 
             var columnCount = layout.ColumnCount;
-            var rowCount = layout.RowCount;
-            var occupied = new List<(RegionDecl Region, int RowEnd, int ColEnd)>();
+            var regionByKey = new Dictionary<string, RegionDecl>(StringComparer.Ordinal);
             foreach (var region in group)
             {
-                var rowEnd = region.Row + region.RowSpan - 1;
-                var colEnd = region.Column + region.Span - 1;
-                if (rowEnd > rowCount)
+                if (regionByKey.TryAdd(region.Key, region)) continue;
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"视图 '{group.Key}' 区域键重复：{region.Key}", file, 1));
+            }
+
+            var declaredFaces = facesByView.TryGetValue(group.Key, out var faces) ? faces : Array.Empty<string>();
+            var placedFaces = new HashSet<string>(StringComparer.Ordinal);
+            var placedRegions = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var faceLayout in faceLayouts.Where(f => string.Equals(f.View, group.Key, StringComparison.Ordinal)))
+            {
+                if (!declaredFaces.Contains(faceLayout.Face))
                 {
                     diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                        $"region_{region.Kind}: row+rowSpan-1={rowEnd} 越界（rows 轨道数 {rowCount}）", file, 1));
+                        $"列槽 '{group.Key}.{faceLayout.Face}' 的 face 不在视图 faces 词表内（{string.Join("/", declaredFaces)}）", file, 1));
                 }
 
-                if (colEnd > columnCount)
+                if (!placedFaces.Add(faceLayout.Face))
                 {
                     diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                        $"region_{region.Kind}: column+span-1={colEnd} 越界（columns 轨道数 {columnCount}）", file, 1));
+                        $"视图 '{group.Key}' face='{faceLayout.Face}' 列槽重复（同面多份 ⇒ 裁决不可判）", file, 1));
                 }
 
-                foreach (var other in occupied)
+                if (faceLayout.Columns.Count != columnCount)
                 {
-                    if (region.Row > other.RowEnd || rowEnd < other.Region.Row) continue;
-                    if (region.Column > other.ColEnd || colEnd < other.Region.Column) continue;
                     diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                        $"视图 '{group.Key}' 格位重叠：region_{other.Region.Kind} 与 region_{region.Kind}"
-                        + "（同视图内格位必须两两不相交；浏览器自动放置会接管重叠项）", file, 1));
+                        $"列槽 '{group.Key}.{faceLayout.Face}' 列数 {faceLayout.Columns.Count} ≠ columnsCount {columnCount}", file, 1));
                 }
 
-                occupied.Add((region, rowEnd, colEnd));
+                for (var c = 0; c < faceLayout.Columns.Count; c++)
+                {
+                    var slots = faceLayout.Columns[c];
+                    var stack = c < faceLayout.Stack.Count && faceLayout.Stack[c];
+                    if (slots.Count == 0)
+                    {
+                        diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                            $"列槽 '{group.Key}.{faceLayout.Face}' 第 {c + 1} 列为空（列存在但无槽 ⇒ 版面不可判）", file, 1));
+                    }
+
+                    if (slots.Count > 1 && !stack)
+                    {
+                        diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                            $"列槽 '{group.Key}.{faceLayout.Face}' 第 {c + 1} 列有 {slots.Count} 块但 stack=false"
+                            + "（隐式堆叠不可判；一列一块，多块须显式 stack=true）", file, 1));
+                    }
+
+                    foreach (var slot in slots)
+                    {
+                        if (!regionByKey.TryGetValue(slot, out var region))
+                        {
+                            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                                $"列槽 '{group.Key}.{faceLayout.Face}' 第 {c + 1} 列槽 '{slot}' 不是本视图区域键（悬空槽）", file, 1));
+                            continue;
+                        }
+
+                        if (region.Column != c + 1)
+                        {
+                            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                                $"区域 '{slot}' 声明 column={region.Column} 与列槽位置 {c + 1} 不一致（列号双真值）", file, 1));
+                        }
+
+                        placedRegions.Add(slot);
+                    }
+                }
+            }
+
+            foreach (var face in declaredFaces)
+            {
+                if (!placedFaces.Contains(face))
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"视图 '{group.Key}' face='{face}' 缺 [Record] faceLayout_*（该面无列槽来源）", file, 1));
+                }
+            }
+
+            foreach (var region in group)
+            {
+                if (placedRegions.Contains(region.Key)) continue;
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"区域 '{region.Key}' 未出现在任何列槽（声明了却永不落位）", file, 1));
             }
         }
     }
@@ -590,13 +792,14 @@ public static class UsharpUiDeclarationEmitter
 
     /// <summary>
     /// 区域定义（<c>[Record] region_*</c> 单源）：成员关系唯一 owner = <c>view</c> 列。
-    /// <para>出现条件 = <c>requiresSurface</c> 非空则需与承载面相交 ∧ <c>suppressedBy</c> 不相交；空 = 恒出现/不被压制。</para>
+    /// <para>出现性 = <c>surface</c> 标签 ∩ 承载面矩阵（<c>[Record] surface_*</c>）；空 = 恒出现。</para>
+    /// <para>落位只保留列（行号由列槽序派生，声明里不再有 row/rowSpan）。</para>
     /// </summary>
     private sealed record RegionDecl(
         string View, string Kind, string Key, string Role, string? Loc,
         string? TitleLoc, string? EmptyLoc, string? ReasonLoc,
-        IReadOnlyList<string> RequiresSurface,
-        string Producer, int Column, int Row, int Span, int RowSpan, string MaxHeight, string Overflow,
+        string Surface,
+        string Producer, int Column, int Span, string MaxHeight, string Overflow,
         string MinWidth, string ReadMode,
         string Actions, int Order, int DeclIndex);
 
@@ -614,11 +817,9 @@ public static class UsharpUiDeclarationEmitter
                 ["role"] = definition.Role,
                 ["view"] = definition.View,
                 ["producer"] = definition.Producer,
-                ["requires"] = ToArray(definition.RequiresSurface),
+                ["surface"] = definition.Surface,
                 ["column"] = definition.Column,
-                ["row"] = definition.Row,
                 ["span"] = definition.Span,
-                ["rowSpan"] = definition.RowSpan,
                 ["maxHeight"] = definition.MaxHeight,
                 ["overflow"] = definition.Overflow,
                 ["minWidth"] = definition.MinWidth,
@@ -748,27 +949,7 @@ public static class UsharpUiDeclarationEmitter
                 continue;
             }
 
-            // 行位置必填（L3 零自动放置的载体：缺行 ⇒ 浏览器自行放置 ⇒ 上下错位复发）。
-            if (!record.Body.TryGet("row", out var rowValue)
-                || rowValue is not UsharpScalar { Kind: UsharpScalarKind.Int } rowScalar
-                || !int.TryParse(rowScalar.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var row)
-                || row < 1)
-            {
-                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: row 缺失或非正整数（格位必须显式声明）",
-                    record.SourceFile, record.LineNumber));
-                continue;
-            }
-
-            var rowSpan = Int(record.Body, "rowSpan", 1);
-            if (rowSpan < 1)
-            {
-                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: rowSpan 必须 ≥ 1（实测 {rowSpan}）",
-                    record.SourceFile, record.LineNumber));
-                continue;
-            }
-
+            // 行位置不再声明（L5 行由序派生）：声明里出现 row/rowSpan ⇒ 白名单判红（未知字段）。
             var order = Int(record.Body, "order", 0);
             list.Add(new RegionDecl(
                 view,
@@ -779,12 +960,10 @@ public static class UsharpUiDeclarationEmitter
                 StrOrNull(record.Body, "titleLoc"),
                 StrOrNull(record.Body, "emptyLoc"),
                 StrOrNull(record.Body, "reasonLoc"),
-                SplitList(Str(record.Body, "requiresSurface", string.Empty)),
+                Str(record.Body, "surface", string.Empty).Trim(),
                 producer,
                 column,
-                row,
                 span,
-                rowSpan,
                 maxHeight,
                 overflow,
                 minWidth,

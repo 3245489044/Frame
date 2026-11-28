@@ -176,6 +176,30 @@ foreach ($l in @($document.layouts)) {
 [void]$sb.AppendLine('        };')
 [void]$sb.AppendLine('')
 
+[void]$sb.AppendLine('        /// <summary>列槽（面 → 每列槽序列 + stack；行号不落声明，由求值器派生）。</summary>')
+[void]$sb.AppendLine('        public static readonly UiDeclarationFaceLayoutRecord[] FaceLayouts =')
+[void]$sb.AppendLine('        {')
+foreach ($fl in @($document.faceLayouts)) {
+    if ($null -eq $fl) { continue }
+    $colExprs = @()
+    foreach ($col in @($fl.columns)) {
+        $slots = @()
+        foreach ($slot in @($col)) { if ($null -ne $slot -and "$slot" -ne '') { $slots += (Cs-String $slot) } }
+        $colExprs += ('new[] { ' + ($slots -join ', ') + ' }')
+    }
+    $stackExprs = @()
+    foreach ($flag in @($fl.stack)) { $stackExprs += $(if ($flag) { 'true' } else { 'false' }) }
+    $colsExpr = if ($colExprs.Count -eq 0) { 'System.Array.Empty<string[]>()' } else { 'new[] { ' + ($colExprs -join ', ') + ' }' }
+    $stackExpr = if ($stackExprs.Count -eq 0) { 'System.Array.Empty<bool>()' } else { 'new[] { ' + ($stackExprs -join ', ') + ' }' }
+    [void]$sb.AppendLine('            new UiDeclarationFaceLayoutRecord { View = ' + (Cs-String $fl.view) +
+        ', Face = ' + (Cs-String $fl.face) +
+        ', Columns = ' + $colsExpr +
+        ', Stack = ' + $stackExpr +
+        ', Order = ' + [int]$fl.order + ' },')
+}
+[void]$sb.AppendLine('        };')
+[void]$sb.AppendLine('')
+
 [void]$sb.AppendLine('        /// <summary>视图程序（渲染序 = 产物序）。</summary>')
 [void]$sb.AppendLine('        public static readonly UiDeclarationViewRecord[] Views =')
 [void]$sb.AppendLine('        {')
@@ -186,8 +210,8 @@ foreach ($v in @($document.views)) {
             ', TitleLoc = ' + (Cs-String $_.titleLoc) + ', EmptyLoc = ' + (Cs-String $_.emptyLoc) +
             ', ReasonLoc = ' + (Cs-String $_.reasonLoc) +
             ', Producer = ' + (Cs-String $_.producer) +
-            ', Requires = ' + (Cs-Array @($_.requires)) +
-            ', Column = ' + [int]$_.column + ', Row = ' + [int]$_.row + ', Span = ' + [int]$_.span + ', RowSpan = ' + [int]$_.rowSpan +
+            ', Surface = ' + (Cs-String $_.surface) +
+            ', Column = ' + [int]$_.column + ', Span = ' + [int]$_.span +
             ', MaxHeight = ' + (Cs-String $_.maxHeight) + ', Overflow = ' + (Cs-String $_.overflow) +
             ', MinWidth = ' + (Cs-String $_.minWidth) + ', ReadMode = ' + (Cs-String $_.readMode) +
             ', Actions = ' + (Cs-String $_.actions) + ' }'

@@ -7,12 +7,11 @@
     #   禁：门禁/生成器内再手写 Projects\Plug\Agent\Config\ui 或 ...\src\Agent.Ui
     # ============================================================
     Schema = 'ui-declaration-roots-v1'
-    # 切根开关（P3-4d 能力已就绪并通过验证，但**暂不翻转**）：
-    # 翻转前置 = Agent 运行期装载面（Projects\Plug\Agent\Config\ui）改由部署链从 Card 产物同步，
-    # 否则 Agent 侧 ui-declaration.generated.json 会陈旧（宿主启动读到旧声明）。
-    # 翻转方式 = 本行改成 'card'（一行，不涉代码）；回退同法。
-    # 验证记录见 Docs\analysis\2026\11\11.28\2026-11-28-Agent零UI-实施记录-P3批次.md §6。
-    Active = 'agent'
+    # 切根开关（2026-11-28 已翻转 = card）：声明真源在 Card；Agent 运行期装载面由部署链
+    # （Projects\Card\Tools\Sync-DeclarationArtifacts.ps1 的 RuntimeArtifacts 段）同步到
+    # Projects\Plug\Agent\Config\ui。回退 = 本行改回 'agent' + 反向部署一次。
+    # 验证记录见 Docs\analysis\2026\11\11.28\2026-11-28-Agent零UI-实施记录-B0B1B2B3.md。
+    Active = 'card'
 
     Profiles = @{
         # 现状：声明源与产物都在 Agent Config\ui，C# 生成物在 Agent.Ui

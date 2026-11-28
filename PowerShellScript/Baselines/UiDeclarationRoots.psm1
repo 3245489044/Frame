@@ -91,7 +91,9 @@ function Get-UiDeclarationPath {
         [Parameter(Mandatory = $true)][ValidateSet('Source', 'Artifact', 'Cs')][string]$Kind,
         [Parameter(Mandatory = $true)][string]$Name,
         [string]$RepoRoot = '',
-        [switch]$Strict
+        [switch]$Strict,
+        # 未命中时返回「规范位置」而非空串：供门禁保留「路径非空 + Test-Path 判缺件」的原行为。
+        [switch]$AllowMissing
     )
 
     $roots = Get-UiDeclarationRoots -RepoRoot $RepoRoot
@@ -112,6 +114,7 @@ function Get-UiDeclarationPath {
     if ($Strict) {
         throw ("UI 声明件缺失：{0}（Kind={1}；已试 {2} 个候选，根={3}）" -f $Name, $Kind, $candidates.Count, $base)
     }
+    if ($AllowMissing) { return (Join-Path $base $Name) }
     return ''
 }
 

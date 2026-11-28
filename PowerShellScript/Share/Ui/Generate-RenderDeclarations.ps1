@@ -18,23 +18,61 @@ param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
     [ValidateSet('gatherviews', 'fields', 'surfacemap', 'uiprogram', 'surface', 'types', 'all')][string]$Target = 'all',
-    [string]$OutFile = ''
+    [string]$OutFile = '',
+    # 声明根（缺省 = Agent Config；Card 侧传 Projects\Card\config）
+    [string]$ConfigRoot = '',
+    # 产物根（只改落盘位置，不改声明源；缺省 = 各产物规范位置）
+    [string]$OutRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
-$configRoot = Join-Path $root 'Projects\Plug\Agent\Config'
+Import-Module (Join-Path $root 'Frame\PowerShellScript\Baselines\UiDeclarationRoots.psm1') -Force -DisableNameChecking
+$uiRoots = Get-UiDeclarationRoots -RepoRoot $root
+$sourceConfigRoot = if ([string]::IsNullOrWhiteSpace($ConfigRoot)) { Join-Path $root 'Projects\Plug\Agent\Config' } else { $ConfigRoot }
+# UI 声明根/产物根：缺省跟随 UiDeclarationRoots（切根只改 Active 一行）。
+$uiConfigRoot = if ([string]::IsNullOrWhiteSpace($ConfigRoot)) { $uiRoots.ConfigRoot } else { $ConfigRoot }
+$uiOutRoot = if ([string]::IsNullOrWhiteSpace($OutRoot)) { $uiRoots.ArtifactRoot } else { $OutRoot }
 # 共享外观声明根（仓库根 Config\ui）：surface.ushar / appearance.ushar 为跨产品真源，产物同落此处。
 $sharedConfigRoot = Join-Path $root 'Config'
 
+# ── 声明源布局适配（D-D 分区 ⇄ Usharp 平铺）──
+# Usharp 只读 <root>\ui\ui.ushar（平铺）；Card 侧声明按 ui/{view,loc,theme,templates,surface} 分区，
+# 分区布局时把 .ushar 暂存到临时根，语义编译仍是单点（与 Generate-UiDeclaration 同口径）。
+$stagingRoots = [System.Collections.Generic.List[string]]::new()
+function New-DeclarationStagingRoot([string]$configRoot) {
+    if (Test-Path -LiteralPath (Join-Path $configRoot 'ui\ui.ushar')) { return $configRoot }
+    $partitioned = @(Get-ChildItem -LiteralPath (Join-Path $configRoot 'ui') -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter *.ushar -File -ErrorAction SilentlyContinue })
+    if ($partitioned.Count -eq 0) { return $configRoot }
+    $stagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('render-decl-stage-' + [Guid]::NewGuid().ToString('N'))
+    $stagingUi = Join-Path $stagingRoot 'ui'
+    New-Item -ItemType Directory -Path $stagingUi -Force | Out-Null
+    foreach ($declFile in $partitioned) {
+        Copy-Item -LiteralPath $declFile.FullName -Destination (Join-Path $stagingUi $declFile.Name) -Force
+    }
+    $script:stagingRoots.Add($stagingRoot)
+    Write-Host ("[STAGE] 分区声明暂存：{0} 个 → {1}" -f $partitioned.Count, $stagingUi) -ForegroundColor DarkGray
+    return $stagingRoot
+}
+
+$emitConfigRoot = New-DeclarationStagingRoot $sourceConfigRoot
+$uiEmitConfigRoot = if ($uiConfigRoot -eq $sourceConfigRoot) { $emitConfigRoot } else { New-DeclarationStagingRoot $uiConfigRoot }
+
+$resolveOut = {
+    param([string]$canonical, [string]$fileName)
+    if ([string]::IsNullOrWhiteSpace($OutRoot)) { return $canonical }
+    return (Join-Path $OutRoot $fileName)
+}
+
 $definitions = @(
-    @{ Target = 'gatherviews'; Kind = 'gatherviews'; Root = $configRoot; Out = (Join-Path $configRoot 'gather\gather-views.generated.json') }
-    @{ Target = 'fields';      Kind = 'fields';      Root = $configRoot; Out = (Join-Path $configRoot 'nodes\fields.generated.json') }
-    @{ Target = 'surfacemap';  Kind = 'surfacemap';  Root = $configRoot; Out = (Join-Path $configRoot 'ui\surface-map.generated.json') }
-    @{ Target = 'uiprogram';   Kind = 'uiprogram';   Root = $configRoot; Out = (Join-Path $configRoot 'ui\ui.generated.json') }
-    @{ Target = 'surface';     Kind = 'surface';     Root = $sharedConfigRoot; Out = (Join-Path $sharedConfigRoot 'ui\surface.generated.json'); Tokens = (Join-Path $configRoot 'ui\ui.generated.json') }
-    @{ Target = 'types';       Kind = 'types';       Root = $configRoot; Out = (Join-Path $configRoot 'generated\agent-types.generated.json') }
+    @{ Target = 'gatherviews'; Kind = 'gatherviews'; Root = $emitConfigRoot; Out = (& $resolveOut (Join-Path $sourceConfigRoot 'gather\gather-views.generated.json') 'gather-views.generated.json') }
+    @{ Target = 'fields';      Kind = 'fields';      Root = $emitConfigRoot; Out = (& $resolveOut (Join-Path $sourceConfigRoot 'nodes\fields.generated.json') 'fields.generated.json') }
+    @{ Target = 'surfacemap';  Kind = 'surfacemap';  Root = $uiEmitConfigRoot; Out = (& $resolveOut (Join-Path $uiOutRoot 'surface-map.generated.json') 'surface-map.generated.json') }
+    @{ Target = 'uiprogram';   Kind = 'uiprogram';   Root = $uiEmitConfigRoot; Out = (& $resolveOut (Join-Path $uiOutRoot 'ui.generated.json') 'ui.generated.json') }
+    @{ Target = 'surface';     Kind = 'surface';     Root = $sharedConfigRoot; Out = (Join-Path $sharedConfigRoot 'ui\surface.generated.json'); Tokens = (Join-Path $uiOutRoot 'ui.generated.json') }
+    @{ Target = 'types';       Kind = 'types';       Root = $emitConfigRoot; Out = (& $resolveOut (Join-Path $sourceConfigRoot 'generated\agent-types.generated.json') 'agent-types.generated.json') }
 )
 
 if ($OutFile -and $Target -eq 'all') {
@@ -71,6 +109,12 @@ foreach ($definition in $selected) {
         $results += [pscustomobject]@{ Target = $definition.Target; Path = $destination; Text = [System.IO.File]::ReadAllText($tempFile) }
     } finally {
         Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+foreach ($stagingRoot in $stagingRoots) {
+    if ($stagingRoot -and (Test-Path -LiteralPath $stagingRoot)) {
+        Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

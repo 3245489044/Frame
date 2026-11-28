@@ -6,7 +6,7 @@
     # 2026-11-28 P3-4b：UI 四类声明迁入 Card（config\ui\{view,loc,theme,templates}），
     # 声明源为过渡期副本（Agent 侧原件在 P3-4d 切根后删除），因此总数临时上抬；
     # Card 之外仍冻结 16（只降不升），P3-4d 后 MaxOutsideCard → 0。
-    MaxDeclarationFiles = 25
+    MaxDeclarationFiles = 30
     MaxOutsideCard      = 16
     # 声明文件名形态（大小写不敏感）
     NamePatterns     = @(

@@ -155,7 +155,7 @@
         }
         @{
             Name               = 'UiDeclaration'
-            Artifact           = 'Projects\Plug\Agent\Config\ui\ui-declaration.generated.json'
+            Artifact           = 'Projects\Card\config\ui\ui-declaration.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
             GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'declaration' }
             Kind               = 'Json'
@@ -264,7 +264,7 @@
         }
         @{
             Name               = 'SurfaceMap'
-            Artifact           = 'Projects\Plug\Agent\Config\ui\surface-map.generated.json'
+            Artifact           = 'Projects\Card\config\ui\surface-map.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'
             GeneratorArgs      = @{ Target = 'surfacemap'; OutFile = '{TEMP}' }
             Kind               = 'Json'
@@ -276,7 +276,7 @@
         }
         @{
             Name               = 'UiProgram'
-            Artifact           = 'Projects\Plug\Agent\Config\ui\ui.generated.json'
+            Artifact           = 'Projects\Card\config\ui\ui.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'
             GeneratorArgs      = @{ Target = 'uiprogram'; OutFile = '{TEMP}' }
             Kind               = 'Json'

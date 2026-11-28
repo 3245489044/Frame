@@ -4,8 +4,8 @@
     #       .cs/.csproj 行数与文件数。只降不升：收敛后经 -Baseline 取值下移本表。
     # 终态（P6）：MaxHitLines = 0 / MaxHitFiles = 0
     Schema       = 'agent-ui-free-v1'
-    MaxHitLines  = 687
-    MaxHitFiles  = 130
+    MaxHitLines  = 685
+    MaxHitFiles  = 129
     # 白名单：适配器只允许 UiContract（中性契约），仍不得出现 UI 类型
     AllowedRoots = @(
         'Projects\Plug\Agent\src\Agent.HostAdapter'

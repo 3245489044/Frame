@@ -36,6 +36,8 @@ $stampPath   = Join-Path $outDir '.csharp-bake-complete.stamp'
 
 # 来源记录内核（摘要唯一实现 = Share\BuildGeneration\BuildGeneration.psm1；本脚本是生产者唯一写者）。
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $root '..\..'))
+# 平台库根（DataCenter 与 CsharpPrj 同级）：构建属性输入来源；缺此定义会让 Join-Path 绑空参而中断清单生成。
+$dataCenterRoot = Join-Path $repoRoot 'Frame\DataCenter'
 $provenanceModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\BuildGeneration.psm1'
 # 内核导入单入口（D-04）：缺件即 throw 由 Initialize-BuildGeneration 统一承担（禁本件自写 Get-Module 条件）。
 . (Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Bootstrap.ps1')

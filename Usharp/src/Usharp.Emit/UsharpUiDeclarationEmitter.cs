@@ -23,14 +23,6 @@ public sealed record UsharpUiDeclarationResult(
     IReadOnlyList<UsharpDiagnostic> Diagnostics) : UsharpEmitResultBase(Diagnostics);
 
 /// <summary>
-/// 一次 UI 区域声明发射的产物：<c>ui-regions-v1</c> 兼容视图（运行期与既有门禁的读取面）+ 诊断。
-/// <para>由 <see cref="UsharpUiDeclarationEmitter.Emit"/> 的产物投影派生（**非第二真源**）。</para>
-/// </summary>
-public sealed record UsharpUiRegionsResult(
-    string? Json,
-    IReadOnlyList<UsharpDiagnostic> Diagnostics) : UsharpEmitResultBase(Diagnostics);
-
-/// <summary>
 /// UI 声明（<c>Config/ui/ui-view.ushar</c> + <c>Config/ui/ui-loc.ushar</c>）→ 中立 JSON。
 /// <para>
 /// 单一真源 = 声明面：<c>[Record] view_*</c>（视图/区域规则/迁移/呈现契约）与 <c>[Record] loc_*</c>（loc 属性）。
@@ -149,44 +141,6 @@ public static class UsharpUiDeclarationEmitter
         "inline", "stacked", "none",
     };
 
-    /// <summary>生效默认值表（单源可见化；运行期不再 ?? 兜底）。</summary>
-    private static readonly (string Path, string Value)[] Defaults =
-    {
-        ("views[].typeKey", "<view>"),
-        ("views[].scopeKey", "task"),
-        ("views[].snapshot", "task"),
-        ("views[].lifecycle", "on-demand"),
-        ("views[].content.scope", "task"),
-        ("views[].content.fold", ""),
-        ("views[].anchor.onUnknown", "default"),
-        ("views[].anchor.container", "none"),
-        ("views[].panel.region", "Nodes"),
-        ("views[].panel.mode", "none"),
-        ("views[].sidebar", "readonly-empty"),
-        ("views[].composer", "none"),
-        ("views[].actorLevel", "task"),
-        ("views[].gatherView", "<view>"),
-        ("views[].board", "none"),
-        ("views[].emptyShortCircuit", "true"),
-        ("views[].sectionFilter", "all"),
-        ("views[].renderMode", "conversation"),
-        ("views[].face", "view"),
-        ("views[].faces", "view"),
-        ("views[].codeSource", "none"),
-        ("views[].faceAction", "none"),
-        ("views[].selectorOrder", "100"),
-        ("regions[].span", "1"),
-        ("regions[].rowSpan", "1"),
-        ("regions[].order", "<declaration>"),
-        ("regions[].actions", ""),
-        ("regions[].titleLoc", ""),
-        ("regions[].emptyLoc", ""),
-        ("regions[].reasonLoc", ""),
-        ("views[].fields.*.visible", "true"),
-        ("views[].regionRules.*.grouping", "none"),
-        ("views[].regionRules.*.suppressHeader", "<roundVisible>"),
-    };
-
     private static readonly JsonSerializerOptions Compact = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -282,210 +236,25 @@ public static class UsharpUiDeclarationEmitter
             return new UsharpUiDeclarationResult(null, null, diagnostics);
         }
 
-        var defaultsArray = new JsonArray();
-        foreach (var (path, value) in Defaults)
-        {
-            defaultsArray.Add(new JsonObject { ["path"] = path, ["value"] = value });
-        }
-
         var body = new JsonObject
         {
             ["schema"] = Schema,
             ["root"] = Root,
             ["views"] = viewsArray,
+            ["regions"] = BuildRegionArray(regions),
             ["layouts"] = BuildLayoutsArray(layouts),
             ["containers"] = containersArray,
             ["locs"] = locsArray,
-            ["defaults"] = defaultsArray,
         };
 
         var compactJson = body.ToJsonString(Compact);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compactJson))).ToLowerInvariant();
 
-        // 文档序 = schema / fingerprint / root / views / containers / locs / defaults（产物契约）。
+        // 文档序 = schema / fingerprint / root / views / regions / containers / locs / defaults（产物契约）。
         var document = JsonNode.Parse(compactJson)!.AsObject();
         document.Insert(1, "fingerprint", hash);
 
         return new UsharpUiDeclarationResult(document.ToJsonString(Indented), hash, diagnostics);
-    }
-    /// <summary>兼容视图 schema（<c>ui-regions-v1</c>；运行期 ViewCompiler 与既有门禁的读取面）。</summary>
-    public const string RegionsSchema = "ui-regions-v1";
-
-    /// <summary>生成标记（判别「声明 JSON」与「产物 JSON」的结构事实；SS2 门禁读此串）。</summary>
-    public const string GeneratedMarker = "GENERATED from Config/ui/ui-view.ushar";
-
-    /// <summary>
-    /// 发射 <c>ui-regions-v1</c> 兼容视图（由 <see cref="Emit"/> 产物**投影**派生，非第二真源）。
-    /// <para>用途：运行期 <c>ViewCompiler</c> 与既有 9 个门禁的读取面；待消费侧迁到端口后即可删除。</para>
-    /// </summary>
-    public static UsharpUiRegionsResult EmitRegions(UsharpCompilation compilation)
-    {
-        ArgumentNullException.ThrowIfNull(compilation);
-
-        var emitted = Emit(compilation);
-        if (emitted.Json is null) return new UsharpUiRegionsResult(null, emitted.Diagnostics);
-
-        // 区域段（兼容视图）：字段与主产物同源同形；成员关系唯一 owner = 区域记录 view 列。
-        var regionFacts = new List<(string View, string Kind, JsonObject Doc, int Order, int Index)>();
-        var index = 0;
-        foreach (var record in compilation.Records)
-        {
-            if (!record.RecordId.StartsWith(RegionRecordPrefix, StringComparison.Ordinal)) continue;
-            index++;
-            var view = Str(record.Body, "view", string.Empty);
-            var kind = Str(record.Body, "kind", record.RecordId[RegionRecordPrefix.Length..]);
-            var doc = new JsonObject
-            {
-                ["kind"] = kind,
-                ["key"] = Str(record.Body, "key", string.Empty),
-                ["role"] = Str(record.Body, "role", "region"),
-                ["view"] = view,
-                ["producer"] = Str(record.Body, "producer", string.Empty),
-                ["requires"] = ToArray(SplitList(Str(record.Body, "requiresSurface", string.Empty))),
-                ["column"] = Int(record.Body, "column", 0),
-                ["row"] = Int(record.Body, "row", 0),
-                ["span"] = Int(record.Body, "span", 1),
-                ["rowSpan"] = Int(record.Body, "rowSpan", 1),
-                ["maxHeight"] = Str(record.Body, "maxHeight", string.Empty),
-                ["overflow"] = Str(record.Body, "overflow", string.Empty),
-                ["minWidth"] = Str(record.Body, "minWidth", string.Empty),
-                ["readMode"] = Str(record.Body, "readMode", string.Empty),
-                ["actions"] = Str(record.Body, "actions", string.Empty),
-                ["loc"] = StrOrNull(record.Body, "loc") is { } loc ? JsonValue.Create(loc) : null,
-                ["titleLoc"] = StrOrNull(record.Body, "titleLoc") is { } titleLoc ? JsonValue.Create(titleLoc) : null,
-                ["emptyLoc"] = StrOrNull(record.Body, "emptyLoc") is { } emptyLoc ? JsonValue.Create(emptyLoc) : null,
-                ["reasonLoc"] = StrOrNull(record.Body, "reasonLoc") is { } reasonLoc ? JsonValue.Create(reasonLoc) : null,
-            };
-            var order = Int(record.Body, "order", 0);
-            regionFacts.Add((view, kind, doc, order <= 0 ? index : order, index));
-        }
-
-        var regions = new JsonArray();
-        foreach (var fact in regionFacts) regions.Add(fact.Doc);
-
-        // 视图按**声明序**（= 兼容视图既有顺序）；regionRules/fields/factPriority 保留声明原值。
-        var views = new JsonArray();
-        foreach (var record in compilation.Records)
-        {
-            if (!record.RecordId.StartsWith(ViewRecordPrefix, StringComparison.Ordinal)) continue;
-            var body = record.Body;
-            var view = Str(body, "view", record.RecordId[ViewRecordPrefix.Length..]);
-
-            // 视图区域集 = 区域记录按 view 分组（owner = 区域表 view 列），序 = order/记录序。
-            var kinds = new JsonArray();
-            foreach (var fact in regionFacts
-                         .Where(f => string.Equals(f.View, view, StringComparison.Ordinal))
-                         .OrderBy(f => f.Order)
-                         .ThenBy(f => f.Index))
-            {
-                kinds.Add(fact.Kind);
-            }
-
-            var migrations = new JsonArray();
-            if (Value(body, "stateMigration") is UsharpList migrationList)
-            {
-                foreach (var item in migrationList.Items)
-                {
-                    if (item is not UsharpRecord migration) continue;
-                    migrations.Add(new JsonObject
-                    {
-                        ["kind"] = Str(migration, "kind", string.Empty),
-                        ["key"] = Str(migration, "key", string.Empty),
-                    });
-                }
-            }
-
-            var content = Rec(body, "content");
-            var anchor = Rec(body, "anchor");
-            var panel = Rec(body, "panel");
-
-            var viewObject = new JsonObject
-            {
-                ["view"] = view,
-                ["viewType"] = Str(body, "viewType", string.Empty),
-                ["typeKey"] = Str(body, "typeKey", view),
-                ["scopeKey"] = Str(body, "scopeKey", "task"),
-                ["snapshot"] = Str(body, "snapshot", "task"),
-                ["regions"] = kinds,
-                ["lifecycle"] = Str(body, "lifecycle", "on-demand"),
-                ["stateMigration"] = migrations,
-            };
-
-            if (Rec(body, "fields") is { } fields)
-            {
-                var fieldsObject = new JsonObject();
-                foreach (var field in fields.Fields)
-                {
-                    var visible = field.Value is UsharpRecord fieldBody ? Bool(fieldBody, "visible", true) : true;
-                    fieldsObject[field.Key] = new JsonObject { ["visible"] = visible };
-                }
-
-                if (fieldsObject.Count > 0) viewObject["fields"] = fieldsObject;
-            }
-
-            if (Rec(body, "regionRules") is { } rules)
-            {
-                var rulesObject = new JsonObject();
-                foreach (var rule in rules.Fields)
-                {
-                    var ruleBody = rule.Value as UsharpRecord;
-                    rulesObject[rule.Key] = new JsonObject
-                    {
-                        ["grouping"] = ruleBody is null ? "none" : Str(ruleBody, "grouping", "none"),
-                        ["suppressHeader"] = ruleBody is not null && Bool(ruleBody, "suppressHeader", false),
-                    };
-                }
-
-                if (rulesObject.Count > 0) viewObject["regionRules"] = rulesObject;
-            }
-
-            var factPriority = StrList(body, "factPriority");
-            if (factPriority.Count > 0) viewObject["factPriority"] = ToArray(factPriority);
-
-            viewObject["content"] = new JsonObject
-            {
-                ["domain"] = content is null ? string.Empty : Str(content, "domain", string.Empty),
-                ["scope"] = content is null ? "task" : Str(content, "scope", "task"),
-                ["fold"] = content is null ? string.Empty : Str(content, "fold", string.Empty),
-            };
-            viewObject["anchor"] = new JsonObject
-            {
-                ["chain"] = ToArray(anchor is null ? Array.Empty<string>() : StrList(anchor, "chain")),
-                ["onUnknown"] = anchor is null ? "default" : Str(anchor, "onUnknown", "default"),
-                ["container"] = anchor is null ? "none" : Str(anchor, "container", "none"),
-            };
-            viewObject["panel"] = new JsonObject
-            {
-                ["region"] = panel is null ? "Nodes" : Str(panel, "region", "Nodes"),
-                ["domain"] = panel is null ? string.Empty : Str(panel, "domain", string.Empty),
-                ["mode"] = panel is null ? "none" : Str(panel, "mode", "none"),
-            };
-            viewObject["sidebar"] = Str(body, "sidebar", "readonly-empty");
-            viewObject["composer"] = Str(body, "composer", "none");
-            viewObject["actorLevel"] = Str(body, "actorLevel", "task");
-            viewObject["board"] = Str(body, "board", "none");
-            viewObject["emptyShortCircuit"] = Bool(body, "emptyShortCircuit", true);
-            viewObject["sectionFilter"] = Str(body, "sectionFilter", "all");
-            viewObject["renderMode"] = Str(body, "renderMode", "conversation");
-            viewObject["gatherView"] = Str(body, "gatherView", view);
-            viewObject["selectorOrder"] = Int(body, "selectorOrder", 100);
-            viewObject["titleLoc"] = Str(body, "titleLoc", $"text_view_{view}_title");
-            viewObject["subtitleLoc"] = Str(body, "subtitleLoc", $"text_view_{view}_subtitle");
-            viewObject["labelLoc"] = Str(body, "labelLoc", $"text_view_{view}_label");
-
-            views.Add(viewObject);
-        }
-
-        var document = new JsonObject
-        {
-            ["$comment"] = GeneratedMarker
-                + "（唯一真源 = Config/ui/ui-view.ushar；重生成 = Generate-UiDeclaration.ps1 -Apply）",
-            ["schema"] = RegionsSchema,
-            ["regions"] = regions,
-            ["views"] = views,
-        };
-
-        return new UsharpUiRegionsResult(document.ToJsonString(Indented), emitted.Diagnostics);
     }
 
     /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列/行轨道 + 间距。</summary>
@@ -831,6 +600,39 @@ public static class UsharpUiDeclarationEmitter
         string MinWidth, string ReadMode,
         string Actions, int Order, int DeclIndex);
 
+    private static JsonArray BuildRegionArray(IReadOnlyList<RegionDecl> regions)
+    {
+        var array = new JsonArray();
+        foreach (var definition in regions
+                     .OrderBy(r => r.Order)
+                     .ThenBy(r => r.DeclIndex))
+        {
+            array.Add(new JsonObject
+            {
+                ["kind"] = definition.Kind,
+                ["key"] = definition.Key,
+                ["role"] = definition.Role,
+                ["view"] = definition.View,
+                ["producer"] = definition.Producer,
+                ["requires"] = ToArray(definition.RequiresSurface),
+                ["column"] = definition.Column,
+                ["row"] = definition.Row,
+                ["span"] = definition.Span,
+                ["rowSpan"] = definition.RowSpan,
+                ["maxHeight"] = definition.MaxHeight,
+                ["overflow"] = definition.Overflow,
+                ["minWidth"] = definition.MinWidth,
+                ["readMode"] = definition.ReadMode,
+                ["actions"] = definition.Actions,
+                ["loc"] = definition.Loc is null ? null : JsonValue.Create(definition.Loc),
+                ["titleLoc"] = definition.TitleLoc is null ? null : JsonValue.Create(definition.TitleLoc),
+                ["emptyLoc"] = definition.EmptyLoc is null ? null : JsonValue.Create(definition.EmptyLoc),
+                ["reasonLoc"] = definition.ReasonLoc is null ? null : JsonValue.Create(definition.ReasonLoc),
+            });
+        }
+        return array;
+    }
+
     private static List<RegionDecl> ReadRegions(
         UsharpCompilation compilation, List<UsharpDiagnostic> diagnostics)
     {
@@ -1043,7 +845,15 @@ public static class UsharpUiDeclarationEmitter
             return null;
         }
 
-        var regionDocs = new JsonArray();
+        var viewFaces = StrList(body, "faces");
+        if (viewFaces.Count == 0)
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"视图 '{view}' 未声明 faces（缺省呈现面不可判：禁发射期兜底）",
+                record.SourceFile, record.LineNumber));
+            return null;
+        }
+
         var containers = new List<(string Key, string Role)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var slot in ShellSlots)
@@ -1057,29 +867,6 @@ public static class UsharpUiDeclarationEmitter
             RequireRegionLoc("emptyLoc", definition.EmptyLoc, locKinds, record, diagnostics);
             RequireRegionLoc("reasonLoc", definition.ReasonLoc, locKinds, record, diagnostics);
 
-            regionDocs.Add(new JsonObject
-            {
-                ["kind"] = definition.Kind,
-                ["key"] = definition.Key,
-                ["role"] = definition.Role,
-                ["view"] = definition.View,
-                ["producer"] = definition.Producer,
-                ["requires"] = ToArray(definition.RequiresSurface),
-                ["column"] = definition.Column,
-                ["row"] = definition.Row,
-                ["span"] = definition.Span,
-                ["rowSpan"] = definition.RowSpan,
-                ["maxHeight"] = definition.MaxHeight,
-                ["overflow"] = definition.Overflow,
-                // 格位三值化（与 EmitRegions 同形）：产物缺列 ⇒ 运行期 RegionLayoutAttributes 命中空串即 throw（旧产物）。
-                ["minWidth"] = definition.MinWidth,
-                ["readMode"] = definition.ReadMode,
-                ["actions"] = definition.Actions,
-                ["loc"] = definition.Loc is null ? null : JsonValue.Create(definition.Loc),
-                ["titleLoc"] = definition.TitleLoc is null ? null : JsonValue.Create(definition.TitleLoc),
-                ["emptyLoc"] = definition.EmptyLoc is null ? null : JsonValue.Create(definition.EmptyLoc),
-                ["reasonLoc"] = definition.ReasonLoc is null ? null : JsonValue.Create(definition.ReasonLoc),
-            });
             if (seen.Add(definition.Key)) containers.Add((definition.Key, definition.Role));
         }
 
@@ -1199,7 +986,7 @@ public static class UsharpUiDeclarationEmitter
             ["scopeKey"] = Str(body, "scopeKey", "task"),
             ["snapshot"] = Str(body, "snapshot", "task"),
             ["lifecycle"] = lifecycle,
-            ["regions"] = regionDocs,
+            ["regionKinds"] = ToArray(viewRegions.Select(r => r.Kind).ToList()),
             ["stateMigration"] = migrationDocs,
             ["content"] = new JsonObject
             {
@@ -1232,8 +1019,8 @@ public static class UsharpUiDeclarationEmitter
             ["emptyShortCircuit"] = Bool(body, "emptyShortCircuit", true),
             ["sectionFilter"] = Str(body, "sectionFilter", "all"),
             ["renderMode"] = Str(body, "renderMode", "conversation"),
-            ["face"] = Str(body, "face", "view"),
-            ["faces"] = StrList(body, "faces").Count == 0 ? ToArray(new[] { "view" }) : ToArray(StrList(body, "faces")),
+            ["face"] = Str(body, "face", string.Empty),
+            ["faces"] = ToArray(viewFaces),
             ["codeSource"] = Str(body, "codeSource", "none"),
             ["faceAction"] = Str(body, "faceAction", "none"),
             ["selectorOrder"] = selectorOrder,

@@ -8,7 +8,7 @@ namespace UiBackend.Html;
 
 /// <summary>
 /// 视图程序目录（不可变值对象）：由 <see cref="IUiDeclarationPort"/> 的实现方装配，本层零解析/零 I/O。
-/// <para>单一来源 = 声明面（ui-regions.json）经端口派生；禁回退第二份视图表（缺失 ⇒ 显式失败）。</para>
+/// <para>单一来源 = 声明面（ui-declaration.generated.json）经端口派生；禁回退第二份视图表（缺失 ⇒ 显式失败）。</para>
 /// </summary>
 public sealed class UiViewBlueprintCatalog
 {

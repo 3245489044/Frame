@@ -4178,7 +4178,23 @@
         Family = 'Presentation'
         Form   = 'SingleSource'
         Tier   = 'fast'
-        Note   = '表面词表单源：每组语义 enum 定义点=1 / 旧枚举名定义=0 / 互转 switch=0 / SurfaceHostFacts 无键写重载=0'
+        Note   = '表面词表单源：每组语义 enum 定义点=1 / 旧枚举名定义=0 / 互转 switch=0 / SurfaceHostFacts 无键写重载=0 / V7 退场枚举互转残余（档位 = Baselines\Ui\UiVocabularySingle.psd1）'
+
+    DeclarativeExtensibility = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '声明式可扩展性：E1 fixture 增轴项 ⇒ 产物含 probe（uiaxis 零重建）/ E2 probe 源码字面量=0 / E3 与 E2 同源近似（非 git diff 判据）；-SelfTest 合成样本必红'
+    }
+
+    DeclarationCarrierSingle = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '声明载体单规则（R-2 方案 B）：故障码字面量=1 / 内容类 Lazy=0 / 私有 *-declaration-unavailable=0 / 热装载调用点=1 且覆盖内容+结构；负对照必红'
+    }
     }
 
     # ── HTML 通道边界（C1/C4/C5；M0 判据先行 → m0g 入 fast 集合）────────────────

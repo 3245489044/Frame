@@ -343,22 +343,6 @@ public static class DeclaredBundleBuilder
     }
 
     /// <summary>
-    /// 由 <c>Config\ui</c> 专用闭包构建 <c>ui-regions-v1</c> 兼容视图（运行期/既有门禁的读取面）。
-    /// <para>由 <see cref="UsharpUiDeclarationEmitter.EmitRegions"/> 投影派生，非第二真源。</para>
-    /// </summary>
-    /// <param name="configRoot">配置根（含 <c>ui</c> 子目录）。</param>
-    public static (string? Json, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
-        BuildUiRegions(string configRoot)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
-        var closure = DeclarationClosures.Resolve(DeclarationClosureSpec.Ui(configRoot));
-        var compilation = UsharpCompilationHost.Shared.Resolve(closure);
-        var emitted = Usharp.Emit.UsharpUiDeclarationEmitter.EmitRegions(compilation);
-        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, errors, emitted.Diagnostics);
-    }
-
-    /// <summary>
     /// 由 <c>Config\gather</c> 专用闭包构建聚拢视图声明（gather-spec-v1）。
     /// <para>错误 &gt; 0 ⇒ <c>Json = null</c>（不产出；失败姿态由调用方/门禁裁决）。</para>
     /// </summary>

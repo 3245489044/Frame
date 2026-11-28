@@ -155,25 +155,13 @@
         }
         @{
             Name               = 'UiDeclaration'
-            Artifact           = 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\ui-declaration.generated.json'
+            Artifact           = 'Projects\Plug\Agent\Config\ui\ui-declaration.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
-            GeneratorArgs      = @{ OutFile = '{TEMP}' }
+            GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'declaration' }
             Kind               = 'Json'
             IgnoreJsonFields   = @()
             SentinelPattern    = 'ui-declaration-v1'
-            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Apply'
-            Origin             = 'Derived'
-            DueWhen            = ''
-        }
-        @{
-            Name               = 'UiRegions'
-            Artifact           = 'Projects\Plug\Agent\Config\ui\ui-regions.json'
-            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
-            GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'regions' }
-            Kind               = 'Json'
-            IgnoreJsonFields   = @()
-            SentinelPattern    = 'ui-regions-v1'
-            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Apply'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target declaration -Apply'
             Origin             = 'Derived'
             DueWhen            = ''
         }

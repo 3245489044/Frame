@@ -8,9 +8,7 @@
     发射器 = Usharp.Emit.UsharpUiDeclarationEmitter（视图/loc = Record 记录，containers 派生）。
     声明面（构建期）：Config\ui\ui-view.ushar + Config\ui\ui-loc.ushar（专用闭包，不进主 bundle）。
     产物（入 git）：
-      · declaration → Agent.Ui\Ui\Views\Declaration\ui-declaration.generated.json（运行期零解析唯一入口）
-      · regions     → Config\ui\ui-regions.json（**生成物**，兼容运行期 ViewCompiler 与既有门禁；
-                       带 "$comment = GENERATED from Config/ui/ui-view.ushar" 标记）
+      · declaration → Config\ui\ui-declaration.generated.json（唯一产物：views[] + regions[] + containers[] + locs[]；运行期 ViewCompiler 与全部门禁的读取面）
     fingerprint = 正文内容规范化 JSON 的 SHA256（覆盖容器/迁移/生命周期 ⇒ 改容器必变）。
 
 .PARAMETER Check
@@ -26,7 +24,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('all', 'declaration', 'regions', 'parts', 'texts', 'feature', 'axis')][string]$Target = 'all',
+    [ValidateSet('all', 'declaration', 'parts', 'texts', 'feature', 'axis')][string]$Target = 'all',
     [string]$OutFile = ''
 )
 
@@ -35,8 +33,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 $configRoot = Join-Path $root 'Projects\Plug\Agent\Config'
 $uiDir = Join-Path $configRoot 'ui'
-$productPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\ui-declaration.generated.json'
-$regionsPath = Join-Path $uiDir 'ui-regions.json'
+$productPath = Join-Path $uiDir 'ui-declaration.generated.json'
 $partsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
 $textsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-texts.generated.json'
 $featurePath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\feature.generated.json'
@@ -49,7 +46,7 @@ if (-not (Test-Path -LiteralPath $toolDll)) {
 }
 
 # 声明存在性：只有 ui 声明目标需要 ui-view / ui-loc；parts 目标只要求 workspace-parts.ushar。
-$needUiDeclarations = $Target -in @('all', 'declaration', 'regions')
+$needUiDeclarations = $Target -in @('all', 'declaration')
 if ($needUiDeclarations) {
     foreach ($declaration in @('ui-view.ushar', 'ui-loc.ushar')) {
         $path = Join-Path $uiDir $declaration
@@ -79,14 +76,13 @@ if ($OutFile -and -not $PSBoundParameters.ContainsKey('Target')) { $effectiveTar
 
 $targets = @()
 if ($effectiveTarget -in @('all', 'declaration')) { $targets += 'declaration' }
-if ($effectiveTarget -in @('all', 'regions')) { $targets += 'regions' }
 if ($effectiveTarget -in @('all', 'parts')) { $targets += 'parts' }
 if ($effectiveTarget -in @('all', 'texts')) { $targets += 'texts' }
 if ($effectiveTarget -in @('all', 'axis')) { $targets += 'axis' }
 # feature 只在显式指定时产出（避免 Frame 自查依赖产品声明存在；决策 D5）。
 if ($effectiveTarget -eq 'feature') { $targets += 'feature' }
 if ($OutFile -and $targets.Count -gt 1) {
-    Write-Error '指定 -OutFile 时须同时指定 -Target declaration|regions（单产物复算口径）'
+    Write-Error '指定 -OutFile 时须同时指定 -Target declaration（单产物复算口径）'
     exit 2
 }
 
@@ -97,8 +93,8 @@ function ConvertTo-NormalizedJson([string]$text) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
 foreach ($target in $targets) {
-    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } elseif ($target -eq 'axis') { 'uiaxis' } else { 'uiregions' }
-    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } elseif ($target -eq 'axis') { $axisPath } else { $regionsPath }
+    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } else { 'uiaxis' }
+    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } else { $axisPath }
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {

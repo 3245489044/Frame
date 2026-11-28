@@ -197,7 +197,7 @@
 | `WorkspacePartition` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkspacePartition.ps1` |
 | `WriteCapabilitySinglePredicate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-WriteCapabilitySinglePredicate.ps1` |
 
-## Build（25 件）
+## Build（27 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -219,10 +219,12 @@
 | `BuildScopeClosed` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeClosed.ps1` |
 | `BuildScopeProjects` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-BuildScopeProjects.ps1` |
 | `BuildTargetMap` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-BuildTargetMap.ps1` |
+| `ConsumedClosure` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-ConsumedClosure.ps1` |
 | `ContractDrift` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ContractDrift.ps1` |
 | `DistributionIncrement` | full | 0 | — | — | `Projects\BuildFramework\Gates\Check-DistributionIncrement.ps1` |
 | `NoFullBake` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-NoFullBake.ps1` |
 | `ProvenanceBinding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceBinding.ps1` |
+| `ProvenanceScopeCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceScopeCoverage.ps1` |
 | `ProvenanceScopeProjection` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceScopeProjection.ps1` |
 | `ProvenanceSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Build\Check-ProvenanceSingle.ps1` |
 | `UnchangedBuildForbidden` | fast | 0 | — | — | `Projects\BuildFramework\Gates\Check-UnchangedBuildForbidden.ps1` |
@@ -333,12 +335,13 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（63 件）
+## Meta（64 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `AntiPatternFamily` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-AntiPatternFamily.ps1` |
 | `AssemblyClosure` | fast | 0 | Closure | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-AssemblyClosure.ps1` |
+| `AxisVocabularyParity` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Meta\Check-AxisVocabularyParity.ps1` |
 | `BasePromptNotDirectEdit` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\BasePromptNotDirectEdit.gate.psd1` |
 | `BuildClosure` | fast | 0 | Build | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-BuildClosure.ps1` |
 | `BuildLayout` | fast | 0 | Build | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-BuildLayout.ps1` |
@@ -466,13 +469,14 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（37 件）
+## Process（39 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
 | `ActionCatalogSingleSource` | fast | 0 | Contract | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-ActionCatalogSingleSource.ps1` |
 | `AgentSemanticsLeak` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-AgentSemanticsLeak.ps1` |
 | `AnalysisDocGrounding` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-AnalysisDocGrounding.ps1` |
+| `AxisDispatchExact` | fast | 0 | — | SingleSource | `Environment\CentralTest\Tools\Gate\Process\Check-AxisDispatchExact.ps1` |
 | `BatchLineEndings` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-BatchLineEndings.ps1` |
 | `BatchScope` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1` |
 | `CallGovernance` | fast | 0 | CallGovernance | Boundary | `Environment\CentralTest\Tools\Gate\Process\Check-CallGovernance.ps1` |
@@ -487,6 +491,7 @@
 | `EntrySingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EntrySingle.ps1` |
 | `FragmentBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FragmentBoundary.ps1` |
 | `FrameFactCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FrameFactCoverage.ps1` |
+| `GateViolationDelta` | full | 0 | CallGovernance | Boundary | `Environment\CentralTest\Tools\Gate\Process\Check-GateViolationDelta.ps1` |
 | `HistorySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-HistorySemantics.ps1` |
 | `InvokeEntrypoints` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-InvokeEntrypoints.ps1` |
 | `JudgmentParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-JudgmentParity.ps1` |

@@ -12,7 +12,7 @@ using Usharp.Syntax;
 
 // 声明单点编译工具（G1）：<configRoot> <outDir> → manifest / round-spec / reference-schema / keyspace / commands。
 // UI 声明（专用闭包）：ui <configRoot> <outFile> → ui-declaration.generated.json
-//                     uiregions <configRoot> <outFile> → ui-regions.json（兼容视图，带生成标记）
+//                     ui <configRoot> <outFile> → ui-declaration.generated.json（单一产物：views/regions/containers/locs）
 // 计算清单：compute <configRoot> <outFile> → compute.manifest.json（仅含 [Compute] 的单元/程序/attest 面）
 // 唯一编译点 = DeclaredBundleBuilder；本工具只做参数解析与产出上报。
 // selfcheck：值映射反例自检（E-4；零测试工程，退出码 0/1 供回归套件断言）。
@@ -53,19 +53,6 @@ var host = new ConsoleCommandHost(Usage)
         foreach (var issue in issues) Console.Error.WriteLine(issue);
         return ConsoleCommandHost.ExitFailed;
     }))
-    .Register(new CommandSpec("uiregions", "<configRoot> <outFile>", 2, (rest, output) =>
-    {
-        var regions = DeclaredBundleBuilder.BuildUiRegions(rest[0]);
-        if (regions.Json is null)
-        {
-            Console.Error.WriteLine($"ui-regions 不可产出：errors={regions.Errors}");
-            return ConsoleCommandHost.ExitFailed;
-        }
-
-        DeclaredBundleBuilder.WriteUiDeclaration(rest[1], regions.Json);
-        output.WriteLine($"ui-regions: errors={regions.Errors}");
-        return ConsoleCommandHost.ExitOk;
-    }) { ErrorLabel = "ui-regions" })
     .Register(new CommandSpec("ui", "<configRoot> <outFile>", 2, (rest, output) =>
     {
         var ui = DeclaredBundleBuilder.BuildUiDeclaration(rest[0]);

@@ -13,7 +13,7 @@
         Origin = 'Derived'
     }
     RegionDeclaration = @{
-        Value  = 'Projects\Plug\Agent\Config\ui\ui-regions.json'
+        Value  = 'Projects\Plug\Agent\Config\ui\ui-declaration.generated.json'
         Origin = 'Derived'
     }
 

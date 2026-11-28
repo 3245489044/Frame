@@ -84,7 +84,7 @@ if ($Kind -eq 'axis') {
 }
 
 $declDir = Join-Path $root 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration'
-if (-not $InputFile) { $InputFile = Join-Path $declDir 'ui-declaration.generated.json' }
+if (-not $InputFile) { $InputFile = Join-Path $root 'Projects\Plug\Agent\Config\ui\ui-declaration.generated.json' }
 if (-not $OutFile) { $OutFile = Join-Path $declDir 'GeneratedUiDeclaration.g.cs' }
 if (-not (Test-Path -LiteralPath $InputFile)) { Write-Error "产物缺失：$InputFile"; exit 2 }
 
@@ -180,7 +180,7 @@ foreach ($l in @($document.layouts)) {
 [void]$sb.AppendLine('        public static readonly UiDeclarationViewRecord[] Views =')
 [void]$sb.AppendLine('        {')
 foreach ($v in @($document.views)) {
-    $regions = @($v.regions | ForEach-Object {
+    $regions = @($document.regions | Where-Object { [string]$_.view -eq [string]$v.view } | ForEach-Object {
             'new UiDeclarationRegionRecord { View = ' + (Cs-String $_.view) + ', Kind = ' + (Cs-String $_.kind) + ', Key = ' + (Cs-String $_.key) +
             ', Role = ' + (Cs-String $_.role) + ', Loc = ' + (Cs-String $_.loc) +
             ', TitleLoc = ' + (Cs-String $_.titleLoc) + ', EmptyLoc = ' + (Cs-String $_.emptyLoc) +
@@ -214,7 +214,7 @@ foreach ($v in @($document.views)) {
     $ruleExpr = if ($rules.Count -eq 0) { 'System.Array.Empty<UiDeclarationRuleRecord>()' } else { 'new[] { ' + ($rules -join ', ') + ' }' }
     $fieldExpr = if ($fieldList.Count -eq 0) { 'System.Array.Empty<UiDeclarationFieldRecord>()' } else { 'new[] { ' + ($fieldList -join ', ') + ' }' }
     $faces = @($v.faces | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    if ($faces.Count -eq 0) { $faces = @('view') }
+    if ($faces.Count -eq 0) { Write-Error "视图 '$($v.view)' 未声明 faces（禁生成期缺省兜底）"; exit 2 }
     $regionExpr = if ($regions.Count -eq 0) { 'System.Array.Empty<UiDeclarationRegionRecord>()' } else { 'new[] { ' + ($regions -join ', ') + ' }' }
     $migrationExpr = if ($migrations.Count -eq 0) { 'System.Array.Empty<UiDeclarationMigrationRecord>()' } else { 'new[] { ' + ($migrations -join ', ') + ' }' }
 

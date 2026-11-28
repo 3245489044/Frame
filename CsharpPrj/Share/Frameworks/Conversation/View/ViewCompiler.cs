@@ -372,7 +372,7 @@ public static class ViewCompiler
                 contentDomain,
                 contentScope,
                 contentFold,
-                ReadStringArray(entry, "regions"),
+                ReadRegionKinds(entry, view!, errors),
                 stages);
         }
 
@@ -623,6 +623,14 @@ public static class ViewCompiler
 
     private static int? ReadInt(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object ? JsonTolerantReader.Int(element, name) : null;
+
+    /// <summary>视图区域 kind 序列（唯一成员关系出口 = 产物 <c>regionKinds</c>；缺失 ⇒ 显式错误，禁静默空集）。</summary>
+    private static IReadOnlyList<string> ReadRegionKinds(JsonElement entry, string view, List<string> errors)
+    {
+        var kinds = ReadStringArray(entry, "regionKinds");
+        if (kinds.Count == 0) errors.Add($"[V1] 视图 {view} 缺 regionKinds（成员关系不可判）");
+        return kinds;
+    }
 
     private static IReadOnlyList<string> ReadStringArray(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object && JsonTolerantReader.StrList(element, name) is { } list

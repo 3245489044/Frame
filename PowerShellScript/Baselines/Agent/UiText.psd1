@@ -4,10 +4,10 @@
     # 棘轮语义不变（新增即红），后续按批次下移（目标 29）。数值单源 = 本文件。
     ChineseBaseline = 200
     ScanRoots = @(
-        'Projects\Plug\Agent\src\Agent.Ui\Ui'
+        'Projects\Plug\Agent\src\Agent.Launcher\AgentUi\Ui'
     )
     ExemptPaths = @(
-        'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration'
+        'Projects\Plug\Agent\src\Agent.Launcher\AgentUi\Ui\Views\Declaration'
     )
     PendingRoots = @(
         'Projects\Plug\Agent\src\Agent.Session'

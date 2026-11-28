@@ -4,7 +4,7 @@
     Gate   = 'RenderLayerStoreFree'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-RenderLayerStoreFree.ps1'
 
-    # RL1 渲染层（Agent.Ui\Ui\Views\**）存储端口引用数：期望 0（只接收模型）。
+    # RL1 渲染层（Agent.Launcher\AgentUi\Ui\Views\**）存储端口引用数：期望 0（只接收模型）。
     StorePortReferences = @{
         Value   = 0
         Origin  = 'Derived'

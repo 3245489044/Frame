@@ -49,7 +49,7 @@ public sealed class UiCommandQueue : IAsyncDisposable
     private long _generation;
     private long _enqueued;
     private long _executed;
-    private long _coalesced;
+    private readonly CoalescingCounter _coalesced = new();
     private long _dropped;
     private long _failed;
     private int _stopped;
@@ -74,7 +74,7 @@ public sealed class UiCommandQueue : IAsyncDisposable
     public long Executed => Interlocked.Read(ref _executed);
 
     /// <summary>被同键新代合并/丢弃的命令数（入队前判过期 + 出队时判过期，同一本账）。</summary>
-    public long Coalesced => Interlocked.Read(ref _coalesced);
+    public long Coalesced => _coalesced.Coalesced;
 
     /// <summary>写通道失败被丢弃的命令数（回滚 <c>_latest</c>，不留幽灵最新代）。</summary>
     public long Dropped => Interlocked.Read(ref _dropped);
@@ -111,7 +111,7 @@ public sealed class UiCommandQueue : IAsyncDisposable
         if (_latest.TryGetValue(normalized.Key, out var existing)
             && existing.Generation >= normalized.Generation)
         {
-            Interlocked.Increment(ref _coalesced);   // 本代过期：不写通道（最新代已在通道或已在飞）
+            _coalesced.NoteCoalesced();   // 本代过期：不写通道（最新代已在通道或已在飞）
             return false;
         }
 
@@ -136,7 +136,7 @@ public sealed class UiCommandQueue : IAsyncDisposable
                 // latest-wins：同键已有更新命令 ⇒ 本命令过期，直接丢弃。
                 if (!_latest.TryGetValue(command.Key, out var latest) || !ReferenceEquals(latest, command))
                 {
-                    Interlocked.Increment(ref _coalesced);
+                    _coalesced.NoteCoalesced();
                     continue;
                 }
 

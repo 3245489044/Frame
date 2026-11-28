@@ -9,7 +9,7 @@
         @{ Key = 'Frame/CsharpPrj/Share/Frameworks/Conversation/ContextBinding/AnchorKeyRules.cs|starts'; Count = 1 }
         @{ Key = 'Frame/CsharpPrj/Operation/HierarchyMethod/Hierarchy/Dataflow/RunState/GovernanceRoundRegistry.cs|interp'; Count = 2 }
         @{ Key = 'Projects/Plug/Agent/src/Agent.Contract/NodeDomain/DomainKeyOps.cs|starts'; Count = 1 }
-        @{ Key = 'Projects/Plug/Agent/src/Agent.Ui/Core/Functions/HistoryOps/AgentUiLibraryHistoryOps.cs|slice'; Count = 1 }
+        @{ Key = 'Projects/Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/HistoryOps/AgentUiLibraryHistoryOps.cs|slice'; Count = 1 }
         @{ Key = 'Projects/Plug/Agent/src/Agent.Core/Entry/Plan/WritePlanner.cs|interpDot'; Count = 3 }
     ); Origin = 'Debt'; DueWhen = 'KS6 降基线后剩余项并入 KS7（节点/轮次键声明化）收敛为 0' }
 

@@ -7,8 +7,8 @@
 
     # 扫描面（仓库相对；只能缩不能放）
     ScanRoots = @(
-        'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\ConversationViewService.cs',
-        'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\HistoryBoardModel.cs'
+        'Projects\Plug\Agent\src\Agent.Launcher\AgentUi\Ui\Views\ConversationViewService.cs',
+        'Projects\Plug\Agent\src\Agent.Launcher\AgentUi\Ui\Views\HistoryBoardModel.cs'
     )
 
     # 允许的 Turn 读面（正向锚点；命中 = 合规）

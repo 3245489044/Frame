@@ -60,6 +60,15 @@ public static class FeatureCodes
     /// <summary>整篇提交文本超限（超限可见拒绝，禁静默截断）。</summary>
     public const string TextTooLarge = "feature-text-too-large";
 
+    /// <summary>补丁头非法（首行既不是整篇头也不是补丁头）。</summary>
+    public const string PatchHeaderMissing = "feature-patch-header-missing";
+
+    /// <summary>补丁里输出了与基线相同的内容（未变更却输出 ⇒ 拒绝；「只输出更改的部分」）。</summary>
+    public const string UnchangedEcho = "feature-unchanged-echo";
+
+    /// <summary>补丁里出现只带块头、无 facet 的块（无变更却输出块 ⇒ 拒绝）。</summary>
+    public const string PatchEmptyBlock = "feature-patch-empty-block";
+
     /// <summary>结构操作在声明未允许时出现（<c>#!merge</c> / <c>new:</c> / 缺块）。</summary>
     public const string StructureOpUnsupported = "feature-structure-op-unsupported";
 

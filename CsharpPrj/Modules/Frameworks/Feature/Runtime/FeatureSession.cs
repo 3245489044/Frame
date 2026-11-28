@@ -45,8 +45,8 @@ public sealed class FeatureSession
         if (selections is not null) _draftSelections = selections;
     }
 
-    /// <summary>解析草稿（对当前基线）。</summary>
-    public FeatureParseResult Parse() => FeatureParser.Parse(_draftText, _baseline);
+    /// <summary>解析草稿（对当前基线）：整篇头走整篇、补丁头走补丁（同一 parser 的两种模式）。</summary>
+    public FeatureParseResult Parse() => FeatureParser.ParseAuto(_draftText, _baseline);
 
     /// <summary>差量（对当前基线 + 草稿选择）。</summary>
     public FeaturePlan Diff(FeatureParseResult parsed)

@@ -39,6 +39,15 @@ public static class FeatureFormat
     /// <summary>文档头（第一行）。</summary>
     public const string DocumentHeader = "#!feature v1";
 
+    /// <summary>
+    /// 增量补丁头（第一行）：LLM/调用方**只输出变更部分**时的文档形态。
+    /// <para>语义：未出现的块 = 未变；未出现的 facet = 未变。与整篇头互斥（同一解析入口按首行分派）。</para>
+    /// </summary>
+    public const string PatchDocumentHeader = "#!feature-patch v1";
+
+    /// <summary>补丁头中基准摘要键（<c>| base=&lt;digest&gt;</c>；缺省 ⇒ 由调用方以期望摘要校验）。</summary>
+    public const string BaseKey = "base";
+
     /// <summary>功能头前缀（行首）。</summary>
     public const string BlockHeader = "@@";
 

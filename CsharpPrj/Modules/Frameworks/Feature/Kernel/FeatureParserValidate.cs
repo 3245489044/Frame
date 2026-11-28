@@ -40,11 +40,13 @@ internal static partial class FeatureParserLines
     }
 
     /// <summary>与基准文档比对（序 / 缺失 / 功能头 / facet 句柄 / 只读内容 / 结构策略）。</summary>
+    /// <param name="patchMode">补丁模式：未出现的块/facet = 未变（跳过缺失判据）；块序仍按基线子序列校验。</param>
     internal static void ValidateAgainstBaseline(
         FeatureDocument baseline,
         IReadOnlyList<FeatureParsedBlock> parsedBlocks,
         List<FeatureFault> faults,
-        IStructurePolicy? policy)
+        IStructurePolicy? policy,
+        bool patchMode = false)
     {
         var parsedById = new Dictionary<string, FeatureParsedBlock>(StringComparer.Ordinal);
         var baselineIds = new HashSet<string>(StringComparer.Ordinal);
@@ -98,6 +100,8 @@ internal static partial class FeatureParserLines
         {
             if (!parsedById.TryGetValue(block.BlockId, out var actual))
             {
+                // 补丁模式：未出现的块 = 未变（「只输出更改的部分」），不构成缺失。
+                if (patchMode) continue;
                 // 缺块：仅当声明允许该块类型 remove 时豁免；否则保持原判据。
                 if (policy is not null && policy.Allows(block.Kind, "remove")) continue;
                 faults.Add(new FeatureFault(FeatureCodes.BlockMissing, block.BlockId, block.BlockId, null));
@@ -120,6 +124,8 @@ internal static partial class FeatureParserLines
                 var content = actual.ContentOf(facet.FacetId);
                 if (content is null)
                 {
+                    // 补丁模式：未出现的 facet = 未变，不构成句柄缺失。
+                    if (patchMode) continue;
                     faults.Add(new FeatureFault(FeatureCodes.FacetHandleMissing, facet.FacetId, block.BlockId, facet.FacetId));
                     continue;
                 }

@@ -2,7 +2,7 @@
   "schema": "contract-index-v1",
   "sentinel": "此文件由 Frame\\PowerShellScript\\Share\\Index\\Build-ContractIndex.ps1 生成，禁止手工编辑",
   "builtBy": "Build-ContractIndex.ps1",
-  "builtAt": "2026-11-27T19:06:46.6843628Z",
+  "builtAt": "2026-11-28T17:23:36.3770339Z",
   "repoAnchor": ".git",
   "submoduleSafe": "per-repo git grep（超仓 grep 不进 gitlink）",
   "scan": {
@@ -1558,7 +1558,7 @@
         },
         {
           "repo": "Projects",
-          "file": "Card/config/ui/ui.entry.ushar",
+          "file": "Card/config/ui/surface/ui.entry.ushar",
           "line": 95,
           "role": "Declaration",
           "text": "# 字段序: 令牌名 = 值（原样文本；色值 #RRGGBB 或 #AARRGGBB）"
@@ -1586,17 +1586,17 @@
         },
         {
           "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Ui/Views/Cost/CostBadgeProvider.cs",
+          "line": 18,
+          "role": "Code",
+          "text": "private static readonly Regex RoundKey = new(\"#R(?<n>\\\\d+)$\", RegexOptions.Compiled);"
+        },
+        {
+          "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Session/Facts/README.md",
           "line": 55,
           "role": "Doc",
           "text": "| 取证（一轮全事实） | `Get-Content \"<dataDir>\\session-facts\\default\\default#R6.jsonl\"` |"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Ui/Views/Cost/CostBadgeProvider.cs",
-          "line": 18,
-          "role": "Code",
-          "text": "private static readonly Regex RoundKey = new(\"#R(?<n>\\\\d+)$\", RegexOptions.Compiled);"
         }
       ]
     },
@@ -5784,6 +5784,118 @@
         },
         {
           "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Connection/Handlers/MiscHandlers.cs",
+          "line": 47,
+          "role": "Code",
+          "text": "\"declare\" => UiHandlerSupport.OkAsync(\"relations.declare\", port.DeclareRelationsAsync(request)),"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Connection/Handlers/MiscHandlers.cs",
+          "line": 48,
+          "role": "Code",
+          "text": "\"undeclare\" => UiHandlerSupport.OkAsync(\"relations.undeclare\", port.UndeclareRelationsAsync(request)),"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Connection/Handlers/MiscHandlers.cs",
+          "line": 49,
+          "role": "Code",
+          "text": "_ => UiHandlerSupport.OkAsync(\"relations.list\", port.ListRelationsAsync(request)),"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Batch/AgentUiLibraryCleanup.cs",
+          "line": 278,
+          "role": "Code",
+          "text": "return await relations.GetTaskKeysAsync(key, ct).ConfigureAwait(false);"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Conversation/AgentUiLibraryConversation.Send.cs",
+          "line": 360,
+          "role": "Code",
+          "text": "foreach (var member in await relations.GetTaskKeysAsync(historyId, CancellationToken.None).ConfigureAwait(false))"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 105,
+          "role": "Code",
+          "text": "// ---- 声明式构建 + 图维护（relations.* / graph.*）----"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 109,
+          "role": "Code",
+          "text": "/// <summary>主动声明关系（relations.declare）：经守卫写 ur_nodes + 推导边。未装配守卫返回诊断。</summary>"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 114,
+          "role": "Code",
+          "text": "return \"（未装配引用守卫）relations.declare 不可用：请经完整框架路径装配引用层。\";"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 116,
+          "role": "Code",
+          "text": "return \"（缺少声明）relations.declare 需提供 declarations[]（relationId + from/to/refType）。\";"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 121,
+          "role": "Code",
+          "text": "/// <summary>撤销声明（relations.undeclare）：物理删除声明 + 派生边 + 墓碑（重启/装配/重建均不恢复）。</summary>"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 126,
+          "role": "Code",
+          "text": "return \"（未装配引用守卫）relations.undeclare 不可用。\";"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 128,
+          "role": "Code",
+          "text": "return \"（缺少 relationIds）relations.undeclare 需提供 relationIds[]。\";"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 133,
+          "role": "Code",
+          "text": "/// <summary>列出声明（relations.list）为文本。</summary>"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
+          "line": 137,
+          "role": "Code",
+          "text": "return \"（未装配引用守卫）relations.list 不可用。\";"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Ui/Views/Scene/Graph/AgentSceneEdgeProjection.cs",
+          "line": 70,
+          "role": "Code",
+          "text": "if (relations is null || relations.Count == 0) return (Array.Empty<AgentSceneEdge>(), 0);"
+        },
+        {
+          "repo": "Projects",
+          "file": "Plug/Agent/src/Agent.Launcher/AgentUi/Ui/Views/Scene/Graph/AgentSceneEdgeProjection.cs",
+          "line": 73,
+          "role": "Code",
+          "text": "var edges = new List<AgentSceneEdge>(relations.Count);"
+        },
+        {
+          "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Launcher/Composition/Hosting/Declaration/AgentGraphComposition.cs",
           "line": 260,
           "role": "Code",
@@ -5830,118 +5942,6 @@
           "line": 27,
           "role": "Code",
           "text": "var list = new List<AgentObservation>(Math.Min(correlations.Count, limit));"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Connection/Handlers/MiscHandlers.cs",
-          "line": 47,
-          "role": "Code",
-          "text": "\"declare\" => UiHandlerSupport.OkAsync(\"relations.declare\", port.DeclareRelationsAsync(request)),"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Connection/Handlers/MiscHandlers.cs",
-          "line": 48,
-          "role": "Code",
-          "text": "\"undeclare\" => UiHandlerSupport.OkAsync(\"relations.undeclare\", port.UndeclareRelationsAsync(request)),"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Connection/Handlers/MiscHandlers.cs",
-          "line": 49,
-          "role": "Code",
-          "text": "_ => UiHandlerSupport.OkAsync(\"relations.list\", port.ListRelationsAsync(request)),"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Batch/AgentUiLibraryCleanup.cs",
-          "line": 278,
-          "role": "Code",
-          "text": "return await relations.GetTaskKeysAsync(key, ct).ConfigureAwait(false);"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Conversation/AgentUiLibraryConversation.cs",
-          "line": 381,
-          "role": "Code",
-          "text": "foreach (var member in await relations.GetTaskKeysAsync(historyId, CancellationToken.None).ConfigureAwait(false))"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 105,
-          "role": "Code",
-          "text": "// ---- 声明式构建 + 图维护（relations.* / graph.*）----"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 109,
-          "role": "Code",
-          "text": "/// <summary>主动声明关系（relations.declare）：经守卫写 ur_nodes + 推导边。未装配守卫返回诊断。</summary>"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 114,
-          "role": "Code",
-          "text": "return \"（未装配引用守卫）relations.declare 不可用：请经完整框架路径装配引用层。\";"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 116,
-          "role": "Code",
-          "text": "return \"（缺少声明）relations.declare 需提供 declarations[]（relationId + from/to/refType）。\";"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 121,
-          "role": "Code",
-          "text": "/// <summary>撤销声明（relations.undeclare）：物理删除声明 + 派生边 + 墓碑（重启/装配/重建均不恢复）。</summary>"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 126,
-          "role": "Code",
-          "text": "return \"（未装配引用守卫）relations.undeclare 不可用。\";"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 128,
-          "role": "Code",
-          "text": "return \"（缺少 relationIds）relations.undeclare 需提供 relationIds[]。\";"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 133,
-          "role": "Code",
-          "text": "/// <summary>列出声明（relations.list）为文本。</summary>"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Core/Functions/Runtime/AgentUiLibraryRuntime.Ops.cs",
-          "line": 137,
-          "role": "Code",
-          "text": "return \"（未装配引用守卫）relations.list 不可用。\";"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Ui/Views/Scene/Graph/AgentSceneEdgeProjection.cs",
-          "line": 70,
-          "role": "Code",
-          "text": "if (relations is null || relations.Count == 0) return (Array.Empty<AgentSceneEdge>(), 0);"
-        },
-        {
-          "repo": "Projects",
-          "file": "Plug/Agent/src/Agent.Ui/Ui/Views/Scene/Graph/AgentSceneEdgeProjection.cs",
-          "line": 73,
-          "role": "Code",
-          "text": "var edges = new List<AgentSceneEdge>(relations.Count);"
         },
         {
           "repo": "Projects",
@@ -8843,9 +8843,9 @@
       "byRole": {
         "Gate": 7,
         "Test": 110,
-        "Declaration": 25,
+        "Declaration": 26,
         "Code": 9,
-        "Doc": 248,
+        "Doc": 247,
         "Other": 1
       },
       "hits": [
@@ -11448,6 +11448,13 @@
         },
         {
           "repo": "Projects",
+          "file": "Card/config/ui/templates/ui.ushar",
+          "line": 508,
+          "role": "Declaration",
+          "text": "carriers = { html = { element = \"div\", cls = \"block tool-call\" }, winforms = { control = \"Panel\" }, text = { prefix = \"> \" } }"
+        },
+        {
+          "repo": "Projects",
           "file": "Information/DrivenConfig/Scripts/Agent/agent_conversation/agent_conversation_toolcall_node_display_test.json",
           "line": 31,
           "role": "Declaration",
@@ -11641,13 +11648,6 @@
           "line": 14,
           "role": "Doc",
           "text": "| `agent_subagent_function_test` | **单步功能**：`tool-catalog` index/describe、`tool-call` 确定性直调、写工具幂等门、非法 op、未登记标签负对照 | 本地（零 AI，确定性） |"
-        },
-        {
-          "repo": "Projects",
-          "file": "Information/DrivenConfig/Scripts/Agent/agent_subagent/README.md",
-          "line": 35,
-          "role": "Doc",
-          "text": "- 声明真源：`Plug/Agent/Config/subagents.ushar`（`tool-catalog` / `tool-call` 均为 `step_mode=single`）。"
         }
       ]
     },
@@ -12020,14 +12020,14 @@
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 544,
+          "line": 555,
           "role": "Code",
           "text": "[\"Loc\"] = [\"agent_round\"],"
         },
         {
           "repo": "Projects",
           "file": "Plug/Agent/src/Agent.Contract/WorkflowFunction/GeneratedDeclaredContracts.g.cs",
-          "line": 545,
+          "line": 556,
           "role": "Code",
           "text": "[\"LocPlacement\"] = [\"agent_round\", \"archive_node\", \"archive_raw\", \"archive_raw_legacy\", \"legacy_history\", \"observability_node\", \"process_node\", \"prompt_segment\", \"raw_node\", \"resource_node\", \"round_no"
         }
@@ -12353,14 +12353,14 @@
         {
           "repo": "Main",
           "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
-          "line": 183,
+          "line": 186,
           "role": "Gate",
           "text": "if ($source -eq 'domain:process' -or $placement -eq 'process-node') {"
         },
         {
           "repo": "Main",
           "file": "Environment/CentralTest/Tools/Gate/Agent/Presentation/Check-NodeGranularity.ps1",
-          "line": 200,
+          "line": 203,
           "role": "Gate",
           "text": "@{ Name = 'process-as-live'; Expect = 1; Records = @(New-SyntheticPart 'p.proc' 'task' 'live' 'domain:process' 'process-node') },"
         },
@@ -12429,9 +12429,9 @@
     "byRole": {
       "Gate": 33,
       "Test": 194,
-      "Declaration": 73,
+      "Declaration": 74,
       "Code": 362,
-      "Doc": 976,
+      "Doc": 975,
       "Other": 110
     },
     "truncatedFacts": [
@@ -12446,11 +12446,11 @@
       },
       {
         "repo": "Projects",
-        "lines": 584
+        "lines": 586
       },
       {
         "repo": "Main",
-        "lines": 1757
+        "lines": 1767
       }
     ]
   }

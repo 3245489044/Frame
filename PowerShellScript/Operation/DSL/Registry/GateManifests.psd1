@@ -2490,6 +2490,32 @@
         Note   = 'Card 中性契约边界：CB-1 契约零依赖 / CB-2 适配器单边引用（Agent→Contract，Engine→Contract+Scene，禁互引/禁 Frame）/ CB-3 契约公开面无委托与句柄 / CB-4 契约副本唯一（Shared\CsharpPrj）；自带 Good/Bad 自证 + -NegativeControl'
     }
 
+    # ===== Agent 去 UI 化（HTML/声明/适配器所有权；棘轮基线 = Frame\PowerShellScript\Baselines\Agent\*.psd1）=====
+    AgentUiFree = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Expect = 0
+        Note   = 'Agent 子树零 UI 类型/命名空间（UiBackend/FrontEndDriven/HtmlViewer/RenderOutput/ConversationPageRenderer 等）；白名单 Agent.HostAdapter；命中计数 ≤ 冻结基线（只降不升）'
+    }
+    UiOwnership = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Expect = 0
+        Note   = 'UI 声明/loc/模板/主题只允许落在 Projects\Card\config\ui；Agent 出现声明文件即判红（棘轮下移至 0）'
+    }
+    HtmlOwnership = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Expect = 0
+        Note   = 'HTML 字面量拼接只允许 Projects\Card\Card.Ui；Agent/Card.Visual 出现即判红（棘轮下移至 0）'
+    }
+    AgentHostAdapterSize = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Expect = 0
+        Note   = 'Agent.HostAdapter ≤ 1500 行 ∧ UI 类型 token = 0 ∧ 中文字符串字面量 = 0（薄适配器不得长成第二个 UI 层）'
+    }
+
     # ===== 契约框架（ContractFramework：契约身份/注册/对账/执行/取证）=====
     ContractRegistry = @{
         Domain = 'Meta'

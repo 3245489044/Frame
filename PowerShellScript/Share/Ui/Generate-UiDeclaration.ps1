@@ -25,19 +25,51 @@ param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
     [ValidateSet('all', 'declaration', 'parts', 'texts', 'feature', 'axis')][string]$Target = 'all',
-    [string]$OutFile = ''
+    [string]$OutFile = '',
+    # 声明根（缺省 = Baselines\Ui\UiDeclarationRoots.psd1 的 Active 配置；不传即现行为）
+    [string]$ConfigRoot = '',
+    # 产物根（只改落盘位置，不改声明源；缺省 = 各产物规范位置）
+    [string]$OutRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
-$configRoot = Join-Path $root 'Projects\Plug\Agent\Config'
+Import-Module (Join-Path $root 'Frame\PowerShellScript\Baselines\UiDeclarationRoots.psm1') -Force -DisableNameChecking
+$uiRoots = Get-UiDeclarationRoots -RepoRoot $root
+if ([string]::IsNullOrWhiteSpace($ConfigRoot)) { $ConfigRoot = $uiRoots.ConfigRoot }
+$configRoot = $ConfigRoot
 $uiDir = Join-Path $configRoot 'ui'
-$productPath = Join-Path $uiDir 'ui-declaration.generated.json'
-$partsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-parts.generated.json'
-$textsPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-texts.generated.json'
-$featurePath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\feature.generated.json'
-$axisPath = Join-Path $root 'Projects\Plug\Agent\src\Agent.Contract\Workspace\ui-axis.generated.json'
+# ── 声明源布局适配（D-D 分区 ⇄ Usharp 平铺）──
+# Usharp 的 ui emitter 只读 <root>\ui\*.ushar（平铺）；Card 侧声明按 D-D 分区
+# （ui/{view,loc,theme,templates}）。分区布局时把声明暂存到临时根，语义编译仍是单点。
+$emitConfigRoot = $configRoot
+$stagingRoot = ''
+if (-not (Test-Path -LiteralPath (Join-Path $uiDir 'ui-view.ushar'))) {
+    $partitioned = @(Get-ChildItem -LiteralPath $uiDir -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter *.ushar -File -ErrorAction SilentlyContinue })
+    if ($partitioned.Count -gt 0) {
+        $stagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-stage-' + [Guid]::NewGuid().ToString('N'))
+        $stagingUi = Join-Path $stagingRoot 'ui'
+        New-Item -ItemType Directory -Path $stagingUi -Force | Out-Null
+        foreach ($declFile in $partitioned) {
+            Copy-Item -LiteralPath $declFile.FullName -Destination (Join-Path $stagingUi $declFile.Name) -Force
+        }
+        $emitConfigRoot = $stagingRoot
+        $uiDir = $stagingUi
+        Write-Host ("[STAGE] 分区声明暂存：{0} 个 → {1}" -f $partitioned.Count, $stagingUi) -ForegroundColor DarkGray
+    }
+}
+$resolveOut = {
+    param([string]$canonical, [string]$fileName)
+    if ([string]::IsNullOrWhiteSpace($OutRoot)) { return $canonical }
+    return (Join-Path $OutRoot $fileName)
+}
+$productPath = & $resolveOut $uiRoots.GeneratedJsonPath 'ui-declaration.generated.json'
+$partsPath = & $resolveOut $uiRoots.Products['parts'] 'workspace-parts.generated.json'
+$textsPath = & $resolveOut $uiRoots.Products['texts'] 'workspace-texts.generated.json'
+$featurePath = & $resolveOut $uiRoots.Products['feature'] 'feature.generated.json'
+$axisPath = & $resolveOut $uiRoots.Products['axis'] 'ui-axis.generated.json'
 
 $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
 if (-not (Test-Path -LiteralPath $toolDll)) {
@@ -98,7 +130,7 @@ foreach ($target in $targets) {
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
-        & dotnet $toolDll $emitKind $configRoot $tempFile
+        & dotnet $toolDll $emitKind $emitConfigRoot $tempFile
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tempFile)) {
             Write-Error "ui 声明编译失败（$target）：声明缺项/引用未声明区域（明细见上）"
             exit 1
@@ -108,6 +140,10 @@ foreach ($target in $targets) {
     } finally {
         Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
     }
+}
+
+if ($stagingRoot -and (Test-Path -LiteralPath $stagingRoot)) {
+    Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if ($Apply -or $OutFile) {

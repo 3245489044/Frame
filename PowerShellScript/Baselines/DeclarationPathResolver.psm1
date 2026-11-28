@@ -24,6 +24,10 @@ function Get-DeclarationRepoRoot {
 }
 
 function Get-DeclarationConfigRoot {
+    # 全局声明根（nodes/workflows/llm/... 全部角色）：保持 Agent Config。
+    # UI 角色例外：断言面在切根后由 Card 提供 ⇒ UI 门禁必须显式传 -ConfigRoot
+    # (Get-UiDeclarationRoots).ConfigRoot（单源 = Baselines\Ui\UiDeclarationRoots.psd1）。
+    # 禁把本函数整体切到 Card：非 UI 角色在 Card config 下不存在，整体切根会让全部声明门禁误红。
     return (Join-Path (Get-DeclarationRepoRoot) 'Projects\Plug\Agent\Config')
 }
 

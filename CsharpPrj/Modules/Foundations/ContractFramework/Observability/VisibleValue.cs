@@ -57,4 +57,30 @@ public readonly record struct VisibleValue<T>(T? Value, VisibilityState State)
             VisibilityState.Unknown => UnknownTokens.For(dimension),
             _ => string.Empty,
         };
+
+    /// <summary>
+    /// 渲染为「文本 + 原因码」二元组（供数侧单点，渲染侧不再判空/拼原因）：
+    /// Known ⇒ 值（值空回落占位，原因码 null）；Unknown ⇒ 占位 + 原因码；NotApplicable ⇒ 调用方给的短占位（默认空串 = ⊥ 不渲染）。
+    /// <para>原因码与文本同源产出：禁调用方自拼 <c>text + " (" + code + ")"</c>（第二套格式）。</para>
+    /// </summary>
+    /// <param name="unknownText">未知占位文本（null ⇒ 经 <see cref="UnknownTokens.For"/> 单源）。</param>
+    /// <param name="notApplicableText">不适用短占位（null ⇒ 空串，不做占位）。</param>
+    /// <param name="reasonCode">未知原因码（Unknown 时透传；Known/NotApplicable 恒 null）。</param>
+    public VisibleText ToVisibleText(
+        string? unknownText = null, string? notApplicableText = null, string? reasonCode = null)
+    {
+        var placeholder = unknownText ?? UnknownTokens.For(null);
+        return State switch
+        {
+            VisibilityState.Known => new VisibleText(
+                Value?.ToString() is { Length: > 0 } s ? s : placeholder, null),
+            VisibilityState.Unknown => new VisibleText(placeholder, reasonCode),
+            _ => new VisibleText(notApplicableText ?? string.Empty, null),
+        };
+    }
 }
+
+/// <summary>可见值文本（文本 + 原因码；原因码仅在 Unknown 时非空）。</summary>
+/// <param name="Text">可显示文本（Unknown 时恒非空：占位形态）。</param>
+/// <param name="ReasonCode">未知原因码（Known/NotApplicable ⇒ null）。</param>
+public readonly record struct VisibleText(string Text, string? ReasonCode);

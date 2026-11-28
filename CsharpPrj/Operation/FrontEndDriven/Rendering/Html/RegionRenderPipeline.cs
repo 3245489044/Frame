@@ -53,6 +53,95 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
     private readonly UiViewHost _viewHost;
     private TSnapshot? _last;
 
+    /// <summary>
+    /// 构造选项（命名属性；替代 15 个位置参数，消除「同类型委托换位即错绑」）。
+    /// <para>必填项缺省 ⇒ 编译期失败；运行语义与旧 ctor 逐项等价。</para>
+    /// </summary>
+    public sealed record Options
+    {
+        /// <summary>刷新账（版本水位 + 指纹单源）。</summary>
+        public required IRefreshStore Store { get; init; }
+
+        /// <summary>稳定哈希实现。</summary>
+        public required Func<string, string> Hash { get; init; }
+
+        /// <summary>稳定输入指纹。</summary>
+        public required Func<TSnapshot, string> StableFingerprint { get; init; }
+
+        /// <summary>易变输入指纹。</summary>
+        public required Func<TSnapshot, string> VolatileFingerprint { get; init; }
+
+        /// <summary>快照 → 帧。</summary>
+        public required Func<TSnapshot, TFrame> FrameOf { get; init; }
+
+        /// <summary>帧 → 视图键。</summary>
+        public required Func<TFrame, string?> ViewKeyOf { get; init; }
+
+        /// <summary>帧 → 根片段。</summary>
+        public required Func<TFrame, string> RootRenderer { get; init; }
+
+        /// <summary>帧 → 区域节点。</summary>
+        public required RegionRenderer RenderRegions { get; init; }
+
+        /// <summary>易变叶子计划。</summary>
+        public required VolatileLeafPlanner Leaves { get; init; }
+
+        /// <summary>稳定输入槽键。</summary>
+        public required string StableSlotKey { get; init; }
+
+        /// <summary>易变叶子槽键。</summary>
+        public required string VolatileSlotKey { get; init; }
+
+        /// <summary>区域槽键前缀。</summary>
+        public required string RegionSlotPrefix { get; init; }
+
+        /// <summary>声明端口（必填且须就绪）。</summary>
+        public required IUiDeclarationPort Declarations { get; init; }
+
+        /// <summary>区域名前缀。</summary>
+        public string RegionNamePrefix { get; init; } = UiViewNames.RegionNamePrefix;
+
+        /// <summary>失败可见化回调。</summary>
+        public Action<string, Exception>? OnFailure { get; init; }
+
+        /// <summary>流区域前缀。</summary>
+        public string StreamRegionPrefix { get; init; } = UiViewNames.StreamSectionPrefix;
+
+        /// <summary>外观指纹（选中态/主题变化进指纹）。</summary>
+        public Func<string>? AppearanceFingerprint { get; init; }
+    }
+
+    /// <summary>以选项对象构造（唯一生产构造形态）。</summary>
+    /// <param name="options">构造选项（非 null；声明端口须就绪）。</param>
+    public RegionRenderPipeline(Options options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _store = options.Store ?? throw new ArgumentNullException(nameof(options.Store));
+        _hash = options.Hash ?? throw new ArgumentNullException(nameof(options.Hash));
+        _stableFingerprint = options.StableFingerprint ?? throw new ArgumentNullException(nameof(options.StableFingerprint));
+        _volatileFingerprint = options.VolatileFingerprint ?? throw new ArgumentNullException(nameof(options.VolatileFingerprint));
+        _frameOf = options.FrameOf ?? throw new ArgumentNullException(nameof(options.FrameOf));
+        _viewKeyOf = options.ViewKeyOf ?? throw new ArgumentNullException(nameof(options.ViewKeyOf));
+        _rootRenderer = options.RootRenderer ?? throw new ArgumentNullException(nameof(options.RootRenderer));
+        _renderRegions = options.RenderRegions ?? throw new ArgumentNullException(nameof(options.RenderRegions));
+        _leaves = options.Leaves ?? throw new ArgumentNullException(nameof(options.Leaves));
+        _stableSlotKey = options.StableSlotKey;
+        _volatileSlotKey = options.VolatileSlotKey;
+        _regionSlotPrefix = options.RegionSlotPrefix;
+        _appearanceFingerprint = options.AppearanceFingerprint;
+        _regionNamePrefix = options.RegionNamePrefix;
+        _onFailure = options.OnFailure;
+        _streamRegionPrefix = options.StreamRegionPrefix;
+
+        // 视图程序目录必填且必须就绪（E2）：声明缺失/非法 ⇒ 构造期抛，禁 fail-open 静默退化。
+        // 控制反转：目录由声明端口供给（组合根注入），本类不再持有任何解析/静态单例。
+        ArgumentNullException.ThrowIfNull(options.Declarations);
+        options.Declarations.EnsureReady();
+        _viewHost = new UiViewHost(options.Declarations.Blueprints, message => _onFailure?.Invoke(message, new InvalidOperationException(message)));
+    }
+
+    /// <summary>位置参数构造（历史形态；新调用点一律用 <see cref="Options"/>）。</summary>
+    [Obsolete("改用 RegionRenderPipeline<T>.Options（命名属性；位置参数易错绑）")]
     public RegionRenderPipeline(
         IRefreshStore store,
         Func<string, string> hash,
@@ -71,29 +160,27 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         Action<string, Exception>? onFailure = null,
         string streamRegionPrefix = UiViewNames.StreamSectionPrefix,
         Func<string>? appearanceFingerprint = null)
+        : this(new Options
+        {
+            Store = store,
+            Hash = hash,
+            StableFingerprint = stableFingerprint,
+            VolatileFingerprint = volatileFingerprint,
+            FrameOf = frameOf,
+            ViewKeyOf = viewKeyOf,
+            RootRenderer = rootRenderer,
+            RenderRegions = renderRegions,
+            Leaves = leaves,
+            StableSlotKey = stableSlotKey,
+            VolatileSlotKey = volatileSlotKey,
+            RegionSlotPrefix = regionSlotPrefix,
+            Declarations = declarations,
+            RegionNamePrefix = regionNamePrefix,
+            OnFailure = onFailure,
+            StreamRegionPrefix = streamRegionPrefix,
+            AppearanceFingerprint = appearanceFingerprint,
+        })
     {
-        _store = store ?? throw new ArgumentNullException(nameof(store));
-        _hash = hash ?? throw new ArgumentNullException(nameof(hash));
-        _stableFingerprint = stableFingerprint ?? throw new ArgumentNullException(nameof(stableFingerprint));
-        _volatileFingerprint = volatileFingerprint ?? throw new ArgumentNullException(nameof(volatileFingerprint));
-        _frameOf = frameOf ?? throw new ArgumentNullException(nameof(frameOf));
-        _viewKeyOf = viewKeyOf ?? throw new ArgumentNullException(nameof(viewKeyOf));
-        _rootRenderer = rootRenderer ?? throw new ArgumentNullException(nameof(rootRenderer));
-        _renderRegions = renderRegions ?? throw new ArgumentNullException(nameof(renderRegions));
-        _leaves = leaves ?? throw new ArgumentNullException(nameof(leaves));
-        _stableSlotKey = stableSlotKey;
-        _volatileSlotKey = volatileSlotKey;
-        _regionSlotPrefix = regionSlotPrefix;
-        _appearanceFingerprint = appearanceFingerprint;
-        _regionNamePrefix = regionNamePrefix;
-        _onFailure = onFailure;
-        _streamRegionPrefix = streamRegionPrefix;
-
-        // 视图程序目录必填且必须就绪（E2）：声明缺失/非法 ⇒ 构造期抛，禁 fail-open 静默退化。
-        // 控制反转：目录由声明端口供给（组合根注入），本类不再持有任何解析/静态单例。
-        ArgumentNullException.ThrowIfNull(declarations);
-        declarations.EnsureReady();
-        _viewHost = new UiViewHost(declarations.Blueprints, message => _onFailure?.Invoke(message, new InvalidOperationException(message)));
     }
 
     /// <summary>记录本拍快照（渲染装配路径调用；供刷新/显式路径复用，避免重复取数）。</summary>

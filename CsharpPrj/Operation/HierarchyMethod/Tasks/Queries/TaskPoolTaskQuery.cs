@@ -53,13 +53,23 @@ public sealed class TaskPoolTaskQuery<TItem> : ITaskQuery where TItem : ITaskPoo
     {
         if (task.IsEmpty) return Array.Empty<ContainerKey>();
         if (_relations is null) throw new TaskQueryUnavailableException(nameof(IContainerRelationManager));
-        var keys = await _relations.GetHistoryKeysAsync(task.Value, ct).ConfigureAwait(false);
-        return keys
-            .Select(Modules.Node.Identity.NodeEndpointIds.NormalizeHistoryId)
+
+        // 反向读口富结果：空因 = 判定载体（relations-unassembled / lookup 失败 ⇒ 不可判定，禁冒充无父）。
+        var result = await _relations.GetHistoryMembershipsAsync(task.Value, ct).ConfigureAwait(false);
+        if (result.EmptyReasons.Any(IsUndetermined))
+            throw new TaskQueryUnavailableException(nameof(IContainerRelationManager));
+
+        // 成员身份已在端口边界归一（bare identity）；此处禁二次解析/二次归一。
+        return result.Members
+            .Select(m => m.ContainerId)
             .Where(k => !string.IsNullOrWhiteSpace(k))
             .Select(ContainerKey.Create)
             .ToList();
     }
+
+    /// <summary>空因 → 不可判定（区别于「确实无父历史」）。</summary>
+    private static bool IsUndetermined(string reason)
+        => reason is "relations-unassembled" or "graph-unassembled" or "lookup-failed";
 
     public async Task<TaskKey?> FindMemberAsync(ContainerKey history, string? subAgentTag, string? executorId, CancellationToken ct = default)
     {

@@ -30,7 +30,7 @@ namespace Operation.DataStoreDriven.Abstractions
     public interface IContainerMemberPort
     {
         // ---- history 根（单 history = 顶层 class 容器）----
-        /// <summary>幂等建 history.{historyId} 根端点。</summary>
+        /// <summary>幂等建 history 根端点（<c>ResourceIdentifier.Id</c> = 裸历史身份）。</summary>
         Task EnsureContainerAsync(string historyId, CancellationToken ct = default);
 
         /// <summary>删除历史（级联清其 history_owns_task 出边）。返回是否命中删除。</summary>

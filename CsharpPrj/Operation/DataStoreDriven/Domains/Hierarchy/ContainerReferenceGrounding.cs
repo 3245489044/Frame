@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Modules.Node.Identity;
 using Modules.Node.Relations;
 using Operation.DataStoreDriven.Abstractions;
 using Operation.DataStoreDriven.Core;
@@ -37,16 +38,20 @@ public sealed class ContainerReferenceGrounding
         _relations = new ContainerRelationSurface(_ports);
     }
 
-    /// <summary>历史 class 容器根端点：幂等建 history.{historyId} 端点镜像。</summary>
+    /// <summary>历史 class 容器根端点：幂等建 <c>history</c> 端点镜像（Id = 裸身份，与关系内核写边同一键空间）。</summary>
     public Task EnsureHistoryMirrorAsync(string historyId, CancellationToken ct = default)
-        => _mirrors.EnsureResourceAsync(
-            new ResourceIdentifier { ResourceType = NodeResourceTypes.History, Id = HistoryNodeId(historyId) },
-            HistoryNodeId(historyId), ct);
+    {
+        var identity = RequireHistoryIdentity(historyId);
+        return _mirrors.EnsureResourceAsync(
+            new ResourceIdentifier { ResourceType = NodeResourceTypes.History, Id = identity },
+            identity, ct);
+    }
 
     /// <summary>移除历史根端点镜像（级联清边）。</summary>
     public Task RemoveHistoryMirrorAsync(string historyId, CancellationToken ct = default)
         => _graph.DeleteEndpointDurablyAsync(
-            new ResourceIdentifier { ResourceType = NodeResourceTypes.History, Id = HistoryNodeId(historyId) }, "history-removed", ct);
+            new ResourceIdentifier { ResourceType = NodeResourceTypes.History, Id = RequireHistoryIdentity(historyId) },
+            "history-removed", ct);
 
     /// <summary>删除历史（返回是否命中删除）。</summary>
     public async Task<bool> DeleteContainerAsync(string historyId, CancellationToken ct = default)
@@ -67,7 +72,7 @@ public sealed class ContainerReferenceGrounding
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(historyId);
         ArgumentException.ThrowIfNullOrWhiteSpace(taskKey);
-        if (string.Equals(historyId, taskKey, StringComparison.Ordinal))
+        if (NodeEndpointIds.SameHistory(historyId, taskKey))
             throw new ContainerSelfLoopException(historyId, taskKey);
         if (!_relations.UsesGather)
         {
@@ -190,7 +195,11 @@ public sealed class ContainerReferenceGrounding
         {
             if (!reference.IsIncoming) continue;
             if (!string.Equals(reference.RefType, RelationEdgeNames.HistoryOwnsTask, StringComparison.Ordinal)) continue;
-            if (!HierarchyResourceKeys.TryParseHistoryId(reference.Source.Id, out var historyId)) continue;
+            if (!string.Equals(reference.Source?.ResourceType, NodeResourceTypes.History, StringComparison.Ordinal)) continue;
+            // Source.Id 是图键反解后的**裸身份**（ResourceType 单独给出）：端点文法（history.{id}）
+            // 只接受图键形态，对裸身份恒 false。此处只做身份归一，禁二次解析。
+            var historyId = NodeEndpointIds.NormalizeHistoryId(reference.Source!.Id);
+            if (historyId.Length == 0) continue;
             members.Add(new ContainerMembership(historyId, reference.CreatedSeq));
         }
 
@@ -252,6 +261,12 @@ public sealed class ContainerReferenceGrounding
     public Task<EndpointRekeyResult> ApplyEndpointRekeyAsync(EndpointRekeyPlan plan, CancellationToken ct = default)
         => EndpointKeyRekey.ApplyAsync(_graph, plan, ct, _ports);
 
-    /// <summary>历史 Id 单一权威：history.{historyId}。</summary>
-    public static string HistoryNodeId(string historyId) => HierarchyResourceKeys.History(historyId);
+    /// <summary>历史身份单源（空身份即抛；图端点 Id = 裸身份，禁止 <c>history.</c> 前缀进 Id）。</summary>
+    public static string RequireHistoryIdentity(string historyId)
+    {
+        var identity = NodeEndpointIds.NormalizeHistoryId(historyId);
+        if (identity.Length == 0)
+            throw new ArgumentException("历史身份为空（history: / history. 不是身份）。", nameof(historyId));
+        return identity;
+    }
 }

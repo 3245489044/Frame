@@ -77,7 +77,20 @@ public static class NodeEndpointIds
     public static string NormalizeHistoryId(string? historyId)
         => NormalizeBare(historyId, HistoryTypePrefix, HistoryPrefix);
 
-    /// <summary>历史容器端点 Id（<c>history.{historyId}</c>；空身份即抛，不产出 <c>history.</c> 僵尸键）。</summary>
+    /// <summary>
+    /// 历史身份判等（唯一实现）：两侧先 <see cref="NormalizeHistoryId"/> 再 ordinal 比较。
+    /// <para>用于自环/归属预检等「是否同一历史」判据，禁调用方各写原始串比较
+    /// （<c>history:{id}</c> / <c>history.{id}</c> / <c>{id}</c> 是同一实体）。</para>
+    /// </summary>
+    public static bool SameHistory(string? left, string? right)
+        => string.Equals(NormalizeHistoryId(left), NormalizeHistoryId(right), StringComparison.Ordinal);
+
+    /// <summary>
+    /// 历史容器**端点 Id 投影**（<c>history.{historyId}</c>；空身份即抛）。
+    /// <para>该形态是 legacy 单层前缀投影，**不是** <c>ResourceIdentifier.Id</c> 的规范值：
+    /// 图端点 Id 的规范形态 = <see cref="NormalizeHistoryId"/> 产出的裸身份
+    /// （与关系内核写边一致）；本方法只用于旧数据兼容/迁移对拍。</para>
+    /// </summary>
     public static string History(string? historyId)
     {
         var identity = NormalizeHistoryId(historyId);

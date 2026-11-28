@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Operation.DataStoreDriven.Abstractions;
 
 namespace Operation.Container;
 
@@ -51,6 +53,19 @@ public interface IContainerRelationManager
 
     /// <summary>反向成员查询：该 task 被哪些历史根归拢（M:N 真源 = 图边；禁 ur_tasks.ContainerId）。</summary>
     Task<IReadOnlyList<string>> GetHistoryKeysAsync(string taskKey, CancellationToken ct = default);
+
+    /// <summary>
+    /// 反向成员查询**富结果**（唯一空因/序出口）：成员项 + 空因 + 序可判性。
+    /// <para>生产实现必须覆写为单源反查；缺省实现只适配既有测试替身（键序、未盖章），
+    /// 不得作为生产路径。空因 <c>relations-unassembled</c> ⇒ 调用方须判「不可判定」，禁当作无成员。</para>
+    /// </summary>
+    async Task<ContainerMembershipResult> GetHistoryMembershipsAsync(string taskKey, CancellationToken ct = default)
+    {
+        var keys = await GetHistoryKeysAsync(taskKey, ct).ConfigureAwait(false);
+        return keys.Count == 0
+            ? ContainerMembershipResult.Empty("no-membership")
+            : ContainerMembershipResult.Of(keys.Select(static k => new ContainerMembership(k, 0)).ToList());
+    }
 
     /// <summary>返回该历史归拢的任务链接记录。</summary>
     Task<IReadOnlyList<ContainerMemberLink>> GetTasksAsync(string historyId, CancellationToken ct = default);

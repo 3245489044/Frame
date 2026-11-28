@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Modules.Node.Identity;
 using Modules.Node.Relations;
 using Operation.DataStoreDriven.Abstractions;
 using UniversalWorkflowFramework.Core.Models;
@@ -29,13 +30,19 @@ public sealed class ContainerRelationManager : IContainerRelationManager
 {
     private readonly IReferenceMaintenance? _maintenance;
     private readonly IResourceReferenceStore? _graph;
+    private readonly IContainerMemberPort? _members;
 
     /// <param name="maintenance">引用维护守卫（可空；未装配则编排 no-op）。</param>
-    /// <param name="graph">引用图读侧（可空；未装配则枚举/查询返回空集）。</param>
-    public ContainerRelationManager(IReferenceMaintenance? maintenance, IResourceReferenceStore? graph)
+    /// <param name="graph">引用图读侧（可空；仅未装配成员端口时作兼容反查）。</param>
+    /// <param name="members">层级成员端口（生产唯一反查面；未装配时退化到 <paramref name="graph"/> 兼容读）。</param>
+    public ContainerRelationManager(
+        IReferenceMaintenance? maintenance,
+        IResourceReferenceStore? graph = null,
+        IContainerMemberPort? members = null)
     {
         _maintenance = maintenance;
         _graph = graph;
+        _members = members;
     }
 
     /// <summary>幂等建历史根端点；未装配守卫返回仅含 Id 的空视图（不写图）。</summary>
@@ -89,24 +96,42 @@ public sealed class ContainerRelationManager : IContainerRelationManager
         return result;
     }
 
-    /// <summary>反向成员查询（M:N）：读 task 的 history_owns_task 入边并反解历史 Id。</summary>
+    /// <summary>反向成员查询（M:N）：投影自 <see cref="GetHistoryMembershipsAsync"/>（空因/序的唯一出口）。</summary>
     public async Task<IReadOnlyList<string>> GetHistoryKeysAsync(string taskKey, CancellationToken ct = default)
     {
-        if (_graph is null || string.IsNullOrWhiteSpace(taskKey)) return Array.Empty<string>();
+        var result = await GetHistoryMembershipsAsync(taskKey, ct).ConfigureAwait(false);
+        return result.Members.Select(static m => m.ContainerId).ToList();
+    }
+
+    /// <summary>
+    /// 反向成员查询富结果（唯一反查实现）：生产路径 = <see cref="IContainerMemberPort.GetContainerKeysAsync"/>
+    /// （单源 = 图读面入边 + 身份归一 + 边时序）；未装配成员端口时退化到本类兼容读（测试/未接线宿主）。
+    /// <para>空集必须带空因：<c>relations-unassembled</c> 属「不可判定」，调用方禁当作「无父历史」。</para>
+    /// </summary>
+    public async Task<ContainerMembershipResult> GetHistoryMembershipsAsync(string taskKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(taskKey)) return ContainerMembershipResult.Empty("empty-member-key");
+        if (_members is not null)
+            return await _members.GetContainerKeysAsync(taskKey, ct).ConfigureAwait(false);
+        if (_graph is null) return ContainerMembershipResult.Empty("relations-unassembled");
+
         var taskId = new ResourceIdentifier { ResourceType = NodeResourceTypes.Task, Id = taskKey };
         var refs = await _graph.GetReferencesAsync(taskId, includeIncoming: true, ct).ConfigureAwait(false);
-        var ids = new List<string>();
+        var members = new List<ContainerMembership>();
         foreach (var r in refs)
         {
+            if (!r.IsIncoming) continue;
             if (!string.Equals(r.RefType, CrossDbReferenceTypes.HistoryOwnsTask, StringComparison.Ordinal)) continue;
             if (!string.Equals(r.Source?.ResourceType, NodeResourceTypes.History, StringComparison.Ordinal)) continue;
-            if (HierarchyResourceKeys.TryParseHistoryId(r.Source!.Id, out var historyId)
-                && !string.IsNullOrWhiteSpace(historyId))
-            {
-                ids.Add(historyId);
-            }
+            // Source.Id 是图键反解后的裸身份（ResourceType 已单独给出）：只归一，禁端点文法解析。
+            var historyId = NodeEndpointIds.NormalizeHistoryId(r.Source!.Id);
+            if (historyId.Length > 0) members.Add(new ContainerMembership(historyId, r.CreatedSeq));
         }
-        return ids.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToList();
+
+        return ContainerMembershipResult.Of(members
+            .OrderByDescending(static m => m.CreatedSeq)
+            .ThenBy(static m => m.ContainerId, StringComparer.Ordinal)
+            .ToList(), "no-membership");
     }
 
     public async Task<IReadOnlyList<ContainerMemberLink>> GetTasksAsync(string historyId, CancellationToken ct = default)

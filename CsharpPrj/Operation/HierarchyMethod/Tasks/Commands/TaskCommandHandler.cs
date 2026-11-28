@@ -151,7 +151,7 @@ public sealed class TaskCommandHandler : ITaskCommandPort
         {
             if (parent.IsEmpty)
                 throw new ArgumentException("parentHistory 不能为空", nameof(parents));
-            if (string.Equals(parent.Value, task.Value, StringComparison.Ordinal))
+            if (SameHistory(parent.Value, task.Value))
                 throw new ContainerSelfLoopException(parent.Value, task.Value);
             if (_roots is not null && !await _roots.ExistsAsync(parent, ct).ConfigureAwait(false))
                 throw new InvalidOperationException($"父历史不存在：{parent.Value}（禁止隐式建根）");

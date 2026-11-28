@@ -39,8 +39,8 @@ public sealed record EndpointRekeyPlan(
 public sealed record EndpointRekeyResult(int Rekeyed, int Orphans, int Retired);
 
 /// <summary>
-/// 端点键重键（数据迁移单点，K3）：把历史三重前缀与 <c>task:history:*</c> 会话任务边
-/// 归位到「族前缀 + 裸身份」口径。
+/// 端点键重键（数据迁移单点，K3）：把历史三重前缀 / 单层端点前缀与 <c>task:history:*</c> 会话任务边
+/// 归位到「裸身份」口径（图端点 Id 与关系内核写边一致）。
 /// <para>
 /// 写边铁律：本类只编排，写原语一律经 <see cref="ReferenceGraphCoordinator"/> 的
 /// <c>AddReferenceAsync/RemoveReferenceAsync</c>（唯一写边 owner），禁直接操作集合。
@@ -92,7 +92,14 @@ public static class EndpointKeyRekey
 
             if (IsType(e.Source, NodeResourceTypes.History))
             {
-                var newId = NodeEndpointIds.History(e.Source.Id);
+                // 规范面 = 裸身份（与关系内核写边同一键空间）；legacy history.{id} / 三重前缀一律归位。
+                var newId = NodeEndpointIds.NormalizeHistoryId(e.Source.Id);
+                if (newId.Length == 0)
+                {
+                    orphans.Add(new EndpointRekeyOrphan(e.RefType, e.Source.Id, e.Target.Id,
+                        "history 身份为空（端点前缀不是身份），不迁移"));
+                    continue;
+                }
                 if (!string.Equals(newId, e.Source.Id, StringComparison.Ordinal))
                 {
                     actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, WithId(e.Source, newId)));

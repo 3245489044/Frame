@@ -17,6 +17,8 @@
     两个「代」事实分离（禁混用同一措辞）：
       · stale-generation（S3.5）：本仓产物与上游烘焙产物不同代 ⇒ 只决定「能否继续编译」；
       · load-group-drift（S5 装配闭包）：同名程序集跨组不同版 ⇒ TypeLoad 风险，默认阻断。
+        阻断范围 = 本次启动宿主组 + 其 upstream 链（assembly-closure.json）；范围外组的漂移只可见化，
+        禁以「未装载组的不一致」拒绝本次启动（门禁权力边界 = 实际装载面）。
 
     fail-open（契约 Build.FailOpen）：凡「目标是运行产品」的启动（含 --fast/--no-build），
     构建失败、产物陈旧、跨代拒编、二进制契约不通过一律降级为可见警告并继续启动（以现有产物运行）；
@@ -760,7 +762,7 @@ foreach ($precondition in @($contract['Preconditions'])) {
             # 采集 + 回显：A5 违规行参与验收降级修订（E4），不能只打印后丢弃。
             $closureText = [System.Collections.Generic.List[string]]::new()
             try {
-                & $closureGate -Check 6>&1 2>&1 | ForEach-Object {
+                & $closureGate -Check -HostGroup ([string]$contract['Host']['Group']) 6>&1 2>&1 | ForEach-Object {
                     $line = if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
                     $closureText.Add($line)
                     Write-Host $line

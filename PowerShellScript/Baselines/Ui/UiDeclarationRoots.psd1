@@ -14,22 +14,22 @@
     Active = 'card'
 
     Profiles = @{
-        # 现状：声明源与产物都在 Agent Config\ui，C# 生成物在 Agent.Ui
+        # 现状：声明源与产物都在 Agent Config\ui，C# 生成物在 Agent.Launcher\AgentUi（原 Agent.Ui 已并入）。
         agent = @{
             ConfigRoot    = 'Projects\Plug\Agent\Config'
             SourceRoot    = 'Projects\Plug\Agent\Config\ui'
             ArtifactRoot  = 'Projects\Plug\Agent\Config\ui'
-            CsRoot        = 'Projects\Plug\Agent\src\Agent.Ui'
+            CsRoot        = 'Projects\Plug\Agent\src\Agent.Launcher\AgentUi'
             GeneratedJson = 'ui-declaration.generated.json'
             GeneratedCs   = 'Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
         }
 
-        # 目标（P3-4d 切换）：声明源与产物在 Card config\ui，过渡期 C# 生成物仍落 Agent.Ui（P3-4c）
+        # 目标（P3-4d 切换）：声明源与产物在 Card config\ui，过渡期 C# 生成物仍落 Agent 宿主（P3-4c）
         card = @{
             ConfigRoot    = 'Projects\Card\config'
             SourceRoot    = 'Projects\Card\config\ui'
             ArtifactRoot  = 'Projects\Card\config\ui'
-            CsRoot        = 'Projects\Plug\Agent\src\Agent.Ui'
+            CsRoot        = 'Projects\Plug\Agent\src\Agent.Launcher\AgentUi'
             GeneratedJson = 'ui-declaration.generated.json'
             GeneratedCs   = 'Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
         }

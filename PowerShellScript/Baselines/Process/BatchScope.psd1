@@ -7,11 +7,11 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'BatchScope'
 
-    # 2026-11-28：切换到「AgentUi 通用框架上提」实施授权单（F-1..F-4：PriorityTrim / IntervalTickPump / CoalescingCounter / ushar 改写属主）。
-    # 前批（Card.Wasm.World 重构剩余工作）产物已落盘，不再作为 preexisting 判据。
+    # 2026-11-28：切换到「AgentUi H 批（去 UI 化剩余步骤）」实施授权单
+    # （H-0a / H-1c-1 / H-1c-2 / H-2 / H-3；F 批产物保留在各自清单，不再作为本批判据）。
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
-    Manifest = @{ Value = 'Docs\analysis\2026\11\11.28\2026-11-28-AgentUi通用框架上提.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\analysis\2026\11\11.28\2026-11-28-AgentUi-H批.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

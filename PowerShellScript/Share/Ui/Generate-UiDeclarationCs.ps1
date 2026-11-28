@@ -83,12 +83,14 @@ if ($Kind -eq 'axis') {
     exit 0
 }
 
-$declDir = Join-Path $root 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration'
-if (-not $InputFile) {
+# 路径单源 = Baselines\Ui\UiDeclarationRoots.psd1（禁在此重写 Agent.Ui / Agent.Launcher 字面量；ERR-1）。
+$uiRoots = $null
+if (-not $InputFile -or -not $OutFile) {
     Import-Module (Join-Path $root 'Frame\PowerShellScript\Baselines\UiDeclarationRoots.psm1') -Force -DisableNameChecking
-    $InputFile = (Get-UiDeclarationRoots -RepoRoot $root).GeneratedJsonPath
+    $uiRoots = Get-UiDeclarationRoots -RepoRoot $root
 }
-if (-not $OutFile) { $OutFile = Join-Path $declDir 'GeneratedUiDeclaration.g.cs' }
+if (-not $InputFile) { $InputFile = $uiRoots.GeneratedJsonPath }
+if (-not $OutFile) { $OutFile = $uiRoots.GeneratedCsPath }
 if (-not (Test-Path -LiteralPath $InputFile)) { Write-Error "产物缺失：$InputFile"; exit 2 }
 
 $document = Get-Content -LiteralPath $InputFile -Raw -Encoding UTF8 | ConvertFrom-Json

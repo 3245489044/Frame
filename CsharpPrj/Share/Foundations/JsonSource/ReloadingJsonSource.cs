@@ -26,17 +26,19 @@ public sealed class ReloadingJsonSource<T> where T : class
     /// <param name="parse">解析委托（返回成功值或错误列表，禁止抛异常）。</param>
     /// <param name="reloadOnChange">是否按 mtime 热重载；false = 仅首次加载。</param>
     /// <param name="onError">失败上报回调（可空）；回调在锁外调用。</param>
+    /// <param name="retryOnFailure">解析/读取失败后是否在下一次访问时重试（不改变「保留旧值」语义）。</param>
     public ReloadingJsonSource(
         string path,
         Func<string, JsonParseResult<T>> parse,
         bool reloadOnChange = true,
-        Action<JsonSourceFailure>? onError = null)
+        Action<JsonSourceFailure>? onError = null,
+        bool retryOnFailure = false)
     {
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("path 不得为空。", nameof(path));
         ArgumentNullException.ThrowIfNull(parse);
         _path = path;
-        _slot = new ReloadSlot<T>(parse, reloadOnChange, onError);
+        _slot = new ReloadSlot<T>(parse, reloadOnChange, onError, retryOnFailure);
     }
 
     /// <summary>文件路径。</summary>
@@ -69,6 +71,7 @@ public sealed class ReloadingJsonSourceSet<T> where T : class
     private readonly Func<string, JsonParseResult<T>> _parse;
     private readonly bool _reloadOnChange;
     private readonly Action<JsonSourceFailure>? _onError;
+    private readonly bool _retryOnFailure;
     private readonly Dictionary<string, ReloadSlot<T>> _slots = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
@@ -76,11 +79,13 @@ public sealed class ReloadingJsonSourceSet<T> where T : class
     /// <param name="parse">解析委托（返回成功值或错误列表，禁止抛异常）。</param>
     /// <param name="reloadOnChange">是否按 mtime 热重载。</param>
     /// <param name="onError">失败上报回调（可空）；回调在锁外调用。</param>
+    /// <param name="retryOnFailure">解析/读取失败后是否在下一次访问时重试。</param>
     public ReloadingJsonSourceSet(
         Func<string, string> pathFor,
         Func<string, JsonParseResult<T>> parse,
         bool reloadOnChange = true,
-        Action<JsonSourceFailure>? onError = null)
+        Action<JsonSourceFailure>? onError = null,
+        bool retryOnFailure = false)
     {
         ArgumentNullException.ThrowIfNull(pathFor);
         ArgumentNullException.ThrowIfNull(parse);
@@ -88,6 +93,7 @@ public sealed class ReloadingJsonSourceSet<T> where T : class
         _parse = parse;
         _reloadOnChange = reloadOnChange;
         _onError = onError;
+        _retryOnFailure = retryOnFailure;
     }
 
     /// <summary>已建立缓存的键（快照）。</summary>
@@ -107,7 +113,7 @@ public sealed class ReloadingJsonSourceSet<T> where T : class
         {
             if (!_slots.TryGetValue(key, out slot!))
             {
-                slot = new ReloadSlot<T>(_parse, _reloadOnChange, _onError);
+                slot = new ReloadSlot<T>(_parse, _reloadOnChange, _onError, _retryOnFailure);
                 _slots[key] = slot;
             }
         }
@@ -163,6 +169,7 @@ internal sealed class ReloadSlot<T> where T : class
     private readonly object _gate = new();
     private readonly Func<string, JsonParseResult<T>> _parse;
     private readonly bool _reloadOnChange;
+    private readonly bool _retryOnFailure;
     private readonly Action<JsonSourceFailure>? _onError;
 
     private bool _loaded;
@@ -172,11 +179,16 @@ internal sealed class ReloadSlot<T> where T : class
     private DateTime _lastWrite;
     private IReadOnlyList<string> _errors = Array.Empty<string>();
 
-    public ReloadSlot(Func<string, JsonParseResult<T>> parse, bool reloadOnChange, Action<JsonSourceFailure>? onError)
+    public ReloadSlot(
+        Func<string, JsonParseResult<T>> parse,
+        bool reloadOnChange,
+        Action<JsonSourceFailure>? onError,
+        bool retryOnFailure = false)
     {
         _parse = parse;
         _reloadOnChange = reloadOnChange;
         _onError = onError;
+        _retryOnFailure = retryOnFailure;
     }
 
     public bool IsLoaded
@@ -251,6 +263,8 @@ internal sealed class ReloadSlot<T> where T : class
                         {
                             _errors = parsed.Errors;
                             failure = new JsonSourceFailure(path, key, _errors);
+                            // 失败重试策略：保留旧值，同时下次访问重新读盘（mtime 未变也重试）。
+                            if (_retryOnFailure) _force = true;
                         }
 
                         result = _loaded ? _value : null;
@@ -261,6 +275,7 @@ internal sealed class ReloadSlot<T> where T : class
             {
                 _errors = new[] { ex.Message };
                 failure = new JsonSourceFailure(path, key, _errors);
+                if (_retryOnFailure) _force = true;
                 result = _loaded ? _value : null;
             }
         }

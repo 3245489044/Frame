@@ -276,6 +276,11 @@ public sealed class RenderRequestQueue
                         FrontEndDrivenLog.Log("RenderRequestQueue_render_unsuccessful",
                             new { scope, kind = entry.Request.Kind.ToString(), reason = entry.Request.Reason, error = outcome.Error });
                     }
+                    else
+                    {
+                        // 帧内核影子采集（M1）：一次遍历 + 一份事实账；只读旁路，不写界面、不落日志。
+                        FrontEndDriven.Kernel.UiKernelEntry.Capture(scope);
+                    }
 
                     Complete(entry, outcome);
                 }

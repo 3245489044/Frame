@@ -1048,13 +1048,8 @@
       "level": "Warning",
       "category": "FrontEndDriven.State"
     },
-    "ScopeReplacementLedger_begin": {
-      "template": "作用域替换事务开始（归属门转为“仍由他人接管”）— scope={scope}, depth={depth}",
-      "level": "Info",
-      "category": "FrontEndDriven.State"
-    },
     "ScopeReplacementLedger_end": {
-      "template": "作用域替换事务提交/回滚（归属门恢复按候选判定）— scope={scope}, depth={depth}",
+      "template": "作用域替换事务完成（提交/回滚；归属门恢复按候选判定）— scope={scope}, depth={depth}",
       "level": "Info",
       "category": "FrontEndDriven.State"
     },

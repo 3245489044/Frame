@@ -141,10 +141,13 @@ public sealed class LayoutProjector : ILayoutProjectionSink
     /// </summary>
     public int ProjectScope(string scope)
     {
-        if (!string.IsNullOrWhiteSpace(scope))
-            return ProjectScopeCore(scope);
+        var changed = string.IsNullOrWhiteSpace(scope)
+            ? ProjectAllScopes()
+            : ProjectScopeCore(scope);
 
-        return ProjectAllScopes();
+        // M1 对账面：投影层与帧内核观测同一棵控件树，两个计数必须可对账。
+        FrontEndDriven.Kernel.UiKernelEntry.RecordProjection(LastProjectionStats.Targets, changed);
+        return changed;
     }
 
     /// <summary>
@@ -283,6 +286,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 }
             }
 
+            // M3 数据面：把本 scope 的目标几何发布给帧内核（Kernel 不自算，只用于 Plan/Apply）。
+            PublishGeometryTargets(targets, scope);
+
             LastProjectionStats = new LayoutProjectionStats(
                 passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged);
 
@@ -350,6 +356,49 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         return targets;
     }
 
+    /// <summary>
+    /// 目标几何发布（M3 数据面）：只读 ECS 目标 + 控件引用，构造 <c>Control → UiRect</c> 交给帧内核。
+    /// <para>不写控件、不改变投影结果；没有这条发布，Kernel 的 Plan 只能退化为快照差异。</para>
+    /// </summary>
+    private void PublishGeometryTargets(IReadOnlyList<Entity> entities, string scope)
+    {
+        if (entities.Count == 0)
+            return;
+
+        var map = new Dictionary<Control, FrontEndDriven.Kernel.UiRect>(
+            entities.Count, ReferenceEqualityComparer.Instance);
+
+        foreach (var entity in entities)
+        {
+            var control = GetControl(entity);
+            if (control == null || control.IsDisposed)
+                continue;
+
+            if (!_entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var cl))
+                continue;
+
+            var (originX, originY) = ResolveParentOrigin(entity);
+            map[control] = new FrontEndDriven.Kernel.UiRect(
+                cl.Left - originX, cl.Top - originY, cl.Width, cl.Height);
+        }
+
+        FrontEndDriven.Kernel.UiKernelEntry.SetTargets(map);
+
+        // M3 写面切换：Kernel 成为唯一 Bounds 写者（仅当 ApplyInProjection=true）。
+        if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection)
+            return;
+
+        Control? root = null;
+        foreach (var control in map.Keys)
+        {
+            root = control.TopLevelControl;
+            break;
+        }
+
+        if (root != null)
+            FrontEndDriven.Kernel.UiKernelEntry.ApplyNow(root, scope);
+    }
+
     private int ProjectScopeOnce(
         string scope, int call, int pass, bool trace, TypeTimingAccumulator? typeTiming,
         IReadOnlyList<Entity> proportional, IReadOnlyList<Entity> splitters)
@@ -387,7 +436,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             if (verdict.RequiresBasisCalibration)
             {
-                if (_basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                // M3 前置③：切换写面后不得以 physical 反推 ECS（否则把目标尺寸校准回旧物理值）。
+                if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection
+                    && _basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
                 {
                     BasisDecoupledCount++;
                     _needsReflowAfterProjection = true;
@@ -436,7 +487,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             // Bounds 写入只经 PropertyApplier 内核（单一权威）：控件能力适配（如 TextBoxBase.AutoSize=false）
             // 与像素属性路径共用，杜绝「比例投影绕过适配 → 声明高度被原生回缩」。
-            PropertyApplier.ApplyBounds(control, relX, relY, cl.Width, cl.Height, _adapter);
+            // M3 写面切换：ApplyInProjection=true 时跳过此处，由 UiKernelEntry.ApplyNow 成为唯一写者。
+            if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection)
+                PropertyApplier.ApplyBounds(control, relX, relY, cl.Width, cl.Height, _adapter);
             MarkProjected(entity, relX, relY, cl.Width, cl.Height, cl.Generation);
             changed++;
         }
@@ -485,7 +538,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             if (verdict.RequiresBasisCalibration)
             {
-                if (_basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                // M3 前置③：splitter 走同一守卫（切换后不以 physical 反推 ECS）。
+                if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection
+                    && _basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
                 {
                     BasisDecoupledCount++;
                     _needsReflowAfterProjection = true;

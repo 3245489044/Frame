@@ -47,8 +47,8 @@ public static class ScopeReplacementLedger
     {
         Volatile.Write(ref State.Scope, scope ?? "");
         Interlocked.Increment(ref State.Depth);
-        FrontEndDrivenLog.Log("ScopeReplacementLedger_begin",
-            new { scope, depth = Volatile.Read(ref State.Depth) });
+        // M4：begin 不再单独落行——事务区间由 end 行（含最终 depth + scope）承载，
+        // 一次作用域替换只产出一条事实，不再 begin/end 成对刷两行。
         return new Token(scope);
     }
 

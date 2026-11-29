@@ -423,6 +423,8 @@ function New-ClosureArtifactSnapshot {
     $unreadable = 0
     $reused = 0
     $hashed = 0
+    # 待读 MVID 的副本（快照未命中）：统一在循环后并行/串行计算，避免在枚举循环里逐件冷读。
+    $pending = [System.Collections.Generic.List[string]]::new()
     foreach ($s in $states) {
         if (-not $s.RootExists) { continue }
         foreach ($f in @(Get-ChildItem -LiteralPath $s.Root -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
@@ -435,12 +437,8 @@ function New-ClosureArtifactSnapshot {
                     $mvid = [string]$cached.mvid
                 }
             }
-            if ([string]::IsNullOrEmpty($mvid)) {
-                $mvid = Get-AssemblyModuleId -Path $f.FullName
-                $hashed++
-            }
+            if ([string]::IsNullOrEmpty($mvid)) { $pending.Add([string]$f.FullName) }
             else { $reused++ }
-            if ([string]::IsNullOrEmpty($mvid)) { $unreadable++ }
             $entries.Add([ordered]@{
                     group      = [string]$s.Id
                     name       = [string]$f.BaseName
@@ -449,6 +447,59 @@ function New-ClosureArtifactSnapshot {
                     mtimeTicks = $mtimeTicks
                     mvid       = [string]$mvid
                 })
+        }
+    }
+
+    # 冷读面并行化：全量重建后常有 300+ 件未命中，逐件冷读 PE 实测 ~25s（实时防病毒逐件扫描）。
+    # 只并行「读 MVID」这一纯函数；条目顺序、复用计数、判定语义均不变。
+    # 逃生开关：WF_ARTIFACT_FINGERPRINT_PARALLEL=0 ⇒ 串行（同一函数实现，便于归因/回退）。
+    if ($pending.Count -gt 0) {
+        $mvidByPath = @{}
+        $throttle = [Math]::Min(8, [Math]::Max(1, [Environment]::ProcessorCount))
+        $parallel = ($PSVersionTable.PSVersion.Major -ge 7) -and ($pending.Count -ge 64) -and
+            ($env:WF_ARTIFACT_FINGERPRINT_PARALLEL -ne '0')
+        if ($parallel) {
+            # 并行块内联 PE 读取：`ForEach-Object -Parallel` 不允许 `$using:` 传 ScriptBlock（PS 限制）。
+            # 该段与 Get-AssemblyModuleId 同一口径（FileShare=ReadWrite / MVID / 失败返回空）；
+            # 等价性由 Test-AssemblyFingerprintSelfTest 与下面的串行兜底共同保证。
+            try {
+                $computed = @($pending | ForEach-Object -ThrottleLimit $throttle -Parallel {
+                        $p = [string]$_
+                        $m = $null
+                        $fs = $null
+                        try {
+                            $fs = [System.IO.File]::Open($p, [System.IO.FileMode]::Open,
+                                [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                            $pe = [System.Reflection.PortableExecutable.PEReader]::new($fs)
+                            try {
+                                $md = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+                                $m = $md.GetGuid($md.GetModuleDefinition().Mvid).ToString('N')
+                            }
+                            finally { $pe.Dispose() }
+                        }
+                        catch { $m = $null }
+                        finally { if ($null -ne $fs) { $fs.Dispose() } }
+                        [pscustomobject]@{ Path = $p; Mvid = $(if ($null -eq $m) { '' } else { [string]$m }) }
+                    } -ErrorAction Stop)
+            }
+            catch { $computed = @() }
+            foreach ($r in $computed) { $mvidByPath[[string]$r.Path] = [string]$r.Mvid }
+        }
+        else {
+            foreach ($p in $pending) {
+                $m = Get-AssemblyModuleId -Path $p
+                $mvidByPath[$p] = if ($null -eq $m) { '' } else { [string]$m }
+            }
+        }
+        foreach ($e in $entries) {
+            if (-not [string]::IsNullOrEmpty([string]$e.mvid)) { continue }
+            $p = [string]$e.path
+            $m = if ($mvidByPath.ContainsKey($p)) { [string]$mvidByPath[$p] } else { '' }
+            # 兜底（并行整体失败 / 单件未返回）：串行走唯一实现，禁把「没读到」写成「读不出」。
+            if ([string]::IsNullOrEmpty($m)) { $m = [string](Get-AssemblyModuleId -Path $p) }
+            $e['mvid'] = $m
+            $hashed++
+            if ([string]::IsNullOrEmpty($m)) { $unreadable++ }
         }
     }
 

@@ -29,7 +29,7 @@ Import-Module (Join-Path $PSScriptRoot 'Generation\Judge.psm1') -Force -DisableN
 
 Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, Get-FingerprintRelativePath,
     Get-FingerprintFiles, Get-FingerprintSetDigest, Get-FingerprintAggregate,
-    Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest,
+    Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest, Get-ProvenanceDigestFromHashes,
     Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,
     Get-ProvenanceIndexedDigest, ConvertTo-ProvenanceMtimeTicks, Read-ProvenanceRecord, Write-ProvenanceRecord, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap,

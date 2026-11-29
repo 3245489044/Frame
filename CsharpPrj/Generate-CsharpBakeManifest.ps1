@@ -25,7 +25,10 @@ param(
     [switch]$SharedCopyScopeSupplied,
     # 派生来源域表（写者 = BuildFramework\Graph\ProvenanceScopes.psm1）：用于把「程序集 → 所属域记录」
     # 解析为事实，避免把已归属他域的工程误报为「越域」。
-    [string]$ScopeTable = ''
+    [string]$ScopeTable = '',
+    # 内容索引（build-plan ledger 的 input-index.json）：批量摘要复用的唯一缓存面。
+    # 空 ⇒ 回退无缓存摘要（逐程序集全量读文件；实测 prove 段 101.5s 的主因）。
+    [string]$InputIndexPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -314,6 +317,8 @@ $entryDigests = [ordered]@{}
 # 程序集级输入面（I2）：共享构建输入（属性/生成式 props）对所有程序集生效；
 # 每程序集源摘要 = 共享输入 ∪ 其自身工程输入（scoped 判定依据，消费方 Assert-BakeFreshness -Assemblies）。
 $assemblyScopes = [ordered]@{}
+# 摘要延迟到全部输入面收集完成后统一算（一次索引 + 一次哈希 ⇒ 每个程序集零 IO 归一）。
+$assemblyInputs = [ordered]@{}
 $sharedInputFull = @($inputFiles)
 # 归属域产物（本域身份面）vs 越域产物（别域所有，仅可见化）：
 # 越域工程的产物不属于 frame-csharp 的产物集（其源也不在输入面）⇒ 不得进 artifacts，
@@ -372,13 +377,15 @@ foreach ($f in $seen) {
     $newestSourceUtc = $src.newestUtc
     $newestSourceFile = $src.newestFile
     # 程序集级源摘要（I2）：共享输入 ∪ 本工程编译输入；供消费方按「本工程引用集」判定新鲜度。
+    # 摘要值在循环后批量计算（sourceDigest 先占位）：167 个子集各自全量哈希是本段 101.5s 的主因。
     if ($inDomain -and -not $assemblyScopes.Contains($asm)) {
-        $asmInputs = @(@($sharedInputFull) + @($src.Files))
+        $asmInputs = [string[]]@(@($sharedInputFull) + @($src.Files))
         $assemblyScopes[$asm] = [ordered]@{
             project      = $rel
             inputs       = @($asmInputs | ForEach-Object { Get-ProvenanceRelativePath -BasePath $repoRoot -FullPath $_ } | Sort-Object -Unique)
-            sourceDigest = Get-ProvenanceDigest -BasePath $repoRoot -Path @($asmInputs)
+            sourceDigest = ''
         }
+        $assemblyInputs[$asm] = $asmInputs
     }
     if ($exists) {
         $dllUtc = (Get-Item $dllPath).LastWriteTimeUtc
@@ -397,6 +404,21 @@ foreach ($f in $seen) {
         newestSourceUtc = $newestSourceUtcText
         newestSourceFile = $newestSourceFile
     })
+}
+
+# ---- 4c. 程序集源摘要（批量：索引只读一次、文件只哈希一次）----
+# 输入面 = 本域工程源 ∪ 全局声明面（$inputFiles 在循环内已累积）；越域工程源不进输入面（D5）。
+# 旧实现：每个程序集各算一次 Get-ProvenanceDigest（共享输入被重复读 167 次，实测 prove 段 101.5s）。
+$hashBundle = $null
+if (-not [string]::IsNullOrWhiteSpace($InputIndexPath)) {
+    $hashBundle = Get-ProvenanceIndexedFileHashes -BasePath $repoRoot -Path ([string[]]@($inputFiles)) -IndexPath $InputIndexPath
+}
+foreach ($name in @($assemblyScopes.Keys)) {
+    $asmFiles = [string[]]@($assemblyInputs[$name])
+    $assemblyScopes[$name]['sourceDigest'] = if ($null -ne $hashBundle) {
+        Get-ProvenanceDigestFromHashes -BasePath $repoRoot -Path $asmFiles -Hashes $hashBundle.Entries
+    }
+    else { Get-ProvenanceDigest -BasePath $repoRoot -Path $asmFiles }
 }
 
 # ---------- 5. 落 manifest + stamp ----------
@@ -430,7 +452,11 @@ if ($entries.Count -gt 0) {
         else { $foreignArtifacts[[string]$name] = [string]$entryDigests[$name] }
     }
     $toolchain = Get-GenerationToolchainId -RepoRoot $repoRoot
-    $sourceDigest = Get-ProvenanceDigest -BasePath $repoRoot -Path @($inputFiles)
+    # 全局源摘要：复用 4c 的批量哈希表（同一批输入只算一次 IO；禁再全量读一遍）。
+    $sourceDigest = if ($null -ne $hashBundle) {
+        Get-ProvenanceDigestFromHashes -BasePath $repoRoot -Path ([string[]]@($inputFiles)) -Hashes $hashBundle.Entries
+    }
+    else { Get-ProvenanceDigest -BasePath $repoRoot -Path @($inputFiles) }
     $generation = Get-GenerationIdentityHash -SourceDigest $sourceDigest -Configuration $Configuration -ToolchainId $toolchain
 
     # 可复现性（独立项）：同源世代重烘两次而字节不同 ⇒ 显式可见，但不改变身份结论（B2b N2b-3）。

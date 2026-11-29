@@ -245,7 +245,21 @@ function Get-ProvenanceIndexedFileHashes {
     }
 
     # 索引是缓存：写入失败不得改变判定结果（回落到本次全量结果）。
-    try { Write-ProvenanceIndex -Path $IndexPath -Entries $next } catch { }
+    # 合并写（子集不得截断既有条目）：本函数在计划链路里会被不同粒度调用
+    # （探针 161 件 / 快照 3655 件 / 烘焙清单全量），覆盖式写会把同批文件的既有摘要整片抹掉
+    # ⇒ 下一次调用全量重算（实测 2026-11-29：hits=11 / misses=3655 / hashed=3655）。
+    # -FullHash 的语义 = 重建索引（独占写），保持覆盖。
+    try {
+        if ($FullHash) {
+            Write-ProvenanceIndex -Path $IndexPath -Entries $next
+        }
+        else {
+            $merged = Read-ProvenanceIndex -Path $IndexPath
+            foreach ($k in @($next.Keys)) { $merged[[string]$k] = $next[$k] }
+            Write-ProvenanceIndex -Path $IndexPath -Entries $merged
+        }
+    }
+    catch { }
     return [pscustomobject]@{
         Entries   = $next
         Count     = $next.Count
@@ -257,27 +271,85 @@ function Get-ProvenanceIndexedFileHashes {
     }
 }
 
+function ConvertTo-ProvenanceDigestFromEntries {
+    <#
+    .SYNOPSIS
+        摘要表 → 集合摘要（零 IO；与 Get-ProvenanceDigest 逐字同构：rel|sha 行 + Ordinal 排序 + SHA256）。
+    .DESCRIPTION
+        行归一唯一实现：Get-ProvenanceIndexedDigest（整表）与 Get-ProvenanceDigestFromHashes（子集）都走这里，
+        禁在批量场景另写一套字符串拼接（否则摘要口径漂移）。
+    #>
+    param([Parameter(Mandatory = $true)][System.Collections.IDictionary]$Entries)
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($rel in @($Entries.Keys)) {
+        $entry = $Entries[$rel]
+        if ($null -eq $entry -or [string]::IsNullOrWhiteSpace([string]$entry.sha256)) { continue }
+        $lines.Add([string]$rel + '|' + [string]$entry.sha256)
+    }
+    if ($lines.Count -eq 0) { return '' }
+    $lines.Sort([System.StringComparer]::Ordinal)
+    return (Get-ProvenanceSha256Text -Text ($lines -join "`n"))
+}
+
+function Get-ProvenanceDigestFromHashes {
+    <#
+    .SYNOPSIS
+        用「已算好的逐文件摘要表」对指定文件子集归一为集合摘要（零 IO）。
+    .DESCRIPTION
+        批量场景（烘焙清单按程序集聚合）：索引只读一次、哈希只算一次，随后每个子集纯内存归一。
+        禁为每个子集重复 Read-ProvenanceIndex（167 个子集 × 整表读写会成为新的瓶颈）。
+    .PARAMETER Hashes
+        rel → { sha256 } 字典（键口径 = Get-ProvenanceRelativePath）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$BasePath,
+        [AllowEmptyCollection()][string[]]$Path = @(),
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Hashes
+    )
+
+    $selected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($p in @($Path)) {
+        if ([string]::IsNullOrWhiteSpace([string]$p)) { continue }
+        $full = [System.IO.Path]::GetFullPath([string]$p)
+        if (-not [System.IO.File]::Exists($full)) { continue }
+        [void]$selected.Add((Get-ProvenanceRelativePath -BasePath $BasePath -FullPath $full))
+    }
+    $subset = @{}
+    # 遍历子集查表（O(|Path|)）；禁遍历整表筛子集（167 子集 × 数千条目会成为新瓶颈）。
+    foreach ($rel in @($selected)) {
+        if ($Hashes.Contains([string]$rel)) { $subset[[string]$rel] = $Hashes[[string]$rel] }
+    }
+    return (ConvertTo-ProvenanceDigestFromEntries -Entries $subset)
+}
+
 function Get-ProvenanceIndexedDigest {
     <#
     .SYNOPSIS
         内容索引加速的摘要（与 Get-ProvenanceDigest 逐字同构：同一行格式 / 同一排序 / 同一 sha256）。
     .DESCRIPTION
         阶梯唯一实现 = Get-ProvenanceIndexedFileHashes（本函数只做行归一与总摘要）。
+        -Hashes 给出时零 IO（调用方已一次性算好 union 摘要表，用于按程序集切子集）。
     #>
     param(
         [Parameter(Mandatory = $true)][string]$BasePath,
         [AllowEmptyCollection()][string[]]$Path = @(),
-        [Parameter(Mandatory = $true)][string]$IndexPath,
-        [switch]$FullHash
+        # 无 -Hashes 时必给的索引路径；-Hashes 给出时不读盘。
+        [string]$IndexPath = '',
+        [switch]$FullHash,
+        [AllowNull()][System.Collections.IDictionary]$Hashes = $null
     )
 
-    $hashes = Get-ProvenanceIndexedFileHashes -BasePath $BasePath -Path $Path -IndexPath $IndexPath -FullHash:$FullHash
-    if ($null -eq $hashes -or [int]$hashes.Count -eq 0) { return '' }
-
-    $lines = [System.Collections.Generic.List[string]]::new()
-    foreach ($rel in @($hashes.Entries.Keys)) { $lines.Add(([string]$rel) + '|' + [string]$hashes.Entries[$rel].sha256) }
-    $lines.Sort([System.StringComparer]::Ordinal)
-    return (Get-ProvenanceSha256Text -Text ($lines -join "`n"))
+    if ($null -ne $Hashes) {
+        return (Get-ProvenanceDigestFromHashes -BasePath $BasePath -Path $Path -Hashes $Hashes)
+    }
+    if ([string]::IsNullOrWhiteSpace($IndexPath)) {
+        throw 'Get-ProvenanceIndexedDigest：未给 -Hashes 时必须提供 -IndexPath（禁静默降级为无缓存摘要）'
+    }
+    $bundle = Get-ProvenanceIndexedFileHashes -BasePath $BasePath -Path $Path -IndexPath $IndexPath -FullHash:$FullHash
+    if ($null -eq $bundle -or [int]$bundle.Count -eq 0) { return '' }
+    # 整表语义：索引已按 Path 展开（含目录），这里直接对结果表归一。
+    return (ConvertTo-ProvenanceDigestFromEntries -Entries $bundle.Entries)
 }
 
 function New-ProvenanceBuildId {
@@ -381,5 +453,5 @@ Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, 
     New-GenerationRecord,
     ConvertTo-ProvenanceMtimeTicks,
     Get-ProvenanceDigest, Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex,
-    Get-ProvenanceIndexedFileHashes, Get-ProvenanceIndexedDigest, New-ProvenanceBuildId,
+    Get-ProvenanceIndexedFileHashes, Get-ProvenanceIndexedDigest, Get-ProvenanceDigestFromHashes, New-ProvenanceBuildId,
     Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame

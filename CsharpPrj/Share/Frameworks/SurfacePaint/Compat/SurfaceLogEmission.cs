@@ -51,7 +51,13 @@ public readonly record struct ThresholdBudget(string MessageId, int FirstN, doub
 /// <param name="MessageId">受控键。</param>
 /// <param name="HeartbeatMs">形状未变时的兜底心跳（毫秒；≤0 ⇒ 纯「形状变化才发」，无兜底）。</param>
 /// <param name="FirstN">启动期前 N 次调用无条件必发（0 = 无首发段；启动证据不抽样）。</param>
-public readonly record struct ShapeBudget(string MessageId, int HeartbeatMs, int FirstN = 0);
+/// <param name="MinIntervalMs">
+/// 形状**变化**时也必须守住的最小间隔（0 = 变化即发）。
+/// <para>为什么需要它：帧驱动事实的「形状」会在两三个分支码之间逐拍来回跳（如呈现链路
+/// <c>empty-no-snapshot ↔ composed ↔ not-requested</c>），变化分支逐拍成立 ⇒ 心跳只在「未变」时生效，
+/// 闸退化为直通。最小间隔把「变化」也收进同一窗口，被折叠的变化仍计入抑制数（不丢发生量）。</para>
+/// </param>
+public readonly record struct ShapeBudget(string MessageId, int HeartbeatMs, int FirstN = 0, int MinIntervalMs = 0);
 
 /// <summary>
 /// 表面链路限频窗口的**唯一出处**：窗口差异只在此声明，发射点不得再自带毫秒常量。
@@ -224,6 +230,13 @@ public static class SurfaceLogEmission
     /// </summary>
     public const int PresentTickHeartbeatMs = 60_000;
 
+    /// <summary>
+    /// 呈现心跳形状**变化**时的最小间隔：链路码在帧交付切换时 3s 内可跳 3–4 次，
+    /// 每次都是「形状变化」⇒ 只靠心跳拦不住。1.5s 让同一窗口至多 2 行；被压的变化由
+    /// <c>surface.log.suppressed</c>（source=present_tick）回填，发生量不丢。
+    /// </summary>
+    public const int PresentTickMinIntervalMs = 1500;
+
     /// <summary>「帧已合成」形状未变时的心跳（首 3 帧必发之外）。</summary>
     public const int FrameComposedHeartbeatMs = 10_000;
 
@@ -300,7 +313,8 @@ public static class SurfaceLogEmission
     public static readonly IReadOnlyList<ShapeBudget> ShapeBudgets = new[]
     {
         // 呈现心跳：计数元组/分支码是形状，挂载时长（sinceMountMs）不是；形状不变时每分钟留一条。
-        new ShapeBudget(PresentTickKey, PresentTickHeartbeatMs, FrameBurstGenerations),
+        // 帧交付状态切换时链路码会来回跳 ⇒ 变化也必须守住最小间隔（首发段不受限）。
+        new ShapeBudget(PresentTickKey, PresentTickHeartbeatMs, FrameBurstGenerations, PresentTickMinIntervalMs),
         // 帧已合成与相位账已迁入 ConclusionBudgets：同一结论复述不构成新事实，心跳只会让它按秒复活。
         // 段池预算：预算三元组与形状集合身份变化才发；代次与淘汰量逐拍变，不进形状。
         new ShapeBudget(PoolBudgetKey, PoolBudgetHeartbeatMs),
@@ -660,7 +674,7 @@ public static class SurfaceLogEmission
                         Key(messageId + ".burst", subject), int.MaxValue, budget.FirstN);
 
         return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
-            Key(messageId, subject), shape, budget.HeartbeatMs, burst);
+            Key(messageId, subject), shape, budget.HeartbeatMs, burst, budget.MinIntervalMs);
     }
 
     /// <summary>

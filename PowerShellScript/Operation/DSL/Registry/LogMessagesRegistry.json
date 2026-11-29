@@ -1821,6 +1821,20 @@
       "triggers": ["Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SkinDecorator.Judge.cs:211-224（LogPropertyFace；按 槽|裁决|准入|落笔 内容去重，换档/换材质才重新提示）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。2026-11-20 降 Info→Debug：逐控件属性面归属是状态归属而非异常，与 SkinDecorator_material_summary 的 byType/byMaterial 汇总重复；可行动的降级由 SkinDecorator_face_degraded（Warning）承载。同批 SkinDecorator_property_stroke_unavailable 同为 Debug。"
+    },
+    {
+      "domain": "MainForm 装配相位总账",
+      "batch": "2026-11-29 运行日志精简（批次 A：L3）",
+      "channel": "msgId",
+      "msgId": "MainForm_OnLoad_phases_summary",
+      "owner": "Projects/FileDriven（MainForm.OnLoadCoreAsync）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[窗口] MainForm 装配相位总账: phaseCount={phaseCount}, totalMs={totalMs}, phases={phases}",
+      "placeholders": ["phases", "phaseCount", "totalMs"],
+      "triggers": ["Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs:OnLoadCoreAsync → finally（每次 OnLoad 恰好一条；成功/中止/异常三路径同源）"],
+      "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
+      "note": "逐相位明细 MainForm_OnLoad_phase 降 Debug 后的唯一 Info 出口；phases 为 name=elapsedMs 的逐项拼接，与明细同一累加器（phaseLedger），可相加复算 totalMs。"
     }
   ]
 }

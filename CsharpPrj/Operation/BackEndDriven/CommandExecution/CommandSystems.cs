@@ -100,7 +100,11 @@ public class SleepSystem : CommandSystemBase, IAsyncCommandSystem
 
         // 等待前记录（而非等待后）：卡住现场可立即判定「脚本声明等待 N ms」而非「命令挂死」。
         if (ms >= DeclaredWaitLogMinMs)
+        {
+            // 明细（Debug）与脚本级总账同源：只有会落明细的等待才计入 count。
+            DeclaredWaitLedger.Record(ms);
             BackEndLog.Log("Command_Sleep", new { action = meta.Action, sleepMs = ms });
+        }
 
         // F4.7：可取消等待（宿主终止/窗体关闭即中断），不再用不可取消的 Thread.Sleep。
         var token = TerminationScope.Current?.Token ?? CancellationToken.None;

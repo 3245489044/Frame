@@ -1476,8 +1476,15 @@
     },
     "Layout_timing_by_type": {
       "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
+    },
+    "Layout_timing_summary": {
+      "template": "[布局] 布局耗时总账（stage=compute 结算 / project 投影；逐类型明细见 Debug 键 Layout_timing_by_type）— scope={scope}, call={call}, stage={stage}, typeCount={typeCount}, totalMs={totalMs}, topTypes={topTypes}",
       "level": "Info",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.summary"
     },
     "LayoutProjection_decision_trace": {
       "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",

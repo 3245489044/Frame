@@ -67,22 +67,30 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
 
     public CommandTelemetryOptions Options => _options;
 
+    /// <summary>
+    /// 控制台旁路输出的**唯一写点**（Sink 单源）：实时遥测在 GUI 下经重定向管道直达终端，
+    /// 因此保留 stdout 形态；但所有行必须经此方法，禁止在其它位置再直接写 <see cref="Console.Out"/>。
+    /// <para>结构化事实仍由 <see cref="Diagnostics.BackEndLog"/> 的已声明键承载；
+    /// 本方法只负责「人读的即时回显」，不承担级别/折叠/归档语义（那些走日志门面）。</para>
+    /// </summary>
+    private static void Echo(string line) => Console.WriteLine(line);
+
     public void OnCommandBegin(int index, string rawCommand, string? action, string? target)
     {
         // R1（条件写环）：健康/快命令不写执行轨迹环，保持零开销——仅显式追踪(BeginTrace)才入环。
         // 失败/卡死路径（OnCommandFailure / 取证块）仍无条件写环，保证卡死取证能读到前序命令上下文。
         if (!_options.BeginTrace) return;
         _commandTrace.Add($"[#{index}] {rawCommand}");
-        Console.WriteLine($"[cmd #{index}] {rawCommand}");
+        Echo($"[cmd #{index}] {rawCommand}");
     }
 
     public void OnCommandFailure(int index, string rawCommand, string? action, string? target, string error, long elapsedMs, Exception? exception = null)
     {
         _commandTrace.Add($"[#{index}] 失败 {rawCommand}");
-        Console.WriteLine($"[运行错误] 命令 #{index} 执行失败({elapsedMs}ms): {rawCommand}");
-        Console.WriteLine($"           原因: {error}");
+        Echo($"[运行错误] 命令 #{index} 执行失败({elapsedMs}ms): {rawCommand}");
+        Echo($"           原因: {error}");
         if (exception != null)
-            Console.WriteLine($"           异常: {exception}");
+            Echo($"           异常: {exception}");
         Diagnostics.BackEndLog.Log("CommandCoordinator_realtime_failure",
             new { index, rawCommand, action, target, error, elapsedMs });
     }
@@ -98,7 +106,7 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
             ("hangThresholdMs", (int)_options.HangReport.TotalMilliseconds));
         if (isHang)
         {
-            Console.WriteLine($"[运行期诊断·卡死] 命令 #{index} 已停滞 {seconds:0.#}s 仍未返回: {rawCommand}");
+            Echo($"[运行期诊断·卡死] 命令 #{index} 已停滞 {seconds:0.#}s 仍未返回: {rawCommand}");
             // 判卡取证单一归口：经 HangEvidenceAssembler 装配（执行轨迹环 + 注入资源探针）→ 再渲染进程证据块。
             var evidence = _assembler.Assemble(
                 probe: null,
@@ -114,8 +122,8 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
         }
         else
         {
-            Console.WriteLine($"[运行期诊断] 命令 #{index} 已执行 {seconds:0.#}s 仍未返回(疑似慢/卡死): {rawCommand}");
-            Console.WriteLine($"            action={action} target={target}");
+            Echo($"[运行期诊断] 命令 #{index} 已执行 {seconds:0.#}s 仍未返回(疑似慢/卡死): {rawCommand}");
+            Echo($"            action={action} target={target}");
             Diagnostics.BackEndLog.Log("CommandCoordinator_realtime_slow",
                 new { index, rawCommand, action, target, elapsedMs });
             JudgmentHub.Publish(JudgmentFact.Pending("command", $"#{index}", "command-slow",
@@ -129,37 +137,37 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
         var pid = Environment.ProcessId;
         try
         {
-            Console.WriteLine("  ── 进程证据 ─────────────────────────────");
+            Echo("  ── 进程证据 ─────────────────────────────");
 
             // 命令执行轨迹尾（前序命令 → 被卡命令），反映脚本推进到哪（由装配器统一快照）
             var trace = evidence.RecentLogs;
-            Console.WriteLine($"  命令轨迹(最近 {trace.Count} 条, 末位≈被卡命令):");
+            Echo($"  命令轨迹(最近 {trace.Count} 条, 末位≈被卡命令):");
             foreach (var line in trace)
-                Console.WriteLine($"    {line}");
+                Echo($"    {line}");
 
             // 注入的资源侧探针快照（db/ui/outbox 等，取证瞬间抓取；可空）
             if (evidence.Context.Count > 0)
             {
-                Console.WriteLine("  资源探针快照:");
+                Echo("  资源探针快照:");
                 foreach (var kv in evidence.Context)
-                    Console.WriteLine($"    {kv.Key}: {kv.Value}");
+                    Echo($"    {kv.Key}: {kv.Value}");
             }
 
             // 进程/线程/线程池/内存快照（廉价，不需跨线程取托管栈）
             using var proc = Process.GetCurrentProcess();
             ThreadPool.GetAvailableThreads(out int availW, out int availIo);
             ThreadPool.GetMaxThreads(out int maxW, out int maxIo);
-            Console.WriteLine($"  process: pid={pid} threads={proc.Threads.Count} workingSetMB={proc.WorkingSet64 / (1024 * 1024)}");
-            Console.WriteLine($"  threadpool: workerBusy={maxW - availW}/{maxW} iocpBusy={maxIo - availIo}/{maxIo} pending={ThreadPool.PendingWorkItemCount} completed={ThreadPool.CompletedWorkItemCount}");
-            Console.WriteLine($"  gc: heapMB={GC.GetTotalMemory(false) / (1024 * 1024)}  command=#{index} target={target} elapsedMs={elapsedMs}");
+            Echo($"  process: pid={pid} threads={proc.Threads.Count} workingSetMB={proc.WorkingSet64 / (1024 * 1024)}");
+            Echo($"  threadpool: workerBusy={maxW - availW}/{maxW} iocpBusy={maxIo - availIo}/{maxIo} pending={ThreadPool.PendingWorkItemCount} completed={ThreadPool.CompletedWorkItemCount}");
+            Echo($"  gc: heapMB={GC.GetTotalMemory(false) / (1024 * 1024)}  command=#{index} target={target} elapsedMs={elapsedMs}");
 
             // 锁归属诊断仅停留内存/控制台，不落任何 dump 文件到磁盘（遵守"debug 不往硬盘写文件"约定）。
             // 写锁长持的 owner 定位走进程内自报告（Agent OutboxWriter_flush_slow / NodeExecutionService 读源打点），无需离线 dump。
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"  (进程证据采集失败: {ex.Message})");
+            Echo($"  (进程证据采集失败: {ex.Message})");
         }
-        Console.WriteLine("  ───────────────────────────────────────────");
+        Echo("  ───────────────────────────────────────────");
     }
 }

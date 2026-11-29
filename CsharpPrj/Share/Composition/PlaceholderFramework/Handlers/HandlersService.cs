@@ -204,6 +204,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var level = LogLevelPolicy.Resolve(msgDef, payload.Raw);
             if (!IsEmissionAllowed(level, msgDef.Category)) return true;
 
+            // 事实级去重（声明驱动）：未声明 dedup 的存量键在此零变化；
+            // 声明了就按 (keyPrefix|msgId|subject) 交给唯一闸，抑制数进 LogFactPolicy 台账（不丢发生量）。
+            if (!LogFactPolicy.ShouldEmit(msgDef, keyPrefix, msgId, payload.Raw, out _)) return true;
+
             // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder），
             // 缺值一律归一为 LogAbsent.Token（0 是测量值，不归一）。optional 字段缺值不构成违例。
             var textParameters = payload.Text
@@ -223,7 +227,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             }
 
             var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
-            LogRepository.Write(level, msgDef.Category, moduleName, message, msgId);
+            // 折叠键与事实键同源：声明了 dedup 的事实按 (msgId|subject) 分桶，不再靠可变正文。
+            LogRepository.Write(
+                level, msgDef.Category, moduleName, message, msgId,
+                LogFactPolicy.CollapseKeyOf(msgDef, keyPrefix, msgId, payload.Raw));
             return true;
         }
 

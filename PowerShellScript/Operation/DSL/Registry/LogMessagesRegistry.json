@@ -1480,12 +1480,26 @@
       "msgId": "Layout_timing_by_type",
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
       "placeholders": ["avgMs", "call", "count", "maxMs", "scope", "stage", "totalMs", "type"],
       "triggers": ["FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（LayoutProjector.ProjectScope 的 project 段；LayoutSystem.RunPending 的 compute 段）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "开关 FILEDRIVEN_PERF_TIMING（默认开，=0 关闭）；关闭态不取时间戳、不聚合、不格式化。上界：类型桶不超过 64（超出并入 other）；每个 scope 前 2 次投影 / 前 2 次结算发射。"
+    },
+    {
+      "domain": "布局·耗时总账",
+      "batch": "2026-11-29 运行日志精简（批次 C：L2）",
+      "channel": "msgId",
+      "msgId": "Layout_timing_summary",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[布局] 布局耗时总账（stage=compute 结算 / project 投影；逐类型明细见 Debug 键 Layout_timing_by_type）— scope={scope}, call={call}, stage={stage}, typeCount={typeCount}, totalMs={totalMs}, topTypes={topTypes}",
+      "placeholders": ["call", "scope", "stage", "topTypes", "totalMs", "typeCount"],
+      "triggers": ["FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（每段恰好一条；LayoutProjector.ProjectScope 的 project 段与 LayoutSystem.RunPending 的 compute 段）"],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "逐类型明细 Layout_timing_by_type 降 Debug 后的唯一 Info 出口；typeCount/totalMs 取自同一累加器，topTypes 为最慢 3 类（name=ms），完整类型表在 Debug 档。"
     },
     {
       "domain": "布局·投影判定四字段单源取证",
@@ -1835,6 +1849,34 @@
       "triggers": ["Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs:OnLoadCoreAsync → finally（每次 OnLoad 恰好一条；成功/中止/异常三路径同源）"],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "逐相位明细 MainForm_OnLoad_phase 降 Debug 后的唯一 Info 出口；phases 为 name=elapsedMs 的逐项拼接，与明细同一累加器（phaseLedger），可相加复算 totalMs。"
+    },
+    {
+      "domain": "声明内等待总账",
+      "batch": "2026-11-29 运行日志精简（批次 C：L6）",
+      "channel": "msgId",
+      "msgId": "Command_Sleep_summary",
+      "owner": "Operation/BackEndDriven（SleepSystem → DeclaredWaitLedger）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[Command] 声明内等待总账（脚本结束一条；逐条明细见 Debug 键 Command_Sleep）: count={count}, totalMs={totalMs}, maxMs={maxMs}",
+      "placeholders": ["count", "maxMs", "totalMs"],
+      "triggers": ["Projects/FileDriven/FileDriven.Execution/Ports/ScriptExecutionPort.cs:Execute → EmitDeclaredWaitSummary（GUI/CLI/异常三路径收口各一次；无等待不落行）"],
+      "file": "Frame/CsharpPrj/Operation/BackEndDriven/backend_log_messages.json",
+      "note": "逐条明细 Command_Sleep 降 Debug 后的唯一 Info 出口；count 只在会落明细的等待（≥1000ms）上累加，因此 count 恒等于 Debug 档行数。账本 DeclaredWaitLedger 由 SleepSystem 单写、执行端口取走并清零。"
+    },
+    {
+      "domain": "历史任务执行体未绑定总账",
+      "batch": "2026-11-29 运行日志精简（批次 C：L5）",
+      "channel": "msgId",
+      "msgId": "AgentHistoryRuntimePort_actor_unbound_summary",
+      "owner": "Projects/Plug/Agent（AgentHistoryRuntimePort）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[Agent] [HistoryRuntime] 任务快照无执行体登记总账（逐任务明细见 Debug 键 AgentHistoryRuntimePort_actor_unbound）: tasks={tasks}, unbound={unbound}, samples={samples}, reason={reason}",
+      "placeholders": ["reason", "samples", "tasks", "unbound"],
+      "triggers": ["Projects/Plug/Agent/src/Agent.Launcher/AgentUi/Core/Host/AgentHistoryRuntimePort.cs:NoteUnboundTask（首个未绑定后延迟 1s 合并同一突发；每次新增未绑定恰计一条明细）"],
+      "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
+      "note": "逐任务明细 AgentHistoryRuntimePort_actor_unbound 降 Debug 后的唯一 Info 出口；unbound 与明细同源递增，tasks 为已读任务键去重计数，samples 为首 3 个 taskKey（有界）。"
     }
   ]
 }

@@ -237,6 +237,13 @@ public static class SurfaceLogEmission
     /// </summary>
     public const int PresentTickMinIntervalMs = 1500;
 
+    /// <summary>
+    /// 呈现心跳首发酵：只保首发 1 条。
+    /// <para>旧值 3 会让启动段 2 s 内落 3 行（首发段 force=true 绕过最小间隔），与「3 s ≤2 行」判据冲突；
+    /// 首个呈现拍已证明「呈现循环在跑」，后续变化由 <see cref="PresentTickMinIntervalMs"/> 节流。</para>
+    /// </summary>
+    public const int PresentTickBurst = 1;
+
     /// <summary>「帧已合成」形状未变时的心跳（首 3 帧必发之外）。</summary>
     public const int FrameComposedHeartbeatMs = 10_000;
 
@@ -314,7 +321,7 @@ public static class SurfaceLogEmission
     {
         // 呈现心跳：计数元组/分支码是形状，挂载时长（sinceMountMs）不是；形状不变时每分钟留一条。
         // 帧交付状态切换时链路码会来回跳 ⇒ 变化也必须守住最小间隔（首发段不受限）。
-        new ShapeBudget(PresentTickKey, PresentTickHeartbeatMs, FrameBurstGenerations, PresentTickMinIntervalMs),
+        new ShapeBudget(PresentTickKey, PresentTickHeartbeatMs, PresentTickBurst, PresentTickMinIntervalMs),
         // 帧已合成与相位账已迁入 ConclusionBudgets：同一结论复述不构成新事实，心跳只会让它按秒复活。
         // 段池预算：预算三元组与形状集合身份变化才发；代次与淘汰量逐拍变，不进形状。
         new ShapeBudget(PoolBudgetKey, PoolBudgetHeartbeatMs),

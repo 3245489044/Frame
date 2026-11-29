@@ -89,9 +89,14 @@
       "template": "[Command] Echo: {message}"
     },
     "Command_Sleep": {
-      "level": "Info",
+      "level": "Debug",
       "category": "BackEndDriven_Execution",
       "template": "[Command] 声明内等待: action={action}, sleepMs={sleepMs}（等待本身不计为慢/卡；见 CommandCoordinator 声明内等待豁免）"
+    },
+    "Command_Sleep_summary": {
+      "level": "Info",
+      "category": "BackEndDriven_Execution",
+      "template": "[Command] 声明内等待总账（脚本结束一条；逐条明细见 Debug 键 Command_Sleep）: count={count}, totalMs={totalMs}, maxMs={maxMs}"
     },
     "Command_DoubleClick_Success": {
       "level": "Debug",

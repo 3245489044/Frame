@@ -190,15 +190,8 @@ public sealed class TypeTimingAccumulator
         var ticksToMs = 1000.0 / Stopwatch.Frequency;
 
         long totalTicks = 0;
-        long maxTicks = 0;
-        var totalCount = 0;
         foreach (var bucket in _buckets.Values)
-        {
             totalTicks += bucket.TotalTicks;
-            totalCount += bucket.Count;
-            if (bucket.MaxTicks > maxTicks)
-                maxTicks = bucket.MaxTicks;
-        }
 
         // 零贡献段不产出计时行：`LayoutProjection_summary` 已声明 totalChanged=0，
         // 再打一条 count=N/totalMs=0 只是纯噪声（同一事实的第二出口，且无诊断价值）。
@@ -206,22 +199,24 @@ public sealed class TypeTimingAccumulator
         if (totalTicks == 0)
             return;
 
-        if (totalTicks * ticksToMs < SlowSegmentLogMs)
+        var totalMs = totalTicks * ticksToMs;
+
+        // 汇总行（Info，每段恰好一条）：逐类型明细降 Debug 后，「本段多慢 / 慢在哪几类」
+        // 仍需一条可复算的常态行；topTypes 只取前 3（完整类型表在 Debug 档）。
+        FrontEndDrivenLog.Log("Layout_timing_summary", new
         {
-            var aggregateMs = totalTicks * ticksToMs;
-            FrontEndDrivenLog.Log("Layout_timing_by_type", new
-            {
-                scope,
-                call,
-                stage,
-                type = AggregateType,
-                count = totalCount,
-                totalMs = Math.Round(aggregateMs, 1),
-                avgMs = Math.Round(aggregateMs / totalCount, 1),
-                maxMs = Math.Round(maxTicks * ticksToMs, 1),
-            });
+            scope,
+            call,
+            stage,
+            typeCount = _buckets.Count,
+            totalMs = Math.Round(totalMs, 1),
+            topTypes = TopTypesOf(ticksToMs, 3),
+        });
+
+        // 逐类型明细：仅慢段（段合计 ≥ SlowSegmentLogMs）展开，且模板级别为 Debug（默认不打印）。
+        // 快段的逐类型行是噪声；段总量已由上面的汇总行承载。
+        if (totalMs < SlowSegmentLogMs)
             return;
-        }
 
         foreach (var pair in _buckets)
         {
@@ -238,6 +233,37 @@ public sealed class TypeTimingAccumulator
                 maxMs = Math.Round(bucket.MaxTicks * ticksToMs, 1),
             });
         }
+    }
+
+    /// <summary>
+    /// 最慢的 <paramref name="take"/> 个类型（按段内合计降序；同值按类型名升序保证稳定）：
+    /// 汇总行只带「慢在哪」，完整表在 Debug 档（有界：取 3 个，不构造整个排序表）。
+    /// </summary>
+    private string TopTypesOf(double ticksToMs, int take)
+    {
+        var top = new List<KeyValuePair<string, Bucket>>(take);
+        foreach (var pair in _buckets)
+        {
+            var insertAt = top.Count;
+            while (insertAt > 0)
+            {
+                var prev = top[insertAt - 1];
+                var worse = prev.Value.TotalTicks < pair.Value.TotalTicks
+                            || (prev.Value.TotalTicks == pair.Value.TotalTicks
+                                && string.CompareOrdinal(prev.Key, pair.Key) > 0);
+                if (!worse) break;
+                insertAt--;
+            }
+
+            if (insertAt >= take) continue;
+            top.Insert(insertAt, pair);
+            if (top.Count > take) top.RemoveAt(top.Count - 1);
+        }
+
+        var parts = new string[top.Count];
+        for (var i = 0; i < top.Count; i++)
+            parts[i] = $"{top[i].Key}={Math.Round(top[i].Value.TotalTicks * ticksToMs, 1)}";
+        return string.Join(",", parts);
     }
 
     private struct Bucket

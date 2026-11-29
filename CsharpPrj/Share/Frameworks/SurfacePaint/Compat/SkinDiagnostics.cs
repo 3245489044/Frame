@@ -351,11 +351,13 @@ public static class SkinDiagnostics
 
         // G7 单源：同一 (阶段|原因, 上下文) 的形状变化 ⇒ 必发；同形 ⇒ 60s 心跳 + 折叠计数。
         // 去重不再用「首次命中后永久静默」（那会让恢复前的持续降级只剩一条历史事实）。
-        var shape = stage + "|" + reason;
+        // 去重键必须含结论码（reason）：只按 stage 做形状时，两个原因交替会让单值指纹来回变，
+        // 同一原文在窗口内被反复落盘（D3）。把 reason 放进 subject ⇒ 每个原因各自去重。
+        var subject = scopeText + "|" + reason;
         SurfaceLogEmission.EmitOnShape(
             SurfaceLogEmission.LightDegradedKey,
-            scopeText,
-            shape,
+            subject,
+            stage,
             () => SurfaceCompatLog.Log("SkinDiagnostics_light_sample_degraded", new
             {
                 reason,

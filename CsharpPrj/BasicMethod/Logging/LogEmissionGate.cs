@@ -234,6 +234,129 @@ public static class LogEmissionGate
         }
     }
 
+    /// <summary>活跃结论集合的差异：进入的码（新增）与退出的码（消失）。</summary>
+    public readonly record struct CodeSetDelta(IReadOnlyList<string> Added, IReadOnlyList<string> Removed)
+    {
+        public static CodeSetDelta Empty { get; } = new(Array.Empty<string>(), Array.Empty<string>());
+
+        public bool HasChange => Added.Count > 0 || Removed.Count > 0;
+    }
+
+    /// <summary>
+    /// 「活跃结论集合」判定：对每个 <paramref name="key"/> 保存**当前活跃码集合**，而不是单个指纹。
+    /// <para>为什么需要它：同一 subject 上的两个结论交替出现（<c>{A,B}→{B}→{A,B}</c>）时，
+    /// 单值指纹每次都算「形状变化」⇒ 同一原文被反复落盘。<see cref="ShouldEmitChangedSet"/>
+    /// 把「进入/退出」表达为集合差异，A 的重新进入不再被误判为新事实（且仍受最小间隔约束）。</para>
+    /// <para>与 <see cref="ShouldEmitChanged"/> 同族：状态（上次码集合 / 上次放行时刻）只存在于本闸；
+    /// 调用点只提交本次活跃码，不自行比较。</para>
+    /// </summary>
+    /// <param name="key">受控键（建议 <c>{msgId}|{scope}</c>；禁把时间戳/bounds 放进 key）。</param>
+    /// <param name="codes">本次活跃码集合（空集合是合法状态，表示「无结论」，不得用 null 表示未知）。</param>
+    /// <param name="windowMs">未变化时的兜底窗口（≤0 ⇒ 无心跳兜底）。</param>
+    /// <param name="force">true ⇒ 本条必发（并记下本次集合）。</param>
+    /// <param name="minIntervalMs">变化分支也必须守住的最小间隔（≤0 ⇒ 变化即发）；被压下的变化计入抑制数。</param>
+    /// <param name="delta">放行时给出集合差异；未放行 ⇒ <see cref="CodeSetDelta.Empty"/>。</param>
+    public static bool ShouldEmitChangedSet(
+        string key,
+        IReadOnlyList<string>? codes,
+        int windowMs,
+        bool force,
+        int minIntervalMs,
+        out CodeSetDelta delta)
+    {
+        delta = CodeSetDelta.Empty;
+        if (string.IsNullOrEmpty(key)) return true;
+
+        var now = Environment.TickCount64;
+        var current = NormalizeCodes(codes);
+
+        lock (Gate)
+        {
+            if (!States.TryGetValue(key, out var state))
+            {
+                if (States.Count >= Capacity)
+                {
+                    States.Clear();
+                    Interlocked.Increment(ref _capacityClears);
+                }
+
+                States[key] = new WindowState
+                {
+                    WindowStart = now,
+                    Emitted = 1,
+                    Fingerprint = FingerprintOf(current),
+                    Codes = current,
+                };
+                delta = new CodeSetDelta(current, Array.Empty<string>());
+                return true;
+            }
+
+            var previous = state.Codes ?? Array.Empty<string>();
+            var added = Difference(current, previous);
+            var removed = Difference(previous, current);
+            var changed = added.Count > 0 || removed.Count > 0;
+
+            if (force || changed)
+            {
+                if (!force && minIntervalMs > 0 && now - state.WindowStart < minIntervalMs)
+                {
+                    state.Fingerprint = FingerprintOf(current);
+                    state.Codes = current;
+                    state.Suppressed++;
+                    Interlocked.Increment(ref _suppressedTotal);
+                    return false;
+                }
+
+                state.Fingerprint = FingerprintOf(current);
+                state.Codes = current;
+                state.WindowStart = now;
+                state.Emitted = 1;
+                delta = new CodeSetDelta(added, removed);
+                return true;
+            }
+
+            if (windowMs > 0 && now - state.WindowStart >= windowMs)
+            {
+                state.WindowStart = now;
+                state.Emitted = 1;
+                return true;
+            }
+
+            state.Suppressed++;
+            Interlocked.Increment(ref _suppressedTotal);
+            return false;
+        }
+    }
+
+    private static string[] NormalizeCodes(IReadOnlyList<string>? codes)
+    {
+        if (codes is null || codes.Count == 0) return Array.Empty<string>();
+
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var code in codes)
+        {
+            if (!string.IsNullOrWhiteSpace(code)) set.Add(code);
+        }
+
+        return set.Count == 0 ? Array.Empty<string>() : new List<string>(set).ToArray();
+    }
+
+    private static string FingerprintOf(string[] codes)
+        => codes.Length == 0 ? string.Empty : string.Join("\u001f", codes);
+
+    private static List<string> Difference(string[] left, string[] right)
+    {
+        if (left.Length == 0) return new List<string>();
+        var rightSet = new HashSet<string>(right, StringComparer.Ordinal);
+        var result = new List<string>();
+        foreach (var item in left)
+        {
+            if (!rightSet.Contains(item)) result.Add(item);
+        }
+
+        return result;
+    }
+
     /// <summary>清空全部窗口、作用域与计数（测试/批次边界）。</summary>
     public static void Reset()
     {
@@ -256,5 +379,8 @@ public static class LogEmissionGate
         public long Suppressed;
 
         public string? Fingerprint;
+
+        /// <summary>上次放行时的活跃码集合（仅 <see cref="ShouldEmitChangedSet"/> 使用）。</summary>
+        public string[]? Codes;
     }
 }

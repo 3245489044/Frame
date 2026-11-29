@@ -5,284 +5,380 @@
     "Command_Sideload_Render_Succeeded": {
       "level": "Info",
       "category": "General",
-      "template": "sideload 渲染成功 — scope={scope}, config={configPath}, nodeCount={nodeCount}, hostChildCount={hostChildCount}"
+      "template": "sideload 渲染成功 — scope={scope}, config={configPath}, nodeCount={nodeCount}, hostChildCount={hostChildCount}",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "Command_Sideload_Render_Failed": {
       "level": "Warning",
       "category": "General",
-      "template": "sideload 渲染失败 — scope={scope}, config={configPath}, error={error}, nodeCount={nodeCount}, hostChildCount={hostChildCount}"
+      "template": "sideload 渲染失败 — scope={scope}, config={configPath}, error={error}, nodeCount={nodeCount}, hostChildCount={hostChildCount}",
+      "role": "fact.detail"
     },
     "Command_Sideload_Config_NotResolved": {
       "level": "Warning",
       "category": "General",
-      "template": "sideload 配置解析失败（文件不存在）— target={target}, resolved={fullPath}"
+      "template": "sideload 配置解析失败（文件不存在）— target={target}, resolved={fullPath}",
+      "role": "fact.detail"
     },
     "ScriptLoad_Start": {
       "level": "Debug",
       "category": "BackEndDriven_Pipeline",
-      "template": "[ScriptLoad] 开始加载脚本: '{scriptPath}'"
+      "template": "[ScriptLoad] 开始加载脚本: '{scriptPath}'",
+      "role": "fact.detail"
     },
     "ScriptLoad_Failed": {
       "level": "Error",
       "category": "BackEndDriven_Pipeline",
-      "template": "[ScriptLoad] 脚本加载失败: '{scriptPath}' (原因: {reason})"
+      "template": "[ScriptLoad] 脚本加载失败: '{scriptPath}' (原因: {reason})",
+      "role": "fact.detail"
     },
     "WorkflowMethodExecution_Start": {
       "level": "Info",
       "category": "BackEndDriven_Workflow",
-      "template": "[WorkflowMethodExecution] 开始执行工作流: Function='{functionName}', InputControls='{inputControls}', IsGuiMode={isGuiMode}"
+      "template": "[WorkflowMethodExecution] 开始执行工作流: Function='{functionName}', InputControls='{inputControls}', IsGuiMode={isGuiMode}",
+      "role": "fact.terminal",
+      "factKey": [
+        "functionName"
+      ]
     },
     "WorkflowMethodExecution_Complete": {
       "level": "Info",
       "category": "BackEndDriven_Workflow",
-      "template": "[WorkflowMethodExecution] 工作流执行完成: Function='{functionName}', TotalTime={time}ms"
+      "template": "[WorkflowMethodExecution] 工作流执行完成: Function='{functionName}', TotalTime={time}ms",
+      "role": "fact.terminal",
+      "factKey": [
+        "functionName"
+      ]
     },
     "WorkflowMethodExecution_Cancelled": {
       "level": "Warning",
       "category": "BackEndDriven_Workflow",
-      "template": "[WorkflowMethodExecution] 工作流执行被取消: Function='{functionName}'"
+      "template": "[WorkflowMethodExecution] 工作流执行被取消: Function='{functionName}'",
+      "role": "fact.detail"
     },
     "WorkflowMethodExecution_Error": {
       "level": "Error",
       "category": "BackEndDriven_Workflow",
-      "template": "[WorkflowMethodExecution] 工作流执行失败: Function='{functionName}', Error={error}"
+      "template": "[WorkflowMethodExecution] 工作流执行失败: Function='{functionName}', Error={error}",
+      "role": "fact.detail"
     },
-
     "FrameworkExecutor_Start": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[FrameworkExecutor] 工作流开始执行: Mode={mode}"
+      "template": "[FrameworkExecutor] 工作流开始执行: Mode={mode}",
+      "role": "fact.terminal",
+      "factKey": [
+        "mode"
+      ]
     },
     "FrameworkExecutor_Complete": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[FrameworkExecutor] 工作流执行完成: Success={success}, Time={time}ms"
+      "template": "[FrameworkExecutor] 工作流执行完成: Success={success}, Time={time}ms",
+      "role": "fact.terminal",
+      "factKey": [
+        "success"
+      ]
     },
     "FrameworkExecutor_Error": {
       "level": "Error",
       "category": "BackEndDriven_Execution",
-      "template": "[FrameworkExecutor] 工作流执行失败: {error}"
+      "template": "[FrameworkExecutor] 工作流执行失败: {error}",
+      "role": "fact.detail"
     },
     "CommandInputPort_LoadCommandLines": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandInputPort] 加载命令行: count={count}"
+      "template": "[CommandInputPort] 加载命令行: count={count}",
+      "role": "fact.detail"
     },
     "CommandInputPort_CommandLinesLoaded": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandInputPort] 命令行已加载: commandCount={commandCount}"
+      "template": "[CommandInputPort] 命令行已加载: commandCount={commandCount}",
+      "role": "fact.detail"
     },
     "CommandInputPort_LoadMetaCommands": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandInputPort] 加载元命令: count={count}"
+      "template": "[CommandInputPort] 加载元命令: count={count}",
+      "role": "fact.detail"
     },
     "CommandInputPort_MetaCommandsLoaded": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandInputPort] 元命令已加载: commandCount={commandCount}"
+      "template": "[CommandInputPort] 元命令已加载: commandCount={commandCount}",
+      "role": "fact.detail"
     },
     "Command_Echo": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] Echo: {message}"
+      "template": "[Command] Echo: {message}",
+      "role": "fact.detail"
     },
     "Command_Sleep": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 声明内等待: action={action}, sleepMs={sleepMs}（等待本身不计为慢/卡；见 CommandCoordinator 声明内等待豁免）"
+      "template": "[Command] 声明内等待: action={action}, sleepMs={sleepMs}（等待本身不计为慢/卡；见 CommandCoordinator 声明内等待豁免）",
+      "role": "fact.detail"
     },
     "Command_Sleep_summary": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 声明内等待总账（脚本结束一条；逐条明细见 Debug 键 Command_Sleep）: count={count}, totalMs={totalMs}, maxMs={maxMs}"
+      "template": "[Command] 声明内等待总账（脚本结束一条；逐条明细见 Debug 键 Command_Sleep）: count={count}, totalMs={totalMs}, maxMs={maxMs}",
+      "role": "fact.terminal",
+      "factKey": [
+        "count"
+      ]
     },
     "Command_DoubleClick_Success": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 双击成功: target={target}"
+      "template": "[Command] 双击成功: target={target}",
+      "role": "fact.detail"
     },
     "Command_Click_Success": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 点击成功: target={target}"
+      "template": "[Command] 点击成功: target={target}",
+      "role": "fact.detail"
     },
     "Command_Click_NotDispatched": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 点击未分发（目标未渲染或无匹配绑定）: target={target}, outcome={outcome}"
+      "template": "[Command] 点击未分发（目标未渲染或无匹配绑定）: target={target}, outcome={outcome}",
+      "role": "fact.detail"
     },
     "Command_Set_Success": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 设置成功: target={target}, value={value}"
+      "template": "[Command] 设置成功: target={target}, value={value}",
+      "role": "fact.detail"
     },
     "Command_Get": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 读取成功: target={target}, value={value}"
+      "template": "[Command] 读取成功: target={target}, value={value}",
+      "role": "fact.detail"
     },
     "Command_Validate_Success": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 校验成功: target={target}"
+      "template": "[Command] 校验成功: target={target}",
+      "role": "fact.detail"
     },
     "Command_Validate_TextMatch": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 文本匹配: target={target}, expected={expected}, actual={actual}"
+      "template": "[Command] 文本匹配: target={target}, expected={expected}, actual={actual}",
+      "role": "fact.detail"
     },
     "Command_Validate_PositionMatch": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 位置匹配: target={target}, expected=({expectedX},{expectedY}), actual=({actualX},{actualY})"
+      "template": "[Command] 位置匹配: target={target}, expected=({expectedX},{expectedY}), actual=({actualX},{actualY})",
+      "role": "fact.detail"
     },
     "Command_Validate_Mount_Success": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 挂载断言通过: target={target}, parent={parent}, visible={visible}"
+      "template": "[Command] 挂载断言通过: target={target}, parent={parent}, visible={visible}",
+      "role": "fact.detail"
     },
     "Command_Assert_Container": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 容器断言通过: hostName={hostName}, actual={actual}, expected={expected}"
+      "template": "[Command] 容器断言通过: hostName={hostName}, actual={actual}, expected={expected}",
+      "role": "fact.detail"
     },
     "Command_Assert_SkinBinding": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] skin-binding 断言通过: conditions={conditions}, state={state}"
+      "template": "[Command] skin-binding 断言通过: conditions={conditions}, state={state}",
+      "role": "fact.terminal",
+      "factKey": [
+        "conditions"
+      ]
     },
     "Command_Assert_SkinChannel": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] skin-channel 断言通过: controlName={controlName}, verdict={verdict}, evidence={evidence}"
+      "template": "[Command] skin-channel 断言通过: controlName={controlName}, verdict={verdict}, evidence={evidence}",
+      "role": "fact.terminal",
+      "factKey": [
+        "controlName"
+      ]
     },
     "Command_Assert_FrameHealth": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] frame-health 断言通过: conditions={conditions}, state={state}"
+      "template": "[Command] frame-health 断言通过: conditions={conditions}, state={state}",
+      "role": "fact.terminal",
+      "factKey": [
+        "conditions"
+      ]
     },
     "Command_Assert_SkinRegion": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] skin-region 断言通过: hostName={hostName}, mode={mode}, evidence={evidence}"
+      "template": "[Command] skin-region 断言通过: hostName={hostName}, mode={mode}, evidence={evidence}",
+      "role": "fact.terminal",
+      "factKey": [
+        "hostName"
+      ]
     },
     "Command_Assertion_Diagnosis": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 断言诊断失败: command={command}, kind={kind}, target={target}, host={host}, expected={expected}, actual={actual}, mountState={mountState}, candidates={candidates} — {message}"
+      "template": "[Command] 断言诊断失败: command={command}, kind={kind}, target={target}, host={host}, expected={expected}, actual={actual}, mountState={mountState}, candidates={candidates} — {message}",
+      "role": "fact.detail"
     },
     "Command_Assert_EventBound": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 断言事件绑定: controlName={controlName}, subscribed={subscribed}"
+      "template": "[Command] 断言事件绑定: controlName={controlName}, subscribed={subscribed}",
+      "role": "fact.detail"
     },
     "Command_Assert_TextEmpty": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 断言文本为空: controlName={controlName}"
+      "template": "[Command] 断言文本为空: controlName={controlName}",
+      "role": "fact.detail"
     },
     "Command_Assert_TextContains": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 断言文本包含（assert text-contains）通过: controlName={controlName}, expected={expected}"
+      "template": "[Command] 断言文本包含（assert text-contains）通过: controlName={controlName}, expected={expected}",
+      "role": "fact.detail"
     },
     "Command_Assert_TextContains_Mismatch": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] assert text-contains 失配（控件文本不含期望子串，命令将计 FAIL）: controlName={controlName}, expected={expected}, len={len}, actual={actual}"
+      "template": "[Command] assert text-contains 失配（控件文本不含期望子串，命令将计 FAIL）: controlName={controlName}, expected={expected}, len={len}, actual={actual}",
+      "role": "fact.detail"
     },
     "Command_Exec_Sync": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 同步执行函数: function={function}, timeoutMs={timeoutMs}, output={output}"
+      "template": "[Command] 同步执行函数: function={function}, timeoutMs={timeoutMs}, output={output}",
+      "role": "fact.detail"
     },
     "Command_Exec_Success": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 函数执行成功: function={function}, result={result}"
+      "template": "[Command] 函数执行成功: function={function}, result={result}",
+      "role": "fact.detail"
     },
     "Command_Exec_Failed": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 函数执行失败: function={function}, error={error}"
+      "template": "[Command] 函数执行失败: function={function}, error={error}",
+      "role": "fact.detail"
     },
     "Command_Exec_Error": {
       "level": "Error",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 函数执行异常: function={function}, error={error}"
+      "template": "[Command] 函数执行异常: function={function}, error={error}",
+      "role": "fact.detail"
     },
     "ScriptCommand_Failed": {
       "level": "Error",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 脚本命令抛出异常（结构化归因）: index={index}, action={action}, target={target}, exceptionType={exceptionType}, stack={stack}"
+      "template": "[Command] 脚本命令抛出异常（结构化归因）: index={index}, action={action}, target={target}, exceptionType={exceptionType}, stack={stack}",
+      "role": "fact.detail"
     },
     "Command_Exec_ExpectedContains_Match": {
-      "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] exec 结果断言通过（函数返回文本含期望子串）: function={function}, expectedContains={expectedContains}"
+      "template": "[Command] exec 结果断言通过（函数返回文本含期望子串）: function={function}, expectedContains={expectedContains}",
+      "factKey": [
+        "function"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "Command_Exec_ExpectedContains_Mismatch": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] exec 结果断言失配（函数返回即 success 但结果不达标 → fail-fast）: function={function}, expectedContains={expectedContains}, actual={actual}"
+      "template": "[Command] exec 结果断言失配（函数返回即 success 但结果不达标 → fail-fast）: function={function}, expectedContains={expectedContains}, actual={actual}",
+      "role": "fact.terminal",
+      "factKey": [
+        "function"
+      ]
     },
     "Command_Load": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 加载: target={target}, fullPath={fullPath}"
+      "template": "[Command] 加载: target={target}, fullPath={fullPath}",
+      "role": "fact.detail"
     },
     "Command_Load_ActiveScope": {
       "level": "Debug",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 加载后置活动作用域: scope={scope}"
+      "template": "[Command] 加载后置活动作用域: scope={scope}",
+      "role": "fact.detail"
     },
     "Command_Await_Timeout": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] 等待超时: target={target}, key={key}, timeoutMs={timeoutMs}"
+      "template": "[Command] 等待超时: target={target}, key={key}, timeoutMs={timeoutMs}",
+      "role": "fact.detail"
     },
     "Command_ClickWait_Success": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] click 等待函数完成成功: target={target}, output={output}"
+      "template": "[Command] click 等待函数完成成功: target={target}, output={output}",
+      "role": "fact.terminal",
+      "factKey": [
+        "target"
+      ]
     },
     "FunctionExecutor_DelegateFailed": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[FuncExec] 委托执行失败 — method={method}, errorType={errorType}, error={error}, elapsedMs={elapsedMs}"
+      "template": "[FuncExec] 委托执行失败 — method={method}, errorType={errorType}, error={error}, elapsedMs={elapsedMs}",
+      "role": "fact.detail"
     },
     "AEF_OpTerminated": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[AEF] 操作非正常终止 — name={name}, phase={phase}, elapsedMs={elapsedMs}, error={error}"
+      "template": "[AEF] 操作非正常终止 — name={name}, phase={phase}, elapsedMs={elapsedMs}, error={error}",
+      "role": "fact.detail"
     },
     "InvocationKernel_Terminated": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[InvocationKernel] 函数框架态终止 — functionName={functionName}, outcome={outcome}, elapsedMs={elapsedMs}, stages={stages}, error={error}"
+      "template": "[InvocationKernel] 函数框架态终止 — functionName={functionName}, outcome={outcome}, elapsedMs={elapsedMs}, stages={stages}, error={error}",
+      "role": "fact.detail"
     },
     "Cline_ConfigExec": {
       "level": "Info",
       "category": "BackEndDriven_Execution",
-      "template": "[Cline_Config] 执行 — status={status}, elapsedMs={elapsedMs}, error={error}"
+      "template": "[Cline_Config] 执行 — status={status}, elapsedMs={elapsedMs}, error={error}",
+      "role": "fact.terminal",
+      "factKey": [
+        "status"
+      ]
     },
     "CommandCoordinator_realtime_slow": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandCoordinator] 运行期慢(疑似卡死): #{index} {rawCommand} (action={action}, target={target}, elapsedMs={elapsedMs})"
+      "template": "[CommandCoordinator] 运行期慢(疑似卡死): #{index} {rawCommand} (action={action}, target={target}, elapsedMs={elapsedMs})",
+      "role": "fact.detail"
     },
     "CommandCoordinator_realtime_hang": {
       "level": "Error",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandCoordinator] 运行期卡死: #{index} {rawCommand} (action={action}, target={target}, elapsedMs={elapsedMs})"
+      "template": "[CommandCoordinator] 运行期卡死: #{index} {rawCommand} (action={action}, target={target}, elapsedMs={elapsedMs})",
+      "role": "fact.detail"
     },
     "CommandCoordinator_realtime_failure": {
       "level": "Error",
       "category": "BackEndDriven_Execution",
-      "template": "[CommandCoordinator] 运行期命令失败: #{index} {rawCommand} (action={action}, target={target}) error={error}, elapsedMs={elapsedMs}"
+      "template": "[CommandCoordinator] 运行期命令失败: #{index} {rawCommand} (action={action}, target={target}) error={error}, elapsedMs={elapsedMs}",
+      "role": "fact.detail"
     }
   }
 }
-

@@ -1,0 +1,333 @@
+using System.Buffers;
+using MathematicalAlgorithms.Fields;
+
+namespace MathematicalAlgorithms.Transport;
+
+/// <summary>
+/// 守恒输运参数。
+/// <para><see cref="Dt"/> 单位 s；<see cref="MaxCflSubsteps"/> 是 CFL 子步上限（≥ 1）；
+/// <see cref="PositivityLimited"/> 打开施主通量限幅，保证 <c>rho ≥ 0</c>。</para>
+/// </summary>
+public readonly struct TransportOptions
+{
+    /// <summary>本次输运的时间步长（s）。</summary>
+    public readonly double Dt;
+
+    /// <summary>CFL 子步上限。</summary>
+    public readonly int MaxCflSubsteps;
+
+    /// <summary>是否启用正性限幅（施主格外出总通量 ≤ 自身质量）。</summary>
+    public readonly bool PositivityLimited;
+
+    public TransportOptions(double dt, int maxCflSubsteps, bool positivity)
+    {
+        if (!(dt > 0) || !double.IsFinite(dt))
+            throw new ArgumentOutOfRangeException(nameof(dt), dt, "Dt 必须是有限正数");
+        if (maxCflSubsteps < 1)
+            throw new ArgumentOutOfRangeException(
+                nameof(maxCflSubsteps), maxCflSubsteps, "MaxCflSubsteps 必须 ≥ 1");
+
+        Dt = dt;
+        MaxCflSubsteps = maxCflSubsteps;
+        PositivityLimited = positivity;
+    }
+}
+
+/// <summary>
+/// 守恒输运（一阶迎风有限体积）：面通量成对相减，质量只在格间转移或从世界边界离开，
+/// 绝不凭空消失。
+/// <para>边界口径：流出世界的质量累加进 <c>fluxAudit[0]</c>；流入世界的质量被忽略
+/// （开放流出、封闭流入），因此审计恒等式为 <c>before = after + boundaryOutflow</c>。</para>
+/// <para>确定性：固定遍历顺序（x → y → z，格索引升序）、固定子步数计算、无并行归约。</para>
+/// <para>分配：仅从 <see cref="ArrayPool{T}"/> 租借 3 个长度为格数的临时数组，调用结束归还。</para>
+/// </summary>
+public static class ConservativeRemap
+{
+    /// <summary>
+    /// 用速度场（cm/s）平流密度 <paramref name="rho"/> 与相分数 <paramref name="phi"/>，原地更新。
+    /// </summary>
+    /// <param name="rho">密度（kg/cm³），长度 ≥ <see cref="Grid3.Total"/>；启用限幅时输出保证 ≥ 0。</param>
+    /// <param name="phi">相分数 ∈ [0,1]，长度 ≥ <see cref="Grid3.Total"/>；输出被夹回 [0,1]。</param>
+    /// <param name="wx">X 向速度（cm/s），长度 ≥ 格数。</param>
+    /// <param name="wy">Y 向速度（cm/s），长度 ≥ 格数。</param>
+    /// <param name="wz">Z 向速度（cm/s），长度 ≥ 格数。</param>
+    /// <param name="grid">网格。</param>
+    /// <param name="options">时间步与限幅参数。</param>
+    /// <param name="fluxAudit">
+    /// 边界通量账本（质量单位）：长度 0 表示跳过记账；非空时约定 2 槽——
+    /// 槽 0 = 累计净边界流出（正），槽 1 预留给调用方，本算子不写。
+    /// </param>
+    public static void Advect(
+        Span<double> rho, Span<double> phi,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, in TransportOptions options, Span<double> fluxAudit)
+    {
+        int total = grid.Total;
+        if (rho.Length < total)
+            throw new ArgumentException($"rho 长度 {rho.Length} 小于格数 {total}", nameof(rho));
+        if (phi.Length < total)
+            throw new ArgumentException($"phi 长度 {phi.Length} 小于格数 {total}", nameof(phi));
+        if (wx.Length < total)
+            throw new ArgumentException($"wx 长度 {wx.Length} 小于格数 {total}", nameof(wx));
+        if (wy.Length < total)
+            throw new ArgumentException($"wy 长度 {wy.Length} 小于格数 {total}", nameof(wy));
+        if (wz.Length < total)
+            throw new ArgumentException($"wz 长度 {wz.Length} 小于格数 {total}", nameof(wz));
+
+        // 子步数：按最大分速度与步长估算 CFL，封顶 MaxCflSubsteps。
+        double maxSpeed = 0.0;
+        for (int i = 0; i < total; i++)
+        {
+            double ax = wx[i];
+            double ay = wy[i];
+            double az = wz[i];
+            if (!double.IsFinite(ax) || !double.IsFinite(ay) || !double.IsFinite(az))
+                throw new ArgumentException($"速度场在格 {i} 处含非有限值", nameof(wx));
+
+            double m = Math.Max(Math.Abs(ax), Math.Max(Math.Abs(ay), Math.Abs(az)));
+            if (m > maxSpeed)
+                maxSpeed = m;
+        }
+
+        double cfl = options.Dt * maxSpeed / grid.StepCm;
+        double wantedSubsteps = Math.Ceiling(cfl);
+        if (!(wantedSubsteps >= 1.0))
+            wantedSubsteps = 1.0;
+        if (wantedSubsteps > options.MaxCflSubsteps)
+            wantedSubsteps = options.MaxCflSubsteps;
+        if (wantedSubsteps > int.MaxValue)
+            wantedSubsteps = int.MaxValue;
+
+        int substeps = (int)wantedSubsteps;
+        double dtSub = options.Dt / substeps;
+        double dtOverStep = dtSub / grid.StepCm;
+        double cellVolume = grid.CellVolume;
+
+        double[] omegaRent = ArrayPool<double>.Shared.Rent(total);
+        double[] rhoRent = ArrayPool<double>.Shared.Rent(total);
+        double[] qRent = ArrayPool<double>.Shared.Rent(total);
+        try
+        {
+            Span<double> omega = omegaRent.AsSpan(0, total);
+            Span<double> rhoNext = rhoRent.AsSpan(0, total);
+            Span<double> qNext = qRent.AsSpan(0, total);
+
+            ComputeOutflowLimit(omega, wx, wy, wz, in grid, dtSub, options.PositivityLimited);
+
+            for (int step = 0; step < substeps; step++)
+            {
+                for (int i = 0; i < total; i++)
+                {
+                    double r = rho[i];
+                    rhoNext[i] = r;
+                    qNext[i] = r * phi[i];
+                }
+
+                AdvectAxis(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, cellVolume, 0, fluxAudit);
+                AdvectAxis(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, cellVolume, 1, fluxAudit);
+                AdvectAxis(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, cellVolume, 2, fluxAudit);
+
+                for (int i = 0; i < total; i++)
+                {
+                    double r = rhoNext[i];
+                    rho[i] = r;
+                    phi[i] = r > 0.0 ? Math.Clamp(qNext[i] / r, 0.0, 1.0) : 0.0;
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(omegaRent);
+            ArrayPool<double>.Shared.Return(rhoRent);
+            ArrayPool<double>.Shared.Return(qRent);
+        }
+    }
+
+    /// <summary>
+    /// 施主限幅：每格外出速度之和必须 ≤ <c>step / dtSub</c>，否则按比例缩小该格所有外出面。
+    /// <para>限幅只依赖速度与时间步，不依赖密度，因此对任意非负密度都保持非负。</para>
+    /// </summary>
+    private static void ComputeOutflowLimit(
+        Span<double> omega, ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, double dtSub, bool limited)
+    {
+        if (!limited)
+        {
+            omega.Fill(1.0);
+            return;
+        }
+
+        int nx = grid.Nx;
+        int ny = grid.Ny;
+        int nz = grid.Nz;
+        int layer = nx * ny;
+        double capacitySpeed = grid.StepCm / dtSub;
+        int index = 0;
+
+        for (int iz = 0; iz < nz; iz++)
+        {
+            for (int iy = 0; iy < ny; iy++)
+            {
+                int rowBase = (iz * ny + iy) * nx;
+                for (int ix = 0; ix < nx; ix++, index++)
+                {
+                    double outflow = 0.0;
+
+                    double xMinus = ix > 0 ? FluxForm.FaceVelocity(wx[index - 1], wx[index]) : wx[index];
+                    if (xMinus < 0.0)
+                        outflow -= xMinus;
+
+                    double xPlus = ix < nx - 1 ? FluxForm.FaceVelocity(wx[index], wx[index + 1]) : wx[index];
+                    if (xPlus > 0.0)
+                        outflow += xPlus;
+
+                    double yMinus = iy > 0 ? FluxForm.FaceVelocity(wy[index - nx], wy[index]) : wy[index];
+                    if (yMinus < 0.0)
+                        outflow -= yMinus;
+
+                    double yPlus = iy < ny - 1 ? FluxForm.FaceVelocity(wy[index], wy[index + nx]) : wy[index];
+                    if (yPlus > 0.0)
+                        outflow += yPlus;
+
+                    double zMinus = iz > 0 ? FluxForm.FaceVelocity(wz[index - layer], wz[index]) : wz[index];
+                    if (zMinus < 0.0)
+                        outflow -= zMinus;
+
+                    double zPlus = iz < nz - 1 ? FluxForm.FaceVelocity(wz[index], wz[index + layer]) : wz[index];
+                    if (zPlus > 0.0)
+                        outflow += zPlus;
+
+                    omega[index] = outflow > 0.0 ? Math.Min(1.0, capacitySpeed / outflow) : 1.0;
+                }
+            }
+        }
+    }
+
+    private static void AdvectAxis(
+        Span<double> rhoNext, Span<double> qNext,
+        ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
+        ReadOnlySpan<double> velocity, ReadOnlySpan<double> omega,
+        in Grid3 grid, double dtOverStep, double cellVolume, int axis, Span<double> fluxAudit)
+    {
+        int nx = grid.Nx;
+        int ny = grid.Ny;
+        int nz = grid.Nz;
+
+        switch (axis)
+        {
+            case 0:
+                for (int iz = 0; iz < nz; iz++)
+                {
+                    for (int iy = 0; iy < ny; iy++)
+                    {
+                        int rowBase = (iz * ny + iy) * nx;
+                        int first = rowBase;
+                        if (velocity[first] < 0.0)
+                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first],
+                                dtOverStep, cellVolume, fluxAudit);
+
+                        for (int ix = 0; ix < nx - 1; ix++)
+                        {
+                            int a = rowBase + ix;
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + 1, dtOverStep);
+                        }
+
+                        int last = rowBase + nx - 1;
+                        if (velocity[last] > 0.0)
+                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last],
+                                dtOverStep, cellVolume, fluxAudit);
+                    }
+                }
+                return;
+
+            case 1:
+                for (int iz = 0; iz < nz; iz++)
+                {
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        int first = (iz * ny) * nx + ix;
+                        if (velocity[first] < 0.0)
+                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first],
+                                dtOverStep, cellVolume, fluxAudit);
+
+                        for (int iy = 0; iy < ny - 1; iy++)
+                        {
+                            int a = (iz * ny + iy) * nx + ix;
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + nx, dtOverStep);
+                        }
+
+                        int last = (iz * ny + ny - 1) * nx + ix;
+                        if (velocity[last] > 0.0)
+                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last],
+                                dtOverStep, cellVolume, fluxAudit);
+                    }
+                }
+                return;
+
+            case 2:
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        int first = iy * nx + ix;
+                        if (velocity[first] < 0.0)
+                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first],
+                                dtOverStep, cellVolume, fluxAudit);
+
+                        for (int iz = 0; iz < nz - 1; iz++)
+                        {
+                            int a = (iz * ny + iy) * nx + ix;
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + nx * ny, dtOverStep);
+                        }
+
+                        int last = ((nz - 1) * ny + iy) * nx + ix;
+                        if (velocity[last] > 0.0)
+                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last],
+                                dtOverStep, cellVolume, fluxAudit);
+                    }
+                }
+                return;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(axis), axis, "轴必须是 0/1/2");
+        }
+    }
+
+    private static void ApplyInteriorFace(
+        Span<double> rhoNext, Span<double> qNext,
+        ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
+        ReadOnlySpan<double> omega, ReadOnlySpan<double> velocity,
+        int a, int b, double dtOverStep)
+    {
+        double u = FluxForm.FaceVelocity(velocity[a], velocity[b]);
+        if (u == 0.0)
+            return;
+
+        int donor = u > 0.0 ? a : b;
+        int receiver = u > 0.0 ? b : a;
+
+        // 迎风面通量 = u · rho_donor（带符号）；乘步长与限幅即密度转移量。
+        double flux = FluxForm.UpwindFaceFlux(u, rho[a], rho[b]);
+        double amount = dtOverStep * omega[donor] * Math.Abs(flux);
+        rhoNext[donor] -= amount;
+        rhoNext[receiver] += amount;
+
+        double phaseAmount = amount * phi[donor];
+        qNext[donor] -= phaseAmount;
+        qNext[receiver] += phaseAmount;
+    }
+
+    private static void ApplyBoundaryOutflow(
+        Span<double> rhoNext, Span<double> qNext,
+        ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
+        ReadOnlySpan<double> omega, int index, double velocity,
+        double dtOverStep, double cellVolume, Span<double> fluxAudit)
+    {
+        double amount = FluxForm.TransferCoefficient(dtOverStep, velocity, omega[index]) * rho[index];
+        rhoNext[index] -= amount;
+        qNext[index] -= amount * phi[index];
+
+        if (fluxAudit.Length != 0)
+            fluxAudit[0] += amount * cellVolume;
+    }
+}

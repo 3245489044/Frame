@@ -5,127 +5,176 @@
     "StateBlock_Step": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "pool={pool} | {step}: {data}"
+      "template": "pool={pool} | {step}: {data}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_StepDebug": {
       "level": "Debug",
       "category": "StateBlock_Daemon",
-      "template": "pool={pool} | {step}: {data}"
+      "template": "pool={pool} | {step}: {data}",
+      "role": "fact.detail"
     },
     "StateBlock_Fail": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "pool={pool} | {step} 失败: {data}"
+      "template": "pool={pool} | {step} 失败: {data}",
+      "role": "fact.detail"
     },
     "StateBlock_WarmupFailed": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "预热失败: pool={pool}, worker={workerId}, stage={stage}, stderrTail={stderrTail}, error={error}"
+      "template": "预热失败: pool={pool}, worker={workerId}, stage={stage}, stderrTail={stderrTail}, error={error}",
+      "role": "fact.detail"
     },
     "StateBlock_WarmupHung": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "预热挂起: pool={pool}, worker={workerId}, stage={stage}, phase={phase}, stderrTail={stderrTail}, error={error}"
+      "template": "预热挂起: pool={pool}, worker={workerId}, stage={stage}, phase={phase}, stderrTail={stderrTail}, error={error}",
+      "role": "fact.detail"
     },
     "StateBlock_ReadyTimeoutCleanup": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "就绪预算耗尽/取消，清理未就绪 daemon: pool={pool}, warm={warm}, workers={workers}"
+      "template": "就绪预算耗尽/取消，清理未就绪 daemon: pool={pool}, warm={warm}, workers={workers}",
+      "role": "fact.detail"
     },
     "StateBlock_DaemonStderr": {
       "level": "Debug",
       "category": "StateBlock_Daemon",
-      "template": "daemon stderr: pool={pool}, worker={workerId}, line={line}"
+      "template": "daemon stderr: pool={pool}, worker={workerId}, line={line}",
+      "role": "fact.detail"
     },
     "StateBlock_DaemonTrace": {
       "level": "Debug",
       "category": "StateBlock_Daemon",
-      "template": "daemon trace: pool={pool}, worker={workerId}, stage={stage}, detail={detail}"
+      "template": "daemon trace: pool={pool}, worker={workerId}, stage={stage}, detail={detail}",
+      "role": "fact.detail"
     },
     "StateBlock_DaemonCsg": {
       "level": "Debug",
       "category": "StateBlock_Daemon",
-      "template": "daemon csg: pool={pool}, worker={workerId}, stage={stage}, form={form}"
+      "template": "daemon csg: pool={pool}, worker={workerId}, stage={stage}, form={form}",
+      "role": "fact.detail"
     },
     "StateBlock_DaemonCsgTransition": {
       "level": "Debug",
       "category": "StateBlock_Daemon",
-      "template": "daemon csg 迁移: pool={pool}, worker={workerId}, state={stage}"
+      "template": "daemon csg 迁移: pool={pool}, worker={workerId}, state={stage}",
+      "role": "fact.detail"
     },
     "StateBlock_SendStart": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "请求开始: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, remainingSec={remainingSec}"
+      "template": "请求开始: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, remainingSec={remainingSec}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_SendDone": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "请求完成: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, elapsedMs={elapsedMs}, waitMs={waitMs}"
+      "template": "请求完成: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, elapsedMs={elapsedMs}, waitMs={waitMs}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_SendAborted": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "请求中止（无终态退出）: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, elapsedMs={elapsedMs}, lastStage={lastStage}, stderrTail={stderrTail}"
+      "template": "请求中止（无终态退出）: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, elapsedMs={elapsedMs}, lastStage={lastStage}, stderrTail={stderrTail}",
+      "role": "fact.detail"
     },
     "StateBlock_SendRetry": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "基建故障换 worker 重试: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, attempt={attempt}, error={error}, lastStage={lastStage}, stderrTail={stderrTail}"
+      "template": "基建故障换 worker 重试: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, attempt={attempt}, error={error}, lastStage={lastStage}, stderrTail={stderrTail}",
+      "role": "fact.detail"
     },
     "StateBlock_SendFailed": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "请求业务失败: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, error={error}, lastStage={lastStage}, stderrTail={stderrTail}"
+      "template": "请求业务失败: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, error={error}, lastStage={lastStage}, stderrTail={stderrTail}",
+      "role": "fact.detail"
     },
     "StateBlock_SendCancelled": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "请求被取消: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, error={error}"
+      "template": "请求被取消: pool={pool}, requestId={requestId}, worker={workerId}, cmd={cmd}, error={error}",
+      "role": "fact.detail"
     },
     "StateBlock_WorkerExited": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "worker 进程退出(被 kill/崩溃): pool={pool}, worker={workerId}"
+      "template": "worker 进程退出(被 kill/崩溃): pool={pool}, worker={workerId}",
+      "role": "fact.detail"
     },
     "StateBlock_RespawnFailed": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "补位/重启失败: pool={pool}, worker={workerId}, error={error}"
+      "template": "补位/重启失败: pool={pool}, worker={workerId}, error={error}",
+      "role": "fact.detail"
     },
     "StateBlock_IllegalTransition": {
       "level": "Error",
       "category": "StateBlock_Daemon",
-      "template": "非法 worker 状态迁移: pool={pool}, worker={workerId}, from={from}, to={to}"
+      "template": "非法 worker 状态迁移: pool={pool}, worker={workerId}, from={from}, to={to}",
+      "role": "fact.detail"
     },
     "StateBlock_PoolReady": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "池就绪: pool={pool}, ready={readyCount}, elapsedSec={elapsedSec}"
+      "template": "池就绪: pool={pool}, ready={readyCount}, elapsedSec={elapsedSec}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_BackpressureWait": {
       "level": "Warning",
       "category": "StateBlock_Daemon",
-      "template": "背压等待可用 worker: pool={pool}, ready={readyCount}"
+      "template": "背压等待可用 worker: pool={pool}, ready={readyCount}",
+      "role": "fact.detail"
     },
     "StateBlock_Respawn": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "补位/重启: pool={pool}, worker={workerId}"
+      "template": "补位/重启: pool={pool}, worker={workerId}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_WarmupSummary": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "预热汇总: pool={pool}, warmed={warmed}, total={total}"
+      "template": "预热汇总: pool={pool}, warmed={warmed}, total={total}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_PoolInit": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "池初始化: pool={pool}, poolSize={poolSize}, idleTimeoutSec={idleTimeoutSec}, warmupBudgetSec={warmupBudgetSec}, infraRetries={infraRetries}"
+      "template": "池初始化: pool={pool}, poolSize={poolSize}, idleTimeoutSec={idleTimeoutSec}, warmupBudgetSec={warmupBudgetSec}, infraRetries={infraRetries}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     },
     "StateBlock_PoolDispose": {
       "level": "Info",
       "category": "StateBlock_Daemon",
-      "template": "池已销毁: pool={pool}"
+      "template": "池已销毁: pool={pool}",
+      "role": "fact.terminal",
+      "factKey": [
+        "pool"
+      ]
     }
   }
 }

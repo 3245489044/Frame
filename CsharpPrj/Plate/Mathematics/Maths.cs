@@ -538,5 +538,177 @@ namespace MathematicalAlgorithms
         }
 
         #endregion
+
+        #region 场与采样（Fields）
+
+        /// <summary>场与网格门面：格心口径、三线性采样、梯度。</summary>
+        public static class Fields
+        {
+            public static double Trilinear(
+                System.ReadOnlySpan<double> values,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                double x, double y, double z,
+                global::MathematicalAlgorithms.Fields.BoundaryPolicy policy =
+                    global::MathematicalAlgorithms.Fields.BoundaryPolicy.Outside,
+                double outside = double.PositiveInfinity) =>
+                global::MathematicalAlgorithms.Fields.FieldSampling.Trilinear(
+                    values, in grid, x, y, z, policy, outside);
+
+            public static double TrilinearSkipNonFinite(
+                System.ReadOnlySpan<double> values,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                double x, double y, double z,
+                double fill = double.PositiveInfinity) =>
+                global::MathematicalAlgorithms.Fields.FieldSampling.TrilinearSkipNonFinite(
+                    values, in grid, x, y, z, fill);
+
+            public static void Gradient(
+                System.ReadOnlySpan<double> values,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                double x, double y, double z,
+                out double gx, out double gy, out double gz) =>
+                global::MathematicalAlgorithms.Fields.FieldSampling.Gradient(
+                    values, in grid, x, y, z, out gx, out gy, out gz);
+
+            public static void Velocity(
+                System.ReadOnlySpan<double> wx,
+                System.ReadOnlySpan<double> wy,
+                System.ReadOnlySpan<double> wz,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                double x, double y, double z,
+                out double vx, out double vy, out double vz) =>
+                global::MathematicalAlgorithms.Fields.VectorField3.Trilinear(
+                    wx, wy, wz, in grid, x, y, z, out vx, out vy, out vz);
+        }
+
+        #endregion
+
+        #region 守恒输运（Transport）
+
+        /// <summary>守恒输运门面：迎风通量 + 质量守恒的 rho/phi 平流。</summary>
+        public static class Transport
+        {
+            public static void Advect(
+                System.Span<double> rho,
+                System.Span<double> phi,
+                System.ReadOnlySpan<double> wx,
+                System.ReadOnlySpan<double> wy,
+                System.ReadOnlySpan<double> wz,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                in global::MathematicalAlgorithms.Transport.TransportOptions options,
+                System.Span<double> fluxAudit) =>
+                global::MathematicalAlgorithms.Transport.ConservativeRemap.Advect(
+                    rho, phi, wx, wy, wz, in grid, in options, fluxAudit);
+
+            public static double UpwindFaceFlux(double faceVelocity, double left, double right) =>
+                global::MathematicalAlgorithms.Transport.FluxForm.UpwindFaceFlux(faceVelocity, left, right);
+
+            public static double NetDivergence(double leftFlux, double rightFlux, double stepCm) =>
+                global::MathematicalAlgorithms.Transport.FluxForm.NetDivergence(leftFlux, rightFlux, stepCm);
+
+            public static global::MathematicalAlgorithms.Transport.ActiveSet3 CreateActiveSet(int capacity) =>
+                new(capacity);
+        }
+
+        #endregion
+
+        #region 连续介质（Continuum）
+
+        /// <summary>连续介质门面：拉梅换算、应变/应力、损伤累积、冲击波包。</summary>
+        public static class Continuum
+        {
+            public static void LameFromYoungPoisson(
+                double e, double nu,
+                out double lambda, out double mu, out double cp, out double cs) =>
+                global::MathematicalAlgorithms.Continuum.Lame.FromYoungPoisson(
+                    e, nu, out lambda, out mu, out cp, out cs);
+
+            public static void LameFromYoungPoisson(
+                double e, double nu, double density,
+                out double lambda, out double mu, out double cp, out double cs) =>
+                global::MathematicalAlgorithms.Continuum.Lame.FromYoungPoisson(
+                    e, nu, density, out lambda, out mu, out cp, out cs);
+
+            public static global::MathematicalAlgorithms.Continuum.Tensor3 Strain(
+                System.ReadOnlySpan<double> gradU) =>
+                global::MathematicalAlgorithms.Continuum.StrainStress.Strain(gradU);
+
+            public static global::MathematicalAlgorithms.Continuum.Tensor3 Stress(
+                in global::MathematicalAlgorithms.Continuum.Tensor3 eps, double lambda, double mu) =>
+                global::MathematicalAlgorithms.Continuum.StrainStress.Stress(in eps, lambda, mu);
+
+            public static double Work(
+                in global::MathematicalAlgorithms.Continuum.Tensor3 sigma,
+                in global::MathematicalAlgorithms.Continuum.Tensor3 eps) =>
+                global::MathematicalAlgorithms.Continuum.StrainStress.Work(in sigma, in eps);
+
+            public static double AccumulateDamage(double previous, double work, double capacity) =>
+                global::MathematicalAlgorithms.Continuum.Damage.Accumulate(previous, work, capacity);
+
+            public static double ShockPacket(double r, double dt, double waveSpeed, double dampingSeconds) =>
+                global::MathematicalAlgorithms.Continuum.ShockWave.PacketPsi(r, dt, waveSpeed, dampingSeconds);
+
+            public static double ShockDirectionalWeight(
+                double rx, double ry, double rz, double nx, double ny, double nz, double poisson) =>
+                global::MathematicalAlgorithms.Continuum.ShockWave.DirectionalWeight(
+                    rx, ry, rz, nx, ny, nz, poisson);
+        }
+
+        #endregion
+
+        #region 求解器（Solvers）
+
+        /// <summary>求解器门面：确定性 Eikonal、接触 LCP、共轭梯度。</summary>
+        public static class Solvers
+        {
+            public static void EikonalSolve(
+                System.ReadOnlySpan<byte> passable,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                System.ReadOnlySpan<int> seeds,
+                System.Span<double> distance) =>
+                global::MathematicalAlgorithms.Solvers.Eikonal.Solve(passable, in grid, seeds, distance);
+
+            public static int LcpSolve(
+                System.ReadOnlySpan<double> mass,
+                System.ReadOnlySpan<double> vn,
+                System.Span<double> impulse,
+                int maxIterations,
+                double tolerance) =>
+                global::MathematicalAlgorithms.Solvers.Lcp.Solve(
+                    mass, vn, impulse, maxIterations, tolerance);
+
+            public static int ConjugateGradientSolve(
+                System.ReadOnlySpan<double> b,
+                System.Span<double> x,
+                System.Func<System.ReadOnlySpan<double>, double[]> multiply,
+                int maxIterations,
+                double tolerance) =>
+                global::MathematicalAlgorithms.Solvers.ConjugateGradient.Solve(
+                    b, x, multiply, maxIterations, tolerance);
+        }
+
+        #endregion
+
+        #region 积分与审计（Integration）
+
+        /// <summary>积分门面：质量积分、边界通量、相对误差、子格求积。</summary>
+        public static class Integration
+        {
+            public static double Mass(
+                System.ReadOnlySpan<double> rho,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid) =>
+                global::MathematicalAlgorithms.Integration.MassAudit.Integral(rho, in grid);
+
+            public static double BoundaryFlux(System.ReadOnlySpan<double> fluxAudit) =>
+                global::MathematicalAlgorithms.Integration.MassAudit.BoundaryFlux(fluxAudit);
+
+            public static double RelativeError(double before, double after, double flux) =>
+                global::MathematicalAlgorithms.Integration.MassAudit.RelativeError(before, after, flux);
+
+            public static double CellIntegral(double centerValue, in global::MathematicalAlgorithms.Fields.Grid3 grid) =>
+                global::MathematicalAlgorithms.Integration.Quadrature.CellIntegral(centerValue, in grid);
+        }
+
+        #endregion
     }
 }

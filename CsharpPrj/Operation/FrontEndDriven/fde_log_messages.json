@@ -1,1107 +1,1431 @@
 {
-    "version": "1.3",
+  "version": "1.3",
   "description": "FrontEndDriven 模块日志消息注册文件 - ★ 2026-08-05 级别降噪：Skip_Child/ParentNotReady→Debug，ApplyResult_summary→Debug，RootMountedVisual→Debug，EventBindingSystem_update_start→Debug；新增 RootControlFallbackByName_debug/RenderStageRunner_ActualHostChildCount_normal 按条件分支；CsgEntryPoint_CollectSnapshot_complete 标记 dep（replaced-by CsgCollectSnapshot_summary）｜★ 2026-08-07 渲染分步成功汇总降噪：布局收敛报告/宿主基准/可见性契约/收集完成/开始应用/挂载结果/事件订阅/root挂载成功 降 Debug 并归 FrontEndDriven.RenderStage|EventBinding 分类（使 LogFilterConfig 黑名单生效）；保留 RenderPipelineComposition_Execute_summary 与 RenderRequestQueue_incremental_done 两条单行汇总为 Info｜★ 2026-08-08 级别降噪：RenderPipelineComposition_Execute_summary→Debug（Execute 仅 Load/Creation 区间，collected=0 为「区间未运行」噪音，真实渲染已由 RenderRequestQueue_incremental_done 单行承载）｜★ 2026-08-12 新增 RenderValidationStage_summary/details（RenderValidationStage 验证审计日志）｜★ 2026-08-27 布局收敛状态机门控：新增 LayoutSubsystem_reflow_converged / LayoutSubsystem_convergence_blocked / _retrying / _abandoned（确定性收敛状态机治「未就绪反复空转」——Blocked 等待挂载信号不重排、Retrying 有限递增退避、Abandoned 明确放弃）",
   "messages": {
     "UiThreadMarshaler_timeout": {
       "template": "[UI封送] 等待超时 — stage={stage}, budgetMs={budgetMs}, lastQueueWaitMs={lastQueueWaitMs}, peakQueueWaitMs={peakQueueWaitMs}, note={note}",
       "level": "Warning",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "engine.texture.publish": {
       "template": "[引擎] 纹理发布汇总（≥1s） — created={created}, reused={reused}, copiedBytes={copiedBytes}, size={width}x{height}, cachedSections={cached}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "engine.batch": {
       "template": "[引擎] 批量通道汇总（≥1s） — calls={calls}, cards={cards}, lastCards={lastCards}, itemsCreated={itemsCreated}, itemsReused={itemsReused}, frameCreated={frameCreated}, frameReused={frameReused}, cardFailures={cardFailures}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "engine.batch.fallback": {
       "template": "[引擎] 批量通道不可用，回退逐卡路径 — reason={reason}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "engine.pool.budget": {
       "template": "[引擎] 段池预算账（形状签名类别：容量档/登记路径变化才发 + 30s 心跳折叠计数）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
-      "level": "Info",
-      "category": "General"
+      "category": "General",
+      "factKey": [
+        "generation"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "engine.frame-section.fallback": {
       "template": "[引擎] 帧段预建回退逐卡路径（慢路径）— cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.begin": {
       "template": "[飞行] 开始 — card={card}, face={face}, bounds={bounds}, dpi={dpi}, generation={generation}, bound={bound}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.capture": {
       "template": "[飞行] 卡面捕获成功 — card={card}, face={w}x{h}, path={path}, ms={ms}, children={children}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.degrade.capture": {
       "template": "[飞行] 卡面捕获降级 — card={card}, reason={reason}, children={children}, face={face}, bounds={bounds}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.end": {
       "template": "[飞行] 结束 — card={card}, updates={updates}, composeDelta={composeDelta}, writeback={writeback}, refreshed={refreshed}, bounds={bounds}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.end.unknown": {
       "template": "[飞行] 结束未知飞行（无对应 begin） — card={card}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.writeback.failed": {
       "template": "[飞行] 布局写回失败 — card={card}, error={error}, target={target}, restored={restored}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.writeback.skipped": {
       "template": "[飞行] ECS 布局写回跳过 — card={card}, detail={detail}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.cancel": {
       "template": "[飞行] 取消（不写布局） — card={card}, updates={updates}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "card.flight.degraded": {
       "template": "[飞行] 降级（无覆盖层，直接落位） — card={card}, reason={reason}, face={face}, bounds={bounds}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderCollectStage_zero_count_degraded": {
       "template": "[渲染] 收集为空，结果判失败 — scope={scope}, note={note}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderValidationStage_validator_exception": {
       "template": "[渲染] 校验器异常已隔离 — scope={scope}, type={type}, error={error}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "SkinDecorator_unsupported": {
       "template": "[装饰器] 不支持（未装主题） — type={type}, material={material}, channel={channel}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_frame_host_unavailable": {
       "template": "[装饰器] 边框宿主缺边描边 — type={type}, family={family}, material={material}, reason={reason}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_issues": {
       "template": "[装饰器] 解析期问题 — type={type}, material={material}, issues={issues}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_material_unresolved": {
       "template": "[装饰器] 材质未解析 — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_material_pending": {
       "template": "[装饰器] 材质待定（目录未就绪，非缺口） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "level": "Debug",
+      "role": "fact.detail"
     },
     "SkinDecorator_material_not_applicable": {
       "template": "[装饰器] 绘制材质不适用（属性通道无需 draw 面） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_material_resolved": {
       "template": "[装饰器] 材质已解析（撤销先前未解析记录） — type={type}, name={name}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_property_color_source": {
       "template": "[装饰器] 属性面颜色来源（来源变化才落一条） — type={type}, control={control}, material={material}, source={source}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.compose.geometry_mismatch": {
       "template": "[表面] 合成几何不一致（快照采集几何 ≠ 当前控件几何；切片按已发布几何裁） — window={window}, frame={frame}, captured={captured}, live={live}, cards={cards}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_fallback_below_minimum": {
       "template": "[装饰器] 回退越过最低档 — type={type}, family={family}, material={material}, step={step}, minimum={minimum}, policy={policy}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_splitter_restored": {
       "template": "[布局] 分隔条比例已恢复 — scope={scope}, control={controlName}, ratio={ratio}",
       "level": "Info",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "ConfigDrivenControlFactory_layout_cache_stale": {
       "template": "[布局] 用户比例缓存已失效（回退配置设计值） — scope={scope}, control={controlName}, ratio={ratio}, configured={configured}, reason={reason}",
       "level": "Info",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "Ui_ResetLayoutState": {
       "template": "[布局] 用户布局态已重置 — scope={scope}",
       "level": "Info",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "Layout_MinWidth_Overflow": {
       "template": "[布局] 最小宽度溢出 — effective={effective}, nominalWidth={nominalWidth}, minWidthPx={minWidthPx}, allocatedWidth={allocatedWidth}, overflowPx={overflowPx}",
       "level": "Warn",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "Layout_Allocation_NotAdopted": {
       "template": "[布局] 分配记录与当前父矩形不符（本趟不采用，按当前父矩形重算并套最小宽下界）— scope={scope}, count={count}, sample={sample}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "Layout_Band_Overflow": {
       "template": "[布局] 行带溢出（带级汇总，成员明细内附） — parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, infeasible={infeasible}, minSumPx={minSumPx}, memberCount={memberCount}, members={members}",
       "level": "Warn",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "Layout_Band_Overflow_Summary": {
       "template": "[布局] 行带溢出汇总（父级一行；带级明细仅在结构不可容纳时另落） — parent={parent}, bandCount={bandCount}, infeasibleBands={infeasibleBands}, parentWidth={parentWidth}, maxOverflowPx={maxOverflowPx}, worstBandTop={worstBandTop}, minSumPx={minSumPx}, memberCountSum={memberCountSum}",
-      "level": "Warn",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "SkinAppearance_Install": {
       "template": "[皮肤] 外观装配完成 — enabled={enabled}, profile={profile}, carrier={carrier}, catalog={catalog}, catalogProperty={catalogProperty}, global={global}, globalProperty={globalProperty}, layers={layers}, unresolvedTokens={unresolvedTokens}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_consumer_failed": {
       "template": "[皮肤] 切档后的消费方处理失败（不回滚切档结果） — profile={profile}, message={message}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_commit_failed": {
       "template": "[皮肤] 外观档切换失败（已回滚，不落盘） — target={target}, carrier={carrier}, stage={stage}, previous={previous}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_rollback_failed": {
       "template": "[皮肤] 外观档回滚失败（已退化为卸载着色） — target={target}, previous={previous}, carrier={carrier}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceQualitySettings_tier_unsupported_ignored": {
       "template": "[皮肤] 画质档 tier=Unsupported 视为未设置，回落声明默认 — scope={scope}, value={value}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "surface.refresh": {
       "template": "[表面] 窗口帧刷新调度 — name={name}, data={data}, error={error}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.refresh.failed": {
       "template": "[表面] 窗口帧刷新失败（已按可见降级继续） — slot={slot}, stage={stage}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.refresh.failed.repeat": {
       "template": "[表面] 帧刷新失败（持续，同槽同阶段同主体） — slot={slot}, stage={stage}, count={count}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.present_model.source": {
       "template": "[表面] 呈现模型来源（计划缺失/已发布都必须可指认） — reason={reason}, presentModel={presentModel}, planFingerprint={planFingerprint}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "reason"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "SurfaceThemeRuntime_page_decision": {
       "template": "[表面] 页底决策（同码只落一次，分码计数见快照） — reason={reason}, view={view}, body={body}, composition={composition}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "reason"
+      ]
     },
     "surface-frame-view-unavailable": {
       "template": "[表面] 窗口帧视图声明不可用（显式回退，不静默内联） — view={view}, reason={reason}, action={action}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDiagnostics_light_push_failed": {
       "template": "[表面] 锚点推送失败（落界/落地分离判定；每 viewer 实例一条） — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDiagnostics_carrier_projection": {
       "template": "[表面] 载体投影（逐载体换算证据） — carrier={carrier}, world={world}, origin={origin}, local={local}, reconstructed={reconstructed}, rect={rect}, inside={inside}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_paint_failed": {
       "template": "[皮肤] 绘制帧失败（已记录 Failed 报告并继续，不中断重绘） — type={type}, control={control}, material={material}, exception={exception}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_skipped": {
       "template": "[皮肤] 绘制跳过（无快照面，回落到属性实心面） — material={material}, skipped={skipped}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, suppressed={suppressed}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_paint_free_unavailable": {
       "template": "[皮肤] 无法置为不绘制命中区（整窗合成路径将退化为控件自绘覆盖） — type={type}, control={control}, reason={reason}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface-anchor-collision": {
       "template": "[表面] 多 viewer 锚点值相同（疑换算共用） — signature={signature}, first={first}, second={second}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "WinFormApplier_SkinAttachFailed": {
       "template": "[皮肤] 控件装配失败（已按可见降级继续，不中断整页渲染） — nodeId={nodeId}, type={type}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "EcsGate_DoLoadAndRender_mount": {
       "template": "EcsGate 渲染挂载统计 — scope={scope}, succeeded={succeeded}, collected={collectedCount}, applied={appliedCount}, mounted={mountedCount}, orphan={orphanCount}, hostActualChildCount={hostActualChildCount}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_tracked": {
       "template": "布局子系统：注册宿主 Resize 源 — scope={scope}, host={host}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutFirstShow_mount": {
       "template": "首显取证·挂载入口 — scope={scope}, partRender={partRender}, host={host}, hostClient={hostClient}, layoutSubsystem={layoutSubsystem}, reflowNowInvoked={reflowNowInvoked}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutFirstShow_basis": {
       "template": "首显取证·基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basis={basis}, basisSource={basisSource}, result={result}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutFirstShow_reflow": {
       "template": "首显取证·重排执行 — scope={scope}, readiness={readiness}, hostClient={hostClient}, basisBefore={basisBefore}, basisAfter={basisAfter}, executed={executed}, updated={updated}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutFirstShow_geometry": {
       "template": "首显取证·几何信号 — scope={scope}, hostClient={hostClient}, cachedBefore={cachedBefore}, cachedAfter={cachedAfter}, changed={changed}, quiet={quiet}, suppressed={suppressed}, scheduled={scheduled}",
       "level": "Info",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "LayoutFirstShow_project": {
       "template": "首显取证·投影 — scope={scope}, call={call}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}, relBasis={relBasis}, ecsBasis={ecsBasis}, physicalBasis={physicalBasis}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutFirstShow_splitter": {
       "template": "首显取证·分割条 — scope={scope}, control={control}, ratio={ratio}, ecsWidth={ecsWidth}, physicalWidth={physicalWidth}, distance={distance}, physicalDistance={physicalDistance}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_untracked": {
       "template": "布局子系统：退订宿主 Resize — scope={scope}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_reflow": {
       "template": "布局子系统反应式重排（仅 Bounds 投影） — scope={scope}, updated={updated}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_reflow_converged": {
       "template": "布局子系统重排已收敛（本轮投影无实际变更，幂等短路） — scope={scope}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_unchanged": {
       "template": "布局失效值差门控：宿主 Resize 提醒但几何未变，跳过重排调度 — scope={scope}, geometry={geometry}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_blocked": {
       "template": "布局收敛状态机：宿主未挂载/Form，等待挂载信号，不重排不空转 — scope={scope}, note={note}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_retrying": {
       "template": "布局收敛状态机：宿主/基准瞬态未就绪，有限递增退避重试 — scope={scope}, attempt={attempt}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_abandoned": {
       "template": "布局收敛状态机：宿主/基准连续未就绪，退避预算耗尽，明确放弃（有效几何或重新挂载可自愈） — scope={scope}, note={note}, attempt={attempt}, host={host}, hostClient={hostClient}, parentClient={parentClient}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_revived": {
       "template": "布局收敛状态机：Abandoned 隔离已解除（有效几何/有效重排请求到达） — scope={scope}, reason={reason}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_zero_yield_projection": {
       "template": "布局投影 0 产出取证（只对 totalChanged==0 打一行，用于确认第二次投影是否来自 Reflow 收敛循环） — scope={scope}, caller={caller}, round={round}, basisFeedback={basisFeedback}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutScheduler_work_failed": {
       "template": "布局调度器执行失败 — scope={scope}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutScheduler_drain_budget_exhausted": {
       "template": "布局调度器排空预算耗尽，剩余待重算作用域滞留，已重新调度 — pendingCount={pendingCount}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutScheduler_drain_reschedule_giveup": {
       "template": "布局调度器放弃重新调度 — scope={scope}, budgetKind={budgetKind}, decision={decision}, pendingCount={pendingCount}, consecutive={consecutive}, note={note}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "VisibilityContract_self_heal_requested": {
       "template": "可见性契约违规已入队自愈重渲染（2s 节流窗） — scope={scope}, violated={violated}, stillViolated={stillViolated}, healableViolated={healableViolated}",
       "level": "Warning",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "OnSplitterMoved_truth_update": {
       "template": "Splitter 拖拽真源回灌 — entity={entityId}, ratio={ratio}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_render_outcome": {
       "template": "ScopeLifecycleAdapter 渲染判据 — scope={scope}, config={configPath}, renderSucceeded={renderSucceeded}, rootAttached={rootAttached}, hostActualChildCount={hostActualChildCount}, contentMounted={contentMounted}, mountVisible={mountVisible}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindByName_null_or_empty": {
       "template": "[ControlRegistryAwareFinder] FindByName: name is null or empty",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_Not_found": {
       "template": "[ControlRegistryAwareFinder] Not found: name={name}, openFormsCount={openFormsCount}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_Found_in_lookup": {
       "template": "[ControlRegistryAwareFinder] Found in lookup: name={name}, source={source}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "CsgEntryPoint_Collect_start": {
       "template": "CsgEntryPoint: 开始收集 ECS World 状态",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "CsgEntryPoint_Collect_complete": {
       "template": "CsgEntryPoint: ECS World 状态收集完成, entityCount={entityCount}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsInputPort_LoadConfig_complete": {
       "template": "EcsInputPort: UI 配置加载完成, rootEntityId={rootEntityId}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsInputPort_RegisterWorkflows": {
       "template": "EcsInputPort: 配置侧工作流注册完成, workflowCount={workflowCount}, names={names}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsInputPort_ApplyDataChange_start": {
       "template": "EcsInputPort: 开始应用数据变更: entityId={entityId}, componentType={componentType}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormsOutputPort_ApplySnapshot_start": {
       "template": "WinFormsOutputPort: 开始应用 WinFormSnapshot, controlCount={controlCount}, relationCount={relationCount}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "WinFormsOutputPort_Skip_ChildNotReady": {
       "template": "WinFormsOutputPort: 子控件未就绪跳过挂载 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, note={note}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormsOutputPort_Skip_ParentNotReady": {
       "template": "WinFormsOutputPort: 父控件未就绪跳过挂载 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, note={note}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "SyncActualContainerSizes_mismatch": {
       "template": "SyncActualContainerSizes: 容器尺寸不一致 — entityId={entityId}, controlName={controlName}, controlType={controlType}, ecsWidth={ecsWidth}, ecsHeight={ecsHeight}, actualWidth={actualWidth}, actualHeight={actualHeight}, note={note}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "SyncActualContainerSizes_combo_exempted": {
       "template": "SyncActualContainerSizes: ComboBox DropDownList 高度平台豁免 — entityId={entityId}, controlName={controlName}, ecsWidth={ecsWidth}, ecsHeight={ecsHeight}, actualWidth={actualWidth}, actualHeight={actualHeight}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "SyncActualContainerSizes_failed": {
       "template": "SyncActualContainerSizes: 读取容器尺寸失败 — entityId={entityId}, controlName={controlName}, error={error}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_FindControl_ParseFailed": {
       "template": "Apply 跳过: Entity 解析失败 — nodeId={nodeId}, name={name}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_Apply_skipped_empty": {
       "template": "WinFormApplier: 空快照跳过应用",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_Skip_CreateFailed": {
       "template": "Apply 跳过: 控件创建失败 — nodeId={nodeId}, type={type}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_Skip_RelationControlNotFound": {
       "template": "Apply 跳过: 关系控件未找到（孤儿控件）— parentId={parentId}, childId={childId}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_Skip_MountFailed": {
       "template": "Apply 跳过: 挂载失败 — parentId={parentId}, childId={childId}, targetPanel={targetPanel}（父/子未就绪、目标面板无效、或 AddControl 失败如 TabPage 无 TabControl 宿主）",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_Skip_PhysicallyNotMounted": {
       "template": "Apply 跳过: 物理核验失败（AddControl 返回 true 但控件未实际入宿主）— parentId={parentId}, childId={childId}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormApplier_ApplyResult_summary": {
       "template": "WinFormApplier 挂载结果: {summary}, allMounted={allMounted}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "RenderPipelineComposition_Execute_summary": {
       "template": "RenderPipelineComposition: 执行管线 — scope={scope}, rootEntityId={rootEntityId}, collectedCount={collectedCount}, appliedCount={appliedCount}, elapsedMs={elapsedMs}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "CsgCollectSnapshot_summary": {
       "template": "CsgEntryPoint: WinFormSnapshot 收集完成 — scope={scope}, controlCount={controlCount}, relationCount={relationCount}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "EventBindingSystem_no_pending_entities": {
       "template": "EventBindingSystem: {message}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ContainerCommandExecutor_Load_NotSucceeded": {
       "template": "ContainerCommandExecutor: 配置加载未成功 — scope={scope}, configPath={configPath}, error={error}, nodeCount={nodeCount}, configVersion={configVersion}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ConfigLoadRender_RenderIntoContent": {
       "template": "ConfigLoadRender: 渲染进主内容区 — configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderStageRunner_ActualHostChildCount": {
       "template": "RenderStageRunner: 宿主真实子控件数 — scope={scope}, host={host}, childCount={childCount}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "RenderStageRunner_ActualHostChildCount_normal": {
       "template": "RenderStageRunner: 宿主真实子控件数 — scope={scope}, host={host}, childCount={childCount}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderValidationStage_summary": {
       "template": "RenderValidationStage 校验汇总 — scope={scope}, summary={summary}, issues={issues}",
       "level": "Info",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "RenderValidationStage_details": {
       "template": "RenderValidationStage 校验详情 — scope={scope}, detail={detail}",
       "level": "Warning",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "HostMountService_NotResolved": {
       "template": "HostMountService: 宿主未解析，root 未挂载 — scope={scope}, note={note}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HostMountService_RootControlFallbackByName": {
       "template": "HostMountService: root 控件按实体未命中，退化为按名解析 — scope={scope}, rootName={rootName}, fallbackHit={fallbackHit}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HostMountService_RootControlFallbackByName_debug": {
       "template": "HostMountService: root 控件按实体未命中，退化为按名解析 — scope={scope}, rootName={rootName}, fallbackHit={fallbackHit}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HostMountService_RootControlNotFound": {
       "template": "HostMountService: root 控件不可解析，root 未挂 Form — scope={scope}, rootEntity={rootEntity}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HostMountService_RootIsHost": {
       "template": "HostMountService: root 控件==宿主，跳过物理挂载（疑似残留名字映射）— scope={scope}, note={note}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HostMountService_AttachedRoot": {
       "template": "HostMountService: root 物理挂载成功 — scope={scope}, rootName={rootName}, hostName={hostName}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "HostMountService_RootMountedVisual": {
       "template": "HostMountService: root 挂载后可见性诊断 — scope={scope}, rootName={rootName}, rootSize={rootSize}, rootDock={rootDock}, rootAnchor={rootAnchor}, rootVisible={rootVisible}, rootParent={rootParent}, hostName={hostName}, hostClient={hostClient}, hostChildCount={hostChildCount}, hostParentChain={hostParentChain}, note={note}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HostMountService_selfheal_failed": {
       "template": "HostMountService: 自愈布局失败（已忽略，不阻断挂载）— host={host}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "Layout_Positions": {
       "template": "布局位置报告:\n{detail}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "detail"
+      ]
     },
     "Layout_Report": {
       "template": "布局报告:\n表单数量: {formCount}, 控件数量: {controlCount}, 命名容器数: {containerCount}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "formCount"
+      ]
     },
     "Layout_JsonReport": {
       "template": "布局 JSON 报告:\n{json}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "json"
+      ]
     },
     "Layout_Overlaps": {
       "template": "布局重叠检测 — totalControls={totalControls}, totalPairs={totalPairs}, problematicCount={problematicCount}, hasOverlaps={hasOverlaps}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "totalControls"
+      ]
     },
     "Layout_Overlaps_ProblemReport": {
       "template": "布局重叠问题报告:\n{report}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "report"
+      ]
     },
     "EventPlatform_handler_error": {
       "template": "EventPlatform: 事件处理异常 — eventType={eventType}, source={source}, error={error}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsGate_audit_before": {
       "template": "EcsGate: 审计(前) — operationName={operationName}, operationId={operationId}, timestamp={timestamp}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsGate_audit_after": {
       "template": "EcsGate: 审计(后) — operationName={operationName}, operationId={operationId}, elapsedMs={elapsedMs}, result={result}, detail={detail}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsGate_audit_error": {
       "template": "EcsGate: 审计(错误) — operationName={operationName}, operationId={operationId}, error={error}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "LayoutConvergenceReport": {
       "template": "布局收敛报告 — scope={scope}, total={total}, valid={valid}, zeroSized={zeroSized}, missing={missing}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "LayoutConvergenceReport_violated": {
       "template": "布局收敛报告违规 — scope={scope}, total={total}, valid={valid}, zeroSized={zeroSized}, missing={missing}, problems={problems}, problemsTruncated={problemsTruncated}, problemsTotal={problemsTotal}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutConvergenceReport_not_computed": {
       "template": "布局收敛结论未成立（尚无已计算布局，不作违规结论） — scope={scope}, total={total}, missing={missing}, reason={reason}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutConvergenceReport_basis_blocked": {
       "template": "布局基准未就绪（声明值兜底被契约拒绝，保持 Pending，不计入缺失） — scope={scope}, count={count}, entities={entities}",
       "level": "Info",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "LayoutConvergenceReport_deferred": {
       "template": "布局收敛报告延后（投影尚未完成，不产出违规结论） — scope={scope}, reason={reason}, epoch={epoch}, projectedEpoch={projectedEpoch}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutConvergenceCycle_violated": {
       "template": "布局收敛循环未收敛（达上限仍有产出） — scope={scope}, passes={passes}, maxPasses={maxPasses}, remaining={remaining}, dirty={dirty}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutConvergenceProjection_violated": {
       "template": "投影收敛循环未收敛（达上限仍有变更） — scope={scope}, passes={passes}, maxPasses={maxPasses}, targets={targets}, changedLastPass={changedLastPass}, totalChanged={totalChanged}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutContract_basis_not_host": {
       "template": "布局契约违规·基准非物理宿主 — entity={entity}, basis={basis}, source={source}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutContract_entry_bypassed": {
       "template": "布局契约违规·几何重算绕过 LayoutSubsystem — scope={scope}, source={source}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_suppressed_in_project": {
       "template": "投影期几何信号被静音（已记账，投影结束后按最新宿主几何补判） — scope={scope}, geometry={geometry}, deferred={deferred}",
       "level": "Info",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "LayoutSubsystem_geometry_refired_after_project": {
       "template": "投影期发生真实宿主几何变化，投影结束后补发一次重排（绕过值差门控） — scope={scope}, suppressedChanges={suppressedChanges}",
       "level": "Info",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "LayoutSubsystem_basis_drift_in_reflow": {
       "template": "投影期基准漂移（本轮使用的基准 ≠ 落定基准，已补排下一轮）— scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_deferred_next_round": {
       "template": "投影期几何漂移已在本工作项内追加第 2 轮 — scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_reflow_unconverged": {
       "template": "重排两轮仍未收敛（不再自我排下一轮）— scope={scope}, rounds={rounds}, basisFeedback={basisFeedback}, geometryMoved={geometryMoved}, used={used}, settled={settled}, updated={updated}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_deferred_drained": {
       "template": "投影期抑制的几何信号已消费 — scope={scope}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis": {
       "template": "宿主基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_already_aligned": {
       "template": "宿主基准决议（已对齐跳过） — scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_skip": {
       "template": "宿主基准决议（跳过） — scope={scope}, reason={reason}, host={host}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_root_not_found": {
       "template": "宿主基准决议失败（root 未找到） — scope={scope}, rootName={rootName}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_unavailable": {
       "template": "宿主基准决议失败（宿主与父面板客户区均不可用） — scope={scope}, host={host}, reason={reason}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "OnSplitterMoved_audit_failed": {
       "template": "分割条拖拽审计失败 — entityId={entityId}, error={error}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_start": {
       "template": "ECS 事件分发开始 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, budgetMs={budgetMs}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "opId"
+      ]
     },
     "EcsEventBus_Dispatch_completed": {
       "template": "ECS 事件分发完成 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, success={success}, landed={landed}, outcome={outcome}, elapsedMs={elapsedMs}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "opId"
+      ]
     },
     "EcsEventBus_Dispatch_output_failed": {
       "template": "ECS 事件写回阶段异常（阶段归因 OutputWrite）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_scope_failed_aggregate": {
       "template": "ECS 事件指向 Failed 作用域（已聚合跳过）— controlName={controlName}, failedScopes={failedScopes}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_empty": {
       "template": "ECS 事件输出为空（指定输出目标但函数无输出值）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, outputType={outputType}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_skip": {
       "template": "ECS 事件输出显式跳过（RenderOutput.Skip：不写，合法决策）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "opId"
+      ]
     },
     "EcsEventBus_Dispatch_output_plan_unlanded": {
       "template": "ECS 事件输出计划未落地（目标非 HtmlViewer / 未装配计划执行器 / 执行异常）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, targetType={targetType}, executorPresent={executorPresent}, planKind={planKind}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_plan_via_page": {
       "template": "ECS 事件计划产物经页面运行时落地（未声明 output，目标=触发元素所属页面）— opId={opId}, controlName={controlName}, functionName={functionName}, planKind={planKind}, targets={targets}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "opId"
+      ]
     },
     "EcsEventBus_Dispatch_output_unresolved": {
       "template": "ECS 事件计划产物无落地目标（已丢弃）— opId={opId}, controlName={controlName}, functionName={functionName}, reason={reason}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "HtmlBridge_Diagnostic": {
       "template": "HTML 桥诊断 — category={category}, message={message}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "category"
+      ]
     },
     "HtmlBridge_DiagnosticProblem": {
       "template": "HTML 桥诊断（问题）— category={category}, message={message}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_no_target": {
       "template": "ECS 事件文本产物无 output 目标（声明常态，未回写）— opId={opId}, controlName={controlName}, functionName={functionName}, outputType={outputType}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_appended": {
       "template": "ECS 事件输出追加写（outputMode=append，终端语义）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "opId"
+      ]
     },
     "EcsEventBus_Dispatch_output_region_written": {
       "template": "ECS 事件输出写入页面区域 — opId={opId}, controlName={controlName}, functionName={functionName}, region={region}, append={append}, status={status}",
       "level": "Info",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "opId"
+      ]
     },
     "EcsEventBus_Dispatch_output_region_rejected": {
       "template": "ECS 事件输出区域目标被拒绝（未声明/无区域写者）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, region={region}, reason={reason}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_region_failed": {
       "template": "ECS 事件输出区域写入失败 — opId={opId}, controlName={controlName}, functionName={functionName}, region={region}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch": {
       "template": "ECS 事件分发 — controlName={controlName}, eventName={eventName}, functionName={functionName}, parameters={parameters}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_entity_not_found": {
       "template": "ECS 事件分发失败（实体未找到） — controlName={controlName}, eventName={eventName}",
-      "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "controlName"
+      ],
+      "level": "Info"
     },
     "ScopeAwareResolver_cross_scope_fallback": {
       "template": "跨作用域回退（目标不在活动 scope）: controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
-
     "EcsEventBus_Dispatch_no_bindings": {
       "template": "ECS 事件分发跳过（实体无事件绑定） — controlName={controlName}, eventName={eventName}, entityId={entityId}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_no_match": {
       "template": "ECS 事件分发未命中订阅 — controlName={controlName}, eventName={eventName}, entityId={entityId}, availableEvents={availableEvents}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_function_failed": {
       "template": "ECS 事件函数执行失败 — controlName={controlName}, eventName={eventName}, functionName={functionName}, opId={opId}, outcome={outcome}, budgetMs={budgetMs}, error={error}, hint={hint}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_signal_lost": {
       "template": "ECS 事件函数完成信号未落定 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, outcome={outcome}, elapsedMs={elapsedMs}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Parameter_source_missing": {
       "template": "ECS 事件参数源控件缺失 — controlName={controlName}, eventName={eventName}, functionName={functionName}, sourceName={sourceName}, targetName={targetName}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue": {
       "template": "ECS 状态写入 — controlName={controlName}, value={value}, entityId={entityId}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_AppendValue": {
       "template": "ECS 状态追加写（终端语义） — controlName={controlName}, appendedLength={appendedLength}, totalLength={totalLength}, written={written}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_projection": {
       "template": "ECS 状态写入物理投影 — controlName={controlName}, entityId={entityId}, value={value}, controlFound={controlFound}, physicalAfter={physicalAfter}, projection={projection}, error={error}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_projection_failed": {
       "template": "ECS 状态写入投影失败 — controlName={controlName}, entityId={entityId}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_canonical": {
       "template": "ECS 状态写入（契约写后规范值回写） — controlName={controlName}, value={value}, canonical={canonical}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ControlStaticData_applied": {
       "template": "静态数据应用 — controlName={controlName}, controlType={controlType}, itemCount={itemCount}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_GetValue_contract_failed": {
       "template": "ECS 状态读取契约失败 — controlName={controlName}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_LiveText_unavailable": {
       "template": "DOM 承载控件活文档文本不可用，回落既有读链（ECS 快照可能陈旧） — controlName={controlName}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_LiveText_failed": {
       "template": "DOM 承载控件活文档文本读取失败，回落既有读链 — controlName={controlName}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "InputCapturePort_Subscribed": {
       "template": "输入采集端口挂接 — controlName={controlName}, entityId={entityId}, controlType={controlType}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EventBindingSystem_binding_skipped": {
       "template": "物理事件挂接有跳过（手动点击将无响应）— entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
       "level": "Error",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "EventBindingSystem_binding_result": {
       "template": "物理事件挂接结果 — entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
       "level": "Info",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.terminal",
+      "factKey": [
+        "entityCount"
+      ]
     },
     "PropertyApplier_Dock_applied": {
       "template": "原生 Dock 应用 — controlName={controlName}, dock={dock}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "PropertyApplier_Dock_parse_failed": {
       "template": "原生 Dock 解析失败 — controlName={controlName}, dockRaw={dockRaw}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "RenderRequestQueue_Enqueue": {
       "template": "渲染请求入队 — scope={scope}, scopeAll={scopeAll}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
-      "level": "Info",
-      "category": "General"
+      "category": "General",
+      "factKey": [
+        "scope"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "RenderRequestQueue_render_failed": {
       "template": "渲染请求执行失败 — scope={scope}, kind={kind}, reason={reason}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderRequestQueue_render_unsuccessful": {
       "template": "渲染请求未成功 — scope={scope}, kind={kind}, reason={reason}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderRequestQueue_incremental_done": {
       "template": "增量渲染完成 — scope={scope}, reason={reason}, result={result}",
       "level": "Debug",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "RenderRequestQueue_fullLoad_no_statecenter": {
       "template": "FullLoad 缺少 IStateCenter — scope={scope}, configPath={configPath}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "VisibilityContract_violated": {
       "template": "可见性契约违规 — scope={scope}, controlName={controlName}, intent={intent}, size={size}, visible={visible}, inHost={inHost}, isStructural={isStructural}, parent={parent}, actualLeft={actualLeft}, actualTop={actualTop}, hostSize={hostSize}, hostRect={hostRect}, controlRect={controlRect}, ecsLayout={ecsLayout}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "VisibilityContract_semantic_exempt": {
       "template": "可见性契约豁免（语义合法态） — scope={scope}, controlName={controlName}, intent={intent}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "RenderVisibilityCheckStage_skipped_not_applied": {
       "template": "可见性检查跳过（布局未应用） — scope={scope}, reason={reason}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "RenderVisibilityCheckStage_deferred_host_zero_client": {
       "template": "可见性检查延后（宿主客户区 0×0，布局未就位） — scope={scope}, host={host}, reason={reason}",
       "level": "Debug",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "VisibilityContract_summary_violated": {
       "template": "可见性契约汇总（违规） — scope={scope}, checkedCount={checkedCount}, violated={violated}, stillViolated={stillViolated}, cleared={cleared}, structuralViolated={structuralViolated}",
       "level": "Warning",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "VisibilityContract_summary_structural": {
       "template": "可见性契约汇总（结构类违规，不自愈）— scope={scope}, checkedCount={checkedCount}, structuralViolated={structuralViolated} — {note}（config-error：请人工修配置）",
       "level": "Error",
-      "category": "Layout"
+      "category": "Layout",
+      "role": "fact.detail"
     },
     "VisibilityContract_ok": {
       "template": "可见性契约通过 — scope={scope}, checkedCount={checkedCount}, cleared={cleared}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_invalid_hiddenSemantics": {
       "template": "hiddenSemantics 值无效 — controlName={controlName}, value={value}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_tabpage_misnested": {
       "template": "配置结构错误：tabpage 必须嵌套于 tabcontrol 内 — controlName={controlName}, parentType={parentType}（TabPage 直接挂到 {parentType} 无 TabControl 宿主将不显示，请将该 tabpage 移入 tabcontrol 的 controls）",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_splitterpanel_misnested": {
       "template": "配置结构错误：splitterpanel 必须嵌套于 splitcontainer 内 — controlName={controlName}, parentType={parentType}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_tabcontrol_nonpage_child": {
       "template": "配置结构错误：tabcontrol 的直接子控件必须为 tabpage — controlName={controlName}, childType={childType}, parentType={parentType}",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_container_leaf": {
       "template": "配置结构错误：容器（tabcontrol/splitcontainer）不得作为叶子 — controlName={controlName}, type={type}（无任何子控件声明）",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "WinFormsControlAdapter_Skip_TabPageNoTabControl": {
       "template": "挂载失败：TabPage 未嵌套于 TabControl 宿主 — parent={parent}, child={child}（配置误嵌套：TabPage 直接挂到 {parent} 无 TabControl 宿主将不显示，请将该 tabpage 移入 tabcontrol 的 controls）",
       "level": "Error",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_pending": {
       "template": "初始化命令未达相位前置，登记 pending 待重放（B3） — scope={scope}, command={command}, requires={requires}",
       "level": "Debug",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_ok": {
       "template": "初始化命令执行完成 — scope={scope}, command={command}",
       "level": "Debug",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_render_rejected": {
       "template": "ScopeLifecycleAdapter 渲染被拒绝（未进入渲染段） — scope={scope}, config={configPath}, stage={stage}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.State"
+      "category": "FrontEndDriven.State",
+      "role": "fact.detail"
     },
     "ScopeReplacementLedger_end": {
       "template": "作用域替换事务完成（提交/回滚；归属门恢复按候选判定）— scope={scope}, depth={depth}",
-      "level": "Info",
-      "category": "FrontEndDriven.State"
+      "category": "FrontEndDriven.State",
+      "factKey": [
+        "scope"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "ControlHost_target_ambiguous": {
       "template": "控件寻址无法判定：同一 scope 内同名可见实例多于一个，已拒绝写入 — name={name}, scope={scope}, count={count}, candidates={candidates}",
       "level": "Error",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "ControlHost_target_invisible": {
       "template": "控件寻址跳过：同名控件存在但均不可见，已拒绝写入 — name={name}, scope={scope}, count={count}, intent={intent}",
       "level": "Warning",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "ConfigurationLifecycleManager_bootstrap_failed": {
       "template": "boot 阶段渲染失败，已中止后续阶段 — phase={phase}, scope={scope}, config={configPath}, error={error}",
       "level": "Error",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "frame.pipeline.phases": {
       "template": "[帧管线] 相位账 — window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
       "level": "Info",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
     },
     "surface.backdrop.sample": {
       "template": "[表面] 背板采样证据 — window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.backdrop.layer": {
       "template": "[表面] 分层背板裁片 — depth={depth}, lowerNonEmpty={lowerNonEmpty}, degraded={degraded}, version={version}, card={card}, crop={crop}, lower={lower}, window={window}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.backdrop.layer.summary": {
       "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, degradedFolded={degradedFolded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "frame"
+      ]
     },
     "surface.frame.composed": {
       "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
     },
     "surface.card-face.transient": {
       "template": "[表面] 瞬态缺面（本拍不出帧，上一帧继续留在屏上）— slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "level": "Debug",
+      "role": "fact.detail"
     },
     "threading.work.trace": {
       "template": "[线程] 工作项追踪 — workId={workId}, lane={lane}, purpose={purpose}, affinity={affinity}, cost={cost}, generation={generation}, queueMs={queueMs}, runMs={runMs}, outcome={outcome}, reason={reason}, threadId={threadId}, uiThreadId={uiThreadId}, correlation={correlation}, error={error}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "frame.pipeline.timing": {
       "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "surface.pointer.coalesce": {
       "template": "[指针] 事件合并 — window={window}, dropped={dropped}, windowMs={windowMs}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "frame.pipeline.health": {
       "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
       "level": "Info",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
     },
     "frame.pipeline.compose.thread": {
       "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "frame.pipeline.capture.wait": {
       "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "frame.pipeline.compose.abandoned": {
       "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
       "level": "Info",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
     },
     "surface.log.suppressed": {
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
-      "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ],
+      "level": "Info"
     },
     "surface.frame.compose.segments": {
       "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
@@ -1109,325 +1433,463 @@
       "category": "FrontEndDriven.Perf",
       "fieldContract": {
         "total": "segmentsSumMs",
-        "exclusive": ["pageMs", "cardLoopMs", "fingerprintMs", "prepMs", "batchMs", "tailMs"],
-        "derived": ["residualMs"],
+        "exclusive": [
+          "pageMs",
+          "cardLoopMs",
+          "fingerprintMs",
+          "prepMs",
+          "batchMs",
+          "tailMs"
+        ],
+        "derived": [
+          "residualMs"
+        ],
         "nested": {
           "cardsPrimaryMs": "cardLoopMs",
           "cardsCpuMs": "cardLoopMs",
           "buildFaceMs": "cardLoopMs"
         }
-      }
+      },
+      "role": "fact.detail"
     },
     "surface.frame.host_deferred": {
       "template": "[表面] 帧宿主延迟装配 — window={window}, type={type}, name={name}, reason={reason}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.frame.host_ready": {
       "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}, planFingerprint={planFingerprint}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
     },
     "surface.frame.present_model": {
       "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "window"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface.frame.port": {
       "template": "[表面] 帧端口状态切换 — state={state}, requests={requests}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "state"
+      ]
     },
     "frame.ledger.divergence": {
       "template": "[帧账] 影子对拍差异 — subject={subject}, inflight={inflight}, facet={facet}, legacy={legacy}, ledger={ledger}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "subject"
+      ]
     },
     "surface.frame.present_tick": {
       "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "window"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface.frame.present_unfulfilled": {
       "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, judgedBy={judgedBy}, claimScope={claimScope}, migrationCondition={migrationCondition}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.frame.screen_eval": {
       "template": "[表面] 整屏求值 — window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
     },
     "surface.eval.degraded": {
       "template": "[表面] 求值降级 — window={window}, generation={generation}, reason={reason}, detail={detail}, kept={kept}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.frame.host_unavailable": {
       "template": "[表面] 帧宿主不可用 — window={window}, type={type}, reason={reason}, exception={exception}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.frame.pending": {
       "template": "[表面] 引擎帧待下一拍（token 未就绪） — reason={reason}, content={content}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.light.mismatch": {
       "template": "[表面] 光帧签名不匹配（请求≠已发布） — request={request}, registry={registry}, content={content}",
-      "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "request"
+      ],
+      "level": "Info"
     },
     "surface.light.pump_null": {
       "template": "[表面] 光泵连续无帧，发布 null（载体回退声明值） — reason={reason}, ticks={ticks}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.light.pump_published": {
       "template": "[表面] 光帧已发布 — coverage={coverage}, cells={cells}, uiThread={uiThread}",
-      "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "coverage"
+      ],
+      "level": "Info"
     },
     "surface.light.pump_reason": {
       "template": "[表面] 光泵取帧失败 — reason={reason}, detail={detail}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.light.pump_reason_ok": {
       "template": "[表面] 光泵已发布新帧（成功路径，非失败） — reason={reason}, detail={detail}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "reason"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface.light.pump_started": {
       "template": "[表面] 光泵启动 — started={started}, intervalMs={intervalMs}, background={background}, uiThread={uiThread}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "started"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface.light.unavailable": {
       "template": "[表面] 光帧不可用（本拍回退声明值） — reason={reason}, count={count}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "reason"
+      ]
     },
     "surface.paint.snapshot-missing": {
       "template": "[表面] 绘制缺卡面快照 — host={host}, edge={edge}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface-frame-session-open": {
       "template": "[表面] 帧会话已开启 — slug={slug}, view={view}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "slug"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface-plan-build": {
       "template": "[表面] 计划构建 — slug={slug}, builds={builds}, degradations={degradations}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "factKey": [
+        "slug"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface.frame.cache": {
       "template": "[表面] 帧缓存周期账 — requests={requests}, hits={hits}, count={count}, bytes={bytes}, retiredBytes={retiredBytes}, evictions={evictions}, rejections={rejections}, peakBytes={peakBytes}, pairRejections={pairRejections}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface-frame-module-unavailable": {
       "template": "[表面] 帧模块不可用（本拍阻塞） — slug={slug}, reason={reason}, exception={exception}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.frame.degraded": {
       "template": "[表面] 引擎帧降级 — reason={reason}, content={content}, resubmitInFlight={resubmitInFlight}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.frame.degraded.repeat": {
       "template": "[表面] 引擎帧降级（持续） — reason={reason}, count={count}, content={content}, resubmitInFlight={resubmitInFlight}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "surface.carrier.projection": {
       "template": "[表面] 载体投影 — carrier={carrier}, anchor={anchor}, frame={frame}, point={point}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "carrier"
+      ]
     },
     "surface.carrier.out-of-bounds": {
       "template": "[表面] 锚点越界（只记账，不夹取） — carrier={carrier}, detail={detail}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "carrier"
+      ]
     },
     "surface.light.degraded": {
       "template": "[表面] 光样降级 — reason={reason}, detail={detail}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "reason"
+      ]
     },
     "surface.wallpaper": {
       "template": "[表面] 壁纸 — code={code}, id={id}, detail={detail}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "code"
+      ]
     },
     "JobRegistry_subscriber_failed": {
       "template": "[任务] 快照通知订阅方异常（已隔离，其余订阅方继续，下一次发布强制重投）— jobId={jobId}, status={status}, delivered={delivered}, failed={failed}, error={error}, message={message}",
       "level": "Warning",
-      "category": "FrontEndDriven.ProductionConsole"
+      "category": "FrontEndDriven.ProductionConsole",
+      "role": "fact.detail"
     },
     "HtmlChannel_attach_failed": {
       "template": "[HTML] 装配失败（已记为可观测失败态，禁止在旧 runtime 上继续分发）— error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Html"
+      "category": "FrontEndDriven.Html",
+      "role": "fact.detail"
     },
     "LayoutScheduler_scope_isolated": {
       "template": "布局调度器隔离作用域（work 连续失败超预算，已从待办摘除并上报，不再静默停更）— scope={scope}, failures={failures}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutScheduler_scope_revived": {
       "template": "布局调度器解除作用域隔离（新调度请求到达）— scope={scope}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "ConfigLoadRender_config_loader_crashed": {
       "template": "配置加载器崩溃（与「非 UI 配置」不再合流）— configPath={configPath}, error={error}, message={message}",
       "level": "Warning",
-      "category": "FrontEndDriven.LoadRender"
+      "category": "FrontEndDriven.LoadRender",
+      "role": "fact.detail"
     },
     "ConfigLoadRender_node_count_probe_failed": {
       "template": "节点数探测失败（不再静默归零，0 无法区分空 scope 与探测异常）— scope={scope}, error={error}, message={message}",
       "level": "Warning",
-      "category": "FrontEndDriven.LoadRender"
+      "category": "FrontEndDriven.LoadRender",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_deferred": {
       "template": "ECS 事件输出未落地（显式 Deferred，不再折成成功）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, attempts={attempts}, error={error}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_parameter_fault": {
       "template": "ECS 事件参数绑定失败（未调用函数）— controlName={controlName}, eventName={eventName}, functionName={functionName}, target={target}, sourceType={sourceType}, reason={reason}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_source_type_unknown": {
       "template": "ECS 事件参数 sourceType 未知（拒绝按 control 猜测）— controlName={controlName}, eventName={eventName}, target={target}, sourceType={sourceType}, accepted={accepted}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_scope_mismatch": {
       "template": "ECS 事件分发拒绝跨作用域命中（严格模式）— controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
       "level": "Warning",
-      "category": "General"
+      "category": "General",
+      "role": "fact.detail"
     },
     "SurfaceRefresh_defer_exhausted": {
       "template": "[表面] 宿主解析延后次数耗尽（终态放弃并上报）— target={target}, attempts={attempts}, reason={reason}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "ConfigurationLifecycleManager_bootstrap_phase": {
       "template": "[启动] 配置生命周期相位完成 — phase={phase}, scope={scope}, elapsedMs={elapsedMs}, succeeded={succeeded}",
-      "level": "Info",
-      "category": "FrontEndDriven.Bootstrap"
+      "category": "FrontEndDriven.Bootstrap",
+      "level": "Debug",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_first_reflow_geometry": {
       "template": "[布局] 首次回流几何快照 — scope={scope}, hostType={hostType}, hostClient={hostClient}, hostBounds={hostBounds}, hostVisible={hostVisible}, formClient={formClient}, formState={formState}, basis={basis}",
-      "level": "Info",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "factKey": [
+        "scope"
+      ],
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "SkinAppearance_PointerLight": {
       "template": "[皮肤] 指针光装配 — enabled={enabled}, weight={weight}, sigma={sigma}, specBoost={specBoost}, htmlLocal={htmlLocal}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "enabled"
+      ]
     },
     "SurfaceResolver_face_summary": {
       "template": "[表面] 解析摘要（面能力 + alpha 处理，可判定属性面等级） — carrier={carrier}, profile={profile}, propertyChannel={propertyChannel}, propertyFill={propertyFill}, propertyAlpha={propertyAlpha}, drawFill={drawFill}, drawAlpha={drawAlpha}, views={views}, propertyViews={propertyViews}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "carrier"
+      ]
     },
     "SkinDecorator_paint_count": {
       "template": "[皮肤] 一次绘制的层统计 — host={host}, material={material}, paintedLayers={paintedLayers}, ok={ok}, degraded={degraded}, failed={failed}, skipped={skipped}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_property_stroke_unavailable": {
       "template": "[皮肤] 控件无法表达描边 — type={type}, material={material}, stroke={stroke}, reason={reason}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDecorator_property_face": {
       "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_GetLiveValue_contract_failed": {
       "template": "[交互] 控件值读取契约失败 — controlName={controlName}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "FunctionExecutedRender_declined": {
       "template": "[重渲染] 按渲染亲和度声明拒绝重渲染（入队前拒绝，非空 scope 不再隐式重绘）— scope={scope}, function={function}, affinity={affinity}, reason={reason}, source={source}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "FunctionExecutedRender_scope_compensated": {
       "template": "[重渲染] 空 scope 已重判补偿（不再静默跳过）— scope={scope}, kind={kind}, reason={reason}, source={source}",
       "level": "Info",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "FunctionExecutedRender_scope_compensation_full": {
       "template": "[重渲染] 空 scope 无法重判，已按 source 有界全量兜底一次 — scope={scope}, reason={reason}, source={source}, fallback={fallback}",
       "level": "Warning",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "FunctionExecutedRender_scope_compensation_failed": {
       "template": "[重渲染] 空 scope 补偿失败（重判与兜底额度均不可用，显式上报）— scope={scope}, reason={reason}, source={source}, fallback={fallback}",
       "level": "Warning",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "FunctionExecutedRender_reflow_merged": {
       "template": "[重渲染] 节流窗口内请求已合并（不丢弃，窗口末尾补一次）— windowMs={windowMs}, mergedTimes={mergedTimes}, landed={landed}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "LayoutProjection_basis_decoupled": {
       "template": "[布局] 投影判据：ECS 未变但物理尺寸与基准脱钩（已回流校准，非静默） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutProjection_basis_reflow_leaf": {
       "template": "[布局] 叶控件原生高度回流（设计行为，非脱钩） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutSubsystem_basis_feedback_rescheduled": {
       "template": "[布局] 基准回流后追加一轮重排（本趟重算用的是旧基准） — scope={scope}, updated={updated}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
-      "note": "2026-11-13 死登记复核：全仓 .cs 无发射点，但属 2026-11-12 布局基准回流批已登记契约、发射点由布局线在途补齐；暂留并标注，待发射点落地后销账。"
+      "note": "2026-11-13 死登记复核：全仓 .cs 无发射点，但属 2026-11-12 布局基准回流批已登记契约、发射点由布局线在途补齐；暂留并标注，待发射点落地后销账。",
+      "role": "fact.detail"
     },
     "Layout_Splitter_ContentUnderflow": {
       "template": "[布局] 分割面板内容最小宽不足（比例合法但内容装不下） — splitter={splitter}, verdict={verdict}, splitterPx={splitterPx}, ratio={ratio}, bar={bar}, firstPanelPx={firstPanelPx}, firstMinContentPx={firstMinContentPx}, secondPanelPx={secondPanelPx}, secondMinContentPx={secondMinContentPx}, deficitPx={deficitPx}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "Layout_Splitter_ContentFitClamped": {
       "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, deficitAfter={deficitAfter}, attempts={attempts}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
       "level": "Info",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.terminal",
+      "factKey": [
+        "splitter"
+      ]
     },
     "Layout_Splitter_ContentFitClampNoProgress": {
       "template": "[布局] 分割面板比例校正无进展（停止校正，保留亏空） — scope={scope}, splitter={splitter}, reason={reason}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, previousDeficitPx={previousDeficitPx}, attempts={attempts}, epoch={epoch}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "RenderRequestQueue_deferred_to_next_frame": {
       "template": "[重渲染] 执行期新请求已排到下一帧（正常帧边界，非异常）— pendingScopes={pendingScopes}, suppressed={suppressed}",
       "level": "Debug",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "Layout_Pending_Unsettled": {
       "template": "[布局] 本趟结算零产出但仍有未稳定实体（本趟未达收敛；本帧不追平；轮次耗尽另由 LayoutConvergenceCycle_violated 承载）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "surface.capture.marshal_timeout.queue": {
       "template": "[表面] 帧采集封送超时（纯排队口径）— window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, workStarted={workStarted}, streak={streak}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "Layout_timing_by_type": {
       "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
@@ -1440,323 +1902,399 @@
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",
-      "factKey": ["scope"]
+      "factKey": [
+        "scope"
+      ]
     },
     "LayoutProjection_decision_trace": {
       "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",
       "level": "Debug",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "surface.capture.marshal.timing": {
       "template": "[表面] 采集封送（排队/执行/往返分账）— window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, queueMs={queueMs}, execMs={execMs}, roundTripMs={roundTripMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}, cardBlits={cardBlits}, captureSkips={captureSkips}, evalRuns={evalRuns}, evalTiles={evalTiles}, evalFailures={evalFailures}",
       "level": "Debug",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "surface.capture.source_inactive": {
       "template": "[表面] 帧源判定失活（连续采集封送超时） — window={window}, streak={streak}, timeoutMs={timeoutMs}, timeouts={timeouts}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "UiDispatcher_dispatch_slow": {
       "template": "[UI] 封送慢（超过阈值，继续等待真实完成，不截断）— sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
       "level": "Warning",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "UiDispatcher_dispatch_abandoned": {
       "template": "[UI] 封送放弃（到上界未完成；委托可能仍在 UI 队列）— sync={sync}, bound={bound}, giveUpAfterMs={giveUpAfterMs}, elapsedMs={elapsedMs}, control={control}",
       "level": "Warning",
-      "category": "FrontEndDriven.Perf"
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.detail"
     },
     "capability_dropped": {
       "template": "[控件创建] 能力被丢弃（控件仍创建，能力未生效）— entity={entity}, reason={reason}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.terminal",
+      "factKey": [
+        "entity"
+      ],
+      "level": "Warning"
     },
     "CompositeValueWriter_SetValue_no_supported_writer": {
       "template": "[值写入] 无匹配的写入器，值未写入 — controlType={controlType}",
       "level": "Warning",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "ConfigLoadRender_Exception": {
       "template": "[配置加载渲染] 异常（渲染中止，异常已归因）— scope={scope}, configPath={configPath}, error={error}, exceptionType={exceptionType}",
       "level": "Error",
-      "category": "FrontEndDriven.LoadRender"
+      "category": "FrontEndDriven.LoadRender",
+      "role": "fact.detail"
     },
     "ConfigLoadRender_IdempotentSkip": {
       "template": "[配置加载渲染] 幂等跳过（同一配置已加载）— configBaseName={configBaseName}, configPath={configPath}, message={message}",
       "level": "Debug",
-      "category": "FrontEndDriven.LoadRender"
+      "category": "FrontEndDriven.LoadRender",
+      "role": "fact.detail"
     },
     "ConfigLoadRender_NoContentHostReadOnly": {
       "template": "[配置加载渲染] 无内容宿主（只读，不渲染）— configBaseName={configBaseName}, configPath={configPath}, message={message}",
       "level": "Warning",
-      "category": "FrontEndDriven.LoadRender"
+      "category": "FrontEndDriven.LoadRender",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_EntityTreeNotReady_fallback_treewalk": {
       "template": "[控件查找] 实体树未就绪，回退树遍历 — name={name}",
       "level": "Warning",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindByName_not_found_in_entity": {
       "template": "[控件查找] 实体树内未找到 — name={name}, rootType={rootType}",
       "level": "Debug",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindByName_not_found_under_root": {
       "template": "[控件查找] 指定根下未找到 — name={name}, rootType={rootType}",
       "level": "Debug",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindInForm_not_found_in_entity_tree": {
       "template": "[控件查找] 窗体实体树内未找到 — formName={formName}, controlName={controlName}",
       "level": "Debug",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "ControlStaticData_dropped_no_applier": {
       "template": "[控件创建] 静态数据无应用器，已丢弃 — controlName={controlName}, controlType={controlType}",
       "level": "Warning",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "CsgEntryPoint_CollectComponentData_missing_ControlInfoComponent": {
       "template": "[CSG] 实体缺 ControlInfoComponent，已跳过 — entity={entity}, type={type}",
       "level": "Warning",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_completion_consumed": {
       "template": "[事件总线] 派发结果未成功（已消费）— opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, kind={kind}, error={error}, outputTarget={outputTarget}",
       "level": "Debug",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_failure_status_landed": {
       "template": "[事件总线] 失败状态已落地 — opId={opId}, target={target}, attempt={attempt}, kind={kind}",
       "level": "Warning",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_failure_status_unlanded": {
       "template": "[事件总线] 失败状态未能落地 — opId={opId}, target={target}, kind={kind}, text={text}, note={note}",
       "level": "Error",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_retried": {
       "template": "[事件总线] 输出重试 — opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, waitMs={waitMs}, landed={landed}, firstError={firstError}, retryError={retryError}",
       "level": "Warning",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "EcsInputPort_ApplyDataChange_failed": {
       "template": "[ECS 输入] 应用数据变更失败 — entityId={entityId}, componentType={componentType}, error={error}",
       "level": "Error",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_PublishValueChange_failed": {
       "template": "[状态访问] 发布值变更失败 — controlName={controlName}, error={error}",
       "level": "Error",
-      "category": "FrontEndDriven.State"
+      "category": "FrontEndDriven.State",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_coalesced": {
       "template": "[状态访问] 值写入合并（丢弃中间值）— controlName={controlName}, droppedValue={droppedValue}, version={version}, latestVersion={latestVersion}",
       "level": "Debug",
-      "category": "FrontEndDriven.State"
+      "category": "FrontEndDriven.State",
+      "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_no_control": {
       "template": "[状态访问] 目标控件不存在，写入跳过 — controlName={controlName}, value={value}, entityId={entityId}, errorKind={errorKind}",
       "level": "Warning",
-      "category": "FrontEndDriven.State"
+      "category": "FrontEndDriven.State",
+      "role": "fact.detail"
     },
     "EntityTreeService_FindEntityByName_found": {
       "template": "[实体树] 按名找到实体 — entity={entity}, name={name}",
       "level": "Debug",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "FontFallback": {
       "template": "[字体] 声明字体不可用，已回退 — declared={declared}, used={used}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "FrontEndDrivenEventBindingLogger_FlattenData_skip": {
       "template": "[事件绑定] 载荷展开跳过（属性不可读）— property={property}, error={error}",
       "level": "Debug",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "HostBindingRegistrar_Override": {
       "template": "[宿主绑定] 后注册覆盖先注册 — scope={scope}, previousHost={previousHost}, authoritativeHost={authoritativeHost}, note={note}",
       "level": "Info",
-      "category": "FrontEndDriven.State"
+      "category": "FrontEndDriven.State",
+      "role": "fact.terminal",
+      "factKey": [
+        "scope"
+      ]
     },
     "HostMountService_AdapterMissing": {
       "template": "[宿主挂载] 适配器缺失，挂载跳过 — scope={scope}, note={note}",
       "level": "Error",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "HostMountService_AddControlFailed": {
       "template": "[宿主挂载] 控件添加失败 — scope={scope}, rootName={rootName}, hostName={hostName}",
       "level": "Error",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_error": {
       "template": "[初始化命令] 执行异常 — scope={scope}, command={command}, error={error}, exceptionType={exceptionType}",
       "level": "Error",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_function_failed": {
       "template": "[初始化命令] 函数执行失败 — scope={scope}, symbol={symbol}, error={error}",
       "level": "Error",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_output_no_accessor": {
       "template": "[初始化命令] 输出访问器缺失，输出丢弃 — controlName={controlName}",
       "level": "Warning",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_output_skipped": {
       "template": "[初始化命令] 输出类型非文本，跳过 — controlName={controlName}, type={type}",
       "level": "Debug",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InitCommandExecutor_workflow_failed": {
       "template": "[初始化命令] 工作流执行失败 — scope={scope}, workflowName={workflowName}, error={error}",
       "level": "Error",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InitCommandGate_replay_failed": {
       "template": "[初始化命令] 回放失败 — requires={requires}, error={error}, type={type}",
       "level": "Error",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "InputCapturePort_SubscribeValueChanged_unsupported": {
       "template": "[输入捕获] 控件不支持值变更订阅 — controlName={controlName}, eventName={eventName}, controlType={controlType}",
       "level": "Warning",
-      "category": "FrontEndDriven.EventBinding"
+      "category": "FrontEndDriven.EventBinding",
+      "role": "fact.detail"
     },
     "Layout_Stack_Overflow": {
       "template": "[布局] 带级溢出（本带成员亏空，60s 窗口一条）— parent={parent}, parentWidth={parentWidth}, parentHeight={parentHeight}, overflowPx={overflowPx}, memberCount={memberCount}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutContract_content_inset_mismatch": {
       "template": "[布局契约] 内容内衬与声明不一致（声明为布局真源）— entity={entity}, declared={declared}, physical={physical}, note={note}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "LayoutContract_dpi_unknown": {
       "template": "[布局契约] 设备 DPI 未知（按契约拒绝换算）— entity={entity}, reason={reason}, enforced={enforced}",
       "level": "Warning",
-      "category": "FrontEndDriven.Layout"
+      "category": "FrontEndDriven.Layout",
+      "role": "fact.detail"
     },
     "RenderRequestQueue_dispatcher_missing": {
       "template": "[重渲染] UI 调度器缺失，请求失败（不在入队线程执行）— scope={scope}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
       "level": "Error",
-      "category": "FrontEndDriven.RenderStage"
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_lifecycle_hook_error": {
       "template": "[作用域] 生命周期钩子异常（已隔离）— scope={scope}, error={error}, exceptionType={exceptionType}",
       "level": "Error",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_render_host_closed": {
       "template": "[作用域] 渲染宿主已关闭 — scope={scope}, configPath={configPath}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Lifecycle"
+      "category": "FrontEndDriven.Lifecycle",
+      "role": "fact.detail"
     },
     "SkinAppearance_ContractViolation": {
       "template": "[外观] 契约违例（安装继续，违例可见）— profile={profile}, carrier={carrier}, requires={requires}, violations={violations}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinAppearance_ContractVerdict": {
       "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carrierDegraded={carrierDegraded}, carriers={carriers}, degradations={degradations}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "profile"
+      ]
     },
     "SkinDecorator_doublebuffer_unavailable": {
       "template": "[装饰器] 双缓冲不可用（回退默认绘制）— type={type}, reason={reason}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDiagnostics_light_probe": {
       "template": "[皮肤诊断] 光探针样本来源 — scope={scope}, source={source}, pointerEmitters={pointerEmitters}, pointerWeight={pointerWeight}, anchor={anchor}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SkinDiagnostics_pointer_member": {
       "template": "[皮肤诊断] 指针成员变化 — scope={scope}, state={state}, detail={detail}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_committed_profile_defaulted": {
       "template": "[外观切换] 已提交档失效，回落声明缺省 — committed={committed}, applied={applied}, carrier={carrier}",
       "level": "Info",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "committed"
+      ]
     },
     "SurfaceAppearanceSwitch_no_declared_profile": {
       "template": "[外观切换] 无可用声明档（切换失败）— requested={requested}, carrier={carrier}, active={active}",
       "level": "Error",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_profile_not_declared": {
       "template": "[外观切换] 指定档未声明（不回落，返回失败）— profile={profile}, carrier={carrier}, source={source}, declared={declared}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "SurfaceDescriptorSource_unbound": {
       "template": "[表面描述] 描述符源未绑定 — type={type}, name={name}, reason={reason}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "ui.activity_clock.start": {
       "template": "[UI] 活动时钟启动 — source={source}, intervalMs={intervalMs}, uiThread={uiThread}, messageLoop={messageLoop}",
       "level": "Debug",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "ui.activity_clock.stop": {
       "template": "[UI] 活动时钟停止 — source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}",
       "level": "Debug",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "ui.activity_clock.tick_failed": {
       "template": "[UI] 活动时钟节拍异常（此后不再重绘）— tick={tick}, error={error}",
       "level": "Warning",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "ui.drag.begin": {
       "template": "[UI拖拽] 开始 — card={card}, hit={hit}, x={x}, y={y}, width={width}, height={height}, capture={capture}",
       "level": "Debug",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "ui.drag.cancel": {
       "template": "[UI拖拽] 取消 — card={card}, reason={reason}",
       "level": "Debug",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "ui.drag.end": {
       "template": "[UI拖拽] 结束 — card={card}, x={x}, y={y}, vx={vx}, vy={vy}, samples={samples}, cancelled={cancelled}",
       "level": "Debug",
-      "category": "FrontEndDriven.Interaction"
+      "category": "FrontEndDriven.Interaction",
+      "role": "fact.detail"
     },
     "Ui_SurfaceParamSave_pointer_sync_failed": {
       "template": "[UI命令] 光源开关同步失败 — message={message}",
       "level": "Warning",
-      "category": "FrontEndDriven.Skin"
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
     },
     "UiJsonAssist": {
       "template": "[UI JSON 助手] {message}",
       "level": "Warning",
-      "category": "FrontEndDriven.ProductionConsole"
+      "category": "FrontEndDriven.ProductionConsole",
+      "role": "fact.detail"
     },
     "WinFormApplier_ApplyFailed": {
       "template": "[应用器] 节点应用失败 — nodeId={nodeId}, type={type}, error={error}",
       "level": "Error",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "WinFormApplier_Skip_Disposed": {
       "template": "[应用器] 节点已释放，跳过 — nodeId={nodeId}, name={name}",
       "level": "Debug",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     },
     "WinFormsOutputPort_Skip_InvalidTargetPanel": {
       "template": "[输出端口] 目标面板无效，跳过 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, targetPanel={targetPanel}",
       "level": "Warning",
-      "category": "FrontEndDriven.Host"
+      "category": "FrontEndDriven.Host",
+      "role": "fact.detail"
     }
   }
 }
-

@@ -43,8 +43,12 @@
       "status": "registered",
       "level": "Warning",
       "template": "{message}",
-      "placeholders": ["message"],
-      "triggers": ["HtmlTreeWriter.ReconcileAsync（KeyPathGuard 检出同父重复键时；shadow=true 表示仅报告未拒绝）"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "HtmlTreeWriter.ReconcileAsync（KeyPathGuard 检出同父重复键时；shadow=true 表示仅报告未拒绝）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "与 Reconcile_anomaly 分键：本键=写边界守卫拦截（上游，C# 侧），Reconcile_anomaly=JS 对齐内核回传异常（下游）。两者共享一个键时无法区分来源（清单 DUP-11/TODO-16）。"
     },
@@ -57,8 +61,13 @@
       "status": "registered",
       "level": "Warning",
       "template": "{variant}: {message}",
-      "placeholders": ["message", "variant"],
-      "triggers": ["HtmlChannelDiagnostics.Log（未登记映射的类别且 HtmlChannelDiagnostics.IsProblem=true 时）"],
+      "placeholders": [
+        "message",
+        "variant"
+      ],
+      "triggers": [
+        "HtmlChannelDiagnostics.Log（未登记映射的类别且 HtmlChannelDiagnostics.IsProblem=true 时）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "兜底键二分：问题级不再被压平到 Info 面（清单 ERR-10/RED-6）。已知类别走各自登记键，级别由词表决定。"
     },
@@ -71,8 +80,12 @@
       "status": "registered",
       "level": "Debug",
       "template": "{message}",
-      "placeholders": ["message"],
-      "triggers": ["HtmlBackendRuntime.Drain（每分片让出 UI 回合时）"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "HtmlBackendRuntime.Drain（每分片让出 UI 回合时）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "HEAD 既有发射点（HtmlBackendRuntime.cs）但词表缺键 ⇒ 长期 template-missing 不可见；本批补齐并定为 Debug（高频分片事实）。"
     },
@@ -85,8 +98,12 @@
       "status": "registered",
       "level": "Debug",
       "template": "{message}",
-      "placeholders": ["message"],
-      "triggers": ["HtmlBackendRuntime.Drain（同一 drain 超过 DrainHeartbeatMs 仍在跑，每片一行）"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "HtmlBackendRuntime.Drain（同一 drain 超过 DrainHeartbeatMs 仍在跑，每片一行）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "同上：补登记；Debug 级（每秒一行，防刷屏）。"
     },
@@ -99,8 +116,12 @@
       "status": "registered",
       "level": "Warning",
       "template": "{message}",
-      "placeholders": ["message"],
-      "triggers": ["HtmlBackendRuntime.Drain（达 MaxWritesPerDrain / MaxDrainDurationMs 硬上限而中止）"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "HtmlBackendRuntime.Drain（达 MaxWritesPerDrain / MaxDrainDurationMs 硬上限而中止）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "同上：补登记；Warning 级（写回已成自环的可判事实）。"
     },
@@ -109,7 +130,11 @@
       "channel": "engine-metric",
       "owner": "Engine/候选域（01-数据面与采样）",
       "status": "reserved",
-      "metricNames": ["HeightSpans", "HeightSpanMax", "CoarseStepCm"],
+      "metricNames": [
+        "HeightSpans",
+        "HeightSpanMax",
+        "CoarseStepCm"
+      ],
       "note": "列内区间集拆分后，候选域规模由「每列段数」决定；三个字段替代当前无法区分「列多」与「段多」的单值候选计数。键名以 Engine 线回报为准。"
     },
     {
@@ -120,8 +145,16 @@
       "status": "reserved",
       "level": "Debug",
       "template": "[候选] 排序与采样 — mode={mode}, items={items}, comparedCount={comparedCount}, captured={captured}, sampledEvery={sampledEvery}",
-      "placeholders": ["captured", "comparedCount", "items", "mode", "sampledEvery"],
-      "triggers": ["ChunkVisibility.Plan（captureDiagnostics 门控；改「每 60 拍采 1 拍」后由此键承载 mode/captured）"],
+      "placeholders": [
+        "captured",
+        "comparedCount",
+        "items",
+        "mode",
+        "sampledEvery"
+      ],
+      "triggers": [
+        "ChunkVisibility.Plan（captureDiagnostics 门控；改「每 60 拍采 1 拍」后由此键承载 mode/captured）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "mode 取值 full|topk|histogram，用于区分全量排序与有界选择；键名以 Engine 线回报为准。"
     },
@@ -133,8 +166,15 @@
       "status": "reserved",
       "level": "Info",
       "template": "[预算] 驻留链每拍配额 — enters={enters}, sectionBuilds={sectionBuilds}, meshCommits={meshCommits}, backlogBlocks={backlogBlocks}",
-      "placeholders": ["backlogBlocks", "enters", "meshCommits", "sectionBuilds"],
-      "triggers": ["EngineHinge（1s 窗口）"],
+      "placeholders": [
+        "backlogBlocks",
+        "enters",
+        "meshCommits",
+        "sectionBuilds"
+      ],
+      "triggers": [
+        "EngineHinge（1s 窗口）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "三个配额与净积压同拍输出，验伪 enter 8 / build 4 / commit 2 的链路收窄。键名以 Engine 线回报为准。"
     },
@@ -146,8 +186,16 @@
       "status": "reserved",
       "level": "Warning",
       "template": "[内存] 预算超限 — kind={kind}, residentBytes={residentBytes}, limitBytes={limitBytes}, perChunkBytes={perChunkBytes}, chunks={chunks}",
-      "placeholders": ["chunks", "kind", "limitBytes", "perChunkBytes", "residentBytes"],
-      "triggers": ["ChunkBlockCache / 碰撞侧 Values|Blocks|Occupancy 超预算时发射"],
+      "placeholders": [
+        "chunks",
+        "kind",
+        "limitBytes",
+        "perChunkBytes",
+        "residentBytes"
+      ],
+      "triggers": [
+        "ChunkBlockCache / 碰撞侧 Values|Blocks|Occupancy 超预算时发射"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "kind 区分 chunks/collision-values/collision-blocks/occupancy；只在越界时发射，避免稳态噪音。键名以 Engine 线回报为准。"
     },
@@ -159,8 +207,15 @@
       "status": "reserved",
       "level": "Warning",
       "template": "[提交] 常量缓冲 slot 冲突 — slot={slot}, layout={layout}, owner={owner}, frame={frame}",
-      "placeholders": ["frame", "layout", "owner", "slot"],
-      "triggers": ["GetOrCreateConstantBuffer 复用 slot0 时布局不一致处"],
+      "placeholders": [
+        "frame",
+        "layout",
+        "owner",
+        "slot"
+      ],
+      "triggers": [
+        "GetOrCreateConstantBuffer 复用 slot0 时布局不一致处"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "把「slot0 每帧被三种布局轮流占用」从注释事实变成可拦断言：冲突才发射。键名以 Engine 线回报为准。"
     },
@@ -169,7 +224,12 @@
       "channel": "engine-metric",
       "owner": "Engine/主循环与调度（05-主循环与调度）",
       "status": "reserved",
-      "metricNames": ["FixedSteps", "DroppedSeconds", "ClampedMs", "DroppedFrames"],
+      "metricNames": [
+        "FixedSteps",
+        "DroppedSeconds",
+        "ClampedMs",
+        "DroppedFrames"
+      ],
       "note": "fixedSteps 现恒 0（宿主不折算子步）；DroppedSeconds/ClampedMs 暴露 FrameTiming 0.1s 钳位丢弃量。与 [engine] 1s 行同拍输出，键名以 Engine 线回报为准。"
     },
     {
@@ -177,7 +237,12 @@
       "channel": "engine-metric",
       "owner": "Engine/网格与提交（04-网格与提交）",
       "status": "reserved",
-      "metricNames": ["MeshDrawCalls", "DrawnChunkCount", "SubmitEnqueued", "UploadCompleted"],
+      "metricNames": [
+        "MeshDrawCalls",
+        "DrawnChunkCount",
+        "SubmitEnqueued",
+        "UploadCompleted"
+      ],
       "note": "draw 次数、实际绘制块数、submit（入队）与 upload（真实上传）必须分开计；8/帧是入队不是上传。键名以 Engine 线回报为准。"
     },
     {
@@ -189,8 +254,25 @@
       "status": "registered",
       "level": "Debug",
       "template": "[线程] 工作项追踪 — workId={workId}, lane={lane}, purpose={purpose}, affinity={affinity}, cost={cost}, generation={generation}, queueMs={queueMs}, runMs={runMs}, outcome={outcome}, reason={reason}, threadId={threadId}, uiThreadId={uiThreadId}, correlation={correlation}, error={error}",
-      "placeholders": ["affinity", "correlation", "cost", "error", "generation", "lane", "outcome", "purpose", "queueMs", "reason", "runMs", "threadId", "uiThreadId", "workId"],
-      "triggers": ["BoundedWorkLane.EmitTrace（成功项按 TraceSampleEveryMs 采样；失败/超时/丢弃始终记录）"],
+      "placeholders": [
+        "affinity",
+        "correlation",
+        "cost",
+        "error",
+        "generation",
+        "lane",
+        "outcome",
+        "purpose",
+        "queueMs",
+        "reason",
+        "runMs",
+        "threadId",
+        "uiThreadId",
+        "workId"
+      ],
+      "triggers": [
+        "BoundedWorkLane.EmitTrace（成功项按 TraceSampleEveryMs 采样；失败/超时/丢弃始终记录）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "T2 线已写入 fde 词表（本清单对齐为 registered）；占位符集合即 WorkTraceEntry 的结构事实，改集合须新开 msgId。"
     },
@@ -203,8 +285,17 @@
       "status": "reserved",
       "level": "Warning",
       "template": "[车道] 工作失败 — work={workId}, lane={lane}, threadId={threadId}, outcome={outcome}, reason={reason}, error={error}",
-      "placeholders": ["error", "lane", "outcome", "reason", "threadId", "workId"],
-      "triggers": ["BoundedWorkLane.Execute 非 Completed 分支（TimedOut/Faulted/Dropped/Rejected/Cancelled）按 reason 聚合，禁逐项刷屏"],
+      "placeholders": [
+        "error",
+        "lane",
+        "outcome",
+        "reason",
+        "threadId",
+        "workId"
+      ],
+      "triggers": [
+        "BoundedWorkLane.Execute 非 Completed 分支（TimedOut/Faulted/Dropped/Rejected/Cancelled）按 reason 聚合，禁逐项刷屏"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "T4-4 要求错误通道带 workId/lane/threadId；reason 取 WorkReasonCode.ToCode() 稳定文本。由 fde 词表 owner 写入并翻 registered。"
     },
@@ -217,8 +308,26 @@
       "status": "registered",
       "level": "Debug",
       "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
-      "placeholders": ["cards", "composeMs", "cycleMs", "deliverMs", "emitMs", "emptySuppressed", "frame", "gatherMs", "lateDeliveredDelta", "lateDroppedDelta", "pointerPublishesDelta", "produced", "trigger", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleTimingRow（状态变化才发；合法空拍（Unchanged 且未交付）按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）", "状态变化同样受 SurfaceLogEmission.FrameTimingMinIntervalMs（1s）最小间隔约束：脏源类别逐帧切换时变化分支不得逐帧放行"],
+      "placeholders": [
+        "cards",
+        "composeMs",
+        "cycleMs",
+        "deliverMs",
+        "emitMs",
+        "emptySuppressed",
+        "frame",
+        "gatherMs",
+        "lateDeliveredDelta",
+        "lateDroppedDelta",
+        "pointerPublishesDelta",
+        "produced",
+        "trigger",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitCycleEvidence → EmitCycleTimingRow（状态变化才发；合法空拍（Unchanged 且未交付）按 SurfaceLogEmission.FrameTimingMs 窗口折叠，折叠数回填 emptySuppressed）",
+        "状态变化同样受 SurfaceLogEmission.FrameTimingMinIntervalMs（1s）最小间隔约束：脏源类别逐帧切换时变化分支不得逐帧放行"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "判读口径（2026-11-14 帧有效性契约批次后的实际语义）：① produced = 契约字段投影，RefreshCycleResult.Outcome == Changed（本拍有新增内容并交付）；不再由 LastGeneration>0 就地重算。frame = 渲染器快照代次，**未完成合成为占位词 \"-\"（UnknownTokens.Dash）**，不是帧号 0。② composeMs/gatherMs/emitMs/cards = 本拍实测；**未执行该段为 \"-\"（null）**，0 只表示执行过且耗时 0——三态不再由 0 兼任。③ deliverMs = 契约判据 Delivered 为真时才投影实测毫秒，否则 \"-\"；不再用 -1。④ trigger = 宿主脏源 + \"@\" + RefreshCycleResult.Trigger + \"/\" + 5 值结论受控码（changed/unchanged/skipped/failed/blocked），不再读环境值 RefreshCycleContext.Trigger、也不再只给 Failed 加后缀。⑤ pointerPublishesDelta / lateDeliveredDelta / lateDroppedDelta = 距上一条已落盘 timing 行的增量（不是累计值）；指针合并丢弃数不在本行，走独立 Debug 键 surface.pointer.coalesce。⑥ composeThreadId 不在本行（独立键 frame.pipeline.compose.thread）。"
     },
@@ -231,8 +340,14 @@
       "status": "registered",
       "level": "Debug",
       "template": "[指针] 事件合并 — window={window}, dropped={dropped}, windowMs={windowMs}",
-      "placeholders": ["dropped", "window", "windowMs"],
-      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence（随 timing 放行判定取走 ConsumePointerSuppressed；16ms 合并窗内被合并的移动事件数，默认 Debug 级别不可见）"],
+      "placeholders": [
+        "dropped",
+        "window",
+        "windowMs"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitCycleEvidence（随 timing 放行判定取走 ConsumePointerSuppressed；16ms 合并窗内被合并的移动事件数，默认 Debug 级别不可见）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "2026-11-15 新增（P1-10）：指针合并数原先作为 surface.log.suppressed 的 source 逐窗落 Info 行（16 行只为描述「没有发布」），语义不属于日志抑制。现移出抑制账，改由本独立 Debug 键承载：默认级别 0 行，排查指针跟手时打开 Debug 可读；TH-23：计数仍有独立载体。"
     },
@@ -245,8 +360,29 @@
       "status": "registered",
       "level": "Info",
       "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
-      "placeholders": ["capturedCards", "composedDeliveries", "composedPresents", "delivered", "durationMs", "emptyPresents", "failure", "failureDetail", "fingerprint", "gatherLate", "gatherOverrunMs", "lateGatherBeats", "lateGatherDelivered", "outcome", "presentRequests", "produced", "trigger", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCycleEvidence → EmitCycleHealthRow（与 frame.pipeline.timing 共用同一次 SurfaceLogEmission 放行判定；仅失败/阻塞/迟到聚拢拍落盘，正常拍由 timing 行承载）"],
+      "placeholders": [
+        "capturedCards",
+        "composedDeliveries",
+        "composedPresents",
+        "delivered",
+        "durationMs",
+        "emptyPresents",
+        "failure",
+        "failureDetail",
+        "fingerprint",
+        "gatherLate",
+        "gatherOverrunMs",
+        "lateGatherBeats",
+        "lateGatherDelivered",
+        "outcome",
+        "presentRequests",
+        "produced",
+        "trigger",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitCycleEvidence → EmitCycleHealthRow（与 frame.pipeline.timing 共用同一次 SurfaceLogEmission 放行判定；仅失败/阻塞/迟到聚拢拍落盘，正常拍由 timing 行承载）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "帧有效性契约的单一出口：本行只投影 RefreshCycleResult（outcome/produced/delivered/trigger/durationMs/fingerprint/failure）与本拍实测事实（gatherLate/gatherOverrunMs/lateGatherBeats/lateGatherDelivered）。① outcome = 5 值结论受控码，失败拍与空闲拍不再同形；② gatherLate=true ∧ delivered=true 即「迟到聚拢但已交付」，gatherLate=true ∧ delivered=false 表示迟到聚拢未产出新内容（均非丢弃）；③ composedDeliveries/上屏三计数原先只拼在「采集成功」路径的载荷里，而该模板未声明这些占位符 ⇒ 字段被静默丢弃；现由本行承载，失败拍同样可见；④ capturedCards 暂为字段占位 \"not-wired\"（逐拍采集卡数尚无写者，接线需改采集侧，超出本批「只改发布/投影」范围）；⑤ 无值一律为占位词单源 \"-\"（UnknownTokens.Dash），不使用 -1/0/null/裸 unknown。"
     },
@@ -258,8 +394,16 @@
       "status": "registered",
       "level": "Debug",
       "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
-      "placeholders": ["captureExecMs", "captureMarshals", "captureWaitMs", "frame", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitCaptureWaitEvidence（成功封送的拍，1 秒窗口最多 1 条；超时拍走 surface.capture.marshal_timeout，两键按拍互斥）"],
+      "placeholders": [
+        "captureExecMs",
+        "captureMarshals",
+        "captureWaitMs",
+        "frame",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitCaptureWaitEvidence（成功封送的拍，1 秒窗口最多 1 条；超时拍走 surface.capture.marshal_timeout，两键按拍互斥）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "语义区分（勿互换引用）：surface.capture.marshal 的 waitMs 是 Environment.TickCount64 的整段往返（等待 + 采集执行，粒度约 15.6ms），拆不出纯等待；captureWaitMs 才是纯排队时间（_form.Invoke 把采集体排到 UI 线程所花的时间，不含采集执行）。captureExecMs 是采集本体在 UI 线程上的执行耗时（SkinDecorator.CaptureWindow），两者相加才是 UI 线程占用。该等待已从 200ms 帧预算剔除、渲染器等额 Extend，故不得混进 gatherMs 解读。2026-11-13：本键只报本拍成功值（不再读 renderer.LastCaptureWaitMs 复读上一拍），超时拍走 surface.capture.marshal_timeout，消除同一秒内「23ms 等待」与「500ms 超时」并存。"
     },
@@ -271,8 +415,18 @@
       "status": "registered",
       "level": "Info",
       "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}, planFingerprint={planFingerprint}",
-      "placeholders": ["messageLoop", "planFingerprint", "presentIntent", "presentModel", "tickMs", "uiThread", "window"],
-      "triggers": ["SurfaceRefreshHost.Ensure（每窗口首次就绪 1 条，_attachLogged 守卫；Payload 见 SurfaceRefreshHost.cs:668-678）"],
+      "placeholders": [
+        "messageLoop",
+        "planFingerprint",
+        "presentIntent",
+        "presentModel",
+        "tickMs",
+        "uiThread",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.Ensure（每窗口首次就绪 1 条，_attachLogged 守卫；Payload 见 SurfaceRefreshHost.cs:668-678）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "presentIntent = 窗口申请的呈现路径（构造期定值），presentModel = 当前生效的像素所有者（由证据迁移）——两者正交，取值域均为 composed | legacy。缺这两个字段时只能靠 surface-volume:verified 反推窗口走哪条路径。"
     },
@@ -282,10 +436,18 @@
       "msgId": "surface.frame.present_model",
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
-      "placeholders": ["emptyPresents", "fromModel", "reason", "toModel", "window"],
-      "triggers": ["SurfaceRefreshHost.ReportPresentModel（每次模型迁移 1 条，不逐帧刷；Payload 见 SurfaceRefreshHost.cs:897-905）"],
+      "placeholders": [
+        "emptyPresents",
+        "fromModel",
+        "reason",
+        "toModel",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.ReportPresentModel（每次模型迁移 1 条，不逐帧刷；Payload 见 SurfaceRefreshHost.cs:897-905）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "fromModel/toModel 取值域 composed | legacy；reason 取值域 compose-succeeded | stall-timeout（SurfacePresentModelDecision.Code）。2026-11-14 收口：**只在真实迁移（Transition≠None）时发射**——原 Transition=None + ready-timeout 分支也调本行，产生 fromModel==toModel 的「没有迁移的迁移日志」；该分支已删除，超时证据由 surface-present-ready-timeout 裁决 + surface.frame.present_unfulfilled 承载。emptyPresents = 空呈现累计（SurfacePresentHost.EmptyPresents），用于区分「迁移了但没有一帧可呈现」。"
     },
@@ -295,10 +457,25 @@
       "msgId": "surface.frame.present_tick",
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
-      "placeholders": ["chain", "composedDeliveries", "composedPresents", "counterScope", "drove", "emptyPresents", "intent", "model", "presentRequests", "sinceMountMs", "watchDrives", "window"],
-      "triggers": ["SurfacePresentWatch.Tick（1s 心跳；不依赖采集成功，见 SurfacePresentWatch.cs）"],
+      "placeholders": [
+        "chain",
+        "composedDeliveries",
+        "composedPresents",
+        "counterScope",
+        "drove",
+        "emptyPresents",
+        "intent",
+        "model",
+        "presentRequests",
+        "sinceMountMs",
+        "watchDrives",
+        "window"
+      ],
+      "triggers": [
+        "SurfacePresentWatch.Tick（1s 心跳；不依赖采集成功，见 SurfacePresentWatch.cs）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "四个呈现计数（presentRequests/composedPresents/emptyPresents/composedDeliveries）每拍都有，取代只在采集成功行里可见的旧口径；有账本时为数值，账本缺席时为 absent（不得渲染成 0，absent 与 0 是两个不同事实）；chain 取值域 composed | no-drive | drive-no-content | delivery-not-requested | request-no-content | request-no-outcome（SurfacePresentWatch.ChainCode，链断点归因）；另有 ledger-detached 不属内容状态：它表示本窗口呈现账本已摘除（未挂载/Detach），该拍无呈现事实、三个计数为 absent 且不参与就绪判定（2026-11-14 增）；counterScope=process 表示计数为进程级累计，逐拍差分才是本拍增量。"
     },
@@ -310,8 +487,24 @@
       "status": "registered",
       "level": "Warning",
       "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, judgedBy={judgedBy}, claimScope={claimScope}, migrationCondition={migrationCondition}",
-      "placeholders": ["chain", "claimScope", "composedDeliveries", "composedPresents", "emptyPresents", "intent", "judgedBy", "migrationCondition", "model", "presentRequests", "sinceMountMs", "watchDrives", "window"],
-      "triggers": ["SurfacePresentWatch.Tick（唯一判决点已发 ready-timeout 后落证据行，每窗口 1 条）"],
+      "placeholders": [
+        "chain",
+        "claimScope",
+        "composedDeliveries",
+        "composedPresents",
+        "emptyPresents",
+        "intent",
+        "judgedBy",
+        "migrationCondition",
+        "model",
+        "presentRequests",
+        "sinceMountMs",
+        "watchDrives",
+        "window"
+      ],
+      "triggers": [
+        "SurfacePresentWatch.Tick（唯一判决点已发 ready-timeout 后落证据行，每窗口 1 条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "本行是**证据引用**不是第二判决（2026-11-19 D3）：触发条件从「账本首合成时刻 + ReadyTimeoutMs」改为只读 SurfaceRefreshHost.ReadyTimeoutReported（ObservePresentCore 的 ready-timeout 分支），同一 verdict 不再有两个起点不同的求值点；judgedBy 指向状态机裁决，claimScope=evidence 声明本行不构成判定；migrationCondition 固定文案声明唯一迁移条件。"
     },
@@ -323,8 +516,22 @@
       "status": "registered",
       "level": "Info",
       "template": "[表面] 整屏求值 — window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
-      "placeholders": ["backdrop", "composed", "elapsedMs", "generation", "kept", "protectedTiles", "seamLevel", "skipped", "tier", "tiles", "window"],
-      "triggers": ["SurfacePresentHost.RunScreenEval（每个体积内容代次 1 条；同代复用叠加层不重算，Payload 见 SurfacePresentHost.cs）"],
+      "placeholders": [
+        "backdrop",
+        "composed",
+        "elapsedMs",
+        "generation",
+        "kept",
+        "protectedTiles",
+        "seamLevel",
+        "skipped",
+        "tier",
+        "tiles",
+        "window"
+      ],
+      "triggers": [
+        "SurfacePresentHost.RunScreenEval（每个体积内容代次 1 条；同代复用叠加层不重算，Payload 见 SurfacePresentHost.cs）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "tier 取值域 bakedfaces | composite；backdrop 取值域 page-field | page-base（页场缺失时退到页底纯色的确定性降级）。这是「求值真的执行过」的唯一判据：旧实现该键 0 条。"
     },
@@ -336,8 +543,16 @@
       "status": "registered",
       "level": "Warning",
       "template": "[表面] 求值降级 — window={window}, generation={generation}, reason={reason}, detail={detail}, kept={kept}",
-      "placeholders": ["detail", "generation", "kept", "reason", "window"],
-      "triggers": ["SurfacePresentHost.RunScreenEval（按内容代次去重 1 条：页场缺失 backdrop-uniform / 求值异常 eval-failed）"],
+      "placeholders": [
+        "detail",
+        "generation",
+        "kept",
+        "reason",
+        "window"
+      ],
+      "triggers": [
+        "SurfacePresentHost.RunScreenEval（按内容代次去重 1 条：页场缺失 backdrop-uniform / 求值异常 eval-failed）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "reason 取值域 backdrop-uniform | eval-failed。两者都不抛到 Paint：像素保持已烘面（kept=baked / baked+evaluated），保证「谁都不画」的真空不出现。"
     },
@@ -350,8 +565,15 @@
       "status": "reserved",
       "level": "Info",
       "template": "[帧管线] 采集封送放弃 — window={window}, waitMs={waitMs}, timeoutMs={timeoutMs}, streak={streak}",
-      "placeholders": ["streak", "timeoutMs", "waitMs", "window"],
-      "triggers": ["（无发射点：2026-11-14 已并入 surface.capture.marshal_timeout，槽位保留为墓碑）"],
+      "placeholders": [
+        "streak",
+        "timeoutMs",
+        "waitMs",
+        "window"
+      ],
+      "triggers": [
+        "（无发射点：2026-11-14 已并入 surface.capture.marshal_timeout，槽位保留为墓碑）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "2026-11-14 去重（R2）：与 surface.capture.marshal_timeout 同一拍同一事实，waitMs/streak 已迁入后者，本 msgId 已从词表删除、无发射点；status=reserved 表示「槽位保留但未启用」（check10 只允许 reserved/registered/existing-debt，不支持 removed），保留墓碑防再次被误加回。若需复活须走统一登记并改回 registered。"
     },
@@ -363,8 +585,21 @@
       "status": "registered",
       "level": "Info",
       "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
-      "placeholders": ["dropped", "error", "generation", "outcome", "queueMs", "reason", "rejected", "runMs", "superseded", "window"],
-      "triggers": ["SurfaceFrameRefreshRenderer.RecordComposeAbandoned（Compose 车道每张未执行的票逐票 1 条，不受窗口抑制，与 surface.capture.marshal_timeout 同级可见）"],
+      "placeholders": [
+        "dropped",
+        "error",
+        "generation",
+        "outcome",
+        "queueMs",
+        "reason",
+        "rejected",
+        "runMs",
+        "superseded",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceFrameRefreshRenderer.RecordComposeAbandoned（Compose 车道每张未执行的票逐票 1 条，不受窗口抑制，与 surface.capture.marshal_timeout 同级可见）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "消灭「合成没发生却什么都不留」的静默出口：outcome 取 WorkOutcome（Superseded/Dropped/Rejected/Cancelled/TimedOut/Faulted），reason 取 WorkReasonCode.ToCode() 稳定文本，queueMs/runMs 为该票在车道里的排队与执行耗时；superseded/dropped/rejected 是车道累计读数（IWorkLane.Snapshot()，BoundedWorkLane 的 _superseded/_dropped 由此首次获得消费者）；error 写明具体判据（例如「陈旧票排队超新鲜期」与「队列满」都记 Dropped，靠本字段区分）。逐票不折叠：折叠会把「同一拍被反复顶掉」的数量藏起来，而这正是需要看见的量。"
     },
@@ -374,10 +609,18 @@
       "msgId": "surface.log.suppressed",
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
-      "level": "Debug",
+      "level": "Info",
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
-      "placeholders": ["source", "suppressed", "window", "windowMs"],
-      "triggers": ["各限频发射点在窗口放行且折叠数 > 0 时随明细回填（执行体 = Common.Diagnostics.LogEmissionGate，窗口常量 = Share.SurfacePaint.Compat.SurfaceLogEmission）", "显示层折叠：LogCollapser 实际丢弃条数由 SurfaceRefreshHost 每拍取走并回填（source=surface.log.collapser）"],
+      "placeholders": [
+        "source",
+        "suppressed",
+        "window",
+        "windowMs"
+      ],
+      "triggers": [
+        "各限频发射点在窗口放行且折叠数 > 0 时随明细回填（执行体 = Common.Diagnostics.LogEmissionGate，窗口常量 = Share.SurfacePaint.Compat.SurfaceLogEmission）",
+        "显示层折叠：LogCollapser 实际丢弃条数由 SurfaceRefreshHost 每拍取走并回填（source=surface.log.collapser）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "压制量的唯一出口（Info ⇒ 默认可见）：source 为受控键（engine.batch.fallback / engine.texture.publish / frame.pipeline.capture.wait / frame.pipeline.compose.thread / surface.log.collapser），suppressed = 上次回填以来被折叠的条数。source=surface.log.collapser 的数字与 LogCollapser 实际从控制台丢弃的条数是同一笔账（同一递增点）。空拍的折叠数仍走 frame.pipeline.timing 的 emptySuppressed 字段。"
     },
@@ -390,18 +633,48 @@
       "status": "registered",
       "level": "Debug",
       "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
-      "placeholders": ["allocKB", "batchMs", "buildFaceMs", "cardLoopMs", "cardsBatched", "cardsCpuMs", "cardsPrimaryMs", "cardsRendered", "fingerprintMs", "frame", "gc0", "gc2", "pageMs", "prepMs", "residualMs", "segmentsSumMs", "tailMs", "window"],
+      "placeholders": [
+        "allocKB",
+        "batchMs",
+        "buildFaceMs",
+        "cardLoopMs",
+        "cardsBatched",
+        "cardsCpuMs",
+        "cardsPrimaryMs",
+        "cardsRendered",
+        "fingerprintMs",
+        "frame",
+        "gc0",
+        "gc2",
+        "pageMs",
+        "prepMs",
+        "residualMs",
+        "segmentsSumMs",
+        "tailMs",
+        "window"
+      ],
       "fieldContract": {
         "total": "segmentsSumMs",
-        "exclusive": ["pageMs", "cardLoopMs", "fingerprintMs", "prepMs", "batchMs", "tailMs"],
-        "derived": ["residualMs"],
+        "exclusive": [
+          "pageMs",
+          "cardLoopMs",
+          "fingerprintMs",
+          "prepMs",
+          "batchMs",
+          "tailMs"
+        ],
+        "derived": [
+          "residualMs"
+        ],
         "nested": {
           "cardsPrimaryMs": "cardLoopMs",
           "cardsCpuMs": "cardLoopMs",
           "buildFaceMs": "cardLoopMs"
         }
       },
-      "triggers": ["SurfaceFrameComposer.Compose（每帧；类别=首发或过阈必发，见 SurfaceLogEmission.ThresholdBudgets：首 3 条必打 + segmentsSumMs≥1000 逐个必打 + 其余 1s 兜底）"],
+      "triggers": [
+        "SurfaceFrameComposer.Compose（每帧；类别=首发或过阈必发，见 SurfaceLogEmission.ThresholdBudgets：首 3 条必打 + segmentsSumMs≥1000 逐个必打 + 其余 1s 兜底）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "只回答「composeMs 花在哪一段」；segmentsSumMs=本方法内部各分段之和（计时起点在 Compose 内部），唯一「合成墙钟」是 frame.pipeline.timing 的 composeMs。可加集合 = fieldContract.exclusive ∪ 派生余量 residualMs，之和 = segmentsSumMs；cardsPrimaryMs/cardsCpuMs/buildFaceMs 嵌套在 cardLoopMs 内部，正文里以 cardLoopMs.* 形态出现（按 \\w+Ms= 求和取不到它们），故「逐项相加得到 1.87–1.93 倍帧长」在结构上不再成立。cardsPrimaryMs 是 Pick 选中的主后端耗时（backend=cpu 时是 CPU 产面成本，故不叫 Engine）；cardsBatched/batchMs 在批量通道本帧未启用时输出 absent（缺数据令牌，见 LogAbsent）。gc0/gc2/allocKB 为单帧增量。不改合成结构。"
     },
@@ -414,8 +687,15 @@
       "status": "registered",
       "level": "Debug",
       "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
-      "placeholders": ["composeThreadId", "frame", "uiThreadId", "window"],
-      "triggers": ["SurfaceRefreshHost.EmitComposeThreadEvidence（窗口见 SurfaceLogEmission.ComposeThreadMs，默认 1s；只有本拍真正发生合成才出行）"],
+      "placeholders": [
+        "composeThreadId",
+        "frame",
+        "uiThreadId",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitComposeThreadEvidence（窗口见 SurfaceLogEmission.ComposeThreadMs，默认 1s；只有本拍真正发生合成才出行）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "resolution": {
         "decisionAt": "2026-11-11",
@@ -434,8 +714,15 @@
       "status": "reserved",
       "level": "Debug",
       "template": "[重渲染] 函数声明不触发重渲染（RenderingAffinity=None，设计内非缺参）— scope={scope}, reason={reason}, source={source}, affinity={affinity}",
-      "placeholders": ["affinity", "reason", "scope", "source"],
-      "triggers": ["（无发射点：2026-11-14 由「布局二次渲染消除」线删除，槽位保留为墓碑）"],
+      "placeholders": [
+        "affinity",
+        "reason",
+        "scope",
+        "source"
+      ],
+      "triggers": [
+        "（无发射点：2026-11-14 由「布局二次渲染消除」线删除，槽位保留为墓碑）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "墓碑（status=reserved=槽位保留但未启用，check10 不支持 removed）：原用途=重渲染触发点 scope 为空时显式暴露 R-SCOPE-UNRESOLVED；「布局二次渲染消除」线把 None 与空 scope 两类事实拆成 FunctionExecutedRender_declined（Debug）后本键零发射点，已从 fde 词表删除并登记退役（SurfaceLogTemplateRetirements.psd1）。若要恢复：须先接发射点，再走统一登记改回 registered，不得直接往词表加键。"
     },
@@ -445,10 +732,24 @@
       "msgId": "SkinDecorator_material_pending",
       "owner": "Operation/FrontEndDriven（Skin 材质解析）",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[装饰器] 材质待定（目录未就绪，非缺口） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
-      "placeholders": ["catalogEntries", "catalogKey", "catalogMiss", "descriptorType", "fallback", "family", "familySlot", "id", "name", "skinRefs", "type"],
-      "triggers": ["SkinDecorator 材质解析（目录未就绪分支）"],
+      "placeholders": [
+        "catalogEntries",
+        "catalogKey",
+        "catalogMiss",
+        "descriptorType",
+        "fallback",
+        "family",
+        "familySlot",
+        "id",
+        "name",
+        "skinRefs",
+        "type"
+      ],
+      "triggers": [
+        "SkinDecorator 材质解析（目录未就绪分支）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "由对应线直接写入 fde 词表，本次由 registry owner 补登记（模板以词表为准）。"
     },
@@ -460,8 +761,16 @@
       "status": "registered",
       "level": "Debug",
       "template": "[装饰器] 绘制材质不适用（属性通道无需 draw 面） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
-      "placeholders": ["channel", "descriptorType", "id", "name", "type"],
-      "triggers": ["SkinDecorator 材质解析（属性通道无需 draw 面分支）"],
+      "placeholders": [
+        "channel",
+        "descriptorType",
+        "id",
+        "name",
+        "type"
+      ],
+      "triggers": [
+        "SkinDecorator 材质解析（属性通道无需 draw 面分支）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "由对应线直接写入 fde 词表，本次由 registry owner 补登记（模板以词表为准）。"
     },
@@ -474,8 +783,20 @@
       "status": "registered",
       "level": "Debug",
       "template": "[表面] 帧缓存周期账 — requests={requests}, hits={hits}, count={count}, bytes={bytes}, retiredBytes={retiredBytes}, evictions={evictions}, rejections={rejections}, peakBytes={peakBytes}, pairRejections={pairRejections}",
-      "placeholders": ["bytes", "count", "evictions", "hits", "pairRejections", "peakBytes", "rejections", "requests", "retiredBytes"],
-      "triggers": ["SurfaceEngineFramePump.BeatCache（SurfaceEngineFramePump.cs:245，log.Write）"],
+      "placeholders": [
+        "bytes",
+        "count",
+        "evictions",
+        "hits",
+        "pairRejections",
+        "peakBytes",
+        "rejections",
+        "requests",
+        "retiredBytes"
+      ],
+      "triggers": [
+        "SurfaceEngineFramePump.BeatCache（SurfaceEngineFramePump.cs:245，log.Write）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "L1 缺口：surface.* 事件此前无任何词表登记；SurfacePaint 无独立词表，按 surface.* 归属补入 fde。"
     },
@@ -488,8 +809,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[表面] 渲染宿主产物发射失败（可见降级，其余产物继续）— carrier={carrier}, produce={produce}, message={message}",
-      "placeholders": ["carrier", "message", "produce"],
-      "triggers": ["SurfaceRenderHost.TryEmit catch（Agent.Ui/…/SurfaceRenderHost.cs:134）"],
+      "placeholders": [
+        "carrier",
+        "message",
+        "produce"
+      ],
+      "triggers": [
+        "SurfaceRenderHost.TryEmit catch（Agent.Ui/…/SurfaceRenderHost.cs:134）"
+      ],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "HEAD 既有未登记（三个 SurfaceRenderHost_* 之一）。发射门面是 AgentLog，运行时解析 agent_log_messages.json，故登记在该词表而非 fde；动态拼接已排除——调用点均为字面量 msgId。"
     },
@@ -502,8 +829,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[表面] 渲染宿主声明装配失败（可见降级，声明按不可用处理）— message={message}",
-      "placeholders": ["message"],
-      "triggers": ["SurfaceRenderHost 声明装配 catch（Agent.Ui/…/SurfaceRenderHost.cs:299）"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "SurfaceRenderHost 声明装配 catch（Agent.Ui/…/SurfaceRenderHost.cs:299）"
+      ],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "HEAD 既有未登记；可见降级路径（异常入日志 + 调用方按声明不可用处理），载荷仅 message。"
     },
@@ -516,8 +847,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[表面] 渲染宿主 WinForms 外观接线失败（已回落纯属性着色）— message={message}",
-      "placeholders": ["message"],
-      "triggers": ["SurfaceRenderHost WinForms 外观接线 catch（Agent.Ui/…/SurfaceRenderHost.cs:347）"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "SurfaceRenderHost WinForms 外观接线 catch（Agent.Ui/…/SurfaceRenderHost.cs:347）"
+      ],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "HEAD 既有未登记；catch 内先清材质目录并关 owner-draw 再落日志（回落纯属性着色），载荷仅 message。"
     },
@@ -529,8 +864,15 @@
       "status": "registered",
       "level": "Info",
       "template": "[表面] 主题重采样完成 — applicable={applicable}, materialRules={materialRules}, materialRuleHits={materialRuleHits}, materialSample={materialSample}",
-      "placeholders": ["applicable", "materialRuleHits", "materialRules", "materialSample"],
-      "triggers": ["SurfaceThemeBinding.PushThemeOneOnUi（resample=true 且推送成功后的装后重采样）"],
+      "placeholders": [
+        "applicable",
+        "materialRuleHits",
+        "materialRules",
+        "materialSample"
+      ],
+      "triggers": [
+        "SurfaceThemeBinding.PushThemeOneOnUi（resample=true 且推送成功后的装后重采样）"
+      ],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "三态设计（勿把 null 当缺失）：① 不适用页 applicable=false，materialRules/materialRuleHits=null、materialSample='n/a'，不进命中率分母；② 适用且 0 命中 applicable=true、materialRuleHits=0，进分母；③ 缺字段（readback 未带）= 未知，同样不进分母。门禁只比调用点字段名，赋 null 仍算「已提供」，不存在「必须为非空数字」的校验，无需放宽。2026-11-14：level 由 Debug 升 Info，作为 B1 门禁默认级别可见的生效证据（词表同步）；降级前须先改 B1 marker。"
     },
@@ -542,8 +884,12 @@
       "status": "registered",
       "level": "Warn",
       "template": "[表面] 主题重采样错过 — reason={reason}",
-      "placeholders": ["reason"],
-      "triggers": ["SurfaceThemeBinding.PushThemeToRenderedPages / PushThemeOneOnUi（reason=viewer-disposed / timer-failed:* / begininvoke-failed:*）"],
+      "placeholders": [
+        "reason"
+      ],
+      "triggers": [
+        "SurfaceThemeBinding.PushThemeToRenderedPages / PushThemeOneOnUi（reason=viewer-disposed / timer-failed:* / begininvoke-failed:*）"
+      ],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "良性错过，独立成键：不得再并入 SurfaceThemeBinding_theme_push_failed 的 error=resample-missed:*，否则统计「推送失败」的地方会把良性错过算成失败（分母被污染）。"
     },
@@ -556,8 +902,34 @@
       "status": "registered",
       "level": "Info",
       "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, passes={passes}, targets={targets}, totalChanged={totalChanged}, converged={converged}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
-      "placeholders": ["scope", "controls", "projected", "changed", "degraded", "layoutMs", "planMs", "appliedMs", "passes", "targets", "totalChanged", "converged", "leafCalibrations", "degradedByReason", "degradedSamples", "themeChanged", "themeBytes", "themeViewers", "themeGlass", "anchorInside", "anchorLanded", "anchorFallback", "anchorCoords"],
-      "triggers": ["Rendering/Kernel/UiKernelEntry.EmitFrameFacts（每事务 Commit 恰一条；零变化帧同样落账）"],
+      "placeholders": [
+        "scope",
+        "controls",
+        "projected",
+        "changed",
+        "degraded",
+        "layoutMs",
+        "planMs",
+        "appliedMs",
+        "passes",
+        "targets",
+        "totalChanged",
+        "converged",
+        "leafCalibrations",
+        "degradedByReason",
+        "degradedSamples",
+        "themeChanged",
+        "themeBytes",
+        "themeViewers",
+        "themeGlass",
+        "anchorInside",
+        "anchorLanded",
+        "anchorFallback",
+        "anchorCoords"
+      ],
+      "triggers": [
+        "Rendering/Kernel/UiKernelEntry.EmitFrameFacts（每事务 Commit 恰一条；零变化帧同样落账）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "取代 LayoutProjection_summary / Layout_timing_summary / SkinDecorator_material_summary / SkinDecorator_face_degraded / SkinDiagnostics_light_sample_degraded / SkinDiagnostics_light_push / SkinDiagnostics_anchor_probe / SkinDiagnostics_carrier_out_of_bounds / surface-anchor-unbound。字段集一次性定义完整（改占位符须新开 msgId）。"
     },
@@ -570,8 +942,15 @@
       "status": "registered",
       "level": "Debug",
       "template": "布局投影 0 产出取证（只对 totalChanged==0 打一行，用于确认第二次投影是否来自 Reflow 收敛循环） — scope={scope}, caller={caller}, round={round}, basisFeedback={basisFeedback}",
-      "placeholders": ["basisFeedback", "caller", "round", "scope"],
-      "triggers": ["LayoutSubsystem.Reflow 收敛循环内 ProjectScope 返回 0 时（每 scope 5s 窗口一条）"],
+      "placeholders": [
+        "basisFeedback",
+        "caller",
+        "round",
+        "scope"
+      ],
+      "triggers": [
+        "LayoutSubsystem.Reflow 收敛循环内 ProjectScope 返回 0 时（每 scope 5s 窗口一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "caller 由 [CallerMemberName] 填入（预期恒为 Reflow）；round 为 1 基轮次。用途：确认日志中 call=N+1/passes=1/totalChanged=0 的第二次投影确为收敛循环第 2 轮，而非第二个调用方；不改任何跳过逻辑。"
     },
@@ -584,8 +963,13 @@
       "status": "registered",
       "level": "Debug",
       "template": "[重渲染] 执行期新请求已排到下一帧（正常帧边界，非异常）— pendingScopes={pendingScopes}, suppressed={suppressed}",
-      "placeholders": ["pendingScopes", "suppressed"],
-      "triggers": ["RenderRequestQueue.DrainAsync 结束且仍有 pending（5s 窗口一条）"],
+      "placeholders": [
+        "pendingScopes",
+        "suppressed"
+      ],
+      "triggers": [
+        "RenderRequestQueue.DrainAsync 结束且仍有 pending（5s 窗口一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "设计正常路径（maxPasses=1 的帧边界），非异常；旧实现每帧一行且未登记模板，现由 LogEmissionGate 窗口聚合。"
     },
@@ -598,8 +982,19 @@
       "status": "registered",
       "level": "Warning",
       "template": "[表面] 帧采集封送超时（纯排队口径）— window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, workStarted={workStarted}, streak={streak}",
-      "placeholders": ["blocked", "dirty", "full", "queueMs", "streak", "timeoutMs", "window", "workStarted"],
-      "triggers": ["SurfaceRefreshHost.CaptureInput 封送等待超时（唯一出口；原 frame.pipeline.capture.abandoned 已并入）"],
+      "placeholders": [
+        "blocked",
+        "dirty",
+        "full",
+        "queueMs",
+        "streak",
+        "timeoutMs",
+        "window",
+        "workStarted"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.CaptureInput 封送等待超时（唯一出口；原 frame.pipeline.capture.abandoned 已并入）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "waitMs 在本批由「整段往返（含 ~15.6ms 粒度）」改为「纯排队（投递 → UI 线程开始执行）」，整段往返另挂 roundTripMs（见 surface.capture.marshal.timing）。同一键名两种量纲会让历史行与新行静默不可比 ⇒ 按 L2 冻结判据（HandlersService.cs:173-176）不原地改占位符，改由本键承载。workStarted：false ⇒ 放弃瞬间委托尚未开始执行，true ⇒ 已开跑但未跑完；不得由它反推「超时全为排队」。旧键 surface.capture.marshal_timeout 已删除并合并进本键（避免同一事实长期两键并存、且不给孤儿棘轮加数）；历史行判读口径：其 waitMs 为整段往返、无 workStarted、streak 同义。",
       "supersedes": "surface.capture.marshal_timeout"
@@ -613,8 +1008,31 @@
       "status": "registered",
       "level": "Debug",
       "template": "[表面] 采集封送（排队/执行/往返分账）— window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, queueMs={queueMs}, execMs={execMs}, roundTripMs={roundTripMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}, cardBlits={cardBlits}, captureSkips={captureSkips}, evalRuns={evalRuns}, evalTiles={evalTiles}, evalFailures={evalFailures}",
-      "placeholders": ["cardBlits", "cards", "captureSkips", "computed", "dirty", "evalFailures", "evalRuns", "evalTiles", "execMs", "kind", "marshaled", "mixedGenerationFrames", "orderMismatchFrames", "orderedDraws", "paintedGenerations", "paintedOverlapPairs", "queueMs", "roundTripMs", "unorderedDraws", "window"],
-      "triggers": ["SurfaceRefreshHost.CaptureInput 采集成功后逐拍一条（排队/执行/往返三段时间分账）"],
+      "placeholders": [
+        "cardBlits",
+        "cards",
+        "captureSkips",
+        "computed",
+        "dirty",
+        "evalFailures",
+        "evalRuns",
+        "evalTiles",
+        "execMs",
+        "kind",
+        "marshaled",
+        "mixedGenerationFrames",
+        "orderMismatchFrames",
+        "orderedDraws",
+        "paintedGenerations",
+        "paintedOverlapPairs",
+        "queueMs",
+        "roundTripMs",
+        "unorderedDraws",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.CaptureInput 采集成功后逐拍一条（排队/执行/往返三段时间分账）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "量纲三分账、禁止互相替代：queueMs=纯排队（投递 → UI 线程开始执行；未封送 ⇒ 0）、execMs=采集体自身耗时（未封送 ⇒ 0）、roundTripMs=整段往返（只作对照）。**三者不是同一把尺子**：queueMs/execMs 由封送协议用 System.Diagnostics.Stopwatch.GetTimestamp() 计时（SurfaceFrameRefreshRenderer.cs:1039 Timestamp()，差值 ×1000/Frequency，亚毫秒精度，起点=本次投递 / 开始执行）；roundTripMs 由宿侧 Environment.TickCount64 相减得到（SurfaceRefreshHost.cs:2124），Windows 下分辨率约 15.6ms，起点=进入 CaptureInput。判据（可去代码核对）：roundTripMs − queueMs − execMs 同时跨两套时钟、两种粒度、两个起点，其差值没有物理含义——负值、零、十几毫秒都可能出现，且看起来完全正常；因此禁止相减、禁止把任一项当另一项的残差、禁止用三者反推「投递开销」。取代 surface.capture.marshal：后者 waitMs 为旧「整段往返」口径，且模板缺 cardBlits/captureSkips/evalRuns/evalTiles/evalFailures 五个**恒定随行发出**的字段（模板不完整缺陷），本键一并补齐。",
       "supersedes": "surface.capture.marshal"
@@ -628,8 +1046,18 @@
       "status": "registered",
       "level": "Info",
       "template": "[帧管线] 相位账 — window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
-      "placeholders": ["abort", "frame", "phases", "phaseOverruns", "source", "window", "withinBudget"],
-      "triggers": ["SurfaceRefreshHost.EmitPhaseAccount（1s 窗口聚合；source 或 abort 变化必发）"],
+      "placeholders": [
+        "abort",
+        "frame",
+        "phases",
+        "phaseOverruns",
+        "source",
+        "window",
+        "withinBudget"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitPhaseAccount（1s 窗口聚合；source 或 abort 变化必发）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "phases 恒 9 项，形如「相位=状态:明细」，项间分隔为半角逗号**不带空格**、键值分隔取首个等号；状态 ran 的明细是毫秒，其余是受控原因。字段分隔是「, 」（逗号+空格），与项间「,」不冲突：已用 Check-SurfaceRenderChain 的模板→行匹配器实测（literal 片段按序 + .*?）整行命中。抽取必须带原文锚点——可用：`phases=(.*?), phaseOverruns=`（实测拿到全部 9 项）；不可用：`phases=([^,]*)`（实测只拿到首项 Input=ran:0.31，其余被静默截断）。source=pump|aborted|none；abort 无值记 -；frame 无值记 -；withinBudget 三态 true|false|-。残留风险：若某相位 DegradeReason 含「, 」会顶掉字段边界，故原因串必须保持 token 形态。"
     },
@@ -642,8 +1070,15 @@
       "status": "registered",
       "level": "Warning",
       "template": "[UI] 封送慢（超过阈值，继续等待真实完成，不截断）— sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
-      "placeholders": ["control", "note", "sync", "thresholdMs"],
-      "triggers": ["UiDispatcherCore.WarnSlowDispatch（到点只记一次并继续等待）"],
+      "placeholders": [
+        "control",
+        "note",
+        "sync",
+        "thresholdMs"
+      ],
+      "triggers": [
+        "UiDispatcherCore.WarnSlowDispatch（到点只记一次并继续等待）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "E3 语义：无响应告警阈值，不是硬超时；失败上界挂宿主生命周期（Disposed）。"
     },
@@ -656,8 +1091,16 @@
       "status": "registered",
       "level": "Warning",
       "template": "[UI] 封送放弃（到上界未完成；委托可能仍在 UI 队列）— sync={sync}, bound={bound}, giveUpAfterMs={giveUpAfterMs}, elapsedMs={elapsedMs}, control={control}",
-      "placeholders": ["bound", "control", "elapsedMs", "giveUpAfterMs", "sync"],
-      "triggers": ["UiDispatcherCore.DispatchIfNeeded（BoundedWait 返回 Abandoned 时；与 UiDispatcher_dispatch_slow 成对区分「仍在等 / 已放弃」）"],
+      "placeholders": [
+        "bound",
+        "control",
+        "elapsedMs",
+        "giveUpAfterMs",
+        "sync"
+      ],
+      "triggers": [
+        "UiDispatcherCore.DispatchIfNeeded（BoundedWait 返回 Abandoned 时；与 UiDispatcher_dispatch_slow 成对区分「仍在等 / 已放弃」）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "放弃 ≠ 超时失败：被等委托可能仍在 UI 队列执行；新键而非改旧模板（已发布模板占位符不可变）。"
     },
@@ -670,11 +1113,18 @@
       "status": "registered",
       "level": "Debug",
       "template": "投影期基准漂移（本轮使用的基准 ≠ 落定基准，已补排下一轮）— scope={scope}, used={used}, settled={settled}, updated={updated}",
-      "placeholders": ["scope", "settled", "updated", "used"],
-      "triggers": ["LayoutSubsystem.Reflow（投影结束后的宿主几何与本轮实际使用基准不一致时；与 LayoutSubsystem_geometry_deferred_next_round 同源成对出现）"],
+      "placeholders": [
+        "scope",
+        "settled",
+        "updated",
+        "used"
+      ],
+      "triggers": [
+        "LayoutSubsystem.Reflow（投影结束后的宿主几何与本轮实际使用基准不一致时；与 LayoutSubsystem_geometry_deferred_next_round 同源成对出现）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有未登记（L3 欠账）补登记：判据是「本轮基准 ≠ 落定基准」，解释几何漂移为何补排下一轮；占位符集合即调用点载荷，改集合须新开 msgId。"
-    },
+    },
     {
       "domain": "控件创建",
       "batch": "HEAD 既有（2026-11-13 诊断装配与日志模板批次补登记）",
@@ -684,8 +1134,13 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[控件创建] 能力被丢弃（控件仍创建，能力未生效）— entity={entity}, reason={reason}",
-      "placeholders": ["entity", "reason"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Creation/ControlCreateSystem.cs:40"],
+      "placeholders": [
+        "entity",
+        "reason"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Creation/ControlCreateSystem.cs:40"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -698,8 +1153,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[值写入] 无匹配的写入器，值未写入 — controlType={controlType}",
-      "placeholders": ["controlType"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/CompositeValueWriter.cs:64"],
+      "placeholders": [
+        "controlType"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/CompositeValueWriter.cs:64"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -712,8 +1171,15 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[配置加载渲染] 异常（渲染中止，异常已归因）— scope={scope}, configPath={configPath}, error={error}, exceptionType={exceptionType}",
-      "placeholders": ["configPath", "error", "exceptionType", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs:68"],
+      "placeholders": [
+        "configPath",
+        "error",
+        "exceptionType",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs:68"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -726,8 +1192,14 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[配置加载渲染] 幂等跳过（同一配置已加载）— configBaseName={configBaseName}, configPath={configPath}, message={message}",
-      "placeholders": ["configBaseName", "configPath", "message"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs:131"],
+      "placeholders": [
+        "configBaseName",
+        "configPath",
+        "message"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs:131"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -740,8 +1212,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[配置加载渲染] 无内容宿主（只读，不渲染）— configBaseName={configBaseName}, configPath={configPath}, message={message}",
-      "placeholders": ["configBaseName", "configPath", "message"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs:155"],
+      "placeholders": [
+        "configBaseName",
+        "configPath",
+        "message"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/LoadRender/ConfigLoadRenderService.cs:155"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -754,8 +1232,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[控件查找] 实体树未就绪，回退树遍历 — name={name}",
-      "placeholders": ["name"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:65"],
+      "placeholders": [
+        "name"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:65"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -768,8 +1250,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[控件查找] 实体树内未找到 — name={name}, rootType={rootType}",
-      "placeholders": ["name", "rootType"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:105"],
+      "placeholders": [
+        "name",
+        "rootType"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:105"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -782,8 +1269,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[控件查找] 指定根下未找到 — name={name}, rootType={rootType}",
-      "placeholders": ["name", "rootType"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:93"],
+      "placeholders": [
+        "name",
+        "rootType"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:93"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -796,8 +1288,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[控件查找] 窗体实体树内未找到 — formName={formName}, controlName={controlName}",
-      "placeholders": ["controlName", "formName"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:187"],
+      "placeholders": [
+        "controlName",
+        "formName"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Finder/ControlRegistryAwareFinder.cs:187"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -810,8 +1307,13 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[控件创建] 静态数据无应用器，已丢弃 — controlName={controlName}, controlType={controlType}",
-      "placeholders": ["controlName", "controlType"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs:241"],
+      "placeholders": [
+        "controlName",
+        "controlType"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs:241"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -824,8 +1326,13 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[CSG] 实体缺 ControlInfoComponent，已跳过 — entity={entity}, type={type}",
-      "placeholders": ["entity", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/CsgEntryPoint.cs:181"],
+      "placeholders": [
+        "entity",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/CsgEntryPoint.cs:181"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -838,8 +1345,18 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[事件总线] 派发结果未成功（已消费）— opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, kind={kind}, error={error}, outputTarget={outputTarget}",
-      "placeholders": ["controlName", "error", "eventName", "functionName", "kind", "opId", "outputTarget"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:636"],
+      "placeholders": [
+        "controlName",
+        "error",
+        "eventName",
+        "functionName",
+        "kind",
+        "opId",
+        "outputTarget"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:636"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -852,8 +1369,15 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[事件总线] 失败状态已落地 — opId={opId}, target={target}, attempt={attempt}, kind={kind}",
-      "placeholders": ["attempt", "kind", "opId", "target"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:667"],
+      "placeholders": [
+        "attempt",
+        "kind",
+        "opId",
+        "target"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:667"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -866,8 +1390,16 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[事件总线] 失败状态未能落地 — opId={opId}, target={target}, kind={kind}, text={text}, note={note}",
-      "placeholders": ["kind", "note", "opId", "target", "text"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:675"],
+      "placeholders": [
+        "kind",
+        "note",
+        "opId",
+        "target",
+        "text"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:675"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -880,8 +1412,19 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[事件总线] 输出重试 — opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, waitMs={waitMs}, landed={landed}, firstError={firstError}, retryError={retryError}",
-      "placeholders": ["controlName", "firstError", "functionName", "landed", "opId", "outputTarget", "retryError", "waitMs"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:386"],
+      "placeholders": [
+        "controlName",
+        "firstError",
+        "functionName",
+        "landed",
+        "opId",
+        "outputTarget",
+        "retryError",
+        "waitMs"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/EcsEventBus.cs:386"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -894,8 +1437,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[ECS 输入] 应用数据变更失败 — entityId={entityId}, componentType={componentType}, error={error}",
-      "placeholders": ["componentType", "entityId", "error"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/EcsInputPort.cs:133"],
+      "placeholders": [
+        "componentType",
+        "entityId",
+        "error"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/EcsInputPort.cs:133"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -908,8 +1457,13 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[状态访问] 发布值变更失败 — controlName={controlName}, error={error}",
-      "placeholders": ["controlName", "error"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs:459"],
+      "placeholders": [
+        "controlName",
+        "error"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs:459"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -922,8 +1476,15 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[状态访问] 值写入合并（丢弃中间值）— controlName={controlName}, droppedValue={droppedValue}, version={version}, latestVersion={latestVersion}",
-      "placeholders": ["controlName", "droppedValue", "latestVersion", "version"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs:241"],
+      "placeholders": [
+        "controlName",
+        "droppedValue",
+        "latestVersion",
+        "version"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs:241"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -936,8 +1497,15 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[状态访问] 目标控件不存在，写入跳过 — controlName={controlName}, value={value}, entityId={entityId}, errorKind={errorKind}",
-      "placeholders": ["controlName", "entityId", "errorKind", "value"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs:310"],
+      "placeholders": [
+        "controlName",
+        "entityId",
+        "errorKind",
+        "value"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/State/EcsStateAccessor.cs:310"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -950,8 +1518,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[实体树] 按名找到实体 — entity={entity}, name={name}",
-      "placeholders": ["entity", "name"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Services/EntityTreeService.cs:42"],
+      "placeholders": [
+        "entity",
+        "name"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Services/EntityTreeService.cs:42"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -964,8 +1537,13 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[字体] 声明字体不可用，已回退 — declared={declared}, used={used}",
-      "placeholders": ["declared", "used"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SurfaceFontResolver.cs:58"],
+      "placeholders": [
+        "declared",
+        "used"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SurfaceFontResolver.cs:58"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -978,8 +1556,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[事件绑定] 载荷展开跳过（属性不可读）— property={property}, error={error}",
-      "placeholders": ["error", "property"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Support/Diagnostics/FrontEndDrivenEventBindingLogger.cs:35"],
+      "placeholders": [
+        "error",
+        "property"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Support/Diagnostics/FrontEndDrivenEventBindingLogger.cs:35"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -992,8 +1575,15 @@
       "status": "existing-debt",
       "level": "Info",
       "template": "[宿主绑定] 后注册覆盖先注册 — scope={scope}, previousHost={previousHost}, authoritativeHost={authoritativeHost}, note={note}",
-      "placeholders": ["authoritativeHost", "note", "previousHost", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/BootHostBindingRegistrar.cs:69"],
+      "placeholders": [
+        "authoritativeHost",
+        "note",
+        "previousHost",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/BootHostBindingRegistrar.cs:69"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1006,8 +1596,13 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[宿主挂载] 适配器缺失，挂载跳过 — scope={scope}, note={note}",
-      "placeholders": ["note", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs:166"],
+      "placeholders": [
+        "note",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs:166"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1020,8 +1615,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[宿主挂载] 控件添加失败 — scope={scope}, rootName={rootName}, hostName={hostName}",
-      "placeholders": ["hostName", "rootName", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs:173"],
+      "placeholders": [
+        "hostName",
+        "rootName",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Container/HostMountService.cs:173"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1034,8 +1635,15 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[初始化命令] 执行异常 — scope={scope}, command={command}, error={error}, exceptionType={exceptionType}",
-      "placeholders": ["command", "error", "exceptionType", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:46"],
+      "placeholders": [
+        "command",
+        "error",
+        "exceptionType",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:46"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1048,8 +1656,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[初始化命令] 函数执行失败 — scope={scope}, symbol={symbol}, error={error}",
-      "placeholders": ["error", "scope", "symbol"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:150"],
+      "placeholders": [
+        "error",
+        "scope",
+        "symbol"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:150"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1062,8 +1676,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[初始化命令] 输出访问器缺失，输出丢弃 — controlName={controlName}",
-      "placeholders": ["controlName"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:214"],
+      "placeholders": [
+        "controlName"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:214"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1076,8 +1694,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[初始化命令] 输出类型非文本，跳过 — controlName={controlName}, type={type}",
-      "placeholders": ["controlName", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:220"],
+      "placeholders": [
+        "controlName",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:220"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1090,8 +1713,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[初始化命令] 工作流执行失败 — scope={scope}, workflowName={workflowName}, error={error}",
-      "placeholders": ["error", "scope", "workflowName"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:171"],
+      "placeholders": [
+        "error",
+        "scope",
+        "workflowName"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandExecutor.cs:171"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1104,8 +1733,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[初始化命令] 回放失败 — requires={requires}, error={error}, type={type}",
-      "placeholders": ["error", "requires", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandGate.cs:83"],
+      "placeholders": [
+        "error",
+        "requires",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Lifecycle/InitCommandGate.cs:83"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1118,8 +1753,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[输入捕获] 控件不支持值变更订阅 — controlName={controlName}, eventName={eventName}, controlType={controlType}",
-      "placeholders": ["controlName", "controlType", "eventName"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/InputCapturePort.cs:111"],
+      "placeholders": [
+        "controlName",
+        "controlType",
+        "eventName"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/EventBinding/InputCapturePort.cs:111"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1132,8 +1773,16 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[布局] 带级溢出（本带成员亏空，60s 窗口一条）— parent={parent}, parentWidth={parentWidth}, parentHeight={parentHeight}, overflowPx={overflowPx}, memberCount={memberCount}",
-      "placeholders": ["memberCount", "overflowPx", "parent", "parentHeight", "parentWidth"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:806"],
+      "placeholders": [
+        "memberCount",
+        "overflowPx",
+        "parent",
+        "parentHeight",
+        "parentWidth"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:806"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1146,8 +1795,15 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[布局契约] 内容内衬与声明不一致（声明为布局真源）— entity={entity}, declared={declared}, physical={physical}, note={note}",
-      "placeholders": ["declared", "entity", "note", "physical"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutComponentWriter.cs:88"],
+      "placeholders": [
+        "declared",
+        "entity",
+        "note",
+        "physical"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Layout/LayoutComponentWriter.cs:88"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1160,8 +1816,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[布局契约] 设备 DPI 未知（按契约拒绝换算）— entity={entity}, reason={reason}, enforced={enforced}",
-      "placeholders": ["enforced", "entity", "reason"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:558"],
+      "placeholders": [
+        "enforced",
+        "entity",
+        "reason"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:558"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1174,8 +1836,15 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[重渲染] UI 调度器缺失，请求失败（不在入队线程执行）— scope={scope}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
-      "placeholders": ["kind", "pendingScopes", "reason", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderRequestQueue.cs:180"],
+      "placeholders": [
+        "kind",
+        "pendingScopes",
+        "reason",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Pipeline/RenderRequestQueue.cs:180"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1188,8 +1857,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[作用域] 生命周期钩子异常（已隔离）— scope={scope}, error={error}, exceptionType={exceptionType}",
-      "placeholders": ["error", "exceptionType", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs:259"],
+      "placeholders": [
+        "error",
+        "exceptionType",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs:259"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1202,8 +1877,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[作用域] 渲染宿主已关闭 — scope={scope}, configPath={configPath}, error={error}",
-      "placeholders": ["configPath", "error", "scope"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs:159"],
+      "placeholders": [
+        "configPath",
+        "error",
+        "scope"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/State/Projection/ScopeLifecycleAdapter.cs:159"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1216,8 +1897,15 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[外观] 契约违例（安装继续，违例可见）— profile={profile}, carrier={carrier}, requires={requires}, violations={violations}",
-      "placeholders": ["carrier", "profile", "requires", "violations"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:132"],
+      "placeholders": [
+        "carrier",
+        "profile",
+        "requires",
+        "violations"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:132"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1230,8 +1918,13 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[装饰器] 双缓冲不可用（回退默认绘制）— type={type}, reason={reason}",
-      "placeholders": ["reason", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Ports/WinFormsSurfaceHost.cs:39"],
+      "placeholders": [
+        "reason",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Ports/WinFormsSurfaceHost.cs:39"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1244,8 +1937,16 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[皮肤诊断] 光探针样本来源 — scope={scope}, source={source}, pointerEmitters={pointerEmitters}, pointerWeight={pointerWeight}, anchor={anchor}",
-      "placeholders": ["anchor", "pointerEmitters", "pointerWeight", "scope", "source"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SkinDiagnostics.cs:468"],
+      "placeholders": [
+        "anchor",
+        "pointerEmitters",
+        "pointerWeight",
+        "scope",
+        "source"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SkinDiagnostics.cs:468"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1258,8 +1959,14 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[皮肤诊断] 指针成员变化 — scope={scope}, state={state}, detail={detail}",
-      "placeholders": ["detail", "scope", "state"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SkinDiagnostics.cs:437"],
+      "placeholders": [
+        "detail",
+        "scope",
+        "state"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Compat/SkinDiagnostics.cs:437"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1272,8 +1979,14 @@
       "status": "existing-debt",
       "level": "Info",
       "template": "[外观切换] 已提交档失效，回落声明缺省 — committed={committed}, applied={applied}, carrier={carrier}",
-      "placeholders": ["applied", "carrier", "committed"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:148"],
+      "placeholders": [
+        "applied",
+        "carrier",
+        "committed"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:148"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1286,8 +1999,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[外观切换] 无可用声明档（切换失败）— requested={requested}, carrier={carrier}, active={active}",
-      "placeholders": ["active", "carrier", "requested"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:137"],
+      "placeholders": [
+        "active",
+        "carrier",
+        "requested"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:137"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1300,8 +2019,15 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[外观切换] 指定档未声明（不回落，返回失败）— profile={profile}, carrier={carrier}, source={source}, declared={declared}",
-      "placeholders": ["carrier", "declared", "profile", "source"],
-      "triggers": ["Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:122"],
+      "placeholders": [
+        "carrier",
+        "declared",
+        "profile",
+        "source"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Appearance/SurfaceAppearanceSwitch.cs:122"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1314,8 +2040,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[表面描述] 描述符源未绑定 — type={type}, name={name}, reason={reason}",
-      "placeholders": ["name", "reason", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SurfaceDescriptorSource.cs:30"],
+      "placeholders": [
+        "name",
+        "reason",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SurfaceDescriptorSource.cs:30"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1328,8 +2060,15 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[UI] 活动时钟启动 — source={source}, intervalMs={intervalMs}, uiThread={uiThread}, messageLoop={messageLoop}",
-      "placeholders": ["intervalMs", "messageLoop", "source", "uiThread"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:93"],
+      "placeholders": [
+        "intervalMs",
+        "messageLoop",
+        "source",
+        "uiThread"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:93"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1342,8 +2081,15 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[UI] 活动时钟停止 — source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}",
-      "placeholders": ["elapsedMs", "reason", "source", "ticks"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:127"],
+      "placeholders": [
+        "elapsedMs",
+        "reason",
+        "source",
+        "ticks"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:127"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1356,8 +2102,13 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[UI] 活动时钟节拍异常（此后不再重绘）— tick={tick}, error={error}",
-      "placeholders": ["error", "tick"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:199"],
+      "placeholders": [
+        "error",
+        "tick"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Refresh/CarrierActivityClock.cs:199"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1370,8 +2121,18 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[UI拖拽] 开始 — card={card}, hit={hit}, x={x}, y={y}, width={width}, height={height}, capture={capture}",
-      "placeholders": ["capture", "card", "height", "hit", "width", "x", "y"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:143"],
+      "placeholders": [
+        "capture",
+        "card",
+        "height",
+        "hit",
+        "width",
+        "x",
+        "y"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:143"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1384,8 +2145,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[UI拖拽] 取消 — card={card}, reason={reason}",
-      "placeholders": ["card", "reason"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:213"],
+      "placeholders": [
+        "card",
+        "reason"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:213"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1398,8 +2164,18 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[UI拖拽] 结束 — card={card}, x={x}, y={y}, vx={vx}, vy={vy}, samples={samples}, cancelled={cancelled}",
-      "placeholders": ["cancelled", "card", "samples", "vx", "vy", "x", "y"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:186"],
+      "placeholders": [
+        "cancelled",
+        "card",
+        "samples",
+        "vx",
+        "vy",
+        "x",
+        "y"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Interaction/CardDragSession.cs:186"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1412,8 +2188,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[UI命令] 光源开关同步失败 — message={message}",
-      "placeholders": ["message"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Registration/UiCommandLibrary.cs:280"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Paint/Registration/UiCommandLibrary.cs:280"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1426,8 +2206,12 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[UI JSON 助手] {message}",
-      "placeholders": ["message"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Registration/UiJsonAssistLibrary.cs:72"],
+      "placeholders": [
+        "message"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Interaction/ProductionConsole/Registration/UiJsonAssistLibrary.cs:72"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1440,8 +2224,14 @@
       "status": "existing-debt",
       "level": "Error",
       "template": "[应用器] 节点应用失败 — nodeId={nodeId}, type={type}, error={error}",
-      "placeholders": ["error", "nodeId", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs:282"],
+      "placeholders": [
+        "error",
+        "nodeId",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs:282"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1454,8 +2244,13 @@
       "status": "existing-debt",
       "level": "Debug",
       "template": "[应用器] 节点已释放，跳过 — nodeId={nodeId}, name={name}",
-      "placeholders": ["name", "nodeId"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs:216"],
+      "placeholders": [
+        "name",
+        "nodeId"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Applier/WinFormApplier.cs:216"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1468,8 +2263,17 @@
       "status": "registered",
       "level": "Debug",
       "template": "[表面] 背板采样证据 — window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
-      "placeholders": ["backdropAgeMs", "backdropEmulated", "backdropSampled", "backdropSource", "backdropVersion", "window"],
-      "triggers": ["SurfaceRefreshHost.Capture（每次采集封送后同拍发射；与 surface.capture.marshal 分离）"],
+      "placeholders": [
+        "backdropAgeMs",
+        "backdropEmulated",
+        "backdropSampled",
+        "backdropSource",
+        "backdropVersion",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.Capture（每次采集封送后同拍发射；与 surface.capture.marshal 分离）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "判据 D：背面层是否真采样、来源、版本与年龄。surface.capture.marshal 只讲采集与封送，不承载背板语义。"
     },
@@ -1482,8 +2286,19 @@
       "status": "registered",
       "level": "Debug",
       "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
-      "placeholders": ["avgMs", "call", "count", "maxMs", "scope", "stage", "totalMs", "type"],
-      "triggers": ["FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（LayoutProjector.ProjectScope 的 project 段；LayoutSystem.RunPending 的 compute 段）"],
+      "placeholders": [
+        "avgMs",
+        "call",
+        "count",
+        "maxMs",
+        "scope",
+        "stage",
+        "totalMs",
+        "type"
+      ],
+      "triggers": [
+        "FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（LayoutProjector.ProjectScope 的 project 段；LayoutSystem.RunPending 的 compute 段）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "开关 FILEDRIVEN_PERF_TIMING（默认开，=0 关闭）；关闭态不取时间戳、不聚合、不格式化。上界：类型桶不超过 64（超出并入 other）；每个 scope 前 2 次投影 / 前 2 次结算发射。"
     },
@@ -1496,8 +2311,20 @@
       "status": "registered",
       "level": "Debug",
       "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",
-      "placeholders": ["call", "control", "duplicate", "marker", "ms", "pass", "scope", "skipped", "type"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Projector/LayoutProjector.cs 的 EmitDecisionTrace（唯一发射点）"],
+      "placeholders": [
+        "call",
+        "control",
+        "duplicate",
+        "marker",
+        "ms",
+        "pass",
+        "scope",
+        "skipped",
+        "type"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/WinForms/Projector/LayoutProjector.cs 的 EmitDecisionTrace（唯一发射点）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "开关 FILEDRIVEN_PERF_TRACE（默认开，=0 关闭）；模板级别 Debug，与既有逐控件取证同一观察窗口（INFO 级常态不增行）。开启时它替代 LayoutFirstShow_project 的逐控件双发射点，成为单源。判读：call 同 + pass 1/2 + skipped false/true = 同一调用两趟；call 1/2 + pass 同 + skipped 均 true = 两轮 Reflow 零产出；四字段全同且 duplicate=true = 纯重复打印。上界：每 scope 前 2 次投影 × 每次不超过 40 行。"
     },
@@ -1510,8 +2337,14 @@
       "status": "existing-debt",
       "level": "Warning",
       "template": "[输出端口] 目标面板无效，跳过 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, targetPanel={targetPanel}",
-      "placeholders": ["childEntityId", "parentEntityId", "targetPanel"],
-      "triggers": ["Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs:290"],
+      "placeholders": [
+        "childEntityId",
+        "parentEntityId",
+        "targetPanel"
+      ],
+      "triggers": [
+        "Frame/CsharpPrj/Operation/FrontEndDriven/Hosting/Ports/WinFormsOutputPort.cs:290"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时降级 DEBUG + 原始 JSON）。本批按调度裁决补登记，级别按发射语义定档（Error/Warning 失败面不得降级为静默）。"
     },
@@ -1524,8 +2357,15 @@
       "status": "registered",
       "level": "Info",
       "template": "[启动] 阶段完成: name={name}, elapsedMs={elapsedMs}, success={success}, error={error}",
-      "placeholders": ["elapsedMs", "error", "name", "success"],
-      "triggers": ["FrameworkInitializer.Initialize → LogStageDurations（每个 InitializerResult 一条，失败路径同样发射）"],
+      "placeholders": [
+        "elapsedMs",
+        "error",
+        "name",
+        "success"
+      ],
+      "triggers": [
+        "FrameworkInitializer.Initialize → LogStageDurations（每个 InitializerResult 一条，失败路径同样发射）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "编排器已算好的 Duration 不再丢弃；elapsedMs 与阶段作用域同源（单调时钟），不接受调用点自取时间戳相减。"
     },
@@ -1538,8 +2378,14 @@
       "status": "registered",
       "level": "Info",
       "template": "[启动] 阶段总账: stageCount={stageCount}, totalMs={totalMs}, stages={stages}",
-      "placeholders": ["stageCount", "stages", "totalMs"],
-      "triggers": ["FrameworkInitializer.Initialize → LogStageDurations（每次装配一条）"],
+      "placeholders": [
+        "stageCount",
+        "stages",
+        "totalMs"
+      ],
+      "triggers": [
+        "FrameworkInitializer.Initialize → LogStageDurations（每次装配一条）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "stages 为 name=elapsedMs 的逐项拼接，可独立相加复算 totalMs；用于替代「有总数无分项」。"
     },
@@ -1552,8 +2398,14 @@
       "status": "registered",
       "level": "Info",
       "template": "[启动] 计时时间线导出: elapsedMs={elapsedMs}, sampleCount={sampleCount}, samples={samples}",
-      "placeholders": ["elapsedMs", "sampleCount", "samples"],
-      "triggers": ["FrameworkInitializer.Initialize 成功收口 → LogTimelineExport（每次装配一条）"],
+      "placeholders": [
+        "elapsedMs",
+        "sampleCount",
+        "samples"
+      ],
+      "triggers": [
+        "FrameworkInitializer.Initialize 成功收口 → LogTimelineExport（每次装配一条）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "samples 为 JSON 数组（key/parent/depth/kind/startMs/elapsedMs/status），来自 ContractFramework.Time.PhaseTimeline.Snapshot()，用于复算阶段父子关系。"
     },
@@ -1566,8 +2418,18 @@
       "status": "registered",
       "level": "Debug",
       "template": "PostInitHook 完成: name={name}, priority={priority}, index={index}, elapsedMs={elapsedMs}, status={status}, isPartial={isPartial}, error={error}",
-      "placeholders": ["elapsedMs", "error", "index", "isPartial", "name", "priority", "status"],
-      "triggers": ["PostInitHookRegistry.ExecuteAll（每个 hook 一条，异常路径同样发射）"],
+      "placeholders": [
+        "elapsedMs",
+        "error",
+        "index",
+        "isPartial",
+        "name",
+        "priority",
+        "status"
+      ],
+      "triggers": [
+        "PostInitHookRegistry.ExecuteAll（每个 hook 一条，异常路径同样发射）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "index 为实际执行序（同优先级顺序可见），elapsedMs 为该 hook 独立作用域时长；PostInitHooks_completed.elapsedMs 仍是总时，二者可对拍。"
     },
@@ -1580,8 +2442,16 @@
       "status": "registered",
       "level": "Warning",
       "template": "[UI阻塞] UI 线程连续阻塞 {blockMs}ms（阈值 {thresholdMs}ms，装配相位 {phase}，samples={samples}，stalls={stalls}）",
-      "placeholders": ["blockMs", "phase", "samples", "stalls", "thresholdMs"],
-      "triggers": ["UiStallProbe.Delivered（blockMs > thresholdMs 且本阻塞期未由待落地判据落过证据时，5s 窗一次）"],
+      "placeholders": [
+        "blockMs",
+        "phase",
+        "samples",
+        "stalls",
+        "thresholdMs"
+      ],
+      "triggers": [
+        "UiStallProbe.Delivered（blockMs > thresholdMs 且本阻塞期未由待落地判据落过证据时，5s 窗一次）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "原 UiStallProbe_stall 与 UiStallProbe_stall_phase 合并为新键：相位与计数同行，同一阻塞期只出一行；旧键已从词表退役。"
     },
@@ -1594,8 +2464,17 @@
       "status": "registered",
       "level": "Warning",
       "template": "[UI阻塞] 待落地心跳超阈值（⊥ 未判定失活）: pendingMs={pendingMs}, thresholdMs={thresholdMs}, phase={phase}, samples={samples}, stalls={stalls}, windowMs={windowMs}",
-      "placeholders": ["pendingMs", "phase", "samples", "stalls", "thresholdMs", "windowMs"],
-      "triggers": ["UiStallProbe.ReportPendingExpired（限频窗口放行时，一次阻塞期一条）"],
+      "placeholders": [
+        "pendingMs",
+        "phase",
+        "samples",
+        "stalls",
+        "thresholdMs",
+        "windowMs"
+      ],
+      "triggers": [
+        "UiStallProbe.ReportPendingExpired（限频窗口放行时，一次阻塞期一条）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "原 UiStallProbe_pending_expired 与 UiStallProbe_pending_expired_phase 合并为新键：相位与计数同行；旧键已从词表退役。phase 取自 MainForm._onLoadPhase（start/boot-config/bootstrap/html-compose/theme-templates/produce-compose/agent-readiness）。"
     },
@@ -1608,8 +2487,13 @@
       "status": "reserved",
       "level": "Debug",
       "template": "[状态中心] 关停段失败/跳过 — stage={stage}, error={error}",
-      "placeholders": ["error", "stage"],
-      "triggers": ["StateCenter.Shutdown（组合生命周期未注册 / AppShutdown 抛错；当前出口为 StateCenter.RecordShutdownFailure 的 BCL 固定前缀行 [statecenter.shutdown_failed]）"],
+      "placeholders": [
+        "error",
+        "stage"
+      ],
+      "triggers": [
+        "StateCenter.Shutdown（组合生命周期未注册 / AppShutdown 抛错；当前出口为 StateCenter.RecordShutdownFailure 的 BCL 固定前缀行 [statecenter.shutdown_failed]）"
+      ],
       "file": "Frame/CsharpPrj/Operation/StateHoldDriven/stateblock_log_messages.json",
       "note": "stage 取值域 composition（其余两段仍各自隔离，未纳入本键）。代码输出为受控单行 key=value，前缀与键一致；status 保持 reserved（有槽位、无结构化出口），升级条件：Core 获得结构化日志出口后只改 RecordShutdownFailure 一处并转 active。DataCenter.Core 现无日志通道（R-DC2/G2 禁引语言栈与宿主设施），不从 PlaceholderFramework 引 ModuleLog。"
     },
@@ -1622,8 +2506,13 @@
       "status": "reserved",
       "level": "Debug",
       "template": "[引擎] 组合资源释放失败 — key={key}, error={error}",
-      "placeholders": ["error", "key"],
-      "triggers": ["EngineCompositionLifecycle.DisposeIf catch（每个失败资源一行；当前出口为 BCL 固定前缀行 [engine.shutdown.dispose_failed]）"],
+      "placeholders": [
+        "error",
+        "key"
+      ],
+      "triggers": [
+        "EngineCompositionLifecycle.DisposeIf catch（每个失败资源一行；当前出口为 BCL 固定前缀行 [engine.shutdown.dispose_failed]）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "key = EngineStateKeys 的 FullKey，error = \"ExceptionType: Message\"（已压平为单行）。释放继续（进程退出语义），本键只记录失败；status 保持 reserved（有槽位、无结构化出口），升级条件：引擎接入日志门面后只改 DisposeIf catch 一处并转 active。"
     },
@@ -1636,8 +2525,19 @@
       "status": "registered",
       "level": "Debug",
       "template": "[布局] 叶控件原生高度回流（设计行为，非脱钩） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
-      "placeholders": ["calibrated", "control", "decoupled", "ecs", "physical", "projected", "scope", "target"],
-      "triggers": ["LayoutProjector.LogBasisDecoupled（target=leaf：ComboBox/DateTimePicker/UpDownBase 固定原生高回流；同签名 60s 一条）"],
+      "placeholders": [
+        "calibrated",
+        "control",
+        "decoupled",
+        "ecs",
+        "physical",
+        "projected",
+        "scope",
+        "target"
+      ],
+      "triggers": [
+        "LayoutProjector.LogBasisDecoupled（target=leaf：ComboBox/DateTimePicker/UpDownBase 固定原生高回流；同签名 60s 一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "2026-11-14 拆出（R3+N4）：一次校准只落一行——原 LayoutProjection_basis_reflow 与本行合并为这一条；叶控件回流是预期设计，降 Debug；host/container 仍走 LayoutProjection_basis_decoupled（Warning）。"
     },
@@ -1650,8 +2550,22 @@
       "status": "registered",
       "level": "Info",
       "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, deficitAfter={deficitAfter}, attempts={attempts}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
-      "placeholders": ["afterRatio", "attempts", "bar", "beforeRatio", "deficitAfter", "deficitPx", "firstMinContentPx", "secondMinContentPx", "splitter", "splitterPx", "verdictBefore"],
-      "triggers": ["LayoutSystem.TryCorrectSplitterRatio（亏空可消除且比例确实被改写；同 splitter 60s 一条）"],
+      "placeholders": [
+        "afterRatio",
+        "attempts",
+        "bar",
+        "beforeRatio",
+        "deficitAfter",
+        "deficitPx",
+        "firstMinContentPx",
+        "secondMinContentPx",
+        "splitter",
+        "splitterPx",
+        "verdictBefore"
+      ],
+      "triggers": [
+        "LayoutSystem.TryCorrectSplitterRatio（亏空可消除且比例确实被改写；同 splitter 60s 一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "2026-11-14 新增（N1）：SplitterContentFit 结论的唯一后果——把 SplitterRatioComponent 夹进「两侧内容最小宽都装得下」的可行域并重判；物理不可满足时不写比例，仍由 Layout_Splitter_ContentUnderflow（Warning）记账。本键为本批新开、尚无历史日志，占位符随发射点补齐 deficitAfter/attempts 不触发「已发布模板不可变」（与词表逐字一致）。"
     },
@@ -1663,8 +2577,20 @@
       "status": "registered",
       "level": "Warning",
       "template": "[布局] 分割面板比例校正无进展（停止校正，保留亏空） — scope={scope}, splitter={splitter}, reason={reason}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, previousDeficitPx={previousDeficitPx}, attempts={attempts}, epoch={epoch}",
-      "placeholders": ["afterRatio", "attempts", "beforeRatio", "deficitPx", "epoch", "previousDeficitPx", "reason", "scope", "splitter"],
-      "triggers": ["LayoutSystem.TryCorrectSplitterRatio / LogSplitterClampNoProgress（reason=no-strict-decrease / attempt-cap / scope-cap；同 splitter 或同 scope+cap 60s 一条）"],
+      "placeholders": [
+        "afterRatio",
+        "attempts",
+        "beforeRatio",
+        "deficitPx",
+        "epoch",
+        "previousDeficitPx",
+        "reason",
+        "scope",
+        "splitter"
+      ],
+      "triggers": [
+        "LayoutSystem.TryCorrectSplitterRatio / LogSplitterClampNoProgress（reason=no-strict-decrease / attempt-cap / scope-cap；同 splitter 或同 scope+cap 60s 一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "2026-11-14 新增（N1 收敛判据）：校正必须让亏空严格下降，否则停在原地并落「无进展」显式事实；每实体最多 3 趟、每 scope 最多 16 次。reason 三态（no-strict-decrease / attempt-cap / scope-cap）共用同一字段集；上限值（实体 3 / scope 16）是代码常量、由 reason 表达，不新增占位符（避免改已发布模板）。scope-cap 分支未写比例，故 beforeRatio=afterRatio。"
     },
@@ -1677,8 +2603,15 @@
       "status": "registered",
       "level": "Warning",
       "template": "[布局] 本趟结算零产出但仍有未稳定实体（本趟未达收敛；本帧不追平；轮次耗尽另由 LayoutConvergenceCycle_violated 承载）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
-      "placeholders": ["entities", "passes", "remaining", "scope"],
-      "triggers": ["Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:325（FrontEndDrivenLog.Log；同 scope 60s 一条）"],
+      "placeholders": [
+        "entities",
+        "passes",
+        "remaining",
+        "scope"
+      ],
+      "triggers": [
+        "Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs:325（FrontEndDrivenLog.Log；同 scope 60s 一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（未登记时按 WARN+原始 JSON 回退）。本批补模板，不改发射条件；placeholders 与调用点载荷 {scope, remaining, passes, entities} 双向相等。"
     },
@@ -1691,8 +2624,14 @@
       "status": "registered",
       "level": "Warning",
       "template": "[布局] 分配记录与当前父矩形不符（本趟不采用，按当前父矩形重算并套最小宽下界）— scope={scope}, count={count}, sample={sample}",
-      "placeholders": ["count", "sample", "scope"],
-      "triggers": ["Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs（RunPending；每 scope 60s 一条，验证批实测清零）"],
+      "placeholders": [
+        "count",
+        "sample",
+        "scope"
+      ],
+      "triggers": [
+        "Operation/FrontEndDriven/Rendering/Systems/LayoutSystem.cs（RunPending；每 scope 60s 一条，验证批实测清零）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "新增：把「分配记录按旧父矩形算出、本趟父几何已变」从静默回退变为一条可复算事实（count + 前 5 个实体：allocParent vs basis）。占位符与载荷 {scope, count, sample} 双向相等。"
     },
@@ -1705,8 +2644,13 @@
       "status": "registered",
       "level": "Info",
       "template": "[Command] skin-binding 断言通过: conditions={conditions}, state={state}",
-      "placeholders": ["conditions", "state"],
-      "triggers": ["Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs:342（BackEndLog.Log；仅成功路径）"],
+      "placeholders": [
+        "conditions",
+        "state"
+      ],
+      "triggers": [
+        "Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs:342（BackEndLog.Log；仅成功路径）"
+      ],
       "file": "Frame/CsharpPrj/Operation/BackEndDriven/backend_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（SurfaceLogTemplates.psd1 LegacyUnregistered 记为 Debt）。本批补模板并同步移除该 Debt 条目——两者同一批落地，不留「基线已销账、登记未加」的中间态。失配走 Command_Assertion_Diagnosis/SetFailure，不在此行。"
     },
@@ -1719,8 +2663,14 @@
       "status": "registered",
       "level": "Info",
       "template": "[Command] skin-channel 断言通过: controlName={controlName}, verdict={verdict}, evidence={evidence}",
-      "placeholders": ["controlName", "evidence", "verdict"],
-      "triggers": ["Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs:375（BackEndLog.Log；仅成功路径）"],
+      "placeholders": [
+        "controlName",
+        "evidence",
+        "verdict"
+      ],
+      "triggers": [
+        "Operation/BackEndDriven/CommandExecution/UiCommandSystems.cs:375（BackEndLog.Log；仅成功路径）"
+      ],
       "file": "Frame/CsharpPrj/Operation/BackEndDriven/backend_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键。本批补模板，不改发射条件；placeholders 与调用点载荷 {controlName, verdict, evidence} 双向相等。"
     },
@@ -1733,8 +2683,16 @@
       "status": "registered",
       "level": "Info",
       "template": "[WorkflowLibrary] 步骤函数校验完成: scope={scope}, total={total}, warningCount={warningCount}, detail={detail}",
-      "placeholders": ["detail", "scope", "total", "warningCount"],
-      "triggers": ["WorkflowLibrary.RegisterAllWorkflowsToHub（PostInit，全部函数库注册后；scope=batch）", "WorkflowLibrary.RegisterWorkflow（单条注册；scope=single）"],
+      "placeholders": [
+        "detail",
+        "scope",
+        "total",
+        "warningCount"
+      ],
+      "triggers": [
+        "WorkflowLibrary.RegisterAllWorkflowsToHub（PostInit，全部函数库注册后；scope=batch）",
+        "WorkflowLibrary.RegisterWorkflow（单条注册；scope=single）"
+      ],
       "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
       "note": "2026-11-14 新增：步骤函数校验从 RegisterAll（函数库反射注册期，按 manifest 顺序、注册表未齐）移到 PostInit。三问可答：total=校验的工作流定义数，warningCount=告警数，detail=告警明细（工作流:函数）。原 WorkflowLibrary_RegisterAll_completed 的 warnings 字段同批移除，单条 RegisterWorkflow 路径的告警由本键承载，不留静默出口。"
     },
@@ -1745,10 +2703,20 @@
       "msgId": "engine.pool.budget",
       "owner": "Frame/Share/Frameworks/SurfacePaint（EngineSurfaceBridge）",
       "status": "registered",
-      "level": "Info",
+      "level": "Debug",
       "template": "[引擎] 段池预算账（形状签名类别：容量档/登记路径变化才发 + 30s 心跳折叠计数）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
-      "placeholders": ["budgetMiB", "demandMiB", "evictedEntries", "evictedMiB", "generation", "hardMiB", "shapes"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1050-1105（SurfaceCompatLog.Log，经 SurfaceLogEmission.EmitOnShape 进入形状签名类别；签名=容量档+登记路径，心跳见 SurfaceLogEmission.PoolBudgetHeartbeatMs）"],
+      "placeholders": [
+        "budgetMiB",
+        "demandMiB",
+        "evictedEntries",
+        "evictedMiB",
+        "generation",
+        "hardMiB",
+        "shapes"
+      ],
+      "triggers": [
+        "Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1050-1105（SurfaceCompatLog.Log，经 SurfaceLogEmission.EmitOnShape 进入形状签名类别；签名=容量档+登记路径，心跳见 SurfaceLogEmission.PoolBudgetHeartbeatMs）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：低频汇总类账目，只记「这一刻预算多少、淘汰了多少」，不需要读者行动。原实现以 force=true 绕过限频，实测 36s 落 211 行（占整份日志 52.8%）且 surface.log.suppressed 零命中——限频层对该键完全没起作用。现为形状签名类别（EmitOnShape，签名=容量档+登记路径，30s 心跳），折叠数为计数回填 surface.log.suppressed。SurfacePaint 无独立词表——SurfaceCompatLog.Sink 由宿主注入 FrontEndDrivenLog.Log，同族 engine.* 键（texture.publish/batch/batch.fallback）均在本文件，故不新建杂项文件。"
     },
@@ -1761,8 +2729,18 @@
       "status": "registered",
       "level": "Warning",
       "template": "[引擎] 帧段预建回退逐卡路径（慢路径）— cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
-      "placeholders": ["budgetMiB", "cause", "createFailures", "generation", "height", "poolRejections", "width"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1093-1118（LogFrameSectionFallback；cause=create-failed | over-capacity；类别=窗口合并，经 SurfaceLogEmission.EmitCoalesced 进入，窗口见 SurfaceLogEmission.FrameSectionFallbackMs）"],
+      "placeholders": [
+        "budgetMiB",
+        "cause",
+        "createFailures",
+        "generation",
+        "height",
+        "poolRejections",
+        "width"
+      ],
+      "triggers": [
+        "Share/Frameworks/SurfacePaint/Engine/EngineSurfaceBridge.cs:1093-1118（LogFrameSectionFallback；cause=create-failed | over-capacity；类别=窗口合并，经 SurfaceLogEmission.EmitCoalesced 进入，窗口见 SurfaceLogEmission.FrameSectionFallbackMs）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Warning：出现即意味着帧段预建没走成、退回逐卡慢路径——create-failed 要查显存/句柄，over-capacity 说明预算不足，读者需要据此行动；与同族 engine.batch.fallback（Warning）同口径。模板占位符 = 发射点实参集合；width/height 以 size={width}x{height} 形态落文本。"
     },
@@ -1775,8 +2753,13 @@
       "status": "registered",
       "level": "Info",
       "template": "[表面] 帧端口状态切换 — state={state}, requests={requests}",
-      "placeholders": ["requests", "state"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs:426-430（log?.Write；仅在端口 missing/resumed 状态翻转时一条）"],
+      "placeholders": [
+        "requests",
+        "state"
+      ],
+      "triggers": [
+        "Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs:426-430（log?.Write；仅在端口 missing/resumed 状态翻转时一条）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：状态翻转的低频记录（state=missing | resumed + 累计渲染请求数），只记状态不需行动；同族 surface.frame.* 键均 Info/FrontEndDriven.Skin。"
     },
@@ -1789,8 +2772,16 @@
       "status": "registered",
       "level": "Info",
       "template": "[帧账] 影子对拍差异 — subject={subject}, inflight={inflight}, facet={facet}, legacy={legacy}, ledger={ledger}",
-      "placeholders": ["facet", "inflight", "ledger", "legacy", "subject"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs（FrameObserver.Divergence；S2-a 影子期只在同一 subject 同一判据新旧答案不同时落一行，2s 窗口限频）"],
+      "placeholders": [
+        "facet",
+        "inflight",
+        "ledger",
+        "legacy",
+        "subject"
+      ],
+      "triggers": [
+        "Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs（FrameObserver.Divergence；S2-a 影子期只在同一 subject 同一判据新旧答案不同时落一行，2s 窗口限频）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "S2-a 专属：期望恒 0。旧账仍为真值，本键只描述新账接管前的语义差；非 0 ⇒ 阻断 S2-b（先定位再切换）。"
     },
@@ -1803,8 +2794,27 @@
       "status": "registered",
       "level": "Info",
       "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carrierDegraded={carrierDegraded}, carriers={carriers}, degradations={degradations}",
-      "placeholders": ["admitsGlass", "backdropAdmission", "carrier", "carrierDegraded", "carrierUnmet", "carriers", "channel", "degradations", "effectiveRequires", "fidelity", "glassSlotNames", "glassSlots", "profile", "requires", "slots", "unmet"],
-      "triggers": ["Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:155-173（SurfaceCompatLog.Log；每个外观档安装期一次）"],
+      "placeholders": [
+        "admitsGlass",
+        "backdropAdmission",
+        "carrier",
+        "carrierDegraded",
+        "carrierUnmet",
+        "carriers",
+        "channel",
+        "degradations",
+        "effectiveRequires",
+        "fidelity",
+        "glassSlotNames",
+        "glassSlots",
+        "profile",
+        "requires",
+        "slots",
+        "unmet"
+      ],
+      "triggers": [
+        "Share/Frameworks/SurfacePaint/Appearance/SkinAppearanceInstaller.cs:155-173（SurfaceCompatLog.Log；每个外观档安装期一次）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。level=Info：这是每档一次的裁决快照（13 字段同源），用于判读「玻璃为何没生效」；需要行动的违例已由同族 SkinAppearance_ContractViolation（Warning）单独出口，本键不重复升级。"
     },
@@ -1817,8 +2827,22 @@
       "status": "registered",
       "level": "Debug",
       "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
-      "placeholders": ["admission", "control", "family", "glassIntent", "limits", "material", "reason", "slot", "step", "type", "verdict"],
-      "triggers": ["Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SkinDecorator.Judge.cs:211-224（LogPropertyFace；按 槽|裁决|准入|落笔 内容去重，换档/换材质才重新提示）"],
+      "placeholders": [
+        "admission",
+        "control",
+        "family",
+        "glassIntent",
+        "limits",
+        "material",
+        "reason",
+        "slot",
+        "step",
+        "type",
+        "verdict"
+      ],
+      "triggers": [
+        "Operation/FrontEndDriven/Hosting/WinForms/Paint/Carrier/Skin/SkinDecorator.Judge.cs:211-224（LogPropertyFace；按 槽|裁决|准入|落笔 内容去重，换档/换材质才重新提示）"
+      ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "HEAD 既有发射点、词表此前无键（检查4 未注册）。2026-11-20 降 Info→Debug：逐控件属性面归属是状态归属而非异常，与 SkinDecorator_material_summary 的 byType/byMaterial 汇总重复；可行动的降级由 SkinDecorator_face_degraded（Warning）承载。同批 SkinDecorator_property_stroke_unavailable 同为 Debug。"
     },
@@ -1831,8 +2855,14 @@
       "status": "registered",
       "level": "Info",
       "template": "[窗口] MainForm 装配相位总账: phaseCount={phaseCount}, totalMs={totalMs}, phases={phases}",
-      "placeholders": ["phases", "phaseCount", "totalMs"],
-      "triggers": ["Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs:OnLoadCoreAsync → finally（每次 OnLoad 恰好一条；成功/中止/异常三路径同源）"],
+      "placeholders": [
+        "phases",
+        "phaseCount",
+        "totalMs"
+      ],
+      "triggers": [
+        "Projects/FileDriven/FileDriven.Execution/Initial/MainForm.cs:OnLoadCoreAsync → finally（每次 OnLoad 恰好一条；成功/中止/异常三路径同源）"
+      ],
       "file": "Projects/FileDriven/FileDriven.Execution/Diagnostics/execution_log_messages.json",
       "note": "逐相位明细 MainForm_OnLoad_phase 降 Debug 后的唯一 Info 出口；phases 为 name=elapsedMs 的逐项拼接，与明细同一累加器（phaseLedger），可相加复算 totalMs。"
     },
@@ -1845,8 +2875,14 @@
       "status": "registered",
       "level": "Info",
       "template": "[Command] 声明内等待总账（脚本结束一条；逐条明细见 Debug 键 Command_Sleep）: count={count}, totalMs={totalMs}, maxMs={maxMs}",
-      "placeholders": ["count", "maxMs", "totalMs"],
-      "triggers": ["Projects/FileDriven/FileDriven.Execution/Ports/ScriptExecutionPort.cs:Execute → EmitDeclaredWaitSummary（GUI/CLI/异常三路径收口各一次；无等待不落行）"],
+      "placeholders": [
+        "count",
+        "maxMs",
+        "totalMs"
+      ],
+      "triggers": [
+        "Projects/FileDriven/FileDriven.Execution/Ports/ScriptExecutionPort.cs:Execute → EmitDeclaredWaitSummary（GUI/CLI/异常三路径收口各一次；无等待不落行）"
+      ],
       "file": "Frame/CsharpPrj/Operation/BackEndDriven/backend_log_messages.json",
       "note": "逐条明细 Command_Sleep 降 Debug 后的唯一 Info 出口；count 只在会落明细的等待（≥1000ms）上累加，因此 count 恒等于 Debug 档行数。账本 DeclaredWaitLedger 由 SleepSystem 单写、执行端口取走并清零。"
     },
@@ -1859,8 +2895,15 @@
       "status": "registered",
       "level": "Info",
       "template": "[Agent] [HistoryRuntime] 任务快照无执行体登记总账（逐任务明细见 Debug 键 AgentHistoryRuntimePort_actor_unbound）: tasks={tasks}, unbound={unbound}, samples={samples}, reason={reason}",
-      "placeholders": ["reason", "samples", "tasks", "unbound"],
-      "triggers": ["Projects/Plug/Agent/src/Agent.Launcher/AgentUi/Core/Host/AgentHistoryRuntimePort.cs:NoteUnboundTask（首个未绑定后延迟 1s 合并同一突发；每次新增未绑定恰计一条明细）"],
+      "placeholders": [
+        "reason",
+        "samples",
+        "tasks",
+        "unbound"
+      ],
+      "triggers": [
+        "Projects/Plug/Agent/src/Agent.Launcher/AgentUi/Core/Host/AgentHistoryRuntimePort.cs:NoteUnboundTask（首个未绑定后延迟 1s 合并同一突发；每次新增未绑定恰计一条明细）"
+      ],
       "file": "Projects/Plug/Agent/src/Agent.Core/Diagnostics/agent_log_messages.json",
       "note": "逐任务明细 AgentHistoryRuntimePort_actor_unbound 降 Debug 后的唯一 Info 出口；unbound 与明细同源递增，tasks 为已读任务键去重计数，samples 为首 3 个 taskKey（有界）。"
     }

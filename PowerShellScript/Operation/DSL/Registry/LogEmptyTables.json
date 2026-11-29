@@ -1,0 +1,16 @@
+{
+  "schema": "log-empty-tables-v1",
+  "description": "0 键日志词表的显式登记（L0.5）：每个空表必须有 owner 与首次使用计划，否则判红（有门面无键 = 假声明）。删除词表时同步删除本文件条目。",
+  "tables": [
+    { "file": "abstractions_log_messages.json", "owner": "FileDriven.Abstractions", "plan": "该工程当前无日志门面；首次接入时先登记键再接线（保持空表 + 门面就绪）" },
+    { "file": "bridge_log_messages.json", "owner": "Agent.StorageBridge", "plan": "桥接层诊断经 StorageConsistencyEvents 出口；需要独立键时在此表补定义" },
+    { "file": "business_log_messages.json", "owner": "FileDriven.Business", "plan": "业务层日志暂由 Execution 词表承载；拆分域时在此表补定义" },
+    { "file": "calculate_log_messages.json", "owner": "Agent.Calculate", "plan": "计算域当前无独立事件；接入估算/哈希诊断时在此表补定义" },
+    { "file": "eventtrigger_log_messages.json", "owner": "BackEndDriven.EventTriggerFramework", "plan": "事件触发框架词表待迁移；迁移前保持空表，禁止直接删除（Initialize 依赖文件存在）" },
+    { "file": "filedriven_log_messages.json", "owner": "FileDriven (root)", "plan": "根域日志已并入 execution 词表；保留空表以兼容 logging.modules 路径声明" },
+    { "file": "launcher_log_messages.json", "owner": "FileDriven.Launcher", "plan": "启动器诊断走 LaunchEntry 无 msgId 行；键化时在此表补定义" },
+    { "file": "operation_log_messages.json", "owner": "Agent.Operation", "plan": "操作域日志经模块词表承载；独立化时在此表补定义" },
+    { "file": "ui_log_messages.json", "owner": "FileDriven.DiagnosticsConfig", "plan": "UI 日志词表已归 fde；保留空表以兼容 DiagnosticsConfig 声明" },
+    { "file": "wdui_log_messages.json", "owner": "Docs（历史分析样例，非产品词表）", "plan": "不参与运行期装载；保留为 WdUI 归档样例，产品化时迁入对应工程词表" }
+  ]
+}

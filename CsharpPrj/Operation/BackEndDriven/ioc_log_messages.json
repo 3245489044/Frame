@@ -5,23 +5,26 @@
     "IoC_WriteOutput_SenderNotControl": {
       "level": "Warning",
       "category": "BackEndDriven_IoC",
-      "template": "[IoC] WriteOutputToControl: sender 不是 Control 类型: '{senderType}'"
+      "template": "[IoC] WriteOutputToControl: sender 不是 Control 类型: '{senderType}'",
+      "role": "fact.detail"
     },
     "IoC_WriteOutput_TargetNotFound": {
       "level": "Warning",
       "category": "BackEndDriven_IoC",
-      "template": "[IoC] WriteOutputToControl: 未找到目标控件 '{outputTarget}'"
+      "template": "[IoC] WriteOutputToControl: 未找到目标控件 '{outputTarget}'",
+      "role": "fact.detail"
     },
     "IoC_WriteOutput_Written": {
       "level": "Debug",
       "category": "BackEndDriven_IoC",
-      "template": "[IoC] WriteOutputToControl: 已写入 '{value}' 到 '{outputTarget}'"
+      "template": "[IoC] WriteOutputToControl: 已写入 '{value}' 到 '{outputTarget}'",
+      "role": "fact.detail"
     },
     "IoC_WriteOutput_NoTextProperty": {
       "level": "Warning",
       "category": "BackEndDriven_IoC",
-      "template": "[IoC] WriteOutputToControl: 目标控件 '{outputTarget}' 没有可写的 Text 属性"
+      "template": "[IoC] WriteOutputToControl: 目标控件 '{outputTarget}' 没有可写的 Text 属性",
+      "role": "fact.detail"
     }
   }
 }
-

@@ -299,9 +299,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 return true;
             }
 
-            if (!IsEmissionAllowed(msgDef.Level, msgDef.Category)) return true;
+            if (!IsEmissionAllowed(LogLevelPolicy.Resolve(msgDef, null), msgDef.Category)) return true;
 
-            LogRepository.Write(msgDef.Level, msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
+            LogRepository.Write(LogLevelPolicy.Resolve(msgDef, null), msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
             return true;
         }
 

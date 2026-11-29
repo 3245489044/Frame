@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "context-capsule-v1.schema.json",
+  "title": "context-capsule-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "capsuleId", "taskKey", "round", "fromStage", "toStage",
+    "entries", "refs", "drops", "budget", "hash", "sourceMissing"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "context-capsule-v1" },
+    "capsuleId": { "type": "string", "pattern": "^cap\\..+" },
+    "parentCapsuleId": { "type": ["string", "null"] },
+    "taskKey": { "type": "string", "minLength": 1 },
+    "round": { "type": "integer", "minimum": 0 },
+    "fromStage": { "type": "string", "minLength": 1 },
+    "toStage": { "type": "string", "minLength": 1 },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["class", "key"],
+        "properties": {
+          "class": { "enum": ["ToolRaw", "Working", "Decision", "Canonical", "Audit"] },
+          "key": { "type": "string", "minLength": 1 },
+          "value": { "type": ["string", "null"] },
+          "ref": { "type": ["string", "null"], "pattern": "^(node|frame|round):.+" },
+          "summary": { "type": ["string", "null"], "maxLength": 120 }
+        },
+        "anyOf": [
+          { "required": ["value"], "properties": { "value": { "type": "string", "minLength": 1 } } },
+          { "required": ["ref"], "properties": { "ref": { "type": "string", "minLength": 1 } } }
+        ]
+      }
+    },
+    "refs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "frames", "rounds"],
+      "properties": {
+        "nodes": { "type": "array", "items": { "type": "string" } },
+        "frames": { "type": "array", "items": { "type": "string" } },
+        "rounds": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "drops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "class", "reason"],
+        "properties": {
+          "ref": { "type": "string", "minLength": 1 },
+          "class": { "enum": ["ToolRaw", "Working", "Decision", "Canonical", "Audit"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxChars", "usedChars"],
+      "properties": {
+        "maxChars": { "type": "integer", "minimum": 1 },
+        "usedChars": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "sourceMissing": { "type": "array", "items": { "type": "string" } }
+  }
+}

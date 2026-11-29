@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "prompt-plan-v1.schema.json",
+  "title": "prompt-plan-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "taskKey", "round", "stage", "capsuleId", "blocks", "dropped", "budget", "hash", "provenance"],
+  "properties": {
+    "schemaVersion": { "const": "prompt-plan-v1" },
+    "taskKey": { "type": "string", "minLength": 1 },
+    "round": { "type": "integer", "minimum": 0 },
+    "stage": { "type": "string", "minLength": 1 },
+    "capsuleId": { "type": "string", "minLength": 1 },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "class", "chars", "source", "content"],
+        "properties": {
+          "name": { "enum": ["Policy", "Objective", "Constraints", "Capsule", "StepInstruction", "ToolManifest", "Acceptance", "Format"] },
+          "class": { "enum": ["ToolRaw", "Working", "Decision", "Canonical", "Audit"] },
+          "chars": { "type": "integer", "minimum": 0 },
+          "source": { "type": "string", "minLength": 1 },
+          "content": { "type": "string" }
+        }
+      }
+    },
+    "dropped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["block", "reason"],
+        "properties": {
+          "block": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxChars", "usedChars"],
+      "properties": {
+        "maxChars": { "type": "integer", "minimum": 1 },
+        "usedChars": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "provenance": { "type": "array", "items": { "type": "string" } }
+  }
+}

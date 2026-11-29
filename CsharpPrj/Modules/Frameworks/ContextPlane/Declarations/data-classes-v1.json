@@ -1,0 +1,21 @@
+{
+  "schema": "data-classes-v1",
+  "defaultClass": "ToolRaw",
+  "rules": [
+    { "pattern": "context-capsule-v1.meta", "class": "Decision", "promptEligible": true },
+    { "pattern": "context-capsule-v1.entries.decision", "class": "Decision", "promptEligible": true },
+    { "pattern": "context-capsule-v1.entries.working", "class": "Working", "promptEligible": true },
+    { "pattern": "context-capsule-v1.entries.canonical", "class": "Canonical", "promptEligible": true },
+    { "pattern": "context-capsule-v1.entries.*", "class": "ToolRaw", "promptEligible": false },
+    { "pattern": "round-result-v1.*", "class": "Canonical", "promptEligible": true },
+    { "pattern": "*.tool.*", "class": "ToolRaw", "promptEligible": false },
+    { "pattern": "*.logs.*", "class": "Audit", "promptEligible": false }
+  ],
+  "budgets": {
+    "Decision": 4000,
+    "Working": 2400,
+    "Canonical": 2000,
+    "ToolRaw": 0,
+    "Audit": 0
+  }
+}

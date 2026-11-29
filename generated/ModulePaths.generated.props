@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-11-25 20:32:52
+  生成时间: 2026-11-29 19:53:12
 -->
 <Project>
 
@@ -81,6 +81,7 @@
     <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
     <Mod_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\</Mod_Modules_Frameworks_Frame>
     <Mod_Feature>$(CsharpPrjDir)Modules\Frameworks\Feature\</Mod_Feature>
+    <Mod_Modules_Frameworks_ContextPlane>$(CsharpPrjDir)Modules\Frameworks\ContextPlane\</Mod_Modules_Frameworks_ContextPlane>
     <Mod_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\</Mod_Modules_Frameworks_FrameLink>
     <Mod_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\</Mod_Modules_Frameworks_Physics2D>
     <Mod_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\</Mod_Modules_Frameworks_LayoutKernel>
@@ -250,6 +251,7 @@
     <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
     <Proj_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\Modules.Frameworks.Frame.csproj</Proj_Modules_Frameworks_Frame>
     <Proj_Feature>$(CsharpPrjDir)Modules\Frameworks\Feature\Feature.csproj</Proj_Feature>
+    <Proj_Modules_Frameworks_ContextPlane>$(CsharpPrjDir)Modules\Frameworks\ContextPlane\Modules.Frameworks.ContextPlane.csproj</Proj_Modules_Frameworks_ContextPlane>
     <Proj_Modules_Frameworks_FrameLink>$(CsharpPrjDir)Modules\Frameworks\FrameLink\Modules.Frameworks.FrameLink.csproj</Proj_Modules_Frameworks_FrameLink>
     <Proj_Modules_Frameworks_Physics2D>$(CsharpPrjDir)Modules\Frameworks\Physics2D\Modules.Frameworks.Physics2D.csproj</Proj_Modules_Frameworks_Physics2D>
     <Proj_Modules_Frameworks_LayoutKernel>$(CsharpPrjDir)Modules\Frameworks\LayoutKernel\Modules.Frameworks.LayoutKernel.csproj</Proj_Modules_Frameworks_LayoutKernel>

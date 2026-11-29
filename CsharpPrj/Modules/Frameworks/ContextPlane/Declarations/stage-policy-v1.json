@@ -1,0 +1,9 @@
+{
+  "schema": "stage-policy-v1",
+  "stages": {
+    "input": ["plan"],
+    "plan": ["act", "stop"],
+    "act": ["verify", "stop"],
+    "verify": []
+  }
+}

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.ContextPlane - 上下文面通用框架</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>上下文划分（六轴 + ContextId 单写者）/ 数据字段分类（DataClassManifest，未声明即 ToolRaw）/ 跨节点传递（ContextCapsuleV1 + 五条准入 + 血缘 + 压缩）/ 提示词计划（PromptPlan 固定块序 + 预算 + 哈希）。纯函数内核，零 LLM、零 IO、零执行体。</ModuleRule_Description>
+    <ModuleRule_Keywords>上下文;分区;数据分类;胶囊;传递;提示词计划;准入;预算;哈希</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止引用 Share.*/Strategy.*/Operation.*/Agent.* 与任何 UI 类型；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零执行体：不调 LLM、不写库、不读文件；物理存储经 ICapsuleSink/ICapsuleSource 端口由宿主实现" />
+    <ModuleRule_Rule Include="零域词：内核不出现 cline/agent/workflow/task 等执行体词；stage 只作不透明令牌，合法转移由 stage-policy-v1 声明" />
+    <ModuleRule_Rule Include="单源：分组准入 ContextPartitioner.Register 唯一；分类 DataClassManifestLoader 唯一；准入 CapsuleAdmission.Admit 唯一；提示词 PromptPlanner.Plan 唯一" />
+    <ModuleRule_Rule Include="默认拒绝：未命中分类规则 = ToolRaw（promptEligible=false）；禁用默认放行" />
+    <ModuleRule_Rule Include="丢弃可见：任何被排除项必须进 drops[]（reason 非空），禁静默省略" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.ContextPlane</RootNamespace>
+    <AssemblyName>Modules.Frameworks.ContextPlane</AssemblyName>
+    <Description>上下文面通用框架 — 划分/分类/传递/提示词计划（BCL-only，零 ProjectReference）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Declarations\data-classes-v1.json" LogicalName="Modules.Frameworks.ContextPlane.Declarations.data-classes-v1.json" />
+    <EmbeddedResource Include="Declarations\stage-policy-v1.json" LogicalName="Modules.Frameworks.ContextPlane.Declarations.stage-policy-v1.json" />
+    <EmbeddedResource Include="Declarations\block-budget-v1.json" LogicalName="Modules.Frameworks.ContextPlane.Declarations.block-budget-v1.json" />
+  </ItemGroup>
+
+</Project>

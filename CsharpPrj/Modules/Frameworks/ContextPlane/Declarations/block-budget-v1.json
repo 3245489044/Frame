@@ -1,0 +1,15 @@
+{
+  "schema": "block-budget-v1",
+  "maxChars": 8400,
+  "toolManifestStages": ["act"],
+  "blocks": [
+    { "name": "Policy", "class": "Decision", "budget": 2000 },
+    { "name": "Objective", "class": "Decision", "budget": 400 },
+    { "name": "Constraints", "class": "Decision", "budget": 800 },
+    { "name": "Capsule", "class": "Working", "budget": 2400 },
+    { "name": "StepInstruction", "class": "Decision", "budget": 800 },
+    { "name": "ToolManifest", "class": "Canonical", "budget": 1200 },
+    { "name": "Acceptance", "class": "Canonical", "budget": 600 },
+    { "name": "Format", "class": "Decision", "budget": 200 }
+  ]
+}

@@ -99,6 +99,11 @@
          差量/校验/投影/单事务写回 + 顶层功能目录；与 Pipeline（时间轴）并列，不互相引用。 -->
     <ProjectReference Include="$(Proj_Feature)" />
     <Compile Remove="Frameworks\Feature\**\*.cs" />
+    <!-- 上下文面通用框架（Modules\Frameworks\ContextPlane，L1、BCL-only、零 ProjectReference）：
+         上下文划分（六轴 + ContextId 单 owner）/ 数据字段分类（默认 ToolRaw）/ 跨节点传递（胶囊 + 五条准入）/
+         提示词计划（固定块序 + 预算 + 哈希）；执行体只经端口接入，禁止各自拼上下文。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_ContextPlane)" />
+    <Compile Remove="Frameworks\ContextPlane\**\*.cs" />
 
     <!-- 帧链路通用内核（Modules\Frameworks\FrameLink，BCL-only）：按拍账 / 原因行 / token 配对；
          载体侧帧泵只做领域装配，禁止各自维护第二套拍账或配对判据。 -->

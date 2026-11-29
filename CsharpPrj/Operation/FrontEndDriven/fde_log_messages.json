@@ -87,11 +87,6 @@
       "level": "Error",
       "category": "General"
     },
-    "SkinDecorator_face_degraded": {
-      "template": "[装饰器] 属性面降级 — type={type}, family={family}, material={material}, step={step}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
     "SkinDecorator_unsupported": {
       "template": "[装饰器] 不支持（未装主题） — type={type}, material={material}, channel={channel}",
       "level": "Warning",
@@ -125,11 +120,6 @@
     "SkinDecorator_material_resolved": {
       "template": "[装饰器] 材质已解析（撤销先前未解析记录） — type={type}, name={name}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
-    },
-    "SkinDecorator_material_summary": {
-      "template": "[装饰器] 材质判定汇总（一次遍历一条，替代逐控件明细；内容未变则折叠） — scope={scope}, window={window}, total={total}, applicable={applicable}, notApplicable={notApplicable}, pending={pending}, unresolved={unresolved}, resolved={resolved}, byType={byType}, byMaterial={byMaterial}, backdropMaterials={backdropMaterials}, backdropLayers={backdropLayers}, folded={folded}",
-      "level": "Info",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_property_color_source": {
@@ -237,21 +227,6 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
-    "SkinDiagnostics_anchor_probe": {
-      "template": "[表面] 锚点坐标一次性诊断 — virtual={virtualScreen}, control={controlRect}, coverage/anchor={anchor}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
-    },
-    "SkinDiagnostics_light_sample_degraded": {
-      "template": "[表面] 光样降级（按原因码各一次） — reason={reason}, detail={detail}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
-    },
-    "SkinDiagnostics_light_push": {
-      "template": "[表面] 锚点推送到已渲染页面 — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin"
-    },
     "SkinDiagnostics_light_push_failed": {
       "template": "[表面] 锚点推送失败（落界/落地分离判定；每 viewer 实例一条） — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
       "level": "Warning",
@@ -260,11 +235,6 @@
     "SkinDiagnostics_carrier_projection": {
       "template": "[表面] 载体投影（逐载体换算证据） — carrier={carrier}, world={world}, origin={origin}, local={local}, reconstructed={reconstructed}, rect={rect}, inside={inside}",
       "level": "Debug",
-      "category": "FrontEndDriven.Skin"
-    },
-    "SkinDiagnostics_carrier_out_of_bounds": {
-      "template": "[表面] 锚点越界（只记账，不夹取） — carrier={carrier}, detail={detail}",
-      "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
     "SkinDecorator_paint_failed": {
@@ -279,11 +249,6 @@
     },
     "SkinDecorator_paint_free_unavailable": {
       "template": "[皮肤] 无法置为不绘制命中区（整窗合成路径将退化为控件自绘覆盖） — type={type}, control={control}, reason={reason}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin"
-    },
-    "surface-anchor-unbound": {
-      "template": "[表面] 无光帧 ⇒ 锚点回退到页面中心（50%/30%） — viewer={viewer}, instance={instance}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
@@ -1464,22 +1429,18 @@
       "level": "Warning",
       "category": "FrontEndDriven.Skin"
     },
-    "LayoutProjection_summary": {
-      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}, basisLeafCalibrations={basisLeafCalibrations}",
-      "level": "Info",
-      "category": "FrontEndDriven.Layout"
-    },
     "Layout_timing_by_type": {
       "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
-    "Layout_timing_summary": {
-      "template": "[布局] 布局耗时总账（stage=compute 结算 / project 投影；逐类型明细见 Debug 键 Layout_timing_by_type）— scope={scope}, call={call}, stage={stage}, typeCount={typeCount}, totalMs={totalMs}, topTypes={topTypes}",
+    "ui_frame_facts": {
+      "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, passes={passes}, targets={targets}, totalChanged={totalChanged}, converged={converged}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
-      "role": "fact.summary"
+      "role": "fact.terminal",
+      "factKey": ["scope"]
     },
     "LayoutProjection_decision_trace": {
       "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",

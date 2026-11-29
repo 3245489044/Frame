@@ -430,20 +430,10 @@ public static partial class SurfaceThemeRuntime
                 // 该 viewer 的「原因码 + 上下文」只在这里播报一次（不再另记一条同因诊断）。
                 // CSS 侧此时回退到页面中心（50%/30%）；回退可见化由形状签名闸承载（同因 60s 心跳）。
                 // 该 viewer 的「原因码 + 上下文」在这里播报（去重键 = viewer + 原因码，不再永久静默）。
+                // 回退可见化：锚点终态并入帧事实账（原因码 + 上下文一次输出），不再单独逐 viewer 落行。
                 _unboundLogged.TryAdd(viewer.InstanceId, 0);
                 var reason = ResolveFrameUnavailableReason(read.Reason);
-                var viewerLabel = ViewerLabel(viewer);
-                SurfaceLogEmission.EmitOnShape(
-                    SurfaceLogEmission.AnchorUnboundKey,
-                    viewer.InstanceId.ToString(),
-                    reason,
-                    () => FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface-anchor-unbound", new
-                    {
-                        viewer = viewerLabel,
-                        instance = viewer.InstanceId,
-                        // 与 LightSample 同一细分：区分「引擎没起来」与「起来了但没发布帧」。
-                        reason,
-                    }));
+                SkinDiagnostics.RecordAnchorUnbound(reason);
 
                 return;
             }

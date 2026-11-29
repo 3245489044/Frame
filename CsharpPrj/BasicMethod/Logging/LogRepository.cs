@@ -84,8 +84,6 @@ namespace Common.Diagnostics
         {
             "surface.frame.composed",
             "surface.light.mismatch",
-            "SurfaceThemeBinding_theme_pushed",
-            "SurfaceThemeBinding_glass_injected",
             "SurfaceThemeBinding_bound",
             "surface.light.pump_published",
             // 折叠账本身：它就是「压了多少」的唯一出口；再被折叠会让账目自我吞掉（读到的 suppressed 含它自己）。

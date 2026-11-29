@@ -114,20 +114,12 @@ public static class SurfaceLogEmission
     /// <summary>缓存账心跳的受控键（进程级心跳，不按窗口分桶）。</summary>
     public const string CacheBeatKey = "surface.frame.cache";
 
-    /// <summary>光样降级（G7）的受控键：形状 = 阶段|原因码|上下文，未变按心跳留「仍在」证据。</summary>
-    public const string LightDegradedKey = "SkinDiagnostics_light_sample_degraded";
+    // 光样降级已并入帧事实账（ui_frame_facts.degradedByReason），不再单独发射。
 
-    /// <summary>锚点未绑定（G7）的受控键：形状 = 原因码，主体 = viewer 实例。</summary>
-    public const string AnchorUnboundKey = "surface-anchor-unbound";
-
-    /// <summary>面降级（G7）的受控键：形状 = 档位|玻璃丢失|压平标记，主体 = 类型|族|材质。</summary>
-    public const string FaceDegradedKey = "SkinDecorator_face_degraded";
-
-    /// <summary>越过最低档（G7）的受控键：与 <see cref="FaceDegradedKey"/> 同族但结论不同（不合并）。</summary>
+    /// <summary>越过最低档（G7）的受控键：其余面降级已并入帧事实账（不再单独发射）。</summary>
     public const string FaceBelowMinimumKey = "SkinDecorator_fallback_below_minimum";
 
-    /// <summary>载体越界（G7）的受控键：形状 = 换算明细，主体 = 载体。</summary>
-    public const string CarrierOutOfBoundsKey = "SkinDiagnostics_carrier_out_of_bounds";
+    // 载体越界已并入帧事实账（ui_frame_facts.anchorFallback），不再单独发射。
 
     /// <summary>属性面归属结论（G7）的受控键：形状 = 槽|裁决|准入|档|落笔|原因|limits，主体 = 类型|族|材质。</summary>
     public const string PropertyFaceKey = "SkinDecorator_property_face";
@@ -329,11 +321,8 @@ public static class SurfaceLogEmission
         new ShapeBudget(ComposeThreadKey, ComposeThreadHeartbeatMs),
         // G7 降级账七处收敛：去重键 = (code, subject) 由 shape 承载，折叠计数回填 surface.log.suppressed。
         // 全部按首发 1 条 + 60s 心跳（首次必发不抽样，同形重复不是新证据，稳态不逐拍复述）。
-        new ShapeBudget(LightDegradedKey, DegradationHeartbeatMs, DegradationBurst),
-        new ShapeBudget(AnchorUnboundKey, DegradationHeartbeatMs, DegradationBurst),
-        new ShapeBudget(FaceDegradedKey, DegradationHeartbeatMs, DegradationBurst),
+        // 2026-11-30：光样/面降级/锚点/载体越界四类并入帧事实账（ui_frame_facts），本表只剩同族专用键。
         new ShapeBudget(FaceBelowMinimumKey, DegradationHeartbeatMs, DegradationBurst),
-        new ShapeBudget(CarrierOutOfBoundsKey, DegradationHeartbeatMs, DegradationBurst),
         new ShapeBudget(PropertyFaceKey, DegradationHeartbeatMs, DegradationBurst),
         new ShapeBudget(PropertyStrokeKey, DegradationHeartbeatMs, DegradationBurst),
     };

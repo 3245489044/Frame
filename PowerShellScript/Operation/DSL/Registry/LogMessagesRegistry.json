@@ -548,18 +548,18 @@
       "note": "良性错过，独立成键：不得再并入 SurfaceThemeBinding_theme_push_failed 的 error=resample-missed:*，否则统计「推送失败」的地方会把良性错过算成失败（分母被污染）。"
     },
     {
-      "domain": "投影汇总（逐控件明细替代）",
-      "batch": "2026-11-12 日志收拢",
+      "domain": "UI 帧事实（单事务终裁：布局/降级/主题/锚点一次出口）",
+      "batch": "2026-11-30 UI 帧内核剩余项（B1-B3）",
       "channel": "msgId",
-      "msgId": "LayoutProjection_summary",
-      "owner": "Operation/FrontEndDriven（LayoutProjector）",
+      "msgId": "ui_frame_facts",
+      "owner": "Operation/FrontEndDriven（Rendering/Kernel）",
       "status": "registered",
       "level": "Info",
-      "template": "[布局] 投影汇总（一次投影一条，替代逐控件明细）— scope={scope}, call={call}, passes={passes}, targets={targets}, splitters={splitters}, totalChanged={totalChanged}, changedLastPass={changedLastPass}, converged={converged}, diag={diag}, basisLeafCalibrations={basisLeafCalibrations}",
-      "placeholders": ["basisLeafCalibrations", "call", "changedLastPass", "converged", "diag", "passes", "scope", "splitters", "targets", "totalChanged"],
-      "triggers": ["LayoutProjector.ProjectScope 收敛循环结束（每次投影一条）"],
+      "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, passes={passes}, targets={targets}, totalChanged={totalChanged}, converged={converged}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
+      "placeholders": ["scope", "controls", "projected", "changed", "degraded", "layoutMs", "planMs", "appliedMs", "passes", "targets", "totalChanged", "converged", "leafCalibrations", "degradedByReason", "degradedSamples", "themeChanged", "themeBytes", "themeViewers", "themeGlass", "anchorInside", "anchorLanded", "anchorFallback", "anchorCoords"],
+      "triggers": ["Rendering/Kernel/UiKernelEntry.EmitFrameFacts（每事务 Commit 恰一条；零变化帧同样落账）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "判据可复算：passes/targets/totalChanged/changedLastPass 直接取 LastProjectionStats；逐控件 LayoutFirstShow_project 降 Debug 后只在 diag 前两次投影首 pass 输出。2026-11-14 增 basisLeafCalibrations（N4）：叶控件回流逐条已降 Debug，本 Info 汇总行低频带出累计数，数量退化时默认级别仍可见。"
+      "note": "取代 LayoutProjection_summary / Layout_timing_summary / SkinDecorator_material_summary / SkinDecorator_face_degraded / SkinDiagnostics_light_sample_degraded / SkinDiagnostics_light_push / SkinDiagnostics_anchor_probe / SkinDiagnostics_carrier_out_of_bounds / surface-anchor-unbound。字段集一次性定义完整（改占位符须新开 msgId）。"
     },
     {
       "domain": "布局投影 0 产出取证",
@@ -1486,20 +1486,6 @@
       "triggers": ["FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（LayoutProjector.ProjectScope 的 project 段；LayoutSystem.RunPending 的 compute 段）"],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "开关 FILEDRIVEN_PERF_TIMING（默认开，=0 关闭）；关闭态不取时间戳、不聚合、不格式化。上界：类型桶不超过 64（超出并入 other）；每个 scope 前 2 次投影 / 前 2 次结算发射。"
-    },
-    {
-      "domain": "布局·耗时总账",
-      "batch": "2026-11-29 运行日志精简（批次 C：L2）",
-      "channel": "msgId",
-      "msgId": "Layout_timing_summary",
-      "owner": "Operation/FrontEndDriven",
-      "status": "registered",
-      "level": "Info",
-      "template": "[布局] 布局耗时总账（stage=compute 结算 / project 投影；逐类型明细见 Debug 键 Layout_timing_by_type）— scope={scope}, call={call}, stage={stage}, typeCount={typeCount}, totalMs={totalMs}, topTypes={topTypes}",
-      "placeholders": ["call", "scope", "stage", "topTypes", "totalMs", "typeCount"],
-      "triggers": ["FrontEndDriven.Diagnostics.TypeTimingAccumulator.Emit（每段恰好一条；LayoutProjector.ProjectScope 的 project 段与 LayoutSystem.RunPending 的 compute 段）"],
-      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "逐类型明细 Layout_timing_by_type 降 Debug 后的唯一 Info 出口；typeCount/totalMs 取自同一累加器，topTypes 为最慢 3 类（name=ms），完整类型表在 Debug 档。"
     },
     {
       "domain": "布局·投影判定四字段单源取证",

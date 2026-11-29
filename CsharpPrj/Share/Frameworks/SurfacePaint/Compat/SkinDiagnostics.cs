@@ -54,6 +54,42 @@ public static class SkinDiagnostics
     private static int _attached;
     private static long _paintCount;
     private static long _revision;
+    private static SkinAnchorState _anchorState = SkinAnchorState.None;
+
+    /// <summary>锚点终态（一次换算/推送的结论；Observed=false ⇒ 本进程尚未观测到锚点）。</summary>
+    public readonly record struct SkinAnchorState(
+        bool Observed,
+        bool Inside,
+        bool Landed,
+        string Fallback,
+        string Coords)
+    {
+        public static readonly SkinAnchorState None = new(false, false, false, "-", "-");
+    }
+
+    /// <summary>锚点终态读面（帧事实账唯一来源；最新一次换算/推送即终态）。</summary>
+    public static SkinAnchorState CurrentAnchorState
+    {
+        get
+        {
+            lock (Gate) return _anchorState;
+        }
+    }
+
+    private static void RecordAnchorState(bool inside, bool landed, string fallback, string coords)
+    {
+        lock (Gate)
+        {
+            _anchorState = new SkinAnchorState(
+                true, inside, landed,
+                string.IsNullOrEmpty(fallback) ? "-" : fallback,
+                string.IsNullOrEmpty(coords) ? "-" : coords);
+        }
+    }
+
+    /// <summary>锚点回退（无光帧 ⇒ 页面中心兜底）的终态：原因码并入帧事实账，不再单独落一行。</summary>
+    public static void RecordAnchorUnbound(string reason)
+        => RecordAnchorState(inside: false, landed: false, fallback: reason, coords: "-");
 
     /// <summary>材质缺口普查（受控码 → 控件实例数；每次装配清零；码由 <see cref="SurfaceMaterialGap.Code"/> 单点校验）。</summary>
     private static readonly CodeCounter _gaps = new();
@@ -257,16 +293,9 @@ public static class SkinDiagnostics
     /// <param name="anchor">换算后的锚点（视口 px）与覆盖区（屏幕 DIP）。</param>
     public static void RecordAnchorProbe(string virtualScreen, string controlRect, string anchor)
     {
-        if (Interlocked.Exchange(ref _anchorProbeWritten, 1) == 1) return;
-        SurfaceCompatLog.Log("SkinDiagnostics_anchor_probe", new
-        {
-            virtualScreen,
-            controlRect,
-            anchor,
-        });
+        // 一次性坐标取证：锚点终态并入帧事实账（不再单独落一行）。
+        RecordAnchorState(inside: false, landed: false, fallback: "probe", coords: anchor);
     }
-
-    private static int _anchorProbeWritten;
 
     private static readonly Dictionary<string, LightDegradedEntry> _lightDegradedCounts = new(StringComparer.Ordinal);
 
@@ -313,7 +342,7 @@ public static class SkinDiagnostics
     /// <summary>
     /// 光样降级诊断（**单一真源**）：键 = 阶段 + 原因码 + 上下文（viewer 等）。
     /// <para>同一键只落一条日志（其余命中只累计计数并更新尾因），不同阶段/上下文各自可见。
-    /// 锚点推送阶段的原因码由 <c>surface-anchor-unbound</c>（每 viewer 一条）承载，此处不重复；
+    /// 锚点推送阶段的原因码由帧事实账（anchorFallback）承载，此处不重复；
     /// 原 <c>surface.light.unavailable</c> 的逐秒聚合已并入 <see cref="LightDegradedStages.Paint"/>。</para>
     /// <para>原因码：<c>engine-frame-unavailable</c>（基础码）/ <c>light-engine-not-started</c>（光引擎会话未进入运行）/
     /// <c>light-engine-frame-not-published</c>（会话在跑但本窗口未发布帧）/ <c>light-stale</c> / <c>port-parse-null</c> /
@@ -349,20 +378,8 @@ public static class SkinDiagnostics
             _lightDegradedCounts[key] = entry;
         }
 
-        // G7 单源：同一 (阶段|原因, 上下文) 的形状变化 ⇒ 必发；同形 ⇒ 60s 心跳 + 折叠计数。
-        // 去重不再用「首次命中后永久静默」（那会让恢复前的持续降级只剩一条历史事实）。
-        // 去重键必须含结论码（reason）：只按 stage 做形状时，两个原因交替会让单值指纹来回变，
-        // 同一原文在窗口内被反复落盘（D3）。把 reason 放进 subject ⇒ 每个原因各自去重。
-        var subject = scopeText + "|" + reason;
-        SurfaceLogEmission.EmitOnShape(
-            SurfaceLogEmission.LightDegradedKey,
-            subject,
-            stage,
-            () => SurfaceCompatLog.Log("SkinDiagnostics_light_sample_degraded", new
-            {
-                reason,
-                detail = "stage=" + stage + ";scope=" + scopeText + ";" + entry.DetailTail,
-            }));
+        // 事实出口：光样降级原因码并入帧事实账（degradedByReason），不再单独落一行；
+        // 计数与 last-wins 明细仍由 LightDegradedCounts 承载（诊断/断言读面不丢）。
     }
 
     /// <summary>光样降级计数快照（诊断/验收读取面）。</summary>
@@ -408,11 +425,12 @@ public static class SkinDiagnostics
     {
         // ok = 推送是否落地；inside 只作空间事实记录（越界不构成推送失败）。
         var ok = landed;
+        var reportFailure = true;
         if (!ok)
         {
             lock (Gate)
             {
-                if (!_pushFailureReported.Add(instance)) return;
+                reportFailure = _pushFailureReported.Add(instance);
             }
         }
         else
@@ -425,7 +443,11 @@ public static class SkinDiagnostics
             }
         }
 
-        SurfaceCompatLog.Log(ok ? "SkinDiagnostics_light_push" : "SkinDiagnostics_light_push_failed", new
+        // 成功与失败都写锚点终态（帧事实账唯一出口）；失败另有专用 WARN 行承载正文。
+        RecordAnchorState(inside, landed, ok ? "-" : "light-push-failed", newValue);
+        if (ok || !reportFailure) return;
+
+        SurfaceCompatLog.Log("SkinDiagnostics_light_push_failed", new
         {
             viewer,
             instance = instance.ToString(),
@@ -438,7 +460,7 @@ public static class SkinDiagnostics
         });
     }
 
-    private static readonly HashSet<string> _carrierBoundsReported = new(StringComparer.Ordinal);
+    /// <summary>指针光源成员事实（**生产与显示分离**：未生产 / 已生产未落到任何卡面 / 已落到卡面）。</summary>
 
     /// <summary>指针光源成员事实（**生产与显示分离**：未生产 / 已生产未落到任何卡面 / 已落到卡面）。</summary>
     /// <param name="Scope">载体/宿主标识。</param>
@@ -539,23 +561,8 @@ public static class SkinDiagnostics
     public static void RecordCarrierOutOfBounds(string carrier, string? detail)
     {
         if (string.IsNullOrEmpty(detail)) return;
-        // 去重键 = 载体 + 换算明细（origin/rect 在 detail 里），不是载体本身：
-        // 只按载体去重会让「未布局前的错误原点」永久占住该载体唯一名额，之后的真实越界
-        // （或坐标系恢复后再次越界）再也报不出来，读到的永远是那条最早的假事实。
-        var boundsKey = carrier + "|" + detail;
-        lock (Gate)
-        {
-            // 集合只用于有界去重证据（防止无界增长）；**不再**用它做「永久静默」闸——
-            // 否则同一载体的持续越界只剩历史上第一条，恢复/再越界都不可见。
-            if (_carrierBoundsReported.Count < 4096) _carrierBoundsReported.Add(boundsKey);
-        }
-
-        // G7 单源：形状 = 换算明细（origin/rect），主体 = 载体；同形按 60s 心跳 + 折叠计数。
-        SurfaceLogEmission.EmitOnShape(
-            SurfaceLogEmission.CarrierOutOfBoundsKey,
-            carrier,
-            detail,
-            () => SurfaceCompatLog.Log("SkinDiagnostics_carrier_out_of_bounds", new { carrier, detail }));
+        // 越界只记账不夹取：终态并入帧事实账（inside=false + 换算明细同一行可解释）。
+        RecordAnchorState(inside: false, landed: false, fallback: "carrier-out-of-bounds", coords: detail);
     }
 
     private static readonly Dictionary<string, string> _carrierProjectionLast = new(StringComparer.Ordinal);

@@ -114,6 +114,52 @@
             Reason = '超时行的 waitMs 由「整段往返」改为「纯排队」并新增 workStarted，占位符与量纲同时变；按 L2 冻结判据（HandlersService.cs:173-176）不原地增补，改由 surface.capture.marshal_timeout.queue 承载，旧键删除并合并（历史行判读口径写在新键 registry note）。'
             Evidence = '现行发射点 SurfaceRefreshHost.cs:2079 `Log("surface.capture.marshal_timeout.queue", …)`；全仓 *.cs 带右引号检索 "surface.capture.marshal_timeout" → 0 命中。'
         }
+        # ── 2026-11-30 UI 帧内核剩余项（B1-B3）：九个键并入 ui_frame_facts ──
+        @{
+            MsgId = 'Layout_timing_summary'
+            Reason = '布局耗时总账改由事务事实账承载（ui_frame_facts 的 layoutMs/planMs/appliedMs）；逐类型明细仍留 Debug 键 Layout_timing_by_type。'
+            Evidence = 'PerfTrace.TypeTimingAccumulator.Emit 的汇总发射与 LayoutProjector 的投影汇总发射均已删除；全仓 *.cs 检索 "Layout_timing_summary" → 0 命中（排除 Docs/历史分析）。'
+        }
+        @{
+            MsgId = 'LayoutProjection_summary'
+            Reason = '投影汇总（passes/targets/totalChanged/converged/leafCalibrations）改为事务事实账字段；零产出行不再单独落盘。'
+            Evidence = 'LayoutProjector.EmitProjectionSummary 与三处调用已删除，LastProjectionStats 经 UiKernelEntry.RecordProjection 进事实账；全仓 *.cs 检索 "LayoutProjection_summary" → 0 命中。'
+        }
+        @{
+            MsgId = 'SkinDecorator_material_summary'
+            Reason = '材质判定批汇总并入事务事实账（degraded/degradedByReason/degradedSamples）；逐控件判定不再按批复述。'
+            Evidence = 'SkinDecorator.Material 的 MaterialDecisionBatch/FlushMaterialSummary 及三处调用已删除；全仓 *.cs 检索 "SkinDecorator_material_summary" → 0 命中。'
+        }
+        @{
+            MsgId = 'SkinDecorator_face_degraded'
+            Reason = '玻璃仿真丢失 / alpha 压平的逐控件降级改为事实账原因码（degradedByReason）；越过最低档仍用专用键 fallback_below_minimum。'
+            Evidence = 'LogFaceDegradation 的非 below-minimum 分支已删；全仓 *.cs 检索 "SkinDecorator_face_degraded" → 0 命中。'
+        }
+        @{
+            MsgId = 'SkinDiagnostics_light_sample_degraded'
+            Reason = '光样降级原因码并入事实账 degradedByReason；计数与 last-wins 明细仍由 LightDegradedCounts 保留。'
+            Evidence = 'SkinDiagnostics.RecordLightDegraded 不再 EmitOnShape；全仓 *.cs 检索 "SkinDiagnostics_light_sample_degraded" → 0 命中。'
+        }
+        @{
+            MsgId = 'SkinDiagnostics_light_push'
+            Reason = '锚点推送成功事实并入事实账 anchorInside/anchorLanded/anchorFallback；失败仍由 light_push_failed 承载（证据不删）。'
+            Evidence = 'SkinDiagnostics.RecordLightPush 只在 ok=false 时落 WARN；全仓 *.cs 对 `Log("SkinDiagnostics_light_push"` 精确检索 → 0（剩余均为 _failed）。'
+        }
+        @{
+            MsgId = 'SkinDiagnostics_anchor_probe'
+            Reason = '一次性锚点坐标诊断并入事实账 anchorCoords（不再单独一行）。'
+            Evidence = 'SkinDiagnostics.RecordAnchorProbe 改为写锚点终态；全仓 *.cs 检索 "SkinDiagnostics_anchor_probe" → 0 命中。'
+        }
+        @{
+            MsgId = 'SkinDiagnostics_carrier_out_of_bounds'
+            Reason = '载体越界并入事实账 anchorInside=false + anchorFallback=carrier-out-of-bounds（同一行解释）。'
+            Evidence = 'SkinDiagnostics.RecordCarrierOutOfBounds 不再 EmitOnShape；全仓 *.cs 检索 "SkinDiagnostics_carrier_out_of_bounds" → 0 命中。'
+        }
+        @{
+            MsgId = 'surface-anchor-unbound'
+            Reason = '无光帧锚点回退原因码并入事实账 anchorFallback（不再逐 viewer 落行）。'
+            Evidence = 'SurfaceThemeRuntime.Light.PushOneOnUi 改调 SkinDiagnostics.RecordAnchorUnbound；全仓 *.cs 检索 "surface-anchor-unbound" → 0 命中。'
+        }
     )
 
     RetiredPlaceholders = @(

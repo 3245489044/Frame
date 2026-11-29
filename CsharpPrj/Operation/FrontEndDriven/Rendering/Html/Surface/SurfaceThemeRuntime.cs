@@ -470,6 +470,8 @@ public static partial class SurfaceThemeRuntime
                 // 玻璃事实属结构面：只在结构装配那一轮播报，光/指针驱动的重投影不再重复同一条事实。
                 if (structuralChanged)
                 {
+                    FrontEndDriven.Kernel.UiKernelEntry.RecordThemeGlass(
+                        "undeclared|" + capability.EffectiveTier);
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: false,
                         Profile: null,
@@ -522,6 +524,9 @@ public static partial class SurfaceThemeRuntime
                 }
                 else if (glass.BackdropLayers > 0)
                 {
+                    FrontEndDriven.Kernel.UiKernelEntry.RecordThemeGlass(
+                        effectiveProfile + "|" + glassCapability.EffectiveTier + "|"
+                        + (glassCapability.BlurApplied ? "blur" : "no-blur") + "|rules=" + glassCapability.BackdropRules);
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: true,
                         Profile: effectiveProfile,
@@ -535,6 +540,9 @@ public static partial class SurfaceThemeRuntime
                 }
                 else
                 {
+                    FrontEndDriven.Kernel.UiKernelEntry.RecordThemeGlass(
+                        effectiveProfile + "|" + glassCapability.EffectiveTier + "|skipped|"
+                        + (glass.DeclaredBackdrop > 0 ? "declared-without-layer" : "no-backdrop-layer"));
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: false,
                         Profile: effectiveProfile,
@@ -609,6 +617,7 @@ public static partial class SurfaceThemeRuntime
             liveCss.Append(_lastSurfaceCss);
 
             _lastThemeCss = liveCss.ToString();
+            FrontEndDriven.Kernel.UiKernelEntry.RecordThemeBind(_lastThemeCss.Length);
 
             Observer.OnEvent(new SurfaceThemeBoundEvent(
                 PayloadBytes: _lastThemeCss.Length,

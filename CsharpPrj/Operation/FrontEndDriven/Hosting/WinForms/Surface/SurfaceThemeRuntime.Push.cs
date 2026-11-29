@@ -35,6 +35,7 @@ public static partial class SurfaceThemeRuntime
         // 同一份载荷的签名与注入脚本只算一次（原实现逐 viewer 重算哈希、重建 JS 串）。
         var signature = ThemeSignature(payload);
         var js = BuildThemePushScript(payload);
+        var viewers = 0;
         foreach (var viewer in HtmlViewerLiveRegistry.Snapshot())
         {
             try
@@ -43,10 +44,12 @@ public static partial class SurfaceThemeRuntime
                 if (viewer.InvokeRequired)
                 {
                     viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample)));
+                    viewers++;
                     continue;
                 }
 
-                PushThemeOneOnUi(viewer, signature, payload.Length, js, resample);
+                if (PushThemeOneOnUi(viewer, signature, payload.Length, js, resample))
+                    viewers++;
             }
             catch (Exception ex)
             {
@@ -56,6 +59,9 @@ public static partial class SurfaceThemeRuntime
                     ex.GetType().Name + ":" + ex.Message));
             }
         }
+
+        // 主题事实：viewers=0（内容未变/无存活页）⇒ bytes 必须为 0，禁把「绑定载荷」当「推送量」。
+        FrontEndDriven.Kernel.UiKernelEntry.RecordThemePush(payload.Length, viewers);
     }
 
     /// <summary>令牌变量块在存活页中的独立节点 id（P1 只替换它，不动整份主题节点）。</summary>
@@ -136,12 +142,13 @@ public static partial class SurfaceThemeRuntime
     }
 
     /// <summary>UI 线程上的单 viewer 推送：CSS 文本签名门闩 + 回读实际生效值（可观测，不只“代码里写了”）。</summary>
-    private static void PushThemeOneOnUi(HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false)
+    /// <returns>true = 本次真的发起了推送（帧事实的 viewers 只数它）。</returns>
+    private static bool PushThemeOneOnUi(HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false)
     {
         try
         {
-            if (viewer.IsDisposed || !viewer.IsHandleCreated) return;
-            if (payloadBytes == 0) return;
+            if (viewer.IsDisposed || !viewer.IsHandleCreated) return false;
+            if (payloadBytes == 0) return false;
 
             // 合并被后代覆盖的推送：入队时载荷可能已被更新的绑定取代（启动期 UI 忙，BeginInvoke 延迟执行）。
             // 执行时若当前载荷签名已变，本次旧载荷不落 DOM，改为补推当前载荷——
@@ -159,24 +166,25 @@ public static partial class SurfaceThemeRuntime
                     var currentSignature = ThemeSignature(currentPayload);
                     if (!string.Equals(currentSignature, signature, StringComparison.Ordinal))
                     {
-                        PushThemeOneOnUi(
+                        return PushThemeOneOnUi(
                             viewer, currentSignature, currentPayload.Length,
                             BuildThemePushScript(currentPayload), resample: false);
                     }
                 }
 
-                return;
+                return false;
             }
 
             if (!resample
                 && _pushedTheme.TryGetValue(viewer.InstanceId, out var pushed)
                 && string.Equals(pushed, signature, StringComparison.Ordinal))
             {
-                return; // 主题未变：不碰 DOM（内容写入后的重采样走 resample=true）
+                return false; // 主题未变：不碰 DOM（内容写入后的重采样走 resample=true）
             }
 
             _pushedTheme[viewer.InstanceId] = signature;
             _ = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample);
+            return true;
         }
         catch (Exception ex)
         {
@@ -185,6 +193,7 @@ public static partial class SurfaceThemeRuntime
                 resample ? SurfaceThemeFailureStage.Resample : SurfaceThemeFailureStage.Push,
                 resample ? null : ViewerLabel(viewer),
                 ex.GetType().Name + ":" + ex.Message));
+            return false;
         }
     }
 

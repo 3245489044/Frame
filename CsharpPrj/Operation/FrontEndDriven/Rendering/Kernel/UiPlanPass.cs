@@ -20,6 +20,7 @@ internal static class UiPlanPass
 
         var layout = new List<LayoutEntry>();
         var material = new List<MaterialEntry>();
+        var degraded = new List<MaterialDegradation>();
         var surface = new List<SurfaceEntry>();
         var html = new List<HtmlEntry>();
 
@@ -44,6 +45,11 @@ internal static class UiPlanPass
                 && (before is null || !string.Equals(before.MaterialRef, node.MaterialRef, StringComparison.Ordinal)))
                 material.Add(new MaterialEntry(node.ControlId, node.MaterialRef!));
 
+            // 降级事实：每次遍历都产出终态（不是差异），因为「仍在降级」本身是必需可见的事实。
+            if (node.DegradedReason is { Length: > 0 } reason)
+                degraded.Add(new MaterialDegradation(
+                    node.ControlId, node.Kind, node.MaterialRef, null, reason));
+
             if (!string.IsNullOrEmpty(node.SurfaceSlot)
                 && (before is null || !string.Equals(before.SurfaceSlot, node.SurfaceSlot, StringComparison.Ordinal)))
                 surface.Add(new SurfaceEntry(node.ControlId, node.SurfaceSlot!));
@@ -58,18 +64,37 @@ internal static class UiPlanPass
             Revision: world.TreeRevision,
             Changed: changed,
             Layout: new LayoutSection(world.TreeRevision, layout),
-            Material: new MaterialSection(world.TreeRevision, material),
+            Material: new MaterialSection(world.TreeRevision, material, degraded),
             Surface: new SurfaceSection(world.TreeRevision, surface),
             Html: new HtmlSection(world.TreeRevision, html));
     }
 
-    /// <summary>事实账：只读快照与计划的派生量，不含任何独立计数器。</summary>
-    internal static FrameFacts Facts(UiWorld world, FramePlan plan, IReadOnlyDictionary<string, double>? durations = null)
+    /// <summary>事实账：只读快照/计划/事务外观测的派生量，不含任何独立计数器。</summary>
+    internal static FrameFacts Facts(
+        UiWorld world,
+        FramePlan plan,
+        IReadOnlyDictionary<string, double>? durations = null,
+        FrameObservations? observed = null)
     {
         var degraded = world.Nodes.Where(n => n.State == UiNodeState.Degraded).ToList();
-        var byReason = degraded
-            .GroupBy(n => n.State.ToString(), StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
+        // 按受控原因码分组（不是按状态枚举）：同一「降级」状态下的不同原因必须可分辨。
+        var byReason = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var group in degraded.GroupBy(n => n.DegradedReason ?? "unknown", StringComparer.Ordinal))
+            byReason[group.Key] = group.Count();
+
+        // 光样降级不是逐控件事实（进程级原因码）：并入同一张账，避免第二出口。
+        if (observed is { } light)
+        {
+            foreach (var pair in light.LightDegradedByReason)
+            {
+                byReason.TryGetValue(pair.Key, out var existing);
+                byReason[pair.Key] = existing + pair.Value;
+            }
+        }
+
+        var samples = string.Join(
+            ",", degraded.Take(3).Select(n => n.Kind));
 
         return new FrameFacts(
             Controls: world.Nodes.Count,
@@ -78,7 +103,9 @@ internal static class UiPlanPass
             Materialized: world.Nodes.Count(n => !string.IsNullOrEmpty(n.MaterialRef)),
             Changed: plan.Layout.Changed.Count + plan.Material.Changed.Count + plan.Surface.Changed.Count + plan.Html.Changed.Count,
             Degraded: degraded.Count,
+            DegradedSamples: samples.Length == 0 ? "-" : samples,
             DegradedByReason: byReason,
-            DurationsMs: durations ?? new Dictionary<string, double>(StringComparer.Ordinal));
+            DurationsMs: durations ?? new Dictionary<string, double>(StringComparer.Ordinal),
+            Observed: observed ?? FrameObservations.Empty);
     }
 }

@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Windows.Forms;
+using Modules.Frameworks.LayoutKernel.Diagnostics;
 
 namespace FrontEndDriven.Kernel;
 
@@ -34,7 +36,8 @@ internal sealed record UiNode(
     UiChannel Channel,
     string? SurfaceSlot,
     string? TextKey,
-    UiNodeState State)
+    UiNodeState State,
+    string? DegradedReason = null)
 {
     /// <summary>Kernel 内部回指（Write 阶段用）；Plan 纯函数不得读取。</summary>
     internal object? Source { get; init; }
@@ -46,13 +49,24 @@ internal sealed record LayoutEntry(string ControlId, UiRect Bounds);
 
 internal sealed record MaterialEntry(string ControlId, string MaterialRef);
 
+/// <summary>面降级事实（control/kind/material/step/reason 五元组；原因码是受控词）。</summary>
+internal sealed record MaterialDegradation(
+    string ControlId,
+    string Kind,
+    string? MaterialRef,
+    string? Step,
+    string Reason);
+
 internal sealed record SurfaceEntry(string ControlId, string Slot);
 
 internal sealed record HtmlEntry(string ControlId, string TextKey);
 
 internal sealed record LayoutSection(long Revision, IReadOnlyList<LayoutEntry> Changed);
 
-internal sealed record MaterialSection(long Revision, IReadOnlyList<MaterialEntry> Changed);
+internal sealed record MaterialSection(
+    long Revision,
+    IReadOnlyList<MaterialEntry> Changed,
+    IReadOnlyList<MaterialDegradation> Degraded);
 
 internal sealed record SurfaceSection(long Revision, IReadOnlyList<SurfaceEntry> Changed);
 
@@ -67,6 +81,43 @@ internal sealed record FramePlan(
     SurfaceSection Surface,
     HtmlSection Html);
 
+/// <summary>
+/// 主题事实（一次绑定/推送的终态）。
+/// <para><see cref="Changed"/>=false ⇒ <see cref="Bytes"/>=0 且 <see cref="Viewers"/>=0（未推送）；
+/// <see cref="BindBytes"/> 是**绑定**事实，与推送量分字段保存，禁让「未推送」覆盖「已绑定」（E4/D12）。</para>
+/// </summary>
+internal sealed record ThemeFacts(bool Changed, int Bytes, int Viewers, string Glass, int BindBytes = 0)
+{
+    internal static readonly ThemeFacts None = new(false, 0, 0, "-", 0);
+}
+
+/// <summary>锚点事实（一次锚点计算的终态；inside=false ∧ landed=true 必须由同一行解释）。</summary>
+internal sealed record AnchorFacts(bool Inside, bool Landed, string Fallback, string Coords)
+{
+    internal static readonly AnchorFacts None = new(false, false, "-", "-");
+}
+
+/// <summary>
+/// 事务外观测（布局/主题/锚点/光样由各自生产者记录，事务 Commit 时一次性读入）。
+/// <para>单一写者：<see cref="UiKernelEntry"/>；单一读者：<see cref="UiTransaction"/>。</para>
+/// </summary>
+internal sealed record FrameObservations(
+    LayoutProjectionStats Projection,
+    double LayoutMs,
+    int LeafCalibrations,
+    ThemeFacts Theme,
+    AnchorFacts Anchor,
+    IReadOnlyDictionary<string, int> LightDegradedByReason)
+{
+    internal static readonly FrameObservations Empty = new(
+        LayoutProjectionStats.Empty,
+        0,
+        0,
+        ThemeFacts.None,
+        AnchorFacts.None,
+        new Dictionary<string, int>(StringComparer.Ordinal));
+}
+
 /// <summary>唯一事实账（所有计数唯一来源；日志只读它）。</summary>
 internal sealed record FrameFacts(
     int Controls,
@@ -75,13 +126,16 @@ internal sealed record FrameFacts(
     int Materialized,
     int Changed,
     int Degraded,
+    string DegradedSamples,
     IReadOnlyDictionary<string, int> DegradedByReason,
-    IReadOnlyDictionary<string, double> DurationsMs)
+    IReadOnlyDictionary<string, double> DurationsMs,
+    FrameObservations Observed)
 {
     internal static readonly FrameFacts Empty = new(
-        0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, "-",
         new Dictionary<string, int>(StringComparer.Ordinal),
-        new Dictionary<string, double>(StringComparer.Ordinal));
+        new Dictionary<string, double>(StringComparer.Ordinal),
+        FrameObservations.Empty);
 }
 
 /// <summary>唯一呈现票据；无变化时 <see cref="None"/>。</summary>
@@ -118,5 +172,36 @@ internal sealed class NullGeometrySource : IUiGeometrySource
         bounds = default;
         return false;
     }
+}
+
+/// <summary>单控件材质绑定（值域 = 装饰器读面的结构事实；reason 为受控原因码）。</summary>
+internal readonly record struct UiMaterialBinding(string? MaterialId, string? Step, string? DegradedReason);
+
+/// <summary>
+/// 材质/降级来源（对偶 <see cref="IUiGeometrySource"/>）：一次遍历时把装饰器的
+/// 材质与降级原因读进快照，Plan 因此可纯函数派生 degraded 事实。
+/// <para>实现方唯一 = 宿主侧适配器（读 <c>SkinDecorator</c> 与 <c>SkinDiagnostics</c>）；
+/// Kernel 只持有接口，不自算材质、不写日志。</para>
+/// </summary>
+internal interface IUiMaterialSource
+{
+    bool TryGet(Control control, out UiMaterialBinding binding);
+
+    IReadOnlyDictionary<string, int> LightDegradedByReason();
+}
+
+/// <summary>默认材质来源：无绑定（degraded 恒 0，Plan 退化为纯快照差异）。</summary>
+internal sealed class NullMaterialSource : IUiMaterialSource
+{
+    internal static readonly NullMaterialSource Instance = new();
+
+    public bool TryGet(Control control, out UiMaterialBinding binding)
+    {
+        binding = default;
+        return false;
+    }
+
+    public IReadOnlyDictionary<string, int> LightDegradedByReason()
+        => FrameObservations.Empty.LightDegradedByReason;
 }
 

@@ -215,4 +215,12 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Declarations/Check-CartSinglePredicate.ps1'
         Layer    = 'gate'
     }
+
+    # 帧事实账观测所有权（I9/I10）：静态累加器=0 / 读后清零=0 / 观测消费者=1 / 零消费读面=0
+    UiFactOwnership = @{
+        Declared = 'UiFactOwnership'
+        Carrier  = 'UiKernelEntry 静态字段白名单 + readObservations 传参点计数 + 已删读面符号命中数 + 事实出口构造点'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-UiFactOwnership.ps1'
+        Layer    = 'gate'
+    }
 }

@@ -17,20 +17,24 @@ internal static class UiCollectPass
 {
     private static long _revision;
 
-    internal static UiWorld Collect(Control root)
+    internal static UiWorld Collect(Control root, IUiMaterialSource? material = null)
     {
         var nodes = new List<UiNode>(256);
-        Walk(root, nodes, new Dictionary<string, int>(StringComparer.Ordinal));
+        Walk(root, nodes, new Dictionary<string, int>(StringComparer.Ordinal), material);
         var revision = Interlocked.Increment(ref _revision);
         return new UiWorld(nodes, revision);
     }
 
-    private static void Walk(Control control, List<UiNode> nodes, Dictionary<string, int> seen)
+    private static void Walk(
+        Control control, List<UiNode> nodes, Dictionary<string, int> seen, IUiMaterialSource? material)
     {
         if (control is null || control.IsDisposed)
             return;
 
         var id = ResolveId(control, seen);
+        // 材质/降级读面：一次遍历内同源读取（适配器唯一），Plan 只读快照、不回调宿主。
+        var binding = default(UiMaterialBinding);
+        var hasBinding = material is not null && material.TryGet(control, out binding);
         nodes.Add(new UiNode(
             ControlId: id,
             DeclId: string.IsNullOrEmpty(control.Name) ? null : control.Name,
@@ -38,17 +42,18 @@ internal static class UiCollectPass
             Bounds: new UiRect(control.Left, control.Top, control.Width, control.Height),
             Dpi: SafeDpi(control),
             Visible: control.Visible,
-            MaterialRef: null,
+            MaterialRef: hasBinding ? binding.MaterialId : null,
             Channel: ResolveChannel(control),
             SurfaceSlot: null,
             TextKey: null,
-            State: UiNodeState.Normal)
+            State: hasBinding && binding.DegradedReason is not null ? UiNodeState.Degraded : UiNodeState.Normal,
+            DegradedReason: hasBinding ? binding.DegradedReason : null)
         {
             Source = control
         });
 
         foreach (Control child in control.Controls)
-            Walk(child, nodes, seen);
+            Walk(child, nodes, seen, material);
     }
 
     private static string ResolveId(Control control, Dictionary<string, int> seen)

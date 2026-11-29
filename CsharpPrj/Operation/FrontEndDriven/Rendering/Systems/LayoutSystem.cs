@@ -261,6 +261,9 @@ public class LayoutSystem
         var computeTiming = BeginComputeTiming(scope);
         computeTiming?.Reset();
 
+        // 结算总耗时（每块一个 Stopwatch）：与逐类型采样窗口无关，供事务事实账的 layoutMs 单源。
+        var computeWatch = System.Diagnostics.Stopwatch.StartNew();
+
         // 结算趟循环（零产出即收敛 / 趟数上限单源）在内核；本侧只提供重算、单节点结算、旧基准补偿三个回调。
         var outcome = _passRunner.Run(
             pending,
@@ -271,6 +274,10 @@ public class LayoutSystem
 
         // 按控件类型聚合的结算耗时（每种类型一行；仅每个 scope 前两次结算，量有界）。
         EmitComputeTiming(scope, computeTiming);
+
+        // 事务事实账的 layoutMs：本块结算墙钟（唯一来源；不依赖逐类型采样窗口）。
+        computeWatch.Stop();
+        FrontEndDriven.Kernel.UiKernelEntry.RecordCompute(computeWatch.Elapsed.TotalMilliseconds);
 
         // 「基准未就绪（声明值兜底被契约拒绝）」是排队事实，不是布局缺陷：不得计入 missing 触发违规。
         // 首显固定顺序为 Creation 先于挂载，此时 root 尚无可解析的物理宿主——每次首显都会误报一次违规。

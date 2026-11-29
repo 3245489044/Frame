@@ -538,8 +538,6 @@ public static partial class SkinDecorator
     /// </summary>
     internal static void RefreshAttached()
     {
-        // 一次显式重挂遍历 = 一个批次：进入前先收口上一批，结束时再收口本批（各一条汇总）。
-        FlushMaterialSummary();
         var pending = new List<(Control Control, ISurfaceDescriptor Descriptor)>();
         foreach (var pair in States)
         {
@@ -555,8 +553,6 @@ public static partial class SkinDecorator
             MaterialMissLogged.Forget(control);
             Attach(control, descriptor);
         }
-
-        FlushMaterialSummary();
     }
 
     /// <summary>

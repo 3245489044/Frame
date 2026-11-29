@@ -10,6 +10,7 @@ using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Shared.Utils;
+using Modules.Frameworks.LayoutKernel.Diagnostics;
 using Modules.Frameworks.LayoutKernel.Geometry;
 using Modules.Frameworks.LayoutKernel.Scheduling;
 using TConfig.ECS.Components;
@@ -87,8 +88,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
     /// <summary>
     /// 叶控件原生高度回流累计次数（ComboBox/DateTimePicker/UpDownBase 的固定原生高，设计行为）。
-    /// <para>逐条日志已降 Debug（默认不可见），本计数由 Info 级 <c>LayoutProjection_summary</c> 低频带出：
-    /// 数量从 9 退化到 90 时，默认日志里的汇总行必须看得见。</para>
+    /// <para>逐条日志已降 Debug（默认不可见），本计数随事务事实账（<c>ui_frame_facts</c>）低频带出：
+    /// 数量从 9 退化到 90 时，默认日志里的终裁行必须看得见。</para>
     /// </summary>
     internal long BasisLeafCalibrations { get; private set; }
 
@@ -145,8 +146,9 @@ public sealed class LayoutProjector : ILayoutProjectionSink
             ? ProjectAllScopes()
             : ProjectScopeCore(scope);
 
-        // M1 对账面：投影层与帧内核观测同一棵控件树，两个计数必须可对账。
-        FrontEndDriven.Kernel.UiKernelEntry.RecordProjection(LastProjectionStats.Targets, changed);
+        // M1 对账面：投影层与帧内核观测同一棵控件树，两个计数必须可对账（整份 stats 回执）。
+        FrontEndDriven.Kernel.UiKernelEntry.RecordProjection(LastProjectionStats);
+        FrontEndDriven.Kernel.UiKernelEntry.RecordLeafCalibrations(BasisLeafCalibrations);
         return changed;
     }
 
@@ -160,12 +162,6 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
         if (scopes.Count == 0)
         {
-            // 全量请求但无候选 scope：与「零产出投影」同口径落一条闸窗汇总（判据可复算：targets=0 ∧ splitters=0）。
-            if (LogEmissionGate.ShouldEmit("fde:LayoutProjection_zero_yield|(all)", 60000))
-                EmitProjectionSummary("(all)", call: 0, passes: 0, targetCount: 0, splitterCount: 0,
-                    totalChanged: 0, changedLastPass: 0, converged: true, diag: false,
-                    basisLeafCalibrations: BasisLeafCalibrations);
-
             LastProjectionStats = LayoutProjectionStats.Empty;
             _needsReflowAfterProjection = false;
             return 0;
@@ -215,29 +211,6 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         }
 
         return scopes;
-    }
-
-    /// <summary>
-    /// 投影汇总的唯一发射口（首条 / 有产出 / 零产出闸窗三条路径共用同一字段集与同一模板）。
-    /// </summary>
-    private static void EmitProjectionSummary(
-        string scope, int call, int passes, int targetCount, int splitterCount,
-        int totalChanged, int changedLastPass, bool converged, bool diag,
-        long basisLeafCalibrations)
-    {
-        FrontEndDrivenLog.Log("LayoutProjection_summary", new
-        {
-            scope,
-            call,
-            passes,
-            targets = targetCount,
-            splitters = splitterCount,
-            totalChanged,
-            changedLastPass,
-            converged,
-            diag,
-            basisLeafCalibrations,
-        });
     }
 
     private int ProjectScopeCore(string scope)
@@ -291,17 +264,6 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             LastProjectionStats = new LayoutProjectionStats(
                 passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged);
-
-            // 取证聚合（单一事实来源）：一次投影只落一条汇总，替代「逐控件 × 逐 pass」的明细刷屏。
-            // 判据可复算：passes/targets/totalChanged/changedLastPass 即 LastProjectionStats 原值。
-            // R2：零产出投影（call>1）曾被整条跳过——既不计数、也没有可读条数，「声明了重绘但没画」无法判定。
-            // 现按 scope 60s 闸窗汇总一条（与 Layout_Pending_Unsettled 同口径），判据可复算：totalChanged=0 ∧ converged ∧ call>1；
-            // 窗口内被抑制的次数由闸本身承担，不再另存计数（避免第二表示）。
-            bool zeroYield = converged && totalChanged == 0 && call > 1;
-            if (!zeroYield || LogEmissionGate.ShouldEmit($"fde:LayoutProjection_zero_yield|{scope}", 60000))
-            {
-                EmitProjectionSummary(scope, call, passes, targets.Count, splitters.Count, totalChanged, changedLastPass, converged, diag, BasisLeafCalibrations);
-            }
 
             if (!converged && LogEmissionGate.ShouldEmit($"fde:LayoutConvergenceProjection_violated|{scope}", 5000))
             {

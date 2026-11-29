@@ -328,10 +328,6 @@ public static partial class SkinDecorator
     /// </summary>
     internal static SurfaceCaptureAttempt CaptureAttempt(Form form, IKeyedChangeCache<Control, SurfaceCardGeometry>? cache)
     {
-        // 帧边界 = 装饰批次的收口点：渲染阶段（Attach→ResolveDeclaredMaterial）累计的判定在这里压成一条汇总，
-        // 不再按控件逐条落 Info。即使本次采集随后早退（无窗体/无卡），批次也已收口，不会跨拍累积。
-        FlushMaterialSummary(form);
-
         if (WindowAbsenceOf(form) is { } windowAbsence)
         {
             return SurfaceCaptureAttempt.Missing(windowAbsence);

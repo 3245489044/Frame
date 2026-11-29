@@ -25,18 +25,6 @@ internal readonly record struct LayoutWorkStats(
     internal static readonly LayoutWorkStats Empty = new(0, 0, true, 0, 0, 0, 0);
 }
 
-/// <summary>单次投影的度量（诊断/取证：遍数、目标数、变更数、是否收敛）。</summary>
-internal readonly record struct LayoutProjectionStats(
-    int Passes,
-    int Targets,
-    int Splitters,
-    int TotalChanged,
-    int ChangedLastPass,
-    bool Converged)
-{
-    internal static readonly LayoutProjectionStats Empty = new(0, 0, 0, 0, 0, true);
-}
-
 /// <summary>
 /// 声明输入指纹（失效定义的 FED 侧唯一实现）：比例/像素/分割比/意图/父实体/父级 Stack 规则/scope。
 /// <para>脏块构建与传播算法已上提内核 <c>Solving.LayoutDirtyTracker&lt;TNode&gt;</c>；

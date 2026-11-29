@@ -84,6 +84,25 @@ public static class UsharpDiagnosticCatalog
     /// <summary>身份声明行含无法解析的字段段（坏段不得静默丢弃，R-9）。</summary>
     public const string IdentityLineUnparsed = "US7908";
 
+    // ── US85xx 帧解释声明面（[Config] Interpretation.*；adapter 提议 + T/S/M 分类）──
+    /// <summary>已声明 kind 缺 adapter 提议行（解释面不完整 ⇒ 该 kind 无法被解释）。</summary>
+    public const string InterpretationAdapterMissing = "US8501";
+
+    /// <summary>adapter 行缺必填列或含未声明列（列名封闭集）。</summary>
+    public const string InterpretationAdapterFieldInvalid = "US8502";
+
+    /// <summary>M/T/S 轴 token 未在 [KeyLexicon] 声明（禁自由文本轴值）。</summary>
+    public const string InterpretationAxisTokenUnknown = "US8503";
+
+    /// <summary>非法组合声明形态不可解析（须形如 <c>T.x+M.y</c> / <c>S.x+Refs.empty</c>）。</summary>
+    public const string InterpretationIllegalShapeInvalid = "US8504";
+
+    /// <summary>同一 agent + kind 的 adapter 重复声明（一条 kind 恰一行）。</summary>
+    public const string InterpretationAdapterDuplicate = "US8505";
+
+    /// <summary>产物不可产出（无 schema 段 / 无 roundShape / 无 selectors）。</summary>
+    public const string InterpretationNotProducible = "US8506";
+
     // ── US1xxx 闸A ──────────────────────────────────────────────────────
     public const string SpaceUnknown = "US1001";
     public const string CoordUndeclared = "US1002";

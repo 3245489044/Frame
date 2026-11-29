@@ -351,6 +351,12 @@ Cli / Bundle       ──► 取数与打包入口（build / lint / graph / matr
 | `US7801` | error | Agent.Port：[Node] skill= 未声明 |
 | `US7802` | error | Agent.Port：[Node] 执行体归属非恰一 |
 | `US7803` | error | Agent.Port：[Node] kind= 越界 |
+| `US8501` | error | Interpretation：已声明 kind 缺 adapter 提议行 |
+| `US8502` | error | Interpretation：adapter 行缺必填列/含未声明列 |
+| `US8503` | error | Interpretation：T/S/M token 未在 [KeyLexicon] 声明 |
+| `US8504` | error | Interpretation：非法组合形态不可解析 |
+| `US8505` | error | Interpretation：同 agent+kind adapter 重复声明 |
+| `US8506` | error | Interpretation：产物不可产出（schema/roundShape/DataClassification 缺失） |
 | `US7901` | error | Entity：[Entity] scope/container/cardinality/role/authority 缺失或非法 |
 | `US7902` | error | Entity：每个 [Entity] 在 family 表中的 authority=true 权威面须恰一个 |
 | `US7903` | error | KeyLexicon：[KeyLexicon] 词表互斥被破坏（同一词条出现在两个词表） |

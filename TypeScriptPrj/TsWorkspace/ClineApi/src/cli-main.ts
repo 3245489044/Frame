@@ -25,8 +25,9 @@
 import { runCline, runCliCommand } from "./cline-cli.js";
 import { loadConfig } from "./config.js";
 import { replayRoundFile } from "./recognize/canon-replay.js";
-import { canonicalize, loadConversationCanon, loadRoundShape, validateRoundShape } from "./recognize/canonicalize.js";
-import { loadRecognizerSpec, resolveAgentDir, resolveConversationCanonPath } from "./recognize/recognizer-spec-loader.js";
+import { canonicalize, loadConversationCanon, validateRoundShape } from "./recognize/canonicalize.js";
+import { loadRecognizerSpec, resolveConversationCanonPath } from "./recognize/recognizer-spec-loader.js";
+import { interpretationRoundShape, loadInterpretation } from "./recognize/interpretation.js";
 import type { ClineRunOptions } from "./types.js";
 import * as fs from "fs";
 import * as path from "path";
@@ -225,19 +226,21 @@ export async function startCli(): Promise<void> {
         // P3：同一 spec 的规范形 + 轮次形状校验（映射单源 = conversation-canon.ushar）。
         const container = typeof parsed.flags["container"] === "string" ? parsed.flags["container"] : "replay";
         const roundNo = Number(typeof parsed.flags["round-no"] === "string" ? parsed.flags["round-no"] : "1") || 1;
-        const agentDir = resolveAgentDir(agent);
         // 映射单源位置由 resolver 给出（model/conversation；与 C# ConfigPathCatalog 同源），
         // 不再假设 `Config\conversation-canon.ushar`（旧路径已漂移，漂移即 canon 全链路降级）。
         const canon = loadConversationCanon(resolveConversationCanonPath(agent));
-        const shape = loadRoundShape(path.join(agentDir, "round-shape.ushar"));
+        // R3：终答/CSG/轮次形状唯一来源 = 帧解释产物（旧 round-shape.ushar / spec.mark 不再参与）。
+        const interpretation = loadInterpretation(agent);
+        const shape = interpretationRoundShape(interpretation);
         const specFile = loadRecognizerSpec(record.specPath, agent);
-        const issues = validateRoundShape(shape, record.hits, specFile);
+        const issues = validateRoundShape(shape, record.hits, specFile, interpretation);
         const canonical = canonicalize(record.hits, canon, specFile, {
           agent,
           container,
           round: roundNo,
           source: "Archive",
           vocabulary: record.vocabulary,
+          interpretation,
         });
 
         const json = JSON.stringify(

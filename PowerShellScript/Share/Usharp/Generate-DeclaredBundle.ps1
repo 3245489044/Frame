@@ -31,7 +31,7 @@ param(
     [Parameter(Mandatory = $true)][string]$ConfigRoot,
     [string]$OutDir = '',
     [string]$OutFile = '',
-    [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute', 'types', 'refs')][string]$Kind = 'manifest'
+    [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute', 'types', 'refs', 'interpretation')][string]$Kind = 'manifest'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +59,7 @@ $fileName = switch ($Kind) {
     'compute'   { 'compute.manifest.json' }
     'types'     { 'agent-types.generated.json' }
     'refs'      { 'logical-refs.generated.json' }
+    'interpretation' { 'context-interpretation.generated.json' }
 }
 
 # 引用快照走专用采集器（声明面 body= → 身份/位置/摘要；判据内核在 C#，本件只采集）。
@@ -86,6 +87,13 @@ if ($OutFile -and $Kind -eq 'compute') {
 if ($OutFile -and $Kind -eq 'types') {
     $typesOut = if ([System.IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $root $OutFile }
     & dotnet $toolDll types $configAbs $typesOut
+    exit $LASTEXITCODE
+}
+
+# 帧解释产物走专用子命令（唯一发射器 = UsharpInterpretationEmitter；本件只转发）。
+if ($OutFile -and $Kind -eq 'interpretation') {
+    $interpretationOut = if ([System.IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $root $OutFile }
+    & dotnet $toolDll interpretation $configAbs $interpretationOut
     exit $LASTEXITCODE
 }
 

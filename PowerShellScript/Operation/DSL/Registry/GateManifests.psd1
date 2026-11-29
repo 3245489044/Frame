@@ -9,6 +9,22 @@
     #   目录重扫：Gate\Spec\*.gate.psd1（Schema='gate-spec-v1'）自描述登记；清单无同 Id 行时自动入册，
     #     故「门 → spec」迁移批次无须再回本文件逐条加行；两者并存则以清单行（Note/Args/Tier）为准。
     # ═══════════════════════════════════════════════════════════════════════════════════════
+    FrameInterpretationSingle = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '帧解释单源（R1/R2）：产物在位且定版 · kind 集 ≡ 识别词表（27 行，缺一即红）· 生产代码 switch(kind)=0 · 负对照必红'
+    }
+
+    InterpretationParity = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = '帧解释产物对账（INV-3/6）：产物 = 声明复算（逐字节）· frame-kinds presentation 逐 kind 一致 · 复算工具缺失即不可判定（禁假绿）· 负对照必红'
+    }
+
     RegionSingleLayer = @{
       Domain = 'Agent'
       Family = 'Presentation'

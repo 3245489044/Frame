@@ -221,6 +221,20 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"agent-types: errors={emitted.Errors}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "agent-types" })
+    .Register(new CommandSpec("interpretation", "<configRoot> <outFile>", 2, (rest, output) =>
+    {
+        var emitted = InterpretationBundleBuilder.Build(rest[0]);
+        if (emitted.Json is null)
+        {
+            Console.Error.WriteLine($"context-interpretation 不可产出：errors={emitted.Errors}");
+            WriteErrorDiagnostics(emitted.Diagnostics);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        File.WriteAllText(rest[1], emitted.Json);
+        output.WriteLine($"context-interpretation: fingerprint={emitted.Fingerprint} errors={emitted.Errors}");
+        return ConsoleCommandHost.ExitOk;
+    }) { ErrorLabel = "context-interpretation" })
     // 无子命令：<configRoot> <outDir> 位置参数模式（既有调用面，参数名口径不变）。
     .WithFallback(new CommandSpec("declared-bundle", "<configRoot> <outDir>", 2, (rest, output) =>
     {

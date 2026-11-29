@@ -10,6 +10,7 @@
 
 import * as fs from "fs";
 import type { RecognizerRule, RecognizerSpec } from "./vocabulary.js";
+import type { InterpretationDocument } from "./interpretation.js";
 
 /** canon 单条映射（kind → CSG 节点类型 + 槽位）。 */
 export interface CanonMapping {
@@ -190,6 +191,8 @@ export interface CanonicalizeOptions {
   readonly round: number;
   readonly source: string;
   readonly vocabulary: string;
+  /** 帧解释产物（R3：终答 / CSG 映射的唯一来源；缺失 ⇒ 不产终答）。 */
+  readonly interpretation?: InterpretationDocument;
 }
 
 /** 从声明面取 kind 的终结标记（`Terminal` / `TerminalWhenLast` / `None`；缺省 None）。 */
@@ -213,23 +216,29 @@ export function canonicalize(
     throw new Error("conversation-canon 缺 unrecognized 末路（禁 Default 静默归一）");
   }
 
-  const lastIndexOfKind = new Map<string, number>();
-  hits.forEach((hit, index) => lastIndexOfKind.set(hit.kind, index));
+  // E-03：终答按「全局最后序」（唯一终答候选），来源 = 产物 terminal（禁 spec.mark 第二套推导）。
+  let lastTerminalIndex = -1;
+  hits.forEach((hit, index) => {
+    if (terminalOf(opts.interpretation, hit.kind) !== "none") lastTerminalIndex = index;
+  });
 
   const nodes: CanonNode[] = [];
   const nodeByIndex = new Map<number, CanonNode>();
 
   hits.forEach((hit, index) => {
+    const declared = opts.interpretation?.kinds[hit.kind];
     const mapping = canon.mappings.get(hit.kind);
-    const kind = mapping ? hit.kind : "unrecognized";
+    const known = mapping !== undefined || declared !== undefined;
+    const kind = known ? hit.kind : "unrecognized";
     const effective = mapping ?? fallback;
-    const mark = markOf(spec, hit.kind);
-    const isTerminal = mark === "Terminal"
-      || (mark === "TerminalWhenLast" && lastIndexOfKind.get(hit.kind) === index);
+    const terminal = terminalOf(opts.interpretation, hit.kind);
+    const isTerminal = terminal === "always" || (terminal === "when-last" && index === lastTerminalIndex);
+    const type = declared?.csg.type ?? effective.type;
+    const slot = declared?.csg.slot ?? effective.slot;
 
     const properties: Record<string, unknown> = {
       kind,
-      slot: effective.slot,
+      slot,
       mark: isTerminal ? "Terminal|Port" : "None",
       applicable: kind === "unrecognized" ? "Unknown" : hit.node ? "Known" : "NotApplicable",
       // 物化谓词（写侧唯一过滤依据；node=false 仍参与边构建）
@@ -243,7 +252,7 @@ export function canonicalize(
 
     const node: CanonNode = {
       id: `${opts.container}.r${opts.round}.${kind}.${hit.ordinal}`,
-      type: effective.type,
+      type,
       properties,
     };
     nodes.push(node);
@@ -372,7 +381,8 @@ function finalizeEdges(
 export function validateRoundShape(
   shape: RoundShape,
   hits: readonly RuleHit[],
-  spec: RecognizerSpec | undefined
+  _spec?: RecognizerSpec,
+  interpretation?: InterpretationDocument
 ): string[] {
   const issues: string[] = [];
 
@@ -382,11 +392,14 @@ export function validateRoundShape(
     }
   }
 
-  const lastIndexOfKind = new Map<string, number>();
-  hits.forEach((hit, index) => lastIndexOfKind.set(hit.kind, index));
+  // E-03：终答按「全局最后序」，来源 = 产物 terminal（R3：TS 内无 TerminalWhenLast 分支）。
+  let lastTerminalIndex = -1;
+  hits.forEach((hit, index) => {
+    if (terminalOf(interpretation, hit.kind) !== "none") lastTerminalIndex = index;
+  });
   const terminals = hits.filter((hit, index) => {
-    const mark = markOf(spec, hit.kind);
-    return mark === "Terminal" || (mark === "TerminalWhenLast" && lastIndexOfKind.get(hit.kind) === index);
+    const terminal = terminalOf(interpretation, hit.kind);
+    return terminal === "always" || (terminal === "when-last" && index === lastTerminalIndex);
   });
   if (shape.terminalCount <= 0 || terminals.length !== shape.terminalCount) {
     issues.push(`[RoundShape] 终答数 ${terminals.length} ≠ exactly(${shape.terminalCount})（terminal）`);
@@ -416,8 +429,8 @@ export function validateRoundShape(
 }
 
 
-function markOf(spec: RecognizerSpec | undefined, kind: string): string {
-  const rule = spec?.recognizers.find((candidate) => candidate.kind === kind);
-  return rule?.mark ?? "None";
+/** 产物 terminal 列（唯一终答来源；未声明 kind ⇒ none = 非终答）。 */
+function terminalOf(interpretation: InterpretationDocument | undefined, kind: string): "none" | "when-last" | "always" {
+  return interpretation?.kinds[kind]?.terminal ?? "none";
 }
 

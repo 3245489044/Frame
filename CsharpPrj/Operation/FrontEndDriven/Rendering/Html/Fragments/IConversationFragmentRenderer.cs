@@ -26,4 +26,14 @@ public interface IConversationFragmentRenderer : IConversationRenderer
 public sealed record ConversationRenderContext(
     IReadOnlyDictionary<int, string>? RoundLabels = null,
     string? ViewKey = null,
-    FoldPolicy? Fold = null);
+    FoldPolicy? Fold = null)
+{
+    /// <summary>组内行数折叠阈值（0 = 不按数量折叠；宿主按 lens 的 cluster 声明注入）。</summary>
+    public int CollapseAt { get; init; }
+
+    /// <summary>组内字节折叠阈值（0 = 不按体积折叠）。</summary>
+    public int BytesAt { get; init; }
+
+    /// <summary>阈值未触发时的折叠初态（null ⇒ 沿用分类 FoldHint）。</summary>
+    public bool? ClusterDefaultOpen { get; init; }
+}

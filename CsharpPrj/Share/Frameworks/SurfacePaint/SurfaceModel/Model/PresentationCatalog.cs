@@ -93,6 +93,9 @@ public interface IPresentationCatalog
     /// <summary>样式 token（未声明 ⇒ 面词，便于可见降级）。</summary>
     string StyleOf(string? classId);
 
+    /// <summary>类静态强调 token（未声明 ⇒ null；规则求值失败时的兜底位）。</summary>
+    string? EmphasisOf(string? classId) => null;
+
     /// <summary>行摘要主字段（未声明 ⇒ <see cref="PresentationWords.PrimaryFirstField"/>）。</summary>
     string PrimaryOf(string? classId);
 

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Plate.JsonMethod.Utilities;
+using Share.Conversation.Rendering.Surface;
 
 namespace Share.Conversation.Presentation;
 
@@ -71,8 +72,24 @@ public sealed record DeclaredLens(
     /// <summary>命中即选中的分类标识（空 = 不限分类）。</summary>
     public IReadOnlyList<string> Categories { get; init; } = Array.Empty<string>();
 
-    /// <summary>谓词是否为空（⇒ 全量视角）。</summary>
-    public bool IsUnfiltered => Classes.Count == 0 && Surfaces.Count == 0 && Categories.Count == 0;
+    /// <summary>选域（声明词：all / dialogue / execution / runtime / structure / prompt；空或 all = 不限内容域）。</summary>
+    public string Content { get; init; } = "all";
+
+    /// <summary>作用域（声明词：history / task；空 ⇒ 不限）。</summary>
+    public string Scope { get; init; } = "history";
+
+    /// <summary>聚类引用（必须指向已声明 cluster；空 ⇒ 不启用阈值折叠）。</summary>
+    public string Cluster { get; init; } = string.Empty;
+
+    /// <summary>区域允许集（空 = 不限制区域；非空 ⇒ 只呈现这些区域）。</summary>
+    public IReadOnlyList<string> Regions { get; init; } = Array.Empty<string>();
+
+    /// <summary>内容域是否为「不限」（all/空）。</summary>
+    public bool IsAllContent =>
+        Content.Length == 0 || string.Equals(Content, "all", StringComparison.Ordinal);
+
+    /// <summary>谓词是否为空（⇒ 全量视角；区域限制不改变项集）。</summary>
+    public bool IsUnfiltered => Classes.Count == 0 && Surfaces.Count == 0 && Categories.Count == 0 && IsAllContent;
 }
 
 /// <summary>
@@ -101,6 +118,25 @@ public sealed record PresentationRegions(
 
     /// <summary>声明面视角集（空 = 未声明 ⇒ 视角能力不可用，调用方须显式可见化）。</summary>
     public IReadOnlyList<DeclaredLens> Lenses { get; init; } = Array.Empty<DeclaredLens>();
+
+    /// <summary>声明面聚类集（视角 <c>cluster</c> 列的唯一引用目标；空 = 无阈值折叠）。</summary>
+    public IReadOnlyList<ClusterSpec> Clusters { get; init; } = Array.Empty<ClusterSpec>();
+
+    /// <summary>声明面强调规则（2D/3D 共用；空 = 仅类静态兜底）。</summary>
+    public IReadOnlyList<EmphasisRule> Emphasis { get; init; } = Array.Empty<EmphasisRule>();
+
+    /// <summary>按标识取聚类（未声明 ⇒ <see cref="ClusterSpec.Empty"/>；调用方据此关闭阈值折叠，禁猜默认阈值）。</summary>
+    /// <param name="clusterId">聚类标识。</param>
+    public ClusterSpec ClusterOf(string? clusterId)
+    {
+        if (string.IsNullOrWhiteSpace(clusterId)) return ClusterSpec.Empty;
+        foreach (var cluster in Clusters)
+        {
+            if (string.Equals(cluster.Id, clusterId, StringComparison.Ordinal)) return cluster;
+        }
+
+        return ClusterSpec.Empty;
+    }
 
     /// <summary>
     /// 生效必需模板键（**单一来源投影**）：<see cref="RequiredTemplates"/> ∪ 区域键 ∪ 兜底模板。
@@ -192,10 +228,13 @@ public sealed record PresentationRegions(
         return new PresentationRegions(regions, defaultTemplate, required, surfaces)
         {
             Lenses = ParseLenses(root),
+            Clusters = ParseClusters(root),
+            Emphasis = ParseEmphasis(root),
         };
     }
 
-    /// <summary>解析视角声明段：<c>"lenses": [ { "id": "…", "labelKey": "…", "classes": [ … ], "surfaces": [ … ], "default": true } ]</c>。</summary>
+    /// <summary>解析视角声明段：<c>"lenses": [ { "id": "…", "labelKey": "…", "classes": [ … ], "surfaces": [ … ], "default": true,
+    /// "content": "…", "scope": "…", "cluster": "…", "regions": [ … ] } ]</c>。</summary>
     private static IReadOnlyList<DeclaredLens> ParseLenses(JsonElement root)
     {
         if (!root.TryGetProperty("lenses", out var list) || list.ValueKind != JsonValueKind.Array)
@@ -217,10 +256,71 @@ public sealed record PresentationRegions(
                 item.TryGetProperty("default", out var isDefault) && isDefault.ValueKind == JsonValueKind.True)
             {
                 Categories = ReadStringList(item, "categories"),
+                Content = ReadWord(item, "content", "all"),
+                Scope = ReadWord(item, "scope", "history"),
+                Cluster = ReadWord(item, "cluster", string.Empty),
+                Regions = ReadStringList(item, "regions"),
             });
         }
 
         return lenses;
+    }
+
+    /// <summary>解析聚类声明段：<c>"clusters": [ { "id": "…", "primary": "…", "thenBy": [ … ], "merge": [ … ],
+    /// "collapseAt": 20, "bytesAt": 16384, "summary": "…", "defaultOpen": false } ]</c>。</summary>
+    private static IReadOnlyList<ClusterSpec> ParseClusters(JsonElement root)
+    {
+        if (!root.TryGetProperty("clusters", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<ClusterSpec>();
+        }
+
+        var clusters = new List<ClusterSpec>(list.GetArrayLength());
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var id = ReadString(item, "id");
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            clusters.Add(new ClusterSpec(
+                id!.Trim(),
+                ReadWord(item, "primary", string.Empty),
+                ReadStringList(item, "thenBy"),
+                ReadStringList(item, "merge"),
+                Math.Max(0, ReadInt(item, "collapseAt", 0)),
+                Math.Max(0, ReadInt(item, "bytesAt", 0)),
+                ReadString(item, "summary")?.Trim() ?? string.Empty,
+                !item.TryGetProperty("defaultOpen", out var open) || open.ValueKind != JsonValueKind.False));
+        }
+
+        return clusters;
+    }
+
+    /// <summary>解析强调声明段：<c>"emphasis": [ { "rule": "error", "state": [ "failed", "error" ], "level": "L2",
+    /// "style": "danger", "defaultOpen": true } ]</c>。</summary>
+    private static IReadOnlyList<EmphasisRule> ParseEmphasis(JsonElement root)
+    {
+        if (!root.TryGetProperty("emphasis", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<EmphasisRule>();
+        }
+
+        var rules = new List<EmphasisRule>(list.GetArrayLength());
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var rule = ReadString(item, "rule");
+            var style = ReadString(item, "style");
+            if (string.IsNullOrWhiteSpace(rule) || string.IsNullOrWhiteSpace(style)) continue;
+            var level = ReadWord(item, "level", "L1");
+            rules.Add(new EmphasisRule(
+                rule!.Trim(),
+                ReadStringList(item, "state"),
+                string.Equals(level, "l2", StringComparison.Ordinal) ? "L2" : "L1",
+                style!.Trim(),
+                !item.TryGetProperty("defaultOpen", out var open) || open.ValueKind != JsonValueKind.False));
+        }
+
+        return rules;
     }
 
     private static IReadOnlyList<string> ReadStringList(JsonElement element, string name)
@@ -232,6 +332,13 @@ public sealed record PresentationRegions(
 
     private static string? ReadString(JsonElement element, string name)
         => JsonTolerantReader.Str(element, name);
+
+    /// <summary>读取声明词（小写归一；缺省/空白 ⇒ fallback）。</summary>
+    private static string ReadWord(JsonElement element, string name, string fallback)
+    {
+        var value = JsonTolerantReader.Str(element, name);
+        return string.IsNullOrWhiteSpace(value) ? fallback : value!.Trim().ToLowerInvariant();
+    }
 
     private static int ReadInt(JsonElement element, string name, int fallback)
         => JsonTolerantReader.Int(element, name) ?? fallback;

@@ -183,11 +183,35 @@ public sealed class SurfaceRenderPipeline
         FoldPolicy? fold,
         int round,
         bool latestRound)
+        => Compose(items, policy, declarations, viewKey, fold, round, latestRound, 0, 0, null);
+
+    /// <summary>仅合成计划 + 折叠 + 聚类阈值（概览计数与展示共用同一计数口径）。</summary>
+    /// <param name="items">渲染项（源序）。</param>
+    /// <param name="policy">帧语义策略（可空）。</param>
+    /// <param name="declarations">声明闭包。</param>
+    /// <param name="viewKey">视图键。</param>
+    /// <param name="fold">折叠策略（null / None ⇒ 不折叠轮段）。</param>
+    /// <param name="round">段轮次（0 = 非轮段）。</param>
+    /// <param name="latestRound">本段是否最新轮。</param>
+    /// <param name="collapseAt">组内行数阈值（0 = 不按数量折叠）。</param>
+    /// <param name="bytesAt">组内字节阈值（0 = 不按体积折叠）。</param>
+    /// <param name="clusterDefaultOpen">阈值未触发时的初态（null ⇒ 沿用分类 FoldHint）。</param>
+    public static RenderPlan Compose(
+        IReadOnlyList<ConversationRenderItem> items,
+        FramePolicy? policy,
+        SurfaceDeclarations declarations,
+        string viewKey,
+        FoldPolicy? fold,
+        int round,
+        bool latestRound,
+        int collapseAt,
+        int bytesAt,
+        bool? clusterDefaultOpen)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(declarations);
         var plan = FrameComposer.Compose(items, SemanticsOf(policy, declarations), declarations.ComposerOptions, viewKey);
-        return FoldPlanner.Apply(plan, fold, round, latestRound);
+        return FoldPlanner.Apply(plan, fold, round, latestRound, collapseAt, bytesAt, clusterDefaultOpen);
     }
 
     /// <summary>

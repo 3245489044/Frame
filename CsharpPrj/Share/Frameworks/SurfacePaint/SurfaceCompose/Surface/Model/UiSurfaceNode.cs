@@ -38,6 +38,9 @@ public sealed record UiSurfaceNode(
     /// <summary>声明样式 token（视觉区分位；null ⇒ 仅角色/类主题）。</summary>
     public string? Style { get; init; }
 
+    /// <summary>强调 token（结构事实 ∪ 声明规则求值结果；null ⇒ 不强调。2D/3D 必须同源）。</summary>
+    public string? Emphasis { get; init; }
+
     /// <summary>分类标识（<c>PresentationDeclaration</c> 的分类键；null ⇒ 非分类段/未声明）。</summary>
     public string? Category { get; init; }
 

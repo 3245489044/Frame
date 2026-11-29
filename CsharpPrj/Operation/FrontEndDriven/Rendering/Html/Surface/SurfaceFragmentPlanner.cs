@@ -82,7 +82,14 @@ internal static class SurfaceFragmentPlanner
         string? viewKey)
     {
         var plan = SurfaceRenderPipeline.Compose(section.Items, projection.Policy, declarations, viewKey ?? string.Empty);
-        var folded = FoldPlanner.Apply(plan, projection.Fold, section.Round, section.LatestRound);
+        var folded = FoldPlanner.Apply(
+            plan,
+            projection.Fold,
+            section.Round,
+            section.LatestRound,
+            projection.CollapseAt,
+            projection.BytesAt,
+            projection.ClusterDefaultOpen);
         return backend.Project(folded);
     }
 }

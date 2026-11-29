@@ -78,7 +78,12 @@ public sealed class HtmlStreamRenderer : IConversationFragmentRenderer
             labels,
             fold,
             context?.RoundLabels,
-            _options.EmptyText);
+            _options.EmptyText)
+        {
+            CollapseAt = context?.CollapseAt ?? 0,
+            BytesAt = context?.BytesAt ?? 0,
+            ClusterDefaultOpen = context?.ClusterDefaultOpen,
+        };
 
         // 段键与投影分离：划分唯一实现 = ConversationSectionPartitioner；投影只有一条路径。
         var sections = FrontEndDriven.HtmlViewerBridge.Surface.ConversationSectionPartitioner.Partition(

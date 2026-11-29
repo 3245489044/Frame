@@ -106,6 +106,14 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
         {
             attributes["data-style"] = styleName;
         }
+        if (node.Class is { Length: > 0 } className)
+        {
+            attributes["data-class"] = className;
+        }
+        if (node.Emphasis is { Length: > 0 } emphasis)
+        {
+            attributes["data-emphasis"] = emphasis;
+        }
         if (node.FoldKind is { Length: > 0 } foldKind)
         {
             attributes["data-fold-kind"] = foldKind;

@@ -17,6 +17,19 @@ public sealed record RenderPlanCounts(int Total, int Rows, int Merged)
     public IReadOnlyDictionary<string, int> ByCategory { get; init; }
         = new Dictionary<string, int>(StringComparer.Ordinal);
 
+    /// <summary>呈现类计数（与 <see cref="ByCategory"/> 同一合成实现产出；空 = 未统计）。</summary>
+    public IReadOnlyDictionary<string, int> ByClass { get; init; }
+        = new Dictionary<string, int>(StringComparer.Ordinal);
+
+    /// <summary>折叠行数（阈值折叠后默认不可见的行；0 = 无折叠）。</summary>
+    public int Collapsed { get; init; }
+
+    /// <summary>默认可见行数（<c>Rows - Collapsed</c>；折叠不吞计数）。</summary>
+    public int Presented => Rows - Collapsed;
+
+    /// <summary>折叠恒等式成立（<c>Rows == Presented + Collapsed</c> 的定义式；恒真，供门禁引用同一口径）。</summary>
+    public bool IsFoldBalanced => Rows == Presented + Collapsed;
+
     /// <summary>空计数。</summary>
     public static readonly RenderPlanCounts Empty = new(0, 0, 0);
 

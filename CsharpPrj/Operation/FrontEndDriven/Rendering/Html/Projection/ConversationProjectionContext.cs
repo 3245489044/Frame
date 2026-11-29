@@ -52,6 +52,15 @@ internal sealed class ConversationProjectionContext
     /// <summary>空态文案（宿主注入）。</summary>
     public string EmptyText { get; }
 
+    /// <summary>组内行数折叠阈值（0 = 不按数量折叠）。</summary>
+    public int CollapseAt { get; init; }
+
+    /// <summary>组内字节折叠阈值（0 = 不按体积折叠）。</summary>
+    public int BytesAt { get; init; }
+
+    /// <summary>阈值未触发时的折叠初态（null ⇒ 沿用分类 FoldHint）。</summary>
+    public bool? ClusterDefaultOpen { get; init; }
+
     /// <summary>头提示层判定（**判据 = 段目录声明**：固定段 UiStage ∪ L0 分段 stage，非字符串前缀启发式）。</summary>
     public bool IsPrompt(ConversationRenderItem item) => PromptSegmentCatalog.IsUiStage(item.Stage);
 

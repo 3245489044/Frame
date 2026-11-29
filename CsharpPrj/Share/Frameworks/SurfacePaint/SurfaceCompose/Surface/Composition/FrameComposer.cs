@@ -174,6 +174,9 @@ public sealed record FrameComposerOptions(
     /// </summary>
     public IReadOnlyList<string> RowFactNames { get; init; } = Array.Empty<string>();
 
+    /// <summary>强调规则（声明面，唯一求值器 = <see cref="SurfaceEmphasis"/>；空 ⇒ 仅类静态兜底）。</summary>
+    public IReadOnlyList<EmphasisRule> EmphasisRules { get; init; } = Array.Empty<EmphasisRule>();
+
     /// <summary>空声明（一切字段 unknown、无气泡面）。</summary>
     public static readonly FrameComposerOptions Empty = new(
         EmptyPresentationCatalog.Instance,
@@ -299,6 +302,12 @@ public static class FrameComposer
             {
                 // 锚点行（气泡本体）同样下发身份事实：否则终答消息拿不到写身份。
                 Facts = RowFacts(entry.Anchor, options.RowFactNames),
+                Emphasis = SurfaceEmphasis.Evaluate(
+                    resolved.ClassId,
+                    options.Presentation.SurfaceWordOf(resolved.ClassId),
+                    entry.Anchor.Terminal,
+                    options.EmphasisRules,
+                    options.Presentation.EmphasisOf(resolved.ClassId)),
             });
             anchorIndex++;
         }
@@ -308,6 +317,7 @@ public static class FrameComposer
             Counts = new RenderPlanCounts(items.Count, rowCount, mergedCount)
             {
                 ByCategory = CountCategories(items, options.Presentation),
+                ByClass = CountClasses(items, options.Presentation),
             },
             Diagnostics = new RenderDiagnostics(diagnostics, Array.Empty<string>()),
         };
@@ -350,6 +360,12 @@ public static class FrameComposer
             FoldKind = rowFold ? RowFoldKind : null,
             SummaryMaxChars = rowFold ? options.Presentation.RowFoldMaxChars : 0,
             Style = options.Presentation.StyleOf(resolved.ClassId),
+            Emphasis = SurfaceEmphasis.Evaluate(
+                resolved.ClassId,
+                options.Presentation.SurfaceWordOf(resolved.ClassId),
+                item.Terminal,
+                options.EmphasisRules,
+                options.Presentation.EmphasisOf(resolved.ClassId)),
             Facts = RowFacts(item, options.RowFactNames),
         };
     }
@@ -563,6 +579,20 @@ public static class FrameComposer
             var classId = FrameClassIdentity.Resolve(catalog, item).ClassId;
             var category = catalog.CategoryOf(classId) ?? "unknown";
             counts[category] = counts.TryGetValue(category, out var current) ? current + 1 : 1;
+        }
+
+        return counts;
+    }
+
+    /// <summary>呈现类计数（与分类计数同一解析实现；供概览 by-class 与图例对账）。</summary>
+    private static IReadOnlyDictionary<string, int> CountClasses(
+        IReadOnlyList<IFrameRenderItem> items, IPresentationCatalog catalog)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            var classId = FrameClassIdentity.Resolve(catalog, item).ClassId;
+            counts[classId] = counts.TryGetValue(classId, out var current) ? current + 1 : 1;
         }
 
         return counts;

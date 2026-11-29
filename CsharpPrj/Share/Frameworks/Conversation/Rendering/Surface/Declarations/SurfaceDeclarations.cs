@@ -36,6 +36,9 @@ public sealed record SurfaceDeclarations(
     /// </summary>
     public IReadOnlyList<string> RowFactNames { get; init; } = Array.Empty<string>();
 
+    /// <summary>强调规则（声明面单源；空 ⇒ 仅类静态兜底，行为零变更）。</summary>
+    public IReadOnlyList<EmphasisRule> EmphasisRules { get; init; } = Array.Empty<EmphasisRule>();
+
     /// <summary>空声明（全部缺失：渲染走可见降级，不伪造）。</summary>
     public static readonly SurfaceDeclarations Empty = new(
         UiDeclaration.Empty,
@@ -51,5 +54,6 @@ public sealed record SurfaceDeclarations(
             FieldContracts = KindFieldContracts,
             Schema = Schema,
             RowFactNames = RowFactNames,
+            EmphasisRules = EmphasisRules,
         };
 }

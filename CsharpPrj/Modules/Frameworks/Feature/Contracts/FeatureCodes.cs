@@ -30,6 +30,12 @@ public static class FeatureCodes
     /// <summary>facet 句柄缺失（可写文本 facet 在草稿中消失）。</summary>
     public const string FacetHandleMissing = "feature-facet-handle-missing";
 
+    /// <summary>草稿写了不进源码面的 facet 句柄（只读 Text / Selection / Derived）。</summary>
+    public const string FacetNotInSource = "feature-facet-not-in-source";
+
+    /// <summary>草稿写了不进源码面的块（块内无可写 Text facet）。</summary>
+    public const string BlockNotInSource = "feature-block-not-in-source";
+
     /// <summary>只读 facet 被改写。</summary>
     public const string FacetReadonlyEdited = "feature-facet-readonly-edited";
 

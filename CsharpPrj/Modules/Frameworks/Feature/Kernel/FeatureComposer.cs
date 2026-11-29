@@ -31,6 +31,17 @@ public static class FeatureComposer
 
         foreach (var block in ordered)
         {
+            // 选择侧车与源码面解耦：块整块不进源码时，选择仍须可写/可读（prompt.mode）。
+            foreach (var facet in block.Facets)
+            {
+                if (facet.FacetKind != FeatureFacetKind.Selection) continue;
+                selections[FeatureKey.Of(block.BlockId, facet.FacetId)] =
+                    FeatureFormat.NormalizeKeys(facet.Selection?.SelectedKeys);
+            }
+
+            // 写面只收可写：无任一可写 Text facet 的块整块不进源码（含块头），但仍留在 Blocks 供读面。
+            if (!FeatureProjection.IsSourceBlock(block)) continue;
+
             text.Append(FeatureFormat.BlockHeader).Append(' ')
                 .Append(block.BlockId).Append(' ')
                 .Append(FeatureFormat.HeaderSeparator).Append(' ')
@@ -40,28 +51,16 @@ public static class FeatureComposer
 
             foreach (var facet in block.Facets)
             {
-                switch (facet.FacetKind)
+                if (!FeatureProjection.IsSourceFacet(facet)) continue;
+
+                text.Append(FeatureFormat.FacetHeader).Append(' ')
+                    .Append(facet.FacetId).Append(FeatureFormat.NewLine);
+                var body = FeatureFormat.NormalizeNewlines(facet.Text!.Text);
+                if (body.Length > 0)
                 {
-                    case FeatureFacetKind.Text:
-                        text.Append(FeatureFormat.FacetHeader).Append(' ')
-                            .Append(facet.FacetId).Append(FeatureFormat.NewLine);
-                        var body = FeatureFormat.NormalizeNewlines(facet.Text?.Text);
-                        if (body.Length > 0)
-                        {
-                            text.Append(body);
-                            if (body[body.Length - 1] != FeatureFormat.NewLine)
-                                text.Append(FeatureFormat.NewLine);
-                        }
-
-                        break;
-
-                    case FeatureFacetKind.Selection:
-                        selections[FeatureKey.Of(block.BlockId, facet.FacetId)] =
-                            FeatureFormat.NormalizeKeys(facet.Selection?.SelectedKeys);
-                        break;
-
-                    case FeatureFacetKind.Derived:
-                        break;
+                    text.Append(body);
+                    if (body[body.Length - 1] != FeatureFormat.NewLine)
+                        text.Append(FeatureFormat.NewLine);
                 }
             }
         }

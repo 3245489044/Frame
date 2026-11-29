@@ -111,7 +111,8 @@ public sealed partial class FeatureDeclarationCatalog
         foreach (var facet in _facets)
         {
             if (!string.Equals(facet.Block, kind, StringComparison.Ordinal)) continue;
-            if (!string.Equals(facet.Kind, "text", StringComparison.Ordinal)) continue;
+            // 只有可写 text facet 能由源码面新增（只读/Selection/Derived 不进源码）。
+            if (!facet.IsWritableText) continue;
             list.Add(facet.Facet);
         }
 

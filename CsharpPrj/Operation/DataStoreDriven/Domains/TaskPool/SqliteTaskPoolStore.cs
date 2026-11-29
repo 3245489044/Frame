@@ -271,8 +271,18 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     private bool TryReadItem(string doc, out TItem? item)
     {
         item = default;
-        if (string.IsNullOrWhiteSpace(doc) || !_codec.TryDeserializeRecord<TItem>(doc, out item) || item is null)
+        if (string.IsNullOrWhiteSpace(doc))
+        {
+            // 坏行可见化：空白文档不再静默跳过（计数 + 原因 + 订阅出口）。
+            TaskPoolReadDiagnostics.Report("doc-empty");
             return false;
+        }
+
+        if (!_codec.TryDeserializeRecord<TItem>(doc, out item) || item is null)
+        {
+            TaskPoolReadDiagnostics.Report("doc-unreadable");
+            return false;
+        }
         // envelope Status 为持久化权威：旧行的 body 分叉（嵌套/平铺镜像）在读取末尾一次性纠正。
         var envelopeStatus = UsharpGet.Extract(doc, UsharpRecordPaths.Status);
         if (item is IStatusAwareTaskPoolItem statusItem

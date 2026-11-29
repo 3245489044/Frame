@@ -54,6 +54,17 @@ internal static partial class FeatureParserLines
             {
                 CommitBlock();
                 ReadBlockHeader(line, out blockId, out kind, out label);
+                // 非源块（块内无可写 Text facet）不在源码面：手写其块头 ⇒ 显式拒绝（禁静默吞）。
+                if (blockId is not null && IsNonSourceBlock(baseline, blockId))
+                {
+                    faults.Add(new FeatureFault(FeatureCodes.BlockNotInSource, line, blockId, null, i + 1));
+                    blockId = null;
+                    kind = string.Empty;
+                    label = string.Empty;
+                    atBlockHead = false;
+                    continue;
+                }
+
                 isNew = blockId is not null
                     && blockId.StartsWith(FeatureFormat.NewBlockPrefix, StringComparison.Ordinal);
                 atBlockHead = blockId is not null;
@@ -101,7 +112,12 @@ internal static partial class FeatureParserLines
                 }
 
                 if (line.StartsWith(FeatureFormat.FacetHeader + " ", StringComparison.Ordinal))
-                    faults.Add(new FeatureFault(FeatureCodes.FacetUnknown, line, blockId, null, i + 1));
+                {
+                    var nonSource = TryReadNonSourceFacetHeader(line, baseline, blockId);
+                    faults.Add(nonSource is null
+                        ? new FeatureFault(FeatureCodes.FacetUnknown, line, blockId, null, i + 1)
+                        : new FeatureFault(FeatureCodes.FacetNotInSource, line, blockId, nonSource, i + 1));
+                }
             }
 
             if (facetId is not null) buffer.Add(line);
@@ -171,12 +187,49 @@ internal static partial class FeatureParserLines
             if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
             foreach (var facet in block.Facets)
             {
-                if (facet.FacetKind != FeatureFacetKind.Text) continue;
+                if (!FeatureProjection.IsSourceFacet(facet)) continue;
                 if (string.Equals(facet.FacetId, candidate, StringComparison.Ordinal)) return candidate;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 声明存在但不可进源码面的 facet（只读 Text / Selection / Derived）：
+    /// 手写其句柄 ⇒ <see cref="FeatureCodes.FacetNotInSource"/>，与「从未声明」区分。
+    /// </summary>
+    private static string? TryReadNonSourceFacetHeader(string line, FeatureDocument baseline, string blockId)
+    {
+        const string prefix = FeatureFormat.FacetHeader + " ";
+        if (!line.StartsWith(prefix, StringComparison.Ordinal)) return null;
+
+        var candidate = line[prefix.Length..].Trim();
+        if (candidate.Length == 0) return null;
+
+        foreach (var block in baseline.Blocks)
+        {
+            if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
+            foreach (var facet in block.Facets)
+            {
+                if (FeatureProjection.IsSourceFacet(facet)) continue;
+                if (string.Equals(facet.FacetId, candidate, StringComparison.Ordinal)) return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>该块是否存在于基线但整块不进源码面（无可写 Text facet）。</summary>
+    private static bool IsNonSourceBlock(FeatureDocument baseline, string blockId)
+    {
+        foreach (var block in baseline.Blocks)
+        {
+            if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
+            return !FeatureProjection.IsSourceBlock(block);
+        }
+
+        return false;
     }
 
     /// <summary>块头解析（单源 = <see cref="FeatureFormat.TryParseBlockHeader"/>；本处只做可空适配）。</summary>

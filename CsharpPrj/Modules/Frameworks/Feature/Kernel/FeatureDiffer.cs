@@ -33,14 +33,14 @@ public static class FeatureDiffer
         foreach (var block in baseline.Blocks)
         {
             var actual = parsed.Find(block.BlockId);
-            if (actual is null) continue;
-
             foreach (var facet in block.Facets)
             {
                 switch (facet.FacetKind)
                 {
                     case FeatureFacetKind.Text when facet.Text is { Editable: true }:
                     {
+                        // 可写文本必须出现在草稿里才比较（非源块整块不进源码 ⇒ 无 actual）。
+                        if (actual is null) break;
                         var before = NormalizeText(facet.Text.Text);
                         var after = actual.ContentOf(facet.FacetId) ?? before;
                         if (!string.Equals(before, after, StringComparison.Ordinal))
@@ -50,6 +50,7 @@ public static class FeatureDiffer
 
                     case FeatureFacetKind.Selection:
                     {
+                        // 选择与源码面解耦：块整块不进源码（prompt）时仍须比较写回。
                         var before = baseline.SelectedKeysOf(block.BlockId, facet.FacetId);
                         var after = SelectedOf(selections, block.BlockId, facet.FacetId);
                         if (!SequenceEqual(before, after))
@@ -133,6 +134,8 @@ public static class FeatureDiffer
 
             foreach (var block in baseline.Blocks)
             {
+                // 删除判定只对源块：非源块从未出现在源码面，缺席不是「被删」。
+                if (!FeatureProjection.IsSourceBlock(block)) continue;
                 if (parsed.Find(block.BlockId) is not null) continue;
                 if (!policy.Allows(block.Kind, "remove")) continue;
 

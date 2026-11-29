@@ -98,6 +98,9 @@ internal static partial class FeatureParserLines
 
         foreach (var block in baseline.Blocks)
         {
+            // 非源块不在源码面：缺席不是缺失，也不校验块头/句柄（写面只收可写）。
+            if (!FeatureProjection.IsSourceBlock(block)) continue;
+
             if (!parsedById.TryGetValue(block.BlockId, out var actual))
             {
                 // 补丁模式：未出现的块 = 未变（「只输出更改的部分」），不构成缺失。
@@ -119,7 +122,7 @@ internal static partial class FeatureParserLines
 
             foreach (var facet in block.Facets)
             {
-                if (facet.FacetKind != FeatureFacetKind.Text) continue;
+                if (!FeatureProjection.IsSourceFacet(facet)) continue;
 
                 var content = actual.ContentOf(facet.FacetId);
                 if (content is null)

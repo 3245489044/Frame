@@ -36,5 +36,9 @@ internal sealed class SkinDecoratorState
     {
         FrameGatherSource = gatherSource;
         FrameModuleSource = moduleSource;
+
+        // 材质/降级来源的安装点（E8）：Kernel 只持 IUiMaterialSource 接口，默认空来源；
+        // 由 Paint 层在此组合端口单点安装实现，方向恒为 Paint → Kernel（禁 Kernel 反向 new Paint 实现）。
+        FrontEndDriven.Kernel.UiKernelEntry.MaterialSource = PaintMaterialSource.Instance;
     }
 }

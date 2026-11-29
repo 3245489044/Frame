@@ -2,10 +2,24 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Windows.Forms;
 using Modules.Frameworks.LayoutKernel.Diagnostics;
 
 namespace FrontEndDriven.Kernel;
+
+/// <summary>
+/// 帧事实账的空集合单源（只读）：<c>Empty</c> 单例被多消费者共享，
+/// 底层若仍是可变 <see cref="Dictionary{TKey,TValue}"/>，任何一次下转型写入都会污染全局空值（R13/R14）。
+/// </summary>
+internal static class UiFactCollections
+{
+    internal static readonly IReadOnlyDictionary<string, int> EmptyCounts =
+        new ReadOnlyDictionary<string, int>(new Dictionary<string, int>(StringComparer.Ordinal));
+
+    internal static readonly IReadOnlyDictionary<string, double> EmptyDurations =
+        new ReadOnlyDictionary<string, double>(new Dictionary<string, double>(StringComparer.Ordinal));
+}
 
 /// <summary>帧内核契约（唯一来源）：一个窗口 = 一个事务 = 一次遍历 = 一份计划 = 一次呈现 = 一份账。</summary>
 internal readonly record struct UiRect(int X, int Y, int Width, int Height);
@@ -115,7 +129,7 @@ internal sealed record FrameObservations(
         0,
         ThemeFacts.None,
         AnchorFacts.None,
-        new Dictionary<string, int>(StringComparer.Ordinal));
+        UiFactCollections.EmptyCounts);
 }
 
 /// <summary>唯一事实账（所有计数唯一来源；日志只读它）。</summary>
@@ -133,8 +147,8 @@ internal sealed record FrameFacts(
 {
     internal static readonly FrameFacts Empty = new(
         0, 0, 0, 0, 0, 0, "-",
-        new Dictionary<string, int>(StringComparer.Ordinal),
-        new Dictionary<string, double>(StringComparer.Ordinal),
+        UiFactCollections.EmptyCounts,
+        UiFactCollections.EmptyDurations,
         FrameObservations.Empty);
 }
 
@@ -202,6 +216,6 @@ internal sealed class NullMaterialSource : IUiMaterialSource
     }
 
     public IReadOnlyDictionary<string, int> LightDegradedByReason()
-        => FrameObservations.Empty.LightDegradedByReason;
+        => UiFactCollections.EmptyCounts;
 }
 

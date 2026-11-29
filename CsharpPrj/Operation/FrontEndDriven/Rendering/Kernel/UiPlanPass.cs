@@ -105,7 +105,7 @@ internal static class UiPlanPass
             Degraded: degraded.Count,
             DegradedSamples: samples.Length == 0 ? "-" : samples,
             DegradedByReason: byReason,
-            DurationsMs: durations ?? new Dictionary<string, double>(StringComparer.Ordinal),
+            DurationsMs: durations ?? UiFactCollections.EmptyDurations,
             Observed: observed ?? FrameObservations.Empty);
     }
 }

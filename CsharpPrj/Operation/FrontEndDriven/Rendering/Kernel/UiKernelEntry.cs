@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
-using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using Modules.Frameworks.LayoutKernel.Diagnostics;
 using Share.SurfacePaint.Compat;
 
@@ -65,8 +64,9 @@ internal static class UiKernelEntry
     /// <summary>目标几何来源（M3 接线点）；未注入时 Plan 退化为快照差异。</summary>
     internal static IUiGeometrySource GeometrySource { get; private set; } = NullGeometrySource.Instance;
 
-    /// <summary>材质/降级来源（对偶几何来源）；默认读装饰器与光样诊断，测试可替换。</summary>
-    internal static IUiMaterialSource MaterialSource { get; set; } = PaintMaterialSource.Instance;
+    /// <summary>材质/降级来源（对偶几何来源）。默认空来源（Kernel 只持接口）；
+    /// 由 Paint 层在组合端口 <c>SkinDecorator.ConfigureFrameSources</c> 单点安装，测试可替换。</summary>
+    internal static IUiMaterialSource MaterialSource { get; set; } = NullMaterialSource.Instance;
 
     private static readonly MapGeometrySource MapSource = new();
 
@@ -144,7 +144,7 @@ internal static class UiKernelEntry
         RootProvider = null;
         MapSource.Clear();
         GeometrySource = NullGeometrySource.Instance;
-        MaterialSource = PaintMaterialSource.Instance;
+        MaterialSource = NullMaterialSource.Instance;
     }
 
     /// <summary>

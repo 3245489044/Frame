@@ -43,8 +43,9 @@ public static partial class SurfaceThemeRuntime
                 if (viewer.IsDisposed || !viewer.IsHandleCreated) continue;
                 if (viewer.InvokeRequired)
                 {
+                    // 「已调度」≠「已推送」（E5）：异步分支的执行体在 UI 线程上还要过一次签名门闩，
+                    // 此处计入 viewers 会把「零推送」记成「已推送」。调度事实由日志侧承载，事实账只记真实推送。
                     viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample)));
-                    viewers++;
                     continue;
                 }
 

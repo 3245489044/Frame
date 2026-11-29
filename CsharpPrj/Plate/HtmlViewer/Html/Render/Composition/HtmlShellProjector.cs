@@ -116,6 +116,27 @@ public static class HtmlShellProjector
         LayoutPlan? plan = null,
         IReadOnlyDictionary<string, string>? absent = null,
         string? layoutError = null)
+        => RenderContainerShellNodes(
+            templates, containers, slots, ToNodeContents(contents), bubbles, refreshTitle, viewKey,
+            markup, materialClassForSlot, plan, absent, layoutError);
+
+    /// <summary>
+    /// 声明驱动容器壳（**节点内容版**）：主区内容已为 <see cref="UiNode"/> 语义树（零 HTML→节点回解析）；
+    /// 只在此处做最终载体序列化（唯一字符串出口）。
+    /// </summary>
+    public static string RenderContainerShellNodes(
+        IReadOnlyDictionary<string, string> templates,
+        IReadOnlyList<UiViewContainer> containers,
+        UiShellSlots slots,
+        IReadOnlyDictionary<string, IReadOnlyList<UiNode>> contents,
+        IReadOnlyList<(string Key, UiNode Root)> bubbles,
+        string? refreshTitle = null,
+        string? viewKey = null,
+        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
+        Func<string, string>? materialClassForSlot = null,
+        LayoutPlan? plan = null,
+        IReadOnlyDictionary<string, string>? absent = null,
+        string? layoutError = null)
     {
         ArgumentNullException.ThrowIfNull(slots);
         var present = new HashSet<string>(containers.Select(static c => c.Key), StringComparer.Ordinal);
@@ -134,7 +155,7 @@ public static class HtmlShellProjector
             prefix.Add(UndeclaredSlotNode(Slot("subhead"), ShellSlotValue(slots, UiViewContainerSlot.SubHead).Html));
 
         // 主区内容 = 与增量写回同一棵子树（容器循环 / 流跳过 / 缺席 / 格位只有一份实现）。
-        var main = UiFragmentWriter.Serialize(ComposeMainRoot(
+        var main = UiFragmentWriter.Serialize(ComposeMainRootNodes(
             containers, slots, contents, bubbles, markup, materialClassForSlot,
             plan, absent, layoutError, prefix.Count == 0 ? null : prefix));
 
@@ -222,13 +243,29 @@ public static class HtmlShellProjector
         IReadOnlyDictionary<string, string>? absent = null,
         string? layoutError = null,
         IReadOnlyList<UiNode>? prefixChildren = null)
+        => ComposeMainRootNodes(
+            containers, slots, ToNodeContents(contents), bubbles, markup, materialClassForSlot,
+            plan, absent, layoutError, prefixChildren);
+
+    /// <summary>主区根节点（**节点内容版**）：内容已是语义节点树，装配零解析。</summary>
+    public static UiNode ComposeMainRootNodes(
+        IReadOnlyList<UiViewContainer> containers,
+        UiShellSlots slots,
+        IReadOnlyDictionary<string, IReadOnlyList<UiNode>>? contents,
+        IReadOnlyList<(string Key, UiNode Root)>? bubbles,
+        IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup = null,
+        Func<string, string>? materialClassForSlot = null,
+        LayoutPlan? plan = null,
+        IReadOnlyDictionary<string, string>? absent = null,
+        string? layoutError = null,
+        IReadOnlyList<UiNode>? prefixChildren = null)
     {
         ArgumentNullException.ThrowIfNull(containers);
         ArgumentNullException.ThrowIfNull(slots);
 
-        var streamBubbles = BuildBubbleFragment(bubbles, materialClassForSlot);
+        var streamNodes = BuildBubbleNodes(bubbles, materialClassForSlot);
         var regions = BuildRegionNodes(
-            containers, slots, contents, streamBubbles, markup, materialClassForSlot, plan?.Cells, absent);
+            containers, slots, contents, streamNodes, markup, materialClassForSlot, plan?.Cells, absent);
 
         var surfaceSlot = SurfaceSlotOf(UiViewContainerSlot.Main);
         var structure = markup is not null && markup.TryGetValue(MainRegionKey, out var found) ? found : null;
@@ -268,35 +305,36 @@ public static class HtmlShellProjector
         return string.Join(";", parts);
     }
 
-    /// <summary>气泡片段（唯一构造点）：空集 ⇒ 空片段；材质类与 <c>data-surface</c> 同处决策。</summary>
-    private static UiMarkup BuildBubbleFragment(
+    /// <summary>气泡片段（唯一构造点）：空集 ⇒ 空集；材质类与 <c>data-surface</c> 同处决策。</summary>
+    private static IReadOnlyList<UiNode> BuildBubbleNodes(
         IReadOnlyList<(string Key, UiNode Root)>? bubbles,
         Func<string, string>? materialClassForSlot)
     {
-        var bubbleHtml = new StringBuilder();
-        foreach (var section in bubbles ?? Array.Empty<(string Key, UiNode Root)>())
-            bubbleHtml.Append(UiFragmentWriter.Serialize(section.Root));
-        if (bubbleHtml.Length == 0) return UiMarkup.Empty;
+        if (bubbles is null || bubbles.Count == 0) return Array.Empty<UiNode>();
 
         var surfaceSlot = SurfaceSlotOf(UiViewContainerSlot.Main);
         var cardClass = materialClassForSlot?.Invoke(surfaceSlot) ?? string.Empty;
-        return UiMarkup.Trusted(
-            "<div" + (cardClass.Length == 0 ? string.Empty : " class=\"" + cardClass + "\"")
-            + " data-surface=\"" + surfaceSlot + "\">" + bubbleHtml + "</div>");
+        var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (cardClass.Length != 0) attributes["class"] = cardClass;
+        attributes["data-surface"] = surfaceSlot;
+
+        var children = new List<UiNode>(bubbles.Count);
+        foreach (var section in bubbles) children.Add(section.Root);
+        return new[] { UiNode.Element("div", attributes: attributes, children: children) };
     }
 
     /// <summary>区域容器节点集（**唯一容器循环**）：壳槽/主区跳过；流容器只取气泡段；缺席不产容器。</summary>
     private static List<UiNode> BuildRegionNodes(
         IReadOnlyList<UiViewContainer> containers,
         UiShellSlots slots,
-        IReadOnlyDictionary<string, UiMarkup>? containerContents,
-        UiMarkup streamBubbles,
+        IReadOnlyDictionary<string, IReadOnlyList<UiNode>>? containerContents,
+        IReadOnlyList<UiNode> streamNodes,
         IReadOnlyDictionary<string, SurfaceContainerMarkup>? markup,
         Func<string, string>? materialClassForSlot,
         IReadOnlyDictionary<string, UiPlacement>? placements,
         IReadOnlyDictionary<string, string>? absent)
     {
-        var contents = containerContents ?? new Dictionary<string, UiMarkup>(StringComparer.Ordinal);
+        var contents = containerContents ?? new Dictionary<string, IReadOnlyList<UiNode>>(StringComparer.Ordinal);
         var composed = new List<UiNode>(containers.Count);
         foreach (var container in containers)
         {
@@ -306,18 +344,12 @@ public static class HtmlShellProjector
             // 缺席 = 子树中不存在该容器（键控对齐删除旧容器；缺席集合由主区根 data-absent 承载）。
             if (absent is not null && absent.ContainsKey(container.Key)) continue;
 
-            var value = ComposeBody(slot, container.Key, contents, slots, streamBubbles);
-            // 一次解析（B）：装配边界即唯一判定层；之后只搬运节点（RawText 不再跨进程）。
-            var parsed = HtmlNodeParser.Parse(value.Html, preserveWhitespace: true);
+            var children = ComposeBodyNodes(slot, container.Key, contents, slots, streamNodes);
             SurfaceContainerMarkup? structure = null;
             var hasStructure = markup is not null && markup.TryGetValue(container.Key, out structure);
             var placement = placements is not null && placements.TryGetValue(container.Key, out var found)
                 ? found
                 : (UiPlacement?)null;
-            // 片段根（Tag=""）⇒ 透传其子节点；纯文本根 ⇒ 单文本节点（不得把片段再当 Raw 子节点）。
-            var children = parsed.IsText
-                ? (IReadOnlyList<UiNode>)new[] { parsed }
-                : parsed.Children ?? Array.Empty<UiNode>();
             // 格位属性必须落在每个容器上（无结构标记时也包一层 div ⇒ 容器恒有 data-name 可键控删除）。
             composed.Add(BuildContainerNode(
                 container.Key,
@@ -334,27 +366,28 @@ public static class HtmlShellProjector
 
     /// <summary>
     /// 槽位 → 内容（**唯一决策**，两条出口共用）：壳槽取壳值；流槽取气泡段（同名内容 ⇒ 守卫 throw）；
-    /// 其余取容器内容（缺 ⇒ 空片段）。<paramref name="streamBubbles"/> 仅流槽读取。
+    /// 其余取容器内容（缺 ⇒ 空集）。<paramref name="streamNodes"/> 仅流槽读取。
     /// </summary>
-    private static UiMarkup ComposeBody(
+    private static IReadOnlyList<UiNode> ComposeBodyNodes(
         UiViewContainerSlot slot,
         string key,
-        IReadOnlyDictionary<string, UiMarkup>? contents,
+        IReadOnlyDictionary<string, IReadOnlyList<UiNode>> contents,
         UiShellSlots slots,
-        UiMarkup streamBubbles)
+        IReadOnlyList<UiNode> streamNodes)
     {
-        if (UiViewContainerSlots.HasShellSource(slot)) return ShellSlotValue(slots, slot);
+        if (UiViewContainerSlots.HasShellSource(slot))
+            return new[] { UiNode.Markup(ShellSlotValue(slots, slot)) };
         if (slot == UiViewContainerSlot.Stream)
         {
             EnsureStreamHasNoContent(key, contents);
-            return streamBubbles;
+            return streamNodes;
         }
 
-        return contents is not null && contents.TryGetValue(key, out var value) ? value : UiMarkup.Empty;
+        return contents.TryGetValue(key, out var value) ? value : Array.Empty<UiNode>();
     }
 
     /// <summary>流容器内容守卫（**唯一实现**）：流内容只允许经 bubbles 提供；同名键进 contents ⇒ 内容与气泡双拼。</summary>
-    private static void EnsureStreamHasNoContent(string containerKey, IReadOnlyDictionary<string, UiMarkup>? contents)
+    private static void EnsureStreamHasNoContent<T>(string containerKey, IReadOnlyDictionary<string, T>? contents)
     {
         if (contents is null || !contents.ContainsKey(containerKey)) return;
         throw new InvalidOperationException(
@@ -470,6 +503,26 @@ public static class HtmlShellProjector
     {
         var map = new Dictionary<string, string>(attributes.Count, StringComparer.Ordinal);
         foreach (var pair in attributes) map[pair.Key] = pair.Value;
+        return map;
+    }
+
+    /// <summary>
+    /// 片段内容 → 节点内容（**兼容适配器**：仅旧片段入口使用；节点入口零解析）。
+    /// <para>片段根（Tag=""）⇒ 透传其子节点；纯文本根 ⇒ 单文本节点。</para>
+    /// </summary>
+    private static IReadOnlyDictionary<string, IReadOnlyList<UiNode>> ToNodeContents(
+        IReadOnlyDictionary<string, UiMarkup>? contents)
+    {
+        var map = new Dictionary<string, IReadOnlyList<UiNode>>(StringComparer.Ordinal);
+        if (contents is null) return map;
+        foreach (var pair in contents)
+        {
+            var parsed = HtmlNodeParser.Parse(pair.Value.Html, preserveWhitespace: true);
+            map[pair.Key] = parsed.IsText
+                ? new[] { parsed }
+                : parsed.Children ?? Array.Empty<UiNode>();
+        }
+
         return map;
     }
 }

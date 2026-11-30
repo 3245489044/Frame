@@ -1344,6 +1344,28 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>
+    /// 坐标空间变化（画布/根控件整体平移或换尺寸）：所有已挂控件的**窗体相对**矩形同时改变。
+    /// <para>为什么不能只靠控件级事件：WinForms 在祖先移动时不给孩子发 <c>LocationChanged</c>，
+    /// 增量采集缓存会永久复用旧屏幕原点；几何判据随即每拍 mismatch，整窗合成停止推进，
+    /// PaintFree 控件全部落笔失败（表现为大块空白、只剩边框/标题）。</para>
+    /// <para>唯一调用点：布局投影改写 root/canvas 物理矩形之后
+    /// （<c>LayoutProjector.CalibrateScopeRootBasis</c>）。</para>
+    /// </summary>
+    /// <param name="anchor">坐标空间发生变化的控件（画布根；用于定位窗口）。</param>
+    internal static void MarkCoordinateSpaceChanged(Control? anchor)
+    {
+        if (anchor is null) return;
+        var form = anchor.FindForm();
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+
+        // 整窗全量重算：任何一张卡的窗体相对原点都变了，增量脏集无法表达「全体平移」。
+        host._cards.MarkFull();
+        SurfaceWindowBackdropSource.NotifyContentChanged(form);
+        if (LayoutSubsystem.IsProjecting) host.RequestProjectionFlush();
+        else host.MarkWindowDirty("surface-coordinate-space");
+    }
+
+    /// <summary>
     /// 窗口级标脏的唯一入口：卡片缓存（控件级脏）已在调用方同步收脏，这里只推调度器并踢一拍。
     /// <para><paramref name="reason"/> **只进日志**：不再作为调度器 scope 键（写侧 scope 与取数侧
     /// <c>need.Scope</c> 交集为 0，保留它等于留一个永远放行的过滤名）。</para>

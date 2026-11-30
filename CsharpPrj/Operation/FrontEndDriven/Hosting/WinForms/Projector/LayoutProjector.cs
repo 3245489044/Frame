@@ -10,6 +10,7 @@ using FrontEndDriven.Abstractions;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.ECS.Components;
 using FrontEndDriven.Shared.Utils;
+using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using Modules.Frameworks.LayoutKernel.Diagnostics;
 using Modules.Frameworks.LayoutKernel.Geometry;
 using Modules.Frameworks.LayoutKernel.Scheduling;
@@ -626,11 +627,18 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         {
             physicalWidth = fit.CanvasPx.Width;
             physicalHeight = fit.CanvasPx.Height;
+            var canvasBounds = new System.Drawing.Rectangle(fit.OffsetPx, fit.CanvasPx);
+            var moved = rootControl.Dock != DockStyle.None || rootControl.Bounds != canvasBounds;
             if (rootControl.Dock != DockStyle.None)
                 rootControl.Dock = DockStyle.None;
-            var canvasBounds = new System.Drawing.Rectangle(fit.OffsetPx, fit.CanvasPx);
             if (rootControl.Bounds != canvasBounds)
                 rootControl.Bounds = canvasBounds;
+            if (moved)
+            {
+                // 根控件整体平移/换尺寸不会给后代发 LocationChanged：采集缓存里保存的是「窗体相对」矩形，
+                // 必须整窗作废，否则 SurfaceGeometryCompare 每拍 mismatch（整窗合成停更 ⇒ PaintFree 落笔失败）。
+                SurfaceRefreshHost.MarkCoordinateSpaceChanged(rootControl);
+            }
         }
 
         var ecsStamp = new ProjectionStamp(rootBasis.Left, rootBasis.Top, rootBasis.Width, rootBasis.Height);

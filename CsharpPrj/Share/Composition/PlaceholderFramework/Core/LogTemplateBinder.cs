@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Common.PlaceholderFramework.Handlers;
 
 namespace Common.PlaceholderFramework.Core
 {
@@ -112,10 +113,13 @@ namespace Common.PlaceholderFramework.Core
             var message = PlaceholderRx.Replace(template, match =>
             {
                 var key = match.Groups[1].Value;
-                if (lookup != null && lookup.TryGetValue(key, out var value) && value != null)
+                if (lookup != null && lookup.TryGetValue(key, out var value))
                 {
                     used?.Add(key);
-                    return CoerceValue(value);
+
+                    // 载荷给了键但值为 null：渲染 absent（不是 {name:unbound} 对象字面量）。
+                    // 真正未提供该键的分支仍在下方（保留 unbound 标记与契约违例）。
+                    return value is null ? LogValueAbsent.Text : CoerceValue(value);
                 }
 
                 // optional 字段：缺值不是契约违例（模板作者显式声明“可不提供”），落 absent 令牌。
@@ -135,6 +139,8 @@ namespace Common.PlaceholderFramework.Core
             foreach (var key in lookup.Keys)
             {
                 if (used.Contains(key)) continue;
+                // null 值 = 值缺失（渲染 absent），不是「提供了但模板未引用」——不登记为 unused。
+                if (lookup[key] is null) continue;
                 if (carried != null && carried.Contains(key, StringComparer.OrdinalIgnoreCase)) continue;
                 unused.Add(key);
             }

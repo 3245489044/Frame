@@ -243,9 +243,13 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder），
             // 缺值一律归一为 LogAbsent.Token（0 是测量值，不归一）。optional 字段缺值不构成违例。
+            // null 值 = 载荷给了键但值为空：保留该键交给 LogTemplateBinder 渲染 absent，
+            // 而不是丢键后落成 {name:unbound} 占位对象（真正未提供该键的分支不变）。
             var textParameters = payload.Text
-                .Where(static pair => pair.Value is not null)
-                .ToDictionary(static pair => pair.Key, static pair => pair.Value!, StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(
+                    static pair => pair.Key,
+                    static pair => pair.Value!,
+                    StringComparer.OrdinalIgnoreCase);
             var binding = LogTemplateBinder.Bind(
                 msgDef.Template, textParameters, msgDef.CarriedFields, msgDef.OptionalPlaceholders);
             ValidateCountContract(msgDef, msgId, keyPrefix, payload.Raw);

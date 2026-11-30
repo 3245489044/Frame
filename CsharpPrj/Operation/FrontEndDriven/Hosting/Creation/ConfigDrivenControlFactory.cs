@@ -27,9 +27,15 @@ public class ConfigDrivenControlFactory
     private readonly EntityManager _entityManager;
     private readonly ControlFactory _controlFactory;
 
-    /// <summary>用户比例缓存的可信区间（越界即视为脏值，回退配置设计值）。</summary>
-    private const double MinUsableSplitterRatio = 0.15;
-    private const double MaxUsableSplitterRatio = 0.85;
+    /// <summary>
+    /// 用户比例缓存的可信区间（越界即视为脏值，回退配置设计值）。
+    /// 必须与 FileDriven.Execution.Settings.UiLayoutStateStore.MinPersistedSplitterRatio 保持同值
+    /// （Frame 不引用 FileDriven.Execution，故此处以同值常量对齐，任一侧调整须同步）。
+    /// </summary>
+    private const double MinPersistedSplitterRatio = 0.15;
+
+    /// <summary>上界：必须与 UiLayoutStateStore.MaxPersistedSplitterRatio 保持同值。</summary>
+    private const double MaxPersistedSplitterRatio = 0.85;
 
     /// <summary>旧版缓存（无指纹）与配置声明值允许的最大偏差——超出视为「被旧配置压住」的脏值。</summary>
     private const double LegacyRatioMaxDelta = 0.25;
@@ -421,7 +427,7 @@ public class ConfigDrivenControlFactory
     /// </summary>
     private bool IsUsableCachedRatio(IUiLayoutStateStore store, string controlName, double cached, double configured)
     {
-        if (cached < MinUsableSplitterRatio || cached > MaxUsableSplitterRatio)
+        if (cached < MinPersistedSplitterRatio || cached > MaxPersistedSplitterRatio)
         {
             LogStale(controlName, cached, configured, "out-of-range");
             store.ResetSplitterRatios(_currentScope);

@@ -92,6 +92,8 @@ public sealed class HostBasisSystem
         // 两轴共用 min 比例；原点仍取宿主 form 相对位置（居中偏移由 root 物理控件承担，见 LayoutProjector）。
         var designCanvas = "<none>";
         var canvasScale = 0f;
+        var canvasOffsetX = 0;
+        var canvasOffsetY = 0;
         if (root.IsValid
             && _entityManager.TryGetComponent<DesignCanvasComponent>(root, out var design)
             && design.IsValid
@@ -102,6 +104,8 @@ public sealed class HostBasisSystem
             targetWidth = fit.CanvasPx.Width;
             targetHeight = fit.CanvasPx.Height;
             canvasScale = fit.Scale;
+            canvasOffsetX = fit.OffsetPx.X;
+            canvasOffsetY = fit.OffsetPx.Y;
             designCanvas = $"{design.WidthDip}x{design.HeightDip}";
             basisSource += "+designCanvas";
         }
@@ -111,6 +115,10 @@ public sealed class HostBasisSystem
         // 成为真正「全局 form 相对」，与 LayoutCoordinateResolver.ToParentRelative 的契约（LayoutCoordinateResolverTests 语义）一致，
         // 消除「宿主相对坐标 + 全局父位置相减」导致的根节点/子节点重排错位。
         var (basisX, basisY) = ResolveHostFormPosition(host);
+        // 画布居中留边必须进入 ECS 基准原点：否则 ComputedLayout 的「form 相对」会比物理控件少一个偏移，
+        // 任何按 ECS 几何做命中/写入的消费方都会整体偏移；物理 root 已在同一点居中（LayoutProjector），两侧同源。
+        basisX += canvasOffsetX;
+        basisY += canvasOffsetY;
 
         if (!root.IsValid)
         {

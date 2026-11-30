@@ -126,18 +126,27 @@ internal static class UiKernelEntry
     /// </summary>
     private static void EmitFrameFacts(FrameFacts facts, string scope, string transactionId)
     {
-        _lastFacts = facts;
         var observed = facts.Observed;
         var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
         // 发射门闩：空拍/同指纹（仅测量计数未变）不重复落 Info；有实质变更（changed/totalChanged>0）强制落一条。
         var verdict = observed.LayoutVerdict;
+        var force = facts.Changed > 0 || observed.Projection.TotalChanged > 0;
+
+        // R7 空拍闸：passes=0 / targets=0 / 未收敛 = 「这一趟什么都没做」；首帧与降级状态变化除外。
+        var emptyBeat = verdict.Passes == 0
+                        && observed.Projection.Targets == 0
+                        && !verdict.Converged
+                        && !observed.Projection.Converged;
+        if (emptyBeat && !force && _lastFacts is not null && facts.Degraded == _lastFacts.Degraded)
+            return;
+
+        _lastFacts = facts;
         var signature = scopeKey
             + "|" + facts.Changed + "|" + facts.Degraded + "|" + FormatCounts(facts.DegradedByReason)
             + "|" + verdict.Passes + "|" + verdict.Remaining + "|" + (verdict.Converged ? "1" : "0")
             + "|" + observed.Projection.TotalChanged + "|" + (observed.Projection.Converged ? "1" : "0")
             + "|" + observed.Theme.Changed + "|" + observed.Theme.Viewers + "|" + observed.Theme.Glass
             + "|" + observed.Anchor.Inside + "|" + observed.Anchor.Landed + "|" + observed.Anchor.Fallback;
-        var force = facts.Changed > 0 || observed.Projection.TotalChanged > 0;
         if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged("fde:ui_frame_facts|" + scopeKey, signature, 0, force))
             return;
 

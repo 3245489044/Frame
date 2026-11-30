@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using MathematicalAlgorithms.Surface;
 using Modules.Frameworks.FrameLink.Pairing;
+using Modules.Frameworks.FrameLink.Reasons;
 
 namespace Share.SurfacePaint.Engine;
 
@@ -58,7 +59,7 @@ internal static class SurfaceFramePairing
     /// 瞬态原因集合（唯一判据）：只有这些码表示「下一拍再来」，其余一律按真实故障处置。
     /// </summary>
     internal static bool IsTransient(string reason)
-        => SurfaceFrameStatusVocabulary.IsTransient(reason);
+        => FrameReasonLine.IsTransient(reason, SurfaceFrameStatusVocabulary.IsTransient);
 
     /// <summary>
     /// 这一帧能否交给请求 token 为 <paramref name="requestedToken"/> 的卡。

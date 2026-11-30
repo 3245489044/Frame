@@ -172,11 +172,29 @@ internal static class SurfacePresentWatch
         if (!composedAtStart && before is { ComposedPresents: 0 }) SurfaceRefreshHost.ObservePresent(form, composed: false);
 
         // ③ 独立驱动：窗口可见且未生效 ⇒ 尝试一次合成；空内容只记账，不整窗失效。
+        // 首个快照落位前不驱动：否则会记一条伪 emptyNoSnapshot 并提前起就绪钟（2026-11-30 01.637 实证）。
         var drove = false;
-        if (!composedAtStart && form.Visible && SurfacePresentHost.DrivePresent(form))
+        if (!composedAtStart
+            && form.Visible
+            && SurfaceRefreshHost.LookupSnapshot(form).Snapshot is not null
+            && SurfacePresentHost.DrivePresent(form))
         {
             Interlocked.Increment(ref state._drives);
             drove = true;
+        }
+
+        // ③.后 composed 后的恢复驱动：本拍没有可用的同代合成图（缺失或落后于最新快照）⇒ 主动补一次。
+        // 没有这一步，停帧后既不会重新合成，也不会回报缺失（模型永不退 legacy；2026-11-30 归因 C）。
+        if (composedAtStart && form.Visible)
+        {
+            var compositeFresh = SurfacePresentHost.TryGetComposite(form, out _, out var compositeGeneration)
+                                 && SurfaceRefreshHost.LookupSnapshot(form).Snapshot is { } live
+                                 && live.Generation == compositeGeneration;
+            if (!compositeFresh && SurfacePresentHost.DrivePresent(form, allowComposed: true))
+            {
+                Interlocked.Increment(ref state._drives);
+                drove = true;
+            }
         }
 
         // 本拍结算后的读数：账本 / 帧交付 / 模型 / 驱动计数全部取驱动之后的值（一行一时刻，不再前后混采）。

@@ -96,6 +96,27 @@ public enum PresentOutcome
 }
 
 /// <summary>
+/// 「交付」的唯一语义裁决（全仓库只此一处定义）。
+/// <para>口径：**present 段产出了一张可上屏的合成图**（本拍新合成 + 同代复用）。
+/// 它回答「有没有图可贴」，**不回答**「是否已经贴到屏幕」——后者只由
+/// <c>SurfaceFrameHealth.PaintedBlits</c>（blit 成功出口）计数。</para>
+/// <para>窗口账（<see cref="PresentLedger"/>）、窗口派生值（<c>PresentFacts.Delivered</c>）、
+/// 进程账（<c>SurfaceFrameHealth.DeliveredFrames</c>）都必须经由本类判定，禁止各自解释枚举。</para>
+/// </summary>
+public static class PresentOutcomeSemantics
+{
+    /// <summary>唯一措辞：所有文档、注释、健康面字段说明一律引用本常量，禁另写同义句。</summary>
+    public const string DeliveredDefinition = "present 段产出可上屏合成图（新合成 + 同代复用）";
+
+    /// <summary>本终态是否计入交付（有图可上屏）。</summary>
+    public static bool IsDelivered(PresentOutcome outcome)
+        => outcome is PresentOutcome.Composed or PresentOutcome.Reused;
+
+    /// <summary>本终态是否属于「本拍新合成」（交付中的新像素部分）。</summary>
+    public static bool IsFresh(PresentOutcome outcome) => outcome == PresentOutcome.Composed;
+}
+
+/// <summary>
 /// 一个窗口的呈现账快照（唯一账本 = <see cref="PresentLedger"/>；其余字段是各出口自己的计数）。
 /// <para><see cref="PresentRequests"/>/<see cref="ComposedPresents"/>/<see cref="EmptyPresents"/> 是
 /// <see cref="Ledger"/> 的**转发视图**（不是第二本账）：申请 = 合成 + 复用 + 空交付 由账本构造保证。
@@ -119,7 +140,8 @@ public readonly record struct PresentFacts(
 
     /// <summary>
     /// 交付：本窗口「有合成图可上屏」的次数（新合成 + 同代复用）。
-    /// <para>是本窗口唯一的交付口径派生值；进程级另由 <c>SurfaceFrameHealth.DeliveredFrames</c> 在真实 blit 后记账。</para>
+    /// <para>语义唯一裁决 = <see cref="PresentOutcomeSemantics"/>；进程级 <c>SurfaceFrameHealth.DeliveredFrames</c>
+    /// 是同一语义的进程累计，**不是**「已贴屏」——贴屏只读 <c>PaintedBlits</c>。</para>
     /// </summary>
     public long Delivered => Ledger.Composed + Ledger.Reused;
 

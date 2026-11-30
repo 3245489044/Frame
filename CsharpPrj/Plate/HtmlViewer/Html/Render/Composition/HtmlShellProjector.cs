@@ -40,6 +40,8 @@ public static class HtmlShellProjector
                 var isCurrent = key == currentKey;
                 var model = UiModel.New();
                 model["type"] = key;
+                // 锚点由声明视图键派生（唯一出口）：禁止模板再自拼 viewType-{type} 这类无渲染来源的字面量。
+                model["anchor"] = "view-" + key;
                 model["label"] = label;
                 model["currentView"] = currentKey;
                 model["active"] = UiModel.Flag(isCurrent);

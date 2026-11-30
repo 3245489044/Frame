@@ -10,7 +10,20 @@ namespace UiBackend.Html;
 public sealed record HtmlScriptFailure(int Index, string Op, string Target, ClickOutcome Outcome, string Detail)
 {
     public string ToEvidenceLine()
-        => $"#{Index} op={Op} target={Target} outcome={ClickOutcomes.Prefix(Outcome)} detail={Detail}";
+        => $"#{Index} op={Op} target={Target} outcome={ClickOutcomes.Prefix(Outcome)} kind={Kind()} detail={Detail}";
+
+    /// <summary>
+    /// 失败分类（唯一出口）：把「目标不在当前可寻址锚空间」与其它命令失败分开；
+    /// 退役的 <c>viewType-*</c> 给出专用原因，避免被误读成「页面没渲染完」。
+    /// </summary>
+    private string Kind()
+    {
+        if (Target.StartsWith("viewType-", StringComparison.OrdinalIgnoreCase))
+            return "retired-view-anchor(单视图模型已无 viewType-* 渲染出口；锚点=view-{key})";
+        return Detail.IndexOf("NOT_FOUND", StringComparison.OrdinalIgnoreCase) >= 0
+            ? "anchor-not-found"
+            : "command-failed";
+    }
 }
 
 /// <summary>

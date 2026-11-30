@@ -232,11 +232,12 @@ internal static class SurfacePresentHost
     /// </summary>
     /// <param name="form">窗口根。</param>
     /// <returns>是否真的尝试过（false = 未挂载 / 已生效 / 客户区为 0，不构成本拍驱动）。</returns>
-    internal static bool DrivePresent(Form? form)
+    internal static bool DrivePresent(Form? form, bool allowComposed = false)
     {
         if (form is null || form.IsDisposed || !form.IsHandleCreated) return false;
         if (!Hooks.TryGetValue(form, out var hook)) return false;
-        if (SurfaceRefreshHost.ComposedWindow(form)) return false;
+        // 默认：已生效的窗口由交付驱动；allowComposed 只给「composed 后恢复」用（合成图缺失/落后时补驱动）。
+        if (!allowComposed && SurfaceRefreshHost.ComposedWindow(form)) return false;
 
         var client = form.ClientSize;
         if (client.Width <= 0 || client.Height <= 0) return false;
@@ -342,6 +343,11 @@ internal static class SurfacePresentHost
             // 贴图失败仍必须有不透明像素：退回页底（与"无合成"同一出口，绝不留黑）。
             SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
             ReportPresentFailedOnce(hook, "window", presentReason);
+        }
+        else
+        {
+            // 真实落笔成功：与「有合成图」分列记账。
+            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
         }
     }
 
@@ -492,15 +498,16 @@ internal static class SurfacePresentHost
     /// <param name="control">已挂控件。</param>
     /// <param name="graphics">控件绘制面。</param>
     /// <returns>是否已从合成图落笔。</returns>
-    internal static bool TryPaintComposed(Control control, Graphics graphics)
+    internal static bool TryPaintComposed(Control control, Graphics graphics, out string reason)
     {
-        if (control.IsDisposed) return false;
+        reason = string.Empty;
+        if (control.IsDisposed) { reason = "control-disposed"; return false; }
         var form = control.FindForm();
-        if (form is null || !Hooks.TryGetValue(form, out var hook)) return false;
-        if (!SurfaceRefreshHost.ComposedWindow(form)) return false;
+        if (form is null || !Hooks.TryGetValue(form, out var hook)) { reason = "no-host"; return false; }
+        if (!SurfaceRefreshHost.ComposedWindow(form)) { reason = "model-legacy"; return false; }
 
         var composite = hook.Composite;
-        if (composite is null || composite.Width <= 0 || composite.Height <= 0) return false;
+        if (composite is null || composite.Width <= 0 || composite.Height <= 0) { reason = "composite-missing"; return false; }
 
         // 代次守卫（B2）：合成图必须与**当前快照代次**同代。落后一代的贴片就是残影（上一代卡面轮廓/按钮重影）；
         // 这里只判「同代/异代」这一条结构事实，不另立新鲜度时钟（是否退回模型仍由 ObservePresentCore 单点裁决）。
@@ -508,6 +515,7 @@ internal static class SurfacePresentHost
         if (current is not null && hook.CompositeGeneration != current.Generation)
         {
             NoteStaleSliceReject();
+            reason = "stale-generation:" + hook.CompositeGeneration + "->" + current.Generation;
             return false;
         }
 
@@ -522,8 +530,9 @@ internal static class SurfacePresentHost
         {
             origin = form.PointToClient(control.PointToScreen(Point.Empty));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            reason = "coords-exception:" + ex.GetType().Name;
             return false;
         }
 
@@ -532,12 +541,13 @@ internal static class SurfacePresentHost
         // 控件块贴图：剪裁（源裁到复合图、目标裁到客户区）与失败分类只在呈现端口一处。
         // 返回 false（越界/贴图异常）⇒ 调用方回退 legacy 自绘，与本方法修前的失败语义一致。
         if (!SurfaceCompositePresenter.Instance.TryPresentRegion(
-                graphics, composite, source, control.ClientRectangle, control.ClientSize, out _))
+                graphics, composite, source, control.ClientRectangle, control.ClientSize, out reason))
         {
             return false;
         }
 
         Interlocked.Increment(ref hook.CardBlitsCount);
+        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
         return true;
     }
 
@@ -600,25 +610,9 @@ internal static class SurfacePresentHost
         if (hoverKeyNow is not null && SkinDecorator.LeafOwnsStateInk(form, hoverKeyNow)) hoverKeyNow = null;
         var pressKeyNow = pointer.Down ? hoverKeyNow : null;
 
-        // 同代同尺寸复用：交付与 Paint 会各调一次，不得因此合成两遍。
-        // 复用不是「空交付」（图已在），也不是「本拍合成」：它是账本里独立的一格（未合成·复用）。
-        // 复用判据必须含交互相位：同代但 hover/press 变了仍然有新像素，早退会把反馈吞掉。
-        if (hook.Composite is { } cached
-            && hook.CompositeGeneration == snapshot.Generation
-            && cached.Width == client.Width && cached.Height == client.Height
-            && string.Equals(hook.PublishedHoverKey, hoverKeyNow, StringComparison.Ordinal)
-            && string.Equals(hook.PublishedPressKey, pressKeyNow, StringComparison.Ordinal))
-        {
-            hook.Record(PresentOutcome.Reused);
-            // 同代复用仍是「present 段有一张可上屏的合成图」：计交付，但不计新合成。
-            // 写点保持在本方法（唯一 present 段出口）：本窗体的客户区被 Dock=Fill 根容器覆盖，
-            // 窗体 WM_PAINT 可能永不发生，不能把交付事实挂在 PresentTo 上（2026-11-13 实证）。
-            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: false);
-            return CompositeOutcome.Reused;
-        }
-
         // 顺序**只在这里**执行一次：载体只提供「键 → 几何」查表（SkinDecorator.ComposedCardsByKey），
         // 排序真源是快照的 OrderedKeys（Depth → 面积↓ → Key，由 Composer 唯一产出）。
+        // 必须排在「同代复用」之前：否则同代内控件被布局移动时会被当作可复用，几何判据永远看不到（2026-11-30 归因 F）。
         var order = SurfacePresentOrder.Of(snapshot, SkinDecorator.ComposedCardsByKey(form));
 
         // 几何一致性判据（逐卡、同键集）：快照采集的 DIP 矩形是否仍是控件当前几何。位移不改内容代次，故必须独立比对。
@@ -646,6 +640,20 @@ internal static class SurfacePresentHost
             hook.Record(PresentOutcome.EmptyGeometryMismatch);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
+        }
+
+        // 同代同尺寸复用：交付与 Paint 会各调一次，不得因此合成两遍。
+        // 复用不是「空交付」（图已在），也不是「本拍合成」：它是账本里独立的一格（未合成·复用）。
+        // 复用判据必须含交互相位：同代但 hover/press 变了仍然有新像素，早退会把反馈吞掉。
+        if (hook.Composite is { } cached
+            && hook.CompositeGeneration == snapshot.Generation
+            && cached.Width == client.Width && cached.Height == client.Height
+            && string.Equals(hook.PublishedHoverKey, hoverKeyNow, StringComparison.Ordinal)
+            && string.Equals(hook.PublishedPressKey, pressKeyNow, StringComparison.Ordinal))
+        {
+            // 复用 = 有图可上屏（计入交付），但不是本拍新合成；由账本唯一写点同时推进两份账。
+            hook.Record(PresentOutcome.Reused);
+            return CompositeOutcome.Reused;
         }
 
         // 渲染目标按**窗口**归属：本窗口账本持有这张位图，尺寸变化才换新（旧图随所有权交还释放）。
@@ -708,9 +716,6 @@ internal static class SurfacePresentHost
         SurfaceRefreshHost.ReleaseConsumed(form, snapshot);
 
         // 证据面：只有「合成真的完成」才允许呈现模型迁移到 composed。
-        // 同时记一次交付（新合成）：present 段已产出可上屏的整窗合成图。
-        // 不把该事实挂在 PresentTo 上：窗体 WM_PAINT 可能永不发生，那会让交付计数恒 0（旧假红）。
-        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: true);
         SurfaceRefreshHost.ObservePresent(form, composed: true);
         return CompositeOutcome.Composed;
     }
@@ -1318,7 +1323,11 @@ internal static class SurfacePresentHost
         /// </summary>
         /// <param name="outcome">本次尝试的终态（互斥穷尽）。</param>
         internal void Record(PresentOutcome outcome)
-            => Volatile.Write(ref _ledger, _ledger.Record(outcome, Environment.TickCount64));
+        {
+            // 交付账唯一出口：窗口账与进程账在同一写点推进；出口处不得再各记一次（审计 X2/D2）。
+            Volatile.Write(ref _ledger, _ledger.Record(outcome, Environment.TickCount64));
+            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPresent(outcome);
+        }
 
         /// <summary>
         /// 本窗口呈现账的只读快照：账本一次读齐（同一时点），其余计数逐字段各读一次。

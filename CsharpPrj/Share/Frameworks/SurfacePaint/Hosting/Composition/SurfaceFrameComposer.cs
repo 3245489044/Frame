@@ -2348,9 +2348,13 @@ public sealed class SurfaceFrameComposer
                 return new CardSettlement(null, false, kind, usedBackdrop, false);
             }
 
-            // 缺面不再留空占位：直接失败并带槽/卡定位（兜底会把「没画出来」伪装成「继承父面」）。
-            throw new InvalidOperationException(
-                $"surface-card-face-missing: card={cardKey} slot={slot} backend={kind} reason={reason}");
+            // 非瞬态缺面同样不否决整帧：该卡按「缺面」入降级账并继续（与瞬态同一出口）。
+            // 保留槽/卡/原因三项定位；必需槽（如玻璃背板组）的失败由调用方 slotUsesBackdrop 分支单独裁决。
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
+                SurfaceDegradationScope.Card, subject: cardKey,
+                detail: $"slot={slot} backend={kind} reason={reason}"));
+            return new CardSettlement(null, false, kind, usedBackdrop, false);
         }
 
         // F0/F2 影子：逐卡冻结现状结论 + 真实帧计划（成功/失败同记；关闭开关时零行为变化）。

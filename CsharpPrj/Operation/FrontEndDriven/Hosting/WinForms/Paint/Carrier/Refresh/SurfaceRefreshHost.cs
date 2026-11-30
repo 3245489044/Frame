@@ -167,12 +167,7 @@ internal sealed class SurfaceRefreshHost
     private RefreshService? _pendingService;
     private string? _deliveredFingerprint;
 
-    /// <summary>
-    /// 最近一次**经 composed 模型**发起过上屏请求的指纹。
-    /// <para>与 <see cref="_deliveredFingerprint"/> 分列：后者记录「最近一次交付过」，同一指纹可能在 legacy 下交付过；
-    /// 模型迁移到 composed 后，那段像素所有权已经换了人，必须允许同一指纹再走一次 composed 上屏（否则迁移首帧永远不贴）。</para>
-    /// </summary>
-    private string? _composedPresentedFingerprint;
+
     private bool _pointerSeeded;
     private bool _attachLogged;
 
@@ -476,6 +471,8 @@ internal sealed class SurfaceRefreshHost
         // 因此本数不会再出现「composedPresents=1 而本数 0」的路径矛盾。
         ("deliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames),
         ("freshDeliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames),
+        // 真实落笔（blit 成功）：与「有可上屏合成图」分列，回答「是否真的画到了屏幕」。
+        ("paintedBlits", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits),
         // 瞬态缺面：Unchanged 拍的可归因事实（持久缺面不再与「输入等价空闲」同形）。
         ("transientFaceBeats", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.TransientFaceBeats),
         ("lastTransientFaceReason", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.LastTransientFaceReason ?? MetricAbsent.Dash),
@@ -1247,6 +1244,8 @@ internal sealed class SurfaceRefreshHost
             case SurfacePresentModelTransition.EnterComposed:
                 Volatile.Write(ref _presentModel, (int)decision.Model);
                 _presentMissStreak = 0;
+                // 像素所有权换了人：清空判重键，允许同一指纹在 composed 下重新上屏一次（迁移首帧不被去重挡住）。
+                _deliveredFingerprint = null;
                 // 像素所有权迁移：已挂控件置为「不擦底 + 不自绘」（绘制回调空转），新挂控件经 ComposedWindow 直接进入命中区。
                 SkinDecorator.EnterComposedWindow(_form);
                 ReportPresentModel(current, decision);
@@ -1256,6 +1255,8 @@ internal sealed class SurfaceRefreshHost
             case SurfacePresentModelTransition.FallBackLegacy:
                 Volatile.Write(ref _presentModel, (int)decision.Model);
                 System.Threading.Interlocked.Increment(ref _presentModelFallbacks);
+                // 归还自绘：同一指纹必须在 legacy 下重新交付一次（composed 的交付不代表自绘已擦除）。
+                _deliveredFingerprint = null;
                 // 归还自绘：不归还就是「不擦底 + 不自绘 + 无人贴图」的三重真空（纯黑）。
                 SkinDecorator.ExitComposedWindow(_form);
                 ReportPresentModel(current, decision);
@@ -2825,12 +2826,11 @@ internal sealed class SurfaceRefreshHost
             // 申请 composed 但尚未兑现时控件仍在自绘，按申请分支会把失效责任交给还没接管的合成段。
             var composedModel = System.Threading.Volatile.Read(ref _presentModel) == (int)SurfacePresentModel.Composed;
 
-            // composed 的判重键与 legacy 分列：模型迁移会改变「由谁负责上屏」。
-            // 同一指纹在 legacy 下交付过，不代表在 composed 下也交付过；若共用 _deliveredFingerprint，
-            // 迁移首帧会被上方的判重恰好挡掉（2026-11-19 实测：composedPresents=1 而 refresh 投递恒 0）。
+            // 判重键单源（_deliveredFingerprint）：模型迁移时在 ObservePresentCore 里清空，
+            // 因此同一指纹在 legacy 交付过后，迁移首帧仍会重新走 composed 上屏（不再维护第二枚指纹）。
             if (composedModel)
             {
-                if (string.Equals(snapshot.Fingerprint, _composedPresentedFingerprint, StringComparison.Ordinal)) return;
+                if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
 
                 // 整窗合成申请：主驱动 = 交付（不再依赖窗体 WM_PAINT —— 客户区被 Dock=Fill 根容器
                 // 整块覆盖，窗体更新区恒为空，挂在 Paint 上等于永不执行）。
@@ -2843,8 +2843,7 @@ internal sealed class SurfaceRefreshHost
                 }, "present-request");
                 // 投递被拒 ⇒ 指纹不推进，下一拍重试（否则该帧既未上屏也不再交付）。
                 if (!posted.Accepted) return;
-                // 只推进「已请求 composed 上屏」的键；真实上屏由 PresentTo 的成功 blit 记账。
-                _composedPresentedFingerprint = snapshot.Fingerprint;
+                // 只推进「已请求上屏」的键；真实上屏由 PresentTo / 控件 blit 的成功记账（paintedBlits）。
                 _deliveredFingerprint = snapshot.Fingerprint;
                 return;
             }

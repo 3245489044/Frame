@@ -60,7 +60,7 @@ public static class SurfaceHostCompositor
     {
         // 页色单源（窗口级优先；未建窗口态 ⇒ 进程端口）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
         var pageSource = SurfaceRefreshHost.StateOf(form);
-        if ((pageSource?.Current ?? PageColorSource.Current) is not { } planColor) return;
+        if (PageColorSource.Resolve(pageSource) is not { } planColor) return;
         var argb = unchecked((int)planColor);
         if (IsStyled(form)
             && (!AppliedPageBackgrounds.TryGetValue(form, out var applied) || applied.Argb != form.BackColor.ToArgb()))

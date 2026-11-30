@@ -52,25 +52,53 @@ public static class LogLevelPolicy
 
     /// <summary>
     /// 事实角色 → 级别的派生（运行期唯一收口点；静态侧判据 = Check-LogMessages 检查 12/17）。
-    /// <para>fact.detail / debug：不得占用 Info（Info 只装一次运行/一批/一次启动的结论），
-    /// 但保留 Warn/Error（失败明细必须可见）；fact.terminal / fact.summary：至少 Info；
-    /// 未声明 role：按 Debug 处理（等价「未注册即降级」，不允许静默占用 Info）。</para>
+    /// <para><b>不再静默降级</b>：非法组合由 <see cref="ValidateDefinition"/> 在唯一发射出口拒绝并可见化，
+    /// 本方法只负责「结论角色不低于 Info、未声明 role 按 Debug」的合法映射。
+    /// 若在此把 fact.detail + Info 偷偷降为 Debug，调用方将永远看不到自己登记的错误（2026-11-30 实证）。</para>
     /// </summary>
     private static string ApplyRole(string? role, string level)
     {
         if (string.IsNullOrWhiteSpace(role)) return "DEBUG";
 
+        return role switch
+        {
+            "fact.terminal" or "fact.summary" => Rank(level) < 2 ? "INFO" : level,
+            // fact.detail / debug：级别即声明级别（合法性由 ValidateDefinition 前置拒绝，不做静默改写）。
+            _ => level,
+        };
+    }
+
+    /// <summary>
+    /// 登记契约校验（**运行期唯一判据**，与静态门禁 Check-LogMessages 检查 12 同口径）：
+    /// <c>fact.detail / debug</c> 不得声明 <c>Info</c>（Info 只装一次运行/一批/一次启动的结论），
+    /// Warn/Error 属失败明细，必须保留可见，不在拒绝之列。
+    /// <para>返回 false 时由调用方（HandlersService.Log）发一条可见 ERROR 并拒绝发射，
+    /// 取代过去「静默降成 DEBUG、默认 Minimum=INFO 直接过滤」的不可见陷阱。</para>
+    /// </summary>
+    /// <param name="role">消息声明的角色（null/空 = 未声明，按既有 Debug 语义处理，不在此拒绝）。</param>
+    /// <param name="level">消息声明的级别。</param>
+    /// <param name="violation">不合法时的稳定原因码（空 = 合法）。</param>
+    public static bool ValidateDefinition(string? role, string level, out string? violation)
+    {
+        violation = null;
+        if (string.IsNullOrWhiteSpace(role)) return true;
+
+        var rank = Rank(level);
         switch (role)
         {
             case "fact.detail":
             case "debug":
-                return Rank(level) == 2 ? "DEBUG" : level;
-            case "fact.terminal":
-            case "fact.summary":
-                return Rank(level) < 2 ? "INFO" : level;
-            default:
-                return level;
+                // 只拒绝 Info（check12 原判据）；Warn/Error 是失败明细，必须保留可见，不在此拒绝。
+                if (rank == 2)
+                {
+                    violation = "check12:" + role + "-info";
+                    return false;
+                }
+                break;
+            // fact.terminal / fact.summary 低于 Info 由 ApplyRole 提升为 Info，不构成登记违规。
         }
+
+        return true;
     }
 
     /// <summary>

@@ -210,9 +210,9 @@ public sealed partial class HtmlBackendRuntime
             $"documentId={(string.IsNullOrWhiteSpace(result.DocumentId) ? "-" : result.DocumentId)}");
         if (verdict != UiLandingVerdict.Applied)
             Report("EventBridge_writeback",
-                $"写回未落地明细 {plan?.Kind} source={source} planSource={plan?.Source} trace={trace} sourceFrom={traceSource}: {result.Status}, written=[{string.Join(",", result.Written)}], " +
+                $"写回未落地明细 {plan?.Kind} source={source} planSource={plan?.Source} trace={trace} traceSource={traceSource}: {result.Status}, documentId={(string.IsNullOrWhiteSpace(result.DocumentId) ? "-" : result.DocumentId)}, written=[{string.Join(",", result.Written)}], " +
                 $"unchanged=[{string.Join(",", result.UnchangedTargets ?? Array.Empty<string>())}], failed=[{string.Join(",", result.FailedTargets ?? Array.Empty<string>())}], " +
-                $"conflicts=[{string.Join(";", result.Conflicts ?? Array.Empty<string>())}]");
+                $"conflicts=[{string.Join(";", result.Conflicts ?? Array.Empty<string>())}], anomalies=[{string.Join(";", result.Anomalies ?? Array.Empty<string>())}]");
         ReportMetricsIfDue();
         return result;
     }

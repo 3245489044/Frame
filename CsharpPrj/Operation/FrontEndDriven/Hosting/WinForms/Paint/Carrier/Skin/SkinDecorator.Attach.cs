@@ -275,13 +275,19 @@ public static partial class SkinDecorator
                     // PaintFree = 整窗合成已接管像素：控件不再是像素生产者，只把合成图里属于自己的那块拷上来。
                     // 子控件是独立 HWND，窗体的贴图压不到它们之上——不走这一步，接管后这些区域会停在旧像素（或纯黑）。
                     // 合成图缺失/停滞时返回 false 并回报状态机，本拍立即回退自绘（不存在「谁都不画」的真空）。
-                    if (state.PaintFree && SurfacePresentHost.TryPaintComposed(target, e.Graphics)) return;
                     if (state.PaintFree)
                     {
+                        if (SurfacePresentHost.TryPaintComposed(target, e.Graphics, out var composedPaintReason)) return;
+                        // 合成图不可用不是「本拍设计内」的终点：按缺失回报一次。
+                        // 连续多拍即由状态机退回 legacy（否则回退只报警、不迁移，永久卡在 composed）。
+                        if (composedPaintReason is not ("model-legacy" or "no-host" or "control-disposed"))
+                        {
+                            SurfaceRefreshHost.ObservePresent(target.FindForm(), composed: false);
+                        }
                         // 真正回退自绘，而不是「return 不落笔」：旧实现在此直接 return，控件停在旧像素或纯黑，
                         // 与上一行注释承诺相反，属失败路径黑洞。回退只作用于本拍，不切模型——
                         // composed/self-draw 的迁移仍由 SurfaceRefreshHost 状态机裁决（避免逐帧模型翻转）。
-                        ReportComposedPaintFallback(target);
+                        ReportComposedPaintFallback(target, composedPaintReason);
                         // 不落空：先铺控件底色作为确定的下界，再由绘制通道覆盖（通道异常/采集重入时仍有非空像素）。
                         e.Graphics.Clear(target.BackColor);
                         PaintControl(target, state, e);
@@ -327,7 +333,7 @@ public static partial class SkinDecorator
     /// 否则「合成失败 ⇒ 本拍回退自绘」与「合成成功」在日志上无法区分（窗口内重复由闸聚合，不另存计数）。
     /// 通道沿用既有判据事实（<see cref="JudgmentHub"/>），不新增日志模板。
     /// </summary>
-    private static void ReportComposedPaintFallback(Control control)
+    private static void ReportComposedPaintFallback(Control control, string reason)
     {
         // 回退事实的运行期载体：计数只在真实回退时增长，供健康快照判「合成落笔是否真的没兑现」。
         System.Threading.Interlocked.Increment(ref _composedPaintFallbacks);
@@ -341,8 +347,9 @@ public static partial class SkinDecorator
             "surface",
             "present-composed",
             "surface-present-composed-paint-fallback",
-            $"PaintFree 控件无法从整窗合成图落笔（合成缺失/区域越界/坐标异常），本拍回退自绘 — "
+            $"PaintFree 控件无法从整窗合成图落笔（本拍回退自绘） — "
             + $"control={DiagnosticLabel.Or(control.Name, DiagnosticLabel.Unnamed)}, form={form?.Name ?? "<null>"}, "
+            + $"reason={DiagnosticLabel.Or(reason, "unspecified")}, "
             + $"suppressed={LogEmissionGate.ConsumeSuppressed(key)}"));
     }
 

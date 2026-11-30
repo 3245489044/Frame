@@ -628,7 +628,8 @@ public static partial class SurfaceThemeRuntime
                 // 载荷侧判据（与 DOM 回读分开）：推送文本里到底有没有材质类规则。
                 // 0 ⇒「推下去时就是空的」；>0 而回读命中=0 ⇒「推了但 DOM 没落位」。
                 MaterialSelectors: CountSelectors(_lastThemeCss, ".material-"),
-                PageBackground: Share.SurfacePaint.PageColorSource.Current is { } pageColor
+                // 同 Bind 内只读一次页色端口：与 CSS 出口共用同一快照，避免两次读取跨代。
+                PageBackground: publishedPageColor is { } pageColor
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)pageColor))
                     : string.Empty));
 

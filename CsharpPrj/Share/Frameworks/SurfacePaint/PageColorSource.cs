@@ -1,4 +1,5 @@
 using System.Threading;
+using Share.SurfacePaint.Hosting;
 
 namespace Share.SurfacePaint;
 
@@ -61,4 +62,16 @@ public static class PageColorSource
 
     /// <summary>清空（卸载外观；读方回到「未装配」显式分支，禁保留上一档底色）。</summary>
     public static void Clear() => Publish(null, false);
+
+    /// <summary>
+    /// 页底色的**唯一读取出口**：窗口级端口优先，未建窗口态回落进程端口。
+    /// <para>消费方（合成基/叶子兜底/主题绑定）一律调本方法，不得再各自写
+    /// <c>window?.Current ?? PageColorSource.Current</c>——同一回退在多个调用点各写一份，
+    /// 换肤拍内会取到不同代的页色（审计 X3）。</para>
+    /// </summary>
+    public static uint? Resolve(IPageColorSource? window) => window?.Current ?? Current;
+
+    /// <summary>窗口级 body 姿态的唯一读取出口（回退规则同 <see cref="Resolve"/>）。</summary>
+    public static bool ResolveBodyTransparent(IPageColorSource? window)
+        => window?.BodyTransparent ?? BodyTransparent;
 }

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading;
 using Modules.Frameworks.FrameLink.Beat;
 using Modules.Frameworks.FrameLink.Pairing;
+using Modules.Frameworks.FrameLink.Reasons;
 using Modules.Hardware.Graphics;
 using Modules.Hardware.Scheduling;
 
@@ -509,7 +510,10 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                     _observer.Pending(failure, job.ContentToken, beat.Context);
                     return;
                 case FrameDeliveryEscalation.Degrade:
-                    beat.Reasons[index] = _policy.Codes.DegradeEscalation + ":" + failure;
+                    // 升级码必须与读侧同一分段语法（FrameReasonLine 按 '|' 分段）：用 ':' 会让
+                    // 下游把「升级后的节奏问题」当成硬故障（2026-11-30 16:36:10.624 实证）。
+                    beat.Reasons[index] = _policy.Codes.DegradeEscalation
+                                          + FrameReasonLine.SegmentSeparator + failure;
                     _observer.Degraded(beat.Reasons[index], job.ContentToken, ResubmitInFlight, beat.Context);
                     return;
                 default:

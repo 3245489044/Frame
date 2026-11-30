@@ -8,6 +8,7 @@ using ContractFramework.Observability;
 using Modules.Threading.Orchestration;
 using Share.SurfacePaint.Hosting;
 using Strategy.Refresh.Model;
+using Strategy.SurfaceHosting.Present;
 
 namespace Strategy.SurfaceHosting;
 
@@ -43,14 +44,19 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
-    // 上屏终态（**唯一写入者** = 载体 present 段的唯一出口 SurfacePresentHost.EnsureComposite）：
+    // 上屏终态（**唯一写入者** = 载体上屏账的唯一写点 SurfacePresentHost.Hook.Record，逐终态归账）：
     // 与「合成了几帧」分开记账——合成成功不等于 present 段拿到了可上屏的图，健康面必须能分别读出这两件事。
-    // deliveredFrames = present 段产出「可上屏合成图」的次数（新合成 + 同代复用）；
+    // 交付语义唯一裁决 = PresentOutcomeSemantics（Strategy.SurfaceHosting.Present），本类不自带解释：
+    // deliveredFrames = PresentOutcomeSemantics.DeliveredDefinition（新合成 + 同代复用）；
     // freshDeliveredFrames = 其中的「本拍新合成」次数（复用不计数）。
     // 为什么不挂在窗体 Paint（PresentTo）：本窗体客户区被 Dock=Fill 根容器覆盖，WM_PAINT 可能永不发生。
     private static long _deliveredFrames;
     private static long _freshDeliveredFrames;
     private static long _lastDeliveredTickMs;
+
+    // 真实落笔（blit 成功）次数：与「有可上屏合成图」分列，回答「是否真的画到了屏幕」。
+    // deliveredFrames 只回答「present 段产出过可上屏的图」，不能冒充已贴屏（2026-11-30 健康面歧义）。
+    private static long _paintedBlits;
 
     // 瞬态缺面观察（**唯一写入者** = 帧渲染器的 SurfaceTransientFaceMissingException 出口）：
     // Unchanged 本身不携带原因，持久缺面会因此伪装成「空闲」；这两个字段把「缺面在发生」变成可读事实。
@@ -90,26 +96,38 @@ public static class SurfaceFrameHealth
         DeliveryStage, DeliveredFrames);
 
     /// <summary>
-    /// 记一次「合成图已上屏」（<paramref name="fresh"/>=true 表示本拍新合成后上屏，false 表示同代复用上屏）。
-    /// <para>为什么必须由载体写：只有 present 段知道「有没有一张可上屏的图」；合成器/刷新管线只知道自己产出过快照。</para>
-    /// <para>**唯一调用点** = <c>SurfacePresentHost.EnsureComposite</c> 的两个产出出口（Composed / Reused）。
-    /// 不再使用「刷新路径发起过 present 请求」的私有计数：那会漏掉心跳/首次可见驱动的上屏。</para>
+    /// 按上屏终态归一次账（**唯一调用链** = <c>SurfacePresentHost.Hook.Record</c> → 本方法）。
+    /// <para>交付判定不在此处解释：统一走 <see cref="PresentOutcomeSemantics.IsDelivered"/> /
+    /// <see cref="PresentOutcomeSemantics.IsFresh"/>，避免窗口账与进程账对同一枚举各自理解。</para>
+    /// <para>非交付终态（五条空交付）不计数；因此「申请 &gt; 交付」的差额可从账本直接读出。</para>
     /// </summary>
-    public static void RecordDelivered(bool fresh)
+    public static void RecordPresent(PresentOutcome outcome)
     {
+        if (!PresentOutcomeSemantics.IsDelivered(outcome)) return;
         Interlocked.Increment(ref _deliveredFrames);
-        if (fresh) Interlocked.Increment(ref _freshDeliveredFrames);
+        if (PresentOutcomeSemantics.IsFresh(outcome)) Interlocked.Increment(ref _freshDeliveredFrames);
         Volatile.Write(ref _lastDeliveredTickMs, Environment.TickCount64);
     }
 
     /// <summary>
     /// 累计「present 段产出可上屏合成图」的次数（新合成 + 同代复用）。crit:micro
-    /// <para>语义 = 已有一张合成图可供窗口/控件贴片，与「刷新路径是否发起过 present 请求」不是同一事实。</para>
+    /// <para>语义唯一裁决 = <see cref="PresentOutcomeSemantics.DeliveredDefinition"/>；
+    /// 与「刷新路径是否发起过 present 请求」不是同一事实，也**不是**「已贴屏」（后者读 <see cref="PaintedBlits"/>）。</para>
     /// </summary>
     public static long DeliveredFrames => Interlocked.Read(ref _deliveredFrames);
 
     /// <summary>累计「本拍新合成后上屏」帧数（同代复用不计数：那是同一帧的再次呈现）。crit:micro</summary>
     public static long FreshDeliveredFrames => Interlocked.Read(ref _freshDeliveredFrames);
+
+    /// <summary>
+    /// 记一次**真实落笔**（<see cref="ISurfacePresenter"/> blit 成功）。
+    /// <para>写点 = 整窗贴图与控件块贴图的成功出口；与 <see cref="RecordPresent"/> 分列，
+    /// 后者只表示「有可上屏合成图」（含复用），不能拿来判定「是否真的画到了屏幕」。</para>
+    /// </summary>
+    public static void RecordPaintedBlit() => Interlocked.Increment(ref _paintedBlits);
+
+    /// <summary>累计真实落笔次数（整窗 + 控件块；crit:micro）。</summary>
+    public static long PaintedBlits => Interlocked.Read(ref _paintedBlits);
 
     /// <summary>累计「瞬态缺面被推迟」的拍数（每次 SurfaceTransientFaceMissingException 记一次）。crit:micro</summary>
     public static long TransientFaceBeats => Interlocked.Read(ref _transientFaceBeats);
@@ -321,9 +339,12 @@ public static class SurfaceFrameHealth
             ["lastCycleFailureDetail"] = lastCycle?.FailureDetail ?? UnknownTokens.Dash,
             ["lastCycleFailureRetryClass"] = lastCycle?.FailureRetryClass ?? UnknownTokens.Dash,
             // 上屏终态：合成与交付分列，假绿（合成过 ⇒ 认为生效）在此不再成立。
-            // deliveredFrames = 真正贴到窗口的次数；freshDeliveredFrames = 其中的新合成上屏。
+            // deliveredFrames = PresentOutcomeSemantics.DeliveredDefinition（有可上屏图，非贴屏）；
+            // 是否真的画到屏幕只读 paintedBlits。
             ["deliveredFrames"] = DeliveredFrames,
             ["freshDeliveredFrames"] = FreshDeliveredFrames,
+            // 真实落笔：与上面两个「合成图产出」分列，回答「是否真的画到了屏幕」（口径见 RecordPaintedBlit）。
+            ["paintedBlits"] = PaintedBlits,
             // 瞬态缺面：拍数与最近原因。与 lastBlockedReason 分列（帧源阻塞 ≠ 卡面暂时没画出来）。
             ["transientFaceBeats"] = TransientFaceBeats,
             ["lastTransientFaceReason"] = LastTransientFaceReason ?? UnknownTokens.Dash,

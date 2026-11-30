@@ -74,6 +74,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         // 定义缺失负缓存：同一 (keyPrefix|msgId) 只上报一次；后续 Log 直接短路（不再每次查表重报 30+ 行）。
         private static readonly ConcurrentDictionary<string, byte> _missingDefinitions = new();
 
+        // 角色/级别非法组合负缓存：同一 (keyPrefix|msgId) 只发一条可见 ERROR（登记即拒绝，不静默降级）。
+        private static readonly ConcurrentDictionary<string, byte> _definitionViolations = new();
+
         /// <summary>
         /// 元日志出口档：ledger（默认）= 只登记 + 启动/退出汇总；inline = 保留逐键 WARN（排障对照）。
         /// 可用环境变量 <c>WF_LOG_META_MODE=inline</c> 临时翻回旧行为。
@@ -134,15 +137,16 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 var jsonFile = loader.JsonFilePath ?? "(未知)";
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix });
-                if (InlineMeta)
-                {
-                    LogRepository.Write("WARN", "System", moduleName,
-                        $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                        + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
-                        + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
-                        + GetCallerInfo(),
-                        msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}");
-                }
+
+                // 模板缺失是整条业务消息零输出（比字段未绑定更严重）：**首次即写可见 WARN**，
+                // 不再只在退出时汇总一行（否则「事件发生了但永远看不到」）。每键一次，后续只计数。
+                LogRepository.Write("WARN", "System", moduleName,
+                    $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                    + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
+                    + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
+                    + GetCallerInfo(),
+                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}");
+
                 return false;
             }
             return true;
@@ -163,6 +167,30 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         }
 
         /// <summary>
+        /// 登记契约校验（**唯一拒绝出口**）：非法 role/level 组合首次出现时发一条可见 ERROR 并拒绝发射。
+        /// <para>替代旧行为：<c>fact.detail + Info</c> 被静默降为 DEBUG，默认 <c>Minimum=INFO</c> 再把它过滤掉，
+        /// 导致「登记了、也发生了，但永远不显形」。现在由登记方当场看到 ERROR 并修正声明。</para>
+        /// </summary>
+        /// <returns>true = 非法且已拒绝发射；false = 合法，可继续。</returns>
+        private static bool RejectIllegalDefinition(
+            LogMessageDef definition, string msgId, string moduleName, string keyPrefix)
+        {
+            if (LogLevelPolicy.ValidateDefinition(definition.Role, definition.Level, out var violation)) return false;
+
+            if (_definitionViolations.TryAdd($"{keyPrefix}|{msgId}|{violation}", 0))
+            {
+                LogRepository.Write("ERROR", "System", moduleName,
+                    $"[{LogContractViolations.Marker}] code=role-level-conflict msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                    + $"violation={violation}, role={definition.Role}, level={definition.Level}. "
+                    + "登记即拒绝：该事件不发射。修法：结论类改 fact.terminal/fact.summary 且 Info 起；明细类改 Debug/Warn/Error。"
+                    + GetCallerInfo(),
+                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|role-level|{keyPrefix}");
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// 发射前置判定（只读、无副作用）：供调用方在**构造昂贵载荷之前**短路（如整张执行结果矩阵）。
         /// <para>与 <see cref="Log"/> 内部的 <see cref="IsEmissionAllowed(string, string)"/> 同源同判据，
         /// 保证「前置判定说会打」⇔「真正 Write 时不被打掉」，不会出现"让你见 Debug 日志但 Debug 被静音"。</para>
@@ -173,6 +201,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (!LogRepository.Enabled) return false;
             if (!_loaders.TryGetValue(keyPrefix, out var loader)) return true;
             if (!loader.TryGetMessage(msgId, out var msgDef)) return true;
+            // 非法登记 ⇒ 放行进 Log：由 Log 发一条可见 ERROR 后拒绝（不能在这里静默返回 false）。
+            if (!LogLevelPolicy.ValidateDefinition(msgDef.Role, msgDef.Level, out _)) return true;
             return LogFilterLoader.ShouldPrint(LogLevelPolicy.MaxLevel(msgDef), msgDef.Category);
         }
 
@@ -190,6 +220,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 // 定位行已由 TryResolveMessage 落过一次（WARN + 发射点）；此处不追加采样行，避免一次缺失两条。
                 return true;
             }
+
+            // 登记即拒绝：非法 role/level 组合不得静默降级为不可见。
+            if (RejectIllegalDefinition(msgDef, msgId, moduleName, keyPrefix)) return true;
 
             // ★ 成本前置（基础层）：级别阈值/类别过滤在**参数转换与模板拼接之前**判定。
             //   被滤掉的调用零反射、零格式化；返回 true 表示「已按策略处理」，避免调用方再走一次降级序列化。
@@ -298,6 +331,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 // 同上：模板缺失只保留定位行（原文采样在模板登记后由正常路径落地）。
                 return true;
             }
+
+            if (RejectIllegalDefinition(msgDef, msgId, moduleName, keyPrefix)) return true;
 
             if (!IsEmissionAllowed(LogLevelPolicy.Resolve(msgDef, null), msgDef.Category)) return true;
 
@@ -450,6 +485,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             // 不得在此静默 return（否则占位符路径上的未登记 id 完全无痕）。
             if (!TryResolveMessage(msgId, ModuleName, KeyPrefix, out var msgDef, out _,
                     new { payload = resolvedValue })) return;
+
+            if (RejectIllegalDefinition(msgDef, msgId, ModuleName, KeyPrefix)) return;
 
             // ★ 成本前置：解析参数/模板之前先过级别与类别（否则每批占位符都要反序列化一次 payload）。
             if (!IsEmissionAllowed(LogLevelPolicy.MaxLevel(msgDef), msgDef.Category)) return;

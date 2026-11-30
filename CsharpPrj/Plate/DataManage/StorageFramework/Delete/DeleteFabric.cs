@@ -28,6 +28,24 @@ public interface IDeleteFabric
 /// </summary>
 public sealed class DeleteFabric : IDeleteFabric
 {
+    /// <summary>
+    /// 级联诊断出口（可选接线）：<c>Skipped</c> 级联过去被当成成功静默计入 executed，
+    /// 导致「声明了级联但没生效」不可见。未接线时落 <see cref="System.Diagnostics.Trace"/>，绝不静默丢弃。
+    /// </summary>
+    public static Action<string, string>? Diagnostics;
+
+    private static void Report(string category, string message)
+    {
+        var sink = Diagnostics;
+        if (sink is not null)
+        {
+            sink(category, message);
+            return;
+        }
+
+        System.Diagnostics.Trace.WriteLine($"[DeleteFabric/{category}] {message}");
+    }
+
     private readonly Dictionary<string, IDeleteRecipe> _recipes = new(StringComparer.Ordinal);
     private readonly Func<string, IDeleteRecipe?>? _fallback;
 
@@ -163,6 +181,13 @@ public sealed class DeleteFabric : IDeleteFabric
                 {
                     return DeleteItemOutcome.Rejected(
                         requestedKey, $"cascade:{cascade.Name}:{outcome.Message}", carrierKey, probeEvidence, executed);
+                }
+
+                // Skipped/无结果 = 级联没删任何东西：必须可见（否则「已声明但未生效」无法归因）。
+                if (outcome is null || outcome.Status == BatchItemStatus.Skipped)
+                {
+                    Report("DeleteCascade_skipped",
+                        $"domain={request.Domain} carrier={carrierKey} cascade={cascade.Name} status={outcome?.Status.ToString() ?? "null"} reason={outcome?.Message ?? "no-outcome"}");
                 }
 
                 executed.Add(cascade.Name);

@@ -182,7 +182,7 @@ public static class SurfaceFrameStatusVocabulary
     /// </summary>
     public const string Cooldown = "cooldown";
 
-    /// <summary>瞬态失败经软限升级为降级时的原因前缀（形如 <c>degrade-escalation:frame-not-ready</c>）。</summary>
+    /// <summary>瞬态失败经软限升级为降级时的原因前缀（形如 <c>degrade-escalation|frame-not-ready</c>，与分段语法同符）。</summary>
     public const string DegradeEscalation = "degrade-escalation";
 
     /// <summary>槽位被节流跳过（尺寸/成本 pacing）：本拍没画该槽，下一拍可再来，属瞬态。</summary>

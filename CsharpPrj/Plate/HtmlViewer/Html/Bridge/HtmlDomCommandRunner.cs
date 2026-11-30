@@ -59,7 +59,19 @@ public static class HtmlDomCommandRunner
                         ? ClickOutcomes.IsFailure(ClickOutcomes.Parse(text))
                         : !DomOps.IsOk(text);
                     if (failed)
+                    {
+                        // 失败出口结构化（唯一出口）：明确「目标不属于当前可寻址锚空间」，
+                        // 并对退役的 viewType-* 断言给出专用原因，避免被误读成「没渲染完」。
+                        var target = cmd.Target ?? string.Empty;
+                        var kind = target.StartsWith("viewType-", StringComparison.OrdinalIgnoreCase)
+                            ? "retired-view-anchor"
+                            : "anchor-not-found";
+                        var note = kind == "retired-view-anchor"
+                            ? "；单视图模型已无 viewType-* 渲染出口（锚点由声明视图键派生为 view-{key}）"
+                            : string.Empty;
+                        lines.Add($"[{action}] kind={kind}{note} outcome={text}");
                         throw new InvalidOperationException(string.Join(Environment.NewLine, lines));
+                    }
                     break;
                 }
 

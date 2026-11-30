@@ -637,6 +637,21 @@ namespace MathematicalAlgorithms
                 global::MathematicalAlgorithms.Transport.ConservativeRemap.AdvectActive(
                     rho, phi, wx, wy, wz, in grid, in options, active, fluxAudit);
 
+            /// <summary>稀疏输运（带实体掩码）：掩码非零的格为不可穿透实体，面通量为零。</summary>
+            public static void AdvectActive(
+                System.Span<double> rho,
+                System.Span<double> phi,
+                System.ReadOnlySpan<double> wx,
+                System.ReadOnlySpan<double> wy,
+                System.ReadOnlySpan<double> wz,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                in global::MathematicalAlgorithms.Transport.TransportOptions options,
+                global::MathematicalAlgorithms.Transport.ActiveSet3 active,
+                System.ReadOnlySpan<byte> blocked,
+                System.Span<double> fluxAudit) =>
+                global::MathematicalAlgorithms.Transport.ConservativeRemap.AdvectActive(
+                    rho, phi, wx, wy, wz, in grid, in options, active, blocked, fluxAudit);
+
             public static double UpwindFaceFlux(double faceVelocity, double left, double right) =>
                 global::MathematicalAlgorithms.Transport.FluxForm.UpwindFaceFlux(faceVelocity, left, right);
 

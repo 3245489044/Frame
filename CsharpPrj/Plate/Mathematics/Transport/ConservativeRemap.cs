@@ -64,7 +64,17 @@ public static class ConservativeRemap
         Span<double> rho, Span<double> phi,
         ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
         in Grid3 grid, in TransportOptions options, Span<double> fluxAudit)
-        => AdvectCore(rho, phi, wx, wy, wz, in grid, in options, null, fluxAudit);
+        => AdvectCore(rho, phi, wx, wy, wz, in grid, in options, null, default, fluxAudit);
+
+    /// <summary>
+    /// 全量输运（带实体掩码）：<paramref name="blocked"/> 非零的格是「不可穿透的实体」，
+    /// 进出该格的面通量一律为零，该格自身的 <c>rho/phi</c> 不被改写。
+    /// </summary>
+    public static void Advect(
+        Span<double> rho, Span<double> phi,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, in TransportOptions options, ReadOnlySpan<byte> blocked, Span<double> fluxAudit)
+        => AdvectCore(rho, phi, wx, wy, wz, in grid, in options, null, blocked, fluxAudit);
 
     /// <summary>
     /// 稀疏输运：只更新 <paramref name="active"/> 中的格及其面。
@@ -80,13 +90,28 @@ public static class ConservativeRemap
         in Grid3 grid, in TransportOptions options, ActiveSet3 active, Span<double> fluxAudit)
     {
         ArgumentNullException.ThrowIfNull(active);
-        AdvectCore(rho, phi, wx, wy, wz, in grid, in options, active, fluxAudit);
+        AdvectCore(rho, phi, wx, wy, wz, in grid, in options, active, default, fluxAudit);
+    }
+
+    /// <summary>
+    /// 稀疏输运（带实体掩码）：<paramref name="blocked"/> 非零的格是不可穿透实体，
+    /// 松散格与实体格之间的面通量为零，<c>rho/phi</c> 不会平流进未破坏的实体。
+    /// </summary>
+    public static void AdvectActive(
+        Span<double> rho, Span<double> phi,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, in TransportOptions options, ActiveSet3 active,
+        ReadOnlySpan<byte> blocked, Span<double> fluxAudit)
+    {
+        ArgumentNullException.ThrowIfNull(active);
+        AdvectCore(rho, phi, wx, wy, wz, in grid, in options, active, blocked, fluxAudit);
     }
 
     private static void AdvectCore(
         Span<double> rho, Span<double> phi,
         ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
-        in Grid3 grid, in TransportOptions options, ActiveSet3? active, Span<double> fluxAudit)
+        in Grid3 grid, in TransportOptions options, ActiveSet3? active,
+        ReadOnlySpan<byte> blocked, Span<double> fluxAudit)
     {
         int total = grid.Total;
         if (rho.Length < total)
@@ -99,6 +124,8 @@ public static class ConservativeRemap
             throw new ArgumentException($"wy 长度 {wy.Length} 小于格数 {total}", nameof(wy));
         if (wz.Length < total)
             throw new ArgumentException($"wz 长度 {wz.Length} 小于格数 {total}", nameof(wz));
+        if (blocked.Length != 0 && blocked.Length < total)
+            throw new ArgumentException($"blocked 长度 {blocked.Length} 小于格数 {total}", nameof(blocked));
 
         int activeCount = total;
         if (active is not null)
@@ -162,9 +189,9 @@ public static class ConservativeRemap
                         qNext[i] = r * phi[i];
                     }
 
-                    AdvectAxis(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, 0, ref outflow);
-                    AdvectAxis(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, 1, ref outflow);
-                    AdvectAxis(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, 2, ref outflow);
+                    AdvectAxis(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, 0, ref outflow, blocked);
+                    AdvectAxis(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, 1, ref outflow, blocked);
+                    AdvectAxis(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, 2, ref outflow, blocked);
 
                     for (int i = 0; i < total; i++)
                     {
@@ -210,11 +237,11 @@ public static class ConservativeRemap
                         }
 
                         AdvectAxisSparse(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, 0,
-                            active, orderX, ref outflow);
+                            active, orderX, ref outflow, blocked);
                         AdvectAxisSparse(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, 1,
-                            active, orderY, ref outflow);
+                            active, orderY, ref outflow, blocked);
                         AdvectAxisSparse(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, 2,
-                            active, orderZ, ref outflow);
+                            active, orderZ, ref outflow, blocked);
 
                         for (int k = 0; k < activeCount; k++)
                         {
@@ -451,7 +478,8 @@ public static class ConservativeRemap
         Span<double> rhoNext, Span<double> qNext,
         ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
         ReadOnlySpan<double> velocity, ReadOnlySpan<double> omega,
-        in Grid3 grid, double dtOverStep, int axis, ref double outflow)
+        in Grid3 grid, double dtOverStep, int axis, ref double outflow,
+        ReadOnlySpan<byte> blocked)
     {
         int nx = grid.Nx;
         int ny = grid.Ny;
@@ -466,17 +494,17 @@ public static class ConservativeRemap
                     {
                         int rowBase = (iz * ny + iy) * nx;
                         int first = rowBase;
-                        if (velocity[first] < 0.0)
+                        if (velocity[first] < 0.0 && !IsBlocked(blocked, first))
                             ApplyOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first], dtOverStep, ref outflow);
 
                         for (int ix = 0; ix < nx - 1; ix++)
                         {
                             int a = rowBase + ix;
-                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + 1, dtOverStep);
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + 1, dtOverStep, blocked);
                         }
 
                         int last = rowBase + nx - 1;
-                        if (velocity[last] > 0.0)
+                        if (velocity[last] > 0.0 && !IsBlocked(blocked, last))
                             ApplyOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last], dtOverStep, ref outflow);
                     }
                 }
@@ -488,17 +516,17 @@ public static class ConservativeRemap
                     for (int ix = 0; ix < nx; ix++)
                     {
                         int first = (iz * ny) * nx + ix;
-                        if (velocity[first] < 0.0)
+                        if (velocity[first] < 0.0 && !IsBlocked(blocked, first))
                             ApplyOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first], dtOverStep, ref outflow);
 
                         for (int iy = 0; iy < ny - 1; iy++)
                         {
                             int a = (iz * ny + iy) * nx + ix;
-                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + nx, dtOverStep);
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + nx, dtOverStep, blocked);
                         }
 
                         int last = (iz * ny + ny - 1) * nx + ix;
-                        if (velocity[last] > 0.0)
+                        if (velocity[last] > 0.0 && !IsBlocked(blocked, last))
                             ApplyOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last], dtOverStep, ref outflow);
                     }
                 }
@@ -510,17 +538,17 @@ public static class ConservativeRemap
                     for (int ix = 0; ix < nx; ix++)
                     {
                         int first = iy * nx + ix;
-                        if (velocity[first] < 0.0)
+                        if (velocity[first] < 0.0 && !IsBlocked(blocked, first))
                             ApplyOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first], dtOverStep, ref outflow);
 
                         for (int iz = 0; iz < nz - 1; iz++)
                         {
                             int a = (iz * ny + iy) * nx + ix;
-                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + nx * ny, dtOverStep);
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, a, a + nx * ny, dtOverStep, blocked);
                         }
 
                         int last = ((nz - 1) * ny + iy) * nx + ix;
-                        if (velocity[last] > 0.0)
+                        if (velocity[last] > 0.0 && !IsBlocked(blocked, last))
                             ApplyOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last], dtOverStep, ref outflow);
                     }
                 }
@@ -536,7 +564,7 @@ public static class ConservativeRemap
         ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
         ReadOnlySpan<double> velocity, ReadOnlySpan<double> omega,
         in Grid3 grid, double dtOverStep, int axis, ActiveSet3 active, ReadOnlySpan<int> order,
-        ref double outflow)
+        ref double outflow, ReadOnlySpan<byte> blocked)
     {
         int nx = grid.Nx;
         int ny = grid.Ny;
@@ -546,6 +574,8 @@ public static class ConservativeRemap
         for (int k = 0; k < order.Length; k++)
         {
             int index = order[k];
+            if (IsBlocked(blocked, index)) continue;
+
             int ix = index % nx;
             int rest = (index - ix) / nx;
             int iy = rest % ny;
@@ -561,17 +591,20 @@ public static class ConservativeRemap
                     }
                     else if (!active.Contains(index - 1))
                     {
-                        double u = FluxForm.FaceVelocity(velocity[index - 1], velocity[index]);
-                        if (u < 0.0)
-                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        if (!IsBlocked(blocked, index - 1))
+                        {
+                            double u = FluxForm.FaceVelocity(velocity[index - 1], velocity[index]);
+                            if (u < 0.0)
+                                ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        }
                     }
 
                     if (ix + 1 < nx)
                     {
                         int next = index + 1;
                         if (active.Contains(next))
-                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep);
-                        else
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep, blocked);
+                        else if (!IsBlocked(blocked, next))
                         {
                             double u = FluxForm.FaceVelocity(velocity[index], velocity[next]);
                             if (u > 0.0)
@@ -592,17 +625,20 @@ public static class ConservativeRemap
                     }
                     else if (!active.Contains(index - nx))
                     {
-                        double u = FluxForm.FaceVelocity(velocity[index - nx], velocity[index]);
-                        if (u < 0.0)
-                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        if (!IsBlocked(blocked, index - nx))
+                        {
+                            double u = FluxForm.FaceVelocity(velocity[index - nx], velocity[index]);
+                            if (u < 0.0)
+                                ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        }
                     }
 
                     if (iy + 1 < ny)
                     {
                         int next = index + nx;
                         if (active.Contains(next))
-                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep);
-                        else
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep, blocked);
+                        else if (!IsBlocked(blocked, next))
                         {
                             double u = FluxForm.FaceVelocity(velocity[index], velocity[next]);
                             if (u > 0.0)
@@ -623,17 +659,20 @@ public static class ConservativeRemap
                     }
                     else if (!active.Contains(index - layer))
                     {
-                        double u = FluxForm.FaceVelocity(velocity[index - layer], velocity[index]);
-                        if (u < 0.0)
-                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        if (!IsBlocked(blocked, index - layer))
+                        {
+                            double u = FluxForm.FaceVelocity(velocity[index - layer], velocity[index]);
+                            if (u < 0.0)
+                                ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        }
                     }
 
                     if (iz + 1 < nz)
                     {
                         int next = index + layer;
                         if (active.Contains(next))
-                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep);
-                        else
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep, blocked);
+                        else if (!IsBlocked(blocked, next))
                         {
                             double u = FluxForm.FaceVelocity(velocity[index], velocity[next]);
                             if (u > 0.0)
@@ -653,8 +692,11 @@ public static class ConservativeRemap
         Span<double> rhoNext, Span<double> qNext,
         ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
         ReadOnlySpan<double> omega, ReadOnlySpan<double> velocity,
-        int a, int b, double dtOverStep)
+        int a, int b, double dtOverStep, ReadOnlySpan<byte> blocked)
     {
+        if (IsBlocked(blocked, a) || IsBlocked(blocked, b))
+            return;
+
         double u = FluxForm.FaceVelocity(velocity[a], velocity[b]);
         if (u == 0.0)
             return;
@@ -685,4 +727,8 @@ public static class ConservativeRemap
         qNext[index] -= amount * phi[index];
         outflow += amount;
     }
+
+    /// <summary>实体掩码查询：掩码为空表示无实体墙（保持全开放口径）。</summary>
+    private static bool IsBlocked(ReadOnlySpan<byte> blocked, int index) =>
+        (uint)index < (uint)blocked.Length && blocked[index] != 0;
 }

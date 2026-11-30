@@ -680,7 +680,7 @@ namespace MathematicalAlgorithms
             public static int ConjugateGradientSolve(
                 System.ReadOnlySpan<double> b,
                 System.Span<double> x,
-                System.Func<System.ReadOnlySpan<double>, double[]> multiply,
+                global::MathematicalAlgorithms.Solvers.SpanMultiply multiply,
                 int maxIterations,
                 double tolerance) =>
                 global::MathematicalAlgorithms.Solvers.ConjugateGradient.Solve(

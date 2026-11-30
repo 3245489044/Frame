@@ -2,6 +2,9 @@ using System;
 
 namespace MathematicalAlgorithms.Solvers;
 
+/// <summary>稀疏矩阵–向量乘委托：<c>p ↦ A·p</c>。Span 参数只能用自定义委托承载（不能作 <see cref="Func{T,TResult}"/> 的类型实参）。</summary>
+public delegate double[] SpanMultiply(ReadOnlySpan<double> vector);
+
 /// <summary>
 /// 稀疏线性系统共轭梯度（对称正定）：供静力学/隐式步的可选后端。
 /// <para>本类只提供矩阵–向量乘委托版本，避免把矩阵存储格式强加给调用方。</para>
@@ -14,7 +17,7 @@ public static class ConjugateGradient
     public static int Solve(
         ReadOnlySpan<double> b,
         Span<double> x,
-        Func<ReadOnlySpan<double>, double[]> multiply,
+        SpanMultiply multiply,
         int maxIterations,
         double tolerance)
     {
@@ -25,9 +28,8 @@ public static class ConjugateGradient
 
         var residual = new double[n];
         var p = new double[n];
-        var ap = new double[n];
 
-        Array.Copy(b.ToArray(), residual, n);
+        b.Slice(0, n).CopyTo(residual);
         // 初值按 0 处理：x=0 → r=b。
         for (int i = 0; i < n; i++) x[i] = 0;
         Array.Copy(residual, p, n);

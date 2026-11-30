@@ -34,17 +34,20 @@ public readonly struct TransportOptions
 }
 
 /// <summary>
-/// 守恒输运（一阶迎风有限体积）：面通量成对相减，质量只在格间转移或从世界边界离开，
+/// 守恒输运（一阶迎风有限体积）：面通量成对相减，质量只在格间转移或从边界离开，
 /// 绝不凭空消失。
-/// <para>边界口径：流出世界的质量累加进 <c>fluxAudit[0]</c>；流入世界的质量被忽略
-/// （开放流出、封闭流入），因此审计恒等式为 <c>before = after + boundaryOutflow</c>。</para>
-/// <para>确定性：固定遍历顺序（x → y → z，格索引升序）、固定子步数计算、无并行归约。</para>
-/// <para>分配：仅从 <see cref="ArrayPool{T}"/> 租借 3 个长度为格数的临时数组，调用结束归还。</para>
+/// <para>边界口径：流出世界的质量写入 <c>fluxAudit[0]</c>（累加）；流入世界的质量被忽略
+/// （开放流出、封闭流入）。审计恒等式 <c>before = after + fluxAudit[0]</c>。</para>
+/// <para>槽位契约：长度为 2 时，<c>fluxAudit[1]</c> 写入本次输运的总质量残差
+/// <c>before - after - 本次流出</c>（覆盖写）。因此调用方应先清零 <c>fluxAudit</c>。</para>
+/// <para>确定性：固定遍历顺序（x → y → z，格索引升序；稀疏版按各轴行序排序），
+/// 固定子步数计算，无并行归约。</para>
+/// <para>分配：仅从 <see cref="ArrayPool{T}"/> 租借长度为格数/活动格数的临时数组，调用结束归还。</para>
 /// </summary>
 public static class ConservativeRemap
 {
     /// <summary>
-    /// 用速度场（cm/s）平流密度 <paramref name="rho"/> 与相分数 <paramref name="phi"/>，原地更新。
+    /// 全量输运：用速度场（cm/s）平流密度与相分数，原地更新。
     /// </summary>
     /// <param name="rho">密度（kg/cm³），长度 ≥ <see cref="Grid3.Total"/>；启用限幅时输出保证 ≥ 0。</param>
     /// <param name="phi">相分数 ∈ [0,1]，长度 ≥ <see cref="Grid3.Total"/>；输出被夹回 [0,1]。</param>
@@ -54,13 +57,33 @@ public static class ConservativeRemap
     /// <param name="grid">网格。</param>
     /// <param name="options">时间步与限幅参数。</param>
     /// <param name="fluxAudit">
-    /// 边界通量账本（质量单位）：长度 0 表示跳过记账；非空时约定 2 槽——
-    /// 槽 0 = 累计净边界流出（正），槽 1 预留给调用方，本算子不写。
+    /// 边界通量账本（质量单位）：长度 0 跳过记账；长度 ≥ 1 槽 0 累加净边界流出；
+    /// 长度 ≥ 2 槽 1 覆盖写本次总质量残差。
     /// </param>
     public static void Advect(
         Span<double> rho, Span<double> phi,
         ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
         in Grid3 grid, in TransportOptions options, Span<double> fluxAudit)
+        => AdvectCore(rho, phi, wx, wy, wz, in grid, in options, null, fluxAudit);
+
+    /// <summary>
+    /// 稀疏输运：只更新 <paramref name="active"/> 中的格及其面。
+    /// <para>面的一侧不在活动集时按「边界」处理：从活动侧流出记入 <c>fluxAudit[0]</c>，
+    /// 从外侧流入被忽略（封闭流入）。活动集为全格时与 <see cref="Advect"/> 逐位一致。</para>
+    /// </summary>
+    public static void AdvectActive(
+        Span<double> rho, Span<double> phi,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, in TransportOptions options, ActiveSet3 active, Span<double> fluxAudit)
+    {
+        ArgumentNullException.ThrowIfNull(active);
+        AdvectCore(rho, phi, wx, wy, wz, in grid, in options, active, fluxAudit);
+    }
+
+    private static void AdvectCore(
+        Span<double> rho, Span<double> phi,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, in TransportOptions options, ActiveSet3? active, Span<double> fluxAudit)
     {
         int total = grid.Total;
         if (rho.Length < total)
@@ -73,6 +96,18 @@ public static class ConservativeRemap
             throw new ArgumentException($"wy 长度 {wy.Length} 小于格数 {total}", nameof(wy));
         if (wz.Length < total)
             throw new ArgumentException($"wz 长度 {wz.Length} 小于格数 {total}", nameof(wz));
+
+        int activeCount = total;
+        if (active is not null)
+        {
+            ReadOnlySpan<int> items = active.Items;
+            activeCount = items.Length;
+            for (int k = 0; k < activeCount; k++)
+            {
+                if ((uint)items[k] >= (uint)total)
+                    throw new ArgumentOutOfRangeException(nameof(active), items[k], "活动格索引越界");
+            }
+        }
 
         // 子步数：按最大分速度与步长估算 CFL，封顶 MaxCflSubsteps。
         double maxSpeed = 0.0;
@@ -102,37 +137,107 @@ public static class ConservativeRemap
         double dtSub = options.Dt / substeps;
         double dtOverStep = dtSub / grid.StepCm;
         double cellVolume = grid.CellVolume;
+        bool wantResidual = fluxAudit.Length > 1;
 
         double[] omegaRent = ArrayPool<double>.Shared.Rent(total);
         double[] rhoRent = ArrayPool<double>.Shared.Rent(total);
         double[] qRent = ArrayPool<double>.Shared.Rent(total);
+        double[]? keyRent = null;
+        int[]? order0Rent = null;
+        int[]? order1Rent = null;
+        int[]? order2Rent = null;
         try
         {
             Span<double> omega = omegaRent.AsSpan(0, total);
             Span<double> rhoNext = rhoRent.AsSpan(0, total);
             Span<double> qNext = qRent.AsSpan(0, total);
 
-            ComputeOutflowLimit(omega, wx, wy, wz, in grid, dtSub, options.PositivityLimited);
+            double beforeMass = wantResidual ? SumMass(rho, in grid, active, total) : 0.0;
+            double outflow = 0.0;
 
-            for (int step = 0; step < substeps; step++)
+            if (active is null)
             {
-                for (int i = 0; i < total; i++)
-                {
-                    double r = rho[i];
-                    rhoNext[i] = r;
-                    qNext[i] = r * phi[i];
-                }
+                ComputeOutflowLimit(omega, wx, wy, wz, in grid, dtSub, options.PositivityLimited);
 
-                AdvectAxis(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, cellVolume, 0, fluxAudit);
-                AdvectAxis(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, cellVolume, 1, fluxAudit);
-                AdvectAxis(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, cellVolume, 2, fluxAudit);
-
-                for (int i = 0; i < total; i++)
+                for (int step = 0; step < substeps; step++)
                 {
-                    double r = rhoNext[i];
-                    rho[i] = r;
-                    phi[i] = r > 0.0 ? Math.Clamp(qNext[i] / r, 0.0, 1.0) : 0.0;
+                    for (int i = 0; i < total; i++)
+                    {
+                        double r = rho[i];
+                        rhoNext[i] = r;
+                        qNext[i] = r * phi[i];
+                    }
+
+                    AdvectAxis(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, 0, ref outflow);
+                    AdvectAxis(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, 1, ref outflow);
+                    AdvectAxis(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, 2, ref outflow);
+
+                    for (int i = 0; i < total; i++)
+                    {
+                        double r = rhoNext[i];
+                        rho[i] = r;
+                        phi[i] = r > 0.0 ? Math.Clamp(qNext[i] / r, 0.0, 1.0) : 0.0;
+                    }
                 }
+            }
+            else
+            {
+                if (activeCount > 0)
+                {
+                    keyRent = ArrayPool<long>.Shared.Rent(activeCount);
+                    order0Rent = ArrayPool<int>.Shared.Rent(activeCount);
+                    order1Rent = ArrayPool<int>.Shared.Rent(activeCount);
+                    order2Rent = ArrayPool<int>.Shared.Rent(activeCount);
+
+                    Span<long> keys = keyRent.AsSpan(0, activeCount);
+                    Span<int> orderX = order0Rent.AsSpan(0, activeCount);
+                    Span<int> orderY = order1Rent.AsSpan(0, activeCount);
+                    Span<int> orderZ = order2Rent.AsSpan(0, activeCount);
+
+                    ComputeOutflowLimitSparse(omega, wx, wy, wz, in grid, dtSub,
+                        options.PositivityLimited, active);
+
+                    PrepareOrder(active, in grid, 0, keys, orderX);
+                    PrepareOrder(active, in grid, 1, keys, orderY);
+                    PrepareOrder(active, in grid, 2, keys, orderZ);
+
+                    ReadOnlySpan<int> items = active.Items;
+
+                    for (int step = 0; step < substeps; step++)
+                    {
+                        for (int k = 0; k < activeCount; k++)
+                        {
+                            int i = items[k];
+                            double r = rho[i];
+                            rhoNext[i] = r;
+                            qNext[i] = r * phi[i];
+                        }
+
+                        AdvectAxisSparse(rhoNext, qNext, rho, phi, wx, omega, in grid, dtOverStep, 0,
+                            active, orderX, ref outflow);
+                        AdvectAxisSparse(rhoNext, qNext, rho, phi, wy, omega, in grid, dtOverStep, 1,
+                            active, orderY, ref outflow);
+                        AdvectAxisSparse(rhoNext, qNext, rho, phi, wz, omega, in grid, dtOverStep, 2,
+                            active, orderZ, ref outflow);
+
+                        for (int k = 0; k < activeCount; k++)
+                        {
+                            int i = items[k];
+                            double r = rhoNext[i];
+                            rho[i] = r;
+                            phi[i] = r > 0.0 ? Math.Clamp(qNext[i] / r, 0.0, 1.0) : 0.0;
+                        }
+                    }
+                }
+            }
+
+            if (fluxAudit.Length > 0)
+                fluxAudit[0] += outflow;
+
+            if (wantResidual)
+            {
+                double afterMass = SumMass(rho, in grid, active, total);
+                fluxAudit[1] = beforeMass - afterMass - outflow;
             }
         }
         finally
@@ -140,7 +245,60 @@ public static class ConservativeRemap
             ArrayPool<double>.Shared.Return(omegaRent);
             ArrayPool<double>.Shared.Return(rhoRent);
             ArrayPool<double>.Shared.Return(qRent);
+            if (keyRent is not null) ArrayPool<long>.Shared.Return(keyRent);
+            if (order0Rent is not null) ArrayPool<int>.Shared.Return(order0Rent);
+            if (order1Rent is not null) ArrayPool<int>.Shared.Return(order1Rent);
+            if (order2Rent is not null) ArrayPool<int>.Shared.Return(order2Rent);
         }
+    }
+
+    private static double SumMass(
+        ReadOnlySpan<double> rho, in Grid3 grid, ActiveSet3? active, int total)
+    {
+        double sum = 0.0;
+        if (active is null)
+        {
+            for (int i = 0; i < total; i++)
+                sum += rho[i];
+        }
+        else
+        {
+            ReadOnlySpan<int> items = active.Items;
+            for (int k = 0; k < items.Length; k++)
+                sum += rho[items[k]];
+        }
+
+        return sum * grid.CellVolume;
+    }
+
+    /// <summary>按各轴行序对活动格排序，使稀疏遍历与全量遍历的面顺序一致。</summary>
+    private static void PrepareOrder(
+        ActiveSet3 active, in Grid3 grid, int axis, Span<long> keys, Span<int> order)
+    {
+        ReadOnlySpan<int> items = active.Items;
+        int nx = grid.Nx;
+        int ny = grid.Ny;
+        int nz = grid.Nz;
+
+        for (int k = 0; k < items.Length; k++)
+        {
+            int index = items[k];
+            order[k] = index;
+
+            int ix = index % nx;
+            int rest = (index - ix) / nx;
+            int iy = rest % ny;
+            int iz = (rest - iy) / ny;
+
+            keys[k] = axis switch
+            {
+                0 => index,                        // (iz, iy, ix)
+                1 => ((long)iz * nx + ix) * ny + iy, // (iz, ix, iy)
+                _ => ((long)iy * nx + ix) * nz + iz, // (iy, ix, iz)
+            };
+        }
+
+        Array.Sort(keys, order, 0, items.Length);
     }
 
     /// <summary>
@@ -168,46 +326,80 @@ public static class ConservativeRemap
         {
             for (int iy = 0; iy < ny; iy++)
             {
-                int rowBase = (iz * ny + iy) * nx;
                 for (int ix = 0; ix < nx; ix++, index++)
-                {
-                    double outflow = 0.0;
-
-                    double xMinus = ix > 0 ? FluxForm.FaceVelocity(wx[index - 1], wx[index]) : wx[index];
-                    if (xMinus < 0.0)
-                        outflow -= xMinus;
-
-                    double xPlus = ix < nx - 1 ? FluxForm.FaceVelocity(wx[index], wx[index + 1]) : wx[index];
-                    if (xPlus > 0.0)
-                        outflow += xPlus;
-
-                    double yMinus = iy > 0 ? FluxForm.FaceVelocity(wy[index - nx], wy[index]) : wy[index];
-                    if (yMinus < 0.0)
-                        outflow -= yMinus;
-
-                    double yPlus = iy < ny - 1 ? FluxForm.FaceVelocity(wy[index], wy[index + nx]) : wy[index];
-                    if (yPlus > 0.0)
-                        outflow += yPlus;
-
-                    double zMinus = iz > 0 ? FluxForm.FaceVelocity(wz[index - layer], wz[index]) : wz[index];
-                    if (zMinus < 0.0)
-                        outflow -= zMinus;
-
-                    double zPlus = iz < nz - 1 ? FluxForm.FaceVelocity(wz[index], wz[index + layer]) : wz[index];
-                    if (zPlus > 0.0)
-                        outflow += zPlus;
-
-                    omega[index] = outflow > 0.0 ? Math.Min(1.0, capacitySpeed / outflow) : 1.0;
-                }
+                    omega[index] = LimitAt(index, ix, iy, iz, nx, ny, layer, wx, wy, wz, capacitySpeed);
             }
         }
+    }
+
+    private static void ComputeOutflowLimitSparse(
+        Span<double> omega, ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        in Grid3 grid, double dtSub, bool limited, ActiveSet3 active)
+    {
+        int nx = grid.Nx;
+        int ny = grid.Ny;
+        int nz = grid.Nz;
+        int layer = nx * ny;
+        double capacitySpeed = grid.StepCm / dtSub;
+        ReadOnlySpan<int> items = active.Items;
+
+        if (!limited)
+        {
+            for (int k = 0; k < items.Length; k++)
+                omega[items[k]] = 1.0;
+            return;
+        }
+
+        for (int k = 0; k < items.Length; k++)
+        {
+            int index = items[k];
+            int ix = index % nx;
+            int rest = (index - ix) / nx;
+            int iy = rest % ny;
+            int iz = (rest - iy) / ny;
+            omega[index] = LimitAt(index, ix, iy, iz, nx, ny, layer, wx, wy, wz, capacitySpeed);
+        }
+    }
+
+    private static double LimitAt(
+        int index, int ix, int iy, int iz, int nx, int ny, int layer,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz,
+        double capacitySpeed)
+    {
+        double outflow = 0.0;
+
+        double xMinus = ix > 0 ? FluxForm.FaceVelocity(wx[index - 1], wx[index]) : wx[index];
+        if (xMinus < 0.0)
+            outflow -= xMinus;
+
+        double xPlus = ix < nx - 1 ? FluxForm.FaceVelocity(wx[index], wx[index + 1]) : wx[index];
+        if (xPlus > 0.0)
+            outflow += xPlus;
+
+        double yMinus = iy > 0 ? FluxForm.FaceVelocity(wy[index - nx], wy[index]) : wy[index];
+        if (yMinus < 0.0)
+            outflow -= yMinus;
+
+        double yPlus = iy < ny - 1 ? FluxForm.FaceVelocity(wy[index], wy[index + nx]) : wy[index];
+        if (yPlus > 0.0)
+            outflow += yPlus;
+
+        double zMinus = iz > 0 ? FluxForm.FaceVelocity(wz[index - layer], wz[index]) : wz[index];
+        if (zMinus < 0.0)
+            outflow -= zMinus;
+
+        double zPlus = iz < nz - 1 ? FluxForm.FaceVelocity(wz[index], wz[index + layer]) : wz[index];
+        if (zPlus > 0.0)
+            outflow += zPlus;
+
+        return outflow > 0.0 ? Math.Min(1.0, capacitySpeed / outflow) : 1.0;
     }
 
     private static void AdvectAxis(
         Span<double> rhoNext, Span<double> qNext,
         ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
         ReadOnlySpan<double> velocity, ReadOnlySpan<double> omega,
-        in Grid3 grid, double dtOverStep, double cellVolume, int axis, Span<double> fluxAudit)
+        in Grid3 grid, double dtOverStep, int axis, ref double outflow)
     {
         int nx = grid.Nx;
         int ny = grid.Ny;
@@ -223,8 +415,7 @@ public static class ConservativeRemap
                         int rowBase = (iz * ny + iy) * nx;
                         int first = rowBase;
                         if (velocity[first] < 0.0)
-                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first],
-                                dtOverStep, cellVolume, fluxAudit);
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first], dtOverStep, ref outflow);
 
                         for (int ix = 0; ix < nx - 1; ix++)
                         {
@@ -234,8 +425,7 @@ public static class ConservativeRemap
 
                         int last = rowBase + nx - 1;
                         if (velocity[last] > 0.0)
-                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last],
-                                dtOverStep, cellVolume, fluxAudit);
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last], dtOverStep, ref outflow);
                     }
                 }
                 return;
@@ -247,8 +437,7 @@ public static class ConservativeRemap
                     {
                         int first = (iz * ny) * nx + ix;
                         if (velocity[first] < 0.0)
-                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first],
-                                dtOverStep, cellVolume, fluxAudit);
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first], dtOverStep, ref outflow);
 
                         for (int iy = 0; iy < ny - 1; iy++)
                         {
@@ -258,8 +447,7 @@ public static class ConservativeRemap
 
                         int last = (iz * ny + ny - 1) * nx + ix;
                         if (velocity[last] > 0.0)
-                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last],
-                                dtOverStep, cellVolume, fluxAudit);
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last], dtOverStep, ref outflow);
                     }
                 }
                 return;
@@ -271,8 +459,7 @@ public static class ConservativeRemap
                     {
                         int first = iy * nx + ix;
                         if (velocity[first] < 0.0)
-                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first],
-                                dtOverStep, cellVolume, fluxAudit);
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, first, velocity[first], dtOverStep, ref outflow);
 
                         for (int iz = 0; iz < nz - 1; iz++)
                         {
@@ -282,14 +469,131 @@ public static class ConservativeRemap
 
                         int last = ((nz - 1) * ny + iy) * nx + ix;
                         if (velocity[last] > 0.0)
-                            ApplyBoundaryOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last],
-                                dtOverStep, cellVolume, fluxAudit);
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, last, velocity[last], dtOverStep, ref outflow);
                     }
                 }
                 return;
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(axis), axis, "轴必须是 0/1/2");
+        }
+    }
+
+    private static void AdvectAxisSparse(
+        Span<double> rhoNext, Span<double> qNext,
+        ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
+        ReadOnlySpan<double> velocity, ReadOnlySpan<double> omega,
+        in Grid3 grid, double dtOverStep, int axis, ActiveSet3 active, ReadOnlySpan<int> order,
+        ref double outflow)
+    {
+        int nx = grid.Nx;
+        int ny = grid.Ny;
+        int nz = grid.Nz;
+        int layer = nx * ny;
+
+        for (int k = 0; k < order.Length; k++)
+        {
+            int index = order[k];
+            int ix = index % nx;
+            int rest = (index - ix) / nx;
+            int iy = rest % ny;
+            int iz = (rest - iy) / ny;
+
+            switch (axis)
+            {
+                case 0:
+                    if (ix == 0)
+                    {
+                        if (velocity[index] < 0.0)
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, velocity[index], dtOverStep, ref outflow);
+                    }
+                    else if (!active.Contains(index - 1))
+                    {
+                        double u = FluxForm.FaceVelocity(velocity[index - 1], velocity[index]);
+                        if (u < 0.0)
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                    }
+
+                    if (ix + 1 < nx)
+                    {
+                        int next = index + 1;
+                        if (active.Contains(next))
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep);
+                        else
+                        {
+                            double u = FluxForm.FaceVelocity(velocity[index], velocity[next]);
+                            if (u > 0.0)
+                                ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        }
+                    }
+                    else if (velocity[index] > 0.0)
+                    {
+                        ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, velocity[index], dtOverStep, ref outflow);
+                    }
+                    break;
+
+                case 1:
+                    if (iy == 0)
+                    {
+                        if (velocity[index] < 0.0)
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, velocity[index], dtOverStep, ref outflow);
+                    }
+                    else if (!active.Contains(index - nx))
+                    {
+                        double u = FluxForm.FaceVelocity(velocity[index - nx], velocity[index]);
+                        if (u < 0.0)
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                    }
+
+                    if (iy + 1 < ny)
+                    {
+                        int next = index + nx;
+                        if (active.Contains(next))
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep);
+                        else
+                        {
+                            double u = FluxForm.FaceVelocity(velocity[index], velocity[next]);
+                            if (u > 0.0)
+                                ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        }
+                    }
+                    else if (velocity[index] > 0.0)
+                    {
+                        ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, velocity[index], dtOverStep, ref outflow);
+                    }
+                    break;
+
+                default:
+                    if (iz == 0)
+                    {
+                        if (velocity[index] < 0.0)
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, velocity[index], dtOverStep, ref outflow);
+                    }
+                    else if (!active.Contains(index - layer))
+                    {
+                        double u = FluxForm.FaceVelocity(velocity[index - layer], velocity[index]);
+                        if (u < 0.0)
+                            ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                    }
+
+                    if (iz + 1 < nz)
+                    {
+                        int next = index + layer;
+                        if (active.Contains(next))
+                            ApplyInteriorFace(rhoNext, qNext, rho, phi, omega, velocity, index, next, dtOverStep);
+                        else
+                        {
+                            double u = FluxForm.FaceVelocity(velocity[index], velocity[next]);
+                            if (u > 0.0)
+                                ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, u, dtOverStep, ref outflow);
+                        }
+                    }
+                    else if (velocity[index] > 0.0)
+                    {
+                        ApplyOutflow(rhoNext, qNext, rho, phi, omega, index, velocity[index], dtOverStep, ref outflow);
+                    }
+                    break;
+            }
         }
     }
 
@@ -306,7 +610,6 @@ public static class ConservativeRemap
         int donor = u > 0.0 ? a : b;
         int receiver = u > 0.0 ? b : a;
 
-        // 迎风面通量 = u · rho_donor（带符号）；乘步长与限幅即密度转移量。
         double flux = FluxForm.UpwindFaceFlux(u, rho[a], rho[b]);
         double amount = dtOverStep * omega[donor] * Math.Abs(flux);
         rhoNext[donor] -= amount;
@@ -317,17 +620,15 @@ public static class ConservativeRemap
         qNext[receiver] += phaseAmount;
     }
 
-    private static void ApplyBoundaryOutflow(
+    private static void ApplyOutflow(
         Span<double> rhoNext, Span<double> qNext,
         ReadOnlySpan<double> rho, ReadOnlySpan<double> phi,
         ReadOnlySpan<double> omega, int index, double velocity,
-        double dtOverStep, double cellVolume, Span<double> fluxAudit)
+        double dtOverStep, ref double outflow)
     {
         double amount = FluxForm.TransferCoefficient(dtOverStep, velocity, omega[index]) * rho[index];
         rhoNext[index] -= amount;
         qNext[index] -= amount * phi[index];
-
-        if (fluxAudit.Length != 0)
-            fluxAudit[0] += amount * cellVolume;
+        outflow += amount;
     }
 }

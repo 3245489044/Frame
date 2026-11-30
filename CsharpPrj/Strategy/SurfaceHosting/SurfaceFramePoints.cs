@@ -20,6 +20,16 @@ internal sealed record SurfaceFramePointContext(
     IGatherModule HostModule);
 
 /// <summary>
+/// 窗口帧视图契约（跨宿主单源常量；真源仍是 <c>gather-views.ushar</c> 的 <c>render-frame</c>）。
+/// <para>宿主与 Frame 都引用本常量，禁各自再写字面量（否则视图键漂移只在运行期以 0 帧暴露）。</para>
+/// </summary>
+public static class SurfaceFrameContract
+{
+    /// <summary>窗口帧视图键。</summary>
+    public const string ViewId = "render-frame";
+}
+
+/// <summary>
 /// Frame 侧聚拢点登记（**窗口帧唯一装配表**）：<c>ui.render-frame</c> 的子模块组合在此闭合。
 /// <para>宿主子模块（plan/policy/caps）由 <see cref="ISurfaceFrameModuleSource"/> 提供——
 /// 其依赖（声明面 Provider / 选择态）在 Projects 侧，Exception 不搬进 Frame（避免新中间层）。</para>
@@ -29,8 +39,8 @@ internal static class SurfaceFramePoints
     /// <summary>聚拢点身份。</summary>
     internal const string PointId = "ui.render-frame";
 
-    /// <summary>窗口帧视图键（与声明面一致）。</summary>
-    internal const string ViewId = "render-frame";
+    /// <summary>窗口帧视图键（单源 = <see cref="SurfaceFrameContract.ViewId"/>）。</summary>
+    internal const string ViewId = SurfaceFrameContract.ViewId;
 
     /// <summary>全部登记（当前仅窗口帧一个点）。</summary>
     internal static GatherPointCatalog All { get; } = new(new[]

@@ -287,8 +287,50 @@
         "reason"
       ]
     },
+    "surface-frame-view-warmed": {
+      "template": "[表面] 帧视图声明预热完成 — view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "optionalPlaceholders": [
+        "diagnostic"
+      ],
+      "factKey": [
+        "view"
+      ]
+    },
+    "surface-frame-view-warm-skipped": {
+      "template": "[表面] 帧视图预热已跳过（幂等门）: repeat={repeat}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
     "surface-frame-view-unavailable": {
-      "template": "[表面] 窗口帧视图声明不可用（显式回退，不静默内联） — view={view}, reason={reason}, action={action}",
+      "template": "[表面] 帧视图声明不可用 — view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail",
+      "optionalPlaceholders": [
+        "diagnostic"
+      ]
+    },
+    "surface-render-host-context-unbound": {
+      "template": "[表面] 渲染宿主端口未注册（组合根缺陷，本入口可见降级） — caller={caller}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "caller"
+      ]
+    },
+    "surface-render-host-context-duplicate": {
+      "template": "[表面] 渲染宿主端口重复注册（首胜，后续实例被忽略） — sameInstance={sameInstance}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
+    "surface-render-host-resolve-failed": {
+      "template": "[表面] 载体表面解析失败（保留既有路径并可见降级） — carrier={carrier}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"

@@ -4028,6 +4028,14 @@
         Form   = 'SingleSource'
         Note   = 'UI 表面链数=1：写板/端口/求值/Bind 单点，第二 α 出口=0，声明快照唯一，页底降级路只降不升（棘轮+正负对照）'
     }
+    SurfaceRenderHostSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '载体渲染宿主单源：解析路径=1 / 声明读取分相位（Compose 无 Resolved）/ 上下文单出口（unbound+duplicate 各 1）/ 家族产物 FamilyRenderArtifact=1 且空态=0 / 零读者成员=0；自检请显式 -SelfTest'
+    }
     UiBundleSingle = @{
         Domain = 'Ui'
         Args   = @{ Check = $true; NegativeControl = $true }

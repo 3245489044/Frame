@@ -579,6 +579,29 @@ namespace MathematicalAlgorithms
                 out double vx, out double vy, out double vz) =>
                 global::MathematicalAlgorithms.Fields.VectorField3.Trilinear(
                     wx, wy, wz, in grid, x, y, z, out vx, out vy, out vz);
+
+            /// <summary>构造格心标量场视图（非热路径；每帧热路径直接对 Span 采样）。</summary>
+            public static global::MathematicalAlgorithms.Fields.ScalarField3 Scalar(
+                in global::MathematicalAlgorithms.Fields.Grid3 grid, double[] values) =>
+                new global::MathematicalAlgorithms.Fields.ScalarField3(in grid, values);
+
+            /// <summary>构造格心三分量矢量场视图（非热路径）。</summary>
+            public static global::MathematicalAlgorithms.Fields.VectorField3 Vector(
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                double[] x, double[] y, double[] z) =>
+                new global::MathematicalAlgorithms.Fields.VectorField3(in grid, x, y, z);
+
+            /// <summary>按 <see cref="global::MathematicalAlgorithms.Fields.IScalarField3"/> 端口采样（越界语义由实现定义）。</summary>
+            public static double Sample(
+                global::MathematicalAlgorithms.Fields.IScalarField3 field,
+                double x, double y, double z) =>
+                (field ?? throw new System.ArgumentNullException(nameof(field))).Sample(x, y, z);
+
+            /// <summary>构造规则三维格（格心口径与索引口径由 <see cref="global::MathematicalAlgorithms.Fields.Grid3"/> 定义）。</summary>
+            public static global::MathematicalAlgorithms.Fields.Grid3 Grid(
+                double originX, double originY, double originZ,
+                double stepCm, int nx, int ny, int nz) =>
+                new(originX, originY, originZ, stepCm, nx, ny, nz);
         }
 
         #endregion
@@ -600,6 +623,20 @@ namespace MathematicalAlgorithms
                 global::MathematicalAlgorithms.Transport.ConservativeRemap.Advect(
                     rho, phi, wx, wy, wz, in grid, in options, fluxAudit);
 
+            /// <summary>稀疏输运：只更新活动集内的格；活动集为全格时与 <see cref="Advect"/> 逐位一致。</summary>
+            public static void AdvectActive(
+                System.Span<double> rho,
+                System.Span<double> phi,
+                System.ReadOnlySpan<double> wx,
+                System.ReadOnlySpan<double> wy,
+                System.ReadOnlySpan<double> wz,
+                in global::MathematicalAlgorithms.Fields.Grid3 grid,
+                in global::MathematicalAlgorithms.Transport.TransportOptions options,
+                global::MathematicalAlgorithms.Transport.ActiveSet3 active,
+                System.Span<double> fluxAudit) =>
+                global::MathematicalAlgorithms.Transport.ConservativeRemap.AdvectActive(
+                    rho, phi, wx, wy, wz, in grid, in options, active, fluxAudit);
+
             public static double UpwindFaceFlux(double faceVelocity, double left, double right) =>
                 global::MathematicalAlgorithms.Transport.FluxForm.UpwindFaceFlux(faceVelocity, left, right);
 
@@ -608,6 +645,95 @@ namespace MathematicalAlgorithms
 
             public static global::MathematicalAlgorithms.Transport.ActiveSet3 CreateActiveSet(int capacity) =>
                 new(capacity);
+
+            /// <summary>构造守恒输运参数（时间步、CFL 子步上限、正性限幅）。</summary>
+            public static global::MathematicalAlgorithms.Transport.TransportOptions CreateOptions(
+                double dt, int maxCflSubsteps, bool positivityLimited) =>
+                new(dt, maxCflSubsteps, positivityLimited);
+
+            /// <summary>全网格速度死区：<c>|w| &lt; sleepSpeed</c> 的格三轴归零；返回清零格数。</summary>
+            public static int Deadband(
+                System.Span<double> wx,
+                System.Span<double> wy,
+                System.Span<double> wz,
+                double sleepSpeed) =>
+                global::MathematicalAlgorithms.Transport.VelocitySettle.Deadband(
+                    wx, wy, wz, sleepSpeed);
+
+            /// <summary>活动集内速度死区（只访问给定格）；返回清零格数。</summary>
+            public static int DeadbandActive(
+                System.Span<double> wx,
+                System.Span<double> wy,
+                System.Span<double> wz,
+                System.ReadOnlySpan<int> cells,
+                double sleepSpeed) =>
+                global::MathematicalAlgorithms.Transport.VelocitySettle.DeadbandActive(
+                    wx, wy, wz, cells, sleepSpeed);
+        }
+
+        #endregion
+
+        #region 形状判定（Shapes）
+
+        /// <summary>形状判定门面：球/盒包含与有符号距离。</summary>
+        public static class Shapes
+        {
+            /// <summary>点是否在球内（用半径平方，避免重复开方）。</summary>
+            public static bool SphereContainsSq(
+                double px, double py, double pz,
+                double cx, double cy, double cz, double radiusSq) =>
+                global::MathematicalAlgorithms.Geometry.ShapePredicates.SphereContainsSq(
+                    px, py, pz, cx, cy, cz, radiusSq);
+        }
+
+        #endregion
+
+        #region 物质相（Substance）
+
+        /// <summary>
+        /// 物质相态判据门面：实体 / 松散 / 空气、支撑与唤醒的唯一口径。
+        /// <para>实体 = <c>material ≠ 0 ∧ rho &gt; RhoMin ∧ phi &gt; SolidPhi</c>；
+        /// 空气阈值 <c>phiAir</c> 由调用方声明（本层不内置缺省值）。</para>
+        /// </summary>
+        public static class Substance
+        {
+            /// <summary>完整相阈值：<c>phi</c> 高于它才视为整块实体。</summary>
+            public const double SolidPhi =
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.SolidPhi;
+
+            /// <summary>质量密度下限（kg/cm³）。</summary>
+            public const double RhoMin =
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.RhoMin;
+
+            /// <summary>是否整块实体。</summary>
+            public static bool IsSolid(int material, double rho, double phi) =>
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.IsSolid(material, rho, phi);
+
+            /// <summary>是否松散相（有材质、有质量、未成整块）。</summary>
+            public static bool IsLoose(int material, double rho, double phi) =>
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.IsLoose(material, rho, phi);
+
+            /// <summary>是否空气（无材质、无质量或完整相低于空气阈值）。</summary>
+            public static bool IsEmpty(int material, double rho, double phi, double phiAir) =>
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.IsEmpty(
+                    material, rho, phi, phiAir);
+
+            /// <summary>相态分类（空气 / 松散 / 整块）。</summary>
+            public static global::MathematicalAlgorithms.Transport.SubstancePhase Classify(
+                int material, double rho, double phi, double phiAir) =>
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.Classify(
+                    material, rho, phi, phiAir);
+
+            /// <summary>下方格是否支撑本格（只有整块实体传递支撑）。</summary>
+            public static bool Supports(int belowMaterial, double belowRho, double belowPhi) =>
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.Supports(
+                    belowMaterial, belowRho, belowPhi);
+
+            /// <summary>松散格是否仍唤醒：无支撑 ∨ 速度高于停表阈值 ∨ 本步完整相变化超过阈值。</summary>
+            public static bool IsAwake(
+                bool supported, double speed, double phiDelta, double sleepSpeed, double phiEpsilon) =>
+                global::MathematicalAlgorithms.Transport.SubstancePhaseRules.IsAwake(
+                    supported, speed, phiDelta, sleepSpeed, phiEpsilon);
         }
 
         #endregion
@@ -645,13 +771,72 @@ namespace MathematicalAlgorithms
             public static double AccumulateDamage(double previous, double work, double capacity) =>
                 global::MathematicalAlgorithms.Continuum.Damage.Accumulate(previous, work, capacity);
 
-            public static double ShockPacket(double r, double dt, double waveSpeed, double dampingSeconds) =>
+            public static double ShockPacketPsi(double r, double dt, double waveSpeed, double dampingSeconds) =>
                 global::MathematicalAlgorithms.Continuum.ShockWave.PacketPsi(r, dt, waveSpeed, dampingSeconds);
 
             public static double ShockDirectionalWeight(
                 double rx, double ry, double rz, double nx, double ny, double nz, double poisson) =>
                 global::MathematicalAlgorithms.Continuum.ShockWave.DirectionalWeight(
                     rx, ry, rz, nx, ny, nz, poisson);
+
+            public static double ShockRadialStress(
+                double forceKgf, double directionalWeight, double radiusSq) =>
+                global::MathematicalAlgorithms.Continuum.ShockWave.RadialStress(
+                    forceKgf, directionalWeight, radiusSq);
+
+            public static global::MathematicalAlgorithms.Continuum.Tensor3 ShockRadialStrain(
+                in global::MathematicalAlgorithms.Geometry.Vec3d direction, double scalarStrain) =>
+                global::MathematicalAlgorithms.Continuum.ShockWave.RadialStrain(in direction, scalarStrain);
+
+            /// <summary>竖向自重链：只累计荷载，不判强度（附着求解用）。</summary>
+            public static void AccumulateVertical(
+                System.ReadOnlySpan<byte> solid,
+                int originX, int originY, int originZ,
+                int sizeX, int sizeY, int sizeZ,
+                global::MathematicalAlgorithms.Continuum.IVerticalLoadField field,
+                System.Span<int> load) =>
+                global::MathematicalAlgorithms.Continuum.LoadChain.AccumulateVertical(
+                    solid, originX, originY, originZ, sizeX, sizeY, sizeZ, field, load);
+
+            /// <summary>竖向自重链：累计荷载并写超载标记（<paramref name="overload"/> 只在超载格写 1）。</summary>
+            public static void AccumulateVertical(
+                System.ReadOnlySpan<byte> solid,
+                int originX, int originY, int originZ,
+                int sizeX, int sizeY, int sizeZ,
+                global::MathematicalAlgorithms.Continuum.IVerticalLoadField field,
+                System.Span<int> load,
+                System.Span<byte> overload) =>
+                global::MathematicalAlgorithms.Continuum.LoadChain.AccumulateVertical(
+                    solid, originX, originY, originZ, sizeX, sizeY, sizeZ, field, load, overload);
+
+            /// <summary>水平足印 = max(下限, sizeX*sizeZ)（cm²）。</summary>
+            public static double StrengthFootprint(double sizeX, double sizeZ) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.Footprint(sizeX, sizeZ);
+
+            /// <summary>支撑应力 =（上方已承载 + 本构件自重）/ 接触面积；面积 ≤0 返回 +∞。</summary>
+            public static double StrengthStress(double carried, double selfMass, double contactArea) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.Stress(carried, selfMass, contactArea);
+
+            /// <summary>允许应力 = 构件强度 × 安全系数。</summary>
+            public static double StrengthAllowed(double strength, double safetyFactor) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.Allowed(strength, safetyFactor);
+
+            /// <summary>通过判据 = <c>!(stress &gt; allowed)</c>。</summary>
+            public static bool StrengthPasses(double stress, double allowed) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.Passes(stress, allowed);
+
+            /// <summary>承重判据 = 强度为正且荷载不超过强度。</summary>
+            public static bool StrengthHolds(double load, double strength) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.Holds(load, strength);
+
+            /// <summary>支撑比判据 = <c>!(supportArea &lt; minRatio * footprint)</c>。</summary>
+            public static bool StrengthMeetsSupportRatio(double supportArea, double footprint, double minRatio) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.MeetsSupportRatio(
+                    supportArea, footprint, minRatio);
+
+            /// <summary>附着横向一步代价 = <c>ceil(load/cohesion)</c>，下限 1；无附着或超上限返回 <paramref name="cap"/>。</summary>
+            public static int StrengthCeilDivide(int load, int cohesion, int cap) =>
+                global::MathematicalAlgorithms.Continuum.StrengthGate.CeilDivide(load, cohesion, cap);
         }
 
         #endregion
@@ -685,13 +870,69 @@ namespace MathematicalAlgorithms
                 double tolerance) =>
                 global::MathematicalAlgorithms.Solvers.ConjugateGradient.Solve(
                     b, x, multiply, maxIterations, tolerance);
+
+            /// <summary>有界加权可达（横向每步代价逐格给出）。</summary>
+            public static void PropagateReach(
+                System.ReadOnlySpan<byte> passable,
+                System.ReadOnlySpan<int> horizontalStepCost,
+                in global::MathematicalAlgorithms.Spatial.VoxelGridShape shape,
+                System.ReadOnlySpan<int> seeds,
+                int maxCost,
+                System.Span<int> cost,
+                System.Span<int> queue,
+                System.Span<int> stack) =>
+                global::MathematicalAlgorithms.Solvers.WeightedReach.Propagate(
+                    passable, horizontalStepCost, in shape, seeds, maxCost, cost, queue, stack);
+
+            /// <summary>有界加权可达（横向每步固定代价）。</summary>
+            public static void PropagateReach(
+                System.ReadOnlySpan<byte> passable,
+                int horizontalStepCost,
+                in global::MathematicalAlgorithms.Spatial.VoxelGridShape shape,
+                System.ReadOnlySpan<int> seeds,
+                int maxCost,
+                System.Span<int> cost,
+                System.Span<int> queue,
+                System.Span<int> stack) =>
+                global::MathematicalAlgorithms.Solvers.WeightedReach.Propagate(
+                    passable, horizontalStepCost, in shape, seeds, maxCost, cost, queue, stack);
+
+            /// <summary>多源 6 邻接可达集（byte 位图）。返回实际出队格数。</summary>
+            public static int Reach6(
+                in global::MathematicalAlgorithms.Spatial.VoxelGridShape shape,
+                System.ReadOnlySpan<byte> passable,
+                System.ReadOnlySpan<int> seeds,
+                System.Span<byte> reached,
+                System.Span<int> queue) =>
+                global::MathematicalAlgorithms.Solvers.GridConnectivity.Reach6(
+                    in shape, passable, seeds, reached, queue);
+
+            /// <summary>多源 6 邻接可达集（int 位图，0 = 不通）。返回实际出队格数。</summary>
+            public static int Reach6(
+                in global::MathematicalAlgorithms.Spatial.VoxelGridShape shape,
+                System.ReadOnlySpan<int> passable,
+                System.ReadOnlySpan<int> seeds,
+                System.Span<byte> reached,
+                System.Span<int> queue) =>
+                global::MathematicalAlgorithms.Solvers.GridConnectivity.Reach6(
+                    in shape, passable, seeds, reached, queue);
+
+            /// <summary>在给定格集上做 6 邻接连通分量标号，返回分量数。</summary>
+            public static int LabelComponents6(
+                in global::MathematicalAlgorithms.Spatial.VoxelGridShape shape,
+                System.ReadOnlySpan<byte> mask,
+                System.ReadOnlySpan<int> cells,
+                System.Span<int> labels,
+                System.Span<int> queue) =>
+                global::MathematicalAlgorithms.Solvers.GridConnectivity.LabelComponents6(
+                    in shape, mask, cells, labels, queue);
         }
 
         #endregion
 
         #region 积分与审计（Integration）
 
-        /// <summary>积分门面：质量积分、边界通量、相对误差、子格求积。</summary>
+        /// <summary>积分门面：质量积分、边界通量、输运残差、相对误差、子格求积与分辨率转换。</summary>
         public static class Integration
         {
             public static double Mass(
@@ -707,6 +948,28 @@ namespace MathematicalAlgorithms
 
             public static double CellIntegral(double centerValue, in global::MathematicalAlgorithms.Fields.Grid3 grid) =>
                 global::MathematicalAlgorithms.Integration.Quadrature.CellIntegral(centerValue, in grid);
+
+            /// <summary>本次输运的总质量残差（<c>fluxAudit</c> 槽 1）。</summary>
+            public static double Residual(System.ReadOnlySpan<double> fluxAudit) =>
+                global::MathematicalAlgorithms.Integration.MassAudit.Residual(fluxAudit);
+
+            /// <summary>细→粗体积积分限制（要求细格定义域覆盖粗格定义域）。</summary>
+            public static void Restrict(
+                System.ReadOnlySpan<double> fine,
+                in global::MathematicalAlgorithms.Fields.Grid3 fineGrid,
+                System.Span<double> coarse,
+                in global::MathematicalAlgorithms.Fields.Grid3 coarseGrid) =>
+                global::MathematicalAlgorithms.Integration.Quadrature.Restrict(
+                    fine, in fineGrid, coarse, in coarseGrid);
+
+            /// <summary>粗→细三线性铺展（域外按夹取）。</summary>
+            public static void Prolongate(
+                System.ReadOnlySpan<double> coarse,
+                in global::MathematicalAlgorithms.Fields.Grid3 coarseGrid,
+                System.Span<double> fine,
+                in global::MathematicalAlgorithms.Fields.Grid3 fineGrid) =>
+                global::MathematicalAlgorithms.Integration.Quadrature.Prolongate(
+                    coarse, in coarseGrid, fine, in fineGrid);
         }
 
         #endregion

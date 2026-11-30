@@ -25,3 +25,24 @@ public interface ISurfaceFrameSourceState
     /// <summary>组合根是否已完成端口注入（false ⇒ 声明面尚未接线，不是声明缺失）。</summary>
     bool SourcesInjected { get; }
 }
+
+/// <summary>
+/// 帧视图声明的诊断事实（可选实现）：由宿主在装配期一次提供，Frame 侧据此发射
+/// <c>surface-frame-view-warmed/unavailable</c>，不再让宿主各自拼日志。
+/// <para>缺失该实现 ≠ 不可观测：Frame 仍按 <see cref="ISurfaceFrameGatherSource.View"/> 判可用性，
+/// 只是路径/指纹渲染为 absent（禁伪造）。</para>
+/// </summary>
+public interface ISurfaceFrameViewFacts
+{
+    /// <summary>视图键（与声明面一致）。</summary>
+    string ViewKey { get; }
+
+    /// <summary>声明文件解析路径（不可用 ⇒ null）。</summary>
+    string? SourcePath { get; }
+
+    /// <summary>声明内容指纹（SHA256 小写 hex；不可用 ⇒ null）。</summary>
+    string? Fingerprint { get; }
+
+    /// <summary>装载诊断（成功或不可用时由宿主给出；未知 ⇒ null）。</summary>
+    string? Diagnostic { get; }
+}

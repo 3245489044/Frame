@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface.Contract;
 
@@ -29,6 +30,33 @@ public sealed record SurfacePlanBundle(
     IReadOnlyDictionary<string, ResolvedSurface> Views,
     IReadOnlyList<SurfaceIssue> Degradations)
 {
+    /// <summary>
+    /// 合并全部视图的容器（容器键去重、声明序优先），供只需要「全视图并集」的载体消费。
+    /// <para>唯一派生点：容器逐字段取自 <see cref="Views"/> 的解析结果，不再重新解析；
+    /// 问题取 <see cref="Degradations"/>（已定位、已稳定去重），不再按视图复制。</para>
+    /// </summary>
+    public ResolvedSurface Merged()
+    {
+        var containers = new Dictionary<string, ResolvedContainer>(StringComparer.Ordinal);
+        var fingerprint = string.Empty;
+        foreach (var surface in Views.Values)
+        {
+            if (fingerprint.Length == 0) fingerprint = surface.Fingerprint;
+            foreach (var container in surface.Containers)
+            {
+                containers.TryAdd(container.Id, container);
+            }
+        }
+
+        return new ResolvedSurface(
+            "merged",
+            ProfileId,
+            Carrier,
+            fingerprint,
+            containers.Values.ToArray(),
+            Degradations);
+    }
+
     /// <summary>空产物（未装配；消费方必须显式降级）。</summary>
     public static readonly SurfacePlanBundle Empty = new(
         string.Empty,

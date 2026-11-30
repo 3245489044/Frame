@@ -244,6 +244,15 @@
             Reason             = 'unchanged 实为「被折叠进 summary 的卡数」：非异常卡无条件 +1，与像素是否变化无关 ⇒ 改名 folded；要判「下层是否真变」必须另看裁片签名，不得复用本字段。'
             Evidence           = 'SurfaceFrameComposer.cs Compose：abnormal = cropDegraded is not null || face is null || (composite is not null && !putSucceeded)，其 else 分支执行 layerFolded++ 并写入本字段。'
             Decided            = '2026-11-13'
+        },
+        @{
+            MsgId              = 'surface-frame-view-unavailable'
+            RemovedPlaceholders = @('reason', 'action')
+            AddedPlaceholders   = @('available', 'sourcePath', 'fingerprint', 'diagnostic')
+            NewTemplate        = '[表面] 帧视图声明不可用 — view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}'
+            Reason             = 'fde 旧副本是陈旧模板（view/reason/action），从未由 fde 发射；Agent 发射的 5 字段版本才是真实载荷。本批把发射点收敛到 Frame（SurfaceFrameSourceDiagnostics），模板与载荷统一为声明事实五字段。'
+            Evidence           = 'SkinDecoratorState.EnsureFrameSources → SurfaceFrameSourceDiagnostics.Report 载荷 new { view, available, sourcePath, fingerprint, diagnostic }；旧 reason/action 在全仓 .cs 零供值。'
+            Decided            = '2026-11-30'
         }
     )
 }

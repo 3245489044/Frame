@@ -127,6 +127,13 @@
         Layer    = 'gate'
     }
 
+    SurfaceRenderHostSingle = @{
+        Declared = ''
+        Carrier  = 'SurfaceRenderHost 解析路径/上下文出口/家族产物/零读者成员 的源码静态计数'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-SurfaceRenderHostSingle.ps1'
+        Layer    = 'gate'
+    }
+
     # ── HTML 通道边界（C1/C4/C5；批 M0）────────────────────────────────────────
     HtmlWritePayloadSingle = @{
         Declared = 'HtmlWritePayloadSingle'

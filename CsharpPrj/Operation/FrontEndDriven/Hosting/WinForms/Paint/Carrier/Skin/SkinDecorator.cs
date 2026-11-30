@@ -68,6 +68,16 @@ public static partial class SkinDecorator
         ISurfaceFrameGatherSource? gatherSource, ISurfaceFrameModuleSource? moduleSource)
         => Runtime.ConfigureFrameSources(gatherSource, moduleSource);
 
+    /// <summary>
+    /// 端口安装 + 视图声明体检（组合根唯一入口）：机制、幂等门与诊断发射全在 Frame；
+    /// 宿主只提供端口实例，不再自带 warm 门闩/日志（见 <see cref="SurfaceFrameSourceDiagnostics"/>）。
+    /// </summary>
+    /// <param name="gatherSource">窗口帧视图声明端口。</param>
+    /// <param name="moduleSource">窗口帧宿主子模块装配端口。</param>
+    public static void EnsureFrameSources(
+        ISurfaceFrameGatherSource? gatherSource, ISurfaceFrameModuleSource? moduleSource)
+        => Runtime.EnsureFrameSources(gatherSource, moduleSource);
+
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
 
     /// <summary>

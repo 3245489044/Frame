@@ -70,6 +70,9 @@ public static class ConservativeRemap
     /// 稀疏输运：只更新 <paramref name="active"/> 中的格及其面。
     /// <para>面的一侧不在活动集时按「边界」处理：从活动侧流出记入 <c>fluxAudit[0]</c>，
     /// 从外侧流入被忽略（封闭流入）。活动集为全格时与 <see cref="Advect"/> 逐位一致。</para>
+    /// <para>调用方若希望接收格也被更新，应先对活动集调用
+    /// <see cref="ActiveSet3.ExpandSixNeighbours"/> 形成闭包；否则闭包外的接收格保持不变，
+    /// 离开活动集的质量按边界流出记账。</para>
     /// </summary>
     public static void AdvectActive(
         Span<double> rho, Span<double> phi,
@@ -110,19 +113,10 @@ public static class ConservativeRemap
         }
 
         // 子步数：按最大分速度与步长估算 CFL，封顶 MaxCflSubsteps。
-        double maxSpeed = 0.0;
-        for (int i = 0; i < total; i++)
-        {
-            double ax = wx[i];
-            double ay = wy[i];
-            double az = wz[i];
-            if (!double.IsFinite(ax) || !double.IsFinite(ay) || !double.IsFinite(az))
-                throw new ArgumentException($"速度场在格 {i} 处含非有限值", nameof(wx));
-
-            double m = Math.Max(Math.Abs(ax), Math.Max(Math.Abs(ay), Math.Abs(az)));
-            if (m > maxSpeed)
-                maxSpeed = m;
-        }
+        // 稀疏路径只检查活动集及其 6 邻（这些是唯一会被读取的速度），不做全量扫描。
+        double maxSpeed = active is null
+            ? MaxSpeedFull(wx, wy, wz, total)
+            : MaxSpeedSparse(active, in grid, wx, wy, wz);
 
         double cfl = options.Dt * maxSpeed / grid.StepCm;
         double wantedSubsteps = Math.Ceiling(cfl);
@@ -142,7 +136,7 @@ public static class ConservativeRemap
         double[] omegaRent = ArrayPool<double>.Shared.Rent(total);
         double[] rhoRent = ArrayPool<double>.Shared.Rent(total);
         double[] qRent = ArrayPool<double>.Shared.Rent(total);
-        double[]? keyRent = null;
+        long[]? keyRent = null;
         int[]? order0Rent = null;
         int[]? order1Rent = null;
         int[]? order2Rent = null;
@@ -189,7 +183,6 @@ public static class ConservativeRemap
                     order1Rent = ArrayPool<int>.Shared.Rent(activeCount);
                     order2Rent = ArrayPool<int>.Shared.Rent(activeCount);
 
-                    Span<long> keys = keyRent.AsSpan(0, activeCount);
                     Span<int> orderX = order0Rent.AsSpan(0, activeCount);
                     Span<int> orderY = order1Rent.AsSpan(0, activeCount);
                     Span<int> orderZ = order2Rent.AsSpan(0, activeCount);
@@ -197,9 +190,9 @@ public static class ConservativeRemap
                     ComputeOutflowLimitSparse(omega, wx, wy, wz, in grid, dtSub,
                         options.PositivityLimited, active);
 
-                    PrepareOrder(active, in grid, 0, keys, orderX);
-                    PrepareOrder(active, in grid, 1, keys, orderY);
-                    PrepareOrder(active, in grid, 2, keys, orderZ);
+                    PrepareOrder(active, in grid, 0, keyRent, order0Rent);
+                    PrepareOrder(active, in grid, 1, keyRent, order1Rent);
+                    PrepareOrder(active, in grid, 2, keyRent, order2Rent);
 
                     ReadOnlySpan<int> items = active.Items;
 
@@ -231,13 +224,14 @@ public static class ConservativeRemap
                 }
             }
 
+            double outflowMass = outflow * cellVolume;
             if (fluxAudit.Length > 0)
-                fluxAudit[0] += outflow;
+                fluxAudit[0] += outflowMass;
 
             if (wantResidual)
             {
                 double afterMass = SumMass(rho, in grid, active, total);
-                fluxAudit[1] = beforeMass - afterMass - outflow;
+                fluxAudit[1] = beforeMass - afterMass - outflowMass;
             }
         }
         finally
@@ -250,6 +244,59 @@ public static class ConservativeRemap
             if (order1Rent is not null) ArrayPool<int>.Shared.Return(order1Rent);
             if (order2Rent is not null) ArrayPool<int>.Shared.Return(order2Rent);
         }
+    }
+
+    private static double MaxSpeedFull(
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz, int total)
+    {
+        double maxSpeed = 0.0;
+        for (int i = 0; i < total; i++)
+            maxSpeed = Math.Max(maxSpeed, SpeedAt(i, wx, wy, wz));
+        return maxSpeed;
+    }
+
+    /// <summary>稀疏路径：只检查活动格及其界内 6 邻（唯一会被读取的速度位置）。</summary>
+    private static double MaxSpeedSparse(
+        ActiveSet3 active, in Grid3 grid,
+        ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz)
+    {
+        int nx = grid.Nx;
+        int ny = grid.Ny;
+        int nz = grid.Nz;
+        int layer = nx * ny;
+        ReadOnlySpan<int> items = active.Items;
+        double maxSpeed = 0.0;
+
+        for (int k = 0; k < items.Length; k++)
+        {
+            int index = items[k];
+            int ix = index % nx;
+            int rest = (index - ix) / nx;
+            int iy = rest % ny;
+            int iz = (rest - iy) / ny;
+
+            maxSpeed = Math.Max(maxSpeed, SpeedAt(index, wx, wy, wz));
+            if (ix > 0) maxSpeed = Math.Max(maxSpeed, SpeedAt(index - 1, wx, wy, wz));
+            if (ix + 1 < nx) maxSpeed = Math.Max(maxSpeed, SpeedAt(index + 1, wx, wy, wz));
+            if (iy > 0) maxSpeed = Math.Max(maxSpeed, SpeedAt(index - nx, wx, wy, wz));
+            if (iy + 1 < ny) maxSpeed = Math.Max(maxSpeed, SpeedAt(index + nx, wx, wy, wz));
+            if (iz > 0) maxSpeed = Math.Max(maxSpeed, SpeedAt(index - layer, wx, wy, wz));
+            if (iz + 1 < nz) maxSpeed = Math.Max(maxSpeed, SpeedAt(index + layer, wx, wy, wz));
+        }
+
+        return maxSpeed;
+    }
+
+    private static double SpeedAt(
+        int index, ReadOnlySpan<double> wx, ReadOnlySpan<double> wy, ReadOnlySpan<double> wz)
+    {
+        double ax = wx[index];
+        double ay = wy[index];
+        double az = wz[index];
+        if (!double.IsFinite(ax) || !double.IsFinite(ay) || !double.IsFinite(az))
+            throw new ArgumentException($"速度场在格 {index} 处含非有限值", nameof(wx));
+
+        return Math.Max(Math.Abs(ax), Math.Max(Math.Abs(ay), Math.Abs(az)));
     }
 
     private static double SumMass(
@@ -273,7 +320,7 @@ public static class ConservativeRemap
 
     /// <summary>按各轴行序对活动格排序，使稀疏遍历与全量遍历的面顺序一致。</summary>
     private static void PrepareOrder(
-        ActiveSet3 active, in Grid3 grid, int axis, Span<long> keys, Span<int> order)
+        ActiveSet3 active, in Grid3 grid, int axis, long[] keys, int[] order)
     {
         ReadOnlySpan<int> items = active.Items;
         int nx = grid.Nx;
@@ -388,7 +435,7 @@ public static class ConservativeRemap
         if (zMinus < 0.0)
             outflow -= zMinus;
 
-        double zPlus = iz < nz - 1 ? FluxForm.FaceVelocity(wz[index], wz[index + layer]) : wz[index];
+        double zPlus = index + layer < wz.Length ? FluxForm.FaceVelocity(wz[index], wz[index + layer]) : wz[index];
         if (zPlus > 0.0)
             outflow += zPlus;
 

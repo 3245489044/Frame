@@ -693,7 +693,8 @@ namespace MathematicalAlgorithms
         /// <summary>
         /// 物质相态判据门面：实体 / 松散 / 空气、支撑与唤醒的唯一口径。
         /// <para>实体 = <c>material ≠ 0 ∧ rho &gt; RhoMin ∧ phi &gt; SolidPhi</c>；
-        /// 空气阈值 <c>phiAir</c> 由调用方声明（本层不内置缺省值）。</para>
+        /// 松散 = <c>material ≠ 0 ∧ rho &gt; RhoMin ∧ phi ≤ SolidPhi</c>（<c>phi = 0</c> 仍属松散相）；
+        /// 空气 = <c>material = 0 ∨ rho ≤ RhoMin</c>，完整相不参与空气判定。</para>
         /// </summary>
         public static class Substance
         {
@@ -713,7 +714,7 @@ namespace MathematicalAlgorithms
             public static bool IsLoose(int material, double rho, double phi) =>
                 global::MathematicalAlgorithms.Transport.SubstancePhaseRules.IsLoose(material, rho, phi);
 
-            /// <summary>是否空气（无材质、无质量或完整相低于空气阈值）。</summary>
+            /// <summary>是否空气（无材质或无质量；<c>phiAir</c> 仅为 ABI 兼容，不再参与判定）。</summary>
             public static bool IsEmpty(int material, double rho, double phi, double phiAir) =>
                 global::MathematicalAlgorithms.Transport.SubstancePhaseRules.IsEmpty(
                     material, rho, phi, phiAir);

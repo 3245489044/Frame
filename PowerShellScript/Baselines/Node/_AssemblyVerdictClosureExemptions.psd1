@@ -104,7 +104,7 @@
            Owner = '部署/扩展装载面' }
 
         # ── AV8 聚拢健康 + 封存：只记录 / 对象非空 ──
-        @{ Rule = 'AV8'; Subject = 'AgentAssemblySegments.EStepSealAsync'
+        @{ Rule = 'AV8'; Subject = 'AgentAssemblySegments.GStepSealAsync'
            Reason = 'GatherPoints_health 只记录 issues，封存判据是对象非空；装配段落源码不在本条会话改动范围。'
            DueWhen = 'issues>0 抛红或写入裁决字段，封存按 factsCount/allAttached 等内容判据裁决。'
            Owner = 'Agent 装配裁决（运行期）' }

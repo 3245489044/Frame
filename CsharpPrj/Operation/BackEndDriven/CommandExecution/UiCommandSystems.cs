@@ -383,9 +383,9 @@ public class AssertSystem : CommandSystemBase
     /// <summary>
     /// 帧健康断言（micro，管线交付事实）：读 <see cref="SurfaceFrameHealth.Snapshot"/> 的唯一健康快照。
     /// <para>为什么需要：帧合成失败 / 合成过却一帧未上屏，此前只落 WARNING（"已按可见降级继续"），
-    /// 既不进命令失败也不进管线失败 ⇒ 用例可以在 <c>composedFrames&gt;0、deliveredFrames=0</c> 的假绿下拿 Pass。
+    /// 既不进命令失败也不进管线失败 ⇒ 用例可以在 <c>composeCalls&gt;0、deliveredFrames=0</c> 的假绿下拿 Pass。
     /// 本断言把该事实变成可判定条件。</para>
-    /// <para>语法：<c>assert frame-health composedFrames&gt;=1 deliveredFrames&gt;=1</c>。
+    /// <para>语法：<c>assert frame-health composeCalls&gt;=1 deliveredFrames&gt;=1</c>。
     /// 条件键 = 快照键（含载体明细，见 <c>SurfaceRefreshHost.HealthDeclarations</c>）；未知键判红（禁静默通过）。
     /// 本断言只回答"有没有上过屏"，不回答"上的是不是正确的那一帧"（像素正确性走 skin-pixels / skin-region）。</para>
     /// <para>判据选择：<c>deliveredFrames</c> 的唯一写点 = present 段产出出口（<c>SurfacePresentHost.EnsureComposite</c>），
@@ -398,7 +398,7 @@ public class AssertSystem : CommandSystemBase
         var conditions = InvocationTokens.Tokenize(rest);
         if (conditions.Count == 0)
         {
-            SetFailure(entity, "assert-frame-health: 缺少条件（如 composedDeliveries>=1）");
+            SetFailure(entity, "assert-frame-health: 缺少条件（如 composeCalls>=1）");
             return;
         }
 
@@ -449,7 +449,7 @@ public class AssertSystem : CommandSystemBase
         static string Read(IReadOnlyDictionary<string, object?> source, string key)
             => source.TryGetValue(key, out var value) ? FormatHealthValue(value) : "absent";
 
-        return $"state=composedFrames={Read(snapshot, "composedFrames")}"
+        return $"state=composeCalls={Read(snapshot, "composeCalls")}"
                + $", deliveredFrames={Read(snapshot, "deliveredFrames")}"
                + $", freshDeliveredFrames={Read(snapshot, "freshDeliveredFrames")}"
                + $", transientFaceBeats={Read(snapshot, "transientFaceBeats")}"

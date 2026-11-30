@@ -318,6 +318,9 @@ public class LayoutSystem
             outcome.RemainingPending,
             outcome.Converged,
             LayoutConvergencePolicy.MaxLayoutPasses);
+        // 收敛结论只有一个生产者：写面结算即记账，日志面与只读面只投影（禁第二判据）。
+        FrontEndDriven.Kernel.UiKernelEntry.RecordLayoutVerdict(
+            scope, verdict.Passes, verdict.Remaining, verdict.Converged);
 
         LastWorkStats = new LayoutWorkStats(
             candidateCount,

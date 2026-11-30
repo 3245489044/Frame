@@ -344,21 +344,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
                 cl.Left - originX, cl.Top - originY, cl.Width, cl.Height);
         }
 
+        // M3 数据面：目标几何发布给帧内核；写面仍由本投影唯一承担（Kernel 不 Apply）。
         FrontEndDriven.Kernel.UiKernelEntry.SetTargets(map);
-
-        // M3 写面切换：Kernel 成为唯一 Bounds 写者（仅当 ApplyInProjection=true）。
-        if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection)
-            return;
-
-        Control? root = null;
-        foreach (var control in map.Keys)
-        {
-            root = control.TopLevelControl;
-            break;
-        }
-
-        if (root != null)
-            FrontEndDriven.Kernel.UiKernelEntry.ApplyNow(root, scope);
     }
 
     private int ProjectScopeOnce(
@@ -398,9 +385,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             if (verdict.RequiresBasisCalibration)
             {
-                // M3 前置③：切换写面后不得以 physical 反推 ECS（否则把目标尺寸校准回旧物理值）。
-                if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection
-                    && _basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                // 基准回流：物理尺寸与目标不一致时以 physical 反推 ECS（写面唯一在本投影）。
+                if (_basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
                 {
                     BasisDecoupledCount++;
                     _needsReflowAfterProjection = true;
@@ -449,9 +435,7 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             // Bounds 写入只经 PropertyApplier 内核（单一权威）：控件能力适配（如 TextBoxBase.AutoSize=false）
             // 与像素属性路径共用，杜绝「比例投影绕过适配 → 声明高度被原生回缩」。
-            // M3 写面切换：ApplyInProjection=true 时跳过此处，由 UiKernelEntry.ApplyNow 成为唯一写者。
-            if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection)
-                PropertyApplier.ApplyBounds(control, relX, relY, cl.Width, cl.Height, _adapter);
+            PropertyApplier.ApplyBounds(control, relX, relY, cl.Width, cl.Height, _adapter);
             MarkProjected(entity, relX, relY, cl.Width, cl.Height, cl.Generation);
             changed++;
         }
@@ -500,9 +484,8 @@ public sealed class LayoutProjector : ILayoutProjectionSink
 
             if (verdict.RequiresBasisCalibration)
             {
-                // M3 前置③：splitter 走同一守卫（切换后不以 physical 反推 ECS）。
-                if (!FrontEndDriven.Kernel.UiKernelEntry.ApplyInProjection
-                    && _basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
+                // splitter 走同一基准回流口径。
+                if (_basisFeedback.TryCalibrate(entity, ProjectionStampAdapter.From(cl, relX, relY), markerStamp, physicalStamp, out var calibration))
                 {
                     BasisDecoupledCount++;
                     _needsReflowAfterProjection = true;

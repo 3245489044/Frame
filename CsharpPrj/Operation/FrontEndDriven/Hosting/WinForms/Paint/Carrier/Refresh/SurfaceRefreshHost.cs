@@ -161,7 +161,6 @@ internal sealed class SurfaceRefreshHost
     private readonly EvidenceDeclaration _captureTimeoutEvidence;
     private readonly EvidenceDeclaration _sourceInactiveEvidence;
     private readonly EvidenceDeclaration _pointerCoalesceEvidence;
-    private readonly EvidenceDeclaration _presentModelEvidence;
     private RefreshService? _service;
 
     /// <summary>正在装配的服务（失败回滚用；成功装配后清空）。</summary>
@@ -483,7 +482,7 @@ internal sealed class SurfaceRefreshHost
         // 合成调用数（进程级、跨窗口、无重置）＝ SurfaceFrameComposer.ComposeCalls；与「产出帧数」不是同一量纲。
         // Snapshot 顶层已有同名键（值优先），本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，
         // 读者无法判断它是「实跑」还是「接线」（R5）。counterScope=process 由字段语义固定。
-        ("composedFrames", ClaimScope.Executed, () => SurfaceFrameComposer.ComposeCalls),
+        ("composeCalls", ClaimScope.Executed, () => SurfaceFrameComposer.ComposeCalls),
     };
 
     internal static IReadOnlyDictionary<string, object?> HealthDetail()
@@ -533,7 +532,6 @@ internal sealed class SurfaceRefreshHost
         _captureTimeoutEvidence = _evidence.Declare("surface.capture.marshal_timeout.queue", GateKind.Conditional);
         _sourceInactiveEvidence = _evidence.Declare("surface.capture.source_inactive", GateKind.Conditional);
         _pointerCoalesceEvidence = _evidence.Declare(SurfaceLogEmission.PointerCoalesceKey, GateKind.Conditional);
-        _presentModelEvidence = _evidence.Declare("surface.frame.present_model", GateKind.Conditional);
         // 构造期不缓存「申请」：像素所有权由呈现模型状态机按证据迁移，申请值每次问唯一计划。
         _sink = new SurfaceFrameRefreshSink(Deliver);
         _renderer = new SurfaceFrameRefreshRenderer(
@@ -1287,15 +1285,19 @@ internal sealed class SurfaceRefreshHost
     /// <param name="from">迁移前模型。</param>
     /// <param name="decision">裁决（目的态 + 原因码）。</param>
     private void ReportPresentModel(SurfacePresentModel from, SurfacePresentModelDecision decision)
-        => _evidence.Emit(_presentModelEvidence, _ => new
+    {
+        // 直出，不经窗口证据折叠：迁移是「当前谁拥有像素」的唯一可检索事实，折叠掉就无法判定像素链终点。
+        var present = SurfacePresentHost.FactsOf(_form);
+        FrontEndDrivenLog.Log("surface.frame.present_model", new
         {
             window = _windowId,
             fromModel = from.ToString().ToLowerInvariant(),
             toModel = decision.Model.ToString().ToLowerInvariant(),
             reason = decision.Code,
-            // 无账本（窗口已摘除）⇒ absent：不得把「没有账本」渲染成 emptyPresents=0。
-            emptyPresents = SurfacePresentHost.PresentCounterText.Of(SurfacePresentHost.FactsOf(_form), x => x.EmptyPresents),
+            // 无账本（窗口已摘除）⇒ absent：不得把「没有账本」渲染成空交付为 0。
+            emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
         });
+    }
 
     private sealed class ProbeSnapshotScope : IDisposable
     {
@@ -2167,7 +2169,8 @@ internal sealed class SurfaceRefreshHost
             window = _windowId,
             outcome = report.Outcome,
             produced = report.Produced,
-            delivered = report.Delivered,
+            // 派发 = 帧交付到了上屏段；与「上屏段真的贴出像素」(framePresented) 是两个事实。
+            frameDispatched = report.Delivered,
             trigger = report.Trigger,
             durationMs = report.CycleMs,
             fingerprint = report.Fingerprint,
@@ -2180,11 +2183,15 @@ internal sealed class SurfaceRefreshHost
             // 帧账计数：无帧 ⇒ 占位词（G4 不变量，不再出现「帧不存在却有累计计数」）。
             lateGatherBeats = report.FrameScoped(LateGatherBeats),
             lateGatherDelivered = report.FrameScoped(LateGatherDelivered),
-            // 本窗口交付 = 账本的「合成 + 复用」（唯一账本派生；不再是刷新路径私有计数）。
-            composedDeliveries = SurfacePresentHost.PresentCounterText.Of(present, x => x.Delivered),
+            // 本窗口上屏 = 账本的「合成 + 复用」（唯一账本派生；不再是刷新路径私有计数）。
+            framePresented = SurfacePresentHost.PresentCounterText.Of(present, x => x.Delivered),
             presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
             composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
-            emptyPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.EmptyPresents),
+            // 空交付拆成四条互斥出口：两次空交付必须能定位到具体断点，不再只给一个和。
+            emptyNoHost = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoHost),
+            emptyNoSnapshot = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoSnapshot),
+            emptyNoContent = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoContent),
+            emptyNoClient = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoClient),
             // 采集侧卡数：唯一来源 = 本拍采集通道写入的 _tickCapturedCards（无采集 ⇒ 占位词，不冒充 0 张卡）。
             capturedCards = report.CapturedCardCount(),
         });
@@ -2622,7 +2629,7 @@ internal sealed class SurfaceRefreshHost
             // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（未作判断 ⇒ 占位词，不是 -1/0）。
             paintedOverlapPairs = _lastPaintedOverlapPairs is { } overlapPairs ? (object)overlapPairs : UnknownTokens.Dash,
             // 上屏链路证据（接管判据）：控件拷贝数，以及整屏求值执行数、产出 tile 数、失败数。
-            // （presentRequests/composedPresents/emptyPresents 已移到每拍健康行 frame.pipeline.health：
+            // （presentRequests/composedPresents 与四条空交付出口已移到每拍健康行 frame.pipeline.health：
             //   本行只在「采集成功」路径上执行，失败拍永远看不到它们。合成次数也不再单列第二本账：
             //   它就是 health.composedPresents。）
             cardBlits = SurfacePresentHost.PresentCounterText.Of(present, x => x.CardBlits),

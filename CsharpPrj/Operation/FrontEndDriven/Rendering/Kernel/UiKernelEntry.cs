@@ -15,14 +15,13 @@ namespace FrontEndDriven.Kernel;
 /// <summary>
 /// 帧内核入口：一次渲染事务完成后采集一帧，只读、不写界面；
 /// 事实经唯一出口 <c>ui_frame_facts</c> 落账（明细键保持 Debug）。
-/// <para>观测所有权（I9）：生产侧只往 <see cref="FrameLedger"/> 记账；<see cref="Capture"/> 是**唯一消费者**
-/// （写面事务 <see cref="ApplyNow"/> 不读观测），因此不存在「谁先跑谁吃掉观测」的双入口竞态。</para>
-/// <para>事实出口与写面开关解耦：<see cref="Capture"/> 恒落账，是否写界面由 <see cref="ApplyInProjection"/> 决定。</para>
+/// <para>观测所有权（I9）：生产侧只往 <see cref="FrameLedger"/> 记账；<see cref="Capture"/> 是**唯一消费者**，
+/// 因此不存在「谁先跑谁吃掉观测」的双入口竞态。</para>
+/// <para>写面唯一由布局投影承担；本入口只读、不写界面（禁第二写者）。</para>
 /// </summary>
 internal static class UiKernelEntry
 {
     private static readonly ConditionalWeakTable<Control, UiTransaction> Transactions = new();
-    private static readonly UiFactSink SilentSink = new(null, null);
     private static FrameFacts? _lastFacts;
 
     /// <summary>本帧观测账（唯一观测载体；消费点与复位共用同一实例）。</summary>
@@ -33,6 +32,10 @@ internal static class UiKernelEntry
 
     /// <summary>投影完成回执（M1 对账面）：投影层与帧内核各自观测同一棵控件树，两个数必须可对账。</summary>
     internal static void RecordProjection(LayoutProjectionStats stats) => FrameLedger.RecordProjection(stats);
+
+    /// <summary>布局结算裁决（收敛结论的唯一写入口；日志面只投影它）。</summary>
+    internal static void RecordLayoutVerdict(string scope, int passes, int remaining, bool converged)
+        => FrameLedger.RecordLayoutVerdict(scope, passes, remaining, converged);
 
     /// <summary>布局结算耗时（每块一个 Stopwatch；与逐类型采样窗口无关，单调可复算）。</summary>
     internal static void RecordCompute(double elapsedMs) => FrameLedger.RecordCompute(elapsedMs);
@@ -84,36 +87,6 @@ internal static class UiKernelEntry
     internal static FrameFacts? LastFacts => _lastFacts;
 
     /// <summary>
-    /// M3 写面切换开关：为 true 时由 <see cref="ApplyNow"/> 成为 <c>Control.Bounds</c> 的唯一写者，
-    /// 同时必须移除 <c>LayoutProjector</c> 内的 ApplyBounds 物理写（否则两个写者）。
-    /// <para>M4 判据：本字段删除（命中 = 0）。</para>
-    /// </summary>
-    internal static readonly bool ApplyInProjection = false;
-
-    /// <summary>
-    /// 以 Kernel 为唯一写者执行一次 Apply（Collect → Plan → Apply → Present → Commit）。
-    /// <para>只在 <see cref="ApplyInProjection"/> 为 true 后由投影入口调用；返回值 = 是否执行。</para>
-    /// <para>写面事务不读观测（<c>readObservations: false</c>）：观测只允许被事实出口消费一次。</para>
-    /// </summary>
-    internal static bool ApplyNow(Control root, string scope)
-    {
-        if (root is null || root.IsDisposed || !root.IsHandleCreated)
-            return false;
-
-        try
-        {
-            var transaction = new UiTransaction(
-                SilentSink, applyEnabled: true, GeometrySource, MaterialSource, FrameLedger, readObservations: false);
-            _lastFacts = transaction.Run(root, scope);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
     /// 渲染事务完成后的事实采集：每帧恰一条事实（与是否有变更无关）。
     /// <para>本方法是本帧观测的唯一消费者；异常不得影响主渲染路径。</para>
     /// </summary>
@@ -127,7 +100,7 @@ internal static class UiKernelEntry
 
             var transaction = Transactions.GetValue(
                 root, _ => new UiTransaction(
-                    FactsSink, applyEnabled: false, GeometrySource, MaterialSource, FrameLedger, readObservations: true));
+                    FactsSink, GeometrySource, MaterialSource, FrameLedger, readObservations: true));
             transaction.Run(root, scope);
         }
         catch (Exception)
@@ -157,10 +130,11 @@ internal static class UiKernelEntry
         var observed = facts.Observed;
         var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
         // 发射门闩：空拍/同指纹（仅测量计数未变）不重复落 Info；有实质变更（changed/totalChanged>0）强制落一条。
+        var verdict = observed.LayoutVerdict;
         var signature = scopeKey
             + "|" + facts.Changed + "|" + facts.Degraded + "|" + FormatCounts(facts.DegradedByReason)
-            + "|" + observed.Projection.Passes + "|" + observed.Projection.TotalChanged
-            + "|" + (observed.Projection.Converged ? "1" : "0")
+            + "|" + verdict.Passes + "|" + verdict.Remaining + "|" + (verdict.Converged ? "1" : "0")
+            + "|" + observed.Projection.TotalChanged + "|" + (observed.Projection.Converged ? "1" : "0")
             + "|" + observed.Theme.Changed + "|" + observed.Theme.Viewers + "|" + observed.Theme.Glass
             + "|" + observed.Anchor.Inside + "|" + observed.Anchor.Landed + "|" + observed.Anchor.Fallback;
         var force = facts.Changed > 0 || observed.Projection.TotalChanged > 0;
@@ -177,10 +151,15 @@ internal static class UiKernelEntry
             layoutMs = observed.LayoutMs,
             planMs = DurationMs(facts, "plan"),
             appliedMs = DurationMs(facts, "apply"),
-            passes = observed.Projection.Passes,
+            // 收敛结论只投影 LayoutVerdict（写面结算的唯一裁决）；投影稳定位单独成字段，禁同名两义。
+            layoutScope = verdict.Observed ? verdict.Scope : "-",
+            layoutPasses = verdict.Passes,
+            layoutRemaining = verdict.Remaining,
+            layoutConverged = verdict.Converged,
+            projectionPasses = observed.Projection.Passes,
             targets = observed.Projection.Targets,
             totalChanged = observed.Projection.TotalChanged,
-            converged = observed.Projection.Converged,
+            projectionStable = observed.Projection.Converged,
             leafCalibrations = observed.LeafCalibrations,
             degradedByReason = FormatCounts(facts.DegradedByReason),
             degradedSamples = facts.DegradedSamples,

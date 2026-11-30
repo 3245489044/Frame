@@ -112,11 +112,21 @@ internal sealed record AnchorFacts(bool Inside, bool Landed, string Fallback, st
 }
 
 /// <summary>
+/// 布局结算裁决的事实投影（唯一生产者 = <see cref="FrontEndDriven.Rendering.Systems.LayoutVerdict"/>）。
+/// <para>为什么单独成对象：收敛是单判据，写面/只读面/日志面都只投影它，禁各自再算一次。</para>
+/// </summary>
+internal readonly record struct LayoutVerdictFacts(bool Observed, string Scope, int Passes, int Remaining, bool Converged)
+{
+    internal static readonly LayoutVerdictFacts None = new(false, "-", 0, 0, false);
+}
+
+/// <summary>
 /// 事务外观测（布局/主题/锚点/光样由各自生产者记录，事务 Commit 时一次性读入）。
 /// <para>单一写者：<see cref="UiKernelEntry"/>；单一读者：<see cref="UiTransaction"/>。</para>
 /// </summary>
 internal sealed record FrameObservations(
     LayoutProjectionStats Projection,
+    LayoutVerdictFacts LayoutVerdict,
     double LayoutMs,
     int LeafCalibrations,
     ThemeFacts Theme,
@@ -125,6 +135,7 @@ internal sealed record FrameObservations(
 {
     internal static readonly FrameObservations Empty = new(
         LayoutProjectionStats.Empty,
+        LayoutVerdictFacts.None,
         0,
         0,
         ThemeFacts.None,

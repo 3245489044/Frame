@@ -262,7 +262,7 @@ public static class SurfaceWindowComposition
     /// <summary>
     /// 整窗合成次数（**投影**，不是第二本账）：唯一写者是 <see cref="SurfaceFrameComposer.ComposeCalls"/>
     /// （进程级「完整合成发起次数」，等价跳过不计）。
-    /// <para>投影前本处自增一次（第 4 本「本次是否新合成」账），与健康快照的 <c>composedFrames</c> 差在 skip 拍数；
+    /// <para>投影前本处自增一次（第 4 本「本次是否新合成」账），与健康快照的 <c>composeCalls</c> 差在 skip 拍数；
     /// 同作用域（两侧都是 <c>static</c> 进程级计数）才能投影，per-window 的呈现计数仍归窗口账本。</para>
     /// </summary>
     public static long ComposeCount => SurfaceFrameComposer.ComposeCalls;

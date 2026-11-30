@@ -253,6 +253,33 @@
             Reason             = 'fde 旧副本是陈旧模板（view/reason/action），从未由 fde 发射；Agent 发射的 5 字段版本才是真实载荷。本批把发射点收敛到 Frame（SurfaceFrameSourceDiagnostics），模板与载荷统一为声明事实五字段。'
             Evidence           = 'SkinDecoratorState.EnsureFrameSources → SurfaceFrameSourceDiagnostics.Report 载荷 new { view, available, sourcePath, fingerprint, diagnostic }；旧 reason/action 在全仓 .cs 零供值。'
             Decided            = '2026-11-30'
+        },
+        @{
+            MsgId              = 'frame.pipeline.health'
+            RemovedPlaceholders = @('composedDeliveries', 'delivered', 'emptyPresents')
+            AddedPlaceholders   = @('emptyNoClient', 'emptyNoContent', 'emptyNoHost', 'emptyNoSnapshot', 'frameDispatched', 'framePresented')
+            NewTemplate        = '[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}'
+            Reason             = '同名异义拆分：delivered 实为「帧已派发到上屏段」，composedDeliveries 实为「上屏段真的贴出像素」；旧名让 delivered=true 与 composedDeliveries=0 同行互斥（2026-11-30 日志 L51）。emptyPresents 是四条空交付出口之和，求和后无法定位断点 ⇒ 拆成 NoHost/NoSnapshot/NoContent/NoClient。'
+            Evidence           = 'SurfaceRefreshHost.cs EmitCycleHealthRow：frameDispatched = report.Delivered；framePresented = present.Delivered；四出口取 PresentLedger.EmptyNoHost/EmptyNoSnapshot/EmptyNoContent/EmptyNoClient。'
+            Decided            = '2026-11-30'
+        },
+        @{
+            MsgId              = 'surface.frame.composed'
+            RemovedPlaceholders = @('backend', 'engineReady', 'planDegradationKinds', 'planDegradations')
+            AddedPlaceholders   = @('engineAvailable', 'frameBackend')
+            NewTemplate        = '[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}'
+            Reason             = 'backend={backend} 与 engineReady={engineReady} 同行被读成「引擎就绪即走引擎」，实际两者可合法并存（backend=cpu 是该帧实际后端，engineReady 是能力就绪）⇒ 改名 frameBackend / engineAvailable；planDegradations/planDegradationKinds 按声明算出的预期降级，没有任何消费者（像素与判据都由帧级 degradations 决定）⇒ 删除。'
+            Evidence           = 'SurfaceFrameComposer.cs Compose 的 composed 载荷；2026-11-30 日志 L50/L57 两帧 planDegradations=31 与 planDegradationKinds 逐字相同。'
+            Decided            = '2026-11-30'
+        },
+        @{
+            MsgId              = 'ui_frame_facts'
+            RemovedPlaceholders = @('converged', 'passes')
+            AddedPlaceholders   = @('layoutConverged', 'layoutPasses', 'layoutRemaining', 'layoutScope', 'projectionPasses', 'projectionStable')
+            NewTemplate        = '[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, layoutScope={layoutScope}, layoutPasses={layoutPasses}, layoutRemaining={layoutRemaining}, layoutConverged={layoutConverged}, projectionPasses={projectionPasses}, targets={targets}, totalChanged={totalChanged}, projectionStable={projectionStable}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}'
+            Reason             = 'converged 与 passes 原先取自 LayoutProjectionStats，与 LayoutSystem 的 LayoutVerdict 是两个判据，曾同 scope 先报 remaining=33/passes=0 再报 converged=true（2026-11-30 日志 L27/L29）⇒ 收敛结论只保留 LayoutVerdict 投影（layoutScope/Passes/Remaining/Converged），投影度量改名 projectionPasses/projectionStable，禁同名两义。'
+            Evidence           = 'UiKernelEntry.EmitFrameFacts 读 observed.LayoutVerdict；写入口 LayoutSystem.cs 的 LayoutVerdict.Of 后 UiKernelEntry.RecordLayoutVerdict。'
+            Decided            = '2026-11-30'
         }
     )
 }

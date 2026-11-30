@@ -1398,7 +1398,7 @@
       ]
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, backend={backend}, ambient={ambient}, quality={quality}, engineReady={engineReady}, degradations={degradations}, planDegradations={planDegradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, planDegradationKinds={planDegradationKinds}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}",
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1431,7 +1431,7 @@
       "role": "fact.detail"
     },
     "frame.pipeline.health": {
-      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, delivered={delivered}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, composedDeliveries={composedDeliveries}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, capturedCards={capturedCards}",
+      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",
@@ -1937,7 +1937,7 @@
       "role": "fact.detail"
     },
     "ui_frame_facts": {
-      "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, passes={passes}, targets={targets}, totalChanged={totalChanged}, converged={converged}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
+      "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, layoutScope={layoutScope}, layoutPasses={layoutPasses}, layoutRemaining={layoutRemaining}, layoutConverged={layoutConverged}, projectionPasses={projectionPasses}, targets={targets}, totalChanged={totalChanged}, projectionStable={projectionStable}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",

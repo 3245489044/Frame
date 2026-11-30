@@ -618,8 +618,8 @@ internal static class SurfacePresentHost
         // 排序真源是快照的 OrderedKeys（Depth → 面积↓ → Key，由 Composer 唯一产出）。
         var order = SurfacePresentOrder.Of(snapshot, SkinDecorator.ComposedCardsByKey(form));
 
-        // 几何一致性判据：快照采集的几何是否仍是控件当前几何。位移不改内容代次，故必须独立比对；
-        // 不一致时仍允许合成（避免冻结画面），但切片只能按「已发布几何」裁剪，不能按控件当前矩形裁。
+        // 几何一致性判据：快照采集的几何是否仍是控件当前几何。位移不改内容代次，故必须独立比对。
+        // 不一致 ⇒ 本拍不出像素（错位图不得照发）：控件按代次守卫回退自绘，下一张同几何快照再合成。
         var liveStamp = SurfaceGeometryStamp.OfComposed(order.Cards);
         if (snapshot.GeometryStamp != 0 && liveStamp != snapshot.GeometryStamp)
         {
@@ -635,6 +635,11 @@ internal static class SurfacePresentHost
                     cards = order.Cards.Count,
                 });
             }
+
+            hook.DirtyFull = true;
+            hook.Record(PresentOutcome.EmptyNoContent);
+            SurfaceRefreshHost.ObservePresent(form, composed: false);
+            return CompositeOutcome.Missing;
         }
 
         // 渲染目标按**窗口**归属：本窗口账本持有这张位图，尺寸变化才换新（旧图随所有权交还释放）。

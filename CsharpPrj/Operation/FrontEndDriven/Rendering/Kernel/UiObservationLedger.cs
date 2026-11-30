@@ -15,6 +15,7 @@ namespace FrontEndDriven.Kernel;
 internal sealed class UiObservationLedger
 {
     private LayoutProjectionStats _projection = LayoutProjectionStats.Empty;
+    private LayoutVerdictFacts _layoutVerdict = LayoutVerdictFacts.None;
     private double _layoutMs;
     private long _leafCalibrations;
     private int _themeBindBytes;
@@ -22,8 +23,13 @@ internal sealed class UiObservationLedger
     private int _themeViewers;
     private string _themeGlass = "-";
 
-    /// <summary>最近一次布局投影度量（目标数/变更数/收敛位）。</summary>
+    /// <summary>最近一次布局投影度量（目标数/变更数/投影稳定位）。</summary>
     internal void RecordProjection(LayoutProjectionStats stats) => _projection = stats;
+
+    /// <summary>布局结算裁决（收敛结论的唯一载体；投影稳定位不参与本字段）。</summary>
+    internal void RecordLayoutVerdict(string scope, int passes, int remaining, bool converged)
+        => _layoutVerdict = new LayoutVerdictFacts(
+            true, string.IsNullOrEmpty(scope) ? "(all)" : scope, passes, remaining, converged);
 
     /// <summary>布局结算耗时（每块一个 Stopwatch；≤0 不计入，保持「空样本不占窗口」）。</summary>
     internal void RecordCompute(double elapsedMs)
@@ -67,6 +73,7 @@ internal sealed class UiObservationLedger
 
         var observed = new FrameObservations(
             _projection,
+            _layoutVerdict,
             Math.Round(_layoutMs, 1),
             unchecked((int)_leafCalibrations),
             theme,
@@ -81,6 +88,7 @@ internal sealed class UiObservationLedger
     internal void Reset()
     {
         _projection = LayoutProjectionStats.Empty;
+        _layoutVerdict = LayoutVerdictFacts.None;
         _layoutMs = 0;
         _leafCalibrations = 0;
         _themeBindBytes = 0;

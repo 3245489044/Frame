@@ -290,7 +290,8 @@ public static class SurfaceFrameHealth
         var chain = PresentationChain;
         var snapshot = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["composedFrames"] = ComposedFrames,
+            // 键名即口径：这是**合成调用次数**，不是「上过屏的帧数」（后者读 framePresented / deliveredFrames）。
+            ["composeCalls"] = ComposedFrames,
             // 跳过拍与合成拍同账本两列投影：合计 = 本窗口被判定「无需重合成」的拍数，不再是第二本「新合成」账。
             ["composeSkips"] = ComposeSkips,
             // 「未打开/无阻塞」也是「无值」，与其它缺值同一占位词（不再让 null 直出到日志里，

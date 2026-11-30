@@ -1471,9 +1471,8 @@ public sealed class SurfaceFrameComposer
 
         // A2 采样：首 3 帧必打；可见化字段（glass/quality/blur/backend/engineReady/ambient/degradations）
         // 任一变化必打；其余按 1s 兜底。B2/B3/B4 依赖 glass/quality/blur，三者始终在同一行里，抽样不影响判定。
-        // 本帧/计划两份清单各取一次结构体：kinds 与 subjects 必须从**同一个实例**投影，不得各算一遍。
+        // 帧级清单取一次结构体：kinds 与 subjects 必须从**同一个实例**投影，不得各算一遍。
         var frameDegradations = snapshot.FrameDegradations;
-        var planDegradationSet = snapshot.PlanDegradations;
         // E1：`glass` 只回答「选层规格」，本字段回答「本帧实际兑现」。同帧有卡回退 CPU 时，
         // 两者必须能并存而不自相矛盾（T2 + cpu + optics=blur 才是像素真相）。
         var glassRealized = DescribeRealizedGlass(
@@ -1527,20 +1526,19 @@ public sealed class SurfaceFrameComposer
                 window = snapshot.WindowId,
                 generation,
                 cards = faces.Count,
-                backend = backend.Kind.ToString().ToLowerInvariant(),
+                // 本帧实际后端（不是能力声明）：与 engineAvailable 是两个问题。
+                frameBackend = backend.Kind.ToString().ToLowerInvariant(),
                 ambient = snapshot.AmbientEnabled,
                 quality = snapshot.QualityProfile,
-                engineReady = snapshot.EngineReady,
+                // 引擎后端是否就绪：可与 frameBackend=cpu 合法并存（就绪 ≠ 本帧走引擎）。
+                engineAvailable = snapshot.EngineReady,
                 degradations = frameDegradations.Count,
-                // 计划级条数直接取采集产物的原始条数（不再为计数单独物化一份 List / Set 再取 Count）。
-                planDegradations = planIssues.Count,
                 // 降级分类基数（kind → 条目数）：只报总数时「多少条与材质相关」无法复算，任何拆分都只能是推算。
                 degradationKinds = frameDegradations.RenderKinds(),
                 // 主体清单压缩为「subjects=N + hash」：集合几乎不变、逐项内联占单行约 79% 字节且无判定力。
                 // 模板占位符 degradationSubjects 不变（L2），只改值的形态；明细由 SurfaceDegradationSet.RenderSubjects 供报告使用。
                 // subjects= 前缀是口径声明：degradations 是条目数，本字段是去重主体数，两者不得再以无名数字并列。
                 degradationSubjects = frameDegradations.RenderSubjectsDigest(),
-                planDegradationKinds = planDegradationSet.RenderKinds(),
                 // 玻璃选层可见化：帧合成是像素决策点，必须能直接看出**本帧实际**是否被钳到 Opaque。
                 // 取值 = 窗口档与**参与玻璃判定的槽**的实际档取最严（卡循环累计，见 `frameGlassTier`；
                 // 显式 NonGlass 的宿主壳/叶子不进集合）；原因与档同源，因此 `glass=Unsupported` 时

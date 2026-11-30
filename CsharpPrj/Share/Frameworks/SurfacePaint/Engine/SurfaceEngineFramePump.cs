@@ -453,7 +453,8 @@ public static class SurfaceEngineFramePump
             // 材质自身的 backdrop 层由上面唯一一条基底项替代（避免双画/双采样）。
             if (spec.Kind == LayerPrimitive.Backdrop)
             {
-                if (!hasBackdropItem)
+                // 需求侧不需要背板时，缺基底不是降级（避免 demand=not-required 常态化刷降级面）。
+                if (!hasBackdropItem && backdropProvision.Needed)
                 {
                     LogDegraded(
                         log, BackdropAbsenceCode(backdropProvision),

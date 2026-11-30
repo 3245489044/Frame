@@ -3,9 +3,9 @@
   "note": "声明闭合孤儿豁免册（F3）。每条 = implId + Reason + DueWhen；implId 为已注册实现名（结构事实）。门禁与运行期共读本文件（单源，禁两份）。收敛期到点即移除条目。",
   "items": [],
   "ratchet": {
-    "orphanImplMax": 405,
+    "orphanImplMax": 1,
     "closureRateAtPin": 0.2684,
-    "pinnedAt": "2026-11-14",
-    "note": "只许降不许升：remaining（已注册实现不在声明面内、且未列入 items）超过 orphanImplMax 即抛 decl.orphan-impl-ratchet。不在本批直接转 Throw 的原因：当前 405 孤儿 / 闭合率 26.84%，立刻阻断会让每次启动失败；棘轮只拦回归，清理后把此值下调（禁止上调）。"
+    "pinnedAt": "2026-11-30",
+    "note": "只许降不许升：remaining（已注册实现不在声明面内、且未列入 items）超过 orphanImplMax 即判 regressed。基线跟随实测（当前 remaining=1），任何新增孤儿都会触发；禁止上调。"
   }
 }

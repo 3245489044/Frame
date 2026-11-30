@@ -3,7 +3,7 @@ namespace MathematicalAlgorithms.Transport;
 /// <summary>物质格相态：材质、密度、完整相三者联合判定的唯一分类。</summary>
 public enum SubstancePhase : byte
 {
-    /// <summary>空气：无材质、无质量，或完整相已低于空气阈值（可从活动集剔除）。</summary>
+    /// <summary>空气：无材质或无质量（完整相不再参与空气判定，phi=0 仍属松散相）。</summary>
     Empty = 0,
 
     /// <summary>松散相：有材质、有质量，但完整相不足以视为整块实体。</summary>
@@ -17,8 +17,9 @@ public enum SubstancePhase : byte
 /// 物质相态判据（纯函数、无状态）：实体 / 松散 / 空气的唯一口径。
 /// <para>实体：<c>material ≠ 0 ∧ rho &gt; <see cref="RhoMin"/> ∧ phi &gt; <see cref="SolidPhi"/></c>。</para>
 /// <para>松散：<c>material ≠ 0 ∧ rho &gt; <see cref="RhoMin"/> ∧ phi ≤ <see cref="SolidPhi"/></c>。</para>
-/// <para>空气：<c>material = 0 ∨ rho ≤ <see cref="RhoMin"/> ∨ phi ≤ phiAir</c>；
-/// <c>phiAir</c> 由调用方按分辨率与数值精度声明，本层不内置缺省值，避免两处阈值分叉。</para>
+/// <para>空气：<c>material = 0 ∨ rho ≤ <see cref="RhoMin"/></c>。完整相不参与空气判定：
+/// <c>phi = 0</c> 的坑内物质仍是松散相，必须与碎片走同一条输运/派生路径。</para>
+/// <para><c>phiAir</c> 参数仅为 ABI 兼容保留，不再参与判定。</para>
 /// <para>支撑：下方格必须是整块实体（松散物质不支撑上层）；世界底面的判定由调用方处理。</para>
 /// </summary>
 public static class SubstancePhaseRules
@@ -37,9 +38,13 @@ public static class SubstancePhaseRules
     public static bool IsLoose(int material, double rho, double phi)
         => material != 0 && rho > RhoMin && phi <= SolidPhi;
 
-    /// <summary>是否空气（无材质、无质量或完整相低于空气阈值）。</summary>
+    /// <summary>是否空气（无材质或无质量；完整相不参与判定）。</summary>
+    public static bool IsEmpty(int material, double rho, double phi)
+        => material == 0 || rho <= RhoMin;
+
+    /// <summary>ABI 兼容重载；<c>phiAir</c> 不再参与判定。</summary>
     public static bool IsEmpty(int material, double rho, double phi, double phiAir)
-        => material == 0 || rho <= RhoMin || phi <= phiAir;
+        => IsEmpty(material, rho, phi);
 
     /// <summary>相态分类：空气优先，其次整块，最后松散（三者互斥且完备）。</summary>
     public static SubstancePhase Classify(int material, double rho, double phi, double phiAir)

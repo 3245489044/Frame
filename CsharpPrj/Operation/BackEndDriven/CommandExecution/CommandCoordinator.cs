@@ -5,6 +5,7 @@ using ECS.Core;
 using ExecutionFramework.Engine.Core;
 using Modules.Threading;
 using FrameworkAbstractions.ComponentRegistry;
+using FrameworkAbstractions.Execution;
 using BackEndDriven.Diagnostics;
 using BackEndDriven.CommandExecution.Context;
 using Modules.Parsing.Parsing;
@@ -483,6 +484,21 @@ public class CommandSystemCoordinator
         // 成功路径无需再 Stop：MarkFailed 已 Stop 并记录时长；此处 Stop 为无效操作（sw 仅被 MarkFailed 消费）。
     }
 
+    /// <summary>
+    /// 在命令边界内执行异步命令系统：令牌与预算写入 <see cref="ExecutionBoundary"/>，
+    /// 供函数注册表下游（UI 端口 / 持久化 / 业务等待）读取同一枚令牌，避免逐层拼装。
+    /// </summary>
+    private static async Task RunWithinBoundaryAsync(
+        IAsyncCommandSystem system,
+        Entity entity,
+        CommandMetaComponent meta,
+        CancellationToken token,
+        long budgetMs)
+    {
+        using var boundary = ExecutionBoundary.Enter(token, budgetMs);
+        await system.ExecuteAsync(entity, meta, token).ConfigureAwait(false);
+    }
+
     /// <summary>异步命令处理：实现 <see cref="IAsyncCommandSystem"/> 的命令以 await 执行，其余走同步。</summary>
     private async Task ProcessEntityAsync(Entity entity, CommandPipelineContext? ctx = null)
     {
@@ -528,8 +544,10 @@ public class CommandSystemCoordinator
                     if (budgetMs is { } declaredMs)
                     {
                         var outer = (ctx?.Termination ?? TerminationScope.Current)?.Token ?? CancellationToken.None;
+                        // 令牌与截止时刻在命令边界内单源：下游端口/持久化/业务等待只读 ExecutionBoundary，
+                        // 不再各自声明 CancellationToken.None（2026-11-30 #79 取消卡死的根因）。
                         var run = await ExecutionBudgetPolicy.RunAsync(
-                            ct => asyncSystem.ExecuteAsync(entity, meta, ct),
+                            ct => RunWithinBoundaryAsync(asyncSystem, entity, meta, ct, declaredMs),
                             declaredMs,
                             outer).ConfigureAwait(false);
 
@@ -558,6 +576,10 @@ public class CommandSystemCoordinator
                     }
                     else
                     {
+                        // 未设上界（显式回退）：仍进入边界，保证下游端口拿到同一枚宿主终止令牌。
+                        using var boundary = ExecutionBoundary.Enter(
+                            (ctx?.Termination ?? TerminationScope.Current)?.Token ?? CancellationToken.None,
+                            0);
                         await asyncSystem.ExecuteAsync(entity, meta).ConfigureAwait(false);
                     }
                 }

@@ -145,31 +145,39 @@ public static class LogContractViolations
 
     private static System.Threading.Timer? _summaryTimer;
     private static int _summaryScheduled;
-    private static int _lastFlushed;
+    private static string _lastFlushedSignature = string.Empty;
 
     /// <summary>
     /// 启动末尾/周期汇总：把逐键 WARN 收敛为一条台账行，保留可 grep 的 <see cref="Marker"/>。
     /// 为什么不在每次 Register 时打印：一条模板缺失会把业务正文整条吞掉，却只留下十几条
     /// “模板缺失”噪声；汇总行让“丢了什么”集中可查（样本按 msgId 列出）。
+    /// <para>
+    /// 去重口径 = **键集合变化**（不是出现次数变化）：同一键重复只会推高 occurrences，
+    /// 旧实现每次都把整张总账重打一遍（2026-11-30 一次启动打了 5 遍）。
+    /// </para>
     /// </summary>
     public static void FlushSummary()
     {
-        var total = Total;
-        if (total == 0 || total == Volatile.Read(ref _lastFlushed)) return;
-        Interlocked.Exchange(ref _lastFlushed, total);
+        var rows = Snapshot();
+        if (rows.Count == 0) return;
 
+        var signature = string.Join("|", rows.Select(row => row.Kind + ":" + row.MsgId));
+        if (string.Equals(signature, Volatile.Read(ref _lastFlushedSignature), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Volatile.Write(ref _lastFlushedSignature, signature);
+
+        var total = Total;
         var builder = new StringBuilder();
         builder.Append('[').Append(Marker).Append("] summary: keys=")
-            .Append(Count).Append(", occurrences=").Append(total);
+            .Append(rows.Count).Append(", occurrences=").Append(total);
 
-        var rows = Snapshot();
-        if (rows.Count > 0)
-        {
-            builder.Append(", top=[");
-            builder.Append(string.Join("; ", rows.Take(8).Select(row =>
-                $"{row.Kind}:{row.MsgId}:x{row.Occurrences}")));
-            builder.Append(']');
-        }
+        builder.Append(", top=[");
+        builder.Append(string.Join("; ", rows.Take(8).Select(row =>
+            $"{row.Kind}:{row.MsgId}:x{row.Occurrences}")));
+        builder.Append(']');
 
         LogRepository.Write("WARN", "System", "LogContract", builder.ToString(), msgId: null,
             collapseKey: $"{Marker}|summary");
@@ -213,7 +221,7 @@ public static class LogContractViolations
     {
         _rows.Clear();
         Interlocked.Exchange(ref _total, 0);
-        Interlocked.Exchange(ref _lastFlushed, 0);
+        Volatile.Write(ref _lastFlushedSignature, string.Empty);
         Interlocked.Exchange(ref _summaryScheduled, 0);
         _summaryTimer?.Dispose();
         _summaryTimer = null;

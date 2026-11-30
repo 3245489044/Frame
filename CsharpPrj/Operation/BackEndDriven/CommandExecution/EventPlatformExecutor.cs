@@ -1,5 +1,6 @@
 using BackEndDriven.Diagnostics;
 using FrameworkAbstractions.ComponentRegistry;
+using FrameworkAbstractions.Execution;
 using FrameworkAbstractions.WinFormsAbstractions;
 using Share.EventBindingOrchestrator.Abstractions;
 
@@ -75,7 +76,9 @@ public static class EventPlatformExecutor
                 Error: "IEventPlatform 未注册到 AppServiceProvider");
         }
 
-        var result = await platform.InvokeFunctionAsync(functionName, parameters, Source, timeoutMs ?? DefaultTimeoutMs, scope)
+        // 时限单源：函数预算不得越过命令边界剩余值（边界外行为不变）。
+        var effectiveTimeoutMs = ExecutionBoundary.ClampBudgetMs(timeoutMs ?? DefaultTimeoutMs);
+        var result = await platform.InvokeFunctionAsync(functionName, parameters, Source, effectiveTimeoutMs, scope)
             .ConfigureAwait(false);
         return new EventPlatformInvocation(result, Error: null);
     }

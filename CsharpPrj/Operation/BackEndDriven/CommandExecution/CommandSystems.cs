@@ -10,6 +10,7 @@ using BackEndDriven.Diagnostics;
 using Common.Diagnostics;
 using Common.PlaceholderFramework.Core;
 using FrameworkAbstractions.ComponentRegistry;
+using FrameworkAbstractions.Execution;
 using FrameworkAbstractions.WinFormsAbstractions;
 using Modules.Parsing.Parsing;
 using Modules.Threading;
@@ -86,7 +87,11 @@ public class SleepSystem : CommandSystemBase, IAsyncCommandSystem
     /// A 线：声明等待改为 await <see cref="Task.Delay(int, CancellationToken)"/>——命令线程恰为 UI 线程时也不再钉死消息泵
     /// （同步 <c>Thread.Sleep</c>/<c>GetResult()</c> 会让「等 UI 稳定」的脚本自锁）。取消语义保持不变。
     /// </summary>
-    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
+    public Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
+        => ExecuteAsync(entity, meta, ExecutionBoundary.Token);
+
+    /// <summary>预算感知：命令级截止令牌优先；未进边界时退回宿主终止令牌（保持宿主关窗可中断）。</summary>
+    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
     {
         if (meta.Target == null || !int.TryParse(meta.Target, out var ms))
         {
@@ -109,7 +114,10 @@ public class SleepSystem : CommandSystemBase, IAsyncCommandSystem
         }
 
         // F4.7：可取消等待（宿主终止/窗体关闭即中断），不再用不可取消的 Thread.Sleep。
-        var token = TerminationScope.Current?.Token ?? CancellationToken.None;
+        // 预算感知：命令级令牌优先；未进边界时才退回宿主终止令牌。
+        var token = cancellationToken.CanBeCanceled
+            ? cancellationToken
+            : (TerminationScope.Current?.Token ?? CancellationToken.None);
         await Task.Delay(ms, token).ConfigureAwait(false);
         SetSuccess(entity);
     }
@@ -160,6 +168,10 @@ public class SideloadSystem : CommandSystemBase, IAsyncCommandSystem
     /// <summary>同步兼容入口：协调器已改走 <see cref="ExecuteAsync"/>；此处只允许非 UI 线程（等待策略执行判据）。</summary>
     public override void Execute(Entity entity, CommandMetaComponent meta)
         => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(SideloadSystem));
+
+    /// <summary>预算感知重载：配置读取是短同步段，不消费令牌——显式声明丢弃，避免接口默认实现再次掩盖。</summary>
+    public Task ExecuteAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
+        => ExecuteAsync(entity, meta);
 
     public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
     {
@@ -251,6 +263,10 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
     public override void Execute(Entity entity, CommandMetaComponent meta)
         => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(LoadSystem));
 
+    /// <summary>预算感知重载：配置加载是短同步段，不消费令牌——显式声明丢弃，避免接口默认实现再次掩盖。</summary>
+    public Task ExecuteAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
+        => ExecuteAsync(entity, meta);
+
     public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
     {
         var target = meta.Target;
@@ -341,7 +357,14 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
     }
 
     /// <summary>异步路径：await 而非同步阻塞，供长时间异步函数（如 Cline_PoolReady）不钉死命令线程。</summary>
-    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
+    public Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
+        => ExecuteAsync(entity, meta, ExecutionBoundary.Token);
+
+    /// <summary>
+    /// 预算感知异步路径：令牌进入 <see cref="ExecutionBoundary"/> 后由下游端口读取；
+    /// 函数预算在 <see cref="EventPlatformExecutor"/> 内按边界剩余值收紧（只允许更小）。
+    /// </summary>
+    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
     {
         if (!TryParseExec(meta, out var target, out var parameters, out var commandTimeoutMs, out var outputTarget, out var expectedContains, out var expectedJson))
         {

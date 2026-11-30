@@ -1,13 +1,13 @@
 namespace MathematicalAlgorithms.Geometry;
 
 /// <summary>
-/// 刚体碰撞查询端口：只回答「该 1cm 整数格是否实体」。
-/// <para>宿主以统一实体判据实现（Card 侧 = <c>SubstanceQuery.SolidCm</c>），
-/// 积分器不依赖任何世界状态类型。</para>
+/// 刚体碰撞查询端口：刚体以给定质心摆位时是否与静态实体重叠。
+/// <para>形状由宿主决定（Card 侧 = 该块的 16cm 格集，与页渲染同一实体判据），
+/// 积分器只做扫掠与解嵌，不依赖任何世界状态类型。</para>
 /// </summary>
 public interface IRigidWorld
 {
-    bool Solid(int xi, int yi, int zi);
+    bool Overlaps(in Vec3d centerCm);
 }
 
 /// <summary>刚体一步状态：位姿、线/角速度、主惯量对角项、睡眠计时。</summary>
@@ -20,7 +20,7 @@ public readonly record struct RigidState(
     double SleepTimerS,
     bool Awake);
 
-/// <summary>刚体一步输入：重力、阻尼、睡眠阈值、地面、块半径与子步位移上限。</summary>
+/// <summary>刚体一步输入：重力、阻尼、睡眠阈值、地面、块半径/半高与子步位移上限。</summary>
 public readonly record struct RigidStepInput(
     double DtSeconds,
     double GravityCmPerSec2,
@@ -30,15 +30,16 @@ public readonly record struct RigidStepInput(
     double SleepHoldSeconds,
     double GroundYcm,
     double RadiusCm,
-    double MaxSubstepCm = 8.0);
+    double MaxSubstepCm = 8.0,
+    double HalfHeightCm = -1.0);
 
 /// <summary>
 /// 6DOF 刚体一步积分 + 子步扫掠碰撞 + 地面接触 + 睡眠判据。纯函数、无分配、无宿主类型。
 /// <para>重力按 <paramref name="RigidStepInput.GravityCmPerSec2"/> 的正值向下施加；
 /// 睡眠速度为「质心速度 + 角速度贡献」的折算值 <c>|v| + |ω|·R</c>。</para>
-/// <para>碰撞：单步位移按 <see cref="RigidStepInput.MaxSubstepCm"/> 拆子步，每子步用
-/// 「块心 + 三轴半径探针」的球近似对 <see cref="IRigidWorld"/> 做扫掠；命中则二分回退到
-/// 最后一个自由位置并消去主轴法向速度，杜绝碎块穿透薄墙。</para>
+/// <para>碰撞：单步位移按 <see cref="RigidStepInput.MaxSubstepCm"/> 拆子步，每子步对
+/// <see cref="IRigidWorld.Overlaps"/> 做真实扫掠（终点重叠则二分回退到最后一个自由位置）；
+/// 起点已重叠时沿最近轴向解嵌，绝不放行。</para>
 /// </summary>
 public static class RigidBodyIntegrate
 {
@@ -63,15 +64,16 @@ public static class RigidBodyIntegrate
     /// <summary>子步位移上限缺省值（cm）：小于最薄墙体（14.4cm）的一半。</summary>
     private const double DefaultMaxSubstepCm = 8.0;
 
-    private const double InvSqrt3 = 0.5773502691896258;
+    /// <summary>解嵌时单轴试探的最大距离（cm，约 8 个 16cm 格）。</summary>
+    private const double MaxDepenetrationCm = 128.0;
 
-    /// <summary>碰撞探针皮肤（cm）：贴合面不判碰，避免贴地时误报「已嵌入」。</summary>
-    private const double ProbeSkinCm = 0.5;
+    /// <summary>解嵌试探步长（cm）：先粗后细，最近自由位置优先。</summary>
+    private const double DepenetrationStepCm = 2.0;
 
     /// <summary>无碰撞世界：只做地面接触的退化路径。</summary>
     private readonly struct NoWorld : IRigidWorld
     {
-        public bool Solid(int xi, int yi, int zi) => false;
+        public bool Overlaps(in Vec3d centerCm) => false;
     }
 
     public static RigidState Step(in RigidState state, in RigidStepInput input) =>
@@ -90,7 +92,8 @@ public static class RigidBodyIntegrate
         double dt = input.DtSeconds;
         double gravity = input.GravityCmPerSec2;
         double radius = Math.Max(0, input.RadiusCm);
-        double floor = input.GroundYcm + radius;
+        double halfHeight = input.HalfHeightCm > 0 ? input.HalfHeightCm : radius;
+        double floor = input.GroundYcm + halfHeight;
 
         var v = state.LinearVelocityCmS;
         var omega = state.AngularVelocityRadS;
@@ -137,12 +140,17 @@ public static class RigidBodyIntegrate
             var from = pos;
             var to = pos + v * h;
 
-            if (radius > 0 && Blocked(world, from, radius, v))
+            if (world.Overlaps(from))
             {
-                // 已嵌在实体里（初值异常）：允许移动脱离，不再反复回退。
-                pos = to;
+                // 已嵌入：解嵌到最近自由位置；解不出来就原地保持，绝不放行穿墙。
+                if (TryDepenetrate(world, from, v, radius, out var free))
+                {
+                    pos = free;
+                    v = WallResponse(v);
+                    omega *= WallAngularDamping;
+                }
             }
-            else if (radius > 0 && Blocked(world, to, radius, v))
+            else if (world.Overlaps(to))
             {
                 // 沿本子步回退到最后一个自由位置，再消去主轴法向速度。
                 double lo = 0.0;
@@ -151,7 +159,7 @@ public static class RigidBodyIntegrate
                 {
                     double mid = 0.5 * (lo + hi);
                     var sample = from + (to - from) * mid;
-                    if (Blocked(world, sample, radius, v)) hi = mid;
+                    if (world.Overlaps(sample)) hi = mid;
                     else lo = mid;
                 }
 
@@ -220,42 +228,39 @@ public static class RigidBodyIntegrate
     }
 
     /// <summary>
-    /// 块体的球近似碰撞探针：块心格 + 沿运动方向的 ±R（按速度符号选朝向）+ 对角探针。
-    /// <para>只探「将要进入」的一侧；半径留 <see cref="ProbeSkinCm"/> 皮肤，
-    /// 避免贴合地面时把相切的实体格误判成已嵌墙。</para>
+    /// 解嵌：从 <paramref name="center"/> 出发，按距离由近到远在六个轴向试探，
+    /// 返回最近的无重叠位置。优先向上（碎块堆叠的自然逃逸方向）。
     /// </summary>
-    private static bool Blocked<TWorld>(TWorld world, in Vec3d center, double radius, in Vec3d velocity)
+    private static bool TryDepenetrate<TWorld>(TWorld world, in Vec3d center, in Vec3d velocity,
+                                               double radius, out Vec3d free)
         where TWorld : struct, IRigidWorld
     {
-        int cx = (int)Math.Floor(center.X);
-        int cy = (int)Math.Floor(center.Y);
-        int cz = (int)Math.Floor(center.Z);
-        if (world.Solid(cx, cy, cz)) return true;
+        double max = Math.Max(32.0, radius * 2.0 + 16.0);
+        if (max > MaxDepenetrationCm) max = MaxDepenetrationCm;
 
-        double r = radius - ProbeSkinCm;
-        if (r <= 0) return false;
+        var horizontal = new Vec3d(velocity.X, 0, velocity.Z);
+        double length = horizontal.Length;
+        var hdir = length > 1e-9 ? horizontal * (1.0 / length) : new Vec3d(0, 0, 1);
 
-        int sx = Math.Sign(velocity.X);
-        int sy = Math.Sign(velocity.Y);
-        int sz = Math.Sign(velocity.Z);
-        if (sx == 0 && sy == 0 && sz == 0) return false;
+        for (double d = DepenetrationStepCm; d <= max; d += DepenetrationStepCm)
+        {
+            var candidate = center + new Vec3d(0, d, 0);
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            candidate = center + hdir * d;
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            candidate = center + new Vec3d(d, 0, 0);
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            candidate = center + new Vec3d(-d, 0, 0);
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            candidate = center + new Vec3d(0, 0, d);
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            candidate = center + new Vec3d(0, 0, -d);
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            candidate = center + new Vec3d(0, -d, 0);
+            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+        }
 
-        if (sx != 0 && world.Solid((int)Math.Floor(center.X + sx * r), cy, cz)) return true;
-        if (sy != 0 && world.Solid(cx, (int)Math.Floor(center.Y + sy * r), cz)) return true;
-        if (sz != 0 && world.Solid(cx, cy, (int)Math.Floor(center.Z + sz * r))) return true;
-
-        double d = r * InvSqrt3;
-        if (d <= 0) return false;
-
-        int px = (int)Math.Floor(center.X + sx * d);
-        int py = (int)Math.Floor(center.Y + sy * d);
-        int pz = (int)Math.Floor(center.Z + sz * d);
-
-        if (sx != 0 && sy != 0 && world.Solid(px, py, cz)) return true;
-        if (sx != 0 && sz != 0 && world.Solid(px, cy, pz)) return true;
-        if (sy != 0 && sz != 0 && world.Solid(cx, py, pz)) return true;
-        if (sx != 0 && sy != 0 && sz != 0 && world.Solid(px, py, pz)) return true;
-
+        free = center;
         return false;
     }
 

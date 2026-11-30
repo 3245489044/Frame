@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using ContractFramework.Runtime;
 using Modules.Threading;
 
@@ -77,16 +79,15 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
 
     public void OnCommandBegin(int index, string rawCommand, string? action, string? target)
     {
-        // R1（条件写环）：健康/快命令不写执行轨迹环，保持零开销——仅显式追踪(BeginTrace)才入环。
-        // 失败/卡死路径（OnCommandFailure / 取证块）仍无条件写环，保证卡死取证能读到前序命令上下文。
-        if (!_options.BeginTrace) return;
+        // 轨迹环常开（容量有界）：诊断开关只控制"是否打印"，不再控制"是否记录"。
+        // 2026-11-30 判卡时命令轨迹为 0 条，正是旧实现把记录也一起关掉所致。
         _commandTrace.Add($"[#{index}] {rawCommand}");
-        Echo($"[cmd #{index}] {rawCommand}");
+        if (_options.BeginTrace) Echo($"[cmd #{index}] {rawCommand}");
     }
 
     public void OnCommandFailure(int index, string rawCommand, string? action, string? target, string error, long elapsedMs, Exception? exception = null)
     {
-        _commandTrace.Add($"[#{index}] 失败 {rawCommand}");
+        // 轨迹已由 OnCommandBegin 写入，避免同一命令在环内出现两条。
         Echo($"[运行错误] 命令 #{index} 执行失败({elapsedMs}ms): {rawCommand}");
         Echo($"           原因: {error}");
         if (exception != null)
@@ -150,7 +151,7 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
             {
                 Echo("  资源探针快照:");
                 foreach (var kv in evidence.Context)
-                    Echo($"    {kv.Key}: {kv.Value}");
+                    Echo($"    {kv.Key}: {FormatEvidenceValue(kv.Value)}");
             }
 
             // 进程/线程/线程池/内存快照（廉价，不需跨线程取托管栈）
@@ -169,5 +170,32 @@ public sealed class ConsoleCommandTelemetry : ICommandTelemetry
             Echo($"  (进程证据采集失败: {ex.Message})");
         }
         Echo("  ───────────────────────────────────────────");
+    }
+
+    /// <summary>
+    /// 证据值唯一渲染：集合展开为可读键值/元素，而不是 <c>ToString()</c> 得到类型名。
+    /// 旧实现把 <c>List&lt;object&gt;</c> 打印成 "System.Collections.Generic.List`1[System.Object]"，
+    /// 判卡现场等于没有取证（2026-11-30 卡死块实证）。
+    /// </summary>
+    private static string FormatEvidenceValue(object? value)
+    {
+        switch (value)
+        {
+            case null:
+                return "-";
+            case string text:
+                return text;
+            case IEnumerable<KeyValuePair<string, object?>> map:
+                return string.Join("; ", map.Select(pair => $"{pair.Key}={FormatEvidenceValue(pair.Value)}"));
+            case System.Collections.IEnumerable items:
+                var rendered = items.Cast<object?>()
+                    .Take(16)
+                    .Select(FormatEvidenceValue)
+                    .ToArray();
+                var suffix = items.Cast<object?>().Skip(16).Any() ? ", …" : string.Empty;
+                return string.Join(", ", rendered) + suffix;
+            default:
+                return value.ToString() ?? "-";
+        }
     }
 }

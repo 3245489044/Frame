@@ -23,6 +23,7 @@ internal static class UiKernelEntry
 {
     private static readonly ConditionalWeakTable<Control, UiTransaction> Transactions = new();
     private static FrameFacts? _lastFacts;
+    private static string? _lastFactsSignature;
 
     /// <summary>本帧观测账（唯一观测载体；消费点与复位共用同一实例）。</summary>
     internal static UiObservationLedger FrameLedger { get; } = new();
@@ -113,6 +114,7 @@ internal static class UiKernelEntry
     internal static void Reset()
     {
         _lastFacts = null;
+        _lastFactsSignature = null;
         FrameLedger.Reset();
         RootProvider = null;
         MapSource.Clear();
@@ -137,18 +139,25 @@ internal static class UiKernelEntry
                         && observed.Projection.Targets == 0
                         && !verdict.Converged
                         && !observed.Projection.Converged;
-        if (emptyBeat && !force && _lastFacts is not null && facts.Degraded == _lastFacts.Degraded)
-            return;
-
-        _lastFacts = facts;
         var signature = scopeKey
             + "|" + facts.Changed + "|" + facts.Degraded + "|" + FormatCounts(facts.DegradedByReason)
             + "|" + verdict.Passes + "|" + verdict.Remaining + "|" + (verdict.Converged ? "1" : "0")
             + "|" + observed.Projection.TotalChanged + "|" + (observed.Projection.Converged ? "1" : "0")
             + "|" + observed.Theme.Changed + "|" + observed.Theme.Viewers + "|" + observed.Theme.Glass
             + "|" + observed.Anchor.Inside + "|" + observed.Anchor.Landed + "|" + observed.Anchor.Fallback;
-        if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged("fde:ui_frame_facts|" + scopeKey, signature, 0, force))
+        // 空拍判据只比「本帧签名」：旧实现比 _lastFacts 对象，而该对象在别的读取路径也会被改写，
+        // 导致同为空拍、降级计数相同的两帧仍落两行（2026-11-30 ui_frame_facts 空拍实证）。
+        if (emptyBeat && !force && string.Equals(signature, _lastFactsSignature, StringComparison.Ordinal))
             return;
+
+        if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged("fde:ui_frame_facts|" + scopeKey, signature, 0, force))
+        {
+            _lastFactsSignature = signature;
+            return;
+        }
+
+        _lastFactsSignature = signature;
+        _lastFacts = facts;
 
         FrontEndDrivenLog.Log("ui_frame_facts", new
         {

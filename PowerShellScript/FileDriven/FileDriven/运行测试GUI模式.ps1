@@ -758,6 +758,15 @@ $runAction = {
                 $baseArgs += " --log `"$logCategories`""
             }
             $runMode = Get-RunMode
+            # ★ 时限单源（D2）：命令预算由本脚本决定并写入子进程环境，框架只读 FILEDRIVEN_COMMAND_TIMEOUT_MS。
+            #   命令预算 = 空闲判死上限 - 5s：两者不再各持一套阈值（旧实现框架 300s / 测试 120s 互不知情）。
+            $envIdle = 0
+            if ([int]::TryParse($env:FILEDRIVEN_IDLE_TIMEOUT_MS, [ref]$envIdle) -and $envIdle -gt 0) {
+                $idleTimeoutMs = $envIdle
+            } else {
+                $idleTimeoutMs = if (Test-PipeMode) { 30000 } else { 120000 }
+            }
+            $env:FILEDRIVEN_COMMAND_TIMEOUT_MS = [string][Math]::Max(1000, $idleTimeoutMs - 5000)
             if ($runMode -eq "manual") {
                 # 手动模式：不自动关闭
                 $process = Start-Process -FilePath $launcherExe -ArgumentList $baseArgs -PassThru `
@@ -838,12 +847,8 @@ $runAction = {
                 # ★ 例外：显式设置 FILEDRIVEN_IDLE_TIMEOUT_MS 时以其为准（覆盖两种默认）——
                 #   用于「等待外部服务冷启动/长任务」的脚本（如 Produce env.start 冷启动 ComfyUI），
                 #   此类阶段本就不产生日志，30s 阈值会把正常等待误判为卡死。
-                $envIdle = 0
-                if ([int]::TryParse($env:FILEDRIVEN_IDLE_TIMEOUT_MS, [ref]$envIdle) -and $envIdle -gt 0) {
-                    $idleTimeoutMs = $envIdle
-                } else {
-                    $idleTimeoutMs = if (Test-PipeMode) { 30000 } else { 120000 }
-                }
+                # ★ 时限单源：$idleTimeoutMs 已在启动前由 FILEDRIVEN_IDLE_TIMEOUT_MS 决定，
+                #   命令预算同步写入 FILEDRIVEN_COMMAND_TIMEOUT_MS（见启动段），此处不再重算第二套阈值。
                 $idleCheckMs   = 500     # 空闲检查间隔（毫秒）
                 $idle = [System.Diagnostics.Stopwatch]::StartNew()
                 # ★ 卡死诊断缓冲：保留最近 N 条回读输出，供空闲超时（判定卡死）时定位停滞步骤

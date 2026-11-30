@@ -1521,8 +1521,8 @@
       "factKey": [
         "window"
       ],
-      "role": "fact.detail",
-      "level": "Debug"
+      "role": "fact.summary",
+      "level": "Info"
     },
     "surface.frame.port": {
       "template": "[表面] 帧端口状态切换 — state={state}, requests={requests}",

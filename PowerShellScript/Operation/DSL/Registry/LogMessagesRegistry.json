@@ -440,7 +440,7 @@
       "msgId": "surface.frame.present_model",
       "owner": "Operation/FrontEndDriven",
       "status": "registered",
-      "level": "Debug",
+      "level": "Info",
       "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
       "placeholders": [
         "emptyPresents",

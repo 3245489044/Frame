@@ -156,7 +156,7 @@ public static class SurfaceHostCompositor
         // 页色单源：窗口级端口 → 进程端口 → 根窗体已落下的页色 → 平台兜底（未装配测试宿主）。
         // 不再读第二份材质目录，也不直读计划（同一事实两个入口会分歧）。
         var windowState = SurfaceRefreshHost.StateOfControl(control);
-        if ((windowState?.Current ?? PageColorSource.Current) is { } pageColor) return unchecked((int)pageColor);
+        if (PageColorSource.Resolve(windowState) is { } pageColor) return unchecked((int)pageColor);
         var form = control.FindForm();
         if (form is not null && IsStyled(form) && form.BackColor.A == 255) return form.BackColor.ToArgb();
         // 显式缺值出口（AX.NoSilentOutlet）：未装配宿主 / 未装载计划走到平台色时必须可归因。

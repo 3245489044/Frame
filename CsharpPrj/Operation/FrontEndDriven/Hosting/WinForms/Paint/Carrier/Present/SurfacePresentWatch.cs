@@ -60,6 +60,9 @@ internal static class SurfacePresentWatch
         /// <summary>本拍申请了上屏，但快照没有内容。</summary>
         internal const string EmptyNoContent = "empty-no-content";
 
+        /// <summary>本拍申请了上屏，但快照几何与控件当前几何不一致：本拍不合成。</summary>
+        internal const string EmptyGeometryMismatch = "empty-geometry-mismatch";
+
         /// <summary>交付驱动申请了上屏，但客户区为 0：没有可落笔的像素。</summary>
         internal const string EmptyNoClient = "empty-no-client";
 
@@ -138,6 +141,7 @@ internal static class SurfacePresentWatch
         if (ledger.Reused > prior.Reused) return ChainCode.Reused;
         if (ledger.EmptyNoHost > prior.EmptyNoHost) return ChainCode.EmptyNoHost;
         if (ledger.EmptyNoSnapshot > prior.EmptyNoSnapshot) return ChainCode.EmptyNoSnapshot;
+        if (ledger.EmptyGeometryMismatch > prior.EmptyGeometryMismatch) return ChainCode.EmptyGeometryMismatch;
         if (ledger.EmptyNoContent > prior.EmptyNoContent) return ChainCode.EmptyNoContent;
         if (ledger.EmptyNoClient > prior.EmptyNoClient) return ChainCode.EmptyNoClient;
 

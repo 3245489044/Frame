@@ -1423,8 +1423,6 @@ public sealed class SurfaceFrameComposer
                 degradations.Where(item => !planRecordSet.Contains(item))),
             // 本拍像素来源（引擎 / CPU 回退 / 短路 / 无面）：尺寸槽限流导致的「双源交替」只能从这里判定。
             FaceSources = faceSources,
-            // 采集侧几何指纹：发布期用它判定「合成几何 vs 控件当前几何」，与内容代次正交。
-            GeometryStamp = input.GeometryStamp,
             // 页场身份（脏区判据）：页场位图每帧重建，引用不可比，版本可比。
             BackdropVersion = input.Backdrop?.Version ?? -1L,
         };
@@ -1729,8 +1727,6 @@ public sealed class SurfaceFrameComposer
             QualityProfile = evidence.Quality,
             EngineReady = evidence.EngineReady,
             FaceSources = _lastFaceSources,
-            // 几何指纹随输入沿用：跳过拍没有新像素，但「这张图是哪套几何拍的」必须继续可读。
-            GeometryStamp = input.GeometryStamp,
             // 跳过拍沿用上一次完整合成的页场身份（本拍没有新像素）。
             BackdropVersion = input.Backdrop?.Version ?? -1L,
             // 显式标注「本拍是输入等价跳过」，不靠 HasContent=false 反推（阻断帧也是 false）。

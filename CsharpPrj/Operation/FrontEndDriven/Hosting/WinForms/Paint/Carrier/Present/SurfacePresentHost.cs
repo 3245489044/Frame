@@ -469,6 +469,9 @@ internal static class SurfacePresentHost
     private static long _staleSliceRejects;
     private static long _geometryMismatches;
 
+    // 几何不一致是「持续状态」不是「每拍结论」：限频窗口 + 累计计数即可判定是否仍在发生。
+    private const int GeometryMismatchLogWindowMs = 5000;
+
     /// <summary>切片代次守卫拒绝次数（落后一代 / 尺寸不符；B2 的可复算载体）。</summary>
     internal static long StaleSliceRejectCount => Interlocked.Read(ref _staleSliceRejects);
 
@@ -618,26 +621,29 @@ internal static class SurfacePresentHost
         // 排序真源是快照的 OrderedKeys（Depth → 面积↓ → Key，由 Composer 唯一产出）。
         var order = SurfacePresentOrder.Of(snapshot, SkinDecorator.ComposedCardsByKey(form));
 
-        // 几何一致性判据：快照采集的几何是否仍是控件当前几何。位移不改内容代次，故必须独立比对。
+        // 几何一致性判据（逐卡、同键集）：快照采集的 DIP 矩形是否仍是控件当前几何。位移不改内容代次，故必须独立比对。
         // 不一致 ⇒ 本拍不出像素（错位图不得照发）：控件按代次守卫回退自绘，下一张同几何快照再合成。
-        var liveStamp = SurfaceGeometryStamp.OfComposed(order.Cards);
-        if (snapshot.GeometryStamp != 0 && liveStamp != snapshot.GeometryStamp)
+        var geometry = SurfaceGeometryCompare.Compare(snapshot, order.Cards);
+        if (geometry.Mismatched > 0)
         {
-            Interlocked.Increment(ref _geometryMismatches);
-            if (LogEmissionGate.ShouldEmitOnce(hook.EmissionScope, "surface-geometry-mismatch"))
+            var total = Interlocked.Increment(ref _geometryMismatches);
+            if (LogEmissionGate.ShouldEmit(
+                    "surface.compose.geometry_mismatch|" + hook.WindowId, GeometryMismatchLogWindowMs))
             {
                 FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.compose.geometry_mismatch", new
                 {
                     window = hook.WindowId,
                     frame = snapshot.Generation,
-                    captured = snapshot.GeometryStamp,
-                    live = liveStamp,
+                    compared = geometry.Compared,
+                    mismatched = geometry.Mismatched,
+                    total,
                     cards = order.Cards.Count,
+                    samples = DescribeGeometryMismatch(geometry.Samples),
                 });
             }
 
             hook.DirtyFull = true;
-            hook.Record(PresentOutcome.EmptyNoContent);
+            hook.Record(PresentOutcome.EmptyGeometryMismatch);
             SurfaceRefreshHost.ObservePresent(form, composed: false);
             return CompositeOutcome.Missing;
         }
@@ -707,6 +713,29 @@ internal static class SurfacePresentHost
         Strategy.SurfaceHosting.SurfaceFrameHealth.RecordDelivered(fresh: true);
         SurfaceRefreshHost.ObservePresent(form, composed: true);
         return CompositeOutcome.Composed;
+    }
+
+    /// <summary>
+    /// 几何差集样本 → 单行文本（键@采集矩形->当前矩形；两侧均为窗体客户区 DIP）。
+    /// <para>只放固定长度样本，不把全量键塞进一条日志；全量以 <c>mismatched</c> 计数承载。</para>
+    /// </summary>
+    private static string DescribeGeometryMismatch(IReadOnlyList<SurfaceGeometryCompare.CardMismatch> samples)
+    {
+        if (samples.Count == 0) return "-";
+        var text = new System.Text.StringBuilder();
+        for (var i = 0; i < samples.Count; i++)
+        {
+            if (text.Length > 0) text.Append("; ");
+            var sample = samples[i];
+            text.Append(sample.Key).Append('@')
+                .Append(sample.CapturedDip.X).Append(',').Append(sample.CapturedDip.Y).Append(',')
+                .Append(sample.CapturedDip.Width).Append(',').Append(sample.CapturedDip.Height)
+                .Append("->")
+                .Append(sample.LiveDip.X).Append(',').Append(sample.LiveDip.Y).Append(',')
+                .Append(sample.LiveDip.Width).Append(',').Append(sample.LiveDip.Height);
+        }
+
+        return text.ToString();
     }
 
     /// <summary>

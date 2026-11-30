@@ -60,12 +60,6 @@ public sealed record SurfaceFrameSnapshot(
     public SurfacePointerState Pointer { get; init; }
 
     /// <summary>
-    /// 本帧采集到的卡片几何指纹（<see cref="Geometry.SurfaceGeometryStamp"/>；0 = 未采集）。
-    /// <para>发布期据此判定「合成用的几何是否仍是控件当前几何」；与内容代次正交，位移不改代次。</para>
-    /// </summary>
-    public long GeometryStamp { get; init; }
-
-    /// <summary>
     /// 本帧页场使用的背板版本（-1 = 无背板/未提供）。
     /// <para>页场位图每帧重建，不能用引用比较判断"页面有没有变"；版本才是稳定身份（脏区判据）。</para>
     /// </summary>
@@ -171,9 +165,6 @@ public sealed record SurfaceFrameInput(
 {
     /// <summary>指针输入（窗口客户区 DIP）。</summary>
     public SurfacePointerState Pointer { get; init; }
-
-    /// <summary>采集到的卡片几何指纹（0 = 本输入不携带几何事实，发布期跳过比对）。</summary>
-    public long GeometryStamp { get; init; }
 }
 
 /// <summary>

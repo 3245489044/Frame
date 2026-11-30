@@ -156,7 +156,7 @@
       "role": "fact.detail"
     },
     "surface.compose.geometry_mismatch": {
-      "template": "[表面] 合成几何不一致（快照采集几何 ≠ 当前控件几何；切片按已发布几何裁） — window={window}, frame={frame}, captured={captured}, live={live}, cards={cards}",
+      "template": "[表面] 合成几何不一致（快照采集几何 ≠ 当前控件几何；本拍不合成、不发布，控件按代次守卫自绘） — window={window}, frame={frame}, compared={compared}, mismatched={mismatched}, total={total}, cards={cards}, samples={samples}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
@@ -1431,7 +1431,7 @@
       "role": "fact.detail"
     },
     "frame.pipeline.health": {
-      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}",
+      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyGeometryMismatch={emptyGeometryMismatch}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",

@@ -17,17 +17,19 @@ public sealed record PresentLedger(
     long EmptyNoHost,
     long EmptyNoSnapshot,
     long EmptyNoContent,
+    long EmptyGeometryMismatch,
     long EmptyNoClient,
     long FirstComposeMs)
 {
     /// <summary>零账本（唯一初值；挂载后第一次尝试即整本替换，不再回到此值）。</summary>
-    public static readonly PresentLedger Zero = new(0, 0, 0, 0, 0, 0, 0);
+    public static readonly PresentLedger Zero = new(0, 0, 0, 0, 0, 0, 0, 0);
 
     /// <summary>申请：每一次上屏尝试恰 +1（只由 <see cref="Record"/> 推进）。</summary>
-    public long Requests => Composed + Reused + EmptyNoHost + EmptyNoSnapshot + EmptyNoContent + EmptyNoClient;
+    public long Requests => Composed + Reused + EmptyNoHost + EmptyNoSnapshot + EmptyNoContent
+                            + EmptyGeometryMismatch + EmptyNoClient;
 
-    /// <summary>空交付：本拍没有合成图上屏（四条显式出口，互斥穷尽）。</summary>
-    public long Empty => EmptyNoHost + EmptyNoSnapshot + EmptyNoContent + EmptyNoClient;
+    /// <summary>空交付：本拍没有合成图上屏（五条显式出口，互斥穷尽）。</summary>
+    public long Empty => EmptyNoHost + EmptyNoSnapshot + EmptyNoContent + EmptyGeometryMismatch + EmptyNoClient;
 
     /// <summary>
     /// 「进了合成段却一帧都没成」的时长（毫秒）：0 = 判据不成立（从未进过合成段，或已有成功）。
@@ -57,6 +59,11 @@ public sealed record PresentLedger(
             PresentOutcome.EmptyNoHost => this with { EmptyNoHost = EmptyNoHost + 1, FirstComposeMs = first },
             PresentOutcome.EmptyNoSnapshot => this with { EmptyNoSnapshot = EmptyNoSnapshot + 1, FirstComposeMs = first },
             PresentOutcome.EmptyNoContent => this with { EmptyNoContent = EmptyNoContent + 1, FirstComposeMs = first },
+            PresentOutcome.EmptyGeometryMismatch => this with
+            {
+                EmptyGeometryMismatch = EmptyGeometryMismatch + 1,
+                FirstComposeMs = first,
+            },
             PresentOutcome.EmptyNoClient => this with { EmptyNoClient = EmptyNoClient + 1 },
             _ => throw new System.ArgumentOutOfRangeException(nameof(outcome), outcome, "上屏终态必须显式归账"),
         };
@@ -80,6 +87,9 @@ public enum PresentOutcome
 
     /// <summary>快照存在但没有内容。</summary>
     EmptyNoContent,
+
+    /// <summary>快照有内容，但采集几何与控件当前几何不一致：本拍不合成、不发布。</summary>
+    EmptyGeometryMismatch,
 
     /// <summary>客户区为 0：交付已申请，但没有可落笔的像素。</summary>
     EmptyNoClient,

@@ -257,10 +257,19 @@
         @{
             MsgId              = 'frame.pipeline.health'
             RemovedPlaceholders = @('composedDeliveries', 'delivered', 'emptyPresents')
-            AddedPlaceholders   = @('emptyNoClient', 'emptyNoContent', 'emptyNoHost', 'emptyNoSnapshot', 'frameDispatched', 'framePresented')
-            NewTemplate        = '[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}'
-            Reason             = '同名异义拆分：delivered 实为「帧已派发到上屏段」，composedDeliveries 实为「上屏段真的贴出像素」；旧名让 delivered=true 与 composedDeliveries=0 同行互斥（2026-11-30 日志 L51）。emptyPresents 是四条空交付出口之和，求和后无法定位断点 ⇒ 拆成 NoHost/NoSnapshot/NoContent/NoClient。'
-            Evidence           = 'SurfaceRefreshHost.cs EmitCycleHealthRow：frameDispatched = report.Delivered；framePresented = present.Delivered；四出口取 PresentLedger.EmptyNoHost/EmptyNoSnapshot/EmptyNoContent/EmptyNoClient。'
+            AddedPlaceholders   = @('emptyGeometryMismatch', 'emptyNoClient', 'emptyNoContent', 'emptyNoHost', 'emptyNoSnapshot', 'frameDispatched', 'framePresented')
+            NewTemplate        = '[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyGeometryMismatch={emptyGeometryMismatch}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}'
+            Reason             = '同名异义拆分：delivered 实为「帧已派发到上屏段」，composedDeliveries 实为「上屏段真的贴出像素」；旧名让 delivered=true 与 composedDeliveries=0 同行互斥（2026-11-30 日志 L51）。emptyPresents 是空交付出口之和，求和后无法定位断点 ⇒ 拆成 NoHost/NoSnapshot/NoContent/GeometryMismatch/NoClient（几何不一致原与「真的无内容」共用 EmptyNoContent，无法判读）。'
+            Evidence           = 'SurfaceRefreshHost.cs EmitCycleHealthRow：frameDispatched = report.Delivered；framePresented = present.Delivered；五出口取 PresentLedger.EmptyNoHost/EmptyNoSnapshot/EmptyNoContent/EmptyGeometryMismatch/EmptyNoClient；emptyGeometryMismatch 唯一写点 = SurfacePresentHost.EnsureComposite 的几何判据分支。'
+            Decided            = '2026-11-30'
+        },
+        @{
+            MsgId              = 'surface.compose.geometry_mismatch'
+            RemovedPlaceholders = @('captured', 'live')
+            AddedPlaceholders   = @('compared', 'mismatched', 'samples', 'total')
+            NewTemplate        = '[表面] 合成几何不一致（快照采集几何 ≠ 当前控件几何；本拍不合成、不发布，控件按代次守卫自绘） — window={window}, frame={frame}, compared={compared}, mismatched={mismatched}, total={total}, cards={cards}, samples={samples}'
+            Reason             = '旧字段 captured/live 是两个求和哈希：两侧换算口径不一致（发布侧多乘 96）使判据恒假，且哈希无法指出是哪张卡位移；改为逐卡同键集比较后，行内给出参与数/不一致数/累计数与差集样本（键 + 两侧 DIP 矩形），并把文案从「切片按已发布几何裁」更正为「本拍不合成、不发布」。'
+            Evidence           = 'SurfaceGeometryCompare.Compare（逐卡比较 snapshot.Cards[key].Bounds 与 CardPx/Scale）；SurfacePresentHost.EnsureComposite 的几何分支；日志限频窗口 5s，total = GeometryMismatchCount 累计值。'
             Decided            = '2026-11-30'
         },
         @{

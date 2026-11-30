@@ -479,6 +479,9 @@ internal sealed class SurfaceRefreshHost
         // 瞬态缺面：Unchanged 拍的可归因事实（持久缺面不再与「输入等价空闲」同形）。
         ("transientFaceBeats", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.TransientFaceBeats),
         ("lastTransientFaceReason", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.LastTransientFaceReason ?? MetricAbsent.Dash),
+        // 采集几何 ≠ 控件当前几何的次数（唯一写者 = SurfacePresentHost.EnsureComposite 的几何判据）。
+        // 与「合成调用数」正交：几何不一致拍不合成，故本数增长而 composeCalls 不增长即为「被几何门挡住」。
+        ("geometryMismatches", ClaimScope.Executed, () => SurfacePresentHost.GeometryMismatchCount),
         // 合成调用数（进程级、跨窗口、无重置）＝ SurfaceFrameComposer.ComposeCalls；与「产出帧数」不是同一量纲。
         // Snapshot 顶层已有同名键（值优先），本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，
         // 读者无法判断它是「实跑」还是「接线」（R5）。counterScope=process 由字段语义固定。
@@ -2191,6 +2194,7 @@ internal sealed class SurfaceRefreshHost
             emptyNoHost = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoHost),
             emptyNoSnapshot = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoSnapshot),
             emptyNoContent = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoContent),
+            emptyGeometryMismatch = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyGeometryMismatch),
             emptyNoClient = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoClient),
             // 采集侧卡数：唯一来源 = 本拍采集通道写入的 _tickCapturedCards（无采集 ⇒ 占位词，不冒充 0 张卡）。
             capturedCards = report.CapturedCardCount(),

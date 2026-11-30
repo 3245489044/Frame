@@ -28,8 +28,14 @@ namespace Usharp.Adapters.Declarations;
 /// </summary>
 public static class UsharpDataPorts
 {
-    /// <summary>表声明文件名（<c>[Table]</c> 真源，位于配置目录 <c>nodes/</c> 下）。</summary>
+    /// <summary>表声明文件名（<c>[Table]</c> 真源，位于配置目录 <c>nodes/foundation/</c> 下）。</summary>
     public const string TablesDeclarationFileName = "tables.ushar";
+
+    /// <summary>表声明相对配置目录的落点（真源在 <c>nodes/foundation/</c>；旧扁平位仅作读兼容）。</summary>
+    public const string TablesDeclarationRelativePath = "nodes/foundation/tables.ushar";
+
+    /// <summary>旧扁平落点（<c>nodes/tables.ushar</c>；仅为兼容历史部署，真源优先取 foundation）。</summary>
+    public const string TablesDeclarationLegacyRelativePath = "nodes/tables.ushar";
 
     // ===== ① 值 ↔ CLR 对象（唯一映射实现 = UsharpValueMapper）=====
 
@@ -102,10 +108,18 @@ public static class UsharpDataPorts
     public static (ITableSchemaSource Schema, ITableWriteSpecSource WriteSpec) TableSources(string? configDirectory)
         => UsharpTableProjection.FromFiles(TableDeclarationPaths(configDirectory));
 
+    /// <summary>
+    /// 声明文件候选路径：真源 <c>nodes/foundation/tables.ushar</c> 优先，旧扁平 <c>nodes/tables.ushar</c> 兜底。
+    /// <para>缺件由 <c>DeclaredProjectionSource.CompileFiles</c> 过滤（仅编译实存文件），空集 ⇒ 空源。</para>
+    /// </summary>
     private static IEnumerable<string> TableDeclarationPaths(string? configDirectory)
         => string.IsNullOrWhiteSpace(configDirectory)
             ? Array.Empty<string>()
-            : new[] { Path.Combine(configDirectory, "nodes", TablesDeclarationFileName) };
+            : new[]
+            {
+                Path.Combine(configDirectory, TablesDeclarationRelativePath),
+                Path.Combine(configDirectory, TablesDeclarationLegacyRelativePath),
+            };
 
     /// <summary>声明入库闭环：磁盘 <c>.ushar</c> 导入配置库并返回运行期唯一声明源（库优先、磁盘回退）。</summary>
     public static Task<IDeclarationStore> DeclarationStoreAsync(

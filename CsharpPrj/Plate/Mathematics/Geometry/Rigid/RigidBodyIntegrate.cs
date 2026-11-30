@@ -7,7 +7,8 @@ namespace MathematicalAlgorithms.Geometry;
 /// </summary>
 public interface IRigidWorld
 {
-    bool Overlaps(in Vec3d centerCm);
+    /// <summary>刚体以「质心 + 姿态」摆位时是否与静态实体重叠。</summary>
+    bool Overlaps(in Vec3d centerCm, in Quat rotation);
 }
 
 /// <summary>刚体一步状态：位姿、线/角速度、主惯量对角项、睡眠计时。</summary>
@@ -18,7 +19,11 @@ public readonly record struct RigidState(
     Vec3d AngularVelocityRadS,
     Vec3d InertiaDiagKgCm2,
     double SleepTimerS,
-    bool Awake);
+    bool Awake)
+{
+    /// <summary>上一步是否与地面或静态实体接触（睡眠与回注的支撑判据）。</summary>
+    public bool Supported { get; init; }
+}
 
 /// <summary>刚体一步输入：重力、阻尼、睡眠阈值、地面、块半径/半高与子步位移上限。</summary>
 public readonly record struct RigidStepInput(
@@ -31,7 +36,8 @@ public readonly record struct RigidStepInput(
     double GroundYcm,
     double RadiusCm,
     double MaxSubstepCm = 8.0,
-    double HalfHeightCm = -1.0);
+    double HalfHeightCm = -1.0,
+    bool SkipWallCollision = false);
 
 /// <summary>
 /// 6DOF 刚体一步积分 + 子步扫掠碰撞 + 地面接触 + 睡眠判据。纯函数、无分配、无宿主类型。
@@ -73,7 +79,7 @@ public static class RigidBodyIntegrate
     /// <summary>无碰撞世界：只做地面接触的退化路径。</summary>
     private readonly struct NoWorld : IRigidWorld
     {
-        public bool Overlaps(in Vec3d centerCm) => false;
+        public bool Overlaps(in Vec3d centerCm, in Quat rotation) => false;
     }
 
     public static RigidState Step(in RigidState state, in RigidStepInput input) =>
@@ -120,6 +126,7 @@ public static class RigidBodyIntegrate
 
         var pos = state.PositionCm;
         var q = state.Rotation;
+        bool supported = false;
 
         for (int step = 0; step < steps; step++)
         {
@@ -140,26 +147,33 @@ public static class RigidBodyIntegrate
             var from = pos;
             var to = pos + v * h;
 
-            if (world.Overlaps(from))
+            if (input.SkipWallCollision)
+            {
+                // 出生宽限步：跳过墙响应，让声明面冲量先把块推出坑腔。
+                pos = to;
+            }
+            else if (world.Overlaps(from, q))
             {
                 // 已嵌入：解嵌到最近自由位置；解不出来就原地保持，绝不放行穿墙。
-                if (TryDepenetrate(world, from, v, radius, out var free))
+                supported = true;
+                if (TryDepenetrate(world, from, v, radius, q, out var free))
                 {
                     pos = free;
                     v = WallResponse(v);
                     omega *= WallAngularDamping;
                 }
             }
-            else if (world.Overlaps(to))
+            else if (world.Overlaps(to, q))
             {
                 // 沿本子步回退到最后一个自由位置，再消去主轴法向速度。
+                supported = true;
                 double lo = 0.0;
                 double hi = 1.0;
                 for (int i = 0; i < WallSearchIterations; i++)
                 {
                     double mid = 0.5 * (lo + hi);
                     var sample = from + (to - from) * mid;
-                    if (world.Overlaps(sample)) hi = mid;
+                    if (world.Overlaps(sample, q)) hi = mid;
                     else lo = mid;
                 }
 
@@ -179,19 +193,22 @@ public static class RigidBodyIntegrate
                 if (v.Y < 0) v = new Vec3d(v.X, 0, v.Z);
                 v = new Vec3d(v.X * GroundFriction, v.Y, v.Z * GroundFriction);
                 omega *= GroundAngularDamping;
+                supported = true;
             }
         }
 
+        // 睡眠必须「本步有支撑」：半空无接触的块即使瞬速很低也继续积分，
+        // 避免在弹道顶点被误判入睡后回注成悬空静止团。
         double metric = v.Length + omega.Length * radius;
         double timer;
         bool awake;
-        if (metric <= input.SleepSpeedCmS)
+        if (metric <= input.SleepSpeedCmS && supported)
         {
             timer = state.SleepTimerS + dt;
             if (timer >= Math.Max(0, input.SleepHoldSeconds))
             {
                 return new RigidState(pos, q, Vec3d.Zero, Vec3d.Zero,
-                    state.InertiaDiagKgCm2, timer, false);
+                    state.InertiaDiagKgCm2, timer, false) { Supported = true };
             }
 
             awake = true;
@@ -202,7 +219,10 @@ public static class RigidBodyIntegrate
             awake = true;
         }
 
-        return new RigidState(pos, q, v, omega, state.InertiaDiagKgCm2, timer, awake);
+        return new RigidState(pos, q, v, omega, state.InertiaDiagKgCm2, timer, awake)
+        {
+            Supported = supported,
+        };
     }
 
     /// <summary>冲量 → 速度：<c>v = J/M</c>，<c>ω = I⁻¹·L</c>（主惯量对角近似）。</summary>
@@ -232,7 +252,7 @@ public static class RigidBodyIntegrate
     /// 返回最近的无重叠位置。优先向上（碎块堆叠的自然逃逸方向）。
     /// </summary>
     private static bool TryDepenetrate<TWorld>(TWorld world, in Vec3d center, in Vec3d velocity,
-                                               double radius, out Vec3d free)
+                                               double radius, in Quat rotation, out Vec3d free)
         where TWorld : struct, IRigidWorld
     {
         double max = Math.Max(32.0, radius * 2.0 + 16.0);
@@ -245,19 +265,19 @@ public static class RigidBodyIntegrate
         for (double d = DepenetrationStepCm; d <= max; d += DepenetrationStepCm)
         {
             var candidate = center + new Vec3d(0, d, 0);
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
             candidate = center + hdir * d;
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
             candidate = center + new Vec3d(d, 0, 0);
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
             candidate = center + new Vec3d(-d, 0, 0);
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
             candidate = center + new Vec3d(0, 0, d);
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
             candidate = center + new Vec3d(0, 0, -d);
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
             candidate = center + new Vec3d(0, -d, 0);
-            if (!world.Overlaps(candidate)) { free = candidate; return true; }
+            if (!world.Overlaps(candidate, rotation)) { free = candidate; return true; }
         }
 
         free = center;

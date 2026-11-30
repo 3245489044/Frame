@@ -60,10 +60,6 @@
             @{ Consumer = 'Share.SurfaceModel'; Kind = 'Type'; Ref = 'Share.Conversation.Rendering.Surface.ResolvedMaterial'; Target = 'Share.Conversation'; Source = '同上：Produce 旧产物 vs Frame 新 Share.Conversation' }
             @{ Consumer = 'Share.SurfaceModel'; Kind = 'Type'; Ref = 'Share.Conversation.Rendering.Surface.SurfaceResolver'; Target = 'Share.Conversation'; Source = '同上：Produce 旧产物 vs Frame 新 Share.Conversation' }
 
-            # ---- 成员级（2）：2026-11-30 半代产物（重建后应消失，届时由 FROZEN-STALE 提示删除） ----
-            @{ Consumer = 'Agent.Modules.Framework'; Kind = 'Method'; Ref = 'Agent.Contract.NodeDomain.RoundNodeQueryResult::Bound(params=1,static=True)'; Target = 'Agent.Contract'; Source = '2026-11-30 21:44 半代：旧 Agent.Modules vs 新 Agent.Contract（重建后消失）' }
-            @{ Consumer = 'Agent.Orchestration'; Kind = 'Method'; Ref = 'Agent.Contract.NodeDomain.RoundNodeSettlementInput::.ctor(params=10,static=False)'; Target = 'Agent.Contract'; Source = '2026-11-30 21:44 半代：旧 Agent.Orchestration vs 新 Agent.Contract（重建后消失）' }
-
             # ---- 成员级（27）：Produce Share.SurfaceModel(2026-11-08) vs Frame Share.Conversation / Plate.Surface ----
             @{ Consumer = 'Share.SurfaceModel'; Kind = 'Method'; Ref = 'Share.Conversation.Rendering.Surface.SurfaceProgramDeclaration::Parse(params=1,static=True)'; Target = 'Share.Conversation'; Source = 'Produce 旧产物 vs Frame 新 Share.Conversation（历史债）' }
             @{ Consumer = 'Share.SurfaceModel'; Kind = 'Method'; Ref = 'Share.Conversation.Rendering.Surface.SurfaceProgramDeclaration::get_IsDeclared(params=0,static=False)'; Target = 'Share.Conversation'; Source = '同上：Produce 旧产物 vs Frame 新 Share.Conversation' }

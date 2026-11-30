@@ -942,6 +942,16 @@ namespace MathematicalAlgorithms
                 System.Span<int> queue) =>
                 global::MathematicalAlgorithms.Solvers.GridConnectivity.LabelComponents6(
                     in shape, mask, cells, labels, queue);
+
+            /// <summary>稀疏版：只在给定格集上重置标签，不做整卷 Fill(-1)。</summary>
+            public static int LabelComponents6Cells(
+                in global::MathematicalAlgorithms.Spatial.VoxelGridShape shape,
+                System.ReadOnlySpan<byte> mask,
+                System.ReadOnlySpan<int> cells,
+                System.Span<int> labels,
+                System.Span<int> queue) =>
+                global::MathematicalAlgorithms.Solvers.GridConnectivity.LabelComponents6Cells(
+                    in shape, mask, cells, labels, queue);
         }
 
         #endregion

@@ -169,6 +169,9 @@ public static class ConservativeRemap
                     for (int i = 0; i < total; i++)
                     {
                         double r = rhoNext[i];
+                        // 限幅契约：启用正性限幅时输出保证 ≥ 0。整格排空时
+                        // Σ(ω·|u|·dt/step) 在浮点上可能略超 1，留下 -ε；这里把契约落实。
+                        if (options.PositivityLimited && r < 0.0) r = 0.0;
                         rho[i] = r;
                         phi[i] = r > 0.0 ? Math.Clamp(qNext[i] / r, 0.0, 1.0) : 0.0;
                     }
@@ -217,6 +220,8 @@ public static class ConservativeRemap
                         {
                             int i = items[k];
                             double r = rhoNext[i];
+                            // 同全量路径：把「输出 ≥ 0」的限幅契约落实，消除整格排空留下的 -ε。
+                            if (options.PositivityLimited && r < 0.0) r = 0.0;
                             rho[i] = r;
                             phi[i] = r > 0.0 ? Math.Clamp(qNext[i] / r, 0.0, 1.0) : 0.0;
                         }
@@ -657,8 +662,10 @@ public static class ConservativeRemap
         int donor = u > 0.0 ? a : b;
         int receiver = u > 0.0 ? b : a;
 
-        double flux = FluxForm.UpwindFaceFlux(u, rho[a], rho[b]);
-        double amount = dtOverStep * omega[donor] * Math.Abs(flux);
+        // 施主出账必须带密度符号：<c>amount = dt/step · ω · |u| · rho_donor</c>。
+        // 不能用 <c>|u·rho|</c>：当 rho_donor &lt; 0 时，那会把「移走负质量」写成「再减一个正量」，
+        // 施主每步按 |rho| 放大成更负，接收格同步累出等量正值（总量守衡、负密度却指数增长）。
+        double amount = dtOverStep * omega[donor] * Math.Abs(u) * rho[donor];
         rhoNext[donor] -= amount;
         rhoNext[receiver] += amount;
 

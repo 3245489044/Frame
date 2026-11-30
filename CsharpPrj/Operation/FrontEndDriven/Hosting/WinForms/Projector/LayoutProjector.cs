@@ -613,8 +613,28 @@ public sealed class LayoutProjector : ILayoutProjectionSink
         if (hostWidth <= 0 || hostHeight <= 0)
             return;
 
+        // 设计画布等比适配：root 物理控件 = 居中画布（Dock=None），物理基准 = 画布尺寸。
+        // 唯一写点：root 无实体→控件映射，逐控件投影看不到它；在此与 ECS 基准同口径结算，
+        // 否则 BasisFeedbackChannel 会把基准校准回宿主全尺寸，重新产生逐轴拉伸。
+        int physicalWidth = hostWidth;
+        int physicalHeight = hostHeight;
+        if (_entityManager.TryGetComponent<DesignCanvasComponent>(root, out var design)
+            && design.IsValid
+            && DesignCanvasLayout.TryFit(
+                new System.Drawing.Size(hostWidth, hostHeight),
+                design.WidthDip, design.HeightDip, rootControl.DeviceDpi, out var fit))
+        {
+            physicalWidth = fit.CanvasPx.Width;
+            physicalHeight = fit.CanvasPx.Height;
+            if (rootControl.Dock != DockStyle.None)
+                rootControl.Dock = DockStyle.None;
+            var canvasBounds = new System.Drawing.Rectangle(fit.OffsetPx, fit.CanvasPx);
+            if (rootControl.Bounds != canvasBounds)
+                rootControl.Bounds = canvasBounds;
+        }
+
         var ecsStamp = new ProjectionStamp(rootBasis.Left, rootBasis.Top, rootBasis.Width, rootBasis.Height);
-        var physical = new ProjectionStamp(0, 0, hostWidth, hostHeight);
+        var physical = new ProjectionStamp(0, 0, physicalWidth, physicalHeight);
 
         // root 的「已投影标记」就是基准本身（root 控件不经 ProjectScope 写入）：只有物理尺寸不同才是脱钩。
         var verdict = ProjectionGuard.Evaluate(true, ecsStamp, ecsStamp, physical);

@@ -638,7 +638,7 @@ public static partial class EngineSurfaceBridge
                 Version = SurfaceFrameContract.Version,
                 ItemSize = SurfaceFrameContract.ItemSize,
                 Count = total,
-                Dpi = 96,
+                Dpi = UiScale.ContractDpi,
                 // 整批共用一段 ⇒ 共用一个帧序号；每卡的体积带必须回指它。
                 TokenA = frameSequence,
             };
@@ -694,7 +694,7 @@ public static partial class EngineSurfaceBridge
                 Version = SurfaceFrameContract.Version,
                 ItemSize = SurfaceFrameContract.ItemSize,
                 Count = total,
-                Dpi = 96,
+                Dpi = UiScale.ContractDpi,
                 TokenA = frameSequence,
             };
             view.Write(0, ref header);

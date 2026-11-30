@@ -12,6 +12,16 @@ namespace Share.SurfacePaint.Hosting;
 /// 为什么只有一个实现：三者写的是同一张复合图的三个切片，差别只有"源矩形/目标矩形"；
 /// 各自维护一份剪裁与失败出口会漂移（历史上三处的越界处理就不一致）。
 /// </para>
+/// <para>
+/// **禁止在本类做等比/信箱/重采样缩放**：贴图必须 1:1 像素精确（源与目标等宽高）。
+/// 设计画布与客户区不一致时的居中留边由布局基准完成（<c>DesignCanvasLayout</c> + <c>HostBasisSystem</c>），
+/// 使合成图本身已经是「留边后的客户区像素」；在呈现层再缩放会二次插值、并让卡片几何与文字错位。
+/// </para>
+/// <para>
+/// **未来若增加像素抓取**：必须以客户区**设备像素**抓取并保存原生 PNG（宽高 = clientPx、缩放比 = 1.000），
+/// 旁注记录 <c>clientPx/clientDip/dpi/scale</c>；禁止对抓取结果做 <c>DrawImage</c> 缩放，
+/// 且不得把渲染质量预算（<c>SurfaceFrameBudget.MaxPixels</c>）当作抓取预算。当前无截图路径，本条只作约束。
+/// </para>
 /// </summary>
 public sealed class SurfaceCompositePresenter : ISurfacePresenter
 {

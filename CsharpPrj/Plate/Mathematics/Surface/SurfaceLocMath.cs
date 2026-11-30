@@ -34,25 +34,30 @@ public readonly record struct SurfaceScreenRectLoc(int X, int Y, int Width, int 
 /// </summary>
 public static class SurfaceLocMath
 {
-    /// <summary>DPI 基准（96 DIP = 1 逻辑英寸）。</summary>
-    public const int BaseDpi = 96;
+    /// <summary>DPI 基准（96 DIP = 1 逻辑英寸；与 <see cref="UiScale.ContractDpi"/> 同值）。</summary>
+    public const int BaseDpi = UiScale.ContractDpi;
 
-    /// <summary>设备 DPI 归一（**唯一判据**）：未取到 DPI（≤0）一律按 <see cref="BaseDpi"/>。</summary>
+    /// <summary>设备 DPI 归一：比例与归一值唯一实现 = <see cref="UiScale"/>（本方法只作门面）。</summary>
     /// <param name="dpi">设备 DPI（控件/窗体报告值，可能为 0）。</param>
-    public static int NormalizeDpi(int dpi) => dpi <= 0 ? BaseDpi : dpi;
+    public static int NormalizeDpi(int dpi) => UiScale.FromDpi(dpi).Dpi;
 
-    /// <summary>像素 / DIP（DIP → 像素的**唯一比例**；= 归一 DPI / 96）。</summary>
+    /// <summary>像素 / DIP（DIP → 像素；唯一比例见 <see cref="UiScale.Scale"/>）。</summary>
     /// <param name="dpi">设备 DPI（≤0 时按 96 ⇒ 比例 1）。</param>
-    public static float PixelsPerDip(int dpi) => NormalizeDpi(dpi) / (float)BaseDpi;
+    public static float PixelsPerDip(int dpi) => UiScale.FromDpi(dpi).Scale;
 
-    /// <summary>DIP / 像素（像素 → DIP 的**唯一比例**；= 96 / 归一 DPI）。</summary>
+    /// <summary>DIP / 像素（像素 → DIP；唯一比例见 <see cref="UiScale.InverseScale"/>）。</summary>
     /// <param name="dpi">设备 DPI（≤0 时按 96 ⇒ 比例 1）。</param>
-    public static float DipsPerPixel(int dpi) => BaseDpi / (float)NormalizeDpi(dpi);
+    public static float DipsPerPixel(int dpi) => UiScale.FromDpi(dpi).InverseScale;
 
     /// <summary>像素 → DIP（浮点，**不取整**；按 <c>px × 96 / dpi</c> 先乘后除，与逐点写法逐位一致）。</summary>
     /// <param name="px">设备像素。</param>
     /// <param name="dpi">设备 DPI（≤0 时按 96）。</param>
-    public static float DipsOf(float px, int dpi) => px * BaseDpi / NormalizeDpi(dpi);
+    public static float DipsOf(float px, int dpi)
+    {
+        // 保留「先乘后除」的逐位语义：常量与归一 DPI 仍取自 UiScale，不在本处写 96。
+        var ui = UiScale.FromDpi(dpi);
+        return px * UiScale.ContractDpi / ui.Dpi;
+    }
 
     /// <summary>像素取整（**唯一取整口径**）：最近像素，中点用 .NET 默认 ToEven，与既有 <c>(int)Math.Round(x)</c> 逐位一致。</summary>
     /// <param name="px">像素值（可含小数）。</param>

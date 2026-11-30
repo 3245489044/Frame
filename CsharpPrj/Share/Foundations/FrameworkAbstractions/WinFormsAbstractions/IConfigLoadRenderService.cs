@@ -34,10 +34,14 @@ public sealed class LoadRenderResult
     /// <summary>只读退化路径返回的原始配置文本（向后兼容旧 load 返回 JSON 文本）。</summary>
     public string? ConfigText { get; set; }
 
+    /// <summary>同 <c>(配置绝对路径, scope)</c> 已挂载而幂等跳过（未重复渲染）。</summary>
+    public bool AlreadyMounted { get; set; }
+
     /// <summary>渲染结果摘要（写回 CommandResultComponent.ResultValue）。</summary>
     public string Summary =>
         Succeeded
             ? $"rendered scope={Scope}, nodeCount={NodeCount}, hostChildCount={HostChildCount}"
+              + (AlreadyMounted ? ", already-mounted" : string.Empty)
             : $"failed scope={Scope}: {Error}";
 }
 

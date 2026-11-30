@@ -2,6 +2,7 @@
 
 using System;
 using MathematicalAlgorithms.Optics;
+using MathematicalAlgorithms.Surface;
 
 namespace MathematicalAlgorithms.Lighting;
 
@@ -162,12 +163,12 @@ public static class SurfaceGlassCompositionMath
 
     /// <summary>
     /// 同一换算的像素形式（按背景自身 DPI）。
-    /// <para><paramref name="backdropDpi"/> ≤ 0（DPI 未知/控件未就绪）时按 96 DPI 处理，即 1.0 倍 —— 这是本函数对
-    /// 「DPI 无效」的唯一定义，调用方不得再自行写 <c>dpi &gt; 0 ? dpi/96f : 1f</c> 或裸 <c>dpi/96f</c>。</para>
+    /// <para><paramref name="backdropDpi"/> ≤ 0（DPI 未知/控件未就绪）时按 96 DPI 处理，即 1.0 倍 —— 归一口径
+    /// 唯一实现 = <c>UiScale.FromDpi</c>，调用方不得再自行写 <c>dpi &gt; 0 ? dpi/96f : 1f</c> 或裸 <c>dpi/96f</c>。</para>
     /// </summary>
     public static float ToBackdropPixels(float dip, int backdropDpi)
     {
-        var scale = backdropDpi > 0 ? backdropDpi / 96f : 1f;
-        return dip * scale;
+        // 比例唯一实现 = UiScale（≤0 归一 96 ⇒ 1.0）；本处不再写 dpi/96f。
+        return UiScale.FromDpi(backdropDpi).DipToPx(dip);
     }
 }

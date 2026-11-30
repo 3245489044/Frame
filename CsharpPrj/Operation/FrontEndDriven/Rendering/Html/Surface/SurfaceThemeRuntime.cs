@@ -460,6 +460,8 @@ public static partial class SurfaceThemeRuntime
             // 聚拢产物 → .material-* 规则（唯一入口 = CssSurfaceProjector.Project(bundle)）。
             // 表面段单列：它是 P2（结构/材质）产物，令牌单换档时整段不动、不重推。
             var surfaceCss = new StringBuilder();
+            // 页色端口在本 Bind 内只读一次：CSS 出口与主题事件共用同一快照（禁两次读取跨代）。
+            uint? publishedPageColor = null;
             if (!plan.IsDeclared)
             {
                 // 可诊断性：表面未解析时根本不会进入 LightSample，必须单独记一条原因码。
@@ -586,7 +588,7 @@ public static partial class SurfaceThemeRuntime
                     Interlocked.Increment(ref _pageDecisionMissCount);
                 }
                 // 页底色单源 = 进程端口（唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
-                var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
+                publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
                 var pageBackground = publishedPageColor is { } color
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)color))
                     : string.Empty;

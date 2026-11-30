@@ -12,6 +12,8 @@
   <ItemGroup>
     <!-- 表面词表唯一身份（BCL-only）：玻璃档 / 兑现等级 / 计算路径 / 背板来源只在这里定义。 -->
     <ProjectReference Include="$(Proj_UiVocabulary)" />
+    <!-- DPI 比例唯一出口（BCL-only 纯计算）：UiScale；向下依赖，无循环。 -->
+    <ProjectReference Include="$(Proj_Mathematics)" />
   </ItemGroup>
 
 </Project>

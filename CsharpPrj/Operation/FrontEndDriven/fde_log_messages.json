@@ -674,6 +674,15 @@
       "category": "General",
       "role": "fact.detail"
     },
+    "ConfigLoadRender_already_mounted": {
+      "template": "ConfigLoadRender: 同键已挂载，跳过重复渲染 — configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
+      "level": "Info",
+      "category": "General",
+      "role": "fact.terminal",
+      "factKey": [
+        "contentScope"
+      ]
+    },
     "RenderStageRunner_ActualHostChildCount": {
       "template": "RenderStageRunner: 宿主真实子控件数 — scope={scope}, host={host}, childCount={childCount}",
       "level": "Info",

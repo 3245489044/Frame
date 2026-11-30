@@ -8,6 +8,7 @@ using FrameworkAbstractions.WinFormsAbstractions;
 using BackEndDriven.Diagnostics;
 using CommandFramework.Execution;
 using CommandFramework.Execution.Commands;
+using MathematicalAlgorithms.Surface;
 
 namespace BackEndDriven.CommandExecution;
 
@@ -73,10 +74,11 @@ public class PointerMoveSystem : CommandSystemBase
 
         try
         {
-            var dpi = form.DeviceDpi > 0 ? form.DeviceDpi : 96;
+            // DPI 归一口径唯一 = UiScale（≤0 ⇒ 96）。
+            var ui = UiScale.FromDpi(form.DeviceDpi);
             var clientSize = control.ClientSize;
-            var dipWidth = clientSize.Width * 96.0 / dpi;
-            var dipHeight = clientSize.Height * 96.0 / dpi;
+            var dipWidth = ui.PxToDip(clientSize.Width);
+            var dipHeight = ui.PxToDip(clientSize.Height);
 
             // 缺省 = 控件客户区中心；显式 x/y 为相对控件客户区的 DIP。
             var dipX = CommandParameters.Contains(meta.Parameters, "x")
@@ -89,8 +91,8 @@ public class PointerMoveSystem : CommandSystemBase
             var output = CommandParameters.GetString(meta.Parameters, "output");
 
             // DIP（控件客户区）→ 物理像素（控件客户区）→ 屏幕 → 窗口客户区物理像素。
-            var physicalX = (int)Math.Round(dipX * dpi / 96.0);
-            var physicalY = (int)Math.Round(dipY * dpi / 96.0);
+            var physicalX = ui.DipToPxRound(dipX);
+            var physicalY = ui.DipToPxRound(dipY);
             var screen = control.PointToScreen(new System.Drawing.Point(physicalX, physicalY));
             var windowClient = form.PointToClient(screen);
 

@@ -355,7 +355,7 @@ public static class SurfacePaintEngine
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
                         // 模糊结果归本层所有：每次落笔算一次、就地释放（不再留跨帧的第二份模糊缓存）。
                         using var blurred = SurfaceRaster.Blur(
-                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, graphics.DpiX / 96f));
+                            backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, UiScale.FromDpi(graphics.DpiX).Scale));
                         SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
                         // 裁片 = 卡 ⊕ 模糊外扩（02 §3.6）：核在卡边不被 clamp，故只取中心卡区落回 bounds。
                         graphics.DrawImage(
@@ -414,7 +414,7 @@ public static class SurfacePaintEngine
                     // 运行时光：强度由光态（矩阵镜面权重）驱动，声明的 strength 只作上限。
                     var peakAlpha = SheenPeak(spec.Strength, 90f, state);
                     var litColor = LitColor(color, state);
-                    var dpiScale = graphics.DpiX / 96f;
+                    var dpiScale = UiScale.FromDpi(graphics.DpiX).Scale;
                     // 条带中心 = 世界固定锚点（屏幕 DIP）：几何单源 = Plate.Mathematics。
                     // 载体换算单源：GDI 角由 SurfaceShadingMath.ToGdiAngle 产出（禁止直接用数学角）。
                     var gdiAngle = SurfaceShadingMath.ToGdiAngle(state.Angle);
@@ -523,7 +523,7 @@ public static class SurfacePaintEngine
         var dpi = graphics.DpiX;
         var ringWidth = BorderUnits.DipsToPixels(widthDips, dpi);
         var radiusPx = BorderUnits.DipsToPixels(radiusDips, dpi);
-        var blurPx = SurfaceFaceGeometry.BlurRadiusPx(blurDips, dpi / 96f);
+        var blurPx = SurfaceFaceGeometry.BlurRadiusPx(blurDips, UiScale.FromDpi(dpi).Scale);
         if (blurPx <= 0)
         {
             // 未声明 blur（specular inner）：实心环保持原算术，声明噪声不进像素。
@@ -747,7 +747,7 @@ public static class SurfacePaintEngine
 
         var color = Color.FromArgb(spec.ColorArgb);
         var lit = LitColor(color, state);
-        var dpiScale = graphics.DpiX / 96f;
+        var dpiScale = UiScale.FromDpi(graphics.DpiX).Scale;
 
         // 成员一：环境光（照度权重 Shade 驱动；无指针时行为与历史一致）。
         var envPeak = SheenPeak(spec.Strength, 90f, state);
@@ -964,6 +964,6 @@ public static class SurfacePaintEngine
     {
         var radius = spec.CornerRadius(materialRadius);
         if (radius <= 0) return 0f;
-        return radius; // DIP；设备像素上限统一由 SkinGeometry 在换算后收敛（不在 DIP/px 混算）
+        return radius; // DIP；设备像素上限统一由 SurfaceGeometry 在换算后收敛（不在 DIP/px 混算）
     }
 }

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading.Tasks;
 using FrameworkAbstractions.ComponentRegistry;
@@ -20,9 +21,21 @@ namespace FrontEndDriven.LoadRender;
 /// → ③ ContainerCommandExecutor.LoadToScopeAsync 渲染进主内容区（替换既有 Content 内容，作为整体融入主窗口）
 /// → ④ 结构化结果。
 /// 注：不再为独立配置新建窗体（用户方向：作为整体融入主窗口，Content 冲突由「同 scope 重载替换」天然消解）。
+/// <para><b>挂载幂等</b>：以 <c>(配置绝对路径, 目标 scope)</c> 为键；同键已挂载 ⇒ 跳过重复渲染并落
+/// <c>ConfigLoadRender_already_mounted</c>（正文含 <c>already-mounted</c>），不再二次替换 Content
+/// （消除脚本重复 load/sideload 造成的布局与合成代次重置）。
+/// 需要强制刷新同一配置时，换 scope 或重启进程（本服务不提供按文件时间戳失效的隐式刷新）。</para>
 /// </summary>
 public sealed class ConfigLoadRenderService : IConfigLoadRenderService
 {
+    /// <summary>
+    /// 各 scope 当前已挂载的配置绝对路径（进程级）。
+    /// <para>唯一写入点 = <see cref="LoadAndShowCoreAsync"/> 的渲染成功出口；判据 = <c>(scope, 配置绝对路径)</c>
+    /// 与当前挂载一致才跳过。用「当前值」而非「曾经挂载过的键集合」，使 A→B→A 的第三次加载仍能正常刷新。</para>
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, string> MountedByScope =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private readonly Func<string, Task<UIConfiguration?>> _configLoader;
     private readonly ContainerCommandExecutor _executor;
     private readonly HostMountService _hostMount;
@@ -159,6 +172,20 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         }
         result.Scope = contentScope!;
 
+        // 幂等闸：该 scope 当前已挂载的正是同一配置 ⇒ 不再重复替换 Content（避免布局/合成代次被重置）。
+        var normalizedPath = NormalizeConfigPath(configPath);
+        if (MountedByScope.TryGetValue(contentScope!, out var mountedPath)
+            && string.Equals(mountedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            FrontEndDrivenLog.Log("ConfigLoadRender_already_mounted",
+                new { configBaseName, contentScope, configPath });
+            result.Succeeded = true;
+            result.AlreadyMounted = true;
+            result.HostChildCount = _hostMount.GetDirectChildCount(contentScope!);
+            result.NodeCount = GetNodeCount(contentScope!);
+            return result;
+        }
+
         // ③ 渲染进主内容区（Content scope，替换既有内容——同 scope 重载天然消解 Content 冲突，作为整体融入主窗口）。
         FrontEndDrivenLog.Log("ConfigLoadRender_RenderIntoContent",
             new { configBaseName, contentScope, configPath });
@@ -170,6 +197,8 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
             return result;
         }
 
+        // 只有渲染成功才登记「已挂载」：失败不得让下一次重试被幂等闸吞掉。
+        MountedByScope[contentScope!] = normalizedPath;
         result.Succeeded = true;
         result.HostChildCount = _hostMount.GetDirectChildCount(contentScope!);
         result.NodeCount = GetNodeCount(contentScope!);
@@ -219,6 +248,19 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
             FrontEndDrivenLog.Log("ConfigLoadRender_node_count_probe_failed",
                 new { scope, error = ex.GetType().Name, message = ex.Message });
             return 0;
+        }
+    }
+
+    /// <summary>幂等键的路径归一：绝对路径（失败回退原字符串；不改变语义，只避免 ./ 与 ../ 造成的重复键）。</summary>
+    private static string NormalizeConfigPath(string configPath)
+    {
+        try
+        {
+            return Path.GetFullPath(configPath);
+        }
+        catch
+        {
+            return configPath;
         }
     }
 

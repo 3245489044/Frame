@@ -70,8 +70,4 @@ public static class PageColorSource
     /// 换肤拍内会取到不同代的页色（审计 X3）。</para>
     /// </summary>
     public static uint? Resolve(IPageColorSource? window) => window?.Current ?? Current;
-
-    /// <summary>窗口级 body 姿态的唯一读取出口（回退规则同 <see cref="Resolve"/>）。</summary>
-    public static bool ResolveBodyTransparent(IPageColorSource? window)
-        => window?.BodyTransparent ?? BodyTransparent;
 }

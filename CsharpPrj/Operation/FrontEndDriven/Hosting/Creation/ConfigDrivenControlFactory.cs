@@ -84,6 +84,15 @@ public class ConfigDrivenControlFactory
             Left = 0, Top = 0, Width = 1, Height = 1
         });
 
+        // 设计画布令牌：仅**内容配置**（ConfigRole.Content）按「等比居中画布」布局。
+        // 壳配置（如 MainLayout）仍铺满宿主：它天生要承载 splitter/命令区并随窗口响应，套画布会误留边。
+        if (config.Form is { Width: > 0, Height: > 0 } form
+            && FrontEndDriven.Shared.ConfigRoleResolver.GetRole(config) == FrontEndDriven.Shared.ConfigRole.Content)
+        {
+            _entityManager.AddComponent(rootEntity,
+                new DesignCanvasComponent { WidthDip = form.Width, HeightDip = form.Height });
+        }
+
         AddPendingComponents(rootEntity, includeCapability: false);
         // E3（单轨澄清）：root 实体**不建实体控件**——根容器控件由宿主注入路径（RegisterRootContainer / ContainerRegistry）
         // 注册，AddPendingComponents(includeCapability:false) 跳过 PendingCapabilityComponent，

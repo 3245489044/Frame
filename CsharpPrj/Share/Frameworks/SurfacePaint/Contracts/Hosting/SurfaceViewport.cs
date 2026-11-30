@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Drawing;
+using MathematicalAlgorithms.Surface;
 
 namespace Share.SurfacePaint.Hosting;
 
@@ -38,19 +39,19 @@ public readonly record struct SurfaceViewport(
     /// <summary>控件矩形（原点固定在 0,0）。</summary>
     public Rectangle Bounds => new(0, 0, Width, Height);
 
-    /// <summary>控件 DPI 缩放（96 = 1.0）。
-    /// <para>仅供构造栅格空间（<c>SurfaceRasterSpace.AtDpi</c>）与诊断键；**不得**在调用点直接乘除做 DIP↔px 换算。</para>
+    /// <summary>控件 DPI 缩放（96 = 1.0；值来自 <see cref="UiScale"/> 唯一出口）。
+    /// <para>仅供构造栅格空间与诊断键；DIP↔px 换算一律走 <see cref="UiScale"/> 的方法，**不得**在调用点直接乘除。</para>
     /// </summary>
-    public float Scale => Dpi > 0 ? Dpi / 96f : 1f;
+    public float Scale => UiScale.FromDpi(Dpi).Scale;
 
     /// <summary>宿主 DPI 缩放（同上：只作事实，不作换算）。</summary>
-    public float HostScale => HostDpi > 0 ? HostDpi / 96f : 1f;
+    public float HostScale => UiScale.FromDpi(HostDpi).Scale;
 
     /// <summary>宿主客户区宽（DIP）：与控件 DIP 原点同口径，光探针/覆盖区一律取本值。</summary>
-    public double HostWidthDip => HostDpi > 0 ? HostWidth * 96.0 / HostDpi : HostWidth;
+    public double HostWidthDip => UiScale.FromDpi(HostDpi).PxToDip(HostWidth);
 
     /// <summary>宿主客户区高（DIP）。</summary>
-    public double HostHeightDip => HostDpi > 0 ? HostHeight * 96.0 / HostDpi : HostHeight;
+    public double HostHeightDip => UiScale.FromDpi(HostDpi).PxToDip(HostHeight);
 
     /// <summary>空视口（无尺寸 ⇒ 绘制应直接跳过）。</summary>
     public static readonly SurfaceViewport Empty = new(0, 0, 96, 0, 0, 96, 0, 0, 0, 0, 0, 0);

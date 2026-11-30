@@ -284,7 +284,9 @@ public static class SurfaceEngineFramePump
         if (!viewport.IsValid) return null;
 
         // 无光不进 D3D 的判定由调用方（场景/会话）负责；本泵保留零光帧能力（ToLight 的既有语义）。
-        var dpi = viewport.Dpi > 0 ? viewport.Dpi : 96;
+        // DPI 归一口径唯一 = UiScale（≤0 ⇒ 96）。
+        var ui = UiScale.FromDpi(viewport.Dpi);
+        var dpi = ui.Dpi;
 
         // L-5：帧光签名必须与进程内唯一光帧一致；不一致 ⇒ 显式记账（以 registry 为准，不静默）。
         var registryFrame = SurfaceLightRegistry.Current;
@@ -303,8 +305,8 @@ public static class SurfaceEngineFramePump
         }
 
         var lightData = ToLight(light);
-        // 引擎着色器按**像素**比较 Spot：DIP → px 只在这里转换一次（卡片/页场同源）。
-        var lightScale = dpi / 96f;
+        // 引擎着色器按**像素**比较 Spot：DIP → px 只在这里转换一次（卡片/页场同源；比例来自 UiScale）。
+        var lightScale = ui.Scale;
         if (Math.Abs(lightScale - 1f) > 1e-4f)
         {
             lightData = lightData with

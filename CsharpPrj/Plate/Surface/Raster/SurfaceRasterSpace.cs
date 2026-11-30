@@ -2,6 +2,7 @@
 
 using System;
 using System.Drawing;
+using MathematicalAlgorithms.Surface;
 
 namespace UiBackend;
 
@@ -17,8 +18,8 @@ namespace UiBackend;
 /// </summary>
 public readonly record struct SurfaceRasterSpace
 {
-    /// <summary>DIP 基准 DPI（96 DIP = 1 逻辑英寸）。</summary>
-    public const int BaseDpi = 96;
+    /// <summary>DIP 基准 DPI（96 DIP = 1 逻辑英寸；与 <see cref="UiScale.ContractDpi"/> 同值）。</summary>
+    public const int BaseDpi = UiScale.ContractDpi;
 
     /// <summary>96 DPI 基准栅格（1 DIP = 1 像素）。</summary>
     public static readonly SurfaceRasterSpace Base96 = new(BaseDpi, 1f);
@@ -41,7 +42,7 @@ public readonly record struct SurfaceRasterSpace
     /// <param name="dpi">设备 DPI。</param>
     public static SurfaceRasterSpace AtDpi(int dpi) => dpi <= 0
         ? Base96
-        : new SurfaceRasterSpace(dpi, dpi / (float)BaseDpi);
+        : new SurfaceRasterSpace(dpi, UiScale.FromDpi(dpi).Scale);
 
     /// <summary>按任意「像素 / DIP」比构造（背景帧、图像重采样等非 96 基准场景）。</summary>
     /// <param name="pixelsPerDip">像素 / DIP（≤0 或非有限值 ⇒ 1）。</param>

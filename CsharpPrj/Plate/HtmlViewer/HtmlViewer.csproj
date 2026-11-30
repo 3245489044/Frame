@@ -37,6 +37,8 @@
     <!-- 通用判据内核（ContractFramework.Runtime，layer=1、BCL-only）：写回目标级熔断裁决
          （writeback-target-degraded）经 JudgmentHub 单点上报，不在 plate 另造判据形态 -->
     <ProjectReference Include="$(Proj_ContractFramework)" />
+    <!-- DPI 比例唯一出口（BCL-only 纯计算）：UiScale；向下依赖，无循环。 -->
+    <ProjectReference Include="$(Proj_Mathematics)" />
     <!-- UI 线程封送的等待契约单源（Modules\Foundations\Threading，BCL-only）：封送器只声明 WaitBound，
          等待/放弃一律由 BoundedWait 执行，不再自带 Task.Delay 竞速超时器 -->
     <ProjectReference Include="$(Proj_Threading)" />

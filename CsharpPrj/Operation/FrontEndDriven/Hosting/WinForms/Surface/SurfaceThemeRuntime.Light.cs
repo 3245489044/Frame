@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using ContractFramework.Facts;
+using MathematicalAlgorithms.Surface;
 using FrontEndDriven.WinForms.Paint;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using Plate.HtmlViewer;
@@ -118,14 +119,14 @@ public static partial class SurfaceThemeRuntime
         if (coverage.Width <= 0 || coverage.Height <= 0) return null;
         // 页面本地读只负责「位置」：此处给覆盖区中心的「存在性」坐标，CSS 圆心由 --sl-pointer-x/y 覆盖。
         var pointer = new SurfacePointerState(coverage.Width * 0.5f, coverage.Height * 0.5f, true, 0);
-        return SurfaceLightPointer.Apply(frame, coverage, 96, pointer, coverage.Width, coverage.Height);
+        return SurfaceLightPointer.Apply(frame, coverage, UiScale.ContractDpi, pointer, coverage.Width, coverage.Height);
     }
 
     /// <summary>虚拟屏 → DIP 覆盖区（与光泵同一换算：96/dpi 缩放）。</summary>
     private static SurfaceLightCoverage ScreenCoverage(int dpi)
     {
         var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
-        var scale = 96f / (dpi > 0 ? dpi : 96);
+        var scale = UiScale.FromDpi(dpi).InverseScale;
         return SurfaceLightCoverage.FromHost(
             screen.X * scale, screen.Y * scale, screen.Width * scale, screen.Height * scale);
     }

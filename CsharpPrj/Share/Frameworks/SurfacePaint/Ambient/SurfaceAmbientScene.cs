@@ -267,7 +267,7 @@ public static class SurfaceAmbientScene
             // 解码未就绪（切图失败/文件被替换）：保留上一张壁纸场景，不交空白页。
             // 复用旧位图但换新 token —— 否则每帧都会重算同一 token 并重试解码（逐帧抖动）。
             if (wallpaper is not null
-                && !SurfaceWallpaperDecoder.TryGet(wallpaper, _params.WallpaperBlur, dpi / 96f, out _, out _)
+                && !SurfaceWallpaperDecoder.TryGet(wallpaper, _params.WallpaperBlur, UiScale.FromDpi(dpi).Scale, out _, out _)
                 && _scene is { WallpaperId: not null } kept
                 && kept.Width == size.Width
                 && kept.Height == size.Height)
@@ -285,17 +285,17 @@ public static class SurfaceAmbientScene
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 if (wallpaper is null)
                 {
-                    PaintScene(graphics, size.Width, size.Height, dpi / 96f, state);
+                    PaintScene(graphics, size.Width, size.Height, UiScale.FromDpi(dpi).Scale, state);
                 }
                 else
                 {
-                    wallpaperPainted = PaintWallpaper(graphics, size.Width, size.Height, dpi / 96f, viewport, wallpaper);
+                    wallpaperPainted = PaintWallpaper(graphics, size.Width, size.Height, UiScale.FromDpi(dpi).Scale, viewport, wallpaper);
                     if (!wallpaperPainted)
                     {
                         // 解码失败 ⇒ 可见回退：同一张位图继续走程序化渐变（不交空白页）。
                         if (_params.GradientFrom is not null && _params.GradientTo is not null)
                         {
-                            PaintScene(graphics, size.Width, size.Height, dpi / 96f, null);
+                            PaintScene(graphics, size.Width, size.Height, UiScale.FromDpi(dpi).Scale, null);
                         }
                         else
                         {
@@ -310,7 +310,7 @@ public static class SurfaceAmbientScene
             // 壁纸模式不叠丝带：壁纸本身就是背板内容，再叠装饰会把「真实图片」变成合成图。
             if (wallpaper is null || !wallpaperPainted)
             {
-                PaintRibbons(image, size.Width, size.Height, dpi / 96f, state);
+                PaintRibbons(image, size.Width, size.Height, UiScale.FromDpi(dpi).Scale, state);
             }
 
             SkinRenderProfile.RecordLayer("decor:scene", begin);
@@ -675,7 +675,7 @@ public static class SurfaceAmbientScene
                                              | SurfaceDecoration.Texture;
         if ((decoration & paintable) == 0) return null;
 
-        var scale = dpi / 96f;
+        var scale = UiScale.FromDpi(dpi).Scale;
         // 尺度归一：装饰语法是**卡片尺度**的语法；最小边不足的控件不消费 chrome（交回材质绘制）。
         // 布局算术单源 = Plate.Mathematics（这里只借用 gutter/radius 的钳制口径）。
         if (!SurfaceAmbientLayoutMath.TryChrome(

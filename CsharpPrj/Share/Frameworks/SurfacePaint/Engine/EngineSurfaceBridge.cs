@@ -543,7 +543,7 @@ public static partial class EngineSurfaceBridge
         {
             builder.Append(",\"backdrop\":{\"transport\":\"shm\",\"shm\":\"").Append(Escape(textureShm)).Append('"');
             // 背景覆盖区是 DIP；外部 shm 未给像素尺寸时按 DPI 换算，禁把 DIP 当 px 直接读长度。
-            var backdropScale = backdrop.Dpi > 0 ? backdrop.Dpi / 96f : 1f;
+            var backdropScale = UiScale.FromDpi(backdrop.Dpi).Scale;
             builder.Append(",\"width\":").Append(textureWidth > 0
                 ? textureWidth
                 : (int)Math.Max(1f, backdrop.Coverage.Width * backdropScale));
@@ -676,7 +676,8 @@ public static partial class EngineSurfaceBridge
                 Version = SurfaceFrameContract.Version,
                 ItemSize = SurfaceFrameContract.ItemSize,
                 Count = items.Count,
-                Dpi = 96,
+                // 绘制项坐标空间 = 设备像素（DIP 已在 BuildItems 换算）；该字段是契约标记，恒为 96。
+                Dpi = UiScale.ContractDpi,
                 // 帧序号：体积带靠它与本段同帧（读侧比对 header.TokenA 与 band.FrameSequence）。
                 TokenA = frameSequence,
             };

@@ -66,6 +66,8 @@ public sealed class HostBasisSystem
             return false;
         }
 
+        var root = FindRootEntity(scope);
+
         // 目标尺寸优先取宿主客户区；宿主自身 0×0（未挂根前 dock=None，挂载自愈后 Dock=Fill 填满父面板）→ 回退父面板客户区。
         // 实证：sideContainer 在 Side 渲染收集前 hostClient=0x0，而父 mainSplitter_Panel2=342x817 有效。
         var (targetWidth, targetHeight, basisSource) = ResolveTargetSize(host);
@@ -86,13 +88,30 @@ public sealed class HostBasisSystem
             return false;
         }
 
+        // 设计画布等比适配（唯一实现 = DesignCanvasLayout）：有令牌 ⇒ 基准 = 居中画布尺寸，
+        // 两轴共用 min 比例；原点仍取宿主 form 相对位置（居中偏移由 root 物理控件承担，见 LayoutProjector）。
+        var designCanvas = "<none>";
+        var canvasScale = 0f;
+        if (root.IsValid
+            && _entityManager.TryGetComponent<DesignCanvasComponent>(root, out var design)
+            && design.IsValid
+            && DesignCanvasLayout.TryFit(
+                new System.Drawing.Size(targetWidth, targetHeight),
+                design.WidthDip, design.HeightDip, host.DeviceDpi, out var fit))
+        {
+            targetWidth = fit.CanvasPx.Width;
+            targetHeight = fit.CanvasPx.Height;
+            canvasScale = fit.Scale;
+            designCanvas = $"{design.WidthDip}x{design.HeightDip}";
+            basisSource += "+designCanvas";
+        }
+
         // M1·坐标基准修复：布局基准原点 = 宿主全局 form 相对位置（ToFormRelativeAccurate，SplitterPanel 感知）。
         // 嵌套 scope（宿主不在 form 原点，如 contentContainer 在 mainSplitter.Panel2）的 ComputedLayoutComponent 因而
         // 成为真正「全局 form 相对」，与 LayoutCoordinateResolver.ToParentRelative 的契约（LayoutCoordinateResolverTests 语义）一致，
         // 消除「宿主相对坐标 + 全局父位置相减」导致的根节点/子节点重排错位。
         var (basisX, basisY) = ResolveHostFormPosition(host);
 
-        var root = FindRootEntity(scope);
         if (!root.IsValid)
         {
             FrontEndDrivenLog.Log("LayoutFirstShow_basis", new
@@ -123,10 +142,12 @@ public sealed class HostBasisSystem
                 hostClient = $"{targetWidth}x{targetHeight}",
                 basis = $"({basisX},{basisY})",
                 basisSource,
+                designCanvas,
+                canvasScale,
                 result = "aligned",
             });
             FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis_already_aligned",
-                new { scope, host = HostName(host), hostClient = $"{targetWidth}x{targetHeight}", basisSource });
+                new { scope, host = HostName(host), hostClient = $"{targetWidth}x{targetHeight}", basisSource, designCanvas, canvasScale });
             return false;
         }
 
@@ -146,11 +167,13 @@ public sealed class HostBasisSystem
             hostClient = $"{targetWidth}x{targetHeight}",
             basis = $"({basisX},{basisY})",
             basisSource,
+            designCanvas,
+            canvasScale,
             result = "changed",
         });
 
         FrontEndDrivenLog.Log("HostBasisSystem_ResolveBasis",
-            new { scope, host = HostName(host), hostClient = $"{targetWidth}x{targetHeight}", basis = $"({basisX},{basisY})", basisSource });
+            new { scope, host = HostName(host), hostClient = $"{targetWidth}x{targetHeight}", basis = $"({basisX},{basisY})", basisSource, designCanvas, canvasScale });
 
         return true;
     }

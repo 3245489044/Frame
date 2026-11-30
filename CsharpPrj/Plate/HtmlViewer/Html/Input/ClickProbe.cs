@@ -3,6 +3,7 @@
 using System;
 using System.Globalization;
 using System.Text.Json;
+using MathematicalAlgorithms.Surface;
 
 namespace UiBackend.Html;
 
@@ -10,6 +11,12 @@ namespace UiBackend.Html;
 /// 真实点击前的元素级探测结果（rect + 视口 + elementFromPoint 归属 + 滚动复测）。
 /// 探测只提供「根因分型 + 坐标自证」，最终送达判据仍是 DOM click 回执（ack）——
 /// 系统命中测试与 elementFromPoint 不等价，二者不可互相替代。
+/// <para>
+/// <b>DPI 校验点</b>：<see cref="IsDpiConsistent"/> 是本链路「点击/抓取 DPI 一致」的唯一判据
+/// （dpr 必须等于 <c>DeviceDpi / 96</c>）。若将来增加像素抓取，必须以客户区设备像素抓取并保存原生 PNG，
+/// 记录 <c>clientPx/clientDip/dpi/scale</c>，禁止 <c>DrawImage</c> 缩放；抓取分辨率与渲染质量预算解耦。
+/// 当前无截图路径，本条只作约束。
+/// </para>
 /// </summary>
 public sealed record ClickProbe(
     double X,
@@ -63,7 +70,7 @@ public sealed record ClickProbe(
 
     /// <summary>dpr 与窗口 DPI 交叉核对（windowDpi=0 表示无法取得，不参与判定；仅取证，不静默修正坐标）。</summary>
     public bool IsDpiConsistent(uint windowDpi, double tolerance = 0.02)
-        => windowDpi == 0 || Math.Abs(Dpr - windowDpi / 96.0) <= tolerance;
+        => windowDpi == 0 || Math.Abs(Dpr - UiScale.FromDpi((int)windowDpi).Scale) <= tolerance;
 
     public string ToEvidence()
         => $"probe=({F(X)},{F(Y)}) rect=({F(Width)}x{F(Height)}) dpr={Dpr.ToString("F2", CultureInfo.InvariantCulture)} "

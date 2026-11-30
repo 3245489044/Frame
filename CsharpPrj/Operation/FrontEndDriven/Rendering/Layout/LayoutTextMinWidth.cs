@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
+using MathematicalAlgorithms.Surface;
 
 namespace FrontEndDriven.ControlRender.Layout;
 
@@ -52,9 +53,11 @@ internal static class LayoutTextMinWidth
             text, font, new Size(int.MaxValue, int.MaxValue),
             TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
 
-        int padPx = control.Padding.Horizontal + (int)Math.Round(HorizontalPaddingDip * resolvedDpi / 96.0);
+        // DIP↔px 唯一换算 = UiScale（不再在调用点写 96.0 比例）。
+        var ui = UiScale.FromDpi(resolvedDpi);
+        int padPx = control.Padding.Horizontal + ui.DipToPxRound(HorizontalPaddingDip);
         int totalPx = Math.Max(0, measured.Width) + padPx;
-        int dip = (int)Math.Ceiling(totalPx * 96.0 / resolvedDpi);
+        int dip = (int)Math.Ceiling(ui.PxToDip(totalPx));
         if (dip > MaxDip)
             dip = MaxDip;
 

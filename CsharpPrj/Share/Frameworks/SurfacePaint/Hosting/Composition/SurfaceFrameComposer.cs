@@ -430,9 +430,10 @@ public sealed class SurfaceFrameComposer
             return;
         }
 
-        var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
-        var widthDip = (int)MathF.Round(viewport.Width / scale);
-        var heightDip = (int)MathF.Round(viewport.Height / scale);
+        // px→DIP 唯一换算 = UiScale（不再用 viewport.Scale 在调用点做除法）。
+        var ui = UiScale.FromDpi(viewport.Dpi);
+        var widthDip = ui.PxToDipRound(viewport.Width);
+        var heightDip = ui.PxToDipRound(viewport.Height);
         if (widthDip <= 0 || heightDip <= 0) return;
 
         // 交叠是**风险**而非已发生：D≥2 tile 一覆写就会抹掉继承面。在这里先落一条可定位的码（逐继承卡一条），

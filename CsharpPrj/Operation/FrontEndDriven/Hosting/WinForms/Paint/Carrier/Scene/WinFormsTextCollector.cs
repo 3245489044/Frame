@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using Card.Surface.Contract.Scene;
+using MathematicalAlgorithms.Surface;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Scene;
 
@@ -45,7 +46,7 @@ internal static class WinFormsTextCollector
             var location = control.PointToScreen(Point.Empty);
             var style = new SurfaceTextStyle(
                 control.Font?.FontFamily?.Name ?? string.Empty,
-                (control.Font?.SizeInPoints ?? 0f) * 96f / 72f,
+                UiScale.PointsToPx(control.Font?.SizeInPoints ?? 0f),
                 control.Font?.Bold == true ? 700 : 400,
                 control.Font?.Italic == true);
 

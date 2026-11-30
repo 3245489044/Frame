@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.PortAssembly - 端口声明单源与装配事实内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>L4 端口声明单源 + 装配事实层：载体声明自己提供/需要哪些端口，期望集只由声明求并集得到（宿主不再持有端口数量与端口名常量）；装配缺口收敛为唯一事实 assembly.completeness（缺失 / 降级 / 不可路由），可按 (FactKey, Scope) 回查并解析 verdictRef。只认端口键与受控码字符串，不认任何渲染域类型与载体。</ModuleRule_Description>
+    <ModuleRule_Keywords>端口;能力声明;期望集;装配;缺口;事实;回查;verdictRef</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="端口期望集单源：只为各载体声明的 Provides 求并集；本工程不出现任何端口清单字面量，宿主不得再写「4 个端口」或四个端口名" />
+    <ModuleRule_Rule Include="缺口闭集：只有 Missing / Degraded / Unroutable 三种；新增缺口种类必须改本工程枚举，禁止调用点自造字符串类别" />
+    <ModuleRule_Rule Include="裁决由事实推导：Decisive 只从缺口集与声明/装配计数推出；禁止在构造路径写死决定项（对齐 Verdict.Decisive 由事实复算）" />
+    <ModuleRule_Rule Include="零域类型：不出现 rendering/paint/layout/present 等领域词；端口键与来源由调用方以字符串注入" />
+    <ModuleRule_Rule Include="无 IO、无日志、无时钟：事实只做投影与存储；可观测由消费方读事实后自行出口" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Composition.PortAssembly</RootNamespace>
+    <AssemblyName>Modules.PortAssembly</AssemblyName>
+    <Description>端口声明单源与装配事实内核 — 期望集由声明求并 / 缺口三态 / assembly.completeness 可回查事实（模块层 L4 基座）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 裁决形态单源：Verdict / VerdictDecisive / OutletRecord（零依赖 BCL-only）；本工程不重造第二套裁决词表 -->
+    <ProjectReference Include="$(Proj_ContractFramework)" />
+  </ItemGroup>
+
+</Project>

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -177,6 +178,9 @@ namespace Common.PlaceholderFramework.Core
 
                 Volatile.Write(ref _messages, messages);
                 _initialized = true;
+                // 词表来源留痕（单一生成链的锚点）：文件、条数、坏条目、装载次数、文件 mtime。
+                // 与程序集构建时间并排后，可直接判定「跑的是旧二进制 + 新词表」这类漂移。
+                LogVocabularyFacts.Record(_jsonFilePath!, messages.Count, skipped);
 
                 if (skipped > 0)
                 {
@@ -614,6 +618,61 @@ namespace Common.PlaceholderFramework.Core
                 {
                     Volatile.Write(ref _messages, new Dictionary<string, LogMessageDef>());
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 词表来源事实（进程级，按文件路径累计）：给「代码 / 词表 / 基线 / 二进制」四源漂移提供一个可 join 的锚点。
+    /// <para>只记录装载侧真实观测到的值（条数、坏条目、装载次数、文件 mtime），不推断、不补默认。</para>
+    /// </summary>
+    public static class LogVocabularyFacts
+    {
+        private sealed record Fact(string File, int Entries, int Skipped, int Loads, DateTime MtimeUtc);
+
+        private static readonly object Gate = new();
+        private static readonly Dictionary<string, Fact> Facts = new(StringComparer.OrdinalIgnoreCase);
+
+        public static void Record(string file, int entries, int skipped)
+        {
+            if (string.IsNullOrWhiteSpace(file)) return;
+            DateTime mtime;
+            try { mtime = File.GetLastWriteTimeUtc(file); }
+            catch { mtime = DateTime.MinValue; }
+
+            lock (Gate)
+            {
+                Facts.TryGetValue(file, out var prev);
+                Facts[file] = new Fact(file, entries, skipped, (prev?.Loads ?? 0) + 1, mtime);
+            }
+        }
+
+        /// <summary>已装载词表中最新的 mtime（UTC；无记录 ⇒ <see cref="DateTime.MinValue"/>）。</summary>
+        public static DateTime LatestMtimeUtc
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    var latest = DateTime.MinValue;
+                    foreach (var fact in Facts.Values)
+                    {
+                        if (fact.MtimeUtc > latest) latest = fact.MtimeUtc;
+                    }
+                    return latest;
+                }
+            }
+        }
+
+        /// <summary>一行可读摘要（多文件用 '; ' 分隔）；无装载记录 ⇒ absent。</summary>
+        public static string Describe()
+        {
+            lock (Gate)
+            {
+                if (Facts.Count == 0) return "absent";
+                return string.Join("; ", Facts.Values.Select(f =>
+                    $"file={Path.GetFileName(f.File)}, entries={f.Entries}, skipped={f.Skipped}, "
+                    + $"loads={f.Loads}, mtimeUtc={f.MtimeUtc:yyyy-MM-ddTHH:mm:ssZ}"));
             }
         }
     }

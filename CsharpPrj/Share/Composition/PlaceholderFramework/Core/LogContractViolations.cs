@@ -156,13 +156,19 @@ public static class LogContractViolations
     /// 旧实现每次都把整张总账重打一遍（2026-11-30 一次启动打了 5 遍）。
     /// </para>
     /// </summary>
-    public static void FlushSummary()
+    public static void FlushSummary() => FlushSummary(force: false);
+
+    /// <summary>
+    /// 汇总实现。<paramref name="force"/>=true 时忽略「键集合未变化」的去重（进程退出/收尾自检用），
+    /// 保证最后一次观测到的计数一定落盘，而不是停在首次汇总的快照上。
+    /// </summary>
+    public static void FlushSummary(bool force)
     {
         var rows = Snapshot();
         if (rows.Count == 0) return;
 
         var signature = string.Join("|", rows.Select(row => row.Kind + ":" + row.MsgId));
-        if (string.Equals(signature, Volatile.Read(ref _lastFlushedSignature), StringComparison.Ordinal))
+        if (!force && string.Equals(signature, Volatile.Read(ref _lastFlushedSignature), StringComparison.Ordinal))
         {
             return;
         }
@@ -174,10 +180,22 @@ public static class LogContractViolations
         builder.Append('[').Append(Marker).Append("] summary: keys=")
             .Append(rows.Count).Append(", occurrences=").Append(total);
 
-        builder.Append(", top=[");
-        builder.Append(string.Join("; ", rows.Take(8).Select(row =>
-            $"{row.Kind}:{row.MsgId}:x{row.Occurrences}")));
-        builder.Append(']');
+        // 全量可枚举（2026-11-30）：旧实现 Take(8) 使 14 键中 6 键的 msgId 永远不可见，
+        // 现场无法回答「还坏了哪些」。现按上界列全，超出部分显式给出差额与 artifact 提示。
+        const int MaxSummaryKeys = 64;
+        var keysText = string.Join("; ", rows.Take(MaxSummaryKeys).Select(row =>
+        {
+            var fields = row.Unbound.Count == 0 ? string.Empty : $" unbound={string.Join("/", row.Unbound)}";
+            var unused = row.Unused.Count == 0 ? string.Empty : $" unused={string.Join("/", row.Unused)}";
+            return $"{row.Kind}:{row.MsgId}{fields}{unused}:x{row.Occurrences}";
+        }));
+        if (rows.Count > MaxSummaryKeys)
+            keysText += $"…(+{rows.Count - MaxSummaryKeys} keys，按 '{Marker}' 在档案逐条查回)";
+        // 单行预算：超长时显式截断（保留前段可枚举面，其余按 Marker 查档案），不让一条汇总爆掉通道。
+        const int MaxSummaryChars = 1600;
+        if (keysText.Length > MaxSummaryChars)
+            keysText = keysText.Substring(0, MaxSummaryChars) + $"…[truncated keys chars={keysText.Length}]";
+        builder.Append(", keys=[").Append(keysText).Append(']');
 
         LogRepository.Write("WARN", "System", "LogContract", builder.ToString(), msgId: null,
             collapseKey: $"{Marker}|summary");
@@ -195,7 +213,8 @@ public static class LogContractViolations
         }
 
         _summaryTimer = new System.Threading.Timer(_ => FlushSummary(), null, 5000, Timeout.Infinite);
-        AppDomain.CurrentDomain.ProcessExit += static (_, _) => FlushSummary();
+        // 退出前强制落一次最终账（byte 级计数不再停在首次汇总）。
+        AppDomain.CurrentDomain.ProcessExit += static (_, _) => FlushSummary(force: true);
     }
 
     /// <summary>

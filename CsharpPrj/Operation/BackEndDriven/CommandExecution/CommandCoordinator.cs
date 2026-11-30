@@ -348,18 +348,29 @@ public class CommandSystemCoordinator
         return context.SkipCount = CountSkipped(pendingEntities);
     }
 
+    /// <summary>最近一批「短路跳过」命令的声明序号（0 基 meta.Index），供结果账落跳过明细。</summary>
+    public IReadOnlyList<int> LastSkippedIndexes => _lastSkippedIndexes;
+
+    private readonly List<int> _lastSkippedIndexes = new();
+
     /// <summary>
     /// 统计本批次中「已入队但从未执行」的命令：终态为 Pending（未进入 Executing，也未落 Success/Failed/ParseError）。
     /// </summary>
     private int CountSkipped(List<Entity> pendingEntities)
     {
         var skipped = 0;
+        _lastSkippedIndexes.Clear();
         foreach (var entity in pendingEntities)
         {
             if (_entityManager.TryGetComponent<CommandStatusComponent>(entity, out var status)
                 && status.State == CommandState.Pending)
             {
                 skipped++;
+                // 跳过必须留痕：只给一个 skipped 数字时，「哪些命令从未执行」不可判。
+                if (_entityManager.TryGetComponent<CommandMetaComponent>(entity, out var meta))
+                {
+                    _lastSkippedIndexes.Add(meta.Index);
+                }
             }
         }
 
@@ -380,7 +391,9 @@ public class CommandSystemCoordinator
         _entityManager.SetComponent(entity, new CommandStatusComponent
         {
             State = CommandState.Failed,
-            ErrorMessage = $"命令空闲超过 {scope.IdleWindow}，强制退出（后续命令不再执行）"
+            ErrorMessage = $"命令空闲超过 {scope.IdleWindow}，强制退出（后续命令不再执行）",
+            // 空闲超时属于「执行没跑成」，不是用例断言不达标。
+            FailureClass = CommandFailureClass.Timeout
         });
         return true;
     }
@@ -669,7 +682,8 @@ public class CommandSystemCoordinator
         _entityManager.SetComponent(entity, new CommandStatusComponent
         {
             State = CommandState.Failed,
-            ErrorMessage = $"命令空闲超过 {scope.IdleWindow}，强制退出"
+            ErrorMessage = $"命令空闲超过 {scope.IdleWindow}，强制退出",
+            FailureClass = CommandFailureClass.Timeout
         });
         return true;
     }
@@ -697,7 +711,9 @@ public class CommandSystemCoordinator
         {
             State = CommandState.Failed,
             ErrorMessage = errorMessage,
-            DurationMs = sw.ElapsedMilliseconds
+            DurationMs = sw.ElapsedMilliseconds,
+            // 命令体抛异常 = 执行异常（产品缺陷面）；无异常但被 MarkFailed 归为断言不达标。
+            FailureClass = exception is null ? CommandFailureClass.Assertion : CommandFailureClass.Execution
         });
 
         // 运行期实时：命令失败（即时出声，而非等整条脚本结束才汇总）

@@ -94,6 +94,7 @@
     <Mod_Parsing_Keys>$(CsharpPrjDir)Modules\Data\Parsing\Keys\</Mod_Parsing_Keys>
     <Mod_Pipeline>$(CsharpPrjDir)Modules\Composition\Pipeline\</Mod_Pipeline>
     <Mod_AssemblyLedger>$(CsharpPrjDir)Modules\Composition\AssemblyLedger\</Mod_AssemblyLedger>
+    <Mod_PortAssembly>$(CsharpPrjDir)Modules\Composition\PortAssembly\</Mod_PortAssembly>
     <Mod_Registry>$(CsharpPrjDir)Modules\Composition\Registry\</Mod_Registry>
     <Mod_Regulation>$(CsharpPrjDir)Modules\Foundations\Regulation\</Mod_Regulation>
     <Mod_Sequencing>$(CsharpPrjDir)Modules\Foundations\Sequencing\</Mod_Sequencing>
@@ -154,6 +155,7 @@
     <Mod_ScopeFramework>$(CsharpPrjDir)Share\Foundations\ScopeFramework\</Mod_ScopeFramework>
     <Mod_StateManagement>$(CsharpPrjDir)Share\Foundations\StateManagement\</Mod_StateManagement>
     <Mod_TreeTraceFramework>$(CsharpPrjDir)Share\Foundations\TreeTraceFramework\</Mod_TreeTraceFramework>
+    <Mod_Share_RenderContract>$(CsharpPrjDir)Share\Foundations\RenderContract\</Mod_Share_RenderContract>
     <Mod_AiScheduling>$(CsharpPrjDir)Share\Frameworks\AiScheduling\</Mod_AiScheduling>
     <Mod_Share_Signal>$(CsharpPrjDir)Share\Frameworks\Signal\</Mod_Share_Signal>
     <Mod_Share_NodeIo>$(CsharpPrjDir)Share\Frameworks\NodeIo\</Mod_Share_NodeIo>
@@ -264,6 +266,7 @@
     <Proj_Parsing_Keys>$(CsharpPrjDir)Modules\Data\Parsing\Keys\Modules.Parsing.Keys.csproj</Proj_Parsing_Keys>
     <Proj_Pipeline>$(CsharpPrjDir)Modules\Composition\Pipeline\Pipeline.csproj</Proj_Pipeline>
     <Proj_AssemblyLedger>$(CsharpPrjDir)Modules\Composition\AssemblyLedger\AssemblyLedger.csproj</Proj_AssemblyLedger>
+    <Proj_PortAssembly>$(CsharpPrjDir)Modules\Composition\PortAssembly\PortAssembly.csproj</Proj_PortAssembly>
     <Proj_Registry>$(CsharpPrjDir)Modules\Composition\Registry\Registry.csproj</Proj_Registry>
     <Proj_Regulation>$(CsharpPrjDir)Modules\Foundations\Regulation\Regulation.csproj</Proj_Regulation>
     <Proj_Sequencing>$(CsharpPrjDir)Modules\Foundations\Sequencing\Sequencing.csproj</Proj_Sequencing>
@@ -324,6 +327,7 @@
     <Proj_ScopeFramework>$(CsharpPrjDir)Share\Foundations\ScopeFramework\ScopeFramework.csproj</Proj_ScopeFramework>
     <Proj_StateManagement>$(CsharpPrjDir)Share\Foundations\StateManagement\StateManagement.csproj</Proj_StateManagement>
     <Proj_TreeTraceFramework>$(CsharpPrjDir)Share\Foundations\TreeTraceFramework\TreeTraceFramework.csproj</Proj_TreeTraceFramework>
+    <Proj_Share_RenderContract>$(CsharpPrjDir)Share\Foundations\RenderContract\Share.RenderContract.csproj</Proj_Share_RenderContract>
     <Proj_AiScheduling>$(CsharpPrjDir)Share\Frameworks\AiScheduling\AiScheduling.csproj</Proj_AiScheduling>
     <Proj_Share_Signal>$(CsharpPrjDir)Share\Frameworks\Signal\Share.Signal.csproj</Proj_Share_Signal>
     <Proj_Share_NodeIo>$(CsharpPrjDir)Share\Frameworks\NodeIo\Share.NodeIo.csproj</Proj_Share_NodeIo>

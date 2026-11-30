@@ -61,7 +61,7 @@ public enum SurfacePresentModelEvent
     /// <summary>自**首次合成尝试**起超过就绪时限，期间一次成功合成都没有（未产出 ⇒ 不得接管自绘）。</summary>
     ReadyExpired = 2,
 
-    /// <summary>已进入 composed 后，距上次成功合成超过停滞时限（已接管却无产出 ⇒ 必须退回）。</summary>
+    /// <summary>已进入 composed 后，距上次成功交付超过停滞时限（**时间轴**；已接管却无产出 ⇒ 必须退回）。</summary>
     Stalled = 3,
 
     /// <summary>
@@ -69,6 +69,20 @@ public enum SurfacePresentModelEvent
     /// <para>单帧成功不足以重新接管 —— 否则一次 UI 卡顿就会把画面推进「玻璃 → 无玻璃 → 玻璃」的可见抖动。</para>
     /// </summary>
     ComposeSucceededPendingReentry = 4,
+
+    /// <summary>
+    /// 已接管后连续多帧「交付缺失」（**计数轴**；计量单位 = 帧，一帧无论多少控件失败只 +1）。
+    /// <para>与 <see cref="Stalled"/> 分开：<see cref="Stalled"/> 只回答时间轴（多久没成功），
+    /// 本事件只回答计数轴（连续几帧没交付）。两者原因码不同，不得互相借用。</para>
+    /// </summary>
+    DeliveryMissed = 5,
+
+    /// <summary>
+    /// 本拍贴的是落后代快照（<see cref="SurfaceFrameCurrency.Aged"/>）：**保持当前态、不复位模型、不计缺失**。
+    /// <para>与 <see cref="ComposeMissing"/> 分开：前者「有图但落后」，后者「没有产出」；
+    /// 把 stale 当成 missing 正是 07 F3 的原始缺陷。</para>
+    /// </summary>
+    AgedReused = 6,
 }
 
 /// <summary>迁移动作（<see cref="None"/> = 状态不变，只带原因码）。</summary>
@@ -96,9 +110,11 @@ public readonly record struct SurfacePresentModelDecision(
 /// <summary>
 /// 呈现模型状态机（**纯函数**：无时钟、无 UI、无副作用）。
 /// <para>dim: D2 —— 把「谁写像素」收敛为 (当前态, 事件) → (目的态, 动作) 的单一表，禁止在 Paint 里写 if。</para>
-/// <para>crit: 每条迁移都以呈现段实拍事件为输入；入 composed 需「成功合成过一帧」，退出需「停滞超时」。</para>
+/// <para>crit: 每条迁移都以呈现段实拍事件为输入；入 composed 需「成功合成过一帧」，退出分两条轴——
+/// <see cref="SurfacePresentModelEvent.Stalled"/> 回答时间（多久没成功）、
+/// <see cref="SurfacePresentModelEvent.DeliveryMissed"/> 回答计数（连续多少帧没交付），两轴原因码不同。</para>
 /// <para>default: 未列事件 ⇒ 保持当前态 + <see cref="SurfacePresentModelTransition.None"/>（不猜、不静默改道）。</para>
-/// <para>为什么退出条件只有「停滞」：缺一帧只说明本拍没产出（页底承接即可），持续无产出才说明
+/// <para>为什么退出条件不是「缺一帧」：缺一帧只说明本拍没产出（页底承接即可），持续无产出才说明
 /// composed 已不可能兑现像素，此时必须把自绘还给控件，否则控件处于「不擦底 + 不自绘 + 无人贴图」的三重真空。</para>
 /// </summary>
 public static class SurfacePresentModelMachine
@@ -110,7 +126,9 @@ public static class SurfacePresentModelMachine
     public const long ReadyTimeoutMs = 4000;
 
     /// <summary>
-    /// 停滞时限（毫秒）：已进入 composed 后连续这么久无成功合成 ⇒ 退回 legacy。
+    /// 停滞时限（毫秒）：已进入 composed 后连续这么久无成功交付 ⇒ 退回 legacy（**时间轴**）。
+    /// <para>与 <see cref="DeliveryMissStreakLimit"/> 分轴：本值回答「多久没成功」，后者回答「连续多少帧没交付」；
+    /// 前者防「合法 UI 阻塞误退」，后者防「每拍都失败却因时间被刷新而永不退」。</para>
     /// <para><b>取值约束</b>：必须大于「一次合法 UI 阻塞」的时长，否则每次正常卡顿都会被判成「合成兑现不了」
     /// ⇒ 画面在玻璃/无玻璃之间反复跳。合法阻塞上界 = <c>2 × MaxLegitUiStallMs(8340) = 16680</c>
     /// （与 <c>SurfaceRefreshHost.NeverAttemptedTimeoutMs</c> 同一推导：到达时可能有一段最大阻塞在跑，
@@ -126,6 +144,13 @@ public static class SurfacePresentModelMachine
     /// </summary>
     public const int ReentrySuccessStreak = 2;
 
+    /// <summary>
+    /// 计数轴的交付缺失上限（连续多少**帧**无交付才回退）。
+    /// <para>取值的计量单位是帧，不是控件落笔次数：一帧内 20 个控件各失败一次仍只算 1 帧缺失，
+    /// 因而本阈值不会因「换肤/接管把 N 个控件各重绘一次」而提前满足。</para>
+    /// </summary>
+    public const int DeliveryMissStreakLimit = 3;
+
     /// <summary>已成功合成过一帧（进入 composed 的唯一证据码）。</summary>
     public const string CodeComposedEvidence = "compose-succeeded";
 
@@ -135,14 +160,23 @@ public static class SurfacePresentModelMachine
     /// <summary>就绪期超时（从未产出过）。</summary>
     public const string CodeReadyTimeout = "ready-timeout";
 
-    /// <summary>停滞超时（已接管却无产出）。</summary>
-    public const string CodeStallTimeout = "stall-timeout";
+    /// <summary>时间轴停滞超时（已接管却长时间无成功交付）。</summary>
+    public const string CodeTimeStall = "time-stall";
+
+    /// <summary>计数轴交付缺失超限（连续多帧无交付；与 <see cref="CodeTimeStall"/> 不得互借）。</summary>
+    public const string CodeDeliveryMiss = "delivery-miss";
+
+    /// <summary>贴落后代快照（有图但落后；保持模型，不计缺失）。</summary>
+    public const string CodeAgedReused = "aged-generation";
 
     /// <summary>已 composed 后收到「就绪超时」：该事件在已接管态没有语义（就绪早在进入时已通过）。</summary>
     public const string CodeReadyExpiredWhileComposed = "ready-expired-while-composed";
 
     /// <summary>legacy 态收到「停滞」：尚未接管，不存在「停滞」这件事（不是未知事件，是事件在此态不适用）。</summary>
     public const string CodeStalledWhileLegacy = "stalled-while-legacy";
+
+    /// <summary>legacy 态收到「交付缺失」：尚未接管，缺失无法归到已拥有的像素所有权上。</summary>
+    public const string CodeDeliveryMissWhileLegacy = "delivery-miss-while-legacy";
 
     /// <summary>回退后合成已恢复，但连续成功帧数未达重入迟滞阈值（保持 legacy，不算「本拍缺产出」）。</summary>
     public const string CodeReentryHysteresis = "reentry-hysteresis";
@@ -168,9 +202,18 @@ public static class SurfacePresentModelMachine
             (SurfacePresentModel.Legacy, SurfacePresentModelEvent.ComposeSucceededPendingReentry) => new SurfacePresentModelDecision(
                 SurfacePresentModel.Legacy, SurfacePresentModelTransition.None, CodeReentryHysteresis),
 
-            // 已接管却持续无产出：必须退回，控件恢复自绘。
+            // 已接管却持续无产出（**时间轴**）：必须退回，控件恢复自绘。
             (SurfacePresentModel.Composed, SurfacePresentModelEvent.Stalled) => new SurfacePresentModelDecision(
-                SurfacePresentModel.Legacy, SurfacePresentModelTransition.FallBackLegacy, CodeStallTimeout),
+                SurfacePresentModel.Legacy, SurfacePresentModelTransition.FallBackLegacy, CodeTimeStall),
+
+            // 已接管却连续多帧无交付（**计数轴**）：与时间轴同一目的态，但原因码独立，便于区分
+            // 「被合法长阻塞拖过时限」与「每帧都有机会却每帧都交付不出」。
+            (SurfacePresentModel.Composed, SurfacePresentModelEvent.DeliveryMissed) => new SurfacePresentModelDecision(
+                SurfacePresentModel.Legacy, SurfacePresentModelTransition.FallBackLegacy, CodeDeliveryMiss),
+
+            // 未接管时的交付缺失没有可归还的所有权（控件本来就在自绘）。
+            (SurfacePresentModel.Legacy, SurfacePresentModelEvent.DeliveryMissed) => new SurfacePresentModelDecision(
+                SurfacePresentModel.Legacy, SurfacePresentModelTransition.None, CodeDeliveryMissWhileLegacy),
 
             // 就绪超时：composed 从未兑现过，保持 legacy（动作是「不再尝试接管」而不是迁移）。
             (SurfacePresentModel.Legacy, SurfacePresentModelEvent.ReadyExpired) => new SurfacePresentModelDecision(
@@ -185,6 +228,10 @@ public static class SurfacePresentModelMachine
             // 不能落进 unknown-event（那会让一个已知事件看起来像协议错）。
             (SurfacePresentModel.Legacy, SurfacePresentModelEvent.Stalled) => new SurfacePresentModelDecision(
                 SurfacePresentModel.Legacy, SurfacePresentModelTransition.None, CodeStalledWhileLegacy),
+
+            // 贴落后代快照：两条轴都不动 —— 不是新成功，也不是缺失，更没有迁移。
+            (_, SurfacePresentModelEvent.AgedReused) => new SurfacePresentModelDecision(
+                current, SurfacePresentModelTransition.None, CodeAgedReused),
 
             // 缺一帧：保持当前态；legacy 下由页底色承接，composed 下同样由页底色承接（不是黑）。
             (_, SurfacePresentModelEvent.ComposeMissing) => new SurfacePresentModelDecision(

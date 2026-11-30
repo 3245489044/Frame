@@ -104,7 +104,9 @@
             'StorageBundleEdgeCatalog' = @{ Value = 116; Lines = 1; InfoLines = 1; Origin = 'Derived'; DueWhen = '' }
             'StorageBundleFingerprint' = @{ Value = 313; Lines = 1; InfoLines = 1; Origin = 'Derived'; DueWhen = '' }
             'StorageBundleLevelingWired' = @{ Value = 212; Lines = 1; InfoLines = 1; Origin = 'Derived'; DueWhen = '' }
-            'StorageBundleStaleDatabase' = @{ Value = 168; Lines = 1; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }
+            'StorageBundleUnregisteredDatabase' = @{ Value = 168; Lines = 1; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }
+            # 按模板+最长取值推导（模板 ~100 字 + 区间/原因 ~30 字），待目标场景日志可捕获后按实测收紧。
+            'ExecutionSkippedSummary' = @{ Value = 360; Lines = 1; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }
             'SubAgentHosting_attached' = @{ Value = 191; Lines = 1; InfoLines = 1; Origin = 'Derived'; DueWhen = '' }
             'surface-anchor-unbound' = @{ Value = 466; Lines = 2; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }
             'surface-frame-module-unavailable' = @{ Value = 208; Lines = 1; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }

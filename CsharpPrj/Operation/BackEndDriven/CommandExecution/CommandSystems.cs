@@ -352,7 +352,9 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             // exec 自行捕获异常：结构化取证必须在此补发，否则异常只剩一句话、无类型无栈。
             CommandSystemCoordinator.LogCommandException(meta, ex);
             BackEndLog.Log("Command_Exec_Error", new { function = target, error = ex.Message });
-            SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）");
+            SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）",
+                outcome: CommandOutcome.FunctionFailed,
+                failureId: FailureIds.Of("exec-execution", $"{target}|{ex.GetType().Name}"));
         }
     }
 
@@ -385,7 +387,9 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             // exec 自行捕获异常：结构化取证必须在此补发，否则异常只剩一句话、无类型无栈。
             CommandSystemCoordinator.LogCommandException(meta, ex);
             BackEndLog.Log("Command_Exec_Error", new { function = target, error = ex.Message });
-            SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）");
+            SetFailure(entity, $"exec '{target}' 执行异常: {ex.Message}（{ex.GetType().Name}）",
+                outcome: CommandOutcome.FunctionFailed,
+                failureId: FailureIds.Of("exec-execution", $"{target}|{ex.GetType().Name}"));
         }
     }
 
@@ -479,7 +483,9 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         {
             BackEndLog.Log("Command_Exec_Failed", new { function = target, error = invocation.Error });
             // E9：失败不清空输出控件（清空即销毁现场证据）；失败原因由本行日志承载。
-            SetFailure(entity, $"exec '{target}' 失败: {invocation.Error}");
+            SetFailure(entity, $"exec '{target}' 失败: {invocation.Error}",
+                outcome: CommandOutcome.FunctionFailed,
+                failureId: FailureIds.Of("exec-execution", $"{target}|platform-unavailable"));
             return;
         }
 
@@ -506,7 +512,8 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
                     BackEndLog.Log("Command_Exec_ExpectedContains_Mismatch",
                         new { function = target, expectedContains, preview = FailurePreview.Of(actualOutput), failureId = emptyFailureId, note = emptyExpectationError });
                     // E9：断言失配不清空输出控件（保留证据）。
-                    SetFailure(entity, $"exec '{target}' 结果断言失败: {emptyExpectationError}");
+                    SetFailure(entity, $"exec '{target}' 结果断言失败: {emptyExpectationError}",
+                        failureId: emptyFailureId);
                     return;
                 }
 
@@ -521,7 +528,8 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
                         new { function = target, expectedContains, preview = FailurePreview.Of(actualOutput), failureId = mismatchFailureId });
                     // E9：断言失配不清空输出控件（保留证据）。
                     SetFailure(entity,
-                        $"exec '{target}' 结果断言失败: 函数返回文本不含期望子串 '{expectedContains}' — 实际 '{LogTextTruncation.TruncateForLog(actualOutput)}'");
+                        $"exec '{target}' 结果断言失败: 函数返回文本不含期望子串 '{expectedContains}' — 实际 '{LogTextTruncation.TruncateForLog(actualOutput)}'",
+                        failureId: mismatchFailureId);
                     return;
                 }
 
@@ -537,7 +545,9 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
                     BackEndLog.Log("Command_Exec_ExpectJson_Mismatch",
                         new { function = target, expectJson = expectedJson, error = jsonError, actual = LogTextTruncation.TruncateForLog(actualOutput) });
                     // E9：断言失配不清空输出控件（保留证据）。
-                    SetFailure(entity, $"exec '{target}' 结果断言失败 (expect-json): {jsonError}");
+                    var jsonFailureId = FailureIds.Of("exec-expect-json", $"{target}|{expectedJson}");
+                    SetFailure(entity, $"exec '{target}' 结果断言失败 (expect-json): {jsonError}",
+                        failureId: jsonFailureId);
                     return;
                 }
                 BackEndLog.Log("Command_Exec_ExpectJson_Match",
@@ -553,7 +563,9 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             BackEndLog.Log("Command_Exec_Failed",
                 new { function = target, error = result.ErrorMessage });
             // E9：失败不清空输出控件（保留证据）。
-            SetFailure(entity, $"exec '{target}' 失败: {result.ErrorMessage}");
+            SetFailure(entity, $"exec '{target}' 失败: {result.ErrorMessage}",
+                outcome: CommandOutcome.FunctionFailed,
+                failureId: FailureIds.Of("exec-execution", $"{target}|{result.ErrorMessage}"));
         }
     }
 

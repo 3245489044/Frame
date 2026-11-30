@@ -47,6 +47,18 @@ public readonly record struct SurfaceViewport(
     /// <summary>宿主 DPI 缩放（同上：只作事实，不作换算）。</summary>
     public float HostScale => UiScale.FromDpi(HostDpi).Scale;
 
+    /// <summary>
+    /// 控件客户区宽（DIP；L2 §5.4 的布局唯一口径）。
+    /// <para>px→DIP 只经 <see cref="UiScale"/>；载体与布局不得在调用点再写 <c>px / (dpi/96)</c>。</para>
+    /// </summary>
+    public double WidthDip => UiScale.FromDpi(Dpi).PxToDip(Width);
+
+    /// <summary>控件客户区高（DIP；布局唯一口径）。</summary>
+    public double HeightDip => UiScale.FromDpi(Dpi).PxToDip(Height);
+
+    /// <summary>控件客户区矩形（DIP；原点固定 0,0，等价于 <see cref="Bounds"/> 的 DIP 视图）。</summary>
+    public RectangleF BoundsDip => new(0f, 0f, (float)WidthDip, (float)HeightDip);
+
     /// <summary>宿主客户区宽（DIP）：与控件 DIP 原点同口径，光探针/覆盖区一律取本值。</summary>
     public double HostWidthDip => UiScale.FromDpi(HostDpi).PxToDip(HostWidth);
 

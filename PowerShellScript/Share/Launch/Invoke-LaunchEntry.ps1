@@ -807,13 +807,22 @@ foreach ($precondition in @($contract['Preconditions'])) {
             }
         }
         'binary-contract' {
+            # 成本闸（单一判据，非开关）：成员级闭包需全量解析面元数据（实测 ~40s）。
+            # 构建成功 ⇒ 由构建门禁 BinaryContract@Build 覆盖（构建期同一实现，离线可付成本）；
+            # 构建失败（fail-open）⇒ 必须在此兜底：半代产物正是从这条路径进入运行期。
+            $buildFailed = ($null -ne $script:LaunchVerdict.build -and [string]$script:LaunchVerdict.build.result -eq 'fail')
+            if (-not $buildFailed) {
+                Write-LaunchTrace 'STEP' '[S5] 二进制契约：build=ok ⇒ 由构建门禁覆盖（启动期不重复全量扫描）'
+                break
+            }
             $preflightScript = Join-Path $repoRoot ([string]$contract['ContractPreflight']['Script'])
             if (-not (Test-Path -LiteralPath $preflightScript)) {
                 Write-LaunchTrace 'ERROR' ('[S5] 二进制契约：fail 缺失断言件 ' + $preflightScript)
                 Write-LaunchConsole ('[launch] exit 2：二进制契约断言件缺失 ' + $preflightScript) 'Red'
                 Exit-Launch -Code 2
             }
-            & $preflightScript -Mode $options.ContractPreflight
+            # 面 = 本机装载面（FaceId = 契约 Product；定义单源在 BinaryContract.psd1），不用全产品并集面。
+            & $preflightScript -Mode $options.ContractPreflight -FaceId ([string]$contract['Product'])
             $preflightRc = Get-BuildNativeExitCode -Fallback 0
             Write-LaunchTrace 'STEP' ("[S5] 二进制契约：result={0} exit={1} mode={2}" -f $(if ($preflightRc -eq 0) { 'ok' } else { 'fail' }), $preflightRc, $options.ContractPreflight)
             if ($preflightRc -ne 0) {

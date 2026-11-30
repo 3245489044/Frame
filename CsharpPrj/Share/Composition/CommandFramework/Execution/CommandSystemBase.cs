@@ -70,12 +70,15 @@ public abstract class CommandSystemBase : ICommandSystem
         });
     }
 
-    protected void SetFailure(Entity entity, string errorMessage, CommandOutcome outcome = CommandOutcome.Error, string? target = null)
+    protected void SetFailure(Entity entity, string errorMessage, CommandOutcome outcome = CommandOutcome.Error, string? target = null, string? failureId = null)
     {
         EntityManager.SetComponent(entity, new CommandStatusComponent
         {
             State = CommandState.Failed,
-            ErrorMessage = errorMessage
+            ErrorMessage = errorMessage,
+            // 分型由产生方（命令系统）按结构化结果码给出，读方（结果账/终态行）不再靠文本猜。
+            FailureClass = FailureClassOf(outcome),
+            FailureId = failureId,
         });
         EntityManager.AddOrSetComponent(entity, new CommandResultComponent
         {
@@ -84,6 +87,18 @@ public abstract class CommandSystemBase : ICommandSystem
             Target = target
         });
     }
+
+    /// <summary>结果结构码 → 失败分型（唯一映射；新增结构码必须在此登记，默认落到 Assertion 而不是静默 unknown）。</summary>
+    private static CommandFailureClass FailureClassOf(CommandOutcome outcome) => outcome switch
+    {
+        CommandOutcome.FunctionFailed => CommandFailureClass.Execution,
+        CommandOutcome.ParseError => CommandFailureClass.Execution,
+        CommandOutcome.UnknownCommand => CommandFailureClass.Execution,
+        CommandOutcome.TargetNotFound => CommandFailureClass.Execution,
+        CommandOutcome.TargetNotMounted => CommandFailureClass.Execution,
+        CommandOutcome.EventNotDispatched => CommandFailureClass.Execution,
+        _ => CommandFailureClass.Assertion,
+    };
 
     /// <summary>
     /// 解析配置文件路径（经 Route 单一真源：资源统一锚定 <c>Projects\Information\DrivenConfig</c>）。

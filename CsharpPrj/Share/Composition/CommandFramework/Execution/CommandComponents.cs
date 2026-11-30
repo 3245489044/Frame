@@ -122,6 +122,32 @@ public struct CommandStatusComponent : IComponent
     public string? ErrorMessage;
 
     public long DurationMs;
+
+    /// <summary>失败分型（结构化，命令失败时写入；成功/未标注为 None）。</summary>
+    public CommandFailureClass FailureClass;
+
+    /// <summary>失败信封 id（与根因行/终裁行共用；同一失败全链路唯一）。</summary>
+    public string? FailureId;
+}
+
+/// <summary>
+/// 命令级失败分型（最小封闭集）：区别「用例判据不达标」与「函数/命令本身没跑成」。
+/// 此前只有 Success/Message，产品异常一律被压成 assertion（errored 恒 0），
+/// 结果是「用例失败」与「执行失败」在终态同码。
+/// </summary>
+public enum CommandFailureClass
+{
+    /// <summary>未标注（成功或旧路径）。</summary>
+    None,
+
+    /// <summary>判据不达标（expectedContains / expect-json 等）。</summary>
+    Assertion,
+
+    /// <summary>函数执行失败/平台未装配/执行异常（产品缺陷面）。</summary>
+    Execution,
+
+    /// <summary>命令级预算耗尽。</summary>
+    Timeout,
 }
 
 /// <summary>命令结果结构码（P3·结构化结果契约）：机检原因码，替代「无异常即成功」的二元语义。</summary>

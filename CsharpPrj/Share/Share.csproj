@@ -30,6 +30,8 @@
     <!-- ★ 表面光栅原语已并入 Share.SurfacePaint（Raster/ 子目录）；2026-11-08 合并 -->
     <!-- ★ 表面绘制内核（Share.SurfacePaint）：几何/边框/缓存键/逐层落笔，载体无关（2026-11-18 已并入原 SurfacePaint.Contracts 与 SurfaceVolume） -->
     <ProjectReference Include="$(Proj_Share_SurfacePaint)" />
+    <!-- ★ 统一渲染契约内核（Share.RenderContract）：L0 语义词表 + L1 帧事实层（BCL-only，三条渲染栈与装配侧的共同下界） -->
+    <ProjectReference Include="$(Proj_Share_RenderContract)" />
     <!-- ★ 通用信息传递内核（Share.Messaging）：信封/地址/状态机/路由/流控/闭包，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_Messaging)" />
     <!-- ★ 探测/观测通用框架（Share.Observe.Probing）：运行证据/结构化观测/覆盖度/结构化结论，零 ProjectReference -->

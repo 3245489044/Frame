@@ -167,6 +167,9 @@ public class CommandPipelineContext : CommandContext, IBackEndPipelineContext
 
     public int SkipCount { get; set; }
 
+    /// <summary>被短路跳过（终态仍 Pending）的命令声明序号；与 SkipCount 同源，用于「跳过留痕」。</summary>
+    public List<int> SkippedIndexes { get; } = new();
+
     public List<CommandLineResult> CommandResults { get; set; } = new();
 
 

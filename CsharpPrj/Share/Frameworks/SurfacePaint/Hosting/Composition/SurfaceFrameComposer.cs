@@ -1377,10 +1377,21 @@ public sealed class SurfaceFrameComposer
         // 本拍「谁产的像素」的唯一事实：分母 = 真正产面的卡（继承卡不产面）。
         // 引擎面 = 分母 − CPU 回退 − 未请求引擎 − 无面；整帧实心拍的卡全部计入「未请求引擎」。
         var missingFaces = 0;
+        var producedFaces = 0;
         foreach (var face in faces.Values)
         {
-            if (!face.Inherited && face.Face is null) missingFaces++;
+            if (face.Inherited) continue;
+            if (face.Face is null) missingFaces++;
+            else producedFaces++;
         }
+
+        // R3 完整度（L2 §5.2）：无任何像素 ⇒ Absent（无图）；有卡缺面 ⇒ Degraded；其余 ⇒ Full。
+        // 只按「本拍该产的面是否全部产出」单点判定；跳拍/阻断的「没有新像素」另由 Disposition 表达。
+        var completeness = pageField is null && producedFaces == 0
+            ? SurfaceFrameCompleteness.Absent
+            : missingFaces > 0
+                ? SurfaceFrameCompleteness.Degraded
+                : SurfaceFrameCompleteness.Full;
 
         // CPU 主后端 = 本帧没有请求引擎：如实记入「未问」列，不从 engineFaces 里漏算。
         if (backend.Kind == SurfaceBackendKind.Cpu) shortCircuitedCards = renderableCards;
@@ -1426,6 +1437,9 @@ public sealed class SurfaceFrameComposer
             FaceSources = faceSources,
             // 页场身份（脏区判据）：页场位图每帧重建，引用不可比，版本可比。
             BackdropVersion = input.Backdrop?.Version ?? -1L,
+            // R3 三面之二/之三（代次是主构造参数）：本拍刚产出的图 = 齐全度实判 + 当期（代次即最新）。
+            Completeness = completeness,
+            Currency = SurfaceFrameCurrency.Same,
         };
 
         // 唯一读面：本帧的板版本/签名/卡样本发布给三投影器（不产像素，只发布事实）。

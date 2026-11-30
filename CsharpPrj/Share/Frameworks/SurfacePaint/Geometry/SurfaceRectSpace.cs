@@ -5,7 +5,13 @@ using System.Drawing;
 
 namespace Share.SurfacePaint.Geometry;
 
-/// <summary>矩形所在的坐标空间（**只有这三种**；同一像素度量，DPI 换算不在此处）。</summary>
+/// <summary>
+/// 矩形所在的坐标空间（**载体侧像素投影**；同一像素度量，DPI 换算不在此处）。
+/// <para>与 L2 四级链（<c>Screen → HostClient → SurfaceClient → CardLocal</c>，DIP）的关系：
+/// <see cref="FormClient"/> = <c>HostClient</c>、<see cref="CardLocal"/> = <c>CardLocal</c>；
+/// <see cref="ParentClient"/> 是载体专属的第 5 个像素空间（外阴影带 / 裁剪），不在四级链上。
+/// 需要跨屏幕 / 宿主 / 控件换算时走 <see cref="SurfaceCoordinateChain"/>，不要在此新增级别。</para>
+/// </summary>
 public enum SurfaceRectSpaceKind
 {
     /// <summary>控件客户区（原点固定 0,0；贴图目标 / 面内内容区的坐标系）。</summary>

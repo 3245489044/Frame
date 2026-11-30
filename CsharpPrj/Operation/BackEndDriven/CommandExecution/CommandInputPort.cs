@@ -36,6 +36,9 @@ public sealed class CommandInputPort
 
     public EntityManager EntityManager => _entityManager;
 
+    /// <summary>最近一批短路跳过命令的声明序号（结果账「跳过留痕」的唯一来源）。</summary>
+    public IReadOnlyList<int> LastSkippedIndexes => _coordinator.LastSkippedIndexes;
+
     public void LoadCommandLines(string[] commandLines)
     {
         ArgumentNullException.ThrowIfNull(commandLines);

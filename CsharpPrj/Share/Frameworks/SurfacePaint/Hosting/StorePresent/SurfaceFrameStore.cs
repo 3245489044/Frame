@@ -34,6 +34,18 @@ public sealed class SurfaceFrameStore
         }
     }
 
+    /// <summary>
+    /// 读取最新快照并给出**接管裁决**（三条件唯一判定：产图 / 卡面齐全 / 落笔同代）。
+    /// <para>落笔侧不得再用 <see cref="SurfaceFrameSnapshot.HasContent"/> 自行推断「能不能贴」——
+    /// 那会把「落后代」与「无图」压成同一件事。</para>
+    /// </summary>
+    /// <param name="windowId">窗口 id。</param>
+    /// <param name="pinnedGeneration">落笔侧钉住的代次（当期性判据）。</param>
+    /// <param name="hasOpportunity">本拍是否真的有一次可判定的上屏机会。</param>
+    public SurfacePresentVerdict ReadVerdict(
+        string windowId, long pinnedGeneration, bool hasOpportunity = true)
+        => SurfacePresentVerdict.Evaluate(Read(windowId), pinnedGeneration, hasOpportunity);
+
     /// <summary>发布新快照：旧最新转为「上一代」，更早代直接丢弃引用（借用位图由泵释放）。</summary>
     public void Publish(SurfaceFrameSnapshot snapshot)
     {

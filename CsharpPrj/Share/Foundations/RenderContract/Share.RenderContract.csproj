@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 统一渲染契约内核（L0 语义词表 + L1 帧事实层）：零工程依赖、BCL-only。
+       为什么必须独立于 SurfacePaint：装配事实的产出方在 Projects/FileDriven 与 Projects/PrjBridge，
+       它们不能引用带 WinForms 的 SurfacePaint；本工程是三条渲染栈与装配侧的共同下界。 -->
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>渲染契约内核（L0/L1）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>统一渲染契约的语义词表（原因码/区域状态/事实键/事实层级/责任主体/消费方）与帧事实层（六字段事实、按 (Key,Scope) 多槽账本、可注册事实出口、只读快照）。BCL-only，零依赖。</ModuleRule_Description>
+    <ModuleRule_Keywords>渲染;词表;原因码;事实;账本;判据;基线;多槽</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="零 ProjectReference：只允许 BCL；不得引用 SurfacePaint/WinForms/Modules/Operation/Projects" />
+    <ModuleRule_Rule Include="L0 只有类型与常量，无 IO、无行为；渲染原因码与事实键只在本工程定义" />
+    <ModuleRule_Rule Include="事实 = 值+判据+基线+增量+owner+consumer；consumer 不可为空（只记不看必须登记 accepted）" />
+    <ModuleRule_Rule Include="账本按 (FactKey, FactScope) 多槽：禁回退为单槽 last-write-wins；消费方只读快照、不得 Dispose" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Share.RenderContract</RootNamespace>
+    <AssemblyName>Share.RenderContract</AssemblyName>
+    <Description>统一渲染契约 — L0 语义词表 + L1 帧事实层（BCL-only）</Description>
+    <!-- 被多层共享（默认 ALC 单点装载），不参与薄输出/分发剪枝 -->
+    <ThinOutputEnabled>false</ThinOutputEnabled>
+  </PropertyGroup>
+
+</Project>

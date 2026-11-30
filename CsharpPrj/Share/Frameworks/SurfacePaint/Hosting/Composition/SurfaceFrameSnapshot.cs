@@ -27,8 +27,43 @@ public enum SurfaceFrameDisposition
 }
 
 /// <summary>
+/// 快照完整度（L2 §5.2 三面之一）：内容是否齐全（缺面 ≠ 无图）。
+/// </summary>
+public enum SurfaceFrameCompleteness
+{
+    /// <summary>齐全：本拍该产的面全部产出（含页场）。</summary>
+    Full = 0,
+
+    /// <summary>缺面但有像素：仍有可贴图内容，差额已进降级清单。</summary>
+    Degraded = 1,
+
+    /// <summary>无图：本拍没有任何可消费像素（不是「没变化」，那由 <see cref="SurfaceFrameDisposition"/> 区分）。</summary>
+    Absent = 2,
+}
+
+/// <summary>
+/// 快照当期性（L2 §5.2 三面之一）：与「钉住的代次」的关系。
+/// <para>三态各自处置不同：<see cref="Same"/> 可贴；<see cref="Aged"/> 可贴上一张已知正确图
+/// （**不计缺失、不复位呈现模型**）；<see cref="Absent"/> 才进缺失通道。
+/// 代次落后（<c>stale-generation:a-&gt;b</c>）属于 <see cref="Aged"/>，不得被当成「合成失败」。</para>
+/// </summary>
+public enum SurfaceFrameCurrency
+{
+    /// <summary>同代或更新：与钉一致，可直接贴。</summary>
+    Same = 0,
+
+    /// <summary>落后于钉：仍可贴上一张已知正确图（不计缺失）。</summary>
+    Aged = 1,
+
+    /// <summary>无图：没有任何可贴内容，才计缺失。</summary>
+    Absent = 2,
+}
+
+/// <summary>
 /// 窗口级不可变帧快照（<c>IRefreshRenderer</c> 的唯一产物；UI 只读）。
 /// <para>承载「一窗口一帧」：页面场 + 各卡片完整面 + 光 + 渲染事实 + 指针 + 降级清单。</para>
+/// <para>R3 三面：<see cref="Generation"/>（代次，单调）、<see cref="Completeness"/>（齐全度）、
+/// <see cref="Currency"/>（落笔时与钉的关系）；三者**不得**再压成一个 <see cref="HasContent"/>。</para>
 /// <para>生命周期：由帧生产者持有；旧代由 Store 释放（自有位图），消费者不得 Dispose。</para>
 /// </summary>
 public sealed record SurfaceFrameSnapshot(
@@ -94,6 +129,51 @@ public sealed record SurfaceFrameSnapshot(
     /// <summary>本拍产出性质（跳过 / 阻断 / 有像素；默认 = 有像素）。</summary>
     public SurfaceFrameDisposition Disposition { get; init; } = SurfaceFrameDisposition.Pixels;
 
+    /// <summary>
+    /// 本拍内容齐全度（R3 三面之一；默认 = <see cref="SurfaceFrameCompleteness.Absent"/>，不静默冒充齐全）。
+    /// <para>由生产者按「本拍该产的面是否全部产出」单点判定（见 <see cref="SurfaceFrameComposer"/>）；
+    /// 无图 / 无变化 / 阻断三种「没有新像素」的情形都不据此推断，必须另读 <see cref="Disposition"/>。</para>
+    /// </summary>
+    public SurfaceFrameCompleteness Completeness { get; init; } = SurfaceFrameCompleteness.Absent;
+
+    /// <summary>
+    /// 本快照相对钉住代次的当期性（R3 三面之一）。
+    /// <para>生产时刚产出的帧 = <see cref="SurfaceFrameCurrency.Same"/>（代次即当期最新）；
+    /// 落笔时须用 <see cref="CurrencyAgainst"/> 重新判定——落后只归 <see cref="SurfaceFrameCurrency.Aged"/>，
+    /// **不得**进入缺失通道。</para>
+    /// </summary>
+    public SurfaceFrameCurrency Currency { get; init; } = SurfaceFrameCurrency.Same;
+
+    /// <summary>
+    /// 当期性判定（**唯一实现**，L2 §5.2）：无图 ⇒ <see cref="SurfaceFrameCurrency.Absent"/>；
+    /// 代次不落后 ⇒ <see cref="SurfaceFrameCurrency.Same"/>；代次落后 ⇒ <see cref="SurfaceFrameCurrency.Aged"/>。
+    /// </summary>
+    /// <param name="generation">快照自身代次。</param>
+    /// <param name="pinnedGeneration">当前钉住的代次（落笔侧事实）。</param>
+    /// <param name="hasImage">是否真有可贴像素（无图时不论代次都归 Absent）。</param>
+    public static SurfaceFrameCurrency ClassifyCurrency(long generation, long pinnedGeneration, bool hasImage)
+        => !hasImage
+            ? SurfaceFrameCurrency.Absent
+            : generation >= pinnedGeneration
+                ? SurfaceFrameCurrency.Same
+                : SurfaceFrameCurrency.Aged;
+
+    /// <summary>
+    /// 本快照相对 <paramref name="pinnedGeneration"/> 的当期性（落笔时重判的唯一实例入口）。
+    /// <para><c>stale-generation:a-&gt;b</c> 走此处即得 <see cref="SurfaceFrameCurrency.Aged"/>：可贴旧图、不计缺失。</para>
+    /// </summary>
+    public SurfaceFrameCurrency CurrencyAgainst(long pinnedGeneration)
+        => ClassifyCurrency(
+            Generation,
+            pinnedGeneration,
+            Disposition != SurfaceFrameDisposition.Blocked
+            && Completeness != SurfaceFrameCompleteness.Absent
+            && HasContent);
+
+    /// <summary>完整度是否被接受为可呈现内容（L2 §5.2：Full / Degraded 接受，Absent 不接受）。</summary>
+    public static bool IsAccepted(SurfaceFrameCompleteness completeness)
+        => completeness is SurfaceFrameCompleteness.Full or SurfaceFrameCompleteness.Degraded;
+
     /// <summary>空帧（未生产/未就绪；消费者应保持上一帧或走 CPU 路径）。</summary>
     public static readonly SurfaceFrameSnapshot Empty = new(
         string.Empty,
@@ -108,6 +188,9 @@ public sealed record SurfaceFrameSnapshot(
         0)
     {
         Disposition = SurfaceFrameDisposition.Unchanged,
+        // 空帧没有图：完整度 / 当期性都必须落在 Absent（不得靠 HasContent=false 反推）。
+        Completeness = SurfaceFrameCompleteness.Absent,
+        Currency = SurfaceFrameCurrency.Absent,
     };
 
     /// <summary>

@@ -145,7 +145,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
                     + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
                     + GetCallerInfo(),
-                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}");
+                    msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}|{msgId}");
 
                 return false;
             }
@@ -303,7 +303,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     binding.Unbound, binding.Unused, GetCallerInfo, payloadSample)
                 : 0;
 
-            if (!InlineMeta) return;
+            // 可见性对称（2026-11-30）：未绑定/未引用与模板缺失同级，**默认即逐键 inline**。
+            // 旧行为默认 ledger 档只登记不打印，导致「字段值静默错」是三类违约里唯一没有正文证据的一类；
+            // 节流仍保留（每键首次一条，后续只计数），不因放开档位而放大日志。
             if (unboundOccurrences != 1 && unusedOccurrences != 1) return;
 
             var code = binding.Unbound.Count > 0
@@ -321,9 +323,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 + detail
                 + "修法：模板补占位符，或在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
                 + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
-                // 同上：占位符/载荷错配按类别折叠（不含 msgId），控制台只留首条 + (xN)；
+                // 折叠键含 msgId（2026-11-30）：旧键只到 keyPrefix，多个未绑定键会折叠成「同键打印 N 次」，
+                // 谁缺了在正文里不可见；改为每 msgId 一个桶，保证「每键首条」可枚举。
                 // 两本账（Unbound / Unused）各自计数不变，档案逐条保留。
-                msgId: null, collapseKey: $"{LogContractViolations.Marker}|binding|{keyPrefix}");
+                msgId: null, collapseKey: $"{LogContractViolations.Marker}|binding|{keyPrefix}|{msgId}");
         }
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)

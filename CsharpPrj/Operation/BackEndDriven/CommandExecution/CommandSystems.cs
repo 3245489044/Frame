@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 using ECS.Components;
 using ECS.Core;
 using BackEndDriven.Diagnostics;
+using Common.Diagnostics;
+using Common.PlaceholderFramework.Core;
 using FrameworkAbstractions.ComponentRegistry;
 using FrameworkAbstractions.WinFormsAbstractions;
 using Modules.Parsing.Parsing;
@@ -475,8 +477,11 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             {
                 if (ExpectationSpec.TryRejectEmpty(expectedContains, ExpectationSpec.ExecKeys, out var emptyExpectationError))
                 {
+                    var emptyFailureId = FailureIds.Of("exec-expected-contains", $"{target}|{expectedContains}");
+                    FailureRefsArtifact.WriteOnce(emptyFailureId,
+                        $"function={target}\nexpectedContains={expectedContains}\nactual=\n{actualOutput}");
                     BackEndLog.Log("Command_Exec_ExpectedContains_Mismatch",
-                        new { function = target, expectedContains, actual = LogTextTruncation.TruncateForLog(actualOutput), note = emptyExpectationError });
+                        new { function = target, expectedContains, preview = FailurePreview.Of(actualOutput), failureId = emptyFailureId, note = emptyExpectationError });
                     // E9：断言失配不清空输出控件（保留证据）。
                     SetFailure(entity, $"exec '{target}' 结果断言失败: {emptyExpectationError}");
                     return;
@@ -484,8 +489,13 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
 
                 if (actualOutput.IndexOf(expectedContains, StringComparison.OrdinalIgnoreCase) < 0)
                 {
+                    // 失败信封单源（L1）：同一失败只派生一个 id，全文只落一次 failureRefs artifact，
+                    // 日志行仅带 ≤300 字预览（不再把整段 actual 内联进 Warning）。
+                    var mismatchFailureId = FailureIds.Of("exec-expected-contains", $"{target}|{expectedContains}");
+                    FailureRefsArtifact.WriteOnce(mismatchFailureId,
+                        $"function={target}\nexpectedContains={expectedContains}\nactual=\n{actualOutput}");
                     BackEndLog.Log("Command_Exec_ExpectedContains_Mismatch",
-                        new { function = target, expectedContains, actual = LogTextTruncation.TruncateForLog(actualOutput) });
+                        new { function = target, expectedContains, preview = FailurePreview.Of(actualOutput), failureId = mismatchFailureId });
                     // E9：断言失配不清空输出控件（保留证据）。
                     SetFailure(entity,
                         $"exec '{target}' 结果断言失败: 函数返回文本不含期望子串 '{expectedContains}' — 实际 '{LogTextTruncation.TruncateForLog(actualOutput)}'");

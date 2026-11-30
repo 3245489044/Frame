@@ -155,9 +155,21 @@ internal static class UiKernelEntry
     {
         _lastFacts = facts;
         var observed = facts.Observed;
+        var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        // 发射门闩：空拍/同指纹（仅测量计数未变）不重复落 Info；有实质变更（changed/totalChanged>0）强制落一条。
+        var signature = scopeKey
+            + "|" + facts.Changed + "|" + facts.Degraded + "|" + FormatCounts(facts.DegradedByReason)
+            + "|" + observed.Projection.Passes + "|" + observed.Projection.TotalChanged
+            + "|" + (observed.Projection.Converged ? "1" : "0")
+            + "|" + observed.Theme.Changed + "|" + observed.Theme.Viewers + "|" + observed.Theme.Glass
+            + "|" + observed.Anchor.Inside + "|" + observed.Anchor.Landed + "|" + observed.Anchor.Fallback;
+        var force = facts.Changed > 0 || observed.Projection.TotalChanged > 0;
+        if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged("fde:ui_frame_facts|" + scopeKey, signature, 0, force))
+            return;
+
         FrontEndDrivenLog.Log("ui_frame_facts", new
         {
-            scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
+            scope = scopeKey,
             controls = facts.Controls,
             projected = facts.Projected,
             changed = facts.Changed,

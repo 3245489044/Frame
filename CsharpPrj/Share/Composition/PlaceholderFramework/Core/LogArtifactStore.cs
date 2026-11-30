@@ -78,3 +78,36 @@ public static class LogArtifactStore
         return builder.Length == 0 ? "artifact" : builder.ToString();
     }
 }
+
+/// <summary>
+/// 失败信封的全文外置（L1 失败信封单源）：同一 <c>failureId</c> 的全文只落一次 artifact，
+/// 日志行只携带预览；反查约定 = artifact 首行为 <c>failureId=&lt;id&gt;</c>。
+/// </summary>
+public static class FailureRefsArtifact
+{
+    private static readonly object Sync = new();
+
+    private static readonly Dictionary<string, string> Refs = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 写入失败全文（同一 id 只写一次）；返回 artifact 引用。
+    /// <para>写失败返回 <c>unavailable</c> 且不缓存，允许后续同 id 重试；空 id/空正文返回 <c>absent</c>。</para>
+    /// </summary>
+    public static string WriteOnce(string failureId, string? fullText)
+    {
+        if (string.IsNullOrWhiteSpace(failureId)) return "absent";
+        if (string.IsNullOrEmpty(fullText)) return "absent";
+
+        lock (Sync)
+        {
+            if (Refs.TryGetValue(failureId, out var known)) return known;
+
+            var artifact = LogArtifactStore.TryWrite(
+                "failureRefs", $"failureId={failureId}\n{fullText}\n", failureId);
+            if (artifact is null) return "unavailable";
+
+            Refs[failureId] = artifact.Reference;
+            return artifact.Reference;
+        }
+    }
+}

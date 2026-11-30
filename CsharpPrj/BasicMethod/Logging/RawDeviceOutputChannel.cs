@@ -30,6 +30,10 @@ namespace Common.Diagnostics
         private static readonly string[] WarningMarkers =
             { "fail", "error", "unavailable", "lost", "removed", "timeout" };
 
+        /// <summary>能力明细标记（启动期一次性信息）：默认降 Debug；设备创建/丢失仍按 INFO/WARN 可见。</summary>
+        private static readonly string[] CapabilityMarkers =
+            { "feature level", "capabilit", "adapter", "driver", "vendor", "shader model" };
+
         private static readonly object InstallLock = new();
 
         private static TextWriter? _inner;
@@ -93,6 +97,19 @@ namespace Common.Diagnostics
                 {
                     level = "WARN";
                     break;
+                }
+            }
+
+            // 能力明细（驱动/适配器/特性级别）属启动期一次性信息：默认 Debug，不占 Info 面。
+            if (level == "INFO")
+            {
+                foreach (var marker in CapabilityMarkers)
+                {
+                    if (line.IndexOf(marker, System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        level = "DEBUG";
+                        break;
+                    }
                 }
             }
             return true;

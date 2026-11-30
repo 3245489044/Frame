@@ -4321,5 +4321,14 @@
         Expect = 0
         Note   = '节点/轮次重构为任务（A0）：流三向闭合 / 零业务分支 / task 写点=1 / verdict 写点=1 / 空因可见 / 负对照必红'
     }
+
+    LogBudget = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Observability'
+        Form   = 'Ratchet'
+        Note   = '日志体积棘轮（L0+L5）：总字节/单键字节 ≤ 基线 / 失败全文副本 ≤1 / 同 key+identity+version 的 Info ≤1 / 新增键须声明预算；输入=已捕获日志（-LogPath），找不到日志 ⇒ exit 2 不可判定'
+    }
 }
 

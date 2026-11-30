@@ -302,7 +302,7 @@
     "Command_Exec_ExpectedContains_Mismatch": {
       "level": "Warning",
       "category": "BackEndDriven_Execution",
-      "template": "[Command] exec 结果断言失配（函数返回即 success 但结果不达标 → fail-fast）: function={function}, expectedContains={expectedContains}, actual={actual}",
+      "template": "[Command] exec 结果断言失配（函数返回即 success 但结果不达标 → fail-fast）: function={function}, expectedContains={expectedContains}, actualPreview={preview}, failureId={failureId}",
       "role": "fact.terminal",
       "factKey": [
         "function"

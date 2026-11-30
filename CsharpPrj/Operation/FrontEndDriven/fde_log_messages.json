@@ -1463,11 +1463,8 @@
     "surface.log.suppressed": {
       "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
       "category": "FrontEndDriven.Perf",
-      "role": "fact.terminal",
-      "factKey": [
-        "window"
-      ],
-      "level": "Info"
+      "role": "fact.detail",
+      "level": "Debug"
     },
     "surface.frame.compose.segments": {
       "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
@@ -2225,7 +2222,22 @@
       "role": "fact.terminal",
       "factKey": [
         "profile"
-      ]
+      ],
+      "dedup": {
+        "fields": [
+          "profile",
+          "carrier",
+          "fidelity",
+          "carrierUnmet",
+          "carrierDegraded",
+          "glassSlots"
+        ],
+        "windowMs": 0
+      },
+      "artifactPolicy": {
+        "maxChars": 600,
+        "onNewline": true
+      }
     },
     "SkinDecorator_doublebuffer_unavailable": {
       "template": "[装饰器] 双缓冲不可用（回退默认绘制）— type={type}, reason={reason}",

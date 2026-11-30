@@ -633,6 +633,12 @@
         "msgId"
       ]
     },
+    "FunctionStorage_RegisterAll_repeat": {
+      "level": "Debug",
+      "category": "FunctionStorage_Registration",
+      "template": "[FunctionStorage] 注册完成重复命中（进程内一次；重复降 Debug）: lib={lib}, repeatCount={repeatCount}",
+      "role": "fact.detail"
+    },
     "WorkflowFunctionLibrary_RegisterAll_start": {
       "level": "Debug",
       "category": "FunctionStorage_Registration",

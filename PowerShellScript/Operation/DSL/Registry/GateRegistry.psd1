@@ -134,6 +134,14 @@
         Layer    = 'gate'
     }
 
+    # ── 运行期观测（日志体积/重复发射；L0+L5）──────────────────────────────────
+    LogBudget = @{
+        Declared = ''
+        Carrier  = '已捕获日志单文件的结构事实：总字节/单键字节/失败全文副本数/同 key+identity+version 的 Info 行数'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-LogBudget.ps1'
+        Layer    = 'gate'
+    }
+
     # ── HTML 通道边界（C1/C4/C5；批 M0）────────────────────────────────────────
     HtmlWritePayloadSingle = @{
         Declared = 'HtmlWritePayloadSingle'

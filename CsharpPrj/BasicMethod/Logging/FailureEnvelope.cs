@@ -55,3 +55,30 @@ public static class FailureIds
         return code + "-" + (hash & 0xFFFFFFFFUL).ToString("x8", CultureInfo.InvariantCulture);
     }
 }
+
+/// <summary>
+/// 失败预览（L1 失败信封单源）的唯一截断实现：日志行只携带 ≤<c>maxChars</c> 的预览，
+/// 全文归 <c>failureRefs</c> artifact，按 <c>failureId</c> 反查。
+/// <para>与命令层 <c>LogTextTruncation</c> 分开：后者是「控件/返回值副本」预算（400），
+/// 本类是失败信封预览预算（300），两者口径不再互相漂移。</para>
+/// </summary>
+public static class FailurePreview
+{
+    /// <summary>失败预览字符预算（含尾部省略号，返回值恒不超过该长度）。</summary>
+    public const int DefaultMaxChars = 300;
+
+    /// <summary>
+    /// 生成单行预览：换行压成空格后截断，超出预算时以 <c>…</c> 收尾（长度恒 ≤ <paramref name="maxChars"/>）。
+    /// </summary>
+    public static string Of(string? text, int maxChars = DefaultMaxChars)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        if (maxChars <= 0) maxChars = DefaultMaxChars;
+
+        var body = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (body.Length <= maxChars) return body;
+
+        // 留一位给省略号：预览必须自带「后面还有全文」的可见信号，且总长不越预算。
+        return body.Substring(0, maxChars - 1) + "…";
+    }
+}

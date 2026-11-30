@@ -817,14 +817,17 @@ foreach ($precondition in @($contract['Preconditions'])) {
             $preflightRc = Get-BuildNativeExitCode -Fallback 0
             Write-LaunchTrace 'STEP' ("[S5] 二进制契约：result={0} exit={1} mode={2}" -f $(if ($preflightRc -eq 0) { 'ok' } else { 'fail' }), $preflightRc, $options.ContractPreflight)
             if ($preflightRc -ne 0) {
-                if ($failOpen) {
-                    Write-LaunchTrace 'WARN' ("[S5] 二进制契约断裂（exit {0}）：fail-open 继续启动" -f $preflightRc)
-                    Write-LaunchConsole '  [WARN] 二进制契约断裂（符号不可解析）⇒ fail-open 继续启动；可能以 TypeLoadException 退出。' 'Yellow'
-                }
-                else {
-                    Write-LaunchConsole '[launch] exit 3：二进制契约断裂（产物间符号不可解析，直接启动会 TypeLoadException）' 'Red'
+                # 二进制契约断裂 = 产物间符号不可解析（类型级/成员级），是运行期 TypeLoad/MissingMethod 的直因。
+                # 构建红（fail-open）不得把它降级放行——2026-11-30 的 MissingMethodException 正是「构建红 + 契约未判」叠加。
+                $allowMixed = ([Environment]::GetEnvironmentVariable('WF_ALLOW_MIXED_GENERATION') -eq '1')
+                if (-not $allowMixed) {
+                    Write-LaunchTrace 'ERROR' ("[S5] 二进制契约断裂（exit {0}，mode={1}）：默认阻断（授权：WF_ALLOW_MIXED_GENERATION=1）" -f $preflightRc, $options.ContractPreflight)
+                    Write-LaunchConsole '[launch] exit 3：二进制契约断裂（产物间符号不可解析，直接启动会 TypeLoadException/MissingMethodException）' 'Red'
+                    Write-LaunchConsole '  处置：修构建并收敛到同代后重试；确需以混合代启动时显式 set WF_ALLOW_MIXED_GENERATION=1。' 'Yellow'
                     Exit-Launch -Code 3
                 }
+                Write-LaunchTrace 'WARN' ("[S5] 二进制契约断裂（exit {0}）：显式授权 WF_ALLOW_MIXED_GENERATION=1 ⇒ 继续启动" -f $preflightRc)
+                Write-LaunchConsole '  [WARN] 二进制契约断裂但已显式授权 ⇒ 继续启动；可能以 TypeLoadException/MissingMethodException 退出。' 'Yellow'
             }
         }
         default {
@@ -868,12 +871,6 @@ if ($acceptIntent -and $environmentVerdict -ne 'green') {
 }
 if ($acceptIntent) {
     Write-LaunchConsole '  [accept] 环境四绿：允许进入验收（intent=Accept）。' 'Green'
-}
-
-
-if ($options.ContractPreflight -eq 'off') {
-    Write-LaunchTrace 'STEP' '[S5] 二进制契约前置=off（未做符号闭包断言；启用: --contract-preflight=load）'
-    Write-LaunchConsole '  二进制契约前置=off（启用: --contract-preflight=load）' 'DarkGray'
 }
 
 # ---- S5b 冒烟（显式开启；默认不在每次启动付 90s）----

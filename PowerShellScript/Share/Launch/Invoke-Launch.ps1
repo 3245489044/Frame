@@ -19,8 +19,8 @@ param(
     [switch]$Diagnose,
     [switch]$KillHost,
     [switch]$KillAnyPath,
-    [ValidateSet('off', 'load', 'stale')]
-    [string]$ContractPreflight = 'off',
+    [ValidateSet('', 'load', 'stale')]
+    [string]$ContractPreflight = '',
     [string]$Product = 'filedriven',
     [string]$Entry = ''
 )
@@ -38,7 +38,7 @@ if ($GateOnly) { $argv.Add('--gate-only') }
 if ($Diagnose) { $argv.Add('--diagnose') }
 if ($KillHost) { $argv.Add('--kill-host') }
 if ($KillAnyPath) { $argv.Add('--any-instance') }
-if ($ContractPreflight -ne 'off') { $argv.Add('--contract-preflight'); $argv.Add($ContractPreflight) }
+if (-not [string]::IsNullOrWhiteSpace($ContractPreflight)) { $argv.Add('--contract-preflight'); $argv.Add($ContractPreflight) }
 
 $entryScript = Join-Path $PSScriptRoot 'Invoke-LaunchEntry.ps1'
 $invoke = @{ Product = $Product; RawArgs = @($argv) }

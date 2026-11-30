@@ -47,12 +47,15 @@
         }
     }
 
-    Preconditions = @('assembly-closure')
+    Preconditions = @('assembly-closure', 'binary-contract')
 
+    # 二进制契约前置（P1 类型级 + P1m 成员级 BC-2）：启动前默认判，失败即阻断（exit 3）。
+    # 不保留 'off'：构建失败 ⇒ fail-open 放行半代产物，正是 2026-11-30 MissingMethodException 的入口；
+    # 唯一逃生 = 显式授权 WF_ALLOW_MIXED_GENERATION=1（与装配闭包同一条，不新增开关）。
     ContractPreflight = @{
         Script  = 'Projects\BuildFramework\Safety\Assert-UiLaunchContract.ps1'
-        Default = 'off'
-        Allowed = @('off', 'load', 'stale')
+        Default = 'load'
+        Allowed = @('load', 'stale')
     }
 
     Smoke = @{

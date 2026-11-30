@@ -146,48 +146,27 @@ function Compare-ConsumedArtifacts {
     }
     $current = ConvertTo-ProvenanceArtifactMap -Value $CurrentArtifacts
 
-    # 上游域单源优先取调用方注入（生产者记录当前产物表）；记录内快照仅作旧记录兼容。
-    # 两侧皆空 ⇒ UpstreamScopeKnown=false（Missing/OutOfScope 不可判，由调用方显式表达）。
-    $recordUpstreamArtifacts = ConvertTo-ProvenanceArtifactMap -Value $UpstreamArtifacts
-    if ($recordUpstreamArtifacts.Count -eq 0 -and $null -ne $Record) {
-        $uaProp = $Record.PSObject.Properties['upstreamArtifacts']
-        if ($null -ne $uaProp) { $recordUpstreamArtifacts = ConvertTo-ProvenanceArtifactMap -Value $uaProp.Value }
+    # 逐件「缺件」必须有归属依据（记录侧该上游的产物名快照：upstream.names；旧记录回落 upstreamArtifacts）。
+    # 无归属依据时 linked 是多上游并集（FileDriven/PrjBridge 的 163 项横跨多个产物根），
+    # 按单域 artifacts 做差集会把别的域的件误判成「上游已移除」⇒ 永久 Unrecorded。
+    $attribution = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($n in @($UpstreamNames)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$n)) { [void]$attribution.Add([string]$n) }
     }
-
-    # 域声明（R-04）：记录侧只要有「域快照 / 域摘要 / 域计数」任一，就证明 linked ⊆ 记录时域
-    # ⇒ linked − current 必为「上游已移除」，而不是「超出上游域」（否则 R-04 会把 Missing 静默降级）。
-    $recordDomainDeclared = ($recordUpstreamArtifacts.Count -gt 0)
-    if (-not $recordDomainDeclared -and $null -ne $Record) {
-        $upProp = $Record.PSObject.Properties['upstream']
-        if ($null -ne $upProp -and $null -ne $upProp.Value) {
-            # v3 = 列表（逐条检查）；v2 = 单对象；两种形态都取「域摘要/域计数」事实。
-            $candidates = if ($upProp.Value -is [System.Collections.IDictionary]) { @($upProp.Value) }
-                          elseif ($upProp.Value -is [string]) { @() }
-                          else { @($upProp.Value) }
-            foreach ($upVal in @($candidates)) {
-                if ($null -eq $upVal) { continue }
-                if ($upVal -is [System.Collections.IDictionary]) {
-                    foreach ($f in @('artifactsDigest', 'artifactCount')) {
-                        if ($upVal.Contains($f) -and -not [string]::IsNullOrWhiteSpace([string]$upVal[$f])) { $recordDomainDeclared = $true; break }
-                    }
-                }
-                else {
-                    foreach ($f in @('artifactsDigest', 'artifactCount')) {
-                        $fp = $upVal.PSObject.Properties[$f]
-                        if ($null -ne $fp -and -not [string]::IsNullOrWhiteSpace([string]$fp.Value)) { $recordDomainDeclared = $true; break }
-                    }
-                }
-                if ($recordDomainDeclared) { break }
-            }
+    if ($attribution.Count -eq 0 -and $null -ne $Record) {
+        $uaProp = $Record.PSObject.Properties['upstreamArtifacts']
+        if ($null -ne $uaProp -and $null -ne $uaProp.Value) {
+            foreach ($k in @((ConvertTo-ProvenanceArtifactMap -Value $uaProp.Value).Keys)) { [void]$attribution.Add([string]$k) }
         }
     }
+    $recordDomainDeclared = ($attribution.Count -gt 0)
 
     # 逐件比对 = 表比对投影（唯一实现 Compare-ArtifactMaps）；本函数只做「域内/域外」归类。
     $maps = Compare-ArtifactMaps -Reference $linked -Candidate $current -Symmetry 'LeftOnly'
     $missing = [System.Collections.Generic.List[string]]::new()
     $outOfScope = [System.Collections.Generic.List[string]]::new()
     foreach ($name in @($maps.Missing)) {
-        if ($recordDomainDeclared -or $recordUpstreamArtifacts.Contains($name)) { $missing.Add([string]$name) }
+        if ($recordDomainDeclared -and $attribution.Contains([string]$name)) { $missing.Add([string]$name) }
         else { $outOfScope.Add([string]$name) }
     }
 
@@ -297,6 +276,8 @@ function Test-GenerationJudge {
         [AllowNull()]$UpstreamArtifacts = $null,
         [ValidateSet('ok', 'legacy', 'missing', 'unparsable', 'schema-unsupported')][string]$RecordState = 'ok',
         [AllowEmptyCollection()][string[]]$Changed = @(),
+        # 记录侧「该上游产物名」快照（consumed.upstream[].names）：缺件归属的唯一依据。
+        [AllowEmptyCollection()][string[]]$UpstreamNames = @(),
         [int]$TotalCount = 0
     )
 
@@ -675,6 +656,14 @@ function Test-ProvenanceConsumerAlignment {
             foreach ($up in $upstreams) {
                 $upScope = [string]$up.scope
                 $producer = $producers[$upScope]
+                # 域键解析（单源）：声明面键 = 输出目录路径，而历史记录写的是符号域（如 frame-csharp）。
+                # 键未命中时按「记录侧世代 == 唯一生产者世代」反查；多解视为 ⊥（不猜）。
+                $resolvedBy = 'scope'
+                if (($null -eq $producer -or [string]::IsNullOrWhiteSpace([string]$producer.Generation)) -and
+                    -not [string]::IsNullOrWhiteSpace([string]$up.generation)) {
+                    $byGeneration = @($producers.Values | Where-Object { [string]$_.Generation -eq [string]$up.generation })
+                    if ($byGeneration.Count -eq 1) { $producer = $byGeneration[0]; $resolvedBy = 'generation' }
+                }
                 if ($null -eq $producer -or [string]::IsNullOrWhiteSpace([string]$producer.Generation)) {
                     $producerPath = if ($producer) { $producer.RecordPath } else { '(未声明)' }
                     $rows.Add([pscustomobject]@{
@@ -688,18 +677,27 @@ function Test-ProvenanceConsumerAlignment {
                     continue
                 }
 
+                # 记录侧归属快照（upstream[].names）：只有它声称属于本上游的件才可判「上游已移除」。
+                $upNames = @()
+                foreach ($nameField in @('names', 'artifactNames')) {
+                    $nameProp = $up.PSObject.Properties[$nameField]
+                    if ($null -ne $nameProp -and $null -ne $nameProp.Value) { $upNames = @($nameProp.Value); break }
+                }
+
                 $judge = Test-GenerationJudge -Role 'ProductToConsumed' -Record $doc `
                     -RecordPath $rec.FullName -CurrentProvider $producer.RecordPath `
                     -RecordedGeneration ([string]$up.generation) -CurrentGeneration ([string]$producer.Generation) `
                     -RecordState $recordState -CurrentArtifacts $producer.Record.artifacts `
-                    -UpstreamArtifacts $producer.Record.artifacts
+                    -UpstreamArtifacts $producer.Record.artifacts -UpstreamNames @($upNames)
+                $evidence = @($judge.Changed | ForEach-Object { [string]$_ })
+                if ($resolvedBy -eq 'generation') { $evidence += ('域键按世代解析: {0} ⇒ {1}' -f $upScope, [string]$producer.Scope) }
                 $rows.Add([pscustomobject]@{
                     Scope = $c.Scope; Name = [string]$doc.assembly; RecordPath = $rec.FullName
                     State = $judge.State; Reason = $judge.Reason; MissingSide = $judge.MissingSide
                     RecordedDigest = $judge.RecordedDigest; CurrentDigest = $judge.CurrentDigest
                     RecordedGeneration = $judge.RecordedGeneration; CurrentGeneration = $judge.CurrentGeneration
                     Reproducible = $judge.Reproducible
-                    Evidence = @($judge.Changed | ForEach-Object { [string]$_ })
+                    Evidence = @($evidence)
                 })
             }
         }

@@ -658,7 +658,10 @@ elseif ($dirtyRepos.Count -gt 0) {
 elseif ($staleConsumers.Count -gt 0) {
     $reason = New-BuildReasonText -Name UpstreamGenerationNewer -Detail (($staleConsumers | ForEach-Object { $_.Name }) -join ',')
 }
-elseif ($unrecordedConsumers.Count -gt 0) {
+# 判定原因优先级（2026-11-30）：记录 ⊥（unrecorded）不再排在账本比对之前。
+# 理由：二者都判 Build，但账本差异（commit-changed / source-drift）是可直接行动的事实；
+# ⊥ 是记录链的自身缺陷。⊥ 抢在账本前会让日志只显示 provenance-unrecorded，把真实改动面遮蔽掉。
+elseif ($null -eq $ledger -and $unrecordedConsumers.Count -gt 0) {
     # ⊥ 按声明 fail-closed（默认 Build；判据不可得 ⇒ 不放行）。
     $reason = New-BuildReasonText -Name ProvenanceUnrecorded -Detail (($unrecordedConsumers | ForEach-Object { $_.Scope } | Select-Object -Unique) -join ',')
 }
@@ -692,7 +695,14 @@ else {
             if ([string]$old.head -ne [string]$cur.head) { $diffs.Add(('commit-changed:{0}' -f $key)); continue }
             if ([string]$old.worktreeId -ne [string]$cur.worktreeId) { $diffs.Add(('worktree-changed:{0}' -f $key)) }
         }
-        if ($diffs.Count -eq 0) { $decision = 'Skip'; $reason = Get-BuildReasonCode -Name Fresh }
+        if ($diffs.Count -eq 0) {
+            if ($unrecordedConsumers.Count -gt 0) {
+                # 账本与当前逐仓一致，但消费记录 ⊥ ⇒ 仍 fail-closed 判 Build；
+                # 原因落到记录链本身（此时确实没有可行动的内容差异，不会遮蔽别的事实）。
+                $reason = New-BuildReasonText -Name ProvenanceUnrecorded -Detail (($unrecordedConsumers | ForEach-Object { $_.Scope } | Select-Object -Unique) -join ',')
+            }
+            else { $decision = 'Skip'; $reason = Get-BuildReasonCode -Name Fresh }
+        }
         else { $reason = ($diffs -join ',') }
     }
 }

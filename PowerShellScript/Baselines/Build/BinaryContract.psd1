@@ -32,6 +32,9 @@
     # 正对照下限（面内引用数）：低于下限 ⇒ 判据无标的（假绿）。
     MinReferences = @{ Value = 200; Origin = 'Derived'; DueWhen = '' }
 
+    # 成员级正对照下限（面内 MemberRef 数）：BC-2 判据无标的 ⇒ 假绿。
+    MinMemberReferences = @{ Value = 400; Origin = 'Derived'; DueWhen = '' }
+
     # P3 是否阻断（false = 仅可见化报告；true = 阻断）。启用前置 = 偏斜面处置完毕。
     EnforceSharedSurface = @{ Value = $false; Origin = 'Verdict'; DueWhen = 'BC-3：偏斜面（如 Engine 9/28 副本）处置后置 true' }
 

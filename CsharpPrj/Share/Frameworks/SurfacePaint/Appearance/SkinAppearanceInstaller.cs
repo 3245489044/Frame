@@ -127,9 +127,11 @@ public static class SkinAppearanceInstaller
         if (!string.IsNullOrWhiteSpace(quality.EngineQuality))
             engineQuality = quality.EngineQuality;
 
-        // G-1 宿主合成真值登记（唯一装配入口）：能力/预算/声明上限；背景由载体快照在绘制期补登。
-        // **键对齐**：Frame 侧读面（SurfaceRenderFactsReader / SurfaceHostFacts.Current）用兼容默认槽，
-        // 载体侧显式读取用 (carrier, DefaultView)；同一份事实写两键，避免「装到 winforms、读到空槽」。
+        // G-1 宿主合成真值登记（**基础层唯一装配入口**）：能力/预算/声明上限/形态/准入。
+        // 所有权：装配期声明进进程级基础层（SurfaceHostFacts）；运行期窗口采集值进窗口覆盖层
+        // （SurfaceHostFactOverlay），两者只经 SurfaceHostFactResolver 按字段合并 —— 本处**不得**写窗口槽。
+        // **键对齐**：帧侧读面默认取 ("","")；载体侧显式取 (carrier, DefaultView)。同一份声明写两键，
+        // 避免「装到 winforms、读到空槽」；这是基础层的键兼容，不是两份事实。
         void ForEachHostKey(Action<string, string> write)
         {
             write(SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView);

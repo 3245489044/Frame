@@ -392,7 +392,10 @@ public static partial class SkinDecorator
         // 采样内容是**页背景 + 非玻璃控件的内容层**（文字/色块）；玻璃卡自身由 IsGlassSurface 排除。
         // 旧实现只采「不含子控件的纯窗口背景」，而页面是平坦渐变 ⇒ blur/refract/dispersion 全部落空（05 §0 R1）。
         var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
-        // 迁移期双写：窗口态（新读面）+ 进程级静态（仍读静态的路径，如 gather 点位），行为不变。
+        // 事实所有权（基座层）：
+        //   ① 窗口覆盖层 = 本窗口运行期采集值（唯一权威）：只写 Backdrop 字段，其余字段按字段回落基础层；
+        //   ② 进程级基础层 = 装配期声明（SkinAppearanceInstaller）。此处镜像 Backdrop 只为尚未接入
+        //      窗口事实源的旧读取方（Strategy gather / 诊断）保留，属迁移期遗留，删除时机见待协调项。
         var windowFacts = SurfaceRefreshHost.StateOf(form);
         windowFacts?.DeclareBackdrop(
             SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);

@@ -498,7 +498,15 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (pointer.Equals(default(SurfacePointerState))) pointer = input.Pointer;
 
             var light = ResolveLight(lightFrame, viewport, pointer, input.Light);
-            var facts = SurfaceRenderFactsReader.Read(input.Backdrop, _facts);
+            // 事实读取必须带**窗口身份**（E11）：载体 = 本帧计划载体（= 宿主实际载体，
+            // 与装配期 SkinAppearanceInstaller / 采集期 SkinDecorator 的登记键同源）；
+            // 视图 = 该载体的默认声明视图（WinForms 的事实域是整窗，不按表面视图键拆分）。
+            // 计划缺失 ⇒ 回落兼容默认键（旧行为），不新造第三种寻址。
+            var factCarrier = plan?.Carrier ?? SurfaceHostFacts.DefaultCarrier;
+            var hostFacts = _facts is null
+                ? SurfaceHostFacts.CurrentFor(factCarrier, SurfaceHostFacts.DefaultView)
+                : _facts.CurrentFor(factCarrier, SurfaceHostFacts.DefaultView);
+            var facts = SurfaceRenderFactsReader.Read(input.Backdrop, hostFacts);
             // 能力/预算的唯一投递通道 = 聚拢阶段：这里不再二次读装配期事实（避免「引擎可用」被静态常量冒充）。
             var gather = new SurfaceGatherFrame(
                 plan ?? SurfacePlanBundle.Empty,

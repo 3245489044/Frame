@@ -65,7 +65,8 @@ public readonly record struct RoundedSurfaceField(
         var chord = 2f * MathF.Sqrt(MathF.Max(0f, r * r - (r - u) * (r - u)));
         if (chord <= 1e-4f) return;
 
-        var slope = 2f * (r - u) / chord;
+        // t(u) = 2√(r² − (r−u)²) ⇒ dt/du = 2(r−u)/√(r²−(r−u)²) = 4(r−u)/chord。
+        var slope = 4f * (r - u) / chord;
         var cx = (MinXDip + MaxXDip) * 0.5f;
         var cy = (MinYDip + MaxYDip) * 0.5f;
         var px = x - cx;

@@ -400,7 +400,8 @@ public static partial class SurfaceThemeRuntime
             var declared = SurfaceDeclaredTier.ForCarrier(userTier: null, plan.GlassLook);
             DeclareHtmlFacts(Host.CarrierId, viewKey, plan, declared);
 
-            // 声明档只从槽内读（槽 = 唯一输入，无覆盖参数）：生效档由 Clamp 的 composition / backdrop / carrier 键取 min。
+            // 声明档只从基础层读（HTML 载体不写窗口覆盖层 ⇒ 基础层即最终值，无需合并）：
+            // 生效档由选层的 composition / backdrop / carrier 键取 min。
             // 本载体未声明帧预算 ⇒ budget.quality 不构成判据键，reason 链里不出现它（不把缺省值渲染成声明）。
             var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey);
 

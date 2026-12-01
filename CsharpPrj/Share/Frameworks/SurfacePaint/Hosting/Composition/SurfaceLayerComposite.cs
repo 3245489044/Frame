@@ -14,7 +14,96 @@ using UiBackend;
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
-/// 分层累加器：背景场 + 已渲染卡面，按层序对外提供**裁片 backrop**。
+/// 下层像素端口（合成侧 → 效果的唯一交付形态）：效果不再自行 Crop/Put，
+/// 只消费本端口给出的**只读快照**（含代次 / 裁剪 / 几何），并把自己的成品面交回
+/// <see cref="Commit"/> 由合成侧叠入。
+/// <para>语义边界：<see cref="SnapshotFor"/> 返回的像素是本卡**之前**已叠入的内容（永不含自身）；
+/// 代次 <see cref="SurfaceLowerLayerSnapshot.Generation"/> 唯一标识该快照对应的下层内容版本。</para>
+/// </summary>
+public interface ISurfaceLowerLayerSource
+{
+    /// <summary>
+    /// 取本卡下层的只读快照（<c>卡矩形 ⊕ 阴影外扩 + 模糊外扩</c>）。
+    /// </summary>
+    /// <param name="card">卡片几何（宿主客户区 DIP）。</param>
+    /// <param name="padPx">阴影外扩（像素；与帧泵同源）。</param>
+    /// <param name="blurMarginPx">模糊外扩（像素）。</param>
+    /// <param name="clipDip">祖先裁剪（屏幕 DIP；null ⇒ 只受窗口边界约束）。</param>
+    /// <param name="reason">失败原因码。</param>
+    SurfaceLowerLayerSnapshot? SnapshotFor(
+        SurfaceCardGeometry card, int padPx, int blurMarginPx, Rectangle? clipDip, out string reason);
+
+    /// <summary>把本卡成品面交回合成侧叠入（失败 ⇒ false + 原因码，不抛出）。</summary>
+    /// <param name="face">已渲染的卡面。</param>
+    /// <param name="reason">失败原因码。</param>
+    bool Commit(SurfaceCardFace face, out string reason);
+}
+
+/// <summary>
+/// 下层只读快照：合成侧交给效果的**唯一像素形态**（带代次 / 裁剪 / 几何）。
+/// <para>所有权：<see cref="Frame"/> 的 <c>Content</c> 在 <c>cache</c>/<c>sparse</c> 后端是只读视图，
+/// 在 <c>legacy</c> 后端是本次裁片独有的位图；两种形态都由 <see cref="Dispose"/> 归还。
+/// <strong>禁跨帧持有</strong>。</para>
+/// </summary>
+public sealed class SurfaceLowerLayerSnapshot : IDisposable
+{
+    private bool _disposed;
+
+    internal SurfaceLowerLayerSnapshot(
+        SurfaceTextureFrame frame,
+        Rectangle cropPx,
+        Rectangle cardBoundsPx,
+        Rectangle clipPx,
+        long generation,
+        float scale,
+        int dpi,
+        bool coversBlurMargin)
+    {
+        Frame = frame;
+        CropPx = cropPx;
+        CardBoundsPx = cardBoundsPx;
+        ClipPx = clipPx;
+        Generation = generation;
+        Scale = scale;
+        Dpi = dpi;
+        CoversBlurMargin = coversBlurMargin;
+    }
+
+    /// <summary>裁片纹理帧（<c>Kind=ParentSnapshot</c>、<c>Transport=bitmap</c>）。</summary>
+    public SurfaceTextureFrame Frame { get; }
+
+    /// <summary>裁片在累加画布中的像素矩形。</summary>
+    public Rectangle CropPx { get; }
+
+    /// <summary>本卡矩形（像素；裁片几何的定位基准）。</summary>
+    public Rectangle CardBoundsPx { get; }
+
+    /// <summary>裁片与祖先裁剪的交集（像素）；空 = 本卡整卡被祖先裁掉。</summary>
+    public Rectangle ClipPx { get; }
+
+    /// <summary>该快照对应的下层内容代次（稳定指纹 + 单调分配；不含帧号）。</summary>
+    public long Generation { get; }
+
+    /// <summary>像素 / DIP 比（与快照同一视口）。</summary>
+    public float Scale { get; }
+
+    /// <summary>快照 DPI。</summary>
+    public int Dpi { get; }
+
+    /// <summary>裁片是否完整覆盖「卡 + 模糊外扩」（false = 触到窗口/裁剪边界，边缘带无像素）。</summary>
+    public bool CoversBlurMargin { get; }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (Frame.Content is IDisposable bitmap) bitmap.Dispose();
+    }
+}
+
+/// <summary>
+/// 分层累加器：背景场 + 已渲染卡面，按层序对外提供**下层只读快照**（<see cref="ISurfaceLowerLayerSource"/>）。
 /// <para>
 /// 后端三选一（<see cref="FieldSwitchVariable"/>）：<c>cache</c>（默认，本地块缓存：整窗累加位图 + 只读视图）/
 /// <c>sparse</c>（函数化场内核：稀疏层掩码 + 按窗口合成）/ <c>legacy</c>（每卡新分配一张裁片位图）。
@@ -32,7 +121,7 @@ namespace Share.SurfacePaint.Hosting;
 /// 所有失败都返回 false/null + 原因码，**不向调用方抛异常**；调用方据此退回窗口级背景（现状行为）。
 /// </para>
 /// </summary>
-public sealed class SurfaceLayerComposite : IDisposable
+public sealed class SurfaceLayerComposite : IDisposable, ISurfaceLowerLayerSource
 {
     /// <summary>整体开关（环境变量 <c>SURFACE_LAYERED_BACKDROP=off|0|false|no</c> 关闭；默认开）。</summary>
     internal const string SwitchVariable = "SURFACE_LAYERED_BACKDROP";
@@ -236,7 +325,7 @@ public sealed class SurfaceLayerComposite : IDisposable
     /// </summary>
     /// <param name="face">已渲染的卡面（内部即时拷贝像素，不持有 Bitmap）。</param>
     /// <param name="reason">失败原因码。</param>
-    internal bool Put(SurfaceCardFace face, out string reason)
+    public bool Commit(SurfaceCardFace face, out string reason)
     {
         reason = string.Empty;
         if (_disposed)
@@ -284,19 +373,18 @@ public sealed class SurfaceLayerComposite : IDisposable
     }
 
     /// <summary>
-    /// 取一张卡的背后内容（<c>bounds ⊕ (shadowPad + blurMargin)</c>），包成
-    /// <c>Kind=ParentSnapshot / Transport=bitmap</c> 的纹理帧；调用方在渲染返回后立即 Dispose。
-    /// <para>
-    /// 默认返回**只读视图**：不分配裁片位图，卡只携带裁剪矩形与原点。
-    /// <c>SURFACE_LAYERED_BACKDROP_FIELD=off</c> 时回到旧逻辑：每卡新分配一张裁片位图（所有权归租约）。
-    /// </para>
+    /// 取一张卡的下层只读快照（<c>bounds ⊕ (shadowPad + blurMargin)</c>），带代次 / 裁剪 / 几何。
+    /// <para>默认返回**只读视图**：不分配裁片位图，卡只携带裁剪矩形与原点。
+    /// <c>SURFACE_LAYERED_BACKDROP_FIELD=off</c> 时回到旧逻辑：每卡新分配一张裁片位图（所有权归快照）。</para>
+    /// <para>快照只含本卡**之前**已叠入的内容（永不含自身）；调用方在渲染返回后立即 Dispose。</para>
     /// </summary>
     /// <param name="card">卡片几何（宿主客户区 DIP）。</param>
     /// <param name="padPx">阴影外扩（像素；与帧泵同源）。</param>
     /// <param name="blurMarginPx">模糊外扩（像素）。</param>
+    /// <param name="clipDip">祖先裁剪（屏幕 DIP；null ⇒ 只受窗口边界约束）。</param>
     /// <param name="reason">失败原因码。</param>
-    internal SurfaceBackdropLease? Crop(
-        SurfaceCardGeometry card, int padPx, int blurMarginPx, out string reason)
+    public SurfaceLowerLayerSnapshot? SnapshotFor(
+        SurfaceCardGeometry card, int padPx, int blurMarginPx, Rectangle? clipDip, out string reason)
     {
         reason = string.Empty;
         if (_disposed)
@@ -311,13 +399,21 @@ public sealed class SurfaceLayerComposite : IDisposable
             var cardRect = _raster.Rect(card.BoundsDip);
 
             var inflate = Math.Max(0, padPx) + Math.Max(0, blurMarginPx);
-            var rect = Rectangle.Inflate(cardRect, inflate, inflate);
-            rect.Intersect(new Rectangle(0, 0, _field.Size.Width, _field.Size.Height));
+            var inflated = Rectangle.Inflate(cardRect, inflate, inflate);
+            var rect = Rectangle.Intersect(
+                inflated, new Rectangle(0, 0, _field.Size.Width, _field.Size.Height));
             if (rect.Width <= 0 || rect.Height <= 0)
             {
                 reason = "crop-empty";
                 return null;
             }
+
+            // 触边即「边缘带无像素」：消费方据此降级，而不是把窗口外的透明区当内容模糊。
+            var coversBlurMargin = rect.Width == inflated.Width && rect.Height == inflated.Height;
+            var clipPx = clipDip is { } clip
+                ? Rectangle.Intersect(rect, _raster.Rect(clip))
+                : rect;
+            var dpi = _viewport.HostDpi > 0 ? _viewport.HostDpi : 96;
 
             if (_mode != FieldMode.Legacy)
             {
@@ -337,7 +433,7 @@ public sealed class SurfaceLayerComposite : IDisposable
                         view.SourceBounds.Y / _scale,
                         view.Width / _scale,
                         view.Height / _scale),
-                    _viewport.HostDpi > 0 ? _viewport.HostDpi : 96,
+                    dpi,
                     (float)(_viewport.HostOriginXDip + view.SourceBounds.X / _scale),
                     (float)(_viewport.HostOriginYDip + view.SourceBounds.Y / _scale),
                     _version,
@@ -345,7 +441,8 @@ public sealed class SurfaceLayerComposite : IDisposable
                     "bitmap",
                     string.Empty,
                     "layer-composite-view");
-                return new SurfaceBackdropLease(viewFrame, view.SourceBounds);
+                return new SurfaceLowerLayerSnapshot(
+                    viewFrame, view.SourceBounds, cardRect, clipPx, _version, _scale, dpi, coversBlurMargin);
             }
 
             Bitmap? crop = null;
@@ -369,7 +466,7 @@ public sealed class SurfaceLayerComposite : IDisposable
                     cropBounds.Y / _scale,
                     crop.Width / _scale,
                     crop.Height / _scale),
-                _viewport.HostDpi > 0 ? _viewport.HostDpi : 96,
+                dpi,
                 (float)(_viewport.HostOriginXDip + cropBounds.X / _scale),
                 (float)(_viewport.HostOriginYDip + cropBounds.Y / _scale),
                 _version,
@@ -377,7 +474,8 @@ public sealed class SurfaceLayerComposite : IDisposable
                 "bitmap",
                 string.Empty,
                 "layer-composite");
-            return new SurfaceBackdropLease(frame, cropBounds);
+            return new SurfaceLowerLayerSnapshot(
+                frame, cropBounds, cardRect, clipPx, _version, _scale, dpi, coversBlurMargin);
         }
         catch (Exception ex)
         {
@@ -468,32 +566,4 @@ public sealed class SurfaceLayerComposite : IDisposable
     private readonly record struct LayerStamp(string Key, int Depth, string Fingerprint);
 }
 
-/// <summary>
-/// 裁片租约（所有权壳）：<see cref="Frame"/> 的 <c>Content</c> 是本次求值的只读视图
-/// （<c>sparse</c>/<c>cache</c> 后端）或本租约独有的裁片 Bitmap（<c>legacy</c> 后端）；
-/// <see cref="Dispose"/> 只释放后者的像素。<strong>禁跨帧持有</strong>。
-/// </summary>
-internal sealed class SurfaceBackdropLease : IDisposable
-{
-    private bool _disposed;
 
-    internal SurfaceBackdropLease(SurfaceTextureFrame frame, Rectangle cropBounds)
-    {
-        Frame = frame;
-        CropBounds = cropBounds;
-    }
-
-    /// <summary>裁片纹理帧（<c>Kind=ParentSnapshot</c>、<c>Transport=bitmap</c>）。</summary>
-    internal SurfaceTextureFrame Frame { get; }
-
-    /// <summary>裁片在累加画布中的像素矩形（诊断）。</summary>
-    internal Rectangle CropBounds { get; }
-
-    /// <inheritdoc />
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        if (Frame.Content is IDisposable bitmap) bitmap.Dispose();
-    }
-}

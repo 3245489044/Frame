@@ -54,8 +54,16 @@ public static class SurfaceRenderFactsReader
     /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级 <see cref="SurfaceHostFacts"/>）。</param>
     public static SurfaceRenderFacts Read(
         SurfaceTextureFrame? backdrop = null, ISurfaceHostFactSource? facts = null)
+        => Read(backdrop, facts?.Current ?? SurfaceHostFacts.Current);
+
+    /// <summary>
+    /// 读取一帧事实（**显式快照重载**）：调用方已按身份解析出宿主事实时用它，避免再读一次全局默认槽。
+    /// </summary>
+    /// <param name="backdrop">本控件/本帧的背景源（null ⇒ 用宿主事实里的登记值）。</param>
+    /// <param name="host">宿主事实快照（**必须是 <see cref="SurfaceHostFactResolver"/> 的产物**：逐字段来源已合并）。</param>
+    public static SurfaceRenderFacts Read(SurfaceTextureFrame? backdrop, SurfaceHostFactsSnapshot host)
     {
-        var host = facts?.Current ?? SurfaceHostFacts.Current;
+        ArgumentNullException.ThrowIfNull(host);
         var light = SurfaceLightReader.Read();
         var source = backdrop ?? host.Backdrop;
         // 选层走唯一入口（SurfaceContractResolver）：与 SurfaceHostFacts.Glass 同一实现；

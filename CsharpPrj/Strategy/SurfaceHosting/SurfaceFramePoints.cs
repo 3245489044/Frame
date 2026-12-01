@@ -72,6 +72,12 @@ internal static class SurfaceFramePoints
                 () => SurfaceAmbientScene.Enabled));
     }
 
+    /// <summary>
+    /// 宿主事实取数源（**只读基础层**）。
+    /// <para>本聚拢点归 Strategy 持有，拿不到窗口覆盖层（<see cref="SurfaceHostFactOverlay"/> 属 Operation）；
+    /// 因此这里读 <see cref="SurfaceHostFacts.Current"/> 即「进程级声明」，不含窗口运行期覆盖。
+    /// 让本点位注入窗口事实源 = 待协调项（不在本批事实层重构范围）。</para>
+    /// </summary>
     private static SurfaceFoundationSources BuildFoundationSources()
         => new(
             static () => SurfaceHostFacts.Current.Composition,

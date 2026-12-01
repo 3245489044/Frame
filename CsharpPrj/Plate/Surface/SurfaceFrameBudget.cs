@@ -28,7 +28,7 @@ public enum SurfaceFrameQuality
 /// </summary>
 /// <param name="Quality">质量档（决定 <see cref="MaxTier"/> 上限与引擎模糊配方的基准档）。</param>
 /// <param name="MaxPixels">单帧像素上限（宽×高）；超限 ⇒ 引擎按比例提高降采样倍率。≤0 视为不限。</param>
-/// <param name="MaxBlurSigma">模糊直径上限（DIP）；超限 ⇒ 选层把 <see cref="SurfaceGlassSpec.BlurSigma"/> 钳到本值。</param>
+/// <param name="MaxBlurSigma">模糊 σ 上限（DIP）；超限 ⇒ 选层把 <see cref="SurfaceGlassSpec.BlurSigma"/> 钳到本值。</param>
 /// <param name="IntervalMs">模糊重算最小间隔（毫秒）；引擎在这个窗口内复用上一代模糊结果。≤0 视为不节流。</param>
 /// <param name="MaxReadbackLatencyMs">回读延迟上限（毫秒）；连续超限 ⇒ 模糊配方降档（先降视觉再降算力）。≤0 视为不限。</param>
 public sealed record SurfaceFrameBudget(
@@ -55,7 +55,10 @@ public sealed record SurfaceFrameBudget(
             _ => SurfaceFrameQuality.Balanced,
         };
 
-    /// <summary>质量档 → 帧预算（**唯一映射**：质量档不是代码分支，而是预算表）。</summary>
+    /// <summary>
+    /// 质量档 → 帧预算（**唯一映射**：数值仍由代码给出，声明只覆盖 <see cref="MaxTier"/> 这类轴上限）。
+    /// <para>旧注释声称「不是代码分支」，与实现不符；这里保留单一 switch 作为数值单源，避免第二张预算表。</para>
+    /// </summary>
     /// <param name="quality">质量档。</param>
     public static SurfaceFrameBudget FromQuality(SurfaceFrameQuality quality)
         => quality switch
@@ -64,6 +67,13 @@ public sealed record SurfaceFrameBudget(
             SurfaceFrameQuality.Full => new(SurfaceFrameQuality.Full, 5120 * 2880, 32f, 250, 20),
             _ => Default,
         };
+
+    /// <summary>
+    /// 本预算是否允许某效果声明的最低质量档（<see cref="SurfaceGlassEffectRule.MinimumQuality"/>）。
+    /// <para>预算未声明时调用方不调用本谓词（未判定不得据此否决）。</para>
+    /// </summary>
+    /// <param name="minimum">该效果要求的最低质量档。</param>
+    public bool Allows(SurfaceFrameQuality minimum) => Quality >= minimum;
 
     /// <summary>该预算可达的玻璃上限（唯一来源 = 声明 <c>tier_cap_quality_*</c>，未声明回退表内缺省）。</summary>
     public GlassTier MaxTier => SurfaceTierCompat.FromOrder(SurfaceTierCapTable.Current.QualityOrder(Quality));

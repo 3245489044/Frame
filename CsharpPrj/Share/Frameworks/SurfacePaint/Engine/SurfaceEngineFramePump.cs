@@ -423,14 +423,17 @@ public static class SurfaceEngineFramePump
         {
             var radius = Math.Max(0f, specs.MaterialRadius) * scale;
 
-            // 介质光学进像素：厚度 × 消光 → T = exp(−σ·d)，由 Flags 位 3 + 高字节 8 位定点带给着色器。
+            // 介质光学进像素：厚度 × 逐通道消光 → T_λ = exp(−σ_λ·d)。
+            // 守恒契约（OpticalResolve）：吸收是**乘性衰减**，tint 不再作为加法染色。
             var thicknessDip = DeclaredThicknessDip(specs);
             var tau = glassSpec.Optics.TransmittancePerDepthUnit;
             var mediumDeclared = thicknessDip > 0f && tau.HasValue;
-            var transmission = mediumDeclared
-                ? SurfaceGlassCompositionMath.TransmissionOf(
-                    SurfaceGlassCompositionMath.SigmaPerDepthUnit(tau!.Value), thicknessDip)
-                : 1f;
+            var chromatic = mediumDeclared
+                ? ChromaticTransmission(
+                    SurfaceGlassCompositionMath.SigmaPerDepthUnit(tau!.Value),
+                    thicknessDip,
+                    glassSpec.Optics.AbsorbColorArgb)
+                : (R: 1f, G: 1f, B: 1f);
 
             // glass_ior 折算进已有的无量纲折射强度槽位（不新增 b0 字段）；1.5 = 参考值 ⇒ 比值 1.0，旧观感不变。
             var refract = glassSpec.RefractStrength;
@@ -439,12 +442,18 @@ public static class SurfaceEngineFramePump
             // 厚度 → 折射位移（E3）：d=18 时因子 1.0（旧观感不变），薄/厚介质才产生可测差异。
             refract *= SurfaceGlassCompositionMath.DepthRefractionScale(thicknessDip);
 
+            // 介质已声明时 Argb 的三个字节承载逐通道 T（着色器 Kind==8 按同一布局解码）；
+            // 未声明介质时 Argb 仍是卡片基色。
+            var glassArgb = mediumDeclared
+                ? PackChromaticTransmission(chromatic.R, chromatic.G, chromatic.B)
+                : unchecked((uint)glassSpec.TintArgb);
+
             items.Add(new SurfaceDrawItem(
                 bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                radius, unchecked((uint)glassSpec.TintArgb), 1f, 0f,
+                radius, glassArgb, 1f, 0f,
                 SurfaceDrawKind.Backdrop,
                 unchecked((ushort)SurfaceGlassCompositionMath.PackTransmission(
-                    SurfaceDrawFlags.Decor, mediumDeclared, transmission)),
+                    SurfaceDrawFlags.Decor, mediumDeclared, chromatic.R)),
                 glassSpec.BlurSigma, refract, glassSpec.Dispersion, glassSpec.FresnelStrength,
                 textureId: 1));
             hasBackdropItem = true;
@@ -518,6 +527,40 @@ public static class SurfaceEngineFramePump
 
         return items;
     }
+
+    /// <summary>
+    /// 逐通道透射率（与 <c>OpticalSpectrum.SigmaPerChannel</c> 同一条模型）：
+    /// <c>σ_λ = σ / w_λ</c>，<c>w_λ = 吸收色 sRGB 通道 / 255</c>（白 = 1 ⇒ 三通道同值）。
+    /// <para>未声明吸收色（null）⇒ 无色散消光，三通道都等于标量 T。</para>
+    /// </summary>
+    private static (float R, float G, float B) ChromaticTransmission(
+        float sigmaPerDip, float thicknessDip, int? absorbArgb)
+    {
+        if (!(sigmaPerDip > 0f) || !(thicknessDip > 0f)) return (1f, 1f, 1f);
+
+        if (absorbArgb is not { } argb)
+        {
+            var neutral = SurfaceGlassCompositionMath.TransmissionOf(sigmaPerDip, thicknessDip);
+            return (neutral, neutral, neutral);
+        }
+
+        return (
+            ChannelTransmission(sigmaPerDip, thicknessDip, (argb >> 16) & 255),
+            ChannelTransmission(sigmaPerDip, thicknessDip, (argb >> 8) & 255),
+            ChannelTransmission(sigmaPerDip, thicknessDip, argb & 255));
+    }
+
+    private static float ChannelTransmission(float sigmaPerDip, float thicknessDip, int srgbByte)
+    {
+        var weight = Math.Clamp(srgbByte / 255f, 1f / 255f, 1f);
+        return SurfaceGlassCompositionMath.TransmissionOf(sigmaPerDip / weight, thicknessDip);
+    }
+
+    /// <summary>逐通道 T 打包进 Argb 的 3 个字节（RRGGBB；唯一打包点 = 这里）。</summary>
+    private static uint PackChromaticTransmission(float r, float g, float b)
+        => ((uint)SurfaceGlassCompositionMath.QuantizeTransmission(r) << 16)
+           | ((uint)SurfaceGlassCompositionMath.QuantizeTransmission(g) << 8)
+           | (uint)SurfaceGlassCompositionMath.QuantizeTransmission(b);
 
     /// <summary>
     /// 本卡声明的板厚（DIP）：层栈里正厚度之和；全为 0/未声明 ⇒ 0（零厚薄片）。

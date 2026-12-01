@@ -23,6 +23,8 @@
     <ProjectReference Include="$(Proj_Pipeline)" />
     <!-- DiagnosticContext 诊断上下文 -->
     <ProjectReference Include="$(Proj_DiagnosticContext)" />
+    <!-- 2026-12-01 C2：变化放行机制下沉 L1（ChangeGate 退成薄适配，API 不变） -->
+    <ProjectReference Include="$(Proj_ChangeKernel)" />
     <!-- 2026-08-05 StateCenter 契约：IStateCenter.Cell 使用 IStorageCell（TConfig.ContextFrame.Abstractions），
          TConfig 属 Plate 层（Layer 2），不违反 R1（契约仍在 Share）与 R2（无 Operation/UI 引用） -->
     <ProjectReference Include="$(Proj_TConfig)" />

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>DIP 缩放单位内核（Units）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>DIP ↔ 设备像素的唯一比值与换算载体：比值（Dpi/96、96/Dpi）、浮点与 double 精确双通道换算、显式取整策略（ToEven/AwayFromZero/Ceiling）。零 IO、零时钟、零 ProjectReference（仅 BCL）。供布局内核与数学/渲染共用，禁止消费方各自写死 96 或取整方向。</ModuleRule_Description>
+    <ModuleRule_Keywords>DIP;DPI;缩放;换算;取整策略;单位</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 System.Windows.Forms / System.Drawing / 任何 ProjectReference" />
+    <ModuleRule_Rule Include="比值单源：96 只在本模块声明；消费方禁写 dpi/96、96/dpi" />
+    <ModuleRule_Rule Include="取整显式：一律经 DipRoundingPolicy；调用点不得各自写死 Math.Round/Ceiling" />
+    <ModuleRule_Rule Include="双精度通道职责：float 通道服务渲染侧既有口径，double 精确通道服务布局侧既有口径；迁移期以逐值对拍锁定，禁改变任一侧语义" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Foundations.Units</RootNamespace>
+    <AssemblyName>Modules.Foundations.Units</AssemblyName>
+    <Description>DIP 缩放单位内核 — 比值/换算/显式取整策略（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

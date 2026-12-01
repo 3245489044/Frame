@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>变化放行内核（ChangeKernel）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>「指纹相同即拦下」的唯一机制内核：按受控键记录上次指纹，判定本次是否变化并统计拦截次数与容量清空次数。零 IO、零 ProjectReference（仅 BCL）。供 Share 状态管理与各消费方共用，消费方只做薄适配。</ModuleRule_Description>
+    <ModuleRule_Keywords>变化;指纹;闸;去重;诊断</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 System.Windows.Forms / System.Drawing / 任何 ProjectReference" />
+    <ModuleRule_Rule Include="只裁「是否变化」：不决定日志、不落盘、不含时间窗；限频仍归 LogEmissionGate" />
+    <ModuleRule_Rule Include="键空间有界：达容量整表清空并计数（非 0 说明键无界）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Foundations.ChangeKernel</RootNamespace>
+    <AssemblyName>Modules.Foundations.ChangeKernel</AssemblyName>
+    <Description>变化放行内核 — 指纹判定 / 重复计数 / 容量清空（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

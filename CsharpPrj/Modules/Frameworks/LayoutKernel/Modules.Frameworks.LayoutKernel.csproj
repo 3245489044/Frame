@@ -31,6 +31,9 @@
     <ProjectReference Include="$(Proj_Regulation)" />
     <!-- 版本化键去重队列唯一实现（L1 Keyed）：调度器不再持有本地复制品。 -->
     <ProjectReference Include="$(Proj_Keyed)" />
+    <!-- DIP 缩放单位单源（Modules\Foundations\Units，L1、BCL-only）：比值/换算/显式取整策略，
+         不击穿本内核的 BCL-only 防火墙。 -->
+    <ProjectReference Include="$(Proj_Units)" />
   </ItemGroup>
 
 </Project>

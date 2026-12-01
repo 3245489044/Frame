@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>命令注册内核（CommandKernel）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>「命令 ID + 保序注册 + 快捷键 + allowlist + 冲突判定 + 派发 + 诊断」的唯一机制内核：注册期重复 ID/快捷键按策略 FailFast/Replace/FirstWins，派发期多命中按显式优先级择优并计数（永不抛）。零 IO、零 ProjectReference（仅 BCL）。供 Plate 渲染桥与 Share 命令框架共同消费，谁都不当上游。</ModuleRule_Description>
+    <ModuleRule_Keywords>命令;注册;派发;冲突判定;快捷键;诊断</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 System.Windows.Forms / System.Drawing / 任何 ProjectReference" />
+    <ModuleRule_Rule Include="两相口径：注册期重复 ID/快捷键按策略处理（默认 FailFast 抛）；派发期多命中择优计数、绝不抛" />
+    <ModuleRule_Rule Include="只做机制：不写库、不渲染、不含命令语义；命令声明与 handler 归各消费方领域" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Foundations.CommandKernel</RootNamespace>
+    <AssemblyName>Modules.Foundations.CommandKernel</AssemblyName>
+    <Description>命令注册内核 — 保序注册/快捷键/冲突判定/派发/诊断（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

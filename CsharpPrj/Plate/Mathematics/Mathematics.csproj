@@ -45,6 +45,8 @@
     <ProjectReference Include="$(Proj_Compute)" />
     <!-- 采集探针（Modules\Observe\Metrics）：碰撞列读与列高耗时在此层的最小埋点；关闭态零分配。 -->
     <ProjectReference Include="$(Proj_Observe)" />
+    <!-- DIP 缩放单位单源（Modules\Foundations\Units，L1、BCL-only）：UiScale 的比值/换算/取整策略委托点。 -->
+    <ProjectReference Include="$(Proj_Units)" />
   </ItemGroup>
 
 </Project>

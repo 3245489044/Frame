@@ -27,6 +27,9 @@
     <ProjectReference Include="$(Proj_ParameterResolver)" />
     <ProjectReference Include="$(Proj_Pipeline)" />
     <ProjectReference Include="$(Proj_Registry)" />
+    <!-- 命令注册内核（Modules\Foundations\CommandKernel，L1、BCL-only）：注册/派发/冲突判定机制单源；
+         本框架与 Plate HTML 渲染桥同为消费方（谁都不当上游）。 -->
+    <ProjectReference Include="$(Proj_CommandKernel)" />
     <ProjectReference Include="$(Proj_FrameworkAbstractions)" />
     <ProjectReference Include="$(Proj_Parsing)" />
 

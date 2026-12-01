@@ -39,6 +39,12 @@
     <!-- 通用计算基底（Modules\Foundations\Compute，L1、BCL + Modules.Threading）：扁平/SoA 布局、Arena/Scratch、
          3D cache-block 遍历、具名 SIMD 核、tile 调度、算子图编译；不含体素/群系语义 -->
     <ProjectReference Include="$(Proj_Compute)" />
+    <!-- DIP 缩放单位内核（Modules\Foundations\Units，L1、BCL-only）：比值/换算/显式取整策略单源；
+         布局内核与数学/渲染共用，禁止消费方各自写死 96 或取整方向。 -->
+    <ProjectReference Include="$(Proj_Units)" />
+    <!-- 命令注册内核（Modules\Foundations\CommandKernel，L1、BCL-only）：命令 ID/保序注册/快捷键/allowlist/
+         冲突判定/派发/诊断单源；Plate 渲染桥与 Share 命令框架共同消费，谁都不当上游。 -->
+    <ProjectReference Include="$(Proj_CommandKernel)" />
     <!-- 硬件管理与调度契约（Modules\Foundations\Hardware，L1、BCL-only）：帧相位预算账本、
          GPU 资源域/上传队列/显存预算/批次编码；不含后端与产品语义 -->
     <ProjectReference Include="$(Proj_Hardware)" />
@@ -138,6 +144,8 @@
   <ItemGroup>
     <Compile Remove="Data\ComponentData\**\*.cs" />
     <Compile Remove="Foundations\Compute\**\*.cs" />
+    <Compile Remove="Foundations\Units\**\*.cs" />
+    <Compile Remove="Foundations\CommandKernel\**\*.cs" />
     <Compile Remove="Foundations\Hardware\**\*.cs" />
     <Compile Remove="Foundations\Concurrency\**\*.cs" />
     <Compile Remove="Foundations\PathBoundary\**\*.cs" />

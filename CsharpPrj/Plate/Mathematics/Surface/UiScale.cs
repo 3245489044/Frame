@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using Modules.Foundations.Units;
 
 namespace MathematicalAlgorithms.Surface;
 
@@ -12,13 +13,15 @@ namespace MathematicalAlgorithms.Surface;
 /// <para>契约：调用点只取 <see cref="FromDpi(int)"/> 构造的实例，再调 <see cref="DipToPx(float)"/> /
 /// <see cref="PxToDip(float)"/> / <see cref="PointsToPx(float)"/>；**禁止**在调用点再写
 /// <c>/96</c>、<c>96/</c>、<c>dpi / 96f</c>、<c>96f / dpi</c>、<c>pt * 96 / 72</c>。</para>
+/// <para>实现：比值与换算委托 <see cref="DipUnitScale"/>（BCL-only 单源）；渲染侧取整策略显式声明为
+/// <see cref="DipRoundingPolicy.ToEven"/>，与既有 <c>Math.Round</c> 逐值一致。</para>
 /// <para>本类型只依赖 BCL（不引用 System.Drawing/WinForms），可被 Mathematics / Plate.Surface /
 /// Plate.HtmlViewer / Share.SurfacePaint / Operation / FileDriven 共同消费。</para>
 /// </summary>
 public readonly record struct UiScale
 {
     /// <summary>DIP 基准 DPI（96 DIP = 1 逻辑英寸）。</summary>
-    public const int ContractDpi = 96;
+    public const int ContractDpi = DipUnitScale.ContractDpi;
 
     /// <summary>1 逻辑英寸 = 72 点（字体 pt → 96-DPI 像素的固定分母）。</summary>
     public const double PointsPerInch = 72.0;
@@ -28,9 +31,10 @@ public readonly record struct UiScale
 
     private UiScale(int dpi)
     {
-        Dpi = dpi <= 0 ? ContractDpi : dpi;
-        Scale = Dpi / (float)ContractDpi;
-        InverseScale = ContractDpi / (float)Dpi;
+        var unit = DipUnitScale.FromDpi(dpi);
+        Dpi = unit.Dpi;
+        Scale = unit.Scale;
+        InverseScale = unit.InverseScale;
     }
 
     /// <summary>归一化设备 DPI（≤0 ⇒ <see cref="ContractDpi"/>）。</summary>
@@ -48,27 +52,25 @@ public readonly record struct UiScale
 
     /// <summary>按设备 DPI 构造（浮点入参取最近整数；NaN/Inf/≤0 按 96）。</summary>
     /// <param name="dpi">设备 DPI（如 <c>Graphics.DpiX</c>）。</param>
-    public static UiScale FromDpi(float dpi)
-    {
-        if (float.IsNaN(dpi) || float.IsInfinity(dpi) || dpi <= 0f) return Identity;
-        return new((int)Math.Round(dpi));
-    }
+    public static UiScale FromDpi(float dpi) => new(DipUnitScale.FromDpi(dpi).Dpi);
 
     /// <summary>DIP → 像素（浮点，不取整）。</summary>
     /// <param name="dip">逻辑像素（DIP）。</param>
-    public float DipToPx(float dip) => dip * Scale;
+    public float DipToPx(float dip) => DipUnitScale.FromDpi(Dpi).DipToPx(dip);
 
-    /// <summary>DIP → 整数像素（最近像素）。</summary>
+    /// <summary>DIP → 整数像素（最近像素；取整策略 = <see cref="DipRoundingPolicy.ToEven"/>）。</summary>
     /// <param name="dip">逻辑像素（DIP）。</param>
-    public int DipToPxRound(float dip) => (int)Math.Round(dip * Scale);
+    public int DipToPxRound(float dip) =>
+        DipUnitScale.FromDpi(Dpi).DipToPxRounded(dip, DipRoundingPolicy.ToEven);
 
     /// <summary>像素 → DIP（浮点，不取整）。</summary>
     /// <param name="px">设备像素。</param>
-    public float PxToDip(float px) => px * InverseScale;
+    public float PxToDip(float px) => DipUnitScale.FromDpi(Dpi).PxToDip(px);
 
-    /// <summary>像素 → 整数 DIP（最近像素）。</summary>
+    /// <summary>像素 → 整数 DIP（最近像素；取整策略 = <see cref="DipRoundingPolicy.ToEven"/>）。</summary>
     /// <param name="px">设备像素。</param>
-    public int PxToDipRound(float px) => (int)Math.Round(px * InverseScale);
+    public int PxToDipRound(float px) =>
+        DipUnitScale.FromDpi(Dpi).PxToDipRounded(px, DipRoundingPolicy.ToEven);
 
     /// <summary>字体点 → 96-DPI 像素（= <c>points * 96 / 72</c>；与设备 DPI 无关的设计单位）。</summary>
     /// <param name="points">字体点（pt）。</param>

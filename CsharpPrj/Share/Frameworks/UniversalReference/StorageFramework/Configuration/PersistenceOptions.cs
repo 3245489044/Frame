@@ -29,6 +29,9 @@ public sealed class PersistenceOptions
     /// <summary>连接串。为空时由后端依据 <see cref="DatabasePath"/> 构造。</summary>
     public string ConnectionString { get; set; } = string.Empty;
 
+    /// <summary>只读模式：连接串追加 <c>Read Only=True</c> 且关闭连接池（临时库可删）。仅 Sqlite 生效。</summary>
+    public bool ReadOnly { get; set; }
+
     /// <summary>表前缀隔离。</summary>
     public string TablePrefix { get; set; } = string.Empty;
 

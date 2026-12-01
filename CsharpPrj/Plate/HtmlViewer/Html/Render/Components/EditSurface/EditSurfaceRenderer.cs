@@ -2,8 +2,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Net;
 using System.Text;
+using Modules.Parsing.Markup;
 
 namespace UiBackend.Html;
 
@@ -11,6 +11,7 @@ namespace UiBackend.Html;
 /// 单一编辑面渲染器：按 block/facet 渲染（<b>不按域分支</b>），块序与 facet 序 = 视图模型序。
 /// <para>纪律：不写状态、不取数；选择控件的候选由调用方注入（provider 快照）。</para>
 /// <para>源码面只渲染 <see cref="Render"/>；视图面用 <see cref="RenderCells"/>（只读格，无编辑控件）。</para>
+/// <para>编码点唯一 = <see cref="UiMarkup.FromText"/>（本类不得直接调用 <c>WebUtility.HtmlEncode</c>）。</para>
 /// </summary>
 public static class EditSurfaceRenderer
 {
@@ -18,8 +19,8 @@ public static class EditSurfaceRenderer
     public static string Render(EditSurfaceViewModel model, string cssClass = "edit-surface")
     {
         var sb = new StringBuilder();
-        sb.Append("<div class=\"").Append(WebUtility.HtmlEncode(cssClass)).Append("\" data-edit-surface=\"1\" data-digest=\"")
-            .Append(WebUtility.HtmlEncode(model.Digest)).Append("\">");
+        sb.Append("<div class=\"").Append(UiMarkup.FromText(cssClass).Html).Append("\" data-edit-surface=\"1\" data-digest=\"")
+            .Append(UiMarkup.FromText(model.Digest).Html).Append("\">");
 
         if (model.WholeText is not null)
         {
@@ -43,14 +44,14 @@ public static class EditSurfaceRenderer
         if (!string.IsNullOrWhiteSpace(model.Hint))
         {
             sb.Append("<p class=\"edit-surface-hint\" data-edit-surface-hint=\"1\">")
-                .Append(WebUtility.HtmlEncode(model.Hint)).Append("</p>");
+                .Append(UiMarkup.FromText(model.Hint).Html).Append("</p>");
         }
 
         if (!string.IsNullOrWhiteSpace(model.Notice))
         {
             sb.Append("<p class=\"edit-surface-notice\" data-edit-surface-unapplied=\"")
                 .Append(model.UnappliedNewBlocks.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                .Append("\">").Append(WebUtility.HtmlEncode(model.Notice)).Append("</p>");
+                .Append("\">").Append(UiMarkup.FromText(model.Notice).Html).Append("</p>");
         }
 
         AppendPendingBlocks(sb, model);
@@ -66,11 +67,11 @@ public static class EditSurfaceRenderer
         foreach (var block in pending)
         {
             sb.Append("<li class=\"edit-surface-pending-item\" data-pending-block=\"")
-                .Append(WebUtility.HtmlEncode(block.BlockId)).Append("\" data-pending-kind=\"")
-                .Append(WebUtility.HtmlEncode(block.Kind)).Append("\">")
-                .Append("<span class=\"pending-block-id\">").Append(WebUtility.HtmlEncode(block.BlockId)).Append("</span>")
-                .Append("<span class=\"pending-block-label\">").Append(WebUtility.HtmlEncode(block.Label)).Append("</span>")
-                .Append("<span class=\"pending-block-line\">").Append(WebUtility.HtmlEncode(block.FirstLine)).Append("</span>")
+                .Append(UiMarkup.FromText(block.BlockId).Html).Append("\" data-pending-kind=\"")
+                .Append(UiMarkup.FromText(block.Kind).Html).Append("\">")
+                .Append("<span class=\"pending-block-id\">").Append(UiMarkup.FromText(block.BlockId).Html).Append("</span>")
+                .Append("<span class=\"pending-block-label\">").Append(UiMarkup.FromText(block.Label).Html).Append("</span>")
+                .Append("<span class=\"pending-block-line\">").Append(UiMarkup.FromText(block.FirstLine).Html).Append("</span>")
                 .Append("</li>");
         }
 
@@ -88,12 +89,12 @@ public static class EditSurfaceRenderer
                 if (facet.Kind == EditFacetViewKind.Text) continue;
                 if (!started)
                 {
-                    sb.Append("<section class=\"edit-block\" data-block=\"").Append(WebUtility.HtmlEncode(block.BlockKey)).Append("\">");
-                    sb.Append("<header class=\"edit-block-header\">").Append(WebUtility.HtmlEncode(block.Label));
+                    sb.Append("<section class=\"edit-block\" data-block=\"").Append(UiMarkup.FromText(block.BlockKey).Html).Append("\">");
+                    sb.Append("<header class=\"edit-block-header\">").Append(UiMarkup.FromText(block.Label).Html);
                     if (!string.IsNullOrWhiteSpace(block.Status))
-                        sb.Append("<span class=\"edit-block-status\">").Append(WebUtility.HtmlEncode(block.Status!)).Append("</span>");
+                        sb.Append("<span class=\"edit-block-status\">").Append(UiMarkup.FromText(block.Status!).Html).Append("</span>");
                     if (!string.IsNullOrWhiteSpace(block.Verdict))
-                        sb.Append("<span class=\"edit-block-verdict\">").Append(WebUtility.HtmlEncode(block.Verdict!)).Append("</span>");
+                        sb.Append("<span class=\"edit-block-verdict\">").Append(UiMarkup.FromText(block.Verdict!).Html).Append("</span>");
                     sb.Append("</header>");
                     started = true;
                 }
@@ -107,12 +108,12 @@ public static class EditSurfaceRenderer
 
     private static void AppendBlock(StringBuilder sb, EditSurfaceBlockView block)
     {
-        sb.Append("<section class=\"edit-block\" data-block=\"").Append(WebUtility.HtmlEncode(block.BlockKey)).Append("\">");
-        sb.Append("<header class=\"edit-block-header\">").Append(WebUtility.HtmlEncode(block.Label));
+        sb.Append("<section class=\"edit-block\" data-block=\"").Append(UiMarkup.FromText(block.BlockKey).Html).Append("\">");
+        sb.Append("<header class=\"edit-block-header\">").Append(UiMarkup.FromText(block.Label).Html);
         if (!string.IsNullOrWhiteSpace(block.Status))
-            sb.Append("<span class=\"edit-block-status\">").Append(WebUtility.HtmlEncode(block.Status!)).Append("</span>");
+            sb.Append("<span class=\"edit-block-status\">").Append(UiMarkup.FromText(block.Status!).Html).Append("</span>");
         if (!string.IsNullOrWhiteSpace(block.Verdict))
-            sb.Append("<span class=\"edit-block-verdict\">").Append(WebUtility.HtmlEncode(block.Verdict!)).Append("</span>");
+            sb.Append("<span class=\"edit-block-verdict\">").Append(UiMarkup.FromText(block.Verdict!).Html).Append("</span>");
         sb.Append("</header>");
 
         foreach (var facet in block.Facets)
@@ -141,9 +142,9 @@ public static class EditSurfaceRenderer
 
             default:
                 sb.Append("<div class=\"facet-derived\" data-facet=\"")
-                    .Append(WebUtility.HtmlEncode(facet.FacetId)).Append("\" data-readonly-reason=\"")
-                    .Append(WebUtility.HtmlEncode(facet.ReadonlyReason ?? "derived"))
-                    .Append("\">").Append(WebUtility.HtmlEncode(facet.Value)).Append("</div>");
+                    .Append(UiMarkup.FromText(facet.FacetId).Html).Append("\" data-readonly-reason=\"")
+                    .Append(UiMarkup.FromText(facet.ReadonlyReason ?? "derived").Html)
+                    .Append("\">").Append(UiMarkup.FromText(facet.Value).Html).Append("</div>");
                 break;
         }
     }
@@ -152,17 +153,17 @@ public static class EditSurfaceRenderer
     public static string RenderCells(IReadOnlyList<EditSurfaceBlockView> cells, string cssClass = "edit-surface-view")
     {
         var sb = new StringBuilder();
-        sb.Append("<div class=\"").Append(WebUtility.HtmlEncode(cssClass)).Append("\" data-view-cells=\"")
+        sb.Append("<div class=\"").Append(UiMarkup.FromText(cssClass).Html).Append("\" data-view-cells=\"")
             .Append(cells.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\">");
 
         foreach (var cell in cells)
         {
-            sb.Append("<section class=\"view-cell\" data-cell=\"").Append(WebUtility.HtmlEncode(cell.BlockKey)).Append("\">");
-            sb.Append("<header>").Append(WebUtility.HtmlEncode(cell.Label)).Append("</header>");
+            sb.Append("<section class=\"view-cell\" data-cell=\"").Append(UiMarkup.FromText(cell.BlockKey).Html).Append("\">");
+            sb.Append("<header>").Append(UiMarkup.FromText(cell.Label).Html).Append("</header>");
             foreach (var facet in cell.Facets)
             {
-                sb.Append("<div class=\"view-cell-line\" data-facet=\"").Append(WebUtility.HtmlEncode(facet.FacetId))
-                    .Append("\">").Append(WebUtility.HtmlEncode(facet.Value)).Append("</div>");
+                sb.Append("<div class=\"view-cell-line\" data-facet=\"").Append(UiMarkup.FromText(facet.FacetId).Html)
+                    .Append("\">").Append(UiMarkup.FromText(facet.Value).Html).Append("</div>");
             }
 
             sb.Append("</section>");

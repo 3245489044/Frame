@@ -52,9 +52,6 @@ public interface IGraphRowEditPolicy
 /// </summary>
 public sealed class ReferenceGraphRowPort : IStoreRowPort
 {
-    /// <summary>集合坐标分隔符（与读侧 <c>SourceKey</c> 同源）。</summary>
-    private const string CollectionSeparator = ":";
-
     private readonly ReferenceGraphCoordinator _coordinator;
     private readonly IGraphRowEditPolicy _policy;
     private readonly string _actor;
@@ -90,8 +87,7 @@ public sealed class ReferenceGraphRowPort : IStoreRowPort
     public bool TryRead(string key, out string docText)
     {
         docText = string.Empty;
-        var resolved = Resolve(key);
-        if (resolved is not { } row) return false;
+        if (!TryResolve(key, out var row, out _)) return false;
         try
         {
             switch (row.Kind)
@@ -157,38 +153,59 @@ public sealed class ReferenceGraphRowPort : IStoreRowPort
     /// <remarks>可写行类型与可编辑字段由 <see cref="IGraphRowEditPolicy"/> 裁决；写入原语只支持端点符号。</remarks>
     public BatchItemOutcome Upsert(string key, string docText)
     {
-        var resolved = Resolve(key);
-        if (resolved is not { } row) return BatchItemOutcome.Fail(key, BatchItemStatus.NotFound, $"图行不存在：{key}");
+        if (!TryResolve(key, out var row, out var resolveError))
+            return BatchItemOutcome.Fail(key,
+                resolveError is null ? BatchItemStatus.NotFound : BatchItemStatus.Rejected,
+                resolveError ?? $"图行不存在：{key}");
         if (!_policy.CanUpsert(row.Kind, out var rejection))
             return BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, rejection);
 
-        var resource = FindResource(row.RawKey);
+        Resource? resource;
+        try
+        {
+            resource = FindResource(row.RawKey);
+        }
+        catch (Exception ex)
+        {
+            return BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, "图库读取失败：" + ex.Message);
+        }
+
         if (resource is null) return BatchItemOutcome.Fail(key, BatchItemStatus.NotFound, $"端点不存在：{row.RawKey}");
 
         if (!TryReadSymbol(docText, out var symbol, out var error)) return BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, error);
-        Wait(() => _coordinator.UpdateResourceAsync(resource.Identifier, resource.Metadata, symbol));
+        try
+        {
+            Wait(() => _coordinator.UpdateResourceAsync(resource.Identifier, resource.Metadata, symbol));
+        }
+        catch (Exception ex)
+        {
+            return BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, "写入失败：" + ex.Message);
+        }
+
         return new BatchItemOutcome(key, BatchItemStatus.Ok, $"端点符号已更新：{(string.IsNullOrEmpty(symbol) ? "（空）" : symbol)}");
     }
 
     /// <inheritdoc />
     public BatchItemOutcome Delete(string key)
     {
-        var resolved = Resolve(key);
-        if (resolved is not { } row) return BatchItemOutcome.Fail(key, BatchItemStatus.NotFound, $"图行不存在：{key}");
+        if (!TryResolve(key, out var row, out var resolveError))
+            return BatchItemOutcome.Fail(key,
+                resolveError is null ? BatchItemStatus.NotFound : BatchItemStatus.Rejected,
+                resolveError ?? $"图行不存在：{key}");
 
-        switch (row.Kind)
+        try
         {
-            case GraphRowKind.Endpoint:
-                return Map(key, Wait(() => _coordinator.DeleteEndpointByKeyDurablyAsync(row.RawKey, _actor + "-delete-endpoint")));
-
-            case GraphRowKind.Edge:
-                return Map(key, Wait(() => _coordinator.DeleteEdgeDurablyAsync(row.RawKey, _actor + "-delete-edge")));
-
-            case GraphRowKind.Relation:
-                return Map(key, Wait(() => _coordinator.DeleteDeclarationDurablyAsync(row.RawKey, _actor + "-delete-declaration")));
-
-            default:
-                return BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, "该图行类型不支持删除（未知行）");
+            return row.Kind switch
+            {
+                GraphRowKind.Endpoint => Map(key, Wait(() => _coordinator.DeleteEndpointByKeyDurablyAsync(row.RawKey, _actor + "-delete-endpoint"))),
+                GraphRowKind.Edge => Map(key, Wait(() => _coordinator.DeleteEdgeDurablyAsync(row.RawKey, _actor + "-delete-edge"))),
+                GraphRowKind.Relation => Map(key, Wait(() => _coordinator.DeleteDeclarationDurablyAsync(row.RawKey, _actor + "-delete-declaration"))),
+                _ => BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, "该图行类型不支持删除（未知行）"),
+            };
+        }
+        catch (Exception ex)
+        {
+            return BatchItemOutcome.Fail(key, BatchItemStatus.Rejected, "删除失败：" + ex.Message);
         }
     }
 
@@ -197,7 +214,7 @@ public sealed class ReferenceGraphRowPort : IStoreRowPort
         => outcome.Status switch
         {
             GraphDeleteStatus.Ok => new BatchItemOutcome(key, BatchItemStatus.Ok,
-                outcome.Message + (string.IsNullOrWhiteSpace(outcome.TombstoneKey) ? string.Empty : $"（墓碑={outcome.TombstoneKey}）")),
+                (outcome.Message ?? "已删除") + (string.IsNullOrWhiteSpace(outcome.TombstoneKey) ? string.Empty : $"（墓碑={outcome.TombstoneKey}）")),
             GraphDeleteStatus.Skipped => new BatchItemOutcome(key, BatchItemStatus.Skipped, outcome.Message ?? "已删除（幂等）"),
             GraphDeleteStatus.NotFound => new BatchItemOutcome(key, BatchItemStatus.NotFound, outcome.Message ?? "图行不存在"),
             _ => new BatchItemOutcome(key, BatchItemStatus.Rejected, outcome.Message ?? "删除被拒绝"),
@@ -209,50 +226,66 @@ public sealed class ReferenceGraphRowPort : IStoreRowPort
     private readonly record struct ResolvedRow(string? Collection, string RawKey, GraphRowKind Kind);
 
     /// <summary>
-    /// 键解析：优先按**实际集合名**最长前缀切分集合坐标（集合名来自协调器，禁硬编码）；
-    /// 再按主键文法/实际存在性判行类型（声明 → 边 → 端点 → 未知）。
+    /// 键解析：集合坐标切分 = <see cref="GraphCollectionCoordinates.Split"/>（唯一原语）；
+    /// 行类型按主键文法 + 真实存在性判定（声明 → 边 → 端点）。
     /// </summary>
-    private ResolvedRow? Resolve(string? key)
+    /// <returns>true = 已解析；false 且 <paramref name="error"/> 非空 = 基础设施失败（禁当不存在）。</returns>
+    private bool TryResolve(string? key, out ResolvedRow row, out string? error)
     {
-        if (string.IsNullOrWhiteSpace(key)) return null;
-        var text = key.Trim();
-        string? collection = null;
-        var raw = text;
+        row = default;
+        error = null;
+        if (string.IsNullOrWhiteSpace(key)) return false;
+
+        string? collection;
+        string raw;
         try
         {
-            foreach (var name in _coordinator.ListCollections().OrderByDescending(static n => n.Length))
-            {
-                var prefix = name + CollectionSeparator;
-                if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                collection = name;
-                raw = text.Substring(prefix.Length);
-                break;
-            }
+            (collection, raw) = GraphCollectionCoordinates.Split(_coordinator.ListCollections(), key.Trim());
         }
-        catch
+        catch (Exception ex)
         {
-            return null;
+            error = "图库读取失败：" + ex.Message;
+            return false;
         }
 
-        if (raw.Length == 0) return null;
-        var kind = Classify(raw);
-        return kind is null ? null : new ResolvedRow(collection, raw, kind.Value);
+        if (raw.Length == 0) return false;
+        if (!TryClassify(raw, out var kind, out error)) return false;
+        row = new ResolvedRow(collection, raw, kind);
+        return true;
     }
 
     /// <summary>行类型判定（真实存在性优先，禁按字符串猜域；无跨集合扫描）。</summary>
-    private GraphRowKind? Classify(string raw)
+    private bool TryClassify(string raw, out GraphRowKind kind, out string? error)
     {
+        kind = GraphRowKind.Unknown;
+        error = null;
         try
         {
-            if (Wait(() => _coordinator.GetRelationDeclarationAsync(raw)) is not null) return GraphRowKind.Relation;
+            if (Wait(() => _coordinator.GetRelationDeclarationAsync(raw)) is not null)
+            {
+                kind = GraphRowKind.Relation;
+                return true;
+            }
+
             if (EdgeIdKeys.TryParse(raw, out _, out _, out _)
-                && Wait(() => _coordinator.GetEdgeDocAsync(raw)) is not null) return GraphRowKind.Edge;
-            if (Wait(() => _coordinator.GetEndpointDocAsync(raw)) is not null) return GraphRowKind.Endpoint;
-            return null;
+                && Wait(() => _coordinator.GetEdgeDocAsync(raw)) is not null)
+            {
+                kind = GraphRowKind.Edge;
+                return true;
+            }
+
+            if (Wait(() => _coordinator.GetEndpointDocAsync(raw)) is not null)
+            {
+                kind = GraphRowKind.Endpoint;
+                return true;
+            }
+
+            return false;
         }
-        catch
+        catch (Exception ex)
         {
-            return null;
+            error = "图库读取失败：" + ex.Message;
+            return false;
         }
     }
 

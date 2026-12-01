@@ -157,6 +157,11 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
             // ③ 持久化骨干 + 数据驱动层（复用骨干；守卫覆盖整库写面）。
             // 内核单点持有连接工厂：骨干/数据驱动层一律复用它，禁各自按 options 重建（SW2 只减不增）。
             var kernel = new StorageKernelHost(_options, codec: _codec);
+            // 库路径单源校验：内核从 options 推导的路径必须与组合根显式解析一致（禁静默分叉）。
+            if (kernel.DatabasePath is { } kernelDbPath
+                && !string.Equals(Path.GetFullPath(kernelDbPath), _sqlitePath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"[Storage] 内核库路径与组合根路径不一致（禁静默分叉）：kernel={kernelDbPath} | root={_sqlitePath}");
             IDbConnectionFactory? connectionFactory = kernel.IsSqlite ? kernel.ConnectionFactory : null;
             var persistence = PersistenceProviderFactory.Create(
                 _options, codec: _codec, schemaSource: _schemaSource, sqliteConnectionFactory: connectionFactory);
@@ -165,7 +170,8 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
                 _options, sharedBackbone: persistence, grounding: grounding,
                 codec: _codec, schemaSource: _schemaSource,
                 nodeStoreDecorator: _nodeStoreDecorator,
-                sqliteConnectionFactory: connectionFactory);
+                sqliteConnectionFactory: connectionFactory,
+                channelExecutor: connectionFactory is null ? null : kernel.CreateChannelExecutor());
 
             // ④ 写单元 + 一致性守护（Outbox 与图同库同 owner ⇒ 不引入第二介质）。
             var writeUnit = new CompositeWriteUnit(graph);

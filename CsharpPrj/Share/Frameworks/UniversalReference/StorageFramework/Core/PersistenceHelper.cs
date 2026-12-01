@@ -81,7 +81,10 @@ public static class PersistenceHelper
         {
             // Default Timeout=5000：System.Data.SQLite 连接串默认 busy timeout（等效 PRAGMA busy_timeout=5000），
             // 使非事务路径（SqliteSession）的写等待有界，杜绝并发写同一 agent.db 时无限阻塞（对齐 SqliteTransaction/DataUniversal 的 5s 兜底）。
-            PersistenceProvider.Sqlite => $"Data Source={path};Version=3;Default Timeout=5000;",
+            // ReadOnly：只读连接关闭池化，避免临时库被池化连接占住而无法删除。
+            PersistenceProvider.Sqlite => options.ReadOnly
+                ? $"Data Source={path};Version=3;Read Only=True;Pooling=False;Default Timeout=5000;"
+                : $"Data Source={path};Version=3;Default Timeout=5000;",
             PersistenceProvider.LiteDB => $"Filename={path};",
             _ => throw new NotSupportedException($"[Persistence] {provider} 不是文件连接串后端。"),
         };

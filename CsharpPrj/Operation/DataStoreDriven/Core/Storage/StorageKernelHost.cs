@@ -55,9 +55,6 @@ public sealed class StorageKernelHost : IStorageKernelProvider
         _codec = codec;
         _writeHost = writeHost ?? ThreadingSqliteWriteHost.Shared;
         IsSqlite = options.Provider == PersistenceProvider.Sqlite;
-        DatabasePath = string.IsNullOrWhiteSpace(options.ConnectionString) && !string.IsNullOrWhiteSpace(options.DatabasePath)
-            ? PersistenceHelper.ResolveDatabasePath(options.DatabasePath, basePath)
-            : null;
         if (IsSqlite)
             _factory = new Lazy<SqliteConnectionFactory>(() => SqliteConnectionFactory.FromOptions(options, basePath));
     }
@@ -68,8 +65,9 @@ public sealed class StorageKernelHost : IStorageKernelProvider
     /// <inheritdoc />
     public string ConnectionString => Factory.ConnectionString;
 
-    /// <inheritdoc />
-    public string? DatabasePath { get; }
+    /// <summary>解析出的库文件路径（仅 Sqlite 且提供 DatabasePath、未显式给 ConnectionString 时有值）；
+    /// 与连接工厂同一推导，非 Sqlite 恒为 null（禁「有路径但不是 Sqlite」的矛盾状态）。</summary>
+    public string? DatabasePath => IsSqlite ? Factory.DatabasePath : null;
 
     /// <inheritdoc />
     public bool IsSqlite { get; }

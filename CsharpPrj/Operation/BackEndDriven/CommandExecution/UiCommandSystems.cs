@@ -475,9 +475,9 @@ public class AssertSystem : CommandSystemBase
 
     /// <summary>
     /// 通道断言（micro，结构判据）：该控件在其换肤通道下是否达成（属性通道已接管 / owner-draw 已挂材质）。
-    /// <para>结构轴与像素轴分离：属性通道的 <c>NotApplicable</c>（不产出像素证据）按结构通过处理并标注
-    /// <c>verdict-scope=structural-only</c>，不压成失败；只有 propertyOwned=0 / 材质缺失 / 真正注册失败才判 Fail。</para>
-    /// <para>语法：<c>assert skin-channel tierGroup</c>。像素判据见 <c>skin-pixels</c>（只对 owner-draw 成立）。</para>
+    /// <para>本动作只断言 <b>owner-draw 像素通道</b>；属性通道（<c>StructuralOnly</c>）不属于本判据的适用范围，
+    /// 失败文案必须指明「断言选错」，而不是「通道未通过」——后者会把结构事实误报成像素红。</para>
+    /// <para>语法：<c>assert skin-channel tierGroup</c>。结构判据见 <c>skin-structure</c>，像素判据见 <c>skin-pixels</c>。</para>
     /// </summary>
     private void AssertSkinChannel(Entity entity, CommandMetaComponent meta)
     {
@@ -505,12 +505,15 @@ public class AssertSystem : CommandSystemBase
                 SetSuccess(entity, evidence);
                 return;
 
-            // StructuralOnly = 属性通道已接管，只证明结构、不证明像素产出；不得再冒充通道通过。
+            // StructuralOnly = 属性通道已接管：该控件不适用像素通道判据（不是通道失败）。
+            // 命令面只有通过/失败二态，无法表达「不适用」；因此这里必须把原因说成「断言选错」，
+            // 并指向正确的动作，避免读者把结构事实当成像素未通过（E7）。
             case SkinChannelVerdict.StructuralOnly:
                 SetFailure(
                     entity,
-                    $"assert-skin-channel: 控件 '{controlName}' 仅结构接管（propertyOwned），不产出像素证据；"
-                    + "像素判据必须用 skin-pixels / skin-region — " + evidence);
+                    $"assert-skin-channel: 断言选错——控件 '{controlName}' 是属性通道（结构已接管），"
+                    + "本动作只断言 owner-draw 像素通道；结构判据请用 skin-structure，像素判据请用 skin-pixels / skin-region — "
+                    + evidence);
                 return;
 
             default:
@@ -568,7 +571,7 @@ public class AssertSystem : CommandSystemBase
     /// <para>为什么必须走真实进程：门禁的价值在「能红」；把门禁结果内联成注释或常量等于假绿，
     /// 也不能证明它此刻真的能拦住违规。</para>
     /// <para>语法：<c>assert-gate Check-GlassContract.ps1 [timeout=秒] [其他参数...]</c>；
-    /// 脚本名按「仓库根相对路径 → Gate 目录唯一文件名」解析。</para>
+    /// 脚本名按「仓库根相对路径 → Gate 目录唯一文件名」解析。允许 <c>Check-*.ps1</c> 与 <c>Test-*.ps1</c> 两类门禁。</para>
     /// </summary>
     private void AssertGate(Entity entity, CommandMetaComponent meta)
     {
@@ -620,9 +623,13 @@ public class AssertSystem : CommandSystemBase
             return;
         }
 
-        if (!Path.GetFileName(scriptPath).StartsWith("Check-", StringComparison.OrdinalIgnoreCase))
+        // 门禁命名约定有两类：Check-*（检查）与 Test-*（三层一致性等测试门禁）。
+        // 只认 Check-* 会把 Test-GlassLayerConsistency 这类最关键的门禁挡在用例之外（E5）。
+        var gateFileName = Path.GetFileName(scriptPath);
+        if (!gateFileName.StartsWith("Check-", StringComparison.OrdinalIgnoreCase)
+            && !gateFileName.StartsWith("Test-", StringComparison.OrdinalIgnoreCase))
         {
-            SetFailure(entity, $"assert-gate: 只允许执行 Check-*.ps1 门禁脚本（实际 '{Path.GetFileName(scriptPath)}'）");
+            SetFailure(entity, $"assert-gate: 只允许执行 Check-*.ps1 / Test-*.ps1 门禁脚本（实际 '{gateFileName}'）");
             return;
         }
 
@@ -659,8 +666,9 @@ public class AssertSystem : CommandSystemBase
                 return;
             }
 
-            Task.WaitAll(new Task[] { stdout, stderr }, 5_000);
-            var output = (stdout.Result + Environment.NewLine + stderr.Result).Trim();
+            // 有界读取：Task.WaitAll 超时后直接读 .Result 会无限阻塞（子进程继承管道时尤其明显）。
+            // 这里逐任务带超时取值，超时即视为空输出，绝不把命令卡死（E4）。
+            var output = (WaitText(stdout, 10_000) + Environment.NewLine + WaitText(stderr, 10_000)).Trim();
             if (process.ExitCode != 0)
             {
                 SetFailure(entity, $"assert-gate {scriptName}: exit={process.ExitCode} {TailOf(output)}");
@@ -712,6 +720,22 @@ public class AssertSystem : CommandSystemBase
 
     private static string TailOf(string text, int max = 1200)
         => text.Length <= max ? text : text[^max..];
+
+    /// <summary>
+    /// 有界取读流文本：<see cref="Task.Wait(int)"/> 超时返回 false（不抛），失败返回空串。
+    /// <para>禁止在等待超时后直接读 <c>.Result</c>：管道句柄未关时会永久阻塞（E4）。</para>
+    /// </summary>
+    private static string WaitText(Task<string> task, int timeoutMs)
+    {
+        try
+        {
+            return task.Wait(timeoutMs) ? task.Result : string.Empty;
+        }
+        catch (AggregateException)
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>条件切分（运算符按长度降序匹配，避免 "&gt;=1" 被 "&gt;" 抢断）。</summary>
     private static bool TrySplitCondition(string condition, out string key, out string op, out string value)

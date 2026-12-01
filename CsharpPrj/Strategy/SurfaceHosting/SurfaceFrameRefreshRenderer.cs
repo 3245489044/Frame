@@ -503,10 +503,32 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             // 视图 = 该载体的默认声明视图（WinForms 的事实域是整窗，不按表面视图键拆分）。
             // 计划缺失 ⇒ 回落兼容默认键（旧行为），不新造第三种寻址。
             var factCarrier = plan?.Carrier ?? SurfaceHostFacts.DefaultCarrier;
-            var hostFacts = _facts is null
-                ? SurfaceHostFacts.CurrentFor(factCarrier, SurfaceHostFacts.DefaultView)
-                : _facts.CurrentFor(factCarrier, SurfaceHostFacts.DefaultView);
+            var hostFacts = ReadHostFacts(factCarrier);
+            string? carrierFallback = null;
+            if (!string.Equals(factCarrier, SurfaceHostFacts.DefaultCarrier, StringComparison.Ordinal)
+                && hostFacts.LayerOf(SurfaceHostFactField.Composition) == SurfaceHostFactLayer.Undeclared)
+            {
+                // 载体别名/未登记：显式回落到默认键，并把回落写成可见降级。
+                // 不静默的原因：读到空槽会让玻璃归零，而原因码仍是合法的 glass-undeclared（E9）。
+                hostFacts = ReadHostFacts(SurfaceHostFacts.DefaultCarrier);
+                carrierFallback = "facts-carrier-unresolved:" + factCarrier;
+            }
+
             var facts = SurfaceRenderFactsReader.Read(input.Backdrop, hostFacts);
+            if (carrierFallback is not null)
+            {
+                var degradations = new List<string>(facts.Degradations.Count + 1);
+                degradations.AddRange(facts.Degradations);
+                degradations.Add(carrierFallback);
+                facts = facts with { Degradations = degradations };
+            }
+
+            // 本窗口事实源优先（含覆盖层）；未装配 ⇒ 进程级基础层同键。
+            SurfaceHostFactsSnapshot ReadHostFacts(string? carrier)
+                => _facts is null
+                    ? SurfaceHostFacts.CurrentFor(carrier, SurfaceHostFacts.DefaultView)
+                    : _facts.CurrentFor(carrier, SurfaceHostFacts.DefaultView);
+
             // 能力/预算的唯一投递通道 = 聚拢阶段：这里不再二次读装配期事实（避免「引擎可用」被静态常量冒充）。
             var gather = new SurfaceGatherFrame(
                 plan ?? SurfacePlanBundle.Empty,

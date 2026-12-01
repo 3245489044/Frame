@@ -16,7 +16,6 @@ namespace Share.Conversation.Rendering.Surface.Gather;
 /// <param name="Backdrop">背后内容源。</param>
 /// <param name="Budget">帧预算。</param>
 /// <param name="Light">光帧（null = 引擎不可用）。</param>
-/// <param name="Glass">玻璃选层（可空 ⇒ 由前四项经 <see cref="SurfaceGlassSpec.Describe"/> 推导）。</param>
 /// <param name="LightUnavailableReason">光不可用原因码。</param>
 /// <param name="LightRead">光读取（三态：帧 / 显式不可用 / 失败）。</param>
 public sealed record SurfaceFoundationSources(
@@ -24,7 +23,6 @@ public sealed record SurfaceFoundationSources(
     Func<SurfaceBackdropFrame> Backdrop,
     Func<SurfaceFrameBudget> Budget,
     Func<SurfaceLightFrame?> Light,
-    Func<SurfaceGlassSpec>? Glass = null,
     string LightUnavailableReason = "engine-frame-unavailable",
     Func<SurfaceLightRead>? LightRead = null)
 {
@@ -38,7 +36,10 @@ public sealed record SurfaceFoundationSources(
 
 /// <summary>
 /// 表面基础框架聚拢模块（**唯一 producer 点**）：surface-composition / surface-backdrop /
-/// surface-glass / surface-light / surface-frame-budget。
+/// surface-light / surface-frame-budget。
+/// <para><c>surface-glass</c> 已删除：它原本以 <c>declared:null, look:null</c> 调选层，任何配置下都恒为
+/// <c>glass-undeclared</c>（结构性死路），且全仓无消费点。玻璃结论的唯一来源 = 帧事实
+/// <see cref="SurfaceRenderFacts.Glass"/>。</para>
 /// <para>纪律：永不返回 null（null 会被聚拢视为失败）；不可用一律返回显式载荷 + 原因码。</para>
 /// <para>本模块只产不用：消费由载体阶段（所有权表）决定。</para>
 /// </summary>
@@ -69,18 +70,11 @@ public sealed class SurfaceFoundationGatherModule : IGatherModule
             (_, _) => Task.FromResult<object?>(_sources.Composition()));
         builder.ProvideFor(_view, "surface-backdrop",
             (_, _) => Task.FromResult<object?>(_sources.Backdrop()));
-        builder.ProvideFor(_view, "surface-glass",
-            (_, _) => Task.FromResult<object?>(Glass()));
         builder.ProvideFor(_view, "surface-light",
             (_, _) => Task.FromResult<object?>(Light()));
         builder.ProvideFor(_view, "surface-frame-budget",
             (_, _) => Task.FromResult<object?>(_sources.Budget()));
     }
-
-    private SurfaceGlassSpec Glass()
-        => _sources.Glass?.Invoke()
-           ?? SurfaceContractResolver.ResolveSpec(
-               _sources.Composition(), _sources.Backdrop(), declared: null, _sources.Budget(), look: null);
 
     private object? Light()
     {

@@ -479,9 +479,10 @@ internal sealed class SurfaceRefreshHost
         // 采集几何 ≠ 控件当前几何的次数（唯一写者 = SurfacePresentHost.EnsureComposite 的几何判据）。
         // 与「合成调用数」正交：几何不一致拍不合成，故本数增长而 composeCalls 不增长即为「被几何门挡住」。
         ("geometryMismatches", ClaimScope.Executed, () => SurfacePresentHost.GeometryMismatchCount),
-        // 合成调用数（进程级、跨窗口、无重置）＝ SurfaceFrameComposer.ComposeCalls；与「产出帧数」不是同一量纲。
-        // Snapshot 顶层已有同名键（值优先），本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，
-        // 读者无法判断它是「实跑」还是「接线」（R5）。counterScope=process 由字段语义固定。
+        // 合成调用数（**进程级**、跨窗口、无重置）＝ SurfaceFrameComposer.ComposeCalls；与「产出帧数」不是同一量纲。
+        // 窗口累计增量走快照键 composeCallsWindow（跨重入累加），两者不同名不同义（E1/E2）。
+        // 本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，读者无法判断它是「实跑」还是「接线」（R5）。
+        // counterScope=process 由字段语义固定。
         ("composeCalls", ClaimScope.Executed, () => SurfaceFrameComposer.ComposeCalls),
     };
 

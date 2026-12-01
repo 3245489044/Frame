@@ -169,14 +169,28 @@ public static class SurfaceGlassParameterRegistry
                 issues.Add("glass-parameter-range-invalid:" + parameter.DeclarationToken);
             }
 
-            if (parameter.DependsOnBackdrop != parameter.Feature.DependsOnBackdrop())
-            {
-                issues.Add("glass-parameter-dependency-drift:" + parameter.DeclarationToken);
-            }
-
             if (string.IsNullOrWhiteSpace(parameter.Consumer))
             {
                 issues.Add("glass-parameter-accountability-missing:" + parameter.DeclarationToken);
+            }
+        }
+
+        // 覆盖校验：三份事实（背板依赖 / 方向性 / 最低质量）分属两张登记表，二者都必须覆盖全部效果。
+        // 背板依赖只在本表（SurfaceGlassOpticsDependency 仅转发），因此不再对拍第二份字面量。
+        foreach (var feature in Enum.GetValues<SurfaceGlassFeature>())
+        {
+            if (IndexOf(feature) < 0)
+            {
+                issues.Add("glass-parameter-uncovered:" + feature);
+            }
+
+            try
+            {
+                _ = SurfaceGlassEffectRules.Of(feature);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                issues.Add("glass-effect-uncovered:" + feature);
             }
         }
 

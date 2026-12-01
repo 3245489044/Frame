@@ -22,6 +22,8 @@ namespace Strategy.SurfaceHosting;
 /// <para><b>「合成发生过几次」只此一账</b>：本类不持有自己的合成计数，只投影
 /// <see cref="SurfaceFrameComposer.ComposeCalls"/>（生产者侧写入，skip 拍不计）与
 /// <see cref="SurfaceFrameComposer.ComposeSkips"/>；两数同源，不会再出现「健康面说合成了、合成器说没合成」。</para>
+/// <para><b>口径</b>：进程总量 = <see cref="ComposedFrames"/>；窗口累计增量 = 快照键 <c>composeCallsWindow</c>
+/// （跨窗口重入累加）。两者不同名不同义，禁止再把窗口增量写进 <c>composeCalls</c>（E1/E2）。</para>
 /// <para>crit:micro —— 快照里的计数全是 micro 统计，不得充当「渲染正确/帧可用」的放行依据
 /// （<c>AX.MacroMicroSeparation</c>）；像素正确性只能由探针/金样判定。</para>
 /// </summary>
@@ -295,6 +297,8 @@ public static class SurfaceFrameHealth
         public bool IsActive { get; private set; }
         public long ComposeCallsBase { get; private set; }
         public long ComposeSkipsBase { get; private set; }
+        public long ComposeCallsCarry { get; private set; }
+        public long ComposeSkipsCarry { get; private set; }
         public long FrozenComposeCalls { get; private set; } = -1;
         public long FrozenComposeSkips { get; private set; } = -1;
         public long ComposeSuperseded;
@@ -316,7 +320,7 @@ public static class SurfaceFrameHealth
         public string? LastBlockedReason;
         public string GlassFidelity;
 
-        /// <summary>激活窗口：记录合成总量基线；已有计数不清零（窗口重入仍累计）。</summary>
+        /// <summary>激活窗口：只换合成总量基线；已累计的增量留在 <see cref="ComposeCallsCarry"/>（窗口重入不丢历史）。</summary>
         public void Activate(long composeCalls, long composeSkips)
         {
             IsActive = true;
@@ -326,12 +330,16 @@ public static class SurfaceFrameHealth
             FrozenComposeSkips = -1;
         }
 
-        /// <summary>切走窗口：冻结增量，避免后续别的窗口合成被算到本窗口。</summary>
-        public void Freeze(long composeCalls, long composeSkips)
+        /// <summary>切走窗口：把本次激活期增量累加进 carry 并冻结，避免后续别的窗口合成被算到本窗口（E2）。</summary>
+        public void Freeze()
         {
+            if (!IsActive) return;
+            // 先按「仍激活」取本窗口累计（carry + 本次激活增量），再落冻结值。
+            ComposeCallsCarry = ComposeCallsOf(this);
+            ComposeSkipsCarry = ComposeSkipsOf(this);
+            FrozenComposeCalls = ComposeCallsCarry;
+            FrozenComposeSkips = ComposeSkipsCarry;
             IsActive = false;
-            FrozenComposeCalls = composeCalls;
-            FrozenComposeSkips = composeSkips;
         }
     }
 
@@ -339,12 +347,12 @@ public static class SurfaceFrameHealth
 
     private static long ComposeCallsOf(WindowLedger ledger)
         => string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal) || ledger.IsActive
-            ? Math.Max(0, SurfaceFrameComposer.ComposeCalls - ledger.ComposeCallsBase)
+            ? ledger.ComposeCallsCarry + Math.Max(0, SurfaceFrameComposer.ComposeCalls - ledger.ComposeCallsBase)
             : ledger.FrozenComposeCalls;
 
     private static long ComposeSkipsOf(WindowLedger ledger)
         => string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal) || ledger.IsActive
-            ? Math.Max(0, SurfaceFrameComposer.ComposeSkips - ledger.ComposeSkipsBase)
+            ? ledger.ComposeSkipsCarry + Math.Max(0, SurfaceFrameComposer.ComposeSkips - ledger.ComposeSkipsBase)
             : ledger.FrozenComposeSkips;
 
     private static StageChainState ChainOf(WindowLedger ledger) => StageChain.Evaluate(
@@ -438,7 +446,7 @@ public static class SurfaceFrameHealth
         {
             if (previousView is not null && Windows.TryGetValue(previousView, out var previous))
             {
-                previous.Freeze(ComposeCallsOf(previous), ComposeSkipsOf(previous));
+                previous.Freeze();
             }
 
             ledger.Activate(SurfaceFrameComposer.ComposeCalls, SurfaceFrameComposer.ComposeSkips);
@@ -499,6 +507,9 @@ public static class SurfaceFrameHealth
     public static IReadOnlyDictionary<string, object?> Snapshot()
     {
         var snapshot = new Dictionary<string, object?>(SnapshotTyped().ToDictionary(), StringComparer.Ordinal);
+        // 进程总量只在 Snapshot() 提供（与声明同义）；窗口增量键是 composeCallsWindow。
+        // SnapshotFor(window) 不掺进程总量，保持「只看本窗口」的承诺（E1）。
+        snapshot["composeCalls"] = ComposedFrames;
 
         var detail = Volatile.Read(ref _detail);
         if (detail is null) return snapshot;
@@ -521,7 +532,7 @@ public static class SurfaceFrameHealth
         {
             Schema = SurfaceFrameHealthSnapshot.CurrentSchema,
             Window = ledger.Window,
-            ComposeCalls = ComposeCallsOf(ledger),
+            ComposeCallsWindow = ComposeCallsOf(ledger),
             ComposeSkips = ComposeSkipsOf(ledger),
             SessionView = process ? SessionView : ledger.Window,
             LastBlockedReason = Volatile.Read(ref ledger.LastBlockedReason),
@@ -574,8 +585,11 @@ public sealed record SurfaceFrameHealthSnapshot
     /// <summary>窗口 / 会话视图键（无会话 ⇒ <c>process</c>）。</summary>
     public string Window { get; init; } = "process";
 
-    /// <summary>本窗口合成调用次数（激活期增量）。</summary>
-    public long ComposeCalls { get; init; }
+    /// <summary>
+    /// 本窗口合成调用次数的**累计增量**（跨重入累加；进程总量见 <see cref="SurfaceFrameHealth.ComposedFrames"/>）。
+    /// <para>键名带 <c>Window</c> 后缀：同一句「合成次数」在两个 API 里不再同名不同义（E1）。</para>
+    /// </summary>
+    public long ComposeCallsWindow { get; init; }
 
     /// <summary>本窗口内容等价跳过的拍数。</summary>
     public long ComposeSkips { get; init; }
@@ -675,7 +689,7 @@ public sealed record SurfaceFrameHealthSnapshot
     {
         ["schema"] = Schema,
         ["window"] = Window,
-        ["composeCalls"] = ComposeCalls,
+        ["composeCallsWindow"] = ComposeCallsWindow,
         ["composeSkips"] = ComposeSkips,
         ["sessionView"] = SessionView ?? UnknownTokens.Dash,
         ["lastBlockedReason"] = LastBlockedReason ?? UnknownTokens.Dash,

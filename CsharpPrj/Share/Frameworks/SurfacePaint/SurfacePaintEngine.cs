@@ -320,9 +320,9 @@ public static class SurfacePaintEngine
                 if (!valid) return false;
                 // 选层判死（玻璃不可画）⇒ 与 CSS 同语义：整层不落笔并记账，**不得**回落到层字面量
                 // （那会让「声明不支持的载体」悄悄拿到一张模糊底）。
-                // 判据用 EmitsBackdrop（档位 ∧ 兑现），不用 SupportsBlur：背板内容为空/平坦时光学项被摘除
-                // （BlurSigma=0），此时玻璃仍可画——只剩染色/润边，不能整层跳过（那会再次变成「玻璃消失」）。
-                if (glass is { EmitsBackdrop: false })
+                // 判据用 IsGlass（仍是玻璃面），不用 EmitsBackdrop：背板内容为空/平坦时光学项被摘除
+                // （BlurSigma=0 ⇒ EmitsBackdrop=false），此时玻璃仍可画——只剩染色/润边，不能整层跳过。
+                if (glass is { IsGlass: false })
                 {
                     skipped.Add("backdrop-glass-unsupported");
                     degraded = true;

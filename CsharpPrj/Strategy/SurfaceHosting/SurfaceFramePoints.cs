@@ -84,7 +84,6 @@ internal static class SurfaceFramePoints
             static () => SurfaceHostFacts.Current.Backdrop.FromTextureFrame(),
             static () => SurfaceHostFacts.Current.Budget,
             static () => SurfaceLightReader.Read().Frame,
-            static () => SurfaceHostFacts.Glass(),
             SurfaceLightReader.LastReason,
             static () => SurfaceLightReader.Read());
 }

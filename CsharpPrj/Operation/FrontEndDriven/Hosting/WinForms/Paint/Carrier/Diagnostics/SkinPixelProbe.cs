@@ -207,6 +207,9 @@ public sealed record GoldenPixelReport(
 /// </summary>
 public static class SkinPixelProbe
 {
+    /// <summary>探针帧的载体键（必须与生产帧的事实寻址同键，否则读到另一套快照）。</summary>
+    private const string ProbeCarrier = "winforms";
+
     private static int _probeDepth;
 
     /// <summary>是否处于探针绘制（探针只读：生产侧据此不改写窗口帧/诊断账）。</summary>
@@ -624,7 +627,7 @@ public static class SkinPixelProbe
             new Dictionary<string, ResolvedMaterial>(StringComparer.Ordinal) { [slot] = material },
             Array.Empty<SurfaceIssue>());
         var view = new ResolvedSurface(
-            "probe", "probe", "winforms", "probe",
+            "probe", "probe", ProbeCarrier, "probe",
             new[] { container }, Array.Empty<SurfaceIssue>());
 
         // 槽材质单源 = Plan.FaceResolutions（PlanBundle.FindMaterial 明确「表未建 ⇒ null，不退回 Views 枚举」）。
@@ -633,7 +636,7 @@ public static class SkinPixelProbe
         var faceResolutions = SurfaceFaceResolutionTable.Build(
             new[] { new SurfaceSlotSource("probe", slot, material) },
             SurfaceMaterialTable.Empty,
-            "winforms",
+            ProbeCarrier,
             "draw");
 
         var plan = SurfacePlanBundle.Empty with
@@ -642,17 +645,22 @@ public static class SkinPixelProbe
             FaceResolutions = faceResolutions,
         };
 
-        // 与 BuildRenderInputs 同源：同一份 light；B4 会话不产窗口 backdrop（null）。
-        // 合成能力必须取**生产宿主事实**，不能硬编码 Unavailable：
-        // 否则探针帧永远按 T0/Opaque 合成，和窗口帧的玻璃档位结构性不同源（探针假红/假绿）。
+        // 与生产帧同键：必须读**合并快照**（基础层 ⊕ 本窗口覆盖层）。
+        // 直读 SurfaceHostFacts.Current 是默认键的基础层：窗口一旦写覆盖，探针与生产帧立刻分叉（假红/假绿）。
+        var factSource = SurfaceRefreshHost.StateOfControl(control);
+        var hostFacts = factSource is null
+            ? SurfaceHostFacts.CurrentFor(ProbeCarrier, SurfaceHostFacts.DefaultView)
+            : factSource.CurrentFor(ProbeCarrier, SurfaceHostFacts.DefaultView);
+        // 宿主已登记的背景源优先（探针不自造纹理帧；输入里的 Backdrop 位图只用于期望位图的直接绘制）。
+        var facts = SurfaceRenderFactsReader.Read(null, hostFacts);
         var gather = new SurfaceGatherFrame(
             plan,
             SurfaceDecorBundle.Empty,
             inputs.Light,
             SurfacePointerState.Unavailable,
             SurfaceFrameBudget.Default,
-            null,
-            SurfaceHostFacts.Current.Composition,
+            facts,
+            hostFacts.Composition,
             viewport);
         var input = new SurfaceFrameInput(
             SurfaceAmbient.IdOf(control.FindForm() ?? control),

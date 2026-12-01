@@ -540,6 +540,27 @@ public static class SurfaceHostFacts
         }
     }
 
+    /// <summary>
+    /// 清空指定载体的全部视图事实（测试/重装配；E-21）。
+    /// <para>为什么按载体清：进程内可同驻多个产品（Agent 内嵌 WinForms），整表清空会让一个产品的重置
+    /// 抹掉另一个产品的声明（E5）。</para>
+    /// </summary>
+    /// <param name="carrier">载体 id（空 ⇒ 默认载体）。</param>
+    public static void ResetFor(string? carrier)
+    {
+        lock (Gate)
+        {
+            var prefix = (carrier ?? DefaultCarrier) + '\u001F';
+            var keys = new List<string>();
+            foreach (var key in Slots.Keys)
+            {
+                if (key.StartsWith(prefix, StringComparison.Ordinal)) keys.Add(key);
+            }
+
+            foreach (var key in keys) Slots.Remove(key);
+        }
+    }
+
     private static Slot SlotOf(string? carrier, string? view)
         => Slots.TryGetValue(KeyOf(carrier, view), out var slot) ? slot : new Slot();
 

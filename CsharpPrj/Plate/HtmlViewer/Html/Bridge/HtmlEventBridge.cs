@@ -214,9 +214,12 @@ public sealed class HtmlEventBridge
         }
         if (patch.IsEmpty) return;
 
-        var result = PageState.ApplyPatch(patch);
+        var result = PageState.ApplyPatch(patch, UiWriterIds.BridgeUiState);
         var rejected = result.RejectedSlots.Count == 0 ? "-" : string.Join(",", result.RejectedSlots);
-        Report("EventBridge_uiState", $"applied scalars={patch.Scalars.Count}, select={patch.Select.Count}, open={result.Open.Count}, rejected=[{rejected}]");
+        var plane = PageState.Plane;
+        Report("EventBridge_uiState",
+            $"applied scalars={patch.Scalars.Count}, select={patch.Select.Count}, open={result.Open.Count}, rejected=[{rejected}], " +
+            $"conflict={plane.ConflictCount}, noop={plane.NoOpWrites}, dropped={plane.DroppedChanges}");
     }
 
     /// <summary>注册宿主内容写回端口（output 指向宿主 viewer 时经此写回；幂等覆盖）。写入来源由调用方显式给出。</summary>

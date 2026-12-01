@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-01 15:01:31
+  生成时间: 2026-12-01 15:24:50
 -->
 <Project>
 
@@ -51,6 +51,7 @@
     <Mod_Compute>$(CsharpPrjDir)Modules\Foundations\Compute\</Mod_Compute>
     <Mod_Units>$(CsharpPrjDir)Modules\Foundations\Units\</Mod_Units>
     <Mod_CommandKernel>$(CsharpPrjDir)Modules\Foundations\CommandKernel\</Mod_CommandKernel>
+    <Mod_ChangeKernel>$(CsharpPrjDir)Modules\Foundations\ChangeKernel\</Mod_ChangeKernel>
     <Mod_Hardware>$(CsharpPrjDir)Modules\Foundations\Hardware\</Mod_Hardware>
     <Mod_Concurrency>$(CsharpPrjDir)Modules\Foundations\Concurrency\</Mod_Concurrency>
     <Mod_PathBoundary>$(CsharpPrjDir)Modules\Foundations\PathBoundary\</Mod_PathBoundary>
@@ -225,6 +226,7 @@
     <Proj_Compute>$(CsharpPrjDir)Modules\Foundations\Compute\Compute.csproj</Proj_Compute>
     <Proj_Units>$(CsharpPrjDir)Modules\Foundations\Units\Units.csproj</Proj_Units>
     <Proj_CommandKernel>$(CsharpPrjDir)Modules\Foundations\CommandKernel\CommandKernel.csproj</Proj_CommandKernel>
+    <Proj_ChangeKernel>$(CsharpPrjDir)Modules\Foundations\ChangeKernel\ChangeKernel.csproj</Proj_ChangeKernel>
     <Proj_Hardware>$(CsharpPrjDir)Modules\Foundations\Hardware\Hardware.csproj</Proj_Hardware>
     <Proj_Concurrency>$(CsharpPrjDir)Modules\Foundations\Concurrency\Concurrency.csproj</Proj_Concurrency>
     <Proj_PathBoundary>$(CsharpPrjDir)Modules\Foundations\PathBoundary\PathBoundary.csproj</Proj_PathBoundary>

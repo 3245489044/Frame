@@ -7,5 +7,12 @@ namespace Share.TaskStatusPool.Loops
     public readonly record struct RoundIdentity(int Number)
     {
         public static RoundIdentity Of(int leaseRound) => new(leaseRound + 1);
+
+    /// <summary>
+    /// 已完成轮数 → 结算轮号（已完成数 1 基；0/负 ⇒ 尚未轮转，按 1 记）。
+    /// <para>用于「按已完成轮数结算」的调用点，避免各处再写 <c>Math.Max(x, 1)</c>。</para>
+    /// </summary>
+    public static int FromCompletedRounds(int completedRounds)
+        => completedRounds > 0 ? completedRounds : 1;
     }
 }

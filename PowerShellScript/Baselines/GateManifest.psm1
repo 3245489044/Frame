@@ -162,7 +162,7 @@ function Import-GateManifest {
     }
 
     if (-not $NoSpecMerge -and -not [string]::IsNullOrWhiteSpace($SpecRoot) -and (Test-Path -LiteralPath $SpecRoot)) {
-        foreach ($f in (Get-ChildItem -LiteralPath $SpecRoot -Filter '*.gate.psd1' -File -ErrorAction SilentlyContinue)) {
+        foreach ($f in (Get-ChildItem -LiteralPath $SpecRoot -Recurse -Filter '*.gate.psd1' -File -ErrorAction SilentlyContinue)) {
             try { $s = Import-PowerShellDataFile -LiteralPath $f.FullName } catch { continue }
             if ([string]$s.Schema -ne 'gate-spec-v1') { continue }
             $id = [string]$s.Id

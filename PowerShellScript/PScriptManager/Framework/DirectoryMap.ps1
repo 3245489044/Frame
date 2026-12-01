@@ -226,8 +226,14 @@ function Get-GateScriptCell {
     }
     catch {
         # 脚本不存在时回退 spec（单一 runner 承载）；与 GateRuntime.Find-GateTarget 同口径。
-        $spec = Join-Path (Get-MappedPath -Key 'CentralTestGate') ('Spec\' + $Gate + '.gate.psd1')
-        if (-not (Test-Path -LiteralPath $spec)) { throw }
+        $specRoot = Join-Path (Get-MappedPath -Key 'CentralTestGate') 'Spec'
+        $spec = Join-Path $specRoot ($Gate + '.gate.psd1')
+        if (-not (Test-Path -LiteralPath $spec)) {
+            # 归档后 spec 位于 Spec\<Domain>\；按名递归兜底（缺件/歧义均维持原有 throw 语义）。
+            $hits = @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter ($Gate + '.gate.psd1') -File -ErrorAction SilentlyContinue)
+            if ($hits.Count -ne 1) { throw }
+            $spec = $hits[0].FullName
+        }
         $abs = $spec
     }
     $root = Get-RepositoryRoot

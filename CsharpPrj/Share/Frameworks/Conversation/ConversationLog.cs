@@ -52,6 +52,13 @@ public sealed class ConversationLog
     public void AppendSubAgent(string? stage, string? subAgent, string text)
         => Append(ConversationRole.Tool, stage, subAgent, text);
 
+    /// <summary>显式轮号追加用户消息（运行路径单源：轮号 = ctx.Round）。</summary>
+    public void AppendUserAt(int round, string text) => AppendAt(ConversationRole.User, round, null, null, text);
+
+    /// <summary>显式轮号追加子智能体产出（续跑轮/子 agent 与轮单元同号）。</summary>
+    public void AppendSubAgentAt(int round, string? stage, string? subAgent, string text)
+        => AppendAt(ConversationRole.Tool, round, stage, subAgent, text);
+
     /// <summary>追加一条系统消息（Round = 0，会话级）。</summary>
     public void AppendSystem(string text) => Append(ConversationRole.System, null, null, text);
 
@@ -67,9 +74,18 @@ public sealed class ConversationLog
             ConversationRole.User => NextRound + 1,
             _ => AlignRound(),
         };
+        AppendAt(role, round, stage, subAgent, text);
+    }
+
+    /// <summary>
+    /// 显式轮号追加入口（轮单元单源）：运行路径由 <c>ctx.Round</c> 传入，禁止在日志内自算轮号。
+    /// <para>仍推进 <see cref="NextRound"/>（仅 legacy 读兼容）；轮号权威在轮生命周期写者。</para>
+    /// </summary>
+    public void AppendAt(ConversationRole role, int round, string? stage, string? subAgent, string text)
+    {
+        if (round < 0) round = 0;
         _messages.Add(new ConversationFrame(
                 role,
-                // Kind 只能是 frame-kinds 主键；Stage 是正交的工作流阶段，禁作 Kind 替身（E-01）。
                 string.Empty,
                 text ?? string.Empty,
                 round,
@@ -79,7 +95,7 @@ public sealed class ConversationLog
                 Stage: stage,
                 SubAgent: subAgent)
             .ToMessage());
-        if (role == ConversationRole.User) NextRound += 1;
+        if (role == ConversationRole.User) NextRound = Math.Max(NextRound, round);
     }
 
     /// <summary>追加一条已成型消息（保留显式 Round/Payload/AtUtc；供外部对话映射回灌，如 Cline → ur_histories）。User 时推进累计轮次。</summary>

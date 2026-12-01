@@ -78,8 +78,19 @@ internal static class ConversationSectionPartitioner
             }
         }
 
-        var rounds = dialogue.GroupBy(item => item.Round).OrderBy(group => group.Key).ToList();
-        var latestRound = rounds.Count > 0 ? rounds[^1].Key : 0;
+        // 段键优先 SegmentKey（轮单元稳定键）；缺省回退 r{Round}（旧行为不变）。
+        var rounds = dialogue
+            .GroupBy(item => string.IsNullOrWhiteSpace(item.SegmentKey) ? "r" + item.Round : item.SegmentKey!)
+            .Select(group => new
+            {
+                Key = group.Key,
+                Round = group.Min(item => item.Round),
+                Items = group.ToList(),
+            })
+            .OrderBy(group => group.Round)
+            .ThenBy(group => group.Key, StringComparer.Ordinal)
+            .ToList();
+        var latestRound = rounds.Count > 0 ? rounds[^1].Round : 0;
 
         foreach (var renderSurface in options.SurfaceOrder ?? RenderSurfaceCatalog.OrderOf(regions))
         {
@@ -105,11 +116,11 @@ internal static class ConversationSectionPartitioner
                     foreach (var round in rounds)
                     {
                         sections.Add(new ConversationSection(
-                            FragmentKeys.RoundSection(round.Key),
+                            FragmentKeys.RoundSection(round.Round),
                             ConversationSectionKind.Round,
-                            round.ToList(),
-                            Round: round.Key,
-                            LatestRound: round.Key == latestRound));
+                            round.Items,
+                            Round: round.Round,
+                            LatestRound: round.Round == latestRound));
                     }
 
                     break;

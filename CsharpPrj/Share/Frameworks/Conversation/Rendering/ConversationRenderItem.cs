@@ -26,7 +26,8 @@ public sealed record ConversationRenderItem(
     bool? Archived = null,
     string? Presentation = null,
     IReadOnlyDictionary<string, string>? Fields = null,
-    string? Kind = null) : IFrameRenderItem
+    string? Kind = null,
+    string? SegmentKey = null) : IFrameRenderItem
 {
     /// <summary>
     /// 生效帧类别（**唯一口径**）：显式 Kind → 字段袋 <c>kind</c> → 旧消息 Stage（迁移兼容）。

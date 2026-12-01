@@ -39,7 +39,8 @@ public static partial class JsonWiringDeclarationSource
                 Merge: merge.Value,
                 Each: Text(item, "each"),
                 Bridge: Flag(item, "bridge"),
-                Default: Text(item, "default")));
+                Default: Text(item, "default"),
+                SourceKind: Text(item, "sourceKind")));
         }
 
         return wires;

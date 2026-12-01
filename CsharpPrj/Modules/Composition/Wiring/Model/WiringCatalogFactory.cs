@@ -73,6 +73,22 @@ public static class WiringCatalogFactory
                     .Append(port.Card.ToString(CultureInfo.InvariantCulture)).Append('|')
                     .Append(port.Scope).Append('\n');
             }
+
+            // 公式声明面（§11.5）：只在填了扩展字段时追加，旧声明的指纹逐位不变。
+            if (box.Kind is not null || box.Op is not null || box.Inputs is { Count: > 0 })
+            {
+                builder.Append("formula|").Append(box.Id).Append('|')
+                    .Append(box.Kind ?? "-").Append('|').Append(box.Op ?? "-");
+                if (box.Inputs is { Count: > 0 })
+                {
+                    foreach (var pair in box.Inputs.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    {
+                        builder.Append("|in:").Append(pair.Key).Append('=').Append(pair.Value);
+                    }
+                }
+
+                builder.Append('\n');
+            }
         }
 
         foreach (var wire in wires)
@@ -83,6 +99,11 @@ public static class WiringCatalogFactory
                 .Append(wire.Merge.ToString()).Append('|').Append(wire.Each ?? "-").Append('|')
                 .Append(wire.Bridge ? "bridge" : "direct").Append('|')
                 .Append(wire.Default ?? "-").Append('\n');
+
+            if (wire.SourceKind is not null)
+            {
+                builder.Append("wire.src|").Append(wire.Id).Append('|').Append(wire.SourceKind).Append('\n');
+            }
         }
 
         foreach (var adapter in adapters)

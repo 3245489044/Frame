@@ -120,7 +120,12 @@ public static partial class JsonWiringDeclarationSource
                 if (TryParsePortToken(id, token, PortDirection.Out, violations, out var port)) ports.Add(port);
             }
 
-            boxes.Add(new BoxSpec(id, impl, ports, Flag(item, "terminal")));
+            boxes.Add(new BoxSpec(
+                id, impl, ports,
+                Terminal: Flag(item, "terminal"),
+                Kind: Text(item, "kind"),
+                Op: Text(item, "op"),
+                Inputs: Map(item, "inputs")));
         }
 
         return boxes;

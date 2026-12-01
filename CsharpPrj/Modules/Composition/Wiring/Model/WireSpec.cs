@@ -21,6 +21,8 @@ public enum MergeMode
 /// <summary>
 /// 接线：<c>From → To</c>（两端一律 <c>owner.port</c> 坐标）。
 /// <para><see cref="Bridge"/>=true 表示跨 scope 的显式桥（否则 D8）。</para>
+/// <para><see cref="SourceKind"/>（可选，§11.5）标注上游来源类别：<c>data|formula|field|event</c>；
+/// 不填（null）时保持既有消息投递语义，旧声明零改动。</para>
 /// <para>本记录**不承载顺序**（顺序归上层 <c>[Flow]</c>，<c>SEP.DeclarativeProcessDisjoint</c>）。</para>
 /// </summary>
 public sealed record WireSpec(
@@ -33,4 +35,5 @@ public sealed record WireSpec(
     MergeMode Merge = MergeMode.None,
     string? Each = null,
     bool Bridge = false,
-    string? Default = null);
+    string? Default = null,
+    string? SourceKind = null);

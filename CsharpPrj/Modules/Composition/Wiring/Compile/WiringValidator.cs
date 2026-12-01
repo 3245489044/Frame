@@ -141,6 +141,8 @@ public static partial class WiringValidator
             }
         }
 
+        VerifyFormulaDeclarations(catalog, violations);
+
         return violations;
     }
 }

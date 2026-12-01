@@ -66,6 +66,29 @@ public static partial class JsonWiringDeclarationSource
         return result;
     }
 
+    private static IReadOnlyDictionary<string, string>? Map(JsonElement parent, string name)
+    {
+        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(name, out var value)) return null;
+        if (value.ValueKind != JsonValueKind.Object) return null;
+
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+        {
+            var text = property.Value.ValueKind switch
+            {
+                JsonValueKind.String => property.Value.GetString(),
+                JsonValueKind.Number => property.Value.GetRawText(),
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                _ => null,
+            };
+
+            if (text is not null) map[property.Name] = text;
+        }
+
+        return map.Count == 0 ? null : map;
+    }
+
     private static PortDirection ParseDirection(string? text)
         => string.Equals(text, "out", StringComparison.OrdinalIgnoreCase) ||
            string.Equals(text, "output", StringComparison.OrdinalIgnoreCase)

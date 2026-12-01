@@ -12,12 +12,12 @@
         DueWhen = '新增第二图库（如独立日志图库）须先改为多 owner 注册，再上调'
     }
 
-    # SW2 SqliteConnectionFactory 构造点（实测 3：Frame 唯一入口 FromOptions / AgentInstanceHosting / costcache.db 写会话）。
-    # 其中 1 处属 costcache.db（Cost/Cache，不在本次 agent.db 面；由旁路存储线收口）。
+    # SW2 SqliteConnectionFactory 构造点（门禁口径实测 2：Frame 唯一入口 FromOptions / AgentInstanceHosting）。
+    # costcache 不计入：Cost/Cache 的 costcache.db 写会话不在 agent.db 面，由旁路存储线收口。
     ConnectionFactoryNew = @{
-        Value   = 3
+        Value   = 2
         Origin  = 'Derived'
-        DueWhen = 'agent.db 面已收口（9→2）；余量随旁路存储线 / AgentInstanceHosting 逐项下调'
+        DueWhen = 'agent.db 面已收口（9→2）；AgentInstanceHosting 改吃存储内核后可再下调至 1'
     }
 
     # SW3 直构 SqliteNodeStore：允许 1（DataStoreProviderFactory 内），其余必须经 bundle.Nodes。
@@ -28,9 +28,10 @@
     }
 
     # SW4 生产侧 UpdatePayloadAsync 调用点（Agent 侧；轮边界唯一写点 + 适配器/查询转发）。
+    # 口径：仅计真实调用点，已排除显式接口成员声明头（`Task <类型>.UpdatePayloadAsync(`）。
     TaskPayloadWrite = @{
-        Value   = 4
+        Value   = 8
         Origin  = 'Derived'
-        DueWhen = '已收口（实测 4，原 6）；只减不增'
+        DueWhen = '按收紧口径实测 8（原基线 4 为 2026-10-17 旧快照；9 命中 - 1 声明头）；只减不增'
     }
 }

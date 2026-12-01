@@ -37,7 +37,7 @@ public sealed class SqlitePersistenceStore : PersistenceStoreFacade
     public static IPersistenceStore Create(PersistenceOptions options, string? basePath = null, IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var factory = new SqliteConnectionFactory(options, basePath);
+        var factory = SqliteConnectionFactory.FromOptions(options, basePath);
         return new SqlitePersistenceStore(factory, options, codec, schemaSource);
     }
 

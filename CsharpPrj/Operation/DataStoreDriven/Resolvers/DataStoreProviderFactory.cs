@@ -41,12 +41,13 @@ public static class DataStoreProviderFactory
         IGraphGrounding? grounding = null,
         IDocumentCodec? codec = null,
         ITableSchemaSource? schemaSource = null,
-        Func<INodeStore, INodeStore>? nodeStoreDecorator = null)
+        Func<INodeStore, INodeStore>? nodeStoreDecorator = null,
+        IDbConnectionFactory? sqliteConnectionFactory = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         return options.Provider switch
         {
-            PersistenceProvider.Sqlite => BuildSqliteDataStore(options, sharedBackbone, grounding, codec, schemaSource, nodeStoreDecorator),
+            PersistenceProvider.Sqlite => BuildSqliteDataStore(options, sharedBackbone, grounding, codec, schemaSource, nodeStoreDecorator, sqliteConnectionFactory),
             PersistenceProvider.LiteDB or PersistenceProvider.Local or PersistenceProvider.Graph
                 => BuildFacade(options, sharedBackbone, referenceManager, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry),
             _ => throw new NotSupportedException($"未注册的持久化后端: {options.Provider}"),
@@ -68,9 +69,10 @@ public static class DataStoreProviderFactory
             disposeBackbone: sharedBackbone is null);
     }
 
-    private static IDataStore BuildSqliteDataStore(PersistenceOptions options, IPersistenceStore? sharedBackbone, IGraphGrounding? grounding, IDocumentCodec? codec, ITableSchemaSource? schemaSource, Func<INodeStore, INodeStore>? nodeStoreDecorator = null)
+    private static IDataStore BuildSqliteDataStore(PersistenceOptions options, IPersistenceStore? sharedBackbone, IGraphGrounding? grounding, IDocumentCodec? codec, ITableSchemaSource? schemaSource, Func<INodeStore, INodeStore>? nodeStoreDecorator = null, IDbConnectionFactory? sqliteConnectionFactory = null)
     {
-        var factory = new SqliteConnectionFactory(options);
+        // 连接工厂优先取组合根持有的实例（同库同一写权来源）；未注入 ⇒ 自建（测试/独立入口）。
+        var factory = sqliteConnectionFactory ?? SqliteConnectionFactory.FromOptions(options);
         var backbone = sharedBackbone ?? new SqlitePersistenceStore(factory, options, codec, schemaSource);
         // 三库收敛：①基础节点库为 SQLite ur_nodes（与 Sqlite 骨干同库同连接），极简「键名 + 一个 JSON + 入库时间」，
         //   config/keymapping/checkpoint/input/output/event 均经节点库承载（NodeType 判别），不再单独建 SQL ur_config 等表；

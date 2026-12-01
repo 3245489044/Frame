@@ -28,6 +28,7 @@ namespace Operation.DataStoreDriven.Resolvers;
 /// <param name="Grounding">引用守卫（边推导/对账/镜像）。</param>
 /// <param name="WriteUnit">跨库写单元（SQL→Graph 固定序）。</param>
 /// <param name="Consistency">一致性守护（三入口一实现）。</param>
+/// <param name="Kernel">存储内核提供者（连接/会话/内核/库路径单点，供上层按端口取用）。</param>
 public sealed record StorageCoreBundle(
     string SqlitePath,
     string GraphPath,
@@ -38,7 +39,8 @@ public sealed record StorageCoreBundle(
     ReferenceGraphCoordinator Graph,
     IGraphGrounding Grounding,
     ICompositeWriteUnit WriteUnit,
-    IStorageConsistencyGuard Consistency)
+    IStorageConsistencyGuard Consistency,
+    IStorageKernelProvider Kernel)
 {
     /// <summary>启动指纹（唯一一条；判据 = 实际打开的两库路径 + 前缀）。</summary>
     public string Fingerprint => $"{SqlitePath}|{GraphPath}|{TablePrefix}";
@@ -153,12 +155,17 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
             var grounding = _groundingFactory(graph);
 
             // ③ 持久化骨干 + 数据驱动层（复用骨干；守卫覆盖整库写面）。
-            var persistence = PersistenceProviderFactory.Create(_options, codec: _codec, schemaSource: _schemaSource);
+            // 内核单点持有连接工厂：骨干/数据驱动层一律复用它，禁各自按 options 重建（SW2 只减不增）。
+            var kernel = new StorageKernelHost(_options, codec: _codec);
+            IDbConnectionFactory? connectionFactory = kernel.IsSqlite ? kernel.ConnectionFactory : null;
+            var persistence = PersistenceProviderFactory.Create(
+                _options, codec: _codec, schemaSource: _schemaSource, sqliteConnectionFactory: connectionFactory);
             await persistence.InitializeAsync(ct).ConfigureAwait(false);
             var dataStore = DataStoreProviderFactory.Create(
                 _options, sharedBackbone: persistence, grounding: grounding,
                 codec: _codec, schemaSource: _schemaSource,
-                nodeStoreDecorator: _nodeStoreDecorator);
+                nodeStoreDecorator: _nodeStoreDecorator,
+                sqliteConnectionFactory: connectionFactory);
 
             // ④ 写单元 + 一致性守护（Outbox 与图同库同 owner ⇒ 不引入第二介质）。
             var writeUnit = new CompositeWriteUnit(graph);
@@ -166,7 +173,7 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
 
             _bundle = new StorageCoreBundle(
                 _sqlitePath, _graphPath, _tablePrefix,
-                persistence, dataStore, dataStore.Nodes, graph, grounding, writeUnit, consistency);
+                persistence, dataStore, dataStore.Nodes, graph, grounding, writeUnit, consistency, kernel);
             return _bundle;
         }
         finally

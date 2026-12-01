@@ -52,11 +52,11 @@ namespace Modules.Threading.Streaming
             _writer = Task.Run(() => DrainLoopAsync(_cts.Token));
         }
 
-        /// <summary>入队一条记录（非阻塞；写满时经有界通道 Wait 背压生产方）。</summary>
-        public void Emit(TRecord record)
+        /// <summary>入队一条记录（非阻塞）。返回是否入队；有界通道已满 ⇒ false（消费方可据此显式计数丢弃，禁静默）。</summary>
+        public bool Emit(TRecord record)
         {
-            if (record is null) return;
-            _channel.Writer.TryWrite(record);
+            if (record is null) return false;
+            return _channel.Writer.TryWrite(record);
         }
 
         private async Task DrainLoopAsync(CancellationToken ct)

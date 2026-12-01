@@ -16,6 +16,10 @@ public sealed class SqliteConnectionFactory : IDbConnectionFactory
     private readonly string _connectionString;
     private readonly string? _databasePath;
 
+    /// <summary>唯一构造入口：工厂实例由存储内核宿主单点持有并向下分发（SW2 只减不增）。</summary>
+    public static SqliteConnectionFactory FromOptions(PersistenceOptions options, string? basePath = null)
+        => new SqliteConnectionFactory(options, basePath);
+
     public SqliteConnectionFactory(PersistenceOptions options, string? basePath = null)
     {
         ArgumentNullException.ThrowIfNull(options);

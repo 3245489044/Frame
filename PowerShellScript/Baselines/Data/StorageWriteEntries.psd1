@@ -12,11 +12,12 @@
         DueWhen = '新增第二图库（如独立日志图库）须先改为多 owner 注册，再上调'
     }
 
-    # SW2 SqliteConnectionFactory 构造点（现状含任务池/路径解析/工厂内部；只减不增）。
+    # SW2 SqliteConnectionFactory 构造点（实测 3：Frame 唯一入口 FromOptions / AgentInstanceHosting / costcache.db 写会话）。
+    # 其中 1 处属 costcache.db（Cost/Cache，不在本次 agent.db 面；由旁路存储线收口）。
     ConnectionFactoryNew = @{
-        Value   = 9
+        Value   = 3
         Origin  = 'Derived'
-        DueWhen = 'TaskPoolHosting / DatabaseBootstrapper 路径解析并入组合根后下调'
+        DueWhen = 'agent.db 面已收口（9→2）；余量随旁路存储线 / AgentInstanceHosting 逐项下调'
     }
 
     # SW3 直构 SqliteNodeStore：允许 1（DataStoreProviderFactory 内），其余必须经 bundle.Nodes。

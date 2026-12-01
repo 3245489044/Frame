@@ -101,6 +101,30 @@ public sealed class NodeRoundContext
         return false;
     }
 
+    // ---- 步骤契约违规（执行器统一收集；轮末一次性报告，禁各函数自定错误码） ----
+    private readonly List<ContractViolation> _contractViolations = new();
+
+    /// <summary>本轮累计的契约违规（结构事实；轮末一次性报告）。</summary>
+    public IReadOnlyList<ContractViolation> ContractViolations => _contractViolations;
+
+    /// <summary>登记一次契约违规（执行器调用；同键重复登记不合并，保留全部证据）。</summary>
+    public void ReportContractViolation(ContractViolation violation)
+    {
+        ArgumentNullException.ThrowIfNull(violation);
+        _contractViolations.Add(violation);
+    }
+
+    // ---- 步骤归一决策（decisionAdapter 产物；域词表 → stop/continue/error） ----
+    private readonly Dictionary<string, StepDecision> _stepDecisions = new(StringComparer.Ordinal);
+
+    /// <summary>登记某步骤的归一决策（执行器调用）。</summary>
+    public void SetStepDecision(string stepName, StepDecision decision)
+        => _stepDecisions[stepName] = decision;
+
+    /// <summary>取某步骤的归一决策；未登记返回 false。</summary>
+    public bool TryGetStepDecision(string stepName, out StepDecision decision)
+        => _stepDecisions.TryGetValue(stepName, out decision);
+
     // ---- 步骤产物暂存（供 onAfterStep 横切持久化读取；步骤体只做函数执行 + 内存写，落库横切后置） ----
     // 键 = 稳定节点 ID（RoundStep.EffectiveNodeId / NodeDefinition.NodeKey），M1 收敛：同名函数多次出现不再覆盖。
     private readonly Dictionary<string, NodeDefinition> _stepNodes = new(StringComparer.Ordinal);

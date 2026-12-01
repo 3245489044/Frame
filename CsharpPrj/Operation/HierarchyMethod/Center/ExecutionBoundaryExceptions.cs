@@ -1,4 +1,5 @@
 using System;
+using Modules.Governance;
 using Modules.Threading;
 
 namespace Operation.HierarchyMethod.Center;
@@ -29,6 +30,16 @@ public abstract class ExecutionBoundaryException : Exception, IBudgetExhausted
 
     /// <summary>命中的预算窗口。</summary>
     public TimeSpan Budget { get; }
+
+    /// <summary>预算边界受控词（阶段 → 统一边界；领域原因由 <see cref="Exception.Message"/> 保留）。</summary>
+    public BudgetBoundary Boundary => Stage switch
+    {
+        "round" => BudgetBoundary.Round,
+        "store" => BudgetBoundary.Store,
+        "conversation" or "answer" => BudgetBoundary.Answer,
+        "handoff" => BudgetBoundary.Handoff,
+        _ => BudgetBoundary.Step,
+    };
 
     /// <summary>自证消息统一加 Stage/Step/Budget 前缀：任何日志无需再析异常即可定位。</summary>
     public override string Message =>

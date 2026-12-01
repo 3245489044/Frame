@@ -60,6 +60,20 @@ public static class RoundTerminalPolicy
             return new RoundTerminal(RoundTerminalKind.Failed, result.Decision, executionFailure, facts);
         }
 
+        // 步骤契约违规（执行器绑定前后校验的统一产物）：轮末一次性报告，不再由各函数自定错误码。
+        if (ctx.ContractViolations.Count > 0)
+        {
+            var first = ctx.ContractViolations[0];
+            var detail = string.Join(" | ",
+                ctx.ContractViolations.Select(v =>
+                    $"{v.Node}:[{string.Join(",", v.Missing)}] 实际=[{string.Join(",", v.Produced)}]"));
+            facts["stage"] = "contract";
+            facts["contractViolations"] = ctx.ContractViolations.Count.ToString();
+            return new RoundTerminal(RoundTerminalKind.Failed, result.Decision,
+                RoundFailure.PortMissing(first.Node, completed, first.Produced,
+                    $"步骤契约违规（{ctx.ContractViolations.Count}）: {detail}"), facts);
+        }
+
         var v = verdict ?? RoundContractJudge.Judge(
             spec, result.Records, completed, result.SkippedSteps,
             ctx.ContractOptions ?? RoundContractOptions.Default,

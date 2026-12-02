@@ -21,6 +21,18 @@ public sealed record SurfaceStyleSheet(string Css, IReadOnlyList<string> Skipped
 {
     /// <summary>需要光谱 <c>::after</c> 的材质类名（样式正文由独立光谱模块文件产出）。</summary>
     public IReadOnlyList<string> SpectralClasses { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 真正产出 <c>backdrop-filter</c> 的材质类名（**材质数**，不同于 CSS 规则条数：
+    /// 同一材质会同时输出类规则与语义槽规则，故规则条数通常是材质数的 2 倍）。
+    /// </summary>
+    public IReadOnlyList<string> BackdropMaterials { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 页场是否已投影到背板层（<c>body</c> / <c>html</c>）。
+    /// <para>true ⇒ 运行时不得再用页色改写 body 背景，否则会重演「页场铺回面板、模糊被自身背景压掉」。</para>
+    /// </summary>
+    public bool PageFieldApplied { get; init; }
 }
 
 /// <summary>
@@ -44,6 +56,13 @@ public static class CssSurfaceProjector
     public static string ClassName(string materialId)
         => CssIdentifier.Sanitize(materialId, MaterialClassPrefix);
 
+    /// <summary>
+    /// 已解析材质 → CSS 类名（**唯一 fallback 选择点**：生效回退材质优先，否则声明 id）。
+    /// </summary>
+    /// <param name="material">已解析材质。</param>
+    public static string ClassForMaterial(ResolvedMaterial material)
+        => ClassName(material.FallbackUsed ?? material.MaterialId);
+
     /// <summary>按已解析表面投影材质类（可带一份全局光态，写成 <c>:root</c> 的 <c>--sl-*</c> 变量）。</summary>
     /// <param name="surface">解析产物。</param>
     /// <param name="light">全局光场采样；null ⇒ 只用材质声明值（不伪装动态）。</param>
@@ -58,7 +77,7 @@ public static class CssSurfaceProjector
             foreach (var pair in container.Materials) materials.Add((pair.Key, pair.Value));
         }
 
-        return ProjectMaterials(materials, tokens, ToState(light), null);
+        return ProjectMaterials(materials, tokens, ToState(light), null, reportPartGaps: false);
     }
 
     /// <summary>按聚拢产物投影材质类（HTML 侧唯一入口；Plan 决定类名，Tokens 决定页场）。</summary>
@@ -75,9 +94,14 @@ public static class CssSurfaceProjector
     /// <summary>按聚拢产物投影材质类（光态入口：与窗口帧同一份窄视图）。</summary>
     /// <param name="bundle">表面计划产物。</param>
     /// <param name="light">运行时光态（null/无值 ⇒ 静态声明值）。</param>
-    /// <param name="glass">玻璃选层结论（<c>SurfaceGlassSpec.BlurSigma</c> 是模糊半径唯一真值）。</param>
+    /// <param name="glass">玻璃选层结论（σ 经唯一入口解析进计划参数，执行器只读计划）。</param>
+    /// <param name="bodyTransparent">
+    /// 页场落点裁决（true ⇒ 页场落 html、body 显式透明）。
+    /// <para>缺省读窗口级上限（兼容既有入口）；运行时必须传入逐视图/整页页底决策，避免同一帧两个页场姿态。</para>
+    /// </param>
     public static SurfaceStyleSheet Project(
-        SurfacePlanBundle bundle, SurfaceLightState? light, SurfaceGlassSpec? glass = null)
+        SurfacePlanBundle bundle, SurfaceLightState? light, SurfaceGlassSpec? glass = null,
+        bool? bodyTransparent = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
         var materials = new List<(string Slot, ResolvedMaterial Material)>();
@@ -89,6 +113,10 @@ public static class CssSurfaceProjector
             }
         }
 
+        // 控件槽（control_surface / control_face …）通常没有容器承载，只登记在计划级槽表：
+        // 不并入就永远没有逐控件材质规则（HTML 按钮/输入只能是静态 CSS）。
+        foreach (var pair in bundle.PlanMaterials) materials.Add((pair.Key, pair.Value));
+
         var tokens = bundle.Tokens.Count > 0 ? bundle.Tokens : null;
         // 指针光与环境光帧解耦：无帧的「仅指针」态 HasValue=false，但指针成员仍必须交给材质投影；
         // 环境段由 ProjectMaterials 内的 HasValue 门禁保持不落笔（不伪造环境光）。
@@ -97,7 +125,8 @@ public static class CssSurfaceProjector
             tokens,
             light is { } state && (state.HasValue || HasPointer(state)) ? state : null,
             glass,
-            bundle.WindowPageDecision.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent);
+            bodyTransparent ?? bundle.WindowPageDecision.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent,
+            reportPartGaps: true);
     }
 
     /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>
@@ -133,13 +162,15 @@ public static class CssSurfaceProjector
         IReadOnlyDictionary<string, string>? tokens,
         SurfaceLightState? light,
         SurfaceGlassSpec? glass,
-        bool bodyTransparent = false)
+        bool bodyTransparent = false,
+        bool reportPartGaps = false)
     {
         var builder = new CssDocumentBuilder();
         var skipped = new List<string>();
         var emittedClasses = new HashSet<string>(StringComparer.Ordinal);
         var emittedSlots = new HashSet<string>(StringComparer.Ordinal);
         var spectral = new List<string>();
+        var backdropMaterials = new List<string>();
 
         // 兑现路径对账（R5）：CSS 路径只保留本路径**真能兑现**的光学项（唯一入口 ForDelivery；未装配兑现表 ⇒ 原样返回）。
         glass = glass?.ForDelivery(Ui.Vocabulary.UiGlassCompute.Css);
@@ -147,16 +178,13 @@ public static class CssSurfaceProjector
         // 仅指针态（HasValue=false）不得发布环境光变量（不伪装环境光）；材质内的指针成员分支照常投影。
         if (light is { HasValue: true } lightState) builder.Rule(":root", LightVariables(lightState));
 
-        // 页场：非玻璃帧由 body 承载；玻璃帧 body 必须**显式透明**（否则整页不透明会把背板模糊全遮住），
-        // 页场只落面板。判据来自计划的 HtmlBody（唯一裁决在 Card UiPageDecision），本处不重判。
-        var panelSelectors =
-            "[data-surface=\"panel_card\"], [data-surface=\"panel_surface\"], " +
-            CssSelector.Class(ClassName("panel_card"));
-        if (tokens is not null && PageFieldEnabled(tokens))
+        // 页场 = 面板背后的背板层，只能落 body/html，**绝不落面板**。
+        // 面板同时承载不透明页场时，其 backdrop-filter 的采样对象被自身背景盖住（模糊被页场压掉）；
+        // 玻璃帧 body 仍显式透明，页场改由 html 承载，面板只保留材质层。
+        var pageFieldApplied = tokens is not null && PageFieldEnabled(tokens);
+        if (pageFieldApplied)
         {
-            builder.Rule(
-                bodyTransparent ? panelSelectors : "body, " + panelSelectors,
-                PageFieldDeclarations(tokens));
+            builder.Rule(bodyTransparent ? "html" : "body", PageFieldDeclarations(tokens!));
         }
 
         if (bodyTransparent)
@@ -171,31 +199,71 @@ public static class CssSurfaceProjector
         {
             if (material.Layers.Count == 0) continue;
 
-            var className = ClassName(material.FallbackUsed ?? material.MaterialId);
+            var className = ClassForMaterial(material);
             var needClassRule = emittedClasses.Add(className);
             var needSlotRule = !string.IsNullOrEmpty(slot) && emittedSlots.Add(slot);
             if (!needClassRule && !needSlotRule) continue;
 
-            // 同一材质一次投影、两条规则复用同一份声明（原实现 MaterialToCss 被调用两次且各判一次光谱）。
+            // 同一材质一次投影：类规则保容器/光谱锚点；语义槽与部件键合到同一组选择器，复用同一份声明。
             var decls = MaterialToCss(material, light, tokens, glass, skipped, out var isSpectral);
+            var emitsBackdrop = decls.Exists(pair => string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal));
+
             if (needClassRule)
             {
                 builder.Rule(CssSelector.Class(className), decls);
                 if (isSpectral) spectral.Add(className);
             }
 
-            // 语义槽规则：硬编码 data-surface 的外壳也解析到「当前档位实际材质」，
-            // 不再要求模板知道 panel_card_quiet 之类的档位别名（D6）。
+            var selfFaceSelectors = 0;
             if (needSlotRule)
             {
-                builder.Rule(CssSelector.Attr("data-surface", slot), decls);
+                // 部件键唯一来源 = 声明目录；借表面（Borrowed）不自行建背板，最低档越界显式跳过（带原因码）。
+                var parts = HtmlSurfacePartCatalog.PartsForSlot(slot, reportPartGaps ? skipped : null);
+                var selectors = new List<string>(parts.Count + 1) { CssSelector.Attr("data-surface", slot) };
+                var borrowedParts = new List<string>();
+                foreach (var part in parts)
+                {
+                    if (part.SelfOwned) selectors.Add(part.Selector);
+                    else borrowedParts.Add(part.Selector);
+                }
+
+                selfFaceSelectors = selectors.Count;
+                builder.Rule(string.Join(", ", selectors), decls);
                 if (isSpectral && !spectral.Contains(className)) spectral.Add(className);
+
+                if (borrowedParts.Count > 0)
+                {
+                    // 借表面只向宿主/整窗要 face：去掉自建 backdrop-filter，降级必须可见（禁静默吞掉）。
+                    var borrowedDecls = new List<KeyValuePair<string, string>>(decls.Count);
+                    foreach (var pair in decls)
+                    {
+                        if (string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal)) continue;
+                        borrowedDecls.Add(pair);
+                    }
+
+                    builder.Rule(string.Join(", ", borrowedParts), borrowedDecls);
+                    if (emitsBackdrop)
+                    {
+                        foreach (var part in parts)
+                        {
+                            if (!part.SelfOwned) SkipLayer(skipped, "backdrop-borrowed", part.ComponentId);
+                        }
+                    }
+                }
+            }
+
+            if (emitsBackdrop && (needClassRule || selfFaceSelectors > 0)
+                && !backdropMaterials.Contains(className))
+            {
+                backdropMaterials.Add(className);
             }
         }
 
         return new SurfaceStyleSheet(builder.Build(), skipped.Distinct(StringComparer.Ordinal).ToArray())
         {
             SpectralClasses = spectral.ToArray(),
+            BackdropMaterials = backdropMaterials.ToArray(),
+            PageFieldApplied = pageFieldApplied,
         };
     }
 
@@ -226,7 +294,7 @@ public static class CssSurfaceProjector
             : argb;
 
     /// <summary>单个材质 → 声明列表（阴影/背景多值合并；边框走 BorderSpec）。</summary>
-    /// <param name="glass">玻璃选层结论（BlurSigma 唯一真值 = <c>SurfaceGlassSpec.BlurSigma</c>；null ⇒ 用层声明值）。</param>
+    /// <param name="glass">玻璃选层结论（交付口径；σ 由计划工厂经唯一入口解析成计划参数，执行器不回读）。</param>
     private static List<KeyValuePair<string, string>> MaterialToCss(
         ResolvedMaterial material,
         SurfaceLightState? light,
@@ -250,19 +318,35 @@ public static class CssSurfaceProjector
 
         // F4：Fill / Gradient / Backdrop 由帧计划执行器投影（层语义单源）；Texture/Decal/Stroke/高光仍由本载体段投影。
         var layerPlan = SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromMaterial(
-            material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true)));
+            material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true), glass));
+        var backdropDegraded = false;
         if (layerPlan.Faces.Count > 0)
         {
-            var projection = CssFrameRasterizer.Project(layerPlan.Faces[0], glass);
+            var projection = CssFrameRasterizer.Project(layerPlan.Faces[0]);
             backgroundColor = projection.BackgroundColor;
             backgrounds.AddRange(projection.Backgrounds);
             backgroundAttachments.AddRange(projection.Attachments);
             backdropFilter = projection.BackdropFilter;
-            foreach (var (kind, detail) in projection.Skipped) SkipLayer(skipped, kind, detail);
+            foreach (var (kind, detail) in projection.Skipped)
+            {
+                if (string.Equals(kind, "backdrop-optics-degraded", StringComparison.Ordinal))
+                    backdropDegraded = true;
+                SkipLayer(skipped, kind, detail);
+            }
 
             // E8：HTML 载体只投影第一面；其余面必须记账（禁静默截断——无记录的丢弃等于「看不见的失败」）。
             for (var extraFace = 1; extraFace < layerPlan.Faces.Count; extraFace++)
                 SkipLayer(skipped, "multi-face-truncated", extraFace.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // 断言：材质层栈声明了 backdrop 层，就不得静默产出 0 条背板过滤。
+        // Blur 被上游降级成 Tint（如 FromMaterial 玻璃事实投影回归）时 rasterizer 不认识 Tint，
+        // 这里必须留下可见记账；σ 不可用已由 backdrop-optics-degraded 报过，不重复。
+        if (backdropFilter is null
+            && !backdropDegraded
+            && SurfaceCapabilityContract.HasBackdropLayer(material))
+        {
+            SkipLayer(skipped, "backdrop-filter-missing", material.MaterialId);
         }
 
         foreach (var layerSpec in parsed.Specs)
@@ -631,6 +715,9 @@ public static class CssSurfaceProjector
             Pair("background-attachment", CssValueList.Join(attachments)),
             Pair("background-repeat", "no-repeat"),
             Pair("background-size", "auto"),
+            // 页底单源：页场图的底色也取 --bg（运行时唯一写点 = 页色端口），
+            // 页场规则被静态样式擦掉或未命中时露出的颜色与令牌一致，不再与渐变端点跳变。
+            Pair("background-color", "var(--bg)"),
         };
     }
 

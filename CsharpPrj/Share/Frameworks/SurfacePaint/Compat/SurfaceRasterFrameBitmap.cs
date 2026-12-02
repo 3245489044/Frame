@@ -33,6 +33,57 @@ public static class SurfaceRasterFrameBitmap
         }
     }
 
+    /// <summary>
+    /// 位图 → 新建光栅帧（**<see cref="ToBitmap"/> 的逆**）：GDI 内存序 B,G,R,A 还原为直序 R,G,B,A。
+    /// <para>只接受 32bppArgb；直序帧不预乘，禁止在这里做「预乘/反预乘」（会破坏 pixel 不变量）。</para>
+    /// </summary>
+    /// <param name="bitmap">源位图（Format32bppArgb）。</param>
+    public static SurfaceRasterFrame ToFrame(Bitmap bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        if (bitmap.PixelFormat != PixelFormat.Format32bppArgb)
+        {
+            throw new NotSupportedException(
+                "surface-raster-frame:bitmap-format-unsupported:" + bitmap.PixelFormat);
+        }
+
+        var width = bitmap.Width;
+        var height = bitmap.Height;
+        if (width <= 0 || height <= 0)
+        {
+            throw new ArgumentException($"位图尺寸 {width}x{height} 不可成像", nameof(bitmap));
+        }
+
+        var stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        var data = bitmap.LockBits(
+            new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var row = new byte[stride];
+            for (var y = 0; y < height; y++)
+            {
+                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, stride);
+                var target = y * stride;
+                for (var x = 0; x < width; x++)
+                {
+                    var offset = x * 4;
+                    // 源 = B,G,R,A（GDI 32bppArgb 内存序）→ 直序 R,G,B,A。
+                    pixels[target + offset] = row[offset + 2];
+                    pixels[target + offset + 1] = row[offset + 1];
+                    pixels[target + offset + 2] = row[offset];
+                    pixels[target + offset + 3] = row[offset + 3];
+                }
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        return new SurfaceRasterFrame(width, height, stride, SurfaceRasterFormat.SrgbRgba8, pixels);
+    }
+
     /// <summary>把帧复制进既有位图（必须同尺寸；不改像素格式以外的元数据）。</summary>
     /// <param name="frame">光栅帧（sRGB RGBA8）。</param>
     /// <param name="target">目标位图（Format32bppArgb）。</param>

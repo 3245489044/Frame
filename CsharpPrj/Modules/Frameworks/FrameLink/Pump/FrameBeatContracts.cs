@@ -37,6 +37,19 @@ public interface IFrameBeatJob<out TRequest>
 
     /// <summary>DPI（尺寸槽身份的一部分）。</summary>
     int Dpi { get; }
+
+    /// <summary>
+    /// 提交优先级（同一尺寸槽内先取高值；默认 0）。
+    /// <para>只影响本拍准入顺序，不参与缓存键/帧身份：玻璃槽缺面会连锁把整槽降为实心，
+    /// 必须比普通卡更早拿到本拍额度。</para>
+    /// </summary>
+    int Priority => 0;
+
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；默认空 = 旧调用方，沿用 token 判等）。
+    /// <para>它只用于「帧属于谁」与准入分桶，不参与缓存键/内容指纹：内容变化换 token，不换 owner。</para>
+    /// </summary>
+    string SubjectKey => string.Empty;
 }
 
 /// <summary>
@@ -51,6 +64,33 @@ public interface IFrameBeatPort<in TRequest, TFrame>
     /// <summary>批量渲染（与请求同序；单卡失败不影响同批其余卡）。</summary>
     void TryRenderMany(IReadOnlyList<TRequest> requests, TFrame?[] frames, string[] reasons);
 }
+
+/// <summary>
+/// 一次交付的**像素来源回执**：帧泵已知「这一帧真正的 token 是谁」，把它随结果带回宿主。
+/// <para>宿主的交付/缓存/推进都用它回答「这张像素属于哪一次请求」；只给位图会丢失该事实，
+/// 迫使调用方用请求规格冒充像素来源。</para>
+/// </summary>
+/// <param name="RequestToken">本拍请求 token。</param>
+/// <param name="FrameToken">产出该像素的帧 token（空 = 引擎未回填/缓存命中无帧）。</param>
+/// <param name="FrameSubject">帧回显的生产者身份（空 = 未上报）。</param>
+public readonly record struct FrameDeliveryReceipt(
+    string RequestToken, string FrameToken, string FrameSubject)
+{
+    /// <summary>无回执（本拍没有交付像素）。</summary>
+    public static readonly FrameDeliveryReceipt None = new(string.Empty, string.Empty, string.Empty);
+
+    /// <summary>像素 token 是否与本拍请求同期（空 token 按兼容语义视为同期）。</summary>
+    public bool ClaimsByToken => string.IsNullOrEmpty(FrameToken)
+        || string.Equals(RequestToken, FrameToken, StringComparison.Ordinal);
+
+    /// <summary>缓存命中：像素是按本请求 token 精确命中的。</summary>
+    public static FrameDeliveryReceipt Cache(string requestToken) => new(requestToken, requestToken, string.Empty);
+}
+
+/// <summary>一拍的逐卡结果（像素 + 回执）；两者必须同源，禁止分开两次取。</summary>
+/// <typeparam name="TResident">常驻像素类型。</typeparam>
+public readonly record struct FrameBeatResult<TResident>(TResident? Pixels, FrameDeliveryReceipt Receipt)
+    where TResident : class;
 
 /// <summary>
 /// 帧 → 常驻像素的转换（宿主实现；<c>System.Drawing.Bitmap</c> 等载体类型不得进入本工程）。
@@ -138,15 +178,17 @@ public interface IFrameBeatObserver
 /// <summary>帧泵构造选项（数值一律由宿主显式给出）。</summary>
 /// <param name="Retention">帧保留表（容量 + 退役区）。</param>
 /// <param name="Delivery">交付账本（冷却/在途/槽额度）。</param>
-/// <param name="SubmitItemsPerSlot">每拍每个尺寸槽允许提交的卡数。</param>
+/// <param name="SubmitItemsPerSlot">端口未提供容量时的每拍每槽回退额度。</param>
 /// <param name="BeatLane">车道标签（只用于报告，不切线程）。</param>
 /// <param name="CacheHeartbeatMs">缓存心跳最小间隔（0 = 每次 Input 都问 observer，由 observer 自己限频）。</param>
+/// <param name="SlotCapacityOf">尺寸槽容量来源（设备侧唯一深度经端口上报）；返回 ≤0 ⇒ 用 <paramref name="SubmitItemsPerSlot"/>。</param>
 public sealed record FrameBeatPumpOptions(
     FrameRetentionOptions Retention,
     FrameDeliveryOptions Delivery,
     int SubmitItemsPerSlot,
     string BeatLane = "EngineFrame",
-    int CacheHeartbeatMs = 0);
+    int CacheHeartbeatMs = 0,
+    Func<int, int, int, int>? SlotCapacityOf = null);
 
 /// <summary>相位额度来源：九相位固定序（见 <see cref="FramePhase"/>）。</summary>
 public static class FrameBeatQuotas

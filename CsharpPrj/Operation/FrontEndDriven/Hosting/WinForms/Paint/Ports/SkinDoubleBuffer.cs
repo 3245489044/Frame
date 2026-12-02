@@ -3,22 +3,17 @@
 using System;
 using System.Reflection;
 using System.Windows.Forms;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 
 namespace FrontEndDriven.WinForms.Paint.Ports;
 
 /// <summary>
 /// 双缓冲启用（owner-draw 前置）：<see cref="Control.SetStyle"/> 与 <c>DoubleBuffered</c> 均为受保护成员，
 /// 经受控反射启用；失败 ⇒ 返回 false + 结构原因（禁静默）。
+/// <para>SetStyle 反射单源 = <see cref="ControlStyleAccess"/>（与属性面透明背景共用，不再各缓存一份 MethodInfo）。</para>
 /// </summary>
 public static class SkinDoubleBuffer
 {
-    private static readonly MethodInfo? SetStyleMethod = typeof(Control).GetMethod(
-        "SetStyle",
-        BindingFlags.Instance | BindingFlags.NonPublic,
-        binder: null,
-        types: new[] { typeof(ControlStyles), typeof(bool) },
-        modifiers: null);
-
     private static readonly PropertyInfo? DoubleBufferedProperty = typeof(Control).GetProperty(
         "DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -43,7 +38,7 @@ public static class SkinDoubleBuffer
 
         if (Enabled.TryGetValue(control, out _)) return true;
 
-        if (SetStyleMethod is null || DoubleBufferedProperty is null)
+        if (!ControlStyleAccess.Available || DoubleBufferedProperty is null)
         {
             reason = "reflection-unavailable";
             return false;
@@ -51,9 +46,13 @@ public static class SkinDoubleBuffer
 
         try
         {
-            SetStyleMethod.Invoke(
-                control,
-                new object[] { ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true });
+            if (!ControlStyleAccess.TrySetStyle(
+                    control, ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true))
+            {
+                reason = "reflection-failed";
+                return false;
+            }
+
             DoubleBufferedProperty.SetValue(control, true);
             Enabled.Add(control, EnabledMarker);
             return true;
@@ -82,24 +81,20 @@ public static class SkinDoubleBuffer
         }
 
         if (PaintFree.TryGetValue(control, out _)) return true;
-        if (SetStyleMethod is null)
+        if (!ControlStyleAccess.Available)
         {
             reason = "reflection-unavailable";
             return false;
         }
 
-        try
+        if (!ControlStyleAccess.TrySetStyle(control, ControlStyles.Opaque | ControlStyles.UserPaint, true))
         {
-            SetStyleMethod.Invoke(
-                control, new object[] { ControlStyles.Opaque | ControlStyles.UserPaint, true });
-            PaintFree.Add(control, PaintFreeMarker);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            reason = "reflection-failed:" + ex.GetType().Name;
+            reason = "reflection-failed";
             return false;
         }
+
+        PaintFree.Add(control, PaintFreeMarker);
+        return true;
     }
 
     /// <summary>归还平台默认绘制（幂等；未置过 ⇒ 直接成功）。</summary>
@@ -109,23 +104,20 @@ public static class SkinDoubleBuffer
     {
         reason = null;
         if (control is null || !PaintFree.TryGetValue(control, out _)) return true;
-        if (SetStyleMethod is null)
+        if (!ControlStyleAccess.Available)
         {
             reason = "reflection-unavailable";
             return false;
         }
 
-        try
+        if (!ControlStyleAccess.TrySetStyle(control, ControlStyles.Opaque, false))
         {
-            SetStyleMethod.Invoke(control, new object[] { ControlStyles.Opaque, false });
-            PaintFree.Remove(control);
-            control.Invalidate();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            reason = "reflection-failed:" + ex.GetType().Name;
+            reason = "reflection-failed";
             return false;
         }
+
+        PaintFree.Remove(control);
+        control.Invalidate();
+        return true;
     }
 }

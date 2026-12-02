@@ -346,7 +346,7 @@ public sealed partial class SurfaceMaterialTable
         return map;
     }
 
-    private static IReadOnlyList<string> OpsOf(SurfaceProgramDeclaration declaration, SurfaceMaterialSpec material)
+    private static IReadOnlyList<string> OpsOf(SurfaceProgramDeclaration declaration, SurfaceMaterialDeclaration material)
     {
         var ops = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -361,7 +361,7 @@ public sealed partial class SurfaceMaterialTable
 
     private static IReadOnlyList<SurfaceTierSpec> TiersOf(
         SurfaceProgramDeclaration declaration,
-        SurfaceMaterialSpec material,
+        SurfaceMaterialDeclaration material,
         IReadOnlyList<string> ops,
         IReadOnlyDictionary<string, string> values)
     {
@@ -383,7 +383,7 @@ public sealed partial class SurfaceMaterialTable
 
     private static string? TierTokenOf(
         SurfaceProgramDeclaration declaration,
-        SurfaceMaterialSpec material,
+        SurfaceMaterialDeclaration material,
         IReadOnlyList<string> ops,
         IReadOnlyDictionary<string, string> values)
     {

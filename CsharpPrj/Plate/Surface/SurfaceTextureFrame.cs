@@ -13,18 +13,24 @@ public enum SurfaceBackdropContent
     /// <summary>未判定（旧载体未上报/来源从未采集）；不据此降级，也不冒充有内容。</summary>
     Unknown = 0,
 
-    /// <summary>内容层与页底存在像素差分（模糊/折射/色散可兑现）。页场属于页底，不计入本判定。</summary>
+    /// <summary>
+    /// 背板像素足以支撑方向性光学：采样层上测得足够比例的相邻细节（折射/色散/模糊均可兑现）。
+    /// <para>判据是背板自身的结构证据，不是「有没有控件」——本代背板 = 声明页场，控件层不参与。</para>
+    /// </summary>
     Present = 1,
 
-    /// <summary>内容层为空（零控件落成）。</summary>
+    /// <summary>
+    /// 内容层为空。本代背板 = 声明页场：页场不可得属**供给轴**（帧显式不可用 + <c>backdrop.state</c>），
+    /// 内容轴不据此判 <c>Empty</c>；保留该值只用于词表闭合与旧载体上报。
+    /// </summary>
     Empty = 2,
 
-    /// <summary>内容层与页底零像素差分（平坦；<c>blur(flat)=flat</c>）。页场属于页底，不计入本判定。</summary>
+    /// <summary>背板层与页底色零像素差分（平坦；<c>blur(flat)=flat</c>）。</summary>
     Flat = 3,
 
     /// <summary>
-    /// 低频内容态：控件层零差分，但**页场/纹理层有可卷积结构**（<c>PageDiffering &gt; 0</c>）。
-    /// <para>只兑现模糊（blur）；折射/色散需要方向性结构与高频，页场不提供 ⇒ 必须摘除。
+    /// 低频内容态：背板层有可卷积结构，但**方向性细节不足**（相邻采样对的细节占比低于阈值）。
+    /// <para>只兑现模糊（blur）；折射/色散需要方向性细节，此时不可兑现 ⇒ 必须摘除。
     /// 它**不是**「有内容」：日志与诊断的措辞只能是 <c>lowfreq</c>。</para>
     /// </summary>
     LowFrequency = 4,
@@ -258,11 +264,36 @@ public sealed record SurfaceTextureFrame(
         => kind == SurfaceTextureKind.None
             ? GlassTier.Unsupported
             : SurfaceTierCompat.FromOrder(SurfaceTierCapTable.Current.BackdropOrder(kind));
+
+    /// <summary>
+    /// 载体词表种类 → 帧种类（**唯一映射表**）：HTML 声明与旧类型兼容面都转调本方法。
+    /// <para>双射：<c>EngineScene</c> 不折成 <c>EngineTexture</c>；新增来源只改这里。</para>
+    /// <para>新来源（页场/父面板合成/整窗合成/桌面）映射到语义最近的帧种类而不是 <c>None</c>：
+    /// 落 <c>None</c> 会被读成「无来源」并把玻璃档压到 <c>Unsupported</c>。</para>
+    /// </summary>
+    /// <param name="kind">载体词表来源种类。</param>
+    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
+    {
+        SurfaceBackdropKind.PageContent => SurfaceTextureKind.PageContent,
+        SurfaceBackdropKind.ParentSnapshot => SurfaceTextureKind.ParentSnapshot,
+        SurfaceBackdropKind.ScreenCapture => SurfaceTextureKind.ScreenCapture,
+        SurfaceBackdropKind.EngineTexture => SurfaceTextureKind.EngineTexture,
+        SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineScene,
+        // 页场 = 页内内容层，档位上限与 PageContent 同族。
+        SurfaceBackdropKind.PageField => SurfaceTextureKind.PageContent,
+        // 父面板/整窗合成 = 控件树快照，档位上限与 ParentSnapshot 同族。
+        SurfaceBackdropKind.ParentComposite => SurfaceTextureKind.ParentSnapshot,
+        SurfaceBackdropKind.WindowComposite => SurfaceTextureKind.ParentSnapshot,
+        // 桌面捕获 = 逐像素屏幕内容，档位上限与 ScreenCapture 同族。
+        SurfaceBackdropKind.Desktop => SurfaceTextureKind.ScreenCapture,
+        _ => SurfaceTextureKind.None,
+    };
 }
 
 /// <summary>
-/// 过渡适配：旧 <see cref="SurfaceBackdropFrame"/> 与 <see cref="SurfaceTextureFrame"/> 互转（保留一个批次）。
-/// <para>新代码一律用 <see cref="SurfaceTextureFrame"/>；旧类型只作为别名存在。</para>
+/// 过渡适配：旧 <see cref="SurfaceBackdropFrame"/> 与 <see cref="SurfaceTextureFrame"/> 互转（兼容面，保留一个版本）。
+/// <para>新代码一律用 <see cref="SurfaceTextureFrame"/>；生产路径转换调用点由 SurfaceChainSingle 棘轮
+/// <c>BackdropTypeAdapterCalls</c> 钉为 0（只减不增）。</para>
 /// </summary>
 public static class SurfaceTextureFrameAdapter
 {
@@ -306,17 +337,10 @@ public static class SurfaceTextureFrameAdapter
         };
     }
 
-    /// <summary>旧种类 → 新种类（**唯一映射表**，双射：<c>EngineScene</c> 不再折成 <c>EngineTexture</c>）。</summary>
+    /// <summary>旧种类 → 新种类（兼容面转发；唯一映射表在 <see cref="SurfaceTextureFrame.ToTextureKind"/>）。</summary>
     /// <param name="kind">旧背景源种类。</param>
-    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
-    {
-        SurfaceBackdropKind.PageContent => SurfaceTextureKind.PageContent,
-        SurfaceBackdropKind.ParentSnapshot => SurfaceTextureKind.ParentSnapshot,
-        SurfaceBackdropKind.ScreenCapture => SurfaceTextureKind.ScreenCapture,
-        SurfaceBackdropKind.EngineTexture => SurfaceTextureKind.EngineTexture,
-        SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineScene,
-        _ => SurfaceTextureKind.None,
-    };
+    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind)
+        => SurfaceTextureFrame.ToTextureKind(kind);
 
     private static SurfaceBackdropKind ToBackdropKind(SurfaceTextureKind kind) => kind switch
     {

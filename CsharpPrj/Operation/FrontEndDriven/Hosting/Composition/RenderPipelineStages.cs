@@ -176,7 +176,10 @@ public sealed record RenderRunResult
 
     // ── P7：挂载统计（来自 WinFormApplier.ApplyResult） ──
 
-    /// <summary>成功挂载到父容器的关系数（= 控件可见挂载下界）。</summary>
+    /// <summary>
+    /// 内容层物理挂载节点数 = 已物理核验的关系挂载数（子节点）+ 已挂上宿主的 root（1，具名渲染且 RootAttached）。
+    /// 不是「关系条数」：零父子关系的合法作用域也至少含 root，不得因边数为 0 判未挂载。
+    /// </summary>
     public int MountedCount { get; init; }
 
     /// <summary>
@@ -236,7 +239,7 @@ public sealed record RenderRunResult
             if (RenderScope.IsNamed(Scope))
             {
                 if (!RootAttached) failures.Add("root 未挂上宿主（RootAttached=false）");
-                if (MountedCount <= 0) failures.Add("内容层控件物理未挂载（MountedCount=0，疑似配置误嵌套）");
+                if (MountedCount <= 0) failures.Add("内容层物理未挂载（MountedCount=0：root 未挂宿主且无关系挂载）");
             }
 
             return failures;
@@ -826,6 +829,17 @@ public sealed class RenderVisibilityCheckStage : PipelineStageBase<RenderContext
             // cleared>0 = 上一轮有、本轮无：自愈/布局就位真的生效了（不再用"没再报"这种间接推断）。
             FrontEndDrivenLog.Log("VisibilityContract_ok",
                 new { scope = ctx.Scope, checkedCount, cleared });
+        }
+        else
+        {
+            // 零覆盖 ≠ 全部通过：scope 名写错 / 实体无 ScopeComponent / 控件未入 ControlPool 时
+            // 本轮没有断言任何控件，必须与「检查通过」可区分。
+            FrontEndDrivenLog.Log("VisibilityContract_zero_coverage",
+                new
+                {
+                    scope = ctx.Scope,
+                    reason = "scope 内无可断言控件（scope 名/ScopeComponent/ControlPool 映射可能失配），本轮未做可见性断言"
+                });
         }
 
         return Task.CompletedTask;

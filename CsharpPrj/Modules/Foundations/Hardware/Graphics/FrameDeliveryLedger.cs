@@ -34,7 +34,8 @@ public enum FrameDeliveryEscalation
 /// <summary>
 /// 交付准入声明：在途宽限、冷却时长、节奏软/硬限、每拍每尺寸槽额度与留账容量。
 /// <para>数值一律由宿主显式给出（本工程不内置业务数字）；<see cref="SlotItemsPerBeat"/> 是
-/// 「每拍每个**尺寸槽**（<c>WxH@Dpi</c>）允许提交几张」的唯一声明点。
+/// 「调用方未提供端口容量」时的回退值。容量唯一真源 = 设备侧回读深度（经
+/// <see cref="FrameDeliveryLedger.ReserveSlots(string, int, int, out int)"/> 显式传入）。
 /// 额度必须按尺寸槽：设备侧的离屏目标与回读 FIFO 都是**每尺寸槽**的资源
 ///（<c>SurfaceFrameDeviceHost.SlotReadbackCapacity</c> 即该槽深度），预热也要求同一槽在
 /// 预热上限内拿到下一拍。按角色合并会让一个窗口的所有尺寸槽共享同一份额度，
@@ -47,7 +48,7 @@ public readonly record struct FrameDeliveryOptions(
     int SoftLimit = 3,
     int HardLimit = 8,
     int SlotWindowMs = 1000,
-    int SlotItemsPerBeat = 2,
+    int SlotItemsPerBeat = 1,
     int RecentCapacity = 64);
 
 /// <summary>
@@ -88,10 +89,26 @@ public sealed class FrameDeliveryLedger
 {
     private sealed class SlotState
     {
+        /// <summary>该槽额度所属的「compose 帧」号（每帧重置；同尺寸多卡轮转提交，提交数对齐回读 FIFO 深度）。</summary>
+        public long FrameId;
         public long WindowStartMs;
         public int Used;
         public int Cursor;
     }
+
+    /// <summary>连续未就绪计数（按 compose 帧去重：同一帧内多个同内容键的卡各自未就绪只算一拍）。</summary>
+    private sealed class StreakState
+    {
+        /// <summary>最近一次计入连续数的 compose 帧号（0 = 尚未计入）。</summary>
+        public long FrameId;
+        public int Count;
+    }
+
+    /// <summary>compose 帧号：由合成器每帧 <see cref="BeginFrame"/> 递增；尺寸槽额度按它重置（不是按逐卡 RunOne 拍）。</summary>
+    private long _frameId;
+
+    /// <summary>进入一个新 compose 帧：本帧内尺寸槽额度从零开始计数。</summary>
+    public void BeginFrame() => Interlocked.Increment(ref _frameId);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, SlotState> _slots = new(StringComparer.Ordinal);
@@ -100,7 +117,10 @@ public sealed class FrameDeliveryLedger
         new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _cooldown =
         new(StringComparer.Ordinal);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _streak =
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, StreakState> _streak =
+        new(StringComparer.Ordinal);
+    /// <summary>**已交付过**的节奏键（进程内永久）：首帧未兑现的卡不得进冷却，见 <see cref="NoteNotReady"/>。</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _deliveredPacing =
         new(StringComparer.Ordinal);
 
     private readonly int _graceMs;
@@ -140,6 +160,9 @@ public sealed class FrameDeliveryLedger
 
     /// <summary>拍号（每次 <see cref="BeginBeat"/> 前进一次）。</summary>
     public long Beat => Interlocked.Read(ref _beat);
+
+    /// <summary>当前 compose 帧号（由 <see cref="BeginFrame"/> 推进；连续计数与槽额度都以它为「一拍」）。</summary>
+    public long FrameId => Volatile.Read(ref _frameId);
 
     /// <summary>交付代次（每次成功交付前进一次，只增不减）。</summary>
     public long Generation => Interlocked.Read(ref _generation);
@@ -247,6 +270,20 @@ public sealed class FrameDeliveryLedger
         => string.IsNullOrEmpty(frameToken)
            || string.Equals(frameToken, requestedToken, StringComparison.Ordinal);
 
+    /// <summary>
+    /// 交付判据（owner 优先版）：两侧 subject 都非空且相等 ⇒ 认领。
+    /// <para>前提是泳道已按「卡」收敛（一卡一条回读 FIFO），读到的帧在构造上就是这张卡自己上一拍的提交；
+    /// 它比当前请求旧一拍是流水线延迟（先读上一拍、再提交本拍），不是错帧。此时若仍要求内容 token 逐字符同期，
+    /// 光照/背板版本每拍变化就会把所有帧判成「不是我的」，帧被读回却永远无人认领。
+    /// subject 缺失时退回 <see cref="Claims(string,string)"/>：旧调用方与旧协议行为逐位不变。</para>
+    /// </summary>
+    public static bool Claims(
+        string requestedToken, string? frameToken, string? requestedSubject, string? frameSubject)
+        => (!string.IsNullOrEmpty(requestedSubject)
+            && !string.IsNullOrEmpty(frameSubject)
+            && string.Equals(requestedSubject, frameSubject, StringComparison.Ordinal))
+           || Claims(requestedToken, frameToken);
+
     /// <summary>开启新的一拍（拍号前进）。</summary>
     public void BeginBeat()
     {
@@ -303,22 +340,42 @@ public sealed class FrameDeliveryLedger
     /// <returns>本拍获准的卡数（0 ⇒ 该槽本拍不可提交）。</returns>
     /// </summary>
     public int ReserveSlots(string slotKey, int candidateCount, out int startOrdinal)
+        => ReserveSlots(slotKey, candidateCount, _slotItemsPerBeat, out startOrdinal);
+
+    /// <summary>
+    /// 尺寸槽准入（唯一写点，**容量由调用方按端口上报给出**）：本拍该槽允许提交
+    /// <paramref name="capacity"/> 张，与设备侧回读 FIFO 深度同源；<paramref name="capacity"/> ≤ 0
+    /// 时回退到构造声明的 <see cref="FrameDeliveryOptions.SlotItemsPerBeat"/>。
+    /// <para><paramref name="startOrdinal"/> 是本拍应从第几张候选开始取（候选按本拍顺序编号）。</para>
+    /// <returns>本拍获准的卡数（0 ⇒ 该槽本拍不可提交）。</returns>
+    /// </summary>
+    public int ReserveSlots(string slotKey, int candidateCount, int capacity, out int startOrdinal)
     {
         startOrdinal = 0;
         if (candidateCount <= 0) return 0;
 
+        var limit = capacity > 0 ? capacity : _slotItemsPerBeat;
         var now = Environment.TickCount64;
+        var frame = Volatile.Read(ref _frameId);
         lock (_gate)
         {
-            if (!_slots.TryGetValue(slotKey, out var state) || now - state.WindowStartMs >= _slotWindowMs)
+            // 额度按**compose 帧**重置（本帧号变化即重置），每槽每帧最多放 SlotItemsPerBeat 张
+            // （取 ≈ 回读 FIFO 深度），让同尺寸多卡轮转提交/读取，而不是逐卡 RunOne 每卡都算一拍、
+            // 一拍把整槽全部堆进深度为 2 的回读 FIFO（装不下 ⇒ 多数卡本帧读不到自己的帧 ⇒ warm 不收口）。
+            // 重置判据单源：只认 compose 帧号；时间窗仅作“调用方从未 BeginFrame”的兼容回退，
+            // 避免同一份额度同时被两个时钟重置（双判据会让本帧额度被墙钟提前清零）。
+            if (!_slots.TryGetValue(slotKey, out var state)
+                || state.FrameId != frame
+                || (frame == 0 && now - state.WindowStartMs >= _slotWindowMs))
             {
                 state ??= new SlotState();
+                state.FrameId = frame;
                 state.WindowStartMs = now;
                 state.Used = 0;
                 _slots[slotKey] = state;
             }
 
-            int remaining = Math.Max(0, _slotItemsPerBeat - state.Used);
+            int remaining = Math.Max(0, limit - state.Used);
             int allowed = Math.Min(remaining, candidateCount);
             startOrdinal = state.Cursor % candidateCount;
 
@@ -346,6 +403,7 @@ public sealed class FrameDeliveryLedger
         _inFlight.TryRemove(inFlightKey, out _);
         _cooldown.TryRemove(pacingKey, out _);
         _streak.TryRemove(pacingKey, out _);
+        _deliveredPacing[pacingKey] = 1;
         Interlocked.Increment(ref _generation);
         Interlocked.Increment(ref _delivered);
         Record(token, lane, FrameDeliveryOutcome.Delivered, null, canceled: false);
@@ -359,23 +417,60 @@ public sealed class FrameDeliveryLedger
         string inFlightKey, string pacingKey, string token, string lane, string? reason = null)
     {
         _inFlight[inFlightKey] = Environment.TickCount64;
-        int streak = _streak.AddOrUpdate(pacingKey, 1, static (_, current) => current + 1);
+        // 尚未交付过首帧的节奏键 = 仍在预热，不是「连续失败」：
+        // 大面（如整窗 region_surface）首帧跨拍才回读得到，若按软限进冷却，冷却期内帧无人认领、
+        // 冷却到期又从头开始，永远拿不到第二拍去读自己已回来的帧（R7 region 10/10 实测）。
+        if (!_deliveredPacing.ContainsKey(pacingKey))
+        {
+            Interlocked.Increment(ref _notReady);
+            Record(token, lane, FrameDeliveryOutcome.NotReady, reason, canceled: false);
+            return FrameDeliveryEscalation.Retry;
+        }
+
+        int streak = BumpStreak(pacingKey);
         Interlocked.Increment(ref _notReady);
         Record(token, lane, FrameDeliveryOutcome.NotReady, reason, canceled: false);
 
         if (streak >= _hardLimit)
         {
             EnterCooldown(pacingKey);
+            // 进入冷却即消化本轮连续数：否则冷却到期后第一拍再失败会立刻重新越限，
+            // 2s 冷却退化为「永久冷却 + 每 2s 一次必失败试探」的吸收态（R7 region 10/10 实测）。
+            _streak.TryRemove(pacingKey, out _);
             return FrameDeliveryEscalation.Fail;
         }
 
         if (streak >= _softLimit)
         {
             EnterCooldown(pacingKey);
+            _streak.TryRemove(pacingKey, out _);
             return FrameDeliveryEscalation.Degrade;
         }
 
         return FrameDeliveryEscalation.Retry;
+    }
+
+    /// <summary>
+    /// 连续未就绪计数（compose 帧级去重）：同一帧内同内容键的多张卡各自未就绪只算一拍。
+    /// <para>为什么必须去重：节奏键是「域|角色|内容」，同料同角色的 N 张卡共享一行计数；
+    /// 逐卡各加 1 会让「首拍全部延迟一帧」等价于「连续失败 N 拍」，N≥软限时整组在同一帧被冷却，
+    /// 而这批卡其实从未获得过第二拍读取自己已回来帧的机会。</para>
+    /// </summary>
+    private int BumpStreak(string pacingKey)
+    {
+        var frame = Volatile.Read(ref _frameId);
+        var state = _streak.GetOrAdd(pacingKey, static _ => new StreakState());
+        lock (state)
+        {
+            // frame==0 = 调用方未开 compose 帧（单测/直调），保持逐次累加的旧语义。
+            if (frame == 0 || state.FrameId != frame)
+            {
+                state.FrameId = frame;
+                state.Count++;
+            }
+
+            return state.Count;
+        }
     }
 
     /// <summary>

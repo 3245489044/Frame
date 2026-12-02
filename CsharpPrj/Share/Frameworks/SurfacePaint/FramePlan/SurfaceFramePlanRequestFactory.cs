@@ -45,9 +45,10 @@ public static class SurfaceFramePlanRequestFactory
         var binding = SurfaceSlotMaterials.Resolve(request.Plan, request.Decor.MaterialSlot, request.Materials);
         var material = binding.Material;
         var bounds = FaceBoundsDipOf(request.Card, material, viewport);
+        var glassSpec = request.Facts?.Glass.Spec;
         var glass = GlassOf(request, capability, backdrop);
         var layers = LayersOf(
-            material, request.Light, request.Facts?.Glass.Spec.Optics.BlurPerDepth, out var layerIssues);
+            material, request.Light, glassSpec, SurfaceBlurSigmaRead.Delivery, out var layerIssues);
         var radius = material is null
             ? 0f
             : ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius;
@@ -73,26 +74,122 @@ public static class SurfaceFramePlanRequestFactory
     }
 
     /// <summary>
-    /// 单个材质 → 单面计划请求（HTML 无几何：bounds/clip 为空，只用于材质层投影）。
+    /// 单个材质 → 单面计划请求（HTML 无几何上界；bounds/clip 为空，只用于材质层投影）。
     /// </summary>
     /// <param name="material">已解析材质。</param>
     /// <param name="capability">载体能力集（HTML = 支持背板与全部算子）。</param>
     public static SurfaceFramePlanRequest FromMaterial(
         ResolvedMaterial material, SurfaceOpCapability capability)
+        => FromMaterial(material, capability, glassSpec: null);
+
+    /// <summary>
+    /// 单个材质 → 单面计划请求（带玻璃交付结论）：σ 的唯一真值在计划参数里，执行器不再回读规格。
+    /// </summary>
+    /// <param name="material">已解析材质。</param>
+    /// <param name="capability">载体能力集。</param>
+    /// <param name="glassSpec">玻璃交付结论（已按算路 <c>ForDelivery</c>；null ⇒ 用层声明值）。</param>
+    public static SurfaceFramePlanRequest FromMaterial(
+        ResolvedMaterial material, SurfaceOpCapability capability, SurfaceGlassSpec? glassSpec)
     {
         ArgumentNullException.ThrowIfNull(material);
         ArgumentNullException.ThrowIfNull(capability);
 
-        var layers = LayersOf(material, null, null, out var layerIssues);
+        var layers = LayersOf(
+            material, null, glassSpec, SurfaceBlurSigmaRead.Delivery, out var layerIssues);
         var radius = ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius;
+        var glass = GlassOfMaterial(material, capability);
         var face = new SurfaceFacePlanInput(
             material.Slot, material.MaterialId, SurfaceDipRect.Empty, SurfaceDipRect.Empty,
-            radius, 0, SurfaceGlassPlanInput.Opaque, layers, layerIssues);
+            radius, 0, glass, layers, layerIssues);
 
         return new SurfaceFramePlanRequest(
             "html", string.Empty, SurfaceDipSize.Empty,
             SurfacePageFieldPlanInput.Unavailable("page-field-not-in-material-plan"),
             new[] { face }, capability);
+    }
+
+    /// <summary>
+    /// 缺面回退面 → 单面计划请求（载体自备页场）：只装配回退面确实要落的光学步骤。
+    /// <para>步骤 = 背板模糊（σ 取<see cref="SurfaceBlurSigmaRead.Declaration"/>，不继承引擎「无背板」的摘除）
+    /// → 声明填充 → 菲涅尔润边（内沿）→ 声明主描边；具体像素由 <c>GdiFrameRasterizer</c> 落，本类不画。</para>
+    /// </summary>
+    /// <param name="material">已解析材质。</param>
+    /// <param name="glassSpec">玻璃规格（润边强度/染色；<c>null</c> ⇒ 不落润边）。</param>
+    /// <param name="boundsDip">面矩形（DIP；GDI 执行器以像素目标为准，此处只承载几何事实）。</param>
+    /// <param name="clipDip">裁剪矩形（DIP）。</param>
+    /// <param name="backdropSampled">载体是否自备可采样页场（true ⇒ 保留 Blur，false ⇒ 由 Planner 丢弃/降级）。</param>
+    /// <param name="fillArgb">声明填充（已由载体按 <c>UiMaterialFillPolicy</c> 选中）。</param>
+    public static SurfaceFramePlanRequest FromEmulatedFace(
+        ResolvedMaterial material,
+        SurfaceGlassSpec? glassSpec,
+        SurfaceDipRect boundsDip,
+        SurfaceDipRect clipDip,
+        bool backdropSampled,
+        int fillArgb)
+    {
+        ArgumentNullException.ThrowIfNull(material);
+
+        var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
+        var sigmaDip = SurfaceBlurSigma.ResolveDip(
+            glassSpec, specs, SurfaceBlurSigmaRead.Declaration);
+        var layers = new List<SurfaceLayerPlanInput>(4);
+
+        if (sigmaDip > 0f)
+        {
+            layers.Add(new SurfaceLayerPlanInput(
+                SurfaceDrawOp.Blur, "emulated:backdrop", 0,
+                new SurfaceDrawParams(BlurSigmaDip: sigmaDip)));
+        }
+
+        layers.Add(new SurfaceLayerPlanInput(
+            SurfaceDrawOp.Fill, "emulated:fill", 1,
+            new SurfaceDrawParams(ColorArgb: fillArgb)));
+
+        var stroke = SurfaceMaterialFace.DeclaredStroke(material);
+        var strokeWidthDip = stroke is { HasVisibleWidth: true } ? stroke.Widths.Max : 0f;
+
+        if (glassSpec is { } spec && spec.FresnelStrength > 0f
+            && spec.EffectActive(SurfaceGlassFeature.Fresnel))
+        {
+            var rimRgb = spec.TintArgb & 0x00FFFFFF;
+            if (rimRgb == 0) rimRgb = 0x00FFFFFF;
+            var rimAlpha = (int)Math.Round(
+                Math.Clamp(spec.FresnelStrength, 0f, 1f) * 255f, MidpointRounding.AwayFromZero);
+            var rimWidthDip = Math.Max(1f, strokeWidthDip <= 0f ? 1f : strokeWidthDip);
+            layers.Add(new SurfaceLayerPlanInput(
+                SurfaceDrawOp.Tint, "emulated:rim", 2,
+                new SurfaceDrawParams(
+                    ColorArgb: (rimAlpha << 24) | rimRgb,
+                    WidthDip: strokeWidthDip + rimWidthDip,
+                    Mode: "inner")));
+        }
+
+        if (stroke is { HasVisibleWidth: true } declared)
+        {
+            var argb = declared.Colors.Left;
+            if (((argb >> 24) & 0xFF) > 0)
+            {
+                layers.Add(new SurfaceLayerPlanInput(
+                    SurfaceDrawOp.Stroke, "emulated:stroke", 3,
+                    new SurfaceDrawParams(ColorArgb: argb, WidthDip: declared.Widths.Max)));
+            }
+        }
+
+        var glass = new SurfaceGlassPlanInput(
+            true,
+            backdropSampled
+                ? SurfaceBackdropPlanFact.SampledWith("emulated-face")
+                : SurfaceBackdropPlanFact.None,
+            new[] { SurfaceDrawOp.Blur, SurfaceDrawOp.Tint });
+        var face = new SurfaceFacePlanInput(
+            material.Slot, material.MaterialId, boundsDip, clipDip,
+            ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius,
+            0, glass, layers);
+
+        return new SurfaceFramePlanRequest(
+            "winforms", string.Empty, new SurfaceDipSize(boundsDip.Width, boundsDip.Height),
+            SurfacePageFieldPlanInput.Unavailable("emulated-face"),
+            new[] { face }, SurfaceOpCapability.Full);
     }
 
     /// <summary>宿主合成能力 → 算子能力集（唯一协商点；禁读材质名）。</summary>
@@ -111,9 +208,36 @@ public static class SurfaceFramePlanRequestFactory
     {
         if (request.Facts?.Glass.Spec is not { } spec) return SurfaceGlassPlanInput.Opaque;
 
-        var isGlass = spec.Tier != GlassTier.Unsupported;
-        if (!isGlass) return SurfaceGlassPlanInput.Opaque;
+        // 身份唯一读 SurfaceGlassIdentity（FlatOnly 之外才是玻璃面），不再用 Tier 比较另判一次。
+        if (!spec.Identity.IsGlass()) return SurfaceGlassPlanInput.Opaque;
 
+        // 背板键只由「本面真的可采样」给出（与载体能力解耦）：能力说不支持背板时，
+        // 计划阶段按 BackdropFallbacks 降级；能力说支持但本面无来源时同样按事实降级。
+        return new SurfaceGlassPlanInput(true, backdrop, OpticalOpsOf(capability));
+    }
+
+    /// <summary>
+    /// HTML 材质 → 玻璃事实（无宿主合成事实时的**唯一投影**）：层栈里真有 <c>backdrop</c> 层即玻璃面。
+    /// <para>判据与契约汇总同源（<see cref="SurfaceCapabilityContract.HasBackdropLayer"/>），不按材质名猜。
+    /// HTML 的背板是同一文档的页内内容（声明 <c>carrier_html_backdrop=page-content</c>），恒可采样；
+    /// 因此必须给出可采样事实而不是 <see cref="SurfaceGlassPlanInput.Opaque"/>，否则 Planner 会把
+    /// <see cref="SurfaceDrawOp.Blur"/> 按背板缺失降级成 <see cref="SurfaceDrawOp.Tint"/>，CSS 侧静默产 0 条规则。</para>
+    /// </summary>
+    private static SurfaceGlassPlanInput GlassOfMaterial(
+        ResolvedMaterial material, SurfaceOpCapability capability)
+    {
+        if (!SurfaceCapabilityContract.HasBackdropLayer(material)) return SurfaceGlassPlanInput.Opaque;
+
+        return new SurfaceGlassPlanInput(
+            true,
+            SurfaceBackdropPlanFact.SampledWith("material:" + material.MaterialId),
+            OpticalOpsOf(capability));
+    }
+
+    /// <summary>玻璃光学项筛选（**唯一实现**）：能力集里哪些算子属于玻璃光学项。两个投影共用。</summary>
+    /// <param name="capability">载体算子能力集。</param>
+    private static IReadOnlyList<SurfaceDrawOp> OpticalOpsOf(SurfaceOpCapability capability)
+    {
         var optical = new List<SurfaceDrawOp>(2);
         for (var i = 0; i < capability.AvailableOps.Count; i++)
         {
@@ -121,9 +245,7 @@ public static class SurfaceFramePlanRequestFactory
             if (op is SurfaceDrawOp.Blur or SurfaceDrawOp.Tint) optical.Add(op);
         }
 
-        // 背板键只由「本面真的可采样」给出（与载体能力解耦）：能力说不支持背板时，
-        // 计划阶段按 BackdropFallbacks 降级；能力说支持但本面无来源时同样按事实降级。
-        return new SurfaceGlassPlanInput(true, backdrop, optical);
+        return optical;
     }
 
     /// <summary>把「本面是否可采样」包成计划事实（唯一键拼写点）。</summary>
@@ -151,9 +273,14 @@ public static class SurfaceFramePlanRequestFactory
         => new(x, y, width, height);
 
     /// <summary>材质层 → 强类型层事实（解析结果复用缓存；未知图元记为层问题，禁静默丢）。</summary>
+    /// <param name="material">已解析材质（null ⇒ 空）。</param>
+    /// <param name="light">本卡光态。</param>
+    /// <param name="glassSpec">玻璃规格（σ 解析的唯一输入之一）。</param>
+    /// <param name="sigmaRead">σ 读取口径（正常路径 = 交付结论）。</param>
+    /// <param name="issues">层投影问题。</param>
     private static IReadOnlyList<SurfaceLayerPlanInput> LayersOf(
-        ResolvedMaterial? material, SurfaceLightState? light, float? blurPerDepth,
-        out IReadOnlyList<string> issues)
+        ResolvedMaterial? material, SurfaceLightState? light, SurfaceGlassSpec? glassSpec,
+        SurfaceBlurSigmaRead sigmaRead, out IReadOnlyList<string> issues)
     {
         if (material is null)
         {
@@ -162,6 +289,8 @@ public static class SurfaceFramePlanRequestFactory
         }
 
         var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
+        // σ 的唯一解析入口：一次求出本卡的背板模糊 σ（DIP），后续逐层只搬运，不再各算一份。
+        var backdropSigmaDip = SurfaceBlurSigma.ResolveDip(glassSpec, specs, sigmaRead);
         var layers = new List<SurfaceLayerPlanInput>(specs.Count);
         List<string>? layerIssues = null;
         for (var i = 0; i < specs.Count; i++)
@@ -184,7 +313,7 @@ public static class SurfaceFramePlanRequestFactory
                 op,
                 spec.Role + "#" + i,
                 spec.Z,
-                ParamsOf(spec, light, blurPerDepth),
+                ParamsOf(spec, light, backdropSigmaDip),
                 1f));
         }
 
@@ -229,13 +358,16 @@ public static class SurfaceFramePlanRequestFactory
     /// <summary>层参数投影（缺值 ⇒ null，不补默认；执行器据此不再猜）。</summary>
     /// <param name="spec">已解析层事实。</param>
     /// <param name="light">本卡光态（specular 的受光角来源；null ⇒ 用声明角）。</param>
-    /// <param name="blurPerDepth">随深度模糊系数（仅 backdrop 层；null ⇒ 用层声明兜底）。</param>
-    private static SurfaceDrawParams ParamsOf(ResolvedLayerSpec spec, SurfaceLightState? light, float? blurPerDepth)
+    /// <param name="backdropSigmaDip">本卡背板模糊 σ（DIP；唯一解析入口的产物，仅 backdrop 层使用）。</param>
+    private static SurfaceDrawParams ParamsOf(
+        ResolvedLayerSpec spec, SurfaceLightState? light, float backdropSigmaDip)
         => new(
             ColorArgb: spec.HasColor ? spec.ColorArgb : null,
             WidthDip: spec.Width > 0f ? spec.Width : null,
             RadiusDip: spec.RadiusDeclared > 0f ? spec.RadiusDeclared : null,
-            BlurSigmaDip: BlurSigmaDipsOf(spec, blurPerDepth),
+            BlurSigmaDip: spec.Kind == LayerPrimitive.Backdrop
+                ? (backdropSigmaDip > 0f ? backdropSigmaDip : null)
+                : (spec.Blur > 0f ? spec.Blur : null),
             OffsetXDip: spec.OffsetX != 0f ? spec.OffsetX : null,
             OffsetYDip: spec.OffsetY != 0f ? spec.OffsetY : null,
             SpreadDip: spec.Spread != 0f ? spec.Spread : null,
@@ -249,22 +381,6 @@ public static class SurfaceFramePlanRequestFactory
             Mode: spec.Mode,
             AssetKey: spec.Asset.Length > 0 ? spec.Asset : null,
             Sides: spec.Sides);
-
-    /// <summary>
-    /// backdrop 层模糊 σ：厚度 × <c>glass_blur_per_depth</c> 为运行时真值；无厚度/无系数才用层声明值
-    /// （HTML 无几何计划 / 纯 GDI 预览没有令牌，此时层声明是唯一可用输入）。
-    /// </summary>
-    private static float? BlurSigmaDipsOf(ResolvedLayerSpec spec, float? blurPerDepth)
-    {
-        if (spec.Kind == LayerPrimitive.Backdrop
-            && spec.Thickness is { } thickness && thickness > 0f
-            && blurPerDepth is { } perDepth && perDepth > 0f)
-        {
-            return SurfaceGlassCompositionMath.BlurSigmaOf(thickness, perDepth);
-        }
-
-        return spec.Blur > 0f ? spec.Blur : null;
-    }
 
     private static IReadOnlyList<SurfaceGradientStop>? GradientOf(ResolvedLayerSpec spec)
     {

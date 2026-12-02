@@ -56,10 +56,30 @@ public static class SurfaceMarkupProjection
         {
             if (container.Materials.TryGetValue(slot, out var material))
             {
-                return CssSurfaceProjector.ClassName(material.FallbackUsed ?? material.MaterialId);
+                return CssSurfaceProjector.ClassForMaterial(material);
             }
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// 容器 → 该容器全部材质类（容器级身份；与 <see cref="ClassForSlot"/> 的槽级身份分属不同输入域，
+    /// 同址于本类且共用 <see cref="CssSurfaceProjector.ClassForMaterial"/> 单点取类，禁在别处重写 fallback）。
+    /// </summary>
+    /// <param name="container">已解析容器（null ⇒ 空集）。</param>
+    public static IReadOnlyList<string> ClassesForContainer(ResolvedContainer? container)
+    {
+        if (container is null || container.Materials.Count == 0) return Array.Empty<string>();
+
+        var classes = new List<string>(container.Materials.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var material in container.Materials.Values)
+        {
+            var className = CssSurfaceProjector.ClassForMaterial(material);
+            if (className.Length > 0 && seen.Add(className)) classes.Add(className);
+        }
+
+        return classes;
     }
 }

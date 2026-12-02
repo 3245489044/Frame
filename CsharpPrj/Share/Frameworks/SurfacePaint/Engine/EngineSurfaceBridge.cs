@@ -50,11 +50,25 @@ public sealed record EngineSurfaceRequest(
     internal IReadOnlyList<EngineSurfaceVolume>? Volumes { get; init; }
 
     /// <summary>
+    /// 窗口标识（量测归属；内部旁带，不进帧身份与协议）。
+    /// <para>帧泵的缓存域 <c>domain</c> 就是窗口 id；阶段账按它把 submit/readback/copy 样本归到对应窗口，
+    /// 避免进程级静态账串窗。空串 = 无窗口身份（测试/无窗口路径），样本不计入任何窗口分位。</para>
+    /// </summary>
+    internal string WindowId { get; init; } = string.Empty;
+
+    /// <summary>
     /// 本帧玻璃声明的模糊 σ（DIP；已过选层与预算钳制；0 = 本帧无玻璃）。
     /// <para>引擎按它烘焙模糊底并把同一个值作为着色器的模糊参考，声明因此直接决定模糊幅度；
     /// 引擎侧不再存在「与令牌同值」的参考常量。</para>
     /// </summary>
     public float GlassBlurSigmaDip { get; init; }
+
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；空 ⇒ 不携带）。它不参与
+    /// <see cref="EngineSurfaceBridge.FrameTokenOf"/>：身份决定「帧属于谁」，token 决定「帧是什么内容」，
+    /// 两者混用会让内容变化被误判成换了所有者。
+    /// </summary>
+    public string Subject { get; init; } = string.Empty;
 }
 
 /// <summary>整帧光照参数（与引擎契约同序）。</summary>
@@ -81,6 +95,9 @@ public sealed record EngineSurfaceFrame(
 {
     /// <summary>本帧引擎侧降级项（协议 <c>degradations[]</c> 的结构化投影；位置参数未变，调用方零改动）。</summary>
     public SurfaceDegradationSet Degradations { get; init; } = SurfaceDegradationSet.Empty;
+
+    /// <summary>该帧的生产者身份（引擎回显提交时的 subject；空 ⇒ 旧协议/无所有者）。</summary>
+    public string Subject { get; init; } = string.Empty;
 
     public bool HasPixels => Rgba.Length > 0;
 }
@@ -294,11 +311,15 @@ public static partial class EngineSurfaceBridge
                 request.Width, request.Height, request.Dpi,
                 0, items.Count,
                 SurfaceFrameBand.Of(itemsShm), SurfaceFrameBand.Of(outputShm),
-                request.GlassBlurSigmaDip);
+                request.GlassBlurSigmaDip)
+            {
+                Subject = request.Subject,
+            };
             var json = BuildRequest(
                 envelope, request, textureShm, textureWidth, textureHeight,
                 volumeShm, volumeCount, frameSequence, volumeBandToken, backdropPublish);
             string? response;
+            var submitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 invoked = true;
@@ -315,6 +336,13 @@ public static partial class EngineSurfaceBridge
                 reason = SurfaceReasonCode.Of(SurfaceReason.PortCallException) + ":" + ex.GetType().Name;
                 return null;
             }
+            finally
+            {
+                SurfaceFrameStageAccount.RecordSubmit(
+                    request.WindowId,
+                    (System.Diagnostics.Stopwatch.GetTimestamp() - submitStarted) * 1000d
+                    / System.Diagnostics.Stopwatch.Frequency);
+            }
 
             if (string.IsNullOrWhiteSpace(response))
             {
@@ -322,6 +350,7 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
+            var readbackStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             using var document = JsonDocument.Parse(response);
             // 响应头判据与批量同一实现（FrameResponseReader）：两处各写一遍会让同一响应在两条路径得出不同结论。
             var card = FrameResponseReader.ReadCard(document.RootElement);
@@ -341,7 +370,18 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
-            return ComposeFrame(card, request, rgba, degradations);
+            SurfaceFrameStageAccount.RecordReadback(
+                request.WindowId,
+                (System.Diagnostics.Stopwatch.GetTimestamp() - readbackStarted) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency);
+            var copyStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            var composed = ComposeFrame(card, request, rgba, degradations);
+            SurfaceFrameStageAccount.RecordCopyMap(
+                request.WindowId,
+                (System.Diagnostics.Stopwatch.GetTimestamp() - copyStarted) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency,
+                rgba.Length);
+            return composed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -369,7 +409,9 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 帧 token（同视口/同绘制项/同光/同背景 ⇒ 同帧）。
+    /// 帧 token（同视口/同绘制项/同背板结构/同体积/同预算 ⇒ 同帧）。
+    /// <para>token 是**内容身份**，不含光照与背板发布版本：两者随指针/重采每拍变化，
+    /// 进键会让缓存键每拍漂移（结构性 miss）；它们作为请求参数单独传递。</para>
     /// <para>绘制项的**全部像素字段**都进键：玻璃档位（模糊/折射/色散/菲涅耳）就落在 Param0..3，
     /// 不进键会在切档后复用旧档位像素（同一材质/光/尺寸 ⇒ 假命中）。</para>
     /// <para>键的载体是**定长二进制**（量化后的定点整数），不再逐字段 <c>float.ToString</c>：
@@ -380,9 +422,9 @@ public static partial class EngineSurfaceBridge
     {
         var volumes = request.Volumes;
         var volumeCount = volumes?.Count ?? 0;
-        // 头 88 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
+        // 头 72 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
         // 小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
-        var size = 88 + items.Count * 60 + 4 + volumeCount * 48;
+        var size = 72 + items.Count * 60 + 4 + volumeCount * 48;
         // 大帧租用 ArrayPool，不再每次都分配（P3 的可消部分：稳态零分配；键的内容与量化完全不变）。
         byte[]? rented = null;
         Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : (rented = ArrayPool<byte>.Shared.Rent(size));
@@ -391,11 +433,12 @@ public static partial class EngineSurfaceBridge
         WriteInt(buffer, ref offset, request.Width);
         WriteInt(buffer, ref offset, request.Height);
         WriteInt(buffer, ref offset, request.Dpi);
-        WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.LightToken));
         WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.Quality));
+        // 帧 token 只承载「内容身份」：几何/材质（items）/背板结构/体积/预算。
+        // LightToken 与 Backdrop.Version 是随时间变化的执行身份，进键会让指针/光照每拍换键 ⇒ 结构性 miss。
+        // 光照与背板发布版本作为请求参数单独传递，不进内容键。
         WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.Backdrop?.Transport));
         WriteInt(buffer, ref offset, (int)(request.Backdrop?.Kind ?? UiBackend.SurfaceTextureKind.None));
-        WriteLong(buffer, ref offset, request.Backdrop?.Version ?? 0L);
         // 覆盖区/原点：旧键用 F1（0.1 像素），这里同样按 ×10 量化，保住「抖动 0.05 像素仍命中」。
         WriteInt(buffer, ref offset, Quantize(request.Backdrop?.Coverage.Width ?? 0f, 10f));
         WriteInt(buffer, ref offset, Quantize(request.Backdrop?.Coverage.Height ?? 0f, 10f));
@@ -474,6 +517,7 @@ public static partial class EngineSurfaceBridge
             string.Empty)
         {
             Degradations = degradations,
+            Subject = card.Subject,
         };
 
     private const ulong FnvOffset = FrameFingerprint.FnvOffset;
@@ -513,7 +557,10 @@ public static partial class EngineSurfaceBridge
             envelope.ItemCount,
             envelope.Output.Present ? envelope.Output.Name : null,
             batchCard ? envelope.ItemOffset : null,
-            envelope.HasGlassBlur ? envelope.GlassBlurSigmaDip : null));
+            envelope.HasGlassBlur ? envelope.GlassBlurSigmaDip : null)
+        {
+            Subject = envelope.Subject,
+        });
 
     /// <summary>
     /// 帧预算段（四个上限的**唯一跨边界载体**）：引擎侧据此推导模糊配方，禁在引擎侧另立质量档常量表。
@@ -541,6 +588,8 @@ public static partial class EngineSurfaceBridge
     {
         if (request.Backdrop is { Available: true } backdrop && !string.IsNullOrEmpty(textureShm))
         {
+            // 绝对裁片原点与发布键同源（同一派生函数），引擎侧身份用它而不是「卡片相对」的 originX/Y。
+            var key = BackdropKeyOf(backdrop);
             builder.Append(",\"backdrop\":{\"transport\":\"shm\",\"shm\":\"").Append(Escape(textureShm)).Append('"');
             // 背景覆盖区是 DIP；外部 shm 未给像素尺寸时按 DPI 换算，禁把 DIP 当 px 直接读长度。
             var backdropScale = UiScale.FromDpi(backdrop.Dpi).Scale;
@@ -554,6 +603,8 @@ public static partial class EngineSurfaceBridge
             builder.Append(",\"version\":").Append(backdrop.Version);
             builder.Append(",\"originX\":").Append(backdrop.OriginX.ToString("F2", CultureInfo.InvariantCulture));
             builder.Append(",\"originY\":").Append(backdrop.OriginY.ToString("F2", CultureInfo.InvariantCulture));
+            builder.Append(",\"cropX\":").Append(key.CropXPx);
+            builder.Append(",\"cropY\":").Append(key.CropYPx);
             builder.Append('}');
             return;
         }
@@ -757,6 +808,23 @@ public static partial class EngineSurfaceBridge
     public static int BackdropCacheCount => _backdropSections.Count;
 
     /// <summary>
+    /// 背景身份的唯一派生（发布键 = 段缓存键 = 线格式 crop 字段同源）。
+    /// <para>视图取 <see cref="SurfaceBackdropView.FieldOrigin"/> 的**场坐标**原点（scratch 复用缓冲的 SourceBounds
+    /// 是局部 (0,0,w,h)，用它会让同尺寸不同位置共用一份裁片）；位图取 (0,0)。
+    /// 已发布段名（<c>string</c>）无法还原原点，按 (0,0) 表示，位置区分由 shm 承担。</para>
+    /// </summary>
+    private static SurfaceBackdropKey BackdropKeyOf(UiBackend.SurfaceTextureFrame frame)
+        => frame.Content switch
+        {
+            SurfaceBackdropView view => new SurfaceBackdropKey(
+                frame.Version, view.Width, view.Height,
+                ((IBackdropBitmapSource)view).FieldOrigin.X, ((IBackdropBitmapSource)view).FieldOrigin.Y),
+            System.Drawing.Bitmap bitmap => new SurfaceBackdropKey(
+                frame.Version, bitmap.Width, bitmap.Height, 0, 0),
+            _ => new SurfaceBackdropKey(frame.Version, 0, 0, 0, 0),
+        };
+
+    /// <summary>
     /// 把背景载荷写入共享内存（RGBA 直通）；无位图/已有 shm 名 ⇒ 不新建。
     /// <para>
     /// 背景载荷有两种：<c>Bitmap</c>（旧裁片，整张拷）与 <see cref="SurfaceBackdropView"/>（只读视图，
@@ -799,8 +867,7 @@ public static partial class EngineSurfaceBridge
             }
 
             // 裁片键取视图在场坐标里的矩形：同版本不同裁片必须分键，否则会拿别的卡裁片喂本卡。
-            var bounds = backdropView.SourceBounds;
-            var key = new SurfaceBackdropKey(backdrop.Version, viewWidth, viewHeight, bounds.X, bounds.Y);
+            var key = BackdropKeyOf(backdrop);
             return PublishBackdrop(key, rgba => backdropView.CopyToRgba(rgba), out name, out publishReason);
         }
 
@@ -817,7 +884,7 @@ public static partial class EngineSurfaceBridge
             }
 
             // 整张位图（旧裁片）没有裁片键：原点恒 0，同版本同尺寸即同一份内容。
-            var key = new SurfaceBackdropKey(backdrop.Version, bitmapWidth, bitmapHeight, 0, 0);
+            var key = BackdropKeyOf(backdrop);
             return PublishBackdrop(key, rgba => ReadBitmapRgba(bitmap, bitmapWidth, bitmapHeight, rgba), out name, out publishReason);
         }
 
@@ -1104,13 +1171,17 @@ public static partial class EngineSurfaceBridge
     private static bool IsTextureSizeValid(int width, int height)
         => SurfaceFrameContract.IsValidDimension(width) && SurfaceFrameContract.IsValidDimension(height);
 
-    /// <summary>把位图整张读成 RGBA（BGRA → RGBA，直通），写入调用方提供的池化缓冲。</summary>
+    /// <summary>
+    /// 把位图整张读成 RGBA（预乘 BGRA → 去预乘 + 通道交换），写入调用方提供的池化缓冲。
+    /// <para>与 <c>IBackdropView.CopyToRgba</c> 用同一条预乘口径：发布段里的像素必须是直通 RGBA，
+    /// 否则预乘位图会被再乘一次（暗边/半透明发黑）。</para>
+    /// </summary>
     private static void ReadBitmapRgba(System.Drawing.Bitmap bitmap, int width, int height, byte[] rgba)
     {
         var data = bitmap.LockBits(
             new System.Drawing.Rectangle(0, 0, width, height),
             System.Drawing.Imaging.ImageLockMode.ReadOnly,
-            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         try
         {
             var row = new byte[width * 4];
@@ -1120,10 +1191,21 @@ public static partial class EngineSurfaceBridge
                 var target = y * row.Length;
                 for (var x = 0; x < row.Length; x += 4)
                 {
-                    rgba[target + x] = row[x + 2];
-                    rgba[target + x + 1] = row[x + 1];
-                    rgba[target + x + 2] = row[x];
-                    rgba[target + x + 3] = row[x + 3];
+                    var b = row[x];
+                    var g = row[x + 1];
+                    var r = row[x + 2];
+                    var a = row[x + 3];
+                    if (a is > 0 and < 255)
+                    {
+                        r = (byte)Math.Min(255, (r * 255 + a / 2) / a);
+                        g = (byte)Math.Min(255, (g * 255 + a / 2) / a);
+                        b = (byte)Math.Min(255, (b * 255 + a / 2) / a);
+                    }
+
+                    rgba[target + x] = r;
+                    rgba[target + x + 1] = g;
+                    rgba[target + x + 2] = b;
+                    rgba[target + x + 3] = a;
                 }
             }
         }

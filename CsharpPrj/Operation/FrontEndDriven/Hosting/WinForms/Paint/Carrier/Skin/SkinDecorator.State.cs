@@ -98,28 +98,7 @@ public static partial class SkinDecorator
 
     /// <summary>载体本地指针相位（悬停 = 光标在客户区；按下 = 捕获中且左键仍按下）。</summary>
     private static PointerPhase CurrentPhase(Control? control)
-    {
-        if (control is null || control.IsDisposed) return PointerPhase.Idle;
-
-        var phase = PointerPhase.Idle;
-        try
-        {
-            if (control.IsHandleCreated && control.Visible
-                && control.ClientRectangle.Contains(control.PointToClient(Control.MousePosition)))
-            {
-                phase |= PointerPhase.Hover;
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // 句柄在查询期间被销毁：按「不在上面」处理。
-        }
-
-        if (control.Capture && (Control.MouseButtons & MouseButtons.Left) != 0)
-            phase |= PointerPhase.Pressed;
-
-        return phase;
-    }
+        => control is null ? PointerPhase.Idle : WinFormsStateChannel.CurrentPointerPhase(control);
 
     /// <summary>唯一投影入口：状态真的变了才失效（未变的移动不产生重绘）。</summary>
     private static void UpdateLeafState(Control? control, PointerPhase phase)

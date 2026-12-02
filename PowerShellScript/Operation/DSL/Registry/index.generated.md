@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（200 件）
+## Agent（201 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -78,6 +78,7 @@
 | `GatherSpec` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-GatherSpec.ps1` |
 | `GenerationLayout` | full | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-GenerationLayout.ps1` |
 | `GenerationRebuildChain` | full | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-GenerationRebuildChain.ps1` |
+| `GlassAcceptancePipeline` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-GlassAcceptancePipeline.ps1` |
 | `HandoffSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-HandoffSingle.ps1` |
 | `HistoryAssemblySurface` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-HistoryAssemblySurface.ps1` |
 | `HostAccessNoRestate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-HostAccessNoRestate.ps1` |
@@ -348,7 +349,7 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（83 件）
+## Meta（86 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -392,6 +393,9 @@
 | `HtmlOwnership` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlOwnership.ps1` |
 | `HtmlWritePayloadSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlWritePayload.ps1` |
 | `HtmlWriteReportSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlWriteReportSingle.ps1` |
+| `IterationMatrix` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\IterationMatrix.gate.psd1` |
+| `IterationReadiness` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\IterationReadiness.gate.psd1` |
+| `IterationSingleSource` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\IterationSingleSource.gate.psd1` |
 | `LandingVerdictSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-LandingVerdictSingle.ps1` |
 | `LaunchContract` | fast | 0 | Launch | SingleSource | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchContract.ps1` |
 | `LaunchEntrypoint` | fast | 0 | Launch | SingleSource | `Environment\CentralTest\Tools\Gate\Meta\Check-LaunchEntrypoint.ps1` |
@@ -555,7 +559,7 @@
 | `SpecPortLedger` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecPortLedger.ps1` |
 | `SpecToolingContract` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Spec\Check-SpecToolingContract.ps1` |
 
-## TestLayout（11 件）
+## TestLayout（12 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -568,13 +572,16 @@
 | `TestPathMirror` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestPathMirror.ps1` |
 | `TestProductFreshness` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestProductFreshness.ps1` |
 | `TestRunFaceAligned` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestRunFaceAligned.ps1` |
+| `TestSourceArtifactConsistency` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceArtifactConsistency.ps1` |
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（34 件）
+## Ui（38 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
+| `CrossCarrierEvidence` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CrossCarrierEvidence.gate.psd1` |
+| `CrossCarrierParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CrossCarrierParity.gate.psd1` |
 | `FrameCarrierLeak` | fast | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FrameCarrierLeak.ps1` |
 | `FramePlanCompleteness` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FramePlanCompleteness.ps1` |
 | `PixelWriterSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-PixelWriterSingle.ps1` |
@@ -606,7 +613,9 @@
 | `SurfaceSlotDeclaration` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceSlotDeclaration.ps1` |
 | `UiAcceptance` | full | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Ui\Check-UiAcceptance.ps1` |
 | `UiBundleSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiBundleSingle.ps1` |
+| `UiConfigFreshness` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiConfigFreshness.ps1` |
 | `UiDecisionSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiDecisionSingle.ps1` |
+| `UiPipelineParity` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiPipelineParity.ps1` |
 | `UiVocabularySingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiVocabularySingle.ps1` |
 | `VisualFrameSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\VisualFrame\Check-VisualFrameSingle.ps1` |
 

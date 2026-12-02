@@ -66,6 +66,7 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
     private const string BatchKey = "Engine_SurfaceFrameBatch";
     private const string LightKey = "Engine_SampleSurfaceLight";
     private const string StatsKey = "Engine_SurfaceFrameStats";
+    private const string CapacityKey = "Engine_SurfaceFrameCapacity";
     private const string ResetKey = "Engine_SurfaceFrameReset";
     private const string VolumeIdentityKey = "Engine_SurfaceVolumeIdentity";
 
@@ -88,7 +89,8 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
             Func<int, int, int, int, string, string>? light,
             Func<string>? stats,
             Func<string>? reset,
-            Func<string, string>? volumeIdentity)
+            Func<string, string>? volumeIdentity,
+            Func<string, string>? capacity)
         {
             Frame = frame;
             Batch = batch;
@@ -96,6 +98,7 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
             Stats = stats;
             Reset = reset;
             VolumeIdentity = volumeIdentity;
+            Capacity = capacity;
         }
 
         internal Func<string, string> Frame { get; }
@@ -109,6 +112,9 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
         internal Func<string>? Reset { get; }
 
         internal Func<string, string>? VolumeIdentity { get; }
+
+        /// <summary>尺寸槽回读容量（输入形状键，输出 <c>{"capacity":n}</c>）。</summary>
+        internal Func<string, string>? Capacity { get; }
     }
 
     /// <inheritdoc />
@@ -123,6 +129,55 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
 
     /// <inheritdoc />
     public SurfacePortOwnership Ownership => SurfacePortOwnership.Surface;
+
+    /// <summary>按形状缓存的容量（容量是设备常量；不做每拍跨边界查询）。</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> CapacityByShape =
+        new(StringComparer.Ordinal);
+
+    /// <inheritdoc />
+    public int ReadbackCapacityOf(int width, int height, int dpi)
+    {
+        EnsureResolved();
+        var capacityFn = _channel?.Capacity;
+        if (capacityFn is null) return 0;
+
+        var key = width + "x" + height + "@" + Math.Max(1, dpi);
+        if (CapacityByShape.TryGetValue(key, out var cached)) return cached;
+
+        try
+        {
+            var json = capacityFn(key);
+            if (TryParseCapacity(json, out var capacity) && capacity > 0)
+            {
+                CapacityByShape[key] = capacity;
+                return capacity;
+            }
+        }
+        catch
+        {
+            // 容量是可选上报：端口异常 ⇒ 返回 0 由调用方回退，不在此制造第二本健康账。
+        }
+
+        return 0;
+    }
+
+    /// <summary>解析容量响应（<c>{"v":n,"capacity":k}</c>）；缺失/非法 ⇒ false。</summary>
+    private static bool TryParseCapacity(string? json, out int capacity)
+    {
+        capacity = 0;
+        if (string.IsNullOrWhiteSpace(json)) return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.TryGetProperty("capacity", out var value)
+                   && value.TryGetInt32(out capacity);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// 只回答"这条边界通不通"：未注册 / 有传输故障 / 可调用。
@@ -424,6 +479,7 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
             if (!ReferenceEquals(resolved?.Frame, _channel?.Frame))
             {
                 _transportFault = string.Empty;
+                CapacityByShape.Clear();
             }
 
             _channel = resolved;
@@ -443,7 +499,8 @@ internal sealed class SurfaceEnginePort : ISurfaceEnginePort
             Resolve<Func<int, int, int, int, string, string>>(LightKey),
             Resolve<Func<string>>(StatsKey),
             Resolve<Func<string>>(ResetKey),
-            Resolve<Func<string, string>>(VolumeIdentityKey));
+            Resolve<Func<string, string>>(VolumeIdentityKey),
+            Resolve<Func<string, string>>(CapacityKey));
     }
 
     /// <summary>按签名取引擎函数（签名不符 = 未注册，不靠异常表达）。</summary>

@@ -67,19 +67,27 @@ public sealed record SurfaceStageOwnership(
     public bool OwnedBy(SurfacePaintStage stage, SurfaceStageOwner owner) => Of(stage) == owner;
 
     /// <summary>
-    /// 解析所有权：只有引擎合成通道且玻璃层可达时，Base/Dynamic/PageField 归引擎；chrome/边恒归载体。
+    /// 解析所有权：只有引擎合成通道接管 Base/Dynamic/PageField；chrome/边恒归载体。
+    /// <para>判据只看**合成通道**。玻璃档位/背板瞬态不得决定阶段所有权：否则首拍无背板会把整帧
+    /// 从引擎切回 GDI，既与「无背板只摘光学项」相反，也会造成管道抖动。</para>
     /// </summary>
-    /// <param name="tier">生效玻璃层（<see cref="GlassTier.Unsupported"/> ⇒ 全部载体）。</param>
+    /// <param name="tier">保留参数（兼容旧调用点）：档位不参与所有权判定。</param>
     /// <param name="mode">宿主合成通道。</param>
     public static SurfaceStageOwnership Resolve(
         GlassTier tier,
         SurfaceCompositionMode mode)
     {
-        if (!SurfaceTierCompat.IsSupported(tier) || mode != SurfaceCompositionMode.EngineComposition)
-        {
-            return Carrier;
-        }
-
-        return EngineFrameOnly;
+        _ = tier;
+        return Resolve(mode);
     }
+
+    /// <summary>按合成通道解析所有权（唯一实现）。</summary>
+    /// <param name="mode">宿主合成通道。</param>
+    public static SurfaceStageOwnership Resolve(SurfaceCompositionMode mode)
+        => mode == SurfaceCompositionMode.EngineComposition ? EngineFrameOnly : Carrier;
+
+    /// <summary>按合成能力解析所有权（未声明/null ⇒ 载体自绘）。</summary>
+    /// <param name="composition">宿主合成能力。</param>
+    public static SurfaceStageOwnership Resolve(SurfaceCompositionCapability? composition)
+        => composition is { Mode: SurfaceCompositionMode.EngineComposition } ? EngineFrameOnly : Carrier;
 }

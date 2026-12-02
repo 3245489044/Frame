@@ -126,8 +126,7 @@ public sealed class RenderPipelineComposition : IDisposable
             layoutSystem,
             splitContainerSystem,
             styleSystem,
-            eventBindingSystem,
-            () => _disposed);
+            eventBindingSystem);
 
     }
 

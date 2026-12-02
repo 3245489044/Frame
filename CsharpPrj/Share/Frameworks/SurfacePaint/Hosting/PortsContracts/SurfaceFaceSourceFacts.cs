@@ -23,6 +23,20 @@ public readonly record struct SurfaceFaceSourceFacts(
     /// <summary>空事实（尚未完整合成过 / 跳过拍沿用上一帧时为默认值）。</summary>
     public static readonly SurfaceFaceSourceFacts Empty = default;
 
+    /// <summary>
+    /// 本拍缺面的**环节分布**（逐卡 <see cref="SurfaceCardFace.Absence"/> 的聚合）。
+    /// <para>与 <see cref="MissingFaces"/> 同源同拍：五类之和必须等于缺面卡数；
+    /// 逐卡明细在快照 <c>Cards</c> 里，日志行 <c>surface.face.absence</c> 与其一一对应。</para>
+    /// </summary>
+    public SurfaceFaceAbsenceCounts Absence { get; init; } = SurfaceFaceAbsenceCounts.Empty;
+
+    /// <summary>
+    /// 缺面集合签名（卡键 + 环节，顺序无关）。恢复预算据此判定「缺面集合是否变化」：
+    /// 变化 = 有新的结算信息，值得再补踢；连续同签名 ⇒ 有界停止。
+    /// </summary>
+    public long MissingSignature { get; init; }
+
+
     /// <summary>本帧真正产面的卡数（<see cref="EngineFaces"/> + <see cref="CpuFallbackFaces"/> + <see cref="MissingFaces"/>）。</summary>
     public int RenderableFaces => EngineFaces + CpuFallbackFaces + MissingFaces;
 

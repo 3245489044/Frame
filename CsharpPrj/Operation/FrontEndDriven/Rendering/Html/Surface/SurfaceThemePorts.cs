@@ -106,7 +106,7 @@ public sealed record SurfaceThemeGlassEvent(
 /// <param name="ScopeReason">采样契约降级原因码（空 = 正常）。</param>
 /// <param name="BlurApplied">本帧是否真的产出了模糊（产物派生：选层可模糊且产物里确有 backdrop-filter 规则）。</param>
 /// <param name="BlurSigmaPx">选层结论的模糊半径（必须与产物里的 <c>blur(Npx)</c> 逐字相等，否则即「第二真值」）。</param>
-/// <param name="BackdropRules">产物 CSS 里 <c>backdrop-filter</c> 的条数（0 = 像素上不可能有模糊，不读任何协商结论）。</param>
+/// <param name="BackdropRules">产物 CSS 里 <c>backdrop-filter</c> 的**规则条数**（0 = 像素上不可能有模糊，不读任何协商结论）。<para>它不是材质数：类规则 + 语义槽规则会重复计入，覆盖率请读 <see cref="SurfaceThemeGlassCapability.BackdropMaterials"/>。</para></param>
 /// <param name="CapabilitySource">能力来源（<c>carrier</c> / <c>assumed:&lt;源码位置&gt;</c>；取自兑现表的 <c>DeliveryCell.Source/Evidence</c>）。</param>
 /// <param name="EffectiveDeclaredTier">
 /// 声明层级（纯档名，如 <c>T4</c>；未声明 ⇒ <c>undeclared</c>）。协商门删除后与 <paramref name="DeclaredTier"/> 同源，
@@ -132,7 +132,14 @@ public sealed record SurfaceThemeGlassCapability(
     int BackdropRules = 0,
     string CapabilitySource = "",
     string EffectiveDeclaredTier = "",
-    string Reason = "");
+    string Reason = "")
+{
+    /// <summary>
+    /// 真正产出 <c>backdrop-filter</c> 的**材质数**（与 <see cref="BackdropRules"/> 的规则条数分账：
+    /// 同一材质会同时输出类规则与语义槽规则，故规则条数通常等于材质数的两倍）。
+    /// </summary>
+    public int BackdropMaterials { get; init; }
+}
 
 /// <summary>跳过原因（受控词；不携带日志文案）。</summary>
 public readonly record struct SurfaceThemeGlassSkip(

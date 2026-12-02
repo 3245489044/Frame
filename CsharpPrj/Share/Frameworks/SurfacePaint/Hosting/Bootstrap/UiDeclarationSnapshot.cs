@@ -90,7 +90,11 @@ public sealed record UiDeclarationSnapshot(
     /// <param name="key">声明键（如 <c>presentModel</c>）。</param>
     /// <param name="fallback">缺键返回的显式常量。</param>
     public string PipelineValue(string key, string fallback)
-        => Pipeline.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : fallback;
+    {
+        // 加载期已归一到 canonical；这里再归一一次，覆盖调用方传入 snake_case 别名的场景。
+        var canonical = UiPipelineVocabulary.Canonicalize(key);
+        return Pipeline.TryGetValue(canonical, out var value) && !string.IsNullOrWhiteSpace(value) ? value : fallback;
+    }
 }
 
 /// <summary>
@@ -145,7 +149,7 @@ public static class UiDeclarationLoader
             fingerprint,
             ReadString(root, "generatedFrom"),
             ReadString(root, "entryFingerprint"),
-            ReadStringMap(root, "pipeline"),
+            NormalizePipeline(ReadStringMap(root, "pipeline")),
             ReadStringMap(derived, "roleSlots"),
             ReadStringArray(derived, "slots"),
             ReadStringArray(derived, "tokens"),
@@ -179,6 +183,40 @@ public static class UiDeclarationLoader
             result[property.Name] = property.Value.ValueKind == JsonValueKind.String
                 ? property.Value.GetString() ?? string.Empty
                 : property.Value.ToString();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 管线键归一 + 未知键拒绝：camelCase/snake_case 由 <see cref="UiPipelineVocabulary"/> 统一，
+    /// 拼错键名不再静默落 fallback（构建期/加载期即红）。
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> NormalizePipeline(IReadOnlyDictionary<string, string> raw)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in raw)
+        {
+            if (UiPipelineVocabulary.IsIgnored(pair.Key))
+            {
+                continue;
+            }
+
+            var canonical = UiPipelineVocabulary.Canonicalize(pair.Key);
+            if (!UiPipelineVocabulary.IsKnown(canonical))
+            {
+                throw new InvalidOperationException(
+                    $"ui-declaration-pipeline-key-unknown: '{pair.Key}'（不在管线键词表；写错键名会静默兜底，已在加载期拒绝）");
+            }
+
+            if (result.TryGetValue(canonical, out var existing)
+                && !string.Equals(existing, pair.Value, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"ui-declaration-pipeline-key-duplicate: '{pair.Key}' 已归一到 '{canonical}' 且值冲突");
+            }
+
+            result[canonical] = pair.Value;
         }
 
         return result;
@@ -397,7 +435,7 @@ public static class UiRenderPlanFactory
     }
 
     /// <summary>
-    /// 透明度策略解析（声明词表 = structural / opaque / property-opaque）。
+    /// 透明度策略解析（声明词表 = structural / opaque，唯一解析点 = <see cref="UiAlphaPolicyWords"/>）。
     /// <para>缺键或值域外 ⇒ <b>fail-fast</b>（ERR-5）：声明删键时不允许运行期静默回落成另一套语义；
     /// 门禁 UB11 同时判「键存在 ∧ 值域合法」，两侧同口径。</para>
     /// </summary>
@@ -405,13 +443,10 @@ public static class UiRenderPlanFactory
     private static UiAlphaPolicy ParseAlpha(UiDeclarationSnapshot snapshot, string key)
     {
         var raw = snapshot.PipelineValue(key, string.Empty).Trim().ToLowerInvariant();
-        return raw switch
-        {
-            "structural" => UiAlphaPolicy.Structural,
-            "opaque" => UiAlphaPolicy.Opaque,
-            "property-opaque" => UiAlphaPolicy.PropertyOpaque,
-            _ => throw new InvalidOperationException(
-                $"ui-declaration-alpha-invalid: '{key}'='{raw}'（词表 structural|opaque|property-opaque；缺键即声明不合格）"),
-        };
+        return UiAlphaPolicyWords.TryParse(raw, out var policy)
+            ? policy
+            : throw new InvalidOperationException(
+                $"ui-declaration-alpha-invalid: '{key}'='{raw}'（词表 {UiAlphaPolicyWords.Structural}"
+                + $"|{UiAlphaPolicyWords.Opaque}；缺键即声明不合格）");
     }
 }

@@ -1,6 +1,8 @@
 #nullable enable
 
+using System;
 using System.Windows.Forms;
+using FrontEndDriven.InputSurface;
 using Share.Conversation.Rendering.Surface;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Foundation;
@@ -22,6 +24,31 @@ public static class WinFormsControlFamilyMap
         var byDescriptor = SurfaceControlFamilyRegistry.For(typeKey);
         if (byDescriptor is not null) return byDescriptor;
         return control is null ? null : SurfaceControlFamilyRegistry.For(RuntimeKey(control));
+    }
+
+    /// <summary>
+    /// 输入面兑现入口（shadow）：运行时类型识别 → 语义 profile → 逐部件有效出口。
+    /// <para>控件类型只在本方法（识别边界）读取一次；解析器不读控件实例，也不写任何控件属性。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="typeKey">描述符类型键（可空；优先于运行时识别）。</param>
+    /// <param name="hostFace">宿主 face 事实。</param>
+    public static InputSurfacePlan InputSurfacePlanOf(
+        Control control, string? typeKey, InputHostFace hostFace)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+
+        // RichTextBox 与 TextBox 共享 TextBoxBase 族键；输入 profile 必须显式区分富文本。
+        var type = string.IsNullOrWhiteSpace(typeKey)
+            ? control is RichTextBox ? "richtextbox" : RuntimeKey(control)
+            : typeKey!.Trim().ToLowerInvariant();
+        var multiline = control is TextBoxBase { Multiline: true };
+        var editable = control is ComboBox combo
+            ? combo.DropDownStyle != ComboBoxStyle.DropDownList
+            : (bool?)null;
+
+        return InputSurfacePolicy.PlanForControl(
+            type, multiline, editable, InputSurfaceCarrierKind.WinForms, hostFace);
     }
 
     /// <summary>

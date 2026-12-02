@@ -446,11 +446,15 @@ public sealed class HostMountService : IEntityLifecycleSubscriber, IContainerLif
     /// <summary>挂载状态查询（Registered/Mounted/Orphaned 三态契约）。</summary>
     public ContainerMountState GetMountState(string scopeOrHostKey)
     {
-        var id = ResolveHostId(scopeOrHostKey);
-        if (id == null) return ContainerMountState.Orphaned;
+        var handle = _registry.ResolveByScopeOrHostKey(scopeOrHostKey);
+        if (handle == null) return ContainerMountState.Orphaned;
 
-        return IsMounted(id)
-            ? ContainerMountState.Mounted
-            : ContainerMountState.Registered;
+        // 三态必须原样透出：已登记但已卸载（Orphaned）与「已登记尚未挂载」（Registered）是不同事实。
+        return handle.State switch
+        {
+            MountState.Mounted => ContainerMountState.Mounted,
+            MountState.Orphaned => ContainerMountState.Orphaned,
+            _ => ContainerMountState.Registered,
+        };
     }
 }

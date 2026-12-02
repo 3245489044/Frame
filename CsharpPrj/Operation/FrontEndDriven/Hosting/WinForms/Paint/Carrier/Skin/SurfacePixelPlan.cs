@@ -1,28 +1,11 @@
 #nullable enable
 
-using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Carrier;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
-
-/// <summary>
-/// 像素写者（**唯一分派结果**）：与声明面的 <c>surface</c> 列一一对应，载体不得自选。
-/// <para>为什么只有三种：声明词表里 <c>image</c> 当前 0 个槽使用（<c>SurfaceSlots.g.cs</c>），
-/// 一律保留第四种写者就是「代码里存在、声明里不存在的通路」（<c>ANTI-DUAL-PATH</c>）。</para>
-/// </summary>
-internal enum SurfaceWriterKind
-{
-    /// <summary>整窗合成切片：贴同代合成图里属于自己的那块（原生文字仍由控件绘制）。</summary>
-    ComposerSlice = 0,
-
-    /// <summary>属性面：<c>BackColor</c> 直写（声明即接受 A=255）。</summary>
-    Property = 1,
-
-    /// <summary>平台面：本栈不落笔。</summary>
-    Platform = 2,
-}
 
 /// <summary>
 /// 「这块控件的像素由谁写」的**唯一裁决结果**。
@@ -36,49 +19,17 @@ internal enum SurfaceWriterKind
 /// <param name="WholeWindowComposed">本窗口整窗合成是否已接管（present model = composed）。</param>
 /// <param name="Writer">写者分派（由归属 × 声明面形态唯一决定）。</param>
 /// <param name="SurfaceForm">声明面的像素面形态原值（空 = 未登记）。</param>
-/// <param name="UndeclaredWriter">写者无声明依据（形态缺失/未登记槽）——必须可见化，不得静默放行。</param>
+/// <param name="UndeclaredWriter">写者无声明依据（形态缺失/未登记槽）；结构事实，不参与放行判定。</param>
 internal readonly record struct SurfacePixelPlan(
     SurfaceRenderOwner Owner,
     bool WholeWindowComposed,
     SurfaceWriterKind Writer,
     string SurfaceForm,
-    bool UndeclaredWriter)
-{
-    /// <summary>像素由合成器（卡面/整窗合成）产出。</summary>
-    internal bool CompositeOwns => Owner == SurfaceRenderOwner.Composer;
-
-    /// <summary>像素由控件自己写（属性面 A=255 / 平台原生）：不得被背板或切片再写一次。</summary>
-    internal bool SelfPaints => Owner != SurfaceRenderOwner.Composer;
-}
+    bool UndeclaredWriter);
 
 /// <summary>像素产出裁决的唯一入口（所有消费方只读本类，禁各自再判）。</summary>
 internal static class SurfacePixelPlanRules
 {
-    private static long _composerSlice;
-    private static long _property;
-    private static long _platform;
-    private static long _undeclared;
-
-    /// <summary>装配计数（attach 期每条一次）：写者分派的运行期判据载体（B0/B6 复算）。</summary>
-    /// <param name="writer">分派出的写者。</param>
-    /// <param name="undeclared">该写者是否缺声明依据。</param>
-    internal static void NoteWriter(SurfaceWriterKind writer, bool undeclared)
-    {
-        switch (writer)
-        {
-            case SurfaceWriterKind.ComposerSlice: Interlocked.Increment(ref _composerSlice); break;
-            case SurfaceWriterKind.Property: Interlocked.Increment(ref _property); break;
-            default: Interlocked.Increment(ref _platform); break;
-        }
-
-        if (undeclared) Interlocked.Increment(ref _undeclared);
-    }
-
-    /// <summary>写者计数快照（进程级累计；不下沉为第二本账）。</summary>
-    internal static (long ComposerSlice, long Property, long Platform, long Undeclared) Snapshot()
-        => (Interlocked.Read(ref _composerSlice), Interlocked.Read(ref _property),
-            Interlocked.Read(ref _platform), Interlocked.Read(ref _undeclared));
-
     /// <summary>取控件的像素产出计划。</summary>
     /// <param name="control">目标控件（null ⇒ Platform，未装配语义）。</param>
     /// <param name="form">窗口根（null ⇒ 现查）。</param>
@@ -108,17 +59,17 @@ internal static class SurfacePixelPlanRules
         switch (form)
         {
             case SurfaceForms.Slice:
-                return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.ComposerSlice, form, false);
+                return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.Composer, form, false);
             case SurfaceForms.Image:
                 // 声明里存在这个词，但当前 0 个槽使用；一旦被使用即「第四写者」，必须可见化。
-                return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.ComposerSlice, form, true);
+                return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.Composer, form, true);
             case SurfaceForms.Property:
                 return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.Property, form, true);
             case SurfaceForms.None:
                 return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.Platform, form, true);
             default:
                 // 形态缺失（未登记槽/未装载声明）：按归属兜底，但必须记账（禁静默当已裁决）。
-                return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.ComposerSlice, form, true);
+                return new SurfacePixelPlan(owner, composed, SurfaceWriterKind.Composer, form, true);
         }
     }
 

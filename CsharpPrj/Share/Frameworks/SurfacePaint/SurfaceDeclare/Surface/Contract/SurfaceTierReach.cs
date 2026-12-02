@@ -47,7 +47,7 @@ public readonly record struct SurfaceTierReach(
     /// <param name="admission">载体准入。</param>
     public static SurfaceTierReach Of(
         SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
+        SurfaceTextureFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,
@@ -66,9 +66,10 @@ public readonly record struct SurfaceTierReach(
     public static SurfaceTierIds IdsOf(SurfaceHostFactsSnapshot? facts)
     {
         if (facts is null) return new SurfaceTierIds(null, null, null);
-        var declared = facts.Declared is { IsDeclared: true } d ? IdOf(d.Tier) : null;
-        var reachable = facts.Composition is null ? null : IdOf(facts.Composition.MaxTier);
-        var budget = facts.BudgetDeclared && facts.Budget is not null ? IdOf(facts.Budget.MaxTier) : null;
+        // 三键只读快照投影：未声明/未声明预算的解包不再在本类各写一遍。
+        var declared = IdOf(facts.DeclaredTierOrNull);
+        var reachable = IdOf(facts.Composition.MaxTier);
+        var budget = IdOf(facts.DeclaredBudgetOrNull?.MaxTier);
         return new SurfaceTierIds(declared, reachable, budget);
 
         static string? IdOf(GlassTier? tier)

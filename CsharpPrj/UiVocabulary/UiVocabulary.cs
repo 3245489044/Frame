@@ -130,6 +130,18 @@ public enum UiBackdropKind
 
     /// <summary>引擎场景（3D 场景玻璃）。</summary>
     EngineScene = 5,
+
+    /// <summary>声明页场（窗口的页面场切片；无控件内容）。</summary>
+    PageField = 6,
+
+    /// <summary>父面板合成（控件所在父容器的子树快照）。</summary>
+    ParentComposite = 7,
+
+    /// <summary>整窗合成（窗口客户区的控件树快照）。</summary>
+    WindowComposite = 8,
+
+    /// <summary>桌面捕获（逐像素桌面透明）。</summary>
+    Desktop = 9,
 }
 
 /// <summary>
@@ -164,6 +176,10 @@ public static class UiBackdropWords
         "screen-capture" => UiBackdropKind.ScreenCapture,
         "engine-texture" => UiBackdropKind.EngineTexture,
         "engine-scene" => UiBackdropKind.EngineScene,
+        "pagefield" or "page-field" => UiBackdropKind.PageField,
+        "parent-composite" => UiBackdropKind.ParentComposite,
+        "window-composite" => UiBackdropKind.WindowComposite,
+        "desktop" => UiBackdropKind.Desktop,
         _ => UiBackdropKind.None,
     };
 }

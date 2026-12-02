@@ -82,6 +82,19 @@ public static class SurfaceCarrierRegistry
         lock (Gate) return ByCarrier.TryGetValue(carrierId, out var ability) ? ability : null;
     }
 
+    /// <summary>
+    /// 载体别名 → 登记载体 id（**唯一归一实现**）：登记命中 ⇒ <see cref="SurfaceCarrierAbility.CarrierId"/>；
+    /// 未登记 ⇒ 原样返回（不猜测）；空 ⇒ 默认载体。
+    /// <para>读写两侧都经此归一，别名槽不再产生「写了 alias、读了 canonical」的静默空槽。</para>
+    /// </summary>
+    /// <param name="carrierId">载体 id 或已登记的别名。</param>
+    public static string CanonicalCarrier(string? carrierId)
+    {
+        if (carrierId is not { Length: > 0 }) return SurfaceHostFacts.DefaultCarrier;
+        var ability = For(carrierId);
+        return ability?.CarrierId ?? carrierId;
+    }
+
     /// <summary>按控件类型键取能力（未登记 ⇒ null，禁按名字猜）。</summary>
     /// <param name="controlTypeKey">运行时类型键。</param>
     public static SurfaceCarrierAbility? ForControl(string? controlTypeKey)

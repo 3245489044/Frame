@@ -320,9 +320,9 @@ public static class SurfacePaintEngine
                 if (!valid) return false;
                 // 选层判死（玻璃不可画）⇒ 与 CSS 同语义：整层不落笔并记账，**不得**回落到层字面量
                 // （那会让「声明不支持的载体」悄悄拿到一张模糊底）。
-                // 判据用 EmitsBackdrop（档位 ∧ 兑现），不用 SupportsBlur：背板内容为空/平坦时光学项被摘除
-                // （BlurSigma=0），此时玻璃仍可画——只剩染色/润边，不能整层跳过（那会再次变成「玻璃消失」）。
-                if (glass is { EmitsBackdrop: false })
+                // 判据用 IsGlass（仍是玻璃面），不用 EmitsBackdrop：背板内容为空/平坦时光学项被摘除
+                // （BlurSigma=0 ⇒ EmitsBackdrop=false），此时玻璃仍可画——只剩染色/润边，不能整层跳过。
+                if (glass is { IsGlass: false })
                 {
                     skipped.Add("backdrop-glass-unsupported");
                     degraded = true;
@@ -353,13 +353,30 @@ public static class SurfacePaintEngine
                     {
                         if (path is not null) graphics.SetClip(path);
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
+                        var blurStageBegin = System.Diagnostics.Stopwatch.GetTimestamp();
                         // 模糊结果归本层所有：每次落笔算一次、就地释放（不再留跨帧的第二份模糊缓存）。
                         using var blurred = SurfaceRaster.Blur(
                             backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, UiScale.FromDpi(graphics.DpiX).Scale));
                         SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
+                        // 阶段账需要窗口身份；本兼容绘制入口没有窗口键（生产路径已不走这里），
+                        // 传 null 即「不计入任何窗口分位」——不再用无窗口样本污染窗口 p50/p95。
+                        SurfaceFrameStageAccount.RecordBlur(
+                            null,
+                            (System.Diagnostics.Stopwatch.GetTimestamp() - blurStageBegin) * 1000d
+                            / System.Diagnostics.Stopwatch.Frequency,
+                            backdrop.Width * backdrop.Height);
                         // 裁片 = 卡 ⊕ 模糊外扩（02 §3.6）：核在卡边不被 clamp，故只取中心卡区落回 bounds。
+                        // 本路径的裁片由调用方按对称余量生成，这里显式给出卡区位置（不再走对称反推重载）。
+                        var innerCard = new Rectangle(
+                            Math.Max(0, (blurred.Width - bounds.Width) / 2),
+                            Math.Max(0, (blurred.Height - bounds.Height) / 2),
+                            Math.Min(bounds.Width, blurred.Width),
+                            Math.Min(bounds.Height, blurred.Height));
                         graphics.DrawImage(
-                            blurred, bounds, SurfaceFaceGeometry.BackdropInnerSource(blurred.Size, bounds.Size),
+                            blurred, bounds,
+                            SurfaceFaceGeometry.BackdropInnerSource(
+                                new Rectangle(Point.Empty, blurred.Size), innerCard,
+                                new Rectangle(Point.Empty, blurred.Size)),
                             GraphicsUnit.Pixel);
                     }
                     finally

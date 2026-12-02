@@ -59,7 +59,8 @@ param(
     [string]$LookTablePath = '',
     [string]$SpecPath = '',
     [string]$ReasonPath = '',
-    [string]$RegistryPath = ''
+    [string]$RegistryPath = '',
+    [string]$ComputeEnumPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -205,11 +206,12 @@ $inputs = [ordered]@{
     Declaration = if ($DeclarationPath) { $DeclarationPath } else { Join-Path $Root 'Config\ui\appearance.ushar' }
     Product     = if ($ProductPath) { $ProductPath } else { Join-Path $Root 'Config\ui\surface.generated.json' }
     Baseline    = if ($BaselinePath) { $BaselinePath } else { Join-Path $PSScriptRoot 'glass-consistency.baseline.json' }
-    Contract    = if ($ContractPath) { $ContractPath } else { Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceCapabilityContract.cs' }
+    Contract    = if ($ContractPath) { $ContractPath } else { Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceCapabilityContract.cs' }
     LookTable   = if ($LookTablePath) { $LookTablePath } else { Join-Path $Root 'Frame\CsharpPrj\Plate\Surface\SurfaceGlassLookTable.cs' }
     Spec        = if ($SpecPath) { $SpecPath } else { Join-Path $Root 'Frame\CsharpPrj\Plate\Surface\SurfaceGlassSpec.cs' }
-    Reason      = if ($ReasonPath) { $ReasonPath } else { Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint.Contracts\SurfaceReason.cs' }
+    Reason      = if ($ReasonPath) { $ReasonPath } else { Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\Contracts\SurfaceReason.cs' }
     Registry    = if ($RegistryPath) { $RegistryPath } else { Join-Path $Root 'Environment\CentralTest\Tools\Gate\Registry\surface.degrade-reasons.registry.json' }
+    ComputeEnum = if ($ComputeEnumPath) { $ComputeEnumPath } else { Join-Path $Root 'Frame\CsharpPrj\UiVocabulary\UiVocabulary.cs' }
 }
 
 function ConvertTo-RelativeForDisplay {
@@ -359,9 +361,9 @@ function Invoke-GlassJudgments {
     if (& $needed 'Contract') {
         $contractText = $Texts['Contract']
         # 槽名常量表（SurfaceSlotNames）：契约书写引用常量，本门必须解析出同一拼写，否则词表会静默少一项。
-        $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'
+        $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'
         if (-not (Test-Path -LiteralPath $slotNamesPath)) {
-            $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\Conversation\Rendering\Surface\Model\SurfaceSlotNames.cs'
+            $slotNamesPath = Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'
         }
         $slotNames = New-OrdinalMap
         if (Test-Path -LiteralPath $slotNamesPath) {
@@ -400,7 +402,7 @@ function Invoke-GlassJudgments {
 
         # 单一真源（D1）：槽结构事实 = 声明产物 SurfaceSlots.g.cs 的 SurfaceSlotDeclaration 列表。
         # 契约里的 StructuralSlots / LeafSlots / BackdropStructuralExceptions 都是它的投影，不再解析契约内的初始化块。
-        $generatedSlotsPath = Join-Path $Root 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlots.g.cs'
+        $generatedSlotsPath = Join-Path $Root 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceSlots.g.cs'
         if (Test-Path -LiteralPath $generatedSlotsPath) {
             $generatedText = Get-Content -LiteralPath $generatedSlotsPath -Raw
             foreach ($m in [regex]::Matches($generatedText, 'new SurfaceSlotDeclaration\(\s*(?:SurfaceSlotNames\.(?<const>\w+)|"(?<slot>[a-z_]+)")\s*,\s*"[^"]*"\s*,\s*"(?<backdrop>[a-z-]+)"\s*,\s*"(?<reason>[^"]*)"\s*\)')) {
@@ -457,23 +459,22 @@ function Invoke-GlassJudgments {
     $featureToken = New-OrdinalMap
     if (& $needed 'Spec') {
         $specText = $Texts['Spec']
-        $orderedBlock = Get-InitializerBlock -Text $specText -Signature 'public static readonly SurfaceGlassFeature[] Ordered'
-        if ($orderedBlock) {
-            $featureOrder = @([regex]::Matches($orderedBlock, 'SurfaceGlassFeature\.(?<f>\w+)') | ForEach-Object { $_.Groups['f'].Value })
+        # 特征序与机器词必须从登记表派生（新增光学项只登记、不改词表）。
+        if ($specText -notmatch 'public static readonly SurfaceGlassFeature\[\] Ordered\s*=\s*BuildOrdered\(\)') {
+            $localViolations.Add('[GL0] SurfaceGlassFeature.Ordered 未从登记表派生（code: program-unavailable）')
         }
-        foreach ($m in [regex]::Matches($specText, 'SurfaceGlassFeature\.(?<f>\w+)\s*=>\s*"(?<t>[a-z]+)"')) {
-            $featureToken[$m.Groups['f'].Value] = $m.Groups['t'].Value
+        elseif ($specText -notmatch '(?s)BuildOrdered\(\).*?SurfaceGlassParameterRegistry\.All') {
+            $localViolations.Add('[GL0] SurfaceGlassFeature.BuildOrdered 未遍历 SurfaceGlassParameterRegistry.All')
         }
-        $defaultToken = [regex]::Match($specText, '_\s*=>\s*"(?<t>[a-z]+)"')
-        if ($defaultToken.Success -and $featureOrder.Count -gt 0) {
-            $featureToken[$featureOrder[$featureOrder.Count - 1]] = $defaultToken.Groups['t'].Value
+        if ($specText -notmatch 'SurfaceGlassParameterRegistry\.CapabilityTokenOf\(feature\)') {
+            $localViolations.Add('[GL0] SurfaceGlassFeature.TokenOf 未委托到登记表（code: program-unavailable）')
         }
-        if ($featureOrder.Count -eq 0 -or $featureToken.Count -lt $featureOrder.Count) {
-            $localViolations.Add('[GL0] SurfaceGlassFeature 词表未解析出（code: program-unavailable；不可判定）')
+        if ($specText -match 'SurfaceGlassFeature\.(Blur|Refract|Dispersion|Fresnel)\s*=>\s*"') {
+            $localViolations.Add('[GL0] SurfaceGlassFeature.TokenOf 仍有手写词表（第二份映射）')
         }
 
         # 兑现视图必须与档位钳制同点产出（同一 Clamp 构造点），且单写者
-        if ($specText -notmatch 'DeliveryViews\s*=\s*DeliveryViewsOf\(table,\s*tier\)') {
+        if ($specText -notmatch 'DeliveryViews\s*=\s*DeliveryViewsOf\(table,\s*tier[^)]*\)') {
             $localViolations.Add('[GL2] SurfaceGlassSpec 的 Clamp 构造点未产出 DeliveryViews（档位与兑现分叉）')
         }
         $viewCtorCount = @([regex]::Matches($specText, 'new SurfaceGlassDeliveryView\(')).Count
@@ -494,6 +495,12 @@ function Invoke-GlassJudgments {
     $assumedState = New-OrdinalMap
     if (& $needed 'LookTable') {
         $lookText = $Texts['LookTable']
+        # 特征序/机器词从登记表解析（Spec 侧已无字面量表）。
+        $registryPattern = '(?s)new\s+SurfaceGlassParameter\(\s*SurfaceGlassFeature\.(?<f>\w+)\s*,\s*"(?<decl>[^"]+)"\s*,\s*"(?<cap>[^"]+)"'
+        foreach ($m in [regex]::Matches($lookText, $registryPattern)) {
+            $featureOrder += $m.Groups['f'].Value
+            $featureToken[$m.Groups['f'].Value] = $m.Groups['cap'].Value
+        }
         $prefixBlock = Get-CodeBlockAfter -Text $lookText -Signature 'private static string[] PrefixesOf'
         if ($prefixBlock) {
             foreach ($m in [regex]::Matches($prefixBlock, 'SurfaceGlassCompute\.(?<c>\w+)\s*=>\s*new\[\]\s*\{(?<items>[^}]*)\}')) {
@@ -505,7 +512,13 @@ function Invoke-GlassJudgments {
             # `_ =>` 兜底臂 = 枚举里唯一没被显式列出的成员（禁按名字猜）
             $defaultArm = [regex]::Match($prefixBlock, '_\s*=>\s*new\[\]\s*\{(?<items>[^}]*)\}')
             if ($defaultArm.Success -and $prefixes.Count -gt 0) {
-                $enumBlock = Get-CodeBlockAfter -Text $lookText -Signature 'public enum SurfaceGlassCompute'
+                # 兑现路径枚举已迁入 Ui.Vocabulary（SurfaceGlassCompute 仅为 global alias）；
+                # 先从新位置解析，仍兼容旧位置，避免枚举搬家后门禁误判「未解析」。
+                $enumText = if ($texts.ContainsKey('ComputeEnum')) { [string]$texts['ComputeEnum'] } else { '' }
+                $enumBlock = Get-CodeBlockAfter -Text $enumText -Signature 'public enum UiGlassCompute'
+                if (-not $enumBlock) {
+                    $enumBlock = Get-CodeBlockAfter -Text $lookText -Signature 'public enum SurfaceGlassCompute'
+                }
                 $memberNames = @()
                 if ($enumBlock) {
                     $memberNames = @([regex]::Matches($enumBlock, '(?m)^\s*(?<n>[A-Za-z_]\w*)\s*=') | ForEach-Object { $_.Groups['n'].Value })
@@ -526,7 +539,7 @@ function Invoke-GlassJudgments {
             $assumedBlock = [regex]::Replace($assumedBlock, '(?m)^\s*//.*$', '')
             $engEv = [regex]::Match($assumedBlock, 'SurfaceGlassCompute\.Engine\s*=>\s*"(?<v>assumed:[^"]+)"')
             $cssEv = [regex]::Match($assumedBlock, 'SurfaceGlassCompute\.Css\s*=>\s*"(?<v>assumed:[^"]+)"')
-            $cpuEv = [regex]::Match($assumedBlock, '_\s*=>\s*feature\s*==\s*SurfaceGlassFeature\.Blur\s*\?\s*"(?<blur>assumed:[^"]+)"\s*:\s*"(?<other>assumed:[^"]+)"')
+            $cpuEv = [regex]::Match($assumedBlock, '_\s*=>\s*parameter\.DeliversOnCpu\s*\?\s*"(?<blur>assumed:[^"]+)"\s*:\s*"(?<other>assumed:[^"]+)"')
             if ($engEv.Success -and $cssEv.Success -and $cpuEv.Success) {
                 $assumedEvidence['Engine'] = $engEv.Groups['v'].Value
                 $assumedEvidence['Css'] = $cssEv.Groups['v'].Value
@@ -534,15 +547,14 @@ function Invoke-GlassJudgments {
                 $assumedEvidence['CpuOther'] = $cpuEv.Groups['other'].Value
             }
 
-            $engSt = [regex]::Match($assumedBlock, 'SurfaceGlassCompute\.Engine\s*=>\s*SurfaceGlassDeliveryState\.(?<s>\w+)')
-            $cssSt = [regex]::Match($assumedBlock, 'SurfaceGlassCompute\.Css\s*=>\s*feature\s*==\s*SurfaceGlassFeature\.Blur\s*\?\s*SurfaceGlassDeliveryState\.(?<b>\w+)\s*:\s*SurfaceGlassDeliveryState\.(?<o>\w+)')
-            $cpuSt = [regex]::Match($assumedBlock, '_\s*=>\s*feature\s*==\s*SurfaceGlassFeature\.Blur\s*\?\s*SurfaceGlassDeliveryState\.(?<b>\w+)\s*:\s*SurfaceGlassDeliveryState\.(?<o>\w+)')
-            if ($engSt.Success -and $cssSt.Success -and $cpuSt.Success) {
-                $assumedState['Engine'] = $engSt.Groups['s'].Value
-                $assumedState['CssBlur'] = $cssSt.Groups['b'].Value
-                $assumedState['CssOther'] = $cssSt.Groups['o'].Value
-                $assumedState['CpuBlur'] = $cpuSt.Groups['b'].Value
-                $assumedState['CpuOther'] = $cpuSt.Groups['o'].Value
+            # 状态：引擎恒兑现；CPU/CSS 由登记表的 DeliversOnCpu 决定（不再按 Blur 名字硬编码）。
+            $stateSt = [regex]::Match($assumedBlock, 'compute\s*==\s*SurfaceGlassCompute\.Engine\s*\|\|\s*parameter\.DeliversOnCpu\s*\?\s*SurfaceGlassDeliveryState\.(?<n>\w+)\s*:\s*SurfaceGlassDeliveryState\.(?<o>\w+)')
+            if ($stateSt.Success) {
+                $assumedState['Engine'] = $stateSt.Groups['n'].Value
+                $assumedState['CssBlur'] = $stateSt.Groups['n'].Value
+                $assumedState['CssOther'] = $stateSt.Groups['o'].Value
+                $assumedState['CpuBlur'] = $stateSt.Groups['n'].Value
+                $assumedState['CpuOther'] = $stateSt.Groups['o'].Value
             }
         }
 
@@ -982,33 +994,35 @@ function Invoke-GlassJudgments {
         $appearance = $product.appearance
         $diffs = New-Object System.Collections.Generic.List[string]
 
-        # GL4a fingerprint 自洽（手改产物）
-        $productText = $Texts['Product']
-        if ([regex]::IsMatch($productText, '[^\x00-\x7F]') -or [regex]::IsMatch($productText, '[<>&''+]')) {
-            $localViolations.Add('[GL4] 产物含非 ASCII 或 HTML 敏感字符，canonicalizer 未能证明与 System.Text.Json 默认转义一致（code: 待登记 glass-declaration-product-drift；不可判定 ≠ 通过）')
+        # GL4a fingerprint 自洽（手改产物）—— 复用生成器/运行期同一 canonicalizer（Usharp.Bundle canonical-hash），
+        # 本门不再私拷一套 ToJsonString+SHA256 口径（第三份实现已删）。
+        $productPath = [string]$Paths['Product']
+        $canonicalDll = Join-Path $RepoRoot 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
+        if (-not (Test-Path -LiteralPath $canonicalDll -PathType Leaf)) {
+            $localViolations.Add('[GL4] canonicalizer 不可用（Usharp.Bundle 未构建；code: 待登记 glass-declaration-product-drift；不可判定 ≠ 通过）')
+        }
+        elseif ([string]::IsNullOrWhiteSpace($productPath) -or -not (Test-Path -LiteralPath $productPath -PathType Leaf)) {
+            $localViolations.Add('[GL4] 产物路径缺失，指纹自洽不可判定（不可判定 ≠ 通过）')
         }
         else {
-            try {
-                $node = $productText | ConvertFrom-Json
-                $stored = [string]$node.fingerprint
-                $bodyParts = New-Object System.Collections.Generic.List[string]
-                foreach ($prop in $node.PSObject.Properties) {
-                    if ($prop.Name -eq 'fingerprint') { continue }
-                    $bodyParts.Add((ConvertTo-JsonCompact -Value $prop.Name) + ':' + (ConvertTo-JsonCompact -Value $prop.Value))
-                }
-                $body = '{' + ($bodyParts -join ',') + '}'
-                $sha = [Security.Cryptography.SHA256]::Create()
-                $hash = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($body)) | ForEach-Object { $_.ToString('x2') })
-                if ([string]::IsNullOrWhiteSpace($stored)) {
-                    $localViolations.Add('[GL4] 产物缺 fingerprint')
-                }
-                elseif ($stored -ne $hash) {
-                    $diffs.Add("fingerprint 与 body 不自洽（产物被手改而未重生成）：stored=$stored recalc=$hash")
-                }
-                $actual['product.fingerprint'] = $stored
+            $canonicalOutput = & dotnet $canonicalDll canonical-hash $productPath 2>&1
+            $canonicalExit = $LASTEXITCODE
+            $canonicalText = ($canonicalOutput | Out-String).Trim()
+            $canonicalMatch = if ($canonicalExit -eq 0) {
+                [regex]::Match($canonicalText, 'fingerprint=(?<h>[0-9a-f]+)\s+declared=(?<d>[0-9a-f]*)\s+consistent=(?<c>true|false)')
+            } else { $null }
+
+            if ($canonicalExit -ne 0) {
+                $localViolations.Add("[GL4] 产物 canonical 重算失败（code: 待登记 glass-declaration-product-drift；exit=$canonicalExit）：$canonicalText")
             }
-            catch {
-                $localViolations.Add("[GL4] 产物 canonical 重算失败（code: 待登记 glass-declaration-product-drift）：$($_.Exception.Message)")
+            elseif ($null -eq $canonicalMatch -or -not $canonicalMatch.Success) {
+                $localViolations.Add("[GL4] canonical 输出不可解析：$canonicalText")
+            }
+            else {
+                $actual['product.fingerprint'] = $canonicalMatch.Groups['h'].Value
+                if ($canonicalMatch.Groups['c'].Value -ne 'true') {
+                    $diffs.Add("fingerprint 与 body 不自洽（产物被手改而未重生成）：stored=$($canonicalMatch.Groups['d'].Value) recalc=$($canonicalMatch.Groups['h'].Value)")
+                }
             }
         }
 
@@ -1045,7 +1059,11 @@ function Invoke-GlassJudgments {
             if ($null -eq $nodeMaterial) { $diffs.Add("materials 缺记录 '$name'"); continue }
             if ([string]$nodeMaterial.decor -ne $declared.Decor) { $diffs.Add("materials.$name.decor 声明='$($declared.Decor)' 产物='$($nodeMaterial.decor)'") }
             if ([string]$nodeMaterial.fallback -ne $declared.Fallback) { $diffs.Add("materials.$name.fallback 声明='$($declared.Fallback)' 产物='$($nodeMaterial.fallback)'") }
-            if ([string]$nodeMaterial.overlap -ne $declared.Overlap) { $diffs.Add("materials.$name.overlap 声明='$($declared.Overlap)' 产物='$($nodeMaterial.overlap)'") }
+            # overlap 缺省语义 = stack（生成器源码同口径：缺键 ⇒ 消费侧按 stack 运行）。
+            # 产物缺键且声明为 stack 不算漂移；只有显式 penetrate 等非默认值缺键才红。
+            $declaredOverlap = if ([string]::IsNullOrWhiteSpace($declared.Overlap)) { 'stack' } else { $declared.Overlap }
+            $productOverlap = if ($nodeMaterial.PSObject.Properties.Name.Contains('overlap')) { [string]$nodeMaterial.overlap } else { 'stack' }
+            if ($productOverlap -ne $declaredOverlap) { $diffs.Add("materials.$name.overlap 声明='$declaredOverlap' 产物='$productOverlap'") }
             $declaredFlag = if ($nodeMaterial.PSObject.Properties.Name.Contains('decor_declared')) {
                 [bool]$nodeMaterial.decor_declared
             }

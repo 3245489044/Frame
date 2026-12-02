@@ -421,14 +421,16 @@ public static class DeclaredBundleBuilder
     /// <summary>由 <c>Config\ui</c> 闭包构建表面程序（surface-v1：容器/映射/视图单一产物）。</summary>
     /// <param name="configRoot">配置根（含 <c>ui</c> 子目录）。</param>
     /// <param name="tokensFile">token/皮肤来源（<c>ui.generated.json</c>；缺失 ⇒ 不做值替换，保持旧行为）。</param>
+    /// <param name="sourceRoot">仓库根（provenance 相对路径与运行期复算的基准；null ⇒ 取 <paramref name="configRoot"/> 的父目录）。</param>
     public static (string? Json, string Fingerprint, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
-        BuildSurfaceProgram(string configRoot, string? tokensFile = null)
+        BuildSurfaceProgram(string configRoot, string? tokensFile = null, string? sourceRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
         var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("ui", configRoot));
         var compilation = UsharpCompilationHost.Shared.Resolve(closure);
         var tokenTable = SurfaceTokenTableLoader.Load(tokensFile, out var tokenError);
-        var emitted = Usharp.Emit.UsharpSurfaceProgramEmitter.Emit(compilation, tokenTable);
+        var provenance = BuildSurfaceProvenance(closure, tokensFile, configRoot, sourceRoot);
+        var emitted = Usharp.Emit.UsharpSurfaceProgramEmitter.Emit(compilation, tokenTable, provenance);
 
         IReadOnlyList<UsharpDiagnostic> diagnostics = emitted.Diagnostics;
         if (tokenError is not null)
@@ -440,6 +442,44 @@ public static class DeclaredBundleBuilder
 
         var errors = compilation.Errors.Count + diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
         return (emitted.Json, emitted.Fingerprint ?? string.Empty, errors, diagnostics);
+    }
+
+    /// <summary>
+    /// 源输入摘要（provenance）：闭包内全部声明文件 + token 来源，路径相对仓库根（<c>/</c> 分隔）。
+    /// <para>运行期按同一份清单复算摘要即可发现「源改了但产物没重生成」。</para>
+    /// </summary>
+    private static SurfaceProgramProvenance? BuildSurfaceProvenance(
+        DeclarationClosure closure, string? tokensFile, string configRoot, string? sourceRoot)
+    {
+        var root = !string.IsNullOrWhiteSpace(sourceRoot)
+            ? Path.GetFullPath(sourceRoot!)
+            : Path.GetDirectoryName(Path.GetFullPath(configRoot));
+        if (string.IsNullOrWhiteSpace(root)) return null;
+
+        var inputs = new List<(string Path, string Text)>(closure.Sources.Count + 1);
+        foreach (var source in closure.Sources)
+        {
+            inputs.Add((RelativeTo(root!, source.Path), source.Text ?? string.Empty));
+        }
+
+        if (!string.IsNullOrWhiteSpace(tokensFile) && File.Exists(tokensFile))
+        {
+            inputs.Add((RelativeTo(root!, tokensFile!), File.ReadAllText(tokensFile!)));
+        }
+
+        return SurfaceProgramProvenance.Build(inputs);
+    }
+
+    /// <summary>绝对路径 → 相对仓库根（<c>/</c> 分隔）；越出根 ⇒ 直接失败（产物不可被运行期复算）。</summary>
+    private static string RelativeTo(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, Path.GetFullPath(path)).Replace('\\', '/');
+        if (relative.StartsWith("../", StringComparison.Ordinal) || relative == "..")
+        {
+            throw new InvalidOperationException($"provenance 源输入越出仓库根：{path}（root={root}）");
+        }
+
+        return relative;
     }
 
     /// <summary>写出 UI 声明产物（UTF-8 无 BOM；目录不存在则创建）。</summary>

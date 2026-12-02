@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using ContractFramework.Facts;
@@ -21,11 +22,22 @@ namespace Strategy.SurfaceHosting;
 /// <para><b>「合成发生过几次」只此一账</b>：本类不持有自己的合成计数，只投影
 /// <see cref="SurfaceFrameComposer.ComposeCalls"/>（生产者侧写入，skip 拍不计）与
 /// <see cref="SurfaceFrameComposer.ComposeSkips"/>；两数同源，不会再出现「健康面说合成了、合成器说没合成」。</para>
+/// <para><b>口径</b>：进程总量 = <see cref="ComposedFrames"/>；窗口累计增量 = 快照键 <c>composeCallsWindow</c>
+/// （跨窗口重入累加）。两者不同名不同义，禁止再把窗口增量写进 <c>composeCalls</c>（E1/E2）。</para>
 /// <para>crit:micro —— 快照里的计数全是 micro 统计，不得充当「渲染正确/帧可用」的放行依据
 /// （<c>AX.MacroMicroSeparation</c>）；像素正确性只能由探针/金样判定。</para>
 /// </summary>
 public static class SurfaceFrameHealth
 {
+    /// <summary>无窗口身份时的兜底账本键（单进程诊断 / 测试夹具）。</summary>
+    private const string ProcessWindow = "process";
+
+    private static readonly ConcurrentDictionary<string, WindowLedger> Windows =
+        new(StringComparer.Ordinal);
+
+    private static readonly WindowLedger ProcessLedger = new(ProcessWindow);
+
+    private static WindowLedger? _activeLedger;
     private static string? _sessionView;
     private static string? _lastBlockedReason;
     private static Func<IReadOnlyDictionary<string, object?>>? _detail;
@@ -58,11 +70,6 @@ public static class SurfaceFrameHealth
     // deliveredFrames 只回答「present 段产出过可上屏的图」，不能冒充已贴屏（2026-11-30 健康面歧义）。
     private static long _paintedBlits;
 
-    // 瞬态缺面观察（**唯一写入者** = 帧渲染器的 SurfaceTransientFaceMissingException 出口）：
-    // Unchanged 本身不携带原因，持久缺面会因此伪装成「空闲」；这两个字段把「缺面在发生」变成可读事实。
-    private static long _transientFaceBeats;
-    private static string? _lastTransientFaceReason;
-
     // 阶段身份：三本账各有唯一生产者，不得跨阶段直接比较（StageChain 是唯一合法投影口）。
     private static readonly StageId CompositionStage =
         StageId.Of("composition", "SurfaceFrameComposer");
@@ -79,7 +86,11 @@ public static class SurfaceFrameHealth
     /// 记一次「上屏段被进入」（含无宿主/无快照/无内容等早退）。**唯一写者** =
     /// <c>SurfacePresentHost.EnsureComposite</c> 入口，每进入一次记一次，与结果无关。
     /// </summary>
-    public static void RecordPresentationEntry() => Interlocked.Increment(ref _presentationEntries);
+    public static void RecordPresentationEntry()
+    {
+        Interlocked.Increment(ref _presentationEntries);
+        Interlocked.Increment(ref ActiveLedger.PresentationEntries);
+    }
 
     /// <summary>上屏段入口累计进入次数（含早退）。crit:micro</summary>
     public static long PresentationEntries => Interlocked.Read(ref _presentationEntries);
@@ -104,9 +115,18 @@ public static class SurfaceFrameHealth
     public static void RecordPresent(PresentOutcome outcome)
     {
         if (!PresentOutcomeSemantics.IsDelivered(outcome)) return;
+        var ledger = ActiveLedger;
         Interlocked.Increment(ref _deliveredFrames);
-        if (PresentOutcomeSemantics.IsFresh(outcome)) Interlocked.Increment(ref _freshDeliveredFrames);
-        Volatile.Write(ref _lastDeliveredTickMs, Environment.TickCount64);
+        Interlocked.Increment(ref ledger.DeliveredFrames);
+        if (PresentOutcomeSemantics.IsFresh(outcome))
+        {
+            Interlocked.Increment(ref _freshDeliveredFrames);
+            Interlocked.Increment(ref ledger.FreshDeliveredFrames);
+        }
+
+        var tick = Environment.TickCount64;
+        Volatile.Write(ref _lastDeliveredTickMs, tick);
+        Volatile.Write(ref ledger.LastDeliveredTickMs, tick);
     }
 
     /// <summary>
@@ -124,29 +144,14 @@ public static class SurfaceFrameHealth
     /// <para>写点 = 整窗贴图与控件块贴图的成功出口；与 <see cref="RecordPresent"/> 分列，
     /// 后者只表示「有可上屏合成图」（含复用），不能拿来判定「是否真的画到了屏幕」。</para>
     /// </summary>
-    public static void RecordPaintedBlit() => Interlocked.Increment(ref _paintedBlits);
+    public static void RecordPaintedBlit()
+    {
+        Interlocked.Increment(ref _paintedBlits);
+        Interlocked.Increment(ref ActiveLedger.PaintedBlits);
+    }
 
     /// <summary>累计真实落笔次数（整窗 + 控件块；crit:micro）。</summary>
     public static long PaintedBlits => Interlocked.Read(ref _paintedBlits);
-
-    /// <summary>累计「瞬态缺面被推迟」的拍数（每次 SurfaceTransientFaceMissingException 记一次）。crit:micro</summary>
-    public static long TransientFaceBeats => Interlocked.Read(ref _transientFaceBeats);
-
-    /// <summary>
-    /// 最近一次瞬态缺面的原因码（null = 从未发生）。
-    /// <para>与 <see cref="LastBlockedReason"/> 分列：后者描述「帧源阻塞」，本字段描述「帧已开始合成但某张卡面暂时没画出来」。</para>
-    /// </summary>
-    public static string? LastTransientFaceReason => Volatile.Read(ref _lastTransientFaceReason);
-
-    /// <summary>
-    /// 记一次瞬态缺面（**唯一写者** = 帧渲染器的瞬态异常出口）。
-    /// <para>为什么需要：瞬态拍在刷新契约里表现为 Unchanged，若不单独记账，持久缺面与「输入等价空闲」在健康面完全同形。</para>
-    /// </summary>
-    public static void RecordTransientFace(string? reason)
-    {
-        Interlocked.Increment(ref _transientFaceBeats);
-        if (!string.IsNullOrEmpty(reason)) Volatile.Write(ref _lastTransientFaceReason, reason);
-    }
 
     /// <summary>距最近一次上屏（含复用）的毫秒数；null = 本进程从未上屏过。</summary>
     public static long? LastDeliveredAgeMs
@@ -205,12 +210,15 @@ public static class SurfaceFrameHealth
     public static void RecordCycle(RefreshCycleResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        var ledger = ActiveLedger;
         Interlocked.Increment(ref _cycles);
+        Interlocked.Increment(ref ledger.Cycles);
         var failure = result.Failure;
         // 失败拍没有玻璃像素证据：落定 none（而非保留上次值/默认 unknown），
         // 否则「合成过但失败」与「从未合成」不可区分，断言只能读到默认值。
         if (failure is not null) SurfaceFrameComposer.RecordGlassFidelityNone();
-        Volatile.Write(ref _lastCycle, new CycleProjection(
+        Volatile.Write(ref ledger.GlassFidelity, SurfaceFrameComposer.LastGlassFidelity);
+        var projection = new CycleProjection(
             result.Outcome.ToString(),
             result.Delivered,
             Math.Round(result.Duration.TotalMilliseconds, 2),
@@ -220,7 +228,9 @@ public static class SurfaceFrameHealth
             failure?.Subject is { Length: > 0 } subject ? subject : UnknownTokens.Dash,
             failure?.Detail is { Length: > 0 } detail ? detail : UnknownTokens.Dash,
             failure?.RetryClass.ToString() ?? UnknownTokens.Dash,
-            result.Trigger.ToString()));
+            result.Trigger.ToString());
+        Volatile.Write(ref _lastCycle, projection);
+        Volatile.Write(ref ledger.LastCycle, projection);
     }
 
     /// <summary>
@@ -242,6 +252,107 @@ public static class SurfaceFrameHealth
         string Trigger);
 
     /// <summary>
+    /// 单窗口账本：所有经本类记账的计数/最近原因按窗口分账。
+    /// <para>合成次数仍由 <see cref="SurfaceFrameComposer"/> 提供进程总量；窗口账本记录「激活时的基线」，
+    /// 切走时冻结增量。这样顺序打开多个窗口时，各窗口的合成增量可归因；并发窗口的精确归因需合成器侧
+    /// 暴露窗口身份（待协调项）。</para>
+    /// </summary>
+    private sealed class WindowLedger
+    {
+        public WindowLedger(string window)
+        {
+            Window = window;
+            GlassFidelity = SurfaceFrameComposer.GlassFidelityUnknown;
+        }
+
+        public string Window { get; }
+        public bool IsActive { get; private set; }
+        public long ComposeCallsBase { get; private set; }
+        public long ComposeSkipsBase { get; private set; }
+        public long ComposeCallsCarry { get; private set; }
+        public long ComposeSkipsCarry { get; private set; }
+        public long FrozenComposeCalls { get; private set; } = -1;
+        public long FrozenComposeSkips { get; private set; } = -1;
+        public long ComposeSuperseded;
+        public long ComposeDropped;
+        public long ComposeRejected;
+        public long ComposeCanceled;
+        public long ComposeTimedOut;
+        public long ComposeFaulted;
+        public long ComposeQueueMicros = -1;
+        public long Cycles;
+        public CycleProjection? LastCycle;
+        public long DeliveredFrames;
+        public long FreshDeliveredFrames;
+        public long LastDeliveredTickMs;
+        public long PaintedBlits;
+        public long PresentationEntries;
+        public string? LastBlockedReason;
+        public string GlassFidelity;
+
+        /// <summary>激活窗口：只换合成总量基线；已累计的增量留在 <see cref="ComposeCallsCarry"/>（窗口重入不丢历史）。</summary>
+        public void Activate(long composeCalls, long composeSkips)
+        {
+            IsActive = true;
+            ComposeCallsBase = composeCalls;
+            ComposeSkipsBase = composeSkips;
+            FrozenComposeCalls = -1;
+            FrozenComposeSkips = -1;
+        }
+
+        /// <summary>切走窗口：把本次激活期增量累加进 carry 并冻结，避免后续别的窗口合成被算到本窗口（E2）。</summary>
+        public void Freeze()
+        {
+            if (!IsActive) return;
+            // 先按「仍激活」取本窗口累计（carry + 本次激活增量），再落冻结值。
+            ComposeCallsCarry = ComposeCallsOf(this);
+            ComposeSkipsCarry = ComposeSkipsOf(this);
+            FrozenComposeCalls = ComposeCallsCarry;
+            FrozenComposeSkips = ComposeSkipsCarry;
+            IsActive = false;
+        }
+    }
+
+    private static WindowLedger ActiveLedger => Volatile.Read(ref _activeLedger) ?? ProcessLedger;
+
+    private static long ComposeCallsOf(WindowLedger ledger)
+        => string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal) || ledger.IsActive
+            ? ledger.ComposeCallsCarry + Math.Max(0, SurfaceFrameComposer.ComposeCalls - ledger.ComposeCallsBase)
+            : ledger.FrozenComposeCalls;
+
+    private static long ComposeSkipsOf(WindowLedger ledger)
+        => string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal) || ledger.IsActive
+            ? ledger.ComposeSkipsCarry + Math.Max(0, SurfaceFrameComposer.ComposeSkips - ledger.ComposeSkipsBase)
+            : ledger.FrozenComposeSkips;
+
+    private static StageChainState ChainOf(WindowLedger ledger) => StageChain.Evaluate(
+        "presentation",
+        CompositionStage, ComposeCallsOf(ledger),
+        PresentationEntryStage, Interlocked.Read(ref ledger.PresentationEntries),
+        DeliveryStage, Interlocked.Read(ref ledger.DeliveredFrames));
+
+    private static string DeliveryStateOf(WindowLedger ledger)
+    {
+        if (Volatile.Read(ref ledger.LastDeliveredTickMs) != 0) return "delivered";
+        var chain = ChainOf(ledger);
+        if (chain.State == StageChainStates.DownstreamNotEntered) return StageChainStates.DownstreamNotEntered;
+        if (chain.State == StageChainStates.DownstreamEnteredNotTerminal) return "composed-not-delivered";
+        return Interlocked.Read(ref ledger.Cycles) > 0 ? "not-composed" : "not-requested";
+    }
+
+    private static long? LastDeliveredAgeOf(WindowLedger ledger)
+    {
+        var tick = Volatile.Read(ref ledger.LastDeliveredTickMs);
+        return tick == 0 ? null : Math.Max(0, Environment.TickCount64 - tick);
+    }
+
+    private static double? ComposeQueueMsOf(WindowLedger ledger)
+    {
+        var micros = Interlocked.Read(ref ledger.ComposeQueueMicros);
+        return micros < 0 ? null : micros / 1000.0;
+    }
+
+    /// <summary>
     /// 记一次「本拍未合成」的车道出口（**唯一写者**）。
     /// <para>按 <see cref="WorkOutcome"/> 分账而不是只记一个总数：取代/丢弃/拒绝/取消/超时/故障的处置方向完全不同
     /// （取代=有更新的票会跑；丢弃=队列策略；拒绝=准入/容量；取消=外部让位；超时=单个执行体太慢；故障=代码缺陷）。</para>
@@ -250,18 +361,40 @@ public static class SurfaceFrameHealth
     /// <param name="queueMs">该票在车道里的排队耗时（毫秒；未知传 0）。</param>
     internal static void RecordComposeExit(WorkOutcome outcome, double queueMs)
     {
+        var ledger = ActiveLedger;
         switch (outcome)
         {
-            case WorkOutcome.Superseded: Interlocked.Increment(ref _composeSuperseded); break;
-            case WorkOutcome.Dropped: Interlocked.Increment(ref _composeDropped); break;
-            case WorkOutcome.Rejected: Interlocked.Increment(ref _composeRejected); break;
-            case WorkOutcome.Cancelled: Interlocked.Increment(ref _composeCanceled); break;
-            case WorkOutcome.TimedOut: Interlocked.Increment(ref _composeTimedOut); break;
-            case WorkOutcome.Faulted: Interlocked.Increment(ref _composeFaulted); break;
-            default: return; // Completed 归 SurfaceFrameComposer.ComposeCalls，不在此账
+            case WorkOutcome.Superseded:
+                Interlocked.Increment(ref _composeSuperseded);
+                Interlocked.Increment(ref ledger.ComposeSuperseded);
+                break;
+            case WorkOutcome.Dropped:
+                Interlocked.Increment(ref _composeDropped);
+                Interlocked.Increment(ref ledger.ComposeDropped);
+                break;
+            case WorkOutcome.Rejected:
+                Interlocked.Increment(ref _composeRejected);
+                Interlocked.Increment(ref ledger.ComposeRejected);
+                break;
+            case WorkOutcome.Cancelled:
+                Interlocked.Increment(ref _composeCanceled);
+                Interlocked.Increment(ref ledger.ComposeCanceled);
+                break;
+            case WorkOutcome.TimedOut:
+                Interlocked.Increment(ref _composeTimedOut);
+                Interlocked.Increment(ref ledger.ComposeTimedOut);
+                break;
+            case WorkOutcome.Faulted:
+                Interlocked.Increment(ref _composeFaulted);
+                Interlocked.Increment(ref ledger.ComposeFaulted);
+                break;
+            default:
+                return; // Completed 归 SurfaceFrameComposer.ComposeCalls，不在此账
         }
 
-        Interlocked.Exchange(ref _composeQueueMicros, (long)Math.Round(Math.Max(0d, queueMs) * 1000.0));
+        var micros = (long)Math.Round(Math.Max(0d, queueMs) * 1000.0);
+        Interlocked.Exchange(ref _composeQueueMicros, micros);
+        Interlocked.Exchange(ref ledger.ComposeQueueMicros, micros);
     }
 
     /// <summary>当前已打开的帧会话视图键（null ⇒ 尚未打开）。</summary>
@@ -272,8 +405,25 @@ public static class SurfaceFrameHealth
 
     internal static void RecordSessionOpen(string view)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(view);
+        var previousView = Volatile.Read(ref _sessionView);
+        var changed = !string.Equals(previousView, view, StringComparison.Ordinal);
         Volatile.Write(ref _sessionView, view);
         Volatile.Write(ref _lastBlockedReason, null);
+
+        var ledger = Windows.GetOrAdd(view, static key => new WindowLedger(key));
+        if (changed)
+        {
+            if (previousView is not null && Windows.TryGetValue(previousView, out var previous))
+            {
+                previous.Freeze();
+            }
+
+            ledger.Activate(SurfaceFrameComposer.ComposeCalls, SurfaceFrameComposer.ComposeSkips);
+        }
+
+        Volatile.Write(ref ledger.LastBlockedReason, null);
+        Volatile.Write(ref _activeLedger, ledger);
     }
 
     /// <summary>
@@ -281,10 +431,18 @@ public static class SurfaceFrameHealth
     /// <para>public 而非 internal：调用方 <c>FrontEndDriven/Hosting/WinForms/Paint/SurfaceRefreshHost.cs</c>
     /// 与本程序集不同，internal 成员不会出现在引用程序集的成员表里（表现为 CS0117「未包含定义」）。</para>
     /// </summary>
-    public static void RecordBlocked(string reason) => Volatile.Write(ref _lastBlockedReason, reason);
+    public static void RecordBlocked(string reason)
+    {
+        Volatile.Write(ref _lastBlockedReason, reason);
+        Volatile.Write(ref ActiveLedger.LastBlockedReason, reason);
+    }
 
     /// <summary>本拍成功拿到输入/合成 ⇒ 清空阻塞原因（阻塞原因只描述「最近一次」，不是累计）。</summary>
-    public static void ClearBlocked() => Volatile.Write(ref _lastBlockedReason, null);
+    public static void ClearBlocked()
+    {
+        Volatile.Write(ref _lastBlockedReason, null);
+        Volatile.Write(ref ActiveLedger.LastBlockedReason, null);
+    }
 
     /// <summary>
     /// 注册载体侧明细贡献者（装配期一次；重复注册只保留第一份，避免多份账本混入同一快照）。
@@ -297,68 +455,31 @@ public static class SurfaceFrameHealth
         Volatile.Write(ref _detail, detail);
     }
 
+    /// <summary>当前窗口的类型化快照（schema + window 身份）。</summary>
+    public static SurfaceFrameHealthSnapshot SnapshotTyped() => Build(ActiveLedger);
+
+    /// <summary>
+    /// 指定窗口的类型化快照；该窗口从未打开 ⇒ <c>null</c>（不得把别的窗口/进程总量当成本窗口）。
+    /// </summary>
+    /// <param name="window">窗口 / 会话视图键。</param>
+    public static SurfaceFrameHealthSnapshot? SnapshotFor(string window)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(window);
+        if (string.Equals(window, ProcessWindow, StringComparison.Ordinal)) return Build(ProcessLedger);
+        return Windows.TryGetValue(window, out var ledger) ? Build(ledger) : null;
+    }
+
     /// <summary>
     /// 单一健康快照（启动报告/诊断落一条可检索事实）。
-    /// <para>字段 = 健康三事实 + 已注册的载体明细。返回可变字典而非匿名类型：跨程序集没有匿名类型，
-    /// 且键集合可被读点按名取值（可复算）。</para>
+    /// <para>字段 = 健康三事实 + 已注册的载体明细。返回字典是为了跨程序集按名取值；
+    /// 类型化版本见 <see cref="SnapshotTyped"/> / <see cref="SnapshotFor"/>。</para>
     /// </summary>
     public static IReadOnlyDictionary<string, object?> Snapshot()
     {
-        var lastCycle = Volatile.Read(ref _lastCycle);
-        var chain = PresentationChain;
-        var snapshot = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            // 键名即口径：这是**合成调用次数**，不是「上过屏的帧数」（后者读 framePresented / deliveredFrames）。
-            ["composeCalls"] = ComposedFrames,
-            // 跳过拍与合成拍同账本两列投影：合计 = 本窗口被判定「无需重合成」的拍数，不再是第二本「新合成」账。
-            ["composeSkips"] = ComposeSkips,
-            // 「未打开/无阻塞」也是「无值」，与其它缺值同一占位词（不再让 null 直出到日志里，
-            // 那会与「字段解析失败」「序列化漏字段」同形）。
-            ["sessionView"] = SessionView ?? UnknownTokens.Dash,
-            ["lastBlockedReason"] = LastBlockedReason ?? UnknownTokens.Dash,
-            // 合成未发生的分出口账：0 才是「没发生」，非 0 即「本窗口确实被这条出口挡过」。
-            ["composeSuperseded"] = Interlocked.Read(ref _composeSuperseded),
-            ["composeDropped"] = Interlocked.Read(ref _composeDropped),
-            ["composeRejected"] = Interlocked.Read(ref _composeRejected),
-            ["composeCanceled"] = Interlocked.Read(ref _composeCanceled),
-            ["composeTimedOut"] = Interlocked.Read(ref _composeTimedOut),
-            ["composeFaulted"] = Interlocked.Read(ref _composeFaulted),
-            // 「无值」唯一表达 = 占位词单源（UnknownTokens.Dash），不再用 -1 冒充。
-            ["composeQueueMs"] = LastComposeQueueMs is { } queueMs ? (object)queueMs : UnknownTokens.Dash,
-            // 最近一拍刷新周期的**契约结论**（RefreshCycleResult 投影）：结论/交付/耗时/失败码/触发，单源可判。
-            ["cycles"] = Interlocked.Read(ref _cycles),
-            ["lastCycleOutcome"] = lastCycle?.Outcome ?? UnknownTokens.Dash,
-            ["lastCycleTrigger"] = lastCycle?.Trigger ?? UnknownTokens.Dash,
-            ["lastCycleDelivered"] = lastCycle is { } deliveredCycle ? (object)deliveredCycle.Delivered : UnknownTokens.Dash,
-            ["lastCycleDurationMs"] = lastCycle is { } timedCycle ? (object)timedCycle.DurationMs : UnknownTokens.Dash,
-            ["lastCycleFailure"] = lastCycle?.Failure ?? UnknownTokens.Dash,
-            // 失败载体不止原因码：阶段/范围/主体/细节/重试分类同源投影（RecordCycle 单写）。
-            ["lastCycleFailureStage"] = lastCycle?.FailureStage ?? UnknownTokens.Dash,
-            ["lastCycleFailureScope"] = lastCycle?.FailureScope ?? UnknownTokens.Dash,
-            ["lastCycleFailureSubject"] = lastCycle?.FailureSubject ?? UnknownTokens.Dash,
-            ["lastCycleFailureDetail"] = lastCycle?.FailureDetail ?? UnknownTokens.Dash,
-            ["lastCycleFailureRetryClass"] = lastCycle?.FailureRetryClass ?? UnknownTokens.Dash,
-            // 上屏终态：合成与交付分列，假绿（合成过 ⇒ 认为生效）在此不再成立。
-            // deliveredFrames = PresentOutcomeSemantics.DeliveredDefinition（有可上屏图，非贴屏）；
-            // 是否真的画到屏幕只读 paintedBlits。
-            ["deliveredFrames"] = DeliveredFrames,
-            ["freshDeliveredFrames"] = FreshDeliveredFrames,
-            // 真实落笔：与上面两个「合成图产出」分列，回答「是否真的画到了屏幕」（口径见 RecordPaintedBlit）。
-            ["paintedBlits"] = PaintedBlits,
-            // 瞬态缺面：拍数与最近原因。与 lastBlockedReason 分列（帧源阻塞 ≠ 卡面暂时没画出来）。
-            ["transientFaceBeats"] = TransientFaceBeats,
-            ["lastTransientFaceReason"] = LastTransientFaceReason ?? UnknownTokens.Dash,
-            // 阶段链事实：把「后台合成 / 上屏入口 / 上屏终态」三本独立账投影成一条可判定链路。
-            // 断点阶段与原因同拍发布，判读时不再需要拿两个生产者的计数做非法比较。
-            ["presentationEntries"] = chain.DownstreamCount,
-            ["presentationChain"] = chain.State,
-            ["presentationBreakStage"] = chain.BreakStage ?? UnknownTokens.Dash,
-            ["presentationBreakReason"] = chain.BreakReason ?? UnknownTokens.Dash,
-            ["lastDeliveredAgeMs"] = LastDeliveredAgeMs is { } deliveredAge ? (object)deliveredAge : UnknownTokens.Dash,
-            ["deliveryState"] = DeliveryState,
-            // 玻璃兑现等级：与声明档（glass）不同源；本键回答「最近一帧像素里到底有没有玻璃」。
-            ["glassFidelity"] = SurfaceFrameComposer.LastGlassFidelity,
-        };
+        var snapshot = new Dictionary<string, object?>(SnapshotTyped().ToDictionary(), StringComparer.Ordinal);
+        // 进程总量只在 Snapshot() 提供（与声明同义）；窗口增量键是 composeCallsWindow。
+        // SnapshotFor(window) 不掺进程总量，保持「只看本窗口」的承诺（E1）。
+        snapshot["composeCalls"] = ComposedFrames;
 
         var detail = Volatile.Read(ref _detail);
         if (detail is null) return snapshot;
@@ -371,4 +492,196 @@ public static class SurfaceFrameHealth
 
         return snapshot;
     }
+
+    private static SurfaceFrameHealthSnapshot Build(WindowLedger ledger)
+    {
+        var cycle = Volatile.Read(ref ledger.LastCycle);
+        var chain = ChainOf(ledger);
+        var process = string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal);
+        return new SurfaceFrameHealthSnapshot
+        {
+            Schema = SurfaceFrameHealthSnapshot.CurrentSchema,
+            Window = ledger.Window,
+            ComposeCallsWindow = ComposeCallsOf(ledger),
+            ComposeSkips = ComposeSkipsOf(ledger),
+            SessionView = process ? SessionView : ledger.Window,
+            LastBlockedReason = Volatile.Read(ref ledger.LastBlockedReason),
+            ComposeSuperseded = Interlocked.Read(ref ledger.ComposeSuperseded),
+            ComposeDropped = Interlocked.Read(ref ledger.ComposeDropped),
+            ComposeRejected = Interlocked.Read(ref ledger.ComposeRejected),
+            ComposeCanceled = Interlocked.Read(ref ledger.ComposeCanceled),
+            ComposeTimedOut = Interlocked.Read(ref ledger.ComposeTimedOut),
+            ComposeFaulted = Interlocked.Read(ref ledger.ComposeFaulted),
+            ComposeQueueMs = ComposeQueueMsOf(ledger),
+            Cycles = Interlocked.Read(ref ledger.Cycles),
+            LastCycleOutcome = cycle?.Outcome,
+            LastCycleTrigger = cycle?.Trigger,
+            LastCycleDelivered = cycle?.Delivered,
+            LastCycleDurationMs = cycle?.DurationMs,
+            LastCycleFailure = cycle?.Failure,
+            LastCycleFailureStage = cycle?.FailureStage,
+            LastCycleFailureScope = cycle?.FailureScope,
+            LastCycleFailureSubject = cycle?.FailureSubject,
+            LastCycleFailureDetail = cycle?.FailureDetail,
+            LastCycleFailureRetryClass = cycle?.FailureRetryClass,
+            DeliveredFrames = Interlocked.Read(ref ledger.DeliveredFrames),
+            FreshDeliveredFrames = Interlocked.Read(ref ledger.FreshDeliveredFrames),
+            PaintedBlits = Interlocked.Read(ref ledger.PaintedBlits),
+            PresentationEntries = Interlocked.Read(ref ledger.PresentationEntries),
+            PresentationChain = chain,
+            LastDeliveredAgeMs = LastDeliveredAgeOf(ledger),
+            DeliveryState = DeliveryStateOf(ledger),
+            GlassFidelity = process
+                ? SurfaceFrameComposer.LastGlassFidelity
+                : Volatile.Read(ref ledger.GlassFidelity) ?? SurfaceFrameComposer.GlassFidelityUnknown,
+        };
+    }
+}
+
+/// <summary>
+/// 窗口帧健康的**类型化快照**（schema 版本 + window 身份 + 全字段类型）。
+/// <para>字典投影 <see cref="ToDictionary"/> 仅用于既有按名取值点；新代码应直接读本记录。</para>
+/// </summary>
+public sealed record SurfaceFrameHealthSnapshot
+{
+    /// <summary>当前 schema 版本；字段增删必须递增。</summary>
+    public const string CurrentSchema = "surface-frame-health-v2";
+
+    /// <summary>schema 版本。</summary>
+    public string Schema { get; init; } = CurrentSchema;
+
+    /// <summary>窗口 / 会话视图键（无会话 ⇒ <c>process</c>）。</summary>
+    public string Window { get; init; } = "process";
+
+    /// <summary>
+    /// 本窗口合成调用次数的**累计增量**（跨重入累加；进程总量见 <see cref="SurfaceFrameHealth.ComposedFrames"/>）。
+    /// <para>键名带 <c>Window</c> 后缀：同一句「合成次数」在两个 API 里不再同名不同义（E1）。</para>
+    /// </summary>
+    public long ComposeCallsWindow { get; init; }
+
+    /// <summary>本窗口内容等价跳过的拍数。</summary>
+    public long ComposeSkips { get; init; }
+
+    /// <summary>会话视图键（无会话 ⇒ null）。</summary>
+    public string? SessionView { get; init; }
+
+    /// <summary>最近一次不可用原因。</summary>
+    public string? LastBlockedReason { get; init; }
+
+    /// <summary>被取代的合成出口次数。</summary>
+    public long ComposeSuperseded { get; init; }
+
+    /// <summary>被丢弃的合成出口次数。</summary>
+    public long ComposeDropped { get; init; }
+
+    /// <summary>被拒绝的合成出口次数。</summary>
+    public long ComposeRejected { get; init; }
+
+    /// <summary>被取消的合成出口次数。</summary>
+    public long ComposeCanceled { get; init; }
+
+    /// <summary>超时的合成出口次数。</summary>
+    public long ComposeTimedOut { get; init; }
+
+    /// <summary>故障的合成出口次数。</summary>
+    public long ComposeFaulted { get; init; }
+
+    /// <summary>最近一次未合成出口的排队毫秒（null = 尚未发生）。</summary>
+    public double? ComposeQueueMs { get; init; }
+
+    /// <summary>刷新周期数。</summary>
+    public long Cycles { get; init; }
+
+    /// <summary>最近一拍结论。</summary>
+    public string? LastCycleOutcome { get; init; }
+
+    /// <summary>最近一拍触发。</summary>
+    public string? LastCycleTrigger { get; init; }
+
+    /// <summary>最近一拍是否交付。</summary>
+    public bool? LastCycleDelivered { get; init; }
+
+    /// <summary>最近一拍耗时毫秒。</summary>
+    public double? LastCycleDurationMs { get; init; }
+
+    /// <summary>最近一拍失败码。</summary>
+    public string? LastCycleFailure { get; init; }
+
+    /// <summary>最近一拍失败阶段。</summary>
+    public string? LastCycleFailureStage { get; init; }
+
+    /// <summary>最近一拍失败范围。</summary>
+    public string? LastCycleFailureScope { get; init; }
+
+    /// <summary>最近一拍失败主体。</summary>
+    public string? LastCycleFailureSubject { get; init; }
+
+    /// <summary>最近一拍失败细节。</summary>
+    public string? LastCycleFailureDetail { get; init; }
+
+    /// <summary>最近一拍失败重试分类。</summary>
+    public string? LastCycleFailureRetryClass { get; init; }
+
+    /// <summary>上屏终态计数（含同代复用）。</summary>
+    public long DeliveredFrames { get; init; }
+
+    /// <summary>本拍新合成后上屏计数。</summary>
+    public long FreshDeliveredFrames { get; init; }
+
+    /// <summary>真实落笔次数。</summary>
+    public long PaintedBlits { get; init; }
+
+    /// <summary>上屏段入口次数。</summary>
+    public long PresentationEntries { get; init; }
+
+    /// <summary>合成 → 上屏入口 → 上屏终态的唯一跨阶段结论。</summary>
+    public StageChainState PresentationChain { get; init; }
+
+    /// <summary>距最近一次上屏的毫秒数（null = 从未上屏）。</summary>
+    public long? LastDeliveredAgeMs { get; init; }
+
+    /// <summary>交付终态（delivered / composed-not-delivered / ...）。</summary>
+    public string DeliveryState { get; init; } = UnknownTokens.Dash;
+
+    /// <summary>最近一帧玻璃兑现等级（exact / emulated / opaque / none / unknown）。</summary>
+    public string GlassFidelity { get; init; } = SurfaceFrameComposer.GlassFidelityUnknown;
+
+    /// <summary>字典投影（键名与历史 <see cref="SurfaceFrameHealth.Snapshot"/> 完全一致，另加 schema/window）。</summary>
+    public IReadOnlyDictionary<string, object?> ToDictionary() => new Dictionary<string, object?>(StringComparer.Ordinal)
+    {
+        ["schema"] = Schema,
+        ["window"] = Window,
+        ["composeCallsWindow"] = ComposeCallsWindow,
+        ["composeSkips"] = ComposeSkips,
+        ["sessionView"] = SessionView ?? UnknownTokens.Dash,
+        ["lastBlockedReason"] = LastBlockedReason ?? UnknownTokens.Dash,
+        ["composeSuperseded"] = ComposeSuperseded,
+        ["composeDropped"] = ComposeDropped,
+        ["composeRejected"] = ComposeRejected,
+        ["composeCanceled"] = ComposeCanceled,
+        ["composeTimedOut"] = ComposeTimedOut,
+        ["composeFaulted"] = ComposeFaulted,
+        ["composeQueueMs"] = ComposeQueueMs is { } queueMs ? (object)queueMs : UnknownTokens.Dash,
+        ["cycles"] = Cycles,
+        ["lastCycleOutcome"] = LastCycleOutcome ?? UnknownTokens.Dash,
+        ["lastCycleTrigger"] = LastCycleTrigger ?? UnknownTokens.Dash,
+        ["lastCycleDelivered"] = LastCycleDelivered is { } delivered ? (object)delivered : UnknownTokens.Dash,
+        ["lastCycleDurationMs"] = LastCycleDurationMs is { } duration ? (object)duration : UnknownTokens.Dash,
+        ["lastCycleFailure"] = LastCycleFailure ?? UnknownTokens.Dash,
+        ["lastCycleFailureStage"] = LastCycleFailureStage ?? UnknownTokens.Dash,
+        ["lastCycleFailureScope"] = LastCycleFailureScope ?? UnknownTokens.Dash,
+        ["lastCycleFailureSubject"] = LastCycleFailureSubject ?? UnknownTokens.Dash,
+        ["lastCycleFailureDetail"] = LastCycleFailureDetail ?? UnknownTokens.Dash,
+        ["lastCycleFailureRetryClass"] = LastCycleFailureRetryClass ?? UnknownTokens.Dash,
+        ["deliveredFrames"] = DeliveredFrames,
+        ["freshDeliveredFrames"] = FreshDeliveredFrames,
+        ["paintedBlits"] = PaintedBlits,
+        ["presentationEntries"] = PresentationEntries,
+        ["presentationChain"] = PresentationChain.State,
+        ["presentationBreakStage"] = PresentationChain.BreakStage ?? UnknownTokens.Dash,
+        ["presentationBreakReason"] = PresentationChain.BreakReason ?? UnknownTokens.Dash,
+        ["lastDeliveredAgeMs"] = LastDeliveredAgeMs is { } age ? (object)age : UnknownTokens.Dash,
+        ["deliveryState"] = DeliveryState,
+        ["glassFidelity"] = GlassFidelity,
+    };
 }

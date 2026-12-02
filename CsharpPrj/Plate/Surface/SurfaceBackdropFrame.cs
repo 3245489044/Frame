@@ -6,7 +6,8 @@ namespace UiBackend;
 // 本项目经 VocabularyAliases.cs 做编译期名称绑定（不定义第二类型）。
 
 /// <summary>
-/// 玻璃背后的内容源（**单一生产者**）：覆盖区/DPI/原点/版本 + 可选句柄。
+/// 玻璃背后的内容源（**兼容面，一个版本**）：生产路径已统一 <see cref="SurfaceTextureFrame"/>；
+/// 本类型只经 <see cref="SurfaceTextureFrameAdapter"/> 与旧调用方对接，不得在新代码中使用。
 /// <para>缺省 = <see cref="Unavailable"/>；<see cref="Available"/> 为 false 时调用方必须显式降级，禁以填充冒充。</para>
 /// </summary>
 /// <param name="Kind">来源种类。</param>
@@ -57,6 +58,6 @@ public sealed record SurfaceBackdropFrame(
     /// </summary>
     public GlassTier? MaxTier => SurfaceSourceStateRules.MaxTierOf(State, TextureKind);
 
-    /// <summary>旧种类 → 新种类（唯一映射面在 <see cref="SurfaceTextureFrameAdapter.ToTextureKind"/>）。</summary>
-    private SurfaceTextureKind TextureKind => SurfaceTextureFrameAdapter.ToTextureKind(Kind);
+    /// <summary>旧种类 → 新种类（唯一映射面在 <see cref="SurfaceTextureFrame.ToTextureKind"/>）。</summary>
+    private SurfaceTextureKind TextureKind => SurfaceTextureFrame.ToTextureKind(Kind);
 }

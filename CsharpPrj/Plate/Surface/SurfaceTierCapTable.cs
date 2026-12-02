@@ -6,7 +6,9 @@ using System.Collections.Generic;
 namespace UiBackend;
 
 /// <summary>
-/// 档位上限表（**唯一档位上限换算数据源**）：声明 <c>tier_cap_&lt;family&gt;_&lt;variant&gt;</c> 的值 → 档序。
+/// 轴上限表（**唯一轴上限换算数据源**）：声明 <c>tier_cap_&lt;family&gt;_&lt;variant&gt;</c> 的值 → 该轴序数。
+/// <para>每个轴（画质 / 合成 / 背板）独立给出自己的上限；求值时由各光学项按声明的依赖读相关轴，
+/// **不再把这些轴先合成一个全局档序再取 min**。</para>
 /// <para>此前三处宿主（预算 / 合成 / 背板）各写一套 <c>0/2/4</c>、<c>4/3/2/1/0</c>、<c>0/2/3/3/4</c>；
 /// 收口后只读本表，声明改一行三处同步。</para>
 /// <para>未发布（Runtime 尚未装载声明）时回退 <see cref="LegacyOrder"/> 的<b>单点</b>缺省：

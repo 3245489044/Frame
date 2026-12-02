@@ -29,11 +29,12 @@ namespace FrontEndDriven.LoadRender;
 public sealed class ConfigLoadRenderService : IConfigLoadRenderService
 {
     /// <summary>
-    /// 各 scope 当前已挂载的配置绝对路径（进程级）。
+    /// 各 scope 当前已挂载的配置绝对路径（服务实例级，随服务生命周期释放）。
     /// <para>唯一写入点 = <see cref="LoadAndShowCoreAsync"/> 的渲染成功出口；判据 = <c>(scope, 配置绝对路径)</c>
-    /// 与当前挂载一致才跳过。用「当前值」而非「曾经挂载过的键集合」，使 A→B→A 的第三次加载仍能正常刷新。</para>
+    /// 与当前挂载一致 **且容器挂载状态仍为 Mounted** 才跳过。用「当前值」而非「曾经挂载过的键集合」，
+    /// 使 A→B→A 的第三次加载仍能正常刷新。作用域销毁后挂载状态落 Orphaned，旧登记不再产生假成功。</para>
     /// </summary>
-    private static readonly ConcurrentDictionary<string, string> MountedByScope =
+    private readonly ConcurrentDictionary<string, string> _mountedByScope =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Func<string, Task<UIConfiguration?>> _configLoader;
@@ -157,25 +158,27 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         var contentScope = target.Scope;
         if (string.IsNullOrWhiteSpace(contentScope) || !_hostMount.IsBound(contentScope))
         {
-            // 无主内容区宿主（非 GUI / 无主窗口装配）→ 只读退化，不渲染。
-            // A6：Succeeded=true 时 Error 必须为 null；退化说明只进日志。
+            // 无主内容区宿主（非 GUI / 无主窗口装配）→ UI 配置未渲染，不得谎报成功。
+            // A6：Succeeded=false 时 Error 说明「未渲染」，原文仍经 ConfigText 回传供调用方自取。
             var raw = RawText();
-            result.Succeeded = raw != null;
+            result.Succeeded = false;
             result.ConfigText = raw;
-            result.Error = raw == null ? "配置读取失败" : null;
-            if (raw != null)
-            {
-                FrontEndDrivenLog.Log("ConfigLoadRender_NoContentHostReadOnly",
-                    new { configBaseName, configPath, message = $"未找到主内容区宿主（{RenderTargetRouter.ContentScopeFallback}），仅返回配置文本" });
-            }
+            result.Error = raw == null
+                ? "配置读取失败，且未找到主内容区宿主"
+                : $"未找到主内容区宿主（{RenderTargetRouter.ContentScopeFallback}），UI 配置未渲染";
+            FrontEndDrivenLog.Log("ConfigLoadRender_NoContentHostReadOnly",
+                new { configBaseName, configPath, message = result.Error });
             return result;
         }
         result.Scope = contentScope!;
 
-        // 幂等闸：该 scope 当前已挂载的正是同一配置 ⇒ 不再重复替换 Content（避免布局/合成代次被重置）。
+        // 幂等闸：该 scope 当前已挂载的正是同一配置，且容器挂载事实仍为 Mounted ⇒ 不再重复替换 Content。
+        // 静态登记曾被作用域销毁后继续命中（宿主已清空却返回成功）；现以容器挂载状态为存活事实，
+        // 旧登记在销毁后不再短路，重复加载会重新渲染而不是静默跳过。
         var normalizedPath = NormalizeConfigPath(configPath);
-        if (MountedByScope.TryGetValue(contentScope!, out var mountedPath)
-            && string.Equals(mountedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
+        if (_mountedByScope.TryGetValue(contentScope!, out var mountedPath)
+            && string.Equals(mountedPath, normalizedPath, StringComparison.OrdinalIgnoreCase)
+            && _hostMount.GetMountState(contentScope!) == ContainerMountState.Mounted)
         {
             FrontEndDrivenLog.Log("ConfigLoadRender_already_mounted",
                 new { configBaseName, contentScope, configPath });
@@ -185,6 +188,9 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
             result.NodeCount = GetNodeCount(contentScope!);
             return result;
         }
+
+        // 本次即将重新渲染：旧登记立即失效（失败时也不得让下一轮被幂等闸吞掉）。
+        _mountedByScope.TryRemove(contentScope!, out _);
 
         // ③ 渲染进主内容区（Content scope，替换既有内容——同 scope 重载天然消解 Content 冲突，作为整体融入主窗口）。
         FrontEndDrivenLog.Log("ConfigLoadRender_RenderIntoContent",
@@ -198,7 +204,7 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         }
 
         // 只有渲染成功才登记「已挂载」：失败不得让下一次重试被幂等闸吞掉。
-        MountedByScope[contentScope!] = normalizedPath;
+        _mountedByScope[contentScope!] = normalizedPath;
         result.Succeeded = true;
         result.HostChildCount = _hostMount.GetDirectChildCount(contentScope!);
         result.NodeCount = GetNodeCount(contentScope!);

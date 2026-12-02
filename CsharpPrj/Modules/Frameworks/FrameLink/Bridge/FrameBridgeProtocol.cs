@@ -41,7 +41,11 @@ public readonly record struct FrameCardResponse(
     double GpuMs,
     double ReadbackMs,
     FrameEngineHealth? Engine,
-    IReadOnlyList<FrameDegradationFact> Degradations);
+    IReadOnlyList<FrameDegradationFact> Degradations)
+{
+    /// <summary>该帧的生产者身份（引擎回显提交时携带的 subject；空 ⇒ 旧协议/无所有者）。</summary>
+    public string Subject { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// 帧响应解析（**单卡与批量共用的唯一实现**）：只做「JSON → 结构投影」，不含任何业务词与像素解码。
@@ -74,7 +78,10 @@ public static class FrameResponseReader
             GetFloat(element, "gpuMs"),
             GetFloat(element, "readbackMs"),
             ReadEngine(element),
-            ReadDegradations(element));
+            ReadDegradations(element))
+        {
+            Subject = GetString(element, "subject"),
+        };
     }
 
     /// <summary>

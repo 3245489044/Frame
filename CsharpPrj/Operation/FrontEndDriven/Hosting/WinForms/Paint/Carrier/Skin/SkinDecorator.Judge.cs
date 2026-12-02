@@ -80,7 +80,9 @@ public static partial class SkinDecorator
                 // 可判定失败：档位越过**族声明的最低档** ⇒ 真降级（L3 取父色 / L4 强调色 / L5 不可表达）。
                 // 期望值取自族声明（SurfaceControlFamilySpec.MinimumStep），不在此另写一个阈值。
                 if (face?.Face.Step is { } step && family is not null
-                    && !SurfaceFallbackStepPolicy.MeetsMinimum(step, family.MinimumStep))
+                    && FallbackLadder.Judge(
+                        step, family.MinimumStep,
+                        family.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace).BelowMinimum)
                 {
                     return JudgmentFact.Fail(axis, subject, "skin.face-below-minimum",
                         $"控件 '{subject}' 的属性面档位 {step} 越过族 '{family.TypeKey}' 声明的最低档 "
@@ -141,7 +143,7 @@ public static partial class SkinDecorator
     /// 属性面归属（**唯一读取面**）：同一张逐槽裁决表（属性通道契约）+ 解析器档位 ⇒ 本控件的玻璃归属与可枚举限制。
     /// <para><b>fail-closed</b>：<see cref="UiGlassVerdict.Glass"/> 只是槽级**声明**；本面是否真的按玻璃兑现，
     /// 必须由可透面能力推出（<see cref="ResolvedMaterial.FallbackStep"/> ≤ <see cref="SurfaceFallbackStep.L1Emulated"/>）。
-    /// 属性通道的实心面只接受不透明值 ⇒ 解析期判 <see cref="SurfaceFallbackStep.L2SolidFace"/>（alpha 已预合成 A=255），
+    /// 属性通道保留 alpha ⇒ 可透面为 L0/L1；只有裁决为预合成（控件不支持透明背景）时才是 L2（A=255），
     /// 此时**不得**再记 <c>glass-emulated</c>：<see cref="PropertyFaceVerdict.GlassIntent"/> 为 false，
     /// 原因码落 <c>carrier-unmet:backdrop</c>，档位在 <see cref="PropertyFaceVerdict.Step"/> 显式给出 L2。
     /// 材质未解析同样按不可兑现处理（<c>face-unsupported</c>），不假设「未知即可透」。</para>

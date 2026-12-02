@@ -123,6 +123,21 @@ public sealed record SurfaceFrameSnapshot(
     /// </summary>
     public SurfaceFaceSourceFacts FaceSources { get; init; } = SurfaceFaceSourceFacts.Empty;
 
+    /// <summary>
+    /// 验收落盘的逐卡语义事实（合成器帧出口构造；空 = 未生产/跳过拍）。
+    /// <para>只供 <c>SURFACE_ACCEPTANCE_DUMP</c> 写 frame.json：tier/channel/backdrop/optics/fidelity 属于逐槽规格，
+    /// 不在卡面上再存一份；落盘侧按卡键与整窗合成分辨率矩形匹配。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceAcceptanceSlot> AcceptanceSlots { get; init; } =
+        Array.Empty<SurfaceAcceptanceSlot>();
+
+    /// <summary>
+    /// 本拍卡面像素的**来源事实**（回执聚合）：产面数、其中像素已赶上本拍请求的卡数、滞后卡数、继承卡数。
+    /// <para>这是「像素是不是本拍产物」的唯一一等事实：请求规格无法回答它（异步回读会先交出上一拍像素）。
+    /// 帧推进/跳过闸读 <see cref="SurfaceFramePixelFacts.StaleFaces"/> 而不是兑现等级。</para>
+    /// </summary>
+    public SurfaceFramePixelFacts PixelFacts { get; init; } = SurfaceFramePixelFacts.Empty;
+
     /// <summary>结构化诊断（与 <see cref="Degradations"/> 同源；供帧证据读取）。</summary>
     public IReadOnlyList<SurfaceDegradation> Diagnostics => Degradations;
 
@@ -229,6 +244,30 @@ public sealed record SurfaceFrameSnapshot(
         PageField?.Dispose();
         foreach (var card in Cards.Values) card.Release();
     }
+}
+
+/// <summary>
+/// 一帧卡面像素的来源聚合（由逐卡回执汇总；唯一写点 = 合成器帧出口）。
+/// <para>分母 = 真正产面的卡（继承卡不产面，单列）。<see cref="StaleFaces"/> 是「本拍交给上屏的像素仍来自
+/// 上一拍提交」的卡数：&gt;0 表示屏上滞后，需要继续造拍；它不等于失败（像素可用，只是没赶上本拍请求）。</para>
+/// </summary>
+/// <param name="ProducedFaces">本拍产出像素的卡数（不含继承卡）。</param>
+/// <param name="CurrentFaces">像素令牌与本拍请求同期的卡数。</param>
+/// <param name="StaleFaces">像素来自上一拍提交的卡数（异步回读滞后）。</param>
+/// <param name="InheritedCards">继承父面、不产面的卡数。</param>
+public readonly record struct SurfaceFramePixelFacts(
+    int ProducedFaces, int CurrentFaces, int StaleFaces, int InheritedCards)
+{
+    /// <summary>空帧事实（无产面）。</summary>
+    public static readonly SurfaceFramePixelFacts Empty = new(0, 0, 0, 0);
+
+    /// <summary>本拍所有产面像素是否都已赶上请求。</summary>
+    public bool IsCurrent => StaleFaces == 0;
+
+    /// <summary>日志/健康面用的一行投影（口径固定，禁各处自拼）。</summary>
+    public string Render() => string.Create(
+        System.Globalization.CultureInfo.InvariantCulture,
+        $"produced={ProducedFaces},current={CurrentFaces},stale={StaleFaces},inherited={InheritedCards}");
 }
 
 /// <summary>一次窗口帧生产的输入（不可变；采集后即可离开 UI 线程）。</summary>

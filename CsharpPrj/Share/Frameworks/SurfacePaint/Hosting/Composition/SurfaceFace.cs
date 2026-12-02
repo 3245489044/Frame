@@ -13,7 +13,7 @@ namespace Share.SurfacePaint.Hosting.Composition;
 /// <param name="SourceMaterial">来源材质 id。</param>
 /// <param name="Step">回落梯度步。</param>
 /// <param name="Revision">宿主链底色/DPI 摘要（变更即失效）。</param>
-public sealed record SurfaceFace(
+public sealed record SurfaceSolidFace(
     int Argb,
     string SourceMaterial,
     SurfaceFallbackStep Step,

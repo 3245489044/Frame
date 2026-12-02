@@ -23,6 +23,8 @@ public static class TextFacetControl
             sb.Append(" data-edit-facet=\"").Append(UiMarkup.FromText(blockId + "/" + facet.FacetId).Html).Append('"');
             sb.Append(" data-block=\"").Append(UiMarkup.FromText(blockId).Html).Append('"');
             sb.Append(" data-facet=\"").Append(UiMarkup.FromText(facet.FacetId).Html).Append('"');
+            // 占位文案 = facet 声明标签；空值时由 CSS :empty::before 读取，不在载体里写死。
+            sb.Append(" data-placeholder=\"").Append(UiMarkup.FromText(facet.Label).Html).Append('"');
             sb.Append(" contenteditable=\"true\" role=\"textbox\" aria-label=\"")
                 .Append(UiMarkup.FromText(facet.Label).Html).Append("\">");
             sb.Append(UiMarkup.FromText(facet.Value).Html);

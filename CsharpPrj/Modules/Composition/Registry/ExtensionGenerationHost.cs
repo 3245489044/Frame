@@ -629,7 +629,14 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
 internal static class SharedBoundaryCatalog
 {
     /// <summary>共享边界程序集名清单（唯一人工维护点之一；改动须同步 SharedBoundaryRefs.props）。</summary>
-    public static readonly string[] Names = ["Route", "PluginHost"];
+    public static readonly string[] Names =
+    [
+        "Route", "PluginHost",
+        // 表面栈跨宿主/扩展共享同一接口与记录签名（ISurfaceInstallTarget.SurfaceDecisions 等）：
+        // 未登记时扩展 ALC 会按 deps.json 自装副本，与宿主默认 ALC 形成双身份，
+        // 表现为 TypeLoadException「does not have an implementation」。登记后默认 ALC 不可解析即 fail-fast。
+        "Card.Contract", "Share.SurfacePaint", "Share.Conversation", "FrontEndDriven",
+    ];
 
     /// <summary>是否为共享边界程序集（大小写不敏感）。</summary>
     public static bool Contains(string? simpleName) =>

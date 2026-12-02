@@ -150,7 +150,7 @@
       "role": "fact.detail"
     },
     "SkinDecorator_property_color_source": {
-      "template": "[装饰器] 属性面颜色来源（来源变化才落一条） — type={type}, control={control}, material={material}, source={source}",
+      "template": "[装饰器] 属性面颜色来源（来源变化才落一条） — type={type}, control={control}, material={material}, source={source}, alpha={alpha}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
@@ -642,6 +642,42 @@
       "template": "WinFormApplier 挂载结果: {summary}, allMounted={allMounted}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
+    },
+    "WinFormApplier_ControlTypeMismatch": {
+      "template": "Apply 跳过: 控件类型与声明不一致（热重载改类型但物理控件仍是旧类型）— nodeId={nodeId}, name={name}, declaredType={declaredType}, actualType={actualType}",
+      "level": "Warning",
+      "category": "General",
+      "role": "fact.detail"
+    },
+    "VisibilityContract_zero_coverage": {
+      "template": "可见性契约零覆盖（与「全部通过」可区分）— scope={scope}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
+    },
+    "HtmlChannel_attach_degraded": {
+      "template": "[HTML] 装配降级（页面可用但交互缺口，已去重）— error={error}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Html",
+      "role": "fact.detail"
+    },
+    "UiCardPlan_unavailable": {
+      "template": "[卡片计划] 不可用 — reason={reason}, artifact={artifact}",
+      "level": "Warning",
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
+    },
+    "UiExecutionPort_target_missing": {
+      "template": "[UI执行] 计划控件在宿主不存在（宿主事实与计划不一致）— plan={plan}, control={control}, channel={channel}, note={note}",
+      "level": "Warning",
+      "category": "General",
+      "role": "fact.detail"
+    },
+    "UiExecutionPort_stroke_unavailable": {
+      "template": "[UI执行] 描边能力不可用 — type={type}, control={control}, width={width}, note={note}",
+      "level": "Warning",
+      "category": "General",
       "role": "fact.detail"
     },
     "RenderPipelineComposition_Execute_summary": {
@@ -1407,10 +1443,61 @@
       ]
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}",
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, faceAbsence={faceAbsence}, missingFaceSignature={missingFaceSignature}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, pixels={pixels}, blur={blur}, glassSlots={glassSlots}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
+    },
+    "surface.frame.advance": {
+      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
+    },
+    "surface.frame.account": {
+      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.summary",
+      "factKey": [
+        "window"
+      ]
+    },
+    "surface.frame.timing.stage": {
+      "template": "[表面] 帧阶段耗时基线 — window={window}, scenario={scenario}, elapsedMs={elapsedMs}, generation={generation}, p50IntervalMs={p50IntervalMs}, p95IntervalMs={p95IntervalMs}, p50ComposeMs={p50ComposeMs}, p95ComposeMs={p95ComposeMs}, p50UiMs={p50UiMs}, p95UiMs={p95UiMs}, p50BackdropMs={p50BackdropMs}, p95BackdropMs={p95BackdropMs}, p50BlurMs={p50BlurMs}, p95BlurMs={p95BlurMs}, p50ComposeWindowMs={p50ComposeWindowMs}, p95ComposeWindowMs={p95ComposeWindowMs}, p50PresentWindowMs={p50PresentWindowMs}, p95PresentWindowMs={p95PresentWindowMs}, p50EmulatedFaceMs={p50EmulatedFaceMs}, p95EmulatedFaceMs={p95EmulatedFaceMs}, p50PaintMs={p50PaintMs}, p95PaintMs={p95PaintMs}, p50PaintExclusiveMs={p50PaintExclusiveMs}, p95PaintExclusiveMs={p95PaintExclusiveMs}, p50SubmitMs={p50SubmitMs}, p95SubmitMs={p95SubmitMs}, p50ReadbackMs={p50ReadbackMs}, p95ReadbackMs={p95ReadbackMs}, p50CopyMapMs={p50CopyMapMs}, p95CopyMapMs={p95CopyMapMs}, copyBytesBackdrop={copyBytesBackdrop}, copyBytesCompose={copyBytesCompose}, copyBytesPresent={copyBytesPresent}, copyBytesEmulated={copyBytesEmulated}, copyBytesReadback={copyBytesReadback}, allocBytes={allocBytes}, composeCount={composeCount}, deliveredCount={deliveredCount}, windowComposeGap={windowComposeGap}, degradeReasons={degradeReasons}, droppedSamples={droppedSamples}, emulatedFaceCount={emulatedFaceCount}, blurCalls={blurCalls}, blurPixels={blurPixels}, paintControls={paintControls}, presentWindows={presentWindows}, presentRegions={presentRegions}",
+      "level": "Info",
+      "category": "FrontEndDriven.Perf",
+      "role": "fact.summary",
+      "factKey": [
+        "window"
+      ]
+    },
+    "surface.frame.host_facts": {
+      "template": "[表面] 帧宿主事实 — slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
+    "surface.frame.host_facts.ready": {
+      "template": "[表面] 帧宿主事实就绪 — carrier={carrier}, declared={declared}, look={look}, composition={composition}, admission={admission}, tier={tier}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "carrier"
+      ]
+    },
+    "surface.capability": {
+      "template": "[表面] 能力裁决 — window={window}, generation={generation}, backend={backend}, admission={admission}, identity={identity}, tier={tier}, effects={effects}, limiter={limiter}, ledger={ledger}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail",
       "factKey": [
         "window"
       ]
@@ -1419,6 +1506,12 @@
       "template": "[表面] 瞬态缺面（本拍不出帧，上一帧继续留在屏上）— slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
       "category": "FrontEndDriven.Skin",
       "level": "Debug",
+      "role": "fact.detail"
+    },
+    "surface.face.absence": {
+      "template": "[表面] 逐卡缺面 — window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
+      "category": "FrontEndDriven.Skin",
+      "level": "Warning",
       "role": "fact.detail"
     },
     "threading.work.trace": {
@@ -1647,6 +1740,12 @@
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
+    "surface.paint.emulated-face": {
+      "template": "[表面] 缺面模拟面落笔 — host={host}, tint={tint}, stroke={stroke}, backdrop={backdrop}, transmission={transmission}, contract={contract}, fill={fill}, material={material}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
     "surface-frame-session-open": {
       "template": "[表面] 帧会话已开启 — slug={slug}, view={view}",
       "category": "FrontEndDriven.Skin",
@@ -1838,6 +1937,12 @@
     },
     "SkinDecorator_property_face": {
       "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
+    "TextInputPath_decision": {
+      "template": "[文本路径] shadow 决策 — component={component}, path={path}, cost={cost}, alpha={alpha}, step={step}, face={face}, realtime={realtime}, budget={budget}, applied={applied}, reasons={reasons}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"

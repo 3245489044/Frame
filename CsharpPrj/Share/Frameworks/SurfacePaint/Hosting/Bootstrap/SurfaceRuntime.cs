@@ -1,9 +1,9 @@
 #nullable enable
 
 using System;
-using System.Linq;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
+using SurfaceMaterial.Framework;
 using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
@@ -37,12 +37,16 @@ public sealed class SurfaceRuntime : IDisposable
     /// <summary>owner-draw 是否启用（取代可写静态开关的唯一读取面）。</summary>
     public bool OwnerDrawEnabled { get; private set; }
 
-    /// <summary>按生成物路径启动（指纹不一致 ⇒ null，调用方必须显式降级）。</summary>
+    /// <summary>最近一次 <see cref="Start"/> 的拒绝/缺失原因（null = 接受；禁把原因静默丢弃）。</summary>
+    public static string? LastStartReason { get; private set; }
+
+    /// <summary>按生成物路径启动（未接受 ⇒ null；原因经 <see cref="LastStartReason"/> 可见，不吞）。</summary>
     /// <param name="declarationPath">生成物路径。</param>
     /// <param name="committedFingerprint">已提交指纹（null = 不校验）。</param>
     public static SurfaceRuntime? Start(string? declarationPath, string? committedFingerprint = null)
     {
         var result = SurfaceDeclarationLoader.Load(declarationPath, committedFingerprint);
+        LastStartReason = result.Accepted ? null : result.Reason;
         return result.Accepted ? Publish(result.Snapshot) : null;
     }
 
@@ -63,25 +67,9 @@ public sealed class SurfaceRuntime : IDisposable
         previous?.Dispose();
         // 档位上限表与声明同源发布：三处宿主（预算/合成/背板）只读这一份。
         SurfaceTierCapTable.Publish(SurfaceTierCapTable.FromSettings(snapshot.Settings));
+        // 核心声明契约目录（材质/绑定/载体）与声明同源发布：L2 只读目录，不各自解释声明。
+        SurfaceContractCatalog.Publish(SurfaceContractCatalog.From(snapshot.Program));
         return runtime;
-    }
-
-    /// <summary>从已解析程序发布（装配期无文件路径时使用）。</summary>
-    /// <param name="program">表面程序。</param>
-    /// <param name="fingerprint">声明指纹。</param>
-    public static SurfaceRuntime Publish(SurfaceProgramDeclaration program, string? fingerprint = null)
-    {
-        ArgumentNullException.ThrowIfNull(program);
-        // 必须把 Program 派生视图（Settings/ActiveProfile/Profiles）一并带入快照：
-        // 用 Empty with { Program = ... } 会丢 settings ⇒ 档位上限表读不到 tier_cap_*，声明形同未接。
-        return Publish(new SurfaceDeclarationSnapshot(
-            fingerprint ?? program.Fingerprint,
-            program.ActiveProfile,
-            program.Settings,
-            program.Profiles.Keys.ToArray())
-        {
-            Program = program,
-        });
     }
 
     /// <summary>设置 owner-draw 开关（唯一写点；调用方仍负责标脏）。</summary>
@@ -115,5 +103,6 @@ public sealed class SurfaceRuntime : IDisposable
 
         previous?.Dispose();
         SurfaceTierCapTable.Reset();
+        SurfaceContractCatalog.Reset();
     }
 }

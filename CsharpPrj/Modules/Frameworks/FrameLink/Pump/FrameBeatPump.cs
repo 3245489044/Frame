@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Modules.Frameworks.FrameLink.Beat;
 using Modules.Frameworks.FrameLink.Pairing;
@@ -39,10 +40,21 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
     private readonly IFrameBeatPolicy _policy;
     private readonly IFrameBeatObserver _observer;
     private readonly int _submitItemsPerSlot;
+    private readonly Func<int, int, int, int>? _slotCapacityOf;
     private readonly string _beatLane;
+
+    /// <summary>
+    /// 帧 side 的 producer 身份读取（宿主类型形状；null ⇒ 全部按空处理，退回 token 判等）。
+    /// <para>与 <c>FrameTokenOf</c> 分开：token 是「内容是什么」，subject 是「帧属于哪张卡」。</para>
+    /// </summary>
+    public Func<TFrame, string>? FrameSubjectOf { get; set; }
 
     private int _renderRequests;
     private int _portMissing;
+    // 周期账计数（只增；不进判定）：拍数 / 卡-拍数 / 真正跨边界的端口调用数。
+    private long _beatCalls;
+    private long _cardBeats;
+    private long _portCalls;
 
     /// <summary>最近一次失败/节奏原因（诊断；逐卡原因以 <see cref="Run"/> 的 out 为准）。</summary>
     public string LastReason { get; private set; } = "not-requested";
@@ -86,11 +98,21 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         _policy = policy;
         _observer = observer;
         _submitItemsPerSlot = Math.Max(1, options.SubmitItemsPerSlot);
+        _slotCapacityOf = options.SlotCapacityOf;
         _beatLane = options.BeatLane;
     }
 
     /// <summary>跨拍累计：实际向端口发起的渲染次数。</summary>
     public int RenderRequests => Volatile.Read(ref _renderRequests);
+
+    /// <summary>本实例累计执行过的帧泵拍数（每次 <see cref="Run"/> 且卡数 &gt; 0 记 1）。</summary>
+    public long BeatCalls => Interlocked.Read(ref _beatCalls);
+
+    /// <summary>本实例累计处理过的卡-拍数（每拍每张非空作业记 1；含缓存命中）。</summary>
+    public long CardBeats => Interlocked.Read(ref _cardBeats);
+
+    /// <summary>本实例累计真正跨引擎边界的端口调用次数（单卡一次 / 批量一次；含失败调用）。</summary>
+    public long PortCalls => Interlocked.Read(ref _portCalls);
 
     /// <summary>帧缓存命中次数。</summary>
     public int CacheHits => unchecked((int)_frames.Hits);
@@ -132,11 +154,21 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
     /// <summary>单账影子的 subject 行数（诊断：应与「窗口 × 角色」同阶，不随 resize 增长）。</summary>
     public int SubjectLedgerCount => _subjects.Count;
 
+    /// <summary>
+    /// 读一个请求的**最近一次结论**（只读投影；不存在 ⇒ false）。
+    /// <para>供宿主把「回读被拒 / 建面失败 / 未就绪」与原因码区分开，避免只凭 <c>frame-not-ready</c> 猜环节。</para>
+    /// </summary>
+    public bool TrySubjectState(string domain, string token, out FrameSubjectState state)
+        => _subjects.TryState(Beat.CacheKey(domain, token), out state);
+
     /// <summary>当前在途（已记未就绪、等跨拍重试）的键数。</summary>
     public int PendingRenderCount => _delivery.InFlightCount;
 
     /// <summary>测试/排障：清空交付账本的运行态（在途/冷却/连续计数/槽窗口），不触碰帧保留。</summary>
     public void ResetTransientBudgets() => _delivery.Reset();
+
+    /// <summary>进入一个新的 compose 帧（由合成器每帧调用一次）：尺寸槽额度按帧重置，而非按逐卡 RunOne 拍。</summary>
+    public void BeginFrame() => _delivery.BeginFrame();
 
     /// <summary>清空帧缓存（换肤/测试）。延迟一代释放。</summary>
     public void ClearCache() => _frames.Clear();
@@ -148,22 +180,36 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
     public TResident?[] Run(
         IReadOnlyList<TJob?> jobs, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string[] reasons)
     {
+        var detailed = RunDetailed(jobs, port, context, out reasons);
+        var results = new TResident?[detailed.Length];
+        for (var i = 0; i < detailed.Length; i++) results[i] = detailed[i].Pixels;
+        return results;
+    }
+
+    /// <summary>推进一拍并带回逐卡回执（像素 + 产出它的帧令牌）：宿主据此区分本拍兑现与上一拍像素。</summary>
+    public FrameBeatResult<TResident>[] RunDetailed(
+        IReadOnlyList<TJob?> jobs, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string[] reasons)
+    {
         var count = jobs?.Count ?? 0;
         var results = new TResident?[count];
+        var receipts = new FrameDeliveryReceipt[count];
         reasons = new string[count];
-        if (count == 0) return results;
+        if (count == 0) return Array.Empty<FrameBeatResult<TResident>>();
+
+        Interlocked.Increment(ref _beatCalls);
 
         if (port is null)
         {
             NotePortState(missing: true, context);
             for (var i = 0; i < count; i++) reasons[i] = _policy.Codes.PortMissing;
             LastReason = _policy.Codes.PortMissing;
-            return results;
+            return PackResults(results, receipts);
         }
 
         NotePortState(missing: false, context);
 
-        var beat = new Beat(jobs!, count, port, results, reasons, _submitItemsPerSlot, context);
+        var beat = new Beat(
+            jobs!, count, port, results, reasons, receipts, _submitItemsPerSlot, _slotCapacityOf, context);
         var pump = BeatPump();
         _activeBeat = beat;
         try
@@ -182,15 +228,36 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             _activeBeat = null;
         }
 
-        return results;
+        return PackResults(results, receipts);
+    }
+
+    private static FrameBeatResult<TResident>[] PackResults(
+        TResident?[] results, FrameDeliveryReceipt[] receipts)
+    {
+        var packed = new FrameBeatResult<TResident>[results.Length];
+        for (var i = 0; i < results.Length; i++) packed[i] = new FrameBeatResult<TResident>(results[i], receipts[i]);
+        return packed;
     }
 
     /// <summary>单卡便捷入口（内部仍走同一拍）。</summary>
     public TResident? RunOne(TJob job, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string reason)
+        => RunOneDetailed(job, port, context, out reason, out _);
+
+    /// <summary>单卡便捷入口（带像素来源回执）：与 <see cref="RunOne"/> 同一拍、同一相位表。</summary>
+    public TResident? RunOneDetailed(
+        TJob job, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string reason,
+        out FrameDeliveryReceipt receipt)
     {
-        var results = Run(new[] { job }, port, context, out var reasons);
+        var results = RunDetailed(new[] { job }, port, context, out var reasons);
         reason = reasons.Length > 0 ? reasons[0] ?? string.Empty : string.Empty;
-        return results[0];
+        if (results.Length == 0)
+        {
+            receipt = FrameDeliveryReceipt.None;
+            return null;
+        }
+
+        receipt = results[0].Receipt;
+        return results[0].Pixels;
     }
 
     /// <summary>端口可用性只按**状态迁移**发证据：进入 missing 发一条、恢复发一条，中间不重复。</summary>
@@ -250,6 +317,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         {
             if (beat.Jobs[i] is not { } job) continue;
 
+            Interlocked.Increment(ref _cardBeats);
             var budgetKey = Beat.BudgetKey(job);
             var cacheKey = Beat.CacheKey(job.Domain, job.Token);
             var plan = new FramePlan(budgetKey, cacheKey, Requested: true);
@@ -258,6 +326,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 _delivery.ClearBackoff(cacheKey, budgetKey);
                 _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Cleared));
                 beat.Results[i] = cached;
+                beat.Receipts[i] = FrameDeliveryReceipt.Cache(job.Token);
                 continue;
             }
 
@@ -295,11 +364,14 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         var beat = _activeBeat!;
         foreach (var slot in beat.Slots)
         {
-            var groupSize = beat.GroupSize(slot.Key);
-            var allowed = _delivery.ReserveSlots(slot.Key, groupSize, out var start);
+            // 同尺寸槽内先按优先级取候选（稳定排序）：玻璃卡排到本拍额度前段，普通卡补足余量。
+            // 游标仍按整组轮转，低优先级不会永久饿死；玻璃卡命中缓存后不再进入本相位。
+            var candidates = beat.OrderedCandidates(slot.Value);
+            var groupSize = candidates.Count;
+            var allowed = _delivery.ReserveSlots(slot.Key, groupSize, beat.CapacityOf(slot.Key), out var start);
 
             var ordinal = 0;
-            foreach (var index in slot.Value)
+            foreach (var index in candidates)
             {
                 var offset = ((ordinal - start) % groupSize + groupSize) % groupSize;
                 if (offset < allowed)
@@ -358,6 +430,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         if (beat.IsSingle)
         {
+            Interlocked.Increment(ref _portCalls);
             try
             {
                 beat.Port.TryRender(beat.Requests[0], out var frame, out var reason);
@@ -374,6 +447,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         var frames = new TFrame?[allowed];
         var batchReasons = new string[allowed];
+        Interlocked.Increment(ref _portCalls);
         try
         {
             beat.Port.TryRenderMany(beat.Requests, frames, batchReasons);
@@ -460,7 +534,8 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             var stored = _frames.Add(Beat.CacheKey(job.Domain, actualToken), resident);
 
             var requestKey = Beat.CacheKey(job.Domain, job.Token);
-            if (!FrameTokenPairing.Claims(job.Token, frameToken))
+            var frameSubject = FrameSubjectOf is null ? string.Empty : FrameSubjectOf(frame);
+            if (!FrameTokenPairing.Claims(job.Token, frameToken, job.SubjectKey, frameSubject))
             {
                 _delivery.NoteMismatch(requestKey, job.Token, _beatLane);
                 _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Mismatched));
@@ -476,6 +551,8 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             _delivery.NoteDelivered(requestKey, beat.BudgetKeyOf(index), job.Token, _beatLane);
             _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Delivered));
             beat.Results[index] = stored;
+            // 回执 = 这一帧的真正身份（owner 认领时它可能不等于本拍请求 token）。
+            beat.Receipts[index] = new FrameDeliveryReceipt(job.Token, frameToken, frameSubject);
             LastReason = string.Empty;
         }
     }
@@ -503,7 +580,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         if (_policy.IsTransient(failure))
         {
             var escalation = _delivery.NoteNotReady(cacheKey, budgetKey, job.Token, _beatLane, failure);
-            _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.NotReady));
+            _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.NotReady, _delivery.FrameId));
             switch (escalation)
             {
                 case FrameDeliveryEscalation.Retry:
@@ -544,22 +621,27 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
     {
         private readonly Dictionary<string, int> _groups = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<int>> _slots = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _capacities = new(StringComparer.Ordinal);
+        private readonly Func<int, int, int, int>? _slotCapacityOf;
         private readonly List<string> _budgetKeys = new();
 
         public Beat(
             IReadOnlyList<TJob?> jobs, int count, IFrameBeatPort<TRequest, TFrame> port,
-            TResident?[] results, string[] reasons, int submitItemsPerSlot, object? context)
+            TResident?[] results, string[] reasons, FrameDeliveryReceipt[] receipts, int submitItemsPerSlot,
+            Func<int, int, int, int>? slotCapacityOf, object? context)
         {
             Jobs = jobs;
             Count = count;
             Port = port;
             Results = results;
             Reasons = reasons;
+            Receipts = receipts;
             Context = context;
+            _slotCapacityOf = slotCapacityOf;
             _budgetKeys.Capacity = count;
 
             // 预扫：按尺寸槽统计本拍卡数（缓存命中也计入组大小），供轮转取起点使用。
-            var slotCount = 0;
+            var ceiling = 0;
             for (var i = 0; i < count; i++)
             {
                 if (jobs[i] is not { } job)
@@ -571,11 +653,31 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 _budgetKeys.Add(BudgetKey(job));
                 var slotKey = SlotPaceKey(job);
                 _groups[slotKey] = (_groups.TryGetValue(slotKey, out var seen) ? seen : 0) + 1;
-                if (_groups[slotKey] == 1) slotCount++;
+                if (_groups[slotKey] == 1)
+                {
+                    var capacity = ResolveCapacity(job, submitItemsPerSlot);
+                    _capacities[slotKey] = capacity;
+                    ceiling += capacity;
+                }
             }
 
-            SubmitCeiling = Math.Max(1, submitItemsPerSlot * Math.Max(1, slotCount));
+            SubmitCeiling = Math.Max(1, ceiling);
         }
+
+        /// <summary>
+        /// 该尺寸槽的本拍容量：端口上报优先（设备侧回读深度是唯一真源），
+        /// 端口不可用/返回 ≤0 时回退构造声明。
+        /// </summary>
+        private int ResolveCapacity(TJob job, int fallback)
+        {
+            if (_slotCapacityOf is null) return Math.Max(1, fallback);
+            var capacity = _slotCapacityOf(job.PixelWidth, job.PixelHeight, job.Dpi);
+            return capacity > 0 ? capacity : Math.Max(1, fallback);
+        }
+
+        /// <summary>该尺寸槽的本拍容量（PlanVisibility 与额度账同源）。</summary>
+        public int CapacityOf(string slotKey)
+            => _capacities.TryGetValue(slotKey, out var capacity) ? capacity : 1;
 
         public IReadOnlyList<TJob?> Jobs { get; }
 
@@ -586,6 +688,9 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         public TResident?[] Results { get; }
 
         public string[] Reasons { get; }
+
+        /// <summary>本拍逐卡回执（像素来源令牌；与 <see cref="Results"/> 同序同源）。</summary>
+        public FrameDeliveryReceipt[] Receipts { get; }
 
         /// <summary>本拍宿主上下文（不透明；本工程只透传给 observer）。</summary>
         public object? Context { get; }
@@ -611,7 +716,27 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         public string ReasonAt(int index) => index < BatchReasons.Length ? BatchReasons[index] : string.Empty;
 
-        public int GroupSize(string slotKey) => _groups.TryGetValue(slotKey, out var size) ? Math.Max(1, size) : 1;
+        /// <summary>
+        /// 本拍该槽的候选顺序：按作业优先级降序、同优先级保持原卡序（稳定）。
+        /// <para>额度仍由 <see cref="FrameDeliveryLedger.ReserveSlots"/> 单点裁决；本方法只决定谁排在额度前段。</para>
+        /// </summary>
+        public IReadOnlyList<int> OrderedCandidates(IReadOnlyList<int> indices)
+        {
+            if (indices.Count <= 1) return indices;
+
+            // 无优先级轴 ⇒ 保持原序（不分配）；有玻璃卡时才做一次稳定排序。
+            var prioritized = false;
+            for (var i = 0; i < indices.Count; i++)
+            {
+                if (Jobs[indices[i]]!.Priority > 0)
+                {
+                    prioritized = true;
+                    break;
+                }
+            }
+
+            return prioritized ? indices.OrderByDescending(index => Jobs[index]!.Priority).ToList() : indices;
+        }
 
         public string BudgetKeyOf(int index) => _budgetKeys[index];
 
@@ -648,13 +773,20 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 (string.IsNullOrEmpty(job.ContentToken) ? "no-content" : job.ContentToken));
 
         /// <summary>
-        /// 额度桶键（**唯一口径**）= 尺寸槽（<c>WxH@Dpi</c>）。
+        /// 额度桶键（**唯一口径**）= 尺寸槽（<c>WxH@Dpi</c>）；带 owner 时再加 <c>|subject</c>。
         /// <para>为什么额度必须按尺寸槽：设备侧的离屏目标与回读 FIFO 都是每尺寸槽的资源，
         /// 每槽深度只有 2；预热也要求同一槽在预热上限内拿到下一拍。按角色合并会把一个窗口
-        /// 的所有尺寸槽压进「2 条/窗口」的份额，大部分槽永远等不到第二拍（warm-stall）。
-        /// 节奏/冷却/在途另有 <see cref="BudgetKey"/>（域|角色|内容），两者不得混用。</para>
+        /// 的所有尺寸槽压进「2 条/窗口」的份额，大部分槽永远等不到第二拍（warm-stall）。</para>
+        /// <para>为什么 owner 要进键：回读泳道已按「卡」收敛（一卡一条 FIFO），容量 2 是**每卡**的
+        /// 深度；若仍按纯尺寸分桶，同尺寸 N 张卡会共享 2 个名额，其余卡每拍被 slot-paced，
+        /// 回到「靠时间错开」。带 owner 后每张卡各自成组（组大小 1），每拍都能提交并读回自己那一帧。</para>
+        /// <para>节奏/冷却/在途另有 <see cref="BudgetKey"/>（域|角色|内容），两者不得混用。</para>
         /// </summary>
         private static string SlotPaceKey(TJob job)
-            => CacheKey(job.Domain, job.PixelWidth + "x" + job.PixelHeight + "@" + job.Dpi);
+        {
+            var size = job.PixelWidth + "x" + job.PixelHeight + "@" + job.Dpi;
+            var subject = job.SubjectKey;
+            return CacheKey(job.Domain, string.IsNullOrEmpty(subject) ? size : size + "|" + subject);
+        }
     }
 }

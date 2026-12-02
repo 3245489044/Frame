@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ContractFramework.Diagnostics;
 using Modules.CapabilityResolution;
+using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -71,6 +72,11 @@ public enum SurfaceOverlap
 }
 
 /// <summary>已解析材质（容器级或部件级共用）。</summary>
+/// <remarks>
+/// 本类型即通用框架 §2.3 的 L2 解析产物（文档名 <c>ResolvedSurface</c>；仓内该名已被视图级
+/// <see cref="ResolvedSurface"/> 占用，故沿用既有的 <c>ResolvedMaterial</c> 名，避免改声明/视图层签名）。
+/// 唯一生产点 = <see cref="MaterialResolver"/>。
+/// </remarks>
 /// <param name="Slot">语义槽（panel_surface / bubble_surface / row_hover…）。</param>
 /// <param name="MaterialId">声明的材质 id（可能已回退）。</param>
 /// <param name="FallbackUsed">实际生效的回退材质（null = 未回退）。</param>
@@ -110,6 +116,46 @@ public sealed record ResolvedMaterial(
     /// <para>只由声明面给出（本类不按材质名猜）；板路径缺该值 ⇒ 显式缺失，不写默认节点。</para>
     /// </summary>
     public string VoxelNode { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 本材质的**像素承载方式**（玻璃身份 × alpha 的显式三态；<c>null</c> = 未判定，例如测试直接构造）。
+    /// <para>由 <see cref="SurfaceResolver"/> 在解析期唯一写入：属性通道（<c>PrecompositeOpaque</c>）或
+    /// 回退到无 backdrop 声明的材质（如 <c>flat</c>）⇒ <see cref="SurfaceGlassIdentity.FlatOnly"/>，
+    /// 结构上不再留下「EmulatedGlass + 不透明像素」的合法状态。</para>
+    /// </summary>
+    public SurfaceGlassIdentity? GlassIdentity { get; init; }
+
+    /// <summary>
+    /// 本次解析生效的状态 id（空 = 未指定状态；默认态不写 <c>idle</c>，避免把「没状态」伪装成「声明过 idle」）。
+    /// <para>状态只影响声明覆盖（令牌/材质选择）与修订键，不改变层栈语义。</para>
+    /// </summary>
+    public string StateId { get; init; } = string.Empty;
+
+    /// <summary>对玻璃族施加最低档约束后的生效档位（未声明最低档 ⇒ 与 <see cref="FallbackStep"/> 同值）。</summary>
+    public SurfaceFallbackStep EffectiveStep { get; init; } = SurfaceFallbackStep.L0Full;
+
+    /// <summary>原始档位是否越过族声明的最低档（未声明最低档 ⇒ false）。</summary>
+    public bool BelowMinimum { get; init; }
+
+    /// <summary>本面生效的背板模糊 σ（DIP；无背板/已降级 ⇒ 0）。</summary>
+    public float EffectiveSigmaDip { get; init; }
+
+    /// <summary>本面生效的背板模糊 σ（设备像素；由 DPI 唯一换算得到）。</summary>
+    public float EffectiveSigmaPixels { get; init; }
+
+    /// <summary>解析所用设备 DPI（0 = 未判定/测试直接构造）。</summary>
+    public int Dpi { get; init; }
+
+    /// <summary>
+    /// 结构化降级原因码（<c>unsupported:&lt;primitive&gt;</c> / <c>emulated:&lt;primitive&gt;</c> /
+    /// <c>material-degraded:&lt;fallback&gt;</c> / <c>precomposite-opaque</c> / <c>blur-clamped</c> /
+    /// <c>backdrop-unavailable</c> / <c>below-minimum:…</c>）。空 = 无降级。
+    /// <para>与 <see cref="Issues"/> 同源但面向门禁/缓存：Issues 保留定位与既有码，Reasons 提供载体无关的受控词。</para>
+    /// </summary>
+    public IReadOnlyList<string> Reasons { get; init; } = System.Array.Empty<string>();
+
+    /// <summary>解析修订键（材质 × 状态 × 通道 × 档位 × σ × DPI 的确定性摘要；face/blur 缓存共用）。</summary>
+    public string Revision { get; init; } = string.Empty;
 }
 
 /// <summary>已解析容器（结构 + 容器级外观）。</summary>

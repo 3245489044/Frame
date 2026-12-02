@@ -37,8 +37,10 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
     private readonly object _cropSync = new();
 
     /// <summary>裁片缓存的键（全值类型 ⇒ 默认相等语义即正确）。</summary>
+    /// <param name="FieldOrigin">裁片在**场坐标**里的左上角：scratch 视图必须用它区分同尺寸不同位置。</param>
     private readonly record struct BackdropCropKey(
-        int SourceId, long Version, Rectangle Requested, Rectangle Clipped, Size CropSize, int Dpi);
+        int SourceId, long Version, Point FieldOrigin, Rectangle CardInSource, Rectangle Clipped,
+        Size CropSize, int Dpi);
 
     /// <summary>后端类别。</summary>
     public SurfaceBackendKind Kind => SurfaceBackendKind.Cpu;
@@ -110,19 +112,24 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
             graphics.Clear(Color.Transparent);
 
             var bounds = geometry.ContentPx;
-            var backdrop = BackdropForCard(
+            var sample = BackdropForCard(
                 request.Backdrop, geometry, cardViewport,
                 SurfaceFaceGeometry.ComputeBlurMarginPx(
-                    material, request.Viewport.Scale, request.Facts?.Glass.Spec.BlurSigma));
-            // 模糊落笔只取裁片中心内区（与 legacy BackdropInnerSource 同一口径）；裁片外圈只作卷积余量。
-            RectangleF? backdropSource = null;
-            if (backdrop is not null)
-            {
-                var inner = SurfaceFaceGeometry.BackdropInnerSource(backdrop.Size, geometry.CardPx);
-                backdropSource = new RectangleF(inner.X, inner.Y, inner.Width, inner.Height);
-            }
-            else if (request.Backdrop is { Available: true, Content: Image windowImage }
-                     && windowImage.Width > 0 && windowImage.Height > 0)
+                    material, request.Viewport.Scale, request.Facts?.Glass.Spec));
+            Image? backdrop = sample?.Image;
+            // 取样矩形 = 卡片在裁片中的**实际**位置 ∩ 有像素区（左右/上下可不等，不再用对称内缩）；
+            // 落笔矩形只在这块有像素时整体内移，缺失区留透明，不拉伸进卡面。
+            RectangleF? backdropSource = sample is { } sampled
+                ? new RectangleF(
+                    sampled.SourceRect.X, sampled.SourceRect.Y,
+                    sampled.SourceRect.Width, sampled.SourceRect.Height)
+                : null;
+            RectangleF? backdropDest = sample is { } dest && dest.DestRect != bounds
+                ? new RectangleF(dest.DestRect.X, dest.DestRect.Y, dest.DestRect.Width, dest.DestRect.Height)
+                : null;
+            if (sample is null
+                && request.Backdrop is { Available: true, Content: Image windowImage }
+                && windowImage.Width > 0 && windowImage.Height > 0)
             {
                 // 裁片失败（越界/无交集）但窗口级来源可用：直接以窗口图为源，按源矩形取样。
                 var requested = SurfaceFaceGeometry.BackdropRequestPixels(geometry, windowImage.Size, request.Backdrop);
@@ -162,6 +169,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                     new GdiFrameTarget(graphics, bounds, backdrop, request.Viewport.Scale)
                     {
                         SourceRect = backdropSource,
+                        DestRect = backdropDest,
                     },
                     framePlan.Faces[0]);
                 // 一步都没落笔却有丢弃 ⇒ 显式失败（禁把「执行器兑现不了」当成功）；有落笔时的丢弃由计划问题面承接。
@@ -242,78 +250,97 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
         binding.Announce(subject);
     }
 
+    /// <summary>CPU 背板取样：裁片位图 + 卡片区在裁片内的取样矩形 + 面内的实际落笔矩形（逐边可不等）。</summary>
+    private readonly record struct BackdropSample(Image Image, Rectangle SourceRect, Rectangle DestRect);
+
     /// <summary>
-    /// 按卡的屏幕原点从背景帧**取卡矩形 ⊕ 模糊外扩**（与引擎 Origin/UV 同一口径），
-    /// 外扩那圈是卷积余量，避免核在卡边被 clamp（02 §3.6）。
-    /// <para>取不到（无背景 / 载荷不是位图 / 与图像不相交）⇒ null：绘制侧按声明降级，不伪造。</para>
+    /// 按卡的屏幕原点从背景帧取「卡片 ⊕ 模糊外扩」（与引擎 Origin/UV 同一口径）。
+    /// <para>接受与 GPU 相同的 <see cref="SurfaceBackdropView"/>：以 <c>SourceBounds</c> 为裁片原点（触边后左右/上下余量天然不等），
+    /// 不再假设对称外扩；卡片在裁片中的位置逐边求出。整张位图载荷同样走这条几何。</para>
+    /// <para>取不到（无背景 / 载荷不可读 / 与实例不相交）⇒ null：绘制侧按声明降级，不伪造。</para>
     /// </summary>
-    private Image? BackdropForCard(
+    private BackdropSample? BackdropForCard(
         SurfaceTextureFrame? frame, SurfaceFaceGeometry geometry, SurfaceViewport cardViewport, int blurMarginPx)
     {
-        if (frame is not { Available: true }
-            || frame.Content is not Image image
-            || image.Width <= 0
-            || image.Height <= 0)
+        if (frame is not { Available: true }) return null;
+
+        // 像素源 + 它在自身位图里的边界：视图 = 场的受限只读窗口（原点/尺寸来自 SourceBounds）；
+        // 位图 = 整张图（原点 0,0）。两种形态走同一几何，不再要求载荷必须是整张 Image。
+        Bitmap source;
+        Rectangle sourceBounds;
+        Point fieldOrigin;
+        switch (frame.Content)
         {
-            return null;
+            case IBackdropBitmapSource bitmapSource when bitmapSource.TryGetBitmap() is { } viewBitmap:
+                // 与 GPU/发布侧共用同一视图实例：这里走位图能力面，不再按具体实现类型判断。
+                source = viewBitmap;
+                sourceBounds = bitmapSource.SourceBounds;
+                fieldOrigin = bitmapSource.FieldOrigin;
+                break;
+            case Bitmap bitmap:
+                source = bitmap;
+                sourceBounds = new Rectangle(Point.Empty, bitmap.Size);
+                fieldOrigin = Point.Empty;
+                break;
+            default:
+                return null;
         }
 
-        var cardRequested = SurfaceFaceGeometry.BackdropRequestPixels(geometry, image.Size, frame);
-        var scaleX = (double)geometry.CardPx.Width / Math.Max(1, cardRequested.Width);
-        var scaleY = (double)geometry.CardPx.Height / Math.Max(1, cardRequested.Height);
-        // 外扩在卡像素口径给出：先换帧像素取样，再按整数卡像素分配裁片（内区原点与卡原点同格）。
-        var marginX = (int)Math.Ceiling(blurMarginPx / scaleX);
-        var marginY = (int)Math.Ceiling(blurMarginPx / scaleY);
-        var requested = Rectangle.Inflate(cardRequested, marginX, marginY);
-        var clipped = Rectangle.Intersect(requested, new Rectangle(Point.Empty, image.Size));
-        if (clipped.Width <= 0 || clipped.Height <= 0) return null;
+        if (sourceBounds.Width <= 0 || sourceBounds.Height <= 0) return null;
 
-        var cropMargin = new Size(
-            SurfaceRasterSpace.Base96.PixelRound((float)(marginX * scaleX)),
-            SurfaceRasterSpace.Base96.PixelRound((float)(marginY * scaleY)));
-        var cropSize = new Size(
-            geometry.CardPx.Width + cropMargin.Width * 2, geometry.CardPx.Height + cropMargin.Height * 2);
+        // 卡片在**视图局部**的取样矩形（与 GPU 的 Backdrop.xy/zw 同口径：origin + local 对齐屏幕位置）。
+        var cardInView = SurfaceFaceGeometry.BackdropRequestPixels(geometry, sourceBounds.Size, frame);
+        // 视图像素在源位图里的绝对位置（SparseBackdropField 的 scratch 视图以 (0,0) 为原点，同一语义）。
+        var cardInSource = new Rectangle(
+            sourceBounds.X + cardInView.X, sourceBounds.Y + cardInView.Y,
+            cardInView.Width, cardInView.Height);
+
+        // 几何唯一入口：裁片尺寸、卡片在裁片中的位置、可落笔内区与目标一次求出（不再各自取整）。
+        var cropGeometry = SurfaceBackdropGeometry.Of(
+            geometry.CardPx, cardInSource, sourceBounds, blurMarginPx, geometry.ContentPx);
+        if (cropGeometry.IsEmpty) return null;
+
         var key = new BackdropCropKey(
-            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(image), frame.Version,
-            requested, clipped, cropSize, cardViewport.Dpi);
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(source), frame.Version,
+            fieldOrigin, cropGeometry.CardInSource, cropGeometry.ClippedSource, cropGeometry.CropPx,
+            cardViewport.Dpi);
 
+        Bitmap crop;
         lock (_cropSync)
         {
-            if (_crops.TryGetValue(key, out var cached)) return cached;
-        }
-
-        // 帧与卡的 DIP→像素比可能不同：按比例把交集放回卡矩形，不隐式拉伸整帧。
-        // 取整只走 SurfaceRasterSpace（03 §3.1）：同一交集在裁片坐标系里只落一次格点。
-        var raster = SurfaceRasterSpace.Base96;
-        var destination = raster.Rect(new RectangleF(
-            (float)(cropMargin.Width + (clipped.X - requested.X) * scaleX),
-            (float)(cropMargin.Height + (clipped.Y - requested.Y) * scaleY),
-            (float)(clipped.Width * scaleX),
-            (float)(clipped.Height * scaleY)));
-
-        var crop = new Bitmap(cropSize.Width, cropSize.Height);
-        if (cardViewport.Dpi > 0) crop.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
-        using (var graphics = Graphics.FromImage(crop))
-        {
-            graphics.Clear(Color.Transparent);
-            graphics.DrawImage(image, destination, clipped, GraphicsUnit.Pixel);
-        }
-
-        lock (_cropSync)
-        {
-            PruneCropsLocked(key);
-            if (_crops.TryGetValue(key, out var raced))
+            if (_crops.TryGetValue(key, out var cached))
             {
-                // 并发绘制同一张卡：后到者丢弃自己那份，统一用先到的那份（保证引用稳定 ⇒ 模糊缓存可命中）。
-                crop.Dispose();
-                return raced;
+                crop = cached;
             }
+            else
+            {
+                // 裁片 (0,0) = clipped 左上角（不再假设 ±margin 对称）。
+                crop = new Bitmap(cropGeometry.CropPx.Width, cropGeometry.CropPx.Height);
+                if (cardViewport.Dpi > 0) crop.SetResolution(cardViewport.Dpi, cardViewport.Dpi);
+                using (var graphics = Graphics.FromImage(crop))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.DrawImage(
+                        source, new Rectangle(Point.Empty, cropGeometry.CropPx),
+                        cropGeometry.ClippedSource, GraphicsUnit.Pixel);
+                }
 
-            _crops[key] = crop;
+                PruneCropsLocked(key);
+                if (_crops.TryGetValue(key, out var raced))
+                {
+                    // 并发绘制同一张卡：后到者丢弃自己那份，统一用先到的那份（保证引用稳定 ⇒ 模糊缓存可命中）。
+                    crop.Dispose();
+                    crop = raced;
+                }
+                else
+                {
+                    _crops[key] = crop;
+                }
+            }
         }
 
         // crop 归缓存持有；本方法只返回借用引用，调用方不得释放。
-        return crop;
+        return new BackdropSample(crop, cropGeometry.Inner, cropGeometry.Dest);
     }
 
     /// <summary>

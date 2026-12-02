@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Card.Contract.Plan;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 using FrontEndDriven.WinForms.Paint.Carrier.Planning;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -94,6 +95,13 @@ public static class SurfaceHostCompositor
     /// <param name="control">目标控件。</param>
     private static (int Argb, SurfaceBehindSource Source) BehindOf(Control control)
     {
+        // 先取目标**下方真实像素**（合成图 + 父级 + 下层控件）；这是属性面唯一能表达「背后是什么」的基色。
+        // 采样不可用才退回既有均值/父链不透明底（显式失败出口，不伪造）。
+        if (WinFormsSurfaceBackdropSampler.TryAverage(control, out var sampled, out _))
+        {
+            return (sampled, SurfaceBehindSource.Composite);
+        }
+
         if (SurfacePresentHost.TrySampleComposite(control, out var local))
         {
             return (local, SurfaceBehindSource.Composite);
@@ -107,32 +115,34 @@ public static class SurfaceHostCompositor
     /// <param name="control">目标控件（提供父链底色）。</param>
     /// <param name="material">已解析材质。</param>
     /// <param name="face">合成面。</param>
-    public static bool TrySolidFace(Control control, ResolvedMaterial material, out SurfaceFace face)
+    public static bool TrySolidFace(Control control, ResolvedMaterial material, out SurfaceSolidFace face)
+        => TryFace(control, material, preserveAlpha: false, out face);
+
+    /// <summary>
+    /// 属性面底色的**唯一像素路径**：按裁决二选一。
+    /// <para><paramref name="preserveAlpha"/>=true ⇒ 返回材质 fill/gradient 的原始值（alpha 由控件父面叠色兑现）；
+    /// false ⇒ 把 fill 叠到本窗合成图/父链不透明底（预合成实心面）。</para>
+    /// <para>填充取值单源 = <see cref="SurfaceMaterialFace"/>（fill|gradient、A&gt;0）；本方法只做一次层遍历。</para>
+    /// </summary>
+    /// <param name="control">目标控件（提供父链底色）。</param>
+    /// <param name="material">已解析材质。</param>
+    /// <param name="preserveAlpha">是否保留声明 alpha（按 alpha 裁决选择，本层不重判）。</param>
+    /// <param name="face">面结果。</param>
+    internal static bool TryFace(Control control, ResolvedMaterial material, bool preserveAlpha, out SurfaceSolidFace face)
     {
         face = default!;
-        // 填充取值单源 = SurfaceMaterialFace（与页底色/属性通道同一口径：fill|gradient、A>0 叠底）。
-        // 属性通道不能承载 alpha：基色取「控件背后的真实像素」（合成图/背板），再由材质 fill 叠色。
-        // 透明度策略唯一运行期读点（UiPlan.AlphaPolicyFor）：结构面（Composed）不得再叠不透明底，
-        // Legacy / 属性面（PropertyOpaque）逐值等同旧行为。
-        // 声明产物/程序集缺件 ⇒ 记一条并退回逐值相同的不透明口径（禁静默，也禁把像素路径拖崩）。
-        UiAlphaPolicy policy;
-        try
-        {
-            policy = CardUiPlanHost.AlphaPolicyFor("property");
-        }
-        catch (Exception error)
-        {
-            FrontEndDrivenLog.Log("UiCardPlan_unavailable_at_compositor", new { reason = error.GetType().Name });
-            policy = UiAlphaPolicy.PropertyOpaque;
-        }
-
-        var behind = policy == UiAlphaPolicy.Structural
-            ? (Argb: OpaqueBehind(control), Source: SurfaceBehindSource.Opaque)
-            : BehindOf(control);
         if (!UiMaterialFillPolicy.TrySelectFill(SurfaceMaterialFace.FillLayersOf(material), out var selected)) return false;
-        var argb = SurfaceColorComposition.Over((int)selected, behind.Argb);
 
-        face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
+        if (preserveAlpha)
+        {
+            face = new SurfaceSolidFace(unchecked((int)selected), material.MaterialId, material.FallbackStep, RevisionOf(control));
+            return true;
+        }
+
+        // 预合成回退（控件不能承载透明背景时）：基色取「控件背后的真实像素」（合成图/父链），再由材质 fill 叠色。
+        var behind = BehindOf(control);
+        var argb = SurfaceColorComposition.Over((int)selected, behind.Argb);
+        face = new SurfaceSolidFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
         {
             Source = behind.Source,
         };

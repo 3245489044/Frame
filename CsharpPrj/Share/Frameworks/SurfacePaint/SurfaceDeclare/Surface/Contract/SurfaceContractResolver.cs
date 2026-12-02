@@ -23,12 +23,26 @@ public static class SurfaceContractResolver
     /// <param name="admission">载体准入。</param>
     public static SurfaceGlassSpec ResolveSpec(
         SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
+        SurfaceTextureFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,
         SurfaceBackdropAdmission admission = SurfaceBackdropAdmission.Unknown)
         => SurfaceGlassSpec.Describe(composition, backdrop, declared, budget, look, admission);
+
+    /// <summary>
+    /// 宿主事实快照 → 选层（**唯一映射**）：未声明/未声明预算的解包只发生在本方法。
+    /// <para>调用方禁止再把快照拆成 6 个位置参数（拆一次就多一份解包规则，漏一处只表现为静默降档）。</para>
+    /// </summary>
+    /// <param name="facts">宿主事实快照（已按字段合并）。</param>
+    public static SurfaceGlassSpec ResolveSpec(in SurfaceHostFactsSnapshot facts)
+        => SurfaceGlassSpec.Describe(
+            facts.Composition,
+            facts.Backdrop,
+            facts.DeclaredTierOrNull,
+            facts.DeclaredBudgetOrNull,
+            facts.Look,
+            facts.Admission);
 
     /// <summary>宿主事实快照 → 裁决产物（唯一映射）。</summary>
     /// <param name="facts">宿主事实快照。</param>
@@ -43,13 +57,7 @@ public static class SurfaceContractResolver
         string faceKey,
         bool precompositeOpaque = false)
     {
-        var spec = ResolveSpec(
-            facts.Composition,
-            facts.Backdrop.FromTextureFrame(),
-            facts.Declared is { IsDeclared: true } declared ? declared.Tier : null,
-            facts.BudgetDeclared ? facts.Budget : null,
-            facts.Look,
-            facts.Admission);
+        var spec = ResolveSpec(facts);
 
         return Describe(spec, carrier, channel, faceKey, precompositeOpaque);
     }
@@ -68,18 +76,22 @@ public static class SurfaceContractResolver
         bool precompositeOpaque = false)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        var glass = SurfaceTierCompat.IsSupported(spec.Tier);
+        // 身份唯一读 SurfaceGlassIdentity（FlatOnly / EmulatedGlass / ProvedGlass），不再用「档位 + SupportsBlur」另判一套。
+        var identity = spec.Identity;
+        var glass = identity.IsGlass();
+        var proved = identity.IsProved();
         var backdrop = !glass
             ? SurfaceBackdropPresentation.None
-            : spec.SupportsBlur ? SurfaceBackdropPresentation.Blurred : SurfaceBackdropPresentation.Emulated;
+            : proved ? SurfaceBackdropPresentation.Blurred : SurfaceBackdropPresentation.Emulated;
         var alpha = precompositeOpaque
             ? SurfaceAlphaComposition.PrecompositeOpaque
             : SurfaceAlphaComposition.Preserve;
+        // 预合成不透明 ⇒ 不可能是玻璃身份（像素恒 A=255）：与 SurfaceGlassIdentityRules.ForPixels 同一收敛。
         var pixel = !glass
             ? spec.Tier == GlassTier.Unsupported ? SurfaceFacePixel.Unsupported : SurfaceFacePixel.Solid
-            : spec.SupportsBlur && backdrop == SurfaceBackdropPresentation.Blurred
-                ? SurfaceFacePixel.Glass
-                : SurfaceFacePixel.EmulatedGlass;
+            : precompositeOpaque
+                ? SurfaceFacePixel.Solid
+                : proved ? SurfaceFacePixel.Glass : SurfaceFacePixel.EmulatedGlass;
 
         var steps = string.IsNullOrEmpty(spec.Reason)
             ? Array.Empty<SurfaceClampStepView>()

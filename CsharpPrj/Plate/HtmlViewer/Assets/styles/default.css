@@ -6,7 +6,8 @@ body {
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
     margin: 0; padding: 10px 12px;
     font-size: var(--size); line-height: 1.55;
-    color: var(--fg); background: var(--bg);
+    /* 只写背景色（长属性）：简写会把投影器注入的页场 background-image 重置为 none。 */
+    color: var(--fg); background-color: var(--bg);
     word-wrap: break-word;
 }
 /* ── 块式对话 ── */
@@ -367,3 +368,7 @@ details.fold[data-category="diagnostic"][open] > summary.fold-summary::before { 
     * { backdrop-filter: none; }
     [class*="material-"]::after { display: none; }
 }
+
+/* ── 输入控件部件（C1）：单源 = components.json 的 inputFace 模块 ──
+   面透明、placeholder、selection、caret、滚动条按元素语义统一定义；
+   本文件不再保留输入类名清单，避免第二份写者。 */

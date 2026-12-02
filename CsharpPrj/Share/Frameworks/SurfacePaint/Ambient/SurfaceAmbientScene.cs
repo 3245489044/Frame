@@ -151,33 +151,39 @@ public static class SurfaceAmbientScene
             }
         }
 
-        var scene = EnsureScene(viewport, hostId, context);
-        if (scene is null) return;
-
-        var offset = new Point(viewport.OffsetX, viewport.OffsetY);
-        var source = new Rectangle(offset.X, offset.Y, viewport.Width, viewport.Height);
-        var world = new Rectangle(0, 0, scene.Width, scene.Height);
-        if (!source.IntersectsWith(world)) return;
-        source.Intersect(world);
-
-        var destination = new Rectangle(source.X - offset.X, source.Y - offset.Y, source.Width, source.Height);
-        var begin = SkinRenderProfile.Begin();
-        var previous = graphics.CompositingMode;
-        var previousInterpolation = graphics.InterpolationMode;
-        var previousOffset = graphics.PixelOffsetMode;
-        try
+        // 场景位图是跨线程共享缓存（合成线程产页场、UI 线程降级铺底会同时命中同一张图）：
+        // GDI+ 的 Image 不能同时被两个 Graphics 使用（"Object is currently in use elsewhere"），
+        // 因此缓存查找 + 绘制必须在同一把锁内完成，禁止只锁构建不锁落笔。
+        lock (Gate)
         {
-            graphics.CompositingMode = CompositingMode.SourceCopy;
-            graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-            graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            graphics.DrawImage(scene.Image, destination, source, GraphicsUnit.Pixel);
-        }
-        finally
-        {
-            graphics.CompositingMode = previous;
-            graphics.InterpolationMode = previousInterpolation;
-            graphics.PixelOffsetMode = previousOffset;
-            SkinRenderProfile.RecordLayer("decor:host", begin);
+            var scene = EnsureScene(viewport, hostId, context);
+            if (scene is null) return;
+
+            var offset = new Point(viewport.OffsetX, viewport.OffsetY);
+            var source = new Rectangle(offset.X, offset.Y, viewport.Width, viewport.Height);
+            var world = new Rectangle(0, 0, scene.Width, scene.Height);
+            if (!source.IntersectsWith(world)) return;
+            source.Intersect(world);
+
+            var destination = new Rectangle(source.X - offset.X, source.Y - offset.Y, source.Width, source.Height);
+            var begin = SkinRenderProfile.Begin();
+            var previous = graphics.CompositingMode;
+            var previousInterpolation = graphics.InterpolationMode;
+            var previousOffset = graphics.PixelOffsetMode;
+            try
+            {
+                graphics.CompositingMode = CompositingMode.SourceCopy;
+                graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+                graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                graphics.DrawImage(scene.Image, destination, source, GraphicsUnit.Pixel);
+            }
+            finally
+            {
+                graphics.CompositingMode = previous;
+                graphics.InterpolationMode = previousInterpolation;
+                graphics.PixelOffsetMode = previousOffset;
+                SkinRenderProfile.RecordLayer("decor:host", begin);
+            }
         }
     }
 

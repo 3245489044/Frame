@@ -4,10 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using Plate.DslMethod.Usharp;
+using Plate.JsonMethod.Utilities;
 using Usharp.Semantics;
 using Usharp.Syntax;
 
@@ -70,7 +69,11 @@ public static class UsharpSurfaceProgramEmitter
     /// <summary>发射（结构不闭合 ⇒ 不产出 + 诊断）。</summary>
     /// <param name="compilation">声明编译结果。</param>
     /// <param name="tokens">token/皮肤表（null ⇒ 不做值替换，与历史产物等价）。</param>
-    public static UsharpSurfaceProgramResult Emit(UsharpCompilation compilation, SurfaceTokenTable? tokens = null)
+    /// <param name="provenance">源输入摘要（null ⇒ 产物不带 provenance，旧行为；生产必须提供）。</param>
+    public static UsharpSurfaceProgramResult Emit(
+        UsharpCompilation compilation,
+        SurfaceTokenTable? tokens = null,
+        SurfaceProgramProvenance? provenance = null)
     {
         ArgumentNullException.ThrowIfNull(compilation);
         var file = compilation.Documents.FirstOrDefault()?.FilePath ?? "(memory)";
@@ -508,9 +511,12 @@ public static class UsharpSurfaceProgramEmitter
             },
         };
 
-        var compact = body.ToJsonString();
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compact))).ToLowerInvariant();
-        var document = JsonNode.Parse(compact)!.AsObject();
+        // provenance 参与正文自哈希：手改 provenance 也会被「自洽」校验发现。
+        if (provenance is not null) body.Insert(1, SurfaceProgramProvenance.PropertyName, provenance.ToJson());
+
+        // 自哈希与运行期/门禁共用同一 canonicalizer（禁再私拷 ToJsonString+SHA256 口径）。
+        var hash = CanonicalJson.HashOf(body);
+        var document = body.DeepClone().AsObject();
         document.Insert(1, "fingerprint", hash);
 
         return new UsharpSurfaceProgramResult(document.ToJsonString(), hash, diagnostics);

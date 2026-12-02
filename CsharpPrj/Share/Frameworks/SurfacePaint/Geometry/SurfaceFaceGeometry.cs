@@ -3,6 +3,7 @@
 using System;
 using System.Drawing;
 using MathematicalAlgorithms.Lighting;
+using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
@@ -166,25 +167,37 @@ public readonly record struct SurfaceFaceGeometry(
     }
 
     /// <summary>
-    /// 面尺寸 + 卡尺寸 → 单边外扩（**唯一反推实现**；整数像素形态，逐轴截断）。
+    /// 面尺寸 + 卡尺寸 → 单边**面内边距**（整数像素形态，逐轴截断）。
+    /// <para>语义仅限「面位图相对控件的外扩」，**不是背板余量**：背板余量随触边裁切逐边不等，
+    /// 必须用 <see cref="SurfaceBackdropGeometry.Of"/>（唯一正算入口），不得用本方法反推。</para>
     /// <para>反推只用于「只拿到位图与控件尺寸」的载体侧（贴图/外阴影带/飞行层）；有材质时一律用正算。</para>
     /// </summary>
     /// <param name="facePx">面位图尺寸。</param>
     /// <param name="cardPx">卡（控件）像素尺寸。</param>
-    public static Point PadOfFace(Size facePx, Size cardPx)
+    public static Point PadOfFace(Size facePx, Size cardPx) => FacePad(facePx, cardPx);
+
+    /// <summary>面内边距（像素；语义同 <see cref="PadOfFace(Size, Size)"/>，新代码优先用本名避免与背板余量混淆）。</summary>
+    /// <param name="facePx">面位图尺寸。</param>
+    /// <param name="cardPx">卡（控件）像素尺寸。</param>
+    internal static Point FacePad(Size facePx, Size cardPx)
     {
-        var pad = PadOfFace(new SizeF(facePx.Width, facePx.Height), new SizeF(cardPx.Width, cardPx.Height));
+        var pad = FacePad(new SizeF(facePx.Width, facePx.Height), new SizeF(cardPx.Width, cardPx.Height));
         return new Point((int)pad.Width, (int)pad.Height);
     }
 
     /// <summary>
-    /// 面尺寸 + 卡尺寸 → 单边外扩（DIP 形态，**与像素形态共用一个减法实现**；不丢亚像素精度）。
+    /// 面尺寸 + 卡尺寸 → 单边**面内边距**（DIP 形态，**与像素形态共用一个减法实现**；不丢亚像素精度）。
     /// <para>用于「面矩形与卡矩形都是 DIP」的贴图门：先反推 DIP 外扩，再按当前 DIP 比换像素，
     /// 避免在浮点 DIP 上先截断再乘 scale 而引入 1px 级系统偏差。</para>
     /// </summary>
     /// <param name="faceDip">面矩形尺寸（DIP）。</param>
     /// <param name="cardDip">卡（控件）矩形尺寸（DIP）。</param>
-    public static SizeF PadOfFace(SizeF faceDip, SizeF cardDip)
+    public static SizeF PadOfFace(SizeF faceDip, SizeF cardDip) => FacePad(faceDip, cardDip);
+
+    /// <summary>面内边距（DIP；语义同 <see cref="PadOfFace(SizeF, SizeF)"/>，新代码优先用本名）。</summary>
+    /// <param name="faceDip">面矩形尺寸（DIP）。</param>
+    /// <param name="cardDip">卡（控件）矩形尺寸（DIP）。</param>
+    internal static SizeF FacePad(SizeF faceDip, SizeF cardDip)
         => new(
             Math.Max(0f, (faceDip.Width - cardDip.Width) / 2f),
             Math.Max(0f, (faceDip.Height - cardDip.Height) / 2f));
@@ -307,7 +320,7 @@ public readonly record struct SurfaceFaceGeometry(
     /// <param name="blurDip">模糊半径（DIP）。</param>
     /// <param name="scale">DIP → 像素。</param>
     public static int BlurRadiusPx(float blurDip, float scale)
-        => (int)Math.Round(Math.Max(0f, blurDip) * (scale > 0f ? scale : 1f));
+        => SurfaceRasterMath.BlurRadiusOf(blurDip, scale);
 
     /// <summary>
     /// 背景取样矩形（背景图像的像素坐标，未裁剪）：卡屏幕原点 − 帧原点，按帧的 DIP→像素比换算。
@@ -332,18 +345,24 @@ public readonly record struct SurfaceFaceGeometry(
     }
 
     /// <summary>
-    /// 背景裁片 → 卡内容区的取样矩形（像素）：裁片 = 卡 ⊕ 模糊外扩（<see cref="ComputeBlurMarginPx"/>），
-    /// 只取中心卡区落回卡矩形，外扩那圈只作为卷积余量（**反推单源 = <see cref="PadOfFace"/>**）。
+    /// 裁片 → 卡片区的取样矩形（**唯一实现，逐边**）：卡片在裁片中的位置由 <paramref name="cardInCropPx"/> 直接给出，
+    /// 不再假设左右/上下余量相等（触边裁切后裁片原点是实际可用区的左上角，两侧余量天然不等）。
+    /// <para>裁片尺寸与卡片位置由 <see cref="SurfaceBackdropGeometry.Of"/> 一次推出；本方法只做交集，
+    /// 供仍持有「裁片矩形 + 卡区」的调用点使用。</para>
+    /// <para>返回 = 卡片区 ∩ 实际已落笔区 ∩ 裁片区。卡片超出裁片时只返回**有像素的那部分**，
+    /// 调用方须用 <paramref name="cardInCropPx"/> 与本返回值的差把落笔目标同步内移，避免把缺失区拉伸进卡面。</para>
     /// </summary>
-    /// <param name="backdropPx">裁片像素尺寸（含外扩）。</param>
-    /// <param name="contentPx">卡内容区像素尺寸（不含外扩）。</param>
-    public static Rectangle BackdropInnerSource(Size backdropPx, Size contentPx)
+    /// <param name="cropPx">裁片（背板快照）像素矩形，原点恒为 0,0 或视图在源图内的位置。</param>
+    /// <param name="cardInCropPx">卡片矩形在裁片像素坐标中的位置与尺寸（左右/上下可不等）。</param>
+    /// <param name="paintedPx">本拍实际落笔矩形（裁片像素坐标；无落笔 ⇒ 传空矩形 = 只按裁片边界夹取）。</param>
+    public static Rectangle BackdropInnerSource(Rectangle cropPx, Rectangle cardInCropPx, Rectangle paintedPx)
     {
-        var margin = PadOfFace(backdropPx, contentPx);
-        return new Rectangle(
-            margin.X, margin.Y,
-            Math.Max(1, backdropPx.Width - margin.X * 2),
-            Math.Max(1, backdropPx.Height - margin.Y * 2));
+        var card = Rectangle.Intersect(cardInCropPx, cropPx);
+        if (card.Width <= 0 || card.Height <= 0) return Rectangle.Empty;
+        if (paintedPx.Width <= 0 || paintedPx.Height <= 0) return card;
+
+        var inner = Rectangle.Intersect(card, paintedPx);
+        return inner.Width > 0 && inner.Height > 0 ? inner : Rectangle.Empty;
     }
 
     /// <summary>
@@ -372,5 +391,22 @@ public readonly record struct SurfaceFaceGeometry(
         }
 
         return margin;
+    }
+
+    /// <summary>
+    /// 材质层栈 → 背景模糊外扩（像素）：σ 只经唯一入口 <see cref="SurfaceBlurSigma.ResolveDip"/>
+    /// 解析（交付口径），不再由调用方自己拼「spec.BlurSigma 还是层字面量」。
+    /// </summary>
+    /// <param name="material">已解析材质（可空 ⇒ 0）。</param>
+    /// <param name="scale">DIP → 像素。</param>
+    /// <param name="spec">本帧玻璃规格（null ⇒ 用层声明）。</param>
+    public static int ComputeBlurMarginPx(ResolvedMaterial? material, float scale, SurfaceGlassSpec? spec)
+    {
+        if (material is null || scale <= 0f) return 0;
+
+        var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
+        var sigma = SurfaceBlurSigma.ResolveDip(
+            spec, specs, SurfaceBlurSigmaRead.Delivery);
+        return sigma > 0f ? BlurRadiusPx(sigma, scale) : 0;
     }
 }

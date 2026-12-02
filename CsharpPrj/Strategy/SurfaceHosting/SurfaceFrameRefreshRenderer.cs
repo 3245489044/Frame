@@ -60,6 +60,17 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private long _lateDelivered;
     private long _lateDroppedByCap;
 
+    /// <summary>「合成跑过、但指纹与上一已发布帧相同」的拍数（进程级累计；周期账用它解释合成→上屏的差额）。</summary>
+    private static long _fingerprintSameBeats;
+
+    /// <summary>累计同指纹拍数（<c>composed</c> 增加而 <c>frameDelivered</c> 不增加的可归因入口之一）。</summary>
+    public static long FingerprintSameBeats => Interlocked.Read(ref _fingerprintSameBeats);
+
+    /// <summary>
+    /// 本窗口最近一拍的恢复事实（转发合成器的唯一来源；刷新宿主不得再从快照/降级集合重算）。
+    /// </summary>
+    public SurfaceFrameRecoveryFacts RecoveryFacts => _composer.RecoveryFacts;
+
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
     /// <param name="capture">窗口采集（UI 线程执行）：返回**一次尝试的完整结果**（输入，或一个显式缺席原因）。</param>
@@ -245,6 +256,73 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>本拍帧内卡片数。**null = 本拍未完成合成**（0 是合法空集，不得与「未合成」同形）。</summary>
     public int? LastCards { get; private set; }
 
+    /// <summary>已确认过的「四输入 + 档位」组合（进程内）：同形只报一次，避免健康帧刷屏。</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> HostFactsReadySignatures =
+        new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 每槽每帧输出一条宿主事实结论（诊断期可观测面）。
+    /// <para>字段分两段：前半是**输入事实**（每个字段的值/来源层，未声明显式写 undeclared），
+    /// 后半是**判定结果**（档位/原因/各光学系数是否激活）。两段同列才能区分
+    /// 「事实没写进来」与「写进来了但选层被扣档」——只报档位会把两种断点混成一类。</para>
+    /// </summary>
+    private void LogHostFacts(
+        string? carrier, SurfaceHostFactsSnapshot host, SurfaceRenderFacts facts)
+    {
+        var spec = facts.Glass.Spec;
+        var declared = host.Declared is { IsDeclared: true } d ? d.Text : "undeclared/none";
+        var look = host.Look.IsDeclared
+            ? host.Look.HighestTier + "/declared"
+            : "undeclared";
+        var composition = host.Composition.Mode + "/" + host.Composition.MaxTier;
+        var admission = host.Admission.ToString();
+        var carrierText = string.IsNullOrEmpty(carrier) ? "-" : carrier;
+        var tier = spec.Tier.ToString();
+
+        // 结论级（Info，一次/进程）：直接给出四项输入与档位，无需从其它行反推「到底有没有值」。
+        var signature = string.Join("|", carrierText, declared, look, composition, admission, tier);
+        if (HostFactsReadySignatures.TryAdd(signature, 0))
+        {
+            Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.frame.host_facts.ready", new
+            {
+                carrier = carrierText,
+                declared,
+                look,
+                composition,
+                admission,
+                tier,
+            });
+        }
+
+        var layers = "composition=" + host.LayerOf(SurfaceHostFactField.Composition)
+            + ";backdrop=" + host.LayerOf(SurfaceHostFactField.Backdrop)
+            + ";budget=" + host.LayerOf(SurfaceHostFactField.Budget)
+            + ";declared=" + host.LayerOf(SurfaceHostFactField.Declared)
+            + ";look=" + host.LayerOf(SurfaceHostFactField.Look)
+            + ";admission=" + host.LayerOf(SurfaceHostFactField.Admission);
+
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.frame.host_facts", new
+        {
+            slot = SlotKey,
+            carrier = carrierText,
+            view = "-",
+            declared,
+            look,
+            composition,
+            admission,
+            budget = host.BudgetDeclared ? "declared" : "undeclared",
+            layers,
+            tier,
+            reason = facts.Glass.Reason,
+            blur = spec.BlurSigma,
+            refract = spec.RefractStrength,
+            dispersion = spec.Dispersion,
+            blurActive = spec.EffectActive(SurfaceGlassFeature.Blur),
+            refractActive = spec.EffectActive(SurfaceGlassFeature.Refract),
+            degradations = string.Join(",", facts.Degradations),
+        });
+    }
+
     /// <summary>
     /// 惰性打开聚拢会话（首次成功即固定）。端口未就绪只做 null 判定并记原因码；
     /// 装配抛错/宿主子模块缺失 ⇒ 冻结，避免每拍重复开会话空转。
@@ -306,7 +384,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 CaptureForGather,
                 _inputs.LastUsable,
                 _pointerSource,
-                host);
+                host,
+                _facts);
 
             try
             {
@@ -341,9 +420,11 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         if (string.Equals(_blockedReason, reason, StringComparison.Ordinal)) return;
         _blockedReason = reason;
         SurfaceFrameHealth.RecordBlocked(reason);
+        // 只记类型会把「缺哪个产物 / 哪个上下文不匹配」丢掉，排障时无法定位断点；
+        // 消息本身是结构化失败原因（聚合闭包会列出缺失的 need），随行落盘。
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
             "surface-frame-module-unavailable",
-            new { slug = SlotKey, reason, exception = exception is null ? string.Empty : exception.GetType().Name });
+            new { slug = SlotKey, reason, exception = exception is null ? string.Empty : exception.GetType().Name + ": " + exception.Message });
     }
 
     public async Task<RefreshArtifact> RenderAsync(RefreshRequest request, CancellationToken ct = default)
@@ -434,8 +515,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             SurfaceDecorBundle? decor = null;
             SurfaceLightFrame? lightFrame = null;
             SurfacePointerState pointer = SurfacePointerState.Unavailable;
-            SurfaceFrameBudget? budget = null;
-            SurfaceCompositionCapability? composition = null;
             SurfaceViewport viewport = SurfaceViewport.Empty;
 
             foreach (var stage in stages)
@@ -461,10 +540,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 }
                 if (stage.Values.TryGetValue("surface-pointer", out var pointerValue) && pointerValue is SurfacePointerState pointerState)
                     pointer = pointerState;
-                if (stage.Values.TryGetValue("surface-frame-budget", out var budgetValue) && budgetValue is SurfaceFrameBudget frameBudget)
-                    budget = frameBudget;
-                if (stage.Values.TryGetValue("surface-composition", out var compValue) && compValue is SurfaceCompositionCapability capability)
-                    composition = capability;
                 if (stage.Values.TryGetValue("surface-viewport", out var viewportValue) && viewportValue is SurfaceViewport stageViewport)
                     viewport = stageViewport;
             }
@@ -498,16 +573,37 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (pointer.Equals(default(SurfacePointerState))) pointer = input.Pointer;
 
             var light = ResolveLight(lightFrame, viewport, pointer, input.Light);
-            var facts = SurfaceRenderFactsReader.Read(input.Backdrop, _facts);
-            // 能力/预算的唯一投递通道 = 聚拢阶段：这里不再二次读装配期事实（避免「引擎可用」被静态常量冒充）。
+            // 事实读取必须带**窗口身份**：载体 = 本帧计划载体（= 宿主实际载体，
+            // 与装配期 SkinAppearanceInstaller / 采集期 SkinDecorator 的登记键同源）；
+            // 视图 = 该载体的默认声明视图（WinForms 的事实域是整窗，不按表面视图键拆分）。
+            // 寻址唯一入口 = SurfaceFactReader（含「载体别名读空 ⇒ 显式回落默认键」）。
+            var factKey = SurfaceFactKey.Of(plan?.Carrier, SurfaceHostFacts.DefaultView);
+            var hostFacts = SurfaceFactReader.Read(_facts, factKey, out var carrierFallback);
+
+            var facts = SurfaceRenderFactsReader.Read(input.Backdrop, hostFacts);
+            if (carrierFallback is not null)
+            {
+                var degradations = new List<string>(facts.Degradations.Count + 1);
+                degradations.AddRange(facts.Degradations);
+                degradations.Add(carrierFallback);
+                facts = facts with { Degradations = degradations };
+            }
+
+            // 每槽每帧一条宿主事实结论：把「读了哪个键、每个字段有没有值、值从哪层来、最终被判成什么规格」
+            // 压成一行。没有这一行，「glass-undeclared」到底是装配没写、键不匹配还是被降级，
+            // 在运行时日志里不可区分（只能靠读代码猜）。
+            LogHostFacts(factKey.Carrier, hostFacts, facts);
+
+            // 单帧单事实：能力/预算也从同一份合并快照投递（不再取聚拢域的基础层同名值）。
+            // 合成侧因此只看到一个事实源；聚拢域仍产出自己的三域供其它取数面使用。
             var gather = new SurfaceGatherFrame(
                 plan ?? SurfacePlanBundle.Empty,
                 decor ?? SurfaceDecorBundle.Empty,
                 light,
                 pointer,
-                budget ?? SurfaceFrameBudget.Default,
+                hostFacts.Budget,
                 facts,
-                composition ?? SurfaceCompositionCapability.Unavailable,
+                hostFacts.Composition,
                 viewport);
 
             // 迟到交付后的「让一拍」不再由渲染器私自决定：本拍照常把聚拢结果送进合成器，
@@ -636,6 +732,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (string.Equals(_lastFingerprint, fingerprint, StringComparison.Ordinal))
             {
                 // 未变化帧不会交付 ⇒ 必须主动释放本轮自有位图（页场/CPU 卡面），否则每次空转都泄漏。
+                Interlocked.Increment(ref _fingerprintSameBeats);
                 snapshot.ReleaseFrames();
                 return RefreshArtifact.Unchanged(fingerprint, snapshot.Generation.ToString());
             }
@@ -652,41 +749,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         catch (OperationCanceledException)
         {
             throw;
-        }
-        catch (SurfaceTransientFaceMissingException transient)
-        {
-            // 瞬态缺面（引擎回读未就绪 / 槽节流）：本拍不出新帧，**上一帧继续留在屏上**。
-            // 不归 Failed：那会触发调度重试与「帧刷新失败」告警，而事实只是「这一拍没画完」。
-            // 与车道放弃（Superseded/Dropped/TimedOut）同一语义：没有新像素 ≠ 渲染坏了。
-            LastGatherMs = null;
-            LastComposeMs = null;
-            LastEmitMs = null;
-            LastGeneration = null;
-            LastCards = null;
-            LastComposeThreadId = 0;
-
-            if (Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmitOnConclusion(
-                    Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, SlotKey, transient.Reason))
-            {
-                Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                    Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, new
-                    {
-                        slot = SlotKey,
-                        card = transient.CardKey,
-                        materialSlot = transient.Slot,
-                        reason = transient.Reason,
-                        verdict = "deferred",
-                    });
-            }
-
-            // 瞬态也必须有账：否则「输入等价空闲」与「引擎一直没就绪」在健康面同形。
-            // 升级策略单源：这里只记账并 Skipped，不再另造「连续 N 拍 → Failed」；
-            // 升级由交付账本的 degrade-escalation（与读侧同分段语法）承担，避免两套阈值/两种串格式（2026-11-30 §4.4）。
-            SurfaceFrameHealth.RecordTransientFace(transient.Reason);
-
-            // Skipped（条件不满足、不交付），不再压成 Unchanged：
-            // 这样 lastCycleOutcome 能区分「输入等价」与「本拍没画出来」。
-            return RefreshArtifact.Skipped(_lastFingerprint ?? "surface-card-face-transient");
         }
         catch (Exception ex)
         {

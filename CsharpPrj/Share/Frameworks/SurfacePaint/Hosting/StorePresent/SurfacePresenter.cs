@@ -148,6 +148,7 @@ public sealed class SurfaceCompositePresenter : ISurfacePresenter
         try
         {
             // 等尺寸贴图（既有控件块路径同一条 API）：不缩放 ⇒ 不进入插值重采样。
+            // 像素样本（stage=window/region）由调用方按窗口身份采集：本类只做无状态剪裁，不持有窗口键。
             graphics.DrawImage(source, destinationPart, sourcePart, GraphicsUnit.Pixel);
             return true;
         }

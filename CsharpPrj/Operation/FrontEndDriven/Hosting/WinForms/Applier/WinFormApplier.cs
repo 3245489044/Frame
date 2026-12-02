@@ -37,6 +37,10 @@ public sealed class WinFormApplier
     // R3·投影策略注册表：豁免从 if 链 → 策略（DockProjector/PlatformConstrainedProjector/默认 PixelProjector）。
     private readonly ControlProjectionStrategyRegistry _projectionStrategies;
 
+    // desc.Type → 期望 CLR 类型（探针缓存）：仅用于识别「热重载把控件类型改了但物理控件仍是旧类型」。
+    private readonly Dictionary<string, Type?> _expectedControlTypes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _expectedControlTypesLock = new();
+
     public WinFormApplier(
         ControlPool controlPool,
         ISplitterAdapter adapter,
@@ -125,6 +129,23 @@ public sealed class WinFormApplier
             var existingControl = _controlPool.GetControl(entity);
             if (existingControl != null)
             {
+                // 热重载改控件类型：物理控件类型必须与声明一致，否则属性投影/事件订阅/布局策略全部按新描述符
+                // 判定而控件仍是旧类型（长期漂移）。检测到不一致 ⇒ 计入跳过（Succeeded=false），不再静默忽略。
+                if (IsControlTypeMismatch(existingControl, desc.Type))
+                {
+                    FrontEndDrivenLog.Log("WinFormApplier_ControlTypeMismatch", new
+                    {
+                        nodeId = desc.Id,
+                        name = desc.Name,
+                        declaredType = desc.Type,
+                        actualType = existingControl.GetType().Name
+                    });
+                    result.ControlsSkipped++;
+                    result.SkipReasons.Add(
+                        $"TypeMismatch nodeId={desc.Id} declared={desc.Type} actual={existingControl.GetType().Name}");
+                    continue;
+                }
+
                 // E-04②：配置改名（热重载）时 ControlPool 名称索引必须同步，否则 FindByName(新名)/label 解析失真。
                 if (!string.IsNullOrEmpty(desc.Name)
                     && !string.Equals(_controlPool.GetControlName(entity), desc.Name, StringComparison.Ordinal))
@@ -209,6 +230,10 @@ public sealed class WinFormApplier
             // 创建失败/解析失败已在 ApplyStructure 计入跳过，此处不得重复计数。
             var control = _controlPool.GetControl(entity);
             if (control == null)
+                continue;
+
+            // 类型不一致已在 ApplyStructure 计入跳过：不得再把新类型的属性投影到旧类型控件上。
+            if (IsControlTypeMismatch(control, desc.Type))
                 continue;
 
             // E-04③：已释放控件不得静默跳过——计入跳过统计，避免 AllMounted=true 的空页假绿。
@@ -561,6 +586,50 @@ public sealed class WinFormApplier
     private bool TryParseEntityId(string str, out Entity entity)
     {
         return _entityIdCache.TryParse(str, out entity);
+    }
+
+    /// <summary>
+    /// 控件类型不一致判定：先按类型名快速相等（绝大多数类型的声明名 = CLR 名）；
+    /// 仅别名（container/form/splitterpanel 等）才创建一次探针解析期望 CLR 类型并缓存，避免每帧构造控件。
+    /// </summary>
+    private bool IsControlTypeMismatch(Control control, string declaredType)
+    {
+        if (string.IsNullOrWhiteSpace(declaredType))
+            return false;
+
+        if (string.Equals(control.GetType().Name, declaredType, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var expected = ResolveExpectedControlType(declaredType);
+        return expected != null && !expected.IsInstanceOfType(control);
+    }
+
+    private Type? ResolveExpectedControlType(string declaredType)
+    {
+        lock (_expectedControlTypesLock)
+        {
+            if (_expectedControlTypes.TryGetValue(declaredType, out var cached))
+                return cached;
+
+            Type? resolved = null;
+            try
+            {
+                var probe = ControlStrategyRegistry.Create<Control>(declaredType);
+                if (probe != null)
+                {
+                    resolved = probe.GetType();
+                    probe.Dispose();
+                }
+            }
+            catch
+            {
+                // 探针不可构造（如依赖未装配）≠ 类型不一致：无期望类型时不做判定，避免误报。
+                resolved = null;
+            }
+
+            _expectedControlTypes[declaredType] = resolved;
+            return resolved;
+        }
     }
 
     internal void ClearEntityIdCache()

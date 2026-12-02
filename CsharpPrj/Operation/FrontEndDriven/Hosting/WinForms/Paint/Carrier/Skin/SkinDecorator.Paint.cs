@@ -34,7 +34,7 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 皮肤装饰器·绘制分部：绘制回调、外阴影带的画/擦、窗口帧采集、逐卡失效与三空间矩形换算。
-/// <para>本分部是唯一做 <c>PointToScreen/PointToClient</c> 换算的地方（<see cref="SpaceOf"/>）。</para>
+/// <para>本分部是卡矩形三空间换算的唯一实现（<see cref="SpaceOf"/>）。</para>
 /// </summary>
 public static partial class SkinDecorator
 {
@@ -183,8 +183,9 @@ public static partial class SkinDecorator
 
     /// <summary>
     /// 控件三空间矩形（<see cref="SurfaceRectSpaceKind.CardLocal"/> / <see cref="SurfaceRectSpaceKind.ParentClient"/> /
-    /// <see cref="SurfaceRectSpaceKind.FormClient"/>）的换算入口：**本方法是全类唯一**做
+    /// <see cref="SurfaceRectSpaceKind.FormClient"/>）的换算入口：**本方法是全类唯一**做卡矩形
     /// <c>PointToScreen/PointToClient</c> 换算的地方（采集、外阴影带、失效范围都只经它取矩形）。
+    /// <para>指针命中测试（<c>SkinDecorator.State</c>）不算空间矩形换算，不走本入口。</para>
     /// </summary>
     /// <param name="control">目标控件。</param>
     /// <param name="form">已知窗体（可空 ⇒ 现查 <see cref="Control.FindForm"/>；查不到时按控件自身）。</param>
@@ -269,8 +270,8 @@ public static partial class SkinDecorator
         for (var parent = control.Parent; parent is not null && !ReferenceEquals(parent, form); parent = parent.Parent)
         {
             if (parent.IsDisposed) break;
-            var origin = form.PointToClient(parent.PointToScreen(Point.Empty));
-            clip = Rectangle.Intersect(clip, new Rectangle(origin, parent.ClientSize));
+            // 与采集/外阴影带共用同一换算入口（SpaceOf），不再各自 PointToScreen/PointToClient。
+            clip = Rectangle.Intersect(clip, SpaceOf(parent, form).CardInForm(parent.ClientSize));
             if (clip.Width <= 0 || clip.Height <= 0) return Rectangle.Empty;
         }
 
@@ -391,21 +392,17 @@ public static partial class SkinDecorator
         // 窗口级背景：唯一 producer（节流 + 重入闸 + 内容版本键）；失败为显式 Unavailable，不伪造像素。
         // 采样内容是**页背景 + 非玻璃控件的内容层**（文字/色块）；玻璃卡自身由 IsGlassSurface 排除。
         // 旧实现只采「不含子控件的纯窗口背景」，而页面是平坦渐变 ⇒ blur/refract/dispersion 全部落空（05 §0 R1）。
-        var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
-        // 迁移期双写：窗口态（新读面）+ 进程级静态（仍读静态的路径，如 gather 点位），行为不变。
+        var backdrop = SurfaceBackdropFieldHost.For(form).CaptureWindowFrame();
+        // 事实所有权（基座层）：窗口覆盖层 = 本窗口运行期采集值（唯一权威）。
+        // 基础层只装装配期声明，不再镜像运行期背板（旧镜像只为尚未接入窗口事实源的读取方保留，
+        // 读取方现已统一走 SurfaceFactReader）；键展开由 SurfaceFactKey.Expanded 单点决定。
         var windowFacts = SurfaceRefreshHost.StateOf(form);
-        windowFacts?.DeclareBackdrop(
-            SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);
-        SurfaceHostFacts.DeclareBackdrop(
-            SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);
-        // 键对齐：装配期把能力/预算/上限同时写到 (winforms, DefaultView)；背景也必须出现在同一键，
-        // 否则显式按键读取的消费方会看到「source-pending」，把可达档钳成空。
-        if (!string.Equals(WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultCarrier, StringComparison.Ordinal))
+        if (windowFacts is not null)
         {
-            windowFacts?.DeclareBackdrop(
-                WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView, backdrop);
-            SurfaceHostFacts.DeclareBackdrop(
-                WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView, backdrop);
+            foreach (var key in SurfaceFactKey.Expanded(WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView))
+            {
+                windowFacts.DeclareBackdrop(key.Carrier, key.View, backdrop);
+            }
         }
 
         return SurfaceCaptureAttempt.Of(new SurfaceFrameInput(
@@ -460,11 +457,10 @@ public static partial class SkinDecorator
             // E-3：三态查找，禁止把 NoHost/NotProduced 压平成 Empty 后当「有快照但缺面」。
             var lookup = SurfaceRefreshHost.LookupSnapshot(control.FindForm());
             var snapshot = lookup.Snapshot;
-            var result = session.Paint(e.Graphics, bounds, snapshot);
-            var report = result.Report;
-
             // 探针只读：绘制由探针触发时不得改写生产状态（释放窗口帧/推进诊断账）。
             var probing = SkinPixelProbe.IsProbing;
+            var result = session.Paint(e.Graphics, bounds, snapshot);
+            var report = result.Report;
             if (!probing)
             {
                 // 单帧单代（判据 C 的观测点）：把本控件实际绑定的代次交给窗口宿主归档；
@@ -487,7 +483,6 @@ public static partial class SkinDecorator
                     && state.LastMissingRequestGeneration != missingGeneration)
                 {
                     state.LastMissingRequestGeneration = missingGeneration;
-                    System.Threading.Interlocked.Increment(ref s_missingFaceRequests);
                     SurfaceRefreshHost.MarkDirty(control, "paint-missing");
                 }
                 if (session.Material is { } material)
@@ -547,7 +542,7 @@ public static partial class SkinDecorator
         => report.Details.ContainsCode("snapshot-face-missing")
            || report.Details.ContainsCode("snapshot-face-stale");
 
-    /// <summary>绘制失败后的属性通道降级（唯一写点仍走投影器；失败只记账）。</summary>
+    /// <summary>绘制失败后的属性实心面降级（唯一写点仍走投影器；降级入口显式豁免归属守卫）。</summary>
     private static void ApplyDegradedFace(Control control, SkinState state)
     {
         var material = state.Session?.Material;
@@ -555,7 +550,18 @@ public static partial class SkinDecorator
 
         try
         {
-            ApplyFallbackTheme(control, material);
+            // 走投影器的降级入口：owner-draw 控件的像素归 Composer，常规 TryApply 会被归属守卫拒绝。
+            if (!WinFormsPropertyProjector.TryApplyDegraded(control, material, out var reason))
+            {
+                // 连属性实心面都落不下来：必须可见，否则失败后控件停在旧像素/空白且无痕（NoSilentOutlet）。
+                FrontEndDrivenLog.Log("SkinDecorator_paint_failed", new
+                {
+                    type = control.GetType().Name,
+                    control = control.Name,
+                    material = material.MaterialId,
+                    reason = reason ?? "degraded-face-unavailable",
+                });
+            }
         }
         catch (Exception ex)
         {

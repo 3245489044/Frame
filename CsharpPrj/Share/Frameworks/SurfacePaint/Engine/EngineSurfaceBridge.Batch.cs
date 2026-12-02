@@ -11,6 +11,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.Frameworks.FrameLink.Bridge;
 using Modules.Hardware.Graphics;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 
 namespace Share.SurfacePaint.Engine;
@@ -378,7 +379,10 @@ public static partial class EngineSurfaceBridge
                     request.Width, request.Height, request.Dpi,
                     ItemOffsetOf(requests, start, i), items.Count,
                     SurfaceFrameBand.Of(itemsShm), SurfaceFrameBand.Of(outputShm),
-                    request.GlassBlurSigmaDip);
+                    request.GlassBlurSigmaDip)
+                {
+                    Subject = request.Subject,
+                };
                 if (i > 0) builder.Append(',');
                 builder.Append('{');
                 AppendCardEnvelope(builder, envelope, batchCard: true);
@@ -403,6 +407,7 @@ public static partial class EngineSurfaceBridge
             if (sectionCreateFailures > 0) Interlocked.Add(ref _frameSectionCreateFailures, sectionCreateFailures);
 
             string? response;
+            var submitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 invoked = true;
@@ -419,6 +424,13 @@ public static partial class EngineSurfaceBridge
                 for (var i = 0; i < count; i++) reasons[start + i] = reason;
                 Interlocked.Add(ref _batchCardFailures, count);
                 return;
+            }
+            finally
+            {
+                SurfaceFrameStageAccount.RecordSubmit(
+                    count > 0 ? requests[start].WindowId : string.Empty,
+                    (System.Diagnostics.Stopwatch.GetTimestamp() - submitStarted) * 1000d
+                    / System.Diagnostics.Stopwatch.Frequency);
             }
 
             ParseBatchResponse(response, requests, start, count, frameSections, tokens, frames, reasons, reports);
@@ -474,6 +486,31 @@ public static partial class EngineSurfaceBridge
         SharedSection?[] sections, string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons,
         EngineSelfReport?[] reports)
     {
+        if (!SurfaceFrameStageAccount.Enabled)
+        {
+            ParseBatchResponseCore(response, requests, start, count, sections, tokens, frames, reasons, reports);
+            return;
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            ParseBatchResponseCore(response, requests, start, count, sections, tokens, frames, reasons, reports);
+        }
+        finally
+        {
+            SurfaceFrameStageAccount.RecordReadback(
+                count > 0 ? requests[start].WindowId : string.Empty,
+                (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency);
+        }
+    }
+
+    private static void ParseBatchResponseCore(
+        string? response, IReadOnlyList<EngineSurfaceRequest> requests, int start, int count,
+        SharedSection?[] sections, string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons,
+        EngineSelfReport?[] reports)
+    {
         if (string.IsNullOrWhiteSpace(response))
         {
             for (var i = 0; i < count; i++) reasons[start + i] = SurfaceReasonCode.Of(SurfaceReason.PortEmpty);
@@ -521,7 +558,19 @@ public static partial class EngineSurfaceBridge
         }
 
         // 配对语义单源 = SurfaceFramePairing（与帧泵单卡/批量共用同一实现），本处只做进程级计数。
-        var pair = SurfaceFramePairing.PairBatch(tokens, frames, reasons, start, count);
+        // owner（subject）在册时按 owner 认领；全空时走原来的 token 判等，避免任何额外分配。
+        string[]? subjects = null;
+        for (var i = 0; i < count; i++)
+        {
+            var subject = requests[start + i].Subject;
+            if (string.IsNullOrEmpty(subject)) continue;
+            subjects ??= new string[count];
+            subjects[i] = subject;
+        }
+
+        var pair = subjects is null
+            ? SurfaceFramePairing.PairBatch(tokens, frames, reasons, start, count)
+            : SurfaceFramePairing.PairBatch(tokens, subjects, frames, reasons, start, count);
         if (pair.Reassigned > 0) Interlocked.Add(ref _pairReassigned, pair.Reassigned);
         if (pair.Duplicates > 0) Interlocked.Add(ref _pairDuplicates, pair.Duplicates);
         if (pair.FilledFromFailure > 0) Interlocked.Add(ref _batchCardFailures, -pair.FilledFromFailure);
@@ -565,6 +614,7 @@ public static partial class EngineSurfaceBridge
         }
 
         frames[index] = ComposeFrame(card, request, rgba, degradations);
+        SurfaceFrameStageAccount.RecordCopyBytes(request.WindowId, rgba.Length);
     }
 
     private static SharedSection? AcquireItemsSection(int itemCount)

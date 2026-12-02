@@ -132,6 +132,13 @@ public static class SurfaceFrameStatusVocabulary
     public const string Backlogged = "readback-backlogged";
 
     /// <summary>
+    /// 显存准入拒绝：staging 预算硬上限不满足，本拍未提交。
+    /// <para>与 <see cref="Backlogged"/> 分开：满态是队列深度问题（降频可解），本态是工作集超出预算（需收缩资源）。
+    /// 两者都必须进瞬态集合，否则会把「下一拍自然重试」误判成真实故障。</para>
+    /// </summary>
+    public const string MemoryPressure = "readback-memory-pressure";
+
+    /// <summary>
     /// 新通道首拍：本拍已提交，但没有「上一拍」可读（首帧尚未完成）。
     /// <para>与 <see cref="NotReady"/> 的区别是交付账本语义：首拍不构成「同 token 仍在渲染」，
     /// 不得据此把该键放进在途宽限（否则下一拍不提交，首帧被 500ms 宽限拖住）。</para>
@@ -190,7 +197,7 @@ public static class SurfaceFrameStatusVocabulary
 
     /// <summary>瞬态原因集合（**唯一判据**）：只有这些码表示「下一拍再来」，其余按真实故障处置。</summary>
     public static bool IsTransient(string? reason)
-        => reason is NotReady or Backlogged or Canceled or Warming or WarmingStalled or Cooldown or SlotPaced;
+        => reason is NotReady or Backlogged or MemoryPressure or Canceled or Warming or WarmingStalled or Cooldown or SlotPaced;
 }
 
 /// <summary>
@@ -238,6 +245,12 @@ public readonly record struct SurfaceFrameEnvelope(
     SurfaceFrameBand Output,
     float GlassBlurSigmaDip)
 {
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；空 ⇒ 不携带）。引擎把它挂在回读帧上，
+    /// 使读取方可以按 owner 认领「同一张卡上一拍的提交」，而不是要求内容 token 逐字符同期。
+    /// </summary>
+    public string Subject { get; init; } = string.Empty;
+
     /// <summary>视口是否合法（尺寸判据单点 = <see cref="SurfaceFrameContract.IsValidDimension"/>）。</summary>
     public bool HasViewport
         => SurfaceFrameContract.IsValidDimension(Width) && SurfaceFrameContract.IsValidDimension(Height);

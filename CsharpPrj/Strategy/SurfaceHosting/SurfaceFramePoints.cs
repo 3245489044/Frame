@@ -17,7 +17,8 @@ internal sealed record SurfaceFramePointContext(
     Func<SurfaceFrameInput?> Capture,
     Func<SurfaceFrameInput?> LastInput,
     ISurfacePointerSource PointerSource,
-    IGatherModule HostModule);
+    IGatherModule HostModule,
+    ISurfaceHostFactSource? Facts);
 
 /// <summary>
 /// 窗口帧视图契约（跨宿主单源常量；真源仍是 <c>gather-views.ushar</c> 的 <c>render-frame</c>）。
@@ -64,7 +65,7 @@ internal static class SurfaceFramePoints
             point.HostModule,
             new SurfaceFrameGatherModule(view, point.Capture, point.State),
             new SurfacePointerGatherModule(view, point.PointerSource),
-            new SurfaceFoundationGatherModule(view, BuildFoundationSources()),
+            new SurfaceFoundationGatherModule(view, BuildFoundationSources(point.Facts)),
             new SurfaceComposeGatherModule(
                 view,
                 point.State,
@@ -72,13 +73,23 @@ internal static class SurfaceFramePoints
                 () => SurfaceAmbientScene.Enabled));
     }
 
-    private static SurfaceFoundationSources BuildFoundationSources()
+    /// <summary>
+    /// 宿主事实取数源（**同一寻址入口**）：注入窗口源后三域与帧事实同源；
+    /// 未注入时由 <see cref="SurfaceFactReader"/> 回落进程级基础层。
+    /// </summary>
+    private static SurfaceFoundationSources BuildFoundationSources(ISurfaceHostFactSource? facts)
         => new(
-            static () => SurfaceHostFacts.Current.Composition,
-            static () => SurfaceHostFacts.Current.Backdrop.FromTextureFrame(),
-            static () => SurfaceHostFacts.Current.Budget,
+            static () => SurfaceCompositionCapability.Unavailable,
+            static () => SurfaceTextureFrame.Unavailable,
+            static () => SurfaceFrameBudget.Default,
             static () => SurfaceLightReader.Read().Frame,
-            static () => SurfaceHostFacts.Glass(),
             SurfaceLightReader.LastReason,
-            static () => SurfaceLightReader.Read());
+            static () => SurfaceLightReader.Read(),
+            () =>
+            {
+                // 一次读合并快照，三域切片共用（同一 gather 阶段只读一次）。
+                var snapshot = SurfaceFactReader.Read(facts);
+                return new SurfaceFoundationFacts(
+                    snapshot.Composition, snapshot.Backdrop, snapshot.Budget);
+            });
 }

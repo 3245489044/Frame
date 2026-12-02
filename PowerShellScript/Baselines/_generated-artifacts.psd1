@@ -274,30 +274,9 @@
             Origin             = 'Derived'
             DueWhen            = ''
         }
-        @{
-            Name               = 'UiProgram'
-            Artifact           = 'Projects\Card\config\ui\ui.generated.json'
-            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'
-            GeneratorArgs      = @{ Target = 'uiprogram'; OutFile = '{TEMP}' }
-            Kind               = 'Json'
-            IgnoreJsonFields   = @()
-            SentinelPattern    = 'ui-v1'
-            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1 -Apply -Target uiprogram'
-            Origin             = 'Derived'
-            DueWhen            = ''
-        }
-        @{
-            Name               = 'SurfaceProgram'
-            Artifact           = 'Config\ui\surface.generated.json'
-            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'
-            GeneratorArgs      = @{ Target = 'surface'; OutFile = '{TEMP}' }
-            Kind               = 'Json'
-            IgnoreJsonFields   = @()
-            SentinelPattern    = 'surface-v1'
-            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1 -Apply -Target surface'
-            Origin             = 'Derived'
-            DueWhen            = ''
-        }
+        # UiProgram / SurfaceProgram / dist 两份产物不在此登记：新鲜度唯一权威 =
+        # Frame\PowerShellScript\Share\Ui\Invoke-UiConfigGeneration.ps1 -Check（生成器复算覆盖全部 5 份），
+        # 见 gate UiConfigFreshness。此处再登记会形成第二套判据（同产物两个红/绿出口）。
         @{
             # 引用快照（身份/期望位置/内容摘要）：手改即失守（D2）；重跑采集器必须逐字等价（D3）。
             Name               = 'LogicalRefs'

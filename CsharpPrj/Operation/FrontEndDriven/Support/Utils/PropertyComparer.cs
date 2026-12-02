@@ -21,27 +21,34 @@ public static class PropertyComparer
         var changed = new Dictionary<string, object?>();
 
         if (current == null && target == null) return changed;
-        if (target == null) return changed;
 
-        if (current == null)
+        if (target != null)
         {
-            foreach (var (key, value) in target)
-                changed[key] = value;
-            return changed;
-        }
-
-        foreach (var (key, targetValue) in target)
-        {
-            if (current.TryGetValue(key, out var currentValue))
+            foreach (var (key, targetValue) in target)
             {
-                if (!Equals(currentValue, targetValue))
+                if (current != null && current.TryGetValue(key, out var currentValue))
+                {
+                    if (!Equals(currentValue, targetValue))
+                    {
+                        changed[key] = targetValue;
+                    }
+                }
+                else
                 {
                     changed[key] = targetValue;
                 }
             }
-            else
+        }
+
+        // 目标已删除的键必须进入差异集（值为 null = 回退到控件默认）：
+        // 只遍历 target 会让 FontBold=true→false、Dock/Anchor 取消等「键消失」的变更永不生效
+        // （差异为空 ⇒ 循环 continue、基线不更新 ⇒ 物理属性永久保持旧值）。
+        if (current != null)
+        {
+            foreach (var key in current.Keys)
             {
-                changed[key] = targetValue;
+                if (target == null || !target.ContainsKey(key))
+                    changed[key] = null;
             }
         }
 

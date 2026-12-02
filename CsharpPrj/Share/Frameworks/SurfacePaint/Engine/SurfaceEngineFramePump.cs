@@ -39,6 +39,15 @@ public sealed record SurfaceFrameJob(
 
     /// <inheritdoc />
     public int Dpi => Request.Dpi;
+
+    /// <summary>
+    /// 提交优先级：需要背板像素的玻璃槽取 1，其余 0。
+    /// <para>只参与同尺寸槽内的本拍准入排序；不参与缓存键或帧身份。</para>
+    /// </summary>
+    public int Priority { get; init; }
+
+    /// <inheritdoc />
+    public string SubjectKey => Request.Subject;
 }
 
 /// <summary>
@@ -52,15 +61,26 @@ public sealed record SurfaceFrameJob(
 public static class SurfaceEngineFramePump
 {
     /// <summary>
-    /// B1：每拍每个「尺寸槽」允许提交的卡数 = 该槽回读 FIFO 的深度。
-    /// <para><b>数值所有权（如实）</b>：本常量只是**泵内**额度的来源；它**不是**全仓唯一字面量。
-    /// 同一数值现有三个声明点，彼此无机制保证同步：本常量、<c>FrameDeliveryOptions.SlotItemsPerBeat</c> 的默认值
-    /// （<c>Modules\Foundations\Hardware\Graphics\FrameDeliveryLedger.cs</c>）、设备侧的
-    /// <c>SurfaceFrameDeviceHost.SlotReadbackCapacity</c>（<c>Projects\Plug\Engine\GameEditor.Surface</c>）。</para>
-    /// <para>真正的深度只有设备侧知道：待后端端口只读上报（<c>ISurfaceEnginePort.CapacityOf(w,h,dpi)</c>）落地后，
-    /// 三处都改为读端口，本常量随之删除。</para>
+    /// 端口未上报容量时的回退值（**不是**唯一真源）。
+    /// <para>容量唯一真源 = 设备侧回读 FIFO 深度；本类经 <see cref="ISurfaceEnginePort.ReadbackCapacityOf"/>
+    /// 读取后传给泵，泵再传给交付账本。此前本常量、账本默认值与设备侧常量三处各自声明，已收敛为端口一处。</para>
     /// </summary>
-    private const int SubmitItemsPerSlot = 2;
+    private const int FallbackSlotItems = 2;
+
+    /// <summary>端口容量来源（装配期由 <see cref="EngineSurfaceBackend"/> 挂上；未挂 ⇒ 回退值）。</summary>
+    private static Func<int, int, int, int>? _portCapacity;
+
+    /// <summary>挂接端口容量读取（幂等；端口是进程内实现）。</summary>
+    internal static void AttachPortCapacity(ISurfaceEnginePort port)
+        => _portCapacity = port.ReadbackCapacityOf;
+
+    private static int SlotCapacityOf(int width, int height, int dpi)
+    {
+        var provider = _portCapacity;
+        if (provider is null) return FallbackSlotItems;
+        var capacity = provider(width, height, dpi);
+        return capacity > 0 ? capacity : FallbackSlotItems;
+    }
 
     private const string BeatLane = "EngineIo";
 
@@ -81,15 +101,21 @@ public static class SurfaceEngineFramePump
                     SoftLimit: 3,
                     HardLimit: 8,
                     SlotWindowMs: 1000,
-                    SlotItemsPerBeat: SubmitItemsPerSlot,
+                    SlotItemsPerBeat: FallbackSlotItems,
                     RecentCapacity: 64),
-                SubmitItemsPerSlot,
-                BeatLane),
+                FallbackSlotItems,
+                BeatLane,
+                SlotCapacityOf: SlotCapacityOf),
             FrameDecoder.Instance,
             static frame => frame.FrameToken,
             FramePolicy.Instance,
             FrameObserver.Instance,
-            static bitmap => (long)bitmap.Width * bitmap.Height * 4);
+            static bitmap => (long)bitmap.Width * bitmap.Height * 4)
+        {
+            // 帧的 owner 与请求的 owner 同源：两者相等即「这张卡自己上一拍的提交」，
+            // 不再要求内容 token 与当前拍逐字符同期（内容每拍变化时那会把所有帧判成不是我的）。
+            FrameSubjectOf = static frame => frame.Subject,
+        };
 
     /// <summary>实际落盘的降级行数（削减验收用）；与刷新渲染器共用同一发射闸。</summary>
     public static long DegradedLinesEmitted => SurfaceDegradationLog.EmittedLines;
@@ -121,6 +147,9 @@ public static class SurfaceEngineFramePump
 
     /// <summary>测试/排障：清空交付账本的运行态（在途/冷却/连续计数/槽窗口），不触碰帧保留。</summary>
     public static void ResetTransientBudgets() => Pump.ResetTransientBudgets();
+
+    /// <summary>合成器每帧入口调用一次：尺寸槽额度按 compose 帧重置，让同尺寸多卡轮转提交/读取。</summary>
+    public static void BeginComposeFrame() => Pump.BeginFrame();
 
     /// <summary>当前受节奏跟踪的内容键数（诊断；投影自交付账本）。</summary>
     public static int TransientBudgetCount => Pump.TransientBudgetCount;
@@ -164,6 +193,15 @@ public static class SurfaceEngineFramePump
 
     /// <summary>帧缓存命中次数（诊断/断言用；投影自帧保留表）。</summary>
     public static int CacheHits => Pump.CacheHits;
+
+    /// <summary>累计帧泵拍数（每次批量/单卡推进记 1；周期账用）。</summary>
+    public static long BeatCalls => Pump.BeatCalls;
+
+    /// <summary>累计卡-拍数（每拍每张作业记 1；与 <see cref="CacheHits"/> 相除即缓存命中拍率）。</summary>
+    public static long CardBeats => Pump.CardBeats;
+
+    /// <summary>累计真正跨引擎边界的端口调用次数（单卡一次 / 批量一次；含失败调用）。</summary>
+    public static long PortCalls => Pump.PortCalls;
 
     /// <summary>
     /// 因「回读帧不属于本卡请求」而拒绝交付的次数（宁可不给；诊断/断言用；投影自交付账本）。
@@ -320,13 +358,17 @@ public static class SurfaceEngineFramePump
             };
         }
 
-        // 背景原点换成为**卡片相对** DIP：着色器只需 (origin + local) / 纹理尺寸 即可对齐屏幕位置。
+        // 背景原点换成**卡片相对裁片的像素原点**：着色器只需 (origin + local) / 纹理尺寸 即可对齐屏幕位置。
         // 背景帧是跨卡共享的，必须 with 派生副本，禁就地改共享实例。
+        // 组合顺序（card − crop 再 × dpi/96）只经 CardOriginInBackdropPixels（唯一入口），不再手写两次；
+        // 下游宿主直接消费像素值，不得再次按 dpi 换算。
         var frameBackdrop = backdrop is { Available: true } rawBackdrop
             ? rawBackdrop with
             {
-                OriginX = SurfaceGlassCompositionMath.CardRelativeOrigin(rawBackdrop.OriginX, viewport.OriginXDip),
-                OriginY = SurfaceGlassCompositionMath.CardRelativeOrigin(rawBackdrop.OriginY, viewport.OriginYDip),
+                OriginX = SurfaceGlassCompositionMath.CardOriginInBackdropPixels(
+                    rawBackdrop.OriginX, viewport.OriginXDip, rawBackdrop.Dpi),
+                OriginY = SurfaceGlassCompositionMath.CardOriginInBackdropPixels(
+                    rawBackdrop.OriginY, viewport.OriginYDip, rawBackdrop.Dpi),
             }
             : backdrop;
 
@@ -337,6 +379,8 @@ public static class SurfaceEngineFramePump
         {
             // 本帧玻璃 σ（已过选层/预算钳制）的唯一来源 = 本帧的玻璃绘制项。
             GlassBlurSigmaDip = GlassSigmaOf(items),
+            // 量测旁带：缓存域即窗口 id（不进 token/协议，只给阶段账做窗口归属）。
+            WindowId = domain,
         };
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);
@@ -346,14 +390,22 @@ public static class SurfaceEngineFramePump
     /// <summary>渲染作业：缓存 → 准入 → 端口 → 位图 → 落位（单卡与批量共用同一条九相位推进）。</summary>
     internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
-        => Pump.RunOne(job, port is null ? null : new PortAdapter(port), log, out _);
+        => Pump.RunOneDetailed(job, port is null ? null : new PortAdapter(port), log, out _, out _);
 
     /// <summary>
     /// 渲染作业，并带出本卡原因（**逐卡归因**）：多窗口/多线程并发时不得回读进程级静态原因。
     /// </summary>
     internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log, out string reason)
-        => Pump.RunOne(job, port is null ? null : new PortAdapter(port), log, out reason);
+        => Pump.RunOneDetailed(job, port is null ? null : new PortAdapter(port), log, out reason, out _);
+
+    /// <summary>
+    /// 渲染作业，并带回**像素来源回执**（帧自带 token）：调用方据此判定交付的像素是否本拍产物。
+    /// </summary>
+    internal static Bitmap? TryFrameJob(
+        SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log, out string reason,
+        out FrameDeliveryReceipt receipt)
+        => Pump.RunOneDetailed(job, port is null ? null : new PortAdapter(port), log, out reason, out receipt);
 
     /// <summary>
     /// 批量取帧：缓存命中照旧即时返回；未命中合并成**一次**端口批量调用（失败按卡归因）。
@@ -365,8 +417,45 @@ public static class SurfaceEngineFramePump
         out string[] reasons)
         => Pump.Run(jobs, port is null ? null : new PortAdapter(port), log, out reasons);
 
+    /// <summary>
+    /// 批量取帧并带回**逐卡回执**（与 <paramref name="jobs"/> 同序）：与 <see cref="TryFrameMany"/> 同一次端口调用。
+    /// </summary>
+    internal static Bitmap?[] TryFrameManyDetailed(
+        IReadOnlyList<SurfaceFrameJob?> jobs, ISurfaceEnginePort port, ISurfaceEventLog? log,
+        out string[] reasons, out FrameDeliveryReceipt[] receipts)
+    {
+        var detailed = Pump.RunDetailed(
+            jobs, port is null ? null : new PortAdapter(port), log, out reasons);
+        var results = new Bitmap?[detailed.Length];
+        receipts = new FrameDeliveryReceipt[detailed.Length];
+        for (var i = 0; i < detailed.Length; i++)
+        {
+            results[i] = detailed[i].Pixels;
+            receipts[i] = detailed[i].Receipt;
+        }
+
+        return results;
+    }
+
     /// <summary>清空帧缓存（换肤/测试）。延迟一代释放：本代转入退役区，下次清空时才 Dispose。</summary>
     public static void ClearCache() => Pump.ClearCache();
+
+    /// <summary>
+    /// 读一张卡最近一次交付结论（只读投影；不存在 ⇒ false）。
+    /// <para>用于把「回读被拒（Mismatched）」与「回读未就绪（NotReady）」分开归因，
+    /// 不改变既有原因码契约（<c>frame-not-ready</c> 仍是原因串）。</para>
+    /// </summary>
+    public static bool TryCardVerdict(string domain, string token, out FrameSubjectVerdict verdict)
+    {
+        if (Pump.TrySubjectState(domain, token, out var state))
+        {
+            verdict = state.LastVerdict;
+            return true;
+        }
+
+        verdict = FrameSubjectVerdict.Unknown;
+        return false;
+    }
 
     private static SurfaceFrameLightData ToLight(SurfaceLightState? light)
     {
@@ -423,14 +512,17 @@ public static class SurfaceEngineFramePump
         {
             var radius = Math.Max(0f, specs.MaterialRadius) * scale;
 
-            // 介质光学进像素：厚度 × 消光 → T = exp(−σ·d)，由 Flags 位 3 + 高字节 8 位定点带给着色器。
+            // 介质光学进像素：厚度 × 逐通道消光 → T_λ = exp(−σ_λ·d)。
+            // 守恒契约（OpticalResolve）：吸收是**乘性衰减**，tint 不再作为加法染色。
             var thicknessDip = DeclaredThicknessDip(specs);
             var tau = glassSpec.Optics.TransmittancePerDepthUnit;
             var mediumDeclared = thicknessDip > 0f && tau.HasValue;
-            var transmission = mediumDeclared
-                ? SurfaceGlassCompositionMath.TransmissionOf(
-                    SurfaceGlassCompositionMath.SigmaPerDepthUnit(tau!.Value), thicknessDip)
-                : 1f;
+            var chromatic = mediumDeclared
+                ? ChromaticTransmission(
+                    SurfaceGlassCompositionMath.SigmaPerDepthUnit(tau!.Value),
+                    thicknessDip,
+                    glassSpec.Optics.AbsorbColorArgb)
+                : (R: 1f, G: 1f, B: 1f);
 
             // glass_ior 折算进已有的无量纲折射强度槽位（不新增 b0 字段）；1.5 = 参考值 ⇒ 比值 1.0，旧观感不变。
             var refract = glassSpec.RefractStrength;
@@ -439,12 +531,18 @@ public static class SurfaceEngineFramePump
             // 厚度 → 折射位移（E3）：d=18 时因子 1.0（旧观感不变），薄/厚介质才产生可测差异。
             refract *= SurfaceGlassCompositionMath.DepthRefractionScale(thicknessDip);
 
+            // 介质已声明时 Argb 的三个字节承载逐通道 T（着色器 Kind==8 按同一布局解码）；
+            // 未声明介质时 Argb 仍是卡片基色。
+            var glassArgb = mediumDeclared
+                ? PackChromaticTransmission(chromatic.R, chromatic.G, chromatic.B)
+                : unchecked((uint)glassSpec.TintArgb);
+
             items.Add(new SurfaceDrawItem(
                 bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                radius, unchecked((uint)glassSpec.TintArgb), 1f, 0f,
+                radius, glassArgb, 1f, 0f,
                 SurfaceDrawKind.Backdrop,
                 unchecked((ushort)SurfaceGlassCompositionMath.PackTransmission(
-                    SurfaceDrawFlags.Decor, mediumDeclared, transmission)),
+                    SurfaceDrawFlags.Decor, mediumDeclared, chromatic.R)),
                 glassSpec.BlurSigma, refract, glassSpec.Dispersion, glassSpec.FresnelStrength,
                 textureId: 1));
             hasBackdropItem = true;
@@ -518,6 +616,40 @@ public static class SurfaceEngineFramePump
 
         return items;
     }
+
+    /// <summary>
+    /// 逐通道透射率（与 <c>OpticalSpectrum.SigmaPerChannel</c> 同一条模型）：
+    /// <c>σ_λ = σ / w_λ</c>，<c>w_λ = 吸收色 sRGB 通道 / 255</c>（白 = 1 ⇒ 三通道同值）。
+    /// <para>未声明吸收色（null）⇒ 无色散消光，三通道都等于标量 T。</para>
+    /// </summary>
+    private static (float R, float G, float B) ChromaticTransmission(
+        float sigmaPerDip, float thicknessDip, int? absorbArgb)
+    {
+        if (!(sigmaPerDip > 0f) || !(thicknessDip > 0f)) return (1f, 1f, 1f);
+
+        if (absorbArgb is not { } argb)
+        {
+            var neutral = SurfaceGlassCompositionMath.TransmissionOf(sigmaPerDip, thicknessDip);
+            return (neutral, neutral, neutral);
+        }
+
+        return (
+            ChannelTransmission(sigmaPerDip, thicknessDip, (argb >> 16) & 255),
+            ChannelTransmission(sigmaPerDip, thicknessDip, (argb >> 8) & 255),
+            ChannelTransmission(sigmaPerDip, thicknessDip, argb & 255));
+    }
+
+    private static float ChannelTransmission(float sigmaPerDip, float thicknessDip, int srgbByte)
+    {
+        var weight = Math.Clamp(srgbByte / 255f, 1f / 255f, 1f);
+        return SurfaceGlassCompositionMath.TransmissionOf(sigmaPerDip / weight, thicknessDip);
+    }
+
+    /// <summary>逐通道 T 打包进 Argb 的 3 个字节（RRGGBB；唯一打包点 = 这里）。</summary>
+    private static uint PackChromaticTransmission(float r, float g, float b)
+        => ((uint)SurfaceGlassCompositionMath.QuantizeTransmission(r) << 16)
+           | ((uint)SurfaceGlassCompositionMath.QuantizeTransmission(g) << 8)
+           | (uint)SurfaceGlassCompositionMath.QuantizeTransmission(b);
 
     /// <summary>
     /// 本卡声明的板厚（DIP）：层栈里正厚度之和；全为 0/未声明 ⇒ 0（零厚薄片）。

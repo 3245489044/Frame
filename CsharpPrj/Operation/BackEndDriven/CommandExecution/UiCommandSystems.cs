@@ -1,4 +1,5 @@
 
+using System.Diagnostics;
 using System.Windows.Forms;
 using ECS.Core;
 using FrameworkAbstractions.ComponentRegistry;
@@ -66,7 +67,7 @@ public class AssertSystem : CommandSystemBase
     private ISkinInspector? SkinInspector => _skinInspector ??= AppServiceProvider.Resolve<ISkinInspector>();
 
     public AssertSystem(EntityManager entityManager)
-        : base(entityManager, "assert")
+        : base(entityManager, "assert", "assert-gate")
     {
         _controlFinder = AppServiceProvider.Resolve<FrameworkAbstractions.WinFormsAbstractions.IControlFinder>();
         // 断言读源与 get 同口径：经状态访问器（ECS 写入值）读取——htmlviewer/markdownviewer 的内容不在 Control.Text（值契约只写 SetHtml/SetMarkdown），
@@ -80,6 +81,13 @@ public class AssertSystem : CommandSystemBase
 
     public override void Execute(Entity entity, CommandMetaComponent meta)
     {
+        // 顶层动作 assert-gate：目标即门禁脚本（可带参数），执行后按退出码判定失败即红。
+        if (string.Equals(meta.Action, "assert-gate", StringComparison.OrdinalIgnoreCase))
+        {
+            AssertGate(entity, meta);
+            return;
+        }
+
         var subAction = meta.Target;
         if (string.IsNullOrWhiteSpace(subAction))
         {
@@ -122,6 +130,10 @@ public class AssertSystem : CommandSystemBase
 
                 case "skin-channel":
                     AssertSkinChannel(entity, meta);
+                    break;
+
+                case "skin-structure":
+                    AssertSkinStructure(entity, meta);
                     break;
 
                 case "skin-pixels":
@@ -452,8 +464,6 @@ public class AssertSystem : CommandSystemBase
         return $"state=composeCalls={Read(snapshot, "composeCalls")}"
                + $", deliveredFrames={Read(snapshot, "deliveredFrames")}"
                + $", freshDeliveredFrames={Read(snapshot, "freshDeliveredFrames")}"
-               + $", transientFaceBeats={Read(snapshot, "transientFaceBeats")}"
-               + $", lastTransientFaceReason={Read(snapshot, "lastTransientFaceReason")}"
                + $", deliveryState={Read(snapshot, "deliveryState")}"
                + $", lastCycleOutcome={Read(snapshot, "lastCycleOutcome")}"
                + $", lastCycleDelivered={Read(snapshot, "lastCycleDelivered")}"
@@ -463,9 +473,9 @@ public class AssertSystem : CommandSystemBase
 
     /// <summary>
     /// 通道断言（micro，结构判据）：该控件在其换肤通道下是否达成（属性通道已接管 / owner-draw 已挂材质）。
-    /// <para>结构轴与像素轴分离：属性通道的 <c>NotApplicable</c>（不产出像素证据）按结构通过处理并标注
-    /// <c>verdict-scope=structural-only</c>，不压成失败；只有 propertyOwned=0 / 材质缺失 / 真正注册失败才判 Fail。</para>
-    /// <para>语法：<c>assert skin-channel tierGroup</c>。像素判据见 <c>skin-pixels</c>（只对 owner-draw 成立）。</para>
+    /// <para>本动作只断言 <b>owner-draw 像素通道</b>；属性通道（<c>StructuralOnly</c>）不属于本判据的适用范围，
+    /// 失败文案必须指明「断言选错」，而不是「通道未通过」——后者会把结构事实误报成像素红。</para>
+    /// <para>语法：<c>assert skin-channel tierGroup</c>。结构判据见 <c>skin-structure</c>，像素判据见 <c>skin-pixels</c>。</para>
     /// </summary>
     private void AssertSkinChannel(Entity entity, CommandMetaComponent meta)
     {
@@ -487,16 +497,241 @@ public class AssertSystem : CommandSystemBase
         var verdict = inspector.TryInspectChannel(controlName, out var evidence);
         switch (verdict)
         {
-            // Pass = owner-draw 已挂材质；StructuralOnly = 属性通道已接管（像素判据不适用，不是失败）。
+            // Pass = owner-draw 已挂材质（有像素证据）。
             case SkinChannelVerdict.Pass:
-            case SkinChannelVerdict.StructuralOnly:
                 BackEndLog.Log("Command_Assert_SkinChannel", new { controlName, verdict = verdict.ToString(), evidence });
                 SetSuccess(entity, evidence);
+                return;
+
+            // StructuralOnly = 属性通道已接管：该控件不适用像素通道判据（不是通道失败）。
+            // 命令面只有通过/失败二态，无法表达「不适用」；因此这里必须把原因说成「断言选错」，
+            // 并指向正确的动作，避免读者把结构事实当成像素未通过（E7）。
+            case SkinChannelVerdict.StructuralOnly:
+                SetFailure(
+                    entity,
+                    $"assert-skin-channel: 断言选错——控件 '{controlName}' 是属性通道（结构已接管），"
+                    + "本动作只断言 owner-draw 像素通道；结构判据请用 skin-structure，像素判据请用 skin-pixels / skin-region — "
+                    + evidence);
                 return;
 
             default:
                 SetFailure(entity, $"assert-skin-channel: 控件 '{controlName}' 通道判据未通过 — {evidence}");
                 return;
+        }
+    }
+
+    /// <summary>
+    /// 显式结构判据：只接受「属性通道已接管（StructuralOnly）」，用于像素探针没有标的的属性通道控件。
+    /// <para>与 <c>skin-channel</c> 分离：skin-channel 只认 owner-draw 像素通道；结构事实不得冒充像素通过，
+    /// 也不能因为控件的通道类型天然是属性通道就自动算通过——必须显式声明「这是结构判据」。</para>
+    /// <para>语法：<c>assert skin-structure &lt;controlName&gt;</c>。</para>
+    /// </summary>
+    private void AssertSkinStructure(Entity entity, CommandMetaComponent meta)
+    {
+        var rest = InvocationTokens.TailAfter(meta.Target, "skin-structure") ?? string.Empty;
+        var controlName = InvocationTokens.First(rest) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(controlName))
+        {
+            SetFailure(entity, "assert-skin-structure: 缺少目标控件名");
+            return;
+        }
+
+        var inspector = SkinInspector;
+        if (inspector is null)
+        {
+            SetFailure(entity, "assert-skin-structure: ISkinInspector 未注册（FrontEndDriven 皮肤服务未装配）");
+            return;
+        }
+
+        var verdict = inspector.TryInspectChannel(controlName, out var evidence);
+        switch (verdict)
+        {
+            case SkinChannelVerdict.StructuralOnly:
+                BackEndLog.Log("Command_Assert_SkinStructure", new { controlName, verdict = verdict.ToString(), evidence });
+                SetSuccess(entity, "structural-only " + evidence);
+                return;
+
+            case SkinChannelVerdict.Pass:
+                SetFailure(
+                    entity,
+                    $"assert-skin-structure: 控件 '{controlName}' 是 owner-draw 通道（有像素证据），"
+                    + "结构判据不适用；请改用 skin-channel / skin-pixels — " + evidence);
+                return;
+
+            default:
+                SetFailure(entity, $"assert-skin-structure: 控件 '{controlName}' 属性通道未接管 — {evidence}");
+                return;
+        }
+    }
+
+    /// <summary>
+    /// 顶层门禁动作：真实执行 PowerShell 门禁脚本（<c>-Check</c>），退出码非 0 / 超时 / 缺脚本 ⇒ 命令失败。
+    /// <para>为什么必须走真实进程：门禁的价值在「能红」；把门禁结果内联成注释或常量等于假绿，
+    /// 也不能证明它此刻真的能拦住违规。</para>
+    /// <para>语法：<c>assert-gate Check-GlassContract.ps1 [timeout=秒] [其他参数...]</c>；
+    /// 脚本名按「仓库根相对路径 → Gate 目录唯一文件名」解析。允许 <c>Check-*.ps1</c> 与 <c>Test-*.ps1</c> 两类门禁。</para>
+    /// </summary>
+    private void AssertGate(Entity entity, CommandMetaComponent meta)
+    {
+        var raw = (meta.Target ?? string.Empty).Trim();
+        if (raw.Length == 0)
+        {
+            SetFailure(entity, "assert-gate: 缺少门禁脚本名（如 assert-gate Check-GlassContract.ps1）");
+            return;
+        }
+
+        var tokens = InvocationTokens.Tokenize(raw);
+        if (tokens.Count == 0)
+        {
+            SetFailure(entity, "assert-gate: 缺少门禁脚本名");
+            return;
+        }
+
+        var scriptName = tokens[0];
+        var arguments = new List<string>();
+        var timeoutMs = 120_000;
+        for (var i = 1; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (token.StartsWith("timeout=", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(token["timeout=".Length..], out var seconds)
+                && seconds > 0)
+            {
+                timeoutMs = Math.Min(seconds * 1000, 600_000);
+                continue;
+            }
+
+            arguments.Add(token);
+        }
+
+        string? scriptPath;
+        try
+        {
+            scriptPath = ResolveGateScript(scriptName);
+        }
+        catch (Exception ex)
+        {
+            SetFailure(entity, "assert-gate: " + ex.Message);
+            return;
+        }
+
+        if (scriptPath is null)
+        {
+            SetFailure(entity, $"assert-gate: 未找到门禁脚本 '{scriptName}'");
+            return;
+        }
+
+        // 门禁命名约定有两类：Check-*（检查）与 Test-*（三层一致性等测试门禁）。
+        // 只认 Check-* 会把 Test-GlassLayerConsistency 这类最关键的门禁挡在用例之外（E5）。
+        var gateFileName = Path.GetFileName(scriptPath);
+        if (!gateFileName.StartsWith("Check-", StringComparison.OrdinalIgnoreCase)
+            && !gateFileName.StartsWith("Test-", StringComparison.OrdinalIgnoreCase))
+        {
+            SetFailure(entity, $"assert-gate: 只允许执行 Check-*.ps1 / Test-*.ps1 门禁脚本（实际 '{gateFileName}'）");
+            return;
+        }
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "pwsh",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(scriptPath) ?? Directory.GetCurrentDirectory(),
+        };
+        startInfo.ArgumentList.Add("-NoProfile");
+        startInfo.ArgumentList.Add("-File");
+        startInfo.ArgumentList.Add(scriptPath);
+        startInfo.ArgumentList.Add("-Check");
+        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+
+        try
+        {
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                SetFailure(entity, $"assert-gate {scriptName}: 进程未启动");
+                return;
+            }
+
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(timeoutMs))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { /* 已退出竞态 */ }
+                SetFailure(entity, $"assert-gate {scriptName}: 超时 {timeoutMs}ms");
+                return;
+            }
+
+            // 有界读取：Task.WaitAll 超时后直接读 .Result 会无限阻塞（子进程继承管道时尤其明显）。
+            // 这里逐任务带超时取值，超时即视为空输出，绝不把命令卡死（E4）。
+            var output = (WaitText(stdout, 10_000) + Environment.NewLine + WaitText(stderr, 10_000)).Trim();
+            if (process.ExitCode != 0)
+            {
+                SetFailure(entity, $"assert-gate {scriptName}: exit={process.ExitCode} {TailOf(output)}");
+                return;
+            }
+
+            SetSuccess(entity, $"assert-gate {scriptName}: exit=0 {TailOf(output)}");
+        }
+        catch (Exception ex)
+        {
+            SetFailure(entity, $"assert-gate {scriptName}: {ex.Message}");
+        }
+    }
+
+    private static string? ResolveGateScript(string script)
+    {
+        if (Path.IsPathRooted(script)) return File.Exists(script) ? script : null;
+
+        foreach (var root in GateSearchRoots())
+        {
+            var direct = Path.Combine(root, script);
+            if (File.Exists(direct)) return direct;
+
+            var gateRoot = Path.Combine(root, "Environment", "CentralTest", "Tools", "Gate");
+            if (!Directory.Exists(gateRoot)) continue;
+
+            var name = Path.GetFileName(script);
+            var matches = Directory.EnumerateFiles(gateRoot, name, SearchOption.AllDirectories).ToArray();
+            if (matches.Length == 1) return matches[0];
+            if (matches.Length > 1)
+            {
+                throw new InvalidOperationException(
+                    $"脚本名不唯一 '{name}'（{matches.Length} 处），请写 Gate 目录内相对路径");
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> GateSearchRoots()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            yield return directory.FullName;
+        }
+
+        yield return Directory.GetCurrentDirectory();
+    }
+
+    private static string TailOf(string text, int max = 1200)
+        => text.Length <= max ? text : text[^max..];
+
+    /// <summary>
+    /// 有界取读流文本：<see cref="Task.Wait(int)"/> 超时返回 false（不抛），失败返回空串。
+    /// <para>禁止在等待超时后直接读 <c>.Result</c>：管道句柄未关时会永久阻塞（E4）。</para>
+    /// </summary>
+    private static string WaitText(Task<string> task, int timeoutMs)
+    {
+        try
+        {
+            return task.Wait(timeoutMs) ? task.Result : string.Empty;
+        }
+        catch (AggregateException)
+        {
+            return string.Empty;
         }
     }
 

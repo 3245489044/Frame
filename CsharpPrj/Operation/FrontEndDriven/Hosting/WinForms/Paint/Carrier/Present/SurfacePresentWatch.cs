@@ -197,6 +197,14 @@ internal static class SurfacePresentWatch
             }
         }
 
+        // ③.末 帧推进：工作未完成（缺面 / 未结算回读 / 光学未兑现）时，即使已 composed 且合成图同代，
+        // 也要造下一拍。预算/进度/停止条件在窗口唯一协议内，本处**每拍只问一次**。
+        // 合成入口不再询问协议（单拍单问），因此本拍无论是否驱动过都必须问。
+        if (form.Visible) SurfaceRefreshHost.RequestFrameAdvance(form);
+
+        // 周期帧账（10s 窗口）：稳态也落行，回答「造了几拍 / 跳过几拍 / 跨边界几次 / 上屏几帧 / 每槽为什么没进玻璃」。
+        SurfaceRefreshHost.EmitFrameAccount(form, now - state.StartedMs);
+
         // 本拍结算后的读数：账本 / 帧交付 / 模型 / 驱动计数全部取驱动之后的值（一行一时刻，不再前后混采）。
         var present = SurfacePresentHost.FactsOf(form);
         var deliveriesAfter = SurfaceRefreshHost.ComposedDeliveryCountOf(form);
